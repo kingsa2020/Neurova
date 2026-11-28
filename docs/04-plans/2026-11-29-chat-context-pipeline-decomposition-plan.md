@@ -15,7 +15,7 @@
 - 只改本阶段点名文件；工作树含其他会话改动，严禁 `git add -A`。
 - 当前文档交付不提交；实施阶段每批是否提交由用户明确授权，提交时必须 `git commit --only -- <逐文件路径>`。
 - 生产代码命名沿用 camelCase/PascalCase；新测试名可用 pytest 已配置的驼峰形式。
-- 每个新 mixin 不得 import `agent_core`；需要 Agent 时继续用 `agent_ref`，可选重依赖保持惰性 import。
+- 每个新 mixin 不得 import `agent_core` 或三个 façade；共享类型从 `chat_context.py`/`post_chat_contracts.py` 导入。需要 Agent 时继续用 `agent_ref`，可选重依赖保持惰性 import。
 - 发送者身份、会话 owner、usage 三元归属不得新增第二事实源。
 - 每批先写结构/行为红灯并实证，再机械迁移；业务方法默认 AST 等价，确需拆巨方法时另做调用序列与行为特征验证。
 - 共享文件 A/B 必须可恢复：只替换点名文件，`finally` 恢复当前内容，只比较 `FAILED tests/` 集合。
@@ -63,8 +63,10 @@ Task 0 新建的 `tests/runners/pipeline_split_ab.py` 只实现三个模式，�
 ```
 
 - `snapshot` 默认写 `artifacts/pipeline-split/<phase>-before/`（保留点名文件原始字节）与 `manifest.json`（路径、exists、SHA-256、解释器）；拒绝覆盖已有 phase，确需重跑先由执行者显式指定新的 phase 后缀，不删除旧证据。
-- `compare` 先把 current 持久化到 `artifacts/pipeline-split/<phase>-current/` 并写 `in_progress` 标记，再按 before 写回或删除本 Phase 新增文件 → 跑 suite → `finally` 按 current 恢复/删除并校验 SHA-256 → 写 `restored` → 跑 suite → 解析两组 `FAILED tests/` → 输出 JSON。若发现旧 `in_progress` 标记，拒绝覆盖并报告精确恢复目录，由执行者先恢复再重跑。
-- 任何写入、恢复或子进程异常都必须非零退出；JSON 至少含 `before`/`after` 的 `returncode`、`output`、`failed`、`sha256`，以及 `new_failures`、`resolved_failures`、`restored`。
+- `compare` 先获取跨平台独占锁文件 `artifacts/pipeline-split/.ab.lock`（Windows `msvcrt`、POSIX `fcntl`，非阻塞）；锁被占用立即非零退出。持锁期间才允许读取/恢复点名文件，非协作进程不受锁保护，因此每次写入与恢复前都必须复核 SHA-256。
+- `compare` 先把 current 持久化到 `artifacts/pipeline-split/<phase>-current/` 并写 `in_progress` 标记，复核磁盘与 current 备份一致后，才按 before 写回或删除本 Phase 新增文件 → 跑 suite → `finally` 复核磁盘仍等于 before 状态，再按 current 恢复/删除并校验 SHA-256 → 写 `restored` → 跑 suite → 解析两组 `FAILED tests/` → 输出 JSON。若发现旧 `in_progress` 标记，拒绝覆盖并报告精确恢复目录，由执行者先恢复再重跑。
+- 任一哈希不一致即判定并发冲突：把磁盘新内容保存到 `<phase>-conflict/`，禁止覆盖，非零退出并在 JSON 的 `conflicts` 点名；不得用旧备份覆盖其他会话改动。
+- 任何写入、恢复或子进程异常都必须非零退出；JSON 至少含 `before`/`after` 的 `returncode`、`output`、`failed`、`sha256`，以及 `new_failures`、`resolved_failures`、`restored`、`conflicts`。
 - `new_failures` 非空、`restored != true`、解释器不是 `.venv/Scripts/python.exe` 均判定失败。既存失败可保留，但必须逐名相同。
 - 证据落 `artifacts/pipeline-split/`；runner 自行创建输出父目录。审计报告引用 JSON 与关键输出，不只写“A/B 通过”。
 
@@ -72,7 +74,7 @@ Task 0 新建的 `tests/runners/pipeline_split_ab.py` 只实现三个模式，�
 
 ### 0.4 真实活验入口与隔离契约
 
-Task 0 新建 `tests/manual/pipelineSplitLive.py`，统一真实 HTTP 活验；不得复用 9527 常驻实例。runner 在 import 任何 `neurova.*` 前调用 `tests.manual._liveVerifyIsolation.isolatedDataRoot()`，使用独立端口（默认 19527）、`NEUROVA_LLM_MOCK=1`、临时引导账号、临时成本库，并清除大小写代理变量。空 MCP 配置由全新临时数据根保证，不读用户真实配置。
+Task 0 新建 `tests/manual/pipelineSplitLive.py`，统一真实活验；不得复用 9527 常驻实例。runner 在 import 任何 `neurova.*` 前记录继承路径，显式清除 `NEUROVA_DATA_DIR`、`NEUROVA_AGENT_WORKSPACES_DIR`、`NEUROVA_LLM_COST_DB`、`NEUROVA_RSI_RECEIPTS`、`NEUROVA_EVOLUTION_ROLLBACK`，再调用 `tests.manual._liveVerifyIsolation.isolatedDataRoot()` 创建本轮临时绝对根；成本库路径显式指向该临时根。使用独立端口（默认 19527）、`NEUROVA_LLM_MOCK=1`、临时引导账号，并清除大小写代理变量。空 MCP 配置由全新临时数据根保证，不读用户真实配置。还必须用生产解析器核对 data/workspace/cost/RSI/evolution 实际落点均在本轮临时根内，否则未开始就判红。
 
 ```bash
 # 真 app 子进程 + 登录 + /api/v1/chat + /api/v1/chat/stream + 日志 ERROR 检查
@@ -83,7 +85,7 @@ Task 0 新建 `tests/manual/pipelineSplitLive.py`，统一真实 HTTP 活验；�
 .venv/Scripts/python.exe tests/manual/pipelineSplitLive.py --scenario stream --output artifacts/pipeline-split/P12-live.json
 ```
 
-runner 固定流程：临时根 → `start_server.py --backend`（`NEUROVA_PORT=19527`）→ `/health` → `POST /api/v1/auth/login` → Bearer HTTP 与 token WebSocket 请求 → SSE 解析 start/content/done → 显式关停自启进程 → 输出 JSON。JSON 至少含 `ok`、`failures`、`statuses`、`startup_error_count`、`request_error_count`、`data_root`、`external_roots_before/after`、`process_reaped`；任一关停/指纹/ERROR 判据失败都非零退出。
+runner 分两段：HTTP 段启动真 app 子进程（`start_server.py --backend`，`NEUROVA_PORT=19527`）→ `/health` → 登录 → Bearer HTTP/WS → SSE 解析 → 显式关停；进程内段使用真实 `ChatPipeline`/`PostChatPipeline`/MemCore 与真实渠道/反馈装配，只把 LLM、ASR/TTS 和渠道出站平台替换为本地确定性桩。JSON 至少含 `ok`、`failures`、`statuses`、`startup_error_count`、`unexpected_error_count`、`expected_error_matches`、`data_root`、`resolved_roots`、`external_roots_before/after`、`process_reaped`；关停、指纹、非预期 ERROR 或场景跳过均非零退出。失败场景若走 HTTP，`Chat error:` 必须登记为预期错误并精确匹配一次，其他 ERROR 仍判红。
 
 | scenario | 真实路径 | 必查结果 |
 |---|---|---|
@@ -92,13 +94,13 @@ runner 固定流程：临时根 → `start_server.py --backend`（`NEUROVA_PORT=
 | `stream` | `POST /api/v1/chat/stream`，同 payload | start 帧有 session_id、content 非空、恰好一个 done |
 | `console` | 登录后 `POST /api/v1/console/chat` | SSE 首个 data 事件含 mock 回显 |
 | `console_ws` | `websockets.sync.client` 连 `ws://127.0.0.1:19527/api/v1/console/ws/pipeline-split?token=<JWT>`，发送 ping | 真 WebSocket 返回 `{"type":"pong"}`，不启真实前端 |
-| `channel` | `tests/manual/channelVoiceRoundTrip_live.py` | 127.0.0.1 平台桩、Mock ASR/TTS，不启真实渠道 |
-| `failure` | 真 `ChatPipeline` + 真实 MemCore，循环桩在 LLM 边界抛错 | 失败轮只补一条 assistant、`post_chat_ran` 不重复落盘 |
-| `feedback` | 真聊天后走现有 feedback 活验探针 | reflection/lineage/温度/结晶反馈有真实读写 |
-| `drain` | `tests/manual/anthropicLoopStreamLive.py` + 真 `drain_background()` | 后台任务集合清空、无悬挂任务、摘要字段不变 |
-| `all` | 上述全集 | `ok=true`、`failures=[]`、启动/请求 ERROR=0 |
+| `channel` | 真实渠道 ingress/router + 真实 `Agent.chat`；仅出站平台用 127.0.0.1 桩，ASR/TTS 用 Mock | 消息进入真实管线并回写；`channelVoiceRoundTrip_live.py` 的桩 `agent.chat` 只能作辅助，不能充当本场景 |
+| `failure` | 进程内真 `ChatPipeline` + 真 MemCore，循环桩在 LLM 边界抛错 | 失败轮只补一条 assistant、`post_chat_ran` 不重复落盘；若改走 HTTP，预期 `Chat error:` 精确匹配一次 |
+| `feedback` | 真聊天后调用真实 feedback 服务/端点，并读回反思、lineage、温度与结晶记录 | 四项均有真实写入与读取，禁止只检查调用次数 |
+| `drain` | 真 `ChatPipeline` → 真 `PostChatPipeline.process()` → 真 `drain_background()` | 后台任务集合清空、无悬挂任务、摘要字段不变；`anthropicLoopStreamLive.py` 未覆盖 process/drain，不能单独充当证据 |
+| `all` | 上述全集 | `ok=true`、`failures=[]`、启动 ERROR=0、非预期 ERROR=0、预期错误精确匹配、外部根指纹不变 |
 
-现有可复用探针：`tests/manual/voiceContextInjectionLive.py`（真 orchestrator）、`tests/manual/channelVoiceRoundTrip_live.py`（本地渠道桩）、`tests/manual/anthropicLoopStreamLive.py`（假供应商流与 PostChat 落盘）、`tests/manual/liveIsolationSinglePointCoversBothRoots_b82.py`（真 app+TestClient+JWT 与仓内两根指纹）。这些脚本没有覆盖的 HTTP/失败/drain 场景由新 runner 补齐，不把单元测试冒充活验。
+现有可复用探针：`tests/manual/voiceContextInjectionLive.py`（真 orchestrator）、`tests/manual/channelVoiceRoundTrip_live.py`（仅渠道语音接缝，agent.chat 为桩）、`tests/manual/anthropicLoopStreamLive.py`（仅 loop/save_session，未覆盖 process/drain）、`tests/manual/liveIsolationSinglePointCoversBothRoots_b82.py`（真 app+TestClient+JWT 与仓内两根指纹）。新 runner 必须补齐真实 channel/feedback/failure/drain 场景；探针覆盖不足时如实判红，不把单元测试或桩调用冒充活验。
 
 ---
 
@@ -132,7 +134,7 @@ def testPublicClassRetainsOriginalNameAndOwner():
 
 Chat/Post 文件分别断言 `ChatContext`、`ChatPipeline`、`PostChatPipeline`、`StepStatus`、`StepResult`、`resolveSessionOwner` 的旧导入存在；记录当前方法签名与 `__module__` 快照。常驻尺寸判据读取 `history[-1]`。另用一次性 Python 探针断言 4746/3893/3926 已分别达到 450/500/700，作为本任务的期望行为红灯。
 
-两个 runner 也先写测试：`test_pipeline_split_ab.py` 覆盖 snapshot 拒绝覆盖、before/current 恢复、新文件删除与恢复、`FAILED tests/` 差集、非项目解释器拒绝；`test_pipeline_split_live.py` 覆盖 SSE start/content/done 解析、重复 done 判红、console WS ping/pong 帧、隔离根在导入前设置、ERROR 计数与进程回收字段。测试只调用 runner 纯函数/临时目录，不启动真服务。
+两个 runner 也先写测试：`test_pipeline_split_ab.py` 覆盖 snapshot 拒绝覆盖、before/current 恢复、新文件删除与恢复、`FAILED tests/` 差集、非项目解释器拒绝、独占锁冲突、写入/恢复前哈希变化不覆盖并留存 conflict；`test_pipeline_split_live.py` 覆盖 SSE start/content/done 解析、重复 done 判红、console WS ping/pong 帧、隔离根在导入前设置、继承路径环境变量清除、ERROR 分类与进程回收字段。测试只调用 runner 纯函数/临时目录，不启动真服务。
 
 - [ ] **Step 2: 实证红灯**
 
@@ -145,7 +147,7 @@ Expected: 第一行目标探针因当前超目标失败；布局测试在基线�
 
 - [ ] **Step 3: 实现两个 runner 并转绿**
 
-按 0.3/0.4 契约实现 `pipeline_split_ab.py` 与 `pipelineSplitLive.py`，先只实现测试覆盖的纯函数与 CLI，不接真实服务；真实服务行为由 Step 6 活验。运行 Step 2 的 pytest 命令，Expected: 5 个新测试文件全绿。
+按 0.3/0.4 契约实现 `pipeline_split_ab.py` 与 `pipelineSplitLive.py` 的完整 CLI；单元测试只覆盖纯函数与临时目录，不启动真服务，真实服务行为由 Step 6 活验。运行 Step 2 的 pytest 命令，Expected: 5 个新测试文件全绿。
 
 - [ ] **Step 4: 只落基线，不改生产代码**
 
@@ -165,7 +167,7 @@ runner 必须保存 pytest 退出码、输出原文、排序后的 `FAILED tests
 .venv/Scripts/python.exe tests/manual/pipelineSplitLive.py --scenario all --output artifacts/pipeline-split/P0-live.json
 ```
 
-Expected: `ok=true`、`failures=[]`、ERROR=0、外部根指纹不变；既存失败如实保留并登记，不修改生产代码来掩盖。
+Expected: `ok=true`、`failures=[]`、启动 ERROR=0、非预期 ERROR=0、外部根指纹不变；既存失败如实保留并登记，不修改生产代码来掩盖。
 
 - [ ] **Step 7: 验证基线**
 
@@ -191,7 +193,7 @@ Expected: 全绿。
 - Create: `neurova/context/orchestrator_tools.py`
 - Modify: `neurova/context/orchestrator.py`
 - Modify: `neurova/tool_layers/skill_tools.py`
-- Test: `tests/unit/context/test_tool_surface_contracts.py`、`test_tool_catalog_stability.py`、`test_browserCapabilityIsWired.py`
+- Test: `tests/unit/context/test_tool_surface_contracts.py`、`test_tool_catalog_stability.py`、`test_browserCapabilityIsWired.py`、`tests/unit/context/test_tool_search_budget.py`
 
 **Interfaces:**
 - Consumes: `ContextOrchestrator._agent`、tool router、skill registry、MCP/workflow、tool search。
@@ -224,7 +226,7 @@ Expected: `orchestrator_tools` 尚不存在或 owner 不匹配。
 - [ ] **Step 4: 专项验证**
 
 ```bash
-.venv/Scripts/python.exe -m pytest tests/unit/context/test_tool_surface_contracts.py tests/unit/context/test_tool_catalog_stability.py tests/unit/context/test_browserCapabilityIsWired.py tests/unit/context/test_orchestrator_layout.py -q
+.venv/Scripts/python.exe -m pytest tests/unit/context/test_tool_surface_contracts.py tests/unit/context/test_tool_catalog_stability.py tests/unit/context/test_browserCapabilityIsWired.py tests/unit/context/test_tool_search_budget.py tests/unit/context/test_orchestrator_layout.py -q
 ```
 
 Expected: 全绿；工具顺序、白名单、可见性、search compaction 不变。
@@ -242,25 +244,29 @@ Expected: 全绿；工具顺序、白名单、可见性、search compaction 不�
 ## Task 2: 拆出 Chat 附件与视觉轮
 
 **Files:**
-- Create: `neurova/agent/chat_attachments.py`
+- Create: `neurova/agent/chat_context.py`、`neurova/agent/chat_attachments.py`
 - Modify: `neurova/agent/chat_pipeline.py`
-- Test: `tests/unit/test_chat_attachment_inject.py`、`tests/unit/agent/test_attachment_handle_injection.py`、`test_audioAttachmentTranscriptReachesTheTurn.py`、`test_videoAttachmentReachesTheTurn.py`
+- Test: `tests/unit/test_chat_attachment_inject.py`、`tests/unit/agent/test_attachment_handle_injection.py`、`test_audioAttachmentTranscriptReachesTheTurn.py`、`test_videoAttachmentReachesTheTurn.py`、`tests/unit/llm/test_requestTypeCapabilityMappingSingleSource.py`
 
 **Interfaces:**
 - Consumes: `ChatContext`、attachment_turn_injection、files_api、ASR、vision routing overlay。
-- Produces: `ChatAttachmentMixin`、附件 notice 与类型常量再导出。
+- Produces: `ChatContext` 独立 owner、`ChatAttachmentMixin`、附件 notice 与类型常量再导出。
 
 - [ ] **Step 1: 写 owner 红灯**
 
 ```python
 def testAttachmentMethodsMoveWithoutLosingPatchSeam(monkeypatch):
     facade = import_module("neurova.agent.chat_pipeline")
+    contextOwner = import_module("neurova.agent.chat_context")
+    assert facade.ChatContext is contextOwner.ChatContext
     assert ChatPipeline._step_inject_attachments.__module__.endswith("chat_attachments")
     pipeline = object.__new__(ChatPipeline)
     monkeypatch.setattr(pipeline, "_read_attachment_bytes", lambda _fid: b"probe")
     assert pipeline._read_attachment_bytes("fid") == b"probe"
-    monkeypatch.setattr(facade, "composeUnparseableAttachmentNotice", lambda *_args: "patched")
-    assert facade.composeUnparseableAttachmentNotice("bad") == "patched"
+    monkeypatch.setattr(facade, "composeUnparseableAttachmentNotice", lambda **_kwargs: "patched")
+    attachment = {"file_id": "file_abc123", "filename": "memory.db", "file_type": "file"}
+    text, _ = pipeline._inject_attachments_into_input("看看", [attachment])
+    assert "patched" in text
 ```
 
 - [ ] **Step 2: 实证红灯**
@@ -273,7 +279,11 @@ Expected: 方法仍在 `chat_pipeline`。
 
 - [ ] **Step 3: 机械迁移**
 
-迁入：`_step_inject_attachments`、`_extractAttachmentFrames`、`_resolveAttachmentFrames`、`_transcribeAttachmentAudio`、`_resolveAttachmentTranscripts`、`_flush_vision_attachments`、`_apply_image_retention`、`_resolveImageKeepWindow`、`_current_model_name`、`_maybe_activate_vision_routing`、`_clear_vision_routing`、`_read_attachment_bytes`、`_inject_attachments_into_input`、`_apply_vision_attachments`。模块级 `composeUnparseableAttachmentNotice` 迁到 `chat_attachments.py`；`AUDIO_ATTACHMENT_FILE_TYPES`、`MEDIA_ATTACHMENT_FILE_TYPES`、`_visionImagePart` 继续以既有 `attachment_turn_injection.py` 为唯一 owner，`chat_attachments.py` 与 façade 只再导出，不复制集合或函数。
+先将 `ChatContext` 原样迁入 `chat_context.py`，façade `from neurova.agent.chat_context import ChatContext as ChatContext` 再导出同一类；所有 chat mixin 从 owner 导入，禁止字符串注解或 façade 循环 import。`ChatContext.__module__` 是唯一允许变化的类型元数据，字段、默认值、dataclass 行为与旧 import 路径必须不变。
+
+迁入 `ChatAttachmentMixin`：`_step_inject_attachments`、`_extractAttachmentFrames`、`_resolveAttachmentFrames`、`_transcribeAttachmentAudio`、`_resolveAttachmentTranscripts`、`_flush_vision_attachments`、`_apply_image_retention`、`_resolveImageKeepWindow`、`_current_model_name`、`_maybe_activate_vision_routing`、`_clear_vision_routing`、`_read_attachment_bytes`、`_inject_attachments_into_input`、`_apply_vision_attachments`。模块级 `composeUnparseableAttachmentNotice` 迁到 `chat_attachments.py`，façade 再导出同一函数；`AUDIO_ATTACHMENT_FILE_TYPES`、`MEDIA_ATTACHMENT_FILE_TYPES`、`_visionImagePart` 继续以既有 `attachment_turn_injection.py` 为唯一 owner，`chat_attachments.py` 与 façade 只再导出，不复制集合或函数。
+
+`chat_pipeline.py` 保留薄方法 `_composeAttachmentNotice(self, **kwargs)`，函数体只读 façade 当前 `composeUnparseableAttachmentNotice(**kwargs)`；`_inject_attachments_into_input` 的唯一兼容归一化是把直接模块调用改为 `self._composeAttachmentNotice(...)`。这样真实迁移方法仍响应 façade monkeypatch，且 mixin 不 import façade。
 
 - [ ] **Step 4: 专项验证**
 
@@ -285,7 +295,7 @@ Expected: 文本、图片、音频、视频注入和视觉 token 清理全绿。
 
 - [ ] **Step 5: A/B 与活验**
 
-A/B 点名 `chat_pipeline.py`、`chat_attachments.py`。真实 HTTP 上传一个文本附件和一张图片，确认正文进入模型上下文、图片保留策略不变、轮末无视觉路由泄漏。
+A/B 点名 `chat_pipeline.py`、`chat_context.py`、`chat_attachments.py`。真实 HTTP 上传一个文本附件和一张图片，确认正文进入模型上下文、图片保留策略不变、轮末无视觉路由泄漏。
 
 - [ ] **Step 6: 更新棘轮与审查**
 
@@ -346,7 +356,7 @@ Expected: 严格变小、溢出只重试一次、冷却持久化、子代理软�
 **Files:**
 - Create: `neurova/post_chat_core.py`、`neurova/post_chat_response.py`、`neurova/post_chat_contracts.py`
 - Modify: `neurova/post_chat_pipeline.py`
-- Test: `tests/unit/core/test_post_chat_pipeline_bugfix.py`、`tests/unit/agent/test_post_chat_p0_latency_observability.py`
+- Test: `tests/unit/core/test_post_chat_pipeline_bugfix.py`、`tests/unit/agent/test_post_chat_p0_latency_observability.py`、`tests/unit/memory/test_memory_distiller.py`、`tests/unit/core/test_step_996_wiring.py`、`tests/unit/memory/test_memory_temperature_update.py`
 
 **Interfaces:**
 - Consumes: `_step_results_ctx`、`_bg_tasks`、`_bg_errors`、core.metrics、voice pipeline、growth。
@@ -374,7 +384,7 @@ def testCoreStateStaysFacadeAndProcessMoves():
 - [ ] **Step 4: 专项验证**
 
 ```bash
-.venv/Scripts/python.exe -m pytest tests/unit/core/test_post_chat_pipeline_bugfix.py tests/unit/agent/test_post_chat_p0_latency_observability.py tests/unit/agent/test_post_chat_pipeline_layout.py -q
+.venv/Scripts/python.exe -m pytest tests/unit/core/test_post_chat_pipeline_bugfix.py tests/unit/agent/test_post_chat_p0_latency_observability.py tests/unit/memory/test_memory_distiller.py tests/unit/core/test_step_996_wiring.py tests/unit/memory/test_memory_temperature_update.py tests/unit/agent/test_post_chat_pipeline_layout.py -q
 ```
 
 Expected: 并发步骤结果隔离、后台 kill switch、任务回收、两波响应路径全绿。
@@ -504,7 +514,7 @@ Expected: 命令短路、门控拒答、工具单次执行与失败反馈全绿�
 **Files:**
 - Create: `neurova/agent/chat_retrieval.py`、`neurova/agent/chat_knowledge.py`
 - Modify: `neurova/agent/chat_pipeline.py`
-- Test: `tests/unit/agent/test_pipeline_adaptive_rag.py`、`test_ekb_retrieval_wiring.py`、`test_derivationReachesTurnMetadata.py`、`tests/unit/context/test_build_context_with_pool.py`
+- Test: `tests/unit/agent/test_pipeline_adaptive_rag.py`、`test_ekb_retrieval_wiring.py`、`test_derivationReachesTurnMetadata.py`、`tests/unit/context/test_build_context_with_pool.py`、`tests/unit/channels/test_channelVoiceContextReachesTheTurn.py`
 
 **Interfaces:**
 - Consumes: retrieval chain、ContextOrchestrator、citation、EKB、turnScopeContext。
@@ -529,12 +539,12 @@ def testRetrievalResolvesScopeOnce():
 
 - [ ] **Step 3: 机械迁移**
 
-`ChatRetrievalMixin`：`_init_memory_retrieval_chain`、`_factDomain`、`_retrievalMetadata`、`_step_retrieve_and_build_context`、`_ambiguityGuidance`、`_retrieve_memories`、`_active_memory_escalation`、`_adaptive_second_retrieval`、`_memory_key`、`_decompose_query`、`_rewrite_query`。`ChatKnowledgeMixin`：`_recordKnowledgeLineage`、`_recordExplicitToolOutcome`、`_recordKnowledgeCitations`、`_recordKnowledgeCostInputs`、`_retrieve_crystallized_patterns`、`_retrieve_ekb_experience`。模块级 `_adaptive_retrieval_enabled`、`_parse_sub_queries`、`_active_memory_enabled`、`_compilePastSeekingPattern`、`_is_past_seeking` 归 retrieval；`_PAST_SEEKING_PATTERN` 是检索单例状态，也归 retrieval，façade 再导出同一对象。
+`ChatRetrievalMixin`：`_init_memory_retrieval_chain`、`_factDomain`、`_retrievalMetadata`、`_step_retrieve_and_build_context`、`_ambiguityGuidance`、`_retrieve_memories`、`_active_memory_escalation`、`_adaptive_second_retrieval`、`_memory_key`、`_decompose_query`、`_rewrite_query`。`ChatKnowledgeMixin`：`_recordKnowledgeLineage`、`_recordExplicitToolOutcome`、`_recordKnowledgeCitations`、`_recordKnowledgeCostInputs`、`_retrieve_crystallized_patterns`、`_retrieve_ekb_experience`。模块级 `_adaptive_retrieval_enabled`、`_parse_sub_queries`、`_active_memory_enabled`、`_compilePastSeekingPattern`、`_is_past_seeking` 归 retrieval；`_PAST_SEEKING_PATTERN` 也归 retrieval 且只在 owner 内重绑，façade 不保留会失同步的别名（Task 0 已核实零外部消费者）。
 
 - [ ] **Step 4: 专项验证**
 
 ```bash
-.venv/Scripts/python.exe -m pytest tests/unit/agent/test_pipeline_adaptive_rag.py tests/unit/agent/test_ekb_retrieval_wiring.py tests/unit/agent/test_derivationReachesTurnMetadata.py tests/unit/context/test_build_context_with_pool.py tests/unit/agent/test_chat_pipeline_layout.py -q
+.venv/Scripts/python.exe -m pytest tests/unit/agent/test_pipeline_adaptive_rag.py tests/unit/agent/test_ekb_retrieval_wiring.py tests/unit/agent/test_derivationReachesTurnMetadata.py tests/unit/context/test_build_context_with_pool.py tests/unit/channels/test_channelVoiceContextReachesTheTurn.py tests/unit/agent/test_chat_pipeline_layout.py -q
 ```
 
 Expected: scope 单点、首查失败保留、adaptive 合并、citation/lineage 全绿。
@@ -734,7 +744,7 @@ A/B 点名 `orchestrator.py`、`orchestrator_budget.py`、`orchestrator_fold.py`
 **Files:**
 - Create: `neurova/context/orchestrator_assembly.py`、`neurova/context/orchestrator_reflection.py`、`neurova/context/orchestrator_prompt.py`、`neurova/context/orchestrator_runtime.py`
 - Modify: `neurova/context/orchestrator.py`
-- Test: `tests/unit/context/test_build_context_with_pool.py`、`test_context_orchestrator_with_pool.py`、`test_turn_session_identity.py`、`tests/unit/test_current_time_injection.py`、`test_promptContractSingleSource.py`
+- Test: `tests/unit/context/test_build_context_with_pool.py`、`test_context_orchestrator_with_pool.py`、`test_turn_session_identity.py`、`tests/unit/test_current_time_injection.py`、`test_promptContractSingleSource.py`、`tests/unit/evolution/test_singlePresentationAccountGuard.py`、`tests/unit/voice/test_voiceContextInjectionSingleSource.py`
 
 **Interfaces:**
 - Consumes: 前三个 Context mixin、processor_pipeline、builder/injector、pool registry、turn_context。
@@ -762,7 +772,7 @@ def testBuildContextMovesButSignatureStays():
 - [ ] **Step 4: 专项验证**
 
 ```bash
-.venv/Scripts/python.exe -m pytest tests/unit/context/test_build_context_with_pool.py tests/unit/context/test_context_orchestrator_with_pool.py tests/unit/context/test_turn_session_identity.py tests/unit/test_current_time_injection.py tests/unit/context/test_promptContractSingleSource.py tests/unit/context/test_orchestrator_layout.py -q
+.venv/Scripts/python.exe -m pytest tests/unit/context/test_build_context_with_pool.py tests/unit/context/test_context_orchestrator_with_pool.py tests/unit/context/test_turn_session_identity.py tests/unit/test_current_time_injection.py tests/unit/context/test_promptContractSingleSource.py tests/unit/evolution/test_singlePresentationAccountGuard.py tests/unit/voice/test_voiceContextInjectionSingleSource.py tests/unit/context/test_orchestrator_layout.py -q
 ```
 
 Expected: system 段序、身份不新增参数、时间注入、pool 构建全绿。
@@ -822,7 +832,7 @@ A/B 点名 `orchestrator_assembly.py`；失败集合零新增；无 Critical/Imp
 **Files:**
 - Create: `neurova/agent/chat_llm.py`、`neurova/agent/chat_streaming.py`、`neurova/agent/chat_finalization.py`、`neurova/agent/chat_lifecycle.py`
 - Modify: `neurova/agent/chat_pipeline.py`
-- Test: `tests/unit/agent/test_chat_pipeline.py`、`test_chat_stream_events.py`、`test_stream_usage.py`、`test_llm_retry_status_events.py`、`test_gateTerminationReasonReachesReply.py`、`test_failureLandingSingleSourceAcrossEntries.py`
+- Test: `tests/unit/agent/test_chat_pipeline.py`、`test_chat_stream_events.py`、`test_stream_usage.py`、`test_llm_retry_status_events.py`、`test_gateTerminationReasonReachesReply.py`、`test_failureLandingSingleSourceAcrossEntries.py`、`tests/unit/context/test_provider_cache_truth_wiring_90.py`
 
 **Interfaces:**
 - Consumes: Loop、LLMClient、continuation/legacy、usage、MemCore、PostChat、trace、hooks。
@@ -851,7 +861,7 @@ def testChatSpineStaysFacadeAndDomainsMove():
 - [ ] **Step 4: 专项验证**
 
 ```bash
-.venv/Scripts/python.exe -m pytest tests/unit/agent/test_chat_pipeline.py tests/unit/agent/test_chat_stream_events.py tests/unit/agent/test_stream_usage.py tests/unit/agent/test_llm_retry_status_events.py tests/unit/agent/test_gateTerminationReasonReachesReply.py tests/unit/agent/test_failureLandingSingleSourceAcrossEntries.py tests/unit/agent/test_chat_pipeline_layout.py -q
+.venv/Scripts/python.exe -m pytest tests/unit/agent/test_chat_pipeline.py tests/unit/agent/test_chat_stream_events.py tests/unit/agent/test_stream_usage.py tests/unit/agent/test_llm_retry_status_events.py tests/unit/agent/test_gateTerminationReasonReachesReply.py tests/unit/agent/test_failureLandingSingleSourceAcrossEntries.py tests/unit/context/test_provider_cache_truth_wiring_90.py tests/unit/agent/test_chat_pipeline_layout.py -q
 ```
 
 Expected: 流式事件、usage 不双记、重试状态、失败轮单 assistant、公开结果字段全绿。
@@ -913,7 +923,7 @@ Expected: compileall、pyflakes undefined-name、全模块 import 三项通过�
 .venv/Scripts/python.exe scripts/ci/perf_gate.py
 ```
 
-Expected: live JSON 为 `ok=true`、`failures=[]`、启动/请求 ERROR=0、自启进程已回收、外部根指纹不变；`hot-path-file-size` 的 chat/post 字节门通过。perf 门读取的是 `path.stat().st_size` 字节数，不是墙钟或 `cpu_ms`。
+Expected: live JSON 为 `ok=true`、`failures=[]`、启动 ERROR=0、非预期 ERROR=0、预期错误精确匹配、自启进程已回收、外部根指纹不变；`hot-path-file-size` 的 chat/post 字节门通过。perf 门读取的是 `path.stat().st_size` 字节数，不是墙钟或 `cpu_ms`。
 
 - [ ] **Step 5: 独立审查**
 
@@ -988,9 +998,13 @@ Expected: live JSON 为 `ok=true`、`failures=[]`、启动/请求 ERROR=0、自�
 
 ### B.1 保留 façade
 
-- `ChatContext` 全部字段。
+- `ChatContext` 从 `chat_context.py` 再导出同一类；全部字段不迁 façade。
 - `__init__`、`execute`、`_execute_steps`。
 - 属性：`config`、`memory_agent`、`context_orchestrator`、`tool_memory`、`skill_manager`、`tool_synthesizer`、`unified_retriever`、`crystallizer`、`crystallized_experience_manager`、`trace_manager`、`loop`、`llm_client`、`tool_executor`、`tool_execution_manager`、`memory_retrieval_chain`、`post_chat_pipeline`、`idle_tracker`、`session_manager`、`_trajectory_recorder`、`session_sync_manager`。
+
+### B.1b `chat_context.py`
+
+`ChatContext` 全部字段、默认值、dataclass 装饰与类型注解。
 
 ### B.2 `chat_lifecycle.py`
 
@@ -1010,7 +1024,7 @@ Expected: live JSON 为 `ok=true`、`failures=[]`、启动/请求 ERROR=0、自�
 
 ### B.6 `chat_retrieval.py`
 
-`_init_memory_retrieval_chain`、`_factDomain`、`_retrievalMetadata`、`_step_retrieve_and_build_context`、`_ambiguityGuidance`、`_retrieve_memories`、`_active_memory_escalation`、`_adaptive_second_retrieval`、`_memory_key`、`_decompose_query`、`_rewrite_query`；模块级 `_adaptive_retrieval_enabled`、`_parse_sub_queries`、`_active_memory_enabled`、`_compilePastSeekingPattern`、`_is_past_seeking`、`_PAST_SEEKING_PATTERN`。
+`_init_memory_retrieval_chain`、`_factDomain`、`_retrievalMetadata`、`_step_retrieve_and_build_context`、`_ambiguityGuidance`、`_retrieve_memories`、`_active_memory_escalation`、`_adaptive_second_retrieval`、`_memory_key`、`_decompose_query`、`_rewrite_query`；模块级 `_adaptive_retrieval_enabled`、`_parse_sub_queries`、`_active_memory_enabled`、`_compilePastSeekingPattern`、`_is_past_seeking`、`_PAST_SEEKING_PATTERN`。`_PAST_SEEKING_PATTERN` 只在 owner 内重绑，façade 不保留会失同步的别名；Task 0 已核实全仓零外部消费者。
 
 ### B.6b `chat_knowledge.py`
 
@@ -1093,7 +1107,7 @@ Expected: live JSON 为 `ok=true`、`failures=[]`、启动/请求 ERROR=0、自�
 | `_TOOL_PAYLOAD_*`、`_TOOL_RESULT_*`、`_WINDOW_SHARE_OF_POOL_BUDGET`、`_RECALL_*`、`_FOLD_TARGET_*`、`_CACHE_PROFILE_*` | façade 类 | budget/fold/window 经 `self` 读取，不复制阈值 |
 | `_THINKING_DIRECTIVES`、`_TRUNCATED_FINISH_REASONS` | `chat_llm.py` | façade 再导出；Task 0 逐个核实 patch，若存在旧 patch 则保留 façade 薄入口读 façade 当前符号 |
 | `_COMPACT_TOOL_KEEP_RECENT`、`_COOLDOWN_REPLAY_LIMIT` | `chat_compaction.py` | façade 再导出；compaction 方法读 owner，旧 patch 按 Task 0 矩阵处理 |
-| `_PAST_SEEKING_PATTERN` | `chat_retrieval.py` | façade 再导出同一懒单例；compile/reset 只经 owner helper |
+| `_PAST_SEEKING_PATTERN` | `chat_retrieval.py` | 全仓零外部消费者；façade 不保留会失同步的别名，compile/reset 只经 owner helper |
 | `AUDIO_ATTACHMENT_FILE_TYPES`、`MEDIA_ATTACHMENT_FILE_TYPES`、`_visionImagePart` | 既有 `attachment_turn_injection.py` | façade 与 `chat_attachments.py` 只再导出，不复制集合/函数 |
 | `VOICE_CONTEXT_KEY` | 既有 `voice_context_module.py` | 按真实消费方保留导入，不迁入 mixin |
 | `_ADMIN_OWNER_TTL_SECONDS`、`_adminOwnerCache` | `post_chat_pipeline.py` | owner 解析函数留在 façade，缓存不复制 |

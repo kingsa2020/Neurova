@@ -117,7 +117,8 @@ neurova/context/
 
 ```text
 neurova/agent/
-├── chat_pipeline.py                # ChatContext、构造、属性、execute/_execute_steps，目标 <=500 行
+├── chat_pipeline.py                # ChatContext 兼容再导出、构造、属性、execute/_execute_steps，目标 <=500 行
+├── chat_context.py                 # ChatContext 唯一类型 owner，字段与动态字段不变
 ├── chat_lifecycle.py               # 轮次收尾、失败落点、会话恢复、同步
 ├── chat_preflight.py               # 命令、hook、actionability、security
 ├── chat_tooling.py                 # 工具反射、技能获取/合成、成败反馈
@@ -166,7 +167,7 @@ neurova/
 
 | 状态/符号 | 唯一 owner | façade 兼容方式 |
 |---|---|---|
-| `ChatContext` | `chat_pipeline.py` | 不迁 |
+| `ChatContext` | `chat_context.py` | façade 再导出同一类；旧 import 路径不变，`__module__` 变更属显式契约归一 |
 | `_compactionCooldowns` | `ChatPipeline` 实例 | 不迁 |
 | `_step_results_ctx` | `PostChatPipeline` 类 | 不迁 |
 | `_bg_tasks/_bg_errors` | `PostChatPipeline` 实例 | 不迁 |
@@ -192,6 +193,7 @@ neurova/
 | `patch("neurova.post_chat_pipeline.run_skill_evolution_pass")` | façade 再导出，RSI 调用经 façade 薄方法 |
 | `patch("neurova.post_chat_pipeline.resolveSessionOwner")` | session mixin 调 `self._resolveSessionOwner(metadata)`；薄方法读 façade 当前函数 |
 | `StepStatus/StepResult` 构造 | mixin 从 `post_chat_contracts` 导入同一类型，不 import façade |
+| `ChatContext` 注解 | mixin 从 `chat_context` 导入同一类；façade 再导出，禁止 mixin import façade 或改字符串注解 |
 | `patch("_adminOwnerId")` | owner 函数留 façade，`_resolveSessionOwner` 仍读当前全局，测试与生产导入不变 |
 | 直接 import `_VECTOR_CACHES` | 同一对象再导出；生产消费方改到 owner |
 | 源码字符串/AST 守卫 | 改读真实 owner 方法源码；不得留指向 façade 的假引用 |
@@ -226,7 +228,7 @@ neurova/
 - 共享文件 A/B 只替换本阶段点名文件，`finally` 恢复当前内容，比较 `FAILED tests/` 集合。
 - 不删除旧实现直到新 owner 被所有生产消费方接通且回归通过。
 - 发现循环导入时优先恢复懒 import；不得靠吞异常掩盖。
-- 真实活验使用临时数据根、隔离成本库与 mock LLM（不产生付费调用）、空 MCP 配置；预置外部根前后指纹不变。
+- 真实活验使用临时数据根、隔离成本库与 mock LLM（不产生付费调用）、空 MCP 配置；runner 必须先清除继承的数据/成本/RSI/evolution 路径环境变量，再创建本轮临时根并核对生产解析根；预置外部根前后指纹不变。
 - Windows 临时库句柄导致清理失败时如实记录，进程退出后只清理本轮精确临时根。
 
 ## 11. 最终验收
