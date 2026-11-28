@@ -24,6 +24,22 @@ import time
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from neurova.core.logger import get_logger
+from neurova.core.env_registry import (
+    ALIBABA1688_KEY_NAMES,
+    AMAZON_ADS_KEY_NAMES,
+    AMAZON_SP_KEY_NAMES,
+    COMMERCE_KEY_NAMES,
+    DOUYIN_ECOM_KEY_NAMES,
+    IMAGE_KEY_NAMES,
+    JD_KEY_NAMES,
+    PDD_KEY_NAMES,
+    PUBLISH_KEY_NAMES,
+    TAOBAO_KEY_NAMES,
+    TIKTOK_SHOP_KEY_NAMES,
+    VIDEO_KEY_NAMES,
+    XHS_KEY_NAMES,
+    XIANYU_KEY_NAMES,
+)
 from neurova.core.lazy_singleton import lazySingleton
 
 if TYPE_CHECKING:
@@ -69,37 +85,6 @@ PUBLISH_PLATFORMS: Dict[str, str] = {
     "bilibili": "B站",
     "tiktok": "TikTok",
     "xiaohongshu": "小红书",
-}
-
-# ==================== SecretStore Key 命名映射 ====================
-
-IMAGE_KEY_NAMES: Dict[str, List[str]] = {
-    "comfyui": [],
-    "openai": ["NEUROVA_IMAGE_OPENAI_KEY", "NEUROVA_OPENAI_API_KEY"],
-    "kling": ["NEUROVA_IMAGE_KLING_KEY", "NEUROVA_KLING_API_KEY"],
-    "jimeng": ["NEUROVA_IMAGE_JIMENG_KEY", "NEUROVA_JIMENG_API_KEY"],
-    "wanx": ["NEUROVA_IMAGE_WANX_KEY", "NEUROVA_WANX_API_KEY", "NEUROVA_DASHSCOPE_API_KEY"],
-    "stability": ["NEUROVA_IMAGE_STABILITY_KEY", "NEUROVA_STABILITY_API_KEY"],
-}
-
-VIDEO_KEY_NAMES: Dict[str, List[str]] = {
-    "kling": ["NEUROVA_VIDEO_KLING_KEY", "NEUROVA_KLING_API_KEY"],
-    "jimeng": ["NEUROVA_VIDEO_JIMENG_KEY", "NEUROVA_JIMENG_API_KEY"],
-    "runway": ["NEUROVA_VIDEO_RUNWAY_KEY", "NEUROVA_RUNWAY_API_KEY"],
-    "pika": ["NEUROVA_VIDEO_PIKA_KEY", "NEUROVA_PIKA_API_KEY"],
-    "comfyui": [],
-}
-
-COMMERCE_KEY_NAMES: Dict[str, List[str]] = {
-    "shein": ["NEUROVA_SHEIN_API_KEY"],
-}
-
-PUBLISH_KEY_NAMES: Dict[str, List[str]] = {
-    "douyin": ["NEUROVA_DOUYIN_ACCESS_TOKEN"],
-    "kuaishou": ["NEUROVA_KUAISHOU_ACCESS_TOKEN"],
-    "bilibili": ["NEUROVA_BILIBILI_ACCESS_TOKEN"],
-    "tiktok": ["NEUROVA_TIKTOK_ACCESS_TOKEN"],
-    "xiaohongshu": ["NEUROVA_XIAOHONGSHU_ACCESS_TOKEN"],
 }
 
 # ==================== 亚马逊开放平台（SP-API）常量 ====================
@@ -154,12 +139,6 @@ AMAZON_SP_REPORT_TYPES: List[Dict[str, str]] = [
     {"value": "GET_BRAND_ANALYTICS_SEARCH_TERMS_REPORT", "label": "品牌分析-搜索词报表"},
 ]
 
-AMAZON_SP_KEY_NAMES: Dict[str, List[str]] = {
-    "refresh_token": ["NEUROVA_AMAZON_SP_REFRESH_TOKEN"],
-    "client_id": ["NEUROVA_AMAZON_SP_CLIENT_ID"],
-    "client_secret": ["NEUROVA_AMAZON_SP_CLIENT_SECRET"],
-}
-
 # Amazon Ads API — 独立于 SP-API 的广告开放平台（advertising.amazon.com）
 # 认证：LWA client_credentials，scope=advertising::campaign_management
 # 请求头：Authorization Bearer + Amazon-Advertising-API-ClientId + Amazon-Advertising-API-Scope(profileId)
@@ -167,11 +146,6 @@ AMAZON_ADS_REGIONS: Dict[str, str] = {
     "na": "https://advertising-api.amazon.com",
     "eu": "https://advertising-api-eu.amazon.com",
     "fe": "https://advertising-api-fe.amazon.com",
-}
-
-AMAZON_ADS_KEY_NAMES: Dict[str, List[str]] = {
-    "client_id": ["NEUROVA_AMAZON_ADS_CLIENT_ID"],
-    "client_secret": ["NEUROVA_AMAZON_ADS_CLIENT_SECRET"],
 }
 
 AMAZON_ADS_METRIC_COLUMNS: Dict[str, str] = {
@@ -206,48 +180,18 @@ AMAZON_ADS_METRIC_COLUMNS: Dict[str, str] = {
 
 TAOBAO_GATEWAY_URL = "https://eco.taobao.com/router/rest"
 TAOBAO_OAUTH_TOKEN_URL = "https://oauth.taobao.com/token"
-TAOBAO_KEY_NAMES: Dict[str, List[str]] = {
-    "app_key": ["NEUROVA_TAOBAO_APP_KEY"],
-    "app_secret": ["NEUROVA_TAOBAO_APP_SECRET"],
-    "access_token": ["NEUROVA_TAOBAO_ACCESS_TOKEN"],
-    "refresh_token": ["NEUROVA_TAOBAO_REFRESH_TOKEN"],
-}
 
 JD_GATEWAY_URL = "https://api.jd.com/routerjson"
 JD_OAUTH_TOKEN_URL = "https://open-oauth.jd.com/oauth2/token"
-JD_KEY_NAMES: Dict[str, List[str]] = {
-    "app_key": ["NEUROVA_JD_APP_KEY"],
-    "app_secret": ["NEUROVA_JD_APP_SECRET"],
-    "access_token": ["NEUROVA_JD_ACCESS_TOKEN"],
-    "refresh_token": ["NEUROVA_JD_REFRESH_TOKEN"],
-}
 
 PDD_GATEWAY_URL = "https://gw-api.pinduoduo.com/api/router"
 PDD_OAUTH_TOKEN_URL = "https://open-api.pinduoduo.com/oauth/token"
-PDD_KEY_NAMES: Dict[str, List[str]] = {
-    "client_id": ["NEUROVA_PDD_CLIENT_ID"],
-    "client_secret": ["NEUROVA_PDD_CLIENT_SECRET"],
-    "access_token": ["NEUROVA_PDD_ACCESS_TOKEN"],
-    "refresh_token": ["NEUROVA_PDD_REFRESH_TOKEN"],
-}
 
 DOUYIN_ECOM_GATEWAY_URL = "https://openapi-fxg.jinritemai.com"
 DOUYIN_ECOM_OAUTH_REFRESH_URL = "https://openapi-fxg.jinritemai.com/oauth2/refresh_token"
-DOUYIN_ECOM_KEY_NAMES: Dict[str, List[str]] = {
-    "app_key": ["NEUROVA_DOUYIN_ECOM_APP_KEY"],
-    "app_secret": ["NEUROVA_DOUYIN_ECOM_APP_SECRET"],
-    "access_token": ["NEUROVA_DOUYIN_ECOM_ACCESS_TOKEN"],
-    "refresh_token": ["NEUROVA_DOUYIN_ECOM_REFRESH_TOKEN"],
-}
 
 TIKTOK_SHOP_GATEWAY_URL = "https://open-api.tiktokglobalshop.com"
 TIKTOK_SHOP_TOKEN_REFRESH_PATH = "/api/v2/token/refresh"
-TIKTOK_SHOP_KEY_NAMES: Dict[str, List[str]] = {
-    "app_key": ["NEUROVA_TIKTOK_SHOP_APP_KEY"],
-    "app_secret": ["NEUROVA_TIKTOK_SHOP_APP_SECRET"],
-    "access_token": ["NEUROVA_TIKTOK_SHOP_ACCESS_TOKEN"],
-    "refresh_token": ["NEUROVA_TIKTOK_SHOP_REFRESH_TOKEN"],
-}
 
 # 五平台独立广告系统（与电商开放网关不互通，需各自单独接入）
 CN_AD_PLATFORM_HINTS: Dict[str, str] = {
@@ -841,28 +785,9 @@ _cn_client_instances: Dict[str, Any] = {}
 # 以下 MD5/SHA1 签名均为平台协议强制算法（验签用途），非加密用途。
 
 ALIBABA1688_GATEWAY_URL = "https://gw.open.1688.com/openapi"
-ALIBABA1688_KEY_NAMES: Dict[str, List[str]] = {
-    "app_key": ["NEUROVA_1688_API_KEY", "NEUROVA_1688_APP_KEY"],
-    "app_secret": ["NEUROVA_1688_API_SECRET", "NEUROVA_1688_APP_SECRET"],
-    "access_token": ["NEUROVA_1688_ACCESS_TOKEN"],
-    "refresh_token": ["NEUROVA_1688_REFRESH_TOKEN"],
-}
 
 XHS_GATEWAY_URL = "https://ark.xiaohongshu.com/ark/open_api/v3/common_controller"
 XHS_VERSION = "2.0"
-XHS_KEY_NAMES: Dict[str, List[str]] = {
-    "app_key": ["NEUROVA_XIAOHONGSHU_API_KEY", "NEUROVA_XIAOHONGSHU_APP_KEY"],
-    "app_secret": ["NEUROVA_XIAOHONGSHU_APP_SECRET"],
-    "access_token": ["NEUROVA_XIAOHONGSHU_ACCESS_TOKEN"],
-    "refresh_token": ["NEUROVA_XIAOHONGSHU_REFRESH_TOKEN"],
-}
-
-XIANYU_KEY_NAMES: Dict[str, List[str]] = {
-    "app_key": ["NEUROVA_XIANYU_API_KEY", "NEUROVA_XIANYU_APP_KEY"],
-    "app_secret": ["NEUROVA_XIANYU_APP_SECRET"],
-    "access_token": ["NEUROVA_XIANYU_ACCESS_TOKEN"],
-    "refresh_token": ["NEUROVA_XIANYU_REFRESH_TOKEN"],
-}
 
 
 def _alibaba1688_sign(secret: str, path: str, params: Dict[str, Any]) -> str:

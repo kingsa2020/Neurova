@@ -58,12 +58,19 @@ describe('pollParkedResult', () => {
     expect(out.data.error).toBe('超过 park 上限')
   })
 
-  it('404 → 立即失败（park_id 过期）', async () => {
-    const fetch = vi.fn().mockRejectedValue({ response: { status: 404 } })
-    await expect(
-      pollParkedResult({ parkId: 'gone', pollAfterSec: 1, maxWaitSec: 10 },
-        { fetch: fetch as any, intervalMs: 1 }),
-    ).rejects.toThrow('不存在或已过期')
+  it('404 → 立即失败并保留原始异常', async () => {
+    const requestError = Object.assign(new Error('Request failed with status code 404'), {
+      response: { status: 404 },
+    })
+    const fetch = vi.fn().mockRejectedValue(requestError)
+    const polling = pollParkedResult(
+      { parkId: 'gone', pollAfterSec: 1, maxWaitSec: 10 },
+      { fetch: fetch as any, intervalMs: 1 },
+    )
+    await expect(polling).rejects.toThrow('park_id 不存在或已过期: gone')
+    const error = await polling.catch((caught: unknown) => caught)
+    expect(error).toBeInstanceOf(Error)
+    expect((error as Error & { cause?: unknown }).cause).toBe(requestError)
   })
 
   it('超限 → 诚实失败不无限挂起', async () => {

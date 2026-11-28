@@ -1,0 +1,8 @@
+{
+  "max_tracked_bytes": 73365830,
+  "scope": [
+    "audit-reports/",
+    "gui-test-screenshots/"
+  ],
+  "note": "2026-11-28 当前 Git 索引实测基线；只降不升，历史清理需另行显式授权"
+}

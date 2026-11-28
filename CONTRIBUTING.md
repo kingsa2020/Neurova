@@ -18,7 +18,7 @@ python start.py --chat
 python start.py --check
 ```
 
-环境要求：Python >= 3.10（`scripts/config.py` 强制）、Node.js 18+、`.env` 从 `.env.example` 复制。
+环境要求：Python >= 3.10（`scripts/config.py` 强制）、Node.js 22+、`.env` 从 `.env.example` 复制。
 
 > 重启**已在跑**的常驻服务（不是首次搭建）时先读 [AGENTS.md](AGENTS.md) §0 末尾两条：
 > 解释器必须用项目 `.venv`，且不要把自动化会话（AI 终端 / CI runner）的

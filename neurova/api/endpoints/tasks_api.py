@@ -21,7 +21,6 @@
 from neurova.core.logger import get_logger
 from neurova.api.endpoints._pydantic_compat import safe_model_dump  # s9: pydantic v1 兼容
 import os
-import threading
 import time
 import uuid
 from typing import Any, Dict, List, Optional
@@ -29,7 +28,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, HTTPException, Query
 from neurova.api.auth import get_current_user, Depends
 from pydantic import BaseModel, Field
-from neurova.core.atomic_io import loadJsonStore, saveJsonStore
+from neurova.core.atomic_io import json_store_mutation, loadJsonStore, path_lock, saveJsonStore
 from neurova.core.data_root import dataPath
 
 logger = get_logger(__name__)
@@ -124,7 +123,7 @@ _tasks_store: Dict[str, Dict[str, Any]] = {}
 
 
 def _load_store() -> None:
-    raw = loadJsonStore(_STORE_FILE, {})
+    raw = loadJsonStore(_STORE_FILE, {}, strict=True)
     _boards_store.update(raw.get("boards", {}) or {})
     _tasks_store.update(raw.get("tasks", {}) or {})
 
@@ -149,9 +148,7 @@ _load_store()
 # 编程式任务落点（语音纪要链 B4-8 的"办事转任务"消费口）
 # ---------------------------------------------------------------------------
 
-_taskWriteLock = threading.Lock()
-
-
+@json_store_mutation(lambda: _STORE_FILE)
 def createTaskFromVoiceMinutes(title: str, description: str,
                                sourceMeta: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """把语音纪要链判定的"办事"落成看板任务（B4-8 的任务终点）。
@@ -163,7 +160,7 @@ def createTaskFromVoiceMinutes(title: str, description: str,
     - 返回任务 dict（含 id）。store 写与端点同锁（进程内互斥，落盘即时）。
     """
     boardName = str((sourceMeta or {}).get("board_name") or "语音纪要")
-    with _taskWriteLock:
+    with path_lock(_STORE_FILE):
         board = next((b for b in _boards_store.values() if b.get("name") == boardName), None)
         if board is None:
             board = next(iter(_boards_store.values()), None)
@@ -209,6 +206,7 @@ def createTaskFromVoiceMinutes(title: str, description: str,
 
 
 @router.post("/boards", response_model=BoardInfo)
+@json_store_mutation(lambda: _STORE_FILE)
 async def create_board(body: BoardCreate):
     """创建看板"""
     board_id = str(uuid.uuid4())
@@ -258,6 +256,7 @@ async def list_board_tasks(board_id: str):
 
 
 @router.post("/boards/{board_id}/tasks", response_model=TaskInfo)
+@json_store_mutation(lambda: _STORE_FILE)
 async def create_task(board_id: str, body: TaskCreate):
     """创建任务"""
     board = _boards_store.get(board_id)
@@ -284,6 +283,7 @@ async def create_task(board_id: str, body: TaskCreate):
 
 
 @router.put("/tasks/{task_id}", response_model=TaskInfo)
+@json_store_mutation(lambda: _STORE_FILE)
 async def update_task(task_id: str, body: TaskUpdate):
     """更新任务"""
     task = _tasks_store.get(task_id)
@@ -298,6 +298,7 @@ async def update_task(task_id: str, body: TaskUpdate):
 
 
 @router.put("/tasks/{task_id}/move", response_model=TaskInfo)
+@json_store_mutation(lambda: _STORE_FILE)
 async def move_task(task_id: str, body: TaskMove):
     """移动任务"""
     task = _tasks_store.get(task_id)

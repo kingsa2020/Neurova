@@ -40,7 +40,7 @@ def _deadLetter(queue, message_id: str, channel: str, agent: str) -> int:
     )
     event = queue.claim(worker="test")
     assert event is not None
-    queue.nack(event.event_id, "boom")
+    queue.nack(event.event_id, "boom", claim_token=event.claim_token)
     return event.event_id
 
 

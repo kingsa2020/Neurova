@@ -7,9 +7,7 @@ import threading
 from pathlib import Path
 from typing import Any, Dict, List
 
-from neurova.core.logger import get_logger
-
-logger = get_logger(__name__)
+from neurova.core.atomic_io import atomic_write_text, path_lock
 
 
 class WorkflowJournal:
@@ -24,20 +22,26 @@ class WorkflowJournal:
         self._lock = threading.RLock()
 
     def append(self, row: Dict[str, Any]) -> None:
-        with self._lock:
+        """在路径锁内读改写整份 JSONL；崩溃不留半行，写失败向上抛。"""
+        with self._lock, path_lock(self.path):
+            self.path.parent.mkdir(parents=True, exist_ok=True)
             try:
-                self.path.parent.mkdir(parents=True, exist_ok=True)
-                with open(self.path, "a", encoding="utf-8") as fh:
-                    fh.write(json.dumps(row, ensure_ascii=False, default=str) + "\n")
-                    fh.flush()
-            except Exception as e:  # noqa: BLE001 - journal 故障不阻断执行
-                logger.warning("工作流 journal 落盘失败（run=%s）: %s", self.runId, e)
+                existing = self.path.read_text(encoding="utf-8", errors="replace")
+            except FileNotFoundError:
+                existing = ""
+            separator = "\n" if existing and not existing.endswith("\n") else ""
+            atomic_write_text(
+                self.path,
+                existing + separator + json.dumps(row, ensure_ascii=False, default=str) + "\n",
+            )
 
     def readRows(self) -> List[Dict[str, Any]]:
         rows: List[Dict[str, Any]] = []
-        if not self.path.exists():
-            return rows
-        for line in self.path.read_text(encoding="utf-8", errors="replace").splitlines():
+        with path_lock(self.path):
+            if not self.path.exists():
+                return rows
+            lines = self.path.read_text(encoding="utf-8", errors="replace").splitlines()
+        for line in lines:
             line = line.strip()
             if not line:
                 continue

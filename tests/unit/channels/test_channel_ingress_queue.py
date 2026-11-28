@@ -65,13 +65,13 @@ class TestEnqueueAndClaim:
         assert ev.message.message_id == "m1"
         # processing 中的消息不被二次 claim
         assert queue.claim(worker="w1") is None
-        queue.ack(ev.event_id)
+        queue.ack(ev.event_id, claim_token=ev.claim_token)
         assert queue.claim(worker="w1") is None, "ack 后不再投递"
 
     def test_nack_requeues_with_attempt(self, queue):
         queue.enqueue(_msg())
         ev = queue.claim(worker="w1")
-        queue.nack(ev.event_id)
+        queue.nack(ev.event_id, claim_token=ev.claim_token)
         ev2 = queue.claim(worker="w1")
         assert ev2 is not None
         assert ev2.attempt == 2, "nack 后重新入列且 attempt 递增"
@@ -81,7 +81,7 @@ class TestEnqueueAndClaim:
         q.enqueue(_msg(mid="dl1"))
         for _ in range(2):
             ev = q.claim(worker="w1")
-            q.nack(ev.event_id)
+            q.nack(ev.event_id, claim_token=ev.claim_token)
         assert q.claim(worker="w1") is None, "超过 max_attempts 进入 dead-letter"
         dead = q.list_dead_letters(agent_id="")
         assert len(dead) == 1 and dead[0]["message_id"] == "dl1"
@@ -90,7 +90,7 @@ class TestEnqueueAndClaim:
         q = ChannelIngressQueue(db_path=queue.db_path, max_attempts=1)
         q.enqueue(_msg(mid="dl2"))
         ev = q.claim(worker="w1")
-        q.nack(ev.event_id)
+        q.nack(ev.event_id, claim_token=ev.claim_token)
         assert q.list_dead_letters(agent_id="")
         eventIds = [row["id"] for row in q.list_dead_letters(agent_id="")]
         assert q.requeue_dead_letters(agent_id="", event_ids=eventIds) == 1
@@ -114,7 +114,7 @@ class TestEnqueueAndClaim:
         ):
             q.enqueue(_msg(mid=mid, channel=channel), agent_id=agent)
             event = q.claim(worker="w1")
-            q.nack(event.event_id, "boom")
+            q.nack(event.event_id, "boom", claim_token=event.claim_token)
 
         assert {row["message_id"] for row in q.list_dead_letters(agent_id="agent-a")} == {
             "a-feishu", "a-telegram"
@@ -142,6 +142,7 @@ class TestRestartRecovery:
         queue.close()  # 模拟崩溃：processing 无 ack
 
         q2 = ChannelIngressQueue(db_path=queue.db_path)
+        q2.lease_seconds = 0
         ev2 = q2.claim(worker="w2")
         assert ev2 is not None, "重启后遗留 processing 必须可重新 claim"
         assert ev2.message.message_id == "r1"

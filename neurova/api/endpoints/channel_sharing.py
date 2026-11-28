@@ -13,7 +13,7 @@
 
 from __future__ import annotations
 
-from neurova.core.atomic_io import loadJsonStore, saveJsonStore
+from neurova.core.atomic_io import json_store_mutation, loadJsonStore, saveJsonStore
 from neurova.core.logger import get_logger
 import copy
 import time
@@ -75,7 +75,7 @@ def _load_store() -> None:
     now = time.time()
     _sharing_config["created_at"] = now
     _sharing_config["updated_at"] = now
-    _sharing_config.update(loadJsonStore(_STORE_FILE, {}))
+    _sharing_config.update(loadJsonStore(_STORE_FILE, {}, strict=True))
 
 
 def _save_store() -> None:
@@ -201,6 +201,7 @@ async def get_channel_sharing_config():
 
 
 @router.post("/enable")
+@json_store_mutation(lambda: _STORE_FILE)
 async def enable_sharing():
     """启用渠道上下文共享"""
     _sharing_config["enabled"] = True
@@ -217,6 +218,7 @@ async def enable_sharing():
 
 
 @router.post("/disable")
+@json_store_mutation(lambda: _STORE_FILE)
 async def disable_sharing():
     """禁用渠道上下文共享，禁用后每个渠道的上下文将完全隔离"""
     _sharing_config["enabled"] = False
@@ -233,6 +235,7 @@ async def disable_sharing():
 
 
 @router.post("/channels")
+@json_store_mutation(lambda: _STORE_FILE)
 async def set_shared_channels(body: SetChannelsRequest):
     """设置参与上下文共享的渠道列表"""
     # 验证渠道是否有效

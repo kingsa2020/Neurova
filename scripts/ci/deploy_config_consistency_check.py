@@ -36,6 +36,7 @@ R11 Helm values 引用 模板引用的每个 .Values 路径必须在 values.yaml
                    <no value>，配置静默失效且 Helm 不报错）
 R12 镜像内 config 遮蔽 Helm 不得用 ConfigMap 卷挂到 /app/config（会整体盖掉镜像内
                    config/cors.json 与 config/llm_presets/，与 R10 同类故障）
+R13 环境示例生成     .env.example 必须与环境变量注册表生成结果逐字相等
 
 用法：
     python scripts/ci/deploy_config_consistency_check.py          # 人读报告
@@ -58,6 +59,16 @@ from typing import Any, Dict, Iterable, List, Tuple
 import yaml
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from neurova.core.env_registry import (  # noqa: E402
+    SPEC_BY_KEY,
+    isDynamicEnvKey,
+    registeredEnvKeys,
+    renderEnvExample,
+)
+
 CHECK_CMD = "scripts/ci/deploy_config_consistency_check.py"
 
 # 生产镜像（Dockerfile + requirements-full.lock）必须声明的硬依赖：裸 import 无降级，
@@ -285,8 +296,8 @@ def parse_helm() -> Dict[str, Any]:
 # 常量名也有模块私有惯例的下划线前缀形（`_MASTER_RECOVERY_PASSWORD_ENV = "NEUROVA_MASTER_RECOVERY_PASSWORD"`
 # → `os.environ.get(_MASTER_RECOVERY_PASSWORD_ENV)`，auth.py）。
 # 只认前一种会把**真被读取**的声明报成 R5-env 死配置——报的方向正好相反。
-_ENV_READ_CALL = (r"(?:os\.environ\.get|os\.getenv|getenv|config\.get|config\.get_int"
-                  r"|config\.get_bool|config\.get_list)\(")
+_ENV_READ_CALL = (r"(?:os\.environ\.get|os\.getenv|getenv|env_get|env_int|env_bool|env_list"
+                  r"|config\.get|config\.get_int|config\.get_bool|config\.get_list)\(")
 BACKEND_ENV_READ = re.compile(_ENV_READ_CALL + r"\s*[\"']([A-Z][A-Z0-9_]+)[\"']")
 BACKEND_ENV_ALIAS_READ = re.compile(_ENV_READ_CALL + r"\s*([A-Za-z_][A-Za-z0-9_]*)\s*[,)]")
 ENV_KEY_ALIAS_DEF = re.compile(
@@ -635,7 +646,21 @@ def _check_env_keys(compose: Dict[str, Any], helm: Dict[str, Any]) -> List[Findi
         declared.setdefault(entry, "helm templates/configmap.yaml")
 
     for key, where in sorted(declared.items()):
-        if key in ENV_ALLOWLIST or key in read_keys:
+        if key in ENV_ALLOWLIST:
+            continue
+        spec = SPEC_BY_KEY.get(key)
+        if spec is None:
+            out.append(
+                Finding(
+                    "error",
+                    "R5-env" if key not in read_keys else "R5-registry",
+                    f"{where} 声明了 {key}，但应用源码从未读取该变量（值看起来设了、实际是死配置）"
+                    if key not in read_keys
+                    else f"{where} 声明了 {key}，但环境变量注册表没有该键的元数据",
+                )
+            )
+            continue
+        if key in read_keys or spec.dynamic or isDynamicEnvKey(key):
             continue
         out.append(
             Finding(
@@ -645,6 +670,18 @@ def _check_env_keys(compose: Dict[str, Any], helm: Dict[str, Any]) -> List[Findi
             )
         )
     return out
+
+
+def _check_env_example() -> List[Finding]:
+    current = _read(".env.example")
+    if current == renderEnvExample():
+        return []
+    return [Finding(
+        "error",
+        "R13-env-example",
+        ".env.example 与环境变量注册表生成结果漂移，请运行 "
+        "python scripts/generate_env_example.py",
+    )]
 
 
 def _configmap_value(template: str, key: str, helm: Dict[str, Any] | None = None) -> Any:
@@ -958,6 +995,7 @@ def run_checks() -> List[Finding]:
     findings += _check_helm_config_shadow()
     findings += _check_helm_values_refs()
     findings += _check_ci_wiring()
+    findings += _check_env_example()
     return findings
 
 

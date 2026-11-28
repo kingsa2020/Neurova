@@ -394,9 +394,9 @@ class TestRoomApprovalBackfillLandsGovernance:
 
     @pytest.fixture
     def quietAudit(self, monkeypatch):
-        import neurova.tool_executor as te
+        from neurova.tool_layers import project_governance
 
-        monkeypatch.setattr(te, "_auditProjectAction", lambda *a, **k: None)
+        monkeypatch.setattr(project_governance, "_auditProjectAction", lambda *a, **k: None)
 
     @pytest.mark.asyncio
     async def test_owner_room_approve_backfills_team_proposal(

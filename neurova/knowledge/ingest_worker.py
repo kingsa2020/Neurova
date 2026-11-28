@@ -128,9 +128,10 @@ async def run_ingress_drain(poll_interval: float = 1.0) -> None:
         # P1#12：span 时间线起点。claim 后任务转 processing，先记 parse=running；
         # 取消守卫：若已被 cancel_task 标 cancelled，跳过执行（ack/nack 侧也会拦截）。
         tid = ev["task_id"]
+        token = ev["claim_token"]
         if queue.is_cancelled(tid):
             continue
-        queue.record_span(tid, "parse", "running")
+        queue.record_span(tid, "parse", "running", claim_token=token)
         try:
             from neurova.api.endpoints.knowledge import _fetch_url, _import_file_data
 
@@ -141,12 +142,12 @@ async def run_ingress_drain(poll_interval: float = 1.0) -> None:
         except Exception as e:  # noqa: BLE001 - 依赖装配异常按可重试处理
             result = {"ok": False, "error": str(e), "status": "wiring_error", "retry": True}
         if result.get("ok"):
-            queue.record_span(tid, "index", "running")
-            await asyncio.to_thread(queue.ack, tid, result.get("item_ids") or [])
+            queue.record_span(tid, "index", "running", claim_token=token)
+            await asyncio.to_thread(queue.ack, tid, result.get("item_ids") or [], claim_token=token)
             # ack 后 is_cancelled 仍可能为真（在飞时用户取消）——span 如实反映
             cancelled = queue.is_cancelled(tid)
-            queue.record_span(tid, "parse", "done" if not cancelled else "cancelled")
-            queue.record_span(tid, "index", "done" if not cancelled else "cancelled")
+            queue.record_span(tid, "parse", "done" if not cancelled else "cancelled", claim_token=token)
+            queue.record_span(tid, "index", "done" if not cancelled else "cancelled", claim_token=token)
             # C2 补偿：异步路径的图谱抽取（此前恒 skipped_async）。
             # NEUROVA_KB_EXTRACT_ASYNC 门控默认 off；span 如实记录补偿态。
             state = await asyncio.to_thread(
@@ -155,11 +156,21 @@ async def run_ingress_drain(poll_interval: float = 1.0) -> None:
             queue.record_span(
                 tid, "extract",
                 "done" if state == "extracted" else "failed",
-                error=None if state == "extracted" else state,
+                error=None if state == "extracted" else state, claim_token=token,
             )
         elif result.get("retry", True):
-            await asyncio.to_thread(queue.nack, tid, str(result.get("error") or result["status"]))
-            queue.record_span(tid, "parse", "failed", error=str(result.get("error") or result["status"]))
+            await asyncio.to_thread(
+                queue.nack, tid, str(result.get("error") or result["status"]), claim_token=token,
+            )
+            queue.record_span(
+                tid, "parse", "failed", error=str(result.get("error") or result["status"]),
+                claim_token=token,
+            )
         else:
-            await asyncio.to_thread(queue.dead, tid, str(result.get("error") or result["status"]))
-            queue.record_span(tid, "parse", "failed", error=str(result.get("error") or result["status"]))
+            await asyncio.to_thread(
+                queue.dead, tid, str(result.get("error") or result["status"]), claim_token=token,
+            )
+            queue.record_span(
+                tid, "parse", "failed", error=str(result.get("error") or result["status"]),
+                claim_token=token,
+            )

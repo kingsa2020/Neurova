@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 
+from neurova.core.atomic_io import atomic_write_text
 from neurova.core.logger import get_logger
 from neurova.core.data_root import callerPath
 
@@ -241,30 +242,15 @@ class OutboxHandler:
             logger.error(f"Failed to load events: {e}")
 
     def _atomicWriteJson(self, target: Path, payload: dict) -> None:
-        """原子写 JSON 文件：临时文件 + fsync + os.replace（EVO-12）。
+        """JSON 落盘统一走 core/atomic_io 的替换、fsync、唯一临时文件与路径锁。"""
+        atomic_write_text(os.fspath(target), json.dumps(payload, ensure_ascii=False, indent=2))
 
-        直接 ``open("w")`` 覆盖写会先把既有文件截断——写中途崩溃就把原文件
-        截成半截 JSON，重启恢复读到坏档。原子写保证目标文件要么是完整旧
-        内容、要么是完整新内容：全量写入同目录临时文件并 fsync 钉盘后，
-        才用 ``os.replace`` 原子替换（同目录内原子）。
-
-        Raises:
-            Exception: 写入/替换失败时抛出（调用方决定如何暴露），残留
-                临时文件在此处清理，不污染事件目录。
-        """
-        tmp_file = target.parent / f".{target.name}.tmp"
-        try:
-            with open(tmp_file, "w", encoding="utf-8") as f:
-                json.dump(payload, f, ensure_ascii=False, indent=2)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(tmp_file, target)
-        except Exception:
-            try:
-                tmp_file.unlink(missing_ok=True)
-            except Exception:  # noqa: BLE001 - 清理失败不掩盖原始写入错误
-                pass
-            raise
+    def _persistEvent(self, event: OutboxEvent) -> None:
+        if not self._save_event(event):
+            raise OutboxPersistenceError(
+                f"事件状态落盘失败（event_id={event.event_id}, "
+                f"event_type={event.event_type}）：拒绝按已持久状态继续"
+            )
 
     def _save_event(self, event: OutboxEvent) -> bool:
         """保存单个事件（原子写；失败返回 False，由调用方决定是否上抛）"""
@@ -338,9 +324,6 @@ class OutboxHandler:
             if event.status == EventStatus.PENDING:
                 self._pending_events.append(event.event_id)
 
-            # Save to disk
-            self._save_event(event)
-
             # Update stats
             self._stats["total_events"] += 1
 
@@ -405,7 +388,7 @@ class OutboxHandler:
 
                 if success:
                     event.mark_delivered()
-                    self._save_event(event)
+                    self._persistEvent(event)
                     self._stats["successful_deliveries"] += 1
                     processed_count += 1
                 else:
@@ -419,7 +402,7 @@ class OutboxHandler:
                         event.scheduled_at = time.time() + delay
                         # 失败态必须落盘：只改内存时重启 retry_count 归零，
                         # 毒事件会被无限重试（退避也随之丢）。
-                        self._save_event(event)
+                        self._persistEvent(event)
                     else:
                         # Move to dead letter queue（其内部会移除 pending 原文件）
                         self._move_to_dead_letter(event)
@@ -436,7 +419,7 @@ class OutboxHandler:
             return processed_count
 
     def _process_event(self, event: OutboxEvent) -> bool:
-        """处理单个事件"""
+        """处理单个事件；业务失败可重试，持久化失败必须向上抛。"""
         try:
             handler = self._handlers.get(event.event_type)
 
@@ -444,39 +427,33 @@ class OutboxHandler:
                 logger.warning(f"No handler registered for event type: {event.event_type}")
                 return False
 
-            # Call handler
             result = handler(event)
-
-            if result:
-                event.mark_sent()
-                self._save_event(event)
-                logger.debug(f"Successfully processed event: {event.event_id}")
-                return True
-
-            return False
-
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 业务 handler 失败交既有重试口径
             logger.error(f"Error processing event {event.event_id}: {e}")
             return False
 
+        if result:
+            event.mark_sent()
+            self._persistEvent(event)
+            logger.debug(f"Successfully processed event: {event.event_id}")
+            return True
+        return False
+
     def _move_to_dead_letter(self, event: OutboxEvent) -> None:
-        """移动事件到死信队列"""
+        """先原子写死信副本，再移除 pending 原文件；失败诚实上抛。"""
+        dead_letter_dir = self.data_dir / "dead-letter"
+        event_file = dead_letter_dir / f"{event.event_id}.json"
         try:
-            dead_letter_dir = self.data_dir / "dead-letter"
-            event_file = dead_letter_dir / f"{event.event_id}.json"
-
-            # EVO-12：死信副本同走原子写（同一覆盖写病灶）——半截死信档
-            # 会让事故复盘读到坏数据。
             self._atomicWriteJson(event_file, event.to_dict())
-
-            # 死信副本写成功后才移除 pending 原文件：只写副本的话，重启时
-            # `events/` 里的原文件会把它重新加载回待投队列。
             (self.data_dir / "events" / f"{event.event_id}.json").unlink(missing_ok=True)
-
-            logger.warning(f"Moved event to dead letter queue: {event.event_id}")
-
-        except Exception as e:
-            logger.error(f"Failed to move event to dead letter: {e}")
+        except OSError as exc:
+            # pending 原文件仍在，内存也必须回到可重试态；否则同实例后续
+            # process_pending_events 会因 FAILED 直接跳过，只能等进程重启。
+            event.status = EventStatus.PENDING
+            raise OutboxPersistenceError(
+                f"事件移入死信失败（event_id={event.event_id}）：{exc}"
+            ) from exc
+        logger.warning(f"Moved event to dead letter queue: {event.event_id}")
 
     def get_agent_events(
         self,

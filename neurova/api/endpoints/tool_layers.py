@@ -245,7 +245,8 @@ async def _register_mcp_server(config_raw: Dict[str, Any], role: str,
         raise HTTPException(status_code=403, detail="管理员身份缺少 user_id，拒绝注册")
 
     try:
-        config = validate_mcp_server_config(config_raw)
+        # role 已在上面收口为 admin；admin 可自托管 localhost/内网 MCP。
+        config = validate_mcp_server_config(config_raw, allow_private=True)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 

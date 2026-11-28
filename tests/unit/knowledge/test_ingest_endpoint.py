@@ -158,7 +158,7 @@ def test_drain_roundtrip_end_to_end(env, monkeypatch):
     tid = r.json()["data"]["task_id"]
     ev = queue.claim("w")
     out = process_ingress_event(ev, importer=kn._import_file_data)
-    queue.ack(tid, out["item_ids"])
+    queue.ack(tid, out["item_ids"], claim_token=ev["claim_token"])
     got = client.get(f"/api/v1/knowledge/ingress-tasks/{tid}").json()["data"]
     assert got["status"] == "done"
     assert got["item_ids"] == ["kZ"]

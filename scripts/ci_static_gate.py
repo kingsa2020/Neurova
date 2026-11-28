@@ -151,6 +151,18 @@ def _moduleLevelImportNames(tree) -> set:
     return names
 
 
+def _scopeDeclarationNames(node, declarationTypes) -> set:
+    """当前词法作用域自己的 `global`/`nonlocal` 声明，不下钻嵌套作用域。"""
+    names = set()
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            continue
+        if isinstance(child, declarationTypes):
+            names.update(child.names)
+        names.update(_scopeDeclarationNames(child, declarationTypes))
+    return names
+
+
 def _scopeImportBindings(node) -> set:
     """某个函数/类作用域**自身**绑定的 import 名（含形参、赋值目标这类本地绑定）。
 
@@ -209,18 +221,19 @@ def _scopeImportBindings(node) -> set:
     walk(node)
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
         addArguments(node.args)
-    return names
+    return names - _scopeDeclarationNames(node, (ast.Global, ast.Nonlocal))
 
 
 class _LexicalScope:
     """词法作用域节点：只有 `FunctionDef`/`AsyncFunctionDef`/`Lambda`/`ClassDef` 建栈。"""
 
-    __slots__ = ("node", "parent", "kind", "bindings")
+    __slots__ = ("node", "parent", "kind", "bindings", "globalNames")
 
     def __init__(self, node, parent: "_LexicalScope | None", kind: str):
         self.node = node
         self.parent = parent
         self.kind = kind
+        self.globalNames = _scopeDeclarationNames(node, ast.Global)
         self.bindings = _scopeImportBindings(node)
 
 
@@ -266,13 +279,25 @@ def _scopeChainAt(tree, row: int) -> set:
 
     child: _LexicalScope | None = None
     cursor = furthest[1] if furthest else None
+    redirected = set()
+    resolved = set()
     while cursor is not None:
         if cursor.kind == "class" and child is not None and child.kind == "function":
             # 类体名字不进嵌套函数；跨过去继续向上（模块/外层函数仍可见）
             child = cursor
             cursor = cursor.parent
             continue
-        visible |= cursor.bindings
+        bindings = set(cursor.bindings)
+        if cursor.kind in ("function", "class"):
+            # `global x` 的名字直接去模块命名空间，不能继承任一外层函数/类绑定；
+            # 外层作用域自己的 global 同样约束其后代，但内层局部绑定仍优先。
+            bindings.difference_update(cursor.globalNames)
+            bindings.difference_update(redirected)
+        newlyResolved = bindings - resolved
+        visible |= newlyResolved
+        resolved |= newlyResolved
+        if cursor.kind in ("function", "class"):
+            redirected |= cursor.globalNames
         child = cursor
         cursor = cursor.parent
     return visible

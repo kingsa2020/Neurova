@@ -246,12 +246,15 @@ class TestRuleDerivationIsModelFree:
         「增量认线索、全量丢线索」的第二条陈旧路径——索引在某次重建后静默退化，
         而写入侧一切正常。按 AST 钉两处调用点的实参个数，不匹配散文字。"""
         roots = [
-            os.path.join(PRODUCTION_ROOT, "cognitive_layers", "memory_layer", "manager.py"),
+            os.path.join(
+                PRODUCTION_ROOT, "cognitive_layers", "memory_layer", "manager_recall.py"
+            ),
             os.path.join(
                 PRODUCTION_ROOT, "cognitive_layers", "memory_layer", "neurova_recall.py"
             ),
         ]
         offenders = []
+        calls = []
         for path in roots:
             tree = parseSource(io.open(path, encoding="utf-8").read(), filename=path)
             for node in ast.walk(tree):
@@ -260,8 +263,12 @@ class TestRuleDerivationIsModelFree:
                 func = node.func
                 if not (isinstance(func, ast.Attribute) and func.attr == "build_keyword_index"):
                     continue
+                calls.append((os.path.basename(path), node.lineno))
                 if len(node.args) + len(node.keywords) < 2:
                     offenders.append(f"{os.path.basename(path)}:{node.lineno}")
+        assert any(name == "manager_recall.py" for name, _line in calls), (
+            "关键词重建守卫没有覆盖召回域的真实调用点"
+        )
         assert not offenders, (
             f"全量重建调用点没带线索图（第二条陈旧路径）：{offenders}"
         )

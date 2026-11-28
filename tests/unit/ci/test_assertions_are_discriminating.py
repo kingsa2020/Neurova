@@ -10,6 +10,9 @@ def testNoAssertionIsTautologicalOrTrue():
         for node in ast.walk(tree):
             if not isinstance(node, ast.Assert):
                 continue
+            if isinstance(node.test, ast.Constant) and node.test.value is True:
+                offenders.append(f"{ref.path.relative_to(REPO_ROOT).as_posix()}:{node.lineno}")
+                continue
             for expression in ast.walk(node.test):
                 if not isinstance(expression, ast.BoolOp):
                     continue

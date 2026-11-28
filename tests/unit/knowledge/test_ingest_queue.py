@@ -51,7 +51,7 @@ def test_dead_letter_after_max_attempts(q):
     tid = q.enqueue_upload("a.txt", b"1", "ag", "u")["task_id"]
     for _ in range(q.max_attempts):
         ev = q.claim("w")
-        q.nack(ev["task_id"], "boom")
+        q.nack(ev["task_id"], "boom", claim_token=ev["claim_token"])
     assert task_status(q.get(tid)) == "dead"
     assert q.claim("w") is None
 
@@ -59,7 +59,7 @@ def test_dead_letter_after_max_attempts(q):
 def test_ack_records_result(q):
     tid = q.enqueue_upload("a.txt", b"1", "ag", "u")["task_id"]
     ev = q.claim("w")
-    q.ack(tid, item_ids=["k1", "k2"])
+    q.ack(tid, item_ids=["k1", "k2"], claim_token=ev["claim_token"])
     row = q.get(tid)
     assert row["status"] == "done"
     assert json.loads(row["result_ids"]) == ["k1", "k2"]
@@ -68,6 +68,7 @@ def test_ack_records_result(q):
 def test_startup_reconcile_resets_processing(q):
     tid = q.enqueue_upload("a.txt", b"1", "ag", "u")["task_id"]
     q.claim("dead-worker")
+    q.lease_seconds = 0
     # 模拟重启：processing 行归 pending
     converged = q.reconcile_at_startup()
     assert tid in converged

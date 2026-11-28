@@ -13,19 +13,20 @@
 两个方向的事实源：
 
 - 前端模块全集：`NeurUI/src/api/modules/*.ts`（排除 barrel `index.ts`）；
-- 后端挂载前缀：`neurova/api/endpoints/__init__.py` 的注册表 + `neurova/api/app.py`
-  的直接 `include_router`，挂载点按「表内 prefix + 模块 router 自述 prefix」拼出。
+- 后端挂载前缀与逐端点清单：真实 `create_app()` 装配后的路由表与 `app.openapi()`。
 
-生成日期用**显式参数**（默认当日）。已生成的文档重跑时从正文里读回自己的日期，
-故写回是幂等的——不靠日历判断过期，靠**双向差集**（差集非空即说明代码树变了，守卫立红）。
+生成日期在机器区变化时推进到当天；纯重跑从正文读回原日期并保持逐字节幂等。
+过期判据是代码树双向差集与生成区逐字比对，不靠日历猜测。
 """
 from __future__ import annotations
 
 import ast
 import datetime
+import functools
 import io
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -35,6 +36,17 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 INVENTORY_PATH = PROJECT_ROOT / "docs" / "09-dev-progress" / "api_inventory.md"
+
+#: API 读数的全部活跃文档消费点。数字只在生成区出现，索引/上下文/API 参考不再手抄。
+API_FACT_PATHS = (
+    "README.md",
+    "docs/INDEX.md",
+    "docs/0-index/README.md",
+    "docs/CONTEXT.md",
+    "docs/02-api/API_REFERENCE.md",
+)
+API_FACTS_BEGIN = "<!-- API-FACTS:BEGIN -->"
+API_FACTS_END = "<!-- API-FACTS:END -->"
 
 #: 跨文件 AST 扫描的共享解析预算（`neurova/core/ast_scan.py`）：按文件整进程缓存 + 文本预筛。
 #: 判据只写一份，多个守卫各调一次也不重复付解析成本（Issue #148）。
@@ -82,6 +94,7 @@ HTTP_METHODS = {
     "get": "GET", "post": "POST", "put": "PUT",
     "delete": "DELETE", "patch": "PATCH", "head": "HEAD",
 }
+HTTP_OPERATION_METHODS = frozenset(HTTP_METHODS) | {"options", "trace"}
 #: 路由装饰器的文本预筛词：判据入口是 `@router.<verb>` / `APIRouter` / `FastAPI`，
 #: 连这些字样都没有的文件不可能命中。全仓逐文件 `ast.parse` 实测单次 5s，
 #: 而本判据被多个守卫各调一次——必须预筛 + 走共享解析预算（Issue #148）。
@@ -749,11 +762,108 @@ def definesRoutes(tree) -> bool:
     return False
 
 
+@functools.lru_cache(maxsize=1)
 def assembledApp():
     """装配后的真实应用（唯一取数路径：不静态重建路由语义）。"""
     from neurova.api.app import create_app
 
-    return create_app(enable_memory=False, enable_channels=False)
+    return create_app()
+
+
+def openApiOperations() -> list:
+    """真实 OpenAPI 的逐路径操作清单；路径参数保留原形，方法按固定顺序排序。"""
+    paths = assembledApp().openapi().get("paths", {})
+    return [
+        (path, sorted(method.upper() for method in pathItem if method.lower() in HTTP_OPERATION_METHODS))
+        for path, pathItem in sorted(paths.items())
+        if any(method.lower() in HTTP_OPERATION_METHODS for method in pathItem)
+    ]
+
+
+@functools.lru_cache(maxsize=1)
+def openApiFacts() -> dict:
+    """端点模块数与 OpenAPI 路径/操作数，全部从真实装配结果派生。"""
+    from neurova.api.endpoints import ENDPOINT_MODULES
+
+    operations = openApiOperations()
+    methods = Counter(method for _path, verbs in operations for method in verbs)
+    return {
+        "endpointModules": len(ENDPOINT_MODULES),
+        "openapiPaths": len(assembledApp().openapi().get("paths", {})),
+        "openapiOperations": sum(methods.values()),
+        "methods": dict(sorted(methods.items())),
+    }
+
+
+def apiFactsSummary(facts: dict = None) -> str:
+    facts = facts or openApiFacts()
+    methods = " / ".join(f"{method} {count}" for method, count in facts["methods"].items())
+    return (f"端点模块 {facts['endpointModules']} 个；OpenAPI 路径 {facts['openapiPaths']} 条；"
+            f"HTTP 操作 {facts['openapiOperations']} 个（{methods}）")
+
+
+def renderApiFactsBlock(facts: dict = None) -> str:
+    """API 读数生成区；所有活跃文档逐字写入同一份输出。"""
+    return (API_FACTS_BEGIN + "\n"
+            + "> **API 读数（生成物）**：" + apiFactsSummary(facts) + "。\n"
+            + "> 事实源：`neurova.api.app.create_app().openapi()`；生成命令："
+              "`python scripts/generate_api_inventory.py --write`。\n"
+            + API_FACTS_END)
+
+
+def applyApiFacts(text: str, facts: dict = None) -> str:
+    """只替换 API 读数机器区，区外人工叙述一字不动；缺区由检查入口点名。"""
+    start = text.find(API_FACTS_BEGIN)
+    stop = text.find(API_FACTS_END, start) if start != -1 else -1
+    if start == -1 or stop == -1:
+        return text
+    return text[:start] + renderApiFactsBlock(facts) + text[stop + len(API_FACTS_END):]
+
+
+def apiFactProblems() -> list:
+    """逐个消费点核对生成区存在、唯一且与真实 OpenAPI 逐字一致。"""
+    rendered = renderApiFactsBlock()
+    problems = []
+    for relative in API_FACT_PATHS:
+        path = Path(PROJECT_ROOT) / relative
+        if not path.is_file():
+            problems.append(f"API 读数文档不存在：{path}")
+            continue
+        text = io.open(path, encoding="utf-8").read()
+        if text.count(API_FACTS_BEGIN) != 1 or text.count(API_FACTS_END) != 1:
+            problems.append(f"API 读数生成区缺失或重复：{path}")
+            continue
+        if applyApiFacts(text) != text:
+            problems.append(f"API 读数与真实 OpenAPI 漂移：{path}")
+    return problems
+
+
+def writeApiFacts() -> list:
+    """重生成全部 API 读数区块，返回实际写入的文件路径。"""
+    changed = []
+    for relative in API_FACT_PATHS:
+        path = Path(PROJECT_ROOT) / relative
+        text = io.open(path, encoding="utf-8").read()
+        updated = applyApiFacts(text)
+        if updated != text:
+            with io.open(path, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write(updated)
+            changed.append(str(path))
+    return changed
+
+
+def openApiEndpointLines() -> list:
+    """逐端点清单：直接取 OpenAPI，不再维护第二张人工端点表。"""
+    operations = openApiOperations()
+    lines = [
+        "",
+        "## 六、OpenAPI 端点清单（" + str(len(operations)) + " 条路径）",
+        "",
+        "| 路径 | HTTP 方法 |",
+        "|------|------------|",
+    ]
+    lines.extend(f"| `{path}` | {', '.join(methods)} |" for path, methods in operations)
+    return lines
 
 
 def registeredBackendPrefixes() -> list:
@@ -851,17 +961,18 @@ def renderInventory(generatedOn: str) -> str:
     lines = [
         "# Neurova 前端 API 清单（生成物）",
         "",
+        BLOCK_BEGIN,
         "> **生成命令**：`python scripts/generate_api_inventory.py --write`",
         "> **快照日期**：" + generatedOn,
-        "> **事实源**：前端模块 `NeurUI/src/api/modules/`；后端端点 `neurova/api/endpoints/`",
-        "> （注册表 `neurova/api/endpoints/__init__.py` 加 `neurova/api/app.py` 直接挂载）。",
+        "> **事实源**：前端模块 `NeurUI/src/api/modules/`；后端端点 `neurova/api/endpoints/`"
+        "与真实 `create_app().openapi()`。",
+        "> **真实 API 读数**：" + apiFactsSummary() + "。",
         "> 本表**由脚本产出，不要手改**；接口报文与字段以"
         " [API_REFERENCE.md](../02-api/API_REFERENCE.md) 为准。",
         "",
         "过期判据不是日历而是**双向差集**：代码树增删一个模块，本表与代码树的差集即非空，"
         "守卫 `tests/unit/test_api_inventory_freshness_guard.py` 立刻报红并给出差集两侧的名单。",
         "",
-        BLOCK_BEGIN,
         "## 一、前端 API 模块（" + str(len(modules)) + " 个）",
         "",
         "| 模块文件 | 消费的后端前缀 | barrel 导出 | 仓内引用处 |",
@@ -911,13 +1022,14 @@ def renderInventory(generatedOn: str) -> str:
         "",
         *unmatchedFrontCallLines(),
         *unconsumedBackendPrefixLines(),
+        *openApiEndpointLines(),
         BLOCK_END,
         "",
         "## 口径说明",
         "",
-        "1. **后台逐端点清单已退役**：旧表逐条列「方法 / 路径 / 功能 / 是否实现」，"
-        "那是人工维护的第二份事实源，必然漂移。逐条端点以 `docs/02-api/API_REFERENCE.md`"
-        "（接口事实源）与运行时 `/docs` 为准。",
+        "1. **后台逐端点人工表已退役**：旧表逐条列「方法 / 路径 / 功能 / 是否实现」，"
+        "那是人工维护的第二份事实源，必然漂移。第六节改由真实 `create_app().openapi()`"
+        "逐路径生成，接口报文与字段以 `docs/02-api/API_REFERENCE.md` 与运行时 `/docs` 为准。",
         "2. **导航归属**：本表定位仍是**现行清单**，保留在 `docs/0-index/README.md` 的"
         " `09-dev-progress` 领域入口表内；重生成后其路径引用全部可解析，"
         "不再构成「指路条目」形态的失效引用。",
@@ -1028,9 +1140,7 @@ def registeredRouteMethods() -> dict:
     「路径在、方法不对」与「路径不在」是两种差异（前者多半是后端换过方法、
     前端没跟上），混作一种就是不诚实，故方法一并取回。
     """
-    from neurova.api.app import create_app
-
-    app = create_app(enable_memory=False, enable_channels=False)
+    app = assembledApp()
     routes = {}
 
     def walk(items, prefix=""):
@@ -1150,30 +1260,39 @@ def snapshotDate(text: str) -> str:
     return datetime.date.today().isoformat()
 
 
-def applyInventory(text: str) -> str:
-    """写回清单：以生成器产出为准（本脚本是唯一写者）。"""
-    return renderInventory(snapshotDate(text))
+def applyInventory(text: str, generatedOn: str = None) -> str:
+    """只替换生成机器区，区外人工正文一字不动；边界缺失时返回完整生成稿供检查报红。"""
+    generatedOn = generatedOn or snapshotDate(text)
+    rendered = renderInventory(generatedOn)
+    start = text.find(BLOCK_BEGIN)
+    stop = text.find(BLOCK_END, start) if start != -1 else -1
+    if start == -1 or stop == -1 or text.count(BLOCK_BEGIN) != 1 or text.count(BLOCK_END) != 1:
+        return rendered
+    blockStart = rendered.index(BLOCK_BEGIN)
+    blockStop = rendered.index(BLOCK_END, blockStart) + len(BLOCK_END)
+    return text[:start] + rendered[blockStart:blockStop] + text[stop + len(BLOCK_END):]
 
 
 def writeInventory() -> str:
-    """重生成落盘，返回写入日期。
-
-    落盘走 `applyInventory`（区块替换）而非整篇重渲染：说明性正文是人的叙述，
-    生成器只在区块内**追加/取舍条目**，不替人重写整篇（教义第 2 条：
-    不许把「人写的东西」当成漂移抹掉）。
-    """
+    """重生成清单；机器区变化时把快照日期推进到当天，纯重跑保持幂等。"""
     text = io.open(INVENTORY_PATH, encoding="utf-8").read()
-    updated = applyInventory(text)
+    generatedOn = snapshotDate(text)
+    updated = applyInventory(text, generatedOn)
+    if updated != text:
+        generatedOn = datetime.date.today().isoformat()
+        updated = applyInventory(text, generatedOn)
     if updated != text:
         with io.open(INVENTORY_PATH, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(updated)
-    return snapshotDate(text)
+    return generatedOn
 
 
 def report() -> list:
     """双向差集（空表示清单与代码树一致）。"""
     text = io.open(INVENTORY_PATH, encoding="utf-8").read()
     messages = []
+    if applyInventory(text) != text:
+        messages.append(f"API 清单机器区与生成器输出漂移：{INVENTORY_PATH}")
     for label, declared, actual in (
         ("前端模块", declaredFrontendModules(text), frontendModuleFiles()),
         ("后端挂载前缀", declaredBackendPrefixes(text), registeredBackendPrefixes()),
@@ -1184,14 +1303,24 @@ def report() -> list:
             messages.append(
                 f"{label}双向差集非空：只在清单里 {onlyDeclared}；只在代码树里 {onlyActual}"
             )
+    messages.extend(apiFactProblems())
     return messages
 
 
 def main(argv: list) -> int:
     if "--write" in argv:
+        generatedOn = writeInventory()
+        changed = writeApiFacts()
         print("清单已重生成："
               + str(INVENTORY_PATH.relative_to(PROJECT_ROOT))
-              + f"（生成日期 {writeInventory()}）")
+              + f"（生成日期 {generatedOn}）")
+        print(f"API 读数文档已重生成：{len(changed)} 个文件")
+        problems = report()
+        if problems:
+            for problem in problems:
+                print(problem)
+            return 1
+        print("生成物复核无漂移：" + apiFactsSummary())
         return 0
     problems = report()
     if problems:
@@ -1200,6 +1329,7 @@ def main(argv: list) -> int:
         return 1
     print("清单与代码树双向差集为空："
           + str(INVENTORY_PATH.relative_to(PROJECT_ROOT)))
+    print("API 读数与真实 OpenAPI 一致：" + apiFactsSummary())
     return 0
 
 
@@ -1256,13 +1386,14 @@ def unconsumedBackendPrefixes() -> list:
     return backendPrefixesWithoutConsumer()
 
 
-def renderInventoryTables() -> str:
+def renderInventoryTables(generatedOn: str = None) -> str:
     """清单**机器区**正文（含起止标记），与 `--write` 落盘的区块逐字同源。
 
     只出机器区、不带人写的说明性正文——守卫要比的是生成物那一半，
     把叙述性正文一起比会把「人改了一句话」也判成漂移（那是越界）。
     """
-    text = renderInventory(snapshotDate(io.open(INVENTORY_PATH, encoding="utf-8").read()))
+    generatedOn = generatedOn or snapshotDate(io.open(INVENTORY_PATH, encoding="utf-8").read())
+    text = renderInventory(generatedOn)
     start = text.index(BLOCK_BEGIN)
     return text[start:text.index(BLOCK_END, start) + len(BLOCK_END)]
 

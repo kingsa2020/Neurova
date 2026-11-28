@@ -137,7 +137,11 @@ class TestCompanionPairingIsSingleSourced:
     def test_writerAndAdopterShareOneDerivation(self):
         from neurova.cognitive_layers.memory_layer import manager as memory_manager
 
-        source = Path(memory_manager.__file__).read_text(encoding="utf-8")
+        sourceRoot = Path(memory_manager.__file__).parent
+        sources = sorted(sourceRoot.glob("manager*.py"))
+        assert len(sources) >= 7, f"配对名单守卫扫描面不足：{sources}"
+        source = "\n".join(path.read_text(encoding="utf-8") for path in sources)
+        assert "def _init_persistence_db(" in source, "配对名单守卫没有覆盖真实写入端"
         assert '"neurova_memories_persist.db"' not in source.replace(
             'PERSIST_DB_NAME = "neurova_memories_persist.db"', ""
         ), "写入端自己拼了第二份配对名 —— 应与收养端共用同一处推导"

@@ -19,6 +19,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import sqlite3
@@ -35,6 +36,7 @@ from neurova.api.subscription_resume import ResumeDecision
 from neurova.api.subscription_resume import resolveResume as _resolveResumeDecision
 from neurova.core.db_migration import migrate as applyMigrations, register_migration
 from neurova.core.logger import get_logger
+from neurova.core.thread_pool import get_thread_pool
 
 logger = get_logger(__name__)
 
@@ -221,23 +223,58 @@ class MobileWsLedger:
 
     def appendEvent(self, pairing_id: str, epoch: int, frame: Dict[str, Any]) -> int:
         """出站帧落账，返回设备级单调递增的 seq（先落账、后发送）。"""
+        return self.appendEvents(pairing_id, epoch, [frame])[0]
+
+    def appendEvents(
+        self, pairing_id: str, epoch: int, frames: List[Dict[str, Any]]
+    ) -> List[int]:
+        """同连接的一组出站帧一次事务提交，返回严格递增的 seq。"""
+        if not frames:
+            return []
         now = time.time()
-        frame_type = str(frame.get("type") or "")
-        with self._lock, self._conn:
-            cursor = self._conn.execute(
-                "INSERT INTO mobile_ws_events (pairing_id, epoch, frame_type, frame_json, created_at)"
-                " VALUES (?, ?, ?, ?, ?)",
-                (pairing_id, epoch, frame_type,
-                 json.dumps(frame, ensure_ascii=False, default=str), now),
+        encoded = [
+            (
+                pairing_id,
+                epoch,
+                str(frame.get("type") or ""),
+                json.dumps(frame, ensure_ascii=False, default=str),
+                now,
             )
-            seq = int(cursor.lastrowid)
-            # 老化：每设备只留最近 _EVENTS_RETAIN_PER_DEVICE 帧
+            for frame in frames
+        ]
+        with self._lock, self._conn:
+            seqs: List[int] = []
+            for values in encoded:
+                cursor = self._conn.execute(
+                    "INSERT INTO mobile_ws_events"
+                    " (pairing_id, epoch, frame_type, frame_json, created_at)"
+                    " VALUES (?, ?, ?, ?, ?)",
+                    values,
+                )
+                seqs.append(int(cursor.lastrowid))
+            # 老化只在组提交后做一次；seq 分配与发送顺序由 LedgerWs 单写者保证。
             self._conn.execute(
                 "DELETE FROM mobile_ws_events WHERE pairing_id = ? AND seq <="
                 " (SELECT MAX(seq) - ? FROM mobile_ws_events WHERE pairing_id = ?)",
                 (pairing_id, _EVENTS_RETAIN_PER_DEVICE, pairing_id),
             )
-        return seq
+        return seqs
+
+    async def appendEventAsync(
+        self, pairing_id: str, epoch: int, frame: Dict[str, Any]
+    ) -> int:
+        """单帧异步落账口；与批量写复用同一具名有界线程池。"""
+        return (await self.appendEventsAsync(pairing_id, epoch, [frame]))[0]
+
+    async def appendEventsAsync(
+        self, pairing_id: str, epoch: int, frames: List[Dict[str, Any]]
+    ) -> List[int]:
+        """把同步 SQLite 事务下沉到共享写池，调用方不得再直接 appendEvents。"""
+        loop = asyncio.get_running_loop()
+        pool = get_thread_pool(max_workers=2, name="mobile-ws-ledger")
+        return await loop.run_in_executor(
+            pool, self.appendEvents, pairing_id, epoch, frames
+        )
 
     def lastSeq(self, pairing_id: str) -> int:
         with self._lock:
@@ -328,7 +365,7 @@ class MobileWsLedger:
             effectiveScope = _parseScope(scope[0], scope[1] if len(scope) > 1 else "")
         with self._lock:
             rows = self._conn.execute(
-                "SELECT seq, frame_json FROM mobile_ws_events"
+                "SELECT seq, epoch, frame_json FROM mobile_ws_events"
                 " WHERE pairing_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?",
                 (pairing_id, int(last_seq), int(limit)),
             ).fetchall()
@@ -340,6 +377,7 @@ class MobileWsLedger:
                 continue
             if not _replayVisible(frame, effectiveScope):
                 continue
+            frame["epoch"] = int(row["epoch"])
             out.append({"seq": int(row["seq"]), "frame": frame})
         return out
 
@@ -531,17 +569,24 @@ class MobileWsLedger:
         )
 
 
-class LedgerWs:
-    """账本化 WS 发送器：出站帧先落账（设备级单调 seq）再发送，帧内注入 seq/epoch。
+@dataclass
+class _PendingWsFrame:
+    frame: Dict[str, Any]
+    journal: bool
+    future: asyncio.Future
 
-    只代理 ``send_json``；接收侧仍用原始 websocket。``pong`` 这类连接级心跳
-    不落账（无状态语义），直接透传。
+
+class LedgerWs:
+    """单写者账本化 WS 发送器：组提交落账后按入队顺序发送。
+
+    接收侧仍用原始 websocket。``pong`` 不落账，但与事件帧走同一有界队列，
+    不能越过尚未落账/发送的事件。SQLite 写入复用现有具名有界线程池。
     """
 
-    #: 终态帧类型：出现即代表一条遥控指令的执行有了可回放的结果
     _TERMINAL_TYPES = ("chat:done", "chat:error", "chat:cancelled")
-    #: 连接级心跳不落账
     _UNJOURNALED_TYPES = ("pong",)
+    _QUEUE_CAPACITY = 256
+    _BATCH_SIZE = 64
 
     def __init__(self, ws: Any, ledger: MobileWsLedger, pairing_id: str, epoch: int):
         self._ws = ws
@@ -550,6 +595,9 @@ class LedgerWs:
         self._epoch = epoch
         self._last_terminal: Optional[Dict[str, Any]] = None
         self._last_error: Optional[Dict[str, Any]] = None
+        self._outbox: asyncio.Queue = asyncio.Queue(maxsize=self._QUEUE_CAPACITY)
+        self._writerTask: Optional[asyncio.Task] = None
+        self._closed = False
 
     def markCommandStart(self) -> None:
         """新指令开始执行：清空本连接的回合结局暂存（防上一回合/旁路帧串账）。"""
@@ -557,23 +605,94 @@ class LedgerWs:
         self._last_error = None
 
     async def send_json(self, frame: Dict[str, Any]) -> None:
-        frame_type = str(frame.get("type") or "")
-        if frame_type in self._UNJOURNALED_TYPES:
-            await self._ws.send_json(frame)
+        if self._closed:
+            raise RuntimeError("LedgerWs is closed")
+        if self._writerTask is None:
+            self._writerTask = asyncio.create_task(
+                self._writeLoop(), name=f"mobile-ws-writer-{self._pairing_id}"
+            )
+        future = asyncio.get_running_loop().create_future()
+        await self._outbox.put(
+            _PendingWsFrame(
+                frame=dict(frame),
+                journal=str(frame.get("type") or "") not in self._UNJOURNALED_TYPES,
+                future=future,
+            )
+        )
+        await future
+
+    async def _writeLoop(self) -> None:
+        closeAfterBatch = False
+        while not closeAfterBatch:
+            first = await self._outbox.get()
+            if first is None:
+                return
+            batch = [first]
+            # 让同轮已就绪的生产者全部入队，形成一次事务；不引入固定延迟。
+            await asyncio.sleep(0)
+            while len(batch) < self._BATCH_SIZE:
+                try:
+                    item = self._outbox.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
+                if item is None:
+                    closeAfterBatch = True
+                    break
+                batch.append(item)
+
+            journaled = [item for item in batch if item.journal]
+            if journaled:
+                try:
+                    seqs = await self._ledger.appendEventsAsync(
+                        self._pairing_id,
+                        self._epoch,
+                        [item.frame for item in journaled],
+                    )
+                except Exception as exc:
+                    logger.exception("移动 WS 账本组提交失败: pairing=%s", self._pairing_id)
+                    for item in batch:
+                        if not item.future.done():
+                            item.future.set_exception(exc)
+                    continue
+
+            seqIter = iter(seqs if journaled else ())
+            payloads: List[Dict[str, Any]] = []
+            for item in batch:
+                payload = dict(item.frame)
+                if item.journal:
+                    payload["seq"] = next(seqIter)
+                    payload["epoch"] = self._epoch
+                    frameType = str(payload.get("type") or "")
+                    if frameType in self._TERMINAL_TYPES:
+                        self._last_terminal = payload
+                    elif frameType == "error":
+                        self._last_error = payload
+                payloads.append(payload)
+
+            for index, (item, payload) in enumerate(zip(batch, payloads)):
+                try:
+                    await self._ws.send_json(payload)
+                except Exception as exc:
+                    for pending in batch[index:]:
+                        if not pending.future.done():
+                            pending.future.set_exception(exc)
+                    break
+                if not item.future.done():
+                    item.future.set_result(None)
+
+    async def close(self) -> None:
+        """关停前清空有界队列并等待写者；连接 finally 必须调用。"""
+        if self._closed:
             return
-        seq = self._ledger.appendEvent(self._pairing_id, self._epoch, frame)
-        payload = dict(frame)
-        payload["seq"] = seq
-        payload["epoch"] = self._epoch
-        if frame_type in self._TERMINAL_TYPES:
-            self._last_terminal = payload
-        elif frame_type == "error":
-            self._last_error = payload
-        await self._ws.send_json(payload)
+        self._closed = True
+        task = self._writerTask
+        if task is None:
+            return
+        await self._outbox.put(None)
+        await task
 
     def commandOutcomeFrame(self) -> Optional[Dict[str, Any]]:
-        """本条指令的结局帧：终态帧优先；只有 error 帧的失败回合也照实收敛
-        （否则失败指令永远停在 running，同 id 重试只会得到 already_running）。"""
+        """本条指令的结局帧：终态帧优先；只有 error 帧的失败回合也照实收敛。"""
         return self._last_terminal if self._last_terminal is not None else self._last_error
 
     def lastSeq(self) -> int:

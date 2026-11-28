@@ -394,7 +394,8 @@ class PendingMemoryStore:
         - 租约过期自动回收（惰性清理）
         """
         fp = _fingerprint((content or "").strip())
-        with self._lock:
+        with self._lock, self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
             self._ensure_lease_table()
             now = time.time()
             row = self._conn.execute(
@@ -433,13 +434,12 @@ class PendingMemoryStore:
 
     def release_lease(self, lease_id: str) -> bool:
         """处理完成后主动释放租约。"""
-        with self._lock:
+        with self._lock, self._conn:
             self._ensure_lease_table()
             cur = self._conn.execute(
                 "DELETE FROM extraction_leases WHERE id = ?", (str(lease_id or ""),)
             )
-            self._conn.commit()
-            return cur.rowcount > 0
+        return cur.rowcount > 0
 
     # ── 查询 ──────────────────────────────────────────────────
 

@@ -1,8 +1,11 @@
 package top.neurova.mobile.core.net
 
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -65,7 +68,10 @@ class MobileWsChannelReliabilityTest {
         server.enqueue(MockResponse().withWebSocketUpgrade(listener))
     }
 
-    private fun channel(persist: (Int) -> Unit = {}): MobileWsChannel {
+    private fun channel(
+        persist: (Int) -> Unit = {},
+        inboxPersist: (String) -> Unit = {},
+    ): MobileWsChannel {
         enqueueUpgrade()
         val url = server.url("/api/v1/mobile/ws").toString()
         return MobileWsChannel(
@@ -75,6 +81,7 @@ class MobileWsChannelReliabilityTest {
             refreshTicket = { "" },
             heartbeatIntervalMs = 60_000,
             lastSeqPersist = persist,
+            inboxPersist = inboxPersist,
             client = client,
         )
     }
@@ -92,7 +99,7 @@ class MobileWsChannelReliabilityTest {
     fun jsonEscapesRemainExactAndMessageIdsDeduplicate() {
         val channel = channel()
         val events = mutableListOf<MobileWsChannel.Event>()
-        scope.launch { channel.events.collect { events.add(it) } }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { channel.events.collect { events.add(it) } }
         channel.connect()
         await { connections.get() == 1 }
         val content = "引号\" 反斜杠\\ 换行\n 中文"
@@ -121,9 +128,9 @@ class MobileWsChannelReliabilityTest {
     @Test
     fun duplicateBusinessIdStillAdvancesCursorToMaximum() {
         val persisted = mutableListOf<Int>()
-        val channel = channel { persisted.add(it) }
+        val channel = channel(persist = { persisted.add(it) })
         val events = mutableListOf<MobileWsChannel.Event>()
-        scope.launch { channel.events.collect { events.add(it) } }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { channel.events.collect { events.add(it) } }
         channel.connect()
         await { connections.get() == 1 }
         serverSocket!!.send("""{"type":"chat:chunk","session_id":"s","message_id":"m-1","content":"a","seq":11}""")
@@ -136,7 +143,7 @@ class MobileWsChannelReliabilityTest {
     @Test
     fun cursorTakesMaximumAndPersistsOneBatchAfterConsumption() {
         val persisted = mutableListOf<Int>()
-        val channel = channel { persisted.add(it) }
+        val channel = channel(persist = { persisted.add(it) })
         channel.connect()
         await { connections.get() == 1 }
         serverSocket!!.send("""{"type":"chat:done","session_id":"s","seq":9}""")
@@ -144,6 +151,38 @@ class MobileWsChannelReliabilityTest {
         await { persisted.isNotEmpty() }
         Thread.sleep(150)
         assertEquals(listOf(9), persisted)
+        channel.close()
+    }
+
+    @Test
+    fun slowInboxDiskKeepsFrameOrderAndCursorBehindDurableAck() {
+        val persisted = AtomicInteger(0)
+        val ackStarted = CountDownLatch(1)
+        val releaseAck = CountDownLatch(1)
+        val channel = channel(
+            persist = { persisted.set(it) },
+            inboxPersist = { raw ->
+                if (raw == "[]") {
+                    ackStarted.countDown()
+                    releaseAck.await(2, TimeUnit.SECONDS)
+                }
+            },
+        )
+        val events = mutableListOf<MobileWsChannel.Event>()
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { channel.events.collect { events.add(it) } }
+        channel.connect()
+        await { connections.get() == 1 }
+        serverSocket!!.send("""{"type":"chat:chunk","session_id":"s","content":"one","seq":1}""")
+        serverSocket!!.send("""{"type":"chat:chunk","session_id":"s","content":"two","seq":2}""")
+        serverSocket!!.send("""{"type":"chat:chunk","session_id":"s","content":"three","seq":3}""")
+        assertTrue("消费未走到持久化 ack", ackStarted.await(2, TimeUnit.SECONDS))
+        assertEquals("ack 落盘前不得推进游标", 0, persisted.get())
+        releaseAck.countDown()
+        await { persisted.get() == 3 }
+        assertEquals(
+            listOf("one", "two", "three"),
+            events.filterIsInstance<MobileWsChannel.Event.Chunk>().map { it.content },
+        )
         channel.close()
     }
 
@@ -195,7 +234,7 @@ class MobileWsChannelReliabilityTest {
     fun errorCarriesSessionIdForIsolatedRouting() {
         val channel = channel()
         val events = mutableListOf<MobileWsChannel.Event>()
-        scope.launch { channel.events.collect { events.add(it) } }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { channel.events.collect { events.add(it) } }
         channel.connect()
         await { connections.get() == 1 }
         serverSocket!!.send("""{"type":"error","code":"chat_failed","message":"boom","session_id":"s-err","seq":2}""")

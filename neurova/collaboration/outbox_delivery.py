@@ -26,7 +26,7 @@ import os
 import time
 from typing import Any, Dict, Optional, Tuple
 
-from neurova.collaboration.outbox_handler import EventStatus
+from neurova.collaboration.outbox_handler import EventStatus, OutboxPersistenceError
 from neurova.core.logger import get_logger
 
 logger = get_logger(__name__)
@@ -163,8 +163,16 @@ def sweepUndeliveredEvents(outbox: Optional[Any] = None) -> int:
         if event.metadata.get("sweep_confirmed_at"):
             continue
         if notificationFaceHasEvent(event):
+            previous = event.metadata.get("sweep_confirmed_at")
             event.metadata["sweep_confirmed_at"] = now
-            target.saveEvent(event)
+            if not target.saveEvent(event):
+                if previous is None:
+                    event.metadata.pop("sweep_confirmed_at", None)
+                else:
+                    event.metadata["sweep_confirmed_at"] = previous
+                raise OutboxPersistenceError(
+                    f"兜底扫描确认标记落盘失败（event_id={event.event_id}）"
+                )
             continue
         if deliverEvent(event):
             redelivered += 1

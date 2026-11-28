@@ -499,7 +499,7 @@ Sentry.init({
 3. **创建设计系统文档** - 记录颜色、字体、组件规范
 
 ### 资源准备
-1. **前端开发环境** - Node.js 18+, npm/yarn
+1. **前端开发环境** - Node.js 22+, npm/yarn
 2. **设计工具** - Figma/Sketch（可选）
 3. **测试环境** - Jest + Cypress
 4. **文档工具** - Storybook（可选）

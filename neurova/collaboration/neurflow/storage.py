@@ -10,6 +10,7 @@ import threading
 import time
 from typing import Any, Dict, List, Optional
 
+from neurova.core.database import short_transaction
 from neurova.core.sql_like import likePattern, likePredicate
 
 from .models import (
@@ -49,6 +50,7 @@ class NeurflowStorage:
         self.db_path = str(db_path or dataLanding("neurflow.db"))
         self._lock = threading.RLock()
         self._conn = None
+        self._pooledWrites = False
         self._init_db()
 
     def _init_db(self):
@@ -448,6 +450,11 @@ class NeurflowStorage:
         if self._conn:
             self._conn.close()
             self._conn = None
+        if self._pooledWrites and not self.db_path.startswith(":memory:"):
+            from neurova.core.connection_pool import get_connection_pool
+
+            get_connection_pool(self.db_path).close_all()
+            self._pooledWrites = False
 
     def _backfill_workflow_user_ids(self) -> None:
         """P0-1：存量无主工作流回填 user_id='default'（幂等，每次启动执行）。
@@ -1989,34 +1996,54 @@ class NeurflowStorage:
     # ==================== 店铺连接 CRUD ====================
 
     def save_store_connection(self, conn: StoreConnection) -> bool:
-        """保存/覆盖店铺连接行（密钥请另存 SecretStore，本表不含密钥字段）"""
+        """保存/覆盖同属主店铺行；跨属主同 store_id 必须拒绝而非 REPLACE。"""
+        if self._conn is None:
+            raise RuntimeError("NeurflowStorage 已关闭")
         with self._lock:
-            self._conn.execute(
-                """
-                INSERT OR REPLACE INTO connected_stores (
-                    store_id, platform, store_name, user_id, seller_id, marketplace_id, region,
-                    status, last_error, token_expires_at, extra_json,
-                    created_at, updated_at, last_used_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    conn.store_id,
-                    conn.platform,
-                    conn.store_name,
-                    conn.user_id,
-                    conn.seller_id,
-                    conn.marketplace_id,
-                    conn.region,
-                    conn.status,
-                    conn.last_error,
-                    conn.token_expires_at,
-                    json.dumps(conn.extra or {}, ensure_ascii=False),
-                    conn.created_at,
-                    conn.updated_at,
-                    conn.last_used_at,
-                ),
-            )
-            self._conn.commit()
+            self._pooledWrites = True
+            with short_transaction(self.db_path) as db:
+                cur = db.execute(
+                    """
+                    INSERT INTO connected_stores (
+                        store_id, platform, store_name, user_id, seller_id, marketplace_id, region,
+                        status, last_error, token_expires_at, extra_json,
+                        created_at, updated_at, last_used_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(store_id) DO UPDATE SET
+                        platform=excluded.platform,
+                        store_name=excluded.store_name,
+                        user_id=excluded.user_id,
+                        seller_id=excluded.seller_id,
+                        marketplace_id=excluded.marketplace_id,
+                        region=excluded.region,
+                        status=excluded.status,
+                        last_error=excluded.last_error,
+                        token_expires_at=excluded.token_expires_at,
+                        extra_json=excluded.extra_json,
+                        created_at=excluded.created_at,
+                        updated_at=excluded.updated_at,
+                        last_used_at=excluded.last_used_at
+                    WHERE connected_stores.user_id=excluded.user_id
+                    """,
+                    (
+                        conn.store_id,
+                        conn.platform,
+                        conn.store_name,
+                        conn.user_id,
+                        conn.seller_id,
+                        conn.marketplace_id,
+                        conn.region,
+                        conn.status,
+                        conn.last_error,
+                        conn.token_expires_at,
+                        json.dumps(conn.extra or {}, ensure_ascii=False),
+                        conn.created_at,
+                        conn.updated_at,
+                        conn.last_used_at,
+                    ),
+                )
+                if cur.rowcount == 0:
+                    raise PermissionError("店铺 ID 已被其他用户占用")
         return True
 
     def get_store_connection(self, store_id: str, user_id: str = "") -> Optional[StoreConnection]:

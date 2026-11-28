@@ -28,9 +28,23 @@ import uuid
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 logger = get_logger(__name__)
+
+
+async def _spawnProcess(
+    cmd: List[str], onCancel: Callable[[Any], None], **kwargs
+) -> subprocess.Popen:
+    """在线程里创建进程；创建期间取消也必须收尸，不能留下无句柄子进程。"""
+    spawnTask = asyncio.create_task(asyncio.to_thread(subprocess.Popen, cmd, **kwargs))
+    try:
+        return await asyncio.shield(spawnTask)
+    except asyncio.CancelledError:
+        process = await spawnTask
+        await asyncio.to_thread(onCancel, process)
+        raise
+
 
 # 本包对外的契约（§6-224）：这 8 个名字是包外真在经包路径取用的那一圈（沙箱、工具执行器、
 # 技能系统与判据各取若干）。实现写在本文件里，没有这份声明就没人能说清"这层对外给什么"。
@@ -179,7 +193,7 @@ class LocalExecutor(ExecutionRuntime):
     async def stop(self) -> bool:
         """停止本地运行时"""
         if self._process:
-            self._process.terminate()
+            await asyncio.to_thread(self._process.terminate)
             self._process = None
         self._started = False
         logger.info("Local executor stopped")
@@ -218,8 +232,9 @@ class LocalExecutor(ExecutionRuntime):
             cmd = [command] + (args or [])
             merged_env = {**os.environ, **(env or {})}
 
-            process = subprocess.Popen(
+            process = await _spawnProcess(
                 cmd,
+                onCancel=lambda spawned: killProcessTree(spawned),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 env=merged_env,
@@ -249,7 +264,7 @@ class LocalExecutor(ExecutionRuntime):
                 stdout, stderr = await asyncio.to_thread(_reap, timeout)
                 exit_code = process.returncode
             except subprocess.TimeoutExpired:
-                killProcessTree(process)
+                await asyncio.to_thread(killProcessTree, process)
                 try:
                     stdout, stderr = await asyncio.to_thread(_reap, KILL_GRACE_S)
                 except Exception:  # noqa: BLE001 - 收尸失败不改变超时契约
@@ -415,8 +430,13 @@ class DockerExecutor(ExecutionRuntime):
             if args:
                 cmd.extend(args)
 
-            process = subprocess.Popen(
+            def _cancelSpawn(spawned):
+                spawned.kill()
+                self._stopContainer(containerName)
+
+            process = await _spawnProcess(
                 cmd,
+                onCancel=_cancelSpawn,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
             )
@@ -433,7 +453,7 @@ class DockerExecutor(ExecutionRuntime):
                 exit_code = process.returncode
             except subprocess.TimeoutExpired:
                 # 只杀 CLI 不会停容器：按 --name 显式 docker stop（--rm 随停随删）。
-                process.kill()
+                await asyncio.to_thread(process.kill)
                 stopped = await asyncio.to_thread(self._stopContainer, containerName)
                 if not stopped:
                     logger.error("Docker 超时后容器清理失败: %s", containerName)

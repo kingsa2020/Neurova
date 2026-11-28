@@ -15,10 +15,8 @@ TDD Tracer Bullet: 工具层调用 → 工具进化 → 经验积累 → 肌肉�
   GAP-D: EvolutionOrchestrator 经验记录在 post_chat_pipeline 异步，实时性断裂
 """
 import pytest
-import tempfile
-import os
 from types import SimpleNamespace
-from unittest.mock import Mock, patch, AsyncMock, MagicMock
+from unittest.mock import patch
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -152,7 +150,8 @@ class TestGapCExperienceFeedbackFromToolExec:
         multiplier_after = w_after.adaptive_multiplier if w_after else 1.0
 
         # 成功经验应该提升权重
-        assert multiplier_after >= multiplier_before
+        assert multiplier_after > multiplier_before
+        assert w_after.success_count == 1
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -165,7 +164,7 @@ class TestFullToolClosedLoop:
     def test_muscle_memory_record_and_match(self):
         """记录使用 → 肌肉记忆匹配：相同查询应命中"""
         from neurova.cognitive_layers.memory_layer.muscle_memory import MuscleMemory
-        import tempfile, os
+        import tempfile
 
         with tempfile.TemporaryDirectory() as tmpdir:
             mm = MuscleMemory(storage_dir=tmpdir)
@@ -221,13 +220,9 @@ class TestFullToolClosedLoop:
         with tempfile.TemporaryDirectory() as tmpdir:
             mm = MuscleMemory(storage_dir=tmpdir)
 
-            # memory_layer mock: recall 返回空列表（让匹配走肌肉记忆）
-            mock_memory_layer = Mock()
-            mock_memory_layer.recall.return_value = []
-            mock_memory_layer.remember.return_value = "mock-mem-id"
-
+            # 该路径只消费肌肉记忆；传统记忆层不参与本次判定，不伪造其返回值。
             tmi = ToolMemoryIntegration(
-                memory_layer=mock_memory_layer,
+                memory_layer=None,
                 muscle_memory=mm,
                 confidence_threshold=0.5,  # 降低阈值以确保匹配
             )
@@ -248,39 +243,40 @@ class TestFullToolClosedLoop:
             assert result is not None, "应该命中肌肉记忆"
             assert result["tool_name"] == "download_file"
 
-            # 5次成功 + L2 应返回 auto_execute
-            if result.get("match_level") in ("l2", "l1"):
-                assert decision == "auto_execute"
+            # 5 次成功必须真实固化，并且达到自动执行档；条件断言会吞掉未固化。
+            assert result["match_level"] in ("l2", "l1")
+            assert decision == "auto_execute"
 
     @pytest.mark.asyncio
     async def test_tool_executor_on_tool_executed_triggers_all_paths(self):
-        """on_tool_executed 触发所有下游路径"""
+        """真实执行反馈必须同时写入工具记忆、生命周期与自适应权重。"""
         from neurova.tool_executor import ToolExecutor
         from neurova.cognitive_layers.memory_layer.tool_memory_integration import ToolMemoryIntegration
         from neurova.cognitive_layers.memory_layer.muscle_memory import MuscleMemory
+        from neurova.evolution.closed_loop import AdaptiveToolWeights
+        from neurova.evolution.tool_lifecycle import ToolLifecycleManager
         import tempfile
 
         with tempfile.TemporaryDirectory() as tmpdir:
             mm = MuscleMemory(storage_dir=tmpdir)
+            weights = AdaptiveToolWeights()
+            weights.register_tool("send_message")
+            lifecycle = ToolLifecycleManager()
             tmi = ToolMemoryIntegration(
-                memory_layer=Mock(),
+                memory_layer=None,
                 muscle_memory=mm,
+                tool_weights=weights,
+                tool_lifecycle=lifecycle,
             )
+            agent = SimpleNamespace(
+                tool_memory=tmi,
+                tool_lifecycle=lifecycle,
+                evolution=SimpleNamespace(tool_weights=weights),
+                config=SimpleNamespace(agent_id="default", user_id=""),
+                _tool_messages_list=[],
+            )
+            executor = ToolExecutor(agent_ref=agent)
 
-            mock_tool_lifecycle = Mock()
-            mock_skill_packer = Mock()
-
-            # ToolExecutor 需要 agent_ref
-            mock_agent = Mock()
-            mock_agent.tool_memory = tmi
-            mock_agent.tool_lifecycle = mock_tool_lifecycle
-            mock_agent.skill_packer = mock_skill_packer
-            mock_agent.config = Mock()
-            mock_agent._tool_messages_list = []
-
-            executor = ToolExecutor(agent_ref=mock_agent)
-
-            # 模拟工具执行后钩子
             executor.on_tool_executed(
                 tool_name="send_message",
                 params={"to": "test", "content": "hello"},
@@ -290,13 +286,26 @@ class TestFullToolClosedLoop:
                 execution_time=0.2,
             )
 
-            # 验证三条路径都被触发
-            assert mock_tool_lifecycle.touch.called, "工具生命周期应被触发"
-            assert mock_skill_packer.observe.called, "技能打包器应被触发"
+            # 断言业务对象的真实状态，不以 Mock.called 代替接线证据。
+            assert tmi.tool_stats["send_message"] == {
+                "total": 1, "success": 1, "fail": 0, "avg_time": 0.2,
+            }
+            usage = lifecycle.evaluate("send_message")
+            assert usage["total_calls"] == 1
+            assert usage["success_calls"] == 1
+            assert usage["failure_calls"] == 0
+            weight = weights.get_weight("send_message")
+            assert weight is not None
+            assert weight.success_count == 1
+            assert weight.failure_count == 0
+            assert weight.total_latency == pytest.approx(0.2)
+            assert weight.adaptive_multiplier > 1.0
 
-            # 验证肌肉记忆也被触发
             result, decision = tmi.check_tool_memory("发消息给 test")
             assert result is not None, "记录后应能匹配到"
+            assert result["tool_name"] == "send_message"
+            assert result["tool_params"] == {"to": "test", "content": "hello"}
+            assert decision == "auto_execute"
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -334,21 +343,16 @@ class TestRegressionExistingFlow:
     async def test_tool_memory_graceful_degradation(self):
         """传统检索路径不因肌肉记忆失败而中断"""
         from neurova.cognitive_layers.memory_layer.tool_memory_integration import ToolMemoryIntegration
-        import tempfile
 
-        mock_memory_layer = Mock()
-        mock_memory_layer.retrieve.return_value = []
+        # muscle_memory = None: 降级路径仍应工作；无需伪造不参与的传统记忆层。
+        tmi = ToolMemoryIntegration(
+            memory_layer=None,
+            muscle_memory=None,
+        )
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            # muscle_memory = None: 降级路径仍应工作
-            tmi = ToolMemoryIntegration(
-                memory_layer=mock_memory_layer,
-                muscle_memory=None,
-            )
-
-            result, decision = tmi.check_tool_memory("测试查询")
-            # 没有记忆时为 do_not_execute
-            assert decision == "do_not_execute"
+        result, decision = tmi.check_tool_memory("测试查询")
+        # 没有记忆时为 do_not_execute
+        assert decision == "do_not_execute"
 
 
 if __name__ == "__main__":

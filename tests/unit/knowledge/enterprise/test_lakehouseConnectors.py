@@ -34,17 +34,21 @@ class FakeHttpxResponse:
             raise RuntimeError("HTTP %d" % self.status_code)
 
 
+@pytest.fixture(autouse=True)
+def lakehouseCredential(monkeypatch):
+    monkeypatch.setenv("P4_TEST_TOKEN", "tok")
+
+
 class TestLakehouseAdapters:
     def test_unityCatalogFetchMapsRows(self, monkeypatch, tmp_path):
         import neurova.knowledge.enterprise.connectors_lakehouse as mod
 
         adapter = UnityCatalogAdapter(
-            {"sourceType": "unity_catalog", "base_url": "https://uc.example",
-             "table": "main.sales.orders", "credential_env": "P4_UC_TOKEN"},
+            {"sourceType": "unity_catalog", "credential_env": "P4_TEST_TOKEN", "base_url": "https://uc.example",
+             "table": "main.sales.orders"},
             "uc1", "default")
         monkeypatch.setattr(mod.httpx, "get", lambda *a, **kw: FakeHttpxResponse(
             {"rows": [{"id": 1, "city": "shanghai"}]}))
-        monkeypatch.setenv("P4_UC_TOKEN", "tok")
         batch = asyncio.run(adapter.fetchBatch(None, 100))
         assert batch.rows == [{"id": 1, "city": "shanghai"}]
         assert batch.hasMore is False
@@ -53,7 +57,7 @@ class TestLakehouseAdapters:
         import neurova.knowledge.enterprise.connectors_lakehouse as mod
 
         adapter = SnowflakeAdapter(
-            {"sourceType": "snowflake", "base_url": "https://sf.example",
+            {"sourceType": "snowflake", "credential_env": "P4_TEST_TOKEN", "base_url": "https://sf.example",
              "query": "SELECT id FROM orders", "watermark_column": "id"},
             "sf1", "default")
         monkeypatch.setattr(mod.httpx, "get", lambda *a, **kw: FakeHttpxResponse(
@@ -67,7 +71,7 @@ class TestLakehouseAdapters:
         import neurova.knowledge.enterprise.connectors_lakehouse as mod
 
         adapter = SapOdataAdapter(
-            {"sourceType": "sap_odata", "base_url": "https://sap.example",
+            {"sourceType": "sap_odata", "credential_env": "P4_TEST_TOKEN", "base_url": "https://sap.example",
              "entity_set": "OrdersSet"}, "sap1", "default")
         monkeypatch.setattr(mod.httpx, "get", lambda *a, **kw: FakeHttpxResponse(
             {"value": [{"id": 1}], "__next": "sk-9"}))
@@ -88,16 +92,16 @@ class TestLakehouseAdapters:
         """registry 占位 raise 消失——http_pull 接线（批 C3 欠账清）。"""
         from neurova.knowledge.enterprise.registry import buildAdapter
 
-        adapter = buildAdapter({"sourceType": "http_pull",
+        adapter = buildAdapter({"sourceType": "http_pull", "credential_env": "P4_TEST_TOKEN",
                                 "url": "https://x.example/rows"}, "hp1", "default")
         assert type(adapter).__name__ == "HttpPullAdapter"
 
 
     @pytest.mark.parametrize("adapterClass,descriptor", [
-        (UnityCatalogAdapter, {"sourceType": "unity_catalog", "base_url": "https://uc.example", "table": "t"}),
-        (SnowflakeAdapter, {"sourceType": "snowflake", "base_url": "https://sf.example", "query": "SELECT id FROM t", "watermark_column": "id"}),
-        (SapOdataAdapter, {"sourceType": "sap_odata", "base_url": "https://sap.example", "entity_set": "Orders"}),
-        (HttpPullAdapter, {"sourceType": "http_pull", "url": "https://x.example/rows"}),
+        (UnityCatalogAdapter, {"sourceType": "unity_catalog", "credential_env": "P4_TEST_TOKEN", "base_url": "https://uc.example", "table": "t"}),
+        (SnowflakeAdapter, {"sourceType": "snowflake", "credential_env": "P4_TEST_TOKEN", "base_url": "https://sf.example", "query": "SELECT id FROM t", "watermark_column": "id"}),
+        (SapOdataAdapter, {"sourceType": "sap_odata", "credential_env": "P4_TEST_TOKEN", "base_url": "https://sap.example", "entity_set": "Orders"}),
+        (HttpPullAdapter, {"sourceType": "http_pull", "credential_env": "P4_TEST_TOKEN", "url": "https://x.example/rows"}),
     ])
     def test_fetchFailureRaisesInsteadOfEmptySuccess(self, monkeypatch, adapterClass, descriptor):
         import neurova.knowledge.enterprise.connectors_lakehouse as mod
@@ -111,9 +115,9 @@ class TestLakehouseAdapters:
             asyncio.run(adapter.fetchBatch(None, 10))
 
     @pytest.mark.parametrize("adapterClass,descriptor", [
-        (UnityCatalogAdapter, {"sourceType": "unity_catalog", "base_url": "https://uc.example"}),
-        (SnowflakeAdapter, {"sourceType": "snowflake", "base_url": "https://sf.example"}),
-        (SapOdataAdapter, {"sourceType": "sap_odata", "base_url": "https://sap.example"}),
+        (UnityCatalogAdapter, {"sourceType": "unity_catalog", "credential_env": "P4_TEST_TOKEN", "base_url": "https://uc.example"}),
+        (SnowflakeAdapter, {"sourceType": "snowflake", "credential_env": "P4_TEST_TOKEN", "base_url": "https://sf.example"}),
+        (SapOdataAdapter, {"sourceType": "sap_odata", "credential_env": "P4_TEST_TOKEN", "base_url": "https://sap.example"}),
         (HttpPullAdapter, {"sourceType": "http_pull"}),
     ])
     def test_missingRequiredConfigRaisesInsteadOfEmptySuccess(self, adapterClass, descriptor):
@@ -122,10 +126,10 @@ class TestLakehouseAdapters:
             asyncio.run(adapter.fetchBatch(None, 10))
 
     @pytest.mark.parametrize("adapterClass,descriptor,payload", [
-        (UnityCatalogAdapter, {"sourceType": "unity_catalog", "base_url": "https://uc.example", "table": "t"}, {"unexpected": []}),
-        (SnowflakeAdapter, {"sourceType": "snowflake", "base_url": "https://sf.example", "query": "SELECT id FROM t", "watermark_column": "id"}, {"unexpected": []}),
-        (SapOdataAdapter, {"sourceType": "sap_odata", "base_url": "https://sap.example", "entity_set": "Orders"}, {"unexpected": []}),
-        (HttpPullAdapter, {"sourceType": "http_pull", "url": "https://x.example/rows"}, {"unexpected": []}),
+        (UnityCatalogAdapter, {"sourceType": "unity_catalog", "credential_env": "P4_TEST_TOKEN", "base_url": "https://uc.example", "table": "t"}, {"unexpected": []}),
+        (SnowflakeAdapter, {"sourceType": "snowflake", "credential_env": "P4_TEST_TOKEN", "base_url": "https://sf.example", "query": "SELECT id FROM t", "watermark_column": "id"}, {"unexpected": []}),
+        (SapOdataAdapter, {"sourceType": "sap_odata", "credential_env": "P4_TEST_TOKEN", "base_url": "https://sap.example", "entity_set": "Orders"}, {"unexpected": []}),
+        (HttpPullAdapter, {"sourceType": "http_pull", "credential_env": "P4_TEST_TOKEN", "url": "https://x.example/rows"}, {"unexpected": []}),
     ])
     def test_malformedPayloadRaisesInsteadOfEmptySuccess(self, monkeypatch, adapterClass, descriptor, payload):
         import neurova.knowledge.enterprise.connectors_lakehouse as mod
@@ -139,7 +143,7 @@ class TestLakehouseAdapters:
         import neurova.knowledge.enterprise.connectors_lakehouse as mod
 
         adapter = HttpPullAdapter(
-            {"sourceType": "http_pull", "url": "https://x.example/rows",
+            {"sourceType": "http_pull", "credential_env": "P4_TEST_TOKEN", "url": "https://x.example/rows",
              "pagination": "offset", "limit_param": "limit"},
             "hp-page", "default")
         calls = []
@@ -167,7 +171,7 @@ class TestHttpPullFetch:
         import neurova.knowledge.enterprise.connectors_lakehouse as mod
 
         adapter = HttpPullAdapter(
-            {"sourceType": "http_pull", "url": "https://x.example/rows",
+            {"sourceType": "http_pull", "credential_env": "P4_TEST_TOKEN", "url": "https://x.example/rows",
              "rows_path": "rows"}, "hp2", "default")
         payload = {"rows": [{"id": i} for i in range(5)]}
         monkeypatch.setattr(mod.httpx, "get", lambda *a, **kw: FakeHttpxResponse(payload))

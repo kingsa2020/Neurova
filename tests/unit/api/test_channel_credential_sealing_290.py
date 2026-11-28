@@ -30,12 +30,11 @@
 3. **反向控制**：装配链路必须拿到真凭据（防「加密了但忘了解密」这种把功能打死的修法）；
 4. 存量明文文件下一次保存即迁移为密文（老用户不需要手工操作）；
 5. 重复保存不叠前缀（幂等）；
-6. 配置文件损坏时**点名**告警，不静默当「没有配置」——空表与读不到必须在日志里可区分。
+6. 配置文件损坏时显式拒绝并保留原文件，绝不静默当「没有配置」后覆盖。
 """
 from __future__ import annotations
 
 import json
-import logging
 import re
 from pathlib import Path
 
@@ -212,19 +211,18 @@ class TestLegacyPlaintextStoreMigrates:
 
 
 class TestCorruptStoreIsNamedNotSilent:
-    """判据 6：空表与「读不到」必须在日志里可区分（教义第 2 条：不静默）。"""
+    """损坏配置必须显式拒绝并保留现场，不得折算成空表覆盖。"""
 
-    def test_corruptFileIsNamedInLog(self, api, caplog):
+    def test_corruptFileIsNamedInLog(self, api):
         _, tmp_path = api
-        _storeFile(tmp_path).write_text("{ this is not json", encoding="utf-8")
+        storePath = _storeFile(tmp_path)
+        storePath.write_text("{ this is not json", encoding="utf-8")
+        original = storePath.read_bytes()
 
-        with caplog.at_level(logging.WARNING, logger="neurova.api.endpoints.channel_config"):
-            store = CC._load_store()
+        with pytest.raises(ValueError, match=re.escape(str(storePath))):
+            CC._load_store()
 
-        assert store["agents"] == {}
-        assert any(
-            str(_storeFile(tmp_path)) in record.getMessage() for record in caplog.records
-        ), "配置文件损坏被静默当成「没有配置」——用户看不到任何线索"
+        assert storePath.read_bytes() == original
 
 class TestSealSetMatchesTheOtherLanguageFace:
     """判据 7（单一事实源）：前后端两张「凭据字段」表必须逐名咬合。

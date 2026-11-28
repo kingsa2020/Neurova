@@ -738,6 +738,8 @@ tests/integration/test_security_integration.py
 # 夹具里 `os.remove` 必撞 WinError 32 —— 实测 13 格 ERROR 全是收尾，13 格断言本身都过）。
 # 入册是为了让归还顺序这一课留在 CI 的视野里，而不是只活在某台机器的临时目录里。
 tests/unit/security/test_auth_comprehensive.py
+# OPT-04：验证码存储故障不得折算成可发码
+tests/unit/security/test_opt04_verification_fail_closed.py
 # 批 56（§6-259，用户裁甲）：安装门的两条形状规则从此判**代码形态**而非字面串——
 # `re.compile(` 不再算 critical 级危险执行（旧 pattern 的 `\b` 在 `.` 与 `c` 之间也成立，真资产包 27 条命中
 # 里 26 条是正则预编译），`..` 只有在同行出现「拿去读/写/解包/落地」的调用形态时才成立（ES 模块说明符
@@ -1114,6 +1116,8 @@ tests/unit/security/test_redactionDoorsShareOneLeakClosure.py
 #   改回旧登记行 ⇒ ②红（exit=-9）；恢复 ⇒ 2 passed（令牌侧另有 4 格钉"摘钩键必须是令牌给的那个"）。
 # 入册前逐文件单跑全绿（2 passed）。
 tests/unit/execution/test_execLocalRuntimeHangsUpKillHook.py
+# OPT-09：子进程创建与取消收尸不得阻塞事件循环
+tests/unit/execution/test_opt09_spawn_boundary.py
 tests/unit/security/test_governancePathValuesReachCallers.py
 tests/unit/security/test_commandAuthority.py
 tests/unit/test_tunnelStateEnumSingleSource.py

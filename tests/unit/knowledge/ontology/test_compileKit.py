@@ -65,10 +65,21 @@ class TestOrderedCommitQueue:
 
     def testSkipUnblocksWaitingLaterPositions(self):
         queue = OrderedCommitQueue()
-        queue.skip(0)          # 0 号放弃
-        queue.wait(1)          # 1 号不被 0 号卡死
-        queue.advance(1)
-        assert True
+        released = threading.Event()
+
+        def laterPosition():
+            queue.wait(1)
+            released.set()
+            queue.advance(1)
+
+        queue.skip(0)
+        waiter = threading.Thread(target=laterPosition)
+        waiter.start()
+        try:
+            assert released.wait(timeout=2), "跳过 0 号后，1 号仍被阻塞"
+        finally:
+            waiter.join(timeout=2)
+        assert not waiter.is_alive(), "后续位置线程未正常退出"
 
 
 class TestRunBounded:

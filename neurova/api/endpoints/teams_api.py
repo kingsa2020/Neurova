@@ -29,7 +29,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, HTTPException
 from neurova.api.auth import get_current_user, Depends
 from pydantic import BaseModel, Field
-from neurova.core.atomic_io import loadJsonStore, saveJsonStore
+from neurova.core.atomic_io import json_store_mutation, loadJsonStore, saveJsonStore
 from neurova.core.data_root import dataPath
 from neurova.core.tenant_scope import resolve_tenant, tenant_matches
 from neurova.agent.neuacp.catalog import refuseExecutorSpec
@@ -190,7 +190,7 @@ def _requireWritable(team: Dict[str, Any], user: Dict[str, Any]) -> None:
 
 
 def _load_store() -> None:
-    raw = loadJsonStore(_STORE_FILE, {})
+    raw = loadJsonStore(_STORE_FILE, {}, strict=True)
     _teams_store.update(raw.get("teams", {}) or {})
 
 
@@ -252,6 +252,7 @@ def popTeamProposal(request_id: str) -> Optional[Dict[str, Any]]:
     return _pendingTeamProposals.pop(str(request_id or "").strip(), None)
 
 
+@json_store_mutation(lambda: _STORE_FILE)
 def createAgentProposedTeam(
     name: str,
     description: str,
@@ -315,6 +316,7 @@ def applyTeamProposalDecision(
 
 
 @router.post("", response_model=TeamInfo)
+@json_store_mutation(lambda: _STORE_FILE)
 async def create_team(body: TeamCreate, current_user: Dict[str, Any] = Depends(get_current_user)):
     """创建团队（租户戳印：tenant_id=创建者租户，owner_id=创建者）"""
     team = {
@@ -353,6 +355,7 @@ async def get_team(team_id: str, current_user: Dict[str, Any] = Depends(get_curr
 
 
 @router.put("/{team_id}", response_model=TeamInfo)
+@json_store_mutation(lambda: _STORE_FILE)
 async def update_team(team_id: str, body: TeamUpdate, current_user: Dict[str, Any] = Depends(get_current_user)):
     """更新团队（FE updateTeam 契约；原缺失恒 405；A5：同租户+属主/admin）"""
     team = _teams_store.get(team_id)
@@ -369,6 +372,7 @@ async def update_team(team_id: str, body: TeamUpdate, current_user: Dict[str, An
 
 
 @router.delete("/{team_id}")
+@json_store_mutation(lambda: _STORE_FILE)
 async def delete_team(team_id: str, current_user: Dict[str, Any] = Depends(get_current_user)):
     """删除团队（A5：同租户+属主/admin）"""
     team = _teams_store.get(team_id)
@@ -381,6 +385,7 @@ async def delete_team(team_id: str, current_user: Dict[str, Any] = Depends(get_c
 
 
 @router.post("/{team_id}/members", response_model=TeamInfo)
+@json_store_mutation(lambda: _STORE_FILE)
 async def add_members(team_id: str, body: MemberBatchAdd, current_user: Dict[str, Any] = Depends(get_current_user)):
     """批量添加成员（FE {members: [...], prompt} 契约；A5：executor 外部成员仅 admin）"""
     team = _teams_store.get(team_id)
@@ -423,6 +428,7 @@ async def add_members(team_id: str, body: MemberBatchAdd, current_user: Dict[str
 
 
 @router.delete("/{team_id}/members/{member_id}")
+@json_store_mutation(lambda: _STORE_FILE)
 async def remove_member(team_id: str, member_id: str, current_user: Dict[str, Any] = Depends(get_current_user)):
     """移除成员（A5：同租户+属主/admin）"""
     team = _teams_store.get(team_id)
@@ -439,6 +445,7 @@ async def remove_member(team_id: str, member_id: str, current_user: Dict[str, An
 
 
 @router.put("/{team_id}/members/{member_id}/prompt")
+@json_store_mutation(lambda: _STORE_FILE)
 async def update_member_prompt(team_id: str, member_id: str, body: Dict[str, Any], current_user: Dict[str, Any] = Depends(get_current_user)):
     """更新成员职责描述（A5：同租户+属主/admin）"""
     team = _teams_store.get(team_id)

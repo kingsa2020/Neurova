@@ -22,10 +22,13 @@ import re
 import sqlite3
 import threading
 import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from neurova.core.atomic_io import atomic_write_bytes
+from neurova.core.database import short_connection, short_transaction
 from neurova.core.db_migration import migrate as apply_migrations, register_migration
 from neurova.core.logger import get_logger
 from neurova.core.data_root import get_data_root
@@ -49,6 +52,7 @@ CREATE TABLE IF NOT EXISTS knowledge_ingress_events (
     result_ids TEXT NOT NULL DEFAULT '[]',
     claimed_by TEXT,
     claimed_at REAL,
+    claim_token TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -89,6 +93,16 @@ def _add_tenant_column(conn: sqlite3.Connection) -> None:
 
 register_migration(3, _add_tenant_column, domain="knowledge_ingress")
 
+
+def _add_claim_token_column(conn: sqlite3.Connection) -> None:
+    """v4：每次 claim 的 fencing token，过期接管后拒绝旧 worker 的终态写入。"""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(knowledge_ingress_events)")}
+    if "claim_token" not in columns:
+        conn.execute("ALTER TABLE knowledge_ingress_events ADD COLUMN claim_token TEXT NOT NULL DEFAULT ''")
+
+
+register_migration(4, _add_claim_token_column, domain="knowledge_ingress")
+
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
 
 
@@ -116,7 +130,7 @@ def task_status(row: Optional[Dict[str, Any]]) -> str:
 
 
 class KnowledgeIngressQueue:
-    """知识摄取任务队列（每实例一连接，threading.Lock 串行写）。"""
+    """知识摄取任务队列（短连接事务；文件 intent 与任务行补偿收敛）。"""
 
     def __init__(
         self,
@@ -132,17 +146,15 @@ class KnowledgeIngressQueue:
         self.max_attempts = max_attempts
         self.lease_seconds = lease_seconds
         Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
-        self._lock = threading.Lock()
-        self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
-        self._conn.row_factory = sqlite3.Row
-        self._conn.execute("PRAGMA journal_mode=WAL")
-        self._conn.execute("PRAGMA busy_timeout=5000")
-        with self._lock, self._conn:
-            apply_migrations(self._conn, "knowledge_ingress")
+        with short_transaction(self.db_path) as conn:
+            apply_migrations(conn, "knowledge_ingress")
 
     def close(self) -> None:
-        with self._lock:
-            self._conn.close()
+        """归还并关闭本库空闲短连接；后续操作可按需重新借连。"""
+        if not self.db_path.startswith(":memory:"):
+            from neurova.core.connection_pool import get_connection_pool
+
+            get_connection_pool(self.db_path).close_all()
 
     # ── 生产侧 ──────────────────────────────────────────────────
 
@@ -154,11 +166,10 @@ class KnowledgeIngressQueue:
         task_id = f"kin_{digest[:12]}_{os.urandom(4).hex()}"
         safe = _SAFE_NAME.sub("_", filename or "imported")[:80]
         storage = self.files_dir / f"{task_id}__{safe}"
-        storage.write_bytes(data)
         return self._insert(
             task_id=task_id, dedupe=dedupe, source="upload", filename=filename or "",
             url="", storage_path=str(storage), agent_id=agent_id, user_id=user_id,
-            tenant_id=tenant_id, on_conflict_storage=storage,
+            tenant_id=tenant_id, on_conflict_storage=storage, upload_data=data,
         )
 
     def enqueue_url(self, url: str, title_hint: str, agent_id: str, user_id: str,
@@ -169,43 +180,85 @@ class KnowledgeIngressQueue:
         return self._insert(
             task_id=task_id, dedupe=dedupe, source="url", filename=title_hint or "",
             url=url, storage_path="", agent_id=agent_id, user_id=user_id,
-            tenant_id=tenant_id, on_conflict_storage=None,
+            tenant_id=tenant_id, on_conflict_storage=None, upload_data=None,
         )
 
     def _insert(self, *, task_id, dedupe, source, filename, url, storage_path,
-                agent_id, user_id, tenant_id, on_conflict_storage) -> Dict[str, Any]:
+                agent_id, user_id, tenant_id, on_conflict_storage, upload_data) -> Dict[str, Any]:
         tenant = str(tenant_id or "default")
-        with self._lock, self._conn:
-            cur = self._conn.execute(
+        status = "staging" if upload_data is not None else "pending"
+        duplicate = None
+        with short_transaction(self.db_path) as conn:
+            cur = conn.execute(
                 "INSERT OR IGNORE INTO knowledge_ingress_events (task_id, dedupe_key, source,"
                 " filename, url, storage_path, agent_id, user_id, tenant_id, status,"
                 " created_at, updated_at)"
-                " VALUES (?,?,?,?,?,?,?,?,?, 'pending', ?, ?)",
+                " VALUES (?,?,?,?,?,?,?,?,?, ?, ?, ?)",
                 (task_id, dedupe, source, filename, url, storage_path, agent_id, user_id,
-                 tenant, _now_iso(), _now_iso()),
+                 tenant, status, _now_iso(), _now_iso()),
             )
             if cur.rowcount == 0:
                 # 重复内容：删本次临时文件，复用既有任务（幂等语义）
                 if on_conflict_storage and on_conflict_storage.exists():
                     try:
                         on_conflict_storage.unlink()
-                    except OSError:
-                        pass
-                row = self._conn.execute(
+                    except OSError as exc:
+                        logger.warning("摄取重复上传临时文件清理失败: %s (%s)", on_conflict_storage, exc)
+                row = conn.execute(
                     "SELECT * FROM knowledge_ingress_events WHERE dedupe_key=?", (dedupe,)
                 ).fetchone()
-                # done 的重投不复活（内容已入库）；其余状态原样返回
-                d = dict(row)
-                d["replayed"] = True
-                return d
+                duplicate = dict(row)
+        if duplicate is not None:
+            if duplicate["status"] == "staging" and upload_data is not None:
+                # 首个调用若崩溃，已返回的幂等任务不能随 startup 对账消失；
+                # 重复上传用同一 dedupe 行完成 intent，而不是新造第二条任务。
+                existingPath = duplicate["storage_path"]
+                atomic_write_bytes(existingPath, upload_data)
+                with short_transaction(self.db_path) as conn:
+                    conn.execute(
+                        "UPDATE knowledge_ingress_events SET status='pending', updated_at=?"
+                        " WHERE task_id=? AND status='staging'",
+                        (_now_iso(), duplicate["task_id"]),
+                    )
+                latest = self.get(duplicate["task_id"])
+                if latest is None:
+                    raise RuntimeError(f"摄取任务 intent 已消失: {duplicate['task_id']}")
+                duplicate = latest
+            duplicate["replayed"] = True
+            return duplicate
+        if upload_data is not None:
+            try:
+                atomic_write_bytes(storage_path, upload_data)
+                with short_transaction(self.db_path) as conn:
+                    cur = conn.execute(
+                        "UPDATE knowledge_ingress_events SET status='pending', updated_at=?"
+                        " WHERE task_id=? AND status='staging'",
+                        (_now_iso(), task_id),
+                    )
+                    if cur.rowcount != 1:
+                        raise RuntimeError(f"摄取任务 intent 丢失: {task_id}")
+            except BaseException:
+                try:
+                    Path(storage_path).unlink(missing_ok=True)
+                    with short_transaction(self.db_path) as conn:
+                        conn.execute(
+                            "DELETE FROM knowledge_ingress_events"
+                            " WHERE task_id=? AND status='staging'",
+                            (task_id,),
+                        )
+                except Exception as exc:  # noqa: BLE001 - 补偿失败不掩盖原始故障
+                    logger.error("摄取任务补偿失败 task=%s: %s", task_id, exc)
+                raise
         return self.get(task_id) or {"task_id": task_id, "status": "pending"}
 
     # ── 消费侧 ──────────────────────────────────────────────────
 
     def claim(self, worker: str = "drain") -> Optional[Dict[str, Any]]:
-        with self._lock, self._conn:
+        """BEGIN IMMEDIATE 串行化跨实例选取与租约写入，返回 claim 后的真实行。"""
+        with short_transaction(self.db_path) as conn:
+            conn.execute("BEGIN IMMEDIATE")
             now = time.time()
-            row = self._conn.execute(
+            row = conn.execute(
                 "SELECT * FROM knowledge_ingress_events WHERE status='pending'"
                 " OR (status='processing' AND (claimed_at IS NULL OR claimed_at < ?))"
                 " ORDER BY id LIMIT 1",
@@ -213,44 +266,53 @@ class KnowledgeIngressQueue:
             ).fetchone()
             if not row:
                 return None
-            self._conn.execute(
+            claimed = conn.execute(
                 "UPDATE knowledge_ingress_events SET status='processing', claimed_by=?,"
-                " claimed_at=?, attempt=attempt+1, updated_at=? WHERE task_id=?",
-                (worker, now, _now_iso(), row["task_id"]),
-            )
-            return dict(row)
+                " claimed_at=?, claim_token=?, attempt=attempt+1, updated_at=? WHERE task_id=?"
+                " RETURNING *",
+                (worker, now, uuid.uuid4().hex, _now_iso(), row["task_id"]),
+            ).fetchone()
+            return dict(claimed)
 
-    def ack(self, task_id: str, item_ids: Optional[List[str]] = None) -> None:
+    def ack(self, task_id: str, item_ids: Optional[List[str]] = None, *,
+            claim_token: Optional[str] = None) -> bool:
         # P1#12：cancelled 守卫——在飞 worker 完成后不得把取消的任务复活为 done
-        with self._lock, self._conn:
-            self._conn.execute(
+        with short_transaction(self.db_path) as conn:
+            cur = conn.execute(
                 "UPDATE knowledge_ingress_events SET status='done', error=NULL, result_ids=?,"
                 " claimed_by=NULL, claimed_at=NULL, updated_at=?"
-                " WHERE task_id=? AND status != 'cancelled'",
-                (json.dumps(item_ids or []), _now_iso(), task_id),
+                " WHERE task_id=? AND status='processing' AND status != 'cancelled'"
+                " AND claim_token=?",
+                (json.dumps(item_ids or []), _now_iso(), task_id, claim_token or ""),
             )
-        self._cleanup_file(task_id)
+        if cur.rowcount == 1:
+            self._cleanup_file(task_id)
+        return cur.rowcount == 1
 
-    def nack(self, task_id: str, error: str) -> None:
-        with self._lock, self._conn:
-            self._conn.execute(
+    def nack(self, task_id: str, error: str, *, claim_token: Optional[str] = None) -> bool:
+        with short_transaction(self.db_path) as conn:
+            cur = conn.execute(
                 "UPDATE knowledge_ingress_events SET"
                 " status=CASE WHEN attempt >= ? THEN 'dead' ELSE 'pending' END,"
                 " error=?, claimed_by=NULL, claimed_at=NULL, updated_at=?"
-                " WHERE task_id=? AND status != 'cancelled'",
-                (self.max_attempts, error[:500], _now_iso(), task_id),
+                " WHERE task_id=? AND status='processing' AND status != 'cancelled'"
+                " AND claim_token=?",
+                (self.max_attempts, error[:500], _now_iso(), task_id, claim_token or ""),
             )
+        return cur.rowcount == 1
 
-    def dead(self, task_id: str, error: str) -> None:
+    def dead(self, task_id: str, error: str, *, claim_token: Optional[str] = None) -> bool:
         """确定性失败直入死信（不耗尽 attempts——如抽取失败/暂存文件缺失，
         重试无意义）。文件保留供排查。"""
-        with self._lock, self._conn:
-            self._conn.execute(
+        with short_transaction(self.db_path) as conn:
+            cur = conn.execute(
                 "UPDATE knowledge_ingress_events SET status='dead', error=?,"
                 " claimed_by=NULL, claimed_at=NULL, updated_at=?"
-                " WHERE task_id=? AND status != 'cancelled'",
-                (error[:500], _now_iso(), task_id),
+                " WHERE task_id=? AND status='processing' AND status != 'cancelled'"
+                " AND claim_token=?",
+                (error[:500], _now_iso(), task_id, claim_token or ""),
             )
+        return cur.rowcount == 1
 
     def _cleanup_file(self, task_id: str) -> None:
         row = self.get(task_id)
@@ -258,23 +320,64 @@ class KnowledgeIngressQueue:
         if path:
             try:
                 Path(path).unlink(missing_ok=True)
-            except OSError:
-                pass
+            except OSError as exc:
+                logger.warning("摄取任务文件清理失败 task=%s: %s", task_id, exc)
 
     # ── 对账/观测 ───────────────────────────────────────────────
 
     def reconcile_at_startup(self) -> List[str]:
-        """崩溃恢复：processing 行归 pending（drain 重跑——_import_file_data
-        以内容哈希 dedupe 幂等，不会重复建条目）。"""
-        with self._lock, self._conn:
-            rows = self._conn.execute(
+        """收敛崩溃 intent：processing→pending；staging 删行；done 残留文件补删。"""
+        with short_connection(self.db_path) as conn:
+            staging = conn.execute(
+                "SELECT task_id, storage_path FROM knowledge_ingress_events WHERE status='staging'"
+            ).fetchall()
+            doneFiles = conn.execute(
+                "SELECT storage_path FROM knowledge_ingress_events"
+                " WHERE status='done' AND storage_path != ''"
+            ).fetchall()
+            referenced = {
+                str(row["storage_path"]) for row in conn.execute(
+                    "SELECT storage_path FROM knowledge_ingress_events WHERE storage_path != ''"
+                ).fetchall()
+            }
+        removedStaging = []
+        for row in staging:
+            path = Path(row["storage_path"])
+            try:
+                path.unlink(missing_ok=True)
+                removedStaging.append(row["task_id"])
+            except OSError as exc:
+                logger.error("摄取 staging 文件清理失败 task=%s: %s", row["task_id"], exc)
+        for row in doneFiles:
+            try:
+                Path(row["storage_path"]).unlink(missing_ok=True)
+            except OSError as exc:
+                logger.error("摄取 done 残留文件清理失败: %s (%s)", row["storage_path"], exc)
+        for orphan in self.files_dir.iterdir():
+            if orphan.is_file() and str(orphan) not in referenced:
+                try:
+                    orphan.unlink()
+                    logger.info("摄取启动清理无任务行文件: %s", orphan)
+                except OSError as exc:
+                    logger.error("摄取孤儿文件清理失败: %s (%s)", orphan, exc)
+        with short_transaction(self.db_path) as conn:
+            expiredBefore = time.time() - self.lease_seconds
+            rows = conn.execute(
                 "SELECT task_id FROM knowledge_ingress_events WHERE status='processing'"
+                " AND (claimed_at IS NULL OR claimed_at < ?)",
+                (expiredBefore,),
             ).fetchall()
             if rows:
-                self._conn.execute(
+                conn.execute(
                     "UPDATE knowledge_ingress_events SET status='pending', claimed_by=NULL,"
-                    " claimed_at=NULL, updated_at=? WHERE status='processing'",
-                    (_now_iso(),),
+                    " claimed_at=NULL, updated_at=?"
+                    " WHERE status='processing' AND (claimed_at IS NULL OR claimed_at < ?)",
+                    (_now_iso(), expiredBefore),
+                )
+            if removedStaging:
+                conn.executemany(
+                    "DELETE FROM knowledge_ingress_events WHERE task_id=? AND status='staging'",
+                    [(taskId,) for taskId in removedStaging],
                 )
         ids = [r["task_id"] for r in rows]
         if ids:
@@ -285,8 +388,8 @@ class KnowledgeIngressQueue:
             tenant_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
         where, params = _observationWhere(user_id, tenant_id)
         scoped = " AND " + where if where else ""
-        with self._lock:
-            row = self._conn.execute(
+        with short_connection(self.db_path) as conn:
+            row = conn.execute(
                 "SELECT * FROM knowledge_ingress_events WHERE task_id=?" + scoped,
                 [task_id, *params],
             ).fetchone()
@@ -296,8 +399,8 @@ class KnowledgeIngressQueue:
                     tenant_id: Optional[str] = None) -> List[Dict[str, Any]]:
         where, params = _observationWhere(user_id, tenant_id)
         scoped = " WHERE " + where if where else ""
-        with self._lock:
-            rows = self._conn.execute(
+        with short_connection(self.db_path) as conn:
+            rows = conn.execute(
                 "SELECT * FROM knowledge_ingress_events" + scoped
                 + " ORDER BY id DESC LIMIT ?", [*params, limit],
             ).fetchall()
@@ -307,9 +410,9 @@ class KnowledgeIngressQueue:
               tenant_id: Optional[str] = None) -> Dict[str, int]:
         where, params = _observationWhere(user_id, tenant_id)
         scoped = " WHERE " + where if where else ""
-        with self._lock:
+        with short_connection(self.db_path) as conn:
             counts = {s: 0 for s in ("pending", "processing", "done", "dead", "cancelled")}
-            for status, n in self._conn.execute(
+            for status, n in conn.execute(
                 "SELECT status, COUNT(*) FROM knowledge_ingress_events" + scoped
                 + " GROUP BY status", params,
             ).fetchall():
@@ -319,16 +422,23 @@ class KnowledgeIngressQueue:
 
     # ── P1#12 阶段 span 时间线 + stop-parse──
 
-    def record_span(self, task_id: str, stage: str, status: str, error: Optional[str] = None) -> None:
+    def record_span(self, task_id: str, stage: str, status: str, error: Optional[str] = None,
+                    *, claim_token: Optional[str] = None) -> None:
         """记录/更新某任务某阶段状态（upsert）。失败不阻断摄取主流程。"""
         try:
-            with self._lock, self._conn:
-                self._conn.execute(
+            with short_transaction(self.db_path) as conn:
+                fence = ""
+                params: List[Any] = [task_id, stage, status, (error or "")[:500] if error else None, _now_iso()]
+                if claim_token is not None:
+                    fence = " WHERE EXISTS (SELECT 1 FROM knowledge_ingress_events"
+                    fence += " WHERE task_id=? AND status != 'cancelled' AND claim_token=?)"
+                    params.extend([task_id, claim_token])
+                conn.execute(
                     "INSERT INTO knowledge_ingress_spans (task_id, stage, status, error, updated_at)"
                     " VALUES (?,?,?,?,?)"
                     " ON CONFLICT(task_id, stage) DO UPDATE SET status=excluded.status,"
-                    " error=excluded.error, updated_at=excluded.updated_at",
-                    (task_id, stage, status, (error or "")[:500] if error else None, _now_iso()),
+                    " error=excluded.error, updated_at=excluded.updated_at" + fence,
+                    params,
                 )
         except Exception as e:  # noqa: BLE001 - span 观测面故障绝不影响摄取
             logger.debug("record_span 失败（忽略）: %s", e)
@@ -338,8 +448,8 @@ class KnowledgeIngressQueue:
         """任务阶段时间线（按 SPAN_STAGES 序；未记录阶段不出现）。"""
         where, params = _observationWhere(user_id, tenant_id, alias="event")
         scoped = " AND " + where if where else ""
-        with self._lock:
-            rows = self._conn.execute(
+        with short_connection(self.db_path) as conn:
+            rows = conn.execute(
                 "SELECT span.stage, span.status, span.error, span.updated_at"
                 " FROM knowledge_ingress_spans AS span"
                 " JOIN knowledge_ingress_events AS event ON event.task_id=span.task_id"
@@ -360,8 +470,8 @@ class KnowledgeIngressQueue:
         """
         where, scopeParams = _observationWhere(user_id, tenant_id)
         scoped = " AND " + where if where else ""
-        with self._lock, self._conn:
-            cur = self._conn.execute(
+        with short_transaction(self.db_path) as conn:
+            cur = conn.execute(
                 "UPDATE knowledge_ingress_events SET status='cancelled', error=?, updated_at=?"
                 " WHERE task_id=? AND status IN ('pending','processing')" + scoped,
                 ["cancelled_by:" + (by or "user"), _now_iso(), task_id, *scopeParams],
@@ -369,7 +479,7 @@ class KnowledgeIngressQueue:
             if cur.rowcount == 0:
                 return False
             # 未完结阶段一并标 cancelled（时间线诚实：不留下永远 running 的段）
-            self._conn.execute(
+            conn.execute(
                 "UPDATE knowledge_ingress_spans SET status='cancelled', updated_at=?"
                 " WHERE task_id=? AND status IN ('running','pending')",
                 (_now_iso(), task_id),
@@ -378,8 +488,8 @@ class KnowledgeIngressQueue:
         return True
 
     def is_cancelled(self, task_id: str) -> bool:
-        with self._lock:
-            row = self._conn.execute(
+        with short_connection(self.db_path) as conn:
+            row = conn.execute(
                 "SELECT status FROM knowledge_ingress_events WHERE task_id=?", (task_id,)
             ).fetchone()
         return bool(row) and row["status"] == "cancelled"

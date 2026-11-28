@@ -21,7 +21,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 
 from neurova.api.auth import get_current_user
-from neurova.core.atomic_io import loadJsonStore, saveJsonStore
+from neurova.core.atomic_io import json_store_mutation, loadJsonStore, saveJsonStore
 from neurova.core.data_root import dataPath
 
 logger = get_logger(__name__)
@@ -101,7 +101,7 @@ _logs_store: Dict[str, Dict[str, Any]] = {}
 
 
 def _load_store() -> None:
-    raw = loadJsonStore(_STORE_FILE, {})
+    raw = loadJsonStore(_STORE_FILE, {}, strict=True)
     _logs_store.update(raw.get("logs", {}) or {})
 
 
@@ -134,6 +134,7 @@ def _scoped_logs(user: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 @router.post("", response_model=LogEntry)
+@json_store_mutation(lambda: _STORE_FILE)
 async def create_log(body: LogCreate, current_user: Dict[str, Any] = Depends(get_current_user)):
     """记录日志"""
     log_id = str(uuid.uuid4())

@@ -2455,6 +2455,59 @@
           "title": "BrowserTypeRequest",
           "type": "object"
         },
+        "BudgetCreate": {
+          "description": "Request model for creating a budget",
+          "properties": {
+            "amount": {
+              "title": "Amount",
+              "type": "number"
+            },
+            "auto_reset": {
+              "default": true,
+              "title": "Auto Reset",
+              "type": "boolean"
+            },
+            "identifier": {
+              "title": "Identifier",
+              "type": "string"
+            },
+            "period_end": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Period End"
+            },
+            "period_start": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Period Start"
+            },
+            "scope": {
+              "title": "Scope",
+              "type": "string"
+            }
+          },
+          "required": [
+            "scope",
+            "identifier",
+            "amount"
+          ],
+          "title": "BudgetCreate",
+          "type": "object"
+        },
         "BuildContextRequest": {
           "description": "构建上下文请求",
           "properties": {
@@ -6515,6 +6568,49 @@
           "title": "GovernanceSettingsUpdate",
           "type": "object"
         },
+        "GrantBody": {
+          "properties": {
+            "action": {
+              "title": "Action",
+              "type": "string"
+            },
+            "expires_at": {
+              "title": "Expires At",
+              "type": "string"
+            },
+            "kind": {
+              "title": "Kind",
+              "type": "string"
+            },
+            "level": {
+              "title": "Level",
+              "type": "string"
+            },
+            "run_id": {
+              "default": "",
+              "title": "Run Id",
+              "type": "string"
+            },
+            "session_key": {
+              "default": "",
+              "title": "Session Key",
+              "type": "string"
+            },
+            "team_id": {
+              "default": "",
+              "title": "Team Id",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "action",
+            "level",
+            "expires_at"
+          ],
+          "title": "GrantBody",
+          "type": "object"
+        },
         "GroupCreate": {
           "description": "创建群组请求",
           "properties": {
@@ -8479,6 +8575,25 @@
           "title": "LoginRequest",
           "type": "object"
         },
+        "LogoutRequest": {
+          "description": "登出请求体（可省略）。\n\nAPI-03：带 refresh_token 时一并撤销——原先 logout 只撤 access，\nrefresh 留在客户端手里仍可续签。",
+          "properties": {
+            "refresh_token": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "需一并撤销的 refresh token",
+              "title": "Refresh Token"
+            }
+          },
+          "title": "LogoutRequest",
+          "type": "object"
+        },
         "MCPCatalogInstallRequest": {
           "properties": {
             "secrets": {
@@ -9143,11 +9258,6 @@
             "name": {
               "minLength": 1,
               "title": "Name",
-              "type": "string"
-            },
-            "tenant_id": {
-              "default": "default",
-              "title": "Tenant Id",
               "type": "string"
             },
             "tool_args": {
@@ -10449,6 +10559,17 @@
                 }
               ],
               "title": "Cardinality"
+            },
+            "conflictPolicy": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Conflictpolicy"
             },
             "datatype": {
               "anyOf": [
@@ -15787,6 +15908,17 @@
               ],
               "title": "Cardinality"
             },
+            "conflict_policy": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Conflict Policy"
+            },
             "datatype": {
               "anyOf": [
                 {
@@ -20148,7 +20280,7 @@
       },
       "/api/coordination/triage/check": {
         "post": {
-          "description": "对对话进行 triage 分类。\n\n§R1：TriageGateError 是分诊门的基础设施性不可用（历史源缺失/凭据缺失/\n输出不可解析，P1-10 起诚实上抛）——本端点以 503 诚实暴露\"分诊门不可用\"，\n不再让未处理异常落 500。",
+          "description": "对对话进行 triage 分类。\n\n§R1：TriageGateError 是分诊门的基础设施性不可用（历史源缺失/凭据缺失/\n输出不可解析，P1-10 起诚实上抛）——本端点以 503 诚实暴露\"分诊门不可用\"，\n不再让未处理异常落 500。\n\nAPI-09：会话属主校验前置。此前 router 只收 conversation_id，任何登录用户\n可对任意已知会话触发分诊，把他人会话历史发往默认 provider 并产生账单。\n判据转交全仓唯一归属比较式（console._check_session_ownership，经\nsession_sync._requireSessionOwnership 同一封装）：空属主归主管理员、\n请求者缺失一律 403；会话不存在 404，不进分诊链。",
           "operationId": "triage_message_coordination_triage_check_post",
           "parameters": [
             {
@@ -24059,6 +24191,23 @@
         "post": {
           "description": "用户登出\n\n撤销失败**不得**回 200：token 若没进黑名单就仍然有效，客户端却会据此清掉本地凭据，\n于是\"以为自己登出了\"的服务端仍可用凭据长期存在。原先这里外层套着\n`except Exception: return {code:0,'Logged out successfully'}`（注释称\"登出是幂等的\"），\n而 HTTPException 本身是 Exception 的子类——内层 S-12 那记 500 被同一个函数的另一段\n吞掉，意图从未生效（台账 §6-126 的成功侧形态）。去掉外层兜底即让意图落地：\n没带凭据仍回 200（确实没有可撤销物，幂等语义留在它该在的地方），\n撤销路径出错则由 FastAPI 兜底为 500。",
           "operationId": "logout_logout_post",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/LogoutRequest"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Body"
+                }
+              }
+            }
+          },
           "responses": {
             "200": {
               "content": {
@@ -24067,6 +24216,16 @@
                 }
               },
               "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
             }
           },
           "summary": "Logout",
@@ -25438,6 +25597,52 @@
           ]
         }
       },
+      "/api/v1/budgets": {
+        "post": {
+          "description": "注册运行期预算；管理面注册与 LLM 执行前门共用同一账本。",
+          "operationId": "create_budget_budgets_post",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BudgetCreate"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Create Budget",
+          "tags": [
+            "Budget API",
+            "budgets"
+          ]
+        }
+      },
       "/api/v1/budgets/alerts": {
         "get": {
           "description": "Get recent alerts (P2-8 实装：BudgetManager 告警历史，新→旧，有界 200)。",
@@ -26549,7 +26754,7 @@
       },
       "/api/v1/channel-adapters/{channel_type}/connect": {
         "post": {
-          "description": "连接指定渠道适配器",
+          "description": "连接指定渠道适配器\n\n归属门与 restart/clear-queue 同源（审计 CHAN-01）：connect 会**覆盖该实例的\n运行凭据**（app_id/app_secret/extra）再重连，非属主不得改他人渠道的身份。",
           "operationId": "connect_channel__channel_type__connect_post",
           "parameters": [
             {
@@ -26618,7 +26823,7 @@
       },
       "/api/v1/channel-adapters/{channel_type}/disconnect": {
         "post": {
-          "description": "断开指定渠道适配器",
+          "description": "断开指定渠道适配器\n\n归属门与 restart 同源（审计 CHAN-01）：disconnect 拆掉该 agent 的 bot\n长连接，只验登录等于任何登录用户都能让别人的机器人掉线。",
           "operationId": "disconnect_channel__channel_type__disconnect_post",
           "parameters": [
             {
@@ -26736,7 +26941,7 @@
       },
       "/api/v1/channel-adapters/{channel_type}/send": {
         "post": {
-          "description": "通过指定渠道发送消息",
+          "description": "通过指定渠道发送消息\n\n归属门与 restart 同源（审计 CHAN-01）：这条口是以该 agent 的 bot 身份对外\n发声，非属主不得借他人的渠道代发消息。",
           "operationId": "send_message__channel_type__send_post",
           "parameters": [
             {
@@ -41331,7 +41536,6 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "default": [],
                   "items": {
                     "additionalProperties": true,
                     "type": "object"
@@ -41340,7 +41544,8 @@
                   "type": "array"
                 }
               }
-            }
+            },
+            "required": true
           },
           "responses": {
             "200": {
@@ -48443,7 +48648,7 @@
       },
       "/api/v1/knowledge/ingress-tasks": {
         "get": {
-          "description": "摄取任务列表 + 计数（本人任务；admin 全量）。",
+          "description": "摄取任务列表 + 计数（本人本租户；admin 全量）。",
           "operationId": "list_ingress_tasks_ingress_tasks_get",
           "parameters": [
             {
@@ -49480,7 +49685,7 @@
       },
       "/api/v1/knowledge/ontology/check-gate": {
         "post": {
-          "description": "三臂对照门禁（P1-1，仅管理员）：候选上线前在克隆副本里先演。\n\n臂1 基线 dry-run / 臂2 副本应用假设后对照 / 臂3 基线重放（确定性对照）。\n候选出现「基线 pass、草稿 violation」倒退即 fail；只读，生产库零写入。\n判据单一出处 `neurova/knowledge/ontology/pipeline.py::checkGate`。",
+          "description": "三臂对照门禁（P1-1，仅管理员）：候选上线前在克隆副本里先演。\n\n臂1 基线 dry-run / 臂2 副本应用假设后对照 / 臂3 基线重放（确定性对照）。\n候选出现「基线 pass、草稿 violation」倒退、写入被拒或 post-state 新增\nviolation 即 fail；只读，生产库零写入。判据单一出处\n`neurova/knowledge/ontology/pipeline.py::checkGate`。",
           "operationId": "runOntologyCheckGate_ontology_check_gate_post",
           "requestBody": {
             "content": {
@@ -63912,7 +64117,7 @@
       },
       "/api/v1/mobile/pairing/qrcode/{code}": {
         "get": {
-          "description": "配对二维码（PNG）——渲染只走渠道侧那**唯一一份** segno 实现（§6-172 批 25）。\n\n原先这里 `import qrcode`，而那个库**不在依赖清单**（清单里声明的是 segno），\n于是 `try` 恒定落到 `except ImportError`，回的是一张\"方框里写着配对码\"的 SVG 占位图：\n手机扫它扫不出任何东西，端点却承诺\"获取配对二维码图片（PNG）\"——失败被一张\n看着像成功的图盖住了（教义第 2 条禁止的形态）。现在渲染器全仓一处，渲染不出就显式 5xx。\n\n文本形状由 `protocol.pairingQrPayload()` 定（2026-11-16 按用户裁定升为**一扫配全**：\n载荷含 `ref` ＋ 对外地址 `host`，手机扫码即完成服务器档案配置与设备配对；\nhost 取 `_wsOrigin()` 同源：隧道 route > advertised > 入站请求）。",
+          "description": "配对二维码（PNG）——渲染只走渠道侧那**唯一一份** segno 实现（§6-172 批 25）。\n\n原先这里 `import qrcode`，而那个库**不在依赖清单**（清单里声明的是 segno），\n于是 `try` 恒定落到 `except ImportError`，回的是一张\"方框里写着配对码\"的 SVG 占位图：\n手机扫它扫不出任何东西，端点却承诺\"获取配对二维码图片（PNG）\"——失败被一张\n看着像成功的图盖住了（教义第 2 条禁止的形态）。现在渲染器全仓一处，渲染不出就显式 5xx。\n\n文本形状由 `protocol.pairingQrPayload()` 定（2026-11-16 按用户裁定升为**一扫配全**：\n载荷含 `ref` ＋ 对外地址 `host`，手机扫码即完成服务器档案配置与设备配对；\nhost 取 `_wsOrigin()` 同源：隧道 route > advertised > 入站请求）。\n\n审计 API-08（2026-11-25）：读图限**配对记录属主**——原先只验登录，任何登录\n用户拿到他人的 code 就能取走那张二维码（图里是一次性配对引用 `ref`）。判据与\n`cancel_pairing` / `get_pairing_status` 同源：非属主与码不存在同形 404，不给\n枚举者确认存在性的机会。",
           "operationId": "get_pairing_qrcode_pairing_qrcode__code__get",
           "parameters": [
             {
@@ -66765,7 +66970,7 @@
       },
       "/api/v1/neurflow/stores/{store_id}": {
         "delete": {
-          "description": "删除店铺（含 SecretStore 密钥清理；仅限归属用户）",
+          "description": "删除店铺（含 SecretStore 密钥清理；仅限归属用户）。\n\nEVO-13：结果分层如实——凭据清理失败显式 503 可重试，不假成功。",
           "operationId": "delete_store_stores__store_id__delete",
           "parameters": [
             {
@@ -66957,7 +67162,7 @@
       },
       "/api/v1/neurflow/stores/{store_id}/test": {
         "post": {
-          "description": "连接测试（只读探针；仅限归属用户）",
+          "description": "连接测试（回写 status/last_error，TikTok 可回写 shop_cipher；仅限归属用户）",
           "operationId": "test_store_connection_stores__store_id__test_post",
           "parameters": [
             {
@@ -80851,6 +81056,161 @@
           ]
         }
       },
+      "/api/v1/swarm-queue/grants": {
+        "get": {
+          "operationId": "listApprovalGrants_grants_get",
+          "parameters": [
+            {
+              "in": "query",
+              "name": "team_id",
+              "required": false,
+              "schema": {
+                "default": "",
+                "title": "Team Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "query",
+              "name": "session_key",
+              "required": false,
+              "schema": {
+                "default": "",
+                "title": "Session Key",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "additionalProperties": true,
+                    "title": "Response Listapprovalgrants Api V1 Swarm Queue Grants Get",
+                    "type": "object"
+                  }
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Listapprovalgrants",
+          "tags": [
+            "Swarm Queue API"
+          ]
+        },
+        "post": {
+          "operationId": "createApprovalGrant_grants_post",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GrantBody"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "additionalProperties": true,
+                    "title": "Response Createapprovalgrant Api V1 Swarm Queue Grants Post",
+                    "type": "object"
+                  }
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Createapprovalgrant",
+          "tags": [
+            "Swarm Queue API"
+          ]
+        }
+      },
+      "/api/v1/swarm-queue/grants/{grant_id}": {
+        "delete": {
+          "operationId": "revokeApprovalGrant_grants__grant_id__delete",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "grant_id",
+              "required": true,
+              "schema": {
+                "title": "Grant Id",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "additionalProperties": true,
+                    "title": "Response Revokeapprovalgrant Api V1 Swarm Queue Grants  Grant Id  Delete",
+                    "type": "object"
+                  }
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Revokeapprovalgrant",
+          "tags": [
+            "Swarm Queue API"
+          ]
+        }
+      },
       "/api/v1/swarm-queue/settle": {
         "post": {
           "description": "A5 显式驱动：admin 显式触发一次闲置 run 结算（POST /v1/swarm-queue/settle）。\n\n不受 NEUROVA_SWARM_AUTO_SETTLE 默认关限制——admin 显式调用即执行；\n九重护栏与闲置阈值照常生效。返回结算结果三桶（settled/skipped/failed）。",
@@ -81385,6 +81745,98 @@
             }
           ],
           "summary": "Send Message",
+          "tags": [
+            "Session Sync API"
+          ]
+        }
+      },
+      "/api/v1/sync/sessions/{session_id}/pause": {
+        "post": {
+          "description": "暂停会话：状态先落历史，再统一广播给所有活连接。",
+          "operationId": "pause_session_sessions__session_id__pause_post",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "session_id",
+              "required": true,
+              "schema": {
+                "title": "Session Id",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "BearerOrQuery": []
+            }
+          ],
+          "summary": "Pause Session",
+          "tags": [
+            "Session Sync API"
+          ]
+        }
+      },
+      "/api/v1/sync/sessions/{session_id}/resume": {
+        "post": {
+          "description": "恢复会话：只允许 paused → active，ended 是终态。",
+          "operationId": "resume_session_sessions__session_id__resume_post",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "session_id",
+              "required": true,
+              "schema": {
+                "title": "Session Id",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "BearerOrQuery": []
+            }
+          ],
+          "summary": "Resume Session",
           "tags": [
             "Session Sync API"
           ]

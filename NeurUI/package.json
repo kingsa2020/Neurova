@@ -3,6 +3,9 @@
   "version": "1.0.0-beta15",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "scripts": {
     "dev": "vite --port 8100 --strictPort",
     "build": "vue-tsc --noEmit && vite build",

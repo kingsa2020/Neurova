@@ -32,8 +32,10 @@ from neurova.cognitive_layers.meta_cognition_layer.growth_log import (
 )
 
 
-def _make_glog(tmp_pool=[]):
+def _make_glog(tmp_pool=None):
     """真 MemoryManager（临时库）支撑的 GrowthLogManager——绝不连生产库（EKB 事故教训）"""
+    if tmp_pool is None:
+        tmp_pool = []
     d = tempfile.mkdtemp()
     tmp_pool.append(d)
     mm = MemoryManager(

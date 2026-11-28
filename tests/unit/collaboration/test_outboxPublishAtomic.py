@@ -21,6 +21,7 @@ import json
 
 import pytest
 
+import neurova.core.atomic_io as atomic_module
 import neurova.collaboration.outbox_handler as outbox_module
 from neurova.collaboration.outbox_handler import (
     OutboxHandler,
@@ -58,13 +59,34 @@ def test_failed_rewrite_leaves_existing_event_intact(outbox, tmp_path, monkeypat
     """写盘中途崩溃：既有事件文件必须原封不动（原子写），且无临时文件残留。"""
     first = outbox.publish("agent_created", "agent-1", {"n": 1})
 
-    # 注入"写盘中途崩溃"：json.dump 先吐半截再抛错（真实故障形态）。
-    # 旧实现 open("w") 先截断既有文件，半截内容直接毁掉第一条事件。
-    def halfWriteThenCrash(obj, fp, *args, **kwargs):
-        fp.write('{"event_id": "evt_half", "pay')
-        raise OSError("模拟写盘中途崩溃")
+    # 注入“写盘中途崩溃”：core 原子写先吐半截再抛错。故障点仍在真实
+    # 临时文件与 replace 之间，不绕过生产装配点。
+    realFdopen = atomic_module.os.fdopen
 
-    monkeypatch.setattr(outbox_module.json, "dump", halfWriteThenCrash)
+    class HalfWriteThenCrash:
+        def __init__(self, file):
+            self._file = file
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *excInfo):
+            self._file.close()
+
+        def write(self, text):
+            self._file.write(text[:20])
+            raise OSError("模拟写盘中途崩溃")
+
+        def flush(self):
+            self._file.flush()
+
+        def fileno(self):
+            return self._file.fileno()
+
+    def halfWriteFdopen(fd, *args, **kwargs):
+        return HalfWriteThenCrash(realFdopen(fd, *args, **kwargs))
+
+    monkeypatch.setattr(atomic_module.os, "fdopen", halfWriteFdopen)
 
     with pytest.raises(outbox_module.OutboxPersistenceError):
         outbox.publish("agent_created", "agent-1", {"n": 2})

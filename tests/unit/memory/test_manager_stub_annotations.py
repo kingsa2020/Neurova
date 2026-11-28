@@ -14,6 +14,8 @@ from __future__ import annotations
 import os
 import sys
 import tempfile
+from glob import glob
+from pathlib import Path
 
 import pytest
 
@@ -22,9 +24,9 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..",
 
 from neurova.cognitive_layers.memory_layer.manager import MemoryManager
 
-_MANAGER_SOURCE_PATH = os.path.join(
+_MANAGER_SOURCE_DIR = os.path.join(
     os.path.dirname(__file__), "..", "..", "..",
-    "neurova", "cognitive_layers", "memory_layer", "manager.py",
+    "neurova", "cognitive_layers", "memory_layer",
 )
 
 
@@ -37,8 +39,9 @@ def manager(tmp_path):
 
 @pytest.fixture(scope="module")
 def manager_source() -> str:
-    with open(_MANAGER_SOURCE_PATH, encoding="utf-8") as f:
-        return f.read()
+    paths = sorted(glob(os.path.join(_MANAGER_SOURCE_DIR, "manager*.py")))
+    assert len(paths) >= 7, f"MemoryManager 领域源码守卫扫描面不足：{paths}"
+    return "\n".join(Path(path).read_text(encoding="utf-8") for path in paths)
 
 
 # ────── Sleep: 委托面已随 SleepModule 退役（教义第 7 条） ──────
@@ -123,6 +126,13 @@ class TestAnnotationHonesty:
     "STUB/未实现/抛 NotImplementedError"，但其下代码早已全部实现（委托
     到 modules/*）——过时标注误导调用方与新维护者。此类漂移由此组守卫。
     """
+
+    def test_annotation_guard_scans_domain_owners(self, manager_source):
+        for marker in (
+            "def remember(", "def recall(", "def _init_storage(",
+            "def archive_memory(", "def explain_memory(",
+        ):
+            assert marker in manager_source, f"标注诚实性守卫漏扫领域实现：{marker}"
 
     def test_no_block_title_claims_notimplemented(self, manager_source):
         """区块标题不得再声称抛 NotImplementedError（当前代码无一处抛出）"""

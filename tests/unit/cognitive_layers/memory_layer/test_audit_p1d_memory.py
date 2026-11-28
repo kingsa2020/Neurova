@@ -174,7 +174,7 @@ class TestD6KeywordIndexIncremental:
         """manager._semantic_recall 每查询不再调用 build_keyword_index
         全量重建（改增量 upsert 语义）。"""
         src = Path(
-            "neurova/cognitive_layers/memory_layer/manager.py"
+            "neurova/cognitive_layers/memory_layer/manager_recall.py"
         ).read_text(encoding="utf-8")
         # 全量重建必须被"仅当索引为空"守卫包住（首次建、后续增量）
         assert re.search(

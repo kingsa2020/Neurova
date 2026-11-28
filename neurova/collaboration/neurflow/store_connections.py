@@ -336,14 +336,8 @@ class StoreConnectionManager:
             for field_name in credentials:
                 suffix = slot_by_field.get(field_name)
                 if suffix:
-                    try:
-                        snapshot[suffix] = self._secrets.get(_store_key(store_id, suffix))
-                    except Exception as exc:  # noqa: BLE001
-                        logger.warning(
-                            "读取店铺 %s 的 %s 旧凭据失败（按无旧值处理）: %s",
-                            store_id, suffix, exc,
-                        )
-                        snapshot[suffix] = None
+                    # 快照失败必须在任何写入前中止：按无旧值回滚会毁掉原凭据。
+                    snapshot[suffix] = self._secrets.get(_store_key(store_id, suffix))
         written: List[str] = []
         try:
             if credentials:
@@ -355,7 +349,8 @@ class StoreConnectionManager:
 
     def _restore_credential_slots(
         self, store_id: str, snapshot: Dict[str, Optional[str]], written: List[str],
-    ) -> None:
+    ) -> List[str]:
+        failures: List[str] = []
         for suffix in written:
             try:
                 old_value = snapshot.get(suffix)
@@ -365,18 +360,34 @@ class StoreConnectionManager:
                     self._secrets.set(_store_key(store_id, suffix), old_value)
             except Exception as exc:  # noqa: BLE001
                 logger.warning("回滚店铺 %s 的 %s 凭据失败: %s", store_id, suffix, exc)
+                failures.append(suffix)
+        return failures
 
     def _delete_credentials(
         self, store_id: str, suffixes: Optional[List[str]] = None,
     ) -> List[str]:
         """删除凭据槽位；返回删除失败的槽位名（空列表 = 全部清干净）。"""
+        selected = list(suffixes) if suffixes is not None else list(_SLOTS)
+        snapshot: Dict[str, Optional[str]] = {}
         failures: List[str] = []
-        for suffix in (suffixes if suffixes is not None else list(_SLOTS)):
+        for suffix in selected:
+            try:
+                snapshot[suffix] = self._secrets.get(_store_key(store_id, suffix))
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("读取店铺 %s 的 %s 密钥失败: %s", store_id, suffix, exc)
+                failures.append(suffix)
+        if failures:
+            return failures
+        deleted: List[str] = []
+        for suffix in selected:
             try:
                 self._secrets.delete(_store_key(store_id, suffix))
+                deleted.append(suffix)
             except Exception as exc:  # noqa: BLE001
                 logger.warning("清理店铺 %s 的 %s 密钥失败: %s", store_id, suffix, exc)
                 failures.append(suffix)
+        if failures:
+            failures.extend(self._restore_credential_slots(store_id, snapshot, deleted))
         return failures
 
     # ---- 连接测试 / 令牌刷新 ----
@@ -465,9 +476,14 @@ class StoreConnectionManager:
             return {"status": "error", "error": str(exc)}
         slot_map = _cred_field_to_slot()
         acc_field = next(k for k, v in slot_map.items() if v == "ACCESS_TOKEN")
-        self._save_credentials(store_id, {acc_field: token})
         expires_at = time.time() + 86400
-        self.update_store(store_id, user_id=user_id, token_expires_at=expires_at, status="active", last_error="")
+        with self._credential_write(store_id, {acc_field: token}):
+            updated = self.update_store(
+                store_id, user_id=user_id, token_expires_at=expires_at,
+                status="active", last_error="",
+            )
+            if updated is None:
+                raise RuntimeError(f"店铺刷新令牌时登记行已不存在: {store_id}")
         return {"status": "active", "token_expires_at": expires_at}
 
     async def _platform_refresh(self, platform: str, creds: StoreCredentials) -> str:

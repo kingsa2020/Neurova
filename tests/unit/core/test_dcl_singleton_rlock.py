@@ -34,6 +34,7 @@ def _assertRLock(lock: object, where: str) -> None:
         ("neurova.knowledge.storage", "_singleton_lock"),
         ("neurova.cognitive_layers.memory_layer.security", "_instance_lock"),
         ("neurova.cognitive_layers.memory_layer.manager", "_manager_lock"),
+        ("neurova.cognitive_layers.memory_layer.manager_registry", "_manager_lock"),
         ("neurova.context.env_delta", "_TRACKER_LOCK"),
         ("neurova.memory.pending_memory", "_process_lock"),
     ],

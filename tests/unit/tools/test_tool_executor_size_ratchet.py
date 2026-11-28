@@ -14,9 +14,11 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 TOOL_EXECUTOR = PROJECT_ROOT / "neurova" / "tool_executor.py"
+TOOL_EXECUTOR_IMPL = PROJECT_ROOT / "neurova" / "tool_layers" / "tool_executor_impl.py"
 
 #: 起点只降不升；拆完一个阶段后应把本值下调到新实测值。
-TOOL_EXECUTOR_LINE_BUDGET = 2000
+TOOL_EXECUTOR_LINE_BUDGET = 20
+TOOL_EXECUTOR_IMPL_LINE_BUDGET = 1242
 
 
 def testToolExecutorFileDoesNotGrow():
@@ -24,4 +26,12 @@ def testToolExecutorFileDoesNotGrow():
     assert len(lines) <= TOOL_EXECUTOR_LINE_BUDGET, (
         f"neurova/tool_executor.py 当前 {len(lines)} 行，超过只降不升基线 "
         f"{TOOL_EXECUTOR_LINE_BUDGET}。拆分只降不升；新功能不得回填超大类。"
+    )
+
+
+def testToolExecutorImplDoesNotGrow():
+    lines = io.open(TOOL_EXECUTOR_IMPL, encoding="utf-8").read().splitlines()
+    assert len(lines) <= TOOL_EXECUTOR_IMPL_LINE_BUDGET, (
+        f"neurova/tool_layers/tool_executor_impl.py 当前 {len(lines)} 行，超过只降不升基线 "
+        f"{TOOL_EXECUTOR_IMPL_LINE_BUDGET}。工具族执行体不得回填主实现。"
     )

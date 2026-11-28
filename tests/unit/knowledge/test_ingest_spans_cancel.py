@@ -52,13 +52,13 @@ class TestCancel:
 
     def test_inflight_worker_cannot_resurrect(self, q):
         tid = _enqueue(q)
-        q.claim("w")  # → processing
+        ev = q.claim("w")  # → processing
         assert q.cancel_task(tid) is True
-        q.ack(tid, ["k1"])
+        q.ack(tid, ["k1"], claim_token=ev["claim_token"])
         assert q.get(tid)["status"] == "cancelled", "ack 不得复活 cancelled"
-        q.nack(tid, "boom")
+        q.nack(tid, "boom", claim_token=ev["claim_token"])
         assert q.get(tid)["status"] == "cancelled"
-        q.dead(tid, "boom")
+        q.dead(tid, "boom", claim_token=ev["claim_token"])
         assert q.get(tid)["status"] == "cancelled"
 
     def test_cancel_marks_open_spans(self, q):
@@ -73,8 +73,8 @@ class TestCancel:
 
     def test_cancel_terminal_states_noop(self, q):
         tid = _enqueue(q)
-        q.claim("w")
-        q.ack(tid, ["k1"])
+        ev = q.claim("w")
+        q.ack(tid, ["k1"], claim_token=ev["claim_token"])
         assert q.cancel_task(tid) is False
         assert q.get(tid)["status"] == "done"
         assert q.cancel_task("kin_missing") is False

@@ -30,6 +30,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 import neurova.computer_use.ssh_runner as ssh_runner  # noqa: E402
 import neurova.tool_layers.tool_executor_impl as te  # noqa: E402
+import neurova.tool_layers.tool_park as tool_park  # noqa: E402
 from neurova.tool_executor import ToolExecutor, parkResultSnapshot  # noqa: E402
 
 PARK_HOST = "park-host.test"
@@ -72,8 +73,8 @@ def parkableSsh(monkeypatch):
 @pytest.fixture
 def fastPark(monkeypatch):
     """软阈值 0.5s / 上限 800s：让 park 在亚秒级触发（判据不靠真等 45s）。"""
-    monkeypatch.setattr(te, "parkSoftTimeoutSeconds", lambda: 0.5)
-    monkeypatch.setattr(te, "parkMaxSeconds", lambda: 800.0)
+    monkeypatch.setattr(tool_park, "parkSoftTimeoutSeconds", lambda: 0.5)
+    monkeypatch.setattr(tool_park, "parkMaxSeconds", lambda: 800.0)
 
 
 @pytest.fixture
@@ -181,8 +182,8 @@ class TestToolPark:
     async def test_parkCapHonestFailure(self, monkeypatch, parkableSsh):
         """超 park 上限 → 诚实失败（不谎报完成）。"""
         seen, release = parkableSsh
-        monkeypatch.setattr(te, "parkSoftTimeoutSeconds", lambda: 0.3)
-        monkeypatch.setattr(te, "parkMaxSeconds", lambda: 1.0)
+        monkeypatch.setattr(tool_park, "parkSoftTimeoutSeconds", lambda: 0.3)
+        monkeypatch.setattr(tool_park, "parkMaxSeconds", lambda: 1.0)
         executor = _makeExecutor()
         _governanceOff(executor, monkeypatch)
         first = await executor._execute_single_tool(
@@ -212,6 +213,40 @@ class TestToolPark:
         result = await executor._execute_single_tool(
             "computer_ssh_exec", {"host": PARK_HOST, "command": "echo quick"})
         assert result.get("parked") is not True, f"park 关闭时不得出信封: {result}"
+
+
+    @pytest.mark.asyncio
+    async def test_parkWatcherPreservesImplementationRecordSeam(self, monkeypatch):
+        executor = _makeExecutor()
+        recorded = []
+
+        async def completed():
+            return {"success": True}, True, "builtin"
+
+        monkeypatch.setattr(
+            te, "recordParkResult",
+            lambda parkId, entry: recorded.append((parkId, entry)),
+        )
+        await executor._parkWatcher(asyncio.create_task(completed()), "park_compat", 0.0)
+        assert recorded and recorded[-1][1]["status"] == "completed"
+
+    @pytest.mark.asyncio
+    async def test_parkedExecutionPreservesImplementationWatcherRegistry(self, monkeypatch):
+        executor = _makeExecutor()
+        registry = {}
+        monkeypatch.setattr(te, "_parkWatchers", registry)
+        monkeypatch.setattr(tool_park, "parkSoftTimeoutSeconds", lambda: 0.01)
+        monkeypatch.setattr(tool_park, "parkMaxSeconds", lambda: 1.0)
+
+        async def slowCore(name, params):
+            await asyncio.sleep(0.05)
+            return {"success": True}, True, "builtin"
+
+        monkeypatch.setattr(executor, "_execute_tool_core", slowCore)
+        parked = await executor._parkedToolExecution("exec_command", {})
+        assert parked["parked"] is True
+        assert parked["park_id"] in registry
+        await asyncio.sleep(0.1)
 
 
 class TestToolParkEndpoint:

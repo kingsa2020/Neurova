@@ -32,7 +32,9 @@ class TestClosedLoopVerification:
         try:
             from neurova.api.endpoints import agent, auth, health
             from neurova.api.endpoints import skill, memory, channels
-            assert True, "API 端点模块导入成功"
+            assert all(hasattr(module, "__file__") for module in (
+                agent, auth, health, skill, memory, channels,
+            ))
         except ImportError as e:
             pytest.fail(f"API 端点模块导入失败: {e}")
     
@@ -49,7 +51,11 @@ class TestClosedLoopVerification:
             )
             # ExperienceFeedback 在 closed_loop.py 中定义但未在 __init__.py 导出
             from neurova.evolution.closed_loop import ExperienceFeedback
-            assert True, "进化系统模块导入成功"
+            assert all(isinstance(symbol, type) for symbol in (
+                EvolutionOrchestrator, PatternMiner, ToolGeneticEngine,
+                ToolLifecycleManager, NLToolSynthesizer, AdaptiveToolWeights,
+                ExperienceFeedback,
+            ))
         except ImportError as e:
             pytest.fail(f"进化系统模块导入失败: {e}")
     
@@ -61,7 +67,9 @@ class TestClosedLoopVerification:
             from neurova.skills.market_adapters import SkillMarketRegistry
             from neurova.skills.hub_client import SkillHubClient
             # neurova.skill_system 有循环自导入问题，用 skills 模块验证即可
-            assert True, "技能系统模块导入成功"
+            assert all(isinstance(symbol, type) for symbol in (
+                SkillRegistry, SkillService, SkillMarketRegistry, SkillHubClient,
+            ))
         except ImportError as e:
             pytest.fail(f"技能系统模块导入失败: {e}")
     
@@ -71,7 +79,10 @@ class TestClosedLoopVerification:
             from neurova.agent.loops import BaseAgentLoop, find_agent_loop, LoopRegistry
             from neurova.agent.loops.openai_loop import OpenAILoop
             from neurova.agent.loops.anthropic_loop import AnthropicLoop
-            assert True, "Agent Loop 系统导入成功"
+            assert callable(find_agent_loop)
+            assert issubclass(OpenAILoop, BaseAgentLoop)
+            assert issubclass(AnthropicLoop, BaseAgentLoop)
+            assert LoopRegistry is not None
         except ImportError as e:
             pytest.fail(f"Agent Loop 系统导入失败: {e}")
     
@@ -93,7 +104,6 @@ class TestClosedLoopVerification:
             # 验证 genetic_engine 不是 None
             assert orchestrator.genetic_engine is not None, "genetic_engine 未初始化"
             
-            assert True, "EvolutionOrchestrator 初始化成功"
         except Exception as e:
             pytest.fail(f"EvolutionOrchestrator 初始化失败: {e}")
     
@@ -113,7 +123,6 @@ class TestClosedLoopVerification:
             loop = find_agent_loop("claude-3-opus")
             assert loop is not None, "无法找到 Claude-3 对应的 Loop"
             
-            assert True, "Agent Loop 注册机制工作正常"
         except Exception as e:
             pytest.fail(f"Agent Loop 注册机制测试失败: {e}")
     
@@ -134,7 +143,6 @@ class TestClosedLoopVerification:
             assert "skillsmp" in registry._adapters, "缺少 skillsmp 适配器"
             assert "lobehub" in registry._adapters, "缺少 lobehub 适配器"
             
-            assert True, "技能市场适配器初始化成功"
         except Exception as e:
             pytest.fail(f"技能市场适配器测试失败: {e}")
     
@@ -146,30 +154,24 @@ class TestClosedLoopVerification:
                 MoEMemoryRouter,
                 ExpertDrilldownRetriever,
             )
-            assert True, "MoE 路由器模块存在"
+            assert all(isinstance(symbol, type) for symbol in (
+                VectorGatingNetwork, MoEMemoryRouter, ExpertDrilldownRetriever,
+            ))
         except ImportError as e:
             pytest.fail(f"MoE 路由器模块导入失败: {e}")
     
-    def test_empty_files_in_evolution(self):
-        """测试9: 检查进化系统中的空文件"""
+    def test_evolution_modules_are_not_empty(self):
+        """进化根目录的业务模块不得退化为空文件。"""
         evolution_dir = project_root / "neurova" / "evolution"
         
-        # 检查已知的空文件
-        empty_files = ["skill_improver.py", "tool_weights.py"]
-        
-        for file_name in empty_files:
-            file_path = evolution_dir / file_name
-            if file_path.exists():
-                content = file_path.read_text(encoding='utf-8').strip()
-                if not content:
-                    # 空文件是预期的，不一定是错误
-                    print(f"⚠️  {file_name} 是空文件 (预期行为)")
-                else:
-                    print(f"✅ {file_name} 有内容")
-            else:
-                print(f"❌ {file_name} 不存在")
-        
-        assert True, "空文件检查完成"
+        empty_files = [
+            path.name
+            for path in evolution_dir.glob("*.py")
+            if path.name != "__init__.py"
+            and not path.read_text(encoding="utf-8").strip()
+        ]
+
+        assert empty_files == [], f"进化模块存在空文件: {empty_files}"
     
     def test_end_to_end_data_flow(self):
         """测试10: 端到端数据流验证"""
@@ -195,7 +197,6 @@ class TestClosedLoopVerification:
             # 5. 验证生命周期更新
             assert orchestrator.tool_lifecycle.get_usage_count(tool_name) >= 1, "工具生命周期未更新"
             
-            assert True, "端到端数据流验证成功"
         except Exception as e:
             pytest.fail(f"端到端数据流验证失败: {e}")
 

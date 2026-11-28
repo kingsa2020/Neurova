@@ -493,11 +493,16 @@ All data is isolated by `agent_id` + `neuser_id` + `user_id` (three layers), wit
 
 ## Multi-platform connections
 
-Web (NeurUI) · REST API (82 endpoint modules) · Feishu/Lark · DingTalk · WeCom · WeChat · Telegram · Discord · QQ · MQTT · WebSocket · SIP · Webhook · mobile QR-pairing (HarmonyOS & Android native apps)
+Web (NeurUI) · REST API · Feishu/Lark · DingTalk · WeCom · WeChat · Telegram · Discord · QQ · MQTT · WebSocket · SIP · Webhook · mobile QR-pairing (HarmonyOS & Android native apps)
+
+<!-- API-FACTS:BEGIN -->
+> **API 读数（生成物）**：端点模块 102 个；OpenAPI 路径 1131 条；HTTP 操作 1325 个（DELETE 80 / GET 611 / PATCH 1 / POST 534 / PUT 99）。
+> 事实源：`neurova.api.app.create_app().openapi()`；生成命令：`python scripts/generate_api_inventory.py --write`。
+<!-- API-FACTS:END -->
 
 ## Quick start
 
-Requirements: Python ≥ 3.10, Node.js 18+.
+Requirements: Python ≥ 3.10, Node.js 22+.
 
 ```bash
 # backend (port 9527)
@@ -523,7 +528,7 @@ Neurova/
 │   ├── agent/                   # ChatPipeline, swarm, approval chains
 │   │   └── neuacp/              #   ACP external coding agents
 │   ├── cognitive_layers/        # memory, emotion, metacognition, MoE routing
-│   ├── api/endpoints/           # 82 endpoint modules
+│   ├── api/endpoints/           # REST endpoint modules
 │   ├── knowledge/ontology/      # ontology semantic stack
 │   ├── neurflow/                # workflow engine
 │   ├── computer_use/            # computer use + browser automation

@@ -344,7 +344,7 @@ def testZeroVectorFaceCoversEveryShapeOfUncomputable():
 #: 下面这张表是**存量与注入入口**的命中面：两个口都要真的问过 ②（引擎缺档时交上来的
 #: 是零向量、存量条目里躺着的也是零向量），只走 ① 的地方则必须问过 `encodeOrNone`。
 ZERO_VECTOR_CONSUMERS = [
-    "cognitive_layers/memory_layer/manager.py",
+    "cognitive_layers/memory_layer/manager_storage.py",
     "cognitive_layers/memory_layer/muscle_memory.py",
     "cognitive_layers/memory_layer/semantic_search.py",
     "context/tool_search.py",

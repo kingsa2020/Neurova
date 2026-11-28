@@ -219,12 +219,15 @@ class DeviceBridgeRouter:
             "window_expires_at": window["expires_at_ms"],
         }
         ledger = getMobileWsLedger()
-        _, prior = ledger.beginCommand(commandId, pairingId, FRAME_DEVICE_EXECUTE, frame)
+        _, prior = await asyncio.to_thread(
+            ledger.beginCommand, commandId, pairingId, FRAME_DEVICE_EXECUTE, frame
+        )
         if prior is not None:
             return self._normalize(prior, action, pairingId, replayed=True)
         # 落账到设备最近一次连接的 epoch：重连 sync_resume 按 seq 补拉即可见；
         # 另经 hello 重投递钩子兜底（runningCommands），双路都幂等。
-        ledger.appendEvent(pairingId, ledger.currentEpoch(pairingId), frame)
+        epoch = await asyncio.to_thread(ledger.currentEpoch, pairingId)
+        await ledger.appendEventAsync(pairingId, epoch, frame)
         wake = _pushWakeSignal(user_id, commandId)
         logger.info("device offline queue: command=%s pairing=%s wake_push=%s",
                     commandId, pairingId, wake)

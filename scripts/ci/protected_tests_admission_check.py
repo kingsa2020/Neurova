@@ -4,7 +4,7 @@
 
 清单原则（索引顶部注释）："只进当前确定全绿的测试；预存失败模块不进 CI，修复后逐个搬入。"
 此前"确定全绿"靠人自觉；本门把它变成机器判据：本次 diff 新增的收录条目逐文件单跑 pytest，
-非零退出（失败 / 收集错 / 零收集）即拒绝，点名文件与退出码。
+非零退出（失败 / 收集错 / 零收集）或退出 0 但零通过（全跳过 / 全预期失败）即拒绝，点名文件与退出码。
 
 只校验**增量**（diff 新增行）；全量健康由 CI 分片与 nightly（protected_subset_nightly.py）
 负责，不在此重复——那是分片存在的理由，别把 4187 行再塞回一个进程。
@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -66,6 +67,17 @@ def admissionsFromIndex(repo: Path) -> list:
     return parseAdmissions(proc.stdout)
 
 
+def pytestOutcomeCounts(output: str) -> dict[str, int]:
+    """读取 pytest 最后一行的真实计数；退出 0 本身不能证明有用例通过。"""
+    counts: dict[str, int] = {}
+    pattern = re.compile(r"\b(\d+) (passed|failed|skipped|xfailed|xpassed|errors?|deselected)\b")
+    for line in output.splitlines():
+        found = pattern.findall(line)
+        if found:
+            counts = {kind.rstrip("s"): int(count) for count, kind in found}
+    return counts
+
+
 def checkFiles(files, python: str, timeout: int, cwd: Path) -> tuple:
     """逐文件单跑 pytest。返回 (ok, reportLines)。"""
     if not files:
@@ -93,7 +105,23 @@ def checkFiles(files, python: str, timeout: int, cwd: Path) -> tuple:
             report.append(f"[收录门] {path}：单跑超过 {timeout}s 墙钟——先查明为何这么慢再谈收录")
             continue
         if code == 0:
-            report.append(f"[收录门] {path}：单跑全绿，放行收录")
+            counts = pytestOutcomeCounts(out)
+            passed = counts.get("passed", 0)
+            skipped = counts.get("skipped", 0)
+            if passed == 0:
+                ok = False
+                report.append(
+                    f"[收录门] {path}：退出 0 但零通过（{skipped} skipped）——"
+                    "只跳过/只预期失败不等于全绿")
+            elif skipped:
+                report.append(
+                    f"[收录门] {path}：{passed} passed、{skipped} skipped；"
+                    "跳过未执行，非全绿，但有真实通过用例，放行收录")
+            elif "passed" not in counts:
+                ok = False
+                report.append(f"[收录门] {path}：退出 0 但读不到 passed 计数，拒绝冒充全绿")
+            else:
+                report.append(f"[收录门] {path}：单跑全绿，放行收录")
             continue
         ok = False
         if "No module named" in err and "pytest" in err:
@@ -137,7 +165,7 @@ def main(argv=None) -> int:
     for line in report:
         print(line, file=sys.stderr if not ok else sys.stdout)
     if not ok:
-        print("[收录门] 拒绝：红灯文件在转绿前不得进 protected_tests（AGENTS.md §1 教义第 3 条）。",
+        print("[收录门] 拒绝：候选未逐文件全绿（红灯/零通过/零收集），不得进 protected_tests（AGENTS.md §1 教义第 3 条）。",
               file=sys.stderr)
         return 1
     return 0

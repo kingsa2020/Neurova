@@ -1002,7 +1002,7 @@ async def _on_startup(app_state: AppState) -> None:
     try:
         from neurova.evolution.closed_loop import bootstrap_evolution_persistence
 
-        bootstrap_evolution_persistence()
+        await asyncio.to_thread(bootstrap_evolution_persistence)
     except Exception as _persist_err:  # noqa: BLE001 - 权重恢复失败不阻断启动
         logger.warning("进化权重恢复失败（忽略）: %s", _persist_err)
 
@@ -1054,7 +1054,8 @@ async def _on_startup(app_state: AppState) -> None:
         _staleReport = await asyncio.to_thread(
             auditEnterpriseSyncStaleness, "startup")
         logger.info("企业源同步启动审计（startup）：%s", _staleReport)
-        if registerEnterpriseSyncAuditJob(init_scheduler()):
+        _scheduler = await asyncio.to_thread(init_scheduler)
+        if registerEnterpriseSyncAuditJob(_scheduler):
             logger.info("企业源同步日巡检 job 已注册（jobId=%s, seconds=%d）",
                         "enterprise-sync-staleness-audit", 86400)
     except Exception as _audit_err:  # noqa: BLE001 - 审计故障不阻断启动
@@ -1069,7 +1070,8 @@ async def _on_startup(app_state: AppState) -> None:
 
         from neurova.agent.swarm import registerSwarmEventPruneJob
 
-        if registerSwarmEventPruneJob(init_scheduler()):
+        _scheduler = await asyncio.to_thread(init_scheduler)
+        if registerSwarmEventPruneJob(_scheduler):
             logger.info("Swarm 事件库清理 job 已注册（jobId=swarm_event_store_prune, seconds=3600）")
     except Exception as _prune_err:  # noqa: BLE001 - 清理装配故障不阻断启动
         logger.warning("Swarm 事件库清理 job 注册失败（忽略）: %s", _prune_err)
@@ -1081,7 +1083,8 @@ async def _on_startup(app_state: AppState) -> None:
 
         from neurova.core.db_maintenance import registerDatabaseMaintenanceJob
 
-        if registerDatabaseMaintenanceJob(init_scheduler()):
+        _scheduler = await asyncio.to_thread(init_scheduler)
+        if registerDatabaseMaintenanceJob(_scheduler):
             logger.info("SQLite 存储自治理 job 已注册（jobId=db_maintenance, seconds=86400）")
     except Exception as _maint_err:  # noqa: BLE001 - 维护装配故障不阻断启动
         logger.warning("SQLite 存储自治理 job 注册失败（忽略）: %s", _maint_err)
@@ -1260,8 +1263,8 @@ async def _on_startup(app_state: AppState) -> None:
             from neurova.models.cost_rollup import get_rollup_manager
             from neurova.models.cost_store import install_llm_cost_store
 
-            install_llm_cost_store()
-            get_rollup_manager().start_background_job()
+            await asyncio.to_thread(install_llm_cost_store)
+            await asyncio.to_thread(lambda: get_rollup_manager().start_background_job())
             logger.info("LLM 成本账本已装配，小时聚合后台任务已启动")
         except Exception as _cost_err:  # noqa: BLE001
             logger.warning("LLM 成本账本装配失败（忽略）: %s", _cost_err)
@@ -1434,7 +1437,7 @@ async def _on_startup(app_state: AppState) -> None:
 
     # 启动管理器
     if app_state.startup_manager:
-        result = app_state.startup_manager.start()
+        result = await asyncio.to_thread(app_state.startup_manager.start)
         if result.success:
             logger.info("Startup completed in %.2fs", result.duration)
         else:
@@ -1457,9 +1460,9 @@ async def _on_startup(app_state: AppState) -> None:
             register_action_handlers,
         )
 
-        _sched = get_scheduler()
+        _sched = await asyncio.to_thread(get_scheduler)
         register_action_handlers(_sched)
-        if ensure_scheduler_running(_sched):
+        if await asyncio.to_thread(ensure_scheduler_running, _sched):
             logger.info("Agent scheduler started with pending tasks")
     except Exception as e:
         logger.warning("Agent scheduler bootstrap skipped: %s", e)
@@ -1484,8 +1487,12 @@ async def _on_startup(app_state: AppState) -> None:
     # Studio 视频收口周期驱动器：账本由 recovery 收敛，镜头行必须有人回写它——
     # 改前这件事只发生在 GET /episodes/{eid} 的投影里，等于"有人来看任务才算跑完"
     try:
+        from neurova.aigc_studio.store import get_store
         from neurova.aigc_studio.video_reconcile import startReconcileSweep
 
+        # startReconcileSweep 必须留在事件循环线程（它创建 asyncio.Task），
+        # 但其惰性存储构造含 SQLite 建表，先在线程里预热同一单例。
+        await asyncio.to_thread(get_store)
         startReconcileSweep()
     except Exception as e:
         logger.warning("Studio 视频收口驱动器启动失败: %s", e)
@@ -1495,7 +1502,9 @@ async def _on_startup(app_state: AppState) -> None:
         from neurova.collaboration.neurflow.storage import NeurflowStorage
         from neurova.collaboration.neurflow.templates import seed_short_drama_template
 
-        if seed_short_drama_template(NeurflowStorage()):
+        if await asyncio.to_thread(
+            lambda: seed_short_drama_template(NeurflowStorage())
+        ):
             logger.info("短剧一键成片模板已种子入库")
     except Exception as e:
         logger.warning("短剧模板种子失败: %s", e)
@@ -1664,7 +1673,7 @@ async def _on_shutdown(app_state: AppState) -> None:
     try:
         from neurova.evolution.closed_loop import flush_evolution_persistence
 
-        flush_evolution_persistence()
+        await asyncio.to_thread(flush_evolution_persistence)
     except Exception as e:  # noqa: BLE001 - 落盘失败不阻断关停
         logger.warning("进化状态关停落盘失败: %s", e)
 
@@ -1672,13 +1681,13 @@ async def _on_shutdown(app_state: AppState) -> None:
     try:
         from neurova.collaborate.workflow.scheduler import get_scheduler
 
-        get_scheduler().stop()
+        await asyncio.to_thread(lambda: get_scheduler().stop())
     except Exception as e:  # noqa: BLE001 - 关停失败不阻断
         logger.warning("定时任务调度器停止失败: %s", e)
 
     # 停止启动管理器
     if app_state.startup_manager:
-        app_state.startup_manager.stop()
+        await asyncio.to_thread(app_state.startup_manager.stop)
 
     # 终止常驻 shell 会话进程（`exec_command` 起的）。
     # 此前 `ShellSessionManager.kill_all` 实现完整、生产侧**零调用方**——会话进程
@@ -1817,7 +1826,7 @@ async def _on_shutdown(app_state: AppState) -> None:
     try:
         from neurova.quality import reset_quality_store
 
-        reset_quality_store()
+        await asyncio.to_thread(reset_quality_store)
     except Exception as e:  # noqa: BLE001 - 关闭失败不阻断关停，但要点名
         logger.warning("会话质量事件账关闭失败: %s", e)
 

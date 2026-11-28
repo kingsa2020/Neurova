@@ -123,7 +123,11 @@ def testStatsReadBusCountsFromSharedBus(sharedBus, manager):
 
 def testManagerDoesNotOwnABusInstance():
     """④ 反向守卫（判代码形态）：manager 不得再 `self._bus = EventBus()`。"""
-    source = MANAGER_PATH.read_text(encoding="utf-8")
+    sourceRoot = MANAGER_PATH.parent
+    sources = sorted(sourceRoot.glob("manager*.py"))
+    assert len(sources) >= 7, f"私有总线守卫扫描面不足：{sources}"
+    source = "\n".join(path.read_text(encoding="utf-8") for path in sources)
+    assert "def remember(" in source, "私有总线守卫没有覆盖真实写入领域"
     ownInstance = re.search(r"self\._bus\s*=\s*EventBus\(\)", source)
     assert ownInstance is None, (
         "manager.py 仍自建总线实例——每个 manager 一条私有总线，"

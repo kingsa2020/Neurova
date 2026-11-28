@@ -86,12 +86,12 @@ async def test_blank_content_produces_no_file(out_dir):
 
 @pytest.mark.asyncio
 async def test_missing_render_library_is_structured_error(monkeypatch):
-    import neurova.tool_layers.tool_executor_impl as te
+    import neurova.tool_layers.file_data_tools as file_data_tools
 
     def _boom(*a, **k):
         raise RenderUnavailable("reportlab 未安装")
 
-    monkeypatch.setattr(te, "render_document", _boom)
+    monkeypatch.setattr(file_data_tools, "render_document", _boom)
     result = await _make_executor()._execute_write_pdf({"content": "正文"})
     assert "error" in result and "reportlab" in result["error"]
 

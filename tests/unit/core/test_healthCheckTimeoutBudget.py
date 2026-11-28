@@ -15,6 +15,7 @@ import time
 
 import pytest
 
+from neurova.core import health_checker as health_module
 from neurova.core.health_checker import HealthChecker, HealthStatus
 
 
@@ -66,3 +67,32 @@ async def testHealthEndpointDoesNotBlockEventLoop(monkeypatch):
             await task
 
     assert ticks >= 10, f"事件循环被健康检查占住：0.3s 内只调度了 {ticks} 次"
+
+
+def testHealthChecksReuseOneBoundedNamedPool(monkeypatch):
+    """每项检查不得再新建线程池；复用现有具名有界池，隔离健康探测 busy 面。"""
+    requested = []
+
+    class PoolProbe:
+        def submit(self, fn):
+            from concurrent.futures import Future
+
+            future = Future()
+            future.set_result(fn())
+            return future
+
+    def getPool(*, max_workers, name):
+        requested.append((max_workers, name))
+        return PoolProbe()
+
+    monkeypatch.setattr(health_module, "get_thread_pool", getPool, raising=False)
+    checker = HealthChecker()
+    checker.register("one", lambda: (True, "OK"))
+    checker.register("two", lambda: (True, "OK"))
+
+    checker.run_all_checks()
+
+    assert len(requested) == 2
+    assert requested[0] == requested[1]
+    assert requested[0][0] is not None and requested[0][0] > 0
+    assert requested[0][1] == "health-check"

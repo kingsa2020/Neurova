@@ -626,9 +626,9 @@ class ChannelManager:
                         try:
                             await self._dispatch_message(ev.message)
                         except Exception as e:  # noqa: BLE001 - 分发失败 nack 重试
-                            queue.nack(ev.event_id, str(e))
+                            queue.nack(ev.event_id, str(e), claim_token=ev.claim_token)
                         else:
-                            queue.ack(ev.event_id)
+                            queue.ack(ev.event_id, claim_token=ev.claim_token)
                     return
 
             await self._dispatch_message(message)

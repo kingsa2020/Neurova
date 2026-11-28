@@ -142,14 +142,21 @@ ENTRY_POINTS: Dict[str, Dict[str, object]] = {
                          "供 `_currentUserFromContext(ctx)` 读（tenant/role 随对象走），"
                          "回合身份由执行链从同一条通道取",
     },
-    "neurova/tool_executor.py": {
+    "neurova/tool_layers/tool_governance.py": {
         "kind": "derivedFromFacadeRead",
         "requestSource": "self._agent_identity()[0]",
-        "carrierSource": "不设载体；它读的就是门面读数再转写进通道（读取序见 B-5 判据）",
+        "carrierSource": "不设载体；它读的就是执行器身份读数再转写进通道（读取序见 B-5 判据）",
         "readsVia": "_agent_identity",
-        # `_agent_identity` 是**另一个方法**，所以"读的是门面"这句必须在它自己的函数体里验；
+        # `_agent_identity` 是**另一个方法**，所以"读的是执行器读数"这句必须在它自己的函数体里验；
         # 只在写入点所在函数里找会把这条跨方法的取值链误判成缺失（本判据第一版正栽在这）。
         "readsViaResolvesTo": "_current_user_id",
+    },
+    "neurova/mcp_ontology_server.py": {
+        "kind": "notATurnEntry",
+        "requestSource": "user['user_id'] —— 本体 MCP 的 ASGI 入口在服务令牌/API key/JWT "
+                         "解析成功后写唯一通道；失败先 401，不静默降级",
+        "carrierSource": "不产生 metadata 载体；user 本体进 scope.state['neurova_user']，"
+                         "工具侧按同一身份做 Agent ACL 与租户隔离",
     },
     "neurova/tool_layers/mcp_server.py": {
         "kind": "sameChannelPassThrough",

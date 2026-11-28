@@ -22,6 +22,7 @@ from enum import Enum
 from typing import Any, Callable, Dict, Optional, Tuple
 from neurova.core.lazy_singleton import lazySingleton
 from neurova.core.logger import get_logger
+from neurova.core.thread_pool import get_thread_pool
 
 logger = get_logger(__name__)
 
@@ -178,22 +179,21 @@ class HealthChecker:
         start = time.monotonic()
         import concurrent.futures as _cf
 
-        pool = _cf.ThreadPoolExecutor(max_workers=1, thread_name_prefix="health-check")
+        # 复用现有具名有界池：不再为每项检查创建/销毁线程，也不占用默认 asyncio 池。
+        # 4 个 worker 隔离健康探测 busy 面；超时语义仍由 future.result 兑现。
+        pool = get_thread_pool(max_workers=4, name="health-check")
         try:
             future = pool.submit(health_check.check_func)
             success, message = future.result(timeout=health_check.timeout)
             status = HealthStatus.HEALTHY if success else HealthStatus.UNHEALTHY
         except _cf.TimeoutError:
+            # 共享池不随单次检查关闭；超时只取消尚未开始的 future，绝不等待卡住的工作线程。
             future.cancel()
             status = HealthStatus.UNHEALTHY
             message = f"Health check '{name}' timed out after {health_check.timeout}s"
         except Exception as exc:  # 检查函数抛异常视为不健康
             status = HealthStatus.UNHEALTHY
             message = str(exc)
-        finally:
-            # 超时后不准 wait=True：上下文管理器退出时的 shutdown(wait=True) 会把
-            # 「按预算返回」重新拖成无限等待，超时语义被整个抵消（CORE-04）。
-            pool.shutdown(wait=False, cancel_futures=True)
         duration = (time.monotonic() - start) * 1000.0
 
         result = HealthCheckResult(

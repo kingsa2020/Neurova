@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import time
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 
 from neurova.api.auth import get_current_user, Depends
 from neurova.api.endpoints.growth_common import envelope, get_agent, get_request_id
@@ -55,7 +55,10 @@ async def get_personality(
 async def update_personality(
     request: Request,
     agent_id: str = Query(default="default", description="Agent ID"),
-    body: PersonalityUpdate = PersonalityUpdate(),
+    body: PersonalityUpdate = Body(
+        default_factory=PersonalityUpdate,
+        json_schema_extra={"default": {}},
+    ),
 ):
     """更新人格信息（写独立持久源并回读；envelope 同 GET，见 get_personality）"""
     agent = get_agent(agent_id)
@@ -86,7 +89,7 @@ async def get_personality_traits(
 async def evolve_personality(
     request: Request,
     agent_id: str = Query(default="default", description="Agent ID"),
-    learning_data: dict = {},
+    learning_data: dict = Body(default_factory=dict, json_schema_extra={"default": {}}),
 ):
     """根据学习数据进化人格
 

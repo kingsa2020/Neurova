@@ -6,7 +6,7 @@ LLM 服务商配置管理器
 职责
 ====
 1. 管理多个服务商配置（API Key、Base URL、默认模型等）
-2. 支持配置持久化（JSON 文件,默认 `~/.neurova/config/providers.json`）
+2. 支持配置持久化（JSON 文件，默认落在数据根 `llm/providers.json`）
 3. 提供服务商选择和模型切换能力
 4. 健康检查、负载均衡、自动故障转移
 
@@ -137,12 +137,12 @@ def builtinProviderDefs() -> tuple[dict, ...]:
     """内置服务商模板（读取即校验；文件极小、装载频次低，不设缓存）。"""
     path = _providerTemplatePath()
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        providerTemplatePayload = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError as e:
         raise FileNotFoundError(f"内置服务商模板文件缺失: {path}") from e
     except json.JSONDecodeError as e:
         raise ValueError(f"内置服务商模板 JSON 损坏: {path}: {e}") from e
-    entries = data.get("providers") if isinstance(data, dict) else None
+    entries = providerTemplatePayload.get("providers") if isinstance(providerTemplatePayload, dict) else None
     if not isinstance(entries, list) or not entries:
         raise ValueError(f"内置服务商模板缺少非空 providers 列表: {path}")
     defs: List[dict] = []
@@ -281,10 +281,10 @@ class ProviderConfig:
 
     def to_dict(self, encrypt: bool = False) -> Dict[str, Any]:
         """转换为字典"""
-        data = asdict(self)
+        configPayload = asdict(self)
         if encrypt and self.api_key:
-            data["encrypted_api_key"] = encrypt_api_key(self.api_key)
-            data["api_key"] = None
+            configPayload["encrypted_api_key"] = encrypt_api_key(self.api_key)
+            configPayload["api_key"] = None
         # 移除内部字段
         for key in [
             "health_status",
@@ -296,8 +296,8 @@ class ProviderConfig:
             "total_response_time",
             "health_check_enabled",
         ]:
-            data.pop(key, None)
-        return data
+            configPayload.pop(key, None)
+        return configPayload
     @property
     def masked_api_key(self) -> str:
         """掩码 API Key"""
@@ -310,35 +310,35 @@ class ProviderConfig:
     @classmethod
     def from_dict(cls, data: Dict[str, Any], decrypt: bool = False) -> "ProviderConfig":
         """从字典创建"""
-        data = data.copy()
-        if decrypt and data.get("encrypted_api_key"):
+        providerConfigFields = data.copy()
+        if decrypt and providerConfigFields.get("encrypted_api_key"):
             try:
-                data["api_key"] = decrypt_api_key(data["encrypted_api_key"])
-                logger.info("Decrypted API key for provider %s", data.get('name', 'unknown'))
+                providerConfigFields["api_key"] = decrypt_api_key(providerConfigFields["encrypted_api_key"])
+                logger.info("Decrypted API key for provider %s", providerConfigFields.get('name', 'unknown'))
             except Exception as e:
                 # 使用 ERROR 级别(原为 WARNING):解密失败意味着 LLM 链路会瘫痪,
                 # WARNING 在生产日志中容易被忽略,导致"Loaded N providers"误导性成功
                 logger.error(
                     "Failed to decrypt API key for provider %s: %s",
-                    data.get("name", "unknown"),
+                    providerConfigFields.get("name", "unknown"),
                     e,
                 )
         # 移除不需要的字段
-        data.pop("encrypted_api_key", None)
+        providerConfigFields.pop("encrypted_api_key", None)
         # 未知字段容错:旧版本/外部工具写出的配置可能带已废弃字段
         # (如 metadata/weight/health_check_interval)。一个未知键曾让整份
         # 配置加载炸进异常分支 → 内置种子覆盖(2026-09-05 事故原始触发点)。
         valid_fields = {f.name for f in fields(cls)}
-        unknown = set(data) - valid_fields
+        unknown = set(providerConfigFields) - valid_fields
         if unknown:
             logger.warning(
                 "Ignoring unknown/legacy fields for provider %s: %s",
-                data.get("id", "?"),
+                providerConfigFields.get("id", "?"),
                 sorted(unknown),
             )
             for key in unknown:
-                data.pop(key)
-        return cls(**data)
+                providerConfigFields.pop(key)
+        return cls(**providerConfigFields)
 
 
 class LLMProviderManager(Module):
@@ -396,13 +396,13 @@ class LLMProviderManager(Module):
 
         try:
             with open(self._config_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
+                configPayload = json.load(f)
 
-            for provider_data in data.get("providers", []):
+            for provider_data in configPayload.get("providers", []):
                 provider = ProviderConfig.from_dict(provider_data, decrypt=True)
                 self._providers[provider.id] = provider
 
-            self._default_provider_id = data.get("default_provider_id")
+            self._default_provider_id = configPayload.get("default_provider_id")
             logger.info("Loaded %s providers from %s", len(self._providers), self._config_path)
             # 存量配置补内置定义(仅缺失 id;覆盖在用户保存时持久化)
             self._merge_builtin_providers_if_missing()
@@ -465,7 +465,7 @@ class LLMProviderManager(Module):
     def _save_config(self) -> None:
         """保存配置(原子写:临时文件 + os.replace,杜绝并发读读到半截 JSON)"""
         with self._config_lock:
-            data = {
+            configPayload = {
                 "providers": [p.to_dict(encrypt=True) for p in self._providers.values()],
                 "default_provider_id": self._default_provider_id,
                 "updated_at": datetime.now().isoformat(),
@@ -477,7 +477,7 @@ class LLMProviderManager(Module):
             )
             try:
                 with open(tmp_path, "w", encoding="utf-8") as f:
-                    json.dump(data, f, indent=2, ensure_ascii=False)
+                    json.dump(configPayload, f, indent=2, ensure_ascii=False)
                 os.replace(tmp_path, self._config_path)
             except BaseException:
                 # 写失败/中断时清掉半截临时文件;原配置文件未被触碰
@@ -959,28 +959,28 @@ class LLMProviderManager(Module):
 
     def export_config(self, include_encrypted: bool = False) -> str:
         """导出配置"""
-        data = {
+        configPayload = {
             "providers": [p.to_dict(encrypt=include_encrypted) for p in self._providers.values()],
             "default_provider_id": self._default_provider_id,
         }
-        return json.dumps(data, indent=2, ensure_ascii=False)
+        return json.dumps(configPayload, indent=2, ensure_ascii=False)
 
     def import_config(self, json_str: str) -> bool:
         """导入配置"""
         try:
-            data = json.loads(json_str)
+            configPayload = json.loads(json_str)
 
             with self._config_lock:
-                for provider_data in data.get("providers", []):
+                for provider_data in configPayload.get("providers", []):
                     provider = ProviderConfig.from_dict(provider_data)
                     self._providers[provider.id] = provider
 
-                if "default_provider_id" in data:
-                    self._default_provider_id = data["default_provider_id"]
+                if "default_provider_id" in configPayload:
+                    self._default_provider_id = configPayload["default_provider_id"]
 
                 self._save_config()
 
-            logger.info("Imported %s providers", len(data.get('providers', [])))
+            logger.info("Imported %s providers", len(configPayload.get('providers', [])))
             return True
         except Exception as e:
             logger.error("Failed to import config: %s", e)

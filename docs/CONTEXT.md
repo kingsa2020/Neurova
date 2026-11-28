@@ -13,9 +13,14 @@ Neurova 是一个功能完整的 AI Agent 框架，核心特点是为每个 Agen
 | Python 文件数 | 1188（`neurova/` 下 `*.py` 实测） |
 | 测试文件数 | 2817（`tests/` 下 `test_*.py` 实测） |
 | 前端页面组件 | 90（`NeurUI/src/pages/` 下 `*.vue` 实测） |
-| API 端点模块 | 96（`ENDPOINT_MODULES` 注册项实测） |
+| API 端点模块 | 由真实 `create_app().openapi()` 生成，见下方读数 |
 | 通信渠道 | 14 种 |
 | 版本 | 1.0.0-beta15（`neurova/__init__.py` 的 `__version__`；代码内架构自称 CogArch 1.0.0） |
+
+<!-- API-FACTS:BEGIN -->
+> **API 读数（生成物）**：端点模块 102 个；OpenAPI 路径 1131 条；HTTP 操作 1325 个（DELETE 80 / GET 611 / PATCH 1 / POST 534 / PUT 99）。
+> 事实源：`neurova.api.app.create_app().openapi()`；生成命令：`python scripts/generate_api_inventory.py --write`。
+<!-- API-FACTS:END -->
 
 > 表中数字核对基准 2026-11-19。
 

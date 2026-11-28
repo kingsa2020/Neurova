@@ -1890,7 +1890,7 @@ Neurova 支持连接**心流知识库**，为 AI 助手提供外部知识接入�
 ### 环境要求
 
 - Python >= 3.10（建议使用项目自带 venv，Windows 下为 `.venv`）
-- Node.js 18+
+- Node.js 22+
 
 ### 后端启动
 

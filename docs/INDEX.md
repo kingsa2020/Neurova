@@ -19,7 +19,7 @@
 | 整体架构 | [`docs/CONTEXT.md`](CONTEXT.md) + [`docs/INDEX.md`](INDEX.md) | 系统级事实源 |
 | **架构模型（可视化）** | `docs/architecture-model/` | **证据接地的 C4/DOT 文本源与风险图，`CONTEXT.md` 的图文配套层**；图中每条结论带 `文件:行号`，与 CONTEXT.md 冲突时以本目录的实测证据提 issue 回修 CONTEXT.md |
 | 架构决策(ADR) | `docs/01-architecture/adr/` | 已编号的决策记录，不可覆盖 |
-| API 规范 | [`docs/02-api/`](02-api/) + [`API_REFERENCE.md`](02-api/API_REFERENCE.md) | 接口事实源 |
+| API 规范 | [`docs/02-api/`](02-api/) + [`API_REFERENCE.md`](02-api/API_REFERENCE.md) | 接口事实源；端点读数由生成器写入，不再手抄 |
 | 记忆系统 | [`docs/01-architecture/02-memory-system.md`](01-architecture/02-memory-system.md)（架构）＋ [`docs/01-architecture/memory/retrieval-spine.md`](01-architecture/memory/retrieval-spine.md)（检索脊柱）＋ `docs/01-architecture/memory/`（专题与计划） | 记忆层事实源；两份 [权威] 各管一层，计划文档不是架构事实源 |
 | 认知架构 | `docs/01-architecture/NEUROVA_CogArch_2.0.md` | **2026-05-12 设计快照（沿革）**；§8.2 状态列不可作事实源（D9，台账 §6-362）；**现行组件状态见 [`cognitive-component-table.md`](01-architecture/cognitive-component-table.md)（机器生成）** |
 | 开发进度 | `docs/09-dev-progress/` | 迭代记录（历史） |
@@ -28,6 +28,11 @@
 | 国际化 | `docs/03-user-guide/i18n/` | 多语言事实源 |
 | 产品/品牌 | `docs/03-user-guide/PRODUCT_GUIDE.md` / `docs/03-user-guide/NEUROVA_BRAND.md` | 对外信息事实源 |
 | 鸿蒙端 | `HARMONYOS_*.md` | Mobile/harmony 端事实源 |
+
+<!-- API-FACTS:BEGIN -->
+> **API 读数（生成物）**：端点模块 102 个；OpenAPI 路径 1131 条；HTTP 操作 1325 个（DELETE 80 / GET 611 / PATCH 1 / POST 534 / PUT 99）。
+> 事实源：`neurova.api.app.create_app().openapi()`；生成命令：`python scripts/generate_api_inventory.py --write`。
+<!-- API-FACTS:END -->
 
 ## 2. 文档真实分布（实测，2026-08-23）
 
@@ -196,6 +201,9 @@
 `DOCS_ALIGNMENT_PLAN.md`、`docs-alignment-summary-2026-06-07.md`、`cli_usage.md`、
 `jianying_comfyui_cli_integration.md`、`stub-cleanup-plan.md`、
 `token-estimation-inconsistency-analysis.md`、`_git_automation.py`（脚本，非文档）
+
+`specs/2026-11-29-chat-context-pipeline-decomposition-design.md`（聊天与上下文三大管线拆分设计：实测 4746/3893/3926 行，推荐公共 façade + 领域 mixin，锁定身份/owner/usage/ContextVar/顺序协议，目标 façade 450/500/700 行；未实施）
+`04-plans/2026-11-29-chat-context-pipeline-decomposition-plan.md`（三大管线拆分实施计划：Phase 0–13（含 9b/11b 巨方法独立拆分），逐阶段文件/方法/常量清单、可恢复 A/B runner、隔离 live runner、先红后绿、AST、静态门禁、真实 HTTP/stream/console/channel 活验、独立审查与审计回写；未实施）
 
 `specs/2026-11-05-ontology-cq.md`（本体能力问题目录（CQ）与需求追溯：P1×9 全部带查询与测试（追溯守卫 `test_cqTraceability.py` 零孤儿/状态闭集/P1 完整性）、P2×2 随 B10/B11 落；领域边界＋术语表随附；CQ 驱动是 L0 的立身判据）
 

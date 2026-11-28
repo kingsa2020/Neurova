@@ -51,6 +51,10 @@ class LakehouseRestAdapter:
         self._base = str(self._descriptor.get("base_url") or "").rstrip("/")
         self._token = _secretFromEnv(self._descriptor, "credential_env")
 
+    def _requireCredential(self) -> None:
+        if not self._token:
+            raise ValueError("凭据缺失（credential_env 指向的环境变量未设置）")
+
     def _headers(self) -> Dict[str, str]:
         headers = {"Accept": "application/json"}
         if self._token:
@@ -70,9 +74,10 @@ class LakehouseRestAdapter:
 
         if not self._base:
             return SourceHealth(status="error", reason="base_url 缺失（描述符）")
-        if not self._token:
-            return SourceHealth(status="error",
-                                reason="凭据缺失（credential_env 指向的环境变量未设置）")
+        try:
+            self._requireCredential()
+        except ValueError as exc:
+            return SourceHealth(status="error", reason=str(exc))
         try:
             resp = httpx.get(self._base, headers=self._headers(), timeout=10)
             if resp.status_code < 400:
@@ -86,6 +91,7 @@ class LakehouseRestAdapter:
         return None
 
     def _requestRows(self, url: str, params: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], str]:
+        self._requireCredential()
         resp = httpx.get(url, headers=self._headers(), params=params, timeout=30)
         resp.raise_for_status()
         payload = resp.json()
@@ -221,6 +227,10 @@ class HttpPullAdapter:
         self._url = str(self._descriptor.get("url") or "")
         self._token = _secretFromEnv(self._descriptor, "credential_env")
 
+    def _requireCredential(self) -> None:
+        if not self._token:
+            raise ValueError("凭据缺失（credential_env 指向的环境变量未设置）")
+
     def _headers(self) -> Dict[str, str]:
         headers = dict(self._descriptor.get("headers") or {})
         headers.setdefault("Accept", "application/json")
@@ -242,6 +252,10 @@ class HttpPullAdapter:
         if not self._url:
             return SourceHealth(status="error", reason="url 缺失（描述符）")
         try:
+            self._requireCredential()
+        except ValueError as exc:
+            return SourceHealth(status="error", reason=str(exc))
+        try:
             resp = httpx.get(self._url, headers=self._headers(), timeout=10)
             if resp.status_code < 400:
                 return SourceHealth(status="ok")
@@ -257,6 +271,7 @@ class HttpPullAdapter:
 
         if not self._url:
             raise ValueError("http_pull 缺少 url（描述符）")
+        self._requireCredential()
         offset = 0
         if cursor and getattr(cursor, "token", ""):
             try:

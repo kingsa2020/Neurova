@@ -222,7 +222,11 @@ class TestResultFaceStaysLive:
 
     def test_executorStillNotifiesThroughTheFacade(self):
         """`ToolExecutor.on_tool_executed` 尾部仍调 `notify_tool_result`。"""
-        executor = (PROJECT_ROOT / "neurova/tool_layers/tool_executor_impl.py").read_text(encoding="utf-8")
+        import inspect
+
+        from neurova.tool_executor import ToolExecutor
+
+        executor = inspect.getsource(ToolExecutor.on_tool_executed)
         assert "notify_tool_result" in executor, (
             "ToolExecutor 不再调 notify_tool_result——result 面的写入侧断了"
         )

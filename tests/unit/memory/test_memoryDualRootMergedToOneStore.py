@@ -114,8 +114,8 @@ class TestBodyTableGainsTheMergedCapabilities:
             "就是本轮要收的双根本身（预期唯一出处是 MemoryManager）"
             % [str(p.relative_to(_NEUROVA)) for p in producers]
         )
-        assert producers[0].name == "manager.py", (
-            "正文表建表定义不在 MemoryManager 里：%s——选定那份写错了"
+        assert producers[0].name == "manager_storage.py", (
+            "正文表建表定义不在 MemoryStorageMixin 里：%s——选定那份写错了"
             % producers[0].name
         )
 

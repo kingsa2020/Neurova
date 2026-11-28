@@ -62,7 +62,7 @@ GHW = PROJECT_ROOT / ".github" / "workflows" / "ci.yml"
 GATE_ROOT_FILES = (
     "Dockerfile", "docker-compose.yml", ".cnb.yml", ".dockerignore",
     "start_server.py", "start.py", "cli.py", "install.py",
-    "requirements.txt", "requirements-ci.txt", ".github/workflows/ci.yml",
+    "requirements.txt", "requirements-ci.txt", ".github/workflows/ci.yml", ".env.example",
 )
 GATE_WHOLE_DIRS = ("helm", "config")
 GATE_SCANNED_TREES = {
@@ -144,7 +144,7 @@ class TestGateScriptExists:
 class TestRuleSetNotShrunk:
     RULES = ("R1-ports", "R2-healthcheck", "R3-resources", "R4-images", "R5-env",
              "R6-persistence", "R7-auth", "R8-deps", "R9-wiring", "R10-config-assets",
-             "R11-helm-values", "R12-config-shadow")
+             "R11-helm-values", "R12-config-shadow", "R13-env-example")
 
     def test_all_rules_implemented(self):
         source = io.open(GATE, encoding="utf-8").read()
@@ -159,7 +159,7 @@ class TestRuleSetNotShrunk:
         for fn in ("_check_ports", "_check_health", "_check_resources", "_check_images",
                    "_check_env_keys", "_check_persistence", "_check_auth_secret",
                    "_check_hard_deps", "_check_config_assets", "_check_helm_values_refs",
-                   "_check_helm_config_shadow", "_check_ci_wiring"):
+                   "_check_helm_config_shadow", "_check_ci_wiring", "_check_env_example"):
             assert f"def {fn}(" in source, f"门禁检查函数缺失: {fn}"
 
     def test_units_normalized_documented(self):

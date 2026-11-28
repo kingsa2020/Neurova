@@ -452,7 +452,7 @@ def testGuardIsNotVacuous():
     没有这条，A/B/C/D 任何一条判据写坏（比如路径拼错导致永远扫不到文件）
     都会以"全红"或"全绿"的形态蒙过去。
     """
-    source = _readSource("tool_layers/tool_executor_impl.py")
+    source = _readSource("tool_layers/tool_governance.py")
     assert "_create_approval_request" in source
     assert inspect.isawaitable  # 端点侧断言用得上，顺带钉住 asyncio 标记非空转
     fn = _functionNode(source, "_governance_precheck")

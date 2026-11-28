@@ -281,10 +281,10 @@ class TestRoomPost:
     async def test_rate_limit_blocks_flood(self, collab, approvals, auditDb, roomStore,
                                            executor, monkeypatch):
         from neurova.tool_executor import ToolExecutor
-        import neurova.tool_executor as teModule
+        from neurova.tool_layers import project_governance
 
         monkeypatch.setattr(ToolExecutor, "ROOM_POST_RATE_LIMIT_MAX", 2)
-        monkeypatch.setattr(teModule, "_roomPostTimestamps", {})
+        monkeypatch.setattr(project_governance, "_roomPostTimestamps", {})
         exe, _ = executor
         created = await exe._execute_project_create({"name": "限频项目"})
         pid = created["project_id"]

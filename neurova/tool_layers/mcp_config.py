@@ -221,7 +221,8 @@ def _require_transport_inputs(transport: str, server: typing.Dict[str, typing.An
         _reject(f"transport={transport} 需要 url 字段")
 
 
-def _validate_outbound_urls(server: typing.Dict[str, typing.Any], transport: str) -> None:
+def _validate_outbound_urls(server: typing.Dict[str, typing.Any], transport: str,
+                            allow_private: bool = False) -> None:
     from neurova.security.mcp_transport import trustedHosts
     from neurova.security.url_guard import assert_public_url
 
@@ -237,12 +238,18 @@ def _validate_outbound_urls(server: typing.Dict[str, typing.Any], transport: str
         )
     for field, url in targets:
         try:
-            assert_public_url(url, trusted_hosts=trustedHosts())
+            # admin 可自托管 localhost/内网 MCP；但 OAuth 出网目标仍默认公网校验。
+            assert_public_url(
+                url,
+                allow_private=allow_private and field == "url",
+                trusted_hosts=trustedHosts(),
+            )
         except ValueError as exc:
             _reject(f"{field} 未通过出网安全校验: {exc}")
 
 
-def validate_mcp_server_config(server: typing.Dict[str, typing.Any]) -> typing.Dict[str, typing.Any]:
+def validate_mcp_server_config(server: typing.Dict[str, typing.Any],
+                               allow_private: bool = False) -> typing.Dict[str, typing.Any]:
     """校验并规范化 MCP server 配置。
 
     未知键显式拒绝（含键名），合法配置返回填充了默认值的规范化副本，不修改入参。
@@ -262,7 +269,7 @@ def validate_mcp_server_config(server: typing.Dict[str, typing.Any]) -> typing.D
     transport = _infer_transport(server)
     _require_transport_inputs(transport, server)
     _reject_shell_command(server)
-    _validate_outbound_urls(server, transport)
+    _validate_outbound_urls(server, transport, allow_private=allow_private)
 
     normalized = {
         "id": server["id"],

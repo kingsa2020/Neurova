@@ -74,11 +74,18 @@ async def get_constitution_rules(
     return envelope(request_id, [safe_model_dump(rule_to_model(agent_id, r)) for r in load_constitution_rules(agent_id)])
 
 
+def _newConstitutionRuleCreate() -> ConstitutionRuleCreate:
+    return ConstitutionRuleCreate(content="")
+
+
 @router.post("/constitution/rules")
 async def add_constitution_rule(
     request: Request,
     agent_id: str = Query(default="default", description="Agent ID"),
-    body: ConstitutionRuleCreate = ConstitutionRuleCreate(content=""),
+    body: ConstitutionRuleCreate = Body(
+        default_factory=_newConstitutionRuleCreate,
+        json_schema_extra={"default": {"rule_type": "behavior", "content": "", "priority": 0}},
+    ),
 ):
     """添加宪法规则（envelope.data 为创建后的 ConstitutionRule dict）"""
     request_id = get_request_id(request)
@@ -107,7 +114,10 @@ async def update_constitution_rule(
     request: Request,
     agent_id: str = Query(default="default", description="Agent ID"),
     rule_id: str = Path(..., description="规则ID"),
-    body: ConstitutionRuleUpdate = ConstitutionRuleUpdate(),
+    body: ConstitutionRuleUpdate = Body(
+        default_factory=ConstitutionRuleUpdate,
+        json_schema_extra={"default": {}},
+    ),
 ):
     """更新宪法规则（局部：只改请求里出现的键）"""
     request_id = get_request_id(request)

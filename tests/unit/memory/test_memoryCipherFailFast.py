@@ -91,7 +91,7 @@ def testCipherChainCallersStayPinnedToTheSingleReadOutlet():
     expectedCallerFiles = {
         "neurova/cognitive_layers/memory_layer/models.py",
         "neurova/cognitive_layers/memory_layer/moe_router.py",
-        "neurova/cognitive_layers/memory_layer/manager.py",
+        "neurova/cognitive_layers/memory_layer/manager_ingest.py",
     }
     hits = []
     # 本判据只扫一遍、不留常驻语法树，故走共享的一次性入口；顺带吃文本预筛——

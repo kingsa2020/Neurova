@@ -122,12 +122,12 @@ class TestResidentConnectionsStayOutOfPool:
         assert "short_transaction" not in src, f"{rel} 不应改用池化短事务"
 
     def test_memory_manager_keeps_resident_conn(self):
-        """memory_layer/manager.py 的 _persist_conn 必须是自持 sqlite3.connect。
+        """memory_layer/manager_storage.py 的 _persist_conn 必须是自持 sqlite3.connect。
 
         该文件**同时**存在"常驻连接"与"兜底短连接"两种：兜底可池化，
         常驻必须保留。这条守卫钉住常驻那一侧没被一起改掉。
         """
-        src = _src("neurova/cognitive_layers/memory_layer/manager.py")
+        src = _src("neurova/cognitive_layers/memory_layer/manager_storage.py")
         assert "self._persist_conn = sqlite3.connect(" in src, (
             "_persist_conn 被改成池连接：常驻连接的 WAL/synchronous=NORMAL/"
             "busy_timeout 自持配置与池的共享语义不兼容"

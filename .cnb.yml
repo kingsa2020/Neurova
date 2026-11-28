@@ -96,6 +96,9 @@ main:
         - name: fast static gate (syntax + undefined names)
           script: python scripts/ci_static_gate.py --skip-import
           timeout: 10m
+        - name: repository artifact budget (models LFS / audit outputs)
+          script: python scripts/ci/repository_artifact_guard.py --json
+          timeout: 5m
         - name: ruff check
           script: python -m ruff check neurova tests --no-cache
           timeout: 15m
@@ -228,22 +231,18 @@ main:
             uv pip install --system -r requirements-ci.lock
           timeout: 30m
         - name: regenerate shipped artifacts (drift gate)
-          # 生成物（API 清单 / 公开面机器段 / 认知层组件表）与代码树脱节时，受保护子集里
-          # 那几档守卫会红。它们的红只在 pytest 摘要里剩一行 `AssertionError`，
-          # 真正要跑的那条命令被埋在回溯里——读日志的人得先自己把生成器跑一遍才知道红在哪。
-          #
-          # 本步排在子集之前：先把漂移**修平**，并把差异打到日志顶部。它**不裁决**
-          # （生成器本身返回 0 就是幂等），裁决仍归下面的守卫——守卫若在漂移修平后仍红，
-          # 说明缺的不是重生成，而那才是要人看的东西。
+          # 生成物与代码树脱节时必须整步失败；不再吞生成器退出码，也不再用 diff --stat 冒充裁决。
           script: |
+            set -e
             for gen in \
               "python scripts/generate_api_inventory.py --write" \
               "python scripts/generate_api_auth_surface.py --write" \
               "python scripts/ci/cognitive_component_table.py --write"; do
               echo "── $gen"
-              $gen >/dev/null || echo "（生成器返回非 0，交由下面那档判据裁决）"
+              $gen
             done
-            git --no-pager diff --stat -- docs/ | sed 's/^/[drift] /' || true
+            python scripts/check_openapi_snapshot.py
+            git --no-pager diff --exit-code -- docs/
           timeout: 10m
         # 故各片只攒数据（`--cov-report=` 不出报告），阈值与合并口径收在
         # `scripts/ci/coverage_report.py` 一处（阈值仍取 CI 命令行那一个 60，不写死第二份）。
@@ -1489,7 +1488,7 @@ $:
   # 事件在建环境时触发；本仓把它放兜底块，故所有分支共用同一份声明）。
   #
   # 为什么不是"用默认镜像就行"：默认镜像 `cnbcool/default-dev-env` 里既没有本仓的
-  # 生产解释器（python:3.12）与前端工具链（Node 20），也没有本仓全量运行依赖
+  # 生产解释器（python:3.12）与前端工具链（Node 22），也没有本仓全量运行依赖
   # （语义检索/TTS/抓取/桌面自动化）。用它只能得到一个能开 WebIDE、却跑不了
   # 本仓受保护子集与功能链的壳。故 build 本仓 `.ide/Dockerfile`。
   #
@@ -1498,7 +1497,7 @@ $:
   #
   # 预装口径：`.ide/Dockerfile` 已在**构建期**装好整装运行环境 ——
   # `requirements-full.lock`（与生产 `requirements.txt` 同源）、playwright 浏览器
-  # 二进制（`install --with-deps`）、Node 20 与 code-server。故 stages 这里只做
+  # 二进制（`install --with-deps`）、Node 22 与 code-server。故 stages 这里只做
   # "工作区就位后才能做"的两件事（前端 `npm ci` 需 NeurUI 目录 + 环境自证），
   # 不再重复装后端依赖（重复装即第二份依赖口径，教义第 6 条）。
   #

@@ -21,6 +21,7 @@ workflow 的命名空间）永远进不来。
 
 from __future__ import annotations
 
+import ast
 import sys
 from pathlib import Path
 
@@ -35,6 +36,25 @@ if str(PROJECT_ROOT) not in sys.path:
 def _call(index: int, name: str) -> dict:
     """构造一条 tool_call（只需 `function.name`，调度判据不碰参数）。"""
     return {"id": f"c{index}", "function": {"name": name, "arguments": "{}"}}
+
+
+def _executorMethodNodes():
+    import neurova.tool_layers.tool_executor_impl as executor_module
+
+    executorPath = Path(executor_module.__file__)
+    sources = [executorPath, *sorted(executorPath.parent.glob("*_tools.py"))]
+    methods = {}
+    for path in sources:
+        tree = parseSource(path.read_text(encoding="utf-8"))
+        for holder in (node for node in tree.body if isinstance(node, ast.ClassDef)):
+            for node in holder.body:
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    methods[node.name] = node
+    return methods
+
+
+def testParallelismScanIncludesMixinMethods():
+    assert "_execute_canvas_create" in _executorMethodNodes()
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -523,12 +543,11 @@ class TestHazardsExcluded:
         `recall_history` / `recall_context_span` 直读同步 SQLite 台账。
         """
         import ast
-        from pathlib import Path
 
-        import neurova.tool_layers.tool_executor_impl as executor_module
         from neurova.agent.tool_coordinator import resolveToolCapability
         from neurova.builtin_tools import _BUILTIN_SCHEMAS
         from neurova.core.tool_capability import isParallelEligible
+        from neurova.tool_executor import ToolExecutor
 
         # 同步阻塞 I/O 的咽喉名（末段名匹配）。判据只认这些进入点：它们是
         # "最长可卡住事件循环"的那类调用，纯内存计算不在列。
@@ -566,20 +585,8 @@ class TestHazardsExcluded:
                         offloaded.update(id(item) for item in ast.walk(helper))
             return offloaded
 
-        source = Path(executor_module.__file__).read_text(encoding="utf-8")
-        tree = parseSource(source)
-        holder = next(
-            node for node in tree.body
-            if isinstance(node, ast.ClassDef) and node.name == "ToolExecutor"
-        )
-        dispatch = {}
-        for node in holder.body:
-            if isinstance(node, ast.AnnAssign) and getattr(node.target, "id", "") == "_builtin_dispatch":
-                dispatch = ast.literal_eval(node.value)
-        methods = {
-            node.name: node for node in holder.body
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        }
+        dispatch = ToolExecutor._builtin_dispatch
+        methods = _executorMethodNodes()
 
         blocking = []
         for name in sorted(_BUILTIN_SCHEMAS):

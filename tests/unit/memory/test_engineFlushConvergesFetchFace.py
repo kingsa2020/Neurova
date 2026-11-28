@@ -202,9 +202,12 @@ def test_managerDoesNotImportEngineSoLockOrderIsOneWay():
     import re
     from pathlib import Path as _P
 
-    source = (_P(__file__).resolve().parents[3]
-              / "neurova" / "cognitive_layers" / "memory_layer" / "manager.py"
-              ).read_text(encoding="utf-8")
+    sourceRoot = (_P(__file__).resolve().parents[3]
+                  / "neurova" / "cognitive_layers" / "memory_layer")
+    sources = sorted(sourceRoot.glob("manager*.py"))
+    assert len(sources) >= 7, f"锁序守卫扫描面不足：{sources}"
+    source = "\n".join(path.read_text(encoding="utf-8") for path in sources)
+    assert "def _load_from_db(" in source, "锁序守卫没有覆盖真实存储领域"
     hits = re.findall(r"cognitive_storage_engine|CognitiveStorageEngine", source)
     assert hits == [], (
         "manager 反过来引了引擎（%d 处）⇒ 本批把对账装在引擎咽喉上的锁序前提失效，"

@@ -86,7 +86,9 @@ def _actualRefreshCallers() -> set:
 
     from tests import ast_scan
 
-    tree = ast_scan.transientTree(Path(__file__).resolve().parents[3] / "neurova" / "tool_executor.py")
+    tree = ast_scan.transientTree(
+        Path(__file__).resolve().parents[3] / "neurova" / "tool_layers" / "computer_tools.py"
+    )
     callers: set = set()
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
@@ -156,7 +158,7 @@ class TestRosterHasARealConsumer:
         monkeypatch.setattr(ToolExecutor, "_emit_computer_event", fake_emit)
         monkeypatch.setattr("neurova.computer_use.get_computer_use_manager", lambda: _StubManager())
         monkeypatch.setattr(
-            "neurova.tool_executor.ACTION_REFRESH_DELAY_SECONDS", 0.0, raising=False
+            "neurova.tool_layers.computer_tools.ACTION_REFRESH_DELAY_SECONDS", 0.0, raising=False
         )
 
         asyncio.run(inst._emit_action_refreshed_screenshot("computer_click", {}, {"success": True}))

@@ -3,8 +3,10 @@ package top.neurova.mobile.core.net
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -124,7 +126,11 @@ class MobileWsChannel(
     private val eventsFlow = MutableSharedFlow<Event>(extraBufferCapacity = 64)
     val events: SharedFlow<Event> = eventsFlow
 
-    private val inbox = MobileFrameInbox(load = inboxRestore, save = inboxPersist)
+    private val inbox = MobileFrameInbox(
+        load = inboxRestore,
+        save = inboxPersist,
+        writerScope = scope,
+    )
     private val seenMessageIds = object : LinkedHashMap<String, Boolean>(32, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>): Boolean = size > 256
     }
@@ -137,6 +143,7 @@ class MobileWsChannel(
 
     private var socket: WebSocket? = null
     private var heartbeatJob: Job? = null
+    private var inboxConsumerJob: Job? = null
     private var connectionGeneration = 0L
 
     /**
@@ -169,7 +176,7 @@ class MobileWsChannel(
     private var activeBackoffCapMs: Long = DEFAULT_BACKOFF_CAP_MS
 
     init {
-        scope.launch { Listener(0).consumeInbox() }
+        inboxConsumerJob = scope.launch { Listener(0).consumeInbox() }
     }
 
     /**
@@ -288,11 +295,13 @@ class MobileWsChannel(
     fun close() {
         manualClosed = true
         heartbeatJob?.cancel()
+        inboxConsumerJob?.cancel()
         pendingRelayAuthFrame = null
         sentRelayAuthThisConnection = false
         socket?.close(1000, "manual")
         socket = null
         stateFlow.value = State.CLOSED
+        scope.launch { inbox.close() }
     }
 
     private fun sendFrame(frame: JsonObject): Boolean = socket?.send(json.encodeToString(JsonObject.serializer(), frame)) ?: false
@@ -636,10 +645,12 @@ class MobileWsChannel(
         }
     }
 
-    private fun flushCursor() {
+    private suspend fun flushCursor() {
         if (pendingCursorWrites <= 0) return
         pendingCursorWrites = 0
-        runCatching { lastSeqPersist(lastServerSeq.toInt()) }
+        runCatching {
+            withContext(Dispatchers.IO) { lastSeqPersist(lastServerSeq.toInt()) }
+        }
     }
 
     private fun JsonObject.text(key: String): String? =

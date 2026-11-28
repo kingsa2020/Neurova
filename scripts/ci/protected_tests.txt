@@ -4168,3 +4168,20 @@ tests/unit/knowledge/ontology/test_artifactStore.py
 tests/unit/knowledge/ontology/test_byteRoundTrip.py
 # P2-29：进化统一测试按现实现重写并纳入受保护子集（原整文件 skip 已解除）
 tests/integration/test_evolution_unified.py
+# OPT-03~12：新增判据逐文件单跑全绿后纳入受保护子集
+tests/unit/ci/test_repository_artifact_ratchet.py
+tests/unit/ci/test_opt07_domain_names.py
+tests/unit/ci/test_opt10DiscriminationGuards.py
+tests/unit/ci/test_opt11_generated_config_freshness.py
+tests/unit/core/test_env_registry.py
+tests/unit/api/test_growth_default_isolation.py
+tests/unit/api/test_opt04_channel_exception_contract.py
+tests/unit/api/test_opt04_json_write_stores_fail_closed.py
+tests/unit/knowledge/enterprise/test_opt04_lakehouse_credentials.py
+tests/unit/security/test_opt04_verification_fail_closed.py
+tests/integration/test_opt08_atomic_contracts.py
+tests/integration/test_opt08_json_store_mutations.py
+tests/integration/test_opt08_r5_residuals.py
+tests/unit/api/test_opt09_lifecycle_boundaries.py
+tests/unit/api/test_opt09_seq_writer.py
+tests/unit/execution/test_opt09_spawn_boundary.py

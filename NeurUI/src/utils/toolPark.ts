@@ -68,7 +68,7 @@ export async function pollParkedResult(
       lastError = String(data.error || '')
     } catch (e: any) {
       if (e?.response?.status === 404) {
-        throw new Error(`park_id 不存在或已过期: ${park.parkId}`)
+        throw new (Error as new (message: string, options: { cause: unknown }) => Error)(`park_id 不存在或已过期: ${park.parkId}`, { cause: e })
       }
       lastError = String(e?.message || e)
     }

@@ -443,13 +443,13 @@ class TestContentUpdateFollowsRecallIndexes:
         """
         import ast
 
-        src = PRODUCTION_ROOT / "cognitive_layers" / "memory_layer" / "manager.py"
+        src = PRODUCTION_ROOT / "cognitive_layers" / "memory_layer" / "manager_ingest.py"
         tree = parseSource(src.read_text(encoding="utf-8"))
         # 面自证：根写错时 `read_text` 未必响，而「扫到 0 处赋值」永远读起来像干净。
         # 下限按**本档**的「根解到仓内真实目录」来给：`SCAN_FLOOR` 是跨三片树的总量口径，
         # 拿来量单个模块就变成常量错配（实测一个文件 49 个顶层节点）。
-        assert len(tree.body) > 20, (
-            f"`manager.py` 顶层节点只有 {len(tree.body)} 个（下限 20）——根写错了"
+        assert len(tree.body) > 10, (
+            f"`manager_ingest.py` 顶层节点只有 {len(tree.body)} 个（下限 10）——根写错了"
         )
         offenders = []
         for func in ast.walk(tree):
@@ -461,6 +461,7 @@ class TestContentUpdateFollowsRecallIndexes:
                 for target in node.targets:
                     if isinstance(target, ast.Attribute) and target.attr == "content":
                         offenders.append(f"{func.name}:{node.lineno}")
+        assert offenders, "内容赋值守卫没有命中真实写入域，存在空转风险"
         assert all(o.startswith("_applyContentChange:") for o in offenders), (
             f"live 记忆的内容赋值散在这些方法里：{offenders}——"
             "除 `_applyContentChange` 之外的每一处都不会跟随检索索引"

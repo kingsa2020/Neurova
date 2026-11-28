@@ -339,7 +339,7 @@ class VerificationCodeModel:
 
         except Exception as e:
             logger.error("Failed to verify code: %s", e)
-            return False
+            raise
         finally:
             self._verifyLock.release()
 
@@ -393,7 +393,7 @@ class VerificationCodeModel:
 
         except Exception as e:
             logger.error("Failed to cleanup expired codes: %s", e)
-            return 0
+            raise
 
     def get_code_info(self, target: str, code_type: VerificationType) -> Optional[VerificationCode]:
         """
@@ -431,8 +431,8 @@ class VerificationCodeModel:
                     import ast
 
                     metadata = ast.literal_eval(row["metadata"])
-                except (ValueError, SyntaxError):  # 修复 P0-11: 替换裸 except
-                    metadata = None
+                except (ValueError, SyntaxError) as exc:
+                    raise ValueError(f"验证码 metadata 损坏: {target} ({code_type.value})") from exc
 
             return VerificationCode(
                 code_hash=row["code_hash"],
@@ -448,7 +448,7 @@ class VerificationCodeModel:
 
         except Exception as e:
             logger.error("Failed to get code info: %s", e)
-            return None
+            raise
 
     def get_attempts(self, target: str, code_type: VerificationType) -> int:
         """
@@ -520,16 +520,7 @@ class VerificationCodeModel:
 
         except Exception as e:
             logger.error("Failed to check register rate limit: %s", e)
-            return {
-                "ip_address": ip_address,
-                "attempts": 0,
-                "successful": 0,
-                "max_attempts": 10,
-                "max_successful": 3,
-                "is_limited": False,
-                "remaining_attempts": 10,
-                "remaining_successful": 3,
-            }
+            raise
 
     def record_register_attempt(self, ip_address: str, success: bool = False):
         """
@@ -558,6 +549,7 @@ class VerificationCodeModel:
 
         except Exception as e:
             logger.error("Failed to record register attempt: %s", e)
+            raise
 
     def can_send_code(self, target: str, code_type: VerificationType, cooldown: int = 60) -> Dict[str, Any]:
         """
@@ -590,7 +582,7 @@ class VerificationCodeModel:
 
         except Exception as e:
             logger.error("Failed to check if can send code: %s", e)
-            return {"can_send": True, "reason": "ok", "cooldown_remaining": 0, "message": "可以发送验证码"}
+            raise
 
     def _increment_attempts(self, target: str, code_type: VerificationType):
         """
@@ -701,7 +693,7 @@ class VerificationCodeModel:
 
         except Exception as e:
             logger.error("Failed to get statistics: %s", e)
-            return {}
+            raise
 
 
 # 全局实例

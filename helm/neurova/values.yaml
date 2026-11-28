@@ -164,7 +164,8 @@ llm:
   apiKeyKey: api-key
   apiKey: ""
   # 默认模型/服务商不在此处配置：运行时以应用内持久化配置为准
-  # （~/.neurova/config/providers.json 与 agent_workspaces/<id>/agent_config.json），
+  # （<数据根>/llm/providers.json 的 default_model 与
+  # data/agent/<owner>/<agent_id>/agent_config.json 的 model），
   # 此前 values 里的 defaultModel/defaultProvider 全仓零读取方 = 死配置。
 
 # CORS 配置

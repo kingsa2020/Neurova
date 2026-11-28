@@ -16,6 +16,7 @@ import asyncio
 import json
 import os
 import sys
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from neurova.core.logger import get_logger
@@ -64,6 +65,18 @@ async def runScriptedWorkflowSubprocess(
         return {"success": False, "errors": violations, "analysis": analyzeScript(script)}
 
     replayCalls = [r for r in (resumeRows or []) if r.get("kind") == "callTool"]
+    completedSeqs = {r.get("seq") for r in replayCalls}
+    unresolvedIntents = [
+        r for r in (resumeRows or [])
+        if r.get("kind") == "callIntent" and r.get("seq") not in completedSeqs
+    ]
+    if unresolvedIntents:
+        # 副作用可能已经发生但结果未落盘；自动重放会重复执行，只能诚实停在边界。
+        return {
+            "success": False, "status": "interrupted", "logs": [], "vars": {}, "calls": [],
+            "error": "脚本存在结果未定的 callIntent，拒绝自动重放副作用；请核对工具侧审计后人工裁决",
+            "unresolved_intents": unresolvedIntents,
+        }
     effectiveTimeout = min(max(float(timeout), 5.0), MAX_TIMEOUT)
     env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
 
@@ -73,6 +86,7 @@ async def runScriptedWorkflowSubprocess(
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         env=env,
+        cwd=str(Path(__file__).resolve().parents[3]),
     )
     state: Dict[str, Any] = {"logs": [], "vars": {}, "calls": [], "replayed": 0}
     stderrTask = asyncio.create_task(proc.stderr.read()) if proc.stderr else None
@@ -111,6 +125,10 @@ async def runScriptedWorkflowSubprocess(
                     replayIdx += 1
                     _journalCall(seq, name, params, result, replayed=True)
                 else:
+                    if journal is not None:
+                        journal.append({
+                            "seq": seq, "kind": "callIntent", "name": name, "params": params,
+                        })
                     result = await callTool(name, params)
                     _journalCall(seq, name, params, result, replayed=False)
                 proc.stdin.write(
@@ -159,10 +177,11 @@ async def runScriptedWorkflowSubprocess(
             "logs": state["logs"], "vars": state["vars"], "calls": state["calls"][-50:],
         }
     finally:
-        if stderrTask is not None and not stderrTask.done():
-            stderrTask.cancel()
         if proc.returncode is None:
             proc.kill()
+        await proc.wait()
+        if stderrTask is not None and not stderrTask.done():
+            await asyncio.gather(stderrTask, return_exceptions=True)
 
     if stderrTask is not None:
         try:

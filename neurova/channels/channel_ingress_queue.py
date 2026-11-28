@@ -22,6 +22,7 @@ import json
 import sqlite3
 import threading
 import time
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -137,6 +138,16 @@ def _migrateIngressV4DedupeScope(conn) -> None:
 
 register_migration(4, _migrateIngressV4DedupeScope, domain="channel_ingress")
 
+
+def _migrateIngressV5ClaimToken(conn) -> None:
+    """v5：租约认领令牌，旧 worker 的 ack/nack 不得覆盖新认领。"""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(channel_ingress_events)")}
+    if "claim_token" not in columns:
+        conn.execute("ALTER TABLE channel_ingress_events ADD COLUMN claim_token TEXT NOT NULL DEFAULT ''")
+
+
+register_migration(5, _migrateIngressV5ClaimToken, domain="channel_ingress")
+
 # payload ↔ ChannelMessage 的往返由 dataclasses.asdict/from_dict 承担
 # （timestamp ISO 往返，raw_event/metadata JSON 内嵌）
 
@@ -148,6 +159,7 @@ class IngressEvent:
     event_id: int
     message: ChannelMessage
     attempt: int
+    claim_token: str
 
 
 class IngressQueueUnavailable(RuntimeError):
@@ -177,9 +189,12 @@ class ChannelIngressQueue:
             # 启动恢复（重启不丢消息）：崩溃时遗留的 processing 租约重置回
             # pending，排水循环可重新 claim。单实例内 claim 由 drain 任务
             # 立即消费，重置不产生重复投递。
+            # 启动只回收已过期租约；无条件重置会抢走其他实例仍在处理的在途消息。
             self._conn.execute(
                 "UPDATE channel_ingress_events SET status='pending', claimed_by=NULL,"
-                " claimed_at=NULL WHERE status='processing'"
+                " claimed_at=NULL, claim_token='' WHERE status='processing'"
+                " AND (claimed_at IS NULL OR claimed_at < ?)",
+                (time.time() - self.lease_seconds,),
             )
         self._drain_task: Optional[asyncio.Task] = None
         self._stopping = False
@@ -295,7 +310,8 @@ class ChannelIngressQueue:
 
     def claim(self, worker: str = "drain") -> Optional[IngressEvent]:
         """按优先级（高先）+ FIFO claim 一条 pending/过期租约的消息（租约防并发重复投递）。"""
-        with self._lock:
+        with self._lock, self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
             now = time.time()
             row = self._conn.execute(
                 "SELECT id, payload, attempt, status, claimed_at FROM channel_ingress_events"
@@ -307,19 +323,26 @@ class ChannelIngressQueue:
             if not row:
                 return None
             event_id, payload, attempt, status, _ = row
-            with self._conn:
-                self._conn.execute(
-                    "UPDATE channel_ingress_events SET status='processing', claimed_by=?,"
-                    " claimed_at=?, attempt=?, updated_at=? WHERE id=?",
-                    (worker, now, attempt + 1, _now_iso(), event_id),
-                )
+            claimToken = uuid.uuid4().hex
+            cur = self._conn.execute(
+                "UPDATE channel_ingress_events SET status='processing', claimed_by=?,"
+                " claimed_at=?, attempt=?, updated_at=?, claim_token=? WHERE id=?"
+                " AND (status='pending' OR (status='processing'"
+                " AND (claimed_at IS NULL OR claimed_at < ?)))",
+                (worker, now, attempt + 1, _now_iso(), claimToken, event_id,
+                 now - self.lease_seconds),
+            )
+            if cur.rowcount != 1:
+                return None
         try:
             msg = self._payload_to_message(json.loads(payload))
         except Exception as e:
             logger.error("Ingress payload decode failed for #%s: %s", event_id, e)
-            self.nack(event_id)
+            self.nack(event_id, claim_token=claimToken)
             return None
-        return IngressEvent(event_id=event_id, message=msg, attempt=attempt + 1)
+        return IngressEvent(
+            event_id=event_id, message=msg, attempt=attempt + 1, claim_token=claimToken,
+        )
 
     @staticmethod
     def _payload_to_message(data: dict) -> ChannelMessage:
@@ -334,23 +357,36 @@ class ChannelIngressQueue:
                 data["timestamp"] = datetime.now(timezone.utc)
         return ChannelMessage(**data)
 
-    def ack(self, event_id: int):
+    def ack(self, event_id: int, *, claim_token: Optional[str] = None) -> bool:
+        fence = " AND claim_token=?" if claim_token else " AND 0"
+        params = [_now_iso(), event_id]
+        if claim_token:
+            params.append(claim_token)
         with self._lock, self._conn:
-            self._conn.execute(
-                "UPDATE channel_ingress_events SET status='done', updated_at=? WHERE id=?",
-                (_now_iso(), event_id),
+            cur = self._conn.execute(
+                "UPDATE channel_ingress_events SET status='done', updated_at=?"
+                " WHERE id=? AND status='processing'" + fence,
+                params,
             )
-        self._processed_total += 1
+        if cur.rowcount == 1:
+            self._processed_total += 1
+        return cur.rowcount == 1
 
-    def nack(self, event_id: int, error: str = ""):
-        """失败回列；超过 max_attempts 进 dead-letter。"""
+    def nack(self, event_id: int, error: str = "", *, claim_token: Optional[str] = None) -> bool:
+        """失败回列；超过 max_attempts 进 dead-letter。旧认领令牌不得改写新 worker。"""
+        fence = " AND claim_token=?" if claim_token else " AND 0"
+        params = [self.max_attempts, error[:500], _now_iso(), event_id]
+        if claim_token:
+            params.append(claim_token)
         with self._lock, self._conn:
-            self._conn.execute(
+            cur = self._conn.execute(
                 "UPDATE channel_ingress_events SET"
                 " status=CASE WHEN attempt >= ? THEN 'dead' ELSE 'pending' END,"
-                " last_error=?, claimed_by=NULL, claimed_at=NULL, updated_at=? WHERE id=?",
-                (self.max_attempts, error[:500], _now_iso(), event_id),
+                " last_error=?, claimed_by=NULL, claimed_at=NULL, claim_token='', updated_at=?"
+                " WHERE id=? AND status='processing'" + fence,
+                params,
             )
+        return cur.rowcount == 1
 
     # ------------------------------------------------------------------
     # 排水循环
@@ -381,9 +417,9 @@ class ChannelIngressQueue:
                 await handler(ev.message)
             except Exception as e:  # noqa: BLE001 - 失败 nack 重试，绝不丢消息
                 logger.warning("Ingress handler failed (attempt=%s): %s", ev.attempt, e)
-                await asyncio.to_thread(self.nack, ev.event_id, str(e))
+                await asyncio.to_thread(self.nack, ev.event_id, str(e), claim_token=ev.claim_token)
             else:
-                await asyncio.to_thread(self.ack, ev.event_id)
+                await asyncio.to_thread(self.ack, ev.event_id, claim_token=ev.claim_token)
 
     async def stop_drain(self):
         self._stopping = True

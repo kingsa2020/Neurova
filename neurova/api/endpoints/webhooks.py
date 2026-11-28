@@ -11,7 +11,7 @@ Webhook 管理 API
 - GET    /v1/webhooks/{webhook_id}/deliveries   投递记录
 """
 
-from neurova.core.atomic_io import loadJsonStore, saveJsonStore
+from neurova.core.atomic_io import json_store_mutation, loadJsonStore, path_lock, saveJsonStore
 from neurova.core.logger import get_logger
 from neurova.api.endpoints._pydantic_compat import safe_model_dump  # s9: pydantic v1 兼容
 import asyncio
@@ -84,7 +84,7 @@ def _load_store() -> None:
     """启动时从磁盘重载 webhook 与投递记录（进程内 dict 原为易失态）。"""
     _webhooks.clear()
     _deliveries.clear()
-    raw = loadJsonStore(_STORE_FILE, {})
+    raw = loadJsonStore(_STORE_FILE, {}, strict=True)
     _webhooks.update(raw.get("webhooks", {}) or {})
     _deliveries.update(raw.get("deliveries", {}) or {})
 
@@ -132,6 +132,7 @@ async def list_webhooks(current_user: Dict[str, Any] = Depends(get_current_user)
 
 
 @router.post("", response_model=WebhookInfo)
+@json_store_mutation(lambda: _STORE_FILE)
 async def create_webhook(body: WebhookCreate, current_user: Dict[str, Any] = Depends(get_current_user)):
     """创建 Webhook（属主=发起者本人）"""
     _ensurePublicUrl(body.url)
@@ -160,6 +161,7 @@ async def get_webhook(webhook_id: str, current_user: Dict[str, Any] = Depends(ge
 
 
 @router.put("/{webhook_id}", response_model=WebhookInfo)
+@json_store_mutation(lambda: _STORE_FILE)
 async def update_webhook(webhook_id: str, body: WebhookUpdate,
                          current_user: Dict[str, Any] = Depends(get_current_user)):
     """更新 Webhook（属主或 admin）"""
@@ -175,6 +177,7 @@ async def update_webhook(webhook_id: str, body: WebhookUpdate,
 
 
 @router.delete("/{webhook_id}")
+@json_store_mutation(lambda: _STORE_FILE)
 async def delete_webhook(webhook_id: str, current_user: Dict[str, Any] = Depends(get_current_user)):
     """删除 Webhook（属主或 admin）"""
     _ownedWebhookOr404(webhook_id, current_user)
@@ -232,11 +235,12 @@ async def test_webhook(webhook_id: str, body: WebhookTestRequest,
     except Exception as e:  # noqa: BLE001
         delivery["error"] = str(e)[:200]
         logger.warning("Webhook test to %s failed: %s", wh.get("url"), e)
-    _deliveries[delivery_id] = delivery
-    if len(_deliveries) > _MAX_DELIVERIES:
-        for stale in sorted(_deliveries, key=lambda k: _deliveries[k]["created_at"])[: len(_deliveries) - _MAX_DELIVERIES]:
-            del _deliveries[stale]
-    _save_store()
+    with path_lock(_STORE_FILE):
+        _deliveries[delivery_id] = delivery
+        if len(_deliveries) > _MAX_DELIVERIES:
+            for stale in sorted(_deliveries, key=lambda k: _deliveries[k]["created_at"])[: len(_deliveries) - _MAX_DELIVERIES]:
+                del _deliveries[stale]
+        _save_store()
     return {
         "code": 0,
         "message": "Test delivered" if delivery["status"] == "delivered" else "Test failed",

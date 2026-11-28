@@ -10,7 +10,7 @@ workspace:
   launch:
     button:
       name: 启动 Neurova 开发环境
-      description: 点此创建预置本仓工具链（python:3.12 + Node 20 + code-server）的开发环境
+      description: 点此创建预置本仓工具链（python:3.12 + Node 22 + code-server）的开发环境
     # CPU 核数。开发环境要跑 pytest 子集 + vitest，8 核是官方默认值，
     # 显式写出来（而不是靠默认值），让"想调资源改哪里"是可读的。
     cpus: 8

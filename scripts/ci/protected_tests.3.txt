@@ -1408,6 +1408,8 @@ tests/unit/knowledge/test_entry_ledger_tenant.py
 tests/unit/core/test_event_bus_no_loop_drop.py
 # 健康检查 interval 周期调度 + /health/detailed 缓存语义（cached 透明化）
 tests/unit/core/test_health_checker_scheduler.py
+# OPT-05：环境变量元数据注册表与生成示例同源
+tests/unit/core/test_env_registry.py
 # C1 轮次态三件随调用链走——交叠会话的用量与轮间标志各归各
 tests/unit/agent/test_turnStateConcurrency.py
 # 上一批 W1–W5（specs/2026-10-30）判据补登记：索引已收，分片此前漏抄
@@ -1467,6 +1469,8 @@ tests/unit/knowledge/ontology/test_stateMachineValidation.py
 tests/unit/knowledge/ontology/test_stateEventBridge.py
 tests/unit/knowledge/enterprise/test_enterpriseIntervalSync.py
 tests/unit/knowledge/enterprise/test_lakehouseConnectors.py
+# OPT-04：湖仓适配器缺凭据时零出网
+tests/unit/knowledge/enterprise/test_opt04_lakehouse_credentials.py
 tests/unit/knowledge/enterprise/test_webhookIngest.py
 tests/unit/knowledge/ontology/test_semiNaiveEquivalence.py
 tests/unit/knowledge/ontology/test_sparqlReadOnly.py
@@ -1484,3 +1488,7 @@ tests/unit/knowledge/ontology/test_artifactStore.py
 tests/unit/knowledge/ontology/test_byteRoundTrip.py
 # P2-29：进化统一测试按现实现重写并纳入受保护子集（原整文件 skip 已解除）
 tests/integration/test_evolution_unified.py
+# OPT-08：原子写、路径锁与跨实例 fencing 契约
+tests/integration/test_opt08_atomic_contracts.py
+tests/integration/test_opt08_json_store_mutations.py
+tests/integration/test_opt08_r5_residuals.py

@@ -152,11 +152,14 @@ def _load_store() -> Dict[str, Any]:
     target = _configFile()
     if not target.exists():
         return {"version": 2, "agents": {}}
-    # 损坏与「没有配置」是两回事：loadJsonStore 会点名文件与原因后按默认空表继续
-    #（下一次保存将覆盖），这里把默认值取成 v2 空表以保持原语义。
-    raw = loadJsonStore(target, {"version": 2, "agents": {}})
-    if isinstance(raw, dict) and raw.get("version") == 2 and isinstance(raw.get("agents"), dict):
+    # 写路径必须严格读取：损坏不能折算成空表，否则下一次保存会覆盖现场。
+    raw = loadJsonStore(target, {"version": 2, "agents": {}}, strict=True)
+    if isinstance(raw, dict) and raw.get("version") == 2:
+        if not isinstance(raw.get("agents"), dict):
+            raise ValueError(f"渠道配置 agents 必须是对象: {target}")
         return unsealSecrets(raw)
+    if isinstance(raw, dict) and "version" in raw:
+        raise ValueError(f"渠道配置版本不受支持: {raw.get('version')} ({target})")
     # v1 平铺 {channel_type: cfg} → 迁移为 default agent 并落盘（幂等）
     v1 = {k: v for k, v in raw.items() if isinstance(v, dict)} if isinstance(raw, dict) else {}
     store = {"version": 2, "agents": {"default": v1}}
@@ -264,10 +267,10 @@ def _wechat_extra_token_file(extra: Dict[str, Any]) -> str:
 
 
 def _read_token_file(path: str) -> str:
-    """读取 token 文件内容（不存在/不可读返回空串——与 authenticate 的"空文件视为无 token"一致）。"""
+    """读取 token；只有文件不存在代表未登录，读取故障必须向上抛。"""
     try:
         return Path(path).read_text(encoding="utf-8").strip()
-    except (OSError, IOError):
+    except FileNotFoundError:
         return ""
 
 
@@ -302,11 +305,11 @@ def _wechat_authenticated(adapter) -> bool:
 async def get_channel_qrcode(channel_type: str, request: Request):
     from neurova.channels.qrcode_auth import QRCODE_AUTH_HANDLERS, generate_qrcode_image
 
-    handler = QRCODE_AUTH_HANDLERS.get(channel_type)
-    if handler is None:
+    qrCodeAuthHandler = QRCODE_AUTH_HANDLERS.get(channel_type)
+    if qrCodeAuthHandler is None:
         raise HTTPException(status_code=404, detail=f"渠道 '{channel_type}' 不支持扫码授权")
     try:
-        result = await handler.fetch_qrcode(request)
+        result = await qrCodeAuthHandler.fetch_qrcode(request)
     except HTTPException:
         raise
     except Exception as e:
@@ -318,13 +321,13 @@ async def get_channel_qrcode(channel_type: str, request: Request):
 async def get_channel_qrcode_status(channel_type: str, request: Request, token: str = ""):
     from neurova.channels.qrcode_auth import QRCODE_AUTH_HANDLERS
 
-    handler = QRCODE_AUTH_HANDLERS.get(channel_type)
-    if handler is None:
+    qrCodeAuthHandler = QRCODE_AUTH_HANDLERS.get(channel_type)
+    if qrCodeAuthHandler is None:
         raise HTTPException(status_code=404, detail=f"渠道 '{channel_type}' 不支持扫码授权")
     if not token:
         raise HTTPException(status_code=400, detail="token 不能为空")
     try:
-        poll = await handler.poll_status(token, request)
+        poll = await qrCodeAuthHandler.poll_status(token, request)
     except HTTPException:
         raise
     except Exception as e:
@@ -345,7 +348,7 @@ async def bootstrap_channel_adapters(manager=None) -> Dict[str, int]:
     - enabled=False 跳过；wechat iLink 无 token 跳过（等扫码，绝不 300s 轮询）；
     - 工厂同步网络下沉线程池（RES-P0-2 同约束）；单渠道失败仅告警。
     """
-    manager = manager or get_channel_manager()
+    channelRegistry = manager or get_channel_manager()
     stats = {"registered": 0, "connected": 0, "skipped": 0, "failed": 0}
     store = _load_store()
     for agent_id, channels in (store.get("agents") or {}).items():
@@ -373,7 +376,7 @@ async def bootstrap_channel_adapters(manager=None) -> Dict[str, int]:
             try:
                 adapter = await asyncio.to_thread(
                     _create_adapter_for_agent, channel_type, channel_config,
-                    agent_id=agent_id, manager=manager,
+                    agent_id=agent_id, manager=channelRegistry,
                 )
             except Exception as e:  # noqa: BLE001 - 单渠道故障不拖装配
                 stats["failed"] += 1
@@ -382,7 +385,7 @@ async def bootstrap_channel_adapters(manager=None) -> Dict[str, int]:
             if adapter is None:
                 stats["skipped"] += 1
                 continue
-            manager.register_adapter(adapter, agent_id=agent_id)
+            channelRegistry.register_adapter(adapter, agent_id=agent_id)
             stats["registered"] += 1
             try:
                 ok = await adapter.connect()
@@ -394,12 +397,12 @@ async def bootstrap_channel_adapters(manager=None) -> Dict[str, int]:
                     # （2026-09-14 无响应事故）
                     stats["failed"] += 1
                     if getattr(adapter, "isRunner", False) is True:
-                        manager.unregister_adapter(channel_type, agent_id=agent_id)
+                        channelRegistry.unregister_adapter(channel_type, agent_id=agent_id)
                     logger.warning("渠道连接失败(connect 返回 False) %s(agent=%s)", channel_type, agent_id)
             except Exception as e:  # noqa: BLE001
                 stats["failed"] += 1
                 if getattr(adapter, "isRunner", False) is True:
-                    manager.unregister_adapter(channel_type, agent_id=agent_id)
+                    channelRegistry.unregister_adapter(channel_type, agent_id=agent_id)
                 logger.warning("渠道连接失败 %s(agent=%s): %s", channel_type, agent_id, e)
     logger.info("渠道启动装配完成: %s", stats)
     return stats
@@ -412,8 +415,8 @@ async def ingress_stats():
     供渠道管理页展示"重启不丢消息"的队列健康面。队列不可用时返回
     enabled=False（fail-open 直发模式）。
     """
-    manager = get_channel_manager()
-    queue = getattr(manager, "ingress_queue", None)
+    channelRegistry = get_channel_manager()
+    queue = getattr(channelRegistry, "ingress_queue", None)
     if queue is None:
         return {"enabled": False}
     try:
@@ -547,11 +550,11 @@ async def list_configs(
     agent_id = _norm_agent(agent_id)
     """列出指定 agent 已配置的渠道（agent 隔离视图，缺省 default 向后兼容）"""
     _requireChannelAccess(agent_id, current_user, action="read")
-    manager = get_channel_manager()
+    channelRegistry = get_channel_manager()
 
     result = []
     for channel_type, cfg in _agent_map(_load_store(), agent_id).items():
-        adapter = manager.get_adapter(channel_type, agent_id=agent_id)
+        adapter = channelRegistry.get_adapter(channel_type, agent_id=agent_id)
         result.append(
             ChannelConfigResponse(
                 channel_type=channel_type,
@@ -737,8 +740,8 @@ async def get_config(
         raise HTTPException(status_code=404, detail=f"Channel '{channel_type}' not configured")
 
     cfg = configs[channel_type]
-    manager = get_channel_manager()
-    adapter = manager.get_adapter(channel_type, agent_id=agent_id)
+    channelRegistry = get_channel_manager()
+    adapter = channelRegistry.get_adapter(channel_type, agent_id=agent_id)
 
     return ChannelConfigResponse(
         channel_type=channel_type,
@@ -808,7 +811,6 @@ async def create_or_update_config(
         )
 
     _agent_map(store, agent_id)[request.channel_type] = config_data
-    _save_store(store)
 
     # 创建适配器并注册
     channel_config = ChannelConfig(
@@ -828,42 +830,47 @@ async def create_or_update_config(
     # 只持久化配置并返回 needs_scan，适配器注册推迟到扫码确认后（前端重发保存）
     needs_scan = request.channel_type == "wechat" and _wechat_needs_scan(request.extra)
 
-    manager = get_channel_manager()
+    channelRegistry = get_channel_manager()
     # 先拆旧实例的连接：重存同 (agent,渠道) 时，register_adapter 只替换登记，
     # 旧适配器的后台线程/长连接会残留——飞书单机器人仅允许 1 条长连接，
     # 双连接会被平台拒绝导致"启用后仍无响应"。
-    prev = manager.get_adapter(request.channel_type, agent_id=agent_id)
+    prev = channelRegistry.get_adapter(request.channel_type, agent_id=agent_id)
     if prev is not None:
         try:
             await prev.disconnect()
-        except Exception as e:  # noqa: BLE001 - 拆旧连接失败不阻断保存
-            logger.warning("渠道旧适配器断开失败 %s(agent=%s): %s", request.channel_type, agent_id, e)
-        manager.unregister_adapter(request.channel_type, agent_id=agent_id)
+        except Exception as exc:  # noqa: BLE001 - 旧连接未拆即换实例会形成双接入
+            raise HTTPException(
+                status_code=502,
+                detail=f"渠道 '{request.channel_type}' 旧适配器断开失败；配置未更新：{exc}",
+            ) from exc
+        channelRegistry.unregister_adapter(request.channel_type, agent_id=agent_id)
+
+    # 旧实例安全拆除后才提交新配置；存储故障不留下“页面成功、磁盘未变”的分叉。
+    _save_store(store)
 
     if not needs_scan and request.enabled:
         # RES-P0-2：工厂内含同步网络工作（如 iLink 认证最长 300s 轮询），
         # 必须下沉线程池，否则一次保存即冻结整个事件循环
         adapter = await asyncio.to_thread(
             _create_adapter_for_agent, request.channel_type, channel_config,
-            agent_id=agent_id, manager=manager,
+            agent_id=agent_id, manager=channelRegistry,
         )
         if adapter is not None:
-            manager.register_adapter(adapter, agent_id=agent_id)
+            channelRegistry.register_adapter(adapter, agent_id=agent_id)
             # 启用即连接：保存路径此前只 register 不 connect，导致"启用后
             # 不重启就收不到消息"（飞书/钉钉/微信长连接渠道实测无响应根因）。
             try:
                 ok = await adapter.connect()
                 logger.info("渠道保存后连接 %s(agent=%s): %s", request.channel_type, agent_id, ok)
-                if not ok and getattr(adapter, "isRunner", False) is True:
-                    manager.unregister_adapter(request.channel_type, agent_id=agent_id)
-                    raise HTTPException(status_code=502, detail="Runner 握手/启动失败")
-            except HTTPException:
-                raise
-            except Exception as e:  # noqa: BLE001
-                if getattr(adapter, "isRunner", False) is True:
-                    manager.unregister_adapter(request.channel_type, agent_id=agent_id)
-                    raise HTTPException(status_code=502, detail=f"Runner 握手/启动失败：{e}") from e
-                logger.warning("渠道保存后连接失败 %s(agent=%s): %s", request.channel_type, agent_id, e)
+            except Exception as exc:  # noqa: BLE001 - 连接故障不得伪装成保存成功
+                channelRegistry.unregister_adapter(request.channel_type, agent_id=agent_id)
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"渠道 '{request.channel_type}' 配置已保存，但连接失败：{exc}",
+                ) from exc
+            if not ok:
+                channelRegistry.unregister_adapter(request.channel_type, agent_id=agent_id)
+                raise HTTPException(status_code=502, detail=f"渠道 '{request.channel_type}' 配置已保存，但连接失败")
 
     return {
         "success": True,
@@ -944,15 +951,18 @@ async def migrate_agent_configs(
             detail=f"平台身份冲突：{points}；同一 bot 双接入会导致消息串台",
         )
 
-    manager = get_channel_manager()
+    channelRegistry = get_channel_manager()
     for channel_type in moving:
-        adapter = manager.get_adapter(channel_type, agent_id=from_id)
+        adapter = channelRegistry.get_adapter(channel_type, agent_id=from_id)
         if adapter is not None:
             try:
                 await adapter.disconnect()
-            except Exception as e:  # noqa: BLE001 - 拆旧连接失败不阻断迁移（配置已确认可迁）
-                logger.warning("迁移拆旧连接失败 %s(%s→%s): %s", channel_type, from_id, to_id, e)
-            manager.unregister_adapter(channel_type, agent_id=from_id)
+            except Exception as exc:  # noqa: BLE001 - 未拆旧连接不得继续迁移
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"渠道 '{channel_type}' 源实例断开失败；配置未迁移：{exc}",
+                ) from exc
+            channelRegistry.unregister_adapter(channel_type, agent_id=from_id)
 
     moved = []
     for channel_type in moving:
@@ -962,6 +972,7 @@ async def migrate_agent_configs(
 
     _save_store(store)
 
+    migrationFailures = []
     for channel_type in moved:
         cfg = target[channel_type]
         if not cfg.get("enabled", True):
@@ -983,18 +994,28 @@ async def migrate_agent_configs(
         try:
             adapter = await asyncio.to_thread(
                 _create_adapter_for_agent, channel_type, channel_config,
-                agent_id=to_id, manager=manager,
+                agent_id=to_id, manager=channelRegistry,
             )
-        except Exception as e:  # noqa: BLE001 - 单渠道注册失败不吞迁移结果（如实点名）
-            logger.warning("迁移后重建实例失败 %s(agent=%s): %s", channel_type, to_id, e)
+        except Exception as exc:  # noqa: BLE001 - 记录全部失败，最终不得报迁移成功
+            migrationFailures.append(f"{channel_type}: 重建失败({exc})")
             continue
         if adapter is None:
             continue
-        manager.register_adapter(adapter, agent_id=to_id)
+        channelRegistry.register_adapter(adapter, agent_id=to_id)
         try:
-            await adapter.connect()
-        except Exception as e:  # noqa: BLE001
-            logger.warning("迁移后连接失败 %s(agent=%s): %s", channel_type, to_id, e)
+            connected = await adapter.connect()
+            if not connected:
+                raise RuntimeError("connect 返回 False")
+        except Exception as exc:  # noqa: BLE001 - 配置已落盘，失败必须显式暴露
+            channelRegistry.unregister_adapter(channel_type, agent_id=to_id)
+            migrationFailures.append(f"{channel_type}: 连接失败({exc})")
+
+    if migrationFailures:
+        raise HTTPException(
+            status_code=502,
+            detail=(f"渠道配置已迁移至 agent『{to_id}』（{', '.join(moved)}），"
+                    f"但实例未就绪：{'；'.join(migrationFailures)}"),
+        )
 
     logger.info("渠道归属迁移完成: %s → %s，迁移 %s", from_id, to_id, moved)
     return {"success": True, "from_agent_id": from_id, "to_agent_id": to_id, "migrated": moved}
@@ -1015,13 +1036,13 @@ async def delete_config(
         raise HTTPException(status_code=404, detail=f"Channel '{channel_type}' not found")
 
     # 先断开连接
-    manager = get_channel_manager()
-    adapter = manager.get_adapter(channel_type, agent_id=agent_id)
+    channelRegistry = get_channel_manager()
+    adapter = channelRegistry.get_adapter(channel_type, agent_id=agent_id)
     if adapter and adapter.is_connected:
         await adapter.disconnect()
 
     # 注销适配器（复合键视图，不动其他 agent 的同平台实例）
-    manager.unregister_adapter(channel_type, agent_id=agent_id)
+    channelRegistry.unregister_adapter(channel_type, agent_id=agent_id)
 
     # 删除配置
     del configs[channel_type]
@@ -1100,6 +1121,7 @@ async def test_connection(
 
 def _create_adapter_for_agent(channel_type: str, config: ChannelConfig, *, agent_id: str, manager=None):
     """给生产工厂带上 agent/manager 上下文，同时兼容既有两参数工厂替身。"""
+    channelRegistry = manager
     factory = _create_adapter
     try:
         parameters = inspect.signature(factory).parameters
@@ -1109,7 +1131,7 @@ def _create_adapter_for_agent(channel_type: str, config: ChannelConfig, *, agent
     except (TypeError, ValueError):
         accepts_context = False
     if accepts_context:
-        return factory(channel_type, config, agent_id=agent_id, manager=manager)
+        return factory(channel_type, config, agent_id=agent_id, manager=channelRegistry)
     return factory(channel_type, config)
 
 
@@ -1163,14 +1185,14 @@ def _create_adapter(
         entrypoint = str(runner_cfg.get("entrypoint") or "").strip()
         if not entrypoint:
             raise HTTPException(status_code=400, detail="runner.enabled=true 时必须提供 runner.entrypoint")
-        manager = manager or get_channel_manager()
-        supervisor = getattr(manager, "_runner_supervisor", None)
+        channelRegistry = manager or get_channel_manager()
+        supervisor = getattr(channelRegistry, "_runner_supervisor", None)
         if supervisor is None:
             supervisor = ChannelProcessSupervisor(
-                manager=manager,
+                manager=channelRegistry,
                 max_restarts=int(runner_cfg.get("max_restarts", 3)),
             )
-            manager._runner_supervisor = supervisor
+            channelRegistry._runner_supervisor = supervisor
 
         private_env_keys = [str(x) for x in (runner_cfg.get("private_env_keys") or [])]
         config_payload = {
@@ -1379,8 +1401,9 @@ def _create_adapter(
             plugin_adapter = get_plugin_channel_registry().create_adapter(channel_type, config)
             if plugin_adapter is not None:
                 return plugin_adapter
-        except Exception as e:  # noqa: BLE001 — 插件工厂异常不阻断内置链路
-            logger.warning("Plugin channel factory failed for '%s': %s", channel_type, e)
+        except Exception as exc:  # noqa: BLE001 — 插件工厂故障不得降级成“仅保存配置”
+            logger.warning("Plugin channel factory failed for '%s': %s", channel_type, exc)
+            raise HTTPException(status_code=502, detail=f"插件渠道 '{channel_type}' 工厂失败：{exc}") from exc
         # For channel types without a dedicated factory (yuanbao, matrix, mattermost, etc.),
         # persist the config but skip adapter creation — the adapter can be registered
         # manually or via a future factory implementation.

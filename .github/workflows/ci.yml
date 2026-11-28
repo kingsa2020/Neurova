@@ -58,6 +58,9 @@ jobs:
       - name: Run fast static gate (syntax + undefined names)
         run: python scripts/ci_static_gate.py --skip-import
 
+      - name: Repository artifact budget (models LFS / audit outputs)
+        run: python scripts/ci/repository_artifact_guard.py --json
+
       - name: Ruff (规则集与 per-file 豁免见 pyproject)
         run: python -m ruff check neurova tests --no-cache
 
@@ -124,6 +127,14 @@ jobs:
 
       - name: Run full static gate (incl. module import sweep)
         run: python scripts/ci_static_gate.py
+
+      - name: Verify generated artifacts fail closed on drift
+        run: |
+          python scripts/generate_api_inventory.py --write
+          python scripts/generate_api_auth_surface.py --write
+          python scripts/ci/cognitive_component_table.py --write
+          python scripts/check_openapi_snapshot.py
+          git diff --exit-code -- docs/
 
       - name: Run audit regression tests
         run: python -m pytest tests/unit/test_audit_regressions.py -q

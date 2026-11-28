@@ -12,7 +12,12 @@
 | 项目上下文 | [CONTEXT.md](../CONTEXT.md) | 架构概览、技术栈、设计规则 |
 | 文档总索引 | [docs/INDEX.md](../INDEX.md) | 文档体系唯一导航事实源 |
 | 功能模块矩阵 | [见下](#功能模块矩阵) | 全部功能的状态对照 |
-| API 参考 | [API_REFERENCE.md](../02-api/API_REFERENCE.md) | 96 端点模块参考（`ENDPOINT_MODULES` 注册项实测，2026-11-19） |
+| API 参考 | [API_REFERENCE.md](../02-api/API_REFERENCE.md) | 接口事实源；端点读数见下方生成区 |
+
+<!-- API-FACTS:BEGIN -->
+> **API 读数（生成物）**：端点模块 102 个；OpenAPI 路径 1131 条；HTTP 操作 1325 个（DELETE 80 / GET 611 / PATCH 1 / POST 534 / PUT 99）。
+> 事实源：`neurova.api.app.create_app().openapi()`；生成命令：`python scripts/generate_api_inventory.py --write`。
+<!-- API-FACTS:END -->
 
 ---
 
@@ -71,7 +76,7 @@
 | 功能模块 | 状态 | 关键代码 | 关联文档 |
 |----------|------|----------|----------|
 | 多渠道接入（14+ 渠道） | ✅ | `channels/`（62 py 文件，实测） | [03-message-routing](../01-architecture/03-message-routing.md) |
-| REST API（96 端点模块，`ENDPOINT_MODULES` 实测） | ✅ | `api/endpoints/` | [API_REFERENCE](../02-api/API_REFERENCE.md) |
+| REST API（端点模块读数见生成区） | ✅ | `api/endpoints/` | [API_REFERENCE](../02-api/API_REFERENCE.md) |
 | NeurUI 前端（90 页面） | ✅ | `NeurUI/src/pages/` | [UI_FRAMEWORK_GUIDE（已归档）](../11-legacy/UI_FRAMEWORK_GUIDE.md) |
 | 上下文管线（活水上下文池） | ✅ | `context/`（fold_trigger 软抑制 SC-1/2/8 + 时机判读 SC-3、budget_report 折叠后召回率读数 SC-6、compression_doctrine 严格变小）——S6 压缩纪律 + S15 失败冷却 + SC 批 + S6' 折叠基线跨重启已闭环 | [26-context-pipeline-p1](../01-architecture/26-context-pipeline-p1.md) |
 | 上下文缓存与压缩 | ✅ | `context/orchestrator.py`（ContextOrchestrator，压缩与确定性淘汰收口于此；原 `context_cache.py` 已删除） | [CONTEXT_CACHE_COMPRESSION](../01-architecture/CONTEXT_CACHE_COMPRESSION.md) |
@@ -148,7 +153,7 @@
 
 ### 02-api API
 
-- [API_REFERENCE.md](../02-api/API_REFERENCE.md) — 96 端点模块参考（核心；按 `neurova/api/endpoints/__init__.py` 的 `ENDPOINT_MODULES` 注册表实测 96 项，核对基准 2026-11-19）
+- [API_REFERENCE.md](../02-api/API_REFERENCE.md) — 接口事实源（核心；端点模块、路径与 HTTP 操作读数见生成区）
 - [API_CALLING_SPECIFICATION.md](../02-api/API_CALLING_SPECIFICATION.md) — 前端 API 调用规范
 - [api_architecture_analysis.md](../02-api/api_architecture_analysis.md) — API 架构分析
 - [console_api.md](../02-api/console_api.md) — 控制台 API

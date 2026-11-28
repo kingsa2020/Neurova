@@ -32,7 +32,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, HTTPException, Query
 from neurova.api.auth import get_current_user, Depends
 from pydantic import BaseModel, Field
-from neurova.core.atomic_io import loadJsonStore, saveJsonStore
+from neurova.core.atomic_io import json_store_mutation, loadJsonStore, saveJsonStore
 from neurova.core.data_root import dataPath
 
 logger = get_logger(__name__)
@@ -111,7 +111,7 @@ _rule_logs: List[Dict[str, Any]] = []
 
 
 def _load_store() -> None:
-    raw = loadJsonStore(_STORE_FILE, {})
+    raw = loadJsonStore(_STORE_FILE, {}, strict=True)
     _rules_store.update(raw.get("rules", {}) or {})
     logs = raw.get("logs", []) or []
     _rule_logs.extend(logs if isinstance(logs, list) else [])
@@ -139,6 +139,7 @@ _load_store()
 
 
 @router.post("", response_model=RuleInfo)
+@json_store_mutation(lambda: _STORE_FILE)
 async def create_rule(body: RuleCreate):
     """创建新规则"""
     now = time.time()
@@ -186,6 +187,7 @@ async def get_rule(rule_id: str):
 
 
 @router.put("/{rule_id}", response_model=RuleInfo)
+@json_store_mutation(lambda: _STORE_FILE)
 async def update_rule(rule_id: str, body: RuleUpdate):
     """更新规则"""
     rule = _rules_store.get(rule_id)
@@ -200,6 +202,7 @@ async def update_rule(rule_id: str, body: RuleUpdate):
 
 
 @router.delete("/{rule_id}")
+@json_store_mutation(lambda: _STORE_FILE)
 async def delete_rule(rule_id: str):
     """删除规则"""
     if rule_id not in _rules_store:
@@ -210,6 +213,7 @@ async def delete_rule(rule_id: str):
 
 
 @router.put("/{rule_id}/toggle")
+@json_store_mutation(lambda: _STORE_FILE)
 async def toggle_rule(rule_id: str):
     """切换规则启用状态"""
     rule = _rules_store.get(rule_id)
@@ -227,6 +231,7 @@ async def toggle_rule(rule_id: str):
 
 
 @router.post("/{rule_id}/test", response_model=RuleTestResult)
+@json_store_mutation(lambda: _STORE_FILE)
 async def test_rule(rule_id: str):
     """测试规则（结构校验，结果写入执行日志）
 

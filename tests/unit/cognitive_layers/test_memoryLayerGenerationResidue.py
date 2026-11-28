@@ -85,10 +85,11 @@ def test_retiredFilesAreGone():
 
 def test_liveSubstitutesStillWired():
     """反向对照（防删过头）：替代者必须仍在装配链上，且是"实质在跑"不是"文件在"。"""
-    mgr = (LAYER / "manager.py").read_text(encoding="utf-8")
-    assert "_ensure_explainability_module" in mgr and "_ensure_relation_module" in mgr, \
-        "manager 的两个懒装配工厂不见了——那正是本批四件对应的现役入口"
-    assert "def search_memories" in mgr and "def recall(" in mgr, \
+    graph = (LAYER / "manager_graph.py").read_text(encoding="utf-8")
+    recall = (LAYER / "manager_recall.py").read_text(encoding="utf-8")
+    assert "_ensure_explainability_module" in graph and "_ensure_relation_module" in graph, \
+        "graph 的两个懒装配工厂不见了——那正是本批四件对应的现役入口"
+    assert "def search_memories" in recall and "def recall(" in recall, \
         "现役搜索面不在了（本批删的 search_mixin 六个入口全硬返 []，靠的就是这两条）"
     sleep = (LAYER / "sleep.py").read_text(encoding="utf-8")
     assert "_dream_logs" in sleep, "现役梦境日志面不在了"

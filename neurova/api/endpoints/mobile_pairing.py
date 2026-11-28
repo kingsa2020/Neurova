@@ -2395,3 +2395,22 @@ async def mobile_websocket(websocket: WebSocket):
         from neurova.device_bridge.registry import getDeviceBridgeRegistry
 
         getDeviceBridgeRegistry().unregister(pairing_id, expected=ledgerWs)
+        # seq 单写者收口：普通连接立即清空；审批跨断点的在流任务仍要发送，
+        # 必须等它真正收敛后再关写者，否则会把既有离线入队链路提前掐断。
+        if current_chat_task is not None and not current_chat_task.done():
+            async def _closeWriterAfterChat():
+                try:
+                    await current_chat_task
+                except asyncio.CancelledError:
+                    pass
+                except Exception as exc:  # 任务自身已负责错误帧，这里只收尾
+                    logger.debug("移动 WS 在流任务收尾异常: %s", exc)
+                await ledgerWs.close()
+
+            closeTask = asyncio.create_task(
+                _closeWriterAfterChat(), name=f"mobile-ws-close-{connection_id}"
+            )
+            _chat_tasks.add(closeTask)
+            closeTask.add_done_callback(_chat_tasks.discard)
+        else:
+            await ledgerWs.close()

@@ -37,9 +37,8 @@ class TestCreateSkillSchema:
     def test_executor_branch_wired(self):
         from neurova.tool_executor import ToolExecutor
 
-        # 必须在 _execute_builtin_tool 分派分支里
-        src = open("neurova/tool_executor.py", encoding="utf-8").read()
-        assert '"create_skill"' in src
+        assert ToolExecutor._builtin_dispatch["create_skill"] == "_execute_create_skill"
+        assert callable(getattr(ToolExecutor, "_execute_create_skill"))
 
 
 class TestCreateSkillExecution:

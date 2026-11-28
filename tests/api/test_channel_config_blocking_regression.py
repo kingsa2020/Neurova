@@ -34,6 +34,7 @@ def isolated_env(monkeypatch, tmp_path):
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
     monkeypatch.setenv("HOME", str(tmp_path))
     manager = MagicMock()
+    manager.get_adapter.return_value = None
     monkeypatch.setattr(cc, "get_channel_manager", lambda: manager)
     return manager
 
@@ -78,7 +79,10 @@ async def test_create_config_does_not_block_event_loop(isolated_env, monkeypatch
 
     def fake_create(channel_type, config):
         time.sleep(0.4)  # 模拟同步认证/轮询等阻塞工作
-        return MagicMock()
+        return SimpleNamespace(
+            set_event_callback=lambda callback: None,
+            connect=AsyncMock(return_value=True),
+        )
 
     monkeypatch.setattr(cc, "_create_adapter", fake_create)
 

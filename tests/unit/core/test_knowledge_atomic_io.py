@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from neurova.core.atomic_io import atomic_write_text, quarantine_corrupt_file
+from neurova.core.atomic_io import atomic_write_text, loadJsonStore, quarantine_corrupt_file
 from neurova.knowledge.repository import KnowledgeRepository
 
 
@@ -41,6 +41,21 @@ def test_corrupt_file_is_quarantined_not_overwritten(tmp_path, monkeypatch, capl
     leftovers = [p.name for p in repo_dir.iterdir()]
     assert not corrupt.exists()
     assert any(".corrupt-" in n for n in leftovers), leftovers
+
+
+def test_strictJsonStoreReadRejectsCorruptAndNonObject(tmp_path):
+    target = tmp_path / "strict.json"
+    target.write_text('{"broken":', encoding="utf-8")
+    with pytest.raises(ValueError, match="strict.json"):
+        loadJsonStore(target, {}, strict=True)
+
+    target.write_text("[]", encoding="utf-8")
+    with pytest.raises(ValueError, match="strict.json"):
+        loadJsonStore(target, {}, strict=True)
+
+
+def test_strictJsonStoreReadStillAllowsMissingFile(tmp_path):
+    assert loadJsonStore(tmp_path / "missing.json", {"empty": True}, strict=True) == {"empty": True}
 
 
 def test_roundtrip_after_atomic_save(tmp_path):

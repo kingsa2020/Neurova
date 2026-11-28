@@ -35,8 +35,8 @@
 3. **每片都带覆盖率门禁**：分片不许把 `--cov-fail-under=60` 顺手摘掉（教义第 2 条）。
 4. **不退回单进程全量**：清单不得重新收成单一文件（那正是被 SIGKILL 的形态）。
 
-反向控制（本文件自带，防判定空转）：合成一份"漏了一条"的分片集、一份"多了一条"的、
-一份"两条分片重复登记同一文件"的——三种都必须被抓，且抓的理由各不相同。
+反向控制（本文件自带，防判定空转）：合成"漏了一条"、"多了一条"、"不存在"、
+"单清单重复"、"跨片重复"与"无分片"的分片集——各种缺陷都必须由真判据当场点名。
 """
 
 from __future__ import annotations
@@ -44,7 +44,6 @@ from __future__ import annotations
 import io
 import re
 import pathlib
-import shutil
 import sys
 from pathlib import Path
 
@@ -89,9 +88,8 @@ def shardFiles(directory: Path = CI_DIR) -> list:
 
 
 def shardCounts(directory: Path = CI_DIR) -> list:
-    """各分片的编号（**分片号的事实源**：目录里有哪几片，作业按它派生）。"""
-    return [int(re.fullmatch(r"protected_tests\.(\d+)\.txt", p.name).group(1))
-            for p in shardFiles(directory)]
+    """分片号只从生产读取器取；连续性与空集校验不在测试里另抄一份。"""
+    return protected_shard_matrix.shardNumbers(directory)
 
 
 def _load(path: Path) -> dict:
@@ -184,11 +182,11 @@ class TestBothSidesRunTheSameShards:
         assert "GITHUB_OUTPUT" in runs
 
     def testShardMatrixReaderUsesDirectoryAsSingleSource(self, tmp_path):
-        for name in ("protected_tests.10.txt", "protected_tests.2.txt", "protected_tests.1.txt"):
-            (tmp_path / name).write_text("", encoding="utf-8")
+        for number in range(1, 11):
+            (tmp_path / f"protected_tests.{number}.txt").write_text("", encoding="utf-8")
         (tmp_path / "protected_tests.txt").write_text("", encoding="utf-8")
         (tmp_path / "protected_tests.foo.txt").write_text("", encoding="utf-8")
-        assert protected_shard_matrix.shardNumbers(tmp_path) == [1, 2, 10]
+        assert protected_shard_matrix.shardNumbers(tmp_path) == list(range(1, 11))
 
     def testCoverageGateSurvivesAndIsJudgedOnceOverTheWholeSubset(self):
         """分片不许把覆盖率门禁顺手摘掉；门禁必须落在**合并之后**，不是逐片各判一次。
@@ -344,80 +342,90 @@ class TestEntriesAreTheShardsOwnProperty:
     """
 
     def testEveryListedPathExistsOnceAndIsIndexed(self):
-        """条目三条硬约束一次判完，逐条点名：不存在 / 重复登记 / 未进索引。"""
-        for path in shardFiles() + [INDEX]:
-            vanished, duplicated, seen = [], [], set()
-            for line in path.read_text(encoding="utf-8").splitlines():
-                entry = line.strip()
-                if not entry or entry.startswith("#"):
-                    continue
-                if entry in seen:
-                    duplicated.append(entry)
-                seen.add(entry)
-                if not (PROJECT_ROOT / entry).is_file():
-                    vanished.append(entry)
-            assert not vanished, (
-                f"{path.name} 点名了不存在的文件——那一片会在这里少跑一档，而 pytest 不会说：\n  "
-                + "\n  ".join(vanished[:10]))
-            assert not duplicated, (
-                f"{path.name} 里同一档登记了两次——同一份判据跑两遍，白板却读不出改写冲突：\n  "
-                + "\n  ".join(sorted(set(duplicated))[:10]))
-        assert set(_entries(INDEX)) == {e for p in shardFiles() for e in _entries(p)}, (
-            "索引与各片的并集不再逐条相等（漏片＝整片白跑，多片＝索引里有不存在的片）")
+        """真判据逐份检查：不存在 / 重复登记 / 未进索引 / 漏分片。"""
+        issues = protected_shard_matrix.protectedShardIssues(PROJECT_ROOT)
+        assert issues == [], "受保护清单完整性失败：\n  " + "\n  ".join(
+            f"{code}: {detail}" for code, detail in issues)
 
 
 class TestDetectorIsNotVacuous:
-    """反向控制：三种分片缺陷必须各被抓到，否则上面几条是快照不是判据。"""
+    """反向控制必须调用真判据，不能把判据条件再抄一遍来自证。"""
 
-    def _fakeTree(self, tmp_path: Path, shards: dict) -> Path:
-        """造一棵合成的仓根：`scripts/ci/` 放索引与给定的分片（专供这几格的反向控制）。
-
-        返回的是**仓根**而不是 `scripts/ci`：清单取数口收的是仓根（与 `REPO_ROOT` 同层级）。
-        """
+    def _fakeTree(
+        self,
+        tmp_path: Path,
+        shards: dict,
+        index=("tests/unit/ci/test_real_a.py", "tests/unit/ci/test_real_b.py"),
+    ) -> Path:
+        """造一棵最小合成仓根；索引条目全部真实落盘，只注入指定缺陷。"""
         directory = tmp_path / "scripts" / "ci"
         directory.mkdir(parents=True, exist_ok=True)
-        shutil.copy(INDEX, directory / "protected_tests.txt")
+        for entry in index:
+            target = tmp_path / entry
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("def test_real_probe():\n    assert True\n", encoding="utf-8")
+        (directory / "protected_tests.txt").write_text(
+            "\n".join(index) + "\n", encoding="utf-8")
         for name, body in shards.items():
             (directory / name).write_text(body, encoding="utf-8")
         return pathlib.Path(tmp_path)
 
     def testMissingEntryIsCaught(self, tmp_path):
-        allEntries = _entries(INDEX)
-        cut = allEntries[:-1]
-        root = self._fakeTree(tmp_path, {"protected_tests.1.txt": "\n".join(cut) + "\n"})
-        indexed = set(_entries(root / "scripts" / "ci" / "protected_tests.txt"))
-        seen = {e for p in shardFiles(root / "scripts" / "ci") for e in _entries(p)}
-        assert indexed - seen, "漏掉一条而判据没反应——上面那条并集判据是快照"
+        root = self._fakeTree(tmp_path, {
+            "protected_tests.1.txt": "tests/unit/ci/test_real_a.py\n",
+        })
+        issues = protected_shard_matrix.protectedShardIssues(root)
+        assert ("unsharded-entry", "tests/unit/ci/test_real_b.py") in issues, issues
 
     def testDuplicateAcrossShardsIsCaught(self, tmp_path):
-        allEntries = _entries(INDEX)
-        half = len(allEntries) // 2
         root = self._fakeTree(tmp_path, {
-            "protected_tests.1.txt": "\n".join(allEntries[:half + 1]) + "\n",
-            "protected_tests.2.txt": "\n".join(allEntries[half:]) + "\n",
+            "protected_tests.1.txt": (
+                "tests/unit/ci/test_real_a.py\ntests/unit/ci/test_real_b.py\n"),
+            "protected_tests.2.txt": "tests/unit/ci/test_real_b.py\n",
         })
-        counted = [e for p in shardFiles(root / "scripts" / "ci") for e in _entries(p)]
-        assert len(counted) != len(set(counted)), "跨片重复登记没被抓到"
+        issues = protected_shard_matrix.protectedShardIssues(root)
+        assert any(code == "duplicate-entry" and "test_real_b.py" in detail
+                   for code, detail in issues), issues
+
+    def testDuplicateInsideOneListIsCaught(self, tmp_path):
+        root = self._fakeTree(tmp_path, {
+            "protected_tests.1.txt": (
+                "tests/unit/ci/test_real_a.py\ntests/unit/ci/test_real_a.py\n"
+                "tests/unit/ci/test_real_b.py\n"),
+        })
+        issues = protected_shard_matrix.protectedShardIssues(root)
+        assert any(code == "duplicate-entry" and "test_real_a.py" in detail
+                   for code, detail in issues), issues
 
     def testListedShardCountMatchesDirectory(self, tmp_path):
         root = self._fakeTree(tmp_path, {
             "protected_tests.1.txt": "", "protected_tests.3.txt": "",
         })
-        assert shardCounts(root / "scripts" / "ci") == [1, 3], "断号没被读出来"
-        assert shardCounts(root / "scripts" / "ci") != list(range(1, 3)), "断号被当成了连续"
+        with pytest.raises(ValueError, match="连续"):
+            protected_shard_matrix.shardNumbers(root / "scripts" / "ci")
 
     def testNonexistentEntryIsCaught(self, tmp_path):
-        """反向控制：清单里点一条**不存在的路径**，上面那一格必须当场点名。
-
-        `testEveryListedPathExistsOnceAndIsIndexed` 若对任何清单都放行，它就只是快照。
-        这里造一棵真清单 + 一条假路径的合成树，判据必须红，并且点名的是那条假路径。
-        """
-        real = _entries(INDEX)[:3]
+        """假路径必须由真判据点名，而不是用另一份列表推导证明自己。"""
+        gone = "tests/unit/ci/__gone__.py"
         root = self._fakeTree(tmp_path, {
-            "protected_tests.1.txt": "\n".join(real + ["tests/unit/ci/__gone__.py"]) + "\n",
+            "protected_tests.1.txt": (
+                "tests/unit/ci/test_real_a.py\ntests/unit/ci/test_real_b.py\n" + gone + "\n"),
         })
-        # 判据取的是**仓根下的真实文件**，而合成树只放了清单、没有代码树——
-        # 故这里把仓根喂给 `PROJECT_ROOT` 的等价读法，只对那一条假路径作答。
-        listed = _entries(root / "scripts" / "ci" / "protected_tests.1.txt")
-        gone = [entry for entry in listed if not (PROJECT_ROOT / entry).is_file()]
-        assert gone == ["tests/unit/ci/__gone__.py"], f"不存在的路径没被读出来：{gone}"
+        issues = protected_shard_matrix.protectedShardIssues(root)
+        assert ("missing-file", gone) in issues, issues
+
+    def testShardEntryMissingFromIndexIsCaught(self, tmp_path):
+        extra = "tests/unit/ci/test_extra.py"
+        root = self._fakeTree(tmp_path, {
+            "protected_tests.1.txt": (
+                "tests/unit/ci/test_real_a.py\ntests/unit/ci/test_real_b.py\n" + extra + "\n"),
+        })
+        target = root / extra
+        target.write_text("def test_extra_probe():\n    assert True\n", encoding="utf-8")
+        issues = protected_shard_matrix.protectedShardIssues(root)
+        assert ("unindexed-entry", extra) in issues, issues
+
+    def testNoShardFilesIsCaught(self, tmp_path):
+        root = self._fakeTree(tmp_path, {})
+        issues = protected_shard_matrix.protectedShardIssues(root)
+        assert any(code == "no-shards" for code, _detail in issues), issues
