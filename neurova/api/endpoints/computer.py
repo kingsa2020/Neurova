@@ -557,8 +557,8 @@ async def _broadcastDesktopControl(session_id, *, paused, controller):
             "controller": controller,
             "timestamp": datetime.now().isoformat(),
         }
-        if paused:
-            payload["paused"] = True
+        # 恒带布尔：状态事件缺省即歧义（前端按"声明才更新"，False 也是事实）
+        payload["paused"] = bool(paused)
         event = SessionEvent(
             event_type=EventType.COMPUTER_ACTION,
             session_id=session_id,
