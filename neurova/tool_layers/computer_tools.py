@@ -117,8 +117,8 @@ ACTION_REFRESH_DELAY_SECONDS = 0.5  # 等待 UI 渲染出动作效果后再补�
 # 鼠标/键盘是全局单例：一个会话正在注入前台输入时，其它会话的前台桌面动作
 # 必须被拒：前台输入租约被占用时返回 CONTROLLER_BUSY（retry=never）。观察面与
 # shell/ssh 不持租约。owner=会话键（_somSessionKey 同源）。
-_foregroundLeaseLock = threading.RLock()
-_foregroundLease = {"owner": None}
+# C1-0（加固批）：租约状态单源化到 neurova/computer_use/foreground_lease.py
+# （REST 手动面与 agent 路径消费同一份状态，双向互斥可判）；本文件只留方法委托。
 
 
 # ── R1-3 执行前归一化层──────────────────
@@ -1306,22 +1306,20 @@ class ComputerToolsMixin:
 
         空闲→持有并返回本会话键；本会话已持有→重入放行；它 session 持有→None
         （调用方转 controller_busy 拒绝，retry=never）。
+        C1-0：状态与锁单源在 foreground_lease 模块（REST 手动面同源消费）。
         """
-        key = self._somSessionKey()
-        with _foregroundLeaseLock:
-            owner = _foregroundLease["owner"]
-            if owner is None or owner == key:
-                _foregroundLease["owner"] = key
-                return key
-            return None
+        from neurova.computer_use.foreground_lease import acquireForegroundLease
+
+        return acquireForegroundLease(self._somSessionKey())
 
     def _releaseForegroundLease(self, token: Optional[str]) -> None:
-        """释放前台输入租约（仅本人持有才清，防误释放他人的）。"""
-        if token is None:
-            return
-        with _foregroundLeaseLock:
-            if _foregroundLease["owner"] == token:
-                _foregroundLease["owner"] = None
+        """释放前台输入租约（仅本人持有才清，防误释放他人的）。
+
+        C1-0：单源在 foreground_lease 模块（REST 手动面同源消费）。
+        """
+        from neurova.computer_use.foreground_lease import releaseForegroundLease
+
+        releaseForegroundLease(token)
 
     def _ensureSomMarkStore(self) -> None:
         """懒建 SOM 映射存储（__new__ 绕过 __init__ 的测试构造兼容）。

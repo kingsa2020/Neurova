@@ -11,6 +11,8 @@ from pathlib import Path
 import typing
 from typing import Any, Dict, List, Optional
 
+from contextlib import contextmanager
+
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 import pydantic
@@ -379,6 +381,38 @@ def _get_manager():
     return get_computer_use_manager()
 
 
+# ── C1-0（加固批）：REST 手动面与 agent 注入同域互斥 ──────────────
+# 手动操控也是"前台输入"：click/type/scroll 执行窗口持前台租约 + desktop
+# 车道，agent 会话持租约时手动操作得 409/controller_busy，反之 agent 前台
+# 动作同样被拒（此前 REST 直调 manager，双向互不互斥）。screenshot 观察类
+# 不 gate（暂停只停控制、监看继续）。本地物理桌面无租户归属（宿主资产，
+# 登录门即归属面）；远程隔离平面的手动查看走面板截图事件面，不经本端点。
+@contextmanager
+def _manual_desktop_gate():
+    from neurova.computer_use import foreground_lease
+    from neurova.computer_use.lane_mutex import DESKTOP_LANE, LaneRefusal, get_lane_mutex
+
+    token = foreground_lease.acquireForegroundLease("rest-manual")
+    if token is None:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "controller_busy",
+                    "message": "另一会话正持有前台输入（agent 正在操作桌面），请稍后再试"},
+        )
+    try:
+        try:
+            lane = get_lane_mutex().hold(DESKTOP_LANE, scope="rest-manual", owner="rest-manual")
+        except LaneRefusal as refusal:
+            raise HTTPException(
+                status_code=409,
+                detail={"code": refusal.code, "message": refusal.message},
+            )
+        with lane:
+            yield
+    finally:
+        foreground_lease.releaseForegroundLease(token)
+
+
 def _normalize_browser_result(result) -> dict:
     """BrowserResult(dataclass)/dict/None → 紧凑 dict"""
     if isinstance(result, dict):
@@ -424,7 +458,8 @@ async def screenshot(body: ScreenshotRequest):
 async def click(body: ClickRequest):
     """鼠标点击操作（真实实现：pyautogui；入参=截图像素坐标，经坐标链换算）"""
     _log_action("click", {"x": body.x, "y": body.y, "button": body.button})
-    ok = await asyncio.to_thread(_get_manager().click_screenshot_point, body.x, body.y, body.button)
+    with _manual_desktop_gate():
+        ok = await asyncio.to_thread(_get_manager().click_screenshot_point, body.x, body.y, body.button)
     if not ok:
         raise HTTPException(status_code=503, detail="点击失败：需要 pyautogui")
     return {
@@ -438,7 +473,8 @@ async def click(body: ClickRequest):
 async def type_text(body: TypeRequest):
     """键盘输入操作（真实实现：pyautogui）"""
     _log_action("type", {"length": len(body.text)})
-    ok = await asyncio.to_thread(_get_manager().type_text, body.text, body.interval)
+    with _manual_desktop_gate():
+        ok = await asyncio.to_thread(_get_manager().type_text, body.text, body.interval)
     if not ok:
         raise HTTPException(status_code=503, detail="输入失败：需要 pyautogui")
     return {"code": 0, "message": f"Typed {len(body.text)} characters", "data": {"success": True, "length": len(body.text)}}
@@ -451,7 +487,8 @@ async def scroll(body: ScrollRequest):
 
     _log_action("scroll", {"dx": body.dx, "dy": body.dy})
     vertical, horizontal = scroll_semantics(body.dx, body.dy)
-    ok = await asyncio.to_thread(_get_manager().scroll, None, None, vertical, horizontal)
+    with _manual_desktop_gate():
+        ok = await asyncio.to_thread(_get_manager().scroll, None, None, vertical, horizontal)
     if not ok:
         raise HTTPException(status_code=503, detail="滚动失败：需要 pyautogui")
     return {

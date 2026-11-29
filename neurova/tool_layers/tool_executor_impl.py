@@ -47,8 +47,6 @@ from neurova.tool_layers.computer_tools import (
     _FLOAT_KEYS,
     _INT_KEYS,
     _PERCEPTION_SNAPSHOT_TOOLS,
-    _foregroundLease,
-    _foregroundLeaseLock,
     computerActionRefreshTools,
     describe_computer_action,
     normalize_computer_params,
