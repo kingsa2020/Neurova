@@ -395,11 +395,8 @@
         </button>
       </transition>
 
-      <!-- 蜂群协作拓扑图（P1-1，v2 全边集）：本会话子任务 run 的委派/依赖/审批/候选
-           全景。纯渲染组件（P2-4），投影经 getSwarmGraph 拉取；subagent 结构性事件
-           （started/completed）触发重取实现增量刷新。会话无蜂群活动时不占位 -->
-      <SwarmFlowPanel
-        v-if="swarmGraph || swarmGraphLoading"
+      <!-- 蜂群协作拓扑：有实际节点时才显示浮动入口，点击展开/收起 -->
+      <SwarmFlowOverlay
         class="nr-swarm-flow"
         :projection="swarmGraph"
         :loading="swarmGraphLoading"
@@ -550,7 +547,7 @@ import { resolveI18nMessage } from '@/utils/i18n'
 import UiIcon from '@/components/UiIcon.vue'
 
 import SubAgentWindowStack from '@/components/chat/SubAgentWindowStack.vue'
-import SwarmFlowPanel from '@/components/chat/SwarmFlowPanel.vue'
+import SwarmFlowOverlay from '@/components/chat/SwarmFlowOverlay.vue'
 import SessionRenameModal from '@/components/chat/SessionRenameModal.vue'
 import ChatSessionSidebar from '@/components/chat/ChatSessionSidebar.vue'
 import ChatComposerArea from '@/components/chat/ChatComposerArea.vue'
@@ -2945,6 +2942,7 @@ watch(agentId, (newId, oldId) => {
 // 浮窗状态不随会话持久化，切换后旧窗不再有事件流入，一律整栈回收。
 watch(currentSessionId, async (sid) => {
   clearSubAgentWindows()
+  swarmGraph.value = null
   // §6-78 L 条：回收之后从台账读面把这条会话派出的子任务捡回来——
   // 改前切会话/刷新即整栈清零，而运行中的子任务其实还在跑，只是界面再也看不见它
   await restoreSubAgentWindows(sid ?? '', () => currentSessionId.value === sid)
