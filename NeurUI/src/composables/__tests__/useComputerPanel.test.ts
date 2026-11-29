@@ -45,6 +45,58 @@ describe('describeComputerAction', () => {
   })
 })
 
+describe('F1 加固批：A1/A2 新契约字段提取', () => {
+  it('SSH unknown 载荷的 side_effect_possible 进条目', () => {
+    const panel = createComputerPanel()
+    panel.handleComputerAction({
+      tool: 'computer_ssh_exec',
+      params: { host: 'h', command: 'c' },
+      success: false,
+      error: '已获部分输出后中断',
+      executed: 'unknown',
+      side_effect_possible: true,
+      retry: 'never',
+    })
+    const entry = panel.state.actions[0]
+    expect(entry.sideEffectPossible).toBe(true)
+    expect(entry.success).toBe(false)
+  })
+
+  it('幂等缓存命中的 cached=true 进条目并出徽标文本', () => {
+    const panel = createComputerPanel()
+    panel.handleComputerAction({
+      tool: 'computer_shell',
+      params: { command: 'echo x', operation_id: 'op-1' },
+      success: true,
+      stdout: 'x',
+      cached: true,
+    })
+    const entry = panel.state.actions[0]
+    expect(entry.cached).toBe(true)
+    expect(actionBadgeText(entry)).toContain('⟲cached')
+  })
+
+  it('A1 徽标文本：side_effect_possible 拼副作用警示', () => {
+    expect(
+      actionBadgeText({ sideEffectPossible: true } as never),
+    ).toContain('side-effect')
+    expect(actionBadgeText({} as never)).not.toContain('side-effect')
+  })
+
+  it('非 unknown 的 SSH 失败不误标副作用', () => {
+    const panel = createComputerPanel()
+    panel.handleComputerAction({
+      tool: 'computer_ssh_exec',
+      params: { host: 'h', command: 'c' },
+      success: false,
+      executed: false,
+      side_effect_possible: false,
+    })
+    const entry = panel.state.actions[0]
+    expect(entry.sideEffectPossible).toBe(false)
+  })
+})
+
 describe('createComputerPanel', () => {
   it('handleComputerAction 记录动作并自动打开分屏', () => {
     const panel = createComputerPanel()

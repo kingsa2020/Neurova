@@ -227,7 +227,7 @@ async function doRunCommand() {
               {{ snapshotMetaText(entry.snapshotMeta) }}
             </span>
             <span
-              v-if="entry.route || entry.delivery || entry.effect"
+              v-if="entry.route || entry.delivery || entry.effect || entry.cached || entry.sideEffectPossible"
               class="cu-badge"
               :class="{ refused: entry.effect === 'refused', unverified: entry.effect === 'unverifiable' }"
               :title="t('computerPanel.actionResultHint')"

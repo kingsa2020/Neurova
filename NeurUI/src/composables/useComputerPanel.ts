@@ -61,6 +61,10 @@ export interface ComputerActionEntry {
   evidence?: string[]
   /** T-01 ActionResult 契约：跳级去向（refused 时点名"为何降级到下一级"） */
   escalation?: Record<string, string>
+  /** A2（加固批）：操作幂等缓存命中（真实执行体未跑，结果来自缓存） */
+  cached?: boolean
+  /** A1（加固批）：executed="unknown"——副作用可能已发生，禁止盲目重发 */
+  sideEffectPossible?: boolean
   /** 增强③：窗口清单（computer_list_windows 结果） */
   windows?: ComputerWindowRow[]
   /** SSH/shell 终端负载（命令 + 输出），面板渲染成终端窗口 */
@@ -367,17 +371,32 @@ function retryHint(retry?: string): string {
 export function actionBadgeText(
   entry: Pick<
     ComputerActionEntry,
-    'route' | 'delivery' | 'effect' | 'refusalCode' | 'retry' | 'evidence' | 'escalation'
+    | 'route'
+    | 'delivery'
+    | 'effect'
+    | 'refusalCode'
+    | 'retry'
+    | 'evidence'
+    | 'escalation'
+    | 'cached'
+    | 'sideEffectPossible'
   >,
 ): string {
+  // A1/A2（加固批）：副作用警示与缓存命中位——技术码风格与 route/effect 同源，
+  // 不进语言面（RETRY_HINTS 先例）
+  const extra: string[] = []
+  if (entry.cached === true) extra.push('⟲cached')
+  if (entry.sideEffectPossible === true) extra.push('⚠side-effect?')
   const hint = retryHint(entry.retry)
   if (entry.effect === 'refused') {
     const code = entry.refusalCode ?? ''
     const to = entry.escalation?.target
     const base = to ? (code ? `${code}→${to}` : `→${to}`) : code
-    return hint ? (base ? `${base} ${hint}` : hint) : base
+    const parts = [...extra, base].filter(Boolean)
+    const merged = parts.join(' ')
+    return hint ? (merged ? `${merged} ${hint}` : hint) : merged
   }
-  const head = [entry.route, entry.delivery, entry.effect]
+  const head = [entry.route, entry.delivery, entry.effect, ...extra]
     .filter((part): part is string => !!part)
     .join('·')
   const parts = [head, hint].filter((part): part is string => !!part)
@@ -446,6 +465,13 @@ export function createComputerPanel(maxActions = 50): ComputerPanelApi {
       ...(windows && windows.length ? { windows } : {}),
       ...(snapshotMeta ? { snapshotMeta } : {}),
       ...(actionResult ?? {}),
+      // A1/A2（加固批）：SSH 相位化载荷顶层新键（不在 action_result 内）——
+      // side_effect_possible 声明了就带值（false 也是"确认无副作用"的事实），
+      // 缺位（undefined）=载荷未声明，徽标不渲染
+      ...(payload.cached === true ? { cached: true } : {}),
+      ...(typeof payload.side_effect_possible === 'boolean'
+        ? { sideEffectPossible: payload.side_effect_possible }
+        : {}),
     }
 
     state.actions.push(entry)
