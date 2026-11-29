@@ -1501,11 +1501,17 @@ class ComputerToolsMixin:
                 get_session_sync_manager,
             )
 
+            # B1-a（加固批）：出口打码——params 敏感键值与 summary 内联凭据形态
+            # （sshpass -p / --password=）替换为 ***；打码只在 WS/日志出口做，
+            # 不碰执行路径（模型原文参数照常执行）。maskSensitiveParams 返回
+            # 拷贝，后续按需键不因打码丢失（打码不删键）。
+            from neurova.security.emit_masking import maskSensitiveParams, maskSensitiveText
+
             payload: Dict[str, Any] = {
                 "tool": tool_name,
-                "params": params,
+                "params": maskSensitiveParams(params),
                 "success": bool(result.get("success")) if isinstance(result, dict) else False,
-                "summary": describe_computer_action(tool_name, params),
+                "summary": maskSensitiveText(describe_computer_action(tool_name, params)),
                 "timestamp": datetime.now().isoformat(),
             }
             error = result.get("error") if isinstance(result, dict) else None
