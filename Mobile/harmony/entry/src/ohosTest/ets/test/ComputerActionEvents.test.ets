@@ -102,6 +102,27 @@ export default function computerActionEventsTest() {
 
     // ========== 切片5: 无 tool 载荷返回 null ==========
 
+
+    // ========== 切片6: paused/controller 解析（HM1，加固批） ==========
+
+    it('paused_and_controller_parsed', 0, () => {
+      const inner = JSON.parse(JSON.stringify({
+        tool: 'computer_wait', success: true, paused: true, controller: 'user'
+      })) as Record<string, Object>;
+      const frame = JSON.parse(JSON.stringify({ type: 'computer_action', payload: inner })) as Record<string, Object>;
+      const v = parseComputerAction('s1', frame);
+      expect(v!.paused === true).assertTrue();
+      expect(v!.controller).assertEqual('user');
+    });
+
+    it('paused_undeclared_is_null', 0, () => {
+      const inner = JSON.parse(JSON.stringify({ tool: 'computer_screenshot', success: true })) as Record<string, Object>;
+      const frame = JSON.parse(JSON.stringify({ type: 'computer_action', payload: inner })) as Record<string, Object>;
+      const v = parseComputerAction('s1', frame);
+      expect(v!.paused === null).assertTrue();
+      expect(v!.controller).assertEqual('');
+    });
+
     it('payload_without_tool_returns_null', 0, () => {
       const inner = JSON.parse(JSON.stringify({ success: true })) as Record<string, Object>;
       const frame = JSON.parse(JSON.stringify({ type: 'computer_action', payload: inner })) as Record<string, Object>;

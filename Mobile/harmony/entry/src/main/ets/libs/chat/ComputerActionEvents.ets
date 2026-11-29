@@ -37,6 +37,10 @@ export interface ComputerActionView {
   hostConfirm: HostConfirmationCard | null;
   /** 凭据请求（needs_credential=true 时非空，HM3 消费） */
   credentialHost: string;
+  /** C1-2：暂停位生效中（声明三值；desktop_control 帧恒带布尔） */
+  paused: boolean | null;
+  /** C1-2：当前控制者（'' = agent / 'user' / 'manual:<uid>'） */
+  controller: string;
 }
 
 function asString(v: Object | undefined): string {
@@ -122,6 +126,8 @@ export function parseComputerAction(sessionId: string, frame: Record<string, Obj
     screenshot: asString(payload['screenshot']),
     hostConfirm: parseHostConfirmationCard(payload),
     credentialHost: payload['needs_credential'] === true ? asString(payload['host']) : '',
+    paused: typeof payload['paused'] === 'boolean' ? (payload['paused'] as boolean) : null,
+    controller: asString(payload['controller']),
   };
   return view;
 }

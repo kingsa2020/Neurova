@@ -67,7 +67,7 @@ import {
   parseApprovalCard,
   parseHostConfirmationCard,
 } from '../libs/chat/ActionCardModels';
-import { payloadOf } from '../libs/chat/ComputerActionEvents';
+import { payloadOf, parseComputerAction, ComputerActionView } from '../libs/chat/ComputerActionEvents';
 import { HttpClient } from '../libs/api/HttpClient';
 import { util } from '@kit.ArkTS';
 
@@ -192,6 +192,18 @@ export struct ChatPage {
   @State agents: Agent[] = [];
   // 排队态（chat:queued 事件置位，done/error 清除；设计 F5 .queued 卡）
   @State queued: boolean = false;
+  // ── HM1/HM2/HM3（加固批）：桌面操作卡/控制条/凭据卡状态 ──
+  @State desktopAction: ComputerActionView | null = null;
+  @State desktopPaused: boolean = false;
+  @State desktopController: string = '';
+  @State desktopControlBusy: boolean = false;
+  @State credentialCard: string = '';  // needs_credential 的 host（空=无卡）
+  @State credUser: string = 'root';
+  @State credPort: number = 22;
+  @State credPassword: string = '';
+  @State credKeyText: string = '';
+  @State credAuthMode: string = 'password';
+  @State credSaving: boolean = false;
   // 蜂群协作图增量信号（车道F）：chat:done（回合终结）自增，触发 SwarmFlowPanel 静默重拉。
   // 移动端 WS 帧型不含 subagent_started/completed（那是 PC /sync 通道词汇），故借道回合终态。
   @State swarmRefreshTick: number = 0;
@@ -994,6 +1006,19 @@ export struct ChatPage {
       const payload = payloadOf(frame);
       if (payload === null) {
         return;
+      }
+      // HM1（加固批）：全量解析进桌面操作卡状态（paused/controller 三值声明）
+      const view = parseComputerAction('', payload);
+      if (view !== null) {
+        this.desktopAction = view;
+        if (view.paused !== null) {
+          this.desktopPaused = view.paused;
+        }
+        this.desktopController = view.controller;
+        // HM3：needs_credential → 凭据卡（host 提取；值走专用 REST 不进消息流）
+        if (view.credentialHost !== '') {
+          this.credentialCard = view.credentialHost;
+        }
       }
       if (payload['needs_host_confirmation'] !== true) {
         return;
@@ -1853,6 +1878,51 @@ export struct ChatPage {
             })
           }
 
+          // ── HM1/HM2/HM3（加固批）：桌面操作卡 + 控制条 + 凭据卡 ──
+          // 控制条：暂停只停控制监看继续；接管=人工持键鼠；交还=回 agent
+          if (this.sessionId !== '') {
+            Row() {
+              Button(this.desktopPaused ? '▶ 恢复' : '⏸ 暂停')
+                .fontSize(12)
+                .height(30)
+                .onClick(() => {
+                  this.desktopControl(this.desktopPaused ? 'resume' : 'pause');
+                })
+              Button('✋ 接管')
+                .fontSize(12)
+                .height(30)
+                .visibility(this.desktopController === 'user' || this.desktopPaused ? Visibility.None : Visibility.Visible)
+                .onClick(() => {
+                  this.desktopTakeoverRelease('takeover');
+                })
+              Button('↩ 交还')
+                .fontSize(12)
+                .height(30)
+                .visibility(this.desktopController.startsWith('manual:') ? Visibility.Visible : Visibility.None)
+                .onClick(() => {
+                  this.desktopTakeoverRelease('release');
+                })
+              if (this.desktopController.startsWith('manual:')) {
+                Text('人工接管中')
+                  .fontSize(11)
+                  .fontColor(this.sm.getColor('warn'))
+              }
+              if (this.desktopAction !== null) {
+                Text((this.desktopAction.success ? '✓ ' : '✗ ') + this.desktopAction.tool +
+                  (this.desktopAction.cached ? ' ⟲cached' : '') +
+                  (this.desktopAction.sideEffectPossible === true ? ' ⚠side-effect' : '') +
+                  (this.desktopAction.summary !== '' ? ' · ' + this.desktopAction.summary : ''))
+                  .fontSize(11)
+                  .fontColor(this.sm.getColor('text_tertiary'))
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .layoutWeight(1)
+              }
+            }
+            .width('100%')
+            .padding({ left: this.sm.getSpacing('md'), right: this.sm.getSpacing('md') })
+          }
+
           // 协作拓扑浮动入口（产品裁定 2026-11-24）：存在协作且面板折叠时，
           // 悬浮于消息区右下角；点击展开面板。无协作则入口一并不出现。
           if (showSwarmFloatingIcon(this.swarmHasCollab, this.swarmExpanded)) {
@@ -2063,7 +2133,67 @@ export struct ChatPage {
       }
 
       // 产出物预览弹层（artifact:get WS 代理取回内容）
-      if (this.previewArtifact !== null) {
+                // ── HM3（加固批）：凭据卡弹层（needs_credential；值走专用 REST，不进消息流） ──
+          if (this.credentialCard !== '') {
+            Column() {
+              Text('配置 SSH 凭据：' + this.credentialCard)
+                .fontSize(14)
+                .fontWeight(FontWeight.Medium)
+                .margin({ bottom: 8 })
+              Row() {
+                Text('用户').fontSize(12).width(56)
+                TextInput({ text: this.credUser, placeholder: 'root' })
+                  .fontSize(12)
+                  .layoutWeight(1)
+                  .onChange((v: string) => {
+                    this.credUser = v;
+                  })
+              }.margin({ bottom: 6 })
+              Row() {
+                Text('端口').fontSize(12).width(56)
+                TextInput({ text: String(this.credPort) })
+                  .fontSize(12)
+                  .layoutWeight(1)
+                  .onChange((v: string) => {
+                    this.credPort = Number(v) || 22;
+                  })
+              }.margin({ bottom: 6 })
+              Row() {
+                Text('密码').fontSize(12).width(56)
+                TextInput({ text: this.credPassword })
+                  .type(InputType.Password)
+                  .fontSize(12)
+                  .layoutWeight(1)
+                  .onChange((v: string) => {
+                    this.credPassword = v;
+                  })
+              }.margin({ bottom: 10 })
+              Row() {
+                Button('取消')
+                  .fontSize(12)
+                  .backgroundColor(this.sm.getColor('text_tertiary'))
+                  .onClick(() => {
+                    this.credentialCard = '';
+                    this.credPassword = '';
+                    this.credKeyText = '';
+                  })
+                Button(this.credSaving ? '保存中…' : '保存')
+                  .fontSize(12)
+                  .backgroundColor(this.sm.getColor('primary'))
+                  .onClick(() => {
+                    this.submitCredentialCard();
+                  })
+              }
+              .justifyContent(FlexAlign.End)
+              .width('100%')
+            }
+            .padding(14)
+            .borderRadius(12)
+            .backgroundColor(this.sm.getColor('surface'))
+            .margin(16)
+          }
+
+if (this.previewArtifact !== null) {
         this.buildArtifactPreview()
       }
 
@@ -2158,6 +2288,83 @@ export struct ChatPage {
   private refreshCards(): void {
     this.messages = [...this.messages];
     this.messagesDs.setData(this.messages);
+  }
+
+  // ── HM2/HM3（加固批）：桌面控制权动作与凭据卡提交 ──
+  async desktopControl(action: string): Promise<void> {
+    if (this.desktopControlBusy || this.sessionId === '') {
+      return;
+    }
+    this.desktopControlBusy = true;
+    try {
+      const res = action === 'pause'
+        ? await this.api.desktop.pause(this.sessionId)
+        : await this.api.desktop.resume(this.sessionId);
+      if (res.code === 0) {
+        const d = res.data as Record<string, Object>;
+        this.desktopPaused = d['paused'] === true;
+        this.desktopController = String(d['controller'] ?? '');
+      } else {
+        this.msg.warning('控制权操作未生效：' + (res.message ?? ''));
+      }
+    } catch (e) {
+      this.msg.warning('控制权请求失败：' + (e as Error).message);
+    } finally {
+      this.desktopControlBusy = false;
+    }
+  }
+
+  async desktopTakeoverRelease(action: string): Promise<void> {
+    if (this.desktopControlBusy || this.sessionId === '') {
+      return;
+    }
+    this.desktopControlBusy = true;
+    try {
+      const res = action === 'takeover'
+        ? await this.api.desktop.takeover(this.sessionId)
+        : await this.api.desktop.release(this.sessionId);
+      if (res.code === 0) {
+        const d = res.data as Record<string, Object>;
+        this.desktopPaused = d['paused'] === true;
+        this.desktopController = String(d['controller'] ?? '');
+        this.msg.success(action === 'takeover' ? '已人工接管' : '已交还 Agent');
+      } else {
+        this.msg.warning('控制权操作未生效：' + (res.message ?? ''));
+      }
+    } catch (e) {
+      this.msg.warning('控制权请求失败：' + (e as Error).message);
+    } finally {
+      this.desktopControlBusy = false;
+    }
+  }
+
+  async submitCredentialCard(): Promise<void> {
+    if (this.credSaving || this.credentialCard === '') {
+      return;
+    }
+    if (this.credAuthMode === 'key' ? this.credKeyText === '' : this.credPassword === '') {
+      this.msg.warning('请填写凭据');
+      return;
+    }
+    this.credSaving = true;
+    try {
+      const res = await this.api.desktop.registerSshCredential(
+        this.credentialCard, this.credUser, this.credPort,
+        this.credAuthMode === 'key' ? this.credKeyText : '',
+        this.credAuthMode === 'password' ? this.credPassword : '');
+      if (res.code === 0) {
+        this.msg.success('凭据已保存，命令将自动重试');
+        this.credentialCard = '';
+        this.credPassword = '';
+        this.credKeyText = '';
+      } else {
+        this.msg.warning('凭据未落库：' + (res.message ?? ''));
+      }
+    } catch (e) {
+      this.msg.warning('凭据请求失败：' + (e as Error).message);
+    } finally {
+      this.credSaving = false;
+    }
   }
 
   /** U1 主机确认卡：确认（POST /settings/ssh-credentials/host-key/confirm 落 TOFU 信任锚） */
