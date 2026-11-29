@@ -45,6 +45,31 @@ describe('describeComputerAction', () => {
   })
 })
 
+describe('F5 加固批：面板截图内存预算', () => {
+  it('超过预算的旧条目释放截图 data URL，日志行保留', () => {
+    const panel = createComputerPanel()
+    for (let i = 0; i < 11; i++) {
+      panel.handleComputerAction({
+        tool: 'computer_screenshot',
+        params: {},
+        success: true,
+        screenshot: 'c2hvdC0' + i, // 生产载荷是裸 base64（data URL 由面板拼）
+      })
+    }
+    expect(panel.state.actions).toHaveLength(11)
+    // 最早 8 条：日志行在、画面引用已释放（内存预算）
+    for (let i = 0; i < 8; i++) {
+      expect(panel.state.actions[i].screenshot).toBeUndefined()
+    }
+    // 最近 3 条保留
+    for (let i = 8; i < 11; i++) {
+      expect(panel.state.actions[i].screenshot).toContain('c2hvdC0' + i)
+    }
+    // latestScreenshot 是最新一张
+    expect(panel.state.latestScreenshot).toContain('c2hvdC010')
+  })
+})
+
 describe('F1 加固批：A1/A2 新契约字段提取', () => {
   it('SSH unknown 载荷的 side_effect_possible 进条目', () => {
     const panel = createComputerPanel()

@@ -405,6 +405,9 @@ export function actionBadgeText(
   return entry.evidence && entry.evidence.length > 0 ? `${text} ✓` : text
 }
 
+/** F5（加固批）：面板截图内存预算——最近 N 条保留 data URL，更早的释放引用 */
+const SCREENSHOT_BUDGET = 3
+
 export function createComputerPanel(maxActions = 50): ComputerPanelApi {
   const state = reactive<ComputerPanelState>({
     open: false,
@@ -477,6 +480,15 @@ export function createComputerPanel(maxActions = 50): ComputerPanelApi {
     state.actions.push(entry)
     if (state.actions.length > maxActions) {
       state.actions.splice(0, state.actions.length - maxActions)
+    }
+    // F5（加固批）：截图内存预算——日志行保留，但只留最近 3 条的画面引用；
+    // 旧条目的 data URL（全尺寸图，E1-0 降档后仍数百 KB）由 GC 回收，
+    // 防长任务下面板持有几十张图的内存积累。
+    const shotBudgetStart = state.actions.length - SCREENSHOT_BUDGET
+    if (shotBudgetStart > 0) {
+      for (let i = 0; i < shotBudgetStart; i++) {
+        if (state.actions[i].screenshot) state.actions[i].screenshot = undefined
+      }
     }
     if (entry.screenshot) state.latestScreenshot = entry.screenshot
     if (entry.url) state.browserUrl = entry.url
