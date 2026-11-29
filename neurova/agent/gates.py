@@ -19,6 +19,7 @@ StopGate ABC：check(ctx) → StopDecision。GateRunner 按优先级执行全部
 from __future__ import annotations
 
 import logging
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from enum import Enum
@@ -148,10 +149,20 @@ class TokenBudgetGate(StopGate):
         return StopDecision.bypass()
 
 
-#: 近似比对的长度上界。签名由 `_toolSignatures` 拼（参数已截 64 字符），这里再兜一层
-#: 是给成本一个**写在上界**的理由：`check()` 每轮都要把窗口里的每条都比一遍，
-#: 而 `SequenceMatcher` 是 O(n·m)——不兜的话，一条超长参数就能把每轮判定放大。
+#: 近似比对的长度上界。签名保留完整规范化参数供近似比较，这里限制成本。
 _SIGNATURE_COMPARE_CAP = 256
+_SIGNATURE_HASH_RE = re.compile(r"\x1f[0-9a-f]{16}\x1f")
+_SIGNATURE_STATUS_RE = re.compile(r"\x1fresult=([^\x1f]+)\x1f")
+_EXACT_ONLY_TOOL_RE = re.compile(r"(?:^|[:|])file_edit\x1f")
+
+
+def _signatureResultStatuses(signature: str) -> tuple[str, ...]:
+    return tuple(_SIGNATURE_STATUS_RE.findall(signature))
+
+
+def _signatureComparableText(signature: str) -> str:
+    """近似比较忽略短哈希，只比工具名、完整规范化参数与结果状态。"""
+    return _SIGNATURE_HASH_RE.sub("\x1f", signature)
 
 
 def _signaturesSimilar(a: str, b: str, threshold: float) -> bool:
@@ -161,8 +172,8 @@ def _signaturesSimilar(a: str, b: str, threshold: float) -> bool:
     小于 1.0 ⇒ 取字符序列比值的**近似**判定，快路径先走逐字相等（多数命中不必算比值）。
 
     实测比值（签名由生产单源 `_toolSignatures` 拼出，不是手造的）：
-    同参空转（offset 10→11）0.978、翻页（page 1→2）0.976、顺序读不同文件 0.932 / 0.843、
-    不同工具同参数 0.902、多调用一轮 vs 单调用 0.489。
+    同参空转（offset 10→11）0.984、翻页（page 1→2）0.982、顺序读不同文件 0.872 / 0.800、
+    不同工具同参数 0.938。
     所以 0.95 这一档抓到的是空转与翻页、放掉的是正常换文件与换工具——
     **翻页是这一档的已知代价**，生产默认因此留在 1.0，收紧由配置键显式决定。
     """
@@ -176,8 +187,20 @@ def _signaturesSimilar(a: str, b: str, threshold: float) -> bool:
         return False
     from difflib import SequenceMatcher
 
+    statusesA = _signatureResultStatuses(a)
+    statusesB = _signatureResultStatuses(b)
+    if statusesA and statusesB and statusesA != statusesB:
+        return False
+    if _EXACT_ONLY_TOOL_RE.search(a) or _EXACT_ONLY_TOOL_RE.search(b):
+        # 编辑内容只差一个字符也是前进，不能按近似重复终止。
+        return False
+    comparableA = _signatureComparableText(a)
+    comparableB = _signatureComparableText(b)
     return SequenceMatcher(
-        None, a[:_SIGNATURE_COMPARE_CAP], b[:_SIGNATURE_COMPARE_CAP]).ratio() >= threshold
+        None,
+        comparableA[:_SIGNATURE_COMPARE_CAP],
+        comparableB[:_SIGNATURE_COMPARE_CAP],
+    ).ratio() >= threshold
 
 
 def _settingsDoomLoopDefaults() -> Dict[str, float]:

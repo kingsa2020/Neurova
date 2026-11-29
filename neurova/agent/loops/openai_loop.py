@@ -1082,7 +1082,7 @@ class OpenAILoop(BaseAgentLoop):
             # 且**每轮只求值一次**——DoomLoopGate 的 `check()` 会自行把本轮签名
             # 记入窗口，对同一轮重复求值等于把自己的签名判成"重复"
             # （实测：同一轮被求值两次 → 第二轮即被误判死循环终止）。
-            _tool_sigs = "|".join(f"{n}:{a[:64]}" for n, a in current_calls)
+            _tool_sigs = self._toolSignatures(pending_tool_calls)
             # 每轮只求值一次（理由同非流式路径）
             if state.gatedRound == state.toolRounds:
                 gate_decision = _BYPASS_DECISION

@@ -9,10 +9,11 @@
 import asyncio
 import json
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from neurova.agent.loops.anthropic_loop import AnthropicLoop
 from neurova.agent.loops.openai_loop import OpenAILoop, _looks_like_unsupported_tools_error
 
 from .conftest import attach_tool_executor
@@ -72,6 +73,67 @@ class TestBadArgumentsTolerance:
         result = asyncio.run(loop.handle_tool_calls([tool_call("c1", "")], []))
         contents = [m["content"] for m in result if m.get("role") == "tool"]
         assert contents and "ok" in contents[0]
+
+
+class TestDoomLoopResultMarker:
+    @pytest.mark.parametrize("screenshotResult", [
+        {},
+        {"image_base64": ""},
+        {"image_base64": None},
+        {"image_base64": 123},
+    ])
+    def test_computer_screenshot_failure_marks_failure(self, screenshotResult):
+        agent = MagicMock()
+        agent.computer_handler = SimpleNamespace(screenshot=AsyncMock(return_value=screenshotResult))
+        loop = AnthropicLoop(agent)
+        call = tool_call("c1", json.dumps({"action": "screenshot"}))
+
+        result = asyncio.run(loop._execute_computer_tool(call))
+
+        assert result["type"] == "text"
+        assert call["_doom_loop_result"] == "failure"
+
+    def test_computer_screenshot_success_marks_success(self):
+        agent = MagicMock()
+        agent.computer_handler = SimpleNamespace(
+            screenshot=AsyncMock(return_value={"image_base64": "aGVsbG8="})
+        )
+        loop = AnthropicLoop(agent)
+        call = tool_call("c1", json.dumps({"action": "screenshot"}))
+
+        result = asyncio.run(loop._execute_computer_tool(call))
+
+        assert result["type"] == "image"
+        assert call["_doom_loop_result"] == "success"
+
+    def test_success_marker_comes_from_execution_result(self):
+        loop = make_loop()
+        call = tool_call("c1", VALID_ARGS)
+
+        asyncio.run(loop.handle_tool_calls([call], []))
+
+        assert call["_doom_loop_result"] == "success"
+
+    def test_bad_json_marks_failure_before_returning_tool_message(self):
+        loop = make_loop()
+        call = tool_call("c1", "这不是JSON")
+
+        asyncio.run(loop.handle_tool_calls([call], []))
+
+        assert call["_doom_loop_result"] == "failure"
+
+    def test_router_failure_marks_authoritative_failure(self):
+        loop = make_loop()
+
+        async def _failing(tool_name, params=None, user_id=None):
+            return {"error": "REAL_ERROR_TARGET_DIR_MISSING"}
+
+        loop.agent.tool_router = SimpleNamespace(route=_failing, execute=_failing)
+        call = tool_call("c1", VALID_ARGS)
+
+        asyncio.run(loop.handle_tool_calls([call], []))
+
+        assert call["_doom_loop_result"] == "failure"
 
 
 class TestToolRouterFailureErrorPropagation:

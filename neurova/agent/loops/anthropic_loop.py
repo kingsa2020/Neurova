@@ -587,6 +587,7 @@ class AnthropicLoop(BaseAgentLoop):
 
         解析 tool_call 参数，执行相应的 computer 操作
         """
+        tool_call["_doom_loop_result"] = "failure"
         args = json.loads(tool_call["function"]["arguments"])
         action = args["action"]
 
@@ -599,24 +600,32 @@ class AnthropicLoop(BaseAgentLoop):
         try:
             if action == "screenshot":
                 screenshot = await computer_handler.screenshot()
-                return {
+                imageBase64 = screenshot.get("image_base64") if isinstance(screenshot, dict) else None
+                if not isinstance(imageBase64, str) or not imageBase64.strip():
+                    raise ValueError("computer screenshot returned invalid image_base64")
+                result = {
                     "type": "image",
-                    "source": {"type": "base64", "media_type": "image/png", "data": screenshot["image_base64"]},
+                    "source": {"type": "base64", "media_type": "image/png", "data": imageBase64},
                 }
+                tool_call["_doom_loop_result"] = "success"
+                return result
 
             elif action == "click":
                 x, y = args["x"], args["y"]
                 await computer_handler.click(x, y)
+                tool_call["_doom_loop_result"] = "success"
                 return {"type": "text", "text": f"Clicked at ({x}, {y})"}
 
             elif action == "type":
                 text = args["text"]
                 await computer_handler.type_text(text)
+                tool_call["_doom_loop_result"] = "success"
                 return {"type": "text", "text": f"Typed: {text}"}
 
             elif action == "scroll":
                 dx, dy = args.get("dx", 0), args.get("dy", 0)
                 await computer_handler.scroll(dx, dy)
+                tool_call["_doom_loop_result"] = "success"
                 return {"type": "text", "text": f"Scrolled: ({dx}, {dy})"}
 
             else:

@@ -5,6 +5,7 @@ Agent Loop 基类 - 定义标准接口
 """
 
 import asyncio
+import hashlib
 import json
 from collections import OrderedDict
 from neurova.core.logger import get_logger
@@ -744,19 +745,43 @@ class BaseAgentLoop(ABC):
         return RuntimeError(message)
 
     @staticmethod
-    def _toolSignatures(tool_calls: List[Dict]) -> str:
-        """本轮调用签名（死循环门的比对主体）——单源一处拼法。
+    def _canonicalToolArguments(raw: Any) -> str:
+        if isinstance(raw, str):
+            try:
+                value = json.loads(raw) if raw.strip() else {}
+            except (json.JSONDecodeError, TypeError, ValueError):
+                return raw
+        else:
+            value = raw
+        if isinstance(value, dict):
+            value = {
+                key: item
+                for key, item in value.items()
+                if key not in ("taskNameActive", "taskNameComplete")
+            }
+        try:
+            canonical = json.dumps(
+                value,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+            return canonical.encode("utf-8", errors="backslashreplace").decode("utf-8")
+        except (TypeError, ValueError):
+            return str(raw)
 
-        `LLMResponse.tool_calls` 契约是 List[Dict]：llm_client 已把 SDK 对象转成 dict，
-        执行链也按 dict 访问。属性式访问（`tc.name`）会在 dict 上抛 AttributeError 并
-        让整轮回退 legacy、工具环丢失（2026-09-14 飞书事故），故这里只做 dict 取值。
-        参数截 64 字符是既有口径（长参数不影响"同一调用重复了没有"的判定）。
-        """
-        return "|".join(
-            f"{(tc.get('function') or {}).get('name', '')}:"
-            f"{str((tc.get('function') or {}).get('arguments', ''))[:64]}"
-            for tc in tool_calls
-        )
+    @staticmethod
+    def _toolSignatures(tool_calls: List[Dict]) -> str:
+        """本轮调用签名：完整规范化参数、短哈希与执行源头结果状态。"""
+        parts = []
+        for tool_call in tool_calls:
+            function = tool_call.get("function") or {}
+            name = str(function.get("name") or "")
+            canonical = BaseAgentLoop._canonicalToolArguments(function.get("arguments", ""))
+            digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
+            status = str(tool_call.get("_doom_loop_result") or "unknown")
+            parts.append(f"{name}\x1fresult={status}\x1f{digest}\x1f{canonical}")
+        return "|".join(parts)
 
     def _shouldReplayReasoning(self, reasoning: str) -> bool:
         """思考链是否随工具轮回放——默认关（`NEUROVA_REASONING_REPLAY=1` 开）+ 能力门。
@@ -1036,6 +1061,7 @@ class BaseAgentLoop(ABC):
         from neurova.agent import native_tool_dispatch as _native_dispatch
 
         toolName = (tool_call.get("function") or {}).get("name", "unknown_tool")
+        tool_call["_doom_loop_result"] = "failure"
         callId = resolveCallId(tool_call)
         errorText = f"工具 {toolName} 执行链异常: {exc}"
         content = _safe_json_dumps(
@@ -1071,6 +1097,7 @@ class BaseAgentLoop(ABC):
             由调用方按原序落位，保持前端配对展示契约）。
         """
         records: List[Dict] = []
+        tool_call["_doom_loop_result"] = "failure"
 
         # 每次迭代使用独立的变量名，防止跨迭代器状态污染
         _tc_function_name = tool_call.get("function", {}).get("name", "unknown_tool")
@@ -1174,6 +1201,7 @@ class BaseAgentLoop(ABC):
             error=outcome["error"],
             metadata={},
         )
+        tool_call["_doom_loop_result"] = "success" if exec_result.success else "failure"
 
         # P3（loop 对照 #7）：工具结果可声明"结算后终止本回合"
         # （result.turn_control = {"reason": ...}）。信号**写回调用的 tool_call

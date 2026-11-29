@@ -29,8 +29,8 @@ gates.py 的类字面量，上限再次不受任何配置键管辖」）。
 **2026-10-16 用户裁甲并已实装**：`gates.py:_signaturesSimilar` 现在真按这一档比对，
 配置键 `doom_loop_similarity_threshold` 也随之进单源。默认值取 **1.0（＝逐字相等，
 线上开火时点一字不变）**，理由是实测量出来的而不是推测：用生产签名拼法 `_toolSignatures`
-算出的比值——同参空转 0.978、翻页推进 0.976、顺序读不同文件 0.932/0.843、
-不同工具同参数 0.902、多调用 vs 单调用 0.489。收紧到 0.95 抓到空转，但**会把翻页
+算出的比值——同参空转 0.984、翻页推进 0.982、顺序读不同文件 0.872/0.800、
+不同工具同参数 0.938、完全不像的两轮 0.446。收紧到 0.95 抓到空转，但**会把翻页
 读取判成重复**（长文件分段读是常见动作），所以启用与否留给配置面显式决定；
 代价与判据同档可复核（见本档 `TestSignatureSimilarity` 的比值格）。
 
@@ -51,6 +51,7 @@ gates.py 的类字面量，上限再次不受任何配置键管辖」）。
 from __future__ import annotations
 
 import ast
+import json
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -245,7 +246,7 @@ class TestDoomLoopThresholdsFollowConfig:
 
 
 def _sig(name, args):
-    """用**生产拼法**造签名（含参数截 64 字符的既有口径），不手造字符串。"""
+    """用**生产拼法**造签名（完整规范化参数 + 短哈希 + 结果状态），不手造字符串。"""
     from neurova.agent.loops.base import BaseAgentLoop
 
     return BaseAgentLoop._toolSignatures([
@@ -257,6 +258,168 @@ def _gate(threshold, window=4, interrupts=2):
 
     return DoomLoopGate(window_size=window, similarity_threshold=threshold,
                         max_interrupts=interrupts)
+
+
+def _call(call_id, name, arguments):
+    return {
+        "id": call_id,
+        "type": "function",
+        "function": {"name": name, "arguments": arguments},
+    }
+
+
+class TestSignatureIdentity:
+    """签名必须区分真实不同的调用，同时保留重复调用与近似空转的判定能力。"""
+
+    def test_sameFileDifferentEditsHaveDifferentSignatures(self):
+        from neurova.agent.loops.base import BaseAgentLoop
+
+        path = r"E:\Projects\Neurova\README_zh-CN.md"
+        first = _call("c1", "file_edit", json.dumps({
+            "file_path": path, "new_str": "第一处编辑", "old_str": "旧摘要",
+        }, ensure_ascii=False))
+        second = _call("c2", "file_edit", json.dumps({
+            "file_path": path, "new_str": "第二处完全不同的编辑", "old_str": "快速开始",
+        }, ensure_ascii=False))
+
+        assert BaseAgentLoop._toolSignatures([first]) != BaseAgentLoop._toolSignatures([second])
+
+    def test_semanticallyEqualJsonHasSameSignature(self):
+        from neurova.agent.loops.base import BaseAgentLoop
+
+        first = _call("c1", "read_file", '{"path":"docs/audit.md","offset":10}')
+        second = _call("c2", "read_file", '{ "offset": 10, "path": "docs/audit.md" }')
+
+        assert BaseAgentLoop._toolSignatures([first]) == BaseAgentLoop._toolSignatures([second])
+
+    def test_toolResultStatusParticipatesInSignature(self):
+        from neurova.agent.loops.base import BaseAgentLoop
+
+        failed_call = _call("c1", "file_edit", '{"file_path":"README.md","old_str":"a","new_str":"b"}')
+        failed_call["_doom_loop_result"] = "failure"
+        succeeded_call = _call("c2", "file_edit", '{"file_path":"README.md","old_str":"a","new_str":"b"}')
+        succeeded_call["_doom_loop_result"] = "success"
+
+        assert BaseAgentLoop._toolSignatures([failed_call]) != BaseAgentLoop._toolSignatures([succeeded_call])
+
+    def test_failedThenSuccessfulSameCallDoesNotInterrupt(self):
+        from neurova.agent.gates import DoomLoopGate, StopAction
+        from neurova.agent.loops.base import BaseAgentLoop
+
+        failed_call = _call("c1", "file_edit", '{"file_path":"README.md","old_str":"a","new_str":"b"}')
+        failed_call["_doom_loop_result"] = "failure"
+        succeeded_call = _call("c2", "file_edit", '{"file_path":"README.md","old_str":"a","new_str":"b"}')
+        succeeded_call["_doom_loop_result"] = "success"
+        failed = BaseAgentLoop._toolSignatures([failed_call])
+        succeeded = BaseAgentLoop._toolSignatures([succeeded_call])
+        gate = DoomLoopGate(max_interrupts=1)
+
+        assert gate.check({"round_signature": failed}).action is StopAction.BYPASS
+        assert gate.check({"round_signature": succeeded}).action is StopAction.BYPASS
+
+    def test_failedThenSuccessfulSameCallDoesNotInterruptAtApproximateThreshold(self):
+        from neurova.agent.gates import DoomLoopGate, StopAction
+        from neurova.agent.loops.base import BaseAgentLoop
+
+        arguments = json.dumps({"file_path": "README.md", "old_str": "a", "new_str": "x" * 800})
+        failed_call = _call("c1", "file_edit", arguments)
+        failed_call["_doom_loop_result"] = "failure"
+        succeeded_call = _call("c2", "file_edit", arguments)
+        succeeded_call["_doom_loop_result"] = "success"
+        failed = BaseAgentLoop._toolSignatures([failed_call])
+        succeeded = BaseAgentLoop._toolSignatures([succeeded_call])
+        gate = DoomLoopGate(similarity_threshold=0.5, max_interrupts=1)
+
+        assert gate.check({"round_signature": failed}).action is StopAction.BYPASS
+        assert gate.check({"round_signature": succeeded}).action is StopAction.BYPASS
+
+    def test_allToolResultStatusesParticipateInApproximateComparison(self):
+        from neurova.agent.gates import DoomLoopGate, StopAction
+        from neurova.agent.loops.base import BaseAgentLoop
+
+        longArguments = json.dumps({"query": "x" * 800})
+        secondArguments = json.dumps({"path": "README.md"})
+        first_round = [
+            _call("c1", "first_tool", longArguments),
+            _call("c2", "second_tool", secondArguments),
+        ]
+        second_round = [
+            _call("c3", "first_tool", longArguments),
+            _call("c4", "second_tool", secondArguments),
+        ]
+        for tool_call in first_round:
+            tool_call["_doom_loop_result"] = "success"
+        for tool_call in second_round:
+            tool_call["_doom_loop_result"] = "success"
+        second_round[1]["_doom_loop_result"] = "failure"
+        first = BaseAgentLoop._toolSignatures(first_round)
+        second = BaseAgentLoop._toolSignatures(second_round)
+        gate = DoomLoopGate(similarity_threshold=0.95, max_interrupts=1)
+
+        assert gate.check({"round_signature": first}).action is StopAction.BYPASS
+        assert gate.check({"round_signature": second}).action is StopAction.BYPASS
+
+    def test_presentationOnlyTaskLabelsDoNotChangeIdentity(self):
+        from neurova.agent.gates import DoomLoopGate, StopAction
+        from neurova.agent.loops.base import BaseAgentLoop
+
+        first_call = _call("c1", "web_search", json.dumps({
+            "query": "same search", "taskNameActive": "第一次展示",
+        }))
+        second_call = _call("c2", "web_search", json.dumps({
+            "query": "same search", "taskNameActive": "第二次展示",
+            "taskNameComplete": "已完成",
+        }))
+        first_call["_doom_loop_result"] = "success"
+        second_call["_doom_loop_result"] = "success"
+        first = BaseAgentLoop._toolSignatures([first_call])
+        second = BaseAgentLoop._toolSignatures([second_call])
+        gate = DoomLoopGate(max_interrupts=1)
+
+        assert first == second
+        assert gate.check({"round_signature": first}).action is StopAction.BYPASS
+        assert gate.check({"round_signature": second}).action is StopAction.TERMINATE
+
+    def test_smallFileEditProgressDoesNotInterruptAtApproximateThreshold(self):
+        from neurova.agent.gates import DoomLoopGate, StopAction
+        from neurova.agent.loops.base import BaseAgentLoop
+        from neurova.agent.loops.turn_run_state import TurnRunState
+
+        first_call = _call("c1", "file_edit", json.dumps({
+            "file_path": "README.md", "old_str": "same", "new_str": "Version: 2",
+        }))
+        second_call = _call("c2", "file_edit", json.dumps({
+            "file_path": "README.md", "old_str": "same", "new_str": "Version: 3",
+        }))
+        first_call["_doom_loop_result"] = "success"
+        second_call["_doom_loop_result"] = "success"
+        state = TurnRunState(roundUserKey="userkey")
+        first = state.roundSignature(BaseAgentLoop._toolSignatures([first_call]))
+        second = state.roundSignature(BaseAgentLoop._toolSignatures([second_call]))
+        gate = DoomLoopGate(similarity_threshold=0.95, max_interrupts=1)
+
+        assert gate.check({"round_signature": first}).action is StopAction.BYPASS
+        assert gate.check({"round_signature": second}).action is StopAction.BYPASS
+
+    def test_loneSurrogateArgumentsDoNotBreakSignatureConstruction(self):
+        from neurova.agent.loops.base import BaseAgentLoop
+
+        first = _call("c1", "write_file", '{"path":"x.txt","content":"\\ud800"}')
+        second = _call("c2", "write_file", '{"path":"x.txt","content":"\\ud800"}')
+
+        assert BaseAgentLoop._toolSignatures([first]) == BaseAgentLoop._toolSignatures([second])
+
+    def test_identicalFailedCallsStillTerminate(self):
+        from neurova.agent.gates import DoomLoopGate, StopAction
+        from neurova.agent.loops.base import BaseAgentLoop
+
+        call = _call("c1", "file_edit", '{"file_path":"README.md","old_str":"a","new_str":"b"}')
+        call["_doom_loop_result"] = "failure"
+        failed = BaseAgentLoop._toolSignatures([call])
+        gate = DoomLoopGate(max_interrupts=1)
+
+        assert gate.check({"round_signature": failed}).action is StopAction.BYPASS
+        assert gate.check({"round_signature": failed}).action is StopAction.TERMINATE
 
 
 class TestSignatureSimilarity:
@@ -292,7 +455,7 @@ class TestSignatureSimilarity:
         """翻页读取（page 1→2）在 0.95 下**也**被判重复——这是本档默认的已知代价。
 
         写成一格而不是只写在注释里，是因为它是"默认为什么留 1.0"的唯一可复核证据：
-        字符串层面翻页与空转不可分（0.976 vs 0.978），要区分得读工具返回值，
+        字符串层面翻页与空转不可分（0.982 vs 0.984），要区分得读工具返回值，
         而本门的 `check(ctx)` 只看轮次签名。收紧之前必须知道这条代价。
         """
         from neurova.agent.gates import StopAction
