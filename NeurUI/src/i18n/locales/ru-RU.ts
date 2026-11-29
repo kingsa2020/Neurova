@@ -2426,7 +2426,11 @@ conflictTimeReadout: 'Временные показатели: {basis} (стар
     extract: 'Извлечь',
     run: 'Запуск',
   },
-  computerPanel: {
+    computerPanel: {
+    pauseAgent: 'Приостановить агента',
+    resumeAgent: 'Возобновить агента',
+    takeover: 'Перехватить',
+    release: 'Вернуть',
     snapDepthCut: 'Глубина снимка усечена (глубина {depth})',
     snapSkeletonFold: 'Свернуто элементов каркаса: {n}',
     snapDrilledFrom: 'Спуск из #{target}',

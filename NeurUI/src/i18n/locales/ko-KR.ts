@@ -2426,7 +2426,11 @@ conflictTimeReadout: '시간 판독: {basis} (이전 {old} → 최신 {new})',
     extract: '추출',
     run: '실행',
   },
-  computerPanel: {
+    computerPanel: {
+    pauseAgent: '에이전트 일시중지',
+    resumeAgent: '에이전트 재개',
+    takeover: '인수',
+    release: '반납',
     snapDepthCut: '스냅샷 깊이 잘림(실제 깊이 {depth})',
     snapSkeletonFold: '스켈레톤 접기 {n}개',
     snapDrilledFrom: '#{target}에서 드릴다운',

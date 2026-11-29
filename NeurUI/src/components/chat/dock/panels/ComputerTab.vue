@@ -1,6 +1,6 @@
 <template>
   <div class="nr-dock-computer">
-    <ComputerUsePanel :agent-id="agentId" @close="onClose" />
+    <ComputerUsePanel :agent-id="agentId" :session-id="sessionId" @close="onClose" />
   </div>
 </template>
 
@@ -16,6 +16,8 @@ import { useRightDockStore } from '@/stores/rightDock'
 
 const props = defineProps<{
   agentId?: string
+  /** C1-2（加固批）：当前会话 id（透传给 ComputerUsePanel 的控制权按钮） */
+  sessionId?: string | null
 }>()
 
 const { close } = useComputerPanel()

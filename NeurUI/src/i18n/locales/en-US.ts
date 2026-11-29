@@ -2426,7 +2426,11 @@ conflictTimeReadout: 'Time readout: {basis} (old {old} → new {new})',
     extract: 'Extract',
     run: 'Run',
   },
-  computerPanel: {
+    computerPanel: {
+    pauseAgent: 'Pause Agent',
+    resumeAgent: 'Resume Agent',
+    takeover: 'Take over',
+    release: 'Release',
     snapDepthCut: 'Snapshot depth-clipped (depth {depth})',
     snapSkeletonFold: 'Skeleton folded {n} items',
     snapDrilledFrom: 'Drilled from #{target}',

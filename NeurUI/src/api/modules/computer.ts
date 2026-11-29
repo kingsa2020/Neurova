@@ -67,6 +67,34 @@ export function smartType(target: string, text: string, ref = '') {
     `${BASE}/smart-type`, { target, text, ref })
 }
 
+// ── C1-2（加固批）：桌面会话控制权端面（人工暂停/接管/交还）──────────
+export interface DesktopControlResult {
+  session_id: string
+  paused: boolean
+  controller: string
+  deprived_from?: string
+}
+
+/** Pause the agent's desktop actions in a session (observe continues). */
+export function desktopPause(sessionId: string) {
+  return api.post<ApiResponse<DesktopControlResult>>(`${BASE}/desktop/pause`, { session_id: sessionId })
+}
+
+/** Resume agent control. */
+export function desktopResume(sessionId: string) {
+  return api.post<ApiResponse<DesktopControlResult>>(`${BASE}/desktop/resume`, { session_id: sessionId })
+}
+
+/** Human takeover: pause bit + manual foreground lease. */
+export function desktopTakeover(sessionId: string) {
+  return api.post<ApiResponse<DesktopControlResult>>(`${BASE}/desktop/takeover`, { session_id: sessionId })
+}
+
+/** Release control back to the agent (forcibly deprivates any holder). */
+export function desktopRelease(sessionId: string) {
+  return api.post<ApiResponse<DesktopControlResult>>(`${BASE}/desktop/release`, { session_id: sessionId })
+}
+
 /** Execute a shell command on the agent's machine. */
 export function shell(agentId: string, command: string) {
   return api.post<ApiResponse<ShellResult>>(`${BASE}/shell`, { agent_id: agentId, command })

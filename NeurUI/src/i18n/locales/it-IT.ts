@@ -2426,7 +2426,11 @@ conflictTimeReadout: 'Lettura temporale: {basis} (vecchia {old} → nuova {new})
     extract: 'Estrai',
     run: 'Esegui',
   },
-  computerPanel: {
+    computerPanel: {
+    pauseAgent: 'Metti in pausa agente',
+    resumeAgent: 'Riprendi agente',
+    takeover: 'Prendi il controllo',
+    release: 'Rilascia',
     snapDepthCut: 'Profondità snapshot troncata (prof. {depth})',
     snapSkeletonFold: 'Scheletro ripiegato: {n} elementi',
     snapDrilledFrom: 'Drill da #{target}',

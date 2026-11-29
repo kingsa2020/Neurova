@@ -2438,7 +2438,11 @@ conflictTimeReadout: '时间读数：{basis}（旧 {old} → 新 {new}）',
     extract: '提取',
     run: '运行',
   },
-  computerPanel: {
+    computerPanel: {
+    pauseAgent: '暂停 Agent',
+    resumeAgent: '恢复 Agent',
+    takeover: '人工接管',
+    release: '交还 Agent',
     snapDepthCut: '快照深度剪枝（实深 {depth}）',
     snapSkeletonFold: '骨架折叠 {n} 项',
     snapDrilledFrom: '下钻自 #{target}',

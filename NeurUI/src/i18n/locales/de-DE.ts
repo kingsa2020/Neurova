@@ -2426,7 +2426,11 @@ conflictTimeReadout: 'Zeitauswertung: {basis} (alt {old} → neu {new})',
     extract: 'Extrahieren',
     run: 'Ausführen',
   },
-  computerPanel: {
+    computerPanel: {
+    pauseAgent: 'Agent pausieren',
+    resumeAgent: 'Agent fortsetzen',
+    takeover: 'Übernehmen',
+    release: 'Freigeben',
     snapDepthCut: 'Snapshot-Tiefe gekürzt (Tiefe {depth})',
     snapSkeletonFold: 'Skeleton eingeklappt: {n} Elemente',
     snapDrilledFrom: 'Abgetastet ab #{target}',

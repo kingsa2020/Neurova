@@ -422,7 +422,7 @@
 
     <!-- 右侧多标签 dock（2026-09-08）：产物文档/历史会话/存档/电脑分屏统一容器，
          左缘可拖拽调宽；tabs 全空时整体不渲染 -->
-    <RightDock :agent-id="agentId" @switch="switchSession" @cross-search="crossSearchOpen = true" />
+    <RightDock :agent-id="agentId" :session-id="currentSessionId" @switch="switchSession" @cross-search="crossSearchOpen = true" />
 
     <!-- 跨会话全文搜索 -->
     <CrossSessionSearch

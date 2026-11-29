@@ -2426,7 +2426,11 @@ conflictTimeReadout: 'समय रीडआउट: {basis} (पुराना 
     extract: 'निकालें',
     run: 'चलाएं',
   },
-  computerPanel: {
+    computerPanel: {
+    pauseAgent: 'एजेंट रोकें',
+    resumeAgent: 'एजेंट जारी रखें',
+    takeover: 'नियंत्रण लें',
+    release: 'वापस सौंपें',
     snapDepthCut: 'स्नैपशॉट गहराई कटी (गहराई {depth})',
     snapSkeletonFold: 'स्केलेटन में {n} आइटम मोड़े',
     snapDrilledFrom: '#{target} से ड्रिलडाउन',

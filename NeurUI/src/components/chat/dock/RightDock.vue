@@ -24,7 +24,7 @@
       <PdfPreviewPanel v-else-if="dock.activeTab.kind === 'pdf'" :tab="dock.activeTab" />
       <HistoryTab v-else-if="dock.activeTab.kind === 'history'" @switch="onSessionSwitch" @cross-search="onCrossSearch" />
       <ArchiveTab v-else-if="dock.activeTab.kind === 'archive'" />
-      <ComputerTab v-else-if="dock.activeTab.kind === 'computer'" :agent-id="agentId" />
+      <ComputerTab v-else-if="dock.activeTab.kind === 'computer'" :agent-id="agentId" :session-id="sessionId" />
       <AgentFilePage v-else-if="dock.activeTab.kind === 'files'" :agent-id="agentId ?? ''" />
       <AgentMediaPage v-else-if="dock.activeTab.kind === 'media'" :agent-id="agentId ?? ''" />
       <div v-else class="nr-dock-empty">{{ t('dock.empty') }}</div>
@@ -59,6 +59,8 @@ import AgentMediaPage from '@/pages/AgentMediaPage.vue'
 
 const props = defineProps<{
   agentId?: string
+  /** C1-2（加固批）：当前会话 id——桌面控制权端面（暂停/接管）的目标对象 */
+  sessionId?: string | null
 }>()
 
 // 面板 → 页面的事件转发（会话切换/跨会话搜索）

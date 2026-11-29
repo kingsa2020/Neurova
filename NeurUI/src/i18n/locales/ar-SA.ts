@@ -2426,7 +2426,11 @@ conflictTimeReadout: 'قراءة الوقت: {basis} (القديم {old} → ا�
     extract: 'استخراج',
     run: 'تشغيل',
   },
-  computerPanel: {
+    computerPanel: {
+    pauseAgent: 'إيقاف الوكيل مؤقتاً',
+    resumeAgent: 'استئناف الوكيل',
+    takeover: 'تولّي التحكم',
+    release: 'إعادة التسليم',
     snapDepthCut: 'اقتصاص عمق اللقطة (العمق {depth})',
     snapSkeletonFold: 'طي الهيكل: {n} عنصرًا',
     snapDrilledFrom: 'تنقيح من #{target}',

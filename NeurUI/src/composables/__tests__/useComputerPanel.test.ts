@@ -45,6 +45,57 @@ describe('describeComputerAction', () => {
   })
 })
 
+describe('F3 加固批：暂停/接管状态面', () => {
+  it('desktop_control 帧驱动 paused/controller 状态', () => {
+    const panel = createComputerPanel()
+    expect(panel.state.paused).toBe(false)
+    expect(panel.state.controller).toBe('')
+    panel.handleComputerAction({
+      tool: 'desktop_control',
+      params: {},
+      success: true,
+      paused: true,
+      controller: 'user',
+    })
+    expect(panel.state.paused).toBe(true)
+    expect(panel.state.controller).toBe('user')
+    panel.handleComputerAction({
+      tool: 'desktop_control',
+      params: {},
+      success: true,
+      paused: false, // 后端恒带布尔（False 也是事实，缺省即歧义）
+      controller: 'manual:alice',
+    })
+    expect(panel.state.paused).toBe(false)
+    expect(panel.state.controller).toBe('manual:alice')
+  })
+
+  it('computer_action 动作帧携带的 paused/controller 透传进状态', () => {
+    const panel = createComputerPanel()
+    panel.handleComputerAction({
+      tool: 'computer_click',
+      params: { x: 1, y: 2 },
+      success: true,
+      paused: true,
+      controller: 'manual:alice',
+    })
+    expect(panel.state.paused).toBe(true)
+    expect(panel.state.controller).toBe('manual:alice')
+  })
+
+  it('desktop_control 帧不进操作日志（状态事件非动作）', () => {
+    const panel = createComputerPanel()
+    panel.handleComputerAction({
+      tool: 'desktop_control',
+      params: {},
+      success: true,
+      paused: true,
+      controller: 'user',
+    })
+    expect(panel.state.actions).toHaveLength(0)
+  })
+})
+
 describe('F5 加固批：面板截图内存预算', () => {
   it('超过预算的旧条目释放截图 data URL，日志行保留', () => {
     const panel = createComputerPanel()

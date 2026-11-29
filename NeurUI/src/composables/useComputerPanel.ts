@@ -78,6 +78,10 @@ export interface ComputerPanelState {
   minimized: boolean
   /** Agent 正在执行电脑类操作 */
   busy: boolean
+  /** C1-2（加固批）：会话控制权状态——暂停位生效中 */
+  paused: boolean
+  /** C1-2：当前控制者（''=agent / 'user' / 'manual:<uid>'） */
+  controller: string
   actions: ComputerActionEntry[]
   latestScreenshot?: string
   browserUrl?: string
@@ -413,6 +417,8 @@ export function createComputerPanel(maxActions = 50): ComputerPanelApi {
     open: false,
     minimized: false,
     busy: false,
+    paused: false,
+    controller: '',    // '' = agent 控制
     actions: [],
     view: 'desktop',
     terminalTranscript: '',
@@ -422,6 +428,11 @@ export function createComputerPanel(maxActions = 50): ComputerPanelApi {
     if (!payload || typeof payload !== 'object') return
     const tool = String(payload.tool || '')
     if (!tool) return
+    // C1-2（加固批）：desktop_control 是状态事件非动作——驱动 paused/controller
+    // 状态（computer_action 动作帧也随行这两键），不进操作日志
+    if (typeof payload.paused === 'boolean') state.paused = payload.paused
+    if (typeof payload.controller === 'string') state.controller = payload.controller
+    if (tool === 'desktop_control') return
 
     const b64 = typeof payload.screenshot === 'string' && payload.screenshot ? payload.screenshot : undefined
     const params = (payload.params && typeof payload.params === 'object' ? payload.params : {}) as Record<

@@ -12,16 +12,42 @@ import UiIcon from '@/components/UiIcon.vue'
 import { useI18n } from 'vue-i18n'
 import { message } from 'ant-design-vue'
 import { actionBadgeText, snapshotMetaText, useComputerPanel } from '@/composables/useComputerPanel'
-import { screenshot as apiScreenshot, click as apiClick, navigate as apiNavigate, shell as apiShell } from '@/api/modules/computer'
+import {
+  screenshot as apiScreenshot,
+  click as apiClick,
+  navigate as apiNavigate,
+  shell as apiShell,
+  desktopPause,
+  desktopResume,
+  desktopTakeover,
+  desktopRelease,
+} from '@/api/modules/computer'
 
 const props = defineProps<{
   agentId?: string
+  /** C1-2（加固批）：当前会话 id——暂停/接管按钮的目标对象 */
+  sessionId?: string | null
 }>()
 
 // 审计 2026-11-18 D 组：state 原先经 props 传入又被本组件改写（模板与脚
 // 本各多处），vue/no-mutating-props 正确拦截了这一反模式——改为直接取用
 // useComputerPanel 共享单例，单向数据流语义恢复。
 const { state } = useComputerPanel()
+
+// C1-2：控制权动作回调（paused/controller 状态由 desktop_control 帧回填）
+const controlBusy = ref(false)
+
+async function runControl(fn: (sid: string) => Promise<unknown>): Promise<void> {
+  if (!props.sessionId || controlBusy.value) return
+  controlBusy.value = true
+  try {
+    await fn(props.sessionId)
+  } catch {
+    // 控制权动作失败静默（后端 403/409 已有结构化语义；面板以状态帧为准）
+  } finally {
+    controlBusy.value = false
+  }
+}
 
 const emit = defineEmits<{ (e: 'close'): void }>()
 
@@ -139,6 +165,43 @@ async function doRunCommand() {
       <span class="cu-status" :class="{ busy: state.busy }">
         <span class="cu-status-dot" />{{ statusText }}
       </span>
+      <!-- C1-2：会话内控制权——暂停只停控制监看继续；接管=人工持键鼠；交还=回 agent -->
+      <button
+        v-if="!state.paused && !state.controller"
+        class="cu-btn"
+        :title="t('computerPanel.pauseAgent')"
+        :disabled="controlBusy"
+        @click.stop="runControl(desktopPause)"
+      >
+        ⏸
+      </button>
+      <button
+        v-if="state.paused && state.controller === 'user'"
+        class="cu-btn"
+        :title="t('computerPanel.resumeAgent')"
+        :disabled="controlBusy"
+        @click.stop="runControl(desktopResume)"
+      >
+        ▶
+      </button>
+      <button
+        v-if="!state.paused && !state.controller"
+        class="cu-btn"
+        :title="t('computerPanel.takeover')"
+        :disabled="controlBusy"
+        @click.stop="runControl(desktopTakeover)"
+      >
+        ✋
+      </button>
+      <button
+        v-if="state.controller.startsWith('manual:')"
+        class="cu-btn"
+        :title="t('computerPanel.release')"
+        :disabled="controlBusy"
+        @click.stop="runControl(desktopRelease)"
+      >
+        ↩
+      </button>
       <button class="cu-btn" :title="t('computerPanel.refreshShot')" @click.stop="refreshScreenshot"><UiIcon name="reload" :size="13" /></button>
       <button class="cu-btn" :title="state.minimized ? t('ui.expand') : t('ui.minimize')" @click.stop="state.minimized = !state.minimized">
         {{ state.minimized ? '▢' : '—' }}

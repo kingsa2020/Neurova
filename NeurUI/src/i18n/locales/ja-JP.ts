@@ -2426,7 +2426,11 @@ conflictTimeReadout: '時刻の読み取り: {basis}（旧 {old} → 新 {new}�
     extract: '抽出',
     run: '実行',
   },
-  computerPanel: {
+    computerPanel: {
+    pauseAgent: 'エージェント一時停止',
+    resumeAgent: 'エージェント再開',
+    takeover: '引き継ぐ',
+    release: '返還',
     snapDepthCut: 'スナップショット深度クリップ（実深度 {depth}）',
     snapSkeletonFold: 'スケルトン折り畳み {n} 件',
     snapDrilledFrom: '#{target} からドリルダウン',
