@@ -21,7 +21,7 @@ from neurova.core.logger import get_logger
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError, as_completed
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 logger = get_logger(__name__)
 
@@ -695,6 +695,7 @@ class NeurovaRecallEngine:
         registry: Any = None,
         fusion_mode: str = "legacy",
         density_scale: float = 1.0,
+        clock: Optional[Callable[[], "datetime.datetime"]] = None,
     ):
         """
         初始化检索引擎
@@ -709,12 +710,16 @@ class NeurovaRecallEngine:
             registry: ChannelRegistry 实例（use_plugins=True 时使用）
             fusion_mode: 融合模式 "legacy" 或 "nerf"
             density_scale: 体渲染密度缩放因子（nerf 模式专用）
+            clock: 打分时钟（可选，默认真实时钟）。recency 打分每次查询现算
+                now（_recency_score），两次跑的时钟差会让新鲜记忆的衰减分微变、
+                同分附近翻序——评测重放注入冻结时钟钉死该源（E1）。
         """
         self.memory_manager = memory_manager
         self.max_workers = max_workers
         self.timeout_seconds = timeout_seconds
         self.use_plugins = use_plugins
         self.fusion_mode = fusion_mode
+        self._clock_fn = clock or (lambda: datetime.datetime.now(datetime.timezone.utc))
 
         # 意图感知组件
         self.intent_detector = intent_detector or QueryIntentDetector()
@@ -1690,7 +1695,7 @@ class NeurovaRecallEngine:
             if ts.tzinfo is None:
                 ts = ts.replace(tzinfo=datetime.timezone.utc)
 
-            now = datetime.datetime.now(datetime.timezone.utc)
+            now = self._clock_fn()
             age_hours = max(0.0, (now - ts).total_seconds() / 3600.0)
 
             # 指数衰减: 24h 半衰期 (与 _recency_score 对齐)
@@ -1837,7 +1842,7 @@ class NeurovaRecallEngine:
         """
         # 优先用 created_at; 为 None 时回退到 recalled_at (向后兼容)
         reference_time = memory.created_at if memory.created_at is not None else memory.recalled_at
-        now = datetime.datetime.now(datetime.timezone.utc)
+        now = self._clock_fn()
         # 时区对齐: 若 reference_time 是 naive datetime, 视为 UTC
         if reference_time.tzinfo is None:
             reference_time = reference_time.replace(tzinfo=datetime.timezone.utc)

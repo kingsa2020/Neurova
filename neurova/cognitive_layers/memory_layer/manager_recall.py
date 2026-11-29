@@ -139,21 +139,24 @@ class MemoryRecallMixin:
 
             # 审计 P1-D2：touch 后的温度/访问计数更新批量落盘（单事务
             # executemany），替代逐条 connect+commit（top-10 即 10 次 fsync）
+            # 评测只读模式（hit_writeback=False）跳过：ranking 评测不得改库，
+            # 也不发命中事件——EventBus 异步消费者（情绪/线索模块）会在查询
+            # 并发期改状态/写库，线程调度竞争让读数随跑漂移（E1 实测 3/8）。
             touched = results[:limit]
-            for m in touched:
-                m.touch()
-            if touched:
+            if touched and getattr(self, "_hit_writeback", True):
+                for m in touched:
+                    m.touch()
                 # 审计 P1-D2：批量落盘；单条场景仍走 _persist_memory（保留
                 # 子类/Spy 对持久化的可观察钩子——Bug6 测试契约）
                 if len(touched) == 1:
                     self._persist_memory(touched[0])
                 else:
                     self.persist_memory_batch(touched)
-            for m in touched:
-                self._publishMemoryEvent(
-                    MemoryEventName.MEMORY_ACCESSED,
-                    {"memory_id": m.id, "temperature": m.temperature},
-                )
+                for m in touched:
+                    self._publishMemoryEvent(
+                        MemoryEventName.MEMORY_ACCESSED,
+                        {"memory_id": m.id, "temperature": m.temperature},
+                    )
 
             return [m.to_dict() for m in results[:limit]]
 
@@ -393,7 +396,7 @@ class MemoryRecallMixin:
                 " WHERE ((agent_id = ? AND neuser_id = ? AND user_id = ?)"
                 " OR shared = 1 OR share_group_ids != '[]')"
                 " AND lifecycle_stage != 'forgotten'"
-                " ORDER BY temperature DESC LIMIT ?",
+                " ORDER BY temperature DESC, id ASC LIMIT ?",
                 (*scope, int(limit)),
             ).fetchall()
             results = []

@@ -232,7 +232,7 @@ class ExpertDrilldownRetriever:
             params["crystallized"] = int(self.expert_def["is_crystallized"])
 
         where = " AND ".join(conditions) if conditions else "1=1"
-        sql = f"SELECT * FROM memories WHERE {where} ORDER BY temperature DESC LIMIT 200"
+        sql = f"SELECT * FROM memories WHERE {where} ORDER BY temperature DESC, id ASC LIMIT 200"
 
         try:
             result = self.store.execute(sql, params)

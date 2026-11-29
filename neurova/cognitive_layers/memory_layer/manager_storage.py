@@ -541,7 +541,7 @@ class MemoryStorageMixin:
                         " WHERE memories_fts MATCH ?"
                         " AND ((m.agent_id = ? AND m.neuser_id = ? AND m.user_id = ?)"
                         " OR m.shared = 1 OR m.share_group_ids != '[]')"
-                        " ORDER BY rank LIMIT ?",
+                        " ORDER BY rank, m.id LIMIT ?",
                         (sql_like.matchQuery(text), *scope, int(limit)),
                     ).fetchall()
                 except resolveManagerSymbol(globals(), "sqlite3").OperationalError as exc:
@@ -552,7 +552,7 @@ class MemoryStorageMixin:
                     " WHERE ((agent_id = ? AND neuser_id = ? AND user_id = ?)"
                     " OR shared = 1 OR share_group_ids != '[]') AND "
                     + sql_like.likePredicate("content")
-                    + " ORDER BY temperature DESC LIMIT ?",
+                    + " ORDER BY temperature DESC, id ASC LIMIT ?",
                     (*scope, sql_like.likePattern(text), int(limit)),
                 ).fetchall()
             # 唯一仲裁器裁决：本作用域行照常放行，共享行按组交集放行
@@ -605,7 +605,12 @@ class MemoryStorageMixin:
         计数走 DB 侧读出后按比例回写：更新按**行自带 id**（M-25 后作用域限定行带
         `\x1f` 前缀，按业务 id 更新会插出重复行）。未 flush 的 L0 节点在库里没有行，
         不计入返回值，其内存值由调用方自己 touch 并随 flush 落盘（契约 006 第 3 条）。
+
+        评测只读模式（`_hit_writeback=False`，E1）：记账直接跳过——ranking 评测
+        不得改变被测系统状态（回温写真实时钟会让跑序影响读数）。
         """
+        if not getattr(self, "_hit_writeback", True):
+            return 0
         conn = getattr(self, "_persist_conn", None)
         if conn is None or not memoryIds:
             return 0
@@ -767,7 +772,7 @@ class MemoryStorageMixin:
             cur = conn.cursor()
             cur.row_factory = resolveManagerSymbol(globals(), "sqlite3").Row
             rows = cur.execute(
-                "SELECT * FROM memories WHERE agent_id = ? ORDER BY updated_at LIMIT ?",
+                "SELECT * FROM memories WHERE agent_id = ? ORDER BY updated_at, id ASC LIMIT ?",
                 (self._agent_id, int(limit)),
             ).fetchall()
         return [self._row_to_memory(row) for row in rows]
@@ -878,7 +883,7 @@ class MemoryStorageMixin:
                     "SELECT * FROM memories WHERE agent_id = ?"
                     " AND lifecycle_stage != 'forgotten'"
                     " ORDER BY temperature DESC, last_accessed_at DESC,"
-                    " access_count DESC LIMIT ?",
+                    " access_count DESC, id ASC LIMIT ?",
                     (self._agent_id, hot_limit),
                 ).fetchall()
                 self._absorb_loaded_rows(rows)
