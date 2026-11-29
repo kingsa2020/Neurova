@@ -126,10 +126,10 @@ _foregroundLease = {"owner": None}
 
 _COMPUTER_TOOL_PARAM_KEYS: Dict[str, frozenset] = {
     "computer_screenshot": frozenset(),
-    "computer_click": frozenset({"x", "y", "button", "frame_id"}),
-    "computer_type": frozenset({"text", "interval"}),
-    "computer_scroll": frozenset({"scroll_x", "scroll_y", "x", "y"}),
-    "computer_shell": frozenset({"command"}),
+    "computer_click": frozenset({"x", "y", "button", "frame_id", "operation_id"}),
+    "computer_type": frozenset({"text", "interval", "operation_id"}),
+    "computer_scroll": frozenset({"scroll_x", "scroll_y", "x", "y", "operation_id"}),
+    "computer_shell": frozenset({"command", "operation_id"}),
     "computer_dom_snapshot": frozenset(
         {"window_title", "max_nodes", "max_depth", "root_index", "root_runtime_id", "skeleton"}
     ),
@@ -140,10 +140,10 @@ _COMPUTER_TOOL_PARAM_KEYS: Dict[str, frozenset] = {
     "computer_point_at": frozenset({"target_description", "window_title"}),
     "computer_doc_edit": frozenset({"file_path", "cell_values", "sheet_name"}),
     "computer_list_windows": frozenset(),
-    "computer_key": frozenset({"key", "repeat", "interval"}),
-    "computer_paste": frozenset({"text"}),
-    "computer_drag": frozenset({"start_x", "start_y", "end_x", "end_y", "duration", "button"}),
-    "computer_ssh_exec": frozenset({"host", "command", "user", "port", "timeout"}),
+    "computer_key": frozenset({"key", "repeat", "interval", "operation_id"}),
+    "computer_paste": frozenset({"text", "operation_id"}),
+    "computer_drag": frozenset({"start_x", "start_y", "end_x", "end_y", "duration", "button", "operation_id"}),
+    "computer_ssh_exec": frozenset({"host", "command", "user", "port", "timeout", "operation_id"}),
     "browser_navigate": frozenset({"url", "generation"}),
     "browser_click": frozenset({"selector", "text"}),
     "browser_type": frozenset({"selector", "text"}),
@@ -1251,6 +1251,60 @@ class ComputerToolsMixin:
         from neurova.core.turn_context import get_turn_session_id
 
         return get_turn_session_id() or "__no_session__"
+
+    # ── A2 操作幂等缓存（reference_ag 加固批，计划 §2 A2）──────────
+    # 高危工具携带可选 operation_id 时：同 ID 同参重入返回缓存结果
+    # （cached=true，真实执行体不再跑），同 ID 异参拒绝 operation_conflict。
+    # 编排留在 execute 主管道（preflight 先于 U11 retryGate——幂等重入不是
+    # 重试），helper 落本文件（tool_executor_impl 尺寸只减不增）。
+    def _operationPreflight(self, tool_name: str, params: Dict) -> Optional[Dict]:
+        """幂等重入判定：命中缓存/冲突直接返回短路结果，否则 None 照常执行。
+
+        缓存键租户段在此现取（currentUserTenantId 单源），模型参数不携带租户。
+        """
+        from neurova.computer_use.operation_cache import OPERATION_CACHED_TOOLS
+
+        if tool_name not in OPERATION_CACHED_TOOLS:
+            return None
+        operation_id = str(params.get("operation_id") or "").strip()
+        if not operation_id:
+            return None
+        from neurova.auth.user_group_model import currentUserTenantId
+        from neurova.computer_use import operation_cache as opcache
+
+        try:
+            hit = opcache.checkOperation(
+                str(currentUserTenantId()), self._somSessionKey(), tool_name,
+                operation_id, opcache.paramsHash(tool_name, params))
+        except opcache.OperationCacheError:
+            logger.debug("operation_id 形状越界（%r），跳过幂等判定", operation_id, exc_info=True)
+            return None
+        if hit is None:
+            return None
+        if hit["conflict"]:
+            return hit["result"]
+        cached = dict(hit["result"])
+        cached["cached"] = True
+        return cached
+
+    def _operationCommit(self, tool_name: str, params: Dict, result: Dict) -> None:
+        """真执行结果入幂等缓存（成功与失败都入——unknown/失败同样要防双发）。"""
+        from neurova.computer_use.operation_cache import OPERATION_CACHED_TOOLS
+
+        if tool_name not in OPERATION_CACHED_TOOLS:
+            return
+        operation_id = str(params.get("operation_id") or "").strip()
+        if not operation_id:
+            return
+        from neurova.auth.user_group_model import currentUserTenantId
+        from neurova.computer_use import operation_cache as opcache
+
+        try:
+            opcache.storeOperation(
+                str(currentUserTenantId()), self._somSessionKey(),
+                operation_id, opcache.paramsHash(tool_name, params), result)
+        except opcache.OperationCacheError:
+            logger.debug("operation_id 形状越界（%r），跳过缓存", operation_id, exc_info=True)
 
     def _rememberSomMarks(self, id2xy: Dict[str, Any]) -> None:
         """按**会话**暂存编号→坐标映射。

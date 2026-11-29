@@ -63,12 +63,15 @@ class TestRegistration:
     def test_param_whitelists(self):
         from neurova.tool_executor import _COMPUTER_TOOL_PARAM_KEYS
 
+        # A2（加固批）：三工具加可选 operation_id（幂等重入通道，八高危工具同批）
         assert _COMPUTER_TOOL_PARAM_KEYS["computer_key"] == frozenset(
-            {"key", "repeat", "interval"}
+            {"key", "repeat", "interval", "operation_id"}
         )
-        assert _COMPUTER_TOOL_PARAM_KEYS["computer_paste"] == frozenset({"text"})
+        assert _COMPUTER_TOOL_PARAM_KEYS["computer_paste"] == frozenset(
+            {"text", "operation_id"}
+        )
         assert _COMPUTER_TOOL_PARAM_KEYS["computer_drag"] == frozenset(
-            {"start_x", "start_y", "end_x", "end_y", "duration", "button"}
+            {"start_x", "start_y", "end_x", "end_y", "duration", "button", "operation_id"}
         )
 
 

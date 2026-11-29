@@ -74,6 +74,7 @@ REFUSAL_CODES = frozenset(
         "task_window_required",    # 设备桥：命令未携带显式任务窗口（须先开始任务）
         "task_window_expired",     # 设备桥：显式任务窗口已到期（须重新开始任务）
         "task_window_mismatch",    # 设备桥：task_id 与当前窗口不匹配（禁止越窗执行）
+        "operation_conflict",      # 操作幂等缓存：同 operation_id 已被不同参数占用（A2）
     }
 )
 
@@ -108,6 +109,7 @@ REFUSAL_RETRY_ADVICE = {
     "task_window_required": "never",
     "task_window_expired": "never",
     "task_window_mismatch": "never",
+    "operation_conflict": "never",
 }
 
 

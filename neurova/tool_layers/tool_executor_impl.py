@@ -473,6 +473,12 @@ class ToolExecutor(
         # （尺寸棘轮：本文件只减不增，编排逻辑不回填）。
         from neurova.core import tool_call_journal
 
+        # A2 操作幂等缓存：同 operation_id 重入直接返回缓存/冲突结果。
+        # 放 retryGate 之前——幂等重入不是重试，不该被抑制窗误拦；
+        # 编排仅此两行，helper 在 ComputerToolsMixin（本文件尺寸只减不增）。
+        preflight = self._operationPreflight(tool_name, params)
+        if preflight is not None:
+            return preflight
         # U11：失败分级重试守卫——上一轮同参调用以不可重试形态失败后，
         # 拒绝再次真实执行（应用层零重试；变异工具默认不重试）。
         suppressed = self._retryGateCheck(tool_name, params)
@@ -500,6 +506,8 @@ class ToolExecutor(
                 self._retryLedger.pop(executionFingerprint(tool_name, params), None)
         else:
             self._retryGateRecordOutcome(tool_name, params, result, error=None)
+            # A2：真执行结果入幂等缓存（成功与失败都入；账本拒绝/抑制窗不 commit）
+            self._operationCommit(tool_name, params, result)
         return result
 
     async def execute_tool(self, tool_name: str, params: Dict, user_input: str = "") -> Dict:
