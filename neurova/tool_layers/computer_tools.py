@@ -24,6 +24,7 @@ __all__ = ["ComputerToolsMixin"]
 COMPUTER_USE_TOOLS = frozenset(
     {
         "computer_screenshot",
+        "computer_wait",
         "computer_click",
         "computer_type",
         "computer_scroll",
@@ -126,6 +127,7 @@ _foregroundLease = {"owner": None}
 
 _COMPUTER_TOOL_PARAM_KEYS: Dict[str, frozenset] = {
     "computer_screenshot": frozenset(),
+    "computer_wait": frozenset({"condition", "stable_ms", "timeout_ms", "region", "poll_interval_ms"}),
     "computer_click": frozenset({"x", "y", "button", "frame_id", "operation_id"}),
     "computer_type": frozenset({"text", "interval", "operation_id"}),
     "computer_scroll": frozenset({"scroll_x", "scroll_y", "x", "y", "operation_id"}),
@@ -395,6 +397,94 @@ class ComputerToolsMixin:
         except Exception as e:
             logger.error("截图执行失败: %s", e)
             return {"error": f"截图执行失败: {str(e)}"}
+
+    async def _execute_computer_wait(self, params: Dict) -> Dict:
+        """桌面像素条件等待（A3，加固批）——等画面变化/稳定再行动。
+
+        观察类动作：不持前台租约、不持 desktop 车道（与 computer_screenshot
+        同纪律）；等待期间不喂 stallObserve（wait 是显式"等变化"语义，不构成
+        "动作未生效"证据）。matched 与超时都签发新帧——wait 终帧即新观测帧，
+        模型可立刻对它下坐标（frame_id 回带）。视觉匹配不是动作生效的因果
+        确认，结果面提示模型用 dom_snapshot 复核控件事实。
+        """
+        try:
+            from neurova.computer_use import frame_registry, get_computer_use_manager, screen_wait
+
+            region = params.get("region")
+            regionTuple = None
+            if isinstance(region, dict) and {"x", "y", "width", "height"} <= set(region):
+                try:
+                    regionTuple = (
+                        int(region["x"]), int(region["y"]),
+                        int(region["width"]), int(region["height"]),
+                    )
+                except (TypeError, ValueError):
+                    regionTuple = None
+            elif isinstance(region, (list, tuple)) and len(region) == 4:
+                try:
+                    regionTuple = tuple(int(v) for v in region)
+                except (TypeError, ValueError):
+                    regionTuple = None
+
+            manager = get_computer_use_manager()
+
+            def _waitForScreen() -> Dict:
+                return screen_wait.waitOnScreen(
+                    screenshotFn=manager.screenshot,
+                    condition=str(params.get("condition") or ""),
+                    stableMs=int(params.get("stable_ms") or 500),
+                    timeoutMs=int(params.get("timeout_ms") or 5000),
+                    pollIntervalMs=int(params.get("poll_interval_ms") or 250),
+                    region=regionTuple,
+                )
+
+            result = dict(await asyncio.to_thread(_waitForScreen))
+            finalPng = result.pop("final_png", None)
+            if result.get("waited_ms") is not None:
+                result["waited_ms"] = int(result["waited_ms"])
+            if finalPng:
+                # 终帧即新观测帧：签发帧权威（旧帧自动失效），坐标可直接引用
+                try:
+                    import base64
+
+                    meta = manager.screen_metadata()
+                    if meta and len(meta.get("pixel_size") or ()) == 2:
+                        pxW, pxH = meta["pixel_size"]
+                        origin = meta.get("virtual_origin") or (0, 0)
+                        result["screen"] = {
+                            "width": int(pxW),
+                            "height": int(pxH),
+                            "scale": meta.get("scale", 1.0),
+                            "virtual_origin": [origin[0], origin[1]],
+                        }
+                except Exception:
+                    logger.debug("wait 终帧元数据附带回带失败（不影响结果）", exc_info=True)
+                try:
+                    result["frame_id"] = frame_registry.issueFrame(
+                        self._somSessionKey(), {"screen": result.get("screen")})
+                except Exception:
+                    logger.debug("wait 终帧签发失败（不影响结果）", exc_info=True)
+                result["note"] = (
+                    "等待终帧已作为新观测帧签发（可按 frame_id 对它下坐标）；"
+                    "视觉匹配不是动作生效的因果确认，控件事实请用 computer_dom_snapshot 复核。"
+                )
+                await self._emit_computer_event(
+                    "computer_wait", params, result,
+                    screenshot_base64=base64.b64encode(finalPng).decode("utf-8"),
+                )
+                return result
+            # 全程无有效帧（解码失败等）：诚实返回，不签帧不配图
+            result["note"] = "等待期间未能获取有效画面帧（unverified_intervals 见计数）"
+            await self._emit_computer_event("computer_wait", params, result)
+            return result
+        except ValueError as e:
+            # 条件越界等参数错误：结构化拒绝（非"失败"，是参数非法）
+            result = {"error": f"等待参数非法: {str(e)}"}
+            await self._emit_computer_event("computer_wait", params, result)
+            return result
+        except Exception as e:
+            logger.error("画面等待执行失败: %s", e)
+            return {"error": f"画面等待执行失败: {str(e)}"}
 
     async def _execute_computer_click(self, params: Dict) -> Dict:
         """执行鼠标点击（实现体在 computer_use.actions，宿主/来宾共用）"""

@@ -237,6 +237,7 @@ class ToolExecutor(
         "tool_catalog_search": "_execute_tool_catalog_search",
         "tool_doc": "_execute_tool_doc",
         "computer_screenshot": "_execute_computer_screenshot",
+        "computer_wait": "_execute_computer_wait",
         "computer_click": "_execute_computer_click",
         "computer_type": "_execute_computer_type",
         "computer_scroll": "_execute_computer_scroll",

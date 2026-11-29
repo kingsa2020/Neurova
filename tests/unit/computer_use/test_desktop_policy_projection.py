@@ -51,6 +51,7 @@ DESKTOP_PREFIX = "computer_"
 #: 本片是等价迁移：投影上线后每一格都必须与这里相同。
 PINNED_DECISIONS = {
     "computer_screenshot": ("proceed", "proceed", "proceed", "proceed"),
+    "computer_wait": ("proceed", "proceed", "proceed", "proceed"),
     "computer_dom_snapshot": ("proceed", "proceed", "proceed", "proceed"),
     "computer_som_snapshot": ("proceed", "proceed", "proceed", "proceed"),
     "computer_click": ("proceed", "require_sandbox", "require_approval", "require_sandbox"),
@@ -190,6 +191,8 @@ class TestMembersMatchDeclarationSurface:
             "computer_list_windows",
             # T2 语义指向：取截图解析坐标，只读不落任何桌面变更（与截图同档）
             "computer_point_at",
+            # A3（加固批）：像素条件等待——观察类（只截图不动输入，与截图同档）
+            "computer_wait",
         }
         assert rp.desktopHighRiskTools() == {"computer_shell", "computer_ssh_exec"}
         assert rp.desktopRemoteExecutionTools() == {"computer_ssh_exec"}

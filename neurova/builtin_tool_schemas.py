@@ -261,6 +261,27 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
             "required": ["command"],
         },
     },
+    "computer_wait": {
+        # 并行能力声明：观察类（只截图不动输入），与 computer_screenshot 同判。
+        "capability": {"readOnly": True, "concurrentSafe": False, "writeScopes": ("none",)},
+        "description": "【等待画面】等待桌面画面满足条件再继续：condition=changed（画面出现变化，如弹窗出现/应用启动）或 stable（连续 stable_ms 无变化，如加载完成）。返回时附最新一帧（含 frame_id，可直接对它下坐标，不必再截一次屏）。注意：视觉匹配不是动作生效的因果确认，控件事实请用 computer_dom_snapshot 复核；【何时不用】浏览器页面内的等待用 browser_wait（DOM 条件更精确）。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "condition": {"type": "string", "enum": ["changed", "stable"],
+                              "description": "等待条件：changed=画面出现变化；stable=画面连续 stable_ms 无变化"},
+                "stable_ms": {"type": "integer",
+                              "description": "stable 条件的稳定时长（毫秒，默认 500）"},
+                "timeout_ms": {"type": "integer",
+                               "description": "最长等待（毫秒，默认 5000，上限 25000）；超时如实返回 matched=false 与当前画面，不会自动重试"},
+                "region": {"type": "object",
+                           "description": "可选监测区域 {x,y,width,height}（截图像素坐标）；只监测该区域，区域外变化不触发"},
+                "poll_interval_ms": {"type": "integer",
+                                     "description": "采样间隔（毫秒，默认 250）"},
+            },
+            "required": ["condition"],
+        },
+    },
 }
 BROWSER_SCHEMAS: Dict[str, Dict] = {
     # ── 浏览器操作工具──
