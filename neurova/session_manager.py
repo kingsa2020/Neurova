@@ -2426,6 +2426,32 @@ class SessionManager(SessionRepository):
                 return i
         return None
 
+    @staticmethod
+    def _locate_round_assistant(
+        messages: List[Dict[str, Any]],
+        timestamp: str,
+    ) -> Optional[int]:
+        """定位轮次 assistant；旧数据按成对写入的共享服务端时间戳匹配。"""
+        idx = SessionManager._locate_message(messages, timestamp, role="assistant")
+        if idx is not None:
+            return idx
+        user_idx = SessionManager._locate_message(messages, timestamp, role="user")
+        if user_idx is None:
+            return None
+        user_msg = messages[user_idx]
+        pair_timestamp = user_msg.get("timestamp")
+        if not pair_timestamp:
+            return None
+        for assistant_idx in range(user_idx + 1, len(messages)):
+            candidate = messages[assistant_idx]
+            if (
+                isinstance(candidate, dict)
+                and candidate.get("role") == "assistant"
+                and candidate.get("timestamp") == pair_timestamp
+            ):
+                return assistant_idx
+        return None
+
     def _iter_session_files(self, agent_id: str, session_id: str) -> List[Path]:
         """按日期升序返回该 session 的所有文件（旧→新，跨日轮次定位需要）。"""
         agent_dir = self._get_session_dir(agent_id)
@@ -2488,12 +2514,14 @@ class SessionManager(SessionRepository):
         """按轮次定位键读取一轮对话（user + assistant 消息 dict，含 content）。
 
         先按 role=assistant 双路定位（同轮 user/assistant 共享落盘时间戳或
-        client_timestamp），user 取其前最近一条；无 assistant 命中时回退按
-        role=user 定位（孤立尾 user 消息场景），assistant 返回 None。
+        client_timestamp），user 优先按同一键定位，缺失时取其前最近一条；
+        无 assistant 命中时回退按 role=user 定位，并跨文件继续找 assistant，
+        全部文件找完才判为孤立 user。
 
         Returns:
             {"user": msg | None, "assistant": msg | None}；未定位到返回 None。
         """
+        pending_user = None
         for file_path in self._iter_session_files(agent_id, session_id):
             file_lock = self._get_file_lock(file_path)
             with file_lock:
@@ -2502,27 +2530,22 @@ class SessionManager(SessionRepository):
                     continue
                 messages = session_data.get("messages", [])
 
-                idx = self._locate_message(messages, timestamp, role="assistant")
+                idx = self._locate_round_assistant(messages, timestamp)
                 if idx is not None:
-                    user_idx = None
-                    for k in range(idx - 1, -1, -1):
-                        if isinstance(messages[k], dict) and messages[k].get("role") == "user":
-                            user_idx = k
-                            break
-                    return {
-                        "user": messages[user_idx] if user_idx is not None else None,
-                        "assistant": messages[idx],
-                    }
+                    user_idx = self._locate_message(messages, timestamp, role="user")
+                    if user_idx is None:
+                        for k in range(idx - 1, -1, -1):
+                            if isinstance(messages[k], dict) and messages[k].get("role") == "user":
+                                user_idx = k
+                                break
+                    user_msg = messages[user_idx] if user_idx is not None else pending_user
+                    return {"user": user_msg, "assistant": messages[idx]}
 
                 idx = self._locate_message(messages, timestamp, role="user")
-                if idx is not None:
-                    next_msg = messages[idx + 1] if idx + 1 < len(messages) else None
-                    assistant = (
-                        next_msg
-                        if isinstance(next_msg, dict) and next_msg.get("role") == "assistant"
-                        else None
-                    )
-                    return {"user": messages[idx], "assistant": assistant}
+                if idx is not None and pending_user is None:
+                    pending_user = messages[idx]
+        if pending_user is not None:
+            return {"user": pending_user, "assistant": None}
         return None
 
     def update_message_metadata(
@@ -2547,7 +2570,11 @@ class SessionManager(SessionRepository):
                 if not session_data:
                     continue
                 messages = session_data.get("messages", [])
-                idx = self._locate_message(messages, timestamp, role=role)
+                idx = (
+                    self._locate_round_assistant(messages, timestamp)
+                    if role == "assistant"
+                    else self._locate_message(messages, timestamp, role=role)
+                )
                 if idx is None:
                     continue
 

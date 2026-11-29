@@ -170,7 +170,7 @@ def testTask5MechanicalMigrationKeepsAst():
         "_detectAgainstEvidenceRows": "e241b09dc50dc56d86241f69881766a66d6358573357f8e0b772d86a7158c4a8",
         "_conflictsWithLocatableMembers": "00ca7b46295a433f3d9961b1b6a7eb0c3e1b9735594dfe0d6cb24bfd940d294b",
         "_step_update_memory_temperature": "cbbff1d76b57aad8222e8096b241a9811d5b7c7fcb30f26d92f7338ab69e0bb1",
-        "_step_save_session": "312ec704b8acebe936d9cff3903838c2843b7e5edfd5055cb18320a0be6d9e2c",
+        "_step_save_session": "49267cc5f9113faed421bfad4f0bc89f464dead3ee0f6379ee63da0f8a82bf20",
         "_recordTurnOutcome": "91cac4fcbb373ade18a2e51d93a15e1e8ea3dd5e701f04ef53b6e27f1f105eb8",
         "_recordKnowledgeTokenUsage": "6bf30b9d3023a709f193f6394dd98d1891b7304a72d4031a3cd427d187522d58",
         "_round_identity": "27b8bbe22ce3b178f3961ca6a3cb4da939bde2083e4630e49455c41d5712d6ca",

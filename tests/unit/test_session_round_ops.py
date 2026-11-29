@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+import json
 import time
 
 import pytest
@@ -166,6 +167,113 @@ class TestUpdateMessageMetadata:
 
         assert _history(sm, "a1", "s1")[1]["metadata"]["feedback"] is None
 
+    def test_assistant_feedback_falls_back_to_user_client_timestamp(self, sm):
+        client_ts = "2026-08-29T10:00:00.123+08:00"
+        sm.add_message(
+            agent_id="a1",
+            session_id="s1",
+            user_content="Q1",
+            assistant_content="A1",
+            metadata={"client_timestamp": client_ts},
+            assistant_metadata={"reasoning_content": "thinking"},
+        )
+
+        ok = sm.update_message_metadata(
+            agent_id="a1",
+            session_id="s1",
+            timestamp=client_ts,
+            metadata_patch={"feedback": "like"},
+            role="assistant",
+        )
+
+        assert ok is True
+        user_msg, assistant_msg = _history(sm, "a1", "s1")
+        assert "feedback" not in (user_msg.get("metadata") or {})
+        assert assistant_msg["metadata"]["feedback"] == "like"
+        assert assistant_msg["metadata"]["reasoning_content"] == "thinking"
+
+    def test_assistant_feedback_rejects_interleaved_unrelated_assistant(self, sm):
+        first_client = "2026-08-29T10:00:00.000+08:00"
+        second_client = "2026-08-29T10:01:00.000+08:00"
+        _add_round(sm, "a1", "s1", "seed", "seed")
+        session_file = next((sm._sessions_dir / "a1").glob("session_s1_*.json"))
+        data = json.loads(session_file.read_text(encoding="utf-8"))
+        data["messages"] = [
+            {"role": "user", "content": "Q1", "timestamp": "2026-08-29T10:00:00.000001",
+             "metadata": {"client_timestamp": first_client}},
+            {"role": "user", "content": "Q2", "timestamp": "2026-08-29T10:01:00.000001",
+             "metadata": {"client_timestamp": second_client}},
+            {"role": "assistant", "content": "A1", "timestamp": "2026-08-29T10:00:00.000001",
+             "metadata": {}},
+        ]
+        session_file.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+        wrong = sm.update_message_metadata(
+            agent_id="a1", session_id="s1", timestamp=second_client,
+            metadata_patch={"feedback": "like"}, role="assistant",
+        )
+        correct = sm.update_message_metadata(
+            agent_id="a1", session_id="s1", timestamp=first_client,
+            metadata_patch={"feedback": "like"}, role="assistant",
+        )
+
+        assert wrong is False
+        assert correct is True
+        assert _history(sm, "a1", "s1")[2]["metadata"]["feedback"] == "like"
+
+    def test_assistant_feedback_does_not_guess_when_legacy_timestamps_differ(self, sm):
+        client_ts = "2026-08-29T10:00:00.000+08:00"
+        _add_round(sm, "a1", "s1", "seed", "seed")
+        session_file = next((sm._sessions_dir / "a1").glob("session_s1_*.json"))
+        data = json.loads(session_file.read_text(encoding="utf-8"))
+        data["messages"] = [
+            {"role": "user", "content": "Q1", "timestamp": "2026-08-29T10:00:00.000001",
+             "metadata": {"client_timestamp": client_ts}},
+            {"role": "assistant", "content": "A1", "timestamp": "2026-08-29T10:00:05.000001",
+             "metadata": {}},
+        ]
+        session_file.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+        ok = sm.update_message_metadata(
+            agent_id="a1", session_id="s1", timestamp=client_ts,
+            metadata_patch={"feedback": "like"}, role="assistant",
+        )
+
+        assert ok is False
+        assert "feedback" not in (_history(sm, "a1", "s1")[1].get("metadata") or {})
+
+    def test_assistant_feedback_finds_client_timestamp_across_date_files(self, sm):
+        client_ts = "2026-08-29T23:59:00.000+08:00"
+        session_dir = sm._sessions_dir / "a1"
+        session_dir.mkdir(parents=True)
+        first = {
+            "agent_id": "a1", "session_id": "s1",
+            "messages": [{"role": "user", "content": "Q1",
+                          "timestamp": "2026-08-29T23:59:00.000001",
+                          "metadata": {"client_timestamp": client_ts}}],
+        }
+        second = {
+            "agent_id": "a1", "session_id": "s1",
+            "messages": [{"role": "assistant", "content": "A1",
+                          "timestamp": "2026-08-30T00:00:05.000001",
+                          "metadata": {"client_timestamp": client_ts}}],
+        }
+        (session_dir / "session_s1_2026-08-29.json").write_text(
+            json.dumps(first, ensure_ascii=False), encoding="utf-8",
+        )
+        (session_dir / "session_s1_2026-08-30.json").write_text(
+            json.dumps(second, ensure_ascii=False), encoding="utf-8",
+        )
+
+        ok = sm.update_message_metadata(
+            agent_id="a1", session_id="s1", timestamp=client_ts,
+            metadata_patch={"feedback": "like"}, role="assistant",
+        )
+
+        assert ok is True
+        assistant = _history(sm, "a1", "s1")[-1]
+        assert assistant["metadata"]["feedback"] == "like"
+
     def test_missing_message_returns_false(self, sm):
         _add_round(sm, "a1", "s1", "Q1", "A1")
         ok = sm.update_message_metadata(
@@ -197,6 +305,72 @@ class TestGetRound:
 
         assert round_data["user"]["content"] == "Q1"
         assert round_data["assistant"]["content"] == "A1"
+
+    def test_interleaved_legacy_pair_uses_shared_timestamp(self, sm):
+        client_ts = "2026-08-29T10:00:00.000+08:00"
+        _add_round(sm, "a1", "s1", "seed", "seed")
+        session_file = next((sm._sessions_dir / "a1").glob("session_s1_*.json"))
+        data = json.loads(session_file.read_text(encoding="utf-8"))
+        data["messages"] = [
+            {"role": "user", "content": "Q1", "timestamp": "2026-08-29T10:00:00.000001",
+             "metadata": {"client_timestamp": client_ts}},
+            {"role": "user", "content": "Q2", "timestamp": "2026-08-29T10:01:00.000001",
+             "metadata": {"client_timestamp": "2026-08-29T10:01:00.000+08:00"}},
+            {"role": "assistant", "content": "A1", "timestamp": "2026-08-29T10:00:00.000001",
+             "metadata": {}},
+        ]
+        session_file.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+        round_data = sm.get_round(agent_id="a1", session_id="s1", timestamp=client_ts)
+
+        assert round_data["user"]["content"] == "Q1"
+        assert round_data["assistant"]["content"] == "A1"
+
+    def test_locates_round_across_date_files(self, sm):
+        client_ts = "2026-08-29T23:59:00.000+08:00"
+        session_dir = sm._sessions_dir / "a1"
+        session_dir.mkdir(parents=True)
+        first = {
+            "agent_id": "a1", "session_id": "s1",
+            "messages": [{"role": "user", "content": "Q1",
+                          "timestamp": "2026-08-29T23:59:00.000001",
+                          "metadata": {"client_timestamp": client_ts}}],
+        }
+        second = {
+            "agent_id": "a1", "session_id": "s1",
+            "messages": [{"role": "assistant", "content": "A1",
+                          "timestamp": "2026-08-30T00:00:05.000001",
+                          "metadata": {"client_timestamp": client_ts}}],
+        }
+        (session_dir / "session_s1_2026-08-29.json").write_text(
+            json.dumps(first, ensure_ascii=False), encoding="utf-8",
+        )
+        (session_dir / "session_s1_2026-08-30.json").write_text(
+            json.dumps(second, ensure_ascii=False), encoding="utf-8",
+        )
+
+        round_data = sm.get_round(agent_id="a1", session_id="s1", timestamp=client_ts)
+
+        assert round_data["user"]["content"] == "Q1"
+        assert round_data["assistant"]["content"] == "A1"
+
+    def test_legacy_distinct_timestamps_do_not_guess_assistant(self, sm):
+        client_ts = "2026-08-29T10:00:00.000+08:00"
+        _add_round(sm, "a1", "s1", "seed", "seed")
+        session_file = next((sm._sessions_dir / "a1").glob("session_s1_*.json"))
+        data = json.loads(session_file.read_text(encoding="utf-8"))
+        data["messages"] = [
+            {"role": "user", "content": "Q1", "timestamp": "2026-08-29T10:00:00.000001",
+             "metadata": {"client_timestamp": client_ts}},
+            {"role": "assistant", "content": "A1", "timestamp": "2026-08-29T10:00:05.000001",
+             "metadata": {}},
+        ]
+        session_file.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+        round_data = sm.get_round(agent_id="a1", session_id="s1", timestamp=client_ts)
+
+        assert round_data["user"]["content"] == "Q1"
+        assert round_data["assistant"] is None
 
     def test_lone_user_message_returns_none_assistant(self, sm):
         sm.save_message(agent_id="a1", session_id="s1", role="user", content="Q-only")

@@ -48,6 +48,9 @@ class PostChatSessionMixin:
                 "reasoning_content": getattr(self._agt, "current_reasoning", None),
                 "tool_calls": _tool_msgs or None,
             }
+            client_timestamp = (metadata or {}).get("client_timestamp")
+            if client_timestamp:
+                assistant_meta["client_timestamp"] = client_timestamp
             # 产物卡片持久化（2026-09-08）：SSE artifact 事件只活在实时流，
             # 随 assistant_metadata.artifacts 落盘（注册幂等）。装配单点
             # _collect_round_artifacts：tool_result 提取＋文档工件＋回复点名

@@ -16,9 +16,15 @@ metadata，导致 assistant 消息的 reasoning 永不落盘 → 切换页面重
   2. get_history / get_session 回读时 assistant 消息携带 reasoning_content。
 """
 
+import asyncio
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
+import pytest
+
+from neurova.mem_core import MemCore
+from neurova.post_chat_pipeline import PostChatPipeline
 from neurova.session_manager import SessionManager
 
 
@@ -100,3 +106,40 @@ class TestAssistantMetadataPersist:
         data = json.loads(files[0].read_text(encoding="utf-8"))
         asst = [m for m in data["messages"] if m.get("role") == "assistant"][0]
         assert (asst.get("metadata") or {}).get("reasoning_content") == "归档后可见"
+
+
+@pytest.mark.parametrize("userAlreadyPersisted", [False, True])
+def test_post_chat_copies_client_timestamp_to_assistant_metadata(
+    tmp_path, userAlreadyPersisted,
+):
+    client_ts = "2026-11-29T10:12:50.793Z"
+    manager = _make_manager(tmp_path)
+    agent = SimpleNamespace(
+        config=SimpleNamespace(agent_id="tester"),
+        session_manager=manager,
+        current_user_id="u1",
+        current_reasoning=None,
+        _collect_tool_messages=lambda: [],
+    )
+    memory = MemCore(agent)
+    agent._save_to_session = memory.save_to_session
+    pipeline = PostChatPipeline(agent)
+    if userAlreadyPersisted:
+        memory.saveUserMessage(
+            "hi", "sess_feedback", {"client_timestamp": client_ts},
+            session_owner="u1",
+        )
+
+    asyncio.run(pipeline._step_save_session(
+        user_input="hi",
+        reply="hello",
+        session_id="sess_feedback",
+        save_memory=True,
+        metadata={"client_timestamp": client_ts, "session_owner_id": "u1"},
+        user_already_persisted=userAlreadyPersisted,
+    ))
+
+    messages = manager.get_history("tester", "sess_feedback")
+    assert [message["role"] for message in messages] == ["user", "assistant"]
+    assert messages[0]["metadata"]["client_timestamp"] == client_ts
+    assert messages[1]["metadata"]["client_timestamp"] == client_ts
