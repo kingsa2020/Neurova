@@ -11,6 +11,8 @@
 4. 管理器把检查结果持久化进 model_metadata[model_id]["availability"]；
 5. POST /api/v1/models/check-connection 透传全部结构化字段。
 """
+import copy
+import json
 import pytest
 
 from neurova.llm.providers.error_mapping import availability_status_of
@@ -93,16 +95,28 @@ class TestConnectionResultFields:
 # openai_provider.check_model_connection — 真实请求探测
 # ---------------------------------------------------------------------------
 
+class _FakeContent:
+    def __init__(self, text: str):
+        self._bytes = text.encode()
+
+    async def iter_chunked(self, _size):
+        for offset in range(0, len(self._bytes), 7):
+            yield self._bytes[offset:offset + 7]
+
+
 class _FakeResponse:
     def __init__(self, status=200, payload=None, raise_for_status=False):
         self.status = status
         self._payload = payload if payload is not None else {}
         self._raise = raise_for_status
+        self.content = _FakeContent(self._payload if isinstance(self._payload, str) else json.dumps(self._payload))
+        self.closed = False
 
     async def __aenter__(self):
         return self
 
     async def __aexit__(self, *exc):
+        self.closed = True
         return False
 
     async def json(self):
@@ -122,6 +136,8 @@ class _FakeSession:
     """记录 POST/GET 调用的 aiohttp.ClientSession 替身。"""
 
     last_post_kwargs = None
+    post_calls = []
+    post_responses = []
     post_response = None
 
     def __init__(self, *args, **kwargs):
@@ -134,7 +150,11 @@ class _FakeSession:
         return False
 
     def post(self, url, **kwargs):
-        type(self).last_post_kwargs = {"url": url, **kwargs}
+        call = copy.deepcopy({"url": url, **kwargs})
+        type(self).post_calls.append(call)
+        type(self).last_post_kwargs = call
+        if type(self).post_responses:
+            return type(self).post_responses.pop(0)
         return type(self).post_response
 
     def get(self, url, **kwargs):
@@ -151,7 +171,14 @@ def _patch_aiohttp(monkeypatch, response):
 
     monkeypatch.setattr(mod, "aiohttp", _AiohttpStub)
     _FakeSession.post_response = response
+    _FakeSession.post_responses = []
+    _FakeSession.post_calls = []
     _FakeSession.last_post_kwargs = None
+
+
+def _patch_aiohttp_sequence(monkeypatch, *responses):
+    _patch_aiohttp(monkeypatch, responses[0])
+    _FakeSession.post_responses = list(responses)
 
 
 def _make_openai_provider():
@@ -182,6 +209,226 @@ class TestOpenAIModelConnectionReal:
         assert body["model"] == "gpt-4o"
         assert body["messages"], "应包含 ping 消息"
         assert body.get("max_tokens"), "应限制 max_tokens 控制探测成本"
+        assert sent["timeout"]["total"] == 12.0
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            {"choices": [{"message": {"reasoning_content": "thinking only"}}]},
+            {"choices": [{"message": {"content": {"error": "failed"}}}]},
+            {"choices": [{"message": {"content": ["pong"]}}]},
+            {"choices": [{"message": {"content": "pong"}, "finish_reason": "length"}]},
+        ],
+        ids=["reasoning-only", "object-content", "list-content", "length-finish"],
+    )
+    async def test_nonstream_invalid_completion_is_not_success(self, monkeypatch, payload):
+        _patch_aiohttp(monkeypatch, _FakeResponse(status=200, payload=payload))
+        provider = _make_openai_provider()
+
+        result = await provider.check_model_connection("gpt-4o")
+
+        assert result.success is False
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "stream_body",
+        [
+            'data: {"choices": [{"delta": {"reasoning_content": "thinking only"}}]}\n\ndata: [DONE]\n\n',
+            'data: {"choices": [{"delta": {"content": {"error": "failed"}}}]}\n\ndata: [DONE]\n\n',
+            'data: {"choices": [{"delta": {"content": "pong"}, "finish_reason": "length"}]}\n\ndata: [DONE]\n\n',
+        ],
+        ids=["reasoning-only", "object-content", "length-finish"],
+    )
+    async def test_stream_invalid_completion_is_not_success(self, monkeypatch, stream_body):
+        _patch_aiohttp_sequence(
+            monkeypatch,
+            _FakeResponse(status=400, payload={"error": {"message": "Streaming is required"}}),
+            _FakeResponse(status=200, payload=stream_body),
+        )
+        provider = _make_openai_provider()
+
+        result = await provider.check_model_connection("openference-model")
+
+        assert result.success is False
+
+    @pytest.mark.asyncio
+    async def test_oversized_nonstream_success_is_rejected(self, monkeypatch):
+        payload = {"choices": [{"message": {"content": "x" * (70 * 1024)}}]}
+        _patch_aiohttp(monkeypatch, _FakeResponse(status=200, payload=payload))
+        provider = _make_openai_provider()
+
+        result = await provider.check_model_connection("gpt-4o")
+
+        assert result.success is False
+        assert "64 KiB" in result.error
+
+    @pytest.mark.asyncio
+    async def test_oversized_error_body_preserves_status_and_limit(self, monkeypatch):
+        payload = {"error": {"message": "x" * (70 * 1024)}}
+        _patch_aiohttp(monkeypatch, _FakeResponse(status=500, payload=payload))
+        provider = _make_openai_provider()
+
+        result = await provider.check_model_connection("gpt-4o")
+
+        assert result.success is False
+        assert result.http_status == 500
+        assert "64 KiB" in result.error
+
+    @pytest.mark.asyncio
+    async def test_streaming_required_response_retries_with_streaming(self, monkeypatch):
+        stream_response = _FakeResponse(
+            status=200,
+            payload='data: {"choices": [{"delta": {"content": "pong"}}]}\n\ndata: [DONE]\n\n',
+        )
+        _patch_aiohttp_sequence(
+            monkeypatch,
+            _FakeResponse(
+                status=400,
+                payload={"error": {"message": "Streaming is required for this endpoint. Please enable streaming."}},
+            ),
+            stream_response,
+        )
+        provider = _make_openai_provider()
+
+        result = await provider.check_model_connection("openference-model")
+
+        assert result.success is True
+        assert result.verification == "live"
+        assert [call["json"]["stream"] for call in _FakeSession.post_calls] == [False, True]
+        assert _FakeSession.post_calls[0]["json"]["max_tokens"] >= 512
+        assert stream_response.closed is True
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "stream_body",
+        [
+            'data: [DONE]\n\n',
+            'data: {"choices": [{"delta": {"role": "assistant"}}]}\n\ndata: [DONE]\n\n',
+            'data: {"choices": [{"delta": {"content": "pong"}}]}\n\ndata: {"error": {"message": "late failure"}}\n\n',
+            'data: {"choices": [{"delta": {"content": "pong"}}]}\n\ndata: {broken json}\n\n',
+        ],
+        ids=["empty-done", "role-only", "late-error", "malformed-json"],
+    )
+    async def test_incomplete_or_failed_stream_is_not_success(self, monkeypatch, stream_body):
+        _patch_aiohttp_sequence(
+            monkeypatch,
+            _FakeResponse(status=400, payload={"error": {"message": "Streaming is required"}}),
+            _FakeResponse(status=200, payload=stream_body),
+        )
+        provider = _make_openai_provider()
+
+        result = await provider.check_model_connection("openference-model")
+
+        assert result.success is False
+        assert result.verification == "live"
+
+    @pytest.mark.asyncio
+    async def test_oversized_stream_is_rejected(self, monkeypatch):
+        stream_body = (
+            'data: {"choices": [{"delta": {"content": "'
+            + "x" * (70 * 1024)
+            + '"}}]}\n\ndata: [DONE]\n\n'
+        )
+        _patch_aiohttp_sequence(
+            monkeypatch,
+            _FakeResponse(status=400, payload={"error": {"message": "Streaming is required"}}),
+            _FakeResponse(status=200, payload=stream_body),
+        )
+        provider = _make_openai_provider()
+
+        result = await provider.check_model_connection("openference-model")
+
+        assert result.success is False
+        assert "64 KiB" in result.error
+
+    @pytest.mark.asyncio
+    async def test_streaming_auth_failure_preserves_status_without_retry(self, monkeypatch):
+        _patch_aiohttp_sequence(
+            monkeypatch,
+            _FakeResponse(status=400, payload={"error": {"message": "Streaming is required"}}),
+            _FakeResponse(status=401, payload={"error": {"message": "invalid api key"}}),
+        )
+        provider = _make_openai_provider()
+
+        result = await provider.check_model_connection("openference-model")
+
+        assert result.success is False
+        assert result.http_status == 401
+        assert result.error_category == "auth_failed"
+        assert len(_FakeSession.post_calls) == 2
+
+    @pytest.mark.asyncio
+    async def test_unsupported_max_tokens_retries_with_max_completion_tokens(self, monkeypatch):
+        _patch_aiohttp_sequence(
+            monkeypatch,
+            _FakeResponse(
+                status=400,
+                payload={"error": {"message": "Unsupported parameter: max_tokens. Use max_completion_tokens instead."}},
+            ),
+            _FakeResponse(status=200, payload={"choices": [{"message": {"content": "pong"}, "finish_reason": "stop"}]}),
+        )
+        provider = _make_openai_provider()
+
+        result = await provider.check_model_connection("o-series-model")
+
+        assert result.success is True
+        first, second = _FakeSession.post_calls
+        assert first["json"]["max_tokens"] == 512
+        assert "max_completion_tokens" not in first["json"]
+        assert second["json"]["max_completion_tokens"] == 512
+        assert "max_tokens" not in second["json"]
+
+    @pytest.mark.asyncio
+    async def test_streaming_and_token_parameter_fallbacks_compose(self, monkeypatch):
+        unsupported = {"error": {"message": "Unsupported parameter: max_tokens. Use max_completion_tokens instead."}}
+        _patch_aiohttp_sequence(
+            monkeypatch,
+            _FakeResponse(status=400, payload=unsupported),
+            _FakeResponse(status=400, payload={"error": {"message": "Streaming is required"}}),
+            _FakeResponse(status=400, payload=unsupported),
+            _FakeResponse(
+                status=200,
+                payload='data: {"choices": [{"delta": {"content": "pong"}, "finish_reason": "stop"}]}\n\ndata: [DONE]\n\n',
+            ),
+        )
+        provider = _make_openai_provider()
+
+        result = await provider.check_model_connection("o-series-model")
+
+        assert result.success is True
+        assert [
+            (call["json"]["stream"], "max_completion_tokens" in call["json"])
+            for call in _FakeSession.post_calls
+        ] == [(False, False), (False, True), (True, False), (True, True)]
+
+    @pytest.mark.asyncio
+    async def test_invalid_max_tokens_value_is_not_retried_as_parameter_compatibility(self, monkeypatch):
+        _patch_aiohttp(
+            monkeypatch,
+            _FakeResponse(status=400, payload={"error": {"message": "max_tokens must be positive"}}),
+        )
+        provider = _make_openai_provider()
+
+        result = await provider.check_model_connection("gpt-4o")
+
+        assert result.success is False
+        assert result.http_status == 400
+        assert len(_FakeSession.post_calls) == 1
+
+    @pytest.mark.asyncio
+    async def test_unrelated_bad_request_is_not_retried_as_streaming(self, monkeypatch):
+        _patch_aiohttp_sequence(
+            monkeypatch,
+            _FakeResponse(status=400, payload={"error": {"message": "Model is not available"}}),
+        )
+        provider = _make_openai_provider()
+
+        result = await provider.check_model_connection("unavailable-model")
+
+        assert result.success is False
+        assert result.http_status == 400
+        assert len(_FakeSession.post_calls) == 1
 
     @pytest.mark.asyncio
     async def test_auth_failure_is_permission_denied_semantics(self, monkeypatch):

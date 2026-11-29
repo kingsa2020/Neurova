@@ -11,6 +11,8 @@
 5. 激活模型时对未探测过的模型自动后台探测（maybe_probe_multimodal）。
 """
 import base64
+import copy
+import json
 import pytest
 
 from neurova.llm.providers.types import ConnectionResult
@@ -24,10 +26,26 @@ RED_PNG_32 = base64.b64encode(
 )
 
 
+class _FakeContent:
+    def __init__(self, text: str):
+        self._bytes = text.encode()
+
+    async def iter_chunked(self, _size):
+        for offset in range(0, len(self._bytes), 9):
+            yield self._bytes[offset:offset + 9]
+
+
 class _FakeResponse:
     def __init__(self, status=200, content="red"):
         self.status = status
         self._content = content
+        if content.startswith("data:"):
+            wire_content = content
+        elif status >= 400:
+            wire_content = json.dumps({"error": {"message": content}})
+        else:
+            wire_content = json.dumps({"choices": [{"message": {"content": content}}]})
+        self.content = _FakeContent(wire_content)
 
     async def __aenter__(self):
         return self
@@ -46,6 +64,8 @@ class _FakeResponse:
 
 class _FakeSession:
     post_response = None
+    post_responses = []
+    post_calls = []
     last_post_json = None
 
     def __init__(self, *args, **kwargs):
@@ -58,7 +78,10 @@ class _FakeSession:
         return False
 
     def post(self, url, **kwargs):
-        type(self).last_post_json = kwargs.get("json")
+        type(self).last_post_json = copy.deepcopy(kwargs.get("json"))
+        type(self).post_calls.append(type(self).last_post_json)
+        if type(self).post_responses:
+            return type(self).post_responses.pop(0)
         return type(self).post_response
 
     def get(self, url, **kwargs):
@@ -75,7 +98,14 @@ def _patch_aiohttp(monkeypatch, response):
 
     monkeypatch.setattr(mod, "aiohttp", _AiohttpStub)
     _FakeSession.post_response = response
+    _FakeSession.post_responses = []
+    _FakeSession.post_calls = []
     _FakeSession.last_post_json = None
+
+
+def _patch_aiohttp_sequence(monkeypatch, *responses):
+    _patch_aiohttp(monkeypatch, responses[0])
+    _FakeSession.post_responses = list(responses)
 
 
 def _make_provider():
@@ -111,6 +141,42 @@ class TestRealImageProbe:
         image_parts = [p for p in content if p.get("type") == "image_url"]
         assert image_parts, "应包含 image_url 段"
         assert image_parts[0]["image_url"]["url"].startswith("data:image/png;base64,")
+
+    @pytest.mark.asyncio
+    async def test_streaming_required_endpoint_retries_image_probe(self, monkeypatch):
+        _patch_aiohttp_sequence(
+            monkeypatch,
+            _FakeResponse(status=400, content="Streaming is required for this endpoint"),
+            _FakeResponse(
+                status=200,
+                content='data: {"choices": [{"delta": {"content": "red"}}]}\n\ndata: [DONE]\n\n',
+            ),
+        )
+        provider = _make_provider()
+
+        result = await provider.probe_model_multimodal("vision-model")
+
+        assert result.supported is True
+        assert result.metadata.get("probe_source") == "probed"
+        assert [payload["stream"] for payload in _FakeSession.post_calls] == [False, True]
+
+    @pytest.mark.asyncio
+    async def test_unsupported_max_tokens_retries_image_probe_with_completion_tokens(self, monkeypatch):
+        _patch_aiohttp_sequence(
+            monkeypatch,
+            _FakeResponse(status=400, content="Unsupported parameter: max_tokens. Use max_completion_tokens instead."),
+            _FakeResponse(status=200, content="red"),
+        )
+        provider = _make_provider()
+
+        result = await provider.probe_model_multimodal("vision-model")
+
+        assert result.supported is True
+        first, second = _FakeSession.post_calls
+        assert first["max_tokens"] == 200
+        assert "max_completion_tokens" not in first
+        assert second["max_completion_tokens"] == 200
+        assert "max_tokens" not in second
 
     @pytest.mark.asyncio
     async def test_media_keyword_rejection_means_no_vision(self, monkeypatch):

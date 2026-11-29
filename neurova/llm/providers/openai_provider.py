@@ -7,6 +7,7 @@ Support OpenAI API compatible providers
 """
 
 from neurova.core.logger import get_logger
+import json
 import time
 import typing
 from typing import Any, Dict
@@ -444,36 +445,136 @@ class OpenAIProvider(BaseProvider):
         lower = (model_id or "").lower()
         return any(hint in lower for hint in cls._NON_CHAT_HINTS)
 
-    async def _chat_probe(self, model_id: str, timeout_seconds: float = 12.0) -> None:
-        """对该模型发一次最小 chat 请求验证可用性；任何失败以异常抛出。"""
-        if not aiohttp:
-            raise RuntimeError("aiohttp 未安装，无法进行模型级连接探测")
-        headers = self._make_headers()
-        url = f"{self.base_url}/chat/completions"
-        payload = {
-            "model": model_id,
-            "messages": [{"role": "user", "content": "ping"}],
-            "max_tokens": 16,
-            "stream": False,
-        }
-        timeout = aiohttp.ClientTimeout(total=timeout_seconds) if hasattr(aiohttp, "ClientTimeout") else None
-        async with aiohttp.ClientSession() as session:
-            kwargs = {"headers": headers, "json": payload}
+    _MAX_PROBE_STREAM_BYTES = 64 * 1024
+
+    async def _readProbeResponseText(self, response: typing.Any) -> str:
+        chunks = []
+        total_bytes = 0
+        async for chunk in response.content.iter_chunked(4096):
+            total_bytes += len(chunk)
+            if total_bytes > self._MAX_PROBE_STREAM_BYTES:
+                raise RuntimeError("probe response exceeded 64 KiB")
+            chunks.append(chunk)
+        return b"".join(chunks).decode("utf-8", errors="replace")
+
+    async def _requestChatText(
+        self,
+        session: typing.Any,
+        url: str,
+        headers: Dict[str, str],
+        payload: Dict[str, Any],
+        timeout: typing.Any,
+    ) -> str:
+        attempts = [(False, "max_tokens")]
+        while attempts:
+            stream, token_key = attempts.pop(0)
+            request_payload = dict(payload)
+            request_payload["stream"] = stream
+            if token_key == "max_completion_tokens":
+                request_payload["max_completion_tokens"] = request_payload.pop("max_tokens")
+            kwargs = {"headers": headers, "json": request_payload}
             if timeout is not None:
                 kwargs["timeout"] = timeout
             async with session.post(url, **kwargs) as response:
                 if response.status >= 400:
-                    exc = RuntimeError(f"HTTP {response.status}: probe rejected")
-                    exc.status_code = response.status
+                    detail = "probe rejected"
                     try:
-                        body = await response.json()
-                        detail = str(body.get("error", {}).get("message", body))
-                        exc = RuntimeError(f"HTTP {response.status}: {detail}")
-                        exc.status_code = response.status
-                    except Exception:  # noqa: BLE001 — body 解析失败保留状态码信息
-                        pass
+                        raw_body = await self._readProbeResponseText(response)
+                        try:
+                            body = json.loads(raw_body)
+                        except json.JSONDecodeError:
+                            detail = raw_body[:500]
+                        else:
+                            error = body.get("error", body) if isinstance(body, dict) else body
+                            detail = str(error.get("message", error) if isinstance(error, dict) else error)
+                    except Exception as exc:  # noqa: BLE001 — 读取失败仍保留真实状态码
+                        detail = str(exc)
+                    detail_lower = detail.lower()
+                    unsupported_token_limit = (
+                        token_key == "max_tokens"
+                        and response.status == 400
+                        and "max_tokens" in detail_lower
+                        and (
+                            "max_completion_tokens" in detail_lower
+                            or "unsupported parameter" in detail_lower
+                            or "not supported" in detail_lower
+                        )
+                    )
+                    if unsupported_token_limit:
+                        attempts.append((stream, "max_completion_tokens"))
+                        continue
+                    if not stream and response.status == 400 and "streaming is required" in detail_lower:
+                        attempts.append((True, "max_tokens"))
+                        continue
+                    exc = RuntimeError(f"HTTP {response.status}: {detail or 'probe rejected'}")
+                    exc.status_code = response.status
                     raise exc
-                await response.json()
+                if not stream:
+                    body = json.loads(await self._readProbeResponseText(response))
+                    choices = body.get("choices") if isinstance(body, dict) else None
+                    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+                        raise RuntimeError("HTTP 200: probe returned empty completion")
+                    choice = choices[0]
+                    message = choice.get("message") or {}
+                    content = message.get("content") if isinstance(message, dict) else None
+                    if not isinstance(content, str) or not content.strip():
+                        raise RuntimeError("HTTP 200: probe returned empty completion")
+                    if choice.get("finish_reason") not in (None, "stop"):
+                        raise RuntimeError("HTTP 200: probe returned incomplete completion")
+                    return content
+
+                answer_parts = []
+                saw_done = False
+                saw_finish = False
+                for line in (await self._readProbeResponseText(response)).splitlines():
+                    if not line.startswith("data:"):
+                        continue
+                    event_text = line[5:].strip()
+                    if event_text == "[DONE]":
+                        saw_done = True
+                        continue
+                    try:
+                        event = json.loads(event_text)
+                    except json.JSONDecodeError as exc:
+                        raise RuntimeError("HTTP 200: malformed streaming probe event") from exc
+                    if event.get("error"):
+                        raise RuntimeError(f"HTTP 200: {event['error']}")
+                    for choice in event.get("choices") or []:
+                        delta = choice.get("delta") or {}
+                        content = delta.get("content")
+                        if isinstance(content, str) and content:
+                            answer_parts.append(content)
+                        finish_reason = choice.get("finish_reason")
+                        if finish_reason == "stop":
+                            saw_finish = True
+                        elif finish_reason:
+                            raise RuntimeError(f"HTTP 200: incomplete streaming completion ({finish_reason})")
+                if not (saw_done or saw_finish):
+                    raise RuntimeError("HTTP 200: streaming probe returned no completion")
+                answer = "".join(answer_parts)
+                if not answer.strip():
+                    raise RuntimeError("HTTP 200: streaming probe returned empty completion")
+                return answer
+        raise RuntimeError("chat probe did not complete")
+
+    async def _chat_probe(self, model_id: str, timeout_seconds: float = 12.0) -> None:
+        """对该模型发一次最小 chat 请求验证可用性；任何失败以异常抛出。"""
+        if not aiohttp:
+            raise RuntimeError("aiohttp 未安装，无法进行模型级连接探测")
+        payload = {
+            "model": model_id,
+            "messages": [{"role": "user", "content": "ping"}],
+            "max_tokens": 512,
+        }
+        timeout = aiohttp.ClientTimeout(total=timeout_seconds) if hasattr(aiohttp, "ClientTimeout") else None
+        async with aiohttp.ClientSession() as session:
+            await self._requestChatText(
+                session,
+                f"{self.base_url}/chat/completions",
+                self._make_headers(),
+                payload,
+                timeout,
+            )
 
     async def probe_model_multimodal(self, model_id: str) -> ProbeResult:
         """探测模型的多模态能力。
@@ -584,28 +685,16 @@ class OpenAIProvider(BaseProvider):
                 }
             ],
             "max_tokens": 200,
-            "stream": False,
         }
         timeout = aiohttp.ClientTimeout(total=timeout_seconds) if hasattr(aiohttp, "ClientTimeout") else None
         async with aiohttp.ClientSession() as session:
-            kwargs = {"headers": self._make_headers(), "json": payload}
-            if timeout is not None:
-                kwargs["timeout"] = timeout
-            async with session.post(f"{self.base_url}/chat/completions", **kwargs) as response:
-                if response.status >= 400:
-                    detail = ""
-                    try:
-                        body = await response.json()
-                        detail = str(body.get("error", {}).get("message", body))
-                    except Exception:  # noqa: BLE001 — body 解析失败保留状态码
-                        detail = await response.text() if hasattr(response, "text") else ""
-                    exc = RuntimeError(f"HTTP {response.status}: {detail or 'probe rejected'}")
-                    exc.status_code = response.status
-                    raise exc
-                data = await response.json()
-                choices = data.get("choices") or [{}]
-                message = choices[0].get("message") or {}
-                return str(message.get("content") or message.get("reasoning_content") or "")
+            return await self._requestChatText(
+                session,
+                f"{self.base_url}/chat/completions",
+                self._make_headers(),
+                payload,
+                timeout,
+            )
 
     # get_llm_config 不在此覆盖：base 的中性装配已满足 ChatOpenAI 的字段名，
     # 原覆盖多塞的 platform/model 属服务商元数据与重复键（见 base.get_llm_config）。
