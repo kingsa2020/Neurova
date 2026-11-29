@@ -406,12 +406,26 @@ class ComputerUseManager:
         """前台注入动作完成打点（动作方法成功路径消费）。"""
         self.stallGuard().markAction()
 
-    def screenshot(self, region: typing.Tuple[int, int, int, int] = None) -> typing.Optional[bytes]:
+    def screenshot(
+        self,
+        region: typing.Tuple[int, int, int, int] = None,
+        *,
+        jpeg_quality: int = None,
+        max_edge: int = None,
+    ) -> typing.Optional[bytes]:
         """截取屏幕截图（进程内 Pillow，PNG 字节流）。
 
         region=None 时截取**全虚拟屏**（all_screens，多屏合成，坐标原点=虚拟屏
         左上角）——返回的截图像素坐标系与 convert_screenshot_point 的输入一致；
         传 region 时保持原语义（主屏相对区域）。
+
+        E1-0（加固批）降载参数（可选，缺省 None=存量行为逐字节不变——面板/模型
+        的坐标语义都基于全尺寸 PNG，不轻易动）：
+        - ``jpeg_quality``：改出 JPEG（补拍/预览等"看变化不看细节"的通道传它，
+          体积约降一个量级）；
+        - ``max_edge``：长边上限等比缩小（只缩不放大）；注意**缩放后的坐标不再
+          直接可用**——消费方必须只把它当画面预览，不拿它下坐标（帧权威路径
+          一律不传这两个参数）。
         """
         try:
             from PIL import ImageGrab
@@ -422,8 +436,18 @@ class ComputerUseManager:
                 if region is None
                 else ImageGrab.grab(region)
             )
+            if max_edge:
+                edge = int(max_edge)
+                if max(img.size) > edge:
+                    ratio = edge / max(img.size)
+                    img = img.resize(
+                        (max(1, int(img.size[0] * ratio)), max(1, int(img.size[1] * ratio)))
+                    )
             buf = io.BytesIO()
-            img.save(buf, format="PNG")
+            if jpeg_quality:
+                img.convert("RGB").save(buf, format="JPEG", quality=int(jpeg_quality))
+            else:
+                img.save(buf, format="PNG")
             return buf.getvalue()
         except ImportError:
             logger.warning("截图失败：缺少 Pillow（pip install Pillow）")

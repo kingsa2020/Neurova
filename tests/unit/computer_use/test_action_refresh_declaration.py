@@ -175,7 +175,8 @@ class TestRosterHasARealConsumer:
 class _StubManager:
     """最小替身：只要 `screenshot()` 返回非空字节，刷新链就会发包。"""
 
-    def screenshot(self, region=None):
+    def screenshot(self, region=None, **kwargs):
+        # E1-0：补拍路径传降档参数（jpeg_quality/max_edge）——替身照实接受
         return b"fake-png"
 
 

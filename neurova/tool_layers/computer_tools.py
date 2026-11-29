@@ -1607,7 +1607,11 @@ class ComputerToolsMixin:
             from neurova.computer_use import get_computer_use_manager
 
             manager = get_computer_use_manager()
-            data = await asyncio.to_thread(manager.screenshot)
+            # E1-0（加固批）：补拍是面板预览（"看变化不看细节"），降档 JPEG+长边
+            # 1600——base64 体积约降一个量级；帧权威路径（computer_screenshot/
+            # computer_wait）不传降档参数，坐标语义不变
+            data = await asyncio.to_thread(
+                manager.screenshot, None, jpeg_quality=60, max_edge=1600)
             if not data:
                 return
             import base64

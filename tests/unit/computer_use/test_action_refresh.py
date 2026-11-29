@@ -35,8 +35,10 @@ class FakeManager:
     def scroll(self, x, y, clicks, horizontal_clicks=0):
         return not self.fail
 
-    def screenshot(self, region=None):
+    def screenshot(self, region=None, **kwargs):
+        # E1-0：补拍路径传降档参数（jpeg_quality/max_edge）——替身照实接受
         self.screenshot_calls += 1
+        self.screenshot_kwargs = kwargs
         return b"fake-png"
 
 
