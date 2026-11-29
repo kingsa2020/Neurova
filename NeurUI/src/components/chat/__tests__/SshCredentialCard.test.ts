@@ -81,3 +81,27 @@ describe('SshCredentialCard', () => {
     expect(w.emitted('cancel')).toBeTruthy()
   })
 })
+
+describe('F4 加固批：凭据卫生棘轮（B1-a/B1-c 同源纪律）', () => {
+  it('保存流程零前端存储写入（值只存组件本地 ref，卸载即毁）', async () => {
+    const setItem = vi.spyOn(Storage.prototype, 'setItem')
+    const w = mountCard()
+    const vm = w.vm as any
+    vm.form = { user: 'root', port: 22, auth: 'password', key_text: '', password: 'pw' }
+    await vm.save()
+    expect(upsert).toHaveBeenCalled()
+    expect(setItem).not.toHaveBeenCalled()
+    setItem.mockRestore()
+  })
+
+  it('组件源码不引入全局存储/状态单源（棘轮：抽通用卡时不得引入）', async () => {
+    const fs = await import('node:fs')
+    const path = await import('node:path')
+    const src = fs.readFileSync(
+      path.resolve(__dirname, '../SshCredentialCard.vue'),
+      'utf-8',
+    )
+    expect(src).not.toMatch(/from\s+'@\/stores\//)
+    expect(src).not.toMatch(/localStorage|sessionStorage/)
+  })
+})
