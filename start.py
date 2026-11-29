@@ -90,6 +90,29 @@ def _get_backend_python() -> list:
     raise SystemExit(1)
 
 
+def _ensureProjectInterpreter() -> None:
+    """启动器自身也只允许项目 .venv；系统 Python 入口在此重执行。"""
+    project_python = _get_backend_python()[0]
+    current_key = os.path.normcase(os.path.abspath(sys.executable))
+    project_key = os.path.normcase(os.path.abspath(project_python))
+    if current_key == project_key:
+        return
+    script = str(Path(__file__).resolve())
+    if sys.platform == "win32":
+        result = subprocess.run(
+            [project_python, script, *sys.argv[1:]],
+            cwd=str(Path(script).parent),
+            env=os.environ.copy(),
+            check=False,
+        )
+        raise SystemExit(result.returncode)
+    os.execve(
+        project_python,
+        [project_python, script, *sys.argv[1:]],
+        os.environ.copy(),
+    )
+
+
 def _rotate_log_file(path: Path, max_bytes: int = 20 * 1024 * 1024, backups: int = 3) -> None:
     """资源修复: 日志单文件只增不减, 长跑后磁盘无界增长。
     启动时若超出阈值则轮转: server.log → .1 → .2 → .3, 最旧丢弃。"""
@@ -893,6 +916,7 @@ def main():
 
 
 if __name__ == "__main__":
+    _ensureProjectInterpreter()
     _log_fh = _mirror_console_log()
     try:
         sys.exit(main())

@@ -3,6 +3,7 @@ Neurova 统一启动脚本测试
 测试 start.py 中的核心逻辑
 """
 
+import ast
 import subprocess
 from pathlib import Path
 from unittest.mock import patch, MagicMock
@@ -50,6 +51,117 @@ class TestGetBackendPython:
             with pytest.raises(SystemExit) as exc_info:
                 _get_backend_python()
             assert exc_info.value.code == 1
+
+
+class TestProjectInterpreterBootstrap:
+    """start.py 自身必须运行在项目 .venv，而不是只把后端子进程切过去。"""
+
+    @staticmethod
+    def _bootstrap():
+        import start
+
+        bootstrap = getattr(start, "_ensureProjectInterpreter", None)
+        assert callable(bootstrap), "start.py 缺少项目解释器重执行保护"
+        return bootstrap
+
+    def test_main_entry_hands_off_before_starting_services(self):
+        import start
+
+        tree = ast.parse(Path(start.__file__).read_text(encoding="utf-8"))
+        entry = next(
+            node for node in tree.body
+            if isinstance(node, ast.If) and ast.unparse(node.test) == "__name__ == '__main__'"
+        )
+        first_statement = entry.body[0]
+        assert isinstance(first_statement, ast.Expr)
+        assert isinstance(first_statement.value, ast.Call)
+        assert isinstance(first_statement.value.func, ast.Name)
+        assert first_statement.value.func.id == "_ensureProjectInterpreter"
+
+    def test_reexecs_system_python_with_project_venv(self, tmp_path, monkeypatch):
+        import start
+
+        venv_python = tmp_path / ".venv" / "Scripts" / "python.exe"
+        venv_python.parent.mkdir(parents=True)
+        venv_python.write_text("", encoding="utf-8")
+        calls = []
+        monkeypatch.setattr(start, "get_venv_python", lambda: venv_python)
+        monkeypatch.setattr(start.sys, "executable", str(tmp_path / "system-python.exe"))
+        monkeypatch.setattr(start.sys, "argv", ["start.py", "--backend", "--yes"])
+        monkeypatch.setattr(start.sys, "platform", "linux")
+        monkeypatch.setattr(start.os, "execve", lambda *args: calls.append(args))
+        monkeypatch.setattr(start.os.environ, "copy", lambda: {"PROBE": "1"})
+
+        self._bootstrap()()
+
+        assert calls == [(
+            str(venv_python),
+            [str(venv_python), str(Path(start.__file__).resolve()), "--backend", "--yes"],
+            {"PROBE": "1"},
+        )]
+
+    def test_windows_hands_off_to_project_venv_and_propagates_exit_code(self, tmp_path, monkeypatch):
+        import start
+
+        venv_python = tmp_path / ".venv" / "Scripts" / "python.exe"
+        venv_python.parent.mkdir(parents=True)
+        venv_python.write_text("", encoding="utf-8")
+        calls = []
+        monkeypatch.setattr(start, "get_venv_python", lambda: venv_python)
+        monkeypatch.setattr(start.sys, "executable", str(tmp_path / "system-python.exe"))
+        monkeypatch.setattr(start.sys, "argv", ["start.py", "--backend", "--yes"])
+        monkeypatch.setattr(start.sys, "platform", "win32")
+        monkeypatch.setattr(start.os.environ, "copy", lambda: {"PROBE": "1"})
+        monkeypatch.setattr(
+            start.subprocess,
+            "run",
+            lambda *args, **kwargs: calls.append((args, kwargs)) or MagicMock(returncode=7),
+        )
+        monkeypatch.setattr(
+            start.os,
+            "execve",
+            lambda *args: pytest.fail("Windows handoff must not call os.execve"),
+        )
+
+        with pytest.raises(SystemExit) as exc_info:
+            self._bootstrap()()
+
+        assert exc_info.value.code == 7
+        assert calls == [(
+            ([str(venv_python), str(Path(start.__file__).resolve()), "--backend", "--yes"],),
+            {
+                "cwd": str(Path(start.__file__).resolve().parent),
+                "env": {"PROBE": "1"},
+                "check": False,
+            },
+        )]
+
+    def test_keeps_existing_project_interpreter(self, tmp_path, monkeypatch):
+        import start
+
+        venv_python = tmp_path / ".venv" / "Scripts" / "python.exe"
+        venv_python.parent.mkdir(parents=True)
+        venv_python.write_text("", encoding="utf-8")
+        calls = []
+        monkeypatch.setattr(start, "get_venv_python", lambda: venv_python)
+        monkeypatch.setattr(start.sys, "executable", str(venv_python))
+        monkeypatch.setattr(start.os, "execve", lambda *args: calls.append(args))
+
+        self._bootstrap()()
+
+        assert calls == []
+
+    def test_missing_project_venv_fails_before_system_start(self, tmp_path, monkeypatch):
+        import start
+
+        venv_python = tmp_path / ".venv" / "Scripts" / "python.exe"
+        monkeypatch.setattr(start, "get_venv_python", lambda: venv_python)
+        monkeypatch.setattr(start.sys, "executable", str(tmp_path / "system-python.exe"))
+
+        with pytest.raises(SystemExit) as exc_info:
+            self._bootstrap()()
+
+        assert exc_info.value.code == 1
 
 
 class TestStartBackend:
