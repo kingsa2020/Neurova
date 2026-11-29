@@ -269,6 +269,29 @@ def _migrateBodyValidityWindow(conn) -> None:
 register_migration(7, _migrateBodyValidityWindow, domain=MEMORY_BODY_DOMAIN)
 
 
+def _migrateBodyEventTimestamps(conn) -> None:
+    """memory 域 v8：`memories.occurred_at/mentioned_at` 双时间戳（T1）。
+
+    occurred_at=事件发生时间（可空 TEXT ISO 串，T2 temporal 通道的时间窗
+    基准、W1 抽取档写显式表述）；mentioned_at=记录时间（缺省=写入时刻）。
+    存量回填退化形态：两列 COALESCE 到 created_at（逐行按行内数据补，
+    不跨行聚合）。新列是行级属性，随三元组继承隔离。
+    """
+    for column in ("occurred_at", "mentioned_at"):
+        try:
+            conn.execute("ALTER TABLE memories ADD COLUMN %s TEXT" % column)
+        except resolveManagerSymbol(globals(), "sqlite3").OperationalError as exc:
+            if "duplicate column" not in str(exc).lower():
+                raise
+    conn.execute(
+        "UPDATE memories SET mentioned_at = COALESCE(mentioned_at, created_at),"
+        " occurred_at = COALESCE(occurred_at, created_at)"
+    )
+
+
+register_migration(8, _migrateBodyEventTimestamps, domain=MEMORY_BODY_DOMAIN)
+
+
 class MemoryStorageMixin:
 
     # M-25: id 为全表主键, 原 INSERT OR REPLACE 按 id 覆盖 —— A 作用域自定义 id
@@ -280,8 +303,8 @@ class MemoryStorageMixin:
            (id, content, memory_type, category, lifecycle_stage, perspective, origin, emotion,
             temperature, importance, access_count, metadata, embedding, agent_id, neuser_id,
             user_id, shared, share_group_ids, created_at, updated_at, last_accessed_at,
-            valid_from, valid_until)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            valid_from, valid_until, occurred_at, mentioned_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET
              content=excluded.content, memory_type=excluded.memory_type,
              category=excluded.category, lifecycle_stage=excluded.lifecycle_stage,
@@ -293,7 +316,8 @@ class MemoryStorageMixin:
              shared=excluded.shared, share_group_ids=excluded.share_group_ids,
              created_at=excluded.created_at,
              updated_at=excluded.updated_at, last_accessed_at=excluded.last_accessed_at,
-             valid_from=excluded.valid_from, valid_until=excluded.valid_until
+             valid_from=excluded.valid_from, valid_until=excluded.valid_until,
+             occurred_at=excluded.occurred_at, mentioned_at=excluded.mentioned_at
            WHERE memories.agent_id=excluded.agent_id
              AND memories.neuser_id=excluded.neuser_id
              AND memories.user_id=excluded.user_id"""
@@ -476,6 +500,15 @@ class MemoryStorageMixin:
             valid_until=(
                 datetime.fromisoformat(row["valid_until"])
                 if "valid_until" in row.keys() and row["valid_until"] else None
+            ),
+            # T1：双时间戳——旧库快照可能缺列，按行键探测，缺列视为 NULL
+            occurred_at=(
+                datetime.fromisoformat(row["occurred_at"])
+                if "occurred_at" in row.keys() and row["occurred_at"] else None
+            ),
+            mentioned_at=(
+                datetime.fromisoformat(row["mentioned_at"])
+                if "mentioned_at" in row.keys() and row["mentioned_at"] else None
             ),
         )
 
@@ -1242,6 +1275,8 @@ class MemoryStorageMixin:
             mem.last_accessed_at.isoformat() if mem.last_accessed_at else None,
             mem.valid_from.isoformat() if mem.valid_from else None,
             mem.valid_until.isoformat() if mem.valid_until else None,
+            mem.occurred_at.isoformat() if mem.occurred_at else None,
+            mem.mentioned_at.isoformat() if mem.mentioned_at else None,
         )
 
     def persist_memory_batch(self, mems: List[Memory]) -> bool:

@@ -302,6 +302,12 @@ class Memory:
     #: 的「生效窗口外不可见」同语义，不在检索面各写一份时间判断。
     valid_from: Optional[datetime] = None
     valid_until: Optional[datetime] = None
+    #: T1（超越计划批次二）：双时间戳——occurred_at=事件发生时间（「上周说
+    #: 过什么」类查询的时间窗基准，T2 temporal 通道消费、W1 抽取档写入显式
+    #: 表述）；mentioned_at=记录时间（缺省=写入时刻）。行级属性随三元组继承
+    #: 隔离；迁移回填存量行两列=created_at（退化形态）。
+    occurred_at: Optional[datetime] = None
+    mentioned_at: Optional[datetime] = None
     isolation_context: Optional[IsolationContext] = None
 
     def isVisibleAt(self, moment: Optional[datetime] = None) -> bool:
@@ -472,6 +478,8 @@ class Memory:
             "last_accessed_at": self.last_accessed_at.isoformat() if self.last_accessed_at else None,
             "valid_from": self.valid_from.isoformat() if self.valid_from else None,
             "valid_until": self.valid_until.isoformat() if self.valid_until else None,
+            "occurred_at": self.occurred_at.isoformat() if self.occurred_at else None,
+            "mentioned_at": self.mentioned_at.isoformat() if self.mentioned_at else None,
         }
 
     @classmethod
@@ -527,5 +535,7 @@ class Memory:
             last_accessed_at=_parse_dt_field(data.get("last_accessed_at"), None),
             valid_from=_parse_dt_field(data.get("valid_from"), None),
             valid_until=_parse_dt_field(data.get("valid_until"), None),
+            occurred_at=_parse_dt_field(data.get("occurred_at"), None),
+            mentioned_at=_parse_dt_field(data.get("mentioned_at"), None),
             isolation_context=isolation_context,
         )

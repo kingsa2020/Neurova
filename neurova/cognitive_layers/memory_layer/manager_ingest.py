@@ -79,6 +79,12 @@ def _coerce_validity_moment(value) -> Optional[datetime.datetime]:
     return parsed
 
 
+def _coerce_event_moment(value) -> Optional[datetime.datetime]:
+    """T1：双时间戳入参宽容解析——与 `_coerce_validity_moment` 同口径
+    （datetime 原样、ISO 串解析、None/空串归 None）。不可解析串显式报错。"""
+    return _coerce_validity_moment(value)
+
+
 class MemoryIngestMixin:
 
 
@@ -324,6 +330,10 @@ class MemoryIngestMixin:
         # C6：fact 级有效期窗口（ISO 串或 datetime；None＝永远有效）
         valid_from: Optional[object] = None,
         valid_until: Optional[object] = None,
+        # T1：双时间戳——occurred_at=事件发生时间（ISO 串或 datetime；缺省
+        # 退化=mentioned_at）；mentioned_at=记录时间（缺省=写入时刻）。
+        occurred_at: Optional[object] = None,
+        mentioned_at: Optional[object] = None,
         **kwargs,
     ) -> str:
         """存储一条记忆
@@ -557,6 +567,12 @@ class MemoryIngestMixin:
                 embedding=self._embeddingForNewRow(content),
                 valid_from=resolveManagerSymbol(globals(), "_coerce_validity_moment")(valid_from),
                 valid_until=resolveManagerSymbol(globals(), "_coerce_validity_moment")(valid_until),
+                # T1：mentioned_at 缺省=写入时刻；occurred_at 缺省退化=mentioned_at
+                occurred_at=_coerce_event_moment(occurred_at)
+                or _coerce_event_moment(mentioned_at)
+                or datetime.datetime.now(datetime.timezone.utc),
+                mentioned_at=_coerce_event_moment(mentioned_at)
+                or datetime.datetime.now(datetime.timezone.utc),
             )
             if final_metadata.get("type") == "question_queue":
                 self._persist_memory(mem)
