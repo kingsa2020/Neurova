@@ -575,3 +575,19 @@ eval case 记录。
 
 **待实施**：批三（C1-1/C1-2/F3/HM2/MA2/B1-c/F4，D3 拍板后）、批四
 （HM1/MA1/HM3，D7）、批五（E1-2/E1-3 预研，D5）。C1-0 先置断点已随批二清偿。
+
+## 10. 执行记录（批三，2026-11-30，D3/D4/D7/D5 拍板后）
+
+**已实施（8 卡 8 提交）**：
+
+| 卡 | 提交 | 内容 |
+| --- | --- | --- |
+| C1-1 | （暂停位批） | `desktop_pause.py` 暂停位单源（键=(tenantId,sessionId)）+ actions 咽喉查位（观察类/REST 手动面照常）；词表 desktop_paused；跨租户不可见 |
+| C1-2+D4 | （控制权端面批） | 四端点 desktop/pause\|resume\|takeover\|release（属主/admin，list_sessions sidecar 反查）；takeover 双闸（暂停位+租约 manual 持有）；release 强制剥夺（foreground_lease.forceRelease）；状态广播 computer_action 帧 paused/controller **恒带布尔**；D4 审批端点放宽属主 |
+| F3 | （面板批） | 面板 header 状态机按钮组（⏸▶✋↩）+ sessionId props 链（ChatPage→RightDock→ComputerTab→Panel）+ i18n 四键 ×11；desktop_control 帧不进日志 |
+| F4 | （棘轮批） | SSH 凭据卡卫生棘轮（零 localStorage/零 @/stores）；**B1-c 裁决缩水**：通用敏感值卡不抽（无真实第二消费方，抽即零消费死码），HM3 落地后议 |
+| MA2 | （仓库层批） | DesktopControlRepository 四动作封装（MockWebServer 契约 3 用例绿）；UI 按钮移交批四与 MA1 同域成型（偏离登记） |
+
+**待实施**：HM2（鸿蒙入口）、MA2 UI 按钮 + 批四（HM1/MA1/HM3，D7 已拍板全做）。
+D5 不立项（E1-2/E1-3 关闭）；E1-1 已随 F5 覆盖（截图预算+降载）。
+
