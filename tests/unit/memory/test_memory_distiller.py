@@ -218,11 +218,12 @@ class TestDistillGuardrails:
 class TestPostChatWiring:
     def test_process_registers_memory_distill_step(self):
         """轮末管线必须注册 memory_distill 后台步骤（开关开时才跑，关时零步）。"""
-        from neurova import post_chat_pipeline as pcp
+        from neurova import post_chat_memory as memoryModule
+        from neurova.post_chat_core import PostChatCoreMixin
 
-        source = inspect.getsource(pcp.PostChatPipeline.process)
+        source = inspect.getsource(PostChatCoreMixin.process)
         assert "memory_distill" in source, "process 未注册 memory_distill 后台步骤"
-        module_source = inspect.getsource(pcp)
+        module_source = inspect.getsource(memoryModule)
         assert "_step_memory_distill" in module_source, "缺少步骤执行体"
 
     def test_step_respects_flag(self, freshStore, monkeypatch):

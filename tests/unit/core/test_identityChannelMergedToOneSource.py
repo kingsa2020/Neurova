@@ -137,12 +137,26 @@ def channelBoundaryWriteExpressions(text: str) -> List[str]:
 
 def sessionOwnerFlowsToDisk(texts: Dict[str, str]) -> List[str]:
     """显式属主要一路走到写盘：路由 → post_chat → `_save_to_session` → mem_core。"""
-    return [rel for rel, needle in (
+    missing = [rel for rel, needle in (
         ("neurova/channels/channel_router.py", "session_owner_id"),
-        ("neurova/post_chat_pipeline.py", "session_owner"),
         ("neurova/agent_core.py", "session_owner"),
         ("neurova/mem_core.py", "session_owner"),
     ) if needle not in texts[rel]]
+    session_tree = ast.parse(texts["neurova/post_chat_session.py"])
+    resolved_owner = any(
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "_save_to_session"
+        and any(
+            keyword.arg == "session_owner"
+            and ast.unparse(keyword.value) == "self._resolveSessionOwner(metadata)"
+            for keyword in node.keywords
+        )
+        for node in ast.walk(session_tree)
+    )
+    if not resolved_owner:
+        missing.append("neurova/post_chat_session.py")
+    return missing
 
 
 class TestOnlyOneIdentityChannelRemains:
@@ -191,7 +205,7 @@ class TestChannelPathCarriesTheSenderOnly:
 
     def test_sessionOwnerIsHandedDownExplicitly(self):
         texts = {rel: source(rel) for rel in
-                 ("neurova/channels/channel_router.py", "neurova/post_chat_pipeline.py",
+                 ("neurova/channels/channel_router.py", "neurova/post_chat_session.py",
                   "neurova/agent_core.py", "neurova/mem_core.py")}
         missing = sessionOwnerFlowsToDisk(texts)
 
@@ -242,9 +256,24 @@ class TestTheDetectorsDiscriminateBothWays:
         assert all("owner_user_id" not in d for d in channelBoundaryWriteExpressions(merged)), \
             "新形状也被抓 ⇒ 上一格恒红，改了也白改"
 
+    def test_sessionOwnerFlowDetectorRejectsMissingResolverCall(self):
+        texts = {rel: source(rel) for rel in
+                 ("neurova/channels/channel_router.py", "neurova/post_chat_session.py",
+                  "neurova/agent_core.py", "neurova/mem_core.py")}
+        broken = dict(texts)
+        broken["neurova/post_chat_session.py"] = texts[
+            "neurova/post_chat_session.py"
+        ].replace(
+            "session_owner=self._resolveSessionOwner(metadata)",
+            "session_owner=None",
+        )
+        assert sessionOwnerFlowsToDisk(broken) == ["neurova/post_chat_session.py"], (
+            "删掉真实 owner 的属主解析调用仍不报 ⇒ 守卫只认 façade 残留字样"
+        )
+
     def test_sessionOwnerFlowDetectorFiresWhenAStepIsMissing(self):
         complete = {rel: source(rel) for rel in
-                    ("neurova/channels/channel_router.py", "neurova/post_chat_pipeline.py",
+                    ("neurova/channels/channel_router.py", "neurova/post_chat_session.py",
                      "neurova/agent_core.py", "neurova/mem_core.py")}
         assert not sessionOwnerFlowsToDisk(complete), f"实现未走完：{sessionOwnerFlowsToDisk(complete)}"
 

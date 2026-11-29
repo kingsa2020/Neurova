@@ -1,0 +1,8 @@
+{
+  "all_equivalent": true,
+  "count": 7,
+  "failed": [],
+  "allowed_normalization": {
+    "_appendPoolEnvelope": "pinned_view 分支仅提前返回 helper，外层随后统一 _finishContext"
+  }
+}

@@ -35,6 +35,7 @@ tests/unit/tools/test_tool_layer_breakpoints_zoom_out.py
 # Issue #65 上下文池读路径/回收契约/单例重置：分区索引等价性 + Unicode 快路径
 # 安全网 + 常驻上限无损回收 + ExecutionEngine 三层重置 + 压测守卫补强
 tests/unit/context/test_context_pool_query_index.py
+tests/unit/context/test_orchestrator_layout.py
 tests/unit/context/test_context_pool_retention_contract.py
 
 # 反思反哺闭环审计 2026-09-19：链B 教训注入的生产构造点接线 + 调控门纳入治理配置

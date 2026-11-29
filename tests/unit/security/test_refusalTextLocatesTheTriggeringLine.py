@@ -24,7 +24,7 @@ from tests import ast_scan
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 GATE_FILE = REPO_ROOT / "neurova" / "skills" / "skill_install_gate.py"
-SYNTHESIS_FILE = REPO_ROOT / "neurova" / "agent" / "chat_pipeline.py"
+SYNTHESIS_FILE = REPO_ROOT / "neurova" / "agent" / "chat_tooling.py"
 SCANNER_FILE = REPO_ROOT / "neurova" / "security" / "skill_scanner.py"
 
 BENIGN_MD = """---

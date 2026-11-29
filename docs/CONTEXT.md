@@ -45,18 +45,18 @@ Agent 类是系统的心脏，通过深度模块化模式逐步拆分。
 Agent (2044 行文件, 类 1079 行/55 方法，拆分中)
 ├── TurnState (agent/turn_state.py)    — 轮次级状态门面 (Phase 1)
 ├── MemCore (mem_core.py)              — 记忆检索/保存/温度管理
-├── ContextOrchestrator                — 上下文构建/系统提示/工具描述
+├── ContextOrchestrator (orchestrator.py, 332 行) — 上下文 façade + 领域 mixin
 ├── ToolExecutor (tool_executor.py)    — 工具调用解析/执行/后处理钩子
-├── ChatPipeline (chat_pipeline.py)    — 对话流程管线 (6步)
-├── PostChatPipeline                   — 后处理管线 (10+ 步骤)
+├── ChatPipeline (chat_pipeline.py, 346 行) — 对话流程 façade + 领域 mixin
+├── PostChatPipeline (423 行)          — 后处理 façade + 领域 mixin
 └── LLMRouter (llm/llm_router.py)     — 多模态自适应路由
 ```
 
 **设计模式**: 所有深度模块通过 `agent_ref` 访问 Agent 属性，不反向导入 Agent，无循环依赖。
 
-### ChatPipeline 对话管线 (`neurova/agent/chat_pipeline.py`, 3868 行，核对基准 2026-11-19)
+### ChatPipeline 对话管线 (`neurova/agent/chat_pipeline.py`, 346 行，核对基准 2026-11-29)
 
-从 `Agent.chat()` 提取的 6 步管线：
+公共 façade 保留构造、`execute`、步骤编排与状态；附件、压缩、preflight/tooling、检索/知识、LLM/流式、落盘和生命周期分别由 `chat_*.py` 领域 mixin 承担。从 `Agent.chat()` 提取的 6 步管线：
 
 1. `_step_activity_tracking` — 空闲追踪 + 会话恢复
 2. `_step_pre_llm_checks` — 工具记忆检查 + 技能获取

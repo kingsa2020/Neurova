@@ -94,6 +94,33 @@ async def test_maintenance_call_threads_agent_id(monkeypatch):
         f"归因未带 agent_id ⇒ MetaLedger 按 'default' 过滤，多 agent 下归因恒 0；实得 {captured}")
 
 
+@pytest.mark.asyncio
+async def test_evolution_state_keeps_created_skill_service(monkeypatch):
+    """创建出的 SkillService 必须随局部状态进入维护，不能被提前写入的 None 覆盖。"""
+    import neurova.evolution.job_queue as job_queue
+    import neurova.evolution.skill_improver as skill_improver
+    import neurova.post_chat_rsi as rsi
+
+    service = object()
+    monkeypatch.setattr(skill_improver, "get_skill_improver", lambda: object())
+    monkeypatch.setattr(job_queue, "queue_enabled", lambda: False)
+    monkeypatch.setattr(rsi, "agentLibrary", lambda agent_id: service)
+
+    pipe = _make_pipe("kai")
+    captured = {}
+
+    async def capturePass(**kwargs):
+        captured.update(kwargs)
+
+    monkeypatch.setattr(pipe, "_run_skill_evolution_pass", capturePass)
+    state = await pipe._runSkillEvolution("kai")
+
+    assert captured["skill_service"] is service
+    assert state["skill_service"] is service, (
+        "维护收到 None 会跳过技能重建与自动淘汰的 manifest 持久化"
+    )
+
+
 # ────── a · pending 队列溢出必须可观测 ──────
 
 

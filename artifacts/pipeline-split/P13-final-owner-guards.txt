@@ -1,0 +1,51 @@
+E:\Projects\Neurova\.venv\Lib\site-packages\jieba\__init__.py:44: SyntaxWarning: invalid escape sequence '\.'
+  re_han_default = re.compile("([\u4E00-\u9FD5a-zA-Z0-9+#&\._%\-]+)", re.U)
+E:\Projects\Neurova\.venv\Lib\site-packages\jieba\__init__.py:46: SyntaxWarning: invalid escape sequence '\s'
+  re_skip_default = re.compile("(\r\n|\s)", re.U)
+E:\Projects\Neurova\.venv\Lib\site-packages\jieba\finalseg\__init__.py:78: SyntaxWarning: invalid escape sequence '\.'
+  re_skip = re.compile("([a-zA-Z0-9]+(?:\.\d+)?%?)")
+E:\Projects\Neurova\.venv\Lib\site-packages\pytest_asyncio\plugin.py:299: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the "fixture" caching scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session"
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+============================= test session starts =============================
+platform win32 -- Python 3.12.10, pytest-9.2.0, pluggy-1.6.0
+rootdir: E:\Projects\Neurova
+configfile: pyproject.toml
+plugins: anyio-4.15.1, hydra-core-1.3.8, langsmith-0.14.4, platformdirs-4.14.7, asyncio-1.4.0, cov-7.1.0, timeout-2.4.0
+asyncio: mode=Mode.STRICT, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 30.0s
+timeout method: thread
+timeout func_only: False
+collected 260 items / 1 deselected / 259 selected
+
+tests\unit\test_arch_deepening_candidates.py ...................         [  7%]
+tests\unit\test_tool_call_breakpoints_v2.py .........                    [ 10%]
+tests\unit\cognitive_layers\memory_layer\test_cueGenerationBatchC2.py .. [ 11%]
+..............                                                           [ 16%]
+tests\unit\security\test_refusalTextLocatesTheTriggeringLine.py .......  [ 19%]
+tests\unit\evolution\experience\test_turn_ledger_cross_task_and_measurement.py . [ 20%]
+...............                                                          [ 25%]
+tests\unit\memory\test_neuhebb_retired.py ............................   [ 36%]
+tests\unit\context\test_ttl_reclaim_and_session_identity.py ...........  [ 40%]
+tests\unit\context\test_compression_economics.py ....................... [ 49%]
+............                                                             [ 54%]
+tests\unit\agent\test_tenant_scope_coverage_agent.py ...                 [ 55%]
+tests\unit\test_architecture_policy_guard.py ..........                  [ 59%]
+tests\unit\ci\test_manual_live_verify_contract.py .............          [ 64%]
+tests\unit\skills\test_skill_identity_key_domain.py ............         [ 69%]
+tests\unit\evolution\test_wiring_survival.py ........................... [ 79%]
+.....                                                                    [ 81%]
+tests\unit\core\test_identityChannelMergedToOneSource.py ............... [ 87%]
+.                                                                        [ 87%]
+tests\unit\skills\test_sandbox_root_single_source.py ............        [ 92%]
+tests\unit\skills\test_skill_entry_choke_migration.py ...............    [ 98%]
+tests\unit\execution\test_throatHasNoEmptyEngineBranch.py .....          [100%]
+
+============================== warnings summary ===============================
+tests/unit/cognitive_layers/memory_layer/test_cueGenerationBatchC2.py: 349 warnings
+  E:\Projects\Neurova\neurova\cognitive_layers\memory_layer\association_cues.py:194: DeprecationWarning: The default datetime adapter is deprecated as of Python 3.12; see the sqlite3 documentation for suggested replacement recipes
+    conn.execute(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+============== 259 passed, 1 deselected, 349 warnings in 16.43s ===============

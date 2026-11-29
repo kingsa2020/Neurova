@@ -1,0 +1,61 @@
+{
+  "created_at": "2026-11-28T21:58:16.293510+00:00",
+  "scenario": "feedback",
+  "ok": false,
+  "failures": [
+    "外部数据根指纹发生变化"
+  ],
+  "statuses": {
+    "feedback": {
+      "feedback": "like",
+      "fact_id": "fact_606b893038ae",
+      "fact_adoption": "success",
+      "fact_lineage": [
+        "fact_606b893038ae"
+      ],
+      "reflection_id": "cf0f1426-c838-43c0-ac68-b4be141d7e70",
+      "reflection_status": "validated",
+      "memory_temperatures": {
+        "mem_000003": {
+          "before": 80.3125,
+          "after": 80.8125
+        },
+        "mem_000002": {
+          "before": 85.234375,
+          "after": 85.734375
+        }
+      },
+      "crystallizer": {
+        "seeded_observations": 1,
+        "seeded_evidenced": 0,
+        "observations_before": 2,
+        "observations_after": 2,
+        "evidenced_before": 0,
+        "evidenced_after": 1
+      },
+      "entry_adoption": null
+    }
+  },
+  "startup_error_count": 0,
+  "unexpected_error_count": 0,
+  "expected_error_matches": 0,
+  "data_root": "C:\\Users\\xccoo\\AppData\\Local\\Temp\\neurovaPipelineSplit-0uqb1d8j",
+  "resolved_roots": {
+    "data": "C:\\Users\\xccoo\\AppData\\Local\\Temp\\neurovaPipelineSplit-0uqb1d8j",
+    "workspace": "C:\\Users\\xccoo\\AppData\\Local\\Temp\\neurovaPipelineSplit-0uqb1d8j",
+    "cost": "C:\\Users\\xccoo\\AppData\\Local\\Temp\\neurovaPipelineSplit-0uqb1d8j\\llm_cost.db",
+    "rsi": "C:\\Users\\xccoo\\AppData\\Local\\Temp\\neurovaPipelineSplit-0uqb1d8j\\evolution\\rsi_receipts.jsonl",
+    "evolution": "C:\\Users\\xccoo\\AppData\\Local\\Temp\\neurovaPipelineSplit-0uqb1d8j\\evolution\\rsi_rollback.json"
+  },
+  "external_roots_before": {
+    "repo_data": "f9020340bb03f4b0eb3288d41e8030731a7446c43c00915beded0ea20f1f1f9f",
+    "repo_agent_workspaces": "2a84a74aca6b133fea694ad39fdf9556332d3fb230d32f4276053ed66936e35b"
+  },
+  "external_roots_after": {
+    "repo_data": "043c524178421c92e443b6b95bd9fca99ebb663b28dfb188cd90497371cc3459",
+    "repo_agent_workspaces": "2a84a74aca6b133fea694ad39fdf9556332d3fb230d32f4276053ed66936e35b"
+  },
+  "process_reaped": true,
+  "python": "E:\\Projects\\Neurova\\.venv\\Scripts\\python.exe",
+  "finished_at": "2026-11-28T21:59:00.435005+00:00"
+}

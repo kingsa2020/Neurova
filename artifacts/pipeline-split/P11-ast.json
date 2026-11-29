@@ -1,0 +1,8 @@
+{
+  "all_equivalent": true,
+  "count": 39,
+  "failed": [],
+  "allowed_normalization": {
+    "_collect_pending_questions": "resolveMotivationQuestionInterval 改从 cognitive_layers.turn_pacing 导入"
+  }
+}

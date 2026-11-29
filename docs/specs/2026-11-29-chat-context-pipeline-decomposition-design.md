@@ -1,7 +1,7 @@
 # 聊天与上下文三大管线拆分设计
 
 > 日期：2026-11-29
-> 状态：方案交付，未实施
+> 状态：已实施并验证，未提交；审计回写见实施计划 Task 13 与审计报告 OPT-02
 > 依据：`AGENTS.md`、`docs/CONTEXT.md`、三文件完整 AST/调用面盘点、`scripts/ci/perf_gate.py` 实测
 > 配套实施计划：`docs/04-plans/2026-11-29-chat-context-pipeline-decomposition-plan.md`
 
@@ -64,7 +64,7 @@
 
 ### 4.2 请求状态与并发
 
-1. `ChatContext` 保留在原公共模块，字段与动态字段不删、不改名。
+1. `ChatContext` 的唯一 owner 是 `chat_context.py`；`chat_pipeline.py` 只再导出同一类，旧公共 import 路径不变，字段与动态字段不删、不改名。
 2. `PostChatPipeline._step_results_ctx` 保留类级 ContextVar；后台任务继承同一上下文的行为不得改变。
 3. `_bg_tasks`、`_bg_errors`、`_lastProactiveAskAt`、`_dependencies` 留在 façade 实例。
 4. `ChatPipeline._compactionCooldowns` 留在 façade；时间线是持久事实源，内存字典只是投影。
@@ -228,7 +228,7 @@ neurova/
 - 共享文件 A/B 只替换本阶段点名文件，`finally` 恢复当前内容，比较 `FAILED tests/` 集合。
 - 不删除旧实现直到新 owner 被所有生产消费方接通且回归通过。
 - 发现循环导入时优先恢复懒 import；不得靠吞异常掩盖。
-- 真实活验使用临时数据根、隔离成本库与 mock LLM（不产生付费调用）、空 MCP 配置；runner 必须先清除继承的数据/成本/RSI/evolution 路径环境变量，再创建本轮临时根并核对生产解析根；预置外部根前后指纹不变。
+- 真实活验使用临时数据根、隔离成本库与 mock LLM（不产生付费调用）、空 MCP 配置；runner 必须先清除继承的数据/成本/RSI/evolution 路径环境变量，再创建本轮临时根并核对生产解析根。外部根保存逐文件 SHA-256，并通过前后进程快照识别仓库 `start_server.py`/uvicorn 写进程；只有同一 PID（创建时间相同）持续存在、数据根未变且覆盖精确变更路径时才登记为并发服务干扰。未归属变更仍判红，外来真实数据不得删除、覆盖或恢复。
 - Windows 临时库句柄导致清理失败时如实记录，进程退出后只清理本轮精确临时根。
 
 ## 11. 最终验收

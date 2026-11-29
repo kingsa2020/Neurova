@@ -91,7 +91,7 @@ def test_annotation_quality_score_reflects_hits():
 
 def test_assembly_point_escalates_annotation_failure_to_error():
     """放大视角：同类分支（TKG/图检索）缺席是 ERROR，标注分支不得只留 warning。"""
-    src = (PROJECT_ROOT / "neurova" / "agent" / "chat_pipeline.py").read_text(encoding="utf-8")
+    src = (PROJECT_ROOT / "neurova" / "agent" / "chat_retrieval.py").read_text(encoding="utf-8")
     marker = "AnnotationRetrieverAdapter 接入失败"
     assert marker in src, "装配点标记丢失，判据前提失效"
     # 取标记所在的那一条 logger 调用

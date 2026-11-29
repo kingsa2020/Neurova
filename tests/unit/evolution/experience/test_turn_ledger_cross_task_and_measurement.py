@@ -203,7 +203,7 @@ class TestRenderSitesTakeTheVocabularyFromTheSingleSource:
     @pytest.mark.parametrize(
         "rel_path, marker",
         [
-            ("neurova/agent/chat_pipeline.py", 'outcomeMark(hit.get("success"))'),
+            ("neurova/agent/chat_knowledge.py", 'outcomeMark(hit.get("success"))'),
             ("neurova/context/injector.py", "outcomeMark(exp.get('success'))"),
             ("neurova/api/endpoints/experience_knowledge_api.py", "outcomeWord(success)"),
         ],

@@ -32,7 +32,7 @@ def testFunnelLedgerIsTheOnlyPresentationSource():
     injection = (_PRODUCTION_ROOT / "skills" / "skill_injection.py").read_text(
         encoding="utf-8", errors="replace"
     )
-    orchestrator = (_PRODUCTION_ROOT / "context" / "orchestrator.py").read_text(
+    orchestrator = (_PRODUCTION_ROOT / "context" / "orchestrator_prompt.py").read_text(
         encoding="utf-8", errors="replace"
     )
     assert "on_present" in injection
@@ -48,7 +48,7 @@ def testPresentationWriterHasExactlyOneProductionCaller():
         rel for rel in _hitsFor(_PRODUCTION_ROOT, "recordTurnSkillPresentation(")
         if rel != str(Path("core") / "turn_context.py")
     ]
-    assert callers == [str(Path("context") / "orchestrator.py")], callers
+    assert callers == [str(Path("context") / "orchestrator_prompt.py")], callers
 
 
 def testRetirementScanBites(tmp_path):

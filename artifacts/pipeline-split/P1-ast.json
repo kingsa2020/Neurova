@@ -1,0 +1,15 @@
+{
+  "ast_equivalent": {
+    "_build_tools_for_llm": true,
+    "get_tool_call_format_hint": true,
+    "render_tools_description": true,
+    "_apply_member_allowlist": true,
+    "_apply_tool_lifecycle": true,
+    "_apply_tool_search_compaction": true,
+    "_apply_visibility_gate": true,
+    "_browserCapabilitySection": true
+  },
+  "all_equivalent": true,
+  "facade_lines": 4187,
+  "owner_lines": 577
+}

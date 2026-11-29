@@ -231,7 +231,7 @@ class TestChatPipelineStreamAwait:
         """
         import re
         src = open(
-            repo_str("neurova/agent/chat_pipeline.py"),
+            repo_str("neurova/agent/chat_streaming.py"),
             encoding="utf-8",
         ).read()
         # 流式分支必须是 `gen = await ...predict_step(...stream=True)`

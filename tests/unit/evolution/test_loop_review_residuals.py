@@ -66,15 +66,15 @@ class TestCrystallizerCallbackPassesSelf:
 class TestEkbSingletonUsage:
     def test_post_chat_uses_singleton(self):
         """Step9 EKB 写入必须走模块单例（不每轮新建连接）"""
-        import neurova.post_chat_pipeline as pcp
+        import inspect
 
-        src = open(pcp.__file__, encoding="utf-8").read()
-        seg = src[src.index("async def _step_record_experience"):]
-        seg = seg[: seg.index("async def _step_memory_temperature") if "_step_memory_temperature" in seg else seg.index("\n    async def", 10)]
-        assert "ExperienceKnowledgeBase()" not in seg, (
+        from neurova.post_chat_experience import PostChatExperienceMixin
+
+        src = inspect.getsource(PostChatExperienceMixin._step_record_experience)
+        assert "ExperienceKnowledgeBase()" not in src, (
             "Step9 不得每轮新建 EKB 连接——改用 get_experience_knowledge_base()"
         )
-        assert "get_experience_knowledge_base()" in seg
+        assert "get_experience_knowledge_base()" in src
 
     def test_injector_uses_singleton(self):
         import neurova.context.injector as inj

@@ -175,11 +175,11 @@ class TestProductionWiresTheTruth:
     """生产调用点必须真喂 —— 定义了没人喂就是断点（教义第 5 条）。"""
 
     def test_chat_pipeline_backfills_after_the_llm_call(self):
-        from neurova.agent import chat_pipeline
+        from neurova.agent import chat_llm
 
-        source = inspect.getsource(chat_pipeline)
+        source = inspect.getsource(chat_llm.ChatLlmMixin._backfillProviderCacheUsage)
         assert "applyProviderCacheUsage" in source, (
-            "chat_pipeline 从不回填 provider 真值 —— 面板上的命中率永远只能是"
+            "chat_llm 从不回填 provider 真值 —— 面板上的命中率永远只能是"
             "prefix_estimate（判据 7 明禁的估算口径自证）"
         )
 
@@ -189,9 +189,9 @@ class TestProductionWiresTheTruth:
         不许在 chat_pipeline 里另解析一份供应商 usage —— 那就是第二份归一口径
         （与 `_extract_cache_tokens` 重复），迟早漂移。
         """
-        from neurova.agent import chat_pipeline
+        from neurova.agent import chat_llm
 
-        source = inspect.getsource(chat_pipeline)
+        source = inspect.getsource(chat_llm.ChatLlmMixin._backfillProviderCacheUsage)
         assert "get_usage_accounting" in source and "last_call" in source, (
             "回填没走 usage_accounting.last_call() —— 真值出处不是那唯一一份"
         )

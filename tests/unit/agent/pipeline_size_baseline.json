@@ -1,0 +1,24 @@
+{
+  "goal": {
+    "orchestrator": 450,
+    "chat": 500,
+    "post_chat": 700
+  },
+  "history": [
+    {
+      "orchestrator": 4746,
+      "chat": 3893,
+      "post_chat": 3926
+    },
+    {
+      "orchestrator": 4187,
+      "chat": 3893,
+      "post_chat": 3926
+    },
+    {
+      "orchestrator": 332,
+      "chat": 346,
+      "post_chat": 423
+    }
+  ]
+}

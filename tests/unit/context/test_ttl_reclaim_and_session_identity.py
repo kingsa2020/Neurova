@@ -39,6 +39,9 @@ from neurova.context_pool import ContextPool  # noqa: E402
 from scripts.ci import context_deadline_ledger as ledger  # noqa: E402
 
 ORCHESTRATOR_SOURCE = PROJECT_ROOT / "neurova" / "context" / "orchestrator.py"
+ORCHESTRATOR_SOURCES = [ORCHESTRATOR_SOURCE] + sorted(
+    (PROJECT_ROOT / "neurova" / "context").glob("orchestrator_*.py")
+)
 POOL_SOURCE = PROJECT_ROOT / "neurova" / "context_pool.py"
 from tests import ast_scan  # noqa: E402  受保护子集清单的唯一读法（本档不再自己开那份清单）
 from tests.ast_scan import parseSource
@@ -152,11 +155,13 @@ class TestSessionIdentityHasASingleWriter:
     """会话身份的写入方只允许一处：`build_context` 每轮刷新。"""
 
     def test_setter_is_gone_from_the_orchestrator(self):
-        source = ORCHESTRATOR_SOURCE.read_text(encoding="utf-8")
-        assert not re.search(r"^\s*def set_session_id\b", source, re.M), (
-            "`ContextOrchestrator.set_session_id` 回来了 —— 会话身份于是有两个写入方"
-            "（构造期入参 + 每轮刷新），第二份事实源必然漂移。"
-        )
+        for source_path in ORCHESTRATOR_SOURCES:
+            source = source_path.read_text(encoding="utf-8")
+            assert not re.search(r"^\s*def set_session_id\b", source, re.M), (
+                f"{source_path.relative_to(PROJECT_ROOT)} 的 `ContextOrchestrator.set_session_id` "
+                "回来了 —— 会话身份于是有两个写入方（构造期入参 + 每轮刷新），"
+                "第二份事实源必然漂移。"
+            )
 
     def test_identity_property_is_read_only(self):
         """读面仍在（`session_id` 属性），且没有可写通道。"""

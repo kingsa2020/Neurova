@@ -44,7 +44,7 @@ class TestSilentExceptReplacedWithLoggerException:
     def test_orchestrator_toolrouter_except_uses_logger_exception(self):
         """orchestrator.py 的 ToolRouter 工具加载 except 应使用 logger.exception。"""
         src = open(
-            repo_str("neurova/context/orchestrator.py"),
+            repo_str("neurova/context/orchestrator_tools.py"),
             encoding="utf-8",
         ).read()
         # 去除注释避免假阳性
@@ -69,7 +69,7 @@ class TestSilentExceptReplacedWithLoggerException:
     def test_orchestrator_skillregistry_except_uses_logger_exception(self):
         """orchestrator.py 的 SkillRegistry 工具加载 except 应使用 logger.exception。"""
         src = open(
-            repo_str("neurova/context/orchestrator.py"),
+            repo_str("neurova/context/orchestrator_tools.py"),
             encoding="utf-8",
         ).read()
         src_no_comments = re.sub(r'#.*', '', src)
@@ -89,7 +89,7 @@ class TestSilentExceptReplacedWithLoggerException:
     def test_chat_pipeline_nl_synthesis_except_uses_logger_exception(self):
         """chat_pipeline.py 的 NL 工具合成 except 应使用 logger.exception。"""
         src = open(
-            repo_str("neurova/agent/chat_pipeline.py"),
+            repo_str("neurova/agent/chat_tooling.py"),
             encoding="utf-8",
         ).read()
         src_no_comments = re.sub(r'#.*', '', src)

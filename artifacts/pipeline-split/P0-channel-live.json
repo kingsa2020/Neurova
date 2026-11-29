@@ -1,0 +1,45 @@
+{
+  "created_at": "2026-11-28T21:34:02.392817+00:00",
+  "scenario": "channel",
+  "ok": true,
+  "failures": [],
+  "statuses": {
+    "channel": {
+      "sent": [
+        {
+          "chat_id": "channel-live-chat",
+          "content": "真实管线本地确定性回复",
+          "message_type": "text",
+          "at_user_id": "channel-live-user",
+          "chat_type": "p2p",
+          "reply_metadata": {
+            "agent_id": "pipeline_split_live",
+            "tenant_id": "default"
+          }
+        }
+      ]
+    }
+  },
+  "startup_error_count": 0,
+  "unexpected_error_count": 0,
+  "expected_error_matches": 0,
+  "data_root": "C:\\Users\\xccoo\\AppData\\Local\\Temp\\neurovaPipelineSplit-1qu4iny2",
+  "resolved_roots": {
+    "data": "C:\\Users\\xccoo\\AppData\\Local\\Temp\\neurovaPipelineSplit-1qu4iny2",
+    "workspace": "C:\\Users\\xccoo\\AppData\\Local\\Temp\\neurovaPipelineSplit-1qu4iny2",
+    "cost": "C:\\Users\\xccoo\\AppData\\Local\\Temp\\neurovaPipelineSplit-1qu4iny2\\llm_cost.db",
+    "rsi": "C:\\Users\\xccoo\\AppData\\Local\\Temp\\neurovaPipelineSplit-1qu4iny2\\evolution\\rsi_receipts.jsonl",
+    "evolution": "C:\\Users\\xccoo\\AppData\\Local\\Temp\\neurovaPipelineSplit-1qu4iny2\\evolution\\rsi_rollback.json"
+  },
+  "external_roots_before": {
+    "repo_data": "30887b0762b14be47cc086d7a06094ec9d21697068fe2891532f2b5642f43c75",
+    "repo_agent_workspaces": "2a84a74aca6b133fea694ad39fdf9556332d3fb230d32f4276053ed66936e35b"
+  },
+  "external_roots_after": {
+    "repo_data": "30887b0762b14be47cc086d7a06094ec9d21697068fe2891532f2b5642f43c75",
+    "repo_agent_workspaces": "2a84a74aca6b133fea694ad39fdf9556332d3fb230d32f4276053ed66936e35b"
+  },
+  "process_reaped": true,
+  "python": "E:\\Projects\\Neurova\\.venv\\Scripts\\python.exe",
+  "finished_at": "2026-11-28T21:34:45.546404+00:00"
+}

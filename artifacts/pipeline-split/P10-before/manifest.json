@@ -1,0 +1,22 @@
+{
+  "created_at": "2026-11-28T22:28:47.869154+00:00",
+  "python": "E:\\Projects\\Neurova\\.venv\\Scripts\\python.exe",
+  "files": {
+    "neurova/context/orchestrator.py": {
+      "exists": true,
+      "sha256": "b4cebb49658aa63f4f9620f60d877a8ac2196d71108de2b9e8798191413bedea"
+    },
+    "neurova/context/orchestrator_budget.py": {
+      "exists": false,
+      "sha256": null
+    },
+    "neurova/context/orchestrator_fold.py": {
+      "exists": false,
+      "sha256": null
+    },
+    "neurova/context/orchestrator_window.py": {
+      "exists": false,
+      "sha256": null
+    }
+  }
+}

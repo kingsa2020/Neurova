@@ -39,7 +39,7 @@ from tests.ast_scan import parseSource
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 GATES_PY = PROJECT_ROOT / "neurova" / "agent" / "gates.py"
-CHAT_PIPELINE_PY = PROJECT_ROOT / "neurova" / "agent" / "chat_pipeline.py"
+CHAT_PIPELINE_PY = PROJECT_ROOT / "neurova" / "agent" / "chat_tooling.py"
 
 CAPABILITY_KINDS = {"attachment_unreadable", "repeated_tool_failure", "catalog_miss"}
 HARNESS_KINDS = {"false_completion", "loop_stalled"}

@@ -15,6 +15,10 @@ import re
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+CHAT_FILES = tuple(
+    "agent/" + path.name
+    for path in sorted((REPO_ROOT / "neurova" / "agent").glob("chat_*.py"))
+)
 
 # 裸提取模式（形态 P1/P2）：批二清单内一律禁止，须走 resolve_tenant。
 BARE_DICT_EXTRACT = re.compile(r'get\("tenant_id"\)\s*or\s*"default"')
@@ -32,7 +36,7 @@ BARE_PATTERNS = (
 #（含 neuacp 4 文件——它们无过滤点，入清单是为了钉住「语义不同保留」判定）。
 BATCH2_FILES = (
     "agent/approval_chain.py",
-    "agent/chat_pipeline.py",
+    *CHAT_FILES,
     "agent/swarm.py",
     "agent/graph_retriever_adapter.py",
     "agent/tkg_retriever_adapter.py",
@@ -54,6 +58,8 @@ BATCH2_FILES = (
 TENANT_SCOPE_WIRED = (
     "agent/approval_chain.py",
     "agent/chat_pipeline.py",
+    "agent/chat_retrieval.py",
+    "agent/chat_finalization.py",
     "agent/swarm.py",
     "agent/graph_retriever_adapter.py",
     "agent/tkg_retriever_adapter.py",

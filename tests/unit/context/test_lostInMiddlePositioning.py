@@ -15,7 +15,7 @@ import pytest
 from tests.ast_scan import parseSource
 
 ORCH_PY = (
-    pathlib.Path(__file__).resolve().parents[3] / "neurova" / "context" / "orchestrator.py"
+    pathlib.Path(__file__).resolve().parents[3] / "neurova" / "context" / "orchestrator_assembly.py"
 )
 
 

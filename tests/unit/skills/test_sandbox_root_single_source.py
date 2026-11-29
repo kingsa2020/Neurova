@@ -129,8 +129,8 @@ class TestMembershipIsOneSource:
         的形态。咽喉必须调单源 helper（`inject_sandbox_root`）。
         """
         tree = parseSource(
-            (NEUROVA / "tool_executor.py").read_text(encoding="utf-8"),
-            filename="tool_executor.py",
+            (NEUROVA / "tool_layers" / "skill_tools.py").read_text(encoding="utf-8"),
+            filename="tool_layers/skill_tools.py",
         )
         offenders: List[str] = []
         for node in ast.walk(tree):
@@ -153,7 +153,7 @@ class TestMembershipIsOneSource:
                     for c in ast.walk(node.test)
                 )
                 if compares_literal:
-                    offenders.append(f"tool_executor.py:{node.lineno}")
+                    offenders.append(f"tool_layers/skill_tools.py:{node.lineno}")
         assert offenders == [], (
             "咽喉自带 `_base_dir` 成员判定（第二处硬编码，与 SANDBOX_ROOT_TOOLS 无对账）："
             f"{offenders}"
@@ -161,7 +161,7 @@ class TestMembershipIsOneSource:
 
     def test_chokeCallsTheSingleSource(self):
         """咽喉必须真的调单源 helper（否则上面的空判据只是"没写"，不是"收口了"）。"""
-        src = (NEUROVA / "tool_executor.py").read_text(encoding="utf-8")
+        src = (NEUROVA / "tool_layers" / "skill_tools.py").read_text(encoding="utf-8")
         assert "inject_sandbox_root(" in src, (
             "咽喉没有调 `inject_sandbox_root`——沙箱根注入的成员与解析仍在两处各写一份"
         )

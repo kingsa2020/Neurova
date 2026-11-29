@@ -77,7 +77,7 @@ class TestImageRetentionReadsSingleSource:
 
     def test_chatPipelineHasNoSecondKeepLastLiteral(self):
         """同源锁约：chat_pipeline 源内不再允许 `_IMAGE_RETENTION_KEEP_LAST` 字面量。"""
-        source = inspect.getsource(ChatPipeline)
+        source = inspect.getsource(ChatPipeline._apply_image_retention)
         assert "_IMAGE_RETENTION_KEEP_LAST" not in source, (
             "keep_last 必须调用时读 model_limits.MULTIMODAL_IMAGE_RETAIN_PER_TURN 单源，"
             "不得在 chat_pipeline 里留第二份字面量"

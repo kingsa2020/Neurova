@@ -202,8 +202,8 @@
 `jianying_comfyui_cli_integration.md`、`stub-cleanup-plan.md`、
 `token-estimation-inconsistency-analysis.md`、`_git_automation.py`（脚本，非文档）
 
-`specs/2026-11-29-chat-context-pipeline-decomposition-design.md`（聊天与上下文三大管线拆分设计：实测 4746/3893/3926 行，推荐公共 façade + 领域 mixin，锁定身份/owner/usage/ContextVar/顺序协议，目标 façade 450/500/700 行；未实施）
-`04-plans/2026-11-29-chat-context-pipeline-decomposition-plan.md`（三大管线拆分实施计划：Phase 0–13（含 9b/11b 巨方法独立拆分），逐阶段文件/方法/常量清单、可恢复 A/B runner、隔离 live runner、先红后绿、AST、静态门禁、真实 HTTP/stream/console/channel 活验、独立审查与审计回写；未实施）
+`specs/2026-11-29-chat-context-pipeline-decomposition-design.md`（聊天与上下文三大管线拆分设计：原实测 4746/3893/3926 行，公共 façade + 领域 mixin，锁定身份/owner/usage/ContextVar/顺序协议；已实施，façade 332/346/423 行）
+`04-plans/2026-11-29-chat-context-pipeline-decomposition-plan.md`（三大管线拆分实施计划：Phase 0–13（含 9b/11b 巨方法独立拆分），逐阶段文件/方法/常量清单、可恢复 A/B runner、隔离 live runner、先红后绿、AST、静态门禁、真实 HTTP/stream/console/channel 活验、独立审查与审计回写；已实施并验证，未提交）
 
 `specs/2026-11-05-ontology-cq.md`（本体能力问题目录（CQ）与需求追溯：P1×9 全部带查询与测试（追溯守卫 `test_cqTraceability.py` 零孤儿/状态闭集/P1 完整性）、P2×2 随 B10/B11 落；领域边界＋术语表随附；CQ 驱动是 L0 的立身判据）
 

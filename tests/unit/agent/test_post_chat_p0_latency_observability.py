@@ -66,7 +66,7 @@ class TestStepMetrics:
     """P0-2：步骤耗时与失败计数必须进 prometheus。"""
 
     def test_safe_step_records_duration_and_metric(self):
-        from neurova.post_chat_pipeline import _record_step_metric
+        from neurova.post_chat_core import _record_step_metric
 
         recorded = []
 
@@ -74,7 +74,7 @@ class TestStepMetrics:
             def record_pipeline_step(self, step_name, status, duration_ms):
                 recorded.append((step_name, status, duration_ms))
 
-        import neurova.post_chat_pipeline as mod
+        import neurova.post_chat_core as mod
 
         orig = mod._pipeline_metrics
         mod._pipeline_metrics = lambda: _FakeMetrics()
@@ -110,7 +110,7 @@ class TestStepMetrics:
         assert durations["step_bad"] > 0.0
 
     def test_sync_step_records_metric(self):
-        import neurova.post_chat_pipeline as mod
+        import neurova.post_chat_core as mod
 
         recorded = []
 
@@ -131,7 +131,7 @@ class TestStepMetrics:
 
     def test_programming_error_visible_in_metrics(self):
         """编程错误 re-raise 时也要留痕，否则 bug 在指标里凭空消失。"""
-        import neurova.post_chat_pipeline as mod
+        import neurova.post_chat_core as mod
 
         recorded = []
 
@@ -156,7 +156,7 @@ class TestStepMetrics:
 
     def test_metrics_failure_never_breaks_pipeline(self):
         """观测面故障是旁路，绝不能成为新的故障点。"""
-        import neurova.post_chat_pipeline as mod
+        import neurova.post_chat_core as mod
 
         class _Exploding:
             def record_pipeline_step(self, *a, **k):
@@ -180,7 +180,7 @@ class TestStepMetrics:
         assert result["actual_session_id"] == "s1"
 
     def test_run_metric_recorded_for_both_modes(self):
-        import neurova.post_chat_pipeline as mod
+        import neurova.post_chat_core as mod
 
         modes = []
 

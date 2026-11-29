@@ -129,10 +129,13 @@ class TestDualPathConsistency:
         import inspect
 
         from neurova.context.orchestrator import ContextOrchestrator
+        from neurova.context.processor_pipeline import _buildWorkspaceDocsSection
 
-        src_main = inspect.getsource(ContextOrchestrator.build_context)
+        src_main = inspect.getsource(ContextOrchestrator._buildSystemSections)
+        src_stage = inspect.getsource(_buildWorkspaceDocsSection)
         src_util = inspect.getsource(ContextOrchestrator.build_system_prompt)
-        assert "_workspace_docs_section()" in src_main, "主链 build_context 未接工作区文档"
+        assert "defaultSystemPipeline" in src_main, "主链系统段装配未接处理器管线"
+        assert "_workspace_docs_section()" in src_stage, "主链工作区阶段未接单源 helper"
         assert "_workspace_docs_section()" in src_util, "工具方法 build_system_prompt 未接工作区文档"
 
     def test_helper_returns_section_with_docs(self, tmp_path):

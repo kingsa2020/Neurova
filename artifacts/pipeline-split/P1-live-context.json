@@ -1,0 +1,94 @@
+{
+  "created_at": "2026-11-28T22:29:49.746351+00:00",
+  "scenario": "context",
+  "ok": true,
+  "failures": [],
+  "statuses": {
+    "context": {
+      "developer_index": 4,
+      "window_index": 6,
+      "envelope": {
+        "memories": "[记忆] MEM_MARK",
+        "time": "2026年11月29日 06:29\n季节:秋"
+      }
+    }
+  },
+  "startup_error_count": 0,
+  "unexpected_error_count": 0,
+  "expected_error_matches": 0,
+  "data_root": "C:\\Users\\xccoo\\AppData\\Local\\Temp\\neurovaPipelineSplit-9d73utty",
+  "resolved_roots": {
+    "data": "C:\\Users\\xccoo\\AppData\\Local\\Temp\\neurovaPipelineSplit-9d73utty",
+    "workspace": "C:\\Users\\xccoo\\AppData\\Local\\Temp\\neurovaPipelineSplit-9d73utty",
+    "cost": "C:\\Users\\xccoo\\AppData\\Local\\Temp\\neurovaPipelineSplit-9d73utty\\llm_cost.db",
+    "rsi": "C:\\Users\\xccoo\\AppData\\Local\\Temp\\neurovaPipelineSplit-9d73utty\\evolution\\rsi_receipts.jsonl",
+    "evolution": "C:\\Users\\xccoo\\AppData\\Local\\Temp\\neurovaPipelineSplit-9d73utty\\evolution\\rsi_rollback.json"
+  },
+  "external_roots_before": {
+    "repo_data": "42df180d4b2fbfeea7d50b4eba40845421c73fa70899ef15d45b6c446a24b76e",
+    "repo_agent_workspaces": "49585b7b3a69d89374b3e6014b0ecebcec4eac8563948fdb3b35679704963b87"
+  },
+  "external_roots_after": {
+    "repo_data": "42df180d4b2fbfeea7d50b4eba40845421c73fa70899ef15d45b6c446a24b76e",
+    "repo_agent_workspaces": "49585b7b3a69d89374b3e6014b0ecebcec4eac8563948fdb3b35679704963b87"
+  },
+  "external_writers_before": [
+    {
+      "pid": 17580,
+      "name": "python.exe",
+      "created_at": 1795796836.906032,
+      "cwd": "E:\\Projects\\Neurova",
+      "data_root": "E:\\Projects\\Neurova\\data",
+      "workspace_root": "E:\\Projects\\Neurova\\data",
+      "cmdline": [
+        "C:\\Users\\xccoo\\AppData\\Local\\Programs\\Python\\Python312\\python.exe",
+        "E:\\Projects\\Neurova\\start_server.py"
+      ]
+    },
+    {
+      "pid": 21404,
+      "name": "python.exe",
+      "created_at": 1795796836.8819869,
+      "cwd": "E:\\Projects\\Neurova",
+      "data_root": "E:\\Projects\\Neurova\\data",
+      "workspace_root": "E:\\Projects\\Neurova\\data",
+      "cmdline": [
+        "E:\\Projects\\Neurova\\.venv\\Scripts\\python.exe",
+        "E:\\Projects\\Neurova\\start_server.py"
+      ]
+    }
+  ],
+  "external_writers_after": [
+    {
+      "pid": 17580,
+      "name": "python.exe",
+      "created_at": 1795796836.906032,
+      "cwd": "E:\\Projects\\Neurova",
+      "data_root": "E:\\Projects\\Neurova\\data",
+      "workspace_root": "E:\\Projects\\Neurova\\data",
+      "cmdline": [
+        "C:\\Users\\xccoo\\AppData\\Local\\Programs\\Python\\Python312\\python.exe",
+        "E:\\Projects\\Neurova\\start_server.py"
+      ]
+    },
+    {
+      "pid": 21404,
+      "name": "python.exe",
+      "created_at": 1795796836.8819869,
+      "cwd": "E:\\Projects\\Neurova",
+      "data_root": "E:\\Projects\\Neurova\\data",
+      "workspace_root": "E:\\Projects\\Neurova\\data",
+      "cmdline": [
+        "E:\\Projects\\Neurova\\.venv\\Scripts\\python.exe",
+        "E:\\Projects\\Neurova\\start_server.py"
+      ]
+    }
+  ],
+  "external_root_changes": {},
+  "external_changed_paths": [],
+  "attributed_external_changes": [],
+  "unattributed_external_changes": [],
+  "process_reaped": true,
+  "python": "E:\\Projects\\Neurova\\.venv\\Scripts\\python.exe",
+  "finished_at": "2026-11-28T22:30:04.661677+00:00"
+}

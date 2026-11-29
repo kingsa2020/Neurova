@@ -223,8 +223,8 @@ class TestKeyVocabularyIsDefinedOnce:
     def testValuePositionIsNotMistakenForAKeyUse(self):
         """反向对照：`metadata={"type": "voice_context"}` 是 ContextInput 的类型值，不是键——
         把它算成命中，守卫就会一边假红一边逼人把代码改成绕开判据。"""
-        src = (NEUROVA / "context" / "orchestrator.py").read_text(encoding="utf-8", errors="replace")
-        assert '"type": "voice_context"' in src, "锚定形状变了，先修这格"
+        src = (NEUROVA / "context" / "orchestrator_assembly.py").read_text(encoding="utf-8", errors="replace")
+        assert "metadata={'type': 'voice_context'}" in src, "锚定形状变了，先修这格"
         assert not self._keySitesIn(NEUROVA / "context" / "orchestrator.py"), (
             "orchestrator 里出现了键位使用——那才是真该收口的地方")
 
@@ -256,9 +256,9 @@ class TestTheWholeSeamIsOnePiece:
         assert VOICE_CONTEXT_KEY in out.metadata, "运行时没写下这份上下文"
 
         precheckSrc = (NEUROVA / "channels" / "voice_precheck.py").read_text(encoding="utf-8", errors="replace")
-        pipelineSrc = (NEUROVA / "agent" / "chat_pipeline.py").read_bytes().decode("utf-8", errors="replace")
+        pipelineSrc = (NEUROVA / "agent" / "chat_retrieval.py").read_bytes().decode("utf-8", errors="replace")
         assert re.search(r"metadata\[VOICE_CONTEXT_KEY\]", precheckSrc), "写侧不是通过常量写的"
         assert re.search(r"ctx\.metadata\.get\(\s*VOICE_CONTEXT_KEY\s*\)", pipelineSrc), "读侧不是通过常量读的"
-        for src, where in ((precheckSrc, "voice_precheck"), (pipelineSrc, "chat_pipeline")):
+        for src, where in ((precheckSrc, "voice_precheck"), (pipelineSrc, "chat_retrieval")):
             assert re.search(r"from neurova\.voice_context_module import [^\n]*VOICE_CONTEXT_KEY", src), (
                 f"{where} 没引唯一定义的键名")

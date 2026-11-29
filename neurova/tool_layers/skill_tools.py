@@ -171,7 +171,7 @@ class SkillToolsMixin:
         try:
             _uid, _aid = self._agent_identity()
             _agent_id = str(_aid or "default")
-            from neurova.context.orchestrator import _VECTOR_CACHES
+            from neurova.context.orchestrator_tools import _VECTOR_CACHES
             from neurova.skills.skill_semantics import SkillVectorCache
             from neurova.core import vector_math
             from neurova.skills.skill_semantics import skill_semantic_text

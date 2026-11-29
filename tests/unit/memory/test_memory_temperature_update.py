@@ -231,7 +231,9 @@ class TestPostChatPipelineTemperatureIntegration:
         """process 方法应包含温度更新步骤"""
         # 验证 process 方法源码包含温度更新
         import inspect
-        source = inspect.getsource(PostChatPipeline.process)
+        from neurova.post_chat_core import PostChatCoreMixin
+
+        source = inspect.getsource(PostChatCoreMixin.process)
         assert "_step_update_memory_temperature" in source
 
 

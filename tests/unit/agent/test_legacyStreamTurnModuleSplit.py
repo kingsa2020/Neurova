@@ -19,7 +19,7 @@ import io
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
-PIPELINE = PROJECT_ROOT / "neurova" / "agent" / "chat_pipeline.py"
+PIPELINE = PROJECT_ROOT / "neurova" / "agent" / "chat_llm.py"
 LEGACY_TURN = PROJECT_ROOT / "neurova" / "agent" / "legacy_stream_turn.py"
 
 
@@ -36,10 +36,8 @@ class TestReadLoopLivesInItsOwnModule:
     def testPipelineOnlyAssembles(self):
         src = io.open(PIPELINE, encoding="utf-8").read()
         start = src.index("    async def _call_legacy_stream")
-        # 边界＝下一个真实方法定义。旧边界（@staticmethod _raise_for_llm_error_dict）
-        # 随 ed49a0d4 删除分类方法而悬空——分类器已单源到 BaseAgentLoop（见
-        # test_legacyStreamErrorClassification.testPipelineHoldsNoSecondClassifier）。
-        end = src.index("    async def _auto_checkpoint")
+        # 边界＝真实 owner 文件末尾；_call_legacy_stream 是 chat_llm 的最后一个方法。
+        end = len(src)
         body = src[start:end]
         assert "consumeLegacyStream" in body, "装配点没有接上独立模块"
         # 装配点必须把错误分类口径指到单源分类器：legacy_stream_turn 的

@@ -348,7 +348,7 @@ class TestProductionWiringIsOnThePath:
         # 不写死盘符+项目名（TestNoHardcodedDevMachinePaths 逐行扫 tests/**/*.py）
         _root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(
             os.path.dirname(os.path.abspath(__file__))))))
-        path = os.path.join(_root, "neurova", "post_chat_pipeline.py")
+        path = os.path.join(_root, "neurova", "post_chat_rsi.py")
         with io.open(path, encoding="utf-8") as fh:
             src = fh.read()
         tree = parseSource(src)

@@ -77,9 +77,9 @@ class TestRenderDirectoryBudget:
         """orchestrator 目录渲染与 tool_search 共用同一 env 预算源。"""
         import inspect
 
-        from neurova.context import orchestrator
+        from neurova.context import orchestrator_tools
 
         monkeypatch.setenv("NEUROVA_TOOL_SEARCH_BUDGET", "7777")
-        src = inspect.getsource(orchestrator)
-        assert "get_directory_budget" in src, "orchestrator 未接入共享预算源（仍硬编码 18000）"
+        src = inspect.getsource(orchestrator_tools)
+        assert "get_directory_budget" in src, "orchestrator_tools 未接入共享预算源（仍硬编码 18000）"
         monkeypatch.delenv("NEUROVA_TOOL_SEARCH_BUDGET")

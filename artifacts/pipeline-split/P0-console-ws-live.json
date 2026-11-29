@@ -1,0 +1,41 @@
+{
+  "created_at": "2026-11-28T21:45:41.204010+00:00",
+  "scenario": "console_ws",
+  "ok": true,
+  "failures": [],
+  "statuses": {
+    "health": "ok",
+    "login": "ok",
+    "console_ws": {
+      "type": "pong",
+      "timestamp": 1795902351.483424
+    },
+    "startup_error_count": 0,
+    "unexpected_error_count": 0,
+    "expected_error_matches": 0,
+    "known_baseline_errors": [],
+    "process_reaped": true
+  },
+  "startup_error_count": 0,
+  "unexpected_error_count": 0,
+  "expected_error_matches": 0,
+  "data_root": "C:\\Users\\xccoo\\AppData\\Local\\Temp\\neurovaPipelineSplit-fgfa0geo",
+  "resolved_roots": {
+    "data": "C:\\Users\\xccoo\\AppData\\Local\\Temp\\neurovaPipelineSplit-fgfa0geo",
+    "workspace": "C:\\Users\\xccoo\\AppData\\Local\\Temp\\neurovaPipelineSplit-fgfa0geo",
+    "cost": "C:\\Users\\xccoo\\AppData\\Local\\Temp\\neurovaPipelineSplit-fgfa0geo\\llm_cost.db",
+    "rsi": "C:\\Users\\xccoo\\AppData\\Local\\Temp\\neurovaPipelineSplit-fgfa0geo\\evolution\\rsi_receipts.jsonl",
+    "evolution": "C:\\Users\\xccoo\\AppData\\Local\\Temp\\neurovaPipelineSplit-fgfa0geo\\evolution\\rsi_rollback.json"
+  },
+  "external_roots_before": {
+    "repo_data": "30887b0762b14be47cc086d7a06094ec9d21697068fe2891532f2b5642f43c75",
+    "repo_agent_workspaces": "2a84a74aca6b133fea694ad39fdf9556332d3fb230d32f4276053ed66936e35b"
+  },
+  "external_roots_after": {
+    "repo_data": "30887b0762b14be47cc086d7a06094ec9d21697068fe2891532f2b5642f43c75",
+    "repo_agent_workspaces": "2a84a74aca6b133fea694ad39fdf9556332d3fb230d32f4276053ed66936e35b"
+  },
+  "process_reaped": true,
+  "python": "E:\\Projects\\Neurova\\.venv\\Scripts\\python.exe",
+  "finished_at": "2026-11-28T21:45:53.861497+00:00"
+}

@@ -74,7 +74,7 @@ class TestInjectionHasOneImplementation:
 
     def testOrchestratorCallsTheSourceInsteadOfRebuilding(self):
         """现役两条分支都必须改指它——按调用形状判，不按注释判。"""
-        src = (NEUROVA / "context" / "orchestrator.py").read_text(encoding="utf-8", errors="replace")
+        src = (NEUROVA / "context" / "orchestrator_assembly.py").read_text(encoding="utf-8", errors="replace")
         calls = len(re.findall(r"\bvoiceContextLines\(", src))
         assert calls >= 2, f"orchestrator 里对唯一实现的调用只有 {calls} 处，两条分支没收口"
 

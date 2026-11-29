@@ -81,6 +81,17 @@ layers:
     - conversation_context
     - session_title
     - post_chat_pipeline
+    - post_chat_contracts
+    - post_chat_core
+    - post_chat_evolution
+    - post_chat_experience
+    - post_chat_memory
+    - post_chat_reflection
+    - post_chat_response
+    - post_chat_rsi
+    - post_chat_session
+    - contracts
+    - remote_exec
     - checkpoints
     - recovery
     - execution_engine
@@ -104,6 +115,7 @@ layers:
     - api
     - admin
     - channels
+    - device_bridge
     - aigc_studio
     - analytics
     - tunnel

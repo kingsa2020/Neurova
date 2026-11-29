@@ -32,6 +32,9 @@ from neurova.context.compression_economics import (
 REPO_ROOT = Path(__file__).resolve().parents[3]
 #: 扫描根单点（必须是模块级：函数内的局部名会被面自证棘轮解成动态值，那档就静默掉出它的面）。
 NEUROVA = REPO_ROOT / "neurova"
+ORCHESTRATOR_SOURCES = [NEUROVA / "context" / "orchestrator.py"] + sorted(
+    (NEUROVA / "context").glob("orchestrator_*.py")
+)
 
 
 def _verdict(**overrides):
@@ -353,20 +356,20 @@ class TestWiringAndStaticGuards:
             if re.search(r"^def evaluateCompressionEconomics", p.read_text(encoding="utf-8"), re.M)
         ]
         assert [p.name for p in hits] == ["compression_economics.py"], hits
-        for rel in ("neurova/context/injector.py", "neurova/context/orchestrator.py"):
-            src = (REPO_ROOT / rel).read_text(encoding="utf-8")
-            assert re.search(r"^\s*cost\s*=\s*foldable", src, re.M) is None, rel
+        for source_path in ORCHESTRATOR_SOURCES:
+            src = source_path.read_text(encoding="utf-8")
+            assert re.search(r"^\s*cost\s*=\s*foldable", src, re.M) is None, source_path
 
     def testEconomicsGateUsesOnlySharedTokenEstimator(self):
         """静态守卫：判据链路里不得出现第二处 token 估算实现。"""
-        for rel in (
-            "neurova/context/injector.py",
-            "neurova/context/orchestrator.py",
-            "neurova/context/compression_economics.py",
-        ):
-            src = (REPO_ROOT / rel).read_text(encoding="utf-8")
+        for source_path in [
+            NEUROVA / "context" / "injector.py",
+            *ORCHESTRATOR_SOURCES,
+            NEUROVA / "context" / "compression_economics.py",
+        ]:
+            src = source_path.read_text(encoding="utf-8")
             for pattern in (r"len\([^)]*\)\s*//\s*4", r"len\([^)]*\)\s*\*\s*1\.5", r"chars_per_token\s*\*"):
-                assert re.search(pattern, src) is None, f"{rel} 命中就地近似：{pattern}"
+                assert re.search(pattern, src) is None, f"{source_path} 命中就地近似：{pattern}"
 
     def testEconomicsSwitchIsDeclaredInGovernanceDefaults(self):
         """开关并入既有治理事实源，默认关 ⇒ 现网行为零变更。"""
@@ -471,7 +474,7 @@ class TestBothEntryPointsShareOneGate:
         from neurova.context.orchestrator import ContextOrchestrator
 
         assert hasattr(ContextOrchestrator, "_poolEconomicsAllows")
-        src = (REPO_ROOT / "neurova/context/orchestrator.py").read_text(encoding="utf-8")
+        src = (REPO_ROOT / "neurova/context/orchestrator_budget.py").read_text(encoding="utf-8")
         assert "evaluateCompressionEconomics" in src, "池分支必须消费同一份判据"
         assert re.search(r"^def evaluateCompressionEconomics", src, re.M) is None, (
             "池分支不得自带第二份判据实现"
@@ -479,14 +482,14 @@ class TestBothEntryPointsShareOneGate:
 
     def testPoolBranchReadsSameGovernanceSwitch(self):
         """池分支开关与非池分支读同一个治理键（单源，不新开开关）。"""
-        src = (REPO_ROOT / "neurova/context/orchestrator.py").read_text(encoding="utf-8")
+        src = (REPO_ROOT / "neurova/context/orchestrator_budget.py").read_text(encoding="utf-8")
         assert '"compression_economics_enabled"' in src
         injector_src = (REPO_ROOT / "neurova/context/injector.py").read_text(encoding="utf-8")
         assert '"compression_economics_enabled"' in injector_src
 
     def testPoolEnvelopeCompressionEmitsDiscardReadout(self):
         """池分支弃封同样出账：`report` 必须在池侧被接上（不许只有非池出账）。"""
-        src = (REPO_ROOT / "neurova/context/orchestrator.py").read_text(encoding="utf-8")
+        src = (REPO_ROOT / "neurova/context/orchestrator_assembly.py").read_text(encoding="utf-8")
         assert "report=_discard_report" in src, "池分支弃封未出账 = 同一块静默缺口留在另一条路上"
 
     def testBuilderPathAlsoPassesTheGate(self):

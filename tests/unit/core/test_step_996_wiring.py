@@ -14,6 +14,7 @@ import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from neurova.post_chat_pipeline import PostChatPipeline, StepStatus
+from neurova.post_chat_core import PostChatCoreMixin
 
 
 class TestStep996Wiring:
@@ -30,7 +31,7 @@ class TestStep996Wiring:
         # 创建一个最小化的 pipeline 实例用于检查 process() 源码
         import inspect
 
-        source = inspect.getsource(PostChatPipeline.process)
+        source = inspect.getsource(PostChatCoreMixin.process)
         # BUG: 当前 process() 中没有调用 _step_extract_conversation_rules
         assert "_step_extract_conversation_rules" in source, (
             "process() 必须调用 _step_extract_conversation_rules (Step 9.96), "
@@ -47,7 +48,7 @@ class TestStep996Wiring:
         """
         import inspect
 
-        source = inspect.getsource(PostChatPipeline.process)
+        source = inspect.getsource(PostChatCoreMixin.process)
         idx_995 = source.find("_step_version_snapshot")
         idx_996 = source.find("_step_extract_conversation_rules")
 

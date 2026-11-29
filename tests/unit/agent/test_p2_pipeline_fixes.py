@@ -37,7 +37,7 @@ class TestChatPipelineTokenCountPrecedence:
     def _get_total_tokens_expr(self):
         from neurova.agent.chat_pipeline import ChatPipeline
 
-        source = textwrap.dedent(inspect.getsource(ChatPipeline))
+        source = textwrap.dedent(inspect.getsource(ChatPipeline._step_post_processing))
         tree = parseSource(source)
         # 锚点=估算条件表达式（len(input)+len(reply) if reply else len(input)）。
         # 精确记账引入了更靠前的 `total_tokens = 0` 初始化，第一个赋值不再是它。

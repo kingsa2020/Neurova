@@ -1,0 +1,10 @@
+{
+  "created_at": "2026-11-28T22:54:50.851578+00:00",
+  "python": "E:\\Projects\\Neurova\\.venv\\Scripts\\python.exe",
+  "files": {
+    "neurova/context/orchestrator_assembly.py": {
+      "exists": true,
+      "sha256": "f0c62808a6fc4611870f79c0dfd3f50f31b275c04985a3fe544266cc755c0286"
+    }
+  }
+}

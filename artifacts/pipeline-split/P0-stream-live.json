@@ -1,0 +1,51 @@
+{
+  "created_at": "2026-11-28T21:42:55.327050+00:00",
+  "scenario": "stream",
+  "ok": true,
+  "failures": [],
+  "statuses": {
+    "health": "ok",
+    "login": "ok",
+    "stream": {
+      "start": [
+        {
+          "request_id": "00ce15ac-b82a-4cc9-9cf0-7da5604624ab",
+          "session_id": "pipeline-stream-7534e10e3b214c6ba021882503375a3d"
+        }
+      ],
+      "content_length": 345,
+      "done": {
+        "request_id": "00ce15ac-b82a-4cc9-9cf0-7da5604624ab"
+      }
+    },
+    "startup_error_count": 0,
+    "unexpected_error_count": 0,
+    "expected_error_matches": 1,
+    "known_baseline_errors": [
+      "Failed to save trace"
+    ],
+    "process_reaped": true
+  },
+  "startup_error_count": 0,
+  "unexpected_error_count": 0,
+  "expected_error_matches": 1,
+  "data_root": "C:\\Users\\xccoo\\AppData\\Local\\Temp\\neurovaPipelineSplit-tem7gcj5",
+  "resolved_roots": {
+    "data": "C:\\Users\\xccoo\\AppData\\Local\\Temp\\neurovaPipelineSplit-tem7gcj5",
+    "workspace": "C:\\Users\\xccoo\\AppData\\Local\\Temp\\neurovaPipelineSplit-tem7gcj5",
+    "cost": "C:\\Users\\xccoo\\AppData\\Local\\Temp\\neurovaPipelineSplit-tem7gcj5\\llm_cost.db",
+    "rsi": "C:\\Users\\xccoo\\AppData\\Local\\Temp\\neurovaPipelineSplit-tem7gcj5\\evolution\\rsi_receipts.jsonl",
+    "evolution": "C:\\Users\\xccoo\\AppData\\Local\\Temp\\neurovaPipelineSplit-tem7gcj5\\evolution\\rsi_rollback.json"
+  },
+  "external_roots_before": {
+    "repo_data": "30887b0762b14be47cc086d7a06094ec9d21697068fe2891532f2b5642f43c75",
+    "repo_agent_workspaces": "2a84a74aca6b133fea694ad39fdf9556332d3fb230d32f4276053ed66936e35b"
+  },
+  "external_roots_after": {
+    "repo_data": "30887b0762b14be47cc086d7a06094ec9d21697068fe2891532f2b5642f43c75",
+    "repo_agent_workspaces": "2a84a74aca6b133fea694ad39fdf9556332d3fb230d32f4276053ed66936e35b"
+  },
+  "process_reaped": true,
+  "python": "E:\\Projects\\Neurova\\.venv\\Scripts\\python.exe",
+  "finished_at": "2026-11-28T21:43:36.158562+00:00"
+}

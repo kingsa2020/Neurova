@@ -1,0 +1,5 @@
+[收录门] tests/unit/context/test_orchestrator_layout.py：单跑全绿，放行收录
+[收录门] tests/unit/agent/test_chat_pipeline_layout.py：单跑全绿，放行收录
+[收录门] tests/unit/agent/test_post_chat_pipeline_layout.py：单跑全绿，放行收录
+[收录门] tests/unit/agent/test_pipeline_split_ab.py：单跑全绿，放行收录
+[收录门] tests/unit/agent/test_pipeline_split_live.py：单跑全绿，放行收录

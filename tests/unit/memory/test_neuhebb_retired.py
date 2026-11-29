@@ -23,11 +23,21 @@ RETIRED_MODULES = (
     "neurova.cognitive_layers.memory_layer.neurova_hebb",
 )
 
-FACE_SOURCES = (
+REPO_ROOT = Path(__file__).resolve().parents[3]
+PIPELINE_PATTERNS = (
     "neurova/agent_core.py",
     "neurova/agent/chat_pipeline.py",
+    "neurova/agent/chat_*.py",
     "neurova/post_chat_pipeline.py",
+    "neurova/post_chat_*.py",
 )
+
+
+def _pipelineSources():
+    paths = set()
+    for pattern in PIPELINE_PATTERNS:
+        paths.update(REPO_ROOT.glob(pattern))
+    return sorted(paths)
 
 
 @pytest.mark.parametrize("module", RETIRED_MODULES)
@@ -37,15 +47,19 @@ def test_retired_module_no_longer_exists(module):
     )
 
 
-@pytest.mark.parametrize("relpath", FACE_SOURCES)
-def test_pipeline_faces_carry_no_evocode_remains(relpath):
+@pytest.mark.parametrize(
+    "source",
+    _pipelineSources(),
+    ids=lambda path: path.relative_to(REPO_ROOT).as_posix(),
+)
+def test_pipeline_faces_carry_no_evocode_remains(source):
     """三条管线面不得残留**复活码痕**（导入/类名/装配属性/步骤名/API 名）。
 
     不查裸词 "hebb"——退役说明注释里提到被退役对象名是正当的；
     守卫钉的是"能跑起来的复活"。
     """
-    repo_root = Path(__file__).resolve().parents[3]
-    source = (repo_root / relpath).read_text(encoding="utf-8").lower()
+    relpath = source.relative_to(REPO_ROOT).as_posix()
+    text = source.read_text(encoding="utf-8").lower()
     revival_tokens = (
         "neuhebbmanager",
         "neuhebbconfig",
@@ -59,7 +73,7 @@ def test_pipeline_faces_carry_no_evocode_remains(relpath):
         "search_neurova_hebbs",
     )
     for token in revival_tokens:
-        assert token not in source, (
+        assert token not in text, (
             "%s 仍残留复活码痕 %r——NeuHebb 已整体退役，不得复活" % (relpath, token)
         )
 

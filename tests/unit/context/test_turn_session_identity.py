@@ -53,7 +53,7 @@ from tests.ast_scan import parseSource
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-ORCHESTRATOR_SOURCE = PROJECT_ROOT / "neurova" / "context" / "orchestrator.py"
+ORCHESTRATOR_SOURCE = PROJECT_ROOT / "neurova" / "context" / "orchestrator_assembly.py"
 
 
 @pytest.fixture(autouse=True)

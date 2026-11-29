@@ -29,12 +29,12 @@ def test_behaviorRulesHeaderIsDeclaredOnceAndConsumedByName():
     # 带结尾引号的匹配会当场失明（本判据第一次写就这样假绿过一次）。
     holders = [name for name, text in sources.items() if "## 行为规则" in text]
     assert holders == ["rules_sections.py"], f"标题字面量出现处 {holders}，应只在单源常量里"
-    for consumer in ("orchestrator.py", "builder.py"):
+    for consumer in ("orchestrator_prompt.py", "builder.py"):
         assert "BEHAVIOR_RULES_HEADER" in sources[consumer], f"{consumer} 未引用单源常量"
 
 
 def test_skillCatalogHintIsDeclaredOnceAndUsedByBothBranches():
-    source = (_CTX / "orchestrator.py").read_text(encoding="utf-8")
+    source = (_CTX / "orchestrator_prompt.py").read_text(encoding="utf-8")
     assert source.count("显式调用完整内容") == 1, "技能目录提示语有自己的第二份字面量"
     assert source.count("SKILL_CATALOG_HINT") >= 3, (
         "常量至少应被两条分支各引用一次（定义 1 处 + 使用 2 处）"

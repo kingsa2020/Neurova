@@ -74,7 +74,7 @@ class TestSandboxRootSingleSource:
     # 命中行数由命令重跑生成并在此比对：行数变了说明清单结构变了，必须重新逐条给结论，
     # 不许靠"文件在集合里"整体放行（原先的写法正是整文件放行，等于其余入口不写理由）。
     ENTRY_LEDGER = {
-        "neurova/tool_executor.py": (
+        "neurova/tool_layers/skill_tools.py": (
             1, "咽喉自身实现（`execute_skill_tool` 是唯一执行缝），保留",
         ),
         "neurova/tool_layers/tool_router.py": (

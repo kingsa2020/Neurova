@@ -51,26 +51,30 @@ WIRING_CHECKS = {
         "version_after",                    # 回滚校验
         "config.setdefault",                # revisions 追加
     ],
-    "neurova/post_chat_pipeline.py": [
+    "neurova/post_chat_rsi.py": [
+        "skill_service=skill_service",      # 进化与维护共用同一 service
+        'state["skill_service"] = skill_service\n            # 判据升级',  # 创建后回写，维护不得收 None
+    ],
+    "neurova/post_chat_evolution.py": [
         "apply_improvement",                # 提案走 apply
         "skill_service=skill_service",      # genetic 注册持久化
     ],
     "neurova/evolution/evolution_facade.py": [
         "get_top_patterns(k=top_n)",        # C4 透传
     ],
-    "neurova/context/orchestrator.py": [
+    "neurova/context/orchestrator_reflection.py": [
+        "def dedupe_experience_sources",    # D1
+    ],
+    "neurova/context/orchestrator_tools.py": [
         "def render_tools_description",     # A1/A4
         "def _apply_visibility_gate",       # A2
-        "def dedupe_experience_sources",    # D1
         "model_invocable",                  # B2
         "def _apply_tool_search_compaction",  # A6
         "tool_search_directory",            # X1 修复
         "NEUROVA_HIDE_DEGRADED_TOOLS",      # A2 门控
     ],
-    "neurova/tool_executor.py": [
+    "neurova/tool_layers/skill_tools.py": [
         "deps_warning",                     # B3 依赖声明
-        "handle_control_tool",              # A6 拦截
-        "has_grant",                        # E3 授权短路
     ],
     "neurova/evolution/skill_encapsulation.py": [
         "_review_gate",                     # C10 评审闸
@@ -89,12 +93,24 @@ WIRING_CHECKS = {
     "neurova/evolution/rsi/integration_manager.py": [
         "def _write_optimization_receipt",  # C12
     ],
-    "neurova/agent/chat_pipeline.py": [
-        "redact_tool_messages_for_channel",  # E2
+    "neurova/agent/chat_preflight.py": [
         "def _check_command_dispatch",       # B4
+        'metadata["command_dispatched"]',    # X4 写入轮次态
+    ],
+    "neurova/agent/chat_tooling.py": [
+        'metadata.get("command_dispatched")',  # X4 防同一输入二次执行
+    ],
+    "neurova/agent/chat_retrieval.py": [
         "def _active_memory_escalation",     # D3
-        'metadata.get("command_dispatched")',  # X4 ctx 轮次态
         "_is_past_seeking",                  # D3 判据
+    ],
+    "neurova/agent/chat_llm.py": [
+        "from neurova.security.privacy_gate import redact_tool_messages_for_channel",  # E2 导入
+        "redact_tool_messages_for_channel",  # E2 非流式出口
+    ],
+    "neurova/agent/chat_streaming.py": [
+        "from neurova.security.privacy_gate import redact_tool_messages_for_channel",  # E2 导入
+        "redact_tool_messages_for_channel",  # E2 流式出口
     ],
     "neurova/security/privacy_gate.py": [
         "def redact_tool_messages_for_channel",
@@ -106,7 +122,11 @@ WIRING_CHECKS = {
     ],
     "neurova/security/mcp_grants.py": [
         "def mint_grant",                    # E3
+        "def has_grant",                     # E3 授权短路
         "def parse_mcp_tool_name",
+    ],
+    "neurova/tool_layers/tool_executor_impl.py": [
+        "get_tool_grant_store().has_grant(*mcp_parts)",  # E3 真实授权短路调用
     ],
     "neurova/api/endpoints/governance.py": [
         "mint_grant",                        # E3 铸造点
@@ -123,17 +143,43 @@ WIRING_CHECKS = {
 }
 
 
+def _assertWiringSignatures(content, signatures, rel_path="<memory>"):
+    for sig in signatures:
+        assert sig in content, (
+            f"接线签名丢失（疑似被并行覆盖）: {rel_path} :: {sig!r}——"
+            "请先核对接线契约后再决定恢复或更新"
+        )
+
+
 @pytest.mark.parametrize("rel_path,signatures", sorted(WIRING_CHECKS.items()))
 def test_wiring_signatures_alive(rel_path, signatures):
     """闭环传动轴签名存活：任何覆盖/回滚在此变红。"""
     path = REPO / rel_path
     assert path.exists(), f"文件缺失（被删除？）: {rel_path}"
     content = path.read_text(encoding="utf-8")
-    for sig in signatures:
-        assert sig in content, (
-            f"接线签名丢失（疑似被并行覆盖）: {rel_path} :: {sig!r}——"
-            "请先核对接线契约后再决定恢复或更新"
-        )
+    _assertWiringSignatures(content, signatures, rel_path)
+
+
+def test_wiring_guard_rejects_removed_grant_call():
+    """反向锁：只删真实调用、保留 has_grant 定义，守卫也必须失败。"""
+    content = (REPO / "neurova/tool_layers/tool_executor_impl.py").read_text(encoding="utf-8")
+    signature = "get_tool_grant_store().has_grant(*mcp_parts)"
+    assert signature in content
+    removed = content.replace(signature, "")
+    with pytest.raises(AssertionError):
+        _assertWiringSignatures(removed, [signature])
+
+
+def test_wiring_guard_rejects_removed_streaming_redaction_import():
+    """反向锁：只删导入、保留同名调用，不得靠调用子串冒充接线完整。"""
+    content = (REPO / "neurova/agent/chat_streaming.py").read_text(encoding="utf-8")
+    import_signature = (
+        "from neurova.security.privacy_gate import redact_tool_messages_for_channel"
+    )
+    assert import_signature in content
+    removed = content.replace(import_signature, "")
+    with pytest.raises(AssertionError):
+        _assertWiringSignatures(removed, WIRING_CHECKS["neurova/agent/chat_streaming.py"])
 
 
 def test_dead_a_version_stays_deleted():

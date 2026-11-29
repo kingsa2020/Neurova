@@ -24,7 +24,7 @@ from pathlib import Path
 from tests.ast_scan import parseSource
 
 REPO = Path(__file__).resolve().parents[3]
-TOOL_EXECUTOR = REPO / "neurova" / "tool_executor.py"
+TOOL_EXECUTOR = REPO / "neurova" / "tool_layers" / "tool_executor_impl.py"
 A18_FILE = REPO / "tests" / "unit" / "tools" / "test_a18_tool_engine_eager_init_regression.py"
 
 #: 内层引擎在 ToolExecutor 上的挂载点名字——那一档拆掉后，这些一个都不许留。

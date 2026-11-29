@@ -72,7 +72,7 @@ if str(PROJECT_ROOT) not in sys.path:
 from tests import ast_scan
 from tests.ast_scan import parseSource
 MANUAL_ROOT = PROJECT_ROOT / "tests" / "manual"
-ORCHESTRATOR = PROJECT_ROOT / "neurova" / "context" / "orchestrator.py"
+ORCHESTRATOR_RUNTIME = PROJECT_ROOT / "neurova" / "context" / "orchestrator_runtime.py"
 
 #: 把「落点」交给生产装配面的构造调用（出现其一即须注入数据根）。
 _DATA_ROOT_CONSUMERS = (
@@ -226,7 +226,7 @@ def _healthKeyDomain() -> set[str]:
     按源码解析而不是实例化编排器取键 —— 判据要的是"生产声明了哪些键"，
     实例化会把判据变成 runtime 行为测试，且 `__new__` 直构路径本身就有降级分支。
     """
-    source = ORCHESTRATOR.read_text(encoding="utf-8")
+    source = ORCHESTRATOR_RUNTIME.read_text(encoding="utf-8")
     marker = 'return {\n            "ledger"'
     start = source.find(marker)
     assert start != -1, "未找到 `_emptyContextHealth()` 的返回值字面量（判据需同步）"

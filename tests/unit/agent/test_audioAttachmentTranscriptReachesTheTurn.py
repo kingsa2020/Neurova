@@ -118,7 +118,7 @@ def test_audioIsNotReadThroughTextExtractor(monkeypatch):
 
 def test_transcriptWriterUsesTheSingleKeyNotALiteral():
     """写侧必须引 `VOICE_CONTEXT_KEY` 常量，不重拼字面量（重拼就是第三份词汇）。"""
-    source = pathlib.Path("neurova/agent/chat_pipeline.py").read_text(encoding="utf-8")
+    source = pathlib.Path("neurova/agent/chat_attachments.py").read_text(encoding="utf-8")
     tree = parseSource(source)
     literals: list[str] = []
     for node in ast.walk(tree):

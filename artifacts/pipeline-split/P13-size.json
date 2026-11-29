@@ -1,0 +1,11 @@
+{
+  "facades": {
+    "neurova/context/orchestrator.py": {"lines": 332, "bytes": 13621, "goal_lines": 450},
+    "neurova/agent/chat_pipeline.py": {"lines": 346, "bytes": 14722, "goal_lines": 500},
+    "neurova/post_chat_pipeline.py": {"lines": 423, "bytes": 18471, "goal_lines": 700}
+  },
+  "mixin_count": 28,
+  "max_mixin": {"path": "neurova/context/orchestrator_window.py", "lines": 671},
+  "all_mixins_within_800_lines": true,
+  "production_loc": {"added": 11685, "deleted": 11660, "net": 25}
+}

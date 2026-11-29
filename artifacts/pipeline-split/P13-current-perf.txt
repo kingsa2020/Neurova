@@ -1,0 +1,22 @@
+2026-11-29 08:32:51,375 - neurova.core.thread_pool - DEBUG - ThreadPoolManager 初始化: max_workers=None
+2026-11-29 08:32:51,375 - neurova.core.thread_pool - DEBUG - 创建共享线程池: name=perf-probe max_workers=2
+========================================================================
+性能回归门禁
+========================================================================
+
+[import-budget]
+  {"neurova.core.metrics": 93.75, "neurova.core.metrics::elapsed_ms": 150.367, "neurova.core.metrics::sideEffects": [], "neurova.post_chat_pipeline": 93.75, "neurova.post_chat_pipeline::elapsed_ms": 113.887, "neurova.post_chat_pipeline::sideEffects": [], "_total_ms": 187.5}
+
+[pipeline-step-metric]
+  {"iterations": 2000, "elapsed_ms": 0.0, "per_step_us": 0.0}
+
+[shared-thread-pool]
+  {"iterations": 1000, "distinct_pools": 1, "elapsed_ms": 0.0}
+
+[mock-metrics-gate]
+  {"retired": true}
+
+[hot-path-file-size]
+  {"neurova/post_chat_pipeline.py": 18471, "neurova/agent/chat_pipeline.py": 14722, "neurova/tool_executor.py": 759}
+
+✅ 性能门禁通过

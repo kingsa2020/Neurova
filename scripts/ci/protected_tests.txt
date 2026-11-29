@@ -69,6 +69,11 @@ tests/unit/ci/test_scanCriterionMustProveItsOwnSurfaceRatchet.py
 tests/unit/test_ci_npc_config_guard.py
 # Issue #55 性能/资源优化：PostChatPipeline 尾延迟 + 可观测性
 tests/unit/agent/test_post_chat_p0_latency_observability.py
+# 三大管线拆分常驻契约：公共接口/状态 owner、尺寸棘轮、可恢复 A/B 与真实活验判据。
+tests/unit/agent/test_chat_pipeline_layout.py
+tests/unit/agent/test_post_chat_pipeline_layout.py
+tests/unit/agent/test_pipeline_split_ab.py
+tests/unit/agent/test_pipeline_split_live.py
 # 评测/只读轮（save_memory=False）不得写技能漏斗账本、不得触发 RSI 迭代（票面 2026-10-09 D3）。
 # 判据打在整条 process() 的外部可观察写入上——缺陷在派发层（两步没接到 save_memory），
 # 只测步骤内部会绿在"今天根本走不到的分支"上。第三格是反证：正常轮必须照写。
@@ -184,6 +189,7 @@ tests/unit/test_dev_path_and_runtime_dep_guards.py
 # Issue #65 上下文池读路径/回收契约/单例重置：分区索引等价性 + Unicode 快路径
 # 安全网 + 常驻上限无损回收 + ExecutionEngine 三层重置 + 压测守卫补强
 tests/unit/context/test_context_pool_query_index.py
+tests/unit/context/test_orchestrator_layout.py
 tests/unit/context/test_context_pool_retention_contract.py
 tests/unit/execution/test_execution_engine_reset.py
 # RSI 进化闭环修复批 001-008 + 018（判据可证伪化）：三态判据、回滚留痕与天数起算、

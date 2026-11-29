@@ -30,6 +30,11 @@ from tests.ast_scan import parseSource
 
 NAME = "read_write_skill_alpha"
 IDENTITY = "skill_ab12cd34"
+DIRECT_LOOKUP_TARGETS = (
+    *sorted(Path("neurova/agent").glob("chat_*.py")),
+    Path("neurova/tool_executor.py"),
+    Path("neurova/tool_layers/skill_tools.py"),
+)
 
 
 class _EchoSkill(Skill):
@@ -157,10 +162,22 @@ async def test_tool_executor_existence_check_accepts_identity(registry):
     assert result.get("success") is True
 
 
+def test_direct_lookup_scan_covers_tooling_owner():
+    assert Path("neurova/agent/chat_tooling.py") in DIRECT_LOOKUP_TARGETS, (
+        "技能工具装配已迁至 chat_tooling.py，字典直取守卫必须覆盖真实 owner"
+    )
+
+
+def test_direct_lookup_scan_covers_tool_executor_owner():
+    assert Path("neurova/tool_layers/skill_tools.py") in DIRECT_LOOKUP_TARGETS, (
+        "技能执行已迁至 tool_layers/skill_tools.py，字典直取守卫必须覆盖真实 owner"
+    )
+
+
 def test_no_direct_dictionary_lookup_outside_the_registry():
     """绕过取键口的字典直取必须消失，否则归一只对一部分调用方成立。"""
     root = Path("neurova")
-    targets = [root / "agent" / "chat_pipeline.py", root / "tool_executor.py"]
+    targets = list(DIRECT_LOOKUP_TARGETS)
     offenders = []
     for target in targets:
         tree = parseSource(target.read_text(encoding="utf-8"))
