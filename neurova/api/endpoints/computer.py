@@ -16,7 +16,7 @@ from contextlib import contextmanager
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 import pydantic
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 from neurova.api.auth import get_current_user
 
@@ -502,6 +502,141 @@ async def scroll(body: ScrollRequest):
             "horizontal_clicks": horizontal,
         },
     }
+
+
+
+# ── C1-2（加固批）：桌面会话控制权端面（人工暂停/接管/交还）──────────
+# 暂停位与租约的归属校验在此层：属主本人或 admin；租户段现取。状态广播走
+# computer_action 帧（tool=desktop_control，paused/controller 可选键）——
+# 前端零新订阅。
+class DesktopControlRequest(BaseModel):
+    session_id: str = Field(..., description="目标会话 id")
+
+
+def _requireSessionController(session_id, current_user, action):
+    """会话控制权校验：属主本人或 admin；未知会话 404（暂停一个不存在的
+    会话没有意义，不静默）。"""
+    from neurova.session_manager import get_session_manager
+
+    uid = str((current_user or {}).get("user_id") or "")
+    role = str((current_user or {}).get("role") or "user")
+    summaries = get_session_manager().list_sessions()
+    rec = next((x for x in summaries if str(x.get("session_id") or "") == str(session_id)), None)
+    if rec is None:
+        raise HTTPException(status_code=404, detail=f"会话不存在: {session_id}")
+    if role != "admin" and str(rec.get("user_id") or "") != uid:
+        raise HTTPException(
+            status_code=403,
+            detail=f"无权{action}该会话（仅属主本人或管理员可操作）",
+        )
+    return rec
+
+
+async def _broadcastDesktopControl(session_id, *, paused, controller):
+    """状态广播（computer_action 帧；失败静默不影响控制权操作本身）。
+
+    直接 await（create_task 即发即忘在 TestClient 关 loop 前不执行，也不保证
+    送达时序）——广播是本地内存队列投递，延迟可忽略。
+    """
+    try:
+        from datetime import datetime
+
+        from neurova.sync.session_sync_manager import (
+            EventType,
+            SessionEvent,
+            get_session_sync_manager,
+        )
+
+        mgr = get_session_sync_manager()
+        mgr.register_or_create_session(session_id=session_id, user_id="agent")
+        payload = {
+            "tool": "desktop_control",
+            "params": {},
+            "success": True,
+            "summary": "用户暂停了 Agent 桌面操作" if paused else "Agent 桌面操作已恢复",
+            "controller": controller,
+            "timestamp": datetime.now().isoformat(),
+        }
+        if paused:
+            payload["paused"] = True
+        event = SessionEvent(
+            event_type=EventType.COMPUTER_ACTION,
+            session_id=session_id,
+            source_channel="tool",
+            payload=payload,
+        )
+        await mgr.broadcast_event(session_id, event)
+    except Exception:  # noqa: BLE001 - 广播失败不影响控制权操作本身
+        logger.debug("desktop_control 状态广播失败", exc_info=True)
+
+
+@router.post("/desktop/pause")
+async def desktop_pause(body: DesktopControlRequest,
+                        current_user: Any = Depends(get_current_user)):
+    """人工暂停：置暂停位（agent 变更动作 desktop_paused 拒；观察类照常）。"""
+    from neurova.auth.user_group_model import currentUserTenantId
+    from neurova.computer_use import desktop_pause
+
+    rec = _requireSessionController(body.session_id, current_user, "暂停")
+    uid = str((current_user or {}).get("user_id") or "")
+    ok = desktop_pause.pauseSession(
+        str(currentUserTenantId() or ""), body.session_id, ownerKey=uid)
+    await _broadcastDesktopControl(body.session_id, paused=True, controller="user")
+    return {"code": 0, "data": {"session_id": body.session_id, "paused": ok,
+                                "controller": "user", "agent": rec.get("agent_id") or ""}}
+
+
+@router.post("/desktop/resume")
+async def desktop_resume(body: DesktopControlRequest,
+                         current_user: Any = Depends(get_current_user)):
+    """恢复：清暂停位。"""
+    from neurova.auth.user_group_model import currentUserTenantId
+    from neurova.computer_use import desktop_pause
+
+    _requireSessionController(body.session_id, current_user, "恢复")
+    desktop_pause.resumeSession(str(currentUserTenantId() or ""), body.session_id)
+    await _broadcastDesktopControl(body.session_id, paused=False, controller="agent")
+    return {"code": 0, "data": {"session_id": body.session_id, "paused": False,
+                                "controller": "agent"}}
+
+
+@router.post("/desktop/takeover")
+async def desktop_takeover(body: DesktopControlRequest,
+                           current_user: Any = Depends(get_current_user)):
+    """人工接管：暂停位 + 前台租约人工持有（owner=manual:<uid>）。
+
+    双保险：agent 变更动作被暂停位拒（desktop_paused），即使有旁路也被租约
+    controller_busy 拒。若 agent 正持有租约，归属校验通过即强制剥夺。
+    """
+    from neurova.auth.user_group_model import currentUserTenantId
+    from neurova.computer_use import desktop_pause, foreground_lease
+
+    _requireSessionController(body.session_id, current_user, "接管")
+    uid = str((current_user or {}).get("user_id") or "")
+    desktop_pause.pauseSession(
+        str(currentUserTenantId() or ""), body.session_id, ownerKey=uid)
+    prev = foreground_lease.forceRelease()
+    token = foreground_lease.acquireForegroundLease(f"manual:{uid}")
+    await _broadcastDesktopControl(body.session_id, paused=True, controller=f"manual:{uid}")
+    return {"code": 0, "data": {"session_id": body.session_id, "paused": True,
+                                "controller": f"manual:{uid}",
+                                "deprived_from": prev or "", "leased": token is not None}}
+
+
+@router.post("/desktop/release")
+async def desktop_release(body: DesktopControlRequest,
+                          current_user: Any = Depends(get_current_user)):
+    """交还 Agent：清暂停位 + 释放/剥夺租约（本人持有直释，他人持有强制
+    剥夺——剥夺入口的归属校验即本端点的会话控制权校验）。"""
+    from neurova.auth.user_group_model import currentUserTenantId
+    from neurova.computer_use import desktop_pause, foreground_lease
+
+    _requireSessionController(body.session_id, current_user, "交还")
+    desktop_pause.resumeSession(str(currentUserTenantId() or ""), body.session_id)
+    prev = foreground_lease.forceRelease()
+    await _broadcastDesktopControl(body.session_id, paused=False, controller="agent")
+    return {"code": 0, "data": {"session_id": body.session_id, "paused": False,
+                                "controller": "agent", "deprived_from": prev or ""}}
 
 
 @router.post("/shell", dependencies=[Depends(_require_admin_dep())])

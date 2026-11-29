@@ -51,6 +51,7 @@ from neurova.evolution.rsi.generation_ledger import GenerationStatus
 
 # 模块级依赖实例：测试可用 dependency_overrides 覆盖
 _governance_admin_dep = require_admin()
+from neurova.api.auth import get_current_user  # D4：属主放宽所需身份依赖
 from pydantic import BaseModel, ConfigDict, Field
 
 logger = logging.getLogger(__name__)
@@ -263,7 +264,8 @@ def _deliverApprovalOutcome(agent: Any, metadata: Dict[str, Any], tool_name: str
 
 @router.post("/approvals/{request_id}/approve")
 async def approve_and_execute(request: Request, request_id: str,
-                              body: ApprovalActionRequest, _admin: Any = Depends(_governance_admin_dep)):
+                              body: ApprovalActionRequest,
+                              current_user: Any = Depends(get_current_user)):
     """
     批准并重放执行。
 
@@ -275,6 +277,16 @@ async def approve_and_execute(request: Request, request_id: str,
     req = am.get_request(request_id)
     if req is None:
         raise HTTPException(status_code=404, detail=f"审批请求不存在: {request_id}")
+    # D4（加固批放宽）：desktop_review 类单据的批准对象是用户自己的桌面操作，
+    # 属主本人批自己合理——原口径 admin-only 放宽为"属主本人或 admin"，
+    # 他用户仍 403。admin 判定口径复用 requireAgentOwner 同源（role）。
+    uid = str((current_user or {}).get("user_id") or "")
+    role = str((current_user or {}).get("role") or "user")
+    if role != "admin" and str(req.user_id or "") != uid:
+        raise HTTPException(
+            status_code=403,
+            detail="无权批准该审批请求（仅属主本人或管理员可操作）",
+        )
     if req.status != _pending_status():
         raise HTTPException(status_code=409, detail=f"审批请求状态为 {req.status}，无法批准")
 

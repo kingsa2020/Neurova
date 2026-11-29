@@ -50,6 +50,18 @@ def releaseForegroundLease(token: Optional[str]) -> None:
             _lease["owner"] = None
 
 
+def forceRelease() -> Optional[str]:
+    """强制剥夺当前持有者（C1-2 接管/释放的剥夺入口；归属校验在端点层）。
+
+    Returns:
+        被剥夺的原 ownerKey（无持有者返回 None）。
+    """
+    with _lock:
+        prev = _lease["owner"]
+        _lease["owner"] = None
+        return prev
+
+
 def currentOwner() -> Optional[str]:
     """当前持有者（诊断/测试用）。"""
     with _lock:
@@ -65,6 +77,7 @@ def resetForTest() -> None:
 __all__ = [
     "acquireForegroundLease",
     "releaseForegroundLease",
+    "forceRelease",
     "currentOwner",
     "resetForTest",
 ]
