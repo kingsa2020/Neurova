@@ -32,6 +32,24 @@ English | [简体中文](README_zh-CN.md)
 
 > **Why "memory-first"?** Most agent frameworks treat memory as "dump chat history into a vector store". Neurova treats it as a physical system: memories carry temperature, cool down over time, get consolidated while the agent sleeps, and are retrieved through a mixture-of-experts routing with volume-rendering-style fusion. When nothing matches, it says so instead of hallucinating.
 
+## 30 seconds
+
+| | |
+|---|---|
+| **What** | Self-hosted multi-agent platform whose memory decays, consolidates and forgets |
+| **Why** | Your agent should remember you — not everything about you, forever |
+| **Stack** | Python + FastAPI + SQLite (FTS5, no external DB) · Vue 3 |
+| **Run** | `docker compose up -d` → API on `127.0.0.1:9527` (Web UI: see [Quick start](#quick-start)) |
+| **License** | MIT |
+| **Status** | v1.0.0-beta15 · 846 backend test files · 614 frontend cases · CI coverage gate |
+| **Honest gaps** | Docs are Chinese-first · several subsystems are off by default · the Docker image ships the **backend only** |
+
+<!-- DEMO:GIF
+  20 秒一镜到底演示位。录制脚本见 promo/03_短视频脚本.md。
+  录好后放到 docs/assets/demo-20s.gif（≤8MB），再把下面这行取消注释：
+  ![Memory in action: recall, temperature decay, sleep consolidation](docs/assets/demo-20s.gif)
+-->
+
 ## Table of Contents
 
 - [1. Every agent is a unique star](#1-every-agent-is-a-unique-star)
@@ -58,6 +76,7 @@ English | [简体中文](README_zh-CN.md)
 - [Quick start](#quick-start)
 - [Project structure](#project-structure)
 - [Tech stack](#tech-stack)
+- [Where this is](#where-this-is)
 - [License](#license)
 
 ---
@@ -502,6 +521,27 @@ Web (NeurUI) · REST API · Feishu/Lark · DingTalk · WeCom · WeChat · Telegr
 
 ## Quick start
 
+### Option A — Docker
+
+```bash
+git clone https://github.com/kingsa2020/Neurova.git
+cd Neurova
+cp .env.example .env          # fill in at least one LLM API key
+docker compose up -d --build  # first build ~8-15 min (LibreOffice + ONNX deps)
+curl http://127.0.0.1:9527/health
+```
+
+The image ships the **backend only**. It serves the REST API and the memory
+engine on `127.0.0.1:9527`. For the Web UI, run the frontend next to it:
+
+```bash
+docker compose --profile development up -d   # adds NeurUI dev server on :8100
+```
+
+> Data lives in the `neurova-data` volume; `docker compose down -v` deletes it.
+
+### Option B — from source
+
 Requirements: Python ≥ 3.10, Node.js 22+.
 
 ```bash
@@ -516,6 +556,9 @@ cd NeurUI && npm install && npm run dev
 # both at once + health check
 python start.py --chat
 python start.py --check
+
+# single-process mode: build the UI, copy it into neurova/static, served by the backend
+python start.py --prod
 ```
 
 Copy `.env.example` to `.env` and fill in your LLM API key. Docs (currently Chinese-first): [docs/INDEX.md](docs/INDEX.md).
@@ -547,6 +590,16 @@ Neurova/
 
 **Backend**: Python 3.10+, FastAPI, SQLite (FTS5), FAISS / ONNX (bge-small-zh-v1.5) / fastembed / TF-IDF, Pydantic, uvicorn, pytest.
 **Frontend**: Vue 3, TypeScript, Vite, Pinia, Ant Design Vue, ECharts, Vitest.
+
+## Where this is
+
+Solo-built since 2026-05, still beta (v1.0.0-beta15). 846 backend test files and
+614 frontend cases pass in CI, but this is one person's project, not a funded
+product — expect sharp edges and fast movement.
+
+If the idea of "agents that remember you, and are allowed to forget" resonates,
+an issue or a PR is worth more than a star. But a star does help me know
+someone's out there.
 
 ## License
 

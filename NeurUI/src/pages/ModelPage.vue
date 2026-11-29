@@ -46,14 +46,41 @@
     <div class="nr-providers-section">
       <!-- Toolbar -->
       <div class="nr-toolbar">
-        <div class="nr-search-box">
-          <span class="nr-search-icon">&#x1F50D;</span>
-          <input
-            v-model="providerSearch"
-            :placeholder="t('model.searchProviders')"
-            class="nr-search-input"
-            autocomplete="off"
-          />
+        <div class="nr-search-box" :class="{ 'is-open': providerSearchOpen }">
+          <button
+            v-if="!providerSearchOpen"
+            type="button"
+            class="nr-search-trigger"
+            :title="t('model.searchProviders')"
+            :aria-label="t('model.searchProviders')"
+            @click="openProviderSearch"
+          >
+            <span class="nr-search-icon">&#x1F50D;</span>
+          </button>
+          <template v-else>
+            <span class="nr-search-icon">&#x1F50D;</span>
+            <input
+              ref="providerSearchInput"
+              v-model="providerSearch"
+              :placeholder="t('model.searchProviders')"
+              :aria-label="t('model.searchProviders')"
+              class="nr-search-input"
+              autocomplete="off"
+              @keydown="onProviderSearchKeydown"
+            />
+            <button
+              v-if="providerSearch"
+              type="button"
+              class="nr-search-clear"
+              :aria-label="t('common.clear')"
+              @click="clearProviderSearch"
+            >
+              &times;
+            </button>
+            <button type="button" class="nr-search-cancel" @click="closeProviderSearch">
+              {{ t('common.cancel') }}
+            </button>
+          </template>
         </div>
         <div class="nr-toolbar-right">
           <GlassButton variant="ghost" size="sm" @click="fetchProviders" :title="t('model.refreshProviders')">
@@ -511,7 +538,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, reactive, computed, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { request } from '@/api'
 import { listProviders, getActiveModel, activateModel as apiActivateModel, updateProvider, createProvider as apiCreateProvider, deleteProvider as apiDeleteProvider, discoverModelsStructured, mergeDiscoveredModels, filterProviderModels, getProviderSeries, testConnection } from '@/api/modules/providers'
@@ -632,6 +659,8 @@ const discoveringId = ref<string | null>(null)
 const providers = ref<Provider[]>([])
 const allModels = ref<ModelItem[]>([])
 const providerSearch = ref('')
+const providerSearchOpen = ref(false)
+const providerSearchInput = ref<HTMLInputElement | null>(null)
 const modelSearch = ref('')
 const modelSearchApplied = ref('')
 const inlineApiKeys = reactive<Record<string, string>>({})
@@ -720,6 +749,26 @@ const filteredProviders = computed(() => {
   const q = providerSearch.value.toLowerCase()
   return providers.value.filter((p) => p.name.toLowerCase().includes(q) || p.id.toLowerCase().includes(q))
 })
+
+async function openProviderSearch() {
+  providerSearchOpen.value = true
+  await nextTick()
+  providerSearchInput.value?.focus()
+}
+
+function clearProviderSearch() {
+  providerSearch.value = ''
+  providerSearchInput.value?.focus()
+}
+
+function closeProviderSearch() {
+  providerSearch.value = ''
+  providerSearchOpen.value = false
+}
+
+function onProviderSearchKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape') closeProviderSearch()
+}
 
 const filteredModels = computed(() => {
   if (!modelTarget.value) return []
@@ -1685,12 +1734,33 @@ onBeforeUnmount(() => {
 }
 .nr-search-box {
   position: relative;
-  width: 240px;
+  width: 36px;
+  transition: width 0.2s ease;
+}
+.nr-search-box.is-open { width: 300px; }
+.nr-search-trigger {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--nr-glass-border);
+  border-radius: 8px;
+  background: var(--nr-glass-bg);
+  color: var(--nr-text-primary);
+  cursor: pointer;
+}
+.nr-search-trigger:hover { border-color: var(--nr-primary); }
+.nr-search-trigger:focus-visible,
+.nr-search-clear:focus-visible,
+.nr-search-cancel:focus-visible {
+  outline: 2px solid var(--nr-primary);
+  outline-offset: 2px;
 }
 .nr-search-input {
   width: 100%;
   height: 36px;
-  padding: 0 12px 0 34px;
+  padding: 0 86px 0 34px;
   border: 1px solid var(--nr-glass-border);
   border-radius: 8px;
   background: var(--nr-glass-bg);
@@ -1709,6 +1779,32 @@ onBeforeUnmount(() => {
   font-size: 13px;
   pointer-events: none;
 }
+.nr-search-clear,
+.nr-search-cancel {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  border: 0;
+  background: transparent;
+  color: var(--nr-text-muted);
+  cursor: pointer;
+}
+.nr-search-clear {
+  right: 58px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  font-size: 18px;
+  line-height: 1;
+}
+.nr-search-cancel {
+  right: 4px;
+  height: 28px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+.nr-search-clear:hover,
+.nr-search-cancel:hover { color: var(--nr-text-primary); }
 
 /* ======================== Grid ======================== */
 .nr-providers-grid {

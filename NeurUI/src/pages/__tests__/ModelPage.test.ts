@@ -42,7 +42,7 @@ vi.mock('ant-design-vue', () => ({
 }))
 
 import ModelPage from '../ModelPage.vue'
-import { testConnection } from '@/api/modules/providers'
+import { listProviders, testConnection } from '@/api/modules/providers'
 import { listModels } from '@/api/modules/models'
 import { message } from 'ant-design-vue'
 
@@ -224,5 +224,109 @@ describe('ModelPage — 后端错误 detail 回显（批 0）', () => {
     await flushPromises()
 
     expect(message.error).toHaveBeenCalledWith('测试原话')
+  })
+})
+
+async function openProviderSearch(wrapper: ReturnType<typeof mountPage>) {
+  const trigger = wrapper.find('.nr-search-trigger')
+  expect(trigger.exists()).toBe(true)
+  await trigger.trigger('click')
+  await flushPromises()
+}
+
+describe('ModelPage — 顶部服务商搜索按钮', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    ;(listProviders as ReturnType<typeof vi.fn>).mockResolvedValue({
+      data: [{ id: 'acme-search', name: 'Acme Search', is_active: true, models_count: 1 }],
+    })
+  })
+
+  afterEach(() => {
+    document.body.innerHTML = ''
+  })
+
+  it('providerSearchStartsCollapsed', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(wrapper.find('.nr-search-trigger').exists()).toBe(true)
+    expect(wrapper.find('.nr-search-input').exists()).toBe(false)
+  })
+
+  it('providerSearchFocusesInputWhenOpened', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    await openProviderSearch(wrapper)
+
+    const input = wrapper.find('.nr-search-input')
+    expect(input.exists()).toBe(true)
+    expect(document.activeElement).toBe(input.element)
+  })
+
+  it('providerSearchFiltersByNameOrId', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    await openProviderSearch(wrapper)
+    await wrapper.find('.nr-search-input').setValue('ACME-SEARCH')
+    await flushPromises()
+
+    expect(wrapper.findAll('.nr-pv-card')).toHaveLength(1)
+    expect(wrapper.find('.nr-pv-card').text()).toContain('Acme Search')
+  })
+
+  it('providerSearchClearRestoresProviders', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+    const initialCount = wrapper.findAll('.nr-pv-card').length
+
+    await openProviderSearch(wrapper)
+    await wrapper.find('.nr-search-input').setValue('acme-search')
+    await flushPromises()
+    expect(wrapper.find('.nr-search-clear').exists()).toBe(true)
+    wrapper.find('.nr-search-clear').element.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await flushPromises()
+
+    expect((wrapper.find('.nr-search-input').element as HTMLInputElement).value).toBe('')
+    expect(wrapper.findAll('.nr-pv-card')).toHaveLength(initialCount)
+  })
+
+  it('providerSearchCancelClearsQueryAndCollapses', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+    const initialCount = wrapper.findAll('.nr-pv-card').length
+
+    await openProviderSearch(wrapper)
+    await wrapper.find('.nr-search-input').setValue('acme-search')
+    await flushPromises()
+
+    const cancel = wrapper.findAll('.nr-search-box button').find((button) => button.text() === '取消')
+    expect(cancel).toBeTruthy()
+    cancel!.element.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await flushPromises()
+
+    expect(wrapper.find('.nr-search-input').exists()).toBe(false)
+    expect(wrapper.find('.nr-search-trigger').exists()).toBe(true)
+    expect(wrapper.findAll('.nr-pv-card')).toHaveLength(initialCount)
+  })
+
+  it('providerSearchEscapeClearsQueryAndCollapses', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+    const initialCount = wrapper.findAll('.nr-pv-card').length
+
+    await openProviderSearch(wrapper)
+    const input = wrapper.find('.nr-search-input')
+    await input.setValue('acme-search')
+    await flushPromises()
+
+    await input.trigger('keydown', { key: 'Escape' })
+    await flushPromises()
+
+    expect(wrapper.find('.nr-search-input').exists()).toBe(false)
+    expect(wrapper.find('.nr-search-trigger').exists()).toBe(true)
+    expect(wrapper.findAll('.nr-pv-card')).toHaveLength(initialCount)
   })
 })

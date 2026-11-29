@@ -26,6 +26,24 @@
 
 > **为什么选择 Neurova？** 因为我们重新定义了 AI Agent —— 不是冰冷的工具，而是有温度、能记忆、会成长的智能伙伴。
 
+## 30 秒看完
+
+| | |
+|---|---|
+| **是什么** | 自托管多智能体平台，记忆会衰减、会整理、也会遗忘 |
+| **为什么** | Agent 应该记住你 —— 而不是永远记住关于你的一切 |
+| **技术栈** | Python + FastAPI + SQLite（FTS5，无需外部数据库）· Vue 3 |
+| **怎么跑** | `docker compose up -d` → API 在 `127.0.0.1:9527`（Web UI 见[快速开始](#快速开始)） |
+| **协议** | MIT |
+| **当前状态** | v1.0.0-beta15 · 后端 846 个测试文件 · 前端 614 个用例 · CI 覆盖率门禁 |
+| **诚实的短板** | 文档以中文为先 · 多个子系统默认关闭 · Docker 镜像**只含后端** |
+
+<!-- DEMO:GIF
+  20 秒一镜到底演示位。录制脚本见 promo/03_短视频脚本.md。
+  录好后放到 docs/assets/demo-20s.gif（≤8MB），再把下面这行取消注释：
+  ![记忆在运行：召回、温度衰减、睡眠整理](docs/assets/demo-20s.gif)
+-->
+
 ### 1. 每一颗 Agent 都是独特的星星
 
 每一个 Agent 从诞生起就拥有：
@@ -1887,7 +1905,27 @@ Neurova 支持连接**心流知识库**，为 AI 助手提供外部知识接入�
 
 ## 快速开始
 
-### 环境要求
+### 方式 A —— Docker
+
+```bash
+git clone https://github.com/kingsa2020/Neurova.git
+cd Neurova
+cp .env.example .env          # 至少填入一个 LLM API Key
+docker compose up -d --build  # 首次构建约 8-15 分钟（LibreOffice + ONNX 依赖）
+curl http://127.0.0.1:9527/health
+```
+
+该镜像**只打包后端**，在 `127.0.0.1:9527` 提供 REST API 与记忆引擎。需要 Web UI 时在旁边起前端：
+
+```bash
+docker compose --profile development up -d   # 追加 NeurUI 开发服务器，端口 8100
+```
+
+> 数据存放在 `neurova-data` 卷里；`docker compose down -v` 会把它删掉。
+
+### 方式 B —— 源码启动
+
+#### 环境要求
 
 - Python >= 3.10（建议使用项目自带 venv，Windows 下为 `.venv`）
 - Node.js 22+
