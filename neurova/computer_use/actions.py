@@ -31,7 +31,24 @@ logger = get_logger(__name__)
 
 
 def _holdDesktopLane(action: str):
-    """取得 desktop 车道（护栏关闭时直通；被拒抛 LaneRefusal）。"""
+    """取得 desktop 车道（护栏关闭时直通；被拒抛 LaneRefusal）。
+
+    C1-1（加固批）：agent 桌面动作的统一咽喉在此查暂停位——暂停只停 Agent
+    控制、监看继续（观察类不持车道天然不受影响；REST 手动面 owner=rest-manual
+    走 lane_mutex.hold 不经本函数，人随时可以动手）。租户段现取，跨租户不可见。
+    """
+    from neurova.auth.user_group_model import currentUserTenantId
+    from neurova.computer_use import desktop_pause
+    from neurova.core.turn_context import get_turn_session_id
+
+    if desktop_pause.checkPaused(str(currentUserTenantId() or ""), get_turn_session_id() or ""):
+        owner = desktop_pause.pausedOwner(str(currentUserTenantId() or ""), get_turn_session_id() or "")
+        raise LaneRefusal(
+            "desktop_paused",
+            DESKTOP_LANE,
+            "用户已暂停 Agent 桌面操作" + (f"（{owner}）" if owner else "") +
+            "；等待恢复后再试，或换走用户授权的其他路径",
+        )
     return get_lane_mutex().hold(
         DESKTOP_LANE, scope=currentLaneScope(), owner=str(action)
     )
