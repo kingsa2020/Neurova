@@ -153,6 +153,37 @@ def _validateParams(params: Dict[str, Any]) -> None:
         raise ValueError("tls_cert 与 tls_key 必须成对提供")
 
 
+def _sanitizeDeployParams(params: Dict[str, Any]) -> Dict[str, Any]:
+    """净化部署参数副本：剥除 password/key_text 明文凭据键（B1-b，加固批）。
+
+    凭据已在 startRemoteDeploy 落桶（加密、只写）；线程入参只带 host 引用与
+    非敏感字段，消灭"明文 dict 在进程内存存活到部署线程结束"的窗口。
+    """
+    clean = dict(params or {})
+    clean.pop("password", None)
+    clean.pop("key_text", None)
+    return clean
+
+
+def _deployCredentials(userId: str, host: str, params: Dict[str, Any],
+                       sshPortOverride: int = 22, usernameOverride: str = "root") -> Dict[str, Any]:
+    """从凭据桶解密读取部署用 SSH 凭据（与落桶同一存储同键；B1-b 单源）。
+
+    Returns:
+        {"username", "ssh_port", "password", "key_text"}——明文只在本函数返回值
+        存活到 _SshSession 构造，不进 params dict / 线程参数 / 任务视图 / 日志。
+    """
+    from neurova.computer_use.ssh_runner import resolve_ssh_credentials
+
+    creds = resolve_ssh_credentials(userId, host)
+    return {
+        "username": str(creds.get("user") or usernameOverride or "root"),
+        "ssh_port": int(creds.get("port") or sshPortOverride or 22),
+        "password": str(creds.get("password") or "") or None,
+        "key_text": str(creds.get("key_text") or "") or None,
+    }
+
+
 def startRemoteDeploy(userId: str, params: Dict[str, Any],
                       loop: Optional[asyncio.AbstractEventLoop] = None) -> Dict[str, Any]:
     """校验 → 凭据加密落盘 → 起后台部署线程。返回 {"task_id": ...}。
@@ -188,11 +219,20 @@ def startRemoteDeploy(userId: str, params: Dict[str, Any],
             "started_at": time.time(),
             "finished_at": None,
         }
+    # 审计补租户段（B1-b）：tenantId 请求上下文现取，走 metadata 字段
+    tenantId = ""
+    try:
+        from neurova.auth.user_group_model import currentUserTenantId
+
+        tenantId = str(currentUserTenantId() or "")
+    except Exception:  # noqa: BLE001 - 无请求上下文（直调/测试）时留空
+        pass
     log_audit(AuditEventType.CONFIG_CHANGE, AuditSeverity.HIGH, user_id=userId,
-              action=f"发起自建中继远程部署（host={host}）")
+              action=f"发起自建中继远程部署（host={host}）",
+              metadata={"tenant_id": tenantId} if tenantId else {})
 
     thread = threading.Thread(target=_executeDeploy,
-                              args=(taskId, userId, dict(params), loop),
+                              args=(taskId, userId, _sanitizeDeployParams(params), loop),
                               daemon=True, name=f"relay-deploy-{taskId}")
     thread.start()
     return {"task_id": taskId}
@@ -241,11 +281,15 @@ def _executeDeploy(taskId: str, userId: str, params: Dict[str, Any],
     domain = str(params.get("domain") or "").strip()
     tlsCert = str(params.get("tls_cert") or "").strip()
     tlsKey = str(params.get("tls_key") or "").strip()
+    # B1-b：凭据从桶解密读取（startRemoteDeploy 已落桶）——线程参数只带 host 引用
+    creds = _deployCredentials(userId, host, params,
+                               sshPortOverride=int(params.get("ssh_port") or 22),
+                               usernameOverride=str(params.get("username") or "root"))
     session = _SshSession(
-        host=host, port=int(params.get("ssh_port") or 22),
-        username=str(params.get("username") or "root"),
-        password=str(params.get("password") or "") or None,
-        key_text=str(params.get("key_text") or "") or None,
+        host=host, port=creds["ssh_port"],
+        username=creds["username"],
+        password=creds["password"],
+        key_text=creds["key_text"],
     )
 
     def fail(message: str) -> None:
@@ -376,11 +420,27 @@ def runRemoteUndeploy(userId: str, params: Dict[str, Any],
     """撤销远程部署：停服务 → 删文件与账号 → 连接方式退回 auto。同步执行（秒级）。"""
     _validateParams(params)
     host = str(params["host"]).strip()
+    userId = str(userId or "")
+    # B1-b：请求自带凭据时同样落桶（与 deploy 同一存储；undeploy 可复用不必重输），
+    # 然后 _SshSession 一律从桶解密读取——请求体明文不进执行路径
+    if params.get("password") or params.get("key_text"):
+        from neurova.web_reach import credentials as _credentials
+
+        _credentials.get_credential_store().set_ssh_host(
+            userId, host,
+            user=str(params.get("username") or "root"),
+            port=int(params.get("ssh_port") or 22),
+            key_text=str(params.get("key_text") or ""),
+            password=str(params.get("password") or ""),
+        )
+    creds = _deployCredentials(userId, host, params,
+                               sshPortOverride=int(params.get("ssh_port") or 22),
+                               usernameOverride=str(params.get("username") or "root"))
     session = _SshSession(
-        host=host, port=int(params.get("ssh_port") or 22),
-        username=str(params.get("username") or "root"),
-        password=str(params.get("password") or "") or None,
-        key_text=str(params.get("key_text") or "") or None,
+        host=host, port=creds["ssh_port"],
+        username=creds["username"],
+        password=creds["password"],
+        key_text=creds["key_text"],
     )
     steps: List[Dict[str, Any]] = []
 

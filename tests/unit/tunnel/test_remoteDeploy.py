@@ -232,3 +232,76 @@ def test_undeploy_stops_service_and_resets_mode():
     assert "systemctl stop" in executed and "rm -rf" in executed and "userdel" in executed
     # 连接方式退回 auto
     assert CC.getConnectionConfig()["mode"] == "auto"
+
+# ── B1-b（加固批）：部署线程参数净化 + 凭据只经桶 ──────────────────
+
+
+class TestCredentialSanitization:
+    def test_sanitize_strips_credentials(self):
+        """净化副本：password/key_text 两键剥除，其余键原样保留。"""
+        clean = RD._sanitizeDeployParams(dict(PARAMS))
+        assert "password" not in clean and "key_text" not in clean
+        assert clean["host"] == PARAMS["host"]
+        assert clean["ssh_port"] == PARAMS["ssh_port"]
+        assert clean["relay_port"] == PARAMS["relay_port"]
+
+    def test_deploy_thread_args_have_no_plaintext(self, monkeypatch):
+        """部署线程入参（threading.Thread args）不含明文凭据——
+        进程内存明文存活点收口（计划 §3 B1-b）。"""
+        captured = {}
+
+        real_thread = threading.Thread
+
+        def spy_thread(*args, **kwargs):
+            captured["args"] = kwargs.get("args")
+            return real_thread(*args, **kwargs)
+
+        monkeypatch.setattr(RD.threading, "Thread", spy_thread)
+        script = [
+            ("id -u", 0, "0"),
+            ("cat /etc/neurova-relay/enrollment_token", 0, ""),
+            ("curl", 0, "200"),
+        ]
+        RD.setSshClientFactory(lambda: FakeSshClient(script))
+        started = RD.startRemoteDeploy("1", dict(PARAMS))
+        view = _waitDone(started["task_id"])
+        assert view["state"] == "success", view
+        thread_args = captured.get("args") or ()
+        assert len(thread_args) >= 3
+        params_arg = thread_args[2]
+        assert isinstance(params_arg, dict)
+        assert "password" not in params_arg and "key_text" not in params_arg
+
+    def test_deploy_session_credentials_come_from_store(self, monkeypatch):
+        """_SshSession 收到的凭据来自凭据桶（解密读取），而非线程参数直传。"""
+        seen = {}
+
+        real_session = RD._SshSession
+
+        def spy_session(**kwargs):
+            seen["password"] = kwargs.get("password")
+            seen["key_text"] = kwargs.get("key_text")
+            return real_session(**kwargs)
+
+        monkeypatch.setattr(RD, "_SshSession", spy_session)
+        script = [
+            ("id -u", 0, "0"),
+            ("cat /etc/neurova-relay/enrollment_token", 0, ""),
+            ("curl", 0, "200"),
+        ]
+        RD.setSshClientFactory(lambda: FakeSshClient(script))
+        started = RD.startRemoteDeploy("1", dict(PARAMS))
+        view = _waitDone(started["task_id"])
+        assert view["state"] == "success", view
+        assert seen.get("password") == PARAMS["password"], seen
+
+    def test_undeploy_persists_credentials_for_reuse(self):
+        """undeploy 带凭据时同样落桶（只写复用）；桶里能读回同值。"""
+        from neurova.web_reach import credentials as cred_mod
+
+        script = [("systemctl", 0, ""), ("userdel", 0, ""), ("rm", 0, "")]
+        RD.setSshClientFactory(lambda: FakeSshClient(script))
+        RD.runRemoteUndeploy("1", dict(PARAMS))
+        back = cred_mod.get_credential_store().get_ssh_host("1", PARAMS["host"])
+        assert back.get("password") == PARAMS["password"], back
+
