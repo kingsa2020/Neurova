@@ -696,6 +696,7 @@ class NeurovaRecallEngine:
         fusion_mode: str = "legacy",
         density_scale: float = 1.0,
         clock: Optional[Callable[[], "datetime.datetime"]] = None,
+        reranker_fn: Optional[Callable[[str, List["RecalledMemory"]], List[str]]] = None,
     ):
         """
         初始化检索引擎
@@ -708,11 +709,14 @@ class NeurovaRecallEngine:
             intent_strategy: 意图检索策略（可选，默认自动创建）
             use_plugins: 是否使用插件化通道（Phase 1）
             registry: ChannelRegistry 实例（use_plugins=True 时使用）
-            fusion_mode: 融合模式 "legacy" 或 "nerf"
+            fusion_mode: 融合模式 "legacy" / "nerf" / "rrf"
             density_scale: 体渲染密度缩放因子（nerf 模式专用）
             clock: 打分时钟（可选，默认真实时钟）。recency 打分每次查询现算
                 now（_recency_score），两次跑的时钟差会让新鲜记忆的衰减分微变、
                 同分附近翻序——评测重放注入冻结时钟钉死该源（E1）。
+            reranker_fn: 可插拔重排器（R1，可选）。签名 (query, memories) ->
+                重排后的 memory_id 列表；抛错时 fail-open 降级融合序并留痕。
+                默认 None 直通（重排 provider 接入后续卡）。
         """
         self.memory_manager = memory_manager
         self.max_workers = max_workers
@@ -720,6 +724,9 @@ class NeurovaRecallEngine:
         self.use_plugins = use_plugins
         self.fusion_mode = fusion_mode
         self._clock_fn = clock or (lambda: datetime.datetime.now(datetime.timezone.utc))
+        self._reranker_fn = reranker_fn
+        # R1 tracer：最近一次召回的全链观测（通道计数/融合/重排/final top）
+        self.last_trace: Dict[str, Any] = {}
 
         # 意图感知组件
         self.intent_detector = intent_detector or QueryIntentDetector()
@@ -1062,6 +1069,9 @@ class NeurovaRecallEngine:
 
         # 传统模式：直接调用硬编码通道
         all_results: List[RecalledMemory] = []
+        # R1：各通道的 rank 映射（memory_id → 通道内名次，按通道返回序）——
+        # RRF rank 空间融合的输入；去重会丢失通道内名次，必须在去重前收集。
+        channel_ranks: Dict[RecallChannel, Dict[str, int]] = {}
 
         from neurova.core.thread_pool import get_thread_pool
         executor = get_thread_pool()
@@ -1088,6 +1098,13 @@ class NeurovaRecallEngine:
                 try:
                     results = future.result(timeout=self.timeout_seconds)
                     all_results.extend(results)
+                    # R1：记录通道内名次（按通道返回序，重复 id 取首次出现）
+                    ranks: Dict[str, int] = {}
+                    for idx, mem in enumerate(results):
+                        mid = getattr(mem, "memory_id", "")
+                        if mid and mid not in ranks:
+                            ranks[mid] = idx + 1
+                    channel_ranks[channel] = ranks
                 except (TypeError, AttributeError, NameError, ImportError) as e:
                     # BUG-7 修复: 编程错误必须 re-raise, 不能静默吞掉
                     logger.error("通道 %s 编程错误: %s", channel.value, e)
@@ -1099,9 +1116,23 @@ class NeurovaRecallEngine:
                            self.timeout_seconds, len(all_results))
 
         deduplicated = self._deduplicate_results(all_results)
+        # R1 tracer：通道阶段观测（在融合前定格，供 last_trace 读取）
+        channel_counts = {
+            channel.value if hasattr(channel, "value") else str(channel): len(ranks or {})
+            for channel, ranks in channel_ranks.items()
+        }
+        self.last_trace = {
+            "query": query,
+            "fusion_mode": self.fusion_mode,
+            "channel_counts": channel_counts,
+            "reranker_failed": False,
+            "final_top": [],
+        }
 
         if self.fusion_mode == "nerf" and self._volume_renderer is not None:
             deduplicated = self._nerf_fusion(deduplicated, channel_weights, limit)
+        elif self.fusion_mode == "rrf":
+            deduplicated = self._rrf_fusion(deduplicated, channel_ranks, channel_weights, limit)
         else:
             weights = channel_weights if channel_weights else self._channel_weights
             for memory in deduplicated:
@@ -1109,7 +1140,88 @@ class NeurovaRecallEngine:
             deduplicated.sort(key=lambda m: m.score, reverse=True)
             deduplicated = deduplicated[:limit]
 
+        deduplicated = self._apply_reranker(query, deduplicated)
+        self.last_trace["final_top"] = [m.memory_id for m in deduplicated[:limit]]
         return deduplicated
+
+    # RRF 常数（对方同款 k=60）：纯 rank 空间，量纲免疫；加权项保留意图感知
+    RRF_K = 60
+    # RRF 参与 rank 融合的通道（R1）：只有「按相关性排序」的通道的 channel
+    # rank 才有融合语义——text/graph 按相关性出序；category 是过滤型通道
+    # （general 全命中、序=装载序）、temperature 按温度排序（非相关序），
+    # 其 rank 是噪声，进 RRF 会主导输出（实测 category rank15 条把 RRF 拖成
+    # 语料插入序）。其余通道的行仍进融合池（rank 通道未命中时 rrf 分为 0
+    # 垫底，不丢行）。
+    RRF_RANK_CHANNELS = frozenset({RecallChannel.TEXT, RecallChannel.GRAPH})
+
+    def _rrf_fusion(
+        self,
+        deduplicated: List["RecalledMemory"],
+        channel_ranks: Dict[RecallChannel, Dict[str, int]],
+        channel_weights: Optional[Dict[RecallChannel, float]] = None,
+        limit: int = 10,
+    ) -> List["RecalledMemory"]:
+        """加权 RRF 融合（R1）：score = Σ_ch∈rank通道 w_ch / (k + rank_ch)。
+
+        rank 空间融合免疫各通道分数量纲差异与巨大同分群（legacy 的
+        score×weight×recency 乘积实测 1e28 量级、同分群致 top5 边缘互换）；
+        加权项保留意图感知通道权重（本仓特色，与对方纯等权 RRF 的合流）。
+        D8 温度通道相关性门在通道内过滤已生效，此处不动。
+        """
+        weights = channel_weights if channel_weights else self._channel_weights
+        fused: List[RecalledMemory] = []
+        for memory in deduplicated:
+            rrf_score = 0.0
+            for channel, ranks in channel_ranks.items():
+                if channel not in self.RRF_RANK_CHANNELS:
+                    continue
+                rank = ranks.get(memory.memory_id)
+                if rank is None:
+                    continue
+                weight = weights.get(channel, 0.1)
+                rrf_score += weight / (self.RRF_K + rank)
+            memory.score = rrf_score
+            fused.append(memory)
+        # 次级键 id：同 rrf 分行按 id 定序——as_completed 的通道完成序不影响
+        # 最终序（同分群彻底消除，跨引擎/跨进程可复现）
+        fused.sort(key=lambda m: (-m.score, m.memory_id))
+        return fused[:limit]
+
+    def _apply_reranker(
+        self, query: str, memories: List["RecalledMemory"]
+    ) -> List["RecalledMemory"]:
+        """可插拔重排层（R1）：reranker_fn 注入，失败 fail-open 降级融合序。
+
+        契约：reranker_fn(query, memories) 返回重排后的 memory_id 列表；
+        未注入（None）直通；抛错降级原融合序并在 tracer 留痕（不吞——
+        fail-open 只降级排序，不伪装成功）。重排生效后按新序回写 score
+        （降序序数）——调用方随后的 score 排序幂等保持重排序，不被覆盖。
+        """
+        if not memories or self._reranker_fn is None:
+            return memories
+        try:
+            ordered_ids = self._reranker_fn(query, memories)
+            id_set = {m.memory_id for m in memories}
+            if ordered_ids is None:
+                raise ValueError("reranker_fn 返回 None")
+            unknown = [mid for mid in ordered_ids if mid not in id_set]
+            if unknown:
+                raise ValueError(f"reranker_fn 返回未知 memory_id：{unknown[:3]}")
+            by_id = {m.memory_id: m for m in memories}
+            reordered = [by_id[mid] for mid in ordered_ids if mid in by_id]
+            # 未被重排器覆盖的行按原序补尾（诚实形态：不静默丢行）
+            seen = set(ordered_ids)
+            tail = [m for m in memories if m.memory_id not in seen]
+            reordered.extend(tail)
+            # 重排序回写分数：新序成为权威排序（N-1 … 0 递减，单调可重复）
+            total = len(reordered)
+            for rank_idx, mem in enumerate(reordered):
+                mem.score = float(total - 1 - rank_idx)
+            return reordered
+        except Exception as e:
+            logger.warning("重排层失败，降级融合序（fail-open）: %s", e)
+            self.last_trace["reranker_failed"] = True
+            return memories
 
     def _ensurePluginChannelsReady(self) -> None:
         """首次召回前激活已注册通道；初始化异常/超时如实记录，不伪装成空结果。
