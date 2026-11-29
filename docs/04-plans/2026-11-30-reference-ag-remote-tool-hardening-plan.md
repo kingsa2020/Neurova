@@ -591,3 +591,14 @@ eval case 记录。
 **待实施**：HM2（鸿蒙入口）、MA2 UI 按钮 + 批四（HM1/MA1/HM3，D7 已拍板全做）。
 D5 不立项（E1-2/E1-3 关闭）；E1-1 已随 F5 覆盖（截图预算+降载）。
 
+## 11. 执行记录（批四，2026-11-30，D7 拍板全做）
+
+| 卡 | 提交 | 内容 |
+| --- | --- | --- |
+| MA1+MA2-UI | `2468665a5` | 安卓：ToolActionEvents 增 DesktopActionView/parse；ChatSessionController 空位消费→三状态+desktopControlAction；AppRuntime 装配；ChatScreen DesktopControlBar（⏸▶按钮+动作摘要行）；gradle 编译 0 错，205 用例 1 失败经 A/B 回退实证预存（HttpChannelServerCredentialTest，与本笔零交集） |
+| HM1+HM2+HM3 | （鸿蒙批） | DesktopApi 模块（四端点+凭据提交）入 ApiFacade；ChatPage 全量解析进状态（动作摘要行/控制条/凭据卡弹层）；解析扩展 paused/controller 三值；Node harness 18/18；ArkTS 双构建本笔文件零错（AuthStore 预存如实保留） |
+
+**批次完结**：批一至批四全部落地（21 卡 21 提交）；D1–D7 全部拍板并清偿；
+D5 关闭（E1-2/E1-3 不立项，E1-1 由 F5 覆盖）。真机/真渲染验收移交项：
+HM0/HM1 渲染与 MA1 渲染（本机无设备，口径同 HM0）。
+
