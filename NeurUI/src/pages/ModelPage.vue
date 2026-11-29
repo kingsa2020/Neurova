@@ -165,11 +165,9 @@
             <div class="nr-field">
               <label>{{ t('model.providerType') }} <span class="req">*</span></label>
               <a-select v-model:value="addForm.provider_type" style="width: 100%" :popup-match-select-width="false">
-                <a-select-option value="openai">{{ t('model.typeOpenAI') }}</a-select-option>
-                <a-select-option value="anthropic">{{ t('model.typeAnthropic') }}</a-select-option>
-                <a-select-option value="gemini">{{ t('model.typeGemini') }}</a-select-option>
-                <a-select-option value="ollama">{{ t('model.typeOllama') }}</a-select-option>
-                <a-select-option value="openrouter">{{ t('model.typeOpenRouter') }}</a-select-option>
+                <a-select-option v-for="option in PROVIDER_TYPE_OPTIONS" :key="option.value" :value="option.value">
+                  {{ t(option.labelKey) }}
+                </a-select-option>
               </a-select>
             </div>
             <div class="nr-field">
@@ -198,6 +196,20 @@
             <button class="nr-close" @click="showConfigure = false">&times;</button>
           </div>
           <div v-if="configureTarget" class="nr-modal-body">
+            <div class="nr-field">
+              <label>{{ t('model.providerType') }} <span class="req">*</span></label>
+              <a-select v-model:value="configForm.provider_type" style="width: 100%" :popup-match-select-width="false">
+                <a-select-option v-for="option in PROVIDER_TYPE_OPTIONS" :key="option.value" :value="option.value">
+                  {{ t(option.labelKey) }}
+                </a-select-option>
+                <a-select-option
+                  v-if="!PROVIDER_TYPE_OPTIONS.some((option) => option.value === configForm.provider_type)"
+                  :value="configForm.provider_type"
+                >
+                  {{ configForm.provider_type }}
+                </a-select-option>
+              </a-select>
+            </div>
             <!-- Base URL -->
             <div class="nr-field">
               <label>{{ t('model.baseUrl') }} <span class="req">*</span></label>
@@ -630,6 +642,13 @@ const defaultConfig = reactive<DefaultLLMConfig>({ provider_id: '', model_id: ''
 const activeModelInfo = reactive({ model_id: '', name: '', provider: '' })
 
 // Add provider form
+const PROVIDER_TYPE_OPTIONS = [
+  { value: 'openai', labelKey: 'model.typeOpenAI' },
+  { value: 'anthropic', labelKey: 'model.typeAnthropic' },
+  { value: 'gemini', labelKey: 'model.typeGemini' },
+  { value: 'ollama', labelKey: 'model.typeOllama' },
+  { value: 'openrouter', labelKey: 'model.typeOpenRouter' },
+] as const
 const showAddProvider = ref(false)
 const addForm = reactive({ name: '', provider_type: 'openai', base_url: '', api_key: '' })
 
@@ -642,6 +661,7 @@ let headerRowSeq = 0
 type CustomHeaderRow = { rowId: number; key: string; value: string }
 const nextHeaderRowId = (): number => ++headerRowSeq
 const configForm = reactive({
+  provider_type: 'openai',
   base_url: '',
   api_key: '',
   auth_method: 'api_key' as 'api_key' | 'bearer',
@@ -827,7 +847,7 @@ function mergeProviders(apiList: any[]): Provider[] {
       api_key: apiData.api_key,
       api_key_configured: !!apiData.api_key,
       auth_method: apiData.auth_method || 'api_key',
-      protocol: apiData.provider_type === 'anthropic' ? 'anthropic' : 'openai',
+      protocol: apiData.provider_type || 'openai',
       models: [],
       model_count: apiData.models_count || apiData.models?.length || 0,
       enabled: apiData.is_active !== false && apiData.enabled !== false,
@@ -847,6 +867,7 @@ function buildProvider(seed: SeedProvider, apiData?: any): Provider {
   const models: ModelItem[] = apiData?.models?.map((m: any) => mapModel(m, seed.id)) ?? []
   return {
     ...seed,
+    protocol: apiData?.provider_type || seed.protocol,
     base_url: apiData?.base_url || seed.base_url,
     api_key: apiData?.api_key,
     api_key_configured: !!apiData?.api_key || (seed.category === 'free' && !['github-models', 'google-gemini', 'zhipu'].includes(seed.id)),
@@ -1271,6 +1292,7 @@ async function activateModel(m: ModelItem) {
 
 function openConfigure(p: Provider) {
   configureTarget.value = p
+  configForm.provider_type = p.protocol || 'openai'
   configForm.base_url = p.base_url
   configForm.api_key = p.api_key || ''
   configForm.auth_method = p.auth_method || (p.protocol === 'anthropic' ? 'api_key' : 'bearer')
@@ -1320,6 +1342,7 @@ async function saveConfiguration() {
     try { genParams = JSON.parse(configForm.genParamsJson) } catch { /* keep empty */ }
 
     const configPayload = {
+      provider_type: configForm.provider_type,
       base_url: configForm.base_url,
       api_key: configForm.api_key || undefined,
       // D-R2/R11：weight 与 embedding_model 显式下发。weight 非法输入
@@ -1334,6 +1357,7 @@ async function saveConfiguration() {
     }
     await ensureProvider(configureTarget.value)
     await updateProvider(configureTarget.value.id, configPayload)
+    configureTarget.value.protocol = configForm.provider_type
     configureTarget.value.base_url = configForm.base_url
     configureTarget.value.api_key = configForm.api_key
     configureTarget.value.api_key_configured = !!configForm.api_key

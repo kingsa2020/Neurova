@@ -591,6 +591,7 @@ class LLMProviderManager(Module):
         compat_dict: Optional[Dict[str, Any]] = None,
         weight: Optional[float] = None,
         embedding_model: Optional[str] = None,
+        provider_type: Optional[str] = None,
     ) -> bool:
         """更新服务商配置"""
         # 校验放在进锁之前：不认识键名就拒绝，既不半写配置也不碰磁盘。
@@ -615,6 +616,8 @@ class LLMProviderManager(Module):
 
             if name is not None:
                 provider.name = name
+            if provider_type is not None:
+                provider.provider = provider_type
             if api_key is not None:
                 provider.api_key = api_key
             if default_model is not None:

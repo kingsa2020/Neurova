@@ -37,7 +37,7 @@ export interface Provider {
   api_key?: string
   api_key_configured: boolean
   auth_method?: 'api_key' | 'bearer'
-  protocol: 'openai' | 'anthropic'
+  protocol: string
   models: ModelItem[]
   model_count: number
   enabled: boolean

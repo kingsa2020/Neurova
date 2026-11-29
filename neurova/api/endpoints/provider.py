@@ -83,6 +83,7 @@ class UpdateProviderRequest(BaseModel):
     """更新服务商请求"""
 
     name: Optional[str] = Field(default=None, description="服务商名称")
+    provider_type: Optional[str] = Field(default=None, description="服务商协议类型")
     base_url: Optional[str] = Field(default=None, description="API 基础 URL")
     api_key: Optional[str] = Field(default=None, description="API Key")
     config: Dict[str, Any] = Field(default_factory=dict, description="额外配置")
@@ -414,6 +415,8 @@ async def update_provider(
             update_kwargs: dict = {"provider_id": provider_id}
             if body.name is not None:
                 update_kwargs["name"] = body.name
+            if body.provider_type is not None:
+                update_kwargs["provider_type"] = body.provider_type
             if body.base_url is not None:
                 update_kwargs["base_url"] = body.base_url
             if body.api_key is not None:
