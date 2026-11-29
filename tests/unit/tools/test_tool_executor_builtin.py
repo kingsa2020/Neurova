@@ -505,7 +505,7 @@ class TestBuiltinToolExecutor:
         executor._agent._skill_registry = registry
 
         # builtin 注册表查不到该名（file_operation 是技能面工具）
-        with patch("neurova.tool_executor.get_builtin_tool_params", return_value=None):
+        with patch("neurova.builtin_tools.get_builtin_tool_params", return_value=None):
             await executor._execute_tool_core("file_operation", {
                 "operation": "write", "file_path": "x.md", "content": "hi",
                 "_base_dir": "/llm/forged/path",
@@ -538,7 +538,7 @@ class TestBuiltinToolExecutor:
         registry.execute_skill = _capture_execute_skill
         executor._agent._skill_registry = registry
 
-        with patch("neurova.tool_executor.get_builtin_tool_params", return_value=None):
+        with patch("neurova.builtin_tools.get_builtin_tool_params", return_value=None):
             await executor._execute_tool_core("memory", {"query": "q"})
 
         assert "_base_dir" not in captured["params"]

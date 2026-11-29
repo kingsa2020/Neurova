@@ -12,7 +12,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-import neurova.agent.swarm as swarm_module
+import neurova.agent.swarm_run_control as swarm_module
+import neurova.agent.swarm_team_dispatch as teamDispatchModule
 from neurova.agent.swarm import (
     SUBAGENT_COMPLETED,
     SubAgentRun,
@@ -50,7 +51,8 @@ def receipt_conn(tmp_path, monkeypatch):
     from neurova.core.command_receipt import ensureReceiptStore
 
     ensureReceiptStore(conn)
-    monkeypatch.setattr(swarm_module, "_receiptConnection", lambda: conn)
+    for owner in (teamDispatchModule, swarm_module):
+        monkeypatch.setattr(owner, "_receiptConnection", lambda: conn)
     return conn
 
 

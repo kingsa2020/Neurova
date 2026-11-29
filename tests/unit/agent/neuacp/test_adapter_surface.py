@@ -342,15 +342,15 @@ class TestRollback:
         from neurova.checkpoints.service import CheckpointService
         from neurova.session_manager import SessionManager
 
-        agentId, memberSession = "surf-agent", "msess-rb1"
+        agentId, memberSession, ownerId = "surf-agent", "msess-rb1", "owner-1"
         sm = SessionManager()
-        sm.save_message(agent_id=agentId, session_id=memberSession,
+        sm.save_message(agent_id=agentId, session_id=memberSession, user_id=ownerId,
                         role="user", content="第一轮输入")
         service = CheckpointService(agent_id=agentId, debounce_seconds=0)
         ref = service.snapshot_auto(memberSession, {"messages": [
             {"role": "user", "content": "第一轮输入"}]})
         # 检查点之后又推进了一轮（"未来"消息）
-        sm.save_message(agent_id=agentId, session_id=memberSession,
+        sm.save_message(agent_id=agentId, session_id=memberSession, user_id=ownerId,
                         role="assistant", content="第二轮回复")
 
         run = makeRun("surf-rb1", agent_id=agentId,
@@ -366,6 +366,12 @@ class TestRollback:
         contents = [str(m.get("content") or "") for m in history]
         assert "第二轮回复" not in contents, "回滚后不得残留检查点之后的轮次"
         assert "第一轮输入" in contents
+        assert sm.get_session(agentId, memberSession).user_id == ownerId
+        listed = sm.list_sessions(agent_id=agentId, user_id=ownerId)
+        assert any(s.get("session_id") == memberSession for s in listed)
+        assert not any(s.get("session_id") == memberSession for s in sm.list_sessions(
+            agent_id=agentId, user_id="other-owner"
+        ))
 
     def test_rollback_withoutDeclaration_raises(self, swarm, checkpointEnv):
         run = makeRun("surf-rb2", caps=acpCaps())  # 保守档：rollback False
@@ -392,9 +398,9 @@ class TestRollback:
         from neurova.checkpoints.service import CheckpointService
         from neurova.session_manager import SessionManager
 
-        agentId, memberSession = "surf-agent-3", "msess-rb4"
+        agentId, memberSession, ownerId = "surf-agent-3", "msess-rb4", "owner-3"
         sm = SessionManager()
-        sm.save_message(agent_id=agentId, session_id=memberSession,
+        sm.save_message(agent_id=agentId, session_id=memberSession, user_id=ownerId,
                         role="user", content="首条")
         CheckpointService(agent_id=agentId, debounce_seconds=0).snapshot_auto(
             memberSession, {"messages": [{"role": "user", "content": "首条"}]})
@@ -406,6 +412,7 @@ class TestRollback:
         result = NeuacpMemberSurface.forRun(run).rollback()
 
         assert result.get("success") is True, result
+        assert sm.get_session(agentId, memberSession).user_id == ownerId
 
 
 # ── fork：候选制+重派路径（spawn 派生链 + resumed_from 溯源） ─────────────

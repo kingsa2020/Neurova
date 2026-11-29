@@ -76,11 +76,11 @@ def test_non_owner_and_missing_row_fail_closed(tmp_path):
 
 
 def _seedMirrorStore(tmp_path, monkeypatch):
-    from neurova.agent import swarm as swarm_mod
+    from neurova.agent import swarm_runtime as swarm_runtime_mod
     from neurova.agent.swarm_event_store import SwarmEventStore
 
     store = SwarmEventStore(str(tmp_path / "evt_mirror.db"))
-    monkeypatch.setattr(swarm_mod, "_EVENT_STORE", store)
+    monkeypatch.setattr(swarm_runtime_mod, "_EVENT_STORE", store)
     return store
 
 

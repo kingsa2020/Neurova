@@ -49,7 +49,7 @@ from tests.ast_scan import parseSource
 pytestmark = pytest.mark.timeout(60)
 
 REPO = Path(__file__).resolve().parents[3]
-_SWARM_FILE = REPO / "neurova" / "agent" / "swarm.py"
+_SWARM_FILES = tuple(sorted((REPO / "neurova" / "agent").glob("swarm*.py")))
 BUDGET_ENV = "NEUROVA_SWARM_SUBAGENT_BUDGET_SEC"
 SESSION = "sess-parent-1"
 USER = "u-owner"
@@ -244,8 +244,10 @@ class TestNoSecondLedgerWriter:
         return hits
 
     def test_swarm_does_not_write_the_ledger_table_itself(self):
-        found = self._rawSqlWrites(_SWARM_FILE.read_text(encoding="utf-8"))
-        assert not found, f"swarm.py 里出现了本地写台账：{found}——第二套写侧就是这样长出来的"
+        assert len(_SWARM_FILES) >= 9, "swarm 源码扫描面被收窄，守卫会空转"
+        found = [f"{path.name}:{line}" for path in _SWARM_FILES
+                 for line in self._rawSqlWrites(path.read_text(encoding="utf-8"))]
+        assert not found, f"swarm 领域模块里出现了本地写台账：{found}——第二套写侧就是这样长出来的"
 
     def test_reverse_control_catches_a_local_writer(self):
         """反向对照：扫描器抓不到就是恒绿摆设（本仓老根因「扫空即全绿」）。"""

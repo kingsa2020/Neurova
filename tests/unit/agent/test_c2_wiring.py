@@ -279,15 +279,15 @@ class TestRollbackWiring:
         from neurova.checkpoints.service import CheckpointService
         from neurova.session_manager import SessionManager
 
-        agentId, memberSession = "c2-rb-agent", "msess-c2rb1"
+        agentId, memberSession, ownerId = "c2-rb-agent", "msess-c2rb1", "owner-c2"
         sm = SessionManager()
-        sm.save_message(agent_id=agentId, session_id=memberSession,
+        sm.save_message(agent_id=agentId, session_id=memberSession, user_id=ownerId,
                         role="user", content="第一轮输入")
         service = CheckpointService(agent_id=agentId, debounce_seconds=0)
         ref = service.snapshot_auto(memberSession, {"messages": [
             {"role": "user", "content": "第一轮输入"}]})
         # 检查点之后又推进了一轮（"未来"消息）
-        sm.save_message(agent_id=agentId, session_id=memberSession,
+        sm.save_message(agent_id=agentId, session_id=memberSession, user_id=ownerId,
                         role="assistant", content="第二轮回复")
 
         run = makeRun("c2-rb-1", agent_id=agentId, team_id="",
@@ -304,6 +304,12 @@ class TestRollbackWiring:
         contents = [str(m.get("content") or "") for m in history]
         assert "第二轮回复" not in contents, "回滚后不得残留检查点之后的轮次"
         assert "第一轮输入" in contents
+        assert sm.get_session(agentId, memberSession).user_id == ownerId
+        listed = sm.list_sessions(agent_id=agentId, user_id=ownerId)
+        assert any(s.get("session_id") == memberSession for s in listed)
+        assert not any(s.get("session_id") == memberSession for s in sm.list_sessions(
+            agent_id=agentId, user_id="other-owner"
+        ))
 
     def test_rollback_without_checkpoint_honest_failure(self, swarm, checkpointEnv):
         """无检查点可回 → 诚实失败（success=false + 原因），不静默当成功。"""

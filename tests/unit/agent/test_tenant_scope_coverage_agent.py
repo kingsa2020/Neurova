@@ -19,6 +19,10 @@ CHAT_FILES = tuple(
     "agent/" + path.name
     for path in sorted((REPO_ROOT / "neurova" / "agent").glob("chat_*.py"))
 )
+SWARM_FILES = tuple(
+    "agent/" + path.name
+    for path in sorted((REPO_ROOT / "neurova" / "agent").glob("swarm*.py"))
+)
 
 # 裸提取模式（形态 P1/P2）：批二清单内一律禁止，须走 resolve_tenant。
 BARE_DICT_EXTRACT = re.compile(r'get\("tenant_id"\)\s*or\s*"default"')
@@ -37,7 +41,7 @@ BARE_PATTERNS = (
 BATCH2_FILES = (
     "agent/approval_chain.py",
     *CHAT_FILES,
-    "agent/swarm.py",
+    *SWARM_FILES,
     "agent/graph_retriever_adapter.py",
     "agent/tkg_retriever_adapter.py",
     "agent/knowledge_retriever_adapter.py",
@@ -60,7 +64,8 @@ TENANT_SCOPE_WIRED = (
     "agent/chat_pipeline.py",
     "agent/chat_retrieval.py",
     "agent/chat_finalization.py",
-    "agent/swarm.py",
+    "agent/swarm_run_control.py",
+    "agent/swarm_governance.py",
     "agent/graph_retriever_adapter.py",
     "agent/tkg_retriever_adapter.py",
     "agent/knowledge_retriever_adapter.py",
@@ -110,6 +115,7 @@ def _readSource(rel: str) -> str:
 def test_batch2FilesContainNoBareTenantFilterPattern():
     """批二清单内不得再有裸 tenant 过滤模式（P1/P2 提取、P3 SQL 子句）。"""
     failures = []
+    assert len(SWARM_FILES) >= 9, "swarm 源码扫描面被收窄，守卫会空转"
     for rel in BATCH2_FILES:
         text = _readSource(rel)
         for label, pattern in BARE_PATTERNS:

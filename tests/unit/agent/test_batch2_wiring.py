@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 import pytest
 
-import neurova.agent.swarm as swarm_module
+import neurova.agent.swarm_lifecycle as swarm_module
 from neurova.agent.swarm import (
     SubAgentRun,
     get_swarm_manager,

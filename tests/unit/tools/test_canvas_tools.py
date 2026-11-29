@@ -115,7 +115,7 @@ class TestCanvasToolExecution:
             return_value=[{"type": "builtin:start", "label": "开始", "category": "flow"}]
         )
         patcher = patch(
-            "neurova.tool_layers.tool_executor_impl.get_canvas_op_service", return_value=service
+            "neurova.collaboration.canvas_ops.get_canvas_op_service", return_value=service
         )
         return patcher, service
 
@@ -243,7 +243,7 @@ class TestCanvasToolExecution:
 
         try:
             with patch(
-                "neurova.tool_executor.get_workflow_executor", return_value=executor_mock
+                "neurova.collaboration.neurflow.execution_engine.get_workflow_executor", return_value=executor_mock
             ):
                 ex = _make_executor()
                 result = _run(ex._execute_canvas_run({"canvas_id": "canvas_x"}))

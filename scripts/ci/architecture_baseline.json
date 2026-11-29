@@ -19,7 +19,7 @@
     "neurova/agent/chat_pipeline.py": 3868,
     "neurova/cognitive_layers/memory_layer/manager.py": 5517,
     "neurova/collaboration/neurflow/builtin.py": 3302,
-    "neurova/computer_use/browser_manager.py": 3045,
+    "neurova/computer_use/browser_manager.py": 1305,
     "neurova/context/orchestrator.py": 4639,
     "neurova/post_chat_pipeline.py": 3960,
     "neurova/tool_executor.py": 9457

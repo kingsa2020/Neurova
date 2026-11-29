@@ -18,7 +18,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-import neurova.tool_executor as tool_executor_module
+import neurova.builtin_tools as builtin_tools_module
 from neurova.tool_executor import ToolExecutor
 
 
@@ -124,7 +124,7 @@ class TestExecutorRetryGate:
         绿：第二次同参调用被结构化拒绝（TOOL_RETRY_SUPPRESSED），零重试。"""
         executor = _makeExecutor(monkeypatch)
         monkeypatch.setattr(
-            tool_executor_module, "get_builtin_tool_params",
+            builtin_tools_module, "get_builtin_tool_params",
             lambda name: {"type": "object"} if name == "fake_read" else None,
         )
         calls = []
@@ -168,7 +168,7 @@ class TestExecutorRetryGate:
         """transport 重试保留：只读工具连接级失败后，同参重试仍真实执行（换连接重试）。"""
         executor = _makeExecutor(monkeypatch)
         monkeypatch.setattr(
-            tool_executor_module, "get_builtin_tool_params",
+            builtin_tools_module, "get_builtin_tool_params",
             lambda name: {"type": "object"} if name == "memory_search" else None,
         )
         calls = []
@@ -190,7 +190,7 @@ class TestExecutorRetryGate:
         同参的不可重试失败在抑制窗内保持拒绝。"""
         executor = _makeExecutor(monkeypatch)
         monkeypatch.setattr(
-            tool_executor_module, "get_builtin_tool_params",
+            builtin_tools_module, "get_builtin_tool_params",
             lambda name: {"type": "object"} if name == "fake_tool" else None,
         )
         calls = []

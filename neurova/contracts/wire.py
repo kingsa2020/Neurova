@@ -43,6 +43,14 @@ __all__ = [
 # 派生"。新增事件写入点文件时须登记于此（漏登记 = 词值集合缺角）。
 _EVENT_CALL_SITE_MODULES: Tuple[str, ...] = (
     "agent/swarm.py",
+    "agent/swarm_lifecycle.py",
+    "agent/swarm_team_dispatch.py",
+    "agent/swarm_candidates.py",
+    "agent/swarm_dependencies.py",
+    "agent/swarm_run_control.py",
+    "agent/swarm_governance.py",
+    "agent/swarm_execution.py",
+    "agent/swarm_delivery.py",
     "agent/swarm_support.py",
     "agent/neuacp/acp_member.py",
 )

@@ -24,7 +24,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import neurova.agent.scheduler as schedulerModule
-import neurova.agent.swarm as swarmModule
+import neurova.agent.swarm_lifecycle as swarmModule
 import neurova.agent.swarm_event_log as eventLogModule
 from neurova.agent.run_settlement import (
     SETTLE_BOOST_DELAY_SECONDS,

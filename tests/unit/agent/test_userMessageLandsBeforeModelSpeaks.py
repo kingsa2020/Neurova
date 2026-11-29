@@ -130,15 +130,23 @@ class TestUserMessageLandsBeforeModelSpeaks:
         会让会话在列表里不可见或越权展示（`save_message` 的口径是空则不新建）。"""
         agent = loop_probe.agent
         loop_probe.bind([[text_chunk(REPLY_TEXT)]])
+        from neurova.core.identity_context import get_request_user_id, set_request_user_id
 
-        # 身份走请求边界：`current_user_id` 是只读 property，只由请求边界写一次
-        # （AGENTS.md §3 身份通道），测试直赋私有字段等于绕过生产装配点。
-        await agent.chat(
-            USER_TEXT, session_id=SESSION, metadata={"user_id": "u-owner-77"}
-        )
+        previousUserId = get_request_user_id()
+        try:
+            set_request_user_id("u-owner-77")
+            await agent.chat(USER_TEXT, session_id=SESSION)
 
-        listed = get_session_repository().list_sessions(agent_id=agent.config.agent_id, user_id="u-owner-77")
-        assert any((s.get("session_id") or s.get("id")) == SESSION for s in listed), (
-            f"按属主列不出这条会话：{[s.get('session_id') for s in listed]}——"
-            "提前建记录时没带上 user_id，会话就成了无主记录"
-        )
+            listed = get_session_repository().list_sessions(
+                agent_id=agent.config.agent_id, user_id="u-owner-77"
+            )
+            assert any((s.get("session_id") or s.get("id")) == SESSION for s in listed), (
+                f"按属主列不出这条会话：{[s.get('session_id') for s in listed]}——"
+                "提前建记录时没带上 user_id，会话就成了无主记录"
+            )
+            assert not any((s.get("session_id") or s.get("id")) == SESSION for s in
+                           get_session_repository().list_sessions(
+                               agent_id=agent.config.agent_id, user_id="other-owner"
+                           ))
+        finally:
+            set_request_user_id(previousUserId)

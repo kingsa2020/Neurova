@@ -42,8 +42,8 @@ import pytest
 from neurova.agent.swarm import reset_swarm_manager, get_swarm_manager
 from tests.ast_scan import parseSource
 
-SWARM_FILE = "neurova/agent/swarm.py"
 REPO = Path(__file__).resolve().parents[3]
+SWARM_FILES = tuple(sorted((REPO / "neurova" / "agent").glob("swarm*.py")))
 
 VOCAB = {"pending", "running", "completed", "failed"}
 
@@ -250,14 +250,19 @@ class TestStatusVocabularyIsDefinedOnce:
         return hits
 
     def test_no_literal_status_comparisons(self):
-        src = (REPO / SWARM_FILE).read_text(encoding="utf-8")
-        assert not self._compareOffenders(src), \
-            f"{SWARM_FILE} 还在用字面量判状态：{self._compareOffenders(src)}"
+        assert len(SWARM_FILES) >= 9, "swarm 源码扫描面被收窄，守卫会空转"
+        hits = []
+        for path in SWARM_FILES:
+            hits.extend(f"{path.name}: {hit}" for hit in self._compareOffenders(
+                path.read_text(encoding="utf-8")))
+        assert not hits, f"swarm 领域模块还在用字面量判状态：{hits}"
 
     def test_no_literal_status_defaults(self):
-        src = (REPO / SWARM_FILE).read_text(encoding="utf-8")
-        assert not self._defaultOffenders(src), \
-            f"{SWARM_FILE} 的状态默认值写着字面量词值：{self._defaultOffenders(src)}"
+        hits = []
+        for path in SWARM_FILES:
+            hits.extend(f"{path.name}: {hit}" for hit in self._defaultOffenders(
+                path.read_text(encoding="utf-8")))
+        assert not hits, f"swarm 领域模块的状态默认值写着字面量词值：{hits}"
 
     def test_reverse_controls_prove_the_scanners_bite(self):
         """反向对照：扫不到东西 ≠ 干净，可能是在演空转（本仓老根因）。"""

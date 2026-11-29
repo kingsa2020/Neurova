@@ -63,11 +63,18 @@ def swarm():
 @pytest.fixture
 def proposer(tmp_path):
     from neurova.evolution.rsi.deployment_controller import RSIDeploymentController
+    from neurova.evolution.rsi.gate_verdict import GateVerdict
+    from neurova.evolution.rsi.pr_patch_channel import PrPatchChannel
     from neurova.evolution.rsi.rollback_manager import RSIRollbackManager
     from neurova.evolution.rsi.self_improvement_proposer import SelfImprovementProposer
     from neurova.skill_system import SkillRegistry
     from neurova.skills.skill_service import SkillService
 
+    channel = PrPatchChannel(
+        businessCriteria=lambda change, verdicts: GateVerdict.passed("业务判据在案"),
+        regressionCriteria=lambda change, verdicts: GateVerdict.passed("A/B 零新增失败"),
+        doctrineCriteria=lambda change, verdicts: GateVerdict.passed("红绿+live-verify 在案"),
+    )
     return SelfImprovementProposer(
         agent_id="host-kai",
         proposals_dir=tmp_path / "ledger",
@@ -75,6 +82,7 @@ def proposer(tmp_path):
         rollback_manager=RSIRollbackManager(),
         skill_service=SkillService("host-kai", skills_dir=str(tmp_path / "agent-skills")),
         skill_registry=SkillRegistry(),
+        pr_patch_channel=channel,
     )
 
 

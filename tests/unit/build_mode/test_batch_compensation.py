@@ -353,7 +353,7 @@ class TestBatchCompensation:
     @pytest.mark.asyncio
     async def testCanvasToolWritesCompensationEntry(self, env, monkeypatch):
         monkeypatch.setattr(
-            "neurova.tool_executor.get_canvas_op_service",
+            "neurova.collaboration.canvas_ops.get_canvas_op_service",
             lambda: env["canvas_ops"],
         )
         monkeypatch.setattr(

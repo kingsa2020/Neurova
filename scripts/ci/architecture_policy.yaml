@@ -74,6 +74,7 @@ layers:
     - agent_shutdown
     - tool_executor
     - builtin_tools
+    - builtin_tool_schemas
     - planning
     - plan_mode
     - context_pool

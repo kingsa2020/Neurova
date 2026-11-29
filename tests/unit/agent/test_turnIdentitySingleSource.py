@@ -92,22 +92,24 @@ READERS: Dict[str, Set[str]] = {
         "neurova/auth/user_group_model.py::currentUserTenantId",
         "neurova/computer_use/browser_manager.py::BrowserManager._get_or_create_user_camofox_backend",
         "neurova/computer_use/camofox_server_backend.py::CamofoxServerBackend._eff_user_id",
+        "neurova/core/read_sessions.py::_readOwner",
         "neurova/core/request_archive.py::recordRequestArchive",
+        "neurova/device_bridge/executor.py::executeDeviceTool",
         "neurova/llm/multi_model_client.py::MultiModelLLMClient._chat_single_attempt",
         "neurova/llm/multi_model_client.py::MultiModelLLMClient.chat_stream",
         "neurova/llm/multi_model_client.py::_consume_llm_quota",
         "neurova/memory_admission.py::_recordRejectionAudit",
         "neurova/memory_discipline.py::_auditDisciplineEvent",
         "neurova/post_chat_pipeline.py::resolveSessionOwner",
-        "neurova/tool_executor.py::ToolExecutor._execute_computer_ssh_exec",
+        "neurova/tool_layers/computer_tools.py::ComputerToolsMixin._execute_computer_ssh_exec",
         "neurova/tool_layers/mcp_server.py::NeurovaMCPServer._current_user_id",
         # 2026-11-21 增 swarm 两处（D-B 拍板：provider 中途切换放开·按租户隔离）：
         # resumeFinishedRun 读发起者身份落跨租户审计事件（resume_cross_tenant_admin，
         # admin 豁免留痕）；_initiatorIsPlatformAdmin 读发起者身份判平台 admin
         # （users 表 role 单源判定，判定失败按非 admin fail-closed）。租户红线与
         # 五结果决策见 tests/unit/agent/test_provider_switch_tenant.py。
-        "neurova/agent/swarm.py::SwarmManager.resumeFinishedRun",
-        "neurova/agent/swarm.py::SwarmManager._initiatorIsPlatformAdmin",
+        "neurova/agent/swarm_run_control.py::SwarmRunControlMixin.resumeFinishedRun",
+        "neurova/agent/swarm_run_control.py::SwarmRunControlMixin._initiatorIsPlatformAdmin",
         # 2026-11-22 补登（a16ff1c91/ead7506bf/bae2b703c 批次新增的合法读方，
         # 台账漏同步致本测试存量红）：ASR 纪要归因、梦境规则审计、
         # computer_use 并发 lane 作用域、工具调用日志 scope。
@@ -116,11 +118,11 @@ READERS: Dict[str, Set[str]] = {
         "neurova/computer_use/lane_mutex.py::currentLaneScope",
         "neurova/core/tool_call_journal.py::_journalScope",
         # 2026-11-22 补登（U20 浏览器会话隔离）：browser 属主键单源读 sender——
-        # `_currentRequestUserId` 是 browser_manager 内唯一直接读口（取原始 user id
+        # `_currentRequestUserId` 是 browser_contract 内唯一直接读口（取原始 user id
         # 供产物账本属主列，与 serve 端比对同命名空间）；`resolveBrowserOwnerKey`
         # 在其上派生池化键（context 池化/车道键/产物 stem 共用），无用户上下文时
-        # 退 turn 会话键，不另设 agent_id 通道。
-        "neurova/computer_use/browser_manager.py::_currentRequestUserId",
+        # 退 turn 会话键，不另设 agent_id 通道。browser_manager 显式 re-export 兼容旧导入面。
+        "neurova/computer_use/browser_contract.py::_currentRequestUserId",
     },
 }
 

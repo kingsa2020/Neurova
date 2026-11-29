@@ -334,6 +334,9 @@ def test_launchRunCarriesExternalAdapterForPromotedBlockedRun(monkeypatch):
     }
 
     async def scenario():
+        info["deps"] = []
+        with swarm._lock:
+            swarm._blocked[info["subagent_id"]] = info
         run = swarm._launchRun(info)
         task = swarm._tasks.get(run.subagent_id)
         await asyncio.sleep(0)  # 让派生任务真正开跑（create_task 只登记不执行）

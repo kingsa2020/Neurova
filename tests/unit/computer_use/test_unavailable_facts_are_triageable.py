@@ -140,10 +140,15 @@ class TestBareEnglishIsNotRevived:
         """
         import re
 
+        import neurova.computer_use.browser_contract as contract
         import neurova.computer_use.browser_manager as bm
+        import neurova.computer_use.browser_snapshot as snapshot
         import neurova.computer_use.camofox_server_backend as cb
+        import neurova.computer_use.playwright_actions as actions
+        import neurova.computer_use.playwright_observation as observation
+        import neurova.computer_use.playwright_session as session
 
-        for mod in (bm, cb):
+        for mod in (bm, cb, contract, snapshot, session, observation, actions):
             tree = parseSource(pathlib.Path(mod.__file__).read_text(encoding="utf-8"))
             bare = [
                 node.lineno

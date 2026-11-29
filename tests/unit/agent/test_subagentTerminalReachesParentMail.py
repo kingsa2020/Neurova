@@ -35,6 +35,7 @@ from neurova.agent.mailbox import get_agent_mailbox, reset_agent_mailbox
 from neurova.agent.swarm import SUBAGENT_PENDING, get_swarm_manager, reset_swarm_manager
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+SWARM_FILES = tuple(sorted((REPO_ROOT / "neurova" / "agent").glob("swarm*.py")))
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
@@ -266,7 +267,9 @@ class TestMailboxWriteSideIsSingleSource:
                     referencing.add(py.relative_to(REPO_ROOT).as_posix())
 
         assert referencing == {
-            "neurova/agent/swarm.py",
+            "neurova/agent/swarm_runtime.py",
+            "neurova/agent/swarm_lifecycle.py",
+            "neurova/agent/swarm_delivery.py",
             "neurova/agent/loops/base.py",
             # S2：monitor.py 是运维快照的**只读**面（stats()），非第二写点；
             # 只读性由下方 monitor 端点守卫单独钉住。
@@ -301,16 +304,18 @@ class TestNoHardTruncationInUplink:
         return ""
 
     def testSwarmNoLongerSlicesBodyByLiteralLength(self):
-        src = (REPO_ROOT / "neurova" / "agent" / "swarm.py").read_text(encoding="utf-8")
-        tree = parseSource(src)
-        sliced = [
-            f"line{node.lineno}:{self._slicedSource(node)}[:{node.slice.upper.value}]"
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Subscript)
-            and isinstance(node.slice, ast.Slice)
-            and isinstance(node.slice.upper, ast.Constant)
-            and self._slicedSource(node) in self.BODY_FIELDS
-        ]
+        assert len(SWARM_FILES) >= 9, "swarm 源码扫描面被收窄，守卫会空转"
+        sliced = []
+        for path in SWARM_FILES:
+            tree = parseSource(path.read_text(encoding="utf-8"))
+            sliced.extend(
+                f"{path.name}:line{node.lineno}:{self._slicedSource(node)}[:{node.slice.upper.value}]"
+                for node in ast.walk(tree)
+                if isinstance(node, ast.Subscript)
+                and isinstance(node.slice, ast.Slice)
+                and isinstance(node.slice.upper, ast.Constant)
+                and self._slicedSource(node) in self.BODY_FIELDS
+            )
         assert not sliced, (
             f"旁路仍在按字面量砍正文：{sliced}——本模块正文的长度尺度只允许来自具名声明，"
             "不留散落的数字上界"

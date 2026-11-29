@@ -237,9 +237,16 @@ class TestScreenshotContextSafety:
 
     @pytest.mark.asyncio
     async def test_computer_screenshot_compact_result(self, executor):
+        import base64
+
+        from neurova.computer_use import ComputerUseManager
+
         exe, _ = executor
-        fake_mgr = MagicMock()
-        fake_mgr.screenshot = MagicMock(return_value=b"\x89PNG-fake")
+        screenshotBytes = b"\x89PNG-fake"
+        fake_mgr = MagicMock(spec=ComputerUseManager)
+        fake_mgr.screenshot = MagicMock(return_value=screenshotBytes)
+        fake_mgr.screen_metadata.return_value = None
+        fake_mgr.stallObserve.return_value = None
         with (
             patch("neurova.computer_use.get_computer_use_manager", return_value=fake_mgr),
             patch.object(ToolExecutor, "_emit_computer_event", new_callable=AsyncMock) as emit,
@@ -248,9 +255,28 @@ class TestScreenshotContextSafety:
 
         assert result["success"] is True
         assert "image_base64" not in json.dumps(result)
-        # 完整截图经事件通道发给前端
-        emit.assert_called_once()
-        assert emit.call_args.kwargs.get("screenshot_base64") or emit.call_args.args
+        emit.assert_awaited_once()
+        assert emit.call_args.kwargs["screenshot_base64"] == base64.b64encode(screenshotBytes).decode("ascii")
+
+    @pytest.mark.asyncio
+    async def test_computer_screenshot_stall_signal_is_serializable(self, executor):
+        from neurova.computer_use import ComputerUseManager
+
+        exe, _ = executor
+        fake_mgr = MagicMock(spec=ComputerUseManager)
+        fake_mgr.screenshot = MagicMock(return_value=b"\x89PNG-fake")
+        fake_mgr.screen_metadata.return_value = None
+        fake_mgr.stallObserve.return_value = {
+            "stall": True, "stall_count": 3, "hint": "换策略",
+        }
+        with (
+            patch("neurova.computer_use.get_computer_use_manager", return_value=fake_mgr),
+            patch.object(ToolExecutor, "_emit_computer_event", new_callable=AsyncMock),
+        ):
+            result = await exe._execute_single_tool("computer_screenshot", {})
+
+        assert result["stall"] == {"stall": True, "stall_count": 3, "hint": "换策略"}
+        json.dumps(result)
 
     @pytest.mark.asyncio
     async def test_browser_screenshot_compact_result(self, executor, fake_mgr):
@@ -520,8 +546,8 @@ class TestBrowserExecuteEndpoint:
         fake_mgr.browser_switch_target.assert_awaited_once_with("t2", 4)
 
     @pytest.mark.asyncio
-    async def test_execute_failure_raises_502(self):
-        from fastapi import HTTPException
+    async def test_execute_failure_returns_structured_502(self):
+        from fastapi.responses import JSONResponse
 
         from neurova.api.endpoints import computer
 
@@ -531,10 +557,14 @@ class TestBrowserExecuteEndpoint:
         )
         with patch("neurova.computer_use.get_computer_use_manager", return_value=fake_mgr):
             cmd = computer.BrowserCommandAdapter.validate_python({"command": "click_role", "role": "button"})
-            with pytest.raises(HTTPException) as exc:
-                await computer.browser_execute_route(cmd, current_user={"user_id": "1"})
+            resp = await computer.browser_execute_route(cmd, current_user={"user_id": "1"})
 
-        assert exc.value.status_code == 502
+        assert isinstance(resp, JSONResponse)
+        assert resp.status_code == 502
+        payload = json.loads(resp.body)
+        assert payload["detail"] == "target generation 过期"
+        assert payload["result"]["success"] is False
+        assert payload["result"]["error"] == "target generation 过期"
 
 
 class TestConsoleSSEToolEvents:

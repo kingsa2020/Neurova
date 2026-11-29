@@ -63,12 +63,40 @@ CONTRACT_BACKENDS = ("PlaywrightBackend", "CamofoxServerBackend")
 
 
 def _backendClasses(rootDir: pathlib.Path) -> dict:
-    tree = parseSource((rootDir / "browser_manager.py").read_text(encoding="utf-8"))
+    facade = parseSource((rootDir / "browser_manager.py").read_text(encoding="utf-8"))
     camo = parseSource((rootDir / "camofox_server_backend.py").read_text(encoding="utf-8"))
+    mixins = [
+        parseSource((rootDir / name).read_text(encoding="utf-8"))
+        for name in (
+            "playwright_session.py",
+            "playwright_observation.py",
+            "playwright_actions.py",
+        )
+    ]
     found = {}
-    for module in (tree, camo):
+    for module in (facade, camo, *mixins):
         for cls in (n for n in ast.walk(module) if isinstance(n, ast.ClassDef)):
             found[cls.name] = cls
+
+    # PlaywrightBackend 的实现已机械迁入 mixin；静态判据按真实 MRO 合成方法视图，
+    # 不把"类壳里只剩 initialize"误判成所有动作都未实现。生产实现仍只有 mixin 一份。
+    playwright = found["PlaywrightBackend"]
+    methodOwners = {
+        "PlaywrightSessionMixin", "PlaywrightObservationMixin", "PlaywrightActionsMixin",
+    }
+    inheritedMethods = [
+        member
+        for name in methodOwners
+        for member in found[name].body
+        if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Assign, ast.AnnAssign))
+    ]
+    found["PlaywrightBackend"] = ast.ClassDef(
+        name=playwright.name,
+        bases=playwright.bases,
+        keywords=playwright.keywords,
+        body=[*playwright.body, *inheritedMethods],
+        decorator_list=playwright.decorator_list,
+    )
     return found
 
 

@@ -19,6 +19,14 @@ SNAPSHOT = Path(__file__).with_name("console_split_routes.json")
 DOMAINS = {
     "files": ["post_console_upload", "list_console_uploads", "get_console_upload", "delete_console_upload"],
     "system": ["get_backend_debug_logs", "get_system_status", "post_debug_run_command"],
+    "runs": [
+        "get_console_chat_runs",
+        "get_console_tool_result",
+        "get_console_subagent_events",
+        "get_console_swarm_lineage_audit",
+        "get_console_run_candidates",
+        "get_console_run_graph",
+    ],
 }
 
 
@@ -75,6 +83,11 @@ def route_snapshot():
 
 def test_full_router_snapshot():
     assert route_snapshot() == json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+
+
+def testConsoleFacadeUnderHardCap():
+    source = Path(api.__file__)
+    assert len(source.read_text(encoding="utf-8").splitlines()) <= 3000
 
 
 @pytest.mark.parametrize("domain", DOMAINS)

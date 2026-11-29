@@ -24,7 +24,7 @@ import time
 
 import pytest
 
-import neurova.agent.swarm as swarm_module
+import neurova.agent.swarm_delivery as swarm_module
 from neurova.agent.swarm import (
     SUBAGENT_COMPLETED,
     SubAgentRun,

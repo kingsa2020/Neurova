@@ -200,7 +200,7 @@ class TestCanvasApplyBatch:
     @pytest.mark.asyncio
     async def testToolHandlerReturnsOneVersion(self, canvas_env, monkeypatch):
         monkeypatch.setattr(
-            "neurova.tool_executor.get_canvas_op_service",
+            "neurova.collaboration.canvas_ops.get_canvas_op_service",
             lambda: canvas_env.service,
         )
         result = await _executor()._execute_builtin_tool(

@@ -497,13 +497,14 @@ class TestPruneWiring:
         from datetime import datetime, timedelta, timezone
 
         from neurova.agent import swarm as swarm_mod
+        from neurova.agent import swarm_runtime as swarm_runtime_mod
         from neurova.agent.swarm_event_store import SwarmEventStore
 
         store = SwarmEventStore(str(tmp_path / "evt_prune.db"))
         oldIso = (datetime.now(timezone.utc) - timedelta(days=3)).isoformat()
         store.append("s1", "spawned", {"n": 1}, occurred_at=oldIso)
         store.append("s1", "terminal", {"n": 2})  # 新鲜事件（流头保护）
-        monkeypatch.setattr(swarm_mod, "_EVENT_STORE", store)
+        monkeypatch.setattr(swarm_runtime_mod, "_EVENT_STORE", store)
         monkeypatch.setenv("NEUROVA_SWARM_EVENT_KEEP_WINDOW_S", "3600")
 
         removed = swarm_mod.pruneSwarmEventStoreOnce()

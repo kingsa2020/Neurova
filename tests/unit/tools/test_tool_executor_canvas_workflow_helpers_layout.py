@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import neurova.tool_executor as public_tool_executor
+import neurova.collaboration.canvas_ops as canvas_ops_module
 from neurova.collaboration.canvas_ops import CanvasOpError, CanvasVersionConflict
 from neurova.tool_executor import ToolExecutor
 from neurova.tool_layers import canvas_tools, workflow_tools
@@ -81,48 +82,19 @@ def testFacadeKeepsExecutorIdentityAndPrivateHelpers():
     assert ToolExecutor._journalWorkflowUpdate is workflow_tools.WorkflowToolsMixin._journalWorkflowUpdate
 
 
-def testCanvasCallHonorsPublicFacadeServicePatch(monkeypatch):
-    class Service:
-        async def read_canvas(self, **kwargs):
-            return {"id": kwargs["canvas_id"], "version": 3}
-
-    monkeypatch.setattr(public_tool_executor, "get_canvas_op_service", lambda: Service())
-    executor = ToolExecutor.__new__(ToolExecutor)
-    result = asyncio.run(executor._canvas_call("read_canvas", canvas_id="canvas-1"))
-    assert result == {"id": "canvas-1", "version": 3}
+def testFacadeReexportsCollaborationFactories():
+    assert public_tool_executor.get_canvas_op_service is canvas_ops_module.get_canvas_op_service
 
 
-def testCanvasCallHonorsImplementationServicePatch(monkeypatch):
+def testCanvasCallHonorsCollaborationServicePatch(monkeypatch):
     class Service:
         async def read_canvas(self, **kwargs):
             return {"id": kwargs["canvas_id"], "version": 4}
 
-    monkeypatch.setattr(
-        "neurova.tool_layers.tool_executor_impl.get_canvas_op_service",
-        lambda: Service(),
-    )
+    monkeypatch.setattr(canvas_ops_module, "get_canvas_op_service", lambda: Service())
     executor = ToolExecutor.__new__(ToolExecutor)
     result = asyncio.run(executor._canvas_call("read_canvas", canvas_id="canvas-2"))
     assert result == {"id": "canvas-2", "version": 4}
-
-
-def testCanvasCallPrefersPublicFacadeWhenBothPathsPatched(monkeypatch):
-    class PublicService:
-        async def read_canvas(self, **kwargs):
-            return {"id": kwargs["canvas_id"], "version": 5}
-
-    class ImplementationService:
-        async def read_canvas(self, **kwargs):
-            return {"id": kwargs["canvas_id"], "version": 6}
-
-    monkeypatch.setattr(public_tool_executor, "get_canvas_op_service", PublicService)
-    monkeypatch.setattr(
-        "neurova.tool_layers.tool_executor_impl.get_canvas_op_service",
-        ImplementationService,
-    )
-    executor = ToolExecutor.__new__(ToolExecutor)
-    result = asyncio.run(executor._canvas_call("read_canvas", canvas_id="canvas-3"))
-    assert result == {"id": "canvas-3", "version": 5}
 
 
 def testCanvasErrorsKeepStableShape():

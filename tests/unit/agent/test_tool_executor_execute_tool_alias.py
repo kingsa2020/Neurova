@@ -7,9 +7,11 @@ except Exception 吞成 FAILED，肌肉记忆"命中→自动执行"每次必败
 且 _record_tool_failure 会清零已固化条目的晋升计数（负反馈污染）。
 """
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 
+from neurova.core.turn_context import set_turn_tool_call_id
 from neurova.tool_executor import ToolExecutor
 
 
@@ -21,7 +23,7 @@ def test_tool_executor_has_execute_tool():
 
 
 def test_execute_tool_delegates_and_tolerates_user_input(monkeypatch):
-    executor = ToolExecutor.__new__(ToolExecutor)
+    executor = ToolExecutor(SimpleNamespace())
     captured = {}
 
     async def fake_single(tool_name, params, skip_governance=False):
@@ -31,8 +33,12 @@ def test_execute_tool_delegates_and_tolerates_user_input(monkeypatch):
 
     monkeypatch.setattr(executor, "_execute_single_tool", fake_single)
 
-    result = asyncio.run(
-        executor.execute_tool("weather_query", {"city": "北京"}, "北京天气怎么样")
-    )
+    set_turn_tool_call_id("execute-tool-alias-test")
+    try:
+        result = asyncio.run(
+            executor.execute_tool("weather_query", {"city": "北京"}, "北京天气怎么样")
+        )
+    finally:
+        set_turn_tool_call_id(None)
     assert result == {"success": True, "result": "ok"}
     assert captured == {"tool_name": "weather_query", "params": {"city": "北京"}}

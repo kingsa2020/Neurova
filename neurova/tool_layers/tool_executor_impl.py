@@ -15,9 +15,6 @@ ToolExecutor — 统一工具执行器
 
 import asyncio
 import os
-from neurova.builtin_tools import get_builtin_tool_params
-from neurova.collaboration.canvas_ops import get_canvas_op_service
-from neurova.collaboration.neurflow.execution_engine import get_workflow_executor
 from neurova.core.logger import get_logger
 from neurova.core.tool_trace import recordToolTrace
 import threading
@@ -57,7 +54,7 @@ from neurova.tool_layers.computer_tools import (
     normalize_computer_params,
 )
 from neurova.tool_layers.browser_tools import BrowserToolsMixin
-from neurova.tool_layers.delegation_tools import DelegationToolsMixin
+from neurova.tool_layers.delegation_tools import DelegationToolsMixin, delegatedModeScope
 from neurova.tool_layers.workflow_tools import WorkflowToolsMixin
 from neurova.tool_layers.skill_tools import SkillToolsMixin
 from neurova.tool_layers.code_execution_tools import CodeExecutionToolsMixin
@@ -983,7 +980,7 @@ class ToolExecutor(
 
         # 内置工具：以 builtin_tools.py 的注册表为单一事实源动态判断，
         # 避免硬编码白名单与 ToolRouter/实际注册不一致（P2-#13）。
-        if get_builtin_tool_params(tool_name) is not None:
+        if self._get_builtin_tool_params(tool_name) is not None:
             tool_source = "builtin"
             result = await self._execute_builtin_tool(tool_name, params)
             success = self._result_is_success(result)

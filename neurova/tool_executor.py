@@ -12,6 +12,9 @@ neurova.tool_layers.* 不在顶层 import 本模块。
 """
 from neurova.tool_layers import tool_executor_impl as _impl
 from neurova.tool_layers.tool_executor_impl import *  # noqa: F401,F403
+from neurova.builtin_tools import get_builtin_tool_params
+from neurova.collaboration.canvas_ops import get_canvas_op_service
+from neurova.collaboration.neurflow.execution_engine import get_workflow_executor
 
 ToolExecutor = _impl.ToolExecutor
 

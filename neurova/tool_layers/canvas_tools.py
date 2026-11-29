@@ -2,12 +2,6 @@
 """Canvas tool family and its shared call/error helpers."""
 from typing import Any, Dict, Optional
 
-from neurova.collaboration.canvas_ops import (
-    CanvasOpError,
-    CanvasVersionConflict,
-    get_canvas_op_service,
-)
-from neurova.collaboration.neurflow.execution_engine import get_workflow_executor
 from neurova.core.logger import get_logger
 
 logger = get_logger(__name__)
@@ -258,6 +252,8 @@ class CanvasToolsMixin:
                 return {"success": False, "code": "invalid_canvas", "error": str(e)}
 
             inputs = params.get("inputs") or {}
+            from neurova.collaboration.neurflow.execution_engine import get_workflow_executor
+
             executor = get_workflow_executor()
             # 请求级身份替代硬编码 "agent"：画布内知识库节点引用用户级远程配置
             # （默认私有）时按属主校验；无身份回退 "agent"（隔离校验将如实拒绝）
@@ -333,6 +329,8 @@ class CanvasToolsMixin:
 
     @staticmethod
     def _canvas_error_result(e: Exception) -> Dict:
+        from neurova.collaboration.canvas_ops import CanvasOpError, CanvasVersionConflict
+
         if isinstance(e, CanvasVersionConflict):
             return {
                 "success": False,
@@ -362,23 +360,17 @@ class CanvasToolsMixin:
 
     async def _canvas_call(self, method: str, **kwargs) -> Dict:
         """调用 CanvasOpService；业务异常统一转为结构化错误 dict"""
+        from neurova.collaboration.canvas_ops import (
+            CanvasOpError,
+            CanvasVersionConflict,
+            get_canvas_op_service,
+        )
+
         canvas_id = str(kwargs.get("canvas_id") or "")
         if method in self._CANVAS_WRITE_METHODS and canvas_id:
             self._journalCanvasUndo(canvas_id)
         try:
-            import neurova.tool_executor as public_tool_executor
-            import neurova.tool_layers.tool_executor_impl as implementation
-
-            # 公共 façade 优先以保留迁移前语义；实现路径仅补兼容旧测试注入。
-            implementationFactory = implementation.__dict__.get("get_canvas_op_service")
-            publicFactory = public_tool_executor.__dict__.get("get_canvas_op_service")
-            if publicFactory is not None and publicFactory is not get_canvas_op_service:
-                service_factory = publicFactory
-            elif implementationFactory is not None and implementationFactory is not get_canvas_op_service:
-                service_factory = implementationFactory
-            else:
-                service_factory = get_canvas_op_service
-            result = await getattr(service_factory(), method)(**kwargs)
+            result = await getattr(get_canvas_op_service(), method)(**kwargs)
         except (CanvasOpError, CanvasVersionConflict) as e:
             return self._canvas_error_result(e)
         if method == "create_canvas" and isinstance(result, dict) and result.get("id"):
