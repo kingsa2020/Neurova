@@ -251,7 +251,7 @@ class TestIntentAwareRecallIntegration:
         # 设置临时 mock 以捕获参数
         captured_weights = {}
 
-        def mock_phase1(query, channels, limit, channel_weights=None):
+        def mock_phase1(query, channels, limit, channel_weights=None, **kwargs):
             captured_weights.update(channel_weights or {})
             return []
 

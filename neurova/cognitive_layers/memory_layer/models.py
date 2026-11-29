@@ -330,6 +330,23 @@ class Memory:
                 return False
         return True
 
+    def occurredWithin(self, start: datetime, end: datetime) -> bool:
+        """T2：事件时间窗谓词（单点）——temporal 通道与插件面共用。
+
+        occurred_at 缺失的行不进窗（无事件时间的行无法参与时间窗问答——
+        它们的 created_at 是记录时间不是事件时间，混入会把「记录晚」误判成
+        「发生晚」）。naive 时间戳按 UTC 补齐（库内 ISO 串回填的常态形态）。
+        边界口径：闭区间 [start, end]。
+        """
+        if self.occurred_at is None:
+            return False
+        occ = self.occurred_at
+        if occ.tzinfo is None:
+            occ = occ.replace(tzinfo=timezone.utc)
+        s = start if start.tzinfo else start.replace(tzinfo=timezone.utc)
+        e = end if end.tzinfo else end.replace(tzinfo=timezone.utc)
+        return s <= occ <= e
+
     def __post_init__(self):
         """处理隔离上下文：从上下文设置三层隔离字段"""
         if self.isolation_context is not None:

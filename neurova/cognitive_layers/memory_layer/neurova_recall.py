@@ -21,7 +21,7 @@ from neurova.core.logger import get_logger
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError, as_completed
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 logger = get_logger(__name__)
 
@@ -95,6 +95,7 @@ class RecallChannel(Enum):
     GRAPH = "graph"  # 图通道（关系图谱）
     EMOTION = "emotion"  # 情感通道（情感相似度）
     VOICE = "voice"  # 语音通道（语音转写记忆）
+    TEMPORAL = "temporal"  # 时间窗通道（T2：occurred_at 窗过滤+分桶 spread）
 
 
 class DrillIntent(Enum):
@@ -376,58 +377,65 @@ class IntentAwareRecallStrategy:
     使检索引擎能根据意图自适应调整检索行为。
     """
 
-    # 意图 → 通道权重（总和 = 1.0）。
+    # 意图 → 通道权重（总和 = 1.0）。T2：TEMPORAL 键入表，各意图原有权重
+    # 按 0.85 等比缩放腾出 0.15（和=1 契约不破）。
     # 注意：volume_renderer.VolumeRenderer 另有一份字符串键的 INTENT_CHANNEL_WEIGHTS，
     # 那是**渲染层**的通道权重——数值不同、语义不同层（2026-11-19 逐值比对确证），
     # 两表不是重复实现，勿按"第二份定义"合并（fullrepo 审计 2026-11-18 复核注记）。
     INTENT_CHANNEL_WEIGHTS: Dict[QueryIntent, Dict[RecallChannel, float]] = {
         QueryIntent.FACTUAL: {
-            RecallChannel.TEMPERATURE: 0.20,
-            RecallChannel.TEXT: 0.40,
-            RecallChannel.CATEGORY: 0.20,
-            RecallChannel.GRAPH: 0.10,
-            RecallChannel.EMOTION: 0.05,
-            RecallChannel.VOICE: 0.05,
+            RecallChannel.TEMPERATURE: 0.17,
+            RecallChannel.TEXT: 0.34,
+            RecallChannel.CATEGORY: 0.17,
+            RecallChannel.GRAPH: 0.085,
+            RecallChannel.EMOTION: 0.0425,
+            RecallChannel.VOICE: 0.0425,
+            RecallChannel.TEMPORAL: 0.15,
         },
         QueryIntent.TEMPORAL: {
-            RecallChannel.TEMPERATURE: 0.50,
-            RecallChannel.TEXT: 0.15,
-            RecallChannel.CATEGORY: 0.10,
-            RecallChannel.GRAPH: 0.10,
-            RecallChannel.EMOTION: 0.10,
-            RecallChannel.VOICE: 0.05,
+            RecallChannel.TEMPERATURE: 0.425,
+            RecallChannel.TEXT: 0.1275,
+            RecallChannel.CATEGORY: 0.085,
+            RecallChannel.GRAPH: 0.085,
+            RecallChannel.EMOTION: 0.085,
+            RecallChannel.VOICE: 0.0425,
+            RecallChannel.TEMPORAL: 0.15,
         },
         QueryIntent.CAUSAL: {
-            RecallChannel.TEMPERATURE: 0.10,
-            RecallChannel.TEXT: 0.15,
-            RecallChannel.CATEGORY: 0.10,
-            RecallChannel.GRAPH: 0.50,
-            RecallChannel.EMOTION: 0.10,
-            RecallChannel.VOICE: 0.05,
+            RecallChannel.TEMPERATURE: 0.085,
+            RecallChannel.TEXT: 0.1275,
+            RecallChannel.CATEGORY: 0.085,
+            RecallChannel.GRAPH: 0.425,
+            RecallChannel.EMOTION: 0.085,
+            RecallChannel.VOICE: 0.0425,
+            RecallChannel.TEMPORAL: 0.15,
         },
         QueryIntent.COMPARATIVE: {
-            RecallChannel.TEMPERATURE: 0.10,
-            RecallChannel.TEXT: 0.25,
-            RecallChannel.CATEGORY: 0.35,
-            RecallChannel.GRAPH: 0.15,
-            RecallChannel.EMOTION: 0.10,
-            RecallChannel.VOICE: 0.05,
+            RecallChannel.TEMPERATURE: 0.085,
+            RecallChannel.TEXT: 0.2125,
+            RecallChannel.CATEGORY: 0.2975,
+            RecallChannel.GRAPH: 0.1275,
+            RecallChannel.EMOTION: 0.085,
+            RecallChannel.VOICE: 0.0425,
+            RecallChannel.TEMPORAL: 0.15,
         },
         QueryIntent.EXPLORATORY: {
-            RecallChannel.TEMPERATURE: 0.20,
-            RecallChannel.TEXT: 0.25,
-            RecallChannel.CATEGORY: 0.15,
-            RecallChannel.GRAPH: 0.20,
-            RecallChannel.EMOTION: 0.10,
-            RecallChannel.VOICE: 0.10,
+            RecallChannel.TEMPERATURE: 0.17,
+            RecallChannel.TEXT: 0.2125,
+            RecallChannel.CATEGORY: 0.1275,
+            RecallChannel.GRAPH: 0.17,
+            RecallChannel.EMOTION: 0.085,
+            RecallChannel.VOICE: 0.085,
+            RecallChannel.TEMPORAL: 0.15,
         },
         QueryIntent.UNKNOWN: {
-            RecallChannel.TEMPERATURE: 0.25,
-            RecallChannel.TEXT: 0.30,
-            RecallChannel.CATEGORY: 0.15,
-            RecallChannel.GRAPH: 0.10,
-            RecallChannel.EMOTION: 0.10,
-            RecallChannel.VOICE: 0.10,
+            RecallChannel.TEMPERATURE: 0.2125,
+            RecallChannel.TEXT: 0.255,
+            RecallChannel.CATEGORY: 0.1275,
+            RecallChannel.GRAPH: 0.085,
+            RecallChannel.EMOTION: 0.085,
+            RecallChannel.VOICE: 0.085,
+            RecallChannel.TEMPORAL: 0.15,
         },
     }
 
@@ -838,6 +846,7 @@ class NeurovaRecallEngine:
         channels: Optional[List[RecallChannel]] = None,
         query_intent: Optional[QueryIntent] = None,
         session_id: Optional[str] = None,
+        time_window: Optional[Tuple["datetime.datetime", "datetime.datetime"]] = None,
     ) -> RecallResult:
         """
         检索记忆（两阶段 + 意图感知）
@@ -848,6 +857,9 @@ class NeurovaRecallEngine:
             limit: 返回数量限制
             channels: 启用的通道
             query_intent: 查询意图（Phase 1 策略选择），None 时自动检测
+            time_window: 事件时间窗（T2，(start, end)）——非 None 时启用
+                temporal 通道按 occurred_at 窗过滤；None 时行为不变（T3
+                解析失败/不带窗退化现有路径）
 
         Returns:
             检索结果（metadata 包含 query_intent 和 intent_confidence）
@@ -867,14 +879,17 @@ class NeurovaRecallEngine:
         # 意图覆盖的 limit
         effective_limit = retrieval_params.get("limit", limit)
 
-        # 确定启用的通道
+        # 确定启用的通道；带时间窗时 temporal 通道参战（T2）
         if channels is None:
             channels = list(RecallChannel)
+        if time_window is not None and RecallChannel.TEMPORAL not in channels:
+            channels = list(channels) + [RecallChannel.TEMPORAL]
 
         # Phase 1: 多维融合召回（使用意图感知的权重）
         phase1_start = time.time()
         phase1_results = self._phase1_multichannel_recall(
-            query, channels, effective_limit * 2, channel_weights=channel_weights
+            query, channels, effective_limit * 2, channel_weights=channel_weights,
+            time_window=time_window,
         )
         phase1_duration = (time.time() - phase1_start) * 1000
 
@@ -1050,6 +1065,7 @@ class NeurovaRecallEngine:
         channels: List[RecallChannel],
         limit: int,
         channel_weights: Optional[Dict[RecallChannel, float]] = None,
+        time_window: Optional[Tuple["datetime.datetime", "datetime.datetime"]] = None,
     ) -> List[RecalledMemory]:
         """
         Phase 1: 多维融合召回
@@ -1059,6 +1075,7 @@ class NeurovaRecallEngine:
             channels: 启用的通道
             limit: 返回数量限制
             channel_weights: 意图感知的通道权重（可选，None 时使用默认权重）
+            time_window: 事件时间窗（T2，temporal 通道专用，其余通道忽略）
 
         Returns:
             召回的记忆列表
@@ -1090,6 +1107,9 @@ class NeurovaRecallEngine:
                 futures[executor.submit(self._channel_emotion, query, limit)] = channel
             elif channel == RecallChannel.VOICE:
                 futures[executor.submit(self._channel_voice, query, limit)] = channel
+            elif channel == RecallChannel.TEMPORAL:
+                # T2：temporal 通道只在带时间窗时参战（无窗弃权返回空）
+                futures[executor.submit(self._channel_temporal, query, limit, time_window)] = channel
 
         # BUG-8 修复: as_completed 添加 timeout, 防止某通道永不返回时永久挂起
         try:
@@ -1143,6 +1163,80 @@ class NeurovaRecallEngine:
         deduplicated = self._apply_reranker(query, deduplicated)
         self.last_trace["final_top"] = [m.memory_id for m in deduplicated[:limit]]
         return deduplicated
+
+    def _channel_temporal(
+        self,
+        query: str,
+        limit: int,
+        time_window: Optional[Tuple["datetime.datetime", "datetime.datetime"]] = None,
+    ) -> List[RecalledMemory]:
+        """时间窗通道（T2）：按 occurred_at 窗过滤 + 窗口分桶 spread。
+
+        语义与 C6 isVisibleAt 正交（有效期=现在可见性，时间窗=历史问答）——
+        窗内行仍须过 isVisibleAt。窗口谓词单点在 Memory.occurredWithin；
+        跨度 >30 天分桶（桶数=min(5, 跨度/30 天)），每桶均摊名额防近因淹没。
+        无窗/窗非法弃权（返回空，fail-open）。隔离：行池先过作用域仲裁再套窗。
+        """
+        results: List[RecalledMemory] = []
+        if not self.memory_manager or not time_window:
+            return results
+        try:
+            start, end = time_window
+            # 作用域仲裁已在 scopedMemoryObjects 内走唯一仲裁器；谓词在
+            # Memory 对象上单点调用（occurredWithin/isVisibleAt）
+            all_memories = self.memory_manager.scopedMemoryObjects() or []
+            in_window = []
+            for mem in all_memories:
+                if not mem.isVisibleAt():
+                    continue
+                if not mem.occurredWithin(start, end):
+                    continue
+                in_window.append(mem)
+            if not in_window:
+                return results
+            # 窗口分桶 spread：大窗口按时间均分桶，各桶均摊名额
+            span_days = (end - start).total_seconds() / 86400.0
+            if span_days > 30:
+                bucket_count = min(5, max(2, int(span_days // 30) + 1))
+                bucket_span = span_days / bucket_count
+                buckets: List[List[Any]] = [[] for _ in range(bucket_count)]
+                for mem in in_window:
+                    occ = mem.occurred_at
+                    if occ.tzinfo is None:
+                        occ = occ.replace(tzinfo=datetime.timezone.utc)
+                    idx = int((occ - start).total_seconds() / 86400.0 / bucket_span)
+                    idx = min(bucket_count - 1, max(0, idx))
+                    buckets[idx].append(mem)
+                per_bucket = max(1, limit // bucket_count)
+                picked: List[Any] = []
+                for bucket in buckets:
+                    bucket.sort(
+                        key=lambda m: m.occurred_at or m.created_at, reverse=True
+                    )
+                    picked.extend(bucket[:per_bucket])
+                in_window = picked
+            else:
+                in_window.sort(key=lambda m: m.occurred_at or m.created_at, reverse=True)
+                in_window = in_window[:limit]
+            for mem in in_window[:limit]:
+                results.append(
+                    RecalledMemory(
+                        memory_id=mem.id,
+                        content=mem.plaintextContent(),
+                        score=1.0,  # 窗内资格分：与文本/语义通道在融合层合成
+                        channel=RecallChannel.TEMPORAL,
+                        metadata=dict(mem.metadata or {}),
+                        created_at=mem.created_at,
+                    )
+                )
+            return results
+        except (TypeError, ValueError) as e:
+            # 窗口形态非法（参数错误）如实报错；运行期异常降级弃权
+            logger.error("temporal 通道窗口参数非法: %s", e)
+            raise
+        except Exception as e:
+            logger.warning("temporal 通道检索失败（弃权）: %s", e)
+            return results
 
     # RRF 常数（对方同款 k=60）：纯 rank 空间，量纲免疫；加权项保留意图感知
     RRF_K = 60

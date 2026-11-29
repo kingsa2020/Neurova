@@ -366,6 +366,20 @@ class MemoryRecallMixin:
             mems.sort(key=lambda m: m.created_at, reverse=True)
             return [m.to_dict() for m in mems[offset : offset + limit]]
 
+    def scopedMemoryObjects(self) -> List:
+        """作用域内的 Memory 对象枚举（T2 temporal 通道读面）。
+
+        与 get_all_memories（dict 投影）不同：这里返回 Memory 对象本体，
+        供需要**行级谓词**（occurredWithin/isVisibleAt 单点）的读方使用，
+        避免谓词在 dict 层抄第二份。作用域仲裁走唯一仲裁器 isOwnedByRequestScope。
+        """
+        with self._lock:
+            return [
+                mem
+                for mem in self._memories.values()
+                if self.isOwnedByRequestScope(mem)
+            ]
+
     def get_top_memories_by_temperature(self, limit: int = 10) -> List[Dict[str, Any]]:
         """温度 Top-N（审计 P1-D7：SQL ORDER BY temperature DESC LIMIT n 走
         idx_mem_temperature 索引，替代全量 get_all_memories 深拷贝 + O(N log N)
