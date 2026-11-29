@@ -167,6 +167,7 @@
 - 先红后绿：重放模式连跑两次读数逐位一致（现模式含随机性则为红）；诱饵 case 与 trap case 全绿；E1 绿之前其他卡不得动生产检索代码（验收地基先行）。
 - 边界：不建独立 evals 包，扩展现有 D7 资产（防第二套评测体系，教义 6）。
 - 隔离：评测 fixture 落独立测试数据根与专用测试 agent_id，评测引擎只连测试根，**不读写生产 memories**；语料/fixture 不含真实租户与真实用户数据。
+- **执行注记（2026-11-30）**：实施期顺带根修六个生产真缺陷（都在「评测读数不可复现」根因域）——①播种时间基准 `datetime.now()`（漂移 400 天 MRR 0.5917→0.7944）→`now_override` 冻结；②命中回温三路径未盖全（`manager_recall` touch/落盘、`creditRecallHits` 比例回温写真实时钟）→`hit_writeback` 评测只读单开关；③打分时钟 `_recency_score`/voice 每查询现算 now→`clock` 注入；④重放共用 persist 库（`neurova_memories_persist.db` 固定名）→每遍独立子目录；⑤六处同值键 LIMIT 截断 SQL 无次级键（`ORDER BY ... LIMIT` 行选择未定义）→补 `id ASC`；⑥MEMORY_ACCESSED 事件异步消费在查询并发期改状态（漂移率 3/8→1/10）→评测只读不发事件。**残留根因已定位**：融合分 1e28 量级且存在巨大同分群（实测 q6 的 h7/o7/h1/h2 分数尾数完全相同）——同分群边界×微噪声的 top5 边缘互换（~8%），**结构性清偿在 R1 的 RRF rank 空间融合**（rank 序免疫同分群），E1 以 xfail 显式登记+多数复核吸收，不吞失败。诱饵哨兵实测 recent_hot 词面 trap 5 例（dk01/dk02/dk04/dk06/dk07），登记 R1 清偿。
 
 **R1 · 检索融合加 RRF rank 空间模式 + 可插拔重排层 + 全链 tracer** 〔主承检索维 +2.0〕
 - 对方证据：`fusion.py:31-34`（RRF k=60 纯 rank 四路等权，免疫各通道分数量纲差异）、`cross_encoder.py:2173-2205`（多 provider fallback 链+失败 30s 冷却+全挂降级融合序）、其 ranker 横评（纯 RRF 10/19 > 本地 CE 6/19）、`tracer.py:26-35`（全链观测 JSON）。

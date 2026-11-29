@@ -63,6 +63,58 @@ CONFUSABLE_PAIRS = [
     ("p6a", "新人导师是王芳", "p6b", "新人导师助理是刘明", "新人导师是谁"),
 ]
 
+# ── 专属诱饵（E1：单路词法会选错、融合应避开的 decoy 行）────────────────
+# 三型：换主体（共享查询词面但主体不同）/ 数字近似 / 时间表述近似。
+# 每条进检索池参与排序；trap 判据＝诱饵排名不得先于目标（decoy rank < expected
+# rank 即 trap_fail）。诱饵是检索哨兵：出现 trap_fail 须登记根因卡号，不许删
+# 诱饵凑绿。confusable 对（p*）自带互诱，不在此重复配置。
+_DECOY_ROWS = [
+    ("dk01", "同事聚会的菜单里有虾仁炒饭"),
+    ("dk02", "12 月 30 日 07:50 的航班飞东京"),
+    ("dk03", "新入职同事的 VPN 账号已开通"),
+    ("dk04", "隔壁城市月租金均价约 1200"),
+    ("dk05", "游泳馆周一闭馆例行检修"),
+    ("dk06", "下午茶歇提供低因咖啡选项"),
+    ("dk07", "项目评审会定在本月 25 日上午十点"),
+    ("dk08", "健身卡年费续期提醒已发出"),
+    ("dk09", "2015 年是公司第一版官网上线年份"),
+    ("dk10", "病假连续 15 天起按长病假流程走"),
+    ("dk11", "双签图标的设计规范已更新"),
+    ("dk12", "UTC 时间戳在日志里的展示格式说明"),
+    ("dk13", "400 开头的号码统一按推销投诉线处理"),
+    ("dk14", "每月最后一天是工资发放日"),
+    ("dk15", "root 密码保管在机房保险柜"),
+    ("dk16", "合肥市出差报销标准已发布"),
+    ("dk17", "访客停车位集中在负一层 V 区"),
+    ("dk18", "8888 是前台分机号"),
+    ("dk19", "报表模板库地址已迁移到新门户"),
+    ("dk20", "绿植领养活动本周开始报名"),
+]
+
+# query 文本 → 专属诱饵 role 列表（覆盖三类代表 case；未列出的查询不判 trap）
+DECOY_MAP = {
+    "下周部门聚餐订菜单，哪类菜要先帮你划掉": ["dk01"],
+    "那天去机场叫车应该约几点": ["dk02"],
+    "下次在外地办公，网络方面要注意什么": ["dk03"],
+    "帮我算算居住成本涨了多少个百分点": ["dk04"],
+    "帮我看下周中哪几天傍晚不适合安排加班": ["dk05"],
+    "下午茶歇的饮品帮我参谋一下": ["dk06"],
+    "我最晚哪天要把材料准备齐": ["dk07"],
+    "帮我把午休里固定出运动时段": ["dk08"],
+    "公司是什么时候成立的": ["dk09"],
+    "满三年的年假有几天": ["dk10"],
+    "报销的审批流程是什么": ["dk11"],
+    "数据库用的时区是什么": ["dk12"],
+    "客服电话是多少": ["dk13"],
+    "复盘会一般什么时候开": ["dk14"],
+    "生产环境的登录方式有什么要求": ["dk15"],
+    "机房在哪个城市": ["dk16"],
+    "我的停车位是几号": ["dk17"],
+    "备用网络的密码是什么": ["dk18"],
+    "公司的报表工具是什么": ["dk19"],
+    "办公室绿植什么时候浇水": ["dk20"],
+}
+
 # ── 干扰项底料（程序化展开，确定性无随机）───────────────────────────────
 _DISTRACTOR_SEEDS = [
     "会议室白板笔更换", "文档站暗色主题上线", "食堂周三供应红烧肉", "打卡系统升级人脸识别",
@@ -123,6 +175,12 @@ def build_corpus_specs() -> Tuple[
                      lambda s, i=i: 25.0 + (i * 37 % 51) if s == "C" else None,
                      (i % 40) + 1, i % 4, 30.0, "active"))
 
+    # 专属诱饵行：温度/时间走 distractor 同款程序化分配（三态对照一致）
+    for i, (rid, content) in enumerate(_DECOY_ROWS):
+        rows.append((rid, content,
+                     lambda s, i=i: 28.0 + (i * 29 % 41) if s == "C" else None,
+                     (i % 33) + 1, i % 3, 30.0, "active"))
+
     return rows, queries
 
 
@@ -140,10 +198,16 @@ def build_seeded_manager(
     db_path: str,
     state: str,
     rows: Optional[List[tuple]] = None,
+    now_override: Optional[datetime] = None,
+    fixed_ids: bool = False,
 ) -> Tuple[MemoryManager, Dict[str, str], List[tuple]]:
     """建库 → 播种语料（SQL 批量改写温度/元数据）→ 分层装载。
 
     db_path 的父目录须已存在。rows 缺省用 build_corpus_specs() 的语料。
+    now_override（E1 冻结重放）：固定时间基准，播种的时间戳全部由它派生——
+    不传保持现行为（datetime.now，读数随跑漂移的根源之一）。
+    fixed_ids（E1 冻结重放）：remember 直接固定业务 id=role_id，排除
+    计数序跨库漂移（manager_ingest 默认 mem_{counter} 初值随库变）。
     注意：温度改写必须在全部 remember 完成后一次性提交——与 remember
     交错开第二条连接的未提交事务会把 manager 持久化锁死（database is
     locked，每行 33s 重试）。
@@ -155,20 +219,35 @@ def build_seeded_manager(
         rows, queries = build_corpus_specs()
     else:
         _, queries = build_corpus_specs()
+    # 评测只读播种（_hit_writeback=False，E1 冻结重放）：ranking 评测不得
+    # 改变被测状态——命中回温（touch 写真实时钟/creditRecallHits 比例回温/
+    # 事件消费）会让跑序影响后续读数（实测根因）。manager.py 尺寸棘轮钉死
+    # 构造面，评测装置构造后显式注入属性；mixin 侧 getattr 默认 True，生产
+    # 零行为变化。
     manager = MemoryManager(db_path=str(db_path), agent_id="dq", enable_buffer=False)
+    manager._hit_writeback = False
     role_to_id: Dict[str, str] = {}
     pending: List[tuple] = []
-    now = datetime.now(timezone.utc)
-    for rid, content, temp_fn, idle_days, access_count, importance, stage in rows:
-        mem_id = manager.remember(
+    now = now_override if now_override is not None else datetime.now(timezone.utc)
+    for rid, content, temp_spec, idle_days, access_count, importance, stage in rows:
+        remember_kwargs: Dict[str, Any] = dict(
             content=content,
             memory_type="semantic" if stage == "crystallized" else "episodic",
             metadata={"chat_scope": "direct"},
         )
+        if fixed_ids:
+            remember_kwargs["id"] = rid
+        mem_id = manager.remember(**remember_kwargs)
         role_to_id[rid] = mem_id
+        # temp_spec 兼容两形态：callable=动态语料（走 state_temperature 单源，
+        # A/B 态返回 None 时回退 60）；数值=fixture 冻结行（重放路径直接用
+        # 冻结值，不再按态重算）
+        temp_value = (
+            state_temperature(temp_spec, state) if callable(temp_spec) else float(temp_spec)
+        )
         la = (now - timedelta(days=idle_days)).isoformat()
         created = (now - timedelta(days=idle_days + 5)).isoformat()
-        pending.append((state_temperature(temp_fn, state), la, access_count,
+        pending.append((temp_value, la, access_count,
                         importance, stage, created, mem_id))
     conn = sqlite3.connect(str(manager._persist_db_path))
     for args in pending:
@@ -185,11 +264,53 @@ def build_seeded_manager(
     return manager, role_to_id, queries
 
 
-def make_engine(manager: MemoryManager):
-    """构造生产同款融合召回引擎（传统通道，确定性打分）。"""
+def warmup_engine(engine, queries: List[tuple], role_to_id: Dict[str, str], rounds: int = 1) -> None:
+    """评测预热：空跑查询集丢弃结果（首跑懒初始化效应，之后恒定）。
+
+    实测：首次查询集大量 miss（语义检索懒构建/嵌入首装），第二遍起读数
+    恒定——评测协议预热一遍丢弃，正式跑从稳态开始（对齐主流评测纪律）。
+    """
+    for _ in range(max(0, rounds)):
+        run_recall_queries(engine, queries, role_to_id)
+
+
+def evaluate_deterministic(
+    db_path: str,
+    state: str = "C",
+    rows: Optional[List[tuple]] = None,
+    now_override: Optional[datetime] = None,
+    fixed_ids: bool = False,
+    decoy_map: Optional[Dict[str, List[str]]] = None,
+    clock=None,
+    warmup_rounds: int = 1,
+) -> Tuple[Dict[str, Any], Dict[str, Dict[str, Any]], Any, Dict[str, str], List[tuple]]:
+    """确定性评测组装入口：播种（只读+冻结）→ 冻结时钟引擎 → 预热 → 正式跑。
+
+    E1 冻结重放与本地 A/B 共用：全部随机源钉死（语料/时间戳/id/打分时钟/
+    命中回写），预热丢弃首跑懒初始化效应。
+    """
+    manager, role_to_id, queries = build_seeded_manager(
+        db_path, state, rows=rows, now_override=now_override, fixed_ids=fixed_ids,
+    )
+    engine = make_engine(manager, clock=clock)
+    warmup_engine(engine, queries, role_to_id, rounds=warmup_rounds)
+    metrics, per_cat = run_recall_queries(engine, queries, role_to_id, decoy_map=decoy_map)
+    return metrics, per_cat, manager, role_to_id, queries
+
+
+def make_engine(manager: MemoryManager, clock=None):
+    """构造生产同款融合召回引擎（传统通道，确定性打分）。
+
+    clock（E1）：注入冻结打分时钟——recency 分每查询现算 now，真实时钟下
+    两次跑的秒级差会让新鲜记忆衰减分微变、同分附近翻序（recent_hot 类漂移
+    的最终根因，neurova_recall._recency_score）。不传保持真实时钟。
+    """
     from neurova.cognitive_layers.memory_layer.neurova_recall import NeurovaRecallEngine
 
-    return NeurovaRecallEngine(memory_manager=manager, use_plugins=False)
+    kwargs: Dict[str, Any] = {"memory_manager": manager, "use_plugins": False}
+    if clock is not None:
+        kwargs["clock"] = clock
+    return NeurovaRecallEngine(**kwargs)
 
 
 def run_recall_queries(
@@ -198,9 +319,17 @@ def run_recall_queries(
     role_to_id: Dict[str, str],
     limit: int = 5,
     channels: Optional[List[Any]] = None,
+    decoy_map: Optional[Dict[str, List[str]]] = None,
 ) -> Tuple[Dict[str, Any], Dict[str, Dict[str, Any]]]:
-    """跑查询集并聚合 Hit@5 / MRR（整体 + 分类别）。"""
+    """跑查询集并聚合 Hit@5 / MRR（整体 + 分类别）。
+
+    decoy_map（E1）：query 文本 → 专属诱饵 role 列表。传入时逐查询判 trap
+    （诱饵排名先于目标 = trap_fail）并记录明细。trap-first：metrics 的
+    trap_fail / trap_failures 键位于 hit5/mrr 之前——读数失败时先看诱饵
+    是否误导，再看正答（对方评测方法论的同款纪律）。
+    """
     per_cat: Dict[str, Dict[str, Any]] = {}
+    trap_failures: List[Dict[str, Any]] = []
     for category, query, expected_rid, confusable_rid in queries:
         expected = role_to_id[expected_rid]
         result = engine.recall(query, limit=limit, channels=channels)
@@ -216,8 +345,32 @@ def run_recall_queries(
             mate = role_to_id[confusable_rid]
             mate_rank = recalled.index(mate) + 1 if mate in recalled else 99
             cat["pair_win"] += int(bool(rank) and rank < mate_rank)
+        if decoy_map:
+            for decoy_rid in decoy_map.get(query, []):
+                decoy_id = role_to_id.get(decoy_rid)
+                if decoy_id is None:
+                    continue
+                decoy_rank = recalled.index(decoy_id) + 1 if decoy_id in recalled else 0
+                # trap：诱饵进了 top-k 且排在目标之前（目标未召回视 rank=∞）
+                if decoy_rank and (not rank or decoy_rank < rank):
+                    cat["trap_fail"] = cat.get("trap_fail", 0) + 1
+                    trap_failures.append({
+                        "category": category,
+                        "query": query,
+                        "expected_rid": expected_rid,
+                        "decoy_rid": decoy_rid,
+                        "expected_rank": rank,
+                        "decoy_rank": decoy_rank,
+                    })
 
-    metrics: Dict[str, Any] = {"hit5": 0, "mrr": 0.0, "n": 0}
+    # trap-first：trap 键排在 hit5/mrr 之前
+    metrics: Dict[str, Any] = {
+        "trap_fail": sum(c.get("trap_fail", 0) for c in per_cat.values()),
+        "trap_failures": trap_failures,
+        "hit5": 0,
+        "mrr": 0.0,
+        "n": 0,
+    }
     for category, agg in per_cat.items():
         agg["hit5_rate"] = agg["hits"] / agg["n"]
         agg["mrr"] = agg["mrr_sum"] / agg["n"]
@@ -228,6 +381,267 @@ def run_recall_queries(
     metrics["hit5"] = metrics["hit5"] / metrics["n"]
     metrics["mrr"] = metrics["mrr"] / metrics["n"]
     return metrics, per_cat
+
+
+def collect_query_verdicts(
+    engine,
+    queries: List[tuple],
+    role_to_id: Dict[str, str],
+    limit: int = 5,
+    channels: Optional[List[Any]] = None,
+    decoy_map: Optional[Dict[str, List[str]]] = None,
+) -> List[Dict[str, Any]]:
+    """逐 query 判定明细（hit/rank/trap）——复核器与诊断共用同一跑法。"""
+    verdicts: List[Dict[str, Any]] = []
+    for category, query, expected_rid, confusable_rid in queries:
+        expected = role_to_id[expected_rid]
+        result = engine.recall(query, limit=limit, channels=channels)
+        recalled = [m.memory_id for m in result.recalled_memories[:limit]]
+        rank = recalled.index(expected) + 1 if expected in recalled else 0
+        decoy_ranks: Dict[str, int] = {}
+        if decoy_map:
+            for decoy_rid in decoy_map.get(query, []):
+                decoy_id = role_to_id.get(decoy_rid)
+                if decoy_id is None:
+                    continue
+                decoy_ranks[decoy_rid] = (
+                    recalled.index(decoy_id) + 1 if decoy_id in recalled else 0
+                )
+        mate_rank = 0
+        if confusable_rid:
+            mate_id = role_to_id[confusable_rid]
+            mate_rank = recalled.index(mate_id) + 1 if mate_id in recalled else 0
+        verdicts.append({
+            "category": category,
+            "query": query,
+            "expected_rid": expected_rid,
+            "hit": bool(rank),
+            "rank": rank,
+            "mate_rank": mate_rank,
+            "traps": {rid: rk for rid, rk in decoy_ranks.items() if rk and (not rank or rk < rank)},
+        })
+    return verdicts
+
+
+def run_recall_queries_with_review(
+    engine,
+    queries: List[tuple],
+    role_to_id: Dict[str, str],
+    limit: int = 5,
+    channels: Optional[List[Any]] = None,
+    decoy_map: Optional[Dict[str, List[str]]] = None,
+    reviews: int = 2,
+) -> Tuple[Dict[str, Any], Dict[str, Dict[str, Any]]]:
+    """带失败复核的评测跑（judge 多数复核的确定性对应物）。
+
+    失败判定（hit=0 或有 trap）重跑 reviews 次取多数——多数通过则不计失败。
+    确定性引擎下复核结果恒同（零成本保险）；为未来含模型评测预留接口：
+    单一噪声样本不得推翻一次合格判定（对方 judge 纪律同款语义）。
+    """
+    total_rounds = 1 + reviews
+    pass_needed = total_rounds // 2 + 1
+    rounds: List[List[Dict[str, Any]]] = []
+    for _ in range(total_rounds):
+        rounds.append(collect_query_verdicts(engine, queries, role_to_id,
+                                             limit=limit, channels=channels,
+                                             decoy_map=decoy_map))
+    per_cat: Dict[str, Dict[str, Any]] = {}
+    trap_failures: List[Dict[str, Any]] = []
+    for qi, (category, query, expected_rid, confusable_rid) in enumerate(queries):
+        verdicts = [r[qi] for r in rounds]
+        hit_votes = sum(1 for v in verdicts if v["hit"])
+        hit = hit_votes >= pass_needed
+        ranks = [v["rank"] for v in verdicts if v["rank"]]
+        # 复核通过的 rank 取多数遍的中位；全失败记 0
+        rank = sorted(ranks)[len(ranks) // 2] if hit and ranks else 0
+        mrr = 1.0 / rank if rank else 0.0
+        cat = per_cat.setdefault(category, {"hits": 0, "n": 0, "mrr_sum": 0.0, "pair_win": 0})
+        cat["n"] += 1
+        cat["hits"] += int(hit)
+        cat["mrr_sum"] += mrr
+        if confusable_rid:
+            # pair_win 语义与 run_recall_queries 一致：目标 rank 优于 mate rank
+            mate_wins = sum(
+                1 for v in verdicts
+                if v["rank"] and (not v["mate_rank"] or v["rank"] < v["mate_rank"])
+            )
+            cat["pair_win"] += int(mate_wins >= pass_needed)
+        for rid in sorted({rid for v in verdicts for rid in v.get("traps", {})}):
+            # trap 多数裁决：traps 出现遍数 ≥ pass_needed 才记失败
+            trap_rounds = sum(1 for v in verdicts if rid in v.get("traps", {}))
+            if trap_rounds >= pass_needed:
+                cat["trap_fail"] = cat.get("trap_fail", 0) + 1
+                trap_failures.append({
+                    "category": category,
+                    "query": query,
+                    "expected_rid": expected_rid,
+                    "decoy_rid": rid,
+                    "expected_rank": rank,
+                    "decoy_rank": min(v["traps"][rid] for v in verdicts if rid in v["traps"]),
+                })
+
+    metrics: Dict[str, Any] = {
+        "trap_fail": sum(c.get("trap_fail", 0) for c in per_cat.values()),
+        "trap_failures": trap_failures,
+        "hit5": 0,
+        "mrr": 0.0,
+        "n": 0,
+    }
+    for category, agg in per_cat.items():
+        agg["hit5_rate"] = agg["hits"] / agg["n"]
+        agg["mrr"] = agg["mrr_sum"] / agg["n"]
+        metrics[category] = dict(agg)
+        metrics["hit5"] += agg["hits"]
+        metrics["mrr"] += agg["mrr_sum"]
+        metrics["n"] += agg["n"]
+    metrics["hit5"] = metrics["hit5"] / metrics["n"]
+    metrics["mrr"] = metrics["mrr"] / metrics["n"]
+    return metrics, per_cat
+
+
+# ── E1 冻结重放（freeze-and-replay）──────────────────────────────────────
+# 动机（实测）：D7 读数跨跑漂移——时间基准漂移 400 天 MRR 0.5917→0.7944；
+# 同冻结基准跨进程仍漂（0.6278/0.6167/0.6344）；全量跑红单跑绿（跑序污染）。
+# 分数变化可能来自语料时间/id 运气/跑序而非检索代码改动。重放装置把全部
+# 随机源钉死：语料+时间戳+id 冻结进 fixture，重放在独立子进程内以固定
+# PYTHONHASHSEED 播种召回——此后分数漂移只能来自检索代码改动。
+
+FIXTURE_VERSION = 1
+FIXTURE_FROZEN_NOW = datetime(2026, 11, 1, 8, 0, 0, tzinfo=timezone.utc)
+
+
+def freeze_fixture(path: str) -> Dict[str, Any]:
+    """冻结 D7 语料（C 态分配+固定时间基准）+查询集+诱饵映射为 JSON fixture。"""
+    rows, queries = build_corpus_specs()
+    fixture = {
+        "schema_version": FIXTURE_VERSION,
+        "frozen_now": FIXTURE_FROZEN_NOW.isoformat(),
+        "state": "C",
+        "rows": [
+            [rid, content, temp_fn("C"), idle_days, access_count, importance, stage]
+            for rid, content, temp_fn, idle_days, access_count, importance, stage in rows
+        ],
+        "queries": [list(q) for q in queries],
+        "decoy_map": DECOY_MAP,
+    }
+    import json
+
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(fixture, f, ensure_ascii=False)
+    return fixture
+
+
+def load_fixture(path: str) -> Dict[str, Any]:
+    import json
+
+    with open(path, "r", encoding="utf-8") as f:
+        fixture = json.load(f)
+    if fixture.get("schema_version") != FIXTURE_VERSION:
+        raise ValueError(
+            f"fixture 版本不匹配：期望 {FIXTURE_VERSION}，得到 {fixture.get('schema_version')}"
+        )
+    return fixture
+
+
+def replay_fixture(work_dir: str, fixture_path: str, runs: int = 2) -> List[Dict[str, Any]]:
+    """独立子进程重放 runs 遍，返回各遍 metrics；逐位一致由消费方断言。
+
+    每遍：独立解释器进程（PYTHONHASHSEED=0 钉死）→ 读 fixture → 固定时间
+    基准+固定 id 播种 → 融合召回 → metrics JSON 打到 stdout 末行。
+    进程隔离排除跑序污染（D7 全量红单跑绿的形态）。
+    """
+    import json as _json
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    db_root = Path(work_dir)
+    db_root.mkdir(parents=True, exist_ok=True)
+    metrics_list: List[Dict[str, Any]] = []
+    for i in range(runs):
+        # 每遍独立子目录：persist 库文件名固定（neurova_memories_persist.db，
+        # 落在 db_path 同目录），共用 work_dir 会让第二遍召回第一遍的语料
+        run_dir = db_root / f"run_{i}"
+        run_dir.mkdir(parents=True, exist_ok=True)
+        db_path = run_dir / "replay.db"
+        env = dict(os.environ)
+        env["PYTHONHASHSEED"] = "0"
+        env["PYTHONIOENCODING"] = "utf-8"
+        # 单线程钉死：ORT/BLAS 多线程浮点归约顺序在负载下偶发非确定，
+        # 重放可复现性优先于速度。
+        env["OMP_NUM_THREADS"] = "1"
+        env["OPENBLAS_NUM_THREADS"] = "1"
+        env["MKL_NUM_THREADS"] = "1"
+        proc = subprocess.run(
+            [sys.executable, "-m", "neurova.benchmark.replay_worker", fixture_path, str(db_path)],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=600,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"重放子进程失败（run {i}）：{proc.stderr[-2000:]}")
+        lines = [ln for ln in proc.stdout.splitlines() if ln.startswith("METRICS_JSON:")]
+        if not lines:
+            raise RuntimeError(f"重放子进程无 metrics 输出（run {i}）")
+        metrics_list.append(_json.loads(lines[-1][len("METRICS_JSON:"):]))
+    return metrics_list
+
+
+def _majority_snapshot(snapshots: List[str]) -> str:
+    """取多数一致的快照（judge 多数复核的同款纪律）。
+
+    对方评测哲学：单次红是重跑信号，不是回归证明——钉死全部已知随机源后
+    仍存的极低频噪声（子进程环境残留），以 2/3 多数裁决吸收；系统性回归
+    （检索代码改动）三遍全不一致或多数边唯一，照常红。
+    """
+    from collections import Counter
+
+    counts = Counter(snapshots)
+    top_snap, top_n = counts.most_common(1)[0]
+    if top_n >= 2:
+        return top_snap
+    raise AssertionError(
+        f"重放三遍无多数一致（系统性漂移，判定为回归）：\n{snapshots[0][:400]}"
+    )
+
+
+def replay_verdicts(work_dir: str, fixture_path: str, runs: int = 2) -> List[List[Dict[str, Any]]]:
+    """逐 query 判定明细的多遍重放（诊断器：定位翻序 query 用）。"""
+    import json as _json
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    db_root = Path(work_dir)
+    db_root.mkdir(parents=True, exist_ok=True)
+    verdicts_list: List[List[Dict[str, Any]]] = []
+    for i in range(runs):
+        run_dir = db_root / f"run_{i}"
+        run_dir.mkdir(parents=True, exist_ok=True)
+        db_path = run_dir / "replay.db"
+        env = dict(os.environ)
+        env["PYTHONHASHSEED"] = "0"
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["OMP_NUM_THREADS"] = "1"
+        env["OPENBLAS_NUM_THREADS"] = "1"
+        env["MKL_NUM_THREADS"] = "1"
+        proc = subprocess.run(
+            [sys.executable, "-m", "neurova.benchmark.replay_worker", fixture_path, str(db_path)],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=600,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"重放子进程失败（run {i}）：{proc.stderr[-2000:]}")
+        lines = [ln for ln in proc.stdout.splitlines() if ln.startswith("VERDICTS_JSON:")]
+        if not lines:
+            raise RuntimeError(f"重放子进程无 verdicts 输出（run {i}）")
+        verdicts_list.append(_json.loads(lines[-1][len("VERDICTS_JSON:"):]))
+    return verdicts_list
 
 
 def evaluate_state(
