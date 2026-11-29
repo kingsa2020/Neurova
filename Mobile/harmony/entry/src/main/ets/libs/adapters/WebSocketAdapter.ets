@@ -611,6 +611,12 @@ export class WebSocketAdapter {
         // 设备桥帧族（2026-11-23 计划 H2）：原样进总线，由 DeviceBridgeService
         // 消费执行并回执；聊天页不消费这些事件。
         return type;
+      case 'computer_action':
+        // 桌面操作帧族（HM0，加固批）：PC 端 _emit_computer_event 单源广播的
+        // 移动派生帧——此前落 default 被当「未识别」静默丢弃，安卓侧已解析成卡，
+        // 两端能力不对齐。原样进总线，ChatPage 经 ComputerActionEvents 解析消费
+        // （needs_host_confirmation 成 U1 卡，动作流卡属 HM1）。
+        return type;
       case 'error':
         return 'ws:error';
       default:

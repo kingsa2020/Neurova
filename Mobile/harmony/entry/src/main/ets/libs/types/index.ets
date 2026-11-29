@@ -241,7 +241,8 @@ export type WSMessageType =
   | 'device:execute'      // 服务端 → 客户端：单条设备命令
   | 'device:cancel'       // 服务端 → 客户端：取消在途命令
   | 'device:result'       // 客户端 → 服务端：命令终态回执
-  | 'device:event';       // 客户端 → 服务端：主动事件上报（P1 消费）
+  | 'device:event'
+  | 'computer_action';    // 服务端 → 客户端：桌面操作帧（HM0，加固批白名单补缺）       // 客户端 → 服务端：主动事件上报（P1 消费）
 
 /** 设备桥命令帧载荷（device:execute；command_id 全局幂等键） */
 export interface DeviceCommandFrame {

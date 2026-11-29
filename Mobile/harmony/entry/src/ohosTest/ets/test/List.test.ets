@@ -18,6 +18,8 @@ import interactionManagerTest from './InteractionManager.test';
 import messageManagerTest from './MessageManager.test';
 import moduleManagerTest from './ModuleManager.test';
 import chatPageTest from './ChatPage.test';
+// HM0（加固批）：computer_action 帧解析契约（白名单补缺）
+import computerActionEventsTest from './ComputerActionEvents.test';
 // 新增 API 模块测试套件
 import memoryApiTest from './MemoryApi.test';
 import knowledgeApiTest from './KnowledgeApi.test';
@@ -112,6 +114,7 @@ export default function testsuite() {
   messageManagerTest();
   moduleManagerTest();
   chatPageTest();
+  computerActionEventsTest();
   // 新增 API 模块测试套件
   memoryApiTest();
   knowledgeApiTest();

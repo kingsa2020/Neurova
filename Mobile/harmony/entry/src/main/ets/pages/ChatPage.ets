@@ -67,6 +67,7 @@ import {
   parseApprovalCard,
   parseHostConfirmationCard,
 } from '../libs/chat/ActionCardModels';
+import { payloadOf } from '../libs/chat/ComputerActionEvents';
 import { HttpClient } from '../libs/api/HttpClient';
 import { util } from '@kit.ArkTS';
 
@@ -286,6 +287,7 @@ export struct ChatPage {
   private reasoningHandler: EventHandler = () => {};
   private toolCallHandler: EventHandler = () => {};
   private toolResultHandler: EventHandler = () => {};
+  private computerActionHandler: EventHandler = () => {};
   private artifactHandler: EventHandler = () => {};
   private planHandler: EventHandler = () => {};
   private usageHandler: EventHandler = () => {};
@@ -348,6 +350,7 @@ export struct ChatPage {
     this.bus.off('chat:reasoning', this.reasoningHandler);
     this.bus.off('chat:tool_call', this.toolCallHandler);
     this.bus.off('chat:tool_result', this.toolResultHandler);
+    this.bus.off('computer_action', this.computerActionHandler);
     this.bus.off('chat:artifact', this.artifactHandler);
     this.bus.off('chat:plan_update', this.planHandler);
     this.bus.off('chat:usage', this.usageHandler);
@@ -980,6 +983,33 @@ export struct ChatPage {
       }
     };
     this.bus.on('chat:tool_result', this.toolResultHandler);
+
+    // computer_action 帧消费（HM0，加固批）：桌面操作帧此前落白名单外被静默
+    // 丢弃（安卓已全链路解析成卡，两端不对齐）。本处接 needs_host_confirmation
+    // 成 U1 主机确认卡（与 chat:tool_result 路径同卡同源，parseHostConfirmationCard
+    // 复用，不建第二份卡模型）；needs_credential 的凭据卡属 HM3 批；
+    // 动作流展示卡（摘要/截图）属 HM1 批。
+    this.computerActionHandler = (data: Object) => {
+      const frame = data as Object as Record<string, Object>;
+      const payload = payloadOf(frame);
+      if (payload === null) {
+        return;
+      }
+      if (payload['needs_host_confirmation'] !== true) {
+        return;
+      }
+      const last = this.messages[this.messages.length - 1];
+      if (last && last.role === 'assistant') {
+        const card = parseHostConfirmationCard(payload);
+        if (card !== null) {
+          last.hostConfirm = card;
+          this.messages = [...this.messages];
+          this.messagesDs.setData(this.messages);
+          this.scrollToBottom();
+        }
+      }
+    };
+    this.bus.on('computer_action', this.computerActionHandler);
 
     // ── 对齐 PC 对话页：产出物/计划/用量/审批/模型列表/上下文/产物内容 ──
     this.artifactHandler = (data: Object) => {
