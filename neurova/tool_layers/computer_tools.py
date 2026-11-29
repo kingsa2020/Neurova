@@ -1587,6 +1587,14 @@ class ComputerToolsMixin:
             "command": command,
             "host": host,
         }
+        # A1（加固批）：unknown 档把"副作用可能已发生"从 error 文本升为结构化
+        # 字段——模型/前端直接读 side_effect_possible 与 retry=never，不再解析
+        # 叙述文本；False 档（确认未执行）显式 False，词表不缺位。
+        if executed == "unknown":
+            payload["side_effect_possible"] = True
+            payload["retry"] = "never"
+        else:
+            payload["side_effect_possible"] = False
         if holdAttempts or holdElapsedMs:
             payload["holdAttempts"] = holdAttempts
             payload["holdElapsedMs"] = holdElapsedMs
