@@ -13,6 +13,7 @@ import top.neurova.mobile.feature.admin.EvolutionRepository
 import top.neurova.mobile.feature.aigc.AigcRepository
 import top.neurova.mobile.feature.agents.AgentsStore
 import top.neurova.mobile.feature.auth.AuthStore
+import top.neurova.mobile.feature.desktop.DesktopControlRepository
 import top.neurova.mobile.feature.chat.ChatRepository
 import top.neurova.mobile.feature.chat.ChatSessionController
 import top.neurova.mobile.feature.chat.ToolActionRepository
@@ -66,7 +67,7 @@ class AppRuntime(context: Context) {
         relayAuthSecretProvider = { pairing.ticket.ifBlank { null } },
     )
     val chatRepo = ChatRepository(http)
-    val chatSessions = ChatSessionController(scope, ws, pairing, chatRepo, toolActions)
+    val chatSessions = ChatSessionController(scope, ws, pairing, chatRepo, toolActions, DesktopControlRepository(http))
     val agents = AgentsStore(http, scope)
     val knowledgeRepo = KnowledgeRepository(http)
     val modelsRepo = ModelsRepository(http)

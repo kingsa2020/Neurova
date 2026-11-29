@@ -64,6 +64,7 @@ import top.neurova.mobile.R
 import top.neurova.mobile.core.model.ChatMessage
 import top.neurova.mobile.core.model.ChatSessionItem
 import top.neurova.mobile.core.net.MobileWsChannel
+import top.neurova.mobile.core.protocol.DesktopActionView
 import top.neurova.mobile.ui.components.LocalAppRuntime
 import top.neurova.mobile.ui.theme.LocalNeurovaColors
 
@@ -113,6 +114,14 @@ fun ChatScreen(sessionId: String, initialTitle: String, onBack: () -> Unit, show
                 reasoningSnippet = controller.reasoningSnippet,
                 generating = controller.isGenerating,
                 chunkCount = controller.chunkCount,
+            )
+            // MA1+MA2-UI（加固批）：桌面控制条——暂停/恢复按钮 + 最近动作摘要
+            DesktopControlBar(
+                sessionId = sessionId,
+                paused = controller.paused,
+                controller = controller.controller,
+                action = controller.desktopAction,
+                onControl = { action -> controller.desktopControlAction(action) },
             )
             // 车道G：蜂群协作过程视图——有协作才出现，默认浮动图标点击展开（对齐鸿蒙）
             SwarmFlowPanel(
@@ -298,6 +307,60 @@ private fun ChatHeader(
 }
 
 /** 会话进度条（P9+ 运行态透明化）：排队位 → 思考流 → 生成进度，全部来自真实运行态事件 */
+/** MA1+MA2-UI（加固批）：桌面控制条——控制权按钮 + 最近桌面动作摘要（监看） */
+@Composable
+private fun DesktopControlBar(
+    sessionId: String,
+    paused: Boolean,
+    controller: String,
+    action: DesktopActionView?,
+    onControl: (String) -> Unit,
+) {
+    val palette = LocalNeurovaColors.current
+    val manual = controller.startsWith("manual:")
+    if (sessionId.isBlank() && action == null) return
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (sessionId.isNotBlank()) {
+            androidx.compose.material3.TextButton(
+                onClick = { onControl(if (paused) "resume" else "pause") },
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+            ) {
+                Text(
+                    if (paused) "▶ 恢复" else "⏸ 暂停",
+                    fontSize = 11.sp,
+                    color = if (paused) palette.success else palette.textMid,
+                )
+            }
+        }
+        if (manual) {
+            Text("人工接管中", fontSize = 11.sp, color = palette.warn)
+        }
+        if (action != null) {
+            Text(
+                buildString {
+                    append(if (action.success) "✓" else "✗")
+                    append(' ')
+                    append(action.tool)
+                    if (action.cached) append(" ⟲cached")
+                    if (action.sideEffectPossible == true) append(" ⚠side-effect")
+                    if (action.summary.isNotBlank()) append(" · ${action.summary}")
+                },
+                fontSize = 11.sp,
+                color = palette.textMid,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
 @Composable
 private fun TurnProgressStrip(
     queuePosition: Int?,

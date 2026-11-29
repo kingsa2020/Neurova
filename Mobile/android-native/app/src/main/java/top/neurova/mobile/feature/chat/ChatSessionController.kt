@@ -6,11 +6,17 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import top.neurova.mobile.core.model.ChatMessage
 import top.neurova.mobile.core.net.MobileWsChannel
 import top.neurova.mobile.core.protocol.ApprovalCard
 import top.neurova.mobile.core.protocol.ChunkBatcher
+import top.neurova.mobile.core.protocol.DesktopActionView
+import top.neurova.mobile.core.protocol.DesktopActionEvents
 import top.neurova.mobile.core.protocol.HostConfirmationCard
+import top.neurova.mobile.feature.desktop.DesktopControlRepository
 import top.neurova.mobile.feature.pairing.PairingStore
 
 /**
@@ -26,6 +32,7 @@ class ChatSessionController(
     private val pairing: PairingStore,
     private val repository: ChatRepository,
     private val toolActions: ToolActionRepository? = null,
+    private val desktopControl: DesktopControlRepository? = null,
 ) {
 
     var sessionId by mutableStateOf("")
@@ -67,6 +74,18 @@ class ChatSessionController(
     var approval by mutableStateOf<ApprovalCard?>(null)
         private set
 
+    /** MA1（加固批）：最近一条桌面动作（computer_action 帧 → 动作卡数据） */
+    var desktopAction by mutableStateOf<DesktopActionView?>(null)
+        private set
+
+    /** C1-2：会话控制权状态——暂停位生效中 */
+    var paused by mutableStateOf(false)
+        private set
+
+    /** C1-2：当前控制者（"" = agent） */
+    var controller by mutableStateOf("")
+        private set
+
     /** 卡片动作进行中（确认/批准/拒绝按钮禁用位） */
     var cardActing by mutableStateOf(false)
         private set
@@ -94,6 +113,9 @@ class ChatSessionController(
             approval = null
             cardActing = false
             cardError = null
+            desktopAction = null
+            paused = false
+            controller = ""
         }
         sessionId = targetSessionId
         if (title.isNotBlank()) sessionTitle = title
@@ -112,6 +134,22 @@ class ChatSessionController(
     fun leave() {
         batcher.reset()
         isGenerating = false
+    }
+
+    /** C1-2（加固批）：人工暂停/恢复当前会话的 Agent 桌面操作（仓库缺省时静默跳过） */
+    fun desktopControlAction(action: String) {
+        val repo = desktopControl ?: return
+        val sid = sessionId
+        if (sid.isBlank()) return
+        scope.launch {
+            runCatching { repo.desktopControl(action, sid) }
+                .onSuccess { el ->
+                    if (el is JsonObject) {
+                        (el["paused"] as? JsonPrimitive)?.booleanOrNull?.let { paused = it }
+                        el["controller"]?.toString()?.trim('"')?.let { controller = it }
+                    }
+                }
+        }
     }
 
     /** 发送：先落 user + assistant 占位，WS 就绪后下发 chat:send */
@@ -284,7 +322,11 @@ class ChatSessionController(
                         reasoningSnippet = event.content.ifBlank { reasoningSnippet }
                     }
                     is MobileWsChannel.Event.ComputerAction -> if (event.sessionId == sessionId) {
-                        // 工具事件流（卡 C）：载荷已由通道解析成卡事件，这里只留扩展位
+                        // MA1（加固批）：桌面动作卡数据——ToolActionEvents 同源解析
+                        DesktopActionEvents.parse(event.payload)?.let { desktopAction = it }
+                        val p = event.payload
+                        (p["paused"] as? JsonPrimitive)?.booleanOrNull?.let { paused = it }
+                        p["controller"]?.toString()?.trim('"')?.let { controller = it }
                     }
                     is MobileWsChannel.Event.HostConfirmationRequired -> if (event.sessionId == sessionId) {
                         hostConfirmation = event.card

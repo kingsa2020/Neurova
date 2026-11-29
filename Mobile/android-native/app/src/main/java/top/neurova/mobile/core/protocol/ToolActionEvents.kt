@@ -91,6 +91,46 @@ object ToolActionEvents {
     }
 }
 
+/**
+ * 桌面动作 view-model（MA1，加固批）：computer_action 帧 → 动作卡/控制条数据。
+ * paused/controller 来自 desktop_control 状态帧或动作帧随行键（恒带布尔契约）。
+ */
+data class DesktopActionView(
+    val tool: String,
+    val summary: String,
+    val success: Boolean,
+    val error: String,
+    val screenshotB64: String,
+    val cached: Boolean,
+    /** A1：副作用可能已发生（声明三值——null=载荷未声明） */
+    val sideEffectPossible: Boolean?,
+    val paused: Boolean?,
+    val controller: String,
+)
+
+object DesktopActionEvents {
+
+    /** computer_action 载荷 → 动作卡 view-model（tool 缺失返回 null） */
+    fun parse(payload: JsonObject): DesktopActionView? {
+        val tool = payload.primitiveString("tool")?.trim().orEmpty()
+        if (tool.isEmpty()) return null
+        val se = payload.primitiveBool("side_effect_possible")
+        val pausedRaw = payload["paused"]
+        val paused = (pausedRaw as? JsonPrimitive)?.booleanOrNull
+        return DesktopActionView(
+            tool = tool,
+            summary = payload.primitiveString("summary").orEmpty(),
+            success = payload.primitiveBool("success") ?: true,
+            error = payload.primitiveString("error").orEmpty(),
+            screenshotB64 = payload.primitiveString("screenshot").orEmpty(),
+            cached = payload.primitiveBool("cached") == true,
+            sideEffectPossible = se,
+            paused = paused,
+            controller = payload.primitiveString("controller").orEmpty(),
+        )
+    }
+}
+
 /** JsonPrimitive 安全取值（JsonNull 不当值用；非 Primitive 一律 null） */
 internal fun JsonObject.primitiveString(key: String): String? {
     val primitive = this[key] as? JsonPrimitive ?: return null
