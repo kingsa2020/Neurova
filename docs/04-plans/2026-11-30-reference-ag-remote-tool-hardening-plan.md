@@ -542,3 +542,36 @@ tenant_id 的 sub），证明互不串账。
 提交纪律：每卡 Conventional Commits 单提交，正文含红灯/绿灯/live-verify 原文与
 净 LOC 去向；模型可见文本改动（工具描述、STALL_HINT 类提示）附先 case 后修的
 eval case 记录。
+
+## 9. 执行记录（2026-11-30）
+
+**已实施（批一 + 批二，10 卡 10 提交，本地 main）**：
+
+| 卡 | 提交 | 内容 |
+| --- | --- | --- |
+| A1 | `837fffa51` | `_sshNotExecutedEnvelope` 增 `side_effect_possible`/`retry=never` 结构化字段；live-verify 12/12（真 socket 拒连两路） |
+| A2 | `18c99b4ac` | `operation_cache.py` 幂等缓存（键首段=租户、LRU128/TTL300s、operation_conflict 词表）；live-verify 7/7 |
+| A3 | `0d1edc61a` | `screen_wait.py` + `computer_wait` 工具（changed/stable、None 诚实计数、终帧签发）；live-verify 9/9（真桌面 stable 1.7s/changed 1.4s） |
+| F1 | `e6ad915d4` | 面板徽标（sideEffectPossible/cached 提取+渲染）；vitest 2979 全绿 |
+| HM0 | `c56215b6c` | 鸿蒙 `computer_action` 白名单补缺+解析模块+U1 卡消费；Node harness 14/14；双编译错误归零 |
+| C1-0 | `e951c13ef` | REST 手动面 gate（租约+desktop 车道）；租约单源化 `foreground_lease.py`；4/4 |
+| B1-b | `334a52969` | 部署凭据只经桶（线程参数净化、undeploy 落桶、审计 metadata 租户）；12/12 |
+| B1-a | `3143b7780` | WS/summary 出口打码 `emit_masking.py`（键名+内联形态，出口拷贝）；真链实证 |
+| E1-0 | `eeb7a7f68` | screenshot 降载参数（jpeg_quality/max_edge，缺省零变化）+补拍降档；真桌面压缩比 2.3x |
+| F5 | `4bf8e428a` | 面板截图内存预算（最近 3 张，data URL GC）；vitest 2979 全绿 |
+
+**偏离说明**：
+1. `computer_wait` 的模型行为 eval case（先 case 后修）移交基准评测批手动跑
+   （本笔为新增工具注册，判据由注册完整性测试+纯函数测试钉住）——§2 A3 同款。
+2. 审计租户段走 `AuditLogEntry.metadata`（零 schema 扩展），不新增 tenant_id 列。
+3. HM0 真机验收移交（本机 hdc 无在线设备）；活体证据=Node 直跑真模块断言链
+   + ArkTS 编译器双构建（主源/ohosTest 错误归零）。
+4. E1-0 实测压缩比 2.3x（低于预估的一个量级——PNG 截图本身复杂度中等）；
+   预览通道降载收益成立，进一步压缩待 E1-2/E1-3 流式预研。
+5. 实施期新坑两则（已钉进对应测试注释）：A2 集成 fixture 裸改
+   `os.environ` 会泄漏进程级 guardrail 开关（lane 互斥直通穿透后续测试），
+   必须用 `patch.dict` 作用域化；B1-a 的 session_id 必须在 `asyncio.run` 之前
+   的调用线程设置（fixture 级 ContextVar 会被构造链 context 快照恢复丢掉）。
+
+**待实施**：批三（C1-1/C1-2/F3/HM2/MA2/B1-c/F4，D3 拍板后）、批四
+（HM1/MA1/HM3，D7）、批五（E1-2/E1-3 预研，D5）。C1-0 先置断点已随批二清偿。
