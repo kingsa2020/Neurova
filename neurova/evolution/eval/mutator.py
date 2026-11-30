@@ -91,6 +91,7 @@ class ReflectiveMutator:
         domain_harnesses: Optional[list[dict]] = None,
         diagnosis: Optional[list[dict]] = None,
         problem_history: Optional[str] = None,
+        candidate_pair: Optional[str] = None,
     ) -> str:
         """基于失败反馈生成定向改进后的文本;失败时返回原文。
 
@@ -104,13 +105,17 @@ class ReflectiveMutator:
         （``ProblemLedger.readoutForPrompt`` 产出，B1 已按 agent 归属过滤）——
         渲染成「同问题历史尝试」提示段，让提案看得见"这个问题试过什么、
         成了没有"；None/空时提示词与旧版逐字节一致。
+        candidate_pair（F2，2026-11-30）：同轮最好/最差候选成对摘要
+        （候选级粒度，runner run 级累积）——渲染成「同轮最好/最差候选
+        对照」提示段，让提案对比着学：保持最好候选的有效改法、避免最差
+        候选的问题；None/空时提示词与旧版逐字节一致。
         """
         budget = self._size_budget(artifact_type)
         instruction = self._assembleInstruction(
             artifact_text=artifact_text, artifact_type=artifact_type,
             failures=failures, history=history,
             domain_harnesses=domain_harnesses, diagnosis=diagnosis,
-            problem_history=problem_history,
+            problem_history=problem_history, candidate_pair=candidate_pair,
         )
 
         messages = [
@@ -140,11 +145,12 @@ class ReflectiveMutator:
         domain_harnesses: Optional[list[dict]] = None,
         diagnosis: Optional[list[dict]] = None,
         problem_history: Optional[str] = None,
+        candidate_pair: Optional[str] = None,
     ) -> str:
         """组装变异提示正文（纯函数：无 LLM 依赖，先 case 后修判据的咬合点）。
 
         段序：失败原因 → 联合诊断 → 编辑历史 → 同问题历史尝试投影（B2）
-        → 同域 harness → 长度预算。
+        → 同轮候选对照（F2）→ 同域 harness → 长度预算。
         """
         budget = self._size_budget(artifact_type)
 
@@ -202,6 +208,13 @@ class ReflectiveMutator:
                 "\n\n【同问题历史尝试（本 agent 投影；"
                 "已证伪方案禁止重画）】\n"
                 f"{problem_history}"
+            )
+
+        if candidate_pair:
+            instruction += (
+                "\n\n【同轮最好/最差候选对照（候选级粒度）】\n"
+                f"对比着改：保持最好候选的有效改法，避免重蹈最差候选的问题。"
+                f"\n{candidate_pair}"
             )
 
         if domain_harnesses:

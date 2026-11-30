@@ -35,6 +35,16 @@ _EPS = 1e-9
 _PROBLEM_HISTORY_MAX_CHARS = 1200
 # 段缓存哨兵：区分「本轮还没算」与「算过了、结果为空（诚实缺席）」。
 _PROBLEM_HISTORY_UNSET = object()
+
+# F2（2026-11-30）：同轮最好/最差候选成对摘要的硬顶（候选级粒度，摘要各自
+# 截断 + 整段显式截断标注，不给无界注入留门）。
+_CANDIDATE_PAIR_MAX_CHARS = 900
+# F2：摘要单候选文本截断长度（预览片段，不塞全文）。
+_CANDIDATE_PAIR_BRIEF_CHARS = 200
+# F2：摘要整段截断标注（与 B1 投影段同款口径）。
+_TRUNCATED_MARKER = "…（截断）"
+# F2 段缓存哨兵（同款语义：未算 vs 算过为空＝诚实缺席）。
+_CANDIDATE_PAIR_UNSET = object()
 # 每轮反射分析取评分最低的用例数(控制 LLM 成本)
 _MAX_FAILURES = 3
 # 无技能臂文本(P2-4 锚定地板):空正文 = "不带该技能"的第一性下限
@@ -423,6 +433,13 @@ class SkillEvolutionRunner:
         # （隔离硬门）+ 有界截断后随变异调用透传（不换源不变形）。
         self._problemHistorySource = problem_history_source
         self._problemHistoryCache: Any = _PROBLEM_HISTORY_UNSET
+        # F2：同轮最好/最差候选摘要的 run 级状态（bestScore/worstScore 与
+        # 各自正文；首轮无已评测候选＝诚实缺席，对照段不出街）。
+        self._pairBestScore: Optional[float] = None
+        self._pairBestText: str = ""
+        self._pairWorstScore: Optional[float] = None
+        self._pairWorstText: str = ""
+        self._candidatePairCache: Any = _CANDIDATE_PAIR_UNSET
         self._run_eval_errors = 0  # P2-9：run() 开始时清零，全轮累加
         # HN1/HC1 每任务成本账：run 作用域，每轮 run() 重建（pass_score 供给 CoP 分母）。
         self._run_cost_ledger = _cost_ledger.EvalCostLedger(
@@ -441,6 +458,8 @@ class SkillEvolutionRunner:
         diagnosis = buildDiagnosis(failures) if failures else []
         # B2：同问题历史尝试投影段（同轮只算一次，留痕幂等；缺席 None 不注入）
         problem_history = self._problemHistoryReadoutForPrompt()
+        # F2：同轮最好/最差候选对照段（run 级状态，同轮复用同一份）
+        candidate_pair = self._candidatePairSummary()
         if self._mutate_fn is not None:
             # 旧签名注入的 mutate 不传新 kwarg——装配契约不漂移
             kwargs: dict[str, Any] = {}
@@ -468,6 +487,12 @@ class SkillEvolutionRunner:
                         kwargs["problem_history"] = problem_history
                 except (TypeError, ValueError):
                     pass
+            if candidate_pair:
+                try:
+                    if "candidate_pair" in inspect.signature(self._mutate_fn).parameters:
+                        kwargs["candidate_pair"] = candidate_pair
+                except (TypeError, ValueError):
+                    pass
             return await self._mutate_fn(
                 artifact_text=artifact_text, artifact_type=artifact_type, failures=failures,
                 **kwargs
@@ -478,7 +503,48 @@ class SkillEvolutionRunner:
             artifact_text=artifact_text, artifact_type=artifact_type, failures=failures,
             history=history, domain_harnesses=domain_harnesses,
             diagnosis=diagnosis, problem_history=problem_history,
+            candidate_pair=candidate_pair,
         )
+
+    def _updateCandidatePair(self, candidate: str, score: float) -> None:
+        """F2：run 级累积同轮最好/最差候选（候选级粒度对照的原料）。"""
+        text = str(candidate or "")
+        if not text:
+            return
+        if self._pairBestScore is None or score > self._pairBestScore:
+            self._pairBestScore, self._pairBestText = float(score), text
+        if self._pairWorstScore is None or score < self._pairWorstScore:
+            self._pairWorstScore, self._pairWorstText = float(score), text
+        self._candidatePairCache = _CANDIDATE_PAIR_UNSET  # 状态变 → 段失效重算
+
+    def _candidatePairSummary(self) -> Optional[str]:
+        """F2：同轮最好/最差候选成对摘要（首轮无已评测候选＝诚实缺席）。"""
+        if self._candidatePairCache is _CANDIDATE_PAIR_UNSET:
+            self._candidatePairCache = self._buildCandidatePairSummary()
+        return self._candidatePairCache or None
+
+    def _buildCandidatePairSummary(self) -> Optional[str]:
+        """成对摘要渲染：最好/最差各自截断 + 得分；同候选只列一次（如实）。"""
+        if self._pairBestScore is None:
+            return None
+        bestBrief = (
+            f"最好(得分{self._pairBestScore:.2f}): "
+            f"{self._pairBestText[:_CANDIDATE_PAIR_BRIEF_CHARS]}"
+        )
+        if self._pairWorstScore is not None and (
+            self._pairWorstText != self._pairBestText
+            or self._pairWorstScore != self._pairBestScore
+        ):
+            worstBrief = (
+                f"最差(得分{self._pairWorstScore:.2f}): "
+                f"{self._pairWorstText[:_CANDIDATE_PAIR_BRIEF_CHARS]}"
+            )
+            body = f"{bestBrief}；{worstBrief}"
+        else:
+            body = bestBrief
+        if len(body) > _CANDIDATE_PAIR_MAX_CHARS:
+            body = body[: _CANDIDATE_PAIR_MAX_CHARS - len(_TRUNCATED_MARKER)] + _TRUNCATED_MARKER
+        return body
 
     def _problemHistoryReadoutForPrompt(self) -> Optional[str]:
         """本轮同问题历史尝试投影段（B2 注入面；同轮缓存复用＝留痕幂等）。"""
@@ -797,6 +863,9 @@ class SkillEvolutionRunner:
             ((cand, shard), avg, details)
             for ((cand, shard), (avg, details)) in zip(survivors, evaluated)
         ]
+        # F2：同轮候选对照状态累积（候选级粒度，run 级有效）。
+        for (cand, _shard), avg, _details in survivors_scores:
+            self._updateCandidatePair(cand, avg)
 
         # N1：Pareto 非劣集（分数↑、成本↓）。成本取候选评测的真实 usage 差分
         # （档位臂）；未开档位轮转时回退文本长度代理。胜者选择逻辑不变。
@@ -1028,6 +1097,8 @@ class SkillEvolutionRunner:
         score, cand_details = await self._evaluate(candidate, tune, artifact_type,
                                                    arm="candidate")
         improved = score > best_score + _EPS
+        # F2：修复候选同样进同轮对照（对修复产物也成对照面）。
+        self._updateCandidatePair(candidate, score)
         attempt.update(improved=improved, tune_score=round(score, 4))
         seq = self._ledger_append(ledger_key, artifact_type, failures,
                                   accepted=improved,
@@ -1063,6 +1134,12 @@ class SkillEvolutionRunner:
             pass_score=self.config.cop_pass_score)
         # B2：投影段随本轮重建（同轮只算一次复用同一份；跨轮重算，账本可能已变）
         self._problemHistoryCache = _PROBLEM_HISTORY_UNSET
+        # F2：同轮候选对照段随本轮重建（上一轮的最好/最差不跨轮残留）
+        self._pairBestScore = None
+        self._pairBestText = ""
+        self._pairWorstScore = None
+        self._pairWorstText = ""
+        self._candidatePairCache = _CANDIDATE_PAIR_UNSET
 
         if not dataset or not dataset.all_examples:
             result.rejected = True
@@ -1243,6 +1320,8 @@ class SkillEvolutionRunner:
             result.candidates_evaluated += 1
             score, cand_details = await self._evaluate(
                 candidate, tune, artifact_type, arm="candidate")
+            # F2：同轮候选对照状态累积（候选级粒度）。
+            self._updateCandidatePair(candidate, score)
             improved = score > best_score + _EPS
             seq = self._ledger_append(ledger_key, artifact_type, failures,
                                       accepted=improved,
