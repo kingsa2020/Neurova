@@ -275,3 +275,97 @@ def test_status_endpoint_refuses_to_silently_report_absent_rsi():
 
     assert resp.status_code == 503, (
         f"没装配的 RSI 被读成了一次正常状态：{resp.status_code} {resp.text[:200]}")
+
+
+class TestAttemptAttributionReadout:
+    """A3 治理读面：get_status 增 attemptAttribution——预测→实测对账汇总。
+
+    按 ownerAgentId 分桶出街；无主行（A1 之前旧档案/无主导入）只落
+    unattributed 桶——不冒充本 agent 证据（fail-closed，隔离判据）；
+    窗口 N=20 截断取最近代。
+    """
+
+    def _seededOrch(self, rsi_probe_factory, tmp_path, generations):
+        from neurova.evolution.rsi.generation_ledger import (
+            ChangeRef,
+            GenerationLedger,
+        )
+        from neurova.evolution.rsi.generation_orchestrator import (
+            GenerationOrchestrator,
+        )
+
+        probe = rsi_probe_factory(rsi_phase=1)
+        orch = probe.orchestrator
+        ledger = GenerationLedger(statePath=tmp_path / "gen.json")
+        for spec in generations:
+            gen = ledger.openGeneration(
+                parentNo=None, signals=[],
+                changes=[ChangeRef(
+                    targetId="t1", kind="parameter",
+                    ref="p: 1 -> 2", rationale="r",
+                    predictedTargets=spec.get("predicted", ["p1"]),
+                    observedOutcome=spec.get("observed", {}),
+                )],
+                basisCommit="c", roundNo=spec["no"],
+                ownerAgentId=spec.get("owner", ""),
+            )
+            if spec.get("rejected"):
+                ledger.markRejected(gen.generationNo, "gate")
+        genOrch = GenerationOrchestrator(
+            rsiOrchestrator=orch, ledger=ledger, canaryWindowSeconds=0.15,
+        )
+        orch.generationOrchestrator = genOrch
+        return orch
+
+    def test_statusBucketsByOwnerAndUnattributed(self, rsi_probe_factory, tmp_path):
+        orch = self._seededOrch(rsi_probe_factory, tmp_path, [
+            {"no": 1, "owner": "", "observed": {"gain": 0.1, "rolledBack": False},
+             "rejected": True},
+        ])
+        # 上行先放一行无主代；再补本 agent 归属代（owner=orch.agent_id）。
+        from neurova.evolution.rsi.generation_ledger import ChangeRef
+        genOrch = orch.generationOrchestrator
+        gen = genOrch.generationLedger().openGeneration(
+            parentNo=1, signals=[],
+            changes=[ChangeRef(
+                targetId="t2", kind="parameter", ref="p: 2 -> 3", rationale="r",
+                predictedTargets=["p1"],
+                observedOutcome={"gain": 0.3, "rolledBack": False,
+                                 "hitRate": 1.0},
+            )],
+            basisCommit="c", roundNo=2, ownerAgentId=orch.agent_id,
+        )
+        genOrch.generationLedger().markRejected(gen.generationNo, "gate")
+
+        status = orch.get_status()
+        attr = status["attemptAttribution"]
+        assert attr["windowGenerations"] == 20
+        buckets = attr["buckets"]
+        # 本 agent 桶只有归属行；无主行只落 unattributed 桶（隔离判据）。
+        assert buckets[orch.agent_id]["changes"] == 1
+        entry = buckets[orch.agent_id]["entries"][0]
+        assert entry["rejected"] is True
+        assert entry["gain"] == 0.3
+        assert entry["hitRate"] == 1.0
+        assert buckets["unattributed"]["changes"] == 1
+        assert buckets["unattributed"]["entries"][0]["gain"] == 0.1
+        assert buckets[orch.agent_id]["entries"][0]["generationNo"] != \
+            buckets["unattributed"]["entries"][0]["generationNo"]
+
+    def test_windowTruncatesToLatest20(self, rsi_probe_factory, tmp_path):
+        generations = [
+            {"no": no, "owner": "agent-x",
+             "observed": {"gain": 0.01, "rolledBack": False}}
+            for no in range(1, 26)
+        ]
+        orch = self._seededOrch(rsi_probe_factory, tmp_path, generations)
+        buckets = orch.get_status()["attemptAttribution"]["buckets"]
+        bucket = buckets["agent-x"]
+        assert bucket["changes"] == 20
+        nos = [e["generationNo"] for e in bucket["entries"]]
+        assert nos == list(range(6, 26))  # 最近 20 代，1..5 截去
+
+    def test_noPipelineMeansEmptyReadout(self, rsi_probe_factory):
+        probe = rsi_probe_factory(rsi_phase=1)
+        attr = probe.orchestrator.get_status()["attemptAttribution"]
+        assert attr["buckets"] == {}

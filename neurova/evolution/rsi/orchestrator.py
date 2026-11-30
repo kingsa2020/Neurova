@@ -21,6 +21,7 @@ from .convergence_analyzer import (
     create_convergence_analyzer,
 )
 from .gate_verdict import GateVerdict
+from .generation_ledger import GenerationStatus
 
 from .deployment_controller import (
     create_deployment_controller,
@@ -133,6 +134,10 @@ _FAMILY_ACTED = "acted"
 _FAMILY_PROPOSED_NOT_APPLIED = "proposed_not_applied"
 _FAMILY_NO_CANDIDATE = "no_candidate"
 _FAMILY_PLACEHOLDER_HOST = "placeholder_host"
+
+#: A3 对账读面窗口：attemptAttribution 只汇总最近 N 代（与方案 §8 投影侧
+#: 「最近 N 代截断」同款口径；世代量级增长后读面成本 O(1) 有界）。
+_ATTEMPT_ATTRIBUTION_WINDOW = 20
 
 
 def familyAttribution(
@@ -2385,6 +2390,47 @@ class RSIOrchestrator:
         mode = "backoff" if status in (STATE_CONVERGED, STATE_MEASUREMENT_BLIND) else "run"
         return IterationCadence(mode=mode, basis=status, evidence=evidence)
 
+    def _attemptAttributionReadout(self) -> Dict[str, Any]:
+        """A3 对账读面：最近 N 代的「预测→实测」汇总，按 ownerAgentId 分桶。
+
+        数据源＝本编排器挂接的世代账本（A0 起按 agent 分文件）。纪律：
+        - ``ownerAgentId`` 为空的行（A1 之前的旧档案/无主导入）只落
+          ``unattributed`` 桶——不冒充本 agent 证据（fail-closed，隔离判据）；
+        - 世代坐标用 ``generationNo+changeIndex``（ChangeRef 无 changeId 字段，
+          诚实用坐标不编造 id）；
+        - 键缺席（如参数族无逐任务读数）如实落 None，三态纪律同账本侧。
+        """
+        genOrch = getattr(self, "generationOrchestrator", None)
+        ledger = genOrch.generationLedger() if genOrch is not None else None
+        buckets: Dict[str, Any] = {}
+        if ledger is not None:
+            gens = ledger.listAll()
+            window = gens[-_ATTEMPT_ATTRIBUTION_WINDOW:]
+            for gen in window:
+                bucketKey = gen.ownerAgentId or "unattributed"
+                bucket = buckets.setdefault(bucketKey, {"entries": [], "changes": 0})
+                rejected = (
+                    gen.status == GenerationStatus.REJECTED.value
+                    or (gen.decision is not None and gen.decision.kind == "rejected")
+                )
+                for idx, change in enumerate(gen.changes):
+                    outcome = change.observedOutcome or {}
+                    bucket["entries"].append({
+                        "generationNo": gen.generationNo,
+                        "changeIndex": idx,
+                        "targetId": change.targetId,
+                        "predicted": len(change.predictedTargets),
+                        "hitRate": outcome.get("hitRate"),
+                        "gain": outcome.get("gain"),
+                        "rolledBack": outcome.get("rolledBack"),
+                        "rejected": rejected,
+                    })
+                    bucket["changes"] += 1
+        return {
+            "windowGenerations": _ATTEMPT_ATTRIBUTION_WINDOW,
+            "buckets": buckets,
+        }
+
     def get_status(self) -> Dict[str, Any]:
         """RSI 当前状态 —— 全链路唯一一份"人可读的 RSI 现在怎么样"（工单 012）。
 
@@ -2465,6 +2511,9 @@ class RSIOrchestrator:
             "coverage": self._coverageReadout(),
             # C4 迁移读数（观测档：窗口时间分半两域重放差值；同域恒等守卫）。
             "transfer": self._transferReadout(),
+            # A1/A2 对账闭环的读侧（方案 §3 A3）：最近 N 代预测→实测汇总，
+            # 按 ownerAgentId 分桶；无主行只落 unattributed（不冒充本 agent 证据）。
+            "attemptAttribution": self._attemptAttributionReadout(),
             # D2 审计预定表读数：预定时刻清单（独立审计只读预定时刻——
             # 表外请求在 readAuditSnapshot 被拒并点名理由）。
             # C2 质量三曲线读数（archive-best/deployed/final 逐 checkpoint 分列，

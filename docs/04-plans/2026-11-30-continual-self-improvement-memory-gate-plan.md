@@ -149,6 +149,8 @@
 - **设计**：`get_status()` 增 `attemptAttribution` 键：最近 N 代（默认 20）的预测命中汇总（按 changeId 列 hitRate/gain/rolledBack/rejected），**按 ownerAgentId 分桶**；无主旧行归 `unattributed` 桶诚实标注（不冒充本 agent 证据）。零新端点。
 - **判据**：`test_rsi_observation_surface.py` 追加——status 含新键且 N 代截断正确；无主行只落 unattributed 桶（隔离判据）。
 - **影响面**：`orchestrator.py` 读面一处。净 LOC 预估 +35/−0。
+- **实施记录（2026-11-30，已提交）**：红灯 3F → 绿灯 14 passed（观测面既有 11 判据不受扰）；A/B 基线（A2 后）623 passed → 改后同套 **626 passed 0 failed 零新增**；live-verify 真 wiring+真影子链+真结算后读真 `get_status()`：分桶键=agent 归属、窗口 20、entry 逐字段精确（hitRate=None 参数族诚实缺席、rejected=True）、无 unattributed 桶在场，`A3_LIVE_OK`。净 LOC 生产池 +49/−0。读面世代坐标用 `generationNo+changeIndex`（ChangeRef 无 changeId 字段，诚实用坐标不编造 id）；`targetId` 出街为注册表族级 id（`rsi.parameterFamily`，与 `_targetIdFor` 单源一致）。
+- **批一收官（2026-11-30）**：A0+A1+A2+A3 四卡闭环，对账闭环全链贯通——提案产出点预测落账（A1）→ 应用段结算回写（A2）→ 治理读面分桶出街（A3），存储层 per-agent 分文件与行内归属为底座（A0）。批二（B1 问题投影账起步）按 §7.1 接续。
 
 ### 批二：投影与消费（P1，依赖批一）
 
