@@ -9,10 +9,15 @@ Artifex 商业双许可，审计侧归并口径 GPL-3.0-PLUS）被标高风险�
 - 发行物纯净性：Neurova 安装包（tauri bundle，见 MANIFEST.json）只携带自家
   源码树与 requirements.txt，第三方 Python 产物一律由用户机从 PyPI 取得——
   「引用不构成分发」姿态钉成本守卫，发行物一旦混入第三方 wheel/二进制即红；
-- **npm 锁许可面**（2026-11-09 ua-parser-js 审计批）：NeurUI 与 tools/npx-runtime
+- npm 锁许可面（2026-11-09 ua-parser-js 审计批）：NeurUI 与 tools/npx-runtime
   两把 package-lock.json 的 license 字段不得出现 AGPL/GPL/SSPL 族——
   ua-parser-js 2.x 全线 AGPL（审计高风险）经 overrides 钉到 MIT 线 0.7.39 的
   先例收口后，把「能许可过」钉成 CI 判据，防止下一个 copyleft npm 依赖混进来。
+- mermaid 留在 11.x 线（2026-11-30 平台 License 页高危项处置）：12.0.0 起重新
+  引入 elkjs（EPL-2.0 OR GPL-3.0-or-later），平台按表达式拆分把 GPL 支路判
+  GPL-3.0-PLUS 高风险、EPL 支路判中风险；11.0.0–11.17.x 不依赖 elkjs，
+  渲染 API（initialize/render）与本仓用法一致。升级到 12.x 前须先确认
+  elkjs 载体消失，否则本守卫红。
 
 登记关注（不在 denylist，保留须先在此写明理由）：
 - edge-tts（LGPL-3.0，v7 起由 GPL 放宽）：库形态引用、TTS fallback 主链路，
