@@ -124,6 +124,9 @@
   - `GenerationLedger` 增注记类动作 `annotateAttemptOutcome(generationNo, changeIndex, outcome)`——仿 `annotateCanaryWindow` 形态：**不进 `_ACTION_TRANSITIONS`，任何状态（含 rejected/rolledBack 终态）可注记**，幂等覆盖（同代同位重注记以最后一次为准）。终态可注记是有意设计：被拒编辑的预测结局同样要记（对账完整性）。
 - **判据（红灯先行）**：新 `tests/unit/evolution/rsi/test_attemptOutcomeAccounting.py`——旧 payload 读回不缺键炸；预测随开代落账可读回；注记在 rejected 终态仍可写且幂等；**两 agent 编排器各自开代，归属字段互不串（隔离判据）**。
 - **影响面**：`generation_ledger.py`（dataclass+ledger 动作）、`orchestrator.py`（optimization 构造）、`generation_orchestrator.py`（`_changeRefFor` 透传+归属带入）。净 LOC 预估 +75/−4。
+- **实施记录（2026-11-30，已提交）**：红灯 16F/2P（2P=A0 已交付的默认不迁移形态，符合预期）→ 绿灯定向 63 passed；A/B 基线（A0 后）599 passed → 改后 rsi 全目录+4 外部消费方 **617 passed 0 failed 零新增**；live-verify 真 `onRoundProposals`（真影子验证子进程链）双 agent：归属/预测落账、rejected 终态注记回写、跨进程读回互不串，`A1_LIVE_OK`。payload 升 v2（旧 v1 档案读回缺键缺省，判据钉住）。
+- **A0 偏离补齐**：`rsi_generations_legacy_import_enabled`（默认关）显式导入+stamp `ownerAgentId` 已随本卡落地——一次性单向、仅补空缺归属、旧文件原样保留、读取/落盘失败 fail-closed 不导入（判据四态齐备）。
+- **实施期修正（如实）**：legacy「文件在场即跳过」判据的测试编排一处——首版把 legacy 置于首次 resolve 之前，而首次 resolve（开关开）本就合法发生导入，「跳过」路径未被走到；修正为先自建 landing 再写 legacy，使第二次 resolve 真正走到在场跳过分支。生产行为无偏离。
 
 #### A2 实测回写（归因收口复用）
 

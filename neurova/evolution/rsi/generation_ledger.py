@@ -57,7 +57,7 @@ __all__ = [
     "safeFileName",
 ]
 
-_PAYLOAD_VERSION = 1
+_PAYLOAD_VERSION = 2
 
 # 世代账本落盘路径开关。未显式设置时不做任何 IO ——
 # 与 NEUROVA_EVOLUTION_ROLLBACK / NEUROVA_EVOLUTION_RSI_SUMMARIES 同款约定。
@@ -142,12 +142,69 @@ def resolveGenerationsPersistencePath(agentId: Optional[str] = None) -> Optional
     if not landing.exists():
         legacyFlat = dataLanding(*_LEGACY_FLAT_LANDING, legacy=())
         if legacyFlat.exists():
-            logger.warning(
-                "检测到旧版扁平世代账本 %s（无 agent 归属段）：按 A0 fail-closed"
-                " 默认不迁移，新账本 %s 空起；旧文件原样保留可人工核查"
-                "（显式导入通道随 A1 ownerAgentId 字段落地）", legacyFlat, landing,
-            )
+            if _legacyImportEnabled():
+                _importLegacyGenerations(landing, legacyFlat, owner)
+            else:
+                logger.warning(
+                    "检测到旧版扁平世代账本 %s（无 agent 归属段）：按 A0 fail-closed"
+                    " 默认不迁移，新账本 %s 空起；旧文件原样保留可人工核查"
+                    "（显式导入见设置键 rsi_generations_legacy_import_enabled）",
+                    legacyFlat, landing,
+                )
     return landing
+
+
+def _legacyImportEnabled() -> bool:
+    """legacy 显式导入开关（活旋钮：调用时读设置，不缓存）。"""
+    from neurova.evolution.evolution_settings import load_settings
+
+    return bool(
+        getattr(load_settings(), "rsi_generations_legacy_import_enabled", False)
+    )
+
+
+def _importLegacyGenerations(
+    landing: Path, legacyFlat: Path, ownerAgentId: str
+) -> None:
+    """A0 偏离补齐（随 A1 落地）：legacy 扁平账本显式导入并 stamp 归属。
+
+    纪律：
+    - 仅当 per-agent 文件缺席时调用（调用方保证）——导入是一次性单向选择，
+      不覆盖既有 per-agent 账；
+    - 逐行 stamp ``ownerAgentId=导入 agent``（仅补空缺归属，已有归属不动）；
+    - 旧文件原样保留不删（人工核查/撤销路径）；
+    - 读取/落盘任何失败 fail-closed 不导入（宁可空起也不半份导入）。
+    """
+    try:
+        raw = json.loads(legacyFlat.read_text(encoding="utf-8"))
+        gens = [g for g in (raw.get("generations") or []) if isinstance(g, dict)]
+    except (OSError, ValueError, TypeError) as exc:
+        logger.warning(
+            "legacy 世代账本读取失败，fail-closed 不导入: %s (%s)",
+            legacyFlat, exc,
+        )
+        return
+    stamped = 0
+    for g in gens:
+        if not str(g.get("ownerAgentId", "") or "").strip():
+            g["ownerAgentId"] = ownerAgentId
+            stamped += 1
+    payload = {"version": _PAYLOAD_VERSION, "generations": gens}
+    try:
+        landing.parent.mkdir(parents=True, exist_ok=True)
+        tmp = landing.with_suffix(landing.suffix + ".tmp")
+        tmp.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        os.replace(tmp, landing)
+    except OSError as exc:
+        logger.warning("legacy 世代账本导入落盘失败: %s (%s)", landing, exc)
+        return
+    logger.warning(
+        "legacy 世代账本已显式导入并归属到 %s：共 %d 代（stamp %d；"
+        "rsi_generations_legacy_import_enabled；旧文件 %s 原样保留）",
+        ownerAgentId, len(gens), stamped, legacyFlat,
+    )
 
 
 def _utcNowIso() -> str:
@@ -224,6 +281,19 @@ def _requireTransition(current: str, action: str) -> str:
 
 DECISION_KINDS = ("auto", "approval", "rejected")
 
+#: ``annotateAttemptOutcome`` 的键集白名单（A1）：A2 结算点写入的实测字段。
+#: 新增实测字段只许改这张表并同步其消费方（B1 投影/A3 读面），不许在
+#: 调用点各写各的键（单一事实源）。
+_OBSERVED_OUTCOME_KEYS = frozenset({
+    "fixed",      # 预测命中（实测修好的对象）
+    "missed",     # 预测未命中
+    "hitRate",    # 命中率（None＝无逐任务读数，没测到不冒充测过）
+    "passed",
+    "total",
+    "gain",       # 本轮实测增益
+    "rolledBack", # 是否触发回滚判据
+})
+
 
 @dataclass(frozen=True)
 class SignalRef:
@@ -247,12 +317,21 @@ class SignalRef:
 
 @dataclass(frozen=True)
 class ChangeRef:
-    """一条「改了什么」的变更引用（targetId + 补丁/参数引用 + 理由）。"""
+    """一条「改了什么」的变更引用（targetId + 补丁/参数引用 + 理由）。
+
+    A1 对账闭环字段（预测在提案产出点写、实测在结算点回写）：
+    - ``predictedTargets``：本轮候选预期修复/接近的对象清单——提案时落定，
+      评测前可见（机械推导或提案端自带，不冒充 LLM 根因假设）；
+    - ``observedOutcome``：实测回写载体，仅 ``annotateAttemptOutcome`` 可写
+      （键集白名单，任何状态含终态可注，最后写胜）。
+    """
 
     targetId: str
     kind: str = ""
     ref: str = ""
     rationale: str = ""
+    predictedTargets: List[str] = field(default_factory=list)
+    observedOutcome: Dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -260,15 +339,25 @@ class ChangeRef:
             "kind": self.kind,
             "ref": self.ref,
             "rationale": self.rationale,
+            "predictedTargets": list(self.predictedTargets),
+            "observedOutcome": dict(self.observedOutcome),
         }
 
     @classmethod
     def from_dict(cls, raw: Dict[str, Any]) -> "ChangeRef":
+        raw_targets = raw.get("predictedTargets")
+        raw_outcome = raw.get("observedOutcome")
         return cls(
             targetId=str(raw.get("targetId", "")),
             kind=str(raw.get("kind", "")),
             ref=str(raw.get("ref", "")),
             rationale=str(raw.get("rationale", "")),
+            predictedTargets=(
+                [str(t) for t in raw_targets] if isinstance(raw_targets, list) else []
+            ),
+            observedOutcome=(
+                dict(raw_outcome) if isinstance(raw_outcome, dict) else {}
+            ),
         )
 
 
@@ -362,6 +451,10 @@ class EvolutionGeneration:
     # P0-③ 断点续跑：产生本代的 RSI 迭代轮次（随世代落盘）。重启后轮次→世代
     # 映射与观测窗据此从账本重放，不依赖进程内存。
     roundNo: Optional[int] = None
+    # A1 代内归属（租户隔离前置）：开代时由世代编排器从所挂 RSI 编排器取
+    # agent_id 落账。agent 单属主租户——归属到 agent 即隔离到租户；空串＝
+    # 无主（A0 之前的旧档案），消费面按 fail-closed 排除，不冒充本作用域证据。
+    ownerAgentId: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -376,6 +469,7 @@ class EvolutionGeneration:
             "deployment": self.deployment.to_dict() if self.deployment is not None else None,
             "status": self.status,
             "roundNo": self.roundNo,
+            "ownerAgentId": self.ownerAgentId,
         }
 
     @classmethod
@@ -397,6 +491,7 @@ class EvolutionGeneration:
             ),
             status=str(raw.get("status", GenerationStatus.PROPOSED.value)),
             roundNo=None if raw.get("roundNo") is None else int(raw["roundNo"]),
+            ownerAgentId=str(raw.get("ownerAgentId", "") or ""),
         )
 
 
@@ -473,11 +568,14 @@ class GenerationLedger:
         changes: Optional[Iterable[Any]],
         basisCommit: str,
         roundNo: Optional[int] = None,
+        ownerAgentId: Optional[str] = None,
     ) -> EvolutionGeneration:
         """开启新一代：status=proposed，世代序号自增；parentNo 必须可解析。
 
         ``roundNo``（P0-③）：产生本代的 RSI 迭代轮次，随世代落盘——断点续跑
         据此从账本重建「轮次→世代」映射，不依赖进程内存。
+        ``ownerAgentId``（A1 代内归属）：开代方传入的 agent 归属，随世代落盘；
+        缺省为空＝无主（消费面按 fail-closed 排除），编排器恒传，不冒充归属。
         """
         with self._lock:
             if parentNo is not None and int(parentNo) not in self._generations:
@@ -490,6 +588,7 @@ class GenerationLedger:
                 signals=[_coerceSignal(s) for s in (signals or [])],
                 changes=[_coerceChange(c) for c in (changes or [])],
                 roundNo=None if roundNo is None else int(roundNo),
+                ownerAgentId=str(ownerAgentId or "").strip(),
             )
             self._generations[gen.generationNo] = gen
             self._persist()
@@ -650,6 +749,48 @@ class GenerationLedger:
                 ),
             )
             self._persist()
+
+    def annotateAttemptOutcome(
+        self,
+        generationNo: int,
+        changeIndex: int,
+        outcome: Dict[str, Any],
+    ) -> EvolutionGeneration:
+        """实测回写注记（A1 载体，A2 在应用段结算点调用）——不改状态机落定态。
+
+        对账闭环的回写半边：对第 ``changeIndex`` 条 change 写
+        ``observedOutcome``。纪律：
+        - **任何状态可注**（含 rejected/rolledBack 终态）——被拒编辑的预测
+          结局同样要对账（对账完整性），故不进 ``_ACTION_TRANSITIONS``；
+        - **键集白名单**（``_OBSERVED_OUTCOME_KEYS``）：未知键点名拒绝，
+          防注记面演化成第二写入通道；
+        - **幂等最后写胜**：同键重注以最后一次为准，不同键合并——同代同位
+          重复结算不炸账；
+        - 值允许 None（如逐任务读数缺席时 ``hitRate=None``，三态纪律：没测到
+          不冒充测过）。
+        """
+        unknown = sorted(
+            str(k) for k in dict(outcome) if str(k) not in _OBSERVED_OUTCOME_KEYS
+        )
+        if unknown:
+            raise ValueError(
+                f"observedOutcome 未知键 {unknown}，只接受 "
+                f"{sorted(_OBSERVED_OUTCOME_KEYS)}（注记面不是第二写入通道）"
+            )
+        with self._lock:
+            gen = self._require(generationNo)
+            changes = list(gen.changes)
+            if not (0 <= int(changeIndex) < len(changes)):
+                raise ValueError(
+                    f"changeIndex {changeIndex} 越界：本代共 {len(changes)} 条 change"
+                )
+            base = changes[int(changeIndex)]
+            merged = dict(base.observedOutcome)
+            merged.update(dict(outcome))
+            changes[int(changeIndex)] = replace(base, observedOutcome=merged)
+            gen.changes = changes
+            self._persist()
+            return gen
 
     # ── 内部 ──────────────────────────────────────────────────
 

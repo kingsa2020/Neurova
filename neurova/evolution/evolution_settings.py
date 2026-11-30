@@ -70,6 +70,12 @@ class EvolutionSettings:
     # env NEUROVA_EVOLUTION_ROLLBACK 显式路径 > 本键开 → data_root 派生默认 >
     # 本键关 → None(零 IO)。测试隔离由 conftest 统一注入 env,不靠默认值兜底。
     rsi_rollback_persistence_enabled: bool = True
+    # A1（2026-11-30）：legacy 扁平世代账本（rsi_generations.json，无 agent
+    # 归属段）的显式导入开关——默认关（fail-closed：盲迁移会把无归属行错误
+    # 归属给导入方）。开=装配解析落盘路径时，若 per-agent 新文件缺席且旧扁平
+    # 文件在场，一次性导入并逐行 stamp ownerAgentId=导入 agent（旧文件原样
+    # 保留可核查）。落点 rsi/generation_ledger._importLegacyGenerations。
+    rsi_generations_legacy_import_enabled: bool = False
     # ── 真臂预算（P1-C 线：进化主路径可切真 agent 轨迹）──
     # 一次真臂运行要花多少个**完整 agent 回合**的上限。默认 40 是裁定本身，不是实现细节：
     # 按默认配置（iterations=10、20 条用例、锚定地板开）一次整轮进化要 231 个回合，
@@ -210,7 +216,8 @@ def update_settings(**patch: Any) -> EvolutionSettings:
         # 类型收敛:布尔字段拒绝字符串误传,数值字段坏值回默认
         defaults = _defaults()
         for k in ("text_evolution", "auto_apply_skill_evolution", "lifecycle_sweep",
-                  "rsi_rollback_persistence_enabled"):
+                  "rsi_rollback_persistence_enabled",
+                  "rsi_generations_legacy_import_enabled"):
             data[k] = bool(data[k])
         try:
             data["lifecycle_interval_hours"] = max(1, int(data["lifecycle_interval_hours"]))

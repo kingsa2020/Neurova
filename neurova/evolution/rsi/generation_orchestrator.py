@@ -282,6 +282,7 @@ class GenerationOrchestrator:
             changes=changes,
             basisCommit=gitHeadShort(),
             roundNo=int(roundNo),
+            ownerAgentId=self._ownerAgentId(),
         )
         self._roundGenerations[roundNo] = gen
         self._roundChanges[roundNo] = shadowChanges
@@ -928,6 +929,11 @@ class GenerationOrchestrator:
             kind="parameter",
             ref=f"{parameter}: {optimization.get('current_value')} -> {optimization.get('new_value')}",
             rationale=str(optimization.get("reason") or "RSI 棘轮候选步进（setpoint 梯度）"),
+            # A1 对账闭环：预测面随提案落账（提案产出点已在 generate_optimizations
+            # 机械生成），实测面留空由 A2 结算点经 annotateAttemptOutcome 回写。
+            predictedTargets=[
+                str(t) for t in (optimization.get("predicted_targets") or [])
+            ],
         )
 
     def _targetIdFor(self, optimization: Dict[str, Any]) -> str:
@@ -966,6 +972,17 @@ class GenerationOrchestrator:
         """父代 = 当前生产基线（上一部署代）；尚无部署为 None（根代）。"""
         baseline = self._ledger.currentBaseline()
         return baseline.generationNo if baseline is not None else None
+
+    def _ownerAgentId(self) -> str:
+        """A1 代内归属：从所挂 RSI 编排器取 agent_id（agent_wiring 装配恒传）。
+
+        agent 单属主租户——归属到 agent 即隔离到租户；编排器无 RSI 回引（测试
+        桩形态）时落空串＝无主，消费面按 fail-closed 排除，不冒充归属。
+        """
+        rsi = self._rsi
+        if rsi is None:
+            return ""
+        return str(getattr(rsi, "agent_id", "") or "").strip()
 
     def _decisionKindFor(self, roundNo: int) -> str:
         """按本轮变更涉及对象的注册表 gateLevel 出裁决类型：

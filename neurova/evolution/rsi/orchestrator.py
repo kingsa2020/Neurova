@@ -1656,6 +1656,12 @@ class RSIOrchestrator:
                         optimization["pruned"] = True
                         optimization["prune_rounds"] = self.pruner.rounds
                         optimization["candidate_count"] = len(candidates)
+                        # A1 对账闭环：机械预测面在提案产出点写死（评测前落定）
+                        # ——本候选预期把该参数推向 setpoint；A2 结算点对账回写。
+                        # 诚实边界：参数臂预测是机械推导不是 LLM 根因假设。
+                        optimization["predicted_targets"] = [
+                            f"{system_name}.{param_info.name}"
+                        ]
                         optimizations.append(optimization)
 
         # 候选统计进规范指标（工单 012）：生成数与各参数存活数只在这里同时可得
