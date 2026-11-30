@@ -138,6 +138,10 @@
   - 回滚代同样回写（`markRolledBack` 路径在 `_settlePostApply` 已有落点），`rolledBack=true` 进 observedOutcome。
 - **判据**：同文件追加——回滚代结局带 rolledBack 落账；无逐任务读数时 hitRate=null 不编造；`attribution_hit_rate` 被参数臂调用（monkeypatch 断言单点）。
 - **影响面**：`generation_orchestrator.py`（结算点）、`orchestrator.py`（outcome 增补）、`eval/history_ledger.py` 零改动（只增调用方）。净 LOC 预估 +80/−6。
+- **实施记录（2026-11-30，已提交）**：红灯 5F → 绿灯定向 24 passed；A/B 基线（A1 后）617 passed → 改后同套 **623 passed 0 failed 零新增**；live-verify 真链路两轮（真影子验证、门禁均拒）+ 真 `onAutoApplyOutcome` 结算：`{'gain':0.03,'rolledBack':False}` 与 `{'gain':-0.2,'rolledBack':True}` 精确落账、hitRate 诚实缺席、终局代改判守卫在场，`A2_LIVE_OK`。净 LOC 生产池 +76/−7。
+- **实施期发现与根修（超出卡面但同根因，R5 扫荡命中）**：结算状态分支对**已终局代**（门禁先拒后结算的生产序列）重复 `markRejected` 会被账本状态机正确点名拒绝——异常进 fail-soft 吞掉后**注记随同丢失**且污染 lastPipelineError。根修=`_settleReject` 守卫：合法性单源仍在本账本转移表（不复制第二份状态表），已终局代保留原终局、结算读数照常注记（对账完整性不依赖改判）。
+- **诚实边界**：参数族现无逐任务读数——`hitRate/fixed/missed` 键诚实缺席（三态纪律）；`task_scores_before/after` 为文本/技能候选接入世代管线的预留契约键；`passed/total` 同为预留（`eval_passed/eval_total` 在场才写）。金丝雀窗内越界回滚（`markRolledBack` 路径）的回写不在本卡结算点，随窗结算消费面另卡（登记）。
+- **形态先例落实**：与 `growth_log.validate_application`（lesson 级应用后回写）同构不同主语，未并库未复用其存储（§1.4 比对结论落地）。
 
 #### A3 治理读面
 

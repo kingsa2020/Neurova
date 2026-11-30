@@ -304,3 +304,126 @@ class TestLegacyImportChannel:
         path = resolveGenerationsPersistencePath(agentId="agA")
         assert path is not None
         assert not path.exists()
+
+
+class TestSettlePostApplyAnnotation:
+    """A2 实测回写：_settlePostApply 结算点把实测读数注记回每条 change。"""
+
+    def _orchWithGen(self, tmp_path, monkeypatch, *, agent_id="agX"):
+        from neurova.evolution.rsi.generation_orchestrator import (
+            GenerationOrchestrator,
+        )
+        from neurova.evolution.rsi.shadow_verify import ShadowRunResult
+
+        _patchSettings(monkeypatch, tmp_path, legacyImport=False)
+        path = resolveGenerationsPersistencePath(agentId=agent_id)
+        genOrch = GenerationOrchestrator(
+            rsiOrchestrator=SimpleNamespace(agent_id=agent_id),
+            ledger=GenerationLedger(statePath=path),
+        )
+        monkeypatch.setattr(
+            genOrch, "_verifyChange",
+            lambda gen, change: ShadowRunResult(
+                changeId=change.changeId, kind=change.kind, verdicts={},
+                overall="unevidenced", durationMs=1,
+                dataRoot="d", workspace="w"),
+        )
+        gen = genOrch.onRoundProposals(
+            roundNo=1, feedbackSignals={}, convergenceStatus="stabilizing",
+            optimizations=[{
+                "system": "s", "parameter": "s.p", "current_value": 1.0,
+                "new_value": 2.0, "reason": "r",
+                "predicted_targets": ["s.p"],
+            }],
+        )
+        assert gen is not None
+        return genOrch, path, gen
+
+    def test_settleWritesGainAndRolledBack(self, monkeypatch, tmp_path):
+        genOrch, path, _gen = self._orchWithGen(tmp_path, monkeypatch)
+        genOrch.onAutoApplyOutcome(roundNo=1, outcome={
+            "applied_count": 0, "gain": 0.05, "rolled_back": False,
+        })
+        outcome = GenerationLedger(statePath=path).listAll()[0].changes[0].observedOutcome
+        assert outcome == {"gain": 0.05, "rolledBack": False}
+
+    def test_settleWritesRolledBackTrueOnRollback(self, monkeypatch, tmp_path):
+        genOrch, _path, gen = self._orchWithGen(tmp_path, monkeypatch)
+        genOrch.onAutoApplyOutcome(roundNo=1, outcome={
+            "applied_count": 1, "rolled_back": True, "gain": -0.2,
+        })
+        settled = genOrch.generationLedger().get(gen.generationNo)
+        assert settled.changes[0].observedOutcome["rolledBack"] is True
+        assert settled.changes[0].observedOutcome["gain"] == -0.2
+
+    def test_noTaskScoresOmitHitRate(self, monkeypatch, tmp_path):
+        genOrch, _path, _gen = self._orchWithGen(tmp_path, monkeypatch)
+        genOrch.onAutoApplyOutcome(roundNo=1, outcome={
+            "applied_count": 0, "gain": 0.05, "rolled_back": False,
+        })
+        outcome = genOrch.generationLedger().listAll()[0].changes[0].observedOutcome
+        assert "hitRate" not in outcome
+        assert "fixed" not in outcome and "missed" not in outcome
+
+    def test_nonNumericGainOmitted(self, monkeypatch, tmp_path):
+        genOrch, _path, _gen = self._orchWithGen(tmp_path, monkeypatch)
+        genOrch.onAutoApplyOutcome(roundNo=1, outcome={"applied_count": 0})
+        outcome = genOrch.generationLedger().listAll()[0].changes[0].observedOutcome
+        assert outcome == {"rolledBack": False}
+
+    def test_taskScoresRouteThroughAttributionMachine(self, monkeypatch, tmp_path):
+        import neurova.evolution.eval.history_ledger as history_ledger
+
+        genOrch, _path, _gen = self._orchWithGen(tmp_path, monkeypatch)
+        seen = {}
+
+        def fakeAttribution(**kwargs):
+            seen.update(kwargs)
+            return {"hit_rate": 0.5, "hits": ["s.p"],
+                    "unpredicted_regressions": []}
+
+        monkeypatch.setattr(history_ledger, "attribution_hit_rate", fakeAttribution)
+        genOrch.onAutoApplyOutcome(roundNo=1, outcome={
+            "applied_count": 1, "gain": 0.1, "rolled_back": False,
+            "task_scores_before": {"s.p": 0.1},
+            "task_scores_after": {"s.p": 0.5},
+        })
+        assert seen["predicted"] == ["s.p"]
+        outcome = genOrch.generationLedger().listAll()[0].changes[0].observedOutcome
+        assert outcome["hitRate"] == 0.5
+        assert outcome["fixed"] == ["s.p"]
+        assert outcome["missed"] == []
+
+    def test_realAttributionMachineEndToEnd(self, monkeypatch, tmp_path):
+        genOrch, path, _gen = self._orchWithGen(tmp_path, monkeypatch)
+        # 命中形态：预测目标 s.p 实测上升 → hitRate=1.0、missed 空。
+        genOrch.onAutoApplyOutcome(roundNo=1, outcome={
+            "applied_count": 1, "gain": 0.1, "rolled_back": False,
+            "task_scores_before": {"s.p": 0.1, "other": 0.9},
+            "task_scores_after": {"s.p": 0.8, "other": 0.5},
+        })
+        outcome = GenerationLedger(statePath=path).listAll()[0].changes[0].observedOutcome
+        assert outcome["hitRate"] == 1.0
+        assert outcome["fixed"] == ["s.p"]
+        assert outcome["missed"] == []
+
+        # 未命中形态（第二轮，独立世代）：预测目标实测下降 → hitRate=0.0、
+        # missed 记回预测面。
+        gen2 = genOrch.onRoundProposals(
+            roundNo=2, feedbackSignals={}, convergenceStatus="stabilizing",
+            optimizations=[{
+                "system": "s", "parameter": "s.p", "current_value": 2.0,
+                "new_value": 2.5, "reason": "r",
+                "predicted_targets": ["s.p"],
+            }],
+        )
+        assert gen2 is not None
+        genOrch.onAutoApplyOutcome(roundNo=2, outcome={
+            "applied_count": 1, "gain": -0.1, "rolled_back": False,
+            "task_scores_before": {"s.p": 0.8},
+            "task_scores_after": {"s.p": 0.1},
+        })
+        outcome2 = GenerationLedger(statePath=path).listAll()[1].changes[0].observedOutcome
+        assert outcome2["hitRate"] == 0.0
+        assert outcome2["fixed"] == []
+        assert outcome2["missed"] == ["s.p"]

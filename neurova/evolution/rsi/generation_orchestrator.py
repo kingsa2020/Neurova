@@ -75,6 +75,7 @@ from neurova.evolution.rsi.generation_ledger import (
     EvolutionGeneration,
     GenerationLedger,
     GenerationStatus,
+    GenerationTransitionError,
     SignalRef,
 )
 from neurova.evolution.rsi.orchestrator import RSIManualApplyError
@@ -446,16 +447,19 @@ class GenerationOrchestrator:
         gen = self.generationForRound(roundNo)
         if gen is None:
             return None
+        # A2 实测回写：结算即对账——本轮实测读数（gain/rolled_back/可选逐任务
+        # 前后分）注记回每条 change 的 observedOutcome。任何状态可注（对账
+        # 完整性），先注记再落状态分支，两相不扰。
+        self._annotateAttemptOutcomes(gen, outcome)
         if outcome.get("rollback_failed"):
             # EVO-02：应用段回滚执行失败（有害参数仍在线上）——世代不得按
             # "已回滚/已部署"记账，也不得在失败之上开观测窗，如实拒绝留档。
-            self._ledger.markRejected(
-                gen.generationNo,
-                f"{channel}应用段回滚执行失败（有害参数仍在线上），世代淘汰",
+            self._settleReject(
+                gen, f"{channel}应用段回滚执行失败（有害参数仍在线上），世代淘汰"
             )
         elif outcome.get("rolled_back"):
-            self._ledger.markRejected(
-                gen.generationNo, f"{channel}应用段触发回滚判据，世代淘汰（未部署）"
+            self._settleReject(
+                gen, f"{channel}应用段触发回滚判据，世代淘汰（未部署）"
             )
         elif int(outcome.get("applied_count") or 0) >= 1 and (
             gen.status == GenerationStatus.CANARY.value
@@ -464,11 +468,25 @@ class GenerationOrchestrator:
                 return gen  # 应用中断重试：窗口已在观测，不重复开窗
             self._openCanaryWindow(int(roundNo), gen)
         elif gen.status == GenerationStatus.CANARY.value:
-            self._ledger.markRejected(
-                gen.generationNo,
+            self._settleReject(
+                gen,
                 f"{channel}后应用未落地（applied_count={outcome.get('applied_count')}）",
             )
         return self._ledger.get(gen.generationNo)
+
+    def _settleReject(self, gen: EvolutionGeneration, reason: str) -> None:
+        """结算改判（A2）：仅对未终局代落 rejected；已终局代保留原终局。
+
+        合法性**单源**在账本转移表（``markRejected`` 只许从
+        proposed/shadowTesting/gated/canary 发起）——此处不复制第二份状态表，
+        已终局（rejected/rolledBack/deployed）的改判尝试被账本点名拒绝时如实
+        留痕放行：先前终局保留，结算读数已先行经 ``_annotateAttemptOutcomes``
+        注记（对账完整性不依赖改判）。
+        """
+        try:
+            self._ledger.markRejected(gen.generationNo, reason)
+        except GenerationTransitionError as exc:
+            logger.info("结算改判跳过（世代已终局，保留原终局）: %s", exc)
 
     # ── P1-4：金丝雀观测窗与自动回滚 ──────────────────────────
 
@@ -983,6 +1001,57 @@ class GenerationOrchestrator:
         if rsi is None:
             return ""
         return str(getattr(rsi, "agent_id", "") or "").strip()
+
+    def _annotateAttemptOutcomes(
+        self, gen: EvolutionGeneration, outcome: Dict[str, Any]
+    ) -> None:
+        """A2 实测回写（对账闭环的回写半边）：结算读数注记回每条 change。
+
+        - ``rolledBack``/``gain`` 来自应用段测量 outcome（自动档与人工通道
+          共用 `_applyOptimizationsWithMeasurement`，教义第 7 条：同一份实现）；
+        - 归因判定**收口复用**文本臂 ``attribution_hit_rate``（跨臂唯一归因
+          机器，教义第 6 条）：仅当结算 outcome 携带逐任务前后读数
+          （``task_scores_before``/``task_scores_after``，文本/技能候选接入
+          世代管线的预留契约键）且该 change 有预测面时调用；参数族现无逐
+          任务读数——诚实降级，不写 hitRate/fixed/missed 键（没测到不冒充
+          测过，三态纪律）；
+        - 形态先例：``growth_log.validate_application``（lesson 级应用后回写）
+          同构不同主语，不并库不复用其存储（方案 §1.4 比对结论）。
+        """
+        from neurova.evolution.eval.history_ledger import attribution_hit_rate
+
+        rolledBack = bool(outcome.get("rolled_back"))
+        gainVal = outcome.get("gain")
+        baseScores = outcome.get("task_scores_before")
+        candScores = outcome.get("task_scores_after")
+        perTask = (
+            isinstance(baseScores, dict) and isinstance(candScores, dict)
+            and bool(baseScores) and bool(candScores)
+        )
+        passed = outcome.get("eval_passed")
+        total = outcome.get("eval_total")
+        for index, change in enumerate(gen.changes):
+            record: Dict[str, Any] = {"rolledBack": rolledBack}
+            if isinstance(gainVal, (int, float)) and not isinstance(gainVal, bool):
+                record["gain"] = float(gainVal)
+            if isinstance(passed, int):
+                record["passed"] = passed
+            if isinstance(total, int):
+                record["total"] = total
+            if perTask and change.predictedTargets:
+                attr = attribution_hit_rate(
+                    predicted=list(change.predictedTargets),
+                    base_scores=baseScores,
+                    cand_scores=candScores,
+                )
+                if attr.get("hit_rate") is not None:
+                    record["hitRate"] = attr["hit_rate"]
+                hits = attr.get("hits") or []
+                record["fixed"] = list(hits)
+                record["missed"] = [
+                    str(t) for t in change.predictedTargets if t not in set(hits)
+                ]
+            self._ledger.annotateAttemptOutcome(gen.generationNo, index, record)
 
     def _decisionKindFor(self, roundNo: int) -> str:
         """按本轮变更涉及对象的注册表 gateLevel 出裁决类型：
