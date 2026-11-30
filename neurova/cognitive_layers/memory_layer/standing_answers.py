@@ -135,6 +135,63 @@ def lookupStandingAnswer(manager: Any, question: str) -> Optional[Dict[str, Any]
     }
 
 
+def standingAnswerHealth(manager: Any, question: str) -> Optional[Dict[str, Any]]:
+    """C4：常驻答案 basedOn 引用的健康校验（反撤回诚实形态）。
+
+    逐引用行查现状态：行不在本作用域快照（被物理清理）或 lifecycle=
+    forgotten（软删/世代失效）→ retracted（带原因）；其余 → valid。判定
+    只查当前作用域快照（scopedMemoryObjects 同款仲裁面），不新增跨作用域
+    读取。门 off 时返回 None（与 lookup 同门）。
+    """
+    if not standingGateEnabled():
+        return None
+    hit = lookupStandingAnswer(manager, question)
+    if hit is None:
+        return None
+    scoped_ids = {
+        getattr(mem, "id", "")
+        for mem in (getattr(manager, "scopedMemoryObjects", lambda: [])() or [])
+    }
+    lifecycle_of = {
+        getattr(mem, "id", ""): str(getattr(mem, "lifecycle_stage", "")).lower()
+        for mem in (getattr(manager, "scopedMemoryObjects", lambda: [])() or [])
+    }
+    valid: List[str] = []
+    retracted: List[Dict[str, str]] = []
+    for bid in hit["based_on"]:
+        if bid not in scoped_ids:
+            retracted.append({"id": bid, "reason": "source row no longer in scope"})
+            continue
+        lifecycle = lifecycle_of.get(bid, "")
+        if "forgotten" in lifecycle:
+            status = (
+                (getattr(manager, "_memories", {}).get(bid).metadata or {}).get("status")
+                if getattr(manager, "_memories", {}).get(bid) is not None
+                else None
+            )
+            reason = (
+                "superseded"
+                if status == "superseded"
+                else "forgotten"
+            )
+            retracted.append({"id": bid, "reason": reason})
+            continue
+        valid.append(bid)
+    return {"question": hit["question"], "valid": valid, "retracted": retracted}
+
+
+def _retractionSuffix(retracted: List[Dict[str, str]]) -> str:
+    """C4：失效引用的显式标记后缀（注入文本拼接用）。"""
+    if not retracted:
+        return ""
+    parts = "；".join(
+        f"{item['id']}（{item['reason']}）" for item in retracted
+    )
+    return (
+        "\n[引用已失效：该答案的部分依据记忆已被取代或遗忘——" + parts + "]"
+    )
+
+
 def refreshStandingAnswers(
     manager: Any, now: Optional[datetime] = None
 ) -> int:

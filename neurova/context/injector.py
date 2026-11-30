@@ -1073,10 +1073,23 @@ class UnifiedContextInjector(BaseModule):
             hit = lookupStandingAnswer(self._memory_manager, query)
             if hit:
                 self.log_debug("常驻答案命中，跳过实时检索")
+                # C4：basedOn 引用失效时显式标记（反撤回诚实形态，不静默）
+                content = hit["answer"]
+                try:
+                    from neurova.cognitive_layers.memory_layer.standing_answers import (
+                        _retractionSuffix,
+                        standingAnswerHealth,
+                    )
+
+                    health = standingAnswerHealth(self._memory_manager, query)
+                    if health and health.get("retracted"):
+                        content = content + _retractionSuffix(health["retracted"])
+                except Exception as health_error:  # noqa: BLE001 - 健康校验失败不阻断
+                    self.log_debug(f"常驻答案健康校验跳过: {health_error}")
                 return [
                     {
                         "id": f"standing:{hash(hit['question']) & 0xFFFF:04x}",
-                        "content": hit["answer"],
+                        "content": content,
                         "score": 1.0,
                         "memory_type": "standing_answer",
                         "metadata": {
