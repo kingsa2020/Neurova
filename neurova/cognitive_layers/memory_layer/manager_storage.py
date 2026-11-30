@@ -292,6 +292,33 @@ def _migrateBodyEventTimestamps(conn) -> None:
 register_migration(8, _migrateBodyEventTimestamps, domain=MEMORY_BODY_DOMAIN)
 
 
+def _migrateStandingAnswers(conn) -> None:
+    """memory 域 v9：`standing_answers` 常驻答案表（C3）。
+
+    主键=（agent_id, neuser_id, user_id, question_signature）四元组——缺任一
+    作用域列即建表失败（本卡隔离基线）；无 shared 列（管理员/属主的常驻
+    答案不自动共享，行级隔离）。读取路径是纯 DB read（C3 经济学）。
+    """
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS standing_answers (
+            agent_id TEXT NOT NULL,
+            neuser_id TEXT NOT NULL,
+            user_id TEXT NOT NULL,
+            question_signature TEXT NOT NULL,
+            question TEXT NOT NULL,
+            answer TEXT NOT NULL,
+            based_on TEXT NOT NULL DEFAULT '[]',
+            refreshed_at TEXT,
+            created_at TEXT,
+            updated_at TEXT,
+            PRIMARY KEY (agent_id, neuser_id, user_id, question_signature)
+        )"""
+    )
+
+
+register_migration(9, _migrateStandingAnswers, domain=MEMORY_BODY_DOMAIN)
+
+
 class MemoryStorageMixin:
 
     # M-25: id 为全表主键, 原 INSERT OR REPLACE 按 id 覆盖 —— A 作用域自定义 id

@@ -973,6 +973,22 @@ class SleepConsolidation(StateValuesStore):
                     # （门控 sleep_induction_enabled，默认 off；fail-soft）
                     self.run_induction_cycle()
 
+                    # C3（超越计划批次三）：常驻答案刷新挂睡眠尾——整理落定
+                    # 后从 change_or_new 记忆确定性固化（门控
+                    # NEUROVA_STANDING_ANSWERS 默认 off；fail-soft）
+                    try:
+                        from neurova.cognitive_layers.memory_layer.standing_answers import (
+                            refreshStandingAnswers,
+                            standingGateEnabled,
+                        )
+
+                        if standingGateEnabled():
+                            refreshed = refreshStandingAnswers(self.memory_manager)
+                            if refreshed:
+                                logger.info("常驻答案随睡眠刷新: %d 条", len(refreshed))
+                    except Exception as e:  # noqa: BLE001 - 刷新失败不阻断睡眠
+                        logger.warning("常驻答案刷新失败（不阻断睡眠）: %s", e)
+
                     result = {
                         "duration_minutes": duration_minutes,
                         "total_processed": cycle["total_processed"],
