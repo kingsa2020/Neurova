@@ -168,6 +168,18 @@ class _ProblemGroup:
             brief = _formatOutcome(last["observedOutcome"])
             if brief:
                 parts.append(brief)
+            # 「试过什么」的本体：最近失败尝试的假设（变异器须避开的已证伪
+            # 方案）；无失败时取最近尝试。截断有界，随行内联。
+            anchor = None
+            for attempt in reversed(self.attempts):
+                if _isFailedAttempt(attempt["status"], attempt["observedOutcome"]):
+                    anchor = attempt
+                    break
+            if anchor is None:
+                anchor = last
+            rationale = str(anchor.get("rationale") or "").strip()
+            if rationale:
+                parts.append(f"假设={rationale[:80]}")
         return " ".join(parts)
 
 

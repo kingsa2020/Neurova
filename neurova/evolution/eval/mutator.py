@@ -90,6 +90,7 @@ class ReflectiveMutator:
         history: Optional[list[dict]] = None,
         domain_harnesses: Optional[list[dict]] = None,
         diagnosis: Optional[list[dict]] = None,
+        problem_history: Optional[str] = None,
     ) -> str:
         """基于失败反馈生成定向改进后的文本;失败时返回原文。
 
@@ -99,6 +100,51 @@ class ReflectiveMutator:
         diagnosis（R4，2026-11-13）：轨迹联合诊断（eval/diagnosis.py 的
         结构化条目）——渲染成「联合诊断」提示段，把"哪类失败、占多少、
         例证是什么"摆在变异器面前；None/空时提示词与旧版逐字节一致。
+        problem_history（B2，2026-11-30）：同问题历史尝试投影
+        （``ProblemLedger.readoutForPrompt`` 产出，B1 已按 agent 归属过滤）——
+        渲染成「同问题历史尝试」提示段，让提案看得见"这个问题试过什么、
+        成了没有"；None/空时提示词与旧版逐字节一致。
+        """
+        budget = self._size_budget(artifact_type)
+        instruction = self._assembleInstruction(
+            artifact_text=artifact_text, artifact_type=artifact_type,
+            failures=failures, history=history,
+            domain_harnesses=domain_harnesses, diagnosis=diagnosis,
+            problem_history=problem_history,
+        )
+
+        messages = [
+            {"role": "system", "content": _MUTATOR_SYSTEM},
+            {"role": "user", "content": instruction},
+        ]
+        result = await self._call_llm(messages, self.config.optimizer_model)
+        if not result.get("success"):
+            return artifact_text
+        text = (result.get("response") or "").strip()
+        if not text:
+            return artifact_text
+        text = _strip_fence(text)
+        # 硬预算保护:超出预算的变异直接退回基线(约束闸还会二次校验)
+        if len(text) > budget:
+            logger.debug("变异产物超预算(%d > %d),退回基线", len(text), budget)
+            return artifact_text
+        return text
+
+    def _assembleInstruction(
+        self,
+        *,
+        artifact_text: str,
+        artifact_type: str,
+        failures: list[JudgeFailure],
+        history: Optional[list[dict]] = None,
+        domain_harnesses: Optional[list[dict]] = None,
+        diagnosis: Optional[list[dict]] = None,
+        problem_history: Optional[str] = None,
+    ) -> str:
+        """组装变异提示正文（纯函数：无 LLM 依赖，先 case 后修判据的咬合点）。
+
+        段序：失败原因 → 联合诊断 → 编辑历史 → 同问题历史尝试投影（B2）
+        → 同域 harness → 长度预算。
         """
         budget = self._size_budget(artifact_type)
 
@@ -151,6 +197,13 @@ class ReflectiveMutator:
             if history_block:
                 instruction += f"\n\n{history_block}"
 
+        if problem_history:
+            instruction += (
+                "\n\n【同问题历史尝试（本 agent 投影；"
+                "已证伪方案禁止重画）】\n"
+                f"{problem_history}"
+            )
+
         if domain_harnesses:
             rows = []
             for item in list(domain_harnesses)[:5]:
@@ -166,23 +219,7 @@ class ReflectiveMutator:
                 )
 
         instruction += f"\n\n【长度预算】修改后的正文不得超过 {budget} 个字符。"
-
-        messages = [
-            {"role": "system", "content": _MUTATOR_SYSTEM},
-            {"role": "user", "content": instruction},
-        ]
-        result = await self._call_llm(messages, self.config.optimizer_model)
-        if not result.get("success"):
-            return artifact_text
-        text = (result.get("response") or "").strip()
-        if not text:
-            return artifact_text
-        text = _strip_fence(text)
-        # 硬预算保护:超出预算的变异直接退回基线(约束闸还会二次校验)
-        if len(text) > budget:
-            logger.debug("变异产物超预算(%d > %d),退回基线", len(text), budget)
-            return artifact_text
-        return text
+        return instruction
 
 
 def _strip_fence(text: str) -> str:

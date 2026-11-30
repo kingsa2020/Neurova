@@ -29,6 +29,12 @@ from neurova.evolution.eval.mutator import JudgeFailure
 logger = get_logger(__name__)
 
 _EPS = 1e-9
+
+# B2（2026-11-30）：同问题历史尝试投影段的注入硬顶（有界纪律，不给无界注入
+# 留门）。超预算由 ProblemLedger.readoutForPrompt 显式截断标注。
+_PROBLEM_HISTORY_MAX_CHARS = 1200
+# 段缓存哨兵：区分「本轮还没算」与「算过了、结果为空（诚实缺席）」。
+_PROBLEM_HISTORY_UNSET = object()
 # 每轮反射分析取评分最低的用例数(控制 LLM 成本)
 _MAX_FAILURES = 3
 # 无技能臂文本(P2-4 锚定地板):空正文 = "不带该技能"的第一性下限
@@ -397,6 +403,7 @@ class SkillEvolutionRunner:
         constraints: Any = None,
         leak_critic: Any = None,
         ledger: Any = None,
+        problem_history_source: Optional[Callable[[], Any]] = None,
     ):
         self.config = config
         self.judge = judge
@@ -410,6 +417,12 @@ class SkillEvolutionRunner:
         # P1-4 编辑历史台账：None = 不启用；注入后逐候选落账并把最近记录
         # 回喂变异器（已证伪假设禁止重画）。
         self._ledger = ledger
+        # B2（2026-11-30）同问题历史尝试投影源：闭包返回
+        # ``(ownerAgentId, generations)``（GenerationLedger.listAll() 现算），
+        # None/闭包不可用 = 诚实缺席（不注入）。注入段经 ProblemLedger 过滤
+        # （隔离硬门）+ 有界截断后随变异调用透传（不换源不变形）。
+        self._problemHistorySource = problem_history_source
+        self._problemHistoryCache: Any = _PROBLEM_HISTORY_UNSET
         self._run_eval_errors = 0  # P2-9：run() 开始时清零，全轮累加
         # HN1/HC1 每任务成本账：run 作用域，每轮 run() 重建（pass_score 供给 CoP 分母）。
         self._run_cost_ledger = _cost_ledger.EvalCostLedger(
@@ -426,6 +439,8 @@ class SkillEvolutionRunner:
         from neurova.evolution.eval.failure_analysis import buildDiagnosis
 
         diagnosis = buildDiagnosis(failures) if failures else []
+        # B2：同问题历史尝试投影段（同轮只算一次，留痕幂等；缺席 None 不注入）
+        problem_history = self._problemHistoryReadoutForPrompt()
         if self._mutate_fn is not None:
             # 旧签名注入的 mutate 不传新 kwarg——装配契约不漂移
             kwargs: dict[str, Any] = {}
@@ -447,6 +462,12 @@ class SkillEvolutionRunner:
                         kwargs["diagnosis"] = diagnosis
                 except (TypeError, ValueError):
                     pass
+            if problem_history:
+                try:
+                    if "problem_history" in inspect.signature(self._mutate_fn).parameters:
+                        kwargs["problem_history"] = problem_history
+                except (TypeError, ValueError):
+                    pass
             return await self._mutate_fn(
                 artifact_text=artifact_text, artifact_type=artifact_type, failures=failures,
                 **kwargs
@@ -456,8 +477,39 @@ class SkillEvolutionRunner:
         return await ReflectiveMutator(self.config).mutate(
             artifact_text=artifact_text, artifact_type=artifact_type, failures=failures,
             history=history, domain_harnesses=domain_harnesses,
-            diagnosis=diagnosis,
+            diagnosis=diagnosis, problem_history=problem_history,
         )
+
+    def _problemHistoryReadoutForPrompt(self) -> Optional[str]:
+        """本轮同问题历史尝试投影段（B2 注入面；同轮缓存复用＝留痕幂等）。"""
+        if self._problemHistorySource is None:
+            return None
+        if self._problemHistoryCache is _PROBLEM_HISTORY_UNSET:
+            self._problemHistoryCache = self._computeProblemHistoryReadout()
+            if self._problemHistoryCache:
+                # 注入即记：一次进化轮只在此处留一条痕，段被多少次变异复用不重复记。
+                logger.info(
+                    "B2 同问题历史尝试投影段已注入本轮变异（%d chars）",
+                    len(self._problemHistoryCache),
+                )
+        return self._problemHistoryCache or None
+
+    def _computeProblemHistoryReadout(self) -> Optional[str]:
+        """源闭包 → B1 过滤投影文本；缺席/故障诚实降级 None（点名原因留痕）。"""
+        try:
+            payload = self._problemHistorySource()
+            if payload is None:
+                return None
+            owner, generations = payload
+            from neurova.evolution.rsi.problem_ledger import ProblemLedger
+
+            readout = ProblemLedger(
+                list(generations or []), ownerAgentId=str(owner or "")
+            ).readoutForPrompt(_PROBLEM_HISTORY_MAX_CHARS)
+            return readout or None
+        except Exception as exc:  # noqa: BLE001 - 投影故障不阻断变异（诊断渲染同款惯例）
+            logger.debug("问题投影段计算失败(忽略): %s: %s", type(exc).__name__, exc)
+            return None
 
     def _ledger_append(self, ledger_key: str, artifact_type: str,
                        failures: list[JudgeFailure], *, accepted: bool,
@@ -1009,6 +1061,8 @@ class SkillEvolutionRunner:
         # HN1/HC1：成本账随本轮重建（上一轮的记录不跨轮残留）
         self._run_cost_ledger = _cost_ledger.EvalCostLedger(
             pass_score=self.config.cop_pass_score)
+        # B2：投影段随本轮重建（同轮只算一次复用同一份；跨轮重算，账本可能已变）
+        self._problemHistoryCache = _PROBLEM_HISTORY_UNSET
 
         if not dataset or not dataset.all_examples:
             result.rejected = True

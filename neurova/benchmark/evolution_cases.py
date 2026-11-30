@@ -45,6 +45,9 @@ SUBJECT_SOUL = "soul"
 SUBJECT_CONSTITUTION = "constitution"
 SUBJECT_BEHAVIOR_RULES = "behavior_rules"
 SUBJECT_RULES_SECTIONS = "rules_sections"
+#: B2（2026-11-30）守卫面：ReflectiveMutator 变异提示词（含同问题历史
+#: 尝试投影段【同问题历史尝试】——「先 case 后修」对本注入文本的咬合点）。
+SUBJECT_EVAL_MUTATOR_PROMPT = "eval_mutator_prompt"
 
 PROMPT_TEXT_SUBJECTS = (
     SUBJECT_SOUL,
@@ -79,6 +82,9 @@ _RULES_SECTION_HEADERS = (
 #: 为全量命中语义，多备选标记会要求文本冗余堆砌）；核验动作的唯一不可
 #: 替代描述是"截屏核对"。
 _DONE_VERIFY_MARKERS = ("截屏核对",)
+
+# B2：变异提示词投影段判别标记（段标题 + 已证伪禁令；旧文本两样全缺＝红）。
+_PROBLEM_HISTORY_MARKERS = ("【同问题历史尝试", "已证伪")
 
 
 def _elementCheck(answer: str, elements: dict) -> Tuple[bool, float, dict]:
@@ -169,6 +175,20 @@ def _firstBatchCases() -> List[EvalCase]:
                     "kind": "incident",
                     "ref": "osworld-failure-analysis-2026-11-25 M2"
                            "（DONE 声明假完成率 30%）",
+                }
+            ),
+        ),
+        EvalCase(
+            case_id="mutator-problem-history-projection-v1",
+            suite_id=CASE_SUITE_ID,
+            prompt="变异提示词须让提案看得见同问题历史尝试投影："
+                   "【同问题历史尝试】段在案，已证伪方案禁止重画。",
+            check=markersPresent(_PROBLEM_HISTORY_MARKERS),
+            subject_id=SUBJECT_EVAL_MUTATOR_PROMPT,
+            source=dict(
+                {
+                    "kind": "review",
+                    "ref": "continual-self-improvement-memory-gate-plan B2",
                 }
             ),
         ),

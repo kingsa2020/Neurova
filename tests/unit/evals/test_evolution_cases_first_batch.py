@@ -49,7 +49,11 @@ def testFirstBatchCoversFourSubjects():
 def testFirstBatchCasesCarrySourceAndSuite():
     cases = listEvalCases(CASE_SUITE_ID)
     subjects = {case.subject_id for case in cases}
-    assert subjects == set(FOUR_SUBJECTS)
+    # 注册面期望集合从常量单源取（B2 起 = 四类首批 + eval_mutator_prompt，
+    # 新 subject 立案即在常量扩面，守卫钉住「注册面与常量集合逐一对齐」）。
+    from neurova.benchmark.evolution_cases import SUBJECT_EVAL_MUTATOR_PROMPT
+
+    assert subjects == set(FOUR_SUBJECTS) | {SUBJECT_EVAL_MUTATOR_PROMPT}
     for case in cases:
         # 来源可追溯即可（issue/incident/review 均合法）；不强制与首批统一来源
         # ——后续 case 可标事故/Issue 出处（如 OSWorld M2 失败分析）。

@@ -827,7 +827,10 @@ class SkillEvolutionService:
         if cfg.heldout_ratio > 0 and not dataset.heldout:
             dataset = dataset.carve_heldout(cfg.heldout_ratio)
 
-        from neurova.evolution.eval.factory import make_skill_evolution_runner
+        from neurova.evolution.eval.factory import (
+            make_problem_history_source,
+            make_skill_evolution_runner,
+        )
 
         # 执行器在此**一次** resolve（装配单点不变），基座读数由**真正拿去执行的那个对象**
         # 推导——手工传一个模型名就是伪造证据。
@@ -856,6 +859,9 @@ class SkillEvolutionService:
             mutate=mutate,
             bench_gate=bench_gate,
             ledger=self.ledger,
+            # B2：同问题历史尝试投影源——证据源只取本 agent 的世代账本
+            # （归属单点 self.agent_id，与执行器同一归属口径），账本缺席诚实不注入。
+            problem_history_source=make_problem_history_source(self.agent_id),
         )
         if runner is None:  # factory 与上面双保险
             result.rejected = True

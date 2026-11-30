@@ -173,6 +173,7 @@
   - **与既有注入通道的关系**（§1.4 比对结论的落卡）：agent prompt 侧的「经验→prompt」通道（`select_reflection_logs`，`orchestrator_reflection.py:64`）与本卡注入**不是同一条通道也不互相替代**——前者注入的是任务求解反思（主语=经验条目，消费方=agent 运行时），本卡注入的是优化器尝试投影（主语=世代变更，消费方=进化变异器）。收口动作只有一条：注入纪律借其形态——**有界（limit 硬顶）+ validated/已部署优先 + 注入留痕（注入即记，不重复注入同一段）**。
 - **判据**：注入段对提案可见（桩 mutator 断言）；同轮不重复注入同一投影段（留痕幂等）；**注入段只含本 agent 投影（B1 已过滤，判据钉住透传不换源）**；case 先红后绿。
 - **影响面**：`eval/runner.py` 一处注入；净 LOC 预估 +40/−2。
+- **实施记录（2026-11-30，已提交）**：红灯 14F/1P（1P=「缺省逐字节一致」，旧版无新参时该判据本就成立，是有效回归判据）→ 绿灯 15 passed；A/B 基线侧 1259 passed → 改后侧同套 **1274 passed 0 failed 零新增**（−15 新判据 = 1259，逐数吻合；patch 法可逆回退实测）；live-verify 真链路（真工厂装配 + 真 per-agent 账本文件 + 真 `_mutate`→`ReflectiveMutator`→`_assembleInstruction` 全链，仅 LLM 出参桩）：投影段真进变异 prompt（`【同问题历史尝试（本 agent 投影；已证伪方案禁止重画）】- s.p(up) 尝试2 回滚1 命中0 末态rejected 假设=live 梯度尝试`）、隔离（他 agent 行零入境）、缺席诚实（无账本不注入）双判据过，`B2_LIVE_OK`。净 LOC 生产池 +183/−20。**设计落点（如实）**：①mutator 拆 `_assembleInstruction`（纯函数，先 case 后修咬合点，case `mutator-problem-history-projection-v1` 以真实拼装输出红绿自检）；②注入段补齐「试过什么」本体——B1 `readoutLine` 增最近失败尝试的假设（截断 80 字，变异器要避开的已证伪方案本体）；③纪律三件套落地：有界 1200 硬顶（`_PROBLEM_HISTORY_MAX_CHARS`）、注入即记（`logger.info` 一次/轮）、同轮缓存复用（哨兵区分未算与诚实缺席）；④case-first 守卫 `test_evolution_cases_first_batch.py` 注册面期望集合改常量词单源扩面（有意契约变更，B2 新 subject 立案同步）；⑤装配链路 service→factory→runner 三级透传，证据源 `make_problem_history_source(agent_id)` 单点（归属=执行器同口径 self.agent_id，A0 per-agent 文件+B1 构造过滤双保险，透传不换源）。**B1 投影读面顺带增强**：`readoutLine` 假设行（批二消费方驱动，回读 B1 判据不受扰）。
 
 ### 批三：策略 I_1 历史负证据过滤（P2，依赖 B1）
 

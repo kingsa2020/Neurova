@@ -12,7 +12,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, Callable, Optional
 
 from neurova.core.logger import get_logger
 from neurova.evolution.eval.config import EvolutionConfig, text_evolution_enabled
@@ -21,6 +21,37 @@ if TYPE_CHECKING:  # 仅类型检查期：runner 保持函数内懒加载（装�
     from neurova.evolution.eval.runner import SkillEvolutionRunner
 
 logger = get_logger(__name__)
+
+
+def make_problem_history_source(agentId: Any) -> Optional[Callable[[], Any]]:
+    """B2 证据源闭包（装配单点）：本 agent 世代账本现算 ``(ownerAgentId,
+    generations)``。
+
+    证据源只取**当前 agent 自己**的世代账本（A0 per-agent 分文件 +
+    B1 构造过滤双保险，透传不换源）；账本缺席（设置关/归属缺失/文件不存在）
+    返回 None = 诚实缺席，不注入。``agentId`` 为空时直接返回 None 闭包
+    （归属是隔离硬门，无归属不产投影）。
+    """
+    owner = str(agentId or "").strip()
+
+    def _source() -> Optional[tuple]:
+        if not owner:
+            return None
+        try:
+            from neurova.evolution.rsi.generation_ledger import (
+                GenerationLedger,
+                resolveGenerationsPersistencePath,
+            )
+
+            path = resolveGenerationsPersistencePath(agentId=owner)
+            if path is None or not path.exists():
+                return None
+            return (owner, GenerationLedger(statePath=path).listAll())
+        except OSError as exc:  # 磁盘问题按台账惯例 fail-soft（点名原因留痕）
+            logger.debug("问题投影源读取失败(忽略): %s", exc)
+            return None
+
+    return _source
 
 
 def make_skill_evolution_runner(
@@ -33,6 +64,7 @@ def make_skill_evolution_runner(
     llm_call: Optional[Any] = None,
     mutate: Optional[Any] = None,
     ledger: Optional[Any] = None,
+    problem_history_source: Optional[Callable[[], Any]] = None,
 ) -> Optional["SkillEvolutionRunner"]:
     """装配默认 runner;总开关关闭时返回 None(调用方走既有路径)。
 
@@ -70,4 +102,6 @@ def make_skill_evolution_runner(
                                model=cfg.optimizer_model),
         # P1-4 编辑历史台账
         ledger=ledger,
+        # B2 同问题历史尝试投影源（None = 不注入，行为与旧版一致）
+        problem_history_source=problem_history_source,
     )
