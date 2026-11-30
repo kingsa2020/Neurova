@@ -638,27 +638,14 @@ def runCrossDomainSweep(
                 eid = str(eid)
                 if eid and eid not in evidence:
                     evidence.append(eid)
-        core_id = (
-            f"{CORE_SCHEMA_ENTITY_TYPE}:{scope[0] if scope else 'default'}:"
-            f"{uuid.uuid4().hex[:12]}"
+        core = _upsertCoreSchema(
+            graph,
+            scope=scope,
+            parsed=parsed,
+            evidence=evidence,
+            member_ids=[m.id for m in members],
         )
-        if not graph.add_entity(EntityNode(
-            id=core_id,
-            name=parsed["name"],
-            entity_type=CORE_SCHEMA_ENTITY_TYPE,
-            metadata={
-                "pattern": parsed["pattern"],
-                "evidence": evidence[:CORE_EVIDENCE_CAP],
-                "member_schemas": [m.id for m in members],
-                "scope": list(scope) if scope else [],
-                "induced_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                "source": "sleep_induction_cross_sweep",
-            },
-        )):
-            stats["failed"] += 1
-            continue
-        core = graph.get_entity(core_id)
-        if core is None:  # add_entity 报成功但取不到——按失败处理，不装作写入了
+        if core is None:
             stats["failed"] += 1
             continue
         for m in members:
@@ -679,6 +666,95 @@ def runCrossDomainSweep(
         stats["failed"],
     )
     return stats
+
+
+def _upsertCoreSchema(
+    graph: Any,
+    scope: Tuple[str, str, str],
+    parsed: Dict[str, Any],
+    evidence: List[str],
+    member_ids: Optional[List[str]] = None,
+) -> Optional[Any]:
+    from neurova.cognitive_layers.memory_layer.dependency_graph import EntityNode  # 局部 import 同既有段
+
+    """C2（超越计划批次三）：core schema 的 refine-or-create 落库单点。
+
+    - 新建：同 scope 同 name 无既有节点时创建，metadata 落 proofCount=
+      len(unique evidence)（证据计数随行可读，读面经 /neuron metadata 透传）；
+    - refine：同 scope 同 name 既有节点——证据并集 + proofCount 重算 +
+      pattern 更新；矛盾 pattern（judgeClauseConflict 确定性判据单源）合成
+      演化文本「此前归纳：旧；本次归纳：新」并把旧 pattern 追加进 history
+      （refine 而非覆盖/并列，对照批语义），history 上限 CORE_EVIDENCE_CAP。
+    隔离：比对只在同一 scope 三元组内，跨作用域 schema 永不互并。
+    """
+    from neurova.cognitive_layers.memory_layer.conflict import judgeClauseConflict
+
+    unique_evidence: List[str] = []
+    for eid in evidence or []:
+        eid = str(eid)
+        if eid and eid not in unique_evidence:
+            unique_evidence.append(eid)
+    scope_list = list(scope) if scope else []
+    name = str(parsed.get("name") or "")
+
+    for entity in graph.entities.values():
+        if getattr(entity, "entity_type", "") != CORE_SCHEMA_ENTITY_TYPE:
+            continue
+        meta = getattr(entity, "metadata", None) or {}
+        if meta.get("name") != name and getattr(entity, "name", "") != name:
+            continue
+        if list(meta.get("scope") or []) != scope_list:
+            continue  # 隔离：跨 scope 不互 refine
+        old_pattern = str(meta.get("pattern") or "")
+        new_pattern = str(parsed.get("pattern") or "")
+        merged_evidence = list(meta.get("evidence") or [])
+        for eid in unique_evidence:
+            if eid not in merged_evidence:
+                merged_evidence.append(eid)
+        history = list(meta.get("history") or [])
+        if old_pattern and judgeClauseConflict(old_pattern, new_pattern) is not None:
+            history.append(old_pattern)
+            merged_pattern = f"此前归纳：{old_pattern}；本次归纳：{new_pattern}"
+        else:
+            merged_pattern = new_pattern
+        meta["pattern"] = merged_pattern
+        meta["evidence"] = merged_evidence[:CORE_EVIDENCE_CAP]
+        meta["proofCount"] = len(merged_evidence)
+        meta["history"] = history[-CORE_EVIDENCE_CAP:]
+        meta["refined_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        if member_ids:
+            merged_members = list(meta.get("member_schemas") or [])
+            for mid in member_ids:
+                if mid not in merged_members:
+                    merged_members.append(mid)
+            meta["member_schemas"] = merged_members[:CORE_EVIDENCE_CAP]
+        return entity
+    # 无既有节点：新建
+    core_id = (
+        f"{CORE_SCHEMA_ENTITY_TYPE}:{scope[0] if scope else 'default'}:"
+        f"{uuid.uuid4().hex[:12]}"
+    )
+    if not graph.add_entity(EntityNode(
+        id=core_id,
+        name=name,
+        entity_type=CORE_SCHEMA_ENTITY_TYPE,
+        metadata={
+            "pattern": str(parsed.get("pattern") or ""),
+            "evidence": unique_evidence[:CORE_EVIDENCE_CAP],
+            "proofCount": len(unique_evidence),
+            "member_schemas": list(member_ids or []),
+            "scope": scope_list,
+            "induced_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "source": "sleep_induction_cross_sweep",
+        },
+    )):
+        return None
+    core = graph.get_entity(core_id)
+    if core is None:
+        return None
+    core.metadata = core.metadata or {}
+    core.metadata["name"] = name
+    return core
 
 
 def _managerEmbedFn(manager: Any) -> Optional[Callable[[str], List[float]]]:
