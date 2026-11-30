@@ -98,18 +98,20 @@ class TestGenerationGateFailClosed:
 
 class TestGenerationLedgerPersistenceWiring:
     def test_resolverFallsBackToDataRootAndEnvOverrides(self, tmp_path, monkeypatch):
+        """A0 契约：agentId 派生 per-agent 落盘；env 显式路径优先保留。"""
         from neurova.evolution.rsi.generation_ledger import (
             resolveGenerationsPersistencePath,
         )
 
         monkeypatch.delenv("NEUROVA_EVOLUTION_GENERATIONS", raising=False)
-        defaultPath = resolveGenerationsPersistencePath()
+        defaultPath = resolveGenerationsPersistencePath(agentId="agA")
         assert defaultPath is not None, "生产默认必须落盘（治理状态不得随重启丢失）"
-        assert defaultPath.name == "rsi_generations.json"
+        assert defaultPath.parent.name == "rsi_generations"
+        assert defaultPath.name == "agA.json"
 
         override = tmp_path / "generations.json"
         monkeypatch.setenv("NEUROVA_EVOLUTION_GENERATIONS", str(override))
-        assert resolveGenerationsPersistencePath() == override
+        assert resolveGenerationsPersistencePath(agentId="agA") == override
 
     def test_wireAgentRsiMountsPersistentLedger(self, monkeypatch):
         from neurova.evolution.rsi.agent_wiring import wireAgentRsi

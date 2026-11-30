@@ -54,6 +54,7 @@ __all__ = [
     "SignalRef",
     "resolveGenerationsPersistencePath",
     "resolveGenerationsStatePath",
+    "safeFileName",
 ]
 
 _PAYLOAD_VERSION = 1
@@ -69,24 +70,58 @@ def resolveGenerationsStatePath() -> Optional[Path]:
     return Path(env_path) if env_path else None
 
 
-#: 生产装配的默认落点（数据根内）——治理状态不得因重启而丢失。
-_DEFAULT_GENERATIONS_LANDING = ("evolution", "rsi_generations.json")
+#: 生产装配的默认落点目录（数据根内，按 agent 一文件）——治理状态不得因
+#: 重启而丢失，且多 agent 并跑不得互写覆盖（A0）。
+_GENERATIONS_DIR_LANDING = ("evolution", "rsi_generations")
+#: A0 之前的扁平单文件落点（无 agent 归属段）——仅作 legacy 检测与人工核查
+#: 之用，本仓代码不再向它写入。
+_LEGACY_FLAT_LANDING = ("evolution", "rsi_generations.json")
+
+_ENV_SHARED_WARNED = False
 
 
-def resolveGenerationsPersistencePath() -> Optional[Path]:
+def safeFileName(name: str) -> str:
+    """文件名安全化（单一事实源）：非 ``[alnum - _ .]`` 字符一律替为下划线。
+
+    语义与原 ``shadow_verify._safeFileName`` 逐字符一致（R7 收口：本函数为
+    唯一实现，shadow_verify 已退役其私有副本改为委托）。分隔符被替出后
+    天然不可能表达路径穿越——调用方仍须把它当作**单文件名**使用。
+    """
+    cleaned = "".join(
+        ch if (ch.isalnum() or ch in "-_.") else "_" for ch in str(name)
+    )
+    return cleaned or "change"
+
+
+def resolveGenerationsPersistencePath(agentId: Optional[str] = None) -> Optional[Path]:
     """生产装配的世代账本落盘路径（EVO-03：默认持久化，可显式关闭）。
 
-    与 `rsi/rollback_manager.resolve_rollback_state_path` 同一条三级口径：
+    A0 起按 agent 一文件（``rsi_generations/<safeFileName(agentId)>.json``）：
+    生产装配下每 agent 各建账本实例，共享同一扁平文件会整文件 tmp+replace
+    相互写覆盖、读侧混入他 agent 行——分文件是写覆盖的根因处修复。
+    三级口径：
     1. env ``NEUROVA_EVOLUTION_GENERATIONS`` 显式路径——既有部署零漂移；
+       显式共享同一路径属部署者显式选择，启动警告一次（混写责任随显式选择）；
     2. 治理设置 `rsi_rollback_persistence_enabled` 开（默认）→ 数据根派生
-       默认 ``evolution/rsi_generations.json``（测试随 NEUROVA_DATA_DIR 隔离）；
-    3. 设置关 → None：生产装配显式退化为内存账本。
+       per-agent 默认 ``evolution/rsi_generations/<agentId>.json``
+       （测试随 NEUROVA_DATA_DIR 隔离）；检测到旧版扁平文件且新文件缺席时
+       **默认不迁移**（fail-closed：盲迁移会把无归属行错误 stamp 给导入方），
+       旧文件原样保留可人工核查，显式导入通道随 A1 ownerAgentId 字段落地；
+    3. 设置关或归属缺失（agentId 为空）→ None：退化为内存账本——
+       归属缺失宁可内存态也不落共享文件（点名告警，不静默）。
 
     与 `resolveGenerationsStatePath` 的分工：后者是**构造缺省**（未配置零 IO，
     供测试直接 `GenerationLedger()` 隔离），本函数是**生产装配**入口（默认落盘）。
     """
+    global _ENV_SHARED_WARNED
     env_path = os.environ.get(GENERATIONS_STATE_ENV)
     if env_path:
+        if not _ENV_SHARED_WARNED:
+            _ENV_SHARED_WARNED = True
+            logger.warning(
+                "世代账本使用 env 显式路径 %s：多 agent 指向同一路径时混写责任"
+                "随显式选择（A0 默认落点已按 agent 分文件）", env_path,
+            )
         return Path(env_path)
     from neurova.evolution.evolution_settings import load_settings
 
@@ -94,7 +129,25 @@ def resolveGenerationsPersistencePath() -> Optional[Path]:
         return None
     from neurova.core.data_root import dataLanding
 
-    return dataLanding(*_DEFAULT_GENERATIONS_LANDING, legacy=())
+    owner = str(agentId or "").strip()
+    if not owner:
+        logger.warning(
+            "世代账本归属缺失（agentId 为空），退化为内存态——不落共享文件"
+            "（A0 写覆盖根修：宁可内存态也不混写）"
+        )
+        return None
+
+    landing = dataLanding(*_GENERATIONS_DIR_LANDING, safeFileName(owner) + ".json",
+                          legacy=())
+    if not landing.exists():
+        legacyFlat = dataLanding(*_LEGACY_FLAT_LANDING, legacy=())
+        if legacyFlat.exists():
+            logger.warning(
+                "检测到旧版扁平世代账本 %s（无 agent 归属段）：按 A0 fail-closed"
+                " 默认不迁移，新账本 %s 空起；旧文件原样保留可人工核查"
+                "（显式导入通道随 A1 ownerAgentId 字段落地）", legacyFlat, landing,
+            )
+    return landing
 
 
 def _utcNowIso() -> str:

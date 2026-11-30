@@ -70,6 +70,7 @@ from neurova.evolution.rsi.gate_verdict import (
     STATE_UNEVIDENCED,
     GateVerdict,
 )
+from neurova.evolution.rsi.generation_ledger import safeFileName
 from neurova.evolution.rsi.survival_probe import SurvivalProbe, runIsolated
 
 logger = get_logger(__name__)
@@ -597,7 +598,7 @@ class ShadowVerify:
         childInfo: Optional[Mapping[str, Any]],
     ) -> Path:
         """判据读数 JSON 落隔离根（§3.5：验证产物随世代归档）。失败告警不抛。"""
-        target = dataRoot / "shadowEvidence" / f"{_safeFileName(change.changeId)}.json"
+        target = dataRoot / "shadowEvidence" / f"{safeFileName(change.changeId)}.json"
         payload = {
             "change": change.to_dict(),
             "overall": overall,
@@ -630,13 +631,6 @@ def _coerceVerdict(value: Any, key: Any) -> GateVerdict:
     raise ValueError(
         f"业务判据回调的第 {key!r} 项不是 GateVerdict: {type(value).__name__}"
     )
-
-
-def _safeFileName(name: str) -> str:
-    cleaned = "".join(
-        ch if (ch.isalnum() or ch in "-_.") else "_" for ch in str(name)
-    )
-    return cleaned or "change"
 
 
 # ---------------------------------------------------------------------------

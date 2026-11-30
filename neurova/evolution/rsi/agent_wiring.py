@@ -87,10 +87,13 @@ def wireAgentRsi(agent) -> None:
 
             # EVO-03：生产装配默认挂载持久化账本——治理状态（在途世代/门禁结论/
             # 金丝雀窗）不得因重启丢失；env 显式路径优先，设置键关闭时退化为内存。
+            # A0：落盘路径按 agent 分文件（写覆盖根修），归属缺失退化内存态。
             generationOrchestrator = GenerationOrchestrator(
                 rsiOrchestrator=agent.rsi_orchestrator,
                 ledger=GenerationLedger(
-                    statePath=resolveGenerationsPersistencePath()
+                    statePath=resolveGenerationsPersistencePath(
+                        agentId=str(getattr(config, "agent_id", "") or "")
+                    )
                 ),
             )
             agent.rsi_orchestrator.generationOrchestrator = generationOrchestrator
