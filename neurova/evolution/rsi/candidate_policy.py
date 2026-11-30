@@ -27,6 +27,20 @@ from neurova.evolution.rsi.recursive_ratchet_pruner import Candidate
 
 logger = get_logger(__name__)
 
+
+def _directionOf(current: Any, new: Any) -> str:
+    """方向符号（与 B1 分组键同源口径：current -> new 数值比较）。"""
+    try:
+        c = float(current)
+        n = float(new)
+    except (TypeError, ValueError):
+        return "unknown"
+    if n > c:
+        return "up"
+    if n < c:
+        return "down"
+    return "flat"
+
 #: I_0 的版本号与变更摘要——冻结复刻的注册口径（同版本号改摘要会被台账拒绝）。
 I_0_VERSION = "I_0"
 I_0_SUMMARY = (
@@ -34,6 +48,22 @@ I_0_SUMMARY = (
     "剪枝次序 粗筛(启发式)→中筛(快评)→细筛(方向+密封校验)，"
     "打分=expected_improvement-complexity/2、direction+sealed fail-closed"
 )
+
+#: I_1 历史负证据过滤（C1，2026-11-30）的版本号与摘要——与 I_0 冻结复刻并存的
+#: 第二个策略版本（走版本台账，绝不动 I_0）：heuristicScore 在 I_0 透传基础上
+#: 叠加历史证据项（同参数同方向最近 K 次 attempt 负证据降一档，全绿恢复基础分）。
+I_1_VERSION = "I_1"
+I_1_SUMMARY = (
+    "历史负证据过滤：heuristicScore 叠加同参数同方向最近 3 次 attempt 证据——"
+    "出现 rejected/rolledBack 降一档（×0.5），全绿 deployed 恢复基础分；"
+    "证据源为 ProblemLedger 过滤投影（构造期注入，策略保持纯函数）"
+)
+
+#: 历史证据窗口 K（D-C 拍板 2026-11-30：K=3）——只看最近 K 次 attempt，
+#: 窗口外旧失败不降档（如实，不无限追责）。
+HISTORY_EVIDENCE_WINDOW = 3
+#: 负证据降档系数（降一档）。
+HISTORY_EVIDENCE_PENALTY = 0.5
 
 #: 改进器版本台账的落盘路径 env（与负债账本 NEUROVA_RSI_RECEIPTS 同款约定）。
 IMPROVER_LEDGER_ENV = "NEUROVA_RSI_IMPROVER_LEDGER"
@@ -57,6 +87,7 @@ class CandidatePolicy:
         performance_extractor: Callable[[Dict[str, Any]], Optional[float]],
         sealed_validator: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]],
         excluded_ratios: Optional[List[float]] = None,
+        problem_history: Optional[List[Dict[str, Any]]] = None,
     ):
         self.version = str(version)
         self.summary = str(summary)
@@ -65,6 +96,9 @@ class CandidatePolicy:
         self._sealedValidator = sealed_validator
         # A5：本策略相对 I_0 剔除的步进档位（派生画像的证据随台账条目走）
         self._excludedRatios: List[float] = list(excluded_ratios or [])
+        # C1：历史证据投影（B1 ProblemLedger.groupProblems() 产出，装配方构造期
+        # 注入——策略保持纯函数，同输入逐值相等可判；缺投影＝无证据逐值等 I_0）。
+        self._problemHistory: List[Dict[str, Any]] = list(problem_history or [])
 
     @classmethod
     def I_0(
@@ -153,6 +187,33 @@ class CandidatePolicy:
     STEP_RATIOS: Tuple[float, ...] = (0.05, 0.10, 0.15, 0.20)
 
     @classmethod
+    def I_1(
+        cls,
+        *,
+        setpoint_lookup: Callable[[str, str], Any],
+        performance_extractor: Callable[[Dict[str, Any]], Optional[float]],
+        sealed_validator: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]],
+        problem_history: Optional[List[Dict[str, Any]]] = None,
+    ) -> "CandidatePolicy":
+        """I_1 历史负证据过滤（C1）：I_0 基础上 heuristicScore 叠加历史证据项。
+
+        证据源 = ProblemLedger 过滤投影（装配方构造期注入，B1 隔离硬门已过滤
+        他 agent 与无主行）；缺投影＝无证据，与 I_0 逐值相等（安全性质）。
+        """
+        return cls(
+            version=I_1_VERSION,
+            summary=I_1_SUMMARY,
+            setpoint_lookup=setpoint_lookup,
+            performance_extractor=performance_extractor,
+            sealed_validator=sealed_validator,
+            problem_history=problem_history,
+        )
+
+    def refreshProblemHistory(self, problem_history: Optional[List[Dict[str, Any]]]) -> None:
+        """C1：装配方按轮刷新历史证据投影（账本随世代增长，构造期快照会过期）。"""
+        self._problemHistory = list(problem_history or [])
+
+    @classmethod
     def derived(cls, *, base: "CandidatePolicy", excluded_ratios: List[float],
                 failure_counts: Dict[str, int]) -> "CandidatePolicy":
         """A5 派生策略：I_{t+1}＝基线剔除占多数淘汰档（依赖注入同基线）。"""
@@ -181,8 +242,14 @@ class CandidatePolicy:
 
     @classmethod
     def fromLedgerEntry(cls, entry: Dict[str, Any],
-                        deps: Dict[str, Any]) -> "CandidatePolicy":
-        """A5：按台账换版条目重建 I_t（台账即 policy_t 的事实源）。"""
+                        deps: Dict[str, Any],
+                        problem_history: Optional[List[Dict[str, Any]]] = None
+                        ) -> "CandidatePolicy":
+        """A5：按台账换版条目重建 I_t（台账即 policy_t 的事实源）。
+
+        C1：I_1 条目额外携带历史证据投影（装配方现场传入——投影是活数据，
+        不落版本台账；台账只钉版本与摘要）。
+        """
         derivation = entry.get("derivation") or {}
         excluded = [float(r) for r in (derivation.get("ratios_excluded") or [])]
         policy = cls(
@@ -192,6 +259,7 @@ class CandidatePolicy:
             performance_extractor=deps["performance_extractor"],
             sealed_validator=deps.get("sealed_validator"),
             excluded_ratios=excluded,
+            problem_history=problem_history,
         )
         policy.STEP_RATIOS = tuple(
             r for r in cls.STEP_RATIOS
@@ -201,8 +269,37 @@ class CandidatePolicy:
     # ── 自由度二＋三：剪枝次序与打分公式 ──
 
     def heuristicScore(self, candidate: Candidate) -> float:
-        """粗筛打分（I_0＝候选自带的启发式分，原内联透传）。"""
-        return candidate.heuristic_score
+        """粗筛打分。
+
+        I_0＝候选自带的启发式分，原内联透传；I_1（C1）在其上叠加历史证据项：
+        同参数同方向最近 K 次 attempt 出现 rejected/rolledBack → 降一档
+        （× HISTORY_EVIDENCE_PENALTY）；全绿 deployed → 恢复基础分（× 1.0）。
+        负证据优先于正证据（混合降档）；窗口外旧失败不追责（如实）。
+        """
+        base = candidate.heuristic_score
+        if self.version != I_1_VERSION or not self._problemHistory:
+            return base
+        opt = candidate.metadata.get("optimization", {})
+        parameter = str(opt.get("parameter") or "")
+        current = opt.get("current_value")
+        new = opt.get("new_value")
+        direction = _directionOf(current, new)
+        for group in self._problemHistory:
+            if str(group.get("parameter") or "") != parameter:
+                continue
+            if str(group.get("direction") or "") != direction:
+                continue
+            recent = list(group.get("attempts") or [])[-HISTORY_EVIDENCE_WINDOW:]
+            if not recent:
+                continue
+            negatives = [
+                a for a in recent
+                if str(a.get("status")) in ("rejected", "rolledBack")
+            ]
+            if negatives:
+                return base * HISTORY_EVIDENCE_PENALTY
+            return base  # 全绿：恢复基础分
+        return base
 
     def quickEvalScore(self, candidate: Candidate) -> float:
         """中筛快评（I_0＝原内联公式逐值复刻）：性能越低越值得动，扣复杂度代价。"""

@@ -284,7 +284,13 @@ class RSIOrchestrator:
         # "改进器"从此是可版本化对象，A5 换版与 A3 配对探针的地基。
         # A5：台账即 policy_t 的事实源——最新已批准+有证据的换版条目在构造期
         # 重建 I_t（步进档位剔除形），无换版条目回退 I_0。
-        from .candidate_policy import I_0_SUMMARY, I_0_VERSION, CandidatePolicy
+        from .candidate_policy import (
+            I_0_SUMMARY,
+            I_0_VERSION,
+            I_1_SUMMARY,
+            I_1_VERSION,
+            CandidatePolicy,
+        )
         from .system_performance import get_setpoint
 
         _policy_deps = dict(
@@ -298,6 +304,12 @@ class RSIOrchestrator:
 
             _ledger = resolve_improver_ledger()
             _ledger.register(I_0_VERSION, I_0_SUMMARY)
+            # C1：I_1 历史负证据过滤版本登记（走版本台账，I_0 一字不动；
+            # 投影是活数据不落台账——重建时由世代管线按轮注入）。台账已存在
+            # 同号条目（升级谱线已用 I_1，如 tier-drop 换版）时不覆盖——既有
+            # 谱线的摘要是那条谱线的证据，装配期无权改写。
+            if I_1_VERSION not in {e["version"] for e in _ledger.readAll()}:
+                _ledger.register(I_1_VERSION, I_1_SUMMARY)
             _upgraded = _ledger.latestUpgradedEntry()
             if _upgraded is not None:
                 self._candidate_policy = CandidatePolicy.fromLedgerEntry(

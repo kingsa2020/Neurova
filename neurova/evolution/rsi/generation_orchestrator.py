@@ -78,6 +78,7 @@ from neurova.evolution.rsi.generation_ledger import (
     GenerationTransitionError,
     SignalRef,
 )
+from neurova.evolution.rsi.candidate_policy import I_1_VERSION
 from neurova.evolution.rsi.orchestrator import RSIManualApplyError
 from neurova.evolution.rsi.shadow_verify import (
     KIND_PARAMETER,
@@ -253,6 +254,9 @@ class GenerationOrchestrator:
         if not optimizations:
             return None  # 空轮无候选，不开代（没有「改了什么」可记）
         try:
+            # C1：I_1 历史证据投影按轮刷新（账本随开代增长，构造期快照会过期；
+            # 每代投影走 B1 过滤——隔离硬门在投影层，策略只消费给定投影）。
+            self._refreshPolicyProblemHistory()
             with self._lock:
                 return self._openAndShadow(
                     int(roundNo), feedbackSignals, optimizations, convergenceStatus
@@ -1001,6 +1005,25 @@ class GenerationOrchestrator:
         if rsi is None:
             return ""
         return str(getattr(rsi, "agent_id", "") or "").strip()
+
+    def _refreshPolicyProblemHistory(self) -> None:
+        """C1：按轮把 B1 过滤投影刷新进 I_1（证据随行增长）。
+
+        只在策略版本为 I_1 时动手（I_0/其他版本不消费投影）；账本读面故障
+        fail-soft——投影缺席＝无证据逐值等 I_0，不阻断开代。
+        """
+        policy = getattr(self._rsi, "_candidate_policy", None) if self._rsi else None
+        if policy is None or getattr(policy, "version", "") != I_1_VERSION:
+            return
+        try:
+            from .problem_ledger import ProblemLedger
+
+            groups = ProblemLedger(
+                self._ledger.listAll(), ownerAgentId=self._ownerAgentId()
+            ).groupProblems()
+            policy.refreshProblemHistory(groups)
+        except Exception as exc:  # noqa: BLE001 - 投影故障不阻断开代（无证据诚实降级）
+            logger.debug("I_1 历史证据投影刷新失败(忽略): %s", exc)
 
     def _annotateAttemptOutcomes(
         self, gen: EvolutionGeneration, outcome: Dict[str, Any]
