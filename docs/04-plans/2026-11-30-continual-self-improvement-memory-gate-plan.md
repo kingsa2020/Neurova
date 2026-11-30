@@ -195,6 +195,7 @@
 - **设计**：部署成功路径（`service.decide` → `_apply_to_skill` 应用点）把 `evolvedUnder: {provider, model, at}` 写进**该次 revisions 条目**（不碰正文 `context_template`，零运行时读面风险——消费方三处只读 context_template，revisions 是历史记录面）。读面：AgentInfo 组装（`agent.py:111` 一带）带溯源概要 + 治理面板详情（2026-11-30 拍板 D-D：双读面，与 D2 同一口径）。
 - **判据**：新 `tests/unit/evolution/test_skillEvolutionProvenance.py`——部署后 revisions 末条带 evolvedUnder；正文 context_template 逐字节不变（判据钉住「只写 revisions 不碰正文」）。
 - **影响面**：`eval/service.py` 部署点一处 + AgentInfo 读面（可选）。净 LOC 预估 +50/−2。
+- **实施记录（2026-12-01，已提交）**：红灯 3F（evolved_under 字段缺失/KeyError/构造拒）→ 绿灯 6 passed；live-verify 真 decide 链：revisions 末条带 `evolvedUnder: {provider, model, at}`、正文照写不碰，`D1_DECIDE_OK`。净 LOC 生产池 +38/−0。**细节**：提案面 `EvolutionProposal.evolved_under`（产出点由执行器推导，与 `model_under_test` 同源纪律，真轨迹臂如实空串）；应用点写 revisions 末条（空列表补一条），只写 revisions 不碰正文。
 
 #### D2 换代继承健康读数
 
@@ -206,6 +207,7 @@
   - 读面：AgentInfo 增 `inheritancePending` 布尔 + 治理面板详情读面（2026-11-30 拍板 D-D：双读面，面板带 fromModel/toModel 详情，增量约 +30 LOC）。
 - **判据**：新 `tests/unit/evolution/test_inheritanceHealth.py`——无进化产物不打标记；变更才打、同名重发不打；消费后清除且台账留痕；**跨 agent 不串；跨租户 fail-closed（租户 A 的 agent 标记，租户 B 上下文消费被拒且留痕）**。
 - **影响面**：`agent.py` 挂点、新模块、读面。净 LOC 预估 +125/−4。**多租户**：标记键 `tenantId:agentId` 双段作用域，消费 fail-closed 校验租户段；读面走既有属主校验——无新跨租户面。
+- **实施记录（2026-12-01，已提交）**：红灯 7F → 绿灯 9 passed；A/B 基线侧 2343 passed（5 个预存失败，单跑隔离验证与改动无关）→ 改后侧同套 **2358 passed 0 新增失败**（+15 全为本卡判据；失败集合与基线逐一致）；live-verify 真链路：真 decide 写溯源 → 挂点一真证据检查（manifest 真形态）打标记（`gpt-4o→gpt-4.1`）→ 同名重发不打 → 挂点二消费清除 → 跨租户 fail-closed，`D12_LIVE_OK`。净 LOC 生产池 +110/−4（inherits 新模块 +80、端点 +48、文本臂 +32、读面并入端点）。**实施期根修（live-verify 抓到）**：`hasEvolutionEvidence` 初版把 `list_skills()` 的摘要 dict 列表当 skillId 遍历——真库读面形态错配导致证据检查恒 False（单测 mock 未覆盖真库形态），根修为取 `summary.get("id")` 再查详情；标记 store 数据根切换感知（`NEUROVA_DATA_DIR` 变化即重读，不拿旧账冒充新账）。
 
 ### 批五：门控第三态与评分别升级（已拍板立项，E1 默认关）
 

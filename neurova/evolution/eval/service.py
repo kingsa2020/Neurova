@@ -184,6 +184,22 @@ def resolveModelUnderTest(executor: Any) -> str:
     return ""
 
 
+def resolveEvolutionProvider(executor: Any) -> str:
+    """D1：这轮进化实际跑在**哪个提供方**上——由执行器对象推导（同源纪律）。
+
+    与 resolveModelUnderTest 成对：真轨迹臂的提供方选择同样发生在请求期，
+    执行器不持提供方 ⇒ 如实空串（不编型号）；模拟臂带 ``provider_id``/``provider``
+    属性时如实回报，取不到 ⇒ 空串。兜默认名＝造假分组，故不兜。
+    """
+    if executor is None or isRealAgentTrajectoryExecutor(executor):
+        return ""
+    for attr in ("provider_id", "provider", "llm_provider"):
+        value = getattr(executor, attr, None)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return ""
+
+
 def _coverageGroups(items: list, namesOf) -> dict:
     """覆盖分组的**唯一**计数实现：一条记录归属哪几个组、其中几条已批准。
 
@@ -551,6 +567,11 @@ class EvolutionProposal:
     # V3 可进化面读数（「填空式」表示）：本提案改写的是哪个面（名称/标注/
     # 类型/生效预算）——「提案按面记录」，扩面后逐面可追溯。
     surface: dict = field(default_factory=dict)
+    # D1（2026-12-01）进化面溯源：本提案在什么基座下进化（provider/model/at，
+    # 提案产出时由执行器推导，与 model_under_test 同源纪律）。应用时写进该次
+    # revisions 条目——进化产物从此可回答「在哪个模型下进化」，换代继承
+    # 健康（D2）的判定原料。旧记录整键缺席 ⇒ 空字典，如实。
+    evolved_under: dict = field(default_factory=dict)
     created_at: str = ""
     decided_at: str = ""
 
@@ -1024,6 +1045,13 @@ class SkillEvolutionService:
                     "note": "增益记指令面（当前唯一可进化面）；策略/代码面接入后按面分解",
                 },
                 surface=surfaceReadout(artifact_type, cfg),
+                # D1 进化面溯源：基座读数与 model_under_test 同源纪律——
+                # 由执行器推导，不写成旗标；真轨迹臂如实空串。
+                evolved_under={
+                    "provider": resolveEvolutionProvider(executor),
+                    "model": modelUnderTest,
+                    "at": datetime.now(UTC).isoformat(),
+                },
                 created_at=datetime.now(UTC).isoformat(),
             )
             self._append_proposal(proposal)
@@ -1588,6 +1616,16 @@ class SkillEvolutionService:
                 logger.debug("技能 %s 无 manifest.config,无法应用提案", proposal["skill_id"])
                 return False
             config["context_template"] = proposal["improved_text"]
+            # D1 进化面溯源：基座读数写进该次 revisions 条目（revisions 在提案期
+            # 已由 skill_improver 落账，末条即本次进化条目；空列表则补一条——
+            # 「在哪个模型下进化」从此可追溯，换代继承健康 D2 的判定原料）。
+            # 只写 revisions 不碰正文 context_template（消费方三处只读正文）。
+            evolved_under = proposal.get("evolved_under") or {}
+            if isinstance(evolved_under, dict) and evolved_under:
+                revisions = config.setdefault("revisions", [])
+                if not revisions:
+                    revisions.append({})
+                revisions[-1]["evolvedUnder"] = dict(evolved_under)
             version = str(info.get("version") or "1.0.0")
             parts = version.split(".")
             while len(parts) < 3:

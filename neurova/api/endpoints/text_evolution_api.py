@@ -232,6 +232,22 @@ async def evolve_skill(body: EvolveRequest, agent_id: str,
             from neurova.evolution.eval.service import REAL_ARM_FALLBACK_BUDGET_EXCEEDED
 
             fallback_reason = REAL_ARM_FALLBACK_BUDGET_EXCEEDED
+    # D2 换代继承挂点二（消费）：该 agent 此前 provider/model 换代且未重验
+    # → 在这次进化轮开场消费标记（如实留痕；重评即既有门禁机器照常跑一遍，
+    # 不新造第二套评估）。
+    try:
+        from neurova.core.tenant_scope import resolve_tenant
+        from neurova.evolution.inheritance_health import consumeIfDue
+
+        inheritance_mark = consumeIfDue(resolve_tenant(user), agent_id)
+        if inheritance_mark is not None:
+            logger.info(
+                "Agent %s 进化轮开场消费换代继承标记（%s -> %s）",
+                agent_id, inheritance_mark.get("fromModel"),
+                inheritance_mark.get("toModel"),
+            )
+    except Exception as inheritance_err:  # noqa: BLE001 - 消费面故障不阻断进化
+        logger.debug("换代继承标记消费失败（忽略）: %s", inheritance_err)
     extra_failures = []
     try:
         from neurova.evolution.skill_evidence import failureJudgeFailures
@@ -336,6 +352,22 @@ async def evolve_skill_recursive(body: EvolveRecursiveRequest, agent_id: str,
             from neurova.evolution.eval.service import REAL_ARM_FALLBACK_BUDGET_EXCEEDED
 
             fallback_reason = REAL_ARM_FALLBACK_BUDGET_EXCEEDED
+    # D2 换代继承挂点二（消费）：该 agent 此前 provider/model 换代且未重验
+    # → 在这次进化轮开场消费标记（如实留痕；重评即既有门禁机器照常跑一遍，
+    # 不新造第二套评估）。
+    try:
+        from neurova.core.tenant_scope import resolve_tenant
+        from neurova.evolution.inheritance_health import consumeIfDue
+
+        inheritance_mark = consumeIfDue(resolve_tenant(user), agent_id)
+        if inheritance_mark is not None:
+            logger.info(
+                "Agent %s 进化轮开场消费换代继承标记（%s -> %s）",
+                agent_id, inheritance_mark.get("fromModel"),
+                inheritance_mark.get("toModel"),
+            )
+    except Exception as inheritance_err:  # noqa: BLE001 - 消费面故障不阻断进化
+        logger.debug("换代继承标记消费失败（忽略）: %s", inheritance_err)
     extra_failures = []
     try:
         from neurova.evolution.skill_evidence import failureJudgeFailures

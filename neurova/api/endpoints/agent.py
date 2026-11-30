@@ -233,6 +233,10 @@ class AgentInfo(BaseModel):
     # P1-5b：性格/宪法回传（表单编辑态回填数据源）
     personality: str = ""
     constitution: str = ""
+    # D2 换代继承健康（读面一）：未消费的继承标记存在 ⇒ True；详情见
+    # inheritancePendingDetail（治理面板双读面同口径）
+    inheritancePending: bool = False
+    inheritancePendingDetail: Optional[Dict[str, Any]] = None
     # 回显 config（TTS 等）：编辑表单重开后从响应恢复已保存参数
     config: Dict[str, Any] = Field(default_factory=dict)
     # 执行档位回显（R6：lite/standard/heavy；None=未设置，跟随部署档位）
@@ -391,6 +395,21 @@ def agent_to_info(agent) -> Dict[str, Any]:
         executor = agent.tool_executor
         if hasattr(executor, "get_tool_count"):
             info["tools_count"] = executor.get_tool_count()
+
+    # D2 换代继承健康（读面一）：未消费的继承标记（按属主租户段读，
+    # 跨租户读不到即为 fail-closed 缺席）
+    try:
+        from neurova.core.tenant_scope import resolve_tenant
+
+        tenant_id = resolve_tenant(getattr(agent.config, "owner_user_id", None))
+        from neurova.evolution.inheritance_health import pendingReadout
+
+        mark = pendingReadout(tenant_id, agent_id)
+        info["inheritancePending"] = bool(mark)
+        info["inheritancePendingDetail"] = mark or None
+    except Exception:  # noqa: BLE001 - 读面故障不阻断 agent 信息
+        info["inheritancePending"] = False
+        info["inheritancePendingDetail"] = None
 
     return info
 
@@ -689,6 +708,35 @@ async def update_agent(
     if max_tokens is not None and hasattr(agent.config, "llm_config"):
         agent.config.llm_config.max_tokens = max_tokens
         logger.info("Updated agent max_tokens: %s -> %s", agent_id, max_tokens)
+
+    # D2 换代继承挂点一（写入）：provider/model **实际变更** 且该 agent 有进化
+    # 产物（D1 溯源非空）才打继承标记——让下一次进化轮照常过门禁，但这次过闸
+    # 是新模型下的重验，台账与读面可追溯。归属缺省 default（resolve_tenant
+    # 与身份缺省同源），标记键双段 tenantId:agentId。
+    if body.model is not None or body.provider is not None:
+        try:
+            from neurova.core.tenant_scope import resolve_tenant
+            from neurova.evolution.inheritance_health import (
+                hasEvolutionEvidence, markInheritancePending,
+            )
+
+            tenant_id = resolve_tenant(current_user)
+            old_model = getattr(getattr(agent.config, "llm_config", None),
+                                "model", "") or ""
+            old_provider = getattr(agent.config, "llm_provider", "") or ""
+            new_model = body.model or old_model
+            new_provider = body.provider or old_provider
+            if (str(old_model) != str(new_model)
+                    or str(old_provider) != str(new_provider)):
+                if hasEvolutionEvidence(agent_id):
+                    markInheritancePending(
+                        tenant_id, agent_id, old_model or new_provider, new_model
+                        or new_provider)
+                    logger.info(
+                        "Agent %s 换代继承标记：%s/%s -> %s/%s",
+                        agent_id, old_provider, old_model, new_provider, new_model)
+        except Exception as e:  # noqa: BLE001 - 标记失败不阻断更新（只记录与读出的面）
+            logger.warning("换代继承标记失败（不阻断更新）: %s", e)
 
     # 更新运行时的 AgentLLMClient（provider/model 变更后必须重建）
     if (body.model is not None or body.provider is not None) and hasattr(agent, "llm_client"):
