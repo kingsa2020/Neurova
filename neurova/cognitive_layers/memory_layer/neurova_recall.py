@@ -879,7 +879,15 @@ class NeurovaRecallEngine:
         # 意图覆盖的 limit
         effective_limit = retrieval_params.get("limit", limit)
 
-        # 确定启用的通道；带时间窗时 temporal 通道参战（T2）
+        # 确定启用的通道；带时间窗时 temporal 通道参战（T2）。T3：调用方未
+        # 显式给窗时自动解析查询时间表述（规则式零模型调用，解析失败退化
+        # 不带窗——fail-open），单一咽喉接线让全部调用方受益。
+        if time_window is None:
+            from neurova.cognitive_layers.memory_layer.temporal_query_parser import (
+                parse_relative_time_window,
+            )
+
+            time_window = parse_relative_time_window(query)
         if channels is None:
             channels = list(RecallChannel)
         if time_window is not None and RecallChannel.TEMPORAL not in channels:
