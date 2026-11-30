@@ -57,11 +57,40 @@ _counters: Dict[str, int] = {
 }
 
 
-def distillEnabled() -> bool:
-    """灰度开关：env 显式 =1 才启用。"""
+def distillMode() -> str:
+    """三档门控（W1）：off（默认）/sparse/full。
+
+    向后兼容：旧值 "1" 映射 sparse（原全量抽取降为一档预算）；sparse 档
+    窗口/候选预算减半（成本一档）；full 维持原全量。未设/未知值一律 off
+    （零行为），写错的档位不伪装成开启。
+    """
     import os
 
-    return os.environ.get(DISTILL_ENV, "").strip() == "1"
+    raw = os.environ.get(DISTILL_ENV, "").strip().lower()
+    if raw in ("1", "sparse"):
+        return "sparse"
+    if raw == "full":
+        return "full"
+    return "off"
+
+
+def distillEnabled() -> bool:
+    """灰度开关（向后兼容读数）：任何非 off 档视为启用。"""
+    return distillMode() != "off"
+
+
+def _windowChars() -> int:
+    """取材窗口上限（sparse 减半=成本一档）。"""
+    if distillMode() == "sparse":
+        return _WINDOW_CHARS // 2
+    return _WINDOW_CHARS
+
+
+def _maxCandidates() -> int:
+    """单轮候选上限（sparse 减半）。"""
+    if distillMode() == "sparse":
+        return _MAX_CANDIDATES // 2
+    return _MAX_CANDIDATES
 
 
 def distillCounters() -> dict:
@@ -151,7 +180,8 @@ def _buildPrompt(window: str) -> str:
         "（用户偏好、约束、项目背景、明确结论）。\n"
         "只输出 JSON 数组，每项形如 "
         '{"content": "事实一句话", "category": "preference|constraint|project|fact", '
-        '"memory_type": "semantic"}。'
+        '"memory_type": "semantic", "event_time": "YYYY-MM-DD 或空串"}。'
+        "event_time 只在对话里出现明确事件日期时填写，没有就给空串——不要编造。"
         "不要泛化、不要编造、不要包含密钥密码等敏感凭据；"
         "没有值得记的就输出 []。\n\n"
         f"对话片段：\n{window}"
@@ -168,7 +198,7 @@ def _parseCandidates(text: str) -> List[Dict[str, str]]:
     if not isinstance(data, list):
         raise ValueError("蒸馏输出不是 JSON 数组")
     out: List[Dict[str, str]] = []
-    for item in data[:_MAX_CANDIDATES]:
+    for item in data[:_maxCandidates()]:
         if not isinstance(item, dict):
             continue
         content = str(item.get("content") or "").strip()
@@ -178,6 +208,9 @@ def _parseCandidates(text: str) -> List[Dict[str, str]]:
             "content": content,
             "category": str(item.get("category") or "").strip() or "fact",
             "memory_type": str(item.get("memory_type") or "").strip() or "semantic",
+            # W1：事件时间维度（T1 occurred_at 的抽取上游）；缺省空串=诚实
+            # 「没提」，不编造日期
+            "event_time": str(item.get("event_time") or "").strip(),
         })
     return out
 
@@ -197,9 +230,10 @@ async def distillTurnMemory(
     if _breakerOpen(agent_id):
         return {"skipped": "breaker", "agent_id": agent_id}
 
-    window = _buildWindow(user_input, reply)
+    mode = distillMode()
+    window = _buildWindow(user_input, reply)[:_windowChars()]
     if len(window) < _MIN_WINDOW_CHARS:
-        return {"skipped": "window_too_short", "agent_id": agent_id}
+        return {"skipped": "window_too_short", "agent_id": agent_id, "mode": mode}
 
     llm = getattr(agent, "llm_client", None)
     if llm is None or not hasattr(llm, "chat"):
@@ -227,6 +261,8 @@ async def distillTurnMemory(
         return _noteFailure(agent_id, f"parse: {e}")
 
     _bump("candidates")
+    event_time_count = sum(1 for c in candidates if c.get("event_time"))
+    _recordMetric("event_time") if event_time_count else None
     store = get_pending_memory_store()
     existing_ids = {str(r.get("id") or "") for r in store.list_pending(proposed_by="distiller")}
     submitted = 0
