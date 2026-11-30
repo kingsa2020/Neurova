@@ -163,6 +163,7 @@
   - 读面：`groupProblems()` 返回每问题 `{attempts: [{generationNo, rationale, predictedTargets, observedOutcome, verdict, decision, status}], attempts, hitCount, rollbackCount, lastOutcome}`（时间升序，完整保留失败尝试）；`readoutForPrompt(maxChars)` 有界投影（按「回滚数降序→最近失败优先」截断，超预算截断处显式 `…（截断）`，不给无界注入留门）。
 - **判据**：新 `tests/unit/evolution/rsi/test_problemLedgerProjection.py`——同参数同方向两代归并为一问题、反向不互并；**他 agent 世代不进投影（跨 agent 判据）；无主旧行被排除且 excludedLegacy 计数正确**；失败尝试完整保留；readoutForPrompt 超预算截断且标注；空账本三态（空投影不是异常）。
 - **影响面**：新模块 + `generation_orchestrator.py` 构造注入（或 orchestrator 直挂）。净 LOC 预估 +150/−0。
+- **实施记录（2026-11-30，已提交）**：红灯 15F（`ModuleNotFoundError: No module named 'neurova.evolution.rsi.problem_ledger'`）→ 绿灯 15 passed；A/B 基线（A3 后）626 passed → 改后同套 **641 passed 0 failed 零新增**（+15 全为本卡新判据）；live-verify 真链路（真装配形态双 agent + 真 `onRoundProposals` 真影子验证子进程链 + 真 `annotateAttemptOutcome` 写点）后**从盘上读回**投影：per-agent 分文件在场、两轮同参数同方向归并一问题（尝试2/命中1/回滚1/方向 up）、他 agent 尝试与注入的真 legacy 无主行均被排除（`excludedLegacy=1`）、`readoutForPrompt(40)` 截断显式标注，`B1_LIVE_OK`。净 LOC 生产池 +284/−0（纯投影新模块，零持久化零账本耦合）。**偏离说明（如实）**：卡面「构造注入（或 orchestrator 直挂）」本卡不落——投影在消费点构造（B2 注入点 / C1 装配方），提前挂 orchestrator 会造出「注册无消费者」断点（协作红线），消费接线随批二 B2 同批落。方向与参数名取自 `ChangeRef.ref`（`"{parameter}: {current} -> {new}"`，字段事实源在账本，投影层不另造第二定义）；`verdict` 逐门映射（`{gate: state}`）无损出街；组序单一事实源（回滚数降序→最近失败优先→键序兜底，`groupProblems()` 与 `readoutForPrompt` 共用同一排序）。
 
 #### B2 生成端注入（D-B 已拍板：两处都做，分批落）
 
