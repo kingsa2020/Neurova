@@ -621,6 +621,19 @@ class MemoryIngestMixin:
             # NEURON: 提取依赖关系到依赖图谱
             self._extract_dependency_async(mem_id, content, metadata)
 
+            # C1（超越计划批次三）：写入咽喉的增量巩固定级——确定性 triage
+            # 落 metadata._triage，sleep_induction 选材只吃 change_or_new
+            # 篮子。fail-soft：定级失败不阻断写入主链。
+            try:
+                from neurova.cognitive_layers.memory_layer.consolidation_triage import (
+                    recordTriage,
+                    triageMemory,
+                )
+
+                recordTriage(self, mem, triageMemory(self, mem))
+            except Exception:  # noqa: BLE001 - 定级失败不阻断写入
+                logger.debug("增量巩固 triage 失败（写入不阻断）: %s", mem_id)
+
             return mem_id
 
     def _attachRuleAssociationCues(self, mem: "Memory") -> int:

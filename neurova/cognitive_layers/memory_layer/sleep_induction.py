@@ -25,7 +25,7 @@ import re
 import uuid
 from collections import defaultdict
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from neurova.core.logger import get_logger
 from neurova.core.vector_math import cosineSimilarity
@@ -184,6 +184,12 @@ def selectInductionCandidates(
             continue
         if str(row.get("lifecycle_stage") or "active").lower() != "active":
             continue  # 退役行不参选（与睡眠整理的退役口径一致）
+        # C1：triage 分级过滤——chatter/restates 行不进归纳篮子（增量巩固的
+        # 写入瞬间定级在此消费；未标记行按 change_or_new 处理，宁可多归纳
+        # 不静默漏）
+        triage_kind = (row.get("metadata") or {}).get("_triage", {}).get("kind")
+        if triage_kind in ("chatter", "restates"):
+            continue
         embedding = row.get("embedding") or []
         if not isinstance(embedding, (list, tuple)) or len(embedding) == 0:
             continue  # 无嵌入无法聚类
@@ -707,3 +713,14 @@ def runInductionPhase(
         embed_fn = _managerEmbedFn(manager)
     sweep = runCrossDomainSweep(manager, graph=graph, embed_fn=embed_fn, llm_fn=llm_fn)
     return {"induction": induction, "sweep": sweep}
+
+
+def filterTriaged(memories: Iterable[Any]) -> List[Any]:
+    """C1：归纳选材过滤——chatter/restates 行不进篮子（change_or_new 唯一准入）。
+
+    Memory 对象形态的过滤（dict 投影走 selectInductionCandidates 内联）；
+    无 _triage 标记的行按 change_or_new 处理，宁可多归纳不静默漏。
+    """
+    from neurova.cognitive_layers.memory_layer.consolidation_triage import filterTriaged as _filter
+
+    return _filter(memories)
