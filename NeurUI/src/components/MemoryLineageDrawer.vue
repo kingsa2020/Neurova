@@ -56,7 +56,13 @@ import { useI18n } from 'vue-i18n'
 import { message } from 'ant-design-vue'
 import { getMemoryLineage, type MemoryLineage, type MemoryLineageNode } from '@/api/modules/memory'
 
-const props = defineProps<{ open: boolean; agentId: string; memoryId: string }>()
+const props = defineProps<{
+  open: boolean
+  agentId: string
+  memoryId: string
+  /** 管理通道（页面 isAdmin 供出）：列表是 agent 全量口径，跨用户域行只有这条通道读得回。 */
+  management?: boolean
+}>()
 const emit = defineEmits<{ (e: 'update:open', value: boolean): void }>()
 const { t } = useI18n()
 
@@ -106,7 +112,9 @@ async function load(memoryId: string) {
   loading.value = true
   lineage.value = null
   try {
-    const res = await getMemoryLineage(props.agentId, memoryId)
+    const res = await getMemoryLineage(props.agentId, memoryId, {
+      management: props.management,
+    })
     lineage.value = (res as any)?.data?.data ?? (res as any)?.data ?? null
   } catch {
     message.error(t('memory.lineageLoadFailed'))

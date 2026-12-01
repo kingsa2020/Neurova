@@ -1142,9 +1142,20 @@ export interface MemoryLineage {
   edges: MemoryLineageEdge[]
 }
 
-/** 获取一条记忆的世代演化弧线（404 = 不存在或越出作用域）。 */
-export function getMemoryLineage(agentId: string, memoryId: string) {
-  return api.get<ApiResponse<MemoryLineage>>(`${BASE}/${memoryId}/lineage`, {
-    params: { agent_id: agentId },
-  })
+/**
+ * 获取一条记忆的世代演化弧线（404 = 不存在或越出作用域）。
+ *
+ * `management`（页面 isAdmin 供出）走管理通道——管理页列表是 agent 全量口径，
+ * admin 点开的跨用户域行只有这条通道读得回（与 getMemory 同通道同惯例，
+ * 路径拼装复用 `memoryPath` 单点，后端按角色逐条裁定）。
+ */
+export function getMemoryLineage(
+  agentId: string,
+  memoryId: string,
+  opts?: ChannelOptions,
+) {
+  return api.get<ApiResponse<MemoryLineage>>(
+    `${memoryPath(memoryId, opts)}/lineage`,
+    { params: { agent_id: agentId } },
+  )
 }

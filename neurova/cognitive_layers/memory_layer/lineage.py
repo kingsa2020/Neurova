@@ -106,6 +106,7 @@ def memoryLineage(
     *,
     max_depth: int = LINEAGE_MAX_DEPTH,
     chat_scope: str = "direct",
+    agent_wide: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """从任一代出发读出完整世代链（双向 BFS，深度有界）。
 
@@ -114,6 +115,9 @@ def memoryLineage(
         memory_id: 起点记忆 id（可为链上任意一代，不要求活跃）。
         max_depth: 跳数上限（>=1；1＝只看相邻一代）。
         chat_scope: 本轮聊天作用域，判据复用 collaboration.memory_scope。
+        agent_wide: 管理口径（admin 显式管理通道）——起点与链遍历按 agent
+            全量（get_memory agent_wide=True / get_all_memories scoped=False），
+            聊天作用域过滤照常（房间隔离与用户域隔离正交，不因管理口径放宽）。
 
     Returns:
         ``{"root_id", "max_depth", "nodes", "edges"}``；起点不存在/越权
@@ -131,20 +135,21 @@ def memoryLineage(
     if manager is None or not memory_id or not isExplicitScope(chat_scope):
         return None
     hops = max(1, int(max_depth))
-    root = manager.get_memory(str(memory_id))
+    root = manager.get_memory(str(memory_id), agent_wide=agent_wide)
     if not isinstance(root, dict) or not root.get("id"):
         return None
     if not filter_memories_by_scope([root], explicit_scope=chat_scope):
         return None
     root_id = str(root["id"])
 
-    # 一次有界全量扫描（请求作用域内，含 FORGOTTEN——链上旧代多已退役），
-    # 同时建出正向/反向邻接：newerOf[旧] = [边]、olderOf[新] = [边]。
+    # 一次有界全量扫描（含 FORGOTTEN——链上旧代多已退役），同时建出正向/
+    # 反向邻接：newerOf[旧] = [边]、olderOf[新] = [边]。管理口径扫 agent
+    # 全量（scoped=False），常规口径按请求作用域（scoped=True）。
     byId: Dict[str, Dict[str, Any]] = {}
     newerOf: Dict[str, List[Tuple[str, str, str, str]]] = {}
     olderOf: Dict[str, List[Tuple[str, str, str, str]]] = {}
     visible_rows = filter_memories_by_scope(
-        manager.get_all_memories(scoped=True) or [], explicit_scope=chat_scope
+        manager.get_all_memories(scoped=not agent_wide) or [], explicit_scope=chat_scope
     )
     for row in visible_rows:
         if not isinstance(row, dict):
@@ -259,16 +264,20 @@ def _versionSnapshot(
     return None
 
 
-def _visibleRows(manager: Any, chat_scope: str) -> Dict[str, Dict[str, Any]]:
-    """给已可见链补完整正文，仍走 MemoryManager 请求作用域与聊天作用域单源。"""
+def _visibleRows(manager: Any, chat_scope: str, agent_wide: bool = False) -> Dict[str, Dict[str, Any]]:
+    """给已可见链补完整正文，仍走 MemoryManager 作用域与聊天作用域单源。
+
+    agent_wide（管理通道）时枚举 agent 全量——diff 的正文补全与链遍历同口径，
+    否则管理通道读出的边拿不到正文（可见行集合比链窄，diff 恒 None）。
+    """
     from neurova.collaboration.memory_scope import filter_memories_by_scope
 
-    if hasattr(manager, "scopedMemoryObjects"):
+    if hasattr(manager, "scopedMemoryObjects") and not agent_wide:
         rows = []
         for memory in manager.scopedMemoryObjects() or []:
             rows.append(memory if isinstance(memory, dict) else memory.to_dict())
     else:
-        rows = manager.get_all_memories(scoped=True) or []
+        rows = manager.get_all_memories(scoped=not agent_wide) or []
     return {
         str(row.get("id") or ""): row
         for row in filter_memories_by_scope(rows, explicit_scope=chat_scope)
@@ -282,6 +291,7 @@ def addLineageDiffs(
     version_control: Optional[Any] = None,
     *,
     chat_scope: str = "direct",
+    agent_wide: bool = False,
 ) -> Dict[str, Any]:
     """给已通过可见性闸口的每条边补完整正文 diff。
 
@@ -293,7 +303,7 @@ def addLineageDiffs(
     edges = result.get("edges") or []
     if not edges:
         return result
-    rows = _visibleRows(manager, chat_scope)
+    rows = _visibleRows(manager, chat_scope, agent_wide=agent_wide)
     visible_ids = set(rows)
     edge_ids = {
         str(edge.get(key) or "")

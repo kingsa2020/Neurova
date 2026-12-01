@@ -44,8 +44,8 @@ function lineage(overrides: Record<string, unknown> = {}) {
   }
 }
 
-const mountDrawer = () => mount(MemoryLineageDrawer, {
-  props: { open: true, agentId: 'default', memoryId: 'mem_000002' },
+const mountDrawer = (props = {}) => mount(MemoryLineageDrawer, {
+  props: { open: true, agentId: 'default', memoryId: 'mem_000002', ...props },
   global: { plugins: [i18n] },
 })
 
@@ -59,11 +59,19 @@ describe('MemoryLineageDrawer', () => {
     api.getMemoryLineage.mockResolvedValue({ data: { data: lineage() } })
     const wrapper = mountDrawer()
     await flushPromises()
-    expect(api.getMemoryLineage).toHaveBeenCalledWith('default', 'mem_000002')
+    expect(api.getMemoryLineage).toHaveBeenCalledWith('default', 'mem_000002', { management: false })
     const text = wrapper.text()
     expect(text).toContain('用户的项目使用 PostgreSQL')
     expect(text).toContain('用户的项目已改用 MySQL')
     expect(text).toContain('同一属性 database 的取值互斥')
+  })
+
+  it('management=true 透传管理通道（admin 页面跨用户域行读得回）', async () => {
+    api.getMemoryLineage.mockResolvedValue({ data: { data: lineage() } })
+    const wrapper = mountDrawer({ management: true })
+    await flushPromises()
+    expect(api.getMemoryLineage).toHaveBeenCalledWith('default', 'mem_000002', { management: true })
+    expect(wrapper.text()).toContain('用户的项目已改用 MySQL')
   })
 
   it('退役行显式标注，不把已退役演成在役', async () => {

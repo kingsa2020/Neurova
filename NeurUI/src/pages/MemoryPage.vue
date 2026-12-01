@@ -518,6 +518,7 @@
       v-model:open="lineageDrawer.open"
       :agent-id="agentId || 'default'"
       :memory-id="lineageDrawer.memoryId"
+      :management="isAdmin"
     />
   </div>
 </template>
