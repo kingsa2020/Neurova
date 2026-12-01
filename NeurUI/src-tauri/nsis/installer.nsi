@@ -27,6 +27,10 @@ ManifestDPIAwareness PerMonitorV2
 !include "FileAssociation.nsh"
 !include "Win\COM.nsh"
 !include "Win\Propkey.nsh"
+; bundler ≥2.12 的 utils.nsh（CheckIfAppIsRunning）改用 RestartManager 宏，
+; 标准模板自带的这行 include 在自定义模板里必须跟随，否则 makensis 报
+; 「macro named RestartManager_StartSession not found」（2026-12-01 实测）
+!include "Win\RestartManager.nsh"
 !include "StrFunc.nsh"
 ${StrCase}
 ${StrLoc}
