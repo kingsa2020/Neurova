@@ -1,3 +1,4 @@
+
 <template>
   <div class="audit-page">
     <div class="page-header">
@@ -5,275 +6,289 @@
       <GlassButton variant="secondary" size="sm" :loading="exporting" @click="exportAudit">{{ t('common.export') }}</GlassButton>
     </div>
 
-    <!-- W12 追责查询面板 -->
-    <GlassPanel class="panel" data-testid="accountability-panel">
-      <div class="panel-head">
-        <span class="panel-title" data-testid="accountability-title">{{ t('ontology.accountabilityTitle') }}</span>
-      </div>
-      <div class="acc-filters">
-        <a-input v-model:value="accSubject" size="small" :placeholder="t('ontology.accSubject')" style="width: 160px" data-testid="acc-subject" />
-        <a-input v-model:value="accActor" size="small" :placeholder="t('ontology.accActor')" style="width: 160px" data-testid="acc-actor" />
-        <GlassButton size="sm" :loading="accLoading" data-testid="acc-search" @click="runAccountability">
-          {{ t('common.search') }}
-        </GlassButton>
-      </div>
-      <div v-if="accError" class="acc-error" data-testid="acc-error">{{ accError }}</div>
-      <div v-if="accResult" class="acc-result" data-testid="acc-result">
-        <p class="acc-total">{{ t('ontology.accTotal', { count: accResult.total }) }}</p>
-        <table class="acc-table">
-          <thead><tr>
-            <th>{{ t('ontology.accLedger') }}</th><th>{{ t('ontology.accWho') }}</th>
-            <th>{{ t('ontology.accWhen') }}</th><th>{{ t('ontology.accAction') }}</th>
-            <th>{{ t('ontology.accOutcome') }}</th>
-          </tr></thead>
-          <tbody>
-            <tr v-for="(e, i) in accResult.events.slice(0, 20)" :key="i">
-              <td class="acc-ledger">{{ e.ledger }}</td>
-              <td>{{ e.who }}</td>
-              <td class="acc-when">{{ e.when }}</td>
-              <td>{{ e.action }}</td>
-              <td>{{ e.outcome }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </GlassPanel>
+    <!-- 分区 tab：各审计子面各占一页，消「上下割裂」的面板堆叠 -->
+    <a-tabs v-model:activeKey="activeTab" data-testid="audit-tabs" class="audit-tabs">
+      <!-- Tab 1：审计日志（核心：筛选 + 统计 + 明细表 + 批量删除） -->
+      <a-tab-pane key="log" :tab="t('audit.tabLog')">
+      <GlassCard>
+        <div class="filters-row">
+          <a-input v-model:value="filters.user" :placeholder="t('nav.users')" style="width: 150px" allow-clear />
+          <a-select v-model:value="filters.action" :placeholder="t('common.actions')" style="width: 150px" allow-clear>
+            <a-select-option value="create">{{ t('system.create') }}</a-select-option>
+            <a-select-option value="update">{{ t('system.update') }}</a-select-option>
+            <a-select-option value="delete">{{ t('system.delete') }}</a-select-option>
+            <a-select-option value="login">{{ t('system.login') }}</a-select-option>
+            <a-select-option value="logout">{{ t('system.logout') }}</a-select-option>
+          </a-select>
+          <a-range-picker v-model:value="filters.dateRange" show-time style="width: 360px" />
+          <GlassButton variant="primary" size="sm" :loading="loading" @click="fetchAudit">{{ t('common.search') }}</GlassButton>
+        </div>
+      </GlassCard>
 
-    <!-- W12 防篡改验证 -->
-    <GlassPanel class="panel" data-testid="digest-verify-panel">
-      <div class="panel-head">
-        <span class="panel-title" data-testid="digest-title">{{ t('ontology.digestVerifyTitle') }}</span>
-        <GlassButton size="sm" :loading="verifyLoading" data-testid="digest-run" @click="runVerify">
-          {{ t('ontology.digestVerifyBtn') }}
-        </GlassButton>
+      <!-- Audit statistics -->
+      <div class="stats-grid" style="margin-top: 16px">
+        <GlassStatCard :label="t('common.total')" :value="stats.total ?? 0" emoji="📋" />
+        <GlassStatCard :label="t('system.today')" :value="stats.today ?? 0" emoji="📅" />
+        <GlassStatCard :label="t('system.warnings')" :value="stats.warnings ?? 0" emoji="⚠️" />
+        <GlassStatCard :label="t('system.waitingHuman')" :value="waitingHuman" emoji="⏳" />
+        <GlassStatCard :label="t('system.longestWaitMinutes')" :value="longestWaitMinutes" emoji="⌛" />
+        <GlassStatCard :label="t('system.ingressBypass')" :value="ingressBypass" emoji="↩️" />
       </div>
-      <div v-if="verifyResult" class="verify-result" data-testid="digest-result">
-        <span :class="verifyResult.ok ? 'verify-pass' : 'verify-fail'" data-testid="digest-status">
-          {{ verifyResult.ok ? t('ontology.digestPass') : t('ontology.digestBroken') }}
-        </span>
-        <span class="mono">chains={{ verifyResult.chains }} rows={{ verifyResult.rows }}</span>
-      </div>
-    </GlassPanel>
 
-    <!-- M8：蜂群谱系审计（lineage 租户/房间维度聚合读面，admin） -->
-    <GlassPanel class="panel" data-testid="lineage-audit-panel">
-      <div class="panel-head">
-        <span class="panel-title" data-testid="lineage-title">{{ t('lineage.title') }}</span>
-        <GlassButton size="sm" :loading="lineageLoading" data-testid="lineage-search" @click="fetchLineageAudit">
-          {{ t('common.search') }}
-        </GlassButton>
-      </div>
-      <div class="acc-filters">
-        <a-input v-model:value="lineageTenant" size="small" :placeholder="t('lineage.tenant')" style="width: 160px" data-testid="lineage-tenant" />
-        <a-input v-model:value="lineageRoom" size="small" :placeholder="t('lineage.room')" style="width: 200px" data-testid="lineage-room" />
-      </div>
-      <a-empty v-if="!lineageRows.length" :description="t('common.noData')" />
-      <a-table
-        v-else
-        size="small"
-        row-key="rowKey"
-        :data-source="lineageRows"
-        :pagination="{ pageSize: 10 }"
-        data-testid="lineage-table"
-      >
-        <a-table-column key="subagent_id" :title="t('lineage.subagent')" data-index="subagent_id" />
-        <a-table-column key="agent_id" :title="t('lineage.agent')" data-index="agent_id" />
-        <a-table-column key="status" :title="t('lineage.status')" data-index="status" />
-        <a-table-column key="tenant_id" :title="t('lineage.tenant')" data-index="tenant_id" />
-        <a-table-column key="project_id" :title="t('lineage.room')" data-index="project_id" />
-        <a-table-column key="team_id" :title="t('lineage.team')" data-index="team_id" />
-        <a-table-column key="event_counts" :title="t('lineage.events')">
-          <template #bodyCell="{ record }">
-            <a-tag
-              v-for="(count, etype) in topEventCounts(record.event_counts)"
-              :key="etype"
-              color="blue"
-              class="lineage-count-tag"
-            >{{ etype }} ×{{ count }}</a-tag>
-          </template>
-        </a-table-column>
-        <a-table-column key="lineage_sample" :title="t('lineage.lineage')">
-          <template #bodyCell="{ record }">
-            <span class="mono lineage-sample">{{ lineageSampleText(record.lineage_sample) }}</span>
-          </template>
-        </a-table-column>
-      </a-table>
-    </GlassPanel>
-
-    <!-- U7：待审批行——展开动作语义引用（W4 联动；读数面不裁决） -->
-    <GlassPanel class="panel" data-testid="pending-approvals-panel">
-      <div class="panel-head">
-        <span class="panel-title" data-testid="pending-approvals-title">{{ t('ontology.approvalsPanelTitle') }}</span>
-        <GlassButton size="sm" :loading="approvalsLoading" data-testid="approvals-refresh" @click="fetchPendingApprovals">
-          {{ t('common.refresh') }}
-        </GlassButton>
-      </div>
-      <a-empty v-if="!pendingApprovals.length" :description="t('ontology.approvalsEmpty')" />
-      <a-table v-else size="small" row-key="request_id" :data-source="pendingApprovals"
-               :pagination="false" data-testid="approvals-table">
-        <a-table-column key="command" :title="t('ontology.approvalCommand')" data-index="command" />
-        <a-table-column key="user_id" :title="t('ontology.approvalUser')" data-index="user_id" />
-        <a-table-column key="created_at" :title="t('ontology.approvalCreatedAt')" data-index="created_at" />
-        <template #expandedRowRender="{ record }">
-          <div class="approval-expand" data-testid="approval-expand">
-            <p v-if="record.danger_reason" class="approval-reason">
-              {{ t('ontology.approvalReason') }}: {{ record.danger_reason }}
-            </p>
-            <template v-if="actionOfRequest(record)">
-              <p class="mono">
-                {{ t('ontology.approvalActionPrecondition') }}:
-                <code>{{ JSON.stringify(actionOfRequest(record)?.precondition ?? {}) }}</code>
-              </p>
-              <p class="mono">
-                {{ t('ontology.approvalActionImpact') }}:
-                <code>{{ (actionOfRequest(record)?.impact ?? []).join('; ') || '-' }}</code>
-              </p>
-            </template>
-            <p v-else class="approval-no-action">{{ t('ontology.approvalNoAction') }}</p>
-          </div>
-        </template>
-      </a-table>
-    </GlassPanel>
-
-    <!-- S8 审批审计轨迹：按 runId 成对拉取请求+决定（后端 admin 门，级别/时间窗为前端过滤） -->
-    <GlassPanel class="panel" data-testid="approval-audit-panel">
-      <div class="panel-head">
-        <span class="panel-title" data-testid="approval-audit-title">{{ t('audit.approvalTrajectoryTitle') }}</span>
-        <GlassButton size="sm" :loading="approvalAuditLoading" data-testid="approval-audit-search" @click="runApprovalAudit">
-          {{ t('common.search') }}
-        </GlassButton>
-      </div>
-      <div class="acc-filters">
-        <a-input v-model:value="approvalAuditRunId" size="small" :placeholder="t('audit.approvalRunId')" style="width: 220px" data-testid="approval-audit-runid" allow-clear />
-        <a-select v-model:value="approvalAuditLevel" size="small" :placeholder="t('audit.approvalAuditLevel')" style="width: 110px" allow-clear data-testid="approval-audit-level">
-          <a-select-option value="L0">L0</a-select-option>
-          <a-select-option value="L1">L1</a-select-option>
-          <a-select-option value="L2">L2</a-select-option>
-        </a-select>
-        <a-range-picker v-model:value="approvalAuditRange" size="small" show-time style="width: 320px" data-testid="approval-audit-range" />
-      </div>
-      <a-empty v-if="!approvalAuditItems.length" :description="t('audit.approvalAuditEmpty')" />
-      <a-table v-else :columns="approvalAuditColumns" :data-source="approvalAuditItems" row-key="request_id" :pagination="false" size="small" data-testid="approval-audit-table">
-        <template #bodyCell="{ column, record }">
-          <template v-if="column.key === 'status'">
-            <a-tag :color="record.status === 'decided' ? 'green' : 'orange'">
-              {{ record.status === 'decided' ? t('audit.approvalAuditDecided') : t('audit.approvalAuditPending') }}
-            </a-tag>
-          </template>
-          <template v-if="column.key === 'requested_at'">
-            <span class="acc-when">{{ record.requested_at ? formatTimestampText(record.requested_at) : '—' }}</span>
-          </template>
-          <template v-if="column.key === 'decided_at'">
-            <span class="acc-when">{{ record.decided_at ? formatTimestampText(record.decided_at) : '—' }}</span>
-          </template>
-          <template v-if="column.key === 'latency_ms'">
-            <span class="mono">{{ record.latency_ms == null ? '—' : `${record.latency_ms} ms` }}</span>
-          </template>
-          <!-- D1 记忆式放行徽标：decision_source/decided_by 标记命中时提示该决定来自授权单 -->
-          <template v-if="column.key === 'decided_by'">
-            <span class="acc-decider">
-              <a-tooltip v-if="memoryGrantOf(record)" :title="memoryGrantTitleOf(record, t)">
-                <a-tag class="memory-grant-chip" data-testid="approval-memory-grant">{{ t('audit.memoryGrantBadge') }}</a-tag>
-              </a-tooltip>
-              <span>{{ record.decided_by || '—' }}</span>
-            </span>
-          </template>
-        </template>
-        <template #expandedRowRender="{ record }">
-          <div class="approval-expand" data-testid="approval-audit-expand">
-            <p class="mono">request_id: <code>{{ record.request_id }}</code></p>
-            <p v-if="record.reason" class="mono">{{ t('audit.approvalAuditReason') }}: {{ record.reason }}</p>
-            <p v-if="record.effective_level" class="mono">{{ t('audit.approvalAuditEffectiveLevel') }}: {{ record.effective_level }}</p>
-            <p v-if="record.request_event" class="mono">{{ t('audit.approvalAuditRequestEvent') }}: <code>{{ JSON.stringify(record.request_event) }}</code></p>
-            <p v-else class="approval-no-action">{{ t('audit.approvalAuditNoRequestEvent') }}</p>
-            <p v-if="record.decision_event" class="mono">{{ t('audit.approvalAuditDecisionEvent') }}: <code>{{ JSON.stringify(record.decision_event) }}</code></p>
-          </div>
-        </template>
-      </a-table>
-    </GlassPanel>
-
-    <!-- Filters -->
-    <GlassCard>
-      <div class="filters-row">
-        <a-input v-model:value="filters.user" :placeholder="t('nav.users')" style="width: 150px" allow-clear />
-        <a-select v-model:value="filters.action" :placeholder="t('common.actions')" style="width: 150px" allow-clear>
-          <a-select-option value="create">{{ t('system.create') }}</a-select-option>
-          <a-select-option value="update">{{ t('system.update') }}</a-select-option>
-          <a-select-option value="delete">{{ t('system.delete') }}</a-select-option>
-          <a-select-option value="login">{{ t('system.login') }}</a-select-option>
-          <a-select-option value="logout">{{ t('system.logout') }}</a-select-option>
-        </a-select>
-        <a-range-picker v-model:value="filters.dateRange" show-time style="width: 360px" />
-        <GlassButton variant="primary" size="sm" :loading="loading" @click="fetchAudit">{{ t('common.search') }}</GlassButton>
-      </div>
-    </GlassCard>
-
-    <!-- Audit statistics -->
-    <div class="stats-grid" style="margin-top: 16px">
-      <GlassStatCard :label="t('common.total')" :value="stats.total ?? 0" emoji="📋" />
-      <GlassStatCard :label="t('system.today')" :value="stats.today ?? 0" emoji="📅" />
-      <GlassStatCard :label="t('system.warnings')" :value="stats.warnings ?? 0" emoji="⚠️" />
-      <GlassStatCard :label="t('system.waitingHuman')" :value="waitingHuman" emoji="⏳" />
-      <GlassStatCard :label="t('system.longestWaitMinutes')" :value="longestWaitMinutes" emoji="⌛" />
-      <GlassStatCard :label="t('system.ingressBypass')" :value="ingressBypass" emoji="↩️" />
-    </div>
-
-    <!-- Audit table -->
-    <GlassCard v-if="records.length > 0 || loading" style="margin-top: 16px">
-      <div class="audit-batch-bar">
-        <a-popconfirm
-          :title="t('audit.batchDeleteConfirm', { count: selectedRowKeys.length })"
-          :ok-text="t('common.confirm')"
-          :cancel-text="t('common.cancel')"
-          ok-button-props="{ danger: true }"
-          @confirm="batchDelete"
-        >
-          <GlassButton
-            danger
-            size="sm"
-            :disabled="selectedRowKeys.length === 0"
-            :loading="deleting"
-            data-testid="audit-batch-delete"
+      <!-- Audit table -->
+      <GlassCard v-if="records.length > 0 || loading" style="margin-top: 16px">
+        <div class="audit-batch-bar">
+          <a-popconfirm
+            :title="t('audit.batchDeleteConfirm', { count: selectedRowKeys.length })"
+            :ok-text="t('common.confirm')"
+            :cancel-text="t('common.cancel')"
+            ok-button-props="{ danger: true }"
+            @confirm="batchDelete"
           >
-            {{ t('audit.batchDelete') }}（{{ selectedRowKeys.length }}）
+            <GlassButton
+              danger
+              size="sm"
+              :disabled="selectedRowKeys.length === 0"
+              :loading="deleting"
+              data-testid="audit-batch-delete"
+            >
+              {{ t('audit.batchDelete') }}（{{ selectedRowKeys.length }}）
+            </GlassButton>
+          </a-popconfirm>
+        </div>
+        <a-table
+          :columns="columns"
+          :data-source="records"
+          :loading="loading"
+          :locale="{ emptyText: '' }"
+          row-key="db_id"
+          :row-selection="{ selectedRowKeys, onChange: onSelectionChange }"
+          :pagination="{ current: page, pageSize: pageSize, total, showSizeChanger: true, onChange: onPageChange }"
+          size="small"
+        >
+          <template #bodyCell="{ column, record }">
+            <template v-if="column.key === 'timestamp'">
+              <span class="audit-time">{{ formatTimestampText(record.timestamp) }}</span>
+            </template>
+            <template v-if="column.key === 'action'">
+              <a-tag :color="actionColor(record.action)">{{ record.action }}</a-tag>
+            </template>
+            <template v-if="column.key === 'user'">
+              <span class="audit-user">{{ record.user }}</span>
+            </template>
+            <template v-if="column.key === 'resource'">
+              <span class="audit-resource">{{ record.resource }}</span>
+            </template>
+            <template v-if="column.key === 'details'">
+              <a-tooltip v-if="record.details" :title="JSON.stringify(record.details)">
+                <span class="audit-details">{{ t('system.view') }}</span>
+              </a-tooltip>
+              <span v-else class="text-muted">-</span>
+            </template>
+          </template>
+        </a-table>
+      </GlassCard>
+      <GlassCard v-else style="margin-top: 16px">
+        <a-empty :description="t('common.noData')" />
+      </GlassCard>
+      </a-tab-pane>
+
+      <!-- Tab 2：蜂群谱系审计（lineage 租户/房间维度聚合读面，admin） -->
+      <a-tab-pane key="lineage" :tab="t('audit.tabLineage')">
+      <GlassPanel class="panel" data-testid="lineage-audit-panel">
+        <div class="panel-head">
+          <span class="panel-title" data-testid="lineage-title">{{ t('lineage.title') }}</span>
+          <GlassButton size="sm" :loading="lineageLoading" data-testid="lineage-search" @click="fetchLineageAudit">
+            {{ t('common.search') }}
           </GlassButton>
-        </a-popconfirm>
-      </div>
-      <a-table
-        :columns="columns"
-        :data-source="records"
-        :loading="loading"
-        :locale="{ emptyText: '' }"
-        row-key="db_id"
-        :row-selection="{ selectedRowKeys, onChange: onSelectionChange }"
-        :pagination="{ current: page, pageSize: pageSize, total, showSizeChanger: true, onChange: onPageChange }"
-        size="small"
-      >
-        <template #bodyCell="{ column, record }">
-          <template v-if="column.key === 'timestamp'">
-            <span class="audit-time">{{ formatTimestampText(record.timestamp) }}</span>
+        </div>
+        <div class="acc-filters">
+          <a-input v-model:value="lineageTenant" size="small" :placeholder="t('lineage.tenant')" style="width: 160px" data-testid="lineage-tenant" />
+          <a-input v-model:value="lineageRoom" size="small" :placeholder="t('lineage.room')" style="width: 200px" data-testid="lineage-room" />
+        </div>
+        <a-empty v-if="!lineageRows.length" :description="t('common.noData')" />
+        <a-table
+          v-else
+          size="small"
+          row-key="rowKey"
+          :data-source="lineageRows"
+          :pagination="{ pageSize: 10 }"
+          data-testid="lineage-table"
+        >
+          <a-table-column key="subagent_id" :title="t('lineage.subagent')" data-index="subagent_id" />
+          <a-table-column key="agent_id" :title="t('lineage.agent')" data-index="agent_id" />
+          <a-table-column key="status" :title="t('lineage.status')" data-index="status" />
+          <a-table-column key="tenant_id" :title="t('lineage.tenant')" data-index="tenant_id" />
+          <a-table-column key="project_id" :title="t('lineage.room')" data-index="project_id" />
+          <a-table-column key="team_id" :title="t('lineage.team')" data-index="team_id" />
+          <a-table-column key="event_counts" :title="t('lineage.events')">
+            <template #bodyCell="{ record }">
+              <a-tag
+                v-for="(count, etype) in topEventCounts(record.event_counts)"
+                :key="etype"
+                color="blue"
+                class="lineage-count-tag"
+              >{{ etype }} ×{{ count }}</a-tag>
           </template>
-          <template v-if="column.key === 'action'">
-            <a-tag :color="actionColor(record.action)">{{ record.action }}</a-tag>
+          </a-table-column>
+          <a-table-column key="lineage_sample" :title="t('lineage.lineage')">
+            <template #bodyCell="{ record }">
+              <span class="mono lineage-sample">{{ lineageSampleText(record.lineage_sample) }}</span>
+            </template>
+          </a-table-column>
+        </a-table>
+      </GlassPanel>
+      </a-tab-pane>
+
+      <!-- Tab 3：审批审计（待审批行——读数面不裁决） -->
+      <a-tab-pane key="approvals" :tab="t('audit.tabApprovals')">
+      <GlassPanel class="panel" data-testid="pending-approvals-panel">
+        <div class="panel-head">
+          <span class="panel-title" data-testid="pending-approvals-title">{{ t('ontology.approvalsPanelTitle') }}</span>
+          <GlassButton size="sm" :loading="approvalsLoading" data-testid="approvals-refresh" @click="fetchPendingApprovals">
+            {{ t('common.refresh') }}
+          </GlassButton>
+        </div>
+        <a-empty v-if="!pendingApprovals.length" :description="t('ontology.approvalsEmpty')" />
+        <a-table v-else size="small" row-key="request_id" :data-source="pendingApprovals"
+                 :pagination="false" data-testid="approvals-table">
+          <a-table-column key="command" :title="t('ontology.approvalCommand')" data-index="command" />
+          <a-table-column key="user_id" :title="t('ontology.approvalUser')" data-index="user_id" />
+          <a-table-column key="created_at" :title="t('ontology.approvalCreatedAt')" data-index="created_at" />
+          <template #expandedRowRender="{ record }">
+            <div class="approval-expand" data-testid="approval-expand">
+              <p v-if="record.danger_reason" class="approval-reason">
+                {{ t('ontology.approvalReason') }}: {{ record.danger_reason }}
+              </p>
+              <template v-if="actionOfRequest(record)">
+                <p class="mono">
+                  {{ t('ontology.approvalActionPrecondition') }}:
+                  <code>{{ JSON.stringify(actionOfRequest(record)?.precondition ?? {}) }}</code>
+                </p>
+                <p class="mono">
+                  {{ t('ontology.approvalActionImpact') }}:
+                  <code>{{ (actionOfRequest(record)?.impact ?? []).join('; ') || '-' }}</code>
+                </p>
+              </template>
+              <p v-else class="approval-no-action">{{ t('ontology.approvalNoAction') }}</p>
+            </div>
           </template>
-          <template v-if="column.key === 'user'">
-            <span class="audit-user">{{ record.user }}</span>
+        </a-table>
+      </GlassPanel>
+      </a-tab-pane>
+
+      <!-- Tab 4：审批轨迹（按 runId 成对拉取请求+决定，后端 admin 门） -->
+      <a-tab-pane key="approvalTrajectory" :tab="t('audit.tabApprovalTrajectory')">
+      <GlassPanel class="panel" data-testid="approval-audit-panel">
+        <div class="panel-head">
+          <span class="panel-title" data-testid="approval-audit-title">{{ t('audit.approvalTrajectoryTitle') }}</span>
+          <GlassButton size="sm" :loading="approvalAuditLoading" data-testid="approval-audit-search" @click="runApprovalAudit">
+            {{ t('common.search') }}
+          </GlassButton>
+        </div>
+        <div class="acc-filters">
+          <a-input v-model:value="approvalAuditRunId" size="small" :placeholder="t('audit.approvalRunId')" style="width: 220px" data-testid="approval-audit-runid" allow-clear />
+          <a-select v-model:value="approvalAuditLevel" size="small" :placeholder="t('audit.approvalAuditLevel')" style="width: 110px" allow-clear data-testid="approval-audit-level">
+            <a-select-option value="L0">L0</a-select-option>
+            <a-select-option value="L1">L1</a-select-option>
+            <a-select-option value="L2">L2</a-select-option>
+          </a-select>
+          <a-range-picker v-model:value="approvalAuditRange" size="small" show-time style="width: 320px" data-testid="approval-audit-range" />
+        </div>
+        <a-empty v-if="!approvalAuditItems.length" :description="t('audit.approvalAuditEmpty')" />
+        <a-table v-else :columns="approvalAuditColumns" :data-source="approvalAuditItems" row-key="request_id" :pagination="false" size="small" data-testid="approval-audit-table">
+          <template #bodyCell="{ column, record }">
+            <template v-if="column.key === 'status'">
+              <a-tag :color="record.status === 'decided' ? 'green' : 'orange'">
+                {{ record.status === 'decided' ? t('audit.approvalAuditDecided') : t('audit.approvalAuditPending') }}
+              </a-tag>
+            </template>
+            <template v-if="column.key === 'requested_at'">
+              <span class="acc-when">{{ record.requested_at ? formatTimestampText(record.requested_at) : '—' }}</span>
+            </template>
+            <template v-if="column.key === 'decided_at'">
+              <span class="acc-when">{{ record.decided_at ? formatTimestampText(record.decided_at) : '—' }}</span>
+            </template>
+            <template v-if="column.key === 'latency_ms'">
+              <span class="mono">{{ record.latency_ms == null ? '—' : `${record.latency_ms} ms` }}</span>
+            </template>
+            <!-- D1 记忆式放行徽标：decision_source/decided_by 标记命中时提示该决定来自授权单 -->
+            <template v-if="column.key === 'decided_by'">
+              <span class="acc-decider">
+                <a-tooltip v-if="memoryGrantOf(record)" :title="memoryGrantTitleOf(record, t)">
+                  <a-tag class="memory-grant-chip" data-testid="approval-memory-grant">{{ t('audit.memoryGrantBadge') }}</a-tag>
+                </a-tooltip>
+                <span>{{ record.decided_by || '—' }}</span>
+              </span>
+            </template>
           </template>
-          <template v-if="column.key === 'resource'">
-            <span class="audit-resource">{{ record.resource }}</span>
+          <template #expandedRowRender="{ record }">
+            <div class="approval-expand" data-testid="approval-audit-expand">
+              <p class="mono">request_id: <code>{{ record.request_id }}</code></p>
+              <p v-if="record.reason" class="mono">{{ t('audit.approvalAuditReason') }}: {{ record.reason }}</p>
+              <p v-if="record.effective_level" class="mono">{{ t('audit.approvalAuditEffectiveLevel') }}: {{ record.effective_level }}</p>
+              <p v-if="record.request_event" class="mono">{{ t('audit.approvalAuditRequestEvent') }}: <code>{{ JSON.stringify(record.request_event) }}</code></p>
+              <p v-else class="approval-no-action">{{ t('audit.approvalAuditNoRequestEvent') }}</p>
+              <p v-if="record.decision_event" class="mono">{{ t('audit.approvalAuditDecisionEvent') }}: <code>{{ JSON.stringify(record.decision_event) }}</code></p>
+            </div>
           </template>
-          <template v-if="column.key === 'details'">
-            <a-tooltip v-if="record.details" :title="JSON.stringify(record.details)">
-              <span class="audit-details">{{ t('system.view') }}</span>
-            </a-tooltip>
-            <span v-else class="text-muted">-</span>
-          </template>
-        </template>
-      </a-table>
-    </GlassCard>
-    <GlassCard v-else style="margin-top: 16px">
-      <a-empty :description="t('common.noData')" />
-    </GlassCard>
+        </a-table>
+      </GlassPanel>
+      </a-tab-pane>
+
+      <!-- Tab 5：追责与完整性（追责查询 + 防篡改验证） -->
+      <a-tab-pane key="governance" :tab="t('audit.tabGovernance')">
+      <!-- W12 追责查询面板 -->
+      <GlassPanel class="panel" data-testid="accountability-panel">
+        <div class="panel-head">
+          <span class="panel-title" data-testid="accountability-title">{{ t('ontology.accountabilityTitle') }}</span>
+        </div>
+        <div class="acc-filters">
+          <a-input v-model:value="accSubject" size="small" :placeholder="t('ontology.accSubject')" style="width: 160px" data-testid="acc-subject" />
+          <a-input v-model:value="accActor" size="small" :placeholder="t('ontology.accActor')" style="width: 160px" data-testid="acc-actor" />
+          <GlassButton size="sm" :loading="accLoading" data-testid="acc-search" @click="runAccountability">
+            {{ t('common.search') }}
+          </GlassButton>
+        </div>
+        <div v-if="accError" class="acc-error" data-testid="acc-error">{{ accError }}</div>
+        <div v-if="accResult" class="acc-result" data-testid="acc-result">
+          <p class="acc-total">{{ t('ontology.accTotal', { count: accResult.total }) }}</p>
+          <table class="acc-table">
+            <thead><tr>
+              <th>{{ t('ontology.accLedger') }}</th><th>{{ t('ontology.accWho') }}</th>
+              <th>{{ t('ontology.accWhen') }}</th><th>{{ t('ontology.accAction') }}</th>
+              <th>{{ t('ontology.accOutcome') }}</th>
+            </tr></thead>
+            <tbody>
+              <tr v-for="(e, i) in accResult.events.slice(0, 20)" :key="i">
+                <td class="acc-ledger">{{ e.ledger }}</td>
+                <td>{{ e.who }}</td>
+                <td class="acc-when">{{ e.when }}</td>
+                <td>{{ e.action }}</td>
+                <td>{{ e.outcome }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </GlassPanel>
+
+      <!-- W12 防篡改验证 -->
+      <GlassPanel class="panel" data-testid="digest-verify-panel">
+        <div class="panel-head">
+          <span class="panel-title" data-testid="digest-title">{{ t('ontology.digestVerifyTitle') }}</span>
+          <GlassButton size="sm" :loading="verifyLoading" data-testid="digest-run" @click="runVerify">
+            {{ t('ontology.digestVerifyBtn') }}
+          </GlassButton>
+        </div>
+        <div v-if="verifyResult" class="verify-result" data-testid="digest-result">
+          <span :class="verifyResult.ok ? 'verify-pass' : 'verify-fail'" data-testid="digest-status">
+            {{ verifyResult.ok ? t('ontology.digestPass') : t('ontology.digestBroken') }}
+          </span>
+          <span class="mono">chains={{ verifyResult.chains }} rows={{ verifyResult.rows }}</span>
+        </div>
+      </GlassPanel>
+      </a-tab-pane>
+    </a-tabs>
   </div>
 </template>
 
@@ -299,6 +314,8 @@ const { t } = useI18n()
 
 const loading = ref(false)
 const exporting = ref(false)
+/** 分区 tab 活跃键（日志/谱系/待审批/轨迹/追责） */
+const activeTab = ref('log')
 /** 批量删除（表格行勾选；db_id 寻址，后端删除与链重建同事务） */
 const selectedRowKeys = ref<number[]>([])
 const deleting = ref(false)
