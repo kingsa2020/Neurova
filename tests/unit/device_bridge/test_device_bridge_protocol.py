@@ -36,10 +36,12 @@ class TestDeviceFrameFamily:
         }
 
     def test_device_capabilities_closed_vocabulary(self):
+        # 2026-12-01 MOB-C/§8.4：screen_capture 截屏上报进词表
+        # （鸿蒙 hello 宣称集与后端封闭词表必须两端对齐，防 UNKNOWN_CAPABILITY 拒 hello）
         assert protocol.DEVICE_CAPABILITIES == (
             "open_url", "open_app", "clipboard_read", "clipboard_write",
             "app_list", "device_env", "notification_read",
-            "screen_observe", "screen_gesture",
+            "screen_observe", "screen_gesture", "screen_capture",
             "calendar_read", "calendar_write", "contacts_read",
         )
 

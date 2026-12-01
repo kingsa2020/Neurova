@@ -184,12 +184,14 @@ DEVICE_FRAME_TYPES = (
 
 #: 设备能力词表（封闭集）：手机端在 device:hello 里宣称的子集；后端运行前
 #: 按它过滤 device_* 工具目录（能力协商）。新能力先加这里，两端再对齐。
+#: 2026-12-01 MOB-C/§8.4：screen_capture 截屏上报（鸿蒙端截屏感知，
+#: 与 capabilityAuthStore CLAIMED_CAPABILITIES 两端对齐）。
 DEVICE_CAPABILITIES = (
     "open_url", "open_app",
     "clipboard_read", "clipboard_write",
     "app_list", "device_env",
     "notification_read",
-    "screen_observe", "screen_gesture",
+    "screen_observe", "screen_gesture", "screen_capture",
     "calendar_read", "calendar_write", "contacts_read",
 )
 
