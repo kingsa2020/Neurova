@@ -82,6 +82,9 @@ class DeviceBridgeService : Service() {
                     "renew", taskId, AppStateTracker.current,
                 ))
             },
+            // V1：任务激活建虚拟屏显示作用域，结束即释放（主屏不被劫持）
+            onTaskActive = { taskId -> ScreenExecutors.onTaskActive(taskId, this) },
+            onTaskEnded = { taskId -> ScreenExecutors.onTaskEnded(taskId) },
         )
         // A5：通知白名单随授权仓同步（空 = 全量采集）
         // MOB-A：能力开关同步（默认关）：上行采集与下行命令共用同一能力闸

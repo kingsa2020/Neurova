@@ -16,16 +16,22 @@ class DeviceBridgeCommandCoordinator(
     private val dispatcher: DeviceCommandDispatcher,
     private val clock: () -> Long = System::currentTimeMillis,
     private val onActivity: (String) -> Unit = {},
+    /** V1：任务激活时在目标屏上建显示作用域（虚拟屏），结束即释放 */
+    private val onTaskActive: (taskId: String) -> Unit = {},
+    /** V1：任务结束/失效时释放显示作用域 */
+    private val onTaskEnded: (taskId: String) -> Unit = {},
 ) {
     fun onTask(window: DeviceTaskWindow) {
         if (window.status == "active" && window.expiresAt > clock()) {
             gate.arm(window.taskId, window.expiresAt)
+            onTaskActive(window.taskId)
             return
         }
         // 外地任务被互斥拒绝时不能解除当前窗口；只有归属当前任务的结束/失效
         // 才解除，避免第二次开始任务把第一个任务一并 disarm。
         if (gate.isArmed(window.taskId) && window.errorCode != "task_window_busy") {
             gate.disarm()
+            onTaskEnded(window.taskId)
         }
     }
 

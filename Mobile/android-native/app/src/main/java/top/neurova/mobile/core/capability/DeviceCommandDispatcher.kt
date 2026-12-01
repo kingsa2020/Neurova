@@ -112,8 +112,20 @@ class DeviceCommandDispatcher(
                 ),
             )
         }
+        // V1：open_app/open_url 透传任务的目标 displayId（虚拟屏）；作用域未建回主屏
+        val enrichedPayload = if (command.action == "open_app" || command.action == "open_url") {
+            JsonObject(
+                command.payload.toMutableMap().apply {
+                    put("target_display_id", kotlinx.serialization.json.JsonPrimitive(
+                        top.neurova.mobile.core.capability.ScreenExecutors.currentDisplayFor(command.taskId),
+                    ))
+                },
+            )
+        } else {
+            command.payload
+        }
         val outcome = try {
-            kotlinx.coroutines.runBlocking { executor.execute(command.payload) }
+            kotlinx.coroutines.runBlocking { executor.execute(enrichedPayload) }
         } catch (e: Exception) {
             return DeviceBridgeEvents.buildResult(
                 command.commandId, "error", JsonObject(emptyMap()),

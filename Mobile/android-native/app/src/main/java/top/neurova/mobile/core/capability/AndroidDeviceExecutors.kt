@@ -51,9 +51,15 @@ class OpenUrlExecutor(private val context: Context) : DeviceActionExecutor {
         ) {
             return ExecuteOutcome.error("missing_params", "url 必须是 http/https 地址")
         }
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(intent)
+        // V1：优先目标屏（虚拟屏），无则主屏（降级语义）
+        val displayId = payload["target_display_id"]?.jsonPrimitive?.content?.toIntOrNull()
+            ?: android.view.Display.DEFAULT_DISPLAY
+        if (!top.neurova.mobile.core.accessibility.AppLauncher.openUrl(
+                context, url, displayId,
+            )
+        ) {
+            return ExecuteOutcome.error("app_not_found", "没有应用可打开该链接：$url")
+        }
         return ExecuteOutcome.ok(JsonObject(mapOf("url" to JsonPrimitive(url))))
     }
 }
@@ -74,8 +80,22 @@ class OpenAppExecutor(private val context: Context) : DeviceActionExecutor {
                 "app_not_found",
                 "未找到可打开的应用：$app",
             )
-        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(launchIntent)
+        // V1：目标屏（虚拟屏）优先；包名直接走 AppLauncher，
+        // 应用名解析的 intent 经 launchOnDisplay 透传
+        val displayId = payload["target_display_id"]?.jsonPrimitive?.content?.toIntOrNull()
+            ?: android.view.Display.DEFAULT_DISPLAY
+        if (displayId == android.view.Display.DEFAULT_DISPLAY) {
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { context.startActivity(launchIntent) }
+                .onFailure { return ExecuteOutcome.error("app_not_found", "启动失败：$it.message") }
+        } else {
+            if (!top.neurova.mobile.core.accessibility.AppLauncher.launchOnDisplay(
+                    context, launchIntent, displayId,
+                )
+            ) {
+                return ExecuteOutcome.error("app_not_found", "无法在目标屏启动应用：$app")
+            }
+        }
         return ExecuteOutcome.ok(JsonObject(mapOf("app" to JsonPrimitive(app))))
     }
 

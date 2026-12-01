@@ -20,10 +20,27 @@ import android.view.accessibility.AccessibilityNodeInfo
  */
 class ExecutorAccessibilityService : AccessibilityService() {
 
+    /**
+     * V1 显示目标（虚拟屏 displayId 或 DEFAULT_DISPLAY）：
+     * 无障碍服务天然跟随焦点——虚拟屏上的 App 获焦时 rootInActiveWindow
+     * 自动指向虚拟屏窗口树；本字段仅用于敏感应用隐身判定按目标屏过滤事件。
+     */
+    @Volatile
+    private var targetDisplayId: Int = android.view.Display.DEFAULT_DISPLAY
+
+    fun setTargetDisplay(displayId: Int) {
+        targetDisplayId = displayId
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         // 仅记录前台包名变化供敏感应用隐身判定；不做任何主动采集
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            currentWindowPackage = event.packageName?.toString().orEmpty()
+            // V1：主屏事件忽略（任务在虚拟屏上操作时主屏开关窗不扰动判定）
+            if (targetDisplayId == android.view.Display.DEFAULT_DISPLAY ||
+                event.displayId == targetDisplayId
+            ) {
+                currentWindowPackage = event.packageName?.toString().orEmpty()
+            }
         }
     }
 

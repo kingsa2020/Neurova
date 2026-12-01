@@ -23,6 +23,47 @@ object ScreenExecutors {
     val gate = ExecutorGate()
 
     /**
+     * V1 显示作用域表（taskId → VirtualDisplayScope）：任务激活时建虚拟屏，
+     * 结束即释放。读屏/手势经 ExecutorAccessibilityService 天然跟随焦点，
+     * open_app/open_url 用 currentDisplayFor(taskId) 透传到目标屏。
+     */
+    private val displayScopes = linkedMapOf<String, top.neurova.mobile.core.accessibility.VirtualDisplayScope>()
+
+    private val scopeLock = Any()
+
+    /** 任务激活：建显示作用域（幂等）。返回目标 displayId */
+    fun onTaskActive(taskId: String, context: android.content.Context): Int {
+        synchronized(scopeLock) {
+            displayScopes[taskId]?.let { return it.currentDisplayId() }
+            val scope = top.neurova.mobile.core.accessibility.VirtualDisplayScope(
+                context = context,
+                displayManager = context.getSystemService(android.content.Context.DISPLAY_SERVICE)
+                    as android.hardware.display.DisplayManager,
+            )
+            val displayId = scope.acquire()
+            displayScopes[taskId] = scope
+            ExecutorAccessibilityService.active?.setTargetDisplay(displayId)
+            return displayId
+        }
+    }
+
+    /** 任务结束：释放显示作用域（虚拟屏销毁，屏上 App 窗口随屏结束） */
+    fun onTaskEnded(taskId: String) {
+        synchronized(scopeLock) {
+            displayScopes.remove(taskId)?.release()
+            if (displayScopes.isEmpty()) {
+                ExecutorAccessibilityService.active?.setTargetDisplay(android.view.Display.DEFAULT_DISPLAY)
+            }
+        }
+    }
+
+    /** 当前任务的目标 displayId；未建作用域回主屏（降级语义） */
+    fun currentDisplayFor(taskId: String?): Int {
+        if (taskId.isNullOrBlank()) return android.view.Display.DEFAULT_DISPLAY
+        synchronized(scopeLock) { return displayScopes[taskId]?.currentDisplayId() ?: android.view.Display.DEFAULT_DISPLAY }
+    }
+
+    /**
      * V2 截图兜底采集器：框架胶水（MediaProjection PixelCopy 等）注入这里，
      * 使兜底判定可 JVM 单测。capture 返回 null 表示采集不可用（未授权/已停）。
      */
