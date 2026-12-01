@@ -590,16 +590,16 @@ const router = createRouter({
 // ---------------------------------------------------------------------------
 // Navigation guard
 // ---------------------------------------------------------------------------
-router.beforeEach((to, _from, next) => {
+router.beforeEach((to, _from) => {
   const authStore = useAuthStore()
 
   if (to.meta.requiresAuth && !authStore.isAuthenticated) {
     // Redirect unauthenticated users to login, preserving the intended destination
     // 口径与 401 拦截器共用 loginHref()：两处各拼一份时，后跑的那份会把深链覆盖成裸 /login
-    next(loginHref(to.fullPath))
+    return loginHref(to.fullPath)
   } else if (to.meta.guest && authStore.isAuthenticated) {
     // Redirect already-authenticated users away from guest-only pages
-    next({ name: 'Dashboard' })
+    return { name: 'Dashboard' }
   } else if (
     to.name !== 'Dashboard' &&
     authStore.user?.role !== 'admin' &&
@@ -608,10 +608,9 @@ router.beforeEach((to, _from, next) => {
   ) {
     // 用户组功能模块守卫：受限用户访问未授权模块 → 兜底回总览
     // （dashboard 恒可见，避免重定向循环）
-    next({ name: 'Dashboard' })
-  } else {
-    next()
+    return { name: 'Dashboard' }
   }
+  return
 })
 
 export default router
