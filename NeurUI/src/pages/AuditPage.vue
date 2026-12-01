@@ -71,7 +71,7 @@
       <a-table
         v-else
         size="small"
-        :row-key="(record: SwarmLineageAuditRow) => record.subagent_id || `${record.agent_id}:${record.trace_id}`"
+        row-key="rowKey"
         :data-source="lineageRows"
         :pagination="{ pageSize: 10 }"
         data-testid="lineage-table"
@@ -322,7 +322,30 @@ const verifyResult = ref<{ ok: boolean; chains: number; rows: number } | null>(n
 const lineageTenant = ref('')
 const lineageRoom = ref('')
 const lineageLoading = ref(false)
-const lineageRows = ref<SwarmLineageAuditRow[]>([])
+/** 表格行 = 接口行 + 唯一键（视图层注入，不污染接口类型）。 */
+type LineageRow = SwarmLineageAuditRow & { rowKey: string }
+
+/**
+ * 唯一键在**数据摄入处**保证：subagent_id / trace_id 都可能为空
+ * （蜂群 run 尚未落 subagent 时），纯字段降级会塌缩成 "agent_id:"，
+ * 同 agent 多行撞键（实测告警 Duplicate keys "scr_writer:"）。
+ * 按 subagent_id → trace_id → agent_id → 序号取基值，撞号追加 -2/-3…。
+ */
+function assignLineageRowKeys(runs: SwarmLineageAuditRow[]): LineageRow[] {
+  const used = new Set<string>()
+  return runs.map((row, index) => {
+    const base = String(
+      row.subagent_id || row.trace_id || row.agent_id || `row-${index}`,
+    )
+    let key = base
+    let suffix = 1
+    while (used.has(key)) key = `${base}-${suffix++}`
+    used.add(key)
+    return { ...row, rowKey: key }
+  })
+}
+
+const lineageRows = ref<LineageRow[]>([])
 
 async function fetchLineageAudit() {
   lineageLoading.value = true
@@ -332,7 +355,7 @@ async function fetchLineageAudit() {
       roomId: lineageRoom.value.trim() || undefined,
       limit: 100,
     })
-    lineageRows.value = res?.data?.runs ?? []
+    lineageRows.value = assignLineageRowKeys(res?.data?.runs ?? [])
   } catch {
     lineageRows.value = []
   } finally {
