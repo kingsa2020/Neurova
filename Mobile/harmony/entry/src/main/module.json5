@@ -40,6 +40,25 @@
         ]
       }
     ],
+    /* HM-B（§8.6）：智能体扩展组件——被小艺编排的 Provider 侧（三方只能当
+       Server，宿主 agentManager 为系统接口）。type 枚举值待真机档核验：
+       AgentExtensionAbility 为 API 24+ 新类型，module-configuration-file 文档
+       的 type 表尚未收录，以 DevEco 构建校验为准（诚实失败面）。 */
+    "extensionAbilities": [
+      {
+        "name": "NeurovaAgentExtensionAbility",
+        "srcEntry": "./ets/libs/agent/NeurovaAgentExtensionAbility.ets",
+        "description": "$string:agent_extension_desc",
+        "type": "agent",
+        "exported": true,
+        "metadata": [
+          {
+            "name": "agent_config",
+            "resource": "$profile:agent_config"
+          }
+        ]
+      }
+    ],
     "requestPermissions": [
       {
         "name": "ohos.permission.INTERNET",

@@ -1,0 +1,36 @@
+{
+  /* HM-B（2026-12-01 §8.6）：智能体名片——结构与 libs/agent/NeurovaAgentCard.ets
+     的 buildAgentCard 输出单源对齐（R6：代码为事实源，此文件为其序列化形态，
+     改一处必改另一处；Node 判据钉住 buildAgentCard 形状）。
+     一个 Agent = 一个 AgentExtensionAbility 实例（官方 AgentCard 契约）。 */
+  "agentId": "neurova-agent",
+  "name": "Neurova",
+  "description": "智星 AI 助手：问答、记忆存取（问智星/记到智星/查智星记忆）",
+  "version": "1.0.0",
+  "provider": {
+    "organization": "Neurova",
+    "url": "https://neurova.top"
+  },
+  "defaultInputModes": ["text/plain", "application/json"],
+  "defaultOutputModes": ["text/plain", "application/json"],
+  "skills": [
+    {
+      "name": "AskNeurova",
+      "description": "用户想问智星一个问题时使用：把问题文本传入，返回智星的回答",
+      "inputModes": ["text/plain", "application/json"],
+      "outputModes": ["text/plain", "application/json"]
+    },
+    {
+      "name": "SaveToNeurova",
+      "description": "用户想让智星记住某条信息时使用：把内容文本传入，返回保存结果",
+      "inputModes": ["text/plain", "application/json"],
+      "outputModes": ["text/plain", "application/json"]
+    },
+    {
+      "name": "SearchNeurovaMemory",
+      "description": "用户想查智星记得什么时使用：把检索词传入，返回相关记忆列表",
+      "inputModes": ["text/plain", "application/json"],
+      "outputModes": ["text/plain", "application/json"]
+    }
+  ]
+}

@@ -8,6 +8,7 @@
     { "name": "reason_camera", "value": "扫码配对功能" },
     { "name": "reason_microphone", "value": "语音输入" },
     { "name": "reason_screen_capture", "value": "设备桥截屏感知：远程任务需要查看屏幕内容时经授权截取（内容仅发送至用户所选的后端服务）" },
+    { "name": "agent_extension_desc", "value": "智星智能体扩展：供系统入口与小艺编排调用（问答/记忆存取）" },
     { "name": "app_name", "value": "Neurova" },
     { "name": "login_title", "value": "登录" },
     { "name": "login_username", "value": "用户名" },
