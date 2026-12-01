@@ -244,6 +244,16 @@ function isCategoryActive(cat: FilteredCategory): boolean {
 /* ── 二级菜单组（悬停向右展开子面板）── */
 .nr-glass-dropdown-submenu {
   position: relative;
+  /* 透明桥接：覆盖子面板 left:calc(100%+4px) 的 4px 间隙，
+     鼠标从组头移到子面板时不穿空——否则 hover 断开子面板消失 */
+  &::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 100%;
+    width: 6px;
+    height: 100%;
+  }
 }
 .nr-glass-dropdown-group {
   display: flex;
