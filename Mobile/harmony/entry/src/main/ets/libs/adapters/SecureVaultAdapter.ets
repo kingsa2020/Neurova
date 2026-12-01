@@ -46,3 +46,24 @@ export function parseSealedEnvelope(envelope: string): SealedEnvelope | null {
 export function isSealedEnvelope(envelope: string): boolean {
   return parseSealedEnvelope(envelope) !== null;
 }
+
+/**
+ * 登出清除残留评估（审核整改：审计 MOB-02"清除失败显式提示/重试"欠账）。
+ *
+ * 清除后逐字段回读，仍有值的字段进残留清单；调用方（AuthStore.logout）
+ * 拿清单重清一次再评估一次，仍有残留则显式上报（bus 事件），不再静默吞。
+ * readBack 返回空串视为已清干净。
+ */
+export async function evaluateClearResidue(
+  fields: string[],
+  readBack: (field: string) => Promise<string>,
+): Promise<string[]> {
+  const residue: string[] = [];
+  for (const field of fields) {
+    const value = await readBack(field);
+    if (value !== undefined && value !== null && String(value).length > 0) {
+      residue.push(field);
+    }
+  }
+  return residue;
+}

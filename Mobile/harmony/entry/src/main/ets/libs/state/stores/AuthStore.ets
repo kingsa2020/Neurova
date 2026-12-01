@@ -13,7 +13,7 @@ import { HttpClient } from '../../api/HttpClient';
 import { AuthApi } from '../../api/modules/AuthApi';
 import { StorageAdapter } from '../../adapters/StorageAdapter';
 import { encryptVaultValue, decryptVaultValue } from '../../adapters/SecureVaultCrypto';
-import { isSealedEnvelope } from '../../adapters/SecureVaultAdapter';
+import { isSealedEnvelope, evaluateClearResidue } from '../../adapters/SecureVaultAdapter';
 import { Logger } from '../../logger/Logger';
 import { ServerProfiles, ServerProfile } from '../../config/ServerProfiles';
 
@@ -400,7 +400,39 @@ export class AuthStore {
     HttpClient.getInstance().setToken('');
     this.clearLegacyCredentials();
     for (const id of ids) this.clearServerCredentials(id, true);
+    // 审核整改（MOB-02 欠账）：清除后逐仓验证，残留重清一次，仍残留显式上报
+    this.verifyLogoutCleanup(ids);
     this.bus.emit('user:logout', new Object());
+  }
+
+  /**
+   * 登出清理验证（MOB-02"清除失败显式提示/重试"）：残留字段重清一次，
+   * 仍残留则发 vault:clear_failed 事件供 UI 显式提示（不再静默吞）。
+   */
+  private async verifyLogoutCleanup(ids: Set<string>): Promise<void> {
+    const storage = this.storage;
+    for (const id of ids) {
+      const fields = ['refresh_token', 'ws_token', 'pairing_id', 'device_secret', 'ws_url', 'origin'];
+      const readBack = async (field: string): Promise<string> => {
+        return await storage.get<string>(scopedKey(id, field), '');
+      };
+      let residue = await evaluateClearResidue(fields, readBack);
+      if (residue.length > 0) {
+        // 重清一次（重试语义）
+        residue.forEach((field: string) => {
+          this.state.remove(scopedKey(id, field));
+          this.unpersist(scopedKey(id, field));
+        });
+        residue = await evaluateClearResidue(fields, readBack);
+      }
+      if (residue.length > 0) {
+        this.bus.emit('vault:clear_failed', {
+          'serverId': id,
+          'fields': residue,
+        } as Record<string, Object>);
+        this.logger.error('AuthStore', `登出清理残留（serverId=${id}）：${residue.join(',')}`);
+      }
+    }
   }
 }
 
