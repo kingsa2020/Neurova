@@ -3279,6 +3279,9 @@ conflictTimeReadout: 'समय रीडआउट: {basis} (पुराना 
     // D1 मेमोरी अनुमति बैज (अनुमोदन ट्रैजेक्टरी/सहयोग डॉसियर)
     memoryGrantBadge: 'मेमोरी अनुमति',
     memoryGrantTitle: 'मेमोरी अनुमति · अधिकार {id}',
+    batchDelete: 'बैच हटाएँ',
+    batchDeleteConfirm: 'चुने गए {count} ऑडिट लॉग हटाएँ? परिवर्तन पूर्ववत नहीं किए जा सकते।',
+    batchDeleted: '{count} ऑडिट लॉग हटाए गए',
     resource: 'संसाधन',
     details: 'विवरण',
   },

@@ -3279,6 +3279,9 @@ conflictTimeReadout: 'قراءة الوقت: {basis} (القديم {old} → ا�
     // D1 شارة الإذن المحفوظ (مسار الموافقات/سجل التعاون)
     memoryGrantBadge: 'إذن محفوظ',
     memoryGrantTitle: 'إذن محفوظ · رقم التفويض {id}',
+    batchDelete: 'حذف دفعي',
+    batchDeleteConfirm: 'حذف السجلات المحددة ({count})؟ لا يمكن التراجع عنها',
+    batchDeleted: 'تم حذف {count} سجل',
     resource: 'المورد',
     details: 'التفاصيل',
   },

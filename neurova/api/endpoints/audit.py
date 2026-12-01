@@ -113,10 +113,14 @@ def _parse_time(value: Optional[str]) -> Optional[float]:
 
 
 def _entry_to_record(entry: AuditLogEntry) -> Dict[str, Any]:
-    """AuditPage AuditRecord 契约（id/timestamp(ISO)/user/action/resource/details）"""
+    """AuditPage AuditRecord 契约（id/timestamp(ISO)/user/action/resource/details）。
+
+    `db_id` 是数据库行 id（批量删除按它寻址；审计链的删除与链重建以行 id 为键）。
+    """
     ts = datetime.datetime.fromtimestamp(entry.timestamp, datetime.timezone.utc)
     return {
         "id": f"{entry.event_type.value}_{int(entry.timestamp * 1000)}",
+        "db_id": entry.db_id,
         "timestamp": ts.isoformat().replace("+00:00", "Z"),
         "user": entry.user_id,
         "action": entry.action,
@@ -211,6 +215,40 @@ async def export_audit_logs(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Failed to export audit logs: {str(e)}"
         )
+
+
+class AuditDeleteRequest(BaseModel):
+    """批量删除请求（审计面清理；删除与链重建同事务，S4 完整性保持）。"""
+
+    ids: List[int] = Field(min_length=1)
+
+
+@router.post("/delete")
+async def delete_audit_logs(
+    request: Request,
+    body: AuditDeleteRequest,
+    _admin: Dict[str, Any] = Depends(require_admin()),
+):
+    """批量删除审计日志（admin 门，审计面「全选批量删除」）。
+
+    删除在 AuditLogger 内与哈希链重建同事务完成——直接删行会断链
+    （完整性校验说谎），故删一半留一半不可接受。空 ids 由模型层
+    min_length=1 拒收（422），不静默成功。
+    """
+    try:
+        if get_audit_logger is None:
+            raise HTTPException(status_code=503, detail="Audit logger service not available")
+        deleted = get_audit_logger().deleteEntries(body.ids)
+        return {"code": 0, "message": "success", "data": {"deleted": deleted},
+                "request_id": _get_request_id(request)}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception("Failed to delete audit logs: %s", e)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to delete audit logs: {str(e)}",
+        ) from e
 
 
 @router.post("/search", response_model=List[AuditLog])

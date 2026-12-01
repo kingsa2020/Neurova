@@ -98,6 +98,11 @@ export function listAuditRecords(params?: AuditListParams) {
   return api.get<ApiResponse<AuditListResult>>(BASE, { params })
 }
 
+/** 批量删除审计日志（admin 门；后端删除与哈希链重建同事务，S4 完整性保持）。 */
+export function deleteAudit(ids: number[]) {
+  return api.post<ApiResponse<{ deleted: number }>>(`${BASE}/delete`, { ids })
+}
+
 /** S8 按 runId 拉取蜂群审批轨迹（请求+决定成对；后端 admin 门，挂既有 audit 查询域）。 */
 export function getApprovalTrajectory(runId: string, limit = 50) {
   return api.get<ApiResponse<ApprovalTrajectoryResult>>(`${BASE}/approvals`, {

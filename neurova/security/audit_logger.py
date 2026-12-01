@@ -76,6 +76,8 @@ class AuditLogEntry:
     resource_type: str = ""
     resource_id: str = ""
     metadata: Dict[str, Any] = field(default_factory=dict)
+    #: 数据库行 id（仅查询路径填充；批量删除按它寻址。手工构造的条目留 None）
+    db_id: Optional[int] = None
 
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典"""
@@ -457,6 +459,78 @@ class AuditLogger:
             if conn is not None:
                 self._close_conn(conn)
 
+    def deleteEntries(self, ids: List[int]) -> int:
+        """按 id 批量删除审计行，并**同事务重建哈希链**（S4 完整性保持）。
+
+        审计日志是防篡改链：直接删行会让 verifyChain 断链（删一半留一半
+        比不删更糟——完整性校验说谎）。故删除与链重建在同一 BEGIN IMMEDIATE
+        事务内完成：剩余行按 id 序重算 prev_hash/entry_hash，链重锚到删除
+        后的首行。
+
+        Args:
+            ids: 待删行 id 列表（空列表 noop，返回 0）
+
+        Returns:
+            实际删除条数
+        """
+        if not ids:
+            return 0
+        conn = None
+        try:
+            conn = self._get_conn()
+            cursor = conn.cursor()
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                placeholders = ",".join("?" * len(ids))
+                cursor.execute(
+                    f"DELETE FROM audit_logs WHERE id IN ({placeholders})", ids
+                )
+                deleted = cursor.rowcount
+                # 链重建：剩余行按 id 序重算两哈希列（与 log() 写路同函数）
+                rows = cursor.execute(
+                    """
+                    SELECT id, event_type, severity, user_id, action, details,
+                           timestamp, ip_address, user_agent, resource_type,
+                           resource_id, metadata
+                    FROM audit_logs ORDER BY id ASC
+                    """
+                ).fetchall()
+                prev_hash = GENESIS_PREV_HASH
+                for row in rows:
+                    payload = _chainPayload(
+                        {
+                            "event_type": row["event_type"],
+                            "severity": row["severity"],
+                            "user_id": row["user_id"],
+                            "action": row["action"],
+                            "details": json.loads(row["details"]) if row["details"] else {},
+                            "timestamp": row["timestamp"],
+                            "ip_address": row["ip_address"],
+                            "user_agent": row["user_agent"],
+                            "resource_type": row["resource_type"],
+                            "resource_id": row["resource_id"],
+                            "metadata": json.loads(row["metadata"]) if row["metadata"] else {},
+                        }
+                    )
+                    entry_hash = computeEntryHash(prev_hash, payload)
+                    cursor.execute(
+                        "UPDATE audit_logs SET prev_hash = ?, entry_hash = ? WHERE id = ?",
+                        (prev_hash, entry_hash, row["id"]),
+                    )
+                    prev_hash = entry_hash
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            logger.info("Audit entries deleted: count=%s, chain rebuilt", deleted)
+            return deleted
+        except Exception as e:
+            logger.error("Failed to delete audit entries: %s", e)
+            raise
+        finally:
+            if conn is not None:
+                self._close_conn(conn)
+
     def log_auth_login(
         self,
         user_id: Optional[str],
@@ -627,6 +701,7 @@ class AuditLogger:
                     resource_type=row["resource_type"] or "",
                     resource_id=row["resource_id"] or "",
                     metadata=json.loads(row["metadata"]) if row["metadata"] else {},
+                    db_id=row["id"],
                 )
                 entries.append(entry)
 

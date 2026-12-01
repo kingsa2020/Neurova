@@ -3279,6 +3279,9 @@ conflictTimeReadout: '時刻の読み取り: {basis}（旧 {old} → 新 {new}�
     // D1 メモリ許可バッジ（承認トラジェクトリ/協作档案の決定記録）
     memoryGrantBadge: 'メモリ許可',
     memoryGrantTitle: 'メモリ許可 · 許可ID {id}',
+    batchDelete: '一括削除',
+    batchDeleteConfirm: '選択した {count} 件の監査ログを削除しますか？元に戻せません。',
+    batchDeleted: '{count} 件の監査ログを削除しました',
     resource: 'リソース',
     details: '詳細',
   },

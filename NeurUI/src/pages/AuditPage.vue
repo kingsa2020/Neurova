@@ -220,12 +220,32 @@
 
     <!-- Audit table -->
     <GlassCard v-if="records.length > 0 || loading" style="margin-top: 16px">
+      <div class="audit-batch-bar">
+        <a-popconfirm
+          :title="t('audit.batchDeleteConfirm', { count: selectedRowKeys.length })"
+          :ok-text="t('common.confirm')"
+          :cancel-text="t('common.cancel')"
+          ok-button-props="{ danger: true }"
+          @confirm="batchDelete"
+        >
+          <GlassButton
+            danger
+            size="sm"
+            :disabled="selectedRowKeys.length === 0"
+            :loading="deleting"
+            data-testid="audit-batch-delete"
+          >
+            {{ t('audit.batchDelete') }}（{{ selectedRowKeys.length }}）
+          </GlassButton>
+        </a-popconfirm>
+      </div>
       <a-table
         :columns="columns"
         :data-source="records"
         :loading="loading"
         :locale="{ emptyText: '' }"
-        row-key="id"
+        row-key="db_id"
+        :row-selection="{ selectedRowKeys, onChange: onSelectionChange }"
         :pagination="{ current: page, pageSize: pageSize, total, showSizeChanger: true, onChange: onPageChange }"
         size="small"
       >
@@ -262,7 +282,7 @@ import { ref, computed, onMounted } from 'vue'
 import { queryOntologyAccountability, verifyDigestChain, listOntologyActions } from '@/api/modules/ontology'
 import type { OntologyActionRow } from '@/types/ontology'
 import { useI18n } from 'vue-i18n'
-import { listAuditRecords, exportAudit as exportAuditApi, getApprovalTrajectory } from '@/api/modules/audit'
+import { listAuditRecords, exportAudit as exportAuditApi, getApprovalTrajectory, deleteAudit } from '@/api/modules/audit'
 import type { ApprovalTrajectoryItem } from '@/api/modules/audit'
 import { getDesktopAuditWaiting, getIngressBypassStats, getPendingApprovals } from '@/api/modules/governance'
 import { getSwarmLineageAudit, type SwarmLineageAuditRow } from '@/api/modules/console'
@@ -279,6 +299,9 @@ const { t } = useI18n()
 
 const loading = ref(false)
 const exporting = ref(false)
+/** 批量删除（表格行勾选；db_id 寻址，后端删除与链重建同事务） */
+const selectedRowKeys = ref<number[]>([])
+const deleting = ref(false)
 const records = ref<any[]>([])
 const stats = ref<Record<string, any>>({})
 const page = ref(1)
@@ -533,6 +556,29 @@ const exportAudit = async () => {
 
 const onPageChange = (p: number, ps: number) => { page.value = p; pageSize.value = ps; fetchAudit() }
 
+/** 行勾选变化（row-key=db_id，勾选跨页保留）。 */
+const onSelectionChange = (keys: (string | number)[]) => {
+  selectedRowKeys.value = keys.map(Number)
+}
+
+/** 批量删除：删行由后端与哈希链重建同事务完成；成功后清空选择并重拉列表。 */
+const batchDelete = async () => {
+  const ids = [...selectedRowKeys.value]
+  if (!ids.length) return
+  deleting.value = true
+  try {
+    const res = await deleteAudit(ids)
+    const deleted = res?.data?.deleted ?? ids.length
+    message.success(t('audit.batchDeleted', { count: deleted }))
+    selectedRowKeys.value = []
+    await fetchAudit()
+  } catch {
+    message.error(t('common.error'))
+  } finally {
+    deleting.value = false
+  }
+}
+
 const fetchWaitingHuman = async () => {
   // 两个待人来源并行取；任一失败保留另一来源并留痕，不把"取不到"静默读成 0。
   const [auditRes, approvalsRes, bypassRes] = await Promise.allSettled([
@@ -596,6 +642,7 @@ onMounted(() => {
 .page-title { font-family: var(--nr-font-display); font-size: 22px; font-weight: 700; color: var(--nr-text-primary); margin: 0; }
 .page-header { display: flex; justify-content: space-between; align-items: center; }
 .filters-row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.audit-batch-bar { display: flex; justify-content: flex-end; margin-bottom: 8px; }
 .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; }
 .audit-time { font-family: var(--nr-font-mono); font-size: 12px; color: var(--nr-text-tertiary); }
 .audit-user { font-weight: 500; color: var(--nr-text-primary); }

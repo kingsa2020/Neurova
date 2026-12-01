@@ -3279,6 +3279,9 @@ conflictTimeReadout: 'Lettura temporale: {basis} (vecchia {old} → nuova {new})
     // D1 badge di permesso da memoria (traiettoria approvazioni/dossier)
     memoryGrantBadge: 'Permesso da memoria',
     memoryGrantTitle: 'Permesso da memoria · autorizzazione {id}',
+    batchDelete: 'Elimina batch',
+    batchDeleteConfirm: "Eliminare i {count} log di audit selezionati? Non è possibile annullare.",
+    batchDeleted: '{count} log di audit eliminati',
     resource: 'Risorsa',
     details: 'Dettagli',
   },

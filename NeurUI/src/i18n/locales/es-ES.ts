@@ -3279,6 +3279,9 @@ conflictTimeReadout: 'Lectura temporal: {basis} (antigua {old} → nueva {new})'
     // D1 insignia de permiso por memoria (trayectoria de aprobaciones/dossier)
     memoryGrantBadge: 'Permiso por memoria',
     memoryGrantTitle: 'Permiso por memoria · autorización {id}',
+    batchDelete: 'Eliminar por lotes',
+    batchDeleteConfirm: '¿Eliminar los {count} registros de auditoría seleccionados? No se puede deshacer.',
+    batchDeleted: '{count} registros de auditoría eliminados',
     resource: 'Recurso',
     details: 'Detalles',
   },

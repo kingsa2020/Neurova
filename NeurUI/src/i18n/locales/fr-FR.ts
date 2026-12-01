@@ -3279,6 +3279,9 @@ conflictTimeReadout: 'Lecture temporelle : {basis} (ancienne {old} → nouvelle 
     // D1 badge d’autorisation mémoire (trajectoire d’approbations/dossier)
     memoryGrantBadge: 'Autorisation mémoire',
     memoryGrantTitle: 'Autorisation mémoire · ticket {id}',
+    batchDelete: 'Suppression par lot',
+    batchDeleteConfirm: "Supprimer les {count} journaux d'audit sélectionnés ? Action irréversible.",
+    batchDeleted: '{count} journaux d\'audit supprimés',
     resource: 'Ressource',
     details: 'Détails',
   },

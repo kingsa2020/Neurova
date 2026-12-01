@@ -3279,6 +3279,9 @@ conflictTimeReadout: 'Временные показатели: {basis} (стар
     // D1 знак выдачи по памяти (траектория согласований/досье)
     memoryGrantBadge: 'Выдача по памяти',
     memoryGrantTitle: 'Выдача по памяти · грант {id}',
+    batchDelete: 'Пакетное удаление',
+    batchDeleteConfirm: 'Удалить выбранные журналы аудита ({count})? Это действие необратимо.',
+    batchDeleted: 'Удалено журналов аудита: {count}',
     resource: 'Ресурс',
     details: 'Детали',
   },
