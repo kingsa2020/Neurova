@@ -41,7 +41,7 @@ English | [简体中文](README_zh-CN.md)
 | **Stack** | Python + FastAPI + SQLite (FTS5, no external DB) · Vue 3 |
 | **Run** | `docker compose up -d` → API on `127.0.0.1:9527` (Web UI: see [Quick start](#quick-start)) |
 | **License** | MIT |
-| **Status** | v1.0.0-beta15 · 846 backend test files · 614 frontend cases · CI coverage gate |
+| **Status** | v1.0.0 · 846 backend test files · 614 frontend cases · CI coverage gate |
 | **Honest gaps** | Docs are Chinese-first · several subsystems are off by default · the Docker image ships the **backend only** |
 
 <!-- DEMO:GIF
@@ -593,7 +593,7 @@ Neurova/
 
 ## Where this is
 
-Solo-built since 2026-05, still beta (v1.0.0-beta15). 846 backend test files and
+Solo-built since 2026-05, first stable release (v1.0.0, 2026-12-01). 846 backend test files and
 614 frontend cases pass in CI, but this is one person's project, not a funded
 product — expect sharp edges and fast movement.
 

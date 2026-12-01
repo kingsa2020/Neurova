@@ -783,6 +783,23 @@
               ],
               "title": "Group Id"
             },
+            "inheritancePending": {
+              "default": false,
+              "title": "Inheritancepending",
+              "type": "boolean"
+            },
+            "inheritancePendingDetail": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Inheritancependingdetail"
+            },
             "last_active": {
               "anyOf": [
                 {
@@ -1474,6 +1491,24 @@
             "text"
           ],
           "title": "AudioGenerationRequest",
+          "type": "object"
+        },
+        "AuditDeleteRequest": {
+          "description": "批量删除请求（审计面清理；删除与链重建同事务，S4 完整性保持）。",
+          "properties": {
+            "ids": {
+              "items": {
+                "type": "integer"
+              },
+              "minItems": 1,
+              "title": "Ids",
+              "type": "array"
+            }
+          },
+          "required": [
+            "ids"
+          ],
+          "title": "AuditDeleteRequest",
           "type": "object"
         },
         "AuditLog": {
@@ -4886,6 +4921,20 @@
           "title": "DependencyExtractRequest",
           "type": "object"
         },
+        "DesktopControlRequest": {
+          "properties": {
+            "session_id": {
+              "description": "目标会话 id",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          "required": [
+            "session_id"
+          ],
+          "title": "DesktopControlRequest",
+          "type": "object"
+        },
         "DetectCapabilitiesRequest": {
           "description": "能力批量检测请求",
           "properties": {
@@ -5178,6 +5227,12 @@
         },
         "EnhancedSearchRequest": {
           "properties": {
+            "chat_scope": {
+              "default": "direct",
+              "description": "direct / room:<id> / run:<id> / chgrp:<channel>:<id>",
+              "title": "Chat Scope",
+              "type": "string"
+            },
             "include_metadata": {
               "default": true,
               "title": "Include Metadata",
@@ -7408,6 +7463,20 @@
               "default": 0,
               "title": "Schemas",
               "type": "integer"
+            },
+            "scope": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Scope"
             },
             "timestamp": {
               "title": "Timestamp",
@@ -15319,6 +15388,24 @@
           "title": "SupervisorTaskSpec",
           "type": "object"
         },
+        "SwarmLineageDeleteRequest": {
+          "description": "谱系审计批量删除请求（subagent_ids 非空才有意义）。",
+          "properties": {
+            "subagent_ids": {
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1,
+              "title": "Subagent Ids",
+              "type": "array"
+            }
+          },
+          "required": [
+            "subagent_ids"
+          ],
+          "title": "SwarmLineageDeleteRequest",
+          "type": "object"
+        },
         "SwitchModelRequest": {
           "description": "切换模型请求",
           "properties": {
@@ -15538,7 +15625,7 @@
               "type": "number"
             },
             "version": {
-              "default": "1.0.0-beta15",
+              "default": "1.0.0",
               "title": "Version",
               "type": "string"
             }
@@ -17338,6 +17425,18 @@
               ],
               "description": "服务商名称",
               "title": "Name"
+            },
+            "provider_type": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "服务商协议类型",
+              "title": "Provider Type"
             },
             "usage_collection": {
               "anyOf": [
@@ -19558,7 +19657,7 @@
     "info": {
       "description": "Neurova - 智能 Agent 系统 API",
       "title": "Neurova API",
-      "version": "1.0.0-beta15"
+      "version": "1.0.0"
     },
     "openapi": "3.1.0",
     "paths": {
@@ -20771,6 +20870,32 @@
         "post": {
           "description": "检测缺失",
           "operationId": "detect_absence_neuron_absence_detect_post",
+          "parameters": [
+            {
+              "description": "Agent 作用域",
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "default": "default",
+                "description": "Agent 作用域",
+                "title": "Agent Id",
+                "type": "string"
+              }
+            },
+            {
+              "description": "聊天作用域",
+              "in": "query",
+              "name": "chat_scope",
+              "required": false,
+              "schema": {
+                "default": "direct",
+                "description": "聊天作用域",
+                "title": "Chat Scope",
+                "type": "string"
+              }
+            }
+          ],
           "requestBody": {
             "content": {
               "application/json": {
@@ -20821,6 +20946,32 @@
         "post": {
           "description": "级联推理",
           "operationId": "cascade_reasoning_neuron_cascade_post",
+          "parameters": [
+            {
+              "description": "Agent 作用域",
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "default": "default",
+                "description": "Agent 作用域",
+                "title": "Agent Id",
+                "type": "string"
+              }
+            },
+            {
+              "description": "聊天作用域",
+              "in": "query",
+              "name": "chat_scope",
+              "required": false,
+              "schema": {
+                "default": "direct",
+                "description": "聊天作用域",
+                "title": "Chat Scope",
+                "type": "string"
+              }
+            }
+          ],
           "requestBody": {
             "content": {
               "application/json": {
@@ -20871,6 +21022,32 @@
         "post": {
           "description": "创建依赖关系",
           "operationId": "create_dependency_neuron_dependencies_post",
+          "parameters": [
+            {
+              "description": "Agent 作用域",
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "default": "default",
+                "description": "Agent 作用域",
+                "title": "Agent Id",
+                "type": "string"
+              }
+            },
+            {
+              "description": "聊天作用域",
+              "in": "query",
+              "name": "chat_scope",
+              "required": false,
+              "schema": {
+                "default": "direct",
+                "description": "聊天作用域",
+                "title": "Chat Scope",
+                "type": "string"
+              }
+            }
+          ],
           "requestBody": {
             "content": {
               "application/json": {
@@ -20954,6 +21131,30 @@
                 "title": "Max Depth",
                 "type": "integer"
               }
+            },
+            {
+              "description": "Agent 作用域",
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "default": "default",
+                "description": "Agent 作用域",
+                "title": "Agent Id",
+                "type": "string"
+              }
+            },
+            {
+              "description": "聊天作用域",
+              "in": "query",
+              "name": "chat_scope",
+              "required": false,
+              "schema": {
+                "default": "direct",
+                "description": "聊天作用域",
+                "title": "Chat Scope",
+                "type": "string"
+              }
             }
           ],
           "responses": {
@@ -21026,6 +21227,30 @@
                 "title": "Limit",
                 "type": "integer"
               }
+            },
+            {
+              "description": "Agent 作用域",
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "default": "default",
+                "description": "Agent 作用域",
+                "title": "Agent Id",
+                "type": "string"
+              }
+            },
+            {
+              "description": "聊天作用域",
+              "in": "query",
+              "name": "chat_scope",
+              "required": false,
+              "schema": {
+                "default": "direct",
+                "description": "聊天作用域",
+                "title": "Chat Scope",
+                "type": "string"
+              }
             }
           ],
           "responses": {
@@ -21066,6 +21291,32 @@
         "post": {
           "description": "创建实体",
           "operationId": "create_entity_neuron_entities_post",
+          "parameters": [
+            {
+              "description": "Agent 作用域",
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "default": "default",
+                "description": "Agent 作用域",
+                "title": "Agent Id",
+                "type": "string"
+              }
+            },
+            {
+              "description": "聊天作用域",
+              "in": "query",
+              "name": "chat_scope",
+              "required": false,
+              "schema": {
+                "default": "direct",
+                "description": "聊天作用域",
+                "title": "Chat Scope",
+                "type": "string"
+              }
+            }
+          ],
           "requestBody": {
             "content": {
               "application/json": {
@@ -21116,6 +21367,32 @@
         "post": {
           "description": "从记忆中提取依赖关系",
           "operationId": "extract_dependencies_neuron_extract_post",
+          "parameters": [
+            {
+              "description": "Agent 作用域",
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "default": "default",
+                "description": "Agent 作用域",
+                "title": "Agent Id",
+                "type": "string"
+              }
+            },
+            {
+              "description": "聊天作用域",
+              "in": "query",
+              "name": "chat_scope",
+              "required": false,
+              "schema": {
+                "default": "direct",
+                "description": "聊天作用域",
+                "title": "Chat Scope",
+                "type": "string"
+              }
+            }
+          ],
           "requestBody": {
             "content": {
               "application/json": {
@@ -21166,6 +21443,32 @@
         "get": {
           "description": "NEURON 系统健康检查",
           "operationId": "neuron_health_neuron_health_get",
+          "parameters": [
+            {
+              "description": "Agent 作用域",
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "default": "default",
+                "description": "Agent 作用域",
+                "title": "Agent Id",
+                "type": "string"
+              }
+            },
+            {
+              "description": "聊天作用域",
+              "in": "query",
+              "name": "chat_scope",
+              "required": false,
+              "schema": {
+                "default": "direct",
+                "description": "聊天作用域",
+                "title": "Chat Scope",
+                "type": "string"
+              }
+            }
+          ],
           "responses": {
             "200": {
               "content": {
@@ -21178,6 +21481,16 @@
                 }
               },
               "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
             }
           },
           "security": [
@@ -21196,6 +21509,32 @@
         "get": {
           "description": "获取 NEURON 系统统计",
           "operationId": "get_neuron_stats_neuron_stats_get",
+          "parameters": [
+            {
+              "description": "Agent 作用域",
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "default": "default",
+                "description": "Agent 作用域",
+                "title": "Agent Id",
+                "type": "string"
+              }
+            },
+            {
+              "description": "聊天作用域",
+              "in": "query",
+              "name": "chat_scope",
+              "required": false,
+              "schema": {
+                "default": "direct",
+                "description": "聊天作用域",
+                "title": "Chat Scope",
+                "type": "string"
+              }
+            }
+          ],
           "responses": {
             "200": {
               "content": {
@@ -21208,6 +21547,16 @@
                 }
               },
               "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
             }
           },
           "security": [
@@ -21259,6 +21608,30 @@
                 "description": "置信度阈值",
                 "title": "Threshold",
                 "type": "number"
+              }
+            },
+            {
+              "description": "Agent 作用域",
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "default": "default",
+                "description": "Agent 作用域",
+                "title": "Agent Id",
+                "type": "string"
+              }
+            },
+            {
+              "description": "聊天作用域",
+              "in": "query",
+              "name": "chat_scope",
+              "required": false,
+              "schema": {
+                "default": "direct",
+                "description": "聊天作用域",
+                "title": "Chat Scope",
+                "type": "string"
               }
             }
           ],
@@ -23725,6 +24098,51 @@
             }
           ],
           "summary": "Get Approval Trajectory",
+          "tags": [
+            "Audit API"
+          ]
+        }
+      },
+      "/api/v1/audit/delete": {
+        "post": {
+          "description": "批量删除审计日志（admin 门，审计面「全选批量删除」）。\n\n删除在 AuditLogger 内与哈希链重建同事务完成——直接删行会断链\n（完整性校验说谎），故删一半留一半不可接受。空 ids 由模型层\nmin_length=1 拒收（422），不静默成功。",
+          "operationId": "delete_audit_logs_delete_post",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditDeleteRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Delete Audit Logs",
           "tags": [
             "Audit API"
           ]
@@ -31056,6 +31474,186 @@
           ]
         }
       },
+      "/api/v1/computer/desktop/pause": {
+        "post": {
+          "description": "人工暂停：置暂停位（agent 变更动作 desktop_paused 拒；观察类照常）。",
+          "operationId": "desktop_pause_desktop_pause_post",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesktopControlRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Desktop Pause",
+          "tags": [
+            "Computer API"
+          ]
+        }
+      },
+      "/api/v1/computer/desktop/release": {
+        "post": {
+          "description": "交还 Agent：清暂停位 + 释放/剥夺租约（本人持有直释，他人持有强制\n剥夺——剥夺入口的归属校验即本端点的会话控制权校验）。",
+          "operationId": "desktop_release_desktop_release_post",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesktopControlRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Desktop Release",
+          "tags": [
+            "Computer API"
+          ]
+        }
+      },
+      "/api/v1/computer/desktop/resume": {
+        "post": {
+          "description": "恢复：清暂停位。",
+          "operationId": "desktop_resume_desktop_resume_post",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesktopControlRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Desktop Resume",
+          "tags": [
+            "Computer API"
+          ]
+        }
+      },
+      "/api/v1/computer/desktop/takeover": {
+        "post": {
+          "description": "人工接管：暂停位 + 前台租约人工持有（owner=manual:<uid>）。\n\n双保险：agent 变更动作被暂停位拒（desktop_paused），即使有旁路也被租约\ncontroller_busy 拒。若 agent 正持有租约，归属校验通过即强制剥夺。",
+          "operationId": "desktop_takeover_desktop_takeover_post",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesktopControlRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Desktop Takeover",
+          "tags": [
+            "Computer API"
+          ]
+        }
+      },
       "/api/v1/computer/doctor": {
         "get": {
           "description": "桌面能力自检：逐项真实探测，绝不报假可用",
@@ -33518,6 +34116,51 @@
             }
           ],
           "summary": "Get Console Swarm Lineage Audit",
+          "tags": [
+            "Console API"
+          ]
+        }
+      },
+      "/api/v1/console/chat/swarm/lineage-audit/delete": {
+        "post": {
+          "description": "M8 谱系审计批量删除（admin 门）：按 subagent_id 清台账行 + 事件账本。\n\n谱系行是 run 台账 + H-4 事件 JSONL 的聚合投影——二者必须同批删：\n只删台账行留账本孤儿（下次聚合又把空壳行拼回），只删账本留幽灵行\n（审计面永远显示 0 事件）。未知 subagent_id 静默跳过（幂等）。",
+          "operationId": "delete_swarm_lineage_audit_chat_swarm_lineage_audit_delete_post",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SwarmLineageDeleteRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "BearerOrQuery": []
+            }
+          ],
+          "summary": "Delete Swarm Lineage Audit",
           "tags": [
             "Console API"
           ]
@@ -60254,6 +60897,97 @@
           ]
         }
       },
+      "/api/v1/memory/management/{memory_id}/lineage": {
+        "get": {
+          "description": "管理通道（admin 显式跨用户域读）——与 crud 的 /management/{id} 同款口径。\n\n记忆管理页列表对 admin 是 agent 全量（agent_wide=True）；详情与世代链\n此前只有请求作用域读法，列表可见、读面 404 的根因就缺这一条通道。",
+          "operationId": "get_memory_lineage_management_management__memory_id__lineage_get",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "memory_id",
+              "required": true,
+              "schema": {
+                "title": "Memory Id",
+                "type": "string"
+              }
+            },
+            {
+              "description": "Agent ID",
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Agent ID",
+                "title": "Agent Id"
+              }
+            },
+            {
+              "description": "链遍历跳数上限",
+              "in": "query",
+              "name": "depth",
+              "required": false,
+              "schema": {
+                "default": 5,
+                "description": "链遍历跳数上限",
+                "maximum": 10,
+                "minimum": 1,
+                "title": "Depth",
+                "type": "integer"
+              }
+            },
+            {
+              "description": "聊天作用域",
+              "in": "query",
+              "name": "chat_scope",
+              "required": false,
+              "schema": {
+                "default": "direct",
+                "description": "聊天作用域",
+                "title": "Chat Scope",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "管理通道：跨用户域读世代链（admin 门）",
+          "tags": [
+            "Memory API",
+            "记忆管理"
+          ]
+        }
+      },
       "/api/v1/memory/markdown": {
         "get": {
           "description": "把当前 Agent 的记忆导出为人类可读的 Markdown，供前端查看/编辑。",
@@ -61134,6 +61868,16 @@
                 "description": "Agent ID",
                 "title": "Agent Id"
               }
+            },
+            {
+              "in": "query",
+              "name": "chat_scope",
+              "required": false,
+              "schema": {
+                "default": "direct",
+                "title": "Chat Scope",
+                "type": "string"
+              }
             }
           ],
           "responses": {
@@ -61170,7 +61914,7 @@
       },
       "/api/v1/memory/pending/decisions": {
         "get": {
-          "description": "裁决历史（仅 admin）。",
+          "description": "裁决历史（仅 admin，按 Agent 与聊天作用域收窄）。",
           "operationId": "list_pending_decisions_pending_decisions_get",
           "parameters": [
             {
@@ -61201,6 +61945,16 @@
                 ],
                 "description": "Agent ID",
                 "title": "Agent Id"
+              }
+            },
+            {
+              "in": "query",
+              "name": "chat_scope",
+              "required": false,
+              "schema": {
+                "default": "direct",
+                "title": "Chat Scope",
+                "type": "string"
               }
             }
           ],
@@ -61266,6 +62020,16 @@
                 ],
                 "description": "Agent ID",
                 "title": "Agent Id"
+              }
+            },
+            {
+              "in": "query",
+              "name": "chat_scope",
+              "required": false,
+              "schema": {
+                "default": "direct",
+                "title": "Chat Scope",
+                "type": "string"
               }
             }
           ],
@@ -61344,6 +62108,16 @@
                 ],
                 "description": "Agent ID",
                 "title": "Agent Id"
+              }
+            },
+            {
+              "in": "query",
+              "name": "chat_scope",
+              "required": false,
+              "schema": {
+                "default": "direct",
+                "title": "Chat Scope",
+                "type": "string"
               }
             }
           ],
@@ -62959,7 +63733,7 @@
       },
       "/api/v1/memory/{memory_id}/lineage": {
         "get": {
-          "description": "读取一条记忆的世代演化弧线（纯只读）。\n\n返回 ``nodes``（链上各行，内容为预览）与 ``edges``（旧代→新代的\n``superseded_by``/``merged_into`` 边，supersede 边带 basis/at 依据）。\n退役行（forgotten/archived）经本端点按 id 可见——它们不进召回列表，\n但作为信念演化史可追溯；作用域与 get_memory 同一仲裁器。",
+          "description": "读取一条记忆的世代演化弧线（纯只读）。\n\n返回 ``nodes``（链上各行，内容为预览）与 ``edges``（旧代→新代的\n``superseded_by``/``merged_into`` 边，supersede 边带 basis/at 依据）。\n每条边在链可见后补 ``diff``：优先取 ``memory_versions`` 完整正文，缺\n快照时取 ``memories`` 对应世代行；两者都缺正文时诚实为 ``null``。\n退役行（forgotten/archived）经本端点按 id 可见——它们不进召回列表，\n但作为信念演化史可追溯；作用域与 get_memory 同一仲裁器。",
           "operationId": "get_memory_lineage__memory_id__lineage_get",
           "parameters": [
             {
@@ -63001,6 +63775,18 @@
                 "minimum": 1,
                 "title": "Depth",
                 "type": "integer"
+              }
+            },
+            {
+              "description": "聊天作用域",
+              "in": "query",
+              "name": "chat_scope",
+              "required": false,
+              "schema": {
+                "default": "direct",
+                "description": "聊天作用域",
+                "title": "Chat Scope",
+                "type": "string"
               }
             }
           ],
@@ -63066,6 +63852,18 @@
                 ],
                 "description": "Agent ID",
                 "title": "Agent Id"
+              }
+            },
+            {
+              "description": "聊天作用域",
+              "in": "query",
+              "name": "chat_scope",
+              "required": false,
+              "schema": {
+                "default": "direct",
+                "description": "聊天作用域",
+                "title": "Chat Scope",
+                "type": "string"
               }
             }
           ],
@@ -63141,6 +63939,18 @@
                 ],
                 "description": "Agent ID",
                 "title": "Agent Id"
+              }
+            },
+            {
+              "description": "聊天作用域",
+              "in": "query",
+              "name": "chat_scope",
+              "required": false,
+              "schema": {
+                "default": "direct",
+                "description": "聊天作用域",
+                "title": "Chat Scope",
+                "type": "string"
               }
             },
             {

@@ -5,9 +5,9 @@
 
 ## 当前版本
 
-**1.0.0-beta15**（读自 `neurova/__init__.py::__version__`，核对基准 2026-11-21）
+**1.0.0**（读自 `neurova/__init__.py::__version__`，核对基准 2026-12-01）
 
-- 版本线：`1.0.0-beta` 预发布系列。
+- 版本线：`1.0.0` 正式版（beta 预发布系列至此收官，首个稳定版）。
 - 代码内架构自称：**Neurova CogArch 1.0.0**（见 `neurova/execution_engine/__init__.py`、
   `neurova/cognitive_layers/meta_cognition_layer/__init__.py` 等模块 docstring）。
   设计文档中的「CogArch 2.0」是 2026-05-12 的设计快照代号，与代码内版本标识不一致时，
@@ -33,6 +33,7 @@
 | v1.0.0-beta13 | 2026-11-15 |
 | v1.0.0-beta14 | 2026-11-18 |
 | v1.0.0-beta15 | 2026-11-21 |
+| v1.0.0 | 2026-12-01 |
 
-> 逐版本变更明细请按 tag 区间自查：`git log v1.0.0-beta14..v1.0.0-beta15`。
+> 逐版本变更明细请按 tag 区间自查：`git log v1.0.0-beta15..v1.0.0`。
 > 本文件不逐笔罗列 commit，避免与 git 历史形成第二份会漂移的事实源。
