@@ -12,6 +12,8 @@ import { EventBus } from '../../bus/EventBus';
 import { HttpClient } from '../../api/HttpClient';
 import { AuthApi } from '../../api/modules/AuthApi';
 import { StorageAdapter } from '../../adapters/StorageAdapter';
+import { encryptVaultValue, decryptVaultValue } from '../../adapters/SecureVaultCrypto';
+import { isSealedEnvelope } from '../../adapters/SecureVaultAdapter';
 import { Logger } from '../../logger/Logger';
 import { ServerProfiles, ServerProfile } from '../../config/ServerProfiles';
 
@@ -25,6 +27,12 @@ const KEY_PAIRING_ID = 'auth:pairing_id';
 const LEGACY_KEYS: string[] = [
   KEY_ACCESS_TOKEN, KEY_REFRESH_TOKEN, KEY_USER, KEY_WS_TOKEN, KEY_WS_URL, KEY_DEVICE_SECRET, KEY_PAIRING_ID,
 ];
+
+/** MOB-02（审计）：进入 huks 加密分仓的字段——persist 前密封，读后解密封 */
+const VAULT_FIELDS: string[] = ['device_secret', 'refresh_token', 'ws_token', 'pairing_id'];
+function needsVault(field: string): boolean {
+  return VAULT_FIELDS.includes(field);
+}
 
 interface ServerCredentialSnapshot {
   origin: string;
@@ -204,9 +212,36 @@ export class AuthStore {
   }
 
   private persist(key: string, value: string): void {
+    const field = key.split(':').pop() ?? '';
+    if (needsVault(field)) {
+      // MOB-02（审计）：敏感字段进 huks 加密分仓——密封后再落盘
+      encryptVaultValue(value)
+        .then((sealed: string) => {
+          this.storage.set<string>(key, sealed).catch((e: Error) => {
+            this.logger.error('AuthStore', `密封凭证持久化 ${key} 失败`, e);
+          });
+        })
+        .catch((e: Error) => {
+          this.logger.error('AuthStore', `密封 ${key} 失败`, e);
+        });
+      return;
+    }
     this.storage.set<string>(key, value).catch((e: Error) => {
       this.logger.error('AuthStore', `持久化 ${key} 失败`, e);
     });
+  }
+
+  /** MOB-02：敏感字段读密封值；旧明文走 migrate-on-read（密文回写即完成迁移） */
+  private async readVaultCredential(serverId: string, field: string): Promise<string> {
+    const key = scopedKey(serverId, field);
+    const raw = await this.storage.get<string>(key, '');
+    if (!isSealedEnvelope(raw)) {
+      if (raw.length === 0) return ''; // 无值
+      // migrate-on-read：旧明文值重密封回写（设备失陷面收敛的迁移入口）
+      await this.storage.set<string>(key, await encryptVaultValue(raw));
+      return raw;
+    }
+    return decryptVaultValue(raw);
   }
 
   private unpersist(key: string): void {
@@ -243,12 +278,13 @@ export class AuthStore {
   private async loadServerCredentials(serverId: string, origin: string): Promise<void> {
     await this.storage.flush();
     const snapshot: ServerCredentialSnapshot = {
+      // MOB-02：敏感字段走密封读（旧明文自动迁移回写）；地址类保持明文
       origin: await this.storage.get<string>(scopedKey(serverId, 'origin'), ''),
-      refreshToken: await this.storage.get<string>(scopedKey(serverId, 'refresh_token'), ''),
-      wsToken: await this.storage.get<string>(scopedKey(serverId, 'ws_token'), ''),
+      refreshToken: await this.readVaultCredential(serverId, 'refresh_token'),
+      wsToken: await this.readVaultCredential(serverId, 'ws_token'),
       wsUrl: await this.storage.get<string>(scopedKey(serverId, 'ws_url'), ''),
-      pairingId: await this.storage.get<string>(scopedKey(serverId, 'pairing_id'), ''),
-      deviceSecret: await this.storage.get<string>(scopedKey(serverId, 'device_secret'), ''),
+      pairingId: await this.readVaultCredential(serverId, 'pairing_id'),
+      deviceSecret: await this.readVaultCredential(serverId, 'device_secret'),
     };
     if (this.activeServerId !== serverId || this.activeOrigin !== origin) return;
     if (snapshot.origin.length === 0 || snapshot.origin !== origin) {
