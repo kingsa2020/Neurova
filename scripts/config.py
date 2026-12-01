@@ -20,8 +20,10 @@ LOGS_DIR = ROOT_DIR / "logs"
 # Python 版本要求
 MIN_PYTHON_VERSION = (3, 10)
 
-# 端口配置
-BACKEND_PORT = 9527
+# 端口配置（2026-12-01 根修：NEUROVA_PORT 环境变量优先——launcher/.env 注入的
+# 端口此前被硬编码 9527 覆盖，start.py 又回写给子进程 env，导致 fpk 部署改
+# 9528 无效、在 9527 上撞占用中止。单源：env 优先，缺省 9527 保持桌面默认。）
+BACKEND_PORT = int(os.environ.get("NEUROVA_PORT") or 9527)
 FRONTEND_PORT = 8100
 
 # 健康检查配置
