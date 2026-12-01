@@ -278,6 +278,7 @@ const params = ref({
   rsi_phase: 0,
   metacog_gate_enabled: false,
   rsi_rollback_persistence_enabled: true,
+  rsi_narrow_retry_enabled: false,
   rsi_phase_min_applied: {} as Record<string, number>,
   rsi_canary_window_seconds: 300,
   max_error_rate: 0.2,
@@ -321,6 +322,8 @@ async function loadParams() {
     }
     params.value.rsi_rollback_persistence_enabled =
       evo.rsi_rollback_persistence_enabled !== false
+    params.value.rsi_narrow_retry_enabled =
+      evo.rsi_narrow_retry_enabled === true
     paramsLoaded.value = true
   } catch (err) {
     // 读数失败不冒充加载成功：提示行给出原因，提交被 saveParams 拦下
@@ -372,6 +375,7 @@ async function saveParams() {
     })
     await updateEvolutionSettings({
       rsi_rollback_persistence_enabled: params.value.rsi_rollback_persistence_enabled,
+      rsi_narrow_retry_enabled: params.value.rsi_narrow_retry_enabled,
     })
     message.success(t('rsiGovernance.paramsSaveOk'))
     await loadParams()
@@ -840,6 +844,13 @@ onMounted(() => {
           <a-switch
             v-model:checked="params.rsi_rollback_persistence_enabled"
             data-testid="rsi-param-rollback-persistence"
+          />
+        </a-form-item>
+        <a-form-item :label="t('rsiGovernance.narrowRetryLabel')">
+          <p class="rsi-hint">{{ t('rsiGovernance.narrowRetryHint') }}</p>
+          <a-switch
+            v-model:checked="params.rsi_narrow_retry_enabled"
+            data-testid="rsi-param-narrow-retry"
           />
         </a-form-item>
         <a-form-item :label="t('rsiGovernance.phaseMinAppliedLabel')">

@@ -265,6 +265,7 @@ describe('RsiGovernancePage — 运行参数区（R7）', () => {
     })
     expect(updateEvolutionSettings).toHaveBeenCalledWith({
       rsi_rollback_persistence_enabled: true,
+      rsi_narrow_retry_enabled: false,
     })
     expect(message.success).toHaveBeenCalled()
   })

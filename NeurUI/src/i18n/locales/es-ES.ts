@@ -2954,6 +2954,8 @@ conflictTimeReadout: 'Lectura temporal: {basis} (antigua {old} → nueva {new})'
     metacogGateHint: "Al activarla, las ejecuciones de herramientas que coincidan con lecciones avoid_tool se interceptan; desactívela aquí para revertir.",
     rollbackPersistenceLabel: "Persistencia de reversión",
     rollbackPersistenceHint: "Al desactivarla, el historial de reversiones y la hora de instalación dejan de persistirse; el criterio de ascenso «días desde la última reversión» se queda sin fuente de datos.",
+    narrowRetryLabel: "Puerta de reintento estrecho",
+    narrowRetryHint: "Al activarse, los candidatos de parámetros que fallen las puertas G2 de negocio/G3 de regresión se estrechan una vez (mitad del camino al valor actual) y se vuelven a validar con sombra completa. Los fallos de supervivencia G0 no se reintentan. Máximo una vez por generación.",
     phaseMinAppliedLabel: "Mínimo de aplicaciones para el ascenso",
     phaseMinAppliedHint: "Recuento acumulado mínimo de aplicaciones reales (iteraciones con applied_count>0) antes de pasar a la siguiente fase.",
     phaseNLabel: "Umbral de la fase {phase}",

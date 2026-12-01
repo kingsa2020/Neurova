@@ -14,6 +14,9 @@ export interface EvolutionSettings {
   optimizer_model: string
   /** R5：回滚历史与装配时刻是否落盘（晋升判据"距上次回滚天数"的数据源开关）。 */
   rsi_rollback_persistence_enabled?: boolean
+  /** E1（2026-12-01）：窄化重试门（默认关）。G2 业务/G3 回归门禁失败时，参数族
+   *  候选做一次窄化（向现值退半步）重走全量影子验证+门禁链；G0 存活失败不重试。 */
+  rsi_narrow_retry_enabled?: boolean
 }
 
 export interface SkillLifecycleItem {

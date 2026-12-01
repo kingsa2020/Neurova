@@ -2954,6 +2954,8 @@ conflictTimeReadout: 'Lettura temporale: {basis} (vecchia {old} → nuova {new})
     metacogGateHint: "Se attivo, le esecuzioni di strumenti che corrispondono a lezioni avoid_tool vengono intercettate; disattiva qui per tornare indietro.",
     rollbackPersistenceLabel: "Persistenza del rollback",
     rollbackPersistenceHint: "Se disattivato, la cronologia dei rollback e l'istante di installazione non vengono più salvati: il criterio di promozione «giorni dall'ultimo rollback» resta senza fonte dati.",
+    narrowRetryLabel: "Porta di ritento di restringimento",
+    narrowRetryHint: "Se attivata, i candidati parametro che non superano i cancelli G2 business/G3 regressione vengono ristretti una volta (a metà strada verso il valore attuale) e rivalidati con verifica baypass completa. I fallimenti di sopravvivenza G0 non vengono ritentati. Al massimo una volta per generazione.",
     phaseMinAppliedLabel: "Numero minimo di applicazioni per la promozione",
     phaseMinAppliedHint: "Numero cumulativo minimo di applicazioni reali (iterazioni con applied_count>0) prima di passare alla fase successiva.",
     phaseNLabel: "Soglia della fase {phase}",
