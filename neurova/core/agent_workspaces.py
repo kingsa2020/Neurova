@@ -436,6 +436,11 @@ def discover_agent_ids() -> List[str]:
 
     只认 agent 根标记，不把 `knowledge/`、`sessions/` 这类全局目录误当 agent。
     登记索引文件损坏时退回文件系统发现，不让一个坏 JSON 阻断启动。
+
+    v3 分桶（2026-11-24）后 agent 根在 `data/agent/<属主桶>/<id>/` 二层：
+    只扫数据根一层会把分桶后的 agent（default 这类恒登记但不在 agents.json
+    键里的）整个漏掉——会话目录随之发现不到，`find_session`/`list_sessions`
+    全瞎，history 端点对真实存在的会话回 404。故分区目录下逐桶再扫一层。
     """
     root = get_agent_root()
     found = set()
@@ -443,6 +448,15 @@ def discover_agent_ids() -> List[str]:
         for child in root.iterdir():
             if is_agent_root(child):
                 found.add(child.name)
+
+    partition = root / AGENT_PARTITION_DIR
+    if partition.is_dir():
+        for bucket_dir in partition.iterdir():
+            if not bucket_dir.is_dir():
+                continue
+            for child in bucket_dir.iterdir():
+                if child.is_dir() and is_agent_root(child):
+                    found.add(child.name)
 
     registry = root / "agents" / "agents.json"
     try:
