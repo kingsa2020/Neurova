@@ -221,6 +221,7 @@
   - **不放松声明**：例级回归地板对重试候选同样 allowance=0；重试不改变 `should_rollback` 任何读数。
 - **判据**：新 `tests/unit/evolution/rsi/test_narrowRetryGate.py`——开关关零行为差（逐值）；G0 失败不重试；窄化值代数正确；重试过门两轮判据齐留账；重试再败原样拒绝；每轮只一次。
 - **影响面**：`generation_orchestrator.py` 拒绝分支 + `governance_settings.py` 一键。净 LOC 预估 +90/−2。
+- **实施记录（2026-12-01，已提交）**：`rsi_narrow_retry_enabled` 治理键（默认关，evolution_settings 布尔收敛表同批）；`_openAndShadowNarrowRetry` 重试分支（窄化代数 `narrowCandidateValue` 静态方法、G0 不重试、G2/G3 才重试、每轮至多一次、仅参数族）；live-verify 真链路：窄化代数 0.02→0.3 首轮验证、窄化值 0.16 二次验证、ref 注记「窄化重试通过：原值 0.3」、首轮判据 `.preNarrow` + 次轮原键双留账、开关关零行为差（直接拒绝不重试）、G0 失败不重试，`E12_LIVE_OK`。**不放松声明**：例级回归地板对重试候选同样 allowance=0；重试不改变 `should_rollback` 任何读数。**状态机口径**：重试两轮判据经 recordVerdicts 走 proposed→shadowTesting→gated 状态转移（首轮后缀键、次轮原键），一次重试不改任何回归读数。**实施期根修（live-verify 抓到）**：`replace` 未导入（NameError）、frozen dataclass 直赋 ref（FrozenInstanceError→replace 重建）、判据键真实名 `g2Business/g3Regression`（非 g2/g3）。
 
 #### E2 参数臂重放差分快评（顺手清理同行）
 
@@ -229,6 +230,7 @@
 - **判据**：新 `tests/unit/evolution/rsi/test_replayDeltaQuickEval.py`——同候选同流差分为 0（确定性）；劣化候选差分为负；非参数候选回退留痕；A/B 共享文件零新增失败（`orchestrator.py` 装配段在共享文件上，按 §4 测试纪律先回退基线再比对）。
 - **影响面**：装配回调一处（`orchestrator.py`）+ 新回调模块。净 LOC 预估 +70/−5。
 - **顺手清理**：删 `orchestrator.py:1061/1063` 重复的 `generate_optimizations` 调用（保留一处），净 LOC 负方向。
+- **实施记录（2026-12-01，已提交）**：红灯 8F（含顺手清理结构守卫实证重复调用在场）→ 绿灯 8 passed；A/B 基线侧 632 passed → 改后侧同套（含 E1 判据）**648 passed 0 failed 零新增**；live-verify 真链路：重放差分改善 +0.15 / 劣化 −0.15 / 同值 0 / 非参数族回退 0.7，`E12_LIVE_OK`。净 LOC 生产池 +274/−6（E1/E2 两卡合计）。**实施细节**：`replay_delta_quick_eval.py` 新模块（REPLAY_PARAM_FAMILY 参数族单源、setpoint 回退同密封档纪律、insufficient_data 诚实回退）；重放对齐分对参数幅度敏感性实测（排序分位只认序——测试流按「先胜后败/先败后胜」设计使翻转点随幅度移动）；顺手清理实测（结构守卫钉住单调用）。
 
 ### 批六：原登记批四卡（2026-11-30 拍板全立项，排期分三档）
 

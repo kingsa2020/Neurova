@@ -49,6 +49,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -213,6 +214,9 @@ class GenerationOrchestrator:
         self._roundGenerations: Dict[int, EvolutionGeneration] = {}
         self._roundChanges: Dict[int, List[ShadowChange]] = {}
         self._roundShadow: Dict[int, Dict[str, ShadowRunResult]] = {}
+        # E1（2026-12-01）窄化重试门：本轮已完成过窄化重试的轮次集合
+        # （每轮至多一次）。
+        self._narrowRetryRounds: set = set()
         # P1-4：开着的金丝雀观测窗，按 RSI 轮次索引。
         # 值：{generationNo, startedMonotonic, startedAtIso, windowSeconds,
         #      snapshot(应用前参数快照，回滚恢复源), parentNo}
@@ -321,11 +325,31 @@ class GenerationOrchestrator:
             businessVerdicts=businessVerdicts or None,
             regressionVerdicts=regressionVerdicts or None,
         )
-        self._recordChainVerdicts(gen, chain)
         overall = (
             chain.get(GATE_OVERALL)
             or [GateVerdict.unevidenced("门禁链未产出 overall 结论")]
         )[0]
+        # E1 窄化重试门（默认关）：G2 业务/G3 回归失败且开关开 → 参数族候选
+        # 窄化一次重走全量影子验证+门禁链；过门以窄化值落账，再败原样拒绝。
+        # G0 存活失败不重试（结构问题不是幅度问题）。
+        # 判据落账口径：触发重试时首轮按 .preNarrow 后缀走 recordVerdicts
+        # （proposed→gated），次轮经注记形态直写 gen.verdicts（gated 态不可
+        # 再走状态转移，annotateAttemptOutcome 同款先例）；未触发重试时
+        # 首轮按原键落账（单轮形态行为与旧版逐值一致）。
+        retriedChain = None
+        if not overall:
+            retriedChain = self._openAndShadowNarrowRetry(
+                gen, roundNo, shadowChanges, optimizations, chain, overall
+            )
+            if retriedChain is not None:
+                overall = (
+                    retriedChain.get(GATE_OVERALL)
+                    or [GateVerdict.unevidenced("窄化重试后门禁链未产出结论")])[0]
+        if retriedChain is None:
+            # 未触发重试：首轮判据原键落账（单轮形态行为与旧版逐值一致）
+            self._recordChainVerdicts(gen, chain)
+        # 重试已执行：判据已在 _openAndShadowNarrowRetry 内走完全部状态转移
+        # （proposed→shadowTesting→gated），调用方不再重复落账。
         if not overall:
             # 门禁不过 → 世代自动拒绝（总纲：跑不通不落基线），留档可归因；
             # 影子失败在此短路（G0 failed 时 chain 只有 g0/overall）。
@@ -337,6 +361,124 @@ class GenerationOrchestrator:
             self._ledger.recordDecision(gen.generationNo, DecisionRef(kind="auto"))
         self._cleanupShadowRoots(roundNo)
         return self._ledger.get(gen.generationNo)
+
+    @staticmethod
+    def narrowCandidateValue(current: Any, new: Any) -> Optional[float]:
+        """E1 窄化代数：new = current + (new−current)/2（向现值退半步）。
+
+        仅参数族适用；非数值诚实 None（不猜）。整数候选由调用方按需取整
+        （本函数保真浮点，取整在 shadowChange 构造侧）。
+        """
+        try:
+            c = float(current)
+            n = float(new)
+        except (TypeError, ValueError):
+            return None
+        return c + (n - c) / 2.0
+
+    def _openAndShadowNarrowRetry(self, gen: EvolutionGeneration,
+                                  roundNo: int, shadowChanges: List[ShadowChange],
+                                  optimizations: List[Dict[str, Any]],
+                                  firstChain: Dict[str, List[GateVerdict]],
+                                  preOverall) -> Optional[Dict[str, List[GateVerdict]]]:
+        """E1 窄化重试（每轮至多一次；G0 存活失败不重试——结构问题不是幅度问题）。
+
+        返回第二轮门禁链结论（None = 不适用重试/再败按原样拒绝）。首轮判据
+        键加后缀 .preNarrow 落账留档（两轮判据都留账，可归因）。
+        """
+        from neurova.evolution.evolution_settings import load_settings
+
+        if not getattr(load_settings(), "rsi_narrow_retry_enabled", False):
+            return None
+        if roundNo in self._narrowRetryRounds:
+            return None  # 每轮至多一次
+        # G0 存活失败不重试
+        g0 = (firstChain.get(GATE_SURVIVAL) or [])
+        if g0 and g0[0].state == GateVerdict.STATE_FAILED:
+            return None
+        # 只有 G2 业务 / G3 回归失败才值得窄化（幅度问题）
+        business = firstChain.get(GATE_BUSINESS) or []
+        regression = firstChain.get(GATE_REGRESSION) or []
+        if (not business or business[0].state != GateVerdict.STATE_FAILED) and (
+                not regression or regression[0].state != GateVerdict.STATE_FAILED):
+            return None
+        # 参数族检查：全轮 shadowChange 均为参数族才窄化
+        if any(c.kind != "parameter" for c in shadowChanges):
+            return None
+        narrowedChanges = []
+        for change, opt in zip(shadowChanges, optimizations):
+            if change.kind != "parameter" or not change.parameterOverrides:
+                narrowedChanges.append(change)
+                continue
+            overrides = copy.deepcopy(change.parameterOverrides)
+            current = opt.get("current_value")
+            for system, params in overrides.items():
+                for paramName, value in params.items():
+                    narrowedValue = self.narrowCandidateValue(current, value)
+                    if narrowedValue is not None:
+                        params[paramName] = narrowedValue
+            narrowedChanges.append(replace(change, parameterOverrides=overrides))
+        # 首轮判据键加后缀走 recordVerdicts（proposed→shadowTesting）——
+        # 两轮判据都留账，可归因。
+        preChain: Dict[str, GateVerdict] = {}
+        for gateKey, verdicts in firstChain.items():
+            if verdicts:
+                preChain[f"{gateKey}.preNarrow"] = verdicts[0]
+        self._ledger.recordVerdicts(gen.generationNo, preChain)
+        # 第二轮全量影子验证 + 门禁链
+        shadowByChange: Dict[str, ShadowRunResult] = {}
+        survival, contract, businessV, regressionV = [], [], [], []
+        for change in narrowedChanges:
+            result = self._verifyChange(gen, change)
+            shadowByChange[change.changeId] = result
+            for name, verdict in result.verdicts.items():
+                if name == CRITERION_GUARD:
+                    contract.append(verdict)
+                elif name == _BUSINESS_VERDICT_KEY:
+                    businessV.append(verdict)
+                elif name == _REGRESSION_VERDICT_KEY:
+                    regressionV.append(verdict)
+                elif name in CRITERION_ORDER or name in _APPLY_VERDICT_KEYS:
+                    survival.append(verdict)
+        self._roundShadow[roundNo] = shadowByChange
+        secondChain = GateChain().run(
+            survivalVerdicts=survival,
+            contractVerdicts=contract or None,
+            businessVerdicts=businessV or None,
+            regressionVerdicts=regressionV or None,
+        )
+        overall = (secondChain.get(GATE_OVERALL)
+                   or [GateVerdict.unevidenced("门禁链未产出 overall 结论")])[0]
+        # 次轮判据原键走 recordVerdicts（shadowTesting→gated）
+        secondChainFlat: Dict[str, GateVerdict] = {}
+        for gateKey in (GATE_SURVIVAL, GATE_CONTRACT, GATE_BUSINESS,
+                        GATE_REGRESSION, GATE_DOCTRINE, GATE_OVERALL):
+            verdicts = secondChain.get(gateKey) or []
+            if verdicts:
+                secondChainFlat[str(gateKey)] = verdicts[0]
+        if secondChainFlat:
+            self._ledger.recordVerdicts(gen.generationNo, secondChainFlat)
+        if overall and overall.state == GateVerdict.STATE_PASSED:
+            # 窄化过门：以窄化值落账，ref 注记「窄化重试通过」
+            for change, opt in zip(narrowedChanges, optimizations):
+                if change.kind != "parameter":
+                    continue
+                originalNew = (
+                    opt.get("new_value") if isinstance(opt, dict) else None)
+                changeId = change.changeId
+                for idx, genChange in enumerate(gen.changes):
+                    if genChange.kind == "parameter" and str(genChange.ref).startswith(
+                            str(opt.get("parameter") or "")):
+                        # frozen dataclass：replace 重建（不改原对象）
+                        gen.changes[idx] = replace(
+                            genChange,
+                            ref=f"{genChange.ref}（窄化重试通过：原值 {originalNew}）",
+                        )
+                        break
+            self._narrowRetryRounds.add(roundNo)
+        # 返回语义：None = 未触发重试；dict = 重试已执行（过门或再败）
+        # ——调用方按此决定两轮判据的落账口径。
+        return secondChain
 
     def _verifyChange(self, gen: EvolutionGeneration, change: ShadowChange) -> ShadowRunResult:
         """单候选影子验证（隔离子进程）；执行崩溃 = 该候选没跑成，fail-closed 记 failed。"""

@@ -76,6 +76,11 @@ class EvolutionSettings:
     # 文件在场，一次性导入并逐行 stamp ownerAgentId=导入 agent（旧文件原样
     # 保留可核查）。落点 rsi/generation_ledger._importLegacyGenerations。
     rsi_generations_legacy_import_enabled: bool = False
+    # E1（2026-12-01）窄化重试门（默认关）：门禁 G2 业务/G3 回归不过时，
+    # 对参数族候选做一次窄化（new = current + (new−current)/2，向现值退半步）
+    # 重走全量影子验证+门禁链。过→以窄化值落账；再败→原样拒绝。
+    # G0 存活失败不重试（结构问题不是幅度问题）；每轮至多一次；开关关零行为差。
+    rsi_narrow_retry_enabled: bool = False
     # ── 真臂预算（P1-C 线：进化主路径可切真 agent 轨迹）──
     # 一次真臂运行要花多少个**完整 agent 回合**的上限。默认 40 是裁定本身，不是实现细节：
     # 按默认配置（iterations=10、20 条用例、锚定地板开）一次整轮进化要 231 个回合，
@@ -217,7 +222,8 @@ def update_settings(**patch: Any) -> EvolutionSettings:
         defaults = _defaults()
         for k in ("text_evolution", "auto_apply_skill_evolution", "lifecycle_sweep",
                   "rsi_rollback_persistence_enabled",
-                  "rsi_generations_legacy_import_enabled"):
+                  "rsi_generations_legacy_import_enabled",
+                  "rsi_narrow_retry_enabled"):
             data[k] = bool(data[k])
         try:
             data["lifecycle_interval_hours"] = max(1, int(data["lifecycle_interval_hours"]))

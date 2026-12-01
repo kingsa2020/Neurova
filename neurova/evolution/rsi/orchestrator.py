@@ -1076,9 +1076,6 @@ class RSIOrchestrator:
 
         # 3. 生成优化建议
         optimizations = self.generate_optimizations(feedback_signals)
-
-        # 3. 生成优化建议
-        optimizations = self.generate_optimizations(feedback_signals)
         # P1-4：本轮开代前先结算上一轮开窗的金丝雀世代（窗满晋升/越界自动
         # 回滚）——新一代的 parentNo 必须指到结算后的生产基线。
         self._observeCanaryWindows(self._lastCanaryReadings)
@@ -1711,11 +1708,29 @@ class RSIOrchestrator:
         诚实降级方向单源（形状与 G1 前一致），编排器装配恒注入。
         """
         policy = self._candidate_policy
+        # E2：中筛回调升级为重放差分（参数族候选 = replay(候选)−replay(现行)，
+        # 同一结局流；非参数族/流缺席诚实回退启发式）。流供给与迁移读数同源
+        # 取法（integration_manager 的工具权重结局窗口）。
+        try:
+            from .replay_delta_quick_eval import makeReplayDeltaQuickEval
+
+            def _streamsFn():
+                weights = self.integration_manager._systems.get("tool_memory")
+                inner = getattr(weights, "tool_weights", weights)
+                streams_fn = getattr(inner, "outcome_streams", None)
+                if not callable(streams_fn):
+                    return None
+                return streams_fn()
+
+            quick_eval_fn = makeReplayDeltaQuickEval(_streamsFn)
+        except Exception as e:  # noqa: BLE001 - 装配故障回退 I_0 快评（不冒充差分）
+            logger.debug("重放差分快评装配失败（回退启发式快评）: %s", e)
+            quick_eval_fn = policy.quickEvalScore
         try:
             return self.pruner.recursive_prune(
                 candidates=candidates,
                 validation_fn=policy.validationResult,
-                quick_eval_fn=policy.quickEvalScore,
+                quick_eval_fn=quick_eval_fn,
                 heuristic_fn=policy.heuristicScore,
             )
         except Exception as e:
