@@ -43,8 +43,13 @@ class AppRuntime(context: Context) {
     fun currentProfile(): ServerProfile = activeProfile()
 
     val http = HttpChannel(::activeProfile, credentials, scope)
-    val auth = AuthStore(http, credentials, servers)
     val pairing = PairingStore(http, credentials)
+    val auth = AuthStore(
+        http, credentials, servers,
+        logoutCleanup = { pairing.clear() },  // MOB-E：显式登出清配对身份
+    )
+    // MOB-E（审计 P2-21）：登录态吊销后配对不得复用——onAuthFailure 与登出共用此清理
+    init { http.onAuthFailure = { pairing.clear() } }
     val toolActions = ToolActionRepository(http)
     val ws = MobileWsChannel(
         scope = scope,

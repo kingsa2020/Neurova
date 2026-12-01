@@ -32,6 +32,12 @@ interface CredentialStore {
     fun savePairedIdentity(pairingId: String, deviceSecret: String)
     fun savePairedWsUrl(url: String)
     fun clearAuth()
+    /**
+     * MOB-E（审计 P2-21）：登出清配对身份（pairing_id/device_secret/ws_url），
+     * 不动登录凭据（access/refresh 保留供切账号复用）。
+     * ScopedCredentialStore 按当前绑定档案清除；无绑定时为 no-op。
+     */
+    fun clearPairing()
 
     fun accessToken(serverId: String, origin: String): String = accessToken()
     fun refreshToken(serverId: String, origin: String): String = refreshToken()
@@ -190,6 +196,21 @@ internal class ScopedCredentialStore(
         accessByServer.remove(serverId)
         val prefix = key(serverId, "")
         writeValues(mapOf("${prefix}access" to null, "${prefix}refresh" to null))
+    }
+
+    /** MOB-E（审计 P2-21）：登出清配对身份，登录凭据保留 */
+    override fun clearPairing() {
+        bound?.let { clearPairingServer(it.serverId) }
+    }
+
+    private fun clearPairingServer(serverId: String) {
+        migrateLegacyKeys()
+        val prefix = key(serverId, "")
+        writeValues(mapOf(
+            "${prefix}pairing_id" to null,
+            "${prefix}device_secret" to null,
+            "${prefix}ws_url" to null,
+        ))
     }
 
     override fun clearServer(serverId: String) {

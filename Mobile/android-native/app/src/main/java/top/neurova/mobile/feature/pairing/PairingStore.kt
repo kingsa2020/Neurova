@@ -160,12 +160,18 @@ class PairingStore(
         http.deleteJson("/mobile/pairing/$pairingId")
     }
 
+    /**
+     * MOB-E（审计 P2-21）：清内存状态**并删除持久化的长期设备身份**
+     * （凭据按 serverId 分仓后，clearAuth 只清 access/refresh，配对身份须单独删）。
+     * 登出/切账号/配对失效统一走这里：restore() 不得再恢复旧配对。
+     */
     fun clear() {
         paired = false
         wsUrl = ""
         ticket = ""
         ticketExpiresAt = 0
         pairingId = ""
+        credentials.clearPairing()
     }
 
     private inline fun <reified T> decode(raw: String): T =

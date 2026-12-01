@@ -20,6 +20,8 @@ class AuthStore(
     private val http: HttpChannel,
     private val credentials: CredentialStore,
     private val servers: top.neurova.mobile.feature.servers.ServersStore,
+    /** MOB-E（审计 P2-21）：登出/会话吊销的统一清理副作用（清配对身份等），由装配点注入 */
+    private val logoutCleanup: () -> Unit = {},
 ) {
     var user by mutableStateOf<CurrentUser?>(null)
         private set
@@ -58,7 +60,9 @@ class AuthStore(
     }
 
     suspend fun logout() {
+        // MOB-E（审计 P2-21）：登出统一清理——服务器解绑 + 本地配对身份删除（切账号不得恢复旧配对）
         runCatching { http.postJson("/auth/logout") }
+        logoutCleanup()
         credentials.clearAuth()
         user = null
     }

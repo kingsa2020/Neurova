@@ -112,6 +112,7 @@ class SwarmFlowRepositoryTest {
         override fun savePairedIdentity(pairingId: String, deviceSecret: String) = Unit
         override fun savePairedWsUrl(url: String) = Unit
         override fun clearAuth() = Unit
+        override fun clearPairing() = Unit
     }
 
     private companion object {

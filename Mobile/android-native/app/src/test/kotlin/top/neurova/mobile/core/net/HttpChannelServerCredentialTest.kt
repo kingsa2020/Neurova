@@ -186,6 +186,7 @@ class HttpChannelServerCredentialTest {
         override fun savePairedIdentity(pairingId: String, deviceSecret: String) = Unit
         override fun savePairedWsUrl(url: String) = Unit
         override fun clearAuth() = Unit
+        override fun clearPairing() = Unit
         override fun accessToken(serverId: String, origin: String) = delegate.accessToken(serverId, origin)
         override fun refreshToken(serverId: String, origin: String): String {
             onRefresh()
