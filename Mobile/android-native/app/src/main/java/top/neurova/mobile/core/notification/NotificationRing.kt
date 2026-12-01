@@ -52,10 +52,25 @@ class NotificationRing(private val capacity: Int = 100) {
     fun snapshot(limit: Int = 20): List<NotificationItem> =
         items.toList().takeLast(limit.coerceIn(1, capacity))
 
+    /**
+     * MOB-D 断线补发：真出队——抽走的条目移出环与去重表（可无限次调用不重发），
+     * 重连成功后由 DeviceBridgeService 调用补发；发送失败经 requeue 回填防丢。
+     */
     @Synchronized
     fun drainPending(limit: Int = 20): List<NotificationItem> {
         val out = items.toList().takeLast(limit.coerceIn(1, capacity))
+        out.forEach { seen.remove(it.id); items.remove(it) }
         return out
+    }
+
+    /** drain 后发送失败的回填（MOB-D：出队语义下的防丢通道） */
+    @Synchronized
+    fun requeue(failed: List<NotificationItem>) {
+        for (it in failed) {
+            if (items.size + 1 > capacity) break
+            if (!seen.add(it.id)) continue
+            items.addLast(it)
+        }
     }
 
     @Volatile

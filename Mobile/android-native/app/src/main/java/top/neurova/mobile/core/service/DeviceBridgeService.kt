@@ -22,6 +22,7 @@ import top.neurova.mobile.core.capability.DeviceCapabilities
 import top.neurova.mobile.core.capability.DeviceCommandDispatcher
 import top.neurova.mobile.core.capability.ScreenExecutors
 import top.neurova.mobile.core.net.MobileWsChannel
+import top.neurova.mobile.core.notification.NotificationEvents
 import top.neurova.mobile.core.notification.NotificationRingHolder
 import top.neurova.mobile.core.protocol.DeviceBridgeEvents
 import top.neurova.mobile.core.push.PushTokenRegistrar
@@ -108,7 +109,11 @@ class DeviceBridgeService : Service() {
             scope.launch {
                 channel.state.collect { state ->
                     // hello 构造收口 AppRuntime.sendDeviceHello（连接/授权变更同一出口）
-                    if (state == MobileWsChannel.State.AUTHED) runtime.sendDeviceHello()
+                    if (state == MobileWsChannel.State.AUTHED) {
+                        // MOB-D：重连成功后补发断线期间积压的通知（发失败的回填防丢）
+                        resendPendingNotifications(runtime)
+                        runtime.sendDeviceHello()
+                    }
                 }
             },
             scope.launch {
@@ -129,6 +134,21 @@ class DeviceBridgeService : Service() {
                     }
             },
         )
+    }
+
+    /**
+     * MOB-D 断线补发：AUTHED 重连成功后抽发送断线期间积压的通知（drain 真出队），
+     * 发送失败回填环防丢；能力关闭时不动（环未授权采集即为空，双保险）。
+     */
+    private fun resendPendingNotifications(runtime: AppRuntime) {
+        val ring = NotificationRingHolder.ring
+        if (!runtime.deviceAuth.isEnabled("notification_read")) return
+        val pending = ring.drainPending(limit = 10)
+        if (pending.isEmpty()) return
+        val frame = NotificationEvents.buildBatchFrame(pending)
+        if (!runtime.ws.sendDeviceFrame(frame)) {
+            ring.requeue(pending)
+        }
     }
 
     private fun updateProgressNotification(action: String, steps: Int) {

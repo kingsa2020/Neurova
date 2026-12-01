@@ -96,6 +96,28 @@ class NotificationRingTest {
         assertTrue(ring.add(item(id = "b", packageName = "com.allowed.app")))
     }
 
+    // ── 断线补发（2026-12-01 MOB-D：drain 真出队语义）──
+
+    @Test
+    fun drainPending_removesDrainedItems() {
+        val ring = NotificationRing(capacity = 5).apply { notificationReadEnabled = true }
+        ring.add(item(id = "n1"))
+        ring.add(item(id = "n2"))
+        val drained = ring.drainPending(limit = 10)
+        assertEquals(listOf("n1", "n2"), drained.map { it.id })
+        assertEquals(0, ring.size())  // 出队即移出，可重复 drain 不重发
+        assertEquals(emptyList<NotificationItem>(), ring.drainPending())
+    }
+
+    @Test
+    fun drainPending_respectsLimitAndKeepsOverflow() {
+        val ring = NotificationRing(capacity = 5).apply { notificationReadEnabled = true }
+        for (i in 1..4) ring.add(item(id = "n$i"))
+        val drained = ring.drainPending(limit = 2)
+        assertEquals(listOf("n3", "n4"), drained.map { it.id })
+        assertEquals(2, ring.size())
+    }
+
     @Test
     fun batchFrame_hasFixedShape() {
         val frame = NotificationEvents.buildBatchFrame(listOf(item(id = "n1")))
