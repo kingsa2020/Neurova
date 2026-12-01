@@ -21,9 +21,9 @@ export interface DeviceActionExecutor {
   execute(payload: Record<string, Object>): Promise<DeviceExecuteOutcome>;
 }
 
-/** 后台不可靠动作（对齐后端 router.BACKGROUND_UNSAFE_ACTIONS） */
+/** 后台不可靠动作（对齐后端 router.BACKGROUND_UNSAFE_ACTIONS；MOB-C 截屏上报补入） */
 export const BACKGROUND_UNSAFE_ACTIONS: string[] =
-  ['open_url', 'open_app', 'clipboard_read', 'screen_observe', 'screen_gesture'];
+  ['open_url', 'open_app', 'clipboard_read', 'screen_observe', 'screen_gesture', 'screen_capture'];
 
 export function okOutcome(data?: Record<string, Object>): DeviceExecuteOutcome {
   const payload: Record<string, Object> =
@@ -50,14 +50,18 @@ interface DeviceErrorPayload {
 export class DeviceBridgeDispatcher {
   private executors: Map<string, DeviceActionExecutor> = new Map();
   private appStateProvider: () => string;
+  private isCapabilityEnabled: (action: string) => boolean;
   private settled: Map<string, Record<string, Object>> = new Map();
   private readonly dedupCapacity: number;
 
   constructor(executors: DeviceActionExecutor[],
               appStateProvider: () => string = (): string => 'foreground',
-              dedupCapacity: number = 128) {
+              dedupCapacity: number = 128,
+              /** MOB-C（审计）：逐能力授权闸——未授权动作 capability_disabled 拒绝 */
+              isCapabilityEnabled: (action: string) => boolean = (): boolean => true) {
     this.appStateProvider = appStateProvider;
     this.dedupCapacity = dedupCapacity;
+    this.isCapabilityEnabled = isCapabilityEnabled;
     for (const executor of executors) {
       this.executors.set(executor.action, executor);
     }
@@ -113,6 +117,11 @@ export class DeviceBridgeDispatcher {
     if (appState !== 'foreground' && BACKGROUND_UNSAFE_ACTIONS.indexOf(action) >= 0) {
       return this.buildResult(commandId, 'error', {},
         'background_unavailable', '该动作在设备后台不可靠，需要回到前台执行');
+    }
+    // MOB-C（审计）：逐能力授权闸——未授权动作 capability_disabled 拒绝
+    if (!this.isCapabilityEnabled(action)) {
+      return this.buildResult(commandId, 'error', {},
+        'capability_disabled', '该能力未在手机端授权');
     }
     const executor = this.executors.get(action);
     if (executor === undefined) {

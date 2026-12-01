@@ -119,5 +119,7 @@ export default class EntryAbility extends UIAbility {
 
   onBackground(): void {
     hilog.info(EntryAbility.DOMAIN, EntryAbility.TAG, '进入后台');
+    // MOB-C：设备桥 app_state 跟随真实前后台（hello 不再恒报 foreground）
+    EventBus.getInstance().emit('app:background', Date.now() as Object);
   }
 }

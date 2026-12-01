@@ -72,6 +72,16 @@
           "abilities": ["EntryAbility"],
           "when": "inuse"
         }
+      },
+      {
+        /* MOB-C/§8.4（审计 P2-25 配套）：截屏上报——用户授权一次后截当前屏供后端
+           多模态模型读图（截屏感知，不落端上 OCR） */
+        "name": "ohos.permission.CUSTOM_SCREEN_CAPTURE",
+        "reason": "$string:reason_screen_capture",
+        "usedScene": {
+          "abilities": ["EntryAbility"],
+          "when": "inuse"
+        }
       }
     ]
   }

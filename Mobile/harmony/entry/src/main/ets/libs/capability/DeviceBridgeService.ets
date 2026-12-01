@@ -1,15 +1,21 @@
 /**
- * 设备桥服务——鸿蒙端装配（2026-11-23 计划卡 H1/H2/H3）。
+ * 设备桥服务——鸿蒙端装配（2026-11-23 计划卡 H1/H2/H3；MOB-C 审计修复）。
  *
  * 应用级常驻：监听总线上的 device:execute / device:cancel 帧 → 派发器执行 →
  * 经 WebSocketAdapter 同一连接回 device:result；ws:connected 时上报
  * device:hello 能力快照。与聊天页解耦——连接生命周期不再跟随页面栈
  * （H1：ChatPage 离页不再断连，本服务即应用级消费方）。
+ *
+ * MOB-C（审计修复）：
+ * - hello 能力快照 = CapabilityAuthStore 已授权 ∩ 可宣称集（不再固定宣称）；
+ * - 派发器接逐能力授权闸（默认全关，未授权动作 capability_disabled 拒绝）；
+ * - screen_capture 截屏上报执行器注册（§8.4，截屏感知走截图不落 OCR）。
  */
 import { common } from '@kit.AbilityKit';
 import { EventBus } from '../bus/EventBus';
 import { WebSocketAdapter } from '../adapters/WebSocketAdapter';
 import { Logger } from '../logger/Logger';
+import { StorageAdapter } from '../adapters/StorageAdapter';
 import { DeviceBridgeDispatcher, DeviceActionExecutor } from './DeviceBridgeDispatcher';
 import {
   ClipboardReadExecutor,
@@ -17,12 +23,10 @@ import {
   DeviceEnvExecutor,
   OpenUrlExecutor,
 } from './DeviceCapabilityExecutors';
+import { ScreenCaptureExecutor } from './ScreenCaptureExecutor';
+import { CapabilityAuthStore } from './CapabilityAuthStore';
 
 const TAG = 'DeviceBridgeService';
-
-/** P0 对外宣称的能力子集（app_list/notification_read 因平台权限不宣称） */
-const CLAIMED_CAPABILITIES: string[] =
-  ['open_url', 'clipboard_read', 'clipboard_write', 'device_env'];
 
 export class DeviceBridgeService {
   private static instance?: DeviceBridgeService;
@@ -30,8 +34,11 @@ export class DeviceBridgeService {
   private bus: EventBus = EventBus.getInstance();
   private ws: WebSocketAdapter = WebSocketAdapter.getInstance();
   private dispatcher?: DeviceBridgeDispatcher;
+  private authStore?: CapabilityAuthStore;
   private executeHandler?: (data: Object) => void;
   private connectedHandler?: (data: Object) => void;
+  private foregroundHandler?: (data: Object) => void;
+  private backgroundHandler?: (data: Object) => void;
 
   private constructor() {
   }
@@ -48,13 +55,26 @@ export class DeviceBridgeService {
     if (this.dispatcher !== undefined) {
       return;
     }
+    const storage = StorageAdapter.getInstance();
+    // MOB-C：能力授权仓（preferences 持久化，默认全关）
+    this.authStore = new CapabilityAuthStore(
+      (key: string, value: string) => { storage.set(key, value); },
+      (key: string) => { return storage.get(key, ''); },
+    );
     const executors: DeviceActionExecutor[] = [
       new OpenUrlExecutor(context),
       new ClipboardReadExecutor(),
       new ClipboardWriteExecutor(),
       new DeviceEnvExecutor(),
+      // §8.4：截屏感知（截屏执行器在能力未授权时由派发器闸拒绝）
+      new ScreenCaptureExecutor(context),
     ];
-    this.dispatcher = new DeviceBridgeDispatcher(executors);
+    this.dispatcher = new DeviceBridgeDispatcher(
+      executors,
+      (): string => this.appState(),
+      128,
+      (action: string): boolean => this.authStore !== undefined && this.authStore.isEnabled(action),
+    );
 
     this.connectedHandler = (_data: Object) => {
       this.sendHello();
@@ -62,9 +82,31 @@ export class DeviceBridgeService {
     this.executeHandler = (data: Object) => {
       this.handleFrame(data as Record<string, Object>);
     };
+    // MOB-C：hello 恒报 foreground 的修复——app_state 跟随真实前后台
+    this.foregroundHandler = (_data: Object) => {
+      this.appIsForeground = true;
+    };
+    this.backgroundHandler = (_data: Object) => {
+      this.appIsForeground = false;
+    };
     this.bus.on('ws:connected', this.connectedHandler);
     this.bus.on('device:execute', this.executeHandler);
-    this.logger.info(TAG, '设备桥服务已装配');
+    this.bus.on('app:foreground', this.foregroundHandler);
+    this.bus.on('app:background', this.backgroundHandler);
+    this.logger.info(TAG, '设备桥服务已装配（MOB-C 能力闸 + 截屏上报）');
+  }
+
+  /** app_state 真实状态（MOB-C 审计修复） */
+  private appIsForeground: boolean = true;
+  private appState(): string {
+    return this.appIsForeground ? 'foreground' : 'background';
+  }
+
+  /** 授权变更后重报 hello（能力快照与真实授权对齐） */
+  reportCapabilitiesChanged(): void {
+    if (this.authStore !== undefined) {
+      this.sendHello();
+    }
   }
 
   private handleFrame(frame: Record<string, Object>): void {
@@ -82,14 +124,15 @@ export class DeviceBridgeService {
   }
 
   private sendHello(): void {
+    const capabilities = this.authStore !== undefined ? this.authStore.claimedCapabilities() : [];
     const hello: Record<string, Object> = {
       'type': 'device:hello',
       'platform': 'harmony',
       'protocol_version': 1,
-      'capabilities': CLAIMED_CAPABILITIES,
-      'app_state': 'foreground',
+      'capabilities': capabilities,
+      'app_state': this.appState(),
     };
     this.ws.send(JSON.stringify(hello));
-    this.logger.info(TAG, 'device:hello 已上报');
+    this.logger.info(TAG, `device:hello 已上报 (capabilities=${capabilities.join(',')})`);
   }
 }

@@ -7,6 +7,7 @@
     { "name": "reason_network_info", "value": "检测网络连接状态" },
     { "name": "reason_camera", "value": "扫码配对功能" },
     { "name": "reason_microphone", "value": "语音输入" },
+    { "name": "reason_screen_capture", "value": "设备桥截屏感知：远程任务需要查看屏幕内容时经授权截取（内容仅发送至用户所选的后端服务）" },
     { "name": "app_name", "value": "Neurova" },
     { "name": "login_title", "value": "登录" },
     { "name": "login_username", "value": "用户名" },
