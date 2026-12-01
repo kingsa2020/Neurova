@@ -331,6 +331,8 @@ export default {
     setupTitle: '관리자 계정 초기 설정',
     setupHint: '시스템의 첫 번째 계정이며 관리자 권한이 부여됩니다',
     setupSubmit: '관리자 계정 만들기',
+    setupBootstrapToken: '부트스트랩 토큰',
+    setupBootstrapTokenHint: '서버 배포(NAS/공개) 시 필수: 설정 마법사에 표시된 토큰 입력; 데스크톱은 비워 두기',
     registerFailed: '등록 실패',
     backendStarting: '백엔드가 시작 중입니다. 몇 초 후 다시 시도해 주세요',
     backendFailed: '백엔드 시작에 실패했습니다. 설치 폴더의 backend/logs/를 확인하거나 지원팀에 문의하세요',

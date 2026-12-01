@@ -14,8 +14,9 @@ export const authAPI = {
   /**
    * First-install admin registration (no email, no verification code).
    * Backend assigns admin role when no user exists yet.
+   * bootstrapToken: 服务端部署（P1-2 门）必填的引导令牌；桌面单机留空。
    */
-  setupRegister: (data: { username: string; password: string }) =>
+  setupRegister: (data: { username: string; password: string; bootstrap_token?: string }) =>
     api.post<
       ApiResponse<{ user_id: string; username: string; access_token: string; refresh_token: string }>
     >('/auth/register', data),

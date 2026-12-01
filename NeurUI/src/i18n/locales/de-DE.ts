@@ -331,6 +331,8 @@ export default {
     setupTitle: 'Administratorkonto einrichten',
     setupHint: 'Dies ist das erste Konto und erhält Administratorrechte',
     setupSubmit: 'Administratorkonto erstellen',
+    setupBootstrapToken: 'Bootstrap-Token',
+    setupBootstrapTokenHint: 'Für Server-Installationen (NAS/öffentlich): den im Setup-Assistenten angezeigten Token eingeben; auf dem Desktop leer lassen',
     registerFailed: 'Registrierung fehlgeschlagen',
     backendStarting: 'Das Backend startet gerade — bitte warten Sie einige Sekunden und versuchen es erneut',
     backendFailed: 'Backend-Start fehlgeschlagen. Bitte prüfen Sie backend/logs/ im Installationsordner oder wenden Sie sich an den Support',

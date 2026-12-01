@@ -187,4 +187,43 @@ describe('LoginPage 首启向导', () => {
     expect(wrapper.find('.ant-alert').text()).to.include('用户名已存在')
     expect(pushMock).not.toHaveBeenCalled()
   })
+
+  it('引导令牌：填写时随注册透传（服务端部署 P1-2 门），空则不带键', async () => {
+    vi.mocked(authAPI.setupStatus).mockResolvedValue(needsSetupTrue as any)
+    vi.mocked(authAPI.setupRegister).mockResolvedValue({
+      code: 0,
+      message: 'ok',
+      data: { user_id: '1', username: 'founder', access_token: 'tok', refresh_token: 'ref' },
+    } as any)
+    vi.mocked(authAPI.getCurrentUser).mockResolvedValue({
+      code: 0,
+      message: 'ok',
+      data: { user_id: '1', username: 'founder', role: 'admin' },
+    } as any)
+
+    const wrapper = mountPage()
+    await flushPromises()
+    // 首启向导 4 输入：用户名/密码/确认/引导令牌
+    const inputs = wrapper.findAll('input')
+    await inputs[0].setValue('founder')
+    await inputs[1].setValue('Str0ng!Pass')
+    await inputs[2].setValue('Str0ng!Pass')
+    await inputs[3].setValue('tok-from-fpk-wizard')
+    await wrapper.findAll('.glass-btn')[0].trigger('click')
+    await flushPromises()
+
+    expect(authAPI.setupRegister).toHaveBeenCalledWith({
+      username: 'founder',
+      password: 'Str0ng!Pass',
+      bootstrap_token: 'tok-from-fpk-wizard',
+    })
+
+    // 空令牌 → 不带键（桌面单机形态）
+    const wrapper2 = mountPage()
+    await flushPromises()
+    await fillWizard(wrapper2, 'founder', 'Str0ng!Pass', 'Str0ng!Pass')
+    await wrapper2.findAll('.glass-btn')[0].trigger('click')
+    await flushPromises()
+    expect(authAPI.setupRegister).toHaveBeenLastCalledWith({ username: 'founder', password: 'Str0ng!Pass' })
+  })
 })

@@ -334,6 +334,8 @@ export default {
     setupTitle: '初始化管理员账号',
     setupHint: '这是系统的第一个账号，将拥有管理员权限',
     setupSubmit: '创建管理员账号',
+    setupBootstrapToken: '引导令牌',
+    setupBootstrapTokenHint: '服务端部署（NAS/公网）需填安装向导展示的引导令牌；桌面单机留空',
     registerFailed: '注册失败',
     backendStarting: '后端服务正在启动，请稍候几秒后重试',
     backendFailed: '后端服务启动失败。请查看安装目录 backend/logs/，或联系支持',

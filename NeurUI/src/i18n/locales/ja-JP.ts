@@ -331,6 +331,8 @@ export default {
     setupTitle: '管理者アカウントの初期設定',
     setupHint: 'システムの最初のアカウントで、管理者権限が付与されます',
     setupSubmit: '管理者アカウントを作成',
+    setupBootstrapToken: 'ブートストラップトークン',
+    setupBootstrapTokenHint: 'サーバー導入（NAS/公開）では必須：セットアップウィザードの表示トークンを入力；デスクトップは空のまま',
     registerFailed: '登録に失敗しました',
     backendStarting: 'バックエンドを起動中です。数秒待ってから再試行してください',
     backendFailed: 'バックエンドの起動に失敗しました。インストールフォルダの backend/logs/ を確認するか、サポートまでご連絡ください',

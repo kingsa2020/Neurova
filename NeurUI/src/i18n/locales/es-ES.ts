@@ -331,6 +331,8 @@ export default {
     setupTitle: 'Configurar cuenta de administrador',
     setupHint: 'Esta es la primera cuenta y tendrá privilegios de administrador',
     setupSubmit: 'Crear cuenta de administrador',
+    setupBootstrapToken: 'Token de arranque',
+    setupBootstrapTokenHint: 'Requerido en despliegues de servidor (NAS/público): introduzca el token mostrado por el asistente; vacío en escritorio',
     registerFailed: 'Error de registro',
     backendStarting: 'El backend se está iniciando: espere unos segundos e inténtelo de nuevo',
     backendFailed: 'Error al iniciar el backend. Consulte backend/logs/ en la carpeta de instalación o contacte con soporte',

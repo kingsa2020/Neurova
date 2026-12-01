@@ -83,6 +83,17 @@
             />
           </a-form-item>
 
+          <!-- 引导令牌（可选）：服务端部署（NAS/公网）首账号注册必填，
+               由安装向导生成并展示；桌面单机留空 -->
+          <a-form-item :label="t('auth.setupBootstrapToken')" name="bootstrapToken">
+            <GlassInput
+              v-model:model-value="setupForm.bootstrapToken"
+              :placeholder="t('auth.setupBootstrapTokenHint')"
+              autocomplete="off"
+              @update:model-value="setupForm.bootstrapToken = $event"
+            />
+          </a-form-item>
+
           <a-alert
             v-if="error"
             :message="error"
@@ -271,6 +282,7 @@ const setupForm = reactive({
   username: '',
   password: '',
   confirmPassword: '',
+  bootstrapToken: '',
 })
 
 const loading = ref(false)
@@ -330,6 +342,7 @@ async function handleSetup() {
     const res = (await authAPI.setupRegister({
       username: setupForm.username.trim(),
       password: setupForm.password,
+      bootstrap_token: setupForm.bootstrapToken.trim() || undefined,
     })) as any
     const data = res?.data ?? res
     if (data?.access_token) {

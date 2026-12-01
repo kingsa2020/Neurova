@@ -331,6 +331,8 @@ export default {
     setupTitle: 'Set Up Admin Account',
     setupHint: 'This is the first account and will have administrator privileges',
     setupSubmit: 'Create Admin Account',
+    setupBootstrapToken: 'Bootstrap Token',
+    setupBootstrapTokenHint: 'Required for server deployments (NAS/public): enter the token shown by the setup wizard; leave empty for desktop',
     registerFailed: 'Registration failed',
     backendStarting: 'Backend is starting up — please wait a few seconds and try again',
     backendFailed: 'Backend failed to start. Check backend/logs/ in the install folder, or contact support',

@@ -331,6 +331,8 @@ export default {
     setupTitle: 'Configurer le compte administrateur',
     setupHint: 'Il s\'agit du premier compte et disposera des privilèges d\'administrateur',
     setupSubmit: 'Créer le compte administrateur',
+    setupBootstrapToken: 'Jeton d\'amorçage',
+    setupBootstrapTokenHint: 'Requis pour les déploiements serveur (NAS/public) : saisissez le jeton affiché par l\'assistant ; vide en local',
     registerFailed: 'Échec de l\'inscription',
     backendStarting: 'Le backend démarre — patientez quelques secondes puis réessayez',
     backendFailed: 'Échec du démarrage du backend. Consultez backend/logs/ dans le dossier d\'installation ou contactez le support',

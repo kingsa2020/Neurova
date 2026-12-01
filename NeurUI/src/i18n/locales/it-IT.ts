@@ -331,6 +331,8 @@ export default {
     setupTitle: 'Configura account amministratore',
     setupHint: 'Questo è il primo account e avrà privilegi di amministratore',
     setupSubmit: 'Crea account amministratore',
+    setupBootstrapToken: 'Token di bootstrap',
+    setupBootstrapTokenHint: 'Richiesto per distribuzioni server (NAS/pubblico): inserire il token mostrato dalla procedura guidata; vuoto su desktop',
     registerFailed: 'Registrazione non riuscita',
     backendStarting: 'Il backend è in avvio — attendere alcuni secondi e riprovare',
     backendFailed: 'Avvio del backend non riuscito. Consultare backend/logs/ nella cartella di installazione o contattare l\'assistenza',
