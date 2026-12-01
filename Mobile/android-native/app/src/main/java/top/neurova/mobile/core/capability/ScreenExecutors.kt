@@ -8,6 +8,7 @@ import top.neurova.mobile.core.accessibility.ExecutorGate
 import top.neurova.mobile.core.accessibility.GesturePlan
 import top.neurova.mobile.core.accessibility.GesturePlanner
 import top.neurova.mobile.core.accessibility.NodeProjector
+import top.neurova.mobile.core.accessibility.ScreenQuality
 
 /**
  * 屏幕执行器（2026-11-23 计划卡 A4 的能力层出口）：
@@ -20,6 +21,14 @@ import top.neurova.mobile.core.accessibility.NodeProjector
 object ScreenExecutors {
 
     val gate = ExecutorGate()
+
+    /**
+     * V2 截图兜底采集器：框架胶水（MediaProjection PixelCopy 等）注入这里，
+     * 使兜底判定可 JVM 单测。capture 返回 null 表示采集不可用（未授权/已停）。
+     */
+    fun interface ScreenCaptureProvider {
+        fun capture(): ByteArray?
+    }
 
     private class GateCheck(val service: ExecutorAccessibilityService?, val refusal: ExecuteOutcome?)
 
@@ -38,7 +47,9 @@ object ScreenExecutors {
         return GateCheck(service, null)
     }
 
-    class ScreenObserveExecutor : DeviceActionExecutor {
+    class ScreenObserveExecutor(
+        private val capture: ScreenCaptureProvider? = null,
+    ) : DeviceActionExecutor {
         override val action = "screen_observe"
 
         override suspend fun execute(payload: JsonObject): ExecuteOutcome {
@@ -46,6 +57,26 @@ object ScreenExecutors {
             val service = check.service
             if (service == null) return check.refusal ?: ExecuteOutcome.error("executor_error", "未武装")
             val projection = service.snapshot()
+            // V2 截图兜底（Mika TreeQuality 同款策略）：无障碍树不够用时补截图
+            if (ScreenQuality.isUsable(projection).not() && capture != null) {
+                val bytes = try {
+                    capture.capture()
+                } catch (e: Exception) {
+                    null
+                }
+                if (bytes != null) {
+                    val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+                    return ExecuteOutcome.ok(
+                        JsonObject(
+                            NodeProjector.toPayload(projection)
+                                .toMutableMap().apply {
+                                    put("screenshot_b64", kotlinx.serialization.json.JsonPrimitive(b64))
+                                    put("fallback", kotlinx.serialization.json.JsonPrimitive("capture"))
+                                },
+                        ),
+                    )
+                }
+            }
             return ExecuteOutcome.ok(NodeProjector.toPayload(projection))
         }
     }

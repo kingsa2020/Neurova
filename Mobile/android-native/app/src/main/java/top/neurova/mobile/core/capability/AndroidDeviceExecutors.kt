@@ -30,7 +30,8 @@ object AndroidDeviceExecutors {
         ClipboardWriteExecutor(context),
         AppListExecutor(context),
         DeviceEnvExecutor(context),
-        ScreenExecutors.ScreenObserveExecutor(),
+        // V2：读屏不够用时截图兜底（MediaProjection 授权前 capture 返回 null）
+        ScreenExecutors.ScreenObserveExecutor(MediaProjectionScreenCapture(context)),
         ScreenExecutors.ScreenGestureExecutor(),
         top.neurova.mobile.core.notification.NotificationReadExecutor(),
     )
