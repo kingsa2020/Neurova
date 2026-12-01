@@ -40,6 +40,18 @@ describe('审计日志批量删除接线', () => {
     expect(source).toContain('await fetchAudit()')
   })
 
+  it('okButtonProps 必须 v-bind 绑定（静态字符串触发 prop 类型警告）', () => {
+    // kebab 属性写字符串值 = 把 "{ danger: true }" 原样传给 prop（Expected
+    // Object, got String）；必须 :ok-button-props 绑定对象。
+    // 行级判定：不得存在「行首无冒号」的 ok-button-props 静态写法
+    const lines = source.split('\n')
+    const staticForm = lines.filter(
+      (ln) => /^\s*ok-button-props=/.test(ln) && !/^\s*:ok-button-props=/.test(ln),
+    )
+    expect(staticForm, `静态写法（缺 v-bind）: ${staticForm.join(' | ')}`).toEqual([])
+    expect(source).toMatch(/:ok-button-props="\{ danger: true \}"/)
+  })
+
   it('db_id 由后端列表投影带出（寻址键在前端不手拼）', () => {
     expect(source).toMatch(/data\?\.items/)
   })

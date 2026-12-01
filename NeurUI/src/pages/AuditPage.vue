@@ -42,7 +42,7 @@
             :title="t('audit.batchDeleteConfirm', { count: selectedRowKeys.length })"
             :ok-text="t('common.confirm')"
             :cancel-text="t('common.cancel')"
-            ok-button-props="{ danger: true }"
+            :ok-button-props="{ danger: true }"
             @confirm="batchDelete"
           >
             <GlassButton
@@ -113,7 +113,7 @@
             :title="t('lineage.batchDeleteConfirm', { count: lineageSelected.length })"
             :ok-text="t('common.confirm')"
             :cancel-text="t('common.cancel')"
-            ok-button-props="{ danger: true }"
+            :ok-button-props="{ danger: true }"
             @confirm="batchDeleteLineage"
           >
             <GlassButton
