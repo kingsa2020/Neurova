@@ -27,11 +27,12 @@ import os
 import re
 import threading
 from contextlib import contextmanager
-from typing import Any, NamedTuple, Optional, Tuple
+from typing import Any, Dict, NamedTuple, Optional, Tuple
 
 from neurova.core.identity_context import get_request_user_id
 from neurova.core.logger import get_logger
 from neurova.security.audit_logger import AuditEventType, AuditSeverity, log_audit
+from neurova.security.sensitive_info import SENSITIVE_RULES, SUMMARY_RULES
 
 logger = get_logger(__name__)
 
@@ -65,6 +66,14 @@ VALID_ADMISSION_POLICIES: Tuple[str, ...] = (
     POLICY_DISABLED,
 )
 
+WRITE_ALLOW = "allow"
+WRITE_PENDING = "pending"
+WRITE_BLOCK = "block"
+WRITE_REDACT = "redact"
+VALID_WRITE_ACTIONS: Tuple[str, ...] = (
+    WRITE_ALLOW, WRITE_PENDING, WRITE_BLOCK, WRITE_REDACT,
+)
+
 #: installMemoryAdmission 的幂等标记属性名
 ADMISSION_MARKER_ATTR = "_memoryAdmissionGated"
 
@@ -80,37 +89,33 @@ class SensitivePattern(NamedTuple):
     regex: "re.Pattern[str]"
 
 
-_SENSITIVE_PATTERN_SPEC: Tuple[Tuple[str, str], ...] = (
-    # PEM 私钥（RSA/EC/OPENSSH/PGP/DSA 等）
-    ("privateKeyPem", r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
-    # Anthropic 样式 key（先于通用 sk- 命名，便于解释）
-    ("anthropicKey", r"\bsk-ant-[A-Za-z0-9_-]{8,}\b"),
-    # OpenAI 样式 key（含 sk-proj-/sk-svcacct-/sk-admin- 前缀；假样式 sk-test-fake-123 亦命中）
-    ("openaiStyleKey", r"\bsk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{8,}\b"),
-    # GitHub token（ghp_/gho_/ghu_/ghs_/ghr_）
-    ("githubToken", r"\bgh[pousr]_[A-Za-z0-9]{16,}\b"),
-    # AWS Access Key ID
-    ("awsAccessKeyId", r"\bAKIA[0-9A-Z]{16}\b"),
-    # Slack token（xoxb-/xoxa-/xoxp-/xoxr-/xoxs-）
-    ("slackToken", r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"),
-    # JWT 三段式
-    ("jwtCredential", r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\b"),
-    # Bearer 凭据
-    ("bearerToken", r"\b[Bb]earer\s+[A-Za-z0-9._~+/=-]{16,}\b"),
-    # 键值式凭据赋值（password=xxx / api-key: xxx / client_secret=xxx 等）
-    (
-        "credentialAssignment",
-        r"\b(?:api[_-]?key|apikey|access[_-]?token|auth[_-]?token|secret[_-]?key"
-        r"|client[_-]?secret|private[_-]?key|password|passwd|pwd)\b\s*[:=]\s*[^\s]{3,}",
-    ),
-    # 中文凭据标签（密码：xxx / 密钥是 xxx / 访问令牌：xxx 等）
-    ("credentialAssignmentCn", r"(?:密码|口令|密钥|秘钥|访问令牌)\s*[:：是]\s*[^\s]{3,}"),
-)
+_LEGACY_RULE_NAMES = {
+    "bearer_literal": "bearerToken",
+    "secret_literal": "openaiStyleKey",
+    "github_token": "githubToken",
+    "neurova_key_literal": "neurovaKeyLiteral",
+    "slack_bot_token": "slackToken",
+    "slack_app_token": "slackAppToken",
+    "notion_token": "notionToken",
+    "aws_access_key_id": "awsAccessKeyId",
+    "private_key_pem": "privateKeyPem",
+    "connection_string": "connectionString",
+    "jwt_credential": "jwtCredential",
+    "password": "credentialAssignment",
+    "api_key": "credentialAssignment",
+    "token": "credentialAssignment",
+    "credential_assignment_cn": "credentialAssignmentCn",
+}
 
-#: 敏感信息模式族（本模块唯一正则集中地；写入前拦截逐条匹配，首条命中即报）
+# S7 只做凭据类投影；正则与脱敏引擎仍归 security.sensitive_info 单源。
+_secretRuleNames = {rule.name for rule in SUMMARY_RULES}
 SENSITIVE_KEY_PATTERNS: Tuple[SensitivePattern, ...] = tuple(
-    SensitivePattern(ruleName=name, regex=re.compile(pattern))
-    for name, pattern in _SENSITIVE_PATTERN_SPEC
+    SensitivePattern(
+        ruleName=_LEGACY_RULE_NAMES.get(rule.name, rule.name),
+        regex=rule.pattern,
+    )
+    for rule in SENSITIVE_RULES
+    if rule.name in _secretRuleNames
 )
 
 # ──────────────────────────────────────────────────────────────
@@ -185,6 +190,94 @@ def screenMemoryContent(content: str) -> Optional[SensitiveHit]:
     return None
 
 
+def redactMemorySecrets(content: str) -> str:
+    """按唯一 S7 规则表改写凭据；PII 不在此列，交人工审阅。"""
+    text = str(content or "")
+    for pattern in SENSITIVE_KEY_PATTERNS:
+        text = pattern.regex.sub(f"[REDACTED:{pattern.ruleName}]", text)
+    return text
+
+
+def sanitizeMemoryPayload(value: Any, *, origin: str = "") -> Tuple[bool, Any]:
+    """递归净化待落盘载荷；pending/block 任一字符串即整包拒绝。"""
+    if isinstance(value, str):
+        decision = decideMemoryWrite(value, origin=origin)
+        if decision.action not in (WRITE_ALLOW, WRITE_REDACT):
+            return False, None
+        return True, decision.content
+    if isinstance(value, dict):
+        out = {}
+        for key, item in value.items():
+            safeKey, sanitizedKey = sanitizeMemoryPayload(key, origin=origin)
+            if not safeKey:
+                return False, None
+            safe, sanitized = sanitizeMemoryPayload(item, origin=origin)
+            if not safe:
+                return False, None
+            out[sanitizedKey] = sanitized
+        return True, out
+    if isinstance(value, (list, tuple)):
+        out = []
+        for item in value:
+            safe, sanitized = sanitizeMemoryPayload(item, origin=origin)
+            if not safe:
+                return False, None
+            out.append(sanitized)
+        return True, out
+    return True, value
+
+
+def memoryWriteAction() -> str:
+    from neurova.cognitive_layers.memory_layer.security import memory_write_action
+
+    return memory_write_action()
+
+
+def _piiHit(content: str) -> Optional[SensitiveHit]:
+    from neurova.security.sensitive_info import PII_RULES, detectSensitive
+
+    findings = detectSensitive(content, rules=PII_RULES)
+    if not findings:
+        return None
+    finding = findings[0]
+    return SensitiveHit(finding.rule.name, finding.evidence)
+
+
+class MemoryWriteDecision(NamedTuple):
+    action: str
+    content: Any
+    hit: Optional[SensitiveHit] = None
+
+
+def decideMemoryWrite(content: Any, *, origin: str = "") -> MemoryWriteDecision:
+    """四态决策单源：allow/pending/block/redact；不产生副作用。"""
+    text = content if isinstance(content, str) else ("" if content is None else str(content))
+    policy = currentAdmissionPolicy()
+    if policy == POLICY_DISABLED:
+        return MemoryWriteDecision(WRITE_ALLOW, content)
+    if memoryWriteAction() != "redact":
+        hit = screenMemoryContent(text)
+        if hit is None:
+            return MemoryWriteDecision(WRITE_ALLOW, content)
+        if _releaseTokenActive() or policy == POLICY_AUDIT_ONLY:
+            return MemoryWriteDecision(WRITE_ALLOW, content, hit)
+        return MemoryWriteDecision(WRITE_BLOCK, content, hit)
+
+    hit = screenMemoryContent(text)
+    if hit is not None:
+        if _releaseTokenActive():
+            return MemoryWriteDecision(WRITE_ALLOW, content, hit)
+        if hit.ruleName == "privateKeyPem":
+            return MemoryWriteDecision(WRITE_BLOCK, content, hit)
+        return MemoryWriteDecision(WRITE_REDACT, redactMemorySecrets(text), hit)
+    pii = _piiHit(text)
+    if pii is not None:
+        if _releaseTokenActive():
+            return MemoryWriteDecision(WRITE_ALLOW, content, pii)
+        return MemoryWriteDecision(WRITE_PENDING, content, pii)
+    return MemoryWriteDecision(WRITE_ALLOW, content)
+
+
 # ──────────────────────────────────────────────────────────────
 # 策略（放行通道）与计数
 # ──────────────────────────────────────────────────────────────
@@ -207,6 +300,8 @@ _counters = {
     "auditOnlyPassed": 0,
     "auditWriteFailures": 0,
     "releasedSensitiveWrites": 0,
+    "redacted": 0,
+    "pending": 0,
 }
 _countersLock = threading.Lock()
 
@@ -246,14 +341,23 @@ def _bumpCounter(name: str) -> None:
 # ──────────────────────────────────────────────────────────────
 
 
-def _recordRejectionAudit(hit: SensitiveHit, contentLength: int, origin: str, policy: str) -> None:
+def _recordRejectionAudit(
+    hit: SensitiveHit, contentLength: int, origin: str, policy: str,
+    *, action: str = WRITE_BLOCK, scope: Optional[tuple] = None,
+) -> None:
     """拒收/放行留痕写入审计单源；写失败降级为错误日志+计数，绝不阻断主流程。"""
+    scopeValues = tuple(str(value or "") for value in (scope or ("", "", "", "")))
     details = {
         "rule": hit.ruleName,
         "excerpt": hit.redactedExcerpt,
         "contentLength": contentLength,
         "origin": origin,
         "policy": policy,
+        "action": action,
+        "agent_id": scopeValues[0],
+        "neuser_id": scopeValues[1],
+        "user_id": scopeValues[2],
+        "chat_scope": scopeValues[3],
     }
     try:
         ok = log_audit(
@@ -318,45 +422,85 @@ class MemoryAdmissionRejected(RuntimeError):
         )
 
 
-def enforceMemoryAdmission(content: Any, *, origin: str = "") -> Any:
-    """写入前强制闸：敏感命中按策略处置，通过则原样返回 content。
+class MemoryAdmissionPending(RuntimeError):
+    """敏感内容已转入人工审阅；主库未写入。"""
 
-    - enforce（默认）：审计留痕 + 拒收（抛 MemoryAdmissionRejected）；
-    - audit：审计留痕 + 放行（计数 auditOnlyPassed，不静默）；
-    - off：紧急开关，debug 日志后放行（不留审计）。
-    """
+    def __init__(self, pending_id: str, rule_name: str):
+        self.pending_id = pending_id
+        self.rule_name = rule_name
+        super().__init__(f"记忆准入待审（规则 {rule_name}）：pending_id={pending_id}")
+
+
+def sanitizeMemoryMetadata(metadata: Any, *, origin: str = "") -> Optional[Dict[str, Any]]:
+    """净化记忆 metadata；含待审或拒收信息时整条写入显式拒绝。"""
+    if metadata is None:
+        return None
+    safe, sanitized = sanitizeMemoryPayload(metadata, origin=origin)
+    if not safe:
+        raise MemoryAdmissionRejected(SensitiveHit(
+            "metadataPayload", "记忆 metadata 含待审或拒收敏感信息",
+        ))
+    return sanitized
+
+
+def _queuePending(content: str, hit: SensitiveHit, origin: str, scope: Optional[tuple]) -> str:
+    from neurova.memory.pending_memory import get_pending_memory_store
+
+    scopeValues = tuple(str(value or "") for value in (scope or ("default", "default", str(get_request_user_id() or "default"), "direct")))
+    record = get_pending_memory_store().propose(
+        content=content,
+        category="general",
+        memory_type="semantic",
+        source_sentence="",
+        proposed_by=scopeValues[2],
+        scope=scopeValues,
+        sensitive_rule=hit.ruleName,
+    )
+    return str(record.get("id") or "")
+
+
+def enforceMemoryAdmission(
+    content: Any, *, origin: str = "", scope: Optional[tuple] = None,
+) -> Any:
+    """写入前强制闸：按四态决策改写、拒收或转人工审阅。"""
     text = content if isinstance(content, str) else ("" if content is None else str(content))
-    policy = currentAdmissionPolicy()
-    if policy == POLICY_DISABLED:
-        logger.debug("记忆准入已关闭（off），放行本次写入：origin=%s", origin)
-        return content
-    hit = screenMemoryContent(text)
-    if hit is None:
-        return content
+    decision = decideMemoryWrite(content, origin=origin)
+    if decision.action == WRITE_ALLOW:
+        if decision.hit is not None:
+            _bumpCounter("sensitiveHits")
+            _recordRejectionAudit(
+                decision.hit, len(text), origin, currentAdmissionPolicy(),
+                action=WRITE_ALLOW, scope=scope,
+            )
+            if _releaseTokenActive():
+                _bumpCounter("releasedSensitiveWrites")
+            elif currentAdmissionPolicy() == POLICY_AUDIT_ONLY:
+                _bumpCounter("auditOnlyPassed")
+        return decision.content
+    if decision.hit is None:
+        return decision.content
     _bumpCounter("sensitiveHits")
-    _recordRejectionAudit(hit, len(text), origin, policy)
-    if _releaseTokenActive():
-        # S16 人工审阅接通：显式放行作用域内的敏感写入（留痕后放行，不静默）
-        _bumpCounter("releasedSensitiveWrites")
+    _recordRejectionAudit(
+        decision.hit, len(text), origin, currentAdmissionPolicy(),
+        action=decision.action, scope=scope,
+    )
+    if decision.action == WRITE_REDACT:
+        _bumpCounter("redacted")
         logger.warning(
-            "记忆准入人工放行：rule=%s origin=%s excerpt=%s（人工显式决定，留痕）",
-            hit.ruleName,
-            origin,
-            hit.redactedExcerpt,
+            "记忆准入脱敏：rule=%s origin=%s policy=%s",
+            decision.hit.ruleName, origin, currentAdmissionPolicy(),
         )
-        return content
+        return decision.content
+    if decision.action == WRITE_PENDING:
+        pending_id = _queuePending(decision.content, decision.hit, origin, scope)
+        _bumpCounter("pending")
+        raise MemoryAdmissionPending(pending_id, decision.hit.ruleName)
+    _bumpCounter("rejected")
     logger.warning(
         "记忆准入拒收：rule=%s origin=%s policy=%s excerpt=%s",
-        hit.ruleName,
-        origin,
-        policy,
-        hit.redactedExcerpt,
+        decision.hit.ruleName, origin, currentAdmissionPolicy(), decision.hit.redactedExcerpt,
     )
-    if policy == POLICY_AUDIT_ONLY:
-        _bumpCounter("auditOnlyPassed")
-        return content
-    _bumpCounter("rejected")
-    raise MemoryAdmissionRejected(hit)
+    raise MemoryAdmissionRejected(decision.hit)
 
 
 # ──────────────────────────────────────────────────────────────
@@ -374,6 +518,12 @@ def _extractRememberContent(args: tuple, kwargs: dict) -> Any:
     return ""
 
 
+def _extractRememberMetadata(args: tuple, kwargs: dict) -> Dict[str, Any]:
+    if isinstance(kwargs.get("metadata"), dict):
+        return kwargs["metadata"]
+    return args[5] if len(args) > 5 and isinstance(args[5], dict) else {}
+
+
 def installMemoryAdmission(memoryManager: Any) -> Any:
     """给 memory_manager 的 remember 写入口包一层准入闸（幂等，原地包装）。
 
@@ -388,10 +538,27 @@ def installMemoryAdmission(memoryManager: Any) -> Any:
     originalRemember = memoryManager.remember
 
     def gatedRemember(*args, **kwargs):
-        enforceMemoryAdmission(
-            _extractRememberContent(args, kwargs),
-            origin="memory_manager.remember",
+        from neurova.collaboration.memory_scope import scope_from_metadata
+
+        neuser_id, user_id = "default", "default"
+        if hasattr(memoryManager, "memoryScope"):
+            neuser_id, user_id = memoryManager.memoryScope()
+        scope = (
+            str(getattr(memoryManager, "_agent_id", "default") or "default"),
+            str(neuser_id or "default"), str(user_id or "default"),
+            scope_from_metadata(_extractRememberMetadata(args, kwargs)),
         )
+        content = enforceMemoryAdmission(
+            _extractRememberContent(args, kwargs),
+            origin="memory_manager.remember", scope=scope,
+        )
+        if "content" in kwargs:
+            kwargs["content"] = content
+        else:
+            for index, arg in enumerate(args):
+                if isinstance(arg, str):
+                    args = args[:index] + (content,) + args[index + 1:]
+                    break
         return originalRemember(*args, **kwargs)
 
     try:

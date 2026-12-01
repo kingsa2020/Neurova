@@ -53,13 +53,12 @@ def test_supersededBasedOnFlagged(tmp_path):
     sa.setStandingGate(True)
     src = m.remember(content="客服热线是 400-800-1234", memory_type="episodic")
     sa.upsertStandingAnswer(m, "客服热线", "400-800-1234", [src], now=NOW)
-    # 模拟 S16 世代失效：lifecycle=forgotten + status=superseded（与 lineage
-    # 三写点的落盘形态一致）
+    # 模拟 S16 世代失效：lifecycle=forgotten + memoryDiscipline.status=superseded
     mem = m._memories.get(src)
     mem.lifecycle_stage = __import__(
         "neurova.cognitive_layers.memory_layer.models", fromlist=["LifecycleStage"]
     ).LifecycleStage.FORGOTTEN
-    mem.metadata["status"] = "superseded"
+    mem.metadata["memoryDiscipline"] = {"status": "superseded"}
     m._persist_memory(mem)
     health = sa.standingAnswerHealth(m, "客服热线")
     sa.setStandingGate(False)

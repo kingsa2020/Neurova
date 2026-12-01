@@ -17,6 +17,7 @@ mem_core.py:376 的契约注释宣称 agent 拥有这些组件——装配缺失
    门控，默认关。
 """
 
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -85,7 +86,11 @@ class TestStep995SignatureAlignment:
         vc = MagicMock()
         pipeline._version_control = vc
         mm = MagicMock()
-        mm.recall.return_value = [{"id": "m1", "content": "记忆内容"}]
+        mm.recall.return_value = [{
+            "id": "m1", "content": "记忆内容", "agent_id": "agent-a",
+            "neuser_id": "tenant-a", "user_id": "user-a", "chat_scope": "direct",
+        }]
+        mm.memoryScope.return_value = ("tenant-a", "user-a")
         pipeline._memory_manager = mm
 
         await pipeline._step_version_snapshot("q")
@@ -96,6 +101,10 @@ class TestStep995SignatureAlignment:
         )
         assert kwargs["memory_id"] == "m1"
         assert kwargs["content"] == "记忆内容"
+        assert kwargs["metadata"]["agent_id"] == "agent-a"
+        assert kwargs["metadata"]["neuser_id"] == "tenant-a"
+        assert kwargs["metadata"]["user_id"] == "user-a"
+        assert kwargs["metadata"]["chat_scope"] == "direct"
 
     @pytest.mark.asyncio
     async def test_conflict_detection_runs_with_wired_detector(self):
@@ -164,6 +173,10 @@ class TestStep996Gate:
         agent = MagicMock()
         agent._collect_tool_messages.return_value = []
         agent.rule_extractor = None  # 强制走懒创建分支（MagicMock 自动属性会遮蔽）
+        agent.memory_manager = SimpleNamespace(
+            _agent_id="default",
+            memoryScope=lambda: ("tenant-a", "user-a"),
+        )
 
         pipeline = PostChatPipeline(agent)
         graph = MagicMock()

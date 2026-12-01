@@ -270,6 +270,8 @@ class TestMemoryNodeExecutors:
             lambda: store,
         )
         mock_memory = MagicMock()
+        mock_memory._agent_id = "default"
+        mock_memory.memoryScope.return_value = ("default", "u1")
 
         try:
             with patch("neurova.collaboration.neurflow.builtin._get_memory_manager", return_value=mock_memory):
@@ -294,6 +296,8 @@ class TestMemoryNodeExecutors:
             "neurova.memory.pending_memory.get_pending_memory_store", lambda: store
         )
         mock_memory = MagicMock()
+        mock_memory._agent_id = "default"
+        mock_memory.memoryScope.return_value = ("default", "u9")
 
         with patch("neurova.collaboration.neurflow.builtin._get_memory_manager", return_value=mock_memory):
             # 默认：进待审，不直写

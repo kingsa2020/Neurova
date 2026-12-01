@@ -46,7 +46,10 @@ USER = {"user_id": "u-1", "username": "u1", "role": "user", "neuser_id": "u-1"}
 
 
 @pytest.fixture()
-def client():
+def client(monkeypatch):
+    monkeypatch.setattr(
+        "neurova.api.agent_access.agentOwnerById", lambda agent_id: "u-1"
+    )
     app = FastAPI()
     app.include_router(neuronModule.router, prefix="/api")
     app.dependency_overrides[authModule.get_current_user] = lambda: dict(USER)

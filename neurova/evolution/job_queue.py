@@ -66,6 +66,27 @@ register_migration(
     domain=EVOLUTION_JOBS_DOMAIN,
 )
 
+
+def _migrate_scoped_backoff(conn: sqlite3.Connection) -> None:
+    existing = {row[1] for row in conn.execute("PRAGMA table_info(evolution_jobs)")}
+    for name, definition in (
+        ("agent_id", "TEXT NOT NULL DEFAULT ''"),
+        ("neuser_id", "TEXT NOT NULL DEFAULT ''"),
+        ("user_id", "TEXT NOT NULL DEFAULT ''"),
+        ("chat_scope", "TEXT NOT NULL DEFAULT ''"),
+        ("next_run_at", "REAL NOT NULL DEFAULT 0"),
+        ("checkpoint_json", "TEXT NOT NULL DEFAULT '{}'"),
+    ):
+        if name not in existing:
+            conn.execute(f"ALTER TABLE evolution_jobs ADD COLUMN {name} {definition}")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_ej_scope_claim ON evolution_jobs"
+        " (agent_id, neuser_id, user_id, chat_scope, status, next_run_at)"
+    )
+
+
+register_migration(3, _migrate_scoped_backoff, domain=EVOLUTION_JOBS_DOMAIN)
+
 _STATUS = ("pending", "running", "done", "failed_retryable", "failed")
 _OPEN_STATUSES = ("pending", "running", "failed_retryable")
 _DEFAULT_DB = get_data_root() / "evolution" / "jobs.db"
@@ -128,11 +149,19 @@ class EvolutionJobQueue:
         kind: str,
         payload: Optional[Dict[str, Any]] = None,
         idempotency_key: Optional[str] = None,
+        *,
+        scope: Optional[tuple] = None,
     ) -> Dict[str, Any]:
         """入队（同 idempotency_key 重复调用不产生新行，返回既有作业）。
 
         Returns: {"job_id", "created": bool, "deduped": bool}
         """
+        if scope is not None:
+            values = tuple(str(value or "") for value in scope)
+            if len(values) != 4 or not all(values):
+                raise ValueError("作业作用域必须为 agent/neuser/user/chat_scope 四元组")
+        else:
+            values = ("", "", "", "")
         now = time.time()
         job_id = f"ej_{uuid.uuid4().hex[:12]}"
         key = idempotency_key or f"{kind}:{now}:{uuid.uuid4().hex[:6]}"
@@ -140,8 +169,9 @@ class EvolutionJobQueue:
             try:
                 self._conn.execute(
                     "INSERT INTO evolution_jobs (id, kind, payload_json, idempotency_key,"
-                    " status, attempts, created_at, updated_at) VALUES (?, ?, ?, ?, 'pending', 0, ?, ?)",
-                    (job_id, kind, json.dumps(payload or {}, ensure_ascii=False, default=str), key, now, now),
+                    " status, attempts, created_at, updated_at, agent_id, neuser_id, user_id, chat_scope)"
+                    " VALUES (?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?, ?, ?)",
+                    (job_id, kind, json.dumps(payload or {}, ensure_ascii=False, default=str), key, now, now, *values),
                 )
                 self._conn.commit()
                 return {"job_id": job_id, "created": True, "deduped": False}
@@ -158,27 +188,47 @@ class EvolutionJobQueue:
 
     # ── 消费端 ──────────────────────────────────────────
 
-    def claim(self, worker_id: str, exclude_ids: tuple = ()) -> Optional[Dict[str, Any]]:
+    def claim(
+        self, worker_id: str, exclude_ids: tuple = (), *,
+        scope: Optional[tuple] = None, kind: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
         """原子领取一个可执行作业（pending/failed_retryable 且租约空或已过期）。
 
         exclude_ids：本轮 drain 已试过的作业——单轮内不得自旋重试同一条
         （失败作业回可重试池等**下一轮**，重试节奏由 max_attempts/租约管）。
         """
+        if scope is not None:
+            scopeValues = tuple(str(value or "") for value in scope)
+            if len(scopeValues) != 4 or not all(scopeValues):
+                raise ValueError("领取作业必须提供完整作用域")
+        else:
+            scopeValues = ("", "", "", "")
         now = time.time()
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
+            clauses = ["status IN ('pending','failed_retryable')", "next_run_at <= ?"]
+            params: List[Any] = [now]
+            if scope is not None:
+                clauses.append(
+                    "agent_id=? AND neuser_id=? AND user_id=? AND chat_scope=?"
+                )
+                params.extend(scopeValues)
+            else:
+                clauses.append(
+                    "agent_id='' AND neuser_id='' AND user_id='' AND chat_scope=''"
+                )
+            if kind:
+                clauses.append("kind=?")
+                params.append(str(kind))
             if exclude_ids:
                 marks = ",".join("?" * len(exclude_ids))
-                row = self._conn.execute(
-                    "SELECT * FROM evolution_jobs WHERE status IN ('pending','failed_retryable')"
-                    f" AND id NOT IN ({marks}) ORDER BY created_at ASC LIMIT 1",
-                    tuple(exclude_ids),
-                ).fetchone()
-            else:
-                row = self._conn.execute(
-                    "SELECT * FROM evolution_jobs WHERE status IN ('pending','failed_retryable')"
-                    " ORDER BY created_at ASC LIMIT 1"
-                ).fetchone()
+                clauses.append(f"id NOT IN ({marks})")
+                params.extend(exclude_ids)
+            row = self._conn.execute(
+                "SELECT * FROM evolution_jobs WHERE " + " AND ".join(clauses)
+                + " ORDER BY created_at ASC LIMIT 1",
+                params,
+            ).fetchone()
             if row is None:
                 self._conn.rollback()
                 return None
@@ -193,6 +243,12 @@ class EvolutionJobQueue:
             out["attempts"] = int(row["attempts"]) + 1
             out["lease_token"] = leaseToken
             out["payload"] = self._load_payload(row["payload_json"])
+            checkpoint = self._load_payload(row["checkpoint_json"])
+            if checkpoint:
+                out["payload"].setdefault("checkpoint", {}).update(checkpoint)
+            out["scope"] = (
+                row["agent_id"], row["neuser_id"], row["user_id"], row["chat_scope"],
+            )
             return out
 
     def renewLease(self, jobId: str, leaseToken: str) -> bool:
@@ -216,7 +272,7 @@ class EvolutionJobQueue:
         """失败：attempts<max → failed_retryable（可再 claim），否则终态 failed。"""
         with self._lock:
             row = self._conn.execute(
-                "SELECT attempts FROM evolution_jobs"
+                "SELECT attempts, agent_id, neuser_id, user_id, chat_scope FROM evolution_jobs"
                 " WHERE id=? AND status='running' AND lease_token=?",
                 (jobId, leaseToken),
             ).fetchone()
@@ -224,7 +280,12 @@ class EvolutionJobQueue:
                 return False
             attempts = int(row["attempts"])
             status = "failed_retryable" if attempts < self.max_attempts else "failed"
-            return self._setStatus(jobId, leaseToken, status, result=None, error=str(error)[:500])
+            scoped = any(row[key] for key in ("agent_id", "neuser_id", "user_id", "chat_scope"))
+            delay = min(1800.0, 5.0 * (2 ** max(0, attempts - 1))) if scoped else 0.0
+            return self._setStatus(
+                jobId, leaseToken, status, result=None, error=str(error)[:500],
+                next_run_at=time.time() + delay,
+            )
 
     def _setStatus(
         self,
@@ -233,17 +294,20 @@ class EvolutionJobQueue:
         status: str,
         result: Optional[Dict[str, Any]],
         error: Optional[str],
+        *,
+        next_run_at: float = 0.0,
     ) -> bool:
         assert status in _STATUS, f"非法作业状态: {status}"
         with self._lock:
             cur = self._conn.execute(
                 "UPDATE evolution_jobs SET status=?, result_json=?, error=?,"
-                " locked_by=NULL, locked_at=NULL, lease_token=NULL, updated_at=?"
+                " locked_by=NULL, locked_at=NULL, lease_token=NULL, next_run_at=?, updated_at=?"
                 " WHERE id=? AND status='running' AND lease_token=?",
                 (
                     status,
                     json.dumps(result or {}, ensure_ascii=False, default=str),
                     error,
+                    next_run_at,
                     time.time(),
                     jobId,
                     leaseToken,
@@ -268,6 +332,73 @@ class EvolutionJobQueue:
         if n:
             logger.info("进化作业租约恢复 %d 条 → failed_retryable", n)
         return n
+
+    def recover_inflight(self, *, scope: Optional[tuple] = None, kind: Optional[str] = None) -> int:
+        """启动恢复：作用域内所有 in-flight 行重置 pending，不增加 attempts。"""
+        clauses = ["status='running'"]
+        params: List[Any] = []
+        if scope is not None:
+            values = tuple(str(value or "") for value in scope)
+            if len(values) != 4 or not all(values):
+                raise ValueError("恢复作业必须提供完整作用域")
+            clauses.append("agent_id=? AND neuser_id=? AND user_id=? AND chat_scope=?")
+            params.extend(values)
+        if kind:
+            clauses.append("kind=?")
+            params.append(str(kind))
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE evolution_jobs SET status='pending', locked_by=NULL, locked_at=NULL,"
+                " lease_token=NULL, next_run_at=0, updated_at=? WHERE " + " AND ".join(clauses),
+                (time.time(), *params),
+            )
+            self._conn.commit()
+            return cur.rowcount
+
+    def pendingScopes(self, *, kind: Optional[str] = None) -> List[tuple]:
+        clauses = [
+            "status IN ('pending','failed_retryable','running')",
+            "agent_id<>'' AND neuser_id<>'' AND user_id<>'' AND chat_scope<>''",
+        ]
+        params: List[Any] = []
+        if kind:
+            clauses.append("kind=?")
+            params.append(str(kind))
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT DISTINCT agent_id, neuser_id, user_id, chat_scope FROM evolution_jobs"
+                " WHERE " + " AND ".join(clauses),
+                params,
+            ).fetchall()
+        return [tuple(row[key] for key in ("agent_id", "neuser_id", "user_id", "chat_scope")) for row in rows]
+
+    def checkpoint(self, jobId: str, leaseToken: str, key: str, value: Any) -> bool:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT checkpoint_json FROM evolution_jobs"
+                " WHERE id=? AND status='running' AND lease_token=?",
+                (jobId, leaseToken),
+            ).fetchone()
+            if row is None:
+                return False
+            checkpoint = self._load_payload(row["checkpoint_json"])
+            checkpoint[str(key)] = value
+            self._conn.execute(
+                "UPDATE evolution_jobs SET checkpoint_json=?, updated_at=? WHERE id=?",
+                (json.dumps(checkpoint, ensure_ascii=False, default=str), time.time(), jobId),
+            )
+            self._conn.commit()
+            return True
+
+    def get(self, jobId: str) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM evolution_jobs WHERE id=?", (jobId,)).fetchone()
+        if row is None:
+            return None
+        out = dict(row)
+        out["payload"] = self._load_payload(out["payload_json"])
+        out["result"] = self._load_payload(out["result_json"])
+        return out
 
     def staleRunningJobs(self, lease_seconds: Optional[int] = None) -> List[Dict[str, Any]]:
         """卡死作业只读面：running 且租约已超时的作业（worker 崩溃遗留）。
@@ -364,6 +495,10 @@ class EvolutionJobQueue:
         worker_id: str,
         handler: Callable[[Dict[str, Any]], Any],
         max_jobs: int = 5,
+        *,
+        scope: Optional[tuple] = None,
+        kind: Optional[str] = None,
+        recover: bool = True,
     ) -> int:
         """同步消费至多 max_jobs 条：handler 抛错记 fail（可重试），否则 complete。
 
@@ -371,9 +506,10 @@ class EvolutionJobQueue:
         """
         processed = 0
         tried: List[str] = []
-        self.recover_stale()
+        if recover:
+            self.recover_stale()
         while processed < max_jobs:
-            job = self.claim(worker_id, exclude_ids=tuple(tried))
+            job = self.claim(worker_id, exclude_ids=tuple(tried), scope=scope, kind=kind)
             if job is None:
                 break
             tried.append(job["id"])
@@ -398,13 +534,18 @@ class EvolutionJobQueue:
         workerId: str,
         handler: Callable[[Dict[str, Any]], Awaitable[Any]],
         max_jobs: int = 5,
+        *,
+        scope: Optional[tuple] = None,
+        kind: Optional[str] = None,
+        recover: bool = True,
     ) -> int:
         """异步消费入口；与同步 drain 共用租约心跳和 fencing 终态写回。"""
         processed = 0
         tried: List[str] = []
-        self.recover_stale()
+        if recover:
+            self.recover_stale()
         while processed < max_jobs:
-            job = self.claim(workerId, exclude_ids=tuple(tried))
+            job = self.claim(workerId, exclude_ids=tuple(tried), scope=scope, kind=kind)
             if job is None:
                 break
             tried.append(job["id"])

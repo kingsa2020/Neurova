@@ -12,9 +12,8 @@ legacy 并存（fusion_mode="rrf" 显式开启，生产默认 legacy 灰度）�
 守恒：D8 温度通道相关性门（通道内过滤，RRF 不动）、意图感知权重（RRF
 取加权制保留）、反馈回写不动。
 
-红绿：E1 语料上 RRF 模式 MRR ≥ legacy 基线且 trap_fail 下降；E1 登记的
-三个 xfail（重放一致性/诱饵基本盘/复核相等）应转 XPASS——rank 序免疫
-同分群是结构性判据。
+红绿：E1 语料上 RRF 模式 MRR ≥ legacy 基线且 trap_fail 下降；E1 登记的三项重放一致性/诱饵基本盘/复核相等判据已转正式绿灯——rank 序免疫
+同分群是结构性判据，不再保留 xfail/XPASS。
 
 隔离：评测语料走专用 agent_id 与临时库，不读写生产 memories。
 """
@@ -37,6 +36,34 @@ pytestmark = pytest.mark.timeout(600)
 PROBE_CLOCK = lambda: datetime(2026, 11, 1, 8, 0, 0, tzinfo=timezone.utc)
 
 
+class _ProbeChannel:
+    def __init__(self, name, rows):
+        from neurova.cognitive_layers.memory_layer.channels.base import ChannelMetadata
+
+        self.metadata = ChannelMetadata(name=name, display_name=name, description=name)
+        self.rows = rows
+
+    async def retrieve(self, **kwargs):
+        return list(self.rows)
+
+
+class _ProbeRegistry:
+    def __init__(self, channels):
+        self.channels = channels
+
+    def get_active(self):
+        return list(self.channels)
+
+
+def _pluginEngine(manager, channels, **kwargs):
+    from neurova.cognitive_layers.memory_layer.neurova_recall import NeurovaRecallEngine
+
+    return NeurovaRecallEngine(
+        memory_manager=manager, use_plugins=True, registry=_ProbeRegistry(channels),
+        fusion_mode="rrf", **kwargs,
+    )
+
+
 def _seed_engine(tmp_path, fusion_mode=None, **engine_kwargs):
     manager, role_to_id, queries = build_seeded_manager(
         str(tmp_path / "rrf.db"), "C", fixed_ids=True,
@@ -55,19 +82,13 @@ def _seed_engine(tmp_path, fusion_mode=None, **engine_kwargs):
     return engine, role_to_id, queries
 
 
-@pytest.mark.xfail(
-    strict=False,
-    reason="同库对照单跑稳定绿（5 轮），全量跑序环境下 legacy 侧的同分群边缘"
-           "互换仍能翻转中位对比（E1 登记的同一残留源）——RRF 侧 rank 序已"
-           "结构性免疫；legacy 侧残余属 R1 后续批次与全量环境治理范围。",
-)
 def test_rrfModeMrrNotWorseThanLegacy(tmp_path):
     """RRF 模式在 E1 语料上 MRR 不劣于 legacy 且诱饵 trap 下降。
 
     公平对比=同库双引擎（同一 manager/内存快照，唯一变量=融合模式）：
     跨库对比会混入 legacy/RRF 各自的库间漂移（同分群/装载序），不是模式
-    差异。读数（2026-11-30 实测）：legacy mrr=0.676 hit5=0.833 trap=5，
-    rrf mrr=0.809 hit5=0.933 trap=2。
+    差异。读数（2026-11-30 当前实测）：legacy mrr≈0.676 hit5≈0.833 trap=5，
+    rrf mrr≈0.808 hit5≈0.833 trap=4；4 条常识关系诱饵仍为已知残余。
     """
     manager, role_to_id, queries = build_seeded_manager(
         str(tmp_path / "rrf.db"), "C", fixed_ids=True,
@@ -99,7 +120,7 @@ def test_rrfModeMrrNotWorseThanLegacy(tmp_path):
     # 1 个 case），系统性塌方（≥3 个 case）仍红
     assert rrf_metrics["hit5"] >= legacy_metrics["hit5"] - (2.0 / len(queries))
     # RRF 的结构性收益：同分群消除 → 诱饵 trap 下降（legacy 实测 5 例）
-    assert rrf_metrics["trap_fail"] <= legacy_metrics["trap_fail"], (
+    assert rrf_metrics["trap_fail"] < legacy_metrics["trap_fail"], (
         f"RRF 诱饵 trap 未下降：{rrf_metrics['trap_fail']} vs {legacy_metrics['trap_fail']}"
     )
     print(
@@ -141,6 +162,68 @@ def test_rerankerFailOpen(tmp_path):
     assert result.recalled_memories, "fail-open 后不得返回空结果"
     trace = getattr(engine, "last_trace", None) or {}
     assert trace.get("reranker_failed") is True, "重排失败必须留痕"
+    assert result.metadata["trace"] == trace, "召回结果必须把 tracer 交给调用方"
+
+
+@pytest.mark.asyncio
+async def test_enhancedSearchExposesRecallTrace(monkeypatch):
+    from types import SimpleNamespace
+    from neurova.api.endpoints import enhanced_memory_search_api as endpoint
+    from neurova.cognitive_layers.memory_layer.neurova_recall import RecalledMemory
+
+    trace = {"fusion_mode": "rrf", "channel_counts": {"text": 1}, "final_top": ["m1"]}
+    engine = SimpleNamespace(
+        fusion_mode="rrf", last_trace=trace,
+        recall_flat=lambda **_: [RecalledMemory(memory_id="m1", content="结果", score=0.8)],
+    )
+    monkeypatch.setattr(endpoint, "_get_all_recall_engines", lambda _request, user=None: [engine])
+    response = await endpoint.enhanced_memory_search(
+        endpoint.EnhancedSearchRequest(query="探针"), SimpleNamespace(),
+        user={"user_id": "alice", "neuser_id": "tenant-a"},
+    )
+    assert response["data"]["trace"] == trace
+    assert response["data"]["scoring"]["method"] == "rrf_rank_fusion"
+
+
+@pytest.mark.asyncio
+async def test_enhancedSearchUsesAuthenticatedMemoryScope(monkeypatch):
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+    from neurova.api.endpoints import enhanced_memory_search_api as endpoint
+    from neurova.cognitive_layers.memory_layer.neurova_recall import RecalledMemory
+
+    class Scope:
+        current = None
+
+        @contextmanager
+        def request_scope(self, neuser_id=None, user_id=None):
+            previous = self.current
+            self.current = (neuser_id, user_id)
+            try:
+                yield
+            finally:
+                self.current = previous
+
+    scope = Scope()
+
+    class Engine:
+        memory_manager = scope
+        fusion_mode = "rrf"
+        last_trace = {"fusion_mode": "rrf", "final_top": ["m1"]}
+
+        def recall_flat(self, **kwargs):
+            from neurova.core.turn_context import get_turn_chat_scope
+
+            assert scope.current == ("tenant-a", "alice")
+            assert get_turn_chat_scope() == "room:r"
+            return [RecalledMemory(memory_id="m1", content="结果", score=0.8)]
+
+    monkeypatch.setattr(endpoint, "_get_all_recall_engines", lambda _request, user=None: [Engine()])
+    response = await endpoint.enhanced_memory_search(
+        endpoint.EnhancedSearchRequest(query="探针", chat_scope="room:r"), SimpleNamespace(),
+        user={"user_id": "alice", "neuser_id": "tenant-a"},
+    )
+    assert response["data"]["results"][0]["memory_id"] == "m1"
 
 
 def test_rerankerReordersWhenHealthy(tmp_path):
@@ -186,6 +269,119 @@ def test_rerankerReordersWhenHealthy(tmp_path):
     assert rev_ids == list(reversed(base_ids)), (
         f"重排接口未生效：{rev_ids[:5]} vs reversed {list(reversed(base_ids[:5]))}"
     )
+
+
+def test_configuredRerankerUsesSharedRunner(monkeypatch):
+    """生产配置经唯一 runner 装配口接入记忆候选，关闸时零重排。"""
+    from neurova.cognitive_layers.memory_layer.neurova_recall import buildMemoryReranker
+    from types import SimpleNamespace
+
+    monkeypatch.delenv("NEUROVA_MEMORY_RERANK", raising=False)
+    assert buildMemoryReranker() is None
+    monkeypatch.setenv("NEUROVA_MEMORY_RERANK", "weight")
+    reranker = buildMemoryReranker()
+    assert callable(reranker)
+    mem = SimpleNamespace(memory_id="m1", content="用户偏好先给结论")
+    assert reranker("用户偏好什么", [mem]) == ["m1"]
+    assert reranker.lastTrace["method"] == "weight"
+
+
+def test_legacyTiesUseMemoryIdRegardlessOfCompletionOrder(tmp_path, monkeypatch):
+    """legacy 同分行按 id 定序，不能由线程完成顺序决定排名。"""
+    from datetime import datetime, timezone
+    from neurova.cognitive_layers.memory_layer.neurova_recall import RecallChannel, RecalledMemory
+
+    manager, _, _ = build_seeded_manager(str(tmp_path / "ties.db"), "C", fixed_ids=True)
+    from neurova.cognitive_layers.memory_layer.neurova_recall import NeurovaRecallEngine
+
+    engine = NeurovaRecallEngine(memory_manager=manager, use_plugins=False, fusion_mode="legacy")
+    fixedTime = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    monkeypatch.setattr(engine, "_channel_text", lambda q, limit: [
+        RecalledMemory(memory_id="z", content="同分", score=1.0, created_at=fixedTime),
+        RecalledMemory(memory_id="a", content="同分", score=1.0, created_at=fixedTime),
+    ])
+    monkeypatch.setattr(engine, "_channel_temperature", lambda q, limit: [
+        RecalledMemory(memory_id="m", content="同分", score=1.0, created_at=fixedTime),
+    ])
+    rows = engine._phase1_multichannel_recall("同分", [RecallChannel.TEXT, RecallChannel.TEMPERATURE], 5)
+    assert [row.memory_id for row in rows] == ["a", "m", "z"]
+
+
+def test_pluginRecallUsesRrfRerankerAndTracer():
+    from neurova.cognitive_layers.memory_layer.channels.base import ChannelResult
+    from neurova.cognitive_layers.memory_layer.neurova_recall import RecallChannel
+
+    channel = _ProbeChannel("text", [
+        ChannelResult("m2", "第二", 0.1, "text"),
+        ChannelResult("m1", "第一", 0.9, "text"),
+    ])
+
+    calls = []
+
+    def reverse(query, memories):
+        calls.append(query)
+        reverse.lastTrace = {"method": "probe"}
+        return [memory.memory_id for memory in reversed(memories)]
+
+    engine = _pluginEngine(None, [channel], reranker_fn=reverse)
+    rows = engine._phase1_multichannel_recall("探针", [RecallChannel.TEXT], 5)
+
+    assert calls == ["探针"], "插件召回必须调用生产注入的同一重排层"
+    assert [row.memory_id for row in rows] == ["m1", "m2"]
+    assert engine.last_trace["fusion_mode"] == "rrf"
+    assert engine.last_trace["channel_counts"] == {"text": 2}
+    assert engine.last_trace["reranker"] == {"method": "probe"}
+    assert engine.last_trace["final_top"] == ["m1", "m2"]
+
+
+def test_pluginTemporalUsesEventTimeWindow():
+    from types import SimpleNamespace
+    from neurova.cognitive_layers.memory_layer.channels.base import ChannelResult
+    from neurova.cognitive_layers.memory_layer.models import Memory
+    from neurova.cognitive_layers.memory_layer.neurova_recall import RecallChannel
+
+    start = datetime(2026, 10, 1, tzinfo=timezone.utc)
+    end = datetime(2026, 10, 31, 23, 59, 59, tzinfo=timezone.utc)
+    inside = Memory(id="inside", content="窗内", occurred_at=datetime(2026, 10, 15, tzinfo=timezone.utc))
+    outside = Memory(id="outside", content="窗外", occurred_at=datetime(2026, 11, 15, tzinfo=timezone.utc))
+    manager = SimpleNamespace(scopedMemoryObjects=lambda: [inside, outside])
+    channel = _ProbeChannel("temporal", [
+        ChannelResult("outside", "窗外", 1.0, "temporal"),
+    ])
+    engine = _pluginEngine(manager, [channel])
+
+    rows = engine._phase1_multichannel_recall(
+        "哪个月", [RecallChannel.TEMPORAL], 5, time_window=(start, end),
+    )
+
+    assert [row.memory_id for row in rows] == ["inside"]
+    assert engine.last_trace["channel_counts"] == {"temporal": 1}
+
+
+def test_temporalRrfKeepsWindowHitAheadOfOutsideText():
+    from types import SimpleNamespace
+    from neurova.cognitive_layers.memory_layer.channels.base import ChannelResult
+    from neurova.cognitive_layers.memory_layer.models import Memory
+    from neurova.cognitive_layers.memory_layer.neurova_recall import RecallChannel
+
+    start = datetime(2026, 10, 1, tzinfo=timezone.utc)
+    end = datetime(2026, 10, 31, 23, 59, 59, tzinfo=timezone.utc)
+    inside = Memory(id="inside", content="窗内", occurred_at=datetime(2026, 10, 15, tzinfo=timezone.utc))
+    outside = Memory(id="outside", content="窗外", occurred_at=datetime(2026, 11, 15, tzinfo=timezone.utc))
+    manager = SimpleNamespace(scopedMemoryObjects=lambda: [inside, outside])
+    channel = _ProbeChannel("text", [
+        ChannelResult("outside", "窗外", 1.0, "text"),
+    ])
+    engine = _pluginEngine(manager, [channel])
+
+    rows = engine._phase1_multichannel_recall(
+        "哪个月", [RecallChannel.TEXT, RecallChannel.TEMPORAL], 5,
+        channel_weights={RecallChannel.TEXT: 0.1275, RecallChannel.TEMPORAL: 0.15},
+        time_window=(start, end),
+    )
+
+    assert rows[0].memory_id == "inside"
+    assert engine.last_trace["channel_counts"]["temporal"] == 1
 
 
 def test_tracerRecordsStages(tmp_path):

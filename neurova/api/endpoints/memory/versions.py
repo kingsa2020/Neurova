@@ -28,7 +28,7 @@ from fastapi import Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from neurova.api.auth import get_current_user_or_default
-from neurova.cognitive_layers.memory_layer.version_control import VersionType
+from neurova.cognitive_layers.memory_layer.version_control import VersionType, metadataScope
 from neurova.interfaces.api_standard import APIError, ErrorCodes, success_response
 
 from .base import (
@@ -48,7 +48,7 @@ class MemoryRollbackRequest(BaseModel):
     reason: Optional[str] = Field(default=None, max_length=500, description="回滚原因（入审计）")
 
 
-def _resolveMemoryScope(manager, memory_id: str, user: Dict[str, Any]):
+def _resolveMemoryScope(manager, memory_id: str, user: Dict[str, Any], chat_scope: str):
     """owner/admin 归属门（读侧单点）。
 
     本人作用域读得到即 owner；读不到且请求方是管理员，按管理口径
@@ -56,33 +56,50 @@ def _resolveMemoryScope(manager, memory_id: str, user: Dict[str, Any]):
     探测他人记录的入口，与 get_memory 的 P1-6 口径一致）。
     返回 (memory, agentWide)，agentWide 供写侧 `update_memory` 同口径放行。
     """
+    from neurova.collaboration.memory_scope import filter_memories_by_scope
+
     agentWide = False
     memory = manager.get_memory(memory_id, agent_wide=False)
     if memory is None and agentWidePrivilege(user):
         agentWide = True
         memory = manager.get_memory(memory_id, agent_wide=True)
-    if memory is None:
+    if memory is None or not filter_memories_by_scope([memory], explicit_scope=chat_scope):
         raise APIError.not_found(f"记忆不存在: {memory_id}") from None
     return memory, agentWide
 
 
-def _getVersionControl(agent_id: Optional[str]):
+def _memoryScope(memory) -> tuple:
+    from neurova.collaboration.memory_scope import memory_scope
+
+    values = memory if isinstance(memory, dict) else memory.to_dict()
+    scope = metadataScope(values)
+    return scope[:3] + (memory_scope(values),)
+
+
+def _getVersionControl(agent_id: Optional[str], *, required: bool = True):
     """取 agent 上的 version_control（装配点 `agent_core.wire_memory_guards`）。
 
     组件未装配是**状态未就绪**（503），不是操作失败——与 base.get_memory_manager
-    对记忆子系统缺席的语义分级同款。
+    对记忆子系统缺席的语义分级同款。``required=False`` 供 lineage 的增强读面使用：
+    链本身已可见时版本组件缺席不阻断读取，正文回退到既有持久世代行。
     """
     from neurova.api.app import get_app_state
 
     state = get_app_state()
     if not state:
-        raise APIError(ErrorCodes.AGENT_NOT_INITIALIZED, "应用状态未初始化") from None
+        if required:
+            raise APIError(ErrorCodes.AGENT_NOT_INITIALIZED, "应用状态未初始化") from None
+        return None
     agent = state.agents.get(agent_id) if agent_id else state.get_agent()
     if not agent:
-        raise APIError(ErrorCodes.AGENT_NOT_INITIALIZED, f"Agent 不存在: {agent_id}") from None
+        if required:
+            raise APIError(ErrorCodes.AGENT_NOT_INITIALIZED, f"Agent 不存在: {agent_id}") from None
+        return None
     version_control = getattr(agent, "version_control", None)
     if version_control is None:
-        raise APIError(ErrorCodes.AGENT_NOT_READY, "版本控制组件未装配") from None
+        if required:
+            raise APIError(ErrorCodes.AGENT_NOT_READY, "版本控制组件未装配") from None
+        return None
     return version_control
 
 
@@ -128,6 +145,7 @@ def _writeRollbackAudit(
 async def list_memory_versions(
     memory_id: str,
     agent_id: Optional[str] = Query(default=None, description="Agent ID"),
+    chat_scope: str = Query(default="direct", description="聊天作用域"),
     limit: int = Query(default=50, ge=1, le=200, description="返回条数上限"),
     version_type: Optional[str] = Query(
         default=None, description="按版本类型过滤 (snapshot/delta/rollback/merge)"
@@ -136,16 +154,28 @@ async def list_memory_versions(
     user: Dict[str, Any] = Depends(get_current_user_or_default),
 ):
     """读取一条记忆的版本历史（最新在前，含会话前快照与回滚点）。"""
+    from neurova.collaboration.memory_scope import isExplicitScope
+
+    if not isExplicitScope(chat_scope):
+        raise HTTPException(status_code=422, detail=f"非法 chat_scope: {chat_scope}")
     if version_type is not None and version_type not in {t.value for t in VersionType}:
         raise HTTPException(status_code=422, detail=f"非法 version_type: {version_type}")
     try:
+        from neurova.core.turn_context import get_turn_chat_scope, set_turn_chat_scope
+
         manager = get_memory_manager(agent_id, user)
-        _resolveMemoryScope(manager, memory_id, user)
-        version_control = _getVersionControl(agent_id)
-        type_filter = VersionType(version_type) if version_type else None
-        versions = version_control.get_version_history(
-            memory_id, limit=limit, version_type=type_filter
-        )
+        previousScope = get_turn_chat_scope()
+        set_turn_chat_scope(chat_scope)
+        try:
+            memory, _ = _resolveMemoryScope(manager, memory_id, user, chat_scope)
+            scope = _memoryScope(memory)
+            version_control = _getVersionControl(agent_id)
+            type_filter = VersionType(version_type) if version_type else None
+            versions = version_control.get_version_history(
+                memory_id, limit=limit, version_type=type_filter, scope=scope
+            )
+        finally:
+            set_turn_chat_scope(previousScope)
         return success_response(
             data={
                 "memory_id": memory_id,
@@ -167,6 +197,7 @@ async def rollback_memory_version(
     memory_id: str,
     body: MemoryRollbackRequest,
     agent_id: Optional[str] = Query(default=None, description="Agent ID"),
+    chat_scope: str = Query(default="direct", description="聊天作用域"),
     req: Request = None,
     user: Dict[str, Any] = Depends(get_current_user_or_default),
 ):
@@ -176,27 +207,43 @@ async def rollback_memory_version(
     原版本仍可追溯）。目标版本不存在或不属于这条记忆一律 404（不泄露其他
     记忆的版本存在性）。敏感操作，落审计。
     """
+    from neurova.collaboration.memory_scope import isExplicitScope
+
+    if not isExplicitScope(chat_scope):
+        raise HTTPException(status_code=422, detail=f"非法 chat_scope: {chat_scope}")
     try:
+        from neurova.core.turn_context import get_turn_chat_scope, set_turn_chat_scope
+
         manager = get_memory_manager(agent_id, user)
-        _, agentWide = _resolveMemoryScope(manager, memory_id, user)
-        version_control = _getVersionControl(agent_id)
+        previousScope = get_turn_chat_scope()
+        set_turn_chat_scope(chat_scope)
+        try:
+            memory, agentWide = _resolveMemoryScope(manager, memory_id, user, chat_scope)
+            scope = _memoryScope(memory)
+            version_control = _getVersionControl(agent_id)
 
-        target = version_control.get_version(body.target_version)
-        if target is None or target.memory_id != memory_id:
-            raise APIError.not_found(f"目标版本不存在: {body.target_version}") from None
+            target = version_control.get_version(body.target_version)
+            if (
+                target is None
+                or target.memory_id != memory_id
+                or metadataScope(target.metadata) != scope
+            ):
+                raise APIError.not_found(f"目标版本不存在: {body.target_version}") from None
 
-        rolled = version_control.rollback_to_version(body.target_version)
-        if rolled is None:
-            raise APIError.internal("回滚失败：目标版本不可用") from None
+            rolled = version_control.rollback_to_version(body.target_version)
+            if rolled is None:
+                raise APIError.internal("回滚失败：目标版本不可用") from None
 
-        # 活记忆内容同步回目标版本（agentWide 是上面归属门定的口径，原样
-        # 透传给 manager 的同一条归属校验）
-        if not manager.update_memory(memory_id, agent_wide=agentWide, content=target.content):
-            raise APIError.not_found(f"记忆不存在: {memory_id}") from None
+            # 活记忆内容同步回目标版本（agentWide 是上面归属门定的口径，原样
+            # 透传给 manager 的同一条归属校验）
+            if not manager.update_memory(memory_id, agent_wide=agentWide, content=target.content):
+                raise APIError.not_found(f"记忆不存在: {memory_id}") from None
 
-        _writeRollbackAudit(memory_id, body.target_version, rolled, user, req)
+            _writeRollbackAudit(memory_id, body.target_version, rolled, user, req)
 
-        updated = manager.get_memory(memory_id, agent_wide=agentWide)
+            updated = manager.get_memory(memory_id, agent_wide=agentWide)
+        finally:
+            set_turn_chat_scope(previousScope)
         return success_response(
             data={
                 "memory_id": memory_id,

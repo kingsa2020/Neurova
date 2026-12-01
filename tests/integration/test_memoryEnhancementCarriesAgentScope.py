@@ -59,7 +59,13 @@ def env(tmp_path, monkeypatch):
         agent: MemoryManager(db_path=str(tmp_path / f"{agent}.db"), agent_id=agent)
         for agent in ("default", "kai")
     }
-    agents = {agent: types.SimpleNamespace(memory_manager=m) for agent, m in managers.items()}
+    agents = {
+        agent: types.SimpleNamespace(
+            memory_manager=m,
+            config=types.SimpleNamespace(owner_user_id="speaker-1"),
+        )
+        for agent, m in managers.items()
+    }
     state = types.SimpleNamespace(agents=agents, get_agent=lambda *a, **k: agents["default"])
     monkeypatch.setattr("neurova.api.app.get_app_state", lambda: state)
 
@@ -236,9 +242,10 @@ def test_unknownAgentIdIs404NotSilentFallback(env):
 
 def test_foreignScopeRowStillTreatedAsAbsent(env):
     client, managers, other = env
-    otherId = _create(
-        client, managers, "default", "ALICE 的行", headers=other
-    )
+    # 造数必须真落在 alice 作用域：经 API 写入会先被 Agent 属主门拦下，
+    # 造不出"他人行"这个前置。这里直接以 alice 作用域写库。
+    managers["default"].set_request_scope(neuser_id="ne-alice", user_id="alice")
+    otherId = managers["default"].remember("ALICE 的行", auto_analyze_emotion=False)
 
     response = client.post(
         f"{ENHANCE}/{otherId}/forget", json={"reason": "越权尝试"}, params={"agent_id": "default"}

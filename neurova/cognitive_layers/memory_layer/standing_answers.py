@@ -7,13 +7,13 @@
 形态），LLM 合成留给 W1 抽取档/后续卡——本模块不引入任何模型调用。
 
 隔离（本卡最高风险，逐条落实）：
-- 主键四元组 (agent_id, neuser_id, user_id, question_signature)——作用域
+- 主键五元组 (agent_id, neuser_id, user_id, chat_scope, question_signature)——作用域
   列不全即不落行、不命中（fail-closed）；
 - lookup 按当前 manager 装配的作用域取行（裁定甲通道的会话可见性不走这
   条读面）；管理员/属主的行**不自动共享**（无 shared 列，行级隔离）；
 - 刷新按作用域分桶重建，桶间不互引。
 
-门控：``NEUROVA_STANDING_ANSWERS``（默认 off）——off 时 lookup 直通 None
+门控：``NEUROVA_STANDING_ANSWERS``（默认 on）——显式 off 时 lookup 直通 None
 （写入面不受门控，先落行开门即生效）；测试经 setStandingGate 显式开合。
 """
 from __future__ import annotations
@@ -29,7 +29,7 @@ from neurova.core.logger import get_logger
 
 logger = get_logger(__name__)
 
-#: 门控环境变量（默认 off；测试经 setStandingGate 显式开合）
+#: 门控环境变量（默认 on；显式 off 关闭）
 STANDING_GATE_ENV = "NEUROVA_STANDING_ANSWERS"
 
 #: 刷新的候选行数上限（有界）
@@ -48,7 +48,8 @@ def setStandingGate(enabled: Optional[bool]) -> None:
 def standingGateEnabled() -> bool:
     if _GATE_OVERRIDE is not None:
         return _GATE_OVERRIDE
-    return (os.environ.get(STANDING_GATE_ENV) or "").strip().lower() in ("1", "true", "on")
+    raw = (os.environ.get(STANDING_GATE_ENV) or "on").strip().lower()
+    return raw not in ("0", "false", "off", "no")
 
 
 def questionSignature(question: str) -> str:
@@ -61,14 +62,33 @@ def _persist_conn(manager: Any) -> Optional[sqlite3.Connection]:
     return getattr(manager, "_persist_conn", None)
 
 
-def _scope(manager: Any) -> Optional[Tuple[str, str, str]]:
-    """当前作用域三元组；任一为空即 None（fail-closed）。"""
+def _scope(manager: Any, chat_scope: str) -> Optional[Tuple[str, str, str, str]]:
+    """当前四元作用域；任一为空或 chat_scope 非法即 None（fail-closed）。"""
+    from neurova.collaboration.memory_scope import isExplicitScope
+
     agent_id = str(getattr(manager, "_agent_id", "") or "")
     neuser_id = str(getattr(manager, "_eff_neuser_id", lambda: "")() or "")
     user_id = str(getattr(manager, "_eff_user_id", lambda: "")() or "")
-    if not agent_id or not neuser_id or not user_id:
+    chat_scope = str(chat_scope or "")
+    if not agent_id or not neuser_id or not user_id or not isExplicitScope(chat_scope):
         return None
-    return (agent_id, neuser_id, user_id)
+    return (agent_id, neuser_id, user_id, chat_scope)
+
+
+def _memoriesInScope(manager: Any, scope: Tuple[str, str, str, str]) -> Dict[str, Any]:
+    from neurova.collaboration.memory_scope import scope_from_metadata
+
+    scoped = {}
+    for mem in (getattr(manager, "_memories", {}) or {}).values():
+        memScope = (
+            str(getattr(mem, "agent_id", "") or ""),
+            str(getattr(mem, "neuser_id", "") or ""),
+            str(getattr(mem, "user_id", "") or ""),
+            scope_from_metadata(getattr(mem, "metadata", {}) or {}),
+        )
+        if memScope == scope:
+            scoped[str(getattr(mem, "id", ""))] = mem
+    return scoped
 
 
 def upsertStandingAnswer(
@@ -77,30 +97,36 @@ def upsertStandingAnswer(
     answer: str,
     based_on: Optional[List[str]] = None,
     now: Optional[datetime] = None,
+    *,
+    chat_scope: str = "direct",
 ) -> bool:
     """写入/覆盖一条常驻答案（同签名不新增行）。
 
     作用域三元组不全时不落行（fail-closed，返回 False）——不存在「缺作用
     域的常驻答案」这种形态。
     """
-    scope = _scope(manager)
+    scope = _scope(manager, chat_scope)
     conn = _persist_conn(manager)
     if scope is None or conn is None or not (question or "").strip():
         return False
+    scopedMemories = _memoriesInScope(manager, scope)
+    for memoryId in based_on or []:
+        if str(memoryId) not in scopedMemories:
+            return False
     now = now or datetime.now(timezone.utc)
     iso = now.isoformat(timespec="seconds")
     with getattr(manager, "_persist_db_lock", None) or _NullLock():
         conn.execute(
             """INSERT INTO standing_answers
-               (agent_id, neuser_id, user_id, question_signature, question,
+               (agent_id, neuser_id, user_id, chat_scope, question_signature, question,
                 answer, based_on, refreshed_at, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-               ON CONFLICT(agent_id, neuser_id, user_id, question_signature) DO UPDATE SET
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(agent_id, neuser_id, user_id, chat_scope, question_signature) DO UPDATE SET
                  question=excluded.question, answer=excluded.answer,
                  based_on=excluded.based_on, refreshed_at=excluded.refreshed_at,
                  updated_at=excluded.updated_at""",
             (
-                scope[0], scope[1], scope[2], questionSignature(question),
+                scope[0], scope[1], scope[2], scope[3], questionSignature(question),
                 question, answer,
                 json.dumps(list(based_on or []), ensure_ascii=False),
                 iso, iso, iso,
@@ -110,20 +136,22 @@ def upsertStandingAnswer(
     return True
 
 
-def lookupStandingAnswer(manager: Any, question: str) -> Optional[Dict[str, Any]]:
+def lookupStandingAnswer(
+    manager: Any, question: str, *, chat_scope: str = "direct",
+) -> Optional[Dict[str, Any]]:
     """按当前作用域读常驻答案（纯 DB read；门 off 直通 None）。"""
     if not standingGateEnabled():
         return None
-    scope = _scope(manager)
+    scope = _scope(manager, chat_scope)
     conn = _persist_conn(manager)
     if scope is None or conn is None or not (question or "").strip():
         return None
     with getattr(manager, "_persist_db_lock", None) or _NullLock():
         row = conn.execute(
             "SELECT question, answer, based_on, refreshed_at FROM standing_answers"
-            " WHERE agent_id = ? AND neuser_id = ? AND user_id = ?"
+            " WHERE agent_id = ? AND neuser_id = ? AND user_id = ? AND chat_scope = ?"
             " AND question_signature = ?",
-            (scope[0], scope[1], scope[2], questionSignature(question)),
+            (scope[0], scope[1], scope[2], scope[3], questionSignature(question)),
         ).fetchone()
     if row is None:
         return None
@@ -135,7 +163,9 @@ def lookupStandingAnswer(manager: Any, question: str) -> Optional[Dict[str, Any]
     }
 
 
-def standingAnswerHealth(manager: Any, question: str) -> Optional[Dict[str, Any]]:
+def standingAnswerHealth(
+    manager: Any, question: str, *, chat_scope: str = "direct",
+) -> Optional[Dict[str, Any]]:
     """C4：常驻答案 basedOn 引用的健康校验（反撤回诚实形态）。
 
     逐引用行查现状态：行不在本作用域快照（被物理清理）或 lifecycle=
@@ -145,16 +175,17 @@ def standingAnswerHealth(manager: Any, question: str) -> Optional[Dict[str, Any]
     """
     if not standingGateEnabled():
         return None
-    hit = lookupStandingAnswer(manager, question)
+    hit = lookupStandingAnswer(manager, question, chat_scope=chat_scope)
     if hit is None:
         return None
-    scoped_ids = {
-        getattr(mem, "id", "")
-        for mem in (getattr(manager, "scopedMemoryObjects", lambda: [])() or [])
-    }
+    target_scope = _scope(manager, chat_scope)
+    if target_scope is None:
+        return None
+    scoped_memories = _memoriesInScope(manager, target_scope)
+    scoped_ids = set(scoped_memories)
     lifecycle_of = {
-        getattr(mem, "id", ""): str(getattr(mem, "lifecycle_stage", "")).lower()
-        for mem in (getattr(manager, "scopedMemoryObjects", lambda: [])() or [])
+        memory_id: str(getattr(mem, "lifecycle_stage", "")).lower()
+        for memory_id, mem in scoped_memories.items()
     }
     valid: List[str] = []
     retracted: List[Dict[str, str]] = []
@@ -164,16 +195,10 @@ def standingAnswerHealth(manager: Any, question: str) -> Optional[Dict[str, Any]
             continue
         lifecycle = lifecycle_of.get(bid, "")
         if "forgotten" in lifecycle:
-            status = (
-                (getattr(manager, "_memories", {}).get(bid).metadata or {}).get("status")
-                if getattr(manager, "_memories", {}).get(bid) is not None
-                else None
-            )
-            reason = (
-                "superseded"
-                if status == "superseded"
-                else "forgotten"
-            )
+            metadata = getattr(scoped_memories[bid], "metadata", {}) or {}
+            discipline = metadata.get("memoryDiscipline")
+            status = discipline.get("status") if isinstance(discipline, dict) else None
+            reason = "superseded" if status == "superseded" else "forgotten"
             retracted.append({"id": bid, "reason": reason})
             continue
         valid.append(bid)
@@ -193,7 +218,7 @@ def _retractionSuffix(retracted: List[Dict[str, str]]) -> str:
 
 
 def refreshStandingAnswers(
-    manager: Any, now: Optional[datetime] = None
+    manager: Any, now: Optional[datetime] = None, *, chat_scope: str = "direct",
 ) -> int:
     """睡眠尾刷新：从本作用域 change_or_new 记忆确定性固化常驻答案。
 
@@ -202,14 +227,12 @@ def refreshStandingAnswers(
     =源行 id——**basedOn 必须指向本作用域真实源行**）。答案正文的 LLM 合成
     留给 W1 抽取档。返回写下的行数。
     """
-    scope = _scope(manager)
+    scope = _scope(manager, chat_scope)
     conn = _persist_conn(manager)
     if scope is None or conn is None:
         return 0
     now = now or datetime.now(timezone.utc)
-    iso = now.isoformat(timespec="seconds")
-    memories = list(getattr(manager, "_memories", {}).values())
-    # 按作用域分桶由 _memories 天然保证（manager 快照即本作用域）
+    memories = list(_memoriesInScope(manager, scope).values())
     by_topic: Dict[str, List[Any]] = {}
     for mem in memories:
         metadata = getattr(mem, "metadata", {}) or {}
@@ -228,7 +251,9 @@ def refreshStandingAnswers(
         answer = "；".join(
             (getattr(m, "content", "") or "").strip() for m in members[:4]
         )
-        if upsertStandingAnswer(manager, topic, answer, evidence_ids, now=now):
+        if upsertStandingAnswer(
+            manager, topic, answer, evidence_ids, now=now, chat_scope=chat_scope,
+        ):
             written.append(topic)
         if len(written) >= REFRESH_MAX_MEMORIES:
             break

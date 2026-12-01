@@ -398,7 +398,9 @@ class PostChatCoreMixin:
             if save_memory and distillEnabled():
                 _background_steps.append((
                     "memory_distill",
-                    lambda: self._step_memory_distill(user_input, reply, actual_session_id),
+                    lambda: self._step_memory_distill(
+                        user_input, reply, actual_session_id, metadata,
+                    ),
                     None,
                 ))
         except Exception:  # noqa: BLE001 - 蒸馏装配失败不影响既有管线

@@ -186,38 +186,42 @@ class MemoryGraphMixin:
 
 
     def _ensure_graph_traversal(self):
-        """懒加载 GraphTraversal，参数来自 graph.* 配置组"""
-        if self._graph_traversal is None:
-            from neurova.cognitive_layers.memory_layer.settings_config import (
-                get_memory_settings,
-            )
-            from neurova.cognitive_layers.memory_layer.graph_traversal import (
-                GraphTraversal,
-            )
+        """按当前请求作用域构建图；关系两端都可见才允许进入遍历。"""
+        from neurova.cognitive_layers.memory_layer.settings_config import (
+            get_memory_settings,
+        )
+        from neurova.cognitive_layers.memory_layer.graph_traversal import (
+            GraphTraversal,
+        )
 
-            cfg = get_memory_settings()
-            traversal = GraphTraversal(
-                min_strength=float(cfg.get("graph.min_strength", 0.15))
+        cfg = get_memory_settings()
+        traversal = GraphTraversal(
+            min_strength=float(cfg.get("graph.min_strength", 0.15))
+        )
+        visibleIds = {
+            memoryId for memoryId, memory in self._memories.items()
+            if self.isOwnedByRequestScope(memory)
+        }
+        relation_module = self._ensure_relation_module()
+        for rel in relation_module.get_all():
+            if rel.source_id not in visibleIds or rel.target_id not in visibleIds:
+                continue
+            traversal.add_relation(
+                type(
+                    "R",
+                    (),
+                    {
+                        "source_id": rel.source_id,
+                        "target_id": rel.target_id,
+                        "relation_type": rel.relation_type.value
+                        if hasattr(rel.relation_type, "value")
+                        else str(rel.relation_type),
+                        "strength": rel.strength,
+                        "metadata": rel.metadata or {},
+                    },
+                )()
             )
-            relation_module = self._ensure_relation_module()
-            for rel in relation_module.get_all():
-                traversal.add_relation(
-                    type(
-                        "R",
-                        (),
-                        {
-                            "source_id": rel.source_id,
-                            "target_id": rel.target_id,
-                            "relation_type": rel.relation_type.value
-                            if hasattr(rel.relation_type, "value")
-                            else str(rel.relation_type),
-                            "strength": rel.strength,
-                            "metadata": rel.metadata or {},
-                        },
-                    )()
-                )
-            self._graph_traversal = traversal
-        return self._graph_traversal
+        return traversal
 
 
     def traverse_relations(
@@ -246,11 +250,12 @@ class MemoryGraphMixin:
             result = traversal.traverse_bfs(memory_id)
 
         visited_ids = set(result.reachable_ids or [])
-        visited_ids.add(memory_id)
+        if memory_id in self._memories and self.isOwnedByRequestScope(self._memories[memory_id]):
+            visited_ids.add(memory_id)
         nodes = []
         for node_id in visited_ids:
             mem = self._memories.get(node_id)
-            if mem is not None:
+            if mem is not None and self.isOwnedByRequestScope(mem):
                 # U2 读侧透明解密：图谱节点是用户可见读出口（与 to_dict 同一出口解密）
                 nodes.append({"id": node_id, "content": mem.plaintextContent()})
         return {

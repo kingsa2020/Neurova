@@ -24,8 +24,10 @@ class ChatLifecycleMixin:
         按"无令牌"处置：能跑，只是不可被轮次取消。
         """
         from neurova.core.cancel_token import clearTurnCancelToken
+        from neurova.core.turn_context import set_turn_chat_scope
 
         clearTurnCancelToken()
+        set_turn_chat_scope(None)
 
     async def _landFailedTurn(self, ctx: ChatContext, exc: BaseException) -> None:
         """失败轮落点（实现见 `agent/failed_turn_landing.py`）。"""

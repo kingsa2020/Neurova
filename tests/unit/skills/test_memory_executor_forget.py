@@ -47,6 +47,8 @@ def testMemoryConfirmSurfaceCaseFirst():
 
 def _memory_manager(memory_id="mem_123"):
     mm = MagicMock()
+    mm._agent_id = "default"
+    mm.memoryScope.return_value = ("default", "default")
     mm.forget.return_value = True
     return mm
 
@@ -92,6 +94,11 @@ class TestForgetAction:
         forgotten = []
 
         class Manager:
+            _agent_id = "default"
+
+            def memoryScope(self):
+                return "default", "default"
+
             def forget(self, memory_id, soft=True):
                 forgotten.append((memory_id, soft))
                 return True
@@ -188,6 +195,8 @@ class TestForgetApprovalChain:
 
         pending = PendingMemoryStore(db_path=":memory:")
         mm = MagicMock()
+        mm._agent_id = "default"
+        mm.memoryScope.return_value = ("default", "default")
         try:
             ex = MemorySkillExecutor(mm, pending_store=pending)
             result = ex.execute({"action": "forget", "memory_id": "mem_9", "content": "要遗忘的内容"})
@@ -251,6 +260,7 @@ class TestConfirmEndpointForgetBranch:
             proposed_action="forget",
             target_memory_id="mem_77",
             proposed_by="u1",
+            scope=("default", "default", "u1", "direct"),
         )
         manager = MagicMock()
         manager.forget.return_value = True

@@ -1061,7 +1061,8 @@ class UnifiedContextInjector(BaseModule):
 
         return estimate_text_tokens(text)
 
-    def retrieve_memories(self, query: str, limit: int = 10, prioritize_high_temp: bool = True) -> List[Dict]:
+    def retrieve_memories(self, query: str, limit: int = 10, prioritize_high_temp: bool = True,
+                          chat_scope: str = "direct") -> List[Dict]:
         """检索相关记忆"""
         # C3：常驻答案短路——命中时零检索（DB read 形态直接回，标 metadata
         # 供下游识别）。fail-soft：门 off/作用域不全/读失败一律退回检索主链。
@@ -1070,7 +1071,7 @@ class UnifiedContextInjector(BaseModule):
                 lookupStandingAnswer,
             )
 
-            hit = lookupStandingAnswer(self._memory_manager, query)
+            hit = lookupStandingAnswer(self._memory_manager, query, chat_scope=chat_scope)
             if hit:
                 self.log_debug("常驻答案命中，跳过实时检索")
                 # C4：basedOn 引用失效时显式标记（反撤回诚实形态，不静默）
@@ -1081,7 +1082,9 @@ class UnifiedContextInjector(BaseModule):
                         standingAnswerHealth,
                     )
 
-                    health = standingAnswerHealth(self._memory_manager, query)
+                    health = standingAnswerHealth(
+                        self._memory_manager, query, chat_scope=chat_scope,
+                    )
                     if health and health.get("retracted"):
                         content = content + _retractionSuffix(health["retracted"])
                 except Exception as health_error:  # noqa: BLE001 - 健康校验失败不阻断

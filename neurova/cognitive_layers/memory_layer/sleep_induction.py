@@ -117,11 +117,14 @@ def get_dependency_graph_safe():
         return None
 
 
-def _scopeKey(row: Dict[str, Any]) -> Tuple[str, str, str]:
+def _scopeKey(row: Dict[str, Any]) -> Tuple[str, str, str, str]:
+    from neurova.collaboration.memory_scope import scope_from_metadata
+
     return (
         str(row.get("agent_id") or "default"),
         str(row.get("neuser_id") or "default"),
         str(row.get("user_id") or "default"),
+        scope_from_metadata(row.get("metadata") or {}),
     )
 
 
@@ -141,11 +144,9 @@ def _existingEvidenceIds(graph: Any) -> set:
     return covered
 
 
-def _existingPatterns(graph: Any) -> Dict[Optional[Tuple[str, str, str]], set]:
-    """既有 schema 的 pattern 归一集合，**按作用域分桶**（同 pattern 在不同
-    作用域是两个合法 schema——去重只在本作用域内做）。无 scope 元数据的
-    既有节点归入 None 桶，对任何作用域都保守拦截。"""
-    patterns: Dict[Optional[Tuple[str, str, str]], set] = defaultdict(set)
+def _existingPatterns(graph: Any) -> Dict[Optional[Tuple[str, str, str, str]], set]:
+    """既有 schema 的 pattern 归一集合，按四元作用域分桶。"""
+    patterns: Dict[Optional[Tuple[str, str, str, str]], set] = defaultdict(set)
     if graph is None:
         return patterns
     try:
@@ -155,11 +156,8 @@ def _existingPatterns(graph: Any) -> Dict[Optional[Tuple[str, str, str]], set]:
             pattern = str((getattr(entity, "metadata", None) or {}).get("pattern") or "")
             if not pattern.strip():
                 continue
-            scope = (getattr(entity, "metadata", None) or {}).get("scope")
-            if isinstance(scope, (list, tuple)) and len(scope) == 3:
-                key = tuple(str(s) for s in scope)
-            else:
-                key = None
+            scope = _nodeScope(entity)
+            key = scope if scope is not None else None
             patterns[key].add("".join(pattern.split()).lower())
     except Exception as e:  # noqa: BLE001
         logger.debug("既有 pattern 索引读取失败: %s", e)
@@ -168,8 +166,8 @@ def _existingPatterns(graph: Any) -> Dict[Optional[Tuple[str, str, str]], set]:
 
 def selectInductionCandidates(
     manager: Any, graph: Any = None
-) -> Dict[Tuple[str, str, str], List[Dict[str, Any]]]:
-    """选材：活跃、有嵌入、未被既有 schema 证据引用的事实，按作用域分桶。
+) -> Dict[Tuple[str, str, str, str], List[Dict[str, Any]]]:
+    """选材：活跃、有嵌入、未被既有 schema 证据引用的事实，按四元作用域分桶。
 
     使用系统面 ``get_all_memories()``（睡眠窗口本就是后台系统上下文），
     分桶保证归纳不跨作用域。``graph`` 缺省取模块单例。
@@ -178,7 +176,7 @@ def selectInductionCandidates(
         graph = get_dependency_graph_safe()
     rows = manager.get_all_memories() or []
     covered = _existingEvidenceIds(graph)
-    buckets: Dict[Tuple[str, str, str], List[Dict[str, Any]]] = defaultdict(list)
+    buckets: Dict[Tuple[str, str, str, str], List[Dict[str, Any]]] = defaultdict(list)
     for row in rows:
         if not isinstance(row, dict):
             continue
@@ -276,6 +274,7 @@ def runSleepInduction(
     graph: Any = None,
     *,
     max_schemas: int = INDUCTION_MAX_SCHEMAS_PER_CYCLE,
+    scope: Optional[Tuple[str, str, str, str]] = None,
 ) -> Dict[str, Any]:
     """执行一次睡眠归纳相位（深睡/休眠触发点调用；门控关闭时直通）。
 
@@ -305,6 +304,11 @@ def runSleepInduction(
         return stats
 
     buckets = selectInductionCandidates(manager, graph)
+    if scope is not None:
+        selectedScope = tuple(str(value or "") for value in scope)
+        if len(selectedScope) != 4 or not all(selectedScope):
+            raise ValueError("睡眠归纳作用域必须为四元组")
+        buckets = {key: rows for key, rows in buckets.items() if key == selectedScope}
     existing_patterns = _existingPatterns(graph)
     written = 0
 
@@ -325,14 +329,14 @@ def runSleepInduction(
             if normalized in existing_patterns.get(scope, set()) or normalized in existing_patterns.get(None, set()):
                 stats["dedup_skipped"] += 1
                 continue
-            agent_id, neuser_id, user_id = scope
+            agent_id, neuser_id, user_id = scope[:3]
             entity_id = f"schema:{agent_id}:{uuid.uuid4().hex[:12]}"
             if not graph.add_entity(
                 _makeSchemaEntity(entity_id, parsed, cluster, scope)
             ):
                 stats["failed"] += 1
                 continue
-            stored = graph.get_entity(entity_id)
+            stored = graph.get_entity(entity_id, scope=scope)
             if stored is None:  # add_entity 报成功但取不到——按失败处理，不装作写入了
                 stats["failed"] += 1
                 continue
@@ -361,20 +365,28 @@ def runSleepInduction(
     return stats
 
 
+def _clusterScope(cluster, scope):
+    from .entity_normalization import normalizeScope
+
+    return normalizeScope(scope)
+
+
 def _makeSchemaEntity(entity_id, parsed, cluster, scope):
     """构造 schema 实体（证据回指 + 作用域 + kind + 归纳元信息）。"""
     from neurova.cognitive_layers.memory_layer.dependency_graph import EntityNode
 
-    agent_id, neuser_id, user_id = scope
+    scope = _clusterScope(cluster, scope)
+    agent_id, neuser_id, user_id, chat_scope = scope
     return EntityNode(
         id=entity_id,
         name=parsed["name"],
         entity_type=SCHEMA_ENTITY_TYPE,
+        agent_id=agent_id, neuser_id=neuser_id, user_id=user_id, chat_scope=chat_scope,
         metadata={
             "pattern": parsed["pattern"],
             "kind": parsed.get("kind") or "behavior",
             "evidence": [str(row.get("id") or "") for row in cluster],
-            "scope": [agent_id, neuser_id, user_id],
+            "scope": list(scope) if chat_scope != "direct" else [agent_id, neuser_id, user_id],
             "induced_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "source": "sleep_induction",
             "cluster_size": len(cluster),
@@ -409,17 +421,19 @@ def _writeIntentionNode(
         return None
     from neurova.cognitive_layers.memory_layer.dependency_graph import EntityNode
 
-    agent_id, neuser_id, user_id = scope
+    scope = _clusterScope(cluster, scope)
+    agent_id, neuser_id, user_id, chat_scope = scope
     node_id = f"intention:{agent_id}:{uuid.uuid4().hex[:12]}"
     if not graph.add_entity(EntityNode(
         id=node_id,
         name=intention[:24],
         entity_type="intention",
+        agent_id=agent_id, neuser_id=neuser_id, user_id=user_id, chat_scope=chat_scope,
         metadata={
             "pattern": intention,
             "evidence": [str(row.get("id") or "") for row in cluster],
             "related_schema": schema_id,
-            "scope": [agent_id, neuser_id, user_id],
+            "scope": list(scope) if chat_scope != "direct" else [agent_id, neuser_id, user_id],
             "induced_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "source": "sleep_induction",
         },
@@ -468,15 +482,22 @@ def _safeCosine(left: Any, right: Any) -> Optional[float]:
         return None
 
 
-def _schemaEntitiesByScope(graph: Any) -> Dict[Optional[Tuple[str, str, str]], List[Any]]:
-    """schema 节点按作用域分桶（无 scope 元数据的归 None 桶，不参与跨域扫描）。"""
-    by_scope: Dict[Optional[Tuple[str, str, str]], List[Any]] = defaultdict(list)
+def _nodeScope(entity):
+    scope = (getattr(entity, "metadata", None) or {}).get("scope")
+    if isinstance(scope, (list, tuple)) and len(scope) in (3, 4):
+        normalized = tuple(str(value) for value in scope)
+        return normalized + (str(getattr(entity, "chat_scope", "direct") or "direct"),) if len(normalized) == 3 else normalized
+    return None
+
+
+def _schemaEntitiesByScope(graph: Any) -> Dict[Optional[Tuple[str, str, str, str]], List[Any]]:
+    """schema 节点按四元作用域分桶（含 chat_scope）。"""
+    by_scope: Dict[Optional[Tuple[str, str, str, str]], List[Any]] = defaultdict(list)
     for entity in graph.entities.values():
-        if getattr(entity, "entity_type", "") != SCHEMA_ENTITY_TYPE:
-            continue
-        scope = (getattr(entity, "metadata", None) or {}).get("scope")
-        if isinstance(scope, (list, tuple)) and len(scope) == 3:
-            by_scope[tuple(str(s) for s in scope)].append(entity)
+        if getattr(entity, "entity_type", "") == SCHEMA_ENTITY_TYPE:
+            scope = _nodeScope(entity)
+            if scope is not None:
+                by_scope[scope].append(entity)
     return by_scope
 
 
@@ -555,6 +576,7 @@ def runCrossDomainSweep(
     behavior_threshold: float = BEHAVIOR_COSINE_THRESHOLD,
     semantic_threshold: float = SEMANTIC_COSINE_THRESHOLD,
     max_cores: int = INDUCTION_MAX_SCHEMAS_PER_CYCLE,
+    scope: Optional[Tuple[str, str, str, str]] = None,
 ) -> Dict[str, Any]:
     """跨域碰撞扫描：行为像（cos>θ_beh）且话题远（cos<θ_sem）的 schema 对
     经 union-find 聚簇后，每簇一次 LLM 归纳出 core schema 节点。
@@ -578,6 +600,11 @@ def runCrossDomainSweep(
         return stats
 
     by_scope = _schemaEntitiesByScope(graph)
+    if scope is not None:
+        selectedScope = tuple(str(value or "") for value in scope)
+        if len(selectedScope) != 4 or not all(selectedScope):
+            raise ValueError("跨域归纳作用域必须为四元组")
+        by_scope = {key: rows for key, rows in by_scope.items() if key == selectedScope}
     stats["schemas_scanned"] = sum(len(v) for v in by_scope.values())
 
     # 行为嵌入（每 schema 一次）
@@ -655,6 +682,8 @@ def runCrossDomainSweep(
                 target_id=m.id,
                 dep_type=_hierarchicalType(),
                 metadata={"source": "sleep_induction_cross_sweep"},
+                agent_id=core.agent_id, neuser_id=core.neuser_id,
+                user_id=core.user_id, chat_scope=core.chat_scope,
             ))
         stats["entities"].append(core)
         written += 1
@@ -688,6 +717,7 @@ def _upsertCoreSchema(
     隔离：比对只在同一 scope 三元组内，跨作用域 schema 永不互并。
     """
     from neurova.cognitive_layers.memory_layer.conflict import judgeClauseConflict
+    from .entity_normalization import normalizeScope
 
     unique_evidence: List[str] = []
     for eid in evidence or []:
@@ -695,6 +725,7 @@ def _upsertCoreSchema(
         if eid and eid not in unique_evidence:
             unique_evidence.append(eid)
     scope_list = list(scope) if scope else []
+    normalized_scope = normalizeScope(scope)
     name = str(parsed.get("name") or "")
 
     for entity in graph.entities.values():
@@ -703,7 +734,7 @@ def _upsertCoreSchema(
         meta = getattr(entity, "metadata", None) or {}
         if meta.get("name") != name and getattr(entity, "name", "") != name:
             continue
-        if list(meta.get("scope") or []) != scope_list:
+        if _nodeScope(entity) != normalized_scope:
             continue  # 隔离：跨 scope 不互 refine
         old_pattern = str(meta.get("pattern") or "")
         new_pattern = str(parsed.get("pattern") or "")
@@ -728,6 +759,8 @@ def _upsertCoreSchema(
                 if mid not in merged_members:
                     merged_members.append(mid)
             meta["member_schemas"] = merged_members[:CORE_EVIDENCE_CAP]
+        if not graph.add_entity(entity):
+            return None
         return entity
     # 无既有节点：新建
     core_id = (
@@ -738,6 +771,8 @@ def _upsertCoreSchema(
         id=core_id,
         name=name,
         entity_type=CORE_SCHEMA_ENTITY_TYPE,
+        agent_id=normalized_scope[0], neuser_id=normalized_scope[1],
+        user_id=normalized_scope[2], chat_scope=normalized_scope[3],
         metadata={
             "pattern": str(parsed.get("pattern") or ""),
             "evidence": unique_evidence[:CORE_EVIDENCE_CAP],
@@ -746,14 +781,13 @@ def _upsertCoreSchema(
             "scope": scope_list,
             "induced_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "source": "sleep_induction_cross_sweep",
+            "name": name,
         },
     )):
         return None
-    core = graph.get_entity(core_id)
+    core = graph.get_entity(core_id, scope=normalized_scope)
     if core is None:
         return None
-    core.metadata = core.metadata or {}
-    core.metadata["name"] = name
     return core
 
 
@@ -776,6 +810,7 @@ def runInductionPhase(
     graph: Any = None,
     *,
     embed_fn: Optional[Callable[[str], List[float]]] = None,
+    scope: Optional[Tuple[str, str, str, str]] = None,
 ) -> Dict[str, Any]:
     """T2+T3 的一次性入口（两条触发点共用）：先归纳 schema，再跨域扫碰撞。
 
@@ -784,10 +819,12 @@ def runInductionPhase(
     """
     if graph is None:
         graph = get_dependency_graph_safe()
-    induction = runSleepInduction(manager, llm_fn, graph=graph)
+    induction = runSleepInduction(manager, llm_fn, graph=graph, scope=scope)
     if embed_fn is None:
         embed_fn = _managerEmbedFn(manager)
-    sweep = runCrossDomainSweep(manager, graph=graph, embed_fn=embed_fn, llm_fn=llm_fn)
+    sweep = runCrossDomainSweep(
+        manager, graph=graph, embed_fn=embed_fn, llm_fn=llm_fn, scope=scope,
+    )
     return {"induction": induction, "sweep": sweep}
 
 

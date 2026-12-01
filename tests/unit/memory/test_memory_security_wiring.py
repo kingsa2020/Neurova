@@ -29,7 +29,7 @@ from neurova.cognitive_layers.memory_layer.security import (
 )
 
 # 一段确定命中内置规则的高敏感样本（API Key 形态）
-SECRET_SAMPLE = "我的服务器密钥是 sk-proj-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+SECRET_SAMPLE = "我的服务器密钥记录如下 sk-proj-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 
 
 @pytest.fixture
@@ -43,9 +43,14 @@ def manager(tmp_path):
 
 @pytest.fixture(autouse=True)
 def _reset_security_singleton():
+    from neurova.memory_admission import currentAdmissionPolicy, setMemoryAdmissionPolicy
+
+    previousPolicy = currentAdmissionPolicy()
+    setMemoryAdmissionPolicy("audit")
     reset_memory_security()
     yield
     reset_memory_security()
+    setMemoryAdmissionPolicy(previousPolicy)
 
 
 def _config(action: str) -> SecurityConfig:
@@ -111,10 +116,9 @@ class TestForgetUnifiedEntry:
     def test_forget_records_audit_log(self, manager):
         """遗忘走统一入口后，审计日志必须留 FORGET 记录（旧直调路径无审计）。"""
         security = get_memory_security(_config("log_only"))
-        security.set_memory_manager(manager)
 
         mem_id = manager.remember("待遗忘记忆", auto_analyze_emotion=False)
-        result = security.forget_memory(mem_id, permanent=False)
+        result = security.forget_memory(mem_id, permanent=False, manager=manager)
 
         assert result["success"] is True
         assert manager.get_memory(mem_id, agent_wide=True).get("lifecycle_stage") == "forgotten"
@@ -123,8 +127,7 @@ class TestForgetUnifiedEntry:
 
     def test_forget_missing_memory_reports_failure(self, manager):
         security = get_memory_security(_config("log_only"))
-        security.set_memory_manager(manager)
-        result = security.forget_memory("mem_nonexistent", permanent=False)
+        result = security.forget_memory("mem_nonexistent", permanent=False, manager=manager)
         assert result["success"] is False, "不存在的记忆必须显式失败（禁假成功）"
 
 

@@ -14,7 +14,7 @@ import shutil
 import time
 import uuid
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
@@ -37,6 +37,8 @@ class IngestPlan:
     counts: Dict[str, int]
     dropped: Tuple[Dict[str, Any], ...]
     turn_messages: int = 0
+    new_memories: Tuple[Dict[str, Any], ...] = ()
+    skipped_memories: Tuple[Dict[str, Any], ...] = ()
 
 
 @dataclass
@@ -147,13 +149,51 @@ def _referenced_media(agent_id: str, run_id: str, sessions) -> Tuple[Set[str], S
     return every, per_run
 
 
-def plan_bundle(root: Path) -> IngestPlan:
-    """只读出报告：全程不触碰任何 store。"""
+def plan_bundle(
+    root: Path, *, manager=None, db_path: Optional[str] = None, agent_id: str = "default",
+    owner_user_id: str = "", neuser_id: str = "", chat_scope: str = "direct",
+) -> IngestPlan:
+    """只读出报告与 owner 分槽的 delta；不构造 manager、不写任何 store。"""
+    from neurova.memory_ingest.delta import readPersistedIngestHashes, selectIngestRecords
+
     transcripts, memories, manifest = _load(Path(root))
+    from dataclasses import replace
+    from neurova.memory_admission import WRITE_REDACT, decideMemoryWrite
+
+    plannedMemories = []
+    for record in memories:
+        decision = decideMemoryWrite(record.content)
+        plannedMemories.append(
+            replace(record, content=decision.content)
+            if decision.action == WRITE_REDACT else record
+        )
+    memories = plannedMemories
     messages = sum(len(to_turn_messages(records)) for _, records in _group(transcripts))
-    return IngestPlan(agent_name=manifest.agent_name, source=dict(manifest.source),
-                      counts={"transcripts": len(transcripts), "memories": len(memories)},
-                      dropped=tuple(manifest.dropped), turn_messages=messages)
+    if manager is not None and hasattr(manager, "ingestContentHashes"):
+        existing = manager.ingestContentHashes(owner_user_id)
+        scopeUser = owner_user_id or manager._eff_user_id()
+        scopeNeuser = neuser_id or owner_user_id or manager._eff_neuser_id()
+    else:
+        scopeUser = owner_user_id or "default"
+        scopeNeuser = neuser_id or owner_user_id or "default"
+        if not db_path:
+            from neurova.core.agent_workspaces import get_agent_memory_db_path
+            db_path = str(get_agent_memory_db_path(agent_id))
+        existing = readPersistedIngestHashes(
+            db_path, agent_id=agent_id, owner_user_id=scopeUser,
+            neuser_id=scopeNeuser, user_id=scopeUser, chat_scope=chat_scope,
+        )
+    new_memories, skipped_memories = selectIngestRecords(
+        memories, existing, owner_user_id=scopeUser, agent_id=agent_id,
+        neuser_id=scopeNeuser, chat_scope=chat_scope,
+    )
+    return IngestPlan(
+        agent_name=manifest.agent_name, source=dict(manifest.source),
+        counts={"transcripts": len(transcripts), "memories": len(memories)},
+        dropped=tuple(manifest.dropped), turn_messages=messages,
+        new_memories=tuple(asdict(record) for record in new_memories),
+        skipped_memories=tuple(asdict(record) for record in skipped_memories),
+    )
 
 
 def apply_bundle(root: Path, *, agent_id: str, manager, sessions,

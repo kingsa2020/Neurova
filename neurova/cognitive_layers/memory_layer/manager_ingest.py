@@ -102,10 +102,13 @@ class MemoryIngestMixin:
         """既有记忆的内容门键；已出服务期或无内容身份时返回 None。"""
         if mem.lifecycle_stage not in self._CONTENT_GATE_STAGES:
             return None
+        from neurova.collaboration.memory_scope import scope_from_metadata
+
         return self._gate_key(
             mem.agent_id,
             mem.neuser_id,
             mem.user_id,
+            scope_from_metadata(mem.metadata),
             mem.content,
             mem.category,
             mem.memory_type,
@@ -118,6 +121,7 @@ class MemoryIngestMixin:
         agent_id: str,
         neuser_id: str,
         user_id: str,
+        chat_scope: str,
         content: str,
         category: Any,
         memory_type: Any,
@@ -138,6 +142,7 @@ class MemoryIngestMixin:
             agent_id,
             neuser_id,
             user_id,
+            chat_scope,
             text,
             *(str(getattr(v, "value", v)) for v in (category, memory_type, perspective, origin)),
         )
@@ -292,6 +297,23 @@ class MemoryIngestMixin:
         # 在这一步就分开，本行不再凭全零反推——反推要在这里重写一遍同一份判据。
         return engine.encodeOrNone(content)
 
+    def _screenWriteContent(
+        self, content: str, *, origin: str, owner_user_id: str = "",
+        metadata: Optional[Dict[str, Any]] = None,
+    ):
+        from neurova.collaboration.memory_scope import scope_from_metadata
+        from neurova.memory_admission import enforceMemoryAdmission
+
+        neuser_id, user_id = self.memoryScope()
+        scopedOwner = str(owner_user_id or "").strip()
+        return enforceMemoryAdmission(
+            content, origin=origin,
+            scope=(
+                self._agent_id, scopedOwner or neuser_id, scopedOwner or user_id,
+                scope_from_metadata(metadata),
+            ),
+        )
+
     def remember(
         self,
         content: str,
@@ -352,9 +374,16 @@ class MemoryIngestMixin:
         默认 False：既有调用方（管线/睡眠写回等，自己标好类型）行为不变，
         API 侧 `AddMemoryRequest.auto_classify` 默认 True 显式传入。
         """
+        from neurova.memory_admission import sanitizeMemoryMetadata
+
+        metadata = sanitizeMemoryMetadata(metadata, origin="memory_manager.metadata")
         # 认知安全门（C1 接线）：记忆写入咽喉单点——remember_with_trace 委托到此，
         # 全部生产方一轮覆盖。观察态记读数不改内容；enforce 态 sanitize 后落库；
         # 门故障放行原文（fail-open，绝不因安全面异常丢记忆）。
+        if not getattr(self, "_memoryAdmissionGated", False):
+            content = self._screenWriteContent(
+                content, origin="memory_manager.remember", metadata=metadata,
+            )
         try:
             from neurova.security.cognitive_security_gate import runMemoryWriteGuard
 
@@ -531,10 +560,13 @@ class MemoryIngestMixin:
             # 记忆，返回其 id 并刷新 updated_at（再确认），不新增行。
             # 显式 id 是身份寻址写入（M-25 自定义 id / 恢复路径），不得被改道。
             if "id" not in kwargs:
+                from neurova.collaboration.memory_scope import scope_from_metadata
+
                 gate_key = self._gate_key(
                     self._agent_id,
                     self._eff_neuser_id(),
                     self._eff_user_id(),
+                    scope_from_metadata(final_metadata),
                     content,
                     parsed_category,
                     parsed_memory_type,
@@ -899,7 +931,11 @@ class MemoryIngestMixin:
         if store is None:
             return {"cues": 0, "distinctNormKeys": 0, "memoriesWithCues": 0}
         try:
-            return store.stats()
+            visibleIds = [
+                memoryId for memoryId, memory in self._memories.items()
+                if self.isOwnedByRequestScope(memory)
+            ]
+            return store.stats(visibleIds)
         except Exception as e:  # noqa: BLE001 - 统计面不得拖垮主统计
             logger.debug("联想线索统计读取失败: %s", e)
             return {"cues": 0, "distinctNormKeys": 0, "memoriesWithCues": 0}
@@ -946,12 +982,15 @@ class MemoryIngestMixin:
         原实现每次 remember 都新建 Thread, 高频调用会创建无限线程。
         """
         try:
+            from .entity_normalization import graphScope
             from .moe_dependency_extractor import MOEDependencyExtractor
 
             if not hasattr(self, "_dependency_extractor"):
                 self._dependency_extractor = MOEDependencyExtractor()
 
             extractor = self._dependency_extractor
+            neuser_id, user_id = self.memoryScope()
+            scope = graphScope(self._agent_id, neuser_id, user_id, metadata)
 
             def _run_in_executor():
                 import asyncio
@@ -959,7 +998,7 @@ class MemoryIngestMixin:
                 try:
                     asyncio.run(
                         extractor.extract_from_memory(
-                            memory_id=memory_id, content=content, metadata=metadata,
+                            memory_id=memory_id, content=content, metadata=metadata, scope=scope,
                         )
                     )
                 except Exception as exc:
@@ -969,6 +1008,27 @@ class MemoryIngestMixin:
             self._dependency_executor.submit(_run_in_executor)
         except Exception as e:
             logger.warning("依赖提取初始化失败（不影响记忆存储）: %s", e)
+
+    def ingestContentHashes(self, owner_user_id: str = "") -> set:
+        """当前/指定 owner 的导入内容哈希，供只读 plan 与写入口共用。"""
+        from neurova.collaboration.memory_scope import scope_from_metadata
+        from neurova.memory_ingest.delta import ingestContentHash
+
+        owner = str(owner_user_id or "").strip()
+        scope_user = owner or self._eff_user_id()
+        scope_neuser = owner or self._eff_neuser_id()
+        with self._lock:
+            return {
+                ingestContentHash(
+                    mem.content, scope_user, self._agent_id, scope_neuser,
+                    scope_from_metadata(mem.metadata),
+                )
+                for mem in self._memories.values()
+                if mem.agent_id == self._agent_id
+                and mem.neuser_id == scope_neuser
+                and mem.user_id == scope_user
+                and scope_from_metadata(mem.metadata) == "direct"
+            }
 
     def import_memories(self, records, *, ingest_run_id: str,
                         owner_user_id: str = "") -> Dict[str, Any]:
@@ -995,34 +1055,41 @@ class MemoryIngestMixin:
         """
         if not ingest_run_id:
             raise ValueError("ingest_run_id 必填（撤销按它精确删除）")
+        from neurova.collaboration.memory_scope import scope_from_metadata
+        from neurova.memory_ingest.delta import ingestContentHash, selectIngestRecords
+
         owner = str(owner_user_id or "").strip()
-        # 幂等键按**行的作用域**分槽：identity_key 是"这段历史"的身份，行的三元组是
-        # "这段历史是谁的"——两者不是同一件事。按全局键去重，同一份历史导给第二个人会
-        # 静默回落成 skipped（报告 +0、他的列表据此为空），而盘上本应各留一行。
         scope_ne = owner or self._eff_neuser_id()
         scope_uid = owner or self._eff_user_id()
-        # P2 §3.3-1（M-06 口径）：去重基集锁内构建（M-06 漏网点）
-        with self._lock:
-            existing_keys = {
-                (
-                    mem.neuser_id, mem.user_id,
-                    (mem.metadata or {}).get("ingest", {}).get("identity_key"),
-                )
-                for mem in self._memories.values()
-            }
+        from dataclasses import replace
+
+        records = [
+            replace(record, content=self._screenWriteContent(
+                record.content, origin="memory_manager.import", owner_user_id=owner,
+            ))
+            for record in records
+        ]
         imported: List[Memory] = []
-        skipped = 0
         superseded: List[str] = []
         unresolved: List[str] = []
         with self._lock:
-            for rec in records:
-                if (scope_ne, scope_uid, rec.identity_key) in existing_keys:
-                    skipped += 1
-                    continue
+            existing_hashes = {
+                ingestContentHash(mem.content, scope_uid, self._agent_id, scope_ne, "direct")
+                for mem in self._memories.values()
+                if mem.agent_id == self._agent_id
+                and mem.neuser_id == scope_ne
+                and mem.user_id == scope_uid
+                and scope_from_metadata(mem.metadata) == "direct"
+            }
+            new_records, skipped_records = selectIngestRecords(
+                records, existing_hashes, owner_user_id=scope_uid,
+                agent_id=self._agent_id, neuser_id=scope_ne, chat_scope="direct",
+            )
+            skipped = len(skipped_records)
+            for rec in new_records:
                 mem = self._build_imported_memory(
                     rec, ingest_run_id, owner_user_id=owner_user_id)
                 self._memories[mem.id] = mem
-                existing_keys.add((scope_ne, scope_uid, rec.identity_key))
                 imported.append(mem)
                 declared = str(getattr(rec, "supersedes", "") or "").strip()
                 if declared:
@@ -1112,9 +1179,16 @@ class MemoryIngestMixin:
                                owner_user_id: str = "") -> "Memory":
         """把 MemoryRecord 翻成 Memory：枚举与时间戳解析口径与 remember 一致。
 
-        `owner_user_id` 非空时两轴同定标（"这批历史是谁的"），空则取调用现场作用域。
+        `owner_user_id` 非空时账号轴与用户轴同定标；空则取完整现场作用域。
         """
+        from neurova.memory_ingest.delta import ingestContentHash
+
         owner = str(owner_user_id or "").strip()
+        scopeNeuser = owner or self._eff_neuser_id()
+        content_hash = ingestContentHash(
+            rec.content, owner or self._eff_user_id(), self._agent_id,
+            scopeNeuser, "direct",
+        )
         memory_type = MemoryType.SEMANTIC
         declared_type = None
         try:
@@ -1137,7 +1211,8 @@ class MemoryIngestMixin:
         created_at = resolveManagerSymbol(globals(), "_parse_import_ts")(rec.ts)
         metadata: Dict[str, Any] = {
             "ingest_run_id": ingest_run_id,
-            "ingest": {"identity_key": rec.identity_key, "source_ref": rec.source_ref},
+            "ingest": {"identity_key": rec.identity_key, "source_ref": rec.source_ref,
+                       "content_hash": content_hash},
         }
         if rec.tags:
             metadata["tags"] = list(rec.tags)
@@ -1149,7 +1224,7 @@ class MemoryIngestMixin:
             metadata["supersedes"] = rec.supersedes
         return Memory(
             id=resolveManagerSymbol(globals(), "_ingest_memory_id")(
-                rec.identity_key, owner or self._eff_user_id()
+                f"{rec.identity_key}:{content_hash}", owner or self._eff_user_id()
             ),
             content=rec.content,
             memory_type=memory_type,
@@ -1160,7 +1235,7 @@ class MemoryIngestMixin:
             lifecycle_stage=LifecycleStage.ACTIVE,
             metadata=metadata,
             agent_id=self._agent_id,
-            neuser_id=owner or self._eff_neuser_id(),
+            neuser_id=scopeNeuser,
             user_id=owner or self._eff_user_id(),
             created_at=created_at,
             updated_at=created_at,
@@ -1228,6 +1303,12 @@ class MemoryIngestMixin:
                     self._agent_id, self._eff_neuser_id(), self._eff_user_id(), agent_wide,
                 )
                 return False
+            if isinstance(kwargs.get("metadata"), dict):
+                from neurova.memory_admission import sanitizeMemoryMetadata
+
+                kwargs["metadata"] = sanitizeMemoryMetadata(
+                    kwargs["metadata"], origin="memory_manager.update.metadata",
+                )
             # 内容门索引跟随（011）：门键只由内容 + 阶段决定，故只在这两类字段
             # 被改写时同步，并在改动发生**前**取旧键。
             gate_follows = "content" in kwargs or "lifecycle_stage" in kwargs
@@ -1237,6 +1318,10 @@ class MemoryIngestMixin:
 
                 mem = deepcopy(mem)
             if "content" in kwargs:
+                kwargs["content"] = self._screenWriteContent(
+                    str(kwargs["content"] or ""), origin="memory_manager.update",
+                    metadata={**(mem.metadata or {}), **(kwargs.get("metadata") or {})},
+                )
                 # 内容变更走唯一入口：行 + 持久层 + 倒排 + 召回向量库 + 线索一起跟
                 self._applyContentChange(mem, str(kwargs["content"] or ""))
             if "temperature" in kwargs:

@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from contextlib import nullcontext
 from typing import Any, Dict, List, Optional
 
 from mcp.server.mcpserver import Context, MCPServer
@@ -222,7 +223,20 @@ async def memorySearch(ctx: Context, query: str, limit: int = 10,
             continue
         enginesQueried += 1
         try:
-            recalled = engine.recall_flat(query=needle, limit=limit)
+            from neurova.core.turn_context import get_turn_chat_scope, set_turn_chat_scope
+
+            manager = getattr(engine, "memory_manager", None)
+            scope = manager.request_scope(
+                neuser_id=str(user.get("neuser_id") or user.get("tenant_id") or "default"),
+                user_id=userId or "default",
+            ) if manager is not None else nullcontext()
+            previousScope = get_turn_chat_scope()
+            set_turn_chat_scope("direct")
+            try:
+                with scope:
+                    recalled = engine.recall_flat(query=needle, limit=limit)
+            finally:
+                set_turn_chat_scope(previousScope)
         except Exception as exc:  # noqa: BLE001 - 单引擎故障不拖垮其余 agent，如实留痕
             engineErrors.append("%s: %s" % (aid, exc))
             continue

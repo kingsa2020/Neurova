@@ -101,6 +101,35 @@ def test_triageScopeIsolation(tmp_path):
     )
 
 
+def test_triageCallsSharedConflictJudgeOnlyWithinExactScope(tmp_path, monkeypatch):
+    from neurova.cognitive_layers.memory_layer import conflict
+    from neurova.cognitive_layers.memory_layer.consolidation_triage import triageMemory
+
+    manager = _mgr(tmp_path)
+    manager.remember("数据库部署在阿里云上海区", memory_type="episodic", metadata={"chat_scope": "direct"})
+    room_id = manager.remember(
+        "数据库部署在阿里云北京区", memory_type="episodic", metadata={"chat_scope": "room:r"},
+    )
+    calls = []
+
+    def judge(left, right):
+        calls.append((left, right))
+        return ("attribute_conflict", left, right, "测试冲突")
+
+    monkeypatch.setattr(conflict, "judgeClauseConflict", judge)
+    verdict = triageMemory(manager, manager._memories[room_id])
+    assert calls == [], "direct 记忆不得参与 room 候选的冲突判定"
+    assert verdict.kind == "change_or_new"
+    assert verdict.reason == "no_prior_candidate"
+
+    direct_id = manager.remember("数据库部署在阿里云北京区", memory_type="episodic")
+    calls.clear()
+    verdict = triageMemory(manager, manager._memories[direct_id])
+    assert len(calls) == 1
+    assert "上海区" in calls[0][0] and "北京区" in calls[0][1]
+    assert verdict.reason.startswith("conflict:")
+
+
 def test_triageResultRecordedInMetadata(tmp_path):
     """triage 结果落 metadata._triage（读方可审计，不留只算不记的隐式判断）。"""
     m = _mgr(tmp_path)

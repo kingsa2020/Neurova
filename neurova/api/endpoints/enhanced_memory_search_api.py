@@ -5,7 +5,9 @@ Enhanced Memory Search API - 增强版记忆检索API
 """
 
 from neurova.core.logger import get_logger
+from contextlib import nullcontext
 import typing
+from typing import Dict, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
@@ -19,7 +21,9 @@ logger = get_logger(__name__)
 router = APIRouter(dependencies=[Depends(get_current_user)])
 
 
-def _get_all_recall_engines(request: Request) -> typing.List:
+def _get_all_recall_engines(
+    request: Request, user: typing.Optional[Dict[str, Any]] = None,
+) -> typing.List:
     """从所有活跃 Agent 中获取 NeurovaRecallEngine 实例。
 
     （根因修复：request.app.state.agents 生产恒空——唯一事实源是
@@ -37,6 +41,14 @@ def _get_all_recall_engines(request: Request) -> typing.List:
     if not agents:
         agents = getattr(request.app.state, "agents", {}) or {}
     for agent_id, agent in agents.items():
+        if user is not None:
+            from neurova.api.agent_access import can_access_agent, resolve_agent_owner
+
+            if not can_access_agent(
+                str(user.get("user_id") or ""), str(user.get("role") or "user"),
+                resolve_agent_owner(agent_id, state_agent=agent),
+            ):
+                continue
         memory_agent = getattr(agent, "memory_agent", None)
         if memory_agent:
             recall_engine = getattr(memory_agent, "recall_engine", None)
@@ -50,6 +62,7 @@ class EnhancedSearchRequest(BaseModel):
     top_k: int = Field(default=10, ge=1, le=50)
     min_score: float = Field(default=0.0, ge=0, le=1)
     include_metadata: bool = True
+    chat_scope: str = Field(default="direct", description="direct / room:<id> / run:<id> / chgrp:<channel>:<id>")
 
 
 # NeRF 融合模式全局配置
@@ -72,13 +85,22 @@ _nerf_config: typing.Dict[str, typing.Any] = {
 
 
 @router.post("/search")
-async def enhanced_memory_search(body: EnhancedSearchRequest, request: Request):
+async def enhanced_memory_search(
+    body: EnhancedSearchRequest,
+    request: Request,
+    user: Dict[str, Any] = Depends(get_current_user),
+):
     """增强版记忆检索 - 使用 NeurovaRecallEngine 多通道融合检索
 
     当 fusion_mode 为 "nerf" 时，使用 NeRF 体渲染融合；
     当 fusion_mode 为 "legacy" 时，使用传统加权求和。
     """
-    engines = _get_all_recall_engines(request)
+    from neurova.collaboration.memory_scope import isExplicitScope
+    from neurova.core.turn_context import get_turn_chat_scope, set_turn_chat_scope
+
+    if not isExplicitScope(body.chat_scope):
+        raise HTTPException(status_code=422, detail=f"非法 chat_scope: {body.chat_scope}")
+    engines = _get_all_recall_engines(request, user)
     if not engines:
         return {
             "code": 0,
@@ -94,11 +116,22 @@ async def enhanced_memory_search(body: EnhancedSearchRequest, request: Request):
     # 使用第一个引擎进行检索
     engine = engines[0]
     try:
-        # 执行检索
-        recalled_memories = engine.recall_flat(
-            query=body.query,
-            limit=body.top_k,
-        )
+        # 执行检索：认证身份必须装进 MemoryManager 请求作用域，不能沿用 default/default。
+        manager = getattr(engine, "memory_manager", None)
+        scope = manager.request_scope(
+            neuser_id=str(user.get("neuser_id") or user.get("tenant_id") or "default"),
+            user_id=str(user.get("user_id") or user.get("id") or "default"),
+        ) if manager is not None else nullcontext()
+        with scope:
+            previousScope = get_turn_chat_scope()
+            set_turn_chat_scope(body.chat_scope)
+            try:
+                recalled_memories = engine.recall_flat(
+                    query=body.query,
+                    limit=body.top_k,
+                )
+            finally:
+                set_turn_chat_scope(previousScope)
 
         # 转换为 API 响应格式
         results = []
@@ -122,8 +155,13 @@ async def enhanced_memory_search(body: EnhancedSearchRequest, request: Request):
                 "results": results,
                 "total": len(results),
                 "fusion_mode": engine.fusion_mode,
+                "trace": dict(getattr(engine, "last_trace", {}) or {}),
                 "scoring": {
-                    "method": "nerf_volume_rendering" if engine.fusion_mode == "nerf" else "legacy_weighted_sum",
+                    "method": (
+                        "nerf_volume_rendering" if engine.fusion_mode == "nerf"
+                        else "rrf_rank_fusion" if engine.fusion_mode == "rrf"
+                        else "legacy_weighted_sum"
+                    ),
                     "layers": ["text", "temperature", "category", "graph", "emotion", "voice"],
                 },
             },

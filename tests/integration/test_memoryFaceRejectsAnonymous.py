@@ -170,10 +170,10 @@ class TestDefaultBindIsLoopback:
 
     """政策的另一半不动：登录用户的可见性仍是 agent 级共享，读数一字不变。"""
 
-class TestCredentialledReadersAreUntouched:
-    """政策的另一半不动：登录用户的可见性仍是 agent 级共享，读数一字不变。"""
+class TestCredentialledReadersAreScoped:
+    """登录用户仍可读列表，但只读本人作用域，不再按 agent 共享披露他人正文。"""
 
-    def test_owner_and_other_logged_in_users_still_read_lists(self, client):
+    def test_owner_reads_own_list_and_other_user_does_not_receive_it(self, client):
         memoryId = _createAsAlice(client)
 
         alice = client.get("/api/v1/memory", params={"limit": 50}, headers=ALICE_HDR)
@@ -181,8 +181,9 @@ class TestCredentialledReadersAreUntouched:
 
         assert alice.status_code == 200, alice.text
         assert bob.status_code == 200, bob.text
-        assert any(r["id"] == memoryId for r in bob.json()["data"]["memories"]), (
-            "bob 仍应按 agent 口径看见该行（可见性是本批没动的那一半）"
+        assert any(r["id"] == memoryId for r in alice.json()["data"]["memories"])
+        assert all(r["id"] != memoryId for r in bob.json()["data"]["memories"]), (
+            "普通用户列表不得披露他人私有行；跨用户读取只走显式管理通道"
         )
 
     def test_staticEnumerationRouteFollowsTheFaceDeliberately(self, client):

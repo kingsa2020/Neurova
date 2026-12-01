@@ -1,7 +1,19 @@
 {
   "text_evolution": true,
+  "auto_apply_skill_evolution": false,
   "lifecycle_sweep": true,
   "lifecycle_interval_hours": 24,
   "judge_model": "",
-  "optimizer_model": ""
+  "optimizer_model": "",
+  "rsi_event_throttle_seconds": 60.0,
+  "rsi_backoff_every_turns": 20,
+  "rsi_ratchet_candidates": [
+    50,
+    10,
+    3
+  ],
+  "rsi_rollback_persistence_enabled": true,
+  "rsi_generations_legacy_import_enabled": false,
+  "rsi_narrow_retry_enabled": true,
+  "real_arm_max_agent_turns": 40
 }

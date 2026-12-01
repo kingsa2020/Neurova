@@ -502,7 +502,17 @@ class PostChatExperienceMixin:
                     )
                     return
 
-                rule_extractor = ConversationRuleExtractor(llm_client, dependency_graph)
+                from neurova.cognitive_layers.memory_layer.entity_normalization import graphScope
+                memory_manager = self._get_dependency("memory_manager")
+                if memory_manager is None:
+                    rule_scope = None
+                else:
+                    neuser_id, user_id = memory_manager.memoryScope()
+                    rule_scope = graphScope(
+                        getattr(memory_manager, "_agent_id", "default"),
+                        neuser_id, user_id, {"session_id": session_id},
+                    )
+                rule_extractor = ConversationRuleExtractor(llm_client, dependency_graph, scope=rule_scope)
 
             # 1. 提取对话规则
             rules = await rule_extractor.extract(user_input, reply, session_id)

@@ -5,6 +5,7 @@ GET /api/v1/sleep/{agent_id}/inductions 返回归纳相位的如实计数记录
 """
 
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from fastapi import FastAPI
@@ -33,7 +34,10 @@ class SleepInductionsEndpointTest(unittest.TestCase):
         self.client = TestClient(app)
         self.sleep_api = sleep_api
         self.sc = SleepConsolidation(memory_manager=None, storage=None)
-        self.agent = SimpleNamespaceStub(sleep_consolidation=self.sc)
+        self.agent = SimpleNamespaceStub(
+            sleep_consolidation=self.sc,
+            config=SimpleNamespace(owner_user_id="tester"),
+        )
 
     def test_inductions_empty_without_cycles(self):
         with patch.object(self.sleep_api, "_get_agent", return_value=self.agent):
@@ -43,10 +47,10 @@ class SleepInductionsEndpointTest(unittest.TestCase):
 
     def test_inductions_returns_recorded_cycles_newest_first(self):
         self.sc._induction_logs = [
-            {"timestamp": 200.0, "enabled": True, "candidates": 4, "clusters": 2,
+            {"timestamp": 200.0, "scope": ["default", "tester", "tester", "direct"], "enabled": True, "candidates": 4, "clusters": 2,
              "schemas": 1, "collisions": 1, "core_schemas": 1, "failed": 0,
              "identity_tagged": 2, "intentions": 1},
-            {"timestamp": 100.0, "enabled": True, "candidates": 3, "clusters": 1,
+            {"timestamp": 100.0, "scope": ["default", "tester", "tester", "direct"], "enabled": True, "candidates": 3, "clusters": 1,
              "schemas": 0, "collisions": 0, "core_schemas": 0, "failed": 1,
              "identity_tagged": 0, "intentions": 0},
         ]
@@ -62,7 +66,7 @@ class SleepInductionsEndpointTest(unittest.TestCase):
 
     def test_inductions_limit_and_offset(self):
         self.sc._induction_logs = [
-            {"timestamp": float(t), "enabled": True, "candidates": t, "clusters": 0,
+            {"timestamp": float(t), "scope": ["default", "tester", "tester", "direct"], "enabled": True, "candidates": t, "clusters": 0,
              "schemas": 0, "collisions": 0, "core_schemas": 0, "failed": 0,
              "identity_tagged": 0, "intentions": 0}
             for t in (300.0, 200.0, 100.0)

@@ -205,6 +205,8 @@ def memory_to_dict(memory, *, owned: bool) -> dict:
                 ),
                 "access_count": int(memory.get("access_count", 0) or 0),
                 "created_at": str(memory.get("created_at", "") or ""),
+                "occurred_at": str(memory.get("occurred_at", "") or ""),
+                "mentioned_at": str(memory.get("mentioned_at", "") or ""),
                 "last_accessed_at": str(memory.get("last_accessed_at", "") or ""),
                 # P1-10 残留实装：共享面读侧（shared＝旧模式开关；
                 # share_group_ids＝读者组交集可见，由唯一仲裁器裁决）
@@ -232,6 +234,8 @@ def memory_to_dict(memory, *, owned: bool) -> dict:
             "emotion_score": float(getattr(memory, "emotion_score", 0.5)),
             "access_count": int(getattr(memory, "access_count", 0)),
             "created_at": str(getattr(memory, "created_at", "")),
+            "occurred_at": str(getattr(memory, "occurred_at", "") or ""),
+            "mentioned_at": str(getattr(memory, "mentioned_at", "") or ""),
             "last_accessed_at": str(getattr(memory, "last_accessed_at", "")),
             # P1-10 残留实装：同 dict 分支，对象形态的共享面透出
             "shared": bool(getattr(memory, "shared", False)),
@@ -306,6 +310,15 @@ def get_memory_manager(agent_id: Optional[str] = None, user: Optional[Dict[str, 
         # （"添加记忆失败: <异常>"），一个码两种语义 ⇒ HTTP 形态没法同时诚实。
         # 未就绪走 6003（→503），故障留在 7001（→500）。
         raise APIError(ErrorCodes.AGENT_NOT_READY, "记忆系统未启用") from None
+
+    if agent_id and user:
+        from neurova.api.agent_access import can_access_agent, resolve_agent_owner
+
+        if not can_access_agent(
+            str(user.get("user_id") or ""), str(user.get("role") or "user"),
+            resolve_agent_owner(agent_id, state_agent=agent),
+        ):
+            raise APIError(ErrorCodes.PERMISSION_DENIED, "无权访问该 Agent 的记忆")
 
     # 审计修复 (P0-1): 原实现对共享单例的只读 property 赋值 —— AttributeError
     # 被 except 静默吞掉, 隔离注入从未生效; 且并发请求互相覆盖上下文。

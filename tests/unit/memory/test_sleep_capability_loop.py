@@ -18,7 +18,14 @@ from tests.unit.core.test_idle_tracker_phase_loop import FakeMemoryManager, _sam
 
 
 def _make_consolidation():
-    fake_mm = FakeMemoryManager(_sample_memories())
+    memories = []
+    for memory in _sample_memories():
+        row = dict(memory)
+        row.setdefault("agent_id", "default")
+        row.setdefault("neuser_id", "tester")
+        row.setdefault("user_id", "tester")
+        memories.append(row)
+    fake_mm = FakeMemoryManager(memories)
     return SleepConsolidation(memory_manager=fake_mm), fake_mm
 
 

@@ -147,7 +147,7 @@
 |---|---|---|---|---|
 | `agent_workspaces/<agent_id>/memory/neurova_memories_persist.db` | `memories`（19 列：`id,content,memory_type,category,lifecycle_stage,perspective,origin,emotion,temperature,importance,access_count,metadata,agent_id,neuser_id,user_id,shared,created_at,updated_at,last_accessed_at`） | 建表 `manager.py:349-370`；写 `:667-685`；读 `:495`、`:575`；索引 `idx_mem_3tier` `:381` | **记忆唯一真源** | **生效** `[实测]`：`agent_workspaces/default/...` 实测 5 行（见下附注） |
 | `agent_workspaces/<agent_id>/memory/memory.db` | `memory_emotions`、`attachments`、`memory_attachments` | `manager.py:254 EmotionModule(db_path)`；`emotion_module.py:159/169/191/205` | 情绪态、附件 | 生效（实测各 0 行）；**该库无 `memories` 表** `[实测]` |
-| `data/memory_pending/pending_memories.db` | `pending_memories`、`content_tombstones`、`extraction_leases` | `pending_memory.py:31/185/324` | 待确认提议、判重墓碑、抽取租约 | 生效（实测 0/0 行）；**无 WAL**（`:200` 裸 connect） |
+| `data/memory_pending/pending_memories.db` | `pending_memories`、`content_tombstones` | `pending_memory.py:31/185` | 待确认提议、判重墓碑 | 生效（实测 0/0 行）；**无 WAL**（`:200` 裸 connect）；零生产调用的抽取租约接口已退役 |
 | `data/knowledge/knowledge_facts.db` | `knowledge_facts` 等 8 表 | `/memory/tkg/*` → `tkg_module.py:57-63` → `get_knowledge_fact_store()`（`knowledge_facts.py:1092-1097`，`DEFAULT_FACT_DB` = `PRODUCTION_STORAGE_DIR/FOUNDATION_DB_NAME` `:30`） | 时序事实 | 生效 `[实测]` 208 KB |
 | `data/memory_settings.json` | — | `settings_config.py:186-189/285-294` | 记忆参数覆盖值 | 生效（实测文件存在） |
 | `data/embedding_cache.json` | — | `unified_vector_store.py:68-72/134-142` | embedding 写穿缓存 | 生效 `[实测]` 369 KB |

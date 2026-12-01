@@ -10,32 +10,36 @@
       → memories 表（温度生命周期）
 
 红线：不直写 memories 表；不写任何文件旁路；LLM 失败 fail-soft 不阻断
-主对话，连续失败熔断。开关 NEUROVA_MEMORY_DISTILL 默认 off=零行为。
+主对话，连续失败熔断。开关 NEUROVA_MEMORY_DISTILL 默认 sparse，仅对
+episodic 轮生效；显式 off 关闭。
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import threading
 import time
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
 
-from neurova.memory.pending_memory import get_pending_memory_store
+from neurova.memory.pending_memory import PENDING_SCOPE_KEYS, get_pending_memory_store
 from neurova.memory_admission import currentAdmissionPolicy, screenMemoryContent
 
 logger = logging.getLogger(__name__)
 
-#: 灰度开关：默认 off（关=不调 LLM、不产候选、零行为变化）
+#: 灰度开关：默认 sparse（仅 episodic 轮；显式 off 关闭）
 DISTILL_ENV = "NEUROVA_MEMORY_DISTILL"
 
 #: 单次归纳的 LLM 超时（秒）
 _LLM_TIMEOUT_S = 30.0
 #: 单轮候选上限（洪水防护）
 _MAX_CANDIDATES = 8
-#: 取材窗口字符上限
-_WINDOW_CHARS = 6000
+#: 取材窗口 token 上限（唯一成本口径；字符只用于最短价值判断）
+_WINDOW_TOKENS = 6000
+#: 单次输出 token 上限
+_MAX_OUTPUT_TOKENS = 1200
 #: 窗口最小长度：过短对话无蒸馏价值，省一次 LLM 调用
 _MIN_WINDOW_CHARS = 24
 #: 连续失败熔断阈值（同 agent）
@@ -58,15 +62,10 @@ _counters: Dict[str, int] = {
 
 
 def distillMode() -> str:
-    """三档门控（W1）：off（默认）/sparse/full。
-
-    向后兼容：旧值 "1" 映射 sparse（原全量抽取降为一档预算）；sparse 档
-    窗口/候选预算减半（成本一档）；full 维持原全量。未设/未知值一律 off
-    （零行为），写错的档位不伪装成开启。
-    """
+    """三档门控（W1）：默认 sparse；显式 off 关闭；full 使用全额预算。"""
     import os
 
-    raw = os.environ.get(DISTILL_ENV, "").strip().lower()
+    raw = os.environ.get(DISTILL_ENV, "sparse").strip().lower()
     if raw in ("1", "sparse"):
         return "sparse"
     if raw == "full":
@@ -79,11 +78,17 @@ def distillEnabled() -> bool:
     return distillMode() != "off"
 
 
-def _windowChars() -> int:
-    """取材窗口上限（sparse 减半=成本一档）。"""
+def _windowTokens() -> int:
+    """取材窗口 token 上限（sparse 减半）。"""
     if distillMode() == "sparse":
-        return _WINDOW_CHARS // 2
-    return _WINDOW_CHARS
+        return _WINDOW_TOKENS // 2
+    return _WINDOW_TOKENS
+
+
+def _maxOutputTokens() -> int:
+    if distillMode() == "sparse":
+        return _MAX_OUTPUT_TOKENS // 2
+    return _MAX_OUTPUT_TOKENS
 
 
 def _maxCandidates() -> int:
@@ -171,7 +176,23 @@ def _buildWindow(user_input: str, reply: str) -> str:
         parts.append(f"用户：{str(user_input).strip()}")
     if str(reply or "").strip():
         parts.append(f"助手：{str(reply).strip()}")
-    return "\n".join(parts).strip()[:_WINDOW_CHARS]
+    return "\n".join(parts).strip()
+
+
+def _fitWindowTokens(window: str) -> str:
+    from neurova.context.token_estimator import estimate_tokens
+
+    budget = _windowTokens()
+    if estimate_tokens(window) <= budget:
+        return window
+    low, high = 0, len(window)
+    while low < high:
+        mid = (low + high + 1) // 2
+        if estimate_tokens(window[:mid]) <= budget:
+            low = mid
+        else:
+            high = mid - 1
+    return window[:low]
 
 
 def _buildPrompt(window: str) -> str:
@@ -180,8 +201,10 @@ def _buildPrompt(window: str) -> str:
         "（用户偏好、约束、项目背景、明确结论）。\n"
         "只输出 JSON 数组，每项形如 "
         '{"content": "事实一句话", "category": "preference|constraint|project|fact", '
-        '"memory_type": "semantic", "event_time": "YYYY-MM-DD 或空串"}。'
+        '"memory_type": "semantic", "event_time": "YYYY-MM-DD 或空串", '
+        '"entities": ["实体名称"]}。'
         "event_time 只在对话里出现明确事件日期时填写，没有就给空串——不要编造。"
+        "entities 只列事实中明确出现的人物、组织、地点或项目，没有就给 []。"
         "不要泛化、不要编造、不要包含密钥密码等敏感凭据；"
         "没有值得记的就输出 []。\n\n"
         f"对话片段：\n{window}"
@@ -204,6 +227,15 @@ def _parseCandidates(text: str) -> List[Dict[str, str]]:
         content = str(item.get("content") or "").strip()
         if not content:
             continue
+        rawEntities = item.get("entities") or []
+        if isinstance(rawEntities, str):
+            rawEntities = [rawEntities]
+        entities = []
+        if isinstance(rawEntities, list):
+            for entity in rawEntities:
+                name = str(entity or "").strip()
+                if name and name not in entities:
+                    entities.append(name[:200])
         out.append({
             "content": content,
             "category": str(item.get("category") or "").strip() or "fact",
@@ -211,99 +243,141 @@ def _parseCandidates(text: str) -> List[Dict[str, str]]:
             # W1：事件时间维度（T1 occurred_at 的抽取上游）；缺省空串=诚实
             # 「没提」，不编造日期
             "event_time": str(item.get("event_time") or "").strip(),
+            "entities": entities[:16],
         })
     return out
 
 
-async def distillTurnMemory(
-    agent: Any, *, user_input: str, reply: str, session_id: str = ""
+def _agentScope(agent: Any, metadata: Optional[Dict[str, Any]] = None, session_id: str = "") -> tuple:
+    from neurova.collaboration.memory_scope import scope_tag_for_turn, turnScopeContext
+    from neurova.core.identity_context import get_request_user_id
+
+    config = getattr(agent, "config", None)
+    manager = getattr(agent, "memory_manager", None)
+    if manager is not None and callable(getattr(manager, "memoryScope", None)):
+        neuser_id, user_id = manager.memoryScope()
+    else:
+        neuser_id = getattr(config, "neuser_id", "")
+        user_id = getattr(config, "user_id", "")
+    chatScope = (
+        scope_tag_for_turn(**turnScopeContext(metadata, session_id))
+        if metadata is not None
+        else str(getattr(config, "chat_scope", "") or "direct")
+    )
+    return (
+        _agentId(agent),
+        str(neuser_id or "default"),
+        str(get_request_user_id() or user_id or "default"),
+        chatScope,
+    )
+
+
+async def _distillWindow(
+    agent: Any, window: str, *, source_sentence: str, scope: tuple, session_id: str = "",
+    memory_type: str = "episodic",
 ) -> Dict[str, Any]:
-    """轮末蒸馏入口：开关关/窗口短/熔断开时零行为；否则归纳→筛查→候选。
-
-    任何失败 fail-soft（计数+熔断），绝不向调用方抛异常——本步骤是
-    PostChatPipeline 的旁路后台步骤，主对话不因蒸馏故障受损。
-    """
-    if not distillEnabled():
-        return {"skipped": "disabled"}
-
     agent_id = _agentId(agent)
     if _breakerOpen(agent_id):
         return {"skipped": "breaker", "agent_id": agent_id}
-
     mode = distillMode()
-    window = _buildWindow(user_input, reply)[:_windowChars()]
+    if mode == "sparse" and str(memory_type or "episodic").lower() != "episodic":
+        return {"skipped": "non_episodic", "agent_id": agent_id, "mode": mode}
+    window = _fitWindowTokens(window)
     if len(window) < _MIN_WINDOW_CHARS:
         return {"skipped": "window_too_short", "agent_id": agent_id, "mode": mode}
-
     llm = getattr(agent, "llm_client", None)
     if llm is None or not hasattr(llm, "chat"):
-        # 配置缺 LLM 客户端属部署形态问题，不计熔断（避免误关正常 agent）
         return {"skipped": "no_llm", "agent_id": agent_id}
 
-    prompt = _buildPrompt(window)
+    from neurova.context.token_estimator import estimate_tokens
+
+    inputTokens = estimate_tokens(window)
     _bump("turns")
     _recordMetric("turn")
     try:
         response = await asyncio.wait_for(
-            llm.chat([{"role": "user", "content": prompt}], temperature=0.0),
+            llm.chat(
+                [{"role": "user", "content": _buildPrompt(window)}],
+                temperature=0.0, max_tokens=_maxOutputTokens(),
+            ),
             timeout=_LLM_TIMEOUT_S,
         )
-    except Exception as e:  # noqa: BLE001 - 超时/网络/客户端异常统一 fail-soft
-        return _noteFailure(agent_id, f"llm timeout/error: {e}")
-
-    text = str(getattr(response, "content", "") or "")
+    except Exception as exc:  # noqa: BLE001 - 超时/网络/客户端异常统一 fail-soft
+        return _noteFailure(agent_id, f"llm timeout/error: {exc}")
+    if isinstance(response, dict) and not response.get("success", True):
+        return _noteFailure(agent_id, f"llm error envelope: {str(response.get('error') or '')[:200]}")
+    payload = response.get("response") if isinstance(response, dict) else response
+    if isinstance(payload, dict):
+        text = str(payload.get("content") or "")
+        usage = payload.get("usage") or {}
+    elif isinstance(payload, str):
+        text = payload
+        usage = response.get("usage") or {} if isinstance(response, dict) else {}
+    else:
+        text = str(getattr(payload, "content", "") or "")
+        usage = getattr(payload, "usage", None) or {}
     if text.startswith("[LLM Error]"):
         return _noteFailure(agent_id, f"llm error envelope: {text[:200]}")
-
     try:
         candidates = _parseCandidates(text)
-    except Exception as e:  # noqa: BLE001 - 坏输出按失败计（防重复撞坏输出）
-        return _noteFailure(agent_id, f"parse: {e}")
+    except Exception as exc:  # noqa: BLE001 - 坏输出按失败计
+        return _noteFailure(agent_id, f"parse: {exc}")
+
+    def usageValue(key):
+        value = usage.get(key) if isinstance(usage, dict) else getattr(usage, key, None)
+        return int(value or 0)
+
+    usageReading = {
+        "prompt_tokens": usageValue("prompt_tokens"),
+        "completion_tokens": usageValue("completion_tokens"),
+        "estimated_input_tokens": inputTokens,
+        "max_tokens": _maxOutputTokens(),
+    }
 
     _bump("candidates")
-    event_time_count = sum(1 for c in candidates if c.get("event_time"))
+    event_time_count = sum(1 for candidate in candidates if candidate.get("event_time"))
     _recordMetric("event_time") if event_time_count else None
     store = get_pending_memory_store()
-    existing_ids = {str(r.get("id") or "") for r in store.list_pending(proposed_by="distiller")}
-    submitted = 0
-    skipped_sensitive = 0
-    duplicates = 0
+    existing_ids = {
+        str(row.get("id") or "")
+        for row in store.list_pending(proposed_by="distiller", scope=scope)
+    }
+    submitted = skipped_sensitive = duplicates = 0
     enforce = currentAdmissionPolicy() == "enforce"
-    for cand in candidates:
-        content = cand["content"]
-        # 源头准入：enforce 策略下敏感候选不进队列（audit/off 交由 propose
-        # 的 S16 筛查标记 + 人工审阅裁决）
+    for candidate in candidates:
+        content = candidate["content"]
         if enforce and screenMemoryContent(content) is not None:
             skipped_sensitive += 1
             _bump("skippedSensitive")
             _recordMetric("sensitive")
             continue
         try:
-            rec = store.propose(
+            record = store.propose(
                 content=content,
-                category=cand["category"],
-                memory_type=cand["memory_type"],
-                source_sentence=str(user_input or "")[:200],
+                category=candidate["category"],
+                memory_type=candidate["memory_type"],
+                source_sentence=source_sentence[:200],
                 proposed_by="distiller",
+                scope=scope,
+                event_time=candidate.get("event_time", ""),
+                entities=candidate.get("entities") or [],
             )
-        except Exception as e:  # noqa: BLE001 - 单条候选失败不拖垮整批
-            logger.warning("蒸馏候选落候选队列失败: %s", e)
+        except Exception as exc:  # noqa: BLE001 - 单条候选失败不拖垮整批
+            logger.warning("蒸馏候选落候选队列失败: %s", exc)
             continue
-        rid = str(rec.get("id") or "") if isinstance(rec, dict) else ""
-        if isinstance(rec, dict) and rec.get("rejected"):
-            # 墓碑/历史拒绝：内容不得再进队列（按重复弃置计）
+        record_id = str(record.get("id") or "") if isinstance(record, dict) else ""
+        if isinstance(record, dict) and record.get("rejected"):
             duplicates += 1
             _bump("duplicates")
             _recordMetric("duplicate")
             continue
-        if rid and rid in existing_ids:
-            # 指纹幂等回指：同内容未决候选已存在，不重复计提交
+        if record_id and record_id in existing_ids:
             duplicates += 1
             _bump("duplicates")
             _recordMetric("duplicate")
             continue
-        if rid:
-            existing_ids.add(rid)
+        if record_id:
+            existing_ids.add(record_id)
         submitted += 1
         _bump("submitted")
         _recordMetric("submitted")
@@ -315,9 +389,136 @@ async def distillTurnMemory(
         skipped_sensitive, duplicates,
     )
     return {
-        "candidates": len(candidates),
-        "submitted": submitted,
-        "skipped_sensitive": skipped_sensitive,
-        "duplicates": duplicates,
+        "candidates": len(candidates), "submitted": submitted,
+        "skipped_sensitive": skipped_sensitive, "duplicates": duplicates,
+        "usage": usageReading,
         "agent_id": agent_id,
     }
+
+
+async def distillTurnMemory(
+    agent: Any, *, user_input: str, reply: str, session_id: str = "",
+    scope: Optional[tuple] = None, memory_type: str = "episodic",
+) -> Dict[str, Any]:
+    """轮末蒸馏入口：开关关/窗口短/熔断开时零行为；失败不阻断主对话。"""
+    if not distillEnabled():
+        return {"skipped": "disabled"}
+    effectiveScope = tuple(scope) if scope is not None else _agentScope(agent)
+    if len(effectiveScope) != 4 or not all(effectiveScope):
+        raise ValueError("轮次蒸馏作用域必须为 agent/neuser/user/chat_scope 四元组")
+    return await _distillWindow(
+        agent, _buildWindow(user_input, reply), source_sentence=str(user_input or ""),
+        scope=effectiveScope, session_id=session_id, memory_type=memory_type,
+    )
+
+
+def _safeJobValue(value: Any) -> Tuple[bool, Any]:
+    from neurova.memory_admission import sanitizeMemoryPayload
+
+    return sanitizeMemoryPayload(value, origin="memory_distill.job")
+
+
+def scheduleTurnMemory(
+    agent: Any, *, user_input: str, reply: str, session_id: str = "",
+    metadata: Optional[Dict[str, Any]] = None, memory_type: str = "episodic",
+) -> Dict[str, Any]:
+    if not distillEnabled():
+        return {}
+    from neurova.memory_jobs import enqueueMemoryJob
+
+    scope = _agentScope(agent, metadata, session_id)
+    safe, payload = _safeJobValue({
+        "target": "turn",
+        "user_input": str(user_input or ""),
+        "reply": str(reply or ""),
+        "session_id": str(session_id or ""),
+        "memory_type": str(memory_type or "episodic"),
+    })
+    if not safe:
+        return {}
+    window = _buildWindow(payload["user_input"], payload["reply"])
+    digest = hashlib.sha256(window.encode("utf-8")).hexdigest()
+    job = enqueueMemoryJob(
+        "memory_distill", payload, scope, idempotencyKey=f"turn:{digest}",
+    )
+    return {**job, "scope": scope}
+
+
+def scheduleDocumentMemory(
+    agent_id: str, document: Any, user: Dict[str, Any], *, source_id: str = "",
+):
+    """把文档蒸馏落成作用域钉死的持久作业，再由当前循环或常驻 worker 执行。"""
+    if not distillEnabled():
+        return None
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return None
+    try:
+        from neurova.api.endpoints import get_agent_instance
+        from neurova.memory_jobs import drainMemoryJobsAsync, enqueueMemoryJob, handleMemoryJob
+
+        if get_agent_instance(agent_id) is None:
+            return None
+        scope = (
+            str(agent_id or "default"),
+            str(user.get("neuser_id") or user.get("tenant_id") or "default"),
+            str(user.get("user_id") or "default"),
+            "direct",
+        )
+        payloadDocument = {
+            "doc_id": str(getattr(document, "doc_id", "") or source_id or "document"),
+            "source_type": str(getattr(document, "source_type", "") or ""),
+            "source_path": str(getattr(document, "source_path", "") or ""),
+            "ingest_time": str(getattr(document, "ingest_time", "") or ""),
+            "content": str(getattr(document, "content", "") or ""),
+            "metadata": dict(getattr(document, "metadata", {}) or {}),
+            "chunks": list(getattr(document, "chunks", []) or []),
+        }
+        jobPayload = {
+            "target": "document",
+            "document": payloadDocument,
+            "source_id": source_id,
+        }
+        safe, jobPayload = _safeJobValue(jobPayload)
+        if not safe:
+            return None
+        payloadDocument = jobPayload["document"]
+        contentHash = hashlib.sha256(
+            json.dumps(payloadDocument, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")
+        ).hexdigest()
+        job = enqueueMemoryJob(
+            "memory_distill",
+            jobPayload,
+            scope,
+            idempotencyKey=f"document:{contentHash}",
+        )
+        task = loop.create_task(drainMemoryJobsAsync(handleMemoryJob, scope=scope, maxJobs=1))
+        return {**job, "task": task}
+    except Exception as exc:  # noqa: BLE001 - 文档蒸馏不改变知识导入结果
+        logger.warning("文档记忆蒸馏调度失败: %s", exc)
+        return None
+
+
+async def distillDocumentMemory(
+    agent: Any, document: Any, *, scope: tuple, source_id: str = "",
+) -> Dict[str, Any]:
+    """长文档逐块抽取：每块只看同文档前后邻块的有界只读上下文。"""
+    if not distillEnabled():
+        return {"skipped": "disabled"}
+    if not isinstance(scope, tuple) or len(scope) != 4:
+        raise ValueError("文档蒸馏作用域必须为 agent/neuser/user/chat_scope 四元组")
+    from neurova.knowledge.document_pipeline import addChunkContext
+
+    addChunkContext(document)
+    totals = {"candidates": 0, "submitted": 0, "skipped_sensitive": 0, "duplicates": 0}
+    for chunk in document.chunks:
+        result = await _distillWindow(
+            agent, str(chunk.get("extraction_text") or chunk.get("content") or ""),
+            source_sentence=str(chunk.get("content") or ""),
+            scope=scope, session_id=source_id or str(document.doc_id),
+        )
+        for key in totals:
+            totals[key] += int(result.get(key) or 0)
+    totals["agent_id"] = _agentId(agent)
+    return totals

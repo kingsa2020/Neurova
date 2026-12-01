@@ -23,12 +23,28 @@ ROWS = [
         "id": "mem_a", "content": "用户A的私有事实：保险箱密码是1qaz2wsx",
         "category": "general", "lifecycle_stage": "active",
         "neuser_id": "ne-a", "user_id": "u-a", "temperature": 90,
+        "agent_id": "default", "metadata": {"chat_scope": "direct"},
         "origin": "owner",
     },
     {
         "id": "mem_b", "content": "用户B的普通笔记：今天买了牛奶",
         "category": "general", "lifecycle_stage": "active",
         "neuser_id": "ne-b", "user_id": "u-b", "temperature": 80,
+        "agent_id": "default", "metadata": {"chat_scope": "direct"},
+        "origin": "owner",
+    },
+    {
+        "id": "mem_room_other", "content": "同用户其他房间的保密笔记",
+        "category": "general", "lifecycle_stage": "active",
+        "neuser_id": "ne-a", "user_id": "u-a", "temperature": 95,
+        "agent_id": "default", "metadata": {"chat_scope": "room:other"},
+        "origin": "owner",
+    },
+    {
+        "id": "mem_direct", "content": "同用户直聊的公开笔记",
+        "category": "general", "lifecycle_stage": "active",
+        "neuser_id": "ne-a", "user_id": "u-a", "temperature": 70,
+        "agent_id": "default", "metadata": {"chat_scope": "direct"},
         "origin": "owner",
     },
 ]
@@ -36,7 +52,9 @@ ROWS = [
 ITEMS = [
     {"id": r["id"], "content": r["content"],
      "metadata": {"category": r["category"], "lifecycle": r["lifecycle_stage"],
-                  "neuser_id": r["neuser_id"], "user_id": r["user_id"]}}
+                  "neuser_id": r["neuser_id"], "user_id": r["user_id"],
+                  **r.get("metadata", {})},
+     **{key: r[key] for key in ("agent_id", "neuser_id", "user_id") if key in r}}
     for r in ROWS
 ]
 
@@ -62,7 +80,7 @@ def _contents(rows):
     return [str((r or {}).get("content") or "") for r in rows]
 
 
-def _build_router(scope):
+def _build_router(scope, ownership_filter=None):
     from neurova.cognitive_layers.memory_layer.moe_router import MoEMemoryRouter
     from neurova.cognitive_layers.memory_layer.unified_vector_store import (
         UnifiedVectorStore,
@@ -81,6 +99,7 @@ def _build_router(scope):
         storage=FakeStore(ROWS),
         vector_store=vector_store,
         scope_resolver=scope,
+        ownership_filter=ownership_filter,
     )
 
 
@@ -104,6 +123,27 @@ class TestMoEScopeIsolation:
         router = _build_router(lambda: ("default", "default"))
         results = asyncio.run(router.retrieve("保险箱密码", limit=5))
         assert "1qaz2wsx" not in "".join(_contents(results))
+    def test_same_user_cannot_recall_other_chat_scope(self, tmp_path):
+        from neurova.cognitive_layers.memory_layer.manager import MemoryManager
+        from neurova.core.turn_context import clear_turn_state, set_turn_chat_scope
+
+        manager = MemoryManager(
+            str(tmp_path / "moe.db"), agent_id="default",
+            neuser_id="ne-a", user_id="u-a",
+        )
+        router = _build_router(manager.memoryScope, manager.isOwnedByRequestScope)
+        try:
+            set_turn_chat_scope("direct")
+            directResults = asyncio.run(router.retrieve("保密笔记", limit=20))
+            assert any("公开笔记" in text for text in _contents(directResults))
+            assert not any("其他房间" in text for text in _contents(directResults))
+
+            set_turn_chat_scope("room:r")
+            roomResults = asyncio.run(router.retrieve("保密笔记", limit=20))
+            assert not any("其他房间" in text for text in _contents(roomResults))
+            assert any("公开笔记" in text for text in _contents(roomResults))
+        finally:
+            clear_turn_state()
 
 
 if __name__ == "__main__":

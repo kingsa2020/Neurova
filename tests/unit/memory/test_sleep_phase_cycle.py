@@ -27,6 +27,8 @@ import time
 import unittest
 from unittest.mock import patch
 
+import pytest
+
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -63,6 +65,13 @@ class FakeMemoryManager:
         self.forgotten = []
         self.updated = []
         self.scopes = []
+        self._agent_id = "default"
+
+    def memoryScope(self):
+        return ("default", "default")
+
+    def get_memory(self, memory_id):
+        return dict(self._mems[memory_id]) if memory_id in self._mems else None
 
     @contextlib.contextmanager
     def request_scope(self, neuser_id=None, user_id=None):
@@ -72,7 +81,7 @@ class FakeMemoryManager:
         finally:
             self.scopes.pop()
 
-    def get_all_memories(self):
+    def get_all_memories(self, scoped=True):
         return [dict(v) for v in self._mems.values()]
 
     def remember(self, content, **kwargs):
@@ -340,6 +349,29 @@ class FullCycleCooldownTest(unittest.TestCase):
         tracker._last_activity_time = time.time() - 9999  # 再满足空闲门
         self.assertIsNotNone(tracker.check_and_update_phase())
 
+
+def test_startSleepRefreshesStandingAnswersInTurnChatScope(monkeypatch):
+    from neurova.cognitive_layers.memory_layer import standing_answers as sa
+    from neurova.cognitive_layers.memory_layer import sleep_writeback
+    from neurova.core.turn_context import clear_turn_state, set_turn_chat_scope
+
+    consolidation, _manager = _make_consolidation()
+    monkeypatch.setattr(consolidation, "run_sleep_cycle", lambda records, phase="sleep": {
+        "total_processed": len(records), "merged_count": 0,
+        "archived_count": 0, "insights_generated": 0,
+    })
+    monkeypatch.setattr(consolidation, "run_induction_cycle", lambda: None)
+    monkeypatch.setattr(sleep_writeback, "write_back_consolidation_result", lambda *_: {})
+    seen = {}
+    monkeypatch.setattr(sa, "standingGateEnabled", lambda: True)
+    monkeypatch.setattr(sa, "refreshStandingAnswers", lambda manager, chat_scope="direct": seen.update(scope=chat_scope) or [])
+    try:
+        set_turn_chat_scope("room:r")
+        consolidation.start_sleep(duration_minutes=1)
+        assert seen["scope"] == "room:r"
+    finally:
+        clear_turn_state()
+
     def test_cooldown_persists_across_restart(self):
         import tempfile
         import os
@@ -564,6 +596,9 @@ class SettingsEndpointFieldsTest(unittest.TestCase):
             sleep_consolidation = sc
 
         with patch.object(sc, "resolve_conflict", return_value={"id": "cr_1"}) as mock_resolve:
+            sc._conflict_resolutions.append({
+                "id": "cr_1", "agent_id": "default", "scope": ["default", "tester", "tester", "direct"],
+            })
             with patch.object(self.sleep_api, "_get_agent", return_value=Stub()):
                 resp = self.client.post(
                     "/api/v1/sleep/default/conflicts/cr_1/resolve",

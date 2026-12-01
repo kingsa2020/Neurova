@@ -1406,6 +1406,8 @@ async def exec_memory_save(config: Dict[str, Any], ctx: Dict[str, Any]) -> Dict[
     importance = config.get("importance", 0.5)
     tags = config.get("tags", [])
 
+    from neurova.core.turn_context import get_turn_chat_scope
+
     pending_store = None
     try:
         from neurova.memory.pending_memory import get_pending_memory_store
@@ -1415,12 +1417,21 @@ async def exec_memory_save(config: Dict[str, Any], ctx: Dict[str, Any]) -> Dict[
         logger.warning("待确认队列不可用，memory-save 节点降级直写: %s", e)
 
     if pending_store is not None:
+        chatScope = get_turn_chat_scope() or "direct"
         try:
+            neuserId, userId = memory_manager.memoryScope()
+            proposalScope = (
+                str(getattr(memory_manager, "_agent_id", "") or "default"),
+                str(neuserId or "default"),
+                str(userId or "default"),
+                chatScope,
+            )
             rec = pending_store.propose(
                 content=content,
                 category=config.get("category", "general"),
                 memory_type=config.get("memory_type", "semantic"),
                 proposed_by=str(ctx.get("user_id", "") or ""),
+                scope=proposalScope,
             )
             if rec.get("rejected"):
                 return {
@@ -1439,6 +1450,7 @@ async def exec_memory_save(config: Dict[str, Any], ctx: Dict[str, Any]) -> Dict[
             content=content,
             importance=importance,
             tags=tags if isinstance(tags, list) else [],
+            metadata={"chat_scope": get_turn_chat_scope() or "direct"},
         )
 
         return {

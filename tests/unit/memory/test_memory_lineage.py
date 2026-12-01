@@ -17,15 +17,23 @@ recall 排除 FORGOTTEN 行后，"这条结论以前是什么、被谁修订"无
 import os
 import shutil
 import tempfile
+import types
 from unittest.mock import patch
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
+from neurova.api.endpoints.memory import router as memory_router
+from neurova.api.error_handlers import register_error_handlers
 from neurova.cognitive_layers.memory_layer.lineage import (
     LINEAGE_MAX_DEPTH,
+    addLineageDiffs,
     memoryLineage,
 )
 from neurova.cognitive_layers.memory_layer.manager import MemoryManager
+from neurova.cognitive_layers.memory_layer.version_control import MemoryVersionControl
+from tests.auth_headers import bearerHeaders
 
 
 @pytest.fixture()
@@ -291,3 +299,356 @@ def test_lineage_endpoint_success_and_404():
 
         resp404 = client.get("/api/v1/memory/m_missing/lineage")
         assert resp404.status_code == 404
+
+
+# ────────────────────────────────────────────────────────────
+# L1 每跳正文 diff（memory_versions 优先，持久化世代行兜底）
+# ────────────────────────────────────────────────────────────
+
+
+@pytest.fixture()
+def lineageStack(tmp_path, monkeypatch):
+    manager = MemoryManager(
+        db_path=str(tmp_path / "lineage_l1.db"),
+        agent_id="agent_l1",
+        neuser_id="tenant_a",
+        user_id="alice",
+    )
+    version_control = MemoryVersionControl()
+    agent = types.SimpleNamespace(memory_manager=manager, version_control=version_control)
+    state = types.SimpleNamespace(
+        agents={"agent_l1": agent},
+        get_agent=lambda *args, **kwargs: agent,
+    )
+    monkeypatch.setattr("neurova.api.app.get_app_state", lambda: state)
+
+    app = FastAPI()
+    register_error_handlers(app)
+    app.include_router(memory_router, prefix="/api/v1/memory")
+    return TestClient(app), manager, version_control
+
+
+def _ownerHeaders():
+    return bearerHeaders("alice", neuser_id="tenant_a")
+
+
+_SNAPSHOT_SCOPE = {
+    "agent_id": "agent_l1",
+    "neuser_id": "tenant_a",
+    "user_id": "alice",
+    "chat_scope": "direct",
+}
+
+
+def _seedSupersedePair(manager, *, old_content="旧代正文", new_content="新代正文"):
+    with manager.request_scope(neuser_id="tenant_a", user_id="alice"):
+        old_id = _remember(manager, old_content)
+        new_id = _remember(manager, new_content)
+        _markSuperseded(manager, old_id, new_id)
+    return old_id, new_id
+
+
+def test_lineage_edge_exposes_full_text_diff_from_versions(lineageStack):
+    """版本快照含完整正文时，diff 不受节点 200 字预览截断。"""
+    client, manager, version_control = lineageStack
+    old_text = "旧版标题\n共同证据\n" + "旧细节" * 100
+    new_text = "新版标题\n共同证据\n" + "新细节" * 100
+    old_id, new_id = _seedSupersedePair(manager, old_content=old_text, new_content=new_text)
+    before = version_control.create_snapshot(
+        old_id, old_text, metadata=_SNAPSHOT_SCOPE, description="修订前"
+    )
+    after = version_control.create_snapshot(
+        new_id, new_text, metadata=_SNAPSHOT_SCOPE, description="修订后"
+    )
+
+    response = client.get(
+        f"/api/v1/memory/{new_id}/lineage", headers=_ownerHeaders()
+    )
+
+    assert response.status_code == 200, response.text
+    data = response.json()["data"]
+    edge = next(e for e in data["edges"] if e["from"] == old_id and e["to"] == new_id)
+    assert edge["diff"] == {
+        "before": old_text,
+        "after": new_text,
+        "text_diff": (
+            "--- before\n+++ after\n@@ -1,3 +1,3 @@\n"
+            "-旧版标题\n+新版标题\n 共同证据\n"
+            "-" + "旧细节" * 100 + "\n+" + "新细节" * 100
+        ),
+        "before_version_id": before.version_id,
+        "after_version_id": after.version_id,
+        "before_source": "memory_versions",
+        "after_source": "memory_versions",
+    }
+    node = next(n for n in data["nodes"] if n["id"] == old_id)
+    assert len(node["content"]) <= 201
+
+
+def test_lineage_diff_selects_last_before_and_first_after_snapshot(lineageStack):
+    """一条边取旧代最后快照与新代最早快照，不能拿后续改写冒充跃迁点。"""
+    client, manager, version_control = lineageStack
+    old_id, new_id = _seedSupersedePair(manager)
+    version_control.create_snapshot(
+        old_id, "旧代中间稿", metadata=_SNAPSHOT_SCOPE, description="中间稿"
+    )
+    before = version_control.create_snapshot(
+        old_id, "旧代定稿", metadata=_SNAPSHOT_SCOPE, description="定稿"
+    )
+    after = version_control.create_snapshot(
+        new_id, "新代首稿", metadata=_SNAPSHOT_SCOPE, description="首稿"
+    )
+    version_control.create_snapshot(
+        new_id, "新代后续稿", metadata=_SNAPSHOT_SCOPE, description="后续稿"
+    )
+
+    response = client.get(
+        f"/api/v1/memory/{new_id}/lineage", headers=_ownerHeaders()
+    )
+
+    assert response.status_code == 200, response.text
+    edge = response.json()["data"]["edges"][0]
+    assert edge["diff"]["before"] == "旧代定稿"
+    assert edge["diff"]["after"] == "新代首稿"
+    assert edge["diff"]["before_version_id"] == before.version_id
+    assert edge["diff"]["after_version_id"] == after.version_id
+
+
+def test_lineage_diff_finds_first_snapshot_beyond_default_history_limit(lineageStack):
+    """保留历史超过列表默认 50 条时，仍取真正最早的新代快照。"""
+    client, manager, version_control = lineageStack
+    old_id, new_id = _seedSupersedePair(manager)
+    version_control.create_snapshot(
+        old_id, "旧代定稿", metadata=_SNAPSHOT_SCOPE, description="定稿"
+    )
+    first = version_control.create_snapshot(
+        new_id, "新代第 0 稿", metadata=_SNAPSHOT_SCOPE
+    )
+    for index in range(1, 55):
+        version_control.create_snapshot(
+            new_id, f"新代第 {index} 稿", metadata=_SNAPSHOT_SCOPE
+        )
+
+    response = client.get(
+        f"/api/v1/memory/{new_id}/lineage", headers=_ownerHeaders()
+    )
+
+    assert response.status_code == 200, response.text
+    diff = response.json()["data"]["edges"][0]["diff"]
+    assert diff["after"] == "新代第 0 稿"
+    assert diff["after_version_id"] == first.version_id
+
+
+def test_lineage_without_versions_uses_persisted_generation_rows(lineageStack):
+    """生产版本组件缺席/无快照时，接既有 memories 持久正文，不伪造版本号。"""
+    client, manager, _ = lineageStack
+    old_id, new_id = _seedSupersedePair(
+        manager, old_content="持久旧代\n共同行", new_content="持久新代\n共同行"
+    )
+
+    response = client.get(
+        f"/api/v1/memory/{new_id}/lineage", headers=_ownerHeaders()
+    )
+
+    assert response.status_code == 200, response.text
+    diff = response.json()["data"]["edges"][0]["diff"]
+    assert diff["before"] == "持久旧代\n共同行"
+    assert diff["after"] == "持久新代\n共同行"
+    assert diff["text_diff"] == (
+        "--- before\n+++ after\n@@ -1,2 +1,2 @@\n-持久旧代\n+持久新代\n 共同行"
+    )
+    assert diff["before_version_id"] is None
+    assert diff["after_version_id"] is None
+    assert diff["before_source"] == "memory_row"
+    assert diff["after_source"] == "memory_row"
+
+
+def test_lineage_missing_both_snapshot_and_row_body_returns_null_diff():
+    """版本与持久行都没有正文时诚实返回 null，不拿空串冒充快照。"""
+    from neurova.api.endpoints.memory import lineage as lineage_ep
+
+    rows = [
+        {
+            "id": "m_old",
+            "lifecycle_stage": "forgotten",
+            "created_at": "2026-11-17T00:00:00",
+            "metadata": {"memoryDiscipline": {"supersededBy": "m_new"}},
+        },
+        {
+            "id": "m_new",
+            "lifecycle_stage": "active",
+            "created_at": "2026-11-18T00:00:00",
+            "metadata": {},
+        },
+    ]
+    client = _endpoint_client()
+    with patch.object(lineage_ep, "get_memory_manager", return_value=_StubManager(rows)):
+        response = client.get("/api/v1/memory/m_new/lineage")
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["edges"][0]["diff"] is None
+
+
+@pytest.mark.parametrize(
+    ("claims", "query"),
+    [
+        ({"sub": "alice", "neuser_id": "tenant_b"}, ""),
+        ({"sub": "bob", "neuser_id": "tenant_a"}, ""),
+        ({"sub": "alice", "neuser_id": "tenant_a"}, "?agent_id=agent_missing"),
+    ],
+    ids=["cross-tenant", "cross-user", "cross-agent"],
+)
+def test_lineage_scope_denial_stays_404_without_diff(lineageStack, claims, query):
+    """跨租户/用户/agent 一律继承 404，不展开版本或泄漏正文。"""
+    client, manager, version_control = lineageStack
+    old_id, new_id = _seedSupersedePair(
+        manager, old_content="私有旧代秘密", new_content="私有新代秘密"
+    )
+    version_control.create_snapshot(old_id, "私有旧代秘密")
+    version_control.create_snapshot(new_id, "私有新代秘密")
+
+    response = client.get(
+        f"/api/v1/memory/{new_id}/lineage{query}",
+        headers=bearerHeaders(
+            claims["sub"], neuser_id=claims["neuser_id"]
+        ),
+    )
+
+    assert response.status_code == 404, response.text
+    assert "私有旧代秘密" not in response.text
+    assert "私有新代秘密" not in response.text
+    assert "diff" not in response.text
+
+
+def test_lineage_chat_scope_denial_and_matching_room(lineageStack):
+    """chat_scope 复用 collaboration.memory_scope：单聊看不到房间链，同房间可读。"""
+    client, manager, _ = lineageStack
+    from neurova.core.turn_context import set_turn_chat_scope
+
+    with manager.request_scope(neuser_id="tenant_a", user_id="alice"):
+        set_turn_chat_scope("room:room_a")
+        try:
+            old_id = _remember(
+                manager, "房间旧代", metadata={"chat_scope": "room:room_a"}
+            )
+            new_id = _remember(
+                manager, "房间新代", metadata={"chat_scope": "room:room_a"}
+            )
+            _markSuperseded(manager, old_id, new_id)
+        finally:
+            set_turn_chat_scope(None)
+
+    denied = client.get(
+        f"/api/v1/memory/{new_id}/lineage", headers=_ownerHeaders()
+    )
+    assert denied.status_code == 404, denied.text
+    assert "房间旧代" not in denied.text and "房间新代" not in denied.text
+
+    allowed = client.get(
+        f"/api/v1/memory/{new_id}/lineage?chat_scope=room:room_a",
+        headers=_ownerHeaders(),
+    )
+    assert allowed.status_code == 200, allowed.text
+    assert allowed.json()["data"]["edges"][0]["diff"]["before"] == "房间旧代"
+    assert allowed.json()["data"]["edges"][0]["diff"]["after"] == "房间新代"
+
+
+def test_lineage_rejects_invalid_chat_scope(lineageStack):
+    """非法作用域标签是请求错误，不能静默回落 direct。"""
+    client, manager, _ = lineageStack
+    memory_id = _remember(manager, "普通记忆")
+    response = client.get(
+        f"/api/v1/memory/{memory_id}/lineage?chat_scope=room:",
+        headers=_ownerHeaders(),
+    )
+    assert response.status_code == 422, response.text
+
+
+@pytest.mark.parametrize(
+    "snapshot_scope",
+    [
+        {"agent_id": "agent_other", "neuser_id": "tenant_a", "user_id": "alice", "chat_scope": "direct"},
+        {"agent_id": "agent_l1", "neuser_id": "tenant_b", "user_id": "alice", "chat_scope": "direct"},
+        {"agent_id": "agent_l1", "neuser_id": "tenant_a", "user_id": "bob", "chat_scope": "direct"},
+        {"agent_id": "agent_l1", "neuser_id": "tenant_a", "user_id": "alice", "chat_scope": "room:other"},
+        None,
+    ],
+    ids=["cross-agent", "cross-tenant", "cross-user", "cross-chat-scope", "unscoped-collision"],
+)
+def test_lineage_diff_rejects_snapshot_from_another_scope(snapshot_scope):
+    """共享版本控制器下 id 重号时，异作用域/无主快照不能覆盖本域持久正文。"""
+    rows = [
+        {
+            "id": "m_old",
+            "agent_id": "agent_l1",
+            "neuser_id": "tenant_a",
+            "user_id": "alice",
+            "content": "本域旧代",
+            "lifecycle_stage": "forgotten",
+            "metadata": {"memoryDiscipline": {"supersededBy": "m_new"}},
+        },
+        {
+            "id": "m_new",
+            "agent_id": "agent_l1",
+            "neuser_id": "tenant_a",
+            "user_id": "alice",
+            "content": "本域新代",
+            "lifecycle_stage": "active",
+            "metadata": {},
+        },
+    ]
+    version_control = MemoryVersionControl()
+    version_control.create_snapshot(
+        "m_old", "异作用域旧代秘密", metadata=snapshot_scope or {}
+    )
+    version_control.create_snapshot(
+        "m_new", "异作用域新代秘密", metadata=snapshot_scope or {}
+    )
+    manager = _StubManager(rows)
+    result = memoryLineage(manager, "m_new")
+
+    assert result is not None
+    addLineageDiffs(manager, result, version_control)
+
+    diff = result["edges"][0]["diff"]
+    assert diff["before"] == "本域旧代"
+    assert diff["after"] == "本域新代"
+    assert diff["before_source"] == "memory_row"
+    assert diff["after_source"] == "memory_row"
+    assert diff["before_version_id"] is None
+    assert diff["after_version_id"] is None
+
+
+def test_lineage_does_not_attribute_unscoped_snapshot_even_when_text_matches():
+    """正文撞同不能证明快照归属；无四元作用域仍回退本域行，不外吐版本号。"""
+    rows = [
+        {
+            "id": "m_old",
+            "agent_id": "agent_l1",
+            "neuser_id": "tenant_a",
+            "user_id": "alice",
+            "content": "同文旧代",
+            "metadata": {"memoryDiscipline": {"supersededBy": "m_new"}},
+        },
+        {
+            "id": "m_new",
+            "agent_id": "agent_l1",
+            "neuser_id": "tenant_a",
+            "user_id": "alice",
+            "content": "同文新代",
+            "metadata": {},
+        },
+    ]
+    version_control = MemoryVersionControl()
+    version_control.create_snapshot("m_old", "同文旧代")
+    version_control.create_snapshot("m_new", "同文新代")
+    manager = _StubManager(rows)
+    result = memoryLineage(manager, "m_new")
+
+    assert result is not None
+    addLineageDiffs(manager, result, version_control)
+
+    diff = result["edges"][0]["diff"]
+    assert diff["before_source"] == "memory_row"
+    assert diff["after_source"] == "memory_row"
+    assert diff["before_version_id"] is None
+    assert diff["after_version_id"] is None

@@ -103,6 +103,8 @@ layers:
     - build_mode
     - quality
     - evolution
+    - memory_jobs  # 2026-11-30 批入册：作用域持久作业队列门面
+    - memory_job_handlers  # 2026-11-30 批入册：记忆作业恢复执行器
     - experiments
     - benchmark
     - backup

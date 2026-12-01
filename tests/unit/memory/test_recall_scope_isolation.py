@@ -37,7 +37,7 @@ def stack(tmp_path):
     return mgr, retriever, recall
 
 
-SECRET = "用户A的私有事实：保险箱密码是1qaz2wsx"
+PRIVATE_FACT = "用户A的私有事实：出生地是杭州"
 
 
 def _contents(rows):
@@ -56,42 +56,165 @@ class TestRecallScopeIsolation:
         mgr, retriever, recall = stack
 
         mgr.set_request_scope(neuser_id="ne-a", user_id="u-a")
-        mgr.remember(SECRET, auto_classify=False)
+        mgr.remember(PRIVATE_FACT, auto_classify=False)
 
         # 用户 B 的请求作用域：任何读路都不得带回 A 的私有事实
         mgr.set_request_scope(neuser_id="ne-b", user_id="u-b")
         leaked = []
 
-        recalled = mgr.recall(SECRET[:6], limit=10)
-        if SECRET in _contents(recalled):
+        recalled = mgr.recall(PRIVATE_FACT[:6], limit=10)
+        if PRIVATE_FACT in _contents(recalled):
             leaked.append("manager.recall")
 
-        engine_rows = retriever.engine.retrieve(SECRET[:6], limit=10)
-        if SECRET in _contents(engine_rows):
+        engine_rows = retriever.engine.retrieve(PRIVATE_FACT[:6], limit=10)
+        if PRIVATE_FACT in _contents(engine_rows):
             leaked.append("storage_engine.retrieve")
 
-        unified = await retriever.retrieve(SECRET[:6], limit=10)
-        if SECRET in _contents(unified):
+        unified = await retriever.retrieve(PRIVATE_FACT[:6], limit=10)
+        if PRIVATE_FACT in _contents(unified):
             leaked.append("unified_retriever.retrieve")
 
-        flat = recall.recall_flat(SECRET[:6], limit=10)
-        if SECRET in _contents(flat):
+        flat = recall.recall_flat(PRIVATE_FACT[:6], limit=10)
+        if PRIVATE_FACT in _contents(flat):
             leaked.append("recall_flat")
 
         assert not leaked, (
             f"跨人串忆实锤：用户 B 的作用域召回了用户 A 的私有记忆，泄漏读路={leaked}"
         )
 
+    def test_pendingSupersedeDoesNotCrossChatScope(self, stack):
+        from neurova.core.turn_context import set_turn_chat_scope
+        from neurova.memory.pending_memory import supersede_same_key
+
+        mgr, _retriever, _recall = stack
+        mgr.set_request_scope(neuser_id="ne-a", user_id="u-a")
+        try:
+            set_turn_chat_scope("direct")
+            direct = mgr.remember(
+                "用户偏好深色", auto_classify=False, metadata={"chat_scope": "direct"},
+            )
+            set_turn_chat_scope("room:r")
+            room = mgr.remember(
+                "用户偏好深色", auto_classify=False, metadata={"chat_scope": "room:r"},
+            )
+            assert supersede_same_key(mgr, "用户偏好深色") == [room]
+            set_turn_chat_scope("direct")
+            assert mgr.get_memory(direct)["lifecycle_stage"] == "active"
+            set_turn_chat_scope("room:r")
+            assert mgr.get_memory(room)["lifecycle_stage"] == "forgotten"
+        finally:
+            set_turn_chat_scope(None)
+
     @pytest.mark.asyncio
     async def test_owner_still_recalls_own_memory(self, stack):
         """反向对照：作用域隔离不得把本人记忆也隔离掉。"""
         mgr, retriever, recall = stack
         mgr.set_request_scope(neuser_id="ne-a", user_id="u-a")
-        mgr.remember(SECRET, auto_classify=False)
+        mgr.remember(PRIVATE_FACT, auto_classify=False)
 
-        assert SECRET in _contents(mgr.recall(SECRET[:6], limit=10)), "本人召回不得丢"
-        unified = await retriever.retrieve(SECRET[:6], limit=10)
-        assert SECRET in _contents(unified), "本人经统一检索器不得丢"
+        assert PRIVATE_FACT in _contents(mgr.recall(PRIVATE_FACT[:6], limit=10)), "本人召回不得丢"
+        unified = await retriever.retrieve(PRIVATE_FACT[:6], limit=10)
+        assert PRIVATE_FACT in _contents(unified), "本人经统一检索器不得丢"
+    @pytest.mark.asyncio
+    async def test_chat_scope_filters_all_scoped_read_paths(self, stack):
+        from neurova.core.turn_context import set_turn_chat_scope
+
+        mgr, retriever, recall = stack
+        mgr.set_request_scope(neuser_id="ne-a", user_id="u-a")
+        direct = mgr.remember("direct 独有事实：杭州", auto_classify=False, metadata={"chat_scope": "direct"})
+        room = mgr.remember("room 独有事实：上海", auto_classify=False, metadata={"chat_scope": "room:r"})
+        other = mgr.remember("other 独有事实：北京", auto_classify=False, metadata={"chat_scope": "room:other"})
+        try:
+            set_turn_chat_scope("direct")
+            directRows = mgr.get_all_memories(scoped=True)
+            assert {row["id"] for row in directRows} == {direct}
+            assert {mem.id for mem in mgr.scopedMemoryObjects()} == {direct}
+            assert {row["id"] for row in mgr.recall("独有事实", limit=10)} == {direct}
+            assert {mem.memory_id for mem in recall.recall_flat("独有事实", limit=10)} == {direct}
+            assert {mem.id for mem in mgr.searchMemoriesFulltext("独有事实", limit=10)} == {direct}
+
+            set_turn_chat_scope("room:r")
+            roomRows = mgr.get_all_memories(scoped=True)
+            assert {row["id"] for row in roomRows} == {direct, room}
+            assert {mem.id for mem in mgr.scopedMemoryObjects()} == {direct, room}
+            assert {row["id"] for row in mgr.recall("独有事实", limit=10)} == {direct, room}
+            assert {mem.memory_id for mem in recall.recall_flat("独有事实", limit=10)} == {direct, room}
+            assert {mem.id for mem in mgr.searchMemoriesFulltext("独有事实", limit=10)} == {direct, room}
+            assert other not in {row["id"] for row in roomRows}
+        finally:
+            set_turn_chat_scope(None)
+
+    @pytest.mark.asyncio
+    async def test_chat_scope_gates_single_memory_crud_even_agent_wide(self, stack):
+        from neurova.core.turn_context import set_turn_chat_scope
+
+        mgr, _, _ = stack
+        mgr.set_request_scope(neuser_id="ne-a", user_id="u-a")
+        roomId = mgr.remember(
+            "room 单条秘密：上海", auto_classify=False,
+            metadata={"chat_scope": "room:r"},
+        )
+        try:
+            set_turn_chat_scope("direct")
+            assert mgr.get_memory(roomId) is None
+            assert mgr.get_memory(roomId, agent_wide=True) is None
+            assert mgr.update_memory(roomId, content="越权改写") is False
+            assert mgr.update_memory(roomId, agent_wide=True, content="越权改写") is False
+            assert mgr.forget(roomId) is False
+            assert mgr.forget(roomId, agent_wide=True) is False
+
+            set_turn_chat_scope("room:r")
+            assert mgr.get_memory(roomId)["content"] == "room 单条秘密：上海"
+            assert mgr.update_memory(roomId, content="room 合法改写") is True
+        finally:
+            set_turn_chat_scope(None)
+
+    def test_graph_scope_inherits_turn_chat_scope(self, stack):
+        from neurova.core.turn_context import set_turn_chat_scope
+
+        _mgr, _retriever, recall = stack
+        try:
+            set_turn_chat_scope("room:r")
+            assert recall._requestGraphScope() == ("agent_iso", "default", "default", "room:r")
+            set_turn_chat_scope("chgrp:feishu:room-1")
+            assert recall._requestGraphScope() == (
+                "agent_iso", "default", "default", "chgrp:feishu:room-1",
+            )
+        finally:
+            set_turn_chat_scope(None)
+
+    @pytest.mark.asyncio
+    async def test_emotion_channel_rechecks_manager_scope(self, stack):
+        from neurova.core.turn_context import get_turn_chat_scope
+        from neurova.cognitive_layers.memory_layer.channels.builtin.emotion import EmotionChannel
+        from neurova.cognitive_layers.memory_layer.modules.emotion_module import (
+            EmotionState, EmotionType,
+        )
+
+        mgr, _, _ = stack
+        mgr.set_request_scope(neuser_id="ne-a", user_id="u-a")
+        aliceId = mgr.remember("Alice 的开心事实", auto_classify=False)
+        mgr.set_request_scope(neuser_id="ne-b", user_id="u-b")
+        bobId = mgr.remember("Bob 的私有开心事实", auto_classify=False)
+        state = EmotionState(
+            primary_emotion=EmotionType.JOY, intensity=0.9, valence=0.8, arousal=0.7,
+        )
+        mgr.emotion_module.set_emotion(aliceId, state)
+        mgr.emotion_module.set_emotion(bobId, state)
+        mgr.emotion_module.analyze_text_emotion = lambda _query: state
+
+        mgr.set_request_scope(neuser_id="ne-a", user_id="u-a")
+        assert mgr.emotion_module.analyze_text_emotion("开心") == state
+        assert set(mgr.emotion_module.get_emotional_memories(EmotionType.JOY, 0.3, None)) == {aliceId, bobId}
+        assert mgr.isOwnedByRequestScope(mgr._memories[aliceId]), (
+            mgr._memories[aliceId].agent_id,
+            mgr._memories[aliceId].neuser_id,
+            mgr._memories[aliceId].user_id,
+            mgr._eff_neuser_id(), mgr._eff_user_id(), get_turn_chat_scope(),
+        )
+        rows = await EmotionChannel().retrieve("开心", limit=10, memory_manager=mgr)
+        assert [row.memory_id for row in rows] == [aliceId], rows
+        assert all("Bob" not in row.content for row in rows)
 
 
 if __name__ == "__main__":

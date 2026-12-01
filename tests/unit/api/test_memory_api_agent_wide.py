@@ -49,7 +49,7 @@ def app_client(mock_manager):
         app.dependency_overrides[get_current_user_or_default] = lambda: {
             "user_id": "7",
             "neuser_id": "7",
-            "role": "user",
+            "role": "admin",
         }
         client = TestClient(app, headers=bearerHeaders("7"))
         yield client

@@ -294,6 +294,33 @@ def _markdownHeadingSpans(content: str) -> List[Tuple[int, int, str]]:
     return spans
 
 
+def addChunkContext(parsed: ParsedDocument, contextChars: int = 300) -> ParsedDocument:
+    """给同文档相邻块附有界只读上下文；正文块保持不变，避免检索重复计权。"""
+    budget = max(0, int(contextChars))
+    previous = None
+    for chunk in parsed.chunks:
+        docId = str(chunk.get("doc_id") or parsed.doc_id)
+        chunk["doc_id"] = docId
+        sameDocument = previous is not None and str(previous.get("doc_id")) == docId
+        chunk["context_before"] = (
+            str(previous.get("content") or "")[-budget:] if sameDocument and budget else ""
+        )
+        chunk["context_after"] = ""
+        previous = chunk
+    for index, chunk in enumerate(parsed.chunks):
+        following = parsed.chunks[index + 1] if index + 1 < len(parsed.chunks) else None
+        if following is not None and str(following.get("doc_id")) == str(chunk.get("doc_id")):
+            chunk["context_after"] = str(following.get("content") or "")[:budget] if budget else ""
+        parts = []
+        if chunk["context_before"]:
+            parts.append("前文：\n" + chunk["context_before"])
+        parts.append("本块：\n" + str(chunk.get("content") or ""))
+        if chunk["context_after"]:
+            parts.append("后文：\n" + chunk["context_after"])
+        chunk["extraction_text"] = "\n".join(parts)
+    return parsed
+
+
 def _chunkDocument(
     pages: List[Dict[str, Any]],
     headingSpans: List[Tuple[int, int, str]],
@@ -554,7 +581,7 @@ def parse_document(
                 str(metadata["title"]), content)
         except Exception as exc:  # noqa: BLE001 - 影子只读数，不挡主路
             logger.debug("Kreuzberg 影子对比跳过: %s", exc)
-    return ParsedDocument(
+    parsed = ParsedDocument(
         doc_id=str(uuid.uuid4()),
         source_type=sourceType,
         source_path=source_path or filename,
@@ -566,6 +593,7 @@ def parse_document(
         parents=parents,
         warnings=warnings,
     )
+    return addChunkContext(parsed)
 
 
 def _parseLegacy(
@@ -597,7 +625,7 @@ def _parseLegacy(
         "source_filename": filename,
         "warnings": ["legacy_pipeline"],
     }
-    return ParsedDocument(
+    parsed = ParsedDocument(
         doc_id=str(uuid.uuid4()),
         source_type=source_type or _source_type(filename),
         source_path=source_path or filename,
@@ -609,3 +637,4 @@ def _parseLegacy(
         parents=parents,
         warnings=["legacy_pipeline"],
     )
+    return addChunkContext(parsed)

@@ -24,7 +24,7 @@ from neurova.cognitive_layers.memory_layer.security import (
 def _security(action: str) -> SecurityConfig:
     return SecurityConfig(sensitive_write_action=action)
 
-SECRET_SAMPLE = "我的服务器密钥是 sk-proj-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+SECRET_SAMPLE = "我的服务器密钥记录如下 sk-proj-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 
 
 @pytest.fixture
@@ -43,9 +43,14 @@ def manager(db_path):
 
 @pytest.fixture(autouse=True)
 def _reset_security_singleton():
+    from neurova.memory_admission import currentAdmissionPolicy, setMemoryAdmissionPolicy
+
+    previousPolicy = currentAdmissionPolicy()
+    setMemoryAdmissionPolicy("audit")
     reset_memory_security()
     yield
     reset_memory_security()
+    setMemoryAdmissionPolicy(previousPolicy)
 
 
 class TestEncryptReadSideBypassingToDict:

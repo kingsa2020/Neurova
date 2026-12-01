@@ -320,6 +320,7 @@ class TestExecutorHook:
     @pytest.fixture
     def mm(self):
         mm = __import__("unittest").mock.MagicMock()
+        mm.memoryScope.return_value = ("default", "default")
         mm.remember.return_value = "mem_direct"
         return mm
 
@@ -356,6 +357,7 @@ class TestProposedByServerSide:
         from unittest.mock import MagicMock
 
         mm = MagicMock()
+        mm.memoryScope.return_value = ("default", "u_real")
         mm.effective_user_id.return_value = "u_real"
         ex = self._executor_with_store(mm, tmp_path)
 
@@ -369,9 +371,9 @@ class TestProposedByServerSide:
 
     def test_falls_back_to_param_without_scope(self, tmp_path):
         """无作用域环境（CLI 等未设 request scope）：回退参数自报。"""
-        from unittest.mock import MagicMock
+        from types import SimpleNamespace
 
-        mm = MagicMock(spec=[])  # 无 effective_user_id 属性
+        mm = SimpleNamespace(remember=lambda **kwargs: "mem_direct")
         ex = self._executor_with_store(mm, tmp_path)
 
         result = ex.execute(
@@ -387,6 +389,7 @@ class TestProposedByServerSide:
         from unittest.mock import MagicMock
 
         mm = MagicMock()
+        mm.memoryScope.return_value = ("default", "default")
         mm.effective_user_id.return_value = "default"
         ex = self._executor_with_store(mm, tmp_path)
 

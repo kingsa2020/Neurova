@@ -20,6 +20,7 @@ confirm 对敏感候选要求显式 ``allow_sensitive=True``（缺省诚实报�
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import sqlite3
 import threading
@@ -54,7 +55,9 @@ CREATE TABLE IF NOT EXISTS pending_memories (
     note         TEXT,
     proposed_action TEXT NOT NULL DEFAULT 'store',
     target_memory_id TEXT NOT NULL DEFAULT '',
-    sensitive_rule TEXT NOT NULL DEFAULT ''
+    sensitive_rule TEXT NOT NULL DEFAULT '',
+    event_time TEXT NOT NULL DEFAULT '',
+    entities TEXT NOT NULL DEFAULT '[]'
 );
 CREATE INDEX IF NOT EXISTS pending_memories_status_idx
     ON pending_memories (status, created_at DESC);
@@ -158,7 +161,14 @@ def supersede_same_key(manager: Any, content: str) -> List[str]:
     跳过、不阻断 confirm——绝不因覆盖故障丢新记忆。
     """
     try:
-        mems = manager.get_all_memories() or []
+        from neurova.collaboration.memory_scope import scope_from_metadata
+        from neurova.core.turn_context import get_turn_chat_scope
+
+        activeScope = get_turn_chat_scope() or "direct"
+        mems = [
+            memory for memory in (manager.get_all_memories(scoped=True) or [])
+            if scope_from_metadata(memory.get("metadata")) == activeScope
+        ]
     except Exception:  # noqa: BLE001
         return []
     done: List[str] = []
@@ -219,7 +229,57 @@ def _migrate_sensitive_column(conn: "sqlite3.Connection") -> None:
 # v3 堆积收敛（pending/rejected 分区去重）+ 重建隔离唯一索引
 # v4 S16 人工审阅：存量库补 sensitive_rule 列（propose 点敏感筛查标记）
 # 顺序即原 __init__ 手拼序列，搬进版本链后不再每次启动全量重跑。
+def _migrate_event_time_column(conn: "sqlite3.Connection") -> None:
+    existing = {row[1] for row in conn.execute("PRAGMA table_info(pending_memories)")}
+    if "event_time" not in existing:
+        conn.execute("ALTER TABLE pending_memories ADD COLUMN event_time TEXT NOT NULL DEFAULT ''")
+
+
+def _migrate_entities_column(conn: "sqlite3.Connection") -> None:
+    existing = {row[1] for row in conn.execute("PRAGMA table_info(pending_memories)")}
+    if "entities" not in existing:
+        conn.execute("ALTER TABLE pending_memories ADD COLUMN entities TEXT NOT NULL DEFAULT '[]'")
+
+
 PENDING_MEMORY_DOMAIN = "pending_memories"
+PENDING_SCOPE_KEYS = ("scope_agent_id", "scope_neuser_id", "scope_user_id", "scope_chat_scope")
+
+
+def _pendingScope(scope: Optional[tuple]) -> tuple:
+    values = tuple(str(value or "") for value in (scope or ()))
+    if scope is not None and len(values) != 4:
+        raise ValueError("pending 作用域必须为 agent/neuser/user/chat_scope 四元组")
+    return values if len(values) == 4 else ("", "", "", "")
+
+
+def _migrate_pending_scope(conn: "sqlite3.Connection") -> None:
+    existing = {row[1] for row in conn.execute("PRAGMA table_info(pending_memories)")}
+    for key in PENDING_SCOPE_KEYS:
+        if key not in existing:
+            conn.execute(f"ALTER TABLE pending_memories ADD COLUMN {key} TEXT NOT NULL DEFAULT ''")
+    conn.execute("DROP INDEX IF EXISTS pending_memories_live_fp_idx")
+    conn.execute(
+        "CREATE UNIQUE INDEX pending_memories_live_fp_idx"
+        " ON pending_memories (fingerprint, proposed_by, scope_agent_id,"
+        " scope_neuser_id, scope_user_id, scope_chat_scope)"
+        " WHERE status IN ('pending', 'rejected')"
+    )
+    conn.execute("ALTER TABLE content_tombstones RENAME TO content_tombstones_legacy")
+    conn.execute(
+        "CREATE TABLE content_tombstones ("
+        " fingerprint TEXT NOT NULL, by_user TEXT NOT NULL DEFAULT '',"
+        " source TEXT NOT NULL DEFAULT '', created_at REAL NOT NULL,"
+        " scope_agent_id TEXT NOT NULL DEFAULT '', scope_neuser_id TEXT NOT NULL DEFAULT '',"
+        " scope_user_id TEXT NOT NULL DEFAULT '', scope_chat_scope TEXT NOT NULL DEFAULT '',"
+        " PRIMARY KEY (fingerprint, scope_agent_id, scope_neuser_id, scope_user_id, scope_chat_scope))"
+    )
+    conn.execute(
+        "INSERT INTO content_tombstones"
+        " (fingerprint, by_user, source, created_at) SELECT fingerprint, by_user, source, created_at"
+        " FROM content_tombstones_legacy"
+    )
+    conn.execute("DROP TABLE content_tombstones_legacy")
+
 
 register_migration(
     1,
@@ -233,6 +293,9 @@ register_migration(
     domain=PENDING_MEMORY_DOMAIN,
 )
 register_migration(4, _migrate_sensitive_column, domain=PENDING_MEMORY_DOMAIN)
+register_migration(5, _migrate_pending_scope, domain=PENDING_MEMORY_DOMAIN)
+register_migration(6, _migrate_event_time_column, domain=PENDING_MEMORY_DOMAIN)
+register_migration(7, _migrate_entities_column, domain=PENDING_MEMORY_DOMAIN)
 
 
 class PendingMemoryStore:
@@ -250,29 +313,38 @@ class PendingMemoryStore:
 
     # ── P1#11 遗忘墓碑 ────────────────────────────────────────
 
-    def tombstone_content(self, content: str, by_user: str = "", source: str = "") -> None:
+    def tombstone_content(
+        self, content: str, by_user: str = "", source: str = "", *,
+        scope: Optional[tuple] = None,
+    ) -> None:
         """登记内容级遗忘墓碑（幂等）。用户主动删除/确认遗忘已入库记忆时调用。"""
         content = (content or "").strip()
         if not content:
             return
         fp = _fingerprint(content)
+        scopeValues = _pendingScope(scope)
         with self._lock:
             self._conn.execute(
                 "INSERT OR IGNORE INTO content_tombstones"
-                " (fingerprint, by_user, source, created_at) VALUES (?, ?, ?, ?)",
-                (fp, str(by_user or ""), str(source or ""), time.time()),
+                " (fingerprint, by_user, source, created_at, scope_agent_id,"
+                " scope_neuser_id, scope_user_id, scope_chat_scope)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (fp, str(by_user or ""), str(source or ""), time.time(), *scopeValues),
             )
             self._conn.commit()
 
-    def is_content_tombstoned(self, content: str) -> bool:
-        """内容是否命中遗忘墓碑（归一化指纹判等）。"""
+    def is_content_tombstoned(self, content: str, *, scope: Optional[tuple] = None) -> bool:
+        """内容是否命中当前作用域的遗忘墓碑（归一化指纹判等）。"""
         content = (content or "").strip()
         if not content:
             return False
+        scopeValues = _pendingScope(scope)
         with self._lock:
             row = self._conn.execute(
-                "SELECT 1 FROM content_tombstones WHERE fingerprint = ?",
-                (_fingerprint(content),),
+                "SELECT 1 FROM content_tombstones WHERE fingerprint = ?"
+                " AND scope_agent_id = ? AND scope_neuser_id = ?"
+                " AND scope_user_id = ? AND scope_chat_scope = ?",
+                (_fingerprint(content), *scopeValues),
             ).fetchone()
         return row is not None
 
@@ -287,6 +359,11 @@ class PendingMemoryStore:
         proposed_by: str = "",
         proposed_action: str = "store",
         target_memory_id: str = "",
+        *,
+        scope: Optional[tuple] = None,
+        sensitive_rule: str = "",
+        event_time: str = "",
+        entities: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         """写入待审记录。命中未决指纹幂等回指（rejected 墓碑 → 拒绝标记，
         pending → 回指既有记录），不新建。判重按提议人隔离：
@@ -303,6 +380,14 @@ class PendingMemoryStore:
         content = (content or "").strip()
         if not content:
             raise ValueError("待确认记忆内容不能为空")
+        from neurova.memory_admission import sanitizeMemoryPayload
+
+        safeEntities, sanitizedEntities = sanitizeMemoryPayload(
+            list(entities or []), origin="pending_memory.entities",
+        )
+        if not safeEntities:
+            raise ValueError("待确认记忆 entities 含拒收敏感信息")
+        entitiesJson = json.dumps(sanitizedEntities, ensure_ascii=False)
         action = str(proposed_action or "store").strip().lower()
         if action not in ("store", "forget"):
             raise ValueError(f"未知 proposed_action: {action}")
@@ -311,7 +396,7 @@ class PendingMemoryStore:
             raise ValueError("forget 提议缺少 target_memory_id")
         # P1#11：store 提议命中遗忘墓碑 → 直接拒绝（不新建 pending）。
         # forget 动作提议不受内容墓碑误伤（其语义是"删目标记忆"，非复活）。
-        if action == "store" and self.is_content_tombstoned(content):
+        if action == "store" and self.is_content_tombstoned(content, scope=scope):
             return {"rejected": True, "reason": "previously_forgotten", "content": content}
         # S16：propose 点敏感筛查（仅 store 动作；命中只标记不拒收——本队列
         # 即人工审阅面，放行/拒收由人工决定并留痕）。
@@ -320,7 +405,9 @@ class PendingMemoryStore:
             from neurova.memory_discipline import screenPendingProposal
 
             sensitiveHit = screenPendingProposal(content)
-        sensitiveRule = getattr(sensitiveHit, "ruleName", "") if sensitiveHit else ""
+        sensitiveRule = str(sensitive_rule or "") or (
+            getattr(sensitiveHit, "ruleName", "") if sensitiveHit else ""
+        )
         fp = _fingerprint(content)
         # 审计⑤：forget 提议的判重指纹只绑定目标记忆——content 是模型自填
         # 摘要（展示用），旧口径哈希 content 导致：不同 target 的同摘要提议
@@ -329,12 +416,15 @@ class PendingMemoryStore:
         if action == "forget":
             fp = _fingerprint(f"forget\x00{target}")
         owner = str(proposed_by or "")
+        scopeValues = _pendingScope(scope)
         with self._lock:
             row = self._conn.execute(
                 "SELECT id, status FROM pending_memories"
                 " WHERE fingerprint = ? AND proposed_by = ?"
+                " AND scope_agent_id = ? AND scope_neuser_id = ?"
+                " AND scope_user_id = ? AND scope_chat_scope = ?"
                 " AND status IN ('pending', 'rejected')",
-                (fp, owner),
+                (fp, owner, *scopeValues),
             ).fetchone()
             if row is not None:
                 if row[1] == "rejected":
@@ -347,8 +437,8 @@ class PendingMemoryStore:
                 "INSERT INTO pending_memories"
                 " (id, content, category, memory_type, source_sentence, status,"
                 "  fingerprint, proposed_by, created_at, proposed_action, target_memory_id,"
-                "  sensitive_rule)"
-                " VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)",
+                "  sensitive_rule, scope_agent_id, scope_neuser_id, scope_user_id, scope_chat_scope, event_time, entities)"
+                " VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     rec_id,
                     content,
@@ -361,6 +451,9 @@ class PendingMemoryStore:
                     action,
                     target,
                     sensitiveRule,
+                    *scopeValues,
+                    str(event_time or "").strip(),
+                    entitiesJson,
                 ),
             )
             self._conn.commit()
@@ -371,106 +464,43 @@ class PendingMemoryStore:
                 auditPendingSensitiveProposed(rec, sensitiveHit)
             return rec if rec is not None else {"id": rec_id, "status": "pending"}
 
-    # ── P2-2 提炼租约────────────────
-
-    def _ensure_lease_table(self) -> None:
-        self._conn.execute(
-            "CREATE TABLE IF NOT EXISTS extraction_leases ("
-            " id TEXT PRIMARY KEY,"
-            " fingerprint TEXT NOT NULL UNIQUE,"
-            " holder TEXT NOT NULL DEFAULT '',"
-            " created_at REAL NOT NULL,"
-            " expires_at REAL NOT NULL)"
-        )
-
-    def claim(
-        self, content: str, holder: str = "", lease_seconds: float = 300.0
-    ) -> Dict[str, Any]:
-        """后台提炼前的租约认领：同指纹在租约窗口内只允许一个持有者。
-
-        - 认领成功 → {"claimed": True, "lease_id": ...}
-        - 租约被他人持有 → {"claimed": False, "reason": "lease_held"}
-        - 命中既有未决记录 → {"claimed": False, "reason": "pending_exists"}
-        - 租约过期自动回收（惰性清理）
-        """
-        fp = _fingerprint((content or "").strip())
-        with self._lock, self._conn:
-            self._conn.execute("BEGIN IMMEDIATE")
-            self._ensure_lease_table()
-            now = time.time()
-            row = self._conn.execute(
-                "SELECT holder, expires_at FROM extraction_leases WHERE fingerprint = ?",
-                (fp,),
-            ).fetchone()
-            if row is not None:
-                if row[1] > now:
-                    return {
-                        "claimed": False,
-                        "reason": "lease_held",
-                        "holder": row[0],
-                    }
-                self._conn.execute(
-                    "DELETE FROM extraction_leases WHERE fingerprint = ?", (fp,)
-                )
-            pend = self._conn.execute(
-                "SELECT id FROM pending_memories"
-                " WHERE fingerprint = ? AND status = 'pending'",
-                (fp,),
-            ).fetchone()
-            if pend is not None:
-                return {
-                    "claimed": False,
-                    "reason": "pending_exists",
-                    "pending_id": pend[0],
-                }
-            lease_id = str(uuid.uuid4())
-            self._conn.execute(
-                "INSERT INTO extraction_leases (id, fingerprint, holder, created_at, expires_at)"
-                " VALUES (?, ?, ?, ?, ?)",
-                (lease_id, fp, str(holder or ""), now, now + lease_seconds),
-            )
-            self._conn.commit()
-            return {"claimed": True, "lease_id": lease_id}
-
-    def release_lease(self, lease_id: str) -> bool:
-        """处理完成后主动释放租约。"""
-        with self._lock, self._conn:
-            self._ensure_lease_table()
-            cur = self._conn.execute(
-                "DELETE FROM extraction_leases WHERE id = ?", (str(lease_id or ""),)
-            )
-        return cur.rowcount > 0
-
     # ── 查询 ──────────────────────────────────────────────────
 
     def get(self, pending_id: str) -> Optional[Dict[str, Any]]:
         with self._lock:
             row = self._conn.execute(
                 "SELECT id, content, category, memory_type, source_sentence, status,"
-                " memory_id, proposed_by, created_at, decided_by, decided_at, note, proposed_action, target_memory_id, sensitive_rule"
+                " memory_id, proposed_by, created_at, decided_by, decided_at, note, proposed_action, target_memory_id, sensitive_rule, scope_agent_id, scope_neuser_id, scope_user_id, scope_chat_scope, event_time, entities"
                 " FROM pending_memories WHERE id = ?",
                 (pending_id,),
             ).fetchone()
         return self._to_dict(row) if row else None
 
-    def list_pending(self, proposed_by: Optional[str] = None) -> List[Dict[str, Any]]:
-        """待审清单（时间倒序）。proposed_by 给定时只看该用户的提议。"""
+    def list_pending(
+        self, proposed_by: Optional[str] = None, *, scope: Optional[tuple] = None,
+    ) -> List[Dict[str, Any]]:
+        """待审清单（时间倒序）；提议人与四元作用域均可独立收窄。"""
+        clauses = ["status = 'pending'"]
+        params: List[Any] = []
+        if proposed_by:
+            clauses.append("proposed_by = ?")
+            params.append(str(proposed_by))
+        if scope is not None:
+            scopeValues = _pendingScope(scope)
+            clauses.extend(
+                f"{key} = ?" for key in PENDING_SCOPE_KEYS
+            )
+            params.extend(scopeValues)
         with self._lock:
-            if proposed_by:
-                rows = self._conn.execute(
-                    "SELECT id, content, category, memory_type, source_sentence, status,"
-                    " memory_id, proposed_by, created_at, decided_by, decided_at, note, proposed_action, target_memory_id, sensitive_rule"
-                    " FROM pending_memories WHERE status = 'pending' AND proposed_by = ?"
-                    " ORDER BY created_at DESC, rowid DESC",
-                    (str(proposed_by),),
-                ).fetchall()
-            else:
-                rows = self._conn.execute(
-                    "SELECT id, content, category, memory_type, source_sentence, status,"
-                    " memory_id, proposed_by, created_at, decided_by, decided_at, note, proposed_action, target_memory_id, sensitive_rule"
-                    " FROM pending_memories WHERE status = 'pending'"
-                    " ORDER BY created_at DESC, rowid DESC"
-                ).fetchall()
+            rows = self._conn.execute(
+                "SELECT id, content, category, memory_type, source_sentence, status,"
+                " memory_id, proposed_by, created_at, decided_by, decided_at, note,"
+                " proposed_action, target_memory_id, sensitive_rule, scope_agent_id,"
+                " scope_neuser_id, scope_user_id, scope_chat_scope, event_time, entities"
+                " FROM pending_memories WHERE " + " AND ".join(clauses)
+                + " ORDER BY created_at DESC, rowid DESC",
+                params,
+            ).fetchall()
         return [self._to_dict(r) for r in rows]
 
     def list_decisions(self, status: str = "confirmed") -> List[Dict[str, Any]]:
@@ -480,7 +510,7 @@ class PendingMemoryStore:
         with self._lock:
             rows = self._conn.execute(
                 "SELECT id, content, category, memory_type, source_sentence, status,"
-                " memory_id, proposed_by, created_at, decided_by, decided_at, note, proposed_action, target_memory_id, sensitive_rule"
+                " memory_id, proposed_by, created_at, decided_by, decided_at, note, proposed_action, target_memory_id, sensitive_rule, scope_agent_id, scope_neuser_id, scope_user_id, scope_chat_scope, event_time, entities"
                 " FROM pending_memories WHERE status = ? ORDER BY decided_at DESC, rowid DESC",
                 (status,),
             ).fetchall()
@@ -504,6 +534,12 @@ class PendingMemoryStore:
             "proposed_action": row[12],
             "target_memory_id": row[13],
             "sensitive_rule": row[14],
+            "scope_agent_id": row[15],
+            "scope_neuser_id": row[16],
+            "scope_user_id": row[17],
+            "scope_chat_scope": row[18],
+            "event_time": row[19],
+            "entities": json.loads(row[20] or "[]"),
         }
 
     # ── 裁决 ──────────────────────────────────────────────────
@@ -532,7 +568,7 @@ class PendingMemoryStore:
             # P1#11：确认落库前二次把关遗忘墓碑（propose 后、confirm 前用户
             # 可能已遗忘同内容）。命中 → 记录转 rejected、绝不执行 remember_fn。
             if rec.get("proposed_action", "store") != "forget" and self.is_content_tombstoned(
-                rec["content"]
+                rec["content"], scope=tuple(rec.get(key) or "" for key in PENDING_SCOPE_KEYS),
             ):
                 self._conn.execute(
                     "UPDATE pending_memories SET status = 'rejected', decided_at = ?,"

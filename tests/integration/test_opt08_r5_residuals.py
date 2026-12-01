@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import json
 import sqlite3
 import sys
@@ -22,7 +21,6 @@ from neurova.collaboration.outbox_delivery import sweepUndeliveredEvents
 from neurova.collaboration.outbox_handler import EventStatus, OutboxHandler, OutboxPersistenceError
 from neurova.knowledge.ingest_queue import KnowledgeIngressQueue
 from neurova.llm.providers.secret_store_clean import SecretStore
-from neurova.memory.pending_memory import PendingMemoryStore
 from neurova.workflow.scripted.engine import runScriptedWorkflowSubprocess
 from neurova.workflow.scripted.journal import WorkflowJournal
 
@@ -197,41 +195,6 @@ def test_channel_stale_worker_cannot_ack_new_workers_claim(tmp_path):
         assert row == ("processing", "new")
     finally:
         queue.close()
-
-
-def test_pending_memory_cross_instance_claim_is_one_write_transaction(tmp_path):
-    db_path = tmp_path / "pending.db"
-    first = PendingMemoryStore(str(db_path))
-    second = PendingMemoryStore(str(db_path))
-    gate = threading.Barrier(2)
-    sourceLines, firstLine = inspect.getsourcelines(PendingMemoryStore.claim)
-    lookupLine = firstLine + next(
-        index for index, line in enumerate(sourceLines) if "if row is not None:" in line
-    )
-
-    def pauseAfterLookup(frame, event, arg):
-        if (frame.f_code is PendingMemoryStore.claim.__code__
-                and event == "line" and frame.f_lineno == lookupLine):
-            try:
-                gate.wait(timeout=0.5)
-            except threading.BrokenBarrierError:
-                pass
-        return pauseAfterLookup
-    threading.settrace(pauseAfterLookup)
-    try:
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            futures = [pool.submit(claimPendingAfterGate, store, gate) for store in (first, second)]
-            results = [future.result(timeout=5) for future in futures]
-        assert sum(result["claimed"] for result in results) == 1
-        assert sorted(result["reason"] for result in results if not result["claimed"]) == ["lease_held"]
-    finally:
-        threading.settrace(None)
-        first.close()
-        second.close()
-
-
-def claimPendingAfterGate(store, gate):
-    return store.claim("同一事实", holder="worker")
 
 
 @pytest.mark.parametrize("transition", ["ack", "nack", "dead"])

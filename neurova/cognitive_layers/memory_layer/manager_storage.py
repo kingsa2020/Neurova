@@ -295,8 +295,8 @@ register_migration(8, _migrateBodyEventTimestamps, domain=MEMORY_BODY_DOMAIN)
 def _migrateStandingAnswers(conn) -> None:
     """memory 域 v9：`standing_answers` 常驻答案表（C3）。
 
-    主键=（agent_id, neuser_id, user_id, question_signature）四元组——缺任一
-    作用域列即建表失败（本卡隔离基线）；无 shared 列（管理员/属主的常驻
+    主键=（agent_id, neuser_id, user_id, chat_scope, question_signature）五元组——
+    缺任一作用域列即建表失败（本卡隔离基线）；无 shared 列（管理员/属主的常驻
     答案不自动共享，行级隔离）。读取路径是纯 DB read（C3 经济学）。
     """
     conn.execute(
@@ -304,6 +304,7 @@ def _migrateStandingAnswers(conn) -> None:
             agent_id TEXT NOT NULL,
             neuser_id TEXT NOT NULL,
             user_id TEXT NOT NULL,
+            chat_scope TEXT NOT NULL,
             question_signature TEXT NOT NULL,
             question TEXT NOT NULL,
             answer TEXT NOT NULL,
@@ -311,12 +312,46 @@ def _migrateStandingAnswers(conn) -> None:
             refreshed_at TEXT,
             created_at TEXT,
             updated_at TEXT,
-            PRIMARY KEY (agent_id, neuser_id, user_id, question_signature)
+            PRIMARY KEY (agent_id, neuser_id, user_id, chat_scope, question_signature)
         )"""
     )
 
 
+def _migrateStandingAnswersChatScope(conn) -> None:
+    """memory 域 v10：旧常驻答案补 chat_scope 并收进复合主键。"""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(standing_answers)")}
+    if "chat_scope" in columns:
+        return
+    conn.execute(
+        """CREATE TABLE standing_answers_v10 (
+            agent_id TEXT NOT NULL,
+            neuser_id TEXT NOT NULL,
+            user_id TEXT NOT NULL,
+            chat_scope TEXT NOT NULL,
+            question_signature TEXT NOT NULL,
+            question TEXT NOT NULL,
+            answer TEXT NOT NULL,
+            based_on TEXT NOT NULL DEFAULT '[]',
+            refreshed_at TEXT,
+            created_at TEXT,
+            updated_at TEXT,
+            PRIMARY KEY (agent_id, neuser_id, user_id, chat_scope, question_signature)
+        )"""
+    )
+    conn.execute(
+        """INSERT INTO standing_answers_v10
+           (agent_id, neuser_id, user_id, chat_scope, question_signature, question,
+            answer, based_on, refreshed_at, created_at, updated_at)
+           SELECT agent_id, neuser_id, user_id, 'direct', question_signature, question,
+                  answer, based_on, refreshed_at, created_at, updated_at
+           FROM standing_answers"""
+    )
+    conn.execute("DROP TABLE standing_answers")
+    conn.execute("ALTER TABLE standing_answers_v10 RENAME TO standing_answers")
+
+
 register_migration(9, _migrateStandingAnswers, domain=MEMORY_BODY_DOMAIN)
+register_migration(10, _migrateStandingAnswersChatScope, domain=MEMORY_BODY_DOMAIN)
 
 
 class MemoryStorageMixin:
@@ -619,7 +654,7 @@ class MemoryStorageMixin:
             memories = [self._row_to_memory(row) for row in rows]
             # C6：fact 级有效期——窗口外行不进全文召回（与 recall 同一谓词单点）
             memories = [m for m in memories if m.isVisibleAt()]
-            return [m for m in memories if self.isOwnedByRequestScope(m)]
+            return [m for m in memories if self.isOwnedByRequestScope(m) and self._isChatScopeVisible(m)]
 
     def _findBodyRow(self, memoryId: str):
         """按业务 id 找一行正文（作用域限定行带前缀也认）；找不到回 None。
@@ -784,8 +819,20 @@ class MemoryStorageMixin:
         if conn is None:
             return {"total": 0, "bands": bands, "avg": None, "frozen": 0}
         from neurova.cognitive_layers.memory_layer.temperature import _freeze_threshold
+        from neurova.collaboration.memory_scope import allowed_scopes_for_tag
 
         freeze = _freeze_threshold()
+        scopePlaceholders = ",".join("?" for _ in allowed_scopes_for_tag(self._eff_chat_scope()))
+        scopeParams = (
+            self._agent_id, self._eff_neuser_id(), self._eff_user_id(),
+            *sorted(allowed_scopes_for_tag(self._eff_chat_scope())),
+        )
+        scopeWhere = (
+            " agent_id = ? AND neuser_id = ? AND user_id = ?"
+            " AND CASE WHEN json_valid(metadata)"
+            " THEN COALESCE(json_extract(metadata, '$.chat_scope'), 'direct')"
+            " ELSE 'direct' END IN (" + scopePlaceholders + ")"
+        )
         with self._persist_db_lock:
             rows = conn.execute(
                 "SELECT CASE"
@@ -794,14 +841,14 @@ class MemoryStorageMixin:
                 " WHEN temperature < 80 THEN '50-79'"
                 " WHEN temperature < ? THEN '80-94'"
                 " ELSE '>=95' END AS band, COUNT(*) AS c"
-                " FROM memories GROUP BY band",
-                (freeze,),
+                " FROM memories WHERE" + scopeWhere + " GROUP BY band",
+                (freeze, *scopeParams),
             ).fetchall()
             agg = conn.execute(
                 "SELECT COUNT(*) AS n, AVG(temperature) AS a,"
                 " SUM(CASE WHEN temperature >= ? THEN 1 ELSE 0 END) AS frozen"
-                " FROM memories",
-                (freeze,),
+                " FROM memories WHERE" + scopeWhere,
+                (freeze, *scopeParams),
             ).fetchone()
         for row in rows:
             if row["band"] in bands:

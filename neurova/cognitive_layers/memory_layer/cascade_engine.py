@@ -7,6 +7,7 @@
 对应 MEEM 基准测试中的 Cascade (Cas) 任务。
 """
 
+from neurova.cognitive_layers.memory_layer.entity_normalization import normalizeScope
 from neurova.core.logger import get_logger
 from collections import deque
 from dataclasses import dataclass, field
@@ -62,7 +63,7 @@ class CascadeEngine:
         self._confidence_decay: float = 0.2
 
     def forward_cascade(
-        self, changed_entity: str, max_depth: int = 5
+        self, changed_entity: str, max_depth: int = 5, scope=None
     ) -> CascadeResult:
         """
         正向级联: A变化 → 影响哪些实体
@@ -74,7 +75,8 @@ class CascadeEngine:
         Returns:
             CascadeResult 包含所有受影响实体及置信度
         """
-        if changed_entity not in self.graph.entities:
+        normalized_scope = normalizeScope(scope) if scope is not None else None
+        if self.graph.get_entity(changed_entity, scope) is None:
             return CascadeResult(
                 source_entity=changed_entity,
                 direction=CascadeDirection.FORWARD,
@@ -102,7 +104,7 @@ class CascadeEngine:
                     path=path.copy(),
                 ))
 
-                entity = self.graph.entities.get(current_id)
+                entity = self.graph.get_entity(current_id, scope)
                 entity_name = entity.name if entity else current_id
                 reasoning_chain.append(
                     f"  {'→' * depth} {entity_name} "
@@ -110,6 +112,10 @@ class CascadeEngine:
                 )
 
             for edge in self.graph.adjacency.get(current_id, []):
+                if normalized_scope is not None and edge.scope != normalized_scope:
+                    continue
+                if self.graph.get_entity(edge.target_id, scope) is None:
+                    continue
                 if edge.target_id not in visited:
                     visited.add(edge.target_id)
                     queue.append((edge.target_id, depth + 1, path + [edge.target_id]))
@@ -131,7 +137,7 @@ class CascadeEngine:
         )
 
     def backward_cascade(
-        self, target_entity: str, max_depth: int = 5
+        self, target_entity: str, max_depth: int = 5, scope=None
     ) -> CascadeResult:
         """
         反向级联: B变化 ← 受哪些实体影响
@@ -143,7 +149,8 @@ class CascadeEngine:
         Returns:
             CascadeResult 包含所有影响源及置信度
         """
-        if target_entity not in self.graph.entities:
+        normalized_scope = normalizeScope(scope) if scope is not None else None
+        if self.graph.get_entity(target_entity, scope) is None:
             return CascadeResult(
                 source_entity=target_entity,
                 direction=CascadeDirection.BACKWARD,
@@ -171,7 +178,7 @@ class CascadeEngine:
                     path=list(reversed(path)),
                 ))
 
-                entity = self.graph.entities.get(current_id)
+                entity = self.graph.get_entity(current_id, scope)
                 entity_name = entity.name if entity else current_id
                 reasoning_chain.append(
                     f"  {'←' * depth} {entity_name} "
@@ -179,6 +186,10 @@ class CascadeEngine:
                 )
 
             for edge in self.graph.reverse_adjacency.get(current_id, []):
+                if normalized_scope is not None and edge.scope != normalized_scope:
+                    continue
+                if self.graph.get_entity(edge.source_id, scope) is None:
+                    continue
                 if edge.source_id not in visited:
                     visited.add(edge.source_id)
                     queue.append(
@@ -202,7 +213,7 @@ class CascadeEngine:
         )
 
     def would_affect(
-        self, source_id: str, target_id: str, threshold: float = 0.5
+        self, source_id: str, target_id: str, threshold: float = 0.5, scope=None
     ) -> Dict[str, Any]:
         """
         判断 source 变化是否会影响 target
@@ -210,7 +221,7 @@ class CascadeEngine:
         Returns:
             {"would_affect": bool, "confidence": float, "paths": list}
         """
-        paths = self.graph.find_cascade_paths(source_id, target_id)
+        paths = self.graph.find_cascade_paths(source_id, target_id, scope=scope)
         if not paths:
             return {"would_affect": False, "confidence": 0.0, "paths": []}
 

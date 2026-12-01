@@ -74,3 +74,20 @@ def test_parseTableDriven(query, expected_start, expected_end):
 def test_noTimeExpressionReturnsNone(query):
     """fail-open：无时间表述→None（退化不带窗，recall 行为不变）。"""
     assert parse_relative_time_window(query, now=NOW) is None
+
+
+def test_recallFlatParsesRelativeWindowAndEnablesTemporal(monkeypatch):
+    from neurova.cognitive_layers.memory_layer.neurova_recall import NeurovaRecallEngine, RecallChannel
+
+    engine = NeurovaRecallEngine(memory_manager=None, use_plugins=False)
+    seen = {}
+
+    def capture(query, channels, limit, **kwargs):
+        seen["channels"] = channels
+        seen["time_window"] = kwargs.get("time_window")
+        return []
+
+    monkeypatch.setattr(engine, "_phase1_multichannel_recall", capture)
+    assert engine.recall_flat("昨天的部署评审", limit=5) == []
+    assert RecallChannel.TEMPORAL in seen["channels"]
+    assert seen["time_window"] == (_d(2026, 11, 29, 0, 0), _d(2026, 11, 29, 23, 59, 59, 999999))

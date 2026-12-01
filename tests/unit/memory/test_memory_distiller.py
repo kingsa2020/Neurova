@@ -2,7 +2,7 @@
 """记忆蒸馏回写（2026-11-18 立项）单元契约。
 
 钉死：
-- 开关关（NEUROVA_MEMORY_DISTILL 默认 off）= 零行为：不调 LLM、不碰候选库；
+- 开关关（显式 NEUROVA_MEMORY_DISTILL=off）= 零行为：不调 LLM、不碰候选库；
 - 开 = 真链路：LLM 归纳 JSON → admission 筛查 → pending_memories 候选
   （proposed_by=distiller），人工 confirm 后进 remember_fn（转正入口）；
 - 护栏：LLM 失败/超时/坏 JSON 计连续熔断（3 次后跳过，可复位）；
@@ -64,8 +64,8 @@ def freshStore(tmp_path, monkeypatch):
 
 class TestDistillGate:
     def test_flag_off_zero_behavior(self, freshStore, monkeypatch):
-        """开关关（默认）：不调 LLM、不产候选——零行为变化。"""
-        monkeypatch.delenv("NEUROVA_MEMORY_DISTILL", raising=False)
+        """显式开关关：不调 LLM、不产候选——零行为变化。"""
+        monkeypatch.setenv("NEUROVA_MEMORY_DISTILL", "off")
         from neurova.memory.distiller import distillTurnMemory
 
         llm = StubLLM(candidatesJson({"content": "用户偏好简洁回复", "category": "preference"}))
@@ -228,7 +228,7 @@ class TestPostChatWiring:
 
     def test_step_respects_flag(self, freshStore, monkeypatch):
         """步骤体在开关关闭时直接返回（双保险：注册面+执行体都认开关）。"""
-        monkeypatch.delenv("NEUROVA_MEMORY_DISTILL", raising=False)
+        monkeypatch.setenv("NEUROVA_MEMORY_DISTILL", "off")
         from neurova.memory.distiller import distillTurnMemory
 
         llm = StubLLM(candidatesJson({"content": "x", "category": "fact"}))

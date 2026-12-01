@@ -44,13 +44,13 @@ class EmotionChannel(BaseChannel):
             memory_ids = emotion_module.get_emotional_memories(
                 emotion_type=primary,
                 min_intensity=0.3,
-                limit=limit,
+                limit=None,
             )
 
             results = []
             for mid in memory_ids:
                 mem_obj = memory_manager._memories.get(mid)
-                if not mem_obj:
+                if not mem_obj or not memory_manager.isOwnedByRequestScope(mem_obj):
                     continue
 
                 mem_emotion = emotion_module.get_emotion(mid)
@@ -68,6 +68,8 @@ class EmotionChannel(BaseChannel):
                         },
                     )
                 )
+                if len(results) >= limit:
+                    break
 
             return results
 

@@ -99,6 +99,15 @@ _goal_continuations_var: ContextVar = ContextVar("neurova_turn_goal_continuation
 # 本轮来源渠道（对照批 B11）：渠道路由装配消息时盖章（source_channel），
 # 技能选择按 manifest 的 channels 声明过滤。写入点只有 chat 管线入口一处。
 _turn_channel_var: ContextVar = ContextVar("neurova_turn_channel", default=None)
+_turn_chat_scope_var: ContextVar = ContextVar("neurova_turn_chat_scope", default=None)
+
+
+def set_turn_chat_scope(scope: Optional[str]) -> None:
+    _turn_chat_scope_var.set(str(scope or "").strip() or None)
+
+
+def get_turn_chat_scope() -> Optional[str]:
+    return _turn_chat_scope_var.get()
 
 
 def set_turn_channel(channel: Optional[str]) -> None:
@@ -679,6 +688,7 @@ def clear_turn_state() -> None:
         # 被结构化拒绝）、工具调用回投地址串到下一轮的审批路由上
         _subagent_tool_allowlist_var,
         _tool_call_id_var,
+        _turn_chat_scope_var,
     ):
         if var is _skills_off_var:
             var.set(False)
@@ -741,5 +751,9 @@ __all__ = [
     "get_turn_tool_events",
     "increment_turn_count",
     "get_turn_count",
+    "set_turn_channel",
+    "get_turn_channel",
+    "set_turn_chat_scope",
+    "get_turn_chat_scope",
     "clear_turn_state",
 ]

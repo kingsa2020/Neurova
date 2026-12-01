@@ -44,6 +44,7 @@ __all__ = [
     "severityRank",
     "highestSeverity",
     "SUMMARY_RULES",
+    "PII_RULES",
     "ERROR_TEXT_RULES",
 ]
 
@@ -176,8 +177,8 @@ SENSITIVE_RULES: Tuple[SensitiveRule, ...] = (
                                    # 收窄成字符类会漏掉 `Bearer ab$` 这种值——脱敏面宁可宽
     _shape("secret_literal", r"sk-[A-Za-z0-9_\-]{8,}", SensitivityLevel.CRITICAL,
            "OpenAI 式密钥字面量"),
-    _shape("github_token", r"ghp_[A-Za-z0-9]{20,}", SensitivityLevel.CRITICAL,
-           "GitHub personal access token"),
+    _shape("github_token", r"gh[pousr]_[A-Za-z0-9]{16,}", SensitivityLevel.CRITICAL,
+           "GitHub access token"),
     _shape("neurova_key_literal", r"nvk_[A-Za-z0-9_\-]{8,}", SensitivityLevel.CRITICAL,
            "Neurova 式密钥字面量"),
     # 以下六条来自第八张表（`evolution/eval/miner.py:SECRET_PATTERNS`，§6-416 批 P-5 第三格
@@ -185,27 +186,36 @@ SENSITIVE_RULES: Tuple[SensitiveRule, ...] = (
     # `Bearer \S{20,}` **没有**并进来：实测由上面三条泛化档覆盖（判据
     # `test_minerSecretDropPolicySharesOneTable.py::testGenericShapesStillCoverTheRedundantNarrowOnes`
     # 钉住这条覆盖关系）——把窄档再抄一遍就是给同一件事写第二把尺度。
-    _shape("github_user_token", r"ghu_[A-Za-z0-9]{20,}", SensitivityLevel.CRITICAL,
-           "GitHub user token"),
-    _shape("slack_bot_token", r"xoxb-[A-Za-z0-9\-]{10,}", SensitivityLevel.CRITICAL,
-           "Slack bot token"),
+    _shape("slack_bot_token", r"xox[baprs]-[A-Za-z0-9\-]{10,}", SensitivityLevel.CRITICAL,
+           "Slack token"),
     _shape("slack_app_token", r"xapp-[A-Za-z0-9\-]{10,}", SensitivityLevel.CRITICAL,
            "Slack app token"),
     _shape("notion_token", r"ntn_[A-Za-z0-9]{10,}", SensitivityLevel.CRITICAL,
            "Notion integration token"),
     _shape("aws_access_key_id", r"AKIA[0-9A-Z]{16}", SensitivityLevel.CRITICAL,
            "AWS access key id"),
-    _shape("private_key_pem", r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?"
-                              r"PRIVATE KEY-----", SensitivityLevel.CRITICAL,
+    _shape("private_key_pem", r"-----BEGIN [A-Z ]*PRIVATE KEY-----", SensitivityLevel.CRITICAL,
            "PEM 私钥头"),
+    _shape("connection_string", r"\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis)://[^\s<>\"']+",
+           SensitivityLevel.CRITICAL, "数据库连接串"),
+    _shape("jwt_credential", r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\b",
+           SensitivityLevel.CRITICAL, "JWT 凭据"),
     # 键值档：键表并进化护栏那张表之长（`authorization`/`cookie`/`credential` 与裸 `secret`
     # 此前只在那一侧有，摘要出口整条放过——§6-415 实测三形均"一个字都不脱"）
     _kv("password", r"(?:password|passwd|pwd|密码|口令)", SensitivityLevel.CRITICAL, "密码字段"),
-    _kv("api_key", r"(?:api[_\s-]?key|apikey|secret[_\s-]?key|access[_\s-]?key|secret)",
+    _kv("api_key", r"(?:api[_\s-]?key|apikey|secret[_\s-]?key|access[_\s-]?key|secret"
+                   r"|client[_\s-]?secret|private[_\s-]?key)",
         SensitivityLevel.CRITICAL, "API 密钥"),
-    _kv("token", r"(?:token|access[_\s-]?token|refresh[_\s-]?token|bearer|authorization"
-                 r"|credential|cookie)",
+    _kv("token", r"(?:token|access[_\s-]?token|auth[_\s-]?token|refresh[_\s-]?token"
+                 r"|bearer|authorization|credential|cookie)",
         SensitivityLevel.HIGH, "令牌／会话凭据"),
+    SensitiveRule(
+        name="credential_assignment_cn",
+        pattern=re.compile(r"(?:密码|口令|密钥|秘钥|访问令牌)\s*[:：是]\s*[^\s]{3,}"),
+        severity=SensitivityLevel.CRITICAL,
+        description="中文凭据标签",
+        maskStrategy=_MASK_WHOLE,
+    ),
     SensitiveRule(
         name="phone", pattern=re.compile(r"1[3-9]\d{9}"), severity=SensitivityLevel.HIGH,
         description="中国大陆手机号", maskStrategy=_MASK_KEEP_EDGES,
@@ -241,9 +251,9 @@ SENSITIVE_RULES: Tuple[SensitiveRule, ...] = (
 #: 该看的类别"；新增一条规则只改 `SENSITIVE_RULES`，投影按名字引用。
 #: 投影**沿用表序**（`_pick` 按表过滤），所以"Bearer 先于键值"这条次序约束自动带进每一扇 door。
 _SECRET_SHAPES = ("secret_literal", "neurova_key_literal", "github_token", "bearer_literal",
-                  "github_user_token", "slack_bot_token", "slack_app_token", "notion_token",
-                  "aws_access_key_id", "private_key_pem")
-_CREDENTIAL_KV = ("password", "api_key", "token")
+                  "slack_bot_token", "slack_app_token", "notion_token",
+                  "aws_access_key_id", "private_key_pem", "connection_string", "jwt_credential")
+_CREDENTIAL_KV = ("password", "api_key", "token", "credential_assignment_cn")
 
 #: **剔除**用的词汇表（唯一一处，§6-416 从 `miner.py` 那张表里摘出来）。
 #: 它是"文本里**提到**这些凭据环境变量名 ⇒ 整条消息不得进评测集"的筛除策略，
@@ -280,6 +290,7 @@ def _pick(names: Tuple[str, ...]) -> Tuple[SensitiveRule, ...]:
 #: 是第一条链留下的，不再另起一名造第二个投影对象；要加第三条链就照这个名单加，
 #: 不要在调用方 `list(SUMMARY_RULES) + [...]`（那才是第二份表）。
 SUMMARY_RULES = _pick(_SECRET_SHAPES + _CREDENTIAL_KV)
+PII_RULES = _pick(("phone", "id_card", "bank_card", "email", "ip_address"))
 #: 错误文案：只有值形状（文案里出现手机号是正常的运维信息，不是凭据）
 ERROR_TEXT_RULES = _pick(_SECRET_SHAPES)
 

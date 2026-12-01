@@ -85,6 +85,7 @@ class MemoryRecord:
     neuser_id: str = "default"
     user_id: str = "default"
     shared: bool = False  # 跨 agent 共享开关
+    metadata: Dict[str, Any] = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "MemoryRecord":
@@ -136,6 +137,7 @@ class MemoryRecord:
             neuser_id=data.get("neuser_id", "default"),
             user_id=data.get("user_id", "default"),
             shared=data.get("shared", False),
+            metadata=dict(data.get("metadata") or {}),
         )
 
     def to_dict(self) -> Dict[str, Any]:
@@ -158,6 +160,7 @@ class MemoryRecord:
             "neuser_id": self.neuser_id,
             "user_id": self.user_id,
             "shared": self.shared,
+            "metadata": self.metadata,
         }
 
 
@@ -430,6 +433,8 @@ class SleepConsolidation(StateValuesStore):
         ):
             kept = longest.content
             dropped = [c for c in contents if c != kept]
+            from neurova.collaboration.memory_scope import scope_from_metadata
+
             self._conflict_resolutions.insert(
                 0,
                 {
@@ -443,6 +448,8 @@ class SleepConsolidation(StateValuesStore):
                     "resolution_strategy": "keep_longest",
                     "conflict_type": "memory_merge",
                     "source_memories": source_ids,
+                    "scope": [cluster[0].agent_id, cluster[0].neuser_id,
+                              cluster[0].user_id, scope_from_metadata(cluster[0].metadata)],
                     "success": True,
                     "created_at": datetime.now().isoformat(),
                 },
@@ -555,9 +562,15 @@ class SleepConsolidation(StateValuesStore):
         # 再按隔离作用域分桶（乙，§6-223）：`get_all_memories()` 给的是这只 agent 的**全部用户**
         # 的行，而合并是"取最长、其余退役"——跨 neuser/user 并成一簇就等于把 alice 的事实变成
         # bob 的行（检索可见性跟着串）。同归属内该合的照合。
-        buckets: Dict[Tuple[str, str, str], List[MemoryRecord]] = {}
+        from neurova.collaboration.memory_scope import scope_from_metadata
+
+        buckets: Dict[Tuple[str, str, str, str], List[MemoryRecord]] = {}
         for memory in working:
-            buckets.setdefault((memory.agent_id, memory.neuser_id, memory.user_id), []).append(memory)
+            buckets.setdefault(
+                (memory.agent_id, memory.neuser_id, memory.user_id,
+                 scope_from_metadata(memory.metadata)),
+                [],
+            ).append(memory)
         clusters: List[List[MemoryRecord]] = []
         for bucket in buckets.values():
             clusters.extend(self.cluster_by_similarity(bucket))
@@ -598,6 +611,10 @@ class SleepConsolidation(StateValuesStore):
                 agent_id=isolation_context.agent_id if isolation_context else cluster[0].agent_id,
                 neuser_id=isolation_context.neuser_id if isolation_context else cluster[0].neuser_id,
                 user_id=isolation_context.user_id if isolation_context else cluster[0].user_id,
+                metadata={
+                    **dict(cluster[0].metadata or {}),
+                    "chat_scope": scope_from_metadata(cluster[0].metadata),
+                },
             )
 
             # 保留嵌入（使用第一个记忆的嵌入）
@@ -705,9 +722,16 @@ class SleepConsolidation(StateValuesStore):
         now = time.time()
         agent_id = memories[0].agent_id if memories else "default"
         involved = [m.id for m in memories]
+        from neurova.collaboration.memory_scope import scope_from_metadata
+
+        scope = (
+            agent_id, memories[0].neuser_id if memories else "default",
+            memories[0].user_id if memories else "default",
+            scope_from_metadata(memories[0].metadata) if memories else "direct",
+        )
 
         if "consolidate" in caps:
-            result = self._cycle_consolidate(memories, phase, record=True, agent_id=agent_id)
+            result = self._cycle_consolidate(memories, phase, record=True, agent_id=agent_id, scope=scope)
         else:
             # 浅睡/REM 不动记忆：直通统计
             result = {
@@ -722,11 +746,11 @@ class SleepConsolidation(StateValuesStore):
 
         new_insights: List[Dict[str, Any]] = []
         if "insight" in caps:
-            new_insights = self._record_insights_locked(now, agent_id)
+            new_insights = self._record_insights_locked(now, agent_id, scope)
         dream_entry = None
         if "dream" in caps:
             dream_entry = self._record_phase_dream_locked(
-                now, phase, agent_id, involved, result, len(new_insights)
+                now, phase, agent_id, involved, result, len(new_insights), scope
             )
         if dream_entry is not None and new_insights:
             for e in new_insights:
@@ -742,7 +766,8 @@ class SleepConsolidation(StateValuesStore):
         return result
 
     def _cycle_consolidate(
-        self, memories: List[MemoryRecord], phase: str, record: bool, agent_id: str = "default"
+        self, memories: List[MemoryRecord], phase: str, record: bool, agent_id: str = "default",
+        scope: Tuple[str, str, str, str] = ("default",) * 4,
     ) -> Dict[str, Any]:
         """执行整合内核。record=True（深睡/休眠）时留存真实统计并写合并历史。"""
         merged_memories, merge_results = self.consolidate(memories)
@@ -769,7 +794,7 @@ class SleepConsolidation(StateValuesStore):
                 "archived_count": archived_count,
                 "merge_results": [mr for mr in merge_results if len(mr.source_ids) >= 2],
             }
-            self._record_merges_locked(merge_results, agent_id)
+            self._record_merges_locked(merge_results, agent_id, scope)
 
         return result
 
@@ -789,7 +814,7 @@ class SleepConsolidation(StateValuesStore):
 
     def _record_dream_locked(
         self, now: float, agent_id: str, involved: List[str], dream_type: str, content: str,
-        insights_count: int = 0,
+        insights_count: int = 0, scope: Tuple[str, str, str, str] = ("default",) * 4,
     ) -> Optional[Dict[str, Any]]:
         """写一条梦境日志（dream_replay_enabled=False 时跳过）。返回写入的条目。"""
         if not self._settings.get("dream_replay_enabled", True):
@@ -800,6 +825,7 @@ class SleepConsolidation(StateValuesStore):
             "timestamp": now,
             "dream_type": dream_type,
             "content": content,
+            "scope": list(scope),
             "memories_involved": involved[: self._MAX_INVOLVED_IDS],
             "involved_total": len(involved),
             "insights_generated": insights_count,
@@ -813,6 +839,7 @@ class SleepConsolidation(StateValuesStore):
     def _record_phase_dream_locked(
         self, now: float, phase: str, agent_id: str, involved: List[str],
         result: Dict[str, Any], insights_count: int,
+        scope: Tuple[str, str, str, str],
     ) -> Optional[Dict[str, Any]]:
         """阶段梦境：内容全部来自本轮真实统计，不编造。"""
         dream_type = self._PHASE_DREAM_TYPES.get(phase, "replay")
@@ -832,9 +859,12 @@ class SleepConsolidation(StateValuesStore):
                 f"真实合并 {self._realMergeCount(result)} 组, 归档 {result['archived_count']} 条, "
                 f"洞察 {insights_count} 条"
             )
-        return self._record_dream_locked(now, agent_id, involved, dream_type, content, insights_count)
+        return self._record_dream_locked(now, agent_id, involved, dream_type, content, insights_count, scope)
 
-    def _record_merges_locked(self, merge_results: List[MergeResult], agent_id: str) -> None:
+    def _record_merges_locked(
+        self, merge_results: List[MergeResult], agent_id: str,
+        scope: Tuple[str, str, str, str] = ("default",) * 4,
+    ) -> None:
         """写合并历史（真实合并：≥2 源；单例簇不算）。start_sleep/深睡/休眠共用。"""
         now = time.time()
         for merge_result in merge_results:
@@ -844,6 +874,7 @@ class SleepConsolidation(StateValuesStore):
                 {
                     "merge_id": merge_result.merged_id,
                     "agent_id": agent_id,
+                    "scope": list(scope),
                     "timestamp": now,
                     # 资源修复: source_ids 原样嵌入可到整库规模 → 截断
                     "source_memories": merge_result.source_ids[: self._MAX_INVOLVED_IDS],
@@ -857,7 +888,10 @@ class SleepConsolidation(StateValuesStore):
             if len(self._merge_history) > self._MAX_MERGE_HISTORY:
                 self._merge_history = self._merge_history[-self._MAX_MERGE_HISTORY:]
 
-    def _record_insights_locked(self, now: float, agent_id: str) -> List[Dict[str, Any]]:
+    def _record_insights_locked(
+        self, now: float, agent_id: str,
+        scope: Tuple[str, str, str, str] = ("default",) * 4,
+    ) -> List[Dict[str, Any]]:
         """REM/休眠洞察：仅从 _last_cycle_stats 的真实合并簇派生；无来源返回空（不编造）。"""
         stats = self._last_cycle_stats
         if not stats or not stats.get("merge_results"):
@@ -869,6 +903,7 @@ class SleepConsolidation(StateValuesStore):
                 "insight_id": f"insight_{int(now * 1000)}_{i}",
                 "dream_id": "",
                 "agent_id": agent_id,
+                "scope": list(scope),
                 "timestamp": now,
                 "insight_type": "pattern",
                 "content": (
@@ -957,7 +992,7 @@ class SleepConsolidation(StateValuesStore):
 
         if self._settings.get("memory_consolidation_enabled", True) and self.memory_manager:
             try:
-                all_memories = self.memory_manager.get_all_memories()
+                all_memories = self.memory_manager.get_all_memories(scoped=True)
                 if all_memories:
                     records = [MemoryRecord.from_dict(m) for m in all_memories]
                     # 深睡分工：整合+统计留存+合并历史（写记录由 run_sleep_cycle
@@ -982,8 +1017,13 @@ class SleepConsolidation(StateValuesStore):
                             standingGateEnabled,
                         )
 
+                        from neurova.core.turn_context import get_turn_chat_scope
+
                         if standingGateEnabled():
-                            refreshed = refreshStandingAnswers(self.memory_manager)
+                            refreshed = refreshStandingAnswers(
+                                self.memory_manager,
+                                chat_scope=str(get_turn_chat_scope() or "direct"),
+                            )
                             if refreshed:
                                 logger.info("常驻答案随睡眠刷新: %d 条", len(refreshed))
                     except Exception as e:  # noqa: BLE001 - 刷新失败不阻断睡眠
@@ -1014,6 +1054,8 @@ class SleepConsolidation(StateValuesStore):
                         # 深睡路径不派生洞察，标签只能写真实洞察数（run_sleep_cycle 产出），
                         # 不许拿簇数 cycle["merged_count"] 冒充
                         cycle.get("insights_generated", 0),
+                        (agent_id, records[0].neuser_id, records[0].user_id,
+                         str((records[0].metadata or {}).get("chat_scope") or "direct")),
                     )
             except Exception as e:
                 logger.warning("主动睡眠整理失败: %s", e)
@@ -1059,7 +1101,7 @@ class SleepConsolidation(StateValuesStore):
         """设置睡眠归纳相位的 LLM 客户端提供者（agent 装配注入；None=归纳跳过）"""
         self._induction_llm_provider = provider
 
-    def run_induction_cycle(self) -> Dict[str, Any]:
+    def run_induction_cycle(self, *, scope=None) -> Dict[str, Any]:
         """T2/T3 归纳相位入口（自动周期与手动深睡会话共用）。
 
         门控 ``sleep_induction_enabled``（治理设置页/环境变量，默认 off）；
@@ -1067,6 +1109,15 @@ class SleepConsolidation(StateValuesStore):
         fail-soft——任何异常只留日志，绝不阻断睡眠整理主流程。每周期产出
         如实记入 ``_induction_logs``（/inductions 端点数据源）并随睡眠日志落盘。
         """
+        from neurova.core.turn_context import get_turn_chat_scope
+
+        if scope is None and self.memory_manager is not None:
+            neuserId, userId = self.memory_manager.memoryScope()
+            scope = (
+                str(getattr(self.memory_manager, "_agent_id", "") or "default"),
+                str(neuserId or "default"), str(userId or "default"),
+                str(get_turn_chat_scope() or "direct"),
+            )
         stats: Dict[str, Any] = {
             "enabled": False, "candidates": 0, "clusters": 0, "schemas": 0,
             "collisions": 0, "core_schemas": 0, "failed": 0, "identity_tagged": 0,
@@ -1084,7 +1135,7 @@ class SleepConsolidation(StateValuesStore):
             provider = self._induction_llm_provider
             client = provider() if callable(provider) else None
             combined = runInductionPhase(
-                self.memory_manager, buildSyncLlmFn(client)
+                self.memory_manager, buildSyncLlmFn(client), scope=scope,
             )
             induction = combined.get("induction", {})
             sweep = combined.get("sweep", {})
@@ -1105,16 +1156,17 @@ class SleepConsolidation(StateValuesStore):
                     "手动会话", stats["clusters"], stats["schemas"],
                     stats["collisions"], stats["core_schemas"], stats["failed"],
                 )
-            self._record_induction_log(stats)
+            self._record_induction_log(stats, scope=scope)
             self.persist_logs()
         except Exception as e:  # noqa: BLE001 - 归纳故障不阻断睡眠链
             logger.warning("睡眠归纳跳过: %s", e)
         return stats
 
-    def _record_induction_log(self, stats: Dict[str, Any]) -> None:
+    def _record_induction_log(self, stats: Dict[str, Any], *, scope=None) -> None:
         """归纳/碰撞周期如实入账（有界，最新在前）。"""
         self._induction_logs.insert(0, {
             "timestamp": time.time(),
+            "scope": list(scope) if scope else None,
             "enabled": stats.get("enabled", False),
             "candidates": stats.get("candidates", 0),
             "clusters": stats.get("clusters", 0),
@@ -1245,8 +1297,8 @@ class SleepConsolidation(StateValuesStore):
             for mid in source_ids:
                 m = self.memory_manager.get_memory(mid) if hasattr(self.memory_manager, "get_memory") else None
                 if m is not None:
-                    records.append(m)
-            if len(records) < 2:
+                    records.append(MemoryRecord.from_dict(m) if isinstance(m, dict) else m)
+            if len(records) != len(source_ids) or len(records) < 2:
                 return False
 
             if resolution == "keep_newest":
@@ -1260,10 +1312,15 @@ class SleepConsolidation(StateValuesStore):
             if resolution == "merge":
                 merged_content = "\n\n".join(m.content for m in reversed(records))
                 ok = self.memory_manager.update_memory(winner.id, content=merged_content)
-            for l in losers:
-                # 软删优先（保留审计痕迹）；无 soft-delete 时跳过删除
-                if hasattr(self.memory_manager, "delete_memory_soft"):
-                    ok = self.memory_manager.delete_memory_soft(l.id) and ok
+            for loser in losers:
+                # 软删优先；真实 manager 的统一入口是 forget，不存在第二个私有删除协议。
+                deleteMemory = getattr(self.memory_manager, "delete_memory_soft", None)
+                if callable(deleteMemory):
+                    ok = deleteMemory(loser.id) and ok
+                else:
+                    forgetMemory = getattr(self.memory_manager, "forget", None)
+                    if callable(forgetMemory):
+                        ok = forgetMemory(loser.id, soft=True) and ok
             return bool(ok)
         except Exception as e:
             from neurova.core.logger import get_logger as _gl

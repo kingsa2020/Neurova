@@ -25,6 +25,7 @@ supersedes 指针，答错仅 31%）。本仓的取代语义此前**只写不读
 from __future__ import annotations
 
 from collections import deque
+from difflib import unified_diff
 from typing import Any, Dict, List, Optional, Tuple
 
 from neurova.core.logger import get_logger
@@ -104,6 +105,7 @@ def memoryLineage(
     memory_id: str,
     *,
     max_depth: int = LINEAGE_MAX_DEPTH,
+    chat_scope: str = "direct",
 ) -> Optional[Dict[str, Any]]:
     """从任一代出发读出完整世代链（双向 BFS，深度有界）。
 
@@ -111,19 +113,28 @@ def memoryLineage(
         manager: MemoryManager（作用域由请求上下文决定；跨作用域行读不到）。
         memory_id: 起点记忆 id（可为链上任意一代，不要求活跃）。
         max_depth: 跳数上限（>=1；1＝只看相邻一代）。
+        chat_scope: 本轮聊天作用域，判据复用 collaboration.memory_scope。
 
     Returns:
         ``{"root_id", "max_depth", "nodes", "edges"}``；起点不存在/越权
-        （get_memory 视同不存在）返回 None。边方向一律旧代 → 新代。
+        （get_memory 视同不存在）或聊天作用域不可见返回 None。边方向一律
+        旧代 → 新代。
 
     纯只读：不写行、不改温度（行数据来自 get_all_memories 快照，
     不走 get_memory 的 touch 语义）。
     """
-    if manager is None or not memory_id:
+    from neurova.collaboration.memory_scope import (
+        filter_memories_by_scope,
+        isExplicitScope,
+    )
+
+    if manager is None or not memory_id or not isExplicitScope(chat_scope):
         return None
     hops = max(1, int(max_depth))
     root = manager.get_memory(str(memory_id))
     if not isinstance(root, dict) or not root.get("id"):
+        return None
+    if not filter_memories_by_scope([root], explicit_scope=chat_scope):
         return None
     root_id = str(root["id"])
 
@@ -132,7 +143,10 @@ def memoryLineage(
     byId: Dict[str, Dict[str, Any]] = {}
     newerOf: Dict[str, List[Tuple[str, str, str, str]]] = {}
     olderOf: Dict[str, List[Tuple[str, str, str, str]]] = {}
-    for row in manager.get_all_memories(scoped=True) or []:
+    visible_rows = filter_memories_by_scope(
+        manager.get_all_memories(scoped=True) or [], explicit_scope=chat_scope
+    )
+    for row in visible_rows:
         if not isinstance(row, dict):
             continue
         rowId = str(row.get("id") or "")
@@ -200,3 +214,147 @@ def memoryLineage(
         "nodes": list(nodes.values()),
         "edges": edges,
     }
+
+
+def _snapshotBelongsToRow(version: Any, row: Dict[str, Any]) -> bool:
+    """版本快照必须能证明属于当前可见世代行。
+
+    进程级版本控制器会被多 agent 复用，而各库业务 id 可能重号。只有显式
+    四元作用域完整且一致才可用；旧快照没有作用域时无法证明归属，一律
+    回退本域持久行，不能仅凭正文撞同或 memory_id 可见就外吐版本正文/版本号。
+    """
+    from neurova.collaboration.memory_scope import memory_scope
+
+    metadata = getattr(version, "metadata", None)
+    if not isinstance(metadata, dict):
+        return False
+    scope_keys = ("agent_id", "neuser_id", "user_id", "chat_scope")
+    declared = [key for key in scope_keys if key in metadata]
+    if not declared:
+        return False
+    if len(declared) != len(scope_keys):
+        return False
+    expected = (
+        row.get("agent_id"),
+        row.get("neuser_id"),
+        row.get("user_id"),
+        memory_scope(row),
+    )
+    return all(
+        str(metadata.get(key) or "") == str(value or "")
+        for key, value in zip(scope_keys, expected)
+    )
+
+
+def _versionSnapshot(
+    history: List[Any], *, before: bool, row: Dict[str, Any]
+) -> Optional[Any]:
+    """取旧代最后/新代最早且属于本域的完整正文快照。"""
+    ordered = iter(history) if before else reversed(history)
+    for version in ordered:
+        if _snapshotBelongsToRow(version, row) and isinstance(
+            getattr(version, "content", None), str
+        ):
+            return version
+    return None
+
+
+def _visibleRows(manager: Any, chat_scope: str) -> Dict[str, Dict[str, Any]]:
+    """给已可见链补完整正文，仍走 MemoryManager 请求作用域与聊天作用域单源。"""
+    from neurova.collaboration.memory_scope import filter_memories_by_scope
+
+    if hasattr(manager, "scopedMemoryObjects"):
+        rows = []
+        for memory in manager.scopedMemoryObjects() or []:
+            rows.append(memory if isinstance(memory, dict) else memory.to_dict())
+    else:
+        rows = manager.get_all_memories(scoped=True) or []
+    return {
+        str(row.get("id") or ""): row
+        for row in filter_memories_by_scope(rows, explicit_scope=chat_scope)
+        if row.get("id")
+    }
+
+
+def addLineageDiffs(
+    manager: Any,
+    result: Dict[str, Any],
+    version_control: Optional[Any] = None,
+    *,
+    chat_scope: str = "direct",
+) -> Dict[str, Any]:
+    """给已通过可见性闸口的每条边补完整正文 diff。
+
+    ``memory_versions`` 是版本正文首选（必须通过四元作用域校验）；没有可用
+    快照时使用 ``memories`` 中对应世代行的持久正文。两者都无正文才返回
+    ``diff=None``。版本号缺失时明确置 ``None`` 并标 ``memory_row``，不把活
+    记忆行伪装成历史版本。
+    """
+    edges = result.get("edges") or []
+    if not edges:
+        return result
+    rows = _visibleRows(manager, chat_scope)
+    visible_ids = set(rows)
+    edge_ids = {
+        str(edge.get(key) or "")
+        for edge in edges
+        for key in ("from", "to")
+    }
+    histories = {}
+    if version_control is not None:
+        for memory_id in edge_ids & visible_ids:
+            histories[memory_id] = version_control.get_version_history(
+                memory_id, limit=None
+            )
+
+    for edge in edges:
+        src, dst = str(edge.get("from") or ""), str(edge.get("to") or "")
+        # 双闸：即使调用方绕过端点，也不能给不可见节点展开版本正文。
+        if src not in visible_ids or dst not in visible_ids:
+            edge["diff"] = None
+            continue
+        before_version = _versionSnapshot(
+            histories.get(src, []), before=True, row=rows[src]
+        )
+        after_version = _versionSnapshot(
+            histories.get(dst, []), before=False, row=rows[dst]
+        )
+        before = (
+            before_version.content
+            if before_version is not None
+            else rows[src].get("content")
+        )
+        after = (
+            after_version.content
+            if after_version is not None
+            else rows[dst].get("content")
+        )
+        if not isinstance(before, str) or not isinstance(after, str):
+            edge["diff"] = None
+            continue
+        edge["diff"] = {
+            "before": before,
+            "after": after,
+            "text_diff": "\n".join(
+                unified_diff(
+                    before.splitlines(),
+                    after.splitlines(),
+                    fromfile="before",
+                    tofile="after",
+                    lineterm="",
+                )
+            ),
+            "before_version_id": (
+                before_version.version_id if before_version is not None else None
+            ),
+            "after_version_id": (
+                after_version.version_id if after_version is not None else None
+            ),
+            "before_source": (
+                "memory_versions" if before_version is not None else "memory_row"
+            ),
+            "after_source": (
+                "memory_versions" if after_version is not None else "memory_row"
+            ),
+        }
+    return result

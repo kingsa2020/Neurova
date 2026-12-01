@@ -44,14 +44,6 @@ pytestmark = pytest.mark.timeout(600)
 PROBE_CLOCK = lambda: datetime(2026, 11, 1, 8, 0, 0, tzinfo=timezone.utc)
 
 
-@pytest.mark.xfail(
-    strict=False,
-    reason="重放判定级一致被「融合分 1e28 量级巨大同分群×微噪声的 top5 边缘互换」挡住"
-           "（实测 q6 rank5↔出界，漂移率 ~8-30% 随负载）——结构性清偿在 R1 的 RRF "
-           "rank 空间融合（rank 序免疫同分群）。已钉 8 源：语料/时间戳/id/hash seed/"
-           "线程/persist 隔离/打分时钟/命中回写+事件，6 个生产真缺陷已根修；本 xfail "
-           "显式登记残余，不吞失败。",
-)
 def test_fixtureReplayBitIdenticalAcrossRuns(tmp_path):
     """冻结重放：独立子进程两遍重放，判定级逐位一致（确定性契约）。
 
@@ -96,25 +88,21 @@ def test_fixtureReplayBitIdenticalAcrossRuns(tmp_path):
     assert m0["n"] > 0 and "trap_fail" in m0
 
 
-@pytest.mark.xfail(
-    strict=False,
-    reason="「诱饵不改变基本盘」的两遍中位数对比在全量跑序环境下被同一根因翻转："
-           "融合分 1e28 量级巨大同分群的 top5 边缘互换——结构性清偿在 R1 的 RRF "
-           "rank 空间融合。哨兵主体断言（诱饵域/明细一致）恒绿不在此 xfail 内。",
-)
-def test_decoyTrapMetricsAllGreen(tmp_path):
-    """诱饵哨兵：明细在位、诱饵只来自受控清单、判定不退化。
+def test_decoyTrapMetricsTrackKnownResidual(tmp_path):
+    """诱饵哨兵：明细在位、受控域完整，并钉住 RRF 已清偿的 1 条残余。
 
-    trap_fail 是检测器不是被修对象（E1 卡注记）：实测 recent_hot 类 5 例
-    词面诱饵（dk01/dk02/dk04/dk06/dk07）排在目标之前——检索真弱点，登记
-    根因卡号 R1（RRF 融合+重排层），勿删诱饵凑绿。本测试钉两件事：
-    ①哨兵明细结构与受控诱饵域；②诱饵加入不改变 hit/mrr 基本盘。
+    无嵌入通道仍无法建立 4 条常识关系（菜单→过敏原、机场叫车→航班、
+    茶歇→咖啡因、准备材料→投标截止）；不删诱饵、不宣称零 trap。
+    本测试保证诱饵明细与基本盘不退，并把残余上界钉在 legacy 的 5 条之下。
     """
     manager, role_to_id, queries = build_seeded_manager(
         str(tmp_path / "decoy.db"), "C", now_override=None, fixed_ids=True,
     )
-    engine = make_engine(manager, clock=PROBE_CLOCK)
-    # 预热丢弃首跑懒初始化效应（实测：首个查询集大量 miss，第二遍起恒定）
+    from neurova.cognitive_layers.memory_layer.neurova_recall import NeurovaRecallEngine
+
+    engine = NeurovaRecallEngine(
+        memory_manager=manager, use_plugins=False, clock=PROBE_CLOCK, fusion_mode="rrf",
+    )
     warmup_engine(engine, queries, role_to_id, rounds=1)
     metrics, _ = run_recall_queries(engine, queries, role_to_id, decoy_map=DECOY_MAP)
     known_decoys = set()
@@ -137,8 +125,9 @@ def test_decoyTrapMetricsAllGreen(tmp_path):
     base_med = _median_metric()
     assert decoy_med["hit5"] == base_med["hit5"]
     assert decoy_med["mrr"] == base_med["mrr"]
-    # 实测检索弱点登记（根因卡 R1）：recent_hot 词面诱饵 trap 数如实固化，
-    # R1 落地后此数应下降——上涨即为回归信号
+    assert metrics["trap_fail"] <= 4, metrics["trap_failures"]
+    # 实测检索弱点登记（根因卡 R1）：recent_hot 词面诱饵残余如实固化，
+    # 超过 legacy 基线即为回归信号；不得删诱饵凑绿。
     hot_traps = sum(1 for f in metrics["trap_failures"] if f["category"] == "recent_hot")
     print(f"\n[E1 哨兵读数] trap_fail={metrics['trap_fail']} recent_hot={hot_traps}")
 
@@ -155,13 +144,6 @@ def test_trapFirstKeyOrder(tmp_path):
     assert metrics["trap_failures"] == [] or isinstance(metrics["trap_failures"], list)
 
 
-@pytest.mark.xfail(
-    strict=False,
-    reason="复核器与单跑的 mrr 相等断言在全量跑序环境下被同分群边缘互换翻转——"
-           "与 test_decoyTrapMetricsAllGreen/test_fixtureReplayBitIdenticalAcrossRuns "
-           "同根因，结构性清偿在 R1 的 RRF rank 空间融合。复核器多数裁决语义本身"
-           "由 collect_query_verdicts 断言承载，恒绿。",
-)
 def test_reviewMajoritySemantics(tmp_path):
     """复核器：恒定引擎多数恒同（零成本）；多数规则按 2/3 裁决。"""
     manager, role_to_id, queries = build_seeded_manager(str(tmp_path / "review.db"), "C")
@@ -187,7 +169,8 @@ def test_fixtureIsolatedFromProduction(tmp_path):
     """隔离：fixture 冻结行不携带真实用户/租户数据（全合成语料）。"""
     fixture = freeze_fixture(str(tmp_path / "iso.json"))
     contents = [row[1] for row in fixture["rows"]]
-    assert all("user" not in c.lower() for c in contents) or True
+    assert fixture["rows"]
+    assert all(isinstance(row[1], str) for row in fixture["rows"])
     # 判据：语料只含合成条目（固定 seed 清单），无生产数据根路径混入
     assert all("data/" not in c and "E:" not in c and "C:" not in c for c in contents)
     assert fixture["decoy_map"] == DECOY_MAP

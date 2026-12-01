@@ -9,6 +9,7 @@
 """
 
 import pytest
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -29,6 +30,11 @@ class MockRecallEngine:
             "voice": 0.4,
         }
         self._update_calls = []
+        self.queries = []
+
+    def recall_flat(self, query, limit=20, **_kwargs):
+        self.queries.append(query)
+        return []
 
     def get_fusion_settings(self):
         return {
@@ -53,7 +59,8 @@ class MockRecallEngine:
 
 # 模拟 Agent
 class MockAgent:
-    def __init__(self, recall_engine):
+    def __init__(self, recall_engine, owner_user_id="u1"):
+        self.config = SimpleNamespace(owner_user_id=owner_user_id)
         self.memory_agent = MagicMock()
         self.memory_agent.recall_engine = recall_engine
 
@@ -83,6 +90,34 @@ def client(mock_app):
         "user_id": "admin_user", "username": "adminuser", "role": "admin",
     })
     return TestClient(mock_app)
+
+
+class TestEnhancedSearchScope:
+    def test_search_skips_agents_the_user_cannot_access(self, client, mock_app, monkeypatch):
+        from neurova.api import endpoints as endpoints_mod
+
+        foreign = MockRecallEngine()
+        own = MockRecallEngine()
+        mock_app.state.agents = {
+            "agent-foreign": MockAgent(foreign, owner_user_id="someone-else"),
+            "agent-own": MockAgent(own, owner_user_id="u1"),
+        }
+        monkeypatch.setattr(endpoints_mod, "_app_state", {
+            "agents": mock_app.state.agents, "default_agent_id": "agent-own",
+        })
+        overrideIdentity(mock_app, {
+            "user_id": "u1", "username": "alice", "role": "user", "neuser_id": "u1",
+        })
+
+        response = client.post(
+            "/v1/enhanced-memory-search/search",
+            json={"query": "项目记忆", "chat_scope": "direct"},
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["code"] == 0
+        assert foreign.queries == []
+        assert own.queries == ["项目记忆"]
 
 
 class TestGetNerfSettings:

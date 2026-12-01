@@ -73,7 +73,8 @@ def env(monkeypatch):
 
 def _propose(store, action, target=""):
     rec = store.propose(
-        content="内容", proposed_action=action, target_memory_id=target, proposed_by="u1"
+        content="内容", proposed_action=action, target_memory_id=target, proposed_by="u1",
+        scope=("default", "default", "u1", "direct"),
     )
     return rec["id"]
 

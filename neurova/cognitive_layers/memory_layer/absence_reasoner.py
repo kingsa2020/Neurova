@@ -4,6 +4,7 @@
 检测三层缺失: 实体缺失、关系缺失、上下文依赖缺失。
 """
 
+from neurova.cognitive_layers.memory_layer.entity_normalization import normalizeScope
 from neurova.core.logger import get_logger
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
@@ -45,6 +46,7 @@ class AbsenceReasoner:
         expected_entity: str,
         expected_relation: Any,
         context_entities: List[str],
+        scope=None,
     ) -> AbsenceResult:
         """
         检测缺失
@@ -57,11 +59,12 @@ class AbsenceReasoner:
         Returns:
             AbsenceResult 包含缺失检测结果和建议
         """
+        normalized_scope = normalizeScope(scope) if scope is not None else None
         explanation: List[str] = []
         suggestions: List[str] = []
 
         # 检查 1: 实体是否存在
-        entity_exists = expected_entity in self.graph.entities
+        entity_exists = self.graph.get_entity(expected_entity, scope) is not None
         if not entity_exists:
             explanation.append(f"实体 '{expected_entity}' 不存在于依赖图谱中")
             suggestions.append(f"需要添加实体 '{expected_entity}'")
@@ -70,6 +73,8 @@ class AbsenceReasoner:
         relation_exists = False
         if entity_exists:
             for edge in self.graph.adjacency.get(expected_entity, []):
+                if normalized_scope is not None and edge.scope != normalized_scope:
+                    continue
                 if edge.dep_type == expected_relation:
                     relation_exists = True
                     break
@@ -86,16 +91,14 @@ class AbsenceReasoner:
         context_has_dependency = False
         for ctx_entity in context_entities:
             # 方向 1: context → expected (上下文指向目标)
-            for edge in self.graph.adjacency.get(ctx_entity, []):
-                if edge.target_id == expected_entity:
-                    context_has_dependency = True
-                    break
+            for edge in self.graph.get_edges_between(ctx_entity, expected_entity, scope):
+                context_has_dependency = True
+                break
             # 方向 2: expected → context (目标指向上文上下文)
             if not context_has_dependency:
-                for edge in self.graph.adjacency.get(expected_entity, []):
-                    if edge.target_id == ctx_entity:
-                        context_has_dependency = True
-                        break
+                for edge in self.graph.get_edges_between(expected_entity, ctx_entity, scope):
+                    context_has_dependency = True
+                    break
             if context_has_dependency:
                 break
 
@@ -133,6 +136,7 @@ class AbsenceReasoner:
         expected_entities: List[str],
         expected_relation: Any,
         context_entities: List[str],
+        scope=None,
     ) -> List[AbsenceResult]:
         """批量缺失检测"""
         results = []
@@ -141,5 +145,6 @@ class AbsenceReasoner:
                 expected_entity=entity,
                 expected_relation=expected_relation,
                 context_entities=context_entities,
+                scope=scope,
             ))
         return results

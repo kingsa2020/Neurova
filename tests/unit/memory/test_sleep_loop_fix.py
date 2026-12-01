@@ -5,6 +5,8 @@
 使用 TDD 方法：先写失败的测试，然后实现修复。
 """
 
+import contextlib
+
 import pytest
 from unittest.mock import Mock, MagicMock, patch
 import time
@@ -35,6 +37,8 @@ class TestIdleTrackerTriggersSleepConsolidation:
         # 创建 mock
         mock_consolidation = Mock()
         mock_memory_manager = Mock()
+        mock_memory_manager.memoryScope.return_value = ("default", "default")
+        mock_memory_manager.request_scope.return_value = contextlib.nullcontext()
         
         # 创建 tracker 并注入 mock
         tracker = IdleTimeTracker()
@@ -42,7 +46,10 @@ class TestIdleTrackerTriggersSleepConsolidation:
         tracker.set_memory_manager(mock_memory_manager)
         
         # 模拟记忆数据
-        mock_memories = [Mock(), Mock()]
+        mock_memories = [
+            {"id": "m1", "content": "第一条记忆", "metadata": {"chat_scope": "direct"}},
+            {"id": "m2", "content": "第二条记忆", "metadata": {"chat_scope": "direct"}},
+        ]
         mock_memory_manager.get_all_memories.return_value = mock_memories
         
         # 模拟 run_sleep_cycle 返回值
@@ -63,6 +70,8 @@ class TestIdleTrackerTriggersSleepConsolidation:
         
         mock_consolidation = Mock()
         mock_memory_manager = Mock()
+        mock_memory_manager.memoryScope.return_value = ("default", "default")
+        mock_memory_manager.request_scope.return_value = contextlib.nullcontext()
         
         tracker = IdleTimeTracker()
         tracker.set_sleep_consolidation(mock_consolidation)
@@ -81,6 +90,8 @@ class TestIdleTrackerTriggersSleepConsolidation:
         from neurova.core.idle_tracker import IdleTimeTracker
         
         mock_memory_manager = Mock()
+        mock_memory_manager.memoryScope.return_value = ("default", "default")
+        mock_memory_manager.request_scope.return_value = contextlib.nullcontext()
         
         tracker = IdleTimeTracker()
         # 不设置 sleep_consolidation
@@ -146,6 +157,8 @@ class TestSleepConsolidationConstructorAcceptsMemoryManager:
         from neurova.cognitive_layers.memory_layer.sleep import SleepConsolidation
         
         mock_memory_manager = Mock()
+        mock_memory_manager.memoryScope.return_value = ("default", "default")
+        mock_memory_manager.request_scope.return_value = contextlib.nullcontext()
         
         # 这应该不会抛出 TypeError
         consolidation = SleepConsolidation(memory_manager=mock_memory_manager)
@@ -166,6 +179,8 @@ class TestSleepConsolidationConstructorAcceptsMemoryManager:
         from neurova.cognitive_layers.memory_layer.sleep import SleepConsolidation
         
         mock_memory_manager = Mock()
+        mock_memory_manager.memoryScope.return_value = ("default", "default")
+        mock_memory_manager.request_scope.return_value = contextlib.nullcontext()
         mock_storage = Mock()
         
         consolidation = SleepConsolidation(
@@ -194,6 +209,8 @@ class TestAgentCoreConnectsIdleTrackerAndSleepConsolidation:
         
         # 模拟 agent_core.py 中的调用
         mock_memory_manager = Mock()
+        mock_memory_manager.memoryScope.return_value = ("default", "default")
+        mock_memory_manager.request_scope.return_value = contextlib.nullcontext()
         mock_storage = Mock()
         
         # 当前代码会抛出 TypeError，因为 SleepConsolidation 不接受这些参数

@@ -681,6 +681,37 @@ def _temp_channel_floor() -> float:
     return TEMP_CHANNEL_RELEVANCE_FLOOR
 
 
+def memoryRerankMode() -> str:
+    method = str(os.environ.get("NEUROVA_MEMORY_RERANK") or "").strip().lower()
+    return "off" if method in ("", "0", "false", "off", "no") else method
+
+
+def buildMemoryReranker():
+    """按环境开关装配记忆重排器，复用知识检索的唯一 runner 工厂。"""
+    method = memoryRerankMode()
+    if method == "off":
+        return None
+    from neurova.knowledge.rerank.rerank_factory import buildRunner
+
+    runner, actualMethod, note = buildRunner({
+        "method": method,
+        "rerank_provider": str(os.environ.get("NEUROVA_MEMORY_RERANK_PROVIDER") or ""),
+        "rerank_provider_kind": str(os.environ.get("NEUROVA_MEMORY_RERANK_PROVIDER_KIND") or "http"),
+    })
+
+    def rerank(query, memories):
+        docs = [
+            {"index": index, "id": str(mem.memory_id), "content": str(getattr(mem, "content", "") or "")}
+            for index, mem in enumerate(memories)
+        ]
+        scored = runner.rerank(query, docs)
+        rerank.lastTrace = {"method": actualMethod, "note": note}
+        return [docs[int(row["index"])]["id"] for row in scored]
+
+    rerank.lastTrace = {"method": actualMethod, "note": note}
+    return rerank
+
+
 class NeurovaRecallEngine:
     """
     Neurova 统一记忆检索引擎
@@ -786,6 +817,7 @@ class NeurovaRecallEngine:
             RecallChannel.GRAPH: 0.10,
             RecallChannel.EMOTION: 0.10,
             RecallChannel.VOICE: 0.10,
+            RecallChannel.TEMPORAL: 0.15,
         }
 
         mode = "插件模式" if use_plugins else "传统模式"
@@ -805,7 +837,7 @@ class NeurovaRecallEngine:
             density_scale: 密度缩放因子 (0.1 ~ 5.0)
             channel_densities: 各通道密度 {"text": 0.9, ...}
         """
-        if fusion_mode is not None and fusion_mode in ("legacy", "nerf"):
+        if fusion_mode is not None and fusion_mode in ("legacy", "nerf", "rrf"):
             self.fusion_mode = fusion_mode
             if fusion_mode == "nerf" and self._volume_renderer is None:
                 from .volume_renderer import VolumeRenderer
@@ -838,6 +870,30 @@ class NeurovaRecallEngine:
             settings["channel_densities"] = dict(VolumeRenderer.DEFAULT_CHANNEL_DENSITY)
         return settings
 
+    def _requestGraphScope(self, session_id: Optional[str] = None):
+        from .entity_normalization import graphScope
+        from neurova.core.turn_context import get_turn_chat_scope
+
+        manager_scope = getattr(self.memory_manager, "memoryScope", lambda: ("default", "default"))()
+        return graphScope(
+            getattr(self.memory_manager, "_agent_id", "default"),
+            manager_scope[0], manager_scope[1],
+            {"session_id": session_id or "", "chat_scope": get_turn_chat_scope() or ""},
+        )
+
+    def _resolveTimeWindow(self, query, channels, time_window):
+        from neurova.cognitive_layers.memory_layer.temporal_query_parser import (
+            parse_relative_time_window,
+        )
+
+        if time_window is None:
+            time_window = parse_relative_time_window(query)
+        if channels is None:
+            channels = list(RecallChannel)
+        if time_window is not None and RecallChannel.TEMPORAL not in channels:
+            channels = list(channels) + [RecallChannel.TEMPORAL]
+        return channels, time_window
+
     def recall(
         self,
         query: str,
@@ -865,6 +921,7 @@ class NeurovaRecallEngine:
             检索结果（metadata 包含 query_intent 和 intent_confidence）
         """
         start_time = time.time()
+        graph_scope = self._requestGraphScope(session_id)
 
         # ── 意图检测 ──
         if query_intent is None:
@@ -882,22 +939,13 @@ class NeurovaRecallEngine:
         # 确定启用的通道；带时间窗时 temporal 通道参战（T2）。T3：调用方未
         # 显式给窗时自动解析查询时间表述（规则式零模型调用，解析失败退化
         # 不带窗——fail-open），单一咽喉接线让全部调用方受益。
-        if time_window is None:
-            from neurova.cognitive_layers.memory_layer.temporal_query_parser import (
-                parse_relative_time_window,
-            )
-
-            time_window = parse_relative_time_window(query)
-        if channels is None:
-            channels = list(RecallChannel)
-        if time_window is not None and RecallChannel.TEMPORAL not in channels:
-            channels = list(channels) + [RecallChannel.TEMPORAL]
+        channels, time_window = self._resolveTimeWindow(query, channels, time_window)
 
         # Phase 1: 多维融合召回（使用意图感知的权重）
         phase1_start = time.time()
         phase1_results = self._phase1_multichannel_recall(
             query, channels, effective_limit * 2, channel_weights=channel_weights,
-            time_window=time_window,
+            time_window=time_window, graph_scope=graph_scope,
         )
         phase1_duration = (time.time() - phase1_start) * 1000
 
@@ -927,6 +975,7 @@ class NeurovaRecallEngine:
                 "query_intent": query_intent.value,
                 "intent_confidence": intent_confidence,
                 "retrieval_params": retrieval_params,
+                "trace": dict(self.last_trace),
             },
         )
 
@@ -937,6 +986,7 @@ class NeurovaRecallEngine:
         channels: Optional[List[RecallChannel]] = None,
         query_intent: Optional[QueryIntent] = None,
         session_id: Optional[str] = None,
+        time_window: Optional[Tuple["datetime.datetime", "datetime.datetime"]] = None,
     ) -> List[RecalledMemory]:
         """
         平坦检索（不进行意图钻取）
@@ -950,8 +1000,7 @@ class NeurovaRecallEngine:
         Returns:
             召回的记忆列表
         """
-        if channels is None:
-            channels = list(RecallChannel)
+        channels, time_window = self._resolveTimeWindow(query, channels, time_window)
 
         # 意图检测
         if query_intent is None:
@@ -961,7 +1010,10 @@ class NeurovaRecallEngine:
         retrieval_params = self.intent_strategy.get_retrieval_params(query_intent)
         effective_limit = retrieval_params.get("limit", limit)
 
-        results = self._phase1_multichannel_recall(query, channels, effective_limit, channel_weights=channel_weights)
+        results = self._phase1_multichannel_recall(
+            query, channels, effective_limit, channel_weights=channel_weights,
+            time_window=time_window, graph_scope=self._requestGraphScope(session_id),
+        )
 
         # 按分数排序
         results.sort(key=lambda m: m.score, reverse=True)
@@ -1074,6 +1126,7 @@ class NeurovaRecallEngine:
         limit: int,
         channel_weights: Optional[Dict[RecallChannel, float]] = None,
         time_window: Optional[Tuple["datetime.datetime", "datetime.datetime"]] = None,
+        graph_scope=None,
     ) -> List[RecalledMemory]:
         """
         Phase 1: 多维融合召回
@@ -1090,7 +1143,10 @@ class NeurovaRecallEngine:
         """
         # 插件模式：通过 ChannelRegistry 调用通道
         if self.use_plugins and self._registry is not None:
-            return self._phase1_plugin_recall(query, channels, limit, channel_weights)
+            return self._phase1_plugin_recall(
+                query, channels, limit, channel_weights,
+                time_window=time_window, graph_scope=graph_scope,
+            )
 
         # 传统模式：直接调用硬编码通道
         all_results: List[RecalledMemory] = []
@@ -1110,7 +1166,7 @@ class NeurovaRecallEngine:
             elif channel == RecallChannel.CATEGORY:
                 futures[executor.submit(self._channel_category, query, limit)] = channel
             elif channel == RecallChannel.GRAPH:
-                futures[executor.submit(self._channel_graph, query, limit)] = channel
+                futures[executor.submit(self._channel_graph, query, limit, graph_scope)] = channel
             elif channel == RecallChannel.EMOTION:
                 futures[executor.submit(self._channel_emotion, query, limit)] = channel
             elif channel == RecallChannel.VOICE:
@@ -1144,7 +1200,18 @@ class NeurovaRecallEngine:
                            self.timeout_seconds, len(all_results))
 
         deduplicated = self._deduplicate_results(all_results)
-        # R1 tracer：通道阶段观测（在融合前定格，供 last_trace 读取）
+        return self._fuseResults(
+            query, deduplicated, channel_ranks, channel_weights, limit,
+        )
+
+    def _fuseResults(
+        self,
+        query: str,
+        deduplicated: List[RecalledMemory],
+        channel_ranks: Dict[RecallChannel, Dict[str, int]],
+        channel_weights: Optional[Dict[RecallChannel, float]],
+        limit: int,
+    ) -> List[RecalledMemory]:
         channel_counts = {
             channel.value if hasattr(channel, "value") else str(channel): len(ranks or {})
             for channel, ranks in channel_ranks.items()
@@ -1160,12 +1227,14 @@ class NeurovaRecallEngine:
         if self.fusion_mode == "nerf" and self._volume_renderer is not None:
             deduplicated = self._nerf_fusion(deduplicated, channel_weights, limit)
         elif self.fusion_mode == "rrf":
-            deduplicated = self._rrf_fusion(deduplicated, channel_ranks, channel_weights, limit)
+            deduplicated = self._rrf_fusion(
+                deduplicated, channel_ranks, channel_weights, limit,
+            )
         else:
             weights = channel_weights if channel_weights else self._channel_weights
             for memory in deduplicated:
                 memory.score = self._fusion_score(memory, query, channel_weights=weights)
-            deduplicated.sort(key=lambda m: m.score, reverse=True)
+            deduplicated.sort(key=lambda m: (-m.score, m.memory_id))
             deduplicated = deduplicated[:limit]
 
         deduplicated = self._apply_reranker(query, deduplicated)
@@ -1254,7 +1323,9 @@ class NeurovaRecallEngine:
     # 其 rank 是噪声，进 RRF 会主导输出（实测 category rank15 条把 RRF 拖成
     # 语料插入序）。其余通道的行仍进融合池（rank 通道未命中时 rrf 分为 0
     # 垫底，不丢行）。
-    RRF_RANK_CHANNELS = frozenset({RecallChannel.TEXT, RecallChannel.GRAPH})
+    RRF_RANK_CHANNELS = frozenset({
+        RecallChannel.TEXT, RecallChannel.GRAPH, RecallChannel.TEMPORAL,
+    })
 
     def _rrf_fusion(
         self,
@@ -1303,6 +1374,7 @@ class NeurovaRecallEngine:
             return memories
         try:
             ordered_ids = self._reranker_fn(query, memories)
+            self.last_trace["reranker"] = dict(getattr(self._reranker_fn, "lastTrace", {}) or {})
             id_set = {m.memory_id for m in memories}
             if ordered_ids is None:
                 raise ValueError("reranker_fn 返回 None")
@@ -1352,14 +1424,27 @@ class NeurovaRecallEngine:
         channels: List[RecallChannel],
         limit: int,
         channel_weights: Optional[Dict[RecallChannel, float]] = None,
+        time_window: Optional[Tuple["datetime.datetime", "datetime.datetime"]] = None,
+        graph_scope=None,
     ) -> List[RecalledMemory]:
         """插件模式：通过 ChannelRegistry 执行通道检索"""
         from .channels.base import ChannelResult
 
+        enabled_names = {rc.value for rc in channels}
+        temporal_results = (
+            self._channel_temporal(query, limit, time_window)
+            if RecallChannel.TEMPORAL in channels and time_window is not None else []
+        )
+        channel_ranks: Dict[RecallChannel, Dict[str, int]] = {}
+        all_results: List[RecalledMemory] = list(temporal_results)
+        if temporal_results:
+            channel_ranks[RecallChannel.TEMPORAL] = {
+                memory.memory_id: index + 1
+                for index, memory in enumerate(temporal_results)
+            }
+
         # 映射 RecallChannel → 通道名称
         channel_name_map = {rc.value: rc.value for rc in RecallChannel}
-
-        all_results: List[RecalledMemory] = []
         # BUG-4 修复: 检查参数 channel_weights 而非实例属性 self._channel_weights
         # 之前: `channel_weights if self._channel_weights else {}` — self._channel_weights 永远 truthy
         # 导致 channel_weights=None 时 weights=None, 后续 weights.get() 抛 AttributeError
@@ -1372,10 +1457,10 @@ class NeurovaRecallEngine:
 
         # 获取启用的插件通道
         enabled_names = {rc.value for rc in channels}
-        plugin_channels = [ch for ch in self._registry.get_active() if ch.metadata.name in enabled_names]
-
-        if not plugin_channels:
-            return []
+        plugin_channels = [
+            ch for ch in self._registry.get_active()
+            if ch.metadata.name in enabled_names and ch.metadata.name != RecallChannel.TEMPORAL.value
+        ]
 
         # BUG-5 修复: 不再用废弃的 asyncio.get_event_loop(), 且确保 loop 关闭。
         # 在独立线程中用 asyncio.run() 运行协程 — 避开 "event loop already running" 问题。
@@ -1389,12 +1474,19 @@ class NeurovaRecallEngine:
                         limit=limit,
                         weight=ch_weight,
                         memory_manager=self.memory_manager,
+                        graph_scope=graph_scope,
                     )
                 )
             # M-13 修复: gather 无超时 — 单个插件通道挂起即永久阻塞召回。
             # asyncio.wait 超时后保留已完成通道的部分结果, 挂起通道取消后放弃；
             # 异常任务以异常对象为占位（下游 isinstance(Exception) 跳过逻辑不变）。
             futures = [asyncio.ensure_future(t) for t in tasks]
+            future_channels = {
+                future: RecallChannel(ch.metadata.name)
+                for future, ch in zip(futures, plugin_channels)
+            }
+            if not futures:
+                return []
             done, pending = await asyncio.wait(futures, timeout=self.timeout_seconds)
             for f in pending:
                 f.cancel()
@@ -1408,7 +1500,8 @@ class NeurovaRecallEngine:
                 if f.cancelled():
                     continue
                 exc = f.exception()
-                results.append(exc if exc is not None else f.result())
+                result = exc if exc is not None else f.result()
+                results.append((future_channels[f], result))
             return results
 
         join_timeout = self.timeout_seconds + _PLUGIN_RECALL_JOIN_GRACE_SECONDS
@@ -1417,12 +1510,17 @@ class NeurovaRecallEngine:
             # M-13: join 超时（通道抗取消导致 loop 未退出）—— 空结果继续而非崩溃
             results_list = []
 
-        for channel_results in results_list:
+        for channel, channel_results in results_list:
             if isinstance(channel_results, Exception):
                 logger.warning("插件通道执行异常: %s", channel_results)
                 continue
             if not isinstance(channel_results, list):
                 continue
+            ranks: Dict[str, int] = {}
+            for index, cr in enumerate(channel_results):
+                if isinstance(cr, ChannelResult) and cr.memory_id:
+                    ranks.setdefault(cr.memory_id, index + 1)
+            channel_ranks[channel] = ranks
             for cr in channel_results:
                 if not isinstance(cr, ChannelResult):
                     continue
@@ -1437,11 +1535,9 @@ class NeurovaRecallEngine:
                 )
 
         deduplicated = self._deduplicate_results(all_results)
-        for memory in deduplicated:
-            memory.score = self._fusion_score(memory, query, channel_weights=weights)
-
-        deduplicated.sort(key=lambda m: m.score, reverse=True)
-        return deduplicated[:limit]
+        return self._fuseResults(
+            query, deduplicated, channel_ranks, channel_weights, limit,
+        )
 
     def _channel_temperature(self, query: str, limit: int) -> List[RecalledMemory]:
         """温度通道（热记忆优先；D8：按查询相关性门控）
@@ -1686,7 +1782,7 @@ class NeurovaRecallEngine:
             logger.debug("NEURON 组件初始化失败: %s", e)
             return False
 
-    def _channel_graph(self, query: str, limit: int) -> List[RecalledMemory]:
+    def _channel_graph(self, query: str, limit: int, scope=None) -> List[RecalledMemory]:
         """图通道（NEURON 依赖图谱检索）
 
         流程:
@@ -1697,49 +1793,57 @@ class NeurovaRecallEngine:
         """
         if not self._ensure_neuron_components():
             return []
+        scope = scope or self._requestGraphScope()
 
         recalled_memories: List[RecalledMemory] = []
 
         try:
             entities = self._dependency_extractor.entity_extractor.extract(query)
+            seed_memory_ids = {
+                str(match.metadata.get("memory_id"))
+                for entity in entities
+                for match in self._dependency_graph.find_entities(entity["name"], scope)
+                if match.metadata.get("memory_id")
+            }
 
             for entity in entities:
-                # 下游查询（受该实体影响的）
-                downstream = self._dependency_graph.get_downstream(entity["id"])
-                # 上游查询（影响该实体的）
-                upstream = [
-                    edge.source_id
-                    for edge in self._dependency_graph.reverse_adjacency.get(entity["id"], [])
-                ]
+                matches = self._dependency_graph.find_entities(entity["name"], scope)
+                for match in matches:
+                    downstream = self._dependency_graph.get_downstream(match.id, scope=scope)
+                    upstream = self._dependency_graph.get_upstream(match.id, scope=scope)
 
-                for entity_id in downstream + upstream:
-                    entity_node = self._dependency_graph.entities.get(entity_id)
-                    if entity_node and "memory_id" in entity_node.metadata:
-                        # Bug 13 修复：用 query 与 entity_node.name 的相似度替代硬编码 0.8
-                        try:
-                            from neurova.cognitive_layers.memory_layer.semantic_search import get_semantic_search
-                            graph_score = get_semantic_search().compute_similarity(query, entity_node.name) if query else 0.5
-                        except Exception:
-                            graph_score = 0.5
-                        recalled_memories.append(RecalledMemory(
-                            memory_id=entity_node.metadata["memory_id"],
-                            content=entity_node.name,
-                            score=graph_score,
-                            channel=RecallChannel.GRAPH,
-                        ))
+                    for entity_id in downstream + upstream:
+                        entity_node = self._dependency_graph.get_entity(entity_id, scope)
+                        if entity_node and "memory_id" in entity_node.metadata:
+                            if str(entity_node.metadata["memory_id"]) in seed_memory_ids:
+                                continue
+                            try:
+                                from neurova.cognitive_layers.memory_layer.semantic_search import get_semantic_search
+                                graph_score = get_semantic_search().compute_similarity(query, entity_node.name) if query else 0.5
+                            except Exception:
+                                graph_score = 0.5
+                            recalled_memories.append(RecalledMemory(
+                                memory_id=entity_node.metadata["memory_id"],
+                                content=entity_node.name,
+                                score=graph_score,
+                                channel=RecallChannel.GRAPH,
+                            ))
 
-            # 正向级联推理
             if entities:
-                cascade_result = self._cascade_engine.forward_cascade(entities[0]["id"])
-                for effect in cascade_result.effects:
-                    entity_node = self._dependency_graph.entities.get(effect.entity_id)
-                    if entity_node and "memory_id" in entity_node.metadata:
-                        recalled_memories.append(RecalledMemory(
-                            memory_id=entity_node.metadata["memory_id"],
-                            content=entity_node.name,
-                            score=effect.confidence,
-                            channel=RecallChannel.GRAPH,
-                        ))
+                matches = self._dependency_graph.find_entities(entities[0]["name"], scope)
+                if matches:
+                    cascade_result = self._cascade_engine.forward_cascade(matches[0].id, scope=scope)
+                    for effect in cascade_result.effects:
+                        entity_node = self._dependency_graph.get_entity(effect.entity_id, scope)
+                        if entity_node and "memory_id" in entity_node.metadata:
+                            if str(entity_node.metadata["memory_id"]) in seed_memory_ids:
+                                continue
+                            recalled_memories.append(RecalledMemory(
+                                memory_id=entity_node.metadata["memory_id"],
+                                content=entity_node.name,
+                                score=effect.confidence,
+                                channel=RecallChannel.GRAPH,
+                            ))
         except (TypeError, AttributeError, NameError, ImportError) as e:
             # BUG-7 修复: 编程错误必须 re-raise
             logger.error("图通道编程错误: %s", e)

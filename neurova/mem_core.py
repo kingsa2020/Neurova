@@ -67,7 +67,8 @@ class _PersistDbStore:
     其中，L0 必然空转）。本适配器把检索统一到 recall 的主数据源 persist.db。
     """
 
-    def __init__(self, db_path: str, agent_id: str, neuser_id: str, user_id: str):
+    def __init__(self, db_path: str, agent_id: str, neuser_id: str, user_id: str,
+                 scope_resolver=None):
         import sqlite3
 
         self._sqlite3 = sqlite3
@@ -75,6 +76,7 @@ class _PersistDbStore:
         self._agent_id = agent_id
         self._neuser_id = neuser_id
         self._user_id = user_id
+        self._scope_resolver = scope_resolver
         # A-05: close()/execute() 并发互斥（MoE 后台索引线程经 execute 用连接）
         self._close_lock = threading.Lock()
         # 审计 P1-D8：常驻连接（原每次 execute 新建连接；WAL 下读写不互阻）
@@ -108,10 +110,14 @@ class _PersistDbStore:
                 else:
                     scoped = scoped.rstrip().rstrip(";") + f" WHERE {conditions}"
 
+            neuserId, userId = (
+                self._scope_resolver() if self._scope_resolver is not None
+                else (self._neuser_id, self._user_id)
+            )
             all_params = {
                 "agent_id": self._agent_id,
-                "neuser_id": self._neuser_id,
-                "user_id": self._user_id,
+                "neuser_id": str(neuserId or "default"),
+                "user_id": str(userId or "default"),
                 **(params or {}),
             }
             rows = conn.execute(scoped, all_params).fetchall()
@@ -613,14 +619,19 @@ class MemCore:
             #           intent_strategy, use_plugins, registry, fusion_mode, density_scale)
             # 所有依赖通过 memory_manager 间接访问，无需重复注入。
             if self.storage:
-                from neurova.cognitive_layers.memory_layer.neurova_recall import NeurovaRecallEngine
+                from neurova.cognitive_layers.memory_layer.neurova_recall import (
+                    NeurovaRecallEngine,
+                    buildMemoryReranker,
+                )
+                from neurova.agent.retrieval_fusion import fusionEnabled
 
                 self.recall_engine = NeurovaRecallEngine(
                     memory_manager=self.memory_manager,
                     max_workers=4,
                     timeout_seconds=10.0,
                     use_plugins=True,
-                    fusion_mode="legacy",
+                    fusion_mode="rrf" if fusionEnabled() else "legacy",
+                    reranker_fn=buildMemoryReranker(),
                 )
                 logger.info("Agent %s: NeurovaRecallEngine（多维融合+钻取）已启用", self.config.name)
             else:
@@ -766,11 +777,13 @@ class MemCore:
             self._persist_db_store = store
             if store:
                 try:
+                    from neurova.collaboration.memory_scope import scope_from_metadata
+
                     # P1-10 票 A：索引带上身份列——MoE 结果按请求作用域过滤的
                     # 前提（无身份列的结果在 _scopeFilter 里按拒绝处理）。
                     rows = store.execute(
                         "SELECT id, content, category, lifecycle_stage, "
-                        "neuser_id, user_id FROM memories "
+                        "agent_id, neuser_id, user_id, metadata FROM memories "
                         "ORDER BY temperature DESC LIMIT 500"
                     ).fetchall()
                     if rows:
@@ -783,7 +796,15 @@ class MemCore:
                                     "lifecycle": r.get("lifecycle_stage", "active"),
                                     "neuser_id": r.get("neuser_id", "default"),
                                     "user_id": r.get("user_id", "default"),
+                                    "chat_scope": scope_from_metadata(
+                                        json.loads(r.get("metadata") or "{}")
+                                        if isinstance(r.get("metadata"), str)
+                                        else (r.get("metadata") or {})
+                                    ),
                                 },
+                                "agent_id": r.get("agent_id", "default"),
+                                "neuser_id": r.get("neuser_id", "default"),
+                                "user_id": r.get("user_id", "default"),
                             }
                             for r in rows
                         ]
@@ -811,6 +832,9 @@ class MemCore:
                 # 作用域过滤，跨人串忆在 MoE 支路闭合。
                 scope_resolver=(
                     self.memory_manager.memoryScope if self.memory_manager else None
+                ),
+                ownership_filter=(
+                    self.memory_manager.isOwnedByRequestScope if self.memory_manager else None
                 ),
             )
             # 把 MoE 自建向量库登记进记忆写入链路：否则运行期新增/遗忘的记忆
@@ -924,6 +948,7 @@ class MemCore:
                     agent_id=getattr(manager, "_agent_id", "default"),
                     neuser_id=getattr(manager, "_neuser_id", "default"),
                     user_id=getattr(manager, "_user_id", "default"),
+                    scope_resolver=manager.memoryScope,
                 )
             except Exception as e:  # noqa: BLE001
                 logger.warning("PersistDbStore 构建失败: %s", e)

@@ -49,7 +49,7 @@ COLD_RELEVANT = [
     ("c4", "报表工具用的是 Metabase", "公司的报表工具是什么"),
     ("c5", "办公室绿植每周五浇水", "办公室绿植什么时候浇水"),
     ("c6", "我的停车位编号是 B12", "我的停车位是几号"),
-    ("c7", "备用网络热点密码是 88888888", "备用网络的密码是什么"),
+    ("c7", "备用网络热点编号是 88888888", "备用网络的编号是什么"),
     ("c8", "打印机型号是 HP M405", "打印机是什么型号"),
 ]
 
@@ -110,7 +110,7 @@ DECOY_MAP = {
     "生产环境的登录方式有什么要求": ["dk15"],
     "机房在哪个城市": ["dk16"],
     "我的停车位是几号": ["dk17"],
-    "备用网络的密码是什么": ["dk18"],
+    "备用网络的编号是什么": ["dk18"],
     "公司的报表工具是什么": ["dk19"],
     "办公室绿植什么时候浇水": ["dk20"],
 }
@@ -261,6 +261,8 @@ def build_seeded_manager(
     conn.close()
     # 以受控温度重载快照（热层/冷层分层装载）
     manager._load_from_db()
+    if not manager._cold_load_done.wait(timeout=30):
+        raise TimeoutError("评测语料冷层装载未完成，不能开始重放")
     return manager, role_to_id, queries
 
 
@@ -577,6 +579,8 @@ def replay_fixture(work_dir: str, fixture_path: str, runs: int = 2) -> List[Dict
             [sys.executable, "-m", "neurova.benchmark.replay_worker", fixture_path, str(db_path)],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             env=env,
             timeout=600,
         )
@@ -632,6 +636,8 @@ def replay_verdicts(work_dir: str, fixture_path: str, runs: int = 2) -> List[Lis
             [sys.executable, "-m", "neurova.benchmark.replay_worker", fixture_path, str(db_path)],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             env=env,
             timeout=600,
         )

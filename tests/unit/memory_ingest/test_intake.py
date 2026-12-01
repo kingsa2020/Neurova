@@ -126,6 +126,60 @@ def test_apply_twice_is_idempotent(manager, sessions, bundle):
     assert (second.messages_added, second.messages_skipped) == (0, 2)
 
 
+def test_plan_reports_owner_scoped_content_delta(manager, sessions, bundle):
+    apply_bundle(bundle, agent_id="default", manager=manager, sessions=sessions, owner_user_id="owner-a")
+
+    same_owner = plan_bundle(bundle, manager=manager, owner_user_id="owner-a")
+    other_owner = plan_bundle(bundle, manager=manager, owner_user_id="owner-b")
+    persisted = plan_bundle(bundle, db_path=manager._db_path, owner_user_id="owner-a")
+
+    assert same_owner.new_memories == ()
+    assert len(same_owner.skipped_memories) == 1
+    assert len(other_owner.new_memories) == 1
+    assert other_owner.skipped_memories == ()
+    assert persisted.new_memories == ()
+
+
+def test_import_delta_is_partitioned_by_tenant_and_chat_scope(manager):
+    from neurova.memory_ingest.bundle.records import MemoryRecord
+
+    record = MemoryRecord(
+        identity_key="m-scope", content="同文不同租户", memory_type="semantic",
+        category="general", origin="owner", importance=60.0,
+        ts="2026-11-30T00:00:00+00:00",
+    )
+    with manager.request_scope(neuser_id="tenant-a", user_id="owner-a"):
+        first = manager.import_memories([record], ingest_run_id="run-a")
+    with manager.request_scope(neuser_id="tenant-b", user_id="owner-a"):
+        second = manager.import_memories([record], ingest_run_id="run-b")
+    assert first["added"] == second["added"] == 1
+    assert {(memory.neuser_id, memory.user_id) for memory in manager._memories.values()} == {
+        ("tenant-a", "owner-a"), ("tenant-b", "owner-a"),
+    }
+
+
+def test_plan_deduplicates_same_content_with_different_identity_key(manager, tmp_path):
+    root = _write_bundle(tmp_path, [], [
+        _MEM,
+        dict(_MEM, identity_key="m2"),
+    ])
+    plan = plan_bundle(root, manager=manager)
+    assert len(plan.new_memories) == 1
+    assert len(plan.skipped_memories) == 1
+
+
+def test_changed_content_with_same_identity_key_is_new(manager, sessions, tmp_path):
+    first_root = _write_bundle(tmp_path, [], [_MEM])
+    apply_bundle(first_root, agent_id="default", manager=manager, sessions=sessions, run_id="run-first")
+    second_root = _write_bundle(tmp_path, [], [dict(_MEM, content="历史记忆已更新")])
+
+    plan = plan_bundle(second_root, manager=manager)
+    assert len(plan.new_memories) == 1
+    report = apply_bundle(second_root, agent_id="default", manager=manager, sessions=sessions, run_id="run-second")
+    assert (report.memories_added, report.memories_skipped) == (1, 0)
+    assert {memory.content for memory in manager._memories.values()} == {"历史记忆", "历史记忆已更新"}
+
+
 def test_undo_removes_exactly_the_batch(manager, sessions, bundle):
     report = apply_bundle(bundle, agent_id="default", manager=manager, sessions=sessions)
     manager.remember(content="运行期记忆", category="general")

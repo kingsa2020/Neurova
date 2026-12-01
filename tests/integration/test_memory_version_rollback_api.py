@@ -29,6 +29,9 @@ from tests.auth_headers import bearerHeaders
 AGENT_ID = "agent_a"
 V1_CONTENT = "K3-V1-原始内容"
 V2_CONTENT = "K3-V2-修订内容"
+SCOPE_METADATA = {
+    "agent_id": AGENT_ID, "neuser_id": "alice", "user_id": "alice", "chat_scope": "direct",
+}
 
 
 @pytest.fixture
@@ -102,10 +105,12 @@ def _seedTwoVersions(client, versionControl, memory_id: str):
     记忆，不算回滚到位。
     """
     v1 = versionControl.create_snapshot(
-        memory_id=memory_id, content=V1_CONTENT, author="k3-test", description="第一版"
+        memory_id=memory_id, content=V1_CONTENT, author="k3-test", description="第一版",
+        metadata=SCOPE_METADATA,
     )
     v2 = versionControl.create_snapshot(
-        memory_id=memory_id, content=V2_CONTENT, author="k3-test", description="第二版"
+        memory_id=memory_id, content=V2_CONTENT, author="k3-test", description="第二版",
+        metadata=SCOPE_METADATA,
     )
     r = client.put(
         f"/api/v1/memory/{memory_id}", json={"content": V2_CONTENT}, headers=_aliceHeaders()
@@ -127,6 +132,71 @@ class TestMemoryVersionsEndpoint:
         assert data["count"] == 2
         ids = [v["version_id"] for v in data["versions"]]
         assert v1_id in ids and v2_id in ids, f"两个原始版本都应可追溯: {ids}"
+
+    def test_sameMemoryIdVersionsAreScopeIsolated(self, client, versionControl):
+        """同一 memory_id 的版本正文与回滚目标也必须按四元作用域隔离。"""
+        memory_id = _createMemoryAsAlice(client)
+        own = versionControl.create_snapshot(
+            memory_id, "Alice 私有版本",
+            metadata={"agent_id": AGENT_ID, "neuser_id": "alice", "user_id": "alice", "chat_scope": "direct"},
+        )
+        foreign = versionControl.create_snapshot(
+            memory_id, "Bob 私有版本",
+            metadata={"agent_id": AGENT_ID, "neuser_id": "alice", "user_id": "bob", "chat_scope": "direct"},
+        )
+        response = client.get(f"/api/v1/memory/{memory_id}/versions", headers=_aliceHeaders())
+        assert response.status_code == 200, response.text
+        rows = response.json()["data"]["versions"]
+        assert [row["version_id"] for row in rows] == [own.version_id]
+        assert foreign.parent_version_id is None, "不同作用域不得串成父子版本链"
+        assert "Bob" not in response.text
+        denied = client.post(
+            f"/api/v1/memory/{memory_id}/rollback",
+            json={"target_version": foreign.version_id}, headers=_aliceHeaders(),
+        )
+        assert denied.status_code == 404, denied.text
+
+    def test_versionsWithoutScopeAreNotVisible(self, client, versionControl):
+        memory_id = _createMemoryAsAlice(client)
+        legacy = versionControl.create_snapshot(memory_id, "无作用域旧版本")
+
+        response = client.get(f"/api/v1/memory/{memory_id}/versions", headers=_aliceHeaders())
+
+        assert response.status_code == 200, response.text
+        assert legacy.version_id not in response.text
+        denied = client.post(
+            f"/api/v1/memory/{memory_id}/rollback",
+            json={"target_version": legacy.version_id}, headers=_aliceHeaders(),
+        )
+        assert denied.status_code == 404, denied.text
+
+    def test_roomVersionsRequireMatchingChatScope(self, client, versionControl):
+        response = client.post(
+            "/api/v1/memory", json={"content": "房间私有版本", "auto_classify": False,
+                                     "metadata": {"chat_scope": "room:r"}},
+            headers=_aliceHeaders(),
+        )
+        assert response.status_code == 200, response.text
+        memory_id = response.json()["data"]["memory_id"]
+        snapshot = versionControl.create_snapshot(
+            memory_id, "房间版本正文",
+            metadata={"agent_id": AGENT_ID, "neuser_id": "alice", "user_id": "alice",
+                      "chat_scope": "room:r"},
+        )
+
+        direct = client.get(f"/api/v1/memory/{memory_id}/versions", headers=_aliceHeaders())
+        assert direct.status_code == 404, direct.text
+        denied = client.post(
+            f"/api/v1/memory/{memory_id}/rollback", json={"target_version": snapshot.version_id},
+            headers=_aliceHeaders(),
+        )
+        assert denied.status_code == 404, denied.text
+
+        room = client.get(
+            f"/api/v1/memory/{memory_id}/versions?chat_scope=room:r", headers=_aliceHeaders(),
+        )
+        assert room.status_code == 200, room.text
+        assert [row["version_id"] for row in room.json()["data"]["versions"]] == [snapshot.version_id]
 
     def test_versionsRequireIdentity(self, client, versionControl):
         memory_id = _createMemoryAsAlice(client)
@@ -240,7 +310,8 @@ class TestMemoryRollbackEndpoint:
         )
         memory_b = r.json()["data"]["memory_id"]
         vb = versionControl.create_snapshot(
-            memory_id=memory_b, content="K3-记忆B", author="k3-test", description="B 第一版"
+            memory_id=memory_b, content="K3-记忆B", author="k3-test", description="B 第一版",
+            metadata=SCOPE_METADATA,
         )
 
         r = client.post(

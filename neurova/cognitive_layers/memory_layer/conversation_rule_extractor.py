@@ -5,6 +5,7 @@
 """
 
 import json
+import hashlib
 from neurova.core.logger import get_logger
 import uuid
 from dataclasses import dataclass, field
@@ -64,7 +65,7 @@ class ConversationRuleExtractor:
 助手: {reply}
 """
     
-    def __init__(self, llm_client: Any, dependency_graph: Any):
+    def __init__(self, llm_client: Any, dependency_graph: Any, scope=None):
         """
         初始化对话规则提取器
         
@@ -74,6 +75,8 @@ class ConversationRuleExtractor:
         """
         self.llm_client = llm_client
         self.graph = dependency_graph
+        from .entity_normalization import normalizeScope
+        self.scope = normalizeScope(scope)
         self.confidence_threshold = 0.6
         logger.info("ConversationRuleExtractor 初始化完成")
     
@@ -145,32 +148,43 @@ class ConversationRuleExtractor:
         """将规则注入 DependencyGraph"""
         try:
             from neurova.cognitive_layers.memory_layer.dependency_graph import (
-                DependencyGraph, DependencyEdge, DependencyType, EntityNode,
+                DependencyEdge, DependencyType, EntityNode,
             )
-            
-            # 添加实体节点
+
+            scope = self.scope
+            source_id = "entity_" + hashlib.sha256(f"{scope}\0{rule.source_entity}".encode()).hexdigest()[:16]
+            target_id = "entity_" + hashlib.sha256(f"{scope}\0{rule.target_entity}".encode()).hexdigest()[:16]
             source_node = EntityNode(
-                id=f"entity_{hash(rule.source_entity) % 100000}",
+                id=source_id,
                 name=rule.source_entity,
-                entity_type="concept"
+                entity_type="concept",
+                agent_id=scope[0], neuser_id=scope[1], user_id=scope[2], chat_scope=scope[3],
             )
             target_node = EntityNode(
-                id=f"entity_{hash(rule.target_entity) % 100000}",
+                id=target_id,
                 name=rule.target_entity,
-                entity_type="concept"
+                entity_type="concept",
+                agent_id=scope[0], neuser_id=scope[1], user_id=scope[2], chat_scope=scope[3],
             )
             self.graph.add_entity(source_node)
             self.graph.add_entity(target_node)
-            
-            # 添加依赖边
+            if callable(getattr(self.graph, "find_entities", None)):
+                source_matches = self.graph.find_entities(rule.source_entity, scope)
+                target_matches = self.graph.find_entities(rule.target_entity, scope)
+                source_id = source_matches[0].id if isinstance(source_matches, (list, tuple)) and len(source_matches) == 1 else source_id
+                target_id = target_matches[0].id if isinstance(target_matches, (list, tuple)) and len(target_matches) == 1 else target_id
+            if source_id == target_id:
+                return
+
             dep_type = DependencyType(rule.relation_type)
             edge = DependencyEdge(
                 id=str(uuid.uuid4())[:16],
-                source_id=source_node.id,
-                target_id=target_node.id,
+                source_id=source_id,
+                target_id=target_id,
                 dep_type=dep_type,
                 confidence=rule.confidence,
-                evidence=[rule.evidence_text]
+                evidence=[rule.evidence_text],
+                agent_id=scope[0], neuser_id=scope[1], user_id=scope[2], chat_scope=scope[3],
             )
             self.graph.add_dependency(edge)
             

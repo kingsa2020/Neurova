@@ -216,7 +216,7 @@ def _recordObservation(manager: Any, row: Dict[str, Any], taskKey: str) -> None:
     manager.update_memory(str(row.get("id")), metadata={DISCIPLINE_META_KEY: updated_disc})
 
 
-def _supersedeContradictions(manager: Any, newId: str, content: str) -> None:
+def _supersedeContradictions(manager: Any, newId: str, content: str, metadata: Any) -> None:
     """世代失效：新事实与窗口内活跃记忆判出矛盾 → 旧代标记 superseded（可追溯，不物理删）。
 
     扫描窗口 = get_memories(created_at DESC, SUPERSESSION_SCAN_LIMIT)（排除已
@@ -224,6 +224,7 @@ def _supersedeContradictions(manager: Any, newId: str, content: str) -> None:
     """
     try:
         from neurova.cognitive_layers.memory_layer.conflict import judgeClauseConflict
+        from neurova.collaboration.memory_scope import memory_scope, scope_from_metadata
     except Exception as exc:  # noqa: BLE001 - 判据缺席不阻断写入
         logger.warning("记忆重纪律：冲突判据不可用，跳过世代失效检查: %s", exc)
         return
@@ -232,8 +233,11 @@ def _supersedeContradictions(manager: Any, newId: str, content: str) -> None:
     except Exception as exc:  # noqa: BLE001
         logger.warning("记忆重纪律：矛盾扫描窗口读取失败: %s", exc)
         return
+    newScope = scope_from_metadata(metadata if isinstance(metadata, dict) else None)
     for row in window:
         if not isinstance(row, dict):
+            continue
+        if memory_scope(row) != newScope:
             continue
         rowId = str(row.get("id") or "")
         if not rowId or rowId == newId:
@@ -290,7 +294,7 @@ def observeWrite(
         if fresh:
             if taskKey:
                 _markCandidate(manager, str(memId), taskKey)
-            _supersedeContradictions(manager, str(memId), str(content or ""))
+            _supersedeContradictions(manager, str(memId), str(content or ""), metadata)
         elif taskKey:
             _recordObservation(manager, row, taskKey)
     except Exception as exc:  # noqa: BLE001 - 纪律故障绝不阻断写入

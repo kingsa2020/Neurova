@@ -20,6 +20,7 @@ from neurova.cognitive_layers.memory_layer.sleep import (
     SleepConsolidation,
 )
 from neurova.core.base_module import BaseModule
+from neurova.core.turn_context import get_turn_chat_scope
 
 
 @dataclass
@@ -142,6 +143,10 @@ class IdleTimeTracker(BaseModule):
         # 设置刷新; 未读快照时阈值 getter 回退内置默认值
         self._active_sleep_settings: Optional[Dict[str, Any]] = None
         self._memory_manager = None
+        self._last_chat_scope = "direct"
+        # 请求边界记录的四元作用域；监控线程只消费这里，绝不向默认 manager 猜身份。
+        self._activity_scopes = set()
+        self._activity_scope_lock = threading.RLock()
         # P2-6: 真实记忆温度来源（由 agent 注入 memory_manager.get_average_temperature）
         self._temperature_provider: Optional[Callable[[], float]] = None
 
@@ -244,10 +249,72 @@ class IdleTimeTracker(BaseModule):
         self._trigger_consolidation(new_phase)
 
     def _trigger_consolidation(self, phase: Optional[str] = None) -> None:
-        """触发记忆巩固"""
+        """按请求边界记录的完整作用域分桶入队；monitor 不读取请求 ContextVar。"""
+        manager = self._memory_manager
+        if manager is None:
+            self.log_warning("Cannot trigger consolidation: missing memory manager")
+            return
+        with self._activity_scope_lock:
+            scopes = sorted(self._activity_scopes)
+            self._activity_scopes.clear()
+        if not scopes and manager is not None:
+            try:
+                neuserId, scopedUserId = manager.memoryScope()
+                scopes = [(
+                    str(getattr(manager, "_agent_id", "") or "default"),
+                    str(neuserId or "default"),
+                    str(scopedUserId or "default"),
+                    "direct",
+                )]
+            except Exception as exc:
+                self.log_warning("Cannot derive consolidation scope: %s", exc)
+        if not scopes:
+            self.log_warning("Cannot trigger consolidation: missing recorded request scope")
+            return
+        try:
+            from neurova.memory_jobs import (
+                drainMemoryJobs,
+                enqueueMemoryJob,
+                handleMemoryJobSync,
+                registerMemoryJobHandler,
+            )
+
+            def runScopedConsolidation(job):
+                jobScope = tuple(job.get("scope") or ())
+                if len(jobScope) != 4 or not all(jobScope):
+                    raise ValueError("记忆巩固作业缺少完整落盘作用域")
+                from neurova.core.turn_context import set_turn_chat_scope
+
+                with manager.request_scope(
+                    neuser_id=str(jobScope[1]), user_id=str(jobScope[2]),
+                ):
+                    previousScope = get_turn_chat_scope()
+                    set_turn_chat_scope(str(jobScope[3]))
+                    try:
+                        return self.run_consolidation_cycle(
+                            job["payload"].get("phase"), chat_scope=str(jobScope[3]),
+                        )
+                    finally:
+                        set_turn_chat_scope(previousScope)
+
+            for scope in scopes:
+                registerMemoryJobHandler(
+                    "memory_consolidate",
+                    scope,
+                    runScopedConsolidation,
+                )
+                enqueueMemoryJob("memory_consolidate", {"phase": phase or "sleep"}, scope)
+                drainMemoryJobs(handleMemoryJobSync, scope=scope, maxJobs=1)
+        except Exception as exc:
+            self.log_error(f"记忆巩固作业调度失败（保留待恢复）: {exc}")
+
+    def run_consolidation_cycle(
+        self, phase: Optional[str] = None, *, chat_scope: str = "direct",
+    ) -> Optional[Dict]:
+        """执行一轮记忆巩固；触发与恢复执行共用这一份实现。"""
         if not self._sleep_consolidation or not self._memory_manager:
             self.log_warning("Cannot trigger consolidation: missing consolidation or memory manager")
-            return
+            return None
 
         # Dreaming 式规则自改进（实施计划项 7）：睡眠窗口内把候选行为规则升格
         # active（夜间 sweep；次日判定面经 activeRules 只读转正规则）。
@@ -271,7 +338,8 @@ class IdleTimeTracker(BaseModule):
         # 扫描（无 LLM、有界、节流），挂在空闲整理线程，永不阻塞回复路径。
         try:
             promoted = self._memory_manager.run_promotion_cycle(
-                max_memories=500, min_interval_seconds=1800.0
+                max_memories=500, min_interval_seconds=1800.0,
+                scoped=True, chat_scope=chat_scope,
             )
             if promoted:
                 self.log_info(f"Promotion cycle: {promoted} memories promoted")
@@ -292,8 +360,14 @@ class IdleTimeTracker(BaseModule):
                 self.log_debug("memory_consolidation_enabled=False, 跳过睡眠巩固")
                 return
 
+        result = None
         try:
-            memories = self._memory_manager.get_all_memories()
+            from neurova.collaboration.memory_scope import scope_from_metadata
+
+            memories = [
+                row for row in self._memory_manager.get_all_memories(scoped=True)
+                if scope_from_metadata(row.get("metadata") or {}) == str(chat_scope or "direct")
+            ]
             if memories:
                 # 转换Dict为MemoryRecord
                 from neurova.cognitive_layers.memory_layer.sleep import MemoryRecord
@@ -313,7 +387,26 @@ class IdleTimeTracker(BaseModule):
                     # T2 归纳相位：整理落定后对未被上层结构引用的事实做
                     # schema 归纳（门控 NEUROVA_SLEEP_INDUCTION，默认 off；
                     # fail-soft，绝不阻断整理主流程）
-                    self._run_sleep_induction()
+                    neuserId, userId = self._memory_manager.memoryScope()
+                    self._run_sleep_induction((
+                        str(getattr(self._memory_manager, "_agent_id", "") or "default"),
+                        str(neuserId or "default"), str(userId or "default"),
+                        str(chat_scope or "direct"),
+                    ))
+                    try:
+                        from neurova.cognitive_layers.memory_layer.standing_answers import (
+                            refreshStandingAnswers,
+                            standingGateEnabled,
+                        )
+
+                        if standingGateEnabled():
+                            refreshed = refreshStandingAnswers(
+                                self._memory_manager, chat_scope=str(chat_scope or "direct"),
+                            )
+                            if refreshed:
+                                self.log_info(f"常驻答案随 idle 巩固刷新: {len(refreshed)} 条")
+                    except Exception as e:  # noqa: BLE001 - 刷新失败不阻断整理
+                        self.log_debug(f"Standing answer refresh skipped: {e}")
                     # 主动回忆·定时巩固（14 号设计稿落地批，2026-11-20 拍板挂
                     # 睡眠周期尾部）：整理落定后对久未访问记忆做一轮模拟回忆
                     # 升温（proactive_recall.enabled 总开关；fail-soft，
@@ -328,6 +421,7 @@ class IdleTimeTracker(BaseModule):
                         self.log_error(f"Error in consolidation callback: {e}")
         except Exception as e:
             self.log_error(f"Error during consolidation: {e}")
+        return result
 
     def _run_scheduled_recall(self) -> None:
         """睡眠周期尾部的定时回忆巩固（proactive_recall.runScheduledRecallCycle）。
@@ -368,7 +462,7 @@ class IdleTimeTracker(BaseModule):
         except Exception as e:
             self.log_error(f"Error during write-back: {e}")
 
-    def _run_sleep_induction(self) -> None:
+    def _run_sleep_induction(self, scope=None) -> None:
         """T2/T3 归纳相位触发：委托 SleepConsolidation 单点执行。
 
         门控（治理设置页 sleep_induction_enabled / 环境变量）、LLM 桥接、
@@ -379,7 +473,7 @@ class IdleTimeTracker(BaseModule):
         if consolidation is None or not hasattr(consolidation, "run_induction_cycle"):
             return
         try:
-            consolidation.run_induction_cycle()
+            consolidation.run_induction_cycle(scope=scope)
         except Exception as e:  # noqa: BLE001 - 归纳故障不阻断睡眠链
             self.log_warning(f"Sleep induction skipped: {e}")
 
@@ -414,6 +508,32 @@ class IdleTimeTracker(BaseModule):
         _last_activity_time 停留在初始化时刻，空闲时长被虚增。
         """
         old_phase = self._current_phase
+        from neurova.core.identity_context import get_request_user_id
+
+        active_scope = get_turn_chat_scope()
+        userId = get_request_user_id()
+        if userId and active_scope:
+            # manager 作用域由 chat 请求边界预先绑定；只在本请求线程固化快照。
+            neuserId, scopedUserId = self._memory_manager.memoryScope()
+            scope = (
+                str(getattr(self._memory_manager, "_agent_id", "") or "default"),
+                str(neuserId or "default"), str(userId or scopedUserId or "default"),
+                str(active_scope),
+            )
+            self._last_chat_scope = active_scope
+            with self._activity_scope_lock:
+                self._activity_scopes.add(scope)
+        elif self._memory_manager is not None:
+            # 兼容直接调用 record_activity 的旧装配（无身份 ContextVar）：仍在请求边界
+            # 一次性取默认值并固化，监控线程不再读取 manager.memoryScope()。
+            neuserId, managerUserId = self._memory_manager.memoryScope()
+            scope = (
+                str(getattr(self._memory_manager, "_agent_id", "") or "default"),
+                str(neuserId or "default"), str(userId or managerUserId or "default"),
+                str(active_scope or self._last_chat_scope or "direct"),
+            )
+            with self._activity_scope_lock:
+                self._activity_scopes.add(scope)
         self._last_activity_time = time.time()
         self._current_idle_time = 0.0
         if old_phase != "active":

@@ -42,26 +42,35 @@ def write_back_consolidation_result(memory_manager, result: Dict[str, Any]) -> D
     for memory in result.get("merged_memories", []) or []:
         neuser_id = getattr(memory, "neuser_id", None)
         user_id = getattr(memory, "user_id", None)
+        from neurova.collaboration.memory_scope import scope_from_metadata
+        from neurova.core.turn_context import get_turn_chat_scope, set_turn_chat_scope
+
+        chat_scope = scope_from_metadata(getattr(memory, "metadata", None))
         try:
             with memory_manager.request_scope(neuser_id=neuser_id, user_id=user_id):
-                # 新增与删除共用同一条契约：只有 ≥2 来源才是真实合并，才允许 remember() 新增
-                # 并 soft-forget 它的源。单例簇（merged_from 为空或仅含自身）落归档/温度分支
-                # ——否则每轮巩固把整库重新插入一遍（2026-09-05 事故：persist 库
-                # 5040→10080→20160 指数翻倍）。
-                if len(getattr(memory, "merged_from", None) or []) >= 2:
-                    _write_back_product(memory_manager, memory, stats)
-                elif getattr(memory, "is_archived", False):
-                    try:
-                        if memory_manager.update_memory(
-                            memory_id=memory.id,
-                            lifecycle_stage="archived",
-                            temperature=getattr(memory, "temperature", 50.0),
-                        ):
-                            stats["updated"] += 1
-                    except Exception as e:  # noqa: BLE001
-                        logger.debug("归档更新失败 (%s): %s", memory.id, e)
-                else:
-                    _decay_single(memory_manager, memory, stats)
+                previous_scope = get_turn_chat_scope()
+                set_turn_chat_scope(chat_scope)
+                try:
+                    # 新增与删除共用同一条契约：只有 ≥2 来源才是真实合并，才允许 remember() 新增
+                    # 并 soft-forget 它的源。单例簇（merged_from 为空或仅含自身）落归档/温度分支
+                    # ——否则每轮巩固把整库重新插入一遍（2026-09-05 事故：persist 库
+                    # 5040→10080→20160 指数翻倍）。
+                    if len(getattr(memory, "merged_from", None) or []) >= 2:
+                        _write_back_product(memory_manager, memory, stats)
+                    elif getattr(memory, "is_archived", False):
+                        try:
+                            if memory_manager.update_memory(
+                                memory_id=memory.id,
+                                lifecycle_stage="archived",
+                                temperature=getattr(memory, "temperature", 50.0),
+                            ):
+                                stats["updated"] += 1
+                        except Exception as e:  # noqa: BLE001
+                            logger.debug("归档更新失败 (%s): %s", memory.id, e)
+                    else:
+                        _decay_single(memory_manager, memory, stats)
+                finally:
+                    set_turn_chat_scope(previous_scope)
         except Exception as e:  # noqa: BLE001
             logger.warning("写回单条记忆异常: %s", e)
 
@@ -88,7 +97,10 @@ def _write_back_product(memory_manager, memory, stats: Dict[str, int]) -> None:
             importance=getattr(memory, "importance", 50.0),
             temperature=getattr(memory, "temperature", 50.0),
             id=memory.id,
-            metadata={"merged_from": list(getattr(memory, "merged_from", None) or [])},
+            metadata={
+                **dict(getattr(memory, "metadata", None) or {}),
+                "merged_from": list(getattr(memory, "merged_from", None) or []),
+            },
         )
         stats["added"] += 1
     except Exception as e:  # noqa: BLE001

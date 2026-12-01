@@ -81,6 +81,7 @@ class MemoryLifecycleMixin:
         rate: float = 1.0,
         max_memories: Optional[int] = None,
         min_interval_seconds: float = 0.0,
+        scoped: bool = False,
     ) -> int:
         """运行温度衰减周期 — 应用 TemperatureEngine.on_decay 贝叶斯遗忘曲线
 
@@ -140,6 +141,15 @@ class MemoryLifecycleMixin:
         with self._lock:
             # 用 list() 复制视图，避免迭代过程中其他线程修改 dict 抛 RuntimeError
             all_items = list(self._memories.values())
+            if scoped:
+                from neurova.collaboration.memory_scope import scope_from_metadata
+
+                activeScope = self._eff_chat_scope()
+                all_items = [
+                    memory for memory in all_items
+                    if self.isOwnedByRequestScope(memory)
+                    and scope_from_metadata(memory.metadata) == activeScope
+                ]
 
             # 有界处理：轮询游标选 max_memories 条，避免全量阻塞事件循环
             if max_memories is not None and max_memories > 0 and len(all_items) > max_memories:
@@ -216,6 +226,9 @@ class MemoryLifecycleMixin:
         self,
         max_memories: Optional[int] = 500,
         min_interval_seconds: float = 0.0,
+        *,
+        scoped: bool = False,
+        chat_scope: str = "direct",
     ) -> int:
         """运行记忆晋升周期 — 离线批量把达标记忆晋升为重要记忆
 
@@ -254,6 +267,14 @@ class MemoryLifecycleMixin:
 
         with self._lock:
             all_items = list(self._memories.values())
+            if scoped:
+                from neurova.collaboration.memory_scope import scope_from_metadata
+
+                all_items = [
+                    mem for mem in all_items
+                    if self.isOwnedByRequestScope(mem, False)
+                    and scope_from_metadata(mem.metadata) == str(chat_scope or "direct")
+                ]
 
             # 有界处理：轮询游标（与 decay 游标独立，互不挤占覆盖面）
             if max_memories is not None and max_memories > 0 and len(all_items) > max_memories:
@@ -409,9 +430,16 @@ class MemoryLifecycleMixin:
         window_hours = int(cfg.get("compression.time_window_hours", 24))
         enable_llm = bool(cfg.get("compression.enable_llm_compression", True))
 
-        # P2 §3.3-1（M-06 口径）：候选构建快照持锁（点名漏网点 :4795）
+        # 压缩是请求面操作：候选必须同 Agent、同属主且同聊天作用域，
+        # 不能让房间上下文把 direct 记忆一起纳入，更不能跨用户改写。
+        from neurova.collaboration.memory_scope import scope_from_metadata
+
         with self._lock:
-            snapshot = list(self._memories.values())
+            snapshot = [
+                memory for memory in self._memories.values()
+                if self.isOwnedByRequestScope(memory)
+                and scope_from_metadata(memory.metadata) == self._eff_chat_scope()
+            ]
         candidates = [
             m
             for m in snapshot
@@ -461,7 +489,9 @@ class MemoryLifecycleMixin:
             for g in report["groups"]:
                 keep_id = g.get("keep_id", "")
                 keep = self._memories.get(keep_id)
-                if keep is None:
+                if keep is None or not self.isOwnedByRequestScope(keep):
+                    continue
+                if scope_from_metadata(keep.metadata) != self._eff_chat_scope():
                     continue
                 merged_content = g.get("merged_content") or g.get("keep_content")
                 if merged_content:

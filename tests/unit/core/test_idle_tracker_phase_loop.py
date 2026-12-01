@@ -10,6 +10,8 @@
 """
 
 import contextlib
+import os
+import tempfile
 import time
 import unittest
 
@@ -25,11 +27,19 @@ class FakeMemoryManager:
     """
 
     def __init__(self, memories):
+        self._agent_id = "default"
         self._mems = {m["id"]: dict(m) for m in memories}
         self.added = []
         self.forgotten = []
         self.updated = []
         self.scopes = []
+        self._agent_id = "default"
+
+    def memoryScope(self):
+        return ("default", "default")
+
+    def memoryScope(self):
+        return "default", "default"
 
     @contextlib.contextmanager
     def request_scope(self, neuser_id=None, user_id=None):
@@ -39,7 +49,7 @@ class FakeMemoryManager:
         finally:
             self.scopes.pop()
 
-    def get_all_memories(self):
+    def get_all_memories(self, scoped=False):
         return [dict(v) for v in self._mems.values()]
 
     def remember(self, content, **kwargs):
@@ -97,6 +107,30 @@ def _sample_memories():
 
 
 class IdleTrackerPhaseLoopTest(unittest.TestCase):
+    def setUp(self):
+        from neurova.evolution.job_queue import reset_evolution_job_queue
+        from neurova.memory_jobs import resetMemoryJobHandlers
+
+        self._jobsTmp = tempfile.TemporaryDirectory(prefix="idle-jobs-")
+        self._previousJobsDb = os.environ.get("NEUROVA_EVOLUTION_JOBS_DB")
+        os.environ["NEUROVA_EVOLUTION_JOBS_DB"] = os.path.join(
+            self._jobsTmp.name, "jobs.db",
+        )
+        reset_evolution_job_queue()
+        resetMemoryJobHandlers()
+
+    def tearDown(self):
+        from neurova.evolution.job_queue import reset_evolution_job_queue
+        from neurova.memory_jobs import resetMemoryJobHandlers
+
+        reset_evolution_job_queue()
+        resetMemoryJobHandlers()
+        if self._previousJobsDb is None:
+            os.environ.pop("NEUROVA_EVOLUTION_JOBS_DB", None)
+        else:
+            os.environ["NEUROVA_EVOLUTION_JOBS_DB"] = self._previousJobsDb
+        self._jobsTmp.cleanup()
+
     def test_time_mode_threshold_keys_map_to_real_fields(self):
         tracker = IdleTimeTracker()
         tracker.update_config(sleep_mode="time")
@@ -130,6 +164,7 @@ class IdleTrackerPhaseLoopTest(unittest.TestCase):
         consolidation = SleepConsolidation(memory_manager=fake_mm)
         tracker.set_sleep_consolidation(consolidation)
         tracker.set_memory_manager(fake_mm)
+        tracker.record_activity()
 
         tracker.on_start()
         try:

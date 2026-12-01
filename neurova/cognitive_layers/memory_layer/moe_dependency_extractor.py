@@ -6,6 +6,7 @@
 
 from neurova.core.logger import get_logger
 import re
+import hashlib
 import uuid
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -32,7 +33,7 @@ class EntityExtractor:
     }
 
     ENTITY_KEYWORDS = {
-        "person": ["张三", "李四", "Alice", "Bob", "用户", "开发者", "工程师", "管理员"],
+        "person": ["张三", "小张", "李四", "Alice", "Bob", "用户", "开发者", "工程师", "管理员"],
         "event": ["会议", "部署", "发布", "上线", "测试", "调试", "回顾", "评审"],
         "concept": ["架构", "设计", "模式", "策略", "算法", "协议", "标准", "规范"],
         "object": ["数据库", "服务器", "API", "接口", "模块", "组件", "容器", "集群",
@@ -53,7 +54,7 @@ class EntityExtractor:
                 if name not in seen and len(name) > 1:
                     seen.add(name)
                     entities.append({
-                        "id": f"{entity_type}_{hash(name) % 100000}",
+                        "id": f"{entity_type}_{hashlib.sha256(name.encode('utf-8')).hexdigest()[:16]}",
                         "name": name,
                         "type": entity_type,
                         "confidence": 0.9,
@@ -69,7 +70,7 @@ class EntityExtractor:
                     seen.add(keyword)
                     idx = text_lower.find(keyword.lower())
                     entities.append({
-                        "id": f"{entity_type}_{hash(keyword) % 100000}",
+                        "id": f"{entity_type}_{hashlib.sha256(keyword.encode('utf-8')).hexdigest()[:16]}",
                         "name": keyword,
                         "type": entity_type,
                         "confidence": 0.8,
@@ -203,6 +204,7 @@ class MOEDependencyExtractor:
         memory_id: str,
         content: str,
         metadata: Optional[Dict[str, Any]] = None,
+        scope: Optional[Tuple[str, str, str, str]] = None,
     ) -> List[ExtractedDependency]:
         """
         从记忆内容中提取依赖关系
@@ -219,6 +221,14 @@ class MOEDependencyExtractor:
         if len(entities) < 2:
             return []
 
+        from .dependency_graph import get_dependency_graph
+        from .entity_normalization import normalizeScope
+
+        metadata = metadata or {}
+        normalized_scope = normalizeScope(scope or (
+            metadata.get("agent_id") or "default", metadata.get("neuser_id") or "default",
+            metadata.get("user_id") or "default", metadata.get("chat_scope") or "direct",
+        ))
         dependencies: List[ExtractedDependency] = []
 
         for i, entity1 in enumerate(entities):
@@ -237,7 +247,7 @@ class MOEDependencyExtractor:
                     ))
 
         # 构建图谱
-        self._build_graph(memory_id, entities, dependencies)
+        self._build_graph(memory_id, entities, dependencies, normalized_scope)
 
         logger.debug("从记忆 %s 提取到 %d 个实体, %d 个依赖",
                      memory_id, len(entities), len(dependencies))
@@ -259,29 +269,39 @@ class MOEDependencyExtractor:
         memory_id: str,
         entities: List[Dict[str, Any]],
         dependencies: List[ExtractedDependency],
+        scope,
     ) -> None:
-        """将提取结果写入依赖图谱"""
-        from .dependency_graph import DependencyGraph, DependencyEdge, EntityNode
+        """将提取结果写入生产共享依赖图谱。"""
+        from .dependency_graph import DependencyEdge, EntityNode, get_dependency_graph
 
-        # 使用共享图谱实例或创建新实例
-        graph = self._dependency_graph if self._dependency_graph is not None else DependencyGraph()
-
+        graph = self._dependency_graph if self._dependency_graph is not None else get_dependency_graph()
+        canonical_ids: Dict[str, str] = {}
+        scope_suffix = hashlib.sha256("|".join(scope).encode()).hexdigest()[:12]
         for entity in entities:
+            node_id = f"{entity['id']}_{scope_suffix}"
             node = EntityNode(
-                id=entity["id"],
+                id=node_id,
                 name=entity["name"],
                 entity_type=entity["type"],
                 metadata={"memory_id": memory_id},
+                agent_id=scope[0], neuser_id=scope[1], user_id=scope[2], chat_scope=scope[3],
             )
             graph.add_entity(node)
+            matches = graph.find_entities(entity["name"], scope)
+            canonical_ids[entity["id"]] = matches[0].id if len(matches) == 1 else node_id
 
         for dep in dependencies:
+            source_id = canonical_ids[dep.source_entity["id"]]
+            target_id = canonical_ids[dep.target_entity["id"]]
+            if source_id == target_id:
+                continue
             edge = DependencyEdge(
                 id=str(uuid.uuid4())[:16],
-                source_id=dep.source_entity["id"],
-                target_id=dep.target_entity["id"],
+                source_id=source_id,
+                target_id=target_id,
                 dep_type=dep.dep_type,
                 confidence=dep.confidence,
                 evidence=[memory_id],
+                agent_id=scope[0], neuser_id=scope[1], user_id=scope[2], chat_scope=scope[3],
             )
             graph.add_dependency(edge)

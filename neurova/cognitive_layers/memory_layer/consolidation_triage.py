@@ -67,8 +67,35 @@ def triageMemory(manager: Any, memory: Any) -> TriageResult:
             existing_id = index.get(key)
             if existing_id and existing_id != getattr(memory, "id", None):
                 return TriageResult("restates", "同作用域既有行的归一化重述")
-    # 3. change_or_new：默认准入（冲突行与新内容都进归纳篮子）
-    return TriageResult("change_or_new", "新内容或与既有行存在语义变化")
+    # 3. change_or_new：同作用域候选逐条复用唯一冲突判据；共现/相似度不另造判据。
+    from neurova.cognitive_layers.memory_layer.conflict import judgeClauseConflict
+    from neurova.collaboration.memory_scope import scope_from_metadata
+
+    targetScope = (
+        str(getattr(memory, "agent_id", "") or ""),
+        str(getattr(memory, "neuser_id", "") or ""),
+        str(getattr(memory, "user_id", "") or ""),
+        scope_from_metadata(getattr(memory, "metadata", {}) or {}),
+    )
+    candidates = []
+    for candidate in (getattr(manager, "_memories", {}) or {}).values():
+        if candidate is memory or getattr(candidate, "id", None) == getattr(memory, "id", None):
+            continue
+        candidateScope = (
+            str(getattr(candidate, "agent_id", "") or ""),
+            str(getattr(candidate, "neuser_id", "") or ""),
+            str(getattr(candidate, "user_id", "") or ""),
+            scope_from_metadata(getattr(candidate, "metadata", {}) or {}),
+        )
+        if candidateScope == targetScope and scope_from_metadata(getattr(candidate, "metadata", {})) == scope_from_metadata(getattr(memory, "metadata", {})):
+            candidates.append(candidate)
+    if not candidates:
+        return TriageResult("change_or_new", "no_prior_candidate")
+    for candidate in sorted(candidates, key=lambda row: str(getattr(row, "id", ""))):
+        hit = judgeClauseConflict(str(getattr(candidate, "content", "") or ""), content)
+        if hit is not None:
+            return TriageResult("change_or_new", f"conflict:{hit[0]}")
+    return TriageResult("change_or_new", "no_conflict")
 
 
 def recordTriage(manager: Any, memory: Any, verdict: TriageResult) -> None:

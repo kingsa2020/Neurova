@@ -31,6 +31,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from neurova.api.auth import get_current_user
+from neurova.api.endpoints.memory.base import agentWidePrivilege
 from neurova.core.logger import get_logger
 
 logger = get_logger(__name__)
@@ -176,7 +177,7 @@ async def forget_memory(
     manager = _require_memory_manager(user, agent_id)
 
     # 先按管理页口径确认存在，以便区分"不存在"与"落库失败"
-    existing = manager.get_memory(memory_id, agent_wide=True)
+    existing = manager.get_memory(memory_id)
     if not existing:
         raise _notFound(memory_id)
 
@@ -185,14 +186,13 @@ async def forget_memory(
     from neurova.cognitive_layers.memory_layer.security import get_memory_security
 
     security = get_memory_security()
-    security.set_memory_manager(manager)
-    forget_result = security.forget_memory(memory_id, permanent=False)
+    forget_result = security.forget_memory(memory_id, permanent=False, manager=manager)
     if not forget_result.get("success"):
         # 统一入口失败（含归属校验被拒=越权）与不存在同口径，不泄漏归属信息
         logger.warning("forget 被拒绝（统一入口）: id=%s", memory_id)
         raise _notFound(memory_id)
 
-    after = manager.get_memory(memory_id, agent_wide=True) or {}
+    after = manager.get_memory(memory_id) or {}
     return {
         "code": 0,
         "message": f"Memory '{memory_id}' forgotten",
@@ -217,7 +217,7 @@ async def strengthen_memory(
     """强化记忆 - 真库抬高 importance（0-100 量纲）"""
     manager = _require_memory_manager(user, agent_id)
 
-    existing = manager.get_memory(memory_id, agent_wide=True)
+    existing = manager.get_memory(memory_id)
     if not existing:
         raise _notFound(memory_id)
 
@@ -252,13 +252,15 @@ async def get_memory_categories(
     """获取记忆分类列表 —— 真库只读聚合（与 /v1/memory/stats 同源读数）"""
     manager = _require_memory_manager(user, agent_id)
 
-    stats = manager.get_stats(agent_wide=True)
+    stats = manager.get_stats(agent_wide=agentWidePrivilege(user))
     by_category: Dict[str, int] = stats.get("by_category") or {}
 
     # 平均重要性另取一次真库列表：get_stats 只给分布计数，不给均值
     avg_importance: Dict[str, float] = {}
     totals: Dict[str, float] = {}
-    for memory in manager.get_memories(agent_wide=True, limit=10000):
+    for memory in manager.get_memories(
+        agent_wide=agentWidePrivilege(user), limit=10000
+    ):
         category = str(memory.get("category") or "unknown")
         value = memory.get("importance")
         if isinstance(value, (int, float)):
@@ -302,7 +304,7 @@ async def batch_memory_operation(
                 results.append({"memory_id": memory_id, "operation": "forget", "success": True})
 
             elif body.operation == "strengthen":
-                existing = manager.get_memory(memory_id, agent_wide=True)
+                existing = manager.get_memory(memory_id)
                 if not existing:
                     errors.append({"memory_id": memory_id, "error": "Not found"})
                     continue
@@ -356,7 +358,9 @@ async def export_memories(
     manager = _require_memory_manager(user, agent_id)
     request_id = _get_request_id(request)
 
-    memories = manager.get_memories(category=category, agent_wide=True, limit=10000)
+    memories = manager.get_memories(
+        category=category, agent_wide=agentWidePrivilege(user), limit=10000
+    )
 
     if min_importance is not None:
         threshold = _toStoreImportance(min_importance, 0.0)
@@ -402,27 +406,77 @@ async def export_memories(
     }
 
 
-@router.post("/import")
-async def import_memories(
-    request: Request,
-    body: ImportMemoriesRequest,
-    agent_id: Optional[str] = None,
-    user: Dict[str, Any] = Depends(get_current_user),
-):
-    """导入记忆数据 —— 经真 manager 写入路径落库（写入闭环）"""
-    manager = _require_memory_manager(user, agent_id)
-    request_id = _get_request_id(request)
+def _prepareMemoryImport(
+    memories: List[Dict[str, Any]], scope: tuple,
+) -> tuple[List[Dict[str, Any]], List[str]]:
+    from neurova.memory_admission import (
+        MemoryAdmissionPending,
+        MemoryAdmissionRejected,
+        WRITE_ALLOW,
+        decideMemoryWrite,
+        enforceMemoryAdmission,
+        sanitizeMemoryPayload,
+    )
 
+    prepared: List[Dict[str, Any]] = []
+    errors: List[str] = []
+    for index, memoryData in enumerate(memories):
+        content = memoryData.get("content")
+        if not content or not isinstance(content, str):
+            errors.append(f"[{index}] 缺少 content，已拒绝")
+            continue
+        decision = decideMemoryWrite(content, origin="memory_import")
+        safeContent = content
+        if decision.action != WRITE_ALLOW:
+            try:
+                safeContent = enforceMemoryAdmission(
+                    content, origin="memory_import", scope=scope,
+                )
+            except (MemoryAdmissionPending, MemoryAdmissionRejected) as exc:
+                errors.append(f"[{index}] {exc}")
+                continue
+        item = dict(memoryData)
+        item["content"] = safeContent
+        safe, item = sanitizeMemoryPayload(item, origin="memory_import.payload")
+        if not safe:
+            errors.append(f"[{index}] 载荷含待审或拒收敏感信息，已拒绝")
+            continue
+        item["_source_index"] = index
+        prepared.append(item)
+    return prepared, errors
+
+
+def _importMemoryBatch(
+    manager,
+    memories: List[Dict[str, Any]],
+    merge_mode: str,
+    *,
+    job: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
     imported = 0
     skipped = 0
     updated = 0
-    errors: List[str] = []
+    errors: List[str] = list((job or {}).get("payload", {}).get("pre_errors", []))
+    checkpoint = (job or {}).get("payload", {}).get("checkpoint", {})
+    completed = {int(index) for index in checkpoint.get("completed", [])}
 
-    for index, memory_data in enumerate(body.memories):
+    def markCompleted(index: int) -> None:
+        if job is None:
+            return
+        completed.add(index)
+        from neurova.evolution.job_queue import get_evolution_job_queue
+
+        get_evolution_job_queue().checkpoint(
+            job["id"], job["lease_token"], "completed", sorted(completed),
+        )
+
+    for index, memory_data in enumerate(memories):
+        sourceIndex = int(memory_data.get("_source_index", index))
+        if sourceIndex in completed:
+            continue
         content = memory_data.get("content")
         if not content or not isinstance(content, str):
-            # 没有正文的条目无法成为记忆：点名失败，不静默跳过
-            errors.append(f"[{index}] 缺少 content，已拒绝")
+            errors.append(f"[{sourceIndex}] 缺少 content，已拒绝")
             continue
 
         memory_type = memory_data.get("memory_type") or memory_data.get("type")
@@ -442,42 +496,94 @@ async def import_memories(
 
         existing_id = memory_data.get("memory_id") or memory_data.get("id")
         if existing_id:
-            # 带 id 的条目按 merge_mode 处理：真库已有 → 覆盖/合并/跳过
-            current = manager.get_memory(str(existing_id), agent_wide=True)
+            current = manager.get_memory(str(existing_id))
             if current:
-                if body.merge_mode == "skip":
+                if merge_mode == "skip":
                     skipped += 1
+                    markCompleted(sourceIndex)
                     continue
-                if body.merge_mode == "merge":
+                if merge_mode == "merge":
                     merged = dict(payload)
-                    merged.pop("content", None)  # 合并只补缺，不改写正文
+                    merged.pop("content", None)
                     if not manager.update_memory(str(existing_id), **merged):
-                        errors.append(f"[{index}] {existing_id} 合并失败")
+                        errors.append(f"[{sourceIndex}] {existing_id} 合并失败")
                         continue
                     updated += 1
+                    markCompleted(sourceIndex)
                     continue
-                if body.merge_mode == "overwrite":
+                if merge_mode == "overwrite":
                     if not manager.update_memory(str(existing_id), **payload):
-                        errors.append(f"[{index}] {existing_id} 覆盖失败")
+                        errors.append(f"[{sourceIndex}] {existing_id} 覆盖失败")
                         continue
                     updated += 1
+                    markCompleted(sourceIndex)
                     continue
 
         try:
             manager.remember(**payload)
             imported += 1
+            markCompleted(sourceIndex)
         except Exception as exc:
-            logger.exception("导入记忆失败: index=%s", index)
-            errors.append(f"[{index}] {exc}")
+            logger.exception("导入记忆失败: index=%s", sourceIndex)
+            errors.append(f"[{sourceIndex}] {exc}")
 
     return {
-        "code": 0,
-        "message": f"Imported {imported} memories, updated {updated}, skipped {skipped}",
-        "data": {
-            "imported": imported,
-            "updated": updated,
-            "skipped": skipped,
-            "errors": errors,
+        "imported": imported,
+        "updated": updated,
+        "skipped": skipped,
+        "errors": errors,
+    }
+
+
+@router.post("/import")
+async def import_memories(
+    request: Request,
+    body: ImportMemoriesRequest,
+    agent_id: Optional[str] = None,
+    user: Dict[str, Any] = Depends(get_current_user),
+):
+    """导入记忆数据 —— 经真 manager 写入路径落库（写入闭环）"""
+    manager = _require_memory_manager(user, agent_id)
+    request_id = _get_request_id(request)
+    neuserId, userId = manager.memoryScope()
+    scope = (
+        str(getattr(manager, "_agent_id", "") or agent_id or "default"),
+        str(neuserId or "default"),
+        str(userId or "default"),
+        "direct",
+    )
+
+    from neurova.memory_jobs import (
+        drainMemoryJobsAsync,
+        enqueueMemoryJob,
+        handleMemoryJob,
+        waitForMemoryJob,
+    )
+
+    preparedMemories, preparationErrors = _prepareMemoryImport(body.memories, scope)
+    job = enqueueMemoryJob(
+        "memory_import",
+        {
+            "memories": preparedMemories,
+            "merge_mode": body.merge_mode,
+            "pre_errors": preparationErrors,
         },
+        scope,
+    )
+    await drainMemoryJobsAsync(
+        handleMemoryJob, scope=scope, maxJobs=max(100, len(preparedMemories) + 1),
+    )
+    record = await waitForMemoryJob(job["job_id"], timeout=30.0)
+    if record is None or record["status"] != "done":
+        raise HTTPException(status_code=503, detail="记忆导入作业未完成，请重试")
+
+    result = record["result"]
+    return {
+        "code": 0,
+        "message": (
+            f"Imported {result['imported']} memories, updated {result['updated']}, "
+            f"skipped {result['skipped']}"
+        ),
+        "data": result,
         "request_id": request_id,
     }

@@ -74,6 +74,8 @@ class AppState:
         self.kb_index_task = None
         # 入站持久队列常驻消费者：与 kb_index_task 同一启停纪律。
         self.kb_ingest_task = None
+        # 记忆后台作业消费者：启动恢复 in-flight，并按落盘作用域执行。
+        self.memory_jobs_task = None
         self.kb_ingest_mqtt_task = None
         # 企微会话存档常驻拉取（批 C7c，方案 §8：默认关、NEUROVA_WECOM_ARCHIVE_WORKER=on
         # 启用）：同一启停纪律，关停时 cancel 并等待。
@@ -968,6 +970,17 @@ async def _on_startup(app_state: AppState) -> None:
     # 阻塞事件循环 → 移入工作线程执行）
     await asyncio.to_thread(_initialize_components, app_state)
 
+    try:
+        from neurova.memory_jobs import runMemoryJobWorker
+
+        app_state.memory_jobs_task = asyncio.create_task(runMemoryJobWorker())
+        app_state.memory_jobs_task.add_done_callback(
+            lambda task: task.exception() if not task.cancelled() else None
+        )
+        logger.info("记忆后台作业消费者已启动（含 in-flight 启动恢复）")
+    except Exception as _memoryJobsErr:  # noqa: BLE001 - 启动故障必须点名
+        logger.warning("记忆后台作业消费者启动失败: %s", _memoryJobsErr)
+
     # ShutdownGuard 装配（K2 启动接线：机制早已有单测、生产启动链此前零调用）。
     # 启动时检测上次是否异常关闭（sentinel），异常则从 session 恢复丢失记忆，
     # 再写新 sentinel；关停侧 graceful_shutdown 刷缓冲 + 摘 sentinel（见
@@ -1572,6 +1585,19 @@ async def _on_shutdown(app_state: AppState) -> None:
     4. 关闭连接池
     """
     logger.info("Neurova API Server shutting down...")
+
+    memoryJobsTask = app_state.memory_jobs_task
+    if memoryJobsTask is not None and not memoryJobsTask.done():
+        memoryJobsTask.cancel()
+        try:
+            await asyncio.wait_for(memoryJobsTask, timeout=AGENT_SHUTDOWN_TIMEOUT)
+        except asyncio.CancelledError:
+            logger.info("记忆后台作业消费者已取消（进入关停）")
+        except asyncio.TimeoutError:
+            logger.warning("记忆后台作业消费者取消超时，跳过")
+        except Exception as _memoryJobsStopErr:  # noqa: BLE001
+            logger.debug("记忆后台作业消费者收尾异常: %s", _memoryJobsStopErr)
+    app_state.memory_jobs_task = None
 
     # 健康检查周期调度：与启动侧成对。
     try:

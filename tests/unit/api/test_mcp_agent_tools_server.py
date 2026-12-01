@@ -13,7 +13,7 @@
 （httpx ASGITransport 直连 ASGI app，不打真端口）。
 """
 import json
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from types import SimpleNamespace
 
 import httpx
@@ -92,14 +92,17 @@ class _FakeRecallEngine:
     """确定性假召回引擎：只实现被测壳真正消费的 recall_flat 面，
     行对象用真 RecalledMemory 数据类（to_dict 与生产同形）。"""
 
-    def __init__(self, rows):
+    def __init__(self, rows, manager=None):
         self._rows = rows
+        self.memory_manager = manager
         self.queries = []
+        self.scopes = []
 
     def recall_flat(self, query, limit=20, **_kwargs):
         from neurova.cognitive_layers.memory_layer.neurova_recall import RecalledMemory
 
         self.queries.append(query)
+        self.scopes.append(getattr(self.memory_manager, "active", None))
         return [RecalledMemory(**row) for row in self._rows][:limit]
 
 
@@ -302,6 +305,34 @@ class TestMemorySearch:
             assert "m-a1" in ids
             assert "m-b1" not in ids
             assert payload["engines_queried"] == 1
+
+    @pytest.mark.asyncio
+    async def test_recallRunsInsideAuthenticatedMemoryScope(self, asgi_app, monkeypatch):
+        class ScopeManager:
+            active = None
+
+            @contextmanager
+            def request_scope(self, neuser_id=None, user_id=None):
+                previous = self.active
+                self.active = (neuser_id, user_id)
+                try:
+                    yield self
+                finally:
+                    self.active = previous
+
+        manager = ScopeManager()
+        engine = _FakeRecallEngine([
+            {"memory_id": "m-scope", "content": "作用域记忆", "score": 0.9},
+        ], manager=manager)
+        from neurova.api import endpoints as endpoints_mod
+
+        endpoints_mod._app_state["agents"]["agent-a"].memory_agent.recall_engine = engine
+        headers = _jwtHeaders(monkeypatch, _USER_U1_IDENTITY)
+        async with _session(asgi_app, headers) as (session, _):
+            payload = await _callTool(session, "memory_search", {"query": "记忆"})
+        assert [row["memory_id"] for row in payload["results"]] == ["m-scope"]
+        assert engine.scopes == [("u1", "u1")]
+        assert manager.active is None
 
     @pytest.mark.asyncio
     async def test_adminSeesAllAgents(self, asgi_app):

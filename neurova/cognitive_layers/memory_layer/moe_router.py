@@ -352,6 +352,7 @@ class MoEMemoryRouter:
         min_expert_results: int = 3,
         min_relevance: float = 0.4,
         scope_resolver: Optional[Callable[[], Tuple[str, str]]] = None,
+        ownership_filter: Optional[Callable[[Dict[str, Any]], bool]] = None,
     ):
         """
         初始化 MoE 路由器
@@ -377,6 +378,7 @@ class MoEMemoryRouter:
         self.min_expert_results = min_expert_results
         self.min_relevance = min_relevance
         self._scope_resolver = scope_resolver
+        self._ownership_filter = ownership_filter
 
         # 初始化门控网络
         self.gating_network = VectorGatingNetwork(
@@ -501,6 +503,8 @@ class MoEMemoryRouter:
         kept: List[Dict[str, Any]] = []
         for r in results:
             if not isinstance(r, dict):
+                continue
+            if self._ownership_filter is not None and not self._ownership_filter(r):
                 continue
             rn, ru = r.get("neuser_id"), r.get("user_id")
             if rn is None and ru is None:

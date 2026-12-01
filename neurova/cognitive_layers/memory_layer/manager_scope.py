@@ -73,6 +73,17 @@ class MemoryScopeMixin:
         pending 记忆提议的归属以此优先于调用方自报参数）。"""
         return self._eff_user_id()
 
+    def _eff_chat_scope(self) -> str:
+        from neurova.core.turn_context import get_turn_chat_scope
+
+        return str(get_turn_chat_scope() or "direct")
+
+    def _isChatScopeVisible(self, mem: Any) -> bool:
+        from neurova.collaboration.memory_scope import allowed_scopes_for_tag, scope_from_metadata
+
+        metadata = mem.get("metadata") if isinstance(mem, dict) else getattr(mem, "metadata", None)
+        return scope_from_metadata(metadata) in allowed_scopes_for_tag(self._eff_chat_scope())
+
     def isOwnedByRequestScope(self, mem: Any, agentWide: bool = False) -> bool:
         """这一条记忆归不归当前请求的生效作用域 —— 三层隔离的唯一判定处。
 
@@ -97,6 +108,8 @@ class MemoryScopeMixin:
             userId = mem.user_id
 
         if agentId != self._agent_id:
+            return False
+        if not self._isChatScopeVisible(mem):
             return False
         if agentWide:
             return True

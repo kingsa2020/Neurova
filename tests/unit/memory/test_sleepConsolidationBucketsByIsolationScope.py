@@ -27,11 +27,11 @@ DUP_LONG = "登录页验证码在弱网下加载超时，用户已提交投诉"
 UNIT = [1.0, 0.0, 0.0]
 
 
-def _record(rid: str, content: str, scope, embedding: list = UNIT):
+def _record(rid: str, content: str, scope, embedding: list = UNIT, chat_scope: str = "direct"):
     from neurova.cognitive_layers.memory_layer.sleep import MemoryRecord
 
     agent_id, neuser_id, user_id = scope
-    return MemoryRecord(
+    record = MemoryRecord(
         id=rid,
         content=content,
         embedding=list(embedding),
@@ -42,6 +42,8 @@ def _record(rid: str, content: str, scope, embedding: list = UNIT):
         neuser_id=neuser_id,
         user_id=user_id,
     )
+    record.metadata = {"chat_scope": chat_scope}
+    return record
 
 
 def _realMerges(merge_results) -> list:
@@ -81,6 +83,18 @@ def test_sameScopeDuplicatesStillMerge():
     assert _realMerges(merge_results) == [["s1", "s2"]], (
         "同归属的近等价重复没合并 ⇒ 分桶收得比裁定更紧，这条腿又空转了"
     )
+
+
+def test_chatScopesNeverShareACluster():
+    """同用户同内容跨 direct/room 不得合并。"""
+    from neurova.cognitive_layers.memory_layer.sleep import SleepConsolidation
+
+    engine = SleepConsolidation(memory_manager=None)
+    _merged, merge_results = engine.consolidate([
+        _record("d1", DUP, (AGENT, "ne-alice", "alice"), chat_scope="direct"),
+        _record("r1", DUP_LONG, (AGENT, "ne-alice", "alice"), chat_scope="room:r"),
+    ])
+    assert _realMerges(merge_results) == [], _realMerges(merge_results)
 
 
 def test_productInheritsItsSourcesScope():
@@ -173,6 +187,45 @@ def test_writeBackRetiresSourcesInTheirOwnScope(tmp_path: Path):
     )
     assert product["category"] == "conversation", (
         "产物分类是 %r ⇒ 跨界的分类又丢了" % product["category"]
+    )
+
+
+def test_writeBackKeepsRoomScopeOnProductAndSources(tmp_path: Path):
+    """房间合并产物保留 chat_scope，写回在房间上下文退役源行。"""
+    import json
+
+    from neurova.cognitive_layers.memory_layer.sleep import MemoryRecord, SleepConsolidation
+    from neurova.cognitive_layers.memory_layer.sleep_writeback import (
+        write_back_consolidation_result,
+    )
+    from neurova.core.turn_context import set_turn_chat_scope
+
+    manager = bodyManager(tmp_path, agentId=AGENT)
+    with manager.request_scope("ne-alice", "alice"):
+        set_turn_chat_scope("room:r")
+        try:
+            first = manager.remember(
+                content=DUP, category="conversation", metadata={"chat_scope": "room:r"},
+            )
+            second = manager.remember(
+                content=DUP_LONG, category="conversation", metadata={"chat_scope": "room:r"},
+            )
+            records = [MemoryRecord.from_dict(m) for m in manager.get_all_memories()]
+            for record in records:
+                record.embedding = list(UNIT)
+            cycle = SleepConsolidation(memory_manager=manager).run_sleep_cycle(
+                records, phase="sleep",
+            )
+            stats = write_back_consolidation_result(manager, cycle)
+        finally:
+            set_turn_chat_scope(None)
+
+    rows = _dbRows(tmp_path)
+    product = next(r for r in rows if str(r["id"]).startswith("merged_"))
+    assert json.loads(product["metadata"])["chat_scope"] == "room:r", product
+    assert stats["forgotten"] == 2, stats
+    assert {first, second}.isdisjoint(
+        r["id"] for r in rows if str(r["lifecycle_stage"]) not in ("archived", "forgotten")
     )
 
 

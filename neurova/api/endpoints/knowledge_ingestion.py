@@ -192,6 +192,12 @@ def _import_file_data(
         source_modified_at=srcModified,
         source_modified_estimated=srcModifiedEstimated,
     )
+    if len(parsed.chunks) > 1:
+        from neurova.memory.distiller import scheduleDocumentMemory
+
+        scheduleDocumentMemory(
+            agent_id, parsed, user, source_id=str(parsed.doc_id or source_path or filename),
+        )
     return [_build_item_dict(item)], parsed.source_type
 
 

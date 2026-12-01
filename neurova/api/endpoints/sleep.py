@@ -16,6 +16,7 @@ from __future__ import annotations
 from neurova.core.logger import get_logger
 import time
 import uuid
+from contextlib import contextmanager
 from datetime import datetime
 from typing import List, Optional
 
@@ -23,6 +24,8 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from pydantic import BaseModel
 
 from neurova.api.auth import get_current_user
+from neurova.api.agent_access import requireAgentOwner
+from neurova.core.turn_context import get_turn_chat_scope, set_turn_chat_scope
 from neurova.cognitive_layers.memory_layer.sleep import DEFAULT_SLEEP_MODE
 
 logger = get_logger(__name__)
@@ -181,6 +184,7 @@ class InductionLogItem(BaseModel):
     failed: int = 0
     identity_tagged: int = 0
     intentions: int = 0
+    scope: Optional[List[str]] = None
 
 
 def _get_request_id(request: Request) -> str:
@@ -188,26 +192,92 @@ def _get_request_id(request: Request) -> str:
     return getattr(request.state, "request_id", str(uuid.uuid4()))
 
 
-def _get_agent(agent_id: str = ""):
-    """获取 Agent 实例"""
+def _get_agent(agent_id: str = "", user: Optional[dict] = None):
+    """获取 Agent 前统一执行属主门（admin 全量，非 admin 仅属主）。"""
     from neurova.api.endpoints import get_agent_instance
 
+    requireAgentOwner(agent_id, user, action="访问睡眠数据")
     return get_agent_instance(agent_id)
 
 
-def _get_sleep_manager(agent_id: str = "default"):
+def _managerFromAgent(agent):
+    return getattr(agent, "sleep_manager", None) or getattr(agent, "sleep_consolidation", None)
+
+
+def _get_sleep_manager(agent_id: str = "default", user: Optional[dict] = None):
     """获取睡眠管理器"""
-    agent = _get_agent(agent_id)
-    if not agent:
-        return None
+    return _managerFromAgent(_get_agent(agent_id, user))
 
-    # 尝试获取睡眠管理器
-    if hasattr(agent, "sleep_manager"):
-        return agent.sleep_manager
-    if hasattr(agent, "sleep_consolidation"):
-        return agent.sleep_consolidation
 
-    return None
+def _requestScope(user: dict) -> tuple:
+    identity = user if isinstance(user, dict) else {}
+    return (
+        str(identity.get("user_id") or "default"),
+        str(identity.get("neuser_id") or identity.get("tenant_id") or "default"),
+        str(get_turn_chat_scope() or "direct"),
+    )
+
+
+@contextmanager
+def _memoryRequestScope(agent, user: dict):
+    """把请求身份与 chat_scope 绑定到真实 MemoryManager，退出时完整归还。"""
+    manager = getattr(agent, "memory_manager", None)
+    userId, neuserId, chatScope = _requestScope(user)
+    previousScope = get_turn_chat_scope()
+    set_turn_chat_scope(chatScope)
+    try:
+        if manager is not None and hasattr(manager, "request_scope"):
+            with manager.request_scope(neuser_id=neuserId, user_id=userId):
+                yield manager
+        else:
+            yield manager
+    finally:
+        set_turn_chat_scope(previousScope)
+
+
+def _recordValue(record, key, default=None):
+    return record.get(key, default) if isinstance(record, dict) else getattr(record, key, default)
+
+
+def _recordReadable(manager, record, agentId: str, scope: tuple) -> bool:
+    """记录归属必须可证明：有 scope 则精确匹配；否则所有来源 id 均须当前可读。"""
+    declared = _recordValue(record, "scope")
+    if declared is not None:
+        return tuple(declared) == (agentId, scope[1], scope[0], scope[2])
+    if agentId != str(_recordValue(record, "agent_id") or ""):
+        return False
+    references = []
+    for key in ("source_memories", "target_memory", "related_memories", "memories_involved"):
+        value = _recordValue(record, key)
+        if isinstance(value, str) and value:
+            references.append(value)
+        elif isinstance(value, (list, tuple)):
+            references.extend(str(item) for item in value if item)
+    if not references or manager is None or not hasattr(manager, "get_memory"):
+        return False
+    return all(manager.get_memory(memoryId) is not None for memoryId in references)
+
+
+def _readHistory(agent, user: dict, getter: str, limit: int, offset: int) -> list:
+    manager = getattr(agent, "memory_manager", None)
+    sleepManager = _managerFromAgent(agent)
+    if sleepManager is None or not hasattr(sleepManager, getter):
+        return []
+    with _memoryRequestScope(agent, user):
+        records = getattr(sleepManager, getter)(limit=1000, offset=0)
+        visible = [row for row in records if _recordReadable(manager, row, agent_id_of(agent), _requestScope(user))]
+        return visible[offset : offset + limit]
+
+
+def agent_id_of(agent) -> str:
+    return str(_recordValue(getattr(agent, "config", None), "agent_id", "default") or "default")
+
+
+def _findHistory(agent, user: dict, getter: str, idKey: str, recordId: str):
+    for record in _readHistory(agent, user, getter, 1000, 0):
+        if _recordValue(record, idKey) == recordId:
+            return record
+    raise HTTPException(status_code=404, detail=f"记录 '{recordId}' 不在当前作用域")
 
 
 
@@ -222,16 +292,17 @@ def _get_sleep_manager(agent_id: str = "default"):
 async def get_sleep_status(
     request: Request,
     agent_id: str = Path(..., description="Agent ID"),
+    user: dict = Depends(get_current_user),
 ):
     """获取 Agent 的睡眠状态"""
     _get_request_id(request)
 
-    agent = _get_agent(agent_id)
+    agent = _get_agent(agent_id, user)
     if not agent:
         raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
 
     # 获取睡眠状态
-    sleep_manager = _get_sleep_manager(agent_id)
+    sleep_manager = _get_sleep_manager(agent_id, user)
 
     is_sleeping = False
     sleep_phase = "awake"
@@ -285,13 +356,14 @@ async def get_sleep_status(
 async def get_sleep_settings(
     request: Request,
     agent_id: str = Path(..., description="Agent ID"),
+    user: dict = Depends(get_current_user),
 ):
     """获取 Agent 的睡眠设置"""
-    agent = _get_agent(agent_id)
+    agent = _get_agent(agent_id, user)
     if not agent:
         raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
 
-    sleep_manager = _get_sleep_manager(agent_id)
+    sleep_manager = _get_sleep_manager(agent_id, user)
 
     # 获取设置
     settings = SleepSettings()
@@ -311,14 +383,15 @@ async def get_sleep_settings(
 async def update_sleep_settings(
     request: Request,
     agent_id: str = Path(..., description="Agent ID"),
+    user: dict = Depends(get_current_user),
     body: SleepSettingsRequest = SleepSettingsRequest(),
 ):
     """更新 Agent 的睡眠设置"""
-    agent = _get_agent(agent_id)
+    agent = _get_agent(agent_id, user)
     if not agent:
         raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
 
-    sleep_manager = _get_sleep_manager(agent_id)
+    sleep_manager = _get_sleep_manager(agent_id, user)
 
     # 更新设置
     if sleep_manager and hasattr(sleep_manager, "update_settings"):
@@ -329,262 +402,155 @@ async def update_sleep_settings(
             logger.warning("Failed to update sleep settings: %s", e)
 
     # 返回更新后的设置
-    return await get_sleep_settings(request, agent_id)
+    return await get_sleep_settings(request, agent_id, user)
 
 
 @router.get("/{agent_id}/dreams", response_model=List[DreamLogItem])
 async def get_dream_logs(
     request: Request,
     agent_id: str = Path(..., description="Agent ID"),
+    user: dict = Depends(get_current_user),
     limit: int = Query(default=10, ge=1, le=100, description="数量限制"),
     offset: int = Query(default=0, ge=0, description="偏移量"),
 ):
     """获取梦境日志列表"""
-    agent = _get_agent(agent_id)
+    agent = _get_agent(agent_id, user)
     if not agent:
         raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
 
-    sleep_manager = _get_sleep_manager(agent_id)
-
-    # 获取梦境日志
-    dreams = []
-    if sleep_manager and hasattr(sleep_manager, "get_dream_logs"):
-        try:
-            dreams = sleep_manager.get_dream_logs(limit=limit, offset=offset)
-        except Exception as e:
-            logger.warning("Failed to get dream logs: %s", e)
-
-    # 根因修复: 仅在完全没有睡眠管理器时才回退模拟数据；
-    # 管理器存在但无数据时应返回空列表（此前真实数据被 mock 假数据掩盖）
-    if not dreams and sleep_manager is None:
-        # 补课 5.1：无睡眠管理器时返空列表（mock 假数据会误导用户）
-        dreams = []
-
-    return dreams
+    return _readHistory(agent, user, "get_dream_logs", limit, offset)
 
 
 @router.get("/{agent_id}/dreams/{dream_id}", response_model=DreamLogItem)
 async def get_dream_log(
     request: Request,
     agent_id: str = Path(..., description="Agent ID"),
+    user: dict = Depends(get_current_user),
     dream_id: str = Path(..., description="梦境ID"),
 ):
     """获取单个梦境详情"""
-    agent = _get_agent(agent_id)
+    agent = _get_agent(agent_id, user)
     if not agent:
         raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
 
-    # 获取梦境详情（优先真实数据，无管理器时才回退模拟数据）
-    sleep_manager = _get_sleep_manager(agent_id)
-    dreams = []
-    if sleep_manager and hasattr(sleep_manager, "get_dream_logs"):
-        try:
-            dreams = sleep_manager.get_dream_logs(limit=100, offset=0)
-        except Exception as e:
-            logger.warning("Failed to get dream logs: %s", e)
-    if not dreams and sleep_manager is None:
-        dreams = []
-    for dream in dreams:
-        dream_id_value = dream.dream_id if hasattr(dream, "dream_id") else dream.get("dream_id")
-        if dream_id_value == dream_id:
-            return dream
-
-    raise HTTPException(status_code=404, detail=f"Dream '{dream_id}' not found")
+    return _findHistory(agent, user, "get_dream_logs", "dream_id", dream_id)
 
 
 @router.get("/{agent_id}/insights", response_model=List[DreamInsightItem])
 async def get_dream_insights(
     request: Request,
     agent_id: str = Path(..., description="Agent ID"),
+    user: dict = Depends(get_current_user),
     limit: int = Query(default=10, ge=1, le=100, description="数量限制"),
     offset: int = Query(default=0, ge=0, description="偏移量"),
 ):
     """获取梦境洞察列表"""
-    agent = _get_agent(agent_id)
+    agent = _get_agent(agent_id, user)
     if not agent:
         raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
 
-    sleep_manager = _get_sleep_manager(agent_id)
-
-    # 获取梦境洞察
-    insights = []
-    if sleep_manager and hasattr(sleep_manager, "get_dream_insights"):
-        try:
-            insights = sleep_manager.get_dream_insights(limit=limit, offset=offset)
-        except Exception as e:
-            logger.warning("Failed to get dream insights: %s", e)
-
-    # 仅在无管理器时回退模拟数据（与 dreams 端点契约一致）
-    if not insights and sleep_manager is None:
-        insights = []
-
-    return insights
+    return _readHistory(agent, user, "get_dream_insights", limit, offset)
 
 
 @router.get("/{agent_id}/insights/{insight_id}", response_model=DreamInsightItem)
 async def get_dream_insight(
     request: Request,
     agent_id: str = Path(..., description="Agent ID"),
+    user: dict = Depends(get_current_user),
     insight_id: str = Path(..., description="洞察ID"),
 ):
     """获取单个梦境洞察详情"""
-    agent = _get_agent(agent_id)
+    agent = _get_agent(agent_id, user)
     if not agent:
         raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
 
-    # 获取洞察详情（优先真实数据，无管理器时才回退模拟数据）
-    sleep_manager = _get_sleep_manager(agent_id)
-    insights = []
-    if sleep_manager and hasattr(sleep_manager, "get_dream_insights"):
-        try:
-            insights = sleep_manager.get_dream_insights(limit=100, offset=0)
-        except Exception as e:
-            logger.warning("Failed to get dream insights: %s", e)
-    if not insights and sleep_manager is None:
-        insights = []
-    for insight in insights:
-        insight_id_value = insight.insight_id if hasattr(insight, "insight_id") else insight.get("insight_id")
-        if insight_id_value == insight_id:
-            return insight
-
-    raise HTTPException(status_code=404, detail=f"Insight '{insight_id}' not found")
+    return _findHistory(agent, user, "get_dream_insights", "insight_id", insight_id)
 
 
 @router.get("/{agent_id}/merges", response_model=List[MemoryMergeItem])
 async def get_memory_merges(
     request: Request,
     agent_id: str = Path(..., description="Agent ID"),
+    user: dict = Depends(get_current_user),
     limit: int = Query(default=10, ge=1, le=100, description="数量限制"),
     offset: int = Query(default=0, ge=0, description="偏移量"),
 ):
     """获取记忆合并历史"""
-    agent = _get_agent(agent_id)
+    agent = _get_agent(agent_id, user)
     if not agent:
         raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
 
-    sleep_manager = _get_sleep_manager(agent_id)
-
-    # 获取记忆合并历史
-    merges = []
-    if sleep_manager and hasattr(sleep_manager, "get_memory_merges"):
-        try:
-            merges = sleep_manager.get_memory_merges(limit=limit, offset=offset)
-        except Exception as e:
-            logger.warning("Failed to get memory merges: %s", e)
-
-    # 仅在无管理器时回退模拟数据（与 dreams 端点契约一致）
-    if not merges and sleep_manager is None:
-        merges = []
-
-    return merges
+    return _readHistory(agent, user, "get_memory_merges", limit, offset)
 
 
 @router.get("/{agent_id}/merges/{merge_id}", response_model=MemoryMergeItem)
 async def get_memory_merge(
     request: Request,
     agent_id: str = Path(..., description="Agent ID"),
+    user: dict = Depends(get_current_user),
     merge_id: str = Path(..., description="合并ID"),
 ):
     """获取单个记忆合并详情"""
-    agent = _get_agent(agent_id)
+    agent = _get_agent(agent_id, user)
     if not agent:
         raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
 
-    # 获取合并详情（优先真实数据，无管理器时才回退模拟数据）
-    sleep_manager = _get_sleep_manager(agent_id)
-    merges = []
-    if sleep_manager and hasattr(sleep_manager, "get_memory_merges"):
-        try:
-            merges = sleep_manager.get_memory_merges(limit=100, offset=0)
-        except Exception as e:
-            logger.warning("Failed to get memory merges: %s", e)
-    if not merges and sleep_manager is None:
-        merges = []
-    for merge in merges:
-        merge_id_value = merge.merge_id if hasattr(merge, "merge_id") else merge.get("merge_id")
-        if merge_id_value == merge_id:
-            return merge
-
-    raise HTTPException(status_code=404, detail=f"Merge '{merge_id}' not found")
+    return _findHistory(agent, user, "get_memory_merges", "merge_id", merge_id)
 
 
 @router.get("/{agent_id}/conflicts", response_model=List[MergeConflictItem])
 async def get_conflict_resolutions(
     request: Request,
     agent_id: str = Path(..., description="Agent ID"),
+    user: dict = Depends(get_current_user),
     limit: int = Query(default=10, ge=1, le=100, description="数量限制"),
     offset: int = Query(default=0, ge=0, description="偏移量"),
 ):
     """获取冲突解决记录（形状与前端 MergeConflict 对齐）"""
-    agent = _get_agent(agent_id)
+    agent = _get_agent(agent_id, user)
     if not agent:
         raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
 
-    sleep_manager = _get_sleep_manager(agent_id)
-
-    # 获取冲突解决记录（多成员簇合并时由 merge_cluster 产生）
-    conflicts = []
-    if sleep_manager and hasattr(sleep_manager, "get_conflict_resolutions"):
-        try:
-            conflicts = sleep_manager.get_conflict_resolutions(limit=limit, offset=offset)
-        except Exception as e:
-            logger.warning("Failed to get conflict resolutions: %s", e)
-
-    # 仅在无管理器时回退模拟数据（与 dreams 端点契约一致）
-    if not conflicts and sleep_manager is None:
-        # 补课 5.1：无睡眠管理器时返空列表（mock 假数据会误导用户）
-        conflicts = []
-
-    return conflicts
+    return _readHistory(agent, user, "get_conflict_resolutions", limit, offset)
 
 
 @router.get("/{agent_id}/conflicts/{resolution_id}", response_model=MergeConflictItem)
 async def get_conflict_resolution(
     request: Request,
     agent_id: str = Path(..., description="Agent ID"),
+    user: dict = Depends(get_current_user),
     resolution_id: str = Path(..., description="冲突记录ID"),
 ):
     """获取单个冲突解决详情"""
-    agent = _get_agent(agent_id)
+    agent = _get_agent(agent_id, user)
     if not agent:
         raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
 
-    sleep_manager = _get_sleep_manager(agent_id)
-    conflicts = []
-    if sleep_manager and hasattr(sleep_manager, "get_conflict_resolutions"):
-        try:
-            conflicts = sleep_manager.get_conflict_resolutions(limit=100, offset=0)
-        except Exception as e:
-            logger.warning("Failed to get conflict resolutions: %s", e)
-    if not conflicts and sleep_manager is None:
-        conflicts = []
-    for conflict in conflicts:
-        cid = conflict.get("id") if isinstance(conflict, dict) else getattr(conflict, "id", None)
-        if cid == resolution_id:
-            return conflict
-
-    raise HTTPException(status_code=404, detail=f"Conflict resolution '{resolution_id}' not found")
+    return _findHistory(agent, user, "get_conflict_resolutions", "id", resolution_id)
 
 
 @router.post("/{agent_id}/conflicts/{resolution_id}/resolve")
 async def resolve_conflict(
     request: Request,
     agent_id: str = Path(..., description="Agent ID"),
+    user: dict = Depends(get_current_user),
     resolution_id: str = Path(..., description="冲突记录ID"),
     body: ResolveConflictRequest = ResolveConflictRequest(),
 ):
     """更新冲突解决方式（前端冲突列表的 保留/自定义解决 按钮）"""
     request_id = _get_request_id(request)
 
-    agent = _get_agent(agent_id)
+    agent = _get_agent(agent_id, user)
     if not agent:
         raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
 
-    sleep_manager = _get_sleep_manager(agent_id)
+    sleep_manager = _get_sleep_manager(agent_id, user)
     if not sleep_manager or not hasattr(sleep_manager, "resolve_conflict"):
         raise HTTPException(status_code=503, detail="Sleep manager not available")
 
-    updated = sleep_manager.resolve_conflict(resolution_id, body.resolution, body.apply_to_store)
+    with _memoryRequestScope(agent, user):
+        _findHistory(agent, user, "get_conflict_resolutions", "id", resolution_id)
+        updated = sleep_manager.resolve_conflict(resolution_id, body.resolution, body.apply_to_store)
     if updated is None:
         raise HTTPException(status_code=404, detail=f"Conflict resolution '{resolution_id}' not found")
 
@@ -600,39 +566,34 @@ async def resolve_conflict(
 async def get_induction_logs(
     request: Request,
     agent_id: str = Path(..., description="Agent ID"),
+    user: dict = Depends(get_current_user),
     limit: int = Query(default=10, ge=1, le=100, description="数量限制"),
     offset: int = Query(default=0, ge=0, description="偏移量"),
 ):
     """获取归纳/碰撞周期记录（T2/T3 睡眠归纳相位，最新在前）"""
     _get_request_id(request)
 
-    agent = _get_agent(agent_id)
+    agent = _get_agent(agent_id, user)
     if not agent:
         raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
 
-    sleep_manager = _get_sleep_manager(agent_id)
-    logs = []
-    if sleep_manager and hasattr(sleep_manager, "get_induction_logs"):
-        try:
-            logs = sleep_manager.get_induction_logs(limit=limit, offset=offset)
-        except Exception as e:
-            logger.warning("Failed to get induction logs: %s", e)
-    return logs
+    return _readHistory(agent, user, "get_induction_logs", limit, offset)
 
 
 @router.post("/{agent_id}/wake")
 async def wake_agent(
     request: Request,
     agent_id: str = Path(..., description="Agent ID"),
+    user: dict = Depends(get_current_user),
 ):
     """唤醒 Agent"""
     request_id = _get_request_id(request)
 
-    agent = _get_agent(agent_id)
+    agent = _get_agent(agent_id, user)
     if not agent:
         raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
 
-    sleep_manager = _get_sleep_manager(agent_id)
+    sleep_manager = _get_sleep_manager(agent_id, user)
 
     # 唤醒 Agent
     if sleep_manager and hasattr(sleep_manager, "wake"):
@@ -663,26 +624,28 @@ async def wake_agent(
 async def start_sleep(
     request: Request,
     agent_id: str = Path(..., description="Agent ID"),
+    user: dict = Depends(get_current_user),
     duration_minutes: Optional[int] = Query(default=None, ge=1, le=1440, description="睡眠时长(分钟)，缺省用设置值"),
 ):
     """启动 Agent 睡眠"""
     request_id = _get_request_id(request)
 
-    agent = _get_agent(agent_id)
+    agent = _get_agent(agent_id, user)
     if not agent:
         raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
 
-    sleep_manager = _get_sleep_manager(agent_id)
+    sleep_manager = _get_sleep_manager(agent_id, user)
     effective_duration = duration_minutes
 
     # 启动睡眠
-    if sleep_manager and hasattr(sleep_manager, "start_sleep"):
-        try:
-            result = sleep_manager.start_sleep(duration_minutes=duration_minutes)
-            if isinstance(result, dict) and result.get("duration_minutes") is not None:
-                effective_duration = result.get("duration_minutes")
-        except Exception as e:
-            logger.warning("Failed to start sleep: %s", e)
+    with _memoryRequestScope(agent, user):
+        if sleep_manager and hasattr(sleep_manager, "start_sleep"):
+            try:
+                result = sleep_manager.start_sleep(duration_minutes=duration_minutes)
+                if isinstance(result, dict) and result.get("duration_minutes") is not None:
+                    effective_duration = result.get("duration_minutes")
+            except Exception as e:
+                logger.warning("Failed to start sleep: %s", e)
 
     return {
         "code": 0,

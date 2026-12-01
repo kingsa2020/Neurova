@@ -361,10 +361,24 @@ class AssociationCueStore:
             ).fetchone()[0]
         return {"attempted": int(total), "attemptedWithCues": int(withCues)}
 
-    def stats(self) -> Dict[str, int]:
+    def stats(self, memoryIds=None) -> Dict[str, int]:
         with self._lock:
             conn = self._connGetter()
-            total = conn.execute("SELECT COUNT(*) FROM memory_cues").fetchone()[0]
-            distinct = conn.execute("SELECT COUNT(DISTINCT norm_key) FROM memory_cues").fetchone()[0]
-            rows = conn.execute("SELECT COUNT(DISTINCT memory_id) FROM memory_cues").fetchone()[0]
+            where = "agent_id = ?"
+            params = [self._agent_id]
+            if memoryIds is not None:
+                visibleIds = sorted(set(memoryIds))
+                if not visibleIds:
+                    return {"cues": 0, "distinctNormKeys": 0, "memoriesWithCues": 0}
+                where += " AND memory_id IN (" + ",".join("?" for _ in visibleIds) + ")"
+                params.extend(visibleIds)
+            total = conn.execute(
+                f"SELECT COUNT(*) FROM memory_cues WHERE {where}", params
+            ).fetchone()[0]
+            distinct = conn.execute(
+                f"SELECT COUNT(DISTINCT norm_key) FROM memory_cues WHERE {where}", params
+            ).fetchone()[0]
+            rows = conn.execute(
+                f"SELECT COUNT(DISTINCT memory_id) FROM memory_cues WHERE {where}", params
+            ).fetchone()[0]
         return {"cues": total, "distinctNormKeys": distinct, "memoriesWithCues": rows}

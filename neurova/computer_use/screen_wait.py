@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import io as _io
 import time
-from typing import Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, Optional, Tuple
 
 from PIL import Image
 

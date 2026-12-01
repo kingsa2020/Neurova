@@ -355,7 +355,7 @@ class EmotionModule:
         self,
         emotion_type: Optional[EmotionType] = None,
         min_intensity: float = 0.5,
-        limit: int = 10,
+        limit: Optional[int] = 10,
     ) -> List[str]:
         """
         获取带有特定情感的记忆
@@ -382,7 +382,7 @@ class EmotionModule:
 
             # 按强度排序
             results.sort(key=lambda x: x[1], reverse=True)
-            return [mid for mid, _ in results[:limit]]
+            return [mid for mid, _ in (results if limit is None else results[:limit])]
 
     def get_temperature_modifier(self, memory_id: str) -> float:
         """

@@ -6,6 +6,7 @@ Depends(get_current_user)），任何人可读取睡眠数据、触发睡眠/唤
 """
 
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from fastapi import FastAPI
@@ -40,7 +41,10 @@ class SleepAuthTest(unittest.TestCase):
     def setUp(self):
         self.client, self.sleep_api = _build_client()
         self.sc = SleepConsolidation(memory_manager=FakeMemoryManager(_sample_memories()))
-        self.agent = SimpleNamespaceStub(sleep_consolidation=self.sc)
+        self.agent = SimpleNamespaceStub(
+            sleep_consolidation=self.sc,
+            config=SimpleNamespace(owner_user_id="tester"),
+        )
 
     def test_status_requires_auth(self):
         with patch.object(self.sleep_api, "_get_agent", return_value=self.agent):

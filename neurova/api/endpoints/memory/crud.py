@@ -52,7 +52,7 @@ async def search_memories(
     try:
         manager = get_memory_manager(agent_id, user)
         memories = manager.recall(
-            query=query, category=category, limit=limit, agent_wide=True,
+            query=query, category=category, limit=limit, agent_wide=agentWidePrivilege(user),
             memory_type=memory_type or None,
         )
 
@@ -130,6 +130,10 @@ async def add_memory(
     except APIError:
         raise
     except Exception as e:
+        from neurova.memory_admission import MemoryAdmissionPending, MemoryAdmissionRejected
+
+        if isinstance(e, (MemoryAdmissionPending, MemoryAdmissionRejected)):
+            raise APIError(ErrorCodes.VALIDATION_ERROR, str(e)) from e
         logger.exception("添加记忆失败: %s", e)
         raise APIError(ErrorCodes.MEMORY_OPERATION_FAILED, f"添加记忆失败: {str(e)}") from e
 
@@ -141,7 +145,7 @@ async def get_memory_stats(
 ):
     try:
         manager = get_memory_manager(agent_id, user)
-        stats = manager.get_stats(agent_wide=True)
+        stats = manager.get_stats(agent_wide=agentWidePrivilege(user))
         # D5-R8：温度分布只读面（分带/均值/固化数）——验证 R6 重置后梯度
         # 重新拉开的过程，为召回排序质量提供运行期证据；失败不阻断 stats。
         try:
@@ -208,6 +212,10 @@ def _updateEntry(manager, memory_id: str, payload: dict, agentWide: bool) -> dic
     except APIError:
         raise
     except Exception as e:
+        from neurova.memory_admission import MemoryAdmissionPending, MemoryAdmissionRejected
+
+        if isinstance(e, (MemoryAdmissionPending, MemoryAdmissionRejected)):
+            raise APIError(ErrorCodes.VALIDATION_ERROR, str(e)) from e
         logger.exception("更新记忆失败: %s", e)
         raise APIError.internal(f"更新记忆失败: {str(e)}")
 
@@ -245,7 +253,7 @@ async def get_hot_memories(
     """
     try:
         manager = get_memory_manager(agent_id, user)
-        memories = manager.get_hot_memories(limit=limit, agent_wide=True)
+        memories = manager.get_hot_memories(limit=limit, agent_wide=agentWidePrivilege(user))
 
         return success_response(
             data={
@@ -276,7 +284,7 @@ async def get_crystallized_memories(
     """
     try:
         manager = get_memory_manager(agent_id, user)
-        memories = manager.get_crystallized(limit=limit, agent_wide=True)
+        memories = manager.get_crystallized(limit=limit, agent_wide=agentWidePrivilege(user))
 
         return success_response(
             data={
@@ -309,7 +317,7 @@ async def run_decay_cycle(
         manager = get_memory_manager(agent_id, user)
         # 有界 + 节流：无界全量遍历 116 万级记忆库会长时间阻塞甚至拖垮服务
         updated_count = manager.run_decay_cycle(
-            max_memories=5000, min_interval_seconds=300
+            max_memories=5000, min_interval_seconds=300, scoped=True,
         )
 
         return success_response(
@@ -403,6 +411,8 @@ async def traverse_relations(
     """
     try:
         manager = get_memory_manager(agent_id, user)
+        if not manager.get_memory(memory_id):
+            raise APIError.not_found(f"记忆不存在: {memory_id}")
         if method == "causal":
             result = manager.analyze_causal(
                 memory_id, target_id=target_id, includeLoops=include_loops)

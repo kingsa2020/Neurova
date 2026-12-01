@@ -234,7 +234,6 @@ class MemorySecurity:
     def __init__(
         self,
         config: Optional[SecurityConfig] = None,
-        memory_manager: Optional[Any] = None,
     ):
         self._config = config or SecurityConfig()
         # 内置规则就是共享表本身（§6-411 批 O-5）——这里不再留 `_BUILTIN_PATTERNS`
@@ -243,24 +242,16 @@ class MemorySecurity:
         self._patterns: List[SensitivePattern] = list(SENSITIVE_RULES)
         self._access_logs: List[AccessLog] = []
         self._lock = threading.RLock()
-        # BUG AUDIT M-02: 被遗忘权需要真实的删除后端。此前 forget_memory()
-        # 是空实现却返回 success=True，合规删除流程被静默欺骗。
-        self._memory_manager = memory_manager
 
         # 初始化加密器
         self._cipher = self._init_cipher()
 
-        # 名称→正则的缓存（按名字增删模式时用）。这 4 行必须留在 `__init__`：批 O-5 删本地
-        # 数据类时曾把它们错接进 `set_memory_manager()`，于是没设记忆管理器的实例调
+        # 名称→正则的缓存（按名字增删模式时用）。这 4 行必须留在 `__init__`：
+        # 批 O-5 删本地数据类时曾把它们错接进 manager 注入方法，于是没设记忆管理器的实例调
         # `import_patterns()` 直接 AttributeError（现场复算抓到，随本批归位）。
         self._compiled_patterns: Dict[str, Pattern] = {}
         for pattern in self._patterns:
             self._compiled_patterns[pattern.name] = pattern.pattern
-
-    def set_memory_manager(self, memory_manager: Any) -> None:
-        """延迟注入记忆管理器（被遗忘权的真实删除后端）"""
-        with self._lock:
-            self._memory_manager = memory_manager
 
     def _init_cipher(self):
         """初始化加密器"""
@@ -487,6 +478,11 @@ class MemorySecurity:
         meta["patterns"] = [{"name": f["pattern_name"], "count": f["count"]} for f in findings]
 
         action = self._storageAction()
+        if action == "redact":
+            from neurova.memory_admission import redactMemorySecrets
+
+            meta["redacted"] = True
+            return redactMemorySecrets(content), meta
         if action == "mask":
             masked, method = self.encrypt_sensitive_content(content, EncryptionMethod.MASK)
             meta["encrypted"] = method
@@ -499,15 +495,18 @@ class MemorySecurity:
 
     def _storageAction(self) -> str:
         action = str(getattr(self._config, "sensitive_write_action", "") or "").strip().lower()
-        return action if action in ("log_only", "mask", "encrypt") else "log_only"
+        return action if action in ("log_only", "mask", "encrypt", "redact") else "log_only"
 
-    def forget_memory(self, memory_id: str, permanent: bool = False) -> Dict[str, Any]:
+    def forget_memory(
+        self, memory_id: str, permanent: bool = False, *, manager: Any,
+    ) -> Dict[str, Any]:
         """
         被遗忘权处理
 
         参数:
             memory_id: 记忆ID
             permanent: 是否永久删除
+            manager: 当前请求的 MemoryManager；显式传入，禁止进程单例持有请求态后端
 
         返回:
             Dict: 处理结果
@@ -520,19 +519,18 @@ class MemorySecurity:
             "success": False,
         }
 
-        manager = self._memory_manager
-        if manager is None or not hasattr(manager, "forget"):
+        if not hasattr(manager, "forget"):
             # 没有删除后端时必须显式失败。禁止像此前那样"一行没删却返回
             # success=True"——那会让合规/删除流程静默误判成功。
             result["error"] = (
-                "未注入可用的 memory_manager（需提供 forget(memory_id, soft) 接口），"
+                "未提供可用的 memory_manager（需提供 forget(memory_id, soft) 接口），"
                 "无法执行被遗忘权删除"
             )
             logger.error("被遗忘权执行失败: %s", result["error"])
             self._log_access(
                 memory_id=memory_id,
                 action=AuditAction.FORGET,
-                details=f"失败：未注入 memory_manager（永久删除: {permanent}）",
+                details=f"失败：未提供 memory_manager（永久删除: {permanent}）",
             )
             return result
 
@@ -760,10 +758,15 @@ _security_instance: Optional[MemorySecurity] = None
 _instance_lock = threading.RLock()
 
 
+def memory_write_action() -> str:
+    """当前写入处置动作；redact 与既有 log_only/mask/encrypt 同一配置源。"""
+    return get_memory_security()._storageAction()
+
+
 def get_memory_security(config: Optional[SecurityConfig] = None) -> MemorySecurity:
     """获取记忆安全实例（单例）
 
-    env ``NEUROVA_MEMORY_SECURITY_WRITE_ACTION``（log_only/mask/encrypt）是
+    env ``NEUROVA_MEMORY_SECURITY_WRITE_ACTION``（log_only/mask/encrypt/redact）是
     remember 咽喉处置的运维逃生门（显式值最优先，非法值回落 log_only），
     形态与认知安全门的 NEUROVA_COGNITIVE_SECURITY 一致。
     """

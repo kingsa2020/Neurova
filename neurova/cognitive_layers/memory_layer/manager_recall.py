@@ -80,6 +80,8 @@ class MemoryRecallMixin:
             # 审计修复: 检索路径统一按生效三元组过滤 (agent_wide 时基集已
             # 按 agent 口径扩权, 此处不再重复收窄)
             results = base
+            if not agent_wide:
+                results = [m for m in results if self._isChatScopeVisible(m)]
 
             # P-3 修复: 排除已遗忘记忆（forget soft-delete 后不应被 recall 返回）
             results = [m for m in results if m.lifecycle_stage != LifecycleStage.FORGOTTEN]
@@ -166,7 +168,7 @@ class MemoryRecallMixin:
         每个隔离三元组独立分库——增量索引只含本作用域记忆，天然满足
         跨用户隔离（search 只见本 store 内容）。
         """
-        key = (self._agent_id, self._eff_neuser_id(), self._eff_user_id())
+        key = (self._agent_id, self._eff_neuser_id(), self._eff_user_id(), self._eff_chat_scope())
         if not hasattr(self, "_vector_stores"):
             self._vector_stores = {}
         store = self._vector_stores.get(key)
@@ -378,6 +380,7 @@ class MemoryRecallMixin:
                 mem
                 for mem in self._memories.values()
                 if self.isOwnedByRequestScope(mem)
+                and self._isChatScopeVisible(mem)
             ]
 
     def get_top_memories_by_temperature(self, limit: int = 10) -> List[Dict[str, Any]]:
@@ -419,6 +422,8 @@ class MemoryRecallMixin:
                     mem = self._row_to_memory(row)
                     # 唯一仲裁器裁决：本作用域行放行，共享行按组交集放行
                     if not self.isOwnedByRequestScope(mem):
+                        continue
+                    if not self._isChatScopeVisible(mem):
                         continue
                     results.append(
                         {
@@ -463,6 +468,7 @@ class MemoryRecallMixin:
                 for m in self._memories.values()
                 if getattr(m, "neuser_id", None) == neuser
                 and getattr(m, "user_id", None) == user
+                and self._isChatScopeVisible(m)
             ]
 
     def get_average_temperature(self) -> float:

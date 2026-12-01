@@ -431,12 +431,35 @@ class PostChatMemoryMixin:
                     mem_content = (
                         mem.get("content", "") if isinstance(mem, dict) else str(getattr(mem, "content", ""))
                     )
+                    from neurova.collaboration.memory_scope import scope_from_metadata
+
+                    rowMetadata = (
+                        dict(mem.get("metadata") or {}) if isinstance(mem, dict)
+                        else dict(getattr(mem, "metadata", {}) or {})
+                    )
+                    rowMetadata["chat_scope"] = (
+                        mem.get("chat_scope") if isinstance(mem, dict) else getattr(mem, "chat_scope", "")
+                    ) or rowMetadata.get("chat_scope")
+                    neuserId, userId = memory_manager.memoryScope()
                     version_control.create_snapshot(
                         memory_id=memory_id,
                         content=mem_content,
                         metadata={
                             "source": "pre_conversation_backup",
                             "triggered_by": "post_chat_pipeline",
+                            "agent_id": str(
+                                (mem.get("agent_id") if isinstance(mem, dict) else getattr(mem, "agent_id", ""))
+                                or getattr(memory_manager, "_agent_id", "") or "default"
+                            ),
+                            "neuser_id": str(
+                                (mem.get("neuser_id") if isinstance(mem, dict) else getattr(mem, "neuser_id", ""))
+                                or neuserId or "default"
+                            ),
+                            "user_id": str(
+                                (mem.get("user_id") if isinstance(mem, dict) else getattr(mem, "user_id", ""))
+                                or userId or "default"
+                            ),
+                            "chat_scope": scope_from_metadata(rowMetadata),
                         },
                         author="post_chat_pipeline",
                         description="会话前版本快照（可回滚保障）",
@@ -465,14 +488,22 @@ class PostChatMemoryMixin:
                 )
             )
 
-    async def _step_memory_distill(self, user_input: str, reply: str, session_id: str) -> None:
+    async def _step_memory_distill(
+        self, user_input: str, reply: str, session_id: str,
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> None:
         """记忆蒸馏回写（2026-11-18 立项）：轮末异步归纳"值得长期记住的事实"
         进 pending_memories 候选队列，人工审阅后落 memories 温度体系。
 
-        开关 NEUROVA_MEMORY_DISTILL（默认 off）；fail-soft——蒸馏故障不阻断
+        开关 NEUROVA_MEMORY_DISTILL（默认 sparse，仅 episodic 轮）；fail-soft——蒸馏故障不阻断
         主对话，失败计连续熔断。"""
-        from neurova.memory.distiller import distillTurnMemory
+        from neurova.memory.distiller import scheduleTurnMemory
+        from neurova.memory_jobs import drainMemoryJobsAsync, handleMemoryJob
 
-        await distillTurnMemory(
-            self._agt(), user_input=user_input, reply=reply, session_id=session_id
+        job = scheduleTurnMemory(
+            self._agt(), user_input=user_input, reply=reply, session_id=session_id,
+            metadata=metadata,
+            memory_type=str((metadata or {}).get("memory_type") or "episodic"),
         )
+        if job:
+            await drainMemoryJobsAsync(handleMemoryJob, scope=job["scope"], maxJobs=1)

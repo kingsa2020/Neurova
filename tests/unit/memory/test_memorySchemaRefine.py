@@ -137,3 +137,36 @@ def test_refineScopeIsolation(tmp_path):
         if e.metadata.get("name") == "发布节奏"
     ]
     assert len(nodes) == 2, "跨 scope 不得互 refine"
+
+
+def test_refinedSchemaSurvivesGraphReload(tmp_path):
+    """refine 必须落盘：重建图后 pattern、history、证据计数仍可读。"""
+    from neurova.cognitive_layers.memory_layer import sleep_induction as si
+
+    db_path = str(tmp_path / "refine.db")
+    graph = DependencyGraph(db_path=db_path)
+    si._upsertCoreSchema(
+        graph,
+        scope=("agentA", "neu1", "u1"),
+        parsed={"name": "发布节奏", "pattern": "发布日固定为周五"},
+        evidence=["mem-1"],
+    )
+    si._upsertCoreSchema(
+        graph,
+        scope=("agentA", "neu1", "u1"),
+        parsed={"name": "发布节奏", "pattern": "发布日固定为周二"},
+        evidence=["mem-2"],
+        member_ids=["schema-1"],
+    )
+
+    reloaded = DependencyGraph(db_path=db_path)
+    nodes = [
+        e for e in reloaded.entities.values()
+        if e.name == "发布节奏" and e.metadata.get("name") == "发布节奏"
+    ]
+    assert len(nodes) == 1
+    assert "发布日固定为周二" in nodes[0].metadata["pattern"]
+    assert nodes[0].metadata["history"] == ["发布日固定为周五"]
+    assert nodes[0].metadata["proofCount"] == 2
+    assert set(nodes[0].metadata["evidence"]) == {"mem-1", "mem-2"}
+    assert nodes[0].metadata["member_schemas"] == ["schema-1"]

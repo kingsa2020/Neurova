@@ -174,9 +174,10 @@ def _apply(args: argparse.Namespace, *, manager=None, sessions=None) -> int:
         else:
             bundles, blocked = _bundles(source, Path(staging), args.agent_name)
         for label, bundle in bundles:
-            plan = plan_bundle(bundle)
+            plan = plan_bundle(bundle, agent_id=args.agent_id, owner_user_id=args.owner_user_id)
             print(f"{label}：事件 {plan.counts['transcripts']} 条 → 装配后消息 "
-                  f"{plan.turn_messages} 条，记忆 {plan.counts['memories']} 条，"
+                  f"{plan.turn_messages} 条，记忆 {plan.counts['memories']} 条"
+                  f"（新增 {len(plan.new_memories)} / 跳过 {len(plan.skipped_memories)}），"
                   f"降级申报 {len(plan.dropped)} 项")
             for entry in plan.dropped:
                 print(f"  申报 {entry['field']}：{entry['count']} 条 —— {entry['reason']}")

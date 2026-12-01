@@ -253,6 +253,15 @@ class KnowledgeIngestBridge:
                 document_id=parsed.doc_id,
                 dedupe=True,
             )
+            if len(parsed.chunks) > 1:
+                from neurova.memory.distiller import scheduleDocumentMemory
+
+                scheduleDocumentMemory(
+                    agent, parsed,
+                    {"user_id": str(getattr(message, "sender_id", "") or "default"),
+                     "tenant_id": tenant},
+                    source_id=str(parsed.doc_id or source),
+                )
             return {"status": "accepted", "knowledge_id": item.get("knowledge_id")}
         except DocumentParseError as exc:
             return {"status": "failed", "reason": exc.reason}

@@ -8,6 +8,7 @@
 """
 
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from fastapi import FastAPI
@@ -40,6 +41,8 @@ def _seeded_consolidation() -> SleepConsolidation:
             MemoryRecord(id="m2", content="用户偏好咖啡和茶"),
         ]
     )
+    conflict = sc.get_conflict_resolutions()[0]
+    conflict["scope"] = ["default", "tester", "tester", "direct"]
     return sc
 
 
@@ -52,7 +55,10 @@ class SleepConflictsEndpointTest(unittest.TestCase):
         self.client = TestClient(app)
         self.sleep_api = sleep_api
         self.sc = _seeded_consolidation()
-        self.agent = SimpleNamespaceStub(sleep_consolidation=self.sc)
+        self.agent = SimpleNamespaceStub(
+            sleep_consolidation=self.sc,
+            config=SimpleNamespace(owner_user_id="tester"),
+        )
 
     def test_conflicts_return_frontend_shape(self):
         with patch.object(self.sleep_api, "_get_agent", return_value=self.agent):
@@ -99,7 +105,10 @@ class SleepSettingsEndpointTest(unittest.TestCase):
         self.client = TestClient(app)
         self.sleep_api = sleep_api
         self.sc = SleepConsolidation(memory_manager=None, storage=None)
-        self.agent = SimpleNamespaceStub(sleep_consolidation=self.sc)
+        self.agent = SimpleNamespaceStub(
+            sleep_consolidation=self.sc,
+            config=SimpleNamespace(owner_user_id="tester"),
+        )
 
     def test_get_settings_exposes_phase_progression_keys(self):
         with patch.object(self.sleep_api, "_get_agent", return_value=self.agent):

@@ -75,6 +75,9 @@ def test_traverseEndpointCausalBranch(monkeypatch):
     seen = {}
 
     class FakeManager:
+        def get_memory(self, memory_id):
+            return {"id": memory_id}
+
         def analyze_causal(self, memory_id, target_id=None, includeLoops=False):
             seen.update(memory_id=memory_id, target_id=target_id, includeLoops=includeLoops)
             return {"source": memory_id, "target": target_id,

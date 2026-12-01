@@ -69,6 +69,7 @@ class MemorySkillExecutor(BaseSkillExecutor):
                     proposed_action="forget",
                     target_memory_id=memory_id,
                     proposed_by=self._resolve_proposed_by(params),
+                    scope=self._proposalScope(),
                 )
                 if rec.get("rejected"):
                     return SkillResult(
@@ -158,6 +159,19 @@ class MemorySkillExecutor(BaseSkillExecutor):
                 },
             )
 
+    def _proposalScope(self) -> tuple:
+        from neurova.core.turn_context import get_turn_chat_scope
+
+        manager = self.memory_manager
+        memoryScope = getattr(manager, "memoryScope", None)
+        neuserId, userId = memoryScope() if callable(memoryScope) else ("default", "default")
+        return (
+            str(getattr(manager, "_agent_id", "") or "default"),
+            str(neuserId or "default"),
+            str(userId or "default"),
+            get_turn_chat_scope() or "direct",
+        )
+
     def _resolve_proposed_by(self, params: Dict[str, Any]) -> str:
         """提议人归属：记忆隔离作用域（服务端可信）优先，参数自报兜底。"""
         mm = self.memory_manager
@@ -196,6 +210,7 @@ class MemorySkillExecutor(BaseSkillExecutor):
                     # 伪造 proposed_by 把内容栽进他人待审队列）；无作用域
                     # 环境（CLI 等）才回退参数自报
                     proposed_by=self._resolve_proposed_by(params),
+                    scope=self._proposalScope(),
                 )
                 if rec.get("rejected"):
                     return SkillResult(
@@ -246,6 +261,7 @@ class MemorySkillExecutor(BaseSkillExecutor):
                 content=content,
                 category=category,
                 memory_type=memory_type,
+                metadata={"chat_scope": self._proposalScope()[3]},
             )
             return SkillResult(
                 success=True,

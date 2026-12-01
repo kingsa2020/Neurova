@@ -133,6 +133,67 @@ class TestManagerCompression:
         )
         assert changed, f"应发生合并: {report}"
 
+    def test_compression_candidates_exclude_other_users(self, settings, tmp_path):
+        settings.update(
+            {
+                "compression.importance_threshold": 0.05,
+                "compression.similarity_threshold": 0.3,
+            }
+        )
+        mgr = _make_manager(tmp_path)
+        mgr.set_request_scope(neuser_id="ne-alice", user_id="alice")
+        alice = [
+            mgr.remember(f"团队周报 项目进度 重复内容变体 {i}", importance=float(i + 1))
+            for i in range(3)
+        ]
+        mgr.set_request_scope(neuser_id="ne-bob", user_id="bob")
+        bob = [
+            mgr.remember(f"团队周报 项目进度 重复内容变体 {i}", importance=float(i + 1))
+            for i in range(3)
+        ]
+
+        mgr.set_request_scope(neuser_id="ne-alice", user_id="alice")
+        report = mgr.compress_low_value_memories(dry_run=False)
+
+        assert report["candidates"] == len(alice), report
+        assert all(mgr._memories[mid].lifecycle_stage.value == "active" for mid in bob)
+
+    def test_compression_candidates_exclude_other_chat_scopes(self, settings, tmp_path):
+        from neurova.core.turn_context import set_turn_chat_scope
+
+        settings.update(
+            {
+                "compression.importance_threshold": 0.05,
+                "compression.similarity_threshold": 0.3,
+            }
+        )
+        mgr = _make_manager(tmp_path)
+        mgr.set_request_scope(neuser_id="ne-alice", user_id="alice")
+        try:
+            set_turn_chat_scope("direct")
+            direct = [
+                mgr.remember(
+                    f"团队周报 项目进度 重复内容变体 {i}", importance=float(i + 1),
+                    metadata={"chat_scope": "direct"},
+                )
+                for i in range(3)
+            ]
+            set_turn_chat_scope("room:r")
+            room = [
+                mgr.remember(
+                    f"团队周报 项目进度 重复内容变体 {i}", importance=float(i + 1),
+                    metadata={"chat_scope": "room:r"},
+                )
+                for i in range(3)
+            ]
+
+            report = mgr.compress_low_value_memories(dry_run=False)
+
+            assert report["candidates"] == len(room), report
+            assert all(mgr._memories[mid].lifecycle_stage.value == "active" for mid in direct)
+        finally:
+            set_turn_chat_scope(None)
+
     def test_respects_importance_threshold(self, settings, tmp_path):
         """阈值过滤：importance 高于阈值的记忆不进入候选"""
         settings.update({"compression.importance_threshold": 0.01})

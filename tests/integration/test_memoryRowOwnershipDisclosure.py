@@ -86,24 +86,23 @@ def _rows(client, path: str = "/api/v1/memory", **params) -> typing.Dict[str, di
 
 
 class TestMemoryListDisclosesRowOwnership:
-    def test_foreignRowIsMarkedNotOwned(self, client):
-        """别人作用域的行：列表面照常给，但必须说「这条你动不了」"""
+    def test_foreignRowIsNotListedForOrdinaryUser(self, client):
+        """普通用户列表只返回本人作用域；跨用户正文不得借列表披露。"""
         memoryId = _createAsAlice(client)
 
         rows = _rows(client)
 
-        assert memoryId in rows, f"列表面本就能跨作用域看见该行，实测缺席：{list(rows)}"
-        assert rows[memoryId].get("owned") is False, rows[memoryId]
+        assert memoryId not in rows, f"普通用户列表泄漏他人行：{rows[memoryId]}"
 
     def test_ownRowIsMarkedOwned(self, client):
         """反向控制：同一次调用里自己的行必须 True，否则 owned 是恒假的装饰字段"""
-        foreignId = _createAsAlice(client)
+        _createAsAlice(client)
         ownId = _createAsBob(client)
 
         rows = _rows(client)
 
+        assert set(rows) == {ownId}, rows
         assert rows[ownId]["owned"] is True, rows[ownId]
-        assert rows[foreignId]["owned"] is False, rows[foreignId]
 
     def test_hotAndCrystallizedCarryTheSameSignal(self, client, manager):
         """同一张表格还有两个数据源，漏一个就是本页两套口径的复现。
@@ -128,10 +127,8 @@ class TestMemoryListDisclosesRowOwnership:
         hotRows = _rows(client, "/api/v1/memory/hot", limit=50)
         crystalRows = _rows(client, "/api/v1/memory/crystallized", limit=50)
 
-        assert aliceHot in hotRows, f"高温腿没带出该行：{list(hotRows)}"
-        assert hotRows[aliceHot]["owned"] is False, hotRows[aliceHot]
-        assert aliceCrystallized in crystalRows, f"固化腿没带出该行：{list(crystalRows)}"
-        assert crystalRows[aliceCrystallized]["owned"] is False, crystalRows[aliceCrystallized]
+        assert aliceHot not in hotRows, f"高温腿泄漏他人行：{list(hotRows)}"
+        assert aliceCrystallized not in crystalRows, f"固化腿泄漏他人行：{list(crystalRows)}"
 
     def test_projectionDoesNotLeakOwnerIdentity(self, client):
         """披露的是「能不能动」，不是「这是谁的」：三元组不得上线上。"""
@@ -140,8 +137,7 @@ class TestMemoryListDisclosesRowOwnership:
         body = client.get("/api/v1/memory", params={"limit": 50}).text
 
         assert "neuser_id" not in body, body
-        row = _rows(client)[memoryId]
-        assert "user_id" not in row, row
+        assert memoryId not in _rows(client)
 
     def test_detailRouteStillTreatsForeignRowAsAbsent(self, client):
         """口径不变的反向钉：本批只加披露，不得顺手放宽详情面（P1-6）。"""

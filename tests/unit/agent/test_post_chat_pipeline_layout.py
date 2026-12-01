@@ -127,7 +127,7 @@ def testTask4MechanicalMigrationKeepsAst():
         "_background_task_done": "8ca7e05cdcb0074eb0a61a20593dd06744044d72ffca9d71087d544155d66ee5",
         "_background_failures": "42de6f89159f15f7511a4642a61438b68a068d22cfba0b58c9984a28bbcb448b",
         "drain_background": "51b0ef98fb47d6a827641d5e24b94359c5221fc3d7fa6ce99a01404c8ec4bb7f",
-        "process": "8c421cf29406a013467ad6df3c11c5e898b1cdae36db8850975d66329dd42ff0",
+        "process": "50f6a4c715dc50799795a43341da1fe407a006f9e16c2cc729323c1ed3ea37fc",
         "_latest_rsi_summary": "b0b61d79d2188baad18313b38efe985d9116b46bfbbf89059341d207a2b88668",
         "_format_slowest_steps": "2bc40ae2405c7a1dbbf1c77ec6b1b46efbb6b58da6d96dc5023ed535e47add86",
         "_step_generate_tts": "e0dda9f231ae8877f184e7be8a2d4bd35baeb8e3a2262308b2183b32a1b3aa44",
@@ -179,8 +179,8 @@ def testTask5MechanicalMigrationKeepsAst():
         "_step_save_memory": "aaa53f3a86806c88549565f2409cf72dae8aae9a7af15a358828077702618824",
         "_save_emotion_to_memory": "e6230eae1b40814a3b737f9419325a8986423b215db61677ea9828d464279a6f",
         "_step_conflict_detection": "0ad6e382e8df60ac1a11d6bd5fa155c290158008714f0a4bf4ef1c8d3b7b42af",
-        "_step_version_snapshot": "619636cb0699c648306f8a7afee846635408cc8a573284de893fe7ffa78dd96a",
-        "_step_memory_distill": "83d0f1af249c4701853620b1f24a73d651ef63a0ae6bda6ef3effcb335e9fe49",
+        "_step_version_snapshot": "2c106875db7f07077b9dc67d6387c2932f7f78001f29b4273e2c16278b2c4f2c",
+        "_step_memory_distill": "c96743ba554b7ed59b15c43fb6056e31ab1f9062293fba8b0b19bb6199283893",
     }
     definitions = {**session, **memory}
     for name, digest in expected.items():
@@ -220,7 +220,7 @@ def testTask8MechanicalMigrationKeepsAst():
         "_step_proactive_question": "cea959bb6eb3bcbd83292f0e7427fabbb3fa72378ad1bc5242481846744dc45a",
         "_step_motivation_observations": "56b22147e54b1c7db62964fc72466059fd8235b4cb4e210407c2b96ed65bc854",
         "_step_record_workflow_experience": "644cd3138c26cf7cf4f02d8054aca264d99497de9a4673f0aaf4313615fc9e60",
-        "_step_extract_conversation_rules": "8a9182f2570ee7c1db07b22db0308371b51c6286c7df332e320359bf21dac00a",
+        "_step_extract_conversation_rules": "3090cdb1c31372b2b82c7e13734e6bb4e0e1bf1eb093551248006361a364c874",
     }
     definitions = {**reflection, **experience}
     for name, digest in expected.items():

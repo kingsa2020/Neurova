@@ -13,7 +13,7 @@ import uuid
 from collections import defaultdict
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 logger = get_logger(__name__)
 
@@ -98,6 +98,20 @@ class VersionDiff:
             "timestamp_diff_seconds": self.timestamp_diff_seconds,
             "changes_summary": self.changes_summary,
         }
+
+
+VersionScope = Tuple[str, str, str, str]
+
+
+def metadataScope(metadata: Optional[Dict[str, Any]]) -> VersionScope:
+    return tuple(
+        str((metadata or {}).get(key) or "")
+        for key in ("agent_id", "neuser_id", "user_id", "chat_scope")
+    )
+
+
+def versionScope(version: MemoryVersion) -> VersionScope:
+    return metadataScope(version.metadata)
 
 
 class MemoryVersionControl:
@@ -296,7 +310,13 @@ class MemoryVersionControl:
             # 获取父版本
             parent_version_id = None
             if memory_id in self._versions and self._versions[memory_id]:
-                parent_version_id = self._versions[memory_id][-1].version_id
+                scope = metadataScope(metadata)
+                candidates = [
+                    version for version in self._versions[memory_id]
+                    if versionScope(version) == scope
+                ]
+                if candidates:
+                    parent_version_id = candidates[-1].version_id
 
             # 创建版本
             version = MemoryVersion(
@@ -316,7 +336,7 @@ class MemoryVersionControl:
             self._version_index[version_id] = version
 
             # 限制版本数量
-            self._cleanup_old_versions(memory_id)
+            self._cleanup_old_versions(memory_id, metadataScope(metadata))
 
             # 保存到存储
             self._save_version(version)
@@ -328,74 +348,100 @@ class MemoryVersionControl:
             logger.debug("创建快照: %s for memory %s", version_id, memory_id)
             return version
 
-    def _cleanup_old_versions(self, memory_id: str) -> None:
-        """清理旧版本
+    def _cleanup_old_versions(self, memory_id: str, scope: VersionScope) -> None:
+        """按完整作用域清理旧版本，禁止跨用户或跨聊天淘汰历史。"""
+        def removeVersion(targetMemoryId: str, version: MemoryVersion) -> None:
+            remaining = [
+                item for item in self._versions.get(targetMemoryId, [])
+                if item.version_id != version.version_id
+            ]
+            self._versions[targetMemoryId] = remaining
+            self._version_index.pop(version.version_id, None)
+            self._stats["total_versions"] -= 1
 
-        Args:
-            memory_id: 记忆ID
-        """
-        versions = self._versions[memory_id]
+        scopedVersions = [
+            version for version in self._versions.get(memory_id, [])
+            if versionScope(version) == scope
+        ]
+        if len(scopedVersions) > self._max_versions_per_memory:
+            for version in scopedVersions[: -self._max_versions_per_memory]:
+                removeVersion(memory_id, version)
 
-        # 限制每个记忆的版本数
-        if len(versions) > self._max_versions_per_memory:
-            # 保留最新的版本
-            removed = versions[: -self._max_versions_per_memory]
-            versions[:] = versions[-self._max_versions_per_memory :]
-
-            # 从索引中移除
-            for v in removed:
-                if v.version_id in self._version_index:
-                    del self._version_index[v.version_id]
-
-            self._stats["total_versions"] -= len(removed)
-
-        # 限制总版本数
-        total_versions = sum(len(v) for v in self._versions.values())
-        if total_versions > self._max_total_versions:
-            # 找到最旧的版本并移除
-            all_versions = []
-            for mem_id, vers in self._versions.items():
-                for v in vers:
-                    all_versions.append((mem_id, v))
-
-            all_versions.sort(key=lambda x: x[1].timestamp)
-
-            # 移除最旧的版本
-            to_remove = total_versions - self._max_total_versions
-            for i in range(min(to_remove, len(all_versions))):
-                mem_id, v = all_versions[i]
-                if mem_id in self._versions:
-                    self._versions[mem_id] = [x for x in self._versions[mem_id] if x.version_id != v.version_id]
-                if v.version_id in self._version_index:
-                    del self._version_index[v.version_id]
-                self._stats["total_versions"] -= 1
+        totalInScope = [
+            (targetMemoryId, version)
+            for targetMemoryId, versions in self._versions.items()
+            for version in versions
+            if versionScope(version) == scope
+        ]
+        if len(totalInScope) > self._max_total_versions:
+            totalInScope.sort(key=lambda item: item[1].timestamp)
+            for targetMemoryId, version in totalInScope[: -self._max_total_versions]:
+                removeVersion(targetMemoryId, version)
 
     def get_version_history(
         self,
         memory_id: str,
-        limit: int = 50,
+        limit: Optional[int] = 50,
         version_type: Optional[VersionType] = None,
+        scope: Optional[VersionScope] = None,
     ) -> List[MemoryVersion]:
         """获取版本历史
 
         Args:
             memory_id: 记忆ID
-            limit: 返回数量限制
+            limit: 返回数量限制；None＝返回当前保留的全部历史
             version_type: 版本类型过滤
+            scope: 四元作用域；缺省元数据的版本在指定作用域时不可见
 
         Returns:
             版本列表
         """
         with self._lock:
-            versions = self._versions.get(memory_id, [])
+            versions = list(self._versions.get(memory_id, []))
 
+            if scope is not None:
+                versions = [v for v in versions if versionScope(v) == scope]
             if version_type:
                 versions = [v for v in versions if v.version_type == version_type]
 
-            # 按时间排序，最新的在前
-            versions.sort(key=lambda v: v.timestamp, reverse=True)
-
-            return versions[:limit]
+            # 同一毫秒连写多条是管线常态，单靠 timestamp 无法稳定区分新旧。
+            # parent_version_id 是 create_snapshot 写下的确定顺序：从链头回溯
+            # 得到最新→最旧；清理/旧数据缺父链时再按时间与保留顺序兜底。
+            by_id = {version.version_id: version for version in versions}
+            parent_ids = {
+                version.parent_version_id
+                for version in versions
+                if version.parent_version_id in by_id
+            }
+            heads = [
+                (index, version)
+                for index, version in enumerate(versions)
+                if version.version_id not in parent_ids
+            ]
+            ordered: List[MemoryVersion] = []
+            seen = set()
+            for _, head in sorted(
+                heads, key=lambda item: (item[1].timestamp, item[0]), reverse=True
+            ):
+                current = head
+                while current is not None and current.version_id not in seen:
+                    seen.add(current.version_id)
+                    ordered.append(current)
+                    current = by_id.get(current.parent_version_id)
+            remaining = [
+                (index, version)
+                for index, version in enumerate(versions)
+                if version.version_id not in seen
+            ]
+            ordered.extend(
+                version
+                for _, version in sorted(
+                    remaining,
+                    key=lambda item: (item[1].timestamp, item[0]),
+                    reverse=True,
+                )
+            )
+            return ordered if limit is None else ordered[:limit]
 
     def get_version(self, version_id: str) -> Optional[MemoryVersion]:
         """获取特定版本
