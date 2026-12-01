@@ -83,7 +83,10 @@ class DeviceBridgeService : Service() {
             },
         )
         // A5：通知白名单随授权仓同步（空 = 全量采集）
+        // MOB-A：能力开关同步（默认关）：上行采集与下行命令共用同一能力闸
         NotificationRingHolder.ring.whitelist = runtime.deviceAuth.notificationWhitelist()
+        NotificationRingHolder.ring.notificationReadEnabled =
+            runtime.deviceAuth.isEnabled("notification_read")
 
         // 配对就绪即连（幂等入口，2026-11-23 批三根修）：pairing.restore() 在 UI 层
         // 异步完成——冷启动时服务可能先于配对恢复跑到这里，空 wsUrl/空票不得把通道

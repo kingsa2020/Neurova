@@ -8,6 +8,10 @@ import kotlinx.serialization.json.JsonPrimitive
  * 通知事件环与白名单过滤（2026-11-23 计划卡 A5；D3 拍板：全量采集 + 端上
  * 白名单授权，隐私控制放在授权层——白名单为空 = 全部放行，配置后仅放行名单内应用）。
  *
+ * 上行能力闸（2026-12-01 MOB-A，审计 MOB-01 根修）：上行采集与下行命令必须共用
+ * 同一能力闸——采集面默认拒绝，白名单与能力开关叠加生效（与 DeviceAuthStore
+ * D4「端上能力默认全关」对齐），堵死「未授权也默默采集上传」的通道。
+ *
  * 纯逻辑无框架依赖（JVM 单测覆盖）；NotificationListenerService 是框架胶水。
  */
 data class NotificationItem(
@@ -32,6 +36,7 @@ class NotificationRing(private val capacity: Int = 100) {
 
     @Synchronized
     fun add(item: NotificationItem): Boolean {
+        if (!notificationReadEnabled) return false  // MOB-A：能力未开即拒绝采集
         if (item.packageName.isEmpty()) return false
         if (!NotificationWhitelist.allowed(item.packageName, whitelist)) return false
         if (!seen.add(item.id)) return false  // 重复通知不重复入环
@@ -55,6 +60,10 @@ class NotificationRing(private val capacity: Int = 100) {
 
     @Volatile
     var whitelist: Set<String> = emptySet()
+
+    /** MOB-A：上行采集能力开关（默认关，对齐 DeviceAuthStore D4 口径） */
+    @Volatile
+    var notificationReadEnabled: Boolean = false
 
     @Synchronized
     fun size(): Int = items.size

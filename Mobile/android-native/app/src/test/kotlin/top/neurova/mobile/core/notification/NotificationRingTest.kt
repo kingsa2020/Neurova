@@ -6,9 +6,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 通知采集判据（2026-11-23 计划卡 A5；D3 拍板：全量采集+白名单授权）：
+ * 通知采集判据（2026-11-23 计划卡 A5；D3 拍板：全量采集+白名单授权；
+ * 2026-12-01 MOB-A 上行能力闸：能力未开默认拒绝，白名单配置后仅放行名单内应用）：
  * - 事件环有界（容量截断最旧）、按 id 去重、空包名拒收；
- * - 白名单为空 = 全放行；配置后仅放行名单内应用；
+ * - 上行能力默认关，开启后与白名单叠加生效（白名单为空 = 放行已授权应用）；
  * - device:event 批次帧与 device_notification_read 回执形状固定。
  */
 class NotificationRingTest {
@@ -24,7 +25,7 @@ class NotificationRingTest {
 
     @Test
     fun ring_isBoundedAndDropsOldest() {
-        val ring = NotificationRing(capacity = 3)
+        val ring = NotificationRing(capacity = 3).apply { notificationReadEnabled = true }
         for (i in 1..5) {
             ring.add(item(id = "n$i", postedAt = i.toLong()))
         }
@@ -34,7 +35,7 @@ class NotificationRingTest {
 
     @Test
     fun ring_deduplicatesById() {
-        val ring = NotificationRing(capacity = 5)
+        val ring = NotificationRing(capacity = 5).apply { notificationReadEnabled = true }
         assertTrue(ring.add(item(id = "dup")))
         assertFalse(ring.add(item(id = "dup")))
         assertEquals(1, ring.size())
@@ -48,12 +49,51 @@ class NotificationRingTest {
 
     @Test
     fun whitelist_emptyMeansAllowAll_configuredMeansOnlyListed() {
-        val ring = NotificationRing(capacity = 5)
+        val ring = NotificationRing(capacity = 5).apply { notificationReadEnabled = true }
         assertTrue(ring.add(item(id = "a", packageName = "com.any.app")))
 
         ring.whitelist = setOf("com.allowed.app")
         assertFalse(ring.add(item(id = "b", packageName = "com.any.app")))
         assertTrue(ring.add(item(id = "c", packageName = "com.allowed.app")))
+    }
+
+    // ── 上行能力闸（2026-12-01 MOB-A：上行采集默认拒绝，对齐下行能力闸）──
+
+    @Test
+    fun ring_refusesIngestWhenNotificationCapabilityDisabled() {
+        val ring = NotificationRing(capacity = 5)
+        // 默认（未授权 notification_read）→ 采集直接拒绝
+        assertFalse(ring.add(item(id = "n1")))
+        assertEquals(0, ring.size())
+    }
+
+    @Test
+    fun ring_allowsIngestWhenNotificationCapabilityEnabled() {
+        val ring = NotificationRing(capacity = 5)
+        ring.notificationReadEnabled = true
+        assertTrue(ring.add(item(id = "n1")))
+        assertEquals(1, ring.size())
+    }
+
+    @Test
+    fun ring_togglesCapabilityGate() {
+        val ring = NotificationRing(capacity = 5)
+        ring.notificationReadEnabled = true
+        assertTrue(ring.add(item(id = "n1")))
+        // 关闭后新通知拒绝（历史数据仍在环，符合"能力关闭即停采"语义）
+        ring.notificationReadEnabled = false
+        assertFalse(ring.add(item(id = "n2")))
+        assertEquals(1, ring.size())
+        assertEquals(listOf("n1"), ring.snapshot(10).map { it.id })
+    }
+
+    @Test
+    fun ring_gateAndWhitelistStack() {
+        val ring = NotificationRing(capacity = 5)
+        ring.notificationReadEnabled = true
+        ring.whitelist = setOf("com.allowed.app")
+        assertFalse(ring.add(item(id = "a", packageName = "com.any.app")))
+        assertTrue(ring.add(item(id = "b", packageName = "com.allowed.app")))
     }
 
     @Test
