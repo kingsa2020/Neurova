@@ -71,7 +71,7 @@
       <a-table
         v-else
         size="small"
-        row-key="subagent_id"
+        :row-key="(record: SwarmLineageAuditRow) => record.subagent_id || `${record.agent_id}:${record.trace_id}`"
         :data-source="lineageRows"
         :pagination="{ pageSize: 10 }"
         data-testid="lineage-table"
