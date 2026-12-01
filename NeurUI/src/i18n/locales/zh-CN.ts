@@ -2042,6 +2042,9 @@ conflictTimeReadout: '时间读数：{basis}（旧 {old} → 新 {new}）',
     team: "团队",
     events: "事件计数",
     lineage: "谱系样本",
+    batchDelete: '批量删除',
+    batchDeleteConfirm: "确认删除选中的 {count} 个蜂群 run？台账行与事件账本将一并清除，不可恢复。",
+    batchDeleted: '已删除 {count} 条蜂群 run',
   },
   collab: {
     // S12 项目协作档案

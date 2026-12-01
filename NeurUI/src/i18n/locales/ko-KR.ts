@@ -2033,6 +2033,9 @@ conflictTimeReadout: '시간 판독: {basis} (이전 {old} → 최신 {new})',
     team: "팀",
     events: "이벤트 수",
     lineage: "계보 샘플",
+    batchDelete: '일괄 삭제',
+    batchDeleteConfirm: "선택한 {count}개 swarm run을 삭제하시겠습니까? 장부 행과 이벤트 장부가 함께 삭제되며 되돌릴 수 없습니다.",
+    batchDeleted: '{count}개 swarm run이 삭제되었습니다',
   },
   collab: {
     // S12 프로젝트 협업 아카이브

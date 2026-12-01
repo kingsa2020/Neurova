@@ -237,6 +237,13 @@ export function getSwarmLineageAudit(filters: { tenantId?: string; roomId?: stri
   return api.get<ApiResponse<SwarmLineageAuditResult>>(`${BASE}/chat/swarm/lineage-audit`, { params })
 }
 
+/** M8：lineage 审计批量删除（admin 门；台账行 + 事件账本同批清）。 */
+export function deleteSwarmLineageAudit(subagentIds: string[]) {
+  return api.post<ApiResponse<{ deleted: number }>>(`${BASE}/chat/swarm/lineage-audit/delete`, {
+    subagent_ids: subagentIds,
+  })
+}
+
 /** 蜂群协作拓扑图投影（P1-1，v2 全边集 spawn+依赖+审批+候选）。 */
 export function getSwarmGraph(parentSessionId: string) {
   return api.get<ApiResponse<SwarmGraphResult>>(

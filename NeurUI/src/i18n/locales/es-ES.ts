@@ -2033,6 +2033,9 @@ conflictTimeReadout: 'Lectura temporal: {basis} (antigua {old} → nueva {new})'
     team: "Equipo",
     events: "Conteos de eventos",
     lineage: "Muestra de linaje",
+    batchDelete: 'Eliminar por lotes',
+    batchDeleteConfirm: "¿Eliminar los {count} runs de enjambre seleccionados? Se borrarán las filas del registro y los libros de eventos. No se puede deshacer.",
+    batchDeleted: '{count} runs de enjambre eliminados',
   },
   collab: {
     // S12 expediente de colaboración del proyecto

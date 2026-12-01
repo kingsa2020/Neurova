@@ -2033,6 +2033,9 @@ conflictTimeReadout: 'Lecture temporelle : {basis} (ancienne {old} → nouvelle 
     team: "Équipe",
     events: "Compteurs d’événements",
     lineage: "Échantillon de lignée",
+    batchDelete: 'Suppression par lot',
+    batchDeleteConfirm: "Supprimer les {count} runs d'essaim sélectionnés ? Les lignes du registre et les journaux d'événements seront effacés. Action irréversible.",
+    batchDeleted: '{count} runs d\'essaim supprimés',
   },
   collab: {
     // S12 dossier de collaboration du projet

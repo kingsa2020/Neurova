@@ -2033,6 +2033,9 @@ conflictTimeReadout: 'Time readout: {basis} (old {old} → new {new})',
     team: "Team",
     events: "Event counts",
     lineage: "Lineage sample",
+    batchDelete: 'Batch delete',
+    batchDeleteConfirm: "Delete the {count} selected swarm runs? Ledger rows and event ledgers will be purged. This cannot be undone.",
+    batchDeleted: 'Deleted {count} swarm runs',
   },
   collab: {
     // S12 project collaboration dossier

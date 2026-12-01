@@ -554,6 +554,22 @@ class AgentRunStore:
             rows = self._conn.execute(sql, params).fetchall()
         return [dict(r) for r in rows]
 
+    def deleteRun(self, subagent_id: str) -> int:
+        """按 subagent_id 删除该子代理的全部台账行（谱系审计清理用）。
+
+        只删台账行；H-4 事件 JSONL 一手账本由调用方（端点）同批删除——
+        store 不感知账本落点（账本单源在 swarm_event_log），否则就是
+        第二份账本路径口径。返回删除行数；未知 subagent 返回 0。
+        """
+        sid = str(subagent_id or "").strip()
+        if not sid:
+            return 0
+        with self._lock, self._conn:
+            cur = self._conn.execute(
+                "DELETE FROM agent_runs WHERE subagent_id=?", (sid,)
+            )
+        return int(cur.rowcount or 0)
+
     def count_runs_by_project(self, project_id: str) -> int:
         """项目标 run 计数（get_project_stats 的 runs_count 口径单源）。"""
         pid = str(project_id or "").strip()

@@ -2033,6 +2033,9 @@ conflictTimeReadout: '時刻の読み取り: {basis}（旧 {old} → 新 {new}�
     team: "チーム",
     events: "イベント数",
     lineage: "系譜サンプル",
+    batchDelete: '一括削除',
+    batchDeleteConfirm: "選択した {count} 件の swarm run を削除しますか？台帳行とイベント台帳が一并削除され、元に戻せません。",
+    batchDeleted: '{count} 件の swarm run を削除しました',
   },
   collab: {
     // S12 プロジェクト協働アーカイブ

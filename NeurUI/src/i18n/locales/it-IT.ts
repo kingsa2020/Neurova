@@ -2033,6 +2033,9 @@ conflictTimeReadout: 'Lettura temporale: {basis} (vecchia {old} → nuova {new})
     team: "Team",
     events: "Conteggi eventi",
     lineage: "Campione di linea",
+    batchDelete: 'Elimina batch',
+    batchDeleteConfirm: "Eliminare i {count} run di sciame selezionati? Le righe del registro e i registri eventi verranno rimossi. Non è possibile annullare.",
+    batchDeleted: '{count} run di sciame eliminati',
   },
   collab: {
     // S12 dossier di collaborazione del progetto

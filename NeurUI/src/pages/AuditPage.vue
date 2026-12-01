@@ -107,11 +107,31 @@
           <a-input v-model:value="lineageRoom" size="small" :placeholder="t('lineage.room')" style="width: 200px" data-testid="lineage-room" />
         </div>
         <a-empty v-if="!lineageRows.length" :description="t('common.noData')" />
+        <template v-else>
+        <div class="audit-batch-bar">
+          <a-popconfirm
+            :title="t('lineage.batchDeleteConfirm', { count: lineageSelected.length })"
+            :ok-text="t('common.confirm')"
+            :cancel-text="t('common.cancel')"
+            ok-button-props="{ danger: true }"
+            @confirm="batchDeleteLineage"
+          >
+            <GlassButton
+              danger
+              size="sm"
+              :disabled="lineageSelected.length === 0"
+              :loading="lineageDeleting"
+              data-testid="lineage-batch-delete"
+            >
+              {{ t('lineage.batchDelete') }}（{{ lineageSelected.length }}）
+            </GlassButton>
+          </a-popconfirm>
+        </div>
         <a-table
-          v-else
           size="small"
           row-key="rowKey"
           :data-source="lineageRows"
+          :row-selection="{ selectedRowKeys: lineageSelected, onChange: onLineageSelectionChange }"
           :pagination="{ pageSize: 10 }"
           data-testid="lineage-table"
         >
@@ -137,6 +157,7 @@
             </template>
           </a-table-column>
         </a-table>
+        </template>
       </GlassPanel>
       </a-tab-pane>
 
@@ -300,7 +321,7 @@ import { useI18n } from 'vue-i18n'
 import { listAuditRecords, exportAudit as exportAuditApi, getApprovalTrajectory, deleteAudit } from '@/api/modules/audit'
 import type { ApprovalTrajectoryItem } from '@/api/modules/audit'
 import { getDesktopAuditWaiting, getIngressBypassStats, getPendingApprovals } from '@/api/modules/governance'
-import { getSwarmLineageAudit, type SwarmLineageAuditRow } from '@/api/modules/console'
+import { getSwarmLineageAudit, deleteSwarmLineageAudit, type SwarmLineageAuditRow } from '@/api/modules/console'
 import { mergeWaitingHuman } from '@/utils/waitingHuman'
 import GlassPanel from '@/components/GlassPanel.vue'
 import GlassCard from '@/components/GlassCard.vue'
@@ -386,6 +407,9 @@ function assignLineageRowKeys(runs: SwarmLineageAuditRow[]): LineageRow[] {
 }
 
 const lineageRows = ref<LineageRow[]>([])
+/** 谱系表批量删除（行勾选；record.snapshotId 寻址，台账行+事件账本同批清） */
+const lineageSelected = ref<string[]>([])
+const lineageDeleting = ref(false)
 
 async function fetchLineageAudit() {
   lineageLoading.value = true
@@ -400,6 +424,29 @@ async function fetchLineageAudit() {
     lineageRows.value = []
   } finally {
     lineageLoading.value = false
+  }
+}
+
+/** 行勾选变化（row-key=rowKey，跨页保留）。 */
+function onLineageSelectionChange(keys: (string | number)[]) {
+  lineageSelected.value = keys.map(String)
+}
+
+/** 批量删除：按 subagent_id 清台账行与事件账本；成功后清空选择并重拉。 */
+async function batchDeleteLineage() {
+  const ids = [...lineageSelected.value]
+  if (!ids.length) return
+  lineageDeleting.value = true
+  try {
+    const res = await deleteSwarmLineageAudit(ids)
+    const deleted = res?.data?.deleted ?? ids.length
+    message.success(t('lineage.batchDeleted', { count: deleted }))
+    lineageSelected.value = []
+    await fetchLineageAudit()
+  } catch {
+    message.error(t('common.error'))
+  } finally {
+    lineageDeleting.value = false
   }
 }
 

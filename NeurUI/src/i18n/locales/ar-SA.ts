@@ -2033,6 +2033,9 @@ conflictTimeReadout: 'قراءة الوقت: {basis} (القديم {old} → ا�
     team: "الفريق",
     events: "عدّادات الأحداث",
     lineage: "عينة النسب",
+    batchDelete: 'حذف دفعي',
+    batchDeleteConfirm: "حذف مهام السرب المحددة ({count})؟ ستُمسح صفوف الدفتر وسجلات الأحداث. لا يمكن التراجع.",
+    batchDeleted: 'تم حذف {count} مهمة سرب',
   },
   collab: {
     // S12 سجل التعاون للمشروع

@@ -4,6 +4,7 @@ import typing
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field
 
 from neurova.api.deps import get_current_user
 from neurova.api.endpoints import defaultAgentId, get_agent_instance
@@ -185,6 +186,52 @@ async def get_console_subagent_events(
         "message": "success",
         "data": {"subagent_id": subagent_id, "count": len(events), "events": events},
     }
+
+
+class SwarmLineageDeleteRequest(BaseModel):
+    """谱系审计批量删除请求（subagent_ids 非空才有意义）。"""
+
+    subagent_ids: List[str] = Field(min_length=1)
+
+
+@router.post("/chat/swarm/lineage-audit/delete")
+async def delete_swarm_lineage_audit(
+    request: Request,
+    body: SwarmLineageDeleteRequest,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """M8 谱系审计批量删除（admin 门）：按 subagent_id 清台账行 + 事件账本。
+
+    谱系行是 run 台账 + H-4 事件 JSONL 的聚合投影——二者必须同批删：
+    只删台账行留账本孤儿（下次聚合又把空壳行拼回），只删账本留幽灵行
+    （审计面永远显示 0 事件）。未知 subagent_id 静默跳过（幂等）。
+    """
+    from neurova.api.endpoints import console as console_api
+    if not console_api._isAdminIdentity(current_user):
+        raise HTTPException(status_code=403, detail="Forbidden")
+    from neurova.core import agent_run_store as _ars
+    from neurova.agent.swarm_event_log import _eventsPath
+
+    def _purge():
+        store = _ars.get_agent_run_store()
+        deleted = 0
+        for sid in body.subagent_ids:
+            sid = str(sid or "").strip()
+            if not sid:
+                continue
+            deleted += store.deleteRun(sid)
+            # H-4 一手账本同批删除（账本文件随 run 走）
+            ev_path = _eventsPath(sid)
+            if ev_path.exists():
+                try:
+                    ev_path.unlink()
+                except OSError:
+                    pass  # 删不掉不阻断：台账已删，聚合不再读它
+        return deleted
+
+    deleted = await asyncio.to_thread(_purge)
+    return {"code": 0, "message": "success", "data": {"deleted": deleted},
+            "request_id": getattr(request.state, "request_id", "")}
 
 
 @router.get("/chat/swarm/lineage-audit")

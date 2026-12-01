@@ -2033,6 +2033,9 @@ conflictTimeReadout: 'Zeitauswertung: {basis} (alt {old} → neu {new})',
     team: "Team",
     events: "Ereigniszähler",
     lineage: "Herkunftsstichprobe",
+    batchDelete: 'Batch-Löschung',
+    batchDeleteConfirm: "Die {count} ausgewählten Schwarm-Runs löschen? Buchungszeilen und Ereignisprotokolle werden entfernt. Nicht rückgängig zu machen.",
+    batchDeleted: '{count} Schwarm-Runs gelöscht',
   },
   collab: {
     // S12 Projekt-Kollaborationsdossier
