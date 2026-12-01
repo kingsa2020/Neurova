@@ -37,6 +37,7 @@ class NotificationRing(private val capacity: Int = 100) {
     @Synchronized
     fun add(item: NotificationItem): Boolean {
         if (!notificationReadEnabled) return false  // MOB-A：能力未开即拒绝采集
+        if (!pairingActive) return false            // 审核整改：未配对拒绝采集
         if (item.packageName.isEmpty()) return false
         if (!NotificationWhitelist.allowed(item.packageName, whitelist)) return false
         if (!seen.add(item.id)) return false  // 重复通知不重复入环
@@ -79,6 +80,13 @@ class NotificationRing(private val capacity: Int = 100) {
     /** MOB-A：上行采集能力开关（默认关，对齐 DeviceAuthStore D4 口径） */
     @Volatile
     var notificationReadEnabled: Boolean = false
+
+    /**
+     * 配对态门（会话审核整改：审计 MOB-01"检查登录、配对或能力"欠账）——
+     * 设备未配对时上行采集拒绝；由 DeviceBridgeService 随配对态同步。
+     */
+    @Volatile
+    var pairingActive: Boolean = false
 
     @Synchronized
     fun size(): Int = items.size

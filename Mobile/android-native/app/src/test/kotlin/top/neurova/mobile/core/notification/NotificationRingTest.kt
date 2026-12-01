@@ -23,9 +23,16 @@ class NotificationRingTest {
     ) = NotificationItem(id = id, packageName = packageName, title = title,
         text = text, postedAt = postedAt)
 
+    /** 采集可进行前提：能力开 + 已配对（双门全开） */
+    private fun ringForIngest(capacity: Int = 5): NotificationRing =
+        NotificationRing(capacity).apply {
+            notificationReadEnabled = true
+            pairingActive = true
+        }
+
     @Test
     fun ring_isBoundedAndDropsOldest() {
-        val ring = NotificationRing(capacity = 3).apply { notificationReadEnabled = true }
+        val ring = ringForIngest(capacity = 3)
         for (i in 1..5) {
             ring.add(item(id = "n$i", postedAt = i.toLong()))
         }
@@ -35,7 +42,7 @@ class NotificationRingTest {
 
     @Test
     fun ring_deduplicatesById() {
-        val ring = NotificationRing(capacity = 5).apply { notificationReadEnabled = true }
+        val ring = ringForIngest(capacity = 5)
         assertTrue(ring.add(item(id = "dup")))
         assertFalse(ring.add(item(id = "dup")))
         assertEquals(1, ring.size())
@@ -49,7 +56,7 @@ class NotificationRingTest {
 
     @Test
     fun whitelist_emptyMeansAllowAll_configuredMeansOnlyListed() {
-        val ring = NotificationRing(capacity = 5).apply { notificationReadEnabled = true }
+        val ring = ringForIngest(capacity = 5)
         assertTrue(ring.add(item(id = "a", packageName = "com.any.app")))
 
         ring.whitelist = setOf("com.allowed.app")
@@ -69,16 +76,14 @@ class NotificationRingTest {
 
     @Test
     fun ring_allowsIngestWhenNotificationCapabilityEnabled() {
-        val ring = NotificationRing(capacity = 5)
-        ring.notificationReadEnabled = true
+        val ring = ringForIngest()
         assertTrue(ring.add(item(id = "n1")))
         assertEquals(1, ring.size())
     }
 
     @Test
     fun ring_togglesCapabilityGate() {
-        val ring = NotificationRing(capacity = 5)
-        ring.notificationReadEnabled = true
+        val ring = ringForIngest()
         assertTrue(ring.add(item(id = "n1")))
         // 关闭后新通知拒绝（历史数据仍在环，符合"能力关闭即停采"语义）
         ring.notificationReadEnabled = false
@@ -89,18 +94,47 @@ class NotificationRingTest {
 
     @Test
     fun ring_gateAndWhitelistStack() {
-        val ring = NotificationRing(capacity = 5)
-        ring.notificationReadEnabled = true
+        val ring = ringForIngest()
         ring.whitelist = setOf("com.allowed.app")
         assertFalse(ring.add(item(id = "a", packageName = "com.any.app")))
         assertTrue(ring.add(item(id = "b", packageName = "com.allowed.app")))
+    }
+
+    // ── 配对态校验（2026-12-01 会话审核整改：审计 MOB-01"检查登录、配对"欠账）──
+
+    @Test
+    fun ring_refusesIngestWhenPairingInactive() {
+        // 能力已开但设备未配对：上行采集必须拒绝（审计原文"检查登录、配对或能力"）
+        val ring = ringForIngest()
+        ring.pairingActive = false
+        assertFalse(ring.add(item(id = "n1")))
+        assertEquals(0, ring.size())
+    }
+
+    @Test
+    fun ring_allowsIngestWhenPairedAndCapable() {
+        val ring = ringForIngest()
+        ring.pairingActive = true
+        assertTrue(ring.add(item(id = "n1")))
+        assertEquals(1, ring.size())
+    }
+
+    @Test
+    fun ring_stopsIngestWhenPairingDrops() {
+        val ring = ringForIngest()
+        ring.pairingActive = true
+        assertTrue(ring.add(item(id = "n1")))
+        // 配对解除后停采（能力关闭=停采语义与 MOB-A 一致；历史数据保留）
+        ring.pairingActive = false
+        assertFalse(ring.add(item(id = "n2")))
+        assertEquals(1, ring.size())
     }
 
     // ── 断线补发（2026-12-01 MOB-D：drain 真出队语义）──
 
     @Test
     fun drainPending_removesDrainedItems() {
-        val ring = NotificationRing(capacity = 5).apply { notificationReadEnabled = true }
+        val ring = ringForIngest(capacity = 5)
         ring.add(item(id = "n1"))
         ring.add(item(id = "n2"))
         val drained = ring.drainPending(limit = 10)
@@ -111,7 +145,7 @@ class NotificationRingTest {
 
     @Test
     fun drainPending_respectsLimitAndKeepsOverflow() {
-        val ring = NotificationRing(capacity = 5).apply { notificationReadEnabled = true }
+        val ring = ringForIngest(capacity = 5)
         for (i in 1..4) ring.add(item(id = "n$i"))
         val drained = ring.drainPending(limit = 2)
         assertEquals(listOf("n3", "n4"), drained.map { it.id })

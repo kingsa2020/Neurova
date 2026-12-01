@@ -122,7 +122,11 @@ class DeviceBridgeService : Service() {
             scope.launch {
                 snapshotFlow {
                     runtime.pairing.paired && runtime.pairing.wsUrl.isNotBlank()
-                }.collect { ready -> if (ready) channel.connectIfIdle() }
+                }.collect { ready ->
+                    // 审核整改（MOB-01 欠账）：配对态同步进通知环——未配对停采
+                    NotificationRingHolder.ring.pairingActive = ready
+                    if (ready) channel.connectIfIdle()
+                }
             },
             scope.launch {
                 // B7 遗留清偿：登录态就绪即上报 FCM 推送令牌（Firebase 未配置时
