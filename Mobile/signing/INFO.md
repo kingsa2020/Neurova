@@ -76,4 +76,11 @@
 - [x] 华为 AGC：创建应用 + 上传 CSR + 签发发布证书 + 创建发布 Profile + 下载 `.cer`/`.p7b`
 - [x] `.cer`/`.p7b` 归置 `Mobile/signing/`（git 已忽略，规则 `Mobile/signing/*.cer|*.p7b`）
 - [ ] 密码转存密码管理器
-- [ ] 工程建成后：Gradle signingConfig / build-profile.json5 接线（§1.2 / §2.3）
+- [x] **工程接线（2026-12-01 MOB-F 完成）**：
+  - 安卓：`Mobile/android-native/app/build.gradle.kts` 的 `signingConfigs.release`
+    读 `local.properties`/环境变量（`NEUROVA_STORE_FILE` 等四项），未配置时
+    `assembleRelease` 明确失败（诚实失败面，不用 debug 签名冒充发布）；本机接入
+    示例见该文件注释。
+  - 鸿蒙：`build-profile.json5` 的 `signingConfigs` 保持空（机密不入库），
+    移除悬空 `signingConfig: "default"` 引用；release 签名经 hap-sign-tool 手工执行
+    （命令实录见上文）。

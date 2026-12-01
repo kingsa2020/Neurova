@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  发布构建网络安全策略（2026-12-01 MOB-F，审计 P2-25）：生产禁明文。
+
+  与 debug 版（base-config 放行局域网明文，供自建工作区开发）的区别：
+  - release 强制 TLS（cleartextTrafficPermitted=false）；
+  - 自建 HTTP 工作区在发布档必须部署 TLS（nginx 反代证书即可），
+    否则发布包连不上——这是发布门的诚实失败，不是静默降级。
+
+  后续收紧路径（沿用原 R2 台账）：服务端全量上 TLS 后，debug 版也可回收。
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+</network-security-config>

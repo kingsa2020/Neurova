@@ -1,10 +1,12 @@
 {
   "app": {
+    // MOB-F（审计 P2-25）：发布签名材料（p12/cer/p7b/密码）不进 git——
+    // signingConfigs 保持空，不存悬空引用；release 签名经 hap-sign-tool
+    // 手工执行（命令实录见 Mobile/signing/INFO.md），机密只在本机密码管理器。
     "signingConfigs": [],
     "products": [
       {
         "name": "default",
-        "signingConfig": "default",
         "compatibleSdkVersion": "26.0.0",
         "compileSdkVersion": "26.0.0",
         "targetSdkVersion": "26.0.0",
