@@ -18,6 +18,12 @@ object DeviceCapabilities {
     )
 
     /**
+     * 屏操作能力族（独占调度，V3）：须先经 ResourceScheduler 抢到单座位才能派发，
+     * 防止多任务并发操作同一块屏造成读/写竞态。
+     */
+    val SCREEN_ACTIONS = setOf("screen_observe", "screen_gesture")
+
+    /**
      * 后台不可靠动作（对齐后端 router.BACKGROUND_UNSAFE_ACTIONS）：安卓 10+
      * 后台启动 Activity 受限、后台读剪贴板有前台判定。app_state != foreground
      * 时收到这些动作直接结构化拒绝，绝不假装执行。

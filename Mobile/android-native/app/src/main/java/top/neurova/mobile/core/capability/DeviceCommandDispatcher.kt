@@ -21,6 +21,7 @@ class DeviceCommandDispatcher(
     private val appStateProvider: () -> String = { "foreground" },
     private val dedupCapacity: Int = DEFAULT_DEDUP_CAPACITY,
     private val gate: ExecutorGate = ExecutorGate(),
+    private val scheduler: ResourceScheduler = ResourceScheduler(),
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
 
@@ -29,8 +30,9 @@ class DeviceCommandDispatcher(
         appStateProvider: () -> String = { "foreground" },
         dedupCapacity: Int = DEFAULT_DEDUP_CAPACITY,
         gate: ExecutorGate = ExecutorGate(),
+        scheduler: ResourceScheduler = ResourceScheduler(),
         clock: () -> Long = System::currentTimeMillis,
-    ) : this(executors.associateBy { it.action }, appStateProvider, dedupCapacity, gate, clock)
+    ) : this(executors.associateBy { it.action }, appStateProvider, dedupCapacity, gate, scheduler, clock)
 
     /** 已收敛命令的结果缓存（command_id → result 帧）：重连重放时原样回执 */
     private val settled = object : LinkedHashMap<String, JsonObject>(16, 0.75f, true) {
@@ -99,6 +101,17 @@ class DeviceCommandDispatcher(
                     "端上未实现该能力：${command.action}",
                 ),
             )
+        // V3 独占调度：屏操作先抢座位（同 task 幂等，他 task 拒绝），执行完即释放
+        val isScreenAction = command.action in DeviceCapabilities.SCREEN_ACTIONS
+        if (isScreenAction && !scheduler.acquire(command.taskId)) {
+            return DeviceBridgeEvents.buildResult(
+                command.commandId, "error", JsonObject(emptyMap()),
+                errorPayload(
+                    "resource_busy",
+                    "屏幕操作座位被其他任务占用，需等其释放",
+                ),
+            )
+        }
         val outcome = try {
             kotlinx.coroutines.runBlocking { executor.execute(command.payload) }
         } catch (e: Exception) {
@@ -106,6 +119,8 @@ class DeviceCommandDispatcher(
                 command.commandId, "error", JsonObject(emptyMap()),
                 errorPayload("executor_error", e.message ?: e.javaClass.simpleName),
             )
+        } finally {
+            if (isScreenAction) scheduler.release(command.taskId)
         }
         return if (outcome.status == "ok") {
             DeviceBridgeEvents.buildResult(command.commandId, "ok", outcome.data, null)

@@ -6,8 +6,10 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -165,5 +167,66 @@ class DeviceCommandDispatcherTest {
             "missing_params",
             (result["error"] as JsonObject)["code"]?.toString()?.trim('"'),
         )
+    }
+
+    // ── 独占调度集成（2026-12-01 计划卡 V3）───────────────────────────
+
+    private fun dispatcherWithScheduler(
+        executors: List<DeviceActionExecutor>,
+        heldTaskId: String? = null,
+    ): DeviceCommandDispatcher {
+        val gate = top.neurova.mobile.core.accessibility.ExecutorGate(
+            clock = { 4_000_000_000_000L },
+        )
+        gate.arm(taskId = "task-1", expiresAt = 4_102_444_800_000L)
+        val scheduler = ResourceScheduler()
+        if (heldTaskId != null) {
+            // 预占：把座位留给「他 task」，验证 task-1 的屏动作被 resource_busy 拒绝
+            assertTrue(scheduler.acquire(heldTaskId))
+        }
+        return DeviceCommandDispatcher(
+            executors = executors.associateBy { it.action },
+            appStateProvider = { "foreground" },
+            gate = gate,
+            scheduler = scheduler,
+            clock = { 4_000_000_000_000L },
+        )
+    }
+
+    @Test
+    fun dispatch_screenActionRefusedWhenResourceBusy() = kotlinx.coroutines.runBlocking {
+        val executor = FakeExecutor("screen_observe", ExecuteOutcome.ok())
+        val d = dispatcherWithScheduler(listOf(executor), heldTaskId = "task-99")
+        val result = d.handleFrame(executeFrame("screen_observe", commandId = "dev-busy"))!!
+        assertEquals("error", result["status"]?.toString()?.trim('"'))
+        assertEquals(
+            "resource_busy",
+            (result["error"] as JsonObject)["code"]?.toString()?.trim('"'),
+        )
+        assertEquals(0, executor.calls.size)
+    }
+
+    @Test
+    fun dispatch_screenActionRunsAndReleasesSeat() = kotlinx.coroutines.runBlocking {
+        val executor = FakeExecutor("screen_gesture", ExecuteOutcome.ok())
+        val d = dispatcherWithScheduler(listOf(executor))
+        val first = d.handleFrame(executeFrame("screen_gesture", commandId = "dev-seat-1"))!!
+        assertEquals("ok", first["status"]?.toString()?.trim('"'))
+        assertEquals(1, executor.calls.size)
+        // 同 task 第二条屏命令仍可执行（幂等获取 + 释放回座位）
+        val second = d.handleFrame(
+            executeFrame("screen_gesture", commandId = "dev-seat-2"),
+        )!!
+        assertEquals("ok", second["status"]?.toString()?.trim('"'))
+        assertEquals(2, executor.calls.size)
+    }
+
+    @Test
+    fun dispatch_nonScreenActionIgnoresResourceBusy() = kotlinx.coroutines.runBlocking {
+        val executor = FakeExecutor("device_env", ExecuteOutcome.ok())
+        val d = dispatcherWithScheduler(listOf(executor), heldTaskId = "task-99")
+        val result = d.handleFrame(executeFrame("device_env", commandId = "dev-safe"))!!
+        assertEquals("ok", result["status"]?.toString()?.trim('"'))
+        assertEquals(1, executor.calls.size)
     }
 }
