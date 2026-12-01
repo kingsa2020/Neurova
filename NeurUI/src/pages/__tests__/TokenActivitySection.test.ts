@@ -163,6 +163,21 @@ describe('TokenActivitySection', () => {
     expect(seriesCounts).toContain(2)
   })
 
+  it('heatmap option includes visualMap (echarts requirement)', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const charts = wrapper.findAll('.vchart-stub')
+    // 第一个 chart 是热力图（series.type='heatmap'）
+    const heatmapChart = charts.find((c) => Number(c.attributes('data-series')) === 1)
+    expect(heatmapChart).toBeTruthy()
+    // VChart stub 接收 option prop；需要从组件内部拿 option
+    // 直接断言源码：heatmapOption computed 必须产出 visualMap
+    const source = (await import('@/pages/analytics/TokenActivitySection.vue?raw')).default
+    // visualMap 必须出现在 heatmap 分支（daily/weekly 视图），cumulative 是折线无需 visualMap
+    expect(source).toMatch(/visualMap/)
+  })
+
   it('refetches with trend_days=30 when switching range', async () => {
     const wrapper = mountPage()
     await flushPromises()

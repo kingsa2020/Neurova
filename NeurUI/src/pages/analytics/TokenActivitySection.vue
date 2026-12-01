@@ -243,6 +243,8 @@ function heatWeekLabels(days: UsageOverviewHeatmapDay[], cells: [number, number,
 }
 
 const HEAT_COLORS = [[35, 40, 58], [59, 47, 99], [109, 74, 163], [155, 109, 214], [201, 163, 245]]
+// visualMap.inRange.color 需要字符串色阶；从 HEAT_COLORS 派生保持单源
+const HEAT_COLORS_FLAT = HEAT_COLORS.map(([r, g, b]) => `rgb(${r},${g},${b})`)
 
 function heatColor(value: number, maxValue: number): string {
   const scaled = Math.min(1, Math.max(0, value / maxValue)) * (HEAT_COLORS.length - 1)
@@ -289,6 +291,15 @@ const heatmapOption = computed(() => {
         const value = p.value?.[2] ?? 0
         return `${day.date ?? ''}<br/>${value.toLocaleString()} tokens · ${day.calls ?? 0} calls`
       },
+    },
+    // echarts heatmap series 必须搭配 visualMap 组件，否则渲染时抛
+    // "Heatmap must use with visualMap"。颜色已由 heatColor() 逐格注入
+    // itemStyle，visualMap 仅作结构必需——show:false 不显示色带。
+    visualMap: {
+      show: false,
+      min: 0,
+      max: maxTok,
+      inRange: { color: HEAT_COLORS_FLAT },
     },
     // x 轴 = 周序，但**必须有日期刻度**：此前 axisLabel.show=false，
     // 365 天窗口渲染成一条没有任何日期参照的空白长条（截图里的灰带）。
