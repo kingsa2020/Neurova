@@ -95,6 +95,27 @@ export function desktopRelease(sessionId: string) {
   return api.post<ApiResponse<DesktopControlResult>>(`${BASE}/desktop/release`, { session_id: sessionId })
 }
 
+// ── P2：租户级紧急停止（admin-only，影响本租户全部 Agent 会话）──────────
+export interface DesktopEmergencyResult {
+  paused: boolean
+  scope: string
+  tenant_id: string
+  controller?: string
+  paused_ok?: boolean
+  deprived_from?: string
+  resumed?: boolean
+}
+
+/** Emergency stop: pause every agent desktop action in this tenant. */
+export function desktopEmergencyStop() {
+  return api.post<ApiResponse<DesktopEmergencyResult>>(`${BASE}/desktop/emergency-stop`)
+}
+
+/** Resume every agent desktop action in this tenant. */
+export function desktopEmergencyResume() {
+  return api.post<ApiResponse<DesktopEmergencyResult>>(`${BASE}/desktop/emergency-resume`)
+}
+
 /** Execute a shell command on the agent's machine. */
 export function shell(agentId: string, command: string) {
   return api.post<ApiResponse<ShellResult>>(`${BASE}/shell`, { agent_id: agentId, command })

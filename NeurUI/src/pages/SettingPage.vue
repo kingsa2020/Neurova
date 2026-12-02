@@ -79,6 +79,30 @@
             <GlassButton variant="primary" size="sm" :loading="saving" @click="saveDesktopProvider">{{ t('common.save') }}</GlassButton>
           </template>
         </GlassCard>
+        <!-- P2：租户级紧急停止（admin-only）——影响本租户全部 Agent 桌面变更；
+             两步确认防误触，恢复按钮同卡。单会话暂停/接管仍在聊天分屏面板。 -->
+        <GlassCard :title="t('settings.desktopEmergencyTitle')">
+          <p class="section-hint">{{ t('settings.desktopEmergencyHint') }}</p>
+          <div class="emergency-controls">
+            <template v-if="!emergencyConfirming">
+              <GlassButton variant="danger" size="sm" :loading="emergencyBusy" @click="emergencyConfirming = true">
+                {{ t('settings.desktopEmergencyStop') }}
+              </GlassButton>
+            </template>
+            <template v-else>
+              <span class="emergency-confirm-text">{{ t('settings.desktopEmergencyConfirm') }}</span>
+              <GlassButton variant="danger" size="sm" :loading="emergencyBusy" @click="doEmergencyStop">
+                {{ t('common.confirm') }}
+              </GlassButton>
+              <GlassButton variant="secondary" size="sm" :disabled="emergencyBusy" @click="emergencyConfirming = false">
+                {{ t('common.cancel') }}
+              </GlassButton>
+            </template>
+            <GlassButton variant="secondary" size="sm" :loading="emergencyBusy" @click="doEmergencyResume">
+              {{ t('settings.desktopEmergencyResume') }}
+            </GlassButton>
+          </div>
+        </GlassCard>
       </a-tab-pane>
 
       <!-- LLM 路由设置（actionability 门控等路由期决策，默认关 opt-in） -->
@@ -581,6 +605,7 @@ import GlassButton from '@/components/GlassButton.vue'
 import CredentialManager from '@/components/settings/CredentialManager.vue'
 import { getContextStats } from '@/api/modules/context'
 import type { ContextCompressionSettings } from '@/api/modules/context'
+import { desktopEmergencyResume, desktopEmergencyStop } from '@/api/modules/computer'
 import { message } from 'ant-design-vue'
 
 const { t } = useI18n()
@@ -603,6 +628,8 @@ const general = ref({ app_name: 'Neurova' })
  */
 const outOfBoxLanguage = ref('')
 const savingDefault = ref(false)
+const emergencyConfirming = ref(false)
+const emergencyBusy = ref(false)
 const security = ref({ jwt_secret: '', jwt_expiry_hours: 24, min_password_length: 8, require_special: true })
 const storage = ref({ media_path: '/data/media', max_upload_mb: 50, cache_ttl_minutes: 60 })
 const advanced = ref({ debug_mode: false, log_level: 'info', telemetry: false, max_output_tokens: 131072, graph_studio_limit: 200, desktop_runtime_mode: 'full', desktop_provider: '', skill_catalog_enabled: true, skill_schema_budget_enabled: true, evolution_queue_enabled: true, skill_semantic_recall_enabled: true, tool_search_enabled: true, dedup_semantic_enabled: false, swarm_acceptance_enabled: false })
@@ -1234,6 +1261,35 @@ const saveDesktopProvider = async () => {
   }
 }
 
+/** 租户级紧急停止：只在用户二次确认后调用；成功/失败都给出明确反馈 */
+const doEmergencyStop = async () => {
+  emergencyBusy.value = true
+  try {
+    const res = await desktopEmergencyStop()
+    emergencyConfirming.value = false
+    if (res?.data?.paused) message.success(t('settings.desktopEmergencyStopped'))
+    else message.error(t('common.error'))
+  } catch (err) {
+    message.error(extractApiDetail(err) || t('common.error'))
+  } finally {
+    emergencyBusy.value = false
+  }
+}
+
+/** 解除租户级紧急停止 */
+const doEmergencyResume = async () => {
+  emergencyBusy.value = true
+  try {
+    const res = await desktopEmergencyResume()
+    if (res?.data?.paused === false) message.success(t('settings.desktopEmergencyResumed'))
+    else message.error(t('common.error'))
+  } catch (err) {
+    message.error(extractApiDetail(err) || t('common.error'))
+  } finally {
+    emergencyBusy.value = false
+  }
+}
+
 /** 技能召回与进化卡独立保存：只写 advanced 段三键（后端按 key merge） */
 const saveSkillRecall = async () => {
   savingRecall.value = true
@@ -1324,4 +1380,6 @@ onMounted(() => {
 .compression-value { font-size: 14px; font-weight: 600; color: var(--nr-text-primary); font-variant-numeric: tabular-nums; }
 .governance-hint { font-size: 12px; color: var(--nr-text-secondary, #8a8a92); margin: 0 0 12px; }
 .quota-hint { font-size: 12px; color: var(--nr-text-secondary, #8a8a92); margin: 0; }
+.emergency-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.emergency-confirm-text { font-size: 12px; color: var(--nr-danger, #e5484d); }
 </style>

@@ -268,6 +268,56 @@ export function describeComputerAction(tool: string, params: Record<string, unkn
         ex: p.end_x ?? '?',
         ey: p.end_y ?? '?',
       })
+    case 'computer_wait_surface':
+      return i18n.global.t('computerPanel.actWaitSurface', { kind: String(p.kind ?? 'any') })
+    case 'computer_wait_element':
+      return i18n.global.t('computerPanel.actWaitElement', {
+        role: String(p.role ?? '*'),
+        name: String(p.name ?? '—'),
+      })
+    case 'computer_read_text':
+      return i18n.global.t('computerPanel.actReadText')
+    case 'computer_find_element':
+      return i18n.global.t('computerPanel.actFindElement', {
+        text: ellipsize(String(p.text ?? ''), 30),
+      })
+    case 'computer_click_text':
+      return i18n.global.t('computerPanel.actClickText', {
+        text: ellipsize(String(p.text ?? ''), 30),
+      })
+    case 'computer_wait_text':
+      return i18n.global.t('computerPanel.actWaitText', {
+        text: ellipsize(String(p.text ?? ''), 30),
+      })
+    case 'computer_assert_text_present':
+      return i18n.global.t('computerPanel.actAssertText', {
+        text: ellipsize(String(p.text ?? ''), 30),
+      })
+    case 'computer_verify':
+      return i18n.global.t('computerPanel.actVerify', {
+        n: Array.isArray(p.conditions) ? p.conditions.length : 0,
+      })
+    case 'computer_retry_alternative':
+      return i18n.global.t('computerPanel.actRetryAlternative', {
+        n: Array.isArray(p.attempts) ? p.attempts.length : 0,
+      })
+    case 'computer_history':
+      return i18n.global.t('computerPanel.actHistory')
+    case 'computer_failure_memory':
+      return i18n.global.t('computerPanel.actFailureMemory')
+    case 'computer_remote_open':
+    case 'computer_remote_list':
+    case 'computer_remote_select':
+    case 'computer_remote_clear':
+    case 'computer_remote_close':
+      return i18n.global.t('computerPanel.actRemoteSession', {
+        action: tool.replace('computer_remote_', ''),
+        id: String(p.session_id ?? '') || '—',
+      })
+    case 'computer_record_workflow':
+      return i18n.global.t('computerPanel.actRecordWorkflow', {
+        action: String(p.action ?? '?'),
+      })
     default:
       return tool
   }
