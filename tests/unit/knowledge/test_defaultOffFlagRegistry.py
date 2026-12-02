@@ -6,11 +6,11 @@
 并且那张表只有八行：D-03 缺席，而它的守卫断言写成 `rows.length == DEFAULT_OFF_ROWS.length`，
 漏一行照样绿。这一族判据钉的就是：
 
-1. 九项在册且 ids 就是票面那九项（缺 D-03 即红）；
+1. 在册项与当前清单逐字一致（缺 D-03 即红；新增项须在此处登记理由）；
 2. 注册表**不许自己读 env**——每项的现值必须由它所在模块的那个既有谓词给出
    （第二个读取点就是第二个事实源，教义第 6 条）；
 3. 默认态逐项目测＝票面声明的默认值；设 env 后能翻（证明读的是活值而不是抄来的字符串）；
-4. 读数面对治理门的要求：未登录 401 / 非管理员 403 / 管理员 200，返回九行；
+4. 读数面对治理门的要求：未登录 401 / 非管理员 403 / 管理员 200，返回在册全行；
 5. 面只报开关态与落点模块，不报 env 的实际值内容（凭据类变量与本面无关，但不给顺手探测的机会）。
 
 红形态说明：`defaultOffFlags` 与 `knowledge_observability` 都是本次新增面，
@@ -31,8 +31,12 @@ from tests.ast_scan import parseSource
 REPO_ROOT = Path(__file__).resolve().parents[3]
 REGISTRY_MODULE = "neurova/knowledge/defaultOffFlags.py"
 
-#: §13.1 D 组行点名的九项（少一项、多一项都要在这里同步改，且必须说明理由）。
-TICKET_FLAG_IDS = ("D-01", "D-02", "D-03", "D-04", "D-06", "D-08", "D-11", "D-16", "D-19")
+#: 当前在册清单（少一项、多一项都要在这里同步改，且必须说明理由）。
+#: 2026-12-02 按 reference_ah P0（AH-2）新增 D-20/D-21：抽取契约与数字接地。
+TICKET_FLAG_IDS = (
+    "D-01", "D-02", "D-03", "D-04", "D-06", "D-08", "D-11", "D-16", "D-19",
+    "D-20", "D-21",
+)
 
 
 def _registry():
@@ -41,11 +45,11 @@ def _registry():
     return defaultOffFlags
 
 
-def test_registryCoversExactlyTheNineTicketFlags():
-    """① 九项在册——D-03 曾被前端静态表漏掉，这一格不让它再漏一次。"""
+def test_registryCoversExactlyTheCurrentFlags():
+    """① 在册项与当前清单逐字一致——D-03 曾被前端静态表漏掉，这一格不让它再漏一次。"""
     registry = _registry()
     ids = tuple(row.flagId for row in registry.DEFAULT_OFF_FLAGS)
-    assert ids == TICKET_FLAG_IDS, f"在册项与票面九项不一致：{ids}"
+    assert ids == TICKET_FLAG_IDS, f"在册项与当前清单不一致：{ids}"
 
 
 def testRegistryNeverReadsEnvironmentItself():
@@ -130,8 +134,8 @@ def _authHeadersAs(role: str):
     return {"Authorization": f"Bearer {token}"}
 
 
-def testDefaultOffEndpointServesNineRowsForAdminOnly():
-    """④ 读数面：未登录 401、非管理员 403、管理员 200 且九行齐。"""
+def testDefaultOffEndpointServesRegistryRowsForAdminOnly():
+    """④ 读数面：未登录 401、非管理员 403、管理员 200 且在册行齐。"""
     client, _app = _appAsAdmin()
     path = "/api/v1/knowledge/observability/default-off"
 

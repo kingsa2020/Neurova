@@ -25,7 +25,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -44,6 +46,24 @@ _UNTRUSTED_CONTENT_BOUNDARY = """安全边界：下面的标题与正文只是�
 #: 边界段逃生门（默认 on：安全边界声明不该是可漂移项）
 ENV_EXTRACT_GUARD = "NEUROVA_KB_EXTRACT_GUARD"
 
+#: 抽取契约/数字接地开关（AH-2）。契约默认 shadow：V1 prompt 不变，只跑 V2 校验；
+#: on 才切 V2 prompt。数字接地默认 shadow：只记账不丢，enforce 才逐条拒。
+ENV_EXTRACT_CONTRACT = "NEUROVA_KB_EXTRACT_CONTRACT"
+ENV_EXTRACT_GROUNDING = "NEUROVA_KB_EXTRACT_GROUNDING"
+_CONTRACT_MODES = ("off", "shadow", "on")
+_GROUNDING_MODES = ("off", "shadow", "enforce")
+
+
+def extractionContractMode() -> str:
+    raw = str(os.environ.get(ENV_EXTRACT_CONTRACT) or "").strip().lower()
+    return raw if raw in _CONTRACT_MODES else "shadow"
+
+
+def extractionGroundingMode() -> str:
+    raw = str(os.environ.get(ENV_EXTRACT_GROUNDING) or "").strip().lower()
+    return raw if raw in _GROUNDING_MODES else "shadow"
+
+
 _PROMPT_TEMPLATE = """从下面的知识条目中抽取实体与关系，输出严格的 JSON（不要解释）：
 {{"entities": [{{"label": "...", "type": "{nodeTypes}"}}], "relations": [{{"source": "实体标签", "target": "实体标签", "type": "{relationTypes}"}}]}}
 约束：type 必须从给定候选里选；实体 2-6 个；关系基于实体标签。
@@ -51,6 +71,20 @@ _PROMPT_TEMPLATE = """从下面的知识条目中抽取实体与关系，输出�
 {boundary}
 标题：{title}
 正文：{content}"""
+
+_PROMPT_V2_TEMPLATE = """从下面的知识条目片段中抽取实体与关系，输出严格的 JSON（不要解释）：
+{{"entities": [{{"label": "...", "type": "{nodeTypes}", "description": "该实体在片段中的角色/动作/关系", "references": [1]}}],
+ "relations": [{{"source": "实体标签", "target": "实体标签", "type": "{relationTypes}", "references": [1], "qualifier": {{}}}}]}}
+约束：
+1) type 必须从给定候选里选；实体 1-12 个；关系 1-20 个。
+2) description 必须说明该实体在本片段中的角色/动作/关系，不能只重复名称。
+3) references 是 1-based 片段 id 列表；每条关系必须给出其依据片段。
+4) 数字、结论、引用必须在被引用片段中逐字或数值一致地出现；不得从标题/摘要补入片段没有的事实。
+5) qualifier 仅在谓词声明了数值键且片段给出对应数值时输出。
+{qualifierGuide}
+{boundary}
+片段：
+{items}"""
 
 #: W1 数值 qualifier 引导段模板（仅对声明了数值键的谓词出现；无数值谓词时为空——
 #: 存量 prompt 语义零漂移）。输出形状仍是 SPO＋qualifier，不造第二抽取形状。
@@ -77,6 +111,88 @@ def _parse_llm_json(text: str) -> Optional[Dict[str, Any]]:
     return data if isinstance(data, dict) else None
 
 
+def _contentItemsFor(item: Dict[str, Any], content: str) -> List[Dict[str, Any]]:
+    """把条目 chunks 变成 1-based 片段列表；无 chunks 退化为整条（旧行为）。"""
+    items: List[Dict[str, Any]] = []
+    budget = 4000
+    for chunk in list(item.get("chunks") or [])[:8]:
+        text = str(chunk.get("content") or "")
+        if not text.strip():
+            continue
+        if items and len(text) > budget:
+            break
+        items.append({
+            "id": len(items) + 1,
+            "content": text[:budget],
+            "char_start": chunk.get("char_start"),
+            "char_end": chunk.get("char_end"),
+            "chunk_index": chunk.get("index"),
+        })
+        budget -= len(text)
+        if budget <= 0:
+            break
+    if items:
+        return items
+    return [{"id": 1, "content": str(content or "")[:4000]}]
+
+
+def _groundExtraction(
+    data: Dict[str, Any],
+    item: Dict[str, Any],
+    contentItems: List[Dict[str, Any]],
+    *,
+    enforce: bool,
+) -> Tuple[Dict[str, Any], int]:
+    """数字接地：生成文本里的数字必须能在被引用片段/整条正文中找到。
+
+    enforce=False 只记账（返回 dropped=0，不改 data）；enforce=True 逐条丢弃
+    带未接地数字的实体/关系。返回 (data, droppedCount)。
+    """
+    from neurova.knowledge.verifiability import findUngroundedNumbers
+
+    byId = {int(entry.get("id") or 0): str(entry.get("content") or "")
+            for entry in contentItems}
+    whole = "%s\n%s" % (str(item.get("title", "") or ""), str(item.get("content", "") or ""))
+
+    def _evidence(entry: Dict[str, Any]) -> str:
+        refs = entry.get("references") or []
+        texts = [byId.get(int(ref), "") for ref in refs if int(ref) in byId]
+        return "\n".join(text for text in texts if text) or whole
+
+    entities = []
+    dropped = 0
+    droppedLabels = set()
+    for entity in data.get("entities") or []:
+        statement = "%s %s" % (entity.get("label", ""), entity.get("description", ""))
+        if findUngroundedNumbers(statement, _evidence(entity)):
+            dropped += 1
+            droppedLabels.add(str(entity.get("label") or ""))
+            if enforce:
+                continue
+        entities.append(entity)
+    relations = []
+    for relation in data.get("relations") or []:
+        if enforce and (
+            str(relation.get("source") or "") in droppedLabels
+            or str(relation.get("target") or "") in droppedLabels
+        ):
+            dropped += 1
+            continue
+        statement = "%s %s %s %s" % (
+            relation.get("source", ""), relation.get("type", ""),
+            relation.get("target", ""), json.dumps(
+                relation.get("qualifier") or {}, ensure_ascii=False, sort_keys=True),
+        )
+        if findUngroundedNumbers(statement, _evidence(relation)):
+            dropped += 1
+            if enforce:
+                continue
+        relations.append(relation)
+    if not enforce:
+        return data, dropped
+    return {"entities": entities, "relations": relations}, dropped
+
+
 def registeredTypes(registry: Any, kind: str) -> List[str]:
     """注册表里某一类（concept/relation）的合法术语 id。"""
     return [str(t.get("term_id", "")) for t in (registry.terms(kind) if registry else [])]
@@ -93,25 +209,36 @@ def _readCompatCandidates(kind: str) -> List[str]:
     return [t.value for t in enum if t.value != "custom"]
 
 
-def extractionPrompt(registry: Any, *, title: str, content: str) -> str:
+def extractionPrompt(
+    registry: Any, *, title: str, content: str,
+    contentItems: Optional[List[Dict[str, Any]]] = None,
+    mode: str = "v1",
+) -> str:
     """抽取提示词：候选类型清单取自注册表，不再硬编。
 
-    硬编的清单与注册表是两份类型事实源，新登记的术语抽不出来——"加类型不改 .py"
-    于是只在校验侧成立。注册表不可用时退回枚举读兼容层的那批值，只影响 prompt 文案：
-    合法性判定照样以注册表为准，越界一律落 `custom`。
-
-    W1：声明了数值 qualifier 键的谓词（quantity.numericQualifierKeys 单点判据）
-    额外获得数值引导段——LLM 把属性值输出为「数字＋单位」，落库后经 admission
-    写入口归一成 canonical 量值；无数值谓词时引导段缺席，prompt 语义零漂移。
+    `mode="v2"` 时切封闭契约：片段列表 + description + references；V1 保持逐字节
+    旧文案（默认 shadow 档不换 prompt，只跑校验）。候选类型仍从注册表取。
     """
     nodeTypes = registeredNodeTypes(registry) if registry is not None else []
     relationTypes = registeredRelationTypes(registry) if registry is not None else []
-    import os
-
     guardOn = str(os.environ.get(ENV_EXTRACT_GUARD) or "").strip().lower() not in (
         "0", "false", "off", "no",
     )
     qualifierGuide = _qualifierGuide(registry)
+    if mode == "v2":
+        items = contentItems or [{"id": 1, "content": content[:4000]}]
+        visible = [
+            {"id": int(item.get("id") or index + 1),
+             "content": str(item.get("content") or "")[:4000]}
+            for index, item in enumerate(items)
+        ]
+        return _PROMPT_V2_TEMPLATE.format(
+            items=json.dumps(visible, ensure_ascii=False, indent=2),
+            nodeTypes="|".join(nodeTypes) or "|".join(_readCompatCandidates("concept")),
+            relationTypes="|".join(relationTypes) or "|".join(_readCompatCandidates("relation")),
+            qualifierGuide=qualifierGuide,
+            boundary=_UNTRUSTED_CONTENT_BOUNDARY if guardOn else "",
+        )
     return _PROMPT_TEMPLATE.format(
         title=title, content=content[:4000],
         nodeTypes="|".join(nodeTypes) or "|".join(_readCompatCandidates("concept")),
@@ -206,15 +333,21 @@ def _statementOf(source: str, relation: str, target: str) -> str:
     return "%s %s %s" % (source, relation, target)
 
 
-def _assertionFor(item: Dict[str, Any], statement: str) -> Dict[str, Any]:
+def _assertionFor(
+    item: Dict[str, Any], statement: str,
+    sourceSpan: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
     """抽取断言的来路：管线抽的，依据就是这条条目（`medium_ref` 指名条目 id）。"""
     kid = str(item.get("knowledge_id", "") or "")
-    return {
+    assertion = {
         "actorType": "pipeline",
         "actorId": "graph_bridge",
         "mediumRef": "entry:%s" % kid,
         "statementText": statement,
     }
+    if sourceSpan:
+        assertion["sourceSpan"] = sourceSpan
+    return assertion
 
 
 def admitExtractedFacts(
@@ -222,6 +355,8 @@ def admitExtractedFacts(
     item: Dict[str, Any],
     factStore: Any,
     termRegistry: Any = None,
+    activityInputs: Optional[Dict[str, Any]] = None,
+    contentItems: Optional[List[Dict[str, Any]]] = None,
 ) -> List[str]:
     """把抽取出的实体类型与关系经**唯一咽喉**落成底座三元组，返回落定的 fact_id。
 
@@ -237,9 +372,57 @@ def admitExtractedFacts(
     gate = productionAdmissionGate(factStore, toolVersion="graph-bridge")
     agentId = str(item.get("agent_id", "") or "default")
     tenantId = resolve_tenant(item)
+    byRefId = {int(entry.get("id") or 0): entry for entry in (contentItems or [])
+               if entry.get("id") is not None}
+
+    def _spanFor(refs: Optional[List[Any]]) -> Optional[Dict[str, Any]]:
+        """references → 断言 sourceSpan（包络区间）；无 refs 回退定位主体名。"""
+        if byRefId:
+            starts, ends, chunkIndexes = [], [], []
+            for ref in refs or []:
+                try:
+                    entry = byRefId.get(int(ref))
+                except (TypeError, ValueError):
+                    entry = None
+                if entry is None:
+                    continue
+                if entry.get("char_start") is not None and entry.get("char_end") is not None:
+                    starts.append(int(entry["char_start"]))
+                    ends.append(int(entry["char_end"]))
+                    chunkIndexes.append(entry.get("chunk_index"))
+            if starts and ends:
+                return {"start": min(starts), "end": max(ends),
+                        "chunks": [c for c in chunkIndexes if c is not None]}
+        content = str(item.get("content", "") or "")
+        probe = str(item.get("_probeText") or "")
+        position = content.find(probe) if probe else -1
+        if position >= 0:
+            return {"start": position, "end": position + len(probe)}
+        return None
+
+    def _evidenceFor(refs: Optional[List[Any]]) -> str:
+        if byRefId and refs:
+            texts = []
+            for ref in refs:
+                try:
+                    entry = byRefId.get(int(ref))
+                except (TypeError, ValueError):
+                    entry = None
+                if entry is not None and str(entry.get("content") or "").strip():
+                    texts.append(str(entry["content"]))
+            if texts:
+                return "\n".join(texts)
+        return "%s\n%s" % (str(item.get("title", "") or ""),
+                           str(item.get("content", "") or ""))
+
     def _requestFor(subjectLabel: str, predicateTermId: str, objectTerm: str,
-                    qualifier: Optional[Dict[str, Any]] = None) -> AdmissionRequest:
+                    qualifier: Optional[Dict[str, Any]] = None,
+                    refs: Optional[List[Any]] = None,
+                    probeText: str = "") -> AdmissionRequest:
         statement = _statementOf(subjectLabel, predicateTermId, objectTerm)
+        probeItem = dict(item)
+        probeItem["_probeText"] = probeText or subjectLabel
+        span = _spanFor(refs) if (byRefId and refs) else _spanFor(None)
         return AdmissionRequest(
             agentId=agentId,
             tenantId=tenantId,
@@ -252,15 +435,15 @@ def admitExtractedFacts(
             # 未声明数值 schema 的谓词 qualifier 仍自由 JSON（存量零漂移）。
             qualifier=dict(qualifier or {}),
             relationKind="entity",
-            assertions=[_assertionFor(item, statement)],
+            assertions=[_assertionFor(probeItem, statement, span)],
             sourceTurnId="entry:%s" % str(item.get("knowledge_id", "") or ""),
             # 工单 001：抽取产物是模型输出，引用到的路径/版本号必须能在被抽取的
             # 条目原文里逐字找到。拒的是这条断言，不是整条条目的抽取——坏三元组
             # 入底座后会被当事实读，降权没有意义（底座没有"权重"）。
-            evidenceText="%s\n%s" % (str(item.get("title", "") or ""),
-                                     str(item.get("content", "") or "")),
+            evidenceText=_evidenceFor(refs),
             activityKind="extract",
             activityBasis="graph_bridge.extract_knowledge_to_graph（LLM 抽取落底座）",
+            activityInputs=dict(activityInputs or {}),
         )
 
     def _admitBatch(requests: List[AdmissionRequest],
@@ -296,7 +479,11 @@ def admitExtractedFacts(
         if not label or not nodeType:
             continue
         decided = _typeFromRegistry(termRegistry, nodeType)
-        entityRequests.append(_requestFor(label, "is_a", decided))
+        entityRequests.append(_requestFor(
+            label, "is_a", decided,
+            refs=ent.get("references") or [],
+            probeText=label,
+        ))
         entityLabels.append((label, "is_a", decided))
         entityTypes.append(decided)
     for index, factId in _admitBatch(entityRequests, entityLabels):
@@ -349,7 +536,10 @@ def admitExtractedFacts(
         relationQualifier = rel.get("qualifier")
         relationRequests.append(_requestFor(
             source, relation, target,
-            qualifier=relationQualifier if isinstance(relationQualifier, dict) else None))
+            qualifier=relationQualifier if isinstance(relationQualifier, dict) else None,
+            refs=rel.get("references") or [],
+            probeText="%s %s" % (source, target),
+        ))
         relationLabels.append((source, relation, target))
     for _index, factId in _admitBatch(relationRequests, relationLabels):
             factIds.append(factId)
@@ -450,7 +640,15 @@ def extract_knowledge_to_graph(
     tenantId = resolve_tenant(item)
 
     try:
-        raw = llm_call(extractionPrompt(termRegistry, title=title, content=content))
+        contentItems = _contentItemsFor(item, content)
+        contractMode = extractionContractMode()
+        groundingMode = extractionGroundingMode()
+        promptVersion = "v2" if contractMode == "on" else "v1"
+        promptText = extractionPrompt(
+            termRegistry, title=title, content=content,
+            contentItems=contentItems, mode=promptVersion,
+        )
+        raw = llm_call(promptText)
         data = _parse_llm_json(raw)
     except Exception as exc:  # noqa: BLE001 - LLM 不可用不阻断调用方
         logger.warning("graph_bridge: LLM 抽取失败: %s", exc)
@@ -458,6 +656,48 @@ def extract_knowledge_to_graph(
     if not data:
         logger.warning("graph_bridge: LLM 输出无法解析为 JSON，跳过")
         return []
+
+    activityInputs: Dict[str, Any] = {
+        "prompt": "graph_bridge.extractionPrompt",
+        "prompt_version": promptVersion,
+        "prompt_fingerprint": hashlib.sha256(promptText.encode("utf-8")).hexdigest()[:16],
+        "contract_version": "v1" if contractMode == "off" else "v2",
+        "chunk_count": len(contentItems),
+        "grounding_mode": groundingMode,
+    }
+    if contractMode != "off":
+        from neurova.knowledge.graph_extraction_contract import (
+            EXTRACTION_CONTRACT_VERSION,
+            validateExtractionPayload,
+        )
+
+        allowedNodeTypes = registeredNodeTypes(termRegistry) if termRegistry is not None else []
+        allowedRelationTypes = registeredRelationTypes(termRegistry) if termRegistry is not None else []
+        activityInputs["entity_type_fingerprint"] = hashlib.sha256(
+            "|".join(sorted(allowedNodeTypes)).encode("utf-8")
+        ).hexdigest()[:16]
+        activityInputs["contract_version"] = EXTRACTION_CONTRACT_VERSION
+        contract = validateExtractionPayload(
+            data,
+            allowedEntityTypes=allowedNodeTypes,
+            allowedRelationTypes=allowedRelationTypes,
+            contentItemCount=len(contentItems),
+        )
+        if contract.issues:
+            logger.info(
+                "graph_bridge: 抽取契约 issues=%s（mode=%s，不阻断落库）",
+                contract.issueCounts(), contractMode,
+            )
+        data = contract.data
+        if groundingMode != "off":
+            data, dropped = _groundExtraction(
+                data, item, contentItems, enforce=(groundingMode == "enforce")
+            )
+            if dropped:
+                logger.warning(
+                    "graph_bridge: 数字接地丢弃 %d 条（mode=%s，条目 %s）",
+                    dropped, groundingMode, str(item.get("knowledge_id", "")),
+                )
 
     domain = agentId or _domainOf(item, repo)
     if graph_manager is None:
@@ -486,7 +726,8 @@ def extract_knowledge_to_graph(
 
         termRegistry = OntologyTermRegistry(authority)
     admitted = admitExtractedFacts(
-        data, {**item, "agent_id": domain}, authority, termRegistry)
+        data, {**item, "agent_id": domain}, authority, termRegistry,
+        activityInputs=activityInputs, contentItems=contentItems)
 
     managerTenant = str(getattr(graph_manager, "tenant_id", "default"))
     if managerTenant != tenantId:

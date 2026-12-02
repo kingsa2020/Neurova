@@ -391,6 +391,11 @@ class GraphFactWalker:
                 if assertions and "entry:" in str(assertions[-1].get("medium_ref", ""))
                 else ""
             ),
+            # 证据位置锚定（AH-3）：断言带 source_span 时透出，供路由/前端回跳原文
+            "source_span": (
+                assertions[-1].get("source_span")
+                if assertions and assertions[-1].get("source_span") else {}
+            ),
             "tenant_id": resolve_tenant(fact),
             # 整条路径有没有经过推导行：跳板本身不在返回里（只回 hop>=2 的叶子），
             # 标志不随叶子走，图谱路由就不知道自己顶上来的是推导还是观察

@@ -130,10 +130,26 @@ class KnowledgeRetrieverAdapter:
                     "fact_id": hop.get("id"),
                     "hops": hop.get("hop"),
                     "path": hop.get("path"),
+                    # 证据位置锚定（AH-3）：断言 span 随 support 透出，下游可回跳原文
+                    "source_span": hop.get("source_span") or {},
                     # 这一跳整条路径有没有经过推导行：条目能进排序的原因要可辨，
                     # 否则"被推出来的东西顶上来"在下游读起来和普通命中一模一样。
                     "derived": bool(hop.get("via_derived")),
                 })
+            # AH-3 证据水合：按条目取一次正文、按 span 截取，回填到该条目全部 support；
+            # 跨租户/取不到正文就丢证据（不串读），计数进检索指标。
+            evidenceCache: Dict[str, str] = {}
+            for entryId in ranks:
+                span = next(
+                    (s.get("source_span") for s in support.get(entryId, [])
+                     if s.get("source_span")),
+                    {},
+                )
+                text = self._evidenceForEntry(entryId, span or {}, tenantId)
+                if text:
+                    evidenceCache[entryId] = text
+                    for item in support.get(entryId, []):
+                        item["evidence_text"] = text
             graphWeight = 0.0
             if mode in ("on", "1", "true", "yes"):
                 # C3：权重解析收口到检索配方（env 显式设置 > 配方 > 0.10 缺省）
@@ -147,6 +163,36 @@ class KnowledgeRetrieverAdapter:
         except Exception as exc:  # noqa: BLE001 - 图谱影子失败不阻断知识主路
             logger.debug("知识图谱影子路由跳过: %s", exc)
             return [], {}, 0.0
+
+    def _evidenceForEntry(
+        self, entryId: str, span: Dict[str, Any], tenantId: Optional[str],
+    ) -> str:
+        """按 span 截取条目正文作为证据；跨租户/取不到就空串（丢证据，不串读）。"""
+        if not entryId or not isinstance(span, dict) \
+                or span.get("start") is None or span.get("end") is None:
+            return ""
+        try:
+            found = self._repo.find_item(str(entryId)) if self._repo is not None else None
+            if not found:
+                return ""
+            _agentId, entry = found
+            if tenantId is not None \
+                    and str(resolve_tenant(entry) or "default") != str(tenantId or "default"):
+                try:
+                    from neurova.knowledge.retrieval_metrics import get_retrieval_metrics
+
+                    get_retrieval_metrics().recordOutcome(
+                        "cross_tenant_evidence_dropped", 1)
+                except Exception:  # noqa: BLE001 - 指标故障不影响检索
+                    pass
+                return ""
+            content = str(entry.get("content") or "")
+            start = max(0, int(span["start"]))
+            end = min(len(content), max(start, int(span["end"])))
+            return content[start:end][:2000]
+        except Exception as exc:  # noqa: BLE001 - 证据水合失败不影响检索主路
+            logger.debug("知识图谱证据水合跳过: %s", exc)
+            return ""
 
     def _surface(self):
         """返回已启用的读面，关闸即 None（判一次，之后所有分支不再各自猜开关状态）。"""

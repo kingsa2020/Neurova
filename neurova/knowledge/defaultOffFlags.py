@@ -91,6 +91,14 @@ DEFAULT_OFF_FLAGS: tuple = (
         flagId="D-19", envKey="NEUROVA_KB_PARSER", declaredDefault="legacy",
         homeModule="neurova.knowledge.parser_shadow", readoutRef="parserMode",
         note="解析主路：legacy | kreuzberg_shadow | kreuzberg"),
+    DefaultOffFlag(
+        flagId="D-20", envKey="NEUROVA_KB_EXTRACT_CONTRACT", declaredDefault="shadow",
+        homeModule="neurova.knowledge.graph_bridge", readoutRef="extractionContractMode",
+        note="抽取契约 V2：off|shadow|on；shadow 不换 prompt，只跑封闭校验/指纹"),
+    DefaultOffFlag(
+        flagId="D-21", envKey="NEUROVA_KB_EXTRACT_GROUNDING", declaredDefault="shadow",
+        homeModule="neurova.knowledge.graph_bridge", readoutRef="extractionGroundingMode",
+        note="抽取数字接地：off|shadow|enforce；shadow 只记账，enforce 逐条拒"),
 )
 
 

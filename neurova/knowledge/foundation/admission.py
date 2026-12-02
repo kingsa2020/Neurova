@@ -112,6 +112,8 @@ class AdmissionRequest:
     activityBasis: str = ""
     # 调用方已经开好活动时直接接上，咽喉不再另开一条同义活动。
     activityId: str = ""
+    # 活动附加输入（prompt/类型指纹等）。只做合并，不覆盖 agent/tenant 等边界字段。
+    activityInputs: Dict[str, Any] = field(default_factory=dict)
     # 逐字可核闸的证据文本（工单 001）：生成这段 `content` 的原料。
     # 由**调用方**声明——只有它知道这段说法是从哪读出来的（条目正文 / 对话轮次 /
     # 回执原文）。不声明时本闸不动作，也**不假装验过**（见 `_checkVerifiability`）。
@@ -631,16 +633,21 @@ class KnowledgeAdmissionGate:
         kind = str(request.activityKind or "").strip() or "admit"
         declared = str(request.activityBasis or "").strip()
         basis = declared or "KnowledgeAdmissionGate.admit（直写兜底：调用方未声明来路）"
+        inputs = {
+            "agent_id": request.agentId,
+            "tenant_id": request.tenantId,
+            "subject_label": request.subjectLabel,
+            "predicate_term_id": request.predicateTermId,
+            "object_term": request.objectTerm,
+            "source_turn_id": request.sourceTurnId,
+        }
+        # 附加输入只补缺：边界字段（agent/tenant/主体/谓词/客体/来源）不接受调用方改写。
+        for key, value in (request.activityInputs or {}).items():
+            if key not in inputs:
+                inputs[key] = value
         activityId = lineage.openActivity(
             kind,
-            inputs={
-                "agent_id": request.agentId,
-                "tenant_id": request.tenantId,
-                "subject_label": request.subjectLabel,
-                "predicate_term_id": request.predicateTermId,
-                "object_term": request.objectTerm,
-                "source_turn_id": request.sourceTurnId,
-            },
+            inputs=inputs,
             basis=basis,
             tenantId=request.tenantId,
         )

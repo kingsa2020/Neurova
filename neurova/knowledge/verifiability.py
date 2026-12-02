@@ -40,6 +40,50 @@ VIOLATION_OUTCOMES: tuple = (
 )
 
 
+#: 数值提及：整数/小数/千分位/百分比；不解析中文数词（诚实缺维，不猜单位）。
+_NUMERIC_MENTION = re.compile(
+    r"(?<![A-Za-z0-9_.])[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%?"
+)
+
+
+def extractNumericMentions(text: str) -> List[str]:
+    """从文本提取数值提及（去重、保持出现顺序）。"""
+    found: List[str] = []
+    seen = set()
+    for match in _NUMERIC_MENTION.finditer(text or ""):
+        value = match.group(0)
+        if value and value not in seen:
+            seen.add(value)
+            found.append(value)
+    return found
+
+
+def _numericValue(raw: str):
+    from decimal import Decimal, InvalidOperation
+
+    value = str(raw or "").replace(",", "").removesuffix("%")
+    try:
+        return Decimal(value).normalize()
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def findUngroundedNumbers(statement: str, evidence: str) -> List[str]:
+    """statement 中出现但 evidence 中（数值归一后）不存在的数字。
+
+    只做数值归一（去千分位/百分号），不做单位换算——单位换算是
+    `ontology/quantity.py` 的职责，不在这里做第二份。
+    """
+    evidenceValues = {
+        _numericValue(value) for value in extractNumericMentions(evidence)
+    }
+    evidenceValues.discard(None)
+    return [
+        value for value in extractNumericMentions(statement)
+        if _numericValue(value) not in evidenceValues
+    ]
+
+
 def extract_identifiers(text: str) -> List[str]:
     """从文本提取高风险精确标识符（URL/路径/版本号/hash）——反幻觉校验域。"""
     found: List[str] = []
