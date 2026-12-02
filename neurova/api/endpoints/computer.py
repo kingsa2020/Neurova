@@ -639,6 +639,42 @@ async def desktop_release(body: DesktopControlRequest,
                                 "controller": "agent", "deprived_from": prev or ""}}
 
 
+@router.post("/desktop/emergency-stop", dependencies=[Depends(_require_admin_dep())])
+async def desktop_emergency_stop(current_user: Any = Depends(get_current_user)):
+    """租户全域紧急停止（admin）：暂停本租户全部 Agent 桌面变更动作并剥夺前台租约。
+
+    与 QuickDesk emergency_stop 同语义：只停 Agent 控制，观察类（截图/快照/等待）
+    与人工手动面照常；解除走 `/desktop/emergency-resume`。复用 desktop_pause 单源，
+    不新建第二套停止机制。
+    """
+    from neurova.auth.user_group_model import currentUserTenantId
+    from neurova.computer_use import desktop_pause, foreground_lease
+
+    tenant = str(currentUserTenantId() or "")
+    uid = str((current_user or {}).get("user_id") or "")
+    ok = desktop_pause.pauseAll(tenant, ownerKey=uid)
+    deprived = foreground_lease.forceRelease()
+    return {"code": 0, "data": {
+        "paused": True, "scope": "tenant", "tenant_id": tenant,
+        "controller": f"manual:{uid}", "paused_ok": ok,
+        "deprived_from": deprived or "",
+    }}
+
+
+@router.post("/desktop/emergency-resume", dependencies=[Depends(_require_admin_dep())])
+async def desktop_emergency_resume(current_user: Any = Depends(get_current_user)):
+    """解除租户全域紧急停止（admin）。"""
+    from neurova.auth.user_group_model import currentUserTenantId
+    from neurova.computer_use import desktop_pause
+
+    tenant = str(currentUserTenantId() or "")
+    resumed = desktop_pause.resumeAll(tenant)
+    return {"code": 0, "data": {
+        "paused": False, "scope": "tenant", "tenant_id": tenant,
+        "resumed": resumed,
+    }}
+
+
 @router.post("/shell", dependencies=[Depends(_require_admin_dep())])
 async def shell(body: ShellRequest):
     """执行 Shell 命令"""

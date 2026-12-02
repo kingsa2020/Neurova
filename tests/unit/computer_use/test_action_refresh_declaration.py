@@ -63,6 +63,9 @@ LEGACY_MEMBERS = {
 EXPECTED_MEMBERS = LEGACY_MEMBERS | {"computer_click_mark"} | {
     # P2-7 三动词同属前台输入族（见 foregroundDesktopTools），补拍语义一致
     "computer_key", "computer_paste", "computer_drag",
+} | {
+    # P0-1/P0-2：OCR 文本点击与备选重试都改变共享桌面画面
+    "computer_click_text", "computer_retry_alternative",
 }
 
 
@@ -86,17 +89,17 @@ def _actualRefreshCallers() -> set:
 
     from tests import ast_scan
 
-    tree = ast_scan.transientTree(
-        Path(__file__).resolve().parents[3] / "neurova" / "tool_layers" / "computer_tools.py"
-    )
     callers: set = set()
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        func = node.func
-        if isinstance(func, ast.Attribute) and func.attr == "_emit_action_refreshed_screenshot":
-            if node.args and isinstance(node.args[0], ast.Constant):
-                callers.add(str(node.args[0].value))
+    toolLayers = Path(__file__).resolve().parents[3] / "neurova" / "tool_layers"
+    for rel in ("computer_tools.py", "computer_ocr_tools.py"):
+        tree = ast_scan.transientTree(toolLayers / rel)
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            if isinstance(func, ast.Attribute) and func.attr == "_emit_action_refreshed_screenshot":
+                if node.args and isinstance(node.args[0], ast.Constant):
+                    callers.add(str(node.args[0].value))
     return callers
 
 

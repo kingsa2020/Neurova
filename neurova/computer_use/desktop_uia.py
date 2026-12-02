@@ -10,10 +10,14 @@
 - set_value：UIA ValuePattern 优先（可读回 → value_readback 证据）→ 门控键入兜底
 
 所有动作结果携带 ActionResult 封闭契约（action_result.py）；拒绝码词表与浏览器侧共用。
+三平台：本模块的 manager 按 `platform.currentBackendAvailability()` 选后端
+（Windows UiautomationBackend / macOS MacAccessibilityBackend / Linux AtspiBackend），
+route 词也随平台取 uia / accessibility / atspi。
 """
 
 import os
 import threading
+import time
 import typing
 from typing import Any, Dict, Optional, Tuple
 
@@ -27,6 +31,66 @@ GLOBAL_INPUT_ENV = "NEUROVA_ALLOW_GLOBAL_INPUT"
 
 DEFAULT_MAX_NODES = 400
 DEFAULT_MAX_DEPTH = 32
+
+# ── 卡 A：点击效果见证 ────────────────────────────────
+# 投递回执（InvokePattern.Invoke 返回）只证明"已发出"，不证明应用做了什么。
+# 动作前后各读一次状态，命中任一见证才报 confirmed；读不到就诚实 unverifiable。
+EFFECT_WITNESS_TIMEOUT_S = 0.4
+EFFECT_WITNESS_POLL_S = 0.1
+
+# ── 卡 B：surface（菜单/popover/对话框）────────────────
+# 这些是独立顶层窗口，不属于目标窗口的控件树；按 hwnd 寻址才能观察/操作。
+SURFACE_KINDS = ("menu", "popover", "dialog", "any")
+SURFACE_WAIT_POLL_S = 0.1
+SURFACE_WAIT_TIMEOUT_MAX_MS = 25_000
+
+# CLI 跨进程恢复（AD-5 断链修复）：持久化快照不含 COM 句柄，动作前按
+# runtime_id 在实时树重解析。预算取高于默认快照的值，覆盖大窗口的深层元素。
+RESUME_MAX_NODES = 4000
+RESUME_MAX_DEPTH = 64
+CLI_SESSION_SCHEMA = 1
+
+
+def _semanticRoute() -> str:
+    """语义动作的 ActionResult route：按当前平台取，不一律报 uia。"""
+    platform = cu_platform.desktopPlatform()
+    if platform == "macos":
+        return "accessibility"
+    if platform == "linux":
+        return "atspi"
+    return "uia"
+
+
+def _effectWitness(before: Optional[Dict[str, Any]], after: Optional[Dict[str, Any]]) -> Optional[str]:
+    """比较动作前后状态，返回见证名；无见证/读数缺失返回 None。
+
+    见证优先级：目标消失 > 值/开关变化 > 焦点移入 > surface 打开 > 窗口关闭。
+    """
+    if not before or not after:
+        return None
+    if before.get("alive") is True and after.get("alive") is False:
+        return "target_gone"
+    beforeValue, afterValue = before.get("value"), after.get("value")
+    if beforeValue is not None and afterValue is not None and afterValue != beforeValue:
+        return "value_changed"
+    beforeToggle, afterToggle = before.get("toggled"), after.get("toggled")
+    if beforeToggle is not None and afterToggle is not None and afterToggle != beforeToggle:
+        return "toggle_changed"
+    if before.get("focused") is False and after.get("focused") is True:
+        return "focus_moved"
+    beforeWindows, afterWindows = before.get("windows"), after.get("windows")
+    if beforeWindows is not None and afterWindows is not None:
+        if set(afterWindows) - set(beforeWindows):
+            return "surface_opened"
+        if set(beforeWindows) - set(afterWindows):
+            return "window_closed"
+    return None
+
+
+_WITNESS_EVIDENCE = {
+    "value_changed": "value_readback",
+    "toggle_changed": "value_readback",
+}
 
 
 def _global_input_enabled() -> bool:
@@ -53,6 +117,12 @@ def is_available() -> bool:
 # 拿它当交互信号会让骨架折叠率归零；它只留在 _deliver_click 的递降链里当点击路径。
 _SKELETON_INTERACTIVE_KEYS = ("invokable", "togglable", "expandable", "settable")
 
+# 卡 C：表格坐标只对暴露对应 pattern 的控件类型探测（uiautomation 按 ControlType
+# 生成子类，基类 Control 上没有 GetGridItemPattern/GetGridPattern）。角色取
+# `_element_info` 归一化后的 role（ControlTypeName 去 Control 后缀再小写）。
+_GRID_ITEM_ROLES = frozenset({"dataitem", "listitem", "text", "table"})
+_GRID_CONTAINER_ROLES = frozenset({"table", "datagrid", "list"})
+
 
 def _skeleton_keep(el: Dict[str, Any]) -> bool:
     """骨架保留判定（AD-4）：结构根 / 有名元素 / 可交互元素留下，其余折叠。"""
@@ -77,11 +147,32 @@ class DesktopUIAManager:
 
     @staticmethod
     def _create_real_backend() -> Optional[Any]:
-        if not is_available():
+        """按平台选后端（Windows UIA / macOS AX / Linux AT-SPI）；不可用返 None。"""
+        detail = cu_platform.currentBackendAvailability()
+        if not detail.get("available"):
             return None
-        from neurova.computer_use.desktop_uia import UiautomationBackend
+        platform = cu_platform.desktopPlatform()
+        backend = None
+        try:
+            if platform == "windows":
+                from neurova.computer_use.desktop_uia import UiautomationBackend
 
-        return UiautomationBackend()
+                backend = UiautomationBackend()
+            elif platform == "macos":
+                from neurova.computer_use.backends_macos import MacAccessibilityBackend
+
+                backend = MacAccessibilityBackend()
+            elif platform == "linux":
+                from neurova.computer_use.backends_linux import AtspiBackend
+
+                backend = AtspiBackend()
+        except Exception as e:  # noqa: BLE001 - 依赖缺失/权限失败按后端不可用
+            logger.warning("桌面语义后端初始化失败（%s）：%s", platform, e)
+            return None
+        check = getattr(backend, "is_available", None) or getattr(backend, "available", None)
+        if backend is not None and callable(check) and check():
+            return backend
+        return None
 
     # ── 快照 ──────────────────────────────────────────
 
@@ -93,6 +184,7 @@ class DesktopUIAManager:
         root_index: Optional[int] = None,
         root_runtime_id: Optional[str] = None,
         skeleton: bool = False,
+        surface_hwnd: Optional[int] = None,
     ) -> Dict[str, Any]:
         """枚举窗口控件树（观察，无投递语义 → 不带 action_result）。
 
@@ -103,7 +195,7 @@ class DesktopUIAManager:
         密集树先看骨架再下钻。
         """
         if self._backend is None:
-            detail = availabilityDetail()
+            detail = cu_platform.currentBackendAvailability()
             return self._refused(
                 f"桌面语义后端不可用（当前平台={cu_platform.desktopPlatform()}）：{detail['reason']}",
                 "unsupported_method",
@@ -111,13 +203,21 @@ class DesktopUIAManager:
         max_nodes = max(int(max_nodes or DEFAULT_MAX_NODES), 1)
         max_depth = max(int(max_depth or DEFAULT_MAX_DEPTH), 1)
         with self._lock:
-            window = self._backend.get_window(window_title)
+            try:
+                if surface_hwnd is None:
+                    window = self._backend.get_window(window_title)
+                else:
+                    window = self._backend.get_window(window_title, surface_hwnd=int(surface_hwnd))
+            except Exception as e:  # noqa: BLE001 - 原生后端运行时失效按 backend_error
+                return self._refused(f"目标窗口解析失败: {e}", "backend_error")
             if not window:
-                return self._refused(
-                    f"未找到目标窗口（window_title={window_title!r}，缺省为前台窗口）", "ref_not_found"
+                target = (
+                    f"surface_hwnd={surface_hwnd}" if surface_hwnd is not None
+                    else f"window_title={window_title!r}"
                 )
+                return self._refused(f"未找到目标窗口（{target}，缺省为前台窗口）", "ref_not_found")
 
-            session_key = self._session_key(window_title, window)
+            session_key = self.sessionKey(window_title, surface_hwnd=surface_hwnd)
             root_element: Optional[Dict[str, Any]] = None
             if root_index is not None or root_runtime_id is not None:
                 session = self._sessions.get(session_key)
@@ -203,12 +303,54 @@ class DesktopUIAManager:
             if depth_truncated:
                 result["depth_truncated"] = True
                 result["observed_max_depth"] = observed_max_depth
+            if surface_hwnd is not None:
+                result["surface"] = {
+                    "hwnd": int(window.get("hwnd") or 0),
+                    "kind": window.get("kind") or "window",
+                    "title": str(window.get("title") or ""),
+                }
+            siblings = self._listSiblingSurfaces(window, exclude_hwnd=window.get("hwnd"))
+            if siblings:
+                result["surfaces"] = siblings
             if skeleton:
                 kept = [e for e in result["elements"] if _skeleton_keep(e)]
                 result["omitted_count"] = len(result["elements"]) - len(kept)
                 result["elements"] = kept
                 result["skeleton"] = True
             return result
+
+    def _listSiblingSurfaces(
+        self, window: Dict[str, Any], exclude_hwnd: Optional[int] = None
+    ) -> typing.List[Dict[str, Any]]:
+        """同进程的 surface 清单（菜单/popover/对话框；不含普通窗口与目标自身）。"""
+        listFn = getattr(self._backend, "list_surfaces", None)
+        if not callable(listFn):
+            return []
+        try:
+            pid = int(window.get("pid") or 0)
+        except (TypeError, ValueError):
+            pid = 0
+        if not pid:
+            return []
+        try:
+            rows = listFn(pid=pid) or []
+        except Exception as e:  # noqa: BLE001 - surface 清单是增强面，失败不毁快照
+            logger.debug("surface 清单读取失败（按空处置）: %s", e)
+            return []
+        out: typing.List[Dict[str, Any]] = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            try:
+                hwnd = int(row.get("hwnd") or 0)
+            except (TypeError, ValueError):
+                hwnd = 0
+            if exclude_hwnd is not None and hwnd == int(exclude_hwnd):
+                continue
+            if str(row.get("kind") or "window") == "window":
+                continue
+            out.append({k: v for k, v in row.items() if not str(k).startswith("_")})
+        return out
 
     # ── 窗口枚举（P2-6）────────────────────────────────
 
@@ -224,6 +366,91 @@ class DesktopUIAManager:
             return self._refused(f"窗口枚举失败: {e}", "backend_error")
         return {"success": True, "count": len(rows), "windows": rows}
 
+    # ── surface 等待（卡片 B）────────────────────────────
+
+    def wait_surface(
+        self,
+        kind: str,
+        window_title: Optional[str] = None,
+        pid: Optional[int] = None,
+        timeout_ms: int = 5000,
+    ) -> Dict[str, Any]:
+        """等待目标应用出现指定 surface（menu/popover/dialog/any）。
+
+        UIA 轮询，不做像素差分：菜单打开不一定改变画面（后台应用），像素等待会误判。
+        any = 任意非普通窗口的 surface。观察类结果不携带 action_result（除拒绝）。
+        """
+        if self._backend is None:
+            return self._refused("桌面语义后端不可用", "unsupported_method")
+        kindText = str(kind or "").strip().lower()
+        if kindText not in SURFACE_KINDS:
+            return self._refused(
+                f"surface kind 词表外: {kindText!r}（允许 {list(SURFACE_KINDS)}）",
+                "missing_params",
+            )
+        listFn = getattr(self._backend, "list_surfaces", None)
+        if not callable(listFn):
+            return self._refused("当前后端不支持 surface 枚举", "unsupported_method")
+
+        targetPid = pid
+        if targetPid is None:
+            try:
+                window = self._backend.get_window(window_title)
+            except Exception:  # noqa: BLE001 - 目标解析失败按未找到处置
+                window = None
+            if not window:
+                return self._refused(
+                    f"未找到目标窗口（window_title={window_title!r}）", "ref_not_found"
+                )
+            targetPid = window.get("pid")
+        try:
+            targetPid = int(targetPid)
+        except (TypeError, ValueError):
+            targetPid = 0
+        if not targetPid:
+            return self._refused("目标进程 pid 不可用，无法等待 surface", "ref_not_found")
+
+        try:
+            timeout = int(timeout_ms if timeout_ms is not None else 5000)
+        except (TypeError, ValueError):
+            timeout = 5000
+        timeout = min(max(timeout, 0), SURFACE_WAIT_TIMEOUT_MAX_MS)
+
+        startedAt = time.monotonic()
+        lastRows: typing.List[Dict[str, Any]] = []
+        while True:
+            try:
+                rows = listFn(pid=targetPid, kind=kindText) or []
+            except Exception as e:  # noqa: BLE001 - 单轮读失败不终止等待，按空轮处置
+                logger.debug("wait_surface 轮询失败: %s", e)
+                rows = []
+            lastRows = [dict(row) for row in rows if isinstance(row, dict)]
+            if kindText == "any":
+                lastRows = [
+                    row for row in lastRows if str(row.get("kind") or "window") != "window"
+                ]
+            if lastRows:
+                return {
+                    "success": True,
+                    "matched": True,
+                    "kind": kindText,
+                    "pid": targetPid,
+                    "surface": lastRows[0],
+                    "waited_ms": int((time.monotonic() - startedAt) * 1000),
+                }
+            elapsedMs = (time.monotonic() - startedAt) * 1000.0
+            if elapsedMs >= timeout:
+                return {
+                    "success": True,
+                    "matched": False,
+                    "wait_timed_out": True,
+                    "kind": kindText,
+                    "pid": targetPid,
+                    "surfaces": lastRows,
+                    "waited_ms": int(elapsedMs),
+                }
+            time.sleep(SURFACE_WAIT_POLL_S)
+
     # ── 点击（五级递降链）──────────────────────────────
 
     def click_element(
@@ -233,18 +460,25 @@ class DesktopUIAManager:
         window_title: Optional[str] = None,
         button: str = "left",
         generation: Optional[int] = None,
+        surface_hwnd: Optional[int] = None,
     ) -> Dict[str, Any]:
         if self._backend is None:
             return self._refused("桌面 UIA 层不可用", "unsupported_method")
         with self._lock:
-            session, err = self._lookup_session(window_title, generation)
+            session, err = self._lookup_session(window_title, generation, surface_hwnd)
             if err is not None:
                 return err
             element, err = self._lookup_element(session, index, runtime_id)
             if err is not None:
                 return err
+            element, err = self._ensureLiveControl(element, session)
+            if err is not None:
+                return err
 
-            action_result = self._deliver_click(element, button)
+            try:
+                action_result = self._deliver_click(element, button)
+            except Exception as e:  # noqa: BLE001 - 原生后端运行时失效按 backend_error
+                return self._refused(f"点击执行失败: {e}", "backend_error")
             result: Dict[str, Any]
             if action_result["effect"] == "refused":
                 result = {"success": False, "error": f"点击未能投递：{action_result['refusal_code']}"}
@@ -262,30 +496,77 @@ class DesktopUIAManager:
             return result
 
     def _deliver_click(self, element: Dict[str, Any], button: str) -> Dict[str, Any]:
-        """五级递降链：语义动作 → 消息直投 → 门控全局输入"""
-        backend = self._backend
-        evidence = ["delivery_ack"]
-        if element.get("invokable") and backend.invoke(element):
-            return ar.confirmed("uia", "background", evidence)
-        if element.get("togglable") and backend.toggle(element):
-            return ar.confirmed("uia", "background", evidence)
-        if element.get("expandable") and backend.expand(element):
-            return ar.confirmed("uia", "background", evidence)
-        if element.get("legacy_default") and backend.legacy_default(element):
-            return ar.confirmed("uia", "background", evidence)
+        """五级递降链：语义动作 → 消息直投 → 门控全局输入。
 
-        rect = element.get("rect")
-        if rect:
+        卡 A：投递成功后再读一次效果见证；读到才 confirmed，读不到诚实
+        unverifiable（delivery_ack 仍在，retry=reobserve）。见证只影响成功档，
+        拒绝路径仍是精确拒绝码。
+        """
+        backend = self._backend
+        before = self._readEffectState(element)
+        semanticRoute = _semanticRoute()
+        route = delivery = None
+        if element.get("invokable") and backend.invoke(element):
+            route, delivery = semanticRoute, "background"
+        elif element.get("togglable") and backend.toggle(element):
+            route, delivery = semanticRoute, "background"
+        elif element.get("expandable") and backend.expand(element):
+            route, delivery = semanticRoute, "background"
+        elif element.get("legacy_default") and backend.legacy_default(element):
+            route, delivery = semanticRoute, "background"
+        else:
+            rect = element.get("rect")
+            if not rect:
+                return ar.refused(semanticRoute, "background_unavailable")
             if backend.post_click(element, button):
-                return ar.confirmed("app_post", "background", evidence)
-            if _global_input_enabled() and backend.global_click(element, button):
-                return ar.confirmed("global_input", "foreground", evidence)
-            return ar.refused(
-                "uia",
-                "background_unavailable",
-                escalation={"target": "pixel", "reason": "route_unavailable"},
-            )
-        return ar.refused("uia", "background_unavailable")
+                route, delivery = "app_post", "background"
+            elif _global_input_enabled() and backend.global_click(element, button):
+                route, delivery = "global_input", "foreground"
+            else:
+                return ar.refused(
+                    semanticRoute,
+                    "background_unavailable",
+                    escalation={"target": "pixel", "reason": "route_unavailable"},
+                )
+
+        witness = self._observeEffectWitness(element, before)
+        if witness:
+            evidence = _WITNESS_EVIDENCE.get(witness, "window_change")
+            return ar.confirmed(route, delivery, [evidence])
+        return ar.build(
+            route,
+            "unverifiable",
+            delivery=delivery,
+            evidence=["delivery_ack"],
+            retry="reobserve",
+        )
+
+    def _readEffectState(self, element: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """读元素的效果见证状态；后端不支持/读数异常 → None（不臆造见证）。"""
+        readFn = getattr(self._backend, "read_effect_state", None)
+        if not callable(readFn):
+            return None
+        try:
+            return readFn(element)
+        except Exception as e:  # noqa: BLE001 - 见证读取失败按无见证处置
+            logger.debug("效果见证读取失败（按不可判定处置）: %s", e)
+            return None
+
+    def _observeEffectWitness(
+        self, element: Dict[str, Any], before: Optional[Dict[str, Any]]
+    ) -> Optional[str]:
+        """动作后短轮询读见证（上限 EFFECT_WITNESS_TIMEOUT_S，不阻断投递）。"""
+        if before is None:
+            return None
+        startedAt = time.monotonic()
+        while True:
+            witness = _effectWitness(before, self._readEffectState(element))
+            if witness:
+                return witness
+            elapsed = time.monotonic() - startedAt
+            if elapsed >= EFFECT_WITNESS_TIMEOUT_S:
+                return None
+            time.sleep(min(EFFECT_WITNESS_POLL_S, EFFECT_WITNESS_TIMEOUT_S - elapsed))
 
     # ── 赋值（ValuePattern 优先）──────────────────────
 
@@ -296,21 +577,29 @@ class DesktopUIAManager:
         runtime_id: Optional[str] = None,
         window_title: Optional[str] = None,
         generation: Optional[int] = None,
+        surface_hwnd: Optional[int] = None,
     ) -> Dict[str, Any]:
         if self._backend is None:
             return self._refused("桌面 UIA 层不可用", "unsupported_method")
         if value is None:
             return self._refused("缺少 value 参数", "missing_params")
         with self._lock:
-            session, err = self._lookup_session(window_title, generation)
+            session, err = self._lookup_session(window_title, generation, surface_hwnd)
             if err is not None:
                 return err
             element, err = self._lookup_element(session, index, runtime_id)
             if err is not None:
                 return err
+            element, err = self._ensureLiveControl(element, session)
+            if err is not None:
+                return err
 
             if element.get("settable"):
-                readback = self._backend.set_value(element, str(value))
+                try:
+                    readback = self._backend.set_value(element, str(value))
+                except Exception as e:  # noqa: BLE001 - 原生后端运行时失效按不可写处置
+                    logger.debug("控件赋值失败（按不可写处置）: %s", e)
+                    readback = None
                 if readback is not None:
                     session["generation"] += 1
                     return {
@@ -318,7 +607,7 @@ class DesktopUIAManager:
                         "index": element.get("index"),
                         "value_readback": readback,
                         "generation": session["generation"],
-                        "action_result": ar.confirmed("uia", "background", ["value_readback"]),
+                        "action_result": ar.confirmed(_semanticRoute(), "background", ["value_readback"]),
                     }
 
             if _global_input_enabled():
@@ -361,24 +650,101 @@ class DesktopUIAManager:
             "success": True,
             "runtime_id": element.get("runtime_id"),
             "value_readback": readback,
-            "action_result": ar.confirmed("uia", "background", ["value_readback"]),
+            "action_result": ar.confirmed(_semanticRoute(), "background", ["value_readback"]),
         }
 
     # ── 会话/元素查找 ─────────────────────────────────
 
     @staticmethod
-    def _session_key(window_title: Optional[str], window: Dict[str, Any]) -> str:
-        """快照会话键：显式标题按标题存取；缺省（前台）固定 __foreground__，
-        与 _lookup_session 的取键逻辑严格对齐"""
+    def sessionKey(
+        window_title: Optional[str] = None,
+        surface_hwnd: Optional[int] = None,
+    ) -> str:
+        """快照会话键（唯一事实源）：surface > 标题 > 前台。
+
+        CLI 持久化与 manager 内存会话共用这一份取键逻辑；调用方不要另拼字符串。
+        """
+        if surface_hwnd is not None:
+            return f"surface:{int(surface_hwnd)}"
         if window_title:
             return f"win:{window_title.strip().lower()}"
         return "__foreground__"
 
+    def exportSession(
+        self,
+        window_title: Optional[str] = None,
+        surface_hwnd: Optional[int] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """导出可持久化的快照会话（剥掉 _control 等 COM 句柄，JSON 可序列化）。
+
+        供 CLI 跨进程恢复；返回 None 表示当前进程没有该键的会话。
+        """
+        with self._lock:
+            key = self.sessionKey(window_title, surface_hwnd=surface_hwnd)
+            session = self._sessions.get(key)
+            if session is None:
+                return None
+            return {
+                "schema": CLI_SESSION_SCHEMA,
+                "session_key": key,
+                "generation": int(session.get("generation") or 1),
+                "window": {
+                    k: v for k, v in (session.get("window") or {}).items()
+                    if not str(k).startswith("_")
+                },
+                "elements": [
+                    {k: v for k, v in el.items() if not str(k).startswith("_")}
+                    for el in (session.get("elements") or [])
+                    if isinstance(el, dict)
+                ],
+            }
+
+    def importSession(self, payload: Any) -> bool:
+        """导入持久化会话（元素无 _control）；动作前由 _ensureLiveControl 重解析。
+
+        只接受本模块导出形态：schema/键名/类型不符一律拒绝（不猜、不修补）。
+        """
+        if not isinstance(payload, dict):
+            return False
+        if int(payload.get("schema") or 0) != CLI_SESSION_SCHEMA:
+            return False
+        key = str(payload.get("session_key") or "")
+        if not key:
+            return False
+        try:
+            generation = int(payload.get("generation") or 1)
+        except (TypeError, ValueError):
+            return False
+        window = payload.get("window")
+        elements = payload.get("elements")
+        if not isinstance(window, dict) or not isinstance(elements, list):
+            return False
+        normalized = [
+            {k: v for k, v in el.items() if not str(k).startswith("_")}
+            for el in elements
+            if isinstance(el, dict)
+        ]
+        if not normalized:
+            return False
+        with self._lock:
+            self._sessions[key] = {
+                "generation": max(generation, 1),
+                "window": dict(window),
+                "elements": normalized,
+                "restored": True,  # 来自磁盘：元素无 COM 句柄，动作前必须重解析
+            }
+        return True
+
     def _lookup_session(
-        self, window_title: Optional[str], generation: Optional[int]
+        self,
+        window_title: Optional[str],
+        generation: Optional[int],
+        surface_hwnd: Optional[int] = None,
     ) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
-        if window_title:
-            for key in (f"win:{window_title.strip().lower()}", "__foreground__"):
+        if surface_hwnd is not None:
+            session = self._sessions.get(self.sessionKey(surface_hwnd=surface_hwnd))
+        elif window_title:
+            for key in (self.sessionKey(window_title), "__foreground__"):
                 if key in self._sessions:
                     session = self._sessions[key]
                     break
@@ -409,7 +775,7 @@ class DesktopUIAManager:
         if index is None and runtime_id is None:
             return None, ar.attach(
                 {"success": False, "error": "缺少 index 或 runtime_id（来自快照事实）"},
-                ar.refused("uia", "missing_params"),
+                ar.refused(_semanticRoute(), "missing_params"),
             )
         for el in elements:
             if runtime_id is not None and str(el.get("runtime_id")) == str(runtime_id):
@@ -423,12 +789,106 @@ class DesktopUIAManager:
                 return elements[idx], None
         return None, ar.attach(
             {"success": False, "error": f"快照中不存在该元素（index={index}, runtime_id={runtime_id}）"},
-            ar.refused("uia", "ref_not_found"),
+            ar.refused(_semanticRoute(), "ref_not_found"),
         )
 
     @staticmethod
+    def _rectTuple(rect: Any) -> Optional[Tuple[int, int, int, int]]:
+        if not isinstance(rect, (list, tuple)) or len(rect) != 4:
+            return None
+        try:
+            return tuple(int(v) for v in rect)  # type: ignore[return-value]
+        except (TypeError, ValueError):
+            return None
+
+    def _ensureLiveControl(
+        self,
+        element: Dict[str, Any],
+        session: Dict[str, Any],
+    ) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+        """持久化会话元素（无 _control）→ 实时树重解析出可投递控件。
+
+        唯一性纪律：runtime_id 命中唯一才用；否则按 role+name+rect 兜底，
+        多候选拒绝（ambiguous_ref），零候选拒绝（ref_not_found）。绝不猜。
+        """
+        if not session.get("restored") or element.get("_control") is not None:
+            return element, None
+        backend = self._backend
+        window = session.get("window") or {}
+        try:
+            hwnd = int(window.get("hwnd") or 0)
+        except (TypeError, ValueError):
+            hwnd = 0
+
+        liveWindow = None
+        try:
+            title = str(window.get("title") or "")
+            if hwnd:
+                try:
+                    # 有 hwnd 就按 hwnd 钉死身份：找不到即窗口已关，不回退按标题
+                    # 匹配（同标题的新窗口不能继承旧快照事实）。
+                    liveWindow = backend.get_window(None, surface_hwnd=hwnd)
+                except TypeError:
+                    # 旧式后端只有 get_window(window_title)；按标题兜底
+                    liveWindow = backend.get_window(title) if title else None
+            elif title:
+                liveWindow = backend.get_window(title)
+        except Exception as e:  # noqa: BLE001 - 窗口已关/不可达按过期处置
+            logger.debug("快照恢复：目标窗口解析失败（%s）", e)
+            liveWindow = None
+        if not liveWindow:
+            return None, self._refused(
+                "快照对应的窗口/surface 已关闭——请重新 computer_dom_snapshot", "stale_generation"
+            )
+
+        try:
+            liveElements, _stats = backend.walk(liveWindow, RESUME_MAX_NODES, RESUME_MAX_DEPTH)
+        except Exception as e:  # noqa: BLE001
+            return None, self._refused(f"快照恢复时控件树枚举失败: {e}", "backend_error")
+
+        runtime_id = element.get("runtime_id")
+        liveElement = None
+        if runtime_id is not None:
+            matches = [
+                el for el in liveElements
+                if str(el.get("runtime_id")) == str(runtime_id)
+            ]
+            if len(matches) == 1:
+                liveElement = matches[0]
+            elif len(matches) > 1:
+                return None, self._refused(
+                    "快照元素在实时树中不唯一（runtime_id 重复）——请重新快照", "ambiguous_ref"
+                )
+
+        if liveElement is None:
+            targetRole = str(element.get("role") or "")
+            targetName = str(element.get("name") or "")
+            targetRect = self._rectTuple(element.get("rect"))
+            candidates = [
+                el for el in liveElements
+                if str(el.get("role") or "") == targetRole
+                and str(el.get("name") or "") == targetName
+                and self._rectTuple(el.get("rect")) == targetRect
+            ]
+            if len(candidates) == 1:
+                liveElement = candidates[0]
+            elif len(candidates) > 1:
+                return None, self._refused(
+                    "快照元素在实时树中匹配到多个候选——请重新快照", "ambiguous_ref"
+                )
+            else:
+                return None, self._refused(
+                    "快照元素已不存在（界面已变化）——请重新 computer_dom_snapshot",
+                    "ref_not_found",
+                )
+
+        liveElement = dict(liveElement)
+        liveElement["index"] = element.get("index")
+        return liveElement, None
+
+    @staticmethod
     def _refused(message: str, refusal_code: str) -> Dict[str, Any]:
-        return ar.attach({"success": False, "error": message}, ar.refused("uia", refusal_code))
+        return ar.attach({"success": False, "error": message}, ar.refused(_semanticRoute(), refusal_code))
 
 
 class UiautomationBackend:
@@ -458,6 +918,10 @@ class UiautomationBackend:
     def available(self) -> bool:
         return is_available()
 
+    def is_available(self) -> bool:
+        """跨平台 backend 统一口（与 macOS/Linux 后端同面；manager 选后端读本口）。"""
+        return self.available()
+
     def get_focused_editable(self) -> Optional[Dict[str, Any]]:
         """当前焦点控件（仅当其为 ValuePattern 可写元素时返回元素事实）"""
         try:
@@ -473,10 +937,21 @@ class UiautomationBackend:
             logger.debug("focused editable 探测失败: %s", e)
         return None
 
-    def get_window(self, window_title: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    def get_window(
+        self,
+        window_title: Optional[str] = None,
+        surface_hwnd: Optional[int] = None,
+    ) -> Optional[Dict[str, Any]]:
         try:
             import uiautomation as auto
 
+            if surface_hwnd is not None:
+                want = int(surface_hwnd)
+                for child in auto.GetRootControl().GetChildren():
+                    info = self._window_info(child)
+                    if info and int(info.get("hwnd") or 0) == want:
+                        return info
+                return None
             if window_title:
                 needle = window_title.strip().lower()
                 for child in auto.GetRootControl().GetChildren():
@@ -556,12 +1031,104 @@ class UiautomationBackend:
             rows.append({
                 "title": str(info.get("title") or ""),
                 "class_name": class_name,
+                "kind": info.get("kind") or "window",
+                "owned_by": int(info.get("owned_by") or 0),
                 "pid": int(info.get("pid") or 0),
                 "hwnd": hwnd,
                 "rect": {"x": rect[0], "y": rect[1], "w": rect[2], "h": rect[3]},
                 "focused": bool(hwnd and hwnd == focused_hwnd),
             })
         return rows
+
+    def list_surfaces(self, pid: Optional[int] = None, kind: Optional[str] = None) -> list:
+        """枚举顶层 surface（菜单/popover/对话框/窗口），可按进程与种类收窄。
+
+        与 list_windows 同源（GetRootControl 子树 + _window_info）：kind 由
+        Win32 窗口类与扩展样式判定，不另做 UIA 类型推断。
+        """
+        import uiautomation as auto
+
+        rows: list = []
+        for child in auto.GetRootControl().GetChildren():
+            info = self._window_info(child)
+            if not info:
+                continue
+            rowPid = int(info.get("pid") or 0)
+            if pid is not None and rowPid != int(pid):
+                continue
+            rowKind = str(info.get("kind") or "window")
+            if kind and kind != "any" and rowKind != kind:
+                continue
+            if kind == "any" and rowKind == "window":
+                continue
+            rows.append({k: v for k, v in info.items() if not str(k).startswith("_")})
+        return rows
+
+    def read_effect_state(self, element: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """动作效果见证读数：存活/值/开关/焦点/同进程顶层窗口集。
+
+        任何单轴读取失败按 None 处置（不可判定），绝不用默认值伪造见证。
+        """
+        ctrl = element.get("_control")
+        if ctrl is None:
+            return None
+        state: Dict[str, Any] = {
+            "alive": None,
+            "value": None,
+            "toggled": None,
+            "focused": False,
+            "pid": 0,
+            "windows": None,
+        }
+        try:
+            state["pid"] = int(ctrl.ProcessId or 0)
+        except Exception:  # noqa: BLE001 - 进程号读不到不影响其它轴
+            state["pid"] = 0
+        try:
+            state["alive"] = bool(ctrl.Exists(0, 0))
+        except Exception:  # noqa: BLE001 - 存活不可判定（None）≠ 已消失
+            state["alive"] = None
+        if element.get("settable"):
+            try:
+                state["value"] = ctrl.GetValuePattern().Value
+            except Exception:  # noqa: BLE001
+                pass
+        if element.get("togglable"):
+            try:
+                state["toggled"] = int(ctrl.GetTogglePattern().ToggleState)
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            state["focused"] = bool(ctrl.HasKeyboardFocus)
+        except Exception:  # noqa: BLE001
+            state["focused"] = False
+        if state["pid"]:
+            state["windows"] = self._toplevelHwndsForPid(state["pid"])
+        return state
+
+    @staticmethod
+    def _toplevelHwndsForPid(pid: int) -> Optional[tuple]:
+        """同进程可见顶层窗口 hwnd 集（EnumWindows，轻量；失败返回 None）。"""
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            user32 = ctypes.windll.user32
+            found: list = []
+
+            @ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+            def visit(hwnd: int, _lparam: int) -> bool:
+                procId = wintypes.DWORD()
+                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(procId))
+                if procId.value == int(pid) and user32.IsWindowVisible(hwnd):
+                    found.append(int(hwnd))
+                return True
+
+            user32.EnumWindows(visit, 0)
+            return tuple(sorted(set(found)))
+        except Exception as e:  # noqa: BLE001 - 见证窗口轴失败按不可判定处置
+            logger.debug("顶层窗口集读取失败（按不可判定处置）: %s", e)
+            return None
 
     # ── 语义动作（元素 dict 携带 _control）──────────
 
@@ -679,17 +1246,65 @@ class UiautomationBackend:
     def _window_info(self, ctrl: Any) -> Optional[Dict[str, Any]]:
         try:
             rect = ctrl.BoundingRectangle
+            hwnd = int(ctrl.NativeWindowHandle or 0)
+            try:
+                class_name = str(ctrl.ClassName or "")
+            except Exception:  # noqa: BLE001 - 类名读不到不影响窗口事实
+                class_name = ""
             info = {
                 "title": str(ctrl.Name or ""),
                 "rect": (int(rect.left), int(rect.top), int(rect.right - rect.left), int(rect.bottom - rect.top)),
                 "pid": int(ctrl.ProcessId or 0),
-                "hwnd": int(ctrl.NativeWindowHandle or 0),
+                "hwnd": hwnd,
+                "class_name": class_name,
+                "kind": self._windowKind(class_name, hwnd),
+                "owned_by": self._ownerHwnd(hwnd),
                 "_control": ctrl,
             }
             return info
         except Exception as e:
             logger.debug("UIA 窗口信息读取失败: %s", e)
             return None
+
+    @staticmethod
+    def _windowKind(class_name: str, hwnd: int) -> str:
+        """Win32 层 surface 分类：菜单/对话框/工具窗口(popover)/普通窗口。
+
+        菜单与对话框按窗口类名（#32768/#32770）判定；popover 取 WS_EX_TOOLWINDOW
+        或存在 owner 的顶层窗口。UIA 控件类型不参与——同一类名跨应用稳定。
+        """
+        if class_name == "#32768":
+            return "menu"
+        if class_name == "#32770":
+            return "dialog"
+        if not hwnd:
+            return "window"
+        try:
+            import ctypes
+
+            user32 = ctypes.windll.user32
+            GWL_EXSTYLE = -20
+            WS_EX_TOOLWINDOW = 0x80
+            GW_OWNER = 4
+            exStyle = int(user32.GetWindowLongW(int(hwnd), GWL_EXSTYLE) or 0)
+            if exStyle & WS_EX_TOOLWINDOW:
+                return "popover"
+            if int(user32.GetWindow(int(hwnd), GW_OWNER) or 0):
+                return "popover"
+        except Exception as e:  # noqa: BLE001 - 分类失败按普通窗口处置
+            logger.debug("surface 分类失败（按 window 处置）: %s", e)
+        return "window"
+
+    @staticmethod
+    def _ownerHwnd(hwnd: int) -> int:
+        if not hwnd:
+            return 0
+        try:
+            import ctypes
+
+            return int(ctypes.windll.user32.GetWindow(int(hwnd), 4) or 0)
+        except Exception:  # noqa: BLE001
+            return 0
 
     def _element_info(self, ctrl: Any) -> Optional[Dict[str, Any]]:
         try:
@@ -724,7 +1339,7 @@ class UiautomationBackend:
             except Exception:
                 runtime_id = None
 
-            return {
+            element = {
                 "role": role,
                 "name": str(ctrl.Name or ""),
                 "rect": rect,
@@ -736,7 +1351,55 @@ class UiautomationBackend:
                 "hwnd": self._safe_hwnd(ctrl),
                 "_control": ctrl,
             }
+            # 卡 C：表格坐标（只对可能暴露 pattern 的角色探测；取不到就不加键）
+            if role in _GRID_ITEM_ROLES:
+                grid = self._readGridItemPattern(ctrl)
+                if grid:
+                    element["grid"] = grid
+            if role in _GRID_CONTAINER_ROLES:
+                table = self._readGridPattern(ctrl)
+                if table:
+                    element["table"] = table
+            return element
         except Exception:
+            return None
+
+    @staticmethod
+    def _readGridItemPattern(ctrl: Any) -> Optional[Dict[str, int]]:
+        """GridItem 坐标（行/列从 0 起；span 缺省按 1 记）；不可用返回 None。"""
+        getter = getattr(ctrl, "GetGridItemPattern", None)
+        if getter is None:
+            return None
+        try:
+            pattern = getter()
+            if pattern is None:
+                return None
+            return {
+                "row": int(pattern.Row),
+                "column": int(pattern.Column),
+                "row_span": int(pattern.RowSpan),
+                "column_span": int(pattern.ColumnSpan),
+            }
+        except Exception as e:  # noqa: BLE001 - 坐标是增强面，失败不加键、不毁快照
+            logger.debug("GridItem 坐标读取失败: %s", e)
+            return None
+
+    @staticmethod
+    def _readGridPattern(ctrl: Any) -> Optional[Dict[str, int]]:
+        """表格尺寸（行数/列数）；只有 GridPattern 暴露计数，TablePattern 不含。"""
+        getter = getattr(ctrl, "GetGridPattern", None)
+        if getter is None:
+            return None
+        try:
+            pattern = getter()
+            if pattern is None:
+                return None
+            return {
+                "row_count": int(pattern.RowCount),
+                "column_count": int(pattern.ColumnCount),
+            }
+        except Exception as e:  # noqa: BLE001
+            logger.debug("Grid 表格尺寸读取失败: %s", e)
             return None
 
     @staticmethod

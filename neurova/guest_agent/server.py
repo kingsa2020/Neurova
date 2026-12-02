@@ -99,6 +99,12 @@ def create_app(manager: Any = None, uia_manager: Any = None, token: Optional[str
                 )
             if kind in ("dom_snapshot", "click_element", "set_value"):
                 return await asyncio.to_thread(_uia_action, kind, p, _uia_mgr())
+            if kind == "wait_surface":
+                return await asyncio.to_thread(
+                    _uia_mgr().wait_surface,
+                    p.get("kind"), p.get("window_title"), p.get("pid"),
+                    int(p.get("timeout_ms") or 5000),
+                )
             if kind == "list_windows":
                 return await asyncio.to_thread(
                     _uia_mgr().list_windows, int(p.get("limit") or 50)
@@ -136,14 +142,16 @@ def _uia_action(kind: str, p: Dict[str, Any], mgr: Any) -> Dict[str, Any]:
             root_index=p.get("root_index"),
             root_runtime_id=p.get("root_runtime_id"),
             skeleton=p.get("skeleton") or False,
+            surface_hwnd=p.get("surface_hwnd"),
         )
     if kind == "click_element":
         return mgr.click_element(
             p.get("index"), p.get("runtime_id"), p.get("window_title"),
-            p.get("button", "left"), gen,
+            p.get("button", "left"), gen, p.get("surface_hwnd"),
         )
     return mgr.set_value(
         p.get("value"), p.get("index"), p.get("runtime_id"), p.get("window_title"), gen,
+        p.get("surface_hwnd"),
     )
 
 

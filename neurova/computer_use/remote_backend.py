@@ -53,24 +53,34 @@ class RemoteComputerUseManager:
         root_index=None,
         root_runtime_id=None,
         skeleton=False,
+        surface_hwnd=None,
     ) -> Dict[str, Any]:
         # 与本地 DesktopUIAManager.snapshot 同签名（wire kind 仍为 dom_snapshot）
         return self._client.action("dom_snapshot", {
             "window_title": window_title, "max_nodes": max_nodes, "max_depth": max_depth,
             "root_index": root_index, "root_runtime_id": root_runtime_id,
-            "skeleton": skeleton,
+            "skeleton": skeleton, "surface_hwnd": surface_hwnd,
         })
 
-    def click_element(self, index=None, runtime_id=None, window_title=None, button="left", generation=None) -> Dict[str, Any]:
+    def click_element(self, index=None, runtime_id=None, window_title=None, button="left",
+                      generation=None, surface_hwnd=None) -> Dict[str, Any]:
         return self._client.action("click_element", {
             "index": index, "runtime_id": runtime_id, "window_title": window_title,
-            "button": button, "generation": generation,
+            "button": button, "generation": generation, "surface_hwnd": surface_hwnd,
         })
 
-    def set_value(self, value, index=None, runtime_id=None, window_title=None, generation=None) -> Dict[str, Any]:
+    def set_value(self, value, index=None, runtime_id=None, window_title=None,
+                  generation=None, surface_hwnd=None) -> Dict[str, Any]:
         return self._client.action("set_value", {
             "value": value, "index": index, "runtime_id": runtime_id,
             "window_title": window_title, "generation": generation,
+            "surface_hwnd": surface_hwnd,
+        })
+
+    def wait_surface(self, kind, window_title=None, pid=None, timeout_ms=5000) -> Dict[str, Any]:
+        """等待来宾桌面 surface（与本地 DesktopUIAManager.wait_surface 同签名）"""
+        return self._client.action("wait_surface", {
+            "kind": kind, "window_title": window_title, "pid": pid, "timeout_ms": timeout_ms,
         })
 
     def list_windows(self, limit: int = 50) -> Dict[str, Any]:

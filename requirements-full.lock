@@ -500,12 +500,26 @@ pynndescent==0.7.0
 pyobjc-core==12.2.2 ; sys_platform == 'darwin'
     # via
     #   pyautogui
+    #   pyobjc-framework-applicationservices
     #   pyobjc-framework-cocoa
+    #   pyobjc-framework-coretext
     #   pyobjc-framework-quartz
+pyobjc-framework-applicationservices==12.2.2 ; sys_platform == 'darwin'
+    # via -r requirements.txt
 pyobjc-framework-cocoa==12.2.2 ; sys_platform == 'darwin'
-    # via pyobjc-framework-quartz
+    # via
+    #   -r requirements.txt
+    #   pyobjc-framework-applicationservices
+    #   pyobjc-framework-coretext
+    #   pyobjc-framework-quartz
+pyobjc-framework-coretext==12.2.2 ; sys_platform == 'darwin'
+    # via pyobjc-framework-applicationservices
 pyobjc-framework-quartz==12.2.2 ; sys_platform == 'darwin'
-    # via pyautogui
+    # via
+    #   -r requirements.txt
+    #   pyautogui
+    #   pyobjc-framework-applicationservices
+    #   pyobjc-framework-coretext
 pyparsing==3.3.3
     # via rdflib
 pypdf==6.21.4

@@ -59,6 +59,14 @@ EXPECTED_NON_REPRODUCIBLE = {
     # 环境自举：装内核是环境变更，重放会再改环境
     "browser_install",
     "computer_som_snapshot", "computer_dom_snapshot",
+    # P0-1/P0-2：OCR 观察/验证取瞬时画面；按文本点击与备选重试制造新桌面副作用
+    "computer_read_text", "computer_find_element", "computer_assert_text_present",
+    "computer_verify", "computer_click_text", "computer_retry_alternative",
+    # P1-2：会话开关/切换重放会再领一台/再切一次绑定（list 是只读，保持可重放）
+    "computer_remote_open", "computer_remote_select", "computer_remote_clear",
+    "computer_remote_close",
+    # P2 录制：start/stop 改进程内录制态，stop 产出新草稿
+    "computer_record_workflow",
     # P0-3 会话式 shell：进程输出不可重放（重跑时系统状态已变）
     "exec_command", "write_stdin",
     # 多步编排：内层步进可能含任意写操作，重放制造新变更

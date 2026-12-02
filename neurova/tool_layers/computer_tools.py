@@ -3,6 +3,7 @@
 import asyncio
 import json
 import threading
+import time
 from collections import OrderedDict
 from datetime import datetime
 from typing import Any, Dict, Optional, Tuple
@@ -25,6 +26,23 @@ COMPUTER_USE_TOOLS = frozenset(
     {
         "computer_screenshot",
         "computer_wait",
+        "computer_wait_surface",
+        "computer_wait_element",
+        "computer_read_text",
+        "computer_find_element",
+        "computer_click_text",
+        "computer_wait_text",
+        "computer_assert_text_present",
+        "computer_verify",
+        "computer_retry_alternative",
+        "computer_history",
+        "computer_failure_memory",
+        "computer_remote_open",
+        "computer_remote_list",
+        "computer_remote_select",
+        "computer_remote_clear",
+        "computer_remote_close",
+        "computer_record_workflow",
         "computer_click",
         "computer_type",
         "computer_scroll",
@@ -88,6 +106,8 @@ _PERCEPTION_SNAPSHOT_TOOLS = frozenset(
         "computer_dom_snapshot",
         "computer_som_snapshot",
         "browser_dom_snapshot",
+        "computer_read_text",
+        "computer_verify",
     }
 )
 
@@ -127,16 +147,37 @@ ACTION_REFRESH_DELAY_SECONDS = 0.5  # 等待 UI 渲染出动作效果后再补�
 
 _COMPUTER_TOOL_PARAM_KEYS: Dict[str, frozenset] = {
     "computer_screenshot": frozenset(),
-    "computer_wait": frozenset({"condition", "stable_ms", "timeout_ms", "region", "poll_interval_ms"}),
+        "computer_wait": frozenset({"condition", "stable_ms", "timeout_ms", "region", "poll_interval_ms"}),
+        "computer_wait_surface": frozenset({"kind", "window_title", "pid", "timeout_ms"}),
+        "computer_wait_element": frozenset({"role", "name", "exact", "ignore_case", "expect",
+                                            "window_title", "timeout_ms", "poll_interval_ms"}),
+    "computer_read_text": frozenset(),
+    "computer_find_element": frozenset({"text", "exact", "ignore_case", "limit"}),
+    "computer_click_text": frozenset({"text", "exact", "ignore_case", "match_index", "button"}),
+    "computer_wait_text": frozenset({"text", "expect", "exact", "ignore_case",
+                                     "timeout_ms", "poll_interval_ms"}),
+    "computer_assert_text_present": frozenset({"text", "exact", "ignore_case"}),
+    "computer_verify": frozenset({"conditions", "window_title", "timeout_ms", "poll_interval_ms"}),
+    "computer_retry_alternative": frozenset({"attempts", "success_conditions", "verify_timeout_ms"}),
+    "computer_history": frozenset({"tool", "agent_id", "session_id", "since_seconds",
+                                    "success", "needs_human", "limit"}),
+    "computer_failure_memory": frozenset({"agent_id", "session_id", "since_seconds",
+                                          "scan_limit", "limit"}),
+    "computer_remote_open": frozenset(),
+    "computer_remote_list": frozenset(),
+    "computer_remote_select": frozenset({"session_id"}),
+    "computer_remote_clear": frozenset(),
+    "computer_remote_close": frozenset({"session_id"}),
+    "computer_record_workflow": frozenset({"action", "name", "limit"}),
     "computer_click": frozenset({"x", "y", "button", "frame_id", "operation_id"}),
     "computer_type": frozenset({"text", "interval", "operation_id"}),
     "computer_scroll": frozenset({"scroll_x", "scroll_y", "x", "y", "operation_id"}),
     "computer_shell": frozenset({"command", "operation_id"}),
     "computer_dom_snapshot": frozenset(
-        {"window_title", "max_nodes", "max_depth", "root_index", "root_runtime_id", "skeleton"}
+        {"window_title", "max_nodes", "max_depth", "root_index", "root_runtime_id", "skeleton", "surface_hwnd"}
     ),
-    "computer_click_element": frozenset({"index", "runtime_id", "window_title", "button", "generation"}),
-    "computer_set_value": frozenset({"value", "index", "runtime_id", "window_title", "generation"}),
+    "computer_click_element": frozenset({"index", "runtime_id", "window_title", "button", "generation", "surface_hwnd"}),
+    "computer_set_value": frozenset({"value", "index", "runtime_id", "window_title", "generation", "surface_hwnd"}),
     "computer_som_snapshot": frozenset(),
     "computer_click_mark": frozenset({"index", "button", "frame_id"}),
     "computer_point_at": frozenset({"target_description", "window_title"}),
@@ -187,7 +228,7 @@ _BUTTON_ALIASES = {
     "primary": "left", "secondary": "right", "middle_button": "middle",
 }
 
-_INT_KEYS = frozenset({"scroll_x", "scroll_y", "max_nodes", "max_depth", "generation", "index", "offset", "chunk_size", "ms", "delay", "repeat"})
+_INT_KEYS = frozenset({"scroll_x", "scroll_y", "max_nodes", "max_depth", "generation", "index", "offset", "chunk_size", "ms", "delay", "repeat", "surface_hwnd", "pid", "timeout_ms", "poll_interval_ms", "limit", "match_index", "verify_timeout_ms", "since_seconds", "scan_limit"})
 _FLOAT_KEYS = frozenset({"x", "y", "interval", "start_x", "start_y", "end_x", "end_y", "duration"})
 
 
@@ -243,7 +284,42 @@ def describe_computer_action(tool_name: str, params: Dict) -> str:
         cmd = str(params.get("command", ""))
         return f"执行命令 {cmd[:60]}{'…' if len(cmd) > 60 else ''}"
     if tool_name == "computer_dom_snapshot":
-        return "获取桌面控件树快照"
+        target = params.get("surface_hwnd")
+        return f"获取桌面控件树快照（surface {target}）" if target else "获取桌面控件树快照"
+    if tool_name == "computer_wait_surface":
+        return f"等待 {params.get('kind', '?')} surface 出现"
+    if tool_name == "computer_wait_element":
+        return f"等待控件 {params.get('role', '')}「{str(params.get('name', ''))[:30]}」"
+    if tool_name == "computer_read_text":
+        return "读取屏幕文本（OCR）"
+    if tool_name == "computer_find_element":
+        return f"按文本找屏幕元素「{str(params.get('text', ''))[:30]}」"
+    if tool_name == "computer_click_text":
+        return f"点击屏幕文本「{str(params.get('text', ''))[:30]}」"
+    if tool_name == "computer_wait_text":
+        return f"等待文本「{str(params.get('text', ''))[:30]}」{params.get('expect', 'present')}"
+    if tool_name == "computer_assert_text_present":
+        return f"断言文本「{str(params.get('text', ''))[:30]}」在场"
+    if tool_name == "computer_verify":
+        return "验证屏幕条件"
+    if tool_name == "computer_retry_alternative":
+        return "备选动作逐个尝试并验证"
+    if tool_name == "computer_history":
+        return "读取桌面动作历史"
+    if tool_name == "computer_failure_memory":
+        return "读取 CUA 失败记忆"
+    if tool_name == "computer_remote_open":
+        return "打开远程桌面会话"
+    if tool_name == "computer_remote_list":
+        return "列出远程桌面会话"
+    if tool_name == "computer_remote_select":
+        return f"切换到远程会话 {params.get('session_id', '?')}"
+    if tool_name == "computer_remote_clear":
+        return "解除远程会话绑定"
+    if tool_name == "computer_remote_close":
+        return f"关闭远程会话 {params.get('session_id', '?')}"
+    if tool_name == "computer_record_workflow":
+        return f"桌面工作流录制：{params.get('action', '?')}"
     if tool_name == "computer_click_element":
         target = params.get("runtime_id") or params.get("index", "?")
         return f"点击桌面控件 #{target}"
@@ -485,6 +561,110 @@ class ComputerToolsMixin:
         except Exception as e:
             logger.error("画面等待执行失败: %s", e)
             return {"error": f"画面等待执行失败: {str(e)}"}
+
+    async def _execute_computer_wait_element(self, params: Dict) -> Dict:
+        """轮询语义控件树等待元素出现/消失（UIA/AX/AT-SPI 同一快照面）。"""
+        role = str(params.get("role") or "").strip().lower()
+        name = str(params.get("name") or "").strip()
+        if not role and not name:
+            return {"success": False, "error": "role 与 name 至少提供一个",
+                    "code": "missing_params"}
+        expect = str(params.get("expect") or "present").strip().lower()
+        if expect not in ("present", "absent"):
+            return {"success": False, "error": f"expect 越界: {expect!r}（present/absent）",
+                    "code": "missing_params"}
+        exact = bool(params.get("exact"))
+        ignore_case = bool(params.get("ignore_case"))
+        timeout_ms = min(max(
+            int(params["timeout_ms"]) if params.get("timeout_ms") is not None else 5000,
+            0,
+        ), 25_000)
+        poll_ms = max(
+            int(params["poll_interval_ms"]) if params.get("poll_interval_ms") is not None else 250,
+            100,
+        )
+        startedAt = time.monotonic()
+        lastError = ""
+        lastElement = None
+        needle = name.lower() if ignore_case else name
+        while True:
+            try:
+                snapshot = await asyncio.to_thread(
+                    self._desktop_uia().snapshot,
+                    params.get("window_title"),
+                    600,
+                    40,
+                    None,
+                    None,
+                    False,
+                    None,
+                )
+            except Exception as exc:  # noqa: BLE001
+                return {"success": False, "error": f"控件树快照失败: {exc}",
+                        "code": "backend_error"}
+            if not snapshot.get("success"):
+                lastError = str(snapshot.get("error") or "snapshot failed")
+            else:
+                lastError = ""
+                lastElement = None
+                for element in snapshot.get("elements") or []:
+                    elementRole = str(element.get("role") or "").lower()
+                    if role and elementRole != role:
+                        continue
+                    elementName = str(element.get("name") or "")
+                    haystack = elementName.lower() if ignore_case else elementName
+                    if name and (haystack != needle if exact else needle not in haystack):
+                        continue
+                    lastElement = element
+                    break
+            present = lastElement is not None
+            if (expect == "present" and present) or (expect == "absent" and not present):
+                result = {
+                    "success": True,
+                    "matched": True,
+                    "expect": expect,
+                    "present": present,
+                    "element": lastElement,
+                    "waited_ms": int((time.monotonic() - startedAt) * 1000),
+                }
+                await self._emit_computer_event("computer_wait_element", params, result)
+                return result
+            elapsedMs = (time.monotonic() - startedAt) * 1000.0
+            if elapsedMs >= timeout_ms:
+                result = {
+                    "success": True,
+                    "matched": False,
+                    "wait_timed_out": True,
+                    "expect": expect,
+                    "present": present,
+                    "element": lastElement,
+                    "last_error": lastError,
+                    "waited_ms": int(elapsedMs),
+                }
+                await self._emit_computer_event("computer_wait_element", params, result)
+                return result
+            await asyncio.sleep(poll_ms / 1000.0)
+
+    async def _execute_computer_wait_surface(self, params: Dict) -> Dict:
+        """UIA 轮询等待 surface（菜单/popover/对话框）出现。
+
+        观察类：不持前台租约/桌面车道（与 computer_wait 同纪律）；不是像素差分——
+        后台应用的菜单打开不一定改变画面。
+        """
+        try:
+            manager = self._desktop_uia()
+            result = await asyncio.to_thread(
+                manager.wait_surface,
+                params.get("kind"),
+                params.get("window_title"),
+                int(params["pid"]) if params.get("pid") is not None else None,
+                int(params.get("timeout_ms") or 5000),
+            )
+            await self._emit_computer_event("computer_wait_surface", params, result)
+            return result
+        except Exception as e:
+            logger.error("surface 等待失败: %s", e)
+            return {"error": f"surface 等待失败: {str(e)}"}
 
     async def _execute_computer_click(self, params: Dict) -> Dict:
         """执行鼠标点击（实现体在 computer_use.actions，宿主/来宾共用）"""
@@ -1070,6 +1250,7 @@ class ComputerToolsMixin:
                 int(params["root_index"]) if params.get("root_index") is not None else None,
                 params.get("root_runtime_id"),
                 bool(params.get("skeleton")),
+                int(params["surface_hwnd"]) if params.get("surface_hwnd") is not None else None,
             )
             await self._emit_computer_event("computer_dom_snapshot", params, result)
             return result
@@ -1099,6 +1280,7 @@ class ComputerToolsMixin:
                 params.get("window_title"),
                 params.get("button", "left"),
                 int(params["generation"]) if params.get("generation") is not None else None,
+                int(params["surface_hwnd"]) if params.get("surface_hwnd") is not None else None,
             )
             success = result.get("success") is True
             if success:
@@ -1124,6 +1306,7 @@ class ComputerToolsMixin:
                 params.get("runtime_id"),
                 params.get("window_title"),
                 int(params["generation"]) if params.get("generation") is not None else None,
+                int(params["surface_hwnd"]) if params.get("surface_hwnd") is not None else None,
             )
             success = result.get("success") is True
             if success:
@@ -1234,6 +1417,7 @@ class ComputerToolsMixin:
             from neurova.security.desktop_audit import get_desktop_audit_store
 
             user_id, agent_id = self._agent_identity()
+            session_id = getattr(self._agent, "current_session_id", None)
             get_desktop_audit_store().record_computer_action(
                 tool_name,
                 params,
@@ -1241,7 +1425,14 @@ class ComputerToolsMixin:
                 duration_ms,
                 user_id=user_id,
                 agent_id=agent_id,
-                session_id=getattr(self._agent, "current_session_id", None),
+                session_id=session_id,
+            )
+            # P2 录制旁路：显式 start 后收集成功变更动作的参数（不落 SQLite）
+            from neurova.computer_use import desktop_recorder
+
+            desktop_recorder.capture(
+                tool_name, params, result,
+                user_id=user_id, session_id=session_id,
             )
         except Exception:  # noqa: BLE001
             logger.debug("桌面动作审计记录失败（不阻断）", exc_info=True)
@@ -1568,11 +1759,19 @@ class ComputerToolsMixin:
                     snap_meta["omitted_count"] = result.get("omitted_count")
                 if result.get("drilled_from") is not None:
                     snap_meta["drilled_from"] = result.get("drilled_from")
+                # 卡 B：surface 上下文随快照质量一并下行（确在看/可等 surface 才出现）
+                if isinstance(result.get("surfaces"), list) and result["surfaces"]:
+                    snap_meta["surfaces_count"] = len(result["surfaces"])
+                if isinstance(result.get("surface"), dict):
+                    snap_meta["surface_kind"] = result["surface"].get("kind")
+                    snap_meta["surface_hwnd"] = result["surface"].get("hwnd")
                 if (
                     snap_meta["truncated"]
                     or snap_meta["depth_truncated"]
                     or snap_meta["skeleton"]
                     or "drilled_from" in snap_meta
+                    or "surfaces_count" in snap_meta
+                    or "surface_kind" in snap_meta
                 ):
                     payload["snapshot_meta"] = snap_meta
 

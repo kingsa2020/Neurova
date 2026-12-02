@@ -71,7 +71,7 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
     "computer_dom_snapshot": {
         # 并行能力声明：只读但作用域为共享（UIA 树快照，读的是共享桌面的瞬时结构）⇒ 推导判为不可并行。
         "capability": {"readOnly": True, "concurrentSafe": True, "writeScopes": ("shared",)},
-        "description": "【桌面可访问性快照】枚举前台（或指定标题）窗口控件树（index/角色/名称/矩形/可交互/层级）。桌面交互前必先调用，按快照 index 用 computer_click_element/computer_set_value 语义操作，勿盲猜坐标；窗口变化后 generation 递增需重快照。truncated=true 表示节点数或深度任一不完整；出现 depth_truncated 时树被深度剪枝（observed_max_depth=实际走到的深度，被切元素带 subtree_truncated 标记）——勿把残树当全貌，可对 subtree_truncated 元素用 root_index/root_runtime_id 下钻其子树（新元素 index 续接进缓存），或提高 max_depth/max_nodes 重新观察。skeleton=true 为骨架概览：折叠无名且不可交互的容器（omitted_count 计数），适合密集树先看骨架再下钻。",
+        "description": "【桌面可访问性快照】枚举前台（或指定标题）窗口控件树（index/角色/名称/矩形/可交互/层级）。桌面交互前必先调用，按快照 index 用 computer_click_element/computer_set_value 语义操作，勿盲猜坐标；窗口变化后 generation 递增需重快照。truncated=true 表示节点数或深度任一不完整；出现 depth_truncated 时树被深度剪枝（observed_max_depth=实际走到的深度，被切元素带 subtree_truncated 标记）——勿把残树当全貌，可对 subtree_truncated 元素用 root_index/root_runtime_id 下钻其子树（新元素 index 续接进缓存），或提高 max_depth/max_nodes 重新观察。skeleton=true 为骨架概览：折叠无名且不可交互的容器（omitted_count 计数），适合密集树先看骨架再下钻。同进程存在菜单/popover/对话框时结果带 surfaces 段（hwnd/kind/title）；快照后该 surface 出现/消失可用 computer_wait_surface 等待，用 surface_hwnd 观察其内容（后续 click_element/set_value 带同一 surface_hwnd 寻址）。",
         "parameters": {
             "type": "object",
             "properties": {
@@ -81,6 +81,7 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
                 "root_index": {"type": "integer", "description": "可选。下钻根元素序号（drill-down，必须来自本窗口已有快照）；提供后只枚举该元素子树，新元素 index 续接进缓存。root 不在已有快照中会被拒绝（ref_not_found）", "minimum": 0},
                 "root_runtime_id": {"type": "string", "description": "可选。下钻根元素 runtime_id（优先于 root_index）"},
                 "skeleton": {"type": "boolean", "description": "可选。骨架概览模式：折叠无名且不可交互的容器/文本（返回 omitted_count），保留结构根/有名/可交互元素；配合 root_index 下钻使用"},
+                "surface_hwnd": {"type": "integer", "description": "可选。目标 surface 的窗口句柄（来自快照 surfaces 段的 hwnd）：快照菜单/popover/对话框自身的控件树；后续 click_element/set_value 带同一 surface_hwnd 寻址"},
             },
             "required": [],
         },
@@ -99,6 +100,7 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
                 "window_title": {"type": "string", "description": "可选。目标窗口标题；缺省为最近快照的前台窗口"},
                 "button": {"type": "string", "description": "鼠标按钮 left/right/middle", "default": "left"},
                 "generation": {"type": "integer", "description": "可选。最近一次快照返回的 generation；过期会被拒绝"},
+                "surface_hwnd": {"type": "integer", "description": "可选。目标 surface 的 hwnd（来自快照 surfaces 段）；与 computer_dom_snapshot 的 surface_hwnd 配套，缺省在普通窗口快照上操作"},
             },
             "required": [],
         },
@@ -117,6 +119,7 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
                 "runtime_id": {"type": "string", "description": "可选。UIA runtime id"},
                 "window_title": {"type": "string", "description": "可选。目标窗口标题"},
                 "generation": {"type": "integer", "description": "可选。快照 generation"},
+                "surface_hwnd": {"type": "integer", "description": "可选。目标 surface 的 hwnd（来自快照 surfaces 段），与对应快照的 surface_hwnd 一致"},
             },
             "required": ["value"],
         },
@@ -280,6 +283,252 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
                                      "description": "采样间隔（毫秒，默认 250）"},
             },
             "required": ["condition"],
+        },
+    },
+    "computer_wait_surface": {
+        # 并行能力声明：观察类（只读无障碍 surface 清单，不动输入），与快照同判。
+        "capability": {"readOnly": True, "concurrentSafe": True, "writeScopes": ("shared",)},
+        "description": "【等待 surface】等待目标应用打开指定 surface（菜单/popover/对话框）再做下一步：UIA 轮询（不是像素差分——后台应用的菜单打开不改变画面）。any=任意非普通窗口的 surface。匹配返回 surface 的 hwnd/kind/title；把 hwnd 传给 computer_dom_snapshot 的 surface_hwnd 即可观察其内容，click_element/set_value 带同一 surface_hwnd 操作。超时如实返回 matched=false 与当前 surface 清单，不自动重试。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": ["menu", "popover", "dialog", "any"],
+                         "description": "要等待的 surface 种类：menu=菜单；popover=浮层/工具窗；dialog=对话框；any=任意非普通窗口"},
+                "window_title": {"type": "string", "description": "可选。目标窗口标题（包含匹配）；缺省取前台窗口所属进程"},
+                "pid": {"type": "integer", "description": "可选。目标进程 PID（优先于 window_title）"},
+                "timeout_ms": {"type": "integer", "description": "最长等待（毫秒，默认 5000，上限 25000）"},
+            },
+            "required": ["kind"],
+        },
+    },
+    "computer_wait_element": {
+        "capability": {"readOnly": True, "concurrentSafe": False, "writeScopes": ("none",)},
+        "description": "【等待控件】轮询语义控件树（UIA/AX/AT-SPI）直到指定角色/名称的元素出现（expect=present）或消失（expect=absent）。用于等弹窗/按钮/输入框出现，比反复快照省 token；超时如实返回 matched=false 与最后错误。窗口标题可选（缺省前台窗口）。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "role": {"type": "string", "description": "控件角色（如 button/edit/menuitem）"},
+                "name": {"type": "string", "description": "控件名；缺省不按名过滤"},
+                "exact": {"type": "boolean", "description": "可选。name 完全相等（缺省包含匹配）"},
+                "ignore_case": {"type": "boolean", "description": "可选。true=忽略大小写"},
+                "expect": {"type": "string", "enum": ["present", "absent"],
+                           "description": "present=等出现（默认）；absent=等消失"},
+                "window_title": {"type": "string", "description": "可选。目标窗口标题；缺省前台窗口"},
+                "timeout_ms": {"type": "integer", "description": "最长等待毫秒（默认 5000，上限 25000）"},
+                "poll_interval_ms": {"type": "integer", "description": "快照轮询间隔毫秒（默认 250，下限 100）"},
+            },
+            "required": [],
+        },
+    },
+    "computer_read_text": {
+        # 并行能力声明：观察类（截图+OCR，不改桌面），与快照同判。
+        "capability": {"readOnly": True, "concurrentSafe": True, "writeScopes": ("shared",)},
+        "description": "【屏幕文本读取】对当前桌面截图做 OCR，返回文本块（text/bbox/confidence，按阅读顺序）与整屏文本。适合无 UIA 树/自绘界面/远程来宾画面；bbox 是截图像素坐标（可直接给 computer_click 或 computer_click_text 用）。【何时不用】有控件树时优先 computer_dom_snapshot（语义更准、token 更省）。",
+        "parameters": {"type": "object", "properties": {}, "required": []},
+    },
+    "computer_find_element": {
+        "capability": {"readOnly": True, "concurrentSafe": True, "writeScopes": ("shared",)},
+        "description": "【按文本找元素】OCR 找屏幕上包含指定文本的块，返回 matches（bbox/center/confidence），不点击。exact=true 为完全相等，否则包含匹配；ignore_case 控制大小写。用 computer_click_text 直接点击。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "要查找的可见文本"},
+                "exact": {"type": "boolean", "description": "可选。true=完全相等；缺省包含匹配"},
+                "ignore_case": {"type": "boolean", "description": "可选。true=忽略大小写"},
+                "limit": {"type": "integer", "description": "可选。最多返回匹配数（默认 5）", "minimum": 1},
+            },
+            "required": ["text"],
+        },
+    },
+    "computer_click_text": {
+        # 执行语义声明：OCR 中心坐标点击会改变共享桌面。
+        "interactive_desktop": True,
+        "capability": {"readOnly": False, "concurrentSafe": False, "writeScopes": ("shared",)},
+        "description": "【按文本点击】OCR 找屏幕上的可见文本，点其中心（坐标链与 computer_click 同源，会移动真实光标）。文本可能 OCR 误识，找不到时换 text 或先用 computer_find_element/computer_read_text 核对；也可用 computer_retry_alternative 提供备选。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "要点击的可见文本"},
+                "exact": {"type": "boolean", "description": "可选。true=完全相等；缺省包含匹配"},
+                "ignore_case": {"type": "boolean", "description": "可选。true=忽略大小写"},
+                "match_index": {"type": "integer", "description": "可选。命中多个时选第几个（默认 0）", "minimum": 0},
+                "button": {"type": "string", "description": "鼠标按钮 left/right/middle", "default": "left"},
+            },
+            "required": ["text"],
+        },
+    },
+    "computer_wait_text": {
+        "capability": {"readOnly": True, "concurrentSafe": False, "writeScopes": ("none",)},
+        "description": "【等待文本】轮询 OCR 直到指定文本出现（expect=present）或消失（expect=absent），超时如实返回 matched=false 与最后命中。用于等弹窗/加载完成/提示消失，比反复截图循环省 token；不是像素差分，也不做因果确认。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "等待的可见文本"},
+                "expect": {"type": "string", "enum": ["present", "absent"],
+                           "description": "present=等出现（默认）；absent=等消失"},
+                "exact": {"type": "boolean", "description": "可选。true=完全相等；缺省包含匹配"},
+                "ignore_case": {"type": "boolean", "description": "可选。true=忽略大小写"},
+                "timeout_ms": {"type": "integer", "description": "最长等待毫秒（默认 5000，上限 25000）"},
+                "poll_interval_ms": {"type": "integer", "description": "OCR 轮询间隔毫秒（默认 300，下限 100）"},
+            },
+            "required": ["text"],
+        },
+    },
+    "computer_assert_text_present": {
+        "capability": {"readOnly": True, "concurrentSafe": True, "writeScopes": ("shared",)},
+        "description": "【断言文本】立即 OCR 检查文本是否在屏幕上，返回 present=true/false 与首个匹配；不轮询、不点击。作为下一步动作前的条件检查（如确认删除弹窗已出现）。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "要断言的可见文本"},
+                "exact": {"type": "boolean", "description": "可选。true=完全相等；缺省包含匹配"},
+                "ignore_case": {"type": "boolean", "description": "可选。true=忽略大小写"},
+            },
+            "required": ["text"],
+        },
+    },
+    "computer_verify": {
+        "capability": {"readOnly": True, "concurrentSafe": True, "writeScopes": ("shared",)},
+        "description": "【动作后验证】按条件轮询到超时：OCR 文本出现/消失/完全匹配、窗口标题包含/相等、语义控件存在。返回 allPassed 与逐条件结果；allPassed=false 时按 detail 决定下一步。文本条件依赖 OCR，OCR 不可用时如实报 ocr_unavailable，不假装通过。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "conditions": {
+                    "type": "array",
+                    "description": "条件数组；type 支持 text_present/text_absent/text_present_exact/window_title_contains/window_title_equals/element_present",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "type": {"type": "string",
+                                     "enum": ["text_present", "text_absent", "text_present_exact",
+                                              "window_title_contains", "window_title_equals",
+                                              "element_present"]},
+                            "value": {"type": "string", "description": "文本/窗口标题条件的目标值"},
+                            "role": {"type": "string", "description": "element_present：控件角色（如 button）"},
+                            "name": {"type": "string", "description": "element_present：控件名（包含匹配）"},
+                            "exact": {"type": "boolean", "description": "element_present：名字完全相等"},
+                            "ignore_case": {"type": "boolean", "description": "文本条件忽略大小写"},
+                        },
+                        "required": ["type"],
+                    },
+                },
+                "window_title": {"type": "string", "description": "可选。element_present 的快照窗口标题；缺省前台窗口"},
+                "timeout_ms": {"type": "integer", "description": "最长验证毫秒（默认 3000，上限 25000）"},
+                "poll_interval_ms": {"type": "integer", "description": "轮询间隔毫秒（默认 300，下限 100）"},
+            },
+            "required": ["conditions"],
+        },
+    },
+    "computer_history": {
+        "capability": {"readOnly": True, "concurrentSafe": True, "writeScopes": ("none",)},
+        "description": "【桌面动作历史】读当前用户近期的 CUA 审计台账（tool/session/agent/成功与否过滤），返回时间、路线、效果、拒绝码、目标等。用于复盘上一轮操作、定位失败前一步；只读，不新建记忆库。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "tool": {"type": "string", "description": "可选。按工具名过滤（如 computer_click_element）"},
+                "agent_id": {"type": "string", "description": "可选。按 agent 过滤"},
+                "session_id": {"type": "string", "description": "可选。按会话过滤"},
+                "since_seconds": {"type": "integer", "description": "可选。最近多少秒内（缺省不限）"},
+                "success": {"type": "boolean", "description": "可选。只看成功/失败"},
+                "needs_human": {"type": "boolean", "description": "可选。只看需要人工介入"},
+                "limit": {"type": "integer", "description": "最多返回条数（默认 50，上限 200）"},
+            },
+            "required": [],
+        },
+    },
+    "computer_record_workflow": {
+        "capability": {"readOnly": True, "concurrentSafe": False, "writeScopes": ("shared",)},
+        "description": "【录制桌面工作流】start 开始录制后续成功的桌面/浏览器变更动作（只读观察不录）；stop 把步骤写成 neurflow 工作流草稿——回放走既有 workflow_execute 的 builtin:agent 节点，每步重新观察界面后执行，不另造录制/回放引擎；status 查看已录动作数；cancel 丢弃。草稿属主私有、含录制时的输入文本，发布前请审阅。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["start", "status", "stop", "cancel"],
+                    "description": "start 开始/重置；status 查看；stop 生成工作流草稿；cancel 丢弃",
+                },
+                "name": {"type": "string", "description": "工作流名称（stop 时使用，缺省按时间生成）"},
+                "limit": {"type": "integer", "description": "最多录制动作数（1-500，默认 500）"},
+            },
+            "required": ["action"],
+        },
+    },
+    "computer_remote_open": {
+        "capability": {"readOnly": True, "concurrentSafe": False, "writeScopes": ("shared",)},
+        "description": "【打开远程桌面】从已配置的桌面会话池领用一台来宾桌面并注册为 session_id，随后自动绑定为当前 CUA 会话（后续 computer_* 工具路由到来宾）。多机编排时反复 open 可拿多台，用 computer_remote_select 切换。未配置会话池时报 desktop_provider_not_configured；提供方拉起失败报 desktop_provider_unavailable。",
+        "parameters": {"type": "object", "properties": {}, "required": []},
+    },
+    "computer_remote_list": {
+        "capability": {"readOnly": True, "concurrentSafe": True, "writeScopes": ("shared",)},
+        "description": "【远程会话清单】列出当前用户已打开的远程桌面会话（session_id/base_url/provider）与当前绑定的 active_session_id。",
+        "parameters": {"type": "object", "properties": {}, "required": []},
+    },
+    "computer_remote_select": {
+        "capability": {"readOnly": True, "concurrentSafe": False, "writeScopes": ("shared",)},
+        "description": "【切换远程会话】把指定 session_id 绑定为当前 CUA 会话（后续 computer_* 工具路由到它）；只允许本用户会话。",
+        "parameters": {
+            "type": "object",
+            "properties": {"session_id": {"type": "string", "description": "computer_remote_open/list 返回的会话 id"}},
+            "required": ["session_id"],
+        },
+    },
+    "computer_remote_clear": {
+        "capability": {"readOnly": True, "concurrentSafe": False, "writeScopes": ("shared",)},
+        "description": "【回到本机】解除当前远程会话绑定，后续 CUA 工具回到本机桌面；不关闭已打开的远程会话。",
+        "parameters": {"type": "object", "properties": {}, "required": []},
+    },
+    "computer_remote_close": {
+        "capability": {"readOnly": True, "concurrentSafe": False, "writeScopes": ("shared",)},
+        "description": "【关闭远程会话】关闭并归还指定 session_id（若它是当前绑定则先解绑）。",
+        "parameters": {
+            "type": "object",
+            "properties": {"session_id": {"type": "string", "description": "要关闭的会话 id"}},
+            "required": ["session_id"],
+        },
+    },
+    "computer_failure_memory": {
+        "capability": {"readOnly": True, "concurrentSafe": True, "writeScopes": ("none",)},
+        "description": "【失败记忆】读当前用户近期 CUA 审计，按 工具+拒绝码+路线 聚合失败模式（次数/最近一次/目标/效果）。用于换路径前先看同一失败是否反复出现；只读既有台账，不新建 SQLite 记忆库。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "agent_id": {"type": "string", "description": "可选。按 agent 过滤"},
+                "session_id": {"type": "string", "description": "可选。按会话过滤"},
+                "since_seconds": {"type": "integer", "description": "可选。最近多少秒内（缺省不限）"},
+                "scan_limit": {"type": "integer", "description": "扫描的最近失败条数（默认 1000，上限 5000）"},
+                "limit": {"type": "integer", "description": "返回的失败模式数（默认 20，上限 100）"},
+            },
+            "required": [],
+        },
+    },
+    "computer_retry_alternative": {
+        "interactive_desktop": True,
+        "capability": {"readOnly": False, "concurrentSafe": False, "writeScopes": ("shared",)},
+        "description": "【备选动作重试】按顺序执行备选点击（tool 仅限 computer_click_text/computer_click/computer_click_element），每次用 success_conditions 验证，首个通过即返回。用于 OCR 误识或元素不稳定时提供多条路径；不开放任意工具递归，审批/权限类拒绝立即停止。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "attempts": {
+                    "type": "array",
+                    "description": "备选动作数组（最多 8 个）",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "tool": {"type": "string",
+                                     "enum": ["computer_click_text", "computer_click", "computer_click_element"]},
+                            "params": {"type": "object", "description": "该动作的参数（与被调工具同 schema）"},
+                        },
+                        "required": ["tool", "params"],
+                    },
+                },
+                "success_conditions": {
+                    "type": "array",
+                    "description": "每次尝试后的验证条件（同 computer_verify 的 conditions）；缺省=动作成功即通过",
+                    "items": {"type": "object"},
+                },
+                "verify_timeout_ms": {"type": "integer", "description": "每次验证的毫秒上限（默认 2000）"},
+            },
+            "required": ["attempts"],
         },
     },
 }

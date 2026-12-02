@@ -57,6 +57,111 @@ class TestAvailabilitySingleSource:
         assert desktop_uia.is_available() is detail["available"]
 
 
+class TestImplementedBackendStates:
+    """macOS/Linux 已从骨架转实现：库+权限/总线都就绪才 available。"""
+
+    def test_macos_trusted_is_available(self, monkeypatch):
+        monkeypatch.setattr(cu_platform.sys, "platform", "darwin")
+        monkeypatch.setattr(cu_platform, "_probe", lambda name: True)
+        monkeypatch.setattr(cu_platform, "_macos_trusted", lambda: True)
+        state = cu_platform.desktopBackendAvailability()["macos"]
+        assert state["available"] is True and state["state"] == "available"
+
+    def test_macos_untrusted_is_configured_unreachable(self, monkeypatch):
+        monkeypatch.setattr(cu_platform.sys, "platform", "darwin")
+        monkeypatch.setattr(cu_platform, "_probe", lambda name: True)
+        monkeypatch.setattr(cu_platform, "_macos_trusted", lambda: False)
+        state = cu_platform.desktopBackendAvailability()["macos"]
+        assert state["available"] is False
+        assert state["state"] == "configured-unreachable"
+        assert "辅助功能" in state["reason"]
+
+    def test_linux_bus_ready_is_available(self, monkeypatch):
+        monkeypatch.setattr(cu_platform.sys, "platform", "linux")
+        monkeypatch.setattr(cu_platform, "_probe", lambda name: True)
+        monkeypatch.setattr(cu_platform, "_linux_bus_ok", lambda: True)
+        state = cu_platform.desktopBackendAvailability()["linux"]
+        assert state["available"] is True and state["state"] == "available"
+
+    def test_linux_bus_down_is_configured_unreachable(self, monkeypatch):
+        monkeypatch.setattr(cu_platform.sys, "platform", "linux")
+        monkeypatch.setattr(cu_platform, "_probe", lambda name: True)
+        monkeypatch.setattr(cu_platform, "_linux_bus_ok", lambda: False)
+        state = cu_platform.desktopBackendAvailability()["linux"]
+        assert state["available"] is False
+        assert state["state"] == "configured-unreachable"
+        assert "总线" in state["reason"]
+
+    def test_current_backend_follows_platform(self, monkeypatch):
+        monkeypatch.setattr(cu_platform.sys, "platform", "darwin")
+        assert cu_platform.currentBackendAvailability()["platform"] == "macos"
+        monkeypatch.setattr(cu_platform.sys, "platform", "win32")
+        assert cu_platform.currentBackendAvailability()["platform"] == "windows"
+
+
+class TestManagerSelectsPlatformBackend:
+    """manager 只经 platform 单源选后端，不自己判平台。"""
+
+    def test_selects_macos_backend(self, monkeypatch):
+        from neurova.computer_use import backends_macos
+
+        class FakeMac:
+            def is_available(self):
+                return True
+
+        monkeypatch.setattr(cu_platform, "desktopPlatform", lambda: "macos")
+        monkeypatch.setattr(
+            cu_platform, "currentBackendAvailability",
+            lambda: {"available": True, "reason": "ok", "platform": "macos"},
+        )
+        monkeypatch.setattr(backends_macos, "MacAccessibilityBackend", FakeMac)
+        backend = desktop_uia.DesktopUIAManager._create_real_backend()
+        assert isinstance(backend, FakeMac)
+
+    def test_selects_linux_backend(self, monkeypatch):
+        from neurova.computer_use import backends_linux
+
+        class FakeLinux:
+            def is_available(self):
+                return True
+
+        monkeypatch.setattr(cu_platform, "desktopPlatform", lambda: "linux")
+        monkeypatch.setattr(
+            cu_platform, "currentBackendAvailability",
+            lambda: {"available": True, "reason": "ok", "platform": "linux"},
+        )
+        monkeypatch.setattr(backends_linux, "AtspiBackend", FakeLinux)
+        backend = desktop_uia.DesktopUIAManager._create_real_backend()
+        assert isinstance(backend, FakeLinux)
+
+    def test_unavailable_platform_returns_none(self, monkeypatch):
+        monkeypatch.setattr(cu_platform, "desktopPlatform", lambda: "linux")
+        monkeypatch.setattr(
+            cu_platform, "currentBackendAvailability",
+            lambda: {"available": False, "reason": "缺 pyatspi", "platform": "linux"},
+        )
+        assert desktop_uia.DesktopUIAManager._create_real_backend() is None
+
+
+class TestManagerSelectsWindowsBackend:
+    def test_windows_backend_with_available_method_is_accepted(self, monkeypatch):
+        """Windows 后端的历史接口是 available()（非 is_available）——manager 必须认。"""
+        from neurova.computer_use import desktop_uia
+
+        class FakeWin:
+            def available(self):
+                return True
+
+        monkeypatch.setattr(cu_platform, "desktopPlatform", lambda: "windows")
+        monkeypatch.setattr(
+            cu_platform, "currentBackendAvailability",
+            lambda: {"available": True, "reason": "ok", "platform": "windows"},
+        )
+        monkeypatch.setattr(desktop_uia, "UiautomationBackend", FakeWin)
+        backend = desktop_uia.DesktopUIAManager._create_real_backend()
+        assert isinstance(backend, FakeWin)
+
+
 class TestReservedBackends:
     def test_reserved_backends_honest_on_wrong_host(self):
         """预留 backend 在非本平台必须 available=False（不谎称可用）。"""
@@ -66,13 +171,14 @@ class TestReservedBackends:
         assert MacAccessibilityBackend().is_available() is False
         assert AtspiBackend().is_available() is False
 
-    def test_reserved_backend_actions_refuse_to_implement(self):
+    def test_unavailable_backend_actions_fail_honestly(self):
+        """依赖/权限未就绪时动作抛 RuntimeError（不是静默假成功）。"""
         from neurova.computer_use.backends_macos import MacAccessibilityBackend
 
         b = MacAccessibilityBackend()
-        with pytest.raises(NotImplementedError):
+        with pytest.raises(RuntimeError, match="不可用"):
             b.walk({}, 10, 5)
-        with pytest.raises(NotImplementedError):
+        with pytest.raises(RuntimeError, match="不可用"):
             b.set_value({}, "x")
 
     def test_manager_refuses_on_macos_with_platform_reason(self, monkeypatch):

@@ -35,6 +35,20 @@ def pauseSession(tenantId: str, sessionKey: str, ownerKey: str) -> bool:
         return True
 
 
+#: 租户全域暂停键（emergency stop）：只停 Agent 控制，观察类照常。
+ALL_SESSIONS_KEY = "*"
+
+
+def pauseAll(tenantId: str, ownerKey: str) -> bool:
+    """租户全域紧急停止（admin 入口）；幂等，保留首次 owner。"""
+    return pauseSession(tenantId, ALL_SESSIONS_KEY, ownerKey)
+
+
+def resumeAll(tenantId: str) -> bool:
+    """解除租户全域紧急停止。"""
+    return resumeSession(tenantId, ALL_SESSIONS_KEY)
+
+
 def resumeSession(tenantId: str, sessionKey: str) -> bool:
     """清暂停位（存在返回 True；本来就没暂停返回 False）。"""
     key = (str(tenantId or ""), str(sessionKey or ""))
@@ -43,23 +57,37 @@ def resumeSession(tenantId: str, sessionKey: str) -> bool:
 
 
 def checkPaused(tenantId: str, sessionKey: str) -> bool:
-    """该会话是否被暂停（agent 桌面咽喉查位入口）。"""
+    """该会话是否被暂停（会话位或租户全域位；agent 桌面咽喉查位入口）。"""
+    tenant = str(tenantId or "")
     with _lock:
-        return (str(tenantId or ""), str(sessionKey or "")) in _paused
+        return (
+            (tenant, str(sessionKey or "")) in _paused
+            or (tenant, ALL_SESSIONS_KEY) in _paused
+        )
 
 
 def pausedOwner(tenantId: str, sessionKey: str) -> Optional[str]:
-    """暂停发起者（诊断/审计面用；未暂停返回 None）。"""
+    """暂停发起者（会话位优先，其次租户全域位；未暂停返回 None）。"""
+    tenant = str(tenantId or "")
     with _lock:
-        entry = _paused.get((str(tenantId or ""), str(sessionKey or "")))
+        entry = (
+            _paused.get((tenant, str(sessionKey or "")))
+            or _paused.get((tenant, ALL_SESSIONS_KEY))
+        )
         return entry["owner"] if entry else None
 
 
 def pausedDetail(tenantId: str, sessionKey: str) -> Optional[Dict[str, Any]]:
-    """完整暂停态（owner/at），供 REST 状态查询与前端面板。"""
+    """完整暂停态（owner/at + scope），供 REST 状态查询与前端面板。"""
+    tenant = str(tenantId or "")
     with _lock:
-        entry = _paused.get((str(tenantId or ""), str(sessionKey or "")))
-        return dict(entry) if entry else None
+        entry = _paused.get((tenant, str(sessionKey or "")))
+        if entry:
+            return {**dict(entry), "scope": "session"}
+        entry = _paused.get((tenant, ALL_SESSIONS_KEY))
+        if entry:
+            return {**dict(entry), "scope": "tenant"}
+        return None
 
 
 def resetForTest() -> None:
@@ -69,8 +97,11 @@ def resetForTest() -> None:
 
 
 __all__ = [
+    "ALL_SESSIONS_KEY",
     "pauseSession",
     "resumeSession",
+    "pauseAll",
+    "resumeAll",
     "checkPaused",
     "pausedOwner",
     "pausedDetail",

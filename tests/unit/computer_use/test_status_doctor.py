@@ -48,9 +48,17 @@ class TestManagerProbes:
     def test_uia_available_never_raises(self, monkeypatch):
         import sys
 
-        monkeypatch.setitem(sys.modules, "neurova.computer_use.desktop_uia", None)
+        # 探测源抛错（三平台单源 platform）时必须落 False/不可达而不是外抛
+        from neurova.computer_use import platform as cu_platform
+        from neurova.computer_use.capability_state import CAP_CONFIGURED_UNREACHABLE
+
+        def boom():
+            raise RuntimeError("probe boom")
+
+        monkeypatch.setattr(cu_platform, "currentBackendAvailability", boom)
         manager = ComputerUseManager()
         assert manager.uia_available() is False
+        assert manager.uiaProbe()[0] == CAP_CONFIGURED_UNREACHABLE
 
 
 class TestStatusEndpoint:

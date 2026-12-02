@@ -127,6 +127,12 @@ pyautogui>=0.9.54
 # 真实后端；非 Windows 上 availabilityDetail 探测为 not-configured，不影响安装）。
 # 2026-11-19 AD 批拍板：从「可选探测」收进运行时依赖，消除缺库静默降级。
 uiautomation>=2.0.29
+# macOS AX 语义层（backends_macos/ax_native 直接 import ApplicationServices/
+# AppKit/Quartz；非 macOS 由 marker 跳过）。Linux AT-SPI 走系统包
+# python3-pyatspi（apt），不属 pip 依赖段。
+pyobjc-framework-ApplicationServices>=10.3; sys_platform == "darwin"
+pyobjc-framework-Cocoa>=10.3; sys_platform == "darwin"
+pyobjc-framework-Quartz>=10.3; sys_platform == "darwin"
 playwright>=1.40.0
 cryptography>=41.0
 paramiko>=3.4.0

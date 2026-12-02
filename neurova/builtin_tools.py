@@ -1971,13 +1971,21 @@ _NON_REPRODUCIBLE_TOOLS = frozenset({
     "canvas_apply_batch",
     # 桌面/浏览器操作：突变或瞬时快照（截图重放不回当时画面）
     "computer_click", "computer_click_element", "computer_click_mark",
+    "computer_click_text", "computer_retry_alternative",
     "computer_type", "computer_scroll", "computer_set_value",
     # 桌面写动作（AD 批补齐）：拖拽/按键/粘贴改共享桌面状态，重放制造新副作用，
     # 与 computer_click/computer_type 同面同判
     "computer_drag", "computer_key", "computer_paste",
     "computer_doc_edit",
     "computer_screenshot", "computer_som_snapshot", "computer_dom_snapshot",
+    "computer_read_text", "computer_find_element", "computer_assert_text_present",
+    "computer_verify",
     "computer_point_at",
+    # P1-2：远程会话开关/切换重放会再领一台/再切绑定；list 是只读快照，保持可重现
+    "computer_remote_open", "computer_remote_select", "computer_remote_clear",
+    "computer_remote_close",
+    # P2 录制：start/stop 改进程内录制态，stop 还落 neurflow 草稿（重放制造第二份）
+    "computer_record_workflow",
     "browser_click", "browser_click_role", "browser_fill_role",
     # ref 寻址族与 role 族同轴：都是对同一页面的突变，重放制造新变更
     "browser_click_ref", "browser_fill_ref",

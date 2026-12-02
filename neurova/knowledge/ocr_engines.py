@@ -39,7 +39,7 @@ class DocumentParseError(Exception):
 
 
 class OcrEngine(Protocol):
-    """OCR 引擎契约（升级计划 A2）：available/recognize 两问。"""
+    """OCR 引擎契约：available/recognize；recognize_blocks 供屏幕坐标定位复用。"""
 
     name: str
 
@@ -47,6 +47,9 @@ class OcrEngine(Protocol):
         ...
 
     def recognize(self, image: bytes) -> Tuple[str, float, str]:
+        ...
+
+    def recognize_blocks(self, image: bytes) -> List[dict]:
         ...
 
 
@@ -62,6 +65,43 @@ def _assembleLines(items: List[Tuple[str, float]]) -> Tuple[str, float, ...]:
     scores = [float(score) for _text, score in items if score is not None]
     confidence = sum(scores) / len(scores) if scores else 0.0
     return "\n".join(lines), round(confidence, 4)
+
+
+def _boxToBbox(box: Any) -> Optional[List[int]]:
+    """OCR 框（4 点或 8 数）→ [x, y, width, height]；非法返回 None。"""
+    points: List[Tuple[float, float]] = []
+    try:
+        if isinstance(box, (list, tuple)) and len(box) == 4 and all(
+            isinstance(point, (list, tuple)) and len(point) >= 2 for point in box
+        ):
+            points = [(float(point[0]), float(point[1])) for point in box]
+        elif isinstance(box, (list, tuple)) and len(box) >= 8:
+            numbers = [float(value) for value in box[:8]]
+            points = [(numbers[i], numbers[i + 1]) for i in range(0, 8, 2)]
+    except (TypeError, ValueError, IndexError):
+        return None
+    if not points:
+        return None
+    xs = [point[0] for point in points]
+    ys = [point[1] for point in points]
+    left, top = int(min(xs)), int(min(ys))
+    right, bottom = int(max(xs)), int(max(ys))
+    width, height = right - left, bottom - top
+    if width <= 0 or height <= 0:
+        return None
+    return [max(left, 0), max(top, 0), width, height]
+
+
+def _makeBlock(text: Any, score: Any, box: Any) -> Optional[dict]:
+    value = str(text or "").strip()
+    bbox = _boxToBbox(box)
+    if not value or bbox is None:
+        return None
+    try:
+        confidence = round(float(score), 4)
+    except (TypeError, ValueError):
+        confidence = 0.0
+    return {"text": value, "bbox": bbox, "confidence": confidence}
 
 
 class RapidOcrEngine:
@@ -91,7 +131,7 @@ class RapidOcrEngine:
                 logger.debug("RapidOCR 不可用: %s", exc)
                 return None
 
-    def recognize(self, image: bytes) -> Tuple[str, float, str]:
+    def _rows(self, image: bytes) -> List[Any]:
         engine = self._load()
         if engine is None:
             raise DocumentParseError._error("ocr_unavailable", "RapidOCR 未安装或不可用")
@@ -100,8 +140,11 @@ class RapidOcrEngine:
             result, _elapse = engine(array)
         except Exception as exc:  # noqa: BLE001
             raise DocumentParseError._error("ocr_failed", str(exc)) from exc
+        return list(result or [])
+
+    def recognize(self, image: bytes) -> Tuple[str, float, str]:
         items: List[Tuple[str, float]] = []
-        for row in result or []:
+        for row in self._rows(image):
             try:
                 _box, text, score = row[0], row[1], row[2]
             except (IndexError, TypeError):
@@ -109,6 +152,18 @@ class RapidOcrEngine:
             items.append((str(text), float(score)))
         text, confidence = _assembleLines(items)
         return text, confidence, self.name
+
+    def recognize_blocks(self, image: bytes) -> List[dict]:
+        blocks: List[dict] = []
+        for row in self._rows(image):
+            try:
+                box, text, score = row[0], row[1], row[2]
+            except (IndexError, TypeError):
+                continue
+            block = _makeBlock(text, score, box)
+            if block:
+                blocks.append(block)
+        return blocks
 
 
 class PaddleOcrEngine:
@@ -132,7 +187,7 @@ class PaddleOcrEngine:
             logger.debug("PaddleOCR 不可用: %s", exc)
             return None
 
-    def recognize(self, image: bytes) -> Tuple[str, float, str]:
+    def _page(self, image: bytes) -> List[Any]:
         engine = self._load()
         if engine is None:
             raise DocumentParseError._error("ocr_unavailable", "PaddleOCR 未安装或不可用")
@@ -145,8 +200,11 @@ class PaddleOcrEngine:
         # [[[box,(text,score)],...]]。取第一个非空的页级列表，不认第二套形状名。
         page = result[0] if result and isinstance(result[0], list) and result[0] \
             and isinstance(result[0][0], list) else result
+        return list(page or [])
+
+    def recognize(self, image: bytes) -> Tuple[str, float, str]:
         items: List[Tuple[str, float]] = []
-        for row in page or []:
+        for row in self._page(image):
             try:
                 _box, (text, score) = row[0], row[1]
             except (IndexError, TypeError, ValueError):
@@ -154,6 +212,18 @@ class PaddleOcrEngine:
             items.append((str(text), float(score)))
         text, confidence = _assembleLines(items)
         return text, confidence, self.name
+
+    def recognize_blocks(self, image: bytes) -> List[dict]:
+        blocks: List[dict] = []
+        for row in self._page(image):
+            try:
+                box, (text, score) = row[0], row[1]
+            except (IndexError, TypeError, ValueError):
+                continue
+            block = _makeBlock(text, score, box)
+            if block:
+                blocks.append(block)
+        return blocks
 
 
 class TesseractOcrEngine:
@@ -191,6 +261,71 @@ class TesseractOcrEngine:
             raise DocumentParseError._error("ocr_failed", str(exc)) from exc
         confidence = sum(confs) / len(confs) if confs else 0.0
         return text.strip(), round(confidence, 4), self.name
+
+    def recognize_blocks(self, image: bytes) -> List[dict]:
+        if not self.available():
+            raise DocumentParseError._error(
+                "ocr_unavailable", "Tesseract 未安装或不可用")
+        try:
+            from PIL import Image
+
+            import pytesseract
+
+            img = Image.open(io.BytesIO(image)).convert("RGB")
+            data = pytesseract.image_to_data(
+                img, output_type=pytesseract.Output.DICT)
+        except Exception as exc:  # noqa: BLE001
+            raise DocumentParseError._error("ocr_failed", str(exc)) from exc
+        lines: dict = {}
+        for index, word in enumerate(data.get("text", [])):
+            value = str(word or "").strip()
+            if not value:
+                continue
+            try:
+                confidence = float(data["conf"][index])
+            except (KeyError, IndexError, TypeError, ValueError):
+                continue
+            if confidence < 0:
+                continue
+            key = (
+                int(data.get("block_num", [0])[index]),
+                int(data.get("par_num", [0])[index]),
+                int(data.get("line_num", [0])[index]),
+            )
+            entry = lines.setdefault(key, {"words": [], "scores": [], "bbox": None})
+            entry["words"].append(value)
+            entry["scores"].append(confidence / 100.0)
+            try:
+                left = int(data["left"][index])
+                top = int(data["top"][index])
+                width = int(data["width"][index])
+                height = int(data["height"][index])
+            except (KeyError, IndexError, TypeError, ValueError):
+                continue
+            if entry["bbox"] is None:
+                entry["bbox"] = [left, top, left + width, top + height]
+            else:
+                bbox = entry["bbox"]
+                bbox[0] = min(bbox[0], left)
+                bbox[1] = min(bbox[1], top)
+                bbox[2] = max(bbox[2], left + width)
+                bbox[3] = max(bbox[3], top + height)
+        blocks: List[dict] = []
+        for entry in lines.values():
+            bbox = entry.get("bbox")
+            if not bbox:
+                continue
+            width = bbox[2] - bbox[0]
+            height = bbox[3] - bbox[1]
+            if width <= 0 or height <= 0:
+                continue
+            scores = entry.get("scores") or [0.0]
+            blocks.append({
+                "text": " ".join(entry["words"]),
+                "bbox": [max(bbox[0], 0), max(bbox[1], 0), width, height],
+                "confidence": round(sum(scores) / len(scores), 4),
+            })
+        return blocks
 
 
 _ENGINE_CLASSES = {

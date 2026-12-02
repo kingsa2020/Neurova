@@ -52,6 +52,27 @@ DESKTOP_PREFIX = "computer_"
 PINNED_DECISIONS = {
     "computer_screenshot": ("proceed", "proceed", "proceed", "proceed"),
     "computer_wait": ("proceed", "proceed", "proceed", "proceed"),
+    # 卡 B：surface 等待是只读（UIA 清单轮询），任何档直接放行
+    "computer_wait_surface": ("proceed", "proceed", "proceed", "proceed"),
+    # P0-1/P0-2：OCR 观察/验证各档放行；按文本点击与备选重试按动作类收口
+    "computer_read_text": ("proceed", "proceed", "proceed", "proceed"),
+    "computer_find_element": ("proceed", "proceed", "proceed", "proceed"),
+    "computer_wait_text": ("proceed", "proceed", "proceed", "proceed"),
+    "computer_assert_text_present": ("proceed", "proceed", "proceed", "proceed"),
+    "computer_verify": ("proceed", "proceed", "proceed", "proceed"),
+    "computer_wait_element": ("proceed", "proceed", "proceed", "proceed"),
+    "computer_history": ("proceed", "proceed", "proceed", "proceed"),
+    "computer_failure_memory": ("proceed", "proceed", "proceed", "proceed"),
+    # P1-2：远程会话寻址是绑定/归还操作，不直接产生桌面变更；各档放行
+    "computer_remote_open": ("proceed", "proceed", "proceed", "proceed"),
+    "computer_remote_list": ("proceed", "proceed", "proceed", "proceed"),
+    "computer_remote_select": ("proceed", "proceed", "proceed", "proceed"),
+    "computer_remote_clear": ("proceed", "proceed", "proceed", "proceed"),
+    "computer_remote_close": ("proceed", "proceed", "proceed", "proceed"),
+    # P2 录制：不直接改桌面；stop 只落 neurflow 草稿，各档放行
+    "computer_record_workflow": ("proceed", "proceed", "proceed", "proceed"),
+    "computer_click_text": ("proceed", "require_sandbox", "require_approval", "require_sandbox"),
+    "computer_retry_alternative": ("proceed", "require_sandbox", "require_approval", "require_sandbox"),
     "computer_dom_snapshot": ("proceed", "proceed", "proceed", "proceed"),
     "computer_som_snapshot": ("proceed", "proceed", "proceed", "proceed"),
     "computer_click": ("proceed", "require_sandbox", "require_approval", "require_sandbox"),
@@ -193,6 +214,25 @@ class TestMembersMatchDeclarationSurface:
             "computer_point_at",
             # A3（加固批）：像素条件等待——观察类（只截图不动输入，与截图同档）
             "computer_wait",
+            # 卡 B：surface 等待——只读无障碍 surface 清单，不动输入
+            "computer_wait_surface",
+            # P0-1/P0-2：OCR 读取/查找/等待/断言与条件验证都是观察面
+            "computer_read_text",
+            "computer_find_element",
+            "computer_wait_text",
+            "computer_wait_element",
+            "computer_assert_text_present",
+            "computer_verify",
+            "computer_history",
+            "computer_failure_memory",
+            # P1-2：远程会话显式寻址（绑定/切换/归还，不直接改桌面）
+            "computer_remote_open",
+            "computer_remote_list",
+            "computer_remote_select",
+            "computer_remote_clear",
+            "computer_remote_close",
+            # P2 录制：录制/归档不直接改桌面（草稿写 neurflow 定义库）
+            "computer_record_workflow",
         }
         assert rp.desktopHighRiskTools() == {"computer_shell", "computer_ssh_exec"}
         assert rp.desktopRemoteExecutionTools() == {"computer_ssh_exec"}

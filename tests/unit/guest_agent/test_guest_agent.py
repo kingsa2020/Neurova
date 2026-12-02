@@ -99,26 +99,47 @@ class TestGuestUiaActions:
             # 签名对齐 DesktopUIAManager.snapshot：AD-3 下钻 root_index/root_runtime_id
             # 与 AD-4 skeleton 由 server._uia_action 透传，缺参即 TypeError→error 响应。
             def snapshot(self, window_title=None, max_nodes=None, max_depth=None,
-                         root_index=None, root_runtime_id=None, skeleton=False):
-                calls["snapshot"] = (window_title, max_nodes, max_depth)
+                         root_index=None, root_runtime_id=None, skeleton=False,
+                         surface_hwnd=None):
+                calls["snapshot"] = (window_title, max_nodes, max_depth, surface_hwnd)
                 return {"success": True, "nodes": [{"index": 1}]}
 
         c = TestClient(create_app(manager=FakeManager(), uia_manager=FakeUia()))
         out = c.post("/action", json={"kind": "dom_snapshot", "params": {"window_title": "记事本"}}).json()
         assert out["success"] is True
-        assert calls["snapshot"] == ("记事本", None, None)
+        assert calls["snapshot"] == ("记事本", None, None, None)
 
     def test_click_element_and_set_value(self):
         class FakeUia:
-            def click_element(self, index=None, runtime_id=None, window_title=None, button="left", generation=None):
-                return {"success": True, "clicked": index}
+            def click_element(self, index=None, runtime_id=None, window_title=None, button="left",
+                              generation=None, surface_hwnd=None):
+                return {"success": True, "clicked": index, "surface": surface_hwnd}
 
-            def set_value(self, value, index=None, runtime_id=None, window_title=None, generation=None):
-                return {"success": True, "written": value}
+            def set_value(self, value, index=None, runtime_id=None, window_title=None,
+                          generation=None, surface_hwnd=None):
+                return {"success": True, "written": value, "surface": surface_hwnd}
 
         c = TestClient(create_app(manager=FakeManager(), uia_manager=FakeUia()))
         assert c.post("/action", json={"kind": "click_element", "params": {"index": 3}}).json()["clicked"] == 3
         assert c.post("/action", json={"kind": "set_value", "params": {"value": "hi", "index": 2}}).json()["written"] == "hi"
+        # 卡 B：surface_hwnd 透传（来宾侧同一寻址契约）
+        out = c.post("/action", json={
+            "kind": "click_element", "params": {"index": 3, "surface_hwnd": 200},
+        }).json()
+        assert out["surface"] == 200
+
+    def test_wait_surface_passthrough(self):
+        class FakeUia:
+            def wait_surface(self, kind, window_title=None, pid=None, timeout_ms=5000):
+                return {"success": True, "matched": True, "kind": kind,
+                        "pid": pid, "timeout": timeout_ms}
+
+        c = TestClient(create_app(manager=FakeManager(), uia_manager=FakeUia()))
+        out = c.post("/action", json={
+            "kind": "wait_surface",
+            "params": {"kind": "menu", "pid": 42, "timeout_ms": 1000},
+        }).json()
+        assert out["kind"] == "menu" and out["pid"] == 42 and out["timeout"] == 1000
 
 
 class TestGuestClient:

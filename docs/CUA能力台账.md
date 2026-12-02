@@ -1,5 +1,17 @@
 
 > R2-3：按"后端 × 投递路径 × 验证 oracle"登记能力边界。
+> 三平台运行依赖（2026-12-02）：Windows=`uiautomation`；macOS=`pip install
+> pyobjc-framework-ApplicationServices pyobjc-framework-Cocoa
+> pyobjc-framework-Quartz` + 辅助功能授权；Linux=`sudo apt install
+> python3-pyatspi` + DBus/AT-SPI 会话总线。依赖不可用时三态探测如实报
+> not-configured/configured-unreachable，不谎称可用。
+> OCR 文本族（P0-1）走 `rapidocr-onnxruntime`（requirements.txt 已声明；
+> 也支持 PaddleOCR/Tesseract，缺 bbox 能力时如实报 ocr_blocks_unavailable）。
+> 语义等待/历史读面/录制（2026-12-02）：`computer_wait_element` 轮询三平台
+> 同一快照面；`computer_history`/`computer_failure_memory` 只读既有审计
+> SQLite（不新建记忆库）；`computer_record_workflow` 把显式录制成功动作写成
+> neurflow 草稿（回放走既有 `workflow_execute`，不新建回放引擎；缓冲进程内、
+> 重启失效——跨重启的设备历史读审计台账）。
 > 原则：**delivered 必须有 fixture 拥有的状态变化证据；
 > refused 必须是精确拒绝码；gap 只表示"未证明"，不代表不可能。**
 > 机械契约：`action_result.REFUSAL_CODES` / `ROUTES` 的每一项都必须以反引号登记在本文件（test_capability_ledger.py 强制）。
@@ -8,7 +20,7 @@
 
 | route | 语义 | 投递模式 | 后端 |
 |---|---|---|---|
-| `accessibility` | AX/语义动作（macOS AXUIElement，AD-6 预留骨架：`backends_macos.py` 动作未实现、三态探测如实在案） | background | 桌面（macOS 预留，档 C 待真机） |
+| `accessibility` | AX/语义动作（macOS AXUIElement；已实现，真机 live-verify 待 macOS fixture） | background | backends_macos（ax_native，pyobjc） |
 | `uia` | Windows UIA 语义动作（Invoke/Toggle/Expand/Legacy/Value） | background | desktop_uia |
 | `app_post` | PostMessage 消息直投目标窗口（不抢焦点） | background | desktop_uia |
 | `global_input` | 全局指针/键盘（**移动真实光标、抢前台**） | foreground | pyautogui 路径 |
@@ -16,7 +28,8 @@
 | `camofox_ref` | camofox [eN] ref 定位交互 | background | browser: camofox |
 | `dom` | DOM 层导航/求值 | background | browser: 全部 |
 | `remote` | 远程会话平面（RS 批次预留） | background | RS-2+ |
-| `atspi` | Linux AT-SPI2 doAction（UIA 的 Linux 等价物，不动光标） | background | 桌面（Linux 预留，无实现） |
+| `device` | 设备桥（用户手机执行端，经移动 WS 派发） | background | neurova/device_bridge |
+| `atspi` | Linux AT-SPI2 doAction（UIA 的 Linux 等价物，不动光标；已实现，真机 live-verify 待 Linux fixture） | background | backends_linux（atspi_native，pyatspi） |
 | `xdotool` | X11 定窗合成事件投递（Wayland 下不可用） | foreground | 桌面（Linux 预留，无实现） |
 | `shell` | CLI 命令通道（不经任何输入设备，天然无抢占） | not_applicable | computer_shell / computer_ssh_exec |
 | `playwright_ref` | Playwright 快照 [eN] ref 定位交互（click_ref/fill_ref） | background | browser: playwright |
@@ -31,7 +44,7 @@
 | `background_unavailable` | 后台路径不可投递 | 桌面五级递降链全失败；ValuePattern 不可用且门控未开 |
 | `background_occluded` | 目标被遮挡（预留） | 后台点击命中遮挡（PSR 接入后启用） |
 | `permission_required` | 权限门控拒绝 | 治理 deny / 审批未通过 |
-| `unsupported_method` | 平台/后端不支持 | 非 Windows 调 UIA
+| `unsupported_method` | 平台/后端不支持 | 当前平台无可用语义后端，或该方法在平台后端未实现 |
 | `not_initialized` | 后端未初始化 | 浏览器/桌面后端 launch 失败 |
 | `element_not_clickable` | 元素无可投递交互 | 元素无任何可用 pattern/矩形（预留） |
 | `missing_params` | 必要参数缺失 | 工具参数校验失败 |
@@ -39,6 +52,16 @@
 | `sandbox_session_required` | 运行档要求隔离会话但当前无活动会话 | sandbox 档下 computer_* 动作无活动会话 |
 | `stale_frame` | 坐标所属观测帧已过期（画面已变化），须重新观察 | 截图帧 fresh 校验失败 |
 | `controller_busy` | 另一会话正持有前台输入，拒绝并发操控 | 前台租约被占 |
+| `operation_conflict` | 操作幂等缓存冲突 | 同 operation_id 被不同参数占用 |
+| `desktop_paused` | 人工暂停（只停 Agent 桌面操作，观察类照常） | 用户暂停位生效 |
+| `device_offline` | 设备桥：无在线设备可派发 | 手机离线（可唤醒/重连后重试） |
+| `device_offline_queued` | 设备桥：设备离线，命令已入队并发唤醒信令 | 勿重复下发 |
+| `device_timeout` | 设备桥：命令在窗口内未回执 | 可安全重试 |
+| `device_bridge_disabled` | 设备桥总闸未开 | `NEUROVA_DEVICE_BRIDGE_ENABLED` 未开 |
+| `device_budget_exhausted` | 设备桥：会话步数/时长熔断触顶 | 重试无意义 |
+| `task_window_required` | 设备桥：未携带显式任务窗口 | 须先开始任务 |
+| `task_window_expired` | 设备桥：显式任务窗口已到期 | 须重新开始任务 |
+| `task_window_mismatch` | 设备桥：task_id 与当前窗口不匹配 | 禁止越窗执行 |
 
 ## 重试建议（retry 词表，随 action_result 回灌模型）
 
@@ -64,6 +87,16 @@ refused 结果由 `REFUSAL_RETRY_ADVICE`（`action_result.py`，单一事实源�
 | `controller_busy` | `never` |
 | `not_initialized` | `retry` |
 | `backend_error` | `retry` |
+| `operation_conflict` | `never` |
+| `desktop_paused` | `never` |
+| `device_offline` | `retry` |
+| `device_offline_queued` | `never` |
+| `device_timeout` | `retry` |
+| `device_bridge_disabled` | `never` |
+| `device_budget_exhausted` | `never` |
+| `task_window_required` | `never` |
+| `task_window_expired` | `never` |
+| `task_window_mismatch` | `never` |
 
 ## 已证明矩阵（delivered = 测试断言过状态变化）
 
@@ -75,3 +108,10 @@ refused 结果由 `REFUSAL_RETRY_ADVICE`（`action_result.py`，单一事实源�
 | browser: camofox | click_role ref 解析 | camofox_ref | — | gap（camofox 服务未在 CI 常驻） |
 | desktop: pyautogui | click/type/scroll | global_input | — | gap（只读探测，无注入测试） |
 | desktop: uia | snapshot（depth 诚实上报）/drill-down/click_element | uia/app_post | 真窗口 Notepad UIA 活体：max_depth=1 报 depth_truncated+被切元素自标；root_index 下钻子树 index 续接；「文件」菜单点击 confirmed | 2026-11-19 live-verify（AD-2/AD-3，e5bad7a07）；set_value 真机仍 gap |
+| desktop: ax（macOS） | snapshot/click_element/set_value/效果见证 | accessibility | 假 client 单测（映射/动作/见证：tests/unit/computer_use/test_accessibility_backends.py）；真机未验 | gap（本仓无 macOS fixture；真机待授权+live-verify） |
+| desktop: atspi（Linux） | snapshot/click_element/set_value/效果见证 | atspi | 假 client 单测（映射/动作/见证：同上）；真机未验 | gap（本仓无 Linux fixture；Wayland/X11 需分验） |
+| desktop: OCR（P0-1/P0-2） | read_text/find/click_text/wait_text/assert/verify/retry_alternative | global_input | 真机 WPF 探针：OCR 79 块命中 OCR TARGET/STATUS IDLE；click_text→STATUS CLICKED；wait/assert/verify 全过；retry 首败次成 attemptIndex=1 | 2026-12-02 live-verify（rapidocr） |
+| desktop: uia（P1-1） | wait_element（present/absent） | uia | 真机 Notepad：`document/文本编辑器` present matched=true waited_ms=266；不存在控件 absent 超时 matched=false 如实返回 | 2026-12-02 live-verify（ToolExecutor 真链路） |
+| desktop: 审计读面（P2） | computer_history / computer_failure_memory | not_applicable | 真机：同会话 10 行历史（含 wait_element/remote_open/record/type）；失败聚合 total_failures=3 按工具计数，数据来自既有 desktop_action_audit | 2026-12-02 live-verify |
+| desktop: 远程会话（P1-2） | remote_open/list/select/clear/close | remote | 单测：真 DesktopSessionPool claim/release + ContextVar 绑定切换 + 属主拒绝（tests/unit/computer_use/test_remote_sessions.py）；真机 open 因本机无沙箱/RDP 提供方报 desktop_provider_unavailable，list/select 按契约返回空表/session_not_found | 本机无来宾 fixture，真机多机 live-verify 待环境 |
+| desktop: 录制（P2） | computer_record_workflow（start/status/stop/cancel） | not_applicable | 真机：start→click+type 录 2 步（screenshot 只读未录）→stop 落 neurflow 草稿（start/agent/end，任务书含步骤与“重新观察”），读回后清理；open 录制无提供方时如实 backend_error | 2026-12-02 live-verify（ToolExecutor + neurflow storage） |

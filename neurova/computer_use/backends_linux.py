@@ -1,60 +1,34 @@
-"""Linux AT-SPI 语义后端 · 预留骨架（AD-6）。
+# -*- coding: utf-8 -*-
+"""Linux AT-SPI2 语义后端。
 
-方法面与 Windows 的 UiautomationBackend 同形（manager 契约），但**实现未落地**：
-一切动作诚实抛 NotImplementedError，不静默假成功。真机适配（AT-SPI2 doAction/
-X11 定窗投递；Wayland 差异）在「三平台适配」后续批次，需 Linux 真机 fixture（档 C）。
+平台差异在 `atspi_native.AtspiNativeClient`（pyatspi）；本类与 Windows
+UiautomationBackend 同面。AT-SPI 应用口径：真实 pid 可用则用，否则用
+crc32(app.name) 作稳定合成 pid（窗口行 pid 即该值）。
+
+可用性单源在 `platform.desktopBackendAvailability()["linux"]`（库 + 总线）；
+非 Linux / 缺 pyatspi / 总线不可达时 `is_available()=False`，动作抛 RuntimeError。
+真机 live-verify 需 Linux 桌面 fixture（Wayland/X11 各自验证）。
 """
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Any
 
+from neurova.computer_use.accessibility_base import AccessibilityBackendBase
 from neurova.computer_use.platform import desktopBackendAvailability
 
-_RESERVED = "Linux AT-SPI 后端为预留骨架（AD-6）：动作未实现，待三平台批次真机落地"
 
+class AtspiBackend(AccessibilityBackendBase):
+    def __init__(self, client: Any = None):
+        if client is None:
+            from neurova.computer_use.atspi_native import AtspiNativeClient
 
-class AtspiBackend:
+            client = AtspiNativeClient()
+        super().__init__(client)
+
     def is_available(self) -> bool:
-        return bool(desktopBackendAvailability()["linux"]["available"])
-
-    # ── 观察 ──
-    def get_window(self, window_title: Optional[str] = None) -> Optional[Dict[str, Any]]:
-        raise NotImplementedError(_RESERVED)
-
-    def walk(self, window: Dict[str, Any], max_nodes: int, max_depth: int) -> tuple:
-        raise NotImplementedError(_RESERVED)
-
-    def list_windows(self, limit: int = 50) -> list:
-        raise NotImplementedError(_RESERVED)
-
-    def get_focused_editable(self) -> Optional[Dict[str, Any]]:
-        raise NotImplementedError(_RESERVED)
-
-    # ── 语义动作（五级递降链的 Linux 对应位）──
-    def invoke(self, element: Dict[str, Any]) -> bool:
-        raise NotImplementedError(_RESERVED)
-
-    def toggle(self, element: Dict[str, Any]) -> bool:
-        raise NotImplementedError(_RESERVED)
-
-    def expand(self, element: Dict[str, Any]) -> bool:
-        raise NotImplementedError(_RESERVED)
-
-    def legacy_default(self, element: Dict[str, Any]) -> bool:
-        raise NotImplementedError(_RESERVED)
-
-    def post_click(self, element: Dict[str, Any], button: str) -> bool:
-        raise NotImplementedError(_RESERVED)
-
-    def global_click(self, element: Dict[str, Any], button: str) -> bool:
-        raise NotImplementedError(_RESERVED)
-
-    def set_value(self, element: Dict[str, Any], value: str) -> Optional[str]:
-        raise NotImplementedError(_RESERVED)
-
-    def focus(self, element: Dict[str, Any]) -> bool:
-        raise NotImplementedError(_RESERVED)
-
-    def global_type(self, value: str) -> bool:
-        raise NotImplementedError(_RESERVED)
+        try:
+            state = desktopBackendAvailability()["linux"]["available"]
+        except Exception:  # noqa: BLE001
+            state = False
+        return bool(state) and super().is_available()

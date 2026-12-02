@@ -675,7 +675,11 @@ class TestFullDeclarationCoverage:
             if isParallelEligible(resolveToolCapability(name))
         )
         assert eligible == [
-            "bilibili_search", "calculator", "emotion_analyze",
+            "bilibili_search", "calculator",
+            # P2 CUA 台账只读读面：历史/失败聚合只查既有审计 SQLite，无写作用域，
+            # 同批并发只读安全（声明位在 builtin_tool_schemas.py）。
+            "computer_failure_memory", "computer_history",
+            "emotion_analyze",
             # 子代理升级/结果提交：通知面（邮箱+运行记录），只读可并发
             # （依据行在 builtin_tools.py 各自声明位）。
             "escalate",

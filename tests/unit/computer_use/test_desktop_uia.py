@@ -47,6 +47,9 @@ class FakeUIABackend:
         self.set_value_readback = "new-value"
         self.post_click_ok = True
         self.window_found = True
+        # 效果见证脚本（read_effect_state 依次返回；None 用「动作前在/动作后消失」缺省）
+        self.effect_states = None
+        self.effect_reads = 0
 
     def available(self):
         return True
@@ -89,6 +92,19 @@ class FakeUIABackend:
     def set_value(self, element, value):
         self.calls.append(("set_value", element["runtime_id"], value))
         return self.set_value_readback
+
+    def read_effect_state(self, element):
+        """效果见证读数（与真实后端同契约）：动作前/后的存活/值/开关/焦点/窗口集。"""
+        self.calls.append(("read_effect_state", element["runtime_id"]))
+        self.effect_reads += 1
+        if self.effect_states is not None:
+            idx = min(self.effect_reads - 1, len(self.effect_states) - 1)
+            return dict(self.effect_states[idx])
+        if self.effect_reads == 1:
+            return {"alive": True, "value": None, "toggled": None,
+                    "focused": False, "pid": 4242, "windows": (100,)}
+        return {"alive": False, "value": None, "toggled": None,
+                "focused": False, "pid": 4242, "windows": (100,)}
 
     def focus(self, element):
         self.calls.append(("focus", element["runtime_id"]))
@@ -151,7 +167,7 @@ class TestClickDeliveryChain:
             "route": "uia",
             "effect": "confirmed",
             "delivery": "background",
-            "evidence": ["delivery_ack"],
+            "evidence": ["window_change"],  # 卡 A：动作后读到目标消失（效果见证）
             "action_sent": True,  # P1-2 契约扩展
         }
 
@@ -281,20 +297,20 @@ class TestAvailability:
         """真实后端探测在任何环境都不炸（非 Windows / 未装库 → False）"""
         assert desktop_uia.is_available() in (True, False)
 
-    def test_manager_uia_available_uses_module_probe(self, monkeypatch):
-        """manager 的 uia 布尔必须走模块级探测点（T-07 后走 `availabilityDetail`，
-        `is_available()` 自己也是它的派生），不许在 manager 里再判一次 import。"""
-        from neurova.computer_use import ComputerUseManager
+    def test_manager_uia_available_uses_platform_probe(self, monkeypatch):
+        """manager 的 uia 布尔走 platform 单源（三平台后端），不再自判 import。"""
+        from neurova.computer_use import ComputerUseManager, platform as cu_platform
         from neurova.computer_use.capability_state import CAP_AVAILABLE, CAP_NOT_CONFIGURED
 
-        monkeypatch.setattr(desktop_uia, "availabilityDetail", lambda: {
-            "available": True, "state": CAP_AVAILABLE, "platform": "nt", "reason": "可导入"})
+        monkeypatch.setattr(cu_platform, "currentBackendAvailability", lambda: {
+            "available": True, "state": CAP_AVAILABLE, "platform": "windows",
+            "reason": "可导入"})
         manager = ComputerUseManager()
         assert manager.uia_available() is True
         assert manager.uiaProbe() == (CAP_AVAILABLE, "可导入")
-        monkeypatch.setattr(desktop_uia, "availabilityDetail", lambda: {
-            "available": False, "state": CAP_NOT_CONFIGURED, "platform": "posix",
-            "reason": "UIA 只在 Windows 侧有意义"})
+        monkeypatch.setattr(cu_platform, "currentBackendAvailability", lambda: {
+            "available": False, "state": CAP_NOT_CONFIGURED, "platform": "macos",
+            "reason": "缺 pyobjc"})
         assert manager.uia_available() is False
         assert manager.uiaProbe()[0] == CAP_NOT_CONFIGURED
         # 布尔与状态同源：is_available() 就是 detail["available"]，两处不许分叉

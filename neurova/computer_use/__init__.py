@@ -149,6 +149,9 @@ FOREGROUND_DESKTOP_TOOLS = frozenset(
         "computer_click_element",
         "computer_set_value",
         "computer_click_mark",
+        # P0-1/P0-2：OCR 文本点击与备选重试最终可落全局坐标点击（会动真实光标）
+        "computer_click_text",
+        "computer_retry_alternative",
     }
 )
 
@@ -332,13 +335,17 @@ class ComputerUseManager:
         return str(getattr(self, "_screenshot_backend", "basic"))
 
     def uiaProbe(self) -> typing.Tuple[str, str]:
-        """桌面 UIA 语义层的 (状态, 原因)（T-07 单源，R1-1）。"""
+        """桌面语义后端（Windows UIA / macOS AX / Linux AT-SPI）的 (状态, 原因)。
+
+        取数单源 `platform.currentBackendAvailability()`（T-07/R1-1）；键名沿用
+        `uia` 是历史兼容，语义已扩到三平台。
+        """
         from neurova.computer_use.capability_state import CAP_AVAILABLE
 
         try:
-            from neurova.computer_use.desktop_uia import availabilityDetail
+            from neurova.computer_use import platform as cu_platform
 
-            detail = availabilityDetail()
+            detail = cu_platform.currentBackendAvailability()
         except Exception as e:  # noqa: BLE001 - 探测点起不来就是"配了但拿不到"
             from neurova.computer_use.capability_state import CAP_CONFIGURED_UNREACHABLE
 

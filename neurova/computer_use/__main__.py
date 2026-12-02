@@ -6,6 +6,9 @@ AD-5（agent-desktop 对照工单后置项拍板立项，2026-11-19）。进程�
 JSON 信封 `{"ok", "command", "data"|"error"}`，退出码 0=成功 / 1=执行失败 / 2=用法错。
 
 README 此前记载的 `neurova computer ...` 无实现（文档漂移），本模块补齐真入口。
+
+跨进程：dom-snapshot 的快照会话落数据根（`cli_session.py`），click-element /
+set-value 在另一进程读回并按 runtime_id 在实时树重解析控件；快照不含 COM 句柄。
 """
 
 from __future__ import annotations
@@ -41,6 +44,76 @@ def _cu_manager():
     return get_computer_use_manager()
 
 
+def _sessionStore():
+    from neurova.computer_use import cli_session
+
+    return cli_session
+
+
+def _persistSnapshot(manager: Any, window_title: Optional[str], surface_hwnd: Optional[int]) -> None:
+    """快照会话落盘（CLI 跨进程恢复）；manager 不支持导出则静默跳过。"""
+    export = getattr(manager, "exportSession", None)
+    if not callable(export):
+        return
+    try:
+        payload = export(window_title, surface_hwnd=surface_hwnd)
+    except Exception:  # noqa: BLE001 - 持久化是增强面，不毁命令结果
+        return
+    if payload:
+        _sessionStore().saveSession(payload)
+
+
+def _hydrateSnapshot(
+    manager: Any, window_title: Optional[str], surface_hwnd: Optional[int]
+) -> tuple:
+    """动作前读回持久化快照并注入 manager；返回有效的 (window_title, surface_hwnd)。
+
+    无显式目标时读最近一份快照（README 的 dom-snapshot → click-element 流程）；
+    同一会话键命中时用其标题/surface_hwnd 保证 manager 找到导入的会话。
+    """
+    keyFn = getattr(manager, "sessionKey", None)
+    importer = getattr(manager, "importSession", None)
+    if not callable(keyFn) or not callable(importer):
+        return window_title, surface_hwnd
+    store = _sessionStore()
+    if window_title is None and surface_hwnd is None:
+        payload = store.loadLatestSession()
+    else:
+        payload = store.loadSession(keyFn(window_title, surface_hwnd=surface_hwnd))
+    if not payload:
+        return window_title, surface_hwnd
+    try:
+        if not importer(payload):
+            return window_title, surface_hwnd
+    except Exception:  # noqa: BLE001 - 导入失败按无快照处置
+        return window_title, surface_hwnd
+    key = str(payload.get("session_key") or "")
+    if key.startswith("surface:"):
+        try:
+            return None, int(key.split(":", 1)[1])
+        except (TypeError, ValueError):
+            return window_title, surface_hwnd
+    if key.startswith("win:"):
+        title = str((payload.get("window") or {}).get("title") or "")
+        if title:
+            return title, None
+    return window_title, surface_hwnd
+
+
+def _clearIfStale(manager: Any, window_title: Optional[str], surface_hwnd: Optional[int],
+                  result: Any) -> None:
+    """动作拒绝为事实过期/元素不存在时清掉旧快照，避免下条命令反复用旧事实。"""
+    if not isinstance(result, dict) or result.get("success"):
+        return
+    actionResult = result.get("action_result")
+    code = str((actionResult or {}).get("refusal_code") or "") if isinstance(actionResult, dict) else ""
+    if code not in ("stale_generation", "ref_not_found"):
+        return
+    keyFn = getattr(manager, "sessionKey", None)
+    if callable(keyFn):
+        _sessionStore().clearSession(keyFn(window_title, surface_hwnd=surface_hwnd))
+
+
 def _emit(command: str, ok: bool, data: Any = None, error: Optional[str] = None) -> int:
     envelope: Dict[str, Any] = {"ok": ok, "command": command}
     if ok:
@@ -57,11 +130,14 @@ def _require_target(args: argparse.Namespace) -> None:
 
 
 def _cmd_status(args: argparse.Namespace) -> Dict[str, Any]:
+    from neurova.computer_use import platform as cu_platform
     from neurova.computer_use.desktop_uia import availabilityDetail
 
-    uia = availabilityDetail()
     return {
-        "uia": uia,
+        # 兼容旧键：uia = Windows UIA 位；backend = 当前平台实际后端
+        "uia": availabilityDetail(),
+        "backend": cu_platform.currentBackendAvailability(),
+        "platforms": cu_platform.desktopBackendAvailability(),
         "platform": sys.platform,
         "global_input_env": "NEUROVA_ALLOW_GLOBAL_INPUT",
     }
@@ -72,14 +148,25 @@ def _cmd_list_windows(args: argparse.Namespace) -> Dict[str, Any]:
 
 
 def _cmd_dom_snapshot(args: argparse.Namespace) -> Dict[str, Any]:
-    return _uia_manager().snapshot(
+    manager = _uia_manager()
+    result = manager.snapshot(
         args.window_title,
         args.max_nodes,
         args.max_depth,
         args.root_index,
         args.root_runtime_id,
         bool(args.skeleton),
+        args.surface_hwnd,
     )
+    keyFn = getattr(manager, "sessionKey", None)
+    if callable(keyFn):
+        if isinstance(result, dict) and result.get("success"):
+            _persistSnapshot(manager, args.window_title, args.surface_hwnd)
+        else:
+            _sessionStore().clearSession(
+                keyFn(args.window_title, surface_hwnd=args.surface_hwnd)
+            )
+    return result
 
 
 def _cmd_screenshot(args: argparse.Namespace) -> Dict[str, Any]:
@@ -115,15 +202,41 @@ def _cmd_key(args: argparse.Namespace) -> Dict[str, Any]:
 
 def _cmd_click_element(args: argparse.Namespace) -> Dict[str, Any]:
     _require_target(args)
-    return _uia_manager().click_element(
-        args.index, args.runtime_id, args.window_title, args.button, args.generation,
+    manager = _uia_manager()
+    window_title, surface_hwnd = _hydrateSnapshot(
+        manager, args.window_title, args.surface_hwnd
     )
+    result = manager.click_element(
+        args.index, args.runtime_id, window_title, args.button, args.generation,
+        surface_hwnd,
+    )
+    if isinstance(result, dict) and result.get("success"):
+        _persistSnapshot(manager, window_title, surface_hwnd)
+    else:
+        _clearIfStale(manager, window_title, surface_hwnd, result)
+    return result
 
 
 def _cmd_set_value(args: argparse.Namespace) -> Dict[str, Any]:
     _require_target(args)
-    return _uia_manager().set_value(
-        args.value, args.index, args.runtime_id, args.window_title, args.generation,
+    manager = _uia_manager()
+    window_title, surface_hwnd = _hydrateSnapshot(
+        manager, args.window_title, args.surface_hwnd
+    )
+    result = manager.set_value(
+        args.value, args.index, args.runtime_id, window_title, args.generation,
+        surface_hwnd,
+    )
+    if isinstance(result, dict) and result.get("success"):
+        _persistSnapshot(manager, window_title, surface_hwnd)
+    else:
+        _clearIfStale(manager, window_title, surface_hwnd, result)
+    return result
+
+
+def _cmd_wait_surface(args: argparse.Namespace) -> Dict[str, Any]:
+    return _uia_manager().wait_surface(
+        args.kind, args.window_title, args.pid, args.timeout_ms,
     )
 
 
@@ -142,6 +255,13 @@ def _build_parser() -> _EnvelopeParser:
     p.add_argument("--root-index", type=int, default=None)
     p.add_argument("--root-runtime-id", default=None)
     p.add_argument("--skeleton", action="store_true")
+    p.add_argument("--surface-hwnd", type=int, default=None,
+                   help="目标 surface 的窗口句柄（来自快照 surfaces 段）")
+    p = sub.add_parser("wait-surface", help="等待菜单/popover/对话框出现（UIA 轮询）")
+    p.add_argument("--kind", required=True, choices=["menu", "popover", "dialog", "any"])
+    p.add_argument("--window-title", default=None)
+    p.add_argument("--pid", type=int, default=None)
+    p.add_argument("--timeout-ms", type=int, default=5000)
     p = sub.add_parser("screenshot", help="截图（--out 写文件，否则回 base64）")
     p.add_argument("--out", default=None)
     p = sub.add_parser("click", help="像素坐标点击（全局输入，会动真实光标）")
@@ -164,12 +284,14 @@ def _build_parser() -> _EnvelopeParser:
     p.add_argument("--window-title", default=None)
     p.add_argument("--button", default="left", choices=["left", "right", "middle"])
     p.add_argument("--generation", type=int, default=None)
+    p.add_argument("--surface-hwnd", type=int, default=None)
     p = sub.add_parser("set-value", help="按快照元素写值（ValuePattern）")
     p.add_argument("--value", required=True)
     p.add_argument("--index", type=int, default=None)
     p.add_argument("--runtime-id", dest="runtime_id", default=None)
     p.add_argument("--window-title", default=None)
     p.add_argument("--generation", type=int, default=None)
+    p.add_argument("--surface-hwnd", type=int, default=None)
     return parser
 
 
@@ -177,6 +299,7 @@ _HANDLERS = {
     "status": _cmd_status,
     "list-windows": _cmd_list_windows,
     "dom-snapshot": _cmd_dom_snapshot,
+    "wait-surface": _cmd_wait_surface,
     "screenshot": _cmd_screenshot,
     "click": _cmd_click,
     "type": _cmd_type,

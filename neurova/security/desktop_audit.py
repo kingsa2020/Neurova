@@ -194,6 +194,10 @@ class DesktopAuditStore:
         *,
         tool: Optional[str] = None,
         user: Optional[str] = None,
+        agent: Optional[str] = None,
+        session: Optional[str] = None,
+        success: Optional[bool] = None,
+        refusal_code: Optional[str] = None,
         since: Optional[float] = None,
         until: Optional[float] = None,
         needs_human: Optional[bool] = None,
@@ -207,6 +211,18 @@ class DesktopAuditStore:
         if user:
             clauses.append("user_id=?")
             args.append(user)
+        if agent:
+            clauses.append("agent_id=?")
+            args.append(agent)
+        if session:
+            clauses.append("session_id=?")
+            args.append(session)
+        if success is not None:
+            clauses.append("success=?")
+            args.append(1 if success else 0)
+        if refusal_code:
+            clauses.append("refusal_code=?")
+            args.append(refusal_code)
         if since is not None:
             clauses.append("ts>=?")
             args.append(since)
@@ -223,13 +239,19 @@ class DesktopAuditStore:
         *,
         tool: Optional[str] = None,
         user: Optional[str] = None,
+        agent: Optional[str] = None,
+        session: Optional[str] = None,
+        success: Optional[bool] = None,
+        refusal_code: Optional[str] = None,
         since: Optional[float] = None,
         until: Optional[float] = None,
         needs_human: Optional[bool] = None,
         limit: int = 200,
     ) -> List[Dict[str, Any]]:
         clauses, args = self._filterClauses(
-            tool=tool, user=user, since=since, until=until, needs_human=needs_human)
+            tool=tool, user=user, agent=agent, session=session,
+            success=success, refusal_code=refusal_code,
+            since=since, until=until, needs_human=needs_human)
         sql = "SELECT * FROM desktop_action_audit"
         if clauses:
             sql += " WHERE " + " AND ".join(clauses)
@@ -243,6 +265,10 @@ class DesktopAuditStore:
         *,
         tool: Optional[str] = None,
         user: Optional[str] = None,
+        agent: Optional[str] = None,
+        session: Optional[str] = None,
+        success: Optional[bool] = None,
+        refusal_code: Optional[str] = None,
         since: Optional[float] = None,
         until: Optional[float] = None,
         needs_human: Optional[bool] = None,
@@ -250,7 +276,9 @@ class DesktopAuditStore:
     ) -> Dict[str, Any]:
         """待人队列读数：当前几条、最久一条等了多久。不随分页 limit 缩水。"""
         clauses, args = self._filterClauses(
-            tool=tool, user=user, since=since, until=until, needs_human=needs_human)
+            tool=tool, user=user, agent=agent, session=session,
+            success=success, refusal_code=refusal_code,
+            since=since, until=until, needs_human=needs_human)
         where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
         with self._lock:
             row = self._conn.execute(

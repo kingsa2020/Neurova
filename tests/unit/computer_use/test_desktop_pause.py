@@ -88,6 +88,31 @@ class TestPauseGate:
         with _holdDesktopLane("computer_click"):
             pass
 
+    def test_tenant_emergency_stop_blocks_every_session(self):
+        """P2：租户全域紧急停止复用同一咽喉，所有会话变更动作被拒。"""
+        assert dp.pauseAll("t1", ownerKey="admin") is True
+        from neurova.core.turn_context import set_turn_identity
+
+        set_turn_identity("", session_id="another-session")
+        try:
+            with pytest.raises(LaneRefusal) as exc:
+                _holdDesktopLane("computer_click")
+            assert exc.value.code == "desktop_paused"
+            assert dp.pausedDetail("t1", "another-session")["scope"] == "tenant"
+        finally:
+            set_turn_identity("", session_id="sess-agent-1")
+        assert dp.resumeAll("t1") is True
+        with _holdDesktopLane("computer_click"):
+            pass
+
+    def test_global_stop_is_tenant_scoped(self, monkeypatch):
+        dp.pauseAll("t1", ownerKey="admin")
+        monkeypatch.setattr(
+            "neurova.auth.user_group_model.currentUserTenantId", lambda: "t2"
+        )
+        with _holdDesktopLane("computer_click"):
+            pass
+
     def test_repeated_pause_is_idempotent(self):
         assert dp.pauseSession("t1", "sess-agent-1", ownerKey="user-alice") is True
         assert dp.pauseSession("t1", "sess-agent-1", ownerKey="user-alice") is True
