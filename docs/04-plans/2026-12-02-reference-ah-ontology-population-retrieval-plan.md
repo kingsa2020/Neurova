@@ -1093,9 +1093,9 @@ BM25 排序；`vector_index.py` 只索引知识条目。
 
 ---
 
-## 7. 批四 P2/P3：条件卡（未拍板不实施）
+## 7. 批四 P2/P3：条件卡（2026-12-03 拍板：AH-6=B 立项准备、AH-7=B 条件立项、AH-8=A 暂不、AH-9=B 立项准备——AH-6/AH-9 未过立项文档评审前不动生产代码）
 
-### AH-6 事件个体（ABox Event）
+### AH-6 事件个体（ABox Event）——**2026-12-03 拍板 B：立项，先做稳定身份**
 
 - **动机**：upper-lite 已有 `Event/hasParticipant/hasTime`，但无实例；若落地，可用
   `Event` 作为“文档片段发生了什么”的稳定单元，支持时间/参与者查询。
@@ -1108,7 +1108,7 @@ BM25 排序；`vector_index.py` 只索引知识条目。
 - **验收若立项**：非 default 租户 upper-lite 种子补齐、Event 身份稳定、推导/时效/
   租户过滤、TBox 校验（`hasParticipant` domain=Event）全绿。
 
-### AH-7 术语运营属性
+### AH-7 术语运营属性——**2026-12-03 拍板 B：条件立项（benchmark 读数证明类型间差异后加列+消费方）**
 
 - **动机**：对方有类型级 weight/threshold，但 0.15.0 是死配置；本仓是否需要在
   `ontology_terms` 增 `recallWeight`/`linkThreshold`，取决于 AH-4b 实测是否出现
@@ -1118,7 +1118,7 @@ BM25 排序；`vector_index.py` 只索引知识条目。
 - **租户**：`ontology_terms` 本就按 `(tenant_id, term_id)` 分区；权重/阈值只能从
   本租户行读，**不得进程级缓存跨租户复用**；测试须有“租户 A 的权重不影响 B”。
 
-### AH-8 抽取批次代际
+### AH-8 抽取批次代际——**2026-12-03 拍板 A：暂不立项（沿用 activity_id + validity/supersede）**
 
 - **动机**：对方 generation/manifest 解决重抽取期间可见性；本仓已有 validity/
   supersede/冲突裁决，直接引入会形成第二套版本语义。
@@ -1129,7 +1129,7 @@ BM25 排序；`vector_index.py` 只索引知识条目。
 - **租户**：批次 ID 必须含 `tenant_id`（与 agent）；按批次回滚只在同租户内生效，
   跨租户请求 403/拒；活动表读面按租户过滤，不提供“全局批次列表”。
 
-### AH-9 知识包/概览快照
+### AH-9 知识包/概览快照——**2026-12-03 拍板 B：立项，扩 domain pack 为知识包（须单独立项立项文档）**
 
 - **动机**：domain pack 目前只装结构（`ontology/domain_pack.py:32-80`），若要企业源
   迁移，可扩成“术语+事实+向量清单+校验和”的知识包；Ontology Studio 可加原子切换的
@@ -1418,17 +1418,17 @@ C 动图分析/社区读面与前端。
 
 ### 10.10 决策汇总与回填
 
-| 编号 | 推荐 | 拍板结果（2026-12-02） |
+| 编号 | 推荐 | 拍板结果 |
 |---|---|---|
-| D-AH1 | A（P0 三卡全做） | **A：AH-1+AH-2+AH-3 全做**（AH-1b 由 D-AH10 追加） |
-| D-AH2 | B（shadow） | **B：V2 契约默认 shadow（V1 prompt 不变）** |
-| D-AH3 | A（先抽核） | **B：独立薄索引 + 原子件复用；带 R7 偏离与 AH-4a-R 退役条件** |
-| D-AH4 | B（shadow） | **B：语义召回默认 shadow** |
-| D-AH5 | B（shadow） | **B：共享扩展默认 shadow** |
-| D-AH6 | A（暂不） | 待定（默认暂不） |
-| D-AH7 | A（暂不） | 待定（默认暂不） |
-| D-AH8 | A（暂不） | 待定（默认暂不） |
-| D-AH9 | A（暂不） | 待定（默认暂不） |
+| D-AH1 | A（P0 三卡全做） | **A：AH-1+AH-2+AH-3 全做**（AH-1b 由 D-AH10 追加；2026-12-02） |
+| D-AH2 | B（shadow） | **B：V2 契约默认 shadow（V1 prompt 不变）**（2026-12-02） |
+| D-AH3 | A（先抽核） | **B：独立薄索引 + 原子件复用；带 R7 偏离与 AH-4a-R 退役条件**（2026-12-02） |
+| D-AH4 | B（shadow） | **B：语义召回默认 shadow**（2026-12-02） |
+| D-AH5 | B（shadow） | **B：共享扩展默认 shadow**（2026-12-02） |
+| D-AH6 | A（暂不） | **B：立项——先做稳定身份（显式 `subject_key` 入口）再落 Event（2026-12-03；须单独立项立项文档，身份规则不可逆）** |
+| D-AH7 | A（暂不） | **B：条件立项——等 AH-1 benchmark 读数证明类型间差异显著后再加列+消费方（2026-12-03；前置未满足前不实施）** |
+| D-AH8 | A（暂不） | **A：暂不立项（2026-12-03）**；沿用 `activity_id` + validity/supersede |
+| D-AH9 | A（暂不） | **B：立项——扩 domain pack 为「术语+事实+向量清单+校验和」知识包（2026-12-03；须单独立项立项文档）** |
 | D-AH10 | A（AH-1b 纳入 P0） | **A：完整 AH-1b 纳入 P0（2026-12-02）** |
 
 **拍板后的默认执行口径**：未在回填表改写的项，按“推荐”列执行；改写项由实施者
@@ -1437,14 +1437,24 @@ C 动图分析/社区读面与前端。
 **2026-12-02 已拍板五项**：D-AH1=A（P0 三卡全做）、D-AH2=B（contract shadow）、
 D-AH3=B（独立薄索引，带 R7 偏离与 AH-4a-R）、D-AH4/D-AH5=B（两者 shadow）、
 D-AH10=A（AH-1b 复现纪律完整纳入 P0）。P0 最终为 **AH-1 → AH-1b → AH-2 → AH-3**
-四卡。D-AH6~D-AH9 仍待定，默认暂不，不影响批一/批二/批三开工。
+四卡。
+
+**2026-12-03 条件卡四项拍板**：D-AH6=B（事件个体立项，先做稳定身份——**须单独立项
+立项文档**，身份规则不可逆）、D-AH7=B（条件立项：等 AH-1 benchmark 读数证明类型间
+差异后再加列+消费方，前置未满足前不实施）、D-AH8=A（批次代际暂不立项）、
+D-AH9=B（知识包立项，扩 domain pack——**须单独立项立项文档**）。据此批四/批五的
+性质是"立项准备"而非直接开码：AH-6-B 的第一步是身份入口设计（`knowledge_subjects`
+增 `external_key` 或受控 `upsertSubject(subjectKey=...)`）与迁移/重建方案；AH-9-B
+的第一步是包格式/版本/冲突/安全面设计（manifest 含 tenant、跨租户导入管理员映射+
+审计）。两者未过立项文档评审前不动生产代码。
 
 **不可逆点汇总**
 
 - AH-2/3 新写入的 assertion 行带 span/指纹；旧行没有，读面兼容，回滚只影响新写入。
 - AH-5 的 v60 表达式索引只增不删；回滚开关不影响索引存在。
 - AH-4b 的索引文件可删除重建，无不可逆点。
-- D-AH6 若选 B，身份规则改动不可逆，必须单独立项。
+- **D-AH6=B：身份规则改动不可逆**（主体唯一性改变影响全部写入与消解），必须单独立项；
+  AH-9-B 的包格式一旦发布即需向后兼容。
 
 ---
 
@@ -1627,6 +1637,10 @@ D-AH10=A（AH-1b 复现纪律完整纳入 P0）。P0 最终为 **AH-1 → AH-1b 
 5. AH-1b resume 与 AH-2/3 HTTP 级抽取活验仍挂起（§14.1 移交 3/4）；`_seedAnchors` 合并/退役仍待 AH-1 benchmark 裁定。
 6. 净 LOC：生产池 +399/−28（`graph_walk` +281/−28、`knowledge_retriever_adapter` +58、`retrieval_metrics` +41、`knowledge_facts` +9、`foundation_schema` +5、`defaultOffFlags` +5）；测试 +220/−3 不计入。
 
-### 14.4 后续批次（未实施）
+### 14.4 后续批次（2026-12-03 条件卡拍板后的排队）
 
-- 条件卡：AH-6~AH-9 待拍板；小批：受保护子集正规登记、AH-1b resume、HTTP 级抽取活验、AH-4a-R 退役条件跟踪（两发布周期无回归后抽 `VectorShardStore` 核心）、AH-5 转正判据（shadow 期 `sibling/reverse` 收益与延迟读数 → D-23 默认态裁定）。
+- **AH-6-B（立项准备）**：第一步＝稳定身份入口设计（`knowledge_subjects` 增可选 `external_key` 或受控 `upsertSubject(subjectKey=...)`）＋迁移/全量重建方案，产出独立立项文档（含红绿灯/live-verify/不可逆点）；未过评审前不动生产代码。
+- **AH-9-B（立项准备）**：第一步＝知识包格式/版本/冲突/安全面设计（manifest 含 tenant、校验和、导入目标租户显式声明、跨租户导入管理员映射+审计），产出独立立项文档。
+- **AH-7-B（条件触发）**：前置＝AH-1 benchmark 跑出类型间召回差异显著；触发后再立「加列+消费方」小卡（`term_registry`/`subject_resolver`/`subject_recall`）。
+- **AH-8=A**：不立项，沿用 `activity_id` + validity/supersede。
+- 小批：受保护子集正规登记（累计 9 个测试文件，3 分片重切）、AH-1b resume、HTTP 级抽取活验、AH-4a-R 退役条件跟踪（两发布周期无回归后抽 `VectorShardStore` 核心）、AH-5 转正判据（shadow 期 `sibling/reverse` 收益与延迟读数 → D-23 默认态裁定）。
