@@ -1539,7 +1539,40 @@ D-AH10=A（AH-1b 复现纪律完整纳入 P0）。P0 最终为 **AH-1 → AH-1b 
 
 ---
 
-## 14. 实施记录（待填）
+## 14. 实施记录
 
-> 每卡完成后在此追加：commit hash、红灯/绿灯/live-verify 输出摘要、偏离说明、
-> 净 LOC 与去向。未实施前保持空节。
+### 14.1 P0 四卡实施完毕（2026-12-02，本地未推）
+
+| 卡 | commit | 内容 |
+|---|---|---|
+| AH-1 + AH-1b | `c6a35b4db` | 评测域：schema v3/v4、`runOntology`（entry/fact/AE@k/span 召回，租户收窄）、两端点租户化、run 工件链（config/cases/details/metrics/baseline/provenance）、离线复核器、`external_id` 身份 |
+| AH-2 + AH-3 | `79489f727` | 抽取域：封闭契约模块、数字接地（shadow/enforce）、activityInputs 指纹（禁改写租户）、V2 prompt、chunk references→assertion `source_span`→走查/adapter 证据水合、D-20/D-21 开关 |
+
+**红→绿实测**（摘要；全文见各提交正文）
+
+- AH-1：`test_ontologyRetrievalBenchmark` 12 failed（旧实现无 caseKind/tenantId/v3 列）→ 12 passed。
+- AH-1b：`test_ontologyBenchmarkProvenance` 7 passed（工件/身份/基线对照/config 摘要）。
+- AH-2：`test_graphExtractionContract` 12 failed（模块不存在）→ 12 passed；数字接地 shadow 不丢/enforce 逐条拒双档互证。
+- AH-3：`test_graphWalkEvidenceSpan` 2 failed（无 source_span）→ 3 passed。
+- A/B 零新增失败：既有评测 18、golden 多跳 2、抽取/投影/更新重抽/graph/hybrid/adapter 60、走查治理/租户/时效/身份/咽喉 102、defaultOffFlags 15 全绿。
+- 过程中一处回归当场根修：`run()` 误按 agent 过滤 cases 导致 golden 多跳 unevidenced——改回只按租户过滤（agent 仅落库）。
+
+**live-verify 实测**
+
+- `scripts/knowledge_ontology_benchmark.py --smoke --freeze`（真 store+真走查）：entry/AE/span=1.0，工件落盘。
+- `scripts/knowledge_ontology_recheck.py`：status=passed、network_requests=0；篡改 details 一条指标后 status=failed 并点名 case。
+- 真后端 9571（临时数据根，admin 登录）：`/evaluation/baseline` 200 unevidenced 租户收窄；`/observability/default-off` 含 D-20/D-21=shadow；`/audit/evaluation/compare` 跨 agent 双 run → 400「评测 run 跨租户/跨 agent」。
+
+**偏离与移交**
+
+1. AH-1/1b、AH-2/3 各自共享主文件，合并为两笔提交（教义"单卡单 commit"偏离，正文已列明）。
+2. **受保护子集登记移交**：本批 5 个新测试未登记 `protected_tests.txt`。过程中一次误用 `sort` 重写该索引文件（4049/4044 假 diff，触发收录门全量重跑），已当场终止提交并从 HEAD 恢复；该文件是带分片契约的索引（`test_protected_subset_shards.py` 判据），正规登记须按 3 片重切，另立小批处理。
+3. AH-1b 的 resume（跳过已完成 case 续测）延后至 AH-4b 前实施（config/工件/指纹已就绪）。
+4. AH-2/3 的 HTTP 级抽取活验需导入链真 LLM，当前链路证据=真底座+真咽喉+真血缘单测 + 真后端端点/开关读数；补验挂 AH-4b 前。
+5. 净 LOC：AH-1/1b 生产池 +651/−60；AH-2/3 生产池 +589/−28（去向见各提交正文）。
+
+### 14.2 后续批次（未实施）
+
+- 批二：AH-4a 独立薄索引 + AH-4b 语义种子召回（默认 shadow）。
+- 批三：AH-5 共享实体扩展（默认 shadow，v60 表达式索引）。
+- 条件卡：AH-6~AH-9 待拍板；小批：受保护子集正规登记、AH-1b resume、HTTP 级抽取活验。
