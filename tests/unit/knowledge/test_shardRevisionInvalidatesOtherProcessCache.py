@@ -96,8 +96,10 @@ def test_unchangedShardIsNotReparsed(shardDir, monkeypatch):
 
     反向钉的是"用重读全盘换正确性"这种修法——那会把 §6-473/§6-476 一路省下来的
     增量同步收益整段吃掉（docstring 里 ANN 版本那段就是为了不做全量扫描）。
+    AH-4a 把分片 IO 抽进 `vector_shard_io` 后，解析点跟着搬了家，计数器也必须
+    钉在新实现所在模块——钉在旧位置数到的恒 0（守卫静默失效），本格第一版回归时红过。
     """
-    from neurova.knowledge import vector_index as vi
+    from neurova.knowledge import vector_shard_io as vsi
 
     counter = {"loads": 0}
     realLoads = json.loads
@@ -111,7 +113,7 @@ def test_unchangedShardIsNotReparsed(shardDir, monkeypatch):
 
     # 换一个没读过这份分片的实例来打基准：`ensure_indexed` 自己会写盘但不解析旧文件，
     # 在写者身上数"第一次读盘"会把基准数成 0（我第一版就踩在这里）。
-    monkeypatch.setattr(vi, "json", _CountingJson)
+    monkeypatch.setattr(vsi, "json", _CountingJson)
     reader = _index(shardDir)
     reader.search("quantum", USER)
     first = counter["loads"]
