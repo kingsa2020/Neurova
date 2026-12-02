@@ -1601,7 +1601,32 @@ D-AH10=A（AH-1b 复现纪律完整纳入 P0）。P0 最终为 **AH-1 → AH-1b 
 8. AH-2/3 HTTP 级抽取活验与 AH-1b resume 仍挂起（见 §14.1 移交 3/4）。
 9. 净 LOC：AH-4a 生产池 +720/−74（`vector_shard_io` +162、`ontology_vector_index` +531、`vector_index` +27/−74）；AH-4b 生产池 +379/−15（`subject_recall` +257、`ontology_vector_index` +29/−9、`temporal_facts` +11/−1、`graph_walk` +24/−5、`retrieval_metrics` +53、`defaultOffFlags` +5）。
 
-### 14.3 后续批次（未实施）
+### 14.3 批三 AH-5 实施完毕（2026-12-03，本地未推）
 
-- 批三：AH-5 共享实体扩展（默认 shadow，v60 表达式索引）。
-- 条件卡：AH-6~AH-9 待拍板；小批：受保护子集正规登记、AH-1b resume、HTTP 级抽取活验、AH-4a-R 退役条件跟踪（两发布周期无回归后抽 `VectorShardStore` 核心）。
+| 卡 | commit | 内容 |
+|---|---|---|
+| AH-5 | `9eabce391` | `GraphFactWalker.expandSharedEntities`（反向事实＝种子作客体、object 归一 `lower(trim())`＝主体 `normalized_label` 同口径；兄弟事实＝共现实体两侧事实；过滤与 `_walk` 同口径；两分支显式带 tenant+agent、缺租户 fail-closed；预算每种子 `maxFactsPerSeed`＋全局 `limit`；排序共享种子数→confidence→recorded_at→fact_id）+ 公共 `resolveQueryAnchors`（走查与扩展种子共用一份"问的是谁"）+ `_assertionEvidence` 证据单点 + v60 表达式部分索引 `idx_fact_object_norm`（`knowledge_facts.py` 持 SQL、`foundation_schema.py` 注册）+ `_graphRoute` 三态接线（D-23；shadow 只记候选、on 并入 graphRanks 复用 0.10 配方，support 逐条标 `via=walk|shared_entity`）＋ `shared_expansion` 指标段（影子态也记） |
+
+**红→绿实测**（摘要；全文见提交正文）
+
+- 红灯：`test_graphWalkSharedEntity` 首跑 8 failed（`AttributeError: expandSharedEntities` + v60 索引不存在）＋名册 3 failed（D-23 缺席）→ 绿灯 45 passed（AH-5 9 + 名册 18 + 底座迁移 18）。
+- A/B 36 既有文件基线 312 passed → 改动轮 350 passed、零新增失败。A/B 抓到 1 处快照断言并同步：`test_fact_store_foundation` 的「链应用至最新版」断言 `user_version==59` → `60`（该断言本就随每版迁移只增不减维护，注释块同步加 v60）。
+
+**live-verify 实测**
+
+- 临时数据根 + 真后端 9571（`[ERROR]=0`）`NEUROVA_ONTOLOGY_SHARED_EXPANSION=on`：两租户各写「晨星科技/远航数据 located_in 滨江园区」（admission 事实带 entry 锚）＋ B 的兄弟专属事实；真 `/v1/chat` 发以客体园区为锚的查询 → `retrieval.shared_expansion`：`triggers=3、reverse_facts=4、sibling_facts=1、candidates=5、used_entries=5、latency_ms_max=16ms`。
+- 真库双租户隔离活读：X 扩展事实 `{fact_4f3d…, fact_48ca…, fact_e00f…}`（entry `docX-*`）与 Y 扩展事实 `{fact_deb0…, fact_1171…, fact_25ec…}`（`docY-*`）互不相交（`cross_fact_overlap=[]`），两侧 roles 均含 reverse+sibling。
+- 关闸腿：off 档重启同查询 HTTP 200 且 `shared_expansion=null`（off 零记录，观测跟闸走）。
+
+**偏离与移交**
+
+1. 兄弟语义按红例裁定：共现实体＝（种子作 subject 的客体实体 ∨ 种子作 object 的 subject），兄弟事实＝这些实体在事实**两侧**出现过的事实；同一事实先被反向腿收编时 `shared_role` 记 `reverse`（指标不重复计数，sibling 读数只计兄弟专属收益）。
+2. `support` 里既有走查条目新增 `via="walk"` 键（只增键，下游忽略未知键；与 `via="shared_entity"` 同字段可辨来路）。
+3. D-23 非 off 时每请求多一次锚点解析（`walkFromQuery` 内部与扩展种子各自调用 `resolveQueryAnchors`）；shadow 期若成本显著，由 benchmark 判定是否合并为一次（遗留观察项）。
+4. **受保护子集登记移交（续）**：本批新增 1 个测试文件（`test_graphWalkSharedEntity.py`），累计待登记 9 个（P0 5 + 批二 3 + 批三 1）；仍须按 3 片重切另立小批。
+5. AH-1b resume 与 AH-2/3 HTTP 级抽取活验仍挂起（§14.1 移交 3/4）；`_seedAnchors` 合并/退役仍待 AH-1 benchmark 裁定。
+6. 净 LOC：生产池 +399/−28（`graph_walk` +281/−28、`knowledge_retriever_adapter` +58、`retrieval_metrics` +41、`knowledge_facts` +9、`foundation_schema` +5、`defaultOffFlags` +5）；测试 +220/−3 不计入。
+
+### 14.4 后续批次（未实施）
+
+- 条件卡：AH-6~AH-9 待拍板；小批：受保护子集正规登记、AH-1b resume、HTTP 级抽取活验、AH-4a-R 退役条件跟踪（两发布周期无回归后抽 `VectorShardStore` 核心）、AH-5 转正判据（shadow 期 `sibling/reverse` 收益与延迟读数 → D-23 默认态裁定）。
