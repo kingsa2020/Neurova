@@ -381,12 +381,14 @@ async def get_evaluation_baseline(
     from neurova.knowledge.evaluation import get_retrieval_benchmark
 
     bench = get_retrieval_benchmark()
-    baseline = bench.baseline()
+    tenant = str(current_user.get("tenant_id") or "default")
+    agent = str(request.query_params.get("agent_id") or "")
+    baseline = bench.baseline(tenantId=tenant, agentId=agent)
     if baseline is None:
         return {
             "measure_state": "unevidenced",
             "missing_reason": "尚未冻结基线：先跑 RetrievalBenchmark.seedFromRepository + run + freezeBaseline",
-            "case_count": bench.caseCount(),
+            "case_count": bench.caseCount(tenant, agent),
             "readings": None,
         }
     return {
@@ -400,6 +402,10 @@ async def get_evaluation_baseline(
             "recall_at_k": baseline.get("recall_at_k"),
             "mrr": baseline.get("mrr"),
             "unhit_rate": baseline.get("unhit_rate"),
+            "entry_recall_at_k": baseline.get("entry_recall_at_k"),
+            "fact_recall_at_k": baseline.get("fact_recall_at_k"),
+            "all_evidence_at_k": baseline.get("all_evidence_at_k"),
+            "span_recall_at_k": baseline.get("span_recall_at_k"),
         },
     }
 
@@ -715,14 +721,16 @@ async def compare_evaluation_runs(
     from neurova.knowledge.evaluation.retrieval_benchmark import get_retrieval_benchmark
 
     bench = get_retrieval_benchmark()
-    runA = bench.runById(body.run_a)
-    runB = bench.runById(body.run_b)
+    tenant = str(current_user.get("tenant_id") or "default")
+    runA = bench.runById(body.run_a, tenantId=tenant)
+    runB = bench.runById(body.run_b, tenantId=tenant)
     if runA is None or runB is None:
         raise HTTPException(status_code=404, detail="评测 run 不存在")
-    return {
-        "code": 0, "message": "ok",
-        "data": bench.compareVariants(runA, runB, minCases=body.min_cases),
-    }
+    try:
+        data = bench.compareVariants(runA, runB, minCases=body.min_cases)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"code": 0, "message": "ok", "data": data}
 
 
 @router.post("/audit/conflict-eval")

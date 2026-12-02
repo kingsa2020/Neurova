@@ -78,6 +78,175 @@ ALTER TABLE evaluation_findings ADD COLUMN rerank_ndcg_at_k REAL;
 """
 register_migration(2, _SCHEMA_V2, domain="knowledge_evaluation")
 
+# v3（AH-1，2026-12-02）：本体检索证据层——条目/事实/AE@k/证据区间与租户分区。
+# 旧 run 的新指标保持 NULL；迁移存量行回填 default，不写 NULL 通配。
+_SCHEMA_V3 = """
+ALTER TABLE evaluation_cases ADD COLUMN case_kind TEXT NOT NULL DEFAULT 'entry';
+ALTER TABLE evaluation_cases ADD COLUMN expected_fact_ids TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE evaluation_cases ADD COLUMN expected_spans TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE evaluation_cases ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'default';
+ALTER TABLE evaluation_cases ADD COLUMN agent_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE evaluation_runs ADD COLUMN entry_recall_at_k REAL;
+ALTER TABLE evaluation_runs ADD COLUMN fact_recall_at_k REAL;
+ALTER TABLE evaluation_runs ADD COLUMN all_evidence_at_k REAL;
+ALTER TABLE evaluation_runs ADD COLUMN span_recall_at_k REAL;
+ALTER TABLE evaluation_runs ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'default';
+ALTER TABLE evaluation_runs ADD COLUMN agent_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE evaluation_findings ADD COLUMN hit_fact_ids TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE evaluation_findings ADD COLUMN fact_recall REAL;
+ALTER TABLE evaluation_findings ADD COLUMN all_evidence INTEGER;
+ALTER TABLE evaluation_findings ADD COLUMN span_recall REAL;
+ALTER TABLE evaluation_findings ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'default';
+ALTER TABLE evaluation_findings ADD COLUMN agent_id TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_eval_cases_scope
+    ON evaluation_cases(tenant_id, agent_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_eval_runs_scope
+    ON evaluation_runs(tenant_id, agent_id, started_at);
+"""
+register_migration(3, _SCHEMA_V3, domain="knowledge_evaluation")
+
+# v4（AH-1b，2026-12-02）：复现纪律——外部身份 + run 工件目录/配置摘要/排除计数。
+_SCHEMA_V4 = """
+ALTER TABLE evaluation_cases ADD COLUMN external_id TEXT NOT NULL DEFAULT '';
+CREATE UNIQUE INDEX IF NOT EXISTS ux_eval_case_external
+    ON evaluation_cases(tenant_id, agent_id, external_id)
+    WHERE external_id != '';
+ALTER TABLE evaluation_runs ADD COLUMN artifact_dir TEXT NOT NULL DEFAULT '';
+ALTER TABLE evaluation_runs ADD COLUMN config_digest TEXT NOT NULL DEFAULT '';
+ALTER TABLE evaluation_runs ADD COLUMN excluded_count INTEGER NOT NULL DEFAULT 0;
+"""
+register_migration(4, _SCHEMA_V4, domain="knowledge_evaluation")
+
+_CASE_KINDS = ("entry", "fact", "multi_hop")
+
+
+def _sha256Text(text: str) -> str:
+    import hashlib
+
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _safePathSegment(value: str) -> str:
+    import re
+
+    cleaned = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(value or ""))
+    return cleaned.strip("._") or "default"
+
+
+def _dedupeIds(values: Any) -> List[str]:
+    out: List[str] = []
+    seen: set = set()
+    for value in values or []:
+        key = str(value or "")
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        out.append(key)
+    return out
+
+
+def _avg(values: List[float]) -> Optional[float]:
+    if not values:
+        return None
+    return round(sum(values) / len(values), 6)
+
+
+def spanCoverage(
+    expectedSpans: List[Dict[str, Any]], returnedSpans: List[Dict[str, Any]],
+) -> float:
+    """期望区间必须被同一 entry 的返回区间**包含**（起点≤、终点≥）。"""
+    if not expectedSpans:
+        return 0.0
+    hits = 0
+    for expected in expectedSpans:
+        if not isinstance(expected, dict):
+            continue
+        entryId = str(expected.get("entry_id") or "")
+        try:
+            start = int(expected.get("start"))
+            end = int(expected.get("end"))
+        except (TypeError, ValueError):
+            continue
+        for returned in returnedSpans or []:
+            if not isinstance(returned, dict):
+                continue
+            if str(returned.get("entry_id") or "") != entryId:
+                continue
+            try:
+                rStart = int(returned.get("start"))
+                rEnd = int(returned.get("end"))
+            except (TypeError, ValueError):
+                continue
+            if rStart <= start and rEnd >= end:
+                hits += 1
+                break
+    return hits / len(expectedSpans)
+
+
+def computeCaseMetrics(
+    case: Dict[str, Any], result: Dict[str, Any], topK: int = 5,
+) -> Dict[str, Any]:
+    """单 case 指标的唯一算法源：runOntology 与离线复核器共用。"""
+    entryIds = _dedupeIds(result.get("entry_ids") or [])[:topK]
+    factIds = _dedupeIds(result.get("fact_ids") or [])[:topK]
+    returnedSpans = list(result.get("spans") or [])
+    expectedEntries = set(json.loads(case.get("expected_ids") or "[]"))
+    expectedFacts = set(json.loads(case.get("expected_fact_ids") or "[]"))
+    expectedSpans = list(json.loads(case.get("expected_spans") or "[]"))
+
+    entryRecall = (
+        len(expectedEntries & set(entryIds)) / len(expectedEntries)
+        if expectedEntries else None
+    )
+    factRecall = (
+        len(expectedFacts & set(factIds)) / len(expectedFacts)
+        if expectedFacts else None
+    )
+    if expectedEntries or expectedFacts:
+        allEvidence = (
+            1.0 if expectedEntries <= set(entryIds) and expectedFacts <= set(factIds)
+            else 0.0
+        )
+    else:
+        allEvidence = None
+    spanRecall = spanCoverage(expectedSpans, returnedSpans) if expectedSpans else None
+
+    rr = 0.0
+    for rank, hid in enumerate(entryIds, start=1):
+        if hid in expectedEntries:
+            rr = 1.0 / rank
+            break
+    return {
+        "entry_ids": entryIds,
+        "fact_ids": factIds,
+        "spans": returnedSpans,
+        "entry_recall": entryRecall,
+        "fact_recall": factRecall,
+        "all_evidence": allEvidence,
+        "span_recall": spanRecall,
+        "rr": rr,
+        "unhit": 0.0 if rr > 0 else 1.0,
+        "has_entry": bool(expectedEntries),
+    }
+
+
+def aggregateCaseMetrics(rows: List[Dict[str, Any]]) -> Dict[str, float]:
+    entry = [r["entry_recall"] for r in rows if r.get("entry_recall") is not None]
+    fact = [r["fact_recall"] for r in rows if r.get("fact_recall") is not None]
+    allEvidence = [r["all_evidence"] for r in rows if r.get("all_evidence") is not None]
+    span = [r["span_recall"] for r in rows if r.get("span_recall") is not None]
+    rr = [r["rr"] for r in rows if r.get("has_entry")]
+    unhit = [r["unhit"] for r in rows if r.get("has_entry")]
+    return {
+        "entry_recall_at_k": _avg(entry),
+        "fact_recall_at_k": _avg(fact),
+        "all_evidence_at_k": _avg(allEvidence),
+        "span_recall_at_k": _avg(span),
+        "recall_at_k": _avg(entry),
+        "mrr": _avg(rr),
+        "unhit_rate": _avg(unhit),
+    }
+
 
 # 生产路径只有 storage_fence 一处定义；评测账本与底座库同目录但分库，互不共用存储。
 DEFAULT_EVAL_DB = str(Path(PRODUCTION_STORAGE_DIR) / "knowledge_evaluation.db")
@@ -115,29 +284,97 @@ class RetrievalBenchmark:
         domain: str = "",
         createdBy: str = "",
         labelingMethod: str = "manual",
+        *,
+        caseKind: str = "entry",
+        expectedFactIds: Optional[List[str]] = None,
+        expectedSpans: Optional[List[Dict[str, Any]]] = None,
+        tenantId: str = "default",
+        agentId: str = "",
+        externalId: str = "",
+        scopeCheck: Optional[Any] = None,
     ) -> str:
         if labelingMethod not in _LABEL_METHODS + ("manual",):
             raise ValueError("未知标注口径: %r（有效值: %s）" % (labelingMethod, _LABEL_METHODS + ("manual",)))
+        if caseKind not in _CASE_KINDS:
+            raise ValueError("未知案例种类: %r（有效值: %s）" % (caseKind, _CASE_KINDS))
+        tenant = str(tenantId or "default")
+        agent = str(agentId or "")
+        entries = list(expectedIds or [])
+        facts = list(expectedFactIds or [])
+        spans = list(expectedSpans or [])
+        if not entries and not facts and not spans:
+            raise ValueError("评测案例至少要有一个期望 entry/fact/span")
+        if scopeCheck is not None:
+            foreign = list(scopeCheck([*entries, *facts], tenant, agent) or [])
+            if foreign:
+                raise ValueError(
+                    "评测案例跨租户：%s 不属于 tenant=%s agent=%s"
+                    % (sorted(foreign)[:5], tenant, agent)
+                )
+        external = str(externalId or "").strip()
+        if external:
+            with self._lock:
+                exists = self._conn.execute(
+                    "SELECT 1 FROM evaluation_cases WHERE tenant_id = ? AND agent_id = ?"
+                    " AND external_id = ? LIMIT 1",
+                    (tenant, agent, external),
+                ).fetchone()
+            if exists:
+                raise ValueError(
+                    "评测案例 external_id 重复：%s（tenant=%s agent=%s）"
+                    % (external, tenant, agent)
+                )
         case_id = "evc_%s" % uuid.uuid4().hex[:12]
         with self._lock, self._conn:
             self._conn.execute(
                 "INSERT INTO evaluation_cases (case_id, query, expected_ids, domain,"
-                " labeling_method, created_by, created_at) VALUES (?,?,?,?,?,?,?)",
-                (case_id, query, json.dumps(list(expectedIds), ensure_ascii=False), domain,
-                 labelingMethod, createdBy, _now()),
+                " labeling_method, created_by, created_at, case_kind, expected_fact_ids,"
+                " expected_spans, tenant_id, agent_id, external_id)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (case_id, query, json.dumps(entries, ensure_ascii=False), domain,
+                 labelingMethod, createdBy, _now(), caseKind,
+                 json.dumps(facts, ensure_ascii=False),
+                 json.dumps(spans, ensure_ascii=False), tenant, agent, external),
             )
         return case_id
 
-    def cases(self) -> List[Dict[str, Any]]:
+    def cases(
+        self, tenantId: Optional[str] = None, agentId: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        clauses: List[str] = []
+        params: List[Any] = []
+        if tenantId is not None:
+            clauses.append("tenant_id = ?")
+            params.append(str(tenantId or "default"))
+        if agentId is not None:
+            clauses.append("agent_id = ?")
+            params.append(str(agentId or ""))
+        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
         with self._lock:
             rows = self._conn.execute(
-                "SELECT * FROM evaluation_cases ORDER BY created_at, case_id"
+                "SELECT * FROM evaluation_cases%s ORDER BY created_at, case_id" % where,
+                params,
             ).fetchall()
         return [dict(r) for r in rows]
 
-    def caseCount(self) -> int:
+    def caseCount(
+        self, tenantId: Optional[str] = None, agentId: Optional[str] = None,
+    ) -> int:
+        clauses: List[str] = []
+        params: List[Any] = []
+        if tenantId is not None:
+            clauses.append("tenant_id = ?")
+            params.append(str(tenantId or "default"))
+        if agentId is not None:
+            clauses.append("agent_id = ?")
+            params.append(str(agentId or ""))
+        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
         with self._lock:
-            return int(self._conn.execute("SELECT COUNT(*) FROM evaluation_cases").fetchone()[0])
+            return int(
+                self._conn.execute(
+                    "SELECT COUNT(*) FROM evaluation_cases%s" % where, params
+                ).fetchone()[0]
+            )
 
     def labelingBreakdown(self) -> Dict[str, int]:
         with self._lock:
@@ -153,7 +390,7 @@ class RetrievalBenchmark:
     def exportCases(self, path: str) -> int:
         cases = self.cases()
         payload = {
-            "schema": "neurova.knowledge.evaluation.cases/v1",
+            "schema": "neurova.knowledge.evaluation.cases/v2",
             "case_count": len(cases),
             "labeling_breakdown": self.labelingBreakdown(),
             "cases": [
@@ -161,6 +398,12 @@ class RetrievalBenchmark:
                     "query": c["query"], "expected_ids": json.loads(c["expected_ids"] or "[]"),
                     "domain": c["domain"], "labeling_method": c["labeling_method"],
                     "created_by": c["created_by"],
+                    "case_kind": c.get("case_kind") or "entry",
+                    "expected_fact_ids": json.loads(c.get("expected_fact_ids") or "[]"),
+                    "expected_spans": json.loads(c.get("expected_spans") or "[]"),
+                    "tenant_id": c.get("tenant_id") or "default",
+                    "agent_id": c.get("agent_id") or "",
+                    "external_id": c.get("external_id") or "",
                 }
                 for c in cases
             ],
@@ -170,29 +413,52 @@ class RetrievalBenchmark:
         return len(cases)
 
     def loadCases(self, path: str) -> int:
-        """按 (口径, query) 幂等导入——已有即跳过，不重复堆案例。"""
+        """按 (口径, query, tenant, agent) 幂等导入——已有即跳过，不重复堆案例。
+
+        兼容 v1 快照：缺的新字段按 entry/default/空 agent 补，不把旧快照判成非法。
+        """
         payload = json.loads(Path(path).read_text(encoding="utf-8"))
-        if payload.get("schema") != "neurova.knowledge.evaluation.cases/v1":
-            raise ValueError("评测案例快照版本不符: %r" % payload.get("schema"))
-        existing = {(c["labeling_method"], c["query"]) for c in self.cases()}
+        schema = payload.get("schema")
+        if schema not in (
+            "neurova.knowledge.evaluation.cases/v1",
+            "neurova.knowledge.evaluation.cases/v2",
+        ):
+            raise ValueError("评测案例快照版本不符: %r" % schema)
+        existing = {
+            (c["labeling_method"], c["query"], c.get("tenant_id") or "default",
+             c.get("agent_id") or "")
+            for c in self.cases()
+        }
         loaded = 0
         for case in payload["cases"]:
-            key = (case["labeling_method"], case["query"])
+            tenant = case.get("tenant_id") or "default"
+            agent = case.get("agent_id") or ""
+            key = (case["labeling_method"], case["query"], tenant, agent)
             if key in existing:
                 continue
-            self.addCase(case["query"], case["expected_ids"], domain=case.get("domain", ""),
-                         createdBy=case.get("created_by", ""),
-                         labelingMethod=case["labeling_method"])
+            self.addCase(
+                case["query"], case["expected_ids"], domain=case.get("domain", ""),
+                createdBy=case.get("created_by", ""),
+                labelingMethod=case["labeling_method"],
+                caseKind=case.get("case_kind") or "entry",
+                expectedFactIds=case.get("expected_fact_ids") or [],
+                expectedSpans=case.get("expected_spans") or [],
+                tenantId=tenant, agentId=agent,
+                externalId=case.get("external_id") or "",
+            )
             existing.add(key)
             loaded += 1
         return loaded
 
-    def baselineSnapshot(self) -> Dict[str, Any]:
+    def baselineSnapshot(
+        self, tenantId: str = "default", agentId: str = "",
+    ) -> Dict[str, Any]:
         """可入库的基线摘要，供复查与 011 前后对比引用。"""
-        baseline = self.baseline()
+        baseline = self.baseline(tenantId=tenantId, agentId=agentId)
         if baseline is None:
             return {"measure_state": "unevidenced",
-                    "missing_reason": "尚未冻结基线", "case_count": self.caseCount()}
+                    "missing_reason": "尚未冻结基线",
+                    "case_count": self.caseCount(tenantId, agentId)}
         return {
             "measure_state": baseline.get("measure_state"),
             "run_id": baseline.get("run_id"),
@@ -204,6 +470,10 @@ class RetrievalBenchmark:
                 "recall_at_k": baseline.get("recall_at_k"),
                 "mrr": baseline.get("mrr"),
                 "unhit_rate": baseline.get("unhit_rate"),
+                "entry_recall_at_k": baseline.get("entry_recall_at_k"),
+                "fact_recall_at_k": baseline.get("fact_recall_at_k"),
+                "all_evidence_at_k": baseline.get("all_evidence_at_k"),
+                "span_recall_at_k": baseline.get("span_recall_at_k"),
             },
             "labeling_breakdown": self.labelingBreakdown(),
             "unhit_queries": [
@@ -281,8 +551,9 @@ class RetrievalBenchmark:
     ) -> Dict[str, Any]:
         started = _now()
         run_id = "evr_%s" % uuid.uuid4().hex[:12]
+        tenantId = str((user or {}).get("tenant_id") or "default")
         cases = [
-            case for case in self.cases()
+            case for case in self.cases(tenantId=tenantId)
             if not domain or str(case.get("domain") or "") == str(domain)
         ]
         # 身份必须随读数落库：生产条目多为 private 且各有 owner，
@@ -294,6 +565,7 @@ class RetrievalBenchmark:
             "domain": domain,
             "variant": variant,
             "rerank": bool(rerank),
+            "tenant_id": tenantId,
         }
 
         if not cases:
@@ -338,15 +610,19 @@ class RetrievalBenchmark:
                 ndcgs.append(ndcg)
                 self._conn.execute(
                     "INSERT INTO evaluation_findings (run_id, case_id, query, hit_ids,"
-                    " reciprocal_rank, recall_at_k, unhit, ndcg_at_k, rerank_ndcg_at_k)"
-                    " VALUES (?,?,?,?,?,?,?,?,?)",
+                    " reciprocal_rank, recall_at_k, unhit, ndcg_at_k, rerank_ndcg_at_k,"
+                    " hit_fact_ids, fact_recall, all_evidence, span_recall,"
+                    " tenant_id, agent_id)"
+                    " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (run_id, case["case_id"], case["query"],
                      json.dumps(hitIds, ensure_ascii=False), rr, recall, int(unhit),
-                     ndcg, rerankNdcg),
+                     ndcg, rerankNdcg, "[]", None, None, None,
+                     tenantId, str(agentId or "")),
                 )
 
         metrics = {
             "recall_at_k": round(sum(recalls) / len(recalls), 6),
+            "entry_recall_at_k": round(sum(recalls) / len(recalls), 6),
             "mrr": round(sum(rrs) / len(rrs), 6),
             "unhit_rate": round(sum(unhits) / len(unhits), 6),
             "ndcg_at_k": round(sum(ndcgs) / len(ndcgs), 6),
@@ -362,6 +638,236 @@ class RetrievalBenchmark:
         )
         report["variant"] = variant
         return report
+
+    def runOntology(
+        self,
+        cases: List[Dict[str, Any]],
+        searchFn: Any,
+        *,
+        tenantId: str = "default",
+        agentId: str = "",
+        topK: int = 5,
+        note: str = "",
+        variant: str = "",
+        baselineSearchFn: Optional[Any] = None,
+        searchMeta: Optional[Dict[str, Any]] = None,
+        excludedCases: Optional[List[Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
+        """本体证据层评测：条目召回 + 事实召回 + AE@k + 证据区间覆盖。
+
+        `searchFn(query) -> {"entry_ids": [...], "fact_ids": [...], "spans": [...]}`。
+        只统计本 `(tenant, agent)` 的 case；跨租户 case 不进分母。
+        AE@k = 该 case 的期望 entry 与 fact 全部出现在各自 top-k；span 单列。
+        没有期望维度的 case 不参与该维度均值（None，不写 0）。
+        """
+        started = _now()
+        run_id = "evr_%s" % uuid.uuid4().hex[:12]
+        tenant = str(tenantId or "default")
+        agent = str(agentId or "")
+        scoped = [
+            case for case in cases
+            if str(case.get("tenant_id") or "default") == tenant
+            and str(case.get("agent_id") or "") == agent
+        ]
+        context = {
+            "tenant_id": tenant,
+            "agent_id": agent,
+            "scope": "ontology",
+            "variant": variant,
+            "top_k": topK,
+        }
+        if not scoped:
+            report = self._writeRun(
+                run_id, started, _now(), 0, topK, "unevidenced",
+                "该 (tenant, agent) 下没有任何评测案例，读数无依据（不是检索差，是没测）",
+                None, note, context,
+            )
+            report["variant"] = variant
+            return report
+
+        artifact_dir = self._artifactDir(tenant, agent, run_id)
+        caseDigest = _sha256Text(json.dumps([
+            {
+                "case_id": c["case_id"], "query": c["query"],
+                "expected_ids": c.get("expected_ids"),
+                "expected_fact_ids": c.get("expected_fact_ids"),
+                "expected_spans": c.get("expected_spans"),
+            }
+            for c in sorted(scoped, key=lambda row: row["case_id"])
+        ], ensure_ascii=False, sort_keys=True))
+        config = {
+            "schema": "neurova.knowledge.evaluation.run/v1",
+            "run_id": run_id,
+            "tenant_id": tenant,
+            "agent_id": agent,
+            "scope": "ontology",
+            "case_kind": "ontology",
+            "case_count": len(scoped),
+            "case_digest": caseDigest,
+            "top_k": topK,
+            "variant": variant,
+            "search": dict(searchMeta or {}),
+            "created_at": started,
+        }
+        config_digest = _sha256Text(json.dumps(config, ensure_ascii=False, sort_keys=True))
+        excluded = list(excludedCases or [])
+        if artifact_dir:
+            self._writeJson(Path(artifact_dir) / "config.json", config)
+            self._writeJson(Path(artifact_dir) / "cases.json", {
+                "schema": "neurova.knowledge.evaluation.cases/v2",
+                "cases": scoped,
+            })
+            if excluded:
+                self._writeJsonl(Path(artifact_dir) / "excluded.jsonl", excluded)
+
+        rows: List[Dict[str, Any]] = []
+        details: List[Dict[str, Any]] = []
+        with self._lock, self._conn:
+            for case in scoped:
+                import time as _time
+
+                case_started = _time.perf_counter()
+                errorClass = ""
+                try:
+                    result = searchFn(case["query"]) or {}
+                except Exception as exc:  # noqa: BLE001 - 单题故障进 details，不炸整批
+                    result = {}
+                    errorClass = type(exc).__name__
+                elapsedMs = round((_time.perf_counter() - case_started) * 1000.0, 3)
+                computed = computeCaseMetrics(case, result, topK)
+                rows.append(computed)
+                usage = result.get("usage") if isinstance(result, dict) else None
+                detail = {
+                    "case_id": case["case_id"],
+                    "external_id": case.get("external_id") or "",
+                    "query": case["query"],
+                    "status": "error" if errorClass else "completed",
+                    "error_class": errorClass,
+                    "expected_entry_ids": json.loads(case.get("expected_ids") or "[]"),
+                    "expected_fact_ids": json.loads(case.get("expected_fact_ids") or "[]"),
+                    "expected_spans": json.loads(case.get("expected_spans") or "[]"),
+                    "retrieved_entry_ids": computed["entry_ids"],
+                    "retrieved_fact_ids": computed["fact_ids"],
+                    "retrieved_spans": computed["spans"],
+                    "entry_recall": computed["entry_recall"],
+                    "fact_recall": computed["fact_recall"],
+                    "all_evidence": computed["all_evidence"],
+                    "span_recall": computed["span_recall"],
+                    "reciprocal_rank": computed["rr"],
+                    "unhit": computed["unhit"],
+                    "elapsed_ms": elapsedMs,
+                    "usage": usage,
+                }
+                details.append(detail)
+                self._conn.execute(
+                    "INSERT INTO evaluation_findings (run_id, case_id, query, hit_ids,"
+                    " reciprocal_rank, recall_at_k, unhit, ndcg_at_k, rerank_ndcg_at_k,"
+                    " hit_fact_ids, fact_recall, all_evidence, span_recall,"
+                    " tenant_id, agent_id)"
+                    " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (run_id, case["case_id"], case["query"],
+                     json.dumps(computed["entry_ids"], ensure_ascii=False),
+                     computed["rr"],
+                     computed["entry_recall"] if computed["entry_recall"] is not None else 0.0,
+                     int(computed["unhit"]), 0.0, None,
+                     json.dumps(computed["fact_ids"], ensure_ascii=False),
+                     computed["fact_recall"],
+                     None if computed["all_evidence"] is None else int(computed["all_evidence"]),
+                     computed["span_recall"], tenant, agent),
+                )
+                if artifact_dir:
+                    self._writeJsonl(Path(artifact_dir) / "details.jsonl", [detail])
+
+        metrics = {k: v for k, v in aggregateCaseMetrics(rows).items() if v is not None}
+        baselineMetrics: Dict[str, Any] = {}
+        if baselineSearchFn is not None:
+            baselineRows: List[Dict[str, Any]] = []
+            baselineDetails: List[Dict[str, Any]] = []
+            for case in scoped:
+                try:
+                    result = baselineSearchFn(case["query"]) or {}
+                except Exception as exc:  # noqa: BLE001 - 基线故障如实记，不炸主批
+                    result = {}
+                computed = computeCaseMetrics(case, result, topK)
+                baselineRows.append(computed)
+                baselineDetails.append({
+                    "case_id": case["case_id"],
+                    "entry_ids": computed["entry_ids"],
+                    "fact_ids": computed["fact_ids"],
+                    "entry_recall": computed["entry_recall"],
+                    "fact_recall": computed["fact_recall"],
+                    "all_evidence": computed["all_evidence"],
+                    "span_recall": computed["span_recall"],
+                })
+            baselineMetrics = {
+                k: v for k, v in aggregateCaseMetrics(baselineRows).items() if v is not None
+            }
+            if artifact_dir:
+                self._writeJson(Path(artifact_dir) / "baseline_results.json", {
+                    "metrics": baselineMetrics,
+                    "cases": baselineDetails,
+                })
+
+        context["artifact_dir"] = artifact_dir
+        context["config_digest"] = config_digest
+        context["excluded_count"] = len(excluded)
+        context["error_count"] = sum(1 for row in details if row["status"] == "error")
+        if baselineMetrics:
+            context["baseline_metrics"] = baselineMetrics
+        report = self._writeRun(
+            run_id, started, _now(), len(scoped), topK, "measured", "",
+            metrics, note, context,
+        )
+        if artifact_dir:
+            self._writeJson(Path(artifact_dir) / "metrics.json", {
+                "run_id": run_id,
+                "config_digest": config_digest,
+                "metrics": metrics,
+                "baseline_metrics": baselineMetrics or None,
+                "case_count": len(scoped),
+                "excluded_count": len(excluded),
+                "error_count": context["error_count"],
+            })
+            provenance = {
+                "schema": "neurova.knowledge.evaluation.provenance/v1",
+                "run_id": run_id,
+                "config_digest": config_digest,
+                "files": {},
+            }
+            for name in ("config.json", "cases.json", "details.jsonl",
+                         "metrics.json", "baseline_results.json", "excluded.jsonl"):
+                path = Path(artifact_dir) / name
+                if path.is_file():
+                    provenance["files"][name] = _sha256Text(path.read_text(encoding="utf-8"))
+            self._writeJson(Path(artifact_dir) / "provenance.json", provenance)
+        report["variant"] = variant
+        report["artifact_dir"] = artifact_dir
+        report["config_digest"] = config_digest
+        return report
+
+    def _artifactDir(self, tenant: str, agent: str, runId: str) -> str:
+        if self._db_path == ":memory:":
+            return ""
+        root = Path(self._db_path).parent / "runs" \
+            / _safePathSegment(tenant) / _safePathSegment(agent) / runId
+        return str(root)
+
+    @staticmethod
+    def _writeJson(path: Path, value: Any) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(path.suffix + ".tmp")
+        temporary.write_text(
+            json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2),
+            encoding="utf-8",
+        )
+        temporary.replace(path)
+
+    @staticmethod
+    def _writeJsonl(path: Path, rows: List[Dict[str, Any]]) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as stream:
+            for row in rows:
+                stream.write(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n")
 
     @staticmethod
     def _ndcg(hitIds: List[str], expected: set, k: int) -> float:
@@ -379,19 +885,27 @@ class RetrievalBenchmark:
         context: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         metrics = metrics or {}
-        contextJson = json.dumps(context or {}, ensure_ascii=False, sort_keys=True)
+        ctx = context or {}
+        tenantId = str(ctx.get("tenant_id") or "default")
+        agentId = str(ctx.get("agent_id") or "")
+        contextJson = json.dumps(ctx, ensure_ascii=False, sort_keys=True)
         with self._lock, self._conn:
             self._conn.execute(
                 "INSERT INTO evaluation_runs (run_id, started_at, finished_at, case_count,"
                 " top_k, measure_state, missing_reason, context_json, recall_at_k, mrr,"
-                " unhit_rate, ndcg_at_k, rerank_ndcg_at_k, rerank_gain, variant, note)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                " unhit_rate, ndcg_at_k, rerank_ndcg_at_k, rerank_gain, variant, note,"
+                " entry_recall_at_k, fact_recall_at_k, all_evidence_at_k, span_recall_at_k,"
+                " tenant_id, agent_id, artifact_dir, config_digest, excluded_count)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (runId, started, finished, caseCount, topK, measureState, missingReason,
                  contextJson,
                  metrics.get("recall_at_k"), metrics.get("mrr"), metrics.get("unhit_rate"),
                  metrics.get("ndcg_at_k"), metrics.get("rerank_ndcg_at_k"),
-                 metrics.get("rerank_gain"), str(context.get("variant") or "") if context else "",
-                 note),
+                 metrics.get("rerank_gain"), str(ctx.get("variant") or ""),
+                 note, metrics.get("entry_recall_at_k"), metrics.get("fact_recall_at_k"),
+                 metrics.get("all_evidence_at_k"), metrics.get("span_recall_at_k"),
+                 tenantId, agentId, str(ctx.get("artifact_dir") or ""),
+                 str(ctx.get("config_digest") or ""), int(ctx.get("excluded_count") or 0)),
             )
         return {
             "run_id": runId,
@@ -399,14 +913,23 @@ class RetrievalBenchmark:
             "top_k": topK,
             "measure_state": measureState,
             "missing_reason": missingReason,
-            "context": context or {},
+            "context": ctx,
             "recall_at_k": metrics.get("recall_at_k"),
             "mrr": metrics.get("mrr"),
             "unhit_rate": metrics.get("unhit_rate"),
             "ndcg_at_k": metrics.get("ndcg_at_k"),
             "rerank_ndcg_at_k": metrics.get("rerank_ndcg_at_k"),
             "rerank_gain": metrics.get("rerank_gain"),
-            "variant": (context or {}).get("variant", ""),
+            "entry_recall_at_k": metrics.get("entry_recall_at_k"),
+            "fact_recall_at_k": metrics.get("fact_recall_at_k"),
+            "all_evidence_at_k": metrics.get("all_evidence_at_k"),
+            "span_recall_at_k": metrics.get("span_recall_at_k"),
+            "tenant_id": tenantId,
+            "agent_id": agentId,
+            "artifact_dir": str(ctx.get("artifact_dir") or ""),
+            "config_digest": str(ctx.get("config_digest") or ""),
+            "excluded_count": int(ctx.get("excluded_count") or 0),
+            "variant": str(ctx.get("variant") or ""),
             "started_at": started,
         }
 
@@ -417,8 +940,13 @@ class RetrievalBenchmark:
 
     # ── 基线 ──────────────────────────────────────────────────
 
-    def freezeBaseline(self, report: Dict[str, Any], note: str = "") -> None:
-        existing = self.baseline()
+    def freezeBaseline(
+        self, report: Dict[str, Any], note: str = "",
+        tenantId: Optional[str] = None, agentId: Optional[str] = None,
+    ) -> None:
+        tenant = str(tenantId or report.get("tenant_id") or "default")
+        agent = str(agentId if agentId is not None else report.get("agent_id") or "")
+        existing = self.baseline(tenantId=tenant, agentId=agent)
         if existing and existing["run_id"] != report["run_id"]:
             raise ValueError(
                 "基线已冻结在 run %s（%s），不得被新 run 覆盖；要换尺子请先建新评测集版本"
@@ -427,14 +955,19 @@ class RetrievalBenchmark:
         with self._lock, self._conn:
             self._conn.execute(
                 "UPDATE evaluation_runs SET is_baseline = 1, frozen_at = ?, note = ?"
-                " WHERE run_id = ?",
-                (_now(), note, report["run_id"]),
+                " WHERE run_id = ? AND tenant_id = ? AND agent_id = ?",
+                (_now(), note, report["run_id"], tenant, agent),
             )
 
-    def baseline(self) -> Optional[Dict[str, Any]]:
+    def baseline(
+        self, tenantId: str = "default", agentId: str = "",
+    ) -> Optional[Dict[str, Any]]:
         with self._lock:
             row = self._conn.execute(
-                "SELECT * FROM evaluation_runs WHERE is_baseline = 1 ORDER BY frozen_at LIMIT 1"
+                "SELECT * FROM evaluation_runs WHERE is_baseline = 1"
+                " AND tenant_id = ? AND agent_id = ?"
+                " ORDER BY frozen_at LIMIT 1",
+                (str(tenantId or "default"), str(agentId or "")),
             ).fetchone()
         return dict(row) if row else None
 
@@ -442,7 +975,10 @@ class RetrievalBenchmark:
         with self._lock:
             return int(self._conn.execute("SELECT COUNT(*) FROM evaluation_runs").fetchone()[0])
 
-    def runById(self, runId: str) -> Optional[Dict[str, Any]]:
+    def runById(
+        self, runId: str, tenantId: Optional[str] = None,
+        agentId: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
         with self._lock:
             row = self._conn.execute(
                 "SELECT * FROM evaluation_runs WHERE run_id = ?", (runId,)
@@ -450,18 +986,33 @@ class RetrievalBenchmark:
         if row is None:
             return None
         run = dict(row)
+        if tenantId is not None and str(run.get("tenant_id") or "default") != str(tenantId or "default"):
+            return None
+        if agentId is not None and str(run.get("agent_id") or "") != str(agentId or ""):
+            return None
         run["context"] = json.loads(run.get("context_json") or "{}")
         run["by_domain"] = self.byDomain(runId)
         return run
 
     def compareVariants(
         self, runA: Dict[str, Any], runB: Dict[str, Any], minCases: int = 30,
-        tolerance: float = 0.01,
+        tolerance: float = 0.01, metric: str = "recall_at_k",
     ) -> Dict[str, Any]:
         """两个变体 run 的离线 A/B 对照：样本不足先报不足，不按均值判胜负。
 
-        runA=control、runB=treatment；只看 recall@k / MRR / NDCG / 未命中率。
+        runA=control、runB=treatment；`metric` 选判胜负的主指标（条目可用
+        recall_at_k，本体可用 fact_recall_at_k/all_evidence_at_k）。
+        跨租户/跨 agent 的 run 不许比较——那不是变体，是两份语料。
         """
+        tenantA = str(runA.get("tenant_id") or "default")
+        tenantB = str(runB.get("tenant_id") or "default")
+        agentA = str(runA.get("agent_id") or "")
+        agentB = str(runB.get("agent_id") or "")
+        if tenantA != tenantB or agentA != agentB:
+            raise ValueError(
+                "评测 run 跨租户/跨 agent：(%s,%s) vs (%s,%s)，拒绝比较"
+                % (tenantA, agentA, tenantB, agentB)
+            )
         countA = int(runA.get("case_count") or 0)
         countB = int(runB.get("case_count") or 0)
         if min(countA, countB) < max(1, int(minCases)):
@@ -470,22 +1021,32 @@ class RetrievalBenchmark:
                 "min_cases": int(minCases),
                 "case_count_a": countA,
                 "case_count_b": countB,
+                "metric": metric,
             }
         deltas: Dict[str, float] = {}
-        for key in ("recall_at_k", "mrr", "ndcg_at_k", "unhit_rate"):
+        for key in (
+            "recall_at_k", "mrr", "ndcg_at_k", "unhit_rate",
+            "entry_recall_at_k", "fact_recall_at_k", "all_evidence_at_k",
+            "span_recall_at_k",
+        ):
             if runA.get(key) is None or runB.get(key) is None:
                 continue
             deltas[key] = round(float(runB[key]) - float(runA[key]), 6)
-        improved = deltas.get("recall_at_k", 0.0) > tolerance or (
-            deltas.get("ndcg_at_k", 0.0) > tolerance
-            and deltas.get("unhit_rate", 0.0) <= 0.0
-        )
-        regressed = deltas.get("recall_at_k", 0.0) < -tolerance or (
-            deltas.get("ndcg_at_k", 0.0) < -tolerance
-        )
+        if metric in deltas:
+            improved = deltas[metric] > tolerance
+            regressed = deltas[metric] < -tolerance
+        else:
+            improved = deltas.get("recall_at_k", 0.0) > tolerance or (
+                deltas.get("ndcg_at_k", 0.0) > tolerance
+                and deltas.get("unhit_rate", 0.0) <= 0.0
+            )
+            regressed = deltas.get("recall_at_k", 0.0) < -tolerance or (
+                deltas.get("ndcg_at_k", 0.0) < -tolerance
+            )
         verdict = "improved" if improved else ("regressed" if regressed else "inconclusive")
         return {
             "verdict": verdict,
+            "metric": metric,
             "min_cases": int(minCases),
             "tolerance": float(tolerance),
             "case_count_a": countA,
@@ -497,14 +1058,14 @@ class RetrievalBenchmark:
 
     def gateNoRegression(
         self, runA: Dict[str, Any], runB: Dict[str, Any], minCases: int = 30,
-        tolerance: float = 0.01,
+        tolerance: float = 0.01, metric: str = "recall_at_k",
     ) -> Dict[str, Any]:
         """CI 回归门：样本不足或判定 regressed 直接失败，不放行。
 
         `inconclusive` 不算失败（没有证据变差），但会原样返回供人工看。
         """
         verdict = self.compareVariants(runA, runB, minCases=minCases,
-                                       tolerance=tolerance)
+                                       tolerance=tolerance, metric=metric)
         if verdict["verdict"] == "insufficient_sample":
             raise AssertionError(
                 "评测样本不足（%d/%d < %d），不能放行"
@@ -524,10 +1085,16 @@ class RetrievalBenchmark:
         容差自判，并且**只许往下比**——基线没冻时回 `unevidenced`，绝不回 `pass`
         （与 `run()` 里"没有任何评测案例"那一支同口径：没测过的事不能报成没退化）。
         """
-        baseline = self.baseline()
+        baseline = self.baseline(
+            tenantId=str(report.get("tenant_id") or "default"),
+            agentId=str(report.get("agent_id") or ""),
+        )
         if baseline is None:
             return {"verdict": "unevidenced", "missing_reason": "尚未冻结基线",
-                    "case_count": self.caseCount()}
+                    "case_count": self.caseCount(
+                        str(report.get("tenant_id") or "default"),
+                        str(report.get("agent_id") or ""),
+                    )}
         if baseline.get("run_id") == report.get("run_id"):
             return {"verdict": "self_reference",
                     "missing_reason": "本次 run 就是基线本身，无从对账",
@@ -568,7 +1135,10 @@ class RetrievalBenchmark:
                 "SELECT c.domain AS domain, COUNT(*) AS case_count,"
                 " AVG(f.recall_at_k) AS recall_at_k, AVG(f.reciprocal_rank) AS mrr,"
                 " AVG(f.unhit) AS unhit_rate, AVG(f.ndcg_at_k) AS ndcg_at_k,"
-                " AVG(f.rerank_ndcg_at_k) AS rerank_ndcg_at_k"
+                " AVG(f.rerank_ndcg_at_k) AS rerank_ndcg_at_k,"
+                " AVG(f.fact_recall) AS fact_recall_at_k,"
+                " AVG(f.all_evidence) AS all_evidence_at_k,"
+                " AVG(f.span_recall) AS span_recall_at_k"
                 " FROM evaluation_findings f JOIN evaluation_cases c ON c.case_id = f.case_id"
                 " WHERE f.run_id = ? GROUP BY c.domain ORDER BY c.domain",
                 (runId,),
@@ -584,6 +1154,18 @@ class RetrievalBenchmark:
                 "rerank_ndcg_at_k": (
                     round(float(row["rerank_ndcg_at_k"]), 6)
                     if row["rerank_ndcg_at_k"] is not None else None
+                ),
+                "fact_recall_at_k": (
+                    round(float(row["fact_recall_at_k"]), 6)
+                    if row["fact_recall_at_k"] is not None else None
+                ),
+                "all_evidence_at_k": (
+                    round(float(row["all_evidence_at_k"]), 6)
+                    if row["all_evidence_at_k"] is not None else None
+                ),
+                "span_recall_at_k": (
+                    round(float(row["span_recall_at_k"]), 6)
+                    if row["span_recall_at_k"] is not None else None
                 ),
             }
             for row in rows
@@ -601,6 +1183,7 @@ class RetrievalBenchmark:
         for r in rows:
             d = dict(r)
             d["hit_ids"] = json.loads(d.get("hit_ids") or "[]")
+            d["hit_fact_ids"] = json.loads(d.get("hit_fact_ids") or "[]")
             d["is_baseline"] = bool(d.get("is_baseline"))
             out.append(d)
         return out
