@@ -95,9 +95,20 @@ class GraphFactWalker:
         cap = max(int(limit if limit is not None else self._config.limit), 1)
         moment = (now or datetime.datetime.now(datetime.timezone.utc)).astimezone(
             datetime.timezone.utc)
-        anchors = subjectsMentionedIn(
-            self._store, query or "", self._agentId, tenantId
-        )
+        tenant = str(tenantId or "").strip()
+        if not tenant:
+            # tenant 缺省＝精确段历史语义（不滤租户，仅限无租户上下文的调用面）；
+            # 有租户必走唯一解析器（AH-4b：精确优先，off/shadow 行为逐位）
+            anchors = subjectsMentionedIn(
+                self._store, query or "", self._agentId, None
+            )
+        else:
+            from .subject_recall import resolveQuerySubjects
+
+            recall = resolveQuerySubjects(self._store, query or "",
+                                          agentId=self._agentId,
+                                          tenantId=tenant, now=moment)
+            anchors = list(recall.subjectKeys)
         # W0-2 本体扩展（query_expander 先比后合退役并入，D6）：强判据优先，
         # 概念实例/关系主体只增补，不排挤既有锚。
         expanded = self._expandedAnchors(query or "", tenantId, now=moment)
@@ -106,8 +117,16 @@ class GraphFactWalker:
             anchors = anchors + [k for k in expanded if k not in existing]
         seeded = False
         if not anchors:
-            anchors = self._seedAnchors(query or "", tenantId)
-            seeded = bool(anchors)
+            # on 档的候选生成已含 BM25 腿（RRF），不再另起 _seedAnchors 分支；
+            # off/shadow 保留旧兜底链以保行为逐位（合并/退役由 AH-1 benchmark 裁定）
+            legacySeed = True
+            if tenant:
+                from .subject_recall import seedRecallMode
+
+                legacySeed = seedRecallMode() != "on"
+            if legacySeed:
+                anchors = self._seedAnchors(query or "", tenantId)
+                seeded = bool(anchors)
         if not anchors:
             return []
         rows = self._walk(anchors, hops, cap, moment, tenantId,

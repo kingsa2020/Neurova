@@ -94,7 +94,17 @@ class TemporalFactReader:
             return []
         moment = (now or datetime.datetime.now(_UTC)).astimezone(_UTC)
         windowStart = moment - datetime.timedelta(days=max(int(windowDays or 0), 0))
-        keys = subjectsMentionedIn(self._store, text, self._agentId, tenantId)
+        tenant = str(tenantId or "").strip()
+        if not tenant:
+            # tenant 缺省＝精确段历史语义（不滤租户，仅限无租户上下文的调用面）；
+            # 有租户必走唯一解析器（AH-4b：精确优先，off/shadow 行为逐位）
+            keys = subjectsMentionedIn(self._store, text, self._agentId, None)
+        else:
+            from .subject_recall import resolveQuerySubjects
+
+            recall = resolveQuerySubjects(self._store, text, agentId=self._agentId,
+                                          tenantId=tenant, now=moment)
+            keys = list(recall.subjectKeys)
         if not keys:
             return []
         rows = self._effectiveFacts(keys, windowStart, moment, maxFacts, tenantId,

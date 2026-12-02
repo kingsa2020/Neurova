@@ -46,6 +46,20 @@ class RetrievalMetrics:
                 "anchors_total": 0,
                 "walk_hits_total": 0,
             }
+            # 本体语义种子召回（AH-4b，D-22 默认 shadow）：影子态也记，off 零记录
+            # （观测跟闸走）。转正判定读这些数：would_anchors 有命中且延迟达标 →
+            # 讨论默认态翻转；index_rows/truncated 看索引规模与截断。
+            self._seedRecall = {
+                "triggers": 0,
+                "exact_hits": 0,
+                "semantic_candidates": 0,
+                "would_anchors": 0,
+                "used_anchors": 0,
+                "latency_ms_max": 0.0,
+                "index_rows": 0,
+                "truncated": 0,
+                "degraded": 0,
+            }
 
     def recordQueryNormalization(self, *, matchedSubjects: int) -> None:
         """查询侧别名归一读数（specs/2026-10-30 W1）：只在 shadow/on 生效时被调。"""
@@ -108,6 +122,25 @@ class RetrievalMetrics:
         with self._lock:
             self._seedAnchors["walk_hits_total"] += max(0, int(walkHits))
 
+    def recordSeedRecall(self, *, exactHits: int, semanticCandidates: int,
+                         wouldAnchors: int, usedAnchors: int, latencyMs: float,
+                         indexRows: int, truncated: bool, degraded: bool = False) -> None:
+        """语义种子召回读数（AH-4b）：只在 shadow/on 生效时由解析器调用。"""
+        with self._lock:
+            self._seedRecall["triggers"] += 1
+            self._seedRecall["exact_hits"] += max(0, int(exactHits))
+            self._seedRecall["semantic_candidates"] += max(0, int(semanticCandidates))
+            self._seedRecall["would_anchors"] += max(0, int(wouldAnchors))
+            self._seedRecall["used_anchors"] += max(0, int(usedAnchors))
+            elapsed = max(0.0, float(latencyMs))
+            self._seedRecall["latency_ms_max"] = max(
+                self._seedRecall["latency_ms_max"], elapsed)
+            self._seedRecall["index_rows"] = max(0, int(indexRows))
+            if truncated:
+                self._seedRecall["truncated"] += 1
+            if degraded:
+                self._seedRecall["degraded"] += 1
+
     def recordOutcome(self, kind: str, count: int = 1) -> None:
         """记录回答完成态的硬信号；只收本层真能识别的 kind。"""
         with self._lock:
@@ -161,6 +194,26 @@ class RetrievalMetrics:
                         }
                     }
                     if self._seedAnchors["triggers"] > 0
+                    else {}
+                ),
+                **(
+                    {
+                        "seed_recall": {
+                            "triggers": self._seedRecall["triggers"],
+                            "exact_hits": self._seedRecall["exact_hits"],
+                            "semantic_candidates": self._seedRecall["semantic_candidates"],
+                            "would_anchors": self._seedRecall["would_anchors"],
+                            "used_anchors": self._seedRecall["used_anchors"],
+                            "latency_ms_max": round(self._seedRecall["latency_ms_max"], 3),
+                            "index_rows": self._seedRecall["index_rows"],
+                            "truncated": self._seedRecall["truncated"],
+                            "degraded": self._seedRecall["degraded"],
+                            "note": "本体语义种子召回（D-22，默认 shadow）：观测跟闸走"
+                                    "（off 零记录）；shadow 只记 would_anchors 不改锚点；"
+                                    "转正判定＝would_anchors 有命中且延迟达标",
+                        }
+                    }
+                    if self._seedRecall["triggers"] > 0
                     else {}
                 ),
                 "uninstrumented": {

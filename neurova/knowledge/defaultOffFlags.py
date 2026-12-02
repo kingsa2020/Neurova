@@ -99,6 +99,11 @@ DEFAULT_OFF_FLAGS: tuple = (
         flagId="D-21", envKey="NEUROVA_KB_EXTRACT_GROUNDING", declaredDefault="shadow",
         homeModule="neurova.knowledge.graph_bridge", readoutRef="extractionGroundingMode",
         note="抽取数字接地：off|shadow|enforce；shadow 只记账，enforce 逐条拒"),
+    DefaultOffFlag(
+        flagId="D-22", envKey="NEUROVA_ONTOLOGY_SEED_RECALL", declaredDefault="shadow",
+        homeModule="neurova.knowledge.foundation.subject_recall",
+        readoutRef="seedRecallMode",
+        note="本体语义种子召回：off|shadow|on；shadow 建索引记 would_anchors 不改锚点，on 精确为空时用语义候选"),
 )
 
 

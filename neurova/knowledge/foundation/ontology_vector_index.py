@@ -195,8 +195,14 @@ class OntologyVectorIndex:
         return records
 
     def _syncCollection(self, collection: str, scope: str,
-                        texts: Dict[str, str], engine: Any, engineId: str) -> Dict[str, int]:
-        """desired 集对比 → 指纹增量 → 删除剔除 → 落盘进位（编排与条目索引同构）。"""
+                        texts: Dict[str, str], engine: Any, engineId: str,
+                        extras: Optional[Dict[str, Dict[str, Any]]] = None) -> Dict[str, int]:
+        """desired 集对比 → 指纹增量 → 删除剔除 → 落盘进位（编排与条目索引同构）。
+
+        `extras`：记录附加负载（事实记录带 subject_key，AH-4b 语义事实腿要用它
+        回到"问的是谁"）。只在记录（重）算时写入；负载本身不参与指纹——fact 的
+        subject_key 不随文本变化，不需要触发重算。
+        """
         key = self._cacheKey(collection, scope)
         records = self._loadCollection(collection, scope)
         shardFile = self._shardFile(collection, scope)
@@ -226,17 +232,20 @@ class OntologyVectorIndex:
         if toCompute:
             vectors = self._encodeTexts(engine, [t for _kid, t in toCompute])
             if vectors is not None:
-                for (kid, text), vec in zip(toCompute, vectors):
+                for i, ((kid, text), vec) in enumerate(zip(toCompute, vectors)):
                     if vec is None or vector_math.isZeroVector(vec):
                         # 全零向量写进索引就永久隐身（指纹未变不重算），同条目索引口径：不落
                         continue
                     computed += 1
-                    records[kid] = {
+                    record = {
                         "vector": [float(x) for x in vec],
                         "fingerprint": _fingerprint(text),
                         "title": text.split("\n", 1)[0][:200],
                         "content": text[:2000],
                     }
+                    if extras and kid in extras:
+                        record.update(extras[kid])
+                    records[kid] = record
                 self._computed += computed
 
         if toCompute or removed or engineReset:
@@ -292,8 +301,8 @@ class OntologyVectorIndex:
             return {}
 
     def _desiredTexts(self, store: Any, tenant: str, agent: str
-                      ) -> Tuple[Dict[str, str], Dict[str, str], bool]:
-        """`(主体文本集, 事实文本集, 是否截断)`——数据源与截断的唯一判定处。"""
+                      ) -> Tuple[Dict[str, str], Dict[str, str], Dict[str, Dict[str, Any]], bool]:
+        """`(主体文本集, 事实文本集, 事实附加负载, 是否截断)`——数据源与截断的唯一判定处。"""
         subjects = [
             s for s in store.listSubjects(agentId=agent, tenantId=tenant)
             # 与 subjectsMentionedIn 同判据：非 active 主体不进语义索引
@@ -315,13 +324,16 @@ class OntologyVectorIndex:
             if key and text.strip():
                 subjectTexts[key] = text
         factTexts: Dict[str, str] = {}
+        factExtras: Dict[str, Dict[str, Any]] = {}
         for f in facts:
             factId = str(f.get("fact_id") or "")
             predicateId = str(f.get("predicate_term_id") or "")
             text = factEmbeddingText(f, labels.get(predicateId, predicateId))
             if factId and text.strip():
                 factTexts[factId] = text
-        return subjectTexts, factTexts, truncated
+                # 语义事实腿命中后要能回到"问的是谁"（AH-4b）
+                factExtras[factId] = {"subject_key": str(f.get("subject_key") or "")}
+        return subjectTexts, factTexts, factExtras, truncated
 
     # ── 同步与检索 ────────────────────────────────────────────
 
@@ -343,11 +355,13 @@ class OntologyVectorIndex:
         engineId = _engine_id(engine)
         scope = "%s_%s" % (tenant, agent)
         with self._lock:
-            subjectTexts, factTexts, truncated = self._desiredTexts(store, tenant, agent)
+            subjectTexts, factTexts, factExtras, truncated = self._desiredTexts(
+                store, tenant, agent)
             subjectStats = self._syncCollection(COLLECTION_SUBJECTS, scope,
                                                 subjectTexts, engine, engineId)
             factStats = self._syncCollection(COLLECTION_FACTS, scope,
-                                             factTexts, engine, engineId)
+                                             factTexts, engine, engineId,
+                                             extras=factExtras)
             result = {
                 "computed": subjectStats["computed"] + factStats["computed"],
                 "subject_count": subjectStats["count"],
@@ -404,6 +418,11 @@ class OntologyVectorIndex:
                 "title": rec.get("title", ""),
                 "content": rec.get("content", ""),
                 "score": round(float(score), 4),
+                # 事实命中带主体键；主体命中即自身（AH-4b 语义事实腿的映射面）
+                "subject_key": (
+                    str(rec.get("subject_key") or "")
+                    or (kid if collection == COLLECTION_SUBJECTS else "")
+                ),
             }
             for kid, score, rec in scored[: max(1, int(limit))]
         ]
@@ -456,6 +475,7 @@ class OntologyVectorIndex:
                 "title": record.get("title", ""),
                 "content": record.get("content", ""),
                 "score": round(float(score), 4),
+                "subject_key": str(record.get("subject_key") or ""),
             })
         hits.sort(key=lambda item: item["score"], reverse=True)
         return hits[: max(1, int(topK))]
