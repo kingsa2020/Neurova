@@ -211,7 +211,10 @@ class TestMigrationVersions:
         # v57：企业源租户级共享策略（§8.3-P2，2026-11-19）——enterprise_source_configs 加 share_tenants_json。
         # v58：Rete v2 求值档（U5）——ontology_rules 加 evaluation_strategy 注册档位。
         # v59：连接器列画像（U10，2026-11-23）——ontology_catalog_columns 只增列。
-        assert int(store._conn.execute('PRAGMA user_version').fetchone()[0]) == 59
+        # v60：共享实体扩展对象归一索引（reference_ah AH-5，2026-12-03）——
+        #      knowledge_facts 加表达式部分索引 idx_fact_object_norm。
+        # 快照断言随每版迁移同步（只增不减）：这条数的就是"链应用到了最新版"。
+        assert int(store._conn.execute('PRAGMA user_version').fetchone()[0]) == 60
         assert {'knowledge_mcp_sources', 'knowledge_alias_candidates',
                 'ontology_relation_candidates', 'ontology_shapes',
                 'ontology_change_log', 'enterprise_source_configs',

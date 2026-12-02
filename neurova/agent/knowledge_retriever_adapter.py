@@ -128,6 +128,7 @@ class KnowledgeRetrieverAdapter:
                     ranks.append(entryId)
                 support.setdefault(entryId, []).append({
                     "fact_id": hop.get("id"),
+                    "via": "walk",
                     "hops": hop.get("hop"),
                     "path": hop.get("path"),
                     # 证据位置锚定（AH-3）：断言 span 随 support 透出，下游可回跳原文
@@ -136,6 +137,63 @@ class KnowledgeRetrieverAdapter:
                     # 否则"被推出来的东西顶上来"在下游读起来和普通命中一模一样。
                     "derived": bool(hop.get("via_derived")),
                 })
+            # AH-5 共享实体扩展（D-23，默认 shadow）：先跑方向性走查，再按开关
+            # 算反向/兄弟事实；shadow 只记候选，on 才把扩展条目的 entry 并入
+            # ranks（复用图权重，不新造第二权重）。
+            from neurova.knowledge.foundation.graph_walk import sharedExpansionMode
+
+            expansionMode = sharedExpansionMode()
+            if expansionMode != "off":
+                import time as _time
+
+                started = _time.monotonic()
+                reverseFacts = siblingFacts = candidates = usedEntries = 0
+                try:
+                    seeds = walker.resolveQueryAnchors(context.query,
+                                                       tenantId=tenantId)
+                    sharedFacts = walker.expandSharedEntities(
+                        seeds, limit=max(int(limit), 8), tenantId=tenantId,
+                        allowedCategories=list(allowedCats)
+                        if allowedCats is not None else None,
+                    )
+                except Exception as exc:  # noqa: BLE001 - 扩展失败不阻断方向性走查
+                    logger.debug("共享实体扩展跳过: %s", exc)
+                    sharedFacts = []
+                for fact in sharedFacts or []:
+                    role = str(fact.get("shared_role") or "")
+                    if role == "reverse":
+                        reverseFacts += 1
+                    elif role == "sibling":
+                        siblingFacts += 1
+                    candidates += 1
+                if expansionMode == "on":
+                    for fact in sharedFacts or []:
+                        entryId = str(fact.get("entry_id") or "")
+                        if not entryId:
+                            continue
+                        if entryId not in ranks:
+                            ranks.append(entryId)
+                            usedEntries += 1
+                        support.setdefault(entryId, []).append({
+                            "fact_id": fact.get("id"),
+                            "via": "shared_entity",
+                            "shared_role": fact.get("shared_role"),
+                            "shared_seed_count": fact.get("shared_seed_count"),
+                            "source_span": fact.get("source_span") or {},
+                            "derived": bool(fact.get("via_derived")),
+                        })
+                try:
+                    from neurova.knowledge.retrieval_metrics import (
+                        get_retrieval_metrics,
+                    )
+
+                    get_retrieval_metrics().recordSharedExpansion(
+                        reverseFacts=reverseFacts, siblingFacts=siblingFacts,
+                        candidates=candidates, usedEntries=usedEntries,
+                        latencyMs=(_time.monotonic() - started) * 1000.0,
+                    )
+                except Exception:  # noqa: BLE001 - 观测面故障绝不影响检索
+                    pass
             # AH-3 证据水合：按条目取一次正文、按 span 截取，回填到该条目全部 support；
             # 跨租户/取不到正文就丢证据（不串读），计数进检索指标。
             evidenceCache: Dict[str, str] = {}

@@ -20,6 +20,7 @@ from .knowledge_facts import (
     _SCHEMA_V2,
     _SCHEMA_V3,
     _SCHEMA_V5,
+    _SCHEMA_V60_OBJECT_NORM,
     _SCHEMA_V13,
     _SCHEMA_V14,
     _SCHEMA_V15,
@@ -224,6 +225,10 @@ _STEPS: List[tuple] = [
     #      NEUROVA_SCHEMA_PROFILE_SAMPLE（默认 1000 行）采样计算，
     #      NULL / 0 / '[]' ＝未采样（无行数据连接的源型如实缺席）
     (59, _SCHEMA_V59_COLUMN_PROFILE),
+    # v60：共享实体扩展的对象归一表达式索引（reference_ah AH-5，2026-12-03）——
+    #      knowledge_facts(tenant_id, agent_id, lower(trim(object_term))) 部分索引
+    #      （record_kind='triple'）；反向/兄弟事实与主体 normalized_label 同口径比较
+    (60, _SCHEMA_V60_OBJECT_NORM),
 ]
 
 _registered = False

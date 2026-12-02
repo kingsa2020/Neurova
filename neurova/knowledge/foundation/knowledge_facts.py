@@ -438,6 +438,15 @@ ALTER TABLE knowledge_facts ADD COLUMN source_created_at TEXT;
 ALTER TABLE knowledge_facts ADD COLUMN source_modified_at TEXT;
 """
 
+#: v60：共享实体扩展的对象归一表达式索引（AH-5）——反向/兄弟事实按
+#: `lower(trim(object_term))` 与主体 `normalized_label` 同口径比较（normalizeLabel
+#: 就是 strip+lower，两处不许各写第二套归一）；部分索引限定三元组，叙述行不进。
+_SCHEMA_V60_OBJECT_NORM = """
+CREATE INDEX IF NOT EXISTS idx_fact_object_norm
+  ON knowledge_facts(tenant_id, agent_id, lower(trim(object_term)))
+  WHERE record_kind = 'triple';
+"""
+
 
 MANUAL_RESOLUTIONS: tuple = ("keep_both", "supersede_old", "dismiss")
 

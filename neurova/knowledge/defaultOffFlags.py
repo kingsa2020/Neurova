@@ -104,6 +104,11 @@ DEFAULT_OFF_FLAGS: tuple = (
         homeModule="neurova.knowledge.foundation.subject_recall",
         readoutRef="seedRecallMode",
         note="本体语义种子召回：off|shadow|on；shadow 建索引记 would_anchors 不改锚点，on 精确为空时用语义候选"),
+    DefaultOffFlag(
+        flagId="D-23", envKey="NEUROVA_ONTOLOGY_SHARED_EXPANSION", declaredDefault="shadow",
+        homeModule="neurova.knowledge.foundation.graph_walk",
+        readoutRef="sharedExpansionMode",
+        note="共享实体扩展：off|shadow|on；shadow 计算反向/兄弟事实候选记指标不并入 graphRanks，on 并入（复用图权重）"),
 )
 
 

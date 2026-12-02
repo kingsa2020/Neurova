@@ -23,7 +23,7 @@ from __future__ import annotations
 import datetime
 import os
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 from neurova.core.tenant_scope import resolve_tenant, tenant_sql_where
 from .knowledge_facts import KnowledgeFactStore
@@ -32,6 +32,17 @@ from ..derivation_citation import conditionClassRouteOn, derivationInfo
 
 GRAPH_RETRIEVER_ENV = "NEUROVA_KB_GRAPH_RETRIEVER"
 _OFF_VALUES = ("0", "false", "off", "no")
+
+#: D-23 共享实体扩展（AH-5）：off|shadow|on，默认 shadow（票面默认态）。
+#: 现值只在这里解一次（defaultOffFlags 读数委托本函数，单一事实源）。
+ENV_SHARED_EXPANSION = "NEUROVA_ONTOLOGY_SHARED_EXPANSION"
+_SHARED_EXPANSION_MODES = ("off", "shadow", "on")
+
+
+def sharedExpansionMode() -> str:
+    """D-23 现值形读数：off | shadow | on；非法值回落 shadow（票面默认态）。"""
+    raw = str(os.environ.get(ENV_SHARED_EXPANSION) or "").strip().lower()
+    return raw if raw in _SHARED_EXPANSION_MODES else "shadow"
 _MAX_HOPS_CEILING = 4
 #: 零子串锚点时的种子锚点上限（N3 接线）：兜底召回不放开到全图
 SEED_ANCHOR_CAP = 3
@@ -77,24 +88,16 @@ class GraphFactWalker:
     def enabled(self) -> bool:
         return self._config.enabled
 
-    def walkFromQuery(self, query: str, maxHops: Optional[int] = None,
-                      limit: Optional[int] = None,
-                      now: Optional[datetime.datetime] = None,
-                      tenantId: Optional[str] = None,
-                      allowedCategories: Optional[List[str]] = None) -> List[Dict[str, Any]]:
-        """返回 hop ≥ 2 的终点事实，按跳数由近及远、同跳内按置信与新近。
+    def resolveQueryAnchors(self, query: str, tenantId: Optional[str] = None,
+                            now: Optional[datetime.datetime] = None) -> List[str]:
+        """查询锚点（AH-4b 唯一解析器 + W0-2 术语扩展增补；不含 BM25 兜底）。
 
-        allowedCategories（specs/2026-11-07 批 E）：部门分类白名单下推——
-        锚点段与递归段都只走白名单内 category 的事实；空列表 = 受限且无可见
-        分类 → 零命中；None = 未启用白名单，行为不变。
+        时效读面与多跳走查共用同一份"问的是谁"（subject_recall）；术语/类型
+        扩展只增补不排挤。BM25 兜底（`_seedAnchors`）不在本方法内——它是走查
+        专属的历史兜底链，是否退役由 AH-1 benchmark 裁定（计划 §5 AH-4b）。
+        AH-5 的共享实体扩展也以这里的结果为种子。
         """
-        if allowedCategories is not None and not [c for c in allowedCategories if str(c)]:
-            return []
-        hops = min(max(int(maxHops if maxHops is not None else self._config.maxHops), 2),
-                   _MAX_HOPS_CEILING)
-        cap = max(int(limit if limit is not None else self._config.limit), 1)
-        moment = (now or datetime.datetime.now(datetime.timezone.utc)).astimezone(
-            datetime.timezone.utc)
+        moment = now or datetime.datetime.now(datetime.timezone.utc)
         tenant = str(tenantId or "").strip()
         if not tenant:
             # tenant 缺省＝精确段历史语义（不滤租户，仅限无租户上下文的调用面）；
@@ -115,6 +118,28 @@ class GraphFactWalker:
         if expanded:
             existing = set(anchors)
             anchors = anchors + [k for k in expanded if k not in existing]
+        return anchors
+
+    def walkFromQuery(self, query: str, maxHops: Optional[int] = None,
+                      limit: Optional[int] = None,
+                      now: Optional[datetime.datetime] = None,
+                      tenantId: Optional[str] = None,
+                      allowedCategories: Optional[List[str]] = None) -> List[Dict[str, Any]]:
+        """返回 hop ≥ 2 的终点事实，按跳数由近及远、同跳内按置信与新近。
+
+        allowedCategories（specs/2026-11-07 批 E）：部门分类白名单下推——
+        锚点段与递归段都只走白名单内 category 的事实；空列表 = 受限且无可见
+        分类 → 零命中；None = 未启用白名单，行为不变。
+        """
+        if allowedCategories is not None and not [c for c in allowedCategories if str(c)]:
+            return []
+        hops = min(max(int(maxHops if maxHops is not None else self._config.maxHops), 2),
+                   _MAX_HOPS_CEILING)
+        cap = max(int(limit if limit is not None else self._config.limit), 1)
+        moment = (now or datetime.datetime.now(datetime.timezone.utc)).astimezone(
+            datetime.timezone.utc)
+        tenant = str(tenantId or "").strip()
+        anchors = self.resolveQueryAnchors(query or "", tenantId, moment)
         seeded = False
         if not anchors:
             # on 档的候选生成已含 BM25 腿（RRF），不再另起 _seedAnchors 分支；
@@ -391,10 +416,26 @@ class GraphFactWalker:
         with self._store._lock:
             return self._store._conn.execute(sql, params).fetchall()
 
+    def _assertionEvidence(self, factId: str) -> Dict[str, Any]:
+        """断言证据单点（AH-3/AH-5 共用）：medium_ref→source/entry_id，span 透出。
+
+        走查跳与共享扩展事实都必须读这一份——两处各解一遍
+        `assertions[-1]["medium_ref"]` 就是在同一数据上做第二套解析。
+        """
+        assertions = self._store.assertions(factId)
+        last = assertions[-1] if assertions else {}
+        medium = str(last.get("medium_ref", "") or "")
+        span = last.get("source_span") if last.get("source_span") else {}
+        return {
+            "source": medium,
+            "entry_id": medium.partition("entry:")[2] if "entry:" in medium else "",
+            "source_span": span,
+        }
+
     def _asHopDict(self, row: Any, derivedIds: Optional[set] = None) -> Dict[str, Any]:
         fact = dict(row)
         subject = self._store.subjectFor(fact["subject_key"]) or {}
-        assertions = self._store.assertions(fact["fact_id"])
+        evidence = self._assertionEvidence(fact["fact_id"])
         hop = {
             "id": fact["fact_id"],
             "subject": str(subject.get("canonical_label", "") or ""),
@@ -404,17 +445,10 @@ class GraphFactWalker:
             "hop": fact["hop"],
             "path": fact["path"],
             "visited": fact["visited"],
-            "source": str(assertions[-1].get("medium_ref", "") or "") if assertions else "",
-            "entry_id": (
-                str(assertions[-1].get("medium_ref", "") or "").partition("entry:")[2]
-                if assertions and "entry:" in str(assertions[-1].get("medium_ref", ""))
-                else ""
-            ),
+            "source": evidence["source"],
+            "entry_id": evidence["entry_id"],
             # 证据位置锚定（AH-3）：断言带 source_span 时透出，供路由/前端回跳原文
-            "source_span": (
-                assertions[-1].get("source_span")
-                if assertions and assertions[-1].get("source_span") else {}
-            ),
+            "source_span": evidence["source_span"],
             "tenant_id": resolve_tenant(fact),
             # 整条路径有没有经过推导行：跳板本身不在返回里（只回 hop>=2 的叶子），
             # 标志不随叶子走，图谱路由就不知道自己顶上来的是推导还是观察
@@ -428,3 +462,222 @@ class GraphFactWalker:
                 return hop
             hop["derivation"] = derivationInfo(edges)
         return hop
+
+    # ── 共享实体扩展（AH-5，D-23 默认 shadow）─────────────────
+
+    def expandSharedEntities(
+        self, seedKeys: Sequence[str], *,
+        limit: int = 8,
+        maxFactsPerSeed: int = 20,
+        includeReverse: bool = True,
+        includeSiblings: bool = True,
+        now: Optional[datetime.datetime] = None,
+        tenantId: Optional[str] = None,
+        allowedCategories: Optional[List[str]] = None,
+    ) -> List[Dict[str, Any]]:
+        """共享实体扩展：种子作客体（反向事实）与共享实体（兄弟事实）。
+
+        过滤与 `_walk` 同口径（record_kind='triple'、currentFactWhere、agent/
+        tenant/category、观察态推导排除）。两个分支都显式带 tenant+agent——
+        object 归一匹配只在同租户内进行，不"先跨租户取候选再过滤"；缺租户
+        fail-closed 空结果。预算：每种子 maxFactsPerSeed、全局 limit；排序：
+        共享种子数降序 → confidence 降序 → recorded_at 降序 → fact_id。
+        返回事实带 `via='shared_entity'`、`shared_role`（reverse|sibling）与
+        entry/span 证据（`_assertionEvidence` 单点）。
+        """
+        tenant = str(tenantId or "").strip()
+        keys = list(dict.fromkeys(str(k) for k in (seedKeys or []) if str(k)))
+        if not tenant or not keys or not (includeReverse or includeSiblings):
+            return []
+        if allowedCategories is not None and not [c for c in allowedCategories if str(c)]:
+            return []
+        moment = (now or datetime.datetime.now(datetime.timezone.utc)).astimezone(
+            datetime.timezone.utc)
+        capPerSeed = max(1, int(maxFactsPerSeed))
+        cap = max(1, int(limit))
+
+        clauses, values = self._sharedBaseClauses(moment, tenant, allowedCategories)
+        seedRows = self._sharedSeedRows(keys, tenant)
+        if not seedRows:
+            return []
+        seedNorm = {str(r["subject_key"]): str(r["normalized_label"] or "")
+                    for r in seedRows}
+
+        collected: Dict[str, Dict[str, Any]] = {}
+        for seedKey, norm in seedNorm.items():
+            perSeed: Dict[str, Dict[str, Any]] = {}
+            if includeReverse and norm:
+                for row in self._sharedReverseFacts(clauses, values, norm, capPerSeed):
+                    entry = perSeed.setdefault(row["fact_id"],
+                                               {"row": dict(row), "roles": set()})
+                    entry["roles"].add("reverse")
+            if includeSiblings:
+                for row in self._sharedSiblingFacts(clauses, values, seedKey, norm,
+                                                    capPerSeed, tenant):
+                    entry = perSeed.setdefault(row["fact_id"],
+                                               {"row": dict(row), "roles": set()})
+                    entry["roles"].add("sibling")
+            for factId, entry in list(perSeed.items())[:capPerSeed]:
+                merged = collected.setdefault(
+                    factId, {"row": entry["row"], "roles": set(), "seedCount": 0})
+                merged["roles"] |= entry["roles"]
+                merged["seedCount"] += 1
+
+        derivedIds: set = set()
+        ledger = getattr(self._store, "_derivationLedger", None)
+        if conditionClassRouteOn() or (ledger is not None
+                                       and ledger.hasEnforceRules(tenant)):
+            try:
+                derivedIds = set(ledger.derivedFactIds())
+            except Exception:  # noqa: BLE001 - 标注失败只丢标注，扩展照旧返回
+                derivedIds = set()
+
+        items = list(collected.items())
+        items.sort(key=lambda kv: kv[0])  # fact_id 升序（末位 tie-break）
+        items.sort(key=lambda kv: str(kv[1]["row"].get("recorded_at") or ""),
+                   reverse=True)
+        items.sort(key=lambda kv: (
+            kv[1]["row"].get("confidence") is None,
+            -(float(kv[1]["row"].get("confidence") or 0.0)),
+        ))
+        items.sort(key=lambda kv: -kv[1]["seedCount"])
+        return [
+            self._asSharedDict(entry["row"], entry["roles"], entry["seedCount"],
+                               derivedIds)
+            for _factId, entry in items[:cap]
+        ]
+
+    def _sharedBaseClauses(self, moment: datetime.datetime, tenant: str,
+                           allowedCategories: Optional[List[str]]
+                           ) -> tuple:
+        """共享扩展的公共过滤段（与 _walk 同口径，单一来源）。"""
+        currentClause, currentValues = KnowledgeFactStore.currentFactWhere("f", moment)
+        clauses = [currentClause, "f.record_kind = 'triple'"]
+        values: List[Any] = list(currentValues)
+        if self._agentId:
+            clauses.append("f.agent_id = ?")
+            values.append(self._agentId)
+        tenantClause, tenantParams = tenant_sql_where(str(tenant or "default"), alias="f")
+        clauses.append(tenantClause)
+        values.extend(tenantParams)
+        if allowedCategories is not None:
+            catValues = [str(c) for c in allowedCategories if str(c)]
+            clauses.append("f.category IN (%s)" % ",".join("?" * len(catValues)))
+            values.extend(catValues)
+        ledger = getattr(self._store, "_derivationLedger", None)
+        if not conditionClassRouteOn() and ledger is not None:
+            clauses.append(ledger.derivedExclusionClause("f"))
+        return clauses, values
+
+    def _sharedSeedRows(self, keys: List[str], tenant: str) -> List[Any]:
+        placeholders = ",".join("?" * len(keys))
+        tenantClause, tenantParams = tenant_sql_where(str(tenant or "default"),
+                                                      alias="s")
+        sql = ("SELECT subject_key, canonical_label, normalized_label"
+               " FROM knowledge_subjects s WHERE s.subject_key IN (%s)"
+               " AND s.status = 'active' AND %s" % (placeholders, tenantClause))
+        params: List[Any] = [*keys, *tenantParams]
+        if self._agentId:
+            sql += " AND s.agent_id = ?"
+            params.append(self._agentId)
+        with self._store._lock:
+            return self._store._conn.execute(sql, params).fetchall()
+
+    def _sharedReverseFacts(self, clauses: List[str], values: List[Any],
+                            norm: str, cap: int) -> List[Any]:
+        """反向事实：种子作客体（object 归一 = 种子规范名）。"""
+        sql = ("SELECT f.* FROM knowledge_facts f WHERE %s"
+               " AND lower(trim(f.object_term)) = ?"
+               " ORDER BY (f.confidence IS NULL), f.confidence DESC,"
+               " f.recorded_at DESC, f.fact_id LIMIT ?" % " AND ".join(clauses))
+        with self._store._lock:
+            return self._store._conn.execute(sql, [*values, norm, cap]).fetchall()
+
+    def _sharedSiblingFacts(self, clauses: List[str], values: List[Any],
+                            seedKey: str, seedNorm: str, cap: int,
+                            tenant: str) -> List[Any]:
+        """兄弟事实：与种子共同出现在事实中的实体（两侧）的事实。
+
+        先取共现实体键：种子作为 subject 的客体实体（object_term 反查主体）
+        + 种子作为 object 的 subject；再取这些实体**在事实两侧出现过**的事实
+        （以它们为 subject，或以它们的规范名为 object）。
+        """
+        coKeys: List[str] = []
+        coNorms: List[str] = []
+
+        def _addCo(key: str, norm: str) -> None:
+            if key and key != seedKey and key not in coKeys:
+                coKeys.append(key)
+                if norm:
+                    coNorms.append(norm)
+
+        if seedNorm:
+            sql = ("SELECT DISTINCT lower(trim(f.object_term)) AS norm"
+                   " FROM knowledge_facts f WHERE %s AND f.subject_key = ?"
+                   % " AND ".join(clauses))
+            with self._store._lock:
+                norms = [str(r["norm"] or "")
+                         for r in self._store._conn.execute(
+                             sql, [*values, seedKey]).fetchall()]
+            norms = [n for n in dict.fromkeys(norms) if n]
+            if norms:
+                tenantClause, tenantParams = tenant_sql_where(
+                    str(tenant or "default"), alias="s")
+                sql2 = ("SELECT subject_key, normalized_label FROM knowledge_subjects s"
+                        " WHERE s.normalized_label IN (%s) AND s.status = 'active'"
+                        " AND %s" % (",".join("?" * len(norms)), tenantClause))
+                params: List[Any] = [*norms, *tenantParams]
+                if self._agentId:
+                    sql2 += " AND s.agent_id = ?"
+                    params.append(self._agentId)
+                with self._store._lock:
+                    for row in self._store._conn.execute(sql2, params).fetchall():
+                        _addCo(str(row["subject_key"] or ""),
+                               str(row["normalized_label"] or ""))
+        if seedNorm:
+            sql3 = ("SELECT DISTINCT f.subject_key FROM knowledge_facts f WHERE %s"
+                    " AND lower(trim(f.object_term)) = ?" % " AND ".join(clauses))
+            with self._store._lock:
+                subjects = [str(r["subject_key"] or "")
+                            for r in self._store._conn.execute(
+                                sql3, [*values, seedNorm]).fetchall()]
+            for key in subjects:
+                if key and key != seedKey and key not in coKeys:
+                    subj = self._store.subjectFor(key) or {}
+                    if str(subj.get("status") or "") == "active":
+                        _addCo(key, str(subj.get("normalized_label") or ""))
+        if not coKeys:
+            return []
+        normList = [n for n in dict.fromkeys(coNorms) if n]
+        conds = ["f.subject_key IN (%s)" % ",".join("?" * len(coKeys))]
+        params = list(coKeys)
+        if normList:
+            conds.append("lower(trim(f.object_term)) IN (%s)"
+                         % ",".join("?" * len(normList)))
+            params.extend(normList)
+        sql4 = ("SELECT f.* FROM knowledge_facts f WHERE %s AND (%s)"
+                " ORDER BY (f.confidence IS NULL), f.confidence DESC,"
+                " f.recorded_at DESC, f.fact_id LIMIT ?"
+                % (" AND ".join(clauses), " OR ".join(conds)))
+        with self._store._lock:
+            return self._store._conn.execute(sql4, [*values, *params, cap]).fetchall()
+
+    def _asSharedDict(self, fact: Dict[str, Any], roles: set, seedCount: int,
+                      derivedIds: set) -> Dict[str, Any]:
+        subject = self._store.subjectFor(fact["subject_key"]) or {}
+        evidence = self._assertionEvidence(fact["fact_id"])
+        return {
+            "id": fact["fact_id"],
+            "subject": str(subject.get("canonical_label", "") or ""),
+            "predicate": fact["predicate_term_id"],
+            "object": fact["object_term"],
+            "confidence": fact["confidence"],
+            "via": "shared_entity",
+            "shared_role": "reverse" if "reverse" in roles else "sibling",
+            "shared_seed_count": int(seedCount),
+            "source": evidence["source"],
+            "entry_id": evidence["entry_id"],
+            "source_span": evidence["source_span"],
+            "tenant_id": resolve_tenant(fact),
+            "via_derived": fact["fact_id"] in derivedIds,
+        }

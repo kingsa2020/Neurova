@@ -60,6 +60,15 @@ class RetrievalMetrics:
                 "truncated": 0,
                 "degraded": 0,
             }
+            # 共享实体扩展（AH-5，D-23 默认 shadow）：影子态也记，off 零记录。
+            self._sharedExpansion = {
+                "triggers": 0,
+                "reverse_facts": 0,
+                "sibling_facts": 0,
+                "candidates": 0,
+                "used_entries": 0,
+                "latency_ms_max": 0.0,
+            }
 
     def recordQueryNormalization(self, *, matchedSubjects: int) -> None:
         """查询侧别名归一读数（specs/2026-10-30 W1）：只在 shadow/on 生效时被调。"""
@@ -141,6 +150,20 @@ class RetrievalMetrics:
             if degraded:
                 self._seedRecall["degraded"] += 1
 
+    def recordSharedExpansion(self, *, reverseFacts: int, siblingFacts: int,
+                              candidates: int, usedEntries: int,
+                              latencyMs: float) -> None:
+        """共享实体扩展读数（AH-5）：只在 shadow/on 生效时由图谱路由调用。"""
+        with self._lock:
+            self._sharedExpansion["triggers"] += 1
+            self._sharedExpansion["reverse_facts"] += max(0, int(reverseFacts))
+            self._sharedExpansion["sibling_facts"] += max(0, int(siblingFacts))
+            self._sharedExpansion["candidates"] += max(0, int(candidates))
+            self._sharedExpansion["used_entries"] += max(0, int(usedEntries))
+            elapsed = max(0.0, float(latencyMs))
+            self._sharedExpansion["latency_ms_max"] = max(
+                self._sharedExpansion["latency_ms_max"], elapsed)
+
     def recordOutcome(self, kind: str, count: int = 1) -> None:
         """记录回答完成态的硬信号；只收本层真能识别的 kind。"""
         with self._lock:
@@ -214,6 +237,24 @@ class RetrievalMetrics:
                         }
                     }
                     if self._seedRecall["triggers"] > 0
+                    else {}
+                ),
+                **(
+                    {
+                        "shared_expansion": {
+                            "triggers": self._sharedExpansion["triggers"],
+                            "reverse_facts": self._sharedExpansion["reverse_facts"],
+                            "sibling_facts": self._sharedExpansion["sibling_facts"],
+                            "candidates": self._sharedExpansion["candidates"],
+                            "used_entries": self._sharedExpansion["used_entries"],
+                            "latency_ms_max": round(
+                                self._sharedExpansion["latency_ms_max"], 3),
+                            "note": "共享实体扩展（D-23，默认 shadow）：观测跟闸走"
+                                    "（off 零记录）；shadow 只记候选不并入 graphRanks；"
+                                    "转正判定＝sibling/reverse 有收益且延迟达标",
+                        }
+                    }
+                    if self._sharedExpansion["triggers"] > 0
                     else {}
                 ),
                 "uninstrumented": {
