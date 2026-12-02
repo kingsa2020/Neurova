@@ -1567,12 +1567,41 @@ D-AH10=A（AH-1b 复现纪律完整纳入 P0）。P0 最终为 **AH-1 → AH-1b 
 
 1. AH-1/1b、AH-2/3 各自共享主文件，合并为两笔提交（教义"单卡单 commit"偏离，正文已列明）。
 2. **受保护子集登记移交**：本批 5 个新测试未登记 `protected_tests.txt`。过程中一次误用 `sort` 重写该索引文件（4049/4044 假 diff，触发收录门全量重跑），已当场终止提交并从 HEAD 恢复；该文件是带分片契约的索引（`test_protected_subset_shards.py` 判据），正规登记须按 3 片重切，另立小批处理。
-3. AH-1b 的 resume（跳过已完成 case 续测）延后至 AH-4b 前实施（config/工件/指纹已就绪）。
-4. AH-2/3 的 HTTP 级抽取活验需导入链真 LLM，当前链路证据=真底座+真咽喉+真血缘单测 + 真后端端点/开关读数；补验挂 AH-4b 前。
+3. AH-1b 的 resume（跳过已完成 case 续测）顺延——批二（2026-12-02/03）未实施，挂批三前（config/工件/指纹已就绪）。
+4. AH-2/3 的 HTTP 级抽取活验需导入链真 LLM，当前链路证据=真底座+真咽喉+真血缘单测 + 真后端端点/开关读数；补验仍挂起（批二未涉及）。
 5. 净 LOC：AH-1/1b 生产池 +651/−60；AH-2/3 生产池 +589/−28（去向见各提交正文）。
 
-### 14.2 后续批次（未实施）
+### 14.2 批二两卡实施完毕（2026-12-02/03，本地未推）
 
-- 批二：AH-4a 独立薄索引 + AH-4b 语义种子召回（默认 shadow）。
+| 卡 | commit | 内容 |
+|---|---|---|
+| AH-4a | `295ef9b56` | 分片 IO 原子件 `vector_shard_io.py`（命名/读写/版本/摘要/健康九件纯函数单点）+ 本体向量索引独立薄壳 `ontology_vector_index.py`（两集合、`(tenant, agent)` 作用域、安全字符化、指纹增量、引擎变更整片重建、行上限截断、ANN 复用、dropScope/health）+ `vector_index.py` IO 方法改薄委托与 `resolveEmbeddingEngine()` 公开访问器（R7 偏离与 AH-4a-R 退役条件已写入提交正文） |
+| AH-4b | `a16fc4f35` | `subject_recall.py` 唯一解析器（精确优先零成本、off/shadow/on 三态、语义两腿+事实 BM25 的 RRF、tenant 必填、单例 DCL、降级计数）+ 事实记录 `subject_key` 负载与 hits 透出 + `TemporalFactReader.forQuery`/`GraphFactWalker.walkFromQuery` 接线 + D-22 登记 + `retrieval_metrics.seed_recall` 段（十读数） |
+
+**红→绿实测**（摘要；全文见各提交正文）
+
+- AH-4a：两测试文件首跑 2 failed + 5 errors（`vector_shard_io`/`ontology_vector_index` 模块不存在）→ 11 passed；A/B 五既有向量文件基线 47 passed → 改动轮 58 passed。A/B 当场抓到一处回归并根修：`test_unchangedShardIsNotReparsed` 以 `monkeypatch(vi, "json")` 数分片 JSON 解析次数，抽件后解析点搬进 `vector_shard_io`——守卫计数器跟随实现搬到新家（断言未动；不动则守卫静默失效恒 0）。
+- AH-4b：`test_subjectRecallSemantic` 首跑 10 failed（模块不存在）+ 名册 3 failed（D-22 缺席）→ 40 passed；A/B 33 文件（golden 多跳/推导治理/时效窗口/图路由/seed 遥测/租户隔离等）基线 267 passed → 改动轮 307 passed、零新增失败。
+- 活验中再抓一红并根修：真后端改写查询 `seed_recall.semantic_candidates=0`（属性词"上海园区"住在事实 statement 里，而解析器只查主体集合）→ 事实记录带 `subject_key`、解析器加语义事实腿（主体直命中优先+事实回填补后）后再测 9 候选/9 used。
+
+**live-verify 实测**
+
+- AH-4a（真后端 9571 + 临时数据根）：真仓库 3 条目 → `/v1/semantic-search/hybrid` 3 命中（真 ONNX；后端以新 `saveShard` 路写出 `knowledge_vectors_1.json+.revision`；重启换进程后仍命中＝跨进程版本边界成立）；真底座 50 主体+50 事实 → 分片落盘 → 检索 score 0.8119 → 二轮 `computed=0`（版本不进位）→ health 102 行、引擎身份 `ONNXEmbeddingEngine|BAAI/bge-small-zh-v1.5` → 跨租户无串、缺租户 `[]` fail-closed → `dropScope` 4 文件。性能门：条目路稳态 avg 基线 1.013ms vs 改后 0.946ms（≤5% 门）；本体 2 万行首建 0.294s（门 ≤5s）、稳态 p95 18.3ms（门 ≤50ms）。
+- AH-4b（`NEUROVA_ONTOLOGY_SEED_RECALL=on`）：真底座租户 X（default）3 主体带别名+事实指向上海园区、租户 Y（tenant_y）同名主体+事实指向深圳园区；真 `/v1/chat` 改写查询 → `retrieval.seed_recall`：`triggers=3、exact_hits=0、semantic_candidates=9、would_anchors=9、used_anchors=9、index_rows=6、degraded=0`；分片 `ontology_subjects_default_default.json`/`ontology_facts_default_default.json`(+revision) 落盘；隔离活证（真库+真 ONNX）：X 上海查询命中 X 三名主体、Y 同查询 `source=none` 零候选、Y 深圳查询命中 Y 三名主体、X∩Y 主体键空集。
+
+**偏离与移交**
+
+1. 分片命名取 `shardPath(collection, scope)` 契约：`ontology_subjects_{tenant}_{agent}.json` + `ontology_facts_{tenant}_{agent}.json` 两文件，而非本计划散文里的单文件 `ontology_vectors_{tenant}_{agent}.json`；命名函数单点优先（§5 设计条目自身列的就是 `shardPath(dir, collection, scope)`）。
+2. AH-4a 的 live-verify 含 `seed_recall` 分项依赖 AH-4b 接线，该分项移入 AH-4b 活验（同批）；AH-4a 活验覆盖索引域自身（真 ONNX、条目路、跨进程、性能门）——已在上文分列。
+3. AH-4b 事实记录形状扩展 `subject_key`：记录版式变化不触发指纹重算；本体索引尚未发布、无存量分片，升级路径＝删分片重建（已写入提交正文）。
+4. 解析器 tenant 必填（`ValueError`）；包装层 `forQuery`/`walkFromQuery` 的 tenant 缺省＝精确段历史语义（66 处旧调用不滤租户的既有行为），有租户必走解析器。`source` 枚举按实际贡献腿扩展（semantic / semantic+bm25 / bm25）。
+5. `_seedAnchors` 旧兜底链在 off/shadow 保留（行为逐位）；合并/退役待 AH-1 benchmark 对比裁定（§5 AH-4b 二选一条款），on 档候选生成已含 BM25 腿不另起分支。
+6. 默认单例建不起来（pytest 围栏/目录不可用）时解析器降级为精确段并记 `seed_recall.degraded`，不静默、不让可选加速面成为检索硬依赖。
+7. **受保护子集登记移交（续）**：本批 3 个新测试文件（`test_ontologyVectorIndex.py`、`test_ontologyVectorIndexParity.py`、`test_subjectRecallSemantic.py`）未登记 `protected_tests.txt`；该文件是带分片契约的索引，须按 3 片重切另立小批。
+8. AH-2/3 HTTP 级抽取活验与 AH-1b resume 仍挂起（见 §14.1 移交 3/4）。
+9. 净 LOC：AH-4a 生产池 +720/−74（`vector_shard_io` +162、`ontology_vector_index` +531、`vector_index` +27/−74）；AH-4b 生产池 +379/−15（`subject_recall` +257、`ontology_vector_index` +29/−9、`temporal_facts` +11/−1、`graph_walk` +24/−5、`retrieval_metrics` +53、`defaultOffFlags` +5）。
+
+### 14.3 后续批次（未实施）
+
 - 批三：AH-5 共享实体扩展（默认 shadow，v60 表达式索引）。
-- 条件卡：AH-6~AH-9 待拍板；小批：受保护子集正规登记、AH-1b resume、HTTP 级抽取活验。
+- 条件卡：AH-6~AH-9 待拍板；小批：受保护子集正规登记、AH-1b resume、HTTP 级抽取活验、AH-4a-R 退役条件跟踪（两发布周期无回归后抽 `VectorShardStore` 核心）。
