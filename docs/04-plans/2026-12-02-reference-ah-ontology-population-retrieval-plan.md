@@ -1643,5 +1643,5 @@ D-AH9=B（知识包立项，扩 domain pack——**须单独立项立项文档**
 - **AH-9-B（立项准备）**：第一步＝知识包格式/版本/冲突/安全面设计（manifest 含 tenant、校验和、导入目标租户显式声明、跨租户导入管理员映射+审计），产出独立立项文档。
 - **AH-7-B（条件触发）**：前置＝AH-1 benchmark 跑出类型间召回差异显著；触发后再立「加列+消费方」小卡（`term_registry`/`subject_resolver`/`subject_recall`）。
 - **AH-8=A**：不立项，沿用 `activity_id` + validity/supersede。
-- **AH-6-B / AH-9-B 立项文档已出 v2**（2026-12-03 双盲独立评审返工：AH-6-B P0×3/P1×16、AH-9-B P0×3/P1×13，处置见各文档 §0 回执；待评审）。**AH-9-B 依赖登记**：①admission「同三元组异内容」根因语义卡（P3 前立项）；②`verifyPackIntegrity` 端点传参修复。
+- **AH-6-B / AH-9-B 立项文档已合并为一份 v3**（`docs/04-plans/2026-12-03-reference-ah-ah6-ah9-identity-knowledge-pack-plan.md`；2026-12-03 双盲独立评审返工：AH-6-B P0×3/P1×16、AH-9-B P0×3/P1×13，处置见合并版 §0；旧两份已退役删除；待评审）。**AH-9-B 依赖登记**：①admission「同三元组异内容」根因语义卡（P3 前立项）；②`verifyPackIntegrity` 端点传参修复。
 - 小批：受保护子集正规登记（累计 9 个测试文件，3 分片重切）、AH-1b resume、HTTP 级抽取活验、AH-4a-R 退役条件跟踪（两发布周期无回归后抽 `VectorShardStore` 核心）、AH-5 转正判据（shadow 期 `sibling/reverse` 收益与延迟读数 → D-23 默认态裁定）。
