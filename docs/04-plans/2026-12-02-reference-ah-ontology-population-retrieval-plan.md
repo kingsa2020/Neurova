@@ -1110,6 +1110,11 @@ BM25 排序；`vector_index.py` 只索引知识条目。
 
 ### AH-7 术语运营属性——**2026-12-03 拍板 B：条件立项（benchmark 读数证明类型间差异后加列+消费方）**
 
+**2026-12-03 前置读数（AH-1 harness 实跑，合成语料，N=32）**：4 类型（组织/地点/人员/事件）×4 主体×两查询风格（精确含主体名 / 改写不含主体名），真底座+真 admission+真检索链（TemporalFactReader ∪ GraphFactWalker），D-22 双跑对照——
+- D-22 shadow：各类型条目召回均 0.5（精确 1.0 / 改写 0.0），**类型间 spread=0.0**；
+- D-22 on：各类型均 1.0（语义兜底接住改写查询），**类型间 spread=0.0**。
+结论：本读数下召回差异**全部由查询风格与 D-22 态解释，类型维度无差异**——AH-7 前置（「类型间召回差异显著」）**未满足**，D-AH7=B 继续挂起。另：计划未定义「显著」的数值阈值，触发前须补判据（建议 max−min ≥0.15 或顶/底比 ≥2，且固定在某一 D-22 态下测）并跑真语料；合成语料仅验证测量路径与差异形状，不作生产判定。
+
 - **动机**：对方有类型级 weight/threshold，但 0.15.0 是死配置；本仓是否需要在
   `ontology_terms` 增 `recallWeight`/`linkThreshold`，取决于 AH-4b 实测是否出现
   “类型间召回差异显著”。
@@ -1641,7 +1646,7 @@ D-AH9=B（知识包立项，扩 domain pack——**须单独立项立项文档**
 
 - **AH-6-B（立项准备）**：第一步＝稳定身份入口设计（`knowledge_subjects` 增可选 `external_key` 或受控 `upsertSubject(subjectKey=...)`）＋迁移/全量重建方案，产出独立立项文档（含红绿灯/live-verify/不可逆点）；未过评审前不动生产代码。
 - **AH-9-B（立项准备）**：第一步＝知识包格式/版本/冲突/安全面设计（manifest 含 tenant、校验和、导入目标租户显式声明、跨租户导入管理员映射+审计），产出独立立项文档。
-- **AH-7-B（条件触发）**：前置＝AH-1 benchmark 跑出类型间召回差异显著；触发后再立「加列+消费方」小卡（`term_registry`/`subject_resolver`/`subject_recall`）。
+- **AH-7-B（条件触发）**：前置＝AH-1 benchmark 跑出类型间召回差异显著。**2026-12-03 合成语料读数（N=32，D-22 双跑）：类型间 spread=0.0，差异全在查询风格（精确 1.0 vs 改写 0.0）与 D-22 态 → 前置未满足，继续挂起**；触发前须补「显著」数值阈值并跑真语料。
 - **AH-8=A**：不立项，沿用 `activity_id` + validity/supersede。
 - **AH-6-B / AH-9-B 立项文档已合并为一份 v3**（`docs/04-plans/2026-12-03-reference-ah-ah6-ah9-identity-knowledge-pack-plan.md`；2026-12-03 双盲独立评审返工：AH-6-B P0×3/P1×16、AH-9-B P0×3/P1×13，处置见合并版 §0；旧两份已退役删除；待评审）。**AH-9-B 依赖登记**：①admission「同三元组异内容」根因语义卡（P3 前立项）；②`verifyPackIntegrity` 端点传参修复。
 - 小批：受保护子集正规登记（累计 9 个测试文件，3 分片重切）、AH-1b resume、HTTP 级抽取活验、AH-4a-R 退役条件跟踪（两发布周期无回归后抽 `VectorShardStore` 核心）、AH-5 转正判据（shadow 期 `sibling/reverse` 收益与延迟读数 → D-23 默认态裁定）。
