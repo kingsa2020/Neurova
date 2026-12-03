@@ -16,7 +16,7 @@
 
 import pytest
 from fastapi import FastAPI
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from starlette.testclient import TestClient
 
 from neurova.api.middleware import setup_middleware
@@ -46,6 +46,10 @@ def app():
     @app.get("/health")
     async def health():
         return JSONResponse({"ok": True})
+
+    @app.get("/ui")
+    async def ui():
+        return HTMLResponse("<!doctype html><div id=app></div>")
 
     setup_middleware(app)
     return app
@@ -94,3 +98,34 @@ class TestSecurityHeadersOnNormalResponse:
         for name, value in EXPECTED_HEADERS.items():
             assert resp.headers.get(name) == value, f"200 响应缺安全头 {name}"
         assert "Strict-Transport-Security" not in resp.headers
+
+
+class TestHtmlDocumentFaceIsFramableBySameHost:
+    """fnOS 桌面（宿主端口 5666）用 iframe 嵌 9528 的 SPA——同一主机、不同端口。
+
+    全局 `X-Frame-Options: DENY` + `frame-ancestors 'none'` 把 SPA 文档一起禁了，
+    实测桌面窗口黑屏（2026-12-03）。安全头按**响应形态**分档：HTML 文档允许
+    同主机任意端口内嵌（挡跨站点击劫持的边界仍在），API/非文档响应维持 DENY。
+    """
+
+    def testHtmlDocumentAllowsSameHostAnyPortFraming(self, app, monkeypatch):
+        monkeypatch.delenv("NEUROVA_GLOBAL_AUTH", raising=False)
+        client = TestClient(app, base_url="http://192.168.1.6:9528")
+        resp = client.get("/ui")
+        assert resp.status_code == 200
+        assert resp.headers["content-type"].startswith("text/html")
+        # DENY/ALLOW-FROM 都无法表达"同主机不同端口"，文档面必须去掉 XFO
+        assert resp.headers.get("X-Frame-Options") is None
+        csp = resp.headers.get("Content-Security-Policy", "")
+        assert "frame-ancestors" in csp
+        assert "http://192.168.1.6:*" in csp
+        # 其余安全头照发
+        assert resp.headers.get("X-Content-Type-Options") == "nosniff"
+        assert resp.headers.get("Referrer-Policy") == "strict-origin-when-cross-origin"
+
+    def testJsonResponseStillDeniesFraming(self, app, monkeypatch):
+        monkeypatch.delenv("NEUROVA_GLOBAL_AUTH", raising=False)
+        client = TestClient(app, base_url="http://192.168.1.6:9528")
+        resp = client.get("/health")
+        assert resp.headers.get("X-Frame-Options") == "DENY"
+        assert resp.headers.get("Content-Security-Policy") == "frame-ancestors 'none'"

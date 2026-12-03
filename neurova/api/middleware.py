@@ -114,7 +114,10 @@ HSTS_FORCE_HTTPS_ENV = "NEUROVA_FORCE_HTTPS"
 HSTS_HEADER_VALUE = "max-age=31536000; includeSubDomains"
 
 #: 每个响应都必带的安全头（HSTS 除外，受上面的开关控制）。
-#: CSP 只落 `frame-ancestors 'none'`——本仓 API 无 HTML 面，防的是被第三方页面 iframe 嵌套。
+#: 防点击劫持的口径按**响应形态**分档（见 SecurityHeadersMiddleware.dispatch）：
+#: API/非文档响应维持 `DENY` + `frame-ancestors 'none'`；HTML 文档面（fnOS 桌面
+#: 以宿主端口 5666 内嵌 9528 的 SPA，同主机不同端口）改为同主机任意端口可嵌，
+#: 跨站仍被挡——`DENY` 连自家桌面都会被拒（2026-12-03 实测黑屏）。
 BASE_SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
@@ -123,6 +126,19 @@ BASE_SECURITY_HEADERS = {
     "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
     "Content-Security-Policy": "frame-ancestors 'none'",
 }
+
+
+def _frameAncestorsForSameHost(request: Request) -> str:
+    """HTML 文档面的内嵌放行来源：同主机、任意端口（scheme 双放以兼容反代切换）。
+
+    `X-Frame-Options` 语法表达不了"同主机不同端口"（SAMEORIGIN 比 port，
+    ALLOW-FROM 已废），文档面必须去掉它、只留 CSP 这一条判据。
+    """
+    hostname = request.url.hostname or ""
+    if not hostname:
+        return "frame-ancestors 'self'"
+    hostSource = f"[{hostname}]" if ":" in hostname else hostname
+    return f"frame-ancestors 'self' http://{hostSource}:* https://{hostSource}:*"
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
@@ -136,8 +152,16 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         response = await call_next(request)
 
+        isHtmlDocument = (
+            request.method in ("GET", "HEAD")
+            and (response.headers.get("content-type") or "").startswith("text/html")
+        )
         for name, value in BASE_SECURITY_HEADERS.items():
+            if isHtmlDocument and name in ("X-Frame-Options", "Content-Security-Policy"):
+                continue
             response.headers[name] = value
+        if isHtmlDocument:
+            response.headers["Content-Security-Policy"] = _frameAncestorsForSameHost(request)
 
         if (os.environ.get(HSTS_FORCE_HTTPS_ENV) or "").strip() == "1":
             response.headers["Strict-Transport-Security"] = HSTS_HEADER_VALUE

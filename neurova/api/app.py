@@ -24,6 +24,7 @@ import asyncio
 import os
 import threading
 import time
+from pathlib import Path
 from typing import Any, Dict, Optional
 
 import uvicorn
@@ -790,6 +791,50 @@ def _register_frontend_error_log(app: FastAPI) -> None:
 
         logger.warning("前端错误上报已落盘: %d 条", written)
         return {"status": "logged", "count": written}
+
+
+def _registerSpaStatic(app: FastAPI, staticDir: "str | Path | None" = None) -> bool:
+    """把 NeurUI 构建产物挂到后端根路径（同一端口同时服务 API 与 SPA）。
+
+    fnOS fpk 的桌面 iframe 指向 ``http://<nas>:9528/``，网关形态同理；而
+    ``start_prod`` 把 ``NeurUI/dist`` 拷进 ``neurova/static`` 后没有任何消费方
+    （2026-12-03 实测：桌面窗口黑屏、裸 ``GET /`` 回 ``{"detail":"Not Found"}``）。
+    Windows 桌面壳由 Tauri 直读 dist 掩盖了这条断链，本函数即为那份拷贝的读端。
+
+    目录缺席（开发态由 Vite 8100 服务前端）时保持原 404 语义，返回 False。
+    """
+    from fastapi.responses import FileResponse, JSONResponse
+
+    root = Path(staticDir) if staticDir is not None else Path(__file__).resolve().parents[1] / "static"
+    indexFile = root / "index.html"
+    if not indexFile.is_file():
+        logger.info("SPA 静态目录缺席（%s）——前端由 Vite 8100 服务，后端不挂根路由", root)
+        return False
+
+    rootResolved = root.resolve()
+
+    #: 首段即 API/诊断面的路径维持诚实 404，不能被 SPA 回退吞成 index.html
+    apiFirstSegments = {
+        "v1", "api", "health", "metrics", "docs", "redoc", "openapi.json", "test",
+    }
+
+    @app.api_route("/{fullPath:path}", methods=["GET", "HEAD"], include_in_schema=False)
+    async def _spaFallback(fullPath: str):
+        normalized = fullPath.strip("/")
+        if normalized and normalized.split("/", 1)[0] in apiFirstSegments:
+            return JSONResponse({"detail": "Not Found"}, status_code=404)
+        if normalized:
+            candidate = (rootResolved / normalized).resolve()
+            try:
+                candidate.relative_to(rootResolved)
+            except ValueError:  # 爬出静态根（含符号链接）一律不服务
+                return JSONResponse({"detail": "Not Found"}, status_code=404)
+            if candidate.is_file():
+                return FileResponse(candidate)
+        return FileResponse(indexFile, headers={"Cache-Control": "no-cache"})
+
+    logger.info("SPA 静态面已挂载: %s（index.html + assets/）", root)
+    return True
 
 
 def _register_metrics_endpoint(app: FastAPI) -> None:
@@ -2068,6 +2113,13 @@ def create_app(
             _gen_dir.mkdir(parents=True, exist_ok=True)
         except Exception as _e:  # noqa: BLE001 — 目录创建失败不影响主服务
             logger.warning("generation files 目录预创建失败: %s", _e)
+
+        # fnOS/网关形态：同端口 9528 兼服 NeurUI（start_prod 拷入 neurova/static）。
+        # 必须在**所有 API/诊断路由注册之后**挂，不然回退路由会抢走 API 首命中。
+        try:
+            _registerSpaStatic(app)
+        except Exception as _spaErr:  # noqa: BLE001 — 静态面失败不得拖垮 API
+            logger.error("SPA 静态面挂载失败（前端将由 Vite 服务）: %s", _spaErr)
 
         return app
 
