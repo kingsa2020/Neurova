@@ -1121,7 +1121,7 @@ BM25 排序；`vector_index.py` 只索引知识条目。
 **结论：四组读数类型间 spread 均未达建议阈值 0.15（0/0.100/0.083/0.056），AH-7 前置仍未满足，D-AH7=B 继续挂起**；差异主体由查询风格与 D-22 态解释。若将来研究该阈值，须先定数值并固定在某一 D-22 态下测。扩语料为合成数据，不作生产判定。
 **2026-12-03 糅合语料池复跑（N=111：组织/地点/人员/事件各 8 主体+订单 5，每主体过期旧值/当前值/未来计划三态，订单含 BOM/库存/加急/逾期/成本链；D-22 on）**：类型间 spread=**0.208**（人员 0.708、事件 0.875、订单 0.667，组织/地点见运行输出），**首次达到建议阈值 0.15**；差异集中在「旧话题解析到当前值」风格（人员 0.125 / 事件 0.625 / 订单 0.0），精确/别名风格全 1.0。成本链：加急采购/加班/插单代价三题 entry/fact recall 全 1.0；「库存够不够用」一题为语料构造缺陷（期望事实误指插单代价事实）记 0，不作检索能力判定。**判读：类型差异在含时序/成本变化的糅合语料上首次显著（spread 0.208≥0.15），但驱动因素是『旧话题→当前值』解析风格而非类型本身；AH-7 前置是否算满足需先裁定（纯合成语料 + 单 D-22 态），建议 D-AH7=B 仍挂起待真语料复核，或按用户拍板以本读数立项。**
 
-**2026-12-03 用户拍板：改立项——AH-7 维持挂起**（读数驱动为查询风格/时序解析，非类型本身；证据不足以立类型权重列）；**另立 AH-11「时序改写解析」卡**（旧话题/时序改写查询解析到当前值：D-22 语义腿与时效窗口联动），立项文档另出。
+**2026-12-03 用户拍板：改立项——AH-7 维持挂起**（读数驱动为查询风格/时序解析，非类型本身；证据不足以立类型权重列）；**另立 AH-11（后拆卡为冲突裁决时效窄修，v7 待评审）+ AH-12（时序改写查询面，挂起，D-26 编号为其保留）**，立项文档见 `docs/04-plans/2026-12-03-reference-ah-ah11-temporal-rewrite-plan.md`。
 **2026-12-03 五租户生产链读数（N=9，职责分租户：A 原料库存 / B 生产车间 / C 成品库存 / D 客户经理下单 / E 交付经理）**：各租户本域按「库存→加急采购→加班→交付→插单代价」检索，本域召回全部 **1.0**（A 库存/采购 2、B 车间/加班 2、C 成品 1、D 交付 2、E 逾期/插单代价 2）；跨租户探针（A 域查 E201）无论命中——首版探针把 A 本域事实误判 leak=true（命中 e_a_cost 是 A 自己的加急采购事实，语义腿因『加急』召回），**按『命中是否含他租户条目』口径复判：无任何他租户事实越界，租户隔离成立**。判读：多租户切分下本域召回不受影响；AH-7 前置结论不受本轮影响（本轮为链完整性/隔离读数，非类型差异维度）。
 
 - **动机**：对方有类型级 weight/threshold，但 0.15.0 是死配置；本仓是否需要在
@@ -1165,7 +1165,8 @@ BM25 排序；`vector_index.py` 只索引知识条目。
 | D-20 | `NEUROVA_KB_EXTRACT_CONTRACT` | shadow | `graph_bridge.extractionContractMode` |
 | D-21 | `NEUROVA_KB_EXTRACT_GROUNDING` | shadow | `graph_bridge.extractionGroundingMode` |
 | D-22 | `NEUROVA_ONTOLOGY_SEED_RECALL` | shadow | `foundation.subject_recall.seedRecallMode` |
-| D-23 | `NEUROVA_ONTOLOGY_SHARED_EXPANSION` | shadow | `foundation.graph_walk.sharedExpansionMode` |
+| D-23 | `NEUROVA_ONTOLOGY_SHARED_EXPANSION` | shadow |
+| D-27 | `NEUROVA_ONTOLOGY_TEMPORAL_CONFLICT_WINDOW` | on（AH-11；默认开属 D 组分类例外，D-19 legacy 先例）| `foundation.graph_walk.sharedExpansionMode` |
 
 - `tests/unit/knowledge/test_defaultOffFlagRegistry.py` 的 `TICKET_FLAG_IDS` 由 9 项扩为
   13 项，测试名/说明改为“在册项与当前清单一致”；本次扩项的理由写进测试注释
