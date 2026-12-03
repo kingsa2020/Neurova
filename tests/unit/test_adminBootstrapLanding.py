@@ -154,3 +154,64 @@ def testServerResolvesTheSamePath(tmp_path):
     assert Path(probe.stdout.strip()).resolve() == (tmp_path / "users.db").resolve(), (
         f"服务端解析口径变了，脚本的'同一份库'假设需要重新核对：{probe.stdout}"
     )
+
+
+def _userRow(dbFile: Path, username: str):
+    if not dbFile.exists():
+        return None
+    con = sqlite3.connect(dbFile)
+    try:
+        return con.execute("select username, role from users where username=?", (username,)).fetchone()
+    except sqlite3.OperationalError:
+        return None
+    finally:
+        con.close()
+
+
+def testCustomUsernameFromEnv(tmp_path):
+    """安装向导收集的用户名经 `NEUROVA_ADMIN_USERNAME` 注入：首账号仍是管理员。"""
+    dataRoot = tmp_path / "data_root"
+    dataRoot.mkdir()
+
+    result = _run(dataRoot, tmp_path, {
+        "NEUROVA_ADMIN_PASSWORD": STRONG_PASSWORD,
+        "NEUROVA_ADMIN_USERNAME": "owner",
+    })
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    row = _userRow(dataRoot / "users.db", "owner")
+    assert row is not None and row[1] == "admin", f"自定义用户名未建成管理员：{row}"
+    assert _userRow(dataRoot / "users.db", "admin") is None, "不应再塞一个默认 admin"
+
+
+def testInvalidUsernameRejected(tmp_path):
+    """用户名不合法必须非零退出，且不得落库（用户名会进 JWT/日志，不能是任意串）。"""
+    dataRoot = tmp_path / "data_root"
+    dataRoot.mkdir()
+
+    result = _run(dataRoot, tmp_path, {
+        "NEUROVA_ADMIN_PASSWORD": STRONG_PASSWORD,
+        "NEUROVA_ADMIN_USERNAME": "bad name!",
+    })
+
+    assert result.returncode != 0, f"非法用户名被接受：{result.stdout!r}"
+    assert _userRow(dataRoot / "users.db", "bad name!") is None
+
+
+def testOnlyIfEmptySkipsExistingUsers(tmp_path):
+    """重装场景：库里已有账号时 `NEUROVA_ADMIN_ONLY_IF_EMPTY=1` 必须跳过，不得再建号。"""
+    dataRoot = tmp_path / "data_root"
+    dataRoot.mkdir()
+
+    first = _run(dataRoot, tmp_path, {"NEUROVA_ADMIN_PASSWORD": STRONG_PASSWORD})
+    assert first.returncode == 0, first.stdout + first.stderr
+
+    second = _run(dataRoot, tmp_path, {
+        "NEUROVA_ADMIN_PASSWORD": STRONG_PASSWORD,
+        "NEUROVA_ADMIN_USERNAME": "owner",
+        "NEUROVA_ADMIN_ONLY_IF_EMPTY": "1",
+    })
+
+    assert second.returncode == 0, second.stdout + second.stderr
+    assert _userRow(dataRoot / "users.db", "owner") is None, "已有账号时仍建了新号"
+    assert _userRow(dataRoot / "users.db", "admin") is not None, "已有 admin 不应被动过"

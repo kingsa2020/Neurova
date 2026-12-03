@@ -14,6 +14,7 @@
 """
 
 import os
+import re
 import sys
 # 本档全程往终端念中文；cp936 控制台上不钉这一行，一句 print 就能把流程自己打断。
 # 钉 stdout 是进程所有者的责任——被 import 的模块不各自钉（那会劫持导入方的流）。
@@ -30,6 +31,21 @@ from neurova.auth.password_hasher import PasswordHasher
 from neurova.auth.user_model import UserModel
 
 PASSWORD_ENV_KEY = "NEUROVA_ADMIN_PASSWORD"
+USERNAME_ENV_KEY = "NEUROVA_ADMIN_USERNAME"
+ONLY_IF_EMPTY_ENV_KEY = "NEUROVA_ADMIN_ONLY_IF_EMPTY"
+
+#: 用户名会进 JWT/日志/审计行：限定 3-32 位 [字母数字_.-]，首字符不限符号。
+_USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{2,31}$")
+
+
+def _resolveAdminUsername() -> str:
+    username = (os.environ.get(USERNAME_ENV_KEY) or "").strip() or "admin"
+    if not _USERNAME_PATTERN.match(username):
+        raise SystemExit(
+            f"用户名不合法（{USERNAME_ENV_KEY}={username!r}）："
+            "3-32 位，仅字母/数字/下划线/点/连字符，且不得以符号开头。"
+        )
+    return username
 
 
 def _resolveAdminPassword() -> str:
@@ -47,12 +63,21 @@ def _resolveAdminPassword() -> str:
 
 def create_admin_user() -> None:
     password = _resolveAdminPassword()
+    username = _resolveAdminUsername()
+    onlyIfEmpty = (os.environ.get(ONLY_IF_EMPTY_ENV_KEY) or "").strip().lower() in ("1", "true", "yes")
 
     user_model = UserModel()
 
-    existing = user_model.get_user_by_username("admin")
+    # 重装/升级场景：库里已有账号就跳过（安装钩子幂等），不覆盖、不新增管理员
+    if onlyIfEmpty and user_model.count_users() > 0:
+        print(f"库中已有 {user_model.count_users()} 个用户，跳过首账号创建"
+              f"（{ONLY_IF_EMPTY_ENV_KEY}=1）")
+        print(f"落点: {user_model.db_path}")
+        return
+
+    existing = user_model.get_user_by_username(username)
     if existing:
-        print(f"admin 用户已存在，ID: {existing.id}")
+        print(f"{username} 用户已存在，ID: {existing.id}")
         print(f"用户名: {existing.username}")
         print(f"角色: {existing.role}")
         print(f"状态: {existing.status}")
@@ -60,14 +85,14 @@ def create_admin_user() -> None:
         return
 
     user = user_model.create_user(
-        username="admin",
+        username=username,
         password_hash=hash_password(password),
         email="admin@neurova.local",
         role="admin",
         status="active",
     )
 
-    print("admin 用户创建成功!")
+    print(f"{username} 用户创建成功!")
     print(f"用户ID: {user.id}")
     print(f"用户名: {user.username}")
     print(f"邮箱: {user.email}")

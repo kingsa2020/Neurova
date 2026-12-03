@@ -24,7 +24,7 @@ MIN_PYTHON_VERSION = (3, 10)
 # 端口此前被硬编码 9527 覆盖，start.py 又回写给子进程 env，导致 fpk 部署改
 # 9528 无效、在 9527 上撞占用中止。单源：env 优先，缺省 9527 保持桌面默认。）
 BACKEND_PORT = int(os.environ.get("NEUROVA_PORT") or 9527)
-FRONTEND_PORT = 8100
+FRONTEND_PORT = int(os.environ.get("NEUROVA_FRONTEND_PORT") or 8100)
 
 # 健康检查配置
 HEALTH_CHECK_TIMEOUT = 90  # 秒（需 > sentence_transformers 模型加载超时 30s + 其他启动时间）
