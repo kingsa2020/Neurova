@@ -1,6 +1,6 @@
-# reference_ah AH-11 立项（拆卡版 v11）：冲突裁决时效窄修
+# reference_ah AH-11 立项（拆卡版 v12）：冲突裁决时效窄修
 
-> **状态：立项文档 v11（2026-12-04，十轮评审后收口，待评审）。未过评审前不动生产代码。**
+> **状态：立项文档 v12（2026-12-04，十一轮评审后收口，待评审）。未过评审前不动生产代码。**
 > 本卡＝**K1 窄修**：未来/已过期事实不参与当前值裁决（普通 `record` + 状态机
 > `_supersedeStateTransition`），并统一 newest-state 读口径。**K1b（计划行载体/激活重校验/
 > 拒绝操作）移出 K2（建议 AH-13）**，本卡以已知限制诚实登记。查询面移出 AH-12（挂起）。
@@ -43,6 +43,19 @@
 | P2-5 #14 拆分/路径依赖 | §4：#14a 红格=同 content 折回（A→B→retract B→重写 A，钉 content/qualifier）；#14b 绿守卫=三折且环状状态机合法迁移到 superseded（今天已 ValueError）；文字限定各路径 |
 | P3 | 标题 v11；删 `state_old_not_effective`；A/B 写"7 文件 55 项"；D-27 补 `ontologyStatic.ts:11` 与三处读取（record/状态机/resolveConflict）；§3.4 与 §3.2a defer 矛盾统一；§6 改"4xx detail/action detail"；§3.2a 判据注明复用 `_instant`+`currentFactWhere` 同表达式 |
 
+## 0.3 第十一轮回执（v12）
+
+| 项 | 处置 |
+|---|---|
+| P1 dupe 判定输入未写死 | §3.2 新增 **（a0）前置判定期**：`now` 每次 admit 只算一次；判定输入＝dupe 行（`status/valid_from/valid_until`）或待写窗口，经 `_instant` 归一；**落点钉在 `admission.py:349 fillValidityWindow` 之前**与 `:374-399` upsert 之前；判据优先级 **non-active > window-expired > future > 有效**（重叠时前者胜，superseded 不得当 defer）；#14a 因 `dupe.status=superseded` 得 4xx |
+| P1 defer 决策未串通 | (a0) 产出三态决策（normal/defer/reject）随 `admit` 传递；`_supersedeStateTransition` 收到 defer 时**跳过 supersede**，activity/指标只记一次；单一 `now` 避免 valid_from≈now 双判 |
+| P2-1 三生产者/破坏面 | §8 R5 补 `tkg_module:114`、`enterprise/registry:382`、`state_event_bridge:129-146`（均在咽喉内统一覆盖）；**破坏面登记**：`/memory/tkg/facts` 与 enterprise import 的过期 has_state 写入将由 200 变 400/逐行拒 |
+| P2-2 defer 语义矛盾 | §3.4 统一：defer=成功预约（200/`state_change.ok=True` 带 `state_transition_deferred`）；expired/non-active=失败（400/`ok=False` 带 detail）；2D 回执 `segments_applied`/`audit_ids`、action `reason/segments` |
+| P2-3 audit_ids 零读者 | §3.4 写明前端接线：`knowledge.ts:820` 类型补 `audit_ids?: string[]`；`GraphWorkbenchPage.vue` 增加**详情面板**（含 `audit_ids` 与 reason），新增 i18n 键补 11 语言 |
+| P2-4 §8.1 计数 | 已实改（主计划 :1171 "由 13 项扩为 14 项"） |
+| P2-5 #14 拆分 | §4 追加 v12 修订：#14a 红格＝同 content 折回（dupe.status=superseded，今天静默 200）；#14b 绿守卫＝**content 不同、三元组相同**、环状合法迁移到 superseded（今天 ValueError，钉住不许变绿） |
+| P3 | 删死标签；A/B 改"7 文件 53 静态项（参数化 55）"；D-27 补 `ontologyStatic.ts:11` 与单点谓词三处调用；§3.1 `record` 签名补全；§3.2a "保持今日诚实失败"限定三折/异 content + dupe 判定 |
+
 ## 1. 目标与非目标
 
 **目标**：当前值裁决与状态机写路径只以当前有效事实参与（future defer、window-expired
@@ -72,24 +85,34 @@ K1b（计划行载体/激活重校验/拒绝操作）→ K2。
 ### 3.1 单点有效过滤与 record 数据流
 
 `effectiveFactIds(factIds, *, now, tenantId)`：`currentFactWhere(now)` SQL 过滤，同租户、
-不按 agent。`record(tenantId, auditSink=None)`：`detect()` → 过滤 → `factsByIds` 复原 →
+不按 agent。`record(subjectLabel, predicateTermId, tenantId, auditSink=None)`：`detect()` → 过滤 → `factsByIds` 复原 →
 `len>=2 且 _hasValueDistinct` 才成账；否则跳过（§3.4）。四件只接 members；kind/severity
 按 members 重算；返回 dict 的 `member_fact_ids/cross_agent/subject_key` 重算；
 **`record` 不再产出 `temporal`**。返回形状保持 `List[Dict]`，`auditSink` 出参。
 
 ### 3.2 状态机 `_supersedeStateTransition`
 
+**（a0）前置判定期（与 a 共用 `now` 与决策）**：`admit` 入口算一次 `now`。
+`predicate=="has_state"` 且主体挂状态机（`_subjectHasMachine`/`machineGoverned`）时，
+在 **`admission.py:347` content-key 折回分支进入 `:349 fillValidityWindow` 之前**、
+以及 **`:374-399` upsert 之前**，对新事实候选（dupe 行或待写窗口，经 `_instant` 归一）
+做三判据：non-active（dupe.status）→ ValueError；window-expired → ValueError；future →
+defer 决策（传给 `_supersedeStateTransition` 时**跳过 supersede**，activity/指标只记一次）。
+判据优先级：**non-active > window-expired > future > 有效**（重叠前者胜，superseded 不得
+当 defer）。非 has_state 写入零变化。
+
 **（a）新状态三判据（显式，不按 status 枚举过期）**：
 - **future**：`COALESCE(NULLIF(valid_from,''), recorded_at) > now`（且 status=active）→
   **defer（成功预约）**：不 supersede，记 `state_transition_deferred` + insertActivity，
-  `segmentsApplied` 带该段；2D 200/action ok=True 属**预期**（与 expired/non-active 的
-  失败语义区分：defer=预约成功，expired/non-active=失败）；
+  `segmentsApplied` 带该段；2D 200/action ok=True 属**预期**（defer=预约成功；expired/
+  non-active=失败，见 §3.4 统一语义表）；
 - **window-expired（status 仍 active）**：`valid_until` 非空且 `<= now` → **抛
   `ValueError("state_new_not_effective")`**（复用 2D 400 / action ok=False+detail 通道；
   判定期前置到 upsert 之前，不落半截事实；指标+activity 同记）；这是"计划已过期却
   仍想生效"的诚实错误；
 - **non-active**（status∈`superseded`/`retracted`/`expired`）→ **仍抛 `ValueError`**
-  （保持今日 A→B→A 的诚实失败；不静默成功）；
+  （**仅三折/异 content 与 dupe 判定路径**；同 content 折回由 a0 按 dupe.status 判——
+  今日该路径静默成功是病，v12 修）；
 - 其余（当前有效）→ supersede 上限逻辑。
 
 **（b）newest-state 口径（P1-A）**：三处统一 `ORDER BY recorded_at DESC, rowid DESC`：
@@ -107,12 +130,14 @@ off 档不标注；不迁移/不关闭旧 pending（登记）。
 ### 3.4 指标与审计
 
 - `core/metrics.py`：`neurova_knowledge_conflict_skipped_total{reason}`（member_lt_2|
-  no_value_distinct|state_transition_deferred|state_new_not_effective；
-  `state_old_not_effective` 防御性保留）。
+  no_value_distinct|state_transition_deferred|state_new_not_effective）。
 - 审计：`insertActivity` id → `record` 经 `auditSink`；`_supersedeStateTransition` 同样
   接 `auditSink`；`admit` 汇总进 `AdmissionReceipt.auditIds`（尾部默认空）；**2D admission
-  端点回执加 `audit_ids`**（生产读点）；action_runtime 将 reason/audit_ids 透出（defer/
-  explicit-failure 不报 ok）。
+  端点回执加 `audit_ids`**（生产读点）；2D 回执同时加 `segments_applied`；action `state_change` 加 `reason/segments`。
+  **统一语义**：defer=成功预约（2D 200/`state_change.ok=True` 带 `state_transition_deferred`）；
+  expired/non-active=失败（2D 400/`ok=False` 带 detail；失败分支 activity id 走 400 detail/
+  action detail 文本）。**前端接线**：`knowledge.ts:820` 类型补 `audit_ids?: string[]`；
+  `GraphWorkbenchPage.vue` 详情面板展示 `audit_ids`/reason，新增 i18n 键补 11 语言。
 - LRU：模块级 `OrderedDict`+`RLock`+256，key=`(tenant,subject,predicate,reason,member_sig)`；
   **只去重审计不压指标**；测试提供 reset helper。
 
@@ -124,8 +149,9 @@ off 档不标注；不迁移/不关闭旧 pending（登记）。
 文案：`_ontologySection.ts` 标题改"Ontology 开关矩阵（D 组，含默认开例外）"、note 改写
 （"默认关是产品/成本/安全决定"→"除 D-27 外默认关；D-27 为缺陷根修默认开"）；落点
 `defaultOffFlags`、`knowledge_observability`、名册测试文档、`ontology.ts:328`、
-`KnowledgeEvalPage.vue:187/334`、`KnowledgeEvalPage.ontology.test.ts:9`；11 语言过
-locale-consistency。on/off 矩阵四行（record/状态机/resolveConflict/指标审计）。
+`KnowledgeEvalPage.vue:187/334`、`KnowledgeEvalPage.ontology.test.ts:9`、`ontologyStatic.ts:11`；11 语言过
+locale-consistency。**D-27 读取单点**：`temporalConflictWindowMode()` 供 record/状态机/
+resolveConflict 三处调用，不各自解 env。on/off 矩阵四行（record/状态机/resolveConflict/指标审计）。
 
 ## 4. 红绿灯（先红，逐格红字）
 
@@ -139,7 +165,7 @@ locale-consistency。on/off 矩阵四行（record/状态机/resolveConflict/指�
 
 A/B：v8 清单 + `test_stateMachineValidation`、`test_stateEventBridge`、
 `test_actionPrecondition`、`test_ontology_gate`、`test_ontologyShapes`、`test_shapeDryRun`、
-`test_ontologyValidateEndpoint`（基线 91+46 全绿）。
+`test_ontologyValidateEndpoint`（7 文件 53 静态项，参数化后 55）。
 
 ## 5. 已知限制与排除项
 
@@ -172,7 +198,9 @@ R3 红格 1–11/13–15 先红；R4 §6；R5：`conflict_judge.record`、
 `admission._judgeConflicts`/2D 端点（audit_ids）、`insertConflict`（不改）、
 `resolveConflict`（加严+policy_basis）、`effectiveFactIds`/`_hasValueDistinct`、
 `core/metrics.py`、`insertActivity`、`fillValidityWindow`（不改）、`defaultOffFlags`+
-名册+前端文件、`mcp_ontology_server`；R6 SQL/Python 单源、distinct 单函数；R7 不新造
+名册+前端文件、`mcp_ontology_server`；状态机生产者 `tkg_module:114`/
+`enterprise/registry:382`/`state_event_bridge:129-146`（均在咽喉内由前置检查统一覆盖；
+破坏面：`/memory/tkg/facts` 与 enterprise import 的过期 has_state 写入将 400/逐行拒，登记）；R6 SQL/Python 单源、distinct 单函数；R7 不新造
 裁决器/读路。
 
 ## 9. 决策与顺序
