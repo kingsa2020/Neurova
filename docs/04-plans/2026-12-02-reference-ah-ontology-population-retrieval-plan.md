@@ -1168,8 +1168,7 @@ BM25 排序；`vector_index.py` 只索引知识条目。
 | D-23 | `NEUROVA_ONTOLOGY_SHARED_EXPANSION` | shadow | `foundation.graph_walk.sharedExpansionMode` |
 | D-27 | `NEUROVA_ONTOLOGY_TEMPORAL_CONFLICT_WINDOW` | on（AH-11；默认开属 D 组分类例外，D-19 legacy 先例）| `foundation.conflict_judge.temporalConflictWindowMode` |
 
-- `tests/unit/knowledge/test_defaultOffFlagRegistry.py` 的 `TICKET_FLAG_IDS` 由 9 项扩为
-  13 项，测试名/说明改为“在册项与当前清单一致”；本次扩项的理由写进测试注释
+- `tests/unit/knowledge/test_defaultOffFlagRegistry.py` 的 `TICKET_FLAG_IDS` 由 13 项扩为 14 项（含 D-27），测试名/说明改为“在册项与当前清单一致”；本次扩项的理由写进测试注释
   （该守卫的目的防“漏项静默”，不是禁止新增）。
 - 前端读数面已动态取 `/v1/knowledge/observability/default-off`，无需静态表改动；
   但需确认 `NeurUI` 该页不假设固定行数（grep `DEFAULT_OFF`）。
@@ -1652,11 +1651,53 @@ D-AH9=B（知识包立项，扩 domain pack——**须单独立项立项文档**
 5. AH-1b resume 与 AH-2/3 HTTP 级抽取活验仍挂起（§14.1 移交 3/4）；`_seedAnchors` 合并/退役仍待 AH-1 benchmark 裁定。
 6. 净 LOC：生产池 +399/−28（`graph_walk` +281/−28、`knowledge_retriever_adapter` +58、`retrieval_metrics` +41、`knowledge_facts` +9、`foundation_schema` +5、`defaultOffFlags` +5）；测试 +220/−3 不计入。
 
-### 14.4 后续批次（2026-12-03 条件卡拍板后的排队）
+### 14.4 后续批次（2026-12-03 条件卡拍板后的排队；**2026-12-05 复评见 §14.5**）
 
 - **AH-6-B（立项准备）**：第一步＝稳定身份入口设计（`knowledge_subjects` 增可选 `external_key` 或受控 `upsertSubject(subjectKey=...)`）＋迁移/全量重建方案，产出独立立项文档（含红绿灯/live-verify/不可逆点）；未过评审前不动生产代码。
 - **AH-9-B（立项准备）**：第一步＝知识包格式/版本/冲突/安全面设计（manifest 含 tenant、校验和、导入目标租户显式声明、跨租户导入管理员映射+审计），产出独立立项文档。
-- **AH-7-B（条件触发）**：前置＝AH-1 benchmark 跑出类型间召回差异显著。**2026-12-03 合成语料读数（N=32，D-22 双跑）：类型间 spread=0.0，差异全在查询风格（精确 1.0 vs 改写 0.0）与 D-22 态 → 前置未满足，继续挂起**；触发前须补「显著」数值阈值并跑真语料。**2026-12-03 拍板：改立项 AH-11（后拆卡为冲突裁决时效窄修）+ AH-12（时序改写查询面，挂起）；AH-7 维持挂起。** AH-11 立项文档已出并经七轮评审后**拆卡（v8，K1 收口、K1b 移 K2）**：`docs/04-plans/2026-12-03-reference-ah-ah11-temporal-rewrite-plan.md`（待评审）——本卡只做**冲突裁决时效窄修**（未来/过期不参与当前值裁决、过滤后 distinct 复检、跳过成账审计、D-27 默认 on 登记）；激活后双当前值列为已知限制；查询面时序改写（D-26/历史集合/stale 指标/30 天窗）移出，登记 **AH-12（挂起，待真语料需求再立项）**。
+- **AH-7-B（条件触发）**：前置＝AH-1 benchmark 跑出类型间召回差异显著。**2026-12-03 合成语料读数（N=32，D-22 双跑）：类型间 spread=0.0，差异全在查询风格（精确 1.0 vs 改写 0.0）与 D-22 态 → 前置未满足，继续挂起**；触发前须补「显著」数值阈值并跑真语料。**2026-12-04 拍板：改立项 AH-11（后拆卡为冲突裁决时效窄修，v9）+ AH-12（时序改写查询面，挂起）；AH-7 维持挂起。** AH-11 立项文档已出并经七轮评审后**拆卡（v11，K1 收口、K1b 移 K2）**：`docs/04-plans/2026-12-03-reference-ah-ah11-temporal-rewrite-plan.md`（待评审）——本卡只做**冲突裁决时效窄修**（未来/过期不参与当前值裁决、过滤后 distinct 复检、跳过成账审计、D-27 默认 on 登记）；激活后双当前值列为已知限制；查询面时序改写（D-26/历史集合/stale 指标/30 天窗）移出，登记 **AH-12（挂起，待真语料需求再立项）**。
 - **AH-8=A**：不立项，沿用 `activity_id` + validity/supersede。
 - **AH-6-B / AH-9-B 立项文档已合并为一份 v3**（`docs/04-plans/2026-12-03-reference-ah-ah6-ah9-identity-knowledge-pack-plan.md`；2026-12-03 双盲独立评审返工：AH-6-B P0×3/P1×16、AH-9-B P0×3/P1×13，处置见合并版 §0；旧两份已退役删除；待评审）。**AH-9-B 依赖登记**：①admission「同三元组异内容」根因语义卡（P3 前立项）；②`verifyPackIntegrity` 端点传参修复。
 - 小批：受保护子集正规登记（累计 9 个测试文件，3 分片重切）、AH-1b resume、HTTP 级抽取活验、AH-4a-R 退役条件跟踪（两发布周期无回归后抽 `VectorShardStore` 核心）、AH-5 转正判据（shadow 期 `sibling/reverse` 收益与延迟读数 → D-23 默认态裁定）。
+
+### 14.5 2026-12-05 进度复评与后续计划
+
+**总判**：计划内十一卡中 **7 张已实施**（AH-1/1b/2/3/4a/4b/5），条件卡已全部拍板（AH-6=B、AH-7 复评改判、AH-8=A、AH-9=B），附加卡 **AH-11（冲突裁决时效窄修）已冻结 v14 并完成 K1 第一切片**，**AH-12（时序改写查询面）挂起**，**AH-13（K2 计划行载体/激活重校验）待立项**。剩余工作集中在"AH-11 K1 收尾 → AH-6/9 立项评审 → AH-13"三件，加技术债小批。
+
+**各卡状态（2026-12-05）**
+
+| 卡 | 状态 | 证据 |
+|---|---|---|
+| AH-1/AH-1b | ✅ 已实施（resume 待） | `c6a35b4db`/`0c4d18a19`；工件链/复核器/租户收窄 |
+| AH-2/AH-3 | ✅ 已实施 | `79489f727`；契约 V2/数字接地/source_span 水合 |
+| AH-4a/AH-4b | ✅ 已实施（D-22 shadow） | `295ef9b56`/`a16fc4f35`；分片 IO 原子件+本体薄壳/语义锚点解析器+事实腿 |
+| AH-5 | ✅ 已实施（D-23 shadow） | `9eabce391`；反向/兄弟事实+v60 索引 |
+| AH-6-B | 📄 立项文档合并 v3 待评审 | `f5cc2836a`（AH-6+AH-9 合并文档） |
+| AH-9-B | 📄 同上 | 同上；P3 依赖 AH-6 E1 |
+| AH-7 | ⏸ 挂起（复评改判） | 读数 `71561f64a`：四组 spread 0/0.100/0.083/0.056/0.208，驱动为查询风格非类型；改判 `96698a4ad` |
+| AH-8 | ⛔ 不立项（A） | `96698a4ad` |
+| AH-10 | ✅（并入 P0） | `c6a35b4db` |
+| **AH-11（附加）** | 🔄 K1 实施中（v14 冻结） | `8a087e1a8` v14；`ed99a4d6b` 第一切片（effectiveFactIds/record 过滤/a0/D-27）；5 红→5 绿，受动面 168 passed |
+| AH-12（附加） | ⏸ 挂起 | `96698a4ad`/v14 §7；触发=owner 书面需求；D-26 保留 |
+| AH-13（建议） | ⏳ 待立项 | K2：计划行载体/激活重校验/拒绝操作/tkg 读面口径 |
+
+**后续计划（按依赖排序）**
+
+1. **AH-11 K1 收尾（进行中）**：剩余四切片按顺序——
+   S2 状态机：`_supersedeStateTransition` 对 `has_state` future 新状态 defer（不 supersede、segment+审计）；过期/非 active 走 a0 既有拒绝；
+   S3 newest 口径：`term_registry.activeFactsForPredicate`/`currentState`/`action_runtime` 三处 `ORDER BY recorded_at DESC, rowid DESC`（#11/#15 红格）；
+   S4 审计/指标/回执：`core/metrics` 跳过计数、activity+`AdmissionReceipt.auditIds`、2D `segments_applied/audit_ids/reason`、action `state_change.reason/segments`、前端类型/详情面板（含 11 语言）；
+   S5 收口：D-27 名册（`defaultOffFlags`+`TICKET_FLAG_IDS` 13→14+§8.1+文案）、全量 A/B、真后端 live-verify（D-27 on/off、双租户、defer/re-entry、bulk_load 破坏面）、§14.3 式实施记录。
+   验收门：A/B 零新增；#1–#15 逐格红→绿；live-verify 双租户；破坏面（`/ontology/facts/bulk` 整批回滚/干跑假绿、enterprise initialBulkLoad、MCP `fact_submit` ValueError 逃逸）显式测试或登记。
+2. **AH-6-B/AH-9-B 合并立项评审（评审通过后开工）**：先 AH-6 E1（v61 external_key+受控入口+admission 契约），再 AH-6 E2/E2b/E3；AH-9 P1→P2→P3（P3 依赖 AH-6 E1）→P4。各自红绿/live-verify 按合并文档。
+3. **AH-13 立项（K1 收口后）**：计划行载体（事实行 qualifier/专用列/独立表三选一）、激活重校验、拒绝操作、tkg 诊断读面口径统一；建议独立立项文档。
+4. **AH-7 复评条件**：真语料 stale 查询占比 ≥5% 或 merged 池 stale<0.5 时触发复评；复评前须先定「显著」数值阈值（建议 max−min≥0.15 或顶/底比≥2）并固定 D-22 态。
+5. **技术债小批（并行/穿插）**：受保护子集正规登记（累计 10 个新测试文件：P0 5+批二 3+批三 1+AH-11 1，按 3 片重切）、AH-1b resume、HTTP 级抽取活验（需真 LLM）、`_seedAnchors` 合并/退役（AH-1 benchmark 裁定）、AH-4a-R 退役条件跟踪（两发布周期→抽 VectorShardStore）、narrative/latestFacts tie-break、`fillValidityWindow` 同症状、tkg 诊断口径（随 AH-13）。
+
+**风险与判据**
+
+- **文档评审收敛策略**：AH-11 经十三轮评审后冻结 v14，残余 P2/P3 转 K1 红灯测试项；后续卡（AH-6/9/13）同样在评审通过后以 TDD 暴露精度问题，不再无限轮文档评审。
+- **D-27 默认 on 是行为变更**（非纯 bugfix）：翻默认需在 K1 收口时给 live-verify 双租户证据与破坏面清单；off 只回滚新裁决、不恢复既往 superseded。
+- **a0 scope 限 `has_state`**：普通谓词历史窗口写入不拦（A/B 实证过宽会打红既有 4 例）；普通谓词的"过期新事实"仍走旧语义，登记为已知限制。
+- **破坏面必须可测**：bulk_load 一行拒即整批回滚、dryRun 不判 a0 干跑假绿、enterprise 契约非逐行拒——K1 收口前必须为三者各写一格测试或显式登记为用户裁定项。
+- **AH-6/9 依赖顺序**：AH-9 P3 之前必须完成 AH-6 E1（v61+admission 契约），否则 `types_skipped` 降级运行；两卡合并文档为唯一事实源。

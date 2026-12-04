@@ -795,7 +795,8 @@ class OntologyTermRegistry:
         with self._store._lock:
             rows = self._store._conn.execute(
                 "SELECT * FROM knowledge_facts WHERE agent_id = ? AND subject_key = ?"
-                " AND predicate_term_id = ? AND %s" % currentClause,
+                " AND predicate_term_id = ? AND %s"
+                " ORDER BY recorded_at DESC, rowid DESC" % currentClause,
                 (agentId, subjectKey, predicateTermId, *currentParams)).fetchall()
         return [self._store._hydrate(r) for r in rows]
 
