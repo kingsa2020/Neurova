@@ -33,6 +33,7 @@ ROUTES = frozenset(
         "dom",               # DOM 层导航/求值
         "remote",            # 远程会话平面（隔离虚拟屏，RS 批次）
         "device",            # 设备桥（用户手机执行端，经移动 WS 派发）
+        "win32",             # Win32 窗口/进程管理（launch/activate/resize；不发输入）
     }
 )
 # background=用户桌面后台投递；foreground=夺真实输入设备；

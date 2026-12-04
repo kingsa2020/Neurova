@@ -181,6 +181,52 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
             "required": [],
         },
     },
+    "computer_launch_app": {
+        # 执行语义声明：启动应用会改变桌面（可能抢焦点）⇒ 动作后补拍有意义。
+        "interactive_desktop": True,
+        # 任意命令语义：executable 模式可启动任意本机程序（高风险档）。
+        "arbitrary_command": True,
+        "sandbox_required": True,
+        "capability": {"readOnly": False, "concurrentSafe": False, "writeScopes": ("shared",)},
+        "description": "【启动应用】name=Start Menu 本地化显示名（.lnk 扫描，模糊匹配唯一才启动）；executable=严格路径+args+cwd（argv 分离、无 shell）。多候选/未找到如实拒绝，不猜。启动后窗口是否出现用 computer_list_windows / computer_verify 复核；launch 只证明已提交，不证明窗口已就绪。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Start Menu 显示名（如“记事本”）；与 executable 二选一"},
+                "executable": {"type": "string", "description": "可执行文件严格路径；与 name 二选一"},
+                "args": {"type": "array", "items": {"type": "string"},
+                         "description": "可选。executable 模式的 argv（不含可执行文件本身）"},
+                "cwd": {"type": "string", "description": "可选。executable 模式的工作目录"},
+            },
+            "required": [],
+        },
+    },
+    "computer_window_control": {
+        "interactive_desktop": True,
+        "capability": {"readOnly": False, "concurrentSafe": False, "writeScopes": ("shared",)},
+        "description": "【窗口控制】activate=恢复并置前窗口（读回前台句柄，未生效如实 suspected_noop）；resize=改窗口矩形（读回 GetWindowRect，不一致 partial）。目标按 hwnd 或窗口标题包含匹配唯一解析；多匹配拒绝（ambiguous_ref）。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["activate", "resize"],
+                           "description": "activate=置前；resize=改尺寸/位置"},
+                "window_title": {"type": "string", "description": "可选。窗口标题包含匹配（与 hwnd 二选一）"},
+                "hwnd": {"type": "integer", "description": "可选。窗口句柄（优先于标题）"},
+                "rect": {
+                    "type": "object",
+                    "description": "resize 必填：{x,y,width,height}（屏幕坐标，x/y 可为负）",
+                    "properties": {
+                        "x": {"type": "integer"},
+                        "y": {"type": "integer"},
+                        "width": {"type": "integer", "description": "必须为正"},
+                        "height": {"type": "integer", "description": "必须为正"},
+                    },
+                    "required": ["x", "y", "width", "height"],
+                },
+            },
+            "required": ["action"],
+        },
+    },
     "computer_key": {
         # 执行语义声明：改变共享桌面的画面（全局键盘）⇒ 动作后补拍有意义。
         "interactive_desktop": True,

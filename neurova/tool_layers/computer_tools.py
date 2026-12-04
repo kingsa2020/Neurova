@@ -38,6 +38,8 @@ COMPUTER_USE_TOOLS = frozenset(
         "computer_history",
         "computer_failure_memory",
         "computer_action_status",
+        "computer_launch_app",
+        "computer_window_control",
         "computer_remote_open",
         "computer_remote_list",
         "computer_remote_select",
@@ -159,6 +161,8 @@ _COMPUTER_TOOL_PARAM_KEYS: Dict[str, frozenset] = {
                                      "timeout_ms", "poll_interval_ms", "region"}),
     "computer_assert_text_present": frozenset({"text", "exact", "ignore_case", "region"}),
     "computer_action_status": frozenset({"action_id", "journal_id"}),
+    "computer_launch_app": frozenset({"name", "executable", "args", "cwd"}),
+    "computer_window_control": frozenset({"action", "window_title", "hwnd", "rect"}),
     "computer_verify": frozenset({"conditions", "window_title", "timeout_ms", "poll_interval_ms"}),
     "computer_retry_alternative": frozenset({"attempts", "success_conditions", "verify_timeout_ms"}),
     "computer_history": frozenset({"tool", "agent_id", "session_id", "since_seconds",
@@ -1300,6 +1304,233 @@ class ComputerToolsMixin:
         except Exception as e:
             logger.error("窗口枚举失败: %s", e)
             return {"error": f"窗口枚举失败: {str(e)}"}
+
+    async def _execute_computer_launch_app(self, params: Dict) -> Dict:
+        """启动应用（J4）：name=Start Menu 本地化名 / executable=严格路径+argv。"""
+        from neurova.computer_use import action_result as _ar, window_ops
+
+        name = str(params.get("name") or "").strip()
+        executable = str(params.get("executable") or "").strip()
+        if bool(name) == bool(executable):
+            result = {"success": False, "error": "name 与 executable 必须二选一",
+                      "code": "missing_params"}
+            _ar.attach(result, _ar.refused("win32", "missing_params"))
+            await self._emit_computer_event("computer_launch_app", params, result)
+            return result
+        args = params.get("args")
+        if args is not None and (
+            not isinstance(args, list) or any(not isinstance(arg, str) for arg in args)
+        ):
+            result = {"success": False, "error": "args 必须是字符串数组",
+                      "code": "missing_params"}
+            _ar.attach(result, _ar.refused("win32", "missing_params"))
+            await self._emit_computer_event("computer_launch_app", params, result)
+            return result
+        try:
+            if executable:
+                outcome = await asyncio.to_thread(
+                    window_ops.launchExecutable,
+                    executable,
+                    args or [],
+                    params.get("cwd"),
+                )
+                target = outcome.get("executable") or executable
+            else:
+                shortcut, candidates = await asyncio.to_thread(
+                    window_ops.resolveStartMenuApp, name
+                )
+                if shortcut is None:
+                    if candidates:
+                        result = {
+                            "success": False,
+                            "error": f"应用名匹配到多个候选，拒绝猜测: {name}",
+                            "code": "ambiguous_ref",
+                            "candidates": [p.stem for p in candidates[:10]],
+                        }
+                        _ar.attach(result, _ar.refused("win32", "ambiguous_ref"))
+                    else:
+                        result = {
+                            "success": False,
+                            "error": f"Start Menu 未找到应用: {name}",
+                            "code": "ref_not_found",
+                        }
+                        _ar.attach(result, _ar.refused("win32", "ref_not_found"))
+                    await self._emit_computer_event("computer_launch_app", params, result)
+                    return result
+                outcome = await asyncio.to_thread(window_ops.launchShortcut, shortcut)
+                target = str(shortcut)
+        except Exception as exc:  # noqa: BLE001 - 启动失败按后端错误
+            result = {"success": False, "error": f"启动失败: {exc}",
+                      "code": "backend_error"}
+            _ar.attach(result, _ar.refused("win32", "backend_error"))
+            await self._emit_computer_event("computer_launch_app", params, result)
+            return result
+        if not outcome.get("ok"):
+            code = str(outcome.get("code") or "backend_error")
+            if code not in _ar.REFUSAL_CODES:
+                code = "backend_error"
+            result = {"success": False, "error": str(outcome.get("error") or "启动失败"),
+                      "code": code}
+            _ar.attach(result, _ar.refused("win32", code))
+            await self._emit_computer_event("computer_launch_app", params, result)
+            return result
+        result = {
+            "success": True,
+            "target": target,
+            "pid": int(outcome.get("pid") or 0),
+            "note": "启动已提交；窗口是否出现请用 computer_list_windows / computer_verify 复核",
+        }
+        _ar.attach(
+            result,
+            _ar.build("win32", "unverifiable", delivery="not_applicable",
+                      evidence=["delivery_ack"], retry="reobserve"),
+        )
+        await self._emit_computer_event("computer_launch_app", params, result)
+        return result
+
+    async def _execute_computer_window_control(self, params: Dict) -> Dict:
+        """窗口置前/改尺寸（J4）：先按 hwnd/title 唯一解析，再 Win32 操作并读回。"""
+        from neurova.computer_use import action_result as _ar, window_ops
+
+        action = str(params.get("action") or "").strip().lower()
+        if action not in ("activate", "resize"):
+            result = {"success": False, "error": "action 须为 activate|resize",
+                      "code": "missing_params"}
+            _ar.attach(result, _ar.refused("win32", "missing_params"))
+            await self._emit_computer_event("computer_window_control", params, result)
+            return result
+        try:
+            manager = self._desktop_uia()
+            windows = await asyncio.to_thread(manager.list_windows, 200)
+        except Exception as exc:  # noqa: BLE001
+            result = {"success": False, "error": f"窗口枚举失败: {exc}",
+                      "code": "backend_error"}
+            _ar.attach(result, _ar.refused("win32", "backend_error"))
+            await self._emit_computer_event("computer_window_control", params, result)
+            return result
+        if not windows.get("success", True):
+            code = str(windows.get("action_result", {}).get("refusal_code") or "backend_error")
+            result = {"success": False, "error": str(windows.get("error") or "窗口枚举失败"),
+                      "code": code}
+            _ar.attach(result, _ar.refused("win32", code))
+            await self._emit_computer_event("computer_window_control", params, result)
+            return result
+        rows = [row for row in (windows.get("windows") or []) if isinstance(row, dict)]
+        hwndParam = params.get("hwnd")
+        matched = []
+        if hwndParam is not None:
+            try:
+                targetHwnd = int(hwndParam)
+            except (TypeError, ValueError):
+                targetHwnd = 0
+            if targetHwnd <= 0:
+                result = {"success": False, "error": "hwnd 须为正整数",
+                          "code": "missing_params"}
+                _ar.attach(result, _ar.refused("win32", "missing_params"))
+                await self._emit_computer_event("computer_window_control", params, result)
+                return result
+            matched = [row for row in rows
+                       if int(row.get("hwnd") or 0) == targetHwnd]
+        else:
+            title = str(params.get("window_title") or "").strip().casefold()
+            if not title:
+                result = {"success": False,
+                          "error": "缺少 window_title（或显式 hwnd）",
+                          "code": "missing_params"}
+                _ar.attach(result, _ar.refused("win32", "missing_params"))
+                await self._emit_computer_event("computer_window_control", params, result)
+                return result
+            matched = [row for row in rows
+                       if title in str(row.get("title") or "").casefold()]
+        if not matched:
+            result = {"success": False, "error": "未找到目标窗口",
+                      "code": "ref_not_found"}
+            _ar.attach(result, _ar.refused("win32", "ref_not_found"))
+            await self._emit_computer_event("computer_window_control", params, result)
+            return result
+        if len(matched) > 1:
+            result = {
+                "success": False,
+                "error": "窗口匹配不唯一，拒绝猜测（请用 hwnd 或更精确标题）",
+                "code": "ambiguous_ref",
+                "candidates": [
+                    {"hwnd": row.get("hwnd"), "title": row.get("title"),
+                     "pid": row.get("pid")}
+                    for row in matched[:10]
+                ],
+            }
+            _ar.attach(result, _ar.refused("win32", "ambiguous_ref"))
+            await self._emit_computer_event("computer_window_control", params, result)
+            return result
+        target = matched[0]
+        targetHwnd = int(target.get("hwnd") or 0)
+        try:
+            if action == "activate":
+                outcome = await asyncio.to_thread(window_ops.activateWindow, targetHwnd)
+            else:
+                rect = params.get("rect")
+                if not isinstance(rect, dict):
+                    result = {"success": False,
+                              "error": "resize 需要 rect {x,y,width,height}",
+                              "code": "missing_params"}
+                    _ar.attach(result, _ar.refused("win32", "missing_params"))
+                    await self._emit_computer_event(
+                        "computer_window_control", params, result
+                    )
+                    return result
+                try:
+                    rectTuple = (
+                        int(rect["x"]), int(rect["y"]),
+                        int(rect["width"]), int(rect["height"]),
+                    )
+                except (KeyError, TypeError, ValueError):
+                    result = {"success": False,
+                              "error": "rect 的 x/y/width/height 须为整数",
+                              "code": "missing_params"}
+                    _ar.attach(result, _ar.refused("win32", "missing_params"))
+                    await self._emit_computer_event(
+                        "computer_window_control", params, result
+                    )
+                    return result
+                outcome = await asyncio.to_thread(
+                    window_ops.resizeWindow, targetHwnd, rectTuple
+                )
+        except Exception as exc:  # noqa: BLE001
+            result = {"success": False, "error": f"窗口操作失败: {exc}",
+                      "code": "backend_error"}
+            _ar.attach(result, _ar.refused("win32", "backend_error"))
+            await self._emit_computer_event("computer_window_control", params, result)
+            return result
+        effect = str(outcome.get("effect") or "unverifiable")
+        if effect == "refused":
+            code = str(outcome.get("code") or "backend_error")
+            if code not in _ar.REFUSAL_CODES:
+                code = "backend_error"
+            result = {"success": False, "error": str(outcome.get("reason") or "窗口操作被拒"),
+                      "code": code}
+            _ar.attach(result, _ar.refused("win32", code))
+        elif effect == "confirmed":
+            result = {"success": True, "hwnd": targetHwnd,
+                      "title": target.get("title"), "rect": outcome.get("rect")}
+            _ar.attach(result, _ar.confirmed("win32", "not_applicable", ["window_change"]))
+        elif effect == "partial":
+            result = {"success": True, "hwnd": targetHwnd,
+                      "title": target.get("title"), "rect": outcome.get("rect"),
+                      "warning": outcome.get("reason")}
+            _ar.attach(result, _ar.build("win32", "partial", delivery="not_applicable",
+                                         evidence=["window_change"]))
+        elif effect == "suspected_noop":
+            result = {"success": True, "hwnd": targetHwnd,
+                      "title": target.get("title"),
+                      "warning": outcome.get("reason")}
+            _ar.attach(result, _ar.suspected_noop("win32", "not_applicable"))
+        else:
+            result = {"success": True, "hwnd": targetHwnd,
+                      "title": target.get("title"),
+                      "warning": outcome.get("reason")}
+            _ar.attach(result, _ar.unverifiable("win32", "not_applicable"))
+        await self._emit_computer_event("computer_window_control", params, result)
+        return result
 
     async def _execute_computer_click_element(self, params: Dict) -> Dict:
         """按快照元素点击桌面控件（五级递降链，默认不抢焦点）"""

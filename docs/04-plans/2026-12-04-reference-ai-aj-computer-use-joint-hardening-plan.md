@@ -772,7 +772,7 @@ J10 ─ 独立
 | J1 | 本笔 | 11F/1P（`test_action_receipt_unknown.py`：outcome_unknown 越界、attach 缺失、journal 无 action_id、状态工具未注册/未实现） | 13/13（新增 13 项）；相邻 179 passed（含 retry_discipline/action_result/journal/schema 对账） | 真 ToolExecutor+真 SQLite journal：TimeoutError→unknown；同参重试被 U11 闸拦下并回带 action_id + outcome_unknown；`computer_action_status` 查到 status=unknown/effect=outcome_unknown | 复用既有 journal（R6 不新建账本）；U11 闸同批补收据（R5） |
 | J2 | 本笔 | 3F（`test_cursor_honesty.py`：光标失败仍走点击、`set_value` 全局键入失败仍报 success、`_positionCursor` 不存在） | 3/3；相邻 63 passed（desktop_uia/action_result/retry_contract/capability_ledger） | 真机 `_positionCursor(961,311)` → SetCursorPos 成功且 GetCursorPos 匹配；恢复原坐标一致；失败路径由单测注入（安全桌面不可编程制造） | 拒绝码 `cursor_unavailable` 进词表/retry/台账；`set_value` 兜底不再假成功 |
 | J3 | — | — | — | — | — |
-| J4 | — | — | — | — | — |
+| J4 | 本笔 | 8F（`test_window_ops.py` 模块不存在；随后工具级 4F：MRO/type 构造、ambiguous/ref_not_found/suspected_noop 未接线） | 12/12；相邻 134 passed（policy projection / tool faces / param 白名单 / action_result 含新 route / schema-dispatch / capability ledger） | 真机 Notepad：launchExecutable 成功；窗口出现；activate confirmed；resize confirmed 且读回 (120,120,800,600)；进程已清理 | 新 route `win32`；launch 声明 arbitrary_command（高危档）/window_control 中档；多匹配不猜 |
 | J5 | 本笔 | 5F（`test_region_capture.py`：manager 无 all_screens、截图工具无 region、非法 region 未拒、OCR 不传 region、裁剪偏移缺失） | 5/5；相邻 49 passed（screen_ocr/screenshot_meta/downscale/param 白名单/工具面/schema 对账） | 真机：region(0,0,320,200) 截图尺寸精确 320×200；OCR 5 块，bbox 绝对坐标且落在区域内，space=screenshot_pixels_absolute | 现场读 Pillow 源码确认 bbox 需加虚拟屏 origin；OCR bbox 是 [l,t,w,h]，偏移只加 l/t（live-verify 抓出并修正） |
 | J6 | — | — | — | — | — |
 | J7 | — | — | — | — | — |

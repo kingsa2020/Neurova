@@ -91,6 +91,9 @@ PINNED_DECISIONS = {
     "computer_point_at": ("proceed", "proceed", "proceed", "proceed"),
     # T4：结构化直写是工作区文件突变（与 type/click 同档：full 直行、沙箱/审批收口）
     "computer_doc_edit": ("proceed", "require_sandbox", "require_approval", "require_sandbox"),
+    # J4：launch 是任意进程启动（与 shell 同档）；窗口控制是桌面突变（与 click/type 同档）
+    "computer_launch_app": ("proceed", "require_sandbox", "require_approval", "require_sandbox"),
+    "computer_window_control": ("proceed", "require_sandbox", "require_approval", "require_sandbox"),
     # P2-7：key/paste/drag 是全局输入注入，与 click/type 同档
     "computer_key": ("proceed", "require_sandbox", "require_approval", "require_sandbox"),
     "computer_paste": ("proceed", "require_sandbox", "require_approval", "require_sandbox"),
@@ -238,7 +241,11 @@ class TestMembersMatchDeclarationSurface:
             # P2 录制：录制/归档不直接改桌面（草稿写 neurflow 定义库）
             "computer_record_workflow",
         }
-        assert rp.desktopHighRiskTools() == {"computer_shell", "computer_ssh_exec"}
+        assert rp.desktopHighRiskTools() == {
+            "computer_shell",
+            "computer_ssh_exec",
+            "computer_launch_app",
+        }
         assert rp.desktopRemoteExecutionTools() == {"computer_ssh_exec"}
 
     def test_projectedMembersAreRegisteredTools(self):
