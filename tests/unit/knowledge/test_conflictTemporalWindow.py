@@ -76,6 +76,19 @@ def test_futurePlanDoesNotSupersedeCurrent(store):
     assert current in visible and future in visible
 
 
+def test_skippedConflictAudited(store):
+    """跳过成账必须留可读审计（receipt.auditIds → store.activity）。"""
+    current = _admit(store, "订单D", "交付日期", "12月10日",
+                     validFrom=_iso(-1)).factId
+    receipt = _admit(store, "订单D", "交付日期", "12月20日",
+                     validFrom=_iso(0, 1))
+    assert _status(store, current) == "active"
+    assert receipt.auditIds, "跳过成账必须把审计 id 写进回执（今天红：无 auditIds）"
+    activity = store.activity(receipt.auditIds[0])
+    assert activity is not None and activity["activity_kind"] == "conflict_skipped"
+    assert activity["inputs"].get("reason") in ("member_lt_2", "no_value_distinct")
+
+
 def test_expiredNewFactRejected(store):
     """已过期窗口的新事实（has_state 之外的普通谓词按 v14 仅窗口过期也应拒）。
 

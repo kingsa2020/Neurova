@@ -141,6 +141,9 @@ class AdmissionReceipt:
     # 不在回执里带出来，调用方就只能自己去猜"校验到底跑没跑"——四条第链此前
     # 各自写完就走，`verification_state` 从落库起恒为 `unverified`，正是这条。
     verification: Dict[str, Any] = field(default_factory=dict)
+    # AH-11：D-27 跳过成账/拒绝的审计 id 与原因（store.activity(id) 可读回）。
+    auditIds: List[str] = field(default_factory=list)
+    reason: str = ""
 
 
 import threading
@@ -354,11 +357,12 @@ class KnowledgeAdmissionGate:
                 self._store.backfillSourceClock(dupe["fact_id"], request.sourceCreatedAt,
                                                 request.sourceModifiedAt)
             applied = ["content_identity"]
+            auditIds: List[str] = []
             activityId = ""
             if lineage is not None:
                 activityId = self._attachLineage(lineage, dupe["fact_id"], request, deduped=True)
                 applied.append("lineage")
-            applied += self._judgeConflicts(request)
+            applied += self._judgeConflicts(request, auditSink=auditIds)
             applied += self._applyCredibility(dupe["fact_id"])
             return AdmissionReceipt(
                 factId=dupe["fact_id"],
@@ -370,10 +374,12 @@ class KnowledgeAdmissionGate:
                 plannedSegments=planned,
                 delegatedSegments=delegated,
                 activityId=activityId,
-                verification=self._closeVerification(activityId),
+                auditIds=tuple(auditIds),
+            verification=self._closeVerification(activityId),
             )
 
         subjectKey, needsReview, applied = self._resolveSubject(request)
+        auditIds: List[str] = []
         # 段3.5 逐字可核：本体判"这个说法挂在谁身上合法吗"，本段判"这段文本是不是编的"。
         # 放在写入之前——拒得越早，越少人读到过那条不存在的路径。
         self._checkVerifiability(request)
@@ -425,7 +431,7 @@ class KnowledgeAdmissionGate:
         activityId = ""
         if lineage is not None:
             activityId = self._attachLineage(lineage, factId, request, deduped=False)
-        applied += self._judgeConflicts(request)
+        applied += self._judgeConflicts(request, auditSink=auditIds)
         applied += self._applyCredibility(factId)
         applied += self._supersedeStateTransition(request, subjectKey, factId)
         applied += self._derive(request, subjectKey)
@@ -440,6 +446,7 @@ class KnowledgeAdmissionGate:
             plannedSegments=planned,
             delegatedSegments=delegated,
             activityId=activityId,
+            auditIds=tuple(auditIds),
             verification=self._closeVerification(activityId),
         )
 
@@ -649,7 +656,8 @@ class KnowledgeAdmissionGate:
         if untilVal and untilVal <= _now():
             raise ValueError("state_new_not_effective:window_expired")
 
-    def _judgeConflicts(self, request: AdmissionRequest) -> List[str]:
+    def _judgeConflicts(self, request: AdmissionRequest,
+                        auditSink: Optional[List[str]] = None) -> List[str]:
         """段4：同 (主体, 谓词) 上的新旧分歧升成一等对象。
 
         未注入判定器就不假装判过——冲突漏报是"账本永远是空的"那种病。
@@ -657,7 +665,8 @@ class KnowledgeAdmissionGate:
         judge = self._collaborators.get("conflict_judgement")
         if judge is None:
             return []
-        judge.record(request.subjectLabel, request.predicateTermId, request.tenantId)
+        judge.record(request.subjectLabel, request.predicateTermId, request.tenantId,
+                     auditSink=auditSink)
         return ["conflict_judgement"]
 
     def _attachLineage(self, lineage, factId: str, request: AdmissionRequest,
