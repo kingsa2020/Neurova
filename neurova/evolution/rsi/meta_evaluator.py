@@ -24,7 +24,13 @@
 
 空转件转正：``strategy_comparison.compareStrategies``（三策略对比读数）与
 ``deployment_amortization.deploymentAmortization``（成本摊销读数）在本模块
-接入为 adjustment 的 evidence 证据源——两件从"仅测试消费"转为有生产消费方。
+接入为 adjustment 的 evidence 证据源——两件从"仅测试消费"转为有消费方。
+
+接线状态（审计 2026-12-03 P2-05）：本模块目前是**库级能力，未接生产**——
+``neurova/`` 内零导入，唯一消费方是
+``tests/unit/evolution/rsi/test_metaEvaluator.py``。RSI 若要在代际推进时
+自动调参，需在真实决策点接入 ``evaluateAndPropose`` 并补反馈写回与 e2e
+判据；在那之前不要把本模块或其证据源描述为已生产接线。
 """
 
 from __future__ import annotations
