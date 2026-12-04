@@ -1,6 +1,6 @@
 # reference_ah AH-11 立项（拆卡版 v9）：冲突裁决时效窄修
 
-> **状态：立项文档 v9（2026-12-04，八轮评审后收口，待评审）。未过评审前不动生产代码。**
+> **状态：立项文档 v10（2026-12-04，九轮评审后收口，待评审）。未过评审前不动生产代码。**
 > 本卡＝**K1 窄修**：未来/已过期事实不参与当前值裁决（普通 `record` + 状态机
 > `_supersedeStateTransition`），并统一 newest-state 读口径。**K1b（计划行载体/激活重校验/
 > 拒绝操作）移出 K2（建议 AH-13）**，本卡以已知限制诚实登记。查询面移出 AH-12（挂起）。
@@ -18,6 +18,18 @@
 | P2-6 A/B 漏状态机套件 | §4 绿灯补 `test_stateMachineValidation`、`test_stateEventBridge`、`test_actionPrecondition`、`test_ontology_gate`、`test_ontologyShapes`、`test_shapeDryRun`、`test_ontologyValidateEndpoint` |
 | P2-7 D-27 文案不完整 | §3.5：给新文案（"Ontology 开关矩阵（D 组，含默认开例外）"与 note 改写），补 `KnowledgeEvalPage.ontology.test.ts:9`"九项"落点；`_ontologySection.ts` 11 语言过 locale-consistency |
 | P3 | 删 `invalid_new_state` 悬空命名（统一 `state_new_not_effective`）；0-index 改"十二格"；R5 补 `validation.py`/`action_runtime.py` 并修正 `activeFactsForPredicate` 归属=term_registry；mcp 表述改"读数会从旧行变新行"；`currentState` docstring"至多一条"随口径更新；"补 D-27 行"改"修 D-27 行" |
+
+## 0.1 第九轮回执（v10）
+
+| 项 | 处置 |
+|---|---|
+| P1 window-expired 显式失败无落点 | **选①：expired 也抛 ValueError**（2D 既有 400、action 既有 ok=False+detail 通道）；删除 receipt.stateTransition 方案；判定期前置到 upsert 之前（避免半截事实）；#10/§6 改断言 4xx/ok=False；defer 语义单列（成功预约，segment 可见，action ok=True） |
+| P2-1 §8.1 计数 | 本次提交实际改为"由 13 项扩为 14 项"（用精确替换验证） |
+| P2-2 #14 红格矛盾 | 拆分：#14a 红格用「A→B→retract B→重写 A」（今天静默成功）；#14b 绿守卫用「环状状态机合法迁移到已 superseded 行」（今天已 ValueError，钉住不许变绿） |
+| P2-3 2D audit_ids 无人读 | 登记为**外部 API 读点**（供调用方排障；前端展示另卡，§5 登记） |
+| P2-4 expired 拒写留半截 | 判定期前置到 upsert 前（has_state+expired → 先拒，不落行） |
+| P2-5 R5 同根因 | 登记 `narrativeFactForEntry`/`activeNarrativeFact`/`latestFactsByPredicate`/`searchableFacts` 的 tie-break 不一致为后续（§5），本卡不改 |
+| P3 | 0-index 改十四格；D-27 文案补 `ontologyStatic.ts:11`、`defaultOffFlags` 注释、`knowledge_observability`；删 `state_old_not_effective` 死标签；恢复 detect/record 共用 `_hasValueDistinct` 表述；A/B 写"7 文件 55 项基线"；D-27 单点谓词 `temporalConflictWindowMode()` 供三处读取 |
 
 ## 1. 目标与非目标
 
@@ -57,10 +69,13 @@ K1b（计划行载体/激活重校验/拒绝操作）→ K2。
 
 **（a）新状态三判据（显式，不按 status 枚举过期）**：
 - **future**：`COALESCE(NULLIF(valid_from,''), recorded_at) > now`（且 status=active）→
-  **defer**：不 supersede，记 `state_transition_deferred` + insertActivity，返回该段；
-- **window-expired（status 仍 active）**：`valid_until` 非空且 `<= now` →
-  **`state_new_not_effective`**：不 supersede，记指标+activity，**2D/action 回执显式失败**
-  （返回 reason，不报 ok）——这是"计划已过期却仍想生效"的诚实错误；
+  **defer（成功预约）**：不 supersede，记 `state_transition_deferred` + insertActivity，
+  `segmentsApplied` 带该段；2D 200/action ok=True 属**预期**（与 expired/non-active 的
+  失败语义区分：defer=预约成功，expired/non-active=失败）；
+- **window-expired（status 仍 active）**：`valid_until` 非空且 `<= now` → **抛
+  `ValueError("state_new_not_effective")`**（复用 2D 400 / action ok=False+detail 通道；
+  判定期前置到 upsert 之前，不落半截事实；指标+activity 同记）；这是"计划已过期却
+  仍想生效"的诚实错误；
 - **non-active**（status∈`superseded`/`retracted`/`expired`）→ **仍抛 `ValueError`**
   （保持今日 A→B→A 的诚实失败；不静默成功）；
 - 其余（当前有效）→ supersede 上限逻辑。
