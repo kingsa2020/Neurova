@@ -345,6 +345,8 @@ class KnowledgeAdmissionGate:
             else None
         )
         if dupe:
+            # AH-11 a0：折回分支在读写旧行之前判定时效（non-active/窗口过期即拒）
+            self._rejectNonEffectiveWindow(request, dupe=dupe)
             # 折回旧行也要补窗口：同一句话第一次带窗口、第二次不带，行为不该随调用顺序漂移
             self._store.fillValidityWindow(dupe["fact_id"], request.validFrom, request.validUntil)
             # 源钟同理（K-09）：重放带源时间就补齐旧行，只前移不倒拨
@@ -397,6 +399,8 @@ class KnowledgeAdmissionGate:
         shaclBlockers = admissionShaclCheck(self._store, request, subjectKey)
         if shaclBlockers:
             raise ValueError("SHACL 校验未过（enforce 档）：%s" % "; ".join(shaclBlockers))
+        # AH-11 a0：新行路径在 SHACL 之后、写入之前判定窗口（过期即拒，不落半截事实）
+        self._rejectNonEffectiveWindow(request)
         factId = self._store.upsertFact(
             agentId=request.agentId,
             subjectKey=subjectKey,
@@ -600,6 +604,36 @@ class KnowledgeAdmissionGate:
             return []
         credibility.apply(factId)
         return ["credibility_record"]
+
+    def _rejectNonEffectiveWindow(self, request: AdmissionRequest,
+                                  dupe: Optional[Dict[str, Any]] = None) -> None:
+        """AH-11 a0：窗口过期/折回 non-active 即拒（D-27 on 时生效）。
+
+        future 不在此拒（计划行保留；由 record 的有效过滤排除在裁决之外）。
+        """
+        from .conflict_judge import temporalConflictWindowMode
+
+        if temporalConflictWindowMode() == "off":
+            return
+        # v14 scope：仅 has_state（状态机路径）；普通谓词的历史窗口写入不在此拦
+        if str(request.predicateTermId or "") != "has_state":
+            return
+        if dupe is not None:
+            status = str((dupe or {}).get("status") or "active")
+            if status in ("superseded", "retracted", "expired", "merged"):
+                raise ValueError("state_new_not_effective:non_active")
+        from .knowledge_facts import _instant, _now
+
+        def _norm(value: Any) -> str:
+            try:
+                return str(_instant(value)) if value else ""
+            except Exception:  # noqa: BLE001 - 非法窗口交给后续校验，不在此吞
+                return str(value or "")
+
+        fromVal = _norm(request.validFrom) or str((dupe or {}).get("valid_from") or "")
+        untilVal = _norm(request.validUntil) or str((dupe or {}).get("valid_until") or "")
+        if untilVal and untilVal <= _now():
+            raise ValueError("state_new_not_effective:window_expired")
 
     def _judgeConflicts(self, request: AdmissionRequest) -> List[str]:
         """段4：同 (主体, 谓词) 上的新旧分歧升成一等对象。

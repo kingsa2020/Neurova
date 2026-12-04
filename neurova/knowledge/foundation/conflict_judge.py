@@ -7,11 +7,21 @@
 from __future__ import annotations
 
 import json
+import os
 from typing import Any, Dict, List, Optional
 
 from .admission import NARRATIVE_RECORD_KIND
 
 CONFLICT_KINDS: tuple = ("value", "qualifier", "type", "temporal", "cardinality")
+
+#: D-27 时效窄修开关（AH-11）：on=未来/过期事实不参与当前值裁决；off=旧行为。
+ENV_TEMPORAL_CONFLICT_WINDOW = "NEUROVA_ONTOLOGY_TEMPORAL_CONFLICT_WINDOW"
+
+
+def temporalConflictWindowMode() -> str:
+    """D-27 现值形读数：on|off，unset/非法回落 on（缺陷根修默认开）。"""
+    raw = str(os.environ.get(ENV_TEMPORAL_CONFLICT_WINDOW) or "").strip().lower()
+    return raw if raw in ("on", "off") else "on"
 RESOLUTION_POLICIES: tuple = (
     "most_recent", "highest_confidence", "credibility_weighted", "keep_both", "manual",
 )
@@ -203,37 +213,55 @@ class KnowledgeConflictJudge:
                 "basis": "新近、置信、断言支持三项均无差异，无区分依据可依"}
 
     def record(self, subjectLabel: str, predicateTermId: str,
-               tenantId: str = "default") -> List[Dict[str, Any]]:
-        """检测并成账；可自动裁决的顺手取代败方。重复检测同一组成员不再开新账。"""
+               tenantId: str = "default", *, now: Any = None,
+               decision: Optional[str] = None,
+               auditSink: Optional[List[str]] = None) -> List[Dict[str, Any]]:
+        """检测并成账；可自动裁决的顺手取代败方。重复检测同一组成员不再开新账。
+
+        AH-11（D-27）：on 档只以当前有效事实为裁决成员（未来/过期不参与；
+        过滤后成员<2 或无真实值差异则跳过成账）。`decision="deferred"` 时
+        整组跳过（状态机未来计划由调用方处理）。`auditSink` 收跳过审计 id。
+        """
         recorded: List[Dict[str, Any]] = []
         detected = self.detect(subjectLabel, predicateTermId, tenantId)
         if not detected:
             return recorded
+        windowOn = temporalConflictWindowMode() == "on"
+        from .knowledge_facts import _now as _factNow
+        nowValue = now if now is not None else _factNow()
         with self._store.batchScope():
             for conflict in detected:
-                members = self._store.factsByIds(conflict["member_fact_ids"])
-                decision = self.decide(members, tenantId=tenantId)
-                status = "auto_resolved" if decision["winner"] else "pending"
+                memberIds = list(conflict["member_fact_ids"])
+                if decision == "deferred":
+                    continue
+                if windowOn:
+                    memberIds = self._store.effectiveFactIds(
+                        memberIds, now=nowValue, tenantId=tenantId)
+                    if len(memberIds) < 2:
+                        continue
+                members = self._store.factsByIds(memberIds)
+                verdict = self.decide(members, tenantId=tenantId)
+                status = "auto_resolved" if verdict["winner"] else "pending"
                 conflictId = self._store.insertConflict(
                     kind=conflict["kind"],
                     subjectKey=conflict["subject_key"],
                     predicateTermId=conflict["predicate_term_id"],
-                    memberFactIds=conflict["member_fact_ids"],
+                    memberFactIds=memberIds,
                     severity=conflict["severity"],
-                    recommendedPolicy=decision["policy"],
-                    policyBasis=decision["basis"],
+                    recommendedPolicy=verdict["policy"],
+                    policyBasis=verdict["basis"],
                     status=status,
-                    winnerFactId=decision["winner"],
+                    winnerFactId=verdict["winner"],
                     tenantId=tenantId,
                 )
                 if conflictId is None:
                     continue
-                if decision["winner"]:
-                    self._applySupersede(conflict["member_fact_ids"], decision["winner"])
-                self._markMutuallyContradicted(conflict["member_fact_ids"])
+                if verdict["winner"]:
+                    self._applySupersede(memberIds, verdict["winner"])
+                self._markMutuallyContradicted(memberIds)
                 conflict.update({
                     "conflict_id": conflictId, "status": status,
-                    "recommended_policy": decision["policy"], "policy_basis": decision["basis"],
+                    "recommended_policy": verdict["policy"], "policy_basis": verdict["basis"],
                 })
                 recorded.append(conflict)
         return recorded

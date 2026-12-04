@@ -1082,6 +1082,23 @@ class KnowledgeFactStore:
         )
         return clause, [stamp, stamp]
 
+    def effectiveFactIds(self, factIds: List[str], *, now: Optional[Any] = None,
+                         tenantId: str = "default") -> List[str]:
+        """给定 id 集里**当前有效**的子集（AH-11）：复用 `currentFactWhere` 同一 SQL。"""
+        ids = [str(x) for x in (factIds or []) if str(x)]
+        if not ids:
+            return []
+        currentClause, currentParams = self.currentFactWhere("f", now)
+        tenantClause, tenantParams = tenant_sql_where(str(tenantId or "default"), alias="f")
+        placeholders = ",".join("?" * len(ids))
+        sql = ("SELECT f.fact_id FROM knowledge_facts f WHERE %s AND %s"
+               " AND f.fact_id IN (%s)" % (currentClause, tenantClause, placeholders))
+        with self._lock:
+            rows = self._conn.execute(
+                sql, [*currentParams, *tenantParams, *ids]).fetchall()
+        effective = {str(r["fact_id"]) for r in rows}
+        return [i for i in ids if i in effective]
+
     def latestFactsByPredicate(self, agentId: str, predicate: str,
                                tenantId: str = "default") -> List[Dict[str, Any]]:
         """按 (subject_key, predicate) 取最新一条 active 事实（B-4 最新偏好语义）。
