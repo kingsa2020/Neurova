@@ -30,6 +30,11 @@ class MemoryType(Enum):
     # （post_chat_pipeline._step_record_workflow_experience），枚举缺项时
     # 被静默降级成 SEMANTIC —— 类型区分在写入瞬间就丢了（工单 012）。
     WORKFLOW_EXPERIENCE = "workflow_experience"
+    # 工具记忆：原 cognitive_storage_engine 独立词表的唯一独有成员。两份
+    # 枚举并存时节点层无法把该值写进正文闭集，models→node 又会丢掉
+    # EMOTIONAL/WORKING/WORKFLOW_EXPERIENCE；合并为闭集后全成员可往返
+    # （审计 2026-12-03 P2-04）。
+    TOOL_MEMORY = "tool_memory"
 
 
 class MemoryCategory(Enum):
