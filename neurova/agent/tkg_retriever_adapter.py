@@ -15,11 +15,11 @@ import asyncio
 import time
 from typing import Any, Dict, List, Optional
 
+from neurova.agent.memory_retrieval_chain import qualityFromKnowledgeScore
 from neurova.core.logger import get_logger
 from neurova.core.tenant_scope import resolve_tenant
 
 logger = get_logger(__name__)
-
 
 class TKGRetrieverAdapter:
     """适配底座时效事实读面（TemporalFactReader），作为检索链的事实级补充源。"""
@@ -83,7 +83,7 @@ class TKGRetrieverAdapter:
 
             memories = [self._fact_to_dict(f) for f in facts[: context.limit]]
             quality = self.get_quality_score(memories, context.query)
-            quality_level = self._quality_from_score(quality)
+            quality_level = qualityFromKnowledgeScore(quality)
 
             return RetrievalResult(
                 memories=memories,
@@ -146,16 +146,3 @@ class TKGRetrieverAdapter:
 
         return min(count_score * 0.3 + relevance_score * 0.7, 1.0)
 
-    def _quality_from_score(self, score: float) -> Any:
-        """质量分数 → 等级（与 UnifiedRetrieverAdapter 阈值一致）"""
-        from neurova.agent.memory_retrieval_chain import RetrievalQuality
-
-        if score >= 0.9:
-            return RetrievalQuality.EXCELLENT
-        if score >= 0.7:
-            return RetrievalQuality.GOOD
-        if score >= 0.4:
-            return RetrievalQuality.FAIR
-        if score > 0.0:
-            return RetrievalQuality.POOR
-        return RetrievalQuality.FAILED
