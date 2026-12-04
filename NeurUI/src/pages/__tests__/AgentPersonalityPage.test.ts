@@ -54,11 +54,11 @@ vi.mock('ant-design-vue', async () => {
 
 import AgentPersonalityPage from '@/pages/AgentPersonalityPage.vue'
 import { getEmotionSummary, getEmotionTimeline } from '@/api/modules/memory'
-import { getMotivation, getPersonality } from '@/api/modules/growth'
+import { getMotivation, getPersonality, evolvePersonality } from '@/api/modules/growth'
 
 const zhMessages = {
   nav: { persona: '人格', emotion: '情绪', personality: '个性' },
-  common: { refresh: '刷新', edit: '编辑', cancel: '取消', save: '保存', success: '操作成功', error: '操作失败', noData: '暂无数据', updated: '更新于' },
+  common: { refresh: '刷新', edit: '编辑', cancel: '取消', save: '保存', success: '操作成功', error: '操作失败', noData: '暂无数据', updated: '更新于', comingSoon: '即将推出' },
   emotion: {
     title: '情绪管理',
     analysis: '情绪分析',
@@ -370,5 +370,35 @@ describe('AgentPersonalityPage 情绪变化时间轴', () => {
     await flushPromises()
     const data = (wrapper.vm as any).emotionTimelineOption.series[0].data
     expect(data).toEqual([null, null, null])
+  })
+})
+
+/**
+ * 人格自动进化未实现（审计 2026-12-03 P2-02）
+ *
+ * 后端 evolve 端点当前显式 501。产品面不得保留"可点击但必失败"的入口：
+ * 按钮置灰 + "即将推出"提示，且处理函数本身也拒绝发起请求（防程序化触发）。
+ */
+describe('AgentPersonalityPage 进化未实现时按钮置灰', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(getPersonality).mockResolvedValue({ code: 0, data: { traits: {} } } as any)
+    vi.mocked(getEmotionSummary).mockResolvedValue({
+      code: 0,
+      data: { total_annotated: 0, emotion_distribution: {} },
+      message: 'ok',
+    } as any)
+  })
+
+  it('进化按钮置灰并提示即将推出，触发也不调用后端', async () => {
+    const wrapper = await mountPage()
+    await flushPromises()
+    const pane = findPane(wrapper, '个性')!
+    const btn = pane.findAll('button.glass-btn').find((b) => b.text().includes('进化'))
+    expect(btn).toBeTruthy()
+    expect(btn!.attributes('disabled')).toBeDefined()
+    expect(btn!.attributes('title')).toBe('即将推出')
+    await btn!.trigger('click')
+    expect(evolvePersonality).not.toHaveBeenCalled()
   })
 })

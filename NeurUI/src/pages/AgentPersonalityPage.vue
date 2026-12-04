@@ -56,7 +56,7 @@
       <!-- 个性页签（原个性页内容） -->
       <a-tab-pane key="personality" :tab="t('nav.personality')">
         <div class="tab-toolbar">
-          <GlassButton variant="secondary" size="sm" :loading="evolving" @click="evolvePersonality">{{ t('growth.evolve') }}</GlassButton>
+          <GlassButton variant="secondary" size="sm" :loading="evolving" :disabled="!evolutionAvailable" :title="evolutionAvailable ? undefined : t('common.comingSoon')" @click="evolvePersonality">{{ t('growth.evolve') }}</GlassButton>
         </div>
 
         <a-spin :spinning="loading">
@@ -204,6 +204,9 @@ const totalAnnotated = ref(0)
 const loading = ref(false)
 const saving = ref(false)
 const evolving = ref(false)
+// 后端 evolve 端点当前显式 501（功能未实现）：按钮置灰并提示"即将推出"，
+// 不再保留"可点击但必失败"的入口（审计 2026-12-03 P2-02）。实现落地后翻 true。
+const evolutionAvailable = false
 const editing = ref(false)
 // 保存回读校验：null=未校验/通过，字符串=回读不一致提示（2026-09-16）
 const verifyFailed = ref<string | null>(null)
@@ -529,6 +532,7 @@ const writeDefaultTraits = async () => {
 }
 
 const evolvePersonality = async () => {
+  if (!evolutionAvailable) return
   evolving.value = true
   try {
     await evolvePersonalityApi(agentId.value)
