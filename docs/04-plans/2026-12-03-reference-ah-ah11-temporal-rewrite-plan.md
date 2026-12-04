@@ -1,6 +1,7 @@
-# reference_ah AH-11 立项（拆卡版 v13）：冲突裁决时效窄修
+# reference_ah AH-11 立项（拆卡版 v14，K1 实施基线）：冲突裁决时效窄修
 
-> **状态：立项文档 v13（2026-12-04，十二轮评审后收口，待评审）。未过评审前不动生产代码。**
+> **状态：立项文档 v14（2026-12-05，十三轮评审后收口并冻结为 K1 实施基线）。**
+> 冻结声明：v14 为 K1 开工基线；评审残余 P2/P3 转为 K1 红灯测试项（TDD 暴露），不再单独出文档版本。
 > 本卡＝**K1 窄修**：未来/已过期事实不参与当前值裁决（普通 `record` + 状态机
 > `_supersedeStateTransition`），并统一 newest-state 读口径。**K1b（计划行载体/激活重校验/
 > 拒绝操作）移出 K2（建议 AH-13）**，本卡以已知限制诚实登记。查询面移出 AH-12（挂起）。
@@ -70,6 +71,17 @@
 | P2-7 前端 reason 无来源 | 2D 回执加 `reason`（defer/失败），前端详情读 `segments_applied/audit_ids/reason` |
 | P2-8 D-27 矩阵无内容 | §3.5 展开四行矩阵正文：record/状态机/a0/resolveConflict/指标 各自 on/off 行为 |
 
+## 0.5 第十三轮回执（v14，冻结）
+
+| 项 | 处置 |
+|---|---|
+| P1 now 与 recorded_at 不一致（record 过滤掉本笔自身） | §3.1：`upsertFact(..., recordedAt=now)`（新行 `recorded_at==now` 满足 `<=`），`effectiveFactIds` 显式保留本次写入 factId；a0 from 侧回退同 `now` |
+| P2 签名默认值致既有测试 TypeError | `record(subjectLabel, predicateTermId, tenantId="default", *, now=None, decision=None, auditSink=None)`；`now=None` 时内部取一次 `_instant`；18 处既有调用零改动 |
+| P2 defer 决策无入口 | `_judgeConflicts(request, now, decision)`；`record(..., decision=deferred)` 时 detect 后跳过成账（不调 insertConflict/_applySupersede）；`_supersedeStateTransition(..., decision)` 跳过 supersede；审计/指标单次 |
+| P2 #14a token 口径 | non-active 与 window-expired 统一抛 `ValueError("state_new_not_effective:<reason>")`（reason=non_active|window_expired）；2D/action 既有 400/ok=False 通道；#14a 断言含该前缀 |
+| P2 旧 #14 与计数 | §4 删旧单格 #14（仅留 #14a/#14b）；§8/§9 红格改为 1–11/13–15（#14b 为绿守卫） |
+| P2 §5 登记缺失 | §5 正文补 tie-break 五项与破坏面（bulk_load 整批回滚/dryRun 不判 a0、enterprise initialBulkLoad、MCP fact_submit ValueError 逃逸）；删除不实的 MCP ontology_admit/graph_bridge 窗口条目 |
+
 ## 1. 目标与非目标
 
 **目标**：当前值裁决与状态机写路径只以当前有效事实参与（future defer、window-expired
@@ -99,7 +111,7 @@ K1b（计划行载体/激活重校验/拒绝操作）→ K2。
 ### 3.1 单点有效过滤与 record 数据流
 
 `effectiveFactIds(factIds, *, now, tenantId)`：`currentFactWhere(now)` SQL 过滤，同租户、
-不按 agent。`record(subjectLabel, predicateTermId, tenantId, *, now, auditSink=None)`：**record 是主 supersede 路径**（conflict auto_resolved），`now` 由 `_judgeConflicts(request, now)` 透传、与 a0 同一值；defer 决策传入（defer 跳过成账）：`detect()` → 过滤 → `factsByIds` 复原 →
+不按 agent。`record(subjectLabel, predicateTermId, tenantId="default", *, now=None, decision=None, auditSink=None)`：**record 是主 supersede 路径**（conflict auto_resolved），`now` 由 `_judgeConflicts(request, now)` 透传、与 a0 同一值；**`upsertFact(..., recordedAt=now)` 使新行 `recorded_at==now`**（否则 record 过滤掉本笔自身）；`decision=deferred` 时 detect 后跳过成账；`now=None` 内部取一次 `_instant` 归一（既有 18 处调用零改动）：`detect()` → 过滤 → `factsByIds` 复原 →
 `len>=2 且 _hasValueDistinct` 才成账；否则跳过（§3.4）。四件只接 members；kind/severity
 按 members 重算；返回 dict 的 `member_fact_ids/cross_agent/subject_key` 重算；
 **`record` 不再产出 `temporal`**。返回形状保持 `List[Dict]`，`auditSink` 出参。
@@ -123,12 +135,12 @@ record 跳过成账、状态机跳过 supersede，activity/指标只记一次）
   `segmentsApplied` 带该段；2D 200/action ok=True 属**预期**（defer=预约成功；expired/
   non-active=失败，见 §3.4 统一语义表）；
 - **window-expired（status 仍 active）**：`valid_until` 非空且 `<= now` → **抛
-  `ValueError("state_new_not_effective")`**（复用 2D 400 / action ok=False+detail 通道；
+  `ValueError("state_new_not_effective:window_expired")`**（复用 2D 400 / action ok=False+detail 通道；
   判定期前置到 upsert 之前，不落半截事实；指标+activity 同记）；这是"计划已过期却
   仍想生效"的诚实错误；
 - **non-active**（status∈`superseded`/`retracted`/`expired`）→ **仍抛 `ValueError`**
-  （**仅三折/异 content 与 dupe 判定路径**；同 content 折回由 a0 按 dupe.status 判——
-  今日该路径静默成功是病，v12 修）；
+  （**仅三折/异 content 与 dupe 判定路径**；同 content 折回由 a0 按 dupe.status 判；
+  统一抛 `ValueError("state_new_not_effective:non_active")`——与 window-expired 同 token 前缀）；
 - 其余（当前有效）→ supersede 上限逻辑。
 
 **（b）newest-state 口径（P1-A）**：三处统一 `ORDER BY recorded_at DESC, rowid DESC`：
