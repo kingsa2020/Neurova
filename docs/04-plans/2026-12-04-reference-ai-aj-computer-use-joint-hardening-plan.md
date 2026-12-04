@@ -774,7 +774,7 @@ J10 ─ 独立
 | J3 | 本笔 | 2F（user_control 未进词表；未知活动被真实探测覆盖） | 10/10；相邻 75 passed + desktop control API 8 passed | 真机 GetLastInputInfo 连续采样 age 0–0.015s（会话持续有输入）→ user_control；grant 后 allowed(grant)；idle 路径用注入 11s 单测覆盖（本机无法静置 10s）；REST grant/revoke 已挂 | 灰度默认 off（显式 `NEUROVA_CU_USER_PRESENCE=1` 启用），避免存量 foreground A/B 变化；风险登记已记 |
 | J4 | 本笔 | 8F（`test_window_ops.py` 模块不存在；随后工具级 4F：MRO/type 构造、ambiguous/ref_not_found/suspected_noop 未接线） | 12/12；相邻 134 passed（policy projection / tool faces / param 白名单 / action_result 含新 route / schema-dispatch / capability ledger） | 真机 Notepad：launchExecutable 成功；窗口出现；activate confirmed；resize confirmed 且读回 (120,120,800,600)；进程已清理 | 新 route `win32`；launch 声明 arbitrary_command（高危档）/window_control 中档；多匹配不猜 |
 | J5 | 本笔 | 5F（`test_region_capture.py`：manager 无 all_screens、截图工具无 region、非法 region 未拒、OCR 不传 region、裁剪偏移缺失） | 5/5；相邻 49 passed（screen_ocr/screenshot_meta/downscale/param 白名单/工具面/schema 对账） | 真机：region(0,0,320,200) 截图尺寸精确 320×200；OCR 5 块，bbox 绝对坐标且落在区域内，space=screenshot_pixels_absolute | 现场读 Pillow 源码确认 bbox 需加虚拟屏 origin；OCR bbox 是 [l,t,w,h]，偏移只加 l/t（live-verify 抓出并修正） |
-| J6 | — | — | — | — | — |
+| J6 | 本笔 | 4F（`test_tree_metadata.py`：状态元数据/action 提示/词元合并/零面积过滤均缺失） | 4/4；相邻 40 passed（desktop_uia/depth honesty/coordinate chain） | 真机 Notepad 快照 72 元素全部带 action 提示、无截断；range/toggle/expand/selected/shortcut 与 CJK/Latin 合并由假控件单测覆盖（Notepad 无 word 节点，合并无缩减） | 零面积过滤默认 on（env 可关）；词元合并默认 off（opt-in，R7 先对照） |
 | J7 | — | — | — | — | — |
 | J8 | — | — | — | — | — |
 | J9 | — | — | — | — | — |

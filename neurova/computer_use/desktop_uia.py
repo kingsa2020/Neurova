@@ -38,6 +38,109 @@ DEFAULT_MAX_DEPTH = 32
 EFFECT_WITNESS_TIMEOUT_S = 0.4
 EFFECT_WITNESS_POLL_S = 0.1
 
+# ── J6：树元数据 / 词元合并 / 零面积过滤 ─────────────────────
+MERGE_WORD_NODES_ENV = "NEUROVA_CU_MERGE_WORD_NODES"
+TREE_AREA_FILTER_ENV = "NEUROVA_CU_TREE_AREA_FILTER"
+
+_TOGGLE_STATES = {0: "off", 1: "on", 2: "indeterminate"}
+_EXPAND_STATES = {0: "collapsed", 1: "expanded", 2: "partially_expanded"}
+
+
+def _envOn(name: str, default: bool) -> bool:
+    raw = os.environ.get(name, "").strip().lower()
+    if not raw:
+        return default
+    return raw in ("1", "true", "yes", "on")
+
+
+def _actionHint(role: str, patterns: Dict[str, Any]) -> str:
+    """role+pattern → 模型最可能的动作（唯一提示，不改变可投性）。"""
+    if patterns.get("settable"):
+        return "fill"
+    if role in ("slider", "spinner"):
+        return "slide"
+    if patterns.get("togglable"):
+        return "toggle"
+    if role in ("combobox", "listitem", "tabitem", "radio", "radiobutton"):
+        return "select"
+    if patterns.get("invokable") or patterns.get("legacy_default"):
+        return "click"
+    return ""
+
+
+def _mergeWordNodes(elements: typing.List[Dict[str, Any]]) -> typing.List[Dict[str, Any]]:
+    """同线相邻 text 词元合并（CJK 无空格、Latin 加空格；rect 取并集）。
+
+    Electron/Chromium 常把 CJK 每字报成一个 Word 节点；合并后一个文本段
+    一个可点节点，降低快照体积。默认由 env opt-in。
+    """
+    import unicodedata
+
+    def wide(char: str) -> bool:
+        return bool(char) and unicodedata.east_asian_width(char) in ("W", "F")
+
+    def rectOf(el: Dict[str, Any]):
+        rect = el.get("rect")
+        if isinstance(rect, (list, tuple)) and len(rect) == 4:
+            return tuple(int(v) for v in rect)
+        return None
+
+    merged: typing.List[Dict[str, Any]] = []
+    for element in elements:
+        if element.get("role") != "text":
+            merged.append(element)
+            continue
+        rect = rectOf(element)
+        name = str(element.get("name") or "")
+        if rect is None or not name:
+            merged.append(element)
+            continue
+        if merged:
+            prev = merged[-1]
+            prevRect = rectOf(prev)
+            prevName = str(prev.get("name") or "")
+            if prev.get("role") == "text" and prevRect is not None and prevName:
+                overlap = min(prevRect[1] + prevRect[3], rect[1] + rect[3]) - max(
+                    prevRect[1], rect[1]
+                )
+                height = min(prevRect[3], rect[3])
+                gap = rect[0] - (prevRect[0] + prevRect[2])
+                sameLine = height > 0 and overlap * 2 >= height
+                adjacent = rect[0] >= prevRect[0] and gap <= max(2, max(prevRect[3], rect[3]))
+                if sameLine and adjacent:
+                    joiner = "" if wide(prevName[-1]) or wide(name[0]) else " "
+                    merged[-1] = dict(prev)
+                    merged[-1]["name"] = prevName + joiner + name
+                    merged[-1]["rect"] = (
+                        min(prevRect[0], rect[0]),
+                        min(prevRect[1], rect[1]),
+                        max(prevRect[0] + prevRect[2], rect[0] + rect[2])
+                        - min(prevRect[0], rect[0]),
+                        max(prevRect[1] + prevRect[3], rect[1] + rect[3])
+                        - min(prevRect[1], rect[1]),
+                    )
+                    merged[-1]["merged_words"] = int(prev.get("merged_words") or 1) + 1
+                    continue
+        merged.append(element)
+    return merged
+
+
+def _keepTreeNode(element: Dict[str, Any]) -> bool:
+    """零面积且非交互/无名的容器默认剔除；env 可关（J6，默认 on）。"""
+    if not _envOn(TREE_AREA_FILTER_ENV, True):
+        return True
+    rect = element.get("rect")
+    if not isinstance(rect, (list, tuple)) or len(rect) != 4:
+        return True
+    if int(rect[2]) > 0 and int(rect[3]) > 0:
+        return True
+    if element.get("name"):
+        return True
+    return any(
+        bool(element.get(key))
+        for key in ("invokable", "settable", "togglable", "expandable", "legacy_default")
+    )
+
 # ── 卡 B：surface（菜单/popover/对话框）────────────────
 # 这些是独立顶层窗口，不属于目标窗口的控件树；按 hwnd 寻址才能观察/操作。
 SURFACE_KINDS = ("menu", "popover", "dialog", "any")
@@ -283,6 +386,10 @@ class DesktopUIAManager:
                 stored_elements, walk_stats = self._backend.walk(window, max_nodes, max_depth)
             except Exception as e:
                 return self._refused(f"控件树枚举失败: {e}", "backend_error")
+            # J6：零面积装饰容器默认剔除；CJK/Latin 词元合并默认 off（opt-in）。
+            stored_elements = [el for el in stored_elements if _keepTreeNode(el)]
+            if _envOn(MERGE_WORD_NODES_ENV, False):
+                stored_elements = _mergeWordNodes(stored_elements)
 
             depth_truncated = bool(walk_stats.get("depth_truncated"))
             observed_max_depth = int(walk_stats.get("observed_max_depth", 0))
@@ -1397,6 +1504,67 @@ class UiautomationBackend:
         except Exception:  # noqa: BLE001
             return 0
 
+    @staticmethod
+    def _actionHint(role: str, patterns: Dict[str, Any]) -> str:
+        return _actionHint(role, patterns)
+
+    @staticmethod
+    def _readRangeValuePattern(ctrl: Any) -> Optional[Dict[str, int]]:
+        try:
+            pattern = ctrl.GetRangeValuePattern()
+            if pattern is None:
+                return None
+            return {
+                "min": int(pattern.Minimum),
+                "max": int(pattern.Maximum),
+                "value": int(pattern.Value),
+            }
+        except Exception:  # noqa: BLE001 - pattern 不可用/读值失败不加键
+            return None
+
+    @staticmethod
+    def _readToggleState(ctrl: Any) -> Optional[str]:
+        try:
+            pattern = ctrl.GetTogglePattern()
+            if pattern is None:
+                return None
+            return _TOGGLE_STATES.get(int(pattern.ToggleState))
+        except Exception:  # noqa: BLE001
+            return None
+
+    @staticmethod
+    def _readExpandState(ctrl: Any) -> Optional[str]:
+        try:
+            pattern = ctrl.GetExpandCollapsePattern()
+            if pattern is None:
+                return None
+            return _EXPAND_STATES.get(int(pattern.ExpandCollapseState))
+        except Exception:  # noqa: BLE001
+            return None
+
+    @staticmethod
+    def _readSelected(ctrl: Any) -> Optional[bool]:
+        try:
+            pattern = ctrl.GetSelectionItemPattern()
+            if pattern is None:
+                return None
+            return bool(pattern.IsSelected)
+        except Exception:  # noqa: BLE001
+            return None
+
+    @staticmethod
+    def _readShortcut(ctrl: Any) -> Optional[str]:
+        for getter in ("AcceleratorKey", "GetAcceleratorKey"):
+            try:
+                value = getattr(ctrl, getter, None)
+                if callable(value):
+                    value = value()
+                if value:
+                    return str(value)
+            except Exception:  # noqa: BLE001 - 属性/方法读不到就试下一个
+                continue
+        return None
+
     def _element_info(self, ctrl: Any) -> Optional[Dict[str, Any]]:
         try:
             role = str(getattr(ctrl, "ControlTypeName", "") or "")
@@ -1451,6 +1619,25 @@ class UiautomationBackend:
                 table = self._readGridPattern(ctrl)
                 if table:
                     element["table"] = table
+            # J6：状态元数据（取不到就不加键，不臆造默认值）
+            rangeInfo = self._readRangeValuePattern(ctrl)
+            if rangeInfo:
+                element["range"] = rangeInfo
+            toggle = self._readToggleState(ctrl)
+            if toggle:
+                element["toggle"] = toggle
+            expand = self._readExpandState(ctrl)
+            if expand:
+                element["expand"] = expand
+            selected = self._readSelected(ctrl)
+            if selected is not None:
+                element["selected"] = selected
+            shortcut = self._readShortcut(ctrl)
+            if shortcut:
+                element["shortcut"] = shortcut
+            hint = self._actionHint(role, patterns)
+            if hint:
+                element["action"] = hint
             return element
         except Exception:
             return None
