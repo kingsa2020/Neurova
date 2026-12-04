@@ -195,6 +195,28 @@ class TestClampAndContract:
         assert out["matched"] is False and out.get("unverified_intervals", 0) >= 1
 
 
+class TestImmediateTimeoutFinalFrame:
+    """审计 2026-12-03 P1-01：首轮即超时时 final_png 不得引用未赋值的 cur。
+
+    timeoutMs 经 int() 归一后为 0（负值、0<timeout<1 的浮点都落这一档），
+    循环第一轮就进入超时分支；旧实现里 cur 只在第一次 sleep 之后赋值，
+    于是 direct 调用 UnboundLocalError，工具面得到未捕获异常而不是
+    "超时未匹配"的诚实结果。
+    """
+
+    def test_negative_timeout_returns_timeout_not_crash(self):
+        out = waitOnScreen(screenshotFn=lambda: RED, condition="changed",
+                           timeoutMs=-1, pollIntervalMs=50, sleepFn=lambda _: None)
+        assert out["matched"] is False and out.get("wait_timed_out") is True, out
+        assert out["final_png"] == RED
+
+    def test_sub_millisecond_timeout_returns_timeout_not_crash(self):
+        out = waitOnScreen(screenshotFn=lambda: RED, condition="changed",
+                           timeoutMs=0.4, pollIntervalMs=50, sleepFn=lambda _: None)
+        assert out["matched"] is False and out.get("wait_timed_out") is True, out
+        assert out["final_png"] == RED
+
+
 class TestToolRegistration:
     def test_tool_registered_everywhere(self):
         from neurova.builtin_tool_schemas import COMPUTER_SCHEMAS

@@ -96,6 +96,10 @@ def waitOnScreen(
     unverified = 0
     quietMs = 0.0
     prev = _cropRegion(screenshotFn(), region)
+    # 超时判断在循环体开头；首轮即超时（负值/亚毫秒 timeout 归一为 0）时
+    # cur 尚未赋值。基帧就是此刻画面，先钉住它——超时分支的"终帧"不外借
+    # 未初始化变量（审计 2026-12-03 P1-01）。
+    cur = prev
 
     while True:
         elapsedMs = (now() - startedAt) * 1000.0
