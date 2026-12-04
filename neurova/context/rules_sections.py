@@ -95,7 +95,7 @@ def build_computer_use_rules_section() -> str:
         "换算已内置（勿跑 reg query）；勿对同一区域反复截图空转\n"
         "- 快照会过期：窗口内容变化后旧 index/generation 失效；被拒就重新 "
         "computer_dom_snapshot，勿复用旧序号\n"
-        "- 完成前先核验：宣布前先 computer_verify 核对目标态（computer_status."
+        "- 完成前先核验：宣布前先 computer_verify 截屏核对目标态（computer_status."
         "unverified_actions>0 时在 resolves 列出被清账动作）；未经核验不得宣布完成\n"
         "- 敏感禁区：涉支付/转账/删号/对外发消息等不可逆或对外可见操作，"
         "先征得同意再执行\n"

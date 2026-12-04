@@ -66,6 +66,9 @@ EXPECTED_MEMBERS = LEGACY_MEMBERS | {"computer_click_mark"} | {
 } | {
     # P0-1/P0-2：OCR 文本点击与备选重试都改变共享桌面画面
     "computer_click_text", "computer_retry_alternative",
+} | {
+    # J4：launch（可能抢焦点）/窗口控制（置前/改尺寸）都改变共享桌面画面
+    "computer_launch_app", "computer_window_control",
 }
 
 

@@ -1393,6 +1393,7 @@ class ComputerToolsMixin:
                       evidence=["delivery_ack"], retry="reobserve"),
         )
         await self._emit_computer_event("computer_launch_app", params, result)
+        await self._emit_action_refreshed_screenshot("computer_launch_app", params, result)
         return result
 
     async def _execute_computer_window_control(self, params: Dict) -> Dict:
@@ -1537,6 +1538,9 @@ class ComputerToolsMixin:
                       "warning": outcome.get("reason")}
             _ar.attach(result, _ar.unverifiable("win32", "not_applicable"))
         await self._emit_computer_event("computer_window_control", params, result)
+        await self._emit_action_refreshed_screenshot(
+            "computer_window_control", params, result
+        )
         return result
 
     async def _execute_computer_clipboard_get(self, params: Dict) -> Dict:

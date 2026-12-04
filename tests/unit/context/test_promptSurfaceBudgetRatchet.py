@@ -81,6 +81,13 @@ WAIVERS = {
     "tools_description": "同上（J 批 6 个新 computer_* 工具，+91 字符）",
     "total_always_on_chars": "同上（tools +91、rules -7，净 +84）",
     "rules_sections": "同上（规则段净 -7：完成核验条改写，未升）",
+    "J批-J10-2026-12-04":
+        "J10 剪贴板读写新增 2 个内置工具（clipboard_get 只读/clipboard_set 写后读回）"
+        "实测 +224 字符（tools 17294→17518）；规则段补「截屏核对」字样 +2（1433→1435，"
+        "保 C3-2 case 咬合）。等量旧文案清理开项在台账继续挂着，不冒充已完成。",
+    "tools_description": "同上（J10 剪贴板双工具，+224 字符）",
+    "total_always_on_chars": "同上（tools +224、rules +2）",
+    "rules_sections": "同上（补 C3-2 咬合字样 +2）",
 }
 
 

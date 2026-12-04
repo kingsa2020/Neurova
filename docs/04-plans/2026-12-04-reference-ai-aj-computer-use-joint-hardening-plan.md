@@ -781,3 +781,10 @@ J10 ─ 独立
 | J10 | 本笔 | 7F（`test_clipboard_tools.py`：_getClipboardText/两工具/注册/策略钉住均缺失） | 7/7；相邻 133 passed（policy projection/tool faces/param 白名单/action_result/schema-dispatch/capability ledger） | 真机 Win32 剪贴板：set→get 回读一致（confirmed+value_readback）；5000 字符截断标记；空串清空 | 写入器复用既有实现（R6 不重写 64 位 argtypes）；读工具只读档、写工具中档 |
 
 > 实施时把每卡的实测输出原文补进本表；未补＝未完成（R4）。
+
+**收尾全量回归（2026-12-04）**：`tests/unit/computer_use` + `tests/unit/benchmark`
++ `tests/unit/evals` + journal/retry/schema-ratchet/rules + `tests/e2e/cua_sim`
+合计 **1540 passed、1 failed、2 skipped**。唯一失败
+`test_target_generation.py::TestManagerTargetPassthrough::test_manager_target_ops_passthrough`
+在批前基线 `146574d2e` 的临时 worktree 上**同跑同红**（guardrail 复核需 LLM key，
+本机无 key → 导航被拒），属预存环境失败，非本批新增（A/B 零新增成立）。

@@ -77,6 +77,7 @@ class ExplodingWalkBackend:
 
 
 def test_manager_rebuilds_after_five_failures(monkeypatch):
+    desktop_uia.reset_desktop_uia_manager()  # 隔离：清掉其他用例留下的单例
     created = []
 
     def fake_create():
