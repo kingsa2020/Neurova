@@ -227,6 +227,31 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
             "required": ["action"],
         },
     },
+    "computer_clipboard_get": {
+        # 并行能力声明：只读全局剪贴板（不注入输入；剪贴板是全局单例故不可并行）。
+        "capability": {"readOnly": True, "concurrentSafe": False, "writeScopes": ("none",)},
+        "description": "【剪贴板读取】读系统剪贴板文本（CF_UNICODETEXT）。用于核对 computer_paste/computer_clipboard_set 写入的内容、或读取用户复制的文本；可能含敏感内容，仅用于当前任务勿回显隐私。非文本内容（文件/图片）返回空串。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "max_chars": {"type": "integer",
+                              "description": "可选。返回文本上限（默认 4096，上限 65536）；超出截断并标记 truncated"},
+            },
+            "required": [],
+        },
+    },
+    "computer_clipboard_set": {
+        # 执行语义声明：写全局剪贴板（共享宿主状态，不改焦点/不注入输入）。
+        "capability": {"readOnly": False, "concurrentSafe": False, "writeScopes": ("shared",)},
+        "description": "【剪贴板写入】写系统剪贴板文本并读回校验（一致→confirmed，被覆盖→suspected_noop）。用于先备内容再 computer_paste、或给用户/其他应用备文本；写剪贴板会覆盖用户当前内容，谨慎使用。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "要写入的文本（空串=清空剪贴板）"},
+            },
+            "required": ["text"],
+        },
+    },
     "computer_key": {
         # 执行语义声明：改变共享桌面的画面（全局键盘）⇒ 动作后补拍有意义。
         "interactive_desktop": True,

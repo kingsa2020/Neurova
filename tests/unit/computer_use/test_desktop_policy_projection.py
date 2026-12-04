@@ -67,6 +67,9 @@ PINNED_DECISIONS = {
     "computer_action_status": ("proceed", "proceed", "proceed", "proceed"),
     # J3：控制态只读，各档放行
     "computer_status": ("proceed", "proceed", "proceed", "proceed"),
+    # J10：剪贴板读取是只读全局资源，各档放行；写入与桌面突变同档
+    "computer_clipboard_get": ("proceed", "proceed", "proceed", "proceed"),
+    "computer_clipboard_set": ("proceed", "require_sandbox", "require_approval", "require_sandbox"),
     # P1-2：远程会话寻址是绑定/归还操作，不直接产生桌面变更；各档放行
     "computer_remote_open": ("proceed", "proceed", "proceed", "proceed"),
     "computer_remote_list": ("proceed", "proceed", "proceed", "proceed"),
@@ -236,6 +239,8 @@ class TestMembersMatchDeclarationSurface:
             "computer_action_status",
             # J3：桌面控制态只读（暂停/租约/在场/授权）
             "computer_status",
+            # J10：剪贴板读取（只读全局剪贴板，不注入输入）
+            "computer_clipboard_get",
             # P1-2：远程会话显式寻址（绑定/切换/归还，不直接改桌面）
             "computer_remote_open",
             "computer_remote_list",

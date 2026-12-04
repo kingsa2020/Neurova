@@ -41,6 +41,8 @@ COMPUTER_USE_TOOLS = frozenset(
         "computer_status",
         "computer_launch_app",
         "computer_window_control",
+        "computer_clipboard_get",
+        "computer_clipboard_set",
         "computer_remote_open",
         "computer_remote_list",
         "computer_remote_select",
@@ -165,6 +167,8 @@ _COMPUTER_TOOL_PARAM_KEYS: Dict[str, frozenset] = {
     "computer_status": frozenset(),
     "computer_launch_app": frozenset({"name", "executable", "args", "cwd"}),
     "computer_window_control": frozenset({"action", "window_title", "hwnd", "rect"}),
+    "computer_clipboard_get": frozenset({"max_chars"}),
+    "computer_clipboard_set": frozenset({"text"}),
     "computer_verify": frozenset({"conditions", "window_title", "timeout_ms",
                                   "poll_interval_ms", "resolves"}),
     "computer_retry_alternative": frozenset({"attempts", "success_conditions", "verify_timeout_ms"}),
@@ -1533,6 +1537,61 @@ class ComputerToolsMixin:
                       "warning": outcome.get("reason")}
             _ar.attach(result, _ar.unverifiable("win32", "not_applicable"))
         await self._emit_computer_event("computer_window_control", params, result)
+        return result
+
+    async def _execute_computer_clipboard_get(self, params: Dict) -> Dict:
+        """读取剪贴板文本（J10；CF_UNICODETEXT；截断如实标记）。"""
+        from neurova.computer_use import get_computer_use_manager
+
+        try:
+            maxChars = max(1, min(int(params.get("max_chars") or 4096), 65536))
+        except (TypeError, ValueError):
+            result = {"success": False, "error": "max_chars 须为整数", "code": "missing_params"}
+            await self._emit_computer_event("computer_clipboard_get", params, result)
+            return result
+        manager = get_computer_use_manager()
+        text = await asyncio.to_thread(manager._getClipboardText)
+        truncated = len(text) > maxChars
+        if truncated:
+            text = text[:maxChars]
+        result = {
+            "success": True,
+            "text": text,
+            "length": len(text),
+            "truncated": truncated,
+            "note": "剪贴板可能含敏感内容；仅用于当前任务，勿回显隐私",
+        }
+        await self._emit_computer_event("computer_clipboard_get", params, result)
+        return result
+
+    async def _execute_computer_clipboard_set(self, params: Dict) -> Dict:
+        """写剪贴板文本（J10）：写后读回校验，confirmed/suspected_noop 如实分档。"""
+        from neurova.computer_use import action_result as _ar, get_computer_use_manager
+
+        text = params.get("text")
+        if not isinstance(text, str):
+            result = {"success": False, "error": "缺少 text（须为字符串）",
+                      "code": "missing_params"}
+            _ar.attach(result, _ar.refused("win32", "missing_params"))
+            await self._emit_computer_event("computer_clipboard_set", params, result)
+            return result
+        manager = get_computer_use_manager()
+        wrote = await asyncio.to_thread(manager._setClipboardText, text)
+        if not wrote:
+            result = {"success": False,
+                      "error": "剪贴板写入失败（被占用/GlobalAlloc 失败）",
+                      "code": "backend_error"}
+            _ar.attach(result, _ar.refused("win32", "backend_error"))
+            await self._emit_computer_event("computer_clipboard_set", params, result)
+            return result
+        readback = await asyncio.to_thread(manager._getClipboardText)
+        result = {"success": True, "length": len(text)}
+        if readback == text:
+            _ar.attach(result, _ar.confirmed("win32", "not_applicable", ["value_readback"]))
+        else:
+            result["warning"] = "写后读回不一致（内容可能被其他进程覆盖）"
+            _ar.attach(result, _ar.suspected_noop("win32", "not_applicable"))
+        await self._emit_computer_event("computer_clipboard_set", params, result)
         return result
 
     async def _execute_computer_click_element(self, params: Dict) -> Dict:
