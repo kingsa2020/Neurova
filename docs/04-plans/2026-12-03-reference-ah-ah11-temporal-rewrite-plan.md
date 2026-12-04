@@ -1,6 +1,6 @@
-# reference_ah AH-11 立项（拆卡版 v9）：冲突裁决时效窄修
+# reference_ah AH-11 立项（拆卡版 v11）：冲突裁决时效窄修
 
-> **状态：立项文档 v10（2026-12-04，九轮评审后收口，待评审）。未过评审前不动生产代码。**
+> **状态：立项文档 v11（2026-12-04，十轮评审后收口，待评审）。未过评审前不动生产代码。**
 > 本卡＝**K1 窄修**：未来/已过期事实不参与当前值裁决（普通 `record` + 状态机
 > `_supersedeStateTransition`），并统一 newest-state 读口径。**K1b（计划行载体/激活重校验/
 > 拒绝操作）移出 K2（建议 AH-13）**，本卡以已知限制诚实登记。查询面移出 AH-12（挂起）。
@@ -30,6 +30,18 @@
 | P2-4 expired 拒写留半截 | 判定期前置到 upsert 前（has_state+expired → 先拒，不落行） |
 | P2-5 R5 同根因 | 登记 `narrativeFactForEntry`/`activeNarrativeFact`/`latestFactsByPredicate`/`searchableFacts` 的 tie-break 不一致为后续（§5），本卡不改 |
 | P3 | 0-index 改十四格；D-27 文案补 `ontologyStatic.ts:11`、`defaultOffFlags` 注释、`knowledge_observability`；删 `state_old_not_effective` 死标签；恢复 detect/record 共用 `_hasValueDistinct` 表述；A/B 写"7 文件 55 项基线"；D-27 单点谓词 `temporalConflictWindowMode()` 供三处读取 |
+
+## 0.2 第十轮回执（v11）
+
+| 项 | 处置 |
+|---|---|
+| P1 判定期落点缺失 + content-key 折回绕过 | **落点写死**：前置检查放 `admission.py:374-399`（`_resolveSubject` 后、`upsertFact` 前，且早于 `_judgeConflicts:424`），复用 `validation._stateTransitionFindings` 的 has_state+状态机守卫；**content-key 折回分支 `:342-362` 同样判定**（用 `dupe["subject_key"]` 查状态机当前值）；scope 限 `predicate=="has_state"` 且主体挂状态机；#14a 因此可 4xx（content-key 折回也拦） |
+| P2-1 expired 作用域 | §3.2a0：仅 has_state+状态机主体；R5 补生产者 `tkg_module:114`、`enterprise/registry.py:382`、`state_event_bridge.py:129-146`（均在咽喉内，前置检查统一覆盖，逐项标"改/登记"） |
+| P2-2 defer 不可观测 | §3.4：2D 回执加 `segments_applied`、action `state_change` 加 `reason/segments`；defer=成功预约（200/ok=True 带 `state_transition_deferred`），expired/non-active=400/ok=False 带 detail |
+| P2-3 audit_ids 零读者 | §3.4：2D `audit_ids` + **前端接线**（`NeurUI/src/api/modules/knowledge.ts:820` 类型补 `audit_ids?: string[]`、`GraphWorkbenchPage.vue` 详情显示）；不靠"外部读点"空话 |
+| P2-4 §8.1 计数不实 | 本次用多行精确替换（原文跨两行"由 9 项扩为"+"13 项"）改为 14 |
+| P2-5 #14 拆分/路径依赖 | §4：#14a 红格=同 content 折回（A→B→retract B→重写 A，钉 content/qualifier）；#14b 绿守卫=三折且环状状态机合法迁移到 superseded（今天已 ValueError）；文字限定各路径 |
+| P3 | 标题 v11；删 `state_old_not_effective`；A/B 写"7 文件 55 项"；D-27 补 `ontologyStatic.ts:11` 与三处读取（record/状态机/resolveConflict）；§3.4 与 §3.2a defer 矛盾统一；§6 改"4xx detail/action detail"；§3.2a 判据注明复用 `_instant`+`currentFactWhere` 同表达式 |
 
 ## 1. 目标与非目标
 
