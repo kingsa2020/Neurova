@@ -26,7 +26,6 @@ from neurova.channels.runner_protocol import (
     DependencyAuditError,
     buildHello,
     readFrame,
-    runDependencyAudit,
     writeFrame,
 )
 from neurova.channels.runner_spec import LaunchSpec, defaultSourceRevision
@@ -72,12 +71,13 @@ def runnerMain(spec: LaunchSpec) -> int:
     if spec.entrypoint != "builtin:echo":
         _channelConfigFromSpec(spec)
 
-    # 1) 依赖审计（先于加载任何渠道依赖——审计失败的子进程不应已把重模块拉起来）
-    audit = runDependencyAudit(spec.required_deps)
-    # 2) 握手 hello（源码版本带子进程**实测**值，供宿主与规格核对）
+    # 1) 握手 hello：buildHello 内部执行依赖审计并随帧回带——审计先于
+    # 加载任何渠道依赖（审计失败的子进程不应已把重模块拉起来）。此处不再
+    # 预跑一次：旧代码把结果赋给 audit 后从不使用，同一次审计白跑两遍
+    # （审计 2026-12-03 §6.4）。
     out.send(buildHello(spec, os.getpid(), defaultSourceRevision()))
 
-    # 3) 等宿主 ready
+    # 2) 等宿主 ready
     first = readFrame(stdin)
     if first.get("op") != "ready":
         # 宿主拒绝（审计未过/版本不符）——如实退出，不假装服务
