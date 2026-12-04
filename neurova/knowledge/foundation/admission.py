@@ -523,6 +523,20 @@ class KnowledgeAdmissionGate:
         if machine is None or not machine.get("enabled"):
             return []
         superseded: List[str] = []
+        # AH-11：未来新状态（valid_from>now）只落计划行，不取代当前状态（D-27 on）
+        from .conflict_judge import temporalConflictWindowMode
+
+        if temporalConflictWindowMode() == "on":
+            from .knowledge_facts import _now
+
+            with self._store._lock:
+                newRow = self._store._conn.execute(
+                    "SELECT valid_from, recorded_at FROM knowledge_facts"
+                    " WHERE fact_id = ?", (factId,)).fetchone()
+            if newRow is not None:
+                start = str(newRow["valid_from"] or newRow["recorded_at"] or "")
+                if start and start > _now():
+                    return ["state_transition_deferred"]
         for old in self._store.factsForSubject(subjectKey):
             if str(old.get("predicate_term_id")) != "has_state" \
                     or str(old.get("status")) != "active" \

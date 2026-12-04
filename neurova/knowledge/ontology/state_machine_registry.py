@@ -165,14 +165,16 @@ class StateMachineRegistry:
 
     def currentState(self, agentId: str, subjectKey: str,
                      tenantId: str = "default") -> str:
-        """主体当前 active has_state 值（cardinality=1 ⇒ 至多一条；空＝无当前状态）。"""
-        facts = self._store.factsForSubject(subjectKey)
-        for fact in facts:
-            if str(fact.get("predicate_term_id")) == _HAS_STATE_PREDICATE \
-                    and str(fact.get("status")) == "active" \
-                    and str(fact.get("agent_id")) == str(agentId):
-                return str(fact.get("object_term") or "")
-        return ""
+        """主体当前 active has_state 值（取最新写入；空＝无当前状态）。"""
+        currentClause, currentParams = self._store.currentFactWhere()
+        with self._store._lock:
+            row = self._store._conn.execute(
+                "SELECT object_term FROM knowledge_facts WHERE agent_id = ?"
+                " AND subject_key = ? AND predicate_term_id = ? AND %s"
+                " ORDER BY recorded_at DESC, rowid DESC LIMIT 1" % currentClause,
+                (agentId, subjectKey, _HAS_STATE_PREDICATE,
+                 *currentParams)).fetchone()
+        return str(row["object_term"]) if row is not None else ""
 
     @staticmethod
     def _hydrate(row: Any) -> Dict[str, Any]:

@@ -161,7 +161,7 @@ async def executeAction(action: Dict[str, Any], params: Dict[str, Any],
                     " JOIN knowledge_subjects s2 ON s2.subject_key = f.subject_key"
                     " WHERE s2.agent_id = ? AND s2.canonical_label = ?"
                     " AND f.predicate_term_id = ? AND f.agent_id = ?"
-                    " AND %s AND %s ORDER BY f.recorded_at DESC LIMIT 1"
+                    " AND %s AND %s ORDER BY f.recorded_at DESC, f.rowid DESC LIMIT 1"
                     % (currentClause, factTenantClause),
                     (agentId, subjectLabel, _HAS_STATE_PREDICATE, agentId,
                      *currentParams, *factTenantParams)).fetchone()

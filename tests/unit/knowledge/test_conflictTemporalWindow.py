@@ -135,3 +135,42 @@ def test_switchDefaultOnAndOff(monkeypatch):
     assert temporalConflictWindowMode() == "off"
     monkeypatch.setenv("NEUROVA_ONTOLOGY_TEMPORAL_CONFLICT_WINDOW", "bogus")
     assert temporalConflictWindowMode() == "on"
+
+def _machineFixture(store):
+    from neurova.knowledge.ontology.state_machine_registry import StateMachineRegistry
+    from neurova.knowledge.ontology.term_registry import OntologyTermRegistry
+
+    reg = OntologyTermRegistry(store)
+    reg.register("Order", "concept", label="订单", tenantId=TENANT)
+    sm = StateMachineRegistry(store)
+    sm.register("Order", tenantId=TENANT, states=["created", "paid", "shipped"],
+                transitions=[{"from": "created", "to": "paid"},
+                             {"from": "paid", "to": "shipped"}],
+                initialState="created")
+    key = store.upsertSubject(AGENT, "订单M", typeTermId="Order", tenantId=TENANT)
+    return sm, key
+
+
+def test_stateFutureDefersWithoutSupersede(store):
+    """has_state 未来新状态只落计划行（deferred），不取代当前状态（D-27 on）。"""
+    _sm, _key = _machineFixture(store)
+    current = _admit(store, "订单M", "has_state", "created",
+                     validFrom=_iso(-1)).factId
+    receipt = _admit(store, "订单M", "has_state", "paid",
+                     validFrom=_iso(0, 1))
+    assert "state_transition_deferred" in (receipt.segmentsApplied or []),         "未来状态迁移必须标记 deferred（今天红：直接 supersede 且无段）"
+    assert _status(store, current) == "active",         "当前状态不得被未来计划取代（今天红：被 supersede）"
+
+
+def test_currentStateReturnsNewest(store):
+    """双当前 has_state 行时 currentState 取最新写入（recorded_at DESC）。"""
+    from neurova.knowledge.ontology.state_machine_registry import StateMachineRegistry
+
+    key = store.upsertSubject(AGENT, "订单N", tenantId=TENANT)
+    store.upsertFact(AGENT, key, "has_state", "created", "订单N 状态 created",
+                     recordedAt=_iso(-0.01), tenantId=TENANT)
+    store.upsertFact(AGENT, key, "has_state", "paid", "订单N 状态 paid",
+                     recordedAt=_iso(-0.005), tenantId=TENANT)
+    sm = StateMachineRegistry(store)
+    assert sm.currentState(AGENT, key, tenantId=TENANT) == "paid",         "currentState 必须取最新写入（今天红：取插入序第一行 created）"
+
