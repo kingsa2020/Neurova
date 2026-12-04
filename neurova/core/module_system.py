@@ -96,7 +96,15 @@ class Module(ABC):
         return self._state
 
     def _log(self, level: str, message: str, **kwargs) -> None:
-        """记录日志"""
+        """记录日志。
+
+        level 允许日志级别枚举：归一为方法名后交给 getattr。此前仓内并存
+        两份 LogLevel，调用方传 IntEnum 时 getattr 直接抛
+        ``TypeError: attribute name must be string``，又被 initialize/start
+        吞成 ModuleState.ERROR（审计 2026-12-03 P2-01）。
+        """
+        if not isinstance(level, str):
+            level = str(getattr(level, "name", "info")).lower()
         log_func = getattr(self._logger, level, self._logger.info)
         log_func(f"[{self.name}] {message}", **kwargs)
 

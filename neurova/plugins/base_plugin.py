@@ -281,7 +281,10 @@ class BasePlugin(StateValuesStore, ABC):
             level: 日志级别
             message: 日志消息
         """
-        self._logger.log(level.value, message, **kwargs)
+        # stdlib Logger.log() 只吃 int；LogLevel 是字符串枚举，直接传
+        # level.value 会 TypeError（与 Module._log 同根因，审计 2026-12-03 P2-01）。
+        log_func = getattr(self._logger, str(getattr(level, "value", level)).lower(), self._logger.info)
+        log_func(message, **kwargs)
 
     def log_info(self, message: str, **kwargs) -> None:
         """记录信息日志"""
