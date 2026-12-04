@@ -64,6 +64,15 @@
       "tools_description": 17203,
       "total_always_on_chars": 18643,
       "waiver": "蜂群协议-2026-11-15"
+    },
+    {
+      "phase": "J批-computer-use-2026-12-04",
+      "date": "2026-12-04",
+      "description": "computer_use 联合加固批新增 6 个内置工具（action_status/status/launch_app/window_control + screenshot/OCR 族 region 与 verify resolves 参数），描述按提示面纪律撰写，实测 +84 字符（tools 17203→17294，total 18643→18727；rules 1440→1433 净 -7）。按 P3-14 同款纪律如实登记；等量旧文案清理开项在台账继续挂着，不冒充已完成。",
+      "rules_sections": 1433,
+      "tools_description": 17294,
+      "total_always_on_chars": 18727,
+      "waiver": "J批-computer-use-2026-12-04"
     }
   ]
 }

@@ -455,7 +455,7 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
     },
     "computer_verify": {
         "capability": {"readOnly": True, "concurrentSafe": True, "writeScopes": ("shared",)},
-        "description": "【动作后验证】按条件轮询到超时：OCR 文本出现/消失/完全匹配、窗口标题包含/相等、语义控件存在。返回 allPassed 与逐条件结果；allPassed=false 时按 detail 决定下一步。文本条件依赖 OCR，OCR 不可用时如实报 ocr_unavailable，不假装通过。",
+        "description": "【动作后验证】按条件轮询到超时：OCR 文本出现/消失/完全匹配、窗口标题包含/相等、语义控件存在。返回 allPassed 与逐条件结果；allPassed=false 时按 detail 决定下一步。allPassed=true 且传 resolves 时清除这些 action_id 的未核实记录（完成前清账）。文本条件依赖 OCR，OCR 不可用时如实报 ocr_unavailable，不假装通过。",
         "parameters": {
             "type": "object",
             "properties": {
@@ -481,6 +481,11 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
                 "window_title": {"type": "string", "description": "可选。element_present 的快照窗口标题；缺省前台窗口"},
                 "timeout_ms": {"type": "integer", "description": "最长验证毫秒（默认 3000，上限 25000）"},
                 "poll_interval_ms": {"type": "integer", "description": "轮询间隔毫秒（默认 300，下限 100）"},
+                "resolves": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "可选。allPassed=true 时要清除的未核实动作标识（action_id 或 computer_status.unverified_recent[].key）",
+                },
             },
             "required": ["conditions"],
         },

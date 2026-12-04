@@ -129,7 +129,12 @@ class ComputerInsightToolsMixin:
     async def _execute_computer_status(self, params: Dict) -> Dict:
         """桌面控制态只读读面（J3）：暂停/租约/用户在场/前台授权。"""
         from neurova.auth.user_group_model import currentUserTenantId
-        from neurova.computer_use import delivery_policy, desktop_pause, foreground_lease
+        from neurova.computer_use import (
+            delivery_policy,
+            desktop_pause,
+            foreground_lease,
+            verification_ledger,
+        )
 
         user, _agent = self._identityForAudit()
         if not user:
@@ -147,6 +152,10 @@ class ComputerInsightToolsMixin:
             "paused_detail": desktop_pause.pausedDetail(tenant, session),
             "foreground_lease_owner": foreground_lease.currentOwner(),
             "presence": delivery_policy.status(tenant, session),
+            "unverified_actions": verification_ledger.count(tenant, session),
+            "unverified_recent": verification_ledger.listEntries(
+                tenant, session, limit=5
+            ),
         }
 
     async def _execute_computer_action_status(self, params: Dict) -> Dict:

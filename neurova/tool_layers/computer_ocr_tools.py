@@ -515,6 +515,26 @@ class ComputerOcrToolsMixin:
             )
         except Exception as exc:  # noqa: BLE001 - 验证失败按结构化错误返回
             result = {"success": False, "error": f"验证执行失败: {exc}", "code": "backend_error"}
+        resolves = params.get("resolves")
+        if isinstance(resolves, list) and resolves:
+            try:
+                from neurova.auth.user_group_model import currentUserTenantId
+                from neurova.computer_use import verification_ledger
+
+                tenant = str(currentUserTenantId() or "")
+                session = str(
+                    getattr(getattr(self, "_agent", None), "current_session_id", "") or ""
+                )
+                if result.get("allPassed"):
+                    result["resolved_actions"] = verification_ledger.resolveActions(
+                        tenant, session, [str(item) for item in resolves]
+                    )
+                else:
+                    result["unverified_remaining"] = verification_ledger.count(
+                        tenant, session
+                    )
+            except Exception:  # noqa: BLE001 - 清账失败不改变验证结论
+                logger.debug("未核实动作清账失败（忽略）", exc_info=True)
         await self._emit_computer_event("computer_verify", params, result)
         return result
 

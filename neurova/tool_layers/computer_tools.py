@@ -165,7 +165,8 @@ _COMPUTER_TOOL_PARAM_KEYS: Dict[str, frozenset] = {
     "computer_status": frozenset(),
     "computer_launch_app": frozenset({"name", "executable", "args", "cwd"}),
     "computer_window_control": frozenset({"action", "window_title", "hwnd", "rect"}),
-    "computer_verify": frozenset({"conditions", "window_title", "timeout_ms", "poll_interval_ms"}),
+    "computer_verify": frozenset({"conditions", "window_title", "timeout_ms",
+                                  "poll_interval_ms", "resolves"}),
     "computer_retry_alternative": frozenset({"attempts", "success_conditions", "verify_timeout_ms"}),
     "computer_history": frozenset({"tool", "agent_id", "session_id", "since_seconds",
                                     "success", "needs_human", "limit"}),
@@ -1949,6 +1950,25 @@ class ComputerToolsMixin:
         session_id = getattr(self._agent, "current_session_id", None)
         if not session_id:
             return
+        # J7：未核实动作索引——只记账不评判；完成前由 computer_status /
+        # computer_verify(resolves=...) 消费。effect 白名单在 ledger 内。
+        if isinstance(result, dict):
+            actionResult = result.get("action_result")
+            if isinstance(actionResult, dict):
+                try:
+                    from neurova.auth.user_group_model import currentUserTenantId
+                    from neurova.computer_use import verification_ledger
+
+                    verification_ledger.record(
+                        str(currentUserTenantId() or ""),
+                        str(session_id),
+                        tool=tool_name,
+                        actionResult=actionResult,
+                        actionId=str(result.get("action_id") or ""),
+                        target=describe_computer_action(tool_name, params),
+                    )
+                except Exception:  # noqa: BLE001 - 索引失败不改变工具结果
+                    logger.debug("未核实动作索引写入失败（忽略）", exc_info=True)
         try:
             from neurova.sync.session_sync_manager import (
                 EventType,

@@ -74,6 +74,13 @@ WAIVERS = {
         "件衔接）实测 +446 字符；等量旧文案清理开项在台账继续挂着，不冒充已完成。",
     "tools_description": "同上（工具数 115 → 118：+3 蜂群面工具，+446 字符）",
     "total_always_on_chars": "同上（tools_description +446）",
+    "J批-computer-use-2026-12-04":
+        "computer_use 联合加固批新增 6 个内置工具（action_status/status/launch_app/"
+        "window_control + screenshot/OCR 族 region 与 verify resolves 参数）实测 +84 字符"
+        "（tools 17203→17294；rules 净 -7）；等量旧文案清理开项在台账继续挂着，不冒充已完成。",
+    "tools_description": "同上（J 批 6 个新 computer_* 工具，+91 字符）",
+    "total_always_on_chars": "同上（tools +91、rules -7，净 +84）",
+    "rules_sections": "同上（规则段净 -7：完成核验条改写，未升）",
 }
 
 
