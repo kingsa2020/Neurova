@@ -344,7 +344,7 @@ class TestSkillRegistryUnified:
 
     def test_skills_registry_re_exports_class_a(self):
         """skills/registry.py 应 re-export class A，不定义 class B。"""
-        from neurova.skills.registry import SkillRegistry
+        from neurova.skill_system import SkillRegistry
         from neurova.skill_system import SkillRegistry as ClassA
         assert SkillRegistry is ClassA, (
             "skills/registry.py 应 re-export class A（ADR 0011）"

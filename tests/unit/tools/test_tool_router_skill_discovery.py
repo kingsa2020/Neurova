@@ -21,7 +21,7 @@ from neurova.tool_layers.tool_router import ToolRouter, _SkillToolProxy
 def test_discover_skill_tools_returns_skills_from_registry():
     """P1.1.1: _discover_skill_tools 应从 SkillRegistry 发现 skill 工具，不再静默失败"""
     from neurova.skills import get_skill_registry
-    from neurova.skills.registry import SkillRegistry
+    from neurova.skill_system import SkillRegistry
 
     # 重置单例，确保干净状态
     try:

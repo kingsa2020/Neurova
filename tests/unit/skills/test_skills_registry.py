@@ -1,63 +1,17 @@
-"""SkillRegistry 相关 dataclass & 注册基础测试。
+"""SkillRegistry 注册基础行为测试（对齐 class A）。
 
-原测试面向已废弃的 class B SkillRegistry 完整功能（单例 _instance、register_startup_hook/
-register_shutdown_hook/register_control_command/execute_*_hooks/execute_control_command/
-unregister_hooks_for_skill）。这些功能在 ADR 0011 的 class A 中已不存在。
-
-保留部分：
-- HookRegistration / ControlCommandRegistration dataclass（仍在 neurova.skills.registry）
-- SkillRegistry 注册基础行为（对齐 class A）
-
-删除部分：
-- 单例（class A 无 _instance）
-- hooks / control commands（功能废弃且零生产调用）
+原测试面向已废弃的 class B SkillRegistry（单例/hooks/control commands）。
+ADR 0011 收口后，本文件只保留规范实现（neurova.skill_system.SkillRegistry）
+的注册基础行为；旧垫片 neurova.skills.registry 及其两个零消费 dataclass 已随
+2026-12-03 审计 D-04 整体退役。
 """
 
 from threading import Thread
 
-from neurova.skills.registry import ControlCommandRegistration, HookRegistration
 from neurova.skill_system import SkillRegistry
 from neurova.skills.models import SkillManifest
 
-
 # --- HookRegistration / ControlCommandRegistration dataclass ---
-
-class TestHookRegistration:
-    def test_create(self):
-        def cb():
-            return "ok"
-
-        h = HookRegistration("skill-1", "on_init", cb)
-        assert h.skill_id == "skill-1"
-        assert h.hook_name == "on_init"
-        assert h.callback is cb
-
-    def test_default_priority(self):
-        h = HookRegistration("s", "on_init", lambda: None)
-        assert h.priority == 100
-
-    def test_custom_priority(self):
-        h = HookRegistration("s", "on_init", lambda: None, priority=5)
-        assert h.priority == 5
-
-
-class TestControlCommandRegistration:
-    def test_create(self):
-        def handler(cmd, args):
-            return cmd
-
-        c = ControlCommandRegistration("skill-1", handler)
-        assert c.skill_id == "skill-1"
-        assert c.handler is handler
-
-    def test_default_priority_level(self):
-        c = ControlCommandRegistration("s", lambda cmd, args: None)
-        assert c.priority_level == 10
-
-    def test_custom_priority_level(self):
-        c = ControlCommandRegistration("s", lambda cmd, args: None, priority_level=20)
-        assert c.priority_level == 20
-
 
 # --- SkillRegistry 基础行为（class A） ---
 

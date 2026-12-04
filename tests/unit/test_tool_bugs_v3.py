@@ -48,7 +48,7 @@ class TestA1HasToolCJKFailure:
 
         from neurova.agent.chat_pipeline import ChatContext, ChatPipeline
         from neurova.skills.models import Skill, SkillSource
-        from neurova.skills.registry import SkillRegistry
+        from neurova.skill_system import SkillRegistry
 
         # 准备：注册一个语义匹配的 skill
         skill_registry = SkillRegistry()
@@ -327,7 +327,7 @@ class TestA6GeneticEngineRegistration:
     @pytest.fixture
     def registry(self):
         """`SkillRegistry` 是单例——存原值、清干净、跑完照原值铺回。"""
-        from neurova.skills.registry import SkillRegistry
+        from neurova.skill_system import SkillRegistry
 
         instance = SkillRegistry()
         saved = dict(instance._skills)

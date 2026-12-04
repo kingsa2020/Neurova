@@ -28,7 +28,7 @@ class TestAutoSkillBuilderRegistration:
         当前：_encapsulate_pattern 只存 self._templates，不调 register_skill
         """
         from neurova.evolution.skill_encapsulation import AutoSkillBuilder
-        from neurova.skills.registry import SkillRegistry
+        from neurova.skill_system import SkillRegistry
 
         from neurova.skills.skill_service import SkillService
 

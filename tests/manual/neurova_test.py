@@ -66,7 +66,7 @@ async def test_imports():
         ("neurova.router", "消息路由"),
         ("neurova.context", "上下文管理"),
         ("neurova.tool_layers.tool_router", "工具路由"),
-        ("neurova.skills.registry", "Skill注册"),
+        ("neurova.skill_system", "技能系统"),
         ("neurova.cognitive_layers.memory_layer.manager", "记忆管理"),
         ("neurova.api.endpoints.chat", "Chat API"),
         ("neurova.api.endpoints.media", "Media API"),
@@ -272,7 +272,7 @@ async def test_skill_registry():
     print("="*60)
 
     try:
-        from neurova.skills.registry import SkillRegistry
+        from neurova.skill_system import SkillRegistry
 
         registry = SkillRegistry()
 

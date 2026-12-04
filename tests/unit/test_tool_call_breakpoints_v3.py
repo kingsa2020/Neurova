@@ -31,7 +31,8 @@ from neurova.skill_system.core import Skill
 class TestResolveSkillToolUnpacksTuple:
     """V2-7: _resolve_skill_tool 在 skills 字典值是元组时必须解包取 Skill。
 
-    类 B(neurova.skills.registry.SkillRegistry)的 .skills 返回
+    旧类 B（neurova.skills.registry.SkillRegistry，已随 2026-12-03 审计 D-04
+    退役）的 .skills 返回
     Dict[str, Tuple[Skill, Path]]。原代码 `skill = skills[tool_name]`
     直接拿到元组,后续 getattr(元组, "description", "") 返回空字符串。
 
