@@ -777,7 +777,7 @@ J10 ─ 独立
 | J6 | 本笔 | 4F（`test_tree_metadata.py`：状态元数据/action 提示/词元合并/零面积过滤均缺失） | 4/4；相邻 40 passed（desktop_uia/depth honesty/coordinate chain） | 真机 Notepad 快照 72 元素全部带 action 提示、无截断；range/toggle/expand/selected/shortcut 与 CJK/Latin 合并由假控件单测覆盖（Notepad 无 word 节点，合并无缩减） | 零面积过滤默认 on（env 可关）；词元合并默认 off（opt-in，R7 先对照） |
 | J7 | 本笔 | 1 collection error（`verification_ledger` 模块缺失，红灯实证） | 4/4；相邻 42 passed（ratchet/eval cases/delivery policy/param 白名单/tool faces） | 真 Notepad 链：launch unverifiable → status 计 1（带 key）→ verify(window_title) allPassed → resolves 清账计 0 | 规则段改写净 -6（596→590，棘轮不升）；tools +91 走 WAIVERS 留痕（6 新工具）；无 action_id 的条目按 tool:effect:target 折叠键清账 |
 | J8 | 本笔 | 14F（`test_cua_code_lane.py`：模块缺失；导入白名单/恒禁调用/批量语句/helper 开关/terminate 字面量/沙箱四契约/适配器口径全缺） | 14/14；cua_eval 回归 48 passed（单车道/规划器零破坏） | 真沙箱：calc 42 + proxy=None + 死循环 1s kill（duration<3s）；适配器真链：合法步真 pyautogui 执行 + 真截图步后/终态帧（376KB），2 个 invalid 步未触达沙箱 | L2 OSWorld VM A/B 未跑（外部 VM/成本），留排期；生产工具面零变化，flags 默认全关 |
-| J9 | — | — | — | — | — |
+| J9 | 本笔 | 5F（`test_uia_reliability.py`：env 解析/pid 排除/timeout 设置/重建阈值均缺失） | 5/5；相邻 60 passed（desktop_uia 全家/depth/CLI resume/providers/cursor） | 真机：`_processNameByPid(self)=python.exe`（QueryFullProcessImageNameW 真链）、env 排除自身生效、真 backend `list_windows` 15 行零异常 | 事务超时/线程隔离未做（D8-A 口径：先最小版）；重建=单例重置，当前调用如实 backend_error |
 | J10 | — | — | — | — | — |
 
 > 实施时把每卡的实测输出原文补进本表；未补＝未完成（R4）。

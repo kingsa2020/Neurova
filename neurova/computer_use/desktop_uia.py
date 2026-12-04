@@ -29,6 +29,78 @@ logger = get_logger(__name__)
 
 GLOBAL_INPUT_ENV = "NEUROVA_ALLOW_GLOBAL_INPUT"
 
+# ── J9：UIA 可靠性旋钮 ────────────────────────────────
+UIA_SEARCH_TIMEOUT_ENV = "NEUROVA_CU_UIA_SEARCH_TIMEOUT"
+EXCLUDE_PROCESSES_ENV = "NEUROVA_CU_EXCLUDE_PROCESSES"
+UIA_SEARCH_TIMEOUT_DEFAULT_S = 2.0
+BACKEND_FAIL_REBUILD_THRESHOLD = 5
+
+
+def excludedProcesses() -> set:
+    """进程排除名单（basename，大小写不敏感；空/未设 = 不排除任何进程）。"""
+    raw = os.environ.get(EXCLUDE_PROCESSES_ENV, "")
+    return {part.strip().casefold() for part in raw.split(",") if part.strip()}
+
+
+def _processNameByPid(pid: Any) -> Optional[str]:
+    """pid → 进程 basename（QueryFullProcessImageNameW；失败/非 Windows → None）。
+
+    只用 Win32 + os，不进目标进程的 accessibility provider（排除判定必须先于
+    任何 UIA 调用，否则一个卡死的 provider 会先把快照拖死）。
+    """
+    if os.name != "nt" or not pid:
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+        if not handle:
+            return None
+        try:
+            size = wintypes.DWORD(1024)
+            buf = ctypes.create_unicode_buffer(1024)
+            if not kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+                return None
+            return os.path.basename(buf.value)
+        finally:
+            kernel32.CloseHandle(handle)
+    except Exception:  # noqa: BLE001 - 进程名不可得按"不排除"处置
+        return None
+
+
+def pidExcluded(pid: Any, nameFn: Any = None) -> bool:
+    """pid 是否在排除名单；进程名查不到 → 不排除（不臆造）。"""
+    if not pid:
+        return False
+    excluded = excludedProcesses()
+    if not excluded:
+        return False
+    try:
+        name = (nameFn or _processNameByPid)(int(pid))
+    except Exception:  # noqa: BLE001
+        name = None
+    return bool(name) and str(name).strip().casefold() in excluded
+
+
+def _applyUiaSearchTimeout() -> None:
+    """uiautomation 全局搜索超时（默认 2s；env 秒数，非法/非正回默认）。"""
+    try:
+        import uiautomation as auto
+
+        raw = os.environ.get(UIA_SEARCH_TIMEOUT_ENV, "").strip()
+        try:
+            seconds = float(raw) if raw else UIA_SEARCH_TIMEOUT_DEFAULT_S
+        except ValueError:
+            seconds = UIA_SEARCH_TIMEOUT_DEFAULT_S
+        if seconds <= 0:
+            seconds = UIA_SEARCH_TIMEOUT_DEFAULT_S
+        auto.SetGlobalSearchTimeout(seconds)
+    except Exception:  # noqa: BLE001 - 库缺失/非 Windows 静默跳过
+        logger.debug("UIA search timeout 设置失败（忽略）", exc_info=True)
+
 DEFAULT_MAX_NODES = 400
 DEFAULT_MAX_DEPTH = 32
 
@@ -290,8 +362,26 @@ class DesktopUIAManager:
         if backend is self._UNSET:
             backend = self._create_real_backend()
         self._backend = backend
+        self._backendFailStreak = 0
         self._sessions: Dict[str, Dict[str, Any]] = {}
         self._lock = threading.RLock()
+
+    def _noteBackendSuccess(self) -> None:
+        """后端调用成功：陈旧计数清零（J9）。"""
+        self._backendFailStreak = 0
+
+    def _noteBackendFailure(self) -> None:
+        """后端调用异常：连续计数达阈值即重建单例（当前调用仍如实报错）。"""
+        self._backendFailStreak += 1
+        if self._backendFailStreak < BACKEND_FAIL_REBUILD_THRESHOLD:
+            return
+        self._backendFailStreak = 0
+        try:
+            reset_desktop_uia_manager()
+            logger.warning("UIA 后端连续 %d 次异常，已触发单例重建（下次调用换新实例）",
+                           BACKEND_FAIL_REBUILD_THRESHOLD)
+        except Exception:  # noqa: BLE001 - 重建失败不掩盖原始错误
+            logger.debug("UIA 后端单例重建失败（忽略）", exc_info=True)
 
     @staticmethod
     def _create_real_backend() -> Optional[Any]:
@@ -384,7 +474,9 @@ class DesktopUIAManager:
 
             try:
                 stored_elements, walk_stats = self._backend.walk(window, max_nodes, max_depth)
+                self._noteBackendSuccess()
             except Exception as e:
+                self._noteBackendFailure()
                 return self._refused(f"控件树枚举失败: {e}", "backend_error")
             # J6：零面积装饰容器默认剔除；CJK/Latin 词元合并默认 off（opt-in）。
             stored_elements = [el for el in stored_elements if _keepTreeNode(el)]
@@ -514,7 +606,9 @@ class DesktopUIAManager:
             )
         try:
             rows = self._backend.list_windows(max(1, int(limit or 50)))
+            self._noteBackendSuccess()
         except Exception as e:
+            self._noteBackendFailure()
             return self._refused(f"窗口枚举失败: {e}", "backend_error")
         return {"success": True, "count": len(rows), "windows": rows}
 
@@ -629,7 +723,9 @@ class DesktopUIAManager:
 
             try:
                 action_result = self._deliver_click(element, button)
+                self._noteBackendSuccess()
             except Exception as e:  # noqa: BLE001 - 原生后端运行时失效按 backend_error
+                self._noteBackendFailure()
                 return self._refused(f"点击执行失败: {e}", "backend_error")
             result: Dict[str, Any]
             if action_result["effect"] == "refused":
@@ -1083,6 +1179,8 @@ class UiautomationBackend:
         #: 最近一次全局输入失败原因（`cursor_unavailable` / `backend_error`）。
         #: Manager 在兜底链失败后读它，决定精确拒绝码而不是一律 background_unavailable。
         self.last_input_error = ""
+        # J9：搜索超时（卡死 provider 的第一道闸；env 可配）
+        _applyUiaSearchTimeout()
 
     _PATTERN_GETTERS = {
         "settable": "GetValuePattern",
@@ -1134,17 +1232,25 @@ class UiautomationBackend:
                 for child in auto.GetRootControl().GetChildren():
                     info = self._window_info(child)
                     if info and int(info.get("hwnd") or 0) == want:
+                        if pidExcluded(info.get("pid")):
+                            return None
                         return info
                 return None
             if window_title:
                 needle = window_title.strip().lower()
                 for child in auto.GetRootControl().GetChildren():
                     if child.Name and needle in str(child.Name).lower():
-                        return self._window_info(child)
+                        info = self._window_info(child)
+                        if info and pidExcluded(info.get("pid")):
+                            return None
+                        return info
                 return None
             focused = auto.GetFocusedControl()
             top = focused.GetTopLevelControl() if focused else None
-            return self._window_info(top) if top else None
+            info = self._window_info(top) if top else None
+            if info and pidExcluded(info.get("pid")):
+                return None
+            return info
         except Exception as e:
             logger.debug("UIA get_window 失败: %s", e)
             return None
@@ -1205,6 +1311,8 @@ class UiautomationBackend:
                 break
             info = self._window_info(child)
             if not info:
+                continue
+            if pidExcluded(info.get("pid")):
                 continue
             try:
                 class_name = str(child.ClassName or "")
