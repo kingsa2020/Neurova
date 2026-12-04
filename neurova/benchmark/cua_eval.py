@@ -22,6 +22,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -321,6 +322,80 @@ class PlannerExecutorEpisodeAdapter:
             "replanned": replanCount > 0,
             "action_results": actionResults,
             "action_invalid": invalidTotal,
+            "last_action_tool": lastExecuted or self._terminalTool,
+            "terminal": terminal,
+        }
+
+
+class CodeExecEpisodeAdapter:
+    """J8 车道 C：模型代码动作 episode（code_exec，沙箱/注入 runner）。
+
+    - 逐步 ``parseCodeAction`` 能力校验：invalid 步不触达 runner、显式计数
+      （C1 口径：脚本错误 ≠ 器械故障，不抛 CuaInfraError）；
+    - 合法步交 ``runner(code, step)``（默认 ``runInSandbox``，可注入替身），
+      步后取证帧 + 终态帧，episode 形状与单车道对齐（判据不变）；
+    - 生产 computer_* 工具面零变化：本适配器只进评测入口，默认 flags 全关。
+    """
+
+    def __init__(
+        self,
+        toolExecutor: Any,
+        codeByTaskId: Dict[str, List[str]],
+        runner: Optional[Any] = None,
+        flags: Optional[Any] = None,
+        terminalTool: str = "computer_screenshot",
+        timeout_s: float = 300.0,
+        workdir: Optional[str] = None,
+    ):
+        from neurova.benchmark.cua_code_lane import CuaFeatureFlags, runInSandbox
+
+        self._executor = toolExecutor
+        self._codes = dict(codeByTaskId or {})
+        self._flags = flags if flags is not None else CuaFeatureFlags()
+        self._terminalTool = terminalTool
+        self._timeout_s = float(timeout_s)
+        self._workdir = workdir
+        self._runner = runner or self._defaultRunner
+
+    def _defaultRunner(self, code: str, step: int) -> Dict[str, Any]:
+        from neurova.benchmark.cua_code_lane import runInSandbox
+
+        return runInSandbox(code, timeout_s=self._timeout_s, workdir=self._workdir)
+
+    def _runStep(self, code: str, step: int) -> Tuple[Dict[str, Any], bool]:
+        from neurova.benchmark.cua_code_lane import parseCodeAction
+
+        action = parseCodeAction(code, self._flags, timeout_s=self._timeout_s)
+        if action.get("action_type") == "FAIL":
+            return {
+                "tool": "code_exec",
+                "invalid": True,
+                "reason": "not_in_action_whitelist",
+                "error": str(action.get("error") or ""),
+            }, True
+        result = self._runner(action["code"], step)
+        return {"tool": "code_exec", "result": result, "invalid": False}, False
+
+    async def __call__(self, task: Any) -> Dict[str, Any]:
+        codes = list(self._codes.get(task.task_id) or [])
+        actionResults: List[Dict[str, Any]] = []
+        invalidCount = 0
+        lastExecuted: Optional[str] = None
+        for step, code in enumerate(codes, start=1):
+            record, wasInvalid = await asyncio.to_thread(self._runStep, code, step)
+            actionResults.append(record)
+            if wasInvalid:
+                invalidCount += 1
+                continue
+            lastExecuted = record["tool"]
+            frame = await _takeFrame(self._executor, self._terminalTool, "步后取证")
+            record["step_frame"] = frame
+        terminal = await _takeFrame(self._executor, self._terminalTool, "终态取证")
+        return {
+            "task_id": task.task_id,
+            "instruction": task.instruction,
+            "action_results": actionResults,
+            "action_invalid": invalidCount,
             "last_action_tool": lastExecuted or self._terminalTool,
             "terminal": terminal,
         }

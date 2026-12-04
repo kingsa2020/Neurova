@@ -776,7 +776,7 @@ J10 ─ 独立
 | J5 | 本笔 | 5F（`test_region_capture.py`：manager 无 all_screens、截图工具无 region、非法 region 未拒、OCR 不传 region、裁剪偏移缺失） | 5/5；相邻 49 passed（screen_ocr/screenshot_meta/downscale/param 白名单/工具面/schema 对账） | 真机：region(0,0,320,200) 截图尺寸精确 320×200；OCR 5 块，bbox 绝对坐标且落在区域内，space=screenshot_pixels_absolute | 现场读 Pillow 源码确认 bbox 需加虚拟屏 origin；OCR bbox 是 [l,t,w,h]，偏移只加 l/t（live-verify 抓出并修正） |
 | J6 | 本笔 | 4F（`test_tree_metadata.py`：状态元数据/action 提示/词元合并/零面积过滤均缺失） | 4/4；相邻 40 passed（desktop_uia/depth honesty/coordinate chain） | 真机 Notepad 快照 72 元素全部带 action 提示、无截断；range/toggle/expand/selected/shortcut 与 CJK/Latin 合并由假控件单测覆盖（Notepad 无 word 节点，合并无缩减） | 零面积过滤默认 on（env 可关）；词元合并默认 off（opt-in，R7 先对照） |
 | J7 | 本笔 | 1 collection error（`verification_ledger` 模块缺失，红灯实证） | 4/4；相邻 42 passed（ratchet/eval cases/delivery policy/param 白名单/tool faces） | 真 Notepad 链：launch unverifiable → status 计 1（带 key）→ verify(window_title) allPassed → resolves 清账计 0 | 规则段改写净 -6（596→590，棘轮不升）；tools +91 走 WAIVERS 留痕（6 新工具）；无 action_id 的条目按 tool:effect:target 折叠键清账 |
-| J8 | — | — | — | — | — |
+| J8 | 本笔 | 14F（`test_cua_code_lane.py`：模块缺失；导入白名单/恒禁调用/批量语句/helper 开关/terminate 字面量/沙箱四契约/适配器口径全缺） | 14/14；cua_eval 回归 48 passed（单车道/规划器零破坏） | 真沙箱：calc 42 + proxy=None + 死循环 1s kill（duration<3s）；适配器真链：合法步真 pyautogui 执行 + 真截图步后/终态帧（376KB），2 个 invalid 步未触达沙箱 | L2 OSWorld VM A/B 未跑（外部 VM/成本），留排期；生产工具面零变化，flags 默认全关 |
 | J9 | — | — | — | — | — |
 | J10 | — | — | — | — | — |
 
