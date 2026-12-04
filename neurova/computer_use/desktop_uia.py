@@ -98,6 +98,34 @@ def _global_input_enabled() -> bool:
     return raw in ("1", "true", "yes", "on")
 
 
+def _positionCursor(x: int, y: int) -> Tuple[bool, str]:
+    """把真实光标移到 (x, y) 并校验 Win32 返回值（J2）。
+
+    UAC 安全桌面/不同输入桌面/前台提权窗口下 SetCursorPos 会被拒绝；若不校验，
+    pyautogui 可能在错误位置点击并报成功。失败返回 (False, 原因)，调用方转
+    `cursor_unavailable` 拒绝码。
+    """
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        user32.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
+        user32.SetCursorPos.restype = wintypes.BOOL
+        kernel32.SetLastError(0)
+        if not user32.SetCursorPos(int(x), int(y)):
+            error = ctypes.GetLastError()
+            suffix = f"（WinError={error}）" if error else "（Windows 未提供错误码）"
+            return False, (
+                f"SetCursorPos({int(x)}, {int(y)}) 被拒绝{suffix}；"
+                "检查输入桌面与前台应用是否提权"
+            )
+        return True, ""
+    except Exception as exc:  # noqa: BLE001 - 原生层异常同样按光标不可用
+        return False, f"SetCursorPos 异常: {exc}"
+
+
 def availabilityDetail() -> dict:
     """UIA 可用性（Windows 语义后端）——从 platform 单源派生（AD-6）。
 
@@ -522,6 +550,11 @@ class DesktopUIAManager:
                 route, delivery = "app_post", "background"
             elif _global_input_enabled() and backend.global_click(element, button):
                 route, delivery = "global_input", "foreground"
+            elif (
+                _global_input_enabled()
+                and getattr(backend, "last_input_error", "") == "cursor_unavailable"
+            ):
+                return ar.refused("global_input", "cursor_unavailable")
             else:
                 return ar.refused(
                     semanticRoute,
@@ -612,7 +645,16 @@ class DesktopUIAManager:
 
             if _global_input_enabled():
                 self._backend.focus(element)
-                self._backend.global_type(str(value))
+                if not self._backend.global_type(str(value)):
+                    code = (
+                        "cursor_unavailable"
+                        if getattr(self._backend, "last_input_error", "") == "cursor_unavailable"
+                        else "background_unavailable"
+                    )
+                    return ar.attach(
+                        {"success": False, "error": f"全局键入未能投递：{code}"},
+                        ar.refused("global_input", code),
+                    )
                 return {
                     "success": True,
                     "index": element.get("index"),
@@ -900,6 +942,11 @@ class UiautomationBackend:
     # `GetInvokePattern()` 返回 InvokePattern），旧写法 `getattr(ctrl, "Is…", None)`
     # 恒得 None → 五轴恒 False → 语义级投递永不被选中，点击全落到 app_post、
     # set_value 恒 refused。
+    def __init__(self) -> None:
+        #: 最近一次全局输入失败原因（`cursor_unavailable` / `backend_error`）。
+        #: Manager 在兜底链失败后读它，决定精确拒绝码而不是一律 background_unavailable。
+        self.last_input_error = ""
+
     _PATTERN_GETTERS = {
         "settable": "GetValuePattern",
         "invokable": "GetInvokePattern",
@@ -1200,15 +1247,26 @@ class UiautomationBackend:
             return False
 
     def global_click(self, element: Dict[str, Any], button: str) -> bool:
+        self.last_input_error = ""
         rect = element.get("rect")
         if not rect:
+            self.last_input_error = "background_unavailable"
+            return False
+        center_x = int(rect[0] + rect[2] / 2)
+        center_y = int(rect[1] + rect[3] / 2)
+        ok, reason = _positionCursor(center_x, center_y)
+        if not ok:
+            self.last_input_error = "cursor_unavailable"
+            logger.warning("光标定位失败，拒绝点击: %s", reason)
             return False
         try:
             import pyautogui
 
-            pyautogui.click(int(rect[0] + rect[2] / 2), int(rect[1] + rect[3] / 2), button=button)
+            pyautogui.click(center_x, center_y, button=button)
             return True
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - 投递异常按后端错误
+            self.last_input_error = "backend_error"
+            logger.debug("全局点击失败: %s", exc)
             return False
 
     def set_value(self, element: Dict[str, Any], value: str) -> Optional[str]:
@@ -1233,12 +1291,15 @@ class UiautomationBackend:
         return False
 
     def global_type(self, value: str) -> bool:
+        self.last_input_error = ""
         try:
             import pyautogui
 
             pyautogui.write(value)
             return True
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - 投递异常按后端错误
+            self.last_input_error = "backend_error"
+            logger.debug("全局键入失败: %s", exc)
             return False
 
     # ── 枚举辅助 ──────────────────────────────────────

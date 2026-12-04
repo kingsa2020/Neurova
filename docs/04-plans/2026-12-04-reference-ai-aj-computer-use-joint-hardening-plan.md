@@ -770,7 +770,7 @@ J10 ─ 独立
 | 卡 | commit | 红灯 | 绿灯 | live-verify | 备注 |
 |---|---|---|---|---|---|
 | J1 | 本笔 | 11F/1P（`test_action_receipt_unknown.py`：outcome_unknown 越界、attach 缺失、journal 无 action_id、状态工具未注册/未实现） | 13/13（新增 13 项）；相邻 179 passed（含 retry_discipline/action_result/journal/schema 对账） | 真 ToolExecutor+真 SQLite journal：TimeoutError→unknown；同参重试被 U11 闸拦下并回带 action_id + outcome_unknown；`computer_action_status` 查到 status=unknown/effect=outcome_unknown | 复用既有 journal（R6 不新建账本）；U11 闸同批补收据（R5） |
-| J2 | — | — | — | — | — |
+| J2 | 本笔 | 3F（`test_cursor_honesty.py`：光标失败仍走点击、`set_value` 全局键入失败仍报 success、`_positionCursor` 不存在） | 3/3；相邻 63 passed（desktop_uia/action_result/retry_contract/capability_ledger） | 真机 `_positionCursor(961,311)` → SetCursorPos 成功且 GetCursorPos 匹配；恢复原坐标一致；失败路径由单测注入（安全桌面不可编程制造） | 拒绝码 `cursor_unavailable` 进词表/retry/台账；`set_value` 兜底不再假成功 |
 | J3 | — | — | — | — | — |
 | J4 | — | — | — | — | — |
 | J5 | — | — | — | — | — |

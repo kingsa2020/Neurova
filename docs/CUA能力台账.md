@@ -54,6 +54,7 @@
 | `controller_busy` | 另一会话正持有前台输入，拒绝并发操控 | 前台租约被占 |
 | `operation_conflict` | 操作幂等缓存冲突 | 同 operation_id 被不同参数占用 |
 | `desktop_paused` | 人工暂停（只停 Agent 桌面操作，观察类照常） | 用户暂停位生效 |
+| `cursor_unavailable` | 光标定位被拒（安全桌面/不同输入桌面/前台提权），禁止在错位置点击 | SetCursorPos 返回失败 |
 | `device_offline` | 设备桥：无在线设备可派发 | 手机离线（可唤醒/重连后重试） |
 | `device_offline_queued` | 设备桥：设备离线，命令已入队并发唤醒信令 | 勿重复下发 |
 | `device_timeout` | 设备桥：命令在窗口内未回执 | 可安全重试 |
@@ -89,6 +90,7 @@ refused 结果由 `REFUSAL_RETRY_ADVICE`（`action_result.py`，单一事实源�
 | `backend_error` | `retry` |
 | `operation_conflict` | `never` |
 | `desktop_paused` | `never` |
+| `cursor_unavailable` | `never` |
 | `device_offline` | `retry` |
 | `device_offline_queued` | `never` |
 | `device_timeout` | `retry` |

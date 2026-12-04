@@ -86,6 +86,7 @@ REFUSAL_CODES = frozenset(
         "task_window_mismatch",    # 设备桥：task_id 与当前窗口不匹配（禁止越窗执行）
         "operation_conflict",      # 操作幂等缓存：同 operation_id 已被不同参数占用（A2）
         "desktop_paused",          # 人工暂停（C1-1）：用户已暂停 Agent 桌面操作（观察类照常）
+        "cursor_unavailable",      # 光标定位被拒（安全桌面/提权窗口），禁止在错位置点击
     }
 )
 
@@ -122,6 +123,7 @@ REFUSAL_RETRY_ADVICE = {
     "task_window_mismatch": "never",
     "operation_conflict": "never",
     "desktop_paused": "never",
+    "cursor_unavailable": "never",
 }
 
 
