@@ -2106,6 +2106,7 @@ class LLMProviderManager(Module):
             from neurova.llm.providers import (
                 AnthropicProvider,
                 GeminiProvider,
+                LMStudioProvider,
                 OllamaProvider,
                 OpenAIProvider,
                 OpenCodeProvider,
@@ -2119,6 +2120,9 @@ class LLMProviderManager(Module):
                 "ollama": OllamaProvider,
                 "openrouter": OpenRouterProvider,
                 "opencode": OpenCodeProvider,
+                # 专用实现（模型发现/连接诊断/vision 探测）不再回落通用
+                # OpenAI 兼容类（审计 2026-12-03 P2-06）。
+                "lm_studio": LMStudioProvider,
             }
             cls = type_map.get(provider.provider, OpenAIProvider)
             instance = _build(cls)
