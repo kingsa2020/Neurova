@@ -61,6 +61,16 @@ _TRANSPORT_TEXT_MARKERS = (
 class ToolRetryMixin:
     """U11 retry guard methods. `_result_is_success` 由 ToolExecutor 提供。"""
 
+    @staticmethod
+    def _currentToolCallId() -> str:
+        """当前请求级 call ID（失败账目/收据回带用；取不到返回空串）。"""
+        try:
+            from neurova.core.turn_context import get_turn_tool_call_id
+
+            return str(get_turn_tool_call_id() or "")
+        except Exception:  # noqa: BLE001 - 身份面故障不阻断重试闸
+            return ""
+
     def _retryGateCheck(self, tool_name: str, params: Dict) -> Optional[Dict[str, Any]]:
         """U11 入口闸：同参指纹命中不可重试抑制（或在途变异调用）→ 结构化拒绝。"""
         from neurova.security.tool_metadata import executionFingerprint
@@ -78,14 +88,24 @@ class ToolRetryMixin:
                 # 同参调用仍在执行中：变异类工具拒绝并发重入（双执行隐患），
                 # 只读工具放行（并发读安全）。
                 if _toolIsMutation(tool_name) and not _toolIdempotentDeclared(tool_name):
-                    return self._retrySuppressedResult(tool_name, {
-                        "allowed": False, "failure_class": "in_flight",
-                        "reason": "同参调用仍在执行中（变异类工具拒绝并发重入）",
-                    })
+                    return self._retrySuppressedResult(
+                        tool_name,
+                        {
+                            "allowed": False, "failure_class": "in_flight",
+                            "reason": "同参调用仍在执行中（变异类工具拒绝并发重入）",
+                        },
+                        str(entry.get("action_id") or ""),
+                        unknownReceipt=False,
+                    )
                 return None
             decision = entry.get("decision") or {}
             if decision.get("allowed", True) is False:
-                return self._retrySuppressedResult(tool_name, decision)
+                return self._retrySuppressedResult(
+                    tool_name,
+                    decision,
+                    str(entry.get("action_id") or ""),
+                    unknownReceipt=True,
+                )
             return None
 
     def _retryGateMarkRunning(self, tool_name: str, params: Dict) -> None:
@@ -99,6 +119,7 @@ class ToolRetryMixin:
                 return  # 抑制中的登记不被在途标记覆盖（闸已拦截，防御性兜底）
             self._retryLedger[fingerprint] = {
                 "state": "running",
+                "action_id": self._currentToolCallId(),
                 "expires": time.monotonic() + _RETRY_INFLIGHT_TTL_S,
             }
             while len(self._retryLedger) > _RETRY_LEDGER_MAX:
@@ -127,6 +148,7 @@ class ToolRetryMixin:
             self._retryLedger[fingerprint] = {
                 "state": "suppressed",
                 "decision": decision,
+                "action_id": self._currentToolCallId(),
                 "expires": time.monotonic() + TOOL_RETRY_SUPPRESSION_WINDOW_S,
             }
             while len(self._retryLedger) > _RETRY_LEDGER_MAX:
@@ -147,15 +169,26 @@ class ToolRetryMixin:
             self._retryLedger[fingerprint] = {
                 "state": "suppressed",
                 "decision": decision,
+                "action_id": self._currentToolCallId(),
                 "expires": time.monotonic() + TOOL_RETRY_SUPPRESSION_WINDOW_S,
             }
             while len(self._retryLedger) > _RETRY_LEDGER_MAX:
                 self._retryLedger.popitem(last=False)
 
     @staticmethod
-    def _retrySuppressedResult(tool_name: str, decision: Dict[str, Any]) -> Dict[str, Any]:
-        """U11 稳定拒绝形状：同参重试被失败分级纪律拦下。"""
-        return {
+    def _retrySuppressedResult(
+        tool_name: str,
+        decision: Dict[str, Any],
+        actionId: str = "",
+        unknownReceipt: bool = True,
+    ) -> Dict[str, Any]:
+        """U11 稳定拒绝形状：同参重试被失败分级纪律拦下。
+
+        回带上一单的请求级 call ID；computer_* 工具（路线可判定者）附
+        `outcome_unknown` 收据——模型据此先查 `computer_action_status`，而不是
+        换 call ID 重放。
+        """
+        result: Dict[str, Any] = {
             "success": False,
             "error_code": TOOL_RETRY_SUPPRESSED_CODE,
             "retry": dict(decision),
@@ -165,6 +198,24 @@ class ToolRetryMixin:
                 "按失败分级重试纪律不自动重试；请修正参数或改用其他方法后再试"
             ),
         }
+        if actionId:
+            result["action_id"] = str(actionId)
+        if unknownReceipt and actionId and tool_name.startswith("computer_"):
+            try:
+                from neurova.computer_use.action_result import (
+                    TOOL_ROUTES,
+                    deliveryForRoute,
+                    outcomeUnknown,
+                )
+
+                route = TOOL_ROUTES.get(tool_name)
+                if route:
+                    result["action_result"] = outcomeUnknown(
+                        route, deliveryForRoute(route)
+                    )
+            except Exception:  # noqa: BLE001 - 收据补全失败不改变抑制事实
+                pass
+        return result
 
 
 def classifyToolFailure(tool_name: str, error: Optional[BaseException] = None,

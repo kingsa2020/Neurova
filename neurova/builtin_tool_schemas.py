@@ -436,6 +436,21 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
             "required": [],
         },
     },
+    "computer_action_status": {
+        # 并行能力声明：只读账本查询（不碰桌面/输入），与历史读面同判。
+        "capability": {"readOnly": True, "concurrentSafe": True, "writeScopes": ("none",)},
+        "description": "【动作收据查询】按 action_id（工具结果回带的请求级 call ID）或 journal_id 查询持久工具账本的一条收据：status/effect/error_class/replay_count/结果预览。用于结果未知后先核对上一单，再决定重新观察或换路径；禁止换 action_id 盲目重放。未找到不代表未执行（只读工具不记账/跨用户/已清理）。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "action_id": {"type": "string",
+                              "description": "可选。工具结果回带的请求级 call ID"},
+                "journal_id": {"type": "integer",
+                               "description": "可选。工具结果回带的账目主键；与 action_id 二选一"},
+            },
+            "required": [],
+        },
+    },
     "computer_record_workflow": {
         "capability": {"readOnly": True, "concurrentSafe": False, "writeScopes": ("shared",)},
         "description": "【录制桌面工作流】start 开始录制后续成功的桌面/浏览器变更动作（只读观察不录）；stop 把步骤写成 neurflow 工作流草稿——回放走既有 workflow_execute 的 builtin:agent 节点，每步重新观察界面后执行，不另造录制/回放引擎；status 查看已录动作数；cancel 丢弃。草稿属主私有、含录制时的输入文本，发布前请审阅。",

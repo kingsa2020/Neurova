@@ -8,6 +8,7 @@
 - confirmed ⇒ evidence ≥ 1 且无 refusal_code
 - refused ⇒ 无 evidence，delivery=not_applicable，refusal_code 必填
 - suspected_noop ⇒ 无 evidence（"已投递但无验证手段"的诚实档）
+- outcome_unknown ⇒ 无 evidence（"可能已投递、结果不可判定"的诚实档）
 - 词表封闭
 
 参考
@@ -40,7 +41,16 @@ ROUTES = frozenset(
 DELIVERIES = frozenset(
     {"background", "foreground", "isolated_plane", "not_applicable"}
 )
-EFFECTS = frozenset({"confirmed", "partial", "unverifiable", "suspected_noop", "refused"})
+EFFECTS = frozenset(
+    {
+        "confirmed",
+        "partial",
+        "unverifiable",
+        "suspected_noop",
+        "outcome_unknown",
+        "refused",
+    }
+)
 EVIDENCE_KINDS = frozenset(
     {
         "value_readback",    # 读回状态值验证（如 UIA Value/开关态）
@@ -176,6 +186,8 @@ def build(
             raise ActionResultError("confirmed 必须携带 ≥1 条 evidence")
     elif effect == "suspected_noop" and evidence:
         raise ActionResultError("suspected_noop 不得携带 evidence（无验证手段）")
+    elif effect == "outcome_unknown" and evidence:
+        raise ActionResultError("outcome_unknown 不得携带 evidence（结果不可判定）")
     if evidence:
         for kind in evidence:
             if kind not in EVIDENCE_KINDS:
@@ -210,6 +222,53 @@ def unverifiable(route: str, delivery: str) -> Dict[str, Any]:
 
 def suspected_noop(route: str, delivery: str) -> Dict[str, Any]:
     return build(route, "suspected_noop", delivery=delivery)
+
+
+def outcomeUnknown(route: str, delivery: str) -> Dict[str, Any]:
+    """结果不可判定档：可能已投递，但副作用未知（journal unknown 的统一收据）。"""
+    return build(route, "outcome_unknown", delivery=delivery)
+
+
+#: 工具默认投递路线（仅收「路线可判定」的工具）。
+#: 多级递降工具（computer_click_element/set_value）不在此表——异常时无法判定
+#: 实际走到 UIA、app_post 还是 global_input，宁可不补收据，也不谎报路线。
+TOOL_ROUTES: Dict[str, str] = {
+    "computer_click": "global_input",
+    "computer_type": "global_input",
+    "computer_scroll": "global_input",
+    "computer_key": "global_input",
+    "computer_paste": "global_input",
+    "computer_drag": "global_input",
+    "computer_shell": "shell",
+    "computer_ssh_exec": "shell",
+}
+
+
+def deliveryForRoute(route: str) -> str:
+    """路线 → 投递面（用于未知收据补全；词表内值）。"""
+    if route == "global_input":
+        return "foreground"
+    if route == "shell":
+        return "not_applicable"
+    return "background"
+
+
+def attachOutcomeUnknown(toolName: str, result: Any, actionId: str = "") -> Any:
+    """给 journal 未知拦截结果补统一收据（只动 `tool_result_unknown`）。
+
+    查询面需要 action_id：调用方（tool_call_journal）把请求级 call ID 传进来。
+    非 dict/非未知/路线不可判定的工具原样返回（不伪造路线）。
+    """
+    if not isinstance(result, dict) or result.get("code") != "tool_result_unknown":
+        return result
+    out = dict(result)
+    if actionId:
+        out.setdefault("action_id", str(actionId))
+    route = TOOL_ROUTES.get(toolName)
+    if route is None:
+        return out
+    out["action_result"] = outcomeUnknown(route, deliveryForRoute(route))
+    return out
 
 
 def attach(result: Dict[str, Any], action_result: Dict[str, Any]) -> Dict[str, Any]:

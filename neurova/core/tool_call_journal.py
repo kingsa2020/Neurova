@@ -217,6 +217,31 @@ class ToolCallJournal:
             ).fetchone()
         return self._toEntry(row) if row is not None else None
 
+    def get_by_id(self, entry_id: int, scope: str = "") -> Optional[JournalEntry]:
+        """按账目主键查询（scope 非空时同时校验作用域，跨作用域返回 None）。"""
+        if not self.enabled:
+            return None
+        query = "SELECT * FROM tool_call_journal WHERE id = ?"
+        args: list = [int(entry_id)]
+        if scope:
+            query += " AND scope = ?"
+            args.append(str(scope))
+        with self._lock:
+            row = self._conn.execute(query, tuple(args)).fetchone()
+        return self._toEntry(row) if row is not None else None
+
+    def get_by_owner(self, scope: str, owner: str) -> Optional[JournalEntry]:
+        """按作用域 + 请求级 call ID 查最近一条账目（动作收据查询面用）。"""
+        if not self.enabled:
+            return None
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM tool_call_journal WHERE scope = ? AND owner = ?"
+                " ORDER BY id DESC LIMIT 1",
+                (str(scope), str(owner)),
+            ).fetchone()
+        return self._toEntry(row) if row is not None else None
+
     def hasUnknown(
         self,
         tool_names: Optional[frozenset] = None,
@@ -290,7 +315,7 @@ class ToolCallJournal:
             return {
                 "error": "工具调用已取消，终态不因重试恢复执行",
                 "code": "tool_call_cancelled", "journal_id": entry.id,
-                "tool_name": tool_name,
+                "tool_name": tool_name, "action_id": owner,
             }
         if entry.status == "unknown" or (
             entry.status == "running" and (time.time() - entry.created_at) > _STALE_RUNNING_SECONDS
@@ -305,12 +330,14 @@ class ToolCallJournal:
                 "code": "tool_result_unknown",
                 "journal_id": entry.id,
                 "tool_name": tool_name,
+                "action_id": owner,
             }
         if entry.status == "running" and (not claimed or entry.owner != owner):
             return {
                 "error": "同一业务幂等键仍在执行，当前请求级 call ID 不是认领者",
                 "code": "tool_call_in_progress", "journal_id": entry.id,
                 "tool_name": tool_name, "owner": entry.owner,
+                "action_id": owner,
             }
         if entry.status in ("succeeded", "failed"):
             if entry.owner != owner:
@@ -319,6 +346,7 @@ class ToolCallJournal:
                     "code": "tool_call_terminal_owner_mismatch",
                     "journal_id": entry.id,
                     "tool_name": tool_name,
+                    "action_id": owner,
                 }
             replay: Dict[str, Any]
             if entry.result_json:
@@ -466,7 +494,7 @@ async def _runJournaledCall(executor: Any, tool_name: str, params: Dict[str, Any
             "tool_name": tool_name,
         }
     key = computeKey(tool_name, params, scope, callId)
-    return await journal.run(
+    result = await journal.run(
         key,
         tool_name,
         scope,
@@ -474,6 +502,16 @@ async def _runJournaledCall(executor: Any, tool_name: str, params: Dict[str, Any
         is_success=getattr(executor, "_result_is_success", None) or (lambda result: True),
         owner=callId,
     )
+    # 未知结果进统一收据（J1）：只给路线可判定的 computer_* 工具补 action_result；
+    # 非计算机工具/路线不可判定工具保持原结构（不伪造 route）。
+    if isinstance(result, dict) and tool_name.startswith("computer_"):
+        try:
+            from neurova.computer_use.action_result import attachOutcomeUnknown
+
+            result = attachOutcomeUnknown(tool_name, result, callId)
+        except Exception:  # noqa: BLE001 - 收据补全失败不改变账本拦截事实
+            logger.debug("未知收据补全失败（忽略）: %s", tool_name, exc_info=True)
+    return result
 
 
 def _shouldJournal(executor: Any, tool_name: str) -> bool:
