@@ -56,6 +56,7 @@
 | `operation_conflict` | 操作幂等缓存冲突 | 同 operation_id 被不同参数占用 |
 | `desktop_paused` | 人工暂停（只停 Agent 桌面操作，观察类照常） | 用户暂停位生效 |
 | `cursor_unavailable` | 光标定位被拒（安全桌面/不同输入桌面/前台提权），禁止在错位置点击 | SetCursorPos 返回失败 |
+| `user_control` | 用户正在操作（J3）：前台输入让位，后台路线照常 | idle < 阈值且无 foreground grant |
 | `device_offline` | 设备桥：无在线设备可派发 | 手机离线（可唤醒/重连后重试） |
 | `device_offline_queued` | 设备桥：设备离线，命令已入队并发唤醒信令 | 勿重复下发 |
 | `device_timeout` | 设备桥：命令在窗口内未回执 | 可安全重试 |
@@ -92,6 +93,7 @@ refused 结果由 `REFUSAL_RETRY_ADVICE`（`action_result.py`，单一事实源�
 | `operation_conflict` | `never` |
 | `desktop_paused` | `never` |
 | `cursor_unavailable` | `never` |
+| `user_control` | `retry` |
 | `device_offline` | `retry` |
 | `device_offline_queued` | `never` |
 | `device_timeout` | `retry` |
@@ -116,6 +118,7 @@ refused 结果由 `REFUSAL_RETRY_ADVICE`（`action_result.py`，单一事实源�
 | desktop: OCR（P0-1/P0-2） | read_text/find/click_text/wait_text/assert/verify/retry_alternative | global_input | 真机 WPF 探针：OCR 79 块命中 OCR TARGET/STATUS IDLE；click_text→STATUS CLICKED；wait/assert/verify 全过；retry 首败次成 attemptIndex=1 | 2026-12-02 live-verify（rapidocr） |
 | desktop: uia（P1-1） | wait_element（present/absent） | uia | 真机 Notepad：`document/文本编辑器` present matched=true waited_ms=266；不存在控件 absent 超时 matched=false 如实返回 | 2026-12-02 live-verify（ToolExecutor 真链路） |
 | desktop: 审计读面（P2） | computer_history / computer_failure_memory | not_applicable | 真机：同会话 10 行历史（含 wait_element/remote_open/record/type）；失败聚合 total_failures=3 按工具计数，数据来自既有 desktop_action_audit | 2026-12-02 live-verify |
+| desktop: 投递策略/用户在场（J3） | computer_status + foreground grant/revoke | not_applicable | 真机 GetLastInputInfo 连续采样 0–0.015s（会话持续有输入）→ checkForeground=user_control；grant 后 allowed(grant)；idle 阈值注入 11s 单测；REST grant/revoke 挂出（属主/admin） | 2026-12-04 live-verify（在场探测真实，idle 阈值注入；本机无法静置 10s） |
 | desktop: 应用/窗口生命周期（J4） | launch_app（Start Menu 名/严格路径）/window_control（activate/resize） | win32 | 真机：launch notepad.exe + 临时文件 → 窗口出现；activate confirmed；resize confirmed 且读回 (120,120,800,600)；单测 ambiguous/ref_not_found/suspected_noop/partial | 2026-12-04 live-verify（Notepad） |
 | desktop: 区域截图/OCR（J5） | screenshot/read_text/find/assert/wait_text 的 region | not_applicable | 真机：region(0,0,320,200) 截图尺寸精确；OCR 5 块 bbox 为截图像素绝对坐标（[l,t,w,h] 只偏移 l/t），space=screenshot_pixels_absolute；单测越界/零面积拒绝 | 2026-12-04 live-verify（rapidocr） |
 | desktop: 收据查询（J1） | computer_action_status（按 action_id/journal_id 读 tool_call_journal） | not_applicable | 真 ToolExecutor + 真 SQLite journal：TimeoutError→journal unknown；同参重试被 U11 闸拦下并回带 action_id=call-live-1 + outcome_unknown/global_input/foreground；computer_action_status 查到 effect=outcome_unknown、status=unknown；单测跨用户查不到 | 2026-12-04 live-verify（工具后端用 TimeoutError 注入，收据链真实） |

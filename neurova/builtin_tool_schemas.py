@@ -502,6 +502,12 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
             "required": [],
         },
     },
+    "computer_status": {
+        # 并行能力声明：只读控制态（暂停/租约/在场/授权），不碰桌面。
+        "capability": {"readOnly": True, "concurrentSafe": True, "writeScopes": ("none",)},
+        "description": "【桌面控制态】只读返回当前会话的暂停位/暂停发起者、前台租约持有者、用户在场探测（idle 秒数/是否活跃/前台授权剩余）。用于判断“现在能不能抢前台”，不改变任何状态。",
+        "parameters": {"type": "object", "properties": {}, "required": []},
+    },
     "computer_action_status": {
         # 并行能力声明：只读账本查询（不碰桌面/输入），与历史读面同判。
         "capability": {"readOnly": True, "concurrentSafe": True, "writeScopes": ("none",)},

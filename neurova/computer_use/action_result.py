@@ -88,6 +88,7 @@ REFUSAL_CODES = frozenset(
         "operation_conflict",      # 操作幂等缓存：同 operation_id 已被不同参数占用（A2）
         "desktop_paused",          # 人工暂停（C1-1）：用户已暂停 Agent 桌面操作（观察类照常）
         "cursor_unavailable",      # 光标定位被拒（安全桌面/提权窗口），禁止在错位置点击
+        "user_control",            # 用户正在操作（J3）：前台输入让位，后台路线照常
     }
 )
 
@@ -125,6 +126,7 @@ REFUSAL_RETRY_ADVICE = {
     "operation_conflict": "never",
     "desktop_paused": "never",
     "cursor_unavailable": "never",
+    "user_control": "retry",
 }
 
 

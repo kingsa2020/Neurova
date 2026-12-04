@@ -98,6 +98,23 @@ def _global_input_enabled() -> bool:
     return raw in ("1", "true", "yes", "on")
 
 
+def _foregroundPolicyDecision() -> Optional[str]:
+    """前台输入裁决（J3）：返回拒绝码；放行/策略未启用/模块异常返回 None。"""
+    try:
+        from neurova.auth.user_group_model import currentUserTenantId
+        from neurova.computer_use.delivery_policy import checkForeground
+        from neurova.core.turn_context import get_turn_session_id
+
+        decision = checkForeground(
+            str(currentUserTenantId() or ""), get_turn_session_id() or ""
+        )
+        if decision.get("allowed"):
+            return None
+        return str(decision.get("code") or "permission_required")
+    except Exception:  # noqa: BLE001 - 策略面故障保持存量行为（不开新阻断）
+        return None
+
+
 def _positionCursor(x: int, y: int) -> Tuple[bool, str]:
     """把真实光标移到 (x, y) 并校验 Win32 返回值（J2）。
 
@@ -548,19 +565,26 @@ class DesktopUIAManager:
                 return ar.refused(semanticRoute, "background_unavailable")
             if backend.post_click(element, button):
                 route, delivery = "app_post", "background"
-            elif _global_input_enabled() and backend.global_click(element, button):
-                route, delivery = "global_input", "foreground"
-            elif (
-                _global_input_enabled()
-                and getattr(backend, "last_input_error", "") == "cursor_unavailable"
-            ):
-                return ar.refused("global_input", "cursor_unavailable")
-            else:
+            elif not _global_input_enabled():
                 return ar.refused(
                     semanticRoute,
                     "background_unavailable",
                     escalation={"target": "pixel", "reason": "route_unavailable"},
                 )
+            else:
+                refusal = _foregroundPolicyDecision()
+                if refusal:
+                    return ar.refused("global_input", refusal)
+                if backend.global_click(element, button):
+                    route, delivery = "global_input", "foreground"
+                elif getattr(backend, "last_input_error", "") == "cursor_unavailable":
+                    return ar.refused("global_input", "cursor_unavailable")
+                else:
+                    return ar.refused(
+                        semanticRoute,
+                        "background_unavailable",
+                        escalation={"target": "pixel", "reason": "route_unavailable"},
+                    )
 
         witness = self._observeEffectWitness(element, before)
         if witness:
@@ -644,6 +668,12 @@ class DesktopUIAManager:
                     }
 
             if _global_input_enabled():
+                refusal = _foregroundPolicyDecision()
+                if refusal:
+                    return ar.attach(
+                        {"success": False, "error": f"全局键入被拒：{refusal}"},
+                        ar.refused("global_input", refusal),
+                    )
                 self._backend.focus(element)
                 if not self._backend.global_type(str(value)):
                     code = (

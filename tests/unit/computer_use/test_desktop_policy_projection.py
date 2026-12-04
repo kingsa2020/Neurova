@@ -65,6 +65,8 @@ PINNED_DECISIONS = {
     "computer_failure_memory": ("proceed", "proceed", "proceed", "proceed"),
     # J1：动作收据查询是只读账本读面，各档放行
     "computer_action_status": ("proceed", "proceed", "proceed", "proceed"),
+    # J3：控制态只读，各档放行
+    "computer_status": ("proceed", "proceed", "proceed", "proceed"),
     # P1-2：远程会话寻址是绑定/归还操作，不直接产生桌面变更；各档放行
     "computer_remote_open": ("proceed", "proceed", "proceed", "proceed"),
     "computer_remote_list": ("proceed", "proceed", "proceed", "proceed"),
@@ -232,6 +234,8 @@ class TestMembersMatchDeclarationSurface:
             "computer_failure_memory",
             # J1：动作收据查询（只读工具账本，不碰桌面/输入）
             "computer_action_status",
+            # J3：桌面控制态只读（暂停/租约/在场/授权）
+            "computer_status",
             # P1-2：远程会话显式寻址（绑定/切换/归还，不直接改桌面）
             "computer_remote_open",
             "computer_remote_list",

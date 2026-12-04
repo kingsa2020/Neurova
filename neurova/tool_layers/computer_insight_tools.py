@@ -126,6 +126,29 @@ class ComputerInsightToolsMixin:
                         "session_id": params.get("session_id")},
         }
 
+    async def _execute_computer_status(self, params: Dict) -> Dict:
+        """桌面控制态只读读面（J3）：暂停/租约/用户在场/前台授权。"""
+        from neurova.auth.user_group_model import currentUserTenantId
+        from neurova.computer_use import delivery_policy, desktop_pause, foreground_lease
+
+        user, _agent = self._identityForAudit()
+        if not user:
+            return {"success": False, "error": "缺少用户身份，拒绝读取控制态",
+                    "code": "permission_required"}
+        tenant = str(currentUserTenantId() or "")
+        session = str(
+            getattr(getattr(self, "_agent", None), "current_session_id", "") or ""
+        )
+        return {
+            "success": True,
+            "tenant_id": tenant,
+            "session_id": session,
+            "paused": desktop_pause.checkPaused(tenant, session),
+            "paused_detail": desktop_pause.pausedDetail(tenant, session),
+            "foreground_lease_owner": foreground_lease.currentOwner(),
+            "presence": delivery_policy.status(tenant, session),
+        }
+
     async def _execute_computer_action_status(self, params: Dict) -> Dict:
         """按 action_id / journal_id 查询持久工具账本的一条收据（只读）。
 
