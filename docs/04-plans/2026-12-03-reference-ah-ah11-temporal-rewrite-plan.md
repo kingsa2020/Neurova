@@ -1,6 +1,6 @@
-# reference_ah AH-11 立项（拆卡版 v12）：冲突裁决时效窄修
+# reference_ah AH-11 立项（拆卡版 v13）：冲突裁决时效窄修
 
-> **状态：立项文档 v12（2026-12-04，十一轮评审后收口，待评审）。未过评审前不动生产代码。**
+> **状态：立项文档 v13（2026-12-04，十二轮评审后收口，待评审）。未过评审前不动生产代码。**
 > 本卡＝**K1 窄修**：未来/已过期事实不参与当前值裁决（普通 `record` + 状态机
 > `_supersedeStateTransition`），并统一 newest-state 读口径。**K1b（计划行载体/激活重校验/
 > 拒绝操作）移出 K2（建议 AH-13）**，本卡以已知限制诚实登记。查询面移出 AH-12（挂起）。
@@ -56,6 +56,20 @@
 | P2-5 #14 拆分 | §4 追加 v12 修订：#14a 红格＝同 content 折回（dupe.status=superseded，今天静默 200）；#14b 绿守卫＝**content 不同、三元组相同**、环状合法迁移到 superseded（今天 ValueError，钉住不许变绿） |
 | P3 | 删死标签；A/B 改"7 文件 53 静态项（参数化 55）"；D-27 补 `ontologyStatic.ts:11` 与单点谓词三处调用；§3.1 `record` 签名补全；§3.2a "保持今日诚实失败"限定三折/异 content + dupe 判定 |
 
+## 0.4 第十二轮回执（v13）
+
+| 项 | 处置 |
+|---|---|
+| P1 单 now 未串到 record（主 supersede 写者） | §3.1/§3.2a0：`_judgeConflicts(request, now)` → `record(..., now=now)`；defer 决策同时传 record（defer 跳过成账）；**record 是主 supersede 路径**写入正文；两处共用 a0 的同一 `now` |
+| P2-1 §4 正文未拆 #14 | §4 新增 4.1 小节：#14a 红（同 content 折回+dupe.status=superseded）、#14b 绿守卫（content 不同/三元组相同/环状合法迁移）；旧单格 #14 退役 |
+| P2-2 dupe 输入未合并窗口 | a0 判定值＝`COALESCE(dupe.valid_from, _instant(request.validFrom), dupe.recorded_at)` / `COALESCE(dupe.valid_until, _instant(request.validUntil))`，在 fill 之后按同一合并值判 |
+| P2-3 a0 落点/错误优先级 | 钉在 **SHACL 之后、`upsertFact` 之前**（`:399` 后），不改既有校验优先级 |
+| P2-4 action 无窗口 | action 语义收窄：仅 non-active=ok=False 可达；defer/expired 语义经 REST/2D（action 不带窗口字段，属 K1b/K2） |
+| P2-5 破坏面不全 | 追加 `/graph/instances:2004-2115`、MCP `ontology_admit:338`、`graph_bridge` 抽取重放/推导复活路径（历史窗口 has_state 写入将 200→400）；均登记 §5 |
+| P2-6 §5 tie-break 漏登记 | §5 补 `narrativeFactForEntry`/`activeNarrativeFact(s)`/`latestFactsByPredicate`/`searchableFacts`（recorded_at 无 rowid tie-break，后续卡） |
+| P2-7 前端 reason 无来源 | 2D 回执加 `reason`（defer/失败），前端详情读 `segments_applied/audit_ids/reason` |
+| P2-8 D-27 矩阵无内容 | §3.5 展开四行矩阵正文：record/状态机/a0/resolveConflict/指标 各自 on/off 行为 |
+
 ## 1. 目标与非目标
 
 **目标**：当前值裁决与状态机写路径只以当前有效事实参与（future defer、window-expired
@@ -85,7 +99,7 @@ K1b（计划行载体/激活重校验/拒绝操作）→ K2。
 ### 3.1 单点有效过滤与 record 数据流
 
 `effectiveFactIds(factIds, *, now, tenantId)`：`currentFactWhere(now)` SQL 过滤，同租户、
-不按 agent。`record(subjectLabel, predicateTermId, tenantId, auditSink=None)`：`detect()` → 过滤 → `factsByIds` 复原 →
+不按 agent。`record(subjectLabel, predicateTermId, tenantId, *, now, auditSink=None)`：**record 是主 supersede 路径**（conflict auto_resolved），`now` 由 `_judgeConflicts(request, now)` 透传、与 a0 同一值；defer 决策传入（defer 跳过成账）：`detect()` → 过滤 → `factsByIds` 复原 →
 `len>=2 且 _hasValueDistinct` 才成账；否则跳过（§3.4）。四件只接 members；kind/severity
 按 members 重算；返回 dict 的 `member_fact_ids/cross_agent/subject_key` 重算；
 **`record` 不再产出 `temporal`**。返回形状保持 `List[Dict]`，`auditSink` 出参。
@@ -95,9 +109,11 @@ K1b（计划行载体/激活重校验/拒绝操作）→ K2。
 **（a0）前置判定期（与 a 共用 `now` 与决策）**：`admit` 入口算一次 `now`。
 `predicate=="has_state"` 且主体挂状态机（`_subjectHasMachine`/`machineGoverned`）时，
 在 **`admission.py:347` content-key 折回分支进入 `:349 fillValidityWindow` 之前**、
-以及 **`:374-399` upsert 之前**，对新事实候选（dupe 行或待写窗口，经 `_instant` 归一）
-做三判据：non-active（dupe.status）→ ValueError；window-expired → ValueError；future →
-defer 决策（传给 `_supersedeStateTransition` 时**跳过 supersede**，activity/指标只记一次）。
+以及 **`:374-399` 内 SHACL 之后、upsert 之前（`:399` 后）**，对新事实候选做三判据：
+判定值＝`COALESCE(dupe.valid_from, _instant(request.validFrom), dupe.recorded_at)` /
+`COALESCE(dupe.valid_until, _instant(request.validUntil))`（dupe 分支在 fill 之后按合并值判），non-active（dupe.status）→ ValueError；window-expired → ValueError；future →
+defer 决策（**同时传给 `_judgeConflicts(request, now)` 与 `_supersedeStateTransition(..., decision)`**：
+record 跳过成账、状态机跳过 supersede，activity/指标只记一次）。
 判据优先级：**non-active > window-expired > future > 有效**（重叠前者胜，superseded 不得
 当 defer）。非 has_state 写入零变化。
 
@@ -133,10 +149,11 @@ off 档不标注；不迁移/不关闭旧 pending（登记）。
   no_value_distinct|state_transition_deferred|state_new_not_effective）。
 - 审计：`insertActivity` id → `record` 经 `auditSink`；`_supersedeStateTransition` 同样
   接 `auditSink`；`admit` 汇总进 `AdmissionReceipt.auditIds`（尾部默认空）；**2D admission
-  端点回执加 `audit_ids`**（生产读点）；2D 回执同时加 `segments_applied`；action `state_change` 加 `reason/segments`。
+  端点回执加 `audit_ids`**（生产读点）；2D 回执同时加 `segments_applied` 与 `reason`（defer/失败）；action `state_change` 加 `reason/segments`。
   **统一语义**：defer=成功预约（2D 200/`state_change.ok=True` 带 `state_transition_deferred`）；
   expired/non-active=失败（2D 400/`ok=False` 带 detail；失败分支 activity id 走 400 detail/
-  action detail 文本）。**前端接线**：`knowledge.ts:820` 类型补 `audit_ids?: string[]`；
+  action detail 文本）。**action 不带窗口字段**：其语义仅 non-active=ok=False 可达，
+  defer/expired 语义经 REST/2D（action 窗口字段属 K1b/K2）。**前端接线**：`knowledge.ts:820` 类型补 `audit_ids?: string[]`；
   `GraphWorkbenchPage.vue` 详情面板展示 `audit_ids`/reason，新增 i18n 键补 11 语言。
 - LRU：模块级 `OrderedDict`+`RLock`+256，key=`(tenant,subject,predicate,reason,member_sig)`；
   **只去重审计不压指标**；测试提供 reset helper。
@@ -151,7 +168,10 @@ off 档不标注；不迁移/不关闭旧 pending（登记）。
 `defaultOffFlags`、`knowledge_observability`、名册测试文档、`ontology.ts:328`、
 `KnowledgeEvalPage.vue:187/334`、`KnowledgeEvalPage.ontology.test.ts:9`、`ontologyStatic.ts:11`；11 语言过
 locale-consistency。**D-27 读取单点**：`temporalConflictWindowMode()` 供 record/状态机/
-resolveConflict 三处调用，不各自解 env。on/off 矩阵四行（record/状态机/resolveConflict/指标审计）。
+resolveConflict 三处调用，不各自解 env。on/off 矩阵（正文）：record——on=成员过滤/复检/跳过审计，off=旧裁决全量成员；
+状态机——on=future defer/window-expired、non-active 抛错，off=旧行为；a0——on=前置拒绝/defer，
+off=不拦；resolveConflict——on=非有效校验+legacy 标注，off=旧校验不标注；指标审计——on=记录，
+off=零记录。三处读取统一 `temporalConflictWindowMode()`。
 
 ## 4. 红绿灯（先红，逐格红字）
 
@@ -166,6 +186,13 @@ resolveConflict 三处调用，不各自解 env。on/off 矩阵四行（record/�
 A/B：v8 清单 + `test_stateMachineValidation`、`test_stateEventBridge`、
 `test_actionPrecondition`、`test_ontology_gate`、`test_ontologyShapes`、`test_shapeDryRun`、
 `test_ontologyValidateEndpoint`（7 文件 53 静态项，参数化后 55）。
+
+### 4.1 v13 修订（#14 拆分，旧单格 #14 退役）
+
+- **#14a `test_reentryContentKeyFoldStillFails`（先红）**：A→B→retract B→以**同 content** 重写 A
+  （走 content-key 折回，dupe.status=superseded）→ 4xx `state_new_not_effective`（今天：200 静默成功）；
+- **#14b `test_ringLegalTransitionToSupersededStillFails`（绿守卫）**：**content 不同、三元组相同**、
+  环状状态机合法迁移到已 superseded 行 → `ValueError 取代新事实必须为 active`（今天已绿；钉住不许变绿）。
 
 ## 5. 已知限制与排除项
 
