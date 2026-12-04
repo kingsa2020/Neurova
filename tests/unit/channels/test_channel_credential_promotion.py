@@ -16,8 +16,6 @@ wecom 不移名：NV wecom=企业应用
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 
 from neurova.api.endpoints.channel_config import _create_adapter
@@ -52,10 +50,6 @@ class _DeadRequests:
 
 @pytest.fixture(autouse=True)
 def offline(monkeypatch):
-    import neurova.channels.qq as qq_mod
-
-    monkeypatch.setattr(qq_mod, "requests", _DeadRequests)
-
     # wechat 认证链：不真连 iLink 验证（token 直通断言用）
     from neurova.channels.wechat_auth import WeChatAuthMixin
 

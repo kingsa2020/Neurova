@@ -32,7 +32,6 @@ from neurova.channels.discord import DiscordAdapter
 from neurova.channels.mqtt import MQTTAdapter
 from neurova.channels.models import ContentType, MessageChannel, UnifiedMessage
 from neurova.channels.qclaw import QClawAdapter
-from neurova.channels.qq import QQAdapter
 from neurova.channels.qqbot import QQBotAdapter
 from neurova.channels.sip import SIPAdapter
 
@@ -330,10 +329,13 @@ async def test_sip_disconnect_clears_state():
 
 @pytest.mark.parametrize(
     "adapter_cls",
-    [DiscordAdapter, QQBotAdapter, MQTTAdapter, SIPAdapter, QQAdapter, QClawAdapter],
+    [DiscordAdapter, QQBotAdapter, MQTTAdapter, SIPAdapter, QClawAdapter],
 )
 def test_receive_message_dead_stub_not_revived(adapter_cls):
-    """全仓零消费口（mq/ws 的 _message_queue 已随 P1-7 删除），基类亦无此方法"""
+    """全仓零消费口（mq/ws 的 _message_queue 已随 P1-7 删除），基类亦无此方法
+
+    qq 旧适配器已随 2026-12-03 审计 D-01 退役，不再参与本格。
+    """
     # QClawAdapter 构造需要显式 config（其余五类无参构造）
     adapter = adapter_cls(ChannelConfig(channel_type="qclaw")) if adapter_cls is QClawAdapter else adapter_cls()
     assert not hasattr(adapter, "receive_message"), f"{adapter_cls.__name__}.receive_message 死 stub 复活"

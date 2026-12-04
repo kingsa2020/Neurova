@@ -2,29 +2,27 @@
 
 缺陷: 基类 ChannelAdapter.send_message 契约为
     async send_message(chat_id, content, message_type="text", **kwargs) -> Optional[str]
-而 discord/qqbot/qq 三个 Gen1 适配器以 (self, message: UnifiedMessage) 覆写，
+而 discord/qqbot 两个 Gen1 适配器以 (self, message: UnifiedMessage) 覆写，
 manager.send_message（manager.py:177/226）按基类签名直连 → TypeError（签名错位）。
 
 修复（qclaw 先例）: 适配器补齐基类签名实现（内部委托既有 UnifiedMessage 逻辑），
 旧 UnifiedMessage 路径保留为内部 _send_unified。全测试 mock/fake，不触真实网络。
 
 （S7 死码退役批：原第四个适配器 channels/websocket.py 已按 P2 散点退役——
-生产零消费（create_websocket_adapter 零调用者），相关格一并摘除。）
+生产零消费（create_websocket_adapter 零调用者），相关格一并摘除。
+2026-12-03 D-01：旧 QQAdapter（channels/qq.py）整体退役，本文件摘除其
+参数与两条专属用例。）
 """
 
 import inspect
-import time
 
 import pytest
 
-import neurova.channels.qq as qq_mod
 from neurova.channels.base import ChannelAdapter
 from neurova.channels.discord import DiscordAdapter
-from neurova.channels.models import ContentType, MessageChannel, UnifiedMessage
-from neurova.channels.qq import QQAdapter
 from neurova.channels.qqbot import QQBotAdapter
 
-GEN1_ADAPTERS = [DiscordAdapter, QQBotAdapter, QQAdapter]
+GEN1_ADAPTERS = [DiscordAdapter, QQBotAdapter]
 
 
 # ============================================================
@@ -128,49 +126,4 @@ async def test_qqbot_base_signature_direct_call_failure_returns_none(monkeypatch
     adapter._initialized = True
     monkeypatch.setattr(adapter, "_api_request", lambda *a, **k: {"retcode": 1})
     assert await adapter.send_message("12345", "hello") is None
-
-
-class _QQResp:
-    def __init__(self, payload, status=200):
-        self._payload = payload
-        self.status_code = status
-
-    def json(self):
-        return self._payload
-
-    @property
-    def text(self):
-        return str(self._payload)
-
-
-@pytest.mark.asyncio
-async def test_qq_base_signature_direct_call_with_kwargs_metadata(monkeypatch):
-    """kwargs 进入 metadata：chat_type/msg_seq 等平台特有参数与旧 UnifiedMessage 路径等价"""
-    adapter = QQAdapter()
-    adapter.access_token = "t"
-    adapter.token_expire_time = time.time() + 9999
-
-    captured = {}
-
-    def fake_post(url, headers=None, json=None, timeout=None):
-        captured.update(url=url, payload=json)
-        return _QQResp({"id": "M1"})
-
-    monkeypatch.setattr(qq_mod.requests, "post", fake_post)
-
-    msg_id = await adapter.send_message("gopenid", "hello", chat_type="group", msg_seq=2, message_id="MSGID1")
-    assert isinstance(msg_id, str) and msg_id
-    assert captured["url"].endswith("/v2/groups/gopenid/messages")
-    assert captured["payload"]["content"] == "hello"
-    assert captured["payload"]["msg_seq"] == 2
-    assert captured["payload"]["msg_id"] == "MSGID1", "kwargs.message_id 必须落到被动回复 msg_id"
-
-
-@pytest.mark.asyncio
-async def test_qq_base_signature_direct_call_failure_returns_none(monkeypatch):
-    adapter = QQAdapter()
-    adapter.access_token = "t"
-    adapter.token_expire_time = time.time() + 9999
-    monkeypatch.setattr(qq_mod.requests, "post", lambda *a, **k: _QQResp({}, status=500))
-    assert await adapter.send_message("chan1", "hello") is None
 

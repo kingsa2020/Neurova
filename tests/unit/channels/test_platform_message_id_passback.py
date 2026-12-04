@@ -1,10 +1,9 @@
 # -*- coding: utf-8 -*-
 """任务3（资源型修复登记台账 2026-09-11 渠道域收尾）：平台真实 message_id 回传。
 
-缺陷：B-4 后 discord/qqbot/qq 的 _send_unified 仅返回 bool，基类签名
-send_message 只能回落本地生成 id——但三家 API 响应体都含平台真实消息 ID：
+缺陷：B-4 后 discord/qqbot 的 _send_unified 仅返回 bool，基类签名
+send_message 只能回落本地生成 id——但两家 API 响应体都含平台真实消息 ID：
 - discord: 响应 JSON `id`（消息对象雪花 ID）
-- qq:      响应 JSON `id`（频道消息对象 / v2 群聊·C2C 响应同字段）
 - qqbot:   OneBot 响应 `data.message_id`（/send_group_msg、/send_private_msg）
 
 契约：
@@ -14,17 +13,15 @@ send_message 只能回落本地生成 id——但三家 API 响应体都含平�
 - 布尔语义兼容锁存：成功=非空 str（真）、失败=None（假）——既有
   `if result:` 调用方语义不回退（qqbot._send_typing 忽略返回值，同样兼容）。
 
+2026-12-03 D-01：旧 QQAdapter（channels/qq.py）整体退役，其平台 ID 用例
+一并摘除；qq_ws 的接收/回复链不在本文件范围。
 全测试 mock/fake，不触真实网络。
 """
 
-import time
-
 import pytest
 
-import neurova.channels.qq as qq_mod
 from neurova.channels.discord import DiscordAdapter
 from neurova.channels.models import ContentType, MessageChannel, UnifiedMessage
-from neurova.channels.qq import QQAdapter
 from neurova.channels.qqbot import QQBotAdapter
 
 PLATFORM_ID = "PLATFORM_REAL_ID_0001"
@@ -141,51 +138,3 @@ async def test_qqbot_send_unified_bool_semantics_compatible(monkeypatch):
 
     fail_adapter = _qqbot_adapter_with({"retcode": 1}, monkeypatch)
     assert bool(fail_adapter._send_unified(_qqbot_unified_msg())) is False
-
-
-# ============================================================
-# QQ 开放平台（响应 JSON id）
-# ============================================================
-
-
-def _qq_adapter_with(resp, monkeypatch):
-    adapter = QQAdapter()
-    adapter.access_token = "t"
-    adapter.token_expire_time = time.time() + 9999
-    monkeypatch.setattr(qq_mod.requests, "post", lambda url, **kw: resp)
-    return adapter
-
-
-@pytest.mark.asyncio
-async def test_qq_send_message_returns_platform_id(monkeypatch):
-    adapter = _qq_adapter_with(_Resp({"id": PLATFORM_ID}), monkeypatch)
-    assert await adapter.send_message("chan1", "hello") == PLATFORM_ID
-
-
-@pytest.mark.asyncio
-async def test_qq_send_message_falls_back_without_id(monkeypatch):
-    adapter = _qq_adapter_with(_Resp({}), monkeypatch)
-    msg_id = await adapter.send_message("chan1", "hello")
-    assert isinstance(msg_id, str) and msg_id
-
-
-@pytest.mark.asyncio
-async def test_qq_204_empty_body_falls_back_to_local_id(monkeypatch):
-    """官方 204 成功无包体：json() 抛错 → 回落本地 id，仍为真值 str"""
-
-    class _NoBodyResp:
-        status_code = 204
-        text = ""
-
-        def json(self):
-            raise ValueError("no body")
-
-    adapter = _qq_adapter_with(_NoBodyResp(), monkeypatch)
-    msg_id = await adapter.send_message("chan1", "hello")
-    assert isinstance(msg_id, str) and msg_id
-
-
-@pytest.mark.asyncio
-async def test_qq_send_message_failure_returns_none(monkeypatch):
-    adapter = _qq_adapter_with(_Resp({"error": "denied"}, status=403), monkeypatch)
-    assert await adapter.send_message("chan1", "hello") is None

@@ -12,7 +12,6 @@ import time
 
 import pytest
 
-import neurova.channels.qq as qq_mod
 import neurova.channels.qclaw_service as qclaw_service_mod
 import neurova.channels.wechat_messaging as wechat_messaging_mod
 import neurova.channels.qqbot as qqbot_mod
@@ -21,14 +20,12 @@ from neurova.channels.discord import DiscordAdapter
 from neurova.channels.models import ContentType, MessageChannel, UnifiedMessage
 from neurova.channels.qclaw import QClawAdapter
 from neurova.channels.qclaw_service import QClawService
-from neurova.channels.qq import QQAdapter
 from neurova.channels.qqbot import QQBotAdapter
 from neurova.channels.telegram_adapter import TelegramAdapter
 from neurova.channels.voice import VoiceAdapter
 from neurova.channels.wechat import WeChatAdapter
 
 BLOCK_SECONDS = 0.6
-
 
 async def _measureLoopGapDuring(send_coro_factory):
     """测量 send_coro_factory() 首个执行片是否同步阻塞事件循环。
@@ -50,7 +47,6 @@ async def _measureLoopGapDuring(send_coro_factory):
     )
     return result
 
-
 class _SlowResp:
     def __init__(self, payload, status_code=200):
         self._payload = payload
@@ -62,7 +58,6 @@ class _SlowResp:
     def raise_for_status(self):
         return None
 
-
 def _slowRequestsPost(monkeypatch, target_mod, payload, status_code=200):
     """给目标模块的 requests.post 打上「睡 BLOCK_SECONDS 再回包」的桩。"""
 
@@ -71,7 +66,6 @@ def _slowRequestsPost(monkeypatch, target_mod, payload, status_code=200):
         return _SlowResp(payload, status_code)
 
     monkeypatch.setattr(target_mod.requests, "post", slow_post)
-
 
 @pytest.mark.asyncio
 async def test_discord_send_does_not_block_event_loop():
@@ -87,16 +81,7 @@ async def test_discord_send_does_not_block_event_loop():
     msg_id = await _measureLoopGapDuring(lambda: adapter.send_message("chan1", "hello"))
     assert msg_id == "M1"
 
-
 @pytest.mark.asyncio
-async def test_qq_send_does_not_block_event_loop(monkeypatch):
-    adapter = QQAdapter()
-    adapter.access_token = "tok"
-    adapter.token_expire_time = time.time() + 9999  # _ensure_token 直接过，别撞令牌接口
-    _slowRequestsPost(monkeypatch, qq_mod, {"id": "Q1"})
-    msg_id = await _measureLoopGapDuring(lambda: adapter.send_message("123456", "hello"))
-    assert msg_id == "Q1"
-
 
 @pytest.mark.asyncio
 async def test_qqbot_send_does_not_block_event_loop(monkeypatch):
@@ -112,7 +97,6 @@ async def test_qqbot_send_does_not_block_event_loop(monkeypatch):
     msg_id = await _measureLoopGapDuring(lambda: adapter.send_message("123456", "hello"))
     assert msg_id == "QB1"
 
-
 @pytest.mark.asyncio
 async def test_wechat_send_does_not_block_event_loop(monkeypatch):
     adapter = WeChatAdapter()
@@ -125,7 +109,6 @@ async def test_wechat_send_does_not_block_event_loop(monkeypatch):
     result = await _measureLoopGapDuring(lambda: adapter.send_message("user1", "hello"))
     assert isinstance(result, str)
 
-
 @pytest.mark.asyncio
 async def test_qclaw_send_does_not_block_event_loop(monkeypatch):
     adapter = QClawAdapter(ChannelConfig(channel_type="qclaw", app_id="a", app_secret="s"))
@@ -134,7 +117,6 @@ async def test_qclaw_send_does_not_block_event_loop(monkeypatch):
     _slowRequestsPost(monkeypatch, qclaw_service_mod, {"common": {"code": 0}, "data": {"message_id": "C1"}})
     msg_id = await _measureLoopGapDuring(lambda: adapter.send_message("chat1", "hello"))
     assert msg_id == "C1"
-
 
 @pytest.mark.asyncio
 async def test_telegram_send_does_not_block_event_loop(monkeypatch):
@@ -150,7 +132,6 @@ async def test_telegram_send_does_not_block_event_loop(monkeypatch):
     # _send_text_message 返回 bool（ok=True），适配器按契约回落 "sent"
     msg_id = await _measureLoopGapDuring(lambda: adapter.send_message("123", "hello"))
     assert msg_id == "sent"
-
 
 @pytest.mark.asyncio
 async def test_voice_sms_and_call_do_not_block_event_loop(monkeypatch):
@@ -180,7 +161,6 @@ async def test_voice_sms_and_call_do_not_block_event_loop(monkeypatch):
         lambda: adapter.send_message("+8613800000000", "hi", "sms")
     )
     assert sms_id == "V1"
-
 
 @pytest.mark.asyncio
 async def test_qqbot_ai_generation_path_does_not_block_event_loop(monkeypatch, tmp_path):
