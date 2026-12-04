@@ -419,12 +419,15 @@ class ComputerUseManager:
         *,
         jpeg_quality: int = None,
         max_edge: int = None,
+        all_screens: bool = False,
     ) -> typing.Optional[bytes]:
         """截取屏幕截图（进程内 Pillow，PNG 字节流）。
 
         region=None 时截取**全虚拟屏**（all_screens，多屏合成，坐标原点=虚拟屏
-        左上角）——返回的截图像素坐标系与 convert_screenshot_point 的输入一致；
-        传 region 时保持原语义（主屏相对区域）。
+        左上角）——返回的截图像素坐标系与 convert_screenshot_point 的输入一致。
+        传 region 且 ``all_screens=False`` 时保持原语义（主屏相对区域）；
+        ``all_screens=True`` 时 region 按**截图像素**（相对虚拟屏左上角）解释，
+        内部换算成 Pillow 需要的屏幕绝对 bbox（加虚拟屏 origin）。
 
         E1-0（加固批）降载参数（可选，缺省 None=存量行为逐字节不变——面板/模型
         的坐标语义都基于全尺寸 PNG，不轻易动）：
@@ -438,11 +441,23 @@ class ComputerUseManager:
             from PIL import ImageGrab
             import io
 
-            img = (
-                ImageGrab.grab(all_screens=True)
-                if region is None
-                else ImageGrab.grab(region)
-            )
+            if region is None:
+                img = ImageGrab.grab(all_screens=True)
+            elif all_screens:
+                metrics = self._get_virtual_screen_metrics()
+                origin_x, origin_y = (metrics[0], metrics[1]) if metrics else (0, 0)
+                x, y, width, height = (int(v) for v in region)
+                img = ImageGrab.grab(
+                    bbox=(
+                        origin_x + x,
+                        origin_y + y,
+                        origin_x + x + width,
+                        origin_y + y + height,
+                    ),
+                    all_screens=True,
+                )
+            else:
+                img = ImageGrab.grab(region)
             if max_edge:
                 edge = int(max_edge)
                 if max(img.size) > edge:

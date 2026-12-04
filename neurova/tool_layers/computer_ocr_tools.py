@@ -42,13 +42,31 @@ _RETRY_MAX_ATTEMPTS = 8
 class ComputerOcrToolsMixin:
     # ── OCR 基础 ─────────────────────────────────────
 
-    async def _ocrFrame(self) -> Dict[str, Any]:
-        """截图 + OCR 一帧（远程会话绑定走来宾画面）。"""
+    async def _ocrFrame(self, region: Any = None) -> Dict[str, Any]:
+        """截图 + OCR 一帧（远程会话绑定走来宾画面；region=截图像素区域）。
+
+        region 非空时按虚拟屏截图像素裁剪，OCR 结果 bbox 回加 region 偏移，
+        统一为截图像素绝对坐标（与 computer_click 输入同一空间）。
+        """
         from neurova.computer_use import get_computer_use_manager
+        from neurova.computer_use.region import offsetRegionFrame
 
         manager = get_computer_use_manager()
-        png = await asyncio.to_thread(manager.screenshot)
-        return await asyncio.to_thread(screen_ocr.recognizeScreen, png)
+        if region is None:
+            png = await asyncio.to_thread(manager.screenshot)
+        else:
+            png = await asyncio.to_thread(
+                manager.screenshot, region=region, all_screens=True
+            )
+        frame = await asyncio.to_thread(screen_ocr.recognizeScreen, png)
+        return offsetRegionFrame(frame, region) if region is not None else frame
+
+    @staticmethod
+    def _parseRegionParam(params: Dict) -> tuple:
+        """工具入参 region → ((x,y,w,h)|None, 错误文案)。"""
+        from neurova.computer_use.region import parseRegion
+
+        return parseRegion(params.get("region"))
 
     def _ocrErrorResult(self, exc: screen_ocr.ScreenOcrError) -> Dict[str, Any]:
         return {"success": False, "error": str(exc), "code": exc.code}
@@ -69,8 +87,13 @@ class ComputerOcrToolsMixin:
 
     async def _execute_computer_read_text(self, params: Dict) -> Dict:
         """读取屏幕文本块（文本/bbox/置信度/阅读顺序）。"""
+        region, regionError = self._parseRegionParam(params)
+        if regionError:
+            result = {"success": False, "error": regionError, "code": "missing_params"}
+            await self._emit_computer_event("computer_read_text", params, result)
+            return result
         try:
-            frame = await self._ocrFrame()
+            frame = await self._ocrFrame(region)
         except screen_ocr.ScreenOcrError as exc:
             result = self._ocrErrorResult(exc)
             await self._emit_computer_event("computer_read_text", params, result)
@@ -89,6 +112,9 @@ class ComputerOcrToolsMixin:
             "width": frame.get("width"),
             "height": frame.get("height"),
         }
+        if frame.get("region"):
+            result["region"] = frame["region"]
+            result["space"] = frame.get("space")
         await self._emit_computer_event("computer_read_text", params, result)
         return result
 
@@ -97,8 +123,13 @@ class ComputerOcrToolsMixin:
         text = str(params.get("text") or "").strip()
         if not text:
             return {"success": False, "error": "缺少 text", "code": "missing_params"}
+        region, regionError = self._parseRegionParam(params)
+        if regionError:
+            result = {"success": False, "error": regionError, "code": "missing_params"}
+            await self._emit_computer_event("computer_find_element", params, result)
+            return result
         try:
-            frame = await self._ocrFrame()
+            frame = await self._ocrFrame(region)
         except screen_ocr.ScreenOcrError as exc:
             result = self._ocrErrorResult(exc)
             await self._emit_computer_event("computer_find_element", params, result)
@@ -117,6 +148,9 @@ class ComputerOcrToolsMixin:
             "matches": matches,
             "present": bool(matches),
         }
+        if frame.get("region"):
+            result["region"] = frame["region"]
+            result["space"] = frame.get("space")
         await self._emit_computer_event("computer_find_element", params, result)
         return result
 
@@ -125,8 +159,13 @@ class ComputerOcrToolsMixin:
         text = str(params.get("text") or "").strip()
         if not text:
             return {"success": False, "error": "缺少 text", "code": "missing_params"}
+        region, regionError = self._parseRegionParam(params)
+        if regionError:
+            result = {"success": False, "error": regionError, "code": "missing_params"}
+            await self._emit_computer_event("computer_assert_text_present", params, result)
+            return result
         try:
-            frame = await self._ocrFrame()
+            frame = await self._ocrFrame(region)
         except screen_ocr.ScreenOcrError as exc:
             result = self._ocrErrorResult(exc)
             await self._emit_computer_event("computer_assert_text_present", params, result)
@@ -142,6 +181,9 @@ class ComputerOcrToolsMixin:
             "present": bool(matches),
             "match": matches[0] if matches else None,
         }
+        if frame.get("region"):
+            result["region"] = frame["region"]
+            result["space"] = frame.get("space")
         await self._emit_computer_event("computer_assert_text_present", params, result)
         return result
 
@@ -154,6 +196,11 @@ class ComputerOcrToolsMixin:
         if expect not in ("present", "absent"):
             return {"success": False, "error": f"expect 越界: {expect!r}（present/absent）",
                     "code": "missing_params"}
+        region, regionError = self._parseRegionParam(params)
+        if regionError:
+            result = {"success": False, "error": regionError, "code": "missing_params"}
+            await self._emit_computer_event("computer_wait_text", params, result)
+            return result
         timeout_ms = min(max(
             int(params["timeout_ms"]) if params.get("timeout_ms") is not None else 5000,
             0,
@@ -167,7 +214,7 @@ class ComputerOcrToolsMixin:
         engine = None
         while True:
             try:
-                frame = await self._ocrFrame()
+                frame = await self._ocrFrame(region)
             except screen_ocr.ScreenOcrError as exc:
                 result = self._ocrErrorResult(exc)
                 await self._emit_computer_event("computer_wait_text", params, result)
@@ -189,6 +236,9 @@ class ComputerOcrToolsMixin:
                     "match": lastMatches[0] if lastMatches else None,
                     "waited_ms": int((time.monotonic() - startedAt) * 1000),
                 }
+                if frame.get("region"):
+                    result["region"] = frame["region"]
+                    result["space"] = frame.get("space")
                 await self._emit_computer_event("computer_wait_text", params, result)
                 return result
             elapsedMs = (time.monotonic() - startedAt) * 1000.0
@@ -204,6 +254,9 @@ class ComputerOcrToolsMixin:
                     "match": lastMatches[0] if lastMatches else None,
                     "waited_ms": int(elapsedMs),
                 }
+                if frame.get("region"):
+                    result["region"] = frame["region"]
+                    result["space"] = frame.get("space")
                 await self._emit_computer_event("computer_wait_text", params, result)
                 return result
             await asyncio.sleep(poll_ms / 1000.0)

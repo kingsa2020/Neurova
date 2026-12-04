@@ -773,7 +773,7 @@ J10 ─ 独立
 | J2 | 本笔 | 3F（`test_cursor_honesty.py`：光标失败仍走点击、`set_value` 全局键入失败仍报 success、`_positionCursor` 不存在） | 3/3；相邻 63 passed（desktop_uia/action_result/retry_contract/capability_ledger） | 真机 `_positionCursor(961,311)` → SetCursorPos 成功且 GetCursorPos 匹配；恢复原坐标一致；失败路径由单测注入（安全桌面不可编程制造） | 拒绝码 `cursor_unavailable` 进词表/retry/台账；`set_value` 兜底不再假成功 |
 | J3 | — | — | — | — | — |
 | J4 | — | — | — | — | — |
-| J5 | — | — | — | — | — |
+| J5 | 本笔 | 5F（`test_region_capture.py`：manager 无 all_screens、截图工具无 region、非法 region 未拒、OCR 不传 region、裁剪偏移缺失） | 5/5；相邻 49 passed（screen_ocr/screenshot_meta/downscale/param 白名单/工具面/schema 对账） | 真机：region(0,0,320,200) 截图尺寸精确 320×200；OCR 5 块，bbox 绝对坐标且落在区域内，space=screenshot_pixels_absolute | 现场读 Pillow 源码确认 bbox 需加虚拟屏 origin；OCR bbox 是 [l,t,w,h]，偏移只加 l/t（live-verify 抓出并修正） |
 | J6 | — | — | — | — | — |
 | J7 | — | — | — | — | — |
 | J8 | — | — | — | — | — |

@@ -1,15 +1,32 @@
 """桌面与浏览器工具 schema 声明。"""
 from typing import Dict
 
+#: 截图/OCR 区域入参（J5）。坐标空间=截图像素（相对虚拟屏左上角），与
+#: computer_click 输入一致；多份 schema 共用同一形状，不手抄第二套字段。
+_REGION_SCHEMA = {
+    "type": "object",
+    "description": (
+        "可选。截图像素区域（相对虚拟屏左上角，与 computer_click 同一坐标空间）；"
+        "越界/零面积会被拒绝。省略=全虚拟屏。"
+    ),
+    "properties": {
+        "x": {"type": "integer", "description": "区域左上角 x（截图像素）"},
+        "y": {"type": "integer", "description": "区域左上角 y（截图像素）"},
+        "width": {"type": "integer", "description": "区域宽（像素，必须为正）"},
+        "height": {"type": "integer", "description": "区域高（像素，必须为正）"},
+    },
+    "required": ["x", "y", "width", "height"],
+}
+
 
 COMPUTER_SCHEMAS: Dict[str, Dict] = {
     "computer_screenshot": {
         # 并行能力声明：只读但作用域为共享（整屏/窗口截图，读的是共享桌面的瞬时画面）⇒ 推导判为不可并行。
         "capability": {"readOnly": True, "concurrentSafe": True, "writeScopes": ("shared",)},
-        "description": "截取屏幕截图。结果回带 screen 元数据（宽高/DPI scale/虚拟屏原点）与引导信息；UI 元素事实（按钮/输入框/菜单）不要靠反复截图观察，用 computer_dom_snapshot 获取。",
+        "description": "截取屏幕截图。结果回带 screen 元数据（宽高/DPI scale/虚拟屏原点）与引导信息；region 可按截图像素裁剪（省 token/只看关键区域），返回的 region 为同一坐标空间；UI 元素事实（按钮/输入框/菜单）不要靠反复截图观察，用 computer_dom_snapshot 获取。",
         "parameters": {
             "type": "object",
-            "properties": {},
+            "properties": {"region": _REGION_SCHEMA},
             "required": [],
         },
     },
@@ -323,8 +340,8 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
     "computer_read_text": {
         # 并行能力声明：观察类（截图+OCR，不改桌面），与快照同判。
         "capability": {"readOnly": True, "concurrentSafe": True, "writeScopes": ("shared",)},
-        "description": "【屏幕文本读取】对当前桌面截图做 OCR，返回文本块（text/bbox/confidence，按阅读顺序）与整屏文本。适合无 UIA 树/自绘界面/远程来宾画面；bbox 是截图像素坐标（可直接给 computer_click 或 computer_click_text 用）。【何时不用】有控件树时优先 computer_dom_snapshot（语义更准、token 更省）。",
-        "parameters": {"type": "object", "properties": {}, "required": []},
+        "description": "【屏幕文本读取】对当前桌面截图做 OCR，返回文本块（text/bbox/confidence，按阅读顺序）与整屏文本。适合无 UIA 树/自绘界面/远程来宾画面；bbox 是截图像素坐标（可直接给 computer_click 或 computer_click_text 用）；region 可只识别指定截图像素区域，bbox 仍回加为截图像素绝对坐标。【何时不用】有控件树时优先 computer_dom_snapshot（语义更准、token 更省）。",
+        "parameters": {"type": "object", "properties": {"region": _REGION_SCHEMA}, "required": []},
     },
     "computer_find_element": {
         "capability": {"readOnly": True, "concurrentSafe": True, "writeScopes": ("shared",)},
@@ -336,6 +353,7 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
                 "exact": {"type": "boolean", "description": "可选。true=完全相等；缺省包含匹配"},
                 "ignore_case": {"type": "boolean", "description": "可选。true=忽略大小写"},
                 "limit": {"type": "integer", "description": "可选。最多返回匹配数（默认 5）", "minimum": 1},
+                "region": _REGION_SCHEMA,
             },
             "required": ["text"],
         },
@@ -370,6 +388,7 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
                 "ignore_case": {"type": "boolean", "description": "可选。true=忽略大小写"},
                 "timeout_ms": {"type": "integer", "description": "最长等待毫秒（默认 5000，上限 25000）"},
                 "poll_interval_ms": {"type": "integer", "description": "OCR 轮询间隔毫秒（默认 300，下限 100）"},
+                "region": _REGION_SCHEMA,
             },
             "required": ["text"],
         },
@@ -383,6 +402,7 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
                 "text": {"type": "string", "description": "要断言的可见文本"},
                 "exact": {"type": "boolean", "description": "可选。true=完全相等；缺省包含匹配"},
                 "ignore_case": {"type": "boolean", "description": "可选。true=忽略大小写"},
+                "region": _REGION_SCHEMA,
             },
             "required": ["text"],
         },

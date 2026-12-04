@@ -147,17 +147,17 @@ ACTION_REFRESH_DELAY_SECONDS = 0.5  # 等待 UI 渲染出动作效果后再补�
 # 数值强转、未知键拒绝（HTTP 侧 extra="forbid" 精神推广到 agent 侧）。
 
 _COMPUTER_TOOL_PARAM_KEYS: Dict[str, frozenset] = {
-    "computer_screenshot": frozenset(),
+    "computer_screenshot": frozenset({"region"}),
         "computer_wait": frozenset({"condition", "stable_ms", "timeout_ms", "region", "poll_interval_ms"}),
         "computer_wait_surface": frozenset({"kind", "window_title", "pid", "timeout_ms"}),
         "computer_wait_element": frozenset({"role", "name", "exact", "ignore_case", "expect",
                                             "window_title", "timeout_ms", "poll_interval_ms"}),
-    "computer_read_text": frozenset(),
-    "computer_find_element": frozenset({"text", "exact", "ignore_case", "limit"}),
+    "computer_read_text": frozenset({"region"}),
+    "computer_find_element": frozenset({"text", "exact", "ignore_case", "limit", "region"}),
     "computer_click_text": frozenset({"text", "exact", "ignore_case", "match_index", "button"}),
     "computer_wait_text": frozenset({"text", "expect", "exact", "ignore_case",
-                                     "timeout_ms", "poll_interval_ms"}),
-    "computer_assert_text_present": frozenset({"text", "exact", "ignore_case"}),
+                                     "timeout_ms", "poll_interval_ms", "region"}),
+    "computer_assert_text_present": frozenset({"text", "exact", "ignore_case", "region"}),
     "computer_action_status": frozenset({"action_id", "journal_id"}),
     "computer_verify": frozenset({"conditions", "window_title", "timeout_ms", "poll_interval_ms"}),
     "computer_retry_alternative": frozenset({"attempts", "success_conditions", "verify_timeout_ms"}),
@@ -419,15 +419,45 @@ class ComputerToolsMixin:
         """
         try:
             from neurova.computer_use import get_computer_use_manager
+            from neurova.computer_use.region import parseRegion, validateRegionBounds
+
+            region, regionError = parseRegion(params.get("region"))
+            if regionError:
+                result = {"success": False, "error": regionError, "code": "missing_params"}
+                await self._emit_computer_event("computer_screenshot", params, result)
+                return result
 
             manager = get_computer_use_manager()
-            # ImageGrab 是阻塞调用，放线程池避免卡事件循环
-            screenshot_data = await asyncio.to_thread(manager.screenshot)
+            if region is not None:
+                try:
+                    metrics = manager._get_virtual_screen_metrics()
+                except Exception:  # noqa: BLE001 - 尺寸不可用则跳过越界校验
+                    metrics = None
+                if metrics:
+                    boundsError = validateRegionBounds(region, (metrics[2], metrics[3]))
+                    if boundsError:
+                        result = {"success": False, "error": boundsError,
+                                  "code": "missing_params"}
+                        await self._emit_computer_event("computer_screenshot", params, result)
+                        return result
+            # ImageGrab 是阻塞调用，放线程池避免卡事件循环；无 region 时保持
+            # 旧调用签名（不向历史 manager 替身传新 kwarg）。
+            if region is None:
+                screenshot_data = await asyncio.to_thread(manager.screenshot)
+            else:
+                screenshot_data = await asyncio.to_thread(
+                    manager.screenshot, region=region, all_screens=True
+                )
             if screenshot_data:
                 import base64
 
                 b64_str = base64.b64encode(screenshot_data).decode("utf-8")
                 result = {"success": True, "format": "png", "size_bytes": len(screenshot_data)}
+                if region is not None:
+                    result["region"] = {
+                        "x": region[0], "y": region[1],
+                        "width": region[2], "height": region[3],
+                    }
                 # 盲截图循环根治：随结果回带 DPI/多屏元数据（150% 缩放等环境
                 # agent 无需再跑 reg query），并把 UI 元素事实引向 dom_snapshot。
                 # 元数据失败不影响截图主结果（截图本身已成功）。
