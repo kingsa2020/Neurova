@@ -301,7 +301,6 @@ ENDPOINT_MODULES = [
         "/v1/enhanced-memory-search",
         "Enhanced Memory Search API",
     ),
-    ("neurova.api.endpoints.memory_timeline_api", "/v1/memory-timeline", "Memory Timeline API"),
     ("neurova.api.endpoints.synonym_api", "/v1/synonyms", "Synonym API"),
     ("neurova.api.endpoints.agent_enhancement", "/v1/agent-enhancement", "Agent Enhancement API"),
     ("neurova.api.endpoints.agent_communication_api", "/v1/agent-communication", "Agent Communication API"),

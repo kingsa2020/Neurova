@@ -28,12 +28,11 @@
 |---|---|---|---|---|
 | `endpoints/memory/`（包） | `__init__.py:223` | `/api/v1/memory` | **无**（`base.py:22`） | 70 |
 | `enhanced_memory_search_api.py` | `:283` | `/api/v1/enhanced-memory-search` | **无**（`:18`） | 11 |
-| `memory_timeline_api.py` | `:287` | `/api/v1/memory-timeline` | `Depends(get_current_user)`（`:11`） | 4 |
 | `memory_enhancement.py` | `:293` | `/api/v1/memory-enhancement` | `Depends(get_current_user)`（`:38`） | 6 |
 | `memory_share_groups.py` | `:296` | `/api/v1/memory-share-groups` | `Depends(get_current_user)`（`:23`） | 11 |
 | `memory_settings_api.py` | `:301` | `/api/v1/memory-settings` | 无，逐端点声明（`:22`） | 7 |
 
-路由数按文件（取证时口径）：`crud 11 / eki 11 / metacognition 16 / emotion 6 / working_memory 8 / pending 4 / profile 4 / tkg 4 / questions 3 / markdown 2 / visibility 1`（主包 70）+ 卫星 39 = **109**。
+路由数按文件（取证时口径）：`crud 11 / eki 11 / metacognition 16 / emotion 6 / working_memory 8 / pending 4 / profile 4 / tkg 4 / questions 3 / markdown 2 / visibility 1`（主包 70）+ 卫星 35 = **105**（`memory_timeline_api` 4 条已于 2026-12-04 整体退役）。
 2026-10-07 退役批后（§十一）：`questions 0（整模块删）/ eki 10 / metacognition 15`，主包 **65** + 卫星 39 = **104**。`[静态]`
 
 主包路由遮蔽纪律：`memory/__init__.py:12-25` 规定 **`crud` 必须最后导入**，因其 `/{memory_id}` 会吞掉后注册的字面路由；当前导入序 markdown→eki→emotion→metacognition→profile→questions→tkg→working_memory→pending→visibility→crud，按此序无遮蔽 `[静态]`。
@@ -127,9 +126,9 @@
 | tkg | 4 条（`:59/:101/:139/:175`） | `POST /tkg/facts` 把前端契约 `entity/attribute/value` **显式映射**到权威 `subject/predicate/obj`（`tkg.py:75-81`，`:29-31` 注释记录曾静默写空三元组）；下游 `manager.tkg_*` → `TKGModule`（`manager.py:3199-3208`），`factStore` 缺省时回落**知识库底座单例** `get_knowledge_fact_store()`（`modules/tkg_module.py:57-63`）→ 落 `knowledge_facts` 表（实测 `data/knowledge/knowledge_facts.db`，208 KB，含 `knowledge_facts`/`knowledge_subjects`/`knowledge_conflicts` 等 8 表）`[静态+实测]`。`memory_layer/temporal_knowledge_graph.py:167` 的 `temporal_facts` 表**不在这条路径上**，且其构造默认 `db_path=":memory:"`（`:194`） |
 | markdown | 2 条（`:43/:64`） | `MemoryExporter` 导出/写回文本层；两函数**无 try/except**，下游异常穿透为未处理 500 `[未复核]` |
 
-### 3.5 五个卫星 router（逐条要点）
+### 3.5 四个卫星 router（逐条要点）
 
-- **`memory_timeline_api.py`（4 条，全部需登录）= 零实现占位面** `[静态，本轮复核装饰器与实现]`：`/recent` 只算时间窗后返 `memories:[] total:0`（`:19-23`）；`/range` 透传 echo 恒空；`/grouped` 循环生成 ≤30 个 key、count 恒 0；`/stats` 全零硬编码。无 404、无 501，**前端在调**（`memory.ts:958`）→ 时间轴页面恒空。
+- **~~`memory_timeline_api.py`~~**：已于 **2026-12-04 整体退役**——4 条恒 501、前端四个客户端函数零页面消费；模块文件、注册表行、前端函数与类型一并删除，守卫 `tests/unit/api/test_memoryTimelineRetirement.py` 钉住"不得复活"。
 - **`memory_enhancement.py`（6 条，router 级登录门）**：`_require_memory_manager`（`:99-125`）传 `getattr(request.state,"user",None)`，而 **`request.state.user` 全仓零写入点**（我本轮 `grep -rn "state.user =" neurova/` 唯一命中是该注释自身）→ user 恒 None → 作用域恒回落 `default`；`APIError`→**503**（`:118-124`）。importance 双向量纲换算：存储 0-100 对 API 0-1，`IMPORTANCE_SCALE=100.0`（`:44`）、`_toApiImportance:133`、`_toStoreImportance:142`。forget/strengthen 走 `agent_wide=True`（`:171/175/213`），**越权与不存在都报同一个 404**（`:175-178`、`:213-215`）。`/export` 的 `format` 未校验，非法值静默按 JSON（`:323-367`）。`/import` 的 overwrite/merge 分支把 `memory_type`/`origin` 传给 `update_memory`，而该键不在其受理字段内 → 静默丢弃（`:421-437` 对 `manager.py:1841-1880`）`[未复核]`。
 - **`memory_share_groups.py`（11 条，仅登录门，无 admin 无属主校验）**：存储是 **JSON 文件不是 DB**——`_STORE_PATH = dataPath("memory_share_groups.json")`（`:28`）；落盘实现 `share_group.py:101-115`，格式 `{"groups":[...],"updated_at":iso}`，异常仅 `logger.error`（写失败静默）。**隐患（本轮亲验）**：`get_share_group_manager(storage_path=None)` 是"首访定终身"的单例（`share_group.py:300-307`），而 `storage.py:666` 以**无参**方式取同一单例 → 若记忆可见性判定先触发，单例 `storage_path=None`，`_save_to_file` 直接 return，分享组改动不落盘。首访顺序未确认。
 - **`enhanced_memory_search_api.py`（11 条）**：`POST /search`（`:73`）**无鉴权**，引擎集合来自 `get_app_state()["agents"]` 逐 agent 取 `memory_agent.recall_engine`（`:21-44`），异常吞成 `agents={}`；只取 `engines[0]`（`:97`）；无引擎 → `code:0` 空 results（**假成功形态**）；异常 → `code:-1` 但 HTTP 仍 200（`:130-136`）`[未复核]`。`GET /stats`（`:139`）全零硬编码；`POST /decay`（`:515`）只回时间戳与 `affected_count:0`；`POST /analyze`（`:522`）按词数分支的假分析（confidence 硬编码 0.75）；`GET /activation/{id}`（`:541`）读 `_activations`（`:70` 声明，**全仓零写入**）→ 恒默认零值。**三条 `/settings` `/nerf-settings` `/channel-weights` 的真实落点各不相同**：`/settings` 写 `data/memory_settings.json`（经 `cfg.update_and_save`）+ 另一份 UI JSON `data/memory_search_ui_settings.json`（`:169`，实测**该文件不存在**）；NeRF 设置存**进程内** `_nerf_config` 与各引擎 `VolumeRenderer`（`:55-66`），**重启即丢**；`/channel-weights` 是函数内硬编码 5 组权重表（`:483-511`）`[未复核，本轮亲验 401/200 状态码]`。
@@ -256,7 +255,7 @@
 | HTTP | 路由 |
 |---|---|
 | 200 | `/api/v1/memory?limit=2`、`/memory/stats`、`/memory/hot`、`/memory/crystallized`、`/memory/eki/status`、`/memory/emotion/types`、`/memory/emotion/summary`、`/memory/markdown`、`/memory/tkg/stats`、`/memory/wm/stats`、`/memory/pending`、`/memory/self-model`、`/memory/meta/health`、`/memory/meta/skills/stats`、`/memory/relations/mem_000001/traverse`、`/enhanced-memory-search/stats`、`/enhanced-memory-search/activation/mem_1` |
-| 401 | `/memory-enhancement/categories`、`/memory-settings/settings`、`/memory-timeline/recent`、`/memory-share-groups`、`/enhanced-memory-search/channel-weights` |
+| 401 | `/memory-enhancement/categories`、`/memory-settings/settings`、`/memory-share-groups`、`/enhanced-memory-search/channel-weights` |
 | 403 | `/memory/pending/decisions`（非 admin） |
 | 404 | `/memory/nonexistent-id`、`/knowledge-integration/links` |
 | 500 | `/memory/questions/stats`（`'MemoryManager' object has no attribute 'get_question_stats'`）、`/memory/eki/reinforce`（同类悬空）**——这两条所在路由组已于 2026-10-07 退役，现应 404；本行保留的是"实测当时打在旧实例上"的原始读数** |
@@ -287,7 +286,7 @@
 3. **P1（静态）：`pending.py:64` 与 `:87` 用 `ErrorCodes.INTERNAL`，而枚举只有 `INTERNAL_ERROR`（`api_standard.py:42`）** —— **【已闭·2026-10-07】** 改为 `ErrorCodes.INTERNAL_ERROR`，红灯见 `tests/integration/test_memory_pending_failure_envelope.py`（红态原文：`AttributeError: type object 'ErrorCodes' has no attribute 'INTERNAL'`；绿态断言 HTTP 500 + `code:5001` 且响应点名原始故障）。 → store 故障时 except 块内再抛 `AttributeError`，原始故障彻底丢失。
 4. **P1（口径）：匿名写读落到 `default` 租户 + 读侧固定扩权。** 默认 `global_auth=off` 下，`GET /memory`(search)、`/stats`、`/hot`、`/crystallized` 全部 `agent_wide=True`（`crud.py:52/127/152/181`）→ 同一 agent 内**任意请求（含无凭证）**可读他人记忆；`DELETE /wm`、`GET/PUT /users/{user_id}/profile`、`GET /{agent_id}/metacognition[/stats]` 无角色门。注：`audit-reports/memory-isolation-2026-10-05.md` §三.1/2/3（PUT 无校验 / DELETE 扩权 / GET 读无人写的 `_storage` 恒 404）与 §三.4/5（`_get_user_ids_from_token` 双源旁路、`resolve_user` 死码）**在当前工作树均已修**——`base.py:33-39` 注释记录旁路删除、`crud.py:246/361` 改走带归属校验的 `manager.get_memory`/`forget`、`manager.py:1806-1832` 补齐 `update_memory` 校验。残留面即本条所列读侧。
 5. **P2（实测 404 恒失败）：`GET /api/v1/memory-settings/settings/export`** —— **【已闭·2026-10-07】** 把字面路由移到参数化路由之前（不给 `{section}` 抄第二份 section 白名单，否则顶教义第 6 条），并在删除处留顺序纪律注释。守卫 `tests/integration/test_memory_settings_export_route_order.py` 双向钉：导出必须 200、未知 section 仍须 404。 被 `:83` 的 `/settings/{section}` 抢先匹配 → `:96-99` 抛 `404 Unknown section: export`。
-6. **P2（前端在调、后端恒空）：`memory-timeline` 4 条全为空实现**；`enhanced-memory-search` 的 `/stats` 硬编码全零、`/decay` `affected_count:0`、`/activation/{id}` 读零写入的 `_activations`、`/analyze` 假启发式（confidence 常量 0.75）→ 四张仪表盘读数不可信。
+6. **P2（前端在调、后端恒空）：`memory-timeline` 4 条全为空实现** —— **【已闭·2026-12-04】** 整体退役（模块/注册表行/前端函数与类型删除，守卫 `test_memoryTimelineRetirement.py`）；`enhanced-memory-search` 的 `/stats` 硬编码全零、`/decay` `affected_count:0`、`/activation/{id}` 读零写入的 `_activations`、`/analyze` 假启发式（confidence 常量 0.75）→ 四张仪表盘读数不可信。
 7. **P2（数据丢失风险）：分享组单例首访顺序决定能否落盘**——`storage.py:666` 无参取单例 vs 端点 `memory_share_groups.py:34` 传路径，而 `share_group.py:300-307` 忽略后到的 `storage_path`；写失败仅 `logger.error`（`:114-115`）。实测 `data/memory_share_groups.json` 不存在（与"从未成功落盘"一致，但不能排除只是没人建过组）。
 8. **P2（过滤条件静默失效）** —— **【部分已闭·2026-10-07】**
    已闭：`GET /emotion/{type}` 的 `min_score`（端点透传 + manager 侧新增 `min_intensity` 形参，默认 0.3 保持既有口径；守卫 `tests/integration/test_memory_emotion_min_score.py` 含"阈值降到写死值之下两条都必须在"的反向对照，防修法退化成恒空）；`AddMemoryRequest.auto_analyze_emotion`（提为 `remember` 显式形参并真的判定，默认 True 不改历史行为；守卫 `tests/integration/test_memory_auto_analyze_emotion_switch.py` 含默认口径对照）。

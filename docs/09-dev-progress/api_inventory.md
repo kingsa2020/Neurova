@@ -2,9 +2,9 @@
 
 <!-- API-INVENTORY:BEGIN -->
 > **生成命令**：`python scripts/generate_api_inventory.py --write`
-> **快照日期**：2026-11-28
+> **快照日期**：2026-12-04
 > **事实源**：前端模块 `NeurUI/src/api/modules/`；后端端点 `neurova/api/endpoints/`与真实 `create_app().openapi()`。
-> **真实 API 读数**：端点模块 102 个；OpenAPI 路径 1131 条；HTTP 操作 1325 个（DELETE 80 / GET 611 / PATCH 1 / POST 534 / PUT 99）。
+> **真实 API 读数**：端点模块 101 个；OpenAPI 路径 1138 条；HTTP 操作 1332 个（DELETE 80 / GET 608 / PATCH 1 / POST 544 / PUT 99）。
 > 本表**由脚本产出，不要手改**；接口报文与字段以 [API_REFERENCE.md](../02-api/API_REFERENCE.md) 为准。
 
 过期判据不是日历而是**双向差集**：代码树增删一个模块，本表与代码树的差集即非空，守卫 `tests/unit/test_api_inventory_freshness_guard.py` 立刻报红并给出差集两侧的名单。
@@ -28,7 +28,7 @@
 | `NeurUI/src/api/modules/channel-sharing.ts` | `/channel-sharing` | 是 | 1 |
 | `NeurUI/src/api/modules/collaboration.ts` | `/collaboration`, `/neurflow`, `/projects` | 是 | 20 |
 | `NeurUI/src/api/modules/collaborationRoom.ts` | `/collaboration` | **否** | 2 |
-| `NeurUI/src/api/modules/computer.ts` | `/computer` | 是 | 3 |
+| `NeurUI/src/api/modules/computer.ts` | `/computer` | 是 | 4 |
 | `NeurUI/src/api/modules/console.ts` | `/audio`, `/console` | 是 | 13 |
 | `NeurUI/src/api/modules/context.ts` | `/context` | 是 | 5 |
 | `NeurUI/src/api/modules/cost.ts` | `/budgets`, `/cost-rollup` | **否** | 2 |
@@ -51,7 +51,7 @@
 | `NeurUI/src/api/modules/marketplace.ts` | `/marketplace` | 是 | 1 |
 | `NeurUI/src/api/modules/media.ts` | `/media` | 是 | 1 |
 | `NeurUI/src/api/modules/memory-settings.ts` | `/memory-settings` | 是 | 4 |
-| `NeurUI/src/api/modules/memory.ts` | `/enhanced-memory-search`, `/memory`, `/memory-enhancement`, `/memory-share-groups`, `/memory-timeline`, `/semantic-search` | 是 | 18 |
+| `NeurUI/src/api/modules/memory.ts` | `/enhanced-memory-search`, `/memory`, `/memory-enhancement`, `/memory-share-groups`, `/semantic-search` | 是 | 18 |
 | `NeurUI/src/api/modules/metacognition.ts` | `/metacognition` | 是 | 4 |
 | `NeurUI/src/api/modules/mobile.ts` | `/mobile` | 是 | 2 |
 | `NeurUI/src/api/modules/models.ts` | `/models` | 是 | 16 |
@@ -64,7 +64,7 @@
 | `NeurUI/src/api/modules/plans.ts` | `/plans` | 是 | 3 |
 | `NeurUI/src/api/modules/plugins.ts` | `/plugins` | 是 | 0 |
 | `NeurUI/src/api/modules/projects.ts` | `/projects` | 是 | 5 |
-| `NeurUI/src/api/modules/providers.ts` | `/providers` | 是 | 13 |
+| `NeurUI/src/api/modules/providers.ts` | `/providers` | 是 | 14 |
 | `NeurUI/src/api/modules/quality.ts` | `/quality` | **否** | 5 |
 | `NeurUI/src/api/modules/rsiGovernance.ts` | `/governance` | **否** | 2 |
 | `NeurUI/src/api/modules/rules.ts` | `/rules` | 是 | 1 |
@@ -90,7 +90,7 @@
 
 > `NeurUI/src/api/index.ts` 是 axios 实例与鉴权拦截器，`NeurUI/src/api/auth.ts` / `NeurUI/src/api/neuron.ts` 是模块目录之外的单文件客户端，三者不属本表模块口径。
 
-## 二、后端挂载前缀（104 条）
+## 二、后端挂载前缀（103 条）
 
 | 端点模块 | 挂载前缀 |
 |------|------|
@@ -156,7 +156,6 @@
 | `neurova/api/endpoints/memory_enhancement.py` | `/api/v1/memory-enhancement` |
 | `neurova/api/endpoints/memory_settings_api.py` | `/api/v1/memory-settings` |
 | `neurova/api/endpoints/memory_share_groups.py` | `/api/v1/memory-share-groups` |
-| `neurova/api/endpoints/memory_timeline_api.py` | `/api/v1/memory-timeline` |
 | `neurova/api/endpoints/metacognition_api.py` | `/api/v1/metacognition` |
 | `neurova/api/endpoints/mobile_pairing.py` | `/api/v1/mobile` |
 | `neurova/api/endpoints/mobile_push.py` | `/api/v1/mobile/push` |
@@ -220,10 +219,11 @@
 
 ## 五、后端已注册 ↔ 前端消费方 差集
 
-下列 **17** 个后端挂载前缀无任何前端模块直连，属「后端已就位、前端待补消费方」的显式清单：
+下列 **18** 个后端挂载前缀无任何前端模块直连，属「后端已就位、前端待补消费方」的显式清单：
 
 | 后端挂载前缀 |
 |------|
+| `/*` |
 | `/acp` |
 | `/artifacts` |
 | `/backups` |
@@ -242,7 +242,7 @@
 | `/swarm-queue` |
 | `/workspace` |
 
-## 六、OpenAPI 端点清单（1131 条路径）
+## 六、OpenAPI 端点清单（1138 条路径）
 
 | 路径 | HTTP 方法 |
 |------|------------|
@@ -330,6 +330,7 @@
 | `/api/v1/audio/transcribe` | POST |
 | `/api/v1/audit` | GET |
 | `/api/v1/audit/approvals` | GET |
+| `/api/v1/audit/delete` | POST |
 | `/api/v1/audit/export` | GET |
 | `/api/v1/audit/integrity` | GET |
 | `/api/v1/audit/search` | POST |
@@ -465,6 +466,14 @@
 | `/api/v1/computer/browser/snapshot` | POST |
 | `/api/v1/computer/browser/type` | POST |
 | `/api/v1/computer/click` | POST |
+| `/api/v1/computer/desktop/emergency-resume` | POST |
+| `/api/v1/computer/desktop/emergency-stop` | POST |
+| `/api/v1/computer/desktop/foreground-grant` | POST |
+| `/api/v1/computer/desktop/foreground-revoke` | POST |
+| `/api/v1/computer/desktop/pause` | POST |
+| `/api/v1/computer/desktop/release` | POST |
+| `/api/v1/computer/desktop/resume` | POST |
+| `/api/v1/computer/desktop/takeover` | POST |
 | `/api/v1/computer/doctor` | GET |
 | `/api/v1/computer/file/read` | POST |
 | `/api/v1/computer/file/write` | POST |
@@ -511,6 +520,7 @@
 | `/api/v1/console/chat/stop` | POST |
 | `/api/v1/console/chat/subagents/{subagent_id}/events` | GET |
 | `/api/v1/console/chat/swarm/lineage-audit` | GET |
+| `/api/v1/console/chat/swarm/lineage-audit/delete` | POST |
 | `/api/v1/console/chat/tools/{task_id}/result` | GET |
 | `/api/v1/console/debug/command` | POST |
 | `/api/v1/console/debug/logs` | GET |
@@ -932,10 +942,6 @@
 | `/api/v1/memory-share-groups/{group_id}` | DELETE, GET, PUT |
 | `/api/v1/memory-share-groups/{group_id}/agents` | GET, POST |
 | `/api/v1/memory-share-groups/{group_id}/agents/{agent_id}` | DELETE |
-| `/api/v1/memory-timeline/grouped` | GET |
-| `/api/v1/memory-timeline/range` | GET |
-| `/api/v1/memory-timeline/recent` | GET |
-| `/api/v1/memory-timeline/stats` | GET |
 | `/api/v1/memory/classify` | POST |
 | `/api/v1/memory/classify-and-remember` | POST |
 | `/api/v1/memory/compress` | POST |
@@ -957,6 +963,7 @@
 | `/api/v1/memory/emotion/{emotion_type}` | GET |
 | `/api/v1/memory/hot` | GET |
 | `/api/v1/memory/management/{memory_id}` | DELETE, GET, PUT |
+| `/api/v1/memory/management/{memory_id}/lineage` | GET |
 | `/api/v1/memory/markdown` | GET, POST |
 | `/api/v1/memory/meta/evolve-skills` | POST |
 | `/api/v1/memory/meta/health` | GET |
