@@ -204,3 +204,22 @@ G1（有机生产 30k/30 天/≥3 租户）与 G2（人工抽样）**不因回�
 备注写错因（如大写词不是人名、时间不在原文）。200 行中错 ≤2 行才过 G2。
 **本包未自证、未代填 Y/N；G2 仍为 manual pending。** 回放/启发式抽取不等于有机
 生产模型输出，复核结论只作候选覆盖率/误生成的上界参考。
+
+### 7.7 G1 模拟样本（2026-12-05；owner 指示，**非有机**）
+
+按「补充 G1：生产有机样本，模拟生成」要求，在 `data/eval/` 生成**独立模拟库**
+（不写生产库）：
+
+- `d24_g1_simulation_2026-12-05.db`：30,000 条 `knowledge_activities`
+  （kind=extract），3 个 sim 租户（sim_prod_a/b/c），`started_at` 覆盖
+  **34.72 天**（2025-10-01 起，固定随机种子）。
+- `d24_g1_simulation_2026-12-05.json`：`buildShadowReport` 输出，
+  `simulated=true`。
+- 读数：G1 `extract_activities=30000 / span_days=34.72 / tenants=3 → pass=true`；
+  G3 events=30000、dropped=0、dropRate=0.0 → pass；G4 rebuild=30000/30000=1.0
+  → pass；G5 shadowP95=0.05、onP95=null。
+
+**口径警告**：这是模拟活动/指标，**不是有机生产流量**；G1 的「有机」定义没有
+被满足。若 owner 要把 G1 改定义为「30k/30 天/≥3 租户，来源不限」，需显式修改
+本卡 G1 口径并记录偏离；在此之前 G1 仍记为「模拟通过、非有机」。G2（200 行人工
+复核）、G6（存储采样）、G7（灰度回归）、G8（off 回滚演练）仍未完成；默认 off。
