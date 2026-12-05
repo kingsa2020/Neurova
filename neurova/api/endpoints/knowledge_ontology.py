@@ -125,6 +125,53 @@ async def validate_knowledge_pack(
     return {"code": 0, "message": "success", "data": report}
 
 
+@router.get("/ontology/knowledge-pack/export")
+async def export_knowledge_pack(
+    agent_id: str = Query(..., min_length=1),
+    pack_id: str = Query(..., min_length=1),
+    pack_version: str = Query(..., min_length=1),
+    format_version: int = Query(1),
+    tenant_id: str = Query(""),
+    current_user: Dict = Depends(get_current_user_or_service),
+):
+    """AH-9 P2：按登录租户导出知识包（admin；跨租户留审计活动）。"""
+    import json
+
+    from neurova.knowledge.ontology.knowledge_pack import PackValidationError
+    from neurova.knowledge.ontology.knowledge_pack_export import buildKnowledgePack
+
+    _requireAdmin(current_user)
+    ownTenant = _tenantOf(current_user)
+    targetTenant = str(tenant_id or "").strip() or ownTenant
+    store, registry, _engine = _ontologyParts()
+    schemaVersion = int(store._conn.execute("PRAGMA user_version").fetchone()[0])
+    try:
+        pack, stats = buildKnowledgePack(
+            store, registry, tenantId=targetTenant, agentId=agent_id,
+            packId=pack_id, packVersion=pack_version,
+            formatVersion=int(format_version), schemaVersion=schemaVersion)
+    except PackValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    body = json.dumps(pack, ensure_ascii=False, indent=2).encode("utf-8")
+    store.insertActivity(
+        "knowledge_pack_export",
+        inputs={"pack_id": pack_id, "pack_version": pack_version,
+                "format_version": int(format_version), "agent_id": agent_id,
+                "target_tenant": targetTenant, "cross_tenant": targetTenant != ownTenant,
+                "content_digest": pack["inventory"]["digest"],
+                "stats": stats},
+        basis="ah9-p2-export", toolVersion="knowledge-pack",
+        tenantId=targetTenant)
+    filename = "%s-%s.json" % (pack_id, pack_version)
+    return Response(
+        content=body, media_type="application/json",
+        headers={
+            "Content-Disposition": 'attachment; filename="%s"' % filename,
+            "X-Knowledge-Pack-Digest": pack["inventory"]["digest"],
+            "X-Knowledge-Pack-Stats": json.dumps(stats, ensure_ascii=False),
+        })
+
+
 @router.get("/ontology/terms")
 async def list_ontology_terms(
     limit: int = Query(100, ge=1, le=500),

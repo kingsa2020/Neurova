@@ -211,7 +211,8 @@ def validatePack(pack: Dict[str, Any],
     for name, expected in actual.items():
         provided = inventory["sections"].get(name)
         _checkFields(provided, _SECTION_FIELDS, "section")
-        _require(int(provided.get("count") or -1) == expected["count"],
+        count = provided.get("count")
+        _require(isinstance(count, int) and count == expected["count"],
                  "count_mismatch:%s" % name)
         _require(str(provided.get("sha256") or "") == expected["sha256"],
                  "checksum_mismatch:%s" % name)
