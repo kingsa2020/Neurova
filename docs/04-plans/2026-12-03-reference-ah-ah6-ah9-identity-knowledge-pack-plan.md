@@ -344,6 +344,26 @@ external_key 列存在；双租户条目 tenant_explicit=true；D-24 读数 mode
 租户播种、D-24 shadow/on、红 #8–#16。E1 只保证显式身份与租户严格性底座。
 
 
+### 2.8 AH-6 E2 实施记录（2026-12-05，本地 main 未推）
+
+提交 `4588307bf`。新模块 `foundation/event_abox.py`：事件键
+`event:{sha16}#c:{index}#s:{sha16}`（完整 chunk 文本）、key 派生 label、
+`eventFactContent` 含对象+规范化 qualifier；内容覆盖 8 块抽取预算之外的 chunk；
+时间只取可解析绝对日期。D-24 三态（off/shadow/on）：shadow 只计数，on 经唯一咽喉
+写 `hasParticipant/hasTime`（record_kind=event、断言 entry 锚+span），重抽取按对象
+集合差 retract 消失项。读面隔离：searchableFacts/listSubjects/factsForSubject 默认
+排除事件；createBaseline/readiness/simulation._snapshot/pipeline._factSnapshot/TKG
+_retractedCount/term_registry.impactOf 只读 triple；新增 findSubjectByExternalKey。
+
+红→绿：新增 8 用例首轮 7 failed/1 passed，实现后 8 passed；受动面 122 passed；
+knowledge 全量 2632 passed / 1 failed（唯一失败与基线同一条 test_tenantOntology
+v60 夹具），新增 0。live-verify（9585 真后端+确定性抽取桩/临时根）：[ERROR] 0；
+on 投影 events=1/participants=2/times=1；普通读面 facts=2 vs includeEvents=5、
+subjects=2 vs 3、createBaseline=2；shadow 复跑 5→5 不新增。
+
+**未实施（E2b/E3）**：按 `entry:<id>` 的最小事件读面；upper-lite 并入
+ensureTenantSeeds、registeredTypes 租户化、非 default 租户事件、D-24 翻 on 判据。
+
 ## 3. AH-9-B：租户安全知识包
 
 ### 3.1 目标与非目标
