@@ -352,7 +352,7 @@ class RetrievalBenchmark:
         where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
         with self._lock:
             rows = self._conn.execute(
-                "SELECT * FROM evaluation_cases%s ORDER BY created_at, case_id" % where,
+                "SELECT * FROM evaluation_cases%s ORDER BY created_at, rowid" % where,
                 params,
             ).fetchall()
         return [dict(r) for r in rows]
