@@ -378,6 +378,28 @@ participants 张伟/李娜、times 2026-12-05、逐事实 span；tenant_other �
 **未实施（E3）**：upper-lite 并入 `ensureTenantSeeds`、`registeredTypes` 租户化、
 非 default 租户事件、D-24 翻 on 判据与 live-verify。
 
+### 2.10 AH-6 E3 实施记录（2026-12-05，本地 main 未推；AH-6 实施收官）
+
+提交 `1e12b1599`（另 `f1bf6a3c5` 修 benchmark 顺序 flake）。`ensureTenantSeeds`
+先 `seedBuiltinTerms`（补 `temporal` 等图谱遗留类型）再 `seedUpperLite`，非 default
+租户首写即得 Event/hasParticipant/hasTime；graph_bridge 的
+registeredTypes/registeredNodeTypes/registeredRelationTypes/_registeredTypeIds/
+_typeFromRegistry/extractionPrompt/_relationTermIds 全部按 tenantId 读，抽取
+prompt 候选、契约允许集、类型判定与投影统一租户化。
+
+红→绿：新增 3 failed→3 passed；受动面 90 passed；租户/人口/数值 23 passed。
+全量 knowledge 2639 passed / 2 failed：一条基线 v60 夹具预存，一条 benchmark
+顺序 flake（已 f1bf6a3c5 根修，18 passed×3）；test_graphWalkEvidenceSpan 夹具
+由借 default 术语改为登记到条目租户（3 passed）。
+live-verify（9587 真后端/临时根，D-24 on）：[ERROR] 0；tenant_ah6_e3 的
+Event/hasParticipant/hasTime 均在册；投影 events=1/participants=2/times=1，
+3 条事实 tenant_id 全为租户值；GET /ontology/events 本租户返回事件，
+default 租户返回 []。
+
+**AH-6 实施边界**：E1–E3 已完成；D-24 仍默认 off，翻 on 需另行判据卡
+（误生成率/键冲突率/重建一致率/延迟）。E2b 已提供 entry 级最小读面；
+孤儿事件清理与事件→检索融合仍登记后续。
+
 ## 3. AH-9-B：租户安全知识包
 
 ### 3.1 目标与非目标
