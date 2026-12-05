@@ -1021,6 +1021,7 @@ export default {
     workbenchAdminOnly: 'Редактирование экземпляров — только для администраторов.',
     workbenchEvidenceRequired: 'Субъект, предикат, объект и доказательство — всё обязательно',
     workbenchEdgeCreated: 'Ребро проведено (факт {fact})',
+    workbenchEdgeDeferred: 'Будущий план сохранён (fact {fact}); текущее значение сохранено',
     scopeAll: 'Всё видимое',
     scopePublic: 'Публичные',
     scopePrivate: 'Мои приватные',

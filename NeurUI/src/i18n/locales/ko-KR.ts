@@ -1021,6 +1021,7 @@ export default {
     workbenchAdminOnly: '인스턴스 편집은 관리자 전용입니다.',
     workbenchEvidenceRequired: '주체·술어·객체·근거를 모두 입력하세요',
     workbenchEdgeCreated: '간선 등록됨(fact {fact})',
+    workbenchEdgeDeferred: '미래 계획으로 기록되었습니다(fact {fact}). 현재 값은 유지됩니다',
     scopeAll: '전체',
     scopePublic: '공개 라이브러리',
     scopePrivate: '내 비공개',

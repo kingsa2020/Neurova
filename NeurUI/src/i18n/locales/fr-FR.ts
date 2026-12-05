@@ -1021,6 +1021,7 @@ export default {
     workbenchAdminOnly: 'L\'édition d\'instances est une gouvernance — admin seulement.',
     workbenchEvidenceRequired: 'Sujet, prédicat, objet et preuve sont tous requis',
     workbenchEdgeCreated: 'Arête posée (fait {fact})',
+    workbenchEdgeDeferred: 'Plan futur enregistré (fact {fact}) ; la valeur actuelle est conservée',
     scopeAll: 'Tout le visible',
     scopePublic: 'Public',
     scopePrivate: 'Mon privé',

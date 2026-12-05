@@ -1029,6 +1029,7 @@ export default {
     workbenchAdminOnly: '实例编辑是治理动作，仅管理员可用。',
     workbenchEvidenceRequired: '主体、谓词、客体与依据原文都必须填写',
     workbenchEdgeCreated: '已落边（fact {fact}）',
+    workbenchEdgeDeferred: '已写入未来计划（fact {fact}），当前值未被取代',
     scopeAll: '全部可见',
     scopePublic: '公共库',
     scopePrivate: '我的私有',

@@ -1021,6 +1021,7 @@ export default {
     workbenchAdminOnly: 'Instanzbearbeitung ist Governance — nur Admins.',
     workbenchEvidenceRequired: 'Subjekt, Prädikat, Objekt und Beleg sind alle erforderlich',
     workbenchEdgeCreated: 'Kante gesetzt (Fakten-ID {fact})',
+    workbenchEdgeDeferred: 'Zukunftsplan gespeichert (fact {fact}); aktueller Wert bleibt erhalten',
     scopeAll: 'Alle sichtbaren',
     scopePublic: 'Öffentlich',
     scopePrivate: 'Meine privaten',
