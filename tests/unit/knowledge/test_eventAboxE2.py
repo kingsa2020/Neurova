@@ -158,6 +158,8 @@ def test_buildEventCandidatesFiltersNonParticipantTypes():
         {"label": "李娜", "type": "Person", "references": [1]},
         {"label": "However", "type": "Concept", "references": [1]},
         {"label": "旧实体", "references": [1]},
+        {"label": "However", "type": "Person", "references": [1]},
     ], "relations": []}
     candidates = buildEventCandidates(item, data, [{"id": 1, "chunk_index": 0}])
-    assert candidates[0]["participants"] == ["张伟", "李娜", "旧实体"]
+    # 逐字接地：However 不在原文，即使 typed Person 也剔除；旧实体不在原文同样剔除。
+    assert candidates[0]["participants"] == ["张伟", "李娜"]

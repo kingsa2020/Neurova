@@ -27,7 +27,8 @@ _ISO_TIME_RE = re.compile(
     r"(?:[T ]\d{1,2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)?)(?!\d)")
 _CN_DATE_RE = re.compile(r"((?:19|20)\d{2}年\d{1,2}月\d{1,2}日)")
 # 非参与者类型：抽象概念/属性不是"发生的事"的参与者；无类型实体保持兼容（旧抽取）。
-NON_PARTICIPANT_TYPES = frozenset({"Concept", "concept", "Property", "property"})
+NON_PARTICIPANT_TYPES = frozenset({"Concept", "concept", "Property", "property",
+                                   "Time", "time", "Date", "date"})
 
 
 def eventKeyFor(knowledgeId: str, chunkIndex: Any, chunkText: str) -> str:
@@ -133,7 +134,11 @@ def buildEventCandidates(item: Dict[str, Any], data: Dict[str, Any],
         except (TypeError, ValueError):
             chunkIndex = position
         text = str(chunk.get("content") or "")
-        participants = list(participantsByChunk.get(chunkIndex) or [])
+        chunkLower = text.lower()
+        # 逐字接地：参与者 label 必须出现在本 chunk 原文；模型给出的描述性短语
+        # （Alice's later reflection / speaking）不是原文实体，剔除。
+        participants = [p for p in (participantsByChunk.get(chunkIndex) or [])
+                        if p.lower() in chunkLower]
         times = extractAbsoluteTimes(text)
         if not participants and not times:
             continue
