@@ -1,6 +1,6 @@
 # reference_ah AH-6-B + AH-9-B 合并立项：事件个体稳定身份 与 租户安全知识包
 
-> **状态：合并版 v6（2026-12-05，第三轮终审返工）。**
+> **状态：合并版 v6 + AH-6 E1 已实施（2026-12-05，本地 main 未推）。**
 > 来源：主计划 `2026-12-02-reference-ah-ontology-population-retrieval-plan.md` §7 AH-6/AH-9
 > 与 §10.10 拍板：**D-AH6=B**（先做稳定身份再落 Event，身份规则不可逆）、
 > **D-AH9=B**（扩 domain pack 为知识包）。
@@ -323,6 +323,26 @@ E1（v61+受控入口+admission 接线/strictTenant/recordKind 守卫+D-24 注�
 shadow+红 8–13、16，约 2 日）→ E2b（按 `entry:<id>` 最小读面，约 0.5 日）→ E3
 （upper-lite 并入 ensureTenantSeeds+registeredTypes 租户化+D-24 on+红 14–15+live-verify，
 约 1 日）。准入门：E1 合并前不得开 E2；翻默认另立判据卡。
+
+### 2.7 AH-6 E1 实施记录（2026-12-05，本地 main 未推）
+
+提交 `36647beb3`。落地 v61（external_key+部分唯一索引，callable 迁移）、
+`upsertSubject(externalKey=)` 受控入口（严格租户/键比较/event: 保留/label 命中跟随
+merge）、`AdmissionRequest` 的 strictTenant/subjectExternalKey/subjectTypeTermId/
+rejectOnTripleConflict、RECORD_KINDS 扩 event + 事件谓词守卫、`create_knowledge`
+sentinel+tenantExplicit+tenant_explicit（重载保真）、`tenant_scope.requireTenant`、
+D-24 登记（默认 off）与 `eventAboxMode`、备份脚本 `scripts/backup_knowledge_db.py`。
+
+红→绿：新增 9 用例首轮 9 failed，实现后 9 passed；受动面 56 passed；A/B 基线两处
+预存失败（test_tenantOntology v60 夹具、test_knowledge_import URL 校验）在改动后
+失败集一致、新增 0；knowledge 全量首轮 2618 passed/7 failed，5 处由本切片修复。
+live-verify（9584 真后端/临时根）：[ERROR] 0、101 路由；user_version=61 且
+external_key 列存在；双租户条目 tenant_explicit=true；D-24 读数 mode=off；
+备份脚本对活库 returncode 0。
+
+**未实施（E2/E2b/E3）**：事件投影与 eventFactContent、读面过滤、对账、upper-lite
+租户播种、D-24 shadow/on、红 #8–#16。E1 只保证显式身份与租户严格性底座。
+
 
 ## 3. AH-9-B：租户安全知识包
 
