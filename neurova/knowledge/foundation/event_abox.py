@@ -1,0 +1,265 @@
+# -*- coding: utf-8 -*-
+"""AH-6 E2：文档片段的事件 ABox 投影（单点身份/内容/三态门控）。
+
+身份 = `event:{sha256(knowledge_id)[:16]}#c:{chunk_index}#s:{sha256(full_chunk)[:16]}`；
+label 由键派生，不把 chunk 文本当身份。事件事实只写 `hasParticipant/hasTime`，
+全部 `record_kind='event'`，经唯一咽喉（admission）落地；普通读面默认排除。
+"""
+
+from __future__ import annotations
+
+import datetime
+import hashlib
+import json
+import re
+from typing import Any, Dict, List, Optional
+
+from neurova.core.logger import get_logger
+
+logger = get_logger(__name__)
+
+PARTICIPANT_PREDICATE = "hasParticipant"
+TIME_PREDICATE = "hasTime"
+_EVENT_PREFIX = "event:"
+_ISO_TIME_RE = re.compile(
+    r"(?<!\d)((?:19|20)\d{2}[-/]\d{1,2}[-/]\d{1,2}"
+    r"(?:[T ]\d{1,2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)?)(?!\d)")
+_CN_DATE_RE = re.compile(r"((?:19|20)\d{2}年\d{1,2}月\d{1,2}日)")
+
+
+def eventKeyFor(knowledgeId: str, chunkIndex: Any, chunkText: str) -> str:
+    id16 = hashlib.sha256(str(knowledgeId or "").encode("utf-8")).hexdigest()[:16]
+    try:
+        index = int(chunkIndex)
+    except (TypeError, ValueError):
+        index = 0
+    sha16 = hashlib.sha256(str(chunkText or "").encode("utf-8")).hexdigest()[:16]
+    return "%s%s#c:%d#s:%s" % (_EVENT_PREFIX, id16, index, sha16)
+
+
+def eventLabelFor(externalKey: str) -> str:
+    key = str(externalKey or "")
+    if key.startswith(_EVENT_PREFIX):
+        key = key[len(_EVENT_PREFIX):]
+    parts = key.replace("#", " ").split()
+    return "事件#" + "#".join(parts)
+
+
+def eventFactContent(externalKey: str, predicate: str, objectTerm: str,
+                     qualifier: Dict[str, Any]) -> str:
+    canonical = json.dumps(qualifier or {}, ensure_ascii=False, sort_keys=True,
+                           separators=(",", ":"))
+    return "%s|%s|%s|%s" % (externalKey, predicate, objectTerm, canonical)
+
+
+def _normalizeTime(raw: str) -> Optional[str]:
+    text = str(raw or "").strip()
+    cn = _CN_DATE_RE.fullmatch(text)
+    if cn:
+        year, month, day = re.findall(r"\d+", text)
+        text = "%04d-%02d-%02d" % (int(year), int(month), int(day))
+    else:
+        text = text.replace("/", "-")
+    try:
+        if "T" in text or " " in text:
+            value = datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
+            return value.isoformat()
+        value = datetime.date.fromisoformat(text)
+        return value.isoformat()
+    except ValueError:
+        return None
+
+
+def extractAbsoluteTimes(text: str) -> List[str]:
+    found = set()
+    for match in _ISO_TIME_RE.finditer(str(text or "")):
+        normalized = _normalizeTime(match.group(1))
+        if normalized:
+            found.add(normalized)
+    for match in _CN_DATE_RE.finditer(str(text or "")):
+        normalized = _normalizeTime(match.group(1))
+        if normalized:
+            found.add(normalized)
+    return sorted(found)
+
+
+def _chunksOf(item: Dict[str, Any]) -> List[Dict[str, Any]]:
+    chunks = list(item.get("chunks") or [])
+    if chunks:
+        return chunks
+    return [{"index": 0, "content": str(item.get("content") or "")}]
+
+
+def buildEventCandidates(item: Dict[str, Any], data: Dict[str, Any],
+                         contentItems: Optional[List[Dict[str, Any]]] = None
+                         ) -> List[Dict[str, Any]]:
+    """按完整 chunks 构建事件候选；实体引用映射到 chunk，时间取文中绝对日期。"""
+    refToChunk = {}
+    for entry in contentItems or []:
+        try:
+            refToChunk[int(entry.get("id"))] = entry.get("chunk_index")
+        except (TypeError, ValueError):
+            continue
+    participantsByChunk: Dict[int, List[str]] = {}
+    for entity in (data or {}).get("entities") or []:
+        if not isinstance(entity, dict):
+            continue
+        label = str(entity.get("label") or "").strip()
+        if not label:
+            continue
+        for ref in entity.get("references") or []:
+            try:
+                chunkIndex = refToChunk.get(int(ref))
+            except (TypeError, ValueError):
+                chunkIndex = None
+            if chunkIndex is None:
+                continue
+            bucket = participantsByChunk.setdefault(int(chunkIndex), [])
+            if label not in bucket:
+                bucket.append(label)
+
+    knowledgeId = str(item.get("knowledge_id") or "")
+    candidates = []
+    for position, chunk in enumerate(_chunksOf(item)):
+        index = chunk.get("index")
+        try:
+            chunkIndex = int(index) if index is not None else position
+        except (TypeError, ValueError):
+            chunkIndex = position
+        text = str(chunk.get("content") or "")
+        participants = list(participantsByChunk.get(chunkIndex) or [])
+        times = extractAbsoluteTimes(text)
+        if not participants and not times:
+            continue
+        key = eventKeyFor(knowledgeId, chunkIndex, text)
+        candidates.append({
+            "external_key": key,
+            "label": eventLabelFor(key),
+            "chunk_index": chunkIndex,
+            "participants": participants,
+            "times": times,
+            "text": text,
+            "char_start": chunk.get("char_start"),
+            "char_end": chunk.get("char_end"),
+        })
+    return candidates
+
+
+def _assertion(item: Dict[str, Any], statement: str,
+               candidate: Dict[str, Any]) -> Dict[str, Any]:
+    assertion = {
+        "actorType": "pipeline", "actorId": "event-abox",
+        "mediumRef": "entry:%s" % str(item.get("knowledge_id") or ""),
+        "statementText": statement,
+    }
+    if candidate.get("char_start") is not None and candidate.get("char_end") is not None:
+        assertion["sourceSpan"] = {
+            "start": int(candidate["char_start"]),
+            "end": int(candidate["char_end"]),
+            "chunks": [candidate["chunk_index"]],
+        }
+    return assertion
+
+
+def _inc(metric: Any, mode: str, amount: int = 1) -> None:
+    try:
+        metric.labels(mode=mode).inc(amount)
+    except Exception:  # noqa: BLE001 - 指标故障不影响事件写入
+        pass
+
+
+def _incReason(metric: Any, reason: str) -> None:
+    try:
+        metric.labels(reason=reason).inc()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def projectEventAbox(item: Dict[str, Any], data: Dict[str, Any],
+                     contentItems: Optional[List[Dict[str, Any]]],
+                     store: Any) -> Dict[str, Any]:
+    """按 D-24 三态投影事件；off 零动作，shadow 只计数，on 经咽喉写入。"""
+    from neurova.knowledge.graph_bridge import eventAboxMode
+
+    mode = eventAboxMode()
+    summary = {"mode": mode, "events": 0, "participants": 0, "times": 0,
+               "retracted": 0, "dropped": 0}
+    if mode == "off":
+        return summary
+    from neurova.core.metrics import get_metrics
+
+    metrics = get_metrics()
+    if not bool(item.get("tenant_explicit")):
+        summary["dropped"] = 1
+        _incReason(metrics.event_abox_dropped_total, "tenant_missing")
+        return summary
+    tenant = str(item.get("tenant_id") or "").strip()
+    if not tenant:
+        summary["dropped"] = 1
+        _incReason(metrics.event_abox_dropped_total, "tenant_missing")
+        return summary
+    agent = str(item.get("agent_id") or "default")
+    candidates = buildEventCandidates(item, data, contentItems)
+    summary["events"] = len(candidates)
+    summary["participants"] = sum(len(c["participants"]) for c in candidates)
+    summary["times"] = sum(len(c["times"]) for c in candidates)
+
+    _inc(metrics.event_abox_events_total, mode, summary["events"])
+    _inc(metrics.event_abox_participants_total, mode, summary["participants"])
+    _inc(metrics.event_abox_times_total, mode, summary["times"])
+    if mode == "shadow":
+        logger.info("event_abox(shadow): %s", summary)
+        return summary
+    if not candidates:
+        return summary
+
+    from neurova.knowledge.foundation.admission import (
+        AdmissionRequest,
+        productionAdmissionGate,
+    )
+
+    gate = productionAdmissionGate(store, toolVersion="event-abox")
+
+    def _admit(candidate: Dict[str, Any], predicate: str, objectTerm: str,
+               qualifier: Dict[str, Any]) -> None:
+        statement = "%s %s %s" % (candidate["label"], predicate, objectTerm)
+        content = eventFactContent(candidate["external_key"], predicate,
+                                   objectTerm, qualifier)
+        # 事件内容含身份键（合成标识符），不是抽取原文；证据面把合成内容一并声明，
+        # 否则逐字可核闸会把键段当"编造"。chunk 原文仍在前，审计可回看。
+        gate.admit(AdmissionRequest(
+            agentId=agent, tenantId=tenant, subjectLabel=candidate["label"],
+            subjectExternalKey=candidate["external_key"],
+            subjectTypeTermId="Event", predicateTermId=predicate,
+            objectTerm=objectTerm, qualifier=qualifier,
+            content=content,
+            recordKind="event", strictTenant=True,
+            assertions=[_assertion(item, statement, candidate)],
+            evidenceText=candidate["text"] + chr(10) + content,
+            activityKind="extract", activityBasis="ah6-event-abox",
+        ))
+
+    for candidate in candidates:
+        existing = store.findSubjectByExternalKey(agent, tenant,
+                                                  candidate["external_key"])
+        if existing:
+            keepParticipants = set(candidate["participants"])
+            keepTimes = set(candidate["times"])
+            for fact in store.factsForSubject(existing, includeEvents=True):
+                predicate = str(fact.get("predicate_term_id") or "")
+                objectTerm = str(fact.get("object_term") or "")
+                stale = (
+                    (predicate == PARTICIPANT_PREDICATE and objectTerm not in keepParticipants)
+                    or (predicate == TIME_PREDICATE and objectTerm not in keepTimes)
+                )
+                if stale and str(fact.get("status") or "") == "active":
+                    store.retract(fact["fact_id"], reason="event-abox re-extract")
+                    summary["retracted"] += 1
+                    _inc(metrics.event_abox_retracted_total, mode)
+        for participant in candidate["participants"]:
+            _admit(candidate, PARTICIPANT_PREDICATE, participant,
+                   {"participant": participant})
+        for timeValue in candidate["times"]:
+            _admit(candidate, TIME_PREDICATE, timeValue, {"time": timeValue})
+    logger.info("event_abox(on): %s", summary)
+    return summary

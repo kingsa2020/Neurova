@@ -674,7 +674,8 @@ class OntologyTermRegistry:
         with self._store._lock:
             factCount = self._store._conn.execute(
                 "SELECT COUNT(*) AS n FROM knowledge_facts"
-                " WHERE %s AND predicate_term_id = ? AND %s" % (tenantClause, currentClause),
+                " WHERE %s AND predicate_term_id = ? AND %s"
+                " AND record_kind != 'event'" % (tenantClause, currentClause),
                 (*tenantParams, termId, *currentParams)).fetchone()["n"]
             typedSubjects = self._store._conn.execute(
                 "SELECT COUNT(*) AS n FROM knowledge_subjects"

@@ -839,7 +839,7 @@ class KnowledgeFactStore:
 
     def listSubjects(
         self, agentId: str, includeMerged: bool = False, tenantId: str = "default",
-        excludeKeyed: bool = False,
+        excludeKeyed: bool = False, includeEvents: bool = False,
     ) -> List[Dict[str, Any]]:
         """某 agent/租户下的主体清单——消解段要拿全量做候选，不能只看精确名。
 
@@ -854,6 +854,9 @@ class KnowledgeFactStore:
             sql += " AND status != 'merged'"
         if excludeKeyed:
             sql += " AND external_key IS NULL"
+        if not includeEvents:
+            sql += " AND (external_key IS NULL OR external_key NOT LIKE 'event:%')"
+
         with self._lock:
             rows = self._conn.execute(
                 sql + " ORDER BY canonical_label, subject_key", tuple(params)
@@ -864,6 +867,21 @@ class KnowledgeFactStore:
             d["aliases"] = json.loads(d.pop("aliases_json", "[]") or "[]")
             out.append(d)
         return out
+
+    def findSubjectByExternalKey(self, agentId: str, tenantId: str,
+                                 externalKey: str) -> Optional[str]:
+        """按显式身份键查主体（事件/企业源单点）；租户空则显式拒绝。"""
+        key = str(externalKey or "").strip()
+        tenant = str(tenantId or "").strip()
+        if not key or not tenant:
+            return None
+        tenantClause, tenantParams = tenant_sql_where(tenant)
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT subject_key FROM knowledge_subjects"
+                " WHERE agent_id = ? AND %s AND external_key = ?" % tenantClause,
+                (agentId, *tenantParams, key)).fetchone()
+        return str(row["subject_key"]) if row else None
 
     def subjectCount(self) -> int:
         with self._lock:
@@ -1279,9 +1297,12 @@ class KnowledgeFactStore:
             rows = self._conn.execute(sql, params).fetchall()
         return [self._hydrate(r) for r in rows]
 
-    def factsForSubject(self, subjectKey: str, includeInactive: bool = False) -> List[Dict[str, Any]]:
+    def factsForSubject(self, subjectKey: str, includeInactive: bool = False,
+                        includeEvents: bool = False) -> List[Dict[str, Any]]:
         sql = "SELECT * FROM knowledge_facts WHERE subject_key = ?"
         params: List[Any] = [subjectKey]
+        if not includeEvents:
+            sql += " AND record_kind != 'event'"
         if not includeInactive:
             currentClause, currentParams = self.currentFactWhere()
             sql += " AND " + currentClause
@@ -1843,7 +1864,7 @@ class KnowledgeFactStore:
 
     def searchableFacts(
         self, agentId: Optional[str] = None, includeNarratives: bool = False,
-        tenantId: str = "default",
+        tenantId: str = "default", includeEvents: bool = False,
     ) -> List[Dict[str, Any]]:
         """读面候选：当前窗口内的事实，带主体规范名。
 
@@ -1864,6 +1885,8 @@ class KnowledgeFactStore:
         sql += " AND " + tenantClause
         if not includeNarratives:
             sql += " AND f.record_kind != 'narrative'"
+        if not includeEvents:
+            sql += " AND f.record_kind != 'event'"
         if agentId:
             sql += " AND f.agent_id = ?"
             params.append(agentId)
@@ -2471,7 +2494,8 @@ class KnowledgeFactStore:
         with self._lock, self._conn:
             if factIds is None:
                 currentClause, currentParams = self.currentFactWhere()
-                sql = "SELECT fact_id FROM knowledge_facts WHERE " + currentClause
+                sql = ("SELECT fact_id FROM knowledge_facts"
+                       " WHERE " + currentClause + " AND record_kind != 'event'")
                 params: List[Any] = list(currentParams)
                 if scopeKey:
                     sql += " AND agent_id = ?"

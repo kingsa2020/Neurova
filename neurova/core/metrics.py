@@ -73,6 +73,31 @@ class _Metrics:
             "AH-11 D-27: conflict accounting skipped by temporal window",
             ["reason"],
         )
+        self.event_abox_events_total = Counter(
+            "neurova_event_abox_events_total",
+            "AH-6 event ABox projected events by mode",
+            ["mode"],
+        )
+        self.event_abox_participants_total = Counter(
+            "neurova_event_abox_participants_total",
+            "AH-6 event ABox participant facts by mode",
+            ["mode"],
+        )
+        self.event_abox_times_total = Counter(
+            "neurova_event_abox_times_total",
+            "AH-6 event ABox time facts by mode",
+            ["mode"],
+        )
+        self.event_abox_retracted_total = Counter(
+            "neurova_event_abox_retracted_total",
+            "AH-6 event ABox facts retracted on re-extraction",
+            ["mode"],
+        )
+        self.event_abox_dropped_total = Counter(
+            "neurova_event_abox_dropped_total",
+            "AH-6 event ABox dropped candidates by reason",
+            ["reason"],
+        )
         self.db_connections_created_total = Counter(
             "neurova_db_connections_created_total",
             "SQLite connections created",

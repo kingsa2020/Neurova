@@ -738,6 +738,15 @@ def extract_knowledge_to_graph(
     admitted = admitExtractedFacts(
         data, {**item, "agent_id": domain}, authority, termRegistry,
         activityInputs=activityInputs, contentItems=contentItems)
+    # AH-6 E2：事件 ABox 投影（D-24 三态；off 零动作、shadow 只计数、on 经咽喉）。
+    # 失败按条目隔离并 ERROR 点名，不阻断主抽取链。
+    try:
+        from neurova.knowledge.foundation.event_abox import projectEventAbox
+
+        projectEventAbox({**item, "agent_id": domain}, data, contentItems, authority)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("graph_bridge: 事件 ABox 投影失败（条目 %s）: %s",
+                     str(item.get("knowledge_id", "")), exc)
 
     managerTenant = str(getattr(graph_manager, "tenant_id", "default"))
     if managerTenant != tenantId:

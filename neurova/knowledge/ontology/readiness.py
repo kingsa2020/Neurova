@@ -38,7 +38,8 @@ def knowledgeReadiness(store: Any, tenantId: str = "default",
 
     factClause, factParams = tenant_sql_where(tenant)
     factRows = store.queryReadOnly(
-        "SELECT COUNT(*) AS n FROM knowledge_facts WHERE %s" % factClause, factParams)
+        "SELECT COUNT(*) AS n FROM knowledge_facts"
+        " WHERE %s AND record_kind != 'event'" % factClause, factParams)
     factsCount = int(factRows[0]["n"]) if factRows else 0
 
     catalogSources = catalogTables = 0
