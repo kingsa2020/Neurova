@@ -29,8 +29,18 @@ class OntologyValidationReport:
         self._shapes = shapes
 
     def ensureTenantSeeds(self, tenantId: str) -> None:
-        """非 default 租户的种子谓词在写入首跳补齐（闸的调用点，不暴露注册表内部）。"""
-        self._registry.ensureSeedPredicates(tenantId)
+        """非 default 租户的种子在写入首跳补齐（闸的调用点，不暴露注册表内部）。
+
+        固定谓词之外，upper-lite（Event/hasParticipant/hasTime 等）也在同一 owner
+        补种——事件路径不另起播种调用（AH-6 E3，单一播种点）。
+        """
+        from ..ontology.term_registry import seedBuiltinTerms
+        from ..ontology.upper_lite import seedUpperLite
+
+        # upper-lite 的父属性 `temporal` 来自图谱遗留类型收编：先补全内置类型，
+        # 再补上层术语，否则非 default 租户会撞「父类未登记」。
+        seedBuiltinTerms(self._registry, tenantId)
+        seedUpperLite(self._registry, tenantId)
 
     def violations(self, request: Any, subjectKey: str) -> List[Dict[str, Any]]:
         """只回 violation 那条子集——`unregistered` 是"这一维免检"，不是不合法。"""
