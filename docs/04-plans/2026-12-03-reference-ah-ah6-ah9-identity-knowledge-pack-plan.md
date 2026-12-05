@@ -364,6 +364,20 @@ subjects=2 vs 3、createBaseline=2；shadow 复跑 5→5 不新增。
 **未实施（E2b/E3）**：按 `entry:<id>` 的最小事件读面；upper-lite 并入
 ensureTenantSeeds、registeredTypes 租户化、非 default 租户事件、D-24 翻 on 判据。
 
+### 2.9 AH-6 E2b 实施记录（2026-12-05，本地 main 未推）
+
+提交 `e4a3c469f`。`event_abox.eventsForEntry(store, agentId, tenantId, knowledgeId)`
+按 `event:{sha256(kid)[:16]}#` 前缀取同租户事件主体，聚合参与者/时间（只 active）、
+断言 span；空租户 `requireTenant` 显式拒；未知条目空列表。REST 消费点
+`GET /ontology/events?entry_id=&agent_id=`（租户取登录态，entry_id 空 400/422）。
+
+红→绿：读面 4 failed→5 passed（补端点用例）；受动面 46 passed；路由注册/模块
+分层 38 passed。live-verify（9586 真后端/临时根）：[ERROR] 0；本租户读回
+participants 张伟/李娜、times 2026-12-05、逐事实 span；tenant_other 返回 []。
+
+**未实施（E3）**：upper-lite 并入 `ensureTenantSeeds`、`registeredTypes` 租户化、
+非 default 租户事件、D-24 翻 on 判据与 live-verify。
+
 ## 3. AH-9-B：租户安全知识包
 
 ### 3.1 目标与非目标
