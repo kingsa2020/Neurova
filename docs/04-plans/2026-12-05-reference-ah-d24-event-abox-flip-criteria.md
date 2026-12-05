@@ -107,3 +107,33 @@ G1 `extract_activities=534`、`span_days=33.84`、`tenants=1` → **pass=false**
 CUA 分支旧码，未含 AH-6 E2/E3，D-24 shadow 事实上未启动；G2/G6/G7/G8 manual。
 **结论：G1–G8 不能在本轮跑满；需先把 main 发布到生产并重启为 shadow，再积累
 ≥3 租户流量/30 天；默认保持 off。**
+
+互联网语料回放见 §7.2：G3 36.66% FAIL、G4 样本 100%、G5 8.27ms/条，
+再次证明默认不能翻。
+
+### 7.2 互联网语料 shadow 回放（2026-12-05；非有机生产，不计 G1/G2 通过）
+
+应「不实际等 30 天、用互联网语料采集样本」要求，取 Project Gutenberg 10 本
+公有领域文本（5.3MB），切 30,000 个 chunk，分到 3 个 replay 租户
+（replay_a/b/c），以确定性大写词抽取参与者，跑 shadow（零写）与 1,000 条 on
+样本（临时库）。**这是回放语料，不是有机生产流量；G1/G2 不因此转绿。**
+
+| 门 | 读数 | 判定 |
+|---|---|---|
+| G1 | items=30,000、tenants=3（replay） | **不认证**（非生产；仅样本量演练） |
+| G2 | 自检 200 条 = 100%；times=0（语料无绝对日期） | **manual 未做**；时间维度未覆盖 |
+| G3 | triggers=30,000、events=19,001、dropped=10,999、**dropRate=0.3666** | **FAIL**（>0.05） |
+| G4 | on 样本 1,000：rebuildSame=1,000、changed=0、**rate=1.0** | 样本通过（production 仍需累积） |
+| G5 | shadow p95 build=65µs；on 写入 8.27ms/条（1,000 条均值） | 绝对值 <50ms；相对 off 基线未采 |
+| G6 | 每条目事件事实≈1–2（participants≤2、times=0）；库增长未采 | manual |
+| G7 | E2/E3 红 #16 已绿；灰度期回归待 production | manual |
+| G8 | off 5 分钟停写演练未做 | manual |
+
+**判读**：G3 明确不达标——小说语料大量 chunk 无人名/绝对日期，`no_payload`
+占 36.66%；这不是采集器缺陷，而是「事件候选覆盖率」不足。翻 on 前要么提高
+抽取覆盖率（实体/时间抽取命中率），要么按 G3 口径只在有 payload 的片段建事件
+并重新定义 triggers 分母。G4 样本 100% 说明同键重建稳定；G5 写入 8.27ms/条
+可接受但缺 off 基线。**默认保持 off。**
+
+**注**：9527 生产仍是 CUA 旧码，本回放与生产 shadow 无关；生产 shadow 仍需
+把 main 发布到 9527 后按 §3 采集。
