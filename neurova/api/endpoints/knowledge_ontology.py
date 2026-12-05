@@ -100,6 +100,31 @@ async def list_ontology_events(
     return {"code": 0, "message": "success", "data": {"items": items}}
 
 
+@router.post("/ontology/knowledge-pack/validate")
+async def validate_knowledge_pack(
+    request: Request,
+    current_user: Dict = Depends(get_current_user_or_service),
+):
+    """AH-9 P1：知识包格式/闭集/摘要/限额校验（admin；有界读取）。"""
+    from neurova.knowledge.ontology.knowledge_pack import (
+        PackTooLarge,
+        PackValidationError,
+        readBoundedAsync,
+        validatePackBytes,
+    )
+
+    _requireAdmin(current_user)
+    try:
+        data = await readBoundedAsync(request.stream())
+    except PackTooLarge as exc:
+        raise HTTPException(status_code=413, detail=str(exc))
+    try:
+        report = validatePackBytes(data)
+    except PackValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"code": 0, "message": "success", "data": report}
+
+
 @router.get("/ontology/terms")
 async def list_ontology_terms(
     limit: int = Query(100, ge=1, le=500),
