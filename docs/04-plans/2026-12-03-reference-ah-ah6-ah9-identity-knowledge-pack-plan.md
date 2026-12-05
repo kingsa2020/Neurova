@@ -644,6 +644,25 @@ validate 200（formatVersion=1，counts 各 1）；篡改 facts → 400
 **未实施（P2–P4）**：导出快照/下载流/admin 权限；导入预检/断言/tenantMapping/
 v62 registry/verifyKnowledgePack；向量重建/D-25/live。P2 出口前不写导入编排。
 
+### 3.10 AH-9 P2 实施记录（2026-12-05，本地 main 未推）
+
+提交 `f21808152`。`buildKnowledgePack` 在生产读面做快照：terms 字段投影、
+subjects v1 label/aliases 或 v2 externalKey/type、facts 只取当前 active triple，
+逐条排除 `qualifier.derived_by/shared_from`，sourceSpan 取断言；事件主体/事实、
+叙述行排除并回执 `derivedSkipped/sharedSkipped/eventsSkipped/narrativeSkipped`；
+seal+validate+20MB 预算自校验。`GET /ontology/knowledge-pack/export` admin-only，
+tenant 默认登录态、admin 可显式跨租户，每次导出落 `knowledge_pack_export` 活动
+（target_tenant/cross_tenant/digest/stats）；下载流带 Content-Disposition 与
+digest 头。另修 P1 零计数误判（count=0 不再被 `or -1` 当缺失）。
+
+红→绿：3 用例首轮全红→3 passed；P1+P2 合计 9 passed；受动面 54 passed。
+live-verify（9589 真后端/临时根）：[ERROR] 0；admin 导出 200（formatVersion=1，
+terms/subjects/facts=37/1/1；stats derived=1/shared=1/events=3）；普通用户 403；
+跨租户导出 200 且 `knowledge_pack_export` 活动有行。
+
+**未实施（P3–P4）**：导入预检/断言/tenantMapping/v62 registry/verifyKnowledgePack；
+向量重建/D-25/live。P3 前须完成「同三元组异内容」根因卡立项。
+
 ## 4. 共同租户硬约束与教义对照（§3.1 / R1–R7 一次说清）
 
 | 面 | 判据 |
