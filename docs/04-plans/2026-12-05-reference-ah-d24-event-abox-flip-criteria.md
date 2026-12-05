@@ -168,3 +168,25 @@ CUA 分支旧码，未含 AH-6 E2/E3，D-24 shadow 事实上未启动；G2/G6/G7
   `E:\Projects\Neurova-main\.venv\Scripts\python.exe E:\Projects\Neurova-main\scripts\deploy_entry.py`
 - **重启规则**：v61 库只能由 main 代码打开；旧 CUA 码仅在恢复
   `knowledge_facts.pre_v61.20261205.db` 后才可用。
+
+### 7.5 USGS 有日期/地点语料回放（2026-12-05；覆盖率与日期跨度验证）
+
+应「继续互联网采集、先解决事件候选覆盖率、注意模拟日期跨度」要求，取 USGS
+公开地震目录 2024-01-01～2024-03-31（3 个 30 天窗口，共 33,740 条，取前
+30,000），每条天然含 ISO 时间与地点；分 3 个 replay 租户，参与者取地点、
+时间取事件时刻，跑 shadow（3 万条零写）与 1,000 条 on 样本（临时库）。
+
+| 项 | 读数 |
+|---|---|
+| 样本/租户 | items=30,000、tenants=3（replay，非有机生产） |
+| 日期跨度 | 2024-01-12 → 2024-03-27，**75.52 天**（>30 天） |
+| G3 | events=30,000、participants=30,000、times=30,000、dropped=0，**dropRate=0.00%** |
+| G4 | on 样本 1,000：rebuildSame=1,000/1,000，**100%** |
+| G5 | shadow p95 build=80µs；on 写 9.05ms/条（绝对值 <50ms；缺 off 基线） |
+| G2 | selfCheck 100%（participant/date 均来自目录字段）；人工复核仍未做 |
+
+**判读**：事件候选覆盖率瓶颈在输入 payload（有没有参与者/绝对时间），不是
+投影器——USGS 目录 100% 有 payload 时 dropRate=0；小说语料 36.66% 是
+no_payload。生产要做的是提高抽取的实体/时间命中率，而不是放宽 triggers 分母。
+G1（有机生产 30k/30 天/≥3 租户）与 G2（人工抽样）**不因回放转绿**；G6/G7/G8
+仍 manual；默认保持 off。
