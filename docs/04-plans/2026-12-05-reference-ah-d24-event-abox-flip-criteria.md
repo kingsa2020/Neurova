@@ -154,3 +154,17 @@ CUA 分支旧码，未含 AH-6 E2/E3，D-24 shadow 事实上未启动；G2/G6/G7
   回滚只能「恢复上面的备份 + 旧码」或继续 main。
 - **G1 未变**：生产现有 extract activities=534、1 租户；shadow 已运行但无流量，
   G3/G4/G5 需有机抽取累积；互联网回放已 G3 FAIL（§7.2）。默认仍 off。
+
+### 7.4 main 推送与部署入口收口（2026-12-05 21:20）
+
+- main 已推双远端：`origin/main` 与 `github/main` 同达 `23ea61d55`
+  （`2dfc5f207..23ea61d55`，28 个本地提交）。
+- 新增版本化入口 `scripts/deploy_entry.py`（`2e58e90eb`）：本仓为代码根、
+  `.venv` 为解释器、生产数据根默认、D-24 未设默认 shadow；9593 实测
+  `/health` 200、[ERROR] 0，9527 生产不受影响。
+- 旧路径 `E:\Projects\Neurova\start_server.py` 已改为本机转发 shim（未提交，
+  旧实现备份 `start_server.py.cua.bak`）：转发到 main `start_server.py`；
+  main 工作树补 `.venv` 目录联接，重启可用：
+  `E:\Projects\Neurova-main\.venv\Scripts\python.exe E:\Projects\Neurova-main\scripts\deploy_entry.py`
+- **重启规则**：v61 库只能由 main 代码打开；旧 CUA 码仅在恢复
+  `knowledge_facts.pre_v61.20261205.db` 后才可用。
