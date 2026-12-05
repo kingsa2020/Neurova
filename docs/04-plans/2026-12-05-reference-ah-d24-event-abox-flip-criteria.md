@@ -243,3 +243,22 @@ G1（有机生产 30k/30 天/≥3 租户）与 G2（人工抽样）**不因回�
 但 G1 非有机、G2 非独立且散文失败、G5 基线/G7 灰度/G8 5 分钟未完成。**不能翻
 默认，也暂不具备白名单 on 的条件**——先修参与者精度（按实体类型过滤）或改用
 结构化源，再谈灰度。
+
+### 7.9 参与者类型过滤（2026-12-05）
+
+提交 `59ad0667e`：`event_abox.NON_PARTICIPANT_TYPES={Concept,Property}`，
+`buildEventCandidates` 跳过这些类型；无类型实体保持兼容（旧抽取）。
+
+带类型重跑 Gutenberg 100 chunk（ENTITY 名单=Person，其余=Concept）：
+
+| 项 | 过滤前 | 过滤后 |
+|---|---|---|
+| events | 100 | 54 |
+| dropped | 0 | 46（dropRate 46%） |
+| participants | 200 | 62 |
+| falseParticipants | 64%（64/100 行） | **0** |
+
+**判读**：类型过滤把散文假阳性降到 0，但覆盖率从 100% 降到 54%——G2 与 G3
+在启发式语料上不可同时满足。结构化 USGS（Location）不受影响（G3 仍 0%）。
+结论：生产需要**真实 LLM 抽取的 typed entities**（Person/Agent/Organization/
+Location 等），不能靠大写词启发式；在真实 typed 抽取样本出来前，默认仍 off。
