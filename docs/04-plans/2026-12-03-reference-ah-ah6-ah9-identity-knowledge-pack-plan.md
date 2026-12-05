@@ -396,8 +396,9 @@ Event/hasParticipant/hasTime 均在册；投影 events=1/participants=2/times=1�
 3 条事实 tenant_id 全为租户值；GET /ontology/events 本租户返回事件，
 default 租户返回 []。
 
-**AH-6 实施边界**：E1–E3 已完成；D-24 仍默认 off，翻 on 需另行判据卡
-（误生成率/键冲突率/重建一致率/延迟）。E2b 已提供 entry 级最小读面；
+**AH-6 实施边界**：E1–E3 已完成；D-24 仍默认 off，翻 on 判据卡见
+`2026-12-05-reference-ah-d24-event-abox-flip-criteria.md`（采样/误生成/延迟/重建/
+存储/回滚，本卡不翻默认）。E2b 已提供 entry 级最小读面；
 孤儿事件清理与事件→检索融合仍登记后续。
 
 ## 3. AH-9-B：租户安全知识包

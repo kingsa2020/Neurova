@@ -1696,6 +1696,7 @@ D-AH9=B（知识包立项，扩 domain pack——**须单独立项立项文档**
 - **a0 scope 限 `has_state`**：普通谓词历史窗口写入不拦（A/B 实证过宽会打红既有 4 例）；普通谓词的"过期新事实"仍走旧语义，登记为已知限制。
 - **破坏面必须可测**：bulk_load 一行拒即整批回滚、dryRun 不判 a0 干跑假绿、enterprise 契约非逐行拒——K1 收口前必须为三者各写一格测试或显式登记为用户裁定项。
 - **AH-6/9 依赖顺序**：AH-9 P3 之前必须完成 AH-6 E1（v61+admission 契约），否则 `types_skipped` 降级运行；两卡合并文档为唯一事实源。
+- **D-24 翻 on 判据**：AH-6 E1–E3 已收官但默认 off；翻默认按 `docs/04-plans/2026-12-05-reference-ah-d24-event-abox-flip-criteria.md` 的 G1–G8（shadow 采样/误生成/延迟/重建一致/存储/回滚），延迟与重建埋点为前置；任一门不达标保持 off。
 
 ### 14.6 AH-11 K1 实施记录（2026-12-05，本地 main 未推）
 
