@@ -81,6 +81,25 @@ def _termsView(registry: Any) -> List[Dict[str, Any]]:
     return terms
 
 
+@router.get("/ontology/events")
+async def list_ontology_events(
+    entry_id: str = Query(..., min_length=1),
+    agent_id: str = Query("default"),
+    current_user: Dict = Depends(get_current_user_or_service),
+):
+    """AH-6 E2b：按 entry 的事件最小读面（租户取登录态，调用方不能自报租户）。"""
+    from neurova.knowledge.foundation.event_abox import eventsForEntry
+
+    if not str(entry_id or "").strip():
+        raise HTTPException(status_code=400, detail="entry_id 不能为空")
+    store, _registry, _engine = _ontologyParts()
+    try:
+        items = eventsForEntry(store, agent_id, _tenantOf(current_user), entry_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"code": 0, "message": "success", "data": {"items": items}}
+
+
 @router.get("/ontology/terms")
 async def list_ontology_terms(
     limit: int = Query(100, ge=1, le=500),

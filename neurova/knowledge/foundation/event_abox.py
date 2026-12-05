@@ -175,6 +175,71 @@ def _incReason(metric: Any, reason: str) -> None:
         pass
 
 
+
+def eventsForEntry(store: Any, agentId: str, tenantId: str,
+                   knowledgeId: str) -> List[Dict[str, Any]]:
+    """按 entry 的最小事件读面（E2b）：租户严格、只回 active、带 span。
+
+    返回按 chunk_index 排序的事件列表；每个事件含 participants/times 与逐事实
+    {fact_id,predicate,object,source_span}。空租户显式拒绝，不退化全租户查询。
+    """
+    from neurova.core.tenant_scope import requireTenant, tenant_sql_where
+
+    tenant = requireTenant(tenantId)
+    agent = str(agentId or "").strip()
+    if not agent:
+        raise ValueError("agent_required")
+    kid = str(knowledgeId or "").strip()
+    if not kid:
+        return []
+    id16 = hashlib.sha256(kid.encode("utf-8")).hexdigest()[:16]
+    prefix = "%s%s#" % (_EVENT_PREFIX, id16)
+    tenantClause, tenantParams = tenant_sql_where(tenant)
+    with store._lock:
+        rows = store._conn.execute(
+            "SELECT subject_key, external_key, canonical_label FROM knowledge_subjects"
+            " WHERE agent_id = ? AND %s AND external_key LIKE ?"
+            " ORDER BY external_key" % tenantClause,
+            (agent, *tenantParams, prefix + "%")).fetchall()
+    events = []
+    for row in rows:
+        facts = store.factsForSubject(row["subject_key"], includeEvents=True)
+        participants: List[str] = []
+        times: List[str] = []
+        factItems = []
+        for fact in facts:
+            if str(fact.get("status") or "") != "active":
+                continue
+            predicate = str(fact.get("predicate_term_id") or "")
+            objectTerm = str(fact.get("object_term") or "")
+            if predicate not in (PARTICIPANT_PREDICATE, TIME_PREDICATE):
+                continue
+            span = {}
+            for assertion in store.assertions(fact["fact_id"]):
+                if assertion.get("source_span"):
+                    span = assertion["source_span"]
+                    break
+            factItems.append({
+                "fact_id": fact["fact_id"], "predicate": predicate,
+                "object": objectTerm, "source_span": span,
+            })
+            if predicate == PARTICIPANT_PREDICATE and objectTerm not in participants:
+                participants.append(objectTerm)
+            if predicate == TIME_PREDICATE and objectTerm not in times:
+                times.append(objectTerm)
+        match = re.search(r"#c:(\d+)#", str(row["external_key"] or ""))
+        events.append({
+            "external_key": str(row["external_key"]),
+            "label": str(row["canonical_label"]),
+            "chunk_index": int(match.group(1)) if match else 0,
+            "participants": participants,
+            "times": sorted(times),
+            "facts": factItems,
+        })
+    events.sort(key=lambda event: (event["chunk_index"], event["external_key"]))
+    return events
+
+
 def projectEventAbox(item: Dict[str, Any], data: Dict[str, Any],
                      contentItems: Optional[List[Dict[str, Any]]],
                      store: Any) -> Dict[str, Any]:
