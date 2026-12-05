@@ -148,3 +148,16 @@ def test_ordinaryEventTypedEntityStaysVisible(store):
     subjects = store.listSubjects(AGENT, tenantId=TENANT)
     assert any(s["canonical_label"] == "年度大会" for s in subjects), \
         "普通实体被抽成 Event 类型仍须可见（事件判据是 external_key）"
+
+def test_buildEventCandidatesFiltersNonParticipantTypes():
+    from neurova.knowledge.foundation.event_abox import buildEventCandidates
+
+    item = _item(_chunks(["2026-12-05 张伟与李娜开会"]))
+    data = {"entities": [
+        {"label": "张伟", "type": "Person", "references": [1]},
+        {"label": "李娜", "type": "Person", "references": [1]},
+        {"label": "However", "type": "Concept", "references": [1]},
+        {"label": "旧实体", "references": [1]},
+    ], "relations": []}
+    candidates = buildEventCandidates(item, data, [{"id": 1, "chunk_index": 0}])
+    assert candidates[0]["participants"] == ["张伟", "李娜", "旧实体"]

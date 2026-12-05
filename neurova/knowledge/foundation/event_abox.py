@@ -26,6 +26,8 @@ _ISO_TIME_RE = re.compile(
     r"(?<!\d)((?:19|20)\d{2}[-/]\d{1,2}[-/]\d{1,2}"
     r"(?:[T ]\d{1,2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)?)(?!\d)")
 _CN_DATE_RE = re.compile(r"((?:19|20)\d{2}年\d{1,2}月\d{1,2}日)")
+# 非参与者类型：抽象概念/属性不是"发生的事"的参与者；无类型实体保持兼容（旧抽取）。
+NON_PARTICIPANT_TYPES = frozenset({"Concept", "concept", "Property", "property"})
 
 
 def eventKeyFor(knowledgeId: str, chunkIndex: Any, chunkText: str) -> str:
@@ -107,6 +109,9 @@ def buildEventCandidates(item: Dict[str, Any], data: Dict[str, Any],
             continue
         label = str(entity.get("label") or "").strip()
         if not label:
+            continue
+        entityType = str(entity.get("type") or "").strip()
+        if entityType in NON_PARTICIPANT_TYPES:
             continue
         for ref in entity.get("references") or []:
             try:
