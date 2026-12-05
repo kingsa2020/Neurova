@@ -1662,7 +1662,7 @@ D-AH9=B（知识包立项，扩 domain pack——**须单独立项立项文档**
 
 ### 14.5 2026-12-05 进度复评与后续计划
 
-**总判**：计划内十一卡中 **7 张已实施**（AH-1/1b/2/3/4a/4b/5），条件卡已全部拍板（AH-6=B、AH-7 复评改判、AH-8=A、AH-9=B），附加卡 **AH-11（冲突裁决时效窄修）已冻结 v14 并完成 K1 第一切片**，**AH-12（时序改写查询面）挂起**，**AH-13（K2 计划行载体/激活重校验）待立项**。剩余工作集中在"AH-11 K1 收尾 → AH-6/9 立项评审 → AH-13"三件，加技术债小批。
+**总判**：计划内十一卡中 **7 张已实施**（AH-1/1b/2/3/4a/4b/5），条件卡已全部拍板（AH-6=B、AH-7 复评改判、AH-8=A、AH-9=B），附加卡 **AH-11（冲突裁决时效窄修）已冻结 v14 并完成 K1 全部切片（S1–S5，真后端活验见 §14.6）**，**AH-12（时序改写查询面）挂起**，**AH-13（K2 计划行载体/激活重校验）待立项**。剩余工作集中在"AH-6/9 立项评审 → AH-13"两件，加技术债小批。
 
 **各卡状态（2026-12-05）**
 
@@ -1677,18 +1677,13 @@ D-AH9=B（知识包立项，扩 domain pack——**须单独立项立项文档**
 | AH-7 | ⏸ 挂起（复评改判） | 读数 `71561f64a`：四组 spread 0/0.100/0.083/0.056/0.208，驱动为查询风格非类型；改判 `96698a4ad` |
 | AH-8 | ⛔ 不立项（A） | `96698a4ad` |
 | AH-10 | ✅（并入 P0） | `c6a35b4db` |
-| **AH-11（附加）** | 🔄 K1 实施中（v14 冻结） | `8a087e1a8` v14；`ed99a4d6b` 第一切片（effectiveFactIds/record 过滤/a0/D-27）；5 红→5 绿，受动面 168 passed |
+| **AH-11（附加）** | ✅ K1 实施完毕（v14 冻结） | `8a087e1a8` v14；`948b54b29` 迁入 main（S1/S2/S3）；`6ec72d289` S4a；`4a779f10f` S4b；`403e6fb93` S5；真后端活验见 §14.6 |
 | AH-12（附加） | ⏸ 挂起 | `96698a4ad`/v14 §7；触发=owner 书面需求；D-26 保留 |
 | AH-13（建议） | ⏳ 待立项 | K2：计划行载体/激活重校验/拒绝操作/tkg 读面口径 |
 
 **后续计划（按依赖排序）**
 
-1. **AH-11 K1 收尾（进行中）**：剩余四切片按顺序——
-   S2 状态机：`_supersedeStateTransition` 对 `has_state` future 新状态 defer（不 supersede、segment+审计）；过期/非 active 走 a0 既有拒绝；
-   S3 newest 口径：`term_registry.activeFactsForPredicate`/`currentState`/`action_runtime` 三处 `ORDER BY recorded_at DESC, rowid DESC`（#11/#15 红格）；
-   S4 审计/指标/回执：`core/metrics` 跳过计数、activity+`AdmissionReceipt.auditIds`、2D `segments_applied/audit_ids/reason`、action `state_change.reason/segments`、前端类型/详情面板（含 11 语言）；
-   S5 收口：D-27 名册（`defaultOffFlags`+`TICKET_FLAG_IDS` 13→14+§8.1+文案）、全量 A/B、真后端 live-verify（D-27 on/off、双租户、defer/re-entry、bulk_load 破坏面）、§14.3 式实施记录。
-   验收门：A/B 零新增；#1–#15 逐格红→绿；live-verify 双租户；破坏面（`/ontology/facts/bulk` 整批回滚/干跑假绿、enterprise initialBulkLoad、MCP `fact_submit` ValueError 逃逸）显式测试或登记。
+1. ✅ **AH-11 K1 收尾已完成（2026-12-05）**：S1 冲突过滤/a0/D-27（`948b54b29`）、S2 状态机 defer、S3 newest 三处、S4a 审计/回执（`6ec72d289`）、S4b 指标/2D 与 action 回执/D-27 名册（`4a779f10f`）、S5 前端 defer 展示+11 语言（`403e6fb93`）；真后端活验（双租户/D-27 on-off/指标/defer）见 §14.6。破坏面三格按 v14 §5 显式登记为已知限制（`/ontology/facts/bulk` 整批回滚、dryRun 不判 a0、enterprise 契约非逐行拒），本批不改其语义，随 AH-13/后续批次处置。
 2. **AH-6-B/AH-9-B 合并立项评审（评审通过后开工）**：先 AH-6 E1（v61 external_key+受控入口+admission 契约），再 AH-6 E2/E2b/E3；AH-9 P1→P2→P3（P3 依赖 AH-6 E1）→P4。各自红绿/live-verify 按合并文档。
 3. **AH-13 立项（K1 收口后）**：计划行载体（事实行 qualifier/专用列/独立表三选一）、激活重校验、拒绝操作、tkg 诊断读面口径统一；建议独立立项文档。
 4. **AH-7 复评条件**：真语料 stale 查询占比 ≥5% 或 merged 池 stale<0.5 时触发复评；复评前须先定「显著」数值阈值（建议 max−min≥0.15 或顶/底比≥2）并固定 D-22 态。
@@ -1701,3 +1696,49 @@ D-AH9=B（知识包立项，扩 domain pack——**须单独立项立项文档**
 - **a0 scope 限 `has_state`**：普通谓词历史窗口写入不拦（A/B 实证过宽会打红既有 4 例）；普通谓词的"过期新事实"仍走旧语义，登记为已知限制。
 - **破坏面必须可测**：bulk_load 一行拒即整批回滚、dryRun 不判 a0 干跑假绿、enterprise 契约非逐行拒——K1 收口前必须为三者各写一格测试或显式登记为用户裁定项。
 - **AH-6/9 依赖顺序**：AH-9 P3 之前必须完成 AH-6 E1（v61+admission 契约），否则 `types_skipped` 降级运行；两卡合并文档为唯一事实源。
+
+### 14.6 AH-11 K1 实施记录（2026-12-05，本地 main 未推）
+
+**切片与提交**（均在 `main` 工作树）：
+
+| 切片 | 内容 | 提交 |
+|---|---|---|
+| S1 | `effectiveFactIds` + `record` 有效过滤/distinct 复检 + a0 + D-27 读数 | `948b54b29`（含 v14 迁入） |
+| S2 | `_supersedeStateTransition` 未来 `has_state` defer（不 supersede） | 同上 |
+| S3 | `activeFactsForPredicate`/`currentState`/`action_runtime` newest 排序 | 同上 |
+| S4a | `conflict_skipped` activity 审计 + `AdmissionReceipt.auditIds` | `6ec72d289` |
+| S4b | `neurova_knowledge_conflict_skipped_total{reason}` + 2D/action 回执字段 + D-27 名册 | `4a779f10f` |
+| S5 | 2D defer 前端展示 + 11 语言 | `403e6fb93` |
+
+**红→绿证据**：`tests/unit/knowledge/test_conflictTemporalWindow.py` 首轮 5 红→5 绿
+（未来计划不 supersede、过期拒/过期旧值不胜出、content-key 折回 non-active 抛
+`state_new_not_effective`、D-27 默认 on/off），S2/S3 追加 2 例（defer 段、currentState
+取最新）后 7 passed；S4b 名册测试 2 failed（D-27 未登记/顺序错位）→ 20 passed；
+S5 前端新增用例 1 failed（defer 按成功提示）→ 9 passed、locale 41 passed、
+`vue-tsc --noEmit` 0 错。受动面 A/B：首轮 168 passed，S4b 收尾 16 文件 172 passed，
+零新增失败。
+
+**真后端 live-verify（2026-12-05，9583，数据根 `tmp-ah11-live/data`）**：
+
+- 启动：`[ERROR]` 计数 0，101 条 `Registered router`（含 `/v1/providers`）。
+- defer：`订单X` 未来 `has_state paid` 写入回执
+  `segments_applied=[...,"state_transition_deferred",...]`、`reason="deferred"`、
+  `audit_ids=["act_4b75d8082327"]`；`created` 保持 `active`，`paid` 为计划行。
+- 拒单：`valid_from=-3h/valid_until=-1h` 的 `has_state` → HTTP 400
+  `state_new_not_effective:window_expired`。
+- 跳过审计/指标：过滤后 `member_ids<2` → `knowledge_activities.activity_kind=
+  conflict_skipped`（`reason=member_lt_2`），Prometheus 样本
+  `neurova_knowledge_conflict_skipped_total{reason="member_lt_2"} 1.0`。
+- 租户隔离：A 租户登记 `Order`/`has_state`+状态机；B 租户术语清单 0 项（看不到
+  `Order`），B 同主体写入 `state_transition_deferred` 不触发（未挂状态机），
+  租户行数 A=2/B=2 各归各。
+- D-27 off 逃生（重启加 `NEUROVA_ONTOLOGY_TEMPORAL_CONFLICT_WINDOW=off`）：
+  未来 `paid` 不再 defer，`created` 被 supersede、`paid` 为当前值（旧语义回滚）；
+  `has_state` 过期写入不再被 a0 拒（改由状态机迁移校验拒，另一道门）。
+
+**已知限制/未闭环**（诚实区）：`currentState` 走 `currentFactWhere` 排除未来计划行，
+但「计划行转正」仍无专用操作（AH-13 K2）；`/ontology/facts/bulk` 一行拒即整批回滚、
+`dryRun` 不判 a0、enterprise `initialBulkLoad` 契约非逐行拒——三者按 v14 §5 登记，
+本批不改语义。前端仅展示 defer 文案，未做审计详情面板（`audit_ids` 已进类型与
+回执，后续可挂详情）。
+
