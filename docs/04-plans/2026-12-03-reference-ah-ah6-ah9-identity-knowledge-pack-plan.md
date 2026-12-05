@@ -626,6 +626,24 @@ P2（导出：快照排除/ subjects 段/源钟/下载流/admin 权限+红 11/15
 dropScope+D-25/指标+live-verify，约 0.5–1 日）。**准入门**：P1 校验器未过红绿不开 P2；
 P3 前须完成「同三元组异内容」根因语义卡立项；v62 迁移在 P3 落地。
 
+### 3.9 AH-9 P1 实施记录（2026-12-05，本地 main 未推）
+
+提交 `a6a631e78`。新模块 `ontology/knowledge_pack.py`：formatVersion 1/2 矩阵、
+顶层/术语/主体/事实/段字段闭集、event 记录与 `event:` 键拒收、canonical 256
+摘要（`contentDigest` 排除 createdAt/vectorManifest/inventory.digest；`packDigest`
+含 createdAt）、20MB 实际字节有界读取、terms/subjects/facts 限额与 count/sha256
+双重校验。`vector_shard_io` 抽出 `canonicalJsonBytes/canonicalJsonDigest`，
+`recordsDigest` 改为其 `[:16]`（摘要单源）。REST 消费点
+`POST /ontology/knowledge-pack/validate`（admin，有界读取：200/413/400）。
+
+红→绿：6 用例首轮全红→6 passed；受动面 51 passed（矢量索引/对拍/benchmark/
+路由注册/模块分层）。live-verify（9588 真后端/临时根）：[ERROR] 0；合法包
+validate 200（formatVersion=1，counts 各 1）；篡改 facts → 400
+`checksum_mismatch:facts`；本地 contentDigest 与端点一致。
+
+**未实施（P2–P4）**：导出快照/下载流/admin 权限；导入预检/断言/tenantMapping/
+v62 registry/verifyKnowledgePack；向量重建/D-25/live。P2 出口前不写导入编排。
+
 ## 4. 共同租户硬约束与教义对照（§3.1 / R1–R7 一次说清）
 
 | 面 | 判据 |
