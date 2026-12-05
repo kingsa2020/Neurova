@@ -190,3 +190,17 @@ CUA 分支旧码，未含 AH-6 E2/E3，D-24 shadow 事实上未启动；G2/G6/G7
 no_payload。生产要做的是提高抽取的实体/时间命中率，而不是放宽 triggers 分母。
 G1（有机生产 30k/30 天/≥3 租户）与 G2（人工抽样）**不因回放转绿**；G6/G7/G8
 仍 manual；默认保持 off。
+
+### 7.6 G2 人工抽样包（2026-12-05，待 owner 复核）
+
+已生成 `data/eval/d24_g2_sample_2026-12-05.csv`（200 行）：
+- 76 行 USGS：`extracted_participants`=地点、`extracted_times`=事件时刻；
+- 124 行 Gutenberg：`extracted_participants`=启发式大写词（最可能出假阳性），
+  `extracted_times` 为空；
+- 列为 `source/source_id/source_text/extracted_participants/extracted_times/
+  correct(Y/N)/reviewer_note`。
+
+**复核口径**：逐行检查参与者/时间是否确实来自 `source_text`；`correct` 填 Y/N，
+备注写错因（如大写词不是人名、时间不在原文）。200 行中错 ≤2 行才过 G2。
+**本包未自证、未代填 Y/N；G2 仍为 manual pending。** 回放/启发式抽取不等于有机
+生产模型输出，复核结论只作候选覆盖率/误生成的上界参考。
