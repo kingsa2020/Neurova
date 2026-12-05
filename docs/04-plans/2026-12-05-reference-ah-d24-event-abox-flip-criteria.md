@@ -137,3 +137,20 @@ CUA 分支旧码，未含 AH-6 E2/E3，D-24 shadow 事实上未启动；G2/G6/G7
 
 **注**：9527 生产仍是 CUA 旧码，本回放与生产 shadow 无关；生产 shadow 仍需
 把 main 发布到 9527 后按 §3 采集。
+
+### 7.3 生产 9527 切 main shadow（2026-12-05 21:08）
+
+- 部署前备份：`data/knowledge/knowledge_facts.pre_v61.20261205.db`（12,869,632 bytes）。
+- 停旧 9527（PID 8004，CUA 旧码/系统 Python），以 main 工作树 `.venv` 启动
+  `uvicorn neurova.api.app:create_app --factory`，`NEUROVA_DATA_DIR=E:/Projects/Neurova/data`、
+  `NEUROVA_ONTOLOGY_EVENT_ABOX=shadow`；启动 [ERROR] 0，101 路由含 `/v1/providers`，
+  `/health` 200。
+- 生产库 `user_version=61`、`external_key` 列存在；D-24 读数 `mode=shadow`、
+  `declaredDefault=off`；`record_kind='event'` 行数 0（shadow 零写）。
+- **重启陷阱（必须处理）**：库已到 v61，旧启动器
+  `E:\Projects\Neurova\start_server.py`（系统 Python、CUA 分支旧码）会
+  `SchemaVersionError` 拒开——服务重启/开机自启若仍走旧入口，生产会起不来。
+  在 main 合并推送并更新部署入口前，重启必须用 main 工作树 + `.venv`；
+  回滚只能「恢复上面的备份 + 旧码」或继续 main。
+- **G1 未变**：生产现有 extract activities=534、1 租户；shadow 已运行但无流量，
+  G3/G4/G5 需有机抽取累积；互联网回放已 G3 FAIL（§7.2）。默认仍 off。
