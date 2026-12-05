@@ -217,6 +217,12 @@ class KnowledgeConflictJudge:
                    auditSink: Optional[List[str]]) -> None:
         """AH-11：跳过成账的诚实审计（指标落 core/metrics 由 S4b 接线）。"""
         try:
+            from neurova.core.metrics import get_metrics
+
+            get_metrics().record_conflict_skipped(reason)
+        except Exception:  # noqa: BLE001 - 指标故障不影响裁决
+            pass
+        try:
             activityId = self._store.insertActivity(
                 kind="conflict_skipped",
                 inputs={"subject_label": subjectLabel, "predicate": predicateTermId,

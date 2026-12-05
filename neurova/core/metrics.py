@@ -68,6 +68,11 @@ class _Metrics:
             "SQLite pool connection count by state",
             ["db", "state"],
         )
+        self.knowledge_conflict_skipped_total = Counter(
+            "neurova_knowledge_conflict_skipped_total",
+            "AH-11 D-27: conflict accounting skipped by temporal window",
+            ["reason"],
+        )
         self.db_connections_created_total = Counter(
             "neurova_db_connections_created_total",
             "SQLite connections created",
@@ -401,6 +406,13 @@ class _Metrics:
                 self.capability_gap_total.labels(kind=str(kind)).inc()
         except Exception:  # noqa: BLE001 - 观测失败不得影响对话主链
             logger.debug("capability gap metric failed", exc_info=True)
+
+    def record_conflict_skipped(self, reason: str) -> None:
+        """AH-11：D-27 跳过成账计数（member_lt_2 / no_value_distinct）。"""
+        try:
+            self.knowledge_conflict_skipped_total.labels(reason=str(reason or "unknown")).inc()
+        except Exception:  # noqa: BLE001 - 指标故障不影响裁决
+            pass
 
     def record_tool_turn_provider_reject(self, reason: str) -> None:
         """工具轮配对非法导致的 provider 400 计数（归零判据的唯一读数）。"""

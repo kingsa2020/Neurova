@@ -169,5 +169,7 @@ async def executeAction(action: Dict[str, Any], params: Dict[str, Any],
         receipt["state_change"] = {
             "ok": bool(factId), "fact_id": factId, "detail": detail,
             "to_state": toState, "current_state": current,
+            "reason": detail,
+            "segments": list(receipt.get("segments_applied") or []),
         }
     return receipt

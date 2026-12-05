@@ -2111,6 +2111,12 @@ async def create_graph_instance(
             "activity_id": receipt.activityId,
             "pending_segments": receipt.pendingSegments,
             "deduped_by_content": receipt.dedupedByContent,
+            "segments_applied": receipt.segmentsApplied,
+            "audit_ids": list(receipt.auditIds),
+            "reason": (
+                "deferred" if "state_transition_deferred" in receipt.segmentsApplied
+                else receipt.reason
+            ),
         },
     }
 

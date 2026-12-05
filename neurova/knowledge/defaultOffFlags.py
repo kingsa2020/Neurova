@@ -109,6 +109,12 @@ DEFAULT_OFF_FLAGS: tuple = (
         homeModule="neurova.knowledge.foundation.graph_walk",
         readoutRef="sharedExpansionMode",
         note="共享实体扩展：off|shadow|on；shadow 计算反向/兄弟事实候选记指标不并入 graphRanks，on 并入（复用图权重）"),
+    DefaultOffFlag(
+        flagId="D-27", envKey="NEUROVA_ONTOLOGY_TEMPORAL_CONFLICT_WINDOW",
+        declaredDefault="on",
+        homeModule="neurova.knowledge.foundation.conflict_judge",
+        readoutRef="temporalConflictWindowMode",
+        note="冲突裁决时效窄修：on（默认，缺陷根修）|off 旧行为逃生"),
 )
 
 
