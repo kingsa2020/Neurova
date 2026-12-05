@@ -93,4 +93,17 @@
 （回执 rebuildSame/rebuildChanged）；`eventAboxTenants()` 白名单
 （`NEUROVA_ONTOLOGY_EVENT_ABOX_TENANTS`，on 时未列租户 skippedTenant +
 dropped reason）。红 3→绿 3、受动面 49 passed；9590 活验：二次投影
-rebuildSame=1、tenant_b skippedTenant=1 零写入。**默认仍 off**，待 shadow 数据。
+rebuildSame=1、tenant_b skippedTenant=1 零写入。**默认仍 off**，待 shadow 数据；报表与生产现值见 §7.1。
+
+### 7.1 Shadow 报表与生产现值（2026-12-05）
+
+`44e354fb5` 落 `event_abox_shadow` + `scripts/event_abox_shadow_report.py`：
+解析 /metrics 文本与只读事实库（mode=ro，不触发迁移），自动判 G1/G3/G4/G5，
+G2/G6/G7/G8 明示 manual；空数据为 unknown，不冒充 pass。
+
+**生产现值（9527 + 生产 data/knowledge/knowledge_facts.db 只读）**：
+G1 `extract_activities=534`、`span_days=33.84`、`tenants=1` → **pass=false**
+（30 天已过，但 <3 租户且远 <30000 条）；G3/G4/G5 全为 null——9527 跑的是
+CUA 分支旧码，未含 AH-6 E2/E3，D-24 shadow 事实上未启动；G2/G6/G7/G8 manual。
+**结论：G1–G8 不能在本轮跑满；需先把 main 发布到生产并重启为 shadow，再积累
+≥3 租户流量/30 天；默认保持 off。**
