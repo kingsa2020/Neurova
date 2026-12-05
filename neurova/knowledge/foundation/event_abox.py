@@ -12,6 +12,7 @@ import datetime
 import hashlib
 import json
 import re
+import time
 from typing import Any, Dict, List, Optional
 
 from neurova.core.logger import get_logger
@@ -175,6 +176,20 @@ def _incReason(metric: Any, reason: str) -> None:
         pass
 
 
+def _incOutcome(metric: Any, outcome: str) -> None:
+    try:
+        metric.labels(outcome=outcome).inc()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _observe(metric: Any, mode: str, phase: str, seconds: float) -> None:
+    try:
+        metric.labels(mode=mode, phase=phase).observe(seconds)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 
 def eventsForEntry(store: Any, agentId: str, tenantId: str,
                    knowledgeId: str) -> List[Dict[str, Any]]:
@@ -244,11 +259,12 @@ def projectEventAbox(item: Dict[str, Any], data: Dict[str, Any],
                      contentItems: Optional[List[Dict[str, Any]]],
                      store: Any) -> Dict[str, Any]:
     """按 D-24 三态投影事件；off 零动作，shadow 只计数，on 经咽喉写入。"""
-    from neurova.knowledge.graph_bridge import eventAboxMode
+    from neurova.knowledge.graph_bridge import eventAboxMode, eventAboxTenants
 
     mode = eventAboxMode()
     summary = {"mode": mode, "events": 0, "participants": 0, "times": 0,
-               "retracted": 0, "dropped": 0}
+               "retracted": 0, "dropped": 0, "rebuildSame": 0,
+               "rebuildChanged": 0, "skippedTenant": 0}
     if mode == "off":
         return summary
     from neurova.core.metrics import get_metrics
@@ -263,8 +279,16 @@ def projectEventAbox(item: Dict[str, Any], data: Dict[str, Any],
         summary["dropped"] = 1
         _incReason(metrics.event_abox_dropped_total, "tenant_missing")
         return summary
+    whitelist = eventAboxTenants()
+    if whitelist and tenant not in whitelist:
+        summary["skippedTenant"] = 1
+        _incReason(metrics.event_abox_dropped_total, "tenant_not_whitelisted")
+        return summary
     agent = str(item.get("agent_id") or "default")
+    buildStart = time.perf_counter()
     candidates = buildEventCandidates(item, data, contentItems)
+    _observe(metrics.event_abox_duration_seconds, mode, "build",
+             time.perf_counter() - buildStart)
     summary["events"] = len(candidates)
     summary["participants"] = sum(len(c["participants"]) for c in candidates)
     summary["times"] = sum(len(c["times"]) for c in candidates)
@@ -283,6 +307,7 @@ def projectEventAbox(item: Dict[str, Any], data: Dict[str, Any],
         productionAdmissionGate,
     )
 
+    writeStart = time.perf_counter()
     gate = productionAdmissionGate(store, toolVersion="event-abox")
 
     def _admit(candidate: Dict[str, Any], predicate: str, objectTerm: str,
@@ -310,14 +335,26 @@ def projectEventAbox(item: Dict[str, Any], data: Dict[str, Any],
         if existing:
             keepParticipants = set(candidate["participants"])
             keepTimes = set(candidate["times"])
-            for fact in store.factsForSubject(existing, includeEvents=True):
+            activeFacts = [f for f in store.factsForSubject(existing, includeEvents=True)
+                           if str(f.get("status") or "") == "active"]
+            oldParticipants = {str(f.get("object_term") or "") for f in activeFacts
+                               if str(f.get("predicate_term_id") or "") == PARTICIPANT_PREDICATE}
+            oldTimes = {str(f.get("object_term") or "") for f in activeFacts
+                        if str(f.get("predicate_term_id") or "") == TIME_PREDICATE}
+            if oldParticipants == keepParticipants and oldTimes == keepTimes:
+                summary["rebuildSame"] += 1
+                _incOutcome(metrics.event_abox_rebuild_same_total, "same")
+            else:
+                summary["rebuildChanged"] += 1
+                _incOutcome(metrics.event_abox_rebuild_same_total, "changed")
+            for fact in activeFacts:
                 predicate = str(fact.get("predicate_term_id") or "")
                 objectTerm = str(fact.get("object_term") or "")
                 stale = (
                     (predicate == PARTICIPANT_PREDICATE and objectTerm not in keepParticipants)
                     or (predicate == TIME_PREDICATE and objectTerm not in keepTimes)
                 )
-                if stale and str(fact.get("status") or "") == "active":
+                if stale:
                     store.retract(fact["fact_id"], reason="event-abox re-extract")
                     summary["retracted"] += 1
                     _inc(metrics.event_abox_retracted_total, mode)
@@ -326,5 +363,7 @@ def projectEventAbox(item: Dict[str, Any], data: Dict[str, Any],
                    {"participant": participant})
         for timeValue in candidate["times"]:
             _admit(candidate, TIME_PREDICATE, timeValue, {"time": timeValue})
+    _observe(metrics.event_abox_duration_seconds, mode, "write",
+             time.perf_counter() - writeStart)
     logger.info("event_abox(on): %s", summary)
     return summary

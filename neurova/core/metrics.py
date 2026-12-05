@@ -98,6 +98,17 @@ class _Metrics:
             "AH-6 event ABox dropped candidates by reason",
             ["reason"],
         )
+        self.event_abox_duration_seconds = Histogram(
+            "neurova_event_abox_duration_seconds",
+            "AH-6 event ABox projection duration by mode/phase",
+            ["mode", "phase"],
+            buckets=(0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5),
+        )
+        self.event_abox_rebuild_same_total = Counter(
+            "neurova_event_abox_rebuild_same_total",
+            "AH-6 event ABox re-extraction consistency by outcome",
+            ["outcome"],
+        )
         self.db_connections_created_total = Counter(
             "neurova_db_connections_created_total",
             "SQLite connections created",

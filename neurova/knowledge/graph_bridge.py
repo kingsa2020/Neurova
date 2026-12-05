@@ -37,6 +37,13 @@ from neurova.core.tenant_scope import resolve_tenant
 # AH-6 D-24：事件 ABox 三态开关。E1 只登记读数；E2 事件代码按此门控
 # （off 零写 / shadow 只计数 / on 写），E3 才允许翻 on。
 EVENT_ABOX_ENV = "NEUROVA_ONTOLOGY_EVENT_ABOX"
+EVENT_ABOX_TENANTS_ENV = "NEUROVA_ONTOLOGY_EVENT_ABOX_TENANTS"
+
+
+def eventAboxTenants() -> set:
+    """D-24 灰度白名单（逗号分隔）；空集合=不限制（默认翻 on 后的形态）。"""
+    raw = str(os.environ.get(EVENT_ABOX_TENANTS_ENV, "") or "")
+    return {part.strip() for part in raw.split(",") if part.strip()}
 
 
 def eventAboxMode() -> str:
