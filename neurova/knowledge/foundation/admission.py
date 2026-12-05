@@ -70,8 +70,11 @@ _REQUIRED_FIELDS = ("subjectLabel", "predicateTermId", "objectTerm", "content")
 
 # 记录种类（工单 019b-1）。triple 是"主体-谓词-客体"；narrative 是"一条知识文档"——
 # 它要的是内容身份、消解后的主体、断言与置信，**不是**被伪造成三元组。
-RECORD_KINDS: tuple = ("triple", "narrative")
+RECORD_KINDS: tuple = ("triple", "narrative", "event")
 NARRATIVE_RECORD_KIND = "narrative"
+EVENT_RECORD_KIND = "event"
+# 事件 ABox 的保留谓词：只允许 recordKind='event' 写入（AH-6 E1 守卫）。
+EVENT_PREDICATES = ("hasParticipant", "hasTime")
 # 叙述记录的事实行统一挂在这个谓词下，客体是正文的内容键（无内容身份才退回条目 id）。
 # 条目 id 记在 source_turn_id 上（`entry:<kid>`）——它编辑前后不变，当客体就把"改写"
 # 吞成同一行了。谓词与客体形状都由咽喉固定，不让调用方自由填：治理身份不是自由文本。
@@ -92,6 +95,14 @@ class AdmissionRequest:
     relationKind: str = "literal"
     # 租户分区键：缺省 default（存量调用方语义不变；新调用方按请求身份传入）
     tenantId: str = "default"
+    # AH-6 E1：显式身份/事件/知识包入口用严格租户（strip 空即拒，绝不落 default）；
+    # 存量调用方不传 = 旧语义逐位不变。
+    strictTenant: bool = False
+    # 显式主体外部键（有键必走键，不查相似度）；事件键 event: 由事件编码器内部构造。
+    subjectExternalKey: str = ""
+    subjectTypeTermId: str = ""
+    # 导入专用：同三元组异内容/同内容异三元组在读行处显式拒（防 content-dedupe 早退）。
+    rejectOnTripleConflict: bool = False
     # 条目分类：业务基线按 category 冻结时使用；未知/非条目事实留空
     category: str = ""
     qualifier: Dict[str, Any] = field(default_factory=dict)
@@ -283,6 +294,18 @@ class KnowledgeAdmissionGate:
             raise ValueError(
                 "admit 不认记录种类 record_kind=%r（可选：%s）"
                 % (kind, " / ".join(RECORD_KINDS)))
+        if kind == EVENT_RECORD_KIND:
+            if not str(request.subjectExternalKey or "").startswith("event:"):
+                raise ValueError("event 记录需要 event: 外部键（事件身份由编码器单点生成）")
+            if str(request.subjectTypeTermId or "") != "Event":
+                raise ValueError("event 记录的主体类型必须是 Event")
+            if request.predicateTermId not in EVENT_PREDICATES:
+                raise ValueError(
+                    "event 记录只接受事件谓词: %s" % " / ".join(EVENT_PREDICATES))
+        elif request.predicateTermId in EVENT_PREDICATES:
+            raise ValueError(
+                "事件谓词 %r 只接受 recordKind='event'（普通事实不得伪装事件）"
+                % request.predicateTermId)
         if not str(request.agentId or "").strip():
             raise ValueError("admit 缺必填字段: agentId")
         required = _NARRATIVE_REQUIRED_FIELDS if kind == "narrative" else _REQUIRED_FIELDS
@@ -299,6 +322,10 @@ class KnowledgeAdmissionGate:
         """写入。`allowPendingSegments` 只在测试里搭裸门时用——真实写入链的装配
         已经齐全（见 `SEGMENT_STATUS`），四个生产调用点一律不带它。"""
         self._validate(request)
+        if request.strictTenant:
+            from neurova.core.tenant_scope import requireTenant
+
+            request = replace(request, tenantId=requireTenant(request.tenantId))
 
         # 本体按租户分区（v25）：非 default 租户的种子谓词/种子规则在写入首跳
         # 幂等补齐——装配点只知道 default，别的租户不能等到查询时空表才被发现。
@@ -718,24 +745,42 @@ class KnowledgeAdmissionGate:
             else ["identity_resolution(base exact/alias)"]
 
     def _resolveSubject(self, request: AdmissionRequest):
-        """段2 身份消解：注入了 resolver 走确定性相似度，否则退回精确名+别名。
+        """段2 身份消解：带显式键必走键，否则相似度/精确名。
 
-        退回时如实报告"相似度层未生效"，不冒充跑过了多因子合并。
+        有键主体是显式身份：不查 resolver、不参与相似度候选（listSubjects
+        excludeKeyed=True），避免普通抽取把事件/企业源主体并走。
         """
+        typeTermId = str(request.subjectTypeTermId or "") or None
+        if typeTermId:
+            from neurova.knowledge.ontology.term_registry import OntologyTermRegistry
+
+            term = OntologyTermRegistry(self._store).term(
+                typeTermId, tenantId=request.tenantId)
+            if not term or str(term.get("kind") or "") != "concept":
+                raise ValueError("subjectTypeTermId 未登记为 concept: %s" % typeTermId)
+        if str(request.subjectExternalKey or ""):
+            subjectKey = self._store.upsertSubject(
+                request.agentId, request.subjectLabel, aliases=request.aliases,
+                typeTermId=typeTermId, tenantId=request.tenantId,
+                externalKey=request.subjectExternalKey,
+                allowReservedNamespace=True,
+            )
+            return (subjectKey, False, ["identity_resolution(external_key)"])
         resolver = self._collaborators.get("identity_resolution")
         if resolver is None:
             return (self._store.upsertSubject(
                 request.agentId, request.subjectLabel, aliases=request.aliases,
-                tenantId=request.tenantId,
+                typeTermId=typeTermId, tenantId=request.tenantId,
             ), False, ["identity_resolution(base exact/alias)"])
         outcome = resolver.resolve(
             request.subjectLabel,
-            self._store.listSubjects(request.agentId, tenantId=request.tenantId),
+            self._store.listSubjects(request.agentId, tenantId=request.tenantId,
+                                      excludeKeyed=True),
             aliases=request.aliases,
         )
         subjectKey = outcome.subjectKey or self._store.upsertSubject(
             request.agentId, request.subjectLabel, aliases=request.aliases,
-            tenantId=request.tenantId,
+            typeTermId=typeTermId, tenantId=request.tenantId,
         )
         return (subjectKey, outcome.needsHumanReview, ["identity_resolution"])
 

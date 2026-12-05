@@ -75,6 +75,21 @@ from ..ontology.term_registry import (
 from .knowledge_facts import _SCHEMA_V36
 from .narratives import NARRATIVE_DOMAIN, _SCHEMA_V4, _SCHEMA_V6, _SCHEMA_V7
 
+def _migrateV61SubjectExternalKey(conn) -> None:
+    """v61（reference_ah AH-6 E1）：主体显式外部键 + 租户维度部分唯一索引。
+
+    先 PRAGMA 判列（callable 迁移重放安全），再 ALTER；索引 IF NOT EXISTS。
+    存量行 external_key 为 NULL，零漂移。
+    """
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(knowledge_subjects)")}
+    if "external_key" not in cols:
+        conn.execute("ALTER TABLE knowledge_subjects ADD COLUMN external_key TEXT")
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS ux_subject_external"
+        " ON knowledge_subjects(tenant_id, agent_id, external_key)"
+        " WHERE external_key IS NOT NULL")
+
+
 _STEPS: List[tuple] = [
     (1, _SCHEMA),
     (2, _SCHEMA_V2),
@@ -229,6 +244,9 @@ _STEPS: List[tuple] = [
     #      knowledge_facts(tenant_id, agent_id, lower(trim(object_term))) 部分索引
     #      （record_kind='triple'）；反向/兄弟事实与主体 normalized_label 同口径比较
     (60, _SCHEMA_V60_OBJECT_NORM),
+    # v61：主体显式外部键（reference_ah AH-6 E1）——external_key 列 + 租户维度部分
+    #      唯一索引；callable 迁移先 PRAGMA 判列，重放安全；存量 NULL 零漂移。
+    (61, _migrateV61SubjectExternalKey),
 ]
 
 _registered = False

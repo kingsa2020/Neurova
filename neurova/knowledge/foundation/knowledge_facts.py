@@ -9,6 +9,7 @@ from __future__ import annotations
 import datetime
 import hashlib
 import json
+import re
 import sqlite3
 import threading
 import uuid
@@ -625,41 +626,132 @@ class KnowledgeFactStore:
 
     # ── 身份层 ────────────────────────────────────────────────
 
+    _EXTERNAL_KEY_RE = re.compile(r"^[A-Za-z0-9:_.@#-]{1,200}$")
+
     def upsertSubject(
         self, agentId: str, label: str, aliases: Optional[List[str]] = None,
         typeTermId: Optional[str] = None, tenantId: str = "default",
+        externalKey: Optional[str] = None,
+        allowReservedNamespace: bool = False,
     ) -> str:
+        """主体单一写点。`externalKey` 非空走显式身份（AH-6 E1）。
+
+        显式身份规则（合并文档 v6 §2.2(b)）：
+        - tenant 必填（strip 空即 ValueError，不落 default、不退化全租户查询）；
+        - key 1–200 字符、字符集 `[A-Za-z0-9:_.@#-]`、大小写保留；
+        - `event:` 保留给事件编码器（公开入口拒，内部 `allowReservedNamespace=True`）；
+        - 同键命中必须 label/type/status 一致，任一不一致显式 ValueError；
+        - label 命中先跟随 merge：merged 目标/已持有不同键/类型不一致 → ValueError；
+          空键补写、空类型补齐；
+        - 都不命中才开新行（subject_key 仍哈希法，不改 key 生成规则）。
+        空 `externalKey` 走原有 label 路径，行为逐位不变。
+        """
         normalized = normalizeLabel(label)
         if not normalized:
             raise ValueError("subject_label 不能为空")
-        tenant = str(tenantId or "default")
-        with self._lock, self._conn:
-            tenantClause, tenantParams = tenant_sql_where(tenant)
-            row = self._conn.execute(
-                "SELECT subject_key, aliases_json FROM knowledge_subjects"
-                " WHERE agent_id = ? AND %s AND normalized_label = ?" % tenantClause,
-                (agentId, *tenantParams, normalized),
-            ).fetchone()
-            stamp = _now()
-            if row:
-                key = row["subject_key"]
-                merged = self._mergeAliases(json.loads(row["aliases_json"]), aliases or [])
+        if externalKey is None:
+            tenant = str(tenantId or "default")
+            with self._lock, self._conn:
+                tenantClause, tenantParams = tenant_sql_where(tenant)
+                row = self._conn.execute(
+                    "SELECT subject_key, aliases_json FROM knowledge_subjects"
+                    " WHERE agent_id = ? AND %s AND normalized_label = ?" % tenantClause,
+                    (agentId, *tenantParams, normalized),
+                ).fetchone()
+                stamp = _now()
+                if row:
+                    key = row["subject_key"]
+                    merged = self._mergeAliases(json.loads(row["aliases_json"]), aliases or [])
+                    self._conn.execute(
+                        "UPDATE knowledge_subjects SET aliases_json = ?, updated_at = ?,"
+                        " type_term_id = COALESCE(?, type_term_id) WHERE subject_key = ?",
+                        (json.dumps(merged, ensure_ascii=False), stamp, typeTermId, key),
+                    )
+                    return key
+                key = "subj_" + hashlib.sha256(
+                    ("%s|%s|%s" % (agentId, tenant, normalized)).encode("utf-8")
+                ).hexdigest()[:16]
                 self._conn.execute(
-                    "UPDATE knowledge_subjects SET aliases_json = ?, updated_at = ?,"
-                    " type_term_id = COALESCE(?, type_term_id) WHERE subject_key = ?",
-                    (json.dumps(merged, ensure_ascii=False), stamp, typeTermId, key),
+                    "INSERT INTO knowledge_subjects (subject_key, agent_id, tenant_id,"
+                    " canonical_label, normalized_label, type_term_id, aliases_json,"
+                    " first_seen_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                    (key, agentId, tenant, label.strip(), normalized, typeTermId,
+                     json.dumps(aliases or [], ensure_ascii=False), stamp, stamp),
                 )
                 return key
+
+        rawKey = str(externalKey).strip()
+        if not rawKey:
+            raise ValueError("external_key 不能为空")
+        if not self._EXTERNAL_KEY_RE.match(rawKey):
+            raise ValueError("external_key 非法: 只允许 1–200 字符 [A-Za-z0-9:_.@#-]")
+        if rawKey.startswith("event:") and not allowReservedNamespace:
+            raise ValueError("external_key 的 event: 命名空间保留给事件编码器")
+        tenant = str(tenantId or "").strip()
+        if not tenant:
+            raise ValueError("external_key 需要显式 tenant（空租户会退化成全租户查询）")
+        tenantClause, tenantParams = tenant_sql_where(tenant)
+        with self._lock, self._conn:
+            row = self._conn.execute(
+                "SELECT * FROM knowledge_subjects"
+                " WHERE agent_id = ? AND %s AND external_key = ?" % tenantClause,
+                (agentId, *tenantParams, rawKey)).fetchone()
+            if row is not None:
+                if str(row["status"] or "") == "merged" or row["merged_into"]:
+                    raise ValueError("external_key 命中已合并主体: %s" % rawKey)
+                if str(row["normalized_label"]) != normalized:
+                    raise ValueError(
+                        "external_key 与既有主体 label 不一致: %s" % rawKey)
+                if typeTermId:
+                    if row["type_term_id"] and str(row["type_term_id"]) != str(typeTermId):
+                        raise ValueError(
+                            "external_key 与既有主体类型不一致: %s" % rawKey)
+                if typeTermId and not row["type_term_id"]:
+                    self._conn.execute(
+                        "UPDATE knowledge_subjects SET type_term_id = ?, updated_at = ?"
+                        " WHERE subject_key = ?",
+                        (typeTermId, _now(), row["subject_key"]))
+                return str(row["subject_key"])
+
+            labelRow = self._conn.execute(
+                "SELECT * FROM knowledge_subjects"
+                " WHERE agent_id = ? AND %s AND normalized_label = ?" % tenantClause,
+                (agentId, *tenantParams, normalized)).fetchone()
+            if labelRow is not None:
+                target = self._followMerge(str(labelRow["subject_key"]))
+                row = self._conn.execute(
+                    "SELECT * FROM knowledge_subjects WHERE subject_key = ?",
+                    (target,)).fetchone()
+                if row is None or str(row["status"] or "") == "merged" or row["merged_into"]:
+                    raise ValueError("external_key 命中已合并主体: %s" % rawKey)
+                existingKey = str(row["external_key"] or "")
+                if existingKey and existingKey != rawKey:
+                    raise ValueError(
+                        "label 命中主体已持有不同 external_key: %s" % existingKey)
+                if typeTermId:
+                    if row["type_term_id"] and str(row["type_term_id"]) != str(typeTermId):
+                        raise ValueError("label 命中主体类型不一致: %s" % rawKey)
+                mergedAliases = self._mergeAliases(
+                    json.loads(row["aliases_json"] or "[]"), aliases or [])
+                self._conn.execute(
+                    "UPDATE knowledge_subjects SET external_key = COALESCE(external_key, ?),"
+                    " type_term_id = COALESCE(type_term_id, ?), aliases_json = ?,"
+                    " updated_at = ? WHERE subject_key = ?",
+                    (rawKey, typeTermId, json.dumps(mergedAliases, ensure_ascii=False),
+                     _now(), target))
+                return target
+
             key = "subj_" + hashlib.sha256(
                 ("%s|%s|%s" % (agentId, tenant, normalized)).encode("utf-8")
             ).hexdigest()[:16]
+            stamp = _now()
             self._conn.execute(
                 "INSERT INTO knowledge_subjects (subject_key, agent_id, tenant_id,"
                 " canonical_label, normalized_label, type_term_id, aliases_json,"
-                " first_seen_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                " first_seen_at, updated_at, external_key)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (key, agentId, tenant, label.strip(), normalized, typeTermId,
-                 json.dumps(aliases or [], ensure_ascii=False), stamp, stamp),
-            )
+                 json.dumps(aliases or [], ensure_ascii=False), stamp, stamp, rawKey))
             return key
 
     @staticmethod
@@ -746,15 +838,22 @@ class KnowledgeFactStore:
         return d
 
     def listSubjects(
-        self, agentId: str, includeMerged: bool = False, tenantId: str = "default"
+        self, agentId: str, includeMerged: bool = False, tenantId: str = "default",
+        excludeKeyed: bool = False,
     ) -> List[Dict[str, Any]]:
-        """某 agent/租户下的主体清单——消解段要拿全量做候选，不能只看精确名。"""
+        """某 agent/租户下的主体清单——消解段要拿全量做候选，不能只看精确名。
+
+        `excludeKeyed=True` 排除已有 external_key 的显式身份主体：有键主体只许按
+        键命中，不接受相似度/别名把它们并进普通抽取（AH-6 E1）。
+        """
         tenantClause, tenantParams = tenant_sql_where(str(tenantId or "default"))
         sql = ("SELECT * FROM knowledge_subjects"
                " WHERE agent_id = ? AND %s" % tenantClause)
         params: List[Any] = [agentId, *tenantParams]
         if not includeMerged:
             sql += " AND status != 'merged'"
+        if excludeKeyed:
+            sql += " AND external_key IS NULL"
         with self._lock:
             rows = self._conn.execute(
                 sql + " ORDER BY canonical_label, subject_key", tuple(params)

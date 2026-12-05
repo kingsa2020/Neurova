@@ -29,6 +29,18 @@ def resolve_tenant(user: Any) -> str:
     return str(raw or DEFAULT_TENANT)
 
 
+def requireTenant(value: Any) -> str:
+    """严格租户入口：strip 后为空即 ValueError（不落 default、不过滤全租户）。
+
+    与 `resolve_tenant` 的分工：后者是既有缺省语义（空→default），本函数只给
+    显式身份/事件/知识包这类**不允许缺省**的写读入口用。
+    """
+    tenant = str(value or "").strip()
+    if not tenant:
+        raise ValueError("tenant_required")
+    return tenant
+
+
 def tenant_matches(user: Any, row: Any) -> bool:
     """内存/行级统一判定：row 与 user 是否同租户。
 

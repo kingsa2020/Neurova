@@ -110,6 +110,10 @@ DEFAULT_OFF_FLAGS: tuple = (
         readoutRef="sharedExpansionMode",
         note="共享实体扩展：off|shadow|on；shadow 计算反向/兄弟事实候选记指标不并入 graphRanks，on 并入（复用图权重）"),
     DefaultOffFlag(
+        flagId="D-24", envKey="NEUROVA_ONTOLOGY_EVENT_ABOX", declaredDefault="off",
+        homeModule="neurova.knowledge.graph_bridge", readoutRef="eventAboxMode",
+        note="事件 ABox：off 零写 / shadow 只计数 / on 写；E2 起按此门控，非法值回落 off"),
+    DefaultOffFlag(
         flagId="D-27", envKey="NEUROVA_ONTOLOGY_TEMPORAL_CONFLICT_WINDOW",
         declaredDefault="on",
         homeModule="neurova.knowledge.foundation.conflict_judge",

@@ -91,7 +91,9 @@ def _probeLineageTables() -> str:
     """CQ-08：血缘两表（assertions/activities）在迁移注册表里有步骤。"""
     from neurova.knowledge.foundation import foundation_schema
 
-    joined = "\n".join(sql for _ver, sql in getattr(foundation_schema, "_STEPS", []))
+    joined = "\n".join(
+        sql for _ver, sql in getattr(foundation_schema, "_STEPS", [])
+        if isinstance(sql, str))
     ok = "knowledge_assertions" in joined and "knowledge_activities" in joined
     return "implemented" if ok else "planned"
 

@@ -60,6 +60,9 @@ NARRATIVE_STORE_ENV = "NEUROVA_KB_NARRATIVE_STORE"
 _JSON_BACKEND_VALUES = ("0", "false", "off", "no", "json")
 VISIBILITY_PUBLIC = "public"
 VISIBILITY_PRIVATE = "private"
+# AH-6 E1：租户显式性来源标记的哨兵。省略参数 ≠ 显式传 "default"——
+# 前者事件 ABox 视作 tenant_missing（不写），后者是调用方明确选择的 default 租户。
+_TENANT_UNSET = object()
 _SUBMISSION_PENDING = "pending"
 _SUBMISSION_APPROVED = "approved"
 _SUBMISSION_REJECTED = "rejected"
@@ -769,6 +772,10 @@ class KnowledgeRepository:
             item["owner_user_id"] = "default"
         if not isinstance(item.get("shared_with"), list):
             item["shared_with"] = []
+        # 只有缺失/非 bool 才补 False——已有 True 在重启/重载后必须保留，
+        # 否则事件 ABox 只在当前进程生命周期内可写（v6 §2.2(f)）。
+        if not isinstance(item.get("tenant_explicit"), bool):
+            item["tenant_explicit"] = False
         if not isinstance(item.get("tenant_id"), str) or not item.get("tenant_id"):
             item["tenant_id"] = "default"
         # 批 TA：存量行三时间戳细分字段补齐（不可考，如实留空）
@@ -962,7 +969,8 @@ class KnowledgeRepository:
         ocr_engine: str = "",
         ocr_confidence_avg: Optional[float] = None,
         document_id: str = "",
-        tenant_id: str = "default",
+        tenant_id: Any = _TENANT_UNSET,
+        tenantExplicit: Optional[bool] = None,
         dedupe: bool = False,
         geo: Optional[Dict[str, Any]] = None,
         source_created_at: str = "",
@@ -971,7 +979,24 @@ class KnowledgeRepository:
     ) -> Dict[str, Any]:
         status = normalizeLifecycleStatus(lifecycle_status)
         now = datetime.datetime.now(datetime.timezone.utc).timestamp()
-        tenant = str(tenant_id or "default")
+        # 显式性在补 default 之前判定：None/省略/空白 → False；显式字符串 → True。
+        # 不依赖签名默认值（那会把「省略」和「显式 default」抹成同一件事）。
+        if tenantExplicit is None:
+            explicitTenant = (
+                tenant_id is not _TENANT_UNSET
+                and isinstance(tenant_id, str)
+                and bool(tenant_id.strip())
+            )
+        else:
+            explicitTenant = bool(tenantExplicit)
+        if tenant_id is _TENANT_UNSET:
+            if tenantExplicit:
+                raise ValueError("tenantExplicit=True 但未提供 tenant_id")
+            tenant = "default"
+        else:
+            tenant = str(tenant_id).strip() if explicitTenant else "default"
+        if not tenant:
+            tenant = "default"
         fingerprint = _contentFingerprint(tenant, content)
         # P2-5：指纹去重先于 TB 覆盖。同一份内容再次导入不是"更新"——即使
         # 源修改时间更晚（回退钟/同名文件尤其如此），也不该追加一条 old==new
@@ -1074,6 +1099,7 @@ class KnowledgeRepository:
             "visibility": visibility if visibility in (VISIBILITY_PUBLIC, VISIBILITY_PRIVATE) else VISIBILITY_PRIVATE,
             "owner_user_id": str(owner_user_id or "default"),
             "tenant_id": tenant,
+            "tenant_explicit": explicitTenant,
             "content_fingerprint": fingerprint,
             "sources": [_sourceEvidence({
                 "source": source, "source_type": source_type,

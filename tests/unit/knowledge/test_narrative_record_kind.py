@@ -70,7 +70,7 @@ class TestSchemaAndContract:
         assert store.fact(receipt.factId)["record_kind"] == "triple"
 
     def test_RecordKindsAreAnExplicitEnum(self):
-        assert RECORD_KINDS == ("triple", "narrative")
+        assert RECORD_KINDS == ("triple", "narrative", "event")  # event: AH-6 E1
 
     def test_UnknownRecordKindIsRefused(self, gate):
         with pytest.raises(ValueError, match="record_kind"):
