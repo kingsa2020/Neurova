@@ -82,3 +82,18 @@ def test_tenantWhitelistBlocksUnlistedTenant(store, monkeypatch):
     allowed = projectEventAbox(_item(), _data(), [{"id": 1, "chunk_index": 0}], store)
     assert allowed["events"] == 1
     assert store.searchableFacts(agentId=AGENT, tenantId=TENANT, includeEvents=True)
+
+def test_noPayloadCountsTriggerAndDrop(store, monkeypatch):
+    from prometheus_client import REGISTRY
+    from neurova.knowledge.foundation.event_abox import projectEventAbox
+
+    monkeypatch.setenv("NEUROVA_ONTOLOGY_EVENT_ABOX", "shadow")
+    monkeypatch.delenv("NEUROVA_ONTOLOGY_EVENT_ABOX_TENANTS", raising=False)
+    item = {"knowledge_id": "kid_nopayload", "title": "空白", "content": "没有任何人名或日期",
+            "agent_id": AGENT, "tenant_id": TENANT, "tenant_explicit": True,
+            "chunks": [{"index": 0, "content": "没有任何人名或日期"}]}
+    summary = projectEventAbox(item, {"entities": [], "relations": []},
+                               [{"id": 1, "chunk_index": 0}], store)
+    assert summary["dropped"] == 1 and summary["events"] == 0
+    assert REGISTRY.get_sample_value(
+        "neurova_event_abox_triggers_total", {"mode": "shadow"}) >= 1

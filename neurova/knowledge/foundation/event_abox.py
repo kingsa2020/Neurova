@@ -270,6 +270,7 @@ def projectEventAbox(item: Dict[str, Any], data: Dict[str, Any],
     from neurova.core.metrics import get_metrics
 
     metrics = get_metrics()
+    _inc(metrics.event_abox_triggers_total, mode)
     if not bool(item.get("tenant_explicit")):
         summary["dropped"] = 1
         _incReason(metrics.event_abox_dropped_total, "tenant_missing")
@@ -296,10 +297,13 @@ def projectEventAbox(item: Dict[str, Any], data: Dict[str, Any],
     _inc(metrics.event_abox_events_total, mode, summary["events"])
     _inc(metrics.event_abox_participants_total, mode, summary["participants"])
     _inc(metrics.event_abox_times_total, mode, summary["times"])
+    if not candidates:
+        summary["dropped"] = 1
+        _incReason(metrics.event_abox_dropped_total, "no_payload")
+        logger.info("event_abox(%s): %s", mode, summary)
+        return summary
     if mode == "shadow":
         logger.info("event_abox(shadow): %s", summary)
-        return summary
-    if not candidates:
         return summary
 
     from neurova.knowledge.foundation.admission import (

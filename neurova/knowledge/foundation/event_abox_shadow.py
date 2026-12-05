@@ -101,7 +101,9 @@ def buildShadowReport(metricsText: str, store: Any,
             reason = sample["labels"].get("reason") or "unknown"
             droppedReasons[reason] = droppedReasons.get(reason, 0.0) + sample["value"]
     dropped = sum(droppedReasons.values())
-    triggers = events + dropped
+    triggers = _sumBy(samples, "neurova_event_abox_triggers_total", mode="shadow")
+    if not triggers:
+        triggers = events + dropped
     dropRate = (dropped / triggers) if triggers else None
     same = _sumBy(samples, "neurova_event_abox_rebuild_same_total", outcome="same")
     changed = _sumBy(samples, "neurova_event_abox_rebuild_same_total", outcome="changed")

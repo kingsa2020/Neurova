@@ -73,6 +73,11 @@ class _Metrics:
             "AH-11 D-27: conflict accounting skipped by temporal window",
             ["reason"],
         )
+        self.event_abox_triggers_total = Counter(
+            "neurova_event_abox_triggers_total",
+            "AH-6 event ABox projection triggers by mode",
+            ["mode"],
+        )
         self.event_abox_events_total = Counter(
             "neurova_event_abox_events_total",
             "AH-6 event ABox projected events by mode",
