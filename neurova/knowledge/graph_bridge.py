@@ -47,9 +47,9 @@ def eventAboxTenants() -> set:
 
 
 def eventAboxMode() -> str:
-    """读事件 ABox 档位：off|shadow|on；缺失/非法一律 off（fail-closed）。"""
+    """读事件 ABox 档位：off|shadow|on；缺失/非法回落默认 on（2026-12-06 翻默认）。"""
     raw = str(os.environ.get(EVENT_ABOX_ENV, "") or "").strip().lower()
-    return raw if raw in ("off", "shadow", "on") else "off"
+    return raw if raw in ("off", "shadow", "on") else "on"
 from neurova.knowledge.ontology.term_registry import IS_A_PREDICATE
 
 logger = get_logger(__name__)

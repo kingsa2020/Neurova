@@ -22,6 +22,5 @@ if not ENTRY.is_file() or not PYTHON.is_file():
     raise SystemExit("部署入口/解释器缺失: %s / %s" % (ENTRY, PYTHON))
 env = os.environ.copy()
 env.setdefault("NEUROVA_DATA_DIR", r"E:\Projects\Neurova\data")
-env.setdefault("NEUROVA_ONTOLOGY_EVENT_ABOX", "shadow")
 raise SystemExit(subprocess.run(
     [str(PYTHON), str(ENTRY), *sys.argv[1:]], cwd=str(ROOT), env=env).returncode)
