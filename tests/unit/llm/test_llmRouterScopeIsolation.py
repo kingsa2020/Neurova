@@ -65,14 +65,15 @@ class TestLlmRouterScopeIsolation:
         # 返回的 provider_id 是剥掉 scope 前缀的原始 ID（调用方语义不变）
         assert got_alice.provider_id == "openai"
 
-    def test_scopeCandidatesEmpty_fallsBackToAdmin(self, router):
-        """scope 域内候选空 → 回落 admin 前缀（保持"候选空回全局"语义）。"""
+    def test_scopeCandidatesEmpty_doesNotLeakUnpublishedAdmin(self, router):
+        """S3 契约变更：用户域候选空不再回管理员全表（未发布私有项不可
+        经兜底泄漏）；已发布项经同步镜像进用户域才可见。"""
         router.register_provider("openai", "GlobalOpenAI", [_model("model-admin")], scope="admin")
 
         got = llm_router.select_model_for_request(
             RequestType.IMAGE_UNDERSTANDING, scope="user:newbie")
 
-        assert got is not None and got.model == "model-admin", "用户域候选空必须回落 admin 表"
+        assert got is None, "未发布管理员模型不得经兜底泄漏给普通用户域"
 
     def test_selectModel_scopedPrefixOnly(self, router):
         """select_model 只看该 scope 前缀条目：admin 有货 ≠ 用户域有货。"""

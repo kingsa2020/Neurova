@@ -91,7 +91,7 @@ class TestVideoEndpointLastFrame:
         monkeypatch.setattr(ledger_mod, "_ledger", led)
         monkeypatch.setattr(
             gen_runtime, "resolve_generation_creds",
-            lambda hint, model, pid, ak, bu, db: gen_runtime.ProtocolCredentials(
+            lambda hint, model, pid, ak, bu, db, scope=None: gen_runtime.ProtocolCredentials(
                 api_key="k", base_url="https://dashscope", model="wan", protocol=hint))
 
         async def fake_submit(creds, prompt, **kw):
@@ -122,7 +122,7 @@ class TestFacadeKeyframe:
 
         monkeypatch.setattr(
             gen_runtime, "resolve_generation_creds",
-            lambda hint, model, pid, ak, bu, db: ProtocolCredentials(
+            lambda hint, model, pid, ak, bu, db, scope=None: ProtocolCredentials(
                 api_key="k", base_url="https://ark.test", model="seedance",
                 protocol="seedance2"))
 
