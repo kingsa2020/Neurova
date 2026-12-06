@@ -122,6 +122,9 @@ async def validate_knowledge_pack(
     try:
         report = validatePackBytes(data)
     except PackValidationError as exc:
+        from neurova.core.metrics import get_metrics
+
+        get_metrics().record_knowledge_pack_rejected(str(exc))
         raise HTTPException(status_code=400, detail=str(exc))
     return {"code": 0, "message": "success", "data": report}
 
