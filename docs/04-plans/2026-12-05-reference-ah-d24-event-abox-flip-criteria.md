@@ -491,3 +491,18 @@ events=2、participants=7、times=2、dropped=0**。
 `backfill?limit=1` 返回 `entries=1 / extracted_nodes=4 / failed=0`；
 指标 `triggers=1 / events=1 / participants=3 / times=1`。
 G3 该小样 drop=0；G1 仍远未达标（租户/条数）。
+
+### 7.24 第三租户上线，G1 真实达标（2026-12-06）
+
+新增 `tenant_event_gray2`，导入/backfill 2 条 USGS（Agent 模型先确认为
+openrouter/stealth/tinsel-alpha）。结果：
+- `agent_event_gray2` backfill：entries=1、extracted_nodes=5、failed=0；
+  指标 triggers=1/events=1/participants=4/times=1。
+- 租户事件隔离：default **0**、tenant_event_gray **23**、tenant_event_gray2 **5**；
+  extract 活动租户：default 534 / gray 122 / gray2 21。
+- **G1 报表（on）**：extract_activities=**677**、span_days=**60.97**、tenants=**3**
+  → **pass=true**（30 天 OR 条件满足；仍远 <30k 条，但口径是 OR）。
+- G3 小样：events=1、triggers=1、dropped=0 → pass；G5 仍为微秒/亚毫秒级。
+
+**判读**：G1 从模拟填充变为真实库读数达标；事件只落本租户，跨租户隔离成立。
+G2 独立复核、G7 真实 7 天（模拟已填）仍是仅剩的口径项；默认已 on。
