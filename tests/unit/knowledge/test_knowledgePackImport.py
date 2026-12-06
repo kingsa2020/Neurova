@@ -163,7 +163,14 @@ def test_importPackEndpoint(store):
     from neurova.api.endpoints import knowledge_ontology as ko
 
     monkey = pytest.MonkeyPatch()
+    monkey.setenv("NEUROVA_ONTOLOGY_KNOWLEDGE_PACK", "full")
     monkey.setattr(ko, "_ontologyParts", lambda: (store, OntologyTermRegistry(store), None))
+    dropped = []
+    monkey.setattr(ko, "_dropKnowledgePackScope",
+                   lambda tenant, agent: dropped.append((tenant, agent)) or {"files": 1})
+    from neurova.core.metrics import get_metrics
+
+    importsBefore = get_metrics().knowledge_pack_imports_total._value.get()
     payload = json.dumps({
         "pack": _pack([_FACT]), "targetTenantId": "tenant_dst",
         "targetAgentId": "agent_dst",
@@ -179,6 +186,9 @@ def test_importPackEndpoint(store):
         request, current_user={"role": "admin", "tenant_id": "tenant_dst",
                                "user_id": "1"}))
     assert result["data"]["factsAdded"] == 1
+    assert result["data"]["indexDrop"] == {"files": 1}
+    assert dropped == [("tenant_dst", "agent_dst")]
+    assert get_metrics().knowledge_pack_imports_total._value.get() == importsBefore + 1
     monkey.undo()
 
 
@@ -189,6 +199,7 @@ def test_verifyPackEndpoint(store):
     from neurova.knowledge.ontology.knowledge_pack_import import importKnowledgePack
 
     monkey = pytest.MonkeyPatch()
+    monkey.setenv("NEUROVA_ONTOLOGY_KNOWLEDGE_PACK", "full")
     monkey.setattr(ko, "_ontologyParts", lambda: (store, OntologyTermRegistry(store), None))
     importKnowledgePack(store, _pack([_FACT]), targetTenantId="tenant_dst",
                         targetAgentId="agent_dst",

@@ -114,6 +114,10 @@ DEFAULT_OFF_FLAGS: tuple = (
         homeModule="neurova.knowledge.graph_bridge", readoutRef="eventAboxMode",
         note="事件 ABox：off 零写 / shadow 只计数 / on 写；2026-12-06 翻默认 on，非法值回落 on"),
     DefaultOffFlag(
+        flagId="D-25", envKey="NEUROVA_ONTOLOGY_KNOWLEDGE_PACK", declaredDefault="off",
+        homeModule="neurova.knowledge.ontology.domain_pack", readoutRef="knowledgePackMode",
+        note="知识包面：off 全拒 / export 只读校验与导出 / full 开导入；非法值回落 off"),
+    DefaultOffFlag(
         flagId="D-27", envKey="NEUROVA_ONTOLOGY_TEMPORAL_CONFLICT_WINDOW",
         declaredDefault="on",
         homeModule="neurova.knowledge.foundation.conflict_judge",

@@ -266,10 +266,12 @@ def importKnowledgePack(
                  digest, srcTenant, str(inventory.get("agentId") or ""), agent,
                  termsJson,
                  datetime.now(timezone.utc).isoformat()))
+    indexDrop = {"files": 0}
     if dropScopeFn is not None:
         try:
-            dropScopeFn(targetTenant, agent)
+            indexDrop = dropScopeFn(targetTenant, agent) or {"files": 0}
         except Exception as exc:  # noqa: BLE001
+            indexDrop = {"files": 0, "error": str(exc)}
             logger.warning("knowledge_pack dropScope 失败（索引可重建）: %s", exc)
     return {
         "termsAdded": termsAdded,
@@ -286,6 +288,7 @@ def importKnowledgePack(
         "checksumOk": True,
         "contentDigest": digest,
         "conflictJudgement": "skipped",
+        "indexDrop": indexDrop,
     }
 
 

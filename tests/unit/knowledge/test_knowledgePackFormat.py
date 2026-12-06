@@ -140,12 +140,13 @@ def testLimitsAndBoundedReader():
         kp.MAX_FACTS = old
 
 
-def test_validateEndpointConsumesValidator():
+def test_validateEndpointConsumesValidator(monkeypatch):
     import asyncio
 
     from fastapi import HTTPException
     from neurova.api.endpoints import knowledge_ontology as ko
 
+    monkeypatch.setenv("NEUROVA_ONTOLOGY_KNOWLEDGE_PACK", "full")
     pack = _sealed()
     raw = json.dumps(pack).encode("utf-8")
 

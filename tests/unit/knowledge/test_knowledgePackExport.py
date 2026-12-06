@@ -92,6 +92,7 @@ def test_exportEndpointAdminDownloadAndCrossTenantAudit(seeded, monkeypatch):
     from neurova.api.endpoints import knowledge_ontology as ko
 
     store, registry = seeded
+    monkeypatch.setenv("NEUROVA_ONTOLOGY_KNOWLEDGE_PACK", "full")
     monkeypatch.setattr(ko, "_ontologyParts", lambda: (store, registry, None))
     admin = {"role": "admin", "tenant_id": TENANT, "user_id": "1", "username": "a"}
     response = asyncio.run(ko.export_knowledge_pack(

@@ -700,7 +700,38 @@ verify `ok`（双摘要相等、termsDrift=[]）、异租户 verify `missing`、
 security/audit 与 knowledge_activities 均有行。生产 9527 重启后 `[ERROR]` 0、
 `user_version=63`、verify 路由 200（未登记包 `missing`）。
 
-**未实施（P4）**：向量重建、dropScope 编排、D-25 开关/指标。
+### 3.12 AH-9 P4 实施记录（2026-12-06，本地 main 未推）
+
+- **D-25 三态开关**：`domain_pack.knowledgePackMode()` 读
+  `NEUROVA_ONTOLOGY_KNOWLEDGE_PACK`（off|export|full，unset/非法回落 off）；
+  `defaultOffFlags` 名册增 D-25、`test_defaultOffFlagRegistry` 同步在册项与默认态。
+  知识包四个端点统一走 `_requireKnowledgePack(action)`：off 全拒；export 放
+  validate/export/verify、拒 import；full 全放。生产 9527 以
+  `NEUROVA_ONTOLOGY_KNOWLEDGE_PACK=full` 启动，保留现有功能；新部署默认 off。
+- **指标**：`core/metrics.py` 增进程级去标识计数——
+  `neurova_knowledge_pack_{exports,imports,facts_added,facts_deduped,
+  triple_conflicts,content_conflicts,checksum_failures,tenant_remaps}_total` 与
+  `..._bytes_in_max`；导入成功按回执计数，校验失败按 `checksum` 归类，
+  导出成功计数。不含包名/主体/事实文本。
+- **索引重建**：`POST import` 成功后以 `_dropKnowledgePackScope` 调
+  `get_ontology_vector_index().dropScope(targetTenant,targetAgent)`，删除目标
+  作用域主体/事实分片，下一次检索按新事实重建；失败不阻断导入，但回执
+  `indexDrop.error` 与日志同时点名（不静默）。
+- **回滚**：开关回 off；已导入行与 v63 registry 保留（只增不删）。
+
+红→绿：新增 `test_knowledgePackMode.py` 7 个用例（默认/非法回落、三态活值、
+门矩阵、mode off 在读取请求体前即 403、导入/导出/checksum 指标增量）；
+D-25 在册守卫与四端点既有用例同步设定 full 后 56 passed。
+live-verify（9590 临时数据根）：off 档 verify/import 均 403
+`knowledge_pack_disabled`；export 档 import 403、export 200；full 档导入 200
+（factsAdded=1/remapped=true）、verify `ok`、导入前预置的主体/事实分片文件
+被 dropScope 删除（活验 `ls` 无匹配；回执 `indexDrop` 由单测钉为
+`{"files":1}`）、`/metrics` 读数
+`exports=1/imports=1/facts_added=1/checksum_failures=1/tenant_remaps=1/
+bytes_in_max=1291`；提交同版本篡改包 400 `checksum_mismatch:facts` 且计数 +1。
+临时数据根已删除。
+
+**AH-9 P1–P4 收官**；后续只剩新部署默认 off 的运维口径与推送。
 
 ## 4. 共同租户硬约束与教义对照（§3.1 / R1–R7 一次说清）
 

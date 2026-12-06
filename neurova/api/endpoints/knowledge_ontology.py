@@ -114,6 +114,7 @@ async def validate_knowledge_pack(
     )
 
     _requireAdmin(current_user)
+    _requireKnowledgePack("read")
     try:
         data = await readBoundedAsync(request.stream())
     except PackTooLarge as exc:
@@ -141,6 +142,7 @@ async def export_knowledge_pack(
     from neurova.knowledge.ontology.knowledge_pack_export import buildKnowledgePack
 
     _requireAdmin(current_user)
+    _requireKnowledgePack("read")
     ownTenant = _tenantOf(current_user)
     targetTenant = str(tenant_id or "").strip() or ownTenant
     store, registry, _engine = _ontologyParts()
@@ -162,6 +164,9 @@ async def export_knowledge_pack(
                 "stats": stats},
         basis="ah9-p2-export", toolVersion="knowledge-pack",
         tenantId=targetTenant)
+    from neurova.core.metrics import get_metrics
+
+    get_metrics().record_knowledge_pack_export()
     filename = "%s-%s.json" % (pack_id, pack_version)
     return Response(
         content=body, media_type="application/json",
@@ -190,6 +195,7 @@ async def import_knowledge_pack(
     from neurova.knowledge.ontology.knowledge_pack_import import importKnowledgePack
 
     _requireAdmin(current_user)
+    _requireKnowledgePack("import")
     ownTenant = _tenantOf(current_user)
     store, _registry, _engine = _ontologyParts()
     try:
@@ -207,10 +213,14 @@ async def import_knowledge_pack(
             raise PackValidationError("tenant_mapping_invalid")
         receipt = importKnowledgePack(
             store, body["pack"], targetTenantId=targetTenant,
-            targetAgentId=targetAgent, tenantMapping=mapping)
+            targetAgentId=targetAgent, tenantMapping=mapping,
+            dropScopeFn=_dropKnowledgePackScope)
     except PackTooLarge as exc:
         raise HTTPException(status_code=413, detail=str(exc))
     except (PackValidationError, ValueError, json.JSONDecodeError) as exc:
+        from neurova.core.metrics import get_metrics
+
+        get_metrics().record_knowledge_pack_rejected(str(exc))
         raise HTTPException(status_code=400, detail=str(exc))
     store.insertActivity(
         "knowledge_pack_import",
@@ -224,6 +234,9 @@ async def import_knowledge_pack(
                 "stats": receipt},
         basis="ah9-p3-import", toolVersion="knowledge-pack",
         tenantId=targetTenant)
+    from neurova.core.metrics import get_metrics
+
+    get_metrics().record_knowledge_pack_import(receipt, len(data))
     if targetTenant != ownTenant or receipt.get("remapped"):
         _auditPackImport(request, current_user, targetTenant, targetAgent,
                          body["pack"], receipt)
@@ -277,6 +290,7 @@ async def verify_knowledge_pack(
     from neurova.knowledge.ontology.knowledge_pack_import import verifyKnowledgePack
 
     _requireAdmin(current_user)
+    _requireKnowledgePack("read")
     own = _tenantOf(current_user)
     target = str(tenant_id or "").strip() or own
     store, registry, _engine = _ontologyParts()
@@ -1590,6 +1604,25 @@ def _requireAdmin(current_user: Dict[str, Any]) -> None:
     if str(current_user.get("role") or "") != "admin":
         raise HTTPException(
             status_code=403, detail="本体写面是治理动作，仅管理员可执行")
+
+
+def _requireKnowledgePack(action: str) -> None:
+    """D-25 门：off 全拒；export 只放只读面；full 才放导入。"""
+    from neurova.knowledge.ontology.domain_pack import knowledgePackMode
+
+    mode = knowledgePackMode()
+    if mode == "off" or (action == "import" and mode != "full"):
+        raise HTTPException(status_code=403, detail="knowledge_pack_disabled")
+
+
+def _dropKnowledgePackScope(tenantId: str, agentId: str) -> Dict[str, int]:
+    """导入后丢弃目标作用域索引分片，让检索按新事实重建（失败由导入器记告警）。"""
+    from neurova.knowledge.foundation.subject_recall import get_ontology_vector_index
+
+    index = get_ontology_vector_index()
+    if index is None:
+        return {"files": 0}
+    return index.dropScope(tenantId, agentId)
 
 
 def _ontologyParts():

@@ -10,11 +10,22 @@
 from __future__ import annotations
 
 import json
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List
 
 _PACKS_DIR = Path(__file__).parent / "domain_packs"
+
+#: D-25 知识包面开关：off 全拒 / export 只读导出与校验 / full 开导入。
+ENV_KNOWLEDGE_PACK = "NEUROVA_ONTOLOGY_KNOWLEDGE_PACK"
+_KNOWLEDGE_PACK_MODES = ("off", "export", "full")
+
+
+def knowledgePackMode() -> str:
+    """D-25 现值形读数：off|export|full；unset/非法回落 off。"""
+    raw = str(os.environ.get(ENV_KNOWLEDGE_PACK) or "").strip().lower()
+    return raw if raw in _KNOWLEDGE_PACK_MODES else "off"
 
 
 @lru_cache(maxsize=None)
