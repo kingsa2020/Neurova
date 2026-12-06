@@ -1,6 +1,6 @@
 # reference_ah 根因语义卡：同三元组异内容 / 同内容异三元组
 
-> **状态：提案 v1（2026-12-06），待 owner 裁定；未批前 P3 不开工。**
+> **状态：已裁定并实施（2026-12-06：D-S1=A 三元组身份，D-S2 导入认 dedupe）。**
 > 来源：AH-9 P3 准入门（合并立项 v6 §3.8）与 AH-11 后续；
 > 关联 `2026-12-03-reference-ah-ah6-ah9-identity-knowledge-pack-plan.md` §1/§3.4。
 
@@ -62,3 +62,20 @@ content_key（或查到三元组不一致就放行新建）。存量已无碰撞
 - **D-S2**：AH-9 导入在 A 下认 dedupe（推荐）还是保留 reject 严模式？
 - **D-S3**：是否顺带修 `findFactByContentKey` 的全局语义（建议是，
   否则 admission 仍需在调用点重复判三元组）。
+
+## 6. 实施记录（2026-12-06，v62）
+
+提交 `2dee834ac` 之后的增量（admission + upsertFact + v62）：
+先红（同 content 异谓词折回第一行）→ 实现后双租户/异三元组均新行。
+
+- v62 删 `ux_fact_agent_content_tenant` 部分唯一索引（普通索引保留）；
+- `KnowledgeFactStore.qualifierHashOf/factSameTriple` 单源；
+  `upsertFact` content 命中先比三元组，竞态回退按三元组查赢家；
+- admission 非 narrative 先消解再判重（同 content 且同三元组才折回），
+  narrative 保持内容键不变；
+- 红绿：`test_tripleIdentitySemantics` 2 passed；准入相邻面 59 passed；
+  生产 9527 重启后 `user_version=62`、content 唯一索引消失、健康 200、
+  双租户隔离库实测 sameTenantDiffTriple/otherTenantSeparate 均 true。
+
+**AH-9 P3 解锁**：导入按 A——同三元组异 content 记 `factsDeduped` 并追加断言，
+不再走 `tripleConflicts` reject；同 content 异三元组才进 contentConflicts。
