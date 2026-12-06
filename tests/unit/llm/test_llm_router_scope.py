@@ -59,14 +59,16 @@ class TestScopedModelSelection:
             "普通用户 agent 的多模态路由必须看得见自己域内的 provider"
         )
 
-    def test_empty_user_scope_falls_back_to_global(self, monkeypatch, reset_router):
+    def test_empty_user_scope_does_not_leak_unpublished_admin(self, monkeypatch, reset_router):
+        """S3 契约变更：用户域候选空不再无条件回管理员全表——未发布项
+        不可经兜底泄漏；已发布项经合并镜像才可见（见 S3 用例）。"""
         _patch_managers(
             monkeypatch,
             {"openai": _conf("OpenAI", [ADMIN_MODEL])},
             {},  # 用户域没配任何 provider
         )
         got = select_model_for_request(RequestType.IMAGE_UNDERSTANDING, scope="user:u1")
-        assert got is not None and got.model == ADMIN_MODEL, "候选空必须回全局兜底"
+        assert got is None, "未发布的管理员私有模型不得经回全局兜底泄漏给普通用户域"
 
     def test_default_no_scope_uses_global(self, monkeypatch, reset_router):
         _patch_managers(

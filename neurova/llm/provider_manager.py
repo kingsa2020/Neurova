@@ -2421,7 +2421,14 @@ def mergedProvidersForScope(own_manager, admin_manager=None):
     """S3 合并解析：本租户私有优先 + 管理员已发布项只读叠加（方案 §7.3）。"""
     import copy as _copy
 
-    own_list = own_manager.list_providers() if own_manager is not None else []
+    def _list_of(mgr):
+        if mgr is None:
+            return []
+        if hasattr(mgr, "list_providers"):
+            return list(mgr.list_providers())
+        return list(getattr(mgr, "_providers", {}).values())
+
+    own_list = _list_of(own_manager)
     seen = {p.id for p in own_list}
     result = list(own_list)
     if admin_manager is None:
@@ -2431,7 +2438,7 @@ def mergedProvidersForScope(own_manager, admin_manager=None):
             admin_manager = None
     if admin_manager is None or admin_manager is own_manager:
         return result
-    for p in admin_manager.list_providers():
+    for p in _list_of(admin_manager):
         if p.id in seen:
             continue
         if not getattr(p, "shared_globally", False):

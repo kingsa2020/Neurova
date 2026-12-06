@@ -320,7 +320,9 @@ class MultiModelLLMClient:
                 self._create_model_client(provider, provider.default_model)
 
     def _select_credential_for(self, provider: ProviderConfig, model: str, sticky_id: Optional[str] = None):
-        creds = getattr(provider, "credentials", None) or []
+        raw_creds = getattr(provider, "credentials", None)
+        # 非真实列表（测试桩 MagicMock 等）按无池处理走存量单 Key 路径
+        creds = list(raw_creds) if isinstance(raw_creds, (list, tuple)) else []
         if not creds:
             return None
         try:
@@ -332,7 +334,8 @@ class MultiModelLLMClient:
 
     def _rotate_credential_client(self, failed_client) -> Optional[ModelClient]:
         provider = failed_client.provider
-        creds = getattr(provider, "credentials", None) or []
+        _raw = getattr(provider, "credentials", None)
+        creds = list(_raw) if isinstance(_raw, (list, tuple)) else []
         if len(creds) <= 1:
             return None
         try:
@@ -389,7 +392,8 @@ class MultiModelLLMClient:
 
     def _create_model_client(self, provider: ProviderConfig, model: str, credential_id: str = "") -> Optional[ModelClient]:
         """创建模型客户端（S2：按凭据建）"""
-        creds = getattr(provider, "credentials", None) or []
+        _raw = getattr(provider, "credentials", None)
+        creds = list(_raw) if isinstance(_raw, (list, tuple)) else []
         cred = None
         if credential_id:
             cred = next((c for c in creds if getattr(c, "credential_id", None) == credential_id), None)
@@ -401,7 +405,8 @@ class MultiModelLLMClient:
         effective_key = getattr(cred, "api_key", None) or provider.api_key
         effective_cred_id = getattr(cred, "credential_id", "") if cred is not None else ""
         client_key = f"{provider.id}/{model}"
-        if creds and effective_cred_id:
+        # 多凭据池才用凭据后缀键；单条凭据沿用存量键（查找面零改动）
+        if len(creds) > 1 and effective_cred_id:
             client_key = f"{provider.id}/{model}#{effective_cred_id}"
         if client_key in self._clients:
             return self._clients[client_key]

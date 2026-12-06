@@ -497,8 +497,17 @@ def sync_llm_router(scope: Optional[str] = None) -> None:
                 register_provider_from_config(pid, pconf.name, pconf.models, pconf.model_metadata, scope=target_scope, priority=getattr(pconf, "priority", 0), weight=getattr(pconf, "weight", 1.0))
             return
         from neurova.llm.provider_manager import mergedProvidersForScope
-        for pconf in mergedProvidersForScope(mgr, get_provider_manager(scope="admin")):
-            register_provider_from_config(pconf.id, pconf.name, pconf.models, pconf.model_metadata, scope=target_scope, priority=getattr(pconf, "priority", 0), weight=getattr(pconf, "weight", 1.0))
+        try:
+            merged = mergedProvidersForScope(mgr, get_provider_manager(scope="admin"))
+        except Exception:  # noqa: BLE001 — 桩/旧形态管理器回落本域直同步
+            merged = list(mgr.list_providers()) if hasattr(mgr, "list_providers") else list(mgr._providers.values())
+        _seen: set = set()
+        for pconf in merged:
+            pid = getattr(pconf, "id", None) or getattr(pconf, "name", None)
+            if pid in _seen:
+                continue
+            _seen.add(pid)
+            register_provider_from_config(pid, pconf.name, pconf.models, pconf.model_metadata, scope=target_scope, priority=getattr(pconf, "priority", 0), weight=getattr(pconf, "weight", 1.0))
     except Exception as e:  # noqa: BLE001
         logger.warning("sync_llm_router 失败（多模态路由将惰性回退）: %s", e)
 

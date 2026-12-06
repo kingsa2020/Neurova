@@ -142,9 +142,10 @@ def _clean_limit(value: Any) -> Optional[int]:
         return None
 
 
-def _merged_model_providers(current_user):
+def _merged_model_providers(current_user, own=None):
     """S3 合并候选（私有优先 + 已发布只读）；无身份回落本 manager 全表。"""
-    own = _get_provider_manager(current_user)
+    if own is None:
+        own = _get_provider_manager(current_user)
     if own is None:
         return []
     if not isinstance(current_user, dict):
@@ -200,7 +201,7 @@ async def list_models(
     if provider_manager:
         try:
             if hasattr(provider_manager, "get_all_models"):
-                all_models = provider_manager.get_all_models(_merged_model_providers(current_user))
+                all_models = provider_manager.get_all_models(_merged_model_providers(current_user, own=provider_manager))
                 for model in all_models:
                     # PydanticModelInfo uses 'owned_by' for provider_id
                     # 能力标记兜底:元数据缺失时即时推断,响应永不缺 capabilities(AIGC 下拉/路由依赖)
@@ -314,7 +315,7 @@ async def list_models_by_capability(
 
     matched: List[ModelInfo] = []
     try:
-        for model in provider_manager.get_all_models(_merged_model_providers(current_user)):
+        for model in provider_manager.get_all_models(_merged_model_providers(current_user, own=provider_manager)):
             caps = _response_capabilities(
                 getattr(model, "id", ""),
                 getattr(model, "capabilities", None) or [],
