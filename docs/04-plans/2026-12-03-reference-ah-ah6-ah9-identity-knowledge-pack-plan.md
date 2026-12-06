@@ -663,7 +663,7 @@ terms/subjects/facts=37/1/1；stats derived=1/shared=1/events=3）；普通用�
 **未实施（P3–P4）**：导入预检/断言/tenantMapping/v63 registry/verifyKnowledgePack；
 向量重建/D-25/live。P3 前须完成「同三元组异内容」根因语义卡立项。
 
-### 3.11 AH-9 P3 实施记录（2026-12-06，本地 main 未推）
+### 3.11 AH-9 P3 实施记录（2026-12-06，提交 `2b2380b33`，本地 main 未推）
 
 根因语义卡已裁 D-S1=A（三元组身份）/D-S2=认 dedupe；`v62` 已由该卡占用，
 知识包登记表顺延到 **v63**。新增 `ontology/knowledge_pack_import.py`：
