@@ -206,3 +206,14 @@ def test_untypedParticipantsRequireProperNameShape():
     ], "relations": []}
     candidates = buildEventCandidates(item, data, [{"id": 1, "chunk_index": 0}])
     assert candidates[0]["participants"] == ["Mabel", "张伟"]
+
+def test_pronounParticipantsAreExcluded():
+    from neurova.knowledge.foundation.event_abox import buildEventCandidates
+
+    item = _item(_chunks(["2026-12-05 Alice met you at the hall"]))
+    data = {"entities": [
+        {"label": "Alice", "type": "Person", "references": [1]},
+        {"label": "you", "type": "Person", "references": [1]},
+    ], "relations": []}
+    candidates = buildEventCandidates(item, data, [{"id": 1, "chunk_index": 0}])
+    assert candidates[0]["participants"] == ["Alice"]
