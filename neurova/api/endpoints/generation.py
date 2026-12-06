@@ -85,12 +85,12 @@ def _validate_ref_images(refs: list) -> None:
             raise HTTPException(status_code=400, detail=f"ref_images 文件不存在: {r}")
 
 
-def _route_selection(request_type: str):
-    """按请求类型经 LLMRouter 选模的原始结果（ModelSelectionResult 或 None）。"""
+def _route_selection(request_type: str, scope: Optional[str] = None):
+    """按请求类型经 LLMRouter 选模（S3：带请求作用域，只在合并候选内选）。"""
     try:
         from neurova.llm.llm_router import RequestType, select_model_for_request
 
-        return select_model_for_request(RequestType(request_type))
+        return select_model_for_request(RequestType(request_type), scope=scope)
     except Exception as e:
         logger.warning("Auto route failed (%s), degrade to default: %s", request_type, e)
         return None
@@ -109,7 +109,8 @@ def _route_model_for_request(request_type: str):
 
 
 def _derive_selection(kind: str, model: str, provider_id: Optional[str],
-                      protocol_label: Optional[str], base_url: Optional[str]):
+                      protocol_label: Optional[str], base_url: Optional[str],
+                      scope: Optional[str] = None):
     """自适应推导 (provider_id, 协议枚举)——委托 runtime.derive_generation_protocol 单源。
 
     2026-09-15 顺序根因修：原实现在凭据解析前用 resolve_*_protocol 推导，
@@ -122,7 +123,8 @@ def _derive_selection(kind: str, model: str, provider_id: Optional[str],
     from neurova.llm.generators.protocols import ImageProtocol, MusicProtocol, VideoProtocol
 
     pid, value = gen_runtime.derive_generation_protocol(
-        kind, model or "", provider_id, protocol_label or "", base_url or "")
+        kind, model or "", provider_id, protocol_label or "", base_url or "",
+        scope=scope)
     cls = {"image": ImageProtocol, "video": VideoProtocol, "music": MusicProtocol}[kind]
     return (pid or None), cls(value)
 
@@ -224,6 +226,16 @@ def _get_agent(agent_id: str = ""):
 #   P1-8 仓库根绝对路径；此处不得再赋值，否则覆盖 P1-8 修复致挂载分裂）
 
 
+def _scopeForGenerationUser(current_user) -> Optional[str]:
+    """S3：生成链作用域（与端点单源 scopeForUser 同口径）。"""
+    try:
+        from neurova.llm.provider_manager import scopeForUser
+
+        return scopeForUser(current_user)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _resolve_generation_creds(
     protocol_hint: str,
     model: Optional[str],
@@ -231,16 +243,19 @@ def _resolve_generation_creds(
     api_key: Optional[str],
     base_url: Optional[str],
     default_base: str,
+    scope: Optional[str] = None,
 ) -> "ProtocolCredentials":
     """凭据解析（B2-b）：显式凭据 > provider_id 配置 > 协议匹配服务商。
 
     批次0：实现体已上移 llm.generators.runtime（单源），此处仅映射 HTTP 400。
+    S3：scope 由端点按当前用户透传，私有优先 + 已发布只读。
     """
     from neurova.llm.generators.runtime import resolve_generation_creds
 
     try:
         return resolve_generation_creds(
-            protocol_hint, model, provider_id, api_key, base_url, default_base)
+            protocol_hint, model, provider_id, api_key, base_url, default_base,
+            scope=scope)
     except GenerationCredsError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -338,17 +353,18 @@ async def generate_image(
         body.api_key or body.base_url or body.provider_id
     ):
         routed = _route_selection(
-            "image_to_image" if body.ref_images else "text_to_image")
+            "image_to_image" if body.ref_images else "text_to_image", scope=_scopeForGenerationUser(current_user))
 
     effective_model = (getattr(routed, "model", "") or "") or requested_model
     provider_id = getattr(routed, "provider_id", None) if routed is not None else body.provider_id
 
+    _gen_scope = _scopeForGenerationUser(current_user)
     provider_id, protocol = _derive_selection("image", effective_model, provider_id,
-                                              body.protocol, body.base_url)
+                                              body.protocol, body.base_url, scope=_gen_scope)
     _validate_ref_images(body.ref_images)
     creds = _resolve_generation_creds(
         protocol.value, effective_model or None, provider_id, body.api_key, body.base_url,
-        default_base="https://api.openai.com/v1",
+        default_base="https://api.openai.com/v1", scope=_gen_scope,
     )
     uid = str(current_user.get("user_id") or "")
     tenant = str(current_user.get("tenant_id") or "default")
@@ -607,18 +623,19 @@ async def generate_video(
         body.api_key or body.base_url or body.provider_id
     ):
         routed = _route_selection(
-            "image_to_video" if body.ref_images else "text_to_video")
+            "image_to_video" if body.ref_images else "text_to_video", scope=_scopeForGenerationUser(current_user))
     effective_model = (getattr(routed, "model", "") or "") or requested_model
     provider_id = getattr(routed, "provider_id", None) if routed is not None else body.provider_id
 
+    _gen_scope = _scopeForGenerationUser(current_user)
     provider_id, protocol = _derive_selection("video", effective_model, provider_id,
-                                              body.protocol, body.base_url)
+                                              body.protocol, body.base_url, scope=_gen_scope)
     # M2：源视频与参考图同一白名单纪律（http(s)/data 直传，本地路径限允许目录）
     _validate_ref_images(
         list(body.ref_images or []) + ([body.video_url] if body.video_url else []))
     creds = _resolve_generation_creds(
         protocol.value, effective_model or None, provider_id, body.api_key, body.base_url,
-        default_base="https://dashscope.aliyuncs.com/api/v1",
+        default_base="https://dashscope.aliyuncs.com/api/v1", scope=_gen_scope,
     )
     try:
         submitted = await submit_video(
@@ -681,11 +698,12 @@ async def generate_music(
     )
 
     effective_model = (body.model or "").strip()
+    _gen_scope = _scopeForGenerationUser(current_user)
     provider_id, protocol = _derive_selection(
-        "music", effective_model, body.provider_id, body.protocol, body.base_url)
+        "music", effective_model, body.provider_id, body.protocol, body.base_url, scope=_gen_scope)
     creds = _resolve_generation_creds(
         protocol.value, effective_model or None, provider_id, body.api_key, body.base_url,
-        default_base="https://queue.fal.run",
+        default_base="https://queue.fal.run", scope=_gen_scope,
     )
     try:
         submitted = await submit_music(creds, body.prompt, duration=body.duration)
@@ -738,7 +756,8 @@ async def resolve_generation_protocol_for_model(
     if kind not in ("image", "video"):
         raise HTTPException(status_code=400, detail="kind 仅支持 image/video")
     pid, protocol = _derive_selection(
-        kind, (model or "").strip(), (provider_id or "").strip() or None, None, None)
+        kind, (model or "").strip(), (provider_id or "").strip() or None, None, None,
+        scope=_scopeForGenerationUser(current_user))
     return {"code": 0, "message": "success",
             "data": {"kind": kind, "model": model or "",
                      "provider_id": pid or "", "protocol": protocol.value}}

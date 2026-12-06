@@ -85,6 +85,27 @@ def local_url_for(path: str) -> str:
 # ── 凭据解析（自端点搬移，语义不变：显式凭据 > provider_id > 协议匹配服务商）──
 
 
+def _generation_providers(scope: Optional[str] = None):
+    """S3 生成链作用域解析：私有优先 + 已发布只读（scope 缺省=管理员自用表）。"""
+    from neurova.llm.provider_manager import (
+        get_provider_manager,
+        mergedProvidersForScope,
+    )
+
+    if scope in (None, "admin"):
+        mgr = get_provider_manager(scope="admin")
+        return list(mgr.list_providers(enabled_only=True)), mgr
+    mgr = get_provider_manager(scope=scope)
+    admin_mgr = get_provider_manager(scope="admin")
+    return mergedProvidersForScope(mgr, admin_mgr), mgr
+
+
+def _provider_for_generation(provider_id, providers) -> Optional[object]:
+    if not provider_id:
+        return None
+    return next((p for p in providers if getattr(p, "id", None) == provider_id), None)
+
+
 def resolve_generation_creds(
     protocol_hint: str,
     model: Optional[str],
@@ -92,19 +113,23 @@ def resolve_generation_creds(
     api_key: Optional[str],
     base_url: Optional[str],
     default_base: str,
+    scope: Optional[str] = None,
 ) -> ProtocolCredentials:
-    """凭据解析（B2-b）：显式凭据 > provider_id 配置 > 协议匹配服务商。"""
+    """凭据解析（B2-b）：显式凭据 > provider_id 配置 > 协议匹配服务商。
+
+    S3：provider_id 与协议兜底都在请求作用域合并候选内查（私有优先、
+    已发布只读）；未发布管理员项不可达。scope 缺省（内部/存量调用）
+    保持管理员表语义。
+    """
     if api_key and base_url:
         return ProtocolCredentials(api_key=api_key, base_url=base_url,
                                    model=model or "", protocol=protocol_hint or "")
 
-    from neurova.llm.provider_manager import get_provider_manager
-
-    manager = get_provider_manager()
-    provider = manager.get_provider(provider_id) if provider_id else None
+    providers, _mgr = _generation_providers(scope)
+    provider = _provider_for_generation(provider_id, providers)
     if provider is None and not provider_id:
         # 按协议启发在启用服务商里找：base_url host 匹配
-        for p in manager.list_providers(enabled_only=True):
+        for p in providers:
             host = (getattr(p, "base_url", "") or "").lower()
             if ("dashscope" in host and "dashscope" in (protocol_hint or "").lower()) or (
                 "volces.com" in host and ("ark" in (protocol_hint or "").lower() or "seedance" in (protocol_hint or "").lower() or "volcengine" in (protocol_hint or "").lower())
@@ -150,6 +175,7 @@ def derive_generation_protocol(
     provider_id: Optional[str] = None,
     protocol_label: str = "",
     base_url: str = "",
+    scope: Optional[str] = None,
 ) -> Tuple[str, str]:
     """自适应推导单源：返回 (生效 provider_id, 协议标签)。
 
@@ -169,19 +195,18 @@ def derive_generation_protocol(
     pid = str(provider_id or "")
     base = str(base_url or "")
     if not base and not protocol_label:
-        manager = None
+        providers = []
         try:
-            from neurova.llm.provider_manager import get_provider_manager
-
-            manager = get_provider_manager()
+            providers, _mgr = _generation_providers(scope)
         except Exception:  # noqa: BLE001 — 服务商栈不可用时退回矩阵默认语义
-            manager = None
-        if manager is not None:
-            provider = manager.get_provider(pid) if pid else None
+            providers = []
+        if providers:
+            provider = _provider_for_generation(pid, providers)
             if provider is None and model:
-                for p in manager.list_providers(enabled_only=True):
+                for p in providers:
                     if any(
                         getattr(m, "id", "") == model or getattr(m, "name", "") == model
+                        or str(m) == model
                         for m in (getattr(p, "models", None) or [])
                     ):
                         provider = p
