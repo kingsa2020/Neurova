@@ -214,9 +214,10 @@ class TestMigrationVersions:
         # v60：共享实体扩展对象归一索引（reference_ah AH-5，2026-12-03）——
         #      knowledge_facts 加表达式部分索引 idx_fact_object_norm。
         # v61：主体外部键（AH-6 E1）——subjects 加 external_key + 部分唯一索引。
-        # v62：三元组身份（根因语义卡 A，2026-12-06）——删 content_key 部分唯一索引。
+        # v62：三元组身份（根因语义卡 A）——删 content_key 部分唯一索引。
+        # v63：知识包登记表（AH-9 P3）——knowledge_pack_registry。
         # 快照断言随每版迁移同步（只增不减）：这条数的就是"链应用到了最新版"。
-        assert int(store._conn.execute('PRAGMA user_version').fetchone()[0]) == 62
+        assert int(store._conn.execute('PRAGMA user_version').fetchone()[0]) == 63
         assert {'knowledge_mcp_sources', 'knowledge_alias_candidates',
                 'ontology_relation_candidates', 'ontology_shapes',
                 'ontology_change_log', 'enterprise_source_configs',
@@ -226,7 +227,8 @@ class TestMigrationVersions:
                 'ontology_chunk_strategies', 'ontology_communities',
                 'enterprise_webhook_dedup', 'ontology_artifacts',
                 'ontology_catalog_tables', 'ontology_catalog_columns',
-                'ontology_schema_suggestions', 'ontology_query_history'} <= names
+                'ontology_schema_suggestions', 'ontology_query_history',
+                'knowledge_pack_registry'} <= names
         # v28 存量行零漂移：缺省必须是旧语义 relay（head 客体常量空＝不搬移客体）
         rule_columns = {
             r[1]: (r[2], r[4]) for r in store._conn.execute(

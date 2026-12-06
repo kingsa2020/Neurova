@@ -49,14 +49,14 @@ AH-6 P0×2/P1×8/P2×5；AH-9 P0×3/P1×10/P2×2（交叉项合并）。v4 处�
 | AH-6 P1-7 R5「全表」只有名称没有处置，漏主要消费面 | §2.4/§3.6：改成逐项表（命中点/行为/处置/测试格） |
 | AH-6 P2-1/2/3/4 | termsConflicts 由导入器比较产出；事件取自完整 chunks 或显式上限；§1 行号刷新与迁移机制改正；类型挂接收口单一入口 |
 | AH-9 P0-1 roundtrip「断言/置信不漂移」与包格式互斥（`credibility.py:37-64`） | §3.2/§3.6：#1 改为「可移植字段逐值相等 + 合成断言重算」；confidence/assertion_count 不入包、不承诺相等，单列已知边界 |
-| AH-9 P0-2 D9-G-A 复用全局 `ontology_artifacts` 造成跨租户读泄漏（`artifact_store.py:27-36,57-72`、`knowledge_ontology.py:974-987`） | §3.2/§3.7：**改 D9-G-B**，v62 `knowledge_pack_registry`（tenant 维度唯一 `(tenant_id,pack_id,pack_version)`）；artifact 面不承载知识包。红 #16 |
+| AH-9 P0-2 D9-G-A 复用全局 `ontology_artifacts` 造成跨租户读泄漏（`artifact_store.py:27-36,57-72`、`knowledge_ontology.py:974-987`） | §3.2/§3.7：**改 D9-G-B**，v63 `knowledge_pack_registry`（tenant 维度唯一 `(tenant_id,pack_id,pack_version)`）；artifact 面不承载知识包。红 #16 |
 | AH-9 P0-3 导出必含 derived_by/shared_from，导入却「出现即拒」 | §3.3/§3.5：v1 导出显式排除 `qualifier.derived_by` 非空行与 `shared_from` 非空行（回执 derivedSkipped/sharedSkipped）；shared 投影由企业源重同步，登记已知边界。红 #11 |
 | AH-9 P1-4 断言/活动契约不完整（`lineage.py:18,81-88`、`admission.py:320-326,690-692`） | §3.4：给死断言模板（actorType=importer/actorId=pack:…/mediumRef/statementText/sourceSpan）+ `activityKind=import`/`activityBasis`；每事实一条 activity（批量共用留后续卡）。红 #6 |
 | AH-9 P1-5 导入目标 agent 未定义（`admission.py:86,286-287`、`knowledge_facts.py:628-631`） | §3.4：请求显式 `targetAgentId`；v1 导入/导出均 admin-only（D9-I），禁止自报回落 default。红 #15 |
 | AH-9 P1-6 qualifierSchema 只是 warning 不是白名单（`validation.py:150-170`） | §3.4：导入预检自做严格白名单（有 schema 只许 schema 键；无 schema 走保留键黑名单+包闭集）。红 #8 |
 | AH-9 P1-7 contentKey 跨三元组折回会丢包内行/改本地 confidence（`admission.py:345-349`、`knowledge_facts.py:964-970`） | §3.4：预检建 content_key→三元组映射；`AdmissionRequest.rejectOnTripleConflict`（导入专用）在同内容折回/同三元组异内容时显式拒收；根因卡仍另立。红 #7 |
 | AH-9 P1-8 导入期冲突会 auto-supersede 且回执无产出者；termsConflicts 无产出 | §3.4：导入 profile 不装 rule/function/conflict（`conflictJudgement="skipped"`，登记已知边界）；termsConflicts 由导入器比较已登记定义产出。红 #7/#10 |
-| AH-9 P1-9/P1-10 登记与 verify 无法闭环；formatVersion 横跨 E1 边界 | §3.2：v62 registry + verify 查询；**formatVersion 1=无键、2=带 externalKey/type（需 v61）**，旧读端拒 2；golden 只覆盖 v1。红 #9/#12/#16 |
+| AH-9 P1-9/P1-10 登记与 verify 无法闭环；formatVersion 横跨 E1 边界 | §3.2：v63 registry + verify 查询；**formatVersion 1=无键、2=带 externalKey/type（需 v61）**，旧读端拒 2；golden 只覆盖 v1。红 #9/#12/#16 |
 | AH-9 P1-11 AH-9 P3 对 E1 字段依赖不自洽 | §3.4：主体段单入口 `upsertSubject(externalKey,typeTermId)` 并预检 term 存在；事实段仅当 v61 才传 `subjectExternalKey`；type 不等 E1（但仍经受控校验）。红 #12 |
 | AH-9 P1-12 只信 Content-Length；导出可产出超限包 | §3.2/§3.3/§3.4：有界流式读取（实际字节+条数双判）；导出同预算硬拒，不落半包。红 #14 |
 | AH-9 P1-13 JWT 无 agent_id；跨租户导出自相矛盾 | §3.3/§4：v1 导出/导入 admin-only；`tenantId` 默认本人租户，admin 可显式跨租户+审计；`targetAgentId` 显式。红 #15 |
@@ -75,10 +75,10 @@ default，事件路径无法区分「显式 default」与「缺失被补」）�
 | AH-6 P1-2 `pack_import` 不装 conflict 会被 `pendingSegments` 拒写；inline `_supersedeStateTransition`/a0 仍生效 | §3.4.8：profile 显式声明关闭段/内联步骤（conflict、state_supersede、a0、状态机迁移校验），`pendingSegments` 按 profile 计算；回执 `conflictJudgement="skipped"` |
 | AH-6 P1-7 R5 漏 `createBaseline`/TKG `_retractedCount`/`readiness`/`factsForSubject`，并把已过滤面标「改」 | §2.4：补行并改正处置列（已过滤面标「已满足，不改」） |
 | AH-6 P1-8 `AdmissionRequest` 已有 `recordKind`，`RECORD_KINDS` 仅 triple/narrative | §1/§2.2(c)：`RECORD_KINDS` 扩 `event`；事件守卫在 `_validate`；§1 事实修正 |
-| AH-9 P1-3 `verifyPackIntegrity` 是 domain pack 语义，不能改查 v62 | §3.2：新增独立 `verifyKnowledgePack(store, tenant, packId, version)`/端点；domain pack 的 `verifyPackIntegrity` 与 `_importChecksums` 保持原语义 |
+| AH-9 P1-3 `verifyPackIntegrity` 是 domain pack 语义，不能改查 v63 | §3.2：新增独立 `verifyKnowledgePack(store, tenant, packId, version)`/端点；domain pack 的 `verifyPackIntegrity` 与 `_importChecksums` 保持原语义 |
 | AH-9 P1-4 整包 digest 含 createdAt/vectorManifest，同版本重导出会误判漂移 | §3.2：登记用 `contentDigest`（排除 createdAt、vectorManifest、inventory.digest），段摘要稳定；红 #16 加隔日重导相等 |
 | AH-9 P1-5 v1/v2 矩阵有死字段（typesSkipped 永不非零；v2 facts 未定义 subject 键联结） | §3.2/§3.4：v2+pre-v61 **硬拒**，删除 typesSkipped/externalKeysSkipped；v2 facts 按 subjectLabel 从 subjects 段查 key，查不到即拒；v1 导出无 type 为已知损失 |
-| AH-9 P1-6 `remapTenant` 不是映射；写回 `shared_from` 造成 B 永远不能再导出 | §3.4：改 `tenantMapping {from,to}` 并校验 to=target；知识包 remap **不写** `shared_from`，来源写 v62 registry（source_tenant/source_agent）+双审计；A→B→C 可连续导出 |
+| AH-9 P1-6 `remapTenant` 不是映射；写回 `shared_from` 造成 B 永远不能再导出 | §3.4：改 `tenantMapping {from,to}` 并校验 to=target；知识包 remap **不写** `shared_from`，来源写 v63 registry（source_tenant/source_agent）+双审计；A→B→C 可连续导出 |
 | AH-9 P1-9 预检未含目标库基线；deduped 行仍走 admit 会改本地断言/confidence | §3.4.6：先加载目标 `(tenant,agent)` 的三元组/content_key 基线；`factsDeduped` 行完全跳过不进 `admitBatch`；`rejectOnTripleConflict` 在 `upsertFact` 前读行比较，冲突抛专用异常 |
 
 ### 0.5 第三轮终审（2026-12-05）与 v6 处置
@@ -90,7 +90,7 @@ default，事件路径无法区分「显式 default」与「缺失被补」）�
 |---|---|
 | P0 `tenant_explicit` 恒 True；None 变 "None" | §1/§2.2(f)：`create_knowledge` 的 `tenant_id` 改 sentinel 默认（`_TENANT_UNSET`），新增 `tenantExplicit: Optional[bool]`；显式性在**补 default 之前**由原始入参判定（`isinstance(str) and strip`），`None`/空白/省略→False；API/身份路径按原始 claim 是否存在计算 `tenantExplicit`（不得从归一值反推）。`store_item` 名称改为 `create_knowledge`；新增 `tenant_scope.requireTenant` |
 | P1 `_migrate_entry` 重载把 True 抹回 False | §2.2(f)：只在 `not isinstance(item.get("tenant_explicit"), bool)` 时补 False；红 #5 加「创建→重启/重载→仍 True」 |
-| P1 v62 registry 漂移检查在写事务外 | §3.4：registry 既有行在预检读取比较，INSERT 与 facts/subjects 写入同一 `batchScope`；漂移或写失败整体回滚；红 #16 加「漂移导入零新增」 |
+| P1 v63 registry 漂移检查在写事务外 | §3.4：registry 既有行在预检读取比较，INSERT 与 facts/subjects 写入同一 `batchScope`；漂移或写失败整体回滚；红 #16 加「漂移导入零新增」 |
 | P1 contentDigest 对数组顺序敏感 | §3.2：contentDigest 与段摘要共用稳定排序（terms termId、subjects label、facts subjectLabel/predicate/object/qualifier canonical）；导出按同序；红 #10/#16 加打乱顺序相等 |
 | P1 术语段排在事实之后 | §3.4：租户判定后立即 terms 比较+`seedMissing`，再预检/写入；`termsConflicts` 在 seed 前读现值；重排步骤 |
 | P1 v1/v2 自相矛盾（v1 是否带 type；pre-v61 导出引 external_key） | §3.2/§3.3：v1 subjects 只 aliases；v2 才 type/externalKey；pre-v61 的 v1 导出不引用 external_key 列（按 schema 版本跳过该条件） |
@@ -134,7 +134,7 @@ default，事件路径无法区分「显式 default」与「缺失被补」）�
   `enterprise/registry.py:372-373`）。
 - 版本域现到 v60（`foundation_schema.py:228-231`），迁移走
   `register_migration`+`applyMigrations`（**不是** `apply_domain_steps`）；AH-6-B 占
-  **v61**，AH-9-B 登记表占 **v62**（只增不减）。
+  **v61**，AH-6 三元组身份占 **v62**，AH-9-B 登记表顺延 **v63**（只增不减）。
 - `domain_pack.py`：pack 结构 `:32-34`、`importDomainPack`（`:55-69`，seedMissing 幂等）、
   `packBytes/packChecksum`（`:72-84`）、`packAttribution`（`:87-100`）、
   `verifyPackIntegrity`（`:103-117`）；`_importChecksums` 是进程内 dict（无租户/无清除）。
@@ -463,7 +463,7 @@ derived_by/shared_from/事件 ABox**（导出排除，见 §3.3/§5）。
   subjects 按 label、facts 按 `(subjectLabel,predicate,object,qualifier canonical)`），
   导出也按同序落数组——打乱输入顺序 digest 不变；同内容隔日重导出必须相等。
   `inventory.digest` 仅作整包完整性读数（可含 createdAt）。
-- **不可变登记（D9-G=B）**：v62 表
+- **不可变登记（D9-G=B）**：v63 表
   `knowledge_pack_registry(pack_id, pack_version, tenant_id, content_digest,
   source_tenant_id, source_agent_id, created_at,
   PRIMARY KEY(tenant_id, pack_id, pack_version))`；同租户同 `(packId,packVersion)`
@@ -471,7 +471,7 @@ derived_by/shared_from/事件 ABox**（导出排除，见 §3.3/§5）。
   agent（知识包 remap 的可再导出血缘，不写 qualifier.shared_from）。
   **不使用** `ontology_artifacts` 承载知识包。
 - **verify 面分离**：新增独立 `verifyKnowledgePack(store, tenantId, packId, packVersion)`
-  与端点，查 v62 registry 的 contentDigest；domain pack 的 `verifyPackIntegrity` /
+  与端点，查 v63 registry 的 contentDigest；domain pack 的 `verifyPackIntegrity` /
   `_importChecksums` 保持原语义，**不改写**（避免打断既有 C2 校验与测试）。
 
 ### 3.3 导出（admin-only，按登录租户，只读）
@@ -486,7 +486,7 @@ derived_by/shared_from/事件 ABox**（导出排除，见 §3.3/§5）。
 **显式排除**：过期/未来/墓碑/冲突账、`qualifier.derived_by` 非空、`qualifier.shared_from`
 非空、`external_key LIKE 'event:%'` 主体与 `record_kind='event'` 事实。导出回执分栏
 `derivedSkipped/sharedSkipped/eventsSkipped/narrativeSkipped`，不静默丢弃。
-知识包 remap 不写 `shared_from`（来源进 v62 registry），故从包导入的行可继续导出。
+知识包 remap 不写 `shared_from`（来源进 v63 registry），故从包导入的行可继续导出。
 （企业与共享投影迁移在 v1 由企业源重同步，不随包搬迁；登记为已知边界。）
 
 `subjects` 段 v1 只含 label/aliases；v2 才加 externalKey/type；merged 主体不导出。
@@ -508,11 +508,11 @@ ABox 行）。
    高版本一律 `formatVersionUnsupported`；不存在“降级跳过键”的回执。
 3. **摘要核对**：整包+段，不符拒收点名段（按 §3.2 canonical 单源）。
 4. **保留键/qualifier 白名单**：`derived_by/shared_from` 在包内出现即拒（**导入器不写
-   shared_from**，remap 来源进 v62 registry）；`event:` namespace 的 externalKey 拒；
+   shared_from**，remap 来源进 v63 registry）；`event:` namespace 的 externalKey 拒；
    有 `qualifierSchema` 的谓词只许 schema 键，无 schema 走保留键黑名单（导入器自做严格
    判定，**不依赖** validation 的 warning）。
 5. **租户判定**：包 tenant ≠ 目标 → 默认拒 `tenant_mismatch`；admin 显式
-   `tenantMapping{from,to}` 精确映射才允许；映射来源写 v62 registry 的
+   `tenantMapping{from,to}` 精确映射才允许；映射来源写 v63 registry 的
    `source_tenant_id/source_agent_id`，审计双留痕（security + activity），**不写
    `qualifier.shared_from`**（保证导入行可再次导出，A→B→C 不断链）。
 6. **术语先于事实**：在目标租户读取现有 term 定义与包内逐项比较，产出 `termsConflicts`
@@ -525,7 +525,7 @@ ABox 行）。
      断言、不重算本地 confidence）；
    - 同三元组**不同内容** → 拒该条 `tripleConflicts`；
    - 同内容跨三元组 → 拒该条 `contentConflicts`；
-   - **registry 漂移预检**：读 v62 既有 `(tenant,packId,packVersion)` 行；contentDigest
+   - **registry 漂移预检**：读 v63 既有 `(tenant,packId,packVersion)` 行；contentDigest
      不同 → 整包拒，**零写入**。
 8. **写入**：`subjects` 段先 `upsertSubject(externalKey=..., typeTermId=...)`（v2 且 v61；
    v1 无键无 type，不设 skip 计数）；类型预检以第 6 步 seed 后的 registry 为准
@@ -548,7 +548,7 @@ ABox 行）。
    **竞态兜底**：`rejectOnTripleConflict=True` 时，在 `findFactByContentKey` 之前完成
    主体解析并读行比较既有三元组/content_key——同内容跨三元组或同三元组异内容抛专用
    异常（该条 finding 计入对应冲突栏），防预检/写入竞态；非导入路径保持原去重顺序。
-10. **登记**：v62 registry 的 INSERT 与 facts/subjects 写入在**同一外层 `batchScope()`**
+10. **登记**：v63 registry 的 INSERT 与 facts/subjects 写入在**同一外层 `batchScope()`**
     内，任何漂移/失败整体回滚；成功后才提交，中断导入不登记、重导幂等可复现。
 11. **导入后**：`dropScope(targetTenant,targetAgent)` 并记指标。
 12. **回执**：`{termsAdded, termsConflicts, subjectsAdded, factsAdded, factsDeduped,
@@ -565,14 +565,14 @@ ABox 行）。
 （admin 门+审计）。导出/导入端点统一调用 `knowledgePackMode()`，不二次读 env。
 指标 `knowledge_pack={exports,imports,facts_added,facts_deduped,triple_conflicts,
 content_conflicts,checksum_failures,tenant_remaps,bytes_in_max}`——进程级去标识聚合，
-不含包名/主体/事实文本。回滚：开关回 off；已导入行按既有面处置；v62 表只增不删。
+不含包名/主体/事实文本。回滚：开关回 off；已导入行按既有面处置；v63 表只增不删。
 
 ### 3.6 红绿灯（16 格）与 R5 处置表
 
 1 roundtrip **可移植字段**逐值相等（terms/subjects 无键 v1、facts 三元组/qualifier/窗口/
 源钟/span），零新增；confidence/assertions 不入包、由合成断言重算，**不承诺相等**；
 2 篡改 inventory → 整包摘要拒；3 篡改 facts → 点名段拒；4 包 tenant X/目标 Y/非 admin
-→ `tenant_mismatch`；5 admin 精确映射 → 成功+v62 registry 来源行+双审计有行（不写
+→ `tenant_mismatch`；5 admin 精确映射 → 成功+v63 registry 来源行+双审计有行（不写
 shared_from，导入后可再导出）；6 AST 守卫（禁 `store.upsertFact`/`writeTriple`/直 INSERT）
 +导入行带 `pack:` 断言；7 同三元组异内容/同内容跨三元组 → 拒收
 `tripleConflicts/contentConflicts`，deduped 行不进 admitBatch（不改本地断言/confidence），
@@ -581,7 +581,7 @@ shared_from，导入后可再导出）；6 AST 守卫（禁 `store.upsertFact`/`
 高版本显式拒；10 facts 顺序打乱计数、段摘要与 contentDigest 一致；11 过期/未来/merged/derived/shared/
 event/narrative 不导出且回执分栏；12 v2 externalKey 与本地冲突显式报错、type/aliases
 保留；v2+pre-v61 硬拒（无 skip 计数）；13 中断重导可复现；14 字节/条数超限硬拒
-（导入导出双向）；15 三态+admin-only 导出/导入+跨租户导出审计行；16 v62 registry
+（导入导出双向）；15 三态+admin-only 导出/导入+跨租户导出审计行；16 v63 registry
 同版本 contentDigest 漂移拒且**零新增**、同内容隔日/打乱顺序重导出相等、同内容跨租户两行。
 
 | 命中点 | 处置 |
@@ -591,7 +591,7 @@ event/narrative 不导出且回执分栏；12 v2 externalKey 与本地冲突显�
 | `admitBatch(` | 导入复用；逐条 SAVEPOINT 语义不变 |
 | `seedMissing(` | 术语仍用；冲突比较由导入器另做 |
 | `ontology_artifacts` | **不用于知识包**（D9-G-B） |
-| `verifyPackIntegrity` | 保持 domain pack 原语义，不改；新增独立 `verifyKnowledgePack` 查 v62 registry（P3） |
+| `verifyPackIntegrity` | 保持 domain pack 原语义，不改；新增独立 `verifyKnowledgePack` 查 v63 registry（P3） |
 | `rdf_import` 边界形态 | 只复用「请求边界+拒收」思路；上限改为有界流式双判 |
 | `enterprise/registry.ingestBatch` | 不复用（冲突/共享语义不同）；断言/血缘形状参考 |
 | `domain_pack.importDomainPack` | 不复用（只装结构）；term 闭合字段参考 |
@@ -613,7 +613,7 @@ event/narrative 不导出且回执分栏；12 v2 externalKey 与本地冲突显�
 | D9-D 开关默认 | A：off |
 | D9-E 原子性 | A：admitBatch 单事务+坏行 findings 继续 |
 | D9-F 导入期推导 | A：禁用；扩展为 rule/function/conflict 均不装（profile=pack_import） |
-| D9-G 登记落点 | **B：v62 knowledge_pack_registry**（contentDigest+source_tenant/source_agent；A 全局 artifact 面跨租户泄漏，评审否决） |
+| D9-G 登记落点 | **B：v63 knowledge_pack_registry**（contentDigest+source_tenant/source_agent；A 全局 artifact 面跨租户泄漏，评审否决；v62 已被三元组身份迁移占用） |
 | D9-H 兼容方向 | A：新读端读旧包、旧读端显式拒新包（v2） |
 | D9-I 权限 | 新增：v1 导出/导入均 admin-only；普通用户自助导出留后续卡 |
 
@@ -621,10 +621,10 @@ event/narrative 不导出且回执分栏；12 v2 externalKey 与本地冲突显�
 
 P1（包格式 v1/闭集/canonical 256 摘要/兼容矩阵/有界读取+红 2/3/9/10/14，约 1–1.5 日）→
 P2（导出：快照排除/ subjects 段/源钟/下载流/admin 权限+红 11/15，约 1 日）→ P3（导入：
-预检/断言/租户与 agent 判定/映射/批量/v62 registry/verify 修复/strict 标志+红
+预检/断言/租户与 agent 判定/映射/批量/v63 registry/verify 修复/strict 标志+红
 4–8/12/13/16，约 2–2.5 日；**须在 AH-6-B E1 之后**才启 v2 字段）→ P4（向量重建/
 dropScope+D-25/指标+live-verify，约 0.5–1 日）。**准入门**：P1 校验器未过红绿不开 P2；
-P3 前须完成「同三元组异内容」根因语义卡（`2026-12-06-reference-ah-same-triple-content-semantics.md`，推荐 A 三元组身份，待 owner 裁 D-S1）；v62 迁移在 P3 落地。
+P3 前须完成「同三元组异内容」根因语义卡（`2026-12-06-reference-ah-same-triple-content-semantics.md`，已裁 A 三元组身份，2026-12-06 落地 v62）；registry 迁移顺延 v63。
 
 ### 3.9 AH-9 P1 实施记录（2026-12-05，本地 main 未推）
 
@@ -642,7 +642,7 @@ validate 200（formatVersion=1，counts 各 1）；篡改 facts → 400
 `checksum_mismatch:facts`；本地 contentDigest 与端点一致。
 
 **未实施（P2–P4）**：导出快照/下载流/admin 权限；导入预检/断言/tenantMapping/
-v62 registry/verifyKnowledgePack；向量重建/D-25/live。P2 出口前不写导入编排。
+v63 registry/verifyKnowledgePack；向量重建/D-25/live。P2 出口前不写导入编排。
 
 ### 3.10 AH-9 P2 实施记录（2026-12-05，本地 main 未推）
 
@@ -660,8 +660,47 @@ live-verify（9589 真后端/临时根）：[ERROR] 0；admin 导出 200（forma
 terms/subjects/facts=37/1/1；stats derived=1/shared=1/events=3）；普通用户 403；
 跨租户导出 200 且 `knowledge_pack_export` 活动有行。
 
-**未实施（P3–P4）**：导入预检/断言/tenantMapping/v62 registry/verifyKnowledgePack；
-向量重建/D-25/live。P3 前须完成「同三元组异内容」根因卡立项。
+**未实施（P3–P4）**：导入预检/断言/tenantMapping/v63 registry/verifyKnowledgePack；
+向量重建/D-25/live。P3 前须完成「同三元组异内容」根因语义卡立项。
+
+### 3.11 AH-9 P3 实施记录（2026-12-06，本地 main 未推）
+
+根因语义卡已裁 D-S1=A（三元组身份）/D-S2=认 dedupe；`v62` 已由该卡占用，
+知识包登记表顺延到 **v63**。新增 `ontology/knowledge_pack_import.py`：
+
+- `precheckPack` 只读：格式/摘要校验→目标租户与 agent 必填→跨租户仅
+  `tenantMapping{from,to}`→术语 kind/label 冲突→按目标库三元组 dedupe→
+  同 content 异三元组计 `contentConflicts` 拒收；包内重复按同规则处理。
+- `importKnowledgePack`：预检失败整包不写；术语 `seedMissing`、主体
+  `upsertSubject(externalKey,type)`、事实统一经 `productionAdmissionGate(
+  profile="pack_import")` + `admitBatch`；同事务写 v63
+  `knowledge_pack_registry`（tenant/pack/version 主键 + content_digest +
+  source_tenant/source_agent + 源术语快照 terms_json）；registry 摘要漂移整包回滚。
+- `pack_import` 关闭 `conflict_judgement`/`forward_chaining`（冲突裁决、
+  推导、函数引擎不装），回执显式 `conflictJudgement=skipped`；保留键
+  `derived_by/shared_from` 或超出谓词 `qualifierSchema` 的事实跳过并计
+  `factsSkippedReserved`。`rejectOnTripleConflict=True` 在写入行处兜底
+  预检/写入竞态（同 content 异三元组整条拒收，不折回也不新建）。
+- 新增 `POST /ontology/knowledge-pack/import`（admin）：信封
+  `{pack,targetTenantId,targetAgentId,tenantMapping}`，20MB 有界读取；
+  跨租户/remap 落 activity 与 security 双审计，回执含 terms/subjects/facts
+  计数与 `contentDigest`。
+- 新增 `GET /ontology/knowledge-pack/verify`（admin）：按租户/包/版本查登记，
+  以源术语快照 + 源身份归一重建包后比摘要，返回 `ok/drift/missing` 与
+  `termsDrift`。domain pack 的 `verifyPackIntegrity` 原语义不动。
+
+红→绿：`test_knowledgePackImport.py` 首轮 1 failed/3 passed（预检 baseline
+键未归一，`assert 0 == 1`）；verify 首版比较目标库全量术语，`assert 'drift'
+== 'ok'` → 改为源术语快照归一后 **9 passed**；`test_tripleIdentitySemantics.py`
+3 passed（含写入期竞态兜底）；相邻面 A/B 基线 41 passed、本批 41+ 零新增失败。
+live-verify（9590 临时数据根，v63）：导入 200（remapped=true、factsAdded=1）、
+verify `ok`（双摘要相等、termsDrift=[]）、异租户 verify `missing`、无凭据导入
+401、重导 `factsAdded=0/factsDeduped=1/subjectsAdded=0`、同版本异内容
+`pack_registry_drift` 400 且租户事实数仍 1；registry 行 source_tenant=tenant_ah9_src、
+security/audit 与 knowledge_activities 均有行。生产 9527 重启后 `[ERROR]` 0、
+`user_version=63`、verify 路由 200（未登记包 `missing`）。
+
+**未实施（P4）**：向量重建、dropScope 编排、D-25 开关/指标。
 
 ## 4. 共同租户硬约束与教义对照（§3.1 / R1–R7 一次说清）
 
@@ -670,7 +709,7 @@ terms/subjects/facts=37/1/1；stats derived=1/shared=1/events=3）；普通用�
 | 事件/主体 | 外部键唯一含 tenant；事件路径只认显式 tenant、缺失不落 default；strictTenant 在内容去重前拒空白 |
 | 事件读面 | 事件 record_kind/type 单一判据，默认读面全部排除；显式 includeEvents 才读 |
 | 包导出 | admin-only；tenant 默认登录租户、admin 可显式跨租户+审计；agent_id 必填；导出排除 derived/shared/event；包导入行可再导出 |
-| 包导入 | admin-only；targetTenantId/targetAgentId 显式；跨租户仅 `tenantMapping{from,to}`+双审计；来源进 registry（不写 shared_from）；v62 登记按租户 |
+| 包导入 | admin-only；targetTenantId/targetAgentId 显式；跨租户仅 `tenantMapping{from,to}`+双审计；来源进 registry（不写 shared_from）；v63 登记按租户 |
 | 读路 | 一律 `currentFactWhere`+`tenant_sql_where`；`tenant_sql_where("")` 不过滤 → 入口先拒空租户 |
 | 测试 | 每卡每格含跨租户用例；两卡 live-verify 均双租户互不串 |
 
@@ -688,5 +727,5 @@ R7 复用 SubjectResolver/admission/断言证据面/企业共享血缘/既有导
 摘要/迁移体系；不修 attributes 断头（登记后续）；事件事实不混入普通查询/AH-5/投影/向量/
 TKG；知识包 v1 不携带 derived_by/shared_from/事件 ABox，企业与共享投影迁移由源重同步
 （登记为已知边界）；v1 不携带 externalKey/type（v2 才带，且 pre-v61 硬拒）；知识包 remap
-不写 shared_from（来源进 v62 registry，保证 A→B→C 可连续导出）；不做"事件即条目"或包即
+不写 shared_from（来源进 v63 registry，保证 A→B→C 可连续导出）；不做"事件即条目"或包即
 第二事实存储。

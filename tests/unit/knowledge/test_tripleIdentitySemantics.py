@@ -17,10 +17,12 @@ AGENT = "agent_triple_id"
 TENANT = "default"
 
 
-def _req(subject, predicate, obj, content, *, tenant=TENANT, medium="ah6-root"):
+def _req(subject, predicate, obj, content, *, tenant=TENANT, medium="ah6-root",
+         reject=False):
     return AdmissionRequest(
         agentId=AGENT, tenantId=tenant, subjectLabel=subject,
         predicateTermId=predicate, objectTerm=obj, content=content,
+        rejectOnTripleConflict=reject,
         assertions=[{"actorType": "pipeline", "actorId": "triple-id",
                      "mediumRef": medium, "statementText": content}],
     )
@@ -52,3 +54,15 @@ def test_sameTripleDifferentContentSharesOneFact(gate):
     second = g.admit(_req("甲", "located_in", "上海", "甲公司总部位于上海"))
     assert second.factId == first.factId, "同三元组异 content 应同一行"
     assert len(store.assertions(first.factId)) == 2, "新 content 应追加为断言证据"
+
+
+def test_rejectOnTripleConflictBlocksCrossTripleRace(gate):
+    g, store = gate
+    g.admit(_req("甲", "located_in", "上海", "甲位于上海"))
+    with pytest.raises(ValueError, match="content_triple_conflict"):
+        g.admit(_req("甲", "near_xyz", "上海", "甲位于上海", reject=True))
+    with store._lock:
+        n = store._conn.execute(
+            "SELECT COUNT(*) FROM knowledge_facts WHERE tenant_id = ?",
+            (TENANT,)).fetchone()[0]
+    assert n == 1, "导入兜底拒收不得折回也不得新建"

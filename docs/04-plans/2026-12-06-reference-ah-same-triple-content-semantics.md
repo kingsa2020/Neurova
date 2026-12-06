@@ -79,3 +79,14 @@ content_key（或查到三元组不一致就放行新建）。存量已无碰撞
 
 **AH-9 P3 解锁**：导入按 A——同三元组异 content 记 `factsDeduped` 并追加断言，
 不再走 `tripleConflicts` reject；同 content 异三元组才进 contentConflicts。
+
+## 7. AH-9 P3 落地（2026-12-06，v63）
+
+`knowledge_pack_import.py` 按本卡执行：预检先比目标库三元组（同三元组即 dedupe），
+再按归一 content 判跨三元组冲突；导入事实统一经 `admission` 咽喉的
+`profile="pack_import"`（关闭冲突裁决/推导/函数引擎，保留身份消解与租户/证据校验），
+并以 `rejectOnTripleConflict` 兜底预检与写入之间的竞态。v63
+`knowledge_pack_registry` 与事实写入同事务，存源摘要/源身份/源术语快照；
+`POST /knowledge-pack/import` 与 `GET /knowledge-pack/verify` 已完成真后端活验。
+红→绿与端点收口见 `2026-12-03-reference-ah-ah6-ah9-identity-knowledge-pack-plan.md`
+§3.11。

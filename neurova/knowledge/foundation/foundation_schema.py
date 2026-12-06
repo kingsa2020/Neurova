@@ -99,6 +99,20 @@ def _migrateV62TripleIdentity(conn) -> None:
     conn.execute("DROP INDEX IF EXISTS ux_fact_agent_content_tenant")
 
 
+def _migrateV63PackRegistry(conn) -> None:
+    """v63（AH-9 P3）：知识包登记表（tenant, pack, version 唯一 + contentDigest）。"""
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS knowledge_pack_registry ("
+        " pack_id TEXT NOT NULL, pack_version TEXT NOT NULL,"
+        " tenant_id TEXT NOT NULL, content_digest TEXT NOT NULL,"
+        " source_tenant_id TEXT NOT NULL DEFAULT '',"
+        " source_agent_id TEXT NOT NULL DEFAULT '',"
+        " agent_id TEXT NOT NULL DEFAULT '',"
+        " terms_json TEXT NOT NULL DEFAULT '[]',"
+        " created_at TEXT NOT NULL,"
+        " PRIMARY KEY (tenant_id, pack_id, pack_version))")
+
+
 _STEPS: List[tuple] = [
     (1, _SCHEMA),
     (2, _SCHEMA_V2),
@@ -259,6 +273,8 @@ _STEPS: List[tuple] = [
     # v62：三元组身份收敛（根因语义卡 A）——删 content_key 部分唯一索引，
     #      同 content 异三元组不再被唯一索引吞并。
     (62, _migrateV62TripleIdentity),
+    # v63：知识包登记表（AH-9 P3）——(tenant, pack, version) 唯一 + contentDigest。
+    (63, _migrateV63PackRegistry),
 ]
 
 _registered = False
