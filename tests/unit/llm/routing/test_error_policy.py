@@ -67,7 +67,11 @@ class TestRouteDecisionTable:
         assert is_fallback_eligible("Error: content policy violation detected") is False
 
     def test_insufficient_balance_stop(self):
-        assert is_fallback_eligible("Error code: 402 - insufficient balance, please top up") is False
+        # S0 契约变更（方案 §3）：402 余额类归 billing_cap 走 ROTATE_CREDENTIAL
+        # （可换同模型凭据），不再是 STOP；本用例改锁新语义，STOP 旧约退役。
+        err = "Error code: 402 - insufficient balance, please top up"
+        assert decideRoute(err) is RouteDecision.ROTATE_CREDENTIAL
+        assert is_fallback_eligible(err) is True
 
     def test_bad_request_stop(self):
         assert is_fallback_eligible("Error code: 400 - invalid parameter temperature") is False

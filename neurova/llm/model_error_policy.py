@@ -50,6 +50,99 @@ _CONTEXT_MARKERS = ("context length", "context_length", "maximum context",
 _SAFETY_MARKERS = ("content policy", "content_policy", "content safety",
                    "safety_filter", "moderation")
 
+_BILLING_CAP_MARKERS = (
+    "insufficient balance", "insufficient_balance", "insufficient quota",
+    "insufficient_quota", "insufficient credit", "insufficient credits",
+    "insufficient funds", "balance is insufficient", "balance exhausted",
+    "out of credit", "out of credits", "out of balance", "out of quota",
+    "payment required", "billing_error", "billing error", "credits_required",
+    "credits exhausted", "credits depleted", "run out of credits",
+    "run out of credit", "please top up", "top-up required",
+    "余额不足", "余额耗尽", "积分不足", "欠费", "请充值", "额度不足", "额度耗尽",
+)
+_CONCURRENT_MARKERS = (
+    "too many concurrent", "concurrent requests quota", "concurrent request limit",
+    "concurrency limit", "concurrent limit", "concurrent quota",
+    "并发已达上限", "并发请求数已达上限", "并发上限",
+)
+_QUOTA_EXHAUSTED_MARKERS = (
+    "account daily quota", "account quota", "account rate limit",
+    "daily quota", "usage limit reached", "usage_limit_reached",
+    "quota exhausted", "quota exceeded", "exceeded your current quota",
+    "insufficient_quota", "spending limit", "spending-limit", "spend limit",
+    "monthly spend limit", "monthly spending cap", "budget exceeded",
+    "budget has been exceeded", "budget_exceeded",
+    "free limit reached", "free-models-per-day", "free models per day",
+    "tokens per day", "requests per day", "reached today's",
+    "usage quota has been exhausted", "resource_exhausted",
+    "使用上限", "用量上限", "额度已用完", "额度已耗尽", "配额已耗尽", "配额已用完",
+    "限额将在", "已达到 5 小时", "已达到5小时",
+)
+_CN_TRANSIENT_CAP_MARKERS = ("每分钟", "并发", "速率", "频率")
+_CAPACITY_MARKERS = (
+    "overloaded", "service overloaded", "model capacity", "capacity exhausted",
+    "capacity exceeded", "no capacity", "high demand", "peak load",
+    " overloaded", "服务器过载", "模型容量不足",
+)
+_THROTTLE_MARKERS = (
+    "per minute", "per second", "tpm", "rpm", "tokens per minute",
+    "requests per minute", "rate limit exceeded", "too many tokens",
+    "endpointtpm", "endpointrpm", "throttling",
+    "速率", "频率过高", "过于频繁", "稍后重试", "稍后再试",
+)
+_ZERO_ALLOWANCE_RE = re.compile(r"x-ratelimit-limit-[a-z0-9-]+:\s*0(?![\d.])", re.I)
+
+
+def _error_headers(error) -> Optional[dict]:
+    for obj in (error, getattr(error, "response", None)):
+        headers = getattr(obj, "headers", None) if obj is not None else None
+        if isinstance(headers, dict):
+            return headers
+        get = getattr(headers, "get", None)
+        if callable(get):
+            try:
+                return {k: get(k) for k in ("x-ratelimit-limit-req-minute", "x-ratelimit-limit-requests", "x-ratelimit-limit-tokens")}
+            except Exception:
+                return None
+    return None
+
+
+def _has_zero_allowance(error, message: str) -> bool:
+    headers = _error_headers(error)
+    if headers:
+        for key, value in headers.items():
+            if str(key).lower().startswith("x-ratelimit-limit-") and str(value).strip() == "0":
+                return True
+    return _ZERO_ALLOWANCE_RE.search(message) is not None
+
+
+def classify_rate_limit_reason(error, status: Optional[int], message: str) -> Optional[str]:
+    """S0 限流子原因单源：quota/billing/concurrent/capacity/throttle。"""
+    if _has_zero_allowance(error, message):
+        return "quota_exhausted"
+    if any(m in message for m in _BILLING_CAP_MARKERS):
+        return "billing_cap"
+    if status == 402:
+        return "billing_cap"
+    if any(m in message for m in _CONCURRENT_MARKERS):
+        return "concurrent_cap"
+    if any(m in message for m in _QUOTA_EXHAUSTED_MARKERS):
+        if any(m in message for m in _CN_TRANSIENT_CAP_MARKERS) and "上限" in message and ("使用" in message or "用量" in message) and not any(m in message for m in ("额度已", "配额已", "余额不足", "限额将在")):
+            return "concurrent_cap" if "并发" in message else "throttle"
+        return "quota_exhausted"
+    if any(m in message for m in _CAPACITY_MARKERS):
+        return "capacity"
+    if any(m in message for m in _THROTTLE_MARKERS):
+        return "throttle"
+    if status == 429:
+        return "throttle"
+    if status in (503, 529):
+        return "capacity"
+    return None
+
+
+
+
 
 @dataclass(frozen=True)
 class ModelErrorDecision:
@@ -59,6 +152,7 @@ class ModelErrorDecision:
     status_code: Optional[int]
     retryable: bool
     fallback_eligible: bool
+    rate_limit_reason: Optional[str] = None
 
 
 def _extract_status_code(error: Union[BaseException, str]) -> Optional[int]:
@@ -91,8 +185,13 @@ def classify_model_error(error: Union[BaseException, str]) -> ModelErrorDecision
     """分类错误并判定可否重试 / 跨模型回退。"""
     status = _extract_status_code(error)
     message = str(error).lower()
+    rate_limit_reason = classify_rate_limit_reason(error, status, message)
 
-    if (
+    if rate_limit_reason == "concurrent_cap":
+        kind = "rate_limited"
+    elif rate_limit_reason in ("quota_exhausted", "billing_cap") and (status == 429 or status == 402 or _mentions_code(message, 429) or _mentions_code(message, 402)):
+        kind = "rate_limited"
+    elif (
         status in {401, 403}
         or _mentions_code(message, 401)
         or _mentions_code(message, 403)
@@ -121,6 +220,8 @@ def classify_model_error(error: Union[BaseException, str]) -> ModelErrorDecision
         kind = "unknown"
 
     retryable = kind in {"rate_limited", "transient"}
+    if rate_limit_reason in ("throttle", "concurrent_cap", "quota_exhausted", "billing_cap", "capacity"):
+        retryable = True
     # 回退资格语义表单源在 neurova.llm.routing.error_policy（R1）；此处延迟
     # 导入（打破包初始化环），保证两条消费路径读到同一张表（教义第 6 条）。
     from neurova.llm.routing.error_policy import FALLBACK_ELIGIBLE_KINDS
@@ -131,6 +232,7 @@ def classify_model_error(error: Union[BaseException, str]) -> ModelErrorDecision
         status_code=status,
         retryable=retryable,
         fallback_eligible=fallback_eligible,
+        rate_limit_reason=rate_limit_reason,
     )
 
 

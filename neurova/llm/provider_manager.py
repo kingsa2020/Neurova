@@ -202,6 +202,61 @@ class LoadBalancingStrategy(Enum):
 
 
 @dataclass
+class ProviderCredential:
+    """同服务商下的一条 API Key 凭据（S1 凭据池，方案 §4）。"""
+
+    credential_id: str
+    api_key: Optional[str] = None
+    encrypted_api_key: Optional[str] = None
+    label: str = ""
+    enabled: bool = True
+    priority: int = 0
+    weight: float = 1.0
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+
+    def __post_init__(self):
+        if not self.created_at:
+            self.created_at = datetime.now().isoformat()
+        if not self.updated_at:
+            self.updated_at = datetime.now().isoformat()
+        try:
+            self.weight = max(0.0, float(self.weight))
+        except (TypeError, ValueError):
+            self.weight = 1.0
+
+    @property
+    def maskedApiKey(self) -> str:
+        if not self.api_key:
+            return ""
+        if len(self.api_key) <= 8:
+            return "***"
+        return self.api_key[:4] + "***" + self.api_key[-4:]
+
+    def to_dict(self, encrypt: bool = False) -> Dict[str, Any]:
+        payload = asdict(self)
+        if encrypt and self.api_key:
+            payload["encrypted_api_key"] = encrypt_api_key(self.api_key)
+            payload["api_key"] = None
+        return payload
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any], decrypt: bool = False) -> "ProviderCredential":
+        fields_in = dict(data or {})
+        if decrypt and fields_in.get("encrypted_api_key"):
+            try:
+                fields_in["api_key"] = decrypt_api_key(fields_in["encrypted_api_key"])
+            except Exception as e:  # noqa: BLE001
+                logger.error("Failed to decrypt credential %s: %s", fields_in.get("credential_id"), e)
+        fields_in.pop("encrypted_api_key", None)
+        valid = {f.name for f in fields(cls)}
+        for key in list(fields_in):
+            if key not in valid:
+                fields_in.pop(key)
+        return cls(**fields_in)
+
+
+@dataclass
 class ProviderConfig:
     """服务商配置"""
 
@@ -212,6 +267,10 @@ class ProviderConfig:
     api_key: Optional[str] = None
     encrypted_api_key: Optional[str] = None
     api_key_prefix: str = ""
+    credentials: List[ProviderCredential] = field(default_factory=list)
+    owner_scope: str = "admin"
+    shared_globally: bool = False
+    shared_models: List[str] = field(default_factory=list)
     default_model: Optional[str] = None
     models: List[str] = field(default_factory=list)
     # 发现候选(与 models 分离):fetch 写入、merge 显式并入,持久化
@@ -264,6 +323,23 @@ class ProviderConfig:
             self.created_at = datetime.now().isoformat()
         if not self.updated_at:
             self.updated_at = datetime.now().isoformat()
+        if not self.credentials and self.api_key:
+            self.credentials = [ProviderCredential(credential_id="key-1", api_key=self.api_key, label="", enabled=True)]
+        self._syncLegacyApiKey()
+
+    def _syncLegacyApiKey(self) -> None:
+        for cred in self.credentials or []:
+            if cred.enabled:
+                self.api_key = cred.api_key
+                return
+        if self.credentials:
+            self.api_key = self.credentials[0].api_key
+
+    def firstEnabledCredential(self) -> Optional["ProviderCredential"]:
+        for cred in self.credentials or []:
+            if cred.enabled:
+                return cred
+        return self.credentials[0] if self.credentials else None
 
     def to_preset(self) -> "ModelPreset":
         """转换为 ModelPreset"""
@@ -280,11 +356,13 @@ class ProviderConfig:
         )
 
     def to_dict(self, encrypt: bool = False) -> Dict[str, Any]:
-        """转换为字典"""
+        """转换为字典（S1：凭据池为落盘事实源）"""
         configPayload = asdict(self)
-        if encrypt and self.api_key:
-            configPayload["encrypted_api_key"] = encrypt_api_key(self.api_key)
-            configPayload["api_key"] = None
+        if encrypt:
+            configPayload["credentials"] = [c.to_dict(encrypt=True) for c in (self.credentials or [])]
+            if self.api_key:
+                configPayload["encrypted_api_key"] = encrypt_api_key(self.api_key)
+                configPayload["api_key"] = None
         # 移除内部字段
         for key in [
             "health_status",
@@ -323,6 +401,14 @@ class ProviderConfig:
                     providerConfigFields.get("name", "unknown"),
                     e,
                 )
+        rawCreds = providerConfigFields.get("credentials")
+        if isinstance(rawCreds, list) and rawCreds:
+            providerConfigFields["credentials"] = [
+                ProviderCredential.from_dict(c, decrypt=decrypt) if isinstance(c, dict) else c
+                for c in rawCreds
+            ]
+        elif rawCreds is not None:
+            providerConfigFields.pop("credentials", None)
         # 移除不需要的字段
         providerConfigFields.pop("encrypted_api_key", None)
         # 未知字段容错:旧版本/外部工具写出的配置可能带已废弃字段
@@ -592,6 +678,8 @@ class LLMProviderManager(Module):
         weight: Optional[float] = None,
         embedding_model: Optional[str] = None,
         provider_type: Optional[str] = None,
+        shared_globally: Optional[bool] = None,
+        shared_models: Optional[List[str]] = None,
     ) -> bool:
         """更新服务商配置"""
         # 校验放在进锁之前：不认识键名就拒绝，既不半写配置也不碰磁盘。
@@ -619,6 +707,16 @@ class LLMProviderManager(Module):
             if provider_type is not None:
                 provider.provider = provider_type
             if api_key is not None:
+                _creds = getattr(provider, "credentials", None)
+                target = None
+                if _creds:
+                    target = next((c for c in _creds if getattr(c, "enabled", True)), _creds[0])
+                if target is None:
+                    if _creds is not None:
+                        target = ProviderCredential(credential_id="key-1", api_key=api_key)
+                        _creds.append(target)
+                else:
+                    target.api_key = api_key
                 provider.api_key = api_key
             if default_model is not None:
                 provider.default_model = default_model
@@ -651,6 +749,10 @@ class LLMProviderManager(Module):
             # D-R2：同优先级组内流量份额（负值钳 0；0=仅兜底）
             if weight is not None:
                 provider.weight = max(0.0, float(weight))
+            if shared_globally is not None:
+                provider.shared_globally = bool(shared_globally)
+            if shared_models is not None:
+                provider.shared_models = list(shared_models)
             # R11 收尾：服务商级嵌入模型声明（None=不改动；空串=清除回 None）
             if embedding_model is not None:
                 provider.embedding_model = str(embedding_model).strip() or None
@@ -668,6 +770,92 @@ class LLMProviderManager(Module):
 
         logger.info("Updated provider: %s", provider.name)
         return True
+
+    # ── S1 凭据池 CRUD ──────────────────────────────────────────────
+    def _invalidateCredentialInstance(self, provider_id: str, credential_id: Optional[str] = None) -> None:
+        with LLMProviderManager._PROVIDER_INSTANCES_LOCK:
+            instances = getattr(self, "_provider_instances", None)
+            if instances is None:
+                return
+            if credential_id is None:
+                for key in [k for k in instances if k == provider_id or k.startswith(provider_id + ":")]:
+                    instances.pop(key, None)
+            else:
+                instances.pop(f"{provider_id}:{credential_id}", None)
+                instances.pop(provider_id, None)
+
+    def add_credential(self, provider_id: str, api_key: Optional[str] = None,
+                       label: str = "", priority: int = 0, weight: float = 1.0) -> Optional[ProviderCredential]:
+        """给服务商池追加一条凭据并落盘；服务商不存在返回 None。"""
+        with self._config_lock:
+            provider = self._providers.get(provider_id)
+            if provider is None:
+                return None
+            used = {c.credential_id for c in provider.credentials}
+            n = 1
+            while f"key-{n}" in used:
+                n += 1
+            cred = ProviderCredential(
+                credential_id=f"key-{n}", api_key=api_key, label=label or "",
+                enabled=True, priority=int(priority or 0),
+                weight=max(0.0, float(weight if weight is not None else 1.0)),
+            )
+            provider.credentials.append(cred)
+            provider._syncLegacyApiKey()
+            provider.updated_at = datetime.now().isoformat()
+            self._save_config()
+        self._invalidateCredentialInstance(provider_id, cred.credential_id)
+        return cred
+
+    def update_credential(self, provider_id: str, credential_id: str,
+                          api_key: Optional[str] = None, label: Optional[str] = None,
+                          enabled: Optional[bool] = None, priority: Optional[int] = None,
+                          weight: Optional[float] = None) -> bool:
+        """更新一条凭据（None=不改；api_key 空=不改）。"""
+        with self._config_lock:
+            provider = self._providers.get(provider_id)
+            if provider is None:
+                return False
+            cred = next((c for c in provider.credentials if c.credential_id == credential_id), None)
+            if cred is None:
+                return False
+            if api_key:
+                cred.api_key = api_key
+            if label is not None:
+                cred.label = label
+            if enabled is not None:
+                cred.enabled = bool(enabled)
+            if priority is not None:
+                cred.priority = int(priority)
+            if weight is not None:
+                cred.weight = max(0.0, float(weight))
+            cred.updated_at = datetime.now().isoformat()
+            provider._syncLegacyApiKey()
+            provider.updated_at = datetime.now().isoformat()
+            self._save_config()
+        self._invalidateCredentialInstance(provider_id, credential_id)
+        return True
+
+    def remove_credential(self, provider_id: str, credential_id: str) -> bool:
+        """删除一条凭据；删最后一条启用凭据拒绝。"""
+        with self._config_lock:
+            provider = self._providers.get(provider_id)
+            if provider is None:
+                return False
+            cred = next((c for c in provider.credentials if c.credential_id == credential_id), None)
+            if cred is None:
+                return False
+            enabled_after = [c for c in provider.credentials if c.credential_id != credential_id and c.enabled]
+            if cred.enabled and not enabled_after:
+                logger.warning("Refuse removing last enabled credential %s/%s", provider_id, credential_id)
+                return False
+            provider.credentials = [c for c in provider.credentials if c.credential_id != credential_id]
+            provider._syncLegacyApiKey()
+            provider.updated_at = datetime.now().isoformat()
+            self._save_config()
+        self._invalidateCredentialInstance(provider_id, credential_id)
+        return True
+
 
     def rename_model_entry(
         self,
@@ -812,7 +1000,7 @@ class LLMProviderManager(Module):
 
     def get_provider_for_model(self, model: str) -> Optional[ProviderConfig]:
         """根据模型查找服务商"""
-        for provider in self.list_providers():
+        for provider in (providers if providers is not None else self.list_providers()):
             if model in provider.models or model == provider.default_model:
                 return provider
         return None
@@ -1140,7 +1328,7 @@ class LLMProviderManager(Module):
             is_free=is_free,
         )
 
-    def get_all_models(self) -> List[PydanticModelInfo]:
+    def get_all_models(self, providers: Optional[List[ProviderConfig]] = None) -> List[PydanticModelInfo]:
         """获取所有服务商的模型列表(聚合,携带模型元数据)
 
         兜底:元数据缺 capabilities/context_window/max_tokens 时,即时推断能力、
@@ -2064,7 +2252,7 @@ class LLMProviderManager(Module):
             logger.error("Failed to detect capabilities: %s", e)
             return {}
 
-    def _get_provider_instance(self, provider_id: str):
+    def _get_provider_instance(self, provider_id: str, credential_id: Optional[str] = None):
         """获取服务商实例(用于实际 API 调用),按 provider_id 缓存。
 
         注意:ProviderConfig 需拆解为实例构造参数 — 早期实现把配置对象
@@ -2074,11 +2262,22 @@ class LLMProviderManager(Module):
         if not provider:
             return None
 
+        cred = None
+        creds = getattr(provider, "credentials", None) or []
+        if credential_id:
+            cred = next((c for c in creds if getattr(c, "credential_id", None) == credential_id), None)
+        if cred is None and creds:
+            cred = next((c for c in creds if getattr(c, "enabled", True)), creds[0])
+        effective_key = (getattr(cred, "api_key", None) if cred is not None else getattr(provider, "api_key", None))
+        cred_id = cred.credential_id if cred is not None else ""
+        cache_key = f"{provider_id}:{cred_id}" if cred_id else provider_id
         with LLMProviderManager._PROVIDER_INSTANCES_LOCK:
             instances = getattr(self, "_provider_instances", None)
             if instances is None:
                 instances = self._provider_instances = {}
-            if provider_id in instances:
+            if cache_key in instances:
+                return instances[cache_key]
+            if not credential_id and provider_id in instances:
                 return instances[provider_id]
 
         def _build(cls):
@@ -2094,12 +2293,12 @@ class LLMProviderManager(Module):
                 return cls(
                     provider_id=provider.id,
                     provider_type=provider_type,
-                    api_key=provider.api_key or "",
+                    api_key=effective_key or "",
                     base_url=provider.base_url or "",
                 )
             return cls(
                 provider_id=provider.id,
-                api_key=provider.api_key or "",
+                api_key=effective_key or "",
                 base_url=provider.base_url or "",
             )
 
@@ -2131,7 +2330,7 @@ class LLMProviderManager(Module):
             instances = getattr(self, "_provider_instances", None)
             if instances is None:
                 instances = self._provider_instances = {}
-            instances[provider_id] = instance
+            instances[cache_key] = instance
         return instance
 
 
@@ -2213,6 +2412,53 @@ def get_provider_manager_for_user(current_user: Dict[str, Any]) -> LLMProviderMa
     if role == "admin" or not user_id:
         return get_provider_manager(scope="admin")
     return get_provider_manager(scope=f"user:{user_id}")
+
+
+def mergedProvidersForScope(own_manager, admin_manager=None):
+    """S3 合并解析：本租户私有优先 + 管理员已发布项只读叠加（方案 §7.3）。"""
+    import copy as _copy
+
+    def _list_of(mgr):
+        if mgr is None:
+            return []
+        if hasattr(mgr, "list_providers"):
+            return list(mgr.list_providers())
+        return list(getattr(mgr, "_providers", {}).values())
+
+    own_list = _list_of(own_manager)
+    seen = {p.id for p in own_list}
+    result = list(own_list)
+    if admin_manager is None:
+        try:
+            admin_manager = get_provider_manager(scope="admin")
+        except Exception:  # noqa: BLE001
+            admin_manager = None
+    if admin_manager is None or admin_manager is own_manager:
+        return result
+    for p in _list_of(admin_manager):
+        if p.id in seen:
+            continue
+        if not getattr(p, "shared_globally", False):
+            continue
+        proj = _copy.copy(p)
+        wanted = getattr(p, "shared_models", None) or []
+        if wanted:
+            proj.models = [m for m in (p.models or []) if m in wanted]
+            if p.default_model not in proj.models:
+                proj.default_model = proj.models[0] if proj.models else None
+        result.append(proj)
+    return result
+
+
+def scopeForUser(current_user) -> str:
+    """请求用户 → 归属作用域串（与 get_provider_manager_for_user 同口径）。"""
+    if not isinstance(current_user, dict):
+        return "admin"
+    role = (current_user.get("role") or "user").lower()
+    user_id = (current_user.get("user_id") or "").strip()
+    if role == "admin" or not user_id:
+        return "admin"
+    return f"user:{user_id}"
 
 
 def get_provider_manager(config_path: Optional[str] = None, scope: Optional[str] = None) -> LLMProviderManager:

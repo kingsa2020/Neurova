@@ -49,6 +49,11 @@ class ProviderInfo(BaseModel):
     # 旧配置缺属性时回退 1.0/None，存量行为不变）
     weight: float = 1.0
     embedding_model: Optional[str] = None
+    # S3：归属与发布位（shared_globally 项对选用方只读）
+    owner_scope: str = "admin"
+    shared_globally: bool = False
+    shared_models: List[str] = []
+    readonly_shared: bool = False
 
 
 def _providerWeight(value: Any) -> float:
@@ -100,6 +105,40 @@ class UpdateProviderRequest(BaseModel):
     weight: Optional[float] = Field(default=None, description="同优先级组内加权分流份额")
     # R11 收尾：服务商级嵌入模型声明（None=不改动；空串=清除）
     embedding_model: Optional[str] = Field(default=None, description="服务商级嵌入模型声明")
+    # S3 发布位（仅归属作用域可改；None=不改动）
+    shared_globally: Optional[bool] = Field(default=None, description="是否发布为全局共用（仅管理员归属可改）")
+    shared_models: Optional[List[str]] = Field(default=None, description="模型级发布清单（空=整条开放）")
+
+
+class CredentialInfo(BaseModel):
+    """S1 凭据读面（掩码，绝不回显明文；S2 增封禁剩余秒只读）"""
+
+    credential_id: str
+    label: str = ""
+    masked_api_key: str = ""
+    enabled: bool = True
+    priority: int = 0
+    weight: float = 1.0
+    blocked_remaining_seconds: Optional[float] = None
+
+
+class CreateCredentialRequest(BaseModel):
+    """新增凭据请求"""
+
+    api_key: str = Field(..., description="API Key 明文（仅写入，不回显）")
+    label: str = Field(default="", description="凭据标签")
+    priority: int = Field(default=0, description="池内优先级")
+    weight: float = Field(default=1.0, description="池内流量份额")
+
+
+class UpdateCredentialRequest(BaseModel):
+    """更新凭据请求（字段 None=不改；api_key 空=不改）"""
+
+    api_key: Optional[str] = Field(default=None, description="API Key 明文（空=不改）")
+    label: Optional[str] = Field(default=None, description="凭据标签")
+    enabled: Optional[bool] = Field(default=None, description="是否启用")
+    priority: Optional[int] = Field(default=None, description="池内优先级")
+    weight: Optional[float] = Field(default=None, description="池内流量份额")
 
 
 class ActivateModelRequest(BaseModel):
@@ -190,6 +229,68 @@ def _get_app_state_manager():
     return get_provider_manager()
 
 
+def _own_scope(current_user) -> str:
+    from neurova.llm.provider_manager import scopeForUser
+    return scopeForUser(current_user)
+
+
+def _merged_providers(current_user):
+    """S3 合并读面：本作用域 manager + 已发布项（只读投影）。"""
+    own = _get_provider_manager(current_user)
+    if own is None:
+        return []
+    own_scope = _own_scope(current_user) if isinstance(current_user, dict) else "admin"
+    if own_scope == "admin":
+        return own.list_providers()
+    try:
+        from neurova.llm.provider_manager import get_provider_manager, mergedProvidersForScope
+
+        return mergedProvidersForScope(own, get_provider_manager(scope="admin"))
+    except Exception:  # noqa: BLE001 — 合并失败回落私有表，不阻断列表
+        return own.list_providers()
+
+
+def _providerInfo(provider, provider_id: str = "", *, readonly_shared: bool = False, status: str = "unknown") -> ProviderInfo:
+    return ProviderInfo(
+        provider_id=getattr(provider, "id", provider_id) or provider_id,
+        name=getattr(provider, "name", "Unknown"),
+        provider_type=getattr(provider, "provider", ""),
+        base_url=getattr(provider, "base_url", ""),
+        is_active=getattr(provider, "enabled", False),
+        status=status if status != "unknown" else getattr(provider, "health_status", "unknown"),
+        models_count=len(getattr(provider, "models", []) or []),
+        api_key_configured=bool(getattr(provider, "api_key", None)),
+        weight=_providerWeight(getattr(provider, "weight", 1.0)),
+        embedding_model=_providerEmbeddingModel(getattr(provider, "embedding_model", None)),
+        owner_scope=getattr(provider, "owner_scope", "admin") or "admin",
+        shared_globally=bool(getattr(provider, "shared_globally", False)),
+        shared_models=list(getattr(provider, "shared_models", None) or []),
+        readonly_shared=bool(readonly_shared),
+    )
+
+
+def _providerOwnedBy(provider, scope: str) -> bool:
+    owner = getattr(provider, "owner_scope", None)
+    return owner == scope if owner else False
+
+
+def _guardSharedWrite(current_user, provider_id: str) -> None:
+    """S3 写闸：普通用户写非本作用域条目 → 403 点名。"""
+    own_scope = _own_scope(current_user) if isinstance(current_user, dict) else "admin"
+    if own_scope == "admin":
+        return
+    try:
+        from neurova.llm.provider_manager import get_provider_manager
+
+        target = get_provider_manager(scope="admin").get_provider(provider_id)
+    except Exception:  # noqa: BLE001
+        target = None
+    if target is not None and not _providerOwnedBy(target, own_scope):
+        raise HTTPException(
+            status_code=403,
+            detail=f"Provider '{provider_id}' is shared read-only and cannot be modified")
+
+
 @router.get("/scopes")
 async def list_provider_scopes(
     request: Request,
@@ -226,32 +327,14 @@ async def list_providers(request: Request, current_user: Dict[str, Any] = Depend
     _get_request_id(request)
 
     providers = []
-    provider_manager = _get_provider_manager(current_user)
-
-    if provider_manager:
-        try:
-            # 使用 list_providers() 方法（ProviderManager 的真实 API）
-            list_method = getattr(provider_manager, "list_providers", None) or \
-                          getattr(provider_manager, "get_all_providers", None)
-            if list_method:
-                all_providers = list_method()
-                for provider in all_providers:
-                    providers.append(
-                        ProviderInfo(
-                            provider_id=getattr(provider, "id", "unknown"),
-                            name=getattr(provider, "name", "Unknown"),
-                            provider_type=getattr(provider, "provider", ""),
-                            base_url=getattr(provider, "base_url", ""),
-                            is_active=getattr(provider, "enabled", False),
-                            status=getattr(provider, "health_status", "unknown"),
-                            models_count=len(getattr(provider, "models", [])),
-                            api_key_configured=bool(getattr(provider, "api_key", None)),
-                            weight=_providerWeight(getattr(provider, "weight", 1.0)),
-                            embedding_model=_providerEmbeddingModel(getattr(provider, "embedding_model", None)),
-                        )
-                    )
-        except Exception as e:
-            logger.warning("List providers error: %s", e)
+    try:
+        own_scope = _own_scope(current_user) if isinstance(current_user, dict) else "admin"
+        for provider in _merged_providers(current_user):
+            readonly = (own_scope != "admin" and not _providerOwnedBy(provider, own_scope)
+                        and bool(getattr(provider, "shared_globally", False)))
+            providers.append(_providerInfo(provider, readonly_shared=readonly))
+    except Exception as e:
+        logger.warning("List providers error: %s", e)
 
     return providers
 
@@ -321,21 +404,18 @@ async def get_provider(
         raise HTTPException(status_code=503, detail="Provider manager not available")
 
     try:
-        if hasattr(provider_manager, "get_provider"):
-            provider = provider_manager.get_provider(provider_id)
-            if provider:
-                return ProviderInfo(
-                    provider_id=getattr(provider, "id", provider_id),
-                    name=getattr(provider, "name", "Unknown"),
-                    provider_type=getattr(provider, "provider", ""),
-                    base_url=getattr(provider, "base_url", ""),
-                    is_active=getattr(provider, "enabled", False),
-                    status=getattr(provider, "health_status", "unknown"),
-                    models_count=len(getattr(provider, "models", [])),
-                    api_key_configured=bool(getattr(provider, "api_key", None)),
-                    weight=_providerWeight(getattr(provider, "weight", 1.0)),
-                    embedding_model=_providerEmbeddingModel(getattr(provider, "embedding_model", None)),
-                )
+        own_scope = _own_scope(current_user)
+        provider = provider_manager.get_provider(provider_id)
+        readonly = False
+        if provider is None and own_scope != "admin":
+            hit = next((p for p in _merged_providers(current_user) if p.id == provider_id), None)
+            if hit is not None:
+                provider = hit
+                readonly = not _providerOwnedBy(hit, own_scope)
+        if provider:
+            return _providerInfo(provider, provider_id, readonly_shared=readonly)
+    except HTTPException:
+        raise
     except Exception as e:
         logger.warning("Get provider error: %s", e)
 
@@ -405,6 +485,7 @@ async def update_provider(
     if not provider_manager:
         raise HTTPException(status_code=503, detail="Provider manager not available")
 
+    _guardSharedWrite(current_user, provider_id)
     try:
         # 处理 config 中的特殊指令
         config = body.config or {}
@@ -435,6 +516,11 @@ async def update_provider(
             # R11 收尾：embedding_model 显式转发（None=不改动；空串=清除）
             if body.embedding_model is not None:
                 update_kwargs["embedding_model"] = body.embedding_model
+            # S3 发布位显式转发（None=不改动；写闸门已在入口拒绝跨界写）
+            if body.shared_globally is not None:
+                update_kwargs["shared_globally"] = body.shared_globally
+            if body.shared_models is not None:
+                update_kwargs["shared_models"] = body.shared_models
 
             # 如果有 add_model 指令，先获取当前 models 再合并
             if add_model_id:
@@ -498,6 +584,7 @@ async def delete_provider(
 ):
     """删除服务商"""
     _get_request_id(request)
+    _guardSharedWrite(current_user, provider_id)
 
     provider_manager = _get_provider_manager(current_user)
     if not provider_manager:
@@ -515,6 +602,127 @@ async def delete_provider(
         raise HTTPException(status_code=500, detail=f"Failed to delete provider: {str(e)}")
 
     raise HTTPException(status_code=404, detail=f"Provider '{provider_id}' not found")
+
+
+# ── S1 凭据池子资源（同服务商多 API Key；作用域沿 _get_provider_manager）──
+def _credentialInfo(cred, provider_id: str = "") -> CredentialInfo:
+    masked = getattr(cred, "maskedApiKey", "") or ""
+    blocked_remaining = None
+    if provider_id:
+        try:
+            import time as _time
+
+            from neurova.llm.credentials.blocks import get_shared_block_store
+
+            until = get_shared_block_store().blockedUntilMs(
+                provider_id, getattr(cred, "credential_id", ""), "")
+            if until is not None:
+                remaining = (until - int(_time.time() * 1000)) / 1000.0
+                blocked_remaining = remaining if remaining > 0 else None
+        except Exception:  # noqa: BLE001 — 读面失败不阻断列表，剩余为未知
+            blocked_remaining = None
+    return CredentialInfo(
+        credential_id=getattr(cred, "credential_id", ""),
+        label=getattr(cred, "label", "") or "",
+        masked_api_key=masked,
+        enabled=bool(getattr(cred, "enabled", True)),
+        priority=int(getattr(cred, "priority", 0) or 0),
+        weight=float(getattr(cred, "weight", 1.0) or 0.0),
+        blocked_remaining_seconds=blocked_remaining,
+    )
+
+
+@router.get("/{provider_id}/credentials", response_model=List[CredentialInfo])
+async def list_credentials(
+    request: Request,
+    provider_id: str = Path(...),
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """列出服务商凭据池（掩码读面）"""
+    _get_request_id(request)
+    provider_manager = _get_provider_manager(current_user)
+    if not provider_manager:
+        raise HTTPException(status_code=503, detail="Provider manager not available")
+    provider = provider_manager.get_provider(provider_id)
+    if provider is None and _own_scope(current_user) != "admin":
+        provider = next((p for p in _merged_providers(current_user) if p.id == provider_id), None)
+    if not provider:
+        raise HTTPException(status_code=404, detail=f"Provider '{provider_id}' not found")
+    return [_credentialInfo(c, provider_id) for c in (getattr(provider, "credentials", None) or [])]
+
+
+@router.post("/{provider_id}/credentials", response_model=CredentialInfo)
+async def create_credential(
+    request: Request,
+    body: CreateCredentialRequest,
+    provider_id: str = Path(...),
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """新增一条凭据"""
+    _get_request_id(request)
+    provider_manager = _get_provider_manager(current_user)
+    if not provider_manager:
+        raise HTTPException(status_code=503, detail="Provider manager not available")
+    _guardSharedWrite(current_user, provider_id)
+    if not hasattr(provider_manager, "add_credential"):
+        raise HTTPException(status_code=404, detail=f"Provider '{provider_id}' not found")
+    cred = provider_manager.add_credential(
+        provider_id, api_key=body.api_key, label=body.label,
+        priority=body.priority, weight=body.weight)
+    if cred is None:
+        raise HTTPException(status_code=404, detail=f"Provider '{provider_id}' not found")
+    _refreshRuntimeProviderClients(provider_id)
+    return _credentialInfo(cred, provider_id)
+
+
+@router.put("/{provider_id}/credentials/{credential_id}", response_model=CredentialInfo)
+async def update_credential(
+    request: Request,
+    body: UpdateCredentialRequest,
+    provider_id: str = Path(...),
+    credential_id: str = Path(...),
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """更新一条凭据"""
+    _get_request_id(request)
+    provider_manager = _get_provider_manager(current_user)
+    if not provider_manager:
+        raise HTTPException(status_code=503, detail="Provider manager not available")
+    _guardSharedWrite(current_user, provider_id)
+    ok = provider_manager.update_credential(
+        provider_id, credential_id, api_key=body.api_key or None,
+        label=body.label, enabled=body.enabled,
+        priority=body.priority, weight=body.weight)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Credential not found")
+    _refreshRuntimeProviderClients(provider_id)
+    provider = provider_manager.get_provider(provider_id)
+    cred = next((c for c in (getattr(provider, "credentials", None) or [])
+                 if getattr(c, "credential_id", None) == credential_id), None)
+    if cred is None:
+        raise HTTPException(status_code=404, detail="Credential not found")
+    return _credentialInfo(cred, provider_id)
+
+
+@router.delete("/{provider_id}/credentials/{credential_id}")
+async def delete_credential(
+    request: Request,
+    provider_id: str = Path(...),
+    credential_id: str = Path(...),
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """删除一条凭据（删最后一条启用凭据被拒并点名）"""
+    _get_request_id(request)
+    provider_manager = _get_provider_manager(current_user)
+    if not provider_manager:
+        raise HTTPException(status_code=503, detail="Provider manager not available")
+    _guardSharedWrite(current_user, provider_id)
+    if not provider_manager.remove_credential(provider_id, credential_id):
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot remove: credential not found or it is the last enabled credential")
+    _refreshRuntimeProviderClients(provider_id)
+    return {"code": 0, "message": "Credential deleted"}
 
 
 @router.get("/{provider_id}/models/discover")

@@ -47,6 +47,11 @@ export interface Provider {
   weight?: number
   /** R11：服务商级嵌入模型声明（设置即启用远程向量通道） */
   embedding_model?: string
+  /** S3：管理员发布全局共用（只读选用） */
+  shared_globally?: boolean
+  shared_models?: string[]
+  readonly_shared?: boolean
+  owner_scope?: string
   description?: string
   config?: Record<string, unknown>
   headers?: Record<string, string>

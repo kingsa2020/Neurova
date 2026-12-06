@@ -12,11 +12,27 @@ export interface Provider {
   api_key?: string
   api_key_configured?: boolean
   enabled?: boolean
+  /** S3：管理员发布全局共用（只读选用，不可更改） */
+  shared_globally?: boolean
+  shared_models?: string[]
+  readonly_shared?: boolean
+  owner_scope?: string
   /** GET /providers 真实字段：启用态与最近健康检查结果（healthy/unhealthy/unknown） */
   is_active?: boolean
   status?: string
   models?: string[]
   config?: Record<string, unknown>
+}
+
+/** S1 凭据池条目（掩码读面，绝不回显明文；S2 增封禁剩余秒） */
+export interface ProviderCredential {
+  credential_id: string
+  label: string
+  masked_api_key: string
+  enabled: boolean
+  priority: number
+  weight: number
+  blocked_remaining_seconds?: number | null
 }
 
 export interface ActiveModel {
@@ -77,6 +93,34 @@ export function updateProvider(providerId: string, data: Record<string, unknown>
 /** Delete a provider. */
 export function deleteProvider(providerId: string) {
   return api.delete<null>(`${BASE}/${providerId}`)
+}
+
+/** S1 凭据池：列出（掩码）/ 新增 / 更新 / 删除。 */
+export function listCredentials(providerId: string) {
+  return api.get<ProviderCredential[]>(`${BASE}/${providerId}/credentials`)
+}
+
+export function createCredential(providerId: string, data: {
+  api_key: string
+  label?: string
+  priority?: number
+  weight?: number
+}) {
+  return api.post<ProviderCredential>(`${BASE}/${providerId}/credentials`, data)
+}
+
+export function updateCredential(providerId: string, credentialId: string, data: {
+  api_key?: string
+  label?: string
+  enabled?: boolean
+  priority?: number
+  weight?: number
+}) {
+  return api.put<ProviderCredential>(`${BASE}/${providerId}/credentials/${credentialId}`, data)
+}
+
+export function deleteCredential(providerId: string, credentialId: string) {
+  return api.delete<{ code: number; message: string }>(`${BASE}/${providerId}/credentials/${credentialId}`)
 }
 
 /** Get the currently active model. */
