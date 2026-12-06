@@ -1,12 +1,31 @@
-# AH-13 状态计划行载体与激活重校验（K2）立项 v3
+# AH-13 状态计划行载体与激活重校验（K2）立项 v4
 
-> **状态：草案 v3（2026-12-07，待评审；本文件不实施代码）。**
-> v1 → v2 经两轮三路只读评审：首轮 9 P0/31 P1；第二轮对 v2 新增 4 P0/26 P1
-> （语义/租户/实施三路）。本版逐项收口第二轮发现，重点修 due 过滤、提前实际化、
-> bitemporal、活动闭集、版本/复活守卫与激活 TOCTOU。
+> **状态：草案 v4（2026-12-07，待终审；本文件不实施代码）。**
+> v1 → v4 经三轮三路只读评审：首轮 9 P0/31 P1；第二轮 4 P0/26 P1；
+> 第三轮 1 P0/19 P1（语义/租户/实施三路）。本版收口第三轮残余：
+> K1 active-future 槽位、提前实际化、同槽竞态、activated 历史不变式、
+> TKG 请求级租户、全局审计最小字段、备份钩子与验收命令。
 > 来源：AH-11 v14 §5/§7/§9 K1b；主计划 §14.5 AH-13。
 
-## 0. 第二轮评审回执（v2 → v3）
+## 0. 第三轮终审回执（v3 → v4）
+
+| 发现 | 处置 |
+|---|---|
+| K1 active-future 行未纳入槽位/预检，仍可静默折回或与 planned 同槽 | 精确目标分类新增 `legacy_pending`（active 但非 current-effective → 4xx）；同槽 pending 判定包含 planned 与 legacy future；overdue 只按同槽多 current 行识别；新增 `adopt` 专用处置 |
+| 提前实际化 4xx 后无合法落点 | 非未来 has_state 精确命中 planned → **提前激活**（锁内重校验+CAS+supersede）；D-27 off 则 4xx `state_plan_pending_resolve` |
+| 同槽唯一索引冲突按完整三元组回读，无法产出 4xx | 改用专用 `insertPlannedFact`：分别识别精确三元组/同槽唯一冲突，返回既有 plan/4xx；`promote` 捕获唯一冲突转 409 |
+| activate/activate 并发第二个会走 reject 分支 | 非 planned 一律幂等 0/409，不进入 reject；只有仍 planned 且窗口非法才 reject |
+| activated 历史与 status 不变式矛盾 | 不变式只保留 `planned ⇔ planned`；activated 是历史，之后可被 supersede/expire，不要求仍 active |
+| `activeStateFacts` 同时做重校验/旧值清理 | 拆 `currentStateFacts`（currentFactWhere）与 `activeStateRows`（status='active'，含 legacy future） |
+| pack export 仍导 has_state，importer 全拒导致 roundtrip 断裂 | export 跳过 has_state 并计 `hasStateSkipped`，同步 inventory/digest/测试 |
+| TKG bindTenant 共享实例串租户，add_fact 无 tenant | 改为请求级 ContextVar（扩展 memory scope），`add_fact` 传 tenantId+strictTenant，全部 TKG 读写带 tenant |
+| 全局审计跨租户可读 fact_id/tenant | 全局审计只留 action/user/resource_type；fact_id/tenant/reason 只进目标租户 activity |
+| 验收命令缺失、bitemporal 路由不存在 | 每格给 pytest 节点；live 改用 `POST /api/v1/knowledge/search` 的 as_of/known_at |
+| v64 备份“强制”无钩子 | `KnowledgeFactStore._ensureSchema` 在 v64 前调 `backupBeforeV64`（sqlite backup，失败抛错阻止启动） |
+| 批 2+3 仍缺 reject/list，运维单元不安全 | 批 2+3+reject/list 同批；批 4 只 TKG/MCP/租户收口 |
+| 跨进程 writer 可插队 | v1 明确同进程/单写者部署保证；跨进程需另卡 `BEGIN IMMEDIATE`/expected-current CAS |
+
+## 0.1 第二轮评审回执（v2 → v3）
 
 | 发现 | 处置 |
 |---|---|
@@ -16,7 +35,7 @@
 | `factsBitemporal(asOf/knownAt)` 泄漏 planned；MCP 行号指错 | 在 `factsBitemporal` 单一入口排除 planned；knownAt 用 `state_plan_activated_at` 作为计划行事务时间；更正 `ontology_derive`/`ontology_compute` 行号 |
 | `reject` 用 retracted 可被 `reviveRetracted` 复活为 active+rejected | 生命周期入口（retract/revive/rollback）对 `state_plan_status != ''` 加守卫；拒绝终局 |
 | 重校验与 CAS 两次加锁，writer 可插队 | 重读 current+重校验+CAS+supersede 全部放进同一 `batchScope`/store 锁 |
-| 激活旧值查询 `factsForSubject` 无 tenant/agent | 新增 `activeStateFacts(agent,tenant,subject,predicate)`；激活与 `_supersedeStateTransition` 共用 |
+| 激活旧值查询 `factsForSubject` 无 tenant/agent | v4 拆 `currentStateFacts`/`activeStateRows` 并带 tenant/agent；激活与 `_supersedeStateTransition` 共用 |
 | planned 跳过冲突判官，激活不重跑冲突 | 激活显式记 `conflictJudgement=skipped_state_plan_activation`，不假装跑过；推导照跑 |
 | `detect(effectiveOnly)` 默认语义会打红 temporal 测试/断 record skip 审计 | `detect` 默认 `effectiveOnly=False`；仅 TKG 诊断传 True；`_record` 保留现有后过滤 |
 | activity kind 是闭集，新增 kind 未登记会先落库后抛错 | `lineage.ACTIVITY_KINDS` 增四个 kind；计划创建仍在校验后落库 |
@@ -26,7 +45,7 @@
 | metric 自由文本 label 无界/泄文本 | 指标只用固定枚举 `manual/window_expired/illegal_transition/machine_missing/guard_missing/lifecycle_invalid` |
 | pack_import 只拒 future has_state，current has_state 仍 bypass | 改为**所有 has_state** 导入显式拒收 |
 | promote/详情缺租户与 CAS | promote 条件 UPDATE + 同槽/窗口/状态机检查；详情/候选跨租户 404 |
-| TKG 只有参数没有 tenant 来源 | TKGModule `bindTenant`，manager/HTTP 从登录态透传 |
+| TKG 只有参数没有 tenant 来源 | 请求级 ContextVar + `add_fact` 显式 tenant（v4 已按终审改为非共享 bindTenant） |
 | 存量 K1 active 未来行到期后候选消失 | 候选视图分 `upcoming/overdue`；overdue 只告警/人工，不自动改 |
 | 批 2 创建 planned 但批 3 才激活，不能独立部署 | 批 2+3 必须同批上线，或批 2 用关闭计划创建的临时开关（不新增 D 系） |
 | `admitBatch` savepoint 会回滚激活但指标已加 | sweep 在 per-item savepoint 外；指标事务后置或接受 overcount 并写明 |
@@ -88,7 +107,9 @@ due 查询、精确目标折回、bitemporal、版本/复活、活动闭集与�
 - 新增 `state_plan_reason TEXT NOT NULL DEFAULT ''`；
 - 新增 `state_plan_activated_at TEXT NOT NULL DEFAULT ''`（knownAt 事务时间）；
 - 不变式：`status='planned'` ⇔ `state_plan_status='planned'`；
-  activated ⇒ `status='active'`；rejected ⇒ `status='retracted'`；
+  激活提交时 status 置 active；之后可被普通生命周期改成 superseded/expired，
+  `state_plan_status='activated'` 仅作历史（**不要求**当前仍 active）；
+  rejected ⇒ 提交时 status='retracted'，之后同样允许普通生命周期；
 - `currentFactWhere` 仍只认 `status='active'`，**不读** plan_status（可见性单源）。
 
 v64 迁移（callable，`PRAGMA table_info` 判列；`foundation_schema._STEPS` 注册）：
@@ -96,46 +117,62 @@ v64 迁移（callable，`PRAGMA table_info` 判列；`foundation_schema._STEPS` 
 - 三列 `NOT NULL DEFAULT ''`；
 - 部分唯一索引
   `ux_fact_planned_slot(tenant_id, agent_id, subject_key, predicate_term_id)
-   WHERE status='planned'`（同槽至多一个 pending，存储层保证）；
+   WHERE status='planned'`（同槽至多一个 planned，存储层保证）；
 - 部分索引 `idx_fact_state_plan_due(tenant_id, agent_id, valid_from)
    WHERE status='planned'`；
-- 迁移前强制备份 `knowledge_facts.pre_v64.<date>.db`（`scripts/backup_knowledge_db.py`，
-  备份失败不得启动）；旧二进制打开 v64 触发 `SchemaVersionError`，回滚=停服恢复
-  备份+旧二进制，不做原地降级。
+- 迁移前备份：`KnowledgeFactStore._ensureSchema` 在应用 v64 之前调
+  `backupBeforeV64(dbPath)`（sqlite backup API 写
+  `knowledge_facts.pre_v64.<date>.db`；失败抛错阻止启动）；旧二进制打开 v64 触发
+  `SchemaVersionError`，回滚=停服恢复备份+旧二进制，不做原地降级。
 
-**存量 K1 行**：不自动回填。`GET /ontology/state-plans?candidates=true` 分
-`upcoming`（`valid_from>now`）与 `overdue`（`valid_from<=now`）；overdue 只
-告警/人工处置，不静默改；upcoming 可 `promote` 转 planned。存量 overdue 的
-active 未来 has_state 仍可能已进入当前读面，登记为已知限制并要求运维巡检。
+**pending 槽位定义**：`status='planned'` **或** K1 legacy
+`status='active' AND valid_from>now`（无 plan 标记）。存储层唯一索引只约束
+planned；legacy 由写入预检/锁内检查覆盖，v64 不回填。
+
+**存量 K1 行**：不自动回填。`GET /ontology/state-plans?candidates=true`：
+- `upcoming`：`status='active' AND valid_from>now` 且同槽无 planned，
+  可 `promote` 转 planned；
+- `overdue`：**同槽存在 ≥2 条 current-effective active has_state**（真正的双活），
+  只列诊断，不把健康单条当前状态误报；提供 `adopt` 专用操作（锁内重校验后
+  把较新行标 activated 并 supersede 旧行；失败 409 无写入）；
+- 单条 `valid_from<=now` 的健康当前状态不是候选。
 
 ### 3.2 计划创建（D13-2=A）
 
 在 `admission.admit()` 中分两段，**不得提前落库**：
 
-1. **主体消解后、内容判重/本体校验前**：跑 subject 级 due sweep；判定是否
-   plan intent（`has_state` + `valid_from>now` + 主体挂启用状态机 + D-27 on +
-   非 pack_import）；做同槽/精确目标预检；只判定不 INSERT；
-2. 通过 `_checkVerifiability`、ontology、SHACL、窗口判定后，才
-   `upsertFact(..., initialStatus='planned')`（同一 store 写事务）；随后
-   `_attachLineage` 活动 kind=`state_plan_created`；
-3. 预检规则：
-   - 同槽已有 planned（含不同 object）→ 4xx `state_plan_already_pending`；
-   - 非未来 `has_state` 精确命中 planned → 4xx `state_plan_target_pending`
-     （不能静默折回；用户先 activate/reject）；
-   - 精确目标 active 且当前有效 → 普通 dedupe；
-   - 精确目标 active 但窗口已过 / non-active → 4xx
-     `state_plan_target_not_replannable`（D13-6 终局）；
-   - 其他 content/triple 折回命中 planned → 4xx（不吞写）；
-4. `upsertFact` 的 IntegrityError 竞态：回读 winner，只有 winner 为 planned 才
-   回 `state_plan_created`；winner 为 active/其他 → 4xx `state_plan_target_raced`，
-   不虚报计划；
-5. `_judgeConflicts`/`_derive`/`_supersedeStateTransition` 对 planned 跳过；
+1. **主体消解后、内容判重/本体校验前**：跑 subject 级 due sweep；判定 plan intent
+   （`has_state` + `valid_from>now` + 主体挂启用状态机 + D-27 on + 非 pack_import）；
+   做同槽/精确目标预检；只判定不 INSERT；
+2. 通过 `_checkVerifiability`、ontology、SHACL、窗口判定后，才在
+   `store.batchScope()` 内调专用 `insertPlannedFact(...)` + `_attachLineage`
+   （kind=`state_plan_created`），同一事务；不使用通用 `upsertFact`；
+3. 精确目标分类（`findFactByTriple`，含 status/窗口）：
+   - 无行 → 可新建 planned；
+   - `status='planned'` 且同目标：
+     - 请求 non-future（提前实际化）→ **提前激活**路径（见 §3.3）：锁内
+       重校验→CAS active→supersede；失败 4xx `state_plan_early_activation_failed`；
+     - 请求 future → 幂等返回既有 plan（同目标）；
+   - `status='active'` 且 current-effective → 普通 dedupe；
+   - `status='active'` 但非 current-effective（`valid_from>now` legacy 或窗口已过）
+     → 4xx `state_plan_target_legacy_pending`（先 promote/adopt/reject，不静默折回）；
+   - 其他 non-active → 4xx `state_plan_target_not_replannable`（D13-6）；
+4. 同槽预检：`status='planned'` **或** legacy `status='active' AND valid_from>now`
+   已有 → 4xx `state_plan_already_pending`（含不同 object；
+   `ux_fact_planned_slot` 只挡 planned 竞态，legacy 由锁内预检补）；
+5. 竞态：`insertPlannedFact` 分别捕获精确三元组/`ux_fact_planned_slot` 冲突
+   （同槽检查排除当前精确目标自身）：
+   同目标 planned → 幂等返回；同槽其他目标 → 4xx `state_plan_slot_raced`
+   （带 winner id）；不得按完整三元组空查后重新抛 500；
+6. `_judgeConflicts`/`_derive`/`_supersedeStateTransition` 对 planned 跳过；
    回执 `segmentsApplied` 带 `state_transition_deferred`+`state_plan_created`；
-6. D-27 off：不创建 planned，保持 K1 旧行为；存量 planned 继续 pending，
-   sweep no-op，需显式 activate/reject；
-7. `pack_import`：预检拒收**所有** `predicate='has_state'` 事实（4xx
-   `state_plan_import_unsupported`），因为该 profile 无状态机校验/supersede；
-8. `graph_backend.writeTriple` 若用于生产未来 has_state，同样拒收或改走本入口；
+7. D-27 off：不创建 planned；若精确命中存量 planned → 4xx
+   `state_plan_pending_resolve`（要求先 activate/reject），不静默折回/不提前激活；
+   存量 planned 由 sweep no-op；
+8. `pack_import`：预检拒收**所有** `predicate='has_state'` 事实（4xx
+   `state_plan_import_unsupported`）；`pack_export` 同步跳过 has_state 并计
+   `stats.hasStateSkipped`，更新 inventory/digest/roundtrip 测试；
+9. `graph_backend.writeTriple` 若用于生产未来 has_state，同样拒收或改走本入口；
    当前仅测试/rebuild 用，登记 R5。
 
 ### 3.3 到期激活（D13-3=A）
@@ -147,51 +184,67 @@ active 未来 has_state 仍可能已进入当前读面，登记为已知限制�
 - `requireTenant(tenantId)`、agent 非空；写触达传 subjectKey，admin 端点可全 agent；
 - 查询 **仅 due**：`status='planned' AND valid_from<=now AND tenant/agent`
   （未到期不查、不 reject）；
-- 按 `(valid_from, recorded_at, rowid)` 排序；同槽唯一索引保证至多一条；
-- 每条 `activateStatePlan`：
-  1. `with store.batchScope():`（锁沿整段持有）；
-  2. 读 plan 行；**前置**：tenant/agent 匹配、`status='planned'`、
-     `valid_from<=now`、`valid_until` 空或 `>now`；不满足 → `rejectStatePlan`；
-  3. 以 tenant/agent/subject/predicate 读 active 当前状态（排除自身），
-     复用公共 `evaluateStateTransition`（states/transition/guard）；machine 缺失/
+- 按 `(valid_from, recorded_at, rowid)` 排序；同槽唯一索引保证至多一条 planned；
+- 每条 `activateStatePlan(..., early=False)`：
+  1. `with store.batchScope():`（同进程锁沿整段持有）；
+  2. 读 plan 行：
+     - tenant/agent 不符 → 404/空；
+     - `status='planned'` 才继续；
+     - 已 `active/activated` → **幂等 0/409**（绝不进 reject）；
+     - 其它 non-active → 409 `state_plan_not_pending`；
+     - `valid_from>now`（非 early）→ skip；`valid_until` 已过 → reject
+       `window_expired`；
+  3. 用 `currentStateFacts(agent,tenant,subject,predicate)`（`currentFactWhere`）
+     取当前状态（排除自身），复用公共 `evaluateStateTransition`；machine 缺失/
      停用显式 `machine_missing`；
-  4. 失败 → `rejectStatePlan`（CAS `status='planned'` → `retracted` + plan rejected +
-     reason + retracted_at + 版本 + `state_plan_rejected` 活动）；
+  4. 失败 → `rejectStatePlan`（CAS planned→retracted + plan rejected + reason +
+     retracted_at + 版本 + `state_plan_rejected` 活动）；
   5. 通过 → CAS
      `UPDATE ... SET status='active', state_plan_status='activated',
       state_plan_activated_at=? WHERE fact_id=? AND status='planned'
-      AND state_plan_status='planned'`；rowcount=0 → 409/幂等空；
-     对同 tenant/agent/subject 所有 active `has_state` 旧行（排除新行）
-     走 `activeStateFacts`+`supersede`；写版本/活动/指标；
-  6. `conflictJudgement="skipped_state_plan_activation"` 显式写入 activity；
+      AND state_plan_status='planned'`；rowcount=0 → 0/409；
+     用 `activeStateRows(agent,tenant,subject,predicate)`（`status='active'`，
+     含 legacy future，排除新行）逐条 `supersede`；写版本/活动/指标；
+  6. `conflictJudgement="skipped_state_plan_activation"` 显式写 activity；
      推导在事务提交后经既有 admission gate 重跑（失败记 `derivation=failed`，
-     不回滚激活；含 `_deriveState.inside` 时记 skipped，不冒充成功）；
+     不回滚激活；`_deriveState.inside` 时记 skipped，不冒充成功）；
+- **提前实际化**：`activateStatePlan(..., early=True)` 用于 §3.2 的 non-future
+  同目标写；在锁内把 `valid_from` 改为请求时刻（或当前时刻）后走同一重校验/
+  CAS/supersede；失败 4xx `state_plan_early_activation_failed`，不吞原写；
 - 返回逐条 `{fact_id,status,reason,derivation}`；无 due 返回 `[]`。
 
-**并发/事务**：重校验与 CAS 在同一 `batchScope`/锁内，writer 无法插队；
-activate/reject 均 CAS；`admitBatch` 的 per-item savepoint 外先跑 sweep，
-避免某项失败回滚激活（指标可事务后置，接受 overcount 并写明）。
+**并发/事务**：同进程内重校验+CAS+supersede 在 `batchScope`/RLock 内，writer
+不能插队；v1 仅承诺单进程单写者部署。跨进程写者需另卡（`BEGIN IMMEDIATE` 或
+expected-current CAS），本卡不宣称跨进程原子。activate/reject 均 CAS；
+`admitBatch` per-item savepoint 外先跑 sweep，避免某项失败回滚激活
+（指标事务后置，接受 overcount 并写明）。
 
 **触发**：`admission.admit()` 主体消解后（subject 级）；`admitBatch` 批前
 （agent 级）；`POST /ontology/state-plans/activate`（admin，agent_id 必填，
 仅登录租户）。不做后台调度；无触达时保持 planned，当前读旧值。
 
-### 3.4 拒绝/列表/提升（D13-4=A）
+### 3.4 拒绝/列表/提升/存量处置（D13-4=A）
 
 - `POST /ontology/state-plans/{fact_id}/reject`（admin，仅登录租户）：
-  先取 fact；不存在或 tenant/agent 不符 → 404（先于状态判断，避免泄露）；
-  非 planned → 409；reason 必填 ≤200；`rejectStatePlan` 单事务；
-  全局审计只写 fact_id/tenant/actor/action，不写自由文本；
+  先取 fact；不存在或 tenant/agent 不符 → 404（先于状态判断）；
+  非 planned → 409；`reason` 必填 ≤200、`reasonCategory` ∈
+  `manual/window_expired/illegal_transition/machine_missing/guard_missing/lifecycle_invalid`；
+  `rejectStatePlan` 单事务（CAS planned→retracted + plan rejected + reason + 版本 + 活动）；
+  **全局 security 审计只写 action/user/resource_type，不写 fact_id/tenant/reason**；
+  fact_id/tenant/reason 只落目标租户 activity；
 - `GET /ontology/state-plans`（admin）：tenant 登录态、agent 可选；
-  status/due/upcoming/overdue 过滤；候选/详情最小字段；
-  跨租户 fact_id 详情 404；
+  `status=planned|activated|rejected` 与 `candidates=upcoming|overdue` 过滤；
+  `overdue` 仅列同槽 ≥2 条 current-effective active has_state 的双活；
+  跨租户 fact_id 详情 404；返回最小字段（fact_id/status/valid_from/reason）；
 - `POST /ontology/state-plans/{fact_id}/promote`（admin）：
-  条件 UPDATE：`tenant/agent` 匹配、`status='active'`、`predicate='has_state'`、
-  `valid_from>now`、机器启用、同槽无 planned、窗口未过；
-  CAS 成功才转 `status='planned'`+`state_plan_status='planned'`+版本/活动；
-  rowcount=0 → 409；
+  条件 UPDATE：tenant/agent、`status='active'`、has_state、`valid_from>now`、
+  机器启用、同槽无 planned/legacy future、窗口未过；CAS 成功才转 planned；
+  `ux_fact_planned_slot` 冲突/rowcount=0 → 409；
+- `POST /ontology/state-plans/{fact_id}/adopt`（admin，仅 overdue 双活）：
+  锁内按 `currentStateFacts` 重校验较新 legacy 行 → 成功则标 activated+
+  `activated_at` 并 supersede 旧行；失败 409 无写入；不是普通 promote；
 - rejected 为终局：`reviveRetracted`/`rollback`/通用 `retract` 对
-  `state_plan_status != ''` 行拒绝（ValueError/409），只允许专用入口。
+  `state_plan_status != ''` 行拒绝；plan 行只允许专用入口。
 
 ### 3.5 读面与租户（D13-5=A）
 
@@ -201,15 +254,16 @@ activate/reject 均 CAS；`admitBatch` 的 per-item savepoint 外先跑 sweep，
 | `factsBitemporal` | 单一入口加 `includePlanned=False`，默认只保留 `state_plan_status IN ('','activated')`（planned/rejected 不出现）；knownAt 的计划行事务时间用 `COALESCE(NULLIF(state_plan_activated_at,''), recorded_at)`；REST search/as_of、MCP query、function selector 自动覆盖 |
 | `currentState` | `tenantId` 改必填 keyword + `requireTenant`；SQL 加 tenant |
 | `activeFactsForPredicate` | `tenantId` 必填 keyword + `requireTenant`；更新 5 处生产调用（validation 3/shapes 1/action_runtime 1）+ 测试 |
-| `factsForSubject` | 激活/`_supersedeStateTransition` 改走新 `activeStateFacts(agent,tenant,subject,predicate)`；`factsForSubject` 本身补 tenant 可选并用于内部时显式传 |
+| `factsForSubject` | 拆 `currentStateFacts`（currentFactWhere，重校验）与 `activeStateRows`（status='active'，含 legacy future，旧值清理）；激活/`_supersedeStateTransition` 均带 tenant/agent；`factsForSubject` 本身补 tenant 可选 |
 | `subjectType/assertedTypesOf/_subjectHasMachine` | 加 tenant 参数；状态机/验证路径显式传；不靠 subject_key 哈希隐式隔离 |
 | `validation._stateTransitionFindings` | 抽出公共 `evaluateStateTransition`；写入/激活共用；结构守卫禁第二份 transitions/guard |
-| TKG | `TKGModule.bindTenant`；`detect_conflicts(tenantId)`；`detect(effectiveOnly=False)` 默认不变，仅诊断传 True 在候选进分组前过滤；query/stats/history/retracted 全带 tenant/agent；manager/HTTP 从登录态透传 |
+| TKG | **不绑定实例**：扩展 `manager_scope._tenant_var` 请求级 ContextVar，`set_request_scope(...,tenantId=...)`；`TKGModule.add_fact` 传 `AdmissionRequest(tenantId, strictTenant=True)`；`detect_conflicts/query/history/stats/retracted/_entityKeys` 全读 `effective_tenant_id()`；`detect(effectiveOnly=False)` 默认不变，仅诊断传 True；manager/HTTP 从登录态注入 |
 | MCP | `ontology_state` 经 currentState；`ontology_derive` 改 `currentFactWhere`；`ontology_compute`/`ontology_query` 的 asOf 经 `factsBitemporal`（已排除 planned） |
-| pack_import | 拒所有 has_state；`_baseline` 精确命中 planned 当冲突/4xx，不静默 dedupe |
+| pack_import/export | import 拒所有 has_state；export 跳过 has_state 并计 `hasStateSkipped`，inventory/digest 同步；`_baseline` 精确命中 planned 当冲突/4xx，不静默 dedupe |
 | graph_backend.writeTriple | 未来 has_state 拒收或改走 gate；当前测试/rebuild 用，登记 |
 | bulk/enterprise | 经 gate；A/B 纳入 bulk/enterprise 文件；确认无 profile 跳过 |
-| 版本/复活 | `_VERSION_RESTORE_FIELDS` 加三列；旧快照缺列按 `''` 归一；plan 行 rollback/revive 拒绝；`retract` 对 plan 行拒绝 |
+| 版本/复活 | `_VERSION_RESTORE_FIELDS` 加三列；旧快照缺列按 `''` 归一；plan 行 rollback/revive 拒绝；`retract` 对 plan 行拒绝；activated 可被普通生命周期 supersede/expire（历史值） |
+| 审计 | 全局 security 审计只留 action/user/resource_type；fact_id/tenant/reason 只进目标租户 activity，避免跨租户可读 |
 | `fillValidityWindow` | 不改；planned `valid_from` 插入时写定，不靠补窗 |
 
 ### 3.6 指标/活动
@@ -239,8 +293,9 @@ activate/reject 均 CAS；`admitBatch` 的 per-item savepoint 外先跑 sweep，
 
 ## 5. 红绿灯（14 格，先红后绿）
 
-落点固定 `tests/unit/knowledge/test_statePlanActivation.py`（新增）；每格给
-`pytest` 命令与断言。
+落点固定 `tests/unit/knowledge/test_statePlanActivation.py`（新增）。每格命令：
+`.venv/Scripts/python.exe -m pytest tests/unit/knowledge/test_statePlanActivation.py::<testName> -q`
+（红灯先跑，保留失败原文；转绿后同节点复跑）。
 
 1. `test_planCarrierPersists`：建 term/type/启用状态机 → 写未来 has_state；
    断言 `status='planned'`、plan_status planned、valid_from 未来、活动
@@ -258,9 +313,12 @@ activate/reject 均 CAS；`admitBatch` 的 per-item savepoint 外先跑 sweep，
    最终 shipped current；同槽第二条 pending 创建 4xx。
 7. `test_planRejectAndLifecycleGuards`：planned→retracted+rejected+reason；
    rollback/revive/retract 被拒；跨租户/不存在 404，非 planned 409。
-8. `test_tenantIsolationExplicit`：直接造同 subject_key、不同 tenant 的 fact；
-   currentState(tenantB,keyA) 空、activeFacts(tenantB,keyA) 空；
-   B 激活不 supersede A 的 has_state；非 admin 403。
+8. `test_tenantIsolationExplicit`：拆三格——
+   8a 只造 A 租户 fact(keyK)，`currentState(tenantB,keyK)`/`activeFacts(tenantB,keyK)`
+   为空、A 非空；
+   8b store 级直接造同 keyK、不同 tenant 的两条 fact，`activeStateRows(tenantB,keyK)`
+   只回 B 行，A 状态不变；
+   8c 全链路 A/B 各用自己 subject_key，B 激活不 supersede A；非 admin 403。
 9. `test_tkgEffectiveOnly`：detect 默认仍产 temporal；TKG 诊断传 effectiveOnly
    后当前 A+普通未来 B+查询 C 中 B 不进分组；candidateFacts 仍含普通 future/expired，
    但 planned 不在候选（计划态由 status 排除）。
@@ -274,6 +332,12 @@ activate/reject 均 CAS；`admitBatch` 的 per-item savepoint 外先跑 sweep，
     `state_plan_import_unsupported`，零新增。
 14. `test_v64MigrationAndVersionRestore`：fresh/reopen/user_version=64；迁移
     重放不重复列；旧二进制 SchemaVersionError；旧快照缺列归一；rollback plan 行拒。
+15. `test_k1LegacyActiveFuture`：造 K1 `active+valid_from>now` 精确目标 → 4xx
+    `state_plan_target_legacy_pending`；同槽不同目标 → `already_pending`；
+    overdue 双活仅由同槽 ≥2 current 行识别，`adopt` 成功后旧行 superseded。
+16. `test_earlyActivationAndOff`：non-future 同目标命中 planned → 提前激活
+    （valid_from 改 now、CAS active、旧值 superseded）；D-27 off 下同场景 4xx
+    `state_plan_pending_resolve`，不静默折回。
 
 ## 6. A/B 面（精确文件）
 
@@ -289,7 +353,8 @@ activate/reject 均 CAS；`admitBatch` 的 per-item savepoint 外先跑 sweep，
 `test_tenant_isolation.py`、`test_bulkLoad.py`、
 `test_enterpriseInitialBulkLoad.py`、`test_enterpriseIngestAdmission.py`、
 `test_knowledgePackExport.py`、`test_knowledgePackImport.py`、
-`test_fact_store_foundation.py`（版本钉值改 64/latest_version）。
+`test_fact_store_foundation.py`（版本钉值改 64/latest_version）、
+`test_statePlanActivation.py`（本卡新增）。
 逐文件跑基线/改后，失败集合零新增；预存失败如实列。
 
 ## 7. live-verify（可执行模板）
@@ -300,8 +365,9 @@ activate/reject 均 CAS；`admitBatch` 的 per-item savepoint 外先跑 sweep，
 1. 建 term/type/状态机/主体；写未来 has_state → 200
    `segments_applied` 含 deferred+state_plan_created；sqlite 断言
    `status='planned'`、`state_plan_status='planned'`、`valid_from>now`。
-2. 写一条无关事实 → 计划仍 planned（不得被 sweep 误拒）；
-   `/knowledge/search`、`/facts/bitemporal?as_of=...` 不含该行。
+2. 写一条无关事实 → 计划仍 planned（不得被 sweep 误拒）；调用
+   `POST /api/v1/knowledge/search` body `{"query":"","as_of":"<now>"}`、
+   `{"known_at":"<now>"}`，结果不含该行（路由以 `knowledge_core` 实际为准）。
 3. 用 `POST /state-plans/activate`（未到期）→ 空列表；写一条 `valid_from=now+2s`
    的计划并等待 3s 后再 activate → activated，旧 has_state superseded，
    `ontology_state` 返回新值；`/metrics` planned/activated 增 1。
@@ -309,10 +375,11 @@ activate/reject 均 CAS；`admitBatch` 的 per-item savepoint 外先跑 sweep，
    `state_plan_rejected_total{reason="guard_missing"}` 增 1。
 5. reject 端点：跨租户/不存在 404、已激活 409、planned 200；activity/版本/
    security 审计字段核对。
-6. 双租户（同 label 不同 subject_key，另用 store 级同 key 两行测 SQL）：
-   B 查询/激活不读/不改 A；非 admin 403。
-7. pack import 带 has_state → 400；bulk/enterprise 路径计划创建/失败 finding
-   按各自语义。
+6. 双租户：8a/8c 走公开 API（不同 subject_key），8b 用 store 级同 subject_key
+   两行测 SQL 过滤；B 查询/激活不读/不改 A；非 admin 403。
+7. pack import 带 has_state → 400；pack export 不含 has_state 且
+   `stats.hasStateSkipped>0`；bulk/enterprise 路径计划创建/失败 finding 按各自语义；
+   TKG `/memory/tkg/facts` 非 default 租户写未来 has_state → 计划落该租户而非 default。
 8. 重启/迁移：`user_version=64`、备份文件存在、旧二进制打开失败；
    临时根删除。
 
@@ -338,17 +405,21 @@ action）、`factsBitemporal`（REST/MCP/function selector）、
 - 激活与推导/冲突/写入顺序由锁+测试钉住；冲突在激活时显式 skipped，不假装跑；
 - 不做调度时计划需写入/命令触达；overdue 存量 K1 行只告警；
 - 同目标再计划 4xx（D13-6），状态机回环另卡；
+- pack import 所有 has_state 拒收、export 跳过 has_state（计 `hasStateSkipped`）：
+  pack 不再携带状态机当前状态，roundtrip 只保留非状态事实；这是显式取舍；
 - pack import 所有 has_state 拒收，可能改变现导入行为（诚实 4xx）；
 - 批 2+3 必须同批上线，避免只积 planned 无激活。
 
 ## 10. 实施顺序与估算
 
 1. v64 callable 迁移 + 备份 + status/三列/两索引 + 读面 A/B（约 1.5 日）；
-2. admission 计划创建/预检/折回拒收 + pack/graph 拒收 + 红 1/2/13（约 1.5 日）；
-3. 激活模块（锁内重校验/CAS/supersede/推导）+ 红 3–6（约 2 日）；
-4. reject/promote/list + TKG/MCP/租户收口 + 红 7–12/14（约 1.5 日）；
+2. admission 计划创建/预检/折回拒收/提前激活 + pack import/export + graph 拒收
+   + 红 1/2/13/15/16（约 2 日）；
+3. 激活模块（锁内重校验/CAS/supersede/推导）+ reject/list/promote/adopt
+   + 红 3–7（约 2.5 日）；**批 2+3 必须同批上线**；
+4. TKG 请求级 tenant/MCP/subject 租户收口 + 红 8–12/14（约 1.5 日）；
 5. 全量 A/B + live-verify + 文档/索引（约 1 日）。
-约 7.5 日；批 2+3 同批上线，其余按依赖顺序。
+约 8.5 日；批 2+3+reject/list 同一部署单元，批 4 随后。
 
 ## 11. 不照搬清单
 
