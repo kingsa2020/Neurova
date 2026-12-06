@@ -44,14 +44,20 @@ RETRY_SAME_KIND = "rate_limited"
 class RouteDecision(enum.Enum):
     """错误路由决策（封闭集，无第四种）。"""
 
-    FALLBACK = "fallback"          # 换下一个候选模型/服务商
-    RETRY_SAME = "retry_same"      # 先原地等待重试（429 预算内），耗尽仍可 FALLBACK
-    STOP = "stop"                  # 就此打住：换模型无意义或应诚实失败
+    FALLBACK = "fallback"
+    RETRY_SAME = "retry_same"
+    ROTATE_CREDENTIAL = "rotate_credential"
+    STOP = "stop"
 
 
 def decideRoute(error: Union[BaseException, str]) -> RouteDecision:
     """按错误分类给出路由决策（分类事实单源在 model_error_policy）。"""
-    kind = classify_model_error(error).kind
+    decision = classify_model_error(error)
+    if decision.rate_limit_reason in ("quota_exhausted", "billing_cap"):
+        return RouteDecision.ROTATE_CREDENTIAL
+    if decision.rate_limit_reason == "capacity":
+        return RouteDecision.FALLBACK
+    kind = decision.kind
     if kind == RETRY_SAME_KIND:
         return RouteDecision.RETRY_SAME
     if kind in FALLBACK_ELIGIBLE_KINDS:

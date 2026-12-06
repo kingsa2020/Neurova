@@ -218,6 +218,18 @@ def normalize_provider_error(exc: BaseException) -> ProviderError:
 
     message = str(exc) or exc.__class__.__name__
 
+    # S0 收口：限流子原因单源投影（billing→余额类，其余限流家族→可重试限频）
+    try:
+        from neurova.llm.model_error_policy import classify_rate_limit_reason
+        _status = getattr(exc, "status_code", None) or getattr(exc, "code", None) or getattr(getattr(exc, "response", None), "status_code", None)
+        _reason = classify_rate_limit_reason(exc, _status if isinstance(_status, int) else None, message.lower())
+    except Exception:  # noqa: BLE001
+        _reason = None
+    if _reason == "billing_cap":
+        return ProviderError(ErrorCategory.INSUFFICIENT_BALANCE, _mask_secrets(message), cause=exc)
+    if _reason in ("quota_exhausted", "throttle", "concurrent_cap"):
+        return ProviderError(ErrorCategory.RATE_LIMIT, _mask_secrets(message), cause=exc)
+
     # 余额/积分不足：消息特征优先于一切载体（网关随意借用 401/402/429 状态码
     # 或 openai SDK 异常类返回"余额不足"，只按状态码/类型会误导成换 key/稍后重试）
     if _classify_by_message(message) == ErrorCategory.INSUFFICIENT_BALANCE:
