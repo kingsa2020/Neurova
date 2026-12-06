@@ -539,3 +539,18 @@ owner 授权由代理完成 G2 独立复核。口径按判据卡：**参与者/�
 **另登记（非 G2）**：更严的“语义参与者”复核（判断是否真是事件角色）在可判定
 的 60 条中 33 条被判非角色（the bank/hall/head/thought 等）——这是参与者
 **语义精度**缺口，不影响 G2 的“来自原文”判据；后续可做类型/角色过滤。
+
+### 7.27 参与者语义精度优化（2026-12-06）
+
+提交 `89b192368`：`_participantTypeAllowed` 小写化类型后拦截
+concept/property/time/date/**document/object**；location/place 只收专名
+（剔除 “the bank”“hall”“head” 等小写通名）；无类型实体保留兼容（v1 抽取）。
+
+**typed 200 chunk 回放**：events=**192**（dropped=8，dropRate **4.0%**，仍 ≤5%）、
+participants **932→787**；语义独立复核的 invalid 从 **33→25**（剔除 8 条
+通名/文档），剩余多为 untyped 描述短语（Rabbit-Hole/neck of the bottle/
+little door/thought/head）与主观角色判断。
+
+生产 9527 已重启加载该过滤（on+三租户白名单，/health 200、[ERROR] 0）。
+**G3 仍 pass（4%），精度提升但未清零；下一步可做抽取 prompt 的角色字段或
+untyped 实体二次分类，属质量优化、非门禁。**
