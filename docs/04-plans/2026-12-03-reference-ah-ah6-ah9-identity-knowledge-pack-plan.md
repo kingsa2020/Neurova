@@ -700,7 +700,7 @@ verify `ok`（双摘要相等、termsDrift=[]）、异租户 verify `missing`、
 security/audit 与 knowledge_activities 均有行。生产 9527 重启后 `[ERROR]` 0、
 `user_version=63`、verify 路由 200（未登记包 `missing`）。
 
-### 3.12 AH-9 P4 实施记录（2026-12-06，本地 main 未推）
+### 3.12 AH-9 P4 实施记录（2026-12-06，提交 `b2c1670be`，本地 main 未推）
 
 - **D-25 三态开关**：`domain_pack.knowledgePackMode()` 读
   `NEUROVA_ONTOLOGY_KNOWLEDGE_PACK`（off|export|full，unset/非法回落 off）；
