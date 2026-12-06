@@ -291,7 +291,6 @@ def _init_encoder_sync(engine) -> None:
     看到"循环运行中"会直接降级到 TF-IDF（维度漂移，语义效果≈0）。
     这里给异步初始化另起事件循环，就绪后 encode 才能走真模型。
     """
-    import asyncio
 
     try:
         asyncio.run(engine.initialize())

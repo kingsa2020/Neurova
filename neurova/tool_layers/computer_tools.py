@@ -2484,7 +2484,6 @@ class ComputerToolsMixin:
         确认记录（指纹一致）出现即 True；超时 False。本方法只读——写入方是
         前端确认动作（经确认接口调 SshHostStore.mark_confirmed）。
         """
-        import time
 
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
@@ -2502,7 +2501,6 @@ class ComputerToolsMixin:
         凭据到位返回 creds dict；超时返回 {}（调用方据此以 needs_credential 终止）。
         轮询读的是与凭据 API 同一用户桶（identity_context user_id），故卡存即被读到。
         """
-        import time
 
         from neurova.computer_use.ssh_runner import resolve_ssh_credentials
 

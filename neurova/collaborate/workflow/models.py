@@ -55,7 +55,6 @@ def compute_next_run(
 
     返回 None 时任务不循环(单次触发或表达式不可解析)。
     """
-    import time
     from datetime import datetime
 
     try:

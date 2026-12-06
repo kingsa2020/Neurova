@@ -393,7 +393,6 @@ def _download_via_hf_mirror(registry: dict, model_dir: Path, progress_cb=None) -
     files = registry.get("required_files") or registry.get("files") or []
     if not files:
         # 无清单时退回 hf_hub（配置镜像端点；可能因 1.x 协议不兼容失败）
-        import os
 
         old = os.environ.get("HF_ENDPOINT")
         os.environ["HF_ENDPOINT"] = "https://hf-mirror.com"

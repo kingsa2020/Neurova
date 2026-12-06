@@ -889,7 +889,6 @@ def _registerTenantJobs(scheduler: Any, factStore: Any, tenantId: str) -> int:
 def _registerOneJob(scheduler: Any, factStore: Any, tenantId: str, sourceId: str,
                     seconds: int) -> None:
     def _job(tenantId=tenantId, sourceId=sourceId, factStore=factStore):
-        import asyncio
 
         loop = asyncio.new_event_loop()
         try:

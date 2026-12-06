@@ -933,7 +933,6 @@ def bootstrap_evolution_protections() -> Dict[str, bool]:
     显式 install 默认关，由 start_server 在 bootstrap_evolution_persistence
     之后调用。返回各防护是否装配成功。
     """
-    import os
 
     result = {"circuit_breaker": False, "param_guard": False}
 

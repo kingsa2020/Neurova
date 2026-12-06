@@ -1474,7 +1474,6 @@ class UiautomationBackend:
         try:
             import ctypes
             import ctypes.wintypes as wintypes
-            import time
 
             center_x = int(rect[0] + rect[2] / 2)
             center_y = int(rect[1] + rect[3] / 2)

@@ -581,7 +581,6 @@ class UnifiedVectorStore:
 
     def _update_idf(self, documents: List[str]):
         """全量重算 IDF，并重置累积 df/文档数（增量路径改用 _extend_idf）。"""
-        import math
 
         n_docs = len(documents)
         if n_docs == 0:
@@ -606,7 +605,6 @@ class UnifiedVectorStore:
         存量向量不可达），N 也退化为新增文档数。KB 分片增量索引与记忆
         侧渐进索引都依赖本语义。
         """
-        import math
 
         if not new_docs:
             return
@@ -618,7 +616,6 @@ class UnifiedVectorStore:
 
     def _recompute_idf(self):
         """按累积 _tfidf_df/_tfidf_n_docs 重算 _idf_values 与词汇表。"""
-        import math
 
         n = self._tfidf_n_docs
         self._idf_values = {

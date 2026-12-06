@@ -398,7 +398,6 @@ async def save_media(
     meta = {}
     if metadata:
         try:
-            import json
 
             meta = json.loads(metadata)
         except Exception:

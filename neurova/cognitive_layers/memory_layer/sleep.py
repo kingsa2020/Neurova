@@ -1188,7 +1188,6 @@ class SleepConsolidation(StateValuesStore):
         """从磁盘加载梦境/合并/冲突审计（logs_store_path 未配置则跳过）。"""
         if not self._logs_store_path:
             return
-        import json
         import os
 
         if not os.path.exists(self._logs_store_path):
@@ -1211,7 +1210,6 @@ class SleepConsolidation(StateValuesStore):
         """写盘（假定调用方持锁或无并发）。原子写，损坏不影响内存态。"""
         if not self._logs_store_path:
             return
-        import json
         import os
         from pathlib import Path
 

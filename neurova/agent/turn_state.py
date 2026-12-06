@@ -43,10 +43,10 @@ from neurova.core.turn_context import (
     get_turn_tool_events,
     get_turn_tool_messages_snapshot,
     get_turn_user_input,
-    increment_turn_count as _tc_increment,
+    increment_turn_count,
+    set_turn_identity,
     reset_turn_tool_messages,
     set_turn_reasoning,
-    set_turn_user_input,
 )
 
 logger = get_logger(__name__)
@@ -116,20 +116,14 @@ class TurnState:
         与请求边界写的 `neurova_request_user_id` 同答"这一轮是谁"；合并后这条门面只管内容，
         签名里不许再加回 `user_id`，否则两条通道立刻复活。
         """
-        from neurova.core.turn_context import set_turn_identity
-
         set_turn_identity(user_input, session_id)
 
     @property
     def current_user_input(self) -> Optional[str]:
-        from neurova.core.turn_context import get_turn_user_input
-
         return get_turn_user_input()
 
     @property
     def current_session_id(self) -> Optional[str]:
-        from neurova.core.turn_context import get_turn_session_id
-
         return get_turn_session_id()
 
     @property
@@ -147,34 +141,24 @@ class TurnState:
 
     @property
     def current_reasoning(self) -> Optional[str]:
-        from neurova.core.turn_context import get_turn_reasoning
-
         return get_turn_reasoning()
 
     def set_current_reasoning(self, reasoning: Optional[str]) -> None:
         """记录本轮思考过程（流式聚合 / 非流式单值共用；P0-B1 迁 ContextVar）"""
-        from neurova.core.turn_context import set_turn_reasoning
-
         set_turn_reasoning(reasoning)
 
     # ── 工具展示消息（_tool_messages_list 的 ContextVar 形态）──
 
     def reset_tool_messages(self) -> None:
         """清空本轮工具展示记录（轮次开始时调用；P0-B1 迁 ContextVar）"""
-        from neurova.core.turn_context import reset_turn_tool_messages
-
         reset_turn_tool_messages()
 
     def append_tool_messages(self, records: List[Dict[str, Any]]) -> None:
         """追加工具调用/结果展示记录（原生事件合并 + 并行回装共用入口；P0-B1 迁 ContextVar）"""
-        from neurova.core.turn_context import append_turn_tool_messages
-
         append_turn_tool_messages(records)
 
     def get_tool_messages_snapshot(self) -> List[Dict[str, Any]]:
         """工具展示记录快照（副本，外部改动不回写）——公有形态"""
-        from neurova.core.turn_context import get_turn_tool_messages_snapshot
-
         return get_turn_tool_messages_snapshot()
 
     def collect_tool_messages(self) -> List[Dict[str, Any]]:
@@ -185,35 +169,25 @@ class TurnState:
 
     def append_tool_event(self, event: Dict[str, Any]) -> None:
         """追加工具降级/异常事件（openai_loop 降级路径）；损坏态自愈为列表（P0-B1 迁 ContextVar）"""
-        from neurova.core.turn_context import append_turn_tool_event
-
         append_turn_tool_event(event)
 
     @property
     def tool_events(self) -> List[Dict[str, Any]]:
         """工具降级/异常事件只读视图（P0-B1 迁 ContextVar 后的对偶读 API）"""
-        from neurova.core.turn_context import get_turn_tool_events
-
         return get_turn_tool_events()
 
     # ── 轮次计数与会话 ─────────────────────────────────────────
 
     def increment_turn_count(self) -> int:
         """轮次计数 +1，返回新值（P0-B1 迁 ContextVar）"""
-        from neurova.core.turn_context import increment_turn_count
-
         return increment_turn_count()
 
     @property
     def turn_count(self) -> int:
         """当前轮次（读取方 getattr(agent,"turn_count") 的契约名；P0-2 失配修复）"""
-        from neurova.core.turn_context import get_turn_count
-
         return get_turn_count()
 
     @property
     def session_id(self) -> str:
         """当前会话 id（EKB 溯源等读取方契约名；P0-B1 迁 ContextVar）"""
-        from neurova.core.turn_context import get_turn_session_id
-
         return str(get_turn_session_id() or "")

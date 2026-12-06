@@ -57,7 +57,6 @@ def reapToolProcessTree(pid: int, grace_seconds: float = 5.0) -> Dict[str, Any]:
     逐 pid terminate（行为兼容）。诚实回报清算口径与结果，不把失败改写成
     成功。拒绝清算自身与非法 pid（与 kill_tree 护栏一致，双保险）。
     """
-    import os
 
     try:
         pid = int(pid)

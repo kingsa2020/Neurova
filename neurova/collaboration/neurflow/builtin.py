@@ -1092,7 +1092,6 @@ async def exec_llm(config: Dict[str, Any], ctx: Dict[str, Any]) -> Dict[str, Any
     # 使用 ctx 中的 variable_resolver 进行兜底解析（异常时回退原值）
     var_resolver = ctx.get("variable_resolver")
     if var_resolver and ctx.get("resolution_context"):
-        import re
 
         if re.search(r"\$[a-zA-Z_]\w*", prompt) or re.search(r"\$[a-zA-Z_]\w*", system_prompt):
             res_ctx = ctx["resolution_context"]

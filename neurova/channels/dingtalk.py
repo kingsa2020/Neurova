@@ -531,8 +531,6 @@ class DingTalkWebhookBot:
         if not self.secret:
             return self.webhook_url
 
-        import base64
-        import hashlib
         import urllib.parse
 
         timestamp = str(round(time.time() * 1000))

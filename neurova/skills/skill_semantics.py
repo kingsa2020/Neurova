@@ -155,7 +155,6 @@ class SkillVectorCache:
         if not self.cache_file:
             return
         try:
-            import os
 
             self.cache_file.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.cache_file.with_suffix(".tmp")

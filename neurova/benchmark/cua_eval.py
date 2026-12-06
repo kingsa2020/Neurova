@@ -423,7 +423,6 @@ def runCuaTasks(
             outcome = episodeFn(task)
             if hasattr(outcome, "__await__"):
                 # 兼容 async episode（真桌面驱动是 async 管线）；同步注入走直返
-                import asyncio
 
                 outcome = asyncio.run(outcome)
             evidence = dict(outcome or {})
