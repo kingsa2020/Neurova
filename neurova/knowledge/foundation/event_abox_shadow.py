@@ -89,19 +89,20 @@ def _activityWindow(store: Any) -> Dict[str, Any]:
 
 
 def buildShadowReport(metricsText: str, store: Any,
-                      *, minItems: int = 30000, minDays: float = 30.0,
+                      *, mode: str = "shadow",
+                      minItems: int = 30000, minDays: float = 30.0,
                       minTenants: int = 3, maxDropRate: float = 0.05,
                       minRebuildRate: float = 0.99) -> Dict[str, Any]:
     samples = parseMetricsText(metricsText)
     window = _activityWindow(store)
-    events = _sumBy(samples, "neurova_event_abox_events_total", mode="shadow")
+    events = _sumBy(samples, "neurova_event_abox_events_total", mode=mode)
     droppedReasons = {}
     for sample in samples:
         if sample["name"] == "neurova_event_abox_dropped_total":
             reason = sample["labels"].get("reason") or "unknown"
             droppedReasons[reason] = droppedReasons.get(reason, 0.0) + sample["value"]
     dropped = sum(droppedReasons.values())
-    triggers = _sumBy(samples, "neurova_event_abox_triggers_total", mode="shadow")
+    triggers = _sumBy(samples, "neurova_event_abox_triggers_total", mode=mode)
     if not triggers:
         triggers = events + dropped
     dropRate = (dropped / triggers) if triggers else None
@@ -124,8 +125,9 @@ def buildShadowReport(metricsText: str, store: Any,
                "minRebuildRate": minRebuildRate,
                "pass": (rebuildRate is not None and rebuildRate >= minRebuildRate)
                if (same + changed) else None},
-        "g5": {"shadowP95": _p95(samples, "shadow", "build"),
-               "onP95": _p95(samples, "on", "write"),
+        "g5": {"mode": mode,
+               "buildP95": _p95(samples, mode, "build"),
+               "writeP95": _p95(samples, mode, "write"),
                "note": "需 off 基线同批采集；本报表只给现值，不判 pass"},
         "g6": {"manual": True, "note": "存储增长/每条目事件事实数需按库采样"},
         "g7": {"manual": True, "note": "E2/E3 红 #16 与灰度期回归记录"},

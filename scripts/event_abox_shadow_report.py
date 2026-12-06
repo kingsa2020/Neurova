@@ -48,6 +48,7 @@ def main() -> int:
     parser.add_argument("--min-items", type=int, default=30000)
     parser.add_argument("--min-days", type=float, default=30.0)
     parser.add_argument("--min-tenants", type=int, default=3)
+    parser.add_argument("--mode", default="shadow", choices=("off", "shadow", "on"))
     args = parser.parse_args()
 
     from neurova.knowledge.foundation.event_abox_shadow import buildShadowReport
@@ -56,7 +57,7 @@ def main() -> int:
     try:
         report = buildShadowReport(
             _loadMetrics(args.metrics_url, args.metrics_file), store,
-            minItems=args.min_items, minDays=args.min_days,
+            mode=args.mode, minItems=args.min_items, minDays=args.min_days,
             minTenants=args.min_tenants)
     finally:
         store._conn.close()

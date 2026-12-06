@@ -43,7 +43,7 @@ def test_parseAndGateReadings(store):
     assert report["g3"]["pass"] is True
     assert report["g4"]["rebuildRate"] == 0.99
     assert report["g4"]["pass"] is True
-    assert report["g5"]["shadowP95"] == 0.05
+    assert report["g5"]["buildP95"] == 0.05
     assert report["g2"]["manual"] is True
 
 
@@ -52,4 +52,14 @@ def test_emptyDataIsUnknownNotPass(store):
     assert report["g1"]["pass"] is False
     assert report["g3"]["pass"] is None
     assert report["g4"]["pass"] is None
-    assert report["g5"]["shadowP95"] is None
+    assert report["g5"]["buildP95"] is None
+
+METRICS_ON = METRICS.replace('mode="shadow"', 'mode="on"')
+
+def test_onModeReportUsesOnSamples(store):
+    from neurova.knowledge.foundation.event_abox_shadow import buildShadowReport
+
+    report = buildShadowReport(METRICS_ON, store, mode="on",
+                               minItems=0, minDays=0, minTenants=0)
+    assert report["g3"]["triggers"] == 102
+    assert report["g3"]["dropRate"] == pytest.approx(0.0196, abs=1e-3)
