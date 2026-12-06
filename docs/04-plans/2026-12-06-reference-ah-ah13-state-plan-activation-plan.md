@@ -427,7 +427,7 @@ action）、`factsBitemporal`（REST/MCP/function selector）、
 不依赖后台调度；不删除计划证据；不把 planned 伪装成 active；不做跨租户
 activate/reject（无平台能力前）；不把自由文本写进指标 label。
 
-## 12. 批 1 实施记录（2026-12-07，本地 main 未推）
+## 12. 批 1 实施记录（2026-12-07，提交 `42e5b6b52`，本地 main 未推）
 
 已实施（不创建计划行，部署安全）：
 
@@ -450,4 +450,7 @@ activate/reject（无平台能力前）；不把自由文本写进指标 label�
   启动即生成 `knowledge_facts.pre_v64.20261206.db`（13,627,392 B）；
   `user_version=64`、两索引在册；直插一条 `status='planned'` 行后，
   `POST /api/v1/knowledge/search` 的 `asOf`/`knownAt` 均 200 且结果不含该行；
-  临时根已删除。
+  临时根已删除。生产 9527 同批重启 v64：自动备份
+  `data/knowledge/knowledge_facts.pre_v64.20261206.db`（13,627,392 B）、
+  `[ERROR]` 0、health 200、`user_version=64`、两索引在册；
+  `POST /api/v1/knowledge/search` asOf 200。
