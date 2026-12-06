@@ -48,9 +48,11 @@ from neurova.api.app_registry import (
     _register_routes,
     _registerSpaStatic,
 )
-from neurova.api.app_lifecycle import _on_shutdown, _on_startup  # noqa: F401  再导出：生命周期已迁出（批次 5）
+from neurova.api.app_lifecycle import _on_shutdown, _on_startup  # noqa
 
 logger = get_logger(__name__)
+
+__all__ = ['AGENT_SHUTDOWN_TIMEOUT', 'AppState', '_initialize_components', '_make_database_health_check', '_on_shutdown', '_on_startup', '_register_core_modules', '_register_default_health_checks', '_schedule_channel_bootstrap', '_schedule_mcp_bootstrap']
 
 # 关闭超时保护: agent.shutdown() 含睡眠整理/缓冲刷新等可能长时间阻塞的操作，
 # 无超时会令服务器无法退出（测试与生产 Ctrl+C 均会挂起）。常量真值见 app_state

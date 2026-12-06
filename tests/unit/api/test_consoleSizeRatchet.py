@@ -17,7 +17,7 @@ BASELINE = Path(__file__).resolve().parent / "console_size_baseline.json"
 def _measure() -> dict:
     src = TARGET.read_text(encoding="utf-8")
     tree = ast.parse(src)
-    routes = blobs = 0
+    routes = 0
     for node in ast.walk(tree):
         if isinstance(node, (ast.AsyncFunctionDef, ast.FunctionDef)):
             for dec in node.decorator_list:
