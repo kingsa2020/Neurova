@@ -1735,7 +1735,6 @@ class SkillService:
         自己剪断。签名带 enforce_quality 才传，否则按老契约调用（兼容
         测试替身/外部注入的旧签名实现）。
         """
-        import inspect
 
         update = service.update_auto_skill
         try:

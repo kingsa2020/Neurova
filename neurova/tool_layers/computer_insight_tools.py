@@ -8,6 +8,7 @@ QuickDesk 的 device profile/failure memory 在本仓映射为 **既有 desktop_
 
 from __future__ import annotations
 
+import json
 import time
 from typing import Any, Dict, List
 
@@ -123,4 +124,141 @@ class ComputerInsightToolsMixin:
             "patterns": patterns[:limit],
             "filters": {"user": user, "agent": agent,
                         "session_id": params.get("session_id")},
+        }
+
+    async def _execute_computer_status(self, params: Dict) -> Dict:
+        """桌面控制态只读读面（J3）：暂停/租约/用户在场/前台授权。"""
+        from neurova.auth.user_group_model import currentUserTenantId
+        from neurova.computer_use import (
+            delivery_policy,
+            desktop_pause,
+            foreground_lease,
+            verification_ledger,
+        )
+
+        user, _agent = self._identityForAudit()
+        if not user:
+            return {"success": False, "error": "缺少用户身份，拒绝读取控制态",
+                    "code": "permission_required"}
+        tenant = str(currentUserTenantId() or "")
+        session = str(
+            getattr(getattr(self, "_agent", None), "current_session_id", "") or ""
+        )
+        return {
+            "success": True,
+            "tenant_id": tenant,
+            "session_id": session,
+            "paused": desktop_pause.checkPaused(tenant, session),
+            "paused_detail": desktop_pause.pausedDetail(tenant, session),
+            "foreground_lease_owner": foreground_lease.currentOwner(),
+            "presence": delivery_policy.status(tenant, session),
+            "unverified_actions": verification_ledger.count(tenant, session),
+            "unverified_recent": verification_ledger.listEntries(
+                tenant, session, limit=5
+            ),
+        }
+
+    async def _execute_computer_action_status(self, params: Dict) -> Dict:
+        """按 action_id / journal_id 查询持久工具账本的一条收据（只读）。
+
+        结果未知后先核对此前账目，再决定重新观察或换路径；禁止换 action_id
+        盲目重放（账本会拦，但状态查询让模型看见原因）。作用域沿用 journal
+        键 `<user>:<session>`，跨用户查不到（不新建租户键，见 J1 决策）。
+        """
+        from neurova.computer_use.action_result import EFFECTS
+
+        user, _agent = self._identityForAudit()
+        if not user:
+            return {
+                "success": False,
+                "error": "缺少用户身份，拒绝跨用户读取动作收据",
+                "code": "permission_required",
+            }
+        actionId = str(params.get("action_id") or "").strip()
+        rawJournalId = params.get("journal_id")
+        if not actionId and rawJournalId is None:
+            return {
+                "success": False,
+                "error": "缺少 action_id 或 journal_id",
+                "code": "missing_params",
+            }
+        session = str(
+            getattr(getattr(self, "_agent", None), "current_session_id", "") or ""
+        )
+        scope = f"{user}:{session}"
+        try:
+            from neurova.core.tool_call_journal import get_tool_call_journal
+
+            journal = get_tool_call_journal()
+            if rawJournalId is not None:
+                try:
+                    entry = journal.get_by_id(int(rawJournalId), scope)
+                except (TypeError, ValueError):
+                    return {
+                        "success": False,
+                        "error": "journal_id 须为整数",
+                        "code": "missing_params",
+                    }
+            else:
+                entry = journal.get_by_owner(scope, actionId)
+        except Exception as exc:  # noqa: BLE001
+            return {"success": False, "error": f"动作收据查询失败: {exc}",
+                    "code": "backend_error"}
+        if entry is None:
+            return {
+                "success": True,
+                "found": False,
+                "action_id": actionId,
+                "note": "未找到该动作收据（只读工具不记账/跨用户/已清理，"
+                        "未找到不代表未执行）",
+            }
+
+        payload: Any = None
+        if entry.result_json:
+            try:
+                payload = json.loads(entry.result_json)
+            except Exception:  # noqa: BLE001 - 留档损坏如实回带
+                payload = {"error": entry.error_class or "journal_corrupted"}
+        actionResult = payload.get("action_result") if isinstance(payload, dict) else None
+        effect = None
+        if isinstance(actionResult, dict) and actionResult.get("effect") in EFFECTS:
+            effect = actionResult["effect"]
+        elif entry.status == "unknown":
+            effect = "outcome_unknown"
+        elif entry.status == "succeeded":
+            effect = "unverifiable"  # 工具返回成功 ≠ 业务成功；不升 confirmed
+        elif entry.status in ("failed", "cancelled"):
+            effect = "refused"
+
+        preview = ""
+        truncated = False
+        if payload is not None:
+            try:
+                from neurova.security.emit_masking import maskSensitiveText
+
+                preview = maskSensitiveText(
+                    json.dumps(payload, ensure_ascii=False, default=str)
+                )
+            except Exception:  # noqa: BLE001 - 打码失败退化为截断原文
+                preview = json.dumps(payload, ensure_ascii=False, default=str)
+            if len(preview) > 4000:
+                preview = preview[:4000]
+                truncated = True
+        return {
+            "success": True,
+            "found": True,
+            "journal_id": entry.id,
+            "action_id": entry.owner,
+            "tool": entry.tool_name,
+            "status": entry.status,
+            "effect": effect,
+            "error_class": entry.error_class,
+            "replay_count": entry.replay_count,
+            "created_at": entry.created_at,
+            "settled_at": entry.settled_at,
+            "result_preview": preview,
+            "result_truncated": truncated,
+            "action_result": actionResult if isinstance(actionResult, dict) else None,
+            "note": "账本状态只证明工具结果，不证明业务成功；未知态先观察，"
+                    "勿换 action_id 重放",
         }

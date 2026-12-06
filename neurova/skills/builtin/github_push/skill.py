@@ -268,7 +268,7 @@ class GitHubPushSkill(Skill):
                     "pushed_to": "main" if push_to_main and current_branch != "main" else current_branch,
                     "branch": current_branch,
                     "output": result["stdout"],
-                    "message": f"成功推送到远程仓库",
+                    "message": "成功推送到远程仓库",
                 },
                 execution_time=0.0,
             )

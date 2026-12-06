@@ -37,20 +37,15 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+# MemoryType 单源：节点层与正文库共用 models 的同一枚举（并集已含原节点
+# 独有的 TOOL_MEMORY）。两份词表并存时转换必然静默丢类型精度
+# （审计 2026-12-03 P2-04）。models 只依赖 isolation/emotion_module，无回环。
+from .models import MemoryType
+
 logger = get_logger(__name__)
 
 
 # ── 数据模型 ──────────────────────────────────────────────────────────────────
-
-
-class MemoryType(Enum):
-    """记忆类型"""
-
-    EPISODIC = "episodic"  # 事件记忆
-    SEMANTIC = "semantic"  # 语义知识
-    PROCEDURAL = "procedural"  # 程序性知识（工具执行）
-    PATTERN = "pattern"  # 结晶经验
-    TOOL_MEMORY = "tool_memory"  # 工具记忆
 
 
 class StorageLayer(Enum):

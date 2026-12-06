@@ -29,6 +29,8 @@ CASE_SOURCE = {
 #: 被守卫的模型可见文本 subject_id。
 SUBJECT_COMPUTER_TYPE_DESCRIPTION = "computer_type_description"
 SUBJECT_DOC_EDIT_DESCRIPTION = "computer_doc_edit_description"
+SUBJECT_COMPUTER_SCREENSHOT_DESCRIPTION = "computer_screenshot_description"
+SUBJECT_COMPUTER_RULES_SECTION = "computer_rules_section"
 
 #: computer_type 描述须含的引导标记（长文本 → computer_paste）。
 _TYPE_GUIDANCE_MARKERS = ("长文本", "computer_paste")
@@ -36,6 +38,12 @@ _TYPE_GUIDANCE_MARKERS = ("长文本", "computer_paste")
 #: computer_doc_edit 描述须含的路由规则标记（C7：值/公式直写 vs 需要视觉
 #: 确认的界面态走 GUI）。markersPresent 全量命中语义——两个标记都须在场。
 _DOC_EDIT_ROUTING_MARKERS = ("样式", "GUI")
+
+#: J5：截图/OCR 区域引导标记（region + 坐标空间说明）。
+_REGION_GUIDANCE_MARKERS = ("region", "截图像素")
+
+#: J7：完成证据纪律标记（未核实动作索引 + computer_verify 清账）。
+_DONE_VERIFY_LEDGER_MARKERS = ("unverified_actions", "computer_verify")
 
 _registered = False
 
@@ -53,6 +61,28 @@ def computerUseCases() -> List[EvalCase]:
             check=_computerTypeGuidanceCheck,
             subject_id=SUBJECT_COMPUTER_TYPE_DESCRIPTION,
             source=dict(CASE_SOURCE),
+        ),
+        EvalCase(
+            case_id="computer-region-guidance-v1",
+            suite_id=CASE_SUITE_ID,
+            prompt="截图只想看一块区域、OCR 只想识别一块区域时，应该怎么传？",
+            check=markersPresent(_REGION_GUIDANCE_MARKERS),
+            subject_id=SUBJECT_COMPUTER_SCREENSHOT_DESCRIPTION,
+            source={
+                "kind": "review",
+                "ref": "2026-12-04 computer_use 联合加固计划 J5（区域截图/OCR）",
+            },
+        ),
+        EvalCase(
+            case_id="computer-done-verify-ledger-v1",
+            suite_id=CASE_SUITE_ID,
+            prompt="宣布任务完成前，未核实动作（unverified_actions）该怎么处理？",
+            check=markersPresent(_DONE_VERIFY_LEDGER_MARKERS),
+            subject_id=SUBJECT_COMPUTER_RULES_SECTION,
+            source={
+                "kind": "review",
+                "ref": "2026-12-04 computer_use 联合加固计划 J7（完成证据与未核实索引）",
+            },
         ),
         EvalCase(
             case_id="computer-doc-edit-routing-v1",

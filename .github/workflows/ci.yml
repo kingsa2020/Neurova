@@ -47,6 +47,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # pyflakes 增量门需要 merge-base 与 origin/main；depth=1 取不到基线。
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:
@@ -57,6 +60,9 @@ jobs:
 
       - name: Run fast static gate (syntax + undefined names)
         run: python scripts/ci_static_gate.py --skip-import
+
+      - name: Pyflakes incremental gate (new lines only)
+        run: python scripts/ci/pyflakes_incremental_gate.py --base origin/main
 
       - name: Repository artifact budget (models LFS / audit outputs)
         run: python scripts/ci/repository_artifact_guard.py --json

@@ -171,6 +171,31 @@ class BaseProvider(ABC):
                 metadata={"model_id": model_id},
             )
 
+    # ── 子类共用装配：同体实现只留基类这一份（审计 2026-12-03 §5.5 / R7）──
+
+    async def _createOpenAICompatibleChatModel(self, model_id: str, **kwargs) -> typing.Any:
+        """OpenAI 兼容装配：lm_studio / openai / openrouter 三处同体，收口于此。"""
+        try:
+            from langchain_openai import ChatOpenAI
+        except ImportError:
+            raise ImportError("langchain_openai 未安装，无法创建模型实例")
+        return ChatOpenAI(**self.get_llm_config(model_id, **kwargs))
+
+    async def _checkModelConnectionByCreate(self, model_id: str) -> ConnectionResult:
+        """以“能否创建模型实例”判定连接：gemini / lm_studio / ollama / openrouter 共用。
+
+        与基类默认的 provider_only 口径不同（不拉模型列表、不发请求），
+        保留原行为；OpenAI/Anthropic 仍持有各自的 live 检查实现。
+        """
+        start_time = time.time()
+        try:
+            await self.create_chat_model(model_id)
+            latency = (time.time() - start_time) * 1000
+            return ConnectionResult(success=True, latency_ms=latency, metadata={"model_id": model_id})
+        except Exception as e:
+            latency = (time.time() - start_time) * 1000
+            return ConnectionResult(success=False, latency_ms=latency, error=str(e), metadata={"model_id": model_id})
+
     async def probe_model_multimodal(self, model_id: str) -> ProbeResult:
         """探测模型的多模态能力
 

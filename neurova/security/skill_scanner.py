@@ -1136,6 +1136,6 @@ class SkillScanner:
         # 缓存结果
         self._cache.set(skill_id, content_hash, result)
 
-        logger.info("技能扫描完成: %s, 通过=%s, " f"文件数=%s, 发现=%s", skill_id, passed, len(files), len(all_findings))
+        logger.info("技能扫描完成: %s, 通过=%s, ""文件数=%s, 发现=%s", skill_id, passed, len(files), len(all_findings))
 
         return result

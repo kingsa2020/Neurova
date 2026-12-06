@@ -476,7 +476,7 @@ def init_db(db_path: str = None):
         """)
         indexes = [row[0] for row in cursor.fetchall()]
 
-    print(f"  [3/3] 完成!")
+    print("  [3/3] 完成!")
     print(f"  表数量: {len(tables)}")
     print(f"  索引数量: {len(indexes)}")
     print()
@@ -492,4 +492,4 @@ if __name__ == "__main__":
     print(f"{'='*50}")
     db_path = init_db()
     print(f"{'='*50}")
-    print(f"\n数据库初始化完成!")
+    print("\n数据库初始化完成!")

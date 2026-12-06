@@ -397,22 +397,6 @@ export interface ShareGroupUpdatePayload {
 }
 
 // ---------------------------------------------------------------------------
-// Memory Timeline Types
-// ---------------------------------------------------------------------------
-
-export interface TimelineGroup {
-  period: string
-  count: number
-  memories: MemoryEntry[]
-}
-
-export interface TimelineStats {
-  total_periods: number
-  most_active_period: string
-  avg_per_period: number
-}
-
-// ---------------------------------------------------------------------------
 // Enhanced Search & Semantic Search Types
 // ---------------------------------------------------------------------------
 
@@ -956,32 +940,6 @@ export function getSharedAgents(agentId: string) {
 /** Check if two agents share a group. */
 export function checkAgentSharing(agentId1: string, agentId2: string) {
   return api.get<ApiResponse<{ shared: boolean; groups?: string[] }>>(`${SHARE_BASE}/check/${agentId1}/${agentId2}`)
-}
-
-// ---------------------------------------------------------------------------
-// Memory Timeline  (prefix: /memory-timeline)
-// ---------------------------------------------------------------------------
-
-const TIMELINE_BASE = '/memory-timeline'
-
-/** Get recent memories. */
-export function getRecentMemories(days = 7, limit = 50) {
-  return api.get<ApiResponse<MemoryEntry[]>>(`${TIMELINE_BASE}/recent`, { params: { days, limit } })
-}
-
-/** Get memories by time range. */
-export function getMemoriesByRange(start: string, end: string, page = 1, size = 20) {
-  return api.get<ApiResponse<PaginatedData<MemoryEntry>>>(`${TIMELINE_BASE}/range`, { params: { start, end, page, size } })
-}
-
-/** Get grouped timeline (day/week/month). */
-export function getGroupedTimeline(groupBy: 'day' | 'week' | 'month' = 'day', days = 30) {
-  return api.get<ApiResponse<TimelineGroup[]>>(`${TIMELINE_BASE}/grouped`, { params: { group_by: groupBy, days } })
-}
-
-/** Get timeline statistics. */
-export function getTimelineStats() {
-  return api.get<ApiResponse<TimelineStats>>(`${TIMELINE_BASE}/stats`)
 }
 
 // ---------------------------------------------------------------------------

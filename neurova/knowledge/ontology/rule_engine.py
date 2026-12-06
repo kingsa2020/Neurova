@@ -146,7 +146,6 @@ class ForwardChainingEngine:
     def __init__(self, store: Any, gateFactory: Any = None) -> None:
         self._store = store
         self._gateFactory = gateFactory
-        import os
 
         raw = str(os.environ.get("NEUROVA_RULE_EVALUATION_STRATEGY")
                   or "full_replay").strip().lower()

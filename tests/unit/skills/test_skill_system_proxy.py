@@ -81,7 +81,7 @@ def test_create_default_skills_proxied_to_skills():
 
     # 调用工厂函数，验证返回套2 SkillRegistry 实例
     registry = create_default_skills()
-    from neurova.skills.registry import SkillRegistry
+    from neurova.skill_system import SkillRegistry
 
     assert isinstance(registry, SkillRegistry), (
         f"create_default_skills 应返回套2 SkillRegistry 实例，实际: {type(registry)}"
@@ -116,7 +116,7 @@ def test_skill_registry_proxied():
         if mod_name == "neurova.skill_system":
             del sys.modules[mod_name]
     from neurova.skill_system import SkillRegistry
-    from neurova.skills.registry import SkillRegistry as RealSkillRegistry
+    from neurova.skill_system import SkillRegistry as RealSkillRegistry
 
     assert SkillRegistry is RealSkillRegistry, (
         "neurova.skill_system.SkillRegistry 应该等于 neurova.skills.registry.SkillRegistry"

@@ -216,7 +216,6 @@ async def create_workflow(
     try:
         # 如果前端没有提供 id，则生成一个新的 UUID
         if "id" not in data or not data["id"]:
-            import uuid
 
             data["id"] = str(uuid.uuid4())
 

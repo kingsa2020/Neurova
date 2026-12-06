@@ -229,7 +229,7 @@ class MQTTAdapter(ChannelAdapter):
 
             # BUG-18: 连接失败清理 + 订阅重试
             if not self._client.is_connected():
-                logging.warning(f"MQTT 连接超时，清理资源并准备重试")
+                logging.warning("MQTT 连接超时，清理资源并准备重试")
                 self._close_client()
                 return False
 

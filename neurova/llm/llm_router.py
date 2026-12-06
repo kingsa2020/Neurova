@@ -301,7 +301,7 @@ class LLMRouter:
                     return group[-1]
 
         selected = candidates[0]
-        logger.info("Model selected: %s/%s " f"for %s", selected.provider_name, selected.model, request_type.value)
+        logger.info("Model selected: %s/%s ""for %s", selected.provider_name, selected.model, request_type.value)
 
         return selected
 

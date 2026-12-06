@@ -168,7 +168,6 @@ class TextCallToolsMixin:
 
     async def _execute_from_text(self, reply: str, user_input: str):
         """从文本回复中解析并执行工具调用"""
-        import re
 
         # tool-call-repair（P0-3）：三形态文本工具调用提升执行
         repaired = self._extract_repaired_tool_calls(reply)

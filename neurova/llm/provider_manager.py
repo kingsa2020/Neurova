@@ -77,7 +77,6 @@ from typing import Any, Dict, List, Optional
 # 密钥加解密被静默做成透传；`get_preset_registry(): return None` 让预设整个失效而调用方以为有；
 # `types` 那四条桩 dataclass 与真身字段各漂各的；而同一段兜底里连 `ProviderType` 都没补，
 # 真触发时下一句就是 NameError。台账 §6-228。
-from neurova.core.log_level import LogLevel
 from neurova.core.logger import get_logger
 from neurova.core.module_system import Module
 from neurova.llm.presets import LLMPresetRegistry, ModelPreset, get_preset_registry
@@ -458,10 +457,10 @@ class LLMProviderManager(Module):
         self._load_config()
 
     def _on_init(self) -> None:
-        self._log(LogLevel.INFO, "Initializing LLM Provider Manager")
+        self._log("info", "Initializing LLM Provider Manager")
 
     def _on_start(self) -> None:
-        self._log(LogLevel.INFO, f"LLM Provider Manager started with {len(self._providers)} providers")
+        self._log("info", f"LLM Provider Manager started with {len(self._providers)} providers")
 
     def _get_default_config_path(self) -> Path:
         """默认配置路径——取模块级那一处推导，不在方法里再拼一遍落点。
@@ -2306,6 +2305,7 @@ class LLMProviderManager(Module):
             from neurova.llm.providers import (
                 AnthropicProvider,
                 GeminiProvider,
+                LMStudioProvider,
                 OllamaProvider,
                 OpenAIProvider,
                 OpenCodeProvider,
@@ -2319,6 +2319,9 @@ class LLMProviderManager(Module):
                 "ollama": OllamaProvider,
                 "openrouter": OpenRouterProvider,
                 "opencode": OpenCodeProvider,
+                # 专用实现（模型发现/连接诊断/vision 探测）不再回落通用
+                # OpenAI 兼容类（审计 2026-12-03 P2-06）。
+                "lm_studio": LMStudioProvider,
             }
             cls = type_map.get(provider.provider, OpenAIProvider)
             instance = _build(cls)

@@ -29,6 +29,7 @@
 | `dom` | DOM 层导航/求值 | background | browser: 全部 |
 | `remote` | 远程会话平面（RS 批次预留） | background | RS-2+ |
 | `device` | 设备桥（用户手机执行端，经移动 WS 派发） | background | neurova/device_bridge |
+| `win32` | Win32 窗口/进程管理（launch/activate/resize；不发输入） | not_applicable | computer_use/window_ops |
 | `atspi` | Linux AT-SPI2 doAction（UIA 的 Linux 等价物，不动光标；已实现，真机 live-verify 待 Linux fixture） | background | backends_linux（atspi_native，pyatspi） |
 | `xdotool` | X11 定窗合成事件投递（Wayland 下不可用） | foreground | 桌面（Linux 预留，无实现） |
 | `shell` | CLI 命令通道（不经任何输入设备，天然无抢占） | not_applicable | computer_shell / computer_ssh_exec |
@@ -54,6 +55,8 @@
 | `controller_busy` | 另一会话正持有前台输入，拒绝并发操控 | 前台租约被占 |
 | `operation_conflict` | 操作幂等缓存冲突 | 同 operation_id 被不同参数占用 |
 | `desktop_paused` | 人工暂停（只停 Agent 桌面操作，观察类照常） | 用户暂停位生效 |
+| `cursor_unavailable` | 光标定位被拒（安全桌面/不同输入桌面/前台提权），禁止在错位置点击 | SetCursorPos 返回失败 |
+| `user_control` | 用户正在操作（J3）：前台输入让位，后台路线照常 | idle < 阈值且无 foreground grant |
 | `device_offline` | 设备桥：无在线设备可派发 | 手机离线（可唤醒/重连后重试） |
 | `device_offline_queued` | 设备桥：设备离线，命令已入队并发唤醒信令 | 勿重复下发 |
 | `device_timeout` | 设备桥：命令在窗口内未回执 | 可安全重试 |
@@ -89,6 +92,8 @@ refused 结果由 `REFUSAL_RETRY_ADVICE`（`action_result.py`，单一事实源�
 | `backend_error` | `retry` |
 | `operation_conflict` | `never` |
 | `desktop_paused` | `never` |
+| `cursor_unavailable` | `never` |
+| `user_control` | `retry` |
 | `device_offline` | `retry` |
 | `device_offline_queued` | `never` |
 | `device_timeout` | `retry` |
@@ -113,5 +118,13 @@ refused 结果由 `REFUSAL_RETRY_ADVICE`（`action_result.py`，单一事实源�
 | desktop: OCR（P0-1/P0-2） | read_text/find/click_text/wait_text/assert/verify/retry_alternative | global_input | 真机 WPF 探针：OCR 79 块命中 OCR TARGET/STATUS IDLE；click_text→STATUS CLICKED；wait/assert/verify 全过；retry 首败次成 attemptIndex=1 | 2026-12-02 live-verify（rapidocr） |
 | desktop: uia（P1-1） | wait_element（present/absent） | uia | 真机 Notepad：`document/文本编辑器` present matched=true waited_ms=266；不存在控件 absent 超时 matched=false 如实返回 | 2026-12-02 live-verify（ToolExecutor 真链路） |
 | desktop: 审计读面（P2） | computer_history / computer_failure_memory | not_applicable | 真机：同会话 10 行历史（含 wait_element/remote_open/record/type）；失败聚合 total_failures=3 按工具计数，数据来自既有 desktop_action_audit | 2026-12-02 live-verify |
+| desktop: 剪贴板读写（J10） | clipboard_get / clipboard_set | win32 | 真机 Win32：set→get 回读一致（confirmed+value_readback）；截断标记 truncated；写入器复用既有 64 位 argtypes 实现 | 2026-12-04 live-verify（真剪贴板） |
+| desktop: UIA 可靠性旋钮（J9） | search timeout / 进程排除 / 陈旧重建 | uia | 真机：QueryFullProcessImageNameW 解析 python.exe、env 排除自身生效、真 backend list_windows 15 行无错；超时数值/重建阈值单测（假 uia/炸 walk 替身） | 2026-12-04 live-verify（排除真实；timeout/重建单测） |
+| desktop: 完成证据/未核实索引（J7） | computer_status.unverified_actions / computer_verify(resolves) | not_applicable | 真 Notepad 链：launch unverifiable → status 计 1（带 key）→ verify(window_title) allPassed → resolves 清账计 0；单测 effect 白名单/租户隔离/失败保留 | 2026-12-04 live-verify |
+| desktop: 树元数据/词元合并（J6） | dom_snapshot 元素元数据 | uia | 真机 Notepad 快照 72 元素全部带 action 提示；range/toggle/expand/selected/shortcut 由假控件单测覆盖；CJK/Latin 词元合并单测（Notepad 无 word 节点，live 无缩减） | 2026-12-04 live-verify（action 提示真实；状态/合并单测） |
+| desktop: 投递策略/用户在场（J3） | computer_status + foreground grant/revoke | not_applicable | 真机 GetLastInputInfo 连续采样 0–0.015s（会话持续有输入）→ checkForeground=user_control；grant 后 allowed(grant)；idle 阈值注入 11s 单测；REST grant/revoke 挂出（属主/admin） | 2026-12-04 live-verify（在场探测真实，idle 阈值注入；本机无法静置 10s） |
+| desktop: 应用/窗口生命周期（J4） | launch_app（Start Menu 名/严格路径）/window_control（activate/resize） | win32 | 真机：launch notepad.exe + 临时文件 → 窗口出现；activate confirmed；resize confirmed 且读回 (120,120,800,600)；单测 ambiguous/ref_not_found/suspected_noop/partial | 2026-12-04 live-verify（Notepad） |
+| desktop: 区域截图/OCR（J5） | screenshot/read_text/find/assert/wait_text 的 region | not_applicable | 真机：region(0,0,320,200) 截图尺寸精确；OCR 5 块 bbox 为截图像素绝对坐标（[l,t,w,h] 只偏移 l/t），space=screenshot_pixels_absolute；单测越界/零面积拒绝 | 2026-12-04 live-verify（rapidocr） |
+| desktop: 收据查询（J1） | computer_action_status（按 action_id/journal_id 读 tool_call_journal） | not_applicable | 真 ToolExecutor + 真 SQLite journal：TimeoutError→journal unknown；同参重试被 U11 闸拦下并回带 action_id=call-live-1 + outcome_unknown/global_input/foreground；computer_action_status 查到 effect=outcome_unknown、status=unknown；单测跨用户查不到 | 2026-12-04 live-verify（工具后端用 TimeoutError 注入，收据链真实） |
 | desktop: 远程会话（P1-2） | remote_open/list/select/clear/close | remote | 单测：真 DesktopSessionPool claim/release + ContextVar 绑定切换 + 属主拒绝（tests/unit/computer_use/test_remote_sessions.py）；真机 open 因本机无沙箱/RDP 提供方报 desktop_provider_unavailable，list/select 按契约返回空表/session_not_found | 本机无来宾 fixture，真机多机 live-verify 待环境 |
 | desktop: 录制（P2） | computer_record_workflow（start/status/stop/cancel） | not_applicable | 真机：start→click+type 录 2 步（screenshot 只读未录）→stop 落 neurflow 草稿（start/agent/end，任务书含步骤与“重新观察”），读回后清理；open 录制无提供方时如实 backend_error | 2026-12-02 live-verify（ToolExecutor + neurflow storage） |

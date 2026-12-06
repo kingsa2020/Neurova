@@ -1,7 +1,7 @@
 """运行期数据落点必须经数据根/仓库根推导，不得按进程 CWD 拼。
 
 病灶（Issue #75 §7.7 登记为"另一根族"、本批实测为**真 CWD 泄露**）：
-`core/data_root.py` 把 `data/` 这一族收口了，`core/file_utils.py`/`files_api` 的
+`core/data_root.py` 把 `data/` 这一族收口了，`files_api` 的
 `storage/`、`core/trace_recorder.py` 的 `trajectories/`、`api/auth.py` 的
 `.jwt_secret`、`session_manager.py` 的 `sessions/`、`media/config.py` 的
 `config/media`、`execution_monitor.py` 的 `logs/executions` 等仍是裸相对字面量。
@@ -449,12 +449,6 @@ class TestConstructorsDoNotTouchCwd:
         assert recorder._storage_dir.is_absolute()
         recorder._load_saved_traces_index()
         assert self._leaked(elsewhere) == [], "轨迹目录仍落在 CWD"
-
-    def test_isolatedStorageLandsUnderDataRoot(self, elsewhere):
-        from neurova.core import file_utils
-
-        file_utils.get_isolated_path("u1", "a1", "s1", "image")
-        assert self._leaked(elsewhere) == [], "上传隔离存储仍落在 CWD"
 
     def test_filesApiRootLandsUnderDataRoot(self, elsewhere):
         from neurova.api.endpoints import files_api

@@ -15,6 +15,7 @@ import os
 import time
 from typing import Any, Dict, List, Optional
 
+from neurova.agent.memory_retrieval_chain import qualityFromKnowledgeScore
 from neurova.core.logger import get_logger
 from neurova.core.tenant_scope import resolve_tenant
 from neurova.knowledge.ambiguity_clarification import ambiguityMode, buildAmbiguityBlock
@@ -30,12 +31,10 @@ ADOPTION_CANDIDATE_MAX = 100
 #: W2 检索脱靶登记（specs/2026-10-30）：0 命中查询落候选别名，只进人工审批面。
 MISS_CAPTURE_ENV = "NEUROVA_KB_MISS_CAPTURE"
 
-
 def missCaptureEnabled() -> bool:
     return str(os.environ.get(MISS_CAPTURE_ENV) or "").strip().lower() in (
         "on", "1", "true", "yes",
     )
-
 
 def missCaptureMode() -> str:
     """D-03 的现值形读数（供默认关注册表面委托）。
@@ -44,14 +43,12 @@ def missCaptureMode() -> str:
     """
     return "on" if missCaptureEnabled() else "off"
 
-
 def _isCapturableMissQuery(query: str) -> bool:
     """平凡查询（空/纯符号/单字符）不登记，防审批面被噪声灌满。"""
     text = str(query or "").strip()
     if len(text) < 2:
         return False
     return any(ch.isalnum() for ch in text)
-
 
 def _captureRetrievalMiss(agentId: str, tenantId: str, query: str) -> None:
     try:
@@ -64,7 +61,6 @@ def _captureRetrievalMiss(agentId: str, tenantId: str, query: str) -> None:
         )
     except Exception as exc:  # noqa: BLE001 - 脱靶登记失败绝不影响检索返回
         logger.debug("检索脱靶登记跳过: %s", exc)
-
 
 class KnowledgeRetrieverAdapter:
     """适配知识库 Repository，作为检索链的一级检索器。
@@ -588,7 +584,7 @@ class KnowledgeRetrieverAdapter:
             # 质量重合按**实跑查询**计：W1 展开追加的规范词才是真正命中正文
             # 的词——按原始查询计，别名驱动的命中重合恒为 0（双重折损）。
             quality = self.get_quality_score(knowledge_items, searchQuery)
-            quality_level = self._quality_from_score(quality)
+            quality_level = qualityFromKnowledgeScore(quality)
 
             resultMetadata: Dict[str, Any] = {
                 "retriever_type": "knowledge",
@@ -665,20 +661,6 @@ class KnowledgeRetrieverAdapter:
             0.75 * relevance_score,
         )
         return min(max(quality, 0.0), 1.0)
-
-    def _quality_from_score(self, score: float) -> Any:
-        """质量分数 → 等级（与 UnifiedRetrieverAdapter 阈值一致）"""
-        from neurova.agent.memory_retrieval_chain import RetrievalQuality
-
-        if score >= 0.9:
-            return RetrievalQuality.EXCELLENT
-        if score >= 0.7:
-            return RetrievalQuality.GOOD
-        if score >= 0.4:
-            return RetrievalQuality.FAIR
-        if score > 0.0:
-            return RetrievalQuality.POOR
-        return RetrievalQuality.FAILED
 
     # P1-9 来源信任分级: 知识条目 source → origin 闭集映射。
     # fail-safe：未知来源一律 untrusted（外部可写面，绝不静默升权）。

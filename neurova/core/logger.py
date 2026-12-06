@@ -71,7 +71,6 @@ class _JsonLogFormatter(logging.Formatter):
         except Exception:
             pass  # trace 上下文不可用不阻塞日志
         try:
-            import json
 
             return json.dumps(payload, ensure_ascii=False, default=str)
         except (TypeError, ValueError):

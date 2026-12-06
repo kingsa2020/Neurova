@@ -25,7 +25,6 @@ class InflightLimiter:
     """在飞计数上限：`with limiter:` 超限即阻塞等待（作用域内复用同一把信号量）。"""
 
     def __init__(self, maxInflight: int = 6) -> None:
-        import threading
 
         self._semaphore = threading.Semaphore(max(1, int(maxInflight)))
 

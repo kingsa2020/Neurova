@@ -639,6 +639,42 @@ async def desktop_release(body: DesktopControlRequest,
                                 "controller": "agent", "deprived_from": prev or ""}}
 
 
+@router.post("/desktop/foreground-grant")
+async def desktop_foreground_grant(body: DesktopControlRequest,
+                                   ttl_seconds: int = 600,
+                                   current_user: Any = Depends(get_current_user)):
+    """授予该会话前台输入许可（J3，TTL 秒；属主/admin）。
+
+    与 `/desktop/takeover`（人工接管/Agent 让位）是反向语义：本端点允许
+    Agent 在用户在场时抢前台，TTL 到期自动失效。
+    """
+    from neurova.auth.user_group_model import currentUserTenantId
+    from neurova.computer_use import delivery_policy
+
+    _requireSessionController(body.session_id, current_user, "授予前台许可")
+    uid = str((current_user or {}).get("user_id") or "")
+    granted = delivery_policy.grantForeground(
+        str(currentUserTenantId() or ""), body.session_id,
+        ttlSeconds=ttl_seconds, owner=uid,
+    )
+    await _broadcastDesktopControl(body.session_id, paused=False, controller="agent")
+    return {"code": 0, "data": {"session_id": body.session_id, **granted}}
+
+
+@router.post("/desktop/foreground-revoke")
+async def desktop_foreground_revoke(body: DesktopControlRequest,
+                                    current_user: Any = Depends(get_current_user)):
+    """撤销前台输入许可（J3，属主/admin）。"""
+    from neurova.auth.user_group_model import currentUserTenantId
+    from neurova.computer_use import delivery_policy
+
+    _requireSessionController(body.session_id, current_user, "撤销前台许可")
+    revoked = delivery_policy.revokeForeground(
+        str(currentUserTenantId() or ""), body.session_id
+    )
+    return {"code": 0, "data": {"session_id": body.session_id, "revoked": revoked}}
+
+
 @router.post("/desktop/emergency-stop", dependencies=[Depends(_require_admin_dep())])
 async def desktop_emergency_stop(current_user: Any = Depends(get_current_user)):
     """租户全域紧急停止（admin）：暂停本租户全部 Agent 桌面变更动作并剥夺前台租约。

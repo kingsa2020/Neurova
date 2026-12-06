@@ -24,9 +24,7 @@ try:
 except ImportError:
     ChatOllama = None
 
-
 logger = get_logger(__name__)
-
 
 class OllamaProvider(BaseProvider):
     """
@@ -363,46 +361,9 @@ class OllamaProvider(BaseProvider):
                 },
             )
 
-    async def fetch_models(self) -> typing.List[ModelInfo]:
-        """获取模型列表（带缓存）
-
-        Returns:
-            模型信息列表
-        """
-        current_time = time.time()
-        if self._models_cache and current_time - self._models_cache_time < self._cache_ttl:
-            return self._models_cache + self._extra_models
-
-        try:
-            models = await self.get_available_models()
-            self._models_cache = models
-            self._models_cache_time = current_time
-            return models + self._extra_models
-        except Exception as e:
-            self.logger.error("获取模型列表失败: %s", e)
-            return self._extra_models
-
     async def check_model_connection(self, model_id: str) -> ConnectionResult:
-        """检查特定模型的连接状态
-
-        Args:
-            model_id: 模型ID
-
-        Returns:
-            连接测试结果
-        """
-        start_time = time.time()
-
-        try:
-            # 尝试创建模型实例
-            await self.create_chat_model(model_id)
-            latency = (time.time() - start_time) * 1000
-
-            return ConnectionResult(success=True, latency_ms=latency, metadata={"model_id": model_id})
-        except Exception as e:
-            latency = (time.time() - start_time) * 1000
-            return ConnectionResult(success=False, latency_ms=latency, error=str(e), metadata={"model_id": model_id})
-
+        """检查特定模型连接（实现单源见 BaseProvider._checkModelConnectionByCreate）。"""
+        return await self._checkModelConnectionByCreate(model_id)
     async def probe_model_multimodal(self, model_id: str) -> ProbeResult:
         """探测模型的多模态能力：真图探测（红图 + 主色调提问，openai 兼容族形态）。
 
@@ -465,7 +426,6 @@ class OllamaProvider(BaseProvider):
 
     # get_llm_config 不在此覆盖：base 的中性装配已满足 ChatOllama 的字段名，
     # 原覆盖多塞的 provider/model 属服务商元数据与重复键（见 base.get_llm_config）。
-
 
 # 便捷函数
 def create_ollama_provider(base_url: str = "http://localhost:11434", **kwargs) -> OllamaProvider:

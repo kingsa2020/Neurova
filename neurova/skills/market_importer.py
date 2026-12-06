@@ -83,7 +83,6 @@ def refreshBuiltinCache(bundle_name: str, cacheDir: Path) -> List[str]:
     重解复用同步那条路同一个单源（`extractRemoteSkillZipRefusal`），不另写第二份解包逻辑。
     """
 
-    import shutil
 
     drift = builtinCacheDrift(bundle_name, cacheDir)
     if not drift:
@@ -548,7 +547,6 @@ class MarketImporter:
 
             skill_dir = self._skills_dir / skill_id
             if skill_dir.exists():
-                import shutil
 
                 shutil.rmtree(skill_dir)
 

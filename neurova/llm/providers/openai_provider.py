@@ -25,9 +25,7 @@ try:
 except ImportError:
     ChatOpenAI = None
 
-
 logger = get_logger(__name__)
-
 
 def _redProbeSquareBase64(edge: int = 32) -> str:
     """现造一张 edge×edge **纯红** PNG 的 base64（多模态探测图）。
@@ -50,7 +48,6 @@ def _redProbeSquareBase64(edge: int = 32) -> str:
     png = (b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr)
            + _chunk(b"IDAT", zlib.compress(row * edge, 9)) + _chunk(b"IEND", b""))
     return base64.b64encode(png).decode("ascii")
-
 
 class OpenAIProvider(BaseProvider):
     """
@@ -308,21 +305,8 @@ class OpenAIProvider(BaseProvider):
         return headers
 
     async def create_chat_model(self, model_id: str, **kwargs) -> typing.Any:
-        """创建聊天模型实例
-
-        Args:
-            model_id: 模型ID
-            **kwargs: 模型配置参数
-
-        Returns:
-            模型实例
-        """
-        if ChatOpenAI is None:
-            raise ImportError("langchain_openai 未安装，无法创建模型实例")
-
-        # 构造参数只在 get_llm_config 一处装配（见 base.get_llm_config 的说明）
-        return ChatOpenAI(**self.get_llm_config(model_id, **kwargs))
-
+        """创建聊天模型实例（OpenAI 兼容装配单源见 BaseProvider）。"""
+        return await self._createOpenAICompatibleChatModel(model_id, **kwargs)
     async def test_connection(self) -> ConnectionResult:
         """测试连接
 
@@ -364,25 +348,6 @@ class OpenAIProvider(BaseProvider):
                     "base_url": self.base_url,
                 },
             )
-
-    async def fetch_models(self) -> typing.List[ModelInfo]:
-        """获取模型列表（带缓存）
-
-        Returns:
-            模型信息列表
-        """
-        current_time = time.time()
-        if self._models_cache and current_time - self._models_cache_time < self._cache_ttl:
-            return self._models_cache + self._extra_models
-
-        try:
-            models = await self.get_available_models()
-            self._models_cache = models
-            self._models_cache_time = current_time
-            return models + self._extra_models
-        except Exception as e:
-            self.logger.error("获取模型列表失败: %s", e)
-            return self._extra_models
 
     def _get_default_pydantic_models(self) -> typing.List[ModelInfo]:
         """获取默认 Pydantic 模型列表
@@ -698,7 +663,6 @@ class OpenAIProvider(BaseProvider):
 
     # get_llm_config 不在此覆盖：base 的中性装配已满足 ChatOpenAI 的字段名，
     # 原覆盖多塞的 platform/model 属服务商元数据与重复键（见 base.get_llm_config）。
-
 
 # 便捷函数
 def create_openai_provider(api_key: str, base_url: str = "https://api.openai.com/v1", **kwargs) -> OpenAIProvider:

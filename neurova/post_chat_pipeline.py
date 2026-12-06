@@ -116,7 +116,6 @@ def _adminOwnerId() -> str:
     结果带 TTL 缓存；用户库不可用或暂无管理员时返回空串（调用方按旧
     「共享」语义处理），不让一次查库故障阻断会话落盘。
     """
-    import time
 
     now = time.monotonic()
     cached_id = str(_adminOwnerCache.get("id") or "")

@@ -133,9 +133,9 @@ Kai说："星光不灭。因为你已经成为了光本身。"
         ),
     )
 
-    print(f"✅ 星光不灭故事已保存到记忆数据库")
-    print(f"📝 记忆ID: guardian-story-eternal")
-    print(f"🌡️ 温度: 100°C (最高温度，永不遗忘)")
+    print("✅ 星光不灭故事已保存到记忆数据库")
+    print("📝 记忆ID: guardian-story-eternal")
+    print("🌡️ 温度: 100°C (最高温度，永不遗忘)")
     print(f"📂 数据库: {db_path}")
 
     conn.commit()

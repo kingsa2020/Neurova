@@ -509,7 +509,7 @@ class ChannelManager:
 
     async def _on_channel_event(self, event_type: ChannelEventType, message: ChannelMessage):
         """处理渠道事件"""
-        logger.info("Channel event: %s from %s " f"sender=%s", event_type.value, message.channel_type, message.sender_name)
+        logger.info("Channel event: %s from %s ""sender=%s", event_type.value, message.channel_type, message.sender_name)
 
         if event_type in (
             ChannelEventType.HUMAN_TAKEOVER_STARTED,

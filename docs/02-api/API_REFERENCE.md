@@ -330,8 +330,8 @@
 ### 54. `/api/v1/enhanced-memory-search` — `enhanced_memory_search_api.py` | 需认证（路由级）
 - `POST /search` 检索 | `GET /stats` 统计 | `GET/PUT /settings` 检索设置 | `GET/PUT /nerf-settings` NeRF设置 | `POST /nerf-settings/reset` 重置 | `GET /channel-weights` 通道权重 | `POST /decay` 衰减 | `POST /analyze` 分析 | `GET /activation/{memory_id}` 激活读数
 
-### 55. `/api/v1/memory-timeline` — `memory_timeline_api.py` | 需认证（路由级）
-- `GET /recent` 最近 | `GET /range` 时间范围 | `GET /grouped` 分组 | `GET /stats` 统计
+### 55. ~~`/api/v1/memory-timeline`~~ — `memory_timeline_api.py` | 已退役（2026-12-04）
+- 原 4 条 GET（recent/range/grouped/stats）全为未实现 501、前端零页面消费；模块文件、注册表行与前端函数/类型一并删除，路由不再挂载（守卫 `tests/unit/api/test_memoryTimelineRetirement.py`）。
 
 ### 56. `/api/v1/synonyms` — `synonym_api.py` | 需认证（路由级）
 - `GET` 列表 | `GET /{word}` 查询 | `POST` 添加 | `PUT` 更新 | `DELETE /{word}` 删除 | `DELETE /{word}/synonyms/{synonym}` 删同义词 | `GET /stats` 统计 | `POST /load` 载入 | `POST /save` 保存 | `GET/PUT /config/llm` LLM配置 | `POST /test-search` 检索测试
@@ -512,7 +512,6 @@
 | `memory-enhancement` | 6 | 6 | 0 |
 | `memory-settings` | 9 | 9 | 0 |
 | `memory-share-groups` | 11 | 11 | 0 |
-| `memory-timeline` | 4 | 4 | 0 |
 | `metacognition` | 7 | 7 | 0 |
 | `mobile` | 21 | 18 | 3 |
 | `models` | 15 | 15 | 0 |
@@ -596,7 +595,7 @@
 ### 项目统计
 
 <!-- API-FACTS:BEGIN -->
-> **API 读数（生成物）**：端点模块 102 个；OpenAPI 路径 1131 条；HTTP 操作 1325 个（DELETE 80 / GET 611 / PATCH 1 / POST 534 / PUT 99）。
+> **API 读数（生成物）**：端点模块 101 个；OpenAPI 路径 1138 条；HTTP 操作 1332 个（DELETE 80 / GET 608 / PATCH 1 / POST 544 / PUT 99）。
 > 事实源：`neurova.api.app.create_app().openapi()`；生成命令：`python scripts/generate_api_inventory.py --write`。
 <!-- API-FACTS:END -->
 

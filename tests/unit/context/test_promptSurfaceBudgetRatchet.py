@@ -74,6 +74,20 @@ WAIVERS = {
         "件衔接）实测 +446 字符；等量旧文案清理开项在台账继续挂着，不冒充已完成。",
     "tools_description": "同上（工具数 115 → 118：+3 蜂群面工具，+446 字符）",
     "total_always_on_chars": "同上（tools_description +446）",
+    "J批-computer-use-2026-12-04":
+        "computer_use 联合加固批新增 6 个内置工具（action_status/status/launch_app/"
+        "window_control + screenshot/OCR 族 region 与 verify resolves 参数）实测 +84 字符"
+        "（tools 17203→17294；rules 净 -7）；等量旧文案清理开项在台账继续挂着，不冒充已完成。",
+    "tools_description": "同上（J 批 6 个新 computer_* 工具，+91 字符）",
+    "total_always_on_chars": "同上（tools +91、rules -7，净 +84）",
+    "rules_sections": "同上（规则段净 -7：完成核验条改写，未升）",
+    "J批-J10-2026-12-04":
+        "J10 剪贴板读写新增 2 个内置工具（clipboard_get 只读/clipboard_set 写后读回）"
+        "实测 +224 字符（tools 17294→17518）；规则段补「截屏核对」字样 +2（1433→1435，"
+        "保 C3-2 case 咬合）。等量旧文案清理开项在台账继续挂着，不冒充已完成。",
+    "tools_description": "同上（J10 剪贴板双工具，+224 字符）",
+    "total_always_on_chars": "同上（tools +224、rules +2）",
+    "rules_sections": "同上（补 C3-2 咬合字样 +2）",
 }
 
 

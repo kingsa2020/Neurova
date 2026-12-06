@@ -419,12 +419,15 @@ class ComputerUseManager:
         *,
         jpeg_quality: int = None,
         max_edge: int = None,
+        all_screens: bool = False,
     ) -> typing.Optional[bytes]:
         """截取屏幕截图（进程内 Pillow，PNG 字节流）。
 
         region=None 时截取**全虚拟屏**（all_screens，多屏合成，坐标原点=虚拟屏
-        左上角）——返回的截图像素坐标系与 convert_screenshot_point 的输入一致；
-        传 region 时保持原语义（主屏相对区域）。
+        左上角）——返回的截图像素坐标系与 convert_screenshot_point 的输入一致。
+        传 region 且 ``all_screens=False`` 时保持原语义（主屏相对区域）；
+        ``all_screens=True`` 时 region 按**截图像素**（相对虚拟屏左上角）解释，
+        内部换算成 Pillow 需要的屏幕绝对 bbox（加虚拟屏 origin）。
 
         E1-0（加固批）降载参数（可选，缺省 None=存量行为逐字节不变——面板/模型
         的坐标语义都基于全尺寸 PNG，不轻易动）：
@@ -438,11 +441,23 @@ class ComputerUseManager:
             from PIL import ImageGrab
             import io
 
-            img = (
-                ImageGrab.grab(all_screens=True)
-                if region is None
-                else ImageGrab.grab(region)
-            )
+            if region is None:
+                img = ImageGrab.grab(all_screens=True)
+            elif all_screens:
+                metrics = self._get_virtual_screen_metrics()
+                origin_x, origin_y = (metrics[0], metrics[1]) if metrics else (0, 0)
+                x, y, width, height = (int(v) for v in region)
+                img = ImageGrab.grab(
+                    bbox=(
+                        origin_x + x,
+                        origin_y + y,
+                        origin_x + x + width,
+                        origin_y + y + height,
+                    ),
+                    all_screens=True,
+                )
+            else:
+                img = ImageGrab.grab(region)
             if max_edge:
                 edge = int(max_edge)
                 if max(img.size) > edge:
@@ -595,6 +610,72 @@ class ComputerUseManager:
         except Exception as e:
             logger.error("粘贴派发失败: %s", e)
             return False
+
+    @staticmethod
+    def _getClipboardText() -> str:
+        """win32 剪贴板读取（CF_UNICODETEXT；无第三方依赖；失败返回空串）。
+
+        与 _setClipboardText 同一套 argtypes/restype 纪律（64 位 HANDLE 截断坑）；
+        OpenClipboard 被观察者占用时 3 次 50ms 退避重试；读不到/非文本返回 ""。
+        """
+        import ctypes
+        import time
+        from ctypes import wintypes
+
+        try:
+            user32 = ctypes.windll.user32
+            kernel32 = ctypes.windll.kernel32
+            CF_UNICODETEXT = 13
+
+            user32.OpenClipboard.argtypes = [wintypes.HWND]
+            user32.OpenClipboard.restype = wintypes.BOOL
+            user32.CloseClipboard.argtypes = []
+            user32.CloseClipboard.restype = wintypes.BOOL
+            user32.IsClipboardFormatAvailable.argtypes = [wintypes.UINT]
+            user32.IsClipboardFormatAvailable.restype = wintypes.BOOL
+            user32.GetClipboardData.argtypes = [wintypes.UINT]
+            user32.GetClipboardData.restype = wintypes.HANDLE
+            kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+            kernel32.GlobalLock.restype = wintypes.LPVOID
+            kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+            kernel32.GlobalUnlock.restype = wintypes.BOOL
+            kernel32.GlobalSize.argtypes = [wintypes.HGLOBAL]
+            kernel32.GlobalSize.restype = ctypes.c_size_t
+
+            opened = False
+            for attempt in range(3):
+                if user32.OpenClipboard(None):
+                    opened = True
+                    break
+                time.sleep(0.05 * (attempt + 1))
+            if not opened:
+                logger.warning("剪贴板打开失败（3 次退避后仍被占用）")
+                return ""
+            try:
+                if not user32.IsClipboardFormatAvailable(CF_UNICODETEXT):
+                    return ""
+                handle = user32.GetClipboardData(CF_UNICODETEXT)
+                if not handle:
+                    return ""
+                size = int(kernel32.GlobalSize(handle) or 0)
+                if size <= 0:
+                    return ""
+                pointer = kernel32.GlobalLock(handle)
+                if not pointer:
+                    logger.warning("GlobalLock 失败")
+                    return ""
+                try:
+                    chars = size // ctypes.sizeof(wintypes.WCHAR)
+                    buf = ctypes.create_unicode_buffer(chars)
+                    ctypes.memmove(buf, pointer, size)
+                    return buf.value
+                finally:
+                    kernel32.GlobalUnlock(handle)
+            finally:
+                user32.CloseClipboard()
+        except Exception as e:  # noqa: BLE001 - 读取失败返回空串（不臆造内容）
+            logger.error("剪贴板读取失败: %s", e)
+            return ""
 
     @staticmethod
     def _setClipboardText(text: str) -> bool:

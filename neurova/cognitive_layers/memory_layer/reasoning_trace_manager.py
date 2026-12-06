@@ -117,7 +117,7 @@ class ReasoningTraceManager:
         )
         trace.steps.append(step)
 
-        logger.debug("添加推理步骤: %s, " f"动作: %s, 步骤数: %s", trace_id, action, len(trace.steps))
+        logger.debug("添加推理步骤: %s, ""动作: %s, 步骤数: %s", trace_id, action, len(trace.steps))
 
     def finish_trace(
         self,
@@ -179,7 +179,7 @@ class ReasoningTraceManager:
         )
         self.engine.store(node)
 
-        logger.info("完成推理链: %s, " f"步骤数: %s, " f"Token: %s", trace_id, len(trace.steps), total_tokens)
+        logger.info("完成推理链: %s, ""步骤数: %s, ""Token: %s", trace_id, len(trace.steps), total_tokens)
 
     def get_recent_traces(self, limit: int = 10) -> List[Dict[str, Any]]:
         """

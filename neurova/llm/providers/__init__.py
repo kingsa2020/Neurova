@@ -22,6 +22,7 @@ _LAZY_PROVIDER_ATTRS = {
     "BaseProvider": ("neurova.llm.providers.base", "BaseProvider"),
     "ConnectionResult": ("neurova.llm.providers.types", "ConnectionResult"),
     "GeminiProvider": ("neurova.llm.providers.gemini_provider", "GeminiProvider"),
+    "LMStudioProvider": ("neurova.llm.providers.lm_studio_provider", "LMStudioProvider"),
     "OllamaProvider": ("neurova.llm.providers.ollama_provider", "OllamaProvider"),
     "OpenAIProvider": ("neurova.llm.providers.openai_provider", "OpenAIProvider"),
     "OpenCodeProvider": ("neurova.llm.providers.opencode_provider", "OpenCodeProvider"),

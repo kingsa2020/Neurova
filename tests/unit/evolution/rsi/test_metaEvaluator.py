@@ -213,7 +213,11 @@ class TestEvidenceBasedAdjustment:
 
 
 class TestIdleModulesPromoted:
-    """两个空转件转正：MetaEvaluator 成为真实生产消费方，读数进 evidence。"""
+    """两个空转件被 MetaEvaluator 消费（读数进 evidence）。
+
+    注意：MetaEvaluator 自身仍是**库级能力，未接生产**——neurova/ 内零导入，
+    唯一消费方是本测试（审计 2026-12-03 P2-05）。接线前不得称"生产消费方"。
+    """
 
     @staticmethod
     def _params(**overrides):

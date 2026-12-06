@@ -291,7 +291,6 @@ def _init_encoder_sync(engine) -> None:
     看到"循环运行中"会直接降级到 TF-IDF（维度漂移，语义效果≈0）。
     这里给异步初始化另起事件循环，就绪后 encode 才能走真模型。
     """
-    import asyncio
 
     try:
         asyncio.run(engine.initialize())
@@ -713,7 +712,7 @@ class MemCore:
         except Exception as e:
             import traceback
 
-            logger.error("记忆系统模块初始化失败: %s\n" f"完整调用栈:\n%s", e, traceback.format_exc())
+            logger.error("记忆系统模块初始化失败: %s\n" "完整调用栈:\n%s", e, traceback.format_exc())
             raise  # 记忆模块是 Agent 核心依赖，无法降级
 
     def init_moe_router(self):

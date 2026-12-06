@@ -62,7 +62,7 @@ class TestClosedLoopVerification:
     def test_skill_system_import(self):
         """测试3: 技能系统模块是否可导入"""
         try:
-            from neurova.skills.registry import SkillRegistry
+            from neurova.skill_system import SkillRegistry
             from neurova.skills.skill_service import SkillService
             from neurova.skills.market_adapters import SkillMarketRegistry
             from neurova.skills.hub_client import SkillHubClient

@@ -545,7 +545,6 @@ async def create_agent(
         # 支持用户指定 agent_id，否则自动生成
         agent_id = body.agent_id.strip() if body.agent_id else str(uuid.uuid4())[:8]
         # 校验 agent_id 格式（只允许字母、数字、下划线、连字符）
-        import re
         if not re.match(r'^[a-zA-Z0-9_-]+$', agent_id):
             raise HTTPException(status_code=400, detail=f"Invalid agent_id: '{agent_id}'. Only letters, numbers, hyphens, and underscores are allowed.")
         if agent_id in RESERVED_AGENT_ROOT_NAMES:

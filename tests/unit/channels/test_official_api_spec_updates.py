@@ -8,17 +8,14 @@
 2. 钉钉: sampleMarkdown 的 msgParam 应为 {"title","text"}，sampleText 为 {"content"}
    （官方 API 元数据示例 / alibabacloud-go/dingtalk robot_1_0）
 3. 钉钉: 群聊消息官方接口 POST /v1.0/robot/groupMessages/send
-4. QQ: 鉴权改用 POST https://bots.qq.com/app/getAppAccessToken，
-   请求头 Authorization: QQBot {access_token}（Bot {appid}.{token} 已官方废弃）
-5. QQ: v2 群聊/私聊消息接口 POST /v2/groups/{group_openid}/messages、
-   POST /v2/users/{openid}/messages（2025-04-21 起主动推送下线，被动回复为主）
-6. QQ: Webhook 验签改用 Ed25519（X-Signature-Ed25519 / X-Signature-Timestamp，
-   Bot Secret 倍增截断 32 字节派生密钥对），并提供 op 13 回调地址验证应答
-7. 企业微信: 回调签名公式 sha1(sort(token,timestamp,nonce,encrypt))（官方文档 90968）。
+4. QQ: 旧适配器 `channels/qq.py` 已随 2026-12-03 审计 D-01 整体退役，
+   原 4–6 项（getAppAccessToken / v2 群聊私聊 / Ed25519 验签）规范测试一并摘除；
+   `qq` 渠道生产路径见 `channels/qq_ws.py`。
+5. 企业微信: 回调签名公式 sha1(sort(token,timestamp,nonce,encrypt))（官方文档 90968）。
    注: SHA1 为平台强制互操作公式，非本实现的安全选择；
    测试使用按该公式离线预计算的签名常量做非循环验证
-8. 微信公众号: access_token 改用官方推荐的 POST /cgi-bin/stable_token
-9. Telegram: parse_mode 可配置，解析失败（400 can't parse entities）回退纯文本重发
+6. 微信公众号: access_token 改用官方推荐的 POST /cgi-bin/stable_token
+7. Telegram: parse_mode 可配置，解析失败（400 can't parse entities）回退纯文本重发
 """
 
 import json
@@ -27,18 +24,24 @@ import types
 
 import pytest
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey as SigningKey
-
 # 测试专用假值（非真实凭据）
-_FAKE_QQ_TOKEN = "unittest-fake-qq-token"
 _FAKE_OA_TOKEN = "unittest-fake-oa-token"
 _FAKE_DT_TOKEN = "unittest-fake-dingtalk-token"
 
 
+class _FakeSyncResponse:
+    """同步 HTTP 响应替身（原 QQ 段落的 _FakeQQResponse，微信段仍复用）。"""
+
+    def __init__(self, payload, status=200):
+        self._payload = payload
+        self.status_code = status
+
+    def json(self):
+        return self._payload
+
 # ============================================================
 # 钉钉规范
 # ============================================================
-
 
 class _FakeResponse:
     def __init__(self, payload=None, status=200):
@@ -53,7 +56,6 @@ class _FakeResponse:
 
     async def __aexit__(self, *args):
         return False
-
 
 def _patch_aiohttp(monkeypatch, captured, payload=None, status=200):
     fake = types.ModuleType("aiohttp")
@@ -79,7 +81,6 @@ def _patch_aiohttp(monkeypatch, captured, payload=None, status=200):
     fake.ClientSession = ClientSession
     monkeypatch.setitem(sys.modules, "aiohttp", fake)
 
-
 def _make_dingtalk_adapter():
     from neurova.channels.dingtalk import DingTalkAdapter
     from neurova.channels.base import ChannelConfig
@@ -90,7 +91,6 @@ def _make_dingtalk_adapter():
     adapter._access_token = _FAKE_DT_TOKEN
     adapter._token_expires_at = float("inf")
     return adapter
-
 
 class TestDingTalkStreamTopic:
     """钉钉 Stream 模式机器人消息 topic 必须为官方 /v1.0/im/bot/messages/get"""
@@ -165,7 +165,6 @@ class TestDingTalkStreamTopic:
             "官方 SDK 只向 ChatbotHandler 子类分发机器人消息，普通函数会被忽略"
         )
 
-
 class TestDingTalkMsgParam:
     """OpenAPI msgKey/msgParam 规范: sampleText→{"content"}, sampleMarkdown→{"title","text"}"""
 
@@ -208,7 +207,6 @@ class TestDingTalkMsgParam:
 
         assert captured["headers"]["x-acs-dingtalk-access-token"] == _FAKE_DT_TOKEN
 
-
 class TestDingTalkGroupMessage:
     """钉钉群聊消息官方接口 /v1.0/robot/groupMessages/send"""
 
@@ -239,237 +237,6 @@ class TestDingTalkGroupMessage:
         msg_param = json.loads(captured["json"]["msgParam"])
         assert "title" in msg_param and "text" in msg_param
 
-
-# ============================================================
-# QQ 频道/群聊规范
-# ============================================================
-
-
-class _FakeQQResponse:
-    def __init__(self, payload, status=200):
-        self._payload = payload
-        self.status_code = status
-
-    def json(self):
-        return self._payload
-
-
-def _make_qq_adapter():
-    from neurova.channels.qq import QQAdapter
-
-    adapter = QQAdapter()
-    adapter.app_id = "123456"
-    adapter.secret = "my_secret"
-    adapter._initialized = True
-    adapter.access_token = _FAKE_QQ_TOKEN
-    adapter.token_expire_time = float("inf")
-    return adapter
-
-
-class TestQQAuthSpec:
-    """QQ 开放平台鉴权: getAppAccessToken + QQBot 请求头（Bot {appid}.{token} 已废弃）"""
-
-    def test_get_access_token_official_endpoint(self, monkeypatch):
-        import neurova.channels.qq as qq_mod
-
-        calls = {}
-
-        def fake_post(url, json=None, timeout=None):
-            calls["url"] = url
-            calls["json"] = json
-            return _FakeQQResponse({"access_token": _FAKE_QQ_TOKEN, "expires_in": 7200})
-
-        monkeypatch.setattr(qq_mod.requests, "post", fake_post)
-        adapter = _make_qq_adapter()
-
-        assert adapter._fetch_access_token() is True
-        assert calls["url"] == "https://bots.qq.com/app/getAppAccessToken"
-        assert calls["json"] == {"appId": "123456", "clientSecret": "my_secret"}
-        assert adapter.access_token == _FAKE_QQ_TOKEN
-
-    def test_auth_header_uses_qqbot_scheme(self):
-        from neurova.channels.qq import QQAdapter
-
-        adapter = QQAdapter()
-        adapter.app_id = "123456"
-        adapter.access_token = _FAKE_QQ_TOKEN
-
-        headers = adapter._auth_headers()
-
-        assert headers["Authorization"] == f"QQBot {_FAKE_QQ_TOKEN}", (
-            "官方已废弃 Bot {appid}.{token}，现行为 Authorization: QQBot {access_token}"
-        )
-        assert "User-Agent" in headers
-
-    def test_gateway_verify_uses_qqbot_header(self, monkeypatch):
-        import neurova.channels.qq as qq_mod
-
-        captured = {}
-
-        def fake_get(url, headers=None, timeout=None):
-            captured["url"] = url
-            captured["headers"] = headers
-            return _FakeQQResponse({"url": "wss://api.sgroup.qq.com/websocket"}, status=200)
-
-        monkeypatch.setattr(qq_mod.requests, "get", fake_get)
-        adapter = _make_qq_adapter()
-
-        assert adapter._verify_connection() is True
-        assert captured["url"] == "https://api.sgroup.qq.com/gateway/bot"
-        assert captured["headers"]["Authorization"] == f"QQBot {_FAKE_QQ_TOKEN}"
-
-
-class TestQQV2MessageSpec:
-    """QQ v2 群聊/私聊消息接口与频道消息发送"""
-
-    def _msg(self, chat_type=None, **meta):
-        from neurova.channels.models import ContentType, MessageChannel, UnifiedMessage
-
-        metadata = dict(meta)
-        if chat_type:
-            metadata["chat_type"] = chat_type
-        return UnifiedMessage(
-            message_id="MSGID1",
-            channel=MessageChannel.QQ,
-            content_type=ContentType.TEXT,
-            content="hello",
-            user_id="u1",
-            chat_id="TARGET123",
-            metadata=metadata or None,
-        )
-
-    def _patch_send(self, monkeypatch, status=200):
-        import neurova.channels.qq as qq_mod
-
-        captured = {}
-
-        def fake_post(url, headers=None, json=None, timeout=None):
-            captured["url"] = url
-            captured["headers"] = headers
-            captured["json"] = json
-            return _FakeQQResponse({"id": "M1", "timestamp": "2026-08-29"}, status=status)
-
-        monkeypatch.setattr(qq_mod.requests, "post", fake_post)
-        return captured
-
-    def test_group_message_uses_v2_groups_api(self, monkeypatch):
-        captured = self._patch_send(monkeypatch)
-        adapter = _make_qq_adapter()
-
-        # 任务3（台账 2026-09-11）：_send_unified 返回平台真实 message_id
-        # （Optional[str]），fake 响应体 id="M1" → 必须透传，不得回本地生成 id
-        assert adapter._send_unified(self._msg("group")) == "M1"
-
-        assert captured["url"] == "https://api.sgroup.qq.com/v2/groups/TARGET123/messages"
-        assert captured["json"]["content"] == "hello"
-        assert captured["json"]["msg_type"] == 0
-        assert captured["json"]["msg_id"] == "MSGID1", "被动回复必须携带 msg_id"
-        assert captured["headers"]["Authorization"] == f"QQBot {_FAKE_QQ_TOKEN}"
-
-    def test_c2c_message_uses_v2_users_api(self, monkeypatch):
-        captured = self._patch_send(monkeypatch)
-        adapter = _make_qq_adapter()
-
-        assert adapter._send_unified(self._msg("c2c")) == "M1"
-
-        assert captured["url"] == "https://api.sgroup.qq.com/v2/users/TARGET123/messages"
-        assert captured["json"]["msg_id"] == "MSGID1"
-
-    def test_guild_message_uses_channel_api(self, monkeypatch):
-        captured = self._patch_send(monkeypatch)
-        adapter = _make_qq_adapter()
-
-        assert adapter._send_unified(self._msg()) == "M1"
-
-        assert captured["url"] == "https://api.sgroup.qq.com/channels/TARGET123/messages"
-
-    @pytest.mark.parametrize("status", [200, 202, 204])
-    def test_success_status_codes(self, monkeypatch, status):
-        """官方 HTTP 约定: 200 成功、204 成功无包体、202 异步成功（如消息审核）。
-        任务3 后 _send_unified 返回 Optional[str]：成功=真值 str（fake 响应含
-        id="M1" → 透传；真实 204 无包体时回落本地生成 id，同为真值）。"""
-        self._patch_send(monkeypatch, status=status)
-        adapter = _make_qq_adapter()
-
-        ret = adapter._send_unified(self._msg())
-        assert isinstance(ret, str) and ret
-
-    def test_msg_seq_and_msg_type_override(self, monkeypatch):
-        captured = self._patch_send(monkeypatch)
-        adapter = _make_qq_adapter()
-
-        adapter._send_unified(self._msg("group", msg_seq=2, msg_type=2))
-
-        assert captured["json"]["msg_seq"] == 2
-        assert captured["json"]["msg_type"] == 2
-
-
-class TestQQWebhookEd25519:
-    """QQ Webhook 验签: Ed25519（官方 sign.md），密钥由 Bot Secret 派生"""
-
-    SECRET = "naOC0ocQE3shWLAfffVLB1rhYPG7"
-    BODY = '{"op":0,"d":{},"t":"GATEWAY_EVENT_NAME"}'
-    TS = "1725442341"
-
-    def _derived_key(self):
-        # 官方派生规则: Secret 倍增至 >=32 字节后截取前 32 字节作为 Ed25519 seed
-        seed = self.SECRET
-        while len(seed) < 32:
-            seed = seed * 2
-        return SigningKey.from_private_bytes(seed[:32].encode("utf-8"))
-
-    def _headers(self, sig, ts=None):
-        return {"X-Signature-Ed25519": sig, "X-Signature-Timestamp": ts or self.TS}
-
-    def test_verify_valid_signature(self):
-        from neurova.channels.qq import QQAdapter
-
-        adapter = QQAdapter()
-        adapter.secret = self.SECRET
-
-        sk = self._derived_key()
-        sig = sk.sign((self.TS + self.BODY).encode("utf-8")).hex()
-
-        assert adapter.verify_webhook_signature(self._headers(sig), self.BODY) is True
-
-    def test_verify_rejects_tampered_body(self):
-        from neurova.channels.qq import QQAdapter
-
-        adapter = QQAdapter()
-        adapter.secret = self.SECRET
-
-        sk = self._derived_key()
-        sig = sk.sign((self.TS + self.BODY).encode("utf-8")).hex()
-
-        assert adapter.verify_webhook_signature(self._headers(sig), self.BODY + "x") is False
-
-    def test_verify_rejects_malformed_signature(self):
-        from neurova.channels.qq import QQAdapter
-
-        adapter = QQAdapter()
-        adapter.secret = self.SECRET
-
-        assert adapter.verify_webhook_signature(self._headers("zz-not-hex"), self.BODY) is False
-        assert adapter.verify_webhook_signature(self._headers(""), self.BODY) is False
-
-    def test_validation_response_op13(self):
-        """op 13 回调地址验证: 用派生私钥对 event_ts + plain_token 签名应答"""
-        from neurova.channels.qq import QQAdapter
-
-        adapter = QQAdapter()
-        adapter.secret = self.SECRET
-
-        plain_token = "Arq0D5A61EgUu4OxUvOp"
-        event_ts = "1725442341"
-        resp = adapter.build_webhook_validation_response(plain_token, event_ts)
-
-        assert resp["plain_token"] == plain_token
-        # cryptography: verify 成功返回 None，失败抛 InvalidSignature（即测试失败）
-        self._derived_key().public_key().verify(
-            bytes.fromhex(resp["signature"]), (event_ts + plain_token).encode("utf-8")
-        )
-
-
 # ============================================================
 # 企业微信回调签名规范
 # ============================================================
@@ -488,11 +255,9 @@ _WECOM_SIG_ECHOSTR_BAD = "f468e26aca7748dc6ed307d6f77c219baa9e6a43"
 #   输入4: 明文模式（无 Encrypt 字段，等价于第 4 元为空串）
 _WECOM_SIG_PLAINTEXT = "2fd73c7161f72dd11a4dc7c323d95f9add1ec994"
 
-
 import base64 as _base64
 
 _AES_KEY = _base64.b64encode(bytes(range(32))).decode()[:43]
-
 
 def _make_wecom_adapter():
     from neurova.channels.base import ChannelConfig
@@ -505,7 +270,6 @@ def _make_wecom_adapter():
     # （官方文档示例钥）
     adapter._encoding_aes_key = _AES_KEY
     return adapter
-
 
 class TestWeComCallbackSignature:
     """官方公式: msg_signature = sha1(sort(token, timestamp, nonce, msg_encrypt))"""
@@ -587,11 +351,9 @@ class TestWeComCallbackSignature:
 
         assert adapter.handle_callback(_WECOM_SIG_PLAINTEXT, "1756400000", "nonce1", xml) is not None
 
-
 # ============================================================
 # 微信公众号 stable_token 规范
 # ============================================================
-
 
 class TestWeChatOfficialStableToken:
     """官方推荐 POST /cgi-bin/stable_token（凭证与普通 token 接口隔离）"""
@@ -605,7 +367,7 @@ class TestWeChatOfficialStableToken:
         def fake_post(url, json=None, timeout=None):
             captured["url"] = url
             captured["json"] = json
-            return _FakeQQResponse({"access_token": _FAKE_OA_TOKEN, "expires_in": 7200})
+            return _FakeSyncResponse({"access_token": _FAKE_OA_TOKEN, "expires_in": 7200})
 
         monkeypatch.setattr(auth_mod.requests, "post", fake_post)
         adapter = WeChatAdapter()
@@ -621,11 +383,9 @@ class TestWeChatOfficialStableToken:
         assert captured["json"]["force_refresh"] is False
         assert adapter.official_access_token == _FAKE_OA_TOKEN
 
-
 # ============================================================
 # Telegram parse_mode 规范（Bot API 10.x）
 # ============================================================
-
 
 class TestTelegramParseMode:
     """legacy Markdown 仍受支持；parse_mode 可配置；解析失败回退纯文本重发"""

@@ -10,6 +10,7 @@
 
 import asyncio
 import time
+from neurova.agent.memory_retrieval_chain import qualityFromScore
 from neurova.core.cache import MemoryCache
 from neurova.core.logger import get_logger
 from typing import Any, Dict, List
@@ -19,7 +20,6 @@ logger = get_logger(__name__)
 # CacheRetrieverAdapter 本地缓存界（审计 3.2-8）：LRU 容量 + TTL（秒）
 _SIMPLE_CACHE_CAPACITY = 256
 _SIMPLE_CACHE_TTL_SECONDS = 600.0
-
 
 class UnifiedRetrieverAdapter:
     """适配 UnifiedRetriever"""
@@ -66,7 +66,7 @@ class UnifiedRetrieverAdapter:
 
             # 评估质量
             quality = self.get_quality_score(memories, context.query)
-            quality_level = self._quality_from_score(quality)
+            quality_level = qualityFromScore(quality)
 
             return RetrievalResult(
                 memories=memories,
@@ -106,22 +106,6 @@ class UnifiedRetrieverAdapter:
         # 综合分数
         quality = 0.6 * count_score + 0.4 * relevance_score
         return min(max(quality, 0.0), 1.0)
-
-    def _quality_from_score(self, score: float) -> Any:
-        """从分数转换为质量等级"""
-        from neurova.agent.memory_retrieval_chain import RetrievalQuality
-
-        if score >= 0.9:
-            return RetrievalQuality.EXCELLENT
-        elif score >= 0.7:
-            return RetrievalQuality.GOOD
-        elif score >= 0.5:
-            return RetrievalQuality.FAIR
-        elif score >= 0.3:
-            return RetrievalQuality.POOR
-        else:
-            return RetrievalQuality.FAILED
-
 
 class MoERetrieverAdapter:
     """适配 MoEMemoryRouter"""
@@ -174,7 +158,7 @@ class MoERetrieverAdapter:
 
             # 评估质量
             quality = self.get_quality_score(memories, context.query)
-            quality_level = self._quality_from_score(quality)
+            quality_level = qualityFromScore(quality)
 
             return RetrievalResult(
                 memories=memories,
@@ -219,22 +203,6 @@ class MoERetrieverAdapter:
         # 相关性权重保证不相关记忆库命中不会被高估（知识库检索得以继续）
         quality = 0.5 * count_score + 0.2 * routing_score + 0.3 * relevance_score
         return min(max(quality, 0.0), 1.0)
-
-    def _quality_from_score(self, score: float) -> Any:
-        """从分数转换为质量等级"""
-        from neurova.agent.memory_retrieval_chain import RetrievalQuality
-
-        if score >= 0.9:
-            return RetrievalQuality.EXCELLENT
-        elif score >= 0.7:
-            return RetrievalQuality.GOOD
-        elif score >= 0.5:
-            return RetrievalQuality.FAIR
-        elif score >= 0.3:
-            return RetrievalQuality.POOR
-        else:
-            return RetrievalQuality.FAILED
-
 
 class CacheRetrieverAdapter:
     """适配缓存检索"""
@@ -289,7 +257,7 @@ class CacheRetrieverAdapter:
 
             # 评估质量
             quality = self.get_quality_score(memories, context.query)
-            quality_level = self._quality_from_score(quality)
+            quality_level = qualityFromScore(quality)
 
             # BUG#4: retrieve 成功后写入 _simple_cache(无 cache_manager 时作为本地缓存)
             if not self._cache:
@@ -315,22 +283,6 @@ class CacheRetrieverAdapter:
 
         # 缓存结果质量较低（可能是过时数据）
         return 0.4
-
-    def _quality_from_score(self, score: float) -> Any:
-        """从分数转换为质量等级"""
-        from neurova.agent.memory_retrieval_chain import RetrievalQuality
-
-        if score >= 0.9:
-            return RetrievalQuality.EXCELLENT
-        elif score >= 0.7:
-            return RetrievalQuality.GOOD
-        elif score >= 0.5:
-            return RetrievalQuality.FAIR
-        elif score >= 0.3:
-            return RetrievalQuality.POOR
-        else:
-            return RetrievalQuality.FAILED
-
 
 class FallbackRetrieverAdapter:
     """适配降级检索"""
@@ -375,7 +327,7 @@ class FallbackRetrieverAdapter:
 
             # 评估质量
             quality = self.get_quality_score(memories, context.query)
-            quality_level = self._quality_from_score(quality)
+            quality_level = qualityFromScore(quality)
 
             return RetrievalResult(
                 memories=memories,
@@ -398,17 +350,3 @@ class FallbackRetrieverAdapter:
         # 降级检索质量较低
         return 0.3
 
-    def _quality_from_score(self, score: float) -> Any:
-        """从分数转换为质量等级"""
-        from neurova.agent.memory_retrieval_chain import RetrievalQuality
-
-        if score >= 0.9:
-            return RetrievalQuality.EXCELLENT
-        elif score >= 0.7:
-            return RetrievalQuality.GOOD
-        elif score >= 0.5:
-            return RetrievalQuality.FAIR
-        elif score >= 0.3:
-            return RetrievalQuality.POOR
-        else:
-            return RetrievalQuality.FAILED

@@ -18,7 +18,7 @@ from neurova.collaboration.neurflow.node_registry import NodeRegistry
 def test_sync_skills_from_registry_uses_attribute_access():
     """P1.2.3: _sync_skills_from_registry 应使用属性访问 Skill dataclass"""
     from neurova.skills import get_skill_registry
-    from neurova.skills.registry import SkillRegistry
+    from neurova.skill_system import SkillRegistry
 
     # 重置单例，确保干净状态
     try:

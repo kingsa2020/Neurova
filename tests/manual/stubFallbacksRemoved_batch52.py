@@ -48,7 +48,6 @@ def _identityWithRealModules() -> str:
     pm = importlib.import_module("neurova.llm.provider_manager")
     pairs = {
         "Module": ("neurova.core.module_system", "Module"),
-        "LogLevel": ("neurova.core.log_level", "LogLevel"),
         "get_logger": ("neurova.core.logger", "get_logger"),
         "LLMPresetRegistry": ("neurova.llm.presets", "LLMPresetRegistry"),
         "ModelPreset": ("neurova.llm.presets", "ModelPreset"),

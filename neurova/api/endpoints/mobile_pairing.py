@@ -21,12 +21,9 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import hashlib
-import hmac
 import json
 import threading
 
-from neurova.core import config
 from neurova.core import mobile_device_store
 from neurova.core.logger import get_logger
 from neurova.api.deps import require_admin
@@ -43,6 +40,8 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 
 logger = get_logger(__name__)
+
+__all__ = ['_get_ws_secret', '_pruneTickets', '_outstanding_tickets', '_spent_tickets']  # 再导出（实现已迁 mobile_pairing_tokens）
 router = APIRouter()
 security = HTTPBearer(auto_error=False)
 
@@ -176,14 +175,6 @@ _pairing_codes: Dict[str, Dict[str, Any]] = {}  # code -> pairing info
 # 这一份只承担"现在有没有活连接"的读数，进程重启后必然为 0 条，那正是它的语义。
 _ws_connections: Dict[str, WebSocket] = {}  # pairing_id -> WebSocket
 
-# 接入凭证的两本账（§4.2：一次性）：
-#   _outstanding_tickets: 发出去、还没被兑现的 ticket -> 过期时刻
-#   _spent_tickets:      已兑现过的 ticket -> 兑现时刻（防第二次重放）
-# 刻意**不**落库：这两本账的有效期是 60 秒量级，为它建一张表等于把"重启后所有设备失联"
-# 那种故障再复制一遍，而重启本来就会让在途票据自然失效（内存态即正确语义）。
-_outstanding_tickets: Dict[str, float] = {}
-_spent_tickets: Dict[str, float] = {}
-
 # ---------------------------------------------------------------------------
 # 在册设备注册表（DCL 单例，AGENTS §3）
 # ---------------------------------------------------------------------------
@@ -225,10 +216,6 @@ _CONFIRM_RATE_LIMIT = protocol.CONFIRM_RATE_LIMIT
 _CONFIRM_RATE_WINDOW_SECONDS = protocol.CONFIRM_RATE_WINDOW_SECONDS
 _confirm_attempts: Dict[str, List[float]] = {}  # ip -> [timestamp, ...]
 
-# 旧 token 的绝对有效期。S1b 用「短时效 ticket ＋ challenge 续签」取代它；
-# 在撤销真正生效之前，它仍是唯一在起作用的失效手段（§10.2 的根因）。
-_LEGACY_WS_TOKEN_TTL_SECONDS = 86400
-
 # 审计修复 (P2-12): 单用户 WS 连接上限（口径出处在 protocol，此处只是本地别名）
 MAX_CONNECTIONS_PER_USER = protocol.MAX_CONNECTIONS_PER_USER
 
@@ -237,42 +224,6 @@ MAX_CONNECTIONS_PER_USER = protocol.MAX_CONNECTIONS_PER_USER
 # 未配置 NEUROVA_WS_SECRET 的部署伪造 legacy ?token= 凭证。开发环境改用
 # **每进程随机**密钥（接入票据本就进程内单次消费，跨进程失效是既有语义）；
 # 生产环境未配置仍然拒绝启动。
-_dev_ws_secret: Optional[str] = None
-# dev 兜底密钥的懒建双检锁（AGENTS.md §3）：并发首调只铸一次随机密钥。
-# 环境覆盖（NEUROVA_WS_SECRET）每次调用现读，不在此缓存。
-_wsSecretLock = threading.RLock()
-
-
-def _get_ws_secret() -> str:
-    """获取 WS HMAC 密钥
-
-    生产环境必须配置 NEUROVA_WS_SECRET，否则拒绝启动（安全设计）。
-    开发环境未配置时用每进程随机密钥（显式告警，便于日志归因）。
-    """
-    global _dev_ws_secret
-    import os
-    import secrets as _secrets
-
-    env = os.environ.get("NEUROVA_ENV", config.get("NEUROVA_ENV", "development"))
-    secret = os.environ.get("NEUROVA_WS_SECRET") or config.get("NEUROVA_WS_SECRET")
-
-    if not secret:
-        if env in ("production", "prod"):
-            raise HTTPException(
-                status_code=500,
-                detail="NEUROVA_WS_SECRET 未配置，生产环境必须设置此环境变量",
-            )
-        if _dev_ws_secret is None:
-            with _wsSecretLock:
-                if _dev_ws_secret is None:
-                    _dev_ws_secret = _secrets.token_urlsafe(48)
-                    logger.warning(
-                        "NEUROVA_WS_SECRET 未配置：开发环境改用每进程随机 WS 密钥"
-                        "（进程重启后旧凭证失效）。生产部署必须显式配置 NEUROVA_WS_SECRET。"
-                    )
-        secret = _dev_ws_secret
-
-    return secret
 
 
 # 取消标记（资源修复 #3, 台账 2026-09-11）：仅在对应 chat:send 流式执行生命周期内
@@ -434,87 +385,14 @@ def _check_confirm_rate_limit(ip: str) -> None:
     attempts.append(now)
 
 
-def _generate_ws_token(user_id: str, pairing_id: str) -> str:
-    """生成 WebSocket Token（HMAC 签名）"""
-    message = f"{user_id}:{pairing_id}:{int(time.time())}"
-    signature = hmac.new(_get_ws_secret().encode(), message.encode(), hashlib.sha256).hexdigest()
-    return f"{message}:{signature}"
 
 
-def _issueConnectTicket(user_id: str, pairing_id: str, token_epoch: int) -> str:
-    """接入凭证（短时效、**单次消费**）。
-
-    与旧 `ws_token` 的区别不是"期限更短"这一个字：
-    - 旧形态把可重放的 24h 凭证挂在 URL query 上，经中继后必然落进中继的访问日志；
-    - 这里回的是**一次性**票据，用过即焚（`_consumeConnectTicket`），
-      且只经 header／子协议传输（§4.2）。
-    签名覆盖里带上在册 `token_epoch`，撤销后旧票一起失效（§4.8）。
-    """
-    nonce = secrets.token_hex(8)
-    message = f"{user_id}:{pairing_id}:{token_epoch}:{int(time.time())}:{nonce}"
-    signature = hmac.new(_get_ws_secret().encode(), message.encode(), hashlib.sha256).hexdigest()
-    ticket = f"{message}:{signature}"
-    _outstanding_tickets[ticket] = time.time() + protocol.CONNECT_TICKET_TTL_SECONDS
-    _pruneTickets()
-    return ticket
 
 
-def _consumeConnectTicket(ticket: str) -> Optional[Dict[str, str]]:
-    """校验并**消费**一张 ticket。
-
-    三步都过才算数：签名自洽、未过期、且此前没被消费过。
-    第三步是这张票与旧 token 的实质差别——旧 token 在有效期内可以无限次重放。
-    """
-    now = time.time()
-    spent = _spent_tickets.get(ticket)
-    if spent is not None and now - spent < protocol.CONNECT_TICKET_TTL_SECONDS * 2:
-        return None                       # 已经用过了：一次性凭据不能第二次兑现
-    info = _verify_ws_token(ticket)
-    if not info:
-        return None
-    expiresAt = _outstanding_tickets.pop(ticket, None)
-    if expiresAt is None or now > expiresAt:
-        return None
-    _spent_tickets[ticket] = now
-    return info
 
 
-def _pruneTickets() -> None:
-    """回收既没在用、也没在"已消费"名单里的条目——两本账都会只增不清（P2-8 同族）。"""
-    now = time.time()
-    horizon = now - protocol.CONNECT_TICKET_TTL_SECONDS * 2
-    for spentKey in [k for k, v in _spent_tickets.items() if v < horizon]:
-        _spent_tickets.pop(spentKey, None)
-    for outstandingKey in [k for k, expiresAt in _outstanding_tickets.items() if expiresAt < now]:
-        _outstanding_tickets.pop(outstandingKey, None)
 
 
-def _verify_ws_token(token: str) -> Optional[Dict[str, str]]:
-    """验证 WebSocket Token，并回出它携带的在册 epoch。
-
-    注意这条**只验凭据自洽**，不判设备是否还在册；在册判定在
-    `getDeviceRegistry().isAdmissible()`，两半都要过才放行（§4.8 第 1 条）。
-    """
-    try:
-        parts = token.split(":")
-        if len(parts) not in (5, 6):
-            return None
-
-        user_id, pairing_id, epoch, timestamp = parts[:4]
-        signature = parts[-1]
-        message = ":".join(parts[:-1])
-        expected_signature = hmac.new(_get_ws_secret().encode(), message.encode(), hashlib.sha256).hexdigest()
-
-        if not hmac.compare_digest(signature, expected_signature):
-            return None
-
-        # 检查是否过期（旧形态的绝对期；S1b 由短时效 ticket + 续签取代）
-        if time.time() - float(timestamp) > _LEGACY_WS_TOKEN_TTL_SECONDS:
-            return None
-
-        return {"user_id": user_id, "pairing_id": pairing_id, "token_epoch": epoch}
-    except Exception:
-        return None
 
 
 async def _get_current_user_id(
@@ -539,6 +417,16 @@ async def _get_current_user_id(
     except Exception:
         raise HTTPException(status_code=401, detail="Invalid or expired token")
 
+
+from neurova.api.endpoints.mobile_pairing_tokens import (  # noqa: F401  再导出：票据/密钥已迁出（T6）
+    _consumeConnectTicket,
+    _get_ws_secret,
+    _issueConnectTicket,
+    _pruneTickets,
+    _verify_ws_token,
+    _outstanding_tickets,
+    _spent_tickets,
+)
 
 # ---------------------------------------------------------------------------
 # MobileConnectionManager

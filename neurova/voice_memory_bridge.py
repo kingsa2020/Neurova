@@ -246,7 +246,7 @@ class VoiceMemoryBridge:
                         context=f"engine={record.engine}, lang={record.language}, conf={record.confidence:.2f}",
                         latency=record.duration_ms / 1000.0,
                     )
-                    logger.debug(f"ASR 结果已记录到进化系统")
+                    logger.debug("ASR 结果已记录到进化系统")
                 except Exception as e:
                     logger.warning("ASR 进化记录失败: %s", e)
 
@@ -259,7 +259,7 @@ class VoiceMemoryBridge:
                         tools=["asr_transcribe"],
                         success=True,
                     )
-                    logger.debug(f"语音情感已记录到进化系统")
+                    logger.debug("语音情感已记录到进化系统")
                 except Exception as e:
                     logger.warning("语音情感进化记录失败: %s", e)
 

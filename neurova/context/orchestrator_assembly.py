@@ -2,7 +2,6 @@
 """ContextOrchestrator 主上下文装配。"""
 from __future__ import annotations
 from typing import Any, Dict, List, Optional
-from neurova.context.models import TokenBudget
 from neurova.context.orchestrator_reflection import dedupe_experience_sources, select_reflection_logs
 from neurova.core.logger import get_logger
 logger = get_logger(__name__)
@@ -77,7 +76,7 @@ class ContextAssemblyMixin:
             _env = _build_envelope({'memories': '\n'.join(_memory_lines), 'time': _build_time_block()} if _memory_lines else {'time': _build_time_block()})
             fallback.append({'role': 'user', 'content': f'{_env}\n\n{user_input}' if _env else user_input})
             return await self._finishContext(fallback)
-        context = self.context_builder.build_from_pool(candidate_pool, token_budget=TokenBudget(max_total=16000), conversation_history=None, user_input=user_input)
+        context = self.context_builder.build_from_pool(candidate_pool, conversation_history=None, user_input=user_input)
         context = self.context_builder.compress_if_needed(context)
         try:
             from neurova.context.recovery import repair_tool_turns

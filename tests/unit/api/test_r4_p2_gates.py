@@ -3,7 +3,8 @@
 覆盖：
 - §3.1-7  logs DELETE 收 admin；§3.1-8  scheduler 任务 agent_id 属主门；
 - §3.1-9  推送令牌注销绑属主；§3.1-10 share_tool 死功能面退役；
-- §3.1-11 memory_timeline 恒空面 → 501；§3.1-14 WS 密钥不再硬编码；
+- §3.1-11 memory_timeline 恒空面已整体退役（原 501 守卫移至
+  test_memoryTimelineRetirement.py）；§3.1-14 WS 密钥不再硬编码；
 - §3.1-15 pairing cancel/status 属主门；§3.1-16 浏览器状态分用户+限量；
 - §3.1-17 console 未装配 503 + 重放尾 TTL 复活；§3.1-18 模拟状态标注；
 - §3.1-19 访问日志 query 脱敏；
@@ -194,28 +195,6 @@ def test_share_tool_routes_retired():
     paths = {getattr(r, "path", "") for r in router.routes}
     assert "/tools/share" not in paths, "share_tool 写入面已退役，不得复活"
     assert "/tools/shared-with-me" not in paths
-
-
-# ── §3.1-11 memory_timeline 恒空面 → 501 ─────────────────────────────────
-
-
-def test_memory_timeline_endpoints_are_501():
-    from neurova.api.auth import get_current_user
-    from neurova.api.endpoints.memory_timeline_api import router
-
-    app = FastAPI()
-    app.include_router(router, prefix="/memory-timeline")
-    app.dependency_overrides[get_current_user] = lambda: dict(_U1)
-    client = TestClient(app, raise_server_exceptions=False)
-
-    for path in ("/memory-timeline/recent", "/memory-timeline/stats"):
-        resp = client.get(path)
-        assert resp.status_code == 501, path
-        assert "未实现" in resp.json()["detail"]
-    resp = client.get("/memory-timeline/range", params={"start": "2026-01-01", "end": "2026-01-02"})
-    assert resp.status_code == 501
-    resp = client.get("/memory-timeline/grouped")
-    assert resp.status_code == 501
 
 
 # ── §3.1-14 WS 密钥不再硬编码 ────────────────────────────────────────────

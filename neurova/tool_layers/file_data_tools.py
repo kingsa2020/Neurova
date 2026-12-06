@@ -222,7 +222,6 @@ class FileDataToolsMixin:
             return {"error": err}
 
         try:
-            import os
 
             if not os.path.isfile(file_path):
                 return {"error": f"文件不存在: {file_path}"}
@@ -298,7 +297,6 @@ class FileDataToolsMixin:
 
     async def _execute_file_delete(self, params: Dict) -> Dict:
         """执行文件删除"""
-        import os
 
         file_path, err = self._resolve_agent_path(params.get("file_path", ""))
         if err:
@@ -399,7 +397,6 @@ class FileDataToolsMixin:
         timeout = max(1, min(int(params.get("timeout") or 60), 600))
 
         try:
-            import os
             import shutil
 
             from neurova.core.cancel_token import registerKillAction
@@ -637,7 +634,6 @@ class FileDataToolsMixin:
         Returns:
             (绝对路径, None) 或 ("", 错误信息)
         """
-        import os
 
         raw = (path or "").strip() or "."
         normalized = os.path.normpath(raw)
@@ -649,14 +645,12 @@ class FileDataToolsMixin:
     @staticmethod
     def _path_within(child: str, base: str) -> bool:
         """child 是否位于 base 目录内（均为绝对路径）"""
-        import os
 
         return child == base or child.startswith(base + os.sep)
 
     def _list_files_sync(self, params: Dict) -> Dict:
         """`_execute_file_list` 的同步执行体（线程池内调用）。"""
         import glob
-        import os
 
         pattern = params.get("pattern", "")
         if not pattern:
@@ -714,8 +708,6 @@ class FileDataToolsMixin:
     def _search_files_sync(self, params: Dict) -> Dict:
         """`_execute_file_search` 的同步执行体（线程池内调用）。"""
         import fnmatch
-        import os
-        import re
 
         pattern = params.get("pattern", "")
         if not pattern:

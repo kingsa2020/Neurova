@@ -29,6 +29,78 @@ logger = get_logger(__name__)
 
 GLOBAL_INPUT_ENV = "NEUROVA_ALLOW_GLOBAL_INPUT"
 
+# ── J9：UIA 可靠性旋钮 ────────────────────────────────
+UIA_SEARCH_TIMEOUT_ENV = "NEUROVA_CU_UIA_SEARCH_TIMEOUT"
+EXCLUDE_PROCESSES_ENV = "NEUROVA_CU_EXCLUDE_PROCESSES"
+UIA_SEARCH_TIMEOUT_DEFAULT_S = 2.0
+BACKEND_FAIL_REBUILD_THRESHOLD = 5
+
+
+def excludedProcesses() -> set:
+    """进程排除名单（basename，大小写不敏感；空/未设 = 不排除任何进程）。"""
+    raw = os.environ.get(EXCLUDE_PROCESSES_ENV, "")
+    return {part.strip().casefold() for part in raw.split(",") if part.strip()}
+
+
+def _processNameByPid(pid: Any) -> Optional[str]:
+    """pid → 进程 basename（QueryFullProcessImageNameW；失败/非 Windows → None）。
+
+    只用 Win32 + os，不进目标进程的 accessibility provider（排除判定必须先于
+    任何 UIA 调用，否则一个卡死的 provider 会先把快照拖死）。
+    """
+    if os.name != "nt" or not pid:
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+        if not handle:
+            return None
+        try:
+            size = wintypes.DWORD(1024)
+            buf = ctypes.create_unicode_buffer(1024)
+            if not kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+                return None
+            return os.path.basename(buf.value)
+        finally:
+            kernel32.CloseHandle(handle)
+    except Exception:  # noqa: BLE001 - 进程名不可得按"不排除"处置
+        return None
+
+
+def pidExcluded(pid: Any, nameFn: Any = None) -> bool:
+    """pid 是否在排除名单；进程名查不到 → 不排除（不臆造）。"""
+    if not pid:
+        return False
+    excluded = excludedProcesses()
+    if not excluded:
+        return False
+    try:
+        name = (nameFn or _processNameByPid)(int(pid))
+    except Exception:  # noqa: BLE001
+        name = None
+    return bool(name) and str(name).strip().casefold() in excluded
+
+
+def _applyUiaSearchTimeout() -> None:
+    """uiautomation 全局搜索超时（默认 2s；env 秒数，非法/非正回默认）。"""
+    try:
+        import uiautomation as auto
+
+        raw = os.environ.get(UIA_SEARCH_TIMEOUT_ENV, "").strip()
+        try:
+            seconds = float(raw) if raw else UIA_SEARCH_TIMEOUT_DEFAULT_S
+        except ValueError:
+            seconds = UIA_SEARCH_TIMEOUT_DEFAULT_S
+        if seconds <= 0:
+            seconds = UIA_SEARCH_TIMEOUT_DEFAULT_S
+        auto.SetGlobalSearchTimeout(seconds)
+    except Exception:  # noqa: BLE001 - 库缺失/非 Windows 静默跳过
+        logger.debug("UIA search timeout 设置失败（忽略）", exc_info=True)
+
 DEFAULT_MAX_NODES = 400
 DEFAULT_MAX_DEPTH = 32
 
@@ -37,6 +109,109 @@ DEFAULT_MAX_DEPTH = 32
 # 动作前后各读一次状态，命中任一见证才报 confirmed；读不到就诚实 unverifiable。
 EFFECT_WITNESS_TIMEOUT_S = 0.4
 EFFECT_WITNESS_POLL_S = 0.1
+
+# ── J6：树元数据 / 词元合并 / 零面积过滤 ─────────────────────
+MERGE_WORD_NODES_ENV = "NEUROVA_CU_MERGE_WORD_NODES"
+TREE_AREA_FILTER_ENV = "NEUROVA_CU_TREE_AREA_FILTER"
+
+_TOGGLE_STATES = {0: "off", 1: "on", 2: "indeterminate"}
+_EXPAND_STATES = {0: "collapsed", 1: "expanded", 2: "partially_expanded"}
+
+
+def _envOn(name: str, default: bool) -> bool:
+    raw = os.environ.get(name, "").strip().lower()
+    if not raw:
+        return default
+    return raw in ("1", "true", "yes", "on")
+
+
+def _actionHint(role: str, patterns: Dict[str, Any]) -> str:
+    """role+pattern → 模型最可能的动作（唯一提示，不改变可投性）。"""
+    if patterns.get("settable"):
+        return "fill"
+    if role in ("slider", "spinner"):
+        return "slide"
+    if patterns.get("togglable"):
+        return "toggle"
+    if role in ("combobox", "listitem", "tabitem", "radio", "radiobutton"):
+        return "select"
+    if patterns.get("invokable") or patterns.get("legacy_default"):
+        return "click"
+    return ""
+
+
+def _mergeWordNodes(elements: typing.List[Dict[str, Any]]) -> typing.List[Dict[str, Any]]:
+    """同线相邻 text 词元合并（CJK 无空格、Latin 加空格；rect 取并集）。
+
+    Electron/Chromium 常把 CJK 每字报成一个 Word 节点；合并后一个文本段
+    一个可点节点，降低快照体积。默认由 env opt-in。
+    """
+    import unicodedata
+
+    def wide(char: str) -> bool:
+        return bool(char) and unicodedata.east_asian_width(char) in ("W", "F")
+
+    def rectOf(el: Dict[str, Any]):
+        rect = el.get("rect")
+        if isinstance(rect, (list, tuple)) and len(rect) == 4:
+            return tuple(int(v) for v in rect)
+        return None
+
+    merged: typing.List[Dict[str, Any]] = []
+    for element in elements:
+        if element.get("role") != "text":
+            merged.append(element)
+            continue
+        rect = rectOf(element)
+        name = str(element.get("name") or "")
+        if rect is None or not name:
+            merged.append(element)
+            continue
+        if merged:
+            prev = merged[-1]
+            prevRect = rectOf(prev)
+            prevName = str(prev.get("name") or "")
+            if prev.get("role") == "text" and prevRect is not None and prevName:
+                overlap = min(prevRect[1] + prevRect[3], rect[1] + rect[3]) - max(
+                    prevRect[1], rect[1]
+                )
+                height = min(prevRect[3], rect[3])
+                gap = rect[0] - (prevRect[0] + prevRect[2])
+                sameLine = height > 0 and overlap * 2 >= height
+                adjacent = rect[0] >= prevRect[0] and gap <= max(2, max(prevRect[3], rect[3]))
+                if sameLine and adjacent:
+                    joiner = "" if wide(prevName[-1]) or wide(name[0]) else " "
+                    merged[-1] = dict(prev)
+                    merged[-1]["name"] = prevName + joiner + name
+                    merged[-1]["rect"] = (
+                        min(prevRect[0], rect[0]),
+                        min(prevRect[1], rect[1]),
+                        max(prevRect[0] + prevRect[2], rect[0] + rect[2])
+                        - min(prevRect[0], rect[0]),
+                        max(prevRect[1] + prevRect[3], rect[1] + rect[3])
+                        - min(prevRect[1], rect[1]),
+                    )
+                    merged[-1]["merged_words"] = int(prev.get("merged_words") or 1) + 1
+                    continue
+        merged.append(element)
+    return merged
+
+
+def _keepTreeNode(element: Dict[str, Any]) -> bool:
+    """零面积且非交互/无名的容器默认剔除；env 可关（J6，默认 on）。"""
+    if not _envOn(TREE_AREA_FILTER_ENV, True):
+        return True
+    rect = element.get("rect")
+    if not isinstance(rect, (list, tuple)) or len(rect) != 4:
+        return True
+    if int(rect[2]) > 0 and int(rect[3]) > 0:
+        return True
+    if element.get("name"):
+        return True
+    return any(
+        bool(element.get(key))
+        for key in ("invokable", "settable", "togglable", "expandable", "legacy_default")
+    )
 
 # ── 卡 B：surface（菜单/popover/对话框）────────────────
 # 这些是独立顶层窗口，不属于目标窗口的控件树；按 hwnd 寻址才能观察/操作。
@@ -98,6 +273,51 @@ def _global_input_enabled() -> bool:
     return raw in ("1", "true", "yes", "on")
 
 
+def _foregroundPolicyDecision() -> Optional[str]:
+    """前台输入裁决（J3）：返回拒绝码；放行/策略未启用/模块异常返回 None。"""
+    try:
+        from neurova.auth.user_group_model import currentUserTenantId
+        from neurova.computer_use.delivery_policy import checkForeground
+        from neurova.core.turn_context import get_turn_session_id
+
+        decision = checkForeground(
+            str(currentUserTenantId() or ""), get_turn_session_id() or ""
+        )
+        if decision.get("allowed"):
+            return None
+        return str(decision.get("code") or "permission_required")
+    except Exception:  # noqa: BLE001 - 策略面故障保持存量行为（不开新阻断）
+        return None
+
+
+def _positionCursor(x: int, y: int) -> Tuple[bool, str]:
+    """把真实光标移到 (x, y) 并校验 Win32 返回值（J2）。
+
+    UAC 安全桌面/不同输入桌面/前台提权窗口下 SetCursorPos 会被拒绝；若不校验，
+    pyautogui 可能在错误位置点击并报成功。失败返回 (False, 原因)，调用方转
+    `cursor_unavailable` 拒绝码。
+    """
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        user32.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
+        user32.SetCursorPos.restype = wintypes.BOOL
+        kernel32.SetLastError(0)
+        if not user32.SetCursorPos(int(x), int(y)):
+            error = ctypes.GetLastError()
+            suffix = f"（WinError={error}）" if error else "（Windows 未提供错误码）"
+            return False, (
+                f"SetCursorPos({int(x)}, {int(y)}) 被拒绝{suffix}；"
+                "检查输入桌面与前台应用是否提权"
+            )
+        return True, ""
+    except Exception as exc:  # noqa: BLE001 - 原生层异常同样按光标不可用
+        return False, f"SetCursorPos 异常: {exc}"
+
+
 def availabilityDetail() -> dict:
     """UIA 可用性（Windows 语义后端）——从 platform 单源派生（AD-6）。
 
@@ -142,8 +362,26 @@ class DesktopUIAManager:
         if backend is self._UNSET:
             backend = self._create_real_backend()
         self._backend = backend
+        self._backendFailStreak = 0
         self._sessions: Dict[str, Dict[str, Any]] = {}
         self._lock = threading.RLock()
+
+    def _noteBackendSuccess(self) -> None:
+        """后端调用成功：陈旧计数清零（J9）。"""
+        self._backendFailStreak = 0
+
+    def _noteBackendFailure(self) -> None:
+        """后端调用异常：连续计数达阈值即重建单例（当前调用仍如实报错）。"""
+        self._backendFailStreak += 1
+        if self._backendFailStreak < BACKEND_FAIL_REBUILD_THRESHOLD:
+            return
+        self._backendFailStreak = 0
+        try:
+            reset_desktop_uia_manager()
+            logger.warning("UIA 后端连续 %d 次异常，已触发单例重建（下次调用换新实例）",
+                           BACKEND_FAIL_REBUILD_THRESHOLD)
+        except Exception:  # noqa: BLE001 - 重建失败不掩盖原始错误
+            logger.debug("UIA 后端单例重建失败（忽略）", exc_info=True)
 
     @staticmethod
     def _create_real_backend() -> Optional[Any]:
@@ -236,8 +474,14 @@ class DesktopUIAManager:
 
             try:
                 stored_elements, walk_stats = self._backend.walk(window, max_nodes, max_depth)
+                self._noteBackendSuccess()
             except Exception as e:
+                self._noteBackendFailure()
                 return self._refused(f"控件树枚举失败: {e}", "backend_error")
+            # J6：零面积装饰容器默认剔除；CJK/Latin 词元合并默认 off（opt-in）。
+            stored_elements = [el for el in stored_elements if _keepTreeNode(el)]
+            if _envOn(MERGE_WORD_NODES_ENV, False):
+                stored_elements = _mergeWordNodes(stored_elements)
 
             depth_truncated = bool(walk_stats.get("depth_truncated"))
             observed_max_depth = int(walk_stats.get("observed_max_depth", 0))
@@ -362,7 +606,9 @@ class DesktopUIAManager:
             )
         try:
             rows = self._backend.list_windows(max(1, int(limit or 50)))
+            self._noteBackendSuccess()
         except Exception as e:
+            self._noteBackendFailure()
             return self._refused(f"窗口枚举失败: {e}", "backend_error")
         return {"success": True, "count": len(rows), "windows": rows}
 
@@ -477,7 +723,9 @@ class DesktopUIAManager:
 
             try:
                 action_result = self._deliver_click(element, button)
+                self._noteBackendSuccess()
             except Exception as e:  # noqa: BLE001 - 原生后端运行时失效按 backend_error
+                self._noteBackendFailure()
                 return self._refused(f"点击执行失败: {e}", "backend_error")
             result: Dict[str, Any]
             if action_result["effect"] == "refused":
@@ -520,14 +768,26 @@ class DesktopUIAManager:
                 return ar.refused(semanticRoute, "background_unavailable")
             if backend.post_click(element, button):
                 route, delivery = "app_post", "background"
-            elif _global_input_enabled() and backend.global_click(element, button):
-                route, delivery = "global_input", "foreground"
-            else:
+            elif not _global_input_enabled():
                 return ar.refused(
                     semanticRoute,
                     "background_unavailable",
                     escalation={"target": "pixel", "reason": "route_unavailable"},
                 )
+            else:
+                refusal = _foregroundPolicyDecision()
+                if refusal:
+                    return ar.refused("global_input", refusal)
+                if backend.global_click(element, button):
+                    route, delivery = "global_input", "foreground"
+                elif getattr(backend, "last_input_error", "") == "cursor_unavailable":
+                    return ar.refused("global_input", "cursor_unavailable")
+                else:
+                    return ar.refused(
+                        semanticRoute,
+                        "background_unavailable",
+                        escalation={"target": "pixel", "reason": "route_unavailable"},
+                    )
 
         witness = self._observeEffectWitness(element, before)
         if witness:
@@ -611,8 +871,23 @@ class DesktopUIAManager:
                     }
 
             if _global_input_enabled():
+                refusal = _foregroundPolicyDecision()
+                if refusal:
+                    return ar.attach(
+                        {"success": False, "error": f"全局键入被拒：{refusal}"},
+                        ar.refused("global_input", refusal),
+                    )
                 self._backend.focus(element)
-                self._backend.global_type(str(value))
+                if not self._backend.global_type(str(value)):
+                    code = (
+                        "cursor_unavailable"
+                        if getattr(self._backend, "last_input_error", "") == "cursor_unavailable"
+                        else "background_unavailable"
+                    )
+                    return ar.attach(
+                        {"success": False, "error": f"全局键入未能投递：{code}"},
+                        ar.refused("global_input", code),
+                    )
                 return {
                     "success": True,
                     "index": element.get("index"),
@@ -900,6 +1175,13 @@ class UiautomationBackend:
     # `GetInvokePattern()` 返回 InvokePattern），旧写法 `getattr(ctrl, "Is…", None)`
     # 恒得 None → 五轴恒 False → 语义级投递永不被选中，点击全落到 app_post、
     # set_value 恒 refused。
+    def __init__(self) -> None:
+        #: 最近一次全局输入失败原因（`cursor_unavailable` / `backend_error`）。
+        #: Manager 在兜底链失败后读它，决定精确拒绝码而不是一律 background_unavailable。
+        self.last_input_error = ""
+        # J9：搜索超时（卡死 provider 的第一道闸；env 可配）
+        _applyUiaSearchTimeout()
+
     _PATTERN_GETTERS = {
         "settable": "GetValuePattern",
         "invokable": "GetInvokePattern",
@@ -950,17 +1232,25 @@ class UiautomationBackend:
                 for child in auto.GetRootControl().GetChildren():
                     info = self._window_info(child)
                     if info and int(info.get("hwnd") or 0) == want:
+                        if pidExcluded(info.get("pid")):
+                            return None
                         return info
                 return None
             if window_title:
                 needle = window_title.strip().lower()
                 for child in auto.GetRootControl().GetChildren():
                     if child.Name and needle in str(child.Name).lower():
-                        return self._window_info(child)
+                        info = self._window_info(child)
+                        if info and pidExcluded(info.get("pid")):
+                            return None
+                        return info
                 return None
             focused = auto.GetFocusedControl()
             top = focused.GetTopLevelControl() if focused else None
-            return self._window_info(top) if top else None
+            info = self._window_info(top) if top else None
+            if info and pidExcluded(info.get("pid")):
+                return None
+            return info
         except Exception as e:
             logger.debug("UIA get_window 失败: %s", e)
             return None
@@ -1021,6 +1311,8 @@ class UiautomationBackend:
                 break
             info = self._window_info(child)
             if not info:
+                continue
+            if pidExcluded(info.get("pid")):
                 continue
             try:
                 class_name = str(child.ClassName or "")
@@ -1182,7 +1474,6 @@ class UiautomationBackend:
         try:
             import ctypes
             import ctypes.wintypes as wintypes
-            import time
 
             center_x = int(rect[0] + rect[2] / 2)
             center_y = int(rect[1] + rect[3] / 2)
@@ -1200,15 +1491,26 @@ class UiautomationBackend:
             return False
 
     def global_click(self, element: Dict[str, Any], button: str) -> bool:
+        self.last_input_error = ""
         rect = element.get("rect")
         if not rect:
+            self.last_input_error = "background_unavailable"
+            return False
+        center_x = int(rect[0] + rect[2] / 2)
+        center_y = int(rect[1] + rect[3] / 2)
+        ok, reason = _positionCursor(center_x, center_y)
+        if not ok:
+            self.last_input_error = "cursor_unavailable"
+            logger.warning("光标定位失败，拒绝点击: %s", reason)
             return False
         try:
             import pyautogui
 
-            pyautogui.click(int(rect[0] + rect[2] / 2), int(rect[1] + rect[3] / 2), button=button)
+            pyautogui.click(center_x, center_y, button=button)
             return True
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - 投递异常按后端错误
+            self.last_input_error = "backend_error"
+            logger.debug("全局点击失败: %s", exc)
             return False
 
     def set_value(self, element: Dict[str, Any], value: str) -> Optional[str]:
@@ -1233,12 +1535,15 @@ class UiautomationBackend:
         return False
 
     def global_type(self, value: str) -> bool:
+        self.last_input_error = ""
         try:
             import pyautogui
 
             pyautogui.write(value)
             return True
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - 投递异常按后端错误
+            self.last_input_error = "backend_error"
+            logger.debug("全局键入失败: %s", exc)
             return False
 
     # ── 枚举辅助 ──────────────────────────────────────
@@ -1306,6 +1611,67 @@ class UiautomationBackend:
         except Exception:  # noqa: BLE001
             return 0
 
+    @staticmethod
+    def _actionHint(role: str, patterns: Dict[str, Any]) -> str:
+        return _actionHint(role, patterns)
+
+    @staticmethod
+    def _readRangeValuePattern(ctrl: Any) -> Optional[Dict[str, int]]:
+        try:
+            pattern = ctrl.GetRangeValuePattern()
+            if pattern is None:
+                return None
+            return {
+                "min": int(pattern.Minimum),
+                "max": int(pattern.Maximum),
+                "value": int(pattern.Value),
+            }
+        except Exception:  # noqa: BLE001 - pattern 不可用/读值失败不加键
+            return None
+
+    @staticmethod
+    def _readToggleState(ctrl: Any) -> Optional[str]:
+        try:
+            pattern = ctrl.GetTogglePattern()
+            if pattern is None:
+                return None
+            return _TOGGLE_STATES.get(int(pattern.ToggleState))
+        except Exception:  # noqa: BLE001
+            return None
+
+    @staticmethod
+    def _readExpandState(ctrl: Any) -> Optional[str]:
+        try:
+            pattern = ctrl.GetExpandCollapsePattern()
+            if pattern is None:
+                return None
+            return _EXPAND_STATES.get(int(pattern.ExpandCollapseState))
+        except Exception:  # noqa: BLE001
+            return None
+
+    @staticmethod
+    def _readSelected(ctrl: Any) -> Optional[bool]:
+        try:
+            pattern = ctrl.GetSelectionItemPattern()
+            if pattern is None:
+                return None
+            return bool(pattern.IsSelected)
+        except Exception:  # noqa: BLE001
+            return None
+
+    @staticmethod
+    def _readShortcut(ctrl: Any) -> Optional[str]:
+        for getter in ("AcceleratorKey", "GetAcceleratorKey"):
+            try:
+                value = getattr(ctrl, getter, None)
+                if callable(value):
+                    value = value()
+                if value:
+                    return str(value)
+            except Exception:  # noqa: BLE001 - 属性/方法读不到就试下一个
+                continue
+        return None
+
     def _element_info(self, ctrl: Any) -> Optional[Dict[str, Any]]:
         try:
             role = str(getattr(ctrl, "ControlTypeName", "") or "")
@@ -1360,6 +1726,25 @@ class UiautomationBackend:
                 table = self._readGridPattern(ctrl)
                 if table:
                     element["table"] = table
+            # J6：状态元数据（取不到就不加键，不臆造默认值）
+            rangeInfo = self._readRangeValuePattern(ctrl)
+            if rangeInfo:
+                element["range"] = rangeInfo
+            toggle = self._readToggleState(ctrl)
+            if toggle:
+                element["toggle"] = toggle
+            expand = self._readExpandState(ctrl)
+            if expand:
+                element["expand"] = expand
+            selected = self._readSelected(ctrl)
+            if selected is not None:
+                element["selected"] = selected
+            shortcut = self._readShortcut(ctrl)
+            if shortcut:
+                element["shortcut"] = shortcut
+            hint = self._actionHint(role, patterns)
+            if hint:
+                element["action"] = hint
             return element
         except Exception:
             return None

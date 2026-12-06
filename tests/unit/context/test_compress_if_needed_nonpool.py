@@ -10,7 +10,6 @@ neurova/context/orchestrator.py:474
 import pytest
 from unittest.mock import MagicMock, patch, PropertyMock
 from neurova.context.builder import ContextBuilder
-from neurova.context.models import TokenBudget
 from neurova.context_pool import ContextInput, ContextSource
 
 
@@ -63,7 +62,6 @@ class TestContextBuilderBuildFromPoolFallback:
 
         result = builder.build_from_pool(
             pool,
-            token_budget=TokenBudget(max_total=16000),
             user_input="Hello",
         )
 
@@ -95,7 +93,6 @@ class TestContextBuilderBuildFromPoolFallback:
 
         result = builder.build_from_pool(
             pool,
-            token_budget=TokenBudget(max_total=16000),
             user_input="Hello",
         )
 
@@ -120,7 +117,6 @@ class TestContextBuilderBuildFromPoolFallback:
 
         result = builder.build_from_pool(
             pool,
-            token_budget=TokenBudget(max_total=16000),
             user_input="Input",
         )
 
@@ -138,7 +134,6 @@ class TestContextBuilderBuildFromPoolFallback:
 
         context = builder.build_from_pool(
             pool,
-            token_budget=TokenBudget(max_total=16000),
             user_input="Input",
         )
 

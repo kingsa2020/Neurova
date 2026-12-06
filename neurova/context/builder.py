@@ -64,7 +64,6 @@ class ContextBuilder:
     def build_from_pool(
         self,
         candidate_pool: list,
-        token_budget: Optional[TokenBudget] = None,
         conversation_history: Optional[List[Dict]] = None,
         user_input: str = "",
     ) -> List[Dict]:
@@ -109,7 +108,8 @@ class ContextBuilder:
             return result.context
 
         # 降级模式：从候选池直接构建
-        budget = token_budget or TokenBudget(max_total=self.MAX_CONTEXT_TOKENS)
+        # 预算单源是 MAX_CONTEXT_TOKENS（与 UnifiedContextInjector 一致）；
+        # 旧 token_budget 形参只在下方赋值后从未被读取，已退役（审计 2026-12-03 P2-03）。
 
         # 按优先级降序排序
         sorted_pool = sorted(candidate_pool, key=lambda x: getattr(x, "priority", 50), reverse=True)

@@ -47,7 +47,6 @@ class MediaMixin:
             str: image_key
         """
         try:
-            import os
 
             if not os.path.exists(image_path):
                 logger.error("Image file not found: %s", image_path)
@@ -102,7 +101,6 @@ class MediaMixin:
         """
         try:
             import mimetypes
-            import os
 
             if not os.path.exists(file_path):
                 logger.error("File not found: %s", file_path)
@@ -166,7 +164,6 @@ class MediaMixin:
 
             if response.get("code") == 0:
                 # 保存文件
-                import os
 
                 os.makedirs(os.path.dirname(save_path), exist_ok=True)
                 with open(save_path, "wb") as f:
@@ -191,7 +188,6 @@ class MediaMixin:
         返回:
             str: 媒体类型 (image, audio, video, file)
         """
-        import os
 
         suffix = os.path.splitext(file_path)[1].lower()
 

@@ -666,7 +666,7 @@ class EnhancedRatchetPruner:
         # 更新维度缓存
         self.dimension_winners[dimension] = result
 
-        logger.info("Pruning completed for dimension '%s': " f"%s candidates remaining", dimension, len(result))
+        logger.info("Pruning completed for dimension '%s': ""%s candidates remaining", dimension, len(result))
 
         return result
 

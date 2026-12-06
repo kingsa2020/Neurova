@@ -332,7 +332,7 @@ class TestN1NLSynthesizedToolRegistration:
     @pytest.fixture(autouse=True)
     def _isolate(self, tmp_path, monkeypatch):
         from neurova.agent.capability_gap import clearCapabilityGap
-        from neurova.skills.registry import SkillRegistry
+        from neurova.skill_system import SkillRegistry
         from neurova.skills.skill_service import SkillService
 
         clearCapabilityGap("session-tool-bugs-n1")

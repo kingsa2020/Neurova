@@ -233,7 +233,7 @@ class ToolSchemaConverter:
             elif format == "google":
                 return schema.to_google_format()
 
-        raise ValueError(f"Unsupported schema type or format")
+        raise ValueError("Unsupported schema type or format")
 
     def batch_convert(
         self,

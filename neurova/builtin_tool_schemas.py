@@ -1,15 +1,32 @@
 """桌面与浏览器工具 schema 声明。"""
 from typing import Dict
 
+#: 截图/OCR 区域入参（J5）。坐标空间=截图像素（相对虚拟屏左上角），与
+#: computer_click 输入一致；多份 schema 共用同一形状，不手抄第二套字段。
+_REGION_SCHEMA = {
+    "type": "object",
+    "description": (
+        "可选。截图像素区域（相对虚拟屏左上角，与 computer_click 同一坐标空间）；"
+        "越界/零面积会被拒绝。省略=全虚拟屏。"
+    ),
+    "properties": {
+        "x": {"type": "integer", "description": "区域左上角 x（截图像素）"},
+        "y": {"type": "integer", "description": "区域左上角 y（截图像素）"},
+        "width": {"type": "integer", "description": "区域宽（像素，必须为正）"},
+        "height": {"type": "integer", "description": "区域高（像素，必须为正）"},
+    },
+    "required": ["x", "y", "width", "height"],
+}
+
 
 COMPUTER_SCHEMAS: Dict[str, Dict] = {
     "computer_screenshot": {
         # 并行能力声明：只读但作用域为共享（整屏/窗口截图，读的是共享桌面的瞬时画面）⇒ 推导判为不可并行。
         "capability": {"readOnly": True, "concurrentSafe": True, "writeScopes": ("shared",)},
-        "description": "截取屏幕截图。结果回带 screen 元数据（宽高/DPI scale/虚拟屏原点）与引导信息；UI 元素事实（按钮/输入框/菜单）不要靠反复截图观察，用 computer_dom_snapshot 获取。",
+        "description": "截取屏幕截图。结果回带 screen 元数据（宽高/DPI scale/虚拟屏原点）与引导信息；region 可按截图像素裁剪（省 token/只看关键区域），返回的 region 为同一坐标空间；UI 元素事实（按钮/输入框/菜单）不要靠反复截图观察，用 computer_dom_snapshot 获取。",
         "parameters": {
             "type": "object",
-            "properties": {},
+            "properties": {"region": _REGION_SCHEMA},
             "required": [],
         },
     },
@@ -162,6 +179,77 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
             "type": "object",
             "properties": {},
             "required": [],
+        },
+    },
+    "computer_launch_app": {
+        # 执行语义声明：启动应用会改变桌面（可能抢焦点）⇒ 动作后补拍有意义。
+        "interactive_desktop": True,
+        # 任意命令语义：executable 模式可启动任意本机程序（高风险档）。
+        "arbitrary_command": True,
+        "sandbox_required": True,
+        "capability": {"readOnly": False, "concurrentSafe": False, "writeScopes": ("shared",)},
+        "description": "【启动应用】name=Start Menu 本地化显示名（.lnk 扫描，模糊匹配唯一才启动）；executable=严格路径+args+cwd（argv 分离、无 shell）。多候选/未找到如实拒绝，不猜。启动后窗口是否出现用 computer_list_windows / computer_verify 复核；launch 只证明已提交，不证明窗口已就绪。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Start Menu 显示名（如“记事本”）；与 executable 二选一"},
+                "executable": {"type": "string", "description": "可执行文件严格路径；与 name 二选一"},
+                "args": {"type": "array", "items": {"type": "string"},
+                         "description": "可选。executable 模式的 argv（不含可执行文件本身）"},
+                "cwd": {"type": "string", "description": "可选。executable 模式的工作目录"},
+            },
+            "required": [],
+        },
+    },
+    "computer_window_control": {
+        "interactive_desktop": True,
+        "capability": {"readOnly": False, "concurrentSafe": False, "writeScopes": ("shared",)},
+        "description": "【窗口控制】activate=恢复并置前窗口（读回前台句柄，未生效如实 suspected_noop）；resize=改窗口矩形（读回 GetWindowRect，不一致 partial）。目标按 hwnd 或窗口标题包含匹配唯一解析；多匹配拒绝（ambiguous_ref）。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["activate", "resize"],
+                           "description": "activate=置前；resize=改尺寸/位置"},
+                "window_title": {"type": "string", "description": "可选。窗口标题包含匹配（与 hwnd 二选一）"},
+                "hwnd": {"type": "integer", "description": "可选。窗口句柄（优先于标题）"},
+                "rect": {
+                    "type": "object",
+                    "description": "resize 必填：{x,y,width,height}（屏幕坐标，x/y 可为负）",
+                    "properties": {
+                        "x": {"type": "integer"},
+                        "y": {"type": "integer"},
+                        "width": {"type": "integer", "description": "必须为正"},
+                        "height": {"type": "integer", "description": "必须为正"},
+                    },
+                    "required": ["x", "y", "width", "height"],
+                },
+            },
+            "required": ["action"],
+        },
+    },
+    "computer_clipboard_get": {
+        # 并行能力声明：只读全局剪贴板（不注入输入；剪贴板是全局单例故不可并行）。
+        "capability": {"readOnly": True, "concurrentSafe": False, "writeScopes": ("none",)},
+        "description": "【剪贴板读取】读系统剪贴板文本（CF_UNICODETEXT）。用于核对 computer_paste/computer_clipboard_set 写入的内容、或读取用户复制的文本；可能含敏感内容，仅用于当前任务勿回显隐私。非文本内容（文件/图片）返回空串。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "max_chars": {"type": "integer",
+                              "description": "可选。返回文本上限（默认 4096，上限 65536）；超出截断并标记 truncated"},
+            },
+            "required": [],
+        },
+    },
+    "computer_clipboard_set": {
+        # 执行语义声明：写全局剪贴板（共享宿主状态，不改焦点/不注入输入）。
+        "capability": {"readOnly": False, "concurrentSafe": False, "writeScopes": ("shared",)},
+        "description": "【剪贴板写入】写系统剪贴板文本并读回校验（一致→confirmed，被覆盖→suspected_noop）。用于先备内容再 computer_paste、或给用户/其他应用备文本；写剪贴板会覆盖用户当前内容，谨慎使用。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "要写入的文本（空串=清空剪贴板）"},
+            },
+            "required": ["text"],
         },
     },
     "computer_key": {
@@ -323,8 +411,8 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
     "computer_read_text": {
         # 并行能力声明：观察类（截图+OCR，不改桌面），与快照同判。
         "capability": {"readOnly": True, "concurrentSafe": True, "writeScopes": ("shared",)},
-        "description": "【屏幕文本读取】对当前桌面截图做 OCR，返回文本块（text/bbox/confidence，按阅读顺序）与整屏文本。适合无 UIA 树/自绘界面/远程来宾画面；bbox 是截图像素坐标（可直接给 computer_click 或 computer_click_text 用）。【何时不用】有控件树时优先 computer_dom_snapshot（语义更准、token 更省）。",
-        "parameters": {"type": "object", "properties": {}, "required": []},
+        "description": "【屏幕文本读取】对当前桌面截图做 OCR，返回文本块（text/bbox/confidence，按阅读顺序）与整屏文本。适合无 UIA 树/自绘界面/远程来宾画面；bbox 是截图像素坐标（可直接给 computer_click 或 computer_click_text 用）；region 可只识别指定截图像素区域，bbox 仍回加为截图像素绝对坐标。【何时不用】有控件树时优先 computer_dom_snapshot（语义更准、token 更省）。",
+        "parameters": {"type": "object", "properties": {"region": _REGION_SCHEMA}, "required": []},
     },
     "computer_find_element": {
         "capability": {"readOnly": True, "concurrentSafe": True, "writeScopes": ("shared",)},
@@ -336,6 +424,7 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
                 "exact": {"type": "boolean", "description": "可选。true=完全相等；缺省包含匹配"},
                 "ignore_case": {"type": "boolean", "description": "可选。true=忽略大小写"},
                 "limit": {"type": "integer", "description": "可选。最多返回匹配数（默认 5）", "minimum": 1},
+                "region": _REGION_SCHEMA,
             },
             "required": ["text"],
         },
@@ -370,6 +459,7 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
                 "ignore_case": {"type": "boolean", "description": "可选。true=忽略大小写"},
                 "timeout_ms": {"type": "integer", "description": "最长等待毫秒（默认 5000，上限 25000）"},
                 "poll_interval_ms": {"type": "integer", "description": "OCR 轮询间隔毫秒（默认 300，下限 100）"},
+                "region": _REGION_SCHEMA,
             },
             "required": ["text"],
         },
@@ -383,13 +473,14 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
                 "text": {"type": "string", "description": "要断言的可见文本"},
                 "exact": {"type": "boolean", "description": "可选。true=完全相等；缺省包含匹配"},
                 "ignore_case": {"type": "boolean", "description": "可选。true=忽略大小写"},
+                "region": _REGION_SCHEMA,
             },
             "required": ["text"],
         },
     },
     "computer_verify": {
         "capability": {"readOnly": True, "concurrentSafe": True, "writeScopes": ("shared",)},
-        "description": "【动作后验证】按条件轮询到超时：OCR 文本出现/消失/完全匹配、窗口标题包含/相等、语义控件存在。返回 allPassed 与逐条件结果；allPassed=false 时按 detail 决定下一步。文本条件依赖 OCR，OCR 不可用时如实报 ocr_unavailable，不假装通过。",
+        "description": "【动作后验证】按条件轮询到超时：OCR 文本出现/消失/完全匹配、窗口标题包含/相等、语义控件存在。返回 allPassed 与逐条件结果；allPassed=false 时按 detail 决定下一步。allPassed=true 且传 resolves 时清除这些 action_id 的未核实记录（完成前清账）。文本条件依赖 OCR，OCR 不可用时如实报 ocr_unavailable，不假装通过。",
         "parameters": {
             "type": "object",
             "properties": {
@@ -415,6 +506,11 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
                 "window_title": {"type": "string", "description": "可选。element_present 的快照窗口标题；缺省前台窗口"},
                 "timeout_ms": {"type": "integer", "description": "最长验证毫秒（默认 3000，上限 25000）"},
                 "poll_interval_ms": {"type": "integer", "description": "轮询间隔毫秒（默认 300，下限 100）"},
+                "resolves": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "可选。allPassed=true 时要清除的未核实动作标识（action_id 或 computer_status.unverified_recent[].key）",
+                },
             },
             "required": ["conditions"],
         },
@@ -432,6 +528,27 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
                 "success": {"type": "boolean", "description": "可选。只看成功/失败"},
                 "needs_human": {"type": "boolean", "description": "可选。只看需要人工介入"},
                 "limit": {"type": "integer", "description": "最多返回条数（默认 50，上限 200）"},
+            },
+            "required": [],
+        },
+    },
+    "computer_status": {
+        # 并行能力声明：只读控制态（暂停/租约/在场/授权），不碰桌面。
+        "capability": {"readOnly": True, "concurrentSafe": True, "writeScopes": ("none",)},
+        "description": "【桌面控制态】只读返回当前会话的暂停位/暂停发起者、前台租约持有者、用户在场探测（idle 秒数/是否活跃/前台授权剩余）。用于判断“现在能不能抢前台”，不改变任何状态。",
+        "parameters": {"type": "object", "properties": {}, "required": []},
+    },
+    "computer_action_status": {
+        # 并行能力声明：只读账本查询（不碰桌面/输入），与历史读面同判。
+        "capability": {"readOnly": True, "concurrentSafe": True, "writeScopes": ("none",)},
+        "description": "【动作收据查询】按 action_id（工具结果回带的请求级 call ID）或 journal_id 查询持久工具账本的一条收据：status/effect/error_class/replay_count/结果预览。用于结果未知后先核对上一单，再决定重新观察或换路径；禁止换 action_id 盲目重放。未找到不代表未执行（只读工具不记账/跨用户/已清理）。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "action_id": {"type": "string",
+                              "description": "可选。工具结果回带的请求级 call ID"},
+                "journal_id": {"type": "integer",
+                               "description": "可选。工具结果回带的账目主键；与 action_id 二选一"},
             },
             "required": [],
         },

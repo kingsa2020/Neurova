@@ -45,11 +45,11 @@ from neurova.core import data_root
 from tests.ast_scan import parseSource
 
 NEUROVA_DIR = Path(neurova.__file__).resolve().parent
-#: 主目录族落点（§6-203 那张表里的真 home 两处 + rbac）
+#: 主目录族落点（§6-203 那张表里的真 home 一处 + rbac；knowledge/config 已随
+#: 2026-12-03 审计 D-06 退役，不再有落点可钉）
 FAMILIES = {
     "security/rbac.py": ("dataLanding", "adoptHomeLanding"),
     "channels/wecom_aibot.py": ("dataLanding", "adoptHomeLanding"),
-    "knowledge/config.py": ("dataLanding", "adoptHomeLanding"),
 }
 
 
@@ -67,10 +67,11 @@ def _calledNames(relPath: str) -> set:
 
 
 def testNoFamilyStillSpellsTheHomeLanding():
-    """主红：五处里数到任何一处仍自己拼 `~/.neurova`，本批就没收干净。
+    """主红：本批点名处里数到任何一处仍自己拼 `~/.neurova`，本批就没收干净。
 
     谓词与常驻守卫同形（值等于 `".neurova"` 或以 `".neurova/"` 开头的字符串常量），
-    但扫的是**本批点名的这几个文件**——守卫那张表是全仓口径，本格钉的是这五处的归属。
+    但扫的是**本批点名的这几个文件**——守卫那张表是全仓口径，本格钉的是这几处的归属。
+    `knowledge/config.py` 已随 2026-12-03 审计 D-06 退役，不再在扫描面内。
     """
     offenders = []
     for rel in list(FAMILIES) + ["benchmark/__init__.py", "image_pipeline/__init__.py"]:
@@ -111,18 +112,6 @@ def testRbacLandsUnderTheInjectedDataRoot(tmp_path: Path, monkeypatch):
         "rbac 库落在数据根之外（实得 %s）⇒ 主目录污染没修掉" % landed
     )
     assert landed != (Path.home() / ".neurova" / "rbac.db"), "还在写操作者主目录"
-
-
-def testKnowledgeConfigPathFollowsTheDataRoot(tmp_path: Path, monkeypatch):
-    """行为格（第二处）：知识库默认配置路径同上，且旧主目录那份在空缺时被收养而不是被忽略。"""
-    from neurova.core import data_root
-    from neurova.knowledge import config as kb_config
-
-    monkeypatch.setenv(data_root.DATA_ROOT_ENV, str(tmp_path))
-    landed = kb_config._get_default_config_path().resolve()
-    assert str(landed).startswith(str(tmp_path.resolve())), (
-        "知识配置默认路径不在数据根下（实得 %s）" % landed
-    )
 
 
 def _relativeHomeLandingConstants(relPath: str) -> list:

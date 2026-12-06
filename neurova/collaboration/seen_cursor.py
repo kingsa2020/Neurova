@@ -324,8 +324,8 @@ class SeenCursorManager:
                 # No history, everything is fresh
                 return True, None
 
-            # Compute hash of expected operations
-            expected_hash = self._compute_operations_hash(expected_op_hashes)
+            # 整体哈希仅作可观测性留痕，不参与新鲜度比较
+            _ = self._compute_operations_hash(expected_op_hashes)
 
             # Check if any expected operation has been seen
             for op_hash in expected_op_hashes:

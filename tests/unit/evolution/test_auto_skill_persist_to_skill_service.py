@@ -103,7 +103,7 @@ class TestRegisterToSkillRegistryPersistsToSkillService:
         """s3.6 提供 skill_service 时, 自动技能应写入 SkillService"""
         from neurova.evolution.skill_encapsulation import AutoSkillBuilder
         from neurova.skills.skill_service import SkillService
-        from neurova.skills.registry import SkillRegistry
+        from neurova.skill_system import SkillRegistry
 
         builder = AutoSkillBuilder(min_pattern_occurrences=2, min_success_rate=0.5)
         tool_seq = ["memory_search", "file_read"]
@@ -138,7 +138,7 @@ class TestRegisterToSkillRegistryPersistsToSkillService:
     def test_register_to_skill_registry_backward_compat_no_skill_service(self):
         """s3.7 不提供 skill_service 时, 保留原行为 (仅写 registry)"""
         from neurova.evolution.skill_encapsulation import AutoSkillBuilder
-        from neurova.skills.registry import SkillRegistry
+        from neurova.skill_system import SkillRegistry
 
         builder = AutoSkillBuilder(min_pattern_occurrences=2, min_success_rate=0.5)
         for _ in range(3):
@@ -160,7 +160,7 @@ class TestRegisterToSkillRegistryPersistsToSkillService:
         """s3.8 非活跃 template 不写入 SkillService"""
         from neurova.evolution.skill_encapsulation import AutoSkillBuilder
         from neurova.skills.skill_service import SkillService
-        from neurova.skills.registry import SkillRegistry
+        from neurova.skill_system import SkillRegistry
 
         builder = AutoSkillBuilder(min_pattern_occurrences=2, min_success_rate=0.5)
         for _ in range(3):

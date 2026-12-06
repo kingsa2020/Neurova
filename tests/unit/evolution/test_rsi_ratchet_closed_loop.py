@@ -11,7 +11,7 @@ import pytest
 from neurova.evolution.rsi.recursive_ratchet_pruner import RecursiveRatchetPruner, Candidate
 from neurova.evolution.closed_loop import get_evolution_orchestrator, reset_evolution_orchestrator
 from neurova.evolution.skill_encapsulation import AutoSkillBuilder
-from neurova.skills.registry import SkillRegistry
+from neurova.skill_system import SkillRegistry
 
 
 # ====================================================================

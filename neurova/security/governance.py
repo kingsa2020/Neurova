@@ -423,7 +423,7 @@ class GovernancePolicy:
                 return GovernanceResult(
                     path_values=adjudicatedPaths,
                     decision=GovernanceDecision.DENY,
-                    reasons=[f"高风险且当前平台无可用沙箱隔离，拒绝执行: "
+                    reasons=["高风险且当前平台无可用沙箱隔离，拒绝执行: "
                              + "; ".join(getattr(f, "message", str(f)) for f in high)],
                     severity=SandboxSeverity.NONE,
                     findings=findings,

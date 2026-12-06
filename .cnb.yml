@@ -96,6 +96,13 @@ main:
         - name: fast static gate (syntax + undefined names)
           script: python scripts/ci_static_gate.py --skip-import
           timeout: 10m
+        - name: pyflakes incremental gate (new lines only)
+          script: |
+            set -e
+            git fetch --no-tags origin "+refs/heads/main:refs/remotes/origin/main"
+            git rev-parse --verify refs/remotes/origin/main
+            python scripts/ci/pyflakes_incremental_gate.py --base refs/remotes/origin/main
+          timeout: 10m
         - name: repository artifact budget (models LFS / audit outputs)
           script: python scripts/ci/repository_artifact_guard.py --json
           timeout: 5m

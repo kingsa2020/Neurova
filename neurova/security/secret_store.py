@@ -116,7 +116,6 @@ def decrypt_secret(value: str) -> str:
     try:
         from cryptography.fernet import Fernet
         import base64
-        import hashlib
 
         key = _load_or_create_key()
         digest = hashlib.sha256(key).digest()

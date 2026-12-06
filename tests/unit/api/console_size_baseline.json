@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "note": "console.py 尺寸棘轮：只降不升。每次拆分追加一条 history（行数/路由装饰器数只许变小）。守卫见 test_consoleSizeRatchet.py",
+  "history": [
+    {
+      "phase": "Phase 0 立柱（SSE 投影迁出前基线）",
+      "date": "2026-12-06",
+      "description": "首刀基线：console.py 迁出前 2826 行、26 路由装饰器（审计 2026-12-03 §6.3）。批次 5 第一刀迁出 SSE 投影八函数后实测 2514 行、26 路由，末条即迁出后值。",
+      "console_lines": 2514,
+      "router_decorators": 26
+    }
+  ]
+}

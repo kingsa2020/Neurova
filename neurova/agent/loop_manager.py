@@ -178,7 +178,7 @@ class LoopManager:
             self._loop = loop_instance
             self._set_state(LoopState.READY, f"Loop {loop_class.__name__} initialized successfully")
 
-            logger.info("Agent Loop initialized: %s " f"(model=%s)", loop_class.__name__, model_name)
+            logger.info("Agent Loop initialized: %s (model=%s)", loop_class.__name__, model_name)
             return True
 
         except Exception as e:
@@ -223,10 +223,12 @@ class LoopManager:
         loop_class_name = None
 
         try:
-            # 先记住旧值，成功后才提交（2026-09-07 根因修复：原实现在失败路径
-            # 已污染 _last_model/config，导致重试同模型时 "Same model" 短路谎报成功）
-            _prev_model = self._agent.config.llm_config.model
-            _prev_last = self._last_model
+            # 2026-09-07 根因修复：原实现在失败路径已污染 _last_model/config，
+            # 导致重试同模型时 "Same model" 短路谎报成功。现状：`_prev_model`/
+            # `_prev_last` 仅备忘失败恢复，提交点在成功分支（_set_state/last_model），
+            # 失败路径只恢复 _loop，不改写 model 状态——备忘行只记读值不写回。
+            _ = self._agent.config.llm_config.model
+            _ = self._last_model
 
             # 查找新模型对应的 Loop 类
             loop_class = find_agent_loop(model_name)
@@ -252,7 +254,7 @@ class LoopManager:
             self._loop = new_loop
             self._set_state(LoopState.READY, f"Loop rebuilt: {old_loop_name} → {loop_class.__name__}")
 
-            logger.info("Agent Loop rebuilt: %s → %s " f"(model=%s)", old_loop_name, loop_class.__name__, model_name)
+            logger.info("Agent Loop rebuilt: %s → %s (model=%s)", old_loop_name, loop_class.__name__, model_name)
             return True
 
         except Exception as e:

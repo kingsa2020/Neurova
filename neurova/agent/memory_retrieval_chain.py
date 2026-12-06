@@ -38,6 +38,36 @@ class RetrievalQuality(Enum):
     FAILED = "failed"  # 失败 (0.0-0.3)
 
 
+def qualityFromScore(score: float) -> RetrievalQuality:
+    """通用画像：0.9 / 0.7 / 0.5 / 0.3（记忆/路由/缓存/降级四适配器共用）。"""
+    if score >= 0.9:
+        return RetrievalQuality.EXCELLENT
+    if score >= 0.7:
+        return RetrievalQuality.GOOD
+    if score >= 0.5:
+        return RetrievalQuality.FAIR
+    if score >= 0.3:
+        return RetrievalQuality.POOR
+    return RetrievalQuality.FAILED
+
+
+def qualityFromKnowledgeScore(score: float) -> RetrievalQuality:
+    """知识/TKG 画像：0.9 / 0.7 / 0.4 / >0。
+
+    与通用画像不同（0.4 与 >0 两档）是知识检索分数偏低时的既有语义，
+    收口时按行为保留，不擅自统一到通用阈值（审计 2026-12-03 §5.5）。
+    """
+    if score >= 0.9:
+        return RetrievalQuality.EXCELLENT
+    if score >= 0.7:
+        return RetrievalQuality.GOOD
+    if score >= 0.4:
+        return RetrievalQuality.FAIR
+    if score > 0.0:
+        return RetrievalQuality.POOR
+    return RetrievalQuality.FAILED
+
+
 class RetrievalStrategy(Enum):
     """检索策略"""
 

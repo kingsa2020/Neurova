@@ -63,6 +63,13 @@ PINNED_DECISIONS = {
     "computer_wait_element": ("proceed", "proceed", "proceed", "proceed"),
     "computer_history": ("proceed", "proceed", "proceed", "proceed"),
     "computer_failure_memory": ("proceed", "proceed", "proceed", "proceed"),
+    # J1：动作收据查询是只读账本读面，各档放行
+    "computer_action_status": ("proceed", "proceed", "proceed", "proceed"),
+    # J3：控制态只读，各档放行
+    "computer_status": ("proceed", "proceed", "proceed", "proceed"),
+    # J10：剪贴板读取是只读全局资源，各档放行；写入与桌面突变同档
+    "computer_clipboard_get": ("proceed", "proceed", "proceed", "proceed"),
+    "computer_clipboard_set": ("proceed", "require_sandbox", "require_approval", "require_sandbox"),
     # P1-2：远程会话寻址是绑定/归还操作，不直接产生桌面变更；各档放行
     "computer_remote_open": ("proceed", "proceed", "proceed", "proceed"),
     "computer_remote_list": ("proceed", "proceed", "proceed", "proceed"),
@@ -89,6 +96,9 @@ PINNED_DECISIONS = {
     "computer_point_at": ("proceed", "proceed", "proceed", "proceed"),
     # T4：结构化直写是工作区文件突变（与 type/click 同档：full 直行、沙箱/审批收口）
     "computer_doc_edit": ("proceed", "require_sandbox", "require_approval", "require_sandbox"),
+    # J4：launch 是任意进程启动（与 shell 同档）；窗口控制是桌面突变（与 click/type 同档）
+    "computer_launch_app": ("proceed", "require_sandbox", "require_approval", "require_sandbox"),
+    "computer_window_control": ("proceed", "require_sandbox", "require_approval", "require_sandbox"),
     # P2-7：key/paste/drag 是全局输入注入，与 click/type 同档
     "computer_key": ("proceed", "require_sandbox", "require_approval", "require_sandbox"),
     "computer_paste": ("proceed", "require_sandbox", "require_approval", "require_sandbox"),
@@ -225,6 +235,12 @@ class TestMembersMatchDeclarationSurface:
             "computer_verify",
             "computer_history",
             "computer_failure_memory",
+            # J1：动作收据查询（只读工具账本，不碰桌面/输入）
+            "computer_action_status",
+            # J3：桌面控制态只读（暂停/租约/在场/授权）
+            "computer_status",
+            # J10：剪贴板读取（只读全局剪贴板，不注入输入）
+            "computer_clipboard_get",
             # P1-2：远程会话显式寻址（绑定/切换/归还，不直接改桌面）
             "computer_remote_open",
             "computer_remote_list",
@@ -234,7 +250,11 @@ class TestMembersMatchDeclarationSurface:
             # P2 录制：录制/归档不直接改桌面（草稿写 neurflow 定义库）
             "computer_record_workflow",
         }
-        assert rp.desktopHighRiskTools() == {"computer_shell", "computer_ssh_exec"}
+        assert rp.desktopHighRiskTools() == {
+            "computer_shell",
+            "computer_ssh_exec",
+            "computer_launch_app",
+        }
         assert rp.desktopRemoteExecutionTools() == {"computer_ssh_exec"}
 
     def test_projectedMembersAreRegisteredTools(self):

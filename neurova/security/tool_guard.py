@@ -1008,7 +1008,7 @@ class ToolGuardEngine:
             result.metadata["normalized_command"] = True
             result.metadata["original_command"] = tool_params.get(next(iter(normalizedFrom)))
         if not safe:
-            logger.warning("工具守卫阻止: %s, " f"发现 %s 个问题", tool_name, len(all_findings))
+            logger.warning("工具守卫阻止: %s, ""发现 %s 个问题", tool_name, len(all_findings))
 
         return result
 

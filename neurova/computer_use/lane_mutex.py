@@ -187,7 +187,7 @@ class LaneMutex:
                     raise LaneRefusal(
                         "lane_busy",
                         lane,
-                        f"浏览器车道与桌面车道互斥：desktop 正在执行",
+                        "浏览器车道与桌面车道互斥：desktop 正在执行",
                     )
             self._held[lane] = owner
             return owner
