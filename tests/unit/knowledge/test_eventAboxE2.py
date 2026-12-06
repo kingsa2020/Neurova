@@ -163,3 +163,14 @@ def test_buildEventCandidatesFiltersNonParticipantTypes():
     candidates = buildEventCandidates(item, data, [{"id": 1, "chunk_index": 0}])
     # 逐字接地：However 不在原文，即使 typed Person 也剔除；旧实体不在原文同样剔除。
     assert candidates[0]["participants"] == ["张伟", "李娜"]
+
+def test_entitiesWithoutReferencesFallBackToFirstChunk():
+    from neurova.knowledge.foundation.event_abox import buildEventCandidates
+
+    item = _item(_chunks(["2026-12-05 张伟与李娜开会"]))
+    data = {"entities": [
+        {"label": "张伟", "type": "Person"},          # v1 抽取无 references
+        {"label": "不在原文", "type": "Person"},
+    ], "relations": []}
+    candidates = buildEventCandidates(item, data, [{"id": 1, "chunk_index": 0}])
+    assert candidates[0]["participants"] == ["张伟"]

@@ -98,6 +98,13 @@ def buildEventCandidates(item: Dict[str, Any], data: Dict[str, Any],
                          contentItems: Optional[List[Dict[str, Any]]] = None
                          ) -> List[Dict[str, Any]]:
     """按完整 chunks 构建事件候选；实体引用映射到 chunk，时间取文中绝对日期。"""
+    chunks = _chunksOf(item)
+    firstChunkIndex = 0
+    if chunks:
+        try:
+            firstChunkIndex = int(chunks[0].get("index") if chunks[0].get("index") is not None else 0)
+        except (TypeError, ValueError):
+            firstChunkIndex = 0
     refToChunk = {}
     for entry in contentItems or []:
         try:
@@ -114,20 +121,28 @@ def buildEventCandidates(item: Dict[str, Any], data: Dict[str, Any],
         entityType = str(entity.get("type") or "").strip()
         if entityType in NON_PARTICIPANT_TYPES:
             continue
-        for ref in entity.get("references") or []:
-            try:
-                chunkIndex = refToChunk.get(int(ref))
-            except (TypeError, ValueError):
-                chunkIndex = None
-            if chunkIndex is None:
-                continue
-            bucket = participantsByChunk.setdefault(int(chunkIndex), [])
+        refs = entity.get("references") or []
+        if refs:
+            chunkIndexes = []
+            for ref in refs:
+                try:
+                    chunkIndex = refToChunk.get(int(ref))
+                except (TypeError, ValueError):
+                    chunkIndex = None
+                if chunkIndex is not None:
+                    chunkIndexes.append(int(chunkIndex))
+        else:
+            # v1 抽取无 references：单 chunk/首 chunk 兜底；多 chunk 的精确归属
+            # 仍由逐字接地过滤兜住（label 不在该 chunk 原文就不进参与者）。
+            chunkIndexes = [firstChunkIndex]
+        for chunkIndex in chunkIndexes:
+            bucket = participantsByChunk.setdefault(chunkIndex, [])
             if label not in bucket:
                 bucket.append(label)
 
     knowledgeId = str(item.get("knowledge_id") or "")
     candidates = []
-    for position, chunk in enumerate(_chunksOf(item)):
+    for position, chunk in enumerate(chunks):
         index = chunk.get("index")
         try:
             chunkIndex = int(index) if index is not None else position
