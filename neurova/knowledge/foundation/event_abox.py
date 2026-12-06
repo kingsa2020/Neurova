@@ -136,6 +136,11 @@ def buildEventCandidates(item: Dict[str, Any], data: Dict[str, Any],
         entityType = str(entity.get("type") or "").strip()
         if not _participantTypeAllowed(label, entityType):
             continue
+        # 角色闸：只有 actor/location 能当事件参与者；other（如忽然的 thought/
+        # 桌子/书）不是这件事的参与者。无 role 的旧抽取保持兼容（有类型才过滤）。
+        role = str(entity.get("role") or "").strip().lower()
+        if role and role not in ("actor", "location"):
+            continue
         refs = entity.get("references") or []
         if refs:
             chunkIndexes = []

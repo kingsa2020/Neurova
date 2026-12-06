@@ -217,3 +217,16 @@ def test_pronounParticipantsAreExcluded():
     ], "relations": []}
     candidates = buildEventCandidates(item, data, [{"id": 1, "chunk_index": 0}])
     assert candidates[0]["participants"] == ["Alice"]
+
+def test_eventParticipantsRequireActorOrLocationRole():
+    from neurova.knowledge.foundation.event_abox import buildEventCandidates
+
+    item = _item(_chunks(["2026-12-05 Alice met the bank manager at the Hall"]))
+    data = {"entities": [
+        {"label": "Alice", "type": "Person", "role": "actor", "references": [1]},
+        {"label": "Hall", "type": "location", "role": "location", "references": [1]},
+        {"label": "bank", "type": "location", "role": "other", "references": [1]},
+        {"label": "manager", "type": "Person", "role": "object", "references": [1]},
+    ], "relations": []}
+    candidates = buildEventCandidates(item, data, [{"id": 1, "chunk_index": 0}])
+    assert candidates[0]["participants"] == ["Alice", "Hall"]

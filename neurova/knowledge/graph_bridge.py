@@ -82,19 +82,20 @@ def extractionGroundingMode() -> str:
 
 
 _PROMPT_TEMPLATE = """从下面的知识条目中抽取实体与关系，输出严格的 JSON（不要解释）：
-{{"entities": [{{"label": "...", "type": "{nodeTypes}"}}], "relations": [{{"source": "实体标签", "target": "实体标签", "type": "{relationTypes}"}}]}}
+{{"entities": [{{"label": "...", "type": "{nodeTypes}", "role": "actor|location|other"}}], "relations": [{{"source": "实体标签", "target": "实体标签", "type": "{relationTypes}"}}]}}
 约束：type 必须从给定候选里选；实体 2-6 个；关系基于实体标签。
+角色：role 填该实体在事件中的角色——actor=行为者(人/组织/动物)，location=发生地，other=其余(事物/概念)；数字/时间表达式本身不要单列实体(时间用 hasTime 关系或文本时间)。
 {qualifierGuide}
 {boundary}
 标题：{title}
 正文：{content}"""
 
 _PROMPT_V2_TEMPLATE = """从下面的知识条目片段中抽取实体与关系，输出严格的 JSON（不要解释）：
-{{"entities": [{{"label": "...", "type": "{nodeTypes}", "description": "该实体在片段中的角色/动作/关系", "references": [1]}}],
+{{"entities": [{{"label": "...", "type": "{nodeTypes}", "role": "actor|location|other", "description": "该实体在片段中的角色/动作/关系", "references": [1]}}],
  "relations": [{{"source": "实体标签", "target": "实体标签", "type": "{relationTypes}", "references": [1], "qualifier": {{}}}}]}}
 约束：
 1) type 必须从给定候选里选；实体 1-12 个；关系 1-20 个。
-2) description 必须说明该实体在本片段中的角色/动作/关系，不能只重复名称。
+2) description 必须说明该实体在本片段中的角色/动作/关系，不能只重复名称；role 必填 actor|location|other（actor=行为者、location=发生地、other=其余）；数字/时间表达式不要单列实体。
 3) references 是 1-based 片段 id 列表；每条关系必须给出其依据片段。
 4) 数字、结论、引用必须在被引用片段中逐字或数值一致地出现；不得从标题/摘要补入片段没有的事实。
 5) qualifier 仅在谓词声明了数值键且片段给出对应数值时输出。
