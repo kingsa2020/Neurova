@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "note": "app.py 尺寸棘轮：只降不升。每次装配迁出追加一条 history（行数只许变小）。守卫见 test_appSizeRatchet.py",
+  "history": [
+    {
+      "phase": "Phase 0 立柱（迁移前基线）",
+      "date": "2026-12-06",
+      "description": "首刀基线：app.py 2219 行（含健康检查与 create_app 装配）。批次 5 第二刀迁出健康检查注册段后实测下降，末条即迁出后值。",
+      "app_lines": 2219,
+      "create_app_lines": 218
+    },
+    {
+      "phase": "Phase 1 健康检查注册迁出",
+      "date": "2026-12-06",
+      "description": "健康检查三函数的定义迁入 neurova/api/health_checks.py（_make_database_health_check/_register_default_health_checks，含 memory/disk 闭包）；app.py 以再导出保持历史路径。实测 2219→2142。",
+      "app_lines": 2142,
+      "create_app_lines": 218
+    }
+  ]
+}
