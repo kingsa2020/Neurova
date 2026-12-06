@@ -398,3 +398,18 @@ owner 在 G1–G8 模拟/自复核全绿（§7.16）后显式指示翻 on：
   `scripts/deploy_entry.py`。
 - **证据口径不变**：G1 非有机、G2 自复核、G7 模拟；翻 on 是 owner 在该口径下
   的显式决定，不是自动结论。回滚：环境变量置 off 重启（或恢复票面 off）。
+
+### 7.18 生产事件指标跟进（2026-12-06 翻 on 后首读）
+
+只读核查生产 9527（`/metrics` + `knowledge_facts.db?mode=ro`）：
+
+- `event_abox` 样本行：**空**（进程重启后 counters 在本进程累积，翻 on 后无
+  新抽取流量，故 HELP 以外无样本，不代表故障）。
+- `knowledge_facts.record_kind='event'`：**0**。
+- `knowledge_activities`（extract）：**534** 条，租户仅 `default`，
+  最近一条 **2026-11-09T05:42:08Z**（翻 on 之前）；翻 on 后无新导入/抽取。
+
+**读法**：当前「无数据」不是 G3/G5 失败，而是没有流量；指标口径已就绪
+（triggers/events/participants/times/dropped{reason}/rebuild/duration 于
+`event_abox.py`/`metrics.py`），后续真实导入会逐条累积。默认 on 保持，
+继续观察导入后的 triggers/dropped/rebuild/duration 再判趋势。
