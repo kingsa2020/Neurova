@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "note": "mobile_pairing.py 尺寸棘轮：只降不升。每次迁出追加 history。守卫见 test_mobilePairingSizeRatchet.py",
+  "history": [
+    {
+      "phase": "Phase 0 立柱（迁出前）",
+      "date": "2026-12-07",
+      "description": "审计 2026-12-03 §6.3 点名 mobile_pairing.py 约 118KB / 2416 行。",
+      "lines": 2416
+    },
+    {
+      "phase": "Phase 1 票据/密钥迁出",
+      "date": "2026-12-07",
+      "description": "WS HMAC 密钥与一次性 ticket 五函数迁入 mobile_pairing_tokens.py（含两本票据账）；死件 _generate_ws_token 退役；实测 2416→2304。",
+      "lines": 2304
+    }
+  ]
+}
