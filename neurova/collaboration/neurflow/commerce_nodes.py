@@ -1584,9 +1584,9 @@ async def exec_review_respond(config: Dict[str, Any], ctx: Dict[str, Any]) -> Di
                         sentiment = "negative" if is_negative else "positive"
                     sentiments.append({"review": review, "topic": topic, "sentiment": sentiment})
                     if sentiment == "negative":
-                        reply = f"非常抱歉给您带来不好的体验！我们已经关注到您反馈的问题，正在加紧处理，请您保持联系。感谢您的反馈，帮助我们不断改进。"
+                        reply = "非常抱歉给您带来不好的体验！我们已经关注到您反馈的问题，正在加紧处理，请您保持联系。感谢您的反馈，帮助我们不断改进。"
                     else:
-                        reply = f"感谢您的认可与支持！我们会继续努力，为您提供更优质的商品和服务。"
+                        reply = "感谢您的认可与支持！我们会继续努力，为您提供更优质的商品和服务。"
                     replies.append({"review_id": review_id, "review": review, "topic": topic, "reply": reply, "sentiment": sentiment})
                 return {
                     "status": "success",
@@ -1616,9 +1616,9 @@ async def exec_review_respond(config: Dict[str, Any], ctx: Dict[str, Any]) -> Di
         sentiments.append({"review": review, "sentiment": sentiment})
 
         if is_negative:
-            reply = f"非常抱歉给您带来不好的体验！我们已经关注到您反馈的问题，正在加紧处理，请您保持联系。感谢您的反馈，帮助我们不断改进。"
+            reply = "非常抱歉给您带来不好的体验！我们已经关注到您反馈的问题，正在加紧处理，请您保持联系。感谢您的反馈，帮助我们不断改进。"
         else:
-            reply = f"感谢您的认可与支持！我们会继续努力，为您提供更优质的商品和服务。"
+            reply = "感谢您的认可与支持！我们会继续努力，为您提供更优质的商品和服务。"
         replies.append({"review": review, "reply": reply, "sentiment": sentiment})
 
     return {

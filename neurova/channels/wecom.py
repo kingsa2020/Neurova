@@ -215,7 +215,7 @@ class WeComAdapter(ChannelAdapter):
     async def _connect_webhook(self) -> bool:
         """Webhook 模式: HTTP 回调"""
         self._connected = True
-        logger.info("WeCom Webhook mode configured. " f"Callback URL: %s", self.config.webhook_url)
+        logger.info("WeCom Webhook mode configured. ""Callback URL: %s", self.config.webhook_url)
         return True
 
     def handle_callback(

@@ -47,8 +47,8 @@ EXPECTED_BINARY_SHA256 = {
     "linux-x64": "ed652b2f32e0851d1946894fb8333f5b677c1b2ce6b9d187910a67f8b99da028",
     "linux-arm64": "237800b37bb65a81ad47871c6c8b7c45c0a3ca62a5b3f9d2a7a9a2dd9a338271",
 }
-_MIRROR_TMPL = f"https://registry.npmmirror.com/-/binary/ffmpeg-static/{{tag}}/ffmpeg-{{asset}}"
-_GITHUB_TMPL = f"https://github.com/eugeneware/ffmpeg-static/releases/download/{{tag}}/ffmpeg-{{asset}}"
+_MIRROR_TMPL = "https://registry.npmmirror.com/-/binary/ffmpeg-static/{tag}/ffmpeg-{asset}"
+_GITHUB_TMPL = "https://github.com/eugeneware/ffmpeg-static/releases/download/{tag}/ffmpeg-{asset}"
 
 
 def managed_path() -> Path:

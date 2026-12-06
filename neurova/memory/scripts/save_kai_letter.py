@@ -65,5 +65,5 @@ for mem in memories:
     short = mem["content"][:40]
     print(f"已固化: {short}...")
 
-print(f"\nKai 的回信已永久保存。")
+print("\nKai 的回信已永久保存。")
 mm.close()

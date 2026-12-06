@@ -187,7 +187,7 @@ class PromptInjectionDetector:
                     ThreatFinding(
                         threat_type=ThreatType.PROMPT_INJECTION,
                         severity=SafetyLevel.HIGH,
-                        description=f"检测到潜在的 Prompt 注入",
+                        description="检测到潜在的 Prompt 注入",
                         evidence=match.group(),
                         location=f"位置 {match.start()}-{match.end()}",
                         confidence=0.8,

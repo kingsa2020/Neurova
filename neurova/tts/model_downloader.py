@@ -184,7 +184,7 @@ class ModelDownloader:
             return model_dir
 
         # 下载模型（按源解析出引擎序列，依次尝试）
-        self._logger.info("开始下载模型: %s " f"(%s -> %s) -> %s", registry['description'], source, registry['size_hint'], model_dir)
+        self._logger.info("开始下载模型: %s ""(%s -> %s) -> %s", registry['description'], source, registry['size_hint'], model_dir)
 
         engine_errors: list[str] = []
         progress_cb = _wrap_progress(model_name, self._progress_callback)

@@ -90,7 +90,7 @@ def import_initial_memories():
     # 显示统计
     stats = mgr.stats()
     print(f"\n{'='*50}")
-    print(f"  记忆系统初始化完成!")
+    print("  记忆系统初始化完成!")
     print(f"  {'='*50}")
     print(f"  记忆总数: {stats['total']}")
     print(f"  固化记忆: {stats['crystallized']} 条 (永不遗忘)")

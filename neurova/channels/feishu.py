@@ -210,7 +210,7 @@ class FeishuAdapter(AuthMixin, MediaMixin, ChannelAdapter):
     async def _connect_webhook(self) -> bool:
         """Webhook 模式: 需要公网 URL，在 FastAPI 中注册路由"""
         self._connected = True
-        logger.info("Feishu Webhook mode configured. " f"Register webhook at: %s", self.config.webhook_url)
+        logger.info("Feishu Webhook mode configured. ""Register webhook at: %s", self.config.webhook_url)
         return True
 
     # ============================================================

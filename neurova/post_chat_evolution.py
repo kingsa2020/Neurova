@@ -253,7 +253,7 @@ class PostChatEvolutionMixin:
                 StepResult(
                     step_name=step_name,
                     status=StepStatus.EXECUTED,
-                    message=f"Lifecycle evaluation completed",
+                    message="Lifecycle evaluation completed",
                     duration_ms=(time.time() - start_time) * 1000,
                     data={"report": lifecycle_report},
                 )

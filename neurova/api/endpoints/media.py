@@ -639,7 +639,7 @@ async def get_media(
 
     disk_path = _media_disk_path(media)
     if not disk_path.is_file():
-        raise HTTPException(status_code=404, detail=f"Media content not found")
+        raise HTTPException(status_code=404, detail="Media content not found")
 
     return FileResponse(
         path=disk_path,
@@ -724,7 +724,7 @@ async def download_attachment(
 
     disk_path = _media_disk_path(media)
     if not disk_path.is_file():
-        raise HTTPException(status_code=404, detail=f"Media content not found")
+        raise HTTPException(status_code=404, detail="Media content not found")
 
     return FileResponse(
         path=disk_path,

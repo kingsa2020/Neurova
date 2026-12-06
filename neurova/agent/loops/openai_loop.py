@@ -299,7 +299,7 @@ class OpenAILoop(BaseAgentLoop):
             else:
                 logger.warning("所有工具格式不正确，跳过 tools 注入")
         elif tools and not state.toolsSupported:
-            logger.info(f"跳过 tools 注入：API 不支持 function calling")
+            logger.info("跳过 tools 注入：API 不支持 function calling")
 
         # 添加其他参数
         for key in ["temperature", "max_tokens", "top_p", "frequency_penalty"]:

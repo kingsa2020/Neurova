@@ -443,7 +443,7 @@ class ApprovalManager:
                 agent_id=agent_id,
                 user_id=user_id,
                 command=command,
-                description=f"命令审批请求",
+                description="命令审批请求",
                 danger_reason=danger_reason or "",
             )
             request_id = request.request_id

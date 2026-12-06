@@ -237,7 +237,7 @@ def renderEnvExample() -> str:
         "",
     ]
     for section, specs in sections.items():
-        lines.extend((f"# ============================================", f"# {section}", f"# ============================================"))
+        lines.extend(("# ============================================", f"# {section}", "# ============================================"))
         for spec in specs:
             lines.append(f"# {spec.description}")
             lines.append(f"{spec.key}={_exampleValue(spec)}")

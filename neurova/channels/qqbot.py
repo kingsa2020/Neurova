@@ -424,7 +424,7 @@ class QQBotAdapter(ChannelAdapter):
 
         # 检查是否需要 @提及 (仅群消息需要)
         if message_type == "group" and self.require_mention:
-            bot_at_pattern = f"[CQ:at,qq="
+            bot_at_pattern = "[CQ:at,qq="
             if bot_at_pattern in content:
                 pass
             else:
@@ -804,7 +804,7 @@ class QQBotAdapter(ChannelAdapter):
 
         # 检查是否需要 @提及 (仅群消息需要)
         if message_type == "group" and self.require_mention:
-            bot_at_pattern = f"[CQ:at,qq="
+            bot_at_pattern = "[CQ:at,qq="
             if bot_at_pattern not in raw_data.get("message", ""):
                 return False
 

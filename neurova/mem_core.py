@@ -713,7 +713,7 @@ class MemCore:
         except Exception as e:
             import traceback
 
-            logger.error("记忆系统模块初始化失败: %s\n" f"完整调用栈:\n%s", e, traceback.format_exc())
+            logger.error("记忆系统模块初始化失败: %s\n" "完整调用栈:\n%s", e, traceback.format_exc())
             raise  # 记忆模块是 Agent 核心依赖，无法降级
 
     def init_moe_router(self):

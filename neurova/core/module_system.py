@@ -301,7 +301,7 @@ class ModuleRegistry:
                 instance = self.create_instance(name)
             if not instance:
                 result.modules_failed.append(name)
-                result.errors[name] = f"Failed to create instance"
+                result.errors[name] = "Failed to create instance"
                 continue
 
             # 初始化
@@ -309,7 +309,7 @@ class ModuleRegistry:
                 info.state = ModuleState.ERROR
                 info.error = "Initialization failed"
                 result.modules_failed.append(name)
-                result.errors[name] = f"Initialization failed"
+                result.errors[name] = "Initialization failed"
                 continue
 
             # 启动
@@ -317,7 +317,7 @@ class ModuleRegistry:
                 info.state = ModuleState.ERROR
                 info.error = "Start failed"
                 result.modules_failed.append(name)
-                result.errors[name] = f"Start failed"
+                result.errors[name] = "Start failed"
                 continue
 
             result.modules_started.append(name)

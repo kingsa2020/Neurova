@@ -553,7 +553,7 @@ class DockerBuilder:
                 packages = layer.get("packages", [])
                 if packages:
                     lines.append("# Install apt packages")
-                    lines.append(f"RUN apt-get update && apt-get install -y \\")
+                    lines.append("RUN apt-get update && apt-get install -y \\")
                     for i, pkg in enumerate(packages):
                         if i == len(packages) - 1:
                             lines.append(f"    {pkg} && \\")
@@ -579,7 +579,7 @@ class DockerBuilder:
             elif layer_type == "run":
                 command = layer.get("command", "")
                 if command:
-                    lines.append(f"# Custom command")
+                    lines.append("# Custom command")
                     lines.append(f"RUN {command}")
                     lines.append("")
 

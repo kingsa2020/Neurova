@@ -1151,7 +1151,7 @@ class Agent:
                 )
                 if selection:
                     model = selection.model
-                    logger.info("LLMRouter 为 %s 选择模型: " f"%s/%s", media_type, selection.provider_name, selection.model)
+                    logger.info("LLMRouter 为 %s 选择模型: %s/%s", media_type, selection.provider_name, selection.model)
 
             # 如果指定了模型且与当前不同，热切换
             if model and model != getattr(self.config.llm_config, "model", None):
@@ -1351,7 +1351,7 @@ class Agent:
             logger.info("已加载身份文件: %s", soul_path)
         else:
             self.soul = f"你是 {self.config.name}，一个友好的 AI 助手。"
-            logger.warning(f"未找到身份文件，使用默认身份")
+            logger.warning("未找到身份文件，使用默认身份")
 
         # 加载 personality.md
         personality_path = agent_root / "personality.md"

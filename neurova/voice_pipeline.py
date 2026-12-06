@@ -195,7 +195,7 @@ class UnifiedVoicePipeline:
 
                 self._voice_context_module.inject_metadata(context_pool, voice_context)
                 result.context_injected = True
-                logger.debug(f"语音上下文已注入 ContextPool")
+                logger.debug("语音上下文已注入 ContextPool")
             except Exception as e:
                 logger.warning("语音上下文注入失败: %s", e)
 
@@ -208,7 +208,7 @@ class UnifiedVoicePipeline:
                     agent_id=agent_id,
                 )
                 result.memory_recorded = memory_result.success
-                logger.debug(f"ASR 结果已记录到语音记忆")
+                logger.debug("ASR 结果已记录到语音记忆")
             except Exception as e:
                 logger.warning("语音记忆记录失败: %s", e)
 
@@ -283,7 +283,7 @@ class UnifiedVoicePipeline:
                 )
                 self._voice_context_module.inject_metadata(context_pool, voice_context)
                 result.context_injected = True
-                logger.debug(f"TTS 上下文已注入 ContextPool")
+                logger.debug("TTS 上下文已注入 ContextPool")
             except Exception as e:
                 logger.warning("TTS 上下文注入失败: %s", e)
 
@@ -296,7 +296,7 @@ class UnifiedVoicePipeline:
                     agent_id=agent_id,
                 )
                 result.memory_recorded = memory_result.success
-                logger.debug(f"TTS 使用已记录到语音记忆")
+                logger.debug("TTS 使用已记录到语音记忆")
             except Exception as e:
                 logger.warning("TTS 使用记录失败: %s", e)
 

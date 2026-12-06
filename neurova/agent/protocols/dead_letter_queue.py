@@ -70,7 +70,7 @@ class DeadLetterQueue:
         # 加载已有的死信
         self._load_from_disk()
 
-        logger.info("死信队列初始化完成: max_retries=%s, " f"storage=%s", self.config.max_retries, self._storage_path)
+        logger.info("死信队列初始化完成: max_retries=%s, ""storage=%s", self.config.max_retries, self._storage_path)
 
     def add(
         self, message: AgentMessage, reason: DeadLetterReason, error_details: str, handler_id: str = None
