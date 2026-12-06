@@ -413,3 +413,18 @@ owner 在 G1–G8 模拟/自复核全绿（§7.16）后显式指示翻 on：
 （triggers/events/participants/times/dropped{reason}/rebuild/duration 于
 `event_abox.py`/`metrics.py`），后续真实导入会逐条累积。默认 on 保持，
 继续观察导入后的 triggers/dropped/rebuild/duration 再判趋势。
+
+### 7.19 生产模拟导入与 backfill 限流事故（2026-12-06）
+
+为观测翻 on 后的真实链路，在隔离租户 `tenant_event_gray` 导入 10 条 USGS
+公开事件（create 均 200）。结果：
+
+- create 只落叙事行，**不触发抽取**：该租户 `record_kind='triple'` 0、
+  `extract` 活动 0、事件行 0、事件指标样本空。
+- 改走 backfill 后，真模型免费额度被打满：provider `openference` 连续
+  `429 FreeUsageLimitError`（49 次，模型暂停约 2000s），`/health` 一度超时。
+- 已重启 9527（deploy_entry，on+白名单 `default,tenant_event_gray`）恢复：
+  `/health` 200、`[ERROR]` 0、0.03s；灰度租户仍 10 条叙事/0 事件事实。
+
+**教训**：免费额度不能当生产抽取通道；backfill 前必须确认付费/可用 provider
+与额度，并把「建条目」与「触发抽取」分开。G1 有机仍需真实导入+可用模型。
