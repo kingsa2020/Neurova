@@ -324,14 +324,14 @@ def projectEventAbox(item: Dict[str, Any], data: Dict[str, Any],
     writeStart = time.perf_counter()
     gate = productionAdmissionGate(store, toolVersion="event-abox")
 
-    def _admit(candidate: Dict[str, Any], predicate: str, objectTerm: str,
-               qualifier: Dict[str, Any]) -> None:
+    def _request(candidate: Dict[str, Any], predicate: str, objectTerm: str,
+                 qualifier: Dict[str, Any]) -> Any:
         statement = "%s %s %s" % (candidate["label"], predicate, objectTerm)
         content = eventFactContent(candidate["external_key"], predicate,
                                    objectTerm, qualifier)
         # 事件内容含身份键（合成标识符），不是抽取原文；证据面把合成内容一并声明，
         # 否则逐字可核闸会把键段当"编造"。chunk 原文仍在前，审计可回看。
-        gate.admit(AdmissionRequest(
+        return AdmissionRequest(
             agentId=agent, tenantId=tenant, subjectLabel=candidate["label"],
             subjectExternalKey=candidate["external_key"],
             subjectTypeTermId="Event", predicateTermId=predicate,
@@ -341,7 +341,7 @@ def projectEventAbox(item: Dict[str, Any], data: Dict[str, Any],
             assertions=[_assertion(item, statement, candidate)],
             evidenceText=candidate["text"] + chr(10) + content,
             activityKind="extract", activityBasis="ah6-event-abox",
-        ))
+        )
 
     for candidate in candidates:
         existing = store.findSubjectByExternalKey(agent, tenant,
@@ -372,11 +372,19 @@ def projectEventAbox(item: Dict[str, Any], data: Dict[str, Any],
                     store.retract(fact["fact_id"], reason="event-abox re-extract")
                     summary["retracted"] += 1
                     _inc(metrics.event_abox_retracted_total, mode)
+        requests = []
         for participant in candidate["participants"]:
-            _admit(candidate, PARTICIPANT_PREDICATE, participant,
-                   {"participant": participant})
+            requests.append(_request(candidate, PARTICIPANT_PREDICATE, participant,
+                                     {"participant": participant}))
         for timeValue in candidate["times"]:
-            _admit(candidate, TIME_PREDICATE, timeValue, {"time": timeValue})
+            requests.append(_request(candidate, TIME_PREDICATE, timeValue,
+                                     {"time": timeValue}))
+        if requests:
+            findings = gate.admitBatch(requests)
+            failed = [f for f in findings if not f.get("ok")]
+            if failed:
+                logger.warning("event_abox: 批量落定失败 %d 条: %s",
+                               len(failed), failed[:2])
     _observe(metrics.event_abox_duration_seconds, mode, "write",
              time.perf_counter() - writeStart)
     logger.info("event_abox(on): %s", summary)

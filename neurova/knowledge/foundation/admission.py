@@ -389,7 +389,8 @@ class KnowledgeAdmissionGate:
             if lineage is not None:
                 activityId = self._attachLineage(lineage, dupe["fact_id"], request, deduped=True)
                 applied.append("lineage")
-            applied += self._judgeConflicts(request, auditSink=auditIds)
+            if request.recordKind != EVENT_RECORD_KIND:
+                applied += self._judgeConflicts(request, auditSink=auditIds)
             applied += self._applyCredibility(dupe["fact_id"])
             return AdmissionReceipt(
                 factId=dupe["fact_id"],
@@ -458,10 +459,14 @@ class KnowledgeAdmissionGate:
         activityId = ""
         if lineage is not None:
             activityId = self._attachLineage(lineage, factId, request, deduped=False)
-        applied += self._judgeConflicts(request, auditSink=auditIds)
+        # 事件事实不是规则/冲突裁决的输入：跳过推导与冲突判定，避免每条参与者
+        # 都跑一遍全量规则链（G5 实测 p95 翻倍的主因）。普通事实语义不变。
+        if request.recordKind != EVENT_RECORD_KIND:
+            applied += self._judgeConflicts(request, auditSink=auditIds)
         applied += self._applyCredibility(factId)
         applied += self._supersedeStateTransition(request, subjectKey, factId)
-        applied += self._derive(request, subjectKey)
+        if request.recordKind != EVENT_RECORD_KIND:
+            applied += self._derive(request, subjectKey)
         return AdmissionReceipt(
             factId=factId,
             subjectKey=subjectKey,
