@@ -579,3 +579,18 @@ drop=**5.0%**（压线）、participants **787→401**（含上一轮过滤）�
 **33→4**（仅剔 you；剩余 Rabbit-Hole/Mabel/Brandy/一条事件短语）。
 
 生产 9527 已重启加载（on+三租户白名单，/health 200、[ERROR] 0）。
+
+### 7.30 角色字段落地与真模型复测（2026-12-06）
+
+提交 `2dee834ac` 之后的角色增量（+75/-4，含 EvalCase）：提示词 V1/V2 实体必填
+`role ∈ {actor,location,other}`，契约保留 role，事件构建只收 actor/location。
+先例 case：`benchmark/graph_extraction_cases.py`（双 subject，先 case 后修）。
+
+真模型复测（200 条 Alice chunk，新 prompt，deepseek-free 流式，3 次重试
+失败项）：解析 194/200、events=192、dropped=8，**dropRate=4.0%**；
+participants=**311**、逐字 false=**0**。对比无角色时 932/17.8%：
+参与者收窄到真角色子集，假阳性清零。G2 口径（来自原文）与 G3 均通过。
+
+生产 9527 已重启加载：on+三租户白名单，/health 200、启动 [ERROR] 0。
+**剩余语义项**：无 role 的旧抽取仍兼容保留；新抽取按 role 收口后，旧条目
+不会自动重投影（需 backfill 才会按新过滤生成）——**这是预期的，不回填存量**。
