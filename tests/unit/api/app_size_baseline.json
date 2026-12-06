@@ -15,6 +15,13 @@
       "description": "健康检查三函数的定义迁入 neurova/api/health_checks.py（_make_database_health_check/_register_default_health_checks，含 memory/disk 闭包）；app.py 以再导出保持历史路径。实测 2219→2142。",
       "app_lines": 2142,
       "create_app_lines": 218
+    },
+    {
+      "phase": "Phase 2 状态单源 + 生命周期迁出",
+      "date": "2026-12-06",
+      "description": "AppState/_initialize_components/_register_core_modules/_schedule_*_bootstrap/AGENT_SHUTDOWN_TIMEOUT 迁入 app_state.py（368 行，状态与装配助手单源）；_on_startup/_on_shutdown 迁入 app_lifecycle.py（924 行）；app.py 保留 create_app/_register_routes/健康路由与再导出。实测 2142→921。",
+      "app_lines": 921,
+      "create_app_lines": 218
     }
   ]
 }
