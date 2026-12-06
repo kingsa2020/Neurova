@@ -117,6 +117,8 @@
                   <a-tag :color="p.category === 'local' ? 'purple' : p.category === 'free' ? 'green' : 'blue'" size="small">
                     {{ p.category === 'local' ? t('model.local') : p.category === 'free' ? t('model.free') : p.type === 'builtin' ? t('model.builtin') : t('model.custom') }}
                   </a-tag>
+                  <a-tag v-if="p.readonly_shared" color="orange" size="small">{{ t('model.sharedReadonly') }}</a-tag>
+                  <a-tag v-else-if="p.shared_globally" color="cyan" size="small">{{ t('model.sharedGlobally') }}</a-tag>
                 </div>
               </div>
 
@@ -243,10 +245,29 @@
               <input v-model="configForm.base_url" class="nr-input" />
               <span class="nr-hint">{{ t('model.selectRegion') }}</span>
             </div>
-            <!-- API Key -->
+            <!-- API Key（存量单字段，落首条凭据；多 Key 走下方凭据池） -->
             <div class="nr-field">
               <label>{{ t('model.apiKey') }}</label>
               <input v-model="configForm.api_key" type="password" class="nr-input" :placeholder="t('model.apiKeyOptional')" />
+            </div>
+            <!-- S1 凭据池（同服务商多 Key） -->
+            <div class="nr-field">
+              <label>{{ t('model.credentialPool') }}</label>
+              <span class="nr-hint">{{ t('model.credentialPoolHint') }}</span>
+              <div v-if="credentialRows.length === 0" class="nr-hint">{{ t('model.credentialEmpty') }}</div>
+              <div v-for="(c, ci) in credentialRows" :key="c.credential_id" class="nr-header-row">
+                <span class="nr-pv-val mono">{{ c.label || c.credential_id }} · {{ c.masked_api_key }}</span>
+                <label class="nr-hint">
+                  <input type="checkbox" :checked="c.enabled" @change="(e: Event) => toggleCredential(c, (e.target as HTMLInputElement).checked)" />
+                  {{ t('model.credentialEnabled') }}
+                </label>
+                <button class="nr-remove-btn" @click="removeCredentialRow(c)">{{ t('model.credentialDelete') }}</button>
+              </div>
+              <div class="nr-header-row">
+                <input v-model="newCredentialKey" type="password" class="nr-input" placeholder="sk-..." />
+                <input v-model="newCredentialLabel" class="nr-input" :placeholder="t('model.credentialLabel')" />
+                <button class="nr-icon-btn" @click="addCredentialRow">{{ t('model.credentialAdd') }}</button>
+              </div>
             </div>
             <!-- Advanced Config -->
             <div class="nr-advanced">
@@ -274,6 +295,15 @@
                   <label>{{ t('model.weight') }}</label>
                   <input v-model.number="configForm.weight" type="number" min="0" step="0.5" class="nr-input" />
                   <span class="nr-hint">{{ t('model.weightHint') }}</span>
+                </div>
+                <!-- S3 全局共用发布（仅归属方；选用方只读由后端闸门拒绝） -->
+                <div class="nr-field">
+                  <label>
+                    <input type="checkbox" v-model="configForm.shared_globally" :disabled="configureTarget?.readonly_shared" />
+                    {{ t('model.sharedGlobally') }}
+                  </label>
+                  <span class="nr-hint">{{ t('model.sharedGloballyHint') }}</span>
+                  <input v-model="configForm.shared_models_text" class="nr-input" :placeholder="t('model.sharedModels')" :disabled="configureTarget?.readonly_shared" />
                 </div>
                 <!-- Embedding Model (R11 远程向量通道) -->
                 <div class="nr-field">
@@ -541,8 +571,8 @@
 import { ref, reactive, computed, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { request } from '@/api'
-import { listProviders, getActiveModel, activateModel as apiActivateModel, updateProvider, createProvider as apiCreateProvider, deleteProvider as apiDeleteProvider, discoverModelsStructured, mergeDiscoveredModels, filterProviderModels, getProviderSeries, testConnection } from '@/api/modules/providers'
-import type { FilteredProviderModel } from '@/api/modules/providers'
+import { listProviders, getActiveModel, activateModel as apiActivateModel, updateProvider, createProvider as apiCreateProvider, deleteProvider as apiDeleteProvider, discoverModelsStructured, mergeDiscoveredModels, filterProviderModels, getProviderSeries, testConnection, listCredentials, createCredential, updateCredential, deleteCredential } from '@/api/modules/providers'
+import type { FilteredProviderModel, ProviderCredential } from '@/api/modules/providers'
 import { listModels, updateModel, deleteModel as apiDeleteModel, detectCapabilities as apiDetectCapabilities, checkModelConnection, probeModelMultimodal, probeOutputLimit as apiProbeOutputLimit } from '@/api/modules/models'
 import type { ModelConnectionResult } from '@/api/modules/models'
 import { useAuthStore } from '@/stores/auth'
@@ -684,6 +714,49 @@ const addForm = reactive({ name: '', provider_type: 'openai', base_url: '', api_
 // Configure provider modal
 const showConfigure = ref(false)
 const configureTarget = ref<Provider | null>(null)
+// S1 凭据池行（掩码读面 + 本地增删启停，保存即调子资源端点）
+const credentialRows = ref<ProviderCredential[]>([])
+const newCredentialKey = ref('')
+const newCredentialLabel = ref('')
+
+async function loadCredentials(providerId: string) {
+  credentialRows.value = []
+  newCredentialKey.value = ''
+  newCredentialLabel.value = ''
+  try {
+    const res: any = await listCredentials(providerId)
+    credentialRows.value = Array.isArray(res) ? res : (res?.data ?? [])
+  } catch { credentialRows.value = [] }
+}
+
+async function addCredentialRow() {
+  const target = configureTarget.value
+  if (!target || !newCredentialKey.value.trim()) return
+  try {
+    await createCredential(target.id, { api_key: newCredentialKey.value.trim(), label: newCredentialLabel.value.trim() })
+    newCredentialKey.value = ''
+    newCredentialLabel.value = ''
+    await loadCredentials(target.id)
+  } catch { message.error(t('model.credentialSaveFailed')) }
+}
+
+async function toggleCredential(c: ProviderCredential, enabled: boolean) {
+  const target = configureTarget.value
+  if (!target) return
+  try {
+    await updateCredential(target.id, c.credential_id, { enabled })
+    await loadCredentials(target.id)
+  } catch { message.error(t('model.credentialSaveFailed')) }
+}
+
+async function removeCredentialRow(c: ProviderCredential) {
+  const target = configureTarget.value
+  if (!target) return
+  try {
+    await deleteCredential(target.id, c.credential_id)
+    await loadCredentials(target.id)
+  } catch { message.error(t('model.credentialSaveFailed')) }
+}
 // 自定义头行携带行内稳定 rowId（P3-16）：v-for :key 不再用数组下标，
 // 中途删行/重排时输入框状态不会串行
 let headerRowSeq = 0
@@ -699,6 +772,8 @@ const configForm = reactive({
   // D-R2：同优先级组内加权分流份额；R11：服务商级嵌入模型声明
   weight: 1 as number | null,
   embedding_model: '',
+  shared_globally: false,
+  shared_models_text: '',
 })
 
 // Model management modal
@@ -904,6 +979,10 @@ function mergeProviders(apiList: any[]): Provider[] {
       priority: apiData.priority || 0,
       weight: apiData.weight ?? 1,
       embedding_model: apiData.embedding_model || '',
+      shared_globally: !!apiData.shared_globally,
+      shared_models: apiData.shared_models || [],
+      readonly_shared: !!apiData.readonly_shared,
+      owner_scope: apiData.owner_scope || 'admin',
       config: apiData.config,
       headers: apiData.headers,
     })
@@ -930,6 +1009,10 @@ function buildProvider(seed: SeedProvider, apiData?: any): Provider {
     priority: apiData?.priority || 0,
     weight: apiData?.weight ?? 1,
     embedding_model: apiData?.embedding_model || '',
+    shared_globally: !!apiData?.shared_globally,
+    shared_models: apiData?.shared_models || [],
+    readonly_shared: !!apiData?.readonly_shared,
+    owner_scope: apiData?.owner_scope || 'admin',
     config: apiData?.config,
     headers: apiData?.headers,
   }
@@ -1351,8 +1434,11 @@ function openConfigure(p: Provider) {
   configForm.genParamsJson = p.config ? JSON.stringify(p.config, null, 2) : '{}'
   configForm.weight = p.weight ?? 1
   configForm.embedding_model = p.embedding_model || ''
+  configForm.shared_globally = !!p.shared_globally
+  configForm.shared_models_text = (p.shared_models || []).join(', ')
   advancedOpen.value = false
   showConfigure.value = true
+  void loadCredentials(p.id)
 }
 
 function addCustomHeader() {
@@ -1398,6 +1484,8 @@ async function saveConfiguration() {
       // （空框）不下发避免误清；embedding_model 空串=清除声明。
       weight: Number.isFinite(configForm.weight as number) ? configForm.weight : undefined,
       embedding_model: configForm.embedding_model,
+      shared_globally: configForm.shared_globally,
+      shared_models: configForm.shared_models_text.split(',').map((s: string) => s.trim()).filter(Boolean),
       config: {
         ...genParams,
         auth_method: configForm.auth_method,
@@ -1415,6 +1503,8 @@ async function saveConfiguration() {
     configureTarget.value.config = genParams
     if (Number.isFinite(configForm.weight as number)) configureTarget.value.weight = configForm.weight as number
     configureTarget.value.embedding_model = configForm.embedding_model
+    configureTarget.value.shared_globally = configForm.shared_globally
+    configureTarget.value.shared_models = configForm.shared_models_text.split(',').map((s: string) => s.trim()).filter(Boolean)
     message.success(t('common.success'))
     showConfigure.value = false
   } catch (err) {
