@@ -347,3 +347,18 @@ p50 **12.9ms**、p95 **22.14ms**、max 494.25ms（单条离群）；**p95 ≤50m
 **调整后门状态**：G1 模拟（非有机）、G2 自复核（结构化 200/200；typed 932
 参与者 false=0；独立复核未做）、G3 3.0%、G4 100%、G5 PASS、G6 PASS、
 G8 5 分钟 PASS；**G1 有机、G2 独立、G7 灰度回归仍未闭环**。默认仍 off。
+
+### 7.15 租户白名单 on 灰度（2026-12-06 11:22 启动，F2=A）
+
+- 生产 9527 由 main `scripts/deploy_entry.py` 启动，环境
+  `NEUROVA_ONTOLOGY_EVENT_ABOX=on`、`NEUROVA_ONTOLOGY_EVENT_ABOX_TENANTS=default`。
+- 核验：`/health` 200、启动 `[ERROR]` 0；D-24 读数 `mode=on`、
+  `declaredDefault=off`；`user_version=61`；`record_kind='event'` 行数 0
+  （灰度刚起，暂无导入流量）。
+- **观察窗口**：2026-12-06 11:22 → **2026-12-13 11:22**（7 天）。期间看：
+  事件写入失败数、G3 dropped、G4 same/changed、事件投影 p95、库增长、普通读面
+  （AH-5/投影/向量/TKG/基线）回归；任一项异常→立刻回 off。
+- **回滚**：同入口去掉 `NEUROVA_ONTOLOGY_EVENT_ABOX=on`（或设 off）重启；
+  既有事件行保留且普通读面默认隐藏。默认翻 on 仍不在本卡。
+- **G1 有机仍缺**：灰度只启动白名单 on，不等于 30k/30 天有机样本达标；
+  G2 独立复核、G7 灰度回归也未闭环。默认仍 off。
