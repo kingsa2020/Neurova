@@ -10,7 +10,7 @@ from enum import Enum
 from typing import Any, Dict, Optional
 
 
-class ModuleState(Enum):
+class ObjectLifecycleState(Enum):
     """模块状态"""
 
     UNINITIALIZED = "uninitialized"
@@ -34,7 +34,7 @@ class StateValuesStore:
     `_state_manager` 也从不被注入）。按教义第 7 条比完取长补短后只剩一处实现被三族共用。
 
     名字为什么不叫 `get_state`/`set_state`：那一对在本仓属于**状态机**——
-    `BaseModule.get_state()` 返回 `ModuleState`、`set_state(ModuleState)` 还会发
+    `BaseModule.get_state()` 返回 `ObjectLifecycleState`、`set_state(ObjectLifecycleState)` 还会发
     `module.state_changed` 事件。键值袋与状态机共用一个名字，正是 `BasePlugin` 那份错位接缝
     能被写下却没被看见的土壤。
 
@@ -51,6 +51,10 @@ class StateValuesStore:
     def get_state_value(self, key: str, default: Any = None) -> Any:
         """读本对象的一个状态值；缺失返回 `default`，不抛。"""
         return self._state_values.get(key, default)
+
+# 兼容别名（T7 方案 A）：旧名与正式名同一对象；新代码请用 ObjectLifecycleState
+ModuleState = ObjectLifecycleState
+
 
 
 class BaseModule(StateValuesStore, ABC):
@@ -80,7 +84,7 @@ class BaseModule(StateValuesStore, ABC):
         # 任何"重置全局单例"的动作（测试隔离、重启装配）都会让已建模块永远
         # 对着一条没人读的总线发事件——正是本文件过去恒走 None 分支的形态。
         self._event_bus = event_bus
-        self._state = ModuleState.UNINITIALIZED
+        self._state = ObjectLifecycleState.UNINITIALIZED
 
         # 允许通过参数覆盖类属性
         if module_id:
@@ -99,7 +103,7 @@ class BaseModule(StateValuesStore, ABC):
         # 存对象而不是只存事件名——同一事件上可能挂多次，按名退会漏或退错。
         self._eventSubscriptions: list = []
 
-    def set_state(self, new_state: ModuleState) -> None:
+    def set_state(self, new_state: ObjectLifecycleState) -> None:
         """设置模块状态"""
         old_state = self._state
         self._state = new_state
@@ -116,7 +120,7 @@ class BaseModule(StateValuesStore, ABC):
             source=self.MODULE_ID,
         )
 
-    def get_state(self) -> ModuleState:
+    def get_state(self) -> ObjectLifecycleState:
         """获取模块状态"""
         return self._state
 
@@ -213,39 +217,39 @@ class BaseModule(StateValuesStore, ABC):
 
     def initialize(self) -> None:
         """初始化模块（带状态管理）"""
-        if self._state != ModuleState.UNINITIALIZED:
+        if self._state != ObjectLifecycleState.UNINITIALIZED:
             self._logger.warning("Module %s already initialized", self.MODULE_ID)
             return
 
-        self.set_state(ModuleState.INITIALIZING)
+        self.set_state(ObjectLifecycleState.INITIALIZING)
         try:
             self.on_initialize()
-            self.set_state(ModuleState.INITIALIZED)
+            self.set_state(ObjectLifecycleState.INITIALIZED)
         except Exception as e:
-            self.set_state(ModuleState.ERROR)
+            self.set_state(ObjectLifecycleState.ERROR)
             raise
 
     def start(self) -> None:
         """启动模块（带状态管理）"""
-        if self._state != ModuleState.INITIALIZED:
+        if self._state != ObjectLifecycleState.INITIALIZED:
             self._logger.warning("Module %s not initialized", self.MODULE_ID)
             return
 
-        self.set_state(ModuleState.STARTING)
+        self.set_state(ObjectLifecycleState.STARTING)
         try:
             self.on_start()
-            self.set_state(ModuleState.RUNNING)
+            self.set_state(ObjectLifecycleState.RUNNING)
         except Exception as e:
-            self.set_state(ModuleState.ERROR)
+            self.set_state(ObjectLifecycleState.ERROR)
             raise
 
     def stop(self) -> None:
         """停止模块（带状态管理）"""
-        if self._state != ModuleState.RUNNING:
+        if self._state != ObjectLifecycleState.RUNNING:
             self._logger.warning("Module %s not running", self.MODULE_ID)
             return
 
-        self.set_state(ModuleState.STOPPING)
+        self.set_state(ObjectLifecycleState.STOPPING)
         try:
             try:
                 self.on_stop()
@@ -254,16 +258,17 @@ class BaseModule(StateValuesStore, ABC):
                 # 就是"停了的模块还在收事件"，且它的整张对象图被钉住（受保护子集每档建一次
                 # app 的内存单向上涨）。先退订再落状态——落状态是最便宜的收尾。
                 self.unsubscribeAllEvents()
-            self.set_state(ModuleState.STOPPED)
+            self.set_state(ObjectLifecycleState.STOPPED)
         except Exception as e:
             # on_stop 抛错或落 STOPPED 失败都必须落 ERROR——4d0e0df1 把退订收进
             # finally 时，异常穿出了第一段，落 ERROR 的分支变为不可达，态停在
             # STOPPING（回归由 test_stop_error 钉住）。
-            self.set_state(ModuleState.ERROR)
+            self.set_state(ObjectLifecycleState.ERROR)
             raise
 
 
 __all__ = [
-    "ModuleState",
+    "ObjectLifecycleState",
+    "ModuleState",  # 兼容别名（同对象）
     "BaseModule",
 ]

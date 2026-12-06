@@ -5,7 +5,7 @@ Neurova 模块化启动系统
 
 核心组件:
 - Module: 所有模块的基类
-- ModuleState: 模块状态枚举
+- ServiceLifecycleState: 模块状态枚举
 - DependencyResolver: 依赖解析器
 - ModuleRegistry: 模块注册表
 
@@ -28,7 +28,7 @@ from typing import Any, Dict, List, Optional, Set, Type
 logger = get_logger(__name__)
 
 
-class ModuleState(enum.Enum):
+class ServiceLifecycleState(enum.Enum):
     """模块状态"""
 
     CREATED = "created"  # 已创建
@@ -49,7 +49,7 @@ class ModuleInfo:
     dependencies: List[str] = field(default_factory=list)
     description: str = ""
     version: str = "1.0.0"
-    state: ModuleState = ModuleState.CREATED
+    state: ServiceLifecycleState = ServiceLifecycleState.CREATED
     instance: Optional["Module"] = None
     error: Optional[str] = None
     started_at: Optional[datetime] = None
@@ -81,7 +81,7 @@ class Module(ABC):
     def __init__(self, config: Optional[Dict[str, Any]] = None, event_bus=None, **kwargs):
         self._config = config or {}
         self._event_bus = event_bus
-        self._state = ModuleState.CREATED
+        self._state = ServiceLifecycleState.CREATED
         self._logger = logging.getLogger(f"neurova.module.{self.name}")
         self._lock = threading.RLock()
 
@@ -91,7 +91,7 @@ class Module(ABC):
         return self.__class__.__name__
 
     @property
-    def state(self) -> ModuleState:
+    def state(self) -> ServiceLifecycleState:
         """模块状态"""
         return self._state
 
@@ -101,7 +101,7 @@ class Module(ABC):
         level 允许日志级别枚举：归一为方法名后交给 getattr。此前仓内并存
         两份 LogLevel，调用方传 IntEnum 时 getattr 直接抛
         ``TypeError: attribute name must be string``，又被 initialize/start
-        吞成 ModuleState.ERROR（审计 2026-12-03 P2-01）。
+        吞成 ServiceLifecycleState.ERROR（审计 2026-12-03 P2-01）。
         """
         if not isinstance(level, str):
             level = str(getattr(level, "name", "info")).lower()
@@ -115,47 +115,47 @@ class Module(ABC):
     def initialize(self) -> bool:
         """初始化模块"""
         with self._lock:
-            if self._state != ModuleState.CREATED:
-                return self._state == ModuleState.INITIALIZED
+            if self._state != ServiceLifecycleState.CREATED:
+                return self._state == ServiceLifecycleState.INITIALIZED
             try:
-                self._state = ModuleState.INITIALIZED
+                self._state = ServiceLifecycleState.INITIALIZED
                 self._on_init()
                 self._log("info", "Module initialized")
                 return True
             except Exception as e:
-                self._state = ModuleState.ERROR
+                self._state = ServiceLifecycleState.ERROR
                 self.log_error(f"Initialization failed: {e}")
                 return False
 
     def start(self) -> bool:
         """启动模块"""
         with self._lock:
-            if self._state not in (ModuleState.INITIALIZED, ModuleState.STOPPED):
-                return self._state == ModuleState.RUNNING
+            if self._state not in (ServiceLifecycleState.INITIALIZED, ServiceLifecycleState.STOPPED):
+                return self._state == ServiceLifecycleState.RUNNING
             try:
-                self._state = ModuleState.STARTING
+                self._state = ServiceLifecycleState.STARTING
                 self._on_start()
-                self._state = ModuleState.RUNNING
+                self._state = ServiceLifecycleState.RUNNING
                 self._log("info", "Module started")
                 return True
             except Exception as e:
-                self._state = ModuleState.ERROR
+                self._state = ServiceLifecycleState.ERROR
                 self.log_error(f"Start failed: {e}")
                 return False
 
     def stop(self) -> bool:
         """停止模块"""
         with self._lock:
-            if self._state != ModuleState.RUNNING:
+            if self._state != ServiceLifecycleState.RUNNING:
                 return True
             try:
-                self._state = ModuleState.STOPPING
+                self._state = ServiceLifecycleState.STOPPING
                 self._on_stop()
-                self._state = ModuleState.STOPPED
+                self._state = ServiceLifecycleState.STOPPED
                 self._log("info", "Module stopped")
                 return True
             except Exception as e:
-                self._state = ModuleState.ERROR
+                self._state = ServiceLifecycleState.ERROR
                 self.log_error(f"Stop failed: {e}")
                 return False
 
@@ -167,6 +167,10 @@ class Module(ABC):
 
     def _on_stop(self) -> None:
         """停止钩子 - 子类重写"""
+
+# 兼容别名（T7 方案 A）：旧名与正式名同一对象；新代码请用 ServiceLifecycleState
+ModuleState = ServiceLifecycleState
+
 
 
 class DependencyResolver:
@@ -269,7 +273,7 @@ class ModuleRegistry:
                 self._instances[name] = instance
             return instance
         except Exception as e:
-            info.state = ModuleState.ERROR
+            info.state = ServiceLifecycleState.ERROR
             info.error = str(e)
             logger.error("Failed to create instance of '%s': %s", name, e)
             return None
@@ -306,7 +310,7 @@ class ModuleRegistry:
 
             # 初始化
             if not instance.initialize():
-                info.state = ModuleState.ERROR
+                info.state = ServiceLifecycleState.ERROR
                 info.error = "Initialization failed"
                 result.modules_failed.append(name)
                 result.errors[name] = "Initialization failed"
@@ -314,7 +318,7 @@ class ModuleRegistry:
 
             # 启动
             if not instance.start():
-                info.state = ModuleState.ERROR
+                info.state = ServiceLifecycleState.ERROR
                 info.error = "Start failed"
                 result.modules_failed.append(name)
                 result.errors[name] = "Start failed"
