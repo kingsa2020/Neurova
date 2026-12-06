@@ -492,12 +492,13 @@ def sync_llm_router(scope: Optional[str] = None) -> None:
         if mgr is None:
             return
         target_scope = scope or "admin"
-        for pid, pconf in mgr._providers.items():
-            register_provider_from_config(
-                pid, pconf.name, pconf.models, pconf.model_metadata,
-                scope=target_scope, priority=getattr(pconf, "priority", 0),
-                weight=getattr(pconf, "weight", 1.0),
-            )
+        if target_scope == "admin":
+            for pid, pconf in mgr._providers.items():
+                register_provider_from_config(pid, pconf.name, pconf.models, pconf.model_metadata, scope=target_scope, priority=getattr(pconf, "priority", 0), weight=getattr(pconf, "weight", 1.0))
+            return
+        from neurova.llm.provider_manager import mergedProvidersForScope
+        for pconf in mergedProvidersForScope(mgr, get_provider_manager(scope="admin")):
+            register_provider_from_config(pconf.id, pconf.name, pconf.models, pconf.model_metadata, scope=target_scope, priority=getattr(pconf, "priority", 0), weight=getattr(pconf, "weight", 1.0))
     except Exception as e:  # noqa: BLE001
         logger.warning("sync_llm_router 失败（多模态路由将惰性回退）: %s", e)
 
@@ -545,9 +546,8 @@ def select_model_for_request(
         sync_llm_router()
     result = router.select_model(request_type, required_capabilities, scope=scope or "admin")
     if result is None and scope:
-        # 候选空再回全局（审计口径）：用户域没配该能力时回落 admin 表
-        sync_llm_router()
-        result = router.select_model(request_type, required_capabilities, scope="admin")
+        _sync_scope_once(scope)
+        result = router.select_model(request_type, required_capabilities, scope=scope)
     return result
 
 

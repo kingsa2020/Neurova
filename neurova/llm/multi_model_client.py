@@ -102,12 +102,14 @@ def _model_matches(client_model: str, requested: str) -> bool:
 
 
 class ModelClient:
-    """单个模型的客户端封装"""
+    """单个模型的客户端封装（S2：绑定到一条凭据）"""
 
-    def __init__(self, client: LLMClient, provider: ProviderConfig, model: str):
+    def __init__(self, client: LLMClient, provider: ProviderConfig, model: str,
+                 credential_id: str = ""):
         self.client = client
         self.provider = provider
         self.model = model
+        self.credential_id = credential_id or ""
         self.request_count = 0
         self.error_count = 0
         self.last_used = 0.0
@@ -317,17 +319,101 @@ class MultiModelLLMClient:
             if provider.default_model and provider.default_model not in provider.models:
                 self._create_model_client(provider, provider.default_model)
 
-    def _create_model_client(self, provider: ProviderConfig, model: str) -> Optional[ModelClient]:
-        """创建模型客户端"""
+    def _select_credential_for(self, provider: ProviderConfig, model: str, sticky_id: Optional[str] = None):
+        creds = getattr(provider, "credentials", None) or []
+        if not creds:
+            return None
+        try:
+            from neurova.llm.credentials.blocks import get_shared_block_store
+            from neurova.llm.credentials.pool import selectCredential
+            return selectCredential(provider.id, creds, get_shared_block_store(), model_id=model, sticky_id=sticky_id)
+        except Exception:  # noqa: BLE001
+            return next((c for c in creds if getattr(c, "enabled", True)), creds[0])
+
+    def _rotate_credential_client(self, failed_client) -> Optional[ModelClient]:
+        provider = failed_client.provider
+        creds = getattr(provider, "credentials", None) or []
+        if len(creds) <= 1:
+            return None
+        try:
+            from neurova.llm.credentials.blocks import get_shared_block_store
+            from neurova.llm.credentials.pool import selectCredential
+            picked = selectCredential(provider.id, creds, get_shared_block_store(), model_id=failed_client.model, sticky_id=None)
+        except Exception:  # noqa: BLE001
+            return None
+        if picked is None or picked.credential_id == getattr(failed_client, "credential_id", ""):
+            return None
+        return self._create_model_client(provider, failed_client.model, credential_id=picked.credential_id)
+
+    def _block_credential_for_quota(self, client, exc) -> Optional[str]:
+        try:
+            from neurova.llm.model_error_policy import classify_model_error
+            from neurova.llm.model_rate_limiter import parse_retry_after
+            decision = classify_model_error(exc)
+        except Exception:  # noqa: BLE001
+            return None
+        reason = decision.rate_limit_reason
+        if reason not in ("quota_exhausted", "billing_cap"):
+            return None
+        cred_id = getattr(client, "credential_id", "") or ""
+        if not cred_id:
+            return reason
+        headers = getattr(getattr(exc, "response", None), "headers", None)
+        retry_after = parse_retry_after(headers.get("retry-after") if headers else None)
+        pause_s = retry_after if retry_after is not None else 1800.0
+        from neurova.llm.credentials.blocks import get_shared_block_store
+        get_shared_block_store().markBlocked(
+            client.provider.id, cred_id, "",
+            blocked_until_ms=int(time.time() * 1000) + int(pause_s * 1000),
+            timed=retry_after is not None, reason=reason)
+        return reason
+
+    def _merged_providers_for_request(self):
+        try:
+            from neurova.llm.provider_manager import get_provider_manager, mergedProvidersForScope
+            scope = getattr(self, "_scope", None)
+            if scope in (None, "admin"):
+                return self._provider_manager.list_providers()
+            return mergedProvidersForScope(self._provider_manager, get_provider_manager(scope="admin"))
+        except Exception:  # noqa: BLE001
+            return self._provider_manager.list_providers()
+
+    def _get_provider_merged(self, provider_id: str):
+        provider = self._provider_manager.get_provider(provider_id)
+        if provider is not None:
+            return provider
+        for p in self._merged_providers_for_request():
+            if p.id == provider_id:
+                return p
+        return None
+
+    def _create_model_client(self, provider: ProviderConfig, model: str, credential_id: str = "") -> Optional[ModelClient]:
+        """创建模型客户端（S2：按凭据建）"""
+        creds = getattr(provider, "credentials", None) or []
+        cred = None
+        if credential_id:
+            cred = next((c for c in creds if getattr(c, "credential_id", None) == credential_id), None)
+        if cred is None and creds:
+            cred = self._select_credential_for(provider, model)
+            if cred is None:
+                logger.warning("All credentials blocked for %s/%s; skip client build", provider.id, model)
+                return None
+        effective_key = getattr(cred, "api_key", None) or provider.api_key
+        effective_cred_id = getattr(cred, "credential_id", "") if cred is not None else ""
         client_key = f"{provider.id}/{model}"
+        if creds and effective_cred_id:
+            client_key = f"{provider.id}/{model}#{effective_cred_id}"
         if client_key in self._clients:
             return self._clients[client_key]
+        legacy_key = f"{provider.id}/{model}"
+        if not creds and legacy_key in self._clients:
+            return self._clients[legacy_key]
 
         try:
             # R9 收尾：ollama 本地部署通常免鉴权——key 门对 ollama 豁免
             # （原生客户端空 key 不带 Authorization 头；compat 路径缺 key
             # 仍在调用期诚实失败）。其余服务商维持“无 key 不建客户端”。
-            if not provider.api_key and _providerRequiresKey(provider):
+            if not effective_key and _providerRequiresKey(provider):
                 logger.warning("No API key for provider %s", provider.id)
                 return None
 
@@ -348,7 +434,7 @@ class MultiModelLLMClient:
             if provider.timeout:
                 _timeout_kwargs["timeout"] = int(provider.timeout)
             config = LLMConfig(
-                api_key=provider.api_key,
+                api_key=effective_key,
                 base_url=provider.base_url,
                 model=model,
                 max_tokens=get_model_max_tokens(model, provider.id),
@@ -388,7 +474,7 @@ class MultiModelLLMClient:
                     ollamaCompatAvailable,
                 )
 
-                if ollamaCompatAvailable(provider.base_url, provider.api_key):
+                if ollamaCompatAvailable(provider.base_url, effective_key):
                     client = LLMClient(config, provider_id=provider.id)
                 else:
                     client = OllamaNativeClient(config, provider_id=provider.id)
@@ -397,7 +483,7 @@ class MultiModelLLMClient:
                 # 回执）按 `provider_id:model` 记账，缺了它就把不同提供方的
                 # 同名模型并成一条学习态。
                 client = LLMClient(config, provider_id=provider.id)
-            model_client = ModelClient(client=client, provider=provider, model=model)
+            model_client = ModelClient(client=client, provider=provider, model=model, credential_id=effective_cred_id)
             self._clients[client_key] = model_client
             return model_client
         except Exception as e:
@@ -412,7 +498,18 @@ class MultiModelLLMClient:
         """获取客户端"""
         if provider_id and model:
             client_key = f"{provider_id}/{model}"
-            return self._clients.get(client_key)
+            hit = self._clients.get(client_key)
+            if hit is not None:
+                return hit
+            from neurova.llm.credentials.blocks import get_shared_block_store
+            store = get_shared_block_store()
+            for key, c in list(self._clients.items()):
+                if key.startswith(client_key + "#") and not store.isBlocked(provider_id, getattr(c, "credential_id", "") or "", "", model_id=model):
+                    return c
+            for key in list(self._clients):
+                if key.startswith(client_key + "#"):
+                    return None
+            return None
 
         # 按模型名称查找
         if model:
@@ -877,7 +974,7 @@ class MultiModelLLMClient:
         max_attempts = (
             max(1, len(getattr(self, "_clients", {}) or {}), configured_pairs)
             if auto_failover
-            else 1
+            else 2
         )
 
         client = self._get_client_for_request(model, provider_id)
@@ -916,6 +1013,12 @@ class MultiModelLLMClient:
             # model_not_found/authentication 可切；参数/上下文溢出/内容安全/
             # 余额不足就此打住）。2026-11-22 契约变更：auth 由不切改可切。
             error_kind = self._classify_error(result.get("error") or "")
+            if result.get("rate_limit_reason") in ("quota_exhausted", "billing_cap"):
+                rotated = self._rotate_credential_client(client)
+                if rotated is not None:
+                    logger.warning("auto 换凭据：%s/%s 配额耗尽，切换同模型凭据 %s", client.provider.id, client.model, getattr(rotated, "credential_id", "") or "?")
+                    client = rotated
+                    continue
 # 429 先同模型等待重试（默认 ≤10 次、间隔
 # 20s、单次封顶 120s、整条请求累计封顶 wait_budget；非流式信封不携带 Retry-After 头，
 # 按间隔等待），耗尽才走跨模型回退。重试直调绕过熔断（见 _chat_with_retry），
@@ -996,6 +1099,11 @@ class MultiModelLLMClient:
 
             client.increment_request(success=True)
             limiter.report_success(model_key)
+            try:
+                from neurova.llm.credentials.pool import recordCredentialUse
+                recordCredentialUse(client.provider.id, getattr(client, "credential_id", "") or "")
+            except Exception:  # noqa: BLE001
+                pass
             # 审计 P1-F1：provider 健康度接线（原 mark_provider_success 零
             # 调用方，负载均衡基于永不更新的陈旧数据）
             try:
@@ -1174,7 +1282,8 @@ class MultiModelLLMClient:
             # → 300s 防抖的 provider 重发现+重连；其余错误仅记录。
             # B1-2：分类名对齐 model_error_policy（rate_limited/model_not_found）
             error_kind = self._classify_error(e)
-            if error_kind == "rate_limited":
+            _quota_reason = self._block_credential_for_quota(client, e)
+            if error_kind == "rate_limited" and _quota_reason is None:
                 # B1-6（#6617）：服务端 Retry-After 头优先（缺失回落 30s 默认退避）
                 from neurova.llm.model_rate_limiter import parse_retry_after
 
@@ -1214,6 +1323,8 @@ class MultiModelLLMClient:
                 "error": str(e),
                 "model": client.model,
                 "provider": client.provider.id,
+                "credential_id": getattr(client, "credential_id", "") or "",
+                "rate_limit_reason": _quota_reason or "",
             }
 
     async def chat_stream(
@@ -1508,6 +1619,11 @@ class MultiModelLLMClient:
                 client.increment_request(success=True)
                 limiter.report_success(model_key)
                 try:
+                    from neurova.llm.credentials.pool import recordCredentialUse
+                    recordCredentialUse(client.provider.id, getattr(client, "credential_id", "") or "")
+                except Exception:  # noqa: BLE001
+                    pass
+                try:
                     from neurova.core.metrics import get_metrics
 
                     get_metrics().record_llm_call(client.provider.id, client.model, True, duration)
@@ -1635,7 +1751,10 @@ class MultiModelLLMClient:
                     duration_ms=int((time.time() - start_time) * 1000),
                 )
                 retry_after = None
-                if error_kind == "rate_limited" and not getattr(e, "_acquire_blocked", False):
+                _quota_reason = None
+                if not getattr(e, "_acquire_blocked", False):
+                    _quota_reason = self._block_credential_for_quota(client, e)
+                if error_kind == "rate_limited" and _quota_reason is None and not getattr(e, "_acquire_blocked", False):
                     # B1-6（#6617）：服务端 Retry-After 头优先（缺失回落 30s 默认退避）
                     _headers = getattr(getattr(e, "response", None), "headers", None)
                     retry_after = parse_retry_after(_headers.get("retry-after") if _headers else None)
@@ -1671,8 +1790,20 @@ class MultiModelLLMClient:
                         acquired = False
 # 同模型等待重试 → 切换容错 → exhausted + 死 ──
                 if yielded_any:
-                    fail_count = 0  # "链接成功"归零重计（本尝试吐过内容）
-                if error_kind == "rate_limited" and retry_no < cfg["max_retries"]:
+                    fail_count = 0
+                if _quota_reason in ("quota_exhausted", "billing_cap"):
+                    rotated = self._rotate_credential_client(client)
+                    if rotated is not None:
+                        switch_count += 1
+                        payload = dict(phase="switched", fail_count=fail_count, max_switches=cfg["max_switches"], switch_count=switch_count, model=rotated.model, from_model=model_key, provider=rotated.provider.id, reason=_quota_reason, credential_id=getattr(rotated, "credential_id", "") or "", credential_switched=True)
+                        if yielded_any:
+                            payload["reset"] = True
+                        yield {"retry_status": payload}
+                        client = rotated
+                        retry_no = 0
+                        yielded_any = False
+                        continue
+                if error_kind == "rate_limited" and _quota_reason is None and retry_no < cfg["max_retries"]:
                     wait = min(retry_after if retry_after is not None else cfg["interval"], cfg["cap"])
                     if waitedSeconds + wait > cfg["wait_budget"]:
                         # 不再睡：交回下面的切换/耗尽路径，用户拿到的是诚实终态
@@ -1849,8 +1980,8 @@ class MultiModelLLMClient:
             if client and _model_matches(client.model, model):
                 return client
             # 按模型名查找所有服务商
-            for provider in self._provider_manager.list_providers():
-                if model in provider.models:
+            for provider in self._merged_providers_for_request():
+                if model in (provider.models or []):
                     client = self._try_lazy_init(provider.id, model)
                     if client:
                         return client
@@ -1863,7 +1994,7 @@ class MultiModelLLMClient:
 
     def _try_lazy_init(self, provider_id: str, model: str) -> Optional[ModelClient]:
         """尝试懒加载客户端 — 为非默认服务商动态创建"""
-        provider = self._provider_manager.get_provider(provider_id)
+        provider = self._get_provider_merged(provider_id)
         if not provider:
             logger.warning("Provider %s not found for lazy init", provider_id)
             return None

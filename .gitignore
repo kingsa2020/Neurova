@@ -314,6 +314,10 @@ credentials*
 # CredentialStore.kt 是安卓端会话凭据仓的源码，Windows 大小写不敏感被 credentials* 误杀
 # （同 210 行入口脚本误杀案）；源码不是凭证数据，显式放行
 !Mobile/android-native/app/src/main/java/top/neurova/mobile/core/store/CredentialStore.kt
+# neurova/llm/credentials/ 是凭据池源码包（blocks/pool），同理被 credentials* 误杀；
+# 凭证数据本身（*.db/providers.json）不在此包内，显式放行源码目录
+!neurova/llm/credentials/
+!neurova/llm/credentials/*.py
 *_secret*
 secret_*.json
 
