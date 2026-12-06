@@ -174,3 +174,19 @@ def test_entitiesWithoutReferencesFallBackToFirstChunk():
     ], "relations": []}
     candidates = buildEventCandidates(item, data, [{"id": 1, "chunk_index": 0}])
     assert candidates[0]["participants"] == ["张伟"]
+
+def test_participantPrecisionRejectsCommonNounsAndDocuments():
+    from neurova.knowledge.foundation.event_abox import buildEventCandidates
+
+    text = "Alice met the bank manager at Ridgecrest, CA and read a book"
+    item = {"knowledge_id": "precision-1", "title": "", "content": text,
+            "agent_id": "a", "tenant_id": "default", "tenant_explicit": True,
+            "chunks": [{"index": 0, "content": text, "char_start": 0, "char_end": len(text)}]}
+    data = {"entities": [
+        {"label": "Alice", "type": "Person", "references": [1]},
+        {"label": "bank", "type": "location", "references": [1]},
+        {"label": "Ridgecrest, CA", "type": "location", "references": [1]},
+        {"label": "book", "type": "Document", "references": [1]},
+    ], "relations": []}
+    candidates = buildEventCandidates(item, data, [{"id": 1, "chunk_index": 0}])
+    assert candidates[0]["participants"] == ["Alice", "Ridgecrest, CA"]

@@ -27,8 +27,21 @@ _ISO_TIME_RE = re.compile(
     r"(?:[T ]\d{1,2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)?)(?!\d)")
 _CN_DATE_RE = re.compile(r"((?:19|20)\d{2}年\d{1,2}月\d{1,2}日)")
 # 非参与者类型：抽象概念/属性不是"发生的事"的参与者；无类型实体保持兼容（旧抽取）。
-NON_PARTICIPANT_TYPES = frozenset({"Concept", "concept", "Property", "property",
-                                   "Time", "time", "Date", "date"})
+NON_PARTICIPANT_TYPES = frozenset({"concept", "property", "time", "date",
+                                   "document", "object"})
+# 地点/场所默认只收专名：小写通名（bank/hall/head）不是事件角色。
+_PROPER_LOCATION_TYPES = frozenset({"location", "place"})
+
+
+def _participantTypeAllowed(label: str, entityType: str) -> bool:
+    kind = str(entityType or "").strip().lower()
+    if kind in NON_PARTICIPANT_TYPES:
+        return False
+    if kind in _PROPER_LOCATION_TYPES:
+        core = re.sub(r"^(the|a|an)\s+", "", str(label or "").strip(), flags=re.I)
+        if core and core[0].isascii() and core[0].islower():
+            return False
+    return True
 
 
 def eventKeyFor(knowledgeId: str, chunkIndex: Any, chunkText: str) -> str:
@@ -119,7 +132,7 @@ def buildEventCandidates(item: Dict[str, Any], data: Dict[str, Any],
         if not label:
             continue
         entityType = str(entity.get("type") or "").strip()
-        if entityType in NON_PARTICIPANT_TYPES:
+        if not _participantTypeAllowed(label, entityType):
             continue
         refs = entity.get("references") or []
         if refs:
