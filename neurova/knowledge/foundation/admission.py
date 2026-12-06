@@ -367,6 +367,14 @@ class KnowledgeAdmissionGate:
                 # 让它由咽喉兜底而不是要求每个调用方自觉，否则条目再也找不回自己的治理行。
                 request = replace(request, sourceTurnId="entry:%s" % entryId)
             request = replace(request, objectTerm=contentKey or request.objectTerm)
+        # 三元组身份（根因卡 A）：非 narrative 先消解主体，再按「同 content 且
+        # 同三元组」判重；同 content 异三元组不再折回，继续走正常写入新建行。
+        # narrative 的身份是内容键，保持原折回口径（其 objectTerm 已是内容键）。
+        subjectKey = None
+        needsReview = False
+        resolveApplied: List[str] = []
+        if request.recordKind != NARRATIVE_RECORD_KIND:
+            subjectKey, needsReview, resolveApplied = self._resolveSubject(request)
         # 批 D2：租户维度必须随行——硬编码 default 会让非 default 租户的
         # 同内容折回别人的行（租户隔离穿透）
         dupe = (
@@ -374,6 +382,11 @@ class KnowledgeAdmissionGate:
             if contentKey
             else None
         )
+        if dupe and request.recordKind != NARRATIVE_RECORD_KIND and subjectKey:
+            if not self._store.factSameTriple(
+                    dupe, subjectKey, request.predicateTermId, request.objectTerm,
+                    self._store.qualifierHashOf(request.qualifier or {})):
+                dupe = None  # 同 content 异三元组：不折回
         if dupe:
             # AH-11 a0：折回分支在读写旧行之前判定时效（non-active/窗口过期即拒）
             self._rejectNonEffectiveWindow(request, dupe=dupe)
@@ -406,7 +419,9 @@ class KnowledgeAdmissionGate:
             verification=self._closeVerification(activityId),
             )
 
-        subjectKey, needsReview, applied = self._resolveSubject(request)
+        if subjectKey is None:
+            subjectKey, needsReview, resolveApplied = self._resolveSubject(request)
+        applied = resolveApplied
         auditIds: List[str] = []
         # 段3.5 逐字可核：本体判"这个说法挂在谁身上合法吗"，本段判"这段文本是不是编的"。
         # 放在写入之前——拒得越早，越少人读到过那条不存在的路径。

@@ -90,6 +90,15 @@ def _migrateV61SubjectExternalKey(conn) -> None:
         " WHERE external_key IS NOT NULL")
 
 
+def _migrateV62TripleIdentity(conn) -> None:
+    """v62（根因语义卡 A）：去掉 (agent, tenant, content_key) 部分唯一索引。
+
+    三元组是事实身份；content_key 只作幂等/检索键，不再全局唯一，
+    同 content 异三元组可新建行（idx_fact_content 普通索引仍在）。
+    """
+    conn.execute("DROP INDEX IF EXISTS ux_fact_agent_content_tenant")
+
+
 _STEPS: List[tuple] = [
     (1, _SCHEMA),
     (2, _SCHEMA_V2),
@@ -247,6 +256,9 @@ _STEPS: List[tuple] = [
     # v61：主体显式外部键（reference_ah AH-6 E1）——external_key 列 + 租户维度部分
     #      唯一索引；callable 迁移先 PRAGMA 判列，重放安全；存量 NULL 零漂移。
     (61, _migrateV61SubjectExternalKey),
+    # v62：三元组身份收敛（根因语义卡 A）——删 content_key 部分唯一索引，
+    #      同 content 异三元组不再被唯一索引吞并。
+    (62, _migrateV62TripleIdentity),
 ]
 
 _registered = False

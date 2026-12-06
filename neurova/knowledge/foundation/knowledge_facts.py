@@ -1043,6 +1043,24 @@ class KnowledgeFactStore:
 
     # ── 事实层 ────────────────────────────────────────────────
 
+    @staticmethod
+    def qualifierHashOf(qualifier: Any = None) -> str:
+        if not qualifier:
+            return ""
+        return hashlib.sha256(
+            json.dumps(qualifier, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        ).hexdigest()[:12]
+
+    @staticmethod
+    def factSameTriple(fact: Dict[str, Any], subjectKey: str, predicateTermId: str,
+                       objectTerm: str, qualifierHash: str) -> bool:
+        return (
+            str(fact.get("subject_key") or "") == str(subjectKey)
+            and str(fact.get("predicate_term_id") or "") == str(predicateTermId)
+            and str(fact.get("object_term") or "") == str(objectTerm)
+            and str(fact.get("qualifier_hash") or "") == str(qualifierHash)
+        )
+
     def upsertFact(
         self,
         agentId: str,
@@ -1064,10 +1082,11 @@ class KnowledgeFactStore:
         sourceCreatedAt: Optional[str] = None,
         sourceModifiedAt: Optional[str] = None,
     ) -> str:
-        """同 (主体, 谓词, 客体, 限定) 或同 content_key 重放返回同一 fact_id。
+        """三元组身份（根因语义卡 A）：同 (主体, 谓词, 客体, 限定) 返回同一 fact_id；
+        同 content_key 只有在三元组也一致时才折回，三元组不同必新建行。
 
-        content_key 先查：B03 的 38 行纯冗余正是"三元组不同但内容相同"各开一行，
-        口径必须是内容而不是三元组。空 key（无内容身份）不参与去重。
+        content_key 仍是幂等键，但不得跨三元组吞并新行（旧口径把第二谓词的
+        事实静默折回第一行）；空 key（无内容身份）不参与去重。
 
         时效窗口在这里落库：`admission` 的入参契约早就带着 `validFrom` / `validUntil`，
         底座表也早有这两列，中间那一跳却没收参数——于是两列永远是 NULL，
@@ -1078,17 +1097,24 @@ class KnowledgeFactStore:
         windowUntil = _instant(validUntil)
         tenant = str(tenantId or "default")
         tenantClause, tenantParams = tenant_sql_where(tenant)
+        qualifier = qualifier or {}
+        qualifierHash = self.qualifierHashOf(qualifier)
         if contentKey:
             existing = self.findFactByContentKey(agentId, contentKey, tenant)
             if existing:
-                self.backfillSourceClock(existing["fact_id"], sourceCreatedAt,
-                                          sourceModifiedAt)
-                self.fillValidityWindow(existing["fact_id"], windowFrom, windowUntil)
-                return existing["fact_id"]
-        qualifier = qualifier or {}
-        qualifierHash = hashlib.sha256(
-            json.dumps(qualifier, ensure_ascii=False, sort_keys=True).encode("utf-8")
-        ).hexdigest()[:12] if qualifier else ""
+                sameTriple = self.factSameTriple(
+                    existing, subjectKey, predicateTermId, objectTerm, qualifierHash)
+                if sameTriple:
+                    self.backfillSourceClock(existing["fact_id"], sourceCreatedAt,
+                                              sourceModifiedAt)
+                    self.fillValidityWindow(existing["fact_id"], windowFrom, windowUntil)
+                    return existing["fact_id"]
+                # 同 content 异三元组：不折回，继续走下方三元组写入（新建行）。
+                logger.info(
+                    "upsertFact: 同 content_key 异三元组不折回"
+                    " (content_key=%s subject=%s pred=%s obj=%s)",
+                    contentKey[:12], subjectKey, predicateTermId, objectTerm,
+                )
         with self._lock, self._conn:
             row = self._conn.execute(
                 "SELECT fact_id FROM knowledge_facts WHERE agent_id = ? AND %s"
@@ -1132,13 +1158,13 @@ class KnowledgeFactStore:
                      _instant(sourceModifiedAt) if sourceModifiedAt else None),
                 )
             except sqlite3.IntegrityError:
-                # 唯一索引挡住竞态双写：改读先到的那一行，而不是让写入方看到崩
-                if not contentKey:
-                    raise
+                # 三元组唯一索引挡住竞态双写：改读先到的那一行，**不按 content_key**
+                # （异三元组不得借竞态回退折回第一行，A 口径的根因点）。
                 winner = self._conn.execute(
                     "SELECT fact_id FROM knowledge_facts WHERE agent_id = ? AND %s"
-                    " AND content_key = ?" % tenantClause,
-                    (agentId, *tenantParams, contentKey),
+                    " AND subject_key = ? AND predicate_term_id = ?"
+                    " AND object_term = ? AND qualifier_hash = ?" % tenantClause,
+                    (agentId, *tenantParams, subjectKey, predicateTermId, objectTerm, qualifierHash),
                 ).fetchone()
                 if winner is None:
                     raise

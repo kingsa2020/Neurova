@@ -213,10 +213,10 @@ class TestMigrationVersions:
         # v59：连接器列画像（U10，2026-11-23）——ontology_catalog_columns 只增列。
         # v60：共享实体扩展对象归一索引（reference_ah AH-5，2026-12-03）——
         #      knowledge_facts 加表达式部分索引 idx_fact_object_norm。
-        # v61：主体显式外部键（reference_ah AH-6 E1，2026-12-05）——
-        #      knowledge_subjects 加 external_key + ux_subject_external 部分唯一索引。
+        # v61：主体外部键（AH-6 E1）——subjects 加 external_key + 部分唯一索引。
+        # v62：三元组身份（根因语义卡 A，2026-12-06）——删 content_key 部分唯一索引。
         # 快照断言随每版迁移同步（只增不减）：这条数的就是"链应用到了最新版"。
-        assert int(store._conn.execute('PRAGMA user_version').fetchone()[0]) == 61
+        assert int(store._conn.execute('PRAGMA user_version').fetchone()[0]) == 62
         assert {'knowledge_mcp_sources', 'knowledge_alias_candidates',
                 'ontology_relation_candidates', 'ontology_shapes',
                 'ontology_change_log', 'enterprise_source_configs',
