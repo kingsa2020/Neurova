@@ -479,5 +479,15 @@ events=2、participants=7、times=2、dropped=0**。
 租户事实 109。participants 从 0 → 7 证明回退生效，且 7 个参与者都通过逐字接地。
 
 **附带观察**：backfill 的 `limit` 先截可见集再筛 pending，新条目会因排在末尾
-被前 5 条挡掉（entries=0）；本次用 limit=50 绕过。该语义易误用，登记待修
-（应 pending 过滤后再截 limit），不在本切片改。
+被前 5 条挡掉（entries=0）；本次用 limit=50 绕过。该语义已由 `19c9e1125` 修复（pending 过滤后再截 limit，见 §7.23）。
+
+### 7.23 backfill limit 语义修复验证（2026-12-06）
+
+`19c9e1125`：backfill 先按 pending 过滤再累计到 limit（旧实现先截 visible，
+已抽旧条目占满名额，新条目 entries=0）。红灯 `test_limitAppliesAfterPendingFilter`
+（固定可见顺序 [已抽, 待补]、limit=1 → entries=0），修复后 4 passed。
+
+生产验证：重启 9527 加载新码，新建 1 条 USGS（tenant_event_gray）→
+`backfill?limit=1` 返回 `entries=1 / extracted_nodes=4 / failed=0`；
+指标 `triggers=1 / events=1 / participants=3 / times=1`。
+G3 该小样 drop=0；G1 仍远未达标（租户/条数）。
