@@ -624,7 +624,7 @@ P2（导出：快照排除/ subjects 段/源钟/下载流/admin 权限+红 11/15
 预检/断言/租户与 agent 判定/映射/批量/v62 registry/verify 修复/strict 标志+红
 4–8/12/13/16，约 2–2.5 日；**须在 AH-6-B E1 之后**才启 v2 字段）→ P4（向量重建/
 dropScope+D-25/指标+live-verify，约 0.5–1 日）。**准入门**：P1 校验器未过红绿不开 P2；
-P3 前须完成「同三元组异内容」根因语义卡立项；v62 迁移在 P3 落地。
+P3 前须完成「同三元组异内容」根因语义卡（`2026-12-06-reference-ah-same-triple-content-semantics.md`，推荐 A 三元组身份，待 owner 裁 D-S1）；v62 迁移在 P3 落地。
 
 ### 3.9 AH-9 P1 实施记录（2026-12-05，本地 main 未推）
 
