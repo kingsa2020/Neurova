@@ -451,3 +451,19 @@ backfill（limit 10）逐条抽取。结果：
 G3 drop=0；`participants=0` 是因为模型本次未把地点抽成 typed 实体（只抽到
 时间/关系），不是投影器丢弃——事件参与者覆盖率仍依赖抽取质量。后续可对
 USGS 文本补参与者抽取，再观测 G2/G3/G4 趋势。
+
+### 7.21 生产 on 模式报表复读（2026-12-06）
+
+发现并修复报表缺陷 `4731d5f0e`：`buildShadowReport` 把 mode 硬编为 shadow，
+生产 on 时 G3/G5 全读 0；现支持 `--mode on`，events/triggers/p95 按 mode 汇总。
+
+**生产复读（on，9527 + 只读库）**：
+- G3：events=10、triggers=10、dropped=0，**dropRate=0 → pass**。
+- G5：buildP95=**0.001s**、writeP95=**0.05s**（事件投影小样）。
+- G1：extract activities=**620**、span=**60.88 天**、tenants=**2** → **fail**
+  （<3 租户、远 <30k；模拟填充不改变有机读数）。
+- G4：无 rebuild 样本（10 条事件未重抽取）→ null。
+- G2/G6/G7/G8 仍 manual；生产默认 on，灰度租户 10 条事件。
+
+**判读**：报表口径已对；真实生产样本只证明「事件链路可跑、G3 小样 0 丢弃」，
+不足以证明 30k/3 租户。下一步补参与者抽取/增加租户与流量，G1 继续 fail。
