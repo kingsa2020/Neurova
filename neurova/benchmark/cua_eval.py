@@ -347,7 +347,7 @@ class CodeExecEpisodeAdapter:
         timeout_s: float = 300.0,
         workdir: Optional[str] = None,
     ):
-        from neurova.benchmark.cua_code_lane import CuaFeatureFlags, runInSandbox
+        from neurova.benchmark.cua_code_lane import CuaFeatureFlags
 
         self._executor = toolExecutor
         self._codes = dict(codeByTaskId or {})

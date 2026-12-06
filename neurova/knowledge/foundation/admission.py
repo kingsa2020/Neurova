@@ -644,7 +644,6 @@ class KnowledgeAdmissionGate:
             except Exception:  # noqa: BLE001 - 非法窗口交给后续校验，不在此吞
                 return str(value or "")
 
-        fromVal = _norm(request.validFrom) or str((dupe or {}).get("valid_from") or "")
         untilVal = _norm(request.validUntil) or str((dupe or {}).get("valid_until") or "")
         if untilVal and untilVal <= _now():
             raise ValueError("state_new_not_effective:window_expired")

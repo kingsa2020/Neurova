@@ -11,9 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import io
-from types import SimpleNamespace
 
-import pytest
 from PIL import Image
 
 
