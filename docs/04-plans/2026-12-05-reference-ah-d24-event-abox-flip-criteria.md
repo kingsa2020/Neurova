@@ -467,3 +467,17 @@ USGS 文本补参与者抽取，再观测 G2/G3/G4 趋势。
 
 **判读**：报表口径已对；真实生产样本只证明「事件链路可跑、G3 小样 0 丢弃」，
 不足以证明 30k/3 租户。下一步补参与者抽取/增加租户与流量，G1 继续 fail。
+
+### 7.22 v1 无 references 回退验证（2026-12-06）
+
+修复 `ebfc61adc`：v1 抽取实体无 `references` 时归首 chunk（逐字接地仍生效）。
+验证：新建 2 条 USGS（`Refs us7000m46i` / `Refs ak0242y898ed`），backfill
+`limit=50` → entries=2、extracted_nodes=9、failed=0；指标 **triggers=2、
+events=2、participants=7、times=2、dropped=0**。
+
+库：gray 租户事件行 **19**（`hasParticipant` 7 + `hasTime` 12）、事件主体 12、
+租户事实 109。participants 从 0 → 7 证明回退生效，且 7 个参与者都通过逐字接地。
+
+**附带观察**：backfill 的 `limit` 先截可见集再筛 pending，新条目会因排在末尾
+被前 5 条挡掉（entries=0）；本次用 limit=50 绕过。该语义易误用，登记待修
+（应 pending 过滤后再截 limit），不在本切片改。
