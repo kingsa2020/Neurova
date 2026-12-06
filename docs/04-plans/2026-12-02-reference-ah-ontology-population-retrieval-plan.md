@@ -1662,9 +1662,9 @@ D-AH9=B（知识包立项，扩 domain pack——**须单独立项立项文档**
 
 ### 14.5 2026-12-05 进度复评与后续计划
 
-**总判**：计划内十一卡中 **7 张已实施**（AH-1/1b/2/3/4a/4b/5），条件卡已全部拍板（AH-6=B、AH-7 复评改判、AH-8=A、AH-9=B），附加卡 **AH-11（冲突裁决时效窄修）已冻结 v14 并完成 K1 全部切片（S1–S5，真后端活验见 §14.6）**，**AH-12（时序改写查询面）挂起**，**AH-13（K2 计划行载体/激活重校验）待立项**。剩余工作集中在"AH-6/9 立项评审 → AH-13"两件，加技术债小批。
+**总判（2026-12-07）**：计划内十一卡 + AH-11/13 附加卡已全部实施或按拍板处置——AH-1/1b/2/3/4a/4b/5 已实施；**AH-6 E1–E3、AH-9 P1–P4 已收官**（D-24 于 2026-12-06 翻默认 on）；**AH-11 K1 已冻结 v14 并完成 S1–S5**；**AH-13 v4 批 1–4 已实施**；**AH-12 挂起、AH-7 挂起、AH-8 不立项**。剩余为推送、受保护测试子集登记与 §14.5 技术债小批。
 
-**各卡状态（2026-12-05）**
+**各卡状态（2026-12-07）**
 
 | 卡 | 状态 | 证据 |
 |---|---|---|
@@ -1672,22 +1672,22 @@ D-AH9=B（知识包立项，扩 domain pack——**须单独立项立项文档**
 | AH-2/AH-3 | ✅ 已实施 | `79489f727`；契约 V2/数字接地/source_span 水合 |
 | AH-4a/AH-4b | ✅ 已实施（D-22 shadow） | `295ef9b56`/`a16fc4f35`；分片 IO 原子件+本体薄壳/语义锚点解析器+事实腿 |
 | AH-5 | ✅ 已实施（D-23 shadow） | `9eabce391`；反向/兄弟事实+v60 索引 |
-| AH-6-B | ✅ E1–E3 实施完毕（D-24 默认 off） | v6 三轮评审返工；E1 `36647beb3`、E2 `4588307bf`、E2b `e4a3c469f`、E3 `1e12b1599`；全量 2639/2（基线 v60 夹具+benchmark flake 已 `f1bf6a3c5` 修）；9587 非 default 租户活验 |
+| AH-6-B | ✅ E1–E3 实施完毕（D-24 默认 on，2026-12-06 翻 on） | v6 三轮评审返工；E1 `36647beb3`、E2 `4588307bf`、E2b `e4a3c469f`、E3 `1e12b1599`；全量 2639/2（基线 v60 夹具+benchmark flake 已 `f1bf6a3c5` 修）；9587 非 default 租户活验 |
 | AH-9-B | ✅ P1–P4 已实施 | v6 三轮评审返工；P1 `a6a631e78`、P2 `f21808152`、P3 `2b2380b33`、P4 D-25 三态/指标/dropScope `b2c1670be`（红 7→绿；触达面 74 绿；9590 三档/9527 活验见本卡 §3.12） |
 | AH-7 | ⏸ 挂起（复评改判） | 读数 `71561f64a`：四组 spread 0/0.100/0.083/0.056/0.208，驱动为查询风格非类型；改判 `96698a4ad` |
 | AH-8 | ⛔ 不立项（A） | `96698a4ad` |
 | AH-10 | ✅（并入 P0） | `c6a35b4db` |
 | **AH-11（附加）** | ✅ K1 实施完毕（v14 冻结） | `8a087e1a8` v14；`948b54b29` 迁入 main（S1/S2/S3）；`6ec72d289` S4a；`4a779f10f` S4b；`403e6fb93` S5；真后端活验见 §14.6 |
 | AH-12（附加） | ⏸ 挂起 | `96698a4ad`/v14 §7；触发=owner 书面需求；D-26 保留 |
-| AH-13（建议） | 🚧 v4 批 1 已实施 `42e5b6b52`（v64 迁移/读面；计划创建/激活待批 2–4） | K2：计划行载体/激活重校验/拒绝操作/tkg 读面口径；三轮三路评审后 v4；`2026-12-06-reference-ah-ah13-state-plan-activation-plan.md` §12 |
+| AH-13（建议） | ✅ v4 批 1–4 已实施（v64/读面 `42e5b6b52`；计划创建/激活/reject/list/promote/adopt `1e1dddb8d`；TKG/subject 租户 `d7c2298f6`；待推送） | K2：计划行载体/激活重校验/拒绝操作/tkg 读面口径；三轮三路评审后 v4；`2026-12-06-reference-ah-ah13-state-plan-activation-plan.md` §12–14 |
 
 **后续计划（按依赖排序）**
 
 1. ✅ **AH-11 K1 收尾已完成（2026-12-05）**：S1 冲突过滤/a0/D-27（`948b54b29`）、S2 状态机 defer、S3 newest 三处、S4a 审计/回执（`6ec72d289`）、S4b 指标/2D 与 action 回执/D-27 名册（`4a779f10f`）、S5 前端 defer 展示+11 语言（`403e6fb93`）；真后端活验（双租户/D-27 on-off/指标/defer）见 §14.6。破坏面三格按 v14 §5 显式登记为已知限制（`/ontology/facts/bulk` 整批回滚、dryRun 不判 a0、enterprise 契约非逐行拒），本批不改其语义，随 AH-13/后续批次处置。
-2. **AH-6-B/AH-9-B 合并立项（v6 + AH-6 E1 已落地）**：2026-12-05 三轮独立评审（首轮 AH-6 P0×2/P1×8、AH-9 P0×3/P1×10；复评 P0×1/P1×9；终审 P0×1/P1×7）已全部返工进 v6；AH-6 E1 已实施 `36647beb3`（tenant_explicit、event external_key 判据、pack_import profile、v62 registry/contentDigest、v1/v2 硬拒矩阵、tenantMapping、factsDeduped 跳过、R5 补项）。AH-6 E1–E3 已收官（D-24 默认 off，翻 on 判据卡已出）；AH-9 P1/P2/P3 已落地，后续 P4（向量/开关/live）；P3 登记表因 v62 被三元组身份占用而顺延 v63。
-3. **AH-13 立项（K1 收口后）**：计划行载体（事实行 qualifier/专用列/独立表三选一）、激活重校验、拒绝操作、tkg 诊断读面口径统一；**v4 立项文档已出 `2026-12-06-reference-ah-ah13-state-plan-activation-plan.md`（2026-12-07，三轮三路评审 9+4+1 P0/31+26+19 P1 后重写，待终审；K1 legacy/adopt、提前激活、同槽竞态、activated 历史、TKG 请求级租户、pack export 跳过、审计最小字段、v64 备份钩子已收口）**。
+2. **AH-6-B/AH-9-B 合并立项（v6 + AH-6 E1 已落地）**：2026-12-05 三轮独立评审（首轮 AH-6 P0×2/P1×8、AH-9 P0×3/P1×10；复评 P0×1/P1×9；终审 P0×1/P1×7）已全部返工进 v6；AH-6 E1 已实施 `36647beb3`（tenant_explicit、event external_key 判据、pack_import profile、v62 registry/contentDigest、v1/v2 硬拒矩阵、tenantMapping、factsDeduped 跳过、R5 补项）。AH-6 E1–E3 已收官（D-24 已翻默认 on）；AH-9 P1–P4 已全部落地（P4 D-25 三态/指标/dropScope `b2c1670be`）；P3 登记表因 v62 被三元组身份占用而顺延 v63。
+3. ✅ **AH-13 已实施（v4 批 1–4）**：v64 迁移/读面 `42e5b6b52`、计划创建/激活/reject/list/promote/adopt `1e1dddb8d`、TKG/subject 租户 `d7c2298f6`；生产 9527 已运行 v64，详见 `2026-12-06-reference-ah-ah13-state-plan-activation-plan.md` §12–14。
 4. **AH-7 复评条件**：真语料 stale 查询占比 ≥5% 或 merged 池 stale<0.5 时触发复评；复评前须先定「显著」数值阈值（建议 max−min≥0.15 或顶/底比≥2）并固定 D-22 态。
-5. **技术债小批（并行/穿插）**：受保护子集正规登记（累计 10 个新测试文件：P0 5+批二 3+批三 1+AH-11 1，按 3 片重切）、AH-1b resume、HTTP 级抽取活验（需真 LLM）、`_seedAnchors` 合并/退役（AH-1 benchmark 裁定）、AH-4a-R 退役条件跟踪（两发布周期→抽 VectorShardStore）、narrative/latestFacts tie-break、`fillValidityWindow` 同症状、tkg 诊断口径（随 AH-13）。
+5. **技术债小批（并行/穿插）**：受保护子集正规登记（累计 10 个新测试文件：P0 5+批二 3+批三 1+AH-11 1，按 3 片重切）、AH-1b resume、HTTP 级抽取活验（需真 LLM）、`_seedAnchors` 合并/退役（AH-1 benchmark 裁定）、AH-4a-R 退役条件跟踪（两发布周期→抽 VectorShardStore）、narrative/latestFacts tie-break、`fillValidityWindow` 同症状、tkg 诊断口径（随 AH-13，已实施）。
 
 **风险与判据**
 
@@ -1738,7 +1738,7 @@ S5 前端新增用例 1 failed（defer 按成功提示）→ 9 passed、locale 4
   `has_state` 过期写入不再被 a0 拒（改由状态机迁移校验拒，另一道门）。
 
 **已知限制/未闭环**（诚实区）：`currentState` 走 `currentFactWhere` 排除未来计划行，
-但「计划行转正」仍无专用操作（AH-13 K2）；`/ontology/facts/bulk` 一行拒即整批回滚、
+「计划行转正」已有 activate/reject/promote/adopt 专用操作（AH-13）；`/ontology/facts/bulk` 一行拒即整批回滚、
 `dryRun` 不判 a0、enterprise `initialBulkLoad` 契约非逐行拒——三者按 v14 §5 登记，
 本批不改语义。前端仅展示 defer 文案，未做审计详情面板（`audit_ids` 已进类型与
 回执，后续可挂详情）。
