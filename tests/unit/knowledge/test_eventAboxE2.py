@@ -190,3 +190,19 @@ def test_participantPrecisionRejectsCommonNounsAndDocuments():
     ], "relations": []}
     candidates = buildEventCandidates(item, data, [{"id": 1, "chunk_index": 0}])
     assert candidates[0]["participants"] == ["Alice", "Ridgecrest, CA"]
+
+def test_untypedParticipantsRequireProperNameShape():
+    from neurova.knowledge.foundation.event_abox import buildEventCandidates
+
+    text = "Mabel thought about 张伟 and the little door"
+    item = {"knowledge_id": "precision-2", "title": "", "content": text,
+            "agent_id": "a", "tenant_id": "default", "tenant_explicit": True,
+            "chunks": [{"index": 0, "content": text, "char_start": 0, "char_end": len(text)}]}
+    data = {"entities": [
+        {"label": "Mabel", "references": [1]},
+        {"label": "thought", "type": "Event", "references": [1]},
+        {"label": "张伟", "references": [1]},
+        {"label": "little door", "type": "Entity", "references": [1]},
+    ], "relations": []}
+    candidates = buildEventCandidates(item, data, [{"id": 1, "chunk_index": 0}])
+    assert candidates[0]["participants"] == ["Mabel", "张伟"]
