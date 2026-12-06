@@ -399,6 +399,3 @@ def build_agent_tools_mcp_asgi():
     return asgi_entry
 
 
-def create_agent_tools_mcp_server() -> MCPServer:
-    """测试/工具面获取 server 实例（工具注册态同一份）。"""
-    return _SERVER

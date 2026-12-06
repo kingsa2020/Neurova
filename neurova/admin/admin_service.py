@@ -8,7 +8,6 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
-from neurova.core.data_root import dataPath
 from neurova.admin.resource_quota_manager import (
     get_resource_quota_manager,
 )
@@ -330,15 +329,4 @@ class AdminService:
             }
 
 
-_singleton: Optional[AdminService] = None
-_singleton_lock = threading.Lock()
-_DEFAULT_DIR = dataPath("admin")
 
-
-def get_admin_service() -> AdminService:
-    global _singleton
-    with _singleton_lock:
-        if _singleton is None:
-            Path(_DEFAULT_DIR).mkdir(parents=True, exist_ok=True)
-            _singleton = AdminService(_DEFAULT_DIR)
-    return _singleton
