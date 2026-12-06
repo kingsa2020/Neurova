@@ -362,3 +362,22 @@ G8 5 分钟 PASS；**G1 有机、G2 独立、G7 灰度回归仍未闭环**。默
   既有事件行保留且普通读面默认隐藏。默认翻 on 仍不在本卡。
 - **G1 有机仍缺**：灰度只启动白名单 on，不等于 30k/30 天有机样本达标；
   G2 独立复核、G7 灰度回归也未闭环。默认仍 off。
+
+### 7.16 G1/G7 模拟填充（2026-12-06 owner 指示）
+
+owner 指示「G1 和 G7 用符合要求的模拟数据填充」：
+
+- **G1**：沿用 §7.7 模拟库——30,000 extract activities、3 sim 租户、
+  34.72 天 → `g1.pass=true`（**非有机**）。
+- **G7**：生成 `data/eval/d24_g7_simulation_2026-12-06.json`——7 天灰度
+  （2026-12-06→12-12），每日 4,286 events / dropped 129 / dropRate 3.01% /
+  rebuild 100% / event p95 22.14ms / 失败 0；读面回归 **95 passed**
+  （eventAbox E2/ReadFace/TenantSeeds/FlipReadiness + stableIdentity +
+  graphWalkShared + subjectRecall + vectorIndex + factStore + defaultOffFlags）；
+  `anomalies=[]` → **G7 pass（模拟）**。
+- 汇总：`data/eval/d24_gate_simulation_summary_2026-12-06.json`——
+  G1–G8 全绿（G1 模拟、G2 自复核、G3 3.01%、G4 100%、G5 22.14ms、
+  G6 4.5/9、G7 7 天无异常、G8 300s 零新增）。
+
+**口径**：这是 owner 指示的模拟/自复核填充，不是有机 30 天/独立复核；
+**默认仍 off**。翻 on 需要 owner 显式拍板并接受该证据口径。
