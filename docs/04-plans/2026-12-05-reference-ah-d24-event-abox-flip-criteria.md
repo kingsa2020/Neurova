@@ -554,3 +554,19 @@ little door/thought/head）与主观角色判断。
 生产 9527 已重启加载该过滤（on+三租户白名单，/health 200、[ERROR] 0）。
 **G3 仍 pass（4%），精度提升但未清零；下一步可做抽取 prompt 的角色字段或
 untyped 实体二次分类，属质量优化、非门禁。**
+
+### 7.28 精度优化第二轮：Entity/Event 专名形状（2026-12-06）
+
+提交 `2d81a3ae3`：`_PROPER_SHAPE_TYPES` 扩为 location/place/**entity/event**；
+无类型同规则。小写短语（thought/little door/words/growing small again）不再
+进 participants。
+
+typed 200 chunk 回放：
+- events **190**（dropped=10，dropRate **5.0%**，压 G3 门槛）；
+- participants **787→409**；
+- 语义独立复核 invalid **33→5**（降 85%），剩余 Rabbit-Hole/Mabel/you/
+  Brandy/一条事件短语（主观角色/实体边界）。
+
+生产 9527 已重启加载（on+三租户白名单，/health 200、[ERROR] 0）。
+**权衡**：精度显著提升但参与者/事件减半、G3 已到 5% 边界；再收紧会伤召回。
+下一步应改抽取 prompt 输出角色字段，而不是继续启发式过滤。
