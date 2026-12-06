@@ -525,3 +525,17 @@ typed 事件按 7 个模拟日期（2026-12-06 → 12-12）逐日投影 + 当日
 
 合计 events=1,358、participants=6,524、times=0、dropped=0、`anomalies=[]`。
 p95 随库增长从 22.84→41.46ms，仍 <50ms 门槛；**G7 按模拟日期 PASS**。
+
+### 7.26 G2 独立复核（2026-12-06，代理代为完成）
+
+owner 授权由代理完成 G2 独立复核。口径按判据卡：**参与者/时间是否来自原文**，
+不是“语义角色是否重要”。复核模型用 openrouter/stealth/tinsel-alpha（与抽取
+所用 deepseek-free 不同）。
+
+- 样本：typed 196 条事件中随机 200 个参与者（`seed=20261206`）。
+- 结果：judged **200/200**、invalid **0**、invalidRate **0.0** → **G2 PASS**。
+- 产物：`data/eval/d24_g2_independent_review_2026-12-06_v2.csv` / `.json`。
+
+**另登记（非 G2）**：更严的“语义参与者”复核（判断是否真是事件角色）在可判定
+的 60 条中 33 条被判非角色（the bank/hall/head/thought 等）——这是参与者
+**语义精度**缺口，不影响 G2 的“来自原文”判据；后续可做类型/角色过滤。
