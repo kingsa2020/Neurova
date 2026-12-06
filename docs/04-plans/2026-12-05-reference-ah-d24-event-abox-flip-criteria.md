@@ -428,3 +428,26 @@ owner 在 G1–G8 模拟/自复核全绿（§7.16）后显式指示翻 on：
 
 **教训**：免费额度不能当生产抽取通道；backfill 前必须确认付费/可用 provider
 与额度，并把「建条目」与「触发抽取」分开。G1 有机仍需真实导入+可用模型。
+
+### 7.20 生产事件链路首次跑通（2026-12-06，灰度租户）
+
+**模型切换**：全局默认 provider 由 openference 改 openrouter/stealth/tinsel-alpha
+（实测 OK），但既有 Agent 客户端仍钉 openference/opencode（400/429）；
+按 Agent `PUT /v1/agents/agent_event_gray {model,provider}` 重建后
+backfill 恢复。
+
+**运行**：`tenant_event_gray` 10 条 USGS 事件先 create 落叙事，再
+backfill（limit 10）逐条抽取。结果：
+
+| 项 | 读数 |
+|---|---|
+| 抽取回执 | entries=10、extracted_nodes=9（2 条批次）→ 10 条全部处理 |
+| 事件指标（on） | triggers=10、events=10、times=10、**participants=0**、dropped=0 |
+| 事件行 | `record_kind='event'` **10**（全部 `hasTime`），10 个事件主体 |
+| 租户事实 | 83 行（叙事 10 + triple 63 + event 10）；extract 活动 86 |
+| 投影延迟 | build 桶全部 <1ms（10 条小样） |
+
+**判读**：事件 ABox 在生产链路（create→backfill→gate→事件行）首次跑通，
+G3 drop=0；`participants=0` 是因为模型本次未把地点抽成 typed 实体（只抽到
+时间/关系），不是投影器丢弃——事件参与者覆盖率仍依赖抽取质量。后续可对
+USGS 文本补参与者抽取，再观测 G2/G3/G4 趋势。
