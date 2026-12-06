@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 from typing import Any, Dict, List, Optional
 from neurova.core.time_utils import nowIso as _now
-from neurova.core.tenant_scope import tenant_sql_where
+from neurova.core.tenant_scope import requireTenant, tenant_sql_where
 
 SCHEMA_V44_STATE_MACHINES = "_SCHEMA_V44_STATE_MACHINES"
 
@@ -163,17 +163,20 @@ class StateMachineRegistry:
                 out.append(dict(binding, term_id=machine["term_id"]))
         return out
 
-    def currentState(self, agentId: str, subjectKey: str,
-                     tenantId: str = "default") -> str:
+    def currentState(self, agentId: str, subjectKey: str, *,
+                     tenantId: str) -> str:
         """主体当前 active has_state 值（取最新写入；空＝无当前状态）。"""
+        tenant = requireTenant(tenantId)
+        tenantClause, tenantParams = tenant_sql_where(tenant)
         currentClause, currentParams = self._store.currentFactWhere()
         with self._store._lock:
             row = self._store._conn.execute(
                 "SELECT object_term FROM knowledge_facts WHERE agent_id = ?"
-                " AND subject_key = ? AND predicate_term_id = ? AND %s"
-                " ORDER BY recorded_at DESC, rowid DESC LIMIT 1" % currentClause,
+                " AND subject_key = ? AND predicate_term_id = ? AND %s AND %s"
+                " ORDER BY recorded_at DESC, rowid DESC LIMIT 1"
+                % (tenantClause, currentClause),
                 (agentId, subjectKey, _HAS_STATE_PREDICATE,
-                 *currentParams)).fetchone()
+                 *tenantParams, *currentParams)).fetchone()
         return str(row["object_term"]) if row is not None else ""
 
     @staticmethod

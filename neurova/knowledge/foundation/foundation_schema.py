@@ -72,7 +72,7 @@ from ..ontology.term_registry import (
     _SCHEMA_V8,
     _SCHEMA_V12,
 )
-from .knowledge_facts import _SCHEMA_V36
+from .knowledge_facts import _SCHEMA_V36, backupBeforeV64, migrateV64StatePlan
 from .narratives import NARRATIVE_DOMAIN, _SCHEMA_V4, _SCHEMA_V6, _SCHEMA_V7
 
 def _migrateV61SubjectExternalKey(conn) -> None:
@@ -275,6 +275,8 @@ _STEPS: List[tuple] = [
     (62, _migrateV62TripleIdentity),
     # v63：知识包登记表（AH-9 P3）——(tenant, pack, version) 唯一 + contentDigest。
     (63, _migrateV63PackRegistry),
+    # v64：状态计划行生命周期列 + 同槽唯一/到期部分索引（AH-13 批 1）。
+    (64, migrateV64StatePlan),
 ]
 
 _registered = False
@@ -291,6 +293,18 @@ def ensureRegistered() -> None:
 
 
 def applyTo(conn) -> List[int]:
-    """把链应用到给定连接上（各存储构造时调用）。"""
+    """把链应用到给定连接上（各存储构造时调用）。
+
+    v64 前先做一次文件备份：任何迁移入口（不只 KnowledgeFactStore）都经过这里，
+    不会因为别的组件先把版本推到 64 而漏备份。
+    """
     ensureRegistered()
+    from neurova.core.db_migration import schema_version
+
+    version = int(schema_version(conn))
+    if 0 < version < 64:
+        row = conn.execute("PRAGMA database_list").fetchone()
+        dbPath = str(row[2] or "") if row is not None else ""
+        if dbPath:
+            backupBeforeV64(conn, dbPath)
     return applyMigrations(conn, NARRATIVE_DOMAIN)

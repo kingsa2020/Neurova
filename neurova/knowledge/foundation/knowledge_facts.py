@@ -449,6 +449,62 @@ CREATE INDEX IF NOT EXISTS idx_fact_object_norm
 """
 
 
+
+
+def backupBeforeV64(conn: sqlite3.Connection, dbPath: str) -> Optional[Path]:
+    """AH-13：v64 迁移前备份（失败即抛，阻止启动）。
+
+    只在已有 v1–v63 库上触发；内存库/全新空库跳过。备份文件已存在则幂等复用。
+    """
+    if str(dbPath) == ":memory:":
+        return None
+    path = Path(str(dbPath))
+    if not path.exists():
+        return None
+    version = int(conn.execute("PRAGMA user_version").fetchone()[0])
+    if version <= 0 or version >= 64:
+        return None
+    hasTable = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='knowledge_facts'"
+    ).fetchone()
+    if hasTable is None:
+        return None
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d")
+    target = path.with_name("%s.pre_v64.%s.db" % (path.stem, stamp))
+    if target.exists():
+        return target
+    dest = sqlite3.connect(str(target))
+    try:
+        conn.backup(dest)
+    except Exception:
+        dest.close()
+        target.unlink(missing_ok=True)
+        raise
+    finally:
+        try:
+            dest.close()
+        except Exception:
+            pass
+    return target
+
+
+def migrateV64StatePlan(conn) -> None:
+    """v64（AH-13）：计划行三列 + 同槽唯一/到期索引；callable 重放安全。"""
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(knowledge_facts)")}
+    for name in ("state_plan_status", "state_plan_reason", "state_plan_activated_at"):
+        if name not in cols:
+            conn.execute(
+                "ALTER TABLE knowledge_facts ADD COLUMN %s TEXT NOT NULL DEFAULT ''" % name)
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS ux_fact_planned_slot"
+        " ON knowledge_facts(tenant_id, agent_id, subject_key, predicate_term_id)"
+        " WHERE status = 'planned'")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_fact_state_plan_due"
+        " ON knowledge_facts(tenant_id, agent_id, valid_from)"
+        " WHERE status = 'planned'")
+
+
 MANUAL_RESOLUTIONS: tuple = ("keep_both", "supersede_old", "dismiss")
 
 
@@ -1279,7 +1335,8 @@ class KnowledgeFactStore:
 
     def factsBitemporal(self, agentId: str, tenantId: str = "default",
                         predicate: str = "", asOf: str = "",
-                        knownAt: str = "") -> List[Dict[str, Any]]:
+                        knownAt: str = "", includePlanned: bool = False
+                        ) -> List[Dict[str, Any]]:
         """双时态查询（B11 L3）：asOf 裁 valid time，knownAt 裁 transaction time。
 
         - asOf：`valid_from <= asOf < valid_until`（窗口含头不含尾）；
@@ -1304,15 +1361,20 @@ class KnowledgeFactStore:
         if predicate:
             sql += " AND predicate_term_id = ?"
             params.append(predicate)
+        if not includePlanned:
+            # AH-13：计划/拒绝行不是历史事实；只有 activated 的历史可见。
+            sql += " AND COALESCE(state_plan_status, '') IN ('', 'activated')"
         if asOf:
             sql += (" AND (valid_from IS NULL OR valid_from <= ?)"
                     " AND (valid_until IS NULL OR ? < valid_until)")
             params.extend([asOf, asOf])
         if knownAt:
             # 事务时间语义："当时知道就在"——被取代/被撤销的行按各自时间点裁决可见性，
-            # 不按当前 status 过滤（status 是现在的快照，不是历史）。
-            sql += (" AND (recorded_at IS NULL OR recorded_at <= ?)"
-                    " AND (retracted_at IS NULL OR ? < retracted_at)")
+            # 不按当前 status 过滤（status 是现在的快照，不是历史）。计划行的
+            # 事务时间用 activated_at（None/空则回 recorded_at）。
+            txn = "COALESCE(NULLIF(state_plan_activated_at, ''), recorded_at)"
+            sql += (" AND (%s IS NULL OR %s <= ?)"
+                    " AND (retracted_at IS NULL OR ? < retracted_at)" % (txn, txn))
             params.extend([knownAt, knownAt])
         elif not asOf:
             currentClause, currentParams = self.currentFactWhere()

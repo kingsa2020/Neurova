@@ -209,7 +209,7 @@ class ShapeRegistry:
         if kind in ("minCount", "maxCount"):
             agentId = str(getattr(request, "agentId", "") or "")
             limit = int(constraint.get(kind) or 0)
-            facts = registry.activeFactsForPredicate(agentId, subjectKey, predicate) \
+            facts = registry.activeFactsForPredicate(agentId, subjectKey, predicate, tenantId=shape["tenant_id"]) \
                 if subjectKey else []
             others = [f for f in facts
                       if str(f.get("object_term")) != objectTerm]

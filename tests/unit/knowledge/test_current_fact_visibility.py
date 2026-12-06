@@ -68,13 +68,13 @@ class TestCurrentFactPredicate:
         registry = OntologyTermRegistry(store)
 
         assert [row["fact_id"] for row in registry.activeFactsForPredicate(
-            "default", key, "version")] == [ids["current"]]
+            "default", key, "version", tenantId="default")] == [ids["current"]]
 
     def test_state_machine_reads_only_current_state(self, store):
         ids = _windowFacts(store, "has_state")
         key = store.resolveSubjectKey("default", "神经瓦")
 
-        assert StateMachineRegistry(store).currentState("default", key) == "current"
+        assert StateMachineRegistry(store).currentState("default", key, tenantId="default") == "current"
         assert ids["expired"] != ids["current"] and ids["future"] != ids["current"]
 
     def test_temporal_reader_keeps_boundary_consistent(self, store):

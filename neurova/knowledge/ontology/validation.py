@@ -149,7 +149,7 @@ class OntologyValidationReport:
             # has_state 与其余 cardinality=1 谓词照旧。
             machineGoverned = predicate == "has_state" and self._subjectHasMachine(
                 subjectKey, registry, tenantId)
-            rivals = [f for f in registry.activeFactsForPredicate(agentId, subjectKey, predicate)
+            rivals = [f for f in registry.activeFactsForPredicate(agentId, subjectKey, predicate, tenantId=tenantId)
                       if str(f.get("object_term")) != objectTerm]
             if rivals and not machineGoverned:
                 out.append(self._finding(
@@ -275,7 +275,8 @@ class OntologyValidationReport:
                 "%r 不在状态机 %s 的 states 闭集内" % (newState, typeTerm),
                 request.predicateTermId, subjectKey=subjectKey)]
         facts = [f for f in registry.activeFactsForPredicate(
-            request.agentId or "default", subjectKey, request.predicateTermId)
+            request.agentId or "default", subjectKey, request.predicateTermId,
+            tenantId=tenantId)
             if f.get("subject_key") == subjectKey]
         current = str(facts[0]["object_term"]) if facts else ""
         transitions = machine.get("transitions") or []
@@ -300,7 +301,8 @@ class OntologyValidationReport:
             if str(t.get("from")) == current and str(t.get("to")) == newState:
                 guard = str(t.get("guardPredicate") or "").strip()
                 if guard and not registry.activeFactsForPredicate(
-                        request.agentId or "default", subjectKey, guard):
+                        request.agentId or "default", subjectKey, guard,
+                        tenantId=tenantId):
                     return [self._finding(
                         "violation", "stateTransition",
                         "迁移 %s→%s 的 guard 谓词 %s 无 active 事实（存在性未满足）"

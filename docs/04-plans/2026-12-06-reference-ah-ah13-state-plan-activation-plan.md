@@ -426,3 +426,28 @@ action）、`factsBitemporal`（REST/MCP/function selector）、
 不引入第二套冲突裁决/状态迁移求值；不改普通事实窗口；不做查询面时序改写；
 不依赖后台调度；不删除计划证据；不把 planned 伪装成 active；不做跨租户
 activate/reject（无平台能力前）；不把自由文本写进指标 label。
+
+## 12. 批 1 实施记录（2026-12-07，本地 main 未推）
+
+已实施（不创建计划行，部署安全）：
+
+- v64 callable `migrateV64StatePlan`（`knowledge_facts.py`，`foundation_schema._STEPS` 注册）：
+  三列 `state_plan_status/state_plan_reason/state_plan_activated_at`、
+  `ux_fact_planned_slot` 部分唯一索引、`idx_fact_state_plan_due` 部分索引；
+  `PRAGMA table_info` 判列，重放安全。
+- `KnowledgeFactStore.__init__` 在 schema 前调 `backupBeforeV64`：v1–v63 文件库
+  用 sqlite backup 写 `knowledge_facts.pre_v64.<date>.db`，失败抛错阻止启动；
+  内存/空库跳过。
+- `factsBitemporal` 增 `includePlanned=False`：默认只保留
+  `state_plan_status IN ('','activated')`；knownAt 计划行事务时间用
+  `state_plan_activated_at`（空回 recorded_at）。
+- `currentState`/`activeFactsForPredicate` 改必填 keyword tenant + `requireTenant` +
+  `tenant_sql_where`；5 处生产调用（validation 3/shapes 1/action_runtime 1）同步。
+- 红灯：`test_statePlanActivation.py` 6 failed（v64 列/索引、bitemporal、租户、
+  备份）；绿灯：6 passed；相邻面 97 + 67 passed（状态机/action/shape/MCP/
+  bitemporal/current 读面），版本快照 `user_version=64`。
+- live-verify（9598 临时根，复制生产 v63 库）：health 200、`[ERROR]` 0；
+  启动即生成 `knowledge_facts.pre_v64.20261206.db`（13,627,392 B）；
+  `user_version=64`、两索引在册；直插一条 `status='planned'` 行后，
+  `POST /api/v1/knowledge/search` 的 `asOf`/`knownAt` 均 200 且结果不含该行；
+  临时根已删除。

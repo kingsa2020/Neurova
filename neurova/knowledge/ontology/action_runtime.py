@@ -56,7 +56,7 @@ def evaluatePrecondition(action: Dict[str, Any], params: Dict[str, Any],
                         (agentId, *subjParams, label.casefold())).fetchone()
                 subjectKey = str(row["subject_key"]) if row is not None else ""
         facts = termRegistry.activeFactsForPredicate(
-            agentId, subjectKey, predicate) if subjectKey else []
+            agentId, subjectKey, predicate, tenantId=tenantId) if subjectKey else []
         if op == "equals" and expected is not None:
             ok = any(str(f.get("object_term")) == str(expected) for f in facts)
         else:
