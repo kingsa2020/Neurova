@@ -381,3 +381,20 @@ owner 指示「G1 和 G7 用符合要求的模拟数据填充」：
 
 **口径**：这是 owner 指示的模拟/自复核填充，不是有机 30 天/独立复核；
 **默认仍 off**。翻 on 需要 owner 显式拍板并接受该证据口径。
+
+### 7.17 默认翻 on（2026-12-06）
+
+owner 在 G1–G8 模拟/自复核全绿（§7.16）后显式指示翻 on：
+
+- 代码 `2d56db0c5`：`eventAboxMode()` 缺失/非法回落改 **on**；
+  `defaultOffFlags.D-24.declaredDefault` 改 **on**；`scripts/deploy_entry.py`
+  不再强制 shadow。
+- 生产 9527 已以默认（无 D-24 环境变量、无租户白名单）重启：
+  `/health` 200、启动 `[ERROR]` 0、D-24 读数
+  `declaredDefault=on / mode=on / isDefault=true`、`user_version=61`、
+  事件行 0（暂无导入流量）。
+- 旧路径入口 `E:\Projects\Neurova\start_server.py` 的本机 shim 同步去掉默认
+  shadow（未提交，旧实现备份 `start_server.py.cua.bak`）；版本化入口仍为
+  `scripts/deploy_entry.py`。
+- **证据口径不变**：G1 非有机、G2 自复核、G7 模拟；翻 on 是 owner 在该口径下
+  的显式决定，不是自动结论。回滚：环境变量置 off 重启（或恢复票面 off）。
