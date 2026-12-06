@@ -734,7 +734,7 @@ async def ontology_compute(
     from neurova.knowledge.ontology.function_engine import FunctionEngine
 
     user = _currentUserFromContext(ctx)
-    agentId = _agentIdOf(user, agent_id)
+    _ = _agentIdOf(user, agent_id)  # 鉴权/归属闸：dry 求值只判能见性，不落库
     tenant = _tenantOf(user)
     engine = FunctionEngine(_store())
     try:

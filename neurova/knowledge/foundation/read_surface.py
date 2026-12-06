@@ -22,7 +22,7 @@ from neurova.knowledge.derivation_citation import (
 )
 from neurova.knowledge.hybrid import bm25_rank
 
-from .knowledge_facts import KnowledgeFactStore, normalizeLabel
+from .knowledge_facts import KnowledgeFactStore
 
 logger = get_logger(__name__)
 
@@ -149,7 +149,6 @@ class FactSurface:
 def mergeIntoLegacy(legacy: List[Dict[str, Any]], facts: List[Dict[str, Any]], limit: int) -> List[Dict[str, Any]]:
     """两池各自有序，按秩交织合并；不重算分数，避免把两套分数域混在一起。"""
     merged: List[Dict[str, Any]] = []
-    pool = list(legacy) + list(facts)
     seen: set = set()
     for rank in range(max(len(legacy), len(facts)) + 1):
         for source, bucket in (("narrative", legacy), ("fact", facts)):
