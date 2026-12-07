@@ -97,7 +97,7 @@ tokenizers>=0.13.0
 #   pycryptodome —— neurova/llm/providers/secret_store.py 的 AES-GCM 唯一实现，
 #                   此前只经 lark-oapi 传递带入（隐式依赖，上游一改即崩）;
 #                   缺席时 API Key 解密静默失败（provider 缓存空 key）
-APScheduler>=3.10
+APScheduler>=3.11.3
 feedparser>=6.0
 pycryptodome>=4.5.0
 # MCP 工具层 SDK（neurova/tool_layers/mcp_client.py）
