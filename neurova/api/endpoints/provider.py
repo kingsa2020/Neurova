@@ -45,6 +45,9 @@ class ProviderInfo(BaseModel):
     health: str = "unknown"
     # 聊天模型切换器过滤依据：未配置 key 的种子服务商模型不可联通
     api_key_configured: bool = False
+    # 属主可见明文（仅归属作用域回填；选用方恒 None 只见已配置态）
+    api_key: Optional[str] = None
+    api_key_masked: str = ""
     # D-R2/R11 收尾：读投影回带配置现值（PC/移动端表单回填依赖；
     # 旧配置缺属性时回退 1.0/None，存量行为不变）
     weight: float = 1.0
@@ -250,7 +253,17 @@ def _merged_providers(current_user):
         return own.list_providers()
 
 
-def _providerInfo(provider, provider_id: str = "", *, readonly_shared: bool = False, status: str = "unknown") -> ProviderInfo:
+def _maskApiKey(key: Optional[str]) -> str:
+    if not key:
+        return ""
+    if len(key) <= 8:
+        return "••••••"
+    return key[:6] + "•••••" + key[-2:]
+
+
+def _providerInfo(provider, provider_id: str = "", *, readonly_shared: bool = False, status: str = "unknown",
+                  include_plaintext_key: bool = False) -> ProviderInfo:
+    _raw_key = getattr(provider, "api_key", None)
     return ProviderInfo(
         provider_id=getattr(provider, "id", provider_id) or provider_id,
         name=getattr(provider, "name", "Unknown"),
@@ -259,7 +272,9 @@ def _providerInfo(provider, provider_id: str = "", *, readonly_shared: bool = Fa
         is_active=getattr(provider, "enabled", False),
         status=status if status != "unknown" else getattr(provider, "health_status", "unknown"),
         models_count=len(getattr(provider, "models", []) or []),
-        api_key_configured=bool(getattr(provider, "api_key", None)),
+        api_key_configured=bool(_raw_key),
+        api_key=_raw_key if include_plaintext_key else None,
+        api_key_masked=_maskApiKey(_raw_key),
         weight=_providerWeight(getattr(provider, "weight", 1.0)),
         embedding_model=_providerEmbeddingModel(getattr(provider, "embedding_model", None)),
         owner_scope=getattr(provider, "owner_scope", "admin") or "admin",
@@ -330,9 +345,11 @@ async def list_providers(request: Request, current_user: Dict[str, Any] = Depend
     try:
         own_scope = _own_scope(current_user) if isinstance(current_user, dict) else "admin"
         for provider in _merged_providers(current_user):
-            readonly = (own_scope != "admin" and not _providerOwnedBy(provider, own_scope)
+            owned = own_scope == "admin" or _providerOwnedBy(provider, own_scope)
+            readonly = (own_scope != "admin" and not owned
                         and bool(getattr(provider, "shared_globally", False)))
-            providers.append(_providerInfo(provider, readonly_shared=readonly))
+            providers.append(_providerInfo(provider, readonly_shared=readonly,
+                                           include_plaintext_key=owned))
     except Exception as e:
         logger.warning("List providers error: %s", e)
 
@@ -413,7 +430,9 @@ async def get_provider(
                 provider = hit
                 readonly = not _providerOwnedBy(hit, own_scope)
         if provider:
-            return _providerInfo(provider, provider_id, readonly_shared=readonly)
+            owned = own_scope == "admin" or _providerOwnedBy(provider, own_scope)
+            return _providerInfo(provider, provider_id, readonly_shared=readonly,
+                                 include_plaintext_key=owned)
     except HTTPException:
         raise
     except Exception as e:
@@ -456,6 +475,8 @@ async def create_provider(
                 is_active=getattr(provider, "enabled", True),
                 status="created",
                 api_key_configured=bool(getattr(provider, "api_key", None)),
+                api_key=getattr(provider, "api_key", None),
+                api_key_masked=_maskApiKey(getattr(provider, "api_key", None)),
                 weight=_providerWeight(getattr(provider, "weight", 1.0)),
                 embedding_model=_providerEmbeddingModel(getattr(provider, "embedding_model", None)),
             )
@@ -556,6 +577,8 @@ async def update_provider(
                         is_active=getattr(provider, "enabled", False),
                         status="updated",
                         api_key_configured=bool(getattr(provider, "api_key", None)),
+                        api_key=getattr(provider, "api_key", None),
+                        api_key_masked=_maskApiKey(getattr(provider, "api_key", None)),
                         weight=_providerWeight(getattr(provider, "weight", 1.0)),
                         embedding_model=_providerEmbeddingModel(getattr(provider, "embedding_model", None)),
                     )

@@ -36,6 +36,8 @@ export interface Provider {
   base_url: string
   api_key?: string
   api_key_configured: boolean
+  /** 后端掩码读面（选用方只见掩码不见明文） */
+  api_key_masked?: string
   auth_method?: 'api_key' | 'bearer'
   protocol: string
   models: ModelItem[]

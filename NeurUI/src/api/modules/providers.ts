@@ -11,6 +11,7 @@ export interface Provider {
   base_url?: string
   api_key?: string
   api_key_configured?: boolean
+  api_key_masked?: string
   enabled?: boolean
   /** S3：管理员发布全局共用（只读选用，不可更改） */
   shared_globally?: boolean

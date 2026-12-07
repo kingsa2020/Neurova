@@ -137,11 +137,11 @@
                 <div class="nr-pv-row">
                   <span class="nr-pv-label">{{ t('model.apiKey') }}</span>
                   <template v-if="p.api_key_configured">
-                    <span class="nr-pv-val mono">{{ revealKey[p.id] ? (p.api_key || '') : maskApiKey(p.api_key) }}</span>
-                    <button class="nr-icon-btn" @click="revealKey[p.id] = !revealKey[p.id]" :title="revealKey[p.id] ? 'Hide' : 'Show'">
+                    <span class="nr-pv-val mono">{{ revealKey[p.id] && p.api_key ? p.api_key : (p.api_key_masked || maskApiKey(p.api_key) || '••••••') }}</span>
+                    <button v-if="p.api_key" class="nr-icon-btn" @click="revealKey[p.id] = !revealKey[p.id]" :title="revealKey[p.id] ? 'Hide' : 'Show'">
                       {{ revealKey[p.id] ? '🙈' : '👁' }}
                     </button>
-                    <button class="nr-icon-btn nr-save-sm" @click="saveProviderKey(p)" :title="t('model.save')">✓</button>
+                    <button v-if="p.api_key" class="nr-icon-btn nr-save-sm" @click="saveProviderKey(p)" :title="t('model.save')">✓</button>
                   </template>
                   <template v-else-if="p.status === 'not_configured' || p.status === 'not_ready'">
                     <div class="nr-inline-key">
@@ -969,7 +969,8 @@ function mergeProviders(apiList: any[]): Provider[] {
       statusLabel: resolveStatusLabel(apiData),
       base_url: apiData.base_url || '',
       api_key: apiData.api_key,
-      api_key_configured: !!apiData.api_key,
+      api_key_configured: !!apiData.api_key || !!apiData.api_key_configured,
+      api_key_masked: apiData.api_key_masked || '', 
       auth_method: apiData.auth_method || 'api_key',
       protocol: apiData.provider_type || 'openai',
       models: [],
@@ -998,7 +999,8 @@ function buildProvider(seed: SeedProvider, apiData?: any): Provider {
     protocol: apiData?.provider_type || seed.protocol,
     base_url: apiData?.base_url || seed.base_url,
     api_key: apiData?.api_key,
-    api_key_configured: !!apiData?.api_key || (seed.category === 'free' && !['github-models', 'google-gemini', 'zhipu'].includes(seed.id)),
+    api_key_configured: !!apiData?.api_key || !!apiData?.api_key_configured || (seed.category === 'free' && !['github-models', 'google-gemini', 'zhipu'].includes(seed.id)),
+    api_key_masked: apiData?.api_key_masked || '',
     auth_method: apiData?.auth_method || (seed.protocol === 'anthropic' ? 'api_key' : 'bearer'),
     status: resolveStatus(apiData || {}),
     statusLabel: resolveStatusLabel(apiData || {}),
