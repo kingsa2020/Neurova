@@ -40,3 +40,19 @@ def _ontologyParts():
     store = get_knowledge_fact_store()
     return (store, OntologyTermRegistry(store),
             ForwardChainingEngine(store, gateFactory=lambda st: productionAdmissionGate(st)))
+
+
+def _landActivity(store: Any, kind: str, actor: Dict[str, Any], action: str,
+                  target: Dict[str, Any], basis: str) -> str:
+    """变更留痕：操作人、动作、目标、依据（调用方没写就如实空着，不代编）。"""
+    return store.insertActivity(
+        kind,
+        inputs={
+            "actor": str(actor.get("user_id") or ""),
+            "actor_name": str(actor.get("username") or ""),
+            "action": action,
+            **target,
+        },
+        basis=str(basis or ""),
+        tenantId=str(actor.get("tenant_id") or "default"),
+    )
