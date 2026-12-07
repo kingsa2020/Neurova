@@ -104,7 +104,6 @@ class PostChatRsiMixin:
             # 判据升级：开启文本进化时走反射式改进——
             # 把真实失败记录喂给 ReflectiveMutator 产出 improved_text；开关关闭/
             # 无正文时内部退回字典建议（零破坏）。
-            skill_text_loader = None
             if skill_registry is not None:
                 def skill_text_loader(skill_id, _reg=skill_registry):
                     try:
@@ -113,6 +112,8 @@ class PostChatRsiMixin:
                         return text or None
                     except Exception:
                         return None
+            else:
+                skill_text_loader = None
 
             from neurova.evolution.job_queue import queue_enabled
 

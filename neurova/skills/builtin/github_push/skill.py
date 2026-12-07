@@ -478,8 +478,6 @@ async def push_to_github(
 
 # 如果直接运行此文件，演示技能使用
 if __name__ == "__main__":
-    import asyncio
-
     async def demo():
         """演示技能使用"""
         print("=== GitHub Push Skill 演示 ===")

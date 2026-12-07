@@ -11,7 +11,7 @@ from typing import Any, Dict, List
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query, Request
 
-from neurova.api.auth import get_current_user, Depends
+from neurova.api.auth import get_current_user
 from neurova.api.endpoints._pydantic_compat import safe_model_dump
 from neurova.api.endpoints.constitution_persistence import (
     ConstitutionRuleCreate,

@@ -25,8 +25,6 @@ class PlaywrightSessionMixin:
         # 不再有全后端共享的单 BrowserContext/tab/活动指针/console 缓冲：
         # 每属主（resolveBrowserOwnerKey）各一份，cookie/storage/tab 互不可见。
         # 池带上限（max_user_contexts），超限按 LRU 关最久未用属主的 context。
-        from collections import OrderedDict
-
         self._userContexts: "OrderedDict[str, Any]" = OrderedDict()
         self._tabsByOwner: Dict[str, Dict[str, Dict[str, Any]]] = {}
         self._activeByOwner: Dict[str, Optional[str]] = {}

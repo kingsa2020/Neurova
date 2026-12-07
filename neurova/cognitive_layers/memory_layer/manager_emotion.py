@@ -5,7 +5,6 @@ import datetime
 import json
 from typing import Any, Dict, List, Optional, Tuple
 
-from neurova.cognitive_layers.memory_layer.models import EmotionType
 from neurova.core.logger import get_logger
 
 logger = get_logger(__name__)

@@ -21,7 +21,6 @@ from pydantic import BaseModel, Field
 from neurova.api.auth import get_optional_user, get_current_user
 from neurova.api.deps import require_admin  # 分级收口（2026-11-04）：删/改/下载面复用现役角色门（audit.py 同源）
 from neurova.core.lazy_singleton import lazySingleton
-from neurova.core.logger import get_logger
 
 logger = get_logger(__name__)
 

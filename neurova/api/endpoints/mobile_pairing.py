@@ -565,8 +565,7 @@ async def _sendToolResultDerivedEvents(ws, payload: dict, session_id: str,
     except Exception:  # noqa: BLE001 — 派生增强失败不影响本体
         pass
     try:
-        from neurova.api.endpoints.console import _extract_approval_payload
-
+        # 与上一块共用同一惰性导入：console 不可用时两块一起降级，不复制第二次导入
         approvalPayload = _extract_approval_payload(contentText, {"tool_name": name})
         if approvalPayload:
             await ws.send_json({"type": "chat:approval_required", "session_id": session_id,

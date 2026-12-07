@@ -31,20 +31,15 @@ import re
 """
 
 from neurova.core.logger import get_logger
-from typing import TYPE_CHECKING, Any, Dict, Optional
-
-from neurova.channels.base import ChannelMessage
+from typing import Any, Dict, Optional
 
 from neurova.api.deps import get_current_user
 from neurova.api.agent_access import requireAgentOwner
 from fastapi import Depends, APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
-from neurova.channels.base import ChannelEventType, ChannelMessage
+from neurova.channels.base import ChannelEventType
 from neurova.channels.manager import get_channel_manager
-
-if TYPE_CHECKING:  # 只作注解用；运行时靠 `from __future__ import annotations` 不解析
-    from neurova.channels.base import ChannelMessage
 
 logger = get_logger(__name__)
 
