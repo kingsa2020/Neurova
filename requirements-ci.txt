@@ -23,7 +23,7 @@
 #     （建议 3.11–3.13）安装完整 requirements.txt。
 
 # Core Framework
-fastapi>=0.104.0
+fastapi>=0.162.5
 uvicorn[standard]>=0.24.0
 pydantic>=2.5.0
 
