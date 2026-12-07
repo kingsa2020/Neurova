@@ -639,10 +639,13 @@ async def generate_asset_images(store, pid: str, provider: str = "ark",
                                 ids: Optional[List[str]] = None,
                                 model: str = "", provider_id: str = "",
                                 run_id: str = "",
-                                user_id: str = "", is_admin: bool = False) -> Dict[str, Any]:
+                                user_id: str = "", is_admin: bool = False,
+                                llm: Optional[Callable[[str, str], Awaitable[str]]] = None) -> Dict[str, Any]:
     """资产定妆图（seed 的单一事实源是库里的 `seed_value`：读回复用，缺省才派生并落库；
     单资产失败可重试）。
 
+    出图前先跑 `PROMPT_GENERATOR` 为缺 `final_prompt` 的角色资产生成定妆提示词
+    （一次批量调用；失败回退抽取字段，不阻断出图）。
     模型口径与 Phase03 首帧一致：显式 model+provider_id 或 auto 能力路由。
     user_id/is_admin：真实请求者身份（审计 §3.5-12，同 generate_shot_images）。
     """
@@ -656,7 +659,38 @@ async def generate_asset_images(store, pid: str, provider: str = "ark",
     hint = _hint_for_provider("image", provider_id, model, fallback)
     stats = {"done": 0, "failed": 0}
     rid = run_id or store.add_run({"project_id": pid, "kind": "asset_images"})["id"]
-    for c in store.list_characters(pid):
+
+    # PROMPT_GENERATOR 接线（2026-12-08 处置）：只在出图前补缺 final_prompt 的角色，
+    # 一次批量请求；LLM 故障/坏输出回退到既有 appearance/styling 拼接，不阻断出图。
+    llm = llm or call_llm
+    chars = store.list_characters(pid)
+    pending = [c for c in chars
+               if (not ids or c["id"] in ids)
+               and not str(c.get("final_prompt") or "").strip()]
+    if pending:
+        payload = [{"id": c["id"], "name": c.get("name") or "",
+                    "appearance": c.get("appearance") or "",
+                    "styling": c.get("styling") or "",
+                    "personality": c.get("personality") or ""}
+                   for c in pending]
+        prompt = ("为下列角色资产生成定妆图英文提示词。只输出 JSON 数组，"
+                  "每个元素含 id 与 final_prompt：\n"
+                  + json.dumps(payload, ensure_ascii=False))
+        try:
+            parsed = extract_json(await llm(prompt, PROMPT_GENERATOR), "array")
+            for item in parsed if isinstance(parsed, list) else []:
+                if not isinstance(item, dict):
+                    continue
+                cid = str(item.get("id") or "")
+                text = str(item.get("final_prompt") or "").strip()
+                if cid and text:
+                    store.update_asset_row("characters", cid,
+                                           {"final_prompt": text})
+        except Exception as e:  # noqa: BLE001 - 提示词失败回退抽取字段
+            logger.warning("资产定妆提示词生成失败，回退抽取字段: %s", e)
+        chars = store.list_characters(pid)
+
+    for c in chars:
         guardCancel(store, rid)
         if ids and c["id"] not in ids:
             continue

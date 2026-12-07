@@ -144,9 +144,10 @@ class TestSweepIsWiredIntoLifespan:
     """写了要有人驱动（与 D 批 §6-69 同一形态）：周期体必须挂在 lifespan 上，成对启停。"""
 
     def testAppLifespanStartsAndStopsTheSweep(self):
-        source = (REPO / "neurova" / "api" / "app.py").read_text(encoding="utf-8")
+        # app 拆分（T6）后 lifespan 实装在 app_lifecycle；守卫跟随真实挂点，不扫空壳。
+        source = (REPO / "neurova" / "api" / "app_lifecycle.py").read_text(encoding="utf-8")
         assert "startReconcileSweep" in source and "stopReconcileSweep" in source, (
-            "app.py 没挂点：驱动器只是又一个写了没人读的模块"
+            "app_lifecycle.py 没挂点：驱动器只是又一个写了没人读的模块"
         )
         assert source.index("stopReconcileSweep") > source.index("startReconcileSweep"), (
             "启停不成对：常驻 task 会拖住 TestClient 的 teardown"
