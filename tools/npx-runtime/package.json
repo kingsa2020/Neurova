@@ -9,7 +9,7 @@
     "@askjo/camofox-browser": "1.19.0",
     "@bytebase/dbhub": "2.1.0",
     "@modelcontextprotocol/server-filesystem": "2026.8.31",
-    "@upstash/context7-mcp": "4.9.3"
+    "@upstash/context7-mcp": "4.9.4"
   },
   "overrides": {
     "swagger-jsdoc": {
