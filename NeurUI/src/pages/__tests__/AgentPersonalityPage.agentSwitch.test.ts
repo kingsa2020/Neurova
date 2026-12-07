@@ -178,14 +178,18 @@ describe('AgentPersonalityPage agent 切换联动', () => {
     expect((put![1] as any)?.agent_id, 'agent_id 不应混进 body（后端只认 Query）').toBeUndefined()
   })
 
-  it('进化人格也按当前 agent 调用（同一端点族契约）', async () => {
+  it('进化人格：后端 501 期按钮置灰且不发请求（诚实停用，防假装可点）', async () => {
     const wrapper = mountPage()
     await flushPromises()
     const evolveBtn = wrapper.findAll('.glass-btn').find((b) => b.text() === '进化')
     expect(evolveBtn, '个性页签应有进化按钮').toBeTruthy()
+    // 63a49ca23：后端 /growth/personality/evolve 当前显式 501（功能未实现），
+    // 组件以 disabled + 「即将推出」标题诚实表达；停用期点击不得发起请求。
+    // 端点实装后，本格应改回「按当前 agent 调用」的契约断言。
+    expect(evolveBtn!.attributes('disabled')).toBeDefined()
     vi.mocked(evolvePersonality).mockClear()
     await evolveBtn!.trigger('click')
     await flushPromises()
-    expect(evolvePersonality, '进化应按当前 agent 调 /growth/personality/evolve').toHaveBeenCalledWith('agent-A')
+    expect(evolvePersonality, '停用期不得发起进化请求').not.toHaveBeenCalled()
   })
 })

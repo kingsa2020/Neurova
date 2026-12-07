@@ -2374,7 +2374,7 @@ onBeforeUnmount(() => {
   border: none;
   border-radius: 10px;
   background: var(--nr-primary);
-  color: #fff;
+  color: var(--nr-text-on-primary, #fff);
   cursor: pointer;
   font-size: 13px;
 }
