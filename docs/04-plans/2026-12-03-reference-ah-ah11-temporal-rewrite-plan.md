@@ -216,7 +216,7 @@ A/B：v8 清单 + `test_stateMachineValidation`、`test_stateEventBridge`、
 - K1b 未实现：defer 计划行无独立载体/标记/激活重校验；双状态窗口在计划生效后持续，
   **下一次具备 ≥2 有效成员的同槽 record** 才可能收敛（manual 时待人工）；更晚写入的
   current 状态可能压过计划，致其永不成为 `currentState`。
-- `fillValidityWindow` 不改；re-entry 抛错根因＝`upsertFact` 同三元组折回（`:977-1003`）/
+- **`fillValidityWindow` 已在 2026-12-07 后续卡收口**：空串窗口按缺失回填（`NULLIF`），既有非空窗口不改写；re-entry 抛错根因＝`upsertFact` 同三元组折回（`:977-1003`）/
   admission 折回（`:342-372`）；**non-active re-entry 按 §3.2a 继续抛错**（诚实失败保持），
   window-expired 走 explicit-failure。
 - `record` 不再产出 `temporal`；`TKGModule.detect_conflicts` 诊断读面仍报未过滤冲突；

@@ -2916,8 +2916,8 @@ class KnowledgeFactStore:
         with self._lock, self._conn:
             self._conn.execute(
                 "UPDATE knowledge_facts SET"
-                " valid_from = COALESCE(valid_from, ?),"
-                " valid_until = COALESCE(valid_until, ?)"
+                " valid_from = COALESCE(NULLIF(valid_from, ''), ?),"
+                " valid_until = COALESCE(NULLIF(valid_until, ''), ?)"
                 " WHERE fact_id = ?",
                 (windowFrom, windowUntil, factId),
             )

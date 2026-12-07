@@ -117,6 +117,25 @@ class TestDedupeDoesNotDropTheWindow:
         assert first == second, "同内容必须折回同一行（004 口径）"
         assert store.fact(first)["valid_until"] == until
 
+    def test_emptyStringWindowIsTreatedAsMissingOnBackfill(self, store):
+        """空串窗口与 NULL 同义（currentFactWhere 用 NULLIF 判），补窗口不得把空串当已声明。"""
+        start = _presentUtc() + datetime.timedelta(days=1)
+        until = _presentUtc() + datetime.timedelta(days=3)
+        factId = _admit(store, "0.3", content="空串窗口回填")
+        with store._lock, store._conn:
+            store._conn.execute(
+                "UPDATE knowledge_facts SET valid_from = '', valid_until = ''"
+                " WHERE fact_id = ?", (factId,))
+
+        store.fillValidityWindow(factId, start.isoformat(), until.isoformat())
+        row = store.fact(factId)
+        assert row["valid_from"] == start.astimezone(_UTC).isoformat(),             "空串被 COALESCE 当成已声明，新窗口静默丢失"
+        assert row["valid_until"] == until.astimezone(_UTC).isoformat()
+
+        later = until + datetime.timedelta(days=1)
+        store.fillValidityWindow(factId, later.isoformat(), later.isoformat())
+        assert store.fact(factId)["valid_from"] == row["valid_from"],             "已有非空窗口不得被重放改写"
+
     def test_replayBackfillNormalisesOffsetLikeTheFreshInsertPath(self, store):
         """折回补窗口与新建落窗口必须出自同一口径（都归一为 UTC 瞬时）。
 
