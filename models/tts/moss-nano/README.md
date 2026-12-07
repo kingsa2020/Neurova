@@ -15,7 +15,11 @@ tags:
 
 # MOSS-TTS-Nano-100M-ONNX
 
-This repository provides the **ONNX exports** of [MOSS-TTS-Nano](https://huggingface.co/OpenMOSS-Team/MOSS-TTS-Nano), a **0.1B multilingual tiny speech generation model** from [MOSI.AI](https://mosi.cn/#hero) and the [OpenMOSS team](https://www.open-moss.com/). It is designed for **torch-free**, lightweight deployment on CPU and in the browser, and is intended to be used together with [MOSS-Audio-Tokenizer-Nano-ONNX](https://huggingface.co/OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano-ONNX).
+<div align="center">
+  <a href="https://www.moss-ai.com/models/moss-tts-nano"><img src="https://img.shields.io/badge/MOSS%20AI-Website-blue?logo=internet-explorer" alt="MOSS AI Website"></a>
+</div>
+
+This repository provides the **ONNX exports** of [MOSS-TTS-Nano](https://huggingface.co/OpenMOSS-Team/MOSS-TTS-Nano), a **0.1B multilingual tiny speech generation model** from [MOSS AI](https://www.moss-ai.com/) and [OpenMOSS](https://openmoss.ai/). It is designed for **torch-free**, lightweight deployment on CPU and in the browser, and is intended to be used together with [MOSS-Audio-Tokenizer-Nano-ONNX](https://huggingface.co/OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano-ONNX).
 
 ## Overview
 
@@ -92,7 +96,7 @@ If you use the MOSS-TTS work in your research or product, please cite:
 ```bibtex
 @misc{openmoss2026mossttsnano,
   title={MOSS-TTS-Nano},
-  author={OpenMOSS Team},
+  author={OpenMOSS},
   year={2026},
   howpublished={GitHub repository},
   url={https://github.com/OpenMOSS/MOSS-TTS-Nano}
