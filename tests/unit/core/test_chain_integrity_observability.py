@@ -78,9 +78,9 @@ class TestNameCollisionCounterIsReadable:
 class TestScrapeWiring:
     def test_metrics_endpoint_refreshes_chain_integrity(self):
         """接线点必须落在既有端点内，且与池/缓存同款抓取时刷新。"""
-        from pathlib import Path
+        from tests.app_assembly import assemblySource
 
-        src = Path("neurova/api/app.py").read_text(encoding="utf-8")
+        src = assemblySource()
         assert "observe_chain_integrity()" in src, (
             "/metrics 端点没有刷新链路完整性读数（只挂 claim 不刷新）"
         )

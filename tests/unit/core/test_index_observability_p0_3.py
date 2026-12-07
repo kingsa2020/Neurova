@@ -265,9 +265,9 @@ class TestMetricsWiring:
 
     def test_startup_hook_present(self):
         """启动装配必须真的接上，否则采集器等于死代码。"""
-        src = io.open(
-            PROJECT_ROOT / "neurova" / "api" / "app.py", encoding="utf-8"
-        ).read()
+        from tests.app_assembly import assemblySource
+
+        src = assemblySource()
         assert "bootstrap_index_observability" in src, "启动未装配索引采集"
 
     def test_metrics_declares_index_gauges(self):

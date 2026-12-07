@@ -349,7 +349,9 @@ def test_health_face_is_read_by_the_scrape_path():
     """读数接线到既有观测面 `/metrics` 抓取路径（不新开端点，不懒建对象）。"""
     from neurova.core.metrics import get_metrics, generate_metrics_text
 
-    src = Path("neurova/api/app.py").read_text(encoding="utf-8")
+    from tests.app_assembly import assemblySource
+
+    src = assemblySource()
     assert "observe_context_health(" in src, (
         "get_context_health() 仍无生产读者 —— /metrics 抓取路径没有刷新这份读数"
     )

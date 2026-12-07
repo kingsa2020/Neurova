@@ -376,10 +376,8 @@ class TestQueryObservability:
         ) == 0.0
 
     def test_metrics_endpoint_refreshes_context_pool_gauges(self):
-        """api/app.py 的 /metrics 必须刷新上下文池 gauge（否则永远为空）。"""
-        import io
-        from pathlib import Path
+        """装配面的 /metrics 必须刷新上下文池 gauge（否则永远为空）。"""
+        from tests.app_assembly import assemblySource
 
-        root = Path(__file__).resolve().parents[3]
-        src = io.open(root / "neurova" / "api" / "app.py", encoding="utf-8").read()
+        src = assemblySource()
         assert "observe_context_pools()" in src, "/metrics 未刷新上下文池 gauge"

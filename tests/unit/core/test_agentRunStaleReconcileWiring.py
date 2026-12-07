@@ -54,15 +54,21 @@ def _seedRunning(store, session_id, owner):
 
 
 def _lifespanCallNames():
-    """app.py 里出现过的 `startStaleSweep` / `stopStaleSweep` 调用点（AST，只认真调用）。"""
-    tree = parseSource(io.open(APP_MODULE, encoding="utf-8").read())
+    """装配面里出现过的 `startStaleSweep` / `stopStaleSweep` 调用点（AST，只认真调用）。
+
+    装配体分布在 app.py 与 app_registry.py（lifespan 扫描迁出），按
+    `tests.app_assembly` 的单点读全部装配模块，避免拆分一次就假红。
+    """
+    from tests.app_assembly import assemblyTrees
+
     found = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call):
-            fn = node.func
-            name = getattr(fn, "id", None) or getattr(fn, "attr", None)
-            if name in {"startStaleSweep", "stopStaleSweep"}:
-                found.add(name)
+    for _, tree in assemblyTrees():
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                fn = node.func
+                name = getattr(fn, "id", None) or getattr(fn, "attr", None)
+                if name in {"startStaleSweep", "stopStaleSweep"}:
+                    found.add(name)
     return found
 
 
