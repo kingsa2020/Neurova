@@ -150,6 +150,7 @@ def main() -> int:
     parser.add_argument("--variant", default="ontology")
     parser.add_argument("--cases", help="cases v2 JSON 快照；不给则用 --smoke 种子")
     parser.add_argument("--smoke", action="store_true", help="建 3 条事实与 1 条 case")
+    parser.add_argument("--resume", help="续跑已有 run 工件目录（config 不一致即拒绝）")
     parser.add_argument("--freeze", action="store_true", help="把本次 run 冻结为基线")
     args = parser.parse_args()
 
@@ -164,8 +165,8 @@ def main() -> int:
         elif args.smoke:
             _seedSmoke(store, args.tenant, args.agent)
             _seedCases(bench, args.tenant, args.agent)
-        else:
-            parser.error("需要 --cases 或 --smoke")
+        elif not args.resume:
+            parser.error("需要 --cases 或 --smoke（--resume 从既有库/工件续跑）")
 
         cases = bench.cases(tenantId=args.tenant, agentId=args.agent)
         report = bench.runOntology(
@@ -175,6 +176,7 @@ def main() -> int:
             agentId=args.agent,
             topK=args.top_k,
             variant=args.variant,
+            resumeDir=args.resume,
         )
         if args.freeze and report.get("measure_state") == "measured":
             bench.freezeBaseline(report)
