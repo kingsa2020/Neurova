@@ -2032,6 +2032,7 @@
           "properties": {
             "file": {
               "contentMediaType": "application/octet-stream",
+              "format": "binary",
               "title": "File",
               "type": "string"
             }
@@ -2092,6 +2093,7 @@
             "file": {
               "contentMediaType": "application/octet-stream",
               "description": "agent 迁移包 zip",
+              "format": "binary",
               "title": "File",
               "type": "string"
             },
@@ -2127,6 +2129,7 @@
           "properties": {
             "file": {
               "contentMediaType": "application/octet-stream",
+              "format": "binary",
               "title": "File",
               "type": "string"
             }
@@ -2141,6 +2144,7 @@
           "properties": {
             "file": {
               "contentMediaType": "application/octet-stream",
+              "format": "binary",
               "title": "File",
               "type": "string"
             },
@@ -2160,6 +2164,7 @@
           "properties": {
             "file": {
               "contentMediaType": "application/octet-stream",
+              "format": "binary",
               "title": "File",
               "type": "string"
             }
@@ -2179,6 +2184,7 @@
             },
             "file": {
               "contentMediaType": "application/octet-stream",
+              "format": "binary",
               "title": "File",
               "type": "string"
             },
@@ -2221,6 +2227,7 @@
             "audio_file": {
               "contentMediaType": "application/octet-stream",
               "description": "音频文件",
+              "format": "binary",
               "title": "Audio File",
               "type": "string"
             },
@@ -2253,6 +2260,7 @@
           "properties": {
             "file": {
               "contentMediaType": "application/octet-stream",
+              "format": "binary",
               "title": "File",
               "type": "string"
             }
@@ -4580,6 +4588,39 @@
           "title": "CreateApiKeyRequest",
           "type": "object"
         },
+        "CreateCredentialRequest": {
+          "description": "新增凭据请求",
+          "properties": {
+            "api_key": {
+              "description": "API Key 明文（仅写入，不回显）",
+              "title": "Api Key",
+              "type": "string"
+            },
+            "label": {
+              "default": "",
+              "description": "凭据标签",
+              "title": "Label",
+              "type": "string"
+            },
+            "priority": {
+              "default": 0,
+              "description": "池内优先级",
+              "title": "Priority",
+              "type": "integer"
+            },
+            "weight": {
+              "default": 1.0,
+              "description": "池内流量份额",
+              "title": "Weight",
+              "type": "number"
+            }
+          },
+          "required": [
+            "api_key"
+          ],
+          "title": "CreateCredentialRequest",
+          "type": "object"
+        },
         "CreateProviderRequest": {
           "description": "创建服务商请求",
           "properties": {
@@ -4718,6 +4759,67 @@
             "name"
           ],
           "title": "CreateToolSchemaRequest",
+          "type": "object"
+        },
+        "CredentialInfo": {
+          "description": "S1 凭据读面（选用方只见掩码；属主回明文供眼睛揭示，S6 增）",
+          "properties": {
+            "api_key": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Api Key"
+            },
+            "blocked_remaining_seconds": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Blocked Remaining Seconds"
+            },
+            "credential_id": {
+              "title": "Credential Id",
+              "type": "string"
+            },
+            "enabled": {
+              "default": true,
+              "title": "Enabled",
+              "type": "boolean"
+            },
+            "label": {
+              "default": "",
+              "title": "Label",
+              "type": "string"
+            },
+            "masked_api_key": {
+              "default": "",
+              "title": "Masked Api Key",
+              "type": "string"
+            },
+            "priority": {
+              "default": 0,
+              "title": "Priority",
+              "type": "integer"
+            },
+            "weight": {
+              "default": 1.0,
+              "title": "Weight",
+              "type": "number"
+            }
+          },
+          "required": [
+            "credential_id"
+          ],
+          "title": "CredentialInfo",
           "type": "object"
         },
         "DailySummary": {
@@ -11355,10 +11457,26 @@
         "ProviderInfo": {
           "description": "服务商信息",
           "properties": {
+            "api_key": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Api Key"
+            },
             "api_key_configured": {
               "default": false,
               "title": "Api Key Configured",
               "type": "boolean"
+            },
+            "api_key_masked": {
+              "default": "",
+              "title": "Api Key Masked",
+              "type": "string"
             },
             "base_url": {
               "default": "",
@@ -11395,6 +11513,11 @@
               "title": "Name",
               "type": "string"
             },
+            "owner_scope": {
+              "default": "admin",
+              "title": "Owner Scope",
+              "type": "string"
+            },
             "provider_id": {
               "title": "Provider Id",
               "type": "string"
@@ -11403,6 +11526,24 @@
               "default": "",
               "title": "Provider Type",
               "type": "string"
+            },
+            "readonly_shared": {
+              "default": false,
+              "title": "Readonly Shared",
+              "type": "boolean"
+            },
+            "shared_globally": {
+              "default": false,
+              "title": "Shared Globally",
+              "type": "boolean"
+            },
+            "shared_models": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Shared Models",
+              "type": "array"
             },
             "status": {
               "default": "unknown",
@@ -15198,6 +15339,27 @@
           "title": "StartPlanRequest",
           "type": "object"
         },
+        "StatePlanRejectBody": {
+          "properties": {
+            "reason": {
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Reason",
+              "type": "string"
+            },
+            "reason_category": {
+              "default": "manual",
+              "maxLength": 40,
+              "title": "Reason Category",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "title": "StatePlanRejectBody",
+          "type": "object"
+        },
         "StepRequest": {
           "properties": {
             "context": {
@@ -17159,6 +17321,73 @@
           "title": "UpdateCorsConfigRequest",
           "type": "object"
         },
+        "UpdateCredentialRequest": {
+          "description": "更新凭据请求（字段 None=不改；api_key 空=不改）",
+          "properties": {
+            "api_key": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "API Key 明文（空=不改）",
+              "title": "Api Key"
+            },
+            "enabled": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "是否启用",
+              "title": "Enabled"
+            },
+            "label": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "凭据标签",
+              "title": "Label"
+            },
+            "priority": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "池内优先级",
+              "title": "Priority"
+            },
+            "weight": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "池内流量份额",
+              "title": "Weight"
+            }
+          },
+          "title": "UpdateCredentialRequest",
+          "type": "object"
+        },
         "UpdateMemoryRequest": {
           "description": "更新记忆请求（只改传入的字段，未传的保持原值）。\n\n字段面取管理器 `update_memory(memory_id, **kwargs)` 实际受理的维度，\n与 `AddMemoryRequest` 的差异是**故意**的：更新不重跑分类推断\n（`auto_classify` 是写入期行为，不是改一改内容就该重推断的）。",
           "properties": {
@@ -17437,6 +17666,33 @@
               ],
               "description": "服务商协议类型",
               "title": "Provider Type"
+            },
+            "shared_globally": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "是否发布为全局共用（仅管理员归属可改）",
+              "title": "Shared Globally"
+            },
+            "shared_models": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "模型级发布清单（空=整条开放）",
+              "title": "Shared Models"
             },
             "usage_collection": {
               "anyOf": [
@@ -31469,6 +31725,158 @@
             }
           ],
           "summary": "Click",
+          "tags": [
+            "Computer API"
+          ]
+        }
+      },
+      "/api/v1/computer/desktop/emergency-resume": {
+        "post": {
+          "description": "解除租户全域紧急停止（admin）。",
+          "operationId": "desktop_emergency_resume_desktop_emergency_resume_post",
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Desktop Emergency Resume",
+          "tags": [
+            "Computer API"
+          ]
+        }
+      },
+      "/api/v1/computer/desktop/emergency-stop": {
+        "post": {
+          "description": "租户全域紧急停止（admin）：暂停本租户全部 Agent 桌面变更动作并剥夺前台租约。\n\n与 QuickDesk emergency_stop 同语义：只停 Agent 控制，观察类（截图/快照/等待）\n与人工手动面照常；解除走 `/desktop/emergency-resume`。复用 desktop_pause 单源，\n不新建第二套停止机制。",
+          "operationId": "desktop_emergency_stop_desktop_emergency_stop_post",
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Desktop Emergency Stop",
+          "tags": [
+            "Computer API"
+          ]
+        }
+      },
+      "/api/v1/computer/desktop/foreground-grant": {
+        "post": {
+          "description": "授予该会话前台输入许可（J3，TTL 秒；属主/admin）。\n\n与 `/desktop/takeover`（人工接管/Agent 让位）是反向语义：本端点允许\nAgent 在用户在场时抢前台，TTL 到期自动失效。",
+          "operationId": "desktop_foreground_grant_desktop_foreground_grant_post",
+          "parameters": [
+            {
+              "in": "query",
+              "name": "ttl_seconds",
+              "required": false,
+              "schema": {
+                "default": 600,
+                "title": "Ttl Seconds",
+                "type": "integer"
+              }
+            }
+          ],
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesktopControlRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Desktop Foreground Grant",
+          "tags": [
+            "Computer API"
+          ]
+        }
+      },
+      "/api/v1/computer/desktop/foreground-revoke": {
+        "post": {
+          "description": "撤销前台输入许可（J3，属主/admin）。",
+          "operationId": "desktop_foreground_revoke_desktop_foreground_revoke_post",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesktopControlRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Desktop Foreground Revoke",
           "tags": [
             "Computer API"
           ]
@@ -51155,6 +51563,63 @@
           ]
         }
       },
+      "/api/v1/knowledge/ontology/events": {
+        "get": {
+          "description": "AH-6 E2b：按 entry 的事件最小读面（租户取登录态，调用方不能自报租户）。",
+          "operationId": "list_ontology_events_ontology_events_get",
+          "parameters": [
+            {
+              "in": "query",
+              "name": "entry_id",
+              "required": true,
+              "schema": {
+                "minLength": 1,
+                "title": "Entry Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "default": "default",
+                "title": "Agent Id",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "List Ontology Events",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
       "/api/v1/knowledge/ontology/explain/{fact_id}": {
         "get": {
           "description": "推导解释（U13）：沿推导账本回溯已落库结论的实际来路（只读投影，\nsteps 树+中文模板文本）。",
@@ -52381,6 +52846,217 @@
             }
           ],
           "summary": "Resolve Ontology Iri",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
+      "/api/v1/knowledge/ontology/knowledge-pack/export": {
+        "get": {
+          "description": "AH-9 P2：按登录租户导出知识包（admin；跨租户留审计活动）。",
+          "operationId": "export_knowledge_pack_ontology_knowledge_pack_export_get",
+          "parameters": [
+            {
+              "in": "query",
+              "name": "agent_id",
+              "required": true,
+              "schema": {
+                "minLength": 1,
+                "title": "Agent Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "query",
+              "name": "pack_id",
+              "required": true,
+              "schema": {
+                "minLength": 1,
+                "title": "Pack Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "query",
+              "name": "pack_version",
+              "required": true,
+              "schema": {
+                "minLength": 1,
+                "title": "Pack Version",
+                "type": "string"
+              }
+            },
+            {
+              "in": "query",
+              "name": "format_version",
+              "required": false,
+              "schema": {
+                "default": 1,
+                "title": "Format Version",
+                "type": "integer"
+              }
+            },
+            {
+              "in": "query",
+              "name": "tenant_id",
+              "required": false,
+              "schema": {
+                "default": "",
+                "title": "Tenant Id",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Export Knowledge Pack",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
+      "/api/v1/knowledge/ontology/knowledge-pack/import": {
+        "post": {
+          "description": "AH-9 P3：导入知识包（admin；目标租户/agent 显式，跨租户需精确映射）。\n\n请求体为信封 `{\"pack\": {...}, \"targetTenantId\": \"...\", \"targetAgentId\": \"...\",\n\"tenantMapping\": {\"from\": \"...\", \"to\": \"...\"}}`；20MB 有界读取。",
+          "operationId": "import_knowledge_pack_ontology_knowledge_pack_import_post",
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Import Knowledge Pack",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
+      "/api/v1/knowledge/ontology/knowledge-pack/validate": {
+        "post": {
+          "description": "AH-9 P1：知识包格式/闭集/摘要/限额校验（admin；有界读取）。",
+          "operationId": "validate_knowledge_pack_ontology_knowledge_pack_validate_post",
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Validate Knowledge Pack",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
+      "/api/v1/knowledge/ontology/knowledge-pack/verify": {
+        "get": {
+          "description": "AH-9 P3：按 v63 registry 核对知识包内容摘要（admin）。",
+          "operationId": "verify_knowledge_pack_ontology_knowledge_pack_verify_get",
+          "parameters": [
+            {
+              "in": "query",
+              "name": "pack_id",
+              "required": true,
+              "schema": {
+                "title": "Pack Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "query",
+              "name": "pack_version",
+              "required": true,
+              "schema": {
+                "title": "Pack Version",
+                "type": "string"
+              }
+            },
+            {
+              "in": "query",
+              "name": "agent_id",
+              "required": true,
+              "schema": {
+                "title": "Agent Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "query",
+              "name": "tenant_id",
+              "required": false,
+              "schema": {
+                "default": "",
+                "title": "Tenant Id",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Verify Knowledge Pack",
           "tags": [
             "Knowledge API"
           ]
@@ -53899,6 +54575,287 @@
             }
           ],
           "summary": "Delete State Machine",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
+      "/api/v1/knowledge/ontology/state-plans": {
+        "get": {
+          "description": "AH-13：计划行列表/存量候选（admin，仅登录租户）。",
+          "operationId": "list_state_plans_ontology_state_plans_get",
+          "parameters": [
+            {
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "default": "",
+                "title": "Agent Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "query",
+              "name": "status",
+              "required": false,
+              "schema": {
+                "default": "",
+                "title": "Status",
+                "type": "string"
+              }
+            },
+            {
+              "in": "query",
+              "name": "candidates",
+              "required": false,
+              "schema": {
+                "default": "",
+                "title": "Candidates",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "List State Plans",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
+      "/api/v1/knowledge/ontology/state-plans/activate": {
+        "post": {
+          "description": "AH-13：激活本租户本 agent 的到期计划（admin）。",
+          "operationId": "activate_state_plans_ontology_state_plans_activate_post",
+          "parameters": [
+            {
+              "in": "query",
+              "name": "agent_id",
+              "required": true,
+              "schema": {
+                "minLength": 1,
+                "title": "Agent Id",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Activate State Plans",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
+      "/api/v1/knowledge/ontology/state-plans/{fact_id}/adopt": {
+        "post": {
+          "description": "AH-13：K1 overdue 双活收口（admin，仅登录租户）。",
+          "operationId": "adopt_state_plan_ontology_state_plans__fact_id__adopt_post",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "fact_id",
+              "required": true,
+              "schema": {
+                "title": "Fact Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "default": "",
+                "title": "Agent Id",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Adopt State Plan",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
+      "/api/v1/knowledge/ontology/state-plans/{fact_id}/promote": {
+        "post": {
+          "description": "AH-13：K1 legacy active-future 行提升为 planned（admin）。",
+          "operationId": "promote_state_plan_ontology_state_plans__fact_id__promote_post",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "fact_id",
+              "required": true,
+              "schema": {
+                "title": "Fact Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "default": "",
+                "title": "Agent Id",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Promote State Plan",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
+      "/api/v1/knowledge/ontology/state-plans/{fact_id}/reject": {
+        "post": {
+          "description": "AH-13：拒绝计划（admin，仅登录租户；404 不泄露跨租户存在性）。",
+          "operationId": "reject_state_plan_ontology_state_plans__fact_id__reject_post",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "fact_id",
+              "required": true,
+              "schema": {
+                "title": "Fact Id",
+                "type": "string"
+              }
+            }
+          ],
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatePlanRejectBody"
+                }
+              }
+            }
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Reject State Plan",
           "tags": [
             "Knowledge API"
           ]
@@ -59207,231 +60164,6 @@
           "tags": [
             "Memory Share Groups API",
             "memory-share-groups"
-          ]
-        }
-      },
-      "/api/v1/memory-timeline/grouped": {
-        "get": {
-          "description": "获取记忆时间线分组（未实现，显式 501）",
-          "operationId": "get_memories_grouped_grouped_get",
-          "parameters": [
-            {
-              "in": "query",
-              "name": "group_by",
-              "required": false,
-              "schema": {
-                "default": "day",
-                "pattern": "^(day|week|month)$",
-                "title": "Group By",
-                "type": "string"
-              }
-            },
-            {
-              "in": "query",
-              "name": "days",
-              "required": false,
-              "schema": {
-                "default": 30,
-                "maximum": 365,
-                "minimum": 1,
-                "title": "Days",
-                "type": "integer"
-              }
-            }
-          ],
-          "responses": {
-            "200": {
-              "content": {
-                "application/json": {
-                  "schema": {}
-                }
-              },
-              "description": "Successful Response"
-            },
-            "422": {
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              },
-              "description": "Validation Error"
-            }
-          },
-          "security": [
-            {
-              "HTTPBearer": []
-            }
-          ],
-          "summary": "Get Memories Grouped",
-          "tags": [
-            "Memory Timeline API"
-          ]
-        }
-      },
-      "/api/v1/memory-timeline/range": {
-        "get": {
-          "description": "按时间范围获取记忆（未实现，显式 501）",
-          "operationId": "get_memories_by_time_range_range_get",
-          "parameters": [
-            {
-              "description": "ISO datetime start",
-              "in": "query",
-              "name": "start",
-              "required": true,
-              "schema": {
-                "description": "ISO datetime start",
-                "title": "Start",
-                "type": "string"
-              }
-            },
-            {
-              "description": "ISO datetime end",
-              "in": "query",
-              "name": "end",
-              "required": true,
-              "schema": {
-                "description": "ISO datetime end",
-                "title": "End",
-                "type": "string"
-              }
-            },
-            {
-              "in": "query",
-              "name": "page",
-              "required": false,
-              "schema": {
-                "default": 1,
-                "title": "Page",
-                "type": "integer"
-              }
-            },
-            {
-              "in": "query",
-              "name": "size",
-              "required": false,
-              "schema": {
-                "default": 50,
-                "title": "Size",
-                "type": "integer"
-              }
-            }
-          ],
-          "responses": {
-            "200": {
-              "content": {
-                "application/json": {
-                  "schema": {}
-                }
-              },
-              "description": "Successful Response"
-            },
-            "422": {
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              },
-              "description": "Validation Error"
-            }
-          },
-          "security": [
-            {
-              "HTTPBearer": []
-            }
-          ],
-          "summary": "Get Memories By Time Range",
-          "tags": [
-            "Memory Timeline API"
-          ]
-        }
-      },
-      "/api/v1/memory-timeline/recent": {
-        "get": {
-          "description": "获取最近N天的记忆（未实现，显式 501）",
-          "operationId": "get_recent_memories_recent_get",
-          "parameters": [
-            {
-              "in": "query",
-              "name": "days",
-              "required": false,
-              "schema": {
-                "default": 7,
-                "maximum": 365,
-                "minimum": 1,
-                "title": "Days",
-                "type": "integer"
-              }
-            },
-            {
-              "in": "query",
-              "name": "limit",
-              "required": false,
-              "schema": {
-                "default": 50,
-                "maximum": 200,
-                "minimum": 1,
-                "title": "Limit",
-                "type": "integer"
-              }
-            }
-          ],
-          "responses": {
-            "200": {
-              "content": {
-                "application/json": {
-                  "schema": {}
-                }
-              },
-              "description": "Successful Response"
-            },
-            "422": {
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              },
-              "description": "Validation Error"
-            }
-          },
-          "security": [
-            {
-              "HTTPBearer": []
-            }
-          ],
-          "summary": "Get Recent Memories",
-          "tags": [
-            "Memory Timeline API"
-          ]
-        }
-      },
-      "/api/v1/memory-timeline/stats": {
-        "get": {
-          "description": "获取时间线统计信息（未实现，显式 501）",
-          "operationId": "get_timeline_stats_stats_get",
-          "responses": {
-            "200": {
-              "content": {
-                "application/json": {
-                  "schema": {}
-                }
-              },
-              "description": "Successful Response"
-            }
-          },
-          "security": [
-            {
-              "HTTPBearer": []
-            }
-          ],
-          "summary": "Get Timeline Stats",
-          "tags": [
-            "Memory Timeline API"
           ]
         }
       },
@@ -73561,6 +74293,234 @@
           ]
         }
       },
+      "/api/v1/providers/{provider_id}/credentials": {
+        "get": {
+          "description": "列出服务商凭据池（掩码读面）",
+          "operationId": "list_credentials__provider_id__credentials_get",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "provider_id",
+              "required": true,
+              "schema": {
+                "title": "Provider Id",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "items": {
+                      "$ref": "#/components/schemas/CredentialInfo"
+                    },
+                    "title": "Response List Credentials Api V1 Providers  Provider Id  Credentials Get",
+                    "type": "array"
+                  }
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "List Credentials",
+          "tags": [
+            "Provider API"
+          ]
+        },
+        "post": {
+          "description": "新增一条凭据",
+          "operationId": "create_credential__provider_id__credentials_post",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "provider_id",
+              "required": true,
+              "schema": {
+                "title": "Provider Id",
+                "type": "string"
+              }
+            }
+          ],
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateCredentialRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/CredentialInfo"
+                  }
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Create Credential",
+          "tags": [
+            "Provider API"
+          ]
+        }
+      },
+      "/api/v1/providers/{provider_id}/credentials/{credential_id}": {
+        "delete": {
+          "description": "删除一条凭据（删最后一条启用凭据被拒并点名）",
+          "operationId": "delete_credential__provider_id__credentials__credential_id__delete",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "provider_id",
+              "required": true,
+              "schema": {
+                "title": "Provider Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "path",
+              "name": "credential_id",
+              "required": true,
+              "schema": {
+                "title": "Credential Id",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Delete Credential",
+          "tags": [
+            "Provider API"
+          ]
+        },
+        "put": {
+          "description": "更新一条凭据",
+          "operationId": "update_credential__provider_id__credentials__credential_id__put",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "provider_id",
+              "required": true,
+              "schema": {
+                "title": "Provider Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "path",
+              "name": "credential_id",
+              "required": true,
+              "schema": {
+                "title": "Credential Id",
+                "type": "string"
+              }
+            }
+          ],
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateCredentialRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/CredentialInfo"
+                  }
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Update Credential",
+          "tags": [
+            "Provider API"
+          ]
+        }
+      },
       "/api/v1/providers/{provider_id}/models/discover": {
         "get": {
           "description": "发现模型",
@@ -85972,7 +86932,7 @@
       }
     }
   },
-  "routeCount": 110,
+  "routeCount": 109,
   "websocketPaths": [
     "/api/v1/audio/asr/stream",
     "/api/v1/console/ws/{client_id}",

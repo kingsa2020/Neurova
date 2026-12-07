@@ -68,7 +68,7 @@ def historicalAnchors(store: Any, query: str, *, tenantId: str,
     if agentId:
         sql += " AND f.agent_id = ?"
         qparams.append(str(agentId))
-    sql += " ORDER BY f.valid_from DESC, f.fact_id LIMIT 200"
+    sql += " ORDER BY f.valid_from DESC, f.rowid DESC LIMIT 200"
     with store._lock:
         rows = store._conn.execute(sql, qparams).fetchall()
     scored = []

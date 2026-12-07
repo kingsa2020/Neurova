@@ -457,7 +457,7 @@
 > 守卫 `tests/unit/api/test_authSurfaceFreshness.py` 逐字比对，漂移即红。
 > 口径：只认**路由依赖图**里的身份/角色门；在 handler 体内自验 token 的那一类**未覆盖**，要确认它只能真打请求。404/405 不算门。
 
-**汇总**：路由 1071 条（含方法展开）——需认证 **1047**、公开 **24**。
+**汇总**：路由 1084 条（含方法展开）——需认证 **1060**、公开 **24**。
 
 | 模块前缀 | 路由 | 需认证 | 公开 |
 |----------|------|--------|------|
@@ -468,21 +468,21 @@
 | `api` | 39 | 39 | 0 |
 | `artifacts` | 2 | 2 | 0 |
 | `audio` | 9 | 9 | 0 |
-| `audit` | 6 | 6 | 0 |
+| `audit` | 7 | 7 | 0 |
 | `auth` | 17 | 3 | 14 |
 | `backups` | 3 | 3 | 0 |
 | `benchmark` | 18 | 18 | 0 |
-| `budgets` | 7 | 7 | 0 |
+| `budgets` | 8 | 8 | 0 |
 | `build` | 6 | 6 | 0 |
 | `builder` | 5 | 5 | 0 |
 | `channel-adapters` | 14 | 13 | 1 |
-| `channel-configs` | 16 | 16 | 0 |
+| `channel-configs` | 19 | 19 | 0 |
 | `channel-sharing` | 7 | 7 | 0 |
 | `chat` | 6 | 6 | 0 |
 | `collaboration` | 28 | 28 | 0 |
-| `computer` | 25 | 25 | 0 |
+| `computer` | 33 | 33 | 0 |
 | `computers` | 12 | 11 | 1 |
-| `console` | 31 | 31 | 0 |
+| `console` | 25 | 25 | 0 |
 | `context` | 11 | 11 | 0 |
 | `cost-rollup` | 8 | 8 | 0 |
 | `diagnostics` | 1 | 1 | 0 |
@@ -508,7 +508,7 @@
 | `logs-api` | 6 | 6 | 0 |
 | `marketplace` | 12 | 12 | 0 |
 | `media` | 15 | 15 | 0 |
-| `memory` | 71 | 71 | 0 |
+| `memory` | 72 | 72 | 0 |
 | `memory-enhancement` | 6 | 6 | 0 |
 | `memory-settings` | 9 | 9 | 0 |
 | `memory-share-groups` | 11 | 11 | 0 |
@@ -524,7 +524,7 @@
 | `plans` | 6 | 6 | 0 |
 | `plugins` | 24 | 24 | 0 |
 | `projects` | 16 | 16 | 0 |
-| `providers` | 13 | 13 | 0 |
+| `providers` | 17 | 17 | 0 |
 | `quality` | 4 | 4 | 0 |
 | `rules` | 8 | 8 | 0 |
 | `runtime` | 4 | 4 | 0 |
@@ -539,8 +539,8 @@
 | `sleep` | 15 | 15 | 0 |
 | `stats` | 9 | 9 | 0 |
 | `studio` | 21 | 21 | 0 |
-| `swarm-queue` | 5 | 5 | 0 |
-| `sync` | 8 | 8 | 0 |
+| `swarm-queue` | 8 | 8 | 0 |
+| `sync` | 10 | 10 | 0 |
 | `synonyms` | 12 | 12 | 0 |
 | `tasks` | 8 | 8 | 0 |
 | `teams` | 10 | 10 | 0 |
@@ -595,7 +595,7 @@
 ### 项目统计
 
 <!-- API-FACTS:BEGIN -->
-> **API 读数（生成物）**：端点模块 102 个；OpenAPI 路径 1152 条；HTTP 操作 1348 个（DELETE 81 / GET 617 / PATCH 1 / POST 549 / PUT 100）。
+> **API 读数（生成物）**：端点模块 101 个；OpenAPI 路径 1150 条；HTTP 操作 1346 个（DELETE 81 / GET 613 / PATCH 1 / POST 551 / PUT 100）。
 > 事实源：`neurova.api.app.create_app().openapi()`；生成命令：`python scripts/generate_api_inventory.py --write`。
 <!-- API-FACTS:END -->
 

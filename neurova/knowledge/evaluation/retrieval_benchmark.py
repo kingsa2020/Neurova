@@ -652,16 +652,19 @@ class RetrievalBenchmark:
         baselineSearchFn: Optional[Any] = None,
         searchMeta: Optional[Dict[str, Any]] = None,
         excludedCases: Optional[List[Dict[str, Any]]] = None,
+        resumeDir: Optional[str] = None,
     ) -> Dict[str, Any]:
         """本体证据层评测：条目召回 + 事实召回 + AE@k + 证据区间覆盖。
+
+        `resumeDir` 给定已有 run 工件目录时续跑：先校验 config（租户/agent/
+        top_k/variant/case_digest）与 identity，再只跑 details 里缺席的 case，
+        指标按全部已完成为分母重算。配置或身份不一致直接 ValueError。
 
         `searchFn(query) -> {"entry_ids": [...], "fact_ids": [...], "spans": [...]}`。
         只统计本 `(tenant, agent)` 的 case；跨租户 case 不进分母。
         AE@k = 该 case 的期望 entry 与 fact 全部出现在各自 top-k；span 单列。
         没有期望维度的 case 不参与该维度均值（None，不写 0）。
         """
-        started = _now()
-        run_id = "evr_%s" % uuid.uuid4().hex[:12]
         tenant = str(tenantId or "default")
         agent = str(agentId or "")
         scoped = [
@@ -669,6 +672,15 @@ class RetrievalBenchmark:
             if str(case.get("tenant_id") or "default") == tenant
             and str(case.get("agent_id") or "") == agent
         ]
+        resumeState = None
+        if resumeDir:
+            resumeState = self._loadResumeState(
+                resumeDir, scoped, topK, variant, tenant, agent)
+            run_id = resumeState["run_id"]
+            started = resumeState["started_at"]
+        else:
+            run_id = "evr_%s" % uuid.uuid4().hex[:12]
+            started = _now()
         context = {
             "tenant_id": tenant,
             "agent_id": agent,
@@ -677,6 +689,8 @@ class RetrievalBenchmark:
             "top_k": topK,
         }
         if not scoped:
+            if resumeState is not None:
+                raise ValueError("resume 的 case 集为空：config 与当前库的 case 集不一致")
             report = self._writeRun(
                 run_id, started, _now(), 0, topK, "unevidenced",
                 "该 (tenant, agent) 下没有任何评测案例，读数无依据（不是检索差，是没测）",
@@ -685,7 +699,6 @@ class RetrievalBenchmark:
             report["variant"] = variant
             return report
 
-        artifact_dir = self._artifactDir(tenant, agent, run_id)
         caseDigest = _sha256Text(json.dumps([
             {
                 "case_id": c["case_id"], "query": c["query"],
@@ -695,35 +708,44 @@ class RetrievalBenchmark:
             }
             for c in sorted(scoped, key=lambda row: row["case_id"])
         ], ensure_ascii=False, sort_keys=True))
-        config = {
-            "schema": "neurova.knowledge.evaluation.run/v1",
-            "run_id": run_id,
-            "tenant_id": tenant,
-            "agent_id": agent,
-            "scope": "ontology",
-            "case_kind": "ontology",
-            "case_count": len(scoped),
-            "case_digest": caseDigest,
-            "top_k": topK,
-            "variant": variant,
-            "search": dict(searchMeta or {}),
-            "created_at": started,
-        }
-        config_digest = _sha256Text(json.dumps(config, ensure_ascii=False, sort_keys=True))
-        excluded = list(excludedCases or [])
-        if artifact_dir:
-            self._writeJson(Path(artifact_dir) / "config.json", config)
-            self._writeJson(Path(artifact_dir) / "cases.json", {
-                "schema": "neurova.knowledge.evaluation.cases/v2",
-                "cases": scoped,
-            })
-            if excluded:
-                self._writeJsonl(Path(artifact_dir) / "excluded.jsonl", excluded)
+        if resumeState is not None:
+            artifact_dir = resumeState["artifact_dir"]
+            config = resumeState["config"]
+            config_digest = resumeState["config_digest"]
+            excluded = resumeState["excluded"]
+        else:
+            artifact_dir = self._artifactDir(tenant, agent, run_id)
+            config = {
+                "schema": "neurova.knowledge.evaluation.run/v1",
+                "run_id": run_id,
+                "tenant_id": tenant,
+                "agent_id": agent,
+                "scope": "ontology",
+                "case_kind": "ontology",
+                "case_count": len(scoped),
+                "case_digest": caseDigest,
+                "top_k": topK,
+                "variant": variant,
+                "search": dict(searchMeta or {}),
+                "created_at": started,
+            }
+            config_digest = _sha256Text(json.dumps(config, ensure_ascii=False, sort_keys=True))
+            excluded = list(excludedCases or [])
+            if artifact_dir:
+                self._writeJson(Path(artifact_dir) / "config.json", config)
+                self._writeJson(Path(artifact_dir) / "cases.json", {
+                    "schema": "neurova.knowledge.evaluation.cases/v2",
+                    "cases": scoped,
+                })
+                if excluded:
+                    self._writeJsonl(Path(artifact_dir) / "excluded.jsonl", excluded)
 
-        rows: List[Dict[str, Any]] = []
-        details: List[Dict[str, Any]] = []
+        rows: List[Dict[str, Any]] = list(resumeState["rows"]) if resumeState else []
+        details: List[Dict[str, Any]] = list(resumeState["details"]) if resumeState else []
+        completed = set(resumeState["completed"]) if resumeState else set()
+        pending = [case for case in scoped if case["case_id"] not in completed]
         with self._lock, self._conn:
-            for case in scoped:
+            for case in pending:
                 import time as _time
 
                 case_started = _time.perf_counter()
@@ -810,14 +832,22 @@ class RetrievalBenchmark:
 
         context["artifact_dir"] = artifact_dir
         context["config_digest"] = config_digest
-        context["excluded_count"] = len(excluded)
+        excluded_count = (resumeState["excluded_count"] if resumeState
+                          else len(excluded))
+        context["excluded_count"] = excluded_count
         context["error_count"] = sum(1 for row in details if row["status"] == "error")
         if baselineMetrics:
             context["baseline_metrics"] = baselineMetrics
-        report = self._writeRun(
-            run_id, started, _now(), len(scoped), topK, "measured", "",
-            metrics, note, context,
-        )
+        if resumeState is not None:
+            report = self._updateRun(
+                run_id, started, _now(), len(scoped), topK, metrics,
+                note, context, artifact_dir, config_digest, excluded_count,
+            )
+        else:
+            report = self._writeRun(
+                run_id, started, _now(), len(scoped), topK, "measured", "",
+                metrics, note, context,
+            )
         if artifact_dir:
             self._writeJson(Path(artifact_dir) / "metrics.json", {
                 "run_id": run_id,
@@ -825,7 +855,7 @@ class RetrievalBenchmark:
                 "metrics": metrics,
                 "baseline_metrics": baselineMetrics or None,
                 "case_count": len(scoped),
-                "excluded_count": len(excluded),
+                "excluded_count": excluded_count,
                 "error_count": context["error_count"],
             })
             provenance = {
@@ -844,6 +874,163 @@ class RetrievalBenchmark:
         report["artifact_dir"] = artifact_dir
         report["config_digest"] = config_digest
         return report
+
+    @staticmethod
+    def _detailMetricsRow(detail: Dict[str, Any]) -> Dict[str, Any]:
+        """details 行 → 聚合函数所需的 metrics 行（离线数据与现跑同形）。"""
+        return {
+            "entry_recall": detail.get("entry_recall"),
+            "fact_recall": detail.get("fact_recall"),
+            "all_evidence": detail.get("all_evidence"),
+            "span_recall": detail.get("span_recall"),
+            "rr": float(detail.get("reciprocal_rank") or 0.0),
+            "unhit": int(detail.get("unhit") or 0),
+            "has_entry": bool(detail.get("expected_entry_ids")),
+        }
+
+    def _loadResumeState(
+        self, runDir: str, scoped: List[Dict[str, Any]], topK: int,
+        variant: str, tenant: str, agent: str,
+    ) -> Dict[str, Any]:
+        """读并校验 resume 工件；任一配置/身份不符直接 ValueError，不静默续跑。"""
+        root = Path(runDir)
+        configPath = root / "config.json"
+        if not configPath.is_file():
+            raise ValueError("resume 需要已有 run 工件的 config.json: %s" % configPath)
+        try:
+            config = json.loads(configPath.read_text(encoding="utf-8"))
+        except Exception as exc:  # noqa: BLE001 - 坏工件按配置不符拒绝
+            raise ValueError("resume config.json 不可解析: %s" % exc) from exc
+        if not isinstance(config, dict):
+            raise ValueError("resume config.json 不是对象")
+        expected = {
+            "schema": "neurova.knowledge.evaluation.run/v1",
+            "tenant_id": tenant,
+            "agent_id": agent,
+            "top_k": int(topK),
+            "variant": str(variant),
+            "case_count": len(scoped),
+        }
+        for key, want in expected.items():
+            got = config.get(key)
+            if isinstance(want, int):
+                try:
+                    got = int(got)
+                except (TypeError, ValueError):
+                    got = None
+            if str(got) != str(want):
+                raise ValueError(
+                    "resume 配置不一致: %s 期望 %r，工件为 %r" % (key, want, config.get(key)))
+        caseDigest = _sha256Text(json.dumps([
+            {
+                "case_id": c["case_id"], "query": c["query"],
+                "expected_ids": c.get("expected_ids"),
+                "expected_fact_ids": c.get("expected_fact_ids"),
+                "expected_spans": c.get("expected_spans"),
+            }
+            for c in sorted(scoped, key=lambda row: row["case_id"])
+        ], ensure_ascii=False, sort_keys=True))
+        if str(config.get("case_digest") or "") != caseDigest:
+            raise ValueError(
+                "resume 的 case 集与当前库不一致（case_digest 漂移）；拒绝混跑")
+        runId = str(config.get("run_id") or "")
+        with self._lock:
+            runRow = self._conn.execute(
+                "SELECT run_id, started_at FROM evaluation_runs"
+                " WHERE run_id = ? AND tenant_id = ? AND agent_id = ?",
+                (runId, tenant, agent)).fetchone()
+        if runRow is None:
+            raise ValueError("resume 的 run 行不存在: %s" % runId)
+        caseMap = {str(c["case_id"]): c for c in scoped}
+        details: List[Dict[str, Any]] = []
+        seen: set = set()
+        detailsPath = root / "details.jsonl"
+        if detailsPath.is_file():
+            for line in detailsPath.read_text(encoding="utf-8").splitlines():
+                if not line.strip():
+                    continue
+                try:
+                    detail = json.loads(line)
+                except Exception as exc:  # noqa: BLE001 - 坏 detail 按身份不符拒绝
+                    raise ValueError("resume details.jsonl 不可解析: %s" % exc) from exc
+                caseId = str(detail.get("case_id") or "")
+                case = caseMap.get(caseId)
+                if case is None:
+                    raise ValueError("resume details 含当前 case 集之外的 case: %s" % caseId)
+                if caseId in seen:
+                    raise ValueError("resume details case 重复: %s" % caseId)
+                if str(detail.get("query") or "") != str(case.get("query") or ""):
+                    raise ValueError("resume 身份不一致（query）: %s" % caseId)
+                if str(detail.get("external_id") or "") != str(case.get("external_id") or ""):
+                    raise ValueError("resume 身份不一致（external_id）: %s" % caseId)
+                seen.add(caseId)
+                details.append(detail)
+        return {
+            "run_id": runId,
+            "started_at": str(runRow["started_at"] or config.get("created_at") or _now()),
+            "config": config,
+            "config_digest": _sha256Text(
+                json.dumps(config, ensure_ascii=False, sort_keys=True)),
+            "artifact_dir": str(root),
+            "details": details,
+            "rows": [self._detailMetricsRow(d) for d in details],
+            "completed": seen,
+            "excluded": [],
+            "excluded_count": int(config.get("excluded_count") or 0),
+        }
+
+    def _updateRun(
+        self, runId: str, started: str, finished: str, caseCount: int,
+        topK: int, metrics: Dict[str, float], note: str,
+        context: Dict[str, Any], artifact_dir: str, config_digest: str,
+        excluded_count: int,
+    ) -> Dict[str, Any]:
+        """resume 收尾：原地更新既有 run 行，不新开 run；返回与 _writeRun 同形。"""
+        contextJson = json.dumps(context, ensure_ascii=False, sort_keys=True)
+        with self._lock, self._conn:
+            cursor = self._conn.execute(
+                "UPDATE evaluation_runs SET finished_at = ?, case_count = ?,"
+                " measure_state = 'measured', missing_reason = '', context_json = ?,"
+                " recall_at_k = ?, mrr = ?, unhit_rate = ?, ndcg_at_k = ?,"
+                " rerank_ndcg_at_k = ?, rerank_gain = ?, entry_recall_at_k = ?,"
+                " fact_recall_at_k = ?, all_evidence_at_k = ?, span_recall_at_k = ?,"
+                " artifact_dir = ?, config_digest = ?, excluded_count = ?, note = ?"
+                " WHERE run_id = ?",
+                (finished, caseCount, contextJson,
+                 metrics.get("recall_at_k"), metrics.get("mrr"),
+                 metrics.get("unhit_rate"), metrics.get("ndcg_at_k"),
+                 metrics.get("rerank_ndcg_at_k"), metrics.get("rerank_gain"),
+                 metrics.get("entry_recall_at_k"), metrics.get("fact_recall_at_k"),
+                 metrics.get("all_evidence_at_k"), metrics.get("span_recall_at_k"),
+                 artifact_dir, config_digest, int(excluded_count), note, runId),
+            )
+            if cursor.rowcount != 1:
+                raise ValueError("resume 的 run 行不存在: %s" % runId)
+        return {
+            "run_id": runId,
+            "case_count": caseCount,
+            "top_k": topK,
+            "measure_state": "measured",
+            "missing_reason": "",
+            "context": context,
+            "recall_at_k": metrics.get("recall_at_k"),
+            "mrr": metrics.get("mrr"),
+            "unhit_rate": metrics.get("unhit_rate"),
+            "ndcg_at_k": metrics.get("ndcg_at_k"),
+            "rerank_ndcg_at_k": metrics.get("rerank_ndcg_at_k"),
+            "rerank_gain": metrics.get("rerank_gain"),
+            "entry_recall_at_k": metrics.get("entry_recall_at_k"),
+            "fact_recall_at_k": metrics.get("fact_recall_at_k"),
+            "all_evidence_at_k": metrics.get("all_evidence_at_k"),
+            "span_recall_at_k": metrics.get("span_recall_at_k"),
+            "tenant_id": str(context.get("tenant_id") or "default"),
+            "agent_id": str(context.get("agent_id") or ""),
+            "artifact_dir": artifact_dir,
+            "config_digest": config_digest,
+            "excluded_count": int(excluded_count),
+            "variant": str(context.get("variant") or ""),
+            "started_at": started,
+        }
 
     def _artifactDir(self, tenant: str, agent: str, runId: str) -> str:
         if self._db_path == ":memory:":

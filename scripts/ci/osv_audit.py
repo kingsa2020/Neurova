@@ -9,8 +9,8 @@ pip-audit 与 npm audit 只覆盖"Python 声明锁"与"NeurUI 的 npm 树"。
 1. **Rust 依赖树** —— `NeurUI/src-tauri/Cargo.lock`（Tauri 桌面壳，447 包）。
    2026-09-18 实跑命中 8 条 RUSTSEC 公告（含 glib 0.18.5 未定义行为、
    rustls 0.23.43 TLS 1.3 跨加密层接受）。此前无任何工具看过它。
-   （glib 0.18.5 已于 Issue #109 由仓内补丁修复：OSV 不解析 [patch] 段，故靠
-   下方 LOCAL_PATCHES 逐条核验"版本未变但源码已修"这件事是否仍然成立。）
+   （glib 0.18.5 曾于 Issue #109 由仓内补丁修复；2026-12-08 Tauri 栈升到
+   gtk 0.19 / glib 0.22.11 后补丁与本地补丁登记同批退役，见下方 LOCAL_PATCHES。）
 2. **运行时经 npx 拉取的 Node 包** —— camofox-browser / context7 / dbhub /
    server-filesystem 等由 `npx -y <pkg>` 在用户机器上现拉现跑，
    既无锁文件、也不进任何 audit 覆盖面（而这些包在生产路径上执行）。
@@ -311,11 +311,11 @@ _PACKAGE_COUNTERS = {
 # 为什么必须核验：OSV 不解析 [patch] 段，只按锁文件里的 name+version 查库，
 # 所以"版本没变但源码已修"这种形态它能看出的只有旧版本号——谁修的、修还在不在，
 # 扫描器不知道。少了这一步，删掉 vendor 目录 CI 照样全绿。
-LOCAL_PATCHES = {
-    "NeurUI/src-tauri/Cargo.lock": {
-        "glib": "NeurUI/src-tauri/vendor/glib-0.18.5",
-    },
-}
+# 现状（2026-12-08）：登记表为空。唯一的 glib 0.18.5 补丁已随 Tauri 栈升级
+# （wry 0.58.2 / tao 0.38.0 / tauri 2.13.0 → gtk 0.19 → glib 0.22.11）退役，
+# vendor 目录与 [patch.crates-io] 同批删除；若将来再引入本地补丁，必须在此登记
+# 并让允许清单条目与之绑定。
+LOCAL_PATCHES: dict = {}
 
 
 def verify_local_patches() -> list:

@@ -374,9 +374,10 @@ class GraphFactWalker:
         #  不是 UTF-8，一个"⇒"就够把打印打成 UnicodeEncodeError。
         sql = (
             "WITH RECURSIVE walk(fact_id, agent_id, subject_key, predicate_term_id,"
-            " object_term, confidence, recorded_at, hop, visited, path, via_derived) AS ("
+            " object_term, confidence, recorded_at, rowid, hop, visited, path,"
+            " via_derived) AS ("
             "  SELECT f.fact_id, f.agent_id, f.subject_key, f.predicate_term_id,"
-            "         f.object_term, f.confidence, f.recorded_at, 1,"
+            "         f.object_term, f.confidence, f.recorded_at, f.rowid, 1,"
             "         '|' || lower(s0.canonical_label) || '|',"
             "         s0.canonical_label || ' -' || f.predicate_term_id || '-> '"
             "         || f.object_term,"
@@ -387,7 +388,7 @@ class GraphFactWalker:
             "  WHERE %s AND f.subject_key IN (%s)"
             "  UNION ALL"
             "  SELECT f2.fact_id, f2.agent_id, f2.subject_key, f2.predicate_term_id,"
-            "         f2.object_term, f2.confidence, f2.recorded_at, w.hop + 1,"
+            "         f2.object_term, f2.confidence, f2.recorded_at, f2.rowid, w.hop + 1,"
             "         w.visited || lower(s2.canonical_label) || '|',"
             "         w.path || ' ; ' || s2.canonical_label || ' -' || f2.predicate_term_id"
             "         || '-> ' || f2.object_term,"
@@ -403,7 +404,7 @@ class GraphFactWalker:
             "        AND instr(w.visited, '|' || lower(s2.canonical_label) || '|') = 0"
             ")"
             " SELECT * FROM walk WHERE hop >= 2"
-            " ORDER BY hop, (confidence IS NULL), confidence DESC, recorded_at DESC, fact_id"
+            " ORDER BY hop, (confidence IS NULL), confidence DESC, recorded_at DESC, rowid DESC"
             " LIMIT ?"
         ) % (" AND ".join(anchorClauses), placeholders, headClause)
         params = anchorValues + anchors + [maxHops, *headValues]

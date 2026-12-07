@@ -23,19 +23,26 @@
 #     （建议 3.11–3.13）安装完整 requirements.txt。
 
 # Core Framework
-fastapi>=0.104.0
-uvicorn[standard]>=0.24.0
+fastapi>=0.162.5
+uvicorn[standard]>=0.54.0
 pydantic>=2.5.0
 
 # HTTP & WebSocket
-httpx>=0.25.0
-websockets>=12.0
+httpx>=0.29.0
+# 上界 <16 与生产声明同源：飞书 SDK lark-oapi（最新 1.9.0）钉 websockets<16，
+# 全量树不可满足 >=16.1.1（PR #70 即此形态）。CI 锁与全量锁同解到 15.x。
+websockets>=12.0,<16
 # 下界 3.14.5：3.14.3 那一版在 2026-10 公告批里有 8 条（请求走私 GHSA-pqxq-w44r-73xw、
 # 分片请求耗尽 fd、cookie Secure 属性未强制等），修复版自 3.14.4 起。
 aiohttp>=3.14.5
 
 # Database
-aiosqlite>=0.19.0
+aiosqlite>=0.22.1
+# query_database 的 SQL AST 复核：`neurova/attachment_dataset` 模块级裸 import
+# （无降级），导入巡检与受保护子集都会加载它。薄环境缺这条 = 27 个模块收集期
+# ModuleNotFoundError（2026-12-07 主线 CI 三片全红的根因），不是可选依赖。
+# 下界与 requirements.txt 同值。
+sqlglot>=25.0
 
 # Authentication
 PyJWT>=2.8.0
@@ -52,7 +59,7 @@ anthropic>=0.8.0
 # 走真实 provider 工厂与真实 langchain 类，缺席即红——不是"跳过"。
 # 四件均为纯 Python、不拉 torch，不属本文件刻意排除的重依赖之列。
 langchain-openai>=1.0
-langchain-anthropic>=1.0
+langchain-anthropic>=1.7.10
 langchain-ollama>=1.0
 langchain-google-genai>=4.0
 
@@ -63,7 +70,7 @@ tiktoken>=0.5.0
 
 # 硬依赖（裸 import 无降级，CI 薄环境必须可导入；2026-09-17 导入巡检 21 模块失败根因）
 # 注意：这些不得进 ci_static_gate.KNOWN_OPTIONAL_DEPS——该表仅收"缺失可优雅降级"项
-APScheduler>=3.10
+APScheduler>=3.11.3
 feedparser>=6.0
 segno>=1.6
 
@@ -109,7 +116,7 @@ prometheus_client>=0.20
 reportlab>=4.0
 # 下界 6.21.2：6.19.0 在 2026-10 公告批里有 11 条，修复版散落 6.21.1/6.21.2，
 # 取能覆盖全部的 6.21.2；与 requirements.txt 同一口径。
-pypdf>=6.21.2
+pypdf>=7.2.0
 # Pillow 此前只以 reportlab 的传递依赖身份进入本锁（`# via reportlab`），下界因此在
 # 传递解析里漂到 12.3.0——而 12.x 线全版（含 12.3.0）都在 2026-10 那批公告里（39 条，
 # libtiff 编码器内存泄露 GHSA-xvh5-g6gv-559v 等），修复版只出现在 13.0.0。

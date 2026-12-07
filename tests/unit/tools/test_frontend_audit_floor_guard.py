@@ -56,18 +56,24 @@ _KNOWN_FLOORS = {
         "过量 content-encoding 未捕获异常 DoS",
     ),
     "minimatch": (
-        "11.0.1",
-        "GHSA-g3hv-75wg-m249",
-        "globparts 放大 DoS——三父包（@vue/language-core 2.x / editorconfig 1.x / "
-        "glob 10.x）全声明 ^9 顶不到修复版，overrides 顶替（与 tools/npx-runtime "
-        "侧 6c388949a 同公告同处置）",
+        "11.0.8",
+        "GHSA-g3hv-75wg-m249 / GHSA-cf2h-pxjq-68xw（CVE-2026-140008）/ "
+        "GHSA-c859-jr93-m5j4（CVE-2026-140006）/ GHSA-hqmv-qgp3-jx75（CVE-2026-140007）",
+        "globparts 放大 DoS；mergeRows 对长通配符模式按部分位置连接整行成 Map 键，"
+        "纯 `*` 长模式即使单行也二次方（8000 段 805ms，64KB 外推约 13s）；"
+        "escape() 输出匹配范围偏差；全局 pattern cache 内存耗尽——三父包"
+        "（@vue/language-core 2.x / editorconfig 1.x / glob 10.x）全声明 ^9 顶不到，"
+        "overrides 顶替（与 tools/npx-runtime 侧同公告同处置）",
     ),
     "glob": (
-        "14.0.2",
-        "GHSA-3g3m-2fjr-6pw4",
-        "AbortSignal 取消绕过，超时后仍遍历文件系统——唯一父包 js-beautify "
-        "^10.4.2 顶不到修复版，overrides 顶替（与 tools/npx-runtime 侧 "
-        "a7af01451 同公告同处置）",
+        "14.0.6",
+        "GHSA-3g3m-2fjr-6pw4 / GHSA-qxr8-q827-836c（CVE-2026-137196）/ "
+        "GHSA-c6wh-w8c3-cv3g（CVE-2026-144291）",
+        "AbortSignal 取消绕过，超时后仍遍历文件系统；Ignore 路径缺 braceExpandMax "
+        "限制（100_000 vs 模式路径 10_000）且强制 optimizationLevel 2，`**/..` "
+        "放大载荷经 O(n²) 成对比较耗 CPU（DoS）；root/cwd 含花括号时绝对 ignore "
+        "模式被静默绕过——唯一父包 js-beautify ^10.4.2 顶不到修复版，overrides "
+        "顶替（与 tools/npx-runtime 侧同公告同处置）",
     ),
     "follow-redirects": (
         "1.16.2",
@@ -75,10 +81,26 @@ _KNOWN_FLOORS = {
         "跨域 sensitiveHeaders 数组被丢弃、自定义凭据可跟随重定向——唯一父包 "
         "axios ^1.16.0 区间可达修复版，刷锁即修，无需顶替",
     ),
+    # 2026-12 公告批（用户通告，OSV 实查三条）：cross-spawn 7.0.6 的 Windows
+    # 批处理参数转义三重缺陷——① .bat/.cmd 不在 node_modules/.bin 的 npm cmd-shim
+    # 形态时，%* 转发参数经 cmd.exe 二次解析可突破引号（GHSA-ghv9-86vm-4v8m，
+    # CRITICAL，修复线 7.1.0）；② 反斜杠紧邻双引号时参数注入
+    # （GHSA-m6qr-m48x-3xhh，修复线 7.1.0）；③ 命令非纯程序名/路径时经 cmd.exe
+    # 注入（GHSA-w3gc-668g-rf8f，修复线 7.1.1）。并集下界 7.1.1，7.x 现行补丁版
+    # 7.1.2。两条父包（cross-env ^7.0.6 / eslint ^7.0.6）区间都可直达修复版，
+    # `npm update cross-spawn --package-lock-only` 刷锁即修，无需 overrides。
+    "cross-spawn": (
+        "7.1.1",
+        "GHSA-ghv9-86vm-4v8m（CVE-2026-137199）/ GHSA-m6qr-m48x-3xhh（CVE-2026-137198）/ "
+        "GHSA-w3gc-668g-rf8f（CVE-2026-137197）",
+        "Windows 批处理参数转义三重缺陷（.bat/.cmd 经 cmd.exe 二次解析突破引号注入任意命令；"
+        "反斜杠紧邻引号；非纯程序名路径）——父包 cross-env ^7.0.6 / eslint ^7.0.6 "
+        "区间可达修复版，刷锁即修，无需顶替",
+    ),
 }
 
 #: 修复版落在父包声明区间内、靠刷锁即可到达的登记——只钉锁内下界，**不**要求 overrides。
-_OVERRIDE_OPTIONAL_FLOORS = {"follow-redirects"}
+_OVERRIDE_OPTIONAL_FLOORS = {"follow-redirects", "cross-spawn"}
 
 #: 必须在 `overrides` 里被顶替的包（父包声明区间顶不到修复版，靠 install 抬不动）。
 _REQUIRED_OVERRIDES = set(_KNOWN_FLOORS) - _OVERRIDE_OPTIONAL_FLOORS

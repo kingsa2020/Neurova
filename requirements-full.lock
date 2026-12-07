@@ -31,6 +31,7 @@ antlr4-python3-runtime==4.9.3
 anyio==4.15.1
     # via
     #   anthropic
+    #   fastapi
     #   google-genai
     #   httpx
     #   httpx2
@@ -57,6 +58,7 @@ certifi==2026.10.23
     #   edge-tts
     #   httpcore
     #   httpx
+    #   langchain-core
     #   langchain-openai
     #   requests
     #   wecom-aibot-python-sdk
@@ -119,13 +121,13 @@ edge-tts==7.2.8
     # via -r requirements.txt
 et-xmlfile==2.0.0
     # via openpyxl
-fastapi==0.141.1
+fastapi==0.165.2
     # via -r requirements.txt
 feedparser==6.0.14
     # via -r requirements.txt
 feedparser-sgmllib==2.1.0
     # via feedparser
-filelock==4.2.4
+filelock==4.3.3
     # via
     #   huggingface-hub
     #   modelscope
@@ -168,7 +170,7 @@ httpcore2==2.13.0 ; sys_platform != 'emscripten'
     # via httpx2
 httptools==0.8.0
     # via uvicorn
-httpx==0.28.1
+httpx==0.29.0
     # via
     #   -r requirements.txt
     #   google-genai
@@ -226,7 +228,9 @@ joblib==1.6.0
 jsonpatch==1.33
     # via langchain-core
 jsonpointer==3.2.0
-    # via jsonpatch
+    # via
+    #   jsonpatch
+    #   langchain-core
 jsonschema==4.26.0
     # via
     #   -r requirements.txt
@@ -237,9 +241,9 @@ kaldi-native-fbank==1.23.3
     # via -r requirements.txt
 kaldiio==2.18.1
     # via funasr
-langchain-anthropic==1.7.5
+langchain-anthropic==1.9.0
     # via -r requirements.txt
-langchain-core==1.6.7
+langchain-core==1.9.2
     # via
     #   langchain-anthropic
     #   langchain-google-genai
@@ -251,17 +255,15 @@ langchain-ollama==1.1.0
     # via -r requirements.txt
 langchain-openai==1.6.7
     # via -r requirements.txt
-langchain-protocol==0.0.19
+langchain-protocol==0.0.22
     # via langchain-core
-langsmith==0.14.4
+langsmith==0.16.9
     # via langchain-core
 lark-oapi==1.7.3
     # via -r requirements.txt
 lazy-loader==0.6
     # via librosa
-librosa==0.11.0 ; python_full_version < '3.12'
-    # via funasr
-librosa==1.0.1 ; python_full_version >= '3.12'
+librosa==1.0.1
     # via funasr
 llvmlite==0.50.0
     # via
@@ -306,15 +308,7 @@ numba==0.68.1
     #   librosa
     #   pynndescent
     #   umap-learn
-numpy==2.4.6 ; python_full_version < '3.12'
-    # via
-    #   -r requirements.txt
-    #   funasr
-    #   hnswlib
-    #   kaldiio
-    #   librosa
-    #   numba
-numpy==2.5.3 ; python_full_version >= '3.12'
+numpy==2.5.3
     # via
     #   -r requirements.txt
     #   funasr
@@ -396,8 +390,10 @@ opencv-python==5.0.0.93
     # via rapidocr-onnxruntime
 openpyxl==3.1.5
     # via -r requirements.txt
-opentelemetry-api==1.45.1
-    # via mcp
+opentelemetry-api==1.46.1
+    # via
+    #   fastapi
+    #   mcp
 orjson==3.13.0 ; platform_python_implementation != 'PyPy'
     # via langsmith
 oss2==2.19.1
@@ -522,7 +518,7 @@ pyobjc-framework-quartz==12.2.2 ; sys_platform == 'darwin'
     #   pyobjc-framework-coretext
 pyparsing==3.3.3
     # via rdflib
-pypdf==6.21.4
+pypdf==7.3.0
     # via -r requirements.txt
 pypdfium2==5.15.2
     # via -r requirements.txt
@@ -622,13 +618,7 @@ scikit-learn==1.9.1
     #   pynndescent
     #   sentence-transformers
     #   umap-learn
-scipy==1.15.3 ; python_full_version < '3.11'
-    # via
-    #   -r requirements.txt
-    #   funasr
-    #   librosa
-    #   pynndescent
-scipy==1.16.3 ; python_full_version >= '3.11'
+scipy==1.16.3
     # via
     #   -r requirements.txt
     #   funasr
@@ -783,7 +773,7 @@ uuid-utils==0.17.1
     # via
     #   langchain-core
     #   langsmith
-uvicorn==0.53.0
+uvicorn==0.56.0
     # via
     #   -r requirements.txt
     #   mcp

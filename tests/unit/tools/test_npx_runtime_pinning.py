@@ -174,13 +174,27 @@ class TestNoKnownVulnerableRuntimePackages:
         # 可控的模式放大 ⇒ CPU/内存耗尽 DoS。修复线 11.0.1；三条引入链
         # （@modelcontextprotocol/server-filesystem、glob、swagger-jsdoc/glob）
         # 都声明 `^10` 顶不到，由 tools/npx-runtime/package.json 顶层 overrides
-        # 抬到 `^11.0.1`（实解 11.0.5）。
+        # 抬到 `^11.0.8`（实解 11.0.10）。
+        # 2026-12 同树三条（OSV 实查，并集下界 11.0.8）：
+        # ① mergeRows() 对含通配符的行按「部分位置」复制整行并连接成 Map 键——纯 `*`
+        #    部分构成的长模式即使只有一行也呈二次方，8000 段实测 805ms，外推 64KB
+        #    （约 32000 段）单次编译约 13s（GHSA-cf2h-pxjq-68xw，CVE-2026-140008，
+        #    introduced 11.0.0，fixed 11.0.7）；
+        # ② escape() 的输出匹配范围与字面量不一致（GHSA-c859-jr93-m5j4，
+        #    CVE-2026-140006，introduced 7.4.0，fixed 11.0.8）；
+        # ③ 全局 pattern cache 保留大展开后的条目，可致内存耗尽
+        #    （GHSA-hqmv-qgp3-jx75，CVE-2026-140007，introduced 11.0.3，fixed 11.0.8）。
+        # 用户对 ① 给出的修复线是 11.0.7，但同树 ②③ 的修复线是 11.0.8——按
+        # 「同一审计树全命中点」取并集 11.0.8，7.x 现行补丁版为 11.0.10。
         "minimatch": (
-            "11.0.1",
+            "11.0.8",
             ("node_modules/@modelcontextprotocol/server-filesystem", "node_modules/glob",
              "node_modules/swagger-jsdoc/node_modules/glob"),
-            "公告未附编号（ReDoS：firstPhasePreProcess 模式放大 → secondPhasePreProcess 二次方）",
-            "glob 模式预处理模式放大致二次方开销（DoS）",
+            "公告未附编号（ReDoS：firstPhasePreProcess 模式放大 → secondPhasePreProcess 二次方）/ "
+            "GHSA-cf2h-pxjq-68xw（CVE-2026-140008）/ GHSA-c859-jr93-m5j4（CVE-2026-140006）/ "
+            "GHSA-hqmv-qgp3-jx75（CVE-2026-140007）",
+            "glob 模式预处理模式放大致二次方开销（DoS）；mergeRows 长通配符模式二次方"
+            "编译；escape() 输出匹配范围偏差；全局 pattern cache 内存耗尽",
         ),
         # 2026-11 公告（用户通告，未附 GHSA/CVE 编号）：glob 的 walker 四个中止分支
         # （walkCB / walkCB2 / walkCBSync / walkCB2Sync）写成 `if (this.signal?.aborted)
@@ -190,13 +204,24 @@ class TestNoKnownVulnerableRuntimePackages:
         # glob() 与 globStream() 都中）。修复线 14.0.2；三条引入链
         # （@modelcontextprotocol/server-filesystem 声明 ^13.0.6、camoufox-js 声明
         # ^13.0.0、swagger-jsdoc 精确钉 11.1.0）都顶不到 14，由
-        # tools/npx-runtime/package.json 顶层 overrides 抬到 `^14.0.2`（实解 14.0.4）。
+        # tools/npx-runtime/package.json 顶层 overrides 抬到 `^14.0.6`（实解 14.0.8）。
+        # 2026-12 公告批（用户通告，OSV 实查两条）：14.0.4/14.0.5 的 Ignore 类构造
+        # minimatch 选项时漏了 `braceExpandMax`（回退到 minimatch 默认 100_000，而
+        # 模式路径限 10_000），且两条路径都强制 `optimizationLevel: 2`——`**/..`
+        # 放大载荷作为 ignore 传入被接受，随后进 secondPhasePreProcess 的 O(n²)
+        # 成对比较，CPU 被单线程事件循环吃掉（GHSA-qxr8-q827-836c，CVE-2026-137196，
+        # 修复线 14.0.6）；同一区间的另一条根因是 root/cwd 含花括号时绝对 ignore
+        # 模式被静默绕过（GHSA-c6wh-w8c3-cv3g，CVE-2026-144291，同修复线）。下界
+        # 由 14.0.2 抬到 14.0.6。
         "glob": (
-            "14.0.2",
+            "14.0.6",
             ("node_modules/@modelcontextprotocol/server-filesystem", "node_modules/camoufox-js",
              "node_modules/swagger-jsdoc"),
-            "公告未附编号（遍历中止失效：中止分支 cb() 缺 return）",
-            "glob 遍历被 abort 后仍在后台 readdir（取消预算失效 ⇒ 重复超时请求累积后台遍历，DoS）",
+            "GHSA-3g3m-2fjr-6pw4 / GHSA-qxr8-q827-836c（CVE-2026-137196）/ "
+            "GHSA-c6wh-w8c3-cv3g（CVE-2026-144291）",
+            "ignore 路径缺 braceExpandMax 限制（100_000 vs 模式路径 10_000）且强制 "
+            "optimizationLevel 2，`**/..` 放大载荷经 O(n²) 成对比较耗 CPU（DoS）；"
+            "root/cwd 含花括号时绝对 ignore 模式被静默绕过；叠加早前遍历中止失效",
         ),
         # 2026-10 公告批：MCP TS server SDK 2.0.0（`@modelcontextprotocol/server-filesystem`
         # 的传递依赖）落在三条公告的区间内，修复版自 2.3.0 起；`ip-address` 10.7.2 的
@@ -280,6 +305,23 @@ class TestNoKnownVulnerableRuntimePackages:
             ("node_modules/@azure/identity",),
             "GHSA-xcx6-jx8p-x3h5",
             "授权码流把参数泄露给攻击者可控端点（6.x 线无修复版，须顶到 7.x）",
+        ),
+        # 2026-12 公告批（用户通告，OSV 实查三条）：cross-spawn 7.0.6 的 Windows
+        # 批处理参数转义三重缺陷——① 批处理文件不在 node_modules/.bin 的 npm
+        # cmd-shim 形态时，%* 转发参数会被 cmd.exe 二次解析，构造参数可突破引号
+        # 执行任意命令（GHSA-ghv9-86vm-4v8m，CRITICAL，修复线 7.1.0）；② 反斜杠
+        # 紧邻双引号时参数注入（GHSA-m6qr-m48x-3xhh，修复线 7.1.0）；③ 命令不是
+        # 纯程序名或路径时经 cmd.exe 注入（GHSA-w3gc-668g-rf8f，修复线 7.1.1）。
+        # 三条并集下界取 7.1.1，7.x 线现行补丁版为 7.1.2。引入链
+        # @modelcontextprotocol/sdk 声明 `^7.0.5`——区间够得到修复版，但 npm 锁
+        # 有粘性（hono/undici 同形已实证），重跑 install 锁不动，故由
+        # tools/npx-runtime/package.json 顶层 overrides 强制抬到 `^7.1.1`（实解 7.1.2）。
+        "cross-spawn": (
+            "7.1.1",
+            ("node_modules/@modelcontextprotocol/sdk",),
+            "GHSA-ghv9-86vm-4v8m（CVE-2026-137199）/ GHSA-m6qr-m48x-3xhh（CVE-2026-137198）/ GHSA-w3gc-668g-rf8f（CVE-2026-137197）",
+            "Windows 批处理参数转义三重缺陷（.bat/.cmd 经 cmd.exe 二次解析突破引号注入任意命令；"
+            "反斜杠紧邻引号；非纯程序名路径）",
         ),
     }
 

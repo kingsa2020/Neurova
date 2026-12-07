@@ -74,6 +74,7 @@ layers:
     - agent_shutdown
     - tool_executor
     - builtin_tools
+    - builtin_tool_schema_catalog  # 2026-12-07 批入册：schema 唯一事实源（import attachment_dataset/builtin_tool_schemas，被 builtin_tools 消费）
     - builtin_tool_schemas
     - planning
     - plan_mode

@@ -80,6 +80,18 @@ tests/unit/knowledge/test_write_boundary_closes_verification.py
 tests/unit/knowledge/test_validity_window_segment.py
 # Issue #75：底座两条读面的 agent 域装配（跨 agent 锚点读口）
 tests/unit/knowledge/test_read_surface_agent_scope.py
+# reference_ah 批二/批三/AH-11/AH-12：本体向量索引/语义锚点/共享实体/冲突时效/时序改写
+# 逐文件单跑：3/7/4/11/8/8/6/8/10/4 passed（2026-12-07）
+tests/unit/knowledge/test_graphWalkEvidenceSpan.py
+tests/unit/knowledge/test_ontologyVectorIndex.py
+tests/unit/knowledge/test_ontologyVectorIndexParity.py
+tests/unit/knowledge/test_subjectRecallSemantic.py
+tests/unit/knowledge/test_graphWalkSharedEntity.py
+tests/unit/knowledge/test_conflictTemporalWindow.py
+tests/unit/knowledge/test_temporalRewrite.py
+tests/unit/knowledge/test_historicalVectorCollection.py
+tests/unit/knowledge/test_recordedAtTieBreak.py
+tests/unit/knowledge/test_ontologyBenchmarkResume.py
 # Issue #75：记忆库写入围栏 + 默认路径不再随 CWD 散落（仓库根 71,831 行的来路）
 tests/unit/memory/test_memory_storage_fence.py
 # 租约过期收敛的运行期驱动（2026-10-08 长任务闭环审计 D 批）：heartbeat/lease 写了必须

@@ -4191,3 +4191,17 @@ tests/integration/test_opt08_r5_residuals.py
 tests/unit/api/test_opt09_lifecycle_boundaries.py
 tests/unit/api/test_opt09_seq_writer.py
 tests/unit/execution/test_opt09_spawn_boundary.py
+
+# reference_ah 批一/批二/批三/AH-11/AH-12 新测试正规登记（2026-12-07）
+# 逐文件单跑：2/3/7/4/11/8/8/6/8 passed；索引与分片并集由 test_protected_subset_shards.py 咬合
+tests/unit/api/test_evaluationTenantScope.py
+tests/unit/knowledge/test_graphWalkEvidenceSpan.py
+tests/unit/knowledge/test_ontologyVectorIndex.py
+tests/unit/knowledge/test_ontologyVectorIndexParity.py
+tests/unit/knowledge/test_subjectRecallSemantic.py
+tests/unit/knowledge/test_graphWalkSharedEntity.py
+tests/unit/knowledge/test_conflictTemporalWindow.py
+tests/unit/knowledge/test_temporalRewrite.py
+tests/unit/knowledge/test_historicalVectorCollection.py
+tests/unit/knowledge/test_recordedAtTieBreak.py
+tests/unit/knowledge/test_ontologyBenchmarkResume.py

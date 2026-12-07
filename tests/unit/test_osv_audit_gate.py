@@ -115,8 +115,8 @@ class TestAllowlistDiscipline:
         return out
 
     def test_entries_have_id_reason_and_expiry(self):
+        """清单允许为空（2026-12-08 已全清）；新增条目仍须逐条满足三要素。"""
         entries = self._entries()
-        assert entries, "允许清单为空——要么真的全清了（那就同步删掉本组断言），要么清单被清空绕过"
         for e in entries:
             assert e.get("id"), f"允许清单有条目缺 id: {e}"
             assert e.get("reason") and len(e["reason"]) > 20, (

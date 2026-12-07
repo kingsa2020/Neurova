@@ -1668,13 +1668,13 @@ D-AH9=B（知识包立项，扩 domain pack——**须单独立项立项文档**
 
 ### 14.5 2026-12-05 进度复评与后续计划
 
-**总判（2026-12-07）**：计划内十一卡 + AH-11/13 附加卡已全部实施或按拍板处置——AH-1/1b/2/3/4a/4b/5 已实施；**AH-6 E1–E3、AH-9 P1–P4 已收官**（D-24 于 2026-12-06 翻默认 on）；**AH-11 K1 已冻结 v14 并完成 S1–S5**；**AH-13 v4 批 1–4 已实施**；**AH-7 受控虚拟语料复评后不立项、AH-8 不立项；AH-12 P0+P1 已实施（D-26 默认 off，第三历史向量集合 live-verify 通过）**。剩余为推送、受保护测试子集登记与 §14.5 技术债小批。
+**总判（2026-12-07）**：计划内十一卡 + AH-11/13 附加卡已全部实施或按拍板处置——AH-1/1b/2/3/4a/4b/5 已实施；**AH-6 E1–E3、AH-9 P1–P4 已收官**（D-24 于 2026-12-06 翻默认 on）；**AH-11 K1 已冻结 v14 并完成 S1–S5**；**AH-13 v4 批 1–4 已实施**；**AH-7 受控虚拟语料复评后不立项、AH-8 不立项；AH-12 P0+P1 已实施（D-26 默认 off，第三历史向量集合 live-verify 通过）**；**受保护测试子集已正规登记（9 个文件，三片并集守卫 21 绿）**。剩余为推送与 §14.5 其余技术债小批。
 
 **各卡状态（2026-12-07）**
 
 | 卡 | 状态 | 证据 |
 |---|---|---|
-| AH-1/AH-1b | ✅ 已实施（resume 待） | `c6a35b4db`/`0c4d18a19`；工件链/复核器/租户收窄 |
+| AH-1/AH-1b | ✅ 已实施（resume 已收口 2026-12-07） | `c6a35b4db`/`0c4d18a19`；工件链/复核器/租户收窄；`--resume` 配置+身份双校验、只跑缺席 case、指标全量重算 |
 | AH-2/AH-3 | ✅ 已实施 | `79489f727`；契约 V2/数字接地/source_span 水合 |
 | AH-4a/AH-4b | ✅ 已实施（D-22 shadow） | `295ef9b56`/`a16fc4f35`；分片 IO 原子件+本体薄壳/语义锚点解析器+事实腿 |
 | AH-5 | ✅ 已实施（D-23 shadow） | `9eabce391`；反向/兄弟事实+v60 索引 |
@@ -1693,8 +1693,14 @@ D-AH9=B（知识包立项，扩 domain pack——**须单独立项立项文档**
 2. **AH-6-B/AH-9-B 合并立项（v6 + AH-6 E1 已落地）**：2026-12-05 三轮独立评审（首轮 AH-6 P0×2/P1×8、AH-9 P0×3/P1×10；复评 P0×1/P1×9；终审 P0×1/P1×7）已全部返工进 v6；AH-6 E1 已实施 `36647beb3`（tenant_explicit、event external_key 判据、pack_import profile、v62 registry/contentDigest、v1/v2 硬拒矩阵、tenantMapping、factsDeduped 跳过、R5 补项）。AH-6 E1–E3 已收官（D-24 已翻默认 on）；AH-9 P1–P4 已全部落地（P4 D-25 三态/指标/dropScope `b2c1670be`）；P3 登记表因 v62 被三元组身份占用而顺延 v63。
 3. ✅ **AH-13 已实施（v4 批 1–4）**：v64 迁移/读面 `42e5b6b52`、计划创建/激活/reject/list/promote/adopt `cb405235d`、TKG/subject 租户 `cb405235d`；生产 9527 已运行 v64，详见 `2026-12-06-reference-ah-ah13-state-plan-activation-plan.md` §12–14。
 4. **AH-7 已关闭（2026-12-07）**：受控虚拟语料（N=2000/800）在固定 D-22 on、同查询风格下五类型逐项相同（spread=0），不立项；仅当真语料同风格分层跑出 max−min≥0.15 或顶/底比≥2 时再复评。
-   **AH-12（2026-12-07）**：P0 触发词/`historicalFactWhere`/历史锚点/指标；P1 第三 historical collection（D-26 非 off 构建、off 清分片）、vector 优先/ SQL 回落与 `vector_paths` 读数已实施，D-26 默认 off；5 类型×20 虚拟 stale 每类 1.0；真实后端 9533/graph_search 活体验证通过；真语料占比读数待补。
-5. **技术债小批（并行/穿插）**：受保护子集正规登记（累计 10 个新测试文件：P0 5+批二 3+批三 1+AH-11 1，按 3 片重切）、AH-1b resume、HTTP 级抽取活验（需真 LLM）、`_seedAnchors` 合并/退役（AH-1 benchmark 裁定）、AH-4a-R 退役条件跟踪（两发布周期→抽 VectorShardStore）、narrative/latestFacts tie-break、`fillValidityWindow` 同症状、tkg 诊断口径（随 AH-13，已实施）。
+   **AH-12（2026-12-07）**：P0 触发词/`historicalFactWhere`/历史锚点/指标；P1 第三 historical collection（D-26 非 off 构建、off 清分片）、vector 优先/ SQL 回落与 `vector_paths` 读数已实施，D-26 默认 off；5 类型×20 虚拟 stale 每类 1.0；真实后端 9533/graph_search 活体验证通过；真语料 3474 条用户消息触发 15 条＝0.43%（<5% 门槛，维持 off）。
+5. **技术债小批（并行/穿插）**：✅ **受保护子集正规登记已完成（2026-12-07）**——实际新增文件 11 个（P0 2：`test_evaluationTenantScope.py`/`test_graphWalkEvidenceSpan.py`；批二 3；批三 1；AH-11 1；AH-12 2；tie-break 1；AH-1b resume 1），索引与三片并集由 `test_protected_subset_shards.py` 21 绿咬合；原记「P0 5」系测试点数误计，文件数按提交实点为 2。余：tkg 诊断口径（随 AH-13，已实施）。
+6. ✅ **narrative/latestFacts tie-break 已收口（2026-12-07）**：`latestFactsByPredicate` 并列不再返回两行（相关子查询取 rowid 最大）、`searchableFacts`/`narrativeFactForEntry`/`activeNarrativeFact(s)`/`factsByIds`/`candidateFactsForConflict`、`graph_walk` 跳叶排序、state-plans 端点、`conflict_advice` 候选与 latest/confidence 策略全部改为 rowid 写入序；`historicalFacts`/`historicalAnchors` 同步。红 7→绿 10，相邻 130+18+26 绿，知识域全量 2713 passed/13 failed（与基线失败集逐行相同，零新增）；`fact_id` 是 uuid4，不得再冒充写入序。
+7. ✅ **AH-1b resume 已收口（2026-12-07）**：`runOntology(resumeDir=...)`/CLI `--resume` 先校验 schema/租户/agent/top_k/variant/case_digest 与 details 身份，再只跑缺席 case；指标按已完成+新完成全量重算，原地更新同一 run 与 findings。红 4→绿 4；评测旧面 18 绿；真脚本 smoke→截断 details/findings→`--resume` 同 run_id 复跑通过。
+8. ✅ **`fillValidityWindow` 空串窗口同症状已收口（2026-12-07）**：`COALESCE(NULLIF(valid_from,''), ?)`（`valid_until` 同），空串与 NULL 同义、与 `currentFactWhere` 的 NULLIF 判据对齐；既有非空窗口仍不改写。红 1→绿 19，有效期/状态计划相邻 59 绿。
+9. ✅ **AH-2/3 HTTP 级抽取活验已完成（2026-12-08）**：干净 HEAD 工作树（`2c8d53a25`）+ 隔离数据根启动真后端 9536（拷贝生产 provider/agent 配置，验证后删除），经 `POST /api/v1/knowledge/import?agent_id=kai&sync=true` 真 LLM 抽取：日志 `LLM 客户端初始化成功 model=stealth/tinsel-alpha`、`抽取入底座 7 条三元组（域 kai）`；临时底座落 11 行事实（含 `甲公司 spatial 上海`/`乙公司 depends_on 甲公司`/`甲公司 has_a 产能` 与事件/叙述行）。生产 9527 未写入、未重启。
+10. ✅ **`_seedAnchors` 合并/退役裁定：不退役（2026-12-08）**
+11. ✅ **AH-4a-R 虚拟两周期仿真（2026-12-08）**：隔离根生成 3 租户×2 agent×40 主体×2 事实（960 主体查询/480 事实查询），以 `VersionedEngine` 模拟 bge-v1→v2→v3 三次发布；R2 追加 240 主体、改写 10%、到期 29 事实，R3 再追加 240 主体、改写 9%、到期 21 事实。读数：R1/R2/R3 主体 recall/MRR 均 1.0000，事实 recall/MRR 均 0.9396；R1→R2 与 R2→R3 存活集**索引回归均 0**（到期 29/21 已单列，不计回归），跨租户泄漏 0；本体索引测试集 46 passed（≥30 门槛）。虚拟两周期条件满足，下一步可启动 R7 抽 `VectorShardStore` 核心、两索引改薄壳；但虚拟发布不等于真实两周期，生产回归窗口仍按原条件保留。——生产底座只读快照（默认+两个事件灰租户，517 条 active triple）构造 298 条零精确锚点查询，top-3 上 legacy BM25 与 D-22=on 语义+BM25 RRF 的 recall/MRR 完全相同（0.1745/0.1214），而语义路平均 545ms vs legacy 35ms（15.5×）。无召回收益、成本显著，保留 `_seedAnchors` 旧兜底，D-22 维持 shadow；仅当出现“legacy 漏召且语义补召”的真查询集再复评。
 
 **风险与判据**
 

@@ -33,10 +33,11 @@ ADVICE_STRATEGIES = ("latest", "highest_confidence", "majority_vote",
                      "source_credibility", "manual_review")
 
 _CANDIDATE_SQL = (
-    "SELECT fact_id, agent_id, object_term, confidence, recorded_at"
+    "SELECT fact_id, agent_id, object_term, confidence, recorded_at,"
+    " rowid AS _rowid"
     " FROM knowledge_facts WHERE {tenant}subject_key = ? AND predicate_term_id = ?"
     " AND {current} AND record_kind = 'triple'"
-    " ORDER BY recorded_at, fact_id"
+    " ORDER BY recorded_at, rowid"
 )
 
 
@@ -106,7 +107,7 @@ def _applyStrategy(strategy: str, facts: List[Dict[str, Any]],
     if strategy == "manual_review":
         return _manualReview(candidates, "分歧过大或证据不足，显式转人工裁决")
     if strategy == "latest":
-        winner = max(facts, key=lambda f: (str(f["recorded_at"] or ""), str(f["fact_id"])))
+        winner = max(facts, key=lambda f: (str(f["recorded_at"] or ""), int(f["_rowid"])))
         return _suggestion(
             "latest", winner, [str(winner["fact_id"])], candidates,
             "取 recorded_at 最新：%s（%s）晚于其余候选"
@@ -116,7 +117,7 @@ def _applyStrategy(strategy: str, facts: List[Dict[str, Any]],
         values = {float(f["confidence"]) for f in scored}
         if not scored or len(values) == 1:
             return _manualReview(candidates, "候选置信度并列或缺失，highest_confidence 无区分依据")
-        winner = max(scored, key=lambda f: (float(f["confidence"]), str(f["fact_id"])))
+        winner = max(scored, key=lambda f: (float(f["confidence"]), int(f["_rowid"])))
         return _suggestion(
             "highest_confidence", winner, [str(winner["fact_id"])], candidates,
             "按置信裁决：%s（confidence=%s）高于其余候选"
