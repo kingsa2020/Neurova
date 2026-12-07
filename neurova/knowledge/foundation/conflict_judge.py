@@ -10,7 +10,11 @@ import json
 import os
 from typing import Any, Dict, List, Optional
 
+from neurova.core.logger import get_logger
+
 from .admission import NARRATIVE_RECORD_KIND
+
+logger = get_logger(__name__)
 
 CONFLICT_KINDS: tuple = ("value", "qualifier", "type", "temporal", "cardinality")
 
@@ -220,8 +224,8 @@ class KnowledgeConflictJudge:
             from neurova.core.metrics import get_metrics
 
             get_metrics().record_conflict_skipped(reason)
-        except Exception:  # noqa: BLE001 - 指标故障不影响裁决
-            pass
+        except Exception as exc:  # noqa: BLE001 - 指标故障不影响裁决
+            logger.debug("冲突跳过指标记录失败: %s", exc)
         try:
             activityId = self._store.insertActivity(
                 kind="conflict_skipped",
@@ -230,7 +234,8 @@ class KnowledgeConflictJudge:
                 basis="ah11-d27-window", toolVersion="conflict-judge",
                 tenantId=tenantId,
             )
-        except Exception:  # noqa: BLE001 - 审计失败不影响裁决
+        except Exception as exc:  # noqa: BLE001 - 审计失败不影响裁决
+            logger.debug("冲突裁决审计写入失败: %s", exc)
             return
         if auditSink is not None:
             auditSink.append(activityId)

@@ -1107,8 +1107,8 @@ class MultiModelLLMClient:
             try:
                 from neurova.llm.credentials.pool import recordCredentialUse
                 recordCredentialUse(client.provider.id, getattr(client, "credential_id", "") or "")
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("凭据使用记录失败（不影响调用）: %s", exc)
             # 审计 P1-F1：provider 健康度接线（原 mark_provider_success 零
             # 调用方，负载均衡基于永不更新的陈旧数据）
             try:
@@ -1626,8 +1626,8 @@ class MultiModelLLMClient:
                 try:
                     from neurova.llm.credentials.pool import recordCredentialUse
                     recordCredentialUse(client.provider.id, getattr(client, "credential_id", "") or "")
-                except Exception:  # noqa: BLE001
-                    pass
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("凭据使用记录失败（不影响流式调用）: %s", exc)
                 try:
                     from neurova.core.metrics import get_metrics
 

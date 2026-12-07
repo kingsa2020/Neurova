@@ -12,6 +12,9 @@ import typing
 from typing import Any
 
 from neurova.api.endpoints.artifacts_api import extract_tool_artifacts
+from neurova.core.logger import get_logger
+
+logger = get_logger(__name__)
 
 __all__ = [
     "_build_tool_events",
@@ -38,8 +41,8 @@ def _call_key(name: str, arguments: str) -> str:
         if isinstance(obj, dict):
             obj = {k: v for k, v in obj.items() if k not in ("taskNameActive", "taskNameComplete")}
             return f"{name}:" + json.dumps(obj, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    except Exception:  # noqa: BLE001 - 非法 JSON 退回原串
-        pass
+    except Exception as exc:  # noqa: BLE001 - 非法 JSON 退回原串
+        logger.debug("call_key JSON 归一失败，退回原串: %s", exc)
     return f"{name}:{arguments}"
 
 
@@ -150,8 +153,8 @@ def _sse_events_from_emitter_item(
             # 失败只丢增强能力，不影响 tool_result 本体。
             try:
                 events.extend(extract_tool_artifacts(name, content, agent_id=agent_id, user_id=user_id))
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("tool 事件工件提取失败，只丢增强: %s", exc)
             return events
     except Exception:  # noqa: BLE001 - 映射失败丢弃该事件，不中断流
         return []
@@ -273,8 +276,8 @@ def _extract_approval_payload(result_text, tm: dict) -> dict:
             hint = str(((req.metadata or {}).get("dreamingHint")) or "") if req else ""
             if hint:
                 payload["dreaming_hint"] = hint
-        except Exception:  # noqa: BLE001 - 提示注入失败不影响审批事件本体
-            pass
+        except Exception as exc:  # noqa: BLE001 - 提示注入失败不影响审批事件本体
+            logger.debug("审批事件 dreamingHint 注入失败: %s", exc)
         return payload
     return {}
 
@@ -353,6 +356,6 @@ def _build_tool_events(
         # 正则兜底覆盖 [:500] 截断的半截 JSON）
         try:
             events.extend(extract_tool_artifacts(str(tm.get("tool_name", "")), result_text, agent_id=agent_id, user_id=user_id))
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("结果事件工件提取失败，只丢增强: %s", exc)
     return events

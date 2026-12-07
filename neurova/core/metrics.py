@@ -488,8 +488,8 @@ class _Metrics:
         """AH-11：D-27 跳过成账计数（member_lt_2 / no_value_distinct）。"""
         try:
             self.knowledge_conflict_skipped_total.labels(reason=str(reason or "unknown")).inc()
-        except Exception:  # noqa: BLE001 - 指标故障不影响裁决
-            pass
+        except Exception as exc:  # noqa: BLE001 - 指标故障不影响裁决
+            logger.debug("knowledge_conflict_skipped 指标记录失败: %s", exc)
 
     def record_tool_turn_provider_reject(self, reason: str) -> None:
         """工具轮配对非法导致的 provider 400 计数（归零判据的唯一读数）。"""
