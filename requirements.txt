@@ -6,7 +6,11 @@ pydantic>=2.5.0
 
 # HTTP & WebSocket
 httpx>=0.25.0
-websockets>=16.1.1
+# 上界 <16 不是保守取值：飞书 SDK `lark-oapi`（当前最新 1.9.0）声明
+# `websockets>=11,<16`，而本仓是 lark-oapi 的直接元生依赖方。Dependabot 曾提
+# `>=16.1.1`（PR #70）——全量锁在该约束下不可满足（uv 解析报 unsatisfiable）。
+# 下界保持 12.0（原声明），CI 与全量两份锁同解到 15.x，避免两套环境跑不同大版本。
+websockets>=12.0,<16
 # 下界 3.14.5：3.14.3 那一版在 2026-10 公告批里有 8 条（请求走私 GHSA-pqxq-w44r-73xw、
 # 分片请求耗尽 fd、cookie Secure 属性未强制等），修复版自 3.14.4 起。
 aiohttp>=3.14.5

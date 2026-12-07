@@ -19,6 +19,7 @@ anthropic==1.6.0
 anyio==4.15.1
     # via
     #   anthropic
+    #   fastapi
     #   google-genai
     #   httpx
     #   httpx2
@@ -69,7 +70,7 @@ distro==1.9.0
     #   langsmith
 docstring-parser==0.18.0
     # via anthropic
-fastapi==0.141.1
+fastapi==0.165.2
     # via -r requirements-ci.txt
 feedparser==6.0.14
     # via -r requirements-ci.txt
@@ -199,7 +200,9 @@ openai==3.14.1
     #   -r requirements-ci.txt
     #   langchain-openai
 opentelemetry-api==1.46.1
-    # via mcp
+    # via
+    #   fastapi
+    #   mcp
 orjson==3.13.0 ; platform_python_implementation != 'PyPy'
     # via langsmith
 owlrl==7.6.2
@@ -416,7 +419,7 @@ watchfiles==1.2.0
     # via uvicorn
 wcwidth==0.9.5
     # via prettytable
-websockets==16.1.1
+websockets==15.0.1
     # via
     #   -r requirements-ci.txt
     #   google-genai

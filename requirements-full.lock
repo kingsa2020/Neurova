@@ -31,6 +31,7 @@ antlr4-python3-runtime==4.9.3
 anyio==4.15.1
     # via
     #   anthropic
+    #   fastapi
     #   google-genai
     #   httpx
     #   httpx2
@@ -119,7 +120,7 @@ edge-tts==7.2.8
     # via -r requirements.txt
 et-xmlfile==2.0.0
     # via openpyxl
-fastapi==0.141.1
+fastapi==0.165.2
     # via -r requirements.txt
 feedparser==6.0.14
     # via -r requirements.txt
@@ -387,7 +388,9 @@ opencv-python==5.0.0.93
 openpyxl==3.1.5
     # via -r requirements.txt
 opentelemetry-api==1.46.1
-    # via mcp
+    # via
+    #   fastapi
+    #   mcp
 orjson==3.13.0 ; platform_python_implementation != 'PyPy'
     # via langsmith
 oss2==2.19.1
