@@ -1,0 +1,10 @@
+{
+  "target": "neurova/api/endpoints/knowledge_ontology.py",
+  "history": [
+    {
+      "phase": "T6 第三刀：知识包段与共享 helper 迁出（knowledge_pack/common）",
+      "date": "2026-12-07",
+      "lines": 2345
+    }
+  ]
+}
