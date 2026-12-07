@@ -70,7 +70,9 @@ DOMAINS = (
             # B12 稳定 IRI 子路由：由 knowledge_ontology include，故必须排在它下面一层
             # （同层零交叉——两边互指即红灯）。
             # T6 第三刀：知识包端点由 knowledge_ontology include，同属其下一层。
-            ("knowledge_ontology_iri", "knowledge_ontology_knowledge_pack"),
+            # T6 第四刀：图导出/导入/社区段同样由 knowledge_ontology include。
+            ("knowledge_ontology_iri", "knowledge_ontology_knowledge_pack",
+             "knowledge_ontology_graph_io"),
             (
                 "knowledge_core",
                 "knowledge_sharing",
