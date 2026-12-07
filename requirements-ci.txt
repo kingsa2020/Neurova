@@ -70,7 +70,7 @@ tiktoken>=0.5.0
 
 # 硬依赖（裸 import 无降级，CI 薄环境必须可导入；2026-09-17 导入巡检 21 模块失败根因）
 # 注意：这些不得进 ci_static_gate.KNOWN_OPTIONAL_DEPS——该表仅收"缺失可优雅降级"项
-APScheduler>=3.10
+APScheduler>=3.11.3
 feedparser>=6.0
 segno>=1.6
 
