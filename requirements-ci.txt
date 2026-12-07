@@ -35,7 +35,7 @@ websockets>=12.0
 aiohttp>=3.14.5
 
 # Database
-aiosqlite>=0.19.0
+aiosqlite>=0.22.1
 # query_database 的 SQL AST 复核：`neurova/attachment_dataset` 模块级裸 import
 # （无降级），导入巡检与受保护子集都会加载它。薄环境缺这条 = 27 个模块收集期
 # ModuleNotFoundError（2026-12-07 主线 CI 三片全红的根因），不是可选依赖。
