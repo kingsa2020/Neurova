@@ -77,7 +77,6 @@ async def getKnowledgeReadiness(
     from neurova.knowledge.ontology.readiness import knowledgeReadiness
 
     store = get_knowledge_fact_store()
-    modelProbe = None
     if str(os.environ.get("NEUROVA_ONTOLOGY_MODEL_PROBE") or "").strip().lower() \
             in ("1", "true", "on"):
         def modelProbe() -> Dict[str, Any]:
@@ -98,6 +97,8 @@ async def getKnowledgeReadiness(
                     continue
                 return {"ok": True, "detail": "pong"}
             return {"ok": False, "detail": "all LLM clients failed probe"}
+    else:
+        modelProbe = None
 
     return {"code": 0, "message": "success",
             "data": knowledgeReadiness(store, _tenantOf(current_user),

@@ -238,7 +238,7 @@ def test_earlyActualizationActivatesPlannedTarget(store):
 def test_statePlanEndpointsActivateRejectList(store):
     import asyncio
 
-    from neurova.api.endpoints import knowledge_ontology as ko
+    from neurova.api.endpoints import knowledge_ontology_state_plan as ko
 
     monkey = pytest.MonkeyPatch()
     monkey.setattr(ko, "_ontologyParts", lambda: (store, None, None))

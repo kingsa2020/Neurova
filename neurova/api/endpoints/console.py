@@ -38,9 +38,27 @@ from neurova.api.agent_access import agentOwnerById, can_access_agent, requireAg
 from neurova.api.endpoints.console_sse import (  # noqa: F401  再导出：投影实现已迁出（批次 5）
     _build_tool_events,
     _call_key,
+    _extract_approval_payload,
+    _extract_build_interaction,
+    _extract_plan_update,
     _result_key_hash,
     _sse_events_from_emitter_item,
+    _strip_heavy_payload,
 )
+
+#: 再导出契约：`console_sse.__all__` 的每个成员在这里保持同名可导入——
+#: 迁出时漏了两枚（`_extract_plan_update`/`_extract_approval_payload`），
+#: mobile_pairing 的惰性导入与两档测试因此在收集期 ImportError。
+__all__ = [
+    "_build_tool_events",
+    "_call_key",
+    "_extract_approval_payload",
+    "_extract_build_interaction",
+    "_extract_plan_update",
+    "_result_key_hash",
+    "_sse_events_from_emitter_item",
+    "_strip_heavy_payload",
+]
 from neurova.api.endpoints.sse_items import ItemEventMapper
 from neurova.session_repository import get_session_repository
 

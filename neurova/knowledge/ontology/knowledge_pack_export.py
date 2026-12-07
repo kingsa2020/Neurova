@@ -51,7 +51,8 @@ def _spanOf(store: Any, factId: str) -> Optional[Dict[str, Any]]:
         for assertion in store.assertions(factId):
             if assertion.get("source_span"):
                 return assertion["source_span"]
-    except Exception:  # noqa: BLE001 - 断言缺失不阻断导出（span 可选）
+    except Exception as exc:  # noqa: BLE001 - 断言缺失不阻断导出（span 可选）
+        logger.debug("断言 span 读取失败，按缺失处理: %s", exc)
         return None
     return None
 

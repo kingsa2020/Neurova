@@ -85,7 +85,8 @@ def _normalizeTime(raw: str) -> Optional[str]:
             return value.isoformat()
         value = datetime.date.fromisoformat(text)
         return value.isoformat()
-    except ValueError:
+    except ValueError as exc:
+        logger.debug("日期解析失败，按无值处理: %s (%s)", text, exc)
         return None
 
 
@@ -210,29 +211,29 @@ def _assertion(item: Dict[str, Any], statement: str,
 def _inc(metric: Any, mode: str, amount: int = 1) -> None:
     try:
         metric.labels(mode=mode).inc(amount)
-    except Exception:  # noqa: BLE001 - 指标故障不影响事件写入
-        pass
+    except Exception as exc:  # noqa: BLE001 - 指标故障不影响事件写入
+        logger.debug("event_abox 指标自增失败: %s", exc)
 
 
 def _incReason(metric: Any, reason: str) -> None:
     try:
         metric.labels(reason=reason).inc()
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("event_abox 原因指标自增失败: %s", exc)
 
 
 def _incOutcome(metric: Any, outcome: str) -> None:
     try:
         metric.labels(outcome=outcome).inc()
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("event_abox 结果指标自增失败: %s", exc)
 
 
 def _observe(metric: Any, mode: str, phase: str, seconds: float) -> None:
     try:
         metric.labels(mode=mode, phase=phase).observe(seconds)
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("event_abox 时延观测失败: %s", exc)
 
 
 

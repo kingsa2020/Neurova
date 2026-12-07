@@ -10,7 +10,6 @@ from __future__ import annotations
 4. 视频生成 (POST /api/v1/generation/video)
 """
 
-from neurova.core.logger import get_logger
 import re
 import time
 import uuid

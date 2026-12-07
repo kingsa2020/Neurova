@@ -492,8 +492,8 @@ def backupBeforeV64(conn: sqlite3.Connection, dbPath: str) -> Optional[Path]:
     finally:
         try:
             dest.close()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("临时事实库关闭失败: %s", exc)
     return target
 
 

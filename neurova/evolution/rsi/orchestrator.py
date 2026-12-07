@@ -291,8 +291,6 @@ class RSIOrchestrator:
             I_1_VERSION,
             CandidatePolicy,
         )
-        from .system_performance import get_setpoint
-
         _policy_deps = dict(
             setpoint_lookup=get_setpoint,
             performance_extractor=self._extract_performance,

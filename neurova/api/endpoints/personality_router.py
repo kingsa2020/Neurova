@@ -9,7 +9,7 @@ import time
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 
-from neurova.api.auth import get_current_user, Depends
+from neurova.api.auth import get_current_user
 from neurova.api.endpoints.growth_common import envelope, get_agent, get_request_id
 from neurova.api.endpoints.personality_persistence import (
     PersonalityUpdate,

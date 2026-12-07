@@ -1,0 +1,46 @@
+{
+  "target": "neurova/api/endpoints/knowledge_ontology.py",
+  "history": [
+    {
+      "phase": "T6 第三刀：知识包段与共享 helper 迁出（knowledge_pack/common）",
+      "date": "2026-12-07",
+      "lines": 2345
+    },
+    {
+      "phase": "T6 第四刀：图导出/工件/导入/社区段迁出（graph_io）",
+      "date": "2026-12-07",
+      "lines": 2046
+    },
+    {
+      "phase": "T6 第五刀：B2 校验 + B6 流水线段迁出（pipeline）",
+      "date": "2026-12-07",
+      "lines": 1818
+    },
+    {
+      "phase": "T6 第六刀：尾部推理/质量/图查询段迁出（reasoning）",
+      "date": "2026-12-07",
+      "lines": 1611
+    },
+    {
+      "phase": "T6 第七刀：领域包/动作/函数/状态机/webhook 段迁出（registry）",
+      "date": "2026-12-07",
+      "lines": 1226
+    },
+    {
+      "phase": "T6 第八刀：S2 写面 + B8 候选段迁出（write）",
+      "date": "2026-12-07",
+      "lines": 804
+    },
+    {
+      "phase": "T6 第九刀：读面段迁出（read）",
+      "date": "2026-12-07",
+      "lines": 590
+    },
+    {
+      "phase": "集成分支：并入 AH-13 状态计划端点（state_plan 子路由 + 再导出）",
+      "date": "2026-12-07",
+      "lines": 623,
+      "rebased": "integration merge: 并入 AH-13 状态计划端点（mainline 新增）"
+    }
+  ]
+}

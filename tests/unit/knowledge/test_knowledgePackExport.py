@@ -89,7 +89,7 @@ def test_exportV2CarriesExternalKeyAndType(seeded):
 
 
 def test_exportEndpointAdminDownloadAndCrossTenantAudit(seeded, monkeypatch):
-    from neurova.api.endpoints import knowledge_ontology as ko
+    from neurova.api.endpoints import knowledge_ontology_knowledge_pack as ko
 
     store, registry = seeded
     monkeypatch.setenv("NEUROVA_ONTOLOGY_KNOWLEDGE_PACK", "full")

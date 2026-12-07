@@ -301,8 +301,6 @@ class ScraplingSpiderTool:
         前者标准语义是"无限制"，后者必须 fail-closed（不知道限制就别抓）。
         """
         try:
-            import httpx
-
             async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
                 response = await client.get(f"{origin}/robots.txt")
             if response.status_code == 404:

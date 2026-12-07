@@ -4,7 +4,7 @@ Budget Management API Endpoints
 Provides RESTful API for budget management, monitoring, and alerting.
 """
 
-from fastapi import APIRouter, HTTPException, Depends, status
+from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
 from typing import Any, List, Optional, Dict
 from decimal import Decimal
@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 import time
 from neurova.api.auth import get_current_user
 from neurova.api.deps import require_admin
-from neurova.models.cost_budget import get_budget_service, BudgetService, AlertLevel
+from neurova.models.cost_budget import get_budget_service, BudgetService
 
 # P1-1（全库断点审计 2026-11-12）：本 router 曾整面裸挂——15 端点里成本/预算读面
 # 匿名可读、/record 可被匿名伪造成本记录污染预算判定。读面收登录（get_current_user），

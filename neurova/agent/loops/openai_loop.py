@@ -22,7 +22,6 @@ from neurova.agent.loops.base import (
     BaseAgentLoop,
     persistModelVisibleAnnouncement,
 )
-from neurova.agent.loops.registry import register_loop
 from neurova.agent.loops.turn_phase import (
     TurnPhase,
     phaseAdvance,

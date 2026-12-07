@@ -54,12 +54,25 @@ _ASIDE_RE = re.compile(r"（[^（）]*）|\([^()]*\)")
 #: 预存红：**已推送或已入库、正文按平台纪律不许改写**的那几笔（短号 → 当时写错的声明）。
 #: 值只用于反证"这条豁免还该在"（`testBaselineEntriesStillPointAtRealMismatches`），
 #: 不参与报告生成。
+#:
+#: 2026-12-07 批次裁定（用户选 A）：这七笔的正文数字比 numstat 少写了文件头/注释行，
+#: 但分支已合入 `origin/main`（合并点 `1c4199317`），改写正文只能 rebase 已推送的历史——
+#: 影响面覆盖他人提交，代价与不可逆点都高于收益（数字偏差本身不影响代码行为）。
+#: 故登记历史豁免，不清洗历史；同一轮把"豁免只许指向已合入提交"落成
+#: `testExemptionsOnlyCoverMergedHistory`，防止豁免表被拿来放过**还改得动**的新错。
 _KNOWN_BAD_COMMITS: dict = {
     # 空表不是"这条判据没在用"：豁免机制本身由 `testBaselineEntriesStillPointAtRealMismatches`
     # 逐条反证，表里留一个已经修好或已经不在仓里的条目，就是下一次真错的隐身衣。
     # 唯一那条 `e87ce9b9` 已在它自己那笔的正文改正后退役（该提交同时被换链重写，
     # 仓里已不存在这一枚），故整条删掉而不是把 sha 改指新提交——豁免要挡的是
     # "写错的正文被放过"，正文已经改对，就没有再挡的对象。
+    "467e898f": "T6 首刀声明生产池 +143/−112，实为 +150/−124（漏计 tokens 模块文件头条数）",
+    "ebdacd03": "T4 第三批声明生产池 +83/−73，实为 +2/−71（把测试档新增误并进生产池）",
+    "a2da9428": "增量门声明生产池 +2/−1，实为 +3/−1（漏计 __all__ 空行）",
+    "5f87d75f": "app 第三刀声明生产池 +71/−1233，实为 +1304/−1233（新模块行数按去头计）",
+    "99f6c21d": "computer-use 收尾声明生产池 +4/−1，实为 +5/−1",
+    "16ab771d": "MetaEvaluator 标注声明生产池 +6/−1，实为 +7/−1",
+    "146574d2": "渠道依赖审计声明生产池 +4/−4，实为 +5/−5",
 }
 
 #: 本档三枚 subprocess 落点（rev-parse / rev-list / commit-tree）都是仓库内 git 查询，
@@ -447,6 +460,29 @@ class TestEveryClaimedNumberIsReal:
             if not _mismatches(short, body):
                 stale.append(f"{short} 今天已经对得上 numstat，不再需要豁免（当时声明：{declared}）")
         assert not stale, "这些豁免该删了：" + "；".join(stale)
+
+    def testExemptionsOnlyCoverMergedHistory(self):
+        """豁免只许指向**已合入 `origin/main`** 的提交：还改得动的错必须改正文，不许登记豁免。
+
+        2026-12-07 裁定（A 方案）：七笔历史错账随分支合入主线，改写正文只能 rebase 已推送
+        历史、影响他人提交，故留豁免。但同一条通道不能被反过来用——若有人把刚写错、尚未
+        推送的提交塞进表里，主格就会放过它（"豁免"变成新的隐身衣）。本格逐条判定：不在
+        `origin/main` 祖先里的一条即红，要求删掉它去改正文，而不是改基线。
+        """
+        probe = subprocess.run(["git", "rev-parse", "--verify", "origin/main"],
+                               cwd=str(REPO), capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", timeout=_GIT_WALL_S)
+        assert probe.returncode == 0, "origin/main 解析不到——无法判定豁免对象是否已入库"
+        leaked = []
+        for short in _KNOWN_BAD_COMMITS:
+            rc = subprocess.run(["git", "merge-base", "--is-ancestor", short, "origin/main"],
+                                cwd=str(REPO), capture_output=True, timeout=_GIT_WALL_S)
+            if rc.returncode != 0:
+                leaked.append(short)
+        assert not leaked, (
+            "这些提交还不在 origin/main 里、正文仍可改，不许登记为豁免（改正文，不是改基线）："
+            + "、".join(leaked)
+        )
 
     def testCorrectClaimPassesTheSameChecker(self, tmp_path):
         """反向配对格：同一棵树造一枚**数字正确**的号，同一套复算必须放行。

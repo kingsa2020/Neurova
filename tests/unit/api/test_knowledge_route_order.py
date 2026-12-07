@@ -111,6 +111,18 @@ _KB_ROUTES = [
     ('/ontology/actions', 'POST'),
     ('/ontology/actions/{action_id}', 'DELETE'),
     ('/ontology/answerability', 'POST'),
+    # 集成分支并入 AH-13 状态计划五端点
+    ('/ontology/state-plans', 'GET'),
+    ('/ontology/state-plans/activate', 'POST'),
+    ('/ontology/state-plans/{fact_id}/adopt', 'POST'),
+    ('/ontology/state-plans/{fact_id}/promote', 'POST'),
+    ('/ontology/state-plans/{fact_id}/reject', 'POST'),
+    # 合并 origin/main 后的主线新增：AH-6 事件读面 + AH-9 知识包四端点
+    ('/ontology/events', 'GET'),
+    ('/ontology/knowledge-pack/export', 'GET'),
+    ('/ontology/knowledge-pack/import', 'POST'),
+    ('/ontology/knowledge-pack/validate', 'POST'),
+    ('/ontology/knowledge-pack/verify', 'GET'),
     ('/ontology/artifacts', 'GET'),
     ('/ontology/artifacts/{sha256}/content', 'GET'),
     ('/ontology/artifacts/{sha256}/verify', 'GET'),

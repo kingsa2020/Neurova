@@ -330,8 +330,8 @@ def _schedule_channel_bootstrap(app_state: AppState):
 
     try:
         asyncio.get_running_loop().create_task(_run())
-    except RuntimeError:
-        pass
+    except RuntimeError as exc:
+        logger.debug("无运行中事件循环，跳过渠道启动任务: %s", exc)
 
 
 def _schedule_mcp_bootstrap(app_state: AppState):

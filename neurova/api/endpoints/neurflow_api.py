@@ -1279,8 +1279,6 @@ async def create_agent(data: Dict[str, Any] = Body(...), admin: Dict[str, Any] =
             raise HTTPException(status_code=400, detail="名称和角色是必填字段")
 
         agent = manager.create_agent(name=name, role=role, config=data.get("config", {}), flow_id=data.get("flow_id"))
-        from starlette.responses import JSONResponse
-
         # 构建响应数据
         agent_data = {
             "id": str(agent.agent_id) if hasattr(agent, "agent_id") else None,
@@ -1390,8 +1388,6 @@ async def create_template(
         storage.save_workflow(
             template, user_id=str(current_user.get("user_id") or "") or None
         )
-        from starlette.responses import JSONResponse
-
         return JSONResponse(content={"template": template.to_dict(), "message": "模板创建成功"}, status_code=201)
     except HTTPException:
         raise
@@ -1447,8 +1443,6 @@ async def instantiate_template(
         storage.save_workflow(
             new_workflow, user_id=str(current_user.get("user_id") or "") or None
         )
-        from starlette.responses import JSONResponse
-
         return JSONResponse(
             content={"workflow": new_workflow.to_dict(), "message": "从模板创建工作流成功"}, status_code=201
         )

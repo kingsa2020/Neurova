@@ -751,16 +751,16 @@ async def rag_evaluate(
                 ordered.append(f"{kid}#{h.get('chunk_index')}")
         return ordered
 
-    judge_fn = None
-    if body.use_judge:
-        raw = _rag_llm_fn(body.agent_id)
-        if raw is not None:
-            def judge_fn(question, expected, context):
-                reply = raw(
-                    f"判断以下回答是否正确回答了问题（只答 true/false）。\n"
-                    f"问题：{question}\n标准答案：{expected}\n检索上下文：{context[:2000]}"
-                )
-                return "true" in reply.lower()
+    raw = _rag_llm_fn(body.agent_id) if body.use_judge else None
+    if raw is None:
+        judge_fn = None
+    else:
+        def judge_fn(question, expected, context):
+            reply = raw(
+                f"判断以下回答是否正确回答了问题（只答 true/false）。\n"
+                f"问题：{question}\n标准答案：{expected}\n检索上下文：{context[:2000]}"
+            )
+            return "true" in reply.lower()
 
     report = await __import__("asyncio").to_thread(
         evaluate_dataset, ds, _retrieve, body.top_k, (1, 3, 5, 10), judge_fn

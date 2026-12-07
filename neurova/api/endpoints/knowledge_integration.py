@@ -16,7 +16,7 @@ import typing
 from neurova.core.logger import get_logger
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from neurova.api.auth import get_current_user_or_service, Depends
+from neurova.api.auth import get_current_user_or_service
 from pydantic import BaseModel, Field
 
 logger = get_logger(__name__)

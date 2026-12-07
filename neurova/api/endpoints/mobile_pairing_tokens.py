@@ -134,5 +134,6 @@ def _verify_ws_token(token: str) -> Optional[Dict[str, str]]:
             return None
 
         return {"user_id": user_id, "pairing_id": pairing_id, "token_epoch": epoch}
-    except Exception:
+    except Exception as exc:
+        logger.debug("WS token 校验失败（fail-closed）: %s", exc)
         return None
