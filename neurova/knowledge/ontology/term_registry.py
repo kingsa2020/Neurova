@@ -765,29 +765,33 @@ class OntologyTermRegistry:
         term = self.term(termId, tenantId=tenantId) or {}
         return list(term.get("required_props") or [])
 
-    def assertedTypesOf(self, agentId: str, subjectKey: str) -> List[str]:
+    def assertedTypesOf(self, agentId: str, subjectKey: str,
+                        tenantId: str = "") -> List[str]:
         """主体被断言过的全部类型：列上那一个 + 所有 `is_a` 事实的客体。
 
         一个 `type_term_id` 列装不下"既是 A 又是 B"，而不相交判定要的正是这个同时性。
         """
         types: List[str] = []
-        single = self.subjectType(subjectKey)
+        single = self.subjectType(subjectKey, tenantId=tenantId)
         if single:
             types.append(single)
         currentClause, currentParams = self._store.currentFactWhere()
+        tenantClause, tenantParams = tenant_sql_where(tenantId)
         with self._store._lock:
             rows = self._store._conn.execute(
                 "SELECT object_term FROM knowledge_facts WHERE agent_id = ?"
-                " AND subject_key = ? AND predicate_term_id = ? AND %s" % currentClause,
-                (agentId, subjectKey, IS_A_PREDICATE, *currentParams)).fetchall()
+                " AND subject_key = ? AND predicate_term_id = ? AND %s AND %s"
+                % (currentClause, tenantClause),
+                (agentId, subjectKey, IS_A_PREDICATE, *currentParams, *tenantParams)).fetchall()
         types.extend(r["object_term"] for r in rows)
         return sorted(set(types))
 
-    def subjectType(self, subjectKey: str) -> Optional[str]:
+    def subjectType(self, subjectKey: str, tenantId: str = "") -> Optional[str]:
+        tenantClause, tenantParams = tenant_sql_where(tenantId)
         with self._store._lock:
             row = self._store._conn.execute(
-                "SELECT type_term_id FROM knowledge_subjects WHERE subject_key = ?",
-                (subjectKey,)).fetchone()
+                "SELECT type_term_id FROM knowledge_subjects WHERE subject_key = ? AND %s"
+                % tenantClause, (subjectKey, *tenantParams)).fetchone()
         return row["type_term_id"] if row and row["type_term_id"] else None
 
     def activeFactsForPredicate(self, agentId: str, subjectKey: str,

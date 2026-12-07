@@ -381,9 +381,16 @@ class KnowledgeAdmissionGate:
         resolveApplied: List[str] = []
         if request.recordKind != NARRATIVE_RECORD_KIND:
             subjectKey, needsReview, resolveApplied = self._resolveSubject(request)
+        planIntent = self._statePlanIntent(request, subjectKey) if subjectKey else False
+        if subjectKey and self._profile != "pack_import":
+            # AH-13：写入触达——主体消解后、内容判重/本体校验前，先把到期计划激活/拒绝。
+            from .state_plan_activation import activateDueStatePlans
+
+            activateDueStatePlans(self._store, request.agentId, request.tenantId,
+                                  subjectKey=subjectKey)
         # 批 D2：租户维度必须随行——硬编码 default 会让非 default 租户的
-        # 同内容折回别人的行（租户隔离穿透）
-        dupe = (
+        # 同内容折回别人的行（租户隔离穿透）。计划意图不参与 content 折回。
+        dupe = None if planIntent else (
             self._store.findFactByContentKey(request.agentId, contentKey, request.tenantId)
             if contentKey
             else None
@@ -463,41 +470,91 @@ class KnowledgeAdmissionGate:
         # AH-11 a0：新行路径的窗口判定（pack_import 跳：导入保留源窗口）
         if self._profile != "pack_import":
             self._rejectNonEffectiveWindow(request)
-        factId = self._store.upsertFact(
-            agentId=request.agentId,
-            subjectKey=subjectKey,
-            predicateTermId=request.predicateTermId,
-            objectTerm=request.objectTerm,
-            content=request.content,
-            relationKind=request.relationKind,
-            qualifier=request.qualifier,
-            sourceTurnId=request.sourceTurnId,
-            contentKey=contentKey,
-            recordKind=request.recordKind,
-            # 时效窗口是调用方声明的，咽喉原样落到两列上——收了不落库等于断点
-            validFrom=request.validFrom,
-            validUntil=request.validUntil,
-            # 源钟同理：调用方声明就落列，缺省 NULL 由裁决侧回退入库钟
-            sourceCreatedAt=request.sourceCreatedAt,
-            sourceModifiedAt=request.sourceModifiedAt,
-            tenantId=request.tenantId,
-            category=request.category,
-            # confidence 留 None：G11 规定它只能由断言聚合得出，咽喉不代填
-        )
+        earlyPlan = None
+        if not planIntent and subjectKey and request.predicateTermId == "has_state":
+            exact = self._store.findFactByTriple(
+                request.agentId, subjectKey, request.predicateTermId,
+                request.objectTerm, request.qualifier or {}, request.tenantId)
+            if exact is not None and str(exact.get("status")) == "planned":
+                from .conflict_judge import temporalConflictWindowMode
+
+                if temporalConflictWindowMode() != "on":
+                    raise ValueError("state_plan_pending_resolve")
+                earlyPlan = exact
+        if earlyPlan is not None:
+            from .knowledge_facts import _now
+            from .state_plan_activation import activateStatePlan
+
+            result = activateStatePlan(
+                self._store, str(earlyPlan["fact_id"]),
+                tenantId=request.tenantId, agentId=request.agentId,
+                now=_now(), early=True,
+                activateFrom=str(request.validFrom or _now()))
+            if str(result.get("status")) != "active":
+                raise ValueError("state_plan_early_activation_failed")
+            return AdmissionReceipt(
+                factId=str(earlyPlan["fact_id"]),
+                subjectKey=subjectKey,
+                pendingSegments=pending,
+                segmentsApplied=["content_identity", "state_plan_activated_early"]
+                                + self._resolutionLabel(),
+                needsHumanReview=needsReview,
+                lineageApplied=lineage is not None,
+                plannedSegments=planned,
+                delegatedSegments=delegated,
+                activityId=str(result.get("activity_id") or ""),
+                verification=self._closeVerification(
+                    str(result.get("activity_id") or "")),
+            )
+        if planIntent:
+            request = replace(request, activityKind="state_plan_created")
+            factId = self._store.insertPlannedFact(
+                request.agentId, subjectKey, request.predicateTermId,
+                request.objectTerm, request.content,
+                tenantId=request.tenantId, validFrom=request.validFrom,
+                validUntil=request.validUntil, qualifier=request.qualifier,
+                sourceTurnId=request.sourceTurnId, category=request.category,
+                sourceCreatedAt=request.sourceCreatedAt,
+                sourceModifiedAt=request.sourceModifiedAt)
+            from neurova.core.metrics import get_metrics
+
+            get_metrics().state_plan_planned_total.inc()
+        else:
+            factId = self._store.upsertFact(
+                agentId=request.agentId,
+                subjectKey=subjectKey,
+                predicateTermId=request.predicateTermId,
+                objectTerm=request.objectTerm,
+                content=request.content,
+                relationKind=request.relationKind,
+                qualifier=request.qualifier,
+                sourceTurnId=request.sourceTurnId,
+                contentKey=contentKey,
+                recordKind=request.recordKind,
+                validFrom=request.validFrom,
+                validUntil=request.validUntil,
+                sourceCreatedAt=request.sourceCreatedAt,
+                sourceModifiedAt=request.sourceModifiedAt,
+                tenantId=request.tenantId,
+                category=request.category,
+            )
         activityId = ""
         if lineage is not None:
             activityId = self._attachLineage(lineage, factId, request, deduped=False)
-        # 事件事实不是规则/冲突裁决的输入：跳过推导与冲突判定，避免每条参与者
-        # 都跑一遍全量规则链（G5 实测 p95 翻倍的主因）。普通事实语义不变。
-        if (request.recordKind != EVENT_RECORD_KIND
-                and self._profile != "pack_import"):
-            applied += self._judgeConflicts(request, auditSink=auditIds)
-        applied += self._applyCredibility(factId)
-        if self._profile != "pack_import":
-            applied += self._supersedeStateTransition(request, subjectKey, factId)
-        if (request.recordKind != EVENT_RECORD_KIND
-                and self._profile != "pack_import"):
-            applied += self._derive(request, subjectKey)
+        if planIntent:
+            applied += ["state_plan_created", "state_transition_deferred"]
+        else:
+            # 事件事实不是规则/冲突裁决的输入：跳过推导与冲突判定，避免每条参与者
+            # 都跑一遍全量规则链（G5 实测 p95 翻倍的主因）。普通事实语义不变。
+            if (request.recordKind != EVENT_RECORD_KIND
+                    and self._profile != "pack_import"):
+                applied += self._judgeConflicts(request, auditSink=auditIds)
+            applied += self._applyCredibility(factId)
+            if self._profile != "pack_import":
+                applied += self._supersedeStateTransition(request, subjectKey, factId)
+            if (request.recordKind != EVENT_RECORD_KIND
+                    and self._profile != "pack_import"):
+                applied += self._derive(request, subjectKey)
         return AdmissionReceipt(
             factId=factId,
             subjectKey=subjectKey,
@@ -529,6 +586,16 @@ class KnowledgeAdmissionGate:
         findings: List[Dict[str, Any]] = []
         if not requests:
             return findings
+        # AH-13：批前先跑一次 agent 级 due sweep；放在 per-item savepoint 外，
+        # 避免某条失败把整批激活/拒绝回滚（指标 overcount 可接受并登记）。
+        try:
+            from .state_plan_activation import activateDueStatePlans
+
+            first = requests[0]
+            if str(first.tenantId or "").strip() and str(first.agentId or "").strip():
+                activateDueStatePlans(self._store, first.agentId, first.tenantId)
+        except Exception as exc:  # noqa: BLE001 - sweep 失败不拖整批写入
+            logger.warning("AH-13 批前计划 sweep 失败: %s", exc)
         # 批量档长在 store 上（提交时机是那条连接的事）；咽喉只是叫它
         with self._store.batchScope() as conn:
             for index, request in enumerate(requests):
@@ -570,6 +637,36 @@ class KnowledgeAdmissionGate:
         from .digest_chain import ActivityDigestChain
 
         return ActivityDigestChain(self._store).closeWrite(activityId)
+
+    def _statePlanMachine(self, subjectKey: str, tenantId: str):
+        """AH-13：主体类型上是否有启用状态机（同租户）。"""
+        from ..ontology.state_machine_registry import StateMachineRegistry
+
+        with self._store._lock:
+            row = self._store._conn.execute(
+                "SELECT type_term_id FROM knowledge_subjects"
+                " WHERE subject_key = ? AND tenant_id = ?",
+                (subjectKey, tenantId)).fetchone()
+        typeTerm = str(row["type_term_id"] or "") if row is not None else ""
+        if not typeTerm:
+            return None
+        return StateMachineRegistry(self._store).get(typeTerm, tenantId=tenantId)
+
+    def _statePlanIntent(self, request: AdmissionRequest, subjectKey: str) -> bool:
+        """未来 has_state + 启用状态机 + D-27 on = 计划行意图。"""
+        if str(request.predicateTermId or "") != "has_state"                 or str(request.recordKind or "") != "triple"                 or self._profile == "pack_import":
+            return False
+        if not str(request.validFrom or "").strip():
+            return False
+        from .conflict_judge import temporalConflictWindowMode
+        from .knowledge_facts import _instant, _now
+
+        if temporalConflictWindowMode() != "on":
+            return False
+        start = str(_instant(request.validFrom) or "")
+        if not start or start <= str(_instant(_now()) or ""):
+            return False
+        return self._statePlanMachine(subjectKey, str(request.tenantId or "default")) is not None
 
     def _supersedeStateTransition(self, request: AdmissionRequest, subjectKey: str,
                                   factId: str) -> List[str]:

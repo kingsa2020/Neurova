@@ -11,6 +11,12 @@ from neurova.cognitive_layers.memory_layer.manager_compat import resolveManagerS
 
 logger = get_logger(__name__)
 _scope_var: ContextVar = ContextVar("memory_isolation_scope", default=None)
+_tenant_var: ContextVar = ContextVar("memory_tenant_scope", default=None)
+
+
+def memoryRequestTenant() -> str:
+    """当前请求租户（ContextVar）；未设置回 default。"""
+    return str(_tenant_var.get() or "default")
 
 
 def clear_memory_request_scope() -> None:
@@ -19,6 +25,7 @@ def clear_memory_request_scope() -> None:
     同步上下文（pytest 单线程/长寿命线程）中 ContextVar 值跨测试/跨任务
     存活——显式设置过作用域的调用方用完必须归还。见 MemoryManager.clear_request_scope。
     """
+    resolveManagerSymbol(globals(), "_tenant_var").set(None)
     resolveManagerSymbol(globals(), "_scope_var").set(None)
 
 
@@ -31,7 +38,9 @@ class MemoryScopeMixin:
         """
         return self._eff_neuser_id(), self._eff_user_id()
 
-    def set_request_scope(self, neuser_id: Optional[str] = None, user_id: Optional[str] = None) -> None:
+    def set_request_scope(self, neuser_id: Optional[str] = None,
+                          user_id: Optional[str] = None,
+                          tenantId: Optional[str] = None) -> None:
         """为当前请求上下文设置隔离作用域 (neuser_id, user_id)。
 
         通过 ContextVar 实现: 值绑定在当前请求的任务/线程上下文中,
@@ -40,6 +49,8 @@ class MemoryScopeMixin:
         上下文中的旧值 (每个请求应显式声明完整作用域)。
         """
         resolveManagerSymbol(globals(), "_scope_var").set((neuser_id or self._neuser_id, user_id or self._user_id))
+        if tenantId is not None:
+            resolveManagerSymbol(globals(), "_tenant_var").set(str(tenantId or ""))
 
     def clear_request_scope(self) -> None:
         """归还未设置态（ContextVar 回到 default=None，作用域回落实例默认）。
@@ -49,15 +60,19 @@ class MemoryScopeMixin:
         （测试/后台任务）用完后必须归还，否则同上下文的后续写入/读取
         全部落在被污染的作用域上。
         """
+        resolveManagerSymbol(globals(), "_tenant_var").set(None)
         resolveManagerSymbol(globals(), "_scope_var").set(None)
 
     @contextmanager
-    def request_scope(self, neuser_id: Optional[str] = None, user_id: Optional[str] = None):
+    def request_scope(self, neuser_id: Optional[str] = None, user_id: Optional[str] = None,
+                      tenantId: Optional[str] = None):
         """with 块内以指定作用域操作记忆, 退出后恢复原作用域。"""
         token = resolveManagerSymbol(globals(), "_scope_var").set((neuser_id or self._neuser_id, user_id or self._user_id))
+        tenantToken = resolveManagerSymbol(globals(), "_tenant_var").set(str(tenantId or "") or None)
         try:
             yield self
         finally:
+            resolveManagerSymbol(globals(), "_tenant_var").reset(tenantToken)
             resolveManagerSymbol(globals(), "_scope_var").reset(token)
 
     def _eff_neuser_id(self) -> str:
@@ -67,6 +82,10 @@ class MemoryScopeMixin:
     def _eff_user_id(self) -> str:
         scope = resolveManagerSymbol(globals(), "_scope_var").get()
         return scope[1] if scope else self._user_id
+
+    def effective_tenant_id(self) -> str:
+        """当前请求租户作用域；未设置回 default（TKG 读/写共用）。"""
+        return str(resolveManagerSymbol(globals(), "_tenant_var").get() or "default")
 
     def effective_user_id(self) -> str:
         """当前请求隔离作用域的 user_id（服务端可信身份，P1-2 修 F：

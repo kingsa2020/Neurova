@@ -326,7 +326,10 @@ def get_memory_manager(agent_id: Optional[str] = None, user: Optional[Dict[str, 
     neuser = (user or {}).get("neuser_id") or "default"
     uid = (user or {}).get("user_id") or "default"
     if hasattr(agent.memory_manager, "set_request_scope"):
-        agent.memory_manager.set_request_scope(neuser_id=neuser, user_id=uid)
+        from neurova.core.tenant_scope import resolve_tenant
+
+        agent.memory_manager.set_request_scope(
+            neuser_id=neuser, user_id=uid, tenantId=resolve_tenant(user))
     else:
         logger.debug("memory_manager 不支持 set_request_scope, 跳过隔离注入")
     # P1-10 残留实装：共享组可见性的读者组解析器接线（组员关系源在 auth 域）

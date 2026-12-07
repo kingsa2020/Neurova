@@ -82,7 +82,8 @@ def buildKnowledgePack(
         raise PackValidationError("external_keys_unsupported")
 
     stats = {"derivedSkipped": 0, "sharedSkipped": 0,
-             "eventsSkipped": 0, "narrativeSkipped": 0}
+             "eventsSkipped": 0, "narrativeSkipped": 0,
+             "hasStateSkipped": 0}
 
     terms = [_termProjection(t) for t in registry.terms(tenantId=tenant)]
 
@@ -116,6 +117,10 @@ def buildKnowledgePack(
             continue
         if str(qualifier.get("shared_from") or ""):
             stats["sharedSkipped"] += 1
+            continue
+        if str(fact.get("predicate_term_id") or "") == "has_state":
+            # AH-13：状态机当前值不随包迁移（importer 显式拒收 has_state）。
+            stats["hasStateSkipped"] += 1
             continue
         row = {
             "subjectLabel": str(fact.get("canonical_label") or ""),

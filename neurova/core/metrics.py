@@ -109,6 +109,19 @@ class _Metrics:
             "neurova_knowledge_pack_bytes_in_max",
             "AH-9 largest accepted knowledge pack request body",
         )
+        self.state_plan_planned_total = Counter(
+            "neurova_state_plan_planned_total",
+            "AH-13 state plan rows created/promoted",
+        )
+        self.state_plan_activated_total = Counter(
+            "neurova_state_plan_activated_total",
+            "AH-13 state plans activated",
+        )
+        self.state_plan_rejected_total = Counter(
+            "neurova_state_plan_rejected_total",
+            "AH-13 state plans rejected by reason category",
+            ["reason"],
+        )
         self.event_abox_triggers_total = Counter(
             "neurova_event_abox_triggers_total",
             "AH-6 event ABox projection triggers by mode",

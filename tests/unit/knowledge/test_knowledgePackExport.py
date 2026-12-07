@@ -114,3 +114,17 @@ def test_exportEndpointAdminDownloadAndCrossTenantAudit(seeded, monkeypatch):
         "SELECT COUNT(*) FROM knowledge_activities"
         " WHERE activity_kind = 'knowledge_pack_export'").fetchone()
     assert rows[0] >= 1, "跨租户导出必须留审计活动"
+
+
+def test_exportSkipsHasStateFacts(seeded):
+    from neurova.knowledge.ontology.knowledge_pack_export import buildKnowledgePack
+
+    store, registry = seeded
+    key = store.resolveSubjectKey(AGENT, "订单M")
+    store.upsertFact(AGENT, key, "has_state", "created", "订单M 状态 created",
+                     tenantId=TENANT)
+    pack, stats = buildKnowledgePack(
+        store, registry, tenantId=TENANT, agentId=AGENT,
+        packId="acme.kb", packVersion="2026.12.1", formatVersion=1)
+    assert "has_state" not in {f["predicate"] for f in pack["facts"]}
+    assert stats["hasStateSkipped"] >= 1

@@ -201,7 +201,7 @@ class ShapeRegistry:
             return None
         if kind == "class":
             classTerm = str(constraint.get("class") or "")
-            objectType = registry.subjectType(subjectKey) if subjectKey else None
+            objectType = registry.subjectType(subjectKey, tenantId=shape["tenant_id"]) if subjectKey else None
             if classTerm and objectType is not None \
                     and not registry.matchesDomain(objectType, [classTerm], tenantId=shape["tenant_id"]):
                 return finding

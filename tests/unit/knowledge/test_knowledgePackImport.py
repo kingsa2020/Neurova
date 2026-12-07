@@ -98,6 +98,19 @@ def test_reimportIsIdempotent(store):
     assert second["factsDeduped"] == 1
 
 
+def test_importRejectsAllHasStateFacts(store):
+    from neurova.knowledge.ontology.knowledge_pack import PackValidationError
+    from neurova.knowledge.ontology.knowledge_pack_import import importKnowledgePack
+
+    stateFact = dict(_FACT, predicate="has_state", object="paid",
+                     content="订单M 状态 paid")
+    with pytest.raises(PackValidationError, match="state_plan_import_unsupported"):
+        importKnowledgePack(
+            store, _pack([stateFact]), targetTenantId="tenant_dst",
+            targetAgentId="agent_dst",
+            tenantMapping={"from": "tenant_src", "to": "tenant_dst"})
+
+
 def test_import_tenantMismatchRequiresMapping(store):
     from neurova.knowledge.ontology.knowledge_pack_import import (
         PackValidationError, importKnowledgePack,

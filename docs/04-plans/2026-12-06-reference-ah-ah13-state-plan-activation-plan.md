@@ -454,3 +454,58 @@ activate/reject（无平台能力前）；不把自由文本写进指标 label�
   `data/knowledge/knowledge_facts.pre_v64.20261206.db`（13,627,392 B）、
   `[ERROR]` 0、health 200、`user_version=64`、两索引在册；
   `POST /api/v1/knowledge/search` asOf 200。
+
+
+## 13. 批 2+3 实施记录（2026-12-07，提交 `1e1dddb8d`，本地 main 未推）
+
+- **store 单点**（`knowledge_facts.py`）：`findFactByTriple`/`findPlannedSlot`/
+  `findLegacyFutureSlot`、`insertPlannedFact`（planned 初始状态、同槽/精确目标/
+  legacy 预检、唯一冲突映射 `StatePlanError`）、`activeStateRows`/
+  `currentStateFacts`、`transitionStatePlan`（CAS + 版本 + activity，batchScope）。
+- **admission**：主体消解后判 plan intent（has_state+未来+启用机器+D-27 on），
+  写触达先跑 subject 级 due sweep；plan 分支校验后 `insertPlannedFact` 并跳过
+  冲突/推导/旧值 supersede；非未来精确命中 planned 走提前激活；批前 agent 级 sweep。
+- **activation 模块/端点**：`activateDueStatePlans`（due 窗口、锁内重校验/CAS/
+  supersede、conflict skipped、指标）、`rejectStatePlan`、`promoteStatePlan`、
+  `adoptOverdueStatePlan`；新增
+  `GET /ontology/state-plans`、`POST .../activate|reject|promote|adopt`。
+- **pack**：import 拒所有 has_state；export 跳过 has_state 并计
+  `hasStateSkipped`；activity 闭集增四项；state_plan 指标落 core/metrics。
+
+红→绿：`test_statePlanActivation.py` 5 failed → **15 passed**（计划创建/同槽/
+due 激活/reject/promote/early/adopt/端点/off 矩阵）；相邻面 81 passed；
+大回归 120 passed，唯一失败 `test_contentKeyFoldNonActiveRaises` 为既有
+顺序相关项（单文件/与计划测试两文件跑均绿，见 §6 A/B 待复核）。
+
+live-verify（9599 临时根，D-27 on）：播种 Order/状态机/主体后
+`POST /ontology/facts/bulk` 当前 created 200、未来 paid 200；DB
+`created=active`、`paid=planned/planned`；未到期 activate 返回空；把 due 调到过去后
+activate 200 → paid `active/activated`、created `superseded`、
+`conflict_judgement=skipped_state_plan_activation`；`/metrics` planned=1、
+activated=1；再建未来 shipped → reject 200（retracted/rejected）、list 两项可见。
+临时根已删除。
+
+
+## 14. 批 4 实施记录（2026-12-07，提交 `d7c2298f6`，本地 main 未推）
+
+- `manager_scope` 增请求级 `_tenant_var`/`memoryRequestTenant()`；
+  `set_request_scope(tenantId=...)`/`clear`/`request_scope` 同步重置；
+  `get_memory_manager` 与 `api/deps` 从登录态注入租户。
+- `TKGModule`：`_tenantId()` 读请求 ContextVar；`add_fact` 传
+  `AdmissionRequest(tenantId, strictTenant=True)`；`_allActiveRows`/
+  `_retractedCount`/`_entityKeys`/`query_facts`/`get_stats` 全带 tenant/agent；
+  `detect_conflicts` 传 tenant 并 `effectiveOnly=True`。
+- `KnowledgeConflictJudge.detect` 增 `effectiveOnly`（默认 False，分组前过滤）；
+  `_record` 保持原有后过滤与 skip 审计。
+- `subjectType/assertedTypesOf` 增 tenant 参数；validation/shapes 显式传；
+  MCP compute/asOf 经 `factsBitemporal` 已排除 planned。
+
+红→绿：`test_tkg_tenant_scope.py` 2 passed；TKG/冲突/状态机/计划/包
+87 passed；API inventory 守卫 26 passed。
+
+live-verify：生产 9527（批 4 工作树）——
+- admin/default 调 `POST /api/v1/memory/tkg/facts` 写 `TKGtenantA` 200，
+  `POST /tkg/query` 返回 1 条；
+- 手工签 tenant_b admin JWT 查同一实体 → `count=0`；
+- tenant_b 写 `TKGtenantB` 200，default 再查 → `count=0`；
+- 两条冒烟事实已从生产库清理；`[ERROR]` 0。

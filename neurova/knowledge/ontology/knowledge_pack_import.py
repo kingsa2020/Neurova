@@ -96,6 +96,9 @@ def precheckPack(store: Any, pack: Dict[str, Any], *, targetTenantId: str,
     pendingTriples = set()
     pendingContents = set()
     for fact in pack.get("facts") or []:
+        if str(fact.get("predicate") or "") == "has_state":
+            # pack_import 无状态机校验/supersede；任何 has_state 都不得静默落 active。
+            raise PackValidationError("state_plan_import_unsupported")
         subjectLabel = str(fact.get("subjectLabel") or "")
         subjectKeys = subjectsByLabel.get(subjectLabel) or []
         from neurova.knowledge.foundation.knowledge_facts import KnowledgeFactStore

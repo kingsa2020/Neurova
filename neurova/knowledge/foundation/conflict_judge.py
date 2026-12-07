@@ -41,7 +41,8 @@ class KnowledgeConflictJudge:
     # ── 分类 ──────────────────────────────────────────────────
 
     def detect(self, subjectLabel: str, predicateTermId: str,
-               tenantId: str = "default") -> List[Dict[str, Any]]:
+               tenantId: str = "default",
+               effectiveOnly: bool = False) -> List[Dict[str, Any]]:
         """在同一 (主体, 谓词) 上找分歧；叙述记录（条目正文）另按条目划范围。
 
         分歧的前提是"两条说法在说同一件事"。三元组里"同一件事"就是消解后的主体；
@@ -52,7 +53,13 @@ class KnowledgeConflictJudge:
         同一条目改了正文仍走这里——新说法取代旧说法，账上留痕（019b-2 判据）。
         """
         groups: Dict[Any, List[Dict[str, Any]]] = {}
-        for fact in self._store.candidateFactsForConflict(subjectLabel, predicateTermId, tenantId):
+        candidates = self._store.candidateFactsForConflict(
+            subjectLabel, predicateTermId, tenantId)
+        if effectiveOnly:
+            effective = set(self._store.effectiveFactIds(
+                [str(f["fact_id"]) for f in candidates], tenantId=tenantId))
+            candidates = [f for f in candidates if str(f["fact_id"]) in effective]
+        for fact in candidates:
             if _derivedBy(fact):
                 # 推导结论不是"同一 slot 的竞争主张"，而是同一条规则对同一主体给出的
                 # 多条后件实例。让它们互相取代，传递闭包会自己裁掉自己：甲→丁 顶掉

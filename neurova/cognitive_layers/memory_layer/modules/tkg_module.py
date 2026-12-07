@@ -66,6 +66,14 @@ class TKGModule:
         """默认域。manager 委托时经 `agentId` 显式传入；缺省用 default。"""
         return getattr(self, "_agent_id", "") or "default"
 
+    def _tenantId(self) -> str:
+        """请求级租户（ContextVar，见 manager_scope）；缺省 default。"""
+        from neurova.cognitive_layers.memory_layer.manager_scope import (
+            memoryRequestTenant,
+        )
+
+        return memoryRequestTenant()
+
     def bindAgent(self, agentId: str) -> None:
         """绑定事实域：一个 MemoryManager 实例只服务一个 agent。"""
         self._agent_id = str(agentId or "") or "default"
@@ -81,6 +89,7 @@ class TKGModule:
         valid_from: Optional[str] = None,
         valid_until: Optional[str] = None,
         agentId: str = "",
+        tenantId: str = "",
         mediumRef: str = "",
         statementText: str = "",
     ) -> str:
@@ -100,6 +109,8 @@ class TKGModule:
         gate = productionAdmissionGate(self._store(), toolVersion="tkg-module")
         receipt = gate.admit(AdmissionRequest(
             agentId=domain,
+            tenantId=tenantId or self._tenantId(),
+            strictTenant=True,
             subjectLabel=str(subject),
             predicateTermId=str(predicate),
             objectTerm=str(obj),
@@ -157,15 +168,21 @@ class TKGModule:
         from neurova.knowledge.ontology.term_registry import OntologyTermRegistry
 
         store = self._store()
+        tenant = self._tenantId()
         judge = KnowledgeConflictJudge(store, OntologyTermRegistry(store))
         contested = {
             member
-            for conflict in judge.detect(subjectLabel=subject, predicateTermId=predicate)
+            for conflict in judge.detect(
+                subjectLabel=subject, predicateTermId=predicate,
+                tenantId=tenant, effectiveOnly=True)
             for member in conflict["member_fact_ids"]
         }
+        effective = set(store.effectiveFactIds(list(contested), tenantId=tenant))
         return [
-            store._hydrate(fact) for fact in store.candidateFactsForConflict(subject, predicate)
-            if fact["fact_id"] in contested and fact["object_term"] != obj
+            store._hydrate(fact) for fact in store.candidateFactsForConflict(
+                subject, predicate, tenantId=tenant)
+            if fact["fact_id"] in contested and fact["fact_id"] in effective
+            and fact["object_term"] != obj
         ]
 
     def get_entities(self, limit: int = 100) -> List[str]:
@@ -214,7 +231,9 @@ class TKGModule:
     def _allActiveRows(self) -> List[Dict[str, Any]]:
         from neurova.knowledge.derivation_citation import filterConditionClassFacts
 
-        rows = [f for f in self._store().searchableFacts() if f["record_kind"] == "triple"]
+        rows = [f for f in self._store().searchableFacts(
+            self._agentId(), tenantId=self._tenantId())
+                if f["record_kind"] == "triple"]
         for fact in rows:
             fact.setdefault("lineage_id", fact["fact_id"])
         return filterConditionClassFacts(rows, self._store())[0]
@@ -222,9 +241,13 @@ class TKGModule:
     def _retractedCount(self) -> int:
         store = self._store()
         with store._lock:
+            from neurova.core.tenant_scope import tenant_sql_where
+
+            clause, params = tenant_sql_where(self._tenantId())
             return int(store._conn.execute(
                 "SELECT COUNT(*) FROM knowledge_facts"
-                " WHERE status = 'retracted' AND record_kind != 'event'").fetchone()[0])
+                " WHERE status = 'retracted' AND record_kind != 'event' AND %s" % clause,
+                params).fetchone()[0])
 
     def _activeRows(self, subject: Optional[str]) -> List[Dict[str, Any]]:
         if not subject:
@@ -242,14 +265,19 @@ class TKGModule:
         from neurova.knowledge.foundation.knowledge_facts import normalizeLabel
 
         normalized = normalizeLabel(str(entity or ""))
-        keys = {s["subject_key"] for s in store.listSubjects(self._agentId())
+        keys = {s["subject_key"] for s in store.listSubjects(
+            self._agentId(), tenantId=self._tenantId())
                 if s["normalized_label"] == normalized}
         if keys:
             return keys
         with store._lock:
+            from neurova.core.tenant_scope import tenant_sql_where
+
+            clause, params = tenant_sql_where(self._tenantId())
             rows = store._conn.execute(
-                "SELECT subject_key FROM knowledge_subjects WHERE normalized_label = ?",
-                (normalized,)).fetchall()
+                "SELECT subject_key FROM knowledge_subjects"
+                " WHERE normalized_label = ? AND %s" % clause,
+                (normalized, *params)).fetchall()
         return {r["subject_key"] for r in rows}
 
     def _labelOf(self, subjectKey: str) -> str:

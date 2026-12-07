@@ -12,6 +12,9 @@ from typing import Any, Dict, List, Optional
 
 ACTIVITY_KINDS: tuple = (
     "admit", "normalize", "extract", "resolve", "adjudicate", "import", "derive", "retract",
+    # AH-13 状态计划生命周期
+    "state_plan_created", "state_plan_activated", "state_plan_rejected",
+    "state_plan_promoted",
 )
 ACTOR_TYPES: tuple = ("agent", "user", "pipeline", "importer")
 

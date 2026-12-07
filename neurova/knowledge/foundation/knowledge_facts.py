@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from neurova.core.logger import get_logger
-from neurova.core.tenant_scope import resolve_tenant, tenant_sql_where
+from neurova.core.tenant_scope import requireTenant, resolve_tenant, tenant_sql_where
 from neurova.core.time_utils import nowIso as _now
 
 from .credibility import ConfidenceAggregator
@@ -26,6 +26,15 @@ from .narratives import FOUNDATION_DB_NAME
 from .storage_fence import PRODUCTION_STORAGE_DIR, assertNotUnderProductionStorage
 
 logger = get_logger(__name__)
+
+
+class StatePlanError(ValueError):
+    """AH-13 计划行写入/生命周期错误（带稳定 code，端点映射 4xx）。"""
+
+    def __init__(self, code: str, message: str = "", factId: str = "") -> None:
+        self.code = str(code)
+        self.factId = str(factId or "")
+        super().__init__(message or self.code)
 
 # 置信度聚合只有一处算法源；store 在输入变化处回算，避免派生列腐烂
 _AGGREGATOR = ConfidenceAggregator()
@@ -1137,6 +1146,8 @@ class KnowledgeFactStore:
         category: str = "",
         sourceCreatedAt: Optional[str] = None,
         sourceModifiedAt: Optional[str] = None,
+        initialStatus: str = "active",
+        skipContentDedupe: bool = False,
     ) -> str:
         """三元组身份（根因语义卡 A）：同 (主体, 谓词, 客体, 限定) 返回同一 fact_id；
         同 content_key 只有在三元组也一致时才折回，三元组不同必新建行。
@@ -1149,13 +1160,15 @@ class KnowledgeFactStore:
         `conflict_judge` 的 temporal 分类与 `expireDueFacts()` 双双没有输入。
         调用方声明过窗口就补进已存在的行（只补 NULL，不覆盖既有窗口）。
         """
+        if initialStatus not in ("active", "planned"):
+            raise ValueError("initialStatus 只允许 active/planned: %r" % initialStatus)
         windowFrom = _instant(validFrom)
         windowUntil = _instant(validUntil)
         tenant = str(tenantId or "default")
         tenantClause, tenantParams = tenant_sql_where(tenant)
         qualifier = qualifier or {}
         qualifierHash = self.qualifierHashOf(qualifier)
-        if contentKey:
+        if contentKey and not skipContentDedupe:
             existing = self.findFactByContentKey(agentId, contentKey, tenant)
             if existing:
                 sameTriple = self.factSameTriple(
@@ -1203,15 +1216,17 @@ class KnowledgeFactStore:
                     " predicate_term_id, object_term, relation_kind, content, content_key,"
                     " qualifier_hash, qualifier_json, confidence, source_turn_id, recorded_at,"
                     " record_kind, valid_from, valid_until, category,"
-                    " source_created_at, source_modified_at)"
-                    " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    " source_created_at, source_modified_at, status, state_plan_status)"
+                    " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (factId, agentId, tenant, subjectKey, predicateTermId, objectTerm, relationKind,
                      content, contentKey, qualifierHash,
                      json.dumps(qualifier, ensure_ascii=False), confidence, sourceTurnId,
                      _instant(recordedAt) if recordedAt else _now(), recordKind,
                      windowFrom, windowUntil, str(category or "").strip(),
                      _instant(sourceCreatedAt) if sourceCreatedAt else None,
-                     _instant(sourceModifiedAt) if sourceModifiedAt else None),
+                     _instant(sourceModifiedAt) if sourceModifiedAt else None,
+                     initialStatus,
+                     "planned" if initialStatus == "planned" else ""),
                 )
             except sqlite3.IntegrityError:
                 # 三元组唯一索引挡住竞态双写：改读先到的那一行，**不按 content_key**
@@ -1227,6 +1242,162 @@ class KnowledgeFactStore:
                 return winner["fact_id"]
             self._recordVersionLocked(factId, "create", operator=sourceTurnId)
             return factId
+
+    def findFactByTriple(self, agentId: str, subjectKey: str,
+                         predicateTermId: str, objectTerm: str,
+                         qualifier=None, tenantId: str = "default"):
+        """按精确三元组读一行（含所有 status；AH-13 预检用）。"""
+        tenant = str(tenantId or "default")
+        tenantClause, tenantParams = tenant_sql_where(tenant)
+        qhash = self.qualifierHashOf(qualifier or {})
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM knowledge_facts WHERE agent_id = ? AND %s"
+                " AND subject_key = ? AND predicate_term_id = ? AND object_term = ?"
+                " AND qualifier_hash = ?" % tenantClause,
+                (agentId, *tenantParams, subjectKey, predicateTermId,
+                 objectTerm, qhash)).fetchone()
+        return self._hydrate(row) if row is not None else None
+
+    def findPlannedSlot(self, agentId: str, subjectKey: str,
+                        predicateTermId: str, tenantId: str = "default"):
+        """同槽（tenant+agent+subject+predicate）现有 planned 行。"""
+        tenantClause, tenantParams = tenant_sql_where(str(tenantId or "default"))
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM knowledge_facts WHERE agent_id = ? AND %s"
+                " AND subject_key = ? AND predicate_term_id = ? AND status = 'planned'"
+                " ORDER BY recorded_at, rowid LIMIT 1" % tenantClause,
+                (agentId, *tenantParams, subjectKey, predicateTermId)).fetchone()
+        return self._hydrate(row) if row is not None else None
+
+    def findLegacyFutureSlot(self, agentId: str, subjectKey: str,
+                             predicateTermId: str, tenantId: str = "default"):
+        """K1 遗留：同槽 active + valid_from>now（无 plan 标记）。"""
+        tenantClause, tenantParams = tenant_sql_where(str(tenantId or "default"))
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM knowledge_facts WHERE agent_id = ? AND %s"
+                " AND subject_key = ? AND predicate_term_id = ? AND status = 'active'"
+                " AND valid_from IS NOT NULL AND valid_from > ?"
+                " ORDER BY recorded_at, rowid LIMIT 1" % tenantClause,
+                (agentId, *tenantParams, subjectKey, predicateTermId, _now())).fetchone()
+        return self._hydrate(row) if row is not None else None
+
+    def insertPlannedFact(self, agentId: str, subjectKey: str,
+                          predicateTermId: str, objectTerm: str, content: str,
+                          *, tenantId: str, validFrom: str,
+                          validUntil=None, qualifier=None,
+                          sourceTurnId: str = "", category: str = "",
+                          sourceCreatedAt=None, sourceModifiedAt=None) -> str:
+        """AH-13：校验后的计划行单点（status='planned'，不折回 active/content）。"""
+        exact = self.findFactByTriple(agentId, subjectKey, predicateTermId,
+                                      objectTerm, qualifier, tenantId)
+        if exact is not None:
+            if exact.get("status") == "planned":
+                return str(exact["fact_id"])
+            raise StatePlanError(
+                "state_plan_target_not_replannable",
+                "目标三元组已存在（status=%r），不能再计划" % exact.get("status"),
+                factId=str(exact.get("fact_id") or ""))
+        slot = self.findPlannedSlot(agentId, subjectKey, predicateTermId, tenantId)
+        if slot is not None:
+            raise StatePlanError(
+                "state_plan_already_pending", "同槽已有计划行",
+                factId=str(slot.get("fact_id") or ""))
+        legacy = self.findLegacyFutureSlot(agentId, subjectKey, predicateTermId, tenantId)
+        if legacy is not None:
+            raise StatePlanError(
+                "state_plan_target_legacy_pending", "同槽已有 K1 未来 active 行",
+                factId=str(legacy.get("fact_id") or ""))
+        try:
+            factId = self.upsertFact(
+                agentId, subjectKey, predicateTermId, objectTerm, content,
+                relationKind="literal", qualifier=qualifier,
+                sourceTurnId=sourceTurnId, validFrom=validFrom,
+                validUntil=validUntil, tenantId=tenantId, category=category,
+                sourceCreatedAt=sourceCreatedAt, sourceModifiedAt=sourceModifiedAt,
+                initialStatus="planned", skipContentDedupe=True)
+        except sqlite3.IntegrityError as exc:
+            slot = self.findPlannedSlot(agentId, subjectKey, predicateTermId, tenantId)
+            if slot is not None:
+                raise StatePlanError(
+                    "state_plan_slot_raced", "同槽计划并发",
+                    factId=str(slot.get("fact_id") or "")) from exc
+            raise
+        row = self.fact(factId)
+        if row is None or str(row.get("status") or "") != "planned":
+            raise StatePlanError(
+                "state_plan_target_raced", "计划插入竞态命中非 planned 行",
+                factId=factId)
+        return factId
+
+    def activeStateRows(self, agentId: str, tenantId: str, subjectKey: str,
+                        predicateTermId: str = "has_state"):
+        """激活清理用：同槽所有 active has_state（含 K1 future，不含 planned）。"""
+        tenant = requireTenant(tenantId)
+        tenantClause, tenantParams = tenant_sql_where(tenant)
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM knowledge_facts WHERE agent_id = ? AND %s"
+                " AND subject_key = ? AND predicate_term_id = ? AND status = 'active'"
+                " ORDER BY recorded_at, rowid" % tenantClause,
+                (agentId, *tenantParams, subjectKey, predicateTermId)).fetchall()
+        return [self._hydrate(r) for r in rows]
+
+    def currentStateFacts(self, agentId: str, tenantId: str, subjectKey: str,
+                          predicateTermId: str = "has_state"):
+        """重校验用：同槽 currentFactWhere 的 active 行（排除 planned/rejected）。"""
+        tenant = requireTenant(tenantId)
+        tenantClause, tenantParams = tenant_sql_where(tenant)
+        currentClause, currentParams = self.currentFactWhere()
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM knowledge_facts WHERE agent_id = ? AND %s"
+                " AND subject_key = ? AND predicate_term_id = ? AND %s"
+                " ORDER BY recorded_at DESC, rowid DESC"
+                % (tenantClause, currentClause),
+                (agentId, *tenantParams, subjectKey, predicateTermId,
+                 *currentParams)).fetchall()
+        return [self._hydrate(r) for r in rows]
+
+    def transitionStatePlan(self, factId: str, *, tenantId: str, agentId: str,
+                            expectedStatus: str, newStatus: str, planStatus: str,
+                            reason: str = "", activatedAt: str = "",
+                            validFrom=None, activityKind: str = ""):
+        """计划生命周期 CAS + 版本 + 活动（batchScope 内单事务）。"""
+        tenant = requireTenant(tenantId)
+        with self.batchScope() as conn:
+            row = conn.execute(
+                "SELECT * FROM knowledge_facts WHERE fact_id = ? AND tenant_id = ?"
+                " AND agent_id = ?", (factId, tenant, agentId)).fetchone()
+            if row is None:
+                raise StatePlanError("state_plan_not_found", "计划行不存在")
+            retractedAt = _now() if planStatus == "rejected" else None
+            cursor = conn.execute(
+                "UPDATE knowledge_facts SET status = ?, state_plan_status = ?,"
+                " state_plan_reason = ?, state_plan_activated_at = ?,"
+                " valid_from = COALESCE(?, valid_from),"
+                " retracted_at = CASE WHEN ? IS NULL THEN retracted_at ELSE ? END"
+                " WHERE fact_id = ? AND tenant_id = ? AND agent_id = ?"
+                " AND status = ? AND state_plan_status = ?",
+                (newStatus, planStatus, reason, activatedAt,
+                 _instant(validFrom) if validFrom else None,
+                 retractedAt, retractedAt,
+                 factId, tenant, agentId, expectedStatus,
+                 "planned" if expectedStatus == "planned" else ""))
+            if cursor.rowcount != 1:
+                raise StatePlanError("state_plan_not_pending", "计划状态已变化")
+            self._recordVersionLocked(factId, "state_plan_%s" % planStatus,
+                                      reason=reason)
+            activityId = self.insertActivity(
+                activityKind or ("state_plan_%s" % planStatus),
+                inputs={"fact_id": factId, "from_status": expectedStatus,
+                        "to_status": newStatus, "reason": reason},
+                basis="ah13-state-plan", toolVersion="ah13",
+                tenantId=tenant)
+        return {"fact_id": factId, "status": newStatus,
+                "state_plan_status": planStatus, "activity_id": activityId}
 
     def backfillSourceClock(self, factId: str,
                              sourceCreatedAt: Optional[str],

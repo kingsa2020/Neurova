@@ -73,7 +73,7 @@ class OntologyValidationReport:
                 out.extend(self._shapes.evaluateForRequest(request, subjectKey, registry))
             return out
 
-        subjectType = registry.subjectType(subjectKey)
+        subjectType = registry.subjectType(subjectKey, tenantId=tenantId)
         if subjectType is None:
             out.append(self._finding("unregistered", "domain",
                                      "主体 %s 未挂类型，定义域无法校验" % subjectKey, predicate))
@@ -102,7 +102,7 @@ class OntologyValidationReport:
 
         # 父子一致性：主体类型的**祖先链**每一环都还得在表里。悬空边只能来自存量或手工
         # 改库（register 已挡新登记），链成环同理——不追就会被 isSubtypeOf 无限绕。
-        for declared in registry.assertedTypesOf(agentId, subjectKey):
+        for declared in registry.assertedTypesOf(agentId, subjectKey, tenantId=tenantId):
             chain: List[str] = []
             cursor = registry.term(declared, tenantId=tenantId)
             while cursor and cursor.get("parent_term_id"):
@@ -124,7 +124,7 @@ class OntologyValidationReport:
 
         # 不相交：同一主体被断言成两个互斥类型。判定看 is_a 断言集而不是那一列，
         # 因为"同时是 A 与 B"本来就写不进单列。
-        declaredTypes = registry.assertedTypesOf(agentId, subjectKey)
+        declaredTypes = registry.assertedTypesOf(agentId, subjectKey, tenantId=tenantId)
         for index, left in enumerate(declaredTypes):
             for right in declaredTypes[index + 1:]:
                 if right in registry.disjointWith(left, tenantId=tenantId) \
@@ -249,6 +249,10 @@ class OntologyValidationReport:
         machine = StateMachineRegistry(store).get(typeTerm, tenantId=tenantId)
         return machine is not None and bool(machine.get("enabled"))
 
+    def stateTransitionFindings(self, request, subjectKey, tenantId):
+        """AH-13 公共入口：写入与计划激活共用同一迁移/guard 求值。"""
+        return self._stateTransitionFindings(request, subjectKey, self._registry, tenantId)
+
     def _stateTransitionFindings(self, request, subjectKey, registry, tenantId):
         """状态机迁移约束求值（W3 判据单点）：无状态机 term 恒空（零漂移）。"""
         store = getattr(registry, "_store", None)
@@ -274,10 +278,12 @@ class OntologyValidationReport:
                 "violation", "stateTransition",
                 "%r 不在状态机 %s 的 states 闭集内" % (newState, typeTerm),
                 request.predicateTermId, subjectKey=subjectKey)]
+        excludeFactId = str(getattr(request, "excludeFactId", "") or "")
         facts = [f for f in registry.activeFactsForPredicate(
             request.agentId or "default", subjectKey, request.predicateTermId,
             tenantId=tenantId)
-            if f.get("subject_key") == subjectKey]
+            if f.get("subject_key") == subjectKey
+            and str(f.get("fact_id") or "") != excludeFactId]
         current = str(facts[0]["object_term"]) if facts else ""
         transitions = machine.get("transitions") or []
         if not current:
