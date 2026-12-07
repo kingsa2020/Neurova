@@ -1,0 +1,10 @@
+{
+  "target": "neurova/builtin_tools.py",
+  "history": [
+    {
+      "phase": "T6 第二刀：参数 schema 字典迁出 builtin_tool_schema_catalog",
+      "date": "2026-12-07",
+      "lines": 664
+    }
+  ]
+}
