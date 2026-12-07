@@ -12,7 +12,7 @@ from typing import Any, Collection, Dict, List, Optional, Tuple
 
 EXTRACTION_CONTRACT_VERSION = "v2"
 
-_ENTITY_KEYS = frozenset({"label", "type", "description", "references"})
+_ENTITY_KEYS = frozenset({"label", "type", "description", "references", "role"})
 _RELATION_KEYS = frozenset({"source", "target", "type", "qualifier", "references"})
 
 
@@ -87,6 +87,12 @@ def _qualifier(value: Any, *, path: str, limits: ExtractionLimits,
     return dict(value)
 
 
+def _roleOf(item: Dict[str, Any]) -> str:
+    """实体角色归一：actor|location|other；缺失/非法归 other（不臆测）。"""
+    role = str(item.get("role") or "").strip().lower()
+    return role if role in ("actor", "location", "other") else "other"
+
+
 def validateExtractionPayload(
     raw: Any,
     *,
@@ -152,6 +158,7 @@ def validateExtractionPayload(
         entities.append({
             "label": label,
             "type": kind,
+            "role": _roleOf(item),
             "description": description,
             "references": _refs(item.get("references"), path=path + ".references",
                                 itemCount=contentItemCount, result=result),

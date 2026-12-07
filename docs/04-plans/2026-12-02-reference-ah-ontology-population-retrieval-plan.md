@@ -1662,9 +1662,9 @@ D-AH9=B（知识包立项，扩 domain pack——**须单独立项立项文档**
 
 ### 14.5 2026-12-05 进度复评与后续计划
 
-**总判**：计划内十一卡中 **7 张已实施**（AH-1/1b/2/3/4a/4b/5），条件卡已全部拍板（AH-6=B、AH-7 复评改判、AH-8=A、AH-9=B），附加卡 **AH-11（冲突裁决时效窄修）已冻结 v14 并完成 K1 第一切片**，**AH-12（时序改写查询面）挂起**，**AH-13（K2 计划行载体/激活重校验）待立项**。剩余工作集中在"AH-11 K1 收尾 → AH-6/9 立项评审 → AH-13"三件，加技术债小批。
+**总判（2026-12-07）**：计划内十一卡 + AH-11/13 附加卡已全部实施或按拍板处置——AH-1/1b/2/3/4a/4b/5 已实施；**AH-6 E1–E3、AH-9 P1–P4 已收官**（D-24 于 2026-12-06 翻默认 on）；**AH-11 K1 已冻结 v14 并完成 S1–S5**；**AH-13 v4 批 1–4 已实施**；**AH-12 挂起、AH-7 挂起、AH-8 不立项**。剩余为推送、受保护测试子集登记与 §14.5 技术债小批。
 
-**各卡状态（2026-12-05）**
+**各卡状态（2026-12-07）**
 
 | 卡 | 状态 | 证据 |
 |---|---|---|
@@ -1672,27 +1672,22 @@ D-AH9=B（知识包立项，扩 domain pack——**须单独立项立项文档**
 | AH-2/AH-3 | ✅ 已实施 | `79489f727`；契约 V2/数字接地/source_span 水合 |
 | AH-4a/AH-4b | ✅ 已实施（D-22 shadow） | `295ef9b56`/`a16fc4f35`；分片 IO 原子件+本体薄壳/语义锚点解析器+事实腿 |
 | AH-5 | ✅ 已实施（D-23 shadow） | `9eabce391`；反向/兄弟事实+v60 索引 |
-| AH-6-B | 📄 立项文档合并 v3 待评审 | `f5cc2836a`（AH-6+AH-9 合并文档） |
-| AH-9-B | 📄 同上 | 同上；P3 依赖 AH-6 E1 |
+| AH-6-B | ✅ E1–E3 实施完毕（D-24 默认 on，2026-12-06 翻 on） | v6 三轮评审返工；E1 `36647beb3`、E2 `4588307bf`、E2b `e4a3c469f`、E3 `1e12b1599`；全量 2639/2（基线 v60 夹具+benchmark flake 已 `f1bf6a3c5` 修）；9587 非 default 租户活验 |
+| AH-9-B | ✅ P1–P4 已实施 | v6 三轮评审返工；P1 `a6a631e78`、P2 `f21808152`、P3 `2b2380b33`、P4 D-25 三态/指标/dropScope `b2c1670be`（红 7→绿；触达面 74 绿；9590 三档/9527 活验见本卡 §3.12） |
 | AH-7 | ⏸ 挂起（复评改判） | 读数 `71561f64a`：四组 spread 0/0.100/0.083/0.056/0.208，驱动为查询风格非类型；改判 `96698a4ad` |
 | AH-8 | ⛔ 不立项（A） | `96698a4ad` |
 | AH-10 | ✅（并入 P0） | `c6a35b4db` |
-| **AH-11（附加）** | 🔄 K1 实施中（v14 冻结） | `8a087e1a8` v14；`ed99a4d6b` 第一切片（effectiveFactIds/record 过滤/a0/D-27）；5 红→5 绿，受动面 168 passed |
+| **AH-11（附加）** | ✅ K1 实施完毕（v14 冻结） | `8a087e1a8` v14；`948b54b29` 迁入 main（S1/S2/S3）；`6ec72d289` S4a；`4a779f10f` S4b；`403e6fb93` S5；真后端活验见 §14.6 |
 | AH-12（附加） | ⏸ 挂起 | `96698a4ad`/v14 §7；触发=owner 书面需求；D-26 保留 |
-| AH-13（建议） | ⏳ 待立项 | K2：计划行载体/激活重校验/拒绝操作/tkg 读面口径 |
+| AH-13（建议） | ✅ v4 批 1–4 已实施（v64/读面 `42e5b6b52`；计划创建/激活/reject/list/promote/adopt `1e1dddb8d`；TKG/subject 租户 `d7c2298f6`；待推送） | K2：计划行载体/激活重校验/拒绝操作/tkg 读面口径；三轮三路评审后 v4；`2026-12-06-reference-ah-ah13-state-plan-activation-plan.md` §12–14 |
 
 **后续计划（按依赖排序）**
 
-1. **AH-11 K1 收尾（进行中）**：剩余四切片按顺序——
-   S2 状态机：`_supersedeStateTransition` 对 `has_state` future 新状态 defer（不 supersede、segment+审计）；过期/非 active 走 a0 既有拒绝；
-   S3 newest 口径：`term_registry.activeFactsForPredicate`/`currentState`/`action_runtime` 三处 `ORDER BY recorded_at DESC, rowid DESC`（#11/#15 红格）；
-   S4 审计/指标/回执：`core/metrics` 跳过计数、activity+`AdmissionReceipt.auditIds`、2D `segments_applied/audit_ids/reason`、action `state_change.reason/segments`、前端类型/详情面板（含 11 语言）；
-   S5 收口：D-27 名册（`defaultOffFlags`+`TICKET_FLAG_IDS` 13→14+§8.1+文案）、全量 A/B、真后端 live-verify（D-27 on/off、双租户、defer/re-entry、bulk_load 破坏面）、§14.3 式实施记录。
-   验收门：A/B 零新增；#1–#15 逐格红→绿；live-verify 双租户；破坏面（`/ontology/facts/bulk` 整批回滚/干跑假绿、enterprise initialBulkLoad、MCP `fact_submit` ValueError 逃逸）显式测试或登记。
-2. **AH-6-B/AH-9-B 合并立项评审（评审通过后开工）**：先 AH-6 E1（v61 external_key+受控入口+admission 契约），再 AH-6 E2/E2b/E3；AH-9 P1→P2→P3（P3 依赖 AH-6 E1）→P4。各自红绿/live-verify 按合并文档。
-3. **AH-13 立项（K1 收口后）**：计划行载体（事实行 qualifier/专用列/独立表三选一）、激活重校验、拒绝操作、tkg 诊断读面口径统一；建议独立立项文档。
+1. ✅ **AH-11 K1 收尾已完成（2026-12-05）**：S1 冲突过滤/a0/D-27（`948b54b29`）、S2 状态机 defer、S3 newest 三处、S4a 审计/回执（`6ec72d289`）、S4b 指标/2D 与 action 回执/D-27 名册（`4a779f10f`）、S5 前端 defer 展示+11 语言（`403e6fb93`）；真后端活验（双租户/D-27 on-off/指标/defer）见 §14.6。破坏面三格按 v14 §5 显式登记为已知限制（`/ontology/facts/bulk` 整批回滚、dryRun 不判 a0、enterprise 契约非逐行拒），本批不改其语义，随 AH-13/后续批次处置。
+2. **AH-6-B/AH-9-B 合并立项（v6 + AH-6 E1 已落地）**：2026-12-05 三轮独立评审（首轮 AH-6 P0×2/P1×8、AH-9 P0×3/P1×10；复评 P0×1/P1×9；终审 P0×1/P1×7）已全部返工进 v6；AH-6 E1 已实施 `36647beb3`（tenant_explicit、event external_key 判据、pack_import profile、v62 registry/contentDigest、v1/v2 硬拒矩阵、tenantMapping、factsDeduped 跳过、R5 补项）。AH-6 E1–E3 已收官（D-24 已翻默认 on）；AH-9 P1–P4 已全部落地（P4 D-25 三态/指标/dropScope `b2c1670be`）；P3 登记表因 v62 被三元组身份占用而顺延 v63。
+3. ✅ **AH-13 已实施（v4 批 1–4）**：v64 迁移/读面 `42e5b6b52`、计划创建/激活/reject/list/promote/adopt `1e1dddb8d`、TKG/subject 租户 `d7c2298f6`；生产 9527 已运行 v64，详见 `2026-12-06-reference-ah-ah13-state-plan-activation-plan.md` §12–14。
 4. **AH-7 复评条件**：真语料 stale 查询占比 ≥5% 或 merged 池 stale<0.5 时触发复评；复评前须先定「显著」数值阈值（建议 max−min≥0.15 或顶/底比≥2）并固定 D-22 态。
-5. **技术债小批（并行/穿插）**：受保护子集正规登记（累计 10 个新测试文件：P0 5+批二 3+批三 1+AH-11 1，按 3 片重切）、AH-1b resume、HTTP 级抽取活验（需真 LLM）、`_seedAnchors` 合并/退役（AH-1 benchmark 裁定）、AH-4a-R 退役条件跟踪（两发布周期→抽 VectorShardStore）、narrative/latestFacts tie-break、`fillValidityWindow` 同症状、tkg 诊断口径（随 AH-13）。
+5. **技术债小批（并行/穿插）**：受保护子集正规登记（累计 10 个新测试文件：P0 5+批二 3+批三 1+AH-11 1，按 3 片重切）、AH-1b resume、HTTP 级抽取活验（需真 LLM）、`_seedAnchors` 合并/退役（AH-1 benchmark 裁定）、AH-4a-R 退役条件跟踪（两发布周期→抽 VectorShardStore）、narrative/latestFacts tie-break、`fillValidityWindow` 同症状、tkg 诊断口径（随 AH-13，已实施）。
 
 **风险与判据**
 
@@ -1701,3 +1696,50 @@ D-AH9=B（知识包立项，扩 domain pack——**须单独立项立项文档**
 - **a0 scope 限 `has_state`**：普通谓词历史窗口写入不拦（A/B 实证过宽会打红既有 4 例）；普通谓词的"过期新事实"仍走旧语义，登记为已知限制。
 - **破坏面必须可测**：bulk_load 一行拒即整批回滚、dryRun 不判 a0 干跑假绿、enterprise 契约非逐行拒——K1 收口前必须为三者各写一格测试或显式登记为用户裁定项。
 - **AH-6/9 依赖顺序**：AH-9 P3 之前必须完成 AH-6 E1（v61+admission 契约），否则 `types_skipped` 降级运行；两卡合并文档为唯一事实源。
+- **D-24 翻 on 判据**：AH-6 E1–E3 已收官但默认 off；owner 2026-12-05 拍板 F1=收紧一档（G1 ≥30k/30 天、G2 ≤1%、G5 ≤5%/50ms）、F2=A（先租户白名单 on 7 天）；延迟/重建/白名单前置已落 `1056358ed`；报表工具 `44e354fb5` 实测生产 G1 fail（534 条/1 租户/33.84 天，9527 旧码未启 shadow）；互联网语料回放：Gutenberg 30k G3=36.66% FAIL（无 payload）；USGS 有日期/地点 30k G3=0.00%、日期跨度 75.52 天、G4 100%、G5 9.05ms/条（判据卡 §7.2/§7.5）；生产 9527 已于 2026-12-05 21:08 切 main shadow（v61，备份 `knowledge_facts.pre_v61.20261205.db`），**旧启动器已打不开 v61 库，重启须走 main**（判据卡 §7.3）；G1 模拟样本已生成（30k/34.72 天/3 sim 租户，非有机，§7.7）；G2 自复核结构化 200/200、散文 64% 假阳性；类型过滤（59ad0667e）+逐字接地（3e94e3910）后真模型 196/200：G2 false=0、G3=3.0%、G4=100%、G5=34.89ms；G6 owner 调整为中位≤5/p95≤10 后 PASS（§7.11）；G5 实测 p95 4.12s→8.17s（+98%）FAIL、G8 5 分钟 PASS（§7.12）；批量+跳过推导后 4.09s→7.98s（+95.18%）；owner 改 G5 为事件投影自身 p95≤50ms 后实测 22.14ms PASS（§7.14）；2026-12-06 11:22 已按 F2=A 启动 default 白名单 on 灰度（§7.15）；owner 指示用模拟数据填充 G1/G7 后，G1–G8 全绿（G1 模拟/G2 自复核，§7.16）；默认仍 off，翻 on 待显式拍板。
+
+### 14.6 AH-11 K1 实施记录（2026-12-05，本地 main 未推）
+
+**切片与提交**（均在 `main` 工作树）：
+
+| 切片 | 内容 | 提交 |
+|---|---|---|
+| S1 | `effectiveFactIds` + `record` 有效过滤/distinct 复检 + a0 + D-27 读数 | `948b54b29`（含 v14 迁入） |
+| S2 | `_supersedeStateTransition` 未来 `has_state` defer（不 supersede） | 同上 |
+| S3 | `activeFactsForPredicate`/`currentState`/`action_runtime` newest 排序 | 同上 |
+| S4a | `conflict_skipped` activity 审计 + `AdmissionReceipt.auditIds` | `6ec72d289` |
+| S4b | `neurova_knowledge_conflict_skipped_total{reason}` + 2D/action 回执字段 + D-27 名册 | `4a779f10f` |
+| S5 | 2D defer 前端展示 + 11 语言 | `403e6fb93` |
+
+**红→绿证据**：`tests/unit/knowledge/test_conflictTemporalWindow.py` 首轮 5 红→5 绿
+（未来计划不 supersede、过期拒/过期旧值不胜出、content-key 折回 non-active 抛
+`state_new_not_effective`、D-27 默认 on/off），S2/S3 追加 2 例（defer 段、currentState
+取最新）后 7 passed；S4b 名册测试 2 failed（D-27 未登记/顺序错位）→ 20 passed；
+S5 前端新增用例 1 failed（defer 按成功提示）→ 9 passed、locale 41 passed、
+`vue-tsc --noEmit` 0 错。受动面 A/B：首轮 168 passed，S4b 收尾 16 文件 172 passed，
+零新增失败。
+
+**真后端 live-verify（2026-12-05，9583，数据根 `tmp-ah11-live/data`）**：
+
+- 启动：`[ERROR]` 计数 0，101 条 `Registered router`（含 `/v1/providers`）。
+- defer：`订单X` 未来 `has_state paid` 写入回执
+  `segments_applied=[...,"state_transition_deferred",...]`、`reason="deferred"`、
+  `audit_ids=["act_4b75d8082327"]`；`created` 保持 `active`，`paid` 为计划行。
+- 拒单：`valid_from=-3h/valid_until=-1h` 的 `has_state` → HTTP 400
+  `state_new_not_effective:window_expired`。
+- 跳过审计/指标：过滤后 `member_ids<2` → `knowledge_activities.activity_kind=
+  conflict_skipped`（`reason=member_lt_2`），Prometheus 样本
+  `neurova_knowledge_conflict_skipped_total{reason="member_lt_2"} 1.0`。
+- 租户隔离：A 租户登记 `Order`/`has_state`+状态机；B 租户术语清单 0 项（看不到
+  `Order`），B 同主体写入 `state_transition_deferred` 不触发（未挂状态机），
+  租户行数 A=2/B=2 各归各。
+- D-27 off 逃生（重启加 `NEUROVA_ONTOLOGY_TEMPORAL_CONFLICT_WINDOW=off`）：
+  未来 `paid` 不再 defer，`created` 被 supersede、`paid` 为当前值（旧语义回滚）；
+  `has_state` 过期写入不再被 a0 拒（改由状态机迁移校验拒，另一道门）。
+
+**已知限制/未闭环**（诚实区）：`currentState` 走 `currentFactWhere` 排除未来计划行，
+「计划行转正」已有 activate/reject/promote/adopt 专用操作（AH-13）；`/ontology/facts/bulk` 一行拒即整批回滚、
+`dryRun` 不判 a0、enterprise `initialBulkLoad` 契约非逐行拒——三者按 v14 §5 登记，
+本批不改语义。前端仅展示 defer 文案，未做审计详情面板（`audit_ids` 已进类型与
+回执，后续可挂详情）。
+

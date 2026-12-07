@@ -1021,6 +1021,7 @@ export default {
     workbenchAdminOnly: 'La edición de instancias es gobernanza — solo admins.',
     workbenchEvidenceRequired: 'Sujeto, predicado, objeto y evidencia son obligatorios',
     workbenchEdgeCreated: 'Arista trazada (hecho {fact})',
+    workbenchEdgeDeferred: 'Plan futuro registrado (fact {fact}); el valor actual se mantiene',
     scopeAll: 'Todo lo visible',
     scopePublic: 'Público',
     scopePrivate: 'Mi privado',

@@ -1019,6 +1019,7 @@ export default {
     workbenchAdminOnly: 'Instance editing is governance — admins only.',
     workbenchEvidenceRequired: 'Subject, predicate, object and evidence are all required',
     workbenchEdgeCreated: 'Edge asserted (fact {fact})',
+    workbenchEdgeDeferred: 'Future plan recorded (fact {fact}); current value kept',
     scopeAll: 'All visible',
     scopePublic: 'Public',
     scopePrivate: 'My private',

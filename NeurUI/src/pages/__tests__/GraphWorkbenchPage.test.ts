@@ -28,9 +28,9 @@ vi.mock('@/stores/auth', () => ({
   useAuthStore: () => ({ currentUser: { id: 'u1', role: 'admin' } }),
 }))
 
-const { requestGet } = vi.hoisted(() => ({ requestGet: vi.fn() }))
+const { requestGet, requestPost } = vi.hoisted(() => ({ requestGet: vi.fn(), requestPost: vi.fn() }))
 vi.mock('@/api', () => {
-  const request = { get: requestGet, post: vi.fn(), put: vi.fn(), delete: vi.fn() }
+  const request = { get: requestGet, post: requestPost, put: vi.fn(), delete: vi.fn() }
   // P2-21：页面取数收口到 api/modules/knowledge-graph 等（内部走 default api 门面）
   return { request, default: request }
 })
@@ -95,6 +95,7 @@ const i18n = createI18n({
         workbenchResetLayout: '重置布局',
         workbenchLayoutReset: '布局已重置',
         workbenchTenantScoped: '租户隔离',
+        workbenchEdgeDeferred: '已写入未来计划（fact {fact}），当前值未被取代',
       },
       canvas: {
         fullscreenEnter: '画布全屏',
@@ -275,5 +276,38 @@ describe('GraphWorkbenchPage 租户隔离蓝标', () => {
     const tag = wrapper.find('.tenant-tag')
     expect(tag.exists()).toBe(true)
     expect(tag.text()).toBe('租户隔离')
+  })
+})
+
+describe('GraphWorkbenchPage 2D 建边回执（AH-11 defer）', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    vi.clearAllMocks()
+  })
+
+  // 根因钉子：2D 写入回执里的 state_transition_deferred 表示「只落未来计划、
+  // 当前值未被取代」。页面若只看 fact_id 就报成功，操作者会以为当前状态已切换。
+  it('未来计划回执不得按成功提示，改为 info 并带 fact 说明', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as any
+    Object.assign(vm.instanceForm, {
+      subject_label: '订单M',
+      object_term: 'paid',
+      predicate_term_id: 'has_state',
+      evidence_text: '订单M 状态 未来转入 paid',
+      entry_id: '',
+      basis: '',
+    })
+    requestPost.mockResolvedValue({
+      data: {
+        fact_id: 'f_defer',
+        segments_applied: ['state_transition_deferred'],
+        reason: 'deferred',
+        audit_ids: [],
+      },
+    })
+    await vm.createInstance()
+    expect(message.success).not.toHaveBeenCalled()
+    expect(message.info).toHaveBeenCalledWith(expect.stringContaining('f_defer'))
   })
 })

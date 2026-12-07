@@ -68,6 +68,88 @@ class _Metrics:
             "SQLite pool connection count by state",
             ["db", "state"],
         )
+        self.knowledge_conflict_skipped_total = Counter(
+            "neurova_knowledge_conflict_skipped_total",
+            "AH-11 D-27: conflict accounting skipped by temporal window",
+            ["reason"],
+        )
+        self.knowledge_pack_exports_total = Counter(
+            "neurova_knowledge_pack_exports_total",
+            "AH-9 knowledge pack exports",
+        )
+        self.knowledge_pack_imports_total = Counter(
+            "neurova_knowledge_pack_imports_total",
+            "AH-9 knowledge pack successful imports",
+        )
+        self.knowledge_pack_facts_added_total = Counter(
+            "neurova_knowledge_pack_facts_added_total",
+            "AH-9 knowledge pack imported facts",
+        )
+        self.knowledge_pack_facts_deduped_total = Counter(
+            "neurova_knowledge_pack_facts_deduped_total",
+            "AH-9 knowledge pack facts skipped as same triple",
+        )
+        self.knowledge_pack_triple_conflicts_total = Counter(
+            "neurova_knowledge_pack_triple_conflicts_total",
+            "AH-9 knowledge pack triple conflicts rejected",
+        )
+        self.knowledge_pack_content_conflicts_total = Counter(
+            "neurova_knowledge_pack_content_conflicts_total",
+            "AH-9 knowledge pack cross-triple content conflicts rejected",
+        )
+        self.knowledge_pack_checksum_failures_total = Counter(
+            "neurova_knowledge_pack_checksum_failures_total",
+            "AH-9 knowledge pack checksum failures",
+        )
+        self.knowledge_pack_tenant_remaps_total = Counter(
+            "neurova_knowledge_pack_tenant_remaps_total",
+            "AH-9 knowledge pack cross-tenant imports",
+        )
+        self.knowledge_pack_bytes_in_max = Gauge(
+            "neurova_knowledge_pack_bytes_in_max",
+            "AH-9 largest accepted knowledge pack request body",
+        )
+        self.event_abox_triggers_total = Counter(
+            "neurova_event_abox_triggers_total",
+            "AH-6 event ABox projection triggers by mode",
+            ["mode"],
+        )
+        self.event_abox_events_total = Counter(
+            "neurova_event_abox_events_total",
+            "AH-6 event ABox projected events by mode",
+            ["mode"],
+        )
+        self.event_abox_participants_total = Counter(
+            "neurova_event_abox_participants_total",
+            "AH-6 event ABox participant facts by mode",
+            ["mode"],
+        )
+        self.event_abox_times_total = Counter(
+            "neurova_event_abox_times_total",
+            "AH-6 event ABox time facts by mode",
+            ["mode"],
+        )
+        self.event_abox_retracted_total = Counter(
+            "neurova_event_abox_retracted_total",
+            "AH-6 event ABox facts retracted on re-extraction",
+            ["mode"],
+        )
+        self.event_abox_dropped_total = Counter(
+            "neurova_event_abox_dropped_total",
+            "AH-6 event ABox dropped candidates by reason",
+            ["reason"],
+        )
+        self.event_abox_duration_seconds = Histogram(
+            "neurova_event_abox_duration_seconds",
+            "AH-6 event ABox projection duration by mode/phase",
+            ["mode", "phase"],
+            buckets=(0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5),
+        )
+        self.event_abox_rebuild_same_total = Counter(
+            "neurova_event_abox_rebuild_same_total",
+            "AH-6 event ABox re-extraction consistency by outcome",
+            ["outcome"],
+        )
         self.db_connections_created_total = Counter(
             "neurova_db_connections_created_total",
             "SQLite connections created",
@@ -402,6 +484,13 @@ class _Metrics:
         except Exception:  # noqa: BLE001 - 观测失败不得影响对话主链
             logger.debug("capability gap metric failed", exc_info=True)
 
+    def record_conflict_skipped(self, reason: str) -> None:
+        """AH-11：D-27 跳过成账计数（member_lt_2 / no_value_distinct）。"""
+        try:
+            self.knowledge_conflict_skipped_total.labels(reason=str(reason or "unknown")).inc()
+        except Exception:  # noqa: BLE001 - 指标故障不影响裁决
+            pass
+
     def record_tool_turn_provider_reject(self, reason: str) -> None:
         """工具轮配对非法导致的 provider 400 计数（归零判据的唯一读数）。"""
         try:
@@ -494,6 +583,45 @@ class _Metrics:
             )
         except Exception:
             logger.debug("pipeline run metrics record failed", exc_info=True)
+
+    # ── 知识包（AH-9 P4 / D-25）──
+
+    def record_knowledge_pack_export(self) -> None:
+        """成功导出一次知识包。"""
+        try:
+            self.knowledge_pack_exports_total.inc()
+        except Exception:
+            logger.debug("knowledge pack export metric failed", exc_info=True)
+
+    def record_knowledge_pack_import(self, receipt: Dict[str, Any],
+                                     bytes_in: int) -> None:
+        """成功导入一次知识包；计数取导入回执，字节只抬最大值。"""
+        try:
+            self.knowledge_pack_imports_total.inc()
+            self.knowledge_pack_facts_added_total.inc(
+                max(0, int(receipt.get("factsAdded") or 0)))
+            self.knowledge_pack_facts_deduped_total.inc(
+                max(0, int(receipt.get("factsDeduped") or 0)))
+            self.knowledge_pack_triple_conflicts_total.inc(
+                max(0, int(receipt.get("tripleConflicts") or 0)))
+            self.knowledge_pack_content_conflicts_total.inc(
+                max(0, int(receipt.get("contentConflicts") or 0)))
+            if receipt.get("remapped"):
+                self.knowledge_pack_tenant_remaps_total.inc()
+            size = max(0, int(bytes_in or 0))
+            if size > self.knowledge_pack_bytes_in_max._value.get():
+                self.knowledge_pack_bytes_in_max.set(size)
+        except Exception:
+            logger.debug("knowledge pack import metric failed", exc_info=True)
+
+    def record_knowledge_pack_rejected(self, reason: str) -> None:
+        """导入被拒的失败分栏；只有 checksum 类进 checksum_failures。"""
+        if "checksum" not in str(reason or "").lower():
+            return
+        try:
+            self.knowledge_pack_checksum_failures_total.inc()
+        except Exception:
+            logger.debug("knowledge pack rejected metric failed", exc_info=True)
 
     # ── 连接池 / 线程池（P0-2）──
 

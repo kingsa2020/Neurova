@@ -33,6 +33,23 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from neurova.core.logger import get_logger
 from neurova.core.tenant_scope import resolve_tenant
+
+# AH-6 D-24：事件 ABox 三态开关。E1 只登记读数；E2 事件代码按此门控
+# （off 零写 / shadow 只计数 / on 写），E3 才允许翻 on。
+EVENT_ABOX_ENV = "NEUROVA_ONTOLOGY_EVENT_ABOX"
+EVENT_ABOX_TENANTS_ENV = "NEUROVA_ONTOLOGY_EVENT_ABOX_TENANTS"
+
+
+def eventAboxTenants() -> set:
+    """D-24 灰度白名单（逗号分隔）；空集合=不限制（默认翻 on 后的形态）。"""
+    raw = str(os.environ.get(EVENT_ABOX_TENANTS_ENV, "") or "")
+    return {part.strip() for part in raw.split(",") if part.strip()}
+
+
+def eventAboxMode() -> str:
+    """读事件 ABox 档位：off|shadow|on；缺失/非法回落默认 on（2026-12-06 翻默认）。"""
+    raw = str(os.environ.get(EVENT_ABOX_ENV, "") or "").strip().lower()
+    return raw if raw in ("off", "shadow", "on") else "on"
 from neurova.knowledge.ontology.term_registry import IS_A_PREDICATE
 
 logger = get_logger(__name__)
@@ -65,19 +82,20 @@ def extractionGroundingMode() -> str:
 
 
 _PROMPT_TEMPLATE = """从下面的知识条目中抽取实体与关系，输出严格的 JSON（不要解释）：
-{{"entities": [{{"label": "...", "type": "{nodeTypes}"}}], "relations": [{{"source": "实体标签", "target": "实体标签", "type": "{relationTypes}"}}]}}
+{{"entities": [{{"label": "...", "type": "{nodeTypes}", "role": "actor|location|other"}}], "relations": [{{"source": "实体标签", "target": "实体标签", "type": "{relationTypes}"}}]}}
 约束：type 必须从给定候选里选；实体 2-6 个；关系基于实体标签。
+角色：role 填该实体在事件中的角色——actor=行为者(人/组织/动物)，location=发生地，other=其余(事物/概念)；数字/时间表达式本身不要单列实体(时间用 hasTime 关系或文本时间)。
 {qualifierGuide}
 {boundary}
 标题：{title}
 正文：{content}"""
 
 _PROMPT_V2_TEMPLATE = """从下面的知识条目片段中抽取实体与关系，输出严格的 JSON（不要解释）：
-{{"entities": [{{"label": "...", "type": "{nodeTypes}", "description": "该实体在片段中的角色/动作/关系", "references": [1]}}],
+{{"entities": [{{"label": "...", "type": "{nodeTypes}", "role": "actor|location|other", "description": "该实体在片段中的角色/动作/关系", "references": [1]}}],
  "relations": [{{"source": "实体标签", "target": "实体标签", "type": "{relationTypes}", "references": [1], "qualifier": {{}}}}]}}
 约束：
 1) type 必须从给定候选里选；实体 1-12 个；关系 1-20 个。
-2) description 必须说明该实体在本片段中的角色/动作/关系，不能只重复名称。
+2) description 必须说明该实体在本片段中的角色/动作/关系，不能只重复名称；role 必填 actor|location|other（actor=行为者、location=发生地、other=其余）；数字/时间表达式不要单列实体。
 3) references 是 1-based 片段 id 列表；每条关系必须给出其依据片段。
 4) 数字、结论、引用必须在被引用片段中逐字或数值一致地出现；不得从标题/摘要补入片段没有的事实。
 5) qualifier 仅在谓词声明了数值键且片段给出对应数值时输出。
@@ -193,9 +211,10 @@ def _groundExtraction(
     return {"entities": entities, "relations": relations}, dropped
 
 
-def registeredTypes(registry: Any, kind: str) -> List[str]:
-    """注册表里某一类（concept/relation）的合法术语 id。"""
-    return [str(t.get("term_id", "")) for t in (registry.terms(kind) if registry else [])]
+def registeredTypes(registry: Any, kind: str, tenantId: str = "default") -> List[str]:
+    """注册表里某一类（concept/relation）的合法术语 id（按租户）。"""
+    return [str(t.get("term_id", ""))
+            for t in (registry.terms(kind, tenantId=tenantId) if registry else [])]
 
 
 def _readCompatCandidates(kind: str) -> List[str]:
@@ -212,15 +231,15 @@ def _readCompatCandidates(kind: str) -> List[str]:
 def extractionPrompt(
     registry: Any, *, title: str, content: str,
     contentItems: Optional[List[Dict[str, Any]]] = None,
-    mode: str = "v1",
+    mode: str = "v1", tenantId: str = "default",
 ) -> str:
     """抽取提示词：候选类型清单取自注册表，不再硬编。
 
     `mode="v2"` 时切封闭契约：片段列表 + description + references；V1 保持逐字节
     旧文案（默认 shadow 档不换 prompt，只跑校验）。候选类型仍从注册表取。
     """
-    nodeTypes = registeredNodeTypes(registry) if registry is not None else []
-    relationTypes = registeredRelationTypes(registry) if registry is not None else []
+    nodeTypes = registeredNodeTypes(registry, tenantId) if registry is not None else []
+    relationTypes = registeredRelationTypes(registry, tenantId) if registry is not None else []
     guardOn = str(os.environ.get(ENV_EXTRACT_GUARD) or "").strip().lower() not in (
         "0", "false", "off", "no",
     )
@@ -271,12 +290,12 @@ def _qualifierGuide(registry: Any) -> str:
         return ""
 
 
-def registeredRelationTypes(registry: Any) -> List[str]:
-    return registeredTypes(registry, "relation")
+def registeredRelationTypes(registry: Any, tenantId: str = "default") -> List[str]:
+    return registeredTypes(registry, "relation", tenantId=tenantId)
 
 
-def registeredNodeTypes(registry: Any) -> List[str]:
-    return registeredTypes(registry, "concept")
+def registeredNodeTypes(registry: Any, tenantId: str = "default") -> List[str]:
+    return registeredTypes(registry, "concept", tenantId=tenantId)
 
 
 def _resolveNodeId(graph: Any, label: str, resolver: Any) -> Optional[str]:
@@ -478,7 +497,7 @@ def admitExtractedFacts(
         nodeType = str(ent.get("type", "")).strip()
         if not label or not nodeType:
             continue
-        decided = _typeFromRegistry(termRegistry, nodeType)
+        decided = _typeFromRegistry(termRegistry, nodeType, tenantId)
         entityRequests.append(_requestFor(
             label, "is_a", decided,
             refs=ent.get("references") or [],
@@ -509,7 +528,7 @@ def admitExtractedFacts(
             relation = str(termRegistry.resolveRelationAlias(
                 rel.get("type"), tenantId=tenantId) or "")
         if not relation:
-            relation = _typeFromRegistry(termRegistry, rel.get("type"))
+            relation = _typeFromRegistry(termRegistry, rel.get("type"), tenantId)
         # 底座侧只收登记过的关系：`custom` 是兜底标记不是一种类型，拿它当谓词
         # 只会造出一批读不出来源的无义事实（实体类型那条 `is_a` 路由上面专管）。
         if relation == "custom":
@@ -576,18 +595,18 @@ def _assignSubjectType(
         logger.warning("graph_bridge: 主体 %r 挂类型 %s 失败: %s", label, decided, exc)
 
 
-def _typeFromRegistry(termRegistry: Any, value: Any) -> str:
+def _typeFromRegistry(termRegistry: Any, value: Any, tenantId: str = "default") -> str:
     """注册表里登记过才算一种类型；越界落 custom，不猜。
 
     单一口径：本函数同时供底座落库与 JSON 投影使用——两处各判一次类型，
     就会出现"图上标 custom、库里标别的"这种同一实体两套类型。
     """
     text = str(value or "").strip()
-    allowed = _registeredTypeIds(termRegistry)
+    allowed = _registeredTypeIds(termRegistry, tenantId)
     return text if text in allowed else "custom"
 
 
-def _registeredTypeIds(termRegistry: Any) -> set:
+def _registeredTypeIds(termRegistry: Any, tenantId: str = "default") -> set:
     """合法类型集合的唯一口径：注册表是权威，缺席时退回枚举读兼容层。
 
     注册表**不缺席**时不再并上枚举——那等于给同一件事留第二份定义（018 收编后
@@ -595,8 +614,8 @@ def _registeredTypeIds(termRegistry: Any) -> set:
     退回枚举只发生在"这一轮拿不到注册表"时，含义是"新登记的类型这一轮认不出来"。
     """
     if termRegistry is not None:
-        return (set(registeredTypes(termRegistry, "concept"))
-                | set(registeredTypes(termRegistry, "relation")))
+        return (set(registeredTypes(termRegistry, "concept", tenantId=tenantId))
+                | set(registeredTypes(termRegistry, "relation", tenantId=tenantId)))
     from neurova.cognitive_layers.knowledge_graph.manager import NodeType, RelationType
 
     return ({t.value for t in NodeType if t.value != "custom"}
@@ -646,7 +665,7 @@ def extract_knowledge_to_graph(
         promptVersion = "v2" if contractMode == "on" else "v1"
         promptText = extractionPrompt(
             termRegistry, title=title, content=content,
-            contentItems=contentItems, mode=promptVersion,
+            contentItems=contentItems, mode=promptVersion, tenantId=tenantId,
         )
         raw = llm_call(promptText)
         data = _parse_llm_json(raw)
@@ -671,8 +690,8 @@ def extract_knowledge_to_graph(
             validateExtractionPayload,
         )
 
-        allowedNodeTypes = registeredNodeTypes(termRegistry) if termRegistry is not None else []
-        allowedRelationTypes = registeredRelationTypes(termRegistry) if termRegistry is not None else []
+        allowedNodeTypes = registeredNodeTypes(termRegistry, tenantId) if termRegistry is not None else []
+        allowedRelationTypes = registeredRelationTypes(termRegistry, tenantId) if termRegistry is not None else []
         activityInputs["entity_type_fingerprint"] = hashlib.sha256(
             "|".join(sorted(allowedNodeTypes)).encode("utf-8")
         ).hexdigest()[:16]
@@ -728,6 +747,15 @@ def extract_knowledge_to_graph(
     admitted = admitExtractedFacts(
         data, {**item, "agent_id": domain}, authority, termRegistry,
         activityInputs=activityInputs, contentItems=contentItems)
+    # AH-6 E2：事件 ABox 投影（D-24 三态；off 零动作、shadow 只计数、on 经咽喉）。
+    # 失败按条目隔离并 ERROR 点名，不阻断主抽取链。
+    try:
+        from neurova.knowledge.foundation.event_abox import projectEventAbox
+
+        projectEventAbox({**item, "agent_id": domain}, data, contentItems, authority)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("graph_bridge: 事件 ABox 投影失败（条目 %s）: %s",
+                     str(item.get("knowledge_id", "")), exc)
 
     managerTenant = str(getattr(graph_manager, "tenant_id", "default"))
     if managerTenant != tenantId:
@@ -765,7 +793,7 @@ def extract_knowledge_to_graph(
         label = str(ent.get("label", "")).strip()
         if not label:
             continue
-        node_type = _typeFromRegistry(termRegistry, ent.get("type"))
+        node_type = _typeFromRegistry(termRegistry, ent.get("type"), tenantId)
         existingId = _resolveNodeId(graph_manager, label, resolver)
         if existingId is not None:
             node_ids.append(existingId)
@@ -793,7 +821,7 @@ def extract_knowledge_to_graph(
         target_id = label_to_id.get(targetLabel)
         if not source_id or not target_id or source_id == target_id:
             continue
-        relation = _typeFromRegistry(termRegistry, rel.get("type"))
+        relation = _typeFromRegistry(termRegistry, rel.get("type"), tenantId)
         if _relKey({"source": sourceLabel, "relation": relation,
                     "target": targetLabel}) not in backedKeys:
             logger.debug("graph_bridge: 关系未进权威，投影不建这条边：%s %s %s",
@@ -880,10 +908,10 @@ def _authorityFactsForEntry(
 # 名下的第二份真相：可视化读它、检索读权威，两边各说各话且无人报出分叉。
 # 下面三个函数把这件事收干净：分叉可读、可修、且只动本域。
 
-def _relationTermIds(store: Any, termRegistry: Any) -> set:
+def _relationTermIds(store: Any, termRegistry: Any, tenantId: str = "default") -> set:
     """谓词合法集：注册表是权威；注册表不可用时退回枚举读兼容层（与类型判据同口径）。"""
     if termRegistry is not None:
-        return set(registeredRelationTypes(termRegistry))
+        return set(registeredRelationTypes(termRegistry, tenantId))
     from neurova.cognitive_layers.knowledge_graph.manager import RelationType
 
     return {t.value for t in RelationType if t.value != "custom"}
@@ -898,7 +926,7 @@ def _authorityRelations(
     而不是一条边（两边都算就会把同一个类型事实算成一条多余/缺失的边）。
     客体不是主体的说法同样不算边（字面量客体，比如 `版本 = 2.0`）。
     """
-    declared = _relationTermIds(store, termRegistry)
+    declared = _relationTermIds(store, termRegistry, tenantId)
     declared.discard(IS_A_PREDICATE)
 
     byLabel = {

@@ -109,6 +109,20 @@ DEFAULT_OFF_FLAGS: tuple = (
         homeModule="neurova.knowledge.foundation.graph_walk",
         readoutRef="sharedExpansionMode",
         note="共享实体扩展：off|shadow|on；shadow 计算反向/兄弟事实候选记指标不并入 graphRanks，on 并入（复用图权重）"),
+    DefaultOffFlag(
+        flagId="D-24", envKey="NEUROVA_ONTOLOGY_EVENT_ABOX", declaredDefault="on",
+        homeModule="neurova.knowledge.graph_bridge", readoutRef="eventAboxMode",
+        note="事件 ABox：off 零写 / shadow 只计数 / on 写；2026-12-06 翻默认 on，非法值回落 on"),
+    DefaultOffFlag(
+        flagId="D-25", envKey="NEUROVA_ONTOLOGY_KNOWLEDGE_PACK", declaredDefault="off",
+        homeModule="neurova.knowledge.ontology.domain_pack", readoutRef="knowledgePackMode",
+        note="知识包面：off 全拒 / export 只读校验与导出 / full 开导入；非法值回落 off"),
+    DefaultOffFlag(
+        flagId="D-27", envKey="NEUROVA_ONTOLOGY_TEMPORAL_CONFLICT_WINDOW",
+        declaredDefault="on",
+        homeModule="neurova.knowledge.foundation.conflict_judge",
+        readoutRef="temporalConflictWindowMode",
+        note="冲突裁决时效窄修：on（默认，缺陷根修）|off 旧行为逃生"),
 )
 
 

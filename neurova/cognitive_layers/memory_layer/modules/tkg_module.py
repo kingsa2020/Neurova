@@ -223,7 +223,8 @@ class TKGModule:
         store = self._store()
         with store._lock:
             return int(store._conn.execute(
-                "SELECT COUNT(*) FROM knowledge_facts WHERE status = 'retracted'").fetchone()[0])
+                "SELECT COUNT(*) FROM knowledge_facts"
+                " WHERE status = 'retracted' AND record_kind != 'event'").fetchone()[0])
 
     def _activeRows(self, subject: Optional[str]) -> List[Dict[str, Any]]:
         if not subject:

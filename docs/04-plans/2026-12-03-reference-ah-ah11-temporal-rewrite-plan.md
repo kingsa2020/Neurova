@@ -223,6 +223,13 @@ A/B：v8 清单 + `test_stateMachineValidation`、`test_stateEventBridge`、
 新增：2D 回执 `audit_ids` 非空；状态机 defer/expired 分支 activity 可读且回执带 reason；
 re-entry 仍 4xx/ValueError。
 
+**2026-12-05 K1 实测（9583 真后端，命令与输出见主计划 §14.6）**：defer 回执
+`state_transition_deferred`/`reason=deferred`/审计 id 非空；过期写入 400
+`state_new_not_effective:window_expired`；`conflict_skipped(reason=member_lt_2)`
+落库且指标样本 1.0；A/B 双租户术语与事实互不可见；D-27 off 重启后未来状态照旧
+supersede 当前值（逃生成立）。re-entry 仍以单测 `content-key 折回 non-active`
+覆盖（活验未单独复跑）。
+
 ## 7. AH-12（挂起）与编号
 
 移出内容同 v8；触发＝owner 书面需求；验收 ≥0.8 按类型。编号：D-24 AH-6、D-25 AH-9、

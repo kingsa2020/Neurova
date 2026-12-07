@@ -70,8 +70,13 @@ _REQUIRED_FIELDS = ("subjectLabel", "predicateTermId", "objectTerm", "content")
 
 # 记录种类（工单 019b-1）。triple 是"主体-谓词-客体"；narrative 是"一条知识文档"——
 # 它要的是内容身份、消解后的主体、断言与置信，**不是**被伪造成三元组。
-RECORD_KINDS: tuple = ("triple", "narrative")
+RECORD_KINDS: tuple = ("triple", "narrative", "event")
+# pack_import profile 关闭的段：冲突判官/推导不装配；其余段照常。
+PACK_IMPORT_CLOSED_SEGMENTS = frozenset({"conflict_judgement", "forward_chaining"})
 NARRATIVE_RECORD_KIND = "narrative"
+EVENT_RECORD_KIND = "event"
+# 事件 ABox 的保留谓词：只允许 recordKind='event' 写入（AH-6 E1 守卫）。
+EVENT_PREDICATES = ("hasParticipant", "hasTime")
 # 叙述记录的事实行统一挂在这个谓词下，客体是正文的内容键（无内容身份才退回条目 id）。
 # 条目 id 记在 source_turn_id 上（`entry:<kid>`）——它编辑前后不变，当客体就把"改写"
 # 吞成同一行了。谓词与客体形状都由咽喉固定，不让调用方自由填：治理身份不是自由文本。
@@ -92,6 +97,14 @@ class AdmissionRequest:
     relationKind: str = "literal"
     # 租户分区键：缺省 default（存量调用方语义不变；新调用方按请求身份传入）
     tenantId: str = "default"
+    # AH-6 E1：显式身份/事件/知识包入口用严格租户（strip 空即拒，绝不落 default）；
+    # 存量调用方不传 = 旧语义逐位不变。
+    strictTenant: bool = False
+    # 显式主体外部键（有键必走键，不查相似度）；事件键 event: 由事件编码器内部构造。
+    subjectExternalKey: str = ""
+    subjectTypeTermId: str = ""
+    # 导入专用：同三元组异内容/同内容异三元组在读行处显式拒（防 content-dedupe 早退）。
+    rejectOnTripleConflict: bool = False
     # 条目分类：业务基线按 category 冻结时使用；未知/非条目事实留空
     category: str = ""
     qualifier: Dict[str, Any] = field(default_factory=dict)
@@ -141,6 +154,9 @@ class AdmissionReceipt:
     # 不在回执里带出来，调用方就只能自己去猜"校验到底跑没跑"——四条第链此前
     # 各自写完就走，`verification_state` 从落库起恒为 `unverified`，正是这条。
     verification: Dict[str, Any] = field(default_factory=dict)
+    # AH-11：D-27 跳过成账/拒绝的审计 id 与原因（store.activity(id) 可读回）。
+    auditIds: List[str] = field(default_factory=list)
+    reason: str = ""
 
 
 import threading
@@ -209,8 +225,10 @@ class KnowledgeAdmissionGate:
         credibility: Any = None,
         reasoning: Any = None,
         functionEngine: Any = None,
+        profile: str = "default",
     ) -> None:
         self._store = store
+        self._profile = str(profile or "default")
         self._collaborators = {
             "identity_resolution": resolver,
             "conflict_judgement": conflictJudge,
@@ -227,9 +245,11 @@ class KnowledgeAdmissionGate:
 
     def pendingSegments(self) -> List[str]:
         """只报本次装配漏接的段：协作者已注入的段按注入实况，`planned` 段一律不报。"""
+        closed = PACK_IMPORT_CLOSED_SEGMENTS if self._profile == "pack_import" else frozenset()
         missing = [name for name, dep in self._collaborators.items() if dep is None]
         return [name for name in SEGMENTS
-                if name in missing and SEGMENT_STATUS.get(name) == "wired"]
+                if name in missing and name not in closed
+                and SEGMENT_STATUS.get(name) == "wired"]
 
     @staticmethod
     def plannedSegments() -> List[str]:
@@ -280,6 +300,18 @@ class KnowledgeAdmissionGate:
             raise ValueError(
                 "admit 不认记录种类 record_kind=%r（可选：%s）"
                 % (kind, " / ".join(RECORD_KINDS)))
+        if kind == EVENT_RECORD_KIND:
+            if not str(request.subjectExternalKey or "").startswith("event:"):
+                raise ValueError("event 记录需要 event: 外部键（事件身份由编码器单点生成）")
+            if str(request.subjectTypeTermId or "") != "Event":
+                raise ValueError("event 记录的主体类型必须是 Event")
+            if request.predicateTermId not in EVENT_PREDICATES:
+                raise ValueError(
+                    "event 记录只接受事件谓词: %s" % " / ".join(EVENT_PREDICATES))
+        elif request.predicateTermId in EVENT_PREDICATES:
+            raise ValueError(
+                "事件谓词 %r 只接受 recordKind='event'（普通事实不得伪装事件）"
+                % request.predicateTermId)
         if not str(request.agentId or "").strip():
             raise ValueError("admit 缺必填字段: agentId")
         required = _NARRATIVE_REQUIRED_FIELDS if kind == "narrative" else _REQUIRED_FIELDS
@@ -296,6 +328,10 @@ class KnowledgeAdmissionGate:
         """写入。`allowPendingSegments` 只在测试里搭裸门时用——真实写入链的装配
         已经齐全（见 `SEGMENT_STATUS`），四个生产调用点一律不带它。"""
         self._validate(request)
+        if request.strictTenant:
+            from neurova.core.tenant_scope import requireTenant
+
+            request = replace(request, tenantId=requireTenant(request.tenantId))
 
         # 本体按租户分区（v25）：非 default 租户的种子谓词/种子规则在写入首跳
         # 幂等补齐——装配点只知道 default，别的租户不能等到查询时空表才被发现。
@@ -337,6 +373,14 @@ class KnowledgeAdmissionGate:
                 # 让它由咽喉兜底而不是要求每个调用方自觉，否则条目再也找不回自己的治理行。
                 request = replace(request, sourceTurnId="entry:%s" % entryId)
             request = replace(request, objectTerm=contentKey or request.objectTerm)
+        # 三元组身份（根因卡 A）：非 narrative 先消解主体，再按「同 content 且
+        # 同三元组」判重；同 content 异三元组不再折回，继续走正常写入新建行。
+        # narrative 的身份是内容键，保持原折回口径（其 objectTerm 已是内容键）。
+        subjectKey = None
+        needsReview = False
+        resolveApplied: List[str] = []
+        if request.recordKind != NARRATIVE_RECORD_KIND:
+            subjectKey, needsReview, resolveApplied = self._resolveSubject(request)
         # 批 D2：租户维度必须随行——硬编码 default 会让非 default 租户的
         # 同内容折回别人的行（租户隔离穿透）
         dupe = (
@@ -344,9 +388,19 @@ class KnowledgeAdmissionGate:
             if contentKey
             else None
         )
+        if dupe and request.recordKind != NARRATIVE_RECORD_KIND and subjectKey:
+            if not self._store.factSameTriple(
+                    dupe, subjectKey, request.predicateTermId, request.objectTerm,
+                    self._store.qualifierHashOf(request.qualifier or {})):
+                if request.rejectOnTripleConflict:
+                    # 导入专用：预检与写入之间的竞态兜底（同 content 异三元组不得
+                    # 悄悄折回旧行，也不得新建第二行；该条由 admitBatch 记 finding）。
+                    raise ValueError("content_triple_conflict")
+                dupe = None  # 同 content 异三元组：不折回
         if dupe:
             # AH-11 a0：折回分支在读写旧行之前判定时效（non-active/窗口过期即拒）
-            self._rejectNonEffectiveWindow(request, dupe=dupe)
+            if self._profile != "pack_import":
+                self._rejectNonEffectiveWindow(request, dupe=dupe)
             # 折回旧行也要补窗口：同一句话第一次带窗口、第二次不带，行为不该随调用顺序漂移
             self._store.fillValidityWindow(dupe["fact_id"], request.validFrom, request.validUntil)
             # 源钟同理（K-09）：重放带源时间就补齐旧行，只前移不倒拨
@@ -354,11 +408,14 @@ class KnowledgeAdmissionGate:
                 self._store.backfillSourceClock(dupe["fact_id"], request.sourceCreatedAt,
                                                 request.sourceModifiedAt)
             applied = ["content_identity"]
+            auditIds: List[str] = []
             activityId = ""
             if lineage is not None:
                 activityId = self._attachLineage(lineage, dupe["fact_id"], request, deduped=True)
                 applied.append("lineage")
-            applied += self._judgeConflicts(request)
+            if (request.recordKind != EVENT_RECORD_KIND
+                    and self._profile != "pack_import"):
+                applied += self._judgeConflicts(request, auditSink=auditIds)
             applied += self._applyCredibility(dupe["fact_id"])
             return AdmissionReceipt(
                 factId=dupe["fact_id"],
@@ -370,10 +427,14 @@ class KnowledgeAdmissionGate:
                 plannedSegments=planned,
                 delegatedSegments=delegated,
                 activityId=activityId,
-                verification=self._closeVerification(activityId),
+                auditIds=tuple(auditIds),
+            verification=self._closeVerification(activityId),
             )
 
-        subjectKey, needsReview, applied = self._resolveSubject(request)
+        if subjectKey is None:
+            subjectKey, needsReview, resolveApplied = self._resolveSubject(request)
+        applied = resolveApplied
+        auditIds: List[str] = []
         # 段3.5 逐字可核：本体判"这个说法挂在谁身上合法吗"，本段判"这段文本是不是编的"。
         # 放在写入之前——拒得越早，越少人读到过那条不存在的路径。
         self._checkVerifiability(request)
@@ -385,7 +446,7 @@ class KnowledgeAdmissionGate:
         # 段3 前半：本体校验。放在消解之后、写入之前——校验要看的是"这条说法挂在谁身上"，
         # 而主体还没定就校验等于校验一个还不存在的落点。违规即拒（G08 的硬判据）。
         ontology = self._collaborators.get("ontology_adjudication")
-        if ontology is not None:
+        if ontology is not None and self._profile != "pack_import":
             violations = ontology.violations(request, subjectKey)
             if violations:
                 raise ValueError("本体校验未过：%s" % ontology.summarize(violations))
@@ -399,8 +460,9 @@ class KnowledgeAdmissionGate:
         shaclBlockers = admissionShaclCheck(self._store, request, subjectKey)
         if shaclBlockers:
             raise ValueError("SHACL 校验未过（enforce 档）：%s" % "; ".join(shaclBlockers))
-        # AH-11 a0：新行路径在 SHACL 之后、写入之前判定窗口（过期即拒，不落半截事实）
-        self._rejectNonEffectiveWindow(request)
+        # AH-11 a0：新行路径的窗口判定（pack_import 跳：导入保留源窗口）
+        if self._profile != "pack_import":
+            self._rejectNonEffectiveWindow(request)
         factId = self._store.upsertFact(
             agentId=request.agentId,
             subjectKey=subjectKey,
@@ -425,10 +487,17 @@ class KnowledgeAdmissionGate:
         activityId = ""
         if lineage is not None:
             activityId = self._attachLineage(lineage, factId, request, deduped=False)
-        applied += self._judgeConflicts(request)
+        # 事件事实不是规则/冲突裁决的输入：跳过推导与冲突判定，避免每条参与者
+        # 都跑一遍全量规则链（G5 实测 p95 翻倍的主因）。普通事实语义不变。
+        if (request.recordKind != EVENT_RECORD_KIND
+                and self._profile != "pack_import"):
+            applied += self._judgeConflicts(request, auditSink=auditIds)
         applied += self._applyCredibility(factId)
-        applied += self._supersedeStateTransition(request, subjectKey, factId)
-        applied += self._derive(request, subjectKey)
+        if self._profile != "pack_import":
+            applied += self._supersedeStateTransition(request, subjectKey, factId)
+        if (request.recordKind != EVENT_RECORD_KIND
+                and self._profile != "pack_import"):
+            applied += self._derive(request, subjectKey)
         return AdmissionReceipt(
             factId=factId,
             subjectKey=subjectKey,
@@ -440,6 +509,7 @@ class KnowledgeAdmissionGate:
             plannedSegments=planned,
             delegatedSegments=delegated,
             activityId=activityId,
+            auditIds=tuple(auditIds),
             verification=self._closeVerification(activityId),
         )
 
@@ -644,11 +714,13 @@ class KnowledgeAdmissionGate:
             except Exception:  # noqa: BLE001 - 非法窗口交给后续校验，不在此吞
                 return str(value or "")
 
+        fromVal = _norm(request.validFrom) or str((dupe or {}).get("valid_from") or "")
         untilVal = _norm(request.validUntil) or str((dupe or {}).get("valid_until") or "")
         if untilVal and untilVal <= _now():
             raise ValueError("state_new_not_effective:window_expired")
 
-    def _judgeConflicts(self, request: AdmissionRequest) -> List[str]:
+    def _judgeConflicts(self, request: AdmissionRequest,
+                        auditSink: Optional[List[str]] = None) -> List[str]:
         """段4：同 (主体, 谓词) 上的新旧分歧升成一等对象。
 
         未注入判定器就不假装判过——冲突漏报是"账本永远是空的"那种病。
@@ -656,7 +728,8 @@ class KnowledgeAdmissionGate:
         judge = self._collaborators.get("conflict_judgement")
         if judge is None:
             return []
-        judge.record(request.subjectLabel, request.predicateTermId, request.tenantId)
+        judge.record(request.subjectLabel, request.predicateTermId, request.tenantId,
+                     auditSink=auditSink)
         return ["conflict_judgement"]
 
     def _attachLineage(self, lineage, factId: str, request: AdmissionRequest,
@@ -708,29 +781,48 @@ class KnowledgeAdmissionGate:
             else ["identity_resolution(base exact/alias)"]
 
     def _resolveSubject(self, request: AdmissionRequest):
-        """段2 身份消解：注入了 resolver 走确定性相似度，否则退回精确名+别名。
+        """段2 身份消解：带显式键必走键，否则相似度/精确名。
 
-        退回时如实报告"相似度层未生效"，不冒充跑过了多因子合并。
+        有键主体是显式身份：不查 resolver、不参与相似度候选（listSubjects
+        excludeKeyed=True），避免普通抽取把事件/企业源主体并走。
         """
+        typeTermId = str(request.subjectTypeTermId or "") or None
+        if typeTermId:
+            from neurova.knowledge.ontology.term_registry import OntologyTermRegistry
+
+            term = OntologyTermRegistry(self._store).term(
+                typeTermId, tenantId=request.tenantId)
+            if not term or str(term.get("kind") or "") != "concept":
+                raise ValueError("subjectTypeTermId 未登记为 concept: %s" % typeTermId)
+        if str(request.subjectExternalKey or ""):
+            subjectKey = self._store.upsertSubject(
+                request.agentId, request.subjectLabel, aliases=request.aliases,
+                typeTermId=typeTermId, tenantId=request.tenantId,
+                externalKey=request.subjectExternalKey,
+                allowReservedNamespace=True,
+            )
+            return (subjectKey, False, ["identity_resolution(external_key)"])
         resolver = self._collaborators.get("identity_resolution")
         if resolver is None:
             return (self._store.upsertSubject(
                 request.agentId, request.subjectLabel, aliases=request.aliases,
-                tenantId=request.tenantId,
+                typeTermId=typeTermId, tenantId=request.tenantId,
             ), False, ["identity_resolution(base exact/alias)"])
         outcome = resolver.resolve(
             request.subjectLabel,
-            self._store.listSubjects(request.agentId, tenantId=request.tenantId),
+            self._store.listSubjects(request.agentId, tenantId=request.tenantId,
+                                      excludeKeyed=True),
             aliases=request.aliases,
         )
         subjectKey = outcome.subjectKey or self._store.upsertSubject(
             request.agentId, request.subjectLabel, aliases=request.aliases,
-            tenantId=request.tenantId,
+            typeTermId=typeTermId, tenantId=request.tenantId,
         )
         return (subjectKey, outcome.needsHumanReview, ["identity_resolution"])
 
 
-def productionAdmissionGate(store: Any, toolVersion: str = "foundation-gate") -> KnowledgeAdmissionGate:
+def productionAdmissionGate(store: Any, toolVersion: str = "foundation-gate",
+                            profile: str = "default") -> KnowledgeAdmissionGate:
     """真写入口的唯一装配口径。
 
     造门散在各调用点各写一遍，就会各差一段：回填漏接 resolver 时身份消解退回精确名，
@@ -762,13 +854,15 @@ def productionAdmissionGate(store: Any, toolVersion: str = "foundation-gate") ->
         st, toolVersion=toolVersion))
     # B10 L4：用户 shape 与内置 6 项同一求值器（写前阻断走同一 findings 流）。
     shapes = ShapeRegistry(store)
+    packImport = profile == "pack_import"
     return KnowledgeAdmissionGate(
         store,
         resolver=SubjectResolver(),
-        conflictJudge=KnowledgeConflictJudge(store, registry),
+        conflictJudge=None if packImport else KnowledgeConflictJudge(store, registry),
         lineageLedger=KnowledgeLineageLedger(store, toolVersion=toolVersion),
         credibility=ConfidenceAggregator(store),
         ontology=OntologyValidationReport(registry, shapes=shapes),
-        reasoning=engine,
-        functionEngine=functionEngine,
+        reasoning=None if packImport else engine,
+        functionEngine=None if packImport else functionEngine,
+        profile=profile,
     )

@@ -1021,6 +1021,7 @@ export default {
     workbenchAdminOnly: 'La modifica delle istanze è governance — solo admin.',
     workbenchEvidenceRequired: 'Soggetto, predicato, oggetto e prova sono tutti obbligatori',
     workbenchEdgeCreated: 'Arco tracciato (fatto {fact})',
+    workbenchEdgeDeferred: 'Piano futuro registrato (fact {fact}); il valore attuale resta invariato',
     scopeAll: 'Tutto il visibile',
     scopePublic: 'Pubblico',
     scopePrivate: 'Il mio privato',

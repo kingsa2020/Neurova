@@ -1021,6 +1021,7 @@ export default {
     workbenchAdminOnly: 'इंस्टेंस संपादन प्रशासनिक है — केवल एडमिन।',
     workbenchEvidenceRequired: 'सब्जेक्ट, प्रेडिकेट, ऑब्जेक्ट और साक्ष्य सभी आवश्यक',
     workbenchEdgeCreated: 'किनारा जोड़ा (तथ्य {fact})',
+    workbenchEdgeDeferred: 'भविष्य की योजना दर्ज हुई (fact {fact}); वर्तमान मान सुरक्षित है',
     scopeAll: 'सभी दृश्यमान',
     scopePublic: 'सार्वजनिक',
     scopePrivate: 'मेरा निजी',

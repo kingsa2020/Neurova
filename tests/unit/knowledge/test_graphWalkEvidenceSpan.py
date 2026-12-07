@@ -27,10 +27,12 @@ def _contentItems():
 
 def _seedChain(store, registry):
     """A --r1--> B --r2--> C：B→C 事实挂 entry:k9（walkFromQuery 的 hop=2 叶子）。"""
-    registry.register("organization", "concept", label="组织")
-    registry.register("location", "concept", label="地点")
-    registry.register("located_in", "relation", label="位于")
-    registry.register("belongs_to", "relation", label="属于")
+    # E3：类型判据按条目租户读；夹具把四个术语登记在 item 的 tenant_span，
+    # 不再借用 default 租户的登记（那正是跨租户类型可见的旧口径）。
+    registry.register("organization", "concept", label="组织", tenantId="tenant_span")
+    registry.register("location", "concept", label="地点", tenantId="tenant_span")
+    registry.register("located_in", "relation", label="位于", tenantId="tenant_span")
+    registry.register("belongs_to", "relation", label="属于", tenantId="tenant_span")
     data = {
         "entities": [
             {"label": "甲公司", "type": "organization", "references": [1]},

@@ -1021,6 +1021,7 @@ export default {
     workbenchAdminOnly: 'インスタンス編集は管理者のみ。',
     workbenchEvidenceRequired: '主語・述語・目的語・根拠はすべて必須です',
     workbenchEdgeCreated: 'エッジ登録済み（fact {fact}）',
+    workbenchEdgeDeferred: '将来計画として記録しました（fact {fact}）。現在値は維持されます',
     scopeAll: 'すべて',
     scopePublic: '公開ライブラリ',
     scopePrivate: '自分の非公開',

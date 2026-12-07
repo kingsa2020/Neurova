@@ -343,11 +343,15 @@ async def backfill_graph_from_knowledge(
         },
         scope="all", agent_id=agent_id,
     )
-    pending = [
-        it
-        for it in list(visible)[:limit]
-        if extractionPending(it, authority, agent_id)
-    ]
+    # 先按 pending 过滤，再截 limit：反过来会让已抽过的旧条目占满名额，
+    # 新条目永远轮不到（2026-12-06 生产实测 entries=0）。
+    pending = []
+    for it in visible:
+        if not extractionPending(it, authority, agent_id):
+            continue
+        pending.append(it)
+        if len(pending) >= limit:
+            break
 
     extracted_nodes = 0
     failed = 0

@@ -212,6 +212,29 @@ class KnowledgeConflictJudge:
         return {"policy": "manual", "winner": None,
                 "basis": "新近、置信、断言支持三项均无差异，无区分依据可依"}
 
+    def _auditSkip(self, subjectLabel: str, predicateTermId: str, tenantId: str,
+                   reason: str, memberIds: List[str],
+                   auditSink: Optional[List[str]]) -> None:
+        """AH-11：跳过成账的诚实审计（指标落 core/metrics 由 S4b 接线）。"""
+        try:
+            from neurova.core.metrics import get_metrics
+
+            get_metrics().record_conflict_skipped(reason)
+        except Exception:  # noqa: BLE001 - 指标故障不影响裁决
+            pass
+        try:
+            activityId = self._store.insertActivity(
+                kind="conflict_skipped",
+                inputs={"subject_label": subjectLabel, "predicate": predicateTermId,
+                        "reason": reason, "member_fact_ids": list(memberIds)},
+                basis="ah11-d27-window", toolVersion="conflict-judge",
+                tenantId=tenantId,
+            )
+        except Exception:  # noqa: BLE001 - 审计失败不影响裁决
+            return
+        if auditSink is not None:
+            auditSink.append(activityId)
+
     def record(self, subjectLabel: str, predicateTermId: str,
                tenantId: str = "default", *, now: Any = None,
                decision: Optional[str] = None,
@@ -238,6 +261,15 @@ class KnowledgeConflictJudge:
                     memberIds = self._store.effectiveFactIds(
                         memberIds, now=nowValue, tenantId=tenantId)
                     if len(memberIds) < 2:
+                        self._auditSkip(subjectLabel, predicateTermId, tenantId,
+                                        "member_lt_2", conflict["member_fact_ids"],
+                                        auditSink)
+                        continue
+                    members = self._store.factsByIds(memberIds)
+                    if len({str(m.get("object_term") or "") for m in members}) < 2:
+                        self._auditSkip(subjectLabel, predicateTermId, tenantId,
+                                        "no_value_distinct",
+                                        conflict["member_fact_ids"], auditSink)
                         continue
                 members = self._store.factsByIds(memberIds)
                 verdict = self.decide(members, tenantId=tenantId)

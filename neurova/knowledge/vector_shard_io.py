@@ -76,14 +76,24 @@ def readRevision(shard: Path) -> Tuple[int, str]:
         return (-1, "")
 
 
+def canonicalJsonBytes(records: Any) -> bytes:
+    """规范化 JSON 字节（知识包/分片/摘要共用同一个序列化口径）。"""
+    payload = json.dumps(records, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return payload.encode("utf-8")
+
+
+def canonicalJsonDigest(records: Any) -> str:
+    """规范化 JSON 的完整 256-bit SHA-256（知识包 contentDigest 等复用）。"""
+    return hashlib.sha256(canonicalJsonBytes(records)).hexdigest()
+
+
 def recordsDigest(records: Dict[str, Any]) -> str:
     """整份分片记录的指纹：规范化 JSON 取摘要，**不另列字段清单**。
 
     列字段清单就是第二份口径——记录里以后多一个键、忘了同步清单，
     就会把真变化读成"没变"（与 §6-473 把时间戳当正确性前提是同族的病）。
     """
-    payload = json.dumps(records, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+    return canonicalJsonDigest(records)[:16]
 
 
 def stampRevision(shard: Path, records: Dict[str, Any]) -> Optional[Tuple[int, str]]:

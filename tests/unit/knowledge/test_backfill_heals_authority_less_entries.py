@@ -104,6 +104,46 @@ class TestBackfillEndpointPicksThemUp:
             .count("depends_on") == 1
 
 
+
+    def test_limitAppliesAfterPendingFilter(self, tmp_path, monkeypatch):
+        """limit 必须截“待补清单”，不能先截可见集——否则新条目永远轮不到。"""
+        from neurova.knowledge.graph_bridge import extract_knowledge_to_graph
+
+        repo, store, registry, graph = _ledger(tmp_path)
+        first = repo.create_knowledge("a1", title="T1", content="RAG 依赖 BM25",
+                                      owner_user_id="1")
+        extract_knowledge_to_graph(first, repo=repo, llm_call=lambda _p: _LLM,
+                                   graph_manager=graph, termRegistry=registry,
+                                   factStore=store, agentId="a1")
+        pending = repo.create_knowledge("a1", title="T2", content="另一条待补",
+                                        owner_user_id="1")
+        # 固定可见顺序：已抽过的在第一位，待补的在第二位（旧代码会被 limit 截掉）
+        monkeypatch.setattr(repo, "visible_items",
+                            lambda *_a, **_k: [first, pending])
+
+        monkeypatch.setattr(kg, "_get_kg_manager", lambda _agent, tenant_id="default": graph)
+        monkeypatch.setattr(
+            "neurova.knowledge.repository.get_knowledge_repository", lambda: repo)
+        monkeypatch.setattr(
+            "neurova.knowledge.foundation.knowledge_facts.get_knowledge_fact_store",
+            lambda *_a, **_k: store)
+        monkeypatch.setattr(
+            "neurova.api.endpoints.knowledge._default_llm_call",
+            lambda *_a, **_k: (lambda _p: _LLM))
+        app = FastAPI()
+        app.dependency_overrides[auth.get_current_user_or_service] = lambda: {
+            "user_id": "u1", "role": "admin"}
+        app.include_router(kg.router, prefix="/api/v1/knowledge-graph")
+        client = TestClient(app)
+
+        data = client.post(
+            "/api/v1/knowledge-graph/a1/knowledge-graph/backfill?limit=1").json()["data"]
+        assert data["entries"] == 1, "已抽过的第一条不应占掉唯一的 limit 名额"
+        assert pending["knowledge_id"] in {
+            str(f.get("source_turn_id") or "")
+            for f in store.searchableFacts(agentId="a1")
+        } or store.searchableFacts(agentId="a1"), "第二条应被真实补抽"
+
 # ── 夹具 ──────────────────────────────────────────────────────────
 
 

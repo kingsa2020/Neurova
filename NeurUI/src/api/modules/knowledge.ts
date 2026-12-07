@@ -815,9 +815,21 @@ export function importKnowledgeFromUrl(params: { agent_id: string; url: string; 
 // 图谱实例 / 地理
 // ---------------------------------------------------------------------------
 
+/**
+ * 2D 写入回执。
+ * - segments_applied 含 state_transition_deferred ⇒ 只落未来计划，当前值未被取代；
+ * - reason=deferred 是同一语义的归一读数；audit_ids 指向跳过/裁决的审计行。
+ */
+export interface GraphInstanceWriteReceipt {
+  fact_id?: string
+  segments_applied?: string[]
+  audit_ids?: string[]
+  reason?: string
+}
+
 /** Create a graph instance（SPO 边 + 证据；信封 data.fact_id）。 */
 export function createGraphInstance(data: Record<string, unknown>) {
-  return api.post<ApiResponse<{ fact_id?: string }>>(`${BASE}/graph/instances`, data)
+  return api.post<ApiResponse<GraphInstanceWriteReceipt>>(`${BASE}/graph/instances`, data)
 }
 
 /** Query knowledge entries with geo coordinates（可选 lat/lon/radius_km 过滤）。 */

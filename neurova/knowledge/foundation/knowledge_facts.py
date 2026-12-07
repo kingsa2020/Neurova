@@ -9,6 +9,7 @@ from __future__ import annotations
 import datetime
 import hashlib
 import json
+import re
 import sqlite3
 import threading
 import uuid
@@ -448,6 +449,62 @@ CREATE INDEX IF NOT EXISTS idx_fact_object_norm
 """
 
 
+
+
+def backupBeforeV64(conn: sqlite3.Connection, dbPath: str) -> Optional[Path]:
+    """AH-13：v64 迁移前备份（失败即抛，阻止启动）。
+
+    只在已有 v1–v63 库上触发；内存库/全新空库跳过。备份文件已存在则幂等复用。
+    """
+    if str(dbPath) == ":memory:":
+        return None
+    path = Path(str(dbPath))
+    if not path.exists():
+        return None
+    version = int(conn.execute("PRAGMA user_version").fetchone()[0])
+    if version <= 0 or version >= 64:
+        return None
+    hasTable = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='knowledge_facts'"
+    ).fetchone()
+    if hasTable is None:
+        return None
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d")
+    target = path.with_name("%s.pre_v64.%s.db" % (path.stem, stamp))
+    if target.exists():
+        return target
+    dest = sqlite3.connect(str(target))
+    try:
+        conn.backup(dest)
+    except Exception:
+        dest.close()
+        target.unlink(missing_ok=True)
+        raise
+    finally:
+        try:
+            dest.close()
+        except Exception:
+            pass
+    return target
+
+
+def migrateV64StatePlan(conn) -> None:
+    """v64（AH-13）：计划行三列 + 同槽唯一/到期索引；callable 重放安全。"""
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(knowledge_facts)")}
+    for name in ("state_plan_status", "state_plan_reason", "state_plan_activated_at"):
+        if name not in cols:
+            conn.execute(
+                "ALTER TABLE knowledge_facts ADD COLUMN %s TEXT NOT NULL DEFAULT ''" % name)
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS ux_fact_planned_slot"
+        " ON knowledge_facts(tenant_id, agent_id, subject_key, predicate_term_id)"
+        " WHERE status = 'planned'")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_fact_state_plan_due"
+        " ON knowledge_facts(tenant_id, agent_id, valid_from)"
+        " WHERE status = 'planned'")
+
+
 MANUAL_RESOLUTIONS: tuple = ("keep_both", "supersede_old", "dismiss")
 
 
@@ -625,41 +682,132 @@ class KnowledgeFactStore:
 
     # ── 身份层 ────────────────────────────────────────────────
 
+    _EXTERNAL_KEY_RE = re.compile(r"^[A-Za-z0-9:_.@#-]{1,200}$")
+
     def upsertSubject(
         self, agentId: str, label: str, aliases: Optional[List[str]] = None,
         typeTermId: Optional[str] = None, tenantId: str = "default",
+        externalKey: Optional[str] = None,
+        allowReservedNamespace: bool = False,
     ) -> str:
+        """主体单一写点。`externalKey` 非空走显式身份（AH-6 E1）。
+
+        显式身份规则（合并文档 v6 §2.2(b)）：
+        - tenant 必填（strip 空即 ValueError，不落 default、不退化全租户查询）；
+        - key 1–200 字符、字符集 `[A-Za-z0-9:_.@#-]`、大小写保留；
+        - `event:` 保留给事件编码器（公开入口拒，内部 `allowReservedNamespace=True`）；
+        - 同键命中必须 label/type/status 一致，任一不一致显式 ValueError；
+        - label 命中先跟随 merge：merged 目标/已持有不同键/类型不一致 → ValueError；
+          空键补写、空类型补齐；
+        - 都不命中才开新行（subject_key 仍哈希法，不改 key 生成规则）。
+        空 `externalKey` 走原有 label 路径，行为逐位不变。
+        """
         normalized = normalizeLabel(label)
         if not normalized:
             raise ValueError("subject_label 不能为空")
-        tenant = str(tenantId or "default")
-        with self._lock, self._conn:
-            tenantClause, tenantParams = tenant_sql_where(tenant)
-            row = self._conn.execute(
-                "SELECT subject_key, aliases_json FROM knowledge_subjects"
-                " WHERE agent_id = ? AND %s AND normalized_label = ?" % tenantClause,
-                (agentId, *tenantParams, normalized),
-            ).fetchone()
-            stamp = _now()
-            if row:
-                key = row["subject_key"]
-                merged = self._mergeAliases(json.loads(row["aliases_json"]), aliases or [])
+        if externalKey is None:
+            tenant = str(tenantId or "default")
+            with self._lock, self._conn:
+                tenantClause, tenantParams = tenant_sql_where(tenant)
+                row = self._conn.execute(
+                    "SELECT subject_key, aliases_json FROM knowledge_subjects"
+                    " WHERE agent_id = ? AND %s AND normalized_label = ?" % tenantClause,
+                    (agentId, *tenantParams, normalized),
+                ).fetchone()
+                stamp = _now()
+                if row:
+                    key = row["subject_key"]
+                    merged = self._mergeAliases(json.loads(row["aliases_json"]), aliases or [])
+                    self._conn.execute(
+                        "UPDATE knowledge_subjects SET aliases_json = ?, updated_at = ?,"
+                        " type_term_id = COALESCE(?, type_term_id) WHERE subject_key = ?",
+                        (json.dumps(merged, ensure_ascii=False), stamp, typeTermId, key),
+                    )
+                    return key
+                key = "subj_" + hashlib.sha256(
+                    ("%s|%s|%s" % (agentId, tenant, normalized)).encode("utf-8")
+                ).hexdigest()[:16]
                 self._conn.execute(
-                    "UPDATE knowledge_subjects SET aliases_json = ?, updated_at = ?,"
-                    " type_term_id = COALESCE(?, type_term_id) WHERE subject_key = ?",
-                    (json.dumps(merged, ensure_ascii=False), stamp, typeTermId, key),
+                    "INSERT INTO knowledge_subjects (subject_key, agent_id, tenant_id,"
+                    " canonical_label, normalized_label, type_term_id, aliases_json,"
+                    " first_seen_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                    (key, agentId, tenant, label.strip(), normalized, typeTermId,
+                     json.dumps(aliases or [], ensure_ascii=False), stamp, stamp),
                 )
                 return key
+
+        rawKey = str(externalKey).strip()
+        if not rawKey:
+            raise ValueError("external_key 不能为空")
+        if not self._EXTERNAL_KEY_RE.match(rawKey):
+            raise ValueError("external_key 非法: 只允许 1–200 字符 [A-Za-z0-9:_.@#-]")
+        if rawKey.startswith("event:") and not allowReservedNamespace:
+            raise ValueError("external_key 的 event: 命名空间保留给事件编码器")
+        tenant = str(tenantId or "").strip()
+        if not tenant:
+            raise ValueError("external_key 需要显式 tenant（空租户会退化成全租户查询）")
+        tenantClause, tenantParams = tenant_sql_where(tenant)
+        with self._lock, self._conn:
+            row = self._conn.execute(
+                "SELECT * FROM knowledge_subjects"
+                " WHERE agent_id = ? AND %s AND external_key = ?" % tenantClause,
+                (agentId, *tenantParams, rawKey)).fetchone()
+            if row is not None:
+                if str(row["status"] or "") == "merged" or row["merged_into"]:
+                    raise ValueError("external_key 命中已合并主体: %s" % rawKey)
+                if str(row["normalized_label"]) != normalized:
+                    raise ValueError(
+                        "external_key 与既有主体 label 不一致: %s" % rawKey)
+                if typeTermId:
+                    if row["type_term_id"] and str(row["type_term_id"]) != str(typeTermId):
+                        raise ValueError(
+                            "external_key 与既有主体类型不一致: %s" % rawKey)
+                if typeTermId and not row["type_term_id"]:
+                    self._conn.execute(
+                        "UPDATE knowledge_subjects SET type_term_id = ?, updated_at = ?"
+                        " WHERE subject_key = ?",
+                        (typeTermId, _now(), row["subject_key"]))
+                return str(row["subject_key"])
+
+            labelRow = self._conn.execute(
+                "SELECT * FROM knowledge_subjects"
+                " WHERE agent_id = ? AND %s AND normalized_label = ?" % tenantClause,
+                (agentId, *tenantParams, normalized)).fetchone()
+            if labelRow is not None:
+                target = self._followMerge(str(labelRow["subject_key"]))
+                row = self._conn.execute(
+                    "SELECT * FROM knowledge_subjects WHERE subject_key = ?",
+                    (target,)).fetchone()
+                if row is None or str(row["status"] or "") == "merged" or row["merged_into"]:
+                    raise ValueError("external_key 命中已合并主体: %s" % rawKey)
+                existingKey = str(row["external_key"] or "")
+                if existingKey and existingKey != rawKey:
+                    raise ValueError(
+                        "label 命中主体已持有不同 external_key: %s" % existingKey)
+                if typeTermId:
+                    if row["type_term_id"] and str(row["type_term_id"]) != str(typeTermId):
+                        raise ValueError("label 命中主体类型不一致: %s" % rawKey)
+                mergedAliases = self._mergeAliases(
+                    json.loads(row["aliases_json"] or "[]"), aliases or [])
+                self._conn.execute(
+                    "UPDATE knowledge_subjects SET external_key = COALESCE(external_key, ?),"
+                    " type_term_id = COALESCE(type_term_id, ?), aliases_json = ?,"
+                    " updated_at = ? WHERE subject_key = ?",
+                    (rawKey, typeTermId, json.dumps(mergedAliases, ensure_ascii=False),
+                     _now(), target))
+                return target
+
             key = "subj_" + hashlib.sha256(
                 ("%s|%s|%s" % (agentId, tenant, normalized)).encode("utf-8")
             ).hexdigest()[:16]
+            stamp = _now()
             self._conn.execute(
                 "INSERT INTO knowledge_subjects (subject_key, agent_id, tenant_id,"
                 " canonical_label, normalized_label, type_term_id, aliases_json,"
-                " first_seen_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                " first_seen_at, updated_at, external_key)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (key, agentId, tenant, label.strip(), normalized, typeTermId,
-                 json.dumps(aliases or [], ensure_ascii=False), stamp, stamp),
-            )
+                 json.dumps(aliases or [], ensure_ascii=False), stamp, stamp, rawKey))
             return key
 
     @staticmethod
@@ -746,15 +894,25 @@ class KnowledgeFactStore:
         return d
 
     def listSubjects(
-        self, agentId: str, includeMerged: bool = False, tenantId: str = "default"
+        self, agentId: str, includeMerged: bool = False, tenantId: str = "default",
+        excludeKeyed: bool = False, includeEvents: bool = False,
     ) -> List[Dict[str, Any]]:
-        """某 agent/租户下的主体清单——消解段要拿全量做候选，不能只看精确名。"""
+        """某 agent/租户下的主体清单——消解段要拿全量做候选，不能只看精确名。
+
+        `excludeKeyed=True` 排除已有 external_key 的显式身份主体：有键主体只许按
+        键命中，不接受相似度/别名把它们并进普通抽取（AH-6 E1）。
+        """
         tenantClause, tenantParams = tenant_sql_where(str(tenantId or "default"))
         sql = ("SELECT * FROM knowledge_subjects"
                " WHERE agent_id = ? AND %s" % tenantClause)
         params: List[Any] = [agentId, *tenantParams]
         if not includeMerged:
             sql += " AND status != 'merged'"
+        if excludeKeyed:
+            sql += " AND external_key IS NULL"
+        if not includeEvents:
+            sql += " AND (external_key IS NULL OR external_key NOT LIKE 'event:%')"
+
         with self._lock:
             rows = self._conn.execute(
                 sql + " ORDER BY canonical_label, subject_key", tuple(params)
@@ -765,6 +923,21 @@ class KnowledgeFactStore:
             d["aliases"] = json.loads(d.pop("aliases_json", "[]") or "[]")
             out.append(d)
         return out
+
+    def findSubjectByExternalKey(self, agentId: str, tenantId: str,
+                                 externalKey: str) -> Optional[str]:
+        """按显式身份键查主体（事件/企业源单点）；租户空则显式拒绝。"""
+        key = str(externalKey or "").strip()
+        tenant = str(tenantId or "").strip()
+        if not key or not tenant:
+            return None
+        tenantClause, tenantParams = tenant_sql_where(tenant)
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT subject_key FROM knowledge_subjects"
+                " WHERE agent_id = ? AND %s AND external_key = ?" % tenantClause,
+                (agentId, *tenantParams, key)).fetchone()
+        return str(row["subject_key"]) if row else None
 
     def subjectCount(self) -> int:
         with self._lock:
@@ -926,6 +1099,24 @@ class KnowledgeFactStore:
 
     # ── 事实层 ────────────────────────────────────────────────
 
+    @staticmethod
+    def qualifierHashOf(qualifier: Any = None) -> str:
+        if not qualifier:
+            return ""
+        return hashlib.sha256(
+            json.dumps(qualifier, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        ).hexdigest()[:12]
+
+    @staticmethod
+    def factSameTriple(fact: Dict[str, Any], subjectKey: str, predicateTermId: str,
+                       objectTerm: str, qualifierHash: str) -> bool:
+        return (
+            str(fact.get("subject_key") or "") == str(subjectKey)
+            and str(fact.get("predicate_term_id") or "") == str(predicateTermId)
+            and str(fact.get("object_term") or "") == str(objectTerm)
+            and str(fact.get("qualifier_hash") or "") == str(qualifierHash)
+        )
+
     def upsertFact(
         self,
         agentId: str,
@@ -947,10 +1138,11 @@ class KnowledgeFactStore:
         sourceCreatedAt: Optional[str] = None,
         sourceModifiedAt: Optional[str] = None,
     ) -> str:
-        """同 (主体, 谓词, 客体, 限定) 或同 content_key 重放返回同一 fact_id。
+        """三元组身份（根因语义卡 A）：同 (主体, 谓词, 客体, 限定) 返回同一 fact_id；
+        同 content_key 只有在三元组也一致时才折回，三元组不同必新建行。
 
-        content_key 先查：B03 的 38 行纯冗余正是"三元组不同但内容相同"各开一行，
-        口径必须是内容而不是三元组。空 key（无内容身份）不参与去重。
+        content_key 仍是幂等键，但不得跨三元组吞并新行（旧口径把第二谓词的
+        事实静默折回第一行）；空 key（无内容身份）不参与去重。
 
         时效窗口在这里落库：`admission` 的入参契约早就带着 `validFrom` / `validUntil`，
         底座表也早有这两列，中间那一跳却没收参数——于是两列永远是 NULL，
@@ -961,17 +1153,24 @@ class KnowledgeFactStore:
         windowUntil = _instant(validUntil)
         tenant = str(tenantId or "default")
         tenantClause, tenantParams = tenant_sql_where(tenant)
+        qualifier = qualifier or {}
+        qualifierHash = self.qualifierHashOf(qualifier)
         if contentKey:
             existing = self.findFactByContentKey(agentId, contentKey, tenant)
             if existing:
-                self.backfillSourceClock(existing["fact_id"], sourceCreatedAt,
-                                          sourceModifiedAt)
-                self.fillValidityWindow(existing["fact_id"], windowFrom, windowUntil)
-                return existing["fact_id"]
-        qualifier = qualifier or {}
-        qualifierHash = hashlib.sha256(
-            json.dumps(qualifier, ensure_ascii=False, sort_keys=True).encode("utf-8")
-        ).hexdigest()[:12] if qualifier else ""
+                sameTriple = self.factSameTriple(
+                    existing, subjectKey, predicateTermId, objectTerm, qualifierHash)
+                if sameTriple:
+                    self.backfillSourceClock(existing["fact_id"], sourceCreatedAt,
+                                              sourceModifiedAt)
+                    self.fillValidityWindow(existing["fact_id"], windowFrom, windowUntil)
+                    return existing["fact_id"]
+                # 同 content 异三元组：不折回，继续走下方三元组写入（新建行）。
+                logger.info(
+                    "upsertFact: 同 content_key 异三元组不折回"
+                    " (content_key=%s subject=%s pred=%s obj=%s)",
+                    contentKey[:12], subjectKey, predicateTermId, objectTerm,
+                )
         with self._lock, self._conn:
             row = self._conn.execute(
                 "SELECT fact_id FROM knowledge_facts WHERE agent_id = ? AND %s"
@@ -1015,13 +1214,13 @@ class KnowledgeFactStore:
                      _instant(sourceModifiedAt) if sourceModifiedAt else None),
                 )
             except sqlite3.IntegrityError:
-                # 唯一索引挡住竞态双写：改读先到的那一行，而不是让写入方看到崩
-                if not contentKey:
-                    raise
+                # 三元组唯一索引挡住竞态双写：改读先到的那一行，**不按 content_key**
+                # （异三元组不得借竞态回退折回第一行，A 口径的根因点）。
                 winner = self._conn.execute(
                     "SELECT fact_id FROM knowledge_facts WHERE agent_id = ? AND %s"
-                    " AND content_key = ?" % tenantClause,
-                    (agentId, *tenantParams, contentKey),
+                    " AND subject_key = ? AND predicate_term_id = ?"
+                    " AND object_term = ? AND qualifier_hash = ?" % tenantClause,
+                    (agentId, *tenantParams, subjectKey, predicateTermId, objectTerm, qualifierHash),
                 ).fetchone()
                 if winner is None:
                     raise
@@ -1136,7 +1335,8 @@ class KnowledgeFactStore:
 
     def factsBitemporal(self, agentId: str, tenantId: str = "default",
                         predicate: str = "", asOf: str = "",
-                        knownAt: str = "") -> List[Dict[str, Any]]:
+                        knownAt: str = "", includePlanned: bool = False
+                        ) -> List[Dict[str, Any]]:
         """双时态查询（B11 L3）：asOf 裁 valid time，knownAt 裁 transaction time。
 
         - asOf：`valid_from <= asOf < valid_until`（窗口含头不含尾）；
@@ -1161,15 +1361,20 @@ class KnowledgeFactStore:
         if predicate:
             sql += " AND predicate_term_id = ?"
             params.append(predicate)
+        if not includePlanned:
+            # AH-13：计划/拒绝行不是历史事实；只有 activated 的历史可见。
+            sql += " AND COALESCE(state_plan_status, '') IN ('', 'activated')"
         if asOf:
             sql += (" AND (valid_from IS NULL OR valid_from <= ?)"
                     " AND (valid_until IS NULL OR ? < valid_until)")
             params.extend([asOf, asOf])
         if knownAt:
             # 事务时间语义："当时知道就在"——被取代/被撤销的行按各自时间点裁决可见性，
-            # 不按当前 status 过滤（status 是现在的快照，不是历史）。
-            sql += (" AND (recorded_at IS NULL OR recorded_at <= ?)"
-                    " AND (retracted_at IS NULL OR ? < retracted_at)")
+            # 不按当前 status 过滤（status 是现在的快照，不是历史）。计划行的
+            # 事务时间用 activated_at（None/空则回 recorded_at）。
+            txn = "COALESCE(NULLIF(state_plan_activated_at, ''), recorded_at)"
+            sql += (" AND (%s IS NULL OR %s <= ?)"
+                    " AND (retracted_at IS NULL OR ? < retracted_at)" % (txn, txn))
             params.extend([knownAt, knownAt])
         elif not asOf:
             currentClause, currentParams = self.currentFactWhere()
@@ -1180,9 +1385,12 @@ class KnowledgeFactStore:
             rows = self._conn.execute(sql, params).fetchall()
         return [self._hydrate(r) for r in rows]
 
-    def factsForSubject(self, subjectKey: str, includeInactive: bool = False) -> List[Dict[str, Any]]:
+    def factsForSubject(self, subjectKey: str, includeInactive: bool = False,
+                        includeEvents: bool = False) -> List[Dict[str, Any]]:
         sql = "SELECT * FROM knowledge_facts WHERE subject_key = ?"
         params: List[Any] = [subjectKey]
+        if not includeEvents:
+            sql += " AND record_kind != 'event'"
         if not includeInactive:
             currentClause, currentParams = self.currentFactWhere()
             sql += " AND " + currentClause
@@ -1744,7 +1952,7 @@ class KnowledgeFactStore:
 
     def searchableFacts(
         self, agentId: Optional[str] = None, includeNarratives: bool = False,
-        tenantId: str = "default",
+        tenantId: str = "default", includeEvents: bool = False,
     ) -> List[Dict[str, Any]]:
         """读面候选：当前窗口内的事实，带主体规范名。
 
@@ -1765,6 +1973,8 @@ class KnowledgeFactStore:
         sql += " AND " + tenantClause
         if not includeNarratives:
             sql += " AND f.record_kind != 'narrative'"
+        if not includeEvents:
+            sql += " AND f.record_kind != 'event'"
         if agentId:
             sql += " AND f.agent_id = ?"
             params.append(agentId)
@@ -2372,7 +2582,8 @@ class KnowledgeFactStore:
         with self._lock, self._conn:
             if factIds is None:
                 currentClause, currentParams = self.currentFactWhere()
-                sql = "SELECT fact_id FROM knowledge_facts WHERE " + currentClause
+                sql = ("SELECT fact_id FROM knowledge_facts"
+                       " WHERE " + currentClause + " AND record_kind != 'event'")
                 params: List[Any] = list(currentParams)
                 if scopeKey:
                     sql += " AND agent_id = ?"

@@ -21,7 +21,7 @@ import json
 import re
 from typing import Any, Dict, List, Optional
 from neurova.core.time_utils import nowIso as _now
-from neurova.core.tenant_scope import tenant_sql_where
+from neurova.core.tenant_scope import requireTenant, tenant_sql_where
 
 _TERM_KINDS = ("concept", "relation", "property")
 
@@ -674,7 +674,8 @@ class OntologyTermRegistry:
         with self._store._lock:
             factCount = self._store._conn.execute(
                 "SELECT COUNT(*) AS n FROM knowledge_facts"
-                " WHERE %s AND predicate_term_id = ? AND %s" % (tenantClause, currentClause),
+                " WHERE %s AND predicate_term_id = ? AND %s"
+                " AND record_kind != 'event'" % (tenantClause, currentClause),
                 (*tenantParams, termId, *currentParams)).fetchone()["n"]
             typedSubjects = self._store._conn.execute(
                 "SELECT COUNT(*) AS n FROM knowledge_subjects"
@@ -790,14 +791,19 @@ class OntologyTermRegistry:
         return row["type_term_id"] if row and row["type_term_id"] else None
 
     def activeFactsForPredicate(self, agentId: str, subjectKey: str,
-                                predicateTermId: str) -> List[Dict[str, Any]]:
+                                predicateTermId: str, *,
+                                tenantId: str) -> List[Dict[str, Any]]:
+        tenant = requireTenant(tenantId)
+        tenantClause, tenantParams = tenant_sql_where(tenant)
         currentClause, currentParams = self._store.currentFactWhere()
         with self._store._lock:
             rows = self._store._conn.execute(
                 "SELECT * FROM knowledge_facts WHERE agent_id = ? AND subject_key = ?"
-                " AND predicate_term_id = ? AND %s"
-                " ORDER BY recorded_at DESC, rowid DESC" % currentClause,
-                (agentId, subjectKey, predicateTermId, *currentParams)).fetchall()
+                " AND predicate_term_id = ? AND %s AND %s"
+                " ORDER BY recorded_at DESC, rowid DESC"
+                % (tenantClause, currentClause),
+                (agentId, subjectKey, predicateTermId,
+                 *tenantParams, *currentParams)).fetchall()
         return [self._store._hydrate(r) for r in rows]
 
     def ensureSeedPredicates(self, tenantId: str = "default") -> int:

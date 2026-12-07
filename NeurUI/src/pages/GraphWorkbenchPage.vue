@@ -708,9 +708,17 @@ const createInstance = async () => {
       agent_id: agentId.value,
       ...instanceForm,
     })
-    message.success(t('knowledge.workbenchEdgeCreated', {
-      fact: res?.data?.fact_id ?? res?.data?.data?.fact_id ?? '',
-    }))
+    const receipt = res?.data?.data ?? res?.data ?? {}
+    const segments = (receipt.segments_applied ?? []) as string[]
+    if (receipt.reason === 'deferred' || segments.includes('state_transition_deferred')) {
+      message.info(t('knowledge.workbenchEdgeDeferred', {
+        fact: receipt.fact_id ?? '',
+      }))
+    } else {
+      message.success(t('knowledge.workbenchEdgeCreated', {
+        fact: receipt.fact_id ?? '',
+      }))
+    }
     instanceForm.subject_label = ''
     instanceForm.object_term = ''
     instanceForm.entry_id = ''

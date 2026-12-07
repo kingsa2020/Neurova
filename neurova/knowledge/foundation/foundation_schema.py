@@ -72,8 +72,46 @@ from ..ontology.term_registry import (
     _SCHEMA_V8,
     _SCHEMA_V12,
 )
-from .knowledge_facts import _SCHEMA_V36
+from .knowledge_facts import _SCHEMA_V36, backupBeforeV64, migrateV64StatePlan
 from .narratives import NARRATIVE_DOMAIN, _SCHEMA_V4, _SCHEMA_V6, _SCHEMA_V7
+
+def _migrateV61SubjectExternalKey(conn) -> None:
+    """v61（reference_ah AH-6 E1）：主体显式外部键 + 租户维度部分唯一索引。
+
+    先 PRAGMA 判列（callable 迁移重放安全），再 ALTER；索引 IF NOT EXISTS。
+    存量行 external_key 为 NULL，零漂移。
+    """
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(knowledge_subjects)")}
+    if "external_key" not in cols:
+        conn.execute("ALTER TABLE knowledge_subjects ADD COLUMN external_key TEXT")
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS ux_subject_external"
+        " ON knowledge_subjects(tenant_id, agent_id, external_key)"
+        " WHERE external_key IS NOT NULL")
+
+
+def _migrateV62TripleIdentity(conn) -> None:
+    """v62（根因语义卡 A）：去掉 (agent, tenant, content_key) 部分唯一索引。
+
+    三元组是事实身份；content_key 只作幂等/检索键，不再全局唯一，
+    同 content 异三元组可新建行（idx_fact_content 普通索引仍在）。
+    """
+    conn.execute("DROP INDEX IF EXISTS ux_fact_agent_content_tenant")
+
+
+def _migrateV63PackRegistry(conn) -> None:
+    """v63（AH-9 P3）：知识包登记表（tenant, pack, version 唯一 + contentDigest）。"""
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS knowledge_pack_registry ("
+        " pack_id TEXT NOT NULL, pack_version TEXT NOT NULL,"
+        " tenant_id TEXT NOT NULL, content_digest TEXT NOT NULL,"
+        " source_tenant_id TEXT NOT NULL DEFAULT '',"
+        " source_agent_id TEXT NOT NULL DEFAULT '',"
+        " agent_id TEXT NOT NULL DEFAULT '',"
+        " terms_json TEXT NOT NULL DEFAULT '[]',"
+        " created_at TEXT NOT NULL,"
+        " PRIMARY KEY (tenant_id, pack_id, pack_version))")
+
 
 _STEPS: List[tuple] = [
     (1, _SCHEMA),
@@ -229,6 +267,16 @@ _STEPS: List[tuple] = [
     #      knowledge_facts(tenant_id, agent_id, lower(trim(object_term))) 部分索引
     #      （record_kind='triple'）；反向/兄弟事实与主体 normalized_label 同口径比较
     (60, _SCHEMA_V60_OBJECT_NORM),
+    # v61：主体显式外部键（reference_ah AH-6 E1）——external_key 列 + 租户维度部分
+    #      唯一索引；callable 迁移先 PRAGMA 判列，重放安全；存量 NULL 零漂移。
+    (61, _migrateV61SubjectExternalKey),
+    # v62：三元组身份收敛（根因语义卡 A）——删 content_key 部分唯一索引，
+    #      同 content 异三元组不再被唯一索引吞并。
+    (62, _migrateV62TripleIdentity),
+    # v63：知识包登记表（AH-9 P3）——(tenant, pack, version) 唯一 + contentDigest。
+    (63, _migrateV63PackRegistry),
+    # v64：状态计划行生命周期列 + 同槽唯一/到期部分索引（AH-13 批 1）。
+    (64, migrateV64StatePlan),
 ]
 
 _registered = False
@@ -245,6 +293,18 @@ def ensureRegistered() -> None:
 
 
 def applyTo(conn) -> List[int]:
-    """把链应用到给定连接上（各存储构造时调用）。"""
+    """把链应用到给定连接上（各存储构造时调用）。
+
+    v64 前先做一次文件备份：任何迁移入口（不只 KnowledgeFactStore）都经过这里，
+    不会因为别的组件先把版本推到 64 而漏备份。
+    """
     ensureRegistered()
+    from neurova.core.db_migration import schema_version
+
+    version = int(schema_version(conn))
+    if 0 < version < 64:
+        row = conn.execute("PRAGMA database_list").fetchone()
+        dbPath = str(row[2] or "") if row is not None else ""
+        if dbPath:
+            backupBeforeV64(conn, dbPath)
     return applyMigrations(conn, NARRATIVE_DOMAIN)

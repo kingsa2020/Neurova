@@ -1021,6 +1021,7 @@ export default {
     workbenchAdminOnly: 'تحرير الحالات إدارة — للمسؤولين فقط.',
     workbenchEvidenceRequired: 'الذات والمحمول والمفعول والدليل كلها مطلوبة',
     workbenchEdgeCreated: 'تمت إضافة الحافة (حقيقة {fact})',
+    workbenchEdgeDeferred: 'تم تسجيل خطة مستقبلية (fact {fact})؛ القيمة الحالية محفوظة',
     scopeAll: 'كل ما هو مرئي',
     scopePublic: 'المكتبة العامة',
     scopePrivate: 'عندي الخاص',

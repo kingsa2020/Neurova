@@ -35,9 +35,10 @@ REGISTRY_MODULE = "neurova/knowledge/defaultOffFlags.py"
 #: 2026-12-02 按 reference_ah P0（AH-2）新增 D-20/D-21：抽取契约与数字接地。
 #: 2026-12-02 按 reference_ah 批二（AH-4b）新增 D-22：本体语义种子召回（默认 shadow）。
 #: 2026-12-03 按 reference_ah 批三（AH-5）新增 D-23：共享实体扩展（默认 shadow）。
+#: 2026-12-06 按 reference_ah AH-9 P4 新增 D-25：知识包导入/导出开关（默认 off）。
 TICKET_FLAG_IDS = (
     "D-01", "D-02", "D-03", "D-04", "D-06", "D-08", "D-11", "D-16", "D-19",
-    "D-20", "D-21", "D-22", "D-23",
+    "D-20", "D-21", "D-22", "D-23", "D-24", "D-25", "D-27",
 )
 
 
@@ -91,7 +92,8 @@ def testEveryRowDelegatesToARealCallableInItsHomeModule():
     "flagId,defaultToken",
     [("D-01", "shadow"), ("D-02", "shadow"), ("D-03", "off"), ("D-04", "off"),
      ("D-06", "off"), ("D-08", "off"), ("D-11", "off"), ("D-16", "off"), ("D-19", "legacy"),
-     ("D-20", "shadow"), ("D-21", "shadow"), ("D-22", "shadow"), ("D-23", "shadow")],
+     ("D-20", "shadow"), ("D-21", "shadow"), ("D-22", "shadow"), ("D-23", "shadow"),
+     ("D-24", "on"), ("D-25", "off"), ("D-27", "on")],
 )
 def testFreshProcessDefaultStateMatchesTheTicket(monkeypatch, flagId, defaultToken):
     """③ 默认态逐项目测＝票面声明值（清掉 env 现取，不抄字符串）。"""
