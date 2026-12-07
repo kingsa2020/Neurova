@@ -126,9 +126,17 @@ class TestResidentConnectionsStayOutOfPool:
 
         该文件**同时**存在"常驻连接"与"兜底短连接"两种：兜底可池化，
         常驻必须保留。这条守卫钉住常驻那一侧没被一起改掉。
+
+        manager 拆成多文件后，sqlite3 经 `resolveManagerSymbol(globals(), "sqlite3")`
+        惰性解析（同一份 sqlite3，只是 import 时机由拆分决定）。两种写法都是
+        "裸 sqlite3.connect"，都不许换成池；判据收成"不是池连接"这一语义。
         """
         src = _src("neurova/cognitive_layers/memory_layer/manager_storage.py")
-        assert "self._persist_conn = sqlite3.connect(" in src, (
+        residentForms = (
+            "self._persist_conn = sqlite3.connect(",
+            'self._persist_conn = resolveManagerSymbol(globals(), "sqlite3").connect(',
+        )
+        assert any(form in src for form in residentForms), (
             "_persist_conn 被改成池连接：常驻连接的 WAL/synchronous=NORMAL/"
             "busy_timeout 自持配置与池的共享语义不兼容"
         )

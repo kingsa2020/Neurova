@@ -115,6 +115,17 @@ class TestMemoryStorageQueries:
         ids.append(storage.save(content="d", memory_type="procedural", owner="agent_2", tags=[]))
         return ids
 
+    @staticmethod
+    def _scope():
+        """隔离上下文（审计 3.3-6 起 `query/list_by_tags` 的 None 上下文 fail-closed）。
+
+        种子行按 `save()` 的缺省落 agent_id/neuser_id/user_id=default；
+        用同值上下文读回同一批行，判据量的是查询过滤本身而非"无身份全可见"。
+        """
+        from neurova.cognitive_layers.memory_layer.isolation import IsolationContext
+
+        return IsolationContext()
+
     def test_count_reflects_saves_and_deletes(self, tmp_path):
         storage = _make_storage(tmp_path)
         assert storage.count() == 0
@@ -126,7 +137,7 @@ class TestMemoryStorageQueries:
     def test_query_by_type(self, tmp_path):
         storage = _make_storage(tmp_path)
         self._seed(storage)
-        episodic = storage.query(memory_type="episodic")
+        episodic = storage.query(memory_type="episodic", isolation_context=self._scope())
         assert isinstance(episodic, list)
         assert len(episodic) == 2
         assert all(r["memory_type"] == "episodic" for r in episodic)
@@ -134,29 +145,33 @@ class TestMemoryStorageQueries:
     def test_query_by_owner(self, tmp_path):
         storage = _make_storage(tmp_path)
         self._seed(storage)
-        agent_2 = storage.query(owner="agent_2")
+        agent_2 = storage.query(owner="agent_2", isolation_context=self._scope())
         assert len(agent_2) == 2
         assert all(r["owner"] == "agent_2" for r in agent_2)
 
     def test_query_by_time_range(self, tmp_path):
         storage = _make_storage(tmp_path)
         self._seed(storage)
-        all_records = storage.query()
+        all_records = storage.query(isolation_context=self._scope())
         assert len(all_records) == 4
         from datetime import datetime, timezone, timedelta
         future = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
-        future_records = storage.query(end_time=future)
+        future_records = storage.query(end_time=future, isolation_context=self._scope())
         assert len(future_records) == 4
-        past_records = storage.query(start_time="2000-01-01T00:00:00+00:00", end_time="2000-01-02T00:00:00+00:00")
+        past_records = storage.query(
+            start_time="2000-01-01T00:00:00+00:00",
+            end_time="2000-01-02T00:00:00+00:00",
+            isolation_context=self._scope(),
+        )
         assert past_records == []
 
     def test_list_by_tags(self, tmp_path):
         storage = _make_storage(tmp_path)
         self._seed(storage)
-        work = storage.list_by_tags(["work"])
+        work = storage.list_by_tags(["work"], isolation_context=self._scope())
         assert isinstance(work, list)
         assert len(work) == 2
-        urgent = storage.list_by_tags(["urgent"])
+        urgent = storage.list_by_tags(["urgent"], isolation_context=self._scope())
         assert len(urgent) == 1
         assert urgent[0]["content"] == "a"
 

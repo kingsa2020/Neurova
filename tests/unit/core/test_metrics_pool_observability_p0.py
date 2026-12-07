@@ -32,19 +32,27 @@ def _metrics_endpoint_source() -> str:
 
     docstring 里会提到"手工拼接 # HELP/# TYPE"这类历史说明，不能算作
     手拼文本本身，故按 AST 定位 docstring 行号后剔除。
+
+    定义点按 `inspect.getmodule` 取**实际所属模块**，不写死文件路径：
+    该函数 2026-12 从 app.py 拆到 app_registry.py（app.py 只剩导入与调用），
+    按路径写死会把"搬家"判成"函数消失"，同一形态还会在下次拆分时复发。
     """
-    src = APP_PY.read_text(encoding="utf-8")
+    import inspect
+    import textwrap
+
+    from neurova.api import app_registry
+
+    src = textwrap.dedent(inspect.getsource(app_registry._register_metrics_endpoint))
     lines = src.splitlines()
     tree = parseSource(src)
-    for node in tree.body:
-        if isinstance(node, ast.FunctionDef) and node.name == "_register_metrics_endpoint":
-            body = lines[node.lineno - 1 : node.end_lineno]
-            doc = node.body[0]
-            if isinstance(doc, ast.Expr) and isinstance(doc.value, ast.Constant) and isinstance(doc.value.value, str):
-                start = doc.lineno - node.lineno
-                body = body[:start] + body[doc.end_lineno - node.lineno + 1 :]
-            return "\n".join(body)
-    raise AssertionError("api/app.py 未找到 _register_metrics_endpoint")
+    node = tree.body[0]
+    assert isinstance(node, ast.FunctionDef) and node.name == "_register_metrics_endpoint"
+    body = lines[node.lineno - 1 : node.end_lineno]
+    doc = node.body[0]
+    if isinstance(doc, ast.Expr) and isinstance(doc.value, ast.Constant) and isinstance(doc.value.value, str):
+        start = doc.lineno - node.lineno
+        body = body[:start] + body[doc.end_lineno - node.lineno + 1 :]
+    return "\n".join(body)
 
 
 class TestMetricsSingleSource:
