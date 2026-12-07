@@ -1684,7 +1684,7 @@ D-AH9=B（知识包立项，扩 domain pack——**须单独立项立项文档**
 | AH-8 | ⛔ 不立项（A） | `96698a4ad` |
 | AH-10 | ✅（并入 P0） | `c6a35b4db` |
 | **AH-11（附加）** | ✅ K1 实施完毕（v14 冻结） | `8a087e1a8` v14；`948b54b29` 迁入 main（S1/S2/S3）；`6ec72d289` S4a；`4a779f10f` S4b；`403e6fb93` S5；真后端活验见 §14.6 |
-| AH-12（附加） | 🚧 P0+P1 已实施（D-26 默认 off） | P0=`09d451c45` 触发词/历史判据/历史锚点/指标；P1 第三历史向量集合/分片生命周期/vector 优先+SQL 回落/`vector_paths` 读数；5 类型虚拟 stale 每类 1.0；见 `2026-12-07-reference-ah-ah12-temporal-query-rewrite-plan.md` |
+| AH-12（附加） | 🚧 P0+P1 已实施（D-26 默认 off） | P0=`09d451c45` 触发词/历史判据/历史锚点/指标；P1 第三历史向量集合/分片生命周期/vector 优先+SQL 回落/`vector_paths` 读数；5 类型虚拟 stale 每类 1.0；真语料 3474 条用户消息触发 15 条＝0.43%（<5% 门槛，维持 off）；见 `2026-12-07-reference-ah-ah12-temporal-query-rewrite-plan.md` |
 | AH-13（建议） | ✅ v4 批 1–4 已实施（v64/读面 `42e5b6b52`；计划创建/激活/reject/list/promote/adopt `cb405235d`；TKG/subject 租户 `cb405235d`；待推送） | K2：计划行载体/激活重校验/拒绝操作/tkg 读面口径；三轮三路评审后 v4；`2026-12-06-reference-ah-ah13-state-plan-activation-plan.md` §12–14 |
 
 **后续计划（按依赖排序）**

@@ -69,8 +69,10 @@ D-22/D-26 均 on、服务令牌）经 `/v1/mcp/` 调 `graph_search`：
 `seed_recall.degraded=0`；临时数据根分片 `ontology_historical_default_default.json`
 （11636 bytes）与 `.revision` 已生成。
 
-## 5. 未完成
+## 5. 真语料读数与未完成
 
-- 真语料 stale 查询占比 ≥5% 的生产读数（本卡用虚拟语料验证路径）；
-- D-26 默认态翻 on 需误触发负语料与生产读数；当前仍默认 off；
+- **真语料 stale 查询占比（2026-12-07，只读扫描生产会话）：1757 个会话/3474 条
+  用户消息，`shouldRewrite` 命中 15 条＝0.43%（高精度词 3、低精度+变更标记 12），
+  未达 5% 翻 on 门槛 → D-26 维持 off。**
+- D-26 默认态翻 on 需误触发负语料更充分与需求侧读数；当前仍默认 off；
 - 30 天窗与 `changed_from` 保持不在本卡。
