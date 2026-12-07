@@ -72,7 +72,7 @@ async def list_state_plans(
         if status:
             sql += " AND state_plan_status = ?"
             qparams.append(status)
-        sql += " ORDER BY valid_from, recorded_at"
+        sql += " ORDER BY valid_from, recorded_at, rowid"
         with store._lock:
             rows = [store._hydrate(r) for r in store._conn.execute(sql, qparams).fetchall()]
     items = [{"fact_id": r["fact_id"], "agent_id": r["agent_id"],

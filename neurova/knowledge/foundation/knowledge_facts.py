@@ -1255,7 +1255,7 @@ class KnowledgeFactStore:
                 " JOIN knowledge_subjects s ON s.subject_key = f.subject_key"
                 " WHERE f.agent_id = ? AND %s AND %s AND f.record_kind = 'triple'"
                 " AND s.status = 'active'"
-                " ORDER BY f.valid_from DESC, f.fact_id LIMIT ?"
+                " ORDER BY f.valid_from DESC, f.rowid DESC LIMIT ?"
                 % (clause, tenantClause),
                 (agentId, *params, *tenantParams, max(1, int(limit)))).fetchall()
         return [self._hydrate(r) for r in rows]
@@ -1511,27 +1511,29 @@ class KnowledgeFactStore:
         # 租户过滤单源（S5 批四）：str(tenantId) 保持原参数绑定语义
         #（None → 'None' 空集，与原 `tenant_id = NULL` 行为一致）。
         # 子查询单表内 tenant_id 无歧义；外层 f/s 双表须限定 f. 别名。
-        innerTenantClause, innerTenantParams = tenant_sql_where(str(tenantId))
-        outerTenantClause, outerTenantParams = tenant_sql_where(str(tenantId), alias="f")
-        innerCurrent, innerCurrentParams = self.currentFactWhere()
-        outerCurrent, outerCurrentParams = self.currentFactWhere("f", now=innerCurrentParams[0])
+        innerTenantClause, innerTenantParams = tenant_sql_where(
+            str(tenantId), alias="x")
+        outerTenantClause, outerTenantParams = tenant_sql_where(
+            str(tenantId), alias="f")
+        innerCurrent, innerCurrentParams = self.currentFactWhere("x")
+        outerCurrent, outerCurrentParams = self.currentFactWhere(
+            "f", now=innerCurrentParams[0])
         sql = (
             "SELECT f.*, s.canonical_label FROM knowledge_facts f"
-            " INNER JOIN (SELECT subject_key, MAX(recorded_at) AS max_ts"
-            "   FROM knowledge_facts"
-            "   WHERE agent_id = ? AND predicate_term_id = ? AND %s"
-            "     AND %s AND record_kind = 'triple'"
-            "   GROUP BY subject_key) latest"
-            " ON f.subject_key = latest.subject_key"
-            "  AND f.recorded_at = latest.max_ts"
             " LEFT JOIN knowledge_subjects s ON s.subject_key = f.subject_key"
             "  AND s.agent_id = f.agent_id"
             " WHERE f.agent_id = ? AND f.predicate_term_id = ? AND %s"
             "  AND %s AND f.record_kind = 'triple'"
+            "  AND f.rowid = ("
+            "    SELECT x.rowid FROM knowledge_facts x"
+            "    WHERE x.agent_id = f.agent_id AND x.subject_key = f.subject_key"
+            "     AND x.predicate_term_id = f.predicate_term_id"
+            "     AND x.record_kind = 'triple' AND %s AND %s"
+            "    ORDER BY x.recorded_at DESC, x.rowid DESC LIMIT 1)"
             " ORDER BY f.subject_key"
-        ) % (innerTenantClause, innerCurrent, outerTenantClause, outerCurrent)
-        params: list = [agentId, predicate, *innerTenantParams, *innerCurrentParams,
-                        agentId, predicate, *outerTenantParams, *outerCurrentParams]
+        ) % (outerTenantClause, outerCurrent, innerTenantClause, innerCurrent)
+        params: list = [agentId, predicate, *outerTenantParams, *outerCurrentParams,
+                        *innerTenantParams, *innerCurrentParams]
         with self._lock:
             rows = self._conn.execute(sql, params).fetchall()
         return [self._hydrate(r) for r in rows]
@@ -2181,7 +2183,7 @@ class KnowledgeFactStore:
         if agentId:
             sql += " AND f.agent_id = ?"
             params.append(agentId)
-        sql += " ORDER BY f.recorded_at DESC, f.fact_id"
+        sql += " ORDER BY f.recorded_at DESC, f.rowid DESC"
         with self._lock:
             rows = self._conn.execute(sql, params).fetchall()
         return [self._hydrate(r) for r in rows]
@@ -2220,7 +2222,7 @@ class KnowledgeFactStore:
                 "SELECT * FROM knowledge_facts WHERE record_kind = 'narrative'"
                 " AND %s AND (object_term = ?"
                 " OR source_turn_id IN ('entry:' || ?, 'legacy:' || ?))"
-                " ORDER BY recorded_at DESC, fact_id LIMIT 1" % currentClause,
+                " ORDER BY recorded_at DESC, rowid DESC LIMIT 1" % currentClause,
                 (*currentParams, knowledgeId, knowledgeId, knowledgeId),
             ).fetchone()
         return self._hydrate(row) if row else None
@@ -2254,7 +2256,7 @@ class KnowledgeFactStore:
             params += [knowledgeId, knowledgeId, knowledgeId]
         with self._lock:
             row = self._conn.execute(
-                "SELECT * FROM knowledge_facts WHERE %s ORDER BY recorded_at, fact_id LIMIT 1"
+                "SELECT * FROM knowledge_facts WHERE %s ORDER BY recorded_at, rowid LIMIT 1"
                 % " AND ".join(clauses), params,
             ).fetchone()
         return self._hydrate(row) if row else None
@@ -2267,7 +2269,7 @@ class KnowledgeFactStore:
         if agentId:
             sql += " AND agent_id = ?"
             params.append(agentId)
-        sql += " ORDER BY recorded_at, fact_id"
+        sql += " ORDER BY recorded_at, rowid"
         with self._lock:
             rows = self._conn.execute(sql, params).fetchall()
         return [self._hydrate(r) for r in rows]
@@ -2527,7 +2529,7 @@ class KnowledgeFactStore:
             rows = self._conn.execute(
                 "SELECT f.*, f.rowid AS _rowid, s.agent_id AS agent_id FROM knowledge_facts f"
                 " JOIN knowledge_subjects s ON s.subject_key = f.subject_key"
-                " WHERE f.fact_id IN (%s) ORDER BY f.recorded_at, f.fact_id" % placeholders,
+                " WHERE f.fact_id IN (%s) ORDER BY f.recorded_at, f.rowid" % placeholders,
                 list(factIds),
             ).fetchall()
         return [self._hydrate(r) for r in rows]
@@ -2613,7 +2615,7 @@ class KnowledgeFactStore:
                 " WHERE s.normalized_label = ? AND f.predicate_term_id = ?"
                 " AND %s AND f.status IN ('active', 'expired')"
                 " AND s.merged_into IS NULL"
-                " ORDER BY f.recorded_at, f.fact_id" % tenantClause,
+                " ORDER BY f.recorded_at, f.rowid" % tenantClause,
                 (normalizeLabel(subjectLabel), predicateTermId, *tenantParams),
             ).fetchall()
         return [self._hydrate(r) for r in rows]

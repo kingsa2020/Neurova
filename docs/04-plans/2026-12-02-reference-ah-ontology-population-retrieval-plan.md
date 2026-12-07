@@ -1694,7 +1694,8 @@ D-AH9=B（知识包立项，扩 domain pack——**须单独立项立项文档**
 3. ✅ **AH-13 已实施（v4 批 1–4）**：v64 迁移/读面 `42e5b6b52`、计划创建/激活/reject/list/promote/adopt `cb405235d`、TKG/subject 租户 `cb405235d`；生产 9527 已运行 v64，详见 `2026-12-06-reference-ah-ah13-state-plan-activation-plan.md` §12–14。
 4. **AH-7 已关闭（2026-12-07）**：受控虚拟语料（N=2000/800）在固定 D-22 on、同查询风格下五类型逐项相同（spread=0），不立项；仅当真语料同风格分层跑出 max−min≥0.15 或顶/底比≥2 时再复评。
    **AH-12（2026-12-07）**：P0 触发词/`historicalFactWhere`/历史锚点/指标；P1 第三 historical collection（D-26 非 off 构建、off 清分片）、vector 优先/ SQL 回落与 `vector_paths` 读数已实施，D-26 默认 off；5 类型×20 虚拟 stale 每类 1.0；真实后端 9533/graph_search 活体验证通过；真语料 3474 条用户消息触发 15 条＝0.43%（<5% 门槛，维持 off）。
-5. **技术债小批（并行/穿插）**：✅ **受保护子集正规登记已完成（2026-12-07）**——实际新增文件 9 个（P0 2：`test_evaluationTenantScope.py`/`test_graphWalkEvidenceSpan.py`；批二 3；批三 1；AH-11 1；AH-12 2），索引与三片并集由 `test_protected_subset_shards.py` 21 绿咬合；原记「P0 5」系测试点数误计，文件数按提交实点为 2。余：AH-1b resume、HTTP 级抽取活验（需真 LLM）、`_seedAnchors` 合并/退役（AH-1 benchmark 裁定）、AH-4a-R 退役条件跟踪（两发布周期→抽 VectorShardStore）、narrative/latestFacts tie-break、`fillValidityWindow` 同症状、tkg 诊断口径（随 AH-13，已实施）。
+5. **技术债小批（并行/穿插）**：✅ **受保护子集正规登记已完成（2026-12-07）**——实际新增文件 10 个（P0 2：`test_evaluationTenantScope.py`/`test_graphWalkEvidenceSpan.py`；批二 3；批三 1；AH-11 1；AH-12 2；tie-break 1），索引与三片并集由 `test_protected_subset_shards.py` 21 绿咬合；原记「P0 5」系测试点数误计，文件数按提交实点为 2。余：AH-1b resume、HTTP 级抽取活验（需真 LLM）、`_seedAnchors` 合并/退役（AH-1 benchmark 裁定）、AH-4a-R 退役条件跟踪（两发布周期→抽 VectorShardStore）、`fillValidityWindow` 同症状、tkg 诊断口径（随 AH-13，已实施）。
+6. ✅ **narrative/latestFacts tie-break 已收口（2026-12-07）**：`latestFactsByPredicate` 并列不再返回两行（相关子查询取 rowid 最大）、`searchableFacts`/`narrativeFactForEntry`/`activeNarrativeFact(s)`/`factsByIds`/`candidateFactsForConflict`、`graph_walk` 跳叶排序、state-plans 端点、`conflict_advice` 候选与 latest/confidence 策略全部改为 rowid 写入序；`historicalFacts`/`historicalAnchors` 同步。红 7→绿 10，相邻 130+18+26 绿，知识域全量 2713 passed/13 failed（与基线失败集逐行相同，零新增）；`fact_id` 是 uuid4，不得再冒充写入序。
 
 **风险与判据**
 

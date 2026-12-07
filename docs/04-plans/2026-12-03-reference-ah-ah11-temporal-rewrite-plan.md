@@ -208,6 +208,11 @@ A/B：v8 清单 + `test_stateMachineValidation`、`test_stateEventBridge`、
 
 ## 5. 已知限制与排除项
 
+> **2026-12-07 后续卡收口**：本节登记的 tie-break 五项（`narrativeFactForEntry`/
+> `activeNarrativeFact(s)`/`latestFactsByPredicate`/`searchableFacts`）已全部改为
+> `recorded_at` 并列时以 `rowid` 续排；同批扫掉 `factsByIds`/冲突候选/多跳跳叶/
+> state-plans 端点/`conflict_advice`。`fact_id` 为 uuid4，不再作为写入序。
+
 - K1b 未实现：defer 计划行无独立载体/标记/激活重校验；双状态窗口在计划生效后持续，
   **下一次具备 ≥2 有效成员的同槽 record** 才可能收敛（manual 时待人工）；更晚写入的
   current 状态可能压过计划，致其永不成为 `currentState`。
