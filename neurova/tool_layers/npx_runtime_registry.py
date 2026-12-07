@@ -44,8 +44,8 @@ PINNED: Dict[str, str] = {
     # 1.19.0 = Dependabot 组升级（npx 启动面/HTTP 契约不变，兼容面核验见提交说明）
     "@askjo/camofox-browser": "1.19.0",
     # MCP 白名单目录：context7 库文档检索（neurova/tool_layers/mcp_catalog.py）；
-    # 4.9.3 = Dependabot 组升级（experimental 域变更本仓未启用，不触）
-    "@upstash/context7-mcp": "4.9.3",
+    # 4.9.4 = Dependabot 组升级（experimental 域变更本仓未启用，不触）
+    "@upstash/context7-mcp": "4.9.4",
     # MCP 白名单目录：dbhub 只读 SQL（同文件）；2.1.0 = Dependabot PR 升级
     # （--dsn/stdio CLI 面不变，兼容面核验见提交说明）
     "@bytebase/dbhub": "2.1.0",
