@@ -98,6 +98,11 @@ def userModel():
     model.authenticate_user.return_value = _user()
     model.increment_failed_attempts.return_value = True
     model.log_login.return_value = None
+    # auth_version 契约：create_access_token 经 tokenVersionForIssuance 读
+    # `UserModel.token_version(user_id)`，未配置的 MagicMock 会把这个 claim 写成
+    # MagicMock，jwt.encode 随即序列化失败（Login failed / 500）。版本账本的
+    # 业务语义是"无撤销记录 = 0"，桩必须回这个真类型值。
+    model.token_version.return_value = 0
 
     previous = authEndpoint._user_model
     authEndpoint._user_model = model

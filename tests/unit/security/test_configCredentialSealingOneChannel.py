@@ -23,6 +23,22 @@ from neurova.shared_config import SharedConfigManager
 from neurova.tool_layers.mcp_config import validate_mcp_server_config
 from tests.ast_scan import parseSource
 
+
+@pytest.fixture(autouse=True)
+def _publicDns(monkeypatch):
+    """目标域名是 .example.com：CI 无外网 DNS，出网校验会因解析失败拒收整份配置。
+    按公网 IP 打桩（与 tests/unit/api/test_knowledge_import.py 同一手法），
+    让判据量的是「公网域名放行」本身，而不是运行环境的 DNS 可达性。"""
+    import socket
+
+    def _fakeGetAddrInfo(host, port, *args, **kwargs):
+        return [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", int(port or 443)))
+        ]
+
+    monkeypatch.setattr(socket, "getaddrinfo", _fakeGetAddrInfo)
+
+
 API_KEY_SENTINEL = "probe-api-key-PLAINTEXT-SHOULD-NOT-REACH-DISK"
 CLIENT_SECRET_SENTINEL = "probe-client-secret-PLAINTEXT-SHOULD-NOT-REACH-DISK"
 

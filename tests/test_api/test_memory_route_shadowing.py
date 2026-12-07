@@ -139,7 +139,14 @@ class _FakeState:
 
 @pytest.fixture
 def env(monkeypatch):
-    agent = SimpleNamespace(memory_manager=_FakeMemoryManager())
+    # 属主声明与令牌同源：记忆面按 agent 属主做访问判定（can_access_agent：
+    # admin 全量 / 属主匹配 / 无主仅 admin）。本档测的是路由匹配与错误语义，
+    # 替身必须把"这行属于谁"补全，否则无主 agent 会把探测令牌判成 2002——
+    # 红的是替身，不是被测路由。
+    agent = SimpleNamespace(
+        memory_manager=_FakeMemoryManager(),
+        config=SimpleNamespace(owner_user_id="shadowing-probe"),
+    )
     monkeypatch.setattr("neurova.api.app.get_app_state", lambda: _FakeState(agent))
     # 记忆面读写一律要凭证（2026-10-26 点单甲，门挂在 router 级一处）。本文件测的是
     # **路由匹配与错误语义**，匿名与否不是它的被测面——默认头里带一枚真 JWT，

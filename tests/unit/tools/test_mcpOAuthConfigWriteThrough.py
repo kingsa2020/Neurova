@@ -18,6 +18,21 @@ import pytest
 
 from neurova.tool_layers.mcp_config import validate_mcp_server_config
 
+
+@pytest.fixture(autouse=True)
+def _publicDns(monkeypatch):
+    """目标域名是 .example.com：CI 无外网 DNS，出网校验会因解析失败拒收整份配置。
+    按公网 IP 打桩（与 tests/unit/api/test_knowledge_import.py 同一手法），
+    让判据量的是「公网域名放行」本身，而不是运行环境的 DNS 可达性。"""
+    import socket
+
+    def _fakeGetAddrInfo(host, port, *args, **kwargs):
+        return [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", int(port or 443)))
+        ]
+
+    monkeypatch.setattr(socket, "getaddrinfo", _fakeGetAddrInfo)
+
 AUTHORIZATION_CODE_OAUTH = {
     "grant_type": "authorization_code",
     "authorization_url": "https://idp.example.com/authorize",
@@ -252,8 +267,10 @@ class TestRegisterPayloadCarriesOauth:
         assert manager.saved, "注册没有把配置交给持久化（oauth 被请求体丢弃）"
         assert manager.saved[0]["oauth"]["grant_type"] == "authorization_code"
 
-    def test_registerWithPrivateTokenUrlRejectedForNonAdmin(self, manager):
-        # 新增的出网目标不得绕过既有 SSRF 门（token_url 是本批引入的攻击面）
+    def test_registerWithPrivateTokenUrlRejected(self, manager):
+        # 新增的出网目标不得绕过既有 SSRF 门（token_url 是本批引入的攻击面）。
+        # 注：注册端点现为 admin-only（require_admin），非 admin 在入参校验前即 403，
+        # 本格以 admin 上下文把请求送到校验层，判的是 SSRF 门本身。
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
         import unittest.mock as mock
@@ -276,7 +293,7 @@ class TestRegisterPayloadCarriesOauth:
             app = FastAPI()
             app.include_router(tool_layers.router, prefix="/v1/tool-layers")
             app.dependency_overrides[tool_layers.get_current_user] = lambda: {
-                "user_id": "u2", "username": "u", "role": "user", "neuser_id": "2",
+                "user_id": "u2", "username": "u", "role": "admin", "neuser_id": "2",
             }
             resp = TestClient(app).post("/v1/tool-layers/mcp-servers", json={
                 "name": "link-local",
@@ -330,8 +347,9 @@ class TestReadersConsumePersistedShape:
 
         app = FastAPI()
         app.include_router(tool_layers.router, prefix="/v1/tool-layers")
+        # 授权端点现为 admin-only（require_admin），用 admin 上下文判读侧闭环。
         app.dependency_overrides[tool_layers.get_current_user] = lambda: {
-            "user_id": "u1", "username": "u", "role": "user", "neuser_id": "1",
+            "user_id": "u1", "username": "u", "role": "admin", "neuser_id": "1",
         }
         resp = TestClient(app).post("/v1/tool-layers/mcp-servers/remote-ac/oauth/authorize")
 

@@ -256,12 +256,15 @@ class TestStdioRoleGate:
         )
         assert resp.status_code == 403
 
-    def test_private_url_rejected_for_user_400(self, iso_manager):
+    def test_private_url_rejected_for_user_403(self, iso_manager):
+        # 注册端点收为 admin-only 后，user 角色在入参校验前即 403——
+        # 私网 URL 的 400 判据由 admin 上下文覆盖（test_mcpOAuthConfigWriteThrough
+        # 的 test_registerWithPrivateTokenUrlRejected）；本格守"非 admin 根本进不来"。
         resp = _authed_client("user").post(
             f"{BASE}/mcp-servers",
             json={"name": "local", "transport": "http", "url": "http://127.0.0.1:9/mcp"},
         )
-        assert resp.status_code == 400
+        assert resp.status_code == 403
 
 
 if __name__ == "__main__":
