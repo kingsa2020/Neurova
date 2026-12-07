@@ -11,6 +11,9 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Dict, List, Optional
 
 from neurova.core.content_identity import normalized_key as normalizedKey
+from neurova.core.logger import get_logger
+
+logger = get_logger(__name__)
 
 SEGMENTS: tuple = (
     "content_identity",     # 004

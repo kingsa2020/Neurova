@@ -2,9 +2,9 @@
 
 <!-- API-INVENTORY:BEGIN -->
 > **生成命令**：`python scripts/generate_api_inventory.py --write`
-> **快照日期**：2026-12-07
+> **快照日期**：2026-12-08
 > **事实源**：前端模块 `NeurUI/src/api/modules/`；后端端点 `neurova/api/endpoints/`与真实 `create_app().openapi()`。
-> **真实 API 读数**：端点模块 102 个；OpenAPI 路径 1152 条；HTTP 操作 1348 个（DELETE 81 / GET 617 / PATCH 1 / POST 549 / PUT 100）。
+> **真实 API 读数**：端点模块 101 个；OpenAPI 路径 1150 条；HTTP 操作 1346 个（DELETE 81 / GET 613 / PATCH 1 / POST 551 / PUT 100）。
 > 本表**由脚本产出，不要手改**；接口报文与字段以 [API_REFERENCE.md](../02-api/API_REFERENCE.md) 为准。
 
 过期判据不是日历而是**双向差集**：代码树增删一个模块，本表与代码树的差集即非空，守卫 `tests/unit/test_api_inventory_freshness_guard.py` 立刻报红并给出差集两侧的名单。
@@ -219,11 +219,10 @@
 
 ## 五、后端已注册 ↔ 前端消费方 差集
 
-下列 **18** 个后端挂载前缀无任何前端模块直连，属「后端已就位、前端待补消费方」的显式清单：
+下列 **17** 个后端挂载前缀无任何前端模块直连，属「后端已就位、前端待补消费方」的显式清单：
 
 | 后端挂载前缀 |
 |------|
-| `/*` |
 | `/acp` |
 | `/artifacts` |
 | `/backups` |
@@ -242,7 +241,7 @@
 | `/swarm-queue` |
 | `/workspace` |
 
-## 六、OpenAPI 端点清单（1152 条路径）
+## 六、OpenAPI 端点清单（1150 条路径）
 
 | 路径 | HTTP 方法 |
 |------|------------|
@@ -468,6 +467,8 @@
 | `/api/v1/computer/click` | POST |
 | `/api/v1/computer/desktop/emergency-resume` | POST |
 | `/api/v1/computer/desktop/emergency-stop` | POST |
+| `/api/v1/computer/desktop/foreground-grant` | POST |
+| `/api/v1/computer/desktop/foreground-revoke` | POST |
 | `/api/v1/computer/desktop/pause` | POST |
 | `/api/v1/computer/desktop/release` | POST |
 | `/api/v1/computer/desktop/resume` | POST |

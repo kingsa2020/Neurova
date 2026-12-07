@@ -417,7 +417,14 @@ def check_mock_metrics_collector_retired(failures: Failures) -> dict:
 
     moduleName = "neurova.analytics.collector"
     modulePath = Path(__file__).resolve().parents[2] / "neurova" / "analytics" / "collector.py"
-    if modulePath.exists() or find_spec(moduleName) is not None:
+    # 父包 `neurova.analytics` 整包退役时 `find_spec` 抛 ModuleNotFoundError 而
+    # 不是返回 None——"包不在"本身就是退役形态，不能因此把门禁判成执行失败
+    # （2026-12-07 主线本轮红灯即此形态：mock-metrics-gate 恒红，与提交内容无关）。
+    try:
+        spec = find_spec(moduleName)
+    except ModuleNotFoundError:
+        spec = None
+    if modulePath.exists() or spec is not None:
         failures.add(
             "mock-metrics-gate",
             "analytics.collector 已退役：它只有测试消费者且会产出假指标，"

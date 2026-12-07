@@ -999,7 +999,7 @@ class LLMProviderManager(Module):
 
     def get_provider_for_model(self, model: str) -> Optional[ProviderConfig]:
         """根据模型查找服务商"""
-        for provider in (providers if providers is not None else self.list_providers()):
+        for provider in self.list_providers():
             if model in provider.models or model == provider.default_model:
                 return provider
         return None

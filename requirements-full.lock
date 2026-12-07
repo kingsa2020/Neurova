@@ -125,7 +125,7 @@ feedparser==6.0.14
     # via -r requirements.txt
 feedparser-sgmllib==2.1.0
     # via feedparser
-filelock==4.2.4
+filelock==4.3.3
     # via
     #   huggingface-hub
     #   modelscope
@@ -259,9 +259,7 @@ lark-oapi==1.7.3
     # via -r requirements.txt
 lazy-loader==0.6
     # via librosa
-librosa==0.11.0 ; python_full_version < '3.12'
-    # via funasr
-librosa==1.0.1 ; python_full_version >= '3.12'
+librosa==1.0.1
     # via funasr
 llvmlite==0.50.0
     # via
@@ -306,15 +304,7 @@ numba==0.68.1
     #   librosa
     #   pynndescent
     #   umap-learn
-numpy==2.4.6 ; python_full_version < '3.12'
-    # via
-    #   -r requirements.txt
-    #   funasr
-    #   hnswlib
-    #   kaldiio
-    #   librosa
-    #   numba
-numpy==2.5.3 ; python_full_version >= '3.12'
+numpy==2.5.3
     # via
     #   -r requirements.txt
     #   funasr
@@ -396,7 +386,7 @@ opencv-python==5.0.0.93
     # via rapidocr-onnxruntime
 openpyxl==3.1.5
     # via -r requirements.txt
-opentelemetry-api==1.45.1
+opentelemetry-api==1.46.1
     # via mcp
 orjson==3.13.0 ; platform_python_implementation != 'PyPy'
     # via langsmith
@@ -622,13 +612,7 @@ scikit-learn==1.9.1
     #   pynndescent
     #   sentence-transformers
     #   umap-learn
-scipy==1.15.3 ; python_full_version < '3.11'
-    # via
-    #   -r requirements.txt
-    #   funasr
-    #   librosa
-    #   pynndescent
-scipy==1.16.3 ; python_full_version >= '3.11'
+scipy==1.16.3
     # via
     #   -r requirements.txt
     #   funasr

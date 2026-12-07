@@ -364,6 +364,25 @@ def parse_requirements() -> Dict[str, set]:
 # ---------------------------------------------------------------------------
 # 规则
 # ---------------------------------------------------------------------------
+def _portConstant(source: str, name: str, envName: str) -> "int | None":
+    """读 `NAME` 的**缺省端口**：字面量或「env 优先、字面兜底」两种写法都要认。
+
+    `scripts/config.py` 自 fpk 端口可配置批起是
+    `BACKEND_PORT = int(os.environ.get("NEUROVA_PORT") or 9527)`（env 覆盖
+    是部署面的正当能力）；门禁比的是缺省值本身。只认 `NAME = <digits>`
+    会把这次改造读成"解析不到"，而漏比又会把硬编码覆盖的旧病放回来——
+    两种形态都解出同一个数才叫同一条不变量。
+    """
+    literal = re.search(r"^%s\s*=\s*(\d+)\s*$" % name, source, re.M)
+    if literal:
+        return int(literal.group(1))
+    envDefault = re.search(
+        r'^%s\s*=\s*int\(\s*os\.environ\.get\(\s*"%s"\s*\)\s*or\s*(\d+)\s*\)\s*$'
+        % (name, envName),
+        source,
+        re.M,
+    )
+    return int(envDefault.group(1)) if envDefault else None
 def _check_ports(docker: Dict[str, Any], compose: Dict[str, Any], helm: Dict[str, Any]) -> List[Finding]:
     out: List[Finding] = []
     base = helm["base"]
@@ -384,9 +403,9 @@ def _check_ports(docker: Dict[str, Any], compose: Dict[str, Any], helm: Dict[str
     # 直接 import 这两个常量）。它此前不在交付面比对内 ⇒ compose/Helm 改端口后，
     # 健康检查会静默探错端口。两端口都纳入同一张表。
     script_config = _read("scripts", "config.py")
-    cfg_backend = re.search(r"^BACKEND_PORT\s*=\s*(\d+)", script_config, re.M)
-    cfg_frontend = re.search(r"^FRONTEND_PORT\s*=\s*(\d+)", script_config, re.M)
-    if not cfg_backend or not cfg_frontend:
+    cfg_backend = _portConstant(script_config, "BACKEND_PORT", "NEUROVA_PORT")
+    cfg_frontend = _portConstant(script_config, "FRONTEND_PORT", "NEUROVA_FRONTEND_PORT")
+    if cfg_backend is None or cfg_frontend is None:
         out.append(
             Finding(
                 "error",
@@ -398,7 +417,7 @@ def _check_ports(docker: Dict[str, Any], compose: Dict[str, Any], helm: Dict[str
     observed = {
         "Dockerfile EXPOSE": (docker["expose"] or [None])[0],
         "start_server 默认端口": int(start_server.group(1)) if start_server else None,
-        "scripts/config.py BACKEND_PORT": int(cfg_backend.group(1)) if cfg_backend else None,
+        "scripts/config.py BACKEND_PORT": cfg_backend,
         "compose backend 端口映射": compose["backend"]["port"],
         "Helm backend.service.port": base["backend"]["service"]["port"],
         "Helm backend.service.targetPort": base["backend"]["service"]["targetPort"],
@@ -416,7 +435,7 @@ def _check_ports(docker: Dict[str, Any], compose: Dict[str, Any], helm: Dict[str
             )
         )
     frontend_observed = {
-        "scripts/config.py FRONTEND_PORT": int(cfg_frontend.group(1)) if cfg_frontend else None,
+        "scripts/config.py FRONTEND_PORT": cfg_frontend,
         "Helm frontend.service.port": base["frontend"]["service"]["port"],
         "compose frontend 端口映射": compose.get("frontend", {}).get("port"),
     }
