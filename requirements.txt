@@ -33,7 +33,7 @@ openai>=3.9.0
 # 共解（langchain-openai 1.x 要 openai>=2.45,<4；langchain-anthropic 1.x 要
 # anthropic<2），不会把 multi_model_client 的现役原生通道拽回旧主版本。
 langchain-openai>=1.0
-langchain-anthropic>=1.0
+langchain-anthropic>=1.7.10
 langchain-ollama>=1.0
 langchain-google-genai>=4.0
 
