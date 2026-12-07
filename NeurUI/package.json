@@ -37,7 +37,7 @@
     "maplibre-gl": "^6.19.0",
     "marked": "^18.2.1",
     "mermaid": "^11.17.2",
-    "nanoid": "5.1.16",
+    "nanoid": "6.0.2",
     "ogl": "^1.0.11",
     "pinia": "^4.1.0",
     "postcss": "^8.5.33",
@@ -71,7 +71,7 @@
     "vue-tsc": "^3.3.14"
   },
   "overrides": {
-    "nanoid": "5.1.16",
+    "nanoid": "6.0.2",
     "undici": "7.30.1",
     "minimatch": "11.0.10",
     "glob": "14.0.6",
