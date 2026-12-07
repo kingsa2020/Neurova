@@ -205,7 +205,10 @@
             </div>
             <div class="nr-field">
               <label>{{ t('model.apiKey') }}</label>
-              <input v-model="addForm.api_key" type="password" class="nr-input" :placeholder="t('model.apiKeyOptional')" />
+              <div class="nr-key-field">
+                <input v-model="addForm.api_key" :type="revealAddKey ? 'text' : 'password'" class="nr-input" :placeholder="t('model.apiKeyOptional')" />
+                <button type="button" class="nr-icon-btn nr-key-eye" @click="revealAddKey = !revealAddKey" :title="revealAddKey ? 'Hide' : 'Show'">{{ revealAddKey ? '🙈' : '👁' }}</button>
+              </div>
             </div>
           </div>
           <div class="nr-modal-foot">
@@ -248,25 +251,33 @@
             <!-- API Key（存量单字段，落首条凭据；多 Key 走下方凭据池） -->
             <div class="nr-field">
               <label>{{ t('model.apiKey') }}</label>
-              <input v-model="configForm.api_key" type="password" class="nr-input" :placeholder="t('model.apiKeyOptional')" />
+              <div class="nr-key-field">
+                <input v-model="configForm.api_key" :type="revealConfigKey ? 'text' : 'password'" class="nr-input" :placeholder="t('model.apiKeyOptional')" />
+                <button type="button" class="nr-icon-btn nr-key-eye" @click="revealConfigKey = !revealConfigKey" :title="revealConfigKey ? 'Hide' : 'Show'">{{ revealConfigKey ? '🙈' : '👁' }}</button>
+              </div>
             </div>
             <!-- S1 凭据池（同服务商多 Key） -->
             <div class="nr-field">
               <label>{{ t('model.credentialPool') }}</label>
               <span class="nr-hint">{{ t('model.credentialPoolHint') }}</span>
               <div v-if="credentialRows.length === 0" class="nr-hint">{{ t('model.credentialEmpty') }}</div>
-              <div v-for="(c, ci) in credentialRows" :key="c.credential_id" class="nr-header-row">
-                <span class="nr-pv-val mono">{{ c.label || c.credential_id }} · {{ c.masked_api_key }}</span>
-                <label class="nr-hint">
+              <div v-for="c in credentialRows" :key="c.credential_id" class="nr-cred-row">
+                <span class="nr-cred-name mono">{{ c.label || c.credential_id }}</span>
+                <span class="nr-cred-key mono">{{ revealCredKeys[c.credential_id] && c.api_key ? c.api_key : (c.masked_api_key || '••••••') }}</span>
+                <button v-if="c.api_key" type="button" class="nr-icon-btn nr-key-eye" @click="revealCredKeys[c.credential_id] = !revealCredKeys[c.credential_id]" :title="revealCredKeys[c.credential_id] ? 'Hide' : 'Show'">{{ revealCredKeys[c.credential_id] ? '🙈' : '👁' }}</button>
+                <label class="nr-cred-enable">
                   <input type="checkbox" :checked="c.enabled" @change="(e: Event) => toggleCredential(c, (e.target as HTMLInputElement).checked)" />
                   {{ t('model.credentialEnabled') }}
                 </label>
-                <button class="nr-remove-btn" @click="removeCredentialRow(c)">{{ t('model.credentialDelete') }}</button>
+                <button type="button" class="nr-btn-danger" @click="removeCredentialRow(c)">{{ t('model.credentialDelete') }}</button>
               </div>
-              <div class="nr-header-row">
-                <input v-model="newCredentialKey" type="password" class="nr-input" placeholder="sk-..." />
-                <input v-model="newCredentialLabel" class="nr-input" :placeholder="t('model.credentialLabel')" />
-                <button class="nr-icon-btn" @click="addCredentialRow">{{ t('model.credentialAdd') }}</button>
+              <div class="nr-cred-add-row">
+                <div class="nr-key-field nr-cred-add-key">
+                  <input v-model="newCredentialKey" :type="revealNewCredKey ? 'text' : 'password'" class="nr-input" placeholder="sk-..." />
+                  <button type="button" class="nr-icon-btn nr-key-eye" @click="revealNewCredKey = !revealNewCredKey" :title="revealNewCredKey ? 'Hide' : 'Show'">{{ revealNewCredKey ? '🙈' : '👁' }}</button>
+                </div>
+                <input v-model="newCredentialLabel" class="nr-input nr-cred-add-label" :placeholder="t('model.credentialLabel')" />
+                <button type="button" class="nr-btn-primary-sm" @click="addCredentialRow">{{ t('model.credentialAdd') }}</button>
               </div>
             </div>
             <!-- Advanced Config -->
@@ -718,6 +729,11 @@ const configureTarget = ref<Provider | null>(null)
 const credentialRows = ref<ProviderCredential[]>([])
 const newCredentialKey = ref('')
 const newCredentialLabel = ref('')
+// 眼睛揭示状态：与卡片 revealKey 同风格，四处 Key 字段各自独立
+const revealAddKey = ref(false)
+const revealConfigKey = ref(false)
+const revealNewCredKey = ref(false)
+const revealCredKeys = reactive<Record<string, boolean>>({})
 
 async function loadCredentials(providerId: string) {
   credentialRows.value = []
@@ -2284,6 +2300,83 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+}
+
+/* Key 输入 + 眼睛（全站 Key 字段统一形态） */
+.nr-key-field {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+.nr-key-field .nr-input { flex: 1; min-width: 0; }
+.nr-key-eye {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+}
+
+/* 凭据池行：名称/掩码自适应，眼睛/启用/删除定宽不换行（勿复用 nr-header-row） */
+.nr-cred-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+.nr-cred-name {
+  flex-shrink: 0;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nr-cred-key {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nr-cred-enable {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.nr-btn-danger {
+  flex-shrink: 0;
+  white-space: nowrap;
+  height: 28px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 6px;
+  background: var(--nr-error-soft-bg);
+  color: var(--nr-error);
+  cursor: pointer;
+  font-size: 12px;
+}
+.nr-cred-add-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+.nr-cred-add-key { flex: 1; min-width: 0; }
+.nr-cred-add-label { flex: 0 0 35%; min-width: 0; width: auto; }
+.nr-btn-primary-sm {
+  flex-shrink: 0;
+  white-space: nowrap;
+  height: 36px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 10px;
+  background: var(--nr-primary);
+  color: #fff;
+  cursor: pointer;
+  font-size: 13px;
 }
 
 /* JSON editor */

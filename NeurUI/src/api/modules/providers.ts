@@ -30,6 +30,7 @@ export interface ProviderCredential {
   credential_id: string
   label: string
   masked_api_key: string
+  api_key?: string
   enabled: boolean
   priority: number
   weight: number

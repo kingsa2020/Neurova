@@ -114,11 +114,12 @@ class UpdateProviderRequest(BaseModel):
 
 
 class CredentialInfo(BaseModel):
-    """S1 凭据读面（掩码，绝不回显明文；S2 增封禁剩余秒只读）"""
+    """S1 凭据读面（选用方只见掩码；属主回明文供眼睛揭示，S6 增）"""
 
     credential_id: str
     label: str = ""
     masked_api_key: str = ""
+    api_key: Optional[str] = None
     enabled: bool = True
     priority: int = 0
     weight: float = 1.0
@@ -628,7 +629,7 @@ async def delete_provider(
 
 
 # ── S1 凭据池子资源（同服务商多 API Key；作用域沿 _get_provider_manager）──
-def _credentialInfo(cred, provider_id: str = "") -> CredentialInfo:
+def _credentialInfo(cred, provider_id: str = "", *, include_plaintext_key: bool = False) -> CredentialInfo:
     masked = getattr(cred, "maskedApiKey", "") or ""
     blocked_remaining = None
     if provider_id:
@@ -648,6 +649,7 @@ def _credentialInfo(cred, provider_id: str = "") -> CredentialInfo:
         credential_id=getattr(cred, "credential_id", ""),
         label=getattr(cred, "label", "") or "",
         masked_api_key=masked,
+        api_key=getattr(cred, "api_key", None) if include_plaintext_key else None,
         enabled=bool(getattr(cred, "enabled", True)),
         priority=int(getattr(cred, "priority", 0) or 0),
         weight=float(getattr(cred, "weight", 1.0) or 0.0),
@@ -671,7 +673,8 @@ async def list_credentials(
         provider = next((p for p in _merged_providers(current_user) if p.id == provider_id), None)
     if not provider:
         raise HTTPException(status_code=404, detail=f"Provider '{provider_id}' not found")
-    return [_credentialInfo(c, provider_id) for c in (getattr(provider, "credentials", None) or [])]
+    _owned = _own_scope(current_user) == "admin" or _providerOwnedBy(provider, _own_scope(current_user))
+    return [_credentialInfo(c, provider_id, include_plaintext_key=_owned) for c in (getattr(provider, "credentials", None) or [])]
 
 
 @router.post("/{provider_id}/credentials", response_model=CredentialInfo)
@@ -695,7 +698,7 @@ async def create_credential(
     if cred is None:
         raise HTTPException(status_code=404, detail=f"Provider '{provider_id}' not found")
     _refreshRuntimeProviderClients(provider_id)
-    return _credentialInfo(cred, provider_id)
+    return _credentialInfo(cred, provider_id, include_plaintext_key=True)
 
 
 @router.put("/{provider_id}/credentials/{credential_id}", response_model=CredentialInfo)
@@ -724,7 +727,7 @@ async def update_credential(
                  if getattr(c, "credential_id", None) == credential_id), None)
     if cred is None:
         raise HTTPException(status_code=404, detail="Credential not found")
-    return _credentialInfo(cred, provider_id)
+    return _credentialInfo(cred, provider_id, include_plaintext_key=True)
 
 
 @router.delete("/{provider_id}/credentials/{credential_id}")
