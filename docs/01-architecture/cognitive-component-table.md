@@ -92,7 +92,7 @@
 | `neurova/cognitive_layers/memory_layer/emotion.py` | 452 | 3 | 0 | 3 | 在役 |
 | `neurova/cognitive_layers/memory_layer/entity_normalization.py` | 155 | 2 | 8 | 1 | 在役 |
 | `neurova/cognitive_layers/memory_layer/graph_traversal.py` | 587 | 1 | 2 | 5 | 在役 |
-| `neurova/cognitive_layers/memory_layer/isolation.py` | 204 | 0 | 3 | 9 | 仅层内 |
+| `neurova/cognitive_layers/memory_layer/isolation.py` | 204 | 0 | 3 | 10 | 仅层内 |
 | `neurova/cognitive_layers/memory_layer/lineage.py` | 370 | 1 | 0 | 1 | 在役 |
 | `neurova/cognitive_layers/memory_layer/manager.py` | 300 | 16 | 1 | 149 | 在役 |
 | `neurova/cognitive_layers/memory_layer/manager_cognition.py` | 703 | 0 | 1 | 0 | 仅层内 |
