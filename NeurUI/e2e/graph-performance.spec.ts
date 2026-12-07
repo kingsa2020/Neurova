@@ -23,11 +23,15 @@ test.describe('forceLayout performance budget (specs/2026-11-12 C3)', () => {
       // 动态 import 真模块（vite 同源模块图）；import 时长不计入预算——
       // 预算量的是主线程上一次布局收敛本身。
       const mod = (await import(/* @vite-ignore */ moduleUrl)) as {
-        forceLayout: (
+        forceLayoutFull: (
           nodes: Array<{ id: string; label: string; type: string }>,
           edges: Array<{ source: string; target: string }>,
           rootId?: string,
-        ) => Map<string, { x: number; y: number }>
+        ) => {
+          positions: Map<string, { x: number; y: number }>
+          simulated: boolean
+          nodeCount: number
+        }
       }
       const nodes = Array.from({ length: 500 }, (_, i) => ({
         id: `n${i}`, label: `Node ${i}`, type: 'concept',
@@ -36,10 +40,10 @@ test.describe('forceLayout performance budget (specs/2026-11-12 C3)', () => {
         source: `n${i}`, target: `n${(i + 1) % 500}`,
       }))
       const start = performance.now()
-      const positions = mod.forceLayout(nodes, edges)
+      const result = mod.forceLayoutFull(nodes, edges)
       const elapsed = performance.now() - start
-      if (positions.size !== nodes.length) {
-        throw new Error(`layout lost nodes: ${positions.size}/${nodes.length}`)
+      if (result.positions.size !== nodes.length || result.nodeCount !== nodes.length) {
+        throw new Error(`layout lost nodes: ${result.positions.size}/${nodes.length}`)
       }
       return elapsed
     }, FORCE_LAYOUT_MODULE)
