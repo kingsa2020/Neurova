@@ -28,7 +28,7 @@ uvicorn[standard]>=0.24.0
 pydantic>=2.5.0
 
 # HTTP & WebSocket
-httpx>=0.25.0
+httpx>=0.29.0
 # 上界 <16 与生产声明同源：飞书 SDK lark-oapi（最新 1.9.0）钉 websockets<16，
 # 全量树不可满足 >=16.1.1（PR #70 即此形态）。CI 锁与全量锁同解到 15.x。
 websockets>=12.0,<16

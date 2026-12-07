@@ -5,7 +5,7 @@ uvicorn[standard]>=0.24.0
 pydantic>=2.5.0
 
 # HTTP & WebSocket
-httpx>=0.25.0
+httpx>=0.29.0
 # 上界 <16 不是保守取值：飞书 SDK `lark-oapi`（当前最新 1.9.0）声明
 # `websockets>=11,<16`，而本仓是 lark-oapi 的直接元生依赖方。Dependabot 曾提
 # `>=16.1.1`（PR #70）——全量锁在该约束下不可满足（uv 解析报 unsatisfiable）。
