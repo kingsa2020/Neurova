@@ -1679,13 +1679,13 @@ D-AH9=B（知识包立项，扩 domain pack——**须单独立项立项文档**
 | AH-10 | ✅（并入 P0） | `c6a35b4db` |
 | **AH-11（附加）** | ✅ K1 实施完毕（v14 冻结） | `8a087e1a8` v14；`948b54b29` 迁入 main（S1/S2/S3）；`6ec72d289` S4a；`4a779f10f` S4b；`403e6fb93` S5；真后端活验见 §14.6 |
 | AH-12（附加） | ⏸ 挂起 | `96698a4ad`/v14 §7；触发=owner 书面需求；D-26 保留 |
-| AH-13（建议） | ✅ v4 批 1–4 已实施（v64/读面 `42e5b6b52`；计划创建/激活/reject/list/promote/adopt `1e1dddb8d`；TKG/subject 租户 `d7c2298f6`；待推送） | K2：计划行载体/激活重校验/拒绝操作/tkg 读面口径；三轮三路评审后 v4；`2026-12-06-reference-ah-ah13-state-plan-activation-plan.md` §12–14 |
+| AH-13（建议） | ✅ v4 批 1–4 已实施（v64/读面 `42e5b6b52`；计划创建/激活/reject/list/promote/adopt `cb405235d`；TKG/subject 租户 `cb405235d`；待推送） | K2：计划行载体/激活重校验/拒绝操作/tkg 读面口径；三轮三路评审后 v4；`2026-12-06-reference-ah-ah13-state-plan-activation-plan.md` §12–14 |
 
 **后续计划（按依赖排序）**
 
 1. ✅ **AH-11 K1 收尾已完成（2026-12-05）**：S1 冲突过滤/a0/D-27（`948b54b29`）、S2 状态机 defer、S3 newest 三处、S4a 审计/回执（`6ec72d289`）、S4b 指标/2D 与 action 回执/D-27 名册（`4a779f10f`）、S5 前端 defer 展示+11 语言（`403e6fb93`）；真后端活验（双租户/D-27 on-off/指标/defer）见 §14.6。破坏面三格按 v14 §5 显式登记为已知限制（`/ontology/facts/bulk` 整批回滚、dryRun 不判 a0、enterprise 契约非逐行拒），本批不改其语义，随 AH-13/后续批次处置。
 2. **AH-6-B/AH-9-B 合并立项（v6 + AH-6 E1 已落地）**：2026-12-05 三轮独立评审（首轮 AH-6 P0×2/P1×8、AH-9 P0×3/P1×10；复评 P0×1/P1×9；终审 P0×1/P1×7）已全部返工进 v6；AH-6 E1 已实施 `36647beb3`（tenant_explicit、event external_key 判据、pack_import profile、v62 registry/contentDigest、v1/v2 硬拒矩阵、tenantMapping、factsDeduped 跳过、R5 补项）。AH-6 E1–E3 已收官（D-24 已翻默认 on）；AH-9 P1–P4 已全部落地（P4 D-25 三态/指标/dropScope `b2c1670be`）；P3 登记表因 v62 被三元组身份占用而顺延 v63。
-3. ✅ **AH-13 已实施（v4 批 1–4）**：v64 迁移/读面 `42e5b6b52`、计划创建/激活/reject/list/promote/adopt `1e1dddb8d`、TKG/subject 租户 `d7c2298f6`；生产 9527 已运行 v64，详见 `2026-12-06-reference-ah-ah13-state-plan-activation-plan.md` §12–14。
+3. ✅ **AH-13 已实施（v4 批 1–4）**：v64 迁移/读面 `42e5b6b52`、计划创建/激活/reject/list/promote/adopt `cb405235d`、TKG/subject 租户 `cb405235d`；生产 9527 已运行 v64，详见 `2026-12-06-reference-ah-ah13-state-plan-activation-plan.md` §12–14。
 4. **AH-7 复评条件**：真语料 stale 查询占比 ≥5% 或 merged 池 stale<0.5 时触发复评；复评前须先定「显著」数值阈值（建议 max−min≥0.15 或顶/底比≥2）并固定 D-22 态。
 5. **技术债小批（并行/穿插）**：受保护子集正规登记（累计 10 个新测试文件：P0 5+批二 3+批三 1+AH-11 1，按 3 片重切）、AH-1b resume、HTTP 级抽取活验（需真 LLM）、`_seedAnchors` 合并/退役（AH-1 benchmark 裁定）、AH-4a-R 退役条件跟踪（两发布周期→抽 VectorShardStore）、narrative/latestFacts tie-break、`fillValidityWindow` 同症状、tkg 诊断口径（随 AH-13，已实施）。
 

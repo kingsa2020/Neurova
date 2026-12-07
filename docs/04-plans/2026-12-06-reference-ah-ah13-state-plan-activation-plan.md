@@ -456,7 +456,7 @@ activate/reject（无平台能力前）；不把自由文本写进指标 label�
   `POST /api/v1/knowledge/search` asOf 200。
 
 
-## 13. 批 2+3 实施记录（2026-12-07，提交 `1e1dddb8d`，本地 main 未推）
+## 13. 批 2+3 实施记录（2026-12-07，提交 `cb405235d`，本地 main 未推）
 
 - **store 单点**（`knowledge_facts.py`）：`findFactByTriple`/`findPlannedSlot`/
   `findLegacyFutureSlot`、`insertPlannedFact`（planned 初始状态、同槽/精确目标/
@@ -486,7 +486,7 @@ activated=1；再建未来 shipped → reject 200（retracted/rejected）、list
 临时根已删除。
 
 
-## 14. 批 4 实施记录（2026-12-07，提交 `d7c2298f6`，本地 main 未推）
+## 14. 批 4 实施记录（2026-12-07，提交 `cb405235d`，本地 main 未推）
 
 - `manager_scope` 增请求级 `_tenant_var`/`memoryRequestTenant()`；
   `set_request_scope(tenantId=...)`/`clear`/`request_scope` 同步重置；
