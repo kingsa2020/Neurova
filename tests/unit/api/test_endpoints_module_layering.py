@@ -74,7 +74,7 @@ DOMAINS = (
             ("knowledge_ontology_iri", "knowledge_ontology_knowledge_pack",
              "knowledge_ontology_graph_io", "knowledge_ontology_pipeline",
              "knowledge_ontology_reasoning", "knowledge_ontology_registry",
-             "knowledge_ontology_write"),
+             "knowledge_ontology_write", "knowledge_ontology_read"),
             (
                 "knowledge_core",
                 "knowledge_sharing",

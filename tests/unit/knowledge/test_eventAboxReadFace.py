@@ -80,7 +80,7 @@ def test_eventsEndpointConsumesReadFace(store, monkeypatch):
     """生产消费点：GET /ontology/events 经 _ontologyParts 读同一 store。"""
     import asyncio
 
-    from neurova.api.endpoints import knowledge_ontology as ko
+    from neurova.api.endpoints import knowledge_ontology_read as ko
     from neurova.knowledge.foundation.event_abox import projectEventAbox
 
     monkeypatch.setenv("NEUROVA_ONTOLOGY_EVENT_ABOX", "on")
