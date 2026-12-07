@@ -6,85 +6,47 @@
 #   1. 每条必须有 id + reason + ignoreUntil。**不接受无理由静音**。
 #   2. ignoreUntil 到期后 osv-scanner 会让该条重新报红 → 门禁自动逼你复核。
 #      这是刻意设计：允许清单是"有期限的技术债"，不是永久豁免。
-#   3. 能升级修掉的一律升级，不进本清单（例：rustls 0.23.43→0.23.45 已实修）。
-#   3b. 上游未发版但源码可就地修时，先打本地补丁再把条目改成"已修 + 与补丁绑定"
-#       （例：glib 0.18.5，见下方该条与 osv_audit.py 的 LOCAL_PATCHES）。
-#       补丁在被核验的前提下才允许留条目——不许拿清单给不存在的修复背书。
+#   3. 能升级修掉的一律升级，不进本清单。
+#   3b. 上游未发版但源码可就地修时，先打本地补丁再登记并绑定（见
+#       osv_audit.py 的 LOCAL_PATCHES）；补丁必须在核验前提下才允许留条目，
+#       不许拿清单给不存在的修复背书。
 #   4. 新增条目前先确认"确无修复版本"或"修复超出本仓可控范围（上游未发版）"，
 #      并把该判断的证据写进 reason。
 #
-# ── 情形（2026-09-18 新增 Cargo 审计门禁时实跑发现；2026-09-21 部分处置）────
-# 首次扫 NeurUI/src-tauri/Cargo.lock（447 包）命中 8 条。其中 rustls 一条当场
-# 升级修掉；glib 0.18.5 一条于 2026-09-21（Issue #109）改为仓内补丁修复；
-# 其余 6 条同源于一个上游事实：
+# ── 历史退役（2026-12-08）：上一批七条全部由上游发版解决 ──────────────────────
+# 历史最后七条全部由上游发版解决，已按「能升级即升级」逐条删除：
 #
-#   Tauri 2.x 的 Linux 栈把 gtk 钉在 0.18（wry 0.55–0.57 与 tao 0.35–0.37
-#   的 Cargo.toml 均为 `gtk ^0.18`），而 gtk 0.19（对应 glib 0.22）尚无
-#   wry/tao 正式版采用——即"上游未发版，本仓无处可升"。
-#   故 glib 走不了 registry 升级（见下方该条：改按上游修法就地打补丁）。
+#   * glib 0.18.5（RUSTSEC-2024-0429，VariantStrIter 未定义行为）——
+#     Tauri 栈升级到 tauri 2.13.0 / tauri-runtime-wry 2.13.0 / wry 0.58.2 /
+#     tao 0.38.0 / gtk 0.19.0 / glib 0.22.11（gtk 0.19 声明 glib ^0.22）。
+#     此前因 wry/tao 全钉 gtk ^0.18 而无法经 registry 升级，只能按 Issue #109
+#     在 vendor/glib-0.18.5 就地打补丁；退役条件（wry 或 tao 抬到 gtk ^0.19）
+#     于 2026-12-08 实查满足，vendor 副本、[patch.crates-io] 段、本清单条目与
+#     osv_audit.LOCAL_PATCHES 登记同批删除。守卫见
+#     tests/unit/desktop/test_rust_vendor_patch_guard.py。
 #
-#   历史证据：本仓曾试过在 Cargo.toml 里强行声明 glib 0.20（提交 29be2081），
-#   结果 Windows 上 glib-sys 需 pkg-config + 系统 GLib 而编译失败，打断打包，
-#   已由 e2e62d62 回退并在 Cargo.toml 留下"勿无条件加 glib"的注释。
-#   → 结论：直接抬版本这条路已证伪；补丁只改源码、不动版本号，故不受此限。
+#   * proc-macro-error 1.0.4（RUSTSEC-2024-0370，unmaintained）——
+#     旧 gtk 0.18 → glib-macros/gtk3-macros 0.18 带入；gtk 0.19 栈已无此 crate。
 #
-#   （另一处 unic-* 由 tauri-utils 的 `urlpattern ^0.3` 引入；tauri-utils
-#    全 2.x 线均钉 ^0.3，仅 3.0.0-alpha.0 起改用 ^0.6 → 同属"等上游"。
-#    而 proc-macro-error 由 glib-macros / gtk3-macros 带入，随 gtk 0.19 一并消失。）
+#   * unic-* 五包（RUSTSEC-2025-0075/0080/0081/0098/0100，unmaintained）——
+#     旧 tauri-utils 钉 `urlpattern ^0.3` 带入；tauri-utils 2.11.0 已改用
+#     urlpattern 0.6.0（icu_properties），锁内不再有 unic-* 任一条目。
 #
-# 复核触发条件（到期时按此判断，勿只看日期）：
-#   wry 或 tao 任一正式版把 gtk 依赖抬到 ^0.19 → 立刻升 tauri 栈到 glib >= 0.20，
-#   同批删除 glib 的 vendor 补丁条目与 proc-macro-error 一条；
-#   tauri-utils 正式版（非 alpha）改用 urlpattern ^0.6 → 删除 5 条 unic-*。
+# 同日 OSV 实扫（osv-scanner 2.6.0，直连 api.osv.dev）在升级后的树上又发现两条：
+#   * url 2.5.8（RUSTSEC-2026-0592，Url::origin() 对嵌套 blob: URL 栈溢出）——
+#     已升到 2.5.9（registry 最高稳定版），无需豁免；
+#   * chrono 0.4.45（RUSTSEC-2026-0543）——见下方唯一条目。
+#
+# 除下面这一条外，全树零豁免。新增豁免必须按上面契约逐条写明理由、
+# 复核条件与期限；到期转红是刻意设计，不是故障。
 # ============================================================================
 
-# ── glib 0.18.5：VariantStrIter 未定义行为（GHSA-wrw7-89jp-8q8g）──────────────
-# 性质：unsoundness（内存安全），CVSS 6.9，恶意输入可致 NULL 解引用崩溃。
-# 可达性：仅 Linux 桌面壳走 gtk 0.18 栈；Windows 打包/后端服务不涉及。
-#
-# **本条不是"等上游"式豁免，而已由本地补丁修复**（Issue #109）。为何仍留在清单：
-# OSV 按 name+version 查库，不解析 [patch] 段——源码换成仓内修复副本后它照旧命中
-# 0.18.5（实测：去掉 source 与 checksum 后仍然报）。故本条的真实含义是
-# "版本号未变、源码已修"，靠 `NeurUI/src-tauri/vendor/glib-0.18.5` 成立。
-# 该绑定由 scripts/ci/osv_audit.py 的 LOCAL_PATCHES 每次实跑核验：
-# vendor 目录消失或锁文件仍带 source → 核验失败，门禁退出 2。
-# 守卫：tests/unit/desktop/test_rust_vendor_patch_guard.py。
+# ── chrono 0.4.45：unmaintained（RUSTSEC-2026-0543）────────────────────────
+# 性质：上游停止维护告警，无 CVE，且无 fixed 版本（0.4.45 即 registry 最高稳定版）。
+# 可达性：锁里存在仅因 serde_with 3.22.0 的可选 chrono 依赖；该 feature 未被
+# tauri-utils 启用——`cargo tree -i chrono --all-features` 为空，不参与编译。
+# 处置：无版本可升，按契约登记（不是静音）；复核条件见 reason。
 [[IgnoredVulns]]
-id = "RUSTSEC-2024-0429"
-reason = "已由本地补丁修复（源码在 NeurUI/src-tauri/vendor/glib-0.18.5，按上游修法把出参由 &p 改为 &mut p）；版本号保持 0.18.5 是因为 wry 0.55-0.57 / tao 0.35-0.37 一律钉 gtk ^0.18，而 gtk 0.19（对应 glib ^0.22）未被采用，仓内无法经 registry 升级。OSV 不解析 [patch] 段故仍命中本版本，清单条目与补丁绑定由 LOCAL_PATCHES 实跑核验，补丁丢失即门禁报红。复核：gtk 抬到 ^0.19 即升级 Tauri 栈到 glib >= 0.20，同批删除 vendor 目录、[patch.crates-io] 段与本条。"
-ignoreUntil = 2027-03-31
-
-# ── proc-macro-error 1.0.4：unmaintained（RUSTSEC-2024-0370）────────────────
-# 性质：无已知 CVE，仅"停止维护"告警；纯编译期 proc-macro，不进运行时产物。
-# 引入链：gtk 0.18 → glib-macros 0.18.5 / gtk3-macros 0.18.2。
-# 处置：随 gtk 0.19 一并消失（同上，等上游）。
-[[IgnoredVulns]]
-id = "RUSTSEC-2024-0370"
-reason = "unmaintained，无 CVE，编译期 proc-macro 不进运行时；由 glib-macros/gtk3-macros 0.18 带入，随 gtk 0.19 升级一并消失。复核：同上。"
-ignoreUntil = 2027-03-31
-
-# ── unic-* 5 包：unmaintained（RUSTSEC-2025-0075/0080/0081/0098/0100）───────
-# 性质：全部为"停止维护"告警，无已知 CVE。
-# 引入链：tauri-utils → urlpattern 0.3.0 → unic-ucd-ident（再带 unic-* 其余 4 个）。
-# 上游修复：urlpattern 0.6.0 已改为 icu_properties，但 tauri-utils 全 2.x 线
-#           钉 `urlpattern ^0.3`，仅 3.0.0-alpha.0 改用 ^0.6 → 本仓无处可升。
-[[IgnoredVulns]]
-id = "RUSTSEC-2025-0075"
-reason = "unmaintained，无 CVE；urlpattern 0.3 → unic-ucd-ident 链；tauri-utils 2.x 钉 ^0.3，仅 3.0.0-alpha 改 ^0.6。复核：tauri-utils 正式版抬 ^0.6 即删全部 unic-* 条目。"
-ignoreUntil = 2027-03-31
-[[IgnoredVulns]]
-id = "RUSTSEC-2025-0080"
-reason = "unmaintained，无 CVE；同上 unic-* 链。"
-ignoreUntil = 2027-03-31
-[[IgnoredVulns]]
-id = "RUSTSEC-2025-0081"
-reason = "unmaintained，无 CVE；同上 unic-* 链。"
-ignoreUntil = 2027-03-31
-[[IgnoredVulns]]
-id = "RUSTSEC-2025-0098"
-reason = "unmaintained，无 CVE；同上 unic-* 链。"
-ignoreUntil = 2027-03-31
-[[IgnoredVulns]]
-id = "RUSTSEC-2025-0100"
-reason = "unmaintained，无 CVE；同上 unic-* 链。"
-ignoreUntil = 2027-03-31
+id = "RUSTSEC-2026-0543"
+reason = "unmaintained，无 CVE、无 fixed 版本（0.4.45 为 registry 最高稳定版）；仅由 serde_with 3.22.0 的可选 chrono 依赖带入，该 feature 未被 tauri-utils 启用（cargo tree -i chrono 为空），不参与编译。复核：serde_with/tauri-utils 去掉该可选依赖，或 chrono 发布维护线/后继 crate 后删除本条。"
+ignoreUntil = 2027-06-30
