@@ -212,6 +212,31 @@ def test_turn_distillation_scheduler_uses_turn_metadata_scope(queue, monkeypatch
     assert job["scope"] == ("agent-a", "tenant-a", "user-a", "room:r")
 
 
+def test_post_chat_distill_step_accepts_property_agent(queue, monkeypatch):
+    """真实 pipeline 的 _agt 是 property；step 不得把它当函数调用（生产 45 条 TypeError）。"""
+    from types import SimpleNamespace
+
+    from neurova.memory import distiller
+    from neurova.post_chat_memory import PostChatMemoryMixin
+
+    agent = SimpleNamespace(agent_id="agent-a")
+    seen = {}
+
+    def fakeSchedule(agentObj, *, user_input, reply, session_id="", metadata=None, memory_type="episodic"):
+        seen["agent"] = agentObj
+        return {}
+
+    monkeypatch.setattr(distiller, "scheduleTurnMemory", fakeSchedule)
+
+    class _Pipeline(PostChatMemoryMixin):
+        @property
+        def _agt(self):
+            return agent
+
+    asyncio.run(_Pipeline()._step_memory_distill("输入", "回复", "s1"))
+    assert seen["agent"] is agent
+
+
 def test_post_chat_distill_step_forwards_turn_metadata(queue, monkeypatch):
     from types import SimpleNamespace
 

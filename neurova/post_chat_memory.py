@@ -501,7 +501,7 @@ class PostChatMemoryMixin:
         from neurova.memory_jobs import drainMemoryJobsAsync, handleMemoryJob
 
         job = scheduleTurnMemory(
-            self._agt(), user_input=user_input, reply=reply, session_id=session_id,
+            self._agt, user_input=user_input, reply=reply, session_id=session_id,
             metadata=metadata,
             memory_type=str((metadata or {}).get("memory_type") or "episodic"),
         )

@@ -180,7 +180,7 @@ def testTask5MechanicalMigrationKeepsAst():
         "_save_emotion_to_memory": "e6230eae1b40814a3b737f9419325a8986423b215db61677ea9828d464279a6f",
         "_step_conflict_detection": "0ad6e382e8df60ac1a11d6bd5fa155c290158008714f0a4bf4ef1c8d3b7b42af",
         "_step_version_snapshot": "2c106875db7f07077b9dc67d6387c2932f7f78001f29b4273e2c16278b2c4f2c",
-        "_step_memory_distill": "c96743ba554b7ed59b15c43fb6056e31ab1f9062293fba8b0b19bb6199283893",
+        "_step_memory_distill": "b15937013c43be75e627005eb10c6c6c87cbacc8e3e2027765b715a6033321de",
     }
     definitions = {**session, **memory}
     for name, digest in expected.items():
