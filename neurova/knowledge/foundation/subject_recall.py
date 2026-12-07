@@ -229,6 +229,36 @@ def resolveQuerySubjects(
                 source = "exact" if exact else "none"
                 logger.warning("subject_recall：语义路失败降级为精确段: %s", e)
 
+    rewriteMode = "off"
+    historical = {"anchors": [], "historicalHits": 0, "latencyMs": 0.0,
+                  "triggered": False}
+    if not exact and effectiveMode != "off":
+        from .temporal_rewrite import resolveHistoricalAnchors, temporalRewriteMode
+
+        rewriteMode = temporalRewriteMode()
+        if rewriteMode != "off":
+            historical = resolveHistoricalAnchors(
+                store, str(query or ""), tenantId=tenant,
+                agentId=agentId, limit=max(1, int(limit)))
+            if effectiveMode == "on" and rewriteMode == "on" and historical["anchors"]:
+                mergedKeys = list(keys) + [
+                    key for key in historical["anchors"] if key not in keys]
+                keys = tuple(mergedKeys)
+                source = (source + "+historical") if source not in ("none", "")                     else "historical"
+            try:
+                from neurova.knowledge.retrieval_metrics import get_retrieval_metrics
+
+                get_retrieval_metrics().recordTemporalRewrite(
+                    triggered=bool(historical["triggered"]),
+                    rewritten=len(historical["anchors"])
+                    if (effectiveMode == "on" and rewriteMode == "on") else 0,
+                    historicalHits=len(historical["anchors"]),
+                    currentUsed=bool(keys),
+                    latencyMs=float(historical["latencyMs"]),
+                )
+            except Exception as e:  # noqa: BLE001 - 观测面故障不影响解析
+                logger.debug("subject_recall：时序改写指标失败让路: %s", e)
+
     latencyMs = (time.monotonic() - started) * 1000.0
     if effectiveMode != "off":
         # 观测跟闸走：off 档零记录

@@ -69,6 +69,14 @@ class RetrievalMetrics:
                 "used_entries": 0,
                 "latency_ms_max": 0.0,
             }
+            # 时序改写查询面（AH-12，D-26 默认 off）：观测跟闸走。
+            self._temporalRewrite = {
+                "triggers": 0,
+                "rewritten": 0,
+                "historical_hits": 0,
+                "current_used": 0,
+                "latency_ms_max": 0.0,
+            }
 
     def recordQueryNormalization(self, *, matchedSubjects: int) -> None:
         """查询侧别名归一读数（specs/2026-10-30 W1）：只在 shadow/on 生效时被调。"""
@@ -164,6 +172,21 @@ class RetrievalMetrics:
             self._sharedExpansion["latency_ms_max"] = max(
                 self._sharedExpansion["latency_ms_max"], elapsed)
 
+    def recordTemporalRewrite(self, *, triggered: bool, rewritten: int,
+                              historicalHits: int, currentUsed: bool,
+                              latencyMs: float) -> None:
+        """D-26 读数：只收触发/改写/历史命中/当前值使用。"""
+        if not triggered:
+            return
+        with self._lock:
+            self._temporalRewrite["triggers"] += 1
+            self._temporalRewrite["rewritten"] += max(0, int(rewritten))
+            self._temporalRewrite["historical_hits"] += max(0, int(historicalHits))
+            if currentUsed:
+                self._temporalRewrite["current_used"] += 1
+            self._temporalRewrite["latency_ms_max"] = max(
+                self._temporalRewrite["latency_ms_max"], max(0.0, float(latencyMs)))
+
     def recordOutcome(self, kind: str, count: int = 1) -> None:
         """记录回答完成态的硬信号；只收本层真能识别的 kind。"""
         with self._lock:
@@ -241,6 +264,16 @@ class RetrievalMetrics:
                 ),
                 **(
                     {
+                        "temporal_rewrite": {
+                            "triggers": self._temporalRewrite["triggers"],
+                            "rewritten": self._temporalRewrite["rewritten"],
+                            "historical_hits": self._temporalRewrite["historical_hits"],
+                            "current_used": self._temporalRewrite["current_used"],
+                            "latency_ms_max": round(
+                                self._temporalRewrite["latency_ms_max"], 3),
+                            "note": "时序改写查询面（D-26，默认 off）：观测跟闸走"
+                                    "（off 零记录）；only D-22=on + D-26=on 改锚点",
+                        },
                         "shared_expansion": {
                             "triggers": self._sharedExpansion["triggers"],
                             "reverse_facts": self._sharedExpansion["reverse_facts"],

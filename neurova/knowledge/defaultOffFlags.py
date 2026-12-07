@@ -118,6 +118,11 @@ DEFAULT_OFF_FLAGS: tuple = (
         homeModule="neurova.knowledge.ontology.domain_pack", readoutRef="knowledgePackMode",
         note="知识包面：off 全拒 / export 只读校验与导出 / full 开导入；非法值回落 off"),
     DefaultOffFlag(
+        flagId="D-26", envKey="NEUROVA_ONTOLOGY_TEMPORAL_REWRITE", declaredDefault="off",
+        homeModule="neurova.knowledge.foundation.temporal_rewrite",
+        readoutRef="temporalRewriteMode",
+        note="时序改写查询面：off 零历史 / shadow 只记 / on 历史锚点；仅在 D-22 on 时改锚点"),
+    DefaultOffFlag(
         flagId="D-27", envKey="NEUROVA_ONTOLOGY_TEMPORAL_CONFLICT_WINDOW",
         declaredDefault="on",
         homeModule="neurova.knowledge.foundation.conflict_judge",

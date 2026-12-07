@@ -1452,6 +1452,21 @@ class KnowledgeFactStore:
         )
         return clause, [stamp, stamp]
 
+    @staticmethod
+    def historicalFactWhere(alias: str = "", now: Optional[Any] = None) -> tuple:
+        """AH-12：历史事实判据（过期或已被取代；不含 retracted/merged）。
+
+        merged 主体由调用方 join subjects 排除；本判据只回答事实行是否历史。
+        """
+        prefix = f"{alias}." if alias else ""
+        stamp = _instant(now) if now is not None else _now()
+        clause = (
+            f"{prefix}status IN ('active', 'expired', 'superseded') AND ("
+            f"({prefix}valid_until IS NOT NULL AND {prefix}valid_until <> ''"
+            f" AND {prefix}valid_until <= ?) OR {prefix}status = 'superseded')"
+        )
+        return clause, [stamp]
+
     def effectiveFactIds(self, factIds: List[str], *, now: Optional[Any] = None,
                          tenantId: str = "default") -> List[str]:
         """给定 id 集里**当前有效**的子集（AH-11）：复用 `currentFactWhere` 同一 SQL。"""
