@@ -1,6 +1,6 @@
 # AH-12 时序改写查询面（D-26）v1
 
-> **状态：P0 已实施（2026-12-07，提交 `09d451c45`，D-26 默认 off）。**
+> **状态：P0 已实施（2026-12-07，提交 `09d451c45`）；P1 第三历史向量集合已实施（2026-12-07）。D-26 默认 off。**
 > 来源：AH-11 v14 §7 移出的查询面；主计划 §7/§14.5 AH-12；原设计材料见
 > AH-11 v3 §3.2/§3.3（历史集合/第三 collection/stale 指标/30 天窗）。
 > 本卡只做**历史锚点发现**；事实值仍走既有当前读面，不另造第二套读路。
@@ -29,13 +29,20 @@
      historical_hits, current_used, latency_ms_max}`。
 3. D-26 登记 `DEFAULT_OFF_FLAGS`（默认 off），名册/fresh-process 参数同步。
 
-## 3. 与 v3 设计的偏离（显式登记）
+## 3. 第三历史向量集合（P1，已实施）
 
-- **第三 vector collection 未在 P0 实现**：P0 用 SQL 历史事实上限 200 行做锚点发现，
-  不新增 collection；第三集合/分片生命周期列为 P1，触发条件=真实 stale 查询
-  的延迟或召回显示 SQL 路径不足。变更原因：先形成可验收闭环，避免并行索引
-  生命周期一次铺开。
-- 30 天窗不改；事实值选择仍走当前读面；`changed_from` 不实现。
+- `COLLECTION_HISTORICAL = "ontology_historical"` 进入 `COLLECTIONS` 元组，
+  按 `(tenant, agent)` 独立分片、各自按同一行上限截断，不占当前事实集合名额；
+- 数据源 `KnowledgeFactStore.historicalFacts(agentId, tenantId, limit)`：
+  只取 `historicalFactWhere`（过期/已取代）且主体 active，跨租户不命中；
+- `ensure_indexed` 在 D-26=`shadow|on` 时增量构建，读数新增
+  `historical_count` 与 `historical_error`（失败只标历史集合，当前集合照常）；
+  D-26=`off` 时删除历史分片与 revision，搜索返回空——"零索引"不是文案；
+- 历史锚点发现先查历史集合（`path=vector`），阈值复用语义腿单点
+  `SEMANTIC_THRESHOLD`；向量腿失败/未命中回落 SQL（`path=sql`），
+  `retrieval_metrics.temporal_rewrite.vector_paths` 记录实际路径。
+- P0 的 SQL 历史扫描保留为回落腿，不删除；30 天窗不改；事实值仍走当前读面；
+  `changed_from` 不实现。
 
 ## 4. 验收
 
@@ -44,13 +51,26 @@
 - 双闸矩阵：D-22 on + D-26 on 才改锚点；D-26 shadow 只记；D-22 shadow/off 不改。
 - 租户：tenant_other 查不到本租户历史主体。
 - 虚拟 stale 语料：5 类型 × 20 主体，每类 `stale_resolution_rate=1.0`（阈值 0.8）。
+- P1 历史集合：D-26 off 零分片且搜索空；on 只收过期/已取代；翻回 off 删分片与
+  revision；向量路径优先、失败回落 SQL；历史集合构建失败只标 `historical_error`，
+  当前主体/事实集合照常；指标 `vector_paths` 计数。
 
-红→绿：HEAD 无 `temporal_rewrite` 模块/判据时用例集合 error；实现后
-`test_temporalRewrite.py` 6 passed；D-26 名册与相邻面 59 passed。
+红→绿：P0 在 HEAD 无 `temporal_rewrite` 模块/判据时用例集合 error，实现后
+`test_temporalRewrite.py` 6 passed。P1 在恢复 HEAD 版 `ontology_vector_index.py`
+（无 `COLLECTION_HISTORICAL`）时 `test_historicalVectorCollection.py` 收集 ImportError；
+实现后 6 passed，补失败隔离/指标 2 例后 8 passed；AH-12 相邻面 59 passed。
 
-## 5. 未完成（P1+）
+live-verify（2026-12-07）：真实后端 9533（真 ONNX bge-small-zh-v1.5、临时数据根、
+D-22/D-26 均 on、服务令牌）经 `/v1/mcp/` 调 `graph_search`：
+查询 `原计划编号 SUP01 的供应商是谁` 返回
+`path=甲 -has_supplier-> 丙公司 ; 丙公司 -located_in-> 上海`、`hop=2`（查询未点名主体，
+锚点由历史向量集合发现）；`/api/v1/knowledge/audit/retrieval-metrics` 读数
+`temporal_rewrite={triggers:4, rewritten:4, historical_hits:4, vector_paths:4}`、
+`seed_recall.degraded=0`；临时数据根分片 `ontology_historical_default_default.json`
+（11636 bytes）与 `.revision` 已生成。
 
-- 第三 historical vector collection/分片生命周期与性能读数；
+## 5. 未完成
+
 - 真语料 stale 查询占比 ≥5% 的生产读数（本卡用虚拟语料验证路径）；
-- D-26 默认态翻 on 需真实链路 live-verify 与误触发负语料；
+- D-26 默认态翻 on 需误触发负语料与生产读数；当前仍默认 off；
 - 30 天窗与 `changed_from` 保持不在本卡。

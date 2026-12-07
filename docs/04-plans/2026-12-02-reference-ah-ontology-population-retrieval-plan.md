@@ -1668,7 +1668,7 @@ D-AH9=B（知识包立项，扩 domain pack——**须单独立项立项文档**
 
 ### 14.5 2026-12-05 进度复评与后续计划
 
-**总判（2026-12-07）**：计划内十一卡 + AH-11/13 附加卡已全部实施或按拍板处置——AH-1/1b/2/3/4a/4b/5 已实施；**AH-6 E1–E3、AH-9 P1–P4 已收官**（D-24 于 2026-12-06 翻默认 on）；**AH-11 K1 已冻结 v14 并完成 S1–S5**；**AH-13 v4 批 1–4 已实施**；**AH-7 受控虚拟语料复评后不立项、AH-8 不立项；AH-12 P0 已实施（D-26 默认 off，P1 第三集合待做）**。剩余为推送、受保护测试子集登记与 §14.5 技术债小批。
+**总判（2026-12-07）**：计划内十一卡 + AH-11/13 附加卡已全部实施或按拍板处置——AH-1/1b/2/3/4a/4b/5 已实施；**AH-6 E1–E3、AH-9 P1–P4 已收官**（D-24 于 2026-12-06 翻默认 on）；**AH-11 K1 已冻结 v14 并完成 S1–S5**；**AH-13 v4 批 1–4 已实施**；**AH-7 受控虚拟语料复评后不立项、AH-8 不立项；AH-12 P0+P1 已实施（D-26 默认 off，第三历史向量集合 live-verify 通过）**。剩余为推送、受保护测试子集登记与 §14.5 技术债小批。
 
 **各卡状态（2026-12-07）**
 
@@ -1684,7 +1684,7 @@ D-AH9=B（知识包立项，扩 domain pack——**须单独立项立项文档**
 | AH-8 | ⛔ 不立项（A） | `96698a4ad` |
 | AH-10 | ✅（并入 P0） | `c6a35b4db` |
 | **AH-11（附加）** | ✅ K1 实施完毕（v14 冻结） | `8a087e1a8` v14；`948b54b29` 迁入 main（S1/S2/S3）；`6ec72d289` S4a；`4a779f10f` S4b；`403e6fb93` S5；真后端活验见 §14.6 |
-| AH-12（附加） | 🚧 P0 已实施 `09d451c45`（D-26 默认 off） | 触发词/历史判据/历史锚点/指标；5 类型虚拟 stale 每类 1.0；第三 collection 待 P1，见 `2026-12-07-reference-ah-ah12-temporal-query-rewrite-plan.md` |
+| AH-12（附加） | 🚧 P0+P1 已实施（D-26 默认 off） | P0=`09d451c45` 触发词/历史判据/历史锚点/指标；P1 第三历史向量集合/分片生命周期/vector 优先+SQL 回落/`vector_paths` 读数；5 类型虚拟 stale 每类 1.0；见 `2026-12-07-reference-ah-ah12-temporal-query-rewrite-plan.md` |
 | AH-13（建议） | ✅ v4 批 1–4 已实施（v64/读面 `42e5b6b52`；计划创建/激活/reject/list/promote/adopt `cb405235d`；TKG/subject 租户 `cb405235d`；待推送） | K2：计划行载体/激活重校验/拒绝操作/tkg 读面口径；三轮三路评审后 v4；`2026-12-06-reference-ah-ah13-state-plan-activation-plan.md` §12–14 |
 
 **后续计划（按依赖排序）**
@@ -1693,7 +1693,7 @@ D-AH9=B（知识包立项，扩 domain pack——**须单独立项立项文档**
 2. **AH-6-B/AH-9-B 合并立项（v6 + AH-6 E1 已落地）**：2026-12-05 三轮独立评审（首轮 AH-6 P0×2/P1×8、AH-9 P0×3/P1×10；复评 P0×1/P1×9；终审 P0×1/P1×7）已全部返工进 v6；AH-6 E1 已实施 `36647beb3`（tenant_explicit、event external_key 判据、pack_import profile、v62 registry/contentDigest、v1/v2 硬拒矩阵、tenantMapping、factsDeduped 跳过、R5 补项）。AH-6 E1–E3 已收官（D-24 已翻默认 on）；AH-9 P1–P4 已全部落地（P4 D-25 三态/指标/dropScope `b2c1670be`）；P3 登记表因 v62 被三元组身份占用而顺延 v63。
 3. ✅ **AH-13 已实施（v4 批 1–4）**：v64 迁移/读面 `42e5b6b52`、计划创建/激活/reject/list/promote/adopt `cb405235d`、TKG/subject 租户 `cb405235d`；生产 9527 已运行 v64，详见 `2026-12-06-reference-ah-ah13-state-plan-activation-plan.md` §12–14。
 4. **AH-7 已关闭（2026-12-07）**：受控虚拟语料（N=2000/800）在固定 D-22 on、同查询风格下五类型逐项相同（spread=0），不立项；仅当真语料同风格分层跑出 max−min≥0.15 或顶/底比≥2 时再复评。
-   **AH-12（2026-12-07）**：P0 触发词/`historicalFactWhere`/历史锚点/指标已实施，D-26 默认 off；5 类型×20 虚拟 stale 每类 1.0；第三 historical collection 与真语料读数留 P1。
+   **AH-12（2026-12-07）**：P0 触发词/`historicalFactWhere`/历史锚点/指标；P1 第三 historical collection（D-26 非 off 构建、off 清分片）、vector 优先/ SQL 回落与 `vector_paths` 读数已实施，D-26 默认 off；5 类型×20 虚拟 stale 每类 1.0；真实后端 9533/graph_search 活体验证通过；真语料占比读数待补。
 5. **技术债小批（并行/穿插）**：受保护子集正规登记（累计 10 个新测试文件：P0 5+批二 3+批三 1+AH-11 1，按 3 片重切）、AH-1b resume、HTTP 级抽取活验（需真 LLM）、`_seedAnchors` 合并/退役（AH-1 benchmark 裁定）、AH-4a-R 退役条件跟踪（两发布周期→抽 VectorShardStore）、narrative/latestFacts tie-break、`fillValidityWindow` 同症状、tkg 诊断口径（随 AH-13，已实施）。
 
 **风险与判据**

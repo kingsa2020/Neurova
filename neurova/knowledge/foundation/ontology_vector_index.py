@@ -63,7 +63,9 @@ _SENTINEL_DEFAULT = "__default__"
 #: 两个集合（AH-4b）：主体索引（"问的是谁"）与事实索引（"问的这件事"）
 COLLECTION_SUBJECTS = "ontology_subjects"
 COLLECTION_FACTS = "ontology_facts"
-COLLECTIONS = (COLLECTION_SUBJECTS, COLLECTION_FACTS)
+#: AH-12 第三集合：历史事实（过期/已取代），仅 D-26 非 off 时构建。
+COLLECTION_HISTORICAL = "ontology_historical"
+COLLECTIONS = (COLLECTION_SUBJECTS, COLLECTION_FACTS, COLLECTION_HISTORICAL)
 
 #: 行数上限（AH-4b）：默认 20000，超限截断并标 truncated，不静默
 ENV_MAX_ROWS = "NEUROVA_ONTOLOGY_VECTOR_MAX_ROWS"
@@ -335,6 +337,41 @@ class OntologyVectorIndex:
                 factExtras[factId] = {"subject_key": str(f.get("subject_key") or "")}
         return subjectTexts, factTexts, factExtras, truncated
 
+    def _historicalTexts(self, store: Any, tenant: str, agent: str
+                         ) -> Tuple[Dict[str, str], Dict[str, Dict[str, Any]], bool]:
+        """历史事实文本集（AH-12）：独立集合，不占当前事实的 20000 行名额。"""
+        facts = store.historicalFacts(agent, tenant, limit=self._maxRows + 1)
+        truncated = False
+        if len(facts) > self._maxRows:
+            facts = facts[: self._maxRows]
+            truncated = True
+        labels = self._termLabels(store, tenant)
+        texts: Dict[str, str] = {}
+        extras: Dict[str, Dict[str, Any]] = {}
+        for f in facts:
+            factId = str(f.get("fact_id") or "")
+            predicateId = str(f.get("predicate_term_id") or "")
+            text = factEmbeddingText(f, labels.get(predicateId, predicateId))
+            if factId and text.strip():
+                texts[factId] = text
+                extras[factId] = {"subject_key": str(f.get("subject_key") or "")}
+        return texts, extras, truncated
+
+    def _clearCollection(self, collection: str, scope: str) -> None:
+        """D-26 off 时清掉历史集合分片，保证“零索引”不是文案。"""
+        key = self._cacheKey(collection, scope)
+        path = self._shardFile(collection, scope)
+        for target in (path, revisionPathFor(path)):
+            try:
+                target.unlink(missing_ok=True)
+            except Exception as e:  # noqa: BLE001 - 单文件删不掉不挡检索
+                logger.debug("本体向量索引：清集合失败 %s: %s", target, e)
+        self._cache.pop(key, None)
+        self._loadedRevisions.pop(key, None)
+        self._annIndexes.pop(key, None)
+        self._annVersions.pop(key, None)
+        self._annFailures.pop(key, None)
+
     # ── 同步与检索 ────────────────────────────────────────────
 
     def ensure_indexed(self, store: Any, tenantId: str, agentId: str) -> Dict[str, Any]:
@@ -343,7 +380,9 @@ class OntologyVectorIndex:
         tenantId 必填：空/缺失直接 ValueError（边界错误），不默认 default、不跨租户回退。
         Returns:
             {"computed": 本次新算向量数, "subject_count": 主体索引行数,
-             "fact_count": 事实索引行数, "truncated": 是否触发行上限截断}
+             "fact_count": 事实索引行数, "historical_count": 历史集合行数,
+             "historical_error": 历史集合失败原因（空串＝正常）,
+             "truncated": 是否触发行上限截断}
         """
         tenant = str(tenantId or "").strip()
         if not tenant:
@@ -351,7 +390,9 @@ class OntologyVectorIndex:
         agent = str(agentId or "")
         engine = self._get_engine()
         if engine is None:
-            return {"computed": 0, "subject_count": 0, "fact_count": 0, "truncated": False}
+            return {"computed": 0, "subject_count": 0, "fact_count": 0,
+                    "historical_count": 0, "historical_error": "",
+                    "truncated": False}
         engineId = _engine_id(engine)
         scope = "%s_%s" % (tenant, agent)
         with self._lock:
@@ -362,10 +403,30 @@ class OntologyVectorIndex:
             factStats = self._syncCollection(COLLECTION_FACTS, scope,
                                              factTexts, engine, engineId,
                                              extras=factExtras)
+            from .temporal_rewrite import temporalRewriteMode
+
+            historicalStats = {"computed": 0, "count": 0}
+            historicalError = ""
+            if temporalRewriteMode() != "off":
+                try:
+                    historicalTexts, historicalExtras, historicalTruncated = (
+                        self._historicalTexts(store, tenant, agent))
+                    truncated = truncated or historicalTruncated
+                    historicalStats = self._syncCollection(
+                        COLLECTION_HISTORICAL, scope, historicalTexts, engine,
+                        engineId, extras=historicalExtras)
+                except Exception as e:  # noqa: BLE001 - 历史集合失败不拖垮当前集合
+                    historicalError = str(e)
+                    logger.warning("本体向量索引：历史集合构建失败（当前集合照常）: %s", e)
+            else:
+                self._clearCollection(COLLECTION_HISTORICAL, scope)
             result = {
-                "computed": subjectStats["computed"] + factStats["computed"],
+                "computed": subjectStats["computed"] + factStats["computed"]
+                + historicalStats["computed"],
                 "subject_count": subjectStats["count"],
                 "fact_count": factStats["count"],
+                "historical_count": historicalStats["count"],
+                "historical_error": historicalError,
                 "truncated": truncated,
             }
             self._lastEnsure = result

@@ -87,13 +87,53 @@ def historicalAnchors(store: Any, query: str, *, tenantId: str,
     return keys
 
 
+def _vectorHistoricalAnchors(vectorIndex: Any, query: str, *, tenantId: str,
+                             agentId: Optional[str], limit: int) -> List[str]:
+    """第三集合（AH-12 P1）检索历史主体；阈值与语义腿单一事实源共用。"""
+    from .ontology_vector_index import COLLECTION_HISTORICAL
+    from .subject_recall import SEMANTIC_THRESHOLD
+
+    hits = vectorIndex.search(query, tenantId, agentId,
+                              limit=max(1, int(limit)),
+                              collection=COLLECTION_HISTORICAL)
+    keys: List[str] = []
+    for hit in hits or []:
+        if float(hit.get("score") or 0.0) < SEMANTIC_THRESHOLD:
+            continue
+        key = str(hit.get("subject_key") or "")
+        if key and key not in keys:
+            keys.append(key)
+        if len(keys) >= max(1, int(limit)):
+            break
+    return keys
+
+
 def resolveHistoricalAnchors(store: Any, query: str, *, tenantId: str,
                              agentId: Optional[str] = None,
-                             limit: int = 3) -> Dict[str, Any]:
-    """执行一次历史锚点发现并返回读数（供解析器写指标）。"""
+                             limit: int = 3,
+                             vectorIndex: Any = None) -> Dict[str, Any]:
+    """执行一次历史锚点发现并返回读数（供解析器写指标）。
+
+    `vectorIndex` 注入时先走历史向量集合；未命中/失败回落 SQL 历史扫描。
+    `path` 记录实际生效的路径（vector|sql|none），不把"建了集合没用上"算成命中。
+    """
     started = time.monotonic()
-    keys = historicalAnchors(store, query, tenantId=tenantId,
-                             agentId=agentId, limit=limit)
+    triggered = shouldRewrite(query)
+    keys: List[str] = []
+    path = "none"
+    if triggered and vectorIndex is not None:
+        try:
+            keys = _vectorHistoricalAnchors(
+                vectorIndex, query, tenantId=tenantId,
+                agentId=agentId, limit=limit)
+            if keys:
+                path = "vector"
+        except Exception:  # noqa: BLE001 - 向量腿失败回落 SQL，历史锚点不丢
+            keys = []
+    if triggered and not keys:
+        keys = historicalAnchors(store, query, tenantId=tenantId,
+                                 agentId=agentId, limit=limit)
+        path = "sql" if keys else "none"
     return {"anchors": keys, "historicalHits": len(keys),
             "latencyMs": (time.monotonic() - started) * 1000.0,
-            "triggered": shouldRewrite(query)}
+            "triggered": triggered, "path": path}

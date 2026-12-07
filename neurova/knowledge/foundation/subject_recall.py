@@ -201,6 +201,7 @@ def resolveQuerySubjects(
     indexRows = 0
     truncated = False
     degraded = False
+    idx = None
 
     if not exact and effectiveMode != "off":
         # 精确为零才建索引/扫描（精确段零额外成本）
@@ -239,12 +240,14 @@ def resolveQuerySubjects(
         if rewriteMode != "off":
             historical = resolveHistoricalAnchors(
                 store, str(query or ""), tenantId=tenant,
-                agentId=agentId, limit=max(1, int(limit)))
+                agentId=agentId, limit=max(1, int(limit)),
+                vectorIndex=idx)
             if effectiveMode == "on" and rewriteMode == "on" and historical["anchors"]:
                 mergedKeys = list(keys) + [
                     key for key in historical["anchors"] if key not in keys]
                 keys = tuple(mergedKeys)
-                source = (source + "+historical") if source not in ("none", "")                     else "historical"
+                source = ((source + "+historical")
+                          if source not in ("none", "") else "historical")
             try:
                 from neurova.knowledge.retrieval_metrics import get_retrieval_metrics
 
@@ -255,6 +258,7 @@ def resolveQuerySubjects(
                     historicalHits=len(historical["anchors"]),
                     currentUsed=bool(keys),
                     latencyMs=float(historical["latencyMs"]),
+                    vectorPath=(historical.get("path") == "vector"),
                 )
             except Exception as e:  # noqa: BLE001 - 观测面故障不影响解析
                 logger.debug("subject_recall：时序改写指标失败让路: %s", e)

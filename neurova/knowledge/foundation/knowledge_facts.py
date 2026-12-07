@@ -1243,6 +1243,23 @@ class KnowledgeFactStore:
             self._recordVersionLocked(factId, "create", operator=sourceTurnId)
             return factId
 
+    def historicalFacts(self, agentId: str, tenantId: str,
+                        limit: int = 20000) -> List[Dict[str, Any]]:
+        """AH-12：历史事实行（过期/已取代，排除 retracted/merged），供第三集合。"""
+        tenant = requireTenant(tenantId)
+        clause, params = self.historicalFactWhere("f")
+        tenantClause, tenantParams = tenant_sql_where(tenant, alias="f")
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT f.*, s.canonical_label FROM knowledge_facts f"
+                " JOIN knowledge_subjects s ON s.subject_key = f.subject_key"
+                " WHERE f.agent_id = ? AND %s AND %s AND f.record_kind = 'triple'"
+                " AND s.status = 'active'"
+                " ORDER BY f.valid_from DESC, f.fact_id LIMIT ?"
+                % (clause, tenantClause),
+                (agentId, *params, *tenantParams, max(1, int(limit)))).fetchall()
+        return [self._hydrate(r) for r in rows]
+
     def findFactByTriple(self, agentId: str, subjectKey: str,
                          predicateTermId: str, objectTerm: str,
                          qualifier=None, tenantId: str = "default"):

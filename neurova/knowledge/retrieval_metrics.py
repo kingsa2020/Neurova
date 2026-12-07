@@ -75,6 +75,7 @@ class RetrievalMetrics:
                 "rewritten": 0,
                 "historical_hits": 0,
                 "current_used": 0,
+                "vector_paths": 0,
                 "latency_ms_max": 0.0,
             }
 
@@ -174,8 +175,8 @@ class RetrievalMetrics:
 
     def recordTemporalRewrite(self, *, triggered: bool, rewritten: int,
                               historicalHits: int, currentUsed: bool,
-                              latencyMs: float) -> None:
-        """D-26 读数：只收触发/改写/历史命中/当前值使用。"""
+                              latencyMs: float, vectorPath: bool = False) -> None:
+        """D-26 读数：只收触发/改写/历史命中/当前值使用/向量路径。"""
         if not triggered:
             return
         with self._lock:
@@ -184,6 +185,8 @@ class RetrievalMetrics:
             self._temporalRewrite["historical_hits"] += max(0, int(historicalHits))
             if currentUsed:
                 self._temporalRewrite["current_used"] += 1
+            if vectorPath:
+                self._temporalRewrite["vector_paths"] += 1
             self._temporalRewrite["latency_ms_max"] = max(
                 self._temporalRewrite["latency_ms_max"], max(0.0, float(latencyMs)))
 
@@ -269,11 +272,18 @@ class RetrievalMetrics:
                             "rewritten": self._temporalRewrite["rewritten"],
                             "historical_hits": self._temporalRewrite["historical_hits"],
                             "current_used": self._temporalRewrite["current_used"],
+                            "vector_paths": self._temporalRewrite["vector_paths"],
                             "latency_ms_max": round(
                                 self._temporalRewrite["latency_ms_max"], 3),
                             "note": "时序改写查询面（D-26，默认 off）：观测跟闸走"
                                     "（off 零记录）；only D-22=on + D-26=on 改锚点",
-                        },
+                        }
+                    }
+                    if self._temporalRewrite["triggers"] > 0
+                    else {}
+                ),
+                **(
+                    {
                         "shared_expansion": {
                             "triggers": self._sharedExpansion["triggers"],
                             "reverse_facts": self._sharedExpansion["reverse_facts"],
