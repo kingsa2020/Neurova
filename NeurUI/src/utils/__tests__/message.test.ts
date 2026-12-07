@@ -50,8 +50,14 @@ describe('uiMessage - 方法存在性', () => {
 })
 
 describe('uiMessage - 统一配置', () => {
-  it('应在模块加载时调用 message.config 设置统一参数', () => {
-    expect(messageMock.config).toHaveBeenCalled()
+  it('应在模块加载时调用 message.config 设置统一参数', async () => {
+    // vitest 5 起静态 import 的求值时机与 mock 注册的先后不再保证在同一格内可见，
+    // 故按"模块加载即配置"的真实语义显式重放一次加载：清缓存 → 重新 import。
+    // mock 注册按路径保留，重载后仍指向同一个 messageMock。
+    messageMock.config.mockClear()
+    vi.resetModules()
+    await import('../message')
+    expect(messageMock.config).toHaveBeenCalledTimes(1)
     const configArg = messageMock.config.mock.calls[0][0]
     expect(configArg).toMatchObject({
       duration: 3,

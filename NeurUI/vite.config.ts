@@ -2,17 +2,43 @@ import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { resolve } from 'path'
 
+// node_modules 包名 → 分块名的显式归组（Vite 8 / rolldown 的 manualChunks 只收函数，
+// 不再接受 `{ name: [pkg...] }` 对象；这里按包名单点，并把原对象形态会随依赖
+// 一并带入的内部包（vue 的 @vue/* 运行时、echarts 的 zrender）显式列出，语义对齐）。
+const VENDOR_VUE = new Set([
+  'vue',
+  'vue-router',
+  'pinia',
+  'vue-i18n',
+  '@vue/runtime-core',
+  '@vue/runtime-dom',
+  '@vue/reactivity',
+  '@vue/shared',
+])
+const VENDOR_CHARTS = new Set(['echarts', 'vue-echarts', 'zrender'])
+
+function vendorChunkOf(id: string): string | undefined {
+  const marker = id.lastIndexOf('node_modules/')
+  if (marker === -1) return undefined
+  const rest = id.slice(marker + 'node_modules/'.length)
+  const pkg = rest.startsWith('@') ? rest.split('/').slice(0, 2).join('/') : rest.split('/')[0]
+  if (VENDOR_VUE.has(pkg)) return 'vendor-vue'
+  if (VENDOR_CHARTS.has(pkg)) return 'vendor-charts'
+  if (pkg.startsWith('@vue-flow/')) return 'vendor-flow'
+  return undefined
+}
+
 export default defineConfig({
   plugins: [
     vue(),
   ],
   resolve: {
     alias: [
-      { find: /^ant-design-vue$/, replacement: resolve(__dirname, 'src/antd.ts') },
-      { find: /^@ant-design\/icons-vue$/, replacement: resolve(__dirname, 'src/icons.ts') },
+      { find: /^ant-design-vue$/, replacement: resolve(import.meta.dirname, 'src/antd.ts') },
+      { find: /^@ant-design\/icons-vue$/, replacement: resolve(import.meta.dirname, 'src/icons.ts') },
       { find: /^ant-design-vue\/locale\/(.+)$/, replacement: 'ant-design-vue/es/locale/$1' },
-      { find: /^three\/webgpu$/, replacement: resolve(__dirname, 'src/threeWebgpu.ts') },
-      { find: '@', replacement: resolve(__dirname, 'src') },
+      { find: /^three\/webgpu$/, replacement: resolve(import.meta.dirname, 'src/threeWebgpu.ts') },
+      { find: '@', replacement: resolve(import.meta.dirname, 'src') },
     ],
   },
   css: {
@@ -51,12 +77,9 @@ export default defineConfig({
     chunkSizeWarningLimit: 2000,
     rollupOptions: {
       output: {
-        experimentalMinChunkSize: 50 * 1024,
-        manualChunks: {
-          'vendor-vue': ['vue', 'vue-router', 'pinia', 'vue-i18n'],
-          'vendor-charts': ['echarts', 'vue-echarts'],
-          'vendor-flow': ['@vue-flow/core', '@vue-flow/background', '@vue-flow/controls', '@vue-flow/minimap'],
-        },
+        // `experimentalMinChunkSize` 已从 rolldown 的 output 选项中移除（Vite 8 起
+        // 构建器为 rolldown），最小分块交回其默认启发式；manualChunks 只接受函数。
+        manualChunks: vendorChunkOf,
       },
     },
   },
