@@ -31,20 +31,12 @@ from neurova.knowledge.foundation.storage_fence import (
     PRODUCTION_STORAGE_DIR,
     assertNotUnderProductionStorage,
 )
-from neurova.knowledge.vector_ann import (
-    annMinRecords,
-    prepareVectors,
-    resolveAnnBackend,
-)
-from neurova.knowledge.vector_shard_io import (
-    loadShard,
-    recordsDigest,
-    readRevision,
-    revisionPathFor,
-    saveShard,
-    shardPath,
-    stampRevision as stampShardRevision,
-)
+from neurova.knowledge.vector_ann import annMinRecords
+from neurova.knowledge.vector_shard_io import revisionPathFor, shardPath
+
+# 兼容再导出：历史调用方/对拍用例按原路径取分片版本文件命名。
+__all__ = ["revisionPathFor"]
+from neurova.knowledge.vector_shard_store import VectorShardStore
 
 logger = get_logger(__name__)
 
@@ -151,26 +143,48 @@ class KnowledgeVectorIndex:
         self._dir.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._engine = engine  # 哨兵=惰性默认；None=禁用；其他=注入实例
-        self._cache: Dict[str, Dict[str, Dict[str, Any]]] = {}  # uid -> kid -> 记录
         self._computed = 0  # 实例累计新算向量数（测试观测）
         self._last_uid: Optional[str] = None
         # ANN 是可选加速：哨兵=按环境探测；None=显式禁用；其他=注入后端。
-        self._annBackend = annBackend
-        self._annResolved = annBackend is not _SENTINEL_DEFAULT
-        self._annReason = "disabled" if annBackend is None else ""
         self._annMinRecords = annMinRecords(annMinRecordCount)
-        self._annIndexes: Dict[str, Any] = {}
-        self._annVersions: Dict[str, int] = {}
-        self._annFailures: Dict[str, int] = {}
-        self._annLastError = ""
-        # 记录版本只在写路径递增：ANN 缓存命中判断 O(1)，不再每次检索
-        # 扫全量记录做指纹（大语料下那会把 ANN 的收益吃掉）。
-        # 跨进程的改动不靠它感知，而靠下面这个"上次读到的盘上版本"（见 `_load_user`），
-        # 感知到之后 ANN handle 直接作废重建。
-        self._recordVersions: Dict[str, int] = {}
-        # 本进程**上一次真正读盘时**看到的分片版本 `(计数, 指纹)`；跨进程失效就靠它比对。
-        # 缺席（未登记）＝没读过，第一次读必然走盘。
-        self._loadedRevisions: Dict[str, Tuple[int, str]] = {}
+        # 缓存键＝uid；跨进程失效/版本/ANN 生命周期收口到 VectorShardStore。
+        self._shardStore = VectorShardStore(
+            self._dir, lock=self._lock, annBackend=annBackend,
+            annResolved=annBackend is not _SENTINEL_DEFAULT,
+            annReason="disabled" if annBackend is None else "",
+            annMinRecords=self._annMinRecords)
+
+    @property
+    def _cache(self):
+        return self._shardStore.cache
+
+    @property
+    def _recordVersions(self):
+        return self._shardStore.recordVersions
+
+    @property
+    def _loadedRevisions(self):
+        return self._shardStore.loadedRevisions
+
+    @property
+    def _annIndexes(self):
+        return self._shardStore.annIndexes
+
+    @property
+    def _annVersions(self):
+        return self._shardStore.annVersions
+
+    @property
+    def _annFailures(self):
+        return self._shardStore.annFailures
+
+    @property
+    def _annLastError(self):
+        return self._shardStore.annLastError
+
+    @property
+    def _annReason(self):
+        return self._shardStore.annReason
 
     # ── 引擎 ─────────────────────────────────────────────────
 
@@ -183,15 +197,7 @@ class KnowledgeVectorIndex:
         return self._engine
 
     def _getAnn(self):
-        if self._annResolved:
-            return self._annBackend
-        with self._lock:
-            if not self._annResolved:
-                backend, reason = resolveAnnBackend()
-                self._annBackend = backend
-                self._annReason = reason
-                self._annResolved = True
-        return self._annBackend
+        return self._shardStore.annBackend()
 
     def _searchAnn(
         self,
@@ -201,55 +207,21 @@ class KnowledgeVectorIndex:
         topK: int,
     ) -> Optional[List[Dict[str, Any]]]:
         """ANN 命中列表；None＝本路不可用/失败，调用方回退全量余弦。"""
-        backend = self._getAnn()
-        if backend is None or len(records) < self._annMinRecords:
+        rawHits = self._shardStore.searchAnn(uid, records, queryVector, topK)
+        if rawHits is None:
             return None
-        version = self._recordVersions.get(uid, 0)
-        handle = None
-        with self._lock:
-            if self._annFailures.get(uid) == version:
-                return None
-            if self._annVersions.get(uid) == version:
-                handle = self._annIndexes.get(uid)
-        if handle is None:
-            vectors = prepareVectors(records)
-            if vectors is None:
-                return None
-            try:
-                handle = backend.build(vectors)
-            except Exception as exc:  # noqa: BLE001 - ANN 构建失败只降级，不打断检索
-                self._annFailures[uid] = version
-                self._annLastError = "build:%s" % exc
-                logger.warning("知识向量 ANN 构建失败，回退全量余弦: %s", exc)
-                return None
-            with self._lock:
-                self._annIndexes[uid] = handle
-                self._annVersions[uid] = version
-                self._annFailures.pop(uid, None)
-        try:
-            rawHits = backend.search(handle, queryVector, max(1, int(topK)))
-        except Exception as exc:  # noqa: BLE001 - 查询失败同上
-            self._annFailures[uid] = version
-            self._annLastError = "search:%s" % exc
-            logger.warning("知识向量 ANN 查询失败，回退全量余弦: %s", exc)
-            return None
-
-        with self._lock:
-            self._annFailures.pop(uid, None)
-            self._annLastError = ""
         hits: List[Dict[str, Any]] = []
         for kid, score in rawHits:
-            record = records.get(str(kid))
-            if record is None or float(score) <= 0.0:
+            record = records.get(kid)
+            if record is None:
                 continue
             hits.append({
-                "id": str(kid),
+                "id": kid,
                 "title": record.get("title", ""),
                 "content": record.get("content", ""),
                 "score": round(float(score), 4),
             })
-        hits.sort(key=lambda item: item["score"], reverse=True)
-        return hits[: max(1, int(topK))]
+        return hits
 
     # ── 持久化 ────────────────────────────────────────────────
 
@@ -259,45 +231,17 @@ class KnowledgeVectorIndex:
 
     def _load_user(self, user: Optional[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
         uid = str((user or {}).get("user_id") or "default")
-        path = self._file_for(user)
-        revision = readRevision(path)
-        # 命中缓存的唯一凭据是"盘上版本与我上次读到的相同"。
-        # `(-1, "")` 是"读不出版本"——它**不等于**任何已读版本，于是必然重读；
-        # 把它当"没变"就是让老分片永远吃旧缓存（§6-476 那条跨进程边界的反面）。
-        if uid in self._cache and revision != (-1, "") \
-                and revision == self._loadedRevisions.get(uid):
-            return self._cache[uid]
-        records, _engineId = loadShard(path)
-        if uid in self._cache:
-            # 本进程已读过、而盘上版本对不上 ⇒ 别的进程改过这份分片（含 `dropEntry`
-            # 的当场擦除），ANN handle 是从旧记录建的，不能再复用。
-            # 读不出版本的老分片同理：判不了变化就不许拿热 handle 赌它没变。
-            self._annIndexes.pop(uid, None)
-            self._annVersions.pop(uid, None)
-            self._annFailures.pop(uid, None)
-        self._cache[uid] = records
-        self._loadedRevisions[uid] = revision
-        return records
+        return self._shardStore.load(uid, self._file_for(user))
 
     def stampRevision(self, user: Optional[Dict[str, Any]], records: Dict[str, Dict[str, Any]]) -> None:
-        """把这份记录的分片版本写在分片旁边的小文件里（内容没变就不进位）。
-
-        版本逻辑只有一份（`vector_shard_io.stampRevision`）：这里只做编排——
-        落盘成功才把 `(计数, 指纹)` 登记成"本进程已读过的版本"，写失败不登记
-        （旧值留着，读侧按"不知道"重读盘）。
-        """
-        path = self._file_for(user)
+        """把这份记录的分片版本写在分片旁边的小文件里（内容没变就不进位）。"""
         uid = str((user or {}).get("user_id") or "default")
-        stamped = stampShardRevision(path, records)
-        if stamped is not None:
-            self._loadedRevisions[uid] = stamped
+        self._shardStore.stamp(uid, self._file_for(user), records)
 
     def _save_user(self, user: Optional[Dict[str, Any]], records: Dict[str, Dict[str, Any]], engine_id: str) -> None:
-        path = self._file_for(user)
-        if not saveShard(path, records, engine_id):
-            return
+        uid = str((user or {}).get("user_id") or "default")
         # 版本必须在分片**落稳之后**才进位：先写版本再写数据，读侧会读到新版本号配半份分片
-        self.stampRevision(user, records)
+        self._shardStore.save(uid, self._file_for(user), records, engine_id)
 
     # ── 同步与检索 ────────────────────────────────────────────
 
@@ -318,13 +262,8 @@ class KnowledgeVectorIndex:
         entries = repo.visible_items(user)
         with self._lock:
             records = self._load_user(user)
-            file_engine = ""
             path = self._file_for(user)
-            if path.exists():
-                try:
-                    file_engine = str(json.loads(path.read_text(encoding="utf-8")).get("engine", ""))
-                except Exception:  # noqa: BLE001
-                    file_engine = ""
+            file_engine = self._shardStore.engineId(path)
             current_engine_id = _engine_id(engine)
             engine_reset = bool(file_engine and file_engine != current_engine_id)
             if engine_reset:

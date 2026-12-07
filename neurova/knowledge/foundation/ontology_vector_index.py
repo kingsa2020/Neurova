@@ -39,21 +39,14 @@ from neurova.knowledge.foundation.storage_fence import (
     PRODUCTION_STORAGE_DIR,
     assertNotUnderProductionStorage,
 )
-from neurova.knowledge.vector_ann import (
-    annMinRecords,
-    prepareVectors,
-    resolveAnnBackend,
-)
+from neurova.knowledge.vector_ann import annMinRecords
 from neurova.knowledge.vector_index import _engine_id, resolveEmbeddingEngine
 from neurova.knowledge.vector_shard_io import (
-    loadShard,
-    readRevision,
     revisionPathFor,
-    saveShard,
     shardHealth,
     shardPath,
-    stampRevision,
 )
+from neurova.knowledge.vector_shard_store import VectorShardStore
 
 logger = get_logger(__name__)
 
@@ -132,22 +125,29 @@ class OntologyVectorIndex:
         self._lock = threading.RLock()
         self._engine = engine  # 哨兵=惰性默认；None=禁用；其他=注入实例
         self._maxRows = maxRows(maxRowCount)
-        self._annBackend = annBackend
-        self._annResolved = annBackend is not _SENTINEL_DEFAULT
-        self._annReason = "disabled" if annBackend is None else ""
         self._annMinRecords = annMinRecords(annMinRecordCount)
-        self._annIndexes: Dict[str, Any] = {}
-        self._annVersions: Dict[str, int] = {}
-        self._annFailures: Dict[str, int] = {}
-        self._annLastError = ""
-        self._recordVersions: Dict[str, int] = {}
         # 缓存键＝"{collection}:{scope}"，scope＝"{tenant}_{agent}"（原始值分键，
         # 只有文件名做字符化）——不得用单表缓存多租户记录。
-        self._cache: Dict[str, Dict[str, Dict[str, Any]]] = {}
-        self._loadedRevisions: Dict[str, Tuple[int, str]] = {}
+        self._shardStore = VectorShardStore(
+            self._dir, lock=self._lock, annBackend=annBackend,
+            annResolved=annBackend is not _SENTINEL_DEFAULT,
+            annReason="disabled" if annBackend is None else "",
+            annMinRecords=self._annMinRecords)
         self._computed = 0
         self._lastEnsure: Dict[str, Any] = {}
         self._emptyTenantQueries = 0
+
+    @property
+    def _cache(self):
+        return self._shardStore.cache
+
+    @property
+    def _recordVersions(self):
+        return self._shardStore.recordVersions
+
+    @property
+    def _loadedRevisions(self):
+        return self._shardStore.loadedRevisions
 
     # ── 引擎 ─────────────────────────────────────────────────
 
@@ -160,15 +160,7 @@ class OntologyVectorIndex:
         return self._engine
 
     def _getAnn(self):
-        if self._annResolved:
-            return self._annBackend
-        with self._lock:
-            if not self._annResolved:
-                backend, reason = resolveAnnBackend()
-                self._annBackend = backend
-                self._annReason = reason
-                self._annResolved = True
-        return self._annBackend
+        return self._shardStore.annBackend()
 
     # ── 持久化（缓存/失效编排；读写本体走 vector_shard_io 原子件）──
 
@@ -179,22 +171,8 @@ class OntologyVectorIndex:
         return shardPath(self._dir, collection, scope)
 
     def _loadCollection(self, collection: str, scope: str) -> Dict[str, Dict[str, Any]]:
-        path = self._shardFile(collection, scope)
-        revision = readRevision(path)
-        key = self._cacheKey(collection, scope)
-        # 与条目索引同判据：盘上版本与我上次读到的相同才吃缓存；"读不出版本"必重读。
-        if key in self._cache and revision != (-1, "") \
-                and revision == self._loadedRevisions.get(key):
-            return self._cache[key]
-        records, _engineId = loadShard(path)
-        if key in self._cache:
-            # 别的进程改过这份分片：旧记录建的 ANN handle 不能再赌它没变
-            self._annIndexes.pop(key, None)
-            self._annVersions.pop(key, None)
-            self._annFailures.pop(key, None)
-        self._cache[key] = records
-        self._loadedRevisions[key] = revision
-        return records
+        return self._shardStore.load(
+            self._cacheKey(collection, scope), self._shardFile(collection, scope))
 
     def _syncCollection(self, collection: str, scope: str,
                         texts: Dict[str, str], engine: Any, engineId: str,
@@ -208,15 +186,13 @@ class OntologyVectorIndex:
         key = self._cacheKey(collection, scope)
         records = self._loadCollection(collection, scope)
         shardFile = self._shardFile(collection, scope)
-        fileEngine = loadShard(shardFile)[1] if shardFile.exists() else ""
+        fileEngine = self._shardStore.engineId(shardFile)
         engineReset = bool(fileEngine and fileEngine != engineId)
         if engineReset:
             records = {}  # 模型变更 → 重建（旧向量空间不得复用）
             self._cache[key] = records
-            self._recordVersions[key] = self._recordVersions.get(key, 0) + 1
-            self._annIndexes.pop(key, None)
-            self._annVersions.pop(key, None)
-            self._annFailures.pop(key, None)
+            self._shardStore.bump(key)
+            self._shardStore.invalidateAnn(key)
 
         toCompute: List[Tuple[str, str]] = []
         for kid, text in texts.items():
@@ -251,15 +227,11 @@ class OntologyVectorIndex:
                 self._computed += computed
 
         if toCompute or removed or engineReset:
-            self._recordVersions[key] = self._recordVersions.get(key, 0) + 1
+            self._shardStore.bump(key)
 
         path = self._shardFile(collection, scope)
-        if not saveShard(path, records, engineId):
+        if not self._shardStore.save(key, path, records, engineId):
             return {"computed": computed, "count": len(records)}
-        stamped = stampRevision(path, records)
-        if stamped is not None:
-            self._loadedRevisions[key] = stamped
-        self._cache[key] = records
         return {"computed": computed, "count": len(records)}
 
     @staticmethod
@@ -359,18 +331,8 @@ class OntologyVectorIndex:
 
     def _clearCollection(self, collection: str, scope: str) -> None:
         """D-26 off 时清掉历史集合分片，保证“零索引”不是文案。"""
-        key = self._cacheKey(collection, scope)
-        path = self._shardFile(collection, scope)
-        for target in (path, revisionPathFor(path)):
-            try:
-                target.unlink(missing_ok=True)
-            except Exception as e:  # noqa: BLE001 - 单文件删不掉不挡检索
-                logger.debug("本体向量索引：清集合失败 %s: %s", target, e)
-        self._cache.pop(key, None)
-        self._loadedRevisions.pop(key, None)
-        self._annIndexes.pop(key, None)
-        self._annVersions.pop(key, None)
-        self._annFailures.pop(key, None)
+        self._shardStore.clear(
+            self._cacheKey(collection, scope), self._shardFile(collection, scope))
 
     # ── 同步与检索 ────────────────────────────────────────────
 
@@ -491,55 +453,22 @@ class OntologyVectorIndex:
     def _searchAnn(self, key: str, records: Dict[str, Dict[str, Any]],
                    queryVector: List[float], topK: int) -> Optional[List[Dict[str, Any]]]:
         """ANN 命中列表；None＝本路不可用/失败，调用方回退全量余弦。"""
-        backend = self._getAnn()
-        if backend is None or len(records) < self._annMinRecords:
+        rawHits = self._shardStore.searchAnn(key, records, queryVector, topK)
+        if rawHits is None:
             return None
-        version = self._recordVersions.get(key, 0)
-        handle = None
-        with self._lock:
-            if self._annFailures.get(key) == version:
-                return None
-            if self._annVersions.get(key) == version:
-                handle = self._annIndexes.get(key)
-        if handle is None:
-            vectors = prepareVectors(records)
-            if vectors is None:
-                return None
-            try:
-                handle = backend.build(vectors)
-            except Exception as exc:  # noqa: BLE001 - ANN 构建失败只降级，不打断检索
-                self._annFailures[key] = version
-                self._annLastError = "build:%s" % exc
-                logger.warning("本体向量 ANN 构建失败，回退全量余弦: %s", exc)
-                return None
-            with self._lock:
-                self._annIndexes[key] = handle
-                self._annVersions[key] = version
-                self._annFailures.pop(key, None)
-        try:
-            rawHits = backend.search(handle, queryVector, max(1, int(topK)))
-        except Exception as exc:  # noqa: BLE001 - 查询失败同上
-            self._annFailures[key] = version
-            self._annLastError = "search:%s" % exc
-            logger.warning("本体向量 ANN 查询失败，回退全量余弦: %s", exc)
-            return None
-        with self._lock:
-            self._annFailures.pop(key, None)
-            self._annLastError = ""
         hits: List[Dict[str, Any]] = []
         for kid, score in rawHits:
-            record = records.get(str(kid))
-            if record is None or float(score) <= 0.0:
+            record = records.get(kid)
+            if record is None:
                 continue
             hits.append({
-                "id": str(kid),
+                "id": kid,
                 "title": record.get("title", ""),
                 "content": record.get("content", ""),
                 "score": round(float(score), 4),
                 "subject_key": str(record.get("subject_key") or ""),
             })
-        hits.sort(key=lambda item: item["score"], reverse=True)
-        return hits[: max(1, int(topK))]
+        return hits
 
     # ── 作用域处置与读数 ─────────────────────────────────────
 
@@ -554,17 +483,9 @@ class OntologyVectorIndex:
                 key = self._cacheKey(collection, scope)
                 path = self._shardFile(collection, scope)
                 for target in (path, revisionPathFor(path)):
-                    try:
-                        target.unlink(missing_ok=True)
-                    except Exception as e:  # noqa: BLE001 - 单文件删不掉不顶住整轮
-                        logger.warning("本体向量分片删除失败 %s: %s", target, e)
-                        continue
-                    files += 1
-                self._cache.pop(key, None)
-                self._loadedRevisions.pop(key, None)
-                self._annIndexes.pop(key, None)
-                self._annVersions.pop(key, None)
-                self._annFailures.pop(key, None)
+                    if target.exists():
+                        files += 1
+                self._shardStore.clear(key, path)
         return {"files": files}
 
     def stats(self) -> Dict[str, Any]:
@@ -591,6 +512,7 @@ class OntologyVectorIndex:
                 engine = engineId or "unknown"
                 engines[engine] = engines.get(engine, 0) + 1
             annBackend = self._getAnn()
+            core = self._shardStore
             return {
                 "files": len(files),
                 "records": records,
@@ -603,10 +525,10 @@ class OntologyVectorIndex:
                 "ann": {
                     "enabled": annBackend is not None,
                     "backend": getattr(annBackend, "name", None) if annBackend else None,
-                    "reason": self._annReason or None,
+                    "reason": core.annReason or None,
                     "min_records": self._annMinRecords,
-                    "indexed_scopes": len(self._annIndexes),
-                    "failed_scopes": len(self._annFailures),
-                    "last_error": self._annLastError or None,
+                    "indexed_scopes": len(core.annIndexes),
+                    "failed_scopes": len(core.annFailures),
+                    "last_error": core.annLastError or None,
                 },
             }

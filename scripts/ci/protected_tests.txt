@@ -4205,3 +4205,4 @@ tests/unit/knowledge/test_temporalRewrite.py
 tests/unit/knowledge/test_historicalVectorCollection.py
 tests/unit/knowledge/test_recordedAtTieBreak.py
 tests/unit/knowledge/test_ontologyBenchmarkResume.py
+tests/unit/knowledge/test_vectorShardStore.py
