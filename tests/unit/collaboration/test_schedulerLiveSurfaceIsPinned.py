@@ -252,16 +252,23 @@ def test_isDueGateAndComputeNextRunSilence():
     assert compute_next_run(cron_expression="nonsense expression here") is None, "不可解析的 cron 应回 None 而不是抛"
     assert compute_next_run(cron_expression="0 9 * *") is None, "不足 5 段应回 None"
 
-    base = datetime(2026, 10, 19, 12, 0).timestamp()  # 2026-10-19 是周一
+    # cron 的时区单源是生产侧写死的 Asia/Shanghai（models.compute_next_run），
+    # 期望值必须在**同一时区**取 epoch——naive datetime.timestamp() 按宿主本地时区解释，
+    # CI runner（TZ=UTC）会整体偏 8 小时（实测 1792976400 vs 1793005200）。
+    from zoneinfo import ZoneInfo
+
+    shanghai = ZoneInfo("Asia/Shanghai")
+    base = datetime(2026, 10, 19, 12, 0, tzinfo=shanghai).timestamp()  # 2026-10-19 是周一
     mondayOnly = compute_next_run(cron_expression="0 9 * * 0", after=base)
-    assert mondayOnly is not None and abs(mondayOnly - datetime(2026, 10, 26, 9, 0).timestamp()) < 5, (
+    assert mondayOnly is not None and abs(
+        mondayOnly - datetime(2026, 10, 26, 9, 0, tzinfo=shanghai).timestamp()) < 5, (
         f"day_of_week 不是 0=周一（APScheduler 语义，前端可视化构建器同一口径）：{mondayOnly}")
     assert compute_next_run(interval_seconds=90, after=base) == base + 90, "interval 应直接加在 after 上"
     # 这一枚的取值要落在分歧点上：`interval_seconds=0` 被当成"给了值"时，返回的是 base 本身，
     # 只断"不是 None"会被它蒙过去（变异自证实测打空过一次，形态集 239）。要断的是**它给出的是 cron 的那一刻**。
     cronKeptWhenIntervalZero = compute_next_run(cron_expression="0 9 * * *", interval_seconds=0, after=base)
     assert cronKeptWhenIntervalZero is not None and \
-        abs(cronKeptWhenIntervalZero - datetime(2026, 10, 20, 9, 0).timestamp()) < 5, (
+        abs(cronKeptWhenIntervalZero - datetime(2026, 10, 20, 9, 0, tzinfo=shanghai).timestamp()) < 5, (
         f"interval=0 把 cron 那一支吞掉了（返回的不是次日 09:00 而是 {cronKeptWhenIntervalZero}）——续排会静默失效")
 
 

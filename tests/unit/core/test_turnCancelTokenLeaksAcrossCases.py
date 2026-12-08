@@ -83,8 +83,12 @@ def test_cancelledTokenReallyKillsTheProcess():
         result = asyncio.run(_execThenCancel())
     finally:
         cancel_token.setTurnCancelToken(None)
-    expected_code = 1 if sys.platform == "win32" else -9  # win32 走 taskkill /T /F（TerminateProcess 退出码 1），POSIX 才是 SIGKILL
-    assert (result.success, result.exit_code) == (False, expected_code), (
+    # win32 走 taskkill /T /F（TerminateProcess 退出码 1）；POSIX 的树杀单源是
+    # `process_reaper.kill_tree(grace=0)`——SIGTERM → 宽限 → SIGKILL，sleep 中的
+    # Python 进程通常死在第一发 SIGTERM（-15），只有需要强杀时才读到 -9。
+    # 两种都是"令牌真杀了进程"；只认 -9 会把 Linux CI 的合法读数判红（实测）。
+    expected_codes = (1,) if sys.platform == "win32" else (-9, -15)
+    assert (result.success, result.exit_code in expected_codes) == (False, True), (
         f"进程在跑之后置位令牌，进程却没被杀掉（{result}）——本档第 2 条的前提不成立，先查那条链")
 
 

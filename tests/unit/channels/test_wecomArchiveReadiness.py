@@ -64,7 +64,12 @@ PEM_MARKER = "-----BEGIN"
 
 @pytest.fixture(scope="module")
 def rsaKeys(tmp_path_factory):
-    """真 RSA 私钥文件：2048 位（官方口径）与 1024 位（反证位数判据真咬）。"""
+    """真 RSA 私钥文件：2048 位（官方口径）与 1024 位（反证位数判据真咬）。
+
+    权限位显式收成 600：读边界按官方部署要求校验 owner-only，`write_bytes` 的
+    默认 644 在 POSIX CI 上会被如实判成配置错（status=error），本机 Windows
+    无权限位概念故看不出来——夹具必须造出"符合生产要求"的现场。
+    """
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric import rsa
 
@@ -78,6 +83,7 @@ def rsaKeys(tmp_path_factory):
             format=serialization.PrivateFormat.PKCS8,
             encryption_algorithm=serialization.NoEncryption(),
         ))
+        path.chmod(0o600)
         out[bits] = path
     return out
 
