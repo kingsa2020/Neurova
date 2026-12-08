@@ -2,7 +2,7 @@
 
 - 文档性质：目标态设计 + 决策票，不是工单，不落实现
 - 成文日期：2026-10-23
-- 基线：[知识库治理与 RAG 闭环审计](../../audit-reports/knowledge-governance-rag-audit-2026-10-23.md)
+- 基线：知识库治理与 RAG 闭环审计（本地报告 `audit-reports/knowledge-governance-rag-audit-2026-10-23.md`；该目录按设计不入 Git，故不写成可点击链接）
 - 约束：`AGENTS.md` 修复教义/协作红线；[知识底座目标态设计](2026-09-20-knowledge-foundation-design.md) 的“零新增外部服务、零新增第三方依赖”取向
 - 当前状态：**D1 丙 / D2 乙 / D3 乙 / D4 甲 已按推荐方案落地工作树**（2026-10-23）；实现、判据与剩余生产者见 §11
 

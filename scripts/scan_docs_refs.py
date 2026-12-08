@@ -111,14 +111,30 @@ def indexByBasename(files: list) -> dict:
     return index
 
 
+def _reachableInTrackedSet(relative: str, byBasename: dict) -> bool:
+    """字面命中的路径是否**真的属仓库内容**（git 清单），不只看工作树有没有。
+
+    只按 `Path.exists()` 判字面可达会把本地未入库的报告（`audit-reports/` 整目录
+    gitignore）当成可点击目标：本机绿、CI 干净 checkout 红——同一份文档两种读数，
+    台账生成也因此与 CI 漂移（d9d1a4653 的 shard3 实测：7 红全部来自这条口径差）。
+    判定取 `indexByBasename(trackedFiles())` 那份清单（单源），目录引用按前缀归属。
+    """
+    basename = relative.split("/")[-1]
+    if relative in (byBasename.get(basename) or []):
+        return True
+    prefix = relative.rstrip("/") + "/"
+    return any(path.startswith(prefix) for paths in byBasename.values() for path in paths)
+
+
 def resolveTarget(ref: str, source: Path, byBasename: dict) -> tuple:
     """返回 (判定, 命中路径或候选说明)。"""
     literal = ref.lstrip("/").split("#")[0].strip()
     # 1. 文件自身目录 / 仓库根两处按字面解析（与 Markdown 相对链接语义一致）
     for base in (source.parent, PROJECT_ROOT):
         candidate = base / literal
-        if candidate.exists():
-            # 字面可达 —— 引用本身没坏，不进台账
+        if candidate.exists() and _reachableInTrackedSet(
+                displayPath(candidate.resolve()), byBasename):
+            # 字面可达且确属仓库内容 —— 引用本身没坏，不进台账
             return VERDICT_REACHABLE, displayPath(candidate.resolve())
     # 2. 按「同后缀完整路径」找唯一命中
     basename = literal.split("/")[-1]
