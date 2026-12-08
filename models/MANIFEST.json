@@ -55,10 +55,11 @@
     {
       "id": "bge-small-zh-v1.5",
       "path": "models/embedding/bge-small-zh-v1.5/",
-      "required": true,
-      "source": "huggingface",
-      "repo_id": "BAAI/bge-small-zh-v1.5",
-      "size_mb": 183
+      "required": false,
+      "source": "modelscope",
+      "repo_id": "Xenova/bge-small-zh-v1.5",
+      "size_mb": 95,
+      "note": "首启后台预取（ModelScope 优先，hf-mirror 备份）；ONNX 推理"
     },
     {
       "id": "moss-tts-nano",

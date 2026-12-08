@@ -74,8 +74,41 @@ MODEL_REGISTRY = {
             "model.safetensors",
             "tokenizer.json",
         ],
+        # ONNX 引擎专用源：官方 BAAI 仓库没有 model.onnx（只有 safetensors），
+        # 必须走 Xenova 的 ONNX 版本；ModelScope 有该仓库镜像（国内首选）。
+        "onnx_repo_id": "Xenova/bge-small-zh-v1.5",
+        "ms_onnx_repo_id": "Xenova/bge-small-zh-v1.5",
+        "onnx_files": [
+            "onnx/model.onnx",
+            "tokenizer.json",
+            "config.json",
+            "vocab.txt",
+        ],
+        "onnx_required_files": ["model.onnx", "tokenizer.json"],
     },
 }
+
+
+# ── ONNX embedding 多源下载（国内 ModelScope 优先，hf-mirror 备份）──
+# 独立成模块级函数便于单测注入，不依赖网络。
+def _msSnapshotDownload(repo_id: str, revision: str, allow_file_pattern, local_dir: str) -> str:
+    from modelscope import snapshot_download as ms_snapshot
+
+    return ms_snapshot(
+        repo_id, revision=revision, allow_file_pattern=allow_file_pattern, local_dir=local_dir
+    )
+
+
+def _hfHubDownload(repo_id: str, filename: str, endpoint: str | None = None) -> str:
+    from huggingface_hub import hf_hub_download
+
+    return hf_hub_download(repo_id, filename, endpoint=endpoint) if endpoint else hf_hub_download(repo_id, filename)
+
+
+def _urlRetrieve(url: str, dest: str):
+    import urllib.request
+
+    return urllib.request.urlretrieve(url, dest)
 
 
 @dataclass
@@ -144,6 +177,88 @@ class ModelDownloader:
         except (KeyError, ValueError, OSError):
             return False
 
+
+    def is_onnx_embedding_available(self) -> bool:
+        """ONNX embedding 就绪：model.onnx + tokenizer.json 均存在且非空。"""
+        try:
+            registry = MODEL_REGISTRY["bge-small-zh-v1.5"]
+            model_dir = self.get_model_dir("bge-small-zh-v1.5")
+            required = registry.get("onnx_required_files", ["model.onnx", "tokenizer.json"])
+            return all(
+                (model_dir / name).is_file() and (model_dir / name).stat().st_size > 0
+                for name in required
+            )
+        except (KeyError, ValueError, OSError):
+            return False
+
+    def ensure_onnx_embedding(self, force: bool = False) -> Path:
+        """确保 ONNX embedding 权重就绪（多源：ModelScope → hf-mirror → HF → 自定义直链）。
+
+        与 ensure_model 的区别：后者拉官方 BAAI 仓库（只有 safetensors，需 torch）；
+        ONNX 引擎必须用 Xenova 的 onnx/model.onnx。国内可达性排序里 ModelScope 优先
+        （实测 95MB 约 4 秒），hf-mirror 为备份，`NEUROVA_ONNX_EMBEDDING_URL` /
+        `NEUROVA_ONNX_TOKENIZER_URL` 可指向自建直链作为最后兜底。
+        """
+        import threading as _threading
+
+        registry = MODEL_REGISTRY["bge-small-zh-v1.5"]
+        target = self.get_model_dir("bge-small-zh-v1.5")
+        if not force and self.is_onnx_embedding_available():
+            return target
+
+        with self._ensure_locks_guard:
+            onnx_lock = self._ensure_locks.setdefault("bge-small-zh-v1.5:onnx", _threading.Lock())
+        with onnx_lock:
+            if not force and self.is_onnx_embedding_available():
+                return target
+            target.mkdir(parents=True, exist_ok=True)
+            errors = []
+            for source in ("modelscope", "hf-mirror", "hf", "custom-url"):
+                try:
+                    self._downloadOnnxEmbedding(source, target, registry)
+                    if self.is_onnx_embedding_available():
+                        self._logger.info("ONNX embedding 就绪（来源: %s）: %s", source, target)
+                        return target
+                    errors.append(f"{source}: 文件不完整")
+                except Exception as e:  # noqa: BLE001 - 逐源降级
+                    errors.append(f"{source}: {e}")
+            raise RuntimeError("ONNX embedding 下载失败（多源均不可用）: " + "; ".join(errors))
+
+    def _downloadOnnxEmbedding(self, source: str, target: Path, registry: dict) -> None:
+        import shutil
+
+        onnx_repo = registry.get("onnx_repo_id") or registry["repo_id"]
+        files = registry.get("onnx_files", ["onnx/model.onnx", "tokenizer.json"])
+
+        def _flatten(src: str) -> None:
+            dest = target / ("model.onnx" if str(src).endswith("model.onnx") else Path(src).name)
+            shutil.copyfile(src, dest)
+
+        if source == "modelscope":
+            repo = registry.get("ms_onnx_repo_id") or onnx_repo
+            _msSnapshotDownload(repo, "master", list(files), str(target))
+            nested = target / "onnx" / "model.onnx"
+            if nested.is_file():
+                nested.replace(target / "model.onnx")
+            return
+        if source in ("hf-mirror", "hf"):
+            endpoint = (
+                "https://hf-mirror.com" if source == "hf-mirror"
+                else (os.environ.get("NEUROVA_HF_ENDPOINT") or None)
+            )
+            for name in files:
+                _flatten(_hfHubDownload(onnx_repo, name, endpoint=endpoint))
+            return
+        if source == "custom-url":
+            model_url = (os.environ.get("NEUROVA_ONNX_EMBEDDING_URL") or "").strip()
+            if not model_url:
+                raise RuntimeError("未配置 NEUROVA_ONNX_EMBEDDING_URL")
+            _urlRetrieve(model_url, str(target / "model.onnx"))
+            tokenizer_url = (os.environ.get("NEUROVA_ONNX_TOKENIZER_URL") or "").strip()
+            if tokenizer_url:
+                _urlRetrieve(tokenizer_url, str(target / "tokenizer.json"))
+            return
+        raise RuntimeError(f"未知下载源: {source}")
 
     _ensure_locks: dict = {}
     _ensure_locks_guard = __import__("threading").Lock()

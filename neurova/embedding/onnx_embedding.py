@@ -363,9 +363,10 @@ class ONNXEmbeddingEngine:
 
                 downloader = get_model_downloader()
 
-                # 自动下载模型
+                # 自动下载模型：ONNX 引擎必须用 Xenova 的 onnx/model.onnx
+                # （官方 BAAI 仓库只有 safetensors，本机若未装 torch 则不可用）
                 if self._auto_download:
-                    self._model_dir = downloader.ensure_model("bge-small-zh-v1.5")
+                    self._model_dir = downloader.ensure_onnx_embedding()
                 else:
                     if not downloader.is_model_available("bge-small-zh-v1.5"):
                         logger.error("嵌入模型不存在: %s", self._model_dir)
