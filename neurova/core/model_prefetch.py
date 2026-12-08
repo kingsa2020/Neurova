@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import importlib
+import importlib.util
 import logging
 import os
 import threading
@@ -84,8 +85,22 @@ def prefetchModels(downloader=None, markerDir: Path | None = None, include=None)
                 downloader.ensure_model("moss-tts-nano")
             elif name == "asr":
                 if importlib.util.find_spec("whisper") is None:
-                    results[name] = "skipped: whisper 运行库未安装（可用远程 ASR）"
-                    continue
+                    # 商店瘦身包未内置 ASR 运行库：按可选依赖机制先装运行库，
+                    # 装不上再诚实跳过（远程 ASR 仍可用）。
+                    from neurova.core.optional_deps import (
+                        ensureOptionalBundle,
+                        requestedBundles,
+                    )
+
+                    depStatus = (
+                        ensureOptionalBundle("asr")
+                        if "asr" in requestedBundles()
+                        else "可选依赖安装已关闭"
+                    )
+                    importlib.invalidate_caches()
+                    if importlib.util.find_spec("whisper") is None:
+                        results[name] = f"skipped: ASR 运行库未就绪（{depStatus}）"
+                        continue
                 from neurova.asr.model_downloader import ensure_model as ensureAsrModel
 
                 ensureAsrModel("base")

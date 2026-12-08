@@ -69,6 +69,9 @@ def test_prefetchIsolatesFailures(tmp_path):
 
 
 def test_asrSkippedWhenWhisperMissing(tmp_path, monkeypatch):
+    monkeypatch.setenv("NEUROVA_OPTIONAL_DEPS", "0")
+    # 本机可能已有历史 ASR 权重；本用例只验证"运行库缺席"分支
+    monkeypatch.setattr(model_prefetch, "_alreadyAvailable", lambda d, n: False)
     realFindSpec = importlib.util.find_spec
 
     def fakeFindSpec(name, *a, **k):
@@ -84,3 +87,37 @@ def test_asrSkippedWhenWhisperMissing(tmp_path, monkeypatch):
     assert result["asr"].startswith("skipped")
     assert fake.calls == []
     assert not (tmp_path / "asr.done").exists()
+
+
+def test_asrInstallsRuntimeThenPrefetchesWeights(tmp_path, monkeypatch):
+    """whisper 缺席时先走可选依赖安装；装好后继续拉 ASR 权重。"""
+    monkeypatch.setenv("NEUROVA_OPTIONAL_DEPS", "asr")
+    monkeypatch.setattr(model_prefetch, "_alreadyAvailable", lambda d, n: False)
+    state = {"installed": False}
+    from neurova.core import optional_deps as od
+    from neurova.asr import model_downloader as asrMd
+
+    def fakeEnsure(bundle):
+        assert bundle == "asr"
+        state["installed"] = True
+        return "installed"
+
+    monkeypatch.setattr(od, "ensureOptionalBundle", fakeEnsure)
+
+    realFindSpec = importlib.util.find_spec
+
+    def fakeFindSpec(name, *a, **k):
+        if name == "whisper":
+            return object() if state["installed"] else None
+        return realFindSpec(name, *a, **k)
+
+    monkeypatch.setattr(importlib.util, "find_spec", fakeFindSpec)
+    calls = []
+    monkeypatch.setattr(asrMd, "ensure_model", lambda size="base", device="cpu": calls.append(size))
+
+    fake = FakeDownloader()
+    result = model_prefetch.prefetchModels(
+        downloader=fake, markerDir=tmp_path, include={"asr"}
+    )
+    assert result["asr"] == "downloaded"
+    assert calls == ["base"], "运行库装好后才应拉权重，且只拉一次"

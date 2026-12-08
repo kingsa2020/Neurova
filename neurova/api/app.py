@@ -474,6 +474,13 @@ def create_app(
                 _bridge.start()
             except Exception as e:  # noqa: BLE001
                 logger.warning("状态事件桥启动失败（事件→状态写入将不可用）: %s", e)
+            # 商店包不内置重型运行库：首启后台按需安装（NEUROVA_OPTIONAL_DEPS，默认 asr）
+            try:
+                from neurova.core.optional_deps import startOptionalDeps
+
+                startOptionalDeps()
+            except Exception as e:  # noqa: BLE001
+                logger.warning("可选依赖安装启动失败（不影响服务）: %s", e)
             # 商店包不内置模型权重：首启后台预取（embedding/TTS/ASR，fail-soft 非阻塞）
             try:
                 from neurova.core.model_prefetch import startModelPrefetch
