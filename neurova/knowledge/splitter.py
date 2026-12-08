@@ -43,7 +43,7 @@ _TABLE_ROW = re.compile(r"^\s*\|.*\|\s*$")
 
 
 def _isTableSeparator(line: str) -> bool:
-    """GFM 表格分隔行判定（CodeQL py/polynomial-redos 处置）。
+    r"""GFM 表格分隔行判定（CodeQL py/polynomial-redos 处置）。
 
     语义同原正则 ``^\s*\|?[\s:|-]*-{2,}[\s:|-]*\|?\s*$``：去首尾空白、可选
     首尾管道后，其余字符只能是空格/制表/冒号/管道/连字符，且连字符连续出现

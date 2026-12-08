@@ -96,12 +96,18 @@ class TestReapDecaysIdlePatterns:
 
     def test_recently_used_pattern_is_left_alone(self, engine, bodyStore, crystallizer):
         """反向锁：刚被取用的模式（006 记账刷新 updated_at）不得被扫掉。"""
+        from neurova.cognitive_layers.memory_layer.temperature import apply_recall_gain
+
         nid = _store_flushed(engine, _pattern("pattern_hot_flow", 70.0))
         engine.retrieve("pattern_hot_flow", limit=5)
         summary = crystallizer.reap_stale_patterns(idle_days=30.0)
         assert summary["decayed"] == 0
         row = _bodyTemperature(bodyStore, nid)
-        assert row == pytest.approx(80.0), "检索记账应把它抬到 70+10"
+        # 回温按单源比例式 `T += (100−T)×k`（k=0.25 ⇒ 70→77.5），
+        # 旧"固定 +10"已被 D5-R2 取代；期望值从同一函数取，不写第二份口径。
+        assert row == pytest.approx(apply_recall_gain(70.0)), (
+            f"检索记账没有按回温单源抬温：实得 {row!r}"
+        )
 
     def test_other_memory_types_are_not_touched(self, engine, bodyStore, crystallizer):
         nid = _store_flushed(engine, UnifiedMemoryNode(

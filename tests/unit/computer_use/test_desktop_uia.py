@@ -164,7 +164,9 @@ class TestClickDeliveryChain:
         assert ("invoke", "42.1.7") in backend.calls
         assert result["success"] is True
         assert result["action_result"] == {
-            "route": "uia",
+            # 语义路线的词值随平台取（uia / accessibility / atspi），期望值从
+            # 单源 `_semanticRoute()` 来，不写死 Windows 那一份（Linux CI 会红）。
+            "route": desktop_uia._semanticRoute(),
             "effect": "confirmed",
             "delivery": "background",
             "evidence": ["window_change"],  # 卡 A：动作后读到目标消失（效果见证）
@@ -261,7 +263,7 @@ class TestSetValue:
         assert ("set_value", "42.1.7", "hello") in backend.calls
         assert result["success"] is True
         assert result["action_result"] == {
-            "route": "uia",
+            "route": desktop_uia._semanticRoute(),
             "effect": "confirmed",
             "delivery": "background",
             "evidence": ["value_readback"],

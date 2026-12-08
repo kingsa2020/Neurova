@@ -161,6 +161,22 @@ class ModelDownloader:
             raise ValueError(f"未知模型: {model_name}，可用: {list(MODEL_REGISTRY.keys())}")
         return self._base_dir / MODEL_REGISTRY[model_name]["local_dir"]
 
+    @staticmethod
+    def _materialized(path: Path) -> bool:
+        """就绪判定单点：存在、非空、且不是未 smudge 的 LFS 指针。
+
+        指针文件（`version https://git-lfs.github.com/spec/v1`）也有非零体积，
+        只看 `st_size > 0` 会把「LFS 没拉」当成「权重已就绪」，于是下载自愈
+        永不触发，加载期才在 ONNX protobuf 解析上炸（CI 干净 checkout 的实测形态）。
+        """
+        from neurova.tts.model_integrity import is_lfs_pointer
+
+        return (
+            path.is_file()
+            and path.stat().st_size > 0
+            and not is_lfs_pointer(path)
+        )
+
     def is_model_available(self, model_name: str) -> bool:
         """检查模型是否已下载（DATA-P1-4：存在且非空——0 字节/截断文件
         `exists()` 为真但不可用，曾使重下自愈永不触发）"""
@@ -170,24 +186,18 @@ class ModelDownloader:
                 return False
 
             required_files = MODEL_REGISTRY[model_name]["required_files"]
-            return all(
-                (model_dir / f).is_file() and (model_dir / f).stat().st_size > 0
-                for f in required_files
-            )
+            return all(self._materialized(model_dir / f) for f in required_files)
         except (KeyError, ValueError, OSError):
             return False
 
 
     def is_onnx_embedding_available(self) -> bool:
-        """ONNX embedding 就绪：model.onnx + tokenizer.json 均存在且非空。"""
+        """ONNX embedding 就绪：model.onnx + tokenizer.json 均存在、非空、且非 LFS 指针。"""
         try:
             registry = MODEL_REGISTRY["bge-small-zh-v1.5"]
             model_dir = self.get_model_dir("bge-small-zh-v1.5")
             required = registry.get("onnx_required_files", ["model.onnx", "tokenizer.json"])
-            return all(
-                (model_dir / name).is_file() and (model_dir / name).stat().st_size > 0
-                for name in required
-            )
+            return all(self._materialized(model_dir / name) for name in required)
         except (KeyError, ValueError, OSError):
             return False
 

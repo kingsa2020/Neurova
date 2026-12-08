@@ -14,6 +14,9 @@ from neurova.knowledge.enterprise.connectors_git import GitAdapter
 from neurova.knowledge.enterprise.registry import buildAdapter
 
 
+pytestmark = pytest.mark.timeout(20)
+
+
 def _run(coro):
     return asyncio.run(coro)
 
@@ -22,18 +25,18 @@ def _makeSourceRepo(tmp_path):
     """本地源仓库：两个文件 + 一次提交（file:// 形态即可 clone，零网络）。"""
     repo = tmp_path / "source-repo"
     repo.mkdir()
-    subprocess.run(["git", "init", str(repo)], check=True, capture_output=True)
+    subprocess.run(["git", "init", str(repo)], check=True, capture_output=True, timeout=10)
     (repo / "src").mkdir()
     (repo / "src" / "customers.py").write_text("print('customers')", encoding="utf-8")
     (repo / "src" / "orders.py").write_text("print('orders')", encoding="utf-8")
     (repo / "README.md").write_text("demo repo", encoding="utf-8")
     subprocess.run(["git", "-C", str(repo), "add", "."], check=True,
-                   capture_output=True)
+                   capture_output=True, timeout=10)
     subprocess.run(["git", "-C", str(repo), "-c", "user.name=t",
                     "-c", "user.email=t@example", "commit", "-m", "init"],
-                   check=True, capture_output=True)
+                   check=True, capture_output=True, timeout=10)
     subprocess.run(["git", "-C", str(repo), "branch", "-M", "main"],
-                   check=True, capture_output=True)
+                   check=True, capture_output=True, timeout=10)
     return repo
 
 

@@ -384,6 +384,17 @@ def _probe_agent(tmp_path, monkeypatch):
     )
 
 
+@pytest.fixture(autouse=True)
+def _toolCallId():
+    """工具账本要求请求级 call ID（task 级 ContextVar）；本档直调工具面，
+    在用例边界补上这一轮的 ID，并在此后清回，避免泄漏到下个用例。"""
+    from neurova.core.turn_context import set_turn_tool_call_id
+
+    set_turn_tool_call_id("orchestrator-wiring-probe")
+    yield
+    set_turn_tool_call_id(None)
+
+
 class TestOrchestrateToolIsWired:
     def test_tool_registered_in_inventory_and_dispatch(self):
         assert "orchestrate_tools" in _BUILTIN_SCHEMAS, "编排工具没进工具清单，LLM 看不见它"

@@ -163,12 +163,12 @@
 |----|--------|------|
 | C1 动作白名单+invalid_action | `0b9ae7267` | 红灯 5/5→绿灯 14/14；A/B 基线 99=改后 99；live-verify 真实 traj 回放：30e3e107 宏任务 91 步标 invalid、2373b66a 零误标 |
 | C2 runCuaTasksRepeated | `13d7d5cee` | 红灯 5/5→绿灯 19/19；真实 traj × repeats=2：std=0、翻转 0、invalid_total=182 |
-| C3-1 done_without_verify 信号 | 原 `f043b36cd` 被并行 rebase 挤出→补登 `75466b760` | 红灯 6/6→绿灯 25/25；三域 124 passed |
-| C3-2 核验纪律条目+eval case | `ed93c0d6f` | 先 case 后修（incident 来源 M2）；棘轮按协议同段等量删冗（净预算不升 1440）；伴生根修 view_budget 舍入公式（直乘截断→生产余数法单源）；三域 1590 passed 仅余 4 预存失败 |
-| C4 StallGuard 卡顿熔断 | `bf3444013` | 红灯 ImportError→绿灯 9/9；A/B 证实 target_ops_passthrough/evidence_feedback 预存；manager 懒建记账器+6 动作打点+screenshot 信号注入 |
-| C5 paste 优先引导 | `ed93c0d6f` 后独立提交 | 红灯 1F+4E→绿灯 12/12；两域 1008 passed；computer_type 描述+type_text>200 阈值信号 |
-| C7 doc_edit 路由约定 | `150f6e4be` | 红灯 2F（缺"样式"标记）→绿灯；三域 1135 passed |
-| C6 规划器拆步两阶段适配器 | `2c7b0c594` | 红灯 ImportError→绿灯 10/10（cua_eval 全文件 34/34 零破坏；benchmark+evals 193 passed）；live-verify L1 真桌面管线全链（首帧→3 步→终态，零 invalid 零 infra）；L2（OSWorld VM 3 任务 A/B）留排期 |
+| C3-1 done_without_verify 信号 | 原 `f043b36cd` 被并行 rebase 挤出→补登 `4ba7a81bf` | 红灯 6/6→绿灯 25/25；三域 124 passed |
+| C3-2 核验纪律条目+eval case | `f47169ac4` | 先 case 后修（incident 来源 M2）；棘轮按协议同段等量删冗（净预算不升 1440）；伴生根修 view_budget 舍入公式（直乘截断→生产余数法单源）；三域 1590 passed 仅余 4 预存失败 |
+| C4 StallGuard 卡顿熔断 | `4cb2b711c` | 红灯 ImportError→绿灯 9/9；A/B 证实 target_ops_passthrough/evidence_feedback 预存；manager 懒建记账器+6 动作打点+screenshot 信号注入 |
+| C5 paste 优先引导 | `f47169ac4` 后独立提交 | 红灯 1F+4E→绿灯 12/12；两域 1008 passed；computer_type 描述+type_text>200 阈值信号 |
+| C7 doc_edit 路由约定 | `758015178` | 红灯 2F（缺"样式"标记）→绿灯；三域 1135 passed |
+| C6 规划器拆步两阶段适配器 | `83c0a04ca` | 红灯 ImportError→绿灯 10/10（cua_eval 全文件 34/34 零破坏；benchmark+evals 193 passed）；live-verify L1 真桌面管线全链（首帧→3 步→终态，零 invalid 零 infra）；L2（OSWorld VM 3 任务 A/B）留排期 |
 
 执行期坑（复跑必读）：
 - **tool_executor.py 混有他会在途 hunk**：C4 用"HEAD+本卡 hunk"中间态构造

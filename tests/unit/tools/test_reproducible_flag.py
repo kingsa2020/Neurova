@@ -83,6 +83,9 @@ EXPECTED_NON_REPRODUCIBLE = {
     "rollback_subagent",
     # 桌面写动作（AD 批）：拖拽/按键/粘贴重放制造新桌面副作用，同 computer_type
     "computer_drag", "computer_key", "computer_paste",
+    # 2026-12-08 补：三条 readOnly=False 的 CUA 写动作（剪贴板写/拉起 App/窗口控制）
+    # ——重放制造新变更或新进程，声明面与重放轴同判。
+    "computer_clipboard_set", "computer_launch_app", "computer_window_control",
     # 设备桥（2026-11-23 计划 B3）：动作落用户真机——写操作制造设备侧变更，
     # 读操作是外部状态瞬时快照（与 computer_screenshot 同判），重放均不可复现
     "device_open_url", "device_open_app", "device_clipboard_read",

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 import hashlib
 import json
 import os
@@ -90,6 +91,7 @@ def _run_migrator(source_db: Path, target_db: Path, agent_root: Path) -> subproc
     env = os.environ.copy()
     env["NEUROVA_AGENT_WORKSPACES_DIR"] = str(agent_root)
     env["NEUROVA_DATA_DIR"] = str(agent_root / "data")
+    env["PYTHONIOENCODING"] = "utf-8"  # 子件写侧同口径（半修棘轮）
     return subprocess.run(
         [
             sys.executable,
@@ -120,6 +122,7 @@ def _artifact_rows(target_db: Path) -> list[sqlite3.Row]:
         conn.close()
 
 
+@pytest.mark.timeout(90)
 def test_migrates_real_files_and_sqlite_rows_idempotently(tmp_path: Path) -> None:
     agent_root = tmp_path / "agents"
     workspace = agent_root / "ag1" / "workspaces"
@@ -194,6 +197,7 @@ def test_migrates_real_files_and_sqlite_rows_idempotently(tmp_path: Path) -> Non
     assert shared_file.read_bytes() == b"shared data"
 
 
+@pytest.mark.timeout(90)
 def test_failures_are_per_record_and_never_touch_source(tmp_path: Path) -> None:
     agent_root = tmp_path / "agents"
     attachment_dir = agent_root / "ag1" / "workspaces" / "attachments"
@@ -266,6 +270,7 @@ def test_failures_are_per_record_and_never_touch_source(tmp_path: Path) -> None:
     assert outside_file.read_bytes() == b"outside"
 
 
+@pytest.mark.timeout(90)
 def test_existing_artifact_owner_conflict_is_not_overwritten(tmp_path: Path) -> None:
     agent_root = tmp_path / "agents"
     attachment_dir = agent_root / "ag1" / "workspaces" / "attachments"

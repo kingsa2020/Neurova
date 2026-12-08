@@ -54,7 +54,7 @@ SITE_MODULES = [
     "skills/skill_semantics.py",
     "cognitive_layers/memory_layer/moe_router.py",
     "evolution/skill_consolidator.py",
-    "tool_executor.py",
+    "tool_layers/skill_tools.py",
     "evolution/eval/constraints.py",
     "cognitive_layers/memory_layer/volume_renderer.py",
 ]

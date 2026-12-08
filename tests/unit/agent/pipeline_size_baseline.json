@@ -19,6 +19,12 @@
       "orchestrator": 332,
       "chat": 346,
       "post_chat": 423
+    },
+    {
+      "orchestrator": 332,
+      "chat": 348,
+      "post_chat": 422,
+      "note": "2026-12-08 补记：2956e8a53 记忆作用域盖章给 chat 加 +2 行（turn_chat_scope 注入单点）；post_chat 随拆分收 −1"
     }
   ]
 }

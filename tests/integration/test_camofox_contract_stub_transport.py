@@ -330,6 +330,16 @@ class TestAssemblyRefusesUnreachableCamofox:
     咬住的改动：这道守卫被摘掉（退回"配置位说启用就选它"），或拒绝路径仍去问 supervisor。
     """
 
+    @pytest.fixture(autouse=True)
+    def _guardrailOff(self, monkeypatch):
+        """本类只验 camofox 装配守卫，不验导航护栏。
+
+        护栏（`guardrail.navigationRefusal`）在 `_get_backend` 之前先跑：复核不可用时
+        它 fail-closed 返回结构化拒绝，于是装配守卫根本走不到、本类两条判据双双假红。
+        护栏自身有独立判据，这里关掉它让被测链路可达（不是把失败改绿）。
+        """
+        monkeypatch.setenv("NEUROVA_CUA_GUARDRAIL", "off")
+
     @pytest.mark.asyncio
     async def test_unreachableCamofoxRefusedAtAssemblyWithoutAskingSupervisor(
         self, camofoxOnlyManager, monkeypatch

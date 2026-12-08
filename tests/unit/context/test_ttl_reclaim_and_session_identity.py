@@ -155,6 +155,9 @@ class TestSessionIdentityHasASingleWriter:
     """会话身份的写入方只允许一处：`build_context` 每轮刷新。"""
 
     def test_setter_is_gone_from_the_orchestrator(self):
+        # 面自证：根解窄时「零命中」不是合规而是失明（扫描根单点在模块级常量）。
+        scanned = len(ORCHESTRATOR_SOURCES)
+        assert scanned >= 2, f"orchestrator 扫描面现读 {scanned} 个文件——根解窄了"
         for source_path in ORCHESTRATOR_SOURCES:
             source = source_path.read_text(encoding="utf-8")
             assert not re.search(r"^\s*def set_session_id\b", source, re.M), (

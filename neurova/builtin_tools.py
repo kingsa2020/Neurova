@@ -187,6 +187,9 @@ _NON_REPRODUCIBLE_TOOLS = frozenset({
     # 桌面写动作（AD 批补齐）：拖拽/按键/粘贴改共享桌面状态，重放制造新副作用，
     # 与 computer_click/computer_type 同面同判
     "computer_drag", "computer_key", "computer_paste",
+    # 2026-12-08 补：声明面 readOnly=False 的三条 CUA 写动作——剪贴板写、拉起 App
+    # （落进程/窗口注册）、窗口控制（前台/尺寸），重放都会制造新变更或新进程。
+    "computer_clipboard_set", "computer_launch_app", "computer_window_control",
     "computer_doc_edit",
     "computer_screenshot", "computer_som_snapshot", "computer_dom_snapshot",
     "computer_read_text", "computer_find_element", "computer_assert_text_present",

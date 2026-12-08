@@ -512,8 +512,10 @@ class IdleTimeTracker(BaseModule):
 
         active_scope = get_turn_chat_scope()
         userId = get_request_user_id()
-        if userId and active_scope:
+        if userId and active_scope and self._memory_manager is not None:
             # manager 作用域由 chat 请求边界预先绑定；只在本请求线程固化快照。
+            # 无记忆管理器的 Agent（enable_memory=False）仍要走下面的零副作用分支：
+            # 活动计时与相位照旧更新，作用域快照缺 manager 就无从取数。
             neuserId, scopedUserId = self._memory_manager.memoryScope()
             scope = (
                 str(getattr(self._memory_manager, "_agent_id", "") or "default"),

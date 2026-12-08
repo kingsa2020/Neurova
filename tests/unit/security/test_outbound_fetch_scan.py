@@ -17,6 +17,9 @@ import pytest
 
 from scripts.check_outbound_fetch import ALLOW_REGISTRY, SCAN_ROOT, flagLines, scanTree
 
+
+pytestmark = pytest.mark.timeout(150)
+
 _SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "check_outbound_fetch.py"
 
 

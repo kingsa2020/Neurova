@@ -21,12 +21,16 @@
 
 from __future__ import annotations
 
+import sys
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
 import argparse
 import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
@@ -180,8 +184,8 @@ def main(argv: List[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="NeuJudge skip 阈值标定：真实评估集上反推零误拦的最大 skip_p"
     )
-    parser.add_argument("--data-root", default=str(
-        Path(__file__).resolve().parents[2] / "data"))
+    from neurova.core.data_root import get_data_root
+    parser.add_argument("--data-root", default=str(get_data_root()))
     parser.add_argument("--artifact", default=str(DEFAULT_ARTIFACT),
                         help="待标定的权重产物（默认=运行时默认 neu_judge_default.json）")
     parser.add_argument("--max-allow", type=int, default=60,

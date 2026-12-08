@@ -67,7 +67,8 @@ class GitAdapter:
     def _runGit(self, args: List[str], cwd: Optional[Path] = None) -> str:
         proc = subprocess.run(
             ["git", *args], cwd=str(cwd) if cwd else None,
-            capture_output=True, text=True, timeout=_GIT_TIMEOUT_SECONDS)
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=_GIT_TIMEOUT_SECONDS)
         if proc.returncode != 0:
             raise RuntimeError("git %s 失败：%s" % (args[0], proc.stderr.strip()[:300]))
         return proc.stdout

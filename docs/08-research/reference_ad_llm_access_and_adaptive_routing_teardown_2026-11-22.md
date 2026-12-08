@@ -131,7 +131,7 @@ P2：
 
 ## 7. 实施后复评（2026-11-22，v16 回写依据）
 
-首版借鉴清单（§4）已全部实施并推双远端：R1 错误分类路由语义表=f89d965dc / R2 attempt 五态+空响应 hold 换路=1f48b853a / R3 能力选型进主链路=d9d5b6a20 / R4 流事件归一+R6 usage 诊断=c15eda827 / R5 tiered 定价+成本透传=e4cab9762 / R7 能力位锁约=f5af3af65 / R8 egress allowlist=3b8fbb5d9 / R9 ollama 原生运行面+R11 embeddings 通道=c6505ff54 / D-R2 加权分流=fe4deb521 / D-R4 模板 +5 家=89f1a33dc（`config/llm_provider_templates.json` revision 2=16 家单一事实源，读取即校验，`provider_manager.py:107-140`）。路由批 live-verify 全 PASS（真 socket 桩+生产装配链，当场修三处真缺陷：跨服务商候选同名模型互顶/priority 硬编码/首块耗时截断）。
+首版借鉴清单（§4）已全部实施并推双远端：R1 错误分类路由语义表=f89d965dc / R2 attempt 五态+空响应 hold 换路=1f48b853a / R3 能力选型进主链路=d9d5b6a20 / R4 流事件归一+R6 usage 诊断=6182ee4c6 / R5 tiered 定价+成本透传=78816ac8c / R7 能力位锁约=f5af3af65 / R8 egress allowlist=c45607792 / R9 ollama 原生运行面+R11 embeddings 通道=c6505ff54 / D-R2 加权分流=fe4deb521 / D-R4 模板 +5 家=89f1a33dc（`config/llm_provider_templates.json` revision 2=16 家单一事实源，读取即校验，`provider_manager.py:107-140`）。路由批 live-verify 全 PASS（真 socket 桩+生产装配链，当场修三处真缺陷：跨服务商候选同名模型互顶/priority 硬编码/首块耗时截断）。
 
 **十轴复评（LobeHub 侧固定 86.0 快照不动，Neurova 据实重评）**：
 

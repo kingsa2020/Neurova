@@ -17,7 +17,22 @@ import sys
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ARTIFACT_ROOT = REPO_ROOT / "artifacts/pipeline-split"
-PROJECT_PYTHON = REPO_ROOT / ".venv/Scripts/python.exe"
+
+
+def _projectPython() -> Path:
+    """项目解释器：Windows 在 `.venv/Scripts/python.exe`，POSIX 在 `.venv/bin/python`。
+
+    写死 Windows 一处会让 CI（Linux runner）把所有格判成"非项目解释器"——
+    A/B 驱动在另一平台整档不可用，红因却指向被测管线。
+    """
+    for relative in (".venv/Scripts/python.exe", ".venv/bin/python"):
+        candidate = REPO_ROOT / relative
+        if candidate.exists():
+            return candidate
+    return Path(sys.executable)
+
+
+PROJECT_PYTHON = _projectPython()
 PROXY_KEYS = (
     "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
     "http_proxy", "https_proxy", "all_proxy", "no_proxy",
@@ -184,6 +199,7 @@ def diffFailures(before: list[str], after: list[str]) -> tuple[list[str], list[s
 
 def _cleanEnv() -> dict[str, str]:
     env = dict(os.environ)
+    env["PYTHONIOENCODING"] = "utf-8"  # 子件写侧同口径（半修棘轮）
     for key in PROXY_KEYS:
         env.pop(key, None)
     return env

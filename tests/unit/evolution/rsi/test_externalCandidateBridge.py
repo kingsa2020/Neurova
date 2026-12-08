@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import subprocess
+import pytest
 from pathlib import Path
 
 import pytest
@@ -35,6 +36,9 @@ from neurova.evolution.rsi.self_improvement_proposer import (
 )
 from neurova.evolution.rsi.shadow_verify import ShadowRunResult, ShadowVerify
 from neurova.evolution.rsi.target_registry import EvolutionTargetRegistry
+
+
+pytestmark = pytest.mark.timeout(20)
 
 
 @pytest.fixture(autouse=True)
@@ -64,11 +68,11 @@ def _makeWorkspace(tmp_path: Path) -> Path:
     (repo / "neurova" / "context" / "rules_sections.py").write_bytes(
         ORIGINAL_CONTENT.encode("utf-8")
     )
-    subprocess.run(["git", "init", "-q"], cwd=str(repo), check=True, capture_output=True)
-    subprocess.run(["git", "add", "."], cwd=str(repo), check=True, capture_output=True)
+    subprocess.run(["git", "init", "-q"], cwd=str(repo), check=True, capture_output=True, timeout=10)
+    subprocess.run(["git", "add", "."], cwd=str(repo), check=True, capture_output=True, timeout=10)
     subprocess.run(
         ["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"],
-        cwd=str(repo), check=True, capture_output=True,
+        cwd=str(repo), check=True, capture_output=True, timeout=10,
     )
     return repo
 

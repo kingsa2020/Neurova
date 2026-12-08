@@ -222,7 +222,10 @@ class TestLegacyCompat:
 
 class TestManagerTargetPassthrough:
     @pytest.mark.asyncio
-    async def test_manager_target_ops_passthrough(self):
+    async def test_manager_target_ops_passthrough(self, monkeypatch):
+        # 本类验 manager → backend 的透传；导航护栏在复核不可用时会先 fail-closed
+        # 拦下 open_target，被测透传链根本走不到（护栏有独立判据）。
+        monkeypatch.setenv("NEUROVA_CUA_GUARDRAIL", "off")
         from neurova.computer_use.browser_manager import BrowserManager
 
         mgr = BrowserManager(config={})

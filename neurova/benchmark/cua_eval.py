@@ -22,6 +22,8 @@
 
 from __future__ import annotations
 
+import threading
+
 import asyncio
 import time
 from dataclasses import dataclass
@@ -50,6 +52,7 @@ _SCORE_DIGITS = 6
 # 观察面取证工具（只读，不注入输入）：动作脚本里允许出现，但它们不是"操作"。
 _CUA_OBSERVATION_TOOLS = frozenset({"computer_screenshot", "computer_list_windows"})
 _actionWhitelistCache: Optional[frozenset] = None
+_actionWhitelistLock = threading.Lock()
 
 
 def cuaActionWhitelist() -> frozenset:
@@ -62,12 +65,15 @@ def cuaActionWhitelist() -> frozenset:
     """
     global _actionWhitelistCache
     if _actionWhitelistCache is None:
-        # 惰性 import：computer_use 顶层可能携带可选重依赖（仓规：可选依赖惰性加载）
-        from neurova.computer_use import FOREGROUND_DESKTOP_TOOLS
+        # 双检锁（仓规：懒创建型单例必须 DCL + RLock/Lock，并发下各建一份即缺陷）。
+        with _actionWhitelistLock:
+            if _actionWhitelistCache is None:
+                # 惰性 import：computer_use 顶层可能携带可选重依赖（仓规：可选依赖惰性加载）
+                from neurova.computer_use import FOREGROUND_DESKTOP_TOOLS
 
-        _actionWhitelistCache = (
-            frozenset(FOREGROUND_DESKTOP_TOOLS) | _CUA_OBSERVATION_TOOLS
-        )
+                _actionWhitelistCache = (
+                    frozenset(FOREGROUND_DESKTOP_TOOLS) | _CUA_OBSERVATION_TOOLS
+                )
     return _actionWhitelistCache
 
 

@@ -776,7 +776,10 @@ class OntologyTermRegistry:
         if single:
             types.append(single)
         currentClause, currentParams = self._store.currentFactWhere()
-        tenantClause, tenantParams = tenant_sql_where(tenantId)
+        # 空租户口径与同文件 `term()`/`children()` 一致：空 = default。
+        # 直接把空串喂给 `tenant_sql_where` 会得到空片段，拼进 "AND %s" 后
+        # SQL 尾巴悬空（`sqlite3.OperationalError: incomplete input`）。
+        tenantClause, tenantParams = tenant_sql_where(str(tenantId or "default"))
         with self._store._lock:
             rows = self._store._conn.execute(
                 "SELECT object_term FROM knowledge_facts WHERE agent_id = ?"
@@ -787,7 +790,7 @@ class OntologyTermRegistry:
         return sorted(set(types))
 
     def subjectType(self, subjectKey: str, tenantId: str = "") -> Optional[str]:
-        tenantClause, tenantParams = tenant_sql_where(tenantId)
+        tenantClause, tenantParams = tenant_sql_where(str(tenantId or "default"))
         with self._store._lock:
             row = self._store._conn.execute(
                 "SELECT type_term_id FROM knowledge_subjects WHERE subject_key = ? AND %s"

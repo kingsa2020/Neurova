@@ -82,7 +82,7 @@ class WebResearchToolsMixin:
             return {"error": "缺少 url 参数"}
         scheme = urllib.parse.urlparse(url).scheme.lower()
         if scheme not in ("http", "https"):
-            return {"error": f"不支持的协议: {scheme or '(空)'}，仅支持 http/https"}
+            return {"url": url, "error": f"不支持的协议: {scheme or '(空)'}，仅支持 http/https"}
         # SSRF 单源校验（url_guard）：web_fetch 的 url 由模型/用户完全指定，
         # 私网/环回/链路本地目标 fail-closed（不合规以 error 诚实回，不吞）
         from neurova.security.url_guard import resolvePublicUrl
@@ -90,7 +90,8 @@ class WebResearchToolsMixin:
         try:
             resolvePublicUrl(url)
         except ValueError as e:
-            return {"error": f"URL 未通过出站安全校验: {e}"}
+            # 回带 url：调用方按"哪一条失败"归因，不许错误字典丢字段。
+            return {"url": url, "error": f"URL 未通过出站安全校验: {e}"}
         try:
             max_chars = int(params.get("max_chars", 8000))
         except (TypeError, ValueError):

@@ -632,6 +632,15 @@ class TestConvertedSitesStayStructural:
 #: 登记文件在子集里，否则是在给守卫扫不到的靶点作保）；但"加回墙钟即判红"的咬合
 #: 并未削弱——该键从本表消失后，任何一处新增的墙钟上界都会让分布比对判红。
 OUTSIDE_SUBSET_LEDGER: Dict[str, int] = {
+    # 2026-12-08 补登（子集外、按实测分布）：
+    # - agent 并行装载：契约即机时比（4×0.4s 串行 vs <1.2s），结构面由失败隔离用例持有；
+    # - 健康检查超时预算：0.05s 预算配 <1.0s 断言，20× 裕量（本质是时间契约）；
+    # - 表格分隔行线性化（2 处）：ReDoS 处置的验收即线性时间，等价性另有用例；
+    # - relay auth 窗：0.2s 短窗到点必须及时断开，5s 上界 25× 裕量，帧 code 钉结构面。
+    "tests/unit/api/test_agent_load_parallel.py": 1,
+    "tests/unit/core/test_healthCheckTimeoutBudget.py": 1,
+    "tests/unit/knowledge/test_table_separator_linear.py": 2,
+    "tests/unit/relay/test_relayAuthUpgrade.py": 1,
     "tests/api/test_channel_config_blocking_regression.py": 2,
     # `tests/auth/test_security_integration.py` 已**销账**（原登记 3 处）：
     # `be2bb372f`（R5 旧布局测试收敛与孤儿退役）把该文件整体删除，键从本表消失。

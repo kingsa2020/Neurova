@@ -38,3 +38,7 @@ tests/unit/memory_ingest/test_converter_qwenpaw.py | 改名迁移署名（**不�
 
 tests/unit/api/test_recoverPasswordFromSourceConstant.py | 随 a7962ad5c（S2 安全批：主恢复密码注入化）退役——恢复口令改构建/部署期环境注入后，"源码常量恢复形态"连同其判据一并下架；现口径见 neurova/api/endpoints/auth.py 的 _masterRecoveryPassword
 tests/unit/cognitive/test_workingMemoryAugmenterBehaviour.py | 随 898b1d0b2（教义第 7 条收口：五簇同功能双实现退役）删净——其与保留侧 test_unified_retriever 等判据是同一行为的两份实现，收口后由保留侧承载
+tests/unit/analytics/test_collector_mock_data_gated.py | 随 `39f346f63`（审计收口批）删净：该守卫钉的 `analytics.collector` 假指标采集器整包已退役（其不复活由性能门禁 mock-metrics-gate 常驻看守），文件与本条同批删除；文件已不在仓里，按本台账第一条出路署名
+tests/unit/core/test_config_manager.py | 随 `39f346f63`（审计收口批）删净：配置面已收口到 `neurova/core/config.py` 单一事实源（`neurova/core/config_manager.py` 不再存在），该文件与其两份同族判据同批删除；文件已不在仓里，按本台账第一条出路署名
+tests/unit/core/test_config_manager_comprehensive.py | 同上：与 test_config_manager.py / test_config_manager_persistence.py 是同一次配置面收口的并行判据，三份一起摘除，覆盖由 `core/config.py` 的活判据持有
+tests/unit/core/test_config_manager_persistence.py | 同上：持久化分支随 config_manager 退役并入 core/config.py 的落盘单一实现，本文件不再存在

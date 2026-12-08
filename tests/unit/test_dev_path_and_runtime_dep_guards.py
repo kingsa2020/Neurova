@@ -808,7 +808,26 @@ class TestCiTestRunnerAndFixtureDepsAreReal:
 
         判据按行为打，不按清单形状打——清单里写了名字但装不上的情形，
         只有真跑一次编码才看得见。引擎是进程级单例，故造独立实例、用完即弃。
+
+        前提：权重已物化。`models/MANIFEST.json` 已把 bge 权重改为
+        `required=false`（商店包体积上限，首启后台预取拉取），干净 checkout 里
+        只有 LFS 指针——那不是"代码断链"，是**设计的交付形态**，此时本判据的
+        被测前提（有权重可加载）不成立，按环境缺件 skip 并点名原因。
         """
+        from pathlib import Path as _Path
+
+        from neurova.tts.model_integrity import is_lfs_pointer
+
+        onnxPath = (
+            _Path(__file__).resolve().parents[2]
+            / "models" / "embedding" / "bge-small-zh-v1.5" / "model.onnx"
+        )
+        if not onnxPath.is_file() or is_lfs_pointer(onnxPath):
+            pytest.skip(
+                "embedding 权重未物化（MANIFEST required=false，首启预取拉取；"
+                f"现文件={onnxPath}）——本判据只在权重就位时成立"
+            )
+
         from neurova.embedding.onnx_embedding import ONNXEmbeddingEngine
 
         engine = ONNXEmbeddingEngine()

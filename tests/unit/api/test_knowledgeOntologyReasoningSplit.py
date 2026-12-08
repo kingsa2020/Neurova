@@ -45,8 +45,9 @@ def testReasoningRouteRegisteredOnMainRouter():
     from neurova.api.endpoints import knowledge_ontology as main
     from neurova.api.endpoints import knowledge_ontology_reasoning as reasoning
 
-    assert any(getattr(route, "original_router", None) is reasoning.router
-               for route in main.router.routes), "主 router 未 include reasoning 子路由"
+    from tests.route_table import mountedRouters
+
+    assert reasoning.router in mountedRouters(main.router), "主 router 未 include reasoning 子路由"
 
 
 def testNoBackwardImportIntoMain():

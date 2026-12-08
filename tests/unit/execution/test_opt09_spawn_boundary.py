@@ -29,7 +29,9 @@ class _SlowSpawnProcess:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("executorType", [LocalExecutor, DockerExecutor])
 async def testProcessSpawnDoesNotBlockEventLoop(monkeypatch, executorType):
-    monkeypatch.setattr(layers.subprocess, "Popen", _SlowSpawnProcess)
+    # 执行层把 subprocess 别名成 `_subprocess`（`to_thread` 下沉后的形态棘轮口径）；
+    # 行为判据跟着**实际取用点**打桩，不按旧模块属性名打。
+    monkeypatch.setattr(layers._subprocess, "Popen", _SlowSpawnProcess)
     executor = executorType()
     ticks = 0
 

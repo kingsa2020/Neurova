@@ -59,6 +59,9 @@ class SettingsPatch(BaseModel):
     rsi_rollback_persistence_enabled: Optional[bool] = None
     # 真臂预算：一次真臂运行可花的完整 agent 回合上限（闸见 service.checkRealArmBudget）
     real_arm_max_agent_turns: Optional[int] = Field(default=None, ge=1, le=2000)
+    # 窄开关两枚：EvolutionSettings 已定义而 PUT 面缺席，前端读得到写不到
+    rsi_generations_legacy_import_enabled: Optional[bool] = None
+    rsi_narrow_retry_enabled: Optional[bool] = None
 
 
 @router.get("/settings")

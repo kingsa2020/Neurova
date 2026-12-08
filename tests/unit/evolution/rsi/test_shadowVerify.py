@@ -36,6 +36,9 @@ from neurova.evolution.rsi.shadow_verify import (
 )
 from neurova.evolution.rsi.survival_probe import CRITERION_ORDER
 
+
+pytestmark = pytest.mark.timeout(20)
+
 REPO_ROOT = Path(__file__).resolve().parents[4]
 
 
@@ -204,7 +207,7 @@ class TestPatchCandidate:
         (repo / "neurova" / "demo.py").write_text("value = 1\n", encoding="utf-8")
         git = lambda *args: subprocess.run(  # noqa: E731
             ["git", *args], cwd=str(repo), capture_output=True,
-            encoding="utf-8", errors="replace",
+            encoding="utf-8", errors="replace", timeout=10,
         )
         assert git("init", "-q").returncode == 0
         assert git("add", ".").returncode == 0

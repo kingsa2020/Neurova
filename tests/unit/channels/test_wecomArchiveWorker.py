@@ -341,11 +341,11 @@ def test_archive_health_names_watermark_lag(archiveEnv, monkeypatch):
 
 
 def test_worker_loop_env_gate_defaults_off():
-    """常驻面默认关（§8）：app 接线块受 NEUROVA_WECOM_ARCHIVE_WORKER=on 门控。"""
-    from pathlib import Path
+    """常驻面默认关（§8）：装配面接线块受 NEUROVA_WECOM_ARCHIVE_WORKER=on 门控。"""
+    from tests.app_assembly import assemblySource
 
-    appSource = (Path(__file__).resolve().parents[3] / "neurova" / "api" / "app.py"
-                 ).read_text(encoding="utf-8")
+    # lifespan 接线已从 app.py 拆到 app_lifecycle.py，按装配面单点读全部模块。
+    appSource = assemblySource()
     assert "NEUROVA_WECOM_ARCHIVE_WORKER" in appSource, "接线块缺席＝常驻面未接线"
     gate = 'os.environ.get("NEUROVA_WECOM_ARCHIVE_WORKER") or ""'
     assert gate in appSource, "门控必须缺省为空串（默认关），不许写成默认 on"

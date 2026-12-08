@@ -19,11 +19,23 @@ session_*.json`），使现有 `--source real/axion/sweep` 训练管线无需改
 
 from __future__ import annotations
 
+import sys
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
 import argparse
 import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+
+# 脚本目录形态运行（python scripts/training/convert_external_datasets.py）时
+# sys.path[0] 是脚本目录而非仓库根：先补仓库根，否则 main() 里的
+# `from neurova.core.data_root import ...` 必然 ModuleNotFoundError
+# （与 train_neu_judge.py 同模式）。
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 
 BASE_TIME = datetime(2026, 11, 22, 8, 0, 0, tzinfo=timezone.utc)
 MAX_EVENTS_PER_SESSION = 60
@@ -218,8 +230,8 @@ def main(argv: List[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="外部 agent 数据集 → NeuJudge 训练会话文件转换器")
     parser.add_argument("--ext-root", required=True, help="三个数据集克隆的根目录")
-    parser.add_argument("--data-root", default=str(
-        Path(__file__).resolve().parents[2] / "data"))
+    from neurova.core.data_root import get_data_root
+    parser.add_argument("--data-root", default=str(get_data_root()))
     parser.add_argument("--sources", default="taubench,agentcompany,tooltalk")
     parser.add_argument("--max-per-domain", type=int, default=60)
     args = parser.parse_args(argv)

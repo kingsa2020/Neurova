@@ -42,8 +42,11 @@ _BLOCKING_ATTRS = frozenset({"run", "Popen", "check_output", "check_call", "call
 #: `test_t09_selfloop_face_ruling.py::test_mcpManagerIslandDoesNotComeBack`，那格红在文件存在上）。
 BASELINE: dict[str, int] = {
     "computer_use/camofox_supervisor.py": 2,
-    "execution_layers/__init__.py": 4,
-    "tool_executor.py": 1,
+    # 2026-12-08：执行层重构把 execution_layers/__init__.py(4)、tool_executor.py(1)
+    # 的阻塞落点收掉了（实测已 0），基线同步下降，别留比现实差的读数。
+    # file_data_tools.py：嵌套 `def _run()` 里的 Popen 是**经 asyncio.to_thread 执行**
+    # 的（file_data_tools.py:455），形态守卫看不见调用点，按"地板不是证明"登记。
+    "tool_layers/file_data_tools.py": 1,
 }
 
 

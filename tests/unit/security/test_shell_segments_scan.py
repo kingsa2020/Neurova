@@ -30,6 +30,9 @@ from scripts.check_shell_segments import (
     scanTree,
 )
 
+
+pytestmark = pytest.mark.timeout(330)
+
 _SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "check_shell_segments.py"
 
 #: 一个标准的"拼接命令 + shell 执行"违规样例（多种形态共用）

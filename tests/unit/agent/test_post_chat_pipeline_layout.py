@@ -314,7 +314,10 @@ def testTask9MechanicalMigrationKeepsAst():
         "_consolidation_plan_store": "5cc939ef72639241519cc1fccc3a5177f3bfa321ac52ada5921a892f6067aa5a",
         "run_skill_evolution_pass": "1f51837b150776ca0f691d7c8d6412b68b2e393a50902c523aaaeeafc256ea93",
         "_step_p0_post_processing": "ccc9819d366d324b5655a9d66bd9a7d33dfd639c9a72659387f99fb64953414e",
-        "_step_lifecycle_evaluate": "79a38ba604a269aafa8e258d5ef8fae0262b664294dd99b1277701e4e2a73f96",
+        # 2026-12-08 更新：ebdacd034/c8805b906 的 stdlib 局部导入清理（重定义棘轮）
+        # 改写了该步的语句形状（import 语句移除），归一 AST 摘要随之更新；
+        # 归属与步进语义未变，其余六格摘要不变。
+        "_step_lifecycle_evaluate": "00cb648ba9d75d455d1afc9f9654c804c698f3ea10849a13a1780d8228e5e917",
         "_step_pattern_mining": "bf74364068e18ccbbeb53747c52d857875370ef0334daa9eb5f63fad2aabb3ab",
         "_step_genetic_evolution": "a1fc179cd9b82408595faa1ee5b576e38bc57445fd9b108344e56506d0437f7d",
         "_step_marketplace_publish": "28b504eb4aba5fcd2bd412219f065003f0b92c4f86378b8103b8cf0a3d403c30",
@@ -399,7 +402,9 @@ def _normalizedRsiBodies():
 
 def testRsiSplitKeepsOriginalStatementAst():
     expected = {
-        "_runSkillEvolution": "3d2abcb021753fd5264f1f24b9477353734fd01c4a555455efc6db30c95ad23f",
+        # 2026-12-08 更新：同上的 stdlib 局部导入清理改写（import 行移除），
+        # 服务态回写与 seam 归一未变；反向锁 testRsiAstDigestDetectsRemovedServiceStateWrite 仍咬合。
+        "_runSkillEvolution": "038c59ab9fbed52ff2c1eab5159fd742e8307e4c96b4f9ecd0eee95138adf67a",
         "_runSkillMaintenance": "16bb96dd5a34df5f22a81ef5b038e17d32df439e5baf119015a3922d74311d99",
         "_runCrystallization": "edc7618e864be3fb098df8d4b05708fd5b4fb9247c1e5465068d4b0019490af4",
         "_runMetaCognition": "8c30cb942544e68b6f4733e266ffbbb190f80cad7c15ce7abf38b57a1a99062a",

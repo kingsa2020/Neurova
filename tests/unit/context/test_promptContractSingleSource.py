@@ -66,7 +66,11 @@ def test_rulesSectionToolMentionsMustBeRegistered():
     from neurova.context.rules_sections import build_all_sections
 
     text = build_all_sections(workspace_path="")
-    mentioned = sorted(set(re.findall(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)+", text)))
+    # 工具名是**独立标识符**；`computer_status.unverified_actions` 这类点号后的
+    # 字段名不是工具（旧谓词把字段也抓进来，误报过一轮）。前后都不许紧邻
+    # 标识符字符或点号，才是"文中提及了一个工具名"。
+    mentioned = sorted(set(re.findall(
+        r"(?<![\w.])([a-z][a-z0-9]*(?:_[a-z0-9]+)+)(?![\w])", text)))
     registered = set(get_registered_tool_names())
     unknown = [t for t in mentioned if t not in registered]
     assert not unknown, (

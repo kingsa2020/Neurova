@@ -15,10 +15,14 @@
 
 from __future__ import annotations
 
+import sys
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
 import argparse
 import re
 import subprocess
-import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -96,14 +100,16 @@ def runPyflakes(files: list[str]) -> str:
         return ""
     proc = subprocess.run(
         [sys.executable, "-m", "pyflakes", *files],
-        cwd=ROOT, capture_output=True, text=True, timeout=300,
+        cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
+        errors="replace", timeout=300,
+        env={**__import__("os").environ, "PYTHONIOENCODING": "utf-8"},
     )
     return proc.stdout
 
 
 def resolveBase(base: str) -> str | None:
     proc = subprocess.run(
-        ["git", "merge-base", "HEAD", base], cwd=ROOT, capture_output=True, text=True
+        ["git", "merge-base", "HEAD", base], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace"
     )
     if proc.returncode != 0:
         return None
@@ -114,7 +120,7 @@ def resolveBase(base: str) -> str | None:
 def diffText(base_sha: str) -> str:
     proc = subprocess.run(
         ["git", "diff", "--unified=0", "--no-renames", f"{base_sha}...HEAD"],
-        cwd=ROOT, capture_output=True, text=True,
+        cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace",
     )
     return proc.stdout
 

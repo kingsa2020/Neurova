@@ -125,16 +125,28 @@ class TestModelSupplyHasSingleSource:
         )
 
     def test_repo_id_agrees_with_code_registry(self):
-        """同一模型在两处声明的仓库必须一致（否则下载到 A，运行时读 B 的身份）。"""
+        """同一模型在两处声明的仓库必须一致（否则下载到 A，运行时读 B 的身份）。
+
+        代码 registry 对同一模型可以声明**多条取数通道**（`repo_id` 原版 /
+        `onnx_repo_id` ONNX 镜像 / `ms_*_repo_id` 国内镜像）；MANIFEST 的 `repo_id`
+        写的是它驱动的那条通道的实际仓库。判据取"声明值必须落在代码已知身份集合里"，
+        既保留"下载到 A 运行时读 B"的漂移检出，也不把合法的双通道声明判成漂移。
+        """
         registry = self._registry_keys()
         drift = []
         for entry in _manifest()["models"]:
             declared = entry.get("repo_id")
             if not declared:
                 continue
-            code = registry[entry["id"]].get("repo_id")
-            if code and code != declared:
-                drift.append(f"{entry['id']}: MANIFEST={declared} ≠ 代码={code}")
+            code = registry[entry["id"]]
+            identities = {
+                str(value) for key, value in code.items()
+                if key.endswith("repo_id") and value
+            }
+            if identities and declared not in identities:
+                drift.append(
+                    f"{entry['id']}: MANIFEST={declared} ≠ 代码已声明 {sorted(identities)}"
+                )
         assert not drift, "模型仓库两处声明不一致:\n  " + "\n  ".join(drift)
 
 

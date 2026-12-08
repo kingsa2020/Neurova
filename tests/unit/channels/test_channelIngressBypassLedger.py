@@ -19,7 +19,7 @@ from neurova.channels.outbound_ledger import ChannelBypassLedger
 class _BrokenQueue:
     """enqueue 必炸的队列（模拟 DB 故障）。"""
 
-    def enqueue(self, message):
+    def enqueue(self, message, agent_id=None, **kwargs):
         raise IngressQueueUnavailable("db broken (live-verify 桩)")
 
 
@@ -29,20 +29,21 @@ class _HealthyQueue:
     def __init__(self):
         self.pending = []
 
-    def enqueue(self, message):
+    def enqueue(self, message, agent_id=None, **kwargs):
         self.pending.append(message)
         return True
 
     def claim(self, worker="inline"):
         if self.pending:
             msg = self.pending.pop(0)
-            return SimpleNamespace(event_id="ev_1", message=msg)
+            # 消费方按租约令牌 ack/nack（manager.py:632/634），桩须给同一契约。
+            return SimpleNamespace(event_id="ev_1", message=msg, claim_token="probe-token")
         return None
 
-    def ack(self, event_id):
+    def ack(self, event_id, claim_token=None):
         return True
 
-    def nack(self, event_id, reason):
+    def nack(self, event_id, reason="", claim_token=None):
         return True
 
 

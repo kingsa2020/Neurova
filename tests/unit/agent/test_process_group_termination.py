@@ -32,8 +32,9 @@ def _pidAlive(pid: int) -> bool:
         # 用 errors="replace" 容错解码，不因编码差异误判存活
         out = subprocess.run(
             ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
-            capture_output=True,
-        ).stdout.decode("utf-8", "replace")
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=5,
+        ).stdout
         return str(pid) in out
     try:
         os.kill(pid, 0)
@@ -56,7 +57,7 @@ def _waitPidDead(pid: int, timeout: float = 8.0) -> bool:
 def _hardKillTree(pid: int) -> None:
     """测试兜底清理：防止断言失败残留长睡进程。"""
     if sys.platform == "win32":
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True)
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True, timeout=5)
     else:
         import signal
 
@@ -67,11 +68,15 @@ def _hardKillTree(pid: int) -> None:
 
 
 class TestLiveProcessTree:
+    @pytest.mark.timeout(20)
     def test_terminateProcessGroupKillsChildAndGrandchild(self):
         child = subprocess.Popen(
             [sys.executable, "-c", _CHILD_CODE],
             stdout=subprocess.PIPE,
             text=True,
+            encoding="utf-8",
+            errors="replace",
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
             start_new_session=True,
         )
         grand_pid = None

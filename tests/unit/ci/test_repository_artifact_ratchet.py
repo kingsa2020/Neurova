@@ -9,6 +9,9 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 GUARD_SCRIPT = REPO_ROOT / "scripts" / "ci" / "repository_artifact_guard.py"
 
 
+pytestmark = pytest.mark.timeout(20)
+
+
 def _git(repo: Path, *args: str) -> None:
     subprocess.run(
         ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", *args],
@@ -16,6 +19,7 @@ def _git(repo: Path, *args: str) -> None:
         check=True,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
+        timeout=10,
     )
 
 
@@ -91,6 +95,7 @@ def test_generated_report_and_screenshot_paths_are_ignored() -> None:
         capture_output=True,
         text=True,
         encoding="utf-8",
+        timeout=10,
     )
 
     assert completed.returncode == 0

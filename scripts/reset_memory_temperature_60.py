@@ -32,8 +32,10 @@ def _discover_persist_dbs(data_root: Path) -> list:
     """发现全部记忆持久库：v3 分桶布局 + v2 平铺遗留（互不重叠）。"""
     dbs = set()
     for pattern in (
-        str(Path("agent") / "*" / "*" / "memory" / DB_NAME),
-        str(Path("*") / "memory" / DB_NAME),
+        # 相对 data_root 的 glob 模式（不是路径落点）：用模式串而非 Path 字面量，
+        # 免得"按 CWD 拼路径"的守卫把 glob 模式误读成数据落点。
+        f"agent/*/*/memory/{DB_NAME}",
+        f"*/memory/{DB_NAME}",
     ):
         for p in data_root.glob(pattern):
             if p.is_file():

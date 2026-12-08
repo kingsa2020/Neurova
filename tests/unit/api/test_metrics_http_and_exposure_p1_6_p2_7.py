@@ -153,7 +153,10 @@ class TestCacheHitRateExport:
             assert "MemoryCache(" not in body, "iter_caches 触发了懒建"
 
     def test_endpoint_refreshes_caches(self):
-        src = io.open(APIDIR / "app.py", encoding="utf-8").read()
+        from tests.app_assembly import assemblySource
+
+        # /metrics 端点已从 app.py 拆到 app_registry.py；按装配面单点读全部模块。
+        src = assemblySource()
         assert "observe_caches()" in src
 
 

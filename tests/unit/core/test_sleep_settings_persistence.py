@@ -10,7 +10,7 @@
 """
 
 import time
-from unittest.mock import MagicMock
+from types import SimpleNamespace
 
 import pytest
 
@@ -79,7 +79,11 @@ class TestIdleThresholdGate:
         t = IdleTimeTracker()
         t._monitor_running = False
         t.set_sleep_consolidation(consolidation)
-        t.set_memory_manager(MagicMock())
+        # `record_activity` 的旧装配分支会真调 `memoryScope()`——替身须给出契约形状的
+        # 返回值；裸 MagicMock 的可迭代对象是空列表，解包直接 ValueError（R3 禁 MagicMock 冒充业务对象）。
+        t.set_memory_manager(SimpleNamespace(
+            _agent_id="", memoryScope=lambda: ("", ""),
+        ))
         consolidation.update_settings({"sleep_threshold_minutes": threshold_minutes})
         # 温度模式 + 低温 (温度条件满足, 只剩空闲门)
         t._temperature_provider = lambda: 10.0

@@ -41,7 +41,7 @@
 <!-- DEMO:GIF
   20 秒一镜到底演示位。录制脚本见 promo/03_短视频脚本.md。
   录好后放到 docs/assets/demo-20s.gif（≤8MB），再把下面这行取消注释：
-  ![记忆在运行：召回、温度衰减、睡眠整理](docs/assets/demo-20s.gif)
+  图片地址：docs/assets/demo-20s.gif（alt 文案：记忆在运行：召回、温度衰减、睡眠整理）
 -->
 
 ### 1. 每一颗 Agent 都是独特的星星

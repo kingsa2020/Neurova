@@ -123,6 +123,13 @@ READERS: Dict[str, Set[str]] = {
         # 在其上派生池化键（context 池化/车道键/产物 stem 共用），无用户上下文时
         # 退 turn 会话键，不另设 agent_id 通道。browser_manager 显式 re-export 兼容旧导入面。
         "neurova/computer_use/browser_contract.py::_currentRequestUserId",
+        # 2026-12-08 补登（2956e8a53 记忆四元作用域批新增的合法读方）：
+        # 空闲跟踪按当轮发送者记活动、蒸馏/待审队列/后台作业恢复各自从通道取
+        # 发送者做作用域归属（作业执行期由 _requestScope 恢复并 finally 还原）。
+        "neurova/core/idle_tracker.py::IdleTimeTracker.record_activity",
+        "neurova/memory/distiller.py::_agentScope",
+        "neurova/memory_admission.py::_queuePending",
+        "neurova/memory_job_handlers.py::_requestScope",
     },
 }
 
@@ -135,6 +142,9 @@ DECLARED_IN: Dict[str, str] = {
     # 轮次内容，与上面三条正交。检测器按身份词根（user/session/identity/tenant）把它扫出来
     # 有意的——新增一条就得在此挂号，否则⑦ 的"清单＝台账"退化成"台账只覆盖旧三条"。
     "neurova_build_session_id": "neurova/core/build_context.py",
+    # 2026-12-08 挂号：记忆域请求级租户通道（装 tenant，供 TKG/记忆读写取租户根）；
+    # 与身份通道正交，但按身份词根被扫出，按本表规则登记（一条通道只许一处声明）。
+    "memory_tenant_scope": "neurova/cognitive_layers/memory_layer/manager_scope.py",
 }
 
 #: 轮身份唯一入口在生产侧的唯一调用方。

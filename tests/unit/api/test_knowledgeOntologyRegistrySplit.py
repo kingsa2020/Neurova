@@ -53,8 +53,9 @@ def testRegistryRouteRegisteredOnMainRouter():
     from neurova.api.endpoints import knowledge_ontology as main
     from neurova.api.endpoints import knowledge_ontology_registry as registry
 
-    assert any(getattr(route, "original_router", None) is registry.router
-               for route in main.router.routes), "主 router 未 include registry 子路由"
+    from tests.route_table import mountedRouters
+
+    assert registry.router in mountedRouters(main.router), "主 router 未 include registry 子路由"
 
 
 def testNoBackwardImportIntoMain():

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import importlib
+import os
 import subprocess
+import pytest
 import sys
 from pathlib import Path
 
@@ -71,6 +73,7 @@ def testExternalApiSecretMapsReuseRegistryObjects():
         assert getattr(external, name) is getattr(registry, name), f"{name} 存在第二份密钥定义"
 
 
+@pytest.mark.timeout(20)
 def testGeneratorCheckModeReportsDrift(tmp_path):
     registry = _registry()
     target = tmp_path / ".env.example"
@@ -87,6 +90,8 @@ def testGeneratorCheckModeReportsDrift(tmp_path):
         capture_output=True,
         text=True,
         encoding="utf-8",
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+        timeout=15,
     )
     assert result.returncode == 1
     assert registry.ENV_SPECS

@@ -46,3 +46,24 @@ def registeredPathMethods(app) -> list:
 def leafRoutes(app) -> list:
     """装配后的叶子路由对象（已摊平，含 `.endpoint` / `.name` / `.dependant`）。"""
     return [route for _, route in _walkMounts(getattr(app, "routes", []))]
+
+
+def mountedRouters(app) -> list:
+    """装配/聚合结果里被 include 的子路由对象清单（判「子路由挂上了」用）。
+
+    拆分子路由的守卫要断言的是**同一性**（`include_router(x.router)` 挂的正是那份），
+    不是扁平路径；裸读 `aggregator.router.routes` 只会拿到 `_IncludedRouter` 包装。
+    遍历与 `leafRoutes` 同源，只是这一档保留包装对象本身。
+    """
+    found = []
+
+    def walk(items):
+        for route in items:
+            inner = getattr(route, "original_router", None)
+            if inner is None:
+                continue
+            found.append(inner)
+            walk(getattr(inner, "routes", []))
+
+    walk(getattr(app, "routes", []))
+    return found

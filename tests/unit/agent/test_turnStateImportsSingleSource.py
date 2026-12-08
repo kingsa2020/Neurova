@@ -8,6 +8,7 @@
 """
 
 import ast
+import pytest
 import subprocess
 import sys
 from pathlib import Path
@@ -32,10 +33,12 @@ def testNoFunctionLocalTurnContextImports():
     assert hits == [], "turn_state 方法体内仍有重复导入（顶层已导入）:\n" + "\n".join(hits)
 
 
+@pytest.mark.timeout(20)
 def testPyflakesReportsNoRedefinitionInTurnState():
     out = subprocess.run(
         [sys.executable, "-m", "pyflakes", str(TARGET)],
-        cwd=PROJECT_ROOT, capture_output=True, text=True,
+        cwd=PROJECT_ROOT, capture_output=True, text=True, encoding="utf-8",
+        errors="replace", timeout=15, env={**__import__("os").environ, "PYTHONIOENCODING": "utf-8"},
     )
     leftovers = [l for l in out.stdout.splitlines() if "redefinition of unused" in l]
     assert leftovers == [], "pyflakes 仍报重定义:\n" + "\n".join(leftovers)

@@ -125,7 +125,7 @@ _CORE_SPECS: Tuple[EnvSpec, ...] = (
     EnvSpec("OPENAI_API_KEY", "str", "", "LLM 配置", "OpenAI 兼容服务密钥", sensitive=True, dynamic=True, consumers=("provider templates", "remote whisper")),
     EnvSpec("ANTHROPIC_API_KEY", "str", "", "LLM 配置", "Anthropic 服务密钥", sensitive=True, dynamic=True, consumers=("provider templates",)),
     EnvSpec("OLLAMA_BASE_URL", "str", "http://localhost:11434", "LLM 配置", "本地 Ollama 服务地址", dynamic=True, consumers=("provider templates",)),
-    EnvSpec("NEUROVA_DB_PATH", "str", "./data/neurova.db", "数据库与存储", "SQLite 主库路径", consumers=("core.connection_pool",)),
+    EnvSpec("NEUROVA_DB_PATH", "str", "", "数据库与存储", "SQLite 主库路径；留空使用数据根（不写相对 ./data）", consumers=("core.connection_pool",)),
     EnvSpec("NEUROVA_MOE_INDEX_STATE_DIR", "str", "./data", "数据库与存储", "MoE 语义索引状态目录", consumers=("mem_core",)),
     EnvSpec("NEUROVA_AGENT_WORKSPACES_DIR", "str", "", "数据库与存储", "Agent 根目录父目录；生产留空使用数据根", consumers=("core.agent_workspaces",)),
     EnvSpec("NEUROVA_SESSIONS_DIR", "str", "", "数据库与存储", "会话存档目录；留空使用数据根", consumers=("session_manager",)),

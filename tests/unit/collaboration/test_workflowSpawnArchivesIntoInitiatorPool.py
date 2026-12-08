@@ -150,8 +150,14 @@ class TestCanvasRunCarriesOwningAgentId:
         service = SimpleNamespace(
             read_canvas=lambda **kw: _already_done({"success": True, "name": "调研画布"})
         )
-        with patch.object(te, "get_canvas_op_service", lambda: service), patch.object(
-            te, "get_workflow_executor", lambda: _RecordingExecutor()
+        # 补丁必须打在**懒加载解析点**：画布工具在 `canvas_tools` 里按需
+        # `from … import get_canvas_op_service / get_workflow_executor`，挂在
+        # `tool_executor` 门面上的同名符号已不是这两个调用的取数处。
+        with patch(
+            "neurova.collaboration.canvas_ops.get_canvas_op_service", lambda: service
+        ), patch(
+            "neurova.collaboration.neurflow.execution_engine.get_workflow_executor",
+            lambda: _RecordingExecutor(),
         ), patch(
             "neurova.collaboration.canvas_bridge.canvas_to_workflow",
             lambda record, name=None: SimpleNamespace(id="wf-1", name=name),

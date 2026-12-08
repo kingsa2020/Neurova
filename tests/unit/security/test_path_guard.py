@@ -16,6 +16,9 @@ from neurova.security.path_guard import (
 )
 
 
+pytestmark = pytest.mark.timeout(20)
+
+
 def makeDirLink(link, target):
     """建目录链接：优先符号链接，Windows 无特权时退回 junction（mklink /J，
     无需特权且 os.path.realpath 同样解析）——保证逃逸/断链用例在任何
@@ -25,7 +28,7 @@ def makeDirLink(link, target):
     except OSError:
         subprocess.run(
             ["cmd", "/c", "mklink", "/J", str(link), str(target)],
-            check=True, capture_output=True)
+            check=True, capture_output=True, timeout=10)
 
 
 @pytest.fixture

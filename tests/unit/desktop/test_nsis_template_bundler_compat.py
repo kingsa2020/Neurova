@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""自定义 NSIS 模板必须跟上 bundler ≥2.12 的宏布局。
+r"""自定义 NSIS 模板必须跟上 bundler ≥2.12 的宏布局。
 
 为什么要有本守卫（实测断裂）：2026-11-23 依赖升级把 @tauri-apps/cli 从
 2.11.4 提到 2.12.6（f0de90aec），bundler 的 utils.nsh（CheckIfAppIsRunning）

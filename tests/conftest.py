@@ -57,6 +57,15 @@ os.environ.setdefault("NEUROVA_MOE_INDEX_STATE_DIR", str(MOE_STATE_SESSION_DIR))
 DATA_ROOT_SESSION_DIR = Path(tempfile.mkdtemp(prefix="neurovaDataRoot-"))
 os.environ.setdefault("NEUROVA_DATA_DIR", str(DATA_ROOT_SESSION_DIR))
 
+# git 身份——**导入期**兜底（与上面两项同形）。仓内多个判据用真 git plumbing
+# （`commit-tree`）造探针提交；CI runner 未配全局 user.name/user.email，git 直报
+# "Author identity unknown"（exit 128）。checkpoints 域早就自备身份，这里有 3 档
+# 各签各的——收成一处，随子进程 env 继承；`setdefault` 保证用户已配的显式身份优先。
+os.environ.setdefault("GIT_AUTHOR_NAME", "neurova-test")
+os.environ.setdefault("GIT_AUTHOR_EMAIL", "neurova-test@example.com")
+os.environ.setdefault("GIT_COMMITTER_NAME", "neurova-test")
+os.environ.setdefault("GIT_COMMITTER_EMAIL", "neurova-test@example.com")
+
 # 仓库根（污染守卫的快照对象）：conftest 在 tests/ 下，parents[1] 即根。
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -1029,6 +1038,10 @@ _WEIGHT_EGRESS_SITES = (
     ("neurova.tts.model_downloader", "_download_via_modelscope"),
     ("neurova.tts.model_downloader", "_download_via_hf_mirror"),
     ("neurova.tts.model_downloader", "_download_via_huggingface"),
+    # 首启 ONNX 预取新增的两处模块级下载缝（Xenova bge 源迟早会走到它们）：
+    # 不登记就等于在门的覆盖面之外另开一条真出网路。
+    ("neurova.tts.model_downloader", "_msSnapshotDownload"),
+    ("neurova.tts.model_downloader", "_hfHubDownload"),
 )
 
 

@@ -151,6 +151,16 @@ ENTRY_POINTS: Dict[str, Dict[str, object]] = {
         # 只在写入点所在函数里找会把这条跨方法的取值链误判成缺失（本判据第一版正栽在这）。
         "readsViaResolvesTo": "_current_user_id",
     },
+    "neurova/memory_job_handlers.py": {
+        # 2026-12-08 补登（2956e8a53 记忆四元作用域批）：后台记忆作业不是回合入口，
+        # 入队时把四元作用域（agent/neuser/user/chat）封存进 job payload，
+        # 执行期 `_requestScope` 用它恢复唯一通道并在 finally 原样还原（清槽不带新值）。
+        "kind": "notATurnEntry",
+        "requestSource": "job['scope'][2] —— 队列记录里封存的发送者 user id"
+                         "（入队边界与回合边界同值，作业进程不猜环境）",
+        "carrierSource": "不设 metadata 载体；同一份 job['scope'] 就是队列记录本身，"
+                         "恢复的是通道作用域而非请求载体",
+    },
     "neurova/mcp_ontology_server.py": {
         "kind": "notATurnEntry",
         "requestSource": "user['user_id'] —— 本体 MCP 的 ASGI 入口在服务令牌/API key/JWT "

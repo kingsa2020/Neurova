@@ -11,10 +11,13 @@ from __future__ import annotations
 
 import os
 import subprocess
+import pytest
 import sys
 from pathlib import Path
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
+
+pytestmark = pytest.mark.timeout(200)
 
 _HEAVY_PREFIXES = ("langchain", "anthropic", "google.genai", "ollama")
 _HEAVY_TUPLE = "(" + ", ".join(repr(p) for p in _HEAVY_PREFIXES) + ")"
@@ -33,10 +36,10 @@ def _run_probe() -> subprocess.CompletedProcess:
     return subprocess.run(
         [sys.executable, "-c", _PROBE_CODE],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
         timeout=180,
         cwd=str(_REPO_ROOT),
-        env=os.environ.copy(),
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
     )
 
 

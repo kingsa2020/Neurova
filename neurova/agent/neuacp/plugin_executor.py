@@ -8,6 +8,7 @@
 宽容（不认识的行忽略）。单向管道：无运行中审批交互——权限在派活前收口
 （命令行 --disallowed-tools 收权 + 本仓审批链对任务书把关）。
 """
+import asyncio
 import json
 import shutil
 import subprocess
@@ -96,7 +97,10 @@ class NeuacpPluginExecutor:
         if resolved_head:
             command[0] = resolved_head
         try:
-            proc = subprocess.Popen(
+            # spawn 在协程里走线程池（AST 棘轮：async 子树内的阻塞族已冻结；
+            # Popen 的进程创建在 Windows 上可等磁盘/PATH 解析，不占事件循环）。
+            proc = await asyncio.to_thread(
+                subprocess.Popen,
                 command,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,

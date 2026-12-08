@@ -45,7 +45,7 @@
     "name": "test_store_connection",
     "decorator": "router.post('/stores/{store_id}/test')",
     "signature": "store_id: str, current_user: Dict[str, Any]=Depends(get_current_user_or_default)",
-    "doc": "连接测试（只读探针；仅限归属用户）"
+    "doc": "连接测试（回写 status/last_error，TikTok 可回写 shop_cipher；仅限归属用户）"
   },
   {
     "method": "POST",

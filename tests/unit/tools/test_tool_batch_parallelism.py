@@ -40,12 +40,15 @@ def _call(index: int, name: str) -> dict:
 
 def _executorMethodNodes():
     import neurova.tool_layers.tool_executor_impl as executor_module
+    from neurova.core.ast_scan import transientTree
 
     executorPath = Path(executor_module.__file__)
     sources = [executorPath, *sorted(executorPath.parent.glob("*_tools.py"))]
     methods = {}
     for path in sources:
-        tree = parseSource(path.read_text(encoding="utf-8"))
+        # 一次性解析入口（不留常驻语法树）：本档只扫一次，走共享预算
+        # （tests/unit/test_ci_ast_scan_budget_guard.py 的形态闸）。
+        tree = transientTree(path)
         for holder in (node for node in tree.body if isinstance(node, ast.ClassDef)):
             for node in holder.body:
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -678,7 +681,11 @@ class TestFullDeclarationCoverage:
             "bilibili_search", "calculator",
             # P2 CUA 台账只读读面：历史/失败聚合只查既有审计 SQLite，无写作用域，
             # 同批并发只读安全（声明位在 builtin_tool_schemas.py）。
-            "computer_failure_memory", "computer_history",
+            # 2026-12-08 补：computer_action_status / computer_status 是同一 CUA 家族
+            # 的只读读面（动作收据查询 / 控制态查询，均 readOnly+concurrentSafe+
+            # writeScopes=none，声明位同上），随声明长入并集。
+            "computer_action_status", "computer_failure_memory", "computer_history",
+            "computer_status",
             "emotion_analyze",
             # 子代理升级/结果提交：通知面（邮箱+运行记录），只读可并发
             # （依据行在 builtin_tools.py 各自声明位）。

@@ -19,7 +19,9 @@ from neurova.core import agent_run_store as ars
 
 _REPO = Path(__file__).resolve().parents[3]
 _CHAT_PAGE = _REPO / "NeurUI" / "src" / "pages" / "ChatPage.vue"
-_CONSOLE = _REPO / "neurova" / "api" / "endpoints" / "console.py"
+# 读面注册点：console.py 拆分后 `/chat/runs` 落在 console_runs.py（console.py 只做装配）。
+# 锚点仍在真正的处理函数那一份源码上，不在装配壳上找。
+_CONSOLE = _REPO / "neurova" / "api" / "endpoints" / "console_runs.py"
 
 # 前端在 run 读面上读的三个键（改这里要同时改消费方，不是改后端就行）
 _FRONTEND_KEYS = ("run_id", "status", "park_reason")

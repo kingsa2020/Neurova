@@ -462,8 +462,8 @@ def test_adminAndProvidersSurfacesAreDeclaredAsPromise():
 
     expected = {
         "neurova.llm.providers": {"AnthropicProvider", "BaseProvider", "ConnectionResult",
-                                  "GeminiProvider", "OllamaProvider", "OpenAIProvider",
-                                  "OpenCodeProvider", "OpenRouterProvider"},
+                                  "GeminiProvider", "LMStudioProvider", "OllamaProvider",
+                                  "OpenAIProvider", "OpenCodeProvider", "OpenRouterProvider"},
         "neurova.admin": {"AdminService", "ResourceQuotaManager", "ResourceUsage"},
         "neurova.cognitive": {"Memory"},
         "neurova.api.endpoints.memory": {"router"},

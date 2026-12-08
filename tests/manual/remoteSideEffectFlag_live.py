@@ -29,9 +29,8 @@ from tests.manual._liveVerifyIsolation import isolatedDataRoot  # noqa: E402
 #: 数据根隔离必须在任何 neurova 导入之前（agentMigration/liveLlm 先例同款纪律）
 isolatedDataRoot()
 
-# 关闭无关治理面（灰度开关，登记在 guardrail.py:103-105）：聚焦 A1 载荷字段
-os.environ["NEUROVA_CUA_GUARDRAIL"] = "off"
-os.environ["NEUROVA_REMOTE_HOLD_MS"] = "0"
+# 治理面灰度开关改在 main() 入口内设置（模块级改写 os.environ 会被 pytest
+# 收集导入即带进整个跑测进程——tests/manual 环境改写棘轮）。
 
 _ok = 0
 _fail = 0
@@ -165,6 +164,10 @@ async def _run() -> None:
 
 
 def main() -> int:
+    # 治理面灰度开关在**入口函数内**设置：模块级改写 os.environ 会被 pytest
+    # 收集导入即带进整个跑测进程（tests/manual 环境改写棘轮）。
+    os.environ["NEUROVA_CUA_GUARDRAIL"] = "off"
+    os.environ["NEUROVA_REMOTE_HOLD_MS"] = "0"
     asyncio.run(_run())
     print(f"\n==== live-verify 结果: PASS {_ok} / FAIL {_fail} ====")
     return 0 if _fail == 0 else 1

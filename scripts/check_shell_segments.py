@@ -33,6 +33,10 @@ inline 子命令拆段，``neurova/security/governance.py`` 对**每一段**做�
 """
 from __future__ import annotations
 
+import sys
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
 import argparse
 import ast
 from pathlib import Path

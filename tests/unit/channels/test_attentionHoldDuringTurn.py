@@ -109,6 +109,8 @@ async def testTurnHoldsNothingForAnotherChat(manager):
 
 @pytest.mark.asyncio
 async def testFailedTurnStillReleasesTheHold(manager):
+    from neurova.channels.manager import ChannelDispatchError
+
     async def failingHandler(message):
         raise RuntimeError("agent 挂了")
 
@@ -119,7 +121,10 @@ async def testFailedTurnStillReleasesTheHold(manager):
         autoSent.append(text)
         return "mid"
 
-    await manager._dispatch_message(_msg())
+    # CHAN-06：处理器全部失败必须上抛（外层队列据此 nack→重试/死信），
+    # 不再把失败伪装成"本轮无回复"；本格仍钉"上抛路径也把人在等窗口释放"。
+    with pytest.raises(ChannelDispatchError):
+        await manager._dispatch_message(_msg())
     result = await getAttentionBudget().deliver(
         "approval:feishu:oc_1:y", "审批请求", autoSend, holdKey="chat:feishu:oc_1")
     assert not result.held, "回合已失败收场，窗口必须释放"

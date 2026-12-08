@@ -32,10 +32,8 @@ RESIDENT_CONN_FILES = [
     "neurova/core/usage_history.py",
     "neurova/core/agent_run_store.py",
     "neurova/security/desktop_audit.py",
-    "neurova/knowledge/ingest_queue.py",
     "neurova/evolution/job_queue.py",
     "neurova/channels/channel_ingress_queue.py",
-    "neurova/cognitive_layers/memory_layer/cognitive_storage_engine.py",
     "neurova/cognitive_layers/memory_layer/modules/emotion_module.py",
     "neurova/cognitive_layers/meta_cognition_layer/ledger.py",
     "neurova/collaboration/neurflow/storage.py",
@@ -119,7 +117,14 @@ class TestResidentConnectionsStayOutOfPool:
             f"{rel} 引入了池化短连接。自持常驻连接是为写放大做的刻意优化"
             f"（ADR 0014），收编进池会破坏事务语义 + 被池的归还 rollback 清掉"
         )
-        assert "short_transaction" not in src, f"{rel} 不应改用池化短事务"
+        # 允许**混用**：单条语句走 `short_transaction`（如 neurflow 店铺连接 CRUD，自带
+        # `_pooledWrites` 关停清理）不改变常驻连接契约；但常驻连接本身必须是裸
+        # `sqlite3.connect`。整份文件改走池（常驻连接消失）须移出本清单（ingest_queue 先例），
+        # 否则"清单说它自持常驻、实测已经没有"永远查不出来。
+        assert "sqlite3.connect(" in src, (
+            f"{rel} 已没有自持 sqlite3.connect，却仍在 RESIDENT_CONN_FILES 里——"
+            "要么恢复常驻连接，要么把它移出清单"
+        )
 
     def test_memory_manager_keeps_resident_conn(self):
         """memory_layer/manager_storage.py 的 _persist_conn 必须是自持 sqlite3.connect。

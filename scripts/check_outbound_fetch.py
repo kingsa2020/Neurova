@@ -15,8 +15,12 @@
 """
 from __future__ import annotations
 
-import re
 import sys
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+import re
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]

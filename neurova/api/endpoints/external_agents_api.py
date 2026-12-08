@@ -317,7 +317,9 @@ async def _probePlugin(command: List[str], cwd: str, timeout_s: float) -> Dict[s
     if resolved_head:
         command[0] = resolved_head
     try:
-        proc = subprocess.Popen(
+        # spawn 走线程池：async 子树内不再裸调阻塞族（AST 棘轮口径）。
+        proc = await asyncio.to_thread(
+            subprocess.Popen,
             command,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,

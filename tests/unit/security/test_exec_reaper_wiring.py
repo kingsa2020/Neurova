@@ -30,6 +30,9 @@ if str(PROJECT_ROOT) not in sys.path:
 from neurova.core.cancel_token import resetTurnCancelToken  # noqa: E402
 from neurova.tool_executor import ToolExecutor  # noqa: E402
 
+
+pytestmark = pytest.mark.timeout(20)
+
 POSIX = sys.platform != "win32"
 
 #: 三层树里每层进程的存活时长（秒）。清算窗口必须短于它，否则是"自然退出"
@@ -92,16 +95,16 @@ def _pidAlive(pid: int) -> bool:
         except OSError:
             return True
     out = subprocess.run(
-        ["tasklist", "/FI", f"PID eq {pid}"], capture_output=True
+        ["tasklist", "/FI", f"PID eq {pid}"], capture_output=True, timeout=5
     ).stdout.decode("gbk", "replace")
     return str(pid) in out
 
 
 def _killPid(pid: int) -> None:
     if POSIX:
-        subprocess.run(["kill", "-9", str(pid)], capture_output=True)
+        subprocess.run(["kill", "-9", str(pid)], capture_output=True, timeout=5)
     else:
-        subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True)
+        subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True, timeout=5)
 
 
 def _makeExecutor() -> ToolExecutor:

@@ -65,8 +65,9 @@ def testPipelineRouteRegisteredOnMainRouter():
     from neurova.api.endpoints import knowledge_ontology as main
     from neurova.api.endpoints import knowledge_ontology_pipeline as pipeline
 
-    assert any(getattr(route, "original_router", None) is pipeline.router
-               for route in main.router.routes), "主 router 未 include pipeline 子路由"
+    from tests.route_table import mountedRouters
+
+    assert pipeline.router in mountedRouters(main.router), "主 router 未 include pipeline 子路由"
 
 
 def testNoBackwardImportIntoMain():

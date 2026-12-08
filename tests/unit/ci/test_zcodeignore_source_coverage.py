@@ -20,7 +20,7 @@ def _ignored(tmp_path: Path, relative: str) -> bool:
     result = subprocess.run(
         ["git", "check-ignore", "--no-index", "-q", relative],
         cwd=repository,
-        capture_output=True,
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
         timeout=10,
     )
     return result.returncode == 0
@@ -35,7 +35,7 @@ def _ignoredMany(tmp_path: Path, relatives: list[str]) -> list[str]:
         ["git", "check-ignore", "--no-index", "--stdin", "-z"],
         cwd=repository,
         input="\0".join(relatives) + "\0",
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
         capture_output=True,
         timeout=20,
     )
@@ -43,9 +43,9 @@ def _ignoredMany(tmp_path: Path, relatives: list[str]) -> list[str]:
 
 
 def testAllTrackedPythonSourcesRemainVisibleToZCode(tmp_path):
-    tracked = subprocess.check_output(
-        ["git", "ls-files", "*.py"], cwd=PROJECT_ROOT, text=True, timeout=20,
-    ).splitlines()
+    from tests.ast_scan import trackedPyPaths
+
+    tracked = trackedPyPaths("*.py")
     assert tracked, "仓库没有已跟踪 Python 文件，判据无从作答"
     assert _ignoredMany(tmp_path, tracked) == []
 

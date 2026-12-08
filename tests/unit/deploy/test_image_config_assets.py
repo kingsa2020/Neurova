@@ -91,6 +91,7 @@ def _runtimeConfigAssets() -> set:
         encoding="utf-8",
         errors="replace",
         env=env,
+        timeout=15,
     )
     assert probe.returncode == 0, (
         "无法在干净进程里枚举运行期 config 资产（reader 解析点自身报错）：\n"

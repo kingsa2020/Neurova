@@ -42,9 +42,9 @@ def client(monkeypatch, tmp_path):
 
 
 def _identity(client, uid, role="user"):
+    # 身份替身只造 dict；装配面取数一律走 tests.route_table（口径单源），
+    # 这里不再裸读 client.app.routes（挂载包装没有 .path，读了也拿不到叶子）。
     client.app.dependency_overrides  # noqa: B018 - 保持 overrides 存活性可读
-    for routes in client.app.routes:
-        pass
     return {"user_id": uid, "role": role}
 
 

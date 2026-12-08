@@ -27,6 +27,8 @@ logger = get_logger(__name__)
 # 没有这一份声明，"谁能用这个包"只存在于读代码的人的直觉里。
 __all__ = [
     "ComputerUseManager",
+    # 前台注入族名册（cua_eval 经包路径取用；隐式导出补进声明面）
+    "FOREGROUND_DESKTOP_TOOLS",
     "KEY_ALIASES",
     "bind_remote_desktop",
     "foregroundDesktopTools",

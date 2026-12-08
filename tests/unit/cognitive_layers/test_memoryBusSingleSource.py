@@ -43,6 +43,8 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 NEUROVA_ROOT = REPO_ROOT / "neurova"
 MANAGER_PATH = NEUROVA_ROOT / "cognitive_layers" / "memory_layer" / "manager.py"
 BUS_EVENT_PATH = NEUROVA_ROOT / "cognitive_layers" / "memory_layer" / "bus_event.py"
+#: 扫描根提到**模块级**常量（静态根解根器只认模块级名；函数内绑根整档不在面内）。
+MANAGER_SOURCE_DIR = NEUROVA_ROOT / "cognitive_layers" / "memory_layer"
 
 MEMORY_CREATED_NAME = "memory_created"
 
@@ -123,8 +125,7 @@ def testStatsReadBusCountsFromSharedBus(sharedBus, manager):
 
 def testManagerDoesNotOwnABusInstance():
     """④ 反向守卫（判代码形态）：manager 不得再 `self._bus = EventBus()`。"""
-    sourceRoot = MANAGER_PATH.parent
-    sources = sorted(sourceRoot.glob("manager*.py"))
+    sources = sorted(MANAGER_SOURCE_DIR.glob("manager*.py"))
     assert len(sources) >= 7, f"私有总线守卫扫描面不足：{sources}"
     source = "\n".join(path.read_text(encoding="utf-8") for path in sources)
     assert "def remember(" in source, "私有总线守卫没有覆盖真实写入领域"

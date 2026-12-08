@@ -25,9 +25,16 @@ from neurova.collaboration.outbox_handler import EventStatus, OutboxHandler, res
 from tests.ast_scan import parseSource
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-APP_FILE = REPO_ROOT / "neurova" / "api" / "app.py"
 DELIVERY_FILE = REPO_ROOT / "neurova" / "collaboration" / "outbox_delivery.py"
 HANDLER_WRITER = "register_handler"
+
+
+def _assemblyTrees():
+    """装配面全部模块的 AST（app.py + app_registry.py + app_lifecycle.py，单点在
+    tests/app_assembly.py）。outbox 的注册/排空落在 app_lifecycle 的 lifespan 里。"""
+    from tests.app_assembly import assemblyTrees
+
+    return [tree for _, tree in assemblyTrees()]
 
 
 @pytest.fixture()
@@ -47,9 +54,8 @@ def _notificationsOf(userId="default"):
 def test_生产装配点必须注册投递器且注册落点只有一处():
     """结构格（今天就该红）：接线不能靠"以后再注册"——装配点没调，机制就只会产死信。"""
     assert DELIVERY_FILE.is_file(), "协作域还没有 outbox 出件口模块"
-    appTree = parseSource(APP_FILE.read_text(encoding="utf-8"), "app.py")
-    called = {n.func.id for n in ast.walk(appTree) if isinstance(n, ast.Call)
-              and isinstance(n.func, ast.Name)}
+    called = {n.func.id for tree in _assemblyTrees() for n in ast.walk(tree)
+              if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
     assert "registerOutboxHandlers" in called, (
         "app 装配面没注册 outbox 投递器：事件仍只会退避进 dead-letter")
 
@@ -61,22 +67,25 @@ def test_排空有具名调度入口且启停成对():
     deliverySrc = DELIVERY_FILE.read_text(encoding="utf-8")
     assert "OUTBOX_DRAIN_INTERVAL_SECONDS" in deliverySrc, "排空间隔没有具名常量（单源）"
 
-    appTree = parseSource(APP_FILE.read_text(encoding="utf-8"), "app.py")
+    appTrees = _assemblyTrees()
     # 装配惯例是函数内懒 import，所以按整棵树取，不看顶层那几行
-    imported = [n.module or "" for n in ast.walk(appTree) if isinstance(n, ast.ImportFrom)]
+    imported = [n.module or "" for tree in appTrees for n in ast.walk(tree)
+                if isinstance(n, ast.ImportFrom)]
     assert any("outbox_delivery" in m for m in imported), (
         "app 装配面没引入出件口模块 ⇒ 投递器与排空都不在")
-    started = [n for n in ast.walk(appTree) if isinstance(n, ast.Attribute)
+    started = [n for tree in appTrees for n in ast.walk(tree) if isinstance(n, ast.Attribute)
                and n.attr == "outbox_drain_task"]
-    # 关停侧按属性名要，不按局部变量名要——改个局部变量名不该让这条纪律假红
-    stopFunc = next((n for n in ast.walk(appTree)
+    # 关停侧按属性名要，不按局部变量名要——改个局部变量名不该让这条纪律假红。
+    # 装配面里叫 shutdown 的函数不止一个（事件位等在 app_state），逐函数扫：
+    # 只要有任一关停路径在等这条 task 即成对。
+    shutdownFuncs = [n for tree in appTrees for n in ast.walk(tree)
                      if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
-                     and "shutdown" in n.name.lower()), None)
-    stoppedInShutdown = [n for n in ast.walk(stopFunc) if isinstance(n, ast.Attribute)
-                         and n.attr == "outbox_drain_task"] if stopFunc else []
+                     and "shutdown" in n.name.lower()]
+    stoppedInShutdown = [a for fn in shutdownFuncs for a in ast.walk(fn)
+                         if isinstance(a, ast.Attribute) and a.attr == "outbox_drain_task"]
     assert started and stoppedInShutdown, (
-        f"排空循环启停不成对：装配侧 {len(started)} 处、关停函数 "
-        f"({stopFunc.name if stopFunc else '未找到'}) {len(stoppedInShutdown)} 处")
+        f"排空循环启停不成对：装配侧 {len(started)} 处、关停函数"
+        f"（{len(shutdownFuncs)} 个）{len(stoppedInShutdown)} 处")
 
 
 def test_生命周期事件经出件口落到站内通知(outbox):

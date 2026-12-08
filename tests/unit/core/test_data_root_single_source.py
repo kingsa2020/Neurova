@@ -51,8 +51,11 @@ class TestDataRootIsSingleSource:
 
         monkeypatch.delenv("NEUROVA_AGENT_WORKSPACES_DIR", raising=False)
         monkeypatch.setenv("NEUROVA_DATA_DIR", str(tmp_path))
+        # 未知 id 保持 v2 平铺候选（迁移期兼容；v3 只有登记/属主桶的 agent 才分区）。
         assert get_agent_data_dir("kai") == tmp_path / "kai"
-        assert get_agent_data_dir("") == tmp_path / "default"
+        # 空 id 归 default；default 是登记 agent ⇒ v3 属主桶落点
+        # （data/agent/<桶>/default，2026-11-24 拍板；旧的 tmp/default 是 v2 平铺）。
+        assert get_agent_data_dir("") == tmp_path / "agent" / "share" / "default"
 
     def test_dataRootLiteralLivesOnlyInTheResolver(self):
         """`parents[N] / "data"` 这类按层数反推只准出现在数据根本身里。

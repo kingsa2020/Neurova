@@ -10,6 +10,7 @@
 
 import json
 import subprocess
+import pytest
 import sys
 from pathlib import Path
 
@@ -17,10 +18,12 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 BASELINE = Path(__file__).resolve().parent / "pyflakes_redefinition_baseline.json"
 
 
+@pytest.mark.timeout(20)
 def _countRedefinitions() -> int:
     out = subprocess.run(
         [sys.executable, "-m", "pyflakes", "neurova"],
-        cwd=PROJECT_ROOT, capture_output=True, text=True,
+        cwd=PROJECT_ROOT, capture_output=True, text=True, encoding="utf-8",
+        errors="replace", timeout=15, env={**__import__("os").environ, "PYTHONIOENCODING": "utf-8"},
     )
     return sum(1 for line in out.stdout.splitlines() if "redefinition of unused" in line)
 

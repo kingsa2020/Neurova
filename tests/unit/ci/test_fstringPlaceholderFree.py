@@ -7,6 +7,7 @@
 """
 
 import ast
+import pytest
 import subprocess
 import sys
 from pathlib import Path
@@ -58,10 +59,12 @@ def testNoPlaceholderFreeFStrings():
     assert hits == [], f"无占位 f-string 残留（去 f 前缀即可）:\n" + "\n".join(hits[:20])
 
 
+@pytest.mark.timeout(20)
 def testPyflakesReportsNoMissingPlaceholder():
     out = subprocess.run(
         [sys.executable, "-m", "pyflakes", "neurova"],
-        cwd=PROJECT_ROOT, capture_output=True, text=True,
+        cwd=PROJECT_ROOT, capture_output=True, text=True, encoding="utf-8",
+        errors="replace", timeout=15, env={**__import__("os").environ, "PYTHONIOENCODING": "utf-8"},
     )
     leftovers = [l for l in out.stdout.splitlines() if "missing placeholders" in l]
     assert leftovers == [], "pyflakes 仍报 f-string 无占位:\n" + "\n".join(leftovers[:20])

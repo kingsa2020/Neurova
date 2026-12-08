@@ -436,7 +436,12 @@ def _mutatesProcessEnv(source: str) -> bool:
 
 
 def _bodyReturnsPinnedDict(fn) -> bool:
-    """函数体里有没有 `return {**os.environ, "PYTHONIOENCODING": ...}` 这一形。"""
+    """函数体里有没有产出「带 PYTHONIOENCODING 的 env 字典」这一形。
+
+    认三种：`return {**os.environ, "PYTHONIOENCODING": ...}`、
+    `return dict(..., PYTHONIOENCODING=...)`、以及先 `env["PYTHONIOENCODING"] = ...`
+    再 `return env`（`_cleanEnv()` 就是这一形；此前只认前两种，把它记成半修）。
+    """
     for sub in ast.walk(fn):
         if isinstance(sub, ast.Return) and sub.value is not None:
             if any(isinstance(k, ast.Constant) and k.value == "PYTHONIOENCODING"
@@ -446,6 +451,34 @@ def _bodyReturnsPinnedDict(fn) -> bool:
                     and sub.value.func.id == "dict" \
                     and any(kw.arg == "PYTHONIOENCODING" for kw in sub.value.keywords):
                 return True
+    # 局部字典先写键再返回（`env["PYTHONIOENCODING"] = "utf-8"; return env`）
+    writesPin = any(
+        isinstance(sub, ast.Subscript) and isinstance(sub.slice, ast.Constant)
+        and sub.slice.value == "PYTHONIOENCODING"
+        for sub in ast.walk(fn))
+    if writesPin:
+        for sub in ast.walk(fn):
+            if isinstance(sub, ast.Return) and isinstance(sub.value, ast.Name):
+                return True
+    return False
+
+
+def _argvCarriesUtf8X(node) -> bool:
+    """argv 里带 `-X utf8` / `-Xutf8` 也算子端已钉。
+
+    `-I` 隐含 `-E`：env 里的 `PYTHONIOENCODING` 会被忽略，此时 argv 的 `-X utf8`
+    才是**唯一生效**的写侧钉法（tests/unit/security 的两档真实扫描即此形）。
+    """
+    argv = node.args[0] if node.args else None
+    if not isinstance(argv, ast.List):
+        return False
+    consts = [e.value for e in argv.elts
+              if isinstance(e, ast.Constant) and isinstance(e.value, str)]
+    for i, value in enumerate(consts):
+        if value == "-Xutf8":
+            return True
+        if value == "-X" and i + 1 < len(consts) and consts[i + 1].lower() in ("utf8", "utf-8"):
+            return True
     return False
 
 
@@ -528,7 +561,7 @@ def _halfPinnedLines(source: str) -> list:
         if "encoding" not in kws or not _argvFirstIsPythonChild(node, varNames):
             continue
         enc = ast.unparse(kws["encoding"]).strip("'\"").lower().replace("-", "")
-        if enc != "utf8" or _exprCarriesPin(kws.get("env"), pinNames):
+        if enc != "utf8" or _argvCarriesUtf8X(node) or _exprCarriesPin(kws.get("env"), pinNames):
             continue
         out.append(node.lineno)
     return sorted(out)

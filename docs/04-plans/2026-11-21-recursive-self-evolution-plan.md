@@ -630,9 +630,9 @@ class PrPatchChannel:
 | 五 | P1-4 `ce32d6dc1`（金丝雀+自动回滚演练）/ P1-5 `aa77eb3e6`（世代治理读面） |
 | 六 | P1-6 `e3a57aaf4`（**全自动闭环三段演练全过**）/ P1-8 `ddf6b6e9a`+`422a5f2d4`+`dc4e06190`（NeurUI/鸿蒙/安卓） |
 | 七 | P2-1 `08670e114`（PR_PATCH 生效通道）/ P2-3 `7ec463597`（L2 白名单）/ P2-4 `68aadb12d`（提案收口）/ P3-4 `bbab739db`+`cd7f6f30a`（遗传持久化+闲置件处置） |
-| 八 | P2-2 `6bd9ec3d9`（neuacp 桥接层）/ P3-1 `8262d4d4d`（EvolutionPolicy）/ P3-3 `8db54e4d3`（评测棘轮） |
-| 九 | P3-2 `4653fe1d1`（MetaEvaluator+两空转件转正） |
-| 清偿 | swarm.py 接线 `ecac8ea46`（外部成员补丁→演化提案通道，禁碰件解冻后） |
+| 八 | P2-2 `0312c8793`（neuacp 桥接层）/ P3-1 `f37ba5467`（EvolutionPolicy）/ P3-3 `7a18eb25a`（评测棘轮） |
+| 九 | P3-2 `7b836b493`（MetaEvaluator+两空转件转正） |
+| 清偿 | swarm.py 接线 `1e902d899`（外部成员补丁→演化提案通道，禁碰件解冻后） |
 
 ### 11.2 与设计的偏离（均如实说明）
 
@@ -652,9 +652,9 @@ class PrPatchChannel:
 ### 11.4 验收终态
 
 - 终验回归（evolution 全目录+guards+治理/审批/世代端点+evals+benchmark）：**2345 passed / 1 failed**——唯一失败为 `test_wiring_signatures_alive[tool_executor-signatures19]` 预存红（他会在途禁碰件，历次 A/B 均记录），**零新增失败**；
-- 全自动闭环三段演练全过（零人工晋升/自动回滚/失败淘汰）；swarm 外部成员补丁接线清偿（`ecac8ea46`）；
+- 全自动闭环三段演练全过（零人工晋升/自动回滚/失败淘汰）；swarm 外部成员补丁接线清偿（`1e902d899`）；
 - 闲置件 8 件处置完毕（退役或接线，零静默遗留）；双文档与 0-index 已入库。
-- **P2-2 全目录 A/B 补跑已清偿（2026-11-22）**：以 `git worktree` 在父提交 `8db54e4d3` 建基线工作树，跑与终验完全相同的套件——基线 **2298 passed / 1 failed**（同一条 tool_executor 预存红），终验 **2345 passed / 1 failed**；失败集合逐行一致，passed 差值 47 与 P2-2 新增 10 例 + P3-1 19 例 + P3-2 18 例精确对账——**零新增失败**，P2-2 提交（`6bd9ec3d9`）洁净性坐实。另：nl_synthesizer 零引用单例对已退役（`8183591b0`，§11.5 所列相邻观察清偿）。
+- **P2-2 全目录 A/B 补跑已清偿（2026-11-22）**：以 `git worktree` 在父提交 `7a18eb25a` 建基线工作树，跑与终验完全相同的套件——基线 **2298 passed / 1 failed**（同一条 tool_executor 预存红），终验 **2345 passed / 1 failed**；失败集合逐行一致，passed 差值 47 与 P2-2 新增 10 例 + P3-1 19 例 + P3-2 18 例精确对账——**零新增失败**，P2-2 提交（`0312c8793`）洁净性坐实。另：nl_synthesizer 零引用单例对已退役（`929fc070d`，§11.5 所列相邻观察清偿）。
 
 ### 11.5 移交二期（Harness^N）与后续
 

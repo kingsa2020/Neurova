@@ -21,7 +21,7 @@ Execution Runtime Abstraction v1.0.0
 from neurova.core.logger import get_logger
 import asyncio
 import os
-import subprocess
+import subprocess as _subprocess
 import threading
 import time
 import uuid
@@ -35,9 +35,9 @@ logger = get_logger(__name__)
 
 async def _spawnProcess(
     cmd: List[str], onCancel: Callable[[Any], None], **kwargs
-) -> subprocess.Popen:
+) -> _subprocess.Popen:
     """在线程里创建进程；创建期间取消也必须收尸，不能留下无句柄子进程。"""
-    spawnTask = asyncio.create_task(asyncio.to_thread(subprocess.Popen, cmd, **kwargs))
+    spawnTask = asyncio.create_task(asyncio.to_thread(_subprocess.Popen, cmd, **kwargs))
     try:
         return await asyncio.shield(spawnTask)
     except asyncio.CancelledError:
@@ -182,7 +182,7 @@ class LocalExecutor(ExecutionRuntime):
 
     def __init__(self, runtime_id: str = "local", config: Optional[Dict[str, Any]] = None):
         super().__init__(runtime_id, config)
-        self._process: Optional[subprocess.Popen] = None
+        self._process: Optional[_subprocess.Popen] = None
 
     async def start(self) -> bool:
         """启动本地运行时"""
@@ -235,8 +235,8 @@ class LocalExecutor(ExecutionRuntime):
             process = await _spawnProcess(
                 cmd,
                 onCancel=lambda spawned: killProcessTree(spawned),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
+                stdout=_subprocess.PIPE,
+                stderr=_subprocess.PIPE,
                 env=merged_env,
                 cwd=cwd,
                 **spawnKwargsForKill(),
@@ -263,7 +263,7 @@ class LocalExecutor(ExecutionRuntime):
             try:
                 stdout, stderr = await asyncio.to_thread(_reap, timeout)
                 exit_code = process.returncode
-            except subprocess.TimeoutExpired:
+            except _subprocess.TimeoutExpired:
                 await asyncio.to_thread(killProcessTree, process)
                 try:
                     stdout, stderr = await asyncio.to_thread(_reap, KILL_GRACE_S)
@@ -327,7 +327,7 @@ class DockerExecutor(ExecutionRuntime):
         try:
             # `docker info` 可能等数百 ms：同步调用会占住事件循环，下沉线程执行。
             result = await asyncio.to_thread(
-                subprocess.run,
+                _subprocess.run,
                 ["docker", "info"],
                 capture_output=True,
                 timeout=10,
@@ -371,7 +371,7 @@ class DockerExecutor(ExecutionRuntime):
         if not name:
             return True
         try:
-            result = subprocess.run(
+            result = _subprocess.run(
                 ["docker", "stop", name], capture_output=True, timeout=30
             )
         except Exception as e:  # noqa: BLE001 - 清理失败必须留痕并返回 False
@@ -437,8 +437,8 @@ class DockerExecutor(ExecutionRuntime):
             process = await _spawnProcess(
                 cmd,
                 onCancel=_cancelSpawn,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
+                stdout=_subprocess.PIPE,
+                stderr=_subprocess.PIPE,
             )
             # 登记容器：并发 exec 各占一条名，超时/stop 才清得掉（CORE-16）。
             self._activeContainers.add(containerName)
@@ -451,7 +451,7 @@ class DockerExecutor(ExecutionRuntime):
                     process.communicate, timeout=timeout
                 )
                 exit_code = process.returncode
-            except subprocess.TimeoutExpired:
+            except _subprocess.TimeoutExpired:
                 # 只杀 CLI 不会停容器：按 --name 显式 docker stop（--rm 随停随删）。
                 await asyncio.to_thread(process.kill)
                 stopped = await asyncio.to_thread(self._stopContainer, containerName)

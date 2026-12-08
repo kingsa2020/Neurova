@@ -38,12 +38,16 @@ neurova/collaboration/neu_judge_default.json（部署期用重训版覆盖默认
 
 from __future__ import annotations
 
+import sys
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
 import argparse
 import hashlib
 import json
 import math
 import random
-import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -876,7 +880,8 @@ def main(argv: List[str] | None = None) -> int:
             parser.error("--skip-p 不得大于 --allow-p")
 
     if args.source == "sweep":
-        dataRoot = args.data_root or str(Path(__file__).resolve().parents[2] / "data")
+        from neurova.core.data_root import get_data_root
+        dataRoot = args.data_root or str(get_data_root())
         payload = trainNeuJudgeFromOutcomeSweep(
             dataRoot,
             seed=args.seed,
@@ -887,7 +892,8 @@ def main(argv: List[str] | None = None) -> int:
             excludeAgents=excludeAgents,
         )
     elif args.source == "real":
-        dataRoot = args.data_root or str(Path(__file__).resolve().parents[2] / "data")
+        from neurova.core.data_root import get_data_root
+        dataRoot = args.data_root or str(get_data_root())
         payload = trainNeuJudgeFromRealData(
             dataRoot,
             seed=args.seed,

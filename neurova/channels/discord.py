@@ -212,35 +212,15 @@ class DiscordAdapter(ChannelAdapter):
         message_type: str = "text",
         **kwargs,
     ) -> Optional[str]:
-        """Gen2 契约：基类签名发送（manager 按 base.py 契约直连），委托 _send_unified
-        复用既有 UnifiedMessage 处理逻辑。
+        """Gen2 契约：基类签名发送（manager 按 base.py 契约直连）。
 
-        kwargs 中 message_id/user_id 用作消息标识，其余键透传为 metadata。
-        成功返回平台真实 message_id（响应缺失时回落本地生成 id），失败返回 None。
+        信封组装与线程下沉收口在 `channels.base.sendViaUnified`（与 qqbot 同源）；
+        平台差异只剩渠道枚举与本地点 id 前缀。
         """
-        try:
-            content_type = ContentType(message_type)
-        except ValueError:
-            logging.warning("未知 message_type=%s，按 text 发送", message_type)
-            content_type = ContentType.TEXT
+        from neurova.channels.base import sendViaUnified
 
-        message_id = str(kwargs.pop("message_id", "") or f"discord_{int(time.time())}")
-        # 任务3（台账 2026-09-11 渠道域收尾）：_send_unified 现返回平台真实
-        # message_id（响应无 ID 时回落本地生成），失败 None——直接透传。
-        # P1-16: _send_unified 内部是 requests 同步 HTTP（含未认证时的
-        # _verify_token 网关校验），直调会阻塞事件循环——下沉工作线程
-        # （对照 feishu.py:611 同款范本）。
-        return await asyncio.to_thread(
-            self._send_unified,
-            UnifiedMessage(
-                message_id=message_id,
-                channel=MessageChannel.DISCORD,
-                content_type=content_type,
-                content=content,
-                user_id=str(kwargs.pop("user_id", "") or ""),
-                chat_id=chat_id,
-                metadata=kwargs or None,
-            )
+        return await sendViaUnified(
+            self, chat_id, content, message_type, MessageChannel.DISCORD, "discord", **kwargs
         )
 
     def _send_unified(self, message: UnifiedMessage) -> Optional[str]:

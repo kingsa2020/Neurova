@@ -54,8 +54,9 @@ def testReadRouteRegisteredOnMainRouter():
     from neurova.api.endpoints import knowledge_ontology as main
     from neurova.api.endpoints import knowledge_ontology_read as read
 
-    assert any(getattr(route, "original_router", None) is read.router
-               for route in main.router.routes), "主 router 未 include read 子路由"
+    from tests.route_table import mountedRouters
+
+    assert read.router in mountedRouters(main.router), "主 router 未 include read 子路由"
 
 
 def testNoBackwardImportIntoMain():

@@ -147,14 +147,14 @@
 
 | 卡 | 提交 | 内容 | 验证 |
 |----|------|------|------|
-| R4 | 5fee4fc47 | 流分片载荷归一（routing/stream_events.py：StreamEventKind 最小词表 + chunkField 双形态取值 + chunkPayloadKinds 判类）；chat_stream 计数/空响应判定改读单源 | 12 单测；全量 llm 965 passed 零回归 |
-| R5 | d6c020070 | 定价 tiers 阶梯（按 prompt_tokens 取档、超出取最高档）+ 聚合商上报成本透传（llm_client 四处 usage 构造点经 _providerReportedCost 提取 → provider_reported_cost_usd，记账优先采信、上报 0 亦尊重） | 6 单测；全量 llm 965 passed 零回归 |
-| R6 | 702e11788（链重写后随 5fee4fc47 定稿） | usage 缺失诊断（reason=stream_usage_missing + chunks_seen/usage_chunks_seen，随请求归档 + _lastUsageDiagnostics 可查；真值回传时为 None） | 2 单测 |
-| R7 | dd4904e75 | 端点/路由能力位同源锁约测试（三组能力位实证已同源，契约锁，无生产代码改动） | 2 单测 |
+| R4 | 6182ee4c6 | 流分片载荷归一（routing/stream_events.py：StreamEventKind 最小词表 + chunkField 双形态取值 + chunkPayloadKinds 判类）；chat_stream 计数/空响应判定改读单源 | 12 单测；全量 llm 965 passed 零回归 |
+| R5 | 78816ac8c | 定价 tiers 阶梯（按 prompt_tokens 取档、超出取最高档）+ 聚合商上报成本透传（llm_client 四处 usage 构造点经 _providerReportedCost 提取 → provider_reported_cost_usd，记账优先采信、上报 0 亦尊重） | 6 单测；全量 llm 965 passed 零回归 |
+| R6 | 6182ee4c6（链重写后随 6182ee4c6 定稿） | usage 缺失诊断（reason=stream_usage_missing + chunks_seen/usage_chunks_seen，随请求归档 + _lastUsageDiagnostics 可查；真值回传时为 None） | 2 单测 |
+| R7 | bbfb2c6bf | 端点/路由能力位同源锁约测试（三组能力位实证已同源，契约锁，无生产代码改动） | 2 单测 |
 
 执行记录注记：
-- R4 与 R6 因同文件（multi_model_client.py）交叠合并为一笔提交（原 702e11788）。
-- 702e11788 首版提交信息净 LOC 声明笔误（写成 +77/−24，实为 +84/−16）——趁未推送经链重写修正（702e11788..HEAD 共 6 笔原样重建，树/作者/信息不变，CAS 落 ref）；期间并行会话在本工作区遗留的陈旧合并冲突（两份 docs）按 HEAD 侧收口（取最新已提交内容，无工作丢失）。
+- R4 与 R6 因同文件（multi_model_client.py）交叠合并为一笔提交（原 6182ee4c6）。
+- 6182ee4c6 首版提交信息净 LOC 声明笔误（写成 +77/−24，实为 +84/−16）——趁未推送经链重写修正（6182ee4c6..HEAD 共 6 笔原样重建，树/作者/信息不变，CAS 落 ref）；期间并行会话在本工作区遗留的陈旧合并冲突（两份 docs）按 HEAD 侧收口（取最新已提交内容，无工作丢失）。
 - tests/unit/agent 存量 1 红（身份读方台账未同步）维持移交。
 - 批三（R8-R11）与 D-R1..D-R5 待拍板仍开放。
 
@@ -162,8 +162,8 @@
 
 | 卡 | 提交 | 内容 | 验证 |
 |----|------|------|------|
-| R8 | 3b8fbb5d9 | LLM 出站域名策略（routing/egress_policy.py）：NEUROVA_LLM_EGRESS_ALLOWLIST（host/`*.domain` 通配）设置后客户端装配点 fail-closed；默认不设置=行为不变 | 7 单测；全量 llm 1050 passed 零回归；live-verify PASS（名单内放行 / 名单外诚实失败且零出网） |
-| R10 | 8e58ce862（评估结论随本记录落档，无生产改动） | 双抽象归一评估结论：**保留分工**——管理面 BaseProvider 管目录/发现/探测，运行面 LLMAbstractProvider/ProviderRegistry 管调用（现仅注册 OpenAIAdapter，消费方=triage 分诊门）；合并需重写全部 provider 适配而收益仅概念统一，不做 | 评估结论经执行记录落档 |
+| R8 | c45607792 | LLM 出站域名策略（routing/egress_policy.py）：NEUROVA_LLM_EGRESS_ALLOWLIST（host/`*.domain` 通配）设置后客户端装配点 fail-closed；默认不设置=行为不变 | 7 单测；全量 llm 1050 passed 零回归；live-verify PASS（名单内放行 / 名单外诚实失败且零出网） |
+| R10 | 695d70648（评估结论随本记录落档，无生产改动） | 双抽象归一评估结论：**保留分工**——管理面 BaseProvider 管目录/发现/探测，运行面 LLMAbstractProvider/ProviderRegistry 管调用（现仅注册 OpenAIAdapter，消费方=triage 分诊门）；合并需重写全部 provider 适配而收益仅概念统一，不做 | 评估结论经执行记录落档 |
 | D-R4 | （模板数据） | config/llm_provider_templates.json 追加 5 家：deepseek/moonshot/zhipu/siliconflow/dashscope-compatible（均 OpenAI 兼容零代码，原 11 家顺序不变，revision 1→2） | 生产装载链路实测 5 家全部接入；契约测试改约（11→16 家）通过 |
 
 拍板结果（2026-11-22 用户交互拍板）：

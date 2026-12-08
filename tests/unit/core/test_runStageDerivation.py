@@ -96,7 +96,7 @@ def test_consoleRunsReadFaceProjectsTheDerivedStage():
     """读面必须投 stage 且取数走同一函数——否则前端只能继续信写出来的 status。"""
     from pathlib import Path
 
-    source = (Path(__file__).resolve().parents[3] / "neurova/api/endpoints/console.py").read_text(
+    source = (Path(__file__).resolve().parents[3] / "neurova/api/endpoints/console_runs.py").read_text(
         encoding="utf-8")
     start = source.index('@router.get("/chat/runs")')
     rest = source[start:]

@@ -462,7 +462,8 @@ def _defaultProbeRun(cmd_list: List[str], timeout_s: float) -> tuple:
     """
     try:
         proc = subprocess.run(
-            cmd_list, capture_output=True, text=True, timeout=timeout_s
+            cmd_list, capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=timeout_s
         )
         return proc.returncode, proc.stdout or "", proc.stderr or ""
     except subprocess.TimeoutExpired as exc:

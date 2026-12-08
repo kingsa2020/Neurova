@@ -23,6 +23,7 @@ base64 解出来 208 字节，PNG 签名是对的，但 chunk 结构坏掉——
 """
 import base64
 import io
+import json
 
 import pytest
 
@@ -57,8 +58,15 @@ def test_probeRequestPutsADecodableImageOnTheWire(monkeypatch):
 
     captured: dict = {}
 
+    class _ResponseContent:
+        """aiohttp 流式正文的最小真实形状：生产读点按 `iter_chunked` 逐块收且限量。"""
+
+        async def iter_chunked(self, size: int):
+            yield json.dumps({"choices": [{"message": {"content": "red"}}]}).encode("utf-8")
+
     class _Response:
         status = 200
+        content = _ResponseContent()
 
         async def json(self):
             return {"choices": [{"message": {"content": "red"}}]}

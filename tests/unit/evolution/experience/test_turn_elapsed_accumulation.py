@@ -51,7 +51,14 @@ from neurova.llm_client import LLMResponse
 
 
 def _tool_calls(names: List[str]) -> List[LLMResponse]:
-    """模型边界替身产出的一条轮次：同轮 n 条调用（走并行路径必须全部声明并行安全）。"""
+    """模型边界替身产出的一条轮次：同轮 n 条调用（走并行路径必须全部声明并行安全）。
+
+    参数给**合法值**：本文件测的是耗时累加，不是失败分级。早先统一传 `{}` 时
+    `calculator` 因缺 `expression` 失败，U11 重试闸把同参指纹记成不可重试，
+    下一轮同参调用被抑制、工具根本没执行 ⇒ elapsed 恒 0（跨轮污染，非并行丢失）。
+    """
+    argumentsOf = {"calculator": '{"expression": "1+1"}'}
+
     return [
         LLMResponse(
             content="",
@@ -59,7 +66,10 @@ def _tool_calls(names: List[str]) -> List[LLMResponse]:
                 "index": i,
                 "id": f"c{i}",
                 "type": "function",
-                "function": {"name": name, "arguments": "{}"},
+                "function": {
+                    "name": name,
+                    "arguments": argumentsOf.get(name, "{}"),
+                },
             } for i, name in enumerate(names)],
             finish_reason="tool_calls",
         )

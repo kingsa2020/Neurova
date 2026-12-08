@@ -14,13 +14,52 @@ from __future__ import annotations
 
 from neurova.core.logger import get_logger
 from neurova.channels.voice_egress import VOICE_OUT_NONE
+from neurova.channels.models import ContentType, MessageChannel, UnifiedMessage
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
+import asyncio
+import time
 from typing import Any, Callable, Coroutine, Dict, Optional
 
 logger = get_logger(__name__)
+
+
+async def sendViaUnified(
+    adapter: Any,
+    chatId: str,
+    content: str,
+    messageType: str,
+    channel: MessageChannel,
+    idPrefix: str,
+    **kwargs: Any,
+) -> Optional[str]:
+    """Gen2 基类签名 `send_message` 的共用实现（平台差异只剩枚举与 id 前缀）。
+
+    discord 与 qqbot 曾各抄一份同函数（重复实现棘轮 0.95），平台差异只有
+    `MessageChannel` 与本地 id 前缀两个参数；提取到这里后两处都只剩一行委托。
+    同步 `_send_unified` 含 requests HTTP，必须下沉线程，不然阻塞事件循环（P1-16）。
+    """
+    try:
+        contentType = ContentType(messageType)
+    except ValueError:
+        logger.warning("未知 message_type=%s，按 text 发送", messageType)
+        contentType = ContentType.TEXT
+
+    messageId = str(kwargs.pop("message_id", "") or f"{idPrefix}_{int(time.time())}")
+    return await asyncio.to_thread(
+        adapter._send_unified,
+        UnifiedMessage(
+            message_id=messageId,
+            channel=channel,
+            content_type=contentType,
+            content=content,
+            user_id=str(kwargs.pop("user_id", "") or ""),
+            chat_id=chatId,
+            metadata=kwargs or None,
+        ),
+    )
 
 # ============================================================
 # 数据模型

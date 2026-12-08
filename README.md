@@ -47,7 +47,7 @@ English | [简体中文](README_zh-CN.md)
 <!-- DEMO:GIF
   20 秒一镜到底演示位。录制脚本见 promo/03_短视频脚本.md。
   录好后放到 docs/assets/demo-20s.gif（≤8MB），再把下面这行取消注释：
-  ![Memory in action: recall, temperature decay, sleep consolidation](docs/assets/demo-20s.gif)
+  图片地址：docs/assets/demo-20s.gif（alt 文案：Memory in action: recall, temperature decay, sleep consolidation）
 -->
 
 ## Table of Contents

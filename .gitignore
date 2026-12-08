@@ -435,7 +435,13 @@ NeurUI/src-tauri/installer-wpf/bin/installer-shell.exe
 agent_workspaces/kai/
 
 # 机器审计报告与 GUI 验证截图由本地/CI 再生；不再纳入 Git 索引。
-/audit-reports/
+# 目录内容用 /* 排除而**不排除目录本身**，下面那一条才能把台账例外重新纳入
+# （Git 不会进入已排除目录，`/audit-reports/` + 文件级 `!` 组合是无效的）。
+/audit-reports/*
+# 例外：简化审计台账是**规则处置记录**（每格裁定与替代号），不是机器再生报告；
+# 受保护子集 tests/unit/ci/test_auditLedgerNumbering.py 与 commit 可达性守卫都读它。
+# 0e78df9a3 整目录退索引时把它一并带走，CI 上守卫因文件缺失恒红（2026-12-08 回补）。
+!/audit-reports/simplification-audit-2026-10-05.md
 /gui-test-screenshots/
 
 # 审计事故 2026-09-10：stash 误弹恢复暂存区（含 6 月旧 WIP 快照副本 361 文件，
