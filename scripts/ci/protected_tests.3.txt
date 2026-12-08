@@ -93,6 +93,8 @@ tests/unit/knowledge/test_historicalVectorCollection.py
 tests/unit/knowledge/test_recordedAtTieBreak.py
 tests/unit/knowledge/test_ontologyBenchmarkResume.py
 tests/unit/knowledge/test_vectorShardStore.py
+tests/unit/knowledge/ontology/test_bulkLoad.py
+tests/unit/knowledge/test_ontologyValidateEndpoint.py
 # Issue #75：记忆库写入围栏 + 默认路径不再随 CWD 散落（仓库根 71,831 行的来路）
 tests/unit/memory/test_memory_storage_fence.py
 # 租约过期收敛的运行期驱动（2026-10-08 长任务闭环审计 D 批）：heartbeat/lease 写了必须

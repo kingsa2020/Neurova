@@ -201,6 +201,8 @@ def _precheckRows(store: Any, rowList: List[Dict[str, Any]]):
                 "predicateTermId": _effectivePredicate(request),
                 "objectTerm": request.objectTerm,
                 "qualifier": dict(request.qualifier or {}),
+                "validFrom": request.validFrom,
+                "validUntil": request.validUntil,
             })
         if registry is None:
             registry = OntologyTermRegistry(store)

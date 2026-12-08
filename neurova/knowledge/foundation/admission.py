@@ -87,6 +87,39 @@ NARRATIVE_PREDICATE = "documented_as"
 _NARRATIVE_REQUIRED_FIELDS = ("subjectLabel", "objectTerm", "content")
 
 
+def nonEffectiveWindowReason(
+    request: "AdmissionRequest", dupe: Optional[Dict[str, Any]] = None,
+) -> Optional[str]:
+    """AH-11 a0 判定的唯一实现：返回拒绝 token，None＝可写。
+
+    写咽喉与 dry-run（bulk 预检 / validate 端点）共用这一份，避免“干跑通过、
+    实写才拒”的两套判据。scope 仍按 v14 只限 `has_state`；D-27 off 时零拦截。
+    """
+    from .conflict_judge import temporalConflictWindowMode
+
+    if temporalConflictWindowMode() == "off":
+        return None
+    # v14 scope：仅 has_state（状态机路径）；普通谓词的历史窗口写入不在此拦
+    if str(request.predicateTermId or "") != "has_state":
+        return None
+    if dupe is not None:
+        status = str((dupe or {}).get("status") or "active")
+        if status in ("superseded", "retracted", "expired", "merged"):
+            return "state_new_not_effective:non_active"
+    from .knowledge_facts import _instant, _now
+
+    def _norm(value: Any) -> str:
+        try:
+            return str(_instant(value)) if value else ""
+        except Exception:  # noqa: BLE001 - 非法窗口交给后续校验，不在此吞
+            return str(value or "")
+
+    untilVal = _norm(request.validUntil) or str((dupe or {}).get("valid_until") or "")
+    if untilVal and untilVal <= _now():
+        return "state_new_not_effective:window_expired"
+    return None
+
+
 @dataclass
 class AdmissionRequest:
     """咽喉入参契约。置信度与断言由段内产出，不接受调用方裸传。"""
@@ -795,29 +828,9 @@ class KnowledgeAdmissionGate:
 
         future 不在此拒（计划行保留；由 record 的有效过滤排除在裁决之外）。
         """
-        from .conflict_judge import temporalConflictWindowMode
-
-        if temporalConflictWindowMode() == "off":
-            return
-        # v14 scope：仅 has_state（状态机路径）；普通谓词的历史窗口写入不在此拦
-        if str(request.predicateTermId or "") != "has_state":
-            return
-        if dupe is not None:
-            status = str((dupe or {}).get("status") or "active")
-            if status in ("superseded", "retracted", "expired", "merged"):
-                raise ValueError("state_new_not_effective:non_active")
-        from .knowledge_facts import _instant, _now
-
-        def _norm(value: Any) -> str:
-            try:
-                return str(_instant(value)) if value else ""
-            except Exception:  # noqa: BLE001 - 非法窗口交给后续校验，不在此吞
-                return str(value or "")
-
-        fromVal = _norm(request.validFrom) or str((dupe or {}).get("valid_from") or "")
-        untilVal = _norm(request.validUntil) or str((dupe or {}).get("valid_until") or "")
-        if untilVal and untilVal <= _now():
-            raise ValueError("state_new_not_effective:window_expired")
+        reason = nonEffectiveWindowReason(request, dupe=dupe)
+        if reason:
+            raise ValueError(reason)
 
     def _judgeConflicts(self, request: AdmissionRequest,
                         auditSink: Optional[List[str]] = None) -> List[str]:

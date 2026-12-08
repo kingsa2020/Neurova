@@ -4206,3 +4206,5 @@ tests/unit/knowledge/test_historicalVectorCollection.py
 tests/unit/knowledge/test_recordedAtTieBreak.py
 tests/unit/knowledge/test_ontologyBenchmarkResume.py
 tests/unit/knowledge/test_vectorShardStore.py
+tests/unit/knowledge/ontology/test_bulkLoad.py
+tests/unit/knowledge/test_ontologyValidateEndpoint.py

@@ -130,6 +130,24 @@ class TestDryRun:
         assert precheck[7]["verdict"] == "violation"
         assert any("domain" in message for message in precheck[7]["violations"])
 
+    def test_dryRun_flagsExpiredStateWindowBeforeAnyWrite(self, store, gate):
+        """批量干跑必须复用 a0：过期 has_state 行在 precheck 即失败，零落盘。"""
+        rows = [
+            _row("正常主体", "memberOf", "团队"),
+            _row("状态主体", "has_state", "已付款",
+                 validFrom="2019-01-01T00:00:00+00:00",
+                 validUntil="2020-01-01T00:00:00+00:00"),
+        ]
+
+        before = _tableCounts(store)
+        receipt = bulkLoadFacts(store, rows, dryRun=True, gate=gate)
+
+        assert receipt["admitted"] == 0 and receipt["dryRun"] is True
+        assert [item["index"] for item in receipt["failed"]] == [1], receipt
+        assert "state_new_not_effective" in receipt["failed"][0]["reason"]
+        assert receipt["precheck"][1]["verdict"] == "violation"
+        assert _tableCounts(store) == before, "干跑零落盘（含 facts/subjects）"
+
 
 class TestEmptyRows:
     def test_emptyRows_emptyReceipt_andNoCallbacks(self, store, gate):

@@ -31,6 +31,8 @@ class OntologyValidateCandidate(BaseModel):
     predicateTermId: str
     objectTerm: str
     qualifier: Dict[str, Any] = Field(default_factory=dict)
+    validFrom: Optional[str] = None
+    validUntil: Optional[str] = None
 
 
 class OntologyValidateRequest(BaseModel):

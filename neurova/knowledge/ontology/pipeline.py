@@ -97,6 +97,8 @@ def dryRunFactCandidates(
             predicateTermId=predicate,
             objectTerm=str(candidate.get("objectTerm") or ""),
             qualifier=dict(candidate.get("qualifier") or {}),
+            validFrom=candidate.get("validFrom") or candidate.get("valid_from"),
+            validUntil=candidate.get("validUntil") or candidate.get("valid_until"),
             recordKind="triple",
             evidenceText="",
             assertions=[],
@@ -108,6 +110,26 @@ def dryRunFactCandidates(
                 if not (f.get("kind") == "unregistered" and f.get("rule") == "domain")
             ]
         violations = [f for f in findings if f.get("kind") == "violation"]
+        # dry-run 与写咽喉共用 a0：否则同一候选会“干跑 pass、实写 400”。
+        from ..foundation.admission import nonEffectiveWindowReason
+
+        dupe = None
+        if store is not None and subjectKey:
+            try:
+                dupe = store.findFactByTriple(
+                    str(agentId or ""), subjectKey, predicate,
+                    str(candidate.get("objectTerm") or ""),
+                    dict(candidate.get("qualifier") or {}), tenant)
+            except Exception:  # noqa: BLE001 - 读旧行失败让后续写侧如实报错
+                dupe = None
+        reason = nonEffectiveWindowReason(request, dupe=dupe)
+        if reason:
+            violations.append({
+                "kind": "violation",
+                "rule": "state_new_not_effective",
+                "message": reason,
+                "subject_key": subjectKey,
+            })
         rows.append({
             "index": index,
             "subjectKey": subjectKey,

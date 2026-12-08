@@ -168,6 +168,39 @@ class TestValidateEndpoint:
         assert store.subjectCount() == 1, "validate 不建主体"
         assert store.listBaselines() == [], "validate 不写基线"
 
+    def test_expiredStateWindow_isViolationInDryRun(self, store, client):
+        """dry-run 必须与写咽喉的 a0 同判据：过期 has_state 不能干跑成 pass。"""
+        _setupTerms(store)
+        store.upsertSubject("a1", "状态主体")
+
+        resp = _post(client, [{
+            "subjectLabel": "状态主体", "predicateTermId": "has_state",
+            "objectTerm": "已付款",
+            "validFrom": "2019-01-01T00:00:00+00:00",
+            "validUntil": "2020-01-01T00:00:00+00:00",
+        }])
+
+        assert resp.status_code == 200, resp.text
+        row = resp.json()["data"]["results"][0]
+        assert row["verdict"] == "violation", "过期状态窗口干跑必须报违规"
+        assert any(v.get("rule") == "state_new_not_effective"
+                   for v in row["violations"]), row
+
+    def test_expiredNonStateWindow_staysPassPerV14Scope(self, store, client):
+        """v14 a0 scope 只限 has_state：普通谓词的历史窗口写入仍不拦（钉住边界）。"""
+        _setupTerms(store)
+        store.upsertSubject("a1", "普通主体")
+
+        resp = _post(client, [{
+            "subjectLabel": "普通主体", "predicateTermId": "memberOf",
+            "objectTerm": "团队",
+            "validFrom": "2019-01-01T00:00:00+00:00",
+            "validUntil": "2020-01-01T00:00:00+00:00",
+        }])
+
+        row = resp.json()["data"]["results"][0]
+        assert row["verdict"] == "pass", "普通谓词过期窗口不在 a0 scope"
+
     def test_validatorFailure_surfacesAsExplicit5xxWithReason(self, store, client, monkeypatch):
         """fail-soft：校验器异常回显式 5xx 带原因，不吞不假装干净。"""
         _setupTerms(store)
