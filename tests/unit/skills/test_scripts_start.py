@@ -34,7 +34,7 @@ class TestGetBackendPython:
             result = _get_backend_python()
             assert result == ["/path/to/python"]
     
-    def test_raises_system_exit_when_no_venv(self):
+    def test_raises_system_exit_when_no_venv(self, tmp_path):
         """虚拟环境缺失时显式报错退出，不再静默回退系统 Python。
 
         旧形态在 venv 缺失时返回 sys.executable：系统 Python 恰好装了
@@ -43,7 +43,8 @@ class TestGetBackendPython:
         """
         from start import _get_backend_python
 
-        with patch('start.get_venv_python') as mock_get:
+        with patch('start.ROOT_DIR', tmp_path), \
+             patch('start.get_venv_python') as mock_get:
             mock_path = MagicMock()
             mock_path.exists.return_value = False
             mock_get.return_value = mock_path
@@ -85,6 +86,7 @@ class TestProjectInterpreterBootstrap:
         venv_python.parent.mkdir(parents=True)
         venv_python.write_text("", encoding="utf-8")
         calls = []
+        monkeypatch.setattr(start, "_probeVenvInterpreter", lambda _path: True)
         monkeypatch.setattr(start, "get_venv_python", lambda: venv_python)
         monkeypatch.setattr(start.sys, "executable", str(tmp_path / "system-python.exe"))
         monkeypatch.setattr(start.sys, "argv", ["start.py", "--backend", "--yes"])
@@ -107,6 +109,7 @@ class TestProjectInterpreterBootstrap:
         venv_python.parent.mkdir(parents=True)
         venv_python.write_text("", encoding="utf-8")
         calls = []
+        monkeypatch.setattr(start, "_probeVenvInterpreter", lambda _path: True)
         monkeypatch.setattr(start, "get_venv_python", lambda: venv_python)
         monkeypatch.setattr(start.sys, "executable", str(tmp_path / "system-python.exe"))
         monkeypatch.setattr(start.sys, "argv", ["start.py", "--backend", "--yes"])
@@ -143,6 +146,7 @@ class TestProjectInterpreterBootstrap:
         venv_python.parent.mkdir(parents=True)
         venv_python.write_text("", encoding="utf-8")
         calls = []
+        monkeypatch.setattr(start, "_probeVenvInterpreter", lambda _path: True)
         monkeypatch.setattr(start, "get_venv_python", lambda: venv_python)
         monkeypatch.setattr(start.sys, "executable", str(venv_python))
         monkeypatch.setattr(start.os, "execve", lambda *args: calls.append(args))
@@ -155,8 +159,11 @@ class TestProjectInterpreterBootstrap:
         import start
 
         venv_python = tmp_path / ".venv" / "Scripts" / "python.exe"
+        monkeypatch.setattr(start, "ROOT_DIR", tmp_path)
+        monkeypatch.setattr(start, "VENV_DIR", tmp_path / ".venv")
         monkeypatch.setattr(start, "get_venv_python", lambda: venv_python)
         monkeypatch.setattr(start.sys, "executable", str(tmp_path / "system-python.exe"))
+        monkeypatch.setattr(start, "_runProjectInstaller", lambda _reason: False)
 
         with pytest.raises(SystemExit) as exc_info:
             self._bootstrap()()

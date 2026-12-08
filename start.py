@@ -57,7 +57,7 @@ sys.path.insert(0, str(Path(__file__).parent.resolve()))
 
 from scripts.common import print_logo, c, Colors, ProgressBar
 from scripts.config import (
-    ROOT_DIR, FRONTEND_DIR, BACKEND_PORT, FRONTEND_PORT,
+    ROOT_DIR, FRONTEND_DIR, BACKEND_PORT, FRONTEND_PORT, VENV_DIR,
     get_venv_python, get_backend_script, is_venv_available,
     is_frontend_available, frontendInstallArgv,
 )
@@ -87,30 +87,68 @@ def _get_backend_python() -> list:
     print(f"  {c('!', Colors.YELLOW)} 后端只允许用项目 .venv 解释器启动——"
           f"系统 Python 缺 prometheus-client/jwt/langchain 等依赖时会静默降级。")
     print(f"  请先运行: {c('python install.py', Colors.BOLD)} 创建虚拟环境后重试。")
+    # 2026-12-09 闪退取证：本函数在 _mirror_console_log() 之前被调用，若只 print，
+    # 窗口一关现场即灭。此路径必须自带落盘，launcher.log 才有「为什么没起来」。
+    _appendLauncherLog(
+        f"[launcher] 项目虚拟环境缺失: {venv_python}\n"
+        "[launcher] 后端只允许用项目 .venv 解释器启动——"
+        "系统 Python 缺 prometheus-client/jwt/langchain 等依赖时会静默降级。"
+    )
     raise SystemExit(1)
 
 
 def _ensureProjectInterpreter() -> None:
-    """启动器自身也只允许项目 .venv；系统 Python 入口在此重执行。"""
-    project_python = _get_backend_python()[0]
+    """启动器自身也只允许项目 .venv；缺失/损坏时先自动补全再重执行。
+
+    首次启动（或 .venv 被清空/损坏）不再三行报错走人：先按项目安装器
+    install.py 补 venv 与运行期依赖，成功后再重执行到项目解释器；
+    补全失败保持诚实 Exit 1，并把原因写进 logs/launcher.log。
+    """
+    venv_python = get_venv_python()
+    if not _probeVenvInterpreter(venv_python):
+        _appendLauncherLog(f"[launcher] 项目虚拟环境不可用: {venv_python}")
+        _quarantineBrokenVenv(venv_python)
+        if not _runProjectInstaller("项目虚拟环境缺失或不完整"):
+            print(f"\n  {c('✗', Colors.RED)} 自动补全失败，无法启动项目解释器。")
+            print(f"  请手动运行: {c('python install.py', Colors.BOLD)}")
+            _appendLauncherLog("[launcher] 自动补全失败，启动中止")
+            raise SystemExit(1)
+        venv_python = get_venv_python()
+        if not _probeVenvInterpreter(venv_python):
+            print(f"\n  {c('✗', Colors.RED)} install.py 完成后虚拟环境仍不可用: {venv_python}")
+            print("  请检查安装日志后重试。")
+            _appendLauncherLog("[launcher] install.py 完成后虚拟环境仍不可用")
+            raise SystemExit(1)
+
+    project_python = str(venv_python)
     current_key = os.path.normcase(os.path.abspath(sys.executable))
     project_key = os.path.normcase(os.path.abspath(project_python))
     if current_key == project_key:
         return
     script = str(Path(__file__).resolve())
     if sys.platform == "win32":
-        result = subprocess.run(
-            [project_python, script, *sys.argv[1:]],
-            cwd=str(Path(script).parent),
-            env=os.environ.copy(),
-            check=False,
-        )
+        try:
+            result = subprocess.run(
+                [project_python, script, *sys.argv[1:]],
+                cwd=str(Path(script).parent),
+                env=os.environ.copy(),
+                check=False,
+            )
+        except OSError as exc:
+            print(f"\n  {c('✗', Colors.RED)} 项目解释器无法运行: {project_python} ({exc})")
+            _appendLauncherLog(f"[launcher] 项目解释器重执行失败: {exc}")
+            raise SystemExit(1)
         raise SystemExit(result.returncode)
-    os.execve(
-        project_python,
-        [project_python, script, *sys.argv[1:]],
-        os.environ.copy(),
-    )
+    try:
+        os.execve(
+            project_python,
+            [project_python, script, *sys.argv[1:]],
+            os.environ.copy(),
+        )
+    except OSError as exc:
+        print(f"\n  {c('✗', Colors.RED)} 项目解释器无法运行: {project_python} ({exc})")
+        _appendLauncherLog(f"[launcher] 项目解释器重执行失败: {exc}")
+        raise SystemExit(1)
 
 
 def _rotate_log_file(path: Path, max_bytes: int = 20 * 1024 * 1024, backups: int = 3) -> None:
@@ -128,6 +166,98 @@ def _rotate_log_file(path: Path, max_bytes: int = 20 * 1024 * 1024, backups: int
         path.rename(path.with_name(f"{path.name}.1"))
     except Exception:
         pass  # 轮转失败不阻塞启动
+
+
+def _appendLauncherLog(message: str) -> None:
+    """快速退出路径取证：_mirror_console_log 生效前也把原因落到 launcher.log。
+
+    2026-12-09 闪退事故：.venv 被清空后入口守卫只打三行控制台就 Exit 1，
+    而镜像写在守卫之后——logs/launcher.log 全空，窗口一关现场不可归案。
+    日志不可写只丢证据，不改变启动行为（与轮转同姿态：不阻塞）。
+    """
+    try:
+        log_dir = ROOT_DIR / "logs"
+        log_dir.mkdir(exist_ok=True)
+        path = log_dir / "launcher.log"
+        _rotate_log_file(path)
+        with open(path, "a", encoding="utf-8", errors="replace") as fh:
+            fh.write(message.rstrip("\n") + "\n")
+    except OSError:
+        pass
+
+
+def _runProjectInstaller(reason: str) -> bool:
+    """用项目 install.py 自动补全 venv/Python 依赖；返回是否成功。
+
+    只传跳过可选资产的开关：启动修复只补解释器与运行期依赖，不触发
+    模型/前端/浏览器下载（那三件各自有显式安装入口）。
+    """
+    install_script = ROOT_DIR / "install.py"
+    print(f"\n  {c('!', Colors.YELLOW)} {reason}，正在自动执行 install.py 修复...")
+    _appendLauncherLog(f"[launcher] {reason}，自动执行 install.py")
+    if not install_script.exists():
+        print(f"  {c('✗', Colors.RED)} 安装脚本不存在: {install_script}")
+        _appendLauncherLog(f"[launcher] install.py 不存在: {install_script}")
+        return False
+    try:
+        result = subprocess.run(
+            [
+                sys.executable, str(install_script), "--lang", "zh",
+                "--skip-models", "--skip-asr", "--skip-frontend", "--skip-browser",
+            ],
+            cwd=str(ROOT_DIR),
+            check=False,
+        )
+    except OSError as exc:
+        print(f"  {c('✗', Colors.RED)} install.py 启动失败: {exc}")
+        _appendLauncherLog(f"[launcher] install.py 启动失败: {exc}")
+        return False
+    _appendLauncherLog(f"[launcher] install.py 退出码: {result.returncode}")
+    if result.returncode != 0:
+        print(f"  {c('✗', Colors.RED)} install.py 退出码 {result.returncode}")
+        return False
+    return True
+
+
+def _probeVenvInterpreter(venv_python: Path) -> bool:
+    """venv 解释器可用判据：文件在且能进程内跑通（30s 超时防挂死启动器）。"""
+    if not venv_python.exists():
+        return False
+    try:
+        probe = subprocess.run(
+            [str(venv_python), "-c", "import sys"],
+            capture_output=True, timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return probe.returncode == 0
+
+
+def _quarantineBrokenVenv(venv_python: Path) -> None:
+    """venv 目录非空但解释器不可用时，改名保留现场，让 install.py 重建。
+
+    空目录直接交给 python -m venv 覆写即可，不必改名；非空坏件若不挪开，
+    install.py 会因解释器路径已存在而跳过创建，修复永远不生效。
+    安全闸：只有被探测的解释器确实位于 VENV_DIR 内才改名——否则
+    （测试替换 get_venv_python、或自定义解释器路径）挪动 .venv 会误伤真环境。
+    """
+    try:
+        resolved_venv = VENV_DIR.resolve()
+        resolved_python = Path(venv_python).resolve()
+        if resolved_venv not in resolved_python.parents:
+            _appendLauncherLog(
+                f"[launcher] 解释器不在项目 .venv 下，跳过改名: {venv_python}"
+            )
+            return
+        if not VENV_DIR.exists() or not any(VENV_DIR.iterdir()):
+            return
+        backup = VENV_DIR.with_name(
+            f"{VENV_DIR.name}.broken-{time.strftime('%Y%m%d%H%M%S')}"
+        )
+        VENV_DIR.rename(backup)
+        _appendLauncherLog(f"[launcher] 损坏的 .venv 已改名保留: {backup.name}")
+    except OSError as exc:
+        _appendLauncherLog(f"[launcher] 损坏的 .venv 无法改名: {exc}")
 
 
 def _mirror_console_log():
@@ -400,7 +530,8 @@ def restart_services(
         # 启动慢根修（2026-09-16）：前后端并行拉起，wait_for_server 不再挡在前端之前
         backend_proc = log_fh = None
         if restart_backend:
-            check_python_deps()
+            if not _requirePythonDeps():
+                return 1
             backend_proc, log_fh = start_backend(backend_port, log_file="server.log")
         if restart_frontend:
             check_node_deps()
@@ -459,7 +590,8 @@ def restart_services(
     # 启动服务（启动慢根修 2026-09-16：并行拉起；浏览器待后端就绪后再开，旧语义保持）
     if restart_backend:
         print(f"  {c('▸', Colors.CYAN)} {c('启动后端', Colors.BOLD)} (端口 {backend_port}) ...")
-        check_python_deps()
+        if not _requirePythonDeps():
+            return 1
         proc, log_fh = start_backend(backend_port, log_file="server.log")
 
     if restart_frontend:
@@ -509,24 +641,71 @@ def pythonRequirementsPath() -> Path:
     return ROOT_DIR / requirements
 
 
+def pythonProbeModules() -> list:
+    """运行期依赖探针模块——取 MANIFEST 单源（install.py 用同一份判定）。"""
+    manifest = json.loads(
+        (ROOT_DIR / "models" / "MANIFEST.json").read_text(encoding="utf-8")
+    )
+    probes = ((manifest.get("runtime") or {}).get("pip") or {}).get("probe") or []
+    if not probes:
+        raise RuntimeError("models/MANIFEST.json 缺少 runtime.pip.probe")
+    return list(probes)
+
+
 def check_python_deps() -> bool:
     """检查 Python 依赖——在后端解释器（venv 优先）上检查。
 
     旧版用当前 sys.executable import fastapi：系统 Python 恰好有 fastapi
     就跳过，而 venv 缺依赖时后端照样崩——检查对象与运行对象错位。
+    探针清单取 MANIFEST 单源；缺失时按 MANIFEST 选中的锁安装并复探，
+    装完仍缺则如实返回 False（旧版装完不看结果就宣告成功）。
     """
     py = _get_backend_python()[0]
-    probe = subprocess.run(
-        [py, "-c", "import fastapi, uvicorn"], capture_output=True,
-    )
-    if probe.returncode == 0:
+    importModules = ", ".join(pythonProbeModules())
+
+    def _probe() -> bool:
+        try:
+            result = subprocess.run(
+                [py, "-c", f"import {importModules}"],
+                capture_output=True, timeout=120,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        return result.returncode == 0
+
+    if _probe():
         return True
-    print(f"\n  {c('!', Colors.YELLOW)} 缺少 Python 依赖，正在安装...")
-    subprocess.run(
-        [py, "-m", "pip", "install", "-r", str(pythonRequirementsPath())],
-        cwd=str(ROOT_DIR), check=True,
-    )
+    print(f"\n  {c('!', Colors.YELLOW)} 缺少 Python 依赖，正在按 MANIFEST 选中的锁安装...")
+    _appendLauncherLog("[launcher] 缺少 Python 依赖，按 MANIFEST 选中的锁安装")
+    try:
+        result = subprocess.run(
+            [py, "-m", "pip", "install", "-r", str(pythonRequirementsPath())],
+            cwd=str(ROOT_DIR),
+        )
+    except OSError as exc:
+        print(f"  {c('✗', Colors.RED)} 依赖安装失败: {exc}")
+        _appendLauncherLog(f"[launcher] 依赖安装失败: {exc}")
+        return False
+    if result.returncode != 0:
+        print(f"  {c('✗', Colors.RED)} 依赖安装失败 (退出码: {result.returncode})")
+        _appendLauncherLog(f"[launcher] 依赖安装失败，退出码 {result.returncode}")
+        return False
+    if not _probe():
+        print(f"  {c('✗', Colors.RED)} 依赖安装后探针仍失败，请检查安装日志")
+        _appendLauncherLog("[launcher] 依赖安装后探针仍失败")
+        return False
+    _appendLauncherLog("[launcher] Python 依赖安装完成")
     return True
+
+
+def _requirePythonDeps() -> bool:
+    """启动前依赖门：不可用则打印/落盘明确原因，由调用方中止启动。"""
+    if check_python_deps():
+        return True
+    print(f"\n  {c('✗', Colors.RED)} Python 依赖不可用，已中止启动。"
+          f"请手动运行: {c('python install.py', Colors.BOLD)}")
+    _appendLauncherLog("[launcher] Python 依赖不可用，启动中止")
+    return False
 
 
 def check_node_deps() -> bool:
@@ -756,13 +935,15 @@ def main():
     try:
         # 生产模式
         if args.prod:
-            check_python_deps()
+            if not _requirePythonDeps():
+                return 1
             proc, log_fh = start_prod()
             processes.append(("Backend (Production)", proc, log_fh))
 
         # 仅后端
         elif args.backend and not args.frontend:
-            check_python_deps()
+            if not _requirePythonDeps():
+                return 1
             if check_port(args.backend_port):
                 print(f"  {c('✓', Colors.GREEN)} 后端已在运行 (端口 {args.backend_port})")
             else:
@@ -784,7 +965,8 @@ def main():
 
         # CLI 模式
         elif args.cli:
-            check_python_deps()
+            if not _requirePythonDeps():
+                return 1
             if not check_port(args.backend_port):
                 proc, log_fh = start_backend(args.backend_port, log_file="server.log")
                 processes.append(("Backend", proc, log_fh))
@@ -799,7 +981,8 @@ def main():
         # Chat 模式：前后端 + 自动打开浏览器（2026-09-16 启动慢根修：并行拉起，
         # 旧实现在 wait_for_server（~14s）之后才启动 vite，浏览器打开被整体拖后）
         elif args.chat:
-            check_python_deps()
+            if not _requirePythonDeps():
+                return 1
             
             # 启动后端
             if check_port(args.backend_port):
@@ -827,7 +1010,8 @@ def main():
         # 默认：同时启动前后端（启动慢根修 2026-09-16：并行拉起，
         # 浏览器打开仍保持"后端就绪后"旧语义）
         else:
-            check_python_deps()
+            if not _requirePythonDeps():
+                return 1
             fe_started = False
             
             # 启动后端

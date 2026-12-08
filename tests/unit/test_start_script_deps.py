@@ -135,6 +135,12 @@ class TestCheckPythonDeps:
         venv 缺依赖照样崩。"""
         fake_venv = tmp_path / "venvpy.exe"
         fake_venv.write_text("", encoding="utf-8")
+        (tmp_path / "models").mkdir()
+        (tmp_path / "models" / "MANIFEST.json").write_text(json.dumps({
+            "runtime": {"pip": {"requirements": "req.txt", "probe": ["fastapi"]}}
+        }), encoding="utf-8")
+        (tmp_path / "req.txt").write_text("", encoding="utf-8")
+        monkeypatch.setattr(start_mod, "ROOT_DIR", tmp_path)
         monkeypatch.setattr(start_mod, "get_venv_python", lambda: fake_venv)
         seen = {}
 
@@ -156,7 +162,7 @@ class TestCheckPythonDeps:
         models = tmp_path / "models"
         models.mkdir()
         (models / "MANIFEST.json").write_text(json.dumps({
-            "runtime": {"pip": {"requirements": "compiled.lock"}}
+            "runtime": {"pip": {"requirements": "compiled.lock", "probe": ["fastapi"]}}
         }), encoding="utf-8")
         selectedLock = tmp_path / "compiled.lock"
         selectedLock.write_text("fastapi==0.0.0\n", encoding="utf-8")
@@ -171,7 +177,7 @@ class TestCheckPythonDeps:
         monkeypatch.setattr(start_mod.subprocess, "run", fakeRun)
 
         assert start_mod.check_python_deps(), "缺依赖分支未完成安装"
-        assert len(commands) == 2, f"探针与安装命令不完整: {commands}"
+        assert len(commands) == 3, f"探针→安装→复探 三段不完整: {commands}"
         assert commands[1][-2:] == ["-r", str(selectedLock)], (
             f"启动器未按 MANIFEST 选择完整锁: {commands[1]}"
         )
