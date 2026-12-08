@@ -35,9 +35,10 @@ def _storeDir() -> Path:
 
 
 def _sessionPath(sessionKey: str) -> Path:
-    # sha1 只做"会话键 → 文件名"的稳定标识，不承担安全性质（非口令/令牌派生）。
-    # `usedforsecurity=False` 把这个语义显式交给 CPython 与 CodeQL：不是弱哈希误用。
-    digest = hashlib.sha1(sessionKey.encode("utf-8"), usedforsecurity=False).hexdigest()
+    # 会话键 → 文件名的稳定标识：用 sha256（非安全派生语义也统一到强哈希，
+    # CodeQL py/weak-sensitive-data-hashing 不再有争议入口）。存量 sha1 文件按
+    # RETENTION_SECONDS 自然过期清理，不做别名兼容（快照是增强面，可重建）。
+    digest = hashlib.sha256(sessionKey.encode("utf-8")).hexdigest()
     return _storeDir() / f"{digest}.json"
 
 
