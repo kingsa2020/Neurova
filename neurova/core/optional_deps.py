@@ -19,13 +19,13 @@ import importlib
 import importlib.util
 import logging
 import os
-import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
 
 from neurova.core.data_root import dataPath
+from neurova.core.proc_text import runText
 
 logger = logging.getLogger(__name__)
 
@@ -104,9 +104,9 @@ def _defaultPipRunner(packages, index) -> None:
     for mirror in mirrors:
         cmd = [sys.executable, "-m", "pip", "install", "--no-cache-dir", "-i", mirror, *packages]
         try:
-            proc = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=_PIP_TIMEOUT_S
-            )
+            # 子进程文本读点走 `proc_text.runText` 单源：编码在调用方线程显式钉死，
+            # 不把「取不到」伪装成 None（test_subprocess_encoding_discipline 常驻判据）。
+            proc = runText(cmd, timeout=_PIP_TIMEOUT_S)
             if proc.returncode == 0:
                 return
             lastError = RuntimeError(
@@ -145,10 +145,7 @@ def ensureOptionalBundle(
             for group in bundle.get("pipGroups", ()):
                 runner(group["packages"], group.get("index"))
             for post in bundle.get("post", ()):
-                subprocess.run(
-                    [sys.executable, *post], capture_output=True, text=True,
-                    timeout=_PIP_TIMEOUT_S,
-                )
+                runText([sys.executable, *post], timeout=_PIP_TIMEOUT_S)
         except Exception as e:  # noqa: BLE001 - 失败留待下次启动重试
             logger.warning("可选依赖安装失败（%s）: %s", bundleName, e)
             return f"failed: {e}"
