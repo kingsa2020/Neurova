@@ -43,9 +43,15 @@ def test_qoderCnPreset():
 
 def test_qoderIntlPresetStaysInternational():
     """回归锁：qoder 预设保持国际版口径，不得被 CN 版挤占或改名。"""
+    from urllib.parse import urlparse
+
     entry = CATALOG["qoder"]
     assert entry["command"] == ["qoder", "--acp"]
-    assert "docs.qoder.com" in str(entry["install_hint"]), "install_hint 须指向国际版文档"
+    # 按 URL 解析比 host，不用子串包含（CodeQL py/incomplete-url-substring-sanitization：
+    # `docs.qoder.com` 可出现在任意路径/参数位置，子串判断不是 host 判据）。
+    assert urlparse(str(entry["install_hint"])).hostname == "docs.qoder.com", (
+        "install_hint 须指向国际版文档"
+    )
 
 
 def test_traeIsDisabledButArchived():

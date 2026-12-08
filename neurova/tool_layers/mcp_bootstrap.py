@@ -66,7 +66,8 @@ async def bootstrap_mcp(config_manager: typing.Optional[typing.Any] = None) -> t
                 continue
 
             if server_id in _clients:
-                logger.warning("MCP bootstrap: %s 全局 ID 已注册，跳过重复配置", server_id)
+                # 不回显来源串（与渠道凭据同源的数据不进日志面）。
+                logger.warning("MCP bootstrap: 全局 ID 已注册，跳过重复配置")
                 continue
 
             try:

@@ -422,7 +422,9 @@ async def ingress_stats():
     try:
         return {"enabled": True, **queue.stats()}
     except Exception as e:  # noqa: BLE001 - 状态查询失败不炸端点
-        return {"enabled": False, "error": str(e)}
+        # 对外只给稳定状态码，异常原文只进日志（CodeQL py/stack-trace-exposure）。
+        logger.warning("渠道入站队列状态读取失败: %s", e)
+        return {"enabled": False, "error": "stats_unavailable"}
 
 
 def _auditDeadLetterRequeue(request: Request, current_user: Any, *, agentId: str,

@@ -67,8 +67,12 @@ class FunctionEngine:
         try:
             value = evaluateFunction(compiled, merged, runner)
         except SelectorCapError as exc:
+            # 向外只给稳定拒绝码；具体上限/读数只进日志（CodeQL py/stack-trace-exposure）。
+            from neurova.core.logger import get_logger
+
+            get_logger(__name__).warning("dryEval 选择器上限拒绝: %s", exc)
             return {"function_id": functionId, "expr_text": fn["expr_text"],
-                    "rejected": True, "detail": str(exc)}
+                    "rejected": True, "detail": "selector_cap_exceeded"}
         return {"function_id": functionId, "expr_text": fn["expr_text"],
                 "value": value, "inputs": inputs,
                 "materialization": fn.get("materialization")}

@@ -274,7 +274,8 @@ def importKnowledgePack(
         try:
             indexDrop = dropScopeFn(targetTenant, agent) or {"files": 0}
         except Exception as exc:  # noqa: BLE001
-            indexDrop = {"files": 0, "error": str(exc)}
+            # 对外只给稳定错误码；异常原文进日志（CodeQL py/stack-trace-exposure）。
+            indexDrop = {"files": 0, "error": "index_drop_failed"}
             logger.warning("knowledge_pack dropScope 失败（索引可重建）: %s", exc)
     return {
         "termsAdded": termsAdded,

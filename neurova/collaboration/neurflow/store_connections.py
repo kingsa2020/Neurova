@@ -359,7 +359,9 @@ class StoreConnectionManager:
                 else:
                     self._secrets.set(_store_key(store_id, suffix), old_value)
             except Exception as exc:  # noqa: BLE001
-                logger.warning("回滚店铺 %s 的 %s 凭据失败: %s", store_id, suffix, exc)
+                # 异常原文可能带凭据值（secret store 的错误串），日志只留类型。
+                logger.warning("回滚店铺 %s 的 %s 凭据失败: %s", store_id, suffix,
+                               type(exc).__name__)
                 failures.append(suffix)
         return failures
 

@@ -186,7 +186,10 @@ class ChannelManager:
             del self._adapters[channel_type]
             found = True
         if found:
-            logger.info("Unregistered adapter: %s (agent=%s)", channel_type, agent_id)
+            # 只记录"发生了注销"与作用域形态，不回显渠道类型/agent id 等来源值
+            # （CodeQL py/clear-text-logging-sensitive-data：调用方传入的来源串
+            # 可能与渠道凭据同源，日志面不承接）。
+            logger.info("Unregistered adapter (agent-scoped=%s)", agent_id != "default")
         return found
 
     def get_adapter(self, channel_type: str, agent_id: str = "default") -> Optional[ChannelAdapter]:

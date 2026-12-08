@@ -124,7 +124,7 @@ def _merge_move(src: Path, dst: Path, report: _MigrationReport, label: str) -> N
         _record_conflict(report, src, dst, label, "target already exists")
     except Exception as e:  # noqa: BLE001 - 单个面失败不阻断其余面搬迁
         report.errors.append(
-            {"source": str(src), "target": str(dst), "label": label, "error": f"{type(e).__name__}: {e}"}
+            {"source": str(src), "target": str(dst), "label": label, "error": type(e).__name__}
         )
         logger.error("agent 布局迁移失败 %s → %s: %s", src, dst, e)
 
@@ -425,7 +425,10 @@ def _rewriteSqliteFile(path: Path, pairs: List[tuple], report: _MigrationReport,
         finally:
             conn.close()
     except sqlite3.Error as e:
-        report.errors.append({"source": str(path), "target": "", "label": label, "error": f"sqlite: {e}"})
+        # 报告只落异常类型；原文（可能含表名/路径）只进日志。
+        logger.warning("agent 布局迁移 sqlite 改写失败 %s: %s", path, e)
+        report.errors.append({"source": str(path), "target": "", "label": label,
+                              "error": "sqlite:" + type(e).__name__})
         return 0
     return changed
 
@@ -458,7 +461,8 @@ def _rewriteAgentPaths(
                     report.rewrites += int(_rewriteJsonLinesFile(path, pairs))
             except OSError as e:
                 report.errors.append(
-                    {"source": str(path), "target": "", "label": f"{agent_id}:rewrite", "error": str(e)}
+                    {"source": str(path), "target": "", "label": f"{agent_id}:rewrite",
+                     "error": type(e).__name__}
                 )
 
 
@@ -721,7 +725,7 @@ def migrate_agent_layout_v3(
             index[aid] = {"bucket": bucket, "owner": owner, "updated_at": stamp}
             report["moved"].append({**record, "from": str(legacy), "to": str(target)})
         except OSError as e:
-            report["errors"].append({**record, "error": f"{type(e).__name__}: {e}"})
+            report["errors"].append({**record, "error": type(e).__name__})
 
     if not dry_run:
         save_agent_owner_index(index)
@@ -783,7 +787,7 @@ def move_agent_to_bucket(agent_id: str, bucket: str, dry_run: bool = False) -> D
             shutil.move(str(current), str(target))
             report["moved"] = True
         except OSError as e:
-            report["error"] = f"{type(e).__name__}: {e}"
+            report["error"] = type(e).__name__
             return report
         # 尽力改写随迁 agent_config.json 的 workspace_path（信息性字段，
         # 路径解析以 agent_workspaces 单源为准）

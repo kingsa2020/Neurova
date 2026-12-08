@@ -35,7 +35,9 @@ def _storeDir() -> Path:
 
 
 def _sessionPath(sessionKey: str) -> Path:
-    digest = hashlib.sha1(sessionKey.encode("utf-8")).hexdigest()
+    # sha1 只做"会话键 → 文件名"的稳定标识，不承担安全性质（非口令/令牌派生）。
+    # `usedforsecurity=False` 把这个语义显式交给 CPython 与 CodeQL：不是弱哈希误用。
+    digest = hashlib.sha1(sessionKey.encode("utf-8"), usedforsecurity=False).hexdigest()
     return _storeDir() / f"{digest}.json"
 
 

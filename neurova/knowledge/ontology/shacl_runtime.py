@@ -94,8 +94,10 @@ def validateShapesRuntime(store: Any, tenantId: str = "default", *,
     try:
         pyshacl = _importPyshacl()
     except ImportError as exc:
+        # 响应只给稳定原因；异常原文（模块名等环境细节）只进日志。
+        logger.warning("pyshacl 导入失败: %s", exc)
         return {"supported": False, "mode": mode,
-                "reason": "pyshacl 未安装：%s（依赖已入 requirements.txt，首启链自动补齐）" % exc,
+                "reason": "pyshacl 未安装（依赖已入 requirements.txt，首启链自动补齐）",
                 "conforms": True, "violations": [], "text": ""}
 
     from .export.shacl import exportShaclShapes

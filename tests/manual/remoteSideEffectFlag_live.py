@@ -44,7 +44,9 @@ def check(name: str, condition: bool, detail: str = "") -> None:
         print(f"PASS {name}")
     else:
         _fail += 1
-        print(f"FAIL {name} {detail}")
+        # 不打印 detail：它可能携带接口回显的凭据/令牌原文（CodeQL
+        # py/clear-text-logging-sensitive-data）。失败项按名字定位，原文看接口日志。
+        print(f"FAIL {name}")
 
 
 def _closedLocalPort() -> int:
