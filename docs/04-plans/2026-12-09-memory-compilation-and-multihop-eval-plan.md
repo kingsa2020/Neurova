@@ -837,7 +837,7 @@ grep -n "默认 off\|默认 on" neurova/cognitive_layers/memory_layer/sleep.py \
 | 计划 | 已入库 | `e11c5672b` | N/A（文档立项）；docs 守卫 48 passed | N/A | 文档不计 |
 | D0 | 已实施 | `80f44f388` | 守卫 4 failed→4 passed；docs 守卫 48 passed | N/A（docs-only） | 生产 +1/−1（注释） |
 | M1 | 已实施 | `5440edd4b` | 6 failed/1 passed→7 passed；既有 distiller 53/53；A/B 53 vs 53 | 隔离数据根 + 真 pending/admission/MemoryManager：代词候选→“张三喜欢方案X”→confirm→recall 命中 | +117/−0 |
-| M2 | 已实施（四臂+自动构图+端点/CLI） | `8403a635f` / B `3da3ed626` / C `b831fcbfe` / 端点 `1cae76a40` / CLI `c9a886c3e` / content `adb5797e5` | ModuleNotFoundError/4 failed→10 passed；benchmark 全域 157→164 passed（新增用例，零新增失败） | 库级 A/B/C/D + 真 HTTP `generate`：6 条目→generated=9/graph_triples=10/corpus=6；save/unknown 422 | +836/−10 + 240/−21 + 83/−4 + 26/−5 + 20/−2（CLI scripts 不计） |
+| M2 | 已实施（四臂+自动构图+端点/CLI+图臂修正） | `8403a635f` / B `3da3ed626` / C `b831fcbfe` / 端点 `1cae76a40` / CLI `c9a886c3e` / content `adb5797e5` / 图臂 `f466fb434` | ModuleNotFoundError/4 failed→10 passed；benchmark 全域 157→164 passed（新增用例，零新增失败） | 库级 A/B/C/D + 真 HTTP `generate`：6 条目→generated=9/graph_triples=10/corpus=6；save/unknown 422；tier2 图臂 coverage 0→1.0 | +836/−10 + 240/−21 + 83/−4 + 26/−5 + 20/−2 + 21/−13（CLI scripts 不计） |
 | M3 | 已实施 | `e500c0096` | 8 errors→10 passed；A/B 97 vs 97 | 隔离数据根 + 真 SleepConsolidation.start_sleep：成品答案/basedOn/C4 反撤回 | +197/−10 |
 | case-first | 已补 | `797d35da4` | 首跑 1 failed（“这个”指代词）→4 passed | N/A（判据单测，零模型） | +102/−0（评测案例资产） |
 | M4 | 已实施（条件触发） | `0f1626567` / 治理 `3778a795b` | 10 failed→11 passed；工具守卫 292→293 passed（同一预存 failure） | 真 SQLite+NeurovaRecallEngine：answered/pinned=张三/3 引用；真 ToolExecutor+MemoryManager：candidate_ambiguous（多候选不擅选） | +343/−15 + 2/−1 |
@@ -887,11 +887,21 @@ grep -n "默认 off\|默认 on" neurova/cognitive_layers/memory_layer/sleep.py \
 - C 图臂：链条题 `support_coverage=0.0`（只覆盖 1 条 support）。
 - 结论：多跳缺口成立、不是小语料天花板效应 → M4 条件触发。
 
-M4 残余：
+M4 残余（2026-12-10 已全部清偿）：
 
-1. `memory_probe` 尚未在真聊天轮里由模型自发调用验证（工具已可见/可分派，
-   模型是否选用需真模型观察）；当前 live-verify 是工具执行体级。
-2. 图臂 `support_coverage=0` 未修——M4 只做记忆侧探针；图侧留 M5 或另卡。
+1. ~~`memory_probe` 尚未在真聊天轮里由模型自发调用验证~~ **已验**：生产
+   provider 链 + OpenAI tools（`memory_search` vs `memory_probe`）→ 模型
+   `finish_reason=tool_calls`，**自发调用 `memory_probe`**
+   （`{"question":"「项目甲」的负责人对应的城市是什么？…","max_rounds":2}`）；
+   usage `prompt 851 + completion 298`，free provider `cost=0`。
+   诚实边界：请求 `kimi-latest` 因 moonshot 无 key 回退到
+   `meta/muse-ember-1.1:free`；这是**工具选择层**验证，不是完整 ChatPipeline
+   会话回放。
+2. ~~图臂 `support_coverage=0` 未修~~ **已清偿（`f466fb434`）**：图走查只回
+   hop≥2 叶子，原 support 混入中间跳导致恒 0；改为 support 只取链尾叶子，
+   中间跳落 `path_fact_ids` 仅诊断。tier2 复跑 C 臂
+   `support_coverage 0.0→1.0`、`hit@k=1.0`、`MRR=0.7`、`n=5`；A/B 读数不变
+   （0.60/0.775/delta +0.175）。
 
 ---
 
