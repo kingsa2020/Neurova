@@ -1,6 +1,6 @@
 # 记忆编译与多跳检索评测实施计划（2026-12-09）
 
-> **状态**：D0/M1/M2/M3 已实施（2026-12-09；M2 四臂+自动构图+端点/CLI 已接线）；M4/M5 为条件卡，未拍板不实施
+> **状态**：D0/M1/M2/M3/M4 已实施（2026-12-09；M4 由难语料读数触发）；M5 为条件卡，未拍板不实施
 > **对象**：记忆写入侧的"反思质检"、记忆读侧的常驻答案合成、多跳检索的可复现评测
 > **依据**：外部研究背景（arXiv:2605.15156，仅作背景，**不可作事实源**）＋ 2026-12-09 本仓工作树现场核验
 > **纪律**：`AGENTS.md` §1 修复教义、§2 协作红线、§4 测试纪律、§5 提交纪律；每卡先红后绿、A/B 零新增、live-verify 自证
@@ -840,7 +840,7 @@ grep -n "默认 off\|默认 on" neurova/cognitive_layers/memory_layer/sleep.py \
 | M2 | 已实施（四臂+自动构图+端点/CLI） | `8403a635f` / B `3da3ed626` / C `b831fcbfe` / 端点 `1cae76a40` / CLI `c9a886c3e` / content `adb5797e5` | ModuleNotFoundError/4 failed→10 passed；benchmark 全域 157→164 passed（新增用例，零新增失败） | 库级 A/B/C/D + 真 HTTP `generate`：6 条目→generated=9/graph_triples=10/corpus=6；save/unknown 422 | +836/−10 + 240/−21 + 83/−4 + 26/−5 + 20/−2（CLI scripts 不计） |
 | M3 | 已实施 | `e500c0096` | 8 errors→10 passed；A/B 97 vs 97 | 隔离数据根 + 真 SleepConsolidation.start_sleep：成品答案/basedOn/C4 反撤回 | +197/−10 |
 | case-first | 已补 | `797d35da4` | 首跑 1 failed（“这个”指代词）→4 passed | N/A（判据单测，零模型） | +102/−0（评测案例资产） |
-| M4 | 条件未实施 | — | — | — | — |
+| M4 | 已实施（条件触发） | `0f1626567` / 治理 `3778a795b` | 10 failed→11 passed；工具守卫 292→293 passed（同一预存 failure） | 真 SQLite+NeurovaRecallEngine：answered/pinned=张三/3 引用；真 ToolExecutor+MemoryManager：candidate_ambiguous（多候选不擅选） | +343/−15 + 2/−1 |
 | M5 | 条件未实施 | — | — | — | — |
 
 > 每卡完成后按本仓提交纪律回填：红灯原文、绿灯原文、live-verify 命令与输出、
@@ -876,6 +876,22 @@ grep -n "默认 off\|默认 on" neurova/cognitive_layers/memory_layer/sleep.py \
    与 30s 超时约束；真实 provider 的 token/延迟未进本批读数。
 8. **Plan §11 分值为实施前投影**：同卡同锚点复评前，不得把投影当实测读数；
    M2 的测量价值也不等于能力分已上涨。
+
+### 10.2 M4 立项依据与残余（2026-12-09 tier2 读数）
+
+- 语料：56 块 / 24 条目；cross_entry 生成 40 题、丢弃 0。
+- A 记忆侧：`hit@k=0.975`、`support_coverage=0.60`。
+- B adaptive：`hit@k=0.975`、`support_coverage=0.775`，
+  `adaptive_delta=+0.175`（40/40 触发）。
+- D oracle：`hit@k=1.0`、`support_coverage=1.0`（差距 0.225 仍在）。
+- C 图臂：链条题 `support_coverage=0.0`（只覆盖 1 条 support）。
+- 结论：多跳缺口成立、不是小语料天花板效应 → M4 条件触发。
+
+M4 残余：
+
+1. `memory_probe` 尚未在真聊天轮里由模型自发调用验证（工具已可见/可分派，
+   模型是否选用需真模型观察）；当前 live-verify 是工具执行体级。
+2. 图臂 `support_coverage=0` 未修——M4 只做记忆侧探针；图侧留 M5 或另卡。
 
 ---
 
