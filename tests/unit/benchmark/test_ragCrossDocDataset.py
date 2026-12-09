@@ -178,3 +178,24 @@ def test_singleModeStillRequiresLlmAndKeepsShape():
     for row in out["dataset"]["items"]:
         assert len(row["gold_chunk_ids"]) == 1
         assert "category" not in row and "source" not in row
+
+
+def test_crossEntryAcceptsContentOnlyItems():
+    """端点的 visible_items 只回 content（无 chunks）；跨条目也必须能出题。"""
+    items = [
+        {"knowledge_id": "k1", "title": "台账",
+         "content": "项目甲 的 负责人 是 张三\n项目甲 的 预算 是 50 万"},
+        {"knowledge_id": "k2", "title": "台账",
+         "content": "项目乙 的 负责人 是 李四\n项目乙 的 预算 是 80 万"},
+        {"knowledge_id": "k3", "title": "人事",
+         "content": "张三 的 城市 是 上海\n张三 的 职位 是 架构师"},
+        {"knowledge_id": "k4", "title": "人事",
+         "content": "王五 的 城市 是 北京\n王五 的 职位 是 产品经理"},
+        {"knowledge_id": "k5", "title": "台账",
+         "content": "赵六 的 城市 是 深圳\n赵六 的 预算 是 60 万"},
+    ]
+    out = generate_items(items=items, sample_n=10, mode="cross_entry", rng_seed=1)
+    assert out.get("error") is None, out
+    assert out["generated"] >= 1
+    for row in out["dataset"]["items"]:
+        assert all(cid.endswith("#0") for cid in row["support_chunk_ids"])

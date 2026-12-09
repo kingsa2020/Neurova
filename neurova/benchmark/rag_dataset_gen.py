@@ -53,7 +53,9 @@ _PERSON_ATTRIBUTES = ("负责人", "联系人", "对接人", "经理", "主管",
 _FACT_PATTERN = re.compile(
     r"(?P<subject>[^\s，。；：、（）()“”\"'的]{1,20}?)\s*的\s*"
     r"(?P<attribute>[^\s，。；：、（）()“”\"'的]{1,12}?)\s*(?:是|为)\s*"
-    r"(?P<value>[^，。；：、（）()“”\"']{1,40})"
+    # value 必须止于行尾：少了 \r\n 排除会把下一条事实一起吞进 value，
+    # 多行内容（端点 visible_items 只回 content）每块只剩 1 条事实、诱饵恒空。
+    r"(?P<value>[^，。；：、（）()“”\"'\r\n]{1,40})"
 )
 #: 日期形态：`2026 年 3 月 5 日` / `3 月 5 日`（同主体错日期的 hard negative）
 _DATE_PATTERN = re.compile(
@@ -210,7 +212,23 @@ def _chunkRecords(items: Sequence[Dict[str, Any]]) -> List[Dict[str, str]]:
             continue
         title = str(it.get("title") or "")
         content = str(it.get("content") or "")
-        for idx, chunk in enumerate(it.get("chunks") or []):
+        chunks = it.get("chunks") or []
+        if not chunks:
+            # 端点的 visible_items 只回 content（无 chunks）；整条当一个块，
+            # 否则跨条目出题在真实端点上恒 0 可用条目。
+            text = content.strip()
+            if text:
+                chunkId = f"{kid}#0"
+                if chunkId not in seen:
+                    seen.add(chunkId)
+                    records.append({
+                        "chunk_id": chunkId,
+                        "entry_id": kid,
+                        "title": title,
+                        "text": text,
+                    })
+            continue
+        for idx, chunk in enumerate(chunks):
             text = chunk.get("content") or content[
                 chunk.get("char_start", 0): chunk.get("char_end", 0)
             ]
