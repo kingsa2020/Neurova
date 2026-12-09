@@ -1,6 +1,6 @@
 # 记忆编译与多跳检索评测实施计划（2026-12-09）
 
-> **状态**：D0/M1/M2/M3/M4 已实施（2026-12-09；M4 由难语料读数触发）；M5 为条件卡，未拍板不实施
+> **状态**：D0/M1/M2/M3/M4 已实施（2026-12-09；M4 由难语料读数触发）；M5-lite 受控试点已实施（2026-12-10），M5 全量未立项
 > **对象**：记忆写入侧的"反思质检"、记忆读侧的常驻答案合成、多跳检索的可复现评测
 > **依据**：外部研究背景（arXiv:2605.15156，仅作背景，**不可作事实源**）＋ 2026-12-09 本仓工作树现场核验
 > **纪律**：`AGENTS.md` §1 修复教义、§2 协作红线、§4 测试纪律、§5 提交纪律；每卡先红后绿、A/B 零新增、live-verify 自证
@@ -841,7 +841,8 @@ grep -n "默认 off\|默认 on" neurova/cognitive_layers/memory_layer/sleep.py \
 | M3 | 已实施 | `e500c0096` | 8 errors→10 passed；A/B 97 vs 97 | 隔离数据根 + 真 SleepConsolidation.start_sleep：成品答案/basedOn/C4 反撤回 | +197/−10 |
 | case-first | 已补 | `797d35da4` | 首跑 1 failed（“这个”指代词）→4 passed | N/A（判据单测，零模型） | +102/−0（评测案例资产） |
 | M4 | 已实施（条件触发） | `0f1626567` / 治理 `3778a795b` | 10 failed→11 passed；工具守卫 292→293 passed（同一预存 failure） | 真 SQLite+NeurovaRecallEngine：answered/pinned=张三/3 引用；真 ToolExecutor+MemoryManager：candidate_ambiguous（多候选不擅选） | +343/−15 + 2/−1 |
-| M5 | 条件未实施 | — | — | — | — |
+| M5-lite | 已实施（受控试点） | `c31ecd660` | 11 passed；真模型 scan 2/2 候选、0 拒绝 | 真 SQLite 知识库 + 真模型：2 候选→approve→检索首命中；facts 5→6 系条目治理投影（admission 叙述记录），非直写 | +366/−0 |
+| M5 全量 | 未立项 | — | — | — | — |
 
 > 每卡完成后按本仓提交纪律回填：红灯原文、绿灯原文、live-verify 命令与输出、
 > 净 LOC 与去向；A/B 失败集合逐行比对结果。
@@ -902,6 +903,31 @@ M4 残余（2026-12-10 已全部清偿）：
    中间跳落 `path_fact_ids` 仅诊断。tier2 复跑 C 臂
    `support_coverage 0.0→1.0`、`hit@k=1.0`、`MRR=0.7`、`n=5`；A/B 读数不变
    （0.60/0.775/delta +0.175）。
+
+### 10.3 M5-lite 试点读数与边界（2026-12-10）
+
+- 知识库侧（24 条目/80 题，合成语料）：`hit@5=0.875`、`MRR=0.725`、
+  `support_coverage=0.362`、`trap_fail=25/80（31%）`——检索能碰到一条，
+  但不足以合成答案。
+- 真模型 scan（隔离数据根 + 5 条目 + free provider）：`attempted=2`、
+  `candidates=2`、`rejected=0`、`pending=2`；answers 与 quotes 均通过证据校验。
+  样例：`「项目甲」的负责人对应的职位是什么？` →
+  `项目甲的负责人张三的职位是架构师。`，quotes 两条原文。
+- CLI approve → `status=approved`；同一问题检索**首命中**新条目
+  （`source_type=crossdoc_synthesis`）。
+- `knowledge_facts` 5→6：`create_knowledge` 的 `_syncEntryGovernance` 把条目
+  投影为叙述记录（走 admission 叙述路径），不是 M5 直写 facts。
+
+边界（不宣称全量）：
+
+1. 语料/问题仍是合成，真实用户多跳需求未证。
+2. 真模型是 free fallback（请求模型无 key）；600 token 会被推理耗尽，
+   CLI 已提到 2000；不同 provider 需复测。
+3. 审批写的是知识条目（答案），不是 OWL/Datalog 派生事实；M5 全量（本体
+   推导账本/事实层）未立项。
+4. 默认门控 off；无自动转正；候选账本 JSONL 单机单文件，未接 REST/前端。
+5. 试点验收线仍需真实语料：证据一致率 ≥95%、人工接受率 ≥60%、
+   批准后 `support_coverage` 提升 ≥0.15。
 
 ---
 
