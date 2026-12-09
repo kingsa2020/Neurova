@@ -1,6 +1,6 @@
 # 记忆编译与多跳检索评测实施计划（2026-12-09）
 
-> **状态**：D0/M1/M2/M3 已实施（2026-12-09；M2 四臂已接线）；M4/M5 为条件卡，未拍板不实施
+> **状态**：D0/M1/M2/M3 已实施（2026-12-09；M2 四臂+自动构图+端点/CLI 已接线）；M4/M5 为条件卡，未拍板不实施
 > **对象**：记忆写入侧的"反思质检"、记忆读侧的常驻答案合成、多跳检索的可复现评测
 > **依据**：外部研究背景（arXiv:2605.15156，仅作背景，**不可作事实源**）＋ 2026-12-09 本仓工作树现场核验
 > **纪律**：`AGENTS.md` §1 修复教义、§2 协作红线、§4 测试纪律、§5 提交纪律；每卡先红后绿、A/B 零新增、live-verify 自证
@@ -837,7 +837,7 @@ grep -n "默认 off\|默认 on" neurova/cognitive_layers/memory_layer/sleep.py \
 | 计划 | 已入库 | `e11c5672b` | N/A（文档立项）；docs 守卫 48 passed | N/A | 文档不计 |
 | D0 | 已实施 | `80f44f388` | 守卫 4 failed→4 passed；docs 守卫 48 passed | N/A（docs-only） | 生产 +1/−1（注释） |
 | M1 | 已实施 | `5440edd4b` | 6 failed/1 passed→7 passed；既有 distiller 53/53；A/B 53 vs 53 | 隔离数据根 + 真 pending/admission/MemoryManager：代词候选→“张三喜欢方案X”→confirm→recall 命中 | +117/−0 |
-| M2 | 已实施（四臂已接线） | `8403a635f` / B 臂 `3da3ed626` | ModuleNotFoundError/4 failed→10 passed；benchmark 全域 157 passed（B 臂前后 157 vs 157） | 库级 A/B/C/D（真 MemoryManager+NeurovaRecallEngine、真 `_adaptive_second_retrieval`+确定性 planner、真 KnowledgeFactStore+GraphFactWalker、oracle）；HTTP 未跑 | +836/−10 + 240/−21 |
+| M2 | 已实施（四臂+自动构图+端点/CLI） | `8403a635f` / B `3da3ed626` / C `b831fcbfe` / 端点 `1cae76a40` / CLI `c9a886c3e` / content `adb5797e5` | ModuleNotFoundError/4 failed→10 passed；benchmark 全域 157→164 passed（新增用例，零新增失败） | 库级 A/B/C/D + 真 HTTP `generate`：6 条目→generated=9/graph_triples=10/corpus=6；save/unknown 422 | +836/−10 + 240/−21 + 83/−4 + 26/−5 + 20/−2（CLI scripts 不计） |
 | M3 | 已实施 | `e500c0096` | 8 errors→10 passed；A/B 97 vs 97 | 隔离数据根 + 真 SleepConsolidation.start_sleep：成品答案/basedOn/C4 反撤回 | +197/−10 |
 | case-first | 已补 | `797d35da4` | 首跑 1 failed（“这个”指代词）→4 passed | N/A（判据单测，零模型） | +102/−0（评测案例资产） |
 | M4 | 条件未实施 | — | — | — | — |
@@ -854,13 +854,20 @@ grep -n "默认 off\|默认 on" neurova/cognitive_layers/memory_layer/sleep.py \
    分支（`forced_trigger=True` 明示），planner 是评测替身、不是第二套生产实现。
    小 fixture 读数 A/B 均 hit@k=1.0、coverage=0.667，`adaptive_delta=0`——
    说明该语料上 adaptive 只加延迟，是诚实读数而非缺口。
-2. **M2 C 臂需显式两跳链 fact id**：`GraphFactWalker` 只回 hop≥2 的叶子事实，
-   生成器不产 `knowledge_facts`；自动串联不在本卡。未提供 `graphCases` 时臂
-   `skipped`，不产伪零分。
-3. **M2 产品侧入口未接**：`/rag-datasets/generate` 未传 `mode`；`multihop_eval`
-   无 CLI/端点，读数不进入现有 benchmark 报表。跨条目题目前只能 Python 调用。
-4. **M2 HTTP live-verify 未跑**：本卡未改生产端点/默认值；库级 A/C/D 已验，
-   不宣称 9527 HTTP 活验。
+2. ~~**M2 C 臂需显式两跳链 fact id**~~ **已清偿（`b831fcbfe`）**：出题器带出
+   去重后的 `graph_triples` 与接力链题的 `support_fact_keys`；`multihop_eval`
+   自动种子 `KnowledgeFactStore`、映射 fact id 并建图用例；无链题时 `skipped`，
+   不产伪零分。
+3. ~~**M2 产品侧入口未接**~~ **已清偿（`1cae76a40` + `c9a886c3e`）**：
+   `/rag-datasets/generate` 支持 `mode=cross_entry`（无 LLM 走模板、save 422、
+   未知 mode 422）；新增 `scripts/benchmark_multihop.py` CLI（items/dataset/
+   fixture 三输入，零付费模型）。
+4. ~~**M2 HTTP live-verify 未跑**~~ **已验（`adb5797e5`）**：隔离数据根 + 真
+   admin/JWT + 真 `POST /v1/knowledge` 种 6 条目 + 真
+   `POST /v1/benchmark/rag-datasets/generate mode=cross_entry` →
+   `generated=9`/`graph_triples=10`/`corpus=6`/接力链题 `support_fact_keys`；
+   `save_as_dataset=true` → 422、`mode=bogus` → 422。`multihop_eval` 本身无
+   HTTP 端点（CLI + Python API），不宣称有。
 5. **M1/M3 case-first chronology 偏离**：两张卡先提交 prompt、后补
    `797d35da4` 的 EvalCase 与红绿自检；偏离已登记，自检证明旧文本红、新文本绿。
 6. **M3 合成门控默认 off**：翻默认需睡眠窗口的真实成本/质量读数另批；当前
