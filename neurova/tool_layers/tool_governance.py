@@ -675,7 +675,8 @@ class ToolGovernanceMixin:
     # 白名单的立论"最坏后果是查询失败"对它不成立，故移出，按 fail-closed 处置。
     # 这条既是跨轴矛盾，也是可复算的：声明面是 M3 的产物，冲突由它照出来。
     _GOVERNANCE_FAILOPEN_READONLY_TOOLS = frozenset({
-        "memory_search", "recall_history", "recall_context_span", "voice_memory_search",
+        "memory_search", "memory_probe", "recall_history", "recall_context_span",
+        "voice_memory_search",
         "computer_screenshot", "computer_dom_snapshot", "get_datetime", "weather", "web_search",
         "discover_skills",
         "file_list", "file_search", "file_read", "file_parse", "list_agents",

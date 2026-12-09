@@ -183,3 +183,12 @@ class TestProbeRounds:
         ))
         assert out["status"] == "error"
         assert "scope denied" in out["reason"]
+
+
+class TestGovernanceConsistency:
+    def test_probeIsFailOpenReadOnly(self):
+        """memory_probe 与 memory_search 同为只读：治理不可用时 fail-open 白名单须含它。"""
+        from neurova.tool_layers.tool_governance import ToolGovernanceMixin
+
+        assert "memory_probe" in ToolGovernanceMixin._GOVERNANCE_FAILOPEN_READONLY_TOOLS
+        assert _BUILTIN_SCHEMAS["memory_probe"]["capability"]["readOnly"] is True
