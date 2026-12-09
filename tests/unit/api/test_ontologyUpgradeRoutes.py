@@ -114,6 +114,14 @@ class TestBulkLoadRoute:
         assert rejected.json()["data"]["admitted"] == 0
         assert store.factCount() == before, "违规行必须整批零落盘"
 
+        skipped = client.post(PREFIX + "/ontology/facts/bulk",
+                              json={"rows": bad, "batch_size": 2, "dry_run": False,
+                                    "on_error": "skip"})
+        assert skipped.status_code == 200
+        data = skipped.json()["data"]
+        assert data["admitted"] == 5 and [f["index"] for f in data["failed"]] == [5]
+        assert store.factCount() == before, "skip 档合法行幂等、坏行不落"
+
     def test_rowsMustBeList(self, client):
         resp = client.post(PREFIX + "/ontology/facts/bulk", json={"rows": "nope"})
         assert resp.status_code == 400

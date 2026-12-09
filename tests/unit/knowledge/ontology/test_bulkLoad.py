@@ -156,7 +156,8 @@ class TestEmptyRows:
         receipt = bulkLoadFacts(store, [], batchSize=10, dryRun=False,
                                 onProgress=lambda done, total: calls.append((done, total)))
 
-        assert receipt == {"total": 0, "admitted": 0, "failed": [], "dryRun": False}
+        assert receipt == {"total": 0, "admitted": 0, "failed": [], "dryRun": False,
+                           "onError": "abort"}
         assert calls == [], "空 rows 直接返回空回执，不调回调"
         assert store.factCount() == 0
 
@@ -211,3 +212,22 @@ class TestPhaseTwoAtomicRollback:
         assert "回滚" in receipt["failed"][0]["reason"]
         assert _activeFactCount(store) == before, "active 事实零残留"
         assert store.factCount() == before, "整批事务回滚：账面行也零落盘"
+
+
+class TestSkipErrors:
+    def test_onErrorSkip_admitsValidRowsAndReportsInvalid(self, store, gate):
+        """显式 skip 档：坏行只退自己，合法行照常落库，回执逐行点名。"""
+        registry = _registerDomainTerms(store)
+        _typedSubject(store, registry, "甲", "city")
+        rows = [
+            _row("好人甲", "memberOf", "团队A"),
+            _row("甲", "lives_in", "某某市"),
+            _row("好人乙", "memberOf", "团队B"),
+        ]
+
+        receipt = bulkLoadFacts(store, rows, dryRun=False, onError="skip", gate=gate)
+
+        assert receipt["onError"] == "skip"
+        assert receipt["admitted"] == 2
+        assert [item["index"] for item in receipt["failed"]] == [1]
+        assert _activeFactCount(store) == 2, "合法行落库，坏行不阻塞"

@@ -1668,7 +1668,7 @@ D-AH9=B（知识包立项，扩 domain pack——**须单独立项立项文档**
 
 ### 14.5 2026-12-05 进度复评与后续计划
 
-**总判（2026-12-07）**：计划内十一卡 + AH-11/13 附加卡已全部实施或按拍板处置——AH-1/1b/2/3/4a/4b/5 已实施；**AH-6 E1–E3、AH-9 P1–P4 已收官**（D-24 于 2026-12-06 翻默认 on）；**AH-11 K1 已冻结 v14 并完成 S1–S5**；**AH-13 v4 批 1–4 已实施**；**AH-7 受控虚拟语料复评后不立项、AH-8 不立项；AH-12 P0+P1 已实施（D-26 默认 off，第三历史向量集合 live-verify 通过）**；**受保护测试子集已正规登记（11 个文件，三片并集守卫 21 绿）**。计划内代码项已全部实施；仅余条件触发项（D-26 翻 on 需真语料占比≥5%、AH-7 复评需类型 spread 达标）与已登记的 AH-11/13 破坏面（bulk 整批原子/enterprise 非逐行/a0 scope）。
+**总判（2026-12-07）**：计划内十一卡 + AH-11/13 附加卡已全部实施或按拍板处置——AH-1/1b/2/3/4a/4b/5 已实施；**AH-6 E1–E3、AH-9 P1–P4 已收官**（D-24 于 2026-12-06 翻默认 on）；**AH-11 K1 已冻结 v14 并完成 S1–S5**；**AH-13 v4 批 1–4 已实施**；**AH-7 受控虚拟语料复评后不立项、AH-8 不立项；AH-12 P0+P1 已实施（D-26 默认 off，第三历史向量集合 live-verify 通过）**；**受保护测试子集已正规登记（11 个文件，三片并集守卫 21 绿）**。计划内代码项已全部实施；仅余条件触发项（D-26 翻 on 需真语料占比≥5%、AH-7 复评需类型 spread 达标）与已登记的 AH-11/13 破坏面（bulk 默认原子/skip 可选、enterprise 非逐行、a0 scope）。
 
 **各卡状态（2026-12-07）**
 
@@ -1703,6 +1703,7 @@ D-AH9=B（知识包立项，扩 domain pack——**须单独立项立项文档**
 11. ✅ **AH-4a-R 虚拟两周期仿真（2026-12-08）**：隔离根生成 3 租户×2 agent×40 主体×2 事实（960 主体查询/480 事实查询），以 `VersionedEngine` 模拟 bge-v1→v2→v3 三次发布；R2 追加 240 主体、改写 10%、到期 29 事实，R3 再追加 240 主体、改写 9%、到期 21 事实。读数：R1/R2/R3 主体 recall/MRR 均 1.0000，事实 recall/MRR 均 0.9396；R1→R2 与 R2→R3 存活集**索引回归均 0**（到期 29/21 已单列，不计回归），跨租户泄漏 0；本体索引测试集 46 passed（≥30 门槛）。虚拟两周期条件满足，已启动并完成 R7 抽 `VectorShardStore` 核心（第 12 条）；但虚拟发布不等于真实两周期，生产回归窗口仍按原条件保留。
 12. ✅ **VectorShardStore 抽核已实施（2026-12-08）**：新增 `neurova/knowledge/vector_shard_store.py`（分片缓存/版本/ANN 生命周期唯一实现），`KnowledgeVectorIndex` 与 `OntologyVectorIndex` 改为领域薄壳，删除两份重复的 load/save/stamp/ANN 编排；AST 守卫禁止两索引直调 `loadShard`/`saveShard`/`prepareVectors`。向量与消费面 **130 passed**；live 9537（干净工作树 + 隔离根）`graph_search` 仍返回 hop2、`temporal_rewrite.vector_paths=1`、`seed_recall.degraded=0`，三份分片正常生成。生产池 +324/−239（净 +85）。全量知识域跑到 65% 因 C 盘被 pytest 临时目录占满而中断（exit 120，非代码失败；清盘后先前报 E 的 `test_foundation_read_surface.py` 单跑 12 passed），提交说明如实登记。
 13. ✅ **AH-5 / D-23 转正判据：维持 shadow（2026-12-09）**——生产底座只读快照（默认租户，60 条有锚点的主体查询）实跑 `_graphRoute`：shadow 触发 60、reverse 61、sibling 247、candidates 308、used 0，扩展自身延迟 max 62ms；D-23=on 时 rank 条目 87→131（+44），相对 shadow **丢失 0**，wall p50 47ms 持平、max 188→203ms。读数证明通道有召回增量且不删既有结果，但没有带 gold 的 precision/NDCG，无法排除共享实体噪声与末尾条目挤占词法位；成本 p50 47ms 也不低。裁定：**维持 shadow，不翻默认 on**；待带 gold 的查询集跑出 NDCG/recall 正收益、且锚点重复解析成本收口后再复评。
+15. ✅ **bulk_load 可选逐行 skip 档（2026-12-09）**：`bulkLoadFacts(onError="abort"|"skip")`，默认 abort 保持两段原子；skip 档预检坏行只进 failed、合法行经咽喉逐行独立 savepoint 落库，端点透传 `on_error`。红/绿：bulk 文件 10 passed、含端点 20 passed。live 9540 真端点：1 条合法 + 1 条过期 has_state，`on_error=skip` 回 `admitted=1`、`failed[(1,state_new_not_effective)]`。剩余裁定：企业 initialBulkLoad 仍整批原子（半装载源更难排查），a0 仍限 has_state。
 14. ✅ **dryRun a0 干跑假绿已收口（2026-12-09）**：a0 判定抽为 `nonEffectiveWindowReason` 唯一实现，`dryRunFactCandidates` 读入 validFrom/validUntil 并对 has_state 旧三元组做同判据；`/ontology/validate` 候选模型补窗口字段，`bulk_load` 预检透传窗口。红 2→绿 19（validate+bulk 文件），相邻本体/冲突面 48 绿。live 9539：validate 过期 has_state=violation、普通谓词=pass；bulk dry_run 过期行 precheck=violation、admitted=0、failed 点名 index=1。剩余破坏面：bulk 一行拒整批回滚、enterprise 非逐行拒、a0 仅限 has_state。
 
 **风险与判据**
@@ -1710,7 +1711,7 @@ D-AH9=B（知识包立项，扩 domain pack——**须单独立项立项文档**
 - **文档评审收敛策略**：AH-11 经十三轮评审后冻结 v14，残余 P2/P3 转 K1 红灯测试项；后续卡（AH-6/9/13）同样在评审通过后以 TDD 暴露精度问题，不再无限轮文档评审。
 - **D-27 默认 on 是行为变更**（非纯 bugfix）：翻默认需在 K1 收口时给 live-verify 双租户证据与破坏面清单；off 只回滚新裁决、不恢复既往 superseded。
 - **a0 scope 限 `has_state`**：普通谓词历史窗口写入不拦（A/B 实证过宽会打红既有 4 例）；普通谓词的"过期新事实"仍走旧语义，登记为已知限制。
-- **破坏面（2026-12-09 更新）**：dryRun a0 已收口（干跑与写咽喉共用 `nonEffectiveWindowReason`）；bulk_load 一行拒即整批回滚、enterprise 契约非逐行拒仍按用户裁定项登记。
+- **破坏面（2026-12-09 更新）**：dryRun a0 已收口（干跑与写咽喉共用 `nonEffectiveWindowReason`）；bulk_load 默认整批原子、可显式 `on_error=skip` 逐行跳过（2026-12-09）；enterprise 契约非逐行拒仍按用户裁定项登记。
 - **AH-6/9 依赖顺序**：AH-9 P3 之前必须完成 AH-6 E1（v61+admission 契约），否则 `types_skipped` 降级运行；两卡合并文档为唯一事实源。
 - **D-24 翻 on 判据**：AH-6 E1–E3 已收官但默认 off；owner 2026-12-05 拍板 F1=收紧一档（G1 ≥30k/30 天、G2 ≤1%、G5 ≤5%/50ms）、F2=A（先租户白名单 on 7 天）；延迟/重建/白名单前置已落 `1056358ed`；报表工具 `44e354fb5` 实测生产 G1 fail（534 条/1 租户/33.84 天，9527 旧码未启 shadow）；互联网语料回放：Gutenberg 30k G3=36.66% FAIL（无 payload）；USGS 有日期/地点 30k G3=0.00%、日期跨度 75.52 天、G4 100%、G5 9.05ms/条（判据卡 §7.2/§7.5）；生产 9527 已于 2026-12-05 21:08 切 main shadow（v61，备份 `knowledge_facts.pre_v61.20261205.db`），**旧启动器已打不开 v61 库，重启须走 main**（判据卡 §7.3）；G1 模拟样本已生成（30k/34.72 天/3 sim 租户，非有机，§7.7）；G2 自复核结构化 200/200、散文 64% 假阳性；类型过滤（59ad0667e）+逐字接地（3e94e3910）后真模型 196/200：G2 false=0、G3=3.0%、G4=100%、G5=34.89ms；G6 owner 调整为中位≤5/p95≤10 后 PASS（§7.11）；G5 实测 p95 4.12s→8.17s（+98%）FAIL、G8 5 分钟 PASS（§7.12）；批量+跳过推导后 4.09s→7.98s（+95.18%）；owner 改 G5 为事件投影自身 p95≤50ms 后实测 22.14ms PASS（§7.14）；2026-12-06 11:22 已按 F2=A 启动 default 白名单 on 灰度（§7.15）；owner 指示用模拟数据填充 G1/G7 后，G1–G8 全绿（G1 模拟/G2 自复核，§7.16）；默认仍 off，翻 on 待显式拍板。
 
@@ -1754,8 +1755,8 @@ S5 前端新增用例 1 failed（defer 按成功提示）→ 9 passed、locale 4
   `has_state` 过期写入不再被 a0 拒（改由状态机迁移校验拒，另一道门）。
 
 **已知限制/未闭环**（诚实区）：`currentState` 走 `currentFactWhere` 排除未来计划行，
-「计划行转正」已有 activate/reject/promote/adopt 专用操作（AH-13）；`/ontology/facts/bulk` 一行拒即整批回滚、
-enterprise `initialBulkLoad` 契约非逐行拒——两者按 v14 §5 登记；`dryRun` a0 已于
+「计划行转正」已有 activate/reject/promote/adopt 专用操作（AH-13）；`/ontology/facts/bulk` 默认整批原子、显式 `on_error=skip` 可逐行跳过；
+enterprise `initialBulkLoad` 契约非逐行拒按 v14 §5 登记；`dryRun` a0 已于
 2026-12-09 后续批次收口。前端仅展示 defer 文案，未做审计详情面板（`audit_ids` 已进类型与
 回执，后续可挂详情）。
 

@@ -55,6 +55,7 @@ def bulkLoadFacts(
     batchSize: int = _DEFAULT_BATCH_SIZE,
     onProgress: Optional[Callable[[int, int], None]] = None,
     dryRun: bool = True,
+    onError: str = "abort",
     gate: Any = None,
 ) -> Dict[str, Any]:
     """批量装载事实行：第一段全量只读校验，第二段逐行经咽喉 admit 落库。
@@ -70,16 +71,21 @@ def bulkLoadFacts(
       * `onProgress(done, total)`：每批结束回调一次，done 为已处理行数、
         total 为总行数；批数 = ceil(n/batchSize)。rows 为空时不回调。
       * `dryRun=True`：只跑第一段，零写入，回执带 `precheck` 逐行预检摘要。
+      * `onError`：`abort`（缺省）=任一行不合法整批零落盘；`skip`=跳过
+        预检/写入失败行、保留合法行，回执逐行点名 failed（管理员大批量装载
+        的显式选择，不改变默认原子语义）。
       * `gate`：准入咽喉实例；缺省在内部调 `productionAdmissionGate(store)`
         按生产口径装配。
 
-    返回回执：`{total, admitted, failed: [{index, reason}], dryRun}`；
+    返回回执：`{total, admitted, failed: [{index, reason}], dryRun, onError}`；
     dry-run 另带 `precheck: [{index, verdict, violations}]`。成功时 failed=[]。
 
-    任何一行不合法（结构、必填、逐字可核、本体 violation）→ 整批零落盘；
-    第二段若仍有异常行 → 立即停批，整批经 batchScope 事务回滚零落盘，
-    回执仍判 failed。
+    默认任何一行不合法（结构、必填、逐字可核、本体 violation）→ 整批零落盘；
+    第二段若仍有异常行 → 立即停批，整批经 batchScope 事务回滚零落盘。
+    `onError="skip"` 时第二段逐行独立提交，失败行进 failed、其余照常落库。
     """
+    if onError not in ("abort", "skip"):
+        raise ValueError("onError 只支持 abort|skip，得到 %r" % (onError,))
     if isinstance(batchSize, bool) or not isinstance(batchSize, int) or batchSize < 1:
         raise ValueError("batchSize 必须是 >= 1 的整数，得到 %r" % (batchSize,))
     if onProgress is not None and not callable(onProgress):
@@ -89,7 +95,7 @@ def bulkLoadFacts(
     total = len(rowList)
     if total == 0:
         receipt: Dict[str, Any] = {"total": 0, "admitted": 0, "failed": [],
-                                   "dryRun": bool(dryRun)}
+                                   "dryRun": bool(dryRun), "onError": onError}
         if dryRun:
             receipt["precheck"] = []
         return receipt
@@ -101,12 +107,18 @@ def bulkLoadFacts(
         raise AdmissionSegmentMissing(pending)
 
     failed, precheck, requests = _precheckRows(store, rowList)
-    if failed or dryRun:
+    if dryRun:
         receipt = {"total": total, "admitted": 0, "failed": failed,
-                   "dryRun": bool(dryRun)}
-        if dryRun:
-            receipt["precheck"] = precheck
+                   "dryRun": True, "onError": onError, "precheck": precheck}
         return receipt
+    if failed and onError == "abort":
+        return {"total": total, "admitted": 0, "failed": failed,
+                "dryRun": False, "onError": onError}
+    if onError == "skip":
+        failedIndices = {int(item["index"]) for item in failed}
+        indexed = [(index, request) for index, request in enumerate(requests)
+                   if request is not None and index not in failedIndices]
+        return _admitPartial(store, gate, indexed, failed, total, batchSize, onProgress)
     return _admitAll(store, gate, requests, total, batchSize, onProgress)
 
 
@@ -266,4 +278,33 @@ def _admitAll(store: Any, gate: Any, requests: List[AdmissionRequest], total: in
                                   % (failedIndex, type(exc).__name__, exc)}],
         }
     return {"total": total, "admitted": total, "failed": [],
-            "dryRun": False}
+            "dryRun": False, "onError": "abort"}
+
+
+def _admitPartial(store: Any, gate: Any,
+                  indexed: List[Tuple[int, AdmissionRequest]],
+                  failed: List[Dict[str, Any]], total: int, batchSize: int,
+                  onProgress: Optional[Callable[[int, int], None]]
+                  ) -> Dict[str, Any]:
+    """skip 档第二段：逐行独立事务，失败只退该行并继续，回执逐行点名。"""
+    admitted = 0
+    failedRows = list(failed)
+    processed = 0
+    for start in range(0, len(indexed), batchSize):
+        chunk = indexed[start:start + batchSize]
+        for index, request in chunk:
+            try:
+                with store.batchScope():
+                    gate.admit(request)
+                admitted += 1
+            except Exception as exc:  # noqa: BLE001 - skip 档只退该行，错误逐行点名
+                failedRows.append({
+                    "index": index,
+                    "reason": "第二段写入失败（skip）：%s: %s"
+                              % (type(exc).__name__, exc),
+                })
+        processed += len(chunk)
+        if onProgress is not None:
+            onProgress(processed, total)
+    return {"total": total, "admitted": admitted, "failed": failedRows,
+            "dryRun": False, "onError": "skip"}

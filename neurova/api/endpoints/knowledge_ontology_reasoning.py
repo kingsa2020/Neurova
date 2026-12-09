@@ -70,7 +70,8 @@ async def bulk_load_ontology_facts(
         receipt = bulkLoadFacts(
             store, safeRows,
             batchSize=int(payload.get("batch_size") or 500),
-            dryRun=bool(payload.get("dry_run", True)))
+            dryRun=bool(payload.get("dry_run", True)),
+            onError=str(payload.get("on_error") or "abort").strip().lower())
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return {"code": 0, "message": "success", "data": receipt}
