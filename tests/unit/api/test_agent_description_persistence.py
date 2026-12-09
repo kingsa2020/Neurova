@@ -134,3 +134,26 @@ def test_saved_agent_config_roundtrip_preserves_description(env):
         str(ws),
     )
     assert rebuilt.description == "重启后仍在"
+
+
+def test_update_agent_model_reaches_config_manager(client, env):
+    """PUT model/provider 必须落 data/agents/agents.json（重启加载面），不只改运行时。"""
+    try:
+        client.post("/v1/agents", json={
+            "agent_id": "modelagent", "name": "M",
+            "model": "old-model", "provider": "old-provider",
+        })
+        resp = client.put("/v1/agents/modelagent", json={
+            "model": "meta/muse-ember-1.1:free", "provider": "openrouter",
+        })
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["model"] == "meta/muse-ember-1.1:free"
+
+        from neurova.agent_config import get_config_manager, reset_config_manager
+        reset_config_manager()
+        row = get_config_manager().get_agent("modelagent") or {}
+        cfg = row.get("config") or {}
+        assert cfg.get("model") == "meta/muse-ember-1.1:free", row
+        assert cfg.get("provider") == "openrouter", row
+    finally:
+        client.delete("/v1/agents/modelagent")

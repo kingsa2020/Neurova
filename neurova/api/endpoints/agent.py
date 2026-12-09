@@ -775,11 +775,18 @@ async def update_agent(
             updates["name"] = body.name
         if body.description is not None:
             updates["description"] = body.description
-        if body.group_id is not None:
-            # config 字典合并写：整键替换会丢 model/provider（specs/2026-11-07 批 D）
+        if (body.group_id is not None or body.model is not None
+                or body.provider is not None):
+            # config 字典合并写：整键替换会丢其他键；model/provider 同批落中枢登记面，
+            # 否则重启加载链读回旧模型（2026-12-09 实测：运行时已切换、agents.json 未变）。
             rec = get_agent_config_manager().get_agent(agent_id) or {}
             merged_cfg = dict(rec.get("config") or {})
-            merged_cfg["group_id"] = str(body.group_id).strip() or ""
+            if body.group_id is not None:
+                merged_cfg["group_id"] = str(body.group_id).strip() or ""
+            if body.model is not None:
+                merged_cfg["model"] = body.model
+            if body.provider is not None:
+                merged_cfg["provider"] = body.provider
             updates["config"] = merged_cfg
         get_agent_config_manager().update_agent(agent_id, updates)
     except Exception as e:
