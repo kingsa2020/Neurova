@@ -20,6 +20,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import re
 import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -46,6 +47,22 @@ _MIN_WINDOW_CHARS = 24
 _BREAKER_LIMIT = 3
 #: 熔断冷却（秒）：超过后自动半开重试
 _BREAKER_COOLDOWN_S = 300.0
+#: full 档单候选重写的输出上限
+_REWRITE_MAX_TOKENS = 200
+
+#: 指代/指示词（自包含检查；第三人称代词排除"其他/其它"）
+_DEICTIC_TERMS = (
+    "这个", "那个", "上述", "前者", "后者", "这里", "那里",
+    "该方案", "该事项", "该项目", "该文件", "该用户",
+    "其内容", "其方案", "其项目",
+)
+_PERSON_PRONOUN_RE = re.compile(r"(?<!其)[他她它]")
+#: 时间指示词：event_time 为空时不可用（否则记忆脱离对话后没有时间锚点）
+_TIME_DEICTIC_TERMS = (
+    "昨天", "今天", "刚才", "上周", "上月", "今年", "去年", "前几天", "最近",
+)
+#: 原始对话前缀（不是反思句）
+_RAW_PREFIXES = ("用户:", "用户：", "助手:", "助手：")
 
 _lock = threading.Lock()
 _failureCounts: Dict[str, int] = {}
@@ -58,6 +75,10 @@ _counters: Dict[str, int] = {
     "skippedSensitive": 0,
     "duplicates": 0,
     "breakerOpens": 0,
+    "selfContained": 0,
+    "flagged": 0,
+    "rewritten": 0,
+    "rewriteFailed": 0,
 }
 
 
@@ -205,6 +226,9 @@ def _buildPrompt(window: str) -> str:
         '"entities": ["实体名称"]}。'
         "event_time 只在对话里出现明确事件日期时填写，没有就给空串——不要编造。"
         "entities 只列事实中明确出现的人物、组织、地点或项目，没有就给 []。"
+        "content 必须是自包含事实句：不得使用代词/指示词（他/她/它/这个/那个/"
+        "上述/前者/后者等），主体实体名必须出现在 content 中，脱离这段对话也能"
+        "独立理解。"
         "不要泛化、不要编造、不要包含密钥密码等敏感凭据；"
         "没有值得记的就输出 []。\n\n"
         f"对话片段：\n{window}"
@@ -245,6 +269,96 @@ def _parseCandidates(text: str) -> List[Dict[str, str]]:
             "event_time": str(item.get("event_time") or "").strip(),
             "entities": entities[:16],
         })
+    return out
+
+
+def _responseText(response: Any) -> str:
+    """LLM 响应归一为文本（chat 信封/对象/裸串三形态单源）。"""
+    if isinstance(response, dict):
+        if not response.get("success", True):
+            return ""
+        payload = response.get("response")
+    else:
+        payload = response
+    if isinstance(payload, dict):
+        return str(payload.get("content") or "")
+    if isinstance(payload, str):
+        return payload
+    return str(getattr(payload, "content", "") or "")
+
+
+def _isSelfContained(content: str, entities, event_time: str = "") -> bool:
+    """候选是否脱离源对话仍可独立理解（M1 写入侧契约）。"""
+    text = str(content or "").strip()
+    if not text:
+        return False
+    if text.startswith(_RAW_PREFIXES):
+        return False
+    if _PERSON_PRONOUN_RE.search(text):
+        return False
+    if any(term in text for term in _DEICTIC_TERMS):
+        return False
+    entityNames = [str(item).strip() for item in (entities or []) if str(item).strip()]
+    if entityNames and not any(name in text for name in entityNames):
+        return False
+    if not str(event_time or "").strip() and any(
+        term in text for term in _TIME_DEICTIC_TERMS
+    ):
+        return False
+    return True
+
+
+async def _rewriteSelfContained(llm: Any, candidate: Dict[str, Any]) -> str:
+    """full 档：一次有界重写；不能改写返回空串（调用方保留原文）。"""
+    entities = candidate.get("entities") or []
+    entityText = "、".join(str(item) for item in entities) or "（无）"
+    prompt = (
+        "把下面这条记忆改写成自包含事实句：保留全部实体名，不得新增对话中没有的"
+        "信息，不得使用代词/指示词（他/她/它/这个/那个/上述等）；不能改写就输出"
+        "空串。只输出改写后的句子，不要解释。\n"
+        f"实体：{entityText}\n原句：{candidate.get('content', '')}"
+    )
+    try:
+        response = await asyncio.wait_for(
+            llm.chat(
+                [{"role": "user", "content": prompt}],
+                temperature=0.0,
+                max_tokens=_REWRITE_MAX_TOKENS,
+            ),
+            timeout=_LLM_TIMEOUT_S,
+        )
+    except Exception:  # noqa: BLE001 - 重写失败保留原文
+        return ""
+    return _responseText(response).strip().strip('"').strip("'").strip()
+
+
+async def _applySelfContainment(
+    llm: Any, candidates: List[Dict[str, str]], mode: str,
+) -> List[Dict[str, str]]:
+    """M1：sparse 只标记；full 对失败候选做一次有界重写。
+
+    敏感内容先过 admission 判定，不送重写（交给既有 pending/redact 链）。
+    """
+    out: List[Dict[str, str]] = []
+    for candidate in candidates:
+        content = str(candidate.get("content") or "")
+        entities = candidate.get("entities") or []
+        eventTime = str(candidate.get("event_time") or "")
+        if _isSelfContained(content, entities, eventTime):
+            _bump("selfContained")
+            out.append(candidate)
+            continue
+        _bump("flagged")
+        if mode != "full" or screenMemoryContent(content) is not None:
+            out.append(candidate)
+            continue
+        rewritten = await _rewriteSelfContained(llm, candidate)
+        if rewritten and _isSelfContained(rewritten, entities, eventTime):
+            candidate = {**candidate, "content": rewritten}
+            _bump("rewritten")
+        else:
+            _bump("rewriteFailed")
+        out.append(candidate)
     return out
 
 
@@ -322,6 +436,9 @@ async def _distillWindow(
         candidates = _parseCandidates(text)
     except Exception as exc:  # noqa: BLE001 - 坏输出按失败计
         return _noteFailure(agent_id, f"parse: {exc}")
+
+    # M1：写入侧自包含/实体显化（sparse 只标记；full 每候选一次有界重写）
+    candidates = await _applySelfContainment(llm, candidates, mode)
 
     def usageValue(key):
         value = usage.get(key) if isinstance(usage, dict) else getattr(usage, key, None)
