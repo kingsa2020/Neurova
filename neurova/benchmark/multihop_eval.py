@@ -22,9 +22,12 @@
 """
 from __future__ import annotations
 
+import asyncio
 import json
+import re
 import time
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Sequence
 
 MULTIHOP_FIXTURE_VERSION = 1
@@ -32,13 +35,9 @@ MULTIHOP_FIXTURE_VERSION = 1
 SUPPORT_COVERAGE_MIN = 2
 DEFAULT_TOP_K = 5
 
-#: adaptive 臂未接线的原因（单一出处；接线后换成真读数并删掉本常量）
-_ADAPTIVE_NOT_WIRED_REASON = (
-    "adaptive 二次检索只在 ChatPipeline._adaptive_second_retrieval 内"
-    "（依赖 Agent LLM 与 memory_retrieval_chain），本卡不改 chat_retrieval.py、"
-    "不另造第二套自适应实现；该臂未接线，不产出伪读数。接线后应记录 "
-    "sub_queries 与 LLM 调用数。"
-)
+#: adaptive 臂的 query planner：确定性拆分（零模型），模拟 LLM 拆题后的
+#: sub_queries 口径；生产路径仍由 ChatPipeline._decompose_query 调真 LLM。
+_ADAPTIVE_PLANNER_NAME = "deterministic-planner"
 
 
 def computeMultihopMetrics(
@@ -265,14 +264,211 @@ def evaluateOracleArm(dataset: Dict[str, Any], k: int = DEFAULT_TOP_K) -> Dict[s
     return report
 
 
-def _adaptiveArmStub() -> Dict[str, Any]:
-    return {
-        "arm": "memory_adaptive",
-        "status": "not_wired",
-        "metrics": None,
-        "per_query": [],
+def _splitCrossQuery(query: str) -> List[str]:
+    """确定性 query planner：把跨条目模板题拆成可独立检索的子问题。
+
+    只覆盖出题器产出的三类问法；拆不动就返回原查询（adaptive 仍会跑一次
+    同查询检索，不假装增益）。生产路径的拆题仍是 ChatPipeline._decompose_query
+    调真 LLM——这里是评测用的确定性替身，不是第二套生产实现。
+    """
+    text = str(query or "").strip()
+    if not text:
+        return []
+    patternB = re.match(r"^「(.+?)」和「(.+?)」的(.+?)分别是(?:什么|谁)[？?]?$", text)
+    if patternB:
+        left, right, attribute = patternB.groups()
+        return [
+            f"「{left}」的{attribute}是什么？",
+            f"「{right}」的{attribute}是什么？",
+        ]
+    patternA = re.match(r"^「(.+?)」的(.+?)和(.+?)分别是(?:什么|谁)[？?]?$", text)
+    if patternA:
+        subject, first, second = patternA.groups()
+        return [
+            f"「{subject}」的{first}是什么？",
+            f"「{subject}」的{second}是什么？",
+        ]
+    patternC = re.match(r"^「(.+?)」的(.+?)对应的(.+?)是什么[？?]?$", text)
+    if patternC:
+        subject, first, second = patternC.groups()
+        return [
+            f"「{subject}」的{first}是什么？",
+            f"「{subject}」的{first}对应的{second}是什么？",
+        ]
+    return [text]
+
+
+class _PlannerLlm:
+    """确定性拆题替身：实现与 AgentLLMClient 相同的 async chat 形态。"""
+
+    async def chat(self, messages, **kwargs):
+        prompt = str((messages or [{}])[0].get("content") or "")
+        query = prompt.rsplit("问题：", 1)[-1].strip()
+        return SimpleNamespace(
+            content=json.dumps(_splitCrossQuery(query), ensure_ascii=False)
+        )
+
+
+class _EngineChain:
+    """把生产 NeurovaRecallEngine 包成 adaptive 方法需要的 retrieve 形态。"""
+
+    def __init__(self, engine: Any):
+        self._engine = engine
+
+    async def retrieve(self, context: Any):
+        from neurova.agent.memory_retrieval_chain import RetrievalResult, RetrievalQuality
+
+        started = time.perf_counter()
+        result = self._engine.recall(context.query, limit=context.limit)
+        memories = [
+            {
+                "memory_id": str(getattr(memory, "memory_id", "")),
+                "content": str(getattr(memory, "content", "")),
+                "score": float(getattr(memory, "score", 0.0)),
+            }
+            for memory in result.recalled_memories
+        ]
+        return RetrievalResult(
+            memories=memories,
+            source="benchmark_engine",
+            quality=0.5,
+            quality_level=RetrievalQuality.FAIR,
+            retrieval_time=time.perf_counter() - started,
+        )
+
+
+def _makeAdaptiveHost(agent: Any, chain: Any):
+    """真实 ChatRetrievalMixin 的宿主：只注入 _agent 与检索链，不复制算法。"""
+    from neurova.agent.chat_retrieval import ChatRetrievalMixin
+
+    class _Host(ChatRetrievalMixin):
+        pass
+
+    host = _Host()
+    host._agent = agent
+    host.memory_retrieval_chain = chain
+    return host
+
+
+def _firstResult(engine: Any, query: str, k: int):
+    from neurova.agent.memory_retrieval_chain import RetrievalQuality, RetrievalResult
+
+    result = engine.recall(query, limit=k)
+    return RetrievalResult(
+        memories=[
+            {
+                "memory_id": str(getattr(memory, "memory_id", "")),
+                "content": str(getattr(memory, "content", "")),
+                "score": float(getattr(memory, "score", 0.0)),
+            }
+            for memory in result.recalled_memories
+        ],
+        source="benchmark_engine",
+        quality=0.0,
+        quality_level=RetrievalQuality.POOR,
+        retrieval_time=0.0,
+    )
+
+
+async def _evaluateAdaptiveAsync(
+    host: Any, engine: Any, items: Sequence[Dict[str, Any]],
+    reverseIds: Dict[str, str], k: int,
+) -> Dict[str, Any]:
+    perQuery: List[Dict[str, Any]] = []
+    latencies: List[float] = []
+    triggered = 0
+    for item in items:
+        query = str(item.get("query") or "")
+        ctx = SimpleNamespace(
+            user_input=query, session_id="multihop-adaptive", trace_id="", metadata={},
+        )
+        first = _firstResult(engine, query, k)
+        started = time.perf_counter()
+        adapted = await host._adaptive_second_retrieval(ctx, first, "default")
+        latencies.append((time.perf_counter() - started) * 1000.0)
+        if "+adaptive" in str(getattr(adapted, "source", "")):
+            triggered += 1
+        memories = getattr(adapted, "memories", []) or []
+        ranked = [
+            reverseIds.get(str(memory.get("memory_id")), str(memory.get("memory_id")))
+            for memory in memories[:k]
+        ]
+        row = computeMultihopMetrics(
+            ranked,
+            item.get("support_chunk_ids") or [],
+            item.get("decoy_chunk_ids") or [],
+            k,
+        )
+        row.update({
+            "query": query,
+            "ranked_ids": ranked,
+            "sub_queries": (getattr(adapted, "metadata", {}) or {}).get(
+                "adaptive_sub_queries", []
+            ),
+        })
+        perQuery.append(row)
+    report = _armReport("memory_adaptive", perQuery, latencies, k)
+    report.update({
         "adaptive": True,
-        "reason": _ADAPTIVE_NOT_WIRED_REASON,
+        "triggered": triggered,
+        "llm": _ADAPTIVE_PLANNER_NAME,
+        "forced_trigger": True,
+        "note": (
+            "首查强制 POOR 以进入 adaptive 分支；planner 为确定性拆分，"
+            "不是真模型。读数回答“adaptive 循环是否改变排序”，不是产品准确率。"
+        ),
+    })
+    return report
+
+
+def evaluateAdaptiveArm(
+    dataset: Dict[str, Any],
+    dbPath: str,
+    k: int = DEFAULT_TOP_K,
+    frozenNow: Optional[datetime] = None,
+    warmupRounds: int = 1,
+) -> Dict[str, Any]:
+    """记忆侧 B 臂：真实 `_adaptive_second_retrieval` + 引擎检索链。"""
+    from neurova.benchmark import recall_quality as rq
+
+    items = _itemsOf(dataset)
+    rows = buildMemoryRows(dataset)
+    if not items or not rows:
+        return {
+            "arm": "memory_adaptive",
+            "status": "empty_dataset",
+            "k": int(k),
+            "metrics": None,
+            "per_query": [],
+            "reason": "fixture 缺题面或语料，无法跑 adaptive 臂",
+        }
+    moment = frozenNow or _frozenMoment(dataset)
+    manager, roleToId, _ = rq.build_seeded_manager(
+        str(dbPath), "C", rows=rows, now_override=moment, fixed_ids=True,
+    )
+    engine = rq.make_engine(manager, clock=lambda: moment)
+    for _ in range(max(0, int(warmupRounds))):
+        for item in items:
+            engine.recall(str(item.get("query") or ""), limit=k)
+
+    reverseIds = {memoryId: chunkId for chunkId, memoryId in roleToId.items()}
+    chain = _EngineChain(engine)
+    agent = SimpleNamespace(
+        llm_client=_PlannerLlm(),
+        config=SimpleNamespace(agent_id="multihop-adaptive"),
+    )
+    host = _makeAdaptiveHost(agent, chain)
+    return asyncio.run(_evaluateAdaptiveAsync(host, engine, items, reverseIds, k))
+
+
+def _adaptiveDelta(base: Dict[str, Any], adaptive: Dict[str, Any]) -> Optional[Dict[str, float]]:
+    baseMetrics = base.get("metrics")
+    adaptiveMetrics = adaptive.get("metrics")
+    if not baseMetrics or not adaptiveMetrics:
+        return None
+    return {
+        key: float(adaptiveMetrics.get(key, 0.0) - baseMetrics.get(key, 0.0))
+        for key in ("hit_at_k", "mrr", "support_coverage")
     }
 
 
@@ -375,7 +571,18 @@ def runMultihopEval(
         "adaptive_delta": None,
     }
     report["arms"]["memory"] = evaluateMemoryArm(dataset, dbPath, k=k)
-    report["arms"]["memory_adaptive"] = _adaptiveArmStub()
+    try:
+        report["arms"]["memory_adaptive"] = evaluateAdaptiveArm(
+            dataset, f"{dbPath}.adaptive", k=k, frozenNow=now,
+        )
+    except Exception as exc:  # noqa: BLE001 - 单臂失败不拖垮其余三臂
+        report["arms"]["memory_adaptive"] = {
+            "arm": "memory_adaptive",
+            "status": "error",
+            "metrics": None,
+            "per_query": [],
+            "reason": f"adaptive 臂执行失败：{exc}",
+        }
     if not graphCases:
         report["arms"]["graph"] = {
             "arm": "graph",
@@ -405,4 +612,7 @@ def runMultihopEval(
             now=now,
         )
     report["arms"]["oracle"] = evaluateOracleArm(dataset, k=k)
+    report["adaptive_delta"] = _adaptiveDelta(
+        report["arms"]["memory"], report["arms"]["memory_adaptive"],
+    )
     return report

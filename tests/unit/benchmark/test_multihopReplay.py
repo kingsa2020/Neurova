@@ -190,15 +190,22 @@ def test_graphFactWalkerArmReturnsTwoSupportFacts(tmp_path):
         store.close()
 
 
-def test_adaptiveArmReportedAsNotWired(tmp_path):
-    """adaptive 臂（B）未接线时诚实标注，不产出伪读数；图臂无用例时明确跳过。"""
+def test_adaptiveArmIsWiredAndReportsDelta(tmp_path):
+    """adaptive 臂（B）走真实 `_adaptive_second_retrieval` + 确定性 planner。"""
     report = runMultihopEval(_frozenFixture(tmp_path), str(tmp_path / "stub.db"), k=5)
 
     adaptive = report["arms"]["memory_adaptive"]
-    assert adaptive["status"] == "not_wired"
-    assert adaptive["metrics"] is None
-    assert adaptive["reason"].strip()
-    assert report["adaptive_delta"] is None
+    assert adaptive["status"] == "ok", adaptive
+    assert adaptive["metrics"] is not None
+    assert adaptive["metrics"]["n"] >= 1
+    assert adaptive["triggered"] >= 1
+    assert adaptive["llm"] == "deterministic-planner"
+    assert adaptive["forced_trigger"] is True
+
+    delta = report["adaptive_delta"]
+    assert delta is not None
+    assert set(delta) == {"hit_at_k", "mrr", "support_coverage"}
+    assert all(isinstance(value, float) for value in delta.values())
 
     graph = report["arms"]["graph"]
     assert graph["status"] == "skipped_no_graph_cases"
