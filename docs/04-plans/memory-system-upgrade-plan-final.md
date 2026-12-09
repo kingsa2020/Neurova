@@ -1,5 +1,11 @@
 # Neurova 记忆系统升级计划（最终版）
 
+> **借名说明（2026-12-09）**：本文标题中的“MeMo”是 2026-06 的借名；五个模块
+> 是通用记忆栈重构，与 `arXiv:2605.15156` 的 EM/MEM、反思 QA、多轮协议
+> **不是同一机制**。论文启发的新计划见
+> [`2026-12-09-memory-compilation-and-multihop-eval-plan.md`](2026-12-09-memory-compilation-and-multihop-eval-plan.md) §1。
+> 外部研究仅作背景，不可作事实源。
+
 ## 项目概述
 
 基于 MeMo 论文和 NeRF 架构，结合 Neurova 现有记忆系统，实施 5 个深度模块化改进。

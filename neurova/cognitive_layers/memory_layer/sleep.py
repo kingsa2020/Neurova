@@ -1010,7 +1010,7 @@ class SleepConsolidation(StateValuesStore):
 
                     # C3（超越计划批次三）：常驻答案刷新挂睡眠尾——整理落定
                     # 后从 change_or_new 记忆确定性固化（门控
-                    # NEUROVA_STANDING_ANSWERS 默认 off；fail-soft）
+                    # NEUROVA_STANDING_ANSWERS 默认 on；fail-soft）
                     try:
                         from neurova.cognitive_layers.memory_layer.standing_answers import (
                             refreshStandingAnswers,

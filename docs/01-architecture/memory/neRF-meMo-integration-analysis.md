@@ -4,6 +4,11 @@
 > **创建日期**: 2026-06-12  
 > **基于**: Neurova现有NeRF架构 + MeMo论文思想
 
+> **历史设计（2026-06-12）**：本文是通用记忆栈/自动训练设计，**不是**
+> `arXiv:2605.15156` 的方法拆解；论文机制（EM/MEM、反思 QA、多轮协议）见
+> [`2026-12-09-memory-compilation-and-multihop-eval-plan.md`](../../04-plans/2026-12-09-memory-compilation-and-multihop-eval-plan.md) §1。
+> 外部研究仅作背景，不可作事实源。
+
 ## 1. 现有NeRF架构分析
 
 ### 1.1 核心算法

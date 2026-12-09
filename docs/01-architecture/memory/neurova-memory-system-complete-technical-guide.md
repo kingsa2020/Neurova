@@ -2,8 +2,15 @@
 
 > **版本**: v2.0  
 > **创建日期**: 2026-06-12  
-> **状态**: 生产就绪  
+> **状态**: 历史设计（非现役架构；现役以 [retrieval-spine.md](retrieval-spine.md) 为准）  
 > **基于**: MeMo论文 + 现有Neurova架构 + 自动训练系统
+
+> **历史设计（2026-06-12；非现役架构）**：本文把 MeMo 写成 QueryEncoder/
+> MemoryRetriever/FusionNetwork 的神经检索栈，**不是** `arXiv:2605.15156`
+> 的方法拆解；这些类在 `neurova/` 无实现。现役架构以
+> [retrieval-spine.md](retrieval-spine.md) 为准；论文机制见
+> [记忆编译计划](../../04-plans/2026-12-09-memory-compilation-and-multihop-eval-plan.md) §1。
+> 外部研究仅作背景，不可作事实源。
 
 ## 1. 系统架构
 
