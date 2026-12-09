@@ -208,8 +208,26 @@ def test_adaptiveArmIsWiredAndReportsDelta(tmp_path):
     assert all(isinstance(value, float) for value in delta.values())
 
     graph = report["arms"]["graph"]
-    assert graph["status"] == "skipped_no_graph_cases"
-    assert graph["metrics"] is None
+    assert graph["status"] in ("ok", "skipped_no_graph_cases")
+    if graph["status"] == "ok":
+        assert graph["metrics"]["n"] >= 1
 
     assert report["arms"]["oracle"]["status"] == "ok"
     assert set(report["arms"]) == {"memory", "memory_adaptive", "graph", "oracle"}
+
+
+def test_graphArmAutoBuildsFromDatasetChain(tmp_path):
+    """C 臂自动构图：dataset 带 graph_triples + 链题 support_fact_keys 时，
+    无需调用方手工给 fact id，自动种子并走查。"""
+    dataset = generate_items(
+        items=_crossEntries(), sample_n=10, mode="cross_entry", rng_seed=11
+    )["dataset"]
+    assert dataset.get("graph_triples"), "出题器应产出 graph_triples"
+    assert any(item.get("support_fact_keys") for item in dataset["items"]), "应至少有一道接力链题"
+
+    report = runMultihopEval(dataset, str(tmp_path / "auto.db"), k=8)
+    graph = report["arms"]["graph"]
+    assert report["graph_auto_built"] is True
+    assert graph["status"] == "ok", graph
+    assert graph["metrics"]["n"] >= 1
+    assert any(row["support_found"] >= 1 for row in graph["per_query"])

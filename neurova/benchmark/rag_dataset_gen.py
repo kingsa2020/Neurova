@@ -487,6 +487,21 @@ def _generateCrossEntryItems(
         }
 
     candidates = _crossEntryCandidates(facts)
+    # 图臂自动种子：把抽取到的事实去重后带进 dataset，供 multihop_eval
+    # 自动建 knowledge_facts；没有这一步，C 臂永远要求调用方手工给 fact id。
+    graphTriples: List[Dict[str, str]] = []
+    seenTriples = set()
+    for fact in facts:
+        key = (fact["subject"], fact["attribute"], fact["value"])
+        if key in seenTriples:
+            continue
+        seenTriples.add(key)
+        graphTriples.append({
+            "subject": fact["subject"],
+            "attribute": fact["attribute"],
+            "value": fact["value"],
+            "content": f"{fact['subject']} 的 {fact['attribute']} 是 {fact['value']}",
+        })
     rng = random.Random(rng_seed)
     rng.shuffle(candidates)
     attempted = candidates[: max(0, int(sample_n))]
@@ -511,13 +526,20 @@ def _generateCrossEntryItems(
                 query = polished
             else:
                 llmFallback += 1
-        outItems.append({
+        item = {
             "query": query,
             "support_chunk_ids": list(candidate["support_chunk_ids"]),
             "decoy_chunk_ids": decoyChunks,
             "category": MULTIHOP_CATEGORY,
             "source": CROSS_ENTRY_SOURCE,
-        })
+        }
+        if candidate["kind"] == "converging_chain":
+            # 只有接力链题天然是两跳；图臂只吃这类，其他题型不硬塞
+            item["support_fact_keys"] = [
+                [fact["subject"], fact["attribute"], fact["value"]]
+                for fact in candidate["facts"]
+            ]
+        outItems.append(item)
 
     return {
         "mode": CROSS_ENTRY_MODE,
@@ -542,6 +564,7 @@ def _generateCrossEntryItems(
                 }
                 for record in records
             ],
+            "graph_triples": graphTriples[:500],
             "items": outItems,
         },
     }

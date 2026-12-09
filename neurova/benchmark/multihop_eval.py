@@ -512,6 +512,32 @@ def seedGraphFacts(
     return factIds
 
 
+def buildGraphCasesFromDataset(
+    dataset: Dict[str, Any], factIds: Dict[tuple, str],
+) -> List[Dict[str, Any]]:
+    """把出题器产出的 `support_fact_keys` 映射成图臂需要的 fact id 用例。
+
+    只有接力链题带 `support_fact_keys`；映射后不足 2 个 fact 的题跳过，
+    不硬塞单跳题进图臂。
+    """
+    cases: List[Dict[str, Any]] = []
+    for item in _itemsOf(dataset):
+        keys = item.get("support_fact_keys") or []
+        support: List[str] = []
+        for key in keys:
+            if not isinstance(key, (list, tuple)) or len(key) != 3:
+                continue
+            factId = factIds.get(tuple(str(part) for part in key))
+            if factId and str(factId) not in support:
+                support.append(str(factId))
+        if len(support) >= 2:
+            cases.append({
+                "query": str(item.get("query") or ""),
+                "support_fact_ids": support,
+            })
+    return cases
+
+
 def evaluateGraphArm(
     store: Any,
     cases: Sequence[Dict[str, Any]],
@@ -560,9 +586,15 @@ def runMultihopEval(
     graphCases: Optional[Sequence[Dict[str, Any]]] = None,
     graphAgentId: Optional[str] = None,
     graphTenantId: str = "default",
+    graphDbPath: Optional[str] = None,
     now: Optional[datetime] = None,
 ) -> Dict[str, Any]:
-    """四臂评测总入口：A 记忆侧 / B adaptive（未接线如实标注）/ C 图 / D 上限。"""
+    """四臂评测总入口：A 记忆侧 / B adaptive / C 图（可自动构图）/ D 上限。
+
+    C 臂优先用调用方给的 `graphStore`/`graphCases`；未给时若 dataset 带
+    `graph_triples`，自动种入 knowledge_facts 并把接力链题的 `support_fact_keys`
+    映射成 fact id 用例。自动构图失败/无链题时 skipped，不产伪零分。
+    """
     items = _itemsOf(dataset)
     report: Dict[str, Any] = {
         "n_items": len(items),
@@ -583,6 +615,24 @@ def runMultihopEval(
             "per_query": [],
             "reason": f"adaptive 臂执行失败：{exc}",
         }
+    graphAutoBuilt = False
+    autoGraphStore = None
+    if not graphCases:
+        triples = _datasetOf(dataset).get("graph_triples") or []
+        if triples:
+            from neurova.knowledge.foundation.knowledge_facts import KnowledgeFactStore
+
+            autoGraphStore = KnowledgeFactStore(str(graphDbPath or f"{dbPath}.graph"))
+            factIds = seedGraphFacts(
+                autoGraphStore,
+                triples,
+                agentId=graphAgentId or "multihop-graph",
+                tenantId=graphTenantId or "default",
+                recordedAt=(now or datetime.now(timezone.utc)).isoformat(),
+            )
+            graphCases = buildGraphCasesFromDataset(dataset, factIds)
+            graphStore = autoGraphStore
+            graphAutoBuilt = bool(graphCases)
     if not graphCases:
         report["arms"]["graph"] = {
             "arm": "graph",
@@ -591,7 +641,7 @@ def runMultihopEval(
             "per_query": [],
             "reason": (
                 "图臂需要显式的两跳链用例（support 为 fact id）；"
-                "未提供 graphCases 时不产出伪零分"
+                "未提供 graphCases 且 dataset 无可自动构图的两跳链时不产出伪零分"
             ),
         }
     elif graphStore is None:
@@ -611,6 +661,12 @@ def runMultihopEval(
             tenantId=graphTenantId,
             now=now,
         )
+    if autoGraphStore is not None:
+        try:
+            autoGraphStore.close()
+        except Exception:  # noqa: BLE001 - 关闭失败不影响读数
+            pass
+    report["graph_auto_built"] = graphAutoBuilt
     report["arms"]["oracle"] = evaluateOracleArm(dataset, k=k)
     report["adaptive_delta"] = _adaptiveDelta(
         report["arms"]["memory"], report["arms"]["memory_adaptive"],
