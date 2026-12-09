@@ -1,6 +1,6 @@
 # 记忆编译与多跳检索评测实施计划（2026-12-09）
 
-> **状态**：备稿（D0 可立即执行；M1–M3 待拍板排期；M4/M5 为条件卡，未拍板不实施）
+> **状态**：D0/M1/M2/M3 已实施（2026-12-09；M2 B 臂 `not_wired` 留存）；M4/M5 为条件卡，未拍板不实施
 > **对象**：记忆写入侧的"反思质检"、记忆读侧的常驻答案合成、多跳检索的可复现评测
 > **依据**：外部研究背景（arXiv:2605.15156，仅作背景，**不可作事实源**）＋ 2026-12-09 本仓工作树现场核验
 > **纪律**：`AGENTS.md` §1 修复教义、§2 协作红线、§4 测试纪律、§5 提交纪律；每卡先红后绿、A/B 零新增、live-verify 自证
@@ -834,15 +834,39 @@ grep -n "默认 off\|默认 on" neurova/cognitive_layers/memory_layer/sleep.py \
 
 | 卡 | 状态 | 提交 | 红/绿证据 | live-verify | 净 LOC |
 |---|---|---|---|---|---|
-| D0 | 未开始 | | | | |
-| M1 | 未开始 | | | | |
-| M2 | 未开始 | | | | |
-| M3 | 未开始 | | | | |
-| M4 | 条件 | | | | |
-| M5 | 条件 | | | | |
+| 计划 | 已入库 | `e11c5672b` | N/A（文档立项）；docs 守卫 48 passed | N/A | 文档不计 |
+| D0 | 已实施 | `80f44f388` | 守卫 4 failed→4 passed；docs 守卫 48 passed | N/A（docs-only） | 生产 +1/−1（注释） |
+| M1 | 已实施 | `5440edd4b` | 6 failed/1 passed→7 passed；既有 distiller 53/53；A/B 53 vs 53 | 隔离数据根 + 真 pending/admission/MemoryManager：代词候选→“张三喜欢方案X”→confirm→recall 命中 | +117/−0 |
+| M2 | 已实施（B 臂 `not_wired`） | `8403a635f` | ModuleNotFoundError/4 failed→10 passed；benchmark 全域 157 passed | 库级 A/C/D（真 MemoryManager+NeurovaRecallEngine / 真 KnowledgeFactStore+GraphFactWalker / oracle）；HTTP 未跑 | +836/−10 |
+| M3 | 已实施 | `e500c0096` | 8 errors→10 passed；A/B 97 vs 97 | 隔离数据根 + 真 SleepConsolidation.start_sleep：成品答案/basedOn/C4 反撤回 | +197/−10 |
+| case-first | 已补 | `797d35da4` | 首跑 1 failed（“这个”指代词）→4 passed | N/A（判据单测，零模型） | +102/−0（评测案例资产） |
+| M4 | 条件未实施 | — | — | — | — |
+| M5 | 条件未实施 | — | — | — | — |
 
 > 每卡完成后按本仓提交纪律回填：红灯原文、绿灯原文、live-verify 命令与输出、
 > 净 LOC 与去向；A/B 失败集合逐行比对结果。
+
+### 10.1 残余与移交（不静默遗留）
+
+1. **M2 B 臂（adaptive on）未接线**：实现住在
+   `ChatPipeline._adaptive_second_retrieval`（依赖 Agent LLM 与
+   `memory_retrieval_chain`）。本卡不改 `chat_retrieval.py`、不造第二套自适应，
+   `multihop_eval` 如实返回 `status="not_wired"`。未接线前 adaptive 收益不可判定。
+2. **M2 C 臂需显式两跳链 fact id**：`GraphFactWalker` 只回 hop≥2 的叶子事实，
+   生成器不产 `knowledge_facts`；自动串联不在本卡。未提供 `graphCases` 时臂
+   `skipped`，不产伪零分。
+3. **M2 产品侧入口未接**：`/rag-datasets/generate` 未传 `mode`；`multihop_eval`
+   无 CLI/端点，读数不进入现有 benchmark 报表。跨条目题目前只能 Python 调用。
+4. **M2 HTTP live-verify 未跑**：本卡未改生产端点/默认值；库级 A/C/D 已验，
+   不宣称 9527 HTTP 活验。
+5. **M1/M3 case-first chronology 偏离**：两张卡先提交 prompt、后补
+   `797d35da4` 的 EvalCase 与红绿自检；偏离已登记，自检证明旧文本红、新文本绿。
+6. **M3 合成门控默认 off**：翻默认需睡眠窗口的真实成本/质量读数另批；当前
+   未测真模型成本。
+7. **M1 `full` 档重写成本未实测**：每失败候选一次调用，受 `_maxCandidates`
+   与 30s 超时约束；真实 provider 的 token/延迟未进本批读数。
+8. **Plan §11 分值为实施前投影**：同卡同锚点复评前，不得把投影当实测读数；
+   M2 的测量价值也不等于能力分已上涨。
 
 ---
 
