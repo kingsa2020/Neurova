@@ -3,8 +3,9 @@
 
 经济学（对照批 mental model 形态）：对稳定问题一次合成、之后读库——
 读取路径是**纯 DB read**（零检索、零 LLM），injector 命中时短路实时检索。
-首版答案正文来自确定性固化（refresh 从 change_or_new 记忆固化证据清单
-形态），LLM 合成留给 W1 抽取档/后续卡——本模块不引入任何模型调用。
+首版答案正文来自确定性固化（refresh 从 change_or_new 记忆固化证据清单）；
+M3 起可选离线合成（门控 ``NEUROVA_STANDING_ANSWER_SYNTH`` 默认 off）——
+只走睡眠窗口，读路径仍为零 LLM/零检索。
 
 隔离（本卡最高风险，逐条落实）：
 - 主键五元组 (agent_id, neuser_id, user_id, chat_scope, question_signature)——作用域
@@ -21,9 +22,10 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import sqlite3
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from neurova.core.logger import get_logger
 
@@ -34,6 +36,36 @@ STANDING_GATE_ENV = "NEUROVA_STANDING_ANSWERS"
 
 #: 刷新的候选行数上限（有界）
 REFRESH_MAX_MEMORIES = 200
+
+#: M3 合成门控（默认 off；与读门控分离，先观察再翻默认）
+SYNTH_GATE_ENV = "NEUROVA_STANDING_ANSWER_SYNTH"
+
+#: 合成最少证据行数（单行证据没有"合成"价值，直接确定性固化）
+SYNTH_MIN_EVIDENCE = 2
+
+#: 合成答案长度下限/上限（有界，防模型跑飞）
+SYNTH_MIN_ANSWER_CHARS = 10
+SYNTH_MAX_ANSWER_CHARS = 500
+
+#: 每睡眠周期最多合成的组数（成本上限）
+SYNTH_MAX_GROUPS_PER_CYCLE = 20
+
+#: 指代/指示词（合成答案必须自包含；与 M1 写入侧同一口径的读侧闸）
+_DEICTIC_TERMS = (
+    "他", "她", "它", "这个", "那个", "该", "其",
+    "上述", "前者", "后者", "这里", "那里",
+)
+
+#: 合成门控进程态覆盖（测试用；生产走 env）
+_SYNTH_GATE_OVERRIDE: Optional[bool] = None
+
+#: 合成计数（进程内快照；不新增指标基础设施）
+_SYNTH_COUNTERS: Dict[str, int] = {
+    "written": 0,
+    "rejected": 0,
+    "fallback": 0,
+    "failed": 0,
+}
 
 #: 门控进程态覆盖（测试用；生产走 env）
 _GATE_OVERRIDE: Optional[bool] = None
@@ -50,6 +82,49 @@ def standingGateEnabled() -> bool:
         return _GATE_OVERRIDE
     raw = (os.environ.get(STANDING_GATE_ENV) or "on").strip().lower()
     return raw not in ("0", "false", "off", "no")
+
+
+def setSynthesisGate(enabled: Optional[bool]) -> None:
+    """合成门控进程态覆盖（测试专用；None=回落 env 判定）。"""
+    global _SYNTH_GATE_OVERRIDE
+    _SYNTH_GATE_OVERRIDE = enabled
+
+
+def standingSynthesisEnabled() -> bool:
+    """M3 合成门控：默认 off；显式 1/true/yes/on 才开。"""
+    if _SYNTH_GATE_OVERRIDE is not None:
+        return _SYNTH_GATE_OVERRIDE
+    raw = (os.environ.get(SYNTH_GATE_ENV) or "off").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
+def synthesisCounters() -> Dict[str, int]:
+    """合成计数快照（测试/运维读面）。"""
+    return dict(_SYNTH_COUNTERS)
+
+
+def resetSynthesisCounters() -> None:
+    """清零计数（测试专用）。"""
+    for key in _SYNTH_COUNTERS:
+        _SYNTH_COUNTERS[key] = 0
+
+
+def resolveSynthesisLlmFn(
+    provider: Optional[Callable[[], Any]],
+) -> Optional[Callable[[str], str]]:
+    """M3：从睡眠 LLM provider 解析同步合成函数（两处睡眠路径共用单源）。
+
+    门控关/provider 缺席/桥接失败一律返回 None——调用方保留确定性基线。
+    """
+    if not standingSynthesisEnabled() or provider is None:
+        return None
+    try:
+        from neurova.cognitive_layers.memory_layer.sleep_induction import buildSyncLlmFn
+
+        return buildSyncLlmFn(provider())
+    except Exception as exc:  # noqa: BLE001 - 桥接失败不阻断睡眠
+        logger.warning("常驻答案合成 LLM 桥接失败（保留基线）: %s", exc)
+        return None
 
 
 def questionSignature(question: str) -> str:
@@ -217,15 +292,97 @@ def _retractionSuffix(retracted: List[Dict[str, str]]) -> str:
     )
 
 
+def _parseSynthesisJson(text: str) -> Optional[Dict[str, Any]]:
+    """从 LLM 输出解析首个 JSON 对象（剥代码围栏）；畸形返回 None。"""
+    cleaned = re.sub(r"```(?:json)?|```", "", text or "")
+    start = cleaned.find("{")
+    end = cleaned.rfind("}")
+    if start < 0 or end <= start:
+        return None
+    try:
+        value = json.loads(cleaned[start : end + 1])
+    except Exception:  # noqa: BLE001 - LLM 输出不可信
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _hasDeictic(text: str) -> bool:
+    """答案里出现指代/指示词即判不自包含。"""
+    return any(term in (text or "") for term in _DEICTIC_TERMS)
+
+
+def synthesizeStandingAnswer(
+    topic: str,
+    evidence: List[Any],
+    llmFn: Callable[[str], str],
+) -> Optional[Tuple[str, List[str]]]:
+    """用同作用域证据合成一条常驻答案；失败返回 None（调用方保留基线）。
+
+    证据约束：answer 只允许来自 evidence；used_ids 必须是 evidence id 的
+    子集；答案不得含指代词、长度有界。任何一条不满足都拒绝。
+    """
+    evidenceIds = [
+        str(getattr(mem, "id", "") or "")
+        for mem in evidence
+        if str(getattr(mem, "id", "") or "")
+    ]
+    if len(evidenceIds) < SYNTH_MIN_EVIDENCE:
+        return None
+    lines = "\n".join(
+        f"- [{str(getattr(mem, 'id', '') or '')}] "
+        f"{(getattr(mem, 'content', '') or '').strip()}"
+        for mem in evidence[:8]
+    )
+    prompt = (
+        "你是记忆编译器。只使用下面的证据行合成一条常驻答案，不得新增证据外信息。\n"
+        "要求：答案自包含、不得使用代词/指示词（他/她/它/这个/那个/该/其等）；"
+        f"长度 {SYNTH_MIN_ANSWER_CHARS}–{SYNTH_MAX_ANSWER_CHARS} 字。\n"
+        '只输出 JSON：{"answer": "……", "used_ids": ["证据 id", "……"]}。\n'
+        f"主题：{topic}\n证据：\n{lines}"
+    )
+    try:
+        raw = llmFn(prompt)
+    except Exception as exc:  # noqa: BLE001 - 合成失败不阻断睡眠
+        _SYNTH_COUNTERS["failed"] += 1
+        logger.warning("常驻答案合成失败（保留基线）: %s", exc)
+        return None
+    parsed = _parseSynthesisJson(raw)
+    if not parsed:
+        _SYNTH_COUNTERS["rejected"] += 1
+        return None
+    answer = str(parsed.get("answer") or "").strip()
+    usedRaw = parsed.get("used_ids") or []
+    if not isinstance(usedRaw, list):
+        _SYNTH_COUNTERS["rejected"] += 1
+        return None
+    usedIds = [str(item) for item in usedRaw if str(item)]
+    if (
+        not answer
+        or len(answer) < SYNTH_MIN_ANSWER_CHARS
+        or len(answer) > SYNTH_MAX_ANSWER_CHARS
+        or _hasDeictic(answer)
+        or not usedIds
+        or any(item not in evidenceIds for item in usedIds)
+    ):
+        _SYNTH_COUNTERS["rejected"] += 1
+        return None
+    return answer, usedIds
+
+
 def refreshStandingAnswers(
-    manager: Any, now: Optional[datetime] = None, *, chat_scope: str = "direct",
+    manager: Any,
+    now: Optional[datetime] = None,
+    *,
+    chat_scope: str = "direct",
+    llmFn: Optional[Callable[[str], str]] = None,
 ) -> int:
-    """睡眠尾刷新：从本作用域 change_or_new 记忆确定性固化常驻答案。
+    """睡眠尾刷新：从本作用域 change_or_new 记忆固化常驻答案。
 
     首版形态：把候选行（triage=change_or_new 且有内容）按主题词归组，每组
     固化一条常驻答案（question=主题词签名、answer=证据行内容清单、basedOn
-    =源行 id——**basedOn 必须指向本作用域真实源行**）。答案正文的 LLM 合成
-    留给 W1 抽取档。返回写下的行数。
+    =源行 id——**basedOn 必须指向本作用域真实源行**）。M3 起，若合成门控开
+    且注入 llmFn，每组先尝试带证据约束的合成；合成失败/被拒保留确定性基线。
+    返回写下的主题列表。
     """
     scope = _scope(manager, chat_scope)
     conn = _persist_conn(manager)
@@ -245,12 +402,26 @@ def refreshStandingAnswers(
         topic = _topicOf(content)
         if topic:
             by_topic.setdefault(topic, []).append(mem)
+    synthesize = standingSynthesisEnabled() and llmFn is not None
+    synthGroups = 0
     written: List[str] = []
     for topic, members in by_topic.items():
         evidence_ids = [getattr(m, "id", "") for m in members[:8]]
         answer = "；".join(
             (getattr(m, "content", "") or "").strip() for m in members[:4]
         )
+        if (
+            synthesize
+            and len(members) >= SYNTH_MIN_EVIDENCE
+            and synthGroups < SYNTH_MAX_GROUPS_PER_CYCLE
+        ):
+            synthGroups += 1
+            synthesized = synthesizeStandingAnswer(topic, members, llmFn)
+            if synthesized is not None:
+                answer, evidence_ids = synthesized
+                _SYNTH_COUNTERS["written"] += 1
+            else:
+                _SYNTH_COUNTERS["fallback"] += 1
         if upsertStandingAnswer(
             manager, topic, answer, evidence_ids, now=now, chat_scope=chat_scope,
         ):

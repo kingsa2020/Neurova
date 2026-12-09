@@ -396,12 +396,22 @@ class IdleTimeTracker(BaseModule):
                     try:
                         from neurova.cognitive_layers.memory_layer.standing_answers import (
                             refreshStandingAnswers,
+                            resolveSynthesisLlmFn,
                             standingGateEnabled,
                         )
 
                         if standingGateEnabled():
+                            provider = getattr(
+                                self._sleep_consolidation,
+                                "_induction_llm_provider",
+                                None,
+                            )
+                            llmFn = resolveSynthesisLlmFn(provider)
+                            refreshKwargs = {"chat_scope": str(chat_scope or "direct")}
+                            if llmFn is not None:
+                                refreshKwargs["llmFn"] = llmFn
                             refreshed = refreshStandingAnswers(
-                                self._memory_manager, chat_scope=str(chat_scope or "direct"),
+                                self._memory_manager, **refreshKwargs
                             )
                             if refreshed:
                                 self.log_info(f"常驻答案随 idle 巩固刷新: {len(refreshed)} 条")

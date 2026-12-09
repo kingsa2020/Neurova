@@ -1014,15 +1014,21 @@ class SleepConsolidation(StateValuesStore):
                     try:
                         from neurova.cognitive_layers.memory_layer.standing_answers import (
                             refreshStandingAnswers,
+                            resolveSynthesisLlmFn,
                             standingGateEnabled,
                         )
 
                         from neurova.core.turn_context import get_turn_chat_scope
 
                         if standingGateEnabled():
+                            llmFn = resolveSynthesisLlmFn(self._induction_llm_provider)
+                            refreshKwargs = {
+                                "chat_scope": str(get_turn_chat_scope() or "direct"),
+                            }
+                            if llmFn is not None:
+                                refreshKwargs["llmFn"] = llmFn
                             refreshed = refreshStandingAnswers(
-                                self.memory_manager,
-                                chat_scope=str(get_turn_chat_scope() or "direct"),
+                                self.memory_manager, **refreshKwargs
                             )
                             if refreshed:
                                 logger.info("常驻答案随睡眠刷新: %d 条", len(refreshed))
