@@ -613,10 +613,11 @@ class RagDatasetCreateRequest(BaseModel):
 
 
 class RagGenerateRequest(BaseModel):
-    sample_n: int = Field(10, ge=1, le=200, description="采样锚块数")
-    neighbors: int = Field(1, ge=0, le=10, description="同条目邻居窗口")
+    sample_n: int = Field(10, ge=1, le=200, description="采样锚块数/最多产出题数")
+    neighbors: int = Field(1, ge=0, le=10, description="同条目邻居窗口（single）")
     agent_id: str = "default"
     save_as_dataset: bool = False
+    mode: str = Field("single", description="single（默认）或 cross_entry（M2 跨条目多跳）")
 
 
 class RagEvaluateRequest(BaseModel):
@@ -700,7 +701,10 @@ async def rag_datasets_generate(
 ):
     """自动出题（锚块=可见知识条目块，gold=`knowledge_id#chunk_index`）。
 
-    LLM 通道不可用时如实 503——拒绝伪造题目（simulated 诚实纪律）。
+    single：LLM 通道不可用时如实 503——拒绝伪造题目（simulated 诚实纪律）。
+    cross_entry（M2）：确定性模板路径不依赖 LLM，无模型也能出题；LLM 仅作
+    可选润色。cross_entry schema 与 RAG eval 数据集不同，save_as_dataset
+    显式拒绝（422），不静默写成不可评估的数据集。
     LLM 调用 N 次为秒级重活，to_thread 隔离不阻塞事件循环。
     """
     import asyncio as _asyncio
@@ -708,14 +712,31 @@ async def rag_datasets_generate(
     from neurova.benchmark.rag_dataset_gen import generate_items
     from neurova.knowledge.repository import get_knowledge_repository
 
+    mode = str(body.mode or "single").strip().lower()
+    if mode not in ("single", "cross_entry"):
+        raise HTTPException(
+            status_code=422,
+            detail=f"未知出题模式：{body.mode!r}（支持 single/cross_entry）",
+        )
+    if body.save_as_dataset and mode == "cross_entry":
+        raise HTTPException(
+            status_code=422,
+            detail="cross_entry 数据集暂不支持保存为 RAG eval 数据集（schema 不同）",
+        )
+
     llm_fn = _rag_llm_fn(body.agent_id)
-    if llm_fn is None:
+    if llm_fn is None and mode != "cross_entry":
         raise HTTPException(status_code=503, detail="LLM 通道不可用（无已配置模型），自动出题拒绝伪造")
 
     repo = get_knowledge_repository()
     items = repo.visible_items(current_user, scope="all", agent_id=body.agent_id)
     result = await _asyncio.to_thread(
-        generate_items, items, body.sample_n, body.neighbors, llm_fn
+        generate_items,
+        items,
+        sample_n=body.sample_n,
+        neighbors=body.neighbors,
+        llm_fn=llm_fn,
+        mode=mode,
     )
     if result.get("error"):
         raise HTTPException(status_code=422, detail=result["error"])

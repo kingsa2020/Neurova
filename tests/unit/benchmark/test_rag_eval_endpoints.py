@@ -93,3 +93,61 @@ def test_generate_endpoint_with_fake_llm(client, monkeypatch):
     data = r.json()["data"]
     assert data["generated"] == 2
     assert all("#" in c for row in data["dataset"]["items"] for c in row["gold_chunk_ids"])
+
+
+def test_generate_cross_entry_without_llm_uses_template(client, monkeypatch):
+    """cross_entry 模板路径不依赖 LLM；无模型时也应出题，而不是 503。"""
+    monkeypatch.setattr(bm, "_rag_llm_fn", lambda agent_id: None)
+
+    class _Repo:
+        def visible_items(self, user, scope="all", agent_id=None, **kw):
+            return [
+                {"knowledge_id": "k1", "title": "台账", "chunks": [
+                    {"content": "项目甲 的 负责人 是 张三"},
+                    {"content": "项目甲 的 预算 是 50 万"},
+                ]},
+                {"knowledge_id": "k2", "title": "台账", "chunks": [
+                    {"content": "项目乙 的 负责人 是 李四"},
+                    {"content": "项目乙 的 预算 是 80 万"},
+                ]},
+                {"knowledge_id": "k3", "title": "人事", "chunks": [
+                    {"content": "张三 的 城市 是 上海"},
+                    {"content": "张三 的 职位 是 架构师"},
+                ]},
+            ]
+
+    import neurova.knowledge.repository as repo_mod
+    monkeypatch.setattr(repo_mod, "get_knowledge_repository", lambda: _Repo())
+
+    r = client.post(
+        "/api/v1/benchmark/rag-datasets/generate",
+        json={"sample_n": 3, "mode": "cross_entry"},
+    )
+    assert r.status_code == 200, r.text
+    data = r.json()["data"]
+    assert data["mode"] == "cross_entry"
+    assert data["generated"] >= 1
+    for row in data["dataset"]["items"]:
+        assert len(row["support_chunk_ids"]) >= 2
+        assert len(row["decoy_chunk_ids"]) >= 2
+        assert row["category"] == "multi_hop"
+
+
+def test_generate_cross_entry_save_as_dataset_is_422(client, monkeypatch):
+    """cross_entry schema 与 RAG eval 数据集不同，保存必须诚实拒绝。"""
+    monkeypatch.setattr(bm, "_rag_llm_fn", lambda agent_id: None)
+    r = client.post(
+        "/api/v1/benchmark/rag-datasets/generate",
+        json={"sample_n": 2, "mode": "cross_entry", "save_as_dataset": True},
+    )
+    assert r.status_code == 422
+    assert "cross_entry" in r.json()["detail"]
+
+
+def test_generate_unknown_mode_is_422(client, monkeypatch):
+    monkeypatch.setattr(bm, "_rag_llm_fn", lambda agent_id: None)
+    r = client.post(
+        "/api/v1/benchmark/rag-datasets/generate",
+        json={"sample_n": 2, "mode": "bogus"},
+    )
+    assert r.status_code == 422
