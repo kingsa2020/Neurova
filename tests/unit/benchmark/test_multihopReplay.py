@@ -231,3 +231,6 @@ def test_graphArmAutoBuildsFromDatasetChain(tmp_path):
     assert graph["status"] == "ok", graph
     assert graph["metrics"]["n"] >= 1
     assert any(row["support_found"] >= 1 for row in graph["per_query"])
+    # 叶子支持集对齐后，链条题应能真正覆盖（此前把中间跳也算 support → 恒 0）
+    assert any(row["support_coverage"] for row in graph["per_query"])
+    assert graph["metrics"]["support_coverage"] > 0

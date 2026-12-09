@@ -517,24 +517,32 @@ def buildGraphCasesFromDataset(
 ) -> List[Dict[str, Any]]:
     """把出题器产出的 `support_fact_keys` 映射成图臂需要的 fact id 用例。
 
-    只有接力链题带 `support_fact_keys`；映射后不足 2 个 fact 的题跳过，
-    不硬塞单跳题进图臂。
+    只有接力链题带 `support_fact_keys`。图走查只回 hop≥2 的**叶子**事实；
+    链首/中间跳是路径不是答案，故 support 只取链尾叶子（否则 support 里混入
+    永远不可能被返回的中间跳，coverage 恒 0——2026-12-10 实测踩中）。
+    `path_fact_ids` 仅作诊断透出，不参与打分。
     """
     cases: List[Dict[str, Any]] = []
     for item in _itemsOf(dataset):
-        keys = item.get("support_fact_keys") or []
-        support: List[str] = []
+        keys = [
+            key for key in (item.get("support_fact_keys") or [])
+            if isinstance(key, (list, tuple)) and len(key) == 3
+        ]
+        if len(keys) < 2:
+            continue
+        pathIds: List[str] = []
         for key in keys:
-            if not isinstance(key, (list, tuple)) or len(key) != 3:
-                continue
             factId = factIds.get(tuple(str(part) for part in key))
-            if factId and str(factId) not in support:
-                support.append(str(factId))
-        if len(support) >= 2:
-            cases.append({
-                "query": str(item.get("query") or ""),
-                "support_fact_ids": support,
-            })
+            if factId and str(factId) not in pathIds:
+                pathIds.append(str(factId))
+        leafId = factIds.get(tuple(str(part) for part in keys[-1]))
+        if not leafId:
+            continue
+        cases.append({
+            "query": str(item.get("query") or ""),
+            "support_fact_ids": [str(leafId)],
+            "path_fact_ids": pathIds,
+        })
     return cases
 
 
