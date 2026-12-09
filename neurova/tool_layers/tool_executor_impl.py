@@ -207,6 +207,7 @@ class ToolExecutor(
     # 注意：search/execute_code 是历史兼容别名，不可删除。
     _builtin_dispatch: Dict[str, str] = {
         "memory_search": "_execute_memory_search",
+        "memory_probe": "_execute_memory_probe",
         "graph_search": "_execute_graph_search",
         "recall_history": "_execute_recall_history",
         "recall_query": "_execute_recall_query",

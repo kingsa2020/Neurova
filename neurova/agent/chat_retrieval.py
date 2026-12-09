@@ -554,22 +554,15 @@ class ChatRetrievalMixin:
         return str(m)[:200]
 
     async def _decompose_query(self, query: str) -> List[str]:
-        """Query Planning：LLM 把复杂问题拆成 2-3 个可检索子问题；失败返回 []。"""
+        """Query Planning：LLM 把复杂问题拆成 2-3 个可检索子问题；失败返回 []。
+
+        单源：拆题 prompt 与解析住在 `neurova.agent.memory_probe.decomposeQuery`
+        （M4 tool-first 探针复用同一份）；此处只做委托，不复制第二份 prompt。
+        """
+        from neurova.agent.memory_probe import decomposeQuery
+
         llm = getattr(self._agent, "llm_client", None)
-        if llm is None:
-            return []
-        prompt = (
-            "把下面的用户问题拆解成 2-3 个可独立检索的子问题（保留关键实体与时间限定）。"
-            '输出严格的 JSON 数组，仅含子问题字符串，不要解释。例如：["子问题一", "子问题二"]\n'
-            "问题：" + query
-        )
-        try:
-            resp = await llm.chat([{"role": "user", "content": prompt}])
-            text = getattr(resp, "content", "") or ""
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("[ADAPTIVE_RAG] 子问题拆解失败: %s", exc)
-            return []
-        return _parse_sub_queries(text)
+        return await decomposeQuery(llm, query)
 
     async def _rewrite_query(self, query: str) -> str:
         """用 LLM 把原查询改写成更利于检索的形式；失败返回原查询。"""

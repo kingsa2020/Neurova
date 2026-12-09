@@ -431,6 +431,81 @@ class MemoryToolsMixin:
             logger.error("记忆搜索执行失败: %s", e)
             return {"error": f"记忆搜索执行失败: {str(e)}"}
 
+    async def _execute_memory_probe(self, params: Dict) -> Dict:
+        """M4：tool-first 多轮召回探针（只读，复用既有检索链单源）。
+
+        retrieve 优先取 agent 的 `chat_pipeline.memory_retrieval_chain`（与聊天
+        主链同源，作用域由链上各 adapter 收口，探针不自行扩域）；无链时诚实
+        退回 `memory_manager.recall`。拆题走 `decomposeQuery` 单源。
+        """
+        try:
+            question = str(params.get("question") or "").strip()
+            if not question:
+                return {"error": "缺少 question"}
+            maxRounds = params.get("max_rounds", 2)
+
+            pipeline = getattr(self._agent, "chat_pipeline", None)
+            chain = getattr(pipeline, "memory_retrieval_chain", None) if pipeline else None
+            llm = getattr(self._agent, "llm_client", None)
+
+            from neurova.agent.memory_probe import decomposeQuery, probeMemory
+
+            subQueries = await decomposeQuery(llm, question)
+
+            async def _retrieve(query: str, limit: int):
+                if chain is not None:
+                    from neurova.agent.memory_retrieval_chain import RetrievalContext
+
+                    result = await chain.retrieve(
+                        RetrievalContext(
+                            query=query,
+                            limit=limit,
+                            user_id=str(getattr(self._agent, "current_user_id", "") or ""),
+                            session_id=None,
+                            metadata={
+                                "agent_id": str(
+                                    getattr(self._agent, "agent_id", "") or "default"
+                                )
+                            },
+                        )
+                    )
+                    memories = getattr(result, "memories", None) or []
+                    return [
+                        {
+                            "memory_id": str(m.get("memory_id") or m.get("id") or ""),
+                            "content": str(m.get("content") or ""),
+                            "score": float(m.get("score") or 0.0),
+                            "metadata": m.get("metadata") or {},
+                        }
+                        for m in memories
+                    ]
+                memory_manager = getattr(self._agent, "memory_manager", None)
+                if memory_manager is None:
+                    memory_manager = self._get_fallback_memory_manager()
+                recalls = await asyncio.to_thread(
+                    memory_manager.recall, query=query, limit=limit,
+                )
+                return [
+                    {
+                        "memory_id": str(m.get("id") or ""),
+                        "content": str(m.get("content") or ""),
+                        "score": float(m.get("score") or 0.0),
+                        "metadata": m.get("metadata") or {},
+                    }
+                    for m in recalls
+                ]
+
+            outcome = await probeMemory(
+                question,
+                retrieve=_retrieve,
+                decompose=lambda q: subQueries,
+                maxRounds=maxRounds,
+            )
+            return {"success": outcome.get("status") != "error", **outcome}
+        except Exception as e:  # noqa: BLE001 - 工具失败如实回传，不静默空
+            logger.error("多跳召回探针执行失败: %s", e)
+            return {"error": f"多跳召回探针执行失败: {str(e)}"}
+
     async def _execute_graph_search(self, params: Dict) -> Dict:
         """执行知识图谱检索（graphiti 对照批 C4）：walk=多跳事实走查，
         global/drift=社区图检索。同步 SQLite 走查经 to_thread 下沉线程池，

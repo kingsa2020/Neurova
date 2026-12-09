@@ -118,6 +118,25 @@ BUILTIN_SCHEMAS: Dict[str, Dict] = {
             "required": ["query"],
         },
     },
+    "memory_probe": {
+        # 并行能力声明：只读多轮召回探针（复用既有检索链，无写作用域）。
+        "capability": {"readOnly": True, "concurrentSafe": True, "writeScopes": ("none",)},
+        "description": "【多跳召回探针】对复杂/跨条目问题做一次结构化探针：拆子问题 → 钉住唯一实体 → 围绕实体再检索，返回紧凑片段与记忆 id；命中多个实体候选时如实返回候选清单（不替你选），无结果时返回 memory_gap。【何时用】一个问题要合并多处记忆、或 memory_search 一次问不全时。【何时不用】单点事实用 memory_search；知识库条目用 knowledge_search；外部信息 web_search。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "question": {"type": "string", "description": "要回答的完整问题（保留实体与时间限定）"},
+                "max_rounds": {
+                    "type": "integer",
+                    "description": "探针轮次上限（1-2，默认 2；超出钳位）",
+                    "default": 2,
+                    "minimum": 1,
+                    "maximum": 2,
+                },
+            },
+            "required": ["question"],
+        },
+    },
     "graph_search": {
         # 并行能力声明：知识图谱只读走查（递归 CTE 只读，无写作用域）。
         "capability": {"readOnly": True, "concurrentSafe": True, "writeScopes": ("none",)},
