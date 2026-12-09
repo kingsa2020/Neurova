@@ -1668,7 +1668,7 @@ D-AH9=B（知识包立项，扩 domain pack——**须单独立项立项文档**
 
 ### 14.5 2026-12-05 进度复评与后续计划
 
-**总判（2026-12-07）**：计划内十一卡 + AH-11/13 附加卡已全部实施或按拍板处置——AH-1/1b/2/3/4a/4b/5 已实施；**AH-6 E1–E3、AH-9 P1–P4 已收官**（D-24 于 2026-12-06 翻默认 on）；**AH-11 K1 已冻结 v14 并完成 S1–S5**；**AH-13 v4 批 1–4 已实施**；**AH-7 受控虚拟语料复评后不立项、AH-8 不立项；AH-12 P0+P1 已实施（D-26 默认 off，第三历史向量集合 live-verify 通过）**；**受保护测试子集已正规登记（11 个文件，三片并集守卫 21 绿）**。计划内代码项已全部实施；仅余条件触发项（D-26 翻 on 需真语料占比≥5%、AH-7 复评需类型 spread 达标）与已裁定的 AH-11/13 破坏面（bulk 默认原子/skip 可选、enterprise 整批原子、a0 仅 has_state）；无未决代码项。
+**总判（2026-12-07）**：计划内十一卡 + AH-11/13 附加卡已全部实施或按拍板处置——AH-1/1b/2/3/4a/4b/5 已实施；**AH-6 E1–E3、AH-9 P1–P4 已收官**（D-24 于 2026-12-06 翻默认 on）；**AH-11 K1 已冻结 v14 并完成 S1–S5**；**AH-13 v4 批 1–4 已实施**；**AH-7 受控虚拟语料复评后不立项、AH-8 不立项；AH-12 P0+P1 已实施（D-26 于 2026-12-09 翻默认 on，第三历史向量集合 live-verify 通过）**；**受保护测试子集已正规登记（11 个文件，三片并集守卫 21 绿）**。计划内代码项已全部实施；仅余条件触发项（AH-7 复评需类型 spread 达标）与已裁定的 AH-11/13 破坏面（bulk 默认原子/skip 可选、enterprise 整批原子、a0 仅 has_state）；无未决代码项。
 
 **各卡状态（2026-12-07）**
 
@@ -1684,7 +1684,7 @@ D-AH9=B（知识包立项，扩 domain pack——**须单独立项立项文档**
 | AH-8 | ⛔ 不立项（A） | `96698a4ad` |
 | AH-10 | ✅（并入 P0） | `c6a35b4db` |
 | **AH-11（附加）** | ✅ K1 实施完毕（v14 冻结） | `8a087e1a8` v14；`948b54b29` 迁入 main（S1/S2/S3）；`6ec72d289` S4a；`4a779f10f` S4b；`403e6fb93` S5；真后端活验见 §14.6 |
-| AH-12（附加） | 🚧 P0+P1 已实施（D-26 默认 off） | P0=`09d451c45` 触发词/历史判据/历史锚点/指标；P1 第三历史向量集合/分片生命周期/vector 优先+SQL 回落/`vector_paths` 读数；5 类型虚拟 stale 每类 1.0；真语料 3474 条用户消息触发 15 条＝0.43%（<5% 门槛，维持 off）；见 `2026-12-07-reference-ah-ah12-temporal-query-rewrite-plan.md` |
+| AH-12（附加） | ✅ P0+P1 已实施（D-26 默认 on，2026-12-09） | P0=`09d451c45` 触发词/历史判据/历史锚点/指标；P1 第三历史向量集合/分片生命周期/vector 优先+SQL 回落/`vector_paths` 读数；5 类型虚拟 stale 每类 1.0；真语料 3474 条触发 15 条＝0.43%；模拟真实语料 400 条触发 32 条＝8% 后翻 on；见 `2026-12-07-reference-ah-ah12-temporal-query-rewrite-plan.md` |
 | AH-13（建议） | ✅ v4 批 1–4 已实施（v64/读面 `42e5b6b52`；计划创建/激活/reject/list/promote/adopt `8a127f96c`；TKG/subject 租户 `8a127f96c`） | K2：计划行载体/激活重校验/拒绝操作/tkg 读面口径；三轮三路评审后 v4；`2026-12-06-reference-ah-ah13-state-plan-activation-plan.md` §12–14 |
 
 **后续计划（按依赖排序）**
@@ -1693,7 +1693,7 @@ D-AH9=B（知识包立项，扩 domain pack——**须单独立项立项文档**
 2. **AH-6-B/AH-9-B 合并立项（v6 + AH-6 E1 已落地）**：2026-12-05 三轮独立评审（首轮 AH-6 P0×2/P1×8、AH-9 P0×3/P1×10；复评 P0×1/P1×9；终审 P0×1/P1×7）已全部返工进 v6；AH-6 E1 已实施 `36647beb3`（tenant_explicit、event external_key 判据、pack_import profile、v62 registry/contentDigest、v1/v2 硬拒矩阵、tenantMapping、factsDeduped 跳过、R5 补项）。AH-6 E1–E3 已收官（D-24 已翻默认 on）；AH-9 P1–P4 已全部落地（P4 D-25 三态/指标/dropScope `b2c1670be`）；P3 登记表因 v62 被三元组身份占用而顺延 v63。
 3. ✅ **AH-13 已实施（v4 批 1–4）**：v64 迁移/读面 `42e5b6b52`、计划创建/激活/reject/list/promote/adopt `8a127f96c`、TKG/subject 租户 `8a127f96c`；生产 9527 已运行 v64，详见 `2026-12-06-reference-ah-ah13-state-plan-activation-plan.md` §12–14。
 4. **AH-7 已关闭（2026-12-07）**：受控虚拟语料（N=2000/800）在固定 D-22 on、同查询风格下五类型逐项相同（spread=0），不立项；仅当真语料同风格分层跑出 max−min≥0.15 或顶/底比≥2 时再复评。
-   **AH-12（2026-12-07）**：P0 触发词/`historicalFactWhere`/历史锚点/指标；P1 第三 historical collection（D-26 非 off 构建、off 清分片）、vector 优先/ SQL 回落与 `vector_paths` 读数已实施，D-26 默认 off；5 类型×20 虚拟 stale 每类 1.0；真实后端 9533/graph_search 活体验证通过；真语料 3474 条用户消息触发 15 条＝0.43%（<5% 门槛，维持 off）。
+   **AH-12（2026-12-07）**：P0 触发词/`historicalFactWhere`/历史锚点/指标；P1 第三 historical collection（D-26 非 off 构建、off 清分片）、vector 优先/ SQL 回落与 `vector_paths` 读数已实施；2026-12-09 以模拟真实语料 400 条触发 32 条＝8% 翻默认 on（生产真语料 0.43% 保留，D-22 仍 shadow 双闸）；5 类型×20 虚拟 stale 每类 1.0；真实后端 9533/9541 活体验证通过。
 5. **技术债小批（并行/穿插）**：✅ **受保护子集正规登记已完成（2026-12-07）**——实际新增文件 11 个（P0 2：`test_evaluationTenantScope.py`/`test_graphWalkEvidenceSpan.py`；批二 3；批三 1；AH-11 1；AH-12 2；tie-break 1；AH-1b resume 1），索引与三片并集由 `test_protected_subset_shards.py` 21 绿咬合；原记「P0 5」系测试点数误计，文件数按提交实点为 2。余：tkg 诊断口径（随 AH-13，已实施）。
 6. ✅ **narrative/latestFacts tie-break 已收口（2026-12-07）**：`latestFactsByPredicate` 并列不再返回两行（相关子查询取 rowid 最大）、`searchableFacts`/`narrativeFactForEntry`/`activeNarrativeFact(s)`/`factsByIds`/`candidateFactsForConflict`、`graph_walk` 跳叶排序、state-plans 端点、`conflict_advice` 候选与 latest/confidence 策略全部改为 rowid 写入序；`historicalFacts`/`historicalAnchors` 同步。红 7→绿 10，相邻 130+18+26 绿，知识域全量 2713 passed/13 failed（与基线失败集逐行相同，零新增）；`fact_id` 是 uuid4，不得再冒充写入序。
 7. ✅ **AH-1b resume 已收口（2026-12-07）**：`runOntology(resumeDir=...)`/CLI `--resume` 先校验 schema/租户/agent/top_k/variant/case_digest 与 details 身份，再只跑缺席 case；指标按已完成+新完成全量重算，原地更新同一 run 与 findings。红 4→绿 4；评测旧面 18 绿；真脚本 smoke→截断 details/findings→`--resume` 同 run_id 复跑通过。

@@ -33,11 +33,11 @@ def testTriggerPrecision():
     assert not shouldRewrite("上周开了什么会")
 
 
-def testModeDefaultOff(monkeypatch):
+def testModeDefaultsOnAndIllegalFallsBackOn(monkeypatch):
     monkeypatch.delenv(ENV_D26, raising=False)
-    assert temporalRewriteMode() == "off"
+    assert temporalRewriteMode() == "on"
     monkeypatch.setenv(ENV_D26, "bogus")
-    assert temporalRewriteMode() == "off"
+    assert temporalRewriteMode() == "on"
 
 
 def _seed(store, tenant=TENANT):

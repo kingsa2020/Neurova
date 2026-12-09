@@ -275,7 +275,7 @@ class RetrievalMetrics:
                             "vector_paths": self._temporalRewrite["vector_paths"],
                             "latency_ms_max": round(
                                 self._temporalRewrite["latency_ms_max"], 3),
-                            "note": "时序改写查询面（D-26，默认 off）：观测跟闸走"
+                            "note": "时序改写查询面（D-26，默认 on）：观测跟闸走"
                                     "（off 零记录）；only D-22=on + D-26=on 改锚点",
                         }
                     }

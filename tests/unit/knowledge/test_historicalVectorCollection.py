@@ -99,7 +99,7 @@ def _historicalShard(vecDir, tenant=TENANT):
 
 def test_collectionBuiltOnlyWhenFlagNotOff(store, index, vecDir, monkeypatch):
     key, old, current = _seed(store)
-    monkeypatch.delenv(ENV_D26, raising=False)
+    monkeypatch.setenv(ENV_D26, "off")
     stats = index.ensure_indexed(store, TENANT, AGENT)
     assert stats["historical_count"] == 0
     path = _historicalShard(vecDir)

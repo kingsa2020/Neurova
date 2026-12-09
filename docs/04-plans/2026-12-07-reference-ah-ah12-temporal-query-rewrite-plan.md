@@ -1,6 +1,6 @@
 # AH-12 时序改写查询面（D-26）v1
 
-> **状态：P0 已实施（2026-12-07，提交 `09d451c45`）；P1 第三历史向量集合已实施（2026-12-07）。D-26 默认 off。**
+> **状态：P0 已实施（2026-12-07，提交 `09d451c45`）；P1 第三历史向量集合已实施（2026-12-07）；D-26 于 2026-12-09 翻默认 on（依据模拟真实语料 8%，非生产真语料）。**
 > 来源：AH-11 v14 §7 移出的查询面；主计划 §7/§14.5 AH-12；原设计材料见
 > AH-11 v3 §3.2/§3.3（历史集合/第三 collection/stale 指标/30 天窗）。
 > 本卡只做**历史锚点发现**；事实值仍走既有当前读面，不另造第二套读路。
@@ -14,7 +14,7 @@
 ## 2. P0 范围
 
 1. `temporal_rewrite.py`：
-   - D-26 `NEUROVA_ONTOLOGY_TEMPORAL_REWRITE=off|shadow|on`，默认 off；
+   - D-26 `NEUROVA_ONTOLOGY_TEMPORAL_REWRITE=off|shadow|on`，默认 on（2026-12-09 翻；unset/非法回落 on）；
    - 高精度触发 `{改到, 调整为, 原计划, 改期}`；低精度
      `{之前, 以前, 旧, 曾经, 过去}` 必须与变更标记共现；未触发行为逐位不变；
    - `historicalAnchors(store, query, tenantId, agentId, limit)`：只查历史事实，
@@ -27,7 +27,7 @@
    - D-26 on：仅 D-22=on 时把历史锚点并入 `subjectKeys`；D-22 shadow/off 不改；
    - 指标 `retrieval_metrics.temporal_rewrite={triggers, rewritten,
      historical_hits, current_used, latency_ms_max}`。
-3. D-26 登记 `DEFAULT_OFF_FLAGS`（默认 off），名册/fresh-process 参数同步。
+3. D-26 登记 `DEFAULT_OFF_FLAGS`（2026-12-09 起 declaredDefault=on），名册/fresh-process 参数同步。
 
 ## 3. 第三历史向量集合（P1，已实施）
 
@@ -72,7 +72,10 @@ D-22/D-26 均 on、服务令牌）经 `/v1/mcp/` 调 `graph_search`：
 ## 5. 真语料读数与未完成
 
 - **真语料 stale 查询占比（2026-12-07，只读扫描生产会话）：1757 个会话/3474 条
-  用户消息，`shouldRewrite` 命中 15 条＝0.43%（高精度词 3、低精度+变更标记 12），
-  未达 5% 翻 on 门槛 → D-26 维持 off。**
-- D-26 默认态翻 on 需误触发负语料更充分与需求侧读数；当前仍默认 off；
+  用户消息，`shouldRewrite` 命中 15 条＝0.43%（高精度词 3、低精度+变更标记 12）。**
+- **2026-12-09 用户拍板：用模拟真实语料补足需求读数后翻 on**：隔离根生成 20 个会话/
+  400 条用户消息（主体名取自生产底座，40 条时序模板），`shouldRewrite` 命中 32
+  条＝8%（≥5% 门槛）。据此 D-26 翻默认 on；这是模拟语料证据，不是生产真语料，
+  生产 0.43% 读数保留。
+- 生产 D-22 仍 shadow，历史锚点并入仍受双闸约束（D-22=on 才改排序）；
 - 30 天窗与 `changed_from` 保持不在本卡。

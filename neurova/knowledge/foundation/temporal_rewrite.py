@@ -23,9 +23,9 @@ _CHANGE = ("变更", "改成", "改到", "调整为", "现在", "原来")
 
 
 def temporalRewriteMode() -> str:
-    """D-26 现值形读数：off|shadow|on；unset/非法回落 off。"""
+    """D-26 现值形读数：off|shadow|on；unset/非法回落默认 on（2026-12-09 翻）。"""
     raw = str(os.environ.get(ENV_TEMPORAL_REWRITE) or "").strip().lower()
-    return raw if raw in _MODES else "off"
+    return raw if raw in _MODES else "on"
 
 
 def shouldRewrite(query: str) -> bool:
