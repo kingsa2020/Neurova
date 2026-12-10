@@ -51,6 +51,16 @@ class TestV25Migration:
         )
         conn.executescript(_FACTS_SCHEMA_V1)
         conn.executescript(_FACTS_SCHEMA_V3)
+        # v20 起 knowledge_facts 带 tenant_id（真实 v24 库必有）；夹具只补了 v1/v3
+        # DDL，v60 的部分索引会引用该列——不补则 v60 在夹具上炸 "no such column"。
+        conn.execute(
+            "ALTER TABLE knowledge_facts ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'default'")
+        # v5 起 knowledge_facts 带 record_kind（v60 部分索引的谓词列）。
+        conn.execute(
+            "ALTER TABLE knowledge_facts ADD COLUMN record_kind TEXT NOT NULL DEFAULT 'triple'")
+        # v23 起 knowledge_subjects 带 tenant_id（v61 外部键唯一索引引用）。
+        conn.execute(
+            "ALTER TABLE knowledge_subjects ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'default'")
         conn.executescript("""
             CREATE TABLE IF NOT EXISTS ontology_terms (
                 term_id TEXT PRIMARY KEY, kind TEXT NOT NULL,

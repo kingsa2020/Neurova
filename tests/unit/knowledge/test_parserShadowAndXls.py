@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import importlib.util
 import io
 import sys
 import types
@@ -88,6 +89,10 @@ class TestXlsDirectRead:
 
 
 class TestKreuzbergShadow:
+    @pytest.mark.skipif(
+        importlib.util.find_spec("kreuzberg") is None,
+        reason="可选依赖 kreuzberg 未安装：真实影子读数用例跳过",
+    )
     def testShadowModeAttachesReadingAndKeepsMainPath(self, monkeypatch):
         monkeypatch.setenv(parser_shadow.PARSER_MODE_ENV, "kreuzberg_shadow")
 

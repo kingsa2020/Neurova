@@ -172,8 +172,12 @@ class TestAdmitCreatesItsOwnActivity:
         assert hops and hops[0]["activity_kind"], "断言必须挂在一条活动上，否则链是断的"
         assert hops[0]["activity_inputs"], "活动要留下当时输入，事后无法复原"
 
-    def test_contentKeyIsStructurallyUnique(self, store, tmp_path):
-        """内容去重不能只靠"先查后插"——两个并发写同一内容会各插一行。"""
+    def test_tripleIdentityIsStructurallyUnique(self, store, tmp_path):
+        """v62 根因语义卡 A：唯一约束落在三元组身份上，content_key 不再全局唯一。
+
+        同内容异三元组必须能新建行；禁止并发写同三元组各插一行靠
+        (agent_id, tenant_id, subject/predicate/object/qualifier) 唯一索引兜底。
+        """
         import sqlite3
 
         conn = sqlite3.connect(store._db_path)
@@ -187,6 +191,8 @@ class TestAdmitCreatesItsOwnActivity:
         finally:
             conn.close()
 
-        assert any(
-            set(c) >= {"agent_id", "content_key"} for c in cols.values()
-        ), "缺 (agent_id, content_key) 唯一索引，内容去重存在竞态窗口"
+        triple = {"agent_id", "tenant_id", "subject_key", "predicate_term_id",
+                  "object_term", "qualifier_hash"}
+        assert any(set(c) >= triple for c in cols.values()),             "缺三元组唯一索引（并发写同三元组存在重复行窗口）"
+        assert not any(set(c) <= {"agent_id", "tenant_id", "content_key"}
+                       for c in cols.values()),             "content_key 不得再有全局唯一索引（v62：同内容异三元组可新建行）"

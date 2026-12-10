@@ -15,6 +15,8 @@ import pytest
 from neurova.knowledge import document_pipeline as dp
 from neurova.knowledge import parser_shadow
 
+pytest.importorskip("kreuzberg", reason="可选依赖 kreuzberg 未安装：Kreuzberg 主路用例跳过")
+
 
 class _StubOcr:
     name = "stub-ocr"

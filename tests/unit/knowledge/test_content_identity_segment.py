@@ -43,17 +43,21 @@ class TestContentIdentitySegment:
 
         assert store.fact(receipt.factId)["content_key"]
 
-    def test_sameContentViaDifferentTripleIsNotDuplicated(self, gate, store):
-        """不同三元组、同一内容：条目层曾各开一行（38 行纯冗余的成因），底座只留一行。"""
+    def test_sameContentViaDifferentTripleCreatesSeparateFacts(self, gate, store):
+        """v62 根因语义卡 A：三元组是事实身份，content_key 只作幂等/检索键。
+
+        同内容异三元组曾按 content_key 折回一行；那会把「另一个主体/谓词的断言」
+        静默吞进第一条事实，故 v62 起必须新建行（普通索引 idx_fact_content 保留）。
+        """
         first = gate.admit(_request(), allowPendingSegments=True)
         second = gate.admit(
             _request(subjectLabel="另一个名字", predicateTermId="mentions", objectTerm="别的客体"),
             allowPendingSegments=True,
         )
 
-        assert second.factId == first.factId
-        assert second.dedupedByContent == first.factId
-        assert store.factCount() == 1
+        assert second.factId != first.factId
+        assert second.dedupedByContent is None
+        assert store.factCount() == 2
 
     def test_normalisationMakesWidthAndCaseIrrelevant(self, gate, store):
         gate.admit(_request(content="ＮＥＵＲＯＶＡ 记忆层"), allowPendingSegments=True)
