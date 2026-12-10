@@ -329,7 +329,12 @@ class MultiModelLLMClient:
             from neurova.llm.credentials.blocks import get_shared_block_store
             from neurova.llm.credentials.pool import selectCredential
             return selectCredential(provider.id, creds, get_shared_block_store(), model_id=model, sticky_id=sticky_id)
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            # N-06：封禁库不可用时按可用性优先回退（fail-open），但异常必须留痕——
+            # 静默回退会让"封禁名单没生效"与"选择成功"不可区分。
+            logger.warning(
+                "凭据选择失败，回退首个启用凭据（fail-open）%s/%s: %s: %s",
+                provider.id, model, type(exc).__name__, exc)
             return next((c for c in creds if getattr(c, "enabled", True)), creds[0])
 
     def _rotate_credential_client(self, failed_client) -> Optional[ModelClient]:
@@ -342,7 +347,12 @@ class MultiModelLLMClient:
             from neurova.llm.credentials.blocks import get_shared_block_store
             from neurova.llm.credentials.pool import selectCredential
             picked = selectCredential(provider.id, creds, get_shared_block_store(), model_id=failed_client.model, sticky_id=None)
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            # N-06：轮换路径在封禁库不可用时放弃轮换（fail-closed），同样必须留痕；
+            # 与选择路径的 fail-open 是否统一待裁定，先让两条路径都可见。
+            logger.warning(
+                "凭据轮换选择失败，放弃轮换（fail-closed）%s/%s: %s: %s",
+                provider.id, failed_client.model, type(exc).__name__, exc)
             return None
         if picked is None or picked.credential_id == getattr(failed_client, "credential_id", ""):
             return None
