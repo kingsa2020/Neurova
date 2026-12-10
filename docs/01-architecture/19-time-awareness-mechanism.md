@@ -6,7 +6,7 @@
 
 | 文档术语 | 实际代码类/方法 | 文件位置 |
 |---------|---------------|---------|
-| `TimePatternDetector`（时间模式识别） | `TemporalReasoner`（:112，时序推理） | `neurova/cognitive_layers/memory_layer/temporal_reasoner.py` |
+| `TimePatternDetector`（时间模式识别） | Allen 13 区间关系判定/合成 `classifyIntervalRel`/`composeRelations`（U4）；旧 `TemporalReasoner` 已于 2026-12-11 退役删除 | `neurova/knowledge/ontology/temporal_algebra.py` |
 | `TimeEventPredictor`（时间事件预测） | 时效事实的权威在知识底座侧 `TemporalFactReader`（:65）；`agent/chat_pipeline.py:334-336` 注明旧装配 `TemporalKGMemoryBridge(TemporalKnowledgeGraph())` 已替换（旧类与 `temporal_knowledge_graph.py` 均已不存在） | `neurova/knowledge/foundation/temporal_facts.py`、`neurova/agent/chat_pipeline.py` |
 
 实际实现以代码为准。

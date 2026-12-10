@@ -5,8 +5,9 @@
   TKG 与 `TKGModule` 原本各扫各的内存/私有表（无分类、无严重度依据、无账本），已删。
 - **条目级（同标题正文相像）** —— `repository._detect_conflicts` 一处，账本在
   `knowledge_entry_conflicts`。它与事实级是两个对象，硬并会丢相似度（理由见 016/019b-4a）。
-- **时序关系级（A 先于 B 又后于 B、传递成环）** —— `temporal_reasoner` 一处，
-  与上面两条不是同一语义轴；它的环检测由 021 的分层规则引擎收编，不在本票删。
+- **时序关系级（A 先于 B 又后于 B、传递成环）** —— 已由
+  `ontology/temporal_algebra.py`（Allen 13 关系判定/合成，U4）承接；旧
+  `temporal_reasoner.py` 于 2026-12-11 按计划退役删除，全仓无第二份。
 """
 
 from __future__ import annotations
@@ -43,8 +44,6 @@ class TestTheSecondAndThirdImplementationAreGone:
         """memory_layer 里可以有人*问*冲突，不许有人自己*判*冲突。"""
         offenders = []
         for path in sorted(MEMORY_LAYER.rglob("*.py")):
-            if path.name in ("temporal_reasoner.py",):
-                continue  # 时序关系轴，另一条语义，收编在 021
             text = path.read_text(encoding="utf-8")
             if "def detect_conflicts" in text and "KnowledgeConflictJudge" not in text:
                 offenders.append(path.name)

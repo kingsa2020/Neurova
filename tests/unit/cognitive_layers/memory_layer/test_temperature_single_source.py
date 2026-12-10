@@ -233,7 +233,10 @@ RETIRED_DEAD_MODULES = {
         "零消费者。检索唯一入口是 neurova_recall.NeurovaRecallEngine。",
     "neurova/cognitive_layers/memory_layer/unified_reasoning_engine.py":
         "零生产消费者（仅 ad-hoc 脚本与自身单测）。推理入口在"
-        "cognitive_layers 的 causal_reasoning / temporal_reasoner。",
+        "cognitive_layers 的 causal_reasoning；时序能力由 ontology.temporal_algebra 承接。",
+    "neurova/cognitive_layers/memory_layer/temporal_reasoner.py":
+        "生产零调用（2026-12-08 审计登记）。U4 已用 ontology/temporal_algebra.py"
+        "（Allen 13 关系判定/合成）承接时间推理，旧文件 2026-12-11 退役删除。",
     # proactive_recall.py 曾以「零生产消费者」退役（2026-11 早期清理）。
     # 2026-11-20 主动回忆落地批（docs/01-architecture/14-proactive-recall-mechanism.md）
     # 按用户拍板重新实现并接入 4 个真实消费方：idle_tracker 睡眠尾、

@@ -147,7 +147,6 @@
 | `neurova/cognitive_layers/memory_layer/storage.py` | 731 | 1 | 1 | 15 | 在役 |
 | `neurova/cognitive_layers/memory_layer/temperature.py` | 559 | 3 | 7 | 17 | 在役 |
 | `neurova/cognitive_layers/memory_layer/temporal_query_parser.py` | 164 | 0 | 1 | 1 | 仅层内 |
-| `neurova/cognitive_layers/memory_layer/temporal_reasoner.py` | 636 | 0 | 0 | 1 | 仅测试 |
 | `neurova/cognitive_layers/memory_layer/tool_memory_integration.py` | 536 | 2 | 0 | 24 | 在役 |
 | `neurova/cognitive_layers/memory_layer/unified_retriever.py` | 160 | 1 | 1 | 4 | 在役 |
 | `neurova/cognitive_layers/memory_layer/unified_vector_store.py` | 907 | 3 | 3 | 17 | 在役 |
