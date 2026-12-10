@@ -1385,10 +1385,12 @@ class KnowledgeFactStore(UsageLedgerMixin):
                             validFrom=None, activityKind: str = ""):
         """计划生命周期 CAS + 版本 + 活动（batchScope 内单事务）。"""
         tenant = requireTenant(tenantId)
+        tenantClause, tenantParams = tenant_sql_where(tenant)
         with self.batchScope() as conn:
             row = conn.execute(
-                "SELECT * FROM knowledge_facts WHERE fact_id = ? AND tenant_id = ?"
-                " AND agent_id = ?", (factId, tenant, agentId)).fetchone()
+                "SELECT * FROM knowledge_facts WHERE fact_id = ? AND %s"
+                " AND agent_id = ?" % tenantClause,
+                (factId, *tenantParams, agentId)).fetchone()
             if row is None:
                 raise StatePlanError("state_plan_not_found", "计划行不存在")
             retractedAt = _now() if planStatus == "rejected" else None
@@ -1397,12 +1399,12 @@ class KnowledgeFactStore(UsageLedgerMixin):
                 " state_plan_reason = ?, state_plan_activated_at = ?,"
                 " valid_from = COALESCE(?, valid_from),"
                 " retracted_at = CASE WHEN ? IS NULL THEN retracted_at ELSE ? END"
-                " WHERE fact_id = ? AND tenant_id = ? AND agent_id = ?"
-                " AND status = ? AND state_plan_status = ?",
+                " WHERE fact_id = ? AND %s AND agent_id = ?"
+                " AND status = ? AND state_plan_status = ?" % tenantClause,
                 (newStatus, planStatus, reason, activatedAt,
                  _instant(validFrom) if validFrom else None,
                  retractedAt, retractedAt,
-                 factId, tenant, agentId, expectedStatus,
+                 factId, *tenantParams, agentId, expectedStatus,
                  "planned" if expectedStatus == "planned" else ""))
             if cursor.rowcount != 1:
                 raise StatePlanError("state_plan_not_pending", "计划状态已变化")
