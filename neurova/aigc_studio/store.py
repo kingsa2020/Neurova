@@ -209,16 +209,21 @@ class StudioStore:
             self._conn.commit()
         return self._fetch_one(f"SELECT * FROM {table} WHERE id=?", (row["id"],))
 
-    def _update(self, table: str, id_: str, fields: Dict[str, Any]) -> None:
+    def _update(self, table: str, id_: str, fields: Dict[str, Any],
+                project_id: Optional[str] = None) -> None:
         cols = self._columns(table) - {"id"}
         sets = {k: v for k, v in fields.items() if k in cols}
         if not sets:
             return
         sets["updated_at"] = _now()
+        sql = f"UPDATE {table} SET {','.join(k + '=?' for k in sets)} WHERE id=?"
+        args = list(sets.values()) + [id_]
+        if project_id is not None:
+            # 作用域写：id 来自不可信来源时（模型输出等），越出所属项目即不落库
+            sql += " AND project_id=?"
+            args.append(project_id)
         with self._lock:
-            self._conn.execute(
-                f"UPDATE {table} SET {','.join(k + '=?' for k in sets)} WHERE id=?",
-                list(sets.values()) + [id_])
+            self._conn.execute(sql, args)
             self._conn.commit()
 
     def _columns(self, table: str) -> set:
@@ -307,9 +312,10 @@ class StudioStore:
         assert table in ("characters", "scenes", "props")
         return self._fetch_one(f"SELECT * FROM {table} WHERE id=?", (asset_id,))
 
-    def update_asset_row(self, table: str, asset_id: str, fields: Dict[str, Any]) -> None:
+    def update_asset_row(self, table: str, asset_id: str, fields: Dict[str, Any],
+                         project_id: Optional[str] = None) -> None:
         assert table in ("characters", "scenes", "props")
-        self._update(table, asset_id, fields)
+        self._update(table, asset_id, fields, project_id=project_id)
 
     # ── storyboards ─────────────────────────────────────────────────────
 

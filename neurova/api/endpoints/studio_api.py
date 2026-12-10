@@ -447,5 +447,6 @@ async def update_asset(table: str, asset_id: str, body: Dict[str, Any] = Body(..
     _owned_project(store, row["project_id"], current_user)
     keep = {"description", "appearance", "styling", "personality", "final_prompt",
             "prompt", "lighting", "name", "role", "image_path"}
-    store.update_asset_row(table, asset_id, {k: v for k, v in body.items() if k in keep})
+    store.update_asset_row(table, asset_id, {k: v for k, v in body.items() if k in keep},
+                            project_id=row["project_id"])
     return {"code": 0, "data": {"asset": store.get_asset_row(table, asset_id)}}

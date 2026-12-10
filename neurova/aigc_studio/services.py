@@ -33,6 +33,9 @@ logger = get_logger(__name__)
 DEFAULT_VIDEO_RESOLUTION = "1080p"
 DEFAULT_VIDEO_DURATION_S = 5
 
+# 定妆提示词入库上限：模型输出是不可信文本，超长入库会污染后续出图提示词
+MAX_FINAL_PROMPT_CHARS = 4000
+
 # 图像服务商 → 实测协议 hint（与 drama_nodes._SCENE_PROTOCOLS 对齐的本地小表）
 
 def _settleRun(store, rid: str, stats: dict, label: str) -> None:
@@ -668,6 +671,9 @@ async def generate_asset_images(store, pid: str, provider: str = "ark",
                if (not ids or c["id"] in ids)
                and not str(c.get("final_prompt") or "").strip()]
     if pending:
+        # 模型输出不可信：只允许写本次 pending 的资产 id，且写入必须带项目作用域
+        # （N-07：此前 LLM 返回任意 id 都会无作用域落库，可跨项目/跨用户改写）。
+        pendingIds = {c["id"] for c in pending}
         payload = [{"id": c["id"], "name": c.get("name") or "",
                     "appearance": c.get("appearance") or "",
                     "styling": c.get("styling") or "",
@@ -683,9 +689,11 @@ async def generate_asset_images(store, pid: str, provider: str = "ark",
                     continue
                 cid = str(item.get("id") or "")
                 text = str(item.get("final_prompt") or "").strip()
-                if cid and text:
-                    store.update_asset_row("characters", cid,
-                                           {"final_prompt": text})
+                if cid and text and cid in pendingIds:
+                    store.update_asset_row(
+                        "characters", cid,
+                        {"final_prompt": text[:MAX_FINAL_PROMPT_CHARS]},
+                        project_id=pid)
         except Exception as e:  # noqa: BLE001 - 提示词失败回退抽取字段
             logger.warning("资产定妆提示词生成失败，回退抽取字段: %s", e)
         chars = store.list_characters(pid)
@@ -712,12 +720,13 @@ async def generate_asset_images(store, pid: str, provider: str = "ark",
                 raise RuntimeError("未返回图像")
             path = await persist_media(remote[0], "image", f"asset_{c['id']}", 0)
             store.update_asset_row("characters", c["id"], {
-                "image_path": path, "seed_value": str(seed), "status": "ready"})
+                "image_path": path, "seed_value": str(seed), "status": "ready"},
+                project_id=pid)
             stats["done"] += 1
         except Exception as e:  # noqa: BLE001
             logger.warning("资产定妆失败(%s): %s", c["id"], e)
             store.update_asset_row("characters", c["id"], {
-                "status": "failed"})
+                "status": "failed"}, project_id=pid)
             stats["failed"] += 1
     _settleRun(store, rid, stats, "定妆图")
     return stats
