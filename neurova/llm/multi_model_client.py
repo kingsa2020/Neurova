@@ -331,10 +331,17 @@ class MultiModelLLMClient:
             return selectCredential(provider.id, creds, get_shared_block_store(), model_id=model, sticky_id=sticky_id)
         except Exception as exc:  # noqa: BLE001
             # N-06（2026-12-10 裁定：封禁优先）：封禁库不可用时不得回退未校验凭据，
-            # 与轮换路径统一 fail-closed；异常必须留痕，供告警/降级预案定位。
+            # 与轮换路径统一 fail-closed；日志 + /metrics 双留痕供告警/降级预案。
             logger.warning(
                 "凭据选择失败，拒绝建客户端（fail-closed）%s/%s: %s: %s",
                 provider.id, model, type(exc).__name__, exc)
+            try:
+                from neurova.core.metrics import get_metrics
+
+                get_metrics().record_credential_selection_failure(
+                    provider.id, "select", type(exc).__name__)
+            except Exception as metricExc:  # noqa: BLE001 - 观测失败不影响凭据决策
+                logger.debug("凭据选择失败指标记录失败: %s", metricExc)
             return None
 
     def _rotate_credential_client(self, failed_client) -> Optional[ModelClient]:
@@ -348,11 +355,17 @@ class MultiModelLLMClient:
             from neurova.llm.credentials.pool import selectCredential
             picked = selectCredential(provider.id, creds, get_shared_block_store(), model_id=failed_client.model, sticky_id=None)
         except Exception as exc:  # noqa: BLE001
-            # N-06：轮换路径在封禁库不可用时放弃轮换（fail-closed），同样必须留痕；
-            # 与选择路径的 fail-open 是否统一待裁定，先让两条路径都可见。
+            # N-06：轮换路径同样 fail-closed；日志 + /metrics 双留痕。
             logger.warning(
                 "凭据轮换选择失败，放弃轮换（fail-closed）%s/%s: %s: %s",
                 provider.id, failed_client.model, type(exc).__name__, exc)
+            try:
+                from neurova.core.metrics import get_metrics
+
+                get_metrics().record_credential_selection_failure(
+                    provider.id, "rotate", type(exc).__name__)
+            except Exception as metricExc:  # noqa: BLE001 - 观测失败不影响轮换决策
+                logger.debug("凭据轮换失败指标记录失败: %s", metricExc)
             return None
         if picked is None or picked.credential_id == getattr(failed_client, "credential_id", ""):
             return None

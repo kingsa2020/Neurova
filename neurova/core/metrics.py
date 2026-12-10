@@ -330,6 +330,13 @@ class _Metrics:
             "Provider 400 rejections caused by illegal tool-turn pairing",
             ["reason"],
         )
+        # N-06 后续：凭据选择/轮换 fail-closed 必须可告警——只有日志时
+        # /metrics 上看不到"封禁库故障导致建客户端被拒"的频率。
+        self.credential_selection_failures_total = Counter(
+            "neurova_credential_selection_failures_total",
+            "Credential selection/rotation refused by fail-closed exception path",
+            ["provider", "phase", "error_class"],
+        )
         # 上下文域健康读数（ledger/summarizer/fold_integrity/turn_identity/
         # microcompact/tool_turns）。抓取时按 agent 快照，不常驻埋点。
         # 此前 `get_context_health()` 在**生产代码里零读者**（只在测试与 manual
@@ -510,6 +517,19 @@ class _Metrics:
             self.tool_turn_provider_rejects_total.labels(reason=str(reason)).inc()
         except Exception:  # noqa: BLE001 - 观测失败不得影响错误上抛路径
             logger.debug("tool turn reject metric failed", exc_info=True)
+
+    def record_credential_selection_failure(
+        self, provider: str, phase: str, error_class: str,
+    ) -> None:
+        """凭据 fail-closed 计数（phase=select/rotate；provider 维度可定位服务商）。"""
+        try:
+            self.credential_selection_failures_total.labels(
+                provider=str(provider or ""),
+                phase=str(phase or ""),
+                error_class=str(error_class or ""),
+            ).inc()
+        except Exception:  # noqa: BLE001 - 观测失败不得影响凭据决策
+            logger.debug("credential selection failure metric failed", exc_info=True)
 
     def observe_context_health(self, state: Any = None) -> None:
         """上下文域健康读数快照（/metrics 抓取时调用）。

@@ -58,3 +58,28 @@ def testRotationFailureLeavesWarning(tmp_path, monkeypatch, caplog):
     assert rotated is None, "本轮不改 fail-closed 语义：封禁库故障时不轮换"
     assert "fail-closed" in caplog.text
     assert "block store unavailable" in caplog.text, "异常原文必须进日志"
+
+
+def testFailClosedHitsAreCountedInMetrics(tmp_path, monkeypatch):
+    """N-06 后续：fail-closed 不能只是日志——/metrics 上要有可告警读数。"""
+    from neurova.core.metrics import get_metrics
+
+    pm, provider = _poolProvider(tmp_path)
+    _breakBlockStore(monkeypatch)
+    counter = get_metrics().credential_selection_failures_total
+
+    def _value(phase: str) -> float:
+        return counter.labels(provider=provider.id, phase=phase,
+                              error_class="RuntimeError")._value.get()
+
+    # 构造本身会初始化默认客户端并触发一次选择失败；基线在构造之后取。
+    mmc = MultiModelLLMClient(provider_manager=pm,
+                              scope=f"n06-metric-{tmp_path.name}")
+    before_select, before_rotate = _value("select"), _value("rotate")
+    mmc._select_credential_for(provider, "stub-model")
+    failed = ModelClient(client=None, provider=provider,
+                         model="stub-model", credential_id="key-1")
+    mmc._rotate_credential_client(failed)
+
+    assert _value("select") == before_select + 1
+    assert _value("rotate") == before_rotate + 1
