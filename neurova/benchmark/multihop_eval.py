@@ -30,6 +30,10 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Sequence
 
+from neurova.core.logger import get_logger
+
+logger = get_logger(__name__)
+
 MULTIHOP_FIXTURE_VERSION = 1
 #: support_coverage 的"覆盖"门槛：top-k 至少要够到 2 个 support
 SUPPORT_COVERAGE_MIN = 2
@@ -672,8 +676,9 @@ def runMultihopEval(
     if autoGraphStore is not None:
         try:
             autoGraphStore.close()
-        except Exception:  # noqa: BLE001 - 关闭失败不影响读数
-            pass
+        except Exception as exc:  # noqa: BLE001 - 关闭失败不影响读数，但必须留痕
+            logger.debug("autoGraphStore 关闭失败（读数不受影响）: %s: %s",
+                         type(exc).__name__, exc)
     report["graph_auto_built"] = graphAutoBuilt
     report["arms"]["oracle"] = evaluateOracleArm(dataset, k=k)
     report["adaptive_delta"] = _adaptiveDelta(

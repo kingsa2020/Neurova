@@ -301,7 +301,8 @@ def _parseSynthesisJson(text: str) -> Optional[Dict[str, Any]]:
         return None
     try:
         value = json.loads(cleaned[start : end + 1])
-    except Exception:  # noqa: BLE001 - LLM 输出不可信
+    except Exception as exc:  # noqa: BLE001 - LLM 输出不可信，但畸形原文要留痕
+        logger.warning("常驻答案合成 JSON 解析失败: %s: %s", type(exc).__name__, exc)
         return None
     return value if isinstance(value, dict) else None
 
