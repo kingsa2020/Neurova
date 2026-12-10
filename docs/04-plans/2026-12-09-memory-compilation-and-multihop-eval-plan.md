@@ -842,7 +842,7 @@ grep -n "默认 off\|默认 on" neurova/cognitive_layers/memory_layer/sleep.py \
 | case-first | 已补 | `797d35da4` | 首跑 1 failed（“这个”指代词）→4 passed | N/A（判据单测，零模型） | +102/−0（评测案例资产） |
 | M4 | 已实施（条件触发） | `0f1626567` / 治理 `3778a795b` | 10 failed→11 passed；工具守卫 292→293 passed（同一预存 failure） | 真 SQLite+NeurovaRecallEngine：answered/pinned=张三/3 引用；真 ToolExecutor+MemoryManager：candidate_ambiguous（多候选不擅选） | +343/−15 + 2/−1 |
 | M5-lite | 已实施（受控试点） | `c31ecd660` | 11 passed；真模型 scan 2/2 候选、0 拒绝 | 真 SQLite 知识库 + 真模型：2 候选→approve→检索首命中；facts 5→6 系条目治理投影（admission 叙述记录），非直写 | +366/−0 |
-| M5.2 | 已实施（消费面闭合，默认关） | 待回填 | 8 failed（HEAD 干净树）→8 passed；适配器/采纳回归 24 passed；E1 5 passed | 真 KWIC 156 条目 + 真 hybrid + 真 adapter：基线 7/8 进 top5、1 题脱靶→开闸 8/8 top1；原 top5 支撑 8/8 保留；换租户无短路 | +68/−0 |
+| M5.2 | 已实施（消费面闭合，默认关） | `f734492ce` | 8 failed（HEAD 干净树）→8 passed；适配器/采纳回归 24 passed；E1 5 passed | 真 KWIC 156 条目 + 真 hybrid + 真 adapter：基线 7/8 进 top5、1 题脱靶→开闸 8/8 top1；原 top5 支撑 8/8 保留；换租户无短路；n≥30 复测受模型 429/空返回阻塞（evaluated=0），不冒充读数 | +68/−0 |
 | M5 全量 | 未立项 | — | — | — | — |
 
 > 每卡完成后按本仓提交纪律回填：红灯原文、绿灯原文、live-verify 命令与输出、
@@ -1021,9 +1021,14 @@ M4 残余（2026-12-10 已全部清偿）：
   逐行相同（2754 vs 2746 passed，差值即 8 条新用例）；E1 冻结重放 5 passed。
 - 边界：`visible_items` 是 O(n) 扫描，故只作试点门控（默认 off），不宣称
   可在大库常开；旧 4/8 题集未留档，无法逐题复跑，本读数不能替代验收线。
-- 下一步：用 `chatJsonWithRetry` 重新生成 hard 子集并扩到 n≥30，按严格题面
-  匹配复测；验收线（证据一致率/人工接受率/`support_coverage` +0.15）仍需
-  真实失败查询与人工审批，不以“审批条目能被自己题目召回”冒充能力增益。
+- n≥30 复测（2026-12-10）**未达成**：商汤 `sensenova-6.8-flash` TPM 429、
+  Ling 429、七牛 `qiniu/conatus-free` 免费池全局 429；切 OpenRouter
+  `meta/muse-ember-1.1:free` 后 36 对仅出 1 题（35 次空返回），该 1 题合成
+  也因非 JSON 被拒，`evaluated=0`。样本未扩充，不冒充 n≥30 读数；需可用
+  付费/配额模型另批重跑。临时根（含 provider 凭据副本）已删除并复核 `NONE`。
+- 下一步：模型通道可用后重新生成 hard 子集并扩到 n≥30，按严格题面匹配复测；
+  验收线（证据一致率/人工接受率/`support_coverage` +0.15）仍需真实失败查询
+  与人工审批，不以“审批条目能被自己题目召回”冒充能力增益。
 
 ---
 
