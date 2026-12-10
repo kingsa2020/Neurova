@@ -339,3 +339,140 @@ class TestGenerationDetailLineageBaseline:
             resp = client.get(f"{PREFIX}/current")
             assert resp.status_code == 200, resp.text
             assert resp.json()["data"]["generationNo"] == gen.generationNo
+
+
+# ── 元层调参读/批面（P3-2：MetaEvaluator 接进代际循环）──────────
+
+import pytest
+
+POLICY_PREFIX = "/api/v1/governance/rsi/policy/adjustment"
+
+
+@pytest.fixture(autouse=True)
+def _isolatedPolicyLedger(tmp_path, monkeypatch):
+    """策略台账隔离：env 指 tmp 文件，并清空进程级共享台账缓存。"""
+    from neurova.evolution.rsi.policy import reset_shared_policy_ledger
+
+    monkeypatch.setenv("NEUROVA_EVOLUTION_POLICY", str(tmp_path / "policy.json"))
+    reset_shared_policy_ledger()
+    yield
+    reset_shared_policy_ledger()
+
+
+def _seedEvalRejected(ledger):
+    """开一代 eval 来源候选，G0/overall 判据失败后拒绝（rsi 存活率对照来源）。"""
+    from neurova.evolution.rsi.gate_verdict import GateVerdict
+    from neurova.evolution.rsi.generation_ledger import ChangeRef
+
+    gen = ledger.openGeneration(
+        None,
+        [],
+        [ChangeRef(targetId="eval.text", kind="text", ref="skill: a -> b",
+                   rationale="文本技能臂失败样本")],
+        "def4567",
+    )
+    ledger.recordVerdicts(gen.generationNo, {"g0": GateVerdict.failed("影子未存活")})
+    ledger.recordVerdicts(gen.generationNo, {"overall": GateVerdict.failed("门禁失败")})
+    ledger.markRejected(gen.generationNo, "G0 影子验证失败，候选淘汰")
+    return gen
+
+
+def _seedSufficientEvidence(ledger):
+    _seedDeployed(ledger)
+    _seedDeployed(ledger)
+    _seedDeployed(ledger)
+    _seedEvalRejected(ledger)
+
+
+_ADMIN = {"user_id": "admin1", "role": "admin"}
+
+
+class TestPolicyAdjustmentEndpointPermissions:
+    def test_non_admin_403(self):
+        ledger = _tmpLedger()
+        rsi = _rsiWithGenerationPipeline(ledger)
+        with _clientFor(rsi=rsi, identity={"user_id": "u1", "role": "user"}) as client:
+            assert client.get(POLICY_PREFIX).status_code == 403
+            resp = client.post(f"{POLICY_PREFIX}/approve",
+                               json={"approved_by": "u1"})
+            assert resp.status_code == 403
+
+
+class TestPolicyAdjustmentReadFace:
+    def test_pipeline_not_assembled_503(self):
+        from neurova.evolution.rsi.orchestrator import RSIOrchestrator
+
+        rsi = RSIOrchestrator(
+            sleep_system=MagicMock(), emotion_system=MagicMock(),
+            experience_system=MagicMock(), tool_memory_system=MagicMock(),
+        )
+        with _clientFor(rsi=rsi, identity=_ADMIN) as client:
+            resp = client.get(POLICY_PREFIX)
+            assert resp.status_code == 503, resp.text
+            assert "世代管线未装配" in resp.json()["detail"], resp.text
+
+    def test_insufficient_generations_reports_unevidenced(self):
+        ledger = _tmpLedger()
+        rsi = _rsiWithGenerationPipeline(ledger)
+        with _clientFor(rsi=rsi, identity=_ADMIN) as client:
+            resp = client.get(POLICY_PREFIX)
+            assert resp.status_code == 200, resp.text
+            data = resp.json()["data"]
+            assert data["applied"] is False
+            assert data["unevidenced"] is True
+            assert "世代数" in data["reason"]
+            assert data["proposedPolicy"] is None
+
+    def test_sufficient_evidence_proposes_within_bounds(self):
+        ledger = _tmpLedger()
+        _seedSufficientEvidence(ledger)
+        rsi = _rsiWithGenerationPipeline(ledger)
+        with _clientFor(rsi=rsi, identity=_ADMIN) as client:
+            resp = client.get(POLICY_PREFIX)
+            assert resp.status_code == 200, resp.text
+            data = resp.json()["data"]
+            assert data["applied"] is True
+            assert data["baseVersion"] == "P_0"
+            assert data["newVersion"] == "P_1"
+            weights = data["proposedPolicy"]["sourceWeights"]
+            assert weights["rsi"] > 1 / 3 and weights["eval"] < 1 / 3
+            assert abs(sum(weights.values()) - 1.0) < 1e-9
+            assert data["sourceMetrics"]["rsi"]["survivalRate"] == 1.0
+            assert data["sourceMetrics"]["eval"]["survivalRate"] == 0.0
+
+
+class TestPolicyAdjustmentApprove:
+    def test_no_candidate_409(self):
+        ledger = _tmpLedger()
+        rsi = _rsiWithGenerationPipeline(ledger)
+        with _clientFor(rsi=rsi, identity=_ADMIN) as client:
+            resp = client.post(f"{POLICY_PREFIX}/approve",
+                               json={"approved_by": "admin1"})
+            assert resp.status_code == 409, resp.text
+            assert "世代数" in resp.json()["detail"], resp.text
+
+    def test_missing_approver_422(self):
+        ledger = _tmpLedger()
+        _seedSufficientEvidence(ledger)
+        rsi = _rsiWithGenerationPipeline(ledger)
+        with _clientFor(rsi=rsi, identity=_ADMIN) as client:
+            resp = client.post(f"{POLICY_PREFIX}/approve", json={"approved_by": ""})
+            assert resp.status_code == 422, resp.text
+
+    def test_approve_registers_new_version_and_advances_base(self):
+        ledger = _tmpLedger()
+        _seedSufficientEvidence(ledger)
+        rsi = _rsiWithGenerationPipeline(ledger)
+        with _clientFor(rsi=rsi, identity=_ADMIN) as client:
+            first = client.get(POLICY_PREFIX).json()["data"]
+            assert first["newVersion"] == "P_1"
+
+            approved = client.post(f"{POLICY_PREFIX}/approve",
+                                   json={"approved_by": "admin1"})
+            assert approved.status_code == 200, approved.text
+            assert approved.json()["data"]["applied"] is True
+            assert approved.json()["data"]["newVersion"] == "P_1"
+
+            after = client.get(POLICY_PREFIX).json()["data"]
+            assert after["baseVersion"] == "P_1", "下一次提议必须以新版本为基线"
+            assert after["newVersion"] == "P_2"

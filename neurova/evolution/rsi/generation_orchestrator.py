@@ -240,6 +240,66 @@ class GenerationOrchestrator:
         """
         return self._ledger
 
+    # ── 元层调参（P3-2）：世代证据 → 策略候选 → 人工批准入账 ──
+
+    def metaAdjustment(self):
+        """按世代账本 + 当前策略台账算一份调参提议（只提议，不自动应用）。
+
+        基线版本取共享策略台账的最新入账版本；空账从 ``P_0`` 起。该方法是
+        治理读面 ``GET /rsi/policy/adjustment`` 的数据源——MetaEvaluator 由此
+        成为生产消费方，不再只被测试引用（N-05 同类断点）。
+        """
+        from neurova.evolution.rsi.meta_evaluator import MetaEvaluator
+        from neurova.evolution.rsi.policy import (
+            EvolutionPolicy,
+            get_shared_policy_ledger,
+        )
+
+        policyLedger = get_shared_policy_ledger()
+        latest = policyLedger.latest()
+        if latest is not None:
+            policy = EvolutionPolicy.fromDict(latest["policy"])
+            baseVersion = str(latest["version"])
+        else:
+            policy = EvolutionPolicy.default()
+            baseVersion = "P_0"
+        with self._lock:
+            generations = self._ledger.listAll()
+        return MetaEvaluator(baseVersion=baseVersion).evaluateAndPropose(
+            policy=policy, generations=generations)
+
+    def applyMetaAdjustment(self, *, approver: str) -> Dict[str, Any]:
+        """人工批准元层调参：当前提议经批准后作为新策略版本入账。
+
+        返回 ``{applied, baseVersion, newVersion, reason, summary,
+        proposedPolicy}``；无候选/无人批准时 ``applied=False`` 并点名原因，
+        不静默吞（调用方按 409 暴露）。
+        """
+        from neurova.evolution.rsi.meta_evaluator import MetaEvaluator
+        from neurova.evolution.rsi.policy import get_shared_policy_ledger
+
+        adjustment = self.metaAdjustment()
+        policyLedger = get_shared_policy_ledger()
+        applied = MetaEvaluator.applyIfApproved(
+            adjustment, approver=approver, ledger=policyLedger)
+        if applied:
+            logger.info(
+                "元层调参经人工批准入账: %s -> %s（审批人: %s）",
+                adjustment.baseVersion, adjustment.newVersion, approver,
+            )
+        return {
+            "applied": applied,
+            "baseVersion": adjustment.baseVersion,
+            "newVersion": adjustment.newVersion if applied else "",
+            "reason": adjustment.reason,
+            "summary": adjustment.summary,
+            "unevidenced": adjustment.unevidenced,
+            "proposedPolicy": (
+                adjustment.proposedPolicy.toDict()
+                if applied and adjustment.proposedPolicy is not None else None
+            ),
+        }
+
     # ── 挂接点 1：run_iteration 建议产出点 ────────────────────
 
     def onRoundProposals(

@@ -725,16 +725,40 @@ def _generationPipelineNotAssembled(agentId: Optional[str]) -> HTTPException:
     )
 
 
-def _requireGenerationLedger(agentId: Optional[str] = None):
-    """世代账本定位器：RSI 在池且挂了世代编排器才可读，否则按真因 503。"""
+def _requireGenerationOrchestrator(agentId: Optional[str] = None):
+    """世代编排器定位器：RSI 在池且挂了世代编排器才可读，否则按真因 503。"""
     rsi = _requireRsiOrchestrator(agentId)
     genOrchestrator = getattr(rsi, "generationOrchestrator", None)
     if genOrchestrator is None:
         raise _generationPipelineNotAssembled(agentId)
+    return genOrchestrator
+
+
+def _requireGenerationLedger(agentId: Optional[str] = None):
+    """世代账本定位器：RSI 在池且挂了世代编排器才可读，否则按真因 503。"""
+    genOrchestrator = _requireGenerationOrchestrator(agentId)
     ledger = genOrchestrator.generationLedger()
     if ledger is None:
         raise _generationPipelineNotAssembled(agentId)
     return ledger
+
+
+def _policyAdjustmentPayload(adjustment: Any) -> Dict[str, Any]:
+    """元层调参提议的 HTTP 载荷（证据全出街，前端/运维据此裁定）。"""
+    return {
+        "baseVersion": adjustment.baseVersion,
+        "newVersion": adjustment.newVersion,
+        "applied": adjustment.applied,
+        "unevidenced": adjustment.unevidenced,
+        "reason": adjustment.reason,
+        "summary": adjustment.summary,
+        "sourceMetrics": adjustment.sourceMetrics,
+        "evidence": adjustment.evidence,
+        "proposedPolicy": (
+            adjustment.proposedPolicy.toDict()
+            if adjustment.proposedPolicy is not None else None
+        ),
+    }
 
 
 def _generationSummary(gen: Any) -> Dict[str, Any]:
@@ -824,6 +848,55 @@ async def get_rsi_generation_lineage(
         raise HTTPException(status_code=404, detail=f"世代不存在: {generation_no}")
     chain = ledger.lineage(generation_no)
     return {"code": 0, "data": {"lineage": [g.to_dict() for g in chain]}}
+
+
+# ── 元层调参读/批面（P3-2：MetaEvaluator 接进代际循环）──────────
+
+
+class RsiPolicyAdjustmentApproveRequest(BaseModel):
+    """元层调参人工批准（P3-2：新策略版本入账）"""
+
+    approved_by: str = Field(..., min_length=1, description="批准者（人工审批留痕）")
+
+
+@router.get("/rsi/policy/adjustment")
+async def get_rsi_policy_adjustment(
+    agent_id: Optional[str] = None,
+    _admin: Any = Depends(_governance_admin_dep),
+):
+    """元层调参提议（P3-2）：按世代账本 + 当前策略台账现算，不自动应用。
+
+    数据不足/无显著信号时 ``applied=False`` 并点名原因；候选只作提议，
+    入账必须走 POST 的人工批准。世代管线未装配 503，账本空也不造数据。
+    """
+    orchestrator = _requireGenerationOrchestrator(agent_id)
+    adjustment = orchestrator.metaAdjustment()
+    return {"code": 0, "data": _policyAdjustmentPayload(adjustment)}
+
+
+@router.post("/rsi/policy/adjustment/approve")
+async def approve_rsi_policy_adjustment(
+    body: RsiPolicyAdjustmentApproveRequest,
+    agent_id: Optional[str] = None,
+    _admin: Any = Depends(_governance_admin_dep),
+):
+    """人工批准元层调参：入账新策略版本；无候选/无人批准/版本冲突 409。"""
+    orchestrator = _requireGenerationOrchestrator(agent_id)
+    try:
+        result = orchestrator.applyMetaAdjustment(approver=body.approved_by)
+    except ValueError as exc:  # 同号异摘要/异策略（伪造或并发）如实暴露
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if not result.get("applied"):
+        raise HTTPException(
+            status_code=409,
+            detail=result.get("reason") or "无可入账的元层调参候选",
+        )
+    logger.info(
+        "RSI 元层调参经人工批准入账: %s by=%s",
+        result.get("newVersion"), body.approved_by,
+    )
+    return {"code": 0, "data": result}
+
 
 
 # ── 技能归档读面 + 回滚写面（工单 011）────────────────────────

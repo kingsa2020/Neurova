@@ -26,11 +26,12 @@
 ``deployment_amortization.deploymentAmortization``（成本摊销读数）在本模块
 接入为 adjustment 的 evidence 证据源——两件从"仅测试消费"转为有消费方。
 
-接线状态（审计 2026-12-03 P2-05）：本模块目前是**库级能力，未接生产**——
-``neurova/`` 内零导入，唯一消费方是
-``tests/unit/evolution/rsi/test_metaEvaluator.py``。RSI 若要在代际推进时
-自动调参，需在真实决策点接入 ``evaluateAndPropose`` 并补反馈写回与 e2e
-判据；在那之前不要把本模块或其证据源描述为已生产接线。
+接线状态（2026-12-10 已接生产，替代 2026-12-03 P2-05 的"未接生产"记载）：
+``GenerationOrchestrator.metaAdjustment()`` 读世代账本 + 共享策略台账现算提议，
+治理读面 ``GET /rsi/policy/adjustment`` 出街；人工批准走
+``POST /rsi/policy/adjustment/approve`` → ``applyIfApproved`` 入
+``EvolutionPolicyLedger`` 新版本，下一次提议以新版本为基线。自动应用（免人工
+批准）仍留待后续相位，本模块 ``applyIfApproved`` 的 approver 非空纪律不变。
 """
 
 from __future__ import annotations

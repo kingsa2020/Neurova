@@ -54,6 +54,8 @@ __all__ = [
     "EvolutionPolicyLedger",
     "PolicyBoundsError",
     "resolve_policy_ledger",
+    "get_shared_policy_ledger",
+    "reset_shared_policy_ledger",
 ]
 
 #: 策略版本台账的落盘路径 env（未配置 = 纯内存零 IO）。
@@ -320,6 +322,37 @@ def resolve_policy_ledger() -> EvolutionPolicyLedger:
 
     env ``NEUROVA_EVOLUTION_POLICY`` 未配置 ⇒ 纯内存账（注册/查询可用、零 IO）；
     配置 ⇒ 落盘账（原子写、跨进程可读回）。
+
+    注意：每次调用都新建实例。跨请求共享同一本账（元层调参的读/批端点）
+    必须走 ``get_shared_policy_ledger``，否则缺省内存账每次从空开始、
+    版本链断裂。
     """
     env_path = os.environ.get(POLICY_LEDGER_ENV)
     return EvolutionPolicyLedger(Path(env_path)) if env_path else EvolutionPolicyLedger()
+
+
+#: 进程级共享策略台账（env 路径为键；缺省内存账跨请求复用）。
+_POLICY_LEDGERS: Dict[str, EvolutionPolicyLedger] = {}
+_POLICY_LEDGERS_LOCK = threading.RLock()
+
+
+def get_shared_policy_ledger() -> EvolutionPolicyLedger:
+    """进程级共享策略版本台账（按 env 落盘路径分键）。
+
+    P3-2 接线：元层调参的「读当前策略 → 人工批准入账 → 下一次以新版本为基线」
+    必须落在同一本账上；``resolve_policy_ledger()`` 每次 new 一份内存账会让
+    批准后的版本在下一个请求里消失。
+    """
+    key = os.environ.get(POLICY_LEDGER_ENV) or ""
+    with _POLICY_LEDGERS_LOCK:
+        ledger = _POLICY_LEDGERS.get(key)
+        if ledger is None:
+            ledger = resolve_policy_ledger()
+            _POLICY_LEDGERS[key] = ledger
+        return ledger
+
+
+def reset_shared_policy_ledger() -> None:
+    """测试隔离：清空进程级共享台账缓存（生产不调用；env 切换需重置）。"""
+    with _POLICY_LEDGERS_LOCK:
+        _POLICY_LEDGERS.clear()
