@@ -151,6 +151,66 @@ class _StubChatModel:
         return LLMResponse(content=self._replyText, finish_reason="stop")
 
 
+def _ensureProbeAgentRegistered(dataRoot: Path, agentId: str, name: str) -> None:
+    """在**实际生效的 agent 根**的 agents.json 里登记探针 agent。
+
+    最小对话判据走真 SessionManager 建会话目录；影子验证的数据根是**新建隔离库**
+    （没有 agents.json），登记册门会抛 UnknownAgentError，G0 因此恒失败。
+    agent 根的解析单源是 `agent_workspaces.get_agent_root()`：生产子进程读
+    NEUROVA_DATA_DIR（=本参数 dataRoot），测试 conftest 另注入
+    NEUROVA_AGENT_WORKSPACES_DIR——两处都必须落到同一登记册，故不在此手拼
+    dataRoot/agents（那会在测试环境下写错根）。探针 agent 是本判据自带的合成
+    对象，登记它是探针自备运行环境——判据仍在真 chat 管线上跑，不伪造存活结论。
+    """
+    from neurova.core.agent_workspaces import get_agent_root
+
+    agentsDir = Path(get_agent_root()) / "agents"
+    agentsDir.mkdir(parents=True, exist_ok=True)
+    path = agentsDir / "agents.json"
+    raw: Dict[str, Any] = {}
+    if path.is_file():
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                raw = loaded
+        except (OSError, json.JSONDecodeError):
+            raw = {}
+    if str(agentId) in raw:
+        return
+    raw[str(agentId)] = {"agent_id": str(agentId), "name": str(name)}
+    path.write_text(json.dumps(raw, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _ensureProbeProviderConfigured(dataRoot: Path) -> None:
+    """给隔离数据根写一个最小可用的探针 provider（防启动日志 ERROR）。
+
+    启动判据要求 [ERROR] 计数为 0；全新数据根没有任何带 key 的 provider 时，
+    `multi_model_client._initialize_default_clients` 会打
+    "No enabled provider with valid api_key found" 的 ERROR——那是"本机没配模型"
+    的环境事实，不是"应用起不来"。探针的对话判据用 `_StubChatModel`，不需要真
+    网络；这里写一个指向不可达本机的 openai 兼容配置，只让启动装配完整。
+    """
+    target = Path(dataRoot) / "llm"
+    target.mkdir(parents=True, exist_ok=True)
+    path = target / "providers.json"
+    if path.is_file():
+        return
+    payload = {
+        "default_provider_id": "survival-probe",
+        "providers": [{
+            "id": "survival-probe",
+            "name": "SurvivalProbe",
+            "provider": "openai",
+            "base_url": "http://127.0.0.1:9/v1",
+            "api_key": "probe-not-a-real-key",
+            "models": ["stub-model"],
+            "default_model": "stub-model",
+            "enabled": True,
+        }],
+    }
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
 class SurvivalProbe:
     """G0 存活探针：在给定工作区 + 隔离数据根上逐项执行六项存活判据。
 
@@ -177,6 +237,7 @@ class SurvivalProbe:
         previousDataRoot = os.environ.get("NEUROVA_DATA_DIR")
         os.environ["NEUROVA_DATA_DIR"] = str(dataRoot)
         try:
+            _ensureProbeProviderConfigured(dataRoot)
             buildVerdict, app = self._probeBuild(workspace, dataRoot)
             startupVerdict, healthVerdict = self._probeRuntime(app)
             chatVerdict = self._probeMinimalChat(workspace, dataRoot)
@@ -369,6 +430,7 @@ class SurvivalProbe:
 
             agentWorkspace = dataRoot / "agentWorkspaces" / "survivalProbeChat"
             agentWorkspace.mkdir(parents=True, exist_ok=True)
+            _ensureProbeAgentRegistered(dataRoot, "survival-probe-chat", "SurvivalProbeChat")
             agent = Agent(
                 name="SurvivalProbeChat",
                 agent_id="survival-probe-chat",
@@ -415,6 +477,7 @@ class SurvivalProbe:
 
             agentWorkspace = dataRoot / "agentWorkspaces" / "survivalProbeTool"
             agentWorkspace.mkdir(parents=True, exist_ok=True)
+            _ensureProbeAgentRegistered(dataRoot, "survival-probe-tool", "SurvivalProbeTool")
             agent = Agent(
                 name="SurvivalProbeTool",
                 agent_id="survival-probe-tool",
