@@ -260,16 +260,31 @@ class LLMUsage:
     latency: float = 0.0
 
     @classmethod
-    def from_provider_dict(cls, d: Optional[Dict[str, Any]]) -> "LLMUsage":
-        d = d or {}
-        prompt = int(d.get("prompt_tokens") or d.get("prompt") or 0)
-        completion = int(d.get("completion_tokens") or d.get("completion") or 0)
-        total = int(d.get("total_tokens") or 0) or (prompt + completion)
+    def from_provider_dict(cls, d: Any = None) -> "LLMUsage":
+        """dict 或 SDK usage 对象 → 归一计量（缺失补 0；total 缺失自动求和）。
+
+        真实适配器入口：OpenAI SDK 返回的是对象而非 dict，兼容网关又常回
+        ``prompt``/``completion`` 别名键，故键读取对两种载体一视同仁。
+        """
+        def _value(key: str, alias: str = "") -> Any:
+            if isinstance(d, dict):
+                v = d.get(key)
+                if v is None and alias:
+                    v = d.get(alias)
+                return v
+            v = getattr(d, key, None)
+            if v is None and alias:
+                v = getattr(d, alias, None)
+            return v
+
+        prompt = int(_value("prompt_tokens", "prompt") or 0)
+        completion = int(_value("completion_tokens", "completion") or 0)
+        total = int(_value("total_tokens") or 0) or (prompt + completion)
         return cls(
             prompt_tokens=prompt,
             completion_tokens=completion,
             total_tokens=total,
-            latency=float(d.get("latency") or 0.0),
+            latency=float(_value("latency") or 0.0),
         )
 
     def to_dict(self) -> Dict[str, int]:
@@ -292,17 +307,22 @@ class LLMResult:
 
     @classmethod
     def from_llm_response(cls, resp: Any, prompt: Optional[List[Dict[str, Any]]] = None) -> "LLMResult":
-        """从既有 llm_client.LLMResponse 适配（增量桥接，不改旧类型）"""
-        usage = resp.usage if isinstance(resp.usage, LLMUsage) else LLMUsage.from_provider_dict(resp.usage)
+        """从既有 llm_client.LLMResponse 适配（增量桥接，不改旧类型）。
+
+        生产消费方：``multi_model_client._chat_single_attempt`` 的 usage 记账。
+        字段一律 getattr 读取，兼容只用 SimpleNamespace 的测试桩与原生客户端。
+        """
+        usage = getattr(resp, "usage", None)
+        usage = usage if isinstance(usage, LLMUsage) else LLMUsage.from_provider_dict(usage)
         return cls(
-            model=str(resp.model or ""),
+            model=str(getattr(resp, "model", "") or ""),
             message=AssistantPromptMessage(
-                content=str(resp.content or ""),
-                tool_calls=list(resp.tool_calls or []),
+                content=str(getattr(resp, "content", "") or ""),
+                tool_calls=list(getattr(resp, "tool_calls", None) or []),
             ),
             usage=usage,
             prompt_messages=prompt_messages_from_openai(prompt or []),
-            finish_reason=str(resp.finish_reason or ""),
+            finish_reason=str(getattr(resp, "finish_reason", "") or ""),
         )
 
 

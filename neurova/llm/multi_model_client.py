@@ -330,12 +330,12 @@ class MultiModelLLMClient:
             from neurova.llm.credentials.pool import selectCredential
             return selectCredential(provider.id, creds, get_shared_block_store(), model_id=model, sticky_id=sticky_id)
         except Exception as exc:  # noqa: BLE001
-            # N-06：封禁库不可用时按可用性优先回退（fail-open），但异常必须留痕——
-            # 静默回退会让"封禁名单没生效"与"选择成功"不可区分。
+            # N-06（2026-12-10 裁定：封禁优先）：封禁库不可用时不得回退未校验凭据，
+            # 与轮换路径统一 fail-closed；异常必须留痕，供告警/降级预案定位。
             logger.warning(
-                "凭据选择失败，回退首个启用凭据（fail-open）%s/%s: %s: %s",
+                "凭据选择失败，拒绝建客户端（fail-closed）%s/%s: %s: %s",
                 provider.id, model, type(exc).__name__, exc)
-            return next((c for c in creds if getattr(c, "enabled", True)), creds[0])
+            return None
 
     def _rotate_credential_client(self, failed_client) -> Optional[ModelClient]:
         provider = failed_client.provider
@@ -1146,13 +1146,13 @@ class MultiModelLLMClient:
                 _prompt, _completion, _estimated = None, None, False
                 _cache_read, _cache_write = 0, 0
                 if _usage:
-                    def _uval(key):
-                        v = getattr(_usage, key, None)
-                        if v is None and isinstance(_usage, dict):
-                            v = _usage.get(key)
-                        return int(v or 0)
+                    # N-05：usage 归一走 model_runtime 契约层（LLMResult 适配
+                    # LLMResponse；LLMUsage 兼容 dict / SDK 对象与别名键）。
+                    from neurova.llm.model_runtime.entities import LLMResult
 
-                    _prompt, _completion = _uval("prompt_tokens"), _uval("completion_tokens")
+                    _normalized = LLMResult.from_llm_response(result)
+                    _prompt = _normalized.usage.prompt_tokens
+                    _completion = _normalized.usage.completion_tokens
                     # B1-5：Prompt Cache 命中/写入提取
                     _cache_read, _cache_write = self._extract_cache_tokens(_usage)
                 else:

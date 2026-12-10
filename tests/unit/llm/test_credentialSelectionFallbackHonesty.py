@@ -1,12 +1,8 @@
 # -*- coding: utf-8 -*-
-"""N-06：凭据选择/轮换的异常分支必须留痕（语义裁定前先补证据）。
+"""N-06：凭据选择/轮换在封禁库不可用时统一 fail-closed，且异常必须留痕。
 
-审计发现同一文件两条路径对「封禁库不可用」给出相反语义：
-- `_select_credential_for` 回退首个启用凭据（fail-open，可用性优先）；
-- `_rotate_credential_client` 放弃轮换返回 None（fail-closed）。
-
-本用例只钉「异常必须记录、不得静默」——选择仍 fail-open、轮换仍
-fail-closed，待产品裁定后再统一并另补测试。
+2026-12-10 裁定（用户拍板）：封禁优先——选择路径与轮换路径在封禁库故障时
+都拒绝建客户端/轮换并返回 None，不再静默回退首个启用凭据。
 """
 
 from __future__ import annotations
@@ -36,7 +32,7 @@ def _breakBlockStore(monkeypatch):
     monkeypatch.setattr(blocks_mod, "get_shared_block_store", boom)
 
 
-def testSelectionFallbackLeavesWarning(tmp_path, monkeypatch, caplog):
+def testSelectionFailureIsFailClosedWithWarning(tmp_path, monkeypatch, caplog):
     pm, provider = _poolProvider(tmp_path)
     _breakBlockStore(monkeypatch)
     with caplog.at_level(logging.WARNING, logger="neurova.llm.multi_model_client"):
@@ -44,9 +40,8 @@ def testSelectionFallbackLeavesWarning(tmp_path, monkeypatch, caplog):
                                   scope=f"n06-select-{tmp_path.name}")
         cred = mmc._select_credential_for(provider, "stub-model")
 
-    assert cred is not None and cred.credential_id == "key-1", \
-        "本轮不改 fail-open 语义：封禁库故障仍回退首个启用凭据"
-    assert "fail-open" in caplog.text
+    assert cred is None, "封禁库故障时选择路径必须 fail-closed，不得回退未校验凭据"
+    assert "fail-closed" in caplog.text
     assert "block store unavailable" in caplog.text, "异常原文必须进日志"
 
 
