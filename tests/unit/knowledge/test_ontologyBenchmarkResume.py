@@ -112,3 +112,55 @@ def test_resumeRejectsCaseSetDrift(bench):
     with pytest.raises(ValueError, match="case_count|case_digest"):
         bench.runOntology(drifted, _search([]), topK=5,
                           resumeDir=first["artifact_dir"])
+
+
+def test_resumeBaselineArmRunsOnlyMissingCase(bench):
+    """N-08 红灯：resume 时 baseline 臂只补缺席 case，已完成读数复用不重跑。"""
+    cases = _seed(bench)
+    baselineCalls = []
+
+    def baseline(query):
+        baselineCalls.append(query)
+        entry = "e1" if query == "q-one" else "e2"
+        return {"entry_ids": [entry], "fact_ids": [], "spans": []}
+
+    first = bench.runOntology(cases, _search([]), topK=5,
+                              baselineSearchFn=baseline)
+    assert len(baselineCalls) == 2
+    runDir = first["artifact_dir"]
+    dropped = _dropLastDetail(bench, runDir, first["run_id"])
+
+    baselineCalls.clear()
+    resumed = bench.runOntology(cases, _search([]), topK=5,
+                                baselineSearchFn=baseline, resumeDir=runDir)
+    assert baselineCalls == [dropped["query"]], "baseline 臂只跑 details 缺席的 case"
+    assert resumed["context"]["baseline_metrics"]["entry_recall_at_k"] == 1.0, \
+        "已完成 case 的基线读数必须复用，均值分母仍是全量"
+
+
+def test_baselineErrorCountedAndExcludedFromMean(bench):
+    """N-09 红灯：基线异常必须点名 error_class 且不计入均值，不能冒充零命中。"""
+    cases = _seed(bench)
+
+    def baseline(query):
+        if query == "q-two":
+            raise TimeoutError("baseline down")
+        return {"entry_ids": ["e1"], "fact_ids": [], "spans": []}
+
+    report = bench.runOntology(cases, _search([]), topK=5,
+                               baselineSearchFn=baseline)
+    assert report["context"]["baseline_error_count"] == 1
+    assert report["context"]["baseline_metrics"]["entry_recall_at_k"] == 1.0, \
+        "故障 case 不进基线均值（否则被误读为零命中）"
+
+    artifacts = json.loads(
+        (Path(report["artifact_dir"]) / "baseline_results.json").read_text(encoding="utf-8"))
+    errored = [row for row in artifacts["cases"] if row.get("status") == "error"]
+    qTwo = next(case for case in cases if case["query"] == "q-two")
+    assert len(errored) == 1
+    assert errored[0]["case_id"] == qTwo["case_id"]
+    assert errored[0]["error_class"] == "TimeoutError"
+
+    metrics = json.loads(
+        (Path(report["artifact_dir"]) / "metrics.json").read_text(encoding="utf-8"))
+    assert metrics["baseline_error_count"] == 1

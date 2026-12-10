@@ -802,31 +802,59 @@ class RetrievalBenchmark:
 
         metrics = {k: v for k, v in aggregateCaseMetrics(rows).items() if v is not None}
         baselineMetrics: Dict[str, Any] = {}
+        baselineErrorCount = 0
         if baselineSearchFn is not None:
             baselineRows: List[Dict[str, Any]] = []
             baselineDetails: List[Dict[str, Any]] = []
+            reused = self._loadBaselineDetails(resumeState, artifact_dir)
             for case in scoped:
+                priorEntry = reused.get(case["case_id"])
+                if case["case_id"] in completed and priorEntry is not None:
+                    # N-08：resume 时已完成的 case 复用既有基线读数，只补缺席 case
+                    baselineRows.append(self._baselineRowFromDetail(priorEntry, case))
+                    baselineDetails.append(priorEntry)
+                    if priorEntry.get("status") == "error":
+                        baselineErrorCount += 1
+                    continue
+                errorClass = ""
                 try:
                     result = baselineSearchFn(case["query"]) or {}
                 except Exception as exc:  # noqa: BLE001 - 基线故障如实记，不炸主批
                     result = {}
+                    errorClass = type(exc).__name__
+                    logger.warning("基线检索失败 case_id=%s error_class=%s: %s",
+                                   case["case_id"], errorClass, exc)
                 computed = computeCaseMetrics(case, result, topK)
                 baselineRows.append(computed)
                 baselineDetails.append({
                     "case_id": case["case_id"],
+                    "status": "error" if errorClass else "completed",
+                    "error_class": errorClass,
                     "entry_ids": computed["entry_ids"],
                     "fact_ids": computed["fact_ids"],
                     "entry_recall": computed["entry_recall"],
                     "fact_recall": computed["fact_recall"],
                     "all_evidence": computed["all_evidence"],
                     "span_recall": computed["span_recall"],
+                    "reciprocal_rank": computed["rr"],
+                    "unhit": computed["unhit"],
                 })
+                if errorClass:
+                    baselineErrorCount += 1
+                    # N-09：故障不是零命中——该 case 不进基线均值（主臂已按 error_class
+                    # 诚实标注，基线臂同姿态），读数在 baseline_results.json 里点名异常
+                    computed.update({
+                        "entry_recall": None, "fact_recall": None,
+                        "all_evidence": None, "span_recall": None,
+                        "rr": None, "unhit": None, "has_entry": False,
+                    })
             baselineMetrics = {
                 k: v for k, v in aggregateCaseMetrics(baselineRows).items() if v is not None
             }
             if artifact_dir:
                 self._writeJson(Path(artifact_dir) / "baseline_results.json", {
                     "metrics": baselineMetrics,
+                    "baseline_error_count": baselineErrorCount,
                     "cases": baselineDetails,
                 })
 
@@ -836,6 +864,8 @@ class RetrievalBenchmark:
                           else len(excluded))
         context["excluded_count"] = excluded_count
         context["error_count"] = sum(1 for row in details if row["status"] == "error")
+        if baselineSearchFn is not None:
+            context["baseline_error_count"] = baselineErrorCount
         if baselineMetrics:
             context["baseline_metrics"] = baselineMetrics
         if resumeState is not None:
@@ -857,6 +887,7 @@ class RetrievalBenchmark:
                 "case_count": len(scoped),
                 "excluded_count": excluded_count,
                 "error_count": context["error_count"],
+                "baseline_error_count": baselineErrorCount,
             })
             provenance = {
                 "schema": "neurova.knowledge.evaluation.provenance/v1",
@@ -886,6 +917,45 @@ class RetrievalBenchmark:
             "rr": float(detail.get("reciprocal_rank") or 0.0),
             "unhit": int(detail.get("unhit") or 0),
             "has_entry": bool(detail.get("expected_entry_ids")),
+        }
+
+    @staticmethod
+    def _loadBaselineDetails(resumeState: Optional[Dict[str, Any]],
+                             artifactDir: str) -> Dict[str, Dict[str, Any]]:
+        """resume 时读既有 baseline_results.json；坏工件按缺口补齐，不静默混跑。"""
+        if not resumeState or not artifactDir:
+            return {}
+        path = Path(artifactDir) / "baseline_results.json"
+        if not path.is_file():
+            return {}
+        try:
+            prior = json.loads(path.read_text(encoding="utf-8"))
+        except Exception as exc:  # noqa: BLE001 - 坏工件按缺口补齐
+            logger.warning("resume baseline 工件不可解析，按缺口补齐: %s", exc)
+            return {}
+        cases = prior.get("cases") if isinstance(prior, dict) else None
+        return {
+            str(entry["case_id"]): entry
+            for entry in (cases or [])
+            if isinstance(entry, dict) and entry.get("case_id")
+        }
+
+    @staticmethod
+    def _baselineRowFromDetail(detail: Dict[str, Any],
+                               case: Dict[str, Any]) -> Dict[str, Any]:
+        """复用行：error 状态的旧读数不参与均值（与现跑同口径）。"""
+        if detail.get("status") == "error":
+            return {"entry_recall": None, "fact_recall": None,
+                    "all_evidence": None, "span_recall": None,
+                    "rr": None, "unhit": None, "has_entry": False}
+        return {
+            "entry_recall": detail.get("entry_recall"),
+            "fact_recall": detail.get("fact_recall"),
+            "all_evidence": detail.get("all_evidence"),
+            "span_recall": detail.get("span_recall"),
+            "rr": detail.get("reciprocal_rank"),
+            "unhit": detail.get("unhit"),
+            "has_entry": bool(json.loads(case.get("expected_ids") or "[]")),
         }
 
     def _loadResumeState(
