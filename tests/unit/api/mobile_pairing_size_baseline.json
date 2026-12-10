@@ -13,6 +13,12 @@
       "date": "2026-12-07",
       "description": "WS HMAC 密钥与一次性 ticket 五函数迁入 mobile_pairing_tokens.py（含两本票据账）；死件 _generate_ws_token 退役；实测 2416→2304。",
       "lines": 2304
+    },
+    {
+      "phase": "Phase 2 配对码/确认限流迁出",
+      "date": "2026-12-11",
+      "description": "配对码账本 _pairing_codes、确认限流账 _confirm_attempts、生成/回收/状态判定/一次性消费九函数迁入 mobile_pairing_codes.py；实测 2304→2208 行。",
+      "lines": 2208
     }
   ]
 }
