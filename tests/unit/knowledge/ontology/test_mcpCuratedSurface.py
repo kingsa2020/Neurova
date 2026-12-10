@@ -45,3 +45,19 @@ class TestMcpCuratedSurface:
         advertised = {t.name for t in _advertisedTools()}
         phantom = curatedNames() - advertised
         assert not phantom, "curated 名册含未注册工具: %s" % sorted(phantom)
+
+
+def testRequireCuratedFailsClosedForUnregisteredTool():
+    """生产注册面用 requireCurated：未登记工具当场拒绝注册，而不是静默外泄。"""
+    from neurova.knowledge.ontology.mcp_surface import requireCurated
+
+    entry = requireCurated("ontology_query")
+    assert entry["name"] == "ontology_query"
+    assert entry["when_to_use"].strip()
+
+    try:
+        requireCurated("ontology_unregistered_tool")
+    except RuntimeError as exc:
+        assert "curated" in str(exc)
+    else:
+        raise AssertionError("未登记工具必须被 requireCurated 拒绝")

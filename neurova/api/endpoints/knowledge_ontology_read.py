@@ -10,6 +10,7 @@ schema 投影（`ontologySchemaData`/`_termsView`/`_schemaVersion`）、事件�
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from pydantic import BaseModel, Field
 
 from neurova.api.auth import get_current_user_or_service
 from neurova.api.endpoints.knowledge_ontology_common import (
@@ -135,6 +136,122 @@ async def getOntologyQualityReport(
     store, _registry, _engine = _ontologyParts()
     return {"code": 0, "message": "success",
             "data": ontologyQualityReport(store, tenantId=_tenantOf(current_user))}
+
+
+@router.get("/ontology/conflict-advice")
+async def getConflictAdvice(
+    subject_key: str = Query(..., min_length=1),
+    predicate_term_id: str = Query(..., min_length=1),
+    strategy: Optional[str] = Query(
+        default=None,
+        description="消解策略闭集；缺省按置信/票数自动选择，证据不足升级人工",
+    ),
+    current_user: Dict = Depends(get_current_user_or_service),
+):
+    """同 (主体, 谓词) 多源冲突的**只读**消解建议（U6）。
+
+    事实源 `ontology/conflict_advice.py::adviseConflict`：不写表、不取代事实；
+    真正落裁决仍归 `conflict_judge` / 人工处置面。租户取登录态，调用方不能自报。
+    """
+    from neurova.knowledge.ontology.conflict_advice import adviseConflict
+
+    store, _registry, _engine = _ontologyParts()
+    try:
+        advice = adviseConflict(
+            store, _tenantOf(current_user), subject_key, predicate_term_id,
+            strategy=strategy)
+    except ValueError as exc:  # 策略不在闭集
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"code": 0, "message": "success", "data": advice}
+
+
+@router.get("/ontology/temporal-relations")
+async def listTemporalRelations(
+    fact_ids: str = Query(..., min_length=1,
+                          description="逗号分隔的事实 id（2..50 条）"),
+    current_user: Dict = Depends(get_current_user_or_service),
+):
+    """时效事实两两 Allen 关系（U4，只读）。
+
+    事实源 `ontology/temporal_algebra.py::relationsForFacts`（13 关系闭集）；
+    端点只做取行 + 租户过滤，不生成派生事实。端点缺失有效期的配对不产出结果。
+    """
+    from neurova.knowledge.ontology.temporal_algebra import relationsForFacts
+
+    ids = [part.strip() for part in str(fact_ids or "").split(",") if part.strip()]
+    if len(ids) < 2:
+        raise HTTPException(status_code=422, detail="fact_ids 至少需要 2 个事实 id")
+    if len(ids) > 50:
+        raise HTTPException(status_code=422, detail="fact_ids 最多 50 个事实 id")
+    store, _registry, _engine = _ontologyParts()
+    tenant = _tenantOf(current_user)
+    facts = [f for f in store.factsByIds(ids)
+             if str(f.get("tenant_id") or "default") == tenant]
+    return {"code": 0, "message": "success", "data": {
+        "relations": relationsForFacts(facts),
+        "facts": [{"factId": f.get("fact_id"),
+                   "validFrom": f.get("valid_from"),
+                   "validUntil": f.get("valid_until")} for f in facts],
+    }}
+
+
+class OntologyRecommendRequest(BaseModel):
+    """反馈文本 → 偏好约束 → 产品推荐（B-L-F F-1/F-2 的只读消费口）。"""
+
+    feedback_text: str = ""
+    customer_id: str = ""
+    products: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+@router.post("/ontology/recommend")
+async def recommendFromFeedback(
+    body: OntologyRecommendRequest,
+    current_user: Dict = Depends(get_current_user_or_service),
+):
+    """从客户反馈文本抽取偏好约束，按约束推理给产品推荐（确定性、零 ML）。
+
+    事实源：`preference_extractor.extractPreferences`（反馈→Constraint）与
+    `recommender.OntologyRecommender`（硬过滤→软排序→理由）。无写路径。
+    """
+    from neurova.knowledge.ontology.preference_extractor import extractPreferences
+    from neurova.knowledge.ontology.recommender import (
+        CustomerPreferenceProfile,
+        OntologyRecommender,
+        ProductFact,
+    )
+
+    constraints = extractPreferences(body.feedback_text)
+    profile = CustomerPreferenceProfile(
+        customerId=str(body.customer_id or "anonymous"),
+        hardConstraints=[c for c in constraints if c.priority == "hard"],
+        softPreferences=[c for c in constraints if c.priority == "soft"],
+    )
+    products = [
+        ProductFact(
+            productId=str(item.get("product_id") or ""),
+            attributes={
+                str(key): str(value)
+                for key, value in dict(item.get("attributes") or {}).items()
+            },
+        )
+        for item in body.products
+        if isinstance(item, dict)
+    ]
+    recommendations = OntologyRecommender().recommend(profile, products)
+    return {"code": 0, "message": "success", "data": {
+        "preferences": [
+            {"attribute": c.attribute, "operator": c.operator,
+             "value": c.value, "priority": c.priority}
+            for c in constraints
+        ],
+        "recommendations": [
+            {"productId": r.productId, "score": r.score, "rank": r.rank,
+             "matchedConstraints": r.matchedConstraints,
+             "violatedSoftPreferences": r.violatedSoftPreferences,
+             "rationale": r.rationale}
+            for r in recommendations
+        ],
+    }}
 
 
 @router.get("/ontology/export.ttl")

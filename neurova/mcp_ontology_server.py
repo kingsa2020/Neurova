@@ -167,6 +167,12 @@ def _agentIdOf(user: Dict[str, Any], agentId: Optional[str]) -> str:
 def _agentScopedTool(description: Optional[str] = None):
     """注册工具并把统一 ACL 拒绝翻译为 MCP 的结构化结果。"""
     def decorate(fn):
+        # P2-1 生产消费：未登记 curated 名册的工具当场拒绝注册（fail-closed），
+        # 不靠守卫测试事后发现——模型面不允许静默变宽。
+        from neurova.knowledge.ontology.mcp_surface import requireCurated
+
+        requireCurated(fn.__name__)
+
         @wraps(fn)
         async def guarded(*args, **kwargs):
             try:

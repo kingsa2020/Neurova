@@ -74,3 +74,17 @@ CURATED_TOOLS: Tuple[dict, ...] = (
 
 def curatedNames() -> set:
     return {entry["name"] for entry in CURATED_TOOLS}
+
+
+def requireCurated(name: str) -> dict:
+    """取一条 curated 名册（fail-closed）：未登记的工具拒绝注册/暴露。
+
+    生产消费方：`mcp_ontology_server._agentScopedTool` 在注册每个工具前调用；
+    新工具不先登记名册就 import 失败，模型面不会因顺手注册而静默变宽。
+    """
+    for entry in CURATED_TOOLS:
+        if entry["name"] == str(name or ""):
+            return dict(entry)
+    raise RuntimeError(
+        "MCP 工具 %r 未登记 curated 名册（mcp_surface.CURATED_TOOLS）——"
+        "先补名册与 when_to_use 再暴露给模型" % name)

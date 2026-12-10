@@ -76,9 +76,18 @@ class UpdateSkillRequest(BaseModel):
 
 
 def _compare_versions(v1: str, v2: str) -> int:
-    """Compare two semver strings. Returns -1, 0, or 1."""
-    parts1 = [int(x) for x in v1.split(".") if x.isdigit()]
-    parts2 = [int(x) for x in v2.split(".") if x.isdigit()]
+    """Compare two versions. Returns -1, 0, or 1.
+
+    X.Y.Z 严格 semver 对一律走 `ontology.semver.compareVersions`（单一事实源，
+    B12 L8）；历史 `vN` / 非三段形状保留既有数字段比较作只读兼容。
+    """
+    from neurova.knowledge.ontology.semver import compareVersions, isSemver
+
+    left, right = str(v1 or ""), str(v2 or "")
+    if isSemver(left) and isSemver(right):
+        return compareVersions(left, right)
+    parts1 = [int(x) for x in left.split(".") if x.isdigit()]
+    parts2 = [int(x) for x in right.split(".") if x.isdigit()]
     for a, b in zip(parts1, parts2):
         if a < b:
             return -1
