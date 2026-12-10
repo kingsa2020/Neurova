@@ -1160,8 +1160,13 @@ class ForwardChainingEngine:
         except ValueError:
             return None            # 本体/基数拒绝推导结果：与原始写入同一口径，不开例外
         ledger = self._store._derivationLedger
-        if receipt.dedupedByContent:
+        # 复活判定看**落库后的真实状态**，不只看 dedupe 原因：同一三元组被撤回后
+        # 重推时，咽喉按三元组身份折回的是那条 retracted 行（dedupedByContent=None）；
+        # 只认 content 去重会把"三元组折回"的撤回永久打死（U14 差分 seed=3/14）。
+        if (self._store.fact(receipt.factId) or {}).get("status") == "retracted":
             return self._renewDerived(rule, ledger, receipt.factId, premiseIds)
+        if receipt.dedupedByContent:
+            return None
         ledger.recordDerivation(receipt.factId, premiseIds, rule)
         ledger.recordFire(rule, [receipt.factId])
         return receipt.factId
