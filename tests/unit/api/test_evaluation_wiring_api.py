@@ -16,7 +16,9 @@ USER = {"user_id": "1", "username": "u", "role": "user", "tenant_id": "t1"}
 
 
 class _Bench:
-    def runById(self, runId):
+    # 端点自租户收口后按 (runId, tenantId, agentId) 取行；桩须同签名，否则
+    # “拿错桩”被读成端点故障（预存红：TypeError: unexpected keyword 'tenantId'）。
+    def runById(self, runId, tenantId=None, agentId=None):
         return {
             "run_id": runId,
             "case_count": 40,
