@@ -328,10 +328,14 @@ class CrossDocCandidateStore:
                 or target.get("tenant_id") != tenantId
             ):
                 raise ValueError("候选作用域不匹配（拒绝跨 agent/租户审批）")
+            questionText = str(target.get("question") or "").strip()
+            answerText = str(target.get("answer") or "").strip()
             item = repo.create_knowledge(
                 agent_id=agentId,
-                title=str(target.get("question") or "")[:120],
-                content=str(target.get("answer") or ""),
+                title=questionText[:120],
+                # 题面必须进正文：知识检索索引的是 content/chunk，title 不保证参与；
+                # 只写答案会让合成条目“审批通过但检索不到自己的问题”（2026-12-10 实测）。
+                content="问题：" + questionText + "\n答案：" + answerText,
                 category="derived",
                 tags=["crossdoc_synthesis"],
                 source=f"crossdoc:{candidateId}",

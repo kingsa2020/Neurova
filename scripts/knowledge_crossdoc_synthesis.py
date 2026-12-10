@@ -36,20 +36,29 @@ from neurova.knowledge.crossdoc_synthesis import (
 MAX_SYNTH_TOKENS = 2000
 
 
-def _llmFn(model: str):
+def _llmFn(
+    model: str,
+    providerId: str = "",
+    fallbackModel: str = "",
+    fallbackProvider: str = "",
+):
     from neurova.agent_core import AgentLLMClient
+    from neurova.llm.json_retry import chatJsonWithRetry
 
-    client = AgentLLMClient(model=model or "auto")
+    clients = [AgentLLMClient(model=model or "auto", provider_id=providerId or "")]
+    if fallbackModel:
+        clients.append(AgentLLMClient(
+            model=fallbackModel, provider_id=fallbackProvider or "",
+        ))
 
     def _call(prompt: str) -> str:
-        resp = asyncio.run(
-            client.chat(
-                [{"role": "user", "content": prompt}],
-                temperature=0.0,
-                max_tokens=MAX_SYNTH_TOKENS,
-            )
-        )
-        return str(getattr(resp, "content", "") or "")
+        return asyncio.run(chatJsonWithRetry(
+            clients,
+            prompt,
+            maxTokens=MAX_SYNTH_TOKENS,
+            attemptsPerClient=2,
+            validate=lambda text: "{" in text,
+        ))
 
     return _call
 
@@ -91,7 +100,9 @@ def cmdScan(args: argparse.Namespace) -> int:
         print(json.dumps({"error": dataset["error"]}, ensure_ascii=False))
         return 2
     result = synthesizeCandidates(
-        dataset["dataset"], _llmFn(args.model), maxCandidates=args.max_candidates,
+        dataset["dataset"],
+        _llmFn(args.model, args.provider_id, args.fallback_model, args.fallback_provider),
+        maxCandidates=args.max_candidates,
     )
     store = CrossDocCandidateStore()
     proposed: List[Dict[str, Any]] = []
@@ -179,6 +190,9 @@ def buildParser() -> argparse.ArgumentParser:
     scan.add_argument("--max-candidates", type=int, default=20)
     scan.add_argument("--rng-seed", type=int, default=7)
     scan.add_argument("--model", default="auto")
+    scan.add_argument("--provider-id", default="", help="钉死 provider（如 sensetime）；空=按模型解析")
+    scan.add_argument("--fallback-model", default="", help="主模型空返回/非 JSON 时的备用模型")
+    scan.add_argument("--fallback-provider", default="", help="备用模型的 provider")
     scan.set_defaults(func=cmdScan)
 
     lst = sub.add_parser("list", help="列出候选")

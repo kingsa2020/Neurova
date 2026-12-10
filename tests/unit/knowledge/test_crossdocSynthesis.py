@@ -121,6 +121,10 @@ class TestCandidateStore:
         assert approved["knowledge_id"] == "k-new-1"
         assert repo.created and repo.created[0]["source_type"] == "crossdoc_synthesis"
         assert repo.created[0]["agent_id"] == "default"
+        # 题面必须进正文，否则检索索引不认题面（2026-12-10 严格口径实测 2/6）
+        content = repo.created[0]["content"]
+        assert "问题：" in content and "答案：" in content
+        assert "「项目甲」的负责人对应的城市是什么？" in content
         assert store.list(status="approved")[0]["candidate_id"] == first["candidate_id"]
 
         third = store.propose(
