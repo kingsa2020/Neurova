@@ -41,8 +41,13 @@ vi.mock('3d-force-graph', () => {
       this.el = el
       this.calls = {
         width: [], height: [], zoomToFit: [], graphData: [], cameraPosition: [], backgroundColor: [],
+        sceneAdd: [], sceneRemove: [],
       }
       for (const m of chainOnly) (this as any)[m] = () => this
+      ;(this as any).scene = () => ({
+        add: (obj: any) => { this.calls.sceneAdd.push(obj) },
+        remove: (obj: any) => { this.calls.sceneRemove.push(obj) },
+      })
       ;(this as any).backgroundColor = (v: string) => {
         this.calls.backgroundColor.push(v)
         return this
@@ -77,19 +82,32 @@ vi.mock('3d-force-graph', () => {
 
 vi.mock('three', () => {
   class Light { constructor(..._args: any[]) {} }
+  class Group {
+    children: any[] = []
+    add(child: any) { this.children.push(child) }
+    remove(child: any) { this.children = this.children.filter((item) => item !== child) }
+  }
+  class Sprite {
+    isSprite = true
+    material: any
+    scale = { set() {} }
+    position = { set() {} }
+    constructor(material?: any) { this.material = material }
+  }
   return {
-    Group: class { add() {} },
+    Group,
     SphereGeometry: class {},
     MeshStandardMaterial: class {},
     MeshBasicMaterial: class {},
     Mesh: class {},
-    SpriteMaterial: class {},
-    Sprite: class { scale = { set() {} }; position = { set() {} } },
+    SpriteMaterial: class { constructor(public opts?: any) {} },
+    Sprite,
     CanvasTexture: class { needsUpdate = false },
     AmbientLight: Light,
     DirectionalLight: Light,
     PointLight: Light,
     BackSide: 1,
+    AdditiveBlending: 2,
   }
 })
 
@@ -97,12 +115,7 @@ const { requestGet } = vi.hoisted(() => ({ requestGet: vi.fn() }))
 vi.mock('@/api', () => ({
   request: { get: requestGet, post: vi.fn(), put: vi.fn(), delete: vi.fn() },
 }))
-vi.mock('@/components/GalaxyBackground.vue', () => ({
-  default: {
-    name: 'GalaxyBackground',
-    template: '<div class="galaxy-stub" aria-hidden="true" />',
-  },
-}))
+
 vi.mock('ant-design-vue', () => ({
   message: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
 }))
@@ -176,13 +189,37 @@ function stubContainerSize(wrapper: ReturnType<typeof mount>, w: number, h: numb
   return el
 }
 
+// jsdom 无 canvas 2D 实现：星芒/标签/星云纹理只验对象装配，不验像素。
+beforeEach(() => {
+  const gradient = { addColorStop: () => {} }
+  const ctx = {
+    measureText: () => ({ width: 120 }),
+    createRadialGradient: () => gradient,
+    createLinearGradient: () => gradient,
+    beginPath: () => {}, arc: () => {}, fill: () => {},
+    save: () => {}, restore: () => {}, translate: () => {}, rotate: () => {},
+    moveTo: () => {}, lineTo: () => {}, closePath: () => {}, fillText: () => {},
+  }
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as any)
+})
+
 describe('GraphExplorer3D 星系外观', () => {
-  it('星系背景层在画布之下，3D 画布保持透明以透出星流', async () => {
+  it('不铺星点；星云是挂在 3D 场景里的 Sprite 组（随视角视差）', async () => {
     const wrapper = await mountExplorer()
     expect(wrapper.find('.explorer3d-stage').exists()).toBe(true)
-    expect(wrapper.find('.galaxy-stub').exists()).toBe(true)
+    // 背景不允许再有星点层/银河背景组件
+    expect(wrapper.find('.galaxy-stub').exists()).toBe(false)
+    expect(wrapper.find('.explorer3d-nebula').exists()).toBe(false)
     const g = lastGraph()
     expect(g.calls.backgroundColor.at(-1)).toBe('rgba(0,0,0,0)')
+    // 星云挂在 Three 场景，不是 CSS 背景；相机转动时产生视差
+    expect(g.calls.sceneAdd.length).toBe(1)
+    const nebula = g.calls.sceneAdd[0]
+    expect(nebula.children.length).toBeGreaterThan(0)
+    expect(nebula.children.every((child: any) => child.isSprite)).toBe(true)
+    // 节点本身也是星芒 Sprite
+    const nodeObj = g._nodeThreeObjectCb?.({ id: 'n1', name: 'Alpha', type: 'concept' })
+    expect(nodeObj.children.some((child: any) => child.isSprite)).toBe(true)
     wrapper.unmount()
   })
 })

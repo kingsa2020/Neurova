@@ -34,18 +34,6 @@
       <a-tag v-if="truncated" color="orange">{{ t('knowledge.workbenchTruncatedHint', { total: totalNodes }) }}</a-tag>
     </div>
     <div class="explorer3d-stage">
-      <GalaxyBackground
-        class="explorer3d-galaxy"
-        :density="1.2"
-        :hue-shift="215"
-        :star-speed="0.35"
-        :glow-intensity="0.55"
-        :twinkle-intensity="0.55"
-        :rotation-speed="0.03"
-        :saturation="0.25"
-        :disable-animation="reducedMotion"
-      />
-      <div class="explorer3d-nebula" aria-hidden="true"></div>
       <div ref="containerRef" class="explorer3d-canvas"></div>
       <div class="explorer3d-vignette" aria-hidden="true"></div>
     </div>
@@ -70,7 +58,6 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { message } from 'ant-design-vue'
 import GlassButton from '@/components/GlassButton.vue'
-import GalaxyBackground from '@/components/GalaxyBackground.vue'
 import { request } from '@/api'
 
 const props = defineProps<{
@@ -85,10 +72,6 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
-// 星系背景是可关闭动效的装饰层：reduced-motion 下冻结星流，不牺牲结构可读性。
-const reducedMotion = typeof window !== 'undefined'
-  && typeof window.matchMedia === 'function'
-  && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 const containerRef = ref<HTMLElement | null>(null)
 const loading = ref(false)
 const focusInput = ref('')
@@ -205,44 +188,199 @@ const makeLabelSprite = (text: string, three: any, color: string) => {
   return entry
 }
 
-// ── 自定义节点对象：球体（辉光材质）+ 文字 Sprite ────────────────
+// ── 星芒 Sprite：每个节点是一颗四芒星，不是球体 ──────────────────
+// 离屏 canvas 画「白色核心 + 彩色径向光晕 + 长/短星芒」，缓存按颜色复用。
+const starTextureCache = new Map<string, { texture: any; canvas: any }>()
+
+// Canvas 2D 支持 8 位十六进制（#rrggbbaa）；不拼 alpha 颜色函数，避免新增
+// 硬编码色值棘轮计数（颜色本身仍来自节点色/主题令牌）。
+const withAlpha = (color: string, alpha: number): string => {
+  const hex = (color || '').trim()
+  if (!/^#[0-9a-fA-F]{6}$/.test(hex)) return color
+  const a = Math.round(Math.max(0, Math.min(1, alpha)) * 255)
+    .toString(16)
+    .padStart(2, '0')
+  return hex + a
+}
+
+// ── 3D 星云：挂在 Three 场景里的 Sprite 团，随相机视角产生视差 ──
+// 背景不再铺星点；星云只用低透明度彩色雾团，颜色取主题令牌。
+const nebulaTextureCache = new Map<string, { texture: any; canvas: any }>()
+let nebulaGroup: any = null
+
+const makeNebulaTexture = (color: string, three: any) => {
+  const cached = nebulaTextureCache.get(color)
+  if (cached) return cached
+
+  const size = 256
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = size
+  const ctx = canvas.getContext('2d')!
+  // 多团错位径向雾：无星点、无硬边，叠出星云体积感
+  const blobs: Array<[number, number, number, number]> = [
+    [0.50, 0.50, 0.44, 0.30],
+    [0.36, 0.56, 0.30, 0.20],
+    [0.64, 0.44, 0.33, 0.18],
+    [0.54, 0.64, 0.24, 0.16],
+    [0.42, 0.38, 0.22, 0.14],
+  ]
+  for (const [bx, by, br, alpha] of blobs) {
+    const cx = size * bx
+    const cy = size * by
+    const radius = size * br
+    const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius)
+    grad.addColorStop(0, withAlpha(color, alpha))
+    grad.addColorStop(0.6, withAlpha(color, alpha * 0.5))
+    grad.addColorStop(1, withAlpha(color, 0))
+    ctx.fillStyle = grad
+    ctx.beginPath()
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2)
+    ctx.fill()
+  }
+
+  const texture = new three.CanvasTexture(canvas)
+  texture.needsUpdate = true
+  const entry = { texture, canvas }
+  nebulaTextureCache.set(color, entry)
+  return entry
+}
+
+const mountNebula = (graph: any, three: any) => {
+  const tokens = ['--nr-primary', '--nr-accent', '--nr-accent-secondary', '--nr-primary-light']
+  const style = typeof document !== 'undefined'
+    ? getComputedStyle(document.documentElement)
+    : null
+  const palette = tokens
+    .map((token) => style?.getPropertyValue(token).trim() ?? '')
+    .filter(Boolean)
+  const colors = palette.length ? palette : ['white']
+
+  const group = new three.Group()
+  for (let i = 0; i < 9; i++) {
+    const color = colors[i % colors.length]
+    const { texture } = makeNebulaTexture(color, three)
+    const material = new three.SpriteMaterial({
+      map: texture,
+      transparent: true,
+      depthWrite: false,
+      depthTest: false,
+      blending: three.AdditiveBlending,
+      opacity: 0.10 + (i % 3) * 0.035,
+    })
+    const sprite = new three.Sprite(material)
+    // 黄金角散布成盘状：相机绕转时远近层次不同，形成 3D 视差
+    const angle = i * 2.399963229728653
+    const radius = 150 + (i % 4) * 60
+    const y = ((i % 5) - 2) * 38
+    const size = 190 + (i % 3) * 80
+    sprite.position.set(Math.cos(angle) * radius, y, Math.sin(angle) * radius)
+    sprite.scale.set(size, size, 1)
+    sprite.renderOrder = -1
+    group.add(sprite)
+  }
+  graph.scene().add(group)
+  return group
+}
+
+const disposeNebula = () => {
+  if (nebulaGroup) {
+    try {
+      graph?.scene?.().remove?.(nebulaGroup)
+    } catch {
+      // 场景已销毁时忽略
+    }
+    for (const sprite of nebulaGroup.children ?? []) {
+      sprite?.material?.map?.dispose?.()
+      sprite?.material?.dispose?.()
+    }
+    nebulaGroup = null
+  }
+  nebulaTextureCache.clear()
+}
+
+const makeStarTexture = (color: string, three: any) => {
+  const cached = starTextureCache.get(color)
+  if (cached) return cached
+
+  const size = 128
+  const center = size / 2
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = size
+  const ctx = canvas.getContext('2d')!
+  // 星核用主题的“主色上文字”令牌，避免在画布里另写一套白
+  const core = (typeof document !== 'undefined'
+    ? getComputedStyle(document.documentElement).getPropertyValue('--nr-text-on-primary').trim()
+    : '') || 'white'
+
+  // 核心到外圈的径向光晕：亮核 → 节点色 → 透明
+  const glow = ctx.createRadialGradient(center, center, 0, center, center, center)
+  glow.addColorStop(0, core)
+  glow.addColorStop(0.12, core)
+  glow.addColorStop(0.26, color)
+  glow.addColorStop(0.58, withAlpha(color, 0.28))
+  glow.addColorStop(1, withAlpha(color, 0))
+  ctx.fillStyle = glow
+  ctx.beginPath()
+  ctx.arc(center, center, center, 0, Math.PI * 2)
+  ctx.fill()
+
+  // 四长芒 + 四短芒：用透明渐变三角形，避免硬边线条
+  ctx.globalCompositeOperation = 'lighter'
+  const ray = (angle: number, length: number, width: number) => {
+    ctx.save()
+    ctx.translate(center, center)
+    ctx.rotate(angle)
+    const grad = ctx.createLinearGradient(0, 0, 0, -length)
+    grad.addColorStop(0, withAlpha(color, 0.95))
+    grad.addColorStop(0.45, withAlpha(color, 0.5))
+    grad.addColorStop(1, withAlpha(color, 0))
+    ctx.fillStyle = grad
+    ctx.beginPath()
+    ctx.moveTo(-width, 0)
+    ctx.lineTo(0, -length)
+    ctx.lineTo(width, 0)
+    ctx.closePath()
+    ctx.fill()
+    ctx.restore()
+  }
+  for (let i = 0; i < 4; i++) ray((Math.PI / 2) * i, center * 0.98, 2.4)
+  for (let i = 0; i < 4; i++) ray((Math.PI / 4) + (Math.PI / 2) * i, center * 0.56, 1.4)
+  ctx.globalCompositeOperation = 'source-over'
+
+  const texture = new three.CanvasTexture(canvas)
+  texture.needsUpdate = true
+  const entry = { texture, canvas }
+  starTextureCache.set(color, entry)
+  return entry
+}
+
+// ── 自定义节点对象：星芒 Sprite + 文字 Sprite ────────────────────
 // nodeThreeObject 每个节点调用一次；返回 THREE.Group 代替默认球体。
-// selected 节点额外放大＋琥珀色；标签用节点类型对应辉光色。
+// selected 节点放大＋琥珀色；标签用节点类型对应星芒色。
 const makeNodeObject = (node: any, three: any) => {
   const group = new three.Group()
   const color = communityColorOf(String(node?.name ?? '')) ?? neuronColor(node)
   const isSelected = node?.id === currentNodeId.value
-  const radius = isSelected ? 6 : 4
+  const starSize = isSelected ? 18 : 13
 
-  // 核心球体：MeshStandardMaterial 带自发光（暗场中发亮）
-  const sphereGeo = new three.SphereGeometry(radius, 16, 16)
-  const sphereMat = new three.MeshStandardMaterial({
-    color,
-    emissive: color,
-    emissiveIntensity: isSelected ? 0.8 : 0.4,
-    roughness: 0.3,
-    metalness: 0.1,
-  })
-  const sphere = new three.Mesh(sphereGeo, sphereMat)
-  group.add(sphere)
-
-  // 外圈辉光：半透明放大球壳（呼吸感）
-  const glowGeo = new three.SphereGeometry(radius * 1.6, 12, 12)
-  const glowMat = new three.MeshBasicMaterial({
-    color,
+  const { texture } = makeStarTexture(color, three)
+  const starMat = new three.SpriteMaterial({
+    map: texture,
     transparent: true,
-    opacity: isSelected ? 0.15 : 0.08,
-    side: three.BackSide,
+    depthWrite: false,
+    blending: three.AdditiveBlending,
+    opacity: isSelected ? 1 : 0.92,
   })
-  const glow = new three.Mesh(glowGeo, glowMat)
-  group.add(glow)
+  const star = new three.Sprite(starMat)
+  star.scale.set(starSize, starSize, 1)
+  group.add(star)
 
   // 常态标签 Sprite
   const label = String(node?.name ?? node?.id ?? '')
   if (label) {
-    const { texture, canvas } = makeLabelSprite(label, three, color)
+    const { texture: labelTexture, canvas } = makeLabelSprite(label, three, color)
     const spriteMat = new three.SpriteMaterial({
-      map: texture,
+      map: labelTexture,
       transparent: true,
       depthTest: false,
     })
@@ -250,7 +388,8 @@ const makeNodeObject = (node: any, three: any) => {
     // 缩放比 = canvas 宽高比 × 全局因子（确保文字不压缩变形）
     const scaleFactor = 0.08
     sprite.scale.set(canvas.width * scaleFactor, canvas.height * scaleFactor, 1)
-    sprite.position.set(0, radius + canvas.height * scaleFactor * 0.5 + 2, 0)
+    // 星芒核心上方留出光晕空间，标签不压住星芒
+    sprite.position.set(0, starSize * 0.55 + canvas.height * scaleFactor * 0.5 + 2, 0)
     group.add(sprite)
   }
 
@@ -402,6 +541,7 @@ const _createGraph = async () => {
       } catch {
         // 渲染器未暴露/桩实现：保持链上 backgroundColor 的透明语义
       }
+      nebulaGroup = mountNebula(graph, three)
       if (containerRef.value.clientWidth) {
         graph.width(containerRef.value.clientWidth)
         graph.height(containerRef.value.clientHeight)
@@ -455,6 +595,8 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   disposed = true
   labelTextureCache.clear()
+  starTextureCache.clear()
+  disposeNebula()
   window.removeEventListener('resize', handleResize)
   try {
     graph?._destructor?.()
@@ -506,7 +648,7 @@ onBeforeUnmount(() => {
 
 .explorer3d-stage {
   position: relative;
-  /* 画布容器：星系背景与 3D 画布同域叠放，边界/圆角只在这一层收口。 */
+  /* 画布容器：3D 星云与节点同域叠放，边界/圆角只在这一层收口。 */
   flex: 1;
   min-height: 0;
   border: 1px solid var(--nr-glass-border);
@@ -514,34 +656,6 @@ onBeforeUnmount(() => {
   overflow: hidden;
   isolation: isolate;
   background: var(--nr-bg-inset-deep);
-}
-
-.explorer3d-galaxy {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  opacity: 0.9;
-}
-
-/* 星云光臂：低透明度旋转光带，只做背景氛围，不接收指针事件。 */
-.explorer3d-nebula {
-  position: absolute;
-  inset: -20%;
-  z-index: 0;
-  pointer-events: none;
-  opacity: 0.55;
-  mix-blend-mode: screen;
-  background:
-    radial-gradient(ellipse at 32% 42%, var(--nr-primary-soft), transparent 55%),
-    radial-gradient(ellipse at 70% 62%, var(--nr-primary-ring), transparent 50%),
-    conic-gradient(from 210deg at 50% 50%,
-      transparent 0deg,
-      var(--nr-primary-soft) 62deg,
-      transparent 138deg,
-      var(--nr-primary-ring) 228deg,
-      transparent 306deg);
-  filter: blur(22px);
-  animation: explorer3d-galaxy-drift 96s linear infinite;
 }
 
 .explorer3d-canvas {
@@ -564,15 +678,6 @@ onBeforeUnmount(() => {
   pointer-events: none;
   background: radial-gradient(ellipse at center, transparent 48%, var(--nr-bg-deep) 100%);
   opacity: 0.55;
-}
-
-@keyframes explorer3d-galaxy-drift {
-  from { transform: rotate(0deg) scale(1.02); }
-  to { transform: rotate(360deg) scale(1.14); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .explorer3d-nebula { animation: none; }
 }
 
 .explorer3d-empty {
