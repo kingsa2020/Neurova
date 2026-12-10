@@ -43,7 +43,10 @@ vi.mock('3d-force-graph', () => {
         width: [], height: [], zoomToFit: [], graphData: [], cameraPosition: [], backgroundColor: [],
         sceneAdd: [], sceneRemove: [],
       }
-      for (const m of chainOnly) (this as any)[m] = () => this
+      for (const m of chainOnly) (this as any)[m] = (value: any) => {
+        (this.calls[m] ??= []).push(value)
+        return this
+      }
       ;(this as any).scene = () => ({
         add: (obj: any) => { this.calls.sceneAdd.push(obj) },
         remove: (obj: any) => { this.calls.sceneRemove.push(obj) },
@@ -224,8 +227,24 @@ describe('GraphExplorer3D 星系外观', () => {
   })
 })
 
-describe('GraphExplorer3D 全节点入视', () => {
-  beforeEach(() => {
+describe('GraphExplorer3D 螺旋星系布局', () => {
+  it('节点固定在三臂螺旋盘上，连接线是低透明光纤并带循环扫光粒子', async () => {
+    const wrapper = await mountExplorer()
+    const g = lastGraph()
+    const data = g.calls.graphData.at(-1)
+    const nodes = data.nodes as any[]
+    expect(nodes.every((n) => typeof n.fx === 'number' && typeof n.fz === 'number')).toBe(true)
+    const radii = nodes.map((n) => Math.hypot(n.fx, n.fz))
+    expect(new Set(radii.map((r) => r.toFixed(2))).size).toBeGreaterThan(1)
+    expect(g.calls.linkCurvature.at(-1)).toBeGreaterThanOrEqual(0.35)
+    expect(g.calls.linkOpacity.at(-1)).toBeLessThan(0.3)
+    expect(g.calls.linkDirectionalParticles.at(-1)).toBeGreaterThan(0)
+    expect(g.calls.linkDirectionalParticleSpeed.at(-1)).toBeGreaterThan(0)
+    wrapper.unmount()
+  })
+})
+
+describe('GraphExplorer3D 全节点入视', () => {  beforeEach(() => {
     graphState.instances.length = 0
     vi.clearAllMocks()
   })

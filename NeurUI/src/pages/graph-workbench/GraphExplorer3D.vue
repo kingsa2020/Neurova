@@ -396,6 +396,24 @@ const makeNodeObject = (node: any, three: any) => {
   return group
 }
 
+// ── 三臂螺旋星系布局：节点固定成盘状旋臂，不再随机球团 ────────────
+// 半径随节点序数增长，三臂按 120° 错开，薄盘 y 轴制造体积感；
+// fx/fy/fz 固定位置，力导引擎只负责稳定，不把旋臂重新揉成球。
+const GALAXY_ARMS = 3
+const galaxyLayout = (nodes: Array<{ id: string; name: string; type: string }>) => {
+  const total = Math.max(nodes.length, 1)
+  return nodes.map((node, index) => {
+    const t = total > 1 ? index / (total - 1) : 0
+    const arm = index % GALAXY_ARMS
+    const radius = 14 + 240 * Math.pow(t, 0.82)
+    const angle = arm * ((Math.PI * 2) / GALAXY_ARMS) + radius * 0.035
+    const x = Math.cos(angle) * radius + (((index * 37) % 11) - 5) * 0.9
+    const z = Math.sin(angle) * radius + (((index * 53) % 13) - 6) * 0.9
+    const y = (((index * 29) % 13) - 6) * (1.2 + t * 2.4)
+    return { ...node, x, y, z, fx: x, fy: y, fz: z }
+  })
+}
+
 // ── 渲染集按类型过滤：边只保留两端都可见的 ────────────────────────
 const applyRender = () => {
   const nodes = visibleTypes.value.length
@@ -449,7 +467,7 @@ const refetch = async (opts?: { forceFull?: boolean }) => {
 
 const render = async (data: { nodes: Array<{ id: string; name: string; type: string }>; links: Array<{ source: string; target: string; relation: string }> }) => {
   if (!containerRef.value || disposed) return
-  const nodes = data.nodes
+  const nodes = galaxyLayout(data.nodes)
   const links = data.links
   empty3d.value = nodes.length === 0
   if (!graph) {
@@ -517,16 +535,15 @@ const _createGraph = async () => {
           return sid === currentNodeId.value || tid === currentNodeId.value
             ? LINK_HIGHLIGHT : LINK_BASE
         })
-        /* 连接线粗细：4 → 2.7（用户裁定减三分之一） */
-        .linkWidth(2.7)
-        .linkOpacity(0.85)
-        // 微曲率——有机感，不是 CAD 直线
-        .linkCurvature(0.18)
-        // ── 生物电粒子：沿线流动的信号脉冲 ──
-        .linkDirectionalParticles(5)
-        /* 粒子流速：0.015 → 0.0075（用户裁定减半） */
-        .linkDirectionalParticleSpeed(0.0075)
-        .linkDirectionalParticleWidth(4.5)
+        /* 轨道光纤：细、低透明度作底；粒子沿曲线循环扫光 */
+        .linkWidth(1.4)
+        .linkOpacity(0.22)
+        // 强曲率让连线像绕星系中心的轨道弧，不是 CAD 直线
+        .linkCurvature(0.42)
+        // ── 循环扫光：粒子沿线环绕，形成光纤内的流动光点 ──
+        .linkDirectionalParticles(3)
+        .linkDirectionalParticleSpeed(0.014)
+        .linkDirectionalParticleWidth(2.6)
         .linkDirectionalParticleColor(LINK_PARTICLE)
         // ── 灯光：暗场点光＋环境光（辉光材质需要） ──
         .lights([
