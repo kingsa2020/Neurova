@@ -1,6 +1,6 @@
 # 记忆编译与多跳检索评测实施计划（2026-12-09）
 
-> **状态**：D0/M1/M2/M3/M4 已实施（2026-12-09；M4 由难语料读数触发）；M5-lite 受控试点已实施（2026-12-10），M5 全量未立项
+> **状态**：D0/M1/M2/M3/M4 已实施（2026-12-09；M4 由难语料读数触发）；M5-lite 受控试点与 M5.2 消费面闭合已实施（2026-12-10），M5 全量未立项
 > **对象**：记忆写入侧的"反思质检"、记忆读侧的常驻答案合成、多跳检索的可复现评测
 > **依据**：外部研究背景（arXiv:2605.15156，仅作背景，**不可作事实源**）＋ 2026-12-09 本仓工作树现场核验
 > **纪律**：`AGENTS.md` §1 修复教义、§2 协作红线、§4 测试纪律、§5 提交纪律；每卡先红后绿、A/B 零新增、live-verify 自证
@@ -842,6 +842,7 @@ grep -n "默认 off\|默认 on" neurova/cognitive_layers/memory_layer/sleep.py \
 | case-first | 已补 | `797d35da4` | 首跑 1 failed（“这个”指代词）→4 passed | N/A（判据单测，零模型） | +102/−0（评测案例资产） |
 | M4 | 已实施（条件触发） | `0f1626567` / 治理 `3778a795b` | 10 failed→11 passed；工具守卫 292→293 passed（同一预存 failure） | 真 SQLite+NeurovaRecallEngine：answered/pinned=张三/3 引用；真 ToolExecutor+MemoryManager：candidate_ambiguous（多候选不擅选） | +343/−15 + 2/−1 |
 | M5-lite | 已实施（受控试点） | `c31ecd660` | 11 passed；真模型 scan 2/2 候选、0 拒绝 | 真 SQLite 知识库 + 真模型：2 候选→approve→检索首命中；facts 5→6 系条目治理投影（admission 叙述记录），非直写 | +366/−0 |
+| M5.2 | 已实施（消费面闭合，默认关） | 待回填 | 8 failed（HEAD 干净树）→8 passed；适配器/采纳回归 24 passed；E1 5 passed | 真 KWIC 156 条目 + 真 hybrid + 真 adapter：基线 7/8 进 top5、1 题脱靶→开闸 8/8 top1；原 top5 支撑 8/8 保留；换租户无短路 | +68/−0 |
 | M5 全量 | 未立项 | — | — | — | — |
 
 > 每卡完成后按本仓提交纪律回填：红灯原文、绿灯原文、live-verify 命令与输出、
@@ -997,6 +998,32 @@ M4 残余（2026-12-10 已全部清偿）：
   要闭合需检索排序面（synthesis 条目加权 / 精确题面短路）并配 E1 重放，
   不能直接改排名或翻默认。
 - 代码：`f733518c7`（json_retry + CLI 主备模型 + Q+A 正文）。
+
+**M5.2 消费面闭合（2026-12-10，默认关）**：
+
+- 根因：合成条目审批后是普通知识条目，按 BM25/向量/RRF 打分；同主题长文
+  竞争下，短合成条目会排不进 top-k，形成“写入→读取”断点。
+- 实现：`KnowledgeRepository.findSynthesisAnswer()` 只在归一化题面**完全一致**
+  时命中本人可见的 `source_type=crossdoc_synthesis` 条目（title 120 字截断时
+  正文 `问题：` 前缀同样算命中）；`KnowledgeRetrieverAdapter` 在采纳重排之后、
+  远程补位之前，把精确命中去重置顶并截到 `requested`。
+- 门控：`NEUROVA_KB_SYNTH_SHORTCIRCUIT` 默认 off；关时零查询、零排序变化。
+  开时只影响“自己的题”，其他查询仍走原四路 RRF；命中带
+  `metadata.synthesis_shortcircuit=<knowledge_id>` 供审计。
+- 验证：真 KWIC 语料 156 条目 + 真 `hybrid_search_knowledge` + 真 adapter，
+  8 道泛化题（每题注入 12 条同主题竞争长文）：
+  - 基线 top-5 命中 **7/8**（1 题脱靶）；
+  - 开闸后 **8/8 top-1**，原 top-5 支撑 **8/8** 全保留；
+  - 换租户（t2/u9）同题面：无短路标记、目标条目不可见；
+  - 门控关：单测断言不调用查询；行为与改前逐位一致（仅新增 false 分支）。
+- 回归：新用例 8 条（HEAD 干净树 8 failed→8 passed）；适配器/采纳重排 24 passed；
+  `tests/unit/knowledge` + 两个知识检索测试文件 A/B 均为 **10 failed**，失败集合
+  逐行相同（2754 vs 2746 passed，差值即 8 条新用例）；E1 冻结重放 5 passed。
+- 边界：`visible_items` 是 O(n) 扫描，故只作试点门控（默认 off），不宣称
+  可在大库常开；旧 4/8 题集未留档，无法逐题复跑，本读数不能替代验收线。
+- 下一步：用 `chatJsonWithRetry` 重新生成 hard 子集并扩到 n≥30，按严格题面
+  匹配复测；验收线（证据一致率/人工接受率/`support_coverage` +0.15）仍需
+  真实失败查询与人工审批，不以“审批条目能被自己题目召回”冒充能力增益。
 
 ---
 

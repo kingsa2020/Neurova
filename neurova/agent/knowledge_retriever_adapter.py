@@ -31,6 +31,17 @@ ADOPTION_CANDIDATE_MAX = 100
 #: W2 检索脱靶登记（specs/2026-10-30）：0 命中查询落候选别名，只进人工审批面。
 MISS_CAPTURE_ENV = "NEUROVA_KB_MISS_CAPTURE"
 
+#: M5.2 合成条目精确题面短路：默认关，显式开才把本人可见的
+#: source_type=crossdoc_synthesis 条目按完全相同的题面置顶。
+SYNTH_SHORTCIRCUIT_ENV = "NEUROVA_KB_SYNTH_SHORTCIRCUIT"
+
+
+def synthesisShortCircuitEnabled() -> bool:
+    return str(os.environ.get(SYNTH_SHORTCIRCUIT_ENV) or "").strip().lower() in (
+        "on", "1", "true", "yes",
+    )
+
+
 def missCaptureEnabled() -> bool:
     return str(os.environ.get(MISS_CAPTURE_ENV) or "").strip().lower() in (
         "on", "1", "true", "yes",
@@ -487,6 +498,33 @@ class KnowledgeRetrieverAdapter:
 
             # 本地候选先走采纳重排；远程 KB 只补剩余空位，不挤占本地权威命中。
             knowledge_items = rerankByAdoption(knowledge_items)[:requested]
+
+            # M5.2：人工审批过的合成条目对「自己的题」精确短路（默认关）。
+            # 常规检索按词面/向量打分，泛化题面下合成条目常排不进 top-k；
+            # 这里只在归一化题面完全一致时置顶，并去重后仍截到 requested——
+            # 其他查询的排序、远程补齐与非精确命中都不受影响。
+            synthesisHit: Optional[Dict[str, Any]] = None
+            if synthesisShortCircuitEnabled():
+                finder = getattr(self._repo, "findSynthesisAnswer", None)
+                if callable(finder):
+                    try:
+                        hit = finder(
+                            str(context.query or ""), user,
+                            agent_id=str(agent_id) if agent_id else None,
+                        )
+                    except Exception as exc:  # noqa: BLE001 - 短路失败退回常规排序
+                        logger.debug("合成条目短路查询跳过: %s", exc)
+                        hit = None
+                    if hit:
+                        knowledgeId = str(hit.get("knowledge_id") or "")
+                        knowledge_items = [
+                            item for item in knowledge_items
+                            if not (knowledgeId and str(item.get("knowledge_id") or "") == knowledgeId)
+                        ]
+                        synthesisHit = dict(hit)
+                        knowledge_items = [synthesisHit] + knowledge_items
+                        knowledge_items = knowledge_items[:requested]
+
             remoteItems = await self._remoteRoute(
                 searchQuery,
                 str(context.user_id) if getattr(context, "user_id", None) else "",
@@ -604,6 +642,10 @@ class KnowledgeRetrieverAdapter:
                     "candidate_limit": candidateLimit,
                 },
             }
+            if synthesisHit is not None:
+                resultMetadata["synthesis_shortcircuit"] = str(
+                    synthesisHit.get("knowledge_id") or ""
+                )
             if normMetadata is not None:
                 resultMetadata["query_normalization"] = normMetadata
             if ambiguityMeta is not None:

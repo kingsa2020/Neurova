@@ -1362,6 +1362,32 @@ class KnowledgeRepository:
                 results.append(item)
         return results
 
+    def findSynthesisAnswer(
+        self,
+        question: str,
+        user: Optional[Dict[str, Any]],
+        agent_id: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """M5.2 合成条目精确题面短路：只认与题面完全相同的可见条目。
+
+        ``crossdoc_synthesis`` 审批条目按常规检索打分时常排不进 top-k
+        （2026-12-10 试点 strict 4/8），但它是针对这一道题人工审过的答案。
+        只在归一化题面完全一致时命中：title 可能按 120 字截断，故正文
+        ``问题：`` 前缀同样算命中；不做模糊匹配——泛化召回仍归常规检索。
+        """
+        normalized = " ".join(str(question or "").split())
+        if not normalized:
+            return None
+        prefix = "问题：" + normalized
+        for item in self.visible_items(
+            user, scope="all", agent_id=agent_id, source_type="crossdoc_synthesis",
+        ):
+            title = " ".join(str(item.get("title") or "").split())
+            content = " ".join(str(item.get("content") or "").split())
+            if title == normalized or content.startswith(prefix):
+                return dict(item)
+        return None
+
     def _find_or_raise(self, knowledge_id: str) -> Tuple[str, Dict[str, Any]]:
         found = self.find_item(knowledge_id)
         if found is None:
