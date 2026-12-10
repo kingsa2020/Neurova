@@ -40,9 +40,13 @@ vi.mock('3d-force-graph', () => {
     constructor(el: any) {
       this.el = el
       this.calls = {
-        width: [], height: [], zoomToFit: [], graphData: [], cameraPosition: [],
+        width: [], height: [], zoomToFit: [], graphData: [], cameraPosition: [], backgroundColor: [],
       }
       for (const m of chainOnly) (this as any)[m] = () => this
+      ;(this as any).backgroundColor = (v: string) => {
+        this.calls.backgroundColor.push(v)
+        return this
+      }
       ;(this as any).nodeThreeObject = (cb?: any) => {
         if (cb === undefined) return this._nodeThreeObjectCb
         this._nodeThreeObjectCb = cb
@@ -92,6 +96,12 @@ vi.mock('three', () => {
 const { requestGet } = vi.hoisted(() => ({ requestGet: vi.fn() }))
 vi.mock('@/api', () => ({
   request: { get: requestGet, post: vi.fn(), put: vi.fn(), delete: vi.fn() },
+}))
+vi.mock('@/components/GalaxyBackground.vue', () => ({
+  default: {
+    name: 'GalaxyBackground',
+    template: '<div class="galaxy-stub" aria-hidden="true" />',
+  },
 }))
 vi.mock('ant-design-vue', () => ({
   message: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
@@ -165,6 +175,17 @@ function stubContainerSize(wrapper: ReturnType<typeof mount>, w: number, h: numb
   Object.defineProperty(el, 'clientHeight', { value: h, configurable: true })
   return el
 }
+
+describe('GraphExplorer3D 星系外观', () => {
+  it('星系背景层在画布之下，3D 画布保持透明以透出星流', async () => {
+    const wrapper = await mountExplorer()
+    expect(wrapper.find('.explorer3d-stage').exists()).toBe(true)
+    expect(wrapper.find('.galaxy-stub').exists()).toBe(true)
+    const g = lastGraph()
+    expect(g.calls.backgroundColor.at(-1)).toBe('rgba(0,0,0,0)')
+    wrapper.unmount()
+  })
+})
 
 describe('GraphExplorer3D 全节点入视', () => {
   beforeEach(() => {

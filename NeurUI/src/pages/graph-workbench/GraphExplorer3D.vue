@@ -33,7 +33,22 @@
       />
       <a-tag v-if="truncated" color="orange">{{ t('knowledge.workbenchTruncatedHint', { total: totalNodes }) }}</a-tag>
     </div>
-    <div ref="containerRef" class="explorer3d-canvas"></div>
+    <div class="explorer3d-stage">
+      <GalaxyBackground
+        class="explorer3d-galaxy"
+        :density="1.2"
+        :hue-shift="215"
+        :star-speed="0.35"
+        :glow-intensity="0.55"
+        :twinkle-intensity="0.55"
+        :rotation-speed="0.03"
+        :saturation="0.25"
+        :disable-animation="reducedMotion"
+      />
+      <div class="explorer3d-nebula" aria-hidden="true"></div>
+      <div ref="containerRef" class="explorer3d-canvas"></div>
+      <div class="explorer3d-vignette" aria-hidden="true"></div>
+    </div>
     <div v-if="empty3d && !loading" class="explorer3d-empty">
       <a-empty :description="t('common.noData')" />
     </div>
@@ -55,6 +70,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { message } from 'ant-design-vue'
 import GlassButton from '@/components/GlassButton.vue'
+import GalaxyBackground from '@/components/GalaxyBackground.vue'
 import { request } from '@/api'
 
 const props = defineProps<{
@@ -69,6 +85,10 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+// 星系背景是可关闭动效的装饰层：reduced-motion 下冻结星流，不牺牲结构可读性。
+const reducedMotion = typeof window !== 'undefined'
+  && typeof window.matchMedia === 'function'
+  && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 const containerRef = ref<HTMLElement | null>(null)
 const loading = ref(false)
 const focusInput = ref('')
@@ -319,8 +339,8 @@ const _createGraph = async () => {
 
     try {
       graph = new ForceGraph3D(containerRef.value)
-        // 暗宇宙底色（生物电信号在暗场中最醒目）
-        .backgroundColor('rgba(4, 8, 18, 0.92)')
+        // 透明画布：星流/星云在 CSS 底层，3D 节点像悬在星系里
+        .backgroundColor('rgba(0,0,0,0)')
         // ── 节点：自定义 Group（辉光球体＋常态标签 Sprite） ──
         .nodeThreeObject((node: any) => makeNodeObject(node, three))
         .nodeThreeObjectExtend(false)
@@ -375,6 +395,13 @@ const _createGraph = async () => {
           new three.DirectionalLight(0x00e5ff, 0.4 * Math.PI),
           new three.PointLight(0x7c4dff, Math.PI * 0.3, 500),
         ])
+      // backgroundColor 的 rgba 透明在部分 three 版本仍会先清黑；显式清 alpha 兜底。
+      try {
+        const renderer = typeof graph.renderer === 'function' ? graph.renderer() : null
+        renderer?.setClearAlpha?.(0)
+      } catch {
+        // 渲染器未暴露/桩实现：保持链上 backgroundColor 的透明语义
+      }
       if (containerRef.value.clientWidth) {
         graph.width(containerRef.value.clientWidth)
         graph.height(containerRef.value.clientHeight)
@@ -477,18 +504,75 @@ onBeforeUnmount(() => {
   font-size: 12px;
 }
 
-.explorer3d-canvas {
+.explorer3d-stage {
   position: relative;
-  /* 撑满 flex 父级剩余高度：全屏时父级长高画布跟随（修「只有上半屏」）；
-     高度交给 flex 而非库内联内容，handleResize 才能量到真实新尺寸。 */
+  /* 画布容器：星系背景与 3D 画布同域叠放，边界/圆角只在这一层收口。 */
   flex: 1;
-  width: 100%;
   min-height: 0;
   border: 1px solid var(--nr-glass-border);
   border-radius: var(--nr-radius-md, 12px);
-  /* 暗宇宙底色：与生物电信号配色一体化 */
-  background: var(--nr-bg-inset);
   overflow: hidden;
+  isolation: isolate;
+  background: var(--nr-bg-inset-deep);
+}
+
+.explorer3d-galaxy {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  opacity: 0.9;
+}
+
+/* 星云光臂：低透明度旋转光带，只做背景氛围，不接收指针事件。 */
+.explorer3d-nebula {
+  position: absolute;
+  inset: -20%;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0.55;
+  mix-blend-mode: screen;
+  background:
+    radial-gradient(ellipse at 32% 42%, var(--nr-primary-soft), transparent 55%),
+    radial-gradient(ellipse at 70% 62%, var(--nr-primary-ring), transparent 50%),
+    conic-gradient(from 210deg at 50% 50%,
+      transparent 0deg,
+      var(--nr-primary-soft) 62deg,
+      transparent 138deg,
+      var(--nr-primary-ring) 228deg,
+      transparent 306deg);
+  filter: blur(22px);
+  animation: explorer3d-galaxy-drift 96s linear infinite;
+}
+
+.explorer3d-canvas {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  /* 3D 画布透明：星流/星云从底下透出，节点像悬在星系中。 */
+  background: transparent;
+  overflow: hidden;
+}
+
+/* 边缘暗角：把画布与页面背景接起来，避免星云在边框处硬切。 */
+.explorer3d-vignette {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, transparent 48%, var(--nr-bg-deep) 100%);
+  opacity: 0.55;
+}
+
+@keyframes explorer3d-galaxy-drift {
+  from { transform: rotate(0deg) scale(1.02); }
+  to { transform: rotate(360deg) scale(1.14); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .explorer3d-nebula { animation: none; }
 }
 
 .explorer3d-empty {
