@@ -8,6 +8,13 @@
       "description": "首刀基线：console.py 迁出前 2826 行、26 路由装饰器（审计 2026-12-03 §6.3）。批次 5 第一刀迁出 SSE 投影八函数后实测 2514 行、26 路由，末条即迁出后值。",
       "console_lines": 2514,
       "router_decorators": 26
+    },
+    {
+      "phase": "Phase 1 反馈回写迁出",
+      "date": "2026-12-11",
+      "description": "八条 best-effort 反馈回写辅助迁入 console_feedback.py（路由仍在 console.py，再导出保历史引用）；实测 2532→2299 行，路由装饰器 26 不变。",
+      "console_lines": 2299,
+      "router_decorators": 26
     }
   ]
 }
