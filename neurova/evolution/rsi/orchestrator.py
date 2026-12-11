@@ -2062,6 +2062,38 @@ class RSIOrchestrator:
             "applied_by": store.get("applied_by"),
         }
 
+    def _weightedCandidatesReadout(self) -> Optional[Dict[str, Any]]:
+        """多源候选加权调度摘要（sourceWeights 的状态面读点）。
+
+        世代管线未挂接时返回 None（与 canary 读面同款：没装配不等于没候选）。
+        调度读取失败按 fail-soft 留 warning，不阻断状态面本身。
+        """
+        generation = getattr(self, "generationOrchestrator", None)
+        if generation is None or not hasattr(
+            generation, "weightedPendingCandidates"
+        ):
+            return None
+        try:
+            plan = generation.weightedPendingCandidates(limit=10)
+        except Exception as exc:  # noqa: BLE001 - 状态读失败不阻断状态面
+            logger.warning("多源候选加权调度读数失败: %s", exc)
+            return None
+        return {
+            "weights": plan.get("weights", {}),
+            "configured_weights": plan.get("configuredWeights"),
+            "quota": plan.get("quota", {}),
+            "available": plan.get("available", {}),
+            "total_available": plan.get("totalAvailable", 0),
+            "top": [
+                {
+                    "source": candidate.source,
+                    "candidate_id": candidate.candidateId,
+                    "kind": candidate.kind,
+                }
+                for candidate in plan.get("order", [])[:10]
+            ],
+        }
+
     # ── P1-3：世代编排器挂接点（可选件，generationOrchestrator=None 时零行为变化）──
 
     def _notifyGenerationRound(
@@ -2478,6 +2510,7 @@ class RSIOrchestrator:
                   三态结论（"没晋升"要说得出是缺证据还是被否决；落盘失败不得被
                   读成已存活，工单 005 的两态在此收口）
                 - candidates: 候选生成/剪枝数与棘轮门通过率
+                - weighted_candidates: sourceWeights 多源调度摘要（三臂顺序/配额）
                 - rollback_history: 真实回滚留痕（工单 004 的数据源）
                 - experience_channel: 改进回流通道判据（工单 016：待审队列有界，
                   溢出丢了改进必须看得见，不得静默）
@@ -2514,6 +2547,9 @@ class RSIOrchestrator:
             # "有提案没人批"必须在状态面上可见，否则手动档的停滞无从归因。
             "pending_manual_optimizations": len(self.pendingManualOptimizations()),
             "last_round_proposals": self._roundProposalsReadout(),
+            # sourceWeights 多源调度读点：三臂待处理候选的加权顺序/配额
+            # （世代管线未挂接时为 None；只选择不应用）。
+            "weighted_candidates": self._weightedCandidatesReadout(),
             # P1-4 金丝雀观测面：开窗世代与观测进度（世代管线未挂接时 None）。
             "canary": self._canaryReadout(),
             # 负债读数（003 M3 的读侧）：只写不读的字段是 AGENTS.md §2 点名的断点。

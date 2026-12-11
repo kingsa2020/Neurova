@@ -566,6 +566,42 @@ async def list_pending_rsi_proposals(
     return {"code": 0, "data": {"proposals": proposals, "agent_id": rsi.agent_id}}
 
 
+@router.get("/rsi/candidates/weighted")
+async def list_weighted_rsi_candidates(
+    limit: int = Query(default=50, ge=1, le=500),
+    agent_id: Optional[str] = None,
+    _admin: Any = Depends(_governance_admin_dep),
+):
+    """三臂待处理候选的 sourceWeights 加权调度顺序（只选择，不应用）。
+
+    数据源＝``GenerationOrchestrator.weightedPendingCandidates``：RSI 参数臂、
+    eval 文本臂、external 代码臂的 PENDING 候选按最新策略版本权重排优先级与
+    配额；``configuredWeights`` 为台账原值，``weights`` 为现存源归一后的
+    真实生效值。应用仍走各臂人工批准通道，本读面不改变任何提案状态。
+    """
+    rsi = _requireRsiOrchestrator(agent_id)
+    genOrchestrator = getattr(rsi, "generationOrchestrator", None)
+    if genOrchestrator is None:
+        raise _generationPipelineNotAssembled(agent_id)
+    result = genOrchestrator.weightedPendingCandidates(limit=limit)
+    return {
+        "code": 0,
+        "data": {
+            **result,
+            "order": [
+                {
+                    "source": candidate.source,
+                    "candidateId": candidate.candidateId,
+                    "kind": candidate.kind,
+                    "payload": candidate.payload,
+                }
+                for candidate in result["order"]
+            ],
+            "agent_id": getattr(rsi, "agent_id", ""),
+        },
+    }
+
+
 @router.get("/rsi/proposals")
 async def list_rsi_proposals(
     state: Literal["all", "pending", "applied", "rejected", "rolled_back"] = "all",

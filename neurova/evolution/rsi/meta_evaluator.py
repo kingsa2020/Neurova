@@ -69,6 +69,7 @@ __all__ = [
     "AUTO_APPLY_MIN_PHASE",
     "MetaEvaluator",
     "PolicyAdjustment",
+    "sourceForChangeKind",
 ]
 
 # ---------------------------------------------------------------------------
@@ -97,6 +98,15 @@ _CHANGE_KIND_SOURCE = {
     "patch": "external",
     "code": "external",
 }
+
+
+def sourceForChangeKind(kind: str) -> Optional[str]:
+    """ChangeRef.kind → 候选来源（``_CHANGE_KIND_SOURCE`` 的唯一公开读取口）。
+
+    多源候选调度（``source_scheduler``）与元层归因共用本函数，
+    不各自维护第二份 kind→source 映射。
+    """
+    return _CHANGE_KIND_SOURCE.get(str(kind or ""))
 
 
 def _emptyMetric() -> Dict[str, Any]:
@@ -412,7 +422,7 @@ class MetaEvaluator:
     def _sourceFor(self, change: ChangeRef) -> Optional[str]:
         """变更 → 候选来源：kind 词表优先，注册表 layer 兜底，均不中则 None。"""
         kind = str(getattr(change, "kind", "") or "")
-        mapped = _CHANGE_KIND_SOURCE.get(kind)
+        mapped = sourceForChangeKind(kind)
         if mapped:
             return mapped
         try:

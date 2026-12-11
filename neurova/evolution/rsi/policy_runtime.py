@@ -7,8 +7,8 @@
 - canaryWindow：观测窗覆盖（None=治理设置）；
 - shadowConcurrency：影子验证并发度；
 - maxWallMs / maxTokensPerGeneration：单代预算；
-- sourceWeights：留给多源候选管线消费（当前 GenerationOrchestrator 只有 RSI
-  参数臂，权重在单源下不改变行为；本模块暴露只读取值，不伪造效果）。
+- sourceWeights：跨臂候选调度权重（``GenerationOrchestrator.
+  weightedPendingCandidates`` 消费：rsi/eval/external 三臂的调度顺序与配额）。
 
 账本读取失败按 fail-soft 回落到"无策略覆盖"——治理默认值仍然生效，但必须
 留 warning，不静默假装有策略。
@@ -65,7 +65,7 @@ def activeGenerationBudget() -> Optional[Tuple[int, int]]:
 
 
 def activeSourceWeights() -> Optional[dict]:
-    """来源权重只读取值（多源候选管线消费；单源下不改变行为）。"""
+    """来源权重（多源候选调度消费；无策略版本返回 None=按现存源均分）。"""
     policy = activeEvolutionPolicy()
     return None if policy is None else dict(policy.sourceWeights)
 
