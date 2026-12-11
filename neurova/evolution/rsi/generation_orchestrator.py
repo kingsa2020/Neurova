@@ -124,14 +124,6 @@ _REGRESSION_VERDICT_KEY = "g3Regression"
 #: `measure_state=measured` 是首选标记；显式读数键存在即视为本轮有观测信号。
 _CANARY_EVIDENCE_KEYS = ("gain", "gain_ci", "e2e_gain", "case_regressions", "roi")
 
-#: SelfImprovementProposer 提案类型 → ChangeRef.kind（仅词表翻译；kind→来源
-#: 的唯一事实源是 ``meta_evaluator.sourceForChangeKind``，此处不重复映射）。
-_PROPOSAL_TYPE_CHANGE_KIND = {
-    "skill_manifest": "skill",
-    "action_definition": "code",
-    "pr_patch": "patch",
-}
-
 
 def gitHeadShort() -> str:
     """当前 git HEAD 短 hash（世代 basisCommit 的可复现冻结用）。
@@ -253,128 +245,13 @@ class GenerationOrchestrator:
         """
         return self._ledger
 
-    # ── sourceWeights 完整多源：三臂待处理候选的加权调度（只选择不应用）──
+    # ── sourceWeights 完整多源：三臂待处理候选的加权调度（读面）──
 
     def pendingSourceCandidates(self) -> List[SourceCandidate]:
-        """收集三臂待处理候选：RSI 参数臂 / eval 文本臂 / external 代码臂。
+        """收集三臂待处理候选（收集实现单源在 ``source_scheduler``）。"""
+        from neurova.evolution.rsi.source_scheduler import collectSourceCandidates
 
-        每臂读取独立 fail-soft：单臂故障留 warning 并只跳过该臂，不拖没
-        其它臂的候选；来源无法归因的提案不猜测，跳过并留痕。
-        """
-        rsi = getattr(self, "_rsi", None)
-        if rsi is None:
-            return []
-        candidates: List[SourceCandidate] = []
-        candidates.extend(self._parameterArmCandidates(rsi))
-        candidates.extend(self._proposalArmCandidates(rsi))
-        candidates.extend(self._textArmCandidates(rsi))
-        return candidates
-
-    def _parameterArmCandidates(self, rsi: Any) -> List[SourceCandidate]:
-        """RSI 参数臂：最近一轮待人工批准的优化提案。"""
-        from neurova.evolution.rsi.meta_evaluator import sourceForChangeKind
-
-        try:
-            items = list(
-                getattr(rsi, "pendingManualOptimizations", lambda: [])() or []
-            )
-        except Exception as exc:  # noqa: BLE001 - 单臂读取故障只跳过该臂
-            logger.warning("RSI 参数臂待批提案读取失败，跳过该臂: %s", exc)
-            return []
-        source = sourceForChangeKind("parameter") or "rsi"
-        candidates: List[SourceCandidate] = []
-        for index, item in enumerate(items):
-            if not isinstance(item, dict):
-                continue
-            candidateId = str(
-                item.get("optimization_id") or f"rsi-pending-{index + 1}"
-            )
-            candidates.append(
-                SourceCandidate(
-                    source=source,
-                    candidateId=candidateId,
-                    kind="parameter",
-                    payload=dict(item),
-                )
-            )
-        return candidates
-
-    def _proposalArmCandidates(self, rsi: Any) -> List[SourceCandidate]:
-        """SelfImprovementProposer 待批提案：按提案类型翻译成 eval/external 臂。"""
-        from neurova.evolution.rsi.meta_evaluator import sourceForChangeKind
-
-        proposer = getattr(rsi, "self_improvement_proposer", None)
-        if proposer is None or not hasattr(proposer, "list_pending_proposals"):
-            return []
-        try:
-            proposals = list(proposer.list_pending_proposals() or [])
-        except Exception as exc:  # noqa: BLE001 - 单臂读取故障只跳过该臂
-            logger.warning("改进提案臂读取失败，跳过该臂: %s", exc)
-            return []
-        candidates: List[SourceCandidate] = []
-        for proposal in proposals:
-            proposalId = str(getattr(proposal, "proposal_id", "") or "")
-            rawType = getattr(proposal, "proposal_type", "")
-            typeValue = str(getattr(rawType, "value", rawType) or "")
-            kind = _PROPOSAL_TYPE_CHANGE_KIND.get(typeValue)
-            source = sourceForChangeKind(kind) if kind else None
-            if not proposalId or not source or not kind:
-                logger.warning(
-                    "提案 %s 来源无法归因（type=%r），跳过调度",
-                    proposalId or "<无 id>",
-                    typeValue,
-                )
-                continue
-            candidates.append(
-                SourceCandidate(
-                    source=source,
-                    candidateId=proposalId,
-                    kind=kind,
-                    payload={
-                        "proposal_id": proposalId,
-                        "proposal_type": typeValue,
-                        "target": str(getattr(proposal, "target", "") or ""),
-                        "risk_level": str(getattr(proposal, "risk_level", "") or ""),
-                        "created_at": str(getattr(proposal, "created_at", "") or ""),
-                    },
-                )
-            )
-        return candidates
-
-    def _textArmCandidates(self, rsi: Any) -> List[SourceCandidate]:
-        """eval 文本臂：技能文本进化服务的待审提案（人工审批，不自动应用）。"""
-        agentId = str(getattr(rsi, "agent_id", "") or "")
-        if not agentId:
-            return []
-        try:
-            from neurova.evolution.eval.service import SkillEvolutionService
-
-            items = SkillEvolutionService(agentId).list_proposals(status="pending")
-        except Exception as exc:  # noqa: BLE001 - 单臂读取故障只跳过该臂
-            logger.warning("eval 文本臂待审提案读取失败，跳过该臂: %s", exc)
-            return []
-        candidates: List[SourceCandidate] = []
-        for index, item in enumerate(items or []):
-            if not isinstance(item, dict):
-                continue
-            proposalId = str(item.get("proposal_id") or f"eval-pending-{index + 1}")
-            candidates.append(
-                SourceCandidate(
-                    source="eval",
-                    candidateId=proposalId,
-                    kind="text",
-                    payload={
-                        "proposal_id": proposalId,
-                        "skill_id": item.get("skill_id", ""),
-                        "artifact_type": item.get("artifact_type", ""),
-                        "status": item.get("status", ""),
-                        "requires_manual_review": bool(
-                            item.get("requires_manual_review")
-                        ),
-                    },
-                )
-            )
-        return candidates
+        return collectSourceCandidates(getattr(self, "_rsi", None))
 
     def weightedPendingCandidates(self, *, limit: int = 50) -> Dict[str, Any]:
         """三臂待处理候选的加权调度读面（sourceWeights 的真实消费点）。

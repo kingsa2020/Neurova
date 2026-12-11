@@ -1,0 +1,265 @@
+# -*- coding: utf-8 -*-
+"""RSI 自动应用臂：相位门控 + 证据硬门（eval 文本 / external 代码）。
+
+用户 2026-12-11 裁定：RSI 的初衷是无人干预地朝更好方向进化。部署控制器的
+阶段语义（phase 2/3/4 = 低/中/高风险自动）此前只被参数臂消费；本文件钉住
+文本臂与代码臂接入同一套相位判据后仍然保留证据硬门——自动≠无条件：
+
+1. 相位不足 → 一条也不应用，返回可归因理由；
+2. phase 2 → 有评测 run 证据、非人工复核的 eval 文本提案自动 decide；
+3. phase 3 → high 风险 external patch 仍拒绝；phase 4 → 自动 approve_and_apply；
+4. requires_manual_review / 无评测 run（如采纳提案）/ 非 text·patch 类型不自动；
+5. sourceWeights 决定跨臂应用顺序；每轮 external 至多 1 条；
+6. 总开关关闭时全部不应用。
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from neurova.evolution.eval.service import EvolutionProposal, SkillEvolutionService
+from neurova.evolution.rsi.source_scheduler import SourceCandidate
+
+AGENT = "autoArmAgent"
+
+
+def _enableAuto(monkeypatch):
+    import neurova.evolution.evolution_settings as settings
+
+    monkeypatch.setattr(
+        settings, "auto_apply_skill_evolution_enabled", lambda: True
+    )
+
+
+def _rsiAt(phase: int):
+    from unittest.mock import MagicMock
+
+    from neurova.evolution.rsi.orchestrator import RSIOrchestrator
+
+    rsi = RSIOrchestrator(
+        sleep_system=MagicMock(),
+        emotion_system=MagicMock(),
+        experience_system=MagicMock(),
+        tool_memory_system=MagicMock(),
+        agent_id=AGENT,
+    )
+    while rsi.deployment_controller.get_current_phase() < phase:
+        rsi.deployment_controller.advance_phase()
+    return rsi
+
+
+def _seedEval(proposalId: str, *, runId: str = "run-1", manual: bool = False):
+    service = SkillEvolutionService(AGENT)
+    service._append_proposal(
+        EvolutionProposal(
+            proposal_id=proposalId,
+            agent_id=AGENT,
+            skill_id="auto_arm_skill",
+            artifact_type="skill",
+            baseline_text="baseline body",
+            improved_text="improved body",
+            run_id=runId,
+            requires_manual_review=manual,
+        )
+    )
+
+
+def _seedExternal(rsi, *, target: str = "neurova/live_verify_dummy.py") -> str:
+    proposer = rsi.self_improvement_proposer
+    proposal = proposer.propose_pr_patch(
+        target_file=target,
+        patch_content="--- a/x\n+++ b/x\n",
+        description="auto arm test patch",
+    )
+    proposer.submit_proposal(proposal)
+    return proposal.proposal_id
+
+
+def _recordDecide(monkeypatch, calls):
+    def decide(self, proposalId, approve, registry=None, approver=""):
+        calls.append(
+            {
+                "proposal_id": proposalId,
+                "approve": approve,
+                "approver": approver,
+                "registry": registry,
+            }
+        )
+        return True
+
+    monkeypatch.setattr(SkillEvolutionService, "decide", decide)
+
+
+def _recordApply(rsi, monkeypatch, calls):
+    def apply(proposalId, approver, tool_sequence=None):
+        calls.append({"proposal_id": proposalId, "approver": approver})
+        from neurova.evolution.rsi.self_improvement_proposer import ApplyResult
+
+        return ApplyResult(success=True, snapshot_id="snap-live")
+
+    monkeypatch.setattr(rsi.self_improvement_proposer, "approve_and_apply", apply)
+
+
+def _weights(monkeypatch, weights):
+    import neurova.evolution.rsi.policy_runtime as runtime
+
+    monkeypatch.setattr(runtime, "activeSourceWeights", lambda: dict(weights))
+
+
+def testPhaseBelowAutonomyAppliesNothing(monkeypatch):
+    _enableAuto(monkeypatch)
+    rsi = _rsiAt(1)
+    _seedEval("evo-below-phase")
+    calls: list = []
+    _recordDecide(monkeypatch, calls)
+
+    outcome = rsi.autoApplyArms()
+
+    assert outcome["reason"] == "phase_below_autonomy"
+    assert outcome["applied"] == []
+    assert calls == []
+
+
+def testPhaseTwoAutoAppliesOnlyEvidencedText(monkeypatch):
+    _enableAuto(monkeypatch)
+    _weights(monkeypatch, {"rsi": 1 / 3, "eval": 1 / 3, "external": 1 / 3})
+    rsi = _rsiAt(2)
+    _seedEval("evo-auto")
+    _seedEval("evo-manual", manual=True)
+    _seedEval("evo-adoption", runId="")
+    calls: list = []
+    _recordDecide(monkeypatch, calls)
+
+    outcome = rsi.autoApplyArms()
+
+    assert [call["proposal_id"] for call in calls] == ["evo-auto"]
+    assert calls[0]["approver"] == "auto:rsi:phase2"
+    assert [item["candidate_id"] for item in outcome["applied"]] == ["evo-auto"]
+    reasons = {item["candidate_id"]: item["reason"] for item in outcome["skipped"]}
+    assert reasons["evo-manual"] == "requires_manual_review"
+    assert reasons["evo-adoption"] == "no_eval_run_evidence"
+
+
+def testExternalPatchWaitsForPhaseFour(monkeypatch):
+    _enableAuto(monkeypatch)
+    _weights(monkeypatch, {"rsi": 0.0, "eval": 0.0, "external": 1.0})
+    rsi = _rsiAt(3)
+    proposalId = _seedExternal(rsi)
+    calls: list = []
+    _recordApply(rsi, monkeypatch, calls)
+
+    blocked = rsi.autoApplyArms()
+    assert blocked["applied"] == []
+    assert calls == []
+    reasons = {item["candidate_id"]: item["reason"] for item in blocked["skipped"]}
+    assert reasons[proposalId] == "phase_below_high"
+
+    rsi.deployment_controller.advance_phase()
+    applied = rsi.autoApplyArms()
+    assert [call["proposal_id"] for call in calls] == [proposalId]
+    assert calls[0]["approver"] == "auto:rsi:phase4"
+    assert [item["candidate_id"] for item in applied["applied"]] == [proposalId]
+
+
+def testSourceWeightsOrderAndExternalRoundCap(monkeypatch):
+    _enableAuto(monkeypatch)
+    _weights(monkeypatch, {"rsi": 0.0, "eval": 0.1, "external": 0.9})
+    rsi = _rsiAt(4)
+    _seedEval("evo-w1")
+    _seedEval("evo-w2")
+    first = _seedExternal(rsi, target="neurova/live_verify_dummy.py")
+    second = _seedExternal(rsi, target="neurova/live_verify_dummy2.py")
+    evalCalls: list = []
+    externalCalls: list = []
+    _recordDecide(monkeypatch, evalCalls)
+    _recordApply(rsi, monkeypatch, externalCalls)
+
+    outcome = rsi.autoApplyArms()
+
+    assert outcome["applied"], "相位门控满足时必须有应用"
+    assert outcome["applied"][0]["source"] == "external", "external 权重 0.9 应排在前面"
+    appliedExternal = [item for item in outcome["applied"] if item["source"] == "external"]
+    assert len(appliedExternal) == 1, "每轮 external 至多 1 条"
+    assert len(externalCalls) == 1
+    assert {first, second} >= {item["candidate_id"] for item in appliedExternal}
+    assert any(
+        item["reason"] == "external_round_cap" for item in outcome["skipped"]
+    )
+    assert len(outcome["applied"]) <= 3
+
+
+def testMasterSwitchOffAppliesNothing(monkeypatch):
+    import neurova.evolution.evolution_settings as settings
+
+    monkeypatch.setattr(
+        settings, "auto_apply_skill_evolution_enabled", lambda: False
+    )
+    rsi = _rsiAt(4)
+    _seedEval("evo-switch-off")
+    calls: list = []
+    _recordDecide(monkeypatch, calls)
+
+    outcome = rsi.autoApplyArms()
+
+    assert outcome["reason"] == "auto_apply_disabled"
+    assert calls == []
+
+
+def testEligibilityPolicyKeepsEvidenceHardGates():
+    from neurova.evolution.rsi.auto_apply_policy import (
+        evalAutoEligibility,
+        externalAutoEligibility,
+    )
+
+    ok, reason = evalAutoEligibility(
+        {"run_id": "run-1", "requires_manual_review": True}
+    )
+    assert not ok and reason == "requires_manual_review"
+    ok, reason = evalAutoEligibility({"run_id": ""})
+    assert not ok and reason == "no_eval_run_evidence"
+    assert evalAutoEligibility({"run_id": "run-1"}) == (True, "")
+
+    phase3 = {"low": True, "medium": True, "high": False}
+    ok, reason = externalAutoEligibility(
+        {"kind": "patch", "risk_level": "high"},
+        phase=3,
+        canAutoExecute=lambda risk: phase3.get(risk, False),
+    )
+    assert not ok and reason == "phase_below_high"
+    ok, _ = externalAutoEligibility(
+        {"kind": "patch", "risk_level": "high"},
+        phase=4,
+        canAutoExecute=lambda risk: True,
+    )
+    assert ok
+    ok, reason = externalAutoEligibility(
+        {"kind": "skill", "risk_level": "low"},
+        phase=4,
+        canAutoExecute=lambda risk: True,
+    )
+    assert not ok and reason == "kind_not_auto_applicable"
+
+
+def testIterationCallsAutoApplyArmsAndReturnsReadout(monkeypatch):
+    rsi = _rsiAt(0)
+    sentinel = {"phase": 0, "reason": "wired"}
+    called: list = []
+
+    def fakeAutoApply():
+        called.append(True)
+        return sentinel
+
+    monkeypatch.setattr(rsi, "autoApplyArms", fakeAutoApply)
+    result = rsi.run_iteration()
+
+    assert called == [True]
+    assert result["auto_arms"] == sentinel
+
+
+def testStatusExposesAutoArmsReadout(monkeypatch):
+    _enableAuto(monkeypatch)
+    rsi = _rsiAt(1)
+    assert rsi.get_status()["auto_arms"] is None
+    outcome = rsi.autoApplyArms()
+    assert outcome["reason"] == "phase_below_autonomy"
+    assert rsi.get_status()["auto_arms"]["reason"] == "phase_below_autonomy"

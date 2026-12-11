@@ -1,6 +1,6 @@
 {
   "text_evolution": true,
-  "auto_apply_skill_evolution": false,
+  "auto_apply_skill_evolution": true,
   "lifecycle_sweep": true,
   "lifecycle_interval_hours": 24,
   "judge_model": "",

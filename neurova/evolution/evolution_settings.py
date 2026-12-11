@@ -46,8 +46,9 @@ class EvolutionSettings:
 
     # 文本级进化总开关(GEPA 式闭环)
     text_evolution: bool = False
-    # 过门后是否自动应用技能正文（默认关：先产 pending，显式开启才自动闭环）
-    auto_apply_skill_evolution: bool = False
+    # 自动应用进化臂总开关（默认开；实际应用仍受 RSI 部署相位与证据硬门约束）。
+    # 关 = 只产 pending，等待人工批准；开 ≠ 无条件应用（相位门在 RSI 迭代执行）。
+    auto_apply_skill_evolution: bool = True
     # 技能生命周期定期扫描(确定性、零 LLM,默认开)
     lifecycle_sweep: bool = True
     # 生命周期扫描最小间隔(小时)
@@ -130,7 +131,11 @@ def _coerce_rsi_knobs(data: Dict[str, Any], defaults: Dict[str, Any]) -> None:
 
 
 def auto_apply_skill_evolution_enabled() -> bool:
-    """过门自动应用开关：env 显式值 > 设置文件 > 默认关。"""
+    """自动应用进化臂总开关：env 显式值 > 设置文件 > 默认开。
+
+    打开只代表"允许自动应用"，不保证发生：RSI 迭代还要过部署相位
+    （phase 2/3/4）与证据硬门（评测 run / 非人工复核 / patch 门禁链）。
+    """
     raw = os.environ.get("NEUROVA_AUTO_APPLY_SKILL_EVOLUTION", "").strip().lower()
     if raw in ("1", "true", "yes", "on"):
         return True

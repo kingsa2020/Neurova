@@ -122,7 +122,7 @@ class TestDecideEvidenceChain:
         proposal = EvolutionProposal(
             proposal_id="p2", agent_id="agent-2", skill_id="s2",
             artifact_type="skill",
-            baseline_text="旧", improved_text="新",
+            baseline_text="旧正文", improved_text="新",
             model_under_test="gpt-4o",
             evolved_under={"provider": "openai", "model": "gpt-4o",
                            "at": "2026-12-01T00:00:00+00:00"},

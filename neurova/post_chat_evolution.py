@@ -49,7 +49,8 @@ async def run_skill_evolution_pass(
     返回已处理的字典提案数。
 
     LLM 文本进化只有 `SkillEvolutionService` 一条路径：有 golden 数据集才跑，
-    过门才产提案；`auto_apply_skill_evolution` 为真时过门即应用，否则留 pending。
+    过门才产提案；提案留 pending，由 RSI 迭代的 `autoApplyArms()` 在部署
+    相位与证据硬门满足时自动应用，否则等待人工批准。
     """
     service = None
     if agent_id:
@@ -158,32 +159,14 @@ async def run_skill_evolution_pass(
                 getattr(result, "reject_reason", ""),
             )
             continue
-        try:
-            from neurova.evolution.evolution_settings import (
-                auto_apply_skill_evolution_enabled,
-            )
-
-            auto_apply = auto_apply_skill_evolution_enabled()
-        except Exception:  # noqa: BLE001 - 开关不可读按关闭处理
-            auto_apply = False
-        if auto_apply and getattr(evo_proposal, "requires_manual_review", False):
-            logger.info(
-                "技能文本进化提案需人工复核（judge 回退），不自动应用: %s",
-                evo_proposal.proposal_id,
-            )
-            auto_apply = False
-        if auto_apply:
-            ok = service.decide(
-                evo_proposal.proposal_id,
-                approve=True,
-                registry=skill_registry,
-                approver="auto:evolution",
-            )
-            logger.info("技能文本进化自动应用: %s (%s)", skill_id, "ok" if ok else "failed")
-        else:
-            logger.info(
-                "技能文本进化提案待审批: %s (%s)", skill_id, evo_proposal.proposal_id
-            )
+        # 提案一律留 pending：自动应用的单源执行点是 RSI 迭代的
+        # `autoApplyArms()`（部署相位 + 证据硬门）。此前这里按全局开关
+        # 立即 decide，绕开了相位阶梯，与"阶段语义是唯一自治开关"冲突。
+        logger.info(
+            "技能文本进化提案待审批: %s (%s)；满足相位/证据门后由 RSI 自动应用",
+            skill_id,
+            evo_proposal.proposal_id,
+        )
     return handled
 
 

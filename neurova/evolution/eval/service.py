@@ -1570,20 +1570,40 @@ class SkillEvolutionService:
             logger.debug("回滚写入失败: %s", e)
             return False
 
-    @staticmethod
-    def _baselineChanged(proposal: dict, registry: Any) -> bool:
-        """提案基线是否已与当前技能正文不同（注册表不可读时不误拒）。"""
+    def _baselineChanged(self, proposal: dict, registry: Any) -> bool:
+        """提案基线是否已与当前技能正文不同。
+
+        registry 缺席（RSI 自动应用臂没有进程内注册表）时经 ``agentLibrary``
+        现查——旧实现此处直接返回 False，等于给自动路径开了绕过漂移保护的
+        旁路：批准前被人改过的正文会被旧基线提案覆盖。
+        """
         baseline = str(proposal.get("baseline_text") or "")
-        if not baseline or registry is None:
+        if not baseline:
             return False
-        try:
-            skill = registry.get_skill(str(proposal.get("skill_id") or ""))
-        except Exception:  # noqa: BLE001 - 读取失败不把提案判死
+        current = self._currentSkillText(proposal, registry)
+        if current is None:
             return False
-        if skill is None:
-            return False
-        current = str((getattr(skill, "config", None) or {}).get("context_template") or "")
         return current != baseline
+
+    def _currentSkillText(self, proposal: dict, registry: Any) -> Optional[str]:
+        """读目标技能当前正文：注册表优先，缺席/未命中回落到技能库现查。"""
+        skillId = str(proposal.get("skill_id") or "")
+        if registry is not None:
+            try:
+                skill = registry.get_skill(skillId)
+            except Exception:  # noqa: BLE001 - 注册表读取失败走技能库兜底
+                skill = None
+            if skill is not None:
+                config = getattr(skill, "config", None) or {}
+                return str(config.get("context_template") or "")
+        try:
+            info = agentLibrary(self.agent_id).get_skill_info(skillId)
+        except Exception:  # noqa: BLE001 - 读不到就按"无从判断"处理（不误拒）
+            return None
+        if not info:
+            return None
+        config = (info.get("manifest") or {}).get("config") or {}
+        return str(config.get("context_template") or "")
 
     def _apply_to_skill(self, proposal: dict, registry: Any) -> bool:
         # R2「先 case 后修」门（AGENTS.md §4 的机制化）：改动面涉及的模型

@@ -84,7 +84,7 @@ async def test_pass_evolves_through_service_and_leaves_pending_by_default(
         skill_service=object(),
         skill_text_loader=lambda sid: "base",
         reflection_type=object(),
-        agent_id="agent",
+        agent_id="agentEvo",
     )
 
     service = _service_env.instances[-1]
@@ -95,9 +95,8 @@ async def test_pass_evolves_through_service_and_leaves_pending_by_default(
 
 
 @pytest.mark.asyncio
-async def test_pass_auto_applies_only_when_governance_switch_on(
-    _service_env, monkeypatch
-):
+async def test_pass_leaves_pending_even_when_switch_on(_service_env, monkeypatch):
+    """自动应用的单源执行点是 RSI 迭代；post-chat 不再按开关立即 decide。"""
     from neurova.post_chat_pipeline import run_skill_evolution_pass
 
     monkeypatch.setattr(
@@ -111,13 +110,11 @@ async def test_pass_auto_applies_only_when_governance_switch_on(
         skill_service=object(),
         skill_text_loader=lambda sid: "base",
         reflection_type=object(),
-        agent_id="agent",
+        agent_id="agentEvo",
     )
 
     service = _service_env.instances[-1]
-    assert service.decide_calls == [
-        {"proposal_id": "evo-1", "approve": True, "approver": "auto:evolution"}
-    ]
+    assert service.decide_calls == []
 
 
 @pytest.mark.asyncio
@@ -149,7 +146,7 @@ async def test_pass_never_auto_applies_judge_fallback_proposal(
         skill_service=object(),
         skill_text_loader=lambda sid: "base",
         reflection_type=object(),
-        agent_id="agent",
+        agent_id="agentEvo",
     )
 
     assert _ManualService.instances[-1].decide_calls == []
@@ -172,7 +169,7 @@ async def test_pass_forwards_failure_evidence_to_service(_service_env, monkeypat
         skill_service=object(),
         skill_text_loader=lambda sid: "base",
         reflection_type=object(),
-        agent_id="agent",
+        agent_id="agentEvo",
     )
     extra = _service_env.instances[-1].evolve_calls[0]["extra_failures"]
     assert extra and extra[0].task_input == "prod-fail"
@@ -190,7 +187,7 @@ async def test_pass_forwards_domain_harnesses_to_service(_service_env, monkeypat
             return [{"skill_id": "peer", "version": "1.2.0", "context_template": "PEER"}]
 
     monkeypatch.setattr(
-        "neurova.skills.library_service.agentLibrary", lambda *a, **k: _Lib()
+        "neurova.post_chat_evolution._agentLibrary", lambda *a, **k: _Lib()
     )
     await run_skill_evolution_pass(
         improver=_FakeImprover(),
@@ -199,7 +196,7 @@ async def test_pass_forwards_domain_harnesses_to_service(_service_env, monkeypat
         skill_service=object(),
         skill_text_loader=lambda sid: "base",
         reflection_type=object(),
-        agent_id="agent",
+        agent_id="agentEvo",
     )
     domain = _service_env.instances[-1].evolve_calls[0]["domain_harnesses"]
     assert domain and domain[0]["skill_id"] == "peer"
@@ -223,18 +220,19 @@ async def test_pass_skips_service_without_golden_dataset(_service_env, monkeypat
         skill_service=object(),
         skill_text_loader=lambda sid: "base",
         reflection_type=object(),
-        agent_id="agent",
+        agent_id="agentEvo",
     )
     assert _NoDataset.instances[-1].evolve_calls == []
 
 
-def test_auto_apply_setting_defaults_off_and_env_wins(tmp_path, monkeypatch):
+def test_auto_apply_setting_defaults_on_and_env_wins(tmp_path, monkeypatch):
+    """默认开＝允许自动应用；实际发生还受 RSI 部署相位与证据硬门约束。"""
     settings_path = tmp_path / "evolution_settings.json"
     monkeypatch.setenv("NEUROVA_EVOLUTION_SETTINGS", str(settings_path))
     monkeypatch.delenv("NEUROVA_AUTO_APPLY_SKILL_EVOLUTION", raising=False)
 
-    assert EvolutionSettings().auto_apply_skill_evolution is False
-    assert auto_apply_skill_evolution_enabled() is False
+    assert EvolutionSettings().auto_apply_skill_evolution is True
+    assert auto_apply_skill_evolution_enabled() is True
 
     monkeypatch.setenv("NEUROVA_AUTO_APPLY_SKILL_EVOLUTION", "1")
     assert auto_apply_skill_evolution_enabled() is True
