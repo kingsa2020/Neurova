@@ -33,9 +33,11 @@ vi.mock('3d-force-graph', () => {
   class ForceGraph3D {
     el: any
     calls: Record<string, any[]>
+    sceneObj: any
     _nodeThreeObjectCb: any
     _onEngineStopCb: any
     _onNodeClickCb: any
+    _onNodeHoverCb: any
     _onBackgroundClickCb: any
     constructor(el: any) {
       this.el = el
@@ -43,14 +45,21 @@ vi.mock('3d-force-graph', () => {
         width: [], height: [], zoomToFit: [], graphData: [], cameraPosition: [], backgroundColor: [],
         sceneAdd: [], sceneRemove: [],
       }
+      this.sceneObj = {
+        fog: null,
+        add: (obj: any) => { this.calls.sceneAdd.push(obj) },
+        remove: (obj: any) => { this.calls.sceneRemove.push(obj) },
+      }
       for (const m of chainOnly) (this as any)[m] = (value: any) => {
         (this.calls[m] ??= []).push(value)
         return this
       }
-      ;(this as any).scene = () => ({
-        add: (obj: any) => { this.calls.sceneAdd.push(obj) },
-        remove: (obj: any) => { this.calls.sceneRemove.push(obj) },
-      })
+      ;(this as any).scene = () => this.sceneObj
+      ;(this as any).onNodeHover = (cb?: any) => {
+        if (cb === undefined) return this._onNodeHoverCb
+        this._onNodeHoverCb = cb
+        return this
+      }
       ;(this as any).backgroundColor = (v: string) => {
         this.calls.backgroundColor.push(v)
         return this
@@ -93,9 +102,29 @@ vi.mock('three', () => {
   class Sprite {
     isSprite = true
     material: any
-    scale = { set() {} }
+    scale = {
+      x: 0, y: 0, z: 0,
+      set(x: number, y: number, z: number) { this.x = x; this.y = y; this.z = z },
+    }
     position = { set() {} }
     constructor(material?: any) { this.material = material }
+  }
+  class BufferGeometry {
+    points: any[] = []
+    setFromPoints(points: any[]) { this.points = points }
+    dispose() {}
+  }
+  class LineBasicMaterial {
+    constructor(public opts?: any) {}
+    dispose() {}
+  }
+  class LineLoop {
+    isLineLoop = true
+    rotation = { x: 0, y: 0, z: 0 }
+    constructor(public geometry?: any, public material?: any) {}
+  }
+  class FogExp2 {
+    constructor(public color?: any, public density?: number) {}
   }
   return {
     Group,
@@ -106,6 +135,10 @@ vi.mock('three', () => {
     SpriteMaterial: class { constructor(public opts?: any) {} },
     Sprite,
     CanvasTexture: class { needsUpdate = false },
+    BufferGeometry,
+    LineBasicMaterial,
+    LineLoop,
+    FogExp2,
     AmbientLight: Light,
     DirectionalLight: Light,
     PointLight: Light,
@@ -215,11 +248,13 @@ describe('GraphExplorer3D 星系外观', () => {
     expect(wrapper.find('.explorer3d-nebula').exists()).toBe(false)
     const g = lastGraph()
     expect(g.calls.backgroundColor.at(-1)).toBe('rgba(0,0,0,0)')
-    // 星云挂在 Three 场景，不是 CSS 背景；相机转动时产生视差
-    expect(g.calls.sceneAdd.length).toBe(1)
-    const nebula = g.calls.sceneAdd[0]
-    expect(nebula.children.length).toBeGreaterThan(0)
-    expect(nebula.children.every((child: any) => child.isSprite)).toBe(true)
+    // 星云/轨道环都挂在 Three 场景，不是 CSS 背景；相机转动时产生视差
+    const groups = g.calls.sceneAdd
+    const nebula = groups.find((gr: any) => gr.children?.some((c: any) => c.isSprite))
+    const orbit = groups.find((gr: any) => gr.children?.some((c: any) => c.isLineLoop))
+    expect(nebula, '缺少 3D 星云 Sprite 组').toBeTruthy()
+    expect(orbit, '缺少 3D 轨道环').toBeTruthy()
+    expect(g.sceneObj.fog, '缺少景深雾').toBeTruthy()
     // 节点本身也是星芒 Sprite
     const nodeObj = g._nodeThreeObjectCb?.({ id: 'n1', name: 'Alpha', type: 'concept' })
     expect(nodeObj.children.some((child: any) => child.isSprite)).toBe(true)
@@ -240,6 +275,11 @@ describe('GraphExplorer3D 螺旋星系布局', () => {
     expect(g.calls.linkOpacity.at(-1)).toBeLessThan(0.3)
     expect(g.calls.linkDirectionalParticles.at(-1)).toBeGreaterThan(0)
     expect(g.calls.linkDirectionalParticleSpeed.at(-1)).toBeGreaterThan(0)
+    // 悬停节点放大星芒（不改变图数据/布局）
+    g._onNodeHoverCb?.({ id: 'n1' })
+    const hoveredStar = g._nodeThreeObjectCb?.({ id: 'n1', name: 'Alpha', type: 'concept' }).children[0]
+    const normalStar = g._nodeThreeObjectCb?.({ id: 'n2', name: 'Beta', type: 'person' }).children[0]
+    expect(hoveredStar.scale.x).toBeGreaterThan(normalStar.scale.x)
     wrapper.unmount()
   })
 })

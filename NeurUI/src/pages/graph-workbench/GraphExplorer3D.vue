@@ -97,6 +97,7 @@ const fitToView = (durationMs = 400) => {
 }
 
 const currentNodeId = ref('')
+const hoveredNodeId = ref('')
 
 // ── B12 UI：生物电信号配色 ────────────────────────────────────────
 /** 节点类型 → 辉光色（生物荧光盘：靛/青/翠/琥珀/洋红/冰蓝） */
@@ -282,7 +283,47 @@ const mountNebula = (graph: any, three: any) => {
   return group
 }
 
-const disposeNebula = () => {
+// 同心轨道环：强化星系盘结构，低透明度、加色混合，不参与拾取。
+let orbitGroup: any = null
+const mountOrbitRings = (graph: any, three: any) => {
+  const style = typeof document !== 'undefined'
+    ? getComputedStyle(document.documentElement)
+    : null
+  const colors = ['--nr-accent', '--nr-primary', '--nr-primary-light']
+    .map((token) => style?.getPropertyValue(token).trim() ?? '')
+    .filter(Boolean)
+  const palette = colors.length ? colors : ['white']
+
+  const group = new three.Group()
+  ;[90, 150, 215].forEach((radius, ringIndex) => {
+    const points: Array<{ x: number; y: number; z: number }> = []
+    for (let i = 0; i < 128; i++) {
+      const angle = (i / 128) * Math.PI * 2
+      points.push({
+        x: Math.cos(angle) * radius,
+        y: 0,
+        z: Math.sin(angle) * radius,
+      })
+    }
+    const geometry = new three.BufferGeometry()
+    geometry.setFromPoints(points)
+    const material = new three.LineBasicMaterial({
+      color: palette[ringIndex % palette.length],
+      transparent: true,
+      opacity: 0.10 + ringIndex * 0.025,
+      blending: three.AdditiveBlending,
+      depthWrite: false,
+    })
+    const ring = new three.LineLoop(geometry, material)
+    ring.rotation.x = (ringIndex - 1) * 0.09
+    ring.renderOrder = -1
+    group.add(ring)
+  })
+  graph.scene().add(group)
+  return group
+}
+
+const disposeSceneDecor = () => {
   if (nebulaGroup) {
     try {
       graph?.scene?.().remove?.(nebulaGroup)
@@ -294,6 +335,18 @@ const disposeNebula = () => {
       sprite?.material?.dispose?.()
     }
     nebulaGroup = null
+  }
+  if (orbitGroup) {
+    try {
+      graph?.scene?.().remove?.(orbitGroup)
+    } catch {
+      // 场景已销毁时忽略
+    }
+    for (const ring of orbitGroup.children ?? []) {
+      ring?.geometry?.dispose?.()
+      ring?.material?.dispose?.()
+    }
+    orbitGroup = null
   }
   nebulaTextureCache.clear()
 }
@@ -361,7 +414,8 @@ const makeNodeObject = (node: any, three: any) => {
   const group = new three.Group()
   const color = communityColorOf(String(node?.name ?? '')) ?? neuronColor(node)
   const isSelected = node?.id === currentNodeId.value
-  const starSize = isSelected ? 18 : 13
+  const isHovered = node?.id === hoveredNodeId.value
+  const starSize = isSelected ? 18 : isHovered ? 16 : 13
 
   const { texture } = makeStarTexture(color, three)
   const starMat = new three.SpriteMaterial({
@@ -369,7 +423,7 @@ const makeNodeObject = (node: any, three: any) => {
     transparent: true,
     depthWrite: false,
     blending: three.AdditiveBlending,
-    opacity: isSelected ? 1 : 0.92,
+    opacity: isSelected || isHovered ? 1 : 0.92,
   })
   const star = new three.Sprite(starMat)
   star.scale.set(starSize, starSize, 1)
@@ -507,6 +561,14 @@ const _createGraph = async () => {
           emit('select', currentNodeId.value, String(node?.name ?? ''))
           if (graph) graph.nodeThreeObject(graph.nodeThreeObject())
         })
+        // 悬停放大星芒：只改渲染尺寸，不动图数据/螺旋布局
+        .onNodeHover((node: any) => {
+          const next = String(node?.id ?? '')
+          if (next === hoveredNodeId.value) return
+          hoveredNodeId.value = next
+          if (containerRef.value) containerRef.value.style.cursor = next ? 'pointer' : ''
+          if (graph) graph.nodeThreeObject(graph.nodeThreeObject())
+        })
         // 点空白两态：聚焦视图里退回全图；全图态至多清节点高亮。
         // 此前无条件 resetToFull——全图态点空白＝刷新图谱（实测 bug）。
         .onBackgroundClick(() => {
@@ -559,6 +621,12 @@ const _createGraph = async () => {
         // 渲染器未暴露/桩实现：保持链上 backgroundColor 的透明语义
       }
       nebulaGroup = mountNebula(graph, three)
+      orbitGroup = mountOrbitRings(graph, three)
+      // 景深雾：远处节点/星云淡入暗场，避免全图等亮度的平面感
+      const bgDeep = typeof document !== 'undefined'
+        ? getComputedStyle(document.documentElement).getPropertyValue('--nr-bg-deep').trim()
+        : ''
+      graph.scene().fog = new (three as any).FogExp2(bgDeep || 'black', 0.0016)
       if (containerRef.value.clientWidth) {
         graph.width(containerRef.value.clientWidth)
         graph.height(containerRef.value.clientHeight)
@@ -611,9 +679,10 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   disposed = true
+  if (containerRef.value) containerRef.value.style.cursor = ''
   labelTextureCache.clear()
   starTextureCache.clear()
-  disposeNebula()
+  disposeSceneDecor()
   window.removeEventListener('resize', handleResize)
   try {
     graph?._destructor?.()
