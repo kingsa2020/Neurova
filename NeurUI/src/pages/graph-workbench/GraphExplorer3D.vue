@@ -644,19 +644,12 @@ const solarLayout = (
     }
   }
   const remaining = nodes.map((node) => node.id).filter((id) => !assigned.has(id)).sort(byDegree)
-  for (const seed of remaining) {
-    if (assigned.has(seed)) continue
-    const group = [seed]
-    assigned.add(seed)
-    const neighbours = (adjacency.get(seed) ?? [])
-      .filter((id) => !assigned.has(id))
-      .sort(byDegree)
-    for (const id of neighbours) {
-      if (group.length >= MAX_SYSTEM_MEMBERS) break
-      group.push(id)
-      assigned.add(id)
-    }
-    groups.push(group)
+  // 无社区归属的节点按度数轮转成约 10 个/单元，避免大量孤立节点各成一个“单星系统”
+  if (remaining.length) {
+    const targetSystems = Math.max(1, Math.ceil(remaining.length / 10))
+    const buckets: string[][] = Array.from({ length: targetSystems }, () => [])
+    remaining.forEach((id, index) => buckets[index % targetSystems].push(id))
+    groups.push(...buckets.filter((bucket) => bucket.length))
   }
 
   const systems = groups.map((group) => {
@@ -686,16 +679,56 @@ const solarLayout = (
       const angle = (slot / 6) * Math.PI * 2 + systemIndex * 0.7 + planetIndex * 0.12
       const x = center.x + Math.cos(angle) * radius
       const z = center.z + Math.sin(angle) * radius
-      const y = center.y + ((planetIndex % 3) - 1) * 2.2
+      const y = center.y + Math.sin(angle + planetIndex) * (2 + ring * 1.2)
       positioned.set(planet.id, {
         ...planet,
         x, y, z, fx: x, fy: y, fz: z,
         orbitalRole: 'planet',
         starSize: 6.5 + Math.min(degree(planet.id), 6) * 0.45,
+        // 公转参数：每帧按时间角更新坐标，链接跟随节点位置
+        orbitCenter: { x: center.x, y: center.y, z: center.z },
+        orbitRadius: radius,
+        orbitAngle: angle,
+        orbitSpeed: 0.00003 + (planetIndex % 4) * 0.000008,
+        orbitRing: ring,
+        orbitPhase: planetIndex,
       })
     })
   })
   return positioned
+}
+
+// 行星公转：每帧更新节点坐标（含 fx/fy/fz），节点对象与链接随动画循环刷新。
+let orbitFrameId = 0
+let orbitNodes: any[] = []
+const stopOrbit = () => {
+  if (orbitFrameId) cancelAnimationFrame(orbitFrameId)
+  orbitFrameId = 0
+  orbitNodes = []
+}
+const startOrbit = (nodes: any[]) => {
+  stopOrbit()
+  if (reducedMotion || typeof requestAnimationFrame !== 'function') return
+  orbitNodes = nodes
+  const tick = (now: number) => {
+    if (disposed) return
+    for (const node of orbitNodes) {
+      const angle = node.orbitAngle + now * node.orbitSpeed
+      const ring = node.orbitRing ?? 0
+      const x = node.orbitCenter.x + Math.cos(angle) * node.orbitRadius
+      const z = node.orbitCenter.z + Math.sin(angle) * node.orbitRadius
+      const y = node.orbitCenter.y + Math.sin(angle + node.orbitPhase) * (2 + ring * 1.2)
+      node.x = x
+      node.y = y
+      node.z = z
+      // 固定节点仍随公转更新，避免力导引擎/重排把行星拉回初始点
+      node.fx = x
+      node.fy = y
+      node.fz = z
+    }
+    orbitFrameId = requestAnimationFrame(tick)
+  }
+  orbitFrameId = requestAnimationFrame(tick)
 }
 
 // ── 渲染集按类型过滤：边只保留两端都可见的 ────────────────────────
@@ -765,6 +798,7 @@ const render = async (data: { nodes: Array<{ id: string; name: string; type: str
   }
   graph.graphData({ nodes, links })
   fitPending = nodes.length > 0
+  startOrbit(nodes.filter((node: any) => node.orbitalRole === 'planet' && node.orbitCenter))
 }
 
 let initPromise: Promise<void> | null = null
@@ -779,23 +813,21 @@ const _createGraph = async () => {
     const threeMod = await import('three')
     const three = threeMod as any
 
-    // 自定义扫光粒子：星芒贴图贴在微型方片上，随链接曲线缓缓流动；
-    // 不用默认 SphereGeometry，避免看起来是一颗球。
-    let starParticle: any = null
+    // 扫光长条：细长 Box 沿链接方向定向，白色加色材质 + Bloom，
+    // 看起来是一道沿光纤滑动的光带，而不是球体。
+    let streakParticle: any = null
     try {
-      const particleTexture = makeStarTexture(LINK_PARTICLE, three).texture
-      const particleGeometry = new three.BoxGeometry(3.4, 3.4, 0.12)
-      // 让库跳过 lookAt 定向，保持星芒正对初始相机方向
-      ;(particleGeometry as any).type = 'SphereGeometry'
+      const particleGeometry = new three.BoxGeometry(1.6, 1.6, 12)
       const particleMaterial = new three.MeshBasicMaterial({
-        map: particleTexture,
+        color: LINK_PARTICLE,
         transparent: true,
+        opacity: 1,
         depthWrite: false,
         blending: three.AdditiveBlending,
-        side: three.DoubleSide,
       })
-      starParticle = new three.Mesh(particleGeometry, particleMaterial)
-    } catch (e) {
+      streakParticle = new three.Mesh(particleGeometry, particleMaterial)
+    } catch {
+      // 自定义粒子失败则退回库默认粒子，不影响图渲染
     }
 
     try {
@@ -854,12 +886,12 @@ const _createGraph = async () => {
         .linkOpacity(0.8)
         // 强曲率让连线像绕星系中心的轨道弧，不是 CAD 直线
         .linkCurvature(0.42)
-        // ── 白色星芒扫光：两枚星芒沿细光纤缓缓流动 ──
-        .linkDirectionalParticles(2)
-        .linkDirectionalParticleSpeed(0.004)
+        // ── 白色长条扫光：一道光带沿细光纤缓缓滑过 ──
+        .linkDirectionalParticles(1)
+        .linkDirectionalParticleSpeed(0.006)
         .linkDirectionalParticleWidth(1.0)
         .linkDirectionalParticleColor(LINK_PARTICLE)
-        .linkDirectionalParticleThreeObject(() => starParticle)
+        .linkDirectionalParticleThreeObject(() => streakParticle)
         // ── 灯光：暗场点光＋环境光（辉光材质需要） ──
         .lights([
           new three.AmbientLight(0x1a1a2e, Math.PI * 0.5),
@@ -943,6 +975,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   disposed = true
+  stopOrbit()
   if (containerRef.value) containerRef.value.style.cursor = ''
   labelTextureCache.clear()
   starTextureCache.clear()
