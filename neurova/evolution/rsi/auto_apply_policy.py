@@ -6,9 +6,10 @@
 本模块把文本臂与代码臂接进同一套相位判据，同时保留**证据质量硬门**——
 自动不等于无条件：
 
-- eval 文本：必须来自一次评测运行（``run_id`` 非空；采纳提案没有评测证据，
-  不自动）；``requires_manual_review``（judge 回退/成本软门）仍只许人工；
-  基线漂移由 ``SkillEvolutionService`` 应用前现查。
+- eval 文本：必须来自一次评测运行（``run_id`` 非空、``heldout_improvement``
+  为正的数值；采纳提案没有评测证据，不自动）；``requires_manual_review``
+  （judge 回退/成本软门）仍只许人工；基线漂移由 ``SkillEvolutionService``
+  应用前现查。
 - external 代码：按提案 ``risk_level`` 走部署控制器的 ``can_auto_execute``
   （high→phase 4）；PR patch 还要过 ``PrPatchChannel`` 的 G0-G4 门禁链、
   CAS 合入、scope 快照与回滚。skill manifest 缺 ``tool_sequence`` 时不可
@@ -52,6 +53,13 @@ def evalAutoEligibility(payload: Dict[str, Any]) -> Tuple[bool, str]:
         return False, "requires_manual_review"
     if not str((payload or {}).get("run_id") or "").strip():
         return False, "no_eval_run_evidence"
+    improvement = (payload or {}).get("holdout_improvement")
+    if improvement is None:
+        improvement = (payload or {}).get("heldout_improvement")
+    if not isinstance(improvement, (int, float)):
+        return False, "no_holdout_evidence"
+    if float(improvement) <= 0.0:
+        return False, "no_positive_holdout_gain"
     return True, ""
 
 

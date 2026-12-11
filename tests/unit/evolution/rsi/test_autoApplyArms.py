@@ -59,6 +59,8 @@ def _seedEval(proposalId: str, *, runId: str = "run-1", manual: bool = False):
             baseline_text="baseline body",
             improved_text="improved body",
             run_id=runId,
+            heldout_improvement=0.2,
+            case_gate={"allowance": 0.0, "regressions": [], "unevidenced": []},
             requires_manual_review=manual,
         )
     )
@@ -217,7 +219,15 @@ def testEligibilityPolicyKeepsEvidenceHardGates():
     assert not ok and reason == "requires_manual_review"
     ok, reason = evalAutoEligibility({"run_id": ""})
     assert not ok and reason == "no_eval_run_evidence"
-    assert evalAutoEligibility({"run_id": "run-1"}) == (True, "")
+    ok, reason = evalAutoEligibility({"run_id": "run-1"})
+    assert not ok and reason == "no_holdout_evidence"
+    ok, reason = evalAutoEligibility(
+        {"run_id": "run-1", "holdout_improvement": 0.0}
+    )
+    assert not ok and reason == "no_positive_holdout_gain"
+    assert evalAutoEligibility(
+        {"run_id": "run-1", "holdout_improvement": 0.2}
+    ) == (True, "")
 
     phase3 = {"low": True, "medium": True, "high": False}
     ok, reason = externalAutoEligibility(
@@ -263,3 +273,98 @@ def testStatusExposesAutoArmsReadout(monkeypatch):
     outcome = rsi.autoApplyArms()
     assert outcome["reason"] == "phase_below_autonomy"
     assert rsi.get_status()["auto_arms"]["reason"] == "phase_below_autonomy"
+
+
+def testNotifyGenerationRoundPacksEligibleTextArm(monkeypatch):
+    """P4-1：自动臂资格候选与参数一起交给多臂打包入口。"""
+    _enableAuto(monkeypatch)
+    rsi = _rsiAt(2)
+    _seedEval("evo-pack")
+
+    class _Gen:
+        def __init__(self):
+            self.calls: list = []
+
+        def onMultiArmProposals(self, **kwargs):
+            self.calls.append(kwargs)
+            return object()
+
+        def jointPlanForRound(self, roundNo):
+            return {
+                "round": roundNo,
+                "planCount": 1,
+                "arms": ["text"],
+                "primaryCandidateIds": ["evo-pack"],
+                "deferredCandidateIds": [],
+                "skippedCandidateIds": [],
+                "conflicts": [],
+            }
+
+    fake = _Gen()
+    rsi.generationOrchestrator = fake
+
+    rsi._notifyGenerationRound({}, [], {"status": "converged"})
+
+    assert len(fake.calls) == 1
+    armCandidates = fake.calls[0]["armCandidates"]
+    assert [item["candidateId"] for item in armCandidates] == ["evo-pack"]
+    assert armCandidates[0]["kind"] == "text"
+    assert rsi._lastJointPlan["primaryCandidateIds"] == ["evo-pack"]
+
+
+def testAutoApplyArmsRespectsJointGenerationRejection(monkeypatch):
+    from types import SimpleNamespace
+
+    _enableAuto(monkeypatch)
+    _weights(monkeypatch, {"rsi": 1 / 3, "eval": 1 / 3, "external": 1 / 3})
+    rsi = _rsiAt(2)
+    _seedEval("evo-joint")
+    calls: list = []
+    _recordDecide(monkeypatch, calls)
+
+    class _Gen:
+        def generationForRound(self, roundNo):
+            return SimpleNamespace(status="rejected")
+
+    rsi.generationOrchestrator = _Gen()
+    rsi._lastJointPlan = {
+        "round": 1,
+        "primaryCandidateIds": ["evo-joint"],
+        "deferredCandidateIds": [],
+        "skippedCandidateIds": [],
+    }
+
+    outcome = rsi.autoApplyArms()
+
+    assert outcome["reason"] == "joint_generation_rejected"
+    assert calls == []
+    assert outcome["skipped"][0]["reason"] == "joint_generation_rejected"
+
+
+def testAutoApplyArmsSkipsDeferredCandidate(monkeypatch):
+    from types import SimpleNamespace
+
+    _enableAuto(monkeypatch)
+    _weights(monkeypatch, {"rsi": 1 / 3, "eval": 1 / 3, "external": 1 / 3})
+    rsi = _rsiAt(2)
+    _seedEval("evo-deferred")
+    calls: list = []
+    _recordDecide(monkeypatch, calls)
+
+    class _Gen:
+        def generationForRound(self, roundNo):
+            return SimpleNamespace(status="gated")
+
+    rsi.generationOrchestrator = _Gen()
+    rsi._lastJointPlan = {
+        "round": 1,
+        "primaryCandidateIds": [],
+        "deferredCandidateIds": ["evo-deferred"],
+        "skippedCandidateIds": [],
+    }
+
+    outcome = rsi.autoApplyArms()
+
+    assert calls == []
+    reasons = {item["candidate_id"]: item["reason"] for item in outcome["skipped"]}
+    assert reasons["evo-deferred"] == "deferred_by_conflict"

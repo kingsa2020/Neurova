@@ -1,0 +1,188 @@
+# -*- coding: utf-8 -*-
+"""P4-1 多臂联合世代判据（Harness^N §3.2）。
+
+钉住：
+1. 参数 + 文本 + 代码候选可打进**同一个世代**，谱系按各自 kind/targetId 落账；
+2. 文本臂用冻结评测证据绑定 G0/G2/G3（无 run_id/有例级回归 → 世代拒绝）；
+3. 同技能冲突候选拆到后续计划，不静默丢；未知 L2 目标不入代；
+4. 联合门禁拒绝 → autoApplyAllowed=False（参数/两臂都不落地）。
+"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+from neurova.evolution.rsi.gate_verdict import (
+    STATE_FAILED,
+    STATE_PASSED,
+    GateVerdict,
+)
+from neurova.evolution.rsi.generation_ledger import GenerationLedger, GenerationStatus
+from neurova.evolution.rsi.generation_orchestrator import GenerationOrchestrator
+from neurova.evolution.rsi.shadow_verify import ShadowRunResult
+from neurova.evolution.rsi.survival_probe import CRITERION_ORDER
+from neurova.evolution.rsi.target_registry import EvolutionTargetRegistry
+
+PATCH_TARGET = "neurova/context/rules_sections.py"
+
+
+class _StubShadow:
+    def __init__(self, *, state: str = STATE_PASSED):
+        self._state = state
+        self.verifiedKinds: list = []
+
+    def _verdict(self, name: str) -> GateVerdict:
+        if self._state == STATE_PASSED:
+            return GateVerdict.passed(f"{name} 通过（桩）")
+        return GateVerdict.failed(f"{name} 失败（桩）")
+
+    def verify(self, change) -> ShadowRunResult:
+        self.verifiedKinds.append(change.kind)
+        verdicts = {name: self._verdict(name) for name in CRITERION_ORDER}
+        verdicts["parameterApply"] = self._verdict("parameterApply")
+        if change.kind == "patch":
+            verdicts["patchApply"] = self._verdict("patchApply")
+        verdicts["g2Business"] = self._verdict("g2Business")
+        verdicts["g3Regression"] = self._verdict("g3Regression")
+        states = [v.state for v in verdicts.values()]
+        overall = STATE_FAILED if STATE_FAILED in states else STATE_PASSED
+        return ShadowRunResult(
+            changeId=change.changeId,
+            kind=change.kind,
+            verdicts=verdicts,
+            overall=overall,
+            durationMs=0,
+            dataRoot="/tmp/stub",
+            workspace="stub",
+        )
+
+
+def _orch(stub=None) -> GenerationOrchestrator:
+    return GenerationOrchestrator(
+        rsiOrchestrator=SimpleNamespace(agent_id="joint-agent"),
+        shadowVerify=stub or _StubShadow(),
+        ledger=GenerationLedger(),
+        registry=EvolutionTargetRegistry(),
+    )
+
+
+def _parameterOpt():
+    return {
+        "system": "tool_memory",
+        "parameter": "tool_memory.success_bonus",
+        "current_value": 0.1,
+        "new_value": 0.2,
+        "reason": "P4 test",
+    }
+
+
+def _textCandidate(candidateId="evo-1", *, skillId="demo", **evidence):
+    payload = {
+        "run_id": "run-1",
+        "holdout_improvement": 0.25,
+        "case_gate_regressions": [],
+        "requires_manual_review": False,
+    }
+    payload.update(evidence)
+    return {
+        "candidateId": candidateId,
+        "source": "eval",
+        "kind": "text",
+        "skillId": skillId,
+        "payload": payload,
+    }
+
+
+def _patchCandidate(candidateId="prop-1", *, targetFile=PATCH_TARGET):
+    return {
+        "candidateId": candidateId,
+        "source": "external",
+        "kind": "patch",
+        "targetFile": targetFile,
+        "content": "--- a/x\n+++ b/x\n",
+    }
+
+
+def testThreeArmsPackIntoOneGenerationWithUnifiedLineage():
+    orch = _orch()
+    gen = orch.onMultiArmProposals(
+        roundNo=1,
+        feedbackSignals={},
+        optimizations=[_parameterOpt()],
+        armCandidates=[_textCandidate(), _patchCandidate()],
+    )
+
+    assert gen is not None
+    assert gen.status == GenerationStatus.GATED.value
+    assert [change.kind for change in gen.changes] == ["parameter", "text", "patch"]
+    assert gen.changes[1].targetId == "skill:demo"
+    assert gen.changes[2].targetId == "l2.promptCompiler"
+    assert "armBundle" in {signal.kind for signal in gen.signals}
+    plan = orch.jointPlanForRound(1)
+    assert plan["arms"] == ["parameter", "text", "patch"]
+    assert plan["primaryCandidateIds"] == ["evo-1", "prop-1"]
+    shadow = orch._roundShadow[1]
+    assert shadow["gen-r1-2"].kind == "text"
+    assert shadow["gen-r1-2"].verdicts["textApply"].state == STATE_PASSED
+    assert shadow["gen-r1-3"].kind == "patch"
+
+
+def testTextWithoutRunEvidenceRejectsWholeGeneration():
+    orch = _orch()
+    gen = orch.onMultiArmProposals(
+        roundNo=2,
+        feedbackSignals={},
+        optimizations=[_parameterOpt()],
+        armCandidates=[_textCandidate(run_id="")],
+    )
+
+    assert gen is not None
+    assert gen.status == GenerationStatus.REJECTED.value
+    assert gen.verdicts["g0"].state == STATE_FAILED
+    assert orch.autoApplyAllowed(2) is False
+
+
+def testCaseRegressionInTextRejectsGeneration():
+    orch = _orch()
+    gen = orch.onMultiArmProposals(
+        roundNo=3,
+        feedbackSignals={},
+        optimizations=[_parameterOpt()],
+        armCandidates=[_textCandidate(case_gate_regressions=["case-7"])],
+    )
+    assert gen.status == GenerationStatus.REJECTED.value
+    assert gen.verdicts["g3"].state == STATE_FAILED
+
+
+def testConflictDeferredAndUnknownTargetSkipped():
+    orch = _orch()
+    gen = orch.onMultiArmProposals(
+        roundNo=4,
+        feedbackSignals={},
+        optimizations=[_parameterOpt()],
+        armCandidates=[
+            _textCandidate("evo-1"),
+            _patchCandidate("prop-1"),
+            _textCandidate("evo-2"),
+            _patchCandidate("prop-2", targetFile="neurova/not_registered.py"),
+        ],
+    )
+
+    assert gen is not None
+    assert [change.kind for change in gen.changes] == ["parameter", "text", "patch"]
+    plan = orch.jointPlanForRound(4)
+    assert plan["deferredCandidateIds"] == ["evo-2"]
+    assert plan["skippedCandidateIds"] == ["prop-2"]
+    assert plan["planCount"] == 2
+
+
+def testShadowFailureInPatchRejectsJointGeneration():
+    orch = _orch(_StubShadow(state=STATE_FAILED))
+    gen = orch.onMultiArmProposals(
+        roundNo=5,
+        feedbackSignals={},
+        optimizations=[_parameterOpt()],
+        armCandidates=[_textCandidate(), _patchCandidate()],
+    )
+    assert gen.status == GenerationStatus.REJECTED.value
+    assert orch.autoApplyAllowed(5) is False

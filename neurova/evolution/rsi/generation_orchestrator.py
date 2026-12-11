@@ -84,9 +84,16 @@ from neurova.evolution.rsi.candidate_policy import I_1_VERSION
 from neurova.evolution.rsi.orchestrator import RSIManualApplyError
 from neurova.evolution.rsi.shadow_verify import (
     KIND_PARAMETER,
+    KIND_PATCH,
     ShadowChange,
     ShadowRunResult,
     ShadowVerify,
+    aggregateOverall,
+)
+from neurova.evolution.harnessn.planner import (
+    DEFAULT_MAX_PER_GENERATION,
+    ArmChange,
+    planMultiArmGenerations,
 )
 from neurova.evolution.rsi.source_scheduler import (
     SourceCandidate,
@@ -114,7 +121,8 @@ RSI_PARAMETER_FAMILY_TARGET = "rsi.parameterFamily"
 _SHADOW_ROOT_PREFIX = "neurovaShadow-"
 
 #: 影子结论里属于「应用判据」的键（随 G0 计：候选连应用都落不了即没资格参评）。
-_APPLY_VERDICT_KEYS = ("parameterApply", "patchApply", "shadowRun")
+#: textApply 是 P4 文本臂的证据绑定判据（无子进程影子，见 _textEvidenceResult）。
+_APPLY_VERDICT_KEYS = ("parameterApply", "patchApply", "shadowRun", "textApply")
 
 #: 影子结论里业务/回归判据的键（businessCriteria 回调产出，G2/G3 数据源）。
 _BUSINESS_VERDICT_KEY = "g2Business"
@@ -219,6 +227,8 @@ class GenerationOrchestrator:
         self._roundGenerations: Dict[int, EvolutionGeneration] = {}
         self._roundChanges: Dict[int, List[ShadowChange]] = {}
         self._roundShadow: Dict[int, Dict[str, ShadowRunResult]] = {}
+        # P4-1：本轮多臂打包计划读数（冲突拆分/被延后候选），读面出街用。
+        self._roundJointPlans: Dict[int, Dict[str, Any]] = {}
         # E1（2026-12-01）窄化重试门：本轮已完成过窄化重试的轮次集合
         # （每轮至多一次）。
         self._narrowRetryRounds: set = set()
@@ -420,14 +430,187 @@ class GenerationOrchestrator:
             logger.warning("世代管线开代失败（不阻断迭代）: %s", self.lastPipelineError)
             return None
 
+    def onMultiArmProposals(
+        self,
+        *,
+        roundNo: int,
+        feedbackSignals: Dict[str, Any],
+        optimizations: List[Dict[str, Any]],
+        armCandidates: List[Dict[str, Any]],
+        convergenceStatus: str = "",
+    ) -> Optional[EvolutionGeneration]:
+        """P4-1：一次 RSI 迭代 → 一个**多臂打包世代**（参数+文本+代码）。
+
+        规划器做冲突检测/拆代；本方法只开首位计划（其余候选留 PENDING，
+        读数进 ``jointPlanForRound``）。参数候选按唯一参数名全部进首位计划，
+        保证调用侧应用段与世代变更集一致。
+
+        文本臂没有子进程影子能力：用提案的冻结评测证据绑定为 G0/G2/G3
+        判据（``_textEvidenceResult``）；参数/代码臂照旧走隔离子进程影子。
+        代码臂目标必须是注册表 L2 白名单成员，否则该候选不入代（留 PENDING）。
+
+        本方法 fail-soft（与 ``onRoundProposals`` 同款），异常记
+        ``lastPipelineError`` 并返回 None。
+        """
+        if not optimizations and not armCandidates:
+            return None
+        try:
+            self._refreshPolicyProblemHistory()
+            built: List[ArmChange] = []
+            skipped: List[Dict[str, str]] = []
+            for index, optimization in enumerate(optimizations):
+                built.append(
+                    ArmChange(
+                        candidateId=f"opt-r{int(roundNo)}-{index + 1}",
+                        source="rsi",
+                        kind="parameter",
+                        targetKey=str(optimization.get("parameter") or ""),
+                        payload=optimization,
+                    )
+                )
+            for candidate in armCandidates or []:
+                arm = self._armChangeFromCandidate(candidate)
+                if arm is None:
+                    skipped.append(
+                        {
+                            "candidate_id": str(candidate.get("candidateId") or ""),
+                            "reason": "unsupported_or_unregistered_target",
+                        }
+                    )
+                    continue
+                built.append(arm)
+            plans = planMultiArmGenerations(
+                built,
+                maxPerGeneration=max(DEFAULT_MAX_PER_GENERATION, len(built)),
+            )
+            if not plans:
+                return None
+            primary = plans[0]
+            parameterIds = {
+                change.candidateId for change in primary.changes
+                if change.kind == "parameter"
+            }
+            if len(parameterIds) != len(optimizations):
+                # 参数名重复等异常形态：退回纯参数代，绝不带着未验证参数开代。
+                logger.warning(
+                    "多臂规划参数集不完整（%s/%s），退回纯参数世代",
+                    len(parameterIds),
+                    len(optimizations),
+                )
+                plans = [planMultiArmGenerations(built[: len(optimizations)])[0]]
+                primary = plans[0]
+                skipped.extend(
+                    {"candidate_id": change.candidateId, "reason": "parameter_plan_conflict"}
+                    for change in built[len(optimizations):]
+                )
+            deferred = [
+                change.candidateId for plan in plans[1:] for change in plan.changes
+            ]
+            jointPlan = {
+                "round": int(roundNo),
+                "planCount": len(plans),
+                "arms": list(primary.arms),
+                "primaryCandidateIds": [
+                    change.candidateId for change in primary.changes
+                    if change.kind != "parameter"
+                ],
+                "deferredCandidateIds": deferred,
+                "skippedCandidateIds": [item["candidate_id"] for item in skipped],
+                "skipped": skipped,
+                "conflicts": [
+                    list(item) for plan in plans[1:] for item in plan.conflicts
+                ],
+            }
+            self._roundJointPlans[int(roundNo)] = jointPlan
+            with self._lock:
+                return self._openAndShadow(
+                    int(roundNo),
+                    feedbackSignals,
+                    optimizations,
+                    convergenceStatus,
+                    armCandidates=[
+                        change for change in primary.changes
+                        if change.kind != "parameter"
+                    ],
+                    jointPlan=jointPlan,
+                )
+        except Exception as exc:  # noqa: BLE001 - 管线故障不阻断迭代，但必须留痕
+            self.lastPipelineError = (
+                f"round {roundNo} multi-arm: {type(exc).__name__}: {exc}"
+            )
+            logger.warning("多臂世代管线开代失败（不阻断迭代）: %s", self.lastPipelineError)
+            return None
+
+    def jointPlanForRound(self, roundNo: int) -> Optional[Dict[str, Any]]:
+        """本轮多臂打包读数（计划数/臂组合/延后候选/冲突），无则 None。"""
+        with self._lock:
+            plan = self._roundJointPlans.get(int(roundNo))
+            return dict(plan) if plan is not None else None
+
+    def _armChangeFromCandidate(
+        self, candidate: Dict[str, Any]
+    ) -> Optional[ArmChange]:
+        """臂候选 → 规划器输入；目标不可验证/不可演化时返回 None（留 PENDING）。"""
+        candidateId = str((candidate or {}).get("candidateId") or "")
+        kind = str((candidate or {}).get("kind") or "")
+        if not candidateId or kind not in ("text", "patch"):
+            return None
+        if kind == "text":
+            skillId = str((candidate or {}).get("skillId") or "")
+            if not skillId:
+                return None
+            return ArmChange(
+                candidateId=candidateId,
+                source=str(candidate.get("source") or "eval"),
+                kind="text",
+                targetKey=f"skill:{skillId}",
+                payload=dict(candidate),
+            )
+        targetFile = str((candidate or {}).get("targetFile") or "").replace("\\", "/")
+        if not targetFile or self._targetIdForLocator(targetFile) is None:
+            return None
+        return ArmChange(
+            candidateId=candidateId,
+            source=str(candidate.get("source") or "external"),
+            kind="patch",
+            targetKey=f"file:{targetFile}",
+            payload=dict(candidate),
+        )
+
+    def _targetIdForLocator(self, targetFile: str) -> Optional[str]:
+        """项目文件 → 注册表 L2 targetId；不在 L2 白名单返回 None。"""
+        try:
+            for target in self._registry.listByLayer("L2"):
+                locator = str(target.locator or "").split(":", 1)[0].replace("\\", "/")
+                if locator == targetFile:
+                    return str(target.targetId)
+        except Exception as exc:  # noqa: BLE001 - 注册表不可读按未登记处理
+            logger.warning("L2 注册表读取失败（patch 目标无法登记）: %s", exc)
+        return None
+
     def _openAndShadow(
         self,
         roundNo: int,
         feedbackSignals: Dict[str, Any],
         optimizations: List[Dict[str, Any]],
         convergenceStatus: str,
+        *,
+        armCandidates: Optional[List[ArmChange]] = None,
+        jointPlan: Optional[Dict[str, Any]] = None,
     ) -> EvolutionGeneration:
         signals = self._summarizeSignals(feedbackSignals, convergenceStatus)
+        if jointPlan:
+            signals.append(
+                SignalRef(
+                    kind="armBundle",
+                    ref=f"round-{int(roundNo)}",
+                    summary=(
+                        f"arms={','.join(jointPlan.get('arms') or [])}; "
+                        f"deferred={len(jointPlan.get('deferredCandidateIds') or [])}; "
+                        f"conflicts={len(jointPlan.get('conflicts') or [])}"
+                    ),
+                )
+            )
         changes = [self._changeRefFor(opt) for opt in optimizations]
         # 策略预算观测起点：墙钟 + 父进程 usage 快照（影子子进程用量不进父账，
         # 因此 token 只覆盖父进程内评测/LLM 真实消耗；无快照按 0 记）。
@@ -437,6 +620,15 @@ class GenerationOrchestrator:
             self._shadowChangeFor(opt, roundNo, index)
             for index, opt in enumerate(optimizations)
         ]
+        textChanges: List[tuple] = []
+        for arm in armCandidates or []:
+            changeId = f"gen-r{int(roundNo)}-{len(changes) + 1}"
+            changes.append(self._armChangeRefFor(arm))
+            shadowChange = self._shadowChangeForArm(arm, changeId)
+            if shadowChange is not None:
+                shadowChanges.append(shadowChange)
+            else:
+                textChanges.append((changeId, arm))
         gen = self._ledger.openGeneration(
             parentNo=self._parentNo(),
             signals=signals,
@@ -448,15 +640,25 @@ class GenerationOrchestrator:
         self._roundGenerations[roundNo] = gen
         self._roundChanges[roundNo] = shadowChanges
 
-        # 影子验证：逐候选隔离执行（L1 参数走参数覆盖路径），按门禁归桶。
+        # 联合验证：参数/代码走隔离子进程影子；文本臂用冻结评测证据绑定
+        # （无子进程影子能力，见 _textEvidenceResult 的诚实声明）。
         shadowByChange: Dict[str, ShadowRunResult] = {}
         survivalVerdicts: List[GateVerdict] = []
         contractVerdicts: List[GateVerdict] = []
         businessVerdicts: List[GateVerdict] = []
         regressionVerdicts: List[GateVerdict] = []
-        results = self._verifyChanges(gen, shadowChanges)
-        for change, result in zip(shadowChanges, results):
-            shadowByChange[change.changeId] = result
+        results: List[tuple] = []
+        if shadowChanges:
+            results.extend(
+                zip(
+                    [change.changeId for change in shadowChanges],
+                    self._verifyChanges(gen, shadowChanges),
+                )
+            )
+        for changeId, arm in textChanges:
+            results.append((changeId, self._textEvidenceResult(changeId, arm)))
+        for changeId, result in results:
+            shadowByChange[changeId] = result
             for name, verdict in result.verdicts.items():
                 if name == CRITERION_GUARD:
                     # 守卫子集归 G1 契约门（复用 survival_probe 的守卫判据数据）
@@ -489,7 +691,9 @@ class GenerationOrchestrator:
         # 再走状态转移，annotateAttemptOutcome 同款先例）；未触发重试时
         # 首轮按原键落账（单轮形态行为与旧版逐值一致）。
         retriedChain = None
-        if not overall:
+        if not overall and not armCandidates:
+            # 窄化代数只作用于参数族；多臂打包世代不做窄化（文本/代码无同款
+            # 幅度概念，混着重试会把未验证候选带进重试轮）。
             retriedChain = self._openAndShadowNarrowRetry(
                 gen, roundNo, shadowChanges, optimizations, chain, overall
             )
@@ -1368,6 +1572,105 @@ class GenerationOrchestrator:
             kind=KIND_PARAMETER,
             targetId=self._targetIdFor(optimization),
             parameterOverrides=overrides,
+        )
+
+    def _armChangeRefFor(self, arm: ArmChange) -> ChangeRef:
+        """P4 多臂候选 → 谱系变更引用（各自 targetId + 臂来源）。"""
+        if arm.kind == "text":
+            skillId = str(arm.payload.get("skillId") or "")
+            return ChangeRef(
+                targetId=f"skill:{skillId}",
+                kind="text",
+                ref=f"{skillId}: {arm.candidateId}",
+                rationale="P4 多臂：文本/技能候选（评测证据绑定验证）",
+            )
+        targetFile = str(arm.payload.get("targetFile") or "").replace("\\", "/")
+        targetId = self._targetIdForLocator(targetFile) or f"l2:{targetFile}"
+        return ChangeRef(
+            targetId=targetId,
+            kind="patch",
+            ref=f"{targetFile}: {arm.candidateId}",
+            rationale="P4 多臂：外部代码候选（影子补丁预检 + 生效通道）",
+        )
+
+    def _shadowChangeForArm(
+        self, arm: ArmChange, changeId: str
+    ) -> Optional[ShadowChange]:
+        """代码臂 → 影子候选；文本臂无子进程验证面，返回 None。"""
+        if arm.kind == "text":
+            return None
+        targetFile = str(arm.payload.get("targetFile") or "").replace("\\", "/")
+        targetId = self._targetIdForLocator(targetFile) or f"l2:{targetFile}"
+        return ShadowChange(
+            changeId=changeId,
+            kind=KIND_PATCH,
+            targetId=targetId,
+            targetFile=targetFile,
+            patch=str(arm.payload.get("content") or ""),
+        )
+
+    def _textEvidenceResult(
+        self, changeId: str, arm: ArmChange
+    ) -> ShadowRunResult:
+        """文本臂联合验证：把提案的冻结评测证据绑定成 G0/G2/G3 三态判据。
+
+        诚实边界：文本臂没有子进程影子执行面（改正文不重启就不可观测），
+        联合世代用提案产出时的留出集/例级门读数作为等价证据；``run_id``
+        缺失或需人工复核的提案在这里直接 failed——自动打包世代不接纳
+        无证据文本。
+        """
+        evidence = arm.payload.get("payload") or {}
+        verdicts: Dict[str, GateVerdict] = {}
+        runId = str(evidence.get("run_id") or "").strip()
+        manual = bool(evidence.get("requires_manual_review"))
+        if manual:
+            verdicts["textApply"] = GateVerdict.failed(
+                "文本提案 requires_manual_review（judge 回退/成本软门），不得自动入代落地"
+            )
+        elif runId:
+            verdicts["textApply"] = GateVerdict.passed(
+                f"评测证据已绑定 run={runId}",
+                evidence={"run_id": runId, "proposal_id": arm.candidateId},
+            )
+        else:
+            verdicts["textApply"] = GateVerdict.failed(
+                "文本提案缺评测 run 证据（run_id 为空），不接纳进联合世代"
+            )
+        improvement = evidence.get("holdout_improvement")
+        if improvement is None:
+            improvement = evidence.get("heldout_improvement")
+        if isinstance(improvement, (int, float)):
+            if float(improvement) > 0.0:
+                verdicts[_BUSINESS_VERDICT_KEY] = GateVerdict.passed(
+                    f"留出集增益 {float(improvement):.4f}",
+                    evidence={"holdout_improvement": float(improvement)},
+                )
+            else:
+                verdicts[_BUSINESS_VERDICT_KEY] = GateVerdict.failed(
+                    f"留出集无实质增益（{float(improvement):.4f}）"
+                )
+        else:
+            verdicts[_BUSINESS_VERDICT_KEY] = GateVerdict.unevidenced(
+                "文本提案未携带数值留出增益，G2 不冒充通过"
+            )
+        regressions = evidence.get("case_gate_regressions") or []
+        if regressions:
+            verdicts[_REGRESSION_VERDICT_KEY] = GateVerdict.failed(
+                f"例级回归 {len(regressions)} 条",
+                evidence={"regressions": list(regressions)[:8]},
+            )
+        else:
+            verdicts[_REGRESSION_VERDICT_KEY] = GateVerdict.passed(
+                "例级不退化门无回归"
+            )
+        return ShadowRunResult(
+            changeId=changeId,
+            kind="text",
+            verdicts=verdicts,
+            overall=aggregateOverall(verdicts),
+            durationMs=0,
+            dataRoot="",
+            workspace="evidence",
         )
 
     def _parentNo(self) -> Optional[int]:

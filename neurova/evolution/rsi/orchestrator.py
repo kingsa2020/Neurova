@@ -448,6 +448,9 @@ class RSIOrchestrator:
         # eval/external 自动应用臂最近一轮的读数（相位门控 + 证据硬门；
         # 只选择不应用的部分在 _weightedCandidatesReadout，本键是执行结果）。
         self._last_auto_arms: Optional[Dict[str, Any]] = None
+        # P4-1：最近一轮多臂联合世代计划读数（打包臂/延后/冲突；autoApplyArms
+        # 用它的主计划候选集做门禁过滤——未验证的候选不自动落地）。
+        self._lastJointPlan: Optional[Dict[str, Any]] = None
 
         # P1-3 世代编排器（可选挂接件）：None 时零行为变化（向后兼容旧测试）。
         # 生产装配点在 agent_wiring.wireAgentRsi；接线点为 run_iteration 建议
@@ -1086,6 +1089,8 @@ class RSIOrchestrator:
         self._recordRoundProposals(optimizations)
         # P1-3：建议产出点挂接世代管线（一次迭代 → 一个世代；fail-soft，
         # 不阻断迭代主体，详见 generation_orchestrator.py）。
+        # P4-1：先清上一轮多臂计划，避免旧计划在无候选轮次里误过滤自动臂。
+        self._lastJointPlan = None
         self._notifyGenerationRound(feedback_signals, optimizations, convergence)
 
         # 4. 应用优化（部署控制器允许时）+ 实测增益 + 棘轮保留/回滚
@@ -2105,39 +2110,26 @@ class RSIOrchestrator:
             ],
         }
 
-    def autoApplyArms(self) -> Dict[str, Any]:
-        """相位门控的 eval 文本 / external 代码自动应用（无人干预闭环落地段）。
+    def _armAutoState(self) -> Dict[str, Any]:
+        """自动臂资格状态（开关 / 相位 / 证据门）——自动应用与世代打包共用。
 
-        判据分三层，任何一层不过都不动作：
-        1. 总开关 ``auto_apply_skill_evolution_enabled()``（默认开）；
-        2. 部署相位（phase 2 低风险 / 3 中风险 / 4 高风险，由控制器映射）；
-        3. 证据硬门：文本提案需有评测 run 且非人工复核；代码提案需 PR patch
-           且过 ``PrPatchChannel`` 的 G0-G4 门禁链（应用内完成）。
-        每轮有界（总数 ≤3、external ≤1），跨臂顺序由 ``sourceWeights`` 决定。
-
-        失败的候选不吞：留在 PENDING 并把原因写进本轮读数；人工通道随时可用。
+        Returns:
+            ``{phase, phase_raw, enabled, reason, eligible, skipped}``；
+            reason 非空时 eligible 为空（不动作），原因可归因。
         """
-        from neurova.evolution.rsi import policy_runtime
         from neurova.evolution.rsi.auto_apply_policy import (
-            AUTO_APPLY_MAX_EXTERNAL_PER_ROUND,
-            AUTO_APPLY_MAX_PER_ROUND,
-            AUTO_APPROVER_PREFIX,
             evalAutoEligibility,
             externalAutoEligibility,
         )
-        from neurova.evolution.rsi.source_scheduler import (
-            allocateSourceCandidates,
-            collectSourceCandidates,
-        )
+        from neurova.evolution.rsi.source_scheduler import collectSourceCandidates
 
         phaseRaw = self.deployment_controller.get_current_phase()
-        outcome: Dict[str, Any] = {
+        state: Dict[str, Any] = {
             "phase": None,
             "phase_raw": str(phaseRaw),
             "enabled": False,
             "reason": "",
-            "selected": [],
-            "applied": [],
+            "eligible": [],
             "skipped": [],
         }
         try:
@@ -2149,29 +2141,22 @@ class RSIOrchestrator:
         except Exception as exc:  # noqa: BLE001 - 开关不可读按关闭处理（保守）
             logger.warning("自动应用臂开关读取失败，按关闭处理: %s", exc)
             enabled = False
-        outcome["enabled"] = enabled
+        state["enabled"] = enabled
         if not enabled:
-            outcome["reason"] = "auto_apply_disabled"
-            self._last_auto_arms = outcome
-            return outcome
+            state["reason"] = "auto_apply_disabled"
+            return state
         try:
             phase = int(phaseRaw)
         except (TypeError, ValueError):
             # 相位读不出来就不动作：拿 Mock/字符串去比阈值只会把迭代炸掉，
             # 而"没法判定相位"在语义上等于"不允许自动应用"。
-            outcome["reason"] = "phase_unavailable"
+            state["reason"] = "phase_unavailable"
             logger.warning("自动应用臂跳过：部署相位不可解析（%r）", phaseRaw)
-            self._last_auto_arms = outcome
-            return outcome
-        outcome["phase"] = phase
+            return state
+        state["phase"] = phase
         if phase < 2:
-            outcome["reason"] = "phase_below_autonomy"
-            self._last_auto_arms = outcome
-            return outcome
-        if bool((getattr(self, "_last_debt_gate", {}) or {}).get("blocked")):
-            outcome["reason"] = "debt_gate_blocked"
-            self._last_auto_arms = outcome
-            return outcome
+            state["reason"] = "phase_below_autonomy"
+            return state
         try:
             candidates = [
                 candidate
@@ -2180,11 +2165,8 @@ class RSIOrchestrator:
             ]
         except Exception as exc:  # noqa: BLE001 - 收集故障不阻断迭代
             logger.warning("自动应用臂候选收集失败: %s", exc)
-            outcome["reason"] = "collect_failed"
-            self._last_auto_arms = outcome
-            return outcome
-
-        eligible = []
+            state["reason"] = "collect_failed"
+            return state
         for candidate in candidates:
             if candidate.source == "eval":
                 ok, reason = evalAutoEligibility(candidate.payload)
@@ -2195,15 +2177,112 @@ class RSIOrchestrator:
                     canAutoExecute=self.deployment_controller.can_auto_execute,
                 )
             if ok:
-                eligible.append(candidate)
+                state["eligible"].append(candidate)
             else:
-                outcome["skipped"].append(
+                state["skipped"].append(
                     {
                         "source": candidate.source,
                         "candidate_id": candidate.candidateId,
                         "reason": reason,
                     }
                 )
+        if not state["eligible"]:
+            state["reason"] = "no_eligible_candidates"
+        return state
+
+    def _jointGateFilter(self, eligible: List[Any]) -> Dict[str, Any]:
+        """P4-1 联合世代门禁：只有入了主计划且世代未拒的候选才允许自动应用。"""
+        plan = getattr(self, "_lastJointPlan", None)
+        if not plan:
+            return {"eligible": list(eligible), "reason": "", "skipped": []}
+        roundNo = int(plan.get("round") or 0)
+        generationOrchestrator = getattr(self, "generationOrchestrator", None)
+        gen = (
+            generationOrchestrator.generationForRound(roundNo)
+            if generationOrchestrator is not None and roundNo
+            else None
+        )
+        skipped = []
+        if gen is None:
+            reason = "joint_generation_missing"
+        elif str(gen.status) == GenerationStatus.REJECTED.value:
+            reason = "joint_generation_rejected"
+        else:
+            reason = ""
+            primary = set(plan.get("primaryCandidateIds") or [])
+            deferred = set(plan.get("deferredCandidateIds") or [])
+            kept = []
+            for candidate in eligible:
+                if candidate.candidateId in primary:
+                    kept.append(candidate)
+                    continue
+                skipped.append(
+                    {
+                        "source": candidate.source,
+                        "candidate_id": candidate.candidateId,
+                        "reason": (
+                            "deferred_by_conflict"
+                            if candidate.candidateId in deferred
+                            else "not_in_primary_plan"
+                        ),
+                    }
+                )
+            return {"eligible": kept, "reason": "", "skipped": skipped}
+        skipped = [
+            {
+                "source": candidate.source,
+                "candidate_id": candidate.candidateId,
+                "reason": reason,
+            }
+            for candidate in eligible
+        ]
+        return {"eligible": [], "reason": reason, "skipped": skipped}
+
+    def autoApplyArms(self) -> Dict[str, Any]:
+        """相位门控的 eval 文本 / external 代码自动应用（无人干预闭环落地段）。
+
+        判据分四层，任何一层不过都不动作：
+        1. 总开关 ``auto_apply_skill_evolution_enabled()``（默认开）；
+        2. 部署相位（phase 2 低风险 / 3 中风险 / 4 高风险，由控制器映射）；
+        3. 证据硬门（文本评测 run / 非人工复核；代码 PR patch 风险映射）；
+        4. P4-1 联合世代门禁：只有入了本轮主计划且世代未被拒的候选才落地。
+        每轮有界（总数 ≤3、external ≤1），跨臂顺序由 ``sourceWeights`` 决定。
+
+        失败的候选不吞：留在 PENDING 并把原因写进本轮读数；人工通道随时可用。
+        """
+        from neurova.evolution.rsi import policy_runtime
+        from neurova.evolution.rsi.auto_apply_policy import (
+            AUTO_APPLY_MAX_EXTERNAL_PER_ROUND,
+            AUTO_APPLY_MAX_PER_ROUND,
+            AUTO_APPROVER_PREFIX,
+        )
+        from neurova.evolution.rsi.source_scheduler import allocateSourceCandidates
+
+        state = self._armAutoState()
+        outcome: Dict[str, Any] = {
+            "phase": state["phase"],
+            "phase_raw": state["phase_raw"],
+            "enabled": state["enabled"],
+            "reason": state["reason"],
+            "selected": [],
+            "applied": [],
+            "skipped": list(state["skipped"]),
+        }
+        if state["reason"]:
+            self._last_auto_arms = outcome
+            return outcome
+        phase = int(state["phase"])
+        if bool((getattr(self, "_last_debt_gate", {}) or {}).get("blocked")):
+            outcome["reason"] = "debt_gate_blocked"
+            self._last_auto_arms = outcome
+            return outcome
+        joint = self._jointGateFilter(state["eligible"])
+        outcome["skipped"].extend(joint["skipped"])
+        if joint["reason"]:
+            outcome["reason"] = joint["reason"]
+            self._last_auto_arms = outcome
+            return outcome
+        eligible = joint["eligible"]
         if not eligible:
             outcome["reason"] = "no_eligible_candidates"
             self._last_auto_arms = outcome
@@ -2318,21 +2397,86 @@ class RSIOrchestrator:
         optimizations: List[Dict[str, Any]],
         convergence: Dict[str, Any],
     ) -> None:
-        """run_iteration 建议产出点 → 世代编排器开代+影子验证+门禁链（fail-soft）。
+        """run_iteration 建议产出点 → 世代编排器开代+验证+门禁链（fail-soft）。
 
+        P4-1：本轮自动臂资格候选（eval 文本 / external 代码）与参数优化一起
+        交给多臂规划器打包进同一世代；无臂候选时退回纯参数世代（旧行为）。
         世代管线任何异常都不得阻断 RSI 迭代本身（AGENTS §2 断点纪律的正面：
         管线缺席/故障时迭代照常，故障留痕在 generationOrchestrator.lastPipelineError）。
         """
         generationOrchestrator = getattr(self, "generationOrchestrator", None)
-        if generationOrchestrator is None or not optimizations:
+        if generationOrchestrator is None:
             return
+        armCandidates: List[Dict[str, Any]] = []
+        state = self._armAutoState()
+        if not state["reason"]:
+            pendingById: Dict[str, Any] = {}
+            proposer = getattr(self, "self_improvement_proposer", None)
+            if proposer is not None and hasattr(proposer, "list_pending_proposals"):
+                try:
+                    pendingById = {
+                        str(getattr(proposal, "proposal_id", "")): proposal
+                        for proposal in proposer.list_pending_proposals()
+                    }
+                except Exception as exc:  # noqa: BLE001 - 提案读取失败不阻断开代
+                    logger.warning("多臂打包提案读取失败（仅参数入代）: %s", exc)
+            for candidate in state["eligible"]:
+                if candidate.source == "eval" and candidate.kind == "text":
+                    armCandidates.append(
+                        {
+                            "candidateId": candidate.candidateId,
+                            "source": "eval",
+                            "kind": "text",
+                            "skillId": str(candidate.payload.get("skill_id") or ""),
+                            "payload": dict(candidate.payload),
+                        }
+                    )
+                elif candidate.source == "external" and candidate.kind == "patch":
+                    proposal = pendingById.get(candidate.candidateId)
+                    if proposal is None:
+                        continue
+                    armCandidates.append(
+                        {
+                            "candidateId": candidate.candidateId,
+                            "source": "external",
+                            "kind": "patch",
+                            "targetFile": str(getattr(proposal, "target", "") or ""),
+                            "content": str(getattr(proposal, "content", "") or ""),
+                        }
+                    )
+        if not optimizations and not armCandidates:
+            return
+        roundNo = self._iteration_count + 1
         try:
-            generationOrchestrator.onRoundProposals(
-                roundNo=self._iteration_count + 1,
-                feedbackSignals=feedback_signals,
-                optimizations=optimizations,
-                convergenceStatus=str(convergence.get("status", "")),
-            )
+            if armCandidates:
+                generation = generationOrchestrator.onMultiArmProposals(
+                    roundNo=roundNo,
+                    feedbackSignals=feedback_signals,
+                    optimizations=optimizations,
+                    armCandidates=armCandidates,
+                    convergenceStatus=str(convergence.get("status", "")),
+                )
+                if generation is not None:
+                    self._lastJointPlan = generationOrchestrator.jointPlanForRound(
+                        roundNo
+                    )
+                else:
+                    # 多臂开代失败：自动臂不得绕过门禁直接落地（fail-closed）。
+                    self._lastJointPlan = {
+                        "round": roundNo,
+                        "failed": True,
+                        "primaryCandidateIds": [],
+                        "deferredCandidateIds": [],
+                        "skippedCandidateIds": [],
+                    }
+            else:
+                self._lastJointPlan = None
+                generationOrchestrator.onRoundProposals(
+                    roundNo=roundNo,
+                    feedbackSignals=feedback_signals,
+                    optimizations=optimizations,
+                    convergenceStatus=str(convergence.get("status", "")),
+                )
         except Exception as e:  # noqa: BLE001 - 挂接面故障不阻断迭代主体
             logger.warning("世代管线挂接失败（不阻断迭代）: %s", e)
 
@@ -2728,6 +2872,7 @@ class RSIOrchestrator:
                 - candidates: 候选生成/剪枝数与棘轮门通过率
                 - weighted_candidates: sourceWeights 多源调度摘要（三臂顺序/配额）
                 - auto_arms: eval/external 自动应用臂最近一轮执行读数
+                - joint_generation: P4 多臂联合世代计划读数（打包/延后/冲突）
                 - rollback_history: 真实回滚留痕（工单 004 的数据源）
                 - experience_channel: 改进回流通道判据（工单 016：待审队列有界，
                   溢出丢了改进必须看得见，不得静默）
@@ -2769,6 +2914,8 @@ class RSIOrchestrator:
             "weighted_candidates": self._weightedCandidatesReadout(),
             # eval/external 自动应用臂最近一轮执行结果（相位门控 + 证据硬门）。
             "auto_arms": self._last_auto_arms,
+            # P4-1：多臂联合世代计划读数（臂组合/延后候选/冲突）。
+            "joint_generation": self._lastJointPlan,
             # P1-4 金丝雀观测面：开窗世代与观测进度（世代管线未挂接时 None）。
             "canary": self._canaryReadout(),
             # 负债读数（003 M3 的读侧）：只写不读的字段是 AGENTS.md §2 点名的断点。

@@ -247,6 +247,11 @@ def _textArmCandidates(rsi: Any) -> List[SourceCandidate]:
             continue
         proposalId = str(item.get("proposal_id") or f"eval-pending-{index + 1}")
         costGate = item.get("cost_gate") or {}
+        caseGate = item.get("case_gate") or {}
+        regressions = (
+            list(caseGate.get("regressions") or [])
+            if isinstance(caseGate, dict) else []
+        )
         candidates.append(
             SourceCandidate(
                 source="eval",
@@ -262,7 +267,11 @@ def _textArmCandidates(rsi: Any) -> List[SourceCandidate]:
                     "requires_manual_review": bool(
                         item.get("requires_manual_review")
                     ),
-                    "holdout_improvement": item.get("holdout_improvement"),
+                    "holdout_improvement": item.get(
+                        "holdout_improvement", item.get("heldout_improvement")
+                    ),
+                    "heldout_improvement": item.get("heldout_improvement"),
+                    "case_gate_regressions": regressions,
                     "cost_gate_state": (
                         str(costGate.get("state") or "")
                         if isinstance(costGate, dict) else ""

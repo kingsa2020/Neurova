@@ -1,7 +1,7 @@
 # Harness^N 设计文档 —— Neurova Harness 框架的递归自进化（第二期）
 
-> 状态：备稿（待评审拍板，未实施）
-> 日期：2026-11-21
+> 状态：P4-1 已实施（2026-12-12）；P4-2～P6 仍待启动
+> 日期：2026-11-21（P4-1 实施记录见 §4.1）
 > 内部代号：**Harness^N**（harness 的 n 次方；代码标识符建议 `HarnessN` 类 / `harnessN` 模块，落 `neurova/evolution/harnessn/`）
 > 上游文档：[2026-11-21-recursive-self-evolution-plan.md](2026-11-21-recursive-self-evolution-plan.md)（第一期：本仓递归自进化现状的修补与优化）
 > 性质：方案文档。实施按修复教义逐卡先红后绿；本文不作为代码行为事实源，动手前以现场代码为准。
@@ -148,6 +148,13 @@ Harness^N 增量层：
 | P6 | P6-3 | 复合增益观测面 + 归因报告 | P4 | 六指标族出街；归因喂回 MetaEvaluator |
 
 **P6 完成即 Harness^N 形态闭环**：Neurova 持续运转的自演化系统，演化能力本身在被演化，且全程处于人工划定的安全边界内。
+
+### 4.1 P4-1 实施记录（2026-12-12）
+
+- 规划器：`neurova/evolution/harnessn/planner.py`——同参数/同技能/同文件冲突检测，first-fit 拆代，单代容量上限；冲突与超容候选留 PENDING 延后下一轮。
+- 联合世代：`GenerationOrchestrator.onMultiArmProposals`——参数 + 文本 + 代码进同一账本；参数/代码走隔离子进程影子，文本臂用提案冻结评测证据绑定 G0/G2/G3（`run_id` 缺失、需人工复核、例级回归 → 世代拒绝）。文本臂无子进程影子是**已知边界**，不以造假判据补齐。
+- 接线：RSI 迭代把自动臂资格候选（相位 + 证据门通过）与参数优化一起交给规划器；`/rsi/status` 增 `joint_generation`（臂组合/延后/冲突），世代 signals 增 `armBundle`。
+- 尚缺：P4-2 执行体并行编排与能力画像；复合增益观测面（P6-3）。
 
 ---
 
