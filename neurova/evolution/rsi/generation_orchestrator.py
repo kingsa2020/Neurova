@@ -300,6 +300,55 @@ class GenerationOrchestrator:
             ),
         }
 
+    def autoApplyMetaAdjustment(self) -> Dict[str, Any]:
+        """相位解锁的免人工调参：仅 ``phase >= AUTO_APPLY_MIN_PHASE`` 才入账。
+
+        与人工通道共用同一份提议算法与同一本策略台账；相位未达标/无候选时
+        ``applied=False`` 并点名原因。自动入账摘要带「自动档 phase=N」，
+        与人工批准在账本上可区分。
+        """
+        from neurova.evolution.rsi.meta_evaluator import (
+            AUTO_APPLY_MIN_PHASE,
+            MetaEvaluator,
+        )
+        from neurova.evolution.rsi.policy import get_shared_policy_ledger
+
+        rsi = getattr(self, "_rsi", None)
+        controller = getattr(rsi, "deployment_controller", None) if rsi is not None else None
+        if controller is None:
+            return {"applied": False, "phase": 0, "reason": "部署控制器不可用"}
+        phase = int(controller.get_current_phase())
+        if phase < AUTO_APPLY_MIN_PHASE:
+            return {
+                "applied": False,
+                "phase": phase,
+                "reason": f"phase {phase} < AUTO_APPLY_MIN_PHASE={AUTO_APPLY_MIN_PHASE}",
+            }
+        adjustment = self.metaAdjustment()
+        applied = MetaEvaluator.applyAutomatically(
+            adjustment, ledger=get_shared_policy_ledger(), phase=phase)
+        return {
+            "applied": applied,
+            "phase": phase,
+            "baseVersion": adjustment.baseVersion,
+            "newVersion": adjustment.newVersion if applied else "",
+            "reason": (f"元层调参自动入账（phase={phase}）"
+                       if applied else adjustment.reason),
+        }
+
+    def _autoApplyMetaAfterTerminal(self) -> None:
+        """世代终局后的自动调参触发点（fail-soft：失败不阻断结算）。"""
+        try:
+            result = self.autoApplyMetaAdjustment()
+            if result.get("applied"):
+                logger.info(
+                    "世代终局触发元层调参自动入账: phase=%s %s -> %s",
+                    result.get("phase"), result.get("baseVersion"),
+                    result.get("newVersion"),
+                )
+        except Exception as exc:  # noqa: BLE001 - 元层调参失败不阻断世代结算
+            logger.warning("元层自动调参失败（不阻断世代结算）: %s", exc)
+
     # ── 挂接点 1：run_iteration 建议产出点 ────────────────────
 
     def onRoundProposals(
@@ -1076,6 +1125,7 @@ class GenerationOrchestrator:
             self._ledger.markRolledBack(
                 gen.generationNo, restoredTo=int(parentNo), reason=reason
             )
+        self._autoApplyMetaAfterTerminal()
         return self._ledger.get(gen.generationNo)
 
     def _promoteCanary(
@@ -1100,6 +1150,7 @@ class GenerationOrchestrator:
             ),
         )
         logger.info("世代 %s 金丝雀观测窗通过，晋升生产", gen.generationNo)
+        self._autoApplyMetaAfterTerminal()
         return self._ledger.get(gen.generationNo)
 
     def markRolledBack(

@@ -117,3 +117,79 @@ def testApproveWithoutApproverIsRejected():
     result = orch.applyMetaAdjustment(approver="")
     assert result["applied"] is False
     assert get_shared_policy_ledger().latest() is None, "无人批准不得入账"
+
+
+class _PhaseController:
+    def __init__(self, phase: int) -> None:
+        self.phase = int(phase)
+
+    def get_current_phase(self) -> int:
+        return self.phase
+
+
+class _RsiHost:
+    def __init__(self, phase: int) -> None:
+        self.deployment_controller = _PhaseController(phase)
+
+
+def testAutoApplyRequiresFullAutoPhase():
+    """免人工调参硬门：phase 3 拒绝、phase 4 入账且摘要标注自动档。"""
+    gens = _sufficientGens()
+    orch = GenerationOrchestrator(ledger=_LedgerStub(gens),
+                                  rsiOrchestrator=_RsiHost(3))
+    blocked = orch.autoApplyMetaAdjustment()
+    assert blocked["applied"] is False
+    assert "AUTO_APPLY_MIN_PHASE" in blocked["reason"]
+    assert get_shared_policy_ledger().latest() is None
+
+    orch._rsi.deployment_controller.phase = 4
+    applied = orch.autoApplyMetaAdjustment()
+    assert applied["applied"] is True
+    assert applied["newVersion"] == "P_1"
+    latest = get_shared_policy_ledger().latest()
+    assert latest["version"] == "P_1"
+    summary = latest["summary"]
+    assert "自动档" in summary and "phase=4" in summary
+    # 人工批准与自动调参在账本摘要上可区分：自动档不带审批人署名
+    assert "审批人" not in summary
+
+
+def testAutoApplyWithoutCandidateDoesNotRegister():
+    orch = GenerationOrchestrator(ledger=_LedgerStub([_gen(1)]),
+                                  rsiOrchestrator=_RsiHost(4))
+    result = orch.autoApplyMetaAdjustment()
+    assert result["applied"] is False
+    assert "世代数" in result["reason"]
+    assert get_shared_policy_ledger().latest() is None
+
+
+def _canaryGeneration():
+    from neurova.evolution.rsi.generation_ledger import DecisionRef, GenerationLedger
+
+    ledger = GenerationLedger()
+    gen = ledger.openGeneration(None, [], [], "abc1234")
+    ledger.recordVerdicts(gen.generationNo, {"g0": GateVerdict.passed("存活")})
+    ledger.recordVerdicts(gen.generationNo, {"overall": GateVerdict.passed("门禁过")})
+    ledger.recordDecision(gen.generationNo, DecisionRef(kind="auto"))
+    return ledger, ledger.get(gen.generationNo)
+
+
+def testPromotionTerminalFiresAutoMetaHook(monkeypatch):
+    ledger, gen = _canaryGeneration()
+    orch = GenerationOrchestrator(ledger=ledger, rsiOrchestrator=_RsiHost(4))
+    calls = []
+    monkeypatch.setattr(orch, "autoApplyMetaAdjustment",
+                        lambda: calls.append(1) or {"applied": False})
+    orch._promoteCanary(1, {"windowSeconds": 0.1}, gen)
+    assert calls == [1], "晋升终局必须触发元层自动调参挂点"
+
+
+def testRollbackTerminalFiresAutoMetaHook(monkeypatch):
+    ledger, gen = _canaryGeneration()
+    orch = GenerationOrchestrator(ledger=ledger, rsiOrchestrator=_RsiHost(4))
+    calls = []
+    monkeypatch.setattr(orch, "autoApplyMetaAdjustment",
+                        lambda: calls.append(1) or {"applied": False})
+    orch._executeCanaryRollback(
+        1, {"parentNo": None, "snapshot": {}}, gen, "u14 test")
+    assert calls == [1], "回滚终局必须触发元层自动调参挂点"

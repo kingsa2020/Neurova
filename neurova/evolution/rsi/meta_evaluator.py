@@ -30,8 +30,10 @@
 ``GenerationOrchestrator.metaAdjustment()`` 读世代账本 + 共享策略台账现算提议，
 治理读面 ``GET /rsi/policy/adjustment`` 出街；人工批准走
 ``POST /rsi/policy/adjustment/approve`` → ``applyIfApproved`` 入
-``EvolutionPolicyLedger`` 新版本，下一次提议以新版本为基线。自动应用（免人工
-批准）仍留待后续相位，本模块 ``applyIfApproved`` 的 approver 非空纪律不变。
+``EvolutionPolicyLedger`` 新版本，下一次提议以新版本为基线。
+免人工自动调参由 ``applyAutomatically`` 承接，硬门到
+``AUTO_APPLY_MIN_PHASE=4``（完全自动相位）；``applyIfApproved`` 的
+approver 非空纪律不变，人工/自动入账在摘要上可区分。
 """
 
 from __future__ import annotations
@@ -64,6 +66,7 @@ __all__ = [
     "WEIGHT_ADJUST_STEP",
     "SIGNIFICANT_SURVIVAL_MARGIN",
     "WINNER_MIN_SURVIVAL_RATE",
+    "AUTO_APPLY_MIN_PHASE",
     "MetaEvaluator",
     "PolicyAdjustment",
 ]
@@ -79,6 +82,9 @@ WEIGHT_ADJUST_STEP = 0.1
 SIGNIFICANT_SURVIVAL_MARGIN = 0.25
 #: 参评上调的来源存活率下限（至少过半才谈得上"显著高"）。
 WINNER_MIN_SURVIVAL_RATE = 0.5
+#: 免人工自动调参解锁相位（L3 元层属高风险面：与"所有优化自动执行"同档）。
+#: forbidden 语义：只读常量，不能经配置/接口下调。
+AUTO_APPLY_MIN_PHASE = 4
 
 #: ChangeRef.kind → 候选来源（三路对齐计划书 §2.2：RSI 参数臂 /
 #: evolution_eval 文本技能臂 / neuacp 代码臂；kind 词表对齐 shadow_verify）。
@@ -312,6 +318,42 @@ class MetaEvaluator:
         logger.info(
             "策略调参入账: %s -> %s（审批人: %s）",
             adjustment.baseVersion, adjustment.newVersion, approverName,
+        )
+        return True
+
+    @staticmethod
+    def applyAutomatically(
+        adjustment: PolicyAdjustment,
+        *,
+        ledger: EvolutionPolicyLedger,
+        phase: int,
+    ) -> bool:
+        """相位解锁后的免人工调参入账（``phase >= AUTO_APPLY_MIN_PHASE``）。
+
+        与 ``applyIfApproved`` 同一本策略台账、同一份构造期域校验；区别只在
+        入账摘要明确标注「自动档 phase=N」——人工批准与自动调参在账本上必须
+        可区分，不能共用同一个署名。"自动"不是绕过门禁：无候选/相位未达标
+        一律 False。
+        """
+        if not isinstance(adjustment, PolicyAdjustment):
+            raise TypeError(
+                f"adjustment 必须是 PolicyAdjustment，实为 "
+                f"{type(adjustment).__name__}"
+            )
+        if not isinstance(ledger, EvolutionPolicyLedger):
+            raise TypeError(
+                f"ledger 必须是 EvolutionPolicyLedger，实为 {type(ledger).__name__}"
+            )
+        currentPhase = int(phase)
+        if currentPhase < AUTO_APPLY_MIN_PHASE:
+            return False
+        if not adjustment.applied or adjustment.proposedPolicy is None:
+            return False  # 无候选可入账
+        summary = f"{adjustment.summary}（自动档: phase={currentPhase}）"
+        ledger.register(adjustment.newVersion, summary, adjustment.proposedPolicy)
+        logger.info(
+            "策略调参自动入账: %s -> %s（phase=%s）",
+            adjustment.baseVersion, adjustment.newVersion, currentPhase,
         )
         return True
 
