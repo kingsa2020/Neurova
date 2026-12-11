@@ -19,6 +19,12 @@
       "date": "2026-12-11",
       "description": "配对码账本 _pairing_codes、确认限流账 _confirm_attempts、生成/回收/状态判定/一次性消费九函数迁入 mobile_pairing_codes.py；实测 2304→2208 行。",
       "lines": 2208
+    },
+    {
+      "phase": "Phase 3 WS 连接管理迁出",
+      "date": "2026-12-11",
+      "description": "MobileConnectionManager 单例与 MAX_CONNECTIONS_PER_USER 别名迁入 mobile_pairing_connections.py；实测 2208→2130 行。",
+      "lines": 2130
     }
   ]
 }
