@@ -105,6 +105,7 @@ def submitExternalPatch(
     patchContent: str,
     description: str = "",
     runContext: Optional[Mapping] = None,
+    executorId: str = "",
     proposer: Optional[Any] = None,
     channel: Optional[Any] = None,
 ) -> str:
@@ -120,6 +121,8 @@ def submitExternalPatch(
         runContext: 运行上下文映射（runId/tenantId/teamId 等审计字段）；
             runId 归一化进 ``metadata["run_id"]``，其余键原样保留在
             ``metadata["run_context"]``。
+        executorId: 执行本次补丁的外部执行体 id（能力画像键；空则回落
+            ``agentId``）。
         proposer: 显式注入的 :class:`SelfImprovementProposer`（swarm 接线 /
             测试用）。缺省经 :func:`resolveProposerForAgent` 按 agentId 解析。
         channel: 显式注入的 :class:`PrPatchChannel`（测试用隔离实例）。
@@ -178,6 +181,7 @@ def submitExternalPatch(
     metadata = dict(getattr(proposal, "metadata", None) or {})
     metadata["source"] = SOURCE_EXTERNAL
     metadata["agent_id"] = agentId
+    metadata["executor_id"] = str(executorId or agentId)
     metadata["run_id"] = _runIdFromContext(context)
     metadata["run_context"] = {
         str(key): value

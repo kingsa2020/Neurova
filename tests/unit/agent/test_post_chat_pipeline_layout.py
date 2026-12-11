@@ -312,7 +312,10 @@ def testTask9MechanicalMigrationKeepsAst():
     rsiModule, rsi = _moduleDefinitions("neurova.post_chat_rsi")
     expected = {
         "_consolidation_plan_store": "5cc939ef72639241519cc1fccc3a5177f3bfa321ac52ada5921a892f6067aa5a",
-        "run_skill_evolution_pass": "1f51837b150776ca0f691d7c8d6412b68b2e393a50902c523aaaeeafc256ea93",
+        # 2026-12-12 更新：563d1f936 退役 post-chat 立即自动应用旁路
+        # （提案一律 pending，自动应用单源执行点在 RSI autoApplyArms），
+        # run_skill_evolution_pass 的 AST 形状随之变化；归属/步进语义未变。
+        "run_skill_evolution_pass": "37ce565888c9b8f24e11bf3c34b2b419a60bab6cf1d7dd3008794ab9d0b72119",
         "_step_p0_post_processing": "ccc9819d366d324b5655a9d66bd9a7d33dfd639c9a72659387f99fb64953414e",
         # 2026-12-08 更新：ebdacd034/c8805b906 的 stdlib 局部导入清理（重定义棘轮）
         # 改写了该步的语句形状（import 语句移除），归一 AST 摘要随之更新；

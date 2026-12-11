@@ -66,13 +66,17 @@ def _seedEval(proposalId: str, *, runId: str = "run-1", manual: bool = False):
     )
 
 
-def _seedExternal(rsi, *, target: str = "neurova/live_verify_dummy.py") -> str:
+def _seedExternal(
+    rsi, *, target: str = "neurova/live_verify_dummy.py", executorId: str = ""
+) -> str:
     proposer = rsi.self_improvement_proposer
     proposal = proposer.propose_pr_patch(
         target_file=target,
         patch_content="--- a/x\n+++ b/x\n",
         description="auto arm test patch",
     )
+    if executorId:
+        proposal.metadata = {"executor_id": executorId}
     proposer.submit_proposal(proposal)
     return proposal.proposal_id
 
@@ -404,3 +408,42 @@ def testAutoApplyArmsSettlesJointGeneration(monkeypatch):
     assert settled[0]["applied"][0]["candidate_id"] == "evo-settle"
     assert settled[0]["approver"] == "auto:rsi:phase2"
     assert outcome["applied"][0]["candidate_id"] == "evo-settle"
+
+
+def testExternalOrderingUsesCapabilityProfile(monkeypatch, tmp_path):
+    """P4-2 前置：同源 external 候选按执行体历史存活率排序，结局回写画像。"""
+    monkeypatch.setenv(
+        "NEUROVA_EXECUTOR_CAPABILITY", str(tmp_path / "capability.json")
+    )
+    from neurova.evolution.harnessn.capability import (
+        get_shared_capability_ledger,
+        reset_shared_capability_ledger,
+    )
+
+    reset_shared_capability_ledger()
+    ledger = get_shared_capability_ledger()
+    for _ in range(3):
+        ledger.recordOutcome("exec-good", survived=True)
+        ledger.recordOutcome("exec-bad", survived=False)
+
+    _enableAuto(monkeypatch)
+    _weights(monkeypatch, {"rsi": 0.0, "eval": 0.0, "external": 1.0})
+    rsi = _rsiAt(4)
+    goodId = _seedExternal(
+        rsi, target="neurova/live_verify_dummy.py", executorId="exec-good"
+    )
+    _seedExternal(
+        rsi, target="neurova/live_verify_dummy2.py", executorId="exec-bad"
+    )
+    calls: list = []
+    _recordApply(rsi, monkeypatch, calls)
+
+    outcome = rsi.autoApplyArms()
+
+    assert outcome["applied"][0]["candidate_id"] == goodId
+    assert calls[0]["proposal_id"] == goodId
+    record = next(
+        item for item in ledger.readout() if item["executor_id"] == "exec-good"
+    )
+    assert record["attempts"] == 4, "成功应用必须回写能力画像"
+    reset_shared_capability_ledger()

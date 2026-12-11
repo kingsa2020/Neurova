@@ -130,6 +130,7 @@ class SwarmCandidatesMixin:
                 patchContent=candidate.content,
                 description=run.task[:EVENT_TASK_SUMMARY_CHARS],
                 runContext={"runId": run.subagent_id, "tenantId": run.tenant_id},
+                executorId=str(getattr(run, "agent_id", "") or ""),
                 proposer=proposer,
             )
             self._logRunEvent(run, "external_patch_proposed", {

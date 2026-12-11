@@ -180,6 +180,8 @@ class TestSubmitExternalPatch:
         # 来源 lineage 入 metadata：谁（外部成员）在哪个 run 产出
         assert stored.metadata["source"] == "neuacp_external"
         assert stored.metadata["agent_id"] == "ext-coder"
+        # 能力画像键：未显式给 executorId 时回落提交成员 id（不造匿名画像）
+        assert stored.metadata["executor_id"] == "ext-coder"
         assert stored.metadata["run_id"] == "run-abc"
         assert stored.metadata["run_context"]["tenantId"] == "t1"
         assert stored.metadata["run_context"]["teamId"] == "team-9"

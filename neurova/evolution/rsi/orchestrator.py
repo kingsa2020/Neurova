@@ -2188,7 +2188,64 @@ class RSIOrchestrator:
                 )
         if not state["eligible"]:
             state["reason"] = "no_eligible_candidates"
+            return state
+        # P4-2 前置：external 候选按执行体历史存活率排序（权重配额不变，
+        # 只决定同源内的先后）；无画像的执行体取 0.5 中性分。
+        try:
+            from neurova.evolution.harnessn.capability import (
+                get_shared_capability_ledger,
+            )
+
+            capability = get_shared_capability_ledger()
+            evalEligible = [
+                candidate
+                for candidate in state["eligible"]
+                if candidate.source == "eval"
+            ]
+            externalEligible = sorted(
+                [
+                    candidate
+                    for candidate in state["eligible"]
+                    if candidate.source == "external"
+                ],
+                key=lambda candidate: -capability.score(
+                    candidate.payload.get("executor_id") or ""
+                ),
+            )
+            state["eligible"] = evalEligible + externalEligible
+        except Exception as exc:  # noqa: BLE001 - 画像读取失败不改变资格
+            logger.debug("执行体能力画像读取失败（保持原顺序）: %s", exc)
         return state
+
+    def _executorCapabilityReadout(self) -> List[Dict[str, Any]]:
+        """执行体能力画像读面（P4-2 前置；读取失败按空表，不阻断状态面）。"""
+        try:
+            from neurova.evolution.harnessn.capability import (
+                get_shared_capability_ledger,
+            )
+
+            return get_shared_capability_ledger().readout(limit=10)
+        except Exception as exc:  # noqa: BLE001 - 画像读失败不阻断状态面
+            logger.debug("执行体能力画像读面失败: %s", exc)
+            return []
+
+    def _recordExecutorOutcome(self, candidate: Any, *, survived: bool) -> None:
+        """P4-2：external 候选结局写执行体能力画像（只观测，不自动淘汰）。"""
+        if getattr(candidate, "source", "") != "external":
+            return
+        executorId = str((candidate.payload or {}).get("executor_id") or "")
+        if not executorId:
+            return
+        try:
+            from neurova.evolution.harnessn.capability import (
+                get_shared_capability_ledger,
+            )
+
+            get_shared_capability_ledger().recordOutcome(
+                executorId, survived=bool(survived), source="external"
+            )
+        except Exception as exc:  # noqa: BLE001 - 画像写失败不改变应用结果
+            logger.debug("执行体能力画像写入失败: %s", exc)
 
     def _jointGateFilter(self, eligible: List[Any]) -> Dict[str, Any]:
         """P4-1 联合世代门禁：只有入了主计划且世代未拒的候选才允许自动应用。"""
@@ -2349,6 +2406,7 @@ class RSIOrchestrator:
                 ok = False
                 error = str(exc)
             if ok:
+                self._recordExecutorOutcome(candidate, survived=True)
                 outcome["applied"].append(
                     {
                         "source": candidate.source,
@@ -2365,6 +2423,7 @@ class RSIOrchestrator:
                     approver,
                 )
             else:
+                self._recordExecutorOutcome(candidate, survived=False)
                 outcome["skipped"].append(
                     {
                         "source": candidate.source,
@@ -2903,6 +2962,7 @@ class RSIOrchestrator:
                 - weighted_candidates: sourceWeights 多源调度摘要（三臂顺序/配额）
                 - auto_arms: eval/external 自动应用臂最近一轮执行读数
                 - joint_generation: P4 多臂联合世代计划读数（打包/延后/冲突）
+                - executor_capability: 执行体能力画像（P4-2 前置，只观测）
                 - rollback_history: 真实回滚留痕（工单 004 的数据源）
                 - experience_channel: 改进回流通道判据（工单 016：待审队列有界，
                   溢出丢了改进必须看得见，不得静默）
@@ -2946,6 +3006,8 @@ class RSIOrchestrator:
             "auto_arms": self._last_auto_arms,
             # P4-1：多臂联合世代计划读数（臂组合/延后候选/冲突）。
             "joint_generation": self._lastJointPlan,
+            # P4-2 前置：执行体能力画像（观测对象，不自动淘汰执行体）。
+            "executor_capability": self._executorCapabilityReadout(),
             # P1-4 金丝雀观测面：开窗世代与观测进度（世代管线未挂接时 None）。
             "canary": self._canaryReadout(),
             # 负债读数（003 M3 的读侧）：只写不读的字段是 AGENTS.md §2 点名的断点。

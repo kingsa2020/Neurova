@@ -219,6 +219,9 @@ def _proposalArmCandidates(rsi: Any) -> List[SourceCandidate]:
                     "target": str(getattr(proposal, "target", "") or ""),
                     "risk_level": str(getattr(proposal, "risk_level", "") or ""),
                     "created_at": str(getattr(proposal, "created_at", "") or ""),
+                    "executor_id": str(
+                        (metadata or {}).get("executor_id") or ""
+                    ) if isinstance(metadata, dict) else "",
                     "requires_manual_review": bool(
                         isinstance(metadata, dict)
                         and metadata.get("requires_manual_review")
