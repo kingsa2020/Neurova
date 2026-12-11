@@ -288,6 +288,9 @@ const mountNebula = (graph: any, three: any) => {
   const colors = palette.length ? palette : ['white']
 
   const group = new three.Group()
+  // 标记为非图对象：3d-force-graph 的 getGraphBbox 会遍历场景，
+  // 不标记就会把星云尺度算进 zoomToFit，导致星系被拉成一个小点。
+  group.__graphObjType = 'decor'
   for (let i = 0; i < 9; i++) {
     const color = colors[i % colors.length]
     const { texture } = makeNebulaTexture(color, three)
@@ -326,6 +329,7 @@ const mountOrbitRings = (graph: any, three: any) => {
   const palette = colors.length ? colors : ['white']
 
   const group = new three.Group()
+  group.__graphObjType = 'decor'
   ;[90, 150, 215].forEach((radius, ringIndex) => {
     const points: Array<{ x: number; y: number; z: number }> = []
     for (let i = 0; i < 128; i++) {
@@ -723,6 +727,8 @@ const _createGraph = async () => {
         .lights([
           new three.AmbientLight(0x1a1a2e, Math.PI * 0.5),
           new three.DirectionalLight(0x00e5ff, 0.4 * Math.PI),
+          // 暖色补光：link 是受光照的 Lambert 材质，纯青/紫光会把橙色乘成绿色
+          new three.DirectionalLight(0xffd9b0, 0.85 * Math.PI),
           new three.PointLight(0x7c4dff, Math.PI * 0.3, 500),
         ])
       // backgroundColor 的 rgba 透明在部分 three 版本仍会先清黑；显式清 alpha 兜底。
@@ -745,6 +751,9 @@ const _createGraph = async () => {
         graph.width(containerRef.value.clientWidth)
         graph.height(containerRef.value.clientHeight)
       }
+      // 星系盘在 XZ 平面；给相机一个俯角，否则默认视角只看到一条边缘线。
+      // zoomToFit 会保持当前视线方向，只调整距离。
+      graph.cameraPosition({ x: 0, y: 260, z: 420 }, { x: 0, y: 0, z: 0 }, 0)
     } catch (e: any) {
       // 渲染器初始化失败（WebGL 缺席/依赖形状变化）落可见提示，不静默空白。
       message.error(e?.message || t('common.error'))

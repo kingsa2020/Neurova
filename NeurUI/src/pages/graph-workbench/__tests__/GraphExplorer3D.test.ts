@@ -262,6 +262,14 @@ describe('GraphExplorer3D 星系外观', () => {
     expect(nebula, '缺少 3D 星云 Sprite 组').toBeTruthy()
     expect(orbit, '缺少 3D 轨道环').toBeTruthy()
     expect(g.sceneObj.fog, '缺少景深雾').toBeTruthy()
+    // 装饰对象不得参与 zoomToFit 包围盒，否则相机会被星云/轨道环拉远
+    expect(nebula.__graphObjType).toBe('decor')
+    expect(orbit.__graphObjType).toBe('decor')
+    // 星系盘在 XZ 平面，初始相机要带俯角，否则只能看到一条线
+    const camera = g.calls.cameraPosition.at(0)
+    expect(camera?.y).toBeGreaterThan(0)
+    // Lambert 线材质需要暖色补光，否则橙色会被青/紫光乘成绿色
+    expect(g.calls.lights.at(-1)?.length).toBeGreaterThanOrEqual(4)
     // 节点本身也是星芒 Sprite
     const nodeObj = g._nodeThreeObjectCb?.({ id: 'n1', name: 'Alpha', type: 'concept' })
     expect(nodeObj.children.some((child: any) => child.isSprite)).toBe(true)
