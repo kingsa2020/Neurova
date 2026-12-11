@@ -151,7 +151,7 @@ Harness^N 增量层：
 
 ### 4.1 P4-1 实施记录（2026-12-12）
 
-- 规划器：`neurova/evolution/harnessn/planner.py`——同参数/同技能/同文件冲突检测，first-fit 拆代，单代容量上限；冲突与超容候选留 PENDING 延后下一轮。
+- 规划器：`neurova/evolution/harnessn/planner.py`——同参数/同技能/同文件冲突检测，first-fit 拆代，单代容量上限；冲突与超容候选留 PENDING 延后下一轮（**不并发开多代**：同轮多代会争同一父基线并让 auto gate 无法归属，延后是保守设计而非缺口）。
 - 联合世代：`GenerationOrchestrator.onMultiArmProposals`——参数 + 文本 + 代码进同一账本；参数/代码走隔离子进程影子，文本臂用提案冻结评测证据绑定 G0/G2/G3（`run_id` 缺失、需人工复核、例级回归 → 世代拒绝）。文本臂无子进程影子是**已知边界**，不以造假判据补齐。
 - 接线：RSI 迭代把自动臂资格候选（相位 + 证据门通过）与参数优化一起交给规划器；`/rsi/status` 增 `joint_generation`（臂组合/延后/冲突），世代 signals 增 `armBundle`。
 - 结算：纯非参数世代（无 parameter change）在文本/代码臂应用成功后记 auto 裁决并 `markDeployed`，部署结论显式声明“无参数金丝雀，回滚经文本工件/代码快照通道”；含参数变更的混合世代仍由参数应用段统一开金丝雀窗，不用非参数结算绕过它；应用失败则世代拒绝。
