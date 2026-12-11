@@ -67,6 +67,7 @@ from neurova.evolution.rsi.gate_chain import (
 )
 from neurova.evolution.rsi.gate_verdict import (
     STATE_FAILED,
+    STATE_PASSED,
     GateVerdict,
 )
 from neurova.evolution.rsi.generation_ledger import (
@@ -462,6 +463,19 @@ class GenerationOrchestrator:
         if not overall:
             # 门禁不过 → 世代自动拒绝（总纲：跑不通不落基线），留档可归因；
             # 影子失败在此短路（G0 failed 时 chain 只有 g0/overall）。
+            # 留痕明细：拒绝是重要事实，必须点名哪条判据、什么状态/原因，
+            # 否则在日志里只剩"被门禁拦下"，无法区分环境故障与真实失败。
+            failedDetails = [
+                "%s=%s:%s" % (gateName, verdict.state, str(verdict.reason or "")[:160])
+                for gateName, verdicts in chain.items()
+                for verdict in verdicts
+                if verdict.state != STATE_PASSED
+            ]
+            logger.warning(
+                "世代 %s 门禁拒绝（overall=%s）：%s",
+                gen.generationNo, overall.state,
+                " | ".join(failedDetails[:8]) or overall.reason,
+            )
             self._ledger.markRejected(gen.generationNo, overall.reason)
         elif self._decisionKindFor(roundNo) == "auto":
             # auto 档（当前注册表首批无）：门禁全绿即自动放行进入金丝雀——

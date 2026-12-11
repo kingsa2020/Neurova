@@ -2153,9 +2153,14 @@ class RSIOrchestrator:
         allowed = generationOrchestrator.autoApplyAllowed(roundNo)
         if not allowed:
             self._markRoundProposalsConsumed("blocked_by_gate")
+            generation = generationOrchestrator.generationForRound(roundNo)
             logger.info(
-                "RSI 自动档被世代门禁拦下（round=%s）：候选淘汰，参数不应用",
+                "RSI 自动档被世代门禁拦下（round=%s）：候选淘汰，参数不应用"
+                "（gen=%s status=%s lastPipelineError=%s）",
                 roundNo,
+                getattr(generation, "generationNo", None),
+                getattr(generation, "status", None),
+                getattr(generationOrchestrator, "lastPipelineError", None),
             )
         return allowed
 
