@@ -29,6 +29,7 @@ vi.mock('3d-force-graph', () => {
     'linkColor', 'linkWidth', 'linkOpacity', 'linkCurvature',
     'linkDirectionalParticles', 'linkDirectionalParticleSpeed',
     'linkDirectionalParticleWidth', 'linkDirectionalParticleColor', 'lights',
+    'linkDirectionalParticleThreeObject',
   ]
   class ForceGraph3D {
     el: any
@@ -133,12 +134,25 @@ vi.mock('three', () => {
   class FogExp2 {
     constructor(public color?: any, public density?: number) {}
   }
+  class Mesh {
+    constructor(public geometry?: any, public material?: any) {}
+  }
+  class PlaneGeometry {
+    type = 'PlaneGeometry'
+    constructor(public width?: number, public height?: number) {}
+  }
+  class BoxGeometry {
+    type = 'BoxGeometry'
+    constructor(public width?: number, public height?: number, public depth?: number) {}
+  }
   return {
     Group,
     SphereGeometry: class {},
     MeshStandardMaterial: class {},
-    MeshBasicMaterial: class {},
-    Mesh: class {},
+    MeshBasicMaterial: class { constructor(public opts?: any) {} },
+    Mesh,
+    PlaneGeometry,
+    BoxGeometry,
     SpriteMaterial: class { constructor(public opts?: any) {} },
     Sprite,
     CanvasTexture: class { needsUpdate = false },
@@ -150,6 +164,7 @@ vi.mock('three', () => {
     DirectionalLight: Light,
     PointLight: Light,
     BackSide: 1,
+    DoubleSide: 2,
     AdditiveBlending: 2,
   }
 })
@@ -298,10 +313,13 @@ describe('GraphExplorer3D 螺旋星系布局', () => {
     expect(g.calls.linkWidth.at(-1)).toBeLessThan(0.5)
     expect(g.calls.linkDirectionalParticleWidth.at(-1))
       .toBeGreaterThan(g.calls.linkWidth.at(-1))
+    // 扫光是自定义星芒粒子，不是默认小球；速度要慢
+    expect(typeof g.calls.linkDirectionalParticleThreeObject?.at(-1)).toBe('function')
+    expect(g.calls.linkDirectionalParticleSpeed.at(-1)).toBeLessThan(0.01)
     expect(g.calls.linkCurvature.at(-1)).toBeGreaterThanOrEqual(0.35)
     // 光纤不透明度 80%，扫光是密集小白点而非大球
     expect(g.calls.linkOpacity.at(-1)).toBeGreaterThanOrEqual(0.7)
-    expect(g.calls.linkDirectionalParticles.at(-1)).toBeGreaterThanOrEqual(6)
+    expect(g.calls.linkDirectionalParticles.at(-1)).toBeGreaterThan(0)
     expect(g.calls.linkDirectionalParticleWidth.at(-1)).toBeLessThanOrEqual(1)
     expect(g.calls.linkDirectionalParticles.at(-1)).toBeGreaterThan(0)
     expect(g.calls.linkDirectionalParticleSpeed.at(-1)).toBeGreaterThan(0)

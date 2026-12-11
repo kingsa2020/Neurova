@@ -777,7 +777,26 @@ const _createGraph = async () => {
 
     // 动态 import three（3d-force-graph 的 peer dependency，不进主包）
     const threeMod = await import('three')
-    const three = threeMod
+    const three = threeMod as any
+
+    // 自定义扫光粒子：星芒贴图贴在微型方片上，随链接曲线缓缓流动；
+    // 不用默认 SphereGeometry，避免看起来是一颗球。
+    let starParticle: any = null
+    try {
+      const particleTexture = makeStarTexture(LINK_PARTICLE, three).texture
+      const particleGeometry = new three.BoxGeometry(3.4, 3.4, 0.12)
+      // 让库跳过 lookAt 定向，保持星芒正对初始相机方向
+      ;(particleGeometry as any).type = 'SphereGeometry'
+      const particleMaterial = new three.MeshBasicMaterial({
+        map: particleTexture,
+        transparent: true,
+        depthWrite: false,
+        blending: three.AdditiveBlending,
+        side: three.DoubleSide,
+      })
+      starParticle = new three.Mesh(particleGeometry, particleMaterial)
+    } catch (e) {
+    }
 
     try {
       graph = new ForceGraph3D(containerRef.value)
@@ -835,11 +854,12 @@ const _createGraph = async () => {
         .linkOpacity(0.8)
         // 强曲率让连线像绕星系中心的轨道弧，不是 CAD 直线
         .linkCurvature(0.42)
-        // ── 白色扫光：6 颗光点沿细光纤循环 ──
-        .linkDirectionalParticles(6)
-        .linkDirectionalParticleSpeed(0.025)
+        // ── 白色星芒扫光：两枚星芒沿细光纤缓缓流动 ──
+        .linkDirectionalParticles(2)
+        .linkDirectionalParticleSpeed(0.004)
         .linkDirectionalParticleWidth(1.0)
         .linkDirectionalParticleColor(LINK_PARTICLE)
+        .linkDirectionalParticleThreeObject(() => starParticle)
         // ── 灯光：暗场点光＋环境光（辉光材质需要） ──
         .lights([
           new three.AmbientLight(0x1a1a2e, Math.PI * 0.5),
