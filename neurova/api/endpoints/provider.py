@@ -922,6 +922,51 @@ async def merge_discovered_models_endpoint(
     return {"code": 0, "data": {"provider_id": provider_id, "merged_count": 0}}
 
 
+@router.get("/{provider_id}/models/{model}/schema")
+async def get_provider_model_schema(
+    request: Request,
+    provider_id: str = Path(...),
+    model: str = Path(...),
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """模型 schema 读面（能力 / 上下文 / 参数规则）。
+
+    事实源是 `llm/model_runtime/schema.py::get_model_schema`：能力取自三层既有
+    目录（显式元数据 > 预埋 preset > 名称启发式），限额取自 model_limits，
+    参数规则由 ModelSchema 统一给出——端点不另算一份。N-05 的生产消费方。
+    """
+    from neurova.llm.model_runtime.schema import (
+        get_model_schema,
+        model_types_for_capabilities,
+    )
+
+    _get_request_id(request)
+    provider_manager = _get_provider_manager(current_user)
+    if not provider_manager:
+        raise HTTPException(status_code=503, detail="Provider manager not available")
+
+    provider = (
+        provider_manager.get_provider(provider_id)
+        if hasattr(provider_manager, "get_provider") else None
+    )
+    if provider is None:
+        raise HTTPException(status_code=404, detail=f"提供商不存在: {provider_id}")
+    configured = [str(m) for m in (getattr(provider, "models", []) or [])]
+    defaultModel = str(getattr(provider, "default_model", "") or "")
+    if model not in configured and model != defaultModel:
+        raise HTTPException(
+            status_code=404,
+            detail=f"模型 {model!r} 未在该提供商模型列表中注册",
+        )
+
+    schema = get_model_schema(model)
+    return {"code": 0, "data": {
+        "provider_id": provider_id,
+        **schema.to_dict(),
+        "model_types": model_types_for_capabilities(schema.capabilities),
+    }}
+
+
 @router.post("/{provider_id}/check-connection")
 async def check_provider_connection(
     request: Request,
