@@ -368,3 +368,39 @@ def testAutoApplyArmsSkipsDeferredCandidate(monkeypatch):
     assert calls == []
     reasons = {item["candidate_id"]: item["reason"] for item in outcome["skipped"]}
     assert reasons["evo-deferred"] == "deferred_by_conflict"
+
+
+def testAutoApplyArmsSettlesJointGeneration(monkeypatch):
+    from types import SimpleNamespace
+
+    _enableAuto(monkeypatch)
+    _weights(monkeypatch, {"rsi": 1 / 3, "eval": 1 / 3, "external": 1 / 3})
+    rsi = _rsiAt(2)
+    _seedEval("evo-settle")
+    decideCalls: list = []
+    _recordDecide(monkeypatch, decideCalls)
+    settled: list = []
+
+    class _Gen:
+        def generationForRound(self, roundNo):
+            return SimpleNamespace(status="gated")
+
+        def onArmApplyOutcome(self, **kwargs):
+            settled.append(kwargs)
+            return SimpleNamespace(status="deployed")
+
+    rsi.generationOrchestrator = _Gen()
+    rsi._lastJointPlan = {
+        "round": 1,
+        "primaryCandidateIds": ["evo-settle"],
+        "deferredCandidateIds": [],
+        "skippedCandidateIds": [],
+    }
+
+    outcome = rsi.autoApplyArms()
+
+    assert [call["proposal_id"] for call in decideCalls] == ["evo-settle"]
+    assert len(settled) == 1
+    assert settled[0]["applied"][0]["candidate_id"] == "evo-settle"
+    assert settled[0]["approver"] == "auto:rsi:phase2"
+    assert outcome["applied"][0]["candidate_id"] == "evo-settle"

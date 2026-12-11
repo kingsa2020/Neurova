@@ -186,3 +186,67 @@ def testShadowFailureInPatchRejectsJointGeneration():
     )
     assert gen.status == GenerationStatus.REJECTED.value
     assert orch.autoApplyAllowed(5) is False
+
+
+def testNonParameterGenerationSettlesDeployedOnArmApply():
+    orch = _orch()
+    gen = orch.onMultiArmProposals(
+        roundNo=6,
+        feedbackSignals={},
+        optimizations=[],
+        armCandidates=[_textCandidate()],
+    )
+    assert gen is not None and gen.status == GenerationStatus.GATED.value
+
+    settled = orch.onArmApplyOutcome(
+        roundNo=6,
+        applied=[{"source": "eval", "candidate_id": "evo-1"}],
+        failed=[],
+        approver="auto:rsi:phase2",
+    )
+
+    assert settled is not None
+    assert settled.status == GenerationStatus.DEPLOYED.value
+    assert settled.decision is not None and settled.decision.kind == "auto"
+    assert "非参数臂" in settled.deployment.canaryConclusion
+    assert "无参数金丝雀" in settled.deployment.canaryConclusion
+
+
+def testMixedGenerationWaitsForParameterSettlement():
+    orch = _orch()
+    gen = orch.onMultiArmProposals(
+        roundNo=7,
+        feedbackSignals={},
+        optimizations=[_parameterOpt()],
+        armCandidates=[_textCandidate()],
+    )
+    assert gen.status == GenerationStatus.GATED.value
+
+    settled = orch.onArmApplyOutcome(
+        roundNo=7,
+        applied=[{"source": "eval", "candidate_id": "evo-1"}],
+        failed=[],
+        approver="auto:rsi:phase2",
+    )
+
+    assert settled is not None
+    assert settled.status == GenerationStatus.GATED.value, "参数臂未结算前不得晋升"
+    assert settled.decision is None
+
+
+def testArmApplyFailureRejectsGeneration():
+    orch = _orch()
+    orch.onMultiArmProposals(
+        roundNo=8,
+        feedbackSignals={},
+        optimizations=[],
+        armCandidates=[_textCandidate()],
+    )
+    settled = orch.onArmApplyOutcome(
+        roundNo=8,
+        applied=[],
+        failed=[{"source": "eval", "candidate_id": "evo-1", "reason": "decide_failed"}],
+        approver="auto:rsi:phase2",
+    )
+    assert settled.status == GenerationStatus.REJECTED.value
+    assert "decide_failed" in settled.decision.reason

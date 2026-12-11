@@ -1574,6 +1574,76 @@ class GenerationOrchestrator:
             parameterOverrides=overrides,
         )
 
+    def onArmApplyOutcome(
+        self,
+        *,
+        roundNo: int,
+        applied: List[Dict[str, Any]],
+        failed: List[Dict[str, Any]],
+        approver: str = "",
+    ) -> Optional[EvolutionGeneration]:
+        """非参数臂应用落定：只有**纯文本/代码世代**在此结算晋升/拒绝。
+
+        - 无成功应用 → 世代拒绝（应用失败必须可归因）；
+        - 纯非参数世代（无 parameter change）→ 记裁决 + markDeployed，
+          部署结论显式写“无参数金丝雀，回滚经各臂通道”；
+        - 含 parameter change 的混合世代 → 不在此代参数臂落定：参数应用段
+          会在 ``onAutoApplyOutcome``/``onManualApprovalApplied`` 统一开窗，
+          这里提前 markDeployed 会绕过参数金丝雀。
+        """
+        generation = self.generationForRound(int(roundNo))
+        if generation is None:
+            return None
+        if generation.status == GenerationStatus.REJECTED.value:
+            return generation
+        if not applied:
+            reasons = [
+                f"{item.get('source')}/{item.get('candidate_id')}:{item.get('reason')}"
+                for item in failed[:4]
+            ]
+            self._ledger.markRejected(
+                generation.generationNo,
+                "联合世代文本/代码臂应用全部失败: " + ("; ".join(reasons) or "无成功应用"),
+            )
+            return self._ledger.get(generation.generationNo)
+        if generation.status != GenerationStatus.GATED.value:
+            # canary/deployed：参数臂或前一轮已落定，这里只留结果，不重复转移。
+            return generation
+        hasParameter = any(
+            str(getattr(change, "kind", "")) == "parameter"
+            for change in generation.changes
+        )
+        if hasParameter:
+            logger.info(
+                "世代 %s 含参数变更：非参数臂应用已成功，但晋升等参数应用段统一结算",
+                generation.generationNo,
+            )
+            return generation
+        kinds = sorted(
+            {
+                str(getattr(change, "kind", ""))
+                for change in generation.changes
+                if str(getattr(change, "kind", "")) != "parameter"
+            }
+        )
+        self._ledger.recordDecision(
+            generation.generationNo,
+            DecisionRef(
+                kind="auto",
+                reason=f"非参数臂自动应用（{approver or 'auto'}）",
+            ),
+        )
+        self._ledger.markDeployed(
+            generation.generationNo,
+            DeploymentRef(
+                canaryConclusion=(
+                    f"非参数臂（{','.join(kinds) or 'unknown'}）经证据门控自动应用；"
+                    "无参数金丝雀，回滚经文本工件/代码快照通道"
+                )
+            ),
+        )
+        return self._ledger.get(generation.generationNo)
+
     def _armChangeRefFor(self, arm: ArmChange) -> ChangeRef:
         """P4 多臂候选 → 谱系变更引用（各自 targetId + 臂来源）。"""
         if arm.kind == "text":

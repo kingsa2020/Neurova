@@ -2380,12 +2380,42 @@ class RSIOrchestrator:
                     error or "apply_failed",
                 )
         if outcome["applied"]:
+            # P4-1：非参数臂应用落定（纯文本/代码世代在此记裁决/晋升；
+            # 含参数变更的混合世代留给参数应用段统一开金丝雀窗）。
+            plan = getattr(self, "_lastJointPlan", None)
+            generationOrchestrator = getattr(self, "generationOrchestrator", None)
+            if plan and generationOrchestrator is not None and hasattr(
+                generationOrchestrator, "onArmApplyOutcome"
+            ):
+                try:
+                    generationOrchestrator.onArmApplyOutcome(
+                        roundNo=int(plan.get("round") or 0),
+                        applied=list(outcome["applied"]),
+                        failed=list(outcome["skipped"]),
+                        approver=approver,
+                    )
+                except Exception as exc:  # noqa: BLE001 - 结算故障不改变应用结果
+                    logger.warning("非参数臂世代结算失败（不改变应用结果）: %s", exc)
             # R6 实做次数：自动臂的真实应用也按当前相位记一笔（每轮至多一次）。
             self._phase_applied_counts[phase] = (
                 self._phase_applied_counts.get(phase, 0) + 1
             )
         else:
             outcome["reason"] = "all_selected_failed"
+            plan = getattr(self, "_lastJointPlan", None)
+            generationOrchestrator = getattr(self, "generationOrchestrator", None)
+            if plan and generationOrchestrator is not None and hasattr(
+                generationOrchestrator, "onArmApplyOutcome"
+            ):
+                try:
+                    generationOrchestrator.onArmApplyOutcome(
+                        roundNo=int(plan.get("round") or 0),
+                        applied=[],
+                        failed=list(outcome["skipped"]),
+                        approver=approver,
+                    )
+                except Exception as exc:  # noqa: BLE001 - 结算故障不改变应用结果
+                    logger.warning("非参数臂世代结算失败（不改变应用结果）: %s", exc)
         self._last_auto_arms = outcome
         return outcome
 
