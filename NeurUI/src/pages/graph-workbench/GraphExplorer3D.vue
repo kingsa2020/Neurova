@@ -847,15 +847,41 @@ const _createGraph = async () => {
     const threeMod = await import('three')
     const three = threeMod as any
 
-    // 扫光长条：细长 Box 沿链接方向定向，白色加色材质 + Bloom，
-    // 看起来是一道沿光纤滑动的光带，而不是球体。
+    // 扫光长条：Lathe 纺锤体（中段略粗、两端收细）+ 纵向 alpha 渐变，
+    // 沿链接方向定向；配合 Bloom 呈渐隐流光，而不是均匀粗光柱。
     let streakParticle: any = null
     try {
-      const particleGeometry = new three.BoxGeometry(0.9, 0.9, 12)
+      const stripLength = 12
+      const stripRadius = 0.3
+      const profile = [
+        new three.Vector2(0.02, -stripLength / 2),
+        new three.Vector2(stripRadius, -stripLength * 0.34),
+        new three.Vector2(stripRadius, stripLength * 0.34),
+        new three.Vector2(0.02, stripLength / 2),
+      ]
+      const particleGeometry = new three.LatheGeometry(profile, 8)
+      // Lathe 轴默认 Y，转到 Z 以匹配 lookAt 的链接方向
+      particleGeometry.rotateX(Math.PI / 2)
+      particleGeometry.userData = { stripLength, stripRadius }
+
+      const gradientCanvas = document.createElement('canvas')
+      gradientCanvas.width = 8
+      gradientCanvas.height = 128
+      const gradientCtx = gradientCanvas.getContext('2d')!
+      const gradient = gradientCtx.createLinearGradient(0, 0, 0, 128)
+      gradient.addColorStop(0, withAlpha(LINK_PARTICLE, 0))
+      gradient.addColorStop(0.18, withAlpha(LINK_PARTICLE, 0.55))
+      gradient.addColorStop(0.5, withAlpha(LINK_PARTICLE, 1))
+      gradient.addColorStop(0.82, withAlpha(LINK_PARTICLE, 0.55))
+      gradient.addColorStop(1, withAlpha(LINK_PARTICLE, 0))
+      gradientCtx.fillStyle = gradient
+      gradientCtx.fillRect(0, 0, 8, 128)
+      const particleTexture = new three.CanvasTexture(gradientCanvas)
+      particleTexture.needsUpdate = true
+
       const particleMaterial = new three.MeshBasicMaterial({
-        color: LINK_PARTICLE,
+        map: particleTexture,
         transparent: true,
-        opacity: 1,
         depthWrite: false,
         blending: three.AdditiveBlending,
       })

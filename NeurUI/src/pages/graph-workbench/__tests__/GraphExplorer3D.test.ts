@@ -145,14 +145,25 @@ vi.mock('three', () => {
     type = 'BoxGeometry'
     constructor(public width?: number, public height?: number, public depth?: number) {}
   }
+  class Vector2 {
+    constructor(public x?: number, public y?: number) {}
+  }
+  class LatheGeometry {
+    type = 'LatheGeometry'
+    userData: any = {}
+    constructor(public points?: any[], public segments?: number) {}
+    rotateX() { return this }
+  }
   return {
     Group,
     SphereGeometry: class {},
     MeshStandardMaterial: class {},
-    MeshBasicMaterial: class { constructor(public opts?: any) {} },
+    MeshBasicMaterial: class { constructor(opts: any = {}) { Object.assign(this, opts) } },
     Mesh,
     PlaneGeometry,
     BoxGeometry,
+    Vector2,
+    LatheGeometry,
     SpriteMaterial: class { constructor(public opts?: any) {} },
     Sprite,
     CanvasTexture: class { needsUpdate = false },
@@ -257,6 +268,7 @@ beforeEach(() => {
     beginPath: () => {}, arc: () => {}, fill: () => {},
     save: () => {}, restore: () => {}, translate: () => {}, rotate: () => {},
     moveTo: () => {}, lineTo: () => {}, closePath: () => {}, fillText: () => {},
+    fillRect: () => {},
   }
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as any)
 })
@@ -320,11 +332,12 @@ describe('GraphExplorer3D 螺旋星系布局', () => {
     const linkWidth = widthAccessor(fakeLink)
     expect(linkWidth).toBeLessThan(0.5)
     const particle = g.calls.linkDirectionalParticleThreeObject?.at(-1)?.({})
-    expect(particle.geometry.type).not.toBe('SphereGeometry')
-    // 光带截面必须比线粗，否则藏在管子里看不见
-    expect(particle.geometry.width).toBeGreaterThan(linkWidth)
-    expect(particle.geometry.width).toBeLessThanOrEqual(1.0)
-    expect(particle.geometry.depth).toBeGreaterThan(particle.geometry.width * 5)
+    expect(particle.geometry.type).toBe('LatheGeometry')
+    const stripRadius = particle.geometry.userData?.stripRadius
+    // 光带直径只比线径粗一点（1–1.8 倍），且两端靠 Lathe 收细
+    expect(stripRadius * 2).toBeGreaterThan(linkWidth)
+    expect(stripRadius * 2).toBeLessThan(linkWidth * 2.2)
+    expect(particle.material.map).toBeTruthy()
     expect(g.calls.linkDirectionalParticles.at(-1)).toBeGreaterThan(0)
     const speedAccessor = g.calls.linkDirectionalParticleSpeed.at(-1)
     expect(typeof speedAccessor).toBe('function')
