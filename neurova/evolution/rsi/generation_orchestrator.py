@@ -391,6 +391,10 @@ class GenerationOrchestrator:
     ) -> EvolutionGeneration:
         signals = self._summarizeSignals(feedbackSignals, convergenceStatus)
         changes = [self._changeRefFor(opt) for opt in optimizations]
+        # 策略预算观测起点：墙钟 + 父进程 usage 快照（影子子进程用量不进父账，
+        # 因此 token 只覆盖父进程内评测/LLM 真实消耗；无快照按 0 记）。
+        budgetStarted = time.monotonic()
+        budgetTokensBefore = self._usageTotalTokens()
         shadowChanges = [
             self._shadowChangeFor(opt, roundNo, index)
             for index, opt in enumerate(optimizations)
@@ -412,8 +416,8 @@ class GenerationOrchestrator:
         contractVerdicts: List[GateVerdict] = []
         businessVerdicts: List[GateVerdict] = []
         regressionVerdicts: List[GateVerdict] = []
-        for change in shadowChanges:
-            result = self._verifyChange(gen, change)
+        results = self._verifyChanges(gen, shadowChanges)
+        for change, result in zip(shadowChanges, results):
             shadowByChange[change.changeId] = result
             for name, verdict in result.verdicts.items():
                 if name == CRITERION_GUARD:
@@ -460,6 +464,38 @@ class GenerationOrchestrator:
             self._recordChainVerdicts(gen, chain)
         # 重试已执行：判据已在 _openAndShadowNarrowRetry 内走完全部状态转移
         # （proposed→shadowTesting→gated），调用方不再重复落账。
+        # 策略预算（P3-2 运行时消费）：存在策略版本时，单代墙钟/token 超限即拒绝。
+        if overall:
+            try:
+                from neurova.evolution.rsi.policy_runtime import (
+                    activeGenerationBudget,
+                    budgetViolation,
+                )
+
+                budget = activeGenerationBudget()
+                if budget is not None:
+                    elapsedMs = (time.monotonic() - budgetStarted) * 1000.0
+                    tokenDelta = max(
+                        0, self._usageTotalTokens() - budgetTokensBefore
+                    )
+                    violation = budgetViolation(
+                        budget, elapsedMs=elapsedMs, tokenDelta=tokenDelta
+                    )
+                    if violation:
+                        overall = GateVerdict.failed(
+                            violation,
+                            evidence={
+                                "gate": "budget",
+                                "elapsedMs": round(elapsedMs, 3),
+                                "tokenDelta": tokenDelta,
+                                **{"maxTokens": budget[0], "maxWallMs": budget[1]},
+                            },
+                        )
+                        logger.warning(
+                            "世代 %s 超出策略预算：%s", gen.generationNo, violation
+                        )
+            except Exception as exc:  # noqa: BLE001 - 预算读取失败不阻断门禁结论
+                logger.debug("策略预算判据读取失败（沿用门禁结论）: %s", exc)
         if not overall:
             # 门禁不过 → 世代自动拒绝（总纲：跑不通不落基线），留档可归因；
             # 影子失败在此短路（G0 failed 时 chain 只有 g0/overall）。
@@ -602,6 +638,30 @@ class GenerationOrchestrator:
         # 返回语义：None = 未触发重试；dict = 重试已执行（过门或再败）
         # ——调用方按此决定两轮判据的落账口径。
         return secondChain
+
+    def _verifyChanges(
+        self, gen: EvolutionGeneration, changes: List[ShadowChange]
+    ) -> List[ShadowRunResult]:
+        """按策略并发度执行影子验证（并发度 1 = 串行现状）。
+
+        `ShadowVerify` 无可变共享状态（各候选独立隔离根），可并发 verify；
+        先预热单例再进线程池，避免多线程竞建。任何一个候选的异常仍由
+        `_verifyChange` 翻译成 failed 判据，不炸整批。
+        """
+        concurrency = 1
+        try:
+            from neurova.evolution.rsi.policy_runtime import activeShadowConcurrency
+
+            concurrency = max(1, int(activeShadowConcurrency()))
+        except Exception as exc:  # noqa: BLE001 - 策略读取失败按串行
+            logger.debug("影子并发度读取失败，按串行执行: %s", exc)
+        if concurrency <= 1 or len(changes) <= 1:
+            return [self._verifyChange(gen, change) for change in changes]
+        self._shadow()  # 预热单例（懒建在锁内，线程池内不再竞建）
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=min(concurrency, len(changes))) as pool:
+            return list(pool.map(lambda change: self._verifyChange(gen, change), changes))
 
     def _verifyChange(self, gen: EvolutionGeneration, change: ShadowChange) -> ShadowRunResult:
         """单候选影子验证（隔离子进程）；执行崩溃 = 该候选没跑成，fail-closed 记 failed。"""
@@ -759,10 +819,25 @@ class GenerationOrchestrator:
 
     # ── P1-4：金丝雀观测窗与自动回滚 ──────────────────────────
 
+    @staticmethod
+    def _usageTotalTokens() -> int:
+        """父进程 usage 快照总 token；不可得按 0（预算判据不伪造用量）。"""
+        try:
+            from neurova.core.usage_accounting import get_usage_accounting
+
+            return int(get_usage_accounting().snapshot()["total"]["total_tokens"])
+        except Exception:  # noqa: BLE001 - 记账缺席按 0
+            return 0
+
     def _resolveCanaryWindowSeconds(self) -> float:
-        """观测窗长：测试注入值优先，否则决策时刻读治理设置（活旋钮，不缓存）。"""
+        """观测窗长：测试注入 > 策略版本覆盖 > 治理设置（活旋钮，不缓存）。"""
         if self._canaryWindowSeconds is not None:
             return float(self._canaryWindowSeconds)
+        from neurova.evolution.rsi.policy_runtime import activeCanaryWindow
+
+        policyWindow = activeCanaryWindow()
+        if policyWindow is not None:
+            return float(policyWindow)
         from neurova.security.governance_settings import resolveRsiCanaryWindowSeconds
 
         return float(resolveRsiCanaryWindowSeconds())
