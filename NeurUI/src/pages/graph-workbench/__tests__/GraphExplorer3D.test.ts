@@ -298,6 +298,17 @@ describe('GraphExplorer3D 螺旋星系布局', () => {
   })
 })
 
+describe('GraphExplorer3D 光纤配色', () => {
+  it('光纤底色为橙色，扫光粒子为白色', async () => {
+    const wrapper = await mountExplorer()
+    const g = lastGraph()
+    const fiberColor = g._linkColorCb?.({ source: 'a', target: 'b' })
+    expect(fiberColor).toBe('#ff8a00')
+    expect(g.calls.linkDirectionalParticleColor.at(-1)).toBe('#ffffff')
+    wrapper.unmount()
+  })
+})
+
 describe('GraphExplorer3D 全节点入视', () => {  beforeEach(() => {
     graphState.instances.length = 0
     vi.clearAllMocks()

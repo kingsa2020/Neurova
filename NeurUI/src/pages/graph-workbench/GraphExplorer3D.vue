@@ -143,10 +143,10 @@ const NEURON_PALETTE: Record<string, string> = {
   custom: '#b388ff',
 }
 const FALLBACK_NEURON = '#6366f1'
-/** 连接线基准色（亮青高饱）与信号粒子色（亮白闪） */
-const LINK_BASE = '#00fff2'
+/** 连接线基准色（橙色透明光纤）与扫光粒子色（纯白） */
+const LINK_BASE = '#ff8a00'
 const LINK_PARTICLE = '#ffffff'
-const LINK_HIGHLIGHT = '#ffab40'
+const LINK_HIGHLIGHT = '#ffd166'
 const SELECT_NEURON = '#f59e0b'
 let cachedDimLink = ''
 const dimLinkColor = (): string => {
