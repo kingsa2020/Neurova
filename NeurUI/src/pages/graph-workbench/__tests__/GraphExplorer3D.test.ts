@@ -29,7 +29,7 @@ vi.mock('3d-force-graph', () => {
     'linkColor', 'linkWidth', 'linkOpacity', 'linkCurvature',
     'linkDirectionalParticles', 'linkDirectionalParticleSpeed',
     'linkDirectionalParticleWidth', 'linkDirectionalParticleColor', 'lights',
-    'linkDirectionalParticleThreeObject',
+    'linkDirectionalParticleThreeObject', 'linkDirectionalParticleOffset',
   ]
   class ForceGraph3D {
     el: any
@@ -314,22 +314,31 @@ describe('GraphExplorer3D 螺旋星系布局', () => {
     expect(planetNode.orbitSpeed).toBeGreaterThan(0)
     expect(planetNode.orbitSpeed).toBeLessThan(0.001)
     // 线要细，扫光必须是沿链接方向的长条，不是球/方片
-    expect(g.calls.linkWidth.at(-1)).toBeLessThan(0.5)
+    const fakeLink = { source: 'n1', target: 'n2' }
+    const widthAccessor = g.calls.linkWidth.at(-1)
+    expect(typeof widthAccessor).toBe('function')
+    const linkWidth = widthAccessor(fakeLink)
+    expect(linkWidth).toBeLessThan(0.5)
     const particle = g.calls.linkDirectionalParticleThreeObject?.at(-1)?.({})
     expect(particle.geometry.type).not.toBe('SphereGeometry')
     // 光带截面必须比线粗，否则藏在管子里看不见
-    expect(particle.geometry.width).toBeGreaterThan(g.calls.linkWidth.at(-1))
+    expect(particle.geometry.width).toBeGreaterThan(linkWidth)
     expect(particle.geometry.width).toBeLessThanOrEqual(1.0)
     expect(particle.geometry.depth).toBeGreaterThan(particle.geometry.width * 5)
     expect(g.calls.linkDirectionalParticles.at(-1)).toBeGreaterThan(0)
-    expect(g.calls.linkDirectionalParticleSpeed.at(-1)).toBeLessThan(0.01)
+    const speedAccessor = g.calls.linkDirectionalParticleSpeed.at(-1)
+    expect(typeof speedAccessor).toBe('function')
+    expect(speedAccessor(fakeLink)).toBeGreaterThan(0)
+    expect(speedAccessor(fakeLink)).toBeLessThan(0.01)
+    const offsetAccessor = g.calls.linkDirectionalParticleOffset.at(-1)
+    expect(typeof offsetAccessor).toBe('function')
+    expect(offsetAccessor(fakeLink)).toBeGreaterThanOrEqual(0)
+    expect(offsetAccessor(fakeLink)).toBeLessThan(1)
     expect(g.calls.linkCurvature.at(-1)).toBeGreaterThanOrEqual(0.35)
     // 光纤不透明度 80%，扫光是密集小白点而非大球
     expect(g.calls.linkOpacity.at(-1)).toBeGreaterThanOrEqual(0.7)
     expect(g.calls.linkDirectionalParticles.at(-1)).toBeGreaterThan(0)
     expect(g.calls.linkDirectionalParticleWidth.at(-1)).toBeLessThanOrEqual(1)
-    expect(g.calls.linkDirectionalParticles.at(-1)).toBeGreaterThan(0)
-    expect(g.calls.linkDirectionalParticleSpeed.at(-1)).toBeGreaterThan(0)
     // 悬停节点放大星芒（不改变图数据/布局）
     g._onNodeHoverCb?.({ id: 'n1' })
     const hoveredStar = g._nodeThreeObjectCb?.({ id: 'n1', name: 'Alpha', type: 'concept' }).children[0]

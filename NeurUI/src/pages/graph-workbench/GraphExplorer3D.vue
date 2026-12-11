@@ -91,6 +91,18 @@ let rawLinks: Array<{ source: string; target: string; relation: string }> = []
 // source/target 在 graphData 后可能被库替换成节点对象，两种形态都认。
 const linkEndId = (end: any): string =>
   typeof end === 'object' ? String(end?.id ?? '') : String(end ?? '')
+
+// 每条链接一个稳定哈希：用于错开扫光相位/速度，避免全图同起同灭。
+const linkHash = (link: any): number => {
+  const raw = `${linkEndId(link?.source)}|${linkEndId(link?.target)}`
+  let hash = 2166136261
+  for (let i = 0; i < raw.length; i++) {
+    hash ^= raw.charCodeAt(i)
+    hash = Math.imul(hash, 16777619)
+  }
+  return (hash >>> 0) / 4294967295
+}
+let systemOfNode = new Map<string, number>()
 const activeNodeIds = computed<Set<string> | null>(() => {
   const selected = currentNodeId.value
   if (!selected) return null
@@ -644,12 +656,32 @@ const solarLayout = (
     }
   }
   const remaining = nodes.map((node) => node.id).filter((id) => !assigned.has(id)).sort(byDegree)
-  // 无社区归属的节点按度数轮转成约 10 个/单元，避免大量孤立节点各成一个“单星系统”
-  if (remaining.length) {
-    const targetSystems = Math.max(1, Math.ceil(remaining.length / 10))
-    const buckets: string[][] = Array.from({ length: targetSystems }, () => [])
-    remaining.forEach((id, index) => buckets[index % targetSystems].push(id))
-    groups.push(...buckets.filter((bucket) => bucket.length))
+  // 无社区归属：孤立节点按 10 个/单元合团；有边节点按 BFS 邻接成团，
+  // 尽量把有连接关系的节点放进同一个太阳系，减少跨系统长线。
+  const isolated = remaining.filter((id) => degree(id) === 0)
+  for (let i = 0; i < isolated.length; i += 10) {
+    groups.push(isolated.slice(i, i + 10))
+  }
+  const connected = remaining.filter((id) => degree(id) > 0).sort(byDegree)
+  const unassigned = new Set(connected)
+  for (const seed of connected) {
+    if (!unassigned.has(seed)) continue
+    const group = [seed]
+    unassigned.delete(seed)
+    const queue = [seed]
+    while (queue.length && group.length < MAX_SYSTEM_MEMBERS) {
+      const current = queue.shift()!
+      const neighbours = (adjacency.get(current) ?? [])
+        .filter((id) => unassigned.has(id))
+        .sort(byDegree)
+      for (const id of neighbours) {
+        if (group.length >= MAX_SYSTEM_MEMBERS) break
+        group.push(id)
+        unassigned.delete(id)
+        queue.push(id)
+      }
+    }
+    groups.push(group)
   }
 
   const systems = groups.map((group) => {
@@ -668,7 +700,7 @@ const solarLayout = (
     if (!sun || !center) return
     const sunSize = 20 + Math.min(degree(sun.id), 8) * 0.8
     positioned.set(sun.id, {
-      ...sun, ...center, orbitalRole: 'sun', starSize: sunSize,
+      ...sun, ...center, orbitalRole: 'sun', starSize: sunSize, systemIndex,
     })
     system.planetIds.forEach((planetId, planetIndex) => {
       const planet = byId.get(planetId)
@@ -685,6 +717,7 @@ const solarLayout = (
         x, y, z, fx: x, fy: y, fz: z,
         orbitalRole: 'planet',
         starSize: 6.5 + Math.min(degree(planet.id), 6) * 0.45,
+        systemIndex,
         // 公转参数：每帧按时间角更新坐标，链接跟随节点位置
         orbitCenter: { x: center.x, y: center.y, z: center.z },
         orbitRadius: radius,
@@ -786,6 +819,7 @@ const render = async (data: { nodes: Array<{ id: string; name: string; type: str
   if (!containerRef.value || disposed) return
   const positioned = solarLayout(data.nodes, data.links, props.communities ?? [])
   const nodes = data.nodes.map((node) => positioned.get(node.id) ?? node)
+  systemOfNode = new Map(nodes.map((node) => [node.id, node.systemIndex]))
   const links = data.links
   empty3d.value = nodes.length === 0
   if (!graph) {
@@ -881,14 +915,19 @@ const _createGraph = async () => {
             ? LINK_HIGHLIGHT
             : LINK_BASE
         })
-        /* 橙色光纤：细线 80% 不透明；扫光粒子必须比线粗才可见 */
-        .linkWidth(0.3)
+        /* 橙色光纤：同太阳系 0.3，跨系统 0.12 弱线，减少长距离凌乱 */
+        .linkWidth((link: any) => {
+          const source = linkEndId(link?.source)
+          const target = linkEndId(link?.target)
+          return systemOfNode.get(source) === systemOfNode.get(target) ? 0.3 : 0.12
+        })
         .linkOpacity(0.8)
         // 强曲率让连线像绕星系中心的轨道弧，不是 CAD 直线
         .linkCurvature(0.42)
-        // ── 白色长条扫光：一道光带沿细光纤缓缓滑过 ──
+        // ── 白色长条扫光：每条链接独立相位/速度，缓慢滑过 ──
         .linkDirectionalParticles(1)
-        .linkDirectionalParticleSpeed(0.006)
+        .linkDirectionalParticleSpeed((link: any) => 0.004 + linkHash(link) * 0.004)
+        .linkDirectionalParticleOffset(linkHash)
         .linkDirectionalParticleWidth(1.0)
         .linkDirectionalParticleColor(LINK_PARTICLE)
         .linkDirectionalParticleThreeObject(() => streakParticle)
