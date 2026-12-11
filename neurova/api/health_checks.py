@@ -93,3 +93,32 @@ def _register_default_health_checks(health_checker) -> None:
         check_type=CheckType.LIVENESS,
         description="Disk space check",
     )
+
+    # N-06 告警规则：凭据选择/轮换 fail-closed 近窗出现即降级。
+    # 读数单源是 metrics 的时间点队列；本检查不重算、不缓存第二份计数。
+    health_checker.register(
+        name="credential_pool_fail_closed",
+        check_func=_make_credentialFailClosedAlert(),
+        check_type=CheckType.DEPENDENCY,
+        description="Credential selection/rotation fail-closed alert (N-06)",
+    )
+
+
+def _make_credentialFailClosedAlert(windowSeconds: float = 300.0):
+    """构造 fail-closed 近窗告警检查（可注入窗口供测试）。"""
+
+    def check():
+        from neurova.core.metrics import get_metrics
+
+        try:
+            count = get_metrics().credentialSelectionFailuresRecent(windowSeconds)
+        except Exception as exc:  # noqa: BLE001 - 读数不可得如实报，不假装健康
+            return False, f"credential fail-closed metrics unavailable: {exc}"
+        if count:
+            return False, (
+                f"credential selection/rotation fail-closed x{count} "
+                f"in last {int(windowSeconds)}s（封禁库/选择路径异常，见 /metrics）"
+            )
+        return True, f"no credential fail-closed in last {int(windowSeconds)}s"
+
+    return check

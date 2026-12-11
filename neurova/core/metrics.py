@@ -25,6 +25,9 @@ generate_latest() 输出（替换手拼文本格式）。埋点 API：
 from __future__ import annotations
 
 import logging
+import threading
+import time
+from collections import deque
 from typing import Any, Dict, Optional
 
 from prometheus_client import (
@@ -337,6 +340,10 @@ class _Metrics:
             "Credential selection/rotation refused by fail-closed exception path",
             ["provider", "phase", "error_class"],
         )
+        # 告警窗口读数：计数器只增，健康检查需要"最近窗口内是否发生"。
+        # 只留最近 1 小时的时间点，防长跑进程无界增长。
+        self._credentialFailureTimes: "deque[float]" = deque()
+        self._credentialFailureLock = threading.RLock()
         # 上下文域健康读数（ledger/summarizer/fold_integrity/turn_identity/
         # microcompact/tool_turns）。抓取时按 agent 快照，不常驻埋点。
         # 此前 `get_context_health()` 在**生产代码里零读者**（只在测试与 manual
@@ -528,8 +535,22 @@ class _Metrics:
                 phase=str(phase or ""),
                 error_class=str(error_class or ""),
             ).inc()
+            now = time.monotonic()
+            with self._credentialFailureLock:
+                self._credentialFailureTimes.append(now)
+                cutoff = now - 3600.0
+                while self._credentialFailureTimes and self._credentialFailureTimes[0] < cutoff:
+                    self._credentialFailureTimes.popleft()
         except Exception:  # noqa: BLE001 - 观测失败不得影响凭据决策
             logger.debug("credential selection failure metric failed", exc_info=True)
+
+    def credentialSelectionFailuresRecent(self, windowSeconds: float = 300.0) -> int:
+        """最近 `windowSeconds` 内的 fail-closed 次数（健康告警的唯一读数）。"""
+        cutoff = time.monotonic() - max(float(windowSeconds), 0.0)
+        with self._credentialFailureLock:
+            while self._credentialFailureTimes and self._credentialFailureTimes[0] < cutoff:
+                self._credentialFailureTimes.popleft()
+            return sum(1 for ts in self._credentialFailureTimes if ts >= cutoff)
 
     def observe_context_health(self, state: Any = None) -> None:
         """上下文域健康读数快照（/metrics 抓取时调用）。
