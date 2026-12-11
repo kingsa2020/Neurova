@@ -72,6 +72,9 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const reducedMotion = typeof window !== 'undefined'
+  && typeof window.matchMedia === 'function'
+  && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 const containerRef = ref<HTMLElement | null>(null)
 const loading = ref(false)
 const focusInput = ref('')
@@ -84,6 +87,23 @@ const visibleTypes = ref<string[]>([])
 let rawNodes: Array<{ id: string; name: string; type: string }> = []
 let rawLinks: Array<{ source: string; target: string; relation: string }> = []
 
+// 选中节点的一跳邻域：只让关联子图保持亮度，其余降透明。
+// source/target 在 graphData 后可能被库替换成节点对象，两种形态都认。
+const linkEndId = (end: any): string =>
+  typeof end === 'object' ? String(end?.id ?? '') : String(end ?? '')
+const activeNodeIds = computed<Set<string> | null>(() => {
+  const selected = currentNodeId.value
+  if (!selected) return null
+  const active = new Set<string>([selected])
+  for (const link of rawLinks) {
+    const source = linkEndId(link.source)
+    const target = linkEndId(link.target)
+    if (source === selected) active.add(target)
+    if (target === selected) active.add(source)
+  }
+  return active
+})
+
 let graph: any = null
 let disposed = false
 // 一次性 fit 标记：每次 graphData 后置位，引擎冷却消费一次——避免用户拖拽/ reheats
@@ -94,6 +114,17 @@ let fitPending = false
 // 空集不 fit（无包围盒可框）。resize/全屏后视口变了也走这里重框。
 const fitToView = (durationMs = 400) => {
   if (graph && rawNodes.length) graph.zoomToFit(durationMs, 40)
+}
+
+// 选中/悬停变化后只刷新节点对象与边色，不重建图数据/布局。
+const refreshSelectionStyles = () => {
+  if (!graph) return
+  graph.nodeThreeObject(graph.nodeThreeObject())
+  try {
+    graph.linkColor(graph.linkColor())
+  } catch {
+    // 桩实现/旧库无 getter：节点已刷新，边色下次数据更新再生效
+  }
 }
 
 const currentNodeId = ref('')
@@ -117,6 +148,15 @@ const LINK_BASE = '#00fff2'
 const LINK_PARTICLE = '#ffffff'
 const LINK_HIGHLIGHT = '#ffab40'
 const SELECT_NEURON = '#f59e0b'
+let cachedDimLink = ''
+const dimLinkColor = (): string => {
+  if (cachedDimLink) return cachedDimLink
+  if (typeof document !== 'undefined') {
+    cachedDimLink = getComputedStyle(document.documentElement)
+      .getPropertyValue('--nr-bg-elevated').trim()
+  }
+  return cachedDimLink || 'black'
+}
 
 const neuronColor = (node: any) =>
   node?.id === currentNodeId.value
@@ -351,6 +391,81 @@ const disposeSceneDecor = () => {
   nebulaTextureCache.clear()
 }
 
+// ── Bloom 后处理：星芒/光纤/星云统一泛光 ────────────────────────
+// 仅生产渲染器存在时启用；测试桩/无 WebGL 环境静默跳过。
+let composer: any = null
+let bloomPass: any = null
+const setupBloom = async (graph: any, three: any) => {
+  if (typeof graph?.renderer !== 'function'
+      || typeof graph?.camera !== 'function'
+      || typeof graph?.postProcessingComposer !== 'function') return
+  try {
+    const [{ EffectComposer }, { RenderPass }, { UnrealBloomPass }] = await Promise.all([
+      import('three/addons/postprocessing/EffectComposer.js'),
+      import('three/addons/postprocessing/RenderPass.js'),
+      import('three/addons/postprocessing/UnrealBloomPass.js'),
+    ])
+    const width = containerRef.value?.clientWidth || 800
+    const height = containerRef.value?.clientHeight || 600
+    composer = new EffectComposer(graph.renderer())
+    composer.addPass(new RenderPass(graph.scene(), graph.camera()))
+    bloomPass = new UnrealBloomPass(
+      new (three as any).Vector2(width, height), 0.5, 0.4, 0.85,
+    )
+    composer.addPass(bloomPass)
+    graph.postProcessingComposer(composer)
+  } catch {
+    composer = null
+    bloomPass = null
+  }
+}
+
+// ── 相机缓慢巡航：让星云视差可见；拖拽时暂停，6s 后恢复 ──────────
+let cruiseControls: any = null
+let cruiseResumeTimer: any = null
+let cruiseCleanup: (() => void) | null = null
+const setupCruise = (graph: any) => {
+  if (reducedMotion || typeof graph?.controls !== 'function') return
+  const controls = graph.controls()
+  if (!controls) return
+  cruiseControls = controls
+  controls.autoRotate = true
+  controls.autoRotateSpeed = 0.35
+  controls.enableDamping = true
+
+  const canvas = typeof graph.renderer === 'function'
+    ? graph.renderer()?.domElement
+    : null
+  if (!canvas) return
+  const onPointerDown = () => {
+    controls.autoRotate = false
+    if (cruiseResumeTimer) clearTimeout(cruiseResumeTimer)
+    cruiseResumeTimer = setTimeout(() => {
+      controls.autoRotate = true
+    }, 6000)
+  }
+  canvas.addEventListener('pointerdown', onPointerDown)
+  cruiseCleanup = () => {
+    canvas.removeEventListener('pointerdown', onPointerDown)
+    if (cruiseResumeTimer) clearTimeout(cruiseResumeTimer)
+    cruiseResumeTimer = null
+  }
+}
+
+const disposePostFx = () => {
+  cruiseCleanup?.()
+  cruiseCleanup = null
+  cruiseControls = null
+  try {
+    composer?.dispose?.()
+    bloomPass?.dispose?.()
+  } catch {
+    // 渲染器已销毁时忽略
+  }
+  composer = null
+  bloomPass = null
+}
+
 const makeStarTexture = (color: string, three: any) => {
   const cached = starTextureCache.get(color)
   if (cached) return cached
@@ -415,7 +530,10 @@ const makeNodeObject = (node: any, three: any) => {
   const color = communityColorOf(String(node?.name ?? '')) ?? neuronColor(node)
   const isSelected = node?.id === currentNodeId.value
   const isHovered = node?.id === hoveredNodeId.value
-  const starSize = isSelected ? 18 : isHovered ? 16 : 13
+  const isDimmed = !isHovered && !isSelected
+    && activeNodeIds.value !== null
+    && !activeNodeIds.value.has(String(node?.id ?? ''))
+  const starSize = isSelected ? 18 : isHovered ? 16 : isDimmed ? 10 : 13
 
   const { texture } = makeStarTexture(color, three)
   const starMat = new three.SpriteMaterial({
@@ -423,7 +541,7 @@ const makeNodeObject = (node: any, three: any) => {
     transparent: true,
     depthWrite: false,
     blending: three.AdditiveBlending,
-    opacity: isSelected || isHovered ? 1 : 0.92,
+    opacity: isSelected || isHovered ? 1 : isDimmed ? 0.18 : 0.92,
   })
   const star = new three.Sprite(starMat)
   star.scale.set(starSize, starSize, 1)
@@ -437,6 +555,7 @@ const makeNodeObject = (node: any, three: any) => {
       map: labelTexture,
       transparent: true,
       depthTest: false,
+      opacity: isDimmed ? 0.25 : 1,
     })
     const sprite = new three.Sprite(spriteMat)
     // 缩放比 = canvas 宽高比 × 全局因子（确保文字不压缩变形）
@@ -559,7 +678,7 @@ const _createGraph = async () => {
         .onNodeClick((node: any) => {
           currentNodeId.value = String(node?.id ?? '')
           emit('select', currentNodeId.value, String(node?.name ?? ''))
-          if (graph) graph.nodeThreeObject(graph.nodeThreeObject())
+          refreshSelectionStyles()
         })
         // 悬停放大星芒：只改渲染尺寸，不动图数据/螺旋布局
         .onNodeHover((node: any) => {
@@ -567,7 +686,7 @@ const _createGraph = async () => {
           if (next === hoveredNodeId.value) return
           hoveredNodeId.value = next
           if (containerRef.value) containerRef.value.style.cursor = next ? 'pointer' : ''
-          if (graph) graph.nodeThreeObject(graph.nodeThreeObject())
+          refreshSelectionStyles()
         })
         // 点空白两态：聚焦视图里退回全图；全图态至多清节点高亮。
         // 此前无条件 resetToFull——全图态点空白＝刷新图谱（实测 bug）。
@@ -579,7 +698,7 @@ const _createGraph = async () => {
           if (currentNodeId.value) {
             currentNodeId.value = ''
             emit('clear')
-            if (graph) graph.nodeThreeObject(graph.nodeThreeObject())
+            refreshSelectionStyles()
           }
         })
         // 力导冷却后框全图：布局 settled 的包围盒才真实，此时 fit 才能把全部节点入视。
@@ -594,8 +713,15 @@ const _createGraph = async () => {
         .linkColor((link: any) => {
           const sid = typeof link.source === 'object' ? link.source?.id : link.source
           const tid = typeof link.target === 'object' ? link.target?.id : link.target
-          return sid === currentNodeId.value || tid === currentNodeId.value
-            ? LINK_HIGHLIGHT : LINK_BASE
+          const active = activeNodeIds.value
+          if (!active) return LINK_BASE
+          if (sid === currentNodeId.value || tid === currentNodeId.value) {
+            return LINK_HIGHLIGHT
+          }
+          // 邻域内的边保持光纤色；与选中节点无关的边降为暗色
+          return active.has(String(sid)) && active.has(String(tid))
+            ? LINK_BASE
+            : dimLinkColor()
         })
         /* 轨道光纤：细、低透明度作底；粒子沿曲线循环扫光 */
         .linkWidth(1.4)
@@ -627,6 +753,8 @@ const _createGraph = async () => {
         ? getComputedStyle(document.documentElement).getPropertyValue('--nr-bg-deep').trim()
         : ''
       graph.scene().fog = new (three as any).FogExp2(bgDeep || 'black', 0.0016)
+      await setupBloom(graph, three)
+      setupCruise(graph)
       if (containerRef.value.clientWidth) {
         graph.width(containerRef.value.clientWidth)
         graph.height(containerRef.value.clientHeight)
@@ -664,8 +792,12 @@ const resetToFull = () => {
 
 const handleResize = () => {
   if (graph && containerRef.value) {
-    graph.width(containerRef.value.clientWidth)
-    graph.height(containerRef.value.clientHeight)
+    const width = containerRef.value.clientWidth
+    const height = containerRef.value.clientHeight
+    graph.width(width)
+    graph.height(height)
+    composer?.setSize?.(width, height)
+    bloomPass?.setSize?.(width, height)
     // 视口尺寸变了（含全屏切换派发的 resize）：重框全图，否则仍按旧包围盒裁节点。
     fitToView(200)
   }
@@ -683,6 +815,7 @@ onBeforeUnmount(() => {
   labelTextureCache.clear()
   starTextureCache.clear()
   disposeSceneDecor()
+  disposePostFx()
   window.removeEventListener('resize', handleResize)
   try {
     graph?._destructor?.()

@@ -39,6 +39,7 @@ vi.mock('3d-force-graph', () => {
     _onNodeClickCb: any
     _onNodeHoverCb: any
     _onBackgroundClickCb: any
+    _linkColorCb: any
     constructor(el: any) {
       this.el = el
       this.calls = {
@@ -52,6 +53,12 @@ vi.mock('3d-force-graph', () => {
       }
       for (const m of chainOnly) (this as any)[m] = (value: any) => {
         (this.calls[m] ??= []).push(value)
+        return this
+      }
+      ;(this as any).linkColor = (cb?: any) => {
+        if (cb === undefined) return this._linkColorCb
+        this._linkColorCb = cb
+        ;(this.calls.linkColor ??= []).push(cb)
         return this
       }
       ;(this as any).scene = () => this.sceneObj
@@ -280,6 +287,13 @@ describe('GraphExplorer3D 螺旋星系布局', () => {
     const hoveredStar = g._nodeThreeObjectCb?.({ id: 'n1', name: 'Alpha', type: 'concept' }).children[0]
     const normalStar = g._nodeThreeObjectCb?.({ id: 'n2', name: 'Beta', type: 'person' }).children[0]
     expect(hoveredStar.scale.x).toBeGreaterThan(normalStar.scale.x)
+    // 选中后非关联子图降透明（n1 选中，n2 邻居，n3 无关）
+    g._onNodeClickCb?.({ id: 'n1', name: 'Alpha' })
+    const selectedStar = g._nodeThreeObjectCb?.({ id: 'n1', name: 'Alpha', type: 'concept' }).children[0]
+    const neighbourStar = g._nodeThreeObjectCb?.({ id: 'n2', name: 'Beta', type: 'person' }).children[0]
+    const unrelatedStar = g._nodeThreeObjectCb?.({ id: 'n3', name: 'Gamma', type: 'concept' }).children[0]
+    expect(selectedStar.material.opts.opacity).toBeGreaterThan(unrelatedStar.material.opts.opacity)
+    expect(neighbourStar.material.opts.opacity).toBeGreaterThan(unrelatedStar.material.opts.opacity)
     wrapper.unmount()
   })
 })
