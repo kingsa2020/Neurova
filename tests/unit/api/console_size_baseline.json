@@ -15,6 +15,13 @@
       "description": "八条 best-effort 反馈回写辅助迁入 console_feedback.py（路由仍在 console.py，再导出保历史引用）；实测 2532→2299 行，路由装饰器 26 不变。",
       "console_lines": 2299,
       "router_decorators": 26
+    },
+    {
+      "phase": "Phase 2 运行/图谱投影辅助迁出",
+      "date": "2026-12-11",
+      "description": "_parkDetailsForRow 与三个 graph 投影 helper 迁入 console_run_views.py；实测 2299→2130 行，路由装饰器 26 不变。",
+      "console_lines": 2130,
+      "router_decorators": 26
     }
   ]
 }
