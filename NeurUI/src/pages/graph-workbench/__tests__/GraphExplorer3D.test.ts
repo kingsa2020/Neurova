@@ -319,6 +319,7 @@ describe('GraphExplorer3D 螺旋星系布局', () => {
     expect(particle.geometry.type).not.toBe('SphereGeometry')
     // 光带截面必须比线粗，否则藏在管子里看不见
     expect(particle.geometry.width).toBeGreaterThan(g.calls.linkWidth.at(-1))
+    expect(particle.geometry.width).toBeLessThanOrEqual(1.0)
     expect(particle.geometry.depth).toBeGreaterThan(particle.geometry.width * 5)
     expect(g.calls.linkDirectionalParticles.at(-1)).toBeGreaterThan(0)
     expect(g.calls.linkDirectionalParticleSpeed.at(-1)).toBeLessThan(0.01)

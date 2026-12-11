@@ -817,7 +817,7 @@ const _createGraph = async () => {
     // 看起来是一道沿光纤滑动的光带，而不是球体。
     let streakParticle: any = null
     try {
-      const particleGeometry = new three.BoxGeometry(1.6, 1.6, 12)
+      const particleGeometry = new three.BoxGeometry(0.9, 0.9, 12)
       const particleMaterial = new three.MeshBasicMaterial({
         color: LINK_PARTICLE,
         transparent: true,
