@@ -308,6 +308,10 @@ describe('GraphExplorer3D 光纤配色', () => {
     const fiberColor = g._linkColorCb?.({ source: 'a', target: 'b' })
     expect(fiberColor).toBe('#ff8a00')
     expect(g.calls.linkDirectionalParticleColor.at(-1)).toBe('#ffffff')
+    // 选中节点后，无关边也必须保持橙色光纤，不再降成近黑色
+    g._onNodeClickCb?.({ id: 'n1', name: 'Alpha' })
+    const unrelated = g._linkColorCb?.({ source: 'n2', target: 'n3' })
+    expect(unrelated).toBe('#ff8a00')
     wrapper.unmount()
   })
 })

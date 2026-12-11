@@ -148,15 +148,6 @@ const LINK_BASE = '#ff8a00'
 const LINK_PARTICLE = '#ffffff'
 const LINK_HIGHLIGHT = '#ffd166'
 const SELECT_NEURON = '#f59e0b'
-let cachedDimLink = ''
-const dimLinkColor = (): string => {
-  if (cachedDimLink) return cachedDimLink
-  if (typeof document !== 'undefined') {
-    cachedDimLink = getComputedStyle(document.documentElement)
-      .getPropertyValue('--nr-bg-elevated').trim()
-  }
-  return cachedDimLink || 'black'
-}
 
 const neuronColor = (node: any) =>
   node?.id === currentNodeId.value
@@ -713,15 +704,10 @@ const _createGraph = async () => {
         .linkColor((link: any) => {
           const sid = typeof link.source === 'object' ? link.source?.id : link.source
           const tid = typeof link.target === 'object' ? link.target?.id : link.target
-          const active = activeNodeIds.value
-          if (!active) return LINK_BASE
-          if (sid === currentNodeId.value || tid === currentNodeId.value) {
-            return LINK_HIGHLIGHT
-          }
-          // 邻域内的边保持光纤色；与选中节点无关的边降为暗色
-          return active.has(String(sid)) && active.has(String(tid))
-            ? LINK_BASE
-            : dimLinkColor()
+          // 选中节点的关联边亮金；其余边保持橙色光纤，绝不降成近黑色
+          return sid === currentNodeId.value || tid === currentNodeId.value
+            ? LINK_HIGHLIGHT
+            : LINK_BASE
         })
         /* 橙色光纤：不透明度 80%，橙色底清晰可见 */
         .linkWidth(1.4)
