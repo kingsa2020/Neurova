@@ -279,7 +279,10 @@ describe('GraphExplorer3D 螺旋星系布局', () => {
     const radii = nodes.map((n) => Math.hypot(n.fx, n.fz))
     expect(new Set(radii.map((r) => r.toFixed(2))).size).toBeGreaterThan(1)
     expect(g.calls.linkCurvature.at(-1)).toBeGreaterThanOrEqual(0.35)
-    expect(g.calls.linkOpacity.at(-1)).toBeLessThan(0.3)
+    // 光纤不透明度 80%，扫光是密集小白点而非大球
+    expect(g.calls.linkOpacity.at(-1)).toBeGreaterThanOrEqual(0.7)
+    expect(g.calls.linkDirectionalParticles.at(-1)).toBeGreaterThanOrEqual(6)
+    expect(g.calls.linkDirectionalParticleWidth.at(-1)).toBeLessThanOrEqual(1)
     expect(g.calls.linkDirectionalParticles.at(-1)).toBeGreaterThan(0)
     expect(g.calls.linkDirectionalParticleSpeed.at(-1)).toBeGreaterThan(0)
     // 悬停节点放大星芒（不改变图数据/布局）

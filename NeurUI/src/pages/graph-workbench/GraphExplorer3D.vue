@@ -723,15 +723,15 @@ const _createGraph = async () => {
             ? LINK_BASE
             : dimLinkColor()
         })
-        /* 轨道光纤：细、低透明度作底；粒子沿曲线循环扫光 */
+        /* 橙色光纤：不透明度 80%，橙色底清晰可见 */
         .linkWidth(1.4)
-        .linkOpacity(0.22)
+        .linkOpacity(0.8)
         // 强曲率让连线像绕星系中心的轨道弧，不是 CAD 直线
         .linkCurvature(0.42)
-        // ── 循环扫光：粒子沿线环绕，形成光纤内的流动光点 ──
-        .linkDirectionalParticles(3)
-        .linkDirectionalParticleSpeed(0.014)
-        .linkDirectionalParticleWidth(2.6)
+        // ── 白色扫光：密集小白点形成流动光带，避免单颗“球球” ──
+        .linkDirectionalParticles(10)
+        .linkDirectionalParticleSpeed(0.02)
+        .linkDirectionalParticleWidth(0.55)
         .linkDirectionalParticleColor(LINK_PARTICLE)
         // ── 灯光：暗场点光＋环境光（辉光材质需要） ──
         .lights([
