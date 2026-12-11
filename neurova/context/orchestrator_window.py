@@ -455,7 +455,9 @@ class ContextWindowMixin:
 
             cfg = get_provider_manager().get_provider_for_model(model)
             return str(getattr(cfg, "provider", "") or "") if cfg else ""
-        except Exception as e:  # noqa: BLE001 - 注册表不可得按无元数据处置
+        except (ImportError, RuntimeError, OSError, ValueError) as e:
+            # 只吞“注册表不可得/配置不可用”这类环境故障；NameError/AttributeError
+            # 是编码错误，必须冒到测试面上（N-01 后续收窄，2026-12-11）。
             logger.debug("provider 家族解析失败，按无元数据处置: %s", e)
             return ""
 
