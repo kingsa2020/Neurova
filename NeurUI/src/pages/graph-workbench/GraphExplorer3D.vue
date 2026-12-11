@@ -522,13 +522,21 @@ const makeStarTexture = (color: string, three: any) => {
 // selected 节点放大＋琥珀色；标签用节点类型对应星芒色。
 const makeNodeObject = (node: any, three: any) => {
   const group = new three.Group()
-  const color = communityColorOf(String(node?.name ?? '')) ?? neuronColor(node)
+  const isSun = node?.orbitalRole === 'sun'
   const isSelected = node?.id === currentNodeId.value
   const isHovered = node?.id === hoveredNodeId.value
   const isDimmed = !isHovered && !isSelected
     && activeNodeIds.value !== null
     && !activeNodeIds.value.has(String(node?.id ?? ''))
-  const starSize = isSelected ? 18 : isHovered ? 16 : isDimmed ? 10 : 13
+  const baseSize = Number(node?.starSize) || 13
+  const starSize = isSelected
+    ? (isSun ? 26 : 18)
+    : isHovered ? baseSize * 1.2 : isDimmed ? baseSize * 0.7 : baseSize
+  const color = isSelected
+    ? SELECT_NEURON
+    : isSun
+      ? LINK_HIGHLIGHT
+      : communityColorOf(String(node?.name ?? '')) ?? neuronColor(node)
 
   const { texture } = makeStarTexture(color, three)
   const starMat = new three.SpriteMaterial({
@@ -541,6 +549,20 @@ const makeNodeObject = (node: any, three: any) => {
   const star = new three.Sprite(starMat)
   star.scale.set(starSize, starSize, 1)
   group.add(star)
+
+  // 恒星额外一层大光晕，行星只有单层星芒
+  if (isSun) {
+    const haloMat = new three.SpriteMaterial({
+      map: texture,
+      transparent: true,
+      depthWrite: false,
+      blending: three.AdditiveBlending,
+      opacity: isDimmed ? 0.08 : 0.22,
+    })
+    const halo = new three.Sprite(haloMat)
+    halo.scale.set(starSize * 2.2, starSize * 2.2, 1)
+    group.add(halo)
+  }
 
   // 常态标签 Sprite
   const label = String(node?.name ?? node?.id ?? '')
@@ -564,10 +586,12 @@ const makeNodeObject = (node: any, three: any) => {
   return group
 }
 
-// ── 三臂螺旋星系布局：节点固定成盘状旋臂，不再随机球团 ────────────
-// 半径随节点序数增长，三臂按 120° 错开，薄盘 y 轴制造体积感；
-// fx/fy/fz 固定位置，力导引擎只负责稳定，不把旋臂重新揉成球。
+// ── 三臂螺旋星系布局：太阳系单元沿旋臂排布 ─────────────────────
+// 每个小单元里度数最高的节点做“恒星”，其余做“行星”绕它运行；
+// 各单元的恒星再沿大星系旋臂分布，形成“太阳系 → 银河系”两层结构。
 const GALAXY_ARMS = 3
+const MAX_SYSTEM_MEMBERS = 12
+
 const galaxyLayout = (nodes: Array<{ id: string; name: string; type: string }>) => {
   const total = Math.max(nodes.length, 1)
   return nodes.map((node, index) => {
@@ -580,6 +604,98 @@ const galaxyLayout = (nodes: Array<{ id: string; name: string; type: string }>) 
     const y = (((index * 29) % 13) - 6) * (1.2 + t * 2.4)
     return { ...node, x, y, z, fx: x, fy: y, fz: z }
   })
+}
+
+const solarLayout = (
+  nodes: Array<{ id: string; name: string; type: string }>,
+  links: Array<{ source: string; target: string; relation: string }>,
+  communities: Array<{ community_id: string; member_labels: string[]; summary_text: string }>,
+) => {
+  const byId = new Map(nodes.map((node) => [node.id, node]))
+  const adjacency = new Map<string, string[]>()
+  for (const node of nodes) adjacency.set(node.id, [])
+  for (const link of links) {
+    const source = linkEndId(link.source)
+    const target = linkEndId(link.target)
+    if (!source || !target || source === target) continue
+    if (!byId.has(source) || !byId.has(target)) continue
+    adjacency.get(source)!.push(target)
+    adjacency.get(target)!.push(source)
+  }
+  const degree = (id: string) => adjacency.get(id)?.length ?? 0
+  const byDegree = (a: string, b: string) => degree(b) - degree(a) || a.localeCompare(b)
+
+  // 优先用社区作为太阳系单元；社区过大时按 12 个成员切块。
+  // 没有社区归属的节点再按“最高度数种子 + 未分配邻居”成团。
+  const assigned = new Set<string>()
+  const groups: string[][] = []
+  const labelToId = new Map<string, string>()
+  for (const node of nodes) labelToId.set(String(node.name ?? node.id), node.id)
+
+  for (const community of communities ?? []) {
+    const ids = (community.member_labels ?? [])
+      .map((label) => labelToId.get(String(label)))
+      .filter((id): id is string => Boolean(id) && !assigned.has(id!))
+      .sort(byDegree)
+    for (let i = 0; i < ids.length; i += MAX_SYSTEM_MEMBERS) {
+      const chunk = ids.slice(i, i + MAX_SYSTEM_MEMBERS)
+      for (const id of chunk) assigned.add(id)
+      groups.push(chunk)
+    }
+  }
+  const remaining = nodes.map((node) => node.id).filter((id) => !assigned.has(id)).sort(byDegree)
+  for (const seed of remaining) {
+    if (assigned.has(seed)) continue
+    const group = [seed]
+    assigned.add(seed)
+    const neighbours = (adjacency.get(seed) ?? [])
+      .filter((id) => !assigned.has(id))
+      .sort(byDegree)
+    for (const id of neighbours) {
+      if (group.length >= MAX_SYSTEM_MEMBERS) break
+      group.push(id)
+      assigned.add(id)
+    }
+    groups.push(group)
+  }
+
+  const systems = groups.map((group) => {
+    const sorted = [...group].sort(byDegree)
+    return { sunId: sorted[0], planetIds: sorted.slice(1) }
+  })
+  const sunNodes = systems
+    .map((system) => byId.get(system.sunId))
+    .filter((node): node is { id: string; name: string; type: string } => Boolean(node))
+  const sunPositions = galaxyLayout(sunNodes)
+  const positioned = new Map<string, any>()
+
+  systems.forEach((system, systemIndex) => {
+    const sun = byId.get(system.sunId)
+    const center = sunPositions[systemIndex]
+    if (!sun || !center) return
+    const sunSize = 20 + Math.min(degree(sun.id), 8) * 0.8
+    positioned.set(sun.id, {
+      ...sun, ...center, orbitalRole: 'sun', starSize: sunSize,
+    })
+    system.planetIds.forEach((planetId, planetIndex) => {
+      const planet = byId.get(planetId)
+      if (!planet) return
+      const ring = Math.floor(planetIndex / 6)
+      const slot = planetIndex % 6
+      const radius = 12 + ring * 9
+      const angle = (slot / 6) * Math.PI * 2 + systemIndex * 0.7 + planetIndex * 0.12
+      const x = center.x + Math.cos(angle) * radius
+      const z = center.z + Math.sin(angle) * radius
+      const y = center.y + ((planetIndex % 3) - 1) * 2.2
+      positioned.set(planet.id, {
+        ...planet,
+        x, y, z, fx: x, fy: y, fz: z,
+        orbitalRole: 'planet',
+        starSize: 6.5 + Math.min(degree(planet.id), 6) * 0.45,
+      })
+    })
+  })
+  return positioned
 }
 
 // ── 渲染集按类型过滤：边只保留两端都可见的 ────────────────────────
@@ -635,7 +751,8 @@ const refetch = async (opts?: { forceFull?: boolean }) => {
 
 const render = async (data: { nodes: Array<{ id: string; name: string; type: string }>; links: Array<{ source: string; target: string; relation: string }> }) => {
   if (!containerRef.value || disposed) return
-  const nodes = galaxyLayout(data.nodes)
+  const positioned = solarLayout(data.nodes, data.links, props.communities ?? [])
+  const nodes = data.nodes.map((node) => positioned.get(node.id) ?? node)
   const links = data.links
   empty3d.value = nodes.length === 0
   if (!graph) {
@@ -713,15 +830,15 @@ const _createGraph = async () => {
             ? LINK_HIGHLIGHT
             : LINK_BASE
         })
-        /* 橙色光纤：不透明度 80%，橙色底清晰可见 */
-        .linkWidth(1.4)
+        /* 橙色光纤：细线 80% 不透明；扫光粒子必须比线粗才可见 */
+        .linkWidth(0.3)
         .linkOpacity(0.8)
         // 强曲率让连线像绕星系中心的轨道弧，不是 CAD 直线
         .linkCurvature(0.42)
-        // ── 白色扫光：密集小白点形成流动光带，避免单颗“球球” ──
-        .linkDirectionalParticles(10)
-        .linkDirectionalParticleSpeed(0.02)
-        .linkDirectionalParticleWidth(0.55)
+        // ── 白色扫光：6 颗光点沿细光纤循环 ──
+        .linkDirectionalParticles(6)
+        .linkDirectionalParticleSpeed(0.025)
+        .linkDirectionalParticleWidth(1.0)
         .linkDirectionalParticleColor(LINK_PARTICLE)
         // ── 灯光：暗场点光＋环境光（辉光材质需要） ──
         .lights([

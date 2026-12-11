@@ -286,6 +286,18 @@ describe('GraphExplorer3D 螺旋星系布局', () => {
     expect(nodes.every((n) => typeof n.fx === 'number' && typeof n.fz === 'number')).toBe(true)
     const radii = nodes.map((n) => Math.hypot(n.fx, n.fz))
     expect(new Set(radii.map((r) => r.toFixed(2))).size).toBeGreaterThan(1)
+    // 太阳系单元：度数最高的 n2 是恒星，n1/n3 是行星
+    const roleById = Object.fromEntries(nodes.map((n) => [n.id, n.orbitalRole]))
+    expect(roleById).toEqual({ n1: 'planet', n2: 'sun', n3: 'planet' })
+    const sunNode = nodes.find((n) => n.id === 'n2')
+    const planetNode = nodes.find((n) => n.id === 'n1')
+    const sunStar = g._nodeThreeObjectCb?.(sunNode).children[0]
+    const planetStar = g._nodeThreeObjectCb?.(planetNode).children[0]
+    expect(sunStar.scale.x).toBeGreaterThan(planetStar.scale.x)
+    // 线要细，扫光粒子必须比线粗才看得见
+    expect(g.calls.linkWidth.at(-1)).toBeLessThan(0.5)
+    expect(g.calls.linkDirectionalParticleWidth.at(-1))
+      .toBeGreaterThan(g.calls.linkWidth.at(-1))
     expect(g.calls.linkCurvature.at(-1)).toBeGreaterThanOrEqual(0.35)
     // 光纤不透明度 80%，扫光是密集小白点而非大球
     expect(g.calls.linkOpacity.at(-1)).toBeGreaterThanOrEqual(0.7)
