@@ -601,7 +601,7 @@ const makeNodeObject = (node: any, three: any) => {
 // ── 三臂螺旋星系布局：太阳系单元沿旋臂排布 ─────────────────────
 // 每个小单元里度数最高的节点做“恒星”，其余做“行星”绕它运行；
 // 各单元的恒星再沿大星系旋臂分布，形成“太阳系 → 银河系”两层结构。
-const GALAXY_ARMS = 3
+const GALAXY_ARMS = 5
 const MAX_SYSTEM_MEMBERS = 12
 
 const galaxyLayout = (nodes: Array<{ id: string; name: string; type: string }>) => {
@@ -609,7 +609,7 @@ const galaxyLayout = (nodes: Array<{ id: string; name: string; type: string }>) 
   return nodes.map((node, index) => {
     const t = total > 1 ? index / (total - 1) : 0
     const arm = index % GALAXY_ARMS
-    const radius = 14 + 240 * Math.pow(t, 0.82)
+    const radius = 70 + 330 * Math.pow(t, 0.88)
     const angle = arm * ((Math.PI * 2) / GALAXY_ARMS) + radius * 0.035
     const x = Math.cos(angle) * radius + (((index * 37) % 11) - 5) * 0.9
     const z = Math.sin(angle) * radius + (((index * 53) % 13) - 6) * 0.9
@@ -707,7 +707,7 @@ const solarLayout = (
       if (!planet) return
       const ring = Math.floor(planetIndex / 6)
       const slot = planetIndex % 6
-      const radius = 12 + ring * 9
+      const radius = 18 + ring * 14
       const angle = (slot / 6) * Math.PI * 2 + systemIndex * 0.7 + planetIndex * 0.12
       const x = center.x + Math.cos(angle) * radius
       const z = center.z + Math.sin(angle) * radius
