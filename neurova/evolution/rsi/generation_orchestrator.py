@@ -394,7 +394,10 @@ class GenerationOrchestrator:
 
     def l3TuningProposal(self) -> Dict[str, Any]:
         """按账本回滚率生成 canaryWindow 调参提议（只读）。"""
-        from neurova.evolution.harnessn.l3_tuning import proposeCanaryWindowTuning
+        from neurova.evolution.harnessn.l3_tuning import (
+            proposeBudgetTuning,
+            proposeCanaryWindowTuning,
+        )
         from neurova.evolution.rsi.policy import (
             EvolutionPolicy,
             get_shared_policy_ledger,
@@ -406,7 +409,10 @@ class GenerationOrchestrator:
             if latest is not None
             else EvolutionPolicy.default()
         )
-        return proposeCanaryWindowTuning(policy, self._ledger.listAll())
+        generations = self._ledger.listAll()
+        proposal = proposeCanaryWindowTuning(policy, generations)
+        proposal["budget"] = proposeBudgetTuning(policy, generations)
+        return proposal
 
     def applyL3Tuning(self, *, approved_by: str) -> Dict[str, Any]:
         """把 canaryWindow 提议作为新策略版本入账（人工批准通道）。"""

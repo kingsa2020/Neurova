@@ -12,7 +12,11 @@ from typing import Any, Dict, Iterable, List
 
 from neurova.evolution.rsi import policy as policyModule
 
-__all__ = ["MIN_TUNING_SAMPLES", "proposeCanaryWindowTuning"]
+__all__ = [
+    "MIN_TUNING_SAMPLES",
+    "proposeBudgetTuning",
+    "proposeCanaryWindowTuning",
+]
 
 MIN_TUNING_SAMPLES = 20
 _TERMINAL = ("deployed", "rejected", "rolled_back")
@@ -73,3 +77,103 @@ def proposeCanaryWindowTuning(
         "samples": len(recent),
         "rolled_back": rolledBack,
     }
+
+
+def _budgetProposal(
+    field: str,
+    current: int,
+    values: List[int],
+    minimum: int,
+    maximum: int,
+    *,
+    samples: int,
+    minSamples: int,
+) -> Dict[str, Any]:
+    if samples < int(minSamples):
+        return {
+            "state": "unevidenced",
+            "field": field,
+            "current": int(current),
+            "proposed": None,
+            "reason": f"带遥测世代 {samples} < {minSamples}，样本不足不调",
+            "samples": samples,
+        }
+    over = [value for value in values if value > int(current)]
+    if not over:
+        return {
+            "state": "no_change",
+            "field": field,
+            "current": int(current),
+            "proposed": int(current),
+            "reason": "近样本无超限世代，预算不下调也不上调（保守）",
+            "samples": samples,
+        }
+    proposed = min(max(int(current) * 2, minimum), maximum)
+    return {
+        "state": "proposed",
+        "field": field,
+        "current": int(current),
+        "proposed": int(proposed),
+        "reason": f"{len(over)}/{samples} 个世代超当前预算，上限翻倍观察",
+        "samples": samples,
+        "over_budget": len(over),
+    }
+
+
+def proposeBudgetTuning(
+    policy: Any,
+    generations: Iterable[Any],
+    *,
+    minSamples: int = MIN_TUNING_SAMPLES,
+) -> List[Dict[str, Any]]:
+    """按每代遥测提议 maxTokens/maxWall（只提议，不应用）。
+
+    只有“有世代超限”才提议翻倍；从不自动下调（截断风险不对称）。无策略/
+    无遥测 → unevidenced。
+    """
+    if policy is None:
+        return [
+            {
+                "state": "unevidenced",
+                "field": field,
+                "current": None,
+                "proposed": None,
+                "reason": "无策略版本",
+                "samples": 0,
+            }
+            for field in ("maxTokensPerGeneration", "maxWallMs")
+        ]
+    tokenValues: List[int] = []
+    wallValues: List[int] = []
+    for gen in generations or []:
+        telemetry = getattr(gen, "telemetry", None) or {}
+        if not isinstance(telemetry, dict):
+            continue
+        token = telemetry.get("tokenDelta")
+        wall = telemetry.get("wallMs")
+        if isinstance(token, (int, float)) and token >= 0:
+            tokenValues.append(int(token))
+        if isinstance(wall, (int, float)) and wall >= 0:
+            wallValues.append(int(wall))
+    tokenValues = tokenValues[-int(minSamples):]
+    wallValues = wallValues[-int(minSamples):]
+    return [
+        _budgetProposal(
+            "maxTokensPerGeneration",
+            int(policy.maxTokensPerGeneration),
+            tokenValues,
+            policyModule.MIN_MAX_TOKENS_PER_GENERATION,
+            policyModule.MAX_MAX_TOKENS_PER_GENERATION,
+            samples=len(tokenValues),
+            minSamples=minSamples,
+        ),
+        _budgetProposal(
+            "maxWallMs",
+            int(policy.maxWallMs),
+            wallValues,
+            policyModule.MIN_MAX_WALL_MS,
+            policyModule.MAX_MAX_WALL_MS,
+            samples=len(wallValues),
+            minSamples=minSamples,
+        ),
+    ]

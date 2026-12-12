@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 from neurova.evolution.harnessn.l3_tuning import (
     MIN_TUNING_SAMPLES,
+    proposeBudgetTuning,
     proposeCanaryWindowTuning,
 )
 from neurova.evolution.rsi.policy import EvolutionPolicy
@@ -53,3 +54,22 @@ def testBoundaryClampsNoChange():
     out = proposeCanaryWindowTuning(policy, _gens(MIN_TUNING_SAMPLES))
     assert out["state"] == "no_change"
     assert out["proposed"] == 60
+
+
+def testBudgetTuningDoublesOnlyOnOverBudgetSamples():
+    policy = EvolutionPolicy()  # maxTokens=100000, maxWall=60000
+    rows = [
+        SimpleNamespace(telemetry={"tokenDelta": 200000, "wallMs": 1000})
+        for _ in range(MIN_TUNING_SAMPLES)
+    ]
+    proposals = {item["field"]: item for item in proposeBudgetTuning(policy, rows)}
+    assert proposals["maxTokensPerGeneration"]["state"] == "proposed"
+    assert proposals["maxTokensPerGeneration"]["proposed"] == 200000
+    assert proposals["maxWallMs"]["state"] == "no_change"
+
+
+def testBudgetTuningInsufficientSamples():
+    policy = EvolutionPolicy()
+    rows = [SimpleNamespace(telemetry={"tokenDelta": 1, "wallMs": 1})]
+    for item in proposeBudgetTuning(policy, rows):
+        assert item["state"] == "unevidenced"
