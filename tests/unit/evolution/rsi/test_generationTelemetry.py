@@ -24,3 +24,39 @@ def testTelemetryRoundtrip(tmp_path):
         "tokenDelta": 56,
         "shadowConcurrencyPeak": 3,
     }
+
+
+def testShadowQueueAndTimeoutTelemetry(monkeypatch):
+    from types import SimpleNamespace
+
+    from neurova.evolution.rsi.generation_orchestrator import GenerationOrchestrator
+    from neurova.evolution.rsi.generation_ledger import GenerationLedger
+    from neurova.evolution.rsi.target_registry import EvolutionTargetRegistry
+
+    orch = GenerationOrchestrator(
+        rsiOrchestrator=SimpleNamespace(agent_id="tel"),
+        ledger=GenerationLedger(),
+        registry=EvolutionTargetRegistry(),
+    )
+    monkeypatch.setattr(
+        "neurova.evolution.rsi.policy_runtime.activeShadowConcurrency", lambda: 2
+    )
+
+    def fakeVerify(gen, change):
+        return SimpleNamespace(
+            overall="failed",
+            verdicts={
+                "shadowRun": SimpleNamespace(
+                    reason="影子验证子进程 900s 内未完成"
+                )
+            },
+        )
+
+    monkeypatch.setattr(orch, "_verifyChange", fakeVerify)
+    changes = [SimpleNamespace(changeId=f"c{i}") for i in range(4)]
+    results = orch._verifyChanges(SimpleNamespace(generationNo=1), changes)
+    assert len(results) == 4
+    telemetry = orch._shadowRunTelemetry[1]
+    assert telemetry["shadowQueueDepthPeak"] == 2
+    assert telemetry["shadowTimeoutCount"] == 4
+    assert telemetry["shadowFailureCount"] == 4

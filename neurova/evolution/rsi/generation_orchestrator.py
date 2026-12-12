@@ -232,6 +232,8 @@ class GenerationOrchestrator:
         self._roundJointPlans: Dict[int, Dict[str, Any]] = {}
         # P6-1 遥测：每代影子并发峰值（按 generationNo 索引）。
         self._shadowConcurrencyPeak: Dict[int, int] = {}
+        # P6-1：影子排队/超时/失败计数（按 generationNo）。
+        self._shadowRunTelemetry: Dict[int, Dict[str, int]] = {}
         # E1（2026-12-01）窄化重试门：本轮已完成过窄化重试的轮次集合
         # （每轮至多一次）。
         self._narrowRetryRounds: set = set()
@@ -932,6 +934,7 @@ class GenerationOrchestrator:
                     "shadowConcurrencyPeak": int(
                         self._shadowConcurrencyPeak.get(gen.generationNo, 1)
                     ),
+                    **self._shadowRunTelemetry.get(gen.generationNo, {}),
                 },
             )
         except Exception as exc:  # noqa: BLE001 - 遥测失败不阻断开代结束
@@ -1082,16 +1085,33 @@ class GenerationOrchestrator:
             concurrency = max(1, int(activeShadowConcurrency()))
         except Exception as exc:  # noqa: BLE001 - 策略读取失败按串行
             logger.debug("影子并发度读取失败，按串行执行: %s", exc)
-        self._shadowConcurrencyPeak[gen.generationNo] = max(
-            1, min(concurrency, len(changes))
-        )
+        effective = max(1, min(concurrency, len(changes)))
+        self._shadowConcurrencyPeak[gen.generationNo] = effective
         if concurrency <= 1 or len(changes) <= 1:
-            return [self._verifyChange(gen, change) for change in changes]
-        self._shadow()  # 预热单例（懒建在锁内，线程池内不再竞建）
-        from concurrent.futures import ThreadPoolExecutor
+            results = [self._verifyChange(gen, change) for change in changes]
+        else:
+            self._shadow()  # 预热单例（懒建在锁内，线程池内不再竞建）
+            from concurrent.futures import ThreadPoolExecutor
 
-        with ThreadPoolExecutor(max_workers=min(concurrency, len(changes))) as pool:
-            return list(pool.map(lambda change: self._verifyChange(gen, change), changes))
+            with ThreadPoolExecutor(max_workers=effective) as pool:
+                results = list(
+                    pool.map(lambda change: self._verifyChange(gen, change), changes)
+                )
+        timeouts = 0
+        failures = 0
+        for result in results:
+            if str(getattr(result, "overall", "")) == STATE_FAILED:
+                failures += 1
+            for verdict in (getattr(result, "verdicts", {}) or {}).values():
+                reason = str(getattr(verdict, "reason", "") or "")
+                if "影子验证子进程" in reason and "未完成" in reason:
+                    timeouts += 1
+        self._shadowRunTelemetry[gen.generationNo] = {
+            "shadowQueueDepthPeak": max(0, len(changes) - effective),
+            "shadowTimeoutCount": timeouts,
+            "shadowFailureCount": failures,
+        }
+        return results
 
     def _verifyChange(self, gen: EvolutionGeneration, change: ShadowChange) -> ShadowRunResult:
         """单候选影子验证（隔离子进程）；执行崩溃 = 该候选没跑成，fail-closed 记 failed。"""
