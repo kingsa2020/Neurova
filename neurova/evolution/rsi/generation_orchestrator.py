@@ -1682,6 +1682,34 @@ class GenerationOrchestrator:
                 errors.append(f"{kind or 'unknown'} {candidateId}: 无回滚通道")
         return "; ".join(errors)
 
+    def _publishRollbackSignal(
+        self, gen: EvolutionGeneration, reason: str
+    ) -> None:
+        """S1：金丝雀回滚点发布 g2_regression_cluster（默认关，失败不阻断）。"""
+        try:
+            from neurova.evolution.harnessn.signal_bus import (
+                SignalEvent,
+                get_shared_signal_bus,
+                signalBusEnabled,
+            )
+
+            if not signalBusEnabled():
+                return
+            get_shared_signal_bus().publish(
+                SignalEvent(
+                    kind="g2_regression_cluster",
+                    severity="high",
+                    dedupeKey=f"rollback:{gen.generationNo}",
+                    payload={
+                        "system": "g2_regression_cluster",
+                        "reason": str(reason or "")[:300],
+                        "generationNo": gen.generationNo,
+                    },
+                )
+            )
+        except Exception as exc:  # noqa: BLE001 - 信号发布失败不阻断回滚
+            logger.debug("回滚信号发布失败: %s", exc)
+
     def _executeCanaryRollback(
         self,
         roundNo: int,
@@ -1696,6 +1724,7 @@ class GenerationOrchestrator:
         的唯一数据源，工单 004）。回滚后该世代终止，下一代以恢复后的基线为父。
         """
         self._canaryWindows.pop(int(roundNo), None)
+        self._publishRollbackSignal(gen, reason)
         snapshot = window.get("snapshot") or {}
         restoreOk = True
         if self._rsi is not None and snapshot:

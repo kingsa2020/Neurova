@@ -44,3 +44,29 @@ def testDrainLimitAndStats():
     assert len(bus.drain(limit=2)) == 2
     assert bus.stats()["drained"] == 2
     assert bus.stats()["queued"] == 1
+
+
+def testRollbackSignalConsumedAsIncident(monkeypatch):
+    from types import SimpleNamespace
+
+    from neurova.evolution.rsi.generation_orchestrator import GenerationOrchestrator
+    from neurova.evolution.rsi.orchestrator import RSIOrchestrator
+
+    monkeypatch.setenv("NEUROVA_SIGNAL_BUS_ENABLED", "1")
+    from neurova.evolution.harnessn.signal_bus import reset_shared_signal_bus
+
+    reset_shared_signal_bus()
+    publisher = object.__new__(GenerationOrchestrator)
+    publisher._publishRollbackSignal(
+        SimpleNamespace(generationNo=7), "金丝雀越界"
+    )
+
+    consumer = object.__new__(RSIOrchestrator)
+    consumer._signalIncidents = []
+    feedback = {}
+    consumer._drainSignalBusInto(feedback)
+
+    assert feedback == {}
+    assert consumer._signalIncidents[0]["kind"] == "g2_regression_cluster"
+    assert consumer._signalIncidents[0]["payload"]["generationNo"] == 7
+    reset_shared_signal_bus()

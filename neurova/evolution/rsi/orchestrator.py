@@ -460,6 +460,8 @@ class RSIOrchestrator:
         self._lastAutoImproverUpgrade: Optional[Dict[str, Any]] = None
         # P6-1：canaryWindow 自动调参最近一轮读数（phase≥4 且提议可入账）。
         self._lastL3TuningApplied: Optional[Dict[str, Any]] = None
+        # S1：从 SignalBus 消费的即时事件（有界，读面用）。
+        self._signalIncidents: List[Dict[str, Any]] = []
 
         # P1-3 世代编排器（可选挂接件）：None 时零行为变化（向后兼容旧测试）。
         # 生产装配点在 agent_wiring.wireAgentRsi；接线点为 run_iteration 建议
@@ -1893,6 +1895,16 @@ class RSIOrchestrator:
         if bus is None:
             return
         for event in bus.drain(limit=50):
+            if event.kind == "g2_regression_cluster":
+                self._signalIncidents = (
+                    self._signalIncidents + [{
+                        "kind": event.kind,
+                        "severity": event.severity,
+                        "dedupe_key": event.dedupeKey,
+                        "payload": dict(event.payload or {}),
+                    }]
+                )[-20:]
+                continue
             system = str((event.payload or {}).get("system") or event.kind)
             signals = (event.payload or {}).get("signals")
             if isinstance(signals, dict):
@@ -3154,6 +3166,7 @@ class RSIOrchestrator:
                 - l3_tuning: P6-1 canaryWindow 调参提议（只提议不入账）
                 - l3_tuning_applied: P6-1 自动调参入账读数（phase≥4）
                 - signal_bus: S1 SignalBus 读面（默认关）
+                - signal_incidents: S1 已消费即时事件（g2 回滚聚集等）
                 - rollback_history: 真实回滚留痕（工单 004 的数据源）
                 - experience_channel: 改进回流通道判据（工单 016：待审队列有界，
                   溢出丢了改进必须看得见，不得静默）
@@ -3213,6 +3226,8 @@ class RSIOrchestrator:
             "l3_tuning_applied": self._lastL3TuningApplied,
             # S1 SignalBus 读面（默认关；开时出队列/丢弃/配额计数）。
             "signal_bus": self._signalBusReadout(),
+            # S1：已消费的即时事件（如 g2 回滚聚集）。
+            "signal_incidents": list(self._signalIncidents),
             # P1-4 金丝雀观测面：开窗世代与观测进度（世代管线未挂接时 None）。
             "canary": self._canaryReadout(),
             # 负债读数（003 M3 的读侧）：只写不读的字段是 AGENTS.md §2 点名的断点。
