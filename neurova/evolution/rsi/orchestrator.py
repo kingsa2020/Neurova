@@ -1132,6 +1132,7 @@ class RSIOrchestrator:
         # S1 SignalBus（默认关）：先并入上一轮挂起事件，再把本轮高严重度信号入队。
         self._drainSignalBusInto(feedback_signals)
         self._publishHighSeverityToSignalBus(feedback_signals)
+        self._publishErrorReflections()
 
         # 2. 分析收敛状态
         convergence = self.convergence_analyzer.analyze_convergence()
@@ -1895,7 +1896,7 @@ class RSIOrchestrator:
         if bus is None:
             return
         for event in bus.drain(limit=50):
-            if event.kind == "g2_regression_cluster":
+            if event.kind in ("g2_regression_cluster", "error_reflection"):
                 self._signalIncidents = (
                     self._signalIncidents + [{
                         "kind": event.kind,
@@ -1936,6 +1937,43 @@ class RSIOrchestrator:
                     payload={"system": system, "signals": signals},
                 )
             )
+
+    def _publishErrorReflections(self) -> None:
+        """S1：把 validated error 反思发布为即时信号（默认关）。"""
+        bus = self._signalBusInstance()
+        if bus is None:
+            return
+        growth = getattr(self, "growth_log_manager", None)
+        if growth is None or not hasattr(growth, "read_logs"):
+            return
+        try:
+            from neurova.cognitive_layers.meta_cognition_layer.growth_log import (
+                ReflectionLogStatus,
+                ReflectionType,
+            )
+            from neurova.evolution.harnessn.signal_bus import SignalEvent
+
+            entries = growth.read_logs(
+                type=ReflectionType.ERROR,
+                status=ReflectionLogStatus.VALIDATED,
+                limit=5,
+            )
+            for entry in entries or []:
+                bus.publish(
+                    SignalEvent(
+                        kind="error_reflection",
+                        severity="high",
+                        dedupeKey=f"error_reflection:{entry.id}",
+                        payload={
+                            "system": "error_reflection",
+                            "reflection_id": entry.id,
+                            "title": str(entry.title or "")[:200],
+                            "content": str(entry.content or "")[:300],
+                        },
+                    )
+                )
+        except Exception as exc:  # noqa: BLE001 - 信号读取失败不阻断迭代
+            logger.debug("error 反思发布失败: %s", exc)
 
     def _signalBusReadout(self) -> Optional[Dict[str, Any]]:
         bus = self._signalBusInstance()

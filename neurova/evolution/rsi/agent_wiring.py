@@ -162,6 +162,14 @@ def wireAgentRsi(agent) -> None:
             label,
         )
 
+    # S1 error_reflection 源：成长日志（validated error 反思）挂到 RSI。
+    try:
+        growth = getattr(agent, "growth_log_manager", None)
+        if growth is not None and getattr(agent, "rsi_orchestrator", None) is not None:
+            agent.rsi_orchestrator.growth_log_manager = growth
+    except Exception as exc:  # noqa: BLE001 - 信号源缺席不阻断装配
+        logger.warning("Agent %s: growth log 挂接失败: %s", label, exc)
+
     # P5-2 periodic 兜底（默认关：NEUROVA_RSI_PERIODIC_SECONDS 未配置即跳过）。
     try:
         wirePeriodicRsi(

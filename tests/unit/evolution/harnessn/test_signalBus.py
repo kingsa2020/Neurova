@@ -70,3 +70,30 @@ def testRollbackSignalConsumedAsIncident(monkeypatch):
     assert consumer._signalIncidents[0]["kind"] == "g2_regression_cluster"
     assert consumer._signalIncidents[0]["payload"]["generationNo"] == 7
     reset_shared_signal_bus()
+
+
+def testErrorReflectionPublishedAndConsumed(monkeypatch):
+    from types import SimpleNamespace
+
+    from neurova.evolution.rsi.orchestrator import RSIOrchestrator
+
+    monkeypatch.setenv("NEUROVA_SIGNAL_BUS_ENABLED", "1")
+    from neurova.evolution.harnessn.signal_bus import reset_shared_signal_bus
+
+    reset_shared_signal_bus()
+
+    class _Growth:
+        def read_logs(self, *, type=None, status=None, limit=50):
+            return [SimpleNamespace(id="e1", title="错误反思", content="失败原因")]
+
+    rsi = object.__new__(RSIOrchestrator)
+    rsi.growth_log_manager = _Growth()
+    rsi._signalIncidents = []
+    rsi._publishErrorReflections()
+
+    feedback = {}
+    rsi._drainSignalBusInto(feedback)
+    assert feedback == {}
+    assert rsi._signalIncidents[0]["kind"] == "error_reflection"
+    assert rsi._signalIncidents[0]["payload"]["reflection_id"] == "e1"
+    reset_shared_signal_bus()
