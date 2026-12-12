@@ -11,9 +11,29 @@ import asyncio
 import json
 import os
 import tempfile
+import threading
 import unittest
+from collections import OrderedDict
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
+
+
+@contextmanager
+def _turnCall(callId: str):
+    """绑定本轮请求级 call ID（生产由 loops/base.py 在工具 worker 起点写入）。
+
+    `ToolExecutor.execute()` 现在先把调用写进工具账本；没有 call ID 时账本
+    结构化拒绝，工具根本不会执行。这些用例直接调 `execute()`，必须按生产
+    边界补上这一格。
+    """
+    from neurova.core.turn_context import set_turn_tool_call_id
+
+    set_turn_tool_call_id(callId)
+    try:
+        yield
+    finally:
+        set_turn_tool_call_id(None)
 
 
 def _tool(name, desc="d"):
@@ -22,6 +42,22 @@ def _tool(name, desc="d"):
         "function": {"name": name, "description": desc,
                      "parameters": {"type": "object", "properties": {}, "required": []}},
     }
+
+
+def _partialToolExecutor():
+    """半构造 ToolExecutor：补齐 __init__ 唯一创建的最小状态（U11 重试账）。
+
+    这些用例只验控制工具解包/授权短路，不走完整装配；`object.__new__`
+    跳过 `__init__` 时，`_retryLedger` 与 `_retryLedgerLock` 也必须按
+    `ToolExecutor.__init__` 同形补上——否则 `execute()` 入口闸即崩，
+    被测行为根本到不了。
+    """
+    from neurova.tool_executor import ToolExecutor
+
+    executor = object.__new__(ToolExecutor)
+    executor._retryLedger = OrderedDict()
+    executor._retryLedgerLock = threading.RLock()
+    return executor
 
 
 class TestA6ToolSearch(unittest.TestCase):
@@ -58,10 +94,9 @@ class TestA6ToolSearch(unittest.TestCase):
 
     def test_executor_intercepts_control_tools(self):
         """tool_call 解包真实执行；tool_search 读目录；目录外工具拒绝。"""
-        from neurova.tool_executor import ToolExecutor
         from neurova.context import tool_search as ts
 
-        executor = object.__new__(ToolExecutor)
+        executor = _partialToolExecutor()
         calls = []
 
         async def _fake_single(name, params, skip_governance=False):
@@ -70,7 +105,7 @@ class TestA6ToolSearch(unittest.TestCase):
 
         executor._execute_single_tool = _fake_single
 
-        with patch.object(ts, "_ACTIVE_CATALOG", [
+        with _turnCall("test-a6-toolcall"), patch.object(ts, "_ACTIVE_CATALOG", [
             {"name": "mcp.s1.op", "description": "d", "schema": _tool("mcp.s1.op"), "params_text": ""}
         ]):
             out = asyncio.run(executor.execute("tool_call", {"name": "mcp.s1.op", "arguments": {"a": 1}}))
@@ -181,9 +216,7 @@ class TestE3McpGrants(unittest.TestCase):
 
     def test_executor_grant_short_circuits_governance(self):
         """授权命中 → 跳过治理预检（直达执行）；未命中 → 正常预检。"""
-        from neurova.tool_executor import ToolExecutor
-
-        executor = object.__new__(ToolExecutor)
+        executor = _partialToolExecutor()
         executor._builtin_param_names = MagicMock(return_value={})
         executor._agent = MagicMock()
         executor._agent._current_user_input = ""
@@ -207,11 +240,12 @@ class TestE3McpGrants(unittest.TestCase):
                 store = mcp_grants.get_tool_grant_store()
                 store.mint_grant("s1", "op", approved_by="u")
 
-                out = asyncio.run(executor.execute("mcp.s1.op", {}))
-                self.assertEqual(out.get("ok"), True)
+                with _turnCall("test-e3-grant"):
+                    out = asyncio.run(executor.execute("mcp.s1.op", {}))
+                    self.assertEqual(out.get("ok"), True)
 
-                out2 = asyncio.run(executor.execute("mcp.s2.other", {}))
-                self.assertIn("pending_approval", out2)
+                    out2 = asyncio.run(executor.execute("mcp.s2.other", {}))
+                    self.assertIn("pending_approval", out2)
 
     def test_approve_endpoint_mints_grant(self):
         """审批 approve + remember + MCP 工具 → 铸造授权。"""
