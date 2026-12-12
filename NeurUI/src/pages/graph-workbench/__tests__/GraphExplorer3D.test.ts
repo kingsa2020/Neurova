@@ -357,6 +357,9 @@ describe('GraphExplorer3D 螺旋星系布局', () => {
     const hoveredStar = g._nodeThreeObjectCb?.({ id: 'n1', name: 'Alpha', type: 'concept' }).children[0]
     const normalStar = g._nodeThreeObjectCb?.({ id: 'n2', name: 'Beta', type: 'person' }).children[0]
     expect(hoveredStar.scale.x).toBeGreaterThan(normalStar.scale.x)
+    // hover 节点的连接线亮金，其他边保持橙色
+    expect(g._linkColorCb?.({ source: 'n1', target: 'n2' })).toBe('#ffd166')
+    expect(g._linkColorCb?.({ source: 'n2', target: 'n3' })).toBe('#ff8a00')
     // 选中后非关联子图降透明（n1 选中，n2 邻居，n3 无关）
     g._onNodeClickCb?.({ id: 'n1', name: 'Alpha' })
     const selectedStar = g._nodeThreeObjectCb?.({ id: 'n1', name: 'Alpha', type: 'concept' }).children[0]

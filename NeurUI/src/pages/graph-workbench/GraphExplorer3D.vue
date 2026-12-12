@@ -936,8 +936,9 @@ const _createGraph = async () => {
         .linkColor((link: any) => {
           const sid = typeof link.source === 'object' ? link.source?.id : link.source
           const tid = typeof link.target === 'object' ? link.target?.id : link.target
-          // 选中节点的关联边亮金；其余边保持橙色光纤，绝不降成近黑色
-          return sid === currentNodeId.value || tid === currentNodeId.value
+          // hover 优先于选中：悬停节点的连接线亮金，离开后回落到选中态
+          const focusId = hoveredNodeId.value || currentNodeId.value
+          return sid === focusId || tid === focusId
             ? LINK_HIGHLIGHT
             : LINK_BASE
         })
