@@ -97,3 +97,31 @@ def testErrorReflectionPublishedAndConsumed(monkeypatch):
     assert rsi._signalIncidents[0]["kind"] == "error_reflection"
     assert rsi._signalIncidents[0]["payload"]["reflection_id"] == "e1"
     reset_shared_signal_bus()
+
+
+def testHumanTakeoverConsumedAsIncident(monkeypatch):
+    from neurova.evolution.rsi.orchestrator import RSIOrchestrator
+
+    monkeypatch.setenv("NEUROVA_SIGNAL_BUS_ENABLED", "1")
+    from neurova.evolution.harnessn.signal_bus import (
+        SignalEvent,
+        get_shared_signal_bus,
+        reset_shared_signal_bus,
+    )
+
+    reset_shared_signal_bus()
+    get_shared_signal_bus().publish(
+        SignalEvent(
+            kind="human_takeover",
+            severity="high",
+            dedupeKey="human_takeover:s1",
+            payload={"system": "human_takeover", "session_id": "s1"},
+        )
+    )
+    consumer = object.__new__(RSIOrchestrator)
+    consumer._signalIncidents = []
+    feedback = {}
+    consumer._drainSignalBusInto(feedback)
+    assert feedback == {}
+    assert consumer._signalIncidents[0]["kind"] == "human_takeover"
+    reset_shared_signal_bus()

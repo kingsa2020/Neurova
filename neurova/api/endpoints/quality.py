@@ -7,9 +7,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from neurova.api.auth import get_current_user_or_service
+from neurova.core.logger import get_logger
 from neurova.quality import get_quality_store
 
 router = APIRouter()
+logger = get_logger(__name__)
 
 
 class TurnOutcomeRequest(BaseModel):
@@ -61,6 +63,39 @@ async def record_quality_event(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    # S1：人工接管事件发布为即时信号（默认关；失败不阻断写入）。
+    try:
+        from neurova.evolution.harnessn.signal_bus import (
+            SignalEvent,
+            get_shared_signal_bus,
+            signalBusEnabled,
+        )
+
+        if signalBusEnabled():
+            eventId = str(
+                (event or {}).get("event_id") or (event or {}).get("id") or ""
+            )
+            get_shared_signal_bus().publish(
+                SignalEvent(
+                    kind="human_takeover",
+                    severity="high",
+                    dedupeKey=(
+                        f"human_takeover:{body.session_id}:{body.source}:"
+                        f"{body.source_event_id or eventId}"
+                    ),
+                    payload={
+                        "system": "human_takeover",
+                        "event_type": body.event_type,
+                        "session_id": body.session_id,
+                        "agent_id": body.agent_id,
+                        "channel": body.channel,
+                        "reason_code": body.reason_code,
+                    },
+                    tenantId=str(current_user.get("tenant_id") or ""),
+                )
+            )
+    except Exception as exc:  # noqa: BLE001 - 信号发布失败不阻断质量事件写入
+        logger.debug("human_takeover 信号发布失败: %s", exc)
     return {"code": 0, "message": "ok", "data": event}
 
 

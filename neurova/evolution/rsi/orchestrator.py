@@ -1896,7 +1896,11 @@ class RSIOrchestrator:
         if bus is None:
             return
         for event in bus.drain(limit=50):
-            if event.kind in ("g2_regression_cluster", "error_reflection"):
+            if event.kind in (
+                "g2_regression_cluster",
+                "error_reflection",
+                "human_takeover",
+            ):
                 self._signalIncidents = (
                     self._signalIncidents + [{
                         "kind": event.kind,
