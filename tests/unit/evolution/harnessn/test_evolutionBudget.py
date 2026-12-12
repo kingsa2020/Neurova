@@ -36,10 +36,13 @@ def testPersistenceAndReadout(tmp_path):
     path = tmp_path / "budget.json"
     gate = EvolutionBudgetGate(path=path, maxDailyTokens=100)
     gate.recordGeneration(tokens=30, wallMs=500)
+    gate.recordBlock("并发世代预算已满")
 
     reread = EvolutionBudgetGate(path=path, maxDailyTokens=100)
     readout = reread.readout()
     assert readout["tokens"] == 30
     assert readout["wall_ms"] == 500
+    assert readout["blocked"] == 1
+    assert readout["blocked_by"] == {"budget_gate": 1}
     assert readout["configured"] is True
     assert readout["max_daily_tokens"] == 100

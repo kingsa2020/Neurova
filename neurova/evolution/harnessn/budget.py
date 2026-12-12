@@ -71,6 +71,8 @@ class EvolutionBudgetGate:
     _day: str = field(default_factory=_today)
     _tokens: int = 0
     _wallMs: int = 0
+    _blocked: int = 0
+    _blockedBy: Dict[str, int] = field(default_factory=dict)
     _lock: threading.RLock = field(default_factory=threading.RLock)
 
     def __post_init__(self) -> None:
@@ -89,6 +91,11 @@ class EvolutionBudgetGate:
             return  # 跨日归零：旧日消耗不拖新日
         self._tokens = max(0, int(raw.get("tokens") or 0))
         self._wallMs = max(0, int(raw.get("wall_ms") or 0))
+        self._blocked = max(0, int(raw.get("blocked") or 0))
+        self._blockedBy = {
+            str(key): int(value)
+            for key, value in (raw.get("blocked_by") or {}).items()
+        }
 
     def _persist(self) -> None:
         if self.path is None:
@@ -102,6 +109,8 @@ class EvolutionBudgetGate:
                         "day": self._day,
                         "tokens": self._tokens,
                         "wall_ms": self._wallMs,
+                        "blocked": self._blocked,
+                        "blocked_by": dict(self._blockedBy),
                     },
                     ensure_ascii=False,
                 ),
@@ -152,6 +161,20 @@ class EvolutionBudgetGate:
             if self.configured():
                 self._persist()
 
+    def recordBlock(self, reason: str, *, kind: str = "budget_gate") -> None:
+        """记录一次开代预算拒绝（按日累计；供 P6-1 调参证据）。"""
+        with self._lock:
+            if self._day != _today():
+                self._day = _today()
+                self._tokens = 0
+                self._wallMs = 0
+                self._blocked = 0
+                self._blockedBy = {}
+            self._blocked += 1
+            key = str(kind or "budget_gate")
+            self._blockedBy[key] = int(self._blockedBy.get(key, 0)) + 1
+            self._persist()
+
     def readout(self) -> Dict[str, Any]:
         with self._lock:
             return {
@@ -159,6 +182,8 @@ class EvolutionBudgetGate:
                 "day": self._day,
                 "tokens": self._tokens,
                 "wall_ms": self._wallMs,
+                "blocked": self._blocked,
+                "blocked_by": dict(self._blockedBy),
                 "max_concurrent": self.maxConcurrent,
                 "max_daily_tokens": self.maxDailyTokens,
                 "max_daily_wall_ms": self.maxDailyWallMs,

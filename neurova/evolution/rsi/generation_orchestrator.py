@@ -501,6 +501,12 @@ class GenerationOrchestrator:
     def _recordBudgetBlock(self, roundNo: int, reason: str) -> None:
         self._budgetBlock = {"blocked": True, "round": int(roundNo), "reason": reason}
         self.lastPipelineError = f"round {roundNo} budget: {reason}"
+        try:
+            from neurova.evolution.harnessn.budget import get_shared_budget_gate
+
+            get_shared_budget_gate().recordBlock(reason)
+        except Exception as exc:  # noqa: BLE001 - 计数失败不阻断拒绝
+            logger.debug("预算拒绝计数失败: %s", exc)
         logger.warning("演化预算门拒绝开代（round=%s）：%s", roundNo, reason)
 
     def onRoundProposals(
