@@ -1127,6 +1127,9 @@ class RSIOrchestrator:
         """迭代主体（调用方必须已持单飞锁与配额放行）。"""
         # 1. 收集反馈信号
         feedback_signals = self.collect_feedback_signals()
+        # S1 SignalBus（默认关）：先并入上一轮挂起事件，再把本轮高严重度信号入队。
+        self._drainSignalBusInto(feedback_signals)
+        self._publishHighSeverityToSignalBus(feedback_signals)
 
         # 2. 分析收敛状态
         convergence = self.convergence_analyzer.analyze_convergence()
@@ -1872,6 +1875,65 @@ class RSIOrchestrator:
             logger.debug("细筛密封档校验失败: %s", e)
             return {"state": "unevidenced", "score": None, "baseline": None,
                     "regressions": [], "reason": str(e)}
+
+    def _signalBusInstance(self):
+        try:
+            from neurova.evolution.harnessn.signal_bus import (
+                get_shared_signal_bus,
+                signalBusEnabled,
+            )
+
+            return get_shared_signal_bus() if signalBusEnabled() else None
+        except Exception as exc:  # noqa: BLE001 - 总线不可用不阻断迭代
+            logger.debug("SignalBus 不可用: %s", exc)
+            return None
+
+    def _drainSignalBusInto(self, feedback_signals: Dict[str, Any]) -> None:
+        bus = self._signalBusInstance()
+        if bus is None:
+            return
+        for event in bus.drain(limit=50):
+            system = str((event.payload or {}).get("system") or event.kind)
+            signals = (event.payload or {}).get("signals")
+            if isinstance(signals, dict):
+                feedback_signals.setdefault(system, signals)
+
+    def _publishHighSeverityToSignalBus(
+        self, feedback_signals: Dict[str, Any]
+    ) -> None:
+        bus = self._signalBusInstance()
+        if bus is None:
+            return
+        from neurova.evolution.harnessn.signals import (
+            SEVERITY_HIGH,
+            classifySignal,
+        )
+        from neurova.evolution.harnessn.signal_bus import SignalEvent
+
+        for system, signals in (feedback_signals or {}).items():
+            if not isinstance(signals, dict):
+                continue
+            classification = classifySignal(signals)
+            if classification.get("severity") != SEVERITY_HIGH:
+                continue
+            bus.publish(
+                SignalEvent(
+                    kind="feedback_high",
+                    severity="high",
+                    dedupeKey=f"{system}:{classification.get('reason')}",
+                    payload={"system": system, "signals": signals},
+                )
+            )
+
+    def _signalBusReadout(self) -> Optional[Dict[str, Any]]:
+        bus = self._signalBusInstance()
+        if bus is None:
+            return None
+        try:
+            return bus.stats()
+        except Exception as exc:  # noqa: BLE001 - 读面失败不阻断状态面
+            logger.debug("SignalBus 读面失败: %s", exc)
+            return None
 
     def _extract_performance(self, signals: Dict[str, Any]) -> Optional[float]:
         """从反馈信号中提取性能指标（单源在 harnessn.signals.extractPerformance）。"""
@@ -3091,6 +3153,7 @@ class RSIOrchestrator:
                 - l3_registry: P6-1 L3 自演化对象只读索引
                 - l3_tuning: P6-1 canaryWindow 调参提议（只提议不入账）
                 - l3_tuning_applied: P6-1 自动调参入账读数（phase≥4）
+                - signal_bus: S1 SignalBus 读面（默认关）
                 - rollback_history: 真实回滚留痕（工单 004 的数据源）
                 - experience_channel: 改进回流通道判据（工单 016：待审队列有界，
                   溢出丢了改进必须看得见，不得静默）
@@ -3148,6 +3211,8 @@ class RSIOrchestrator:
             "l3_tuning": self._l3TuningProposal(),
             # P6-1：canaryWindow 自动调参最近一轮入账读数（phase≥4）。
             "l3_tuning_applied": self._lastL3TuningApplied,
+            # S1 SignalBus 读面（默认关；开时出队列/丢弃/配额计数）。
+            "signal_bus": self._signalBusReadout(),
             # P1-4 金丝雀观测面：开窗世代与观测进度（世代管线未挂接时 None）。
             "canary": self._canaryReadout(),
             # 负债读数（003 M3 的读侧）：只写不读的字段是 AGENTS.md §2 点名的断点。
