@@ -9,12 +9,14 @@ from neurova.evolution.harnessn.composite_gain import compositeGainReadout
 from neurova.evolution.rsi.gate_verdict import GateVerdict
 
 
-def _gen(status: str, overall: str = "passed", retried: bool = False):
+def _gen(status: str, overall: str = "passed", retried: bool = False, telemetry=None):
     verdicts = {"overall": GateVerdict.passed("ok") if overall == "passed"
                 else GateVerdict.failed("bad")}
     if retried:
         verdicts["overall.preNarrow"] = GateVerdict.failed("first try failed")
-    return SimpleNamespace(status=status, verdicts=verdicts)
+    return SimpleNamespace(
+        status=status, verdicts=verdicts, telemetry=dict(telemetry or {})
+    )
 
 
 def testCompositeGainAggregatesAvailableMetrics():
@@ -53,3 +55,30 @@ def testCompositeGainHonestWhenNoEvidence():
         assert readout[name]["value"] is None
     assert readout["unit_budget_gain"]["state"] == "unmeasured"
     assert readout["composite_baseline"]["state"] == "unmeasured"
+
+
+def testUnitBudgetGainUsesGenerationTelemetry():
+    readout = compositeGainReadout(
+        generations=[
+            _gen(
+                "deployed",
+                telemetry={
+                    "tokenDelta": 1000,
+                    "gain": 0.2,
+                    "gainEvidenced": True,
+                },
+            ),
+            _gen(
+                "deployed",
+                telemetry={
+                    "tokenDelta": 1000,
+                    "gain": 0.0,
+                    "gainEvidenced": False,
+                },
+            ),
+        ]
+    )
+    family = readout["unit_budget_gain"]
+    assert family["state"] == "measured"
+    assert family["value"] == 0.1  # 0.2 gain / 2k tokens
+    assert family["evidence"]["tokens"] == 2000

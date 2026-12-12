@@ -103,14 +103,40 @@ def compositeGainReadout(
         else _family(state="unmeasured", reason="无覆盖矩阵读数")
     )
 
+    budgetTokens = 0
+    budgetGain = 0.0
+    evidencedGain = 0
+    for gen in gens:
+        telemetry = getattr(gen, "telemetry", None) or {}
+        if isinstance(telemetry, dict):
+            tokens = telemetry.get("tokenDelta")
+            if isinstance(tokens, (int, float)) and tokens > 0:
+                budgetTokens += int(tokens)
+            gain_value = telemetry.get("gain")
+            if telemetry.get("gainEvidenced") and isinstance(gain_value, (int, float)):
+                budgetGain += float(gain_value)
+                evidencedGain += 1
+    if evidencedGain and budgetTokens > 0:
+        unitBudgetGain = _family(
+            state="measured",
+            value=round(budgetGain / (budgetTokens / 1000.0), 6),
+            evidence={
+                "gain": round(budgetGain, 6),
+                "tokens": budgetTokens,
+                "generations": evidencedGain,
+            },
+        )
+    else:
+        unitBudgetGain = _family(
+            state="unmeasured",
+            reason="无带增益证据且带 token 遥测的世代",
+            evidence={"budget": dict(budget or {})},
+        )
+
     return {
         "candidate_survival": survivalFamily,
         "gate_first_pass": firstPassFamily,
-        "unit_budget_gain": _family(
-            state="unmeasured",
-            reason="世代账本不存逐代增益/成本；单位预算增益由 ROI 读面呈报",
-            evidence={"budget": dict(budget or {})},
-        ),
+        "unit_budget_gain": unitBudgetGain,
         "improver_gamma": gammaFamily,
         "evolution_coverage": coverageFamily,
         "composite_baseline": _family(

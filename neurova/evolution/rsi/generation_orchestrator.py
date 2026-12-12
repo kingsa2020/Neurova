@@ -1173,6 +1173,19 @@ class GenerationOrchestrator:
         gen = self.generationForRound(roundNo)
         if gen is None:
             return None
+        # P6-3 前置：把本代实测增益与“是否量出”写进遥测（单位预算增益分子）。
+        gain = outcome.get("gain")
+        if isinstance(gain, (int, float)):
+            try:
+                self._ledger.recordGenerationTelemetry(
+                    gen.generationNo,
+                    {
+                        "gain": float(gain),
+                        "gainEvidenced": bool(outcome.get("gain_evidenced")),
+                    },
+                )
+            except Exception as exc:  # noqa: BLE001 - 遥测失败不阻断结算
+                logger.debug("世代增益遥测入账失败: %s", exc)
         # A2 实测回写：结算即对账——本轮实测读数（gain/rolled_back/可选逐任务
         # 前后分）注记回每条 change 的 observedOutcome。任何状态可注（对账
         # 完整性），先注记再落状态分支，两相不扰。
