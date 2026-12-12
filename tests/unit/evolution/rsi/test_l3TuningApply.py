@@ -55,7 +55,7 @@ def testApplyRegistersNewPolicyVersion(monkeypatch):
 
 def testApplyRejectsWhenNoProposal():
     orch = _orch()
-    with pytest.raises(ValueError, match="无 L3 调参候选"):
+    with pytest.raises(ValueError, match="无 canaryWindow 调参候选"):
         orch.applyL3Tuning(approved_by="admin1")
 
 
@@ -82,3 +82,26 @@ def testAutoApplyAtPhaseFourUsesAutoApprover(monkeypatch):
     out = orch.autoApplyL3Tuning()
     assert out["applied"] is True
     assert called == [{"approved_by": "auto:rsi:phase4"}]
+
+
+def testApplyBudgetFieldRegisters(tkey=0):
+    orch = _orch()
+    orch.l3TuningProposal = lambda: {
+        "state": "no_change",
+        "budget": [
+            {
+                "field": "maxTokensPerGeneration",
+                "state": "proposed",
+                "current": 100000,
+                "proposed": 200000,
+            }
+        ],
+    }
+    result = orch.applyL3Tuning(
+        approved_by="admin1", field="maxTokensPerGeneration"
+    )
+    assert result["newVersion"] == "P_0+l3t200000"
+    latest = get_shared_policy_ledger().latest()
+    policy = EvolutionPolicy.fromDict(latest["policy"])
+    assert policy.maxTokensPerGeneration == 200000
+    assert policy.canaryWindow == 300

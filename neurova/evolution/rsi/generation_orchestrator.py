@@ -414,8 +414,10 @@ class GenerationOrchestrator:
         proposal["budget"] = proposeBudgetTuning(policy, generations)
         return proposal
 
-    def applyL3Tuning(self, *, approved_by: str) -> Dict[str, Any]:
-        """把 canaryWindow 提议作为新策略版本入账（人工批准通道）。"""
+    def applyL3Tuning(
+        self, *, approved_by: str, field: str = "canaryWindow"
+    ) -> Dict[str, Any]:
+        """把 L3 提议作为新策略版本入账（人工批准通道，单字段）。"""
         if not str(approved_by or "").strip():
             raise ValueError("approved_by 必填——无人署名的 L3 调参不许入账")
         from neurova.evolution.rsi.policy import (
@@ -432,32 +434,51 @@ class GenerationOrchestrator:
         )
         baseVersion = str(latest["version"]) if latest is not None else "P_0"
         proposal = self.l3TuningProposal()
-        if proposal.get("state") != "proposed":
-            raise ValueError(
-                f"无 L3 调参候选（state={proposal.get('state')}）："
-                f"{proposal.get('reason')}"
+        if field == "canaryWindow":
+            item = proposal
+        else:
+            item = next(
+                (
+                    candidate
+                    for candidate in (proposal.get("budget") or [])
+                    if candidate.get("field") == field
+                ),
+                None,
             )
-        proposed = int(proposal["proposed"])
-        newPolicy = EvolutionPolicy(
-            sourceWeights=policy.sourceWeights,
-            maxTokensPerGeneration=policy.maxTokensPerGeneration,
-            maxWallMs=policy.maxWallMs,
-            shadowConcurrency=policy.shadowConcurrency,
-            canaryWindow=proposed,
-            gateThresholds=policy.gateThresholds,
-        )
-        version = f"{baseVersion}+l3c{proposed}"
+        if item is None or item.get("state") != "proposed":
+            raise ValueError(
+                f"无 {field} 调参候选（state={(item or {}).get('state')}）："
+                f"{(item or {}).get('reason')}"
+            )
+        proposed = int(item["proposed"])
+        current = int(item.get("current") or 0)
+        overrides = {
+            "sourceWeights": policy.sourceWeights,
+            "maxTokensPerGeneration": policy.maxTokensPerGeneration,
+            "maxWallMs": policy.maxWallMs,
+            "shadowConcurrency": policy.shadowConcurrency,
+            "canaryWindow": policy.canaryWindow,
+            "gateThresholds": policy.gateThresholds,
+        }
+        overrides[field] = proposed
+        newPolicy = EvolutionPolicy(**overrides)
+        suffix = {
+            "canaryWindow": "c",
+            "maxTokensPerGeneration": "t",
+            "maxWallMs": "w",
+        }[field]
+        version = f"{baseVersion}+l3{suffix}{proposed}"
         ledger.register(
             version,
-            f"L3 canaryWindow {policy.canaryWindow}->{proposed}（{approved_by}）",
+            f"L3 {field} {current}->{proposed}（{approved_by}）",
             newPolicy,
         )
         result = {
             "applied": True,
             "baseVersion": baseVersion,
             "newVersion": version,
-            "field": "canaryWindow",
-            "current": int(policy.canaryWindow or 0),
+            "field": field,
+            "current": current,
             "proposed": proposed,
             "approved_by": str(approved_by),
         }

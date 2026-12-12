@@ -646,6 +646,39 @@ async def approve_improver_upgrade(
     return {"code": 0, "data": result}
 
 
+class RsiL3TuningApplyRequest(BaseModel):
+    """L3 调参人工应用（canaryWindow / 预算字段单字段入账）。"""
+
+    field: Literal[
+        "canaryWindow", "maxTokensPerGeneration", "maxWallMs"
+    ] = "canaryWindow"
+    approved_by: str = Field(..., min_length=1, description="批准者（人工审批留痕）")
+
+
+@router.post("/rsi/l3-tuning/apply")
+async def apply_rsi_l3_tuning(
+    body: RsiL3TuningApplyRequest,
+    agent_id: Optional[str] = None,
+    _admin: Any = Depends(_governance_admin_dep),
+):
+    """把 `/rsi/status.l3_tuning` 的 proposed 项写成新策略版本（人工批准）。
+
+    只接受 state=proposed 的字段；越界由 EvolutionPolicy 构造期拒绝（409）；
+    回滚=回退上一策略版本。预算字段不接自动档。
+    """
+    rsi = _requireRsiOrchestrator(agent_id)
+    genOrchestrator = getattr(rsi, "generationOrchestrator", None)
+    if genOrchestrator is None:
+        raise _generationPipelineNotAssembled(agent_id)
+    try:
+        result = genOrchestrator.applyL3Tuning(
+            approved_by=body.approved_by, field=body.field
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    return {"code": 0, "data": result}
+
+
 class RsiApplyOptimizationsRequest(BaseModel):
     """参数优化人工批准应用（R1：phase 1 手动档的应用入口）"""
 
