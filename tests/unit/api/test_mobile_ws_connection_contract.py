@@ -9,6 +9,7 @@ G4 的 describeForClients 此前零消费点（断点）——三端只能手抄
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 from fastapi import FastAPI
@@ -26,6 +27,8 @@ def wsClient():
     mobile_ep._ws_connections.clear()
     mobile_ep._pairing_codes[PAIRING_CODE] = {
         "status": "confirmed", "user_id": OWNER, "pairing_id": "pair-contract-1",
+        "created_at": time.time(),
+        "expires_at": time.time() + 300,
     }
     app = FastAPI()
     app.include_router(mobile_ep.router, prefix="/api/v1/mobile")

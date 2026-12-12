@@ -317,6 +317,11 @@ class TestConcurrentSendRejected:
         await _eventually(lambda: agent.sent_count >= 3)
         agent.release.set()
         await _eventually(lambda: agent.sent_count >= 4)
+        # 排队位/让位心跳可能插在 chunk 与收尾之间：必须等第二条 chat:done
+        # 真正上墙再放行断连，否则 WebSocketDisconnect 会先取消在流任务。
+        await _eventually(
+            lambda: [m.get("type") for m in ws.sent].count("chat:done") == 2
+        )
 
         ev2.set()
         await asyncio.wait_for(runner, timeout=5)

@@ -25,6 +25,12 @@
       "date": "2026-12-11",
       "description": "MobileConnectionManager 单例与 MAX_CONNECTIONS_PER_USER 别名迁入 mobile_pairing_connections.py；实测 2208→2130 行。",
       "lines": 2130
+    },
+    {
+      "phase": "Phase 4 设备注册/订阅处理迁出",
+      "date": "2026-12-13",
+      "description": "_scopeKeyAdmissible/_handle_device_hello/_handle_device_task/_handle_scope_change 迁入 mobile_pairing_devices.py（门面再导出保 patch 缝）；实测 2130→1999 行。",
+      "lines": 1999
     }
   ]
 }

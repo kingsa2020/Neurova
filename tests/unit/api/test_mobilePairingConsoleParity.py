@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict, List
@@ -91,6 +92,14 @@ def _freshRunStateSingletons():
         store._conn.commit()
 
 
+def _confirmedPairing() -> Dict[str, Any]:
+    """一次性配对码夹具：缺到期字段按已过期处理（fail-closed），必须带未来时刻。"""
+    return {
+        "status": "confirmed", "user_id": OWNER, "pairing_id": "pair-parity-1",
+        "created_at": time.time(), "expires_at": time.time() + 300,
+    }
+
+
 @pytest.fixture()
 def wsClient(monkeypatch):
     agentHolder: Dict[str, Any] = {}
@@ -106,10 +115,7 @@ def wsClient(monkeypatch):
 
     mobile_ep._pairing_codes.clear()
     mobile_ep._ws_connections.clear()
-    monkeypatch.setitem(
-        mobile_ep._pairing_codes, PAIRING_CODE,
-        {"status": "confirmed", "user_id": OWNER, "pairing_id": "pair-parity-1"},
-    )
+    monkeypatch.setitem(mobile_ep._pairing_codes, PAIRING_CODE, _confirmedPairing())
 
     app = FastAPI()
     app.include_router(mobile_ep.router, prefix="/api/v1/mobile")
@@ -250,6 +256,8 @@ class TestWsProxiedQueries:
         assert artifacts, events
         realId = artifacts[0]["data"]["artifact_id"]
         withClient = wsClient
+        # 配对码一次性消费：重连须模拟一次新的配对确认（同一配对身份重签）。
+        mobile_ep._pairing_codes[PAIRING_CODE] = _confirmedPairing()
         results: List[Dict[str, Any]] = []
         with withClient.websocket_connect(f"/api/v1/mobile/ws?code={PAIRING_CODE}") as ws:
             ws.send_json({"type": "artifact:get", "artifact_id": realId})

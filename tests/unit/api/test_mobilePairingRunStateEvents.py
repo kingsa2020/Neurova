@@ -101,7 +101,9 @@ def wsClient(monkeypatch):
     mobile_ep._ws_connections.clear()
     monkeypatch.setitem(
         mobile_ep._pairing_codes, PAIRING_CODE,
-        {"status": "confirmed", "user_id": OWNER, "pairing_id": "pair-1"},
+        {"status": "confirmed", "user_id": OWNER, "pairing_id": "pair-1",
+         "created_at": time.time(),
+         "expires_at": time.time() + 300},
     )
 
     app = FastAPI()

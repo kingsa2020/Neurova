@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import time
 from types import SimpleNamespace
 from typing import Any, Dict, List
 
@@ -108,7 +109,9 @@ def wsClient(monkeypatch, request):
     mobile_ep._ws_connections.clear()
     monkeypatch.setitem(
         mobile_ep._pairing_codes, PAIRING_CODE,
-        {"status": "confirmed", "user_id": OWNER, "pairing_id": "pair-tool-1"},
+        {"status": "confirmed", "user_id": OWNER, "pairing_id": "pair-tool-1",
+         "created_at": time.time(),
+         "expires_at": time.time() + 300},
     )
 
     app = FastAPI()

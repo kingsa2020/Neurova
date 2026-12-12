@@ -186,7 +186,10 @@ class TestWSSecretWeakDefault:
                 return None
             return default
 
-        with patch("neurova.api.endpoints.mobile_pairing.config.get", side_effect=mock_get):
+        with patch(
+                "neurova.api.endpoints.mobile_pairing_tokens.config.get",
+                side_effect=mock_get,
+            ):
             # 在生产环境，未配置 WS_SECRET 应 fail-fast（抛出异常）
             # 这是安全设计：宁可拒绝服务，也不使用弱密钥
             with pytest.raises(HTTPException) as exc_info:

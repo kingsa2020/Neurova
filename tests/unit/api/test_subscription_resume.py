@@ -11,6 +11,7 @@
    min_available_seq），端点 sync_resume 按决策走 replay / snapshot 两路。
 """
 import json
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -178,7 +179,9 @@ class TestMobileWsSyncResumeWiring:
         monkeypatch.setitem(
             mobile_ep._pairing_codes,
             "MOBILE-CODE-1",
-            {"status": "confirmed", "user_id": "u-drive", "pairing_id": "pair-drive"},
+            {"status": "confirmed", "user_id": "u-drive", "pairing_id": "pair-drive",
+             "created_at": time.time(),
+             "expires_at": time.time() + 300},
         )
         # 设备注册表落库面打桩：本卡只验续传决策路由，不验注册表持久化
         stubRegistry = SimpleNamespace(
