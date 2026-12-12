@@ -19,6 +19,42 @@ from neurova.core.logger import get_logger
 
 logger = get_logger(__name__)
 
+__all__ = ["wireAgentRsi", "wirePeriodicRsi"]
+
+
+def wirePeriodicRsi(rsiOrchestrator, *, agentId: str, scheduler=None) -> int:
+    """P5-2 periodic 兜底：env 配置周期时向 TaskScheduler 挂 RSI 迭代 job。
+
+    event-driven 主路径仍是 post-chat；本 job 只在低信号期补齐节奏，且
+    维护窗口外跳过。返回注册的周期秒数（0=未注册）。
+    """
+    from neurova.evolution.harnessn.cadence import (
+        inMaintenanceWindow,
+        periodicIntervalSeconds,
+    )
+
+    interval = periodicIntervalSeconds()
+    if not interval or rsiOrchestrator is None:
+        return 0
+    if scheduler is None:
+        from neurova.agent.scheduler import get_scheduler
+
+        scheduler = get_scheduler()
+
+    def _periodicTick() -> None:
+        if not inMaintenanceWindow():
+            return
+        try:
+            rsiOrchestrator.run_iteration()
+        except Exception as exc:  # noqa: BLE001 - 周期任务失败不拖垮调度器
+            logger.warning("RSI periodic 迭代失败（%s）: %s", agentId, exc)
+
+    scheduler.addSystemJob(
+        _periodicTick, f"rsi_periodic_{agentId or 'default'}", interval
+    )
+    logger.info("Agent %s: RSI periodic 兜底已挂（每 %ss）", agentId, interval)
+    return interval
+
 
 def wireAgentRsi(agent) -> None:
     """装配 agent 的 RSI 编排器并注入 evolution 单例（根因 3 的接线唯一落点）。
@@ -125,3 +161,12 @@ def wireAgentRsi(agent) -> None:
             "Agent %s: RSI 已注入到 EvolutionOrchestrator 单例, 闭环已激活",
             label,
         )
+
+    # P5-2 periodic 兜底（默认关：NEUROVA_RSI_PERIODIC_SECONDS 未配置即跳过）。
+    try:
+        wirePeriodicRsi(
+            getattr(agent, "rsi_orchestrator", None),
+            agentId=str(getattr(config, "agent_id", "") or ""),
+        )
+    except Exception as exc:  # noqa: BLE001 - 兜底调度失败不阻断 agent 构造
+        logger.warning("Agent %s: RSI periodic 兜底装配失败: %s", label, exc)

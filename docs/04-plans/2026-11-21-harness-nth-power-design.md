@@ -1,6 +1,6 @@
 # Harness^N 设计文档 —— Neurova Harness 框架的递归自进化（第二期）
 
-> 状态：P4-1/P4-2 核心、P5-1 预算门、P6-2 改进器自动换版、P6-3 复合增益读面已实施（2026-12-12）；P5 信号驱动/持续节奏与 P6-1/P6-2 的 L3 注册面待启动
+> 状态：P4-1/P4-2 核心、P5-1 预算门/信号分级、P5-2 periodic 兜底、P6-2 自动换版、P6-3 复合增益已实施（2026-12-12）；总线式实时立案、P6-1 L3 注册面待启动
 > 日期：2026-11-21（P4-1 实施记录见 §4.1）
 > 内部代号：**Harness^N**（harness 的 n 次方；代码标识符建议 `HarnessN` 类 / `harnessN` 模块，落 `neurova/evolution/harnessn/`）
 > 上游文档：[2026-11-21-recursive-self-evolution-plan.md](2026-11-21-recursive-self-evolution-plan.md)（第一期：本仓递归自进化现状的修补与优化）
@@ -162,7 +162,8 @@ Harness^N 增量层：
 - P6-3 复合增益（2026-12-12）：`harnessn/composite_gain.py` 六指标族读面——候选存活率/门禁一次通过/改进器 Γ/可演化面覆盖用现有账本与探针读数聚合；世代账本不存逐代增益成本与 G2 绝对分的两族如实 `unmeasured`（不冒充 0）。`/rsi/status` 增 `composite_gain`。
 - P6-2 改进器自动换版（2026-12-12）：phase≥4 且配对探针 Γ measured 严格为正时，迭代末尾走与人工端点同一份 `_applyApprovedImproverUpgrade`（新增 `min_gamma` 闸）自动入账；低相位/负 Γ/已在账均不动作，`/rsi/status` 增 `auto_improver_upgrade` 读数。
 - P5-1 信号分级（2026-12-12）：仓库当前**没有独立 SignalBus 实现**，现成信号源是 RSI 迭代的 `feedback_signals`；`harnessn/signals.py` 收敛严重度契约（性能<0.5 或 measurement_blind 立案，无读数不立案），升级提案沿用既有 `_escalate_to_proposer_if_needed`。真正的总线式实时立案与持续节奏（P5-2）未实施。
-- 尚缺：P5 持续节奏、P6-1 L3 自演化对象；文本臂仍无子进程影子（开代/应用双闸）。
+- P5-2 periodic 兜底（2026-12-12）：`harnessn/cadence.py` 周期/维护窗口纯函数；`wirePeriodicRsi` 在 env 配置周期（≥60s）时向 TaskScheduler 挂 RSI 迭代 job，窗口外跳过；默认关，event-driven 主路径不变。
+- 尚缺：总线式实时立案器、P6-1 L3 自演化对象；文本臂仍无子进程影子（开代/应用双闸）。
 
 ---
 
