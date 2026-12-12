@@ -30,6 +30,7 @@ vi.mock('3d-force-graph', () => {
     'linkDirectionalParticles', 'linkDirectionalParticleSpeed',
     'linkDirectionalParticleWidth', 'linkDirectionalParticleColor', 'lights',
     'linkDirectionalParticleThreeObject', 'linkDirectionalParticleOffset',
+    'linkVisibility',
   ]
   class ForceGraph3D {
     el: any
@@ -41,6 +42,7 @@ vi.mock('3d-force-graph', () => {
     _onNodeHoverCb: any
     _onBackgroundClickCb: any
     _linkColorCb: any
+    _linkVisibilityCb: any
     constructor(el: any) {
       this.el = el
       this.calls = {
@@ -60,6 +62,12 @@ vi.mock('3d-force-graph', () => {
         if (cb === undefined) return this._linkColorCb
         this._linkColorCb = cb
         ;(this.calls.linkColor ??= []).push(cb)
+        return this
+      }
+      ;(this as any).linkVisibility = (cb?: any) => {
+        if (cb === undefined) return this._linkVisibilityCb
+        this._linkVisibilityCb = cb
+        ;(this.calls.linkVisibility ??= []).push(cb)
         return this
       }
       ;(this as any).scene = () => this.sceneObj
@@ -352,8 +360,16 @@ describe('GraphExplorer3D 螺旋星系布局', () => {
     expect(g.calls.linkOpacity.at(-1)).toBeGreaterThanOrEqual(0.7)
     expect(g.calls.linkDirectionalParticles.at(-1)).toBeGreaterThan(0)
     expect(g.calls.linkDirectionalParticleWidth.at(-1)).toBeLessThanOrEqual(1)
+    // 默认不画边；悬停节点后只显示该节点关联边
+    const visibility = g.calls.linkVisibility.at(-1)
+    expect(typeof visibility).toBe('function')
+    expect(visibility({ source: 'n1', target: 'n2' })).toBe(false)
+    const visibilityCalls = g.calls.linkVisibility.length
     // 悬停节点放大星芒（不改变图数据/布局）
     g._onNodeHoverCb?.({ id: 'n1' })
+    expect(g.calls.linkVisibility.length).toBeGreaterThan(visibilityCalls)
+    expect(visibility({ source: 'n1', target: 'n2' })).toBe(true)
+    expect(visibility({ source: 'n2', target: 'n3' })).toBe(false)
     const hoveredStar = g._nodeThreeObjectCb?.({ id: 'n1', name: 'Alpha', type: 'concept' }).children[0]
     const normalStar = g._nodeThreeObjectCb?.({ id: 'n2', name: 'Beta', type: 'person' }).children[0]
     expect(hoveredStar.scale.x).toBeGreaterThan(normalStar.scale.x)

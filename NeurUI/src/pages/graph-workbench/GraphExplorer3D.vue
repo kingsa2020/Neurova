@@ -134,6 +134,7 @@ const refreshSelectionStyles = () => {
   graph.nodeThreeObject(graph.nodeThreeObject())
   try {
     graph.linkColor(graph.linkColor())
+    graph.linkVisibility(graph.linkVisibility())
   } catch {
     // 桩实现/旧库无 getter：节点已刷新，边色下次数据更新再生效
   }
@@ -931,8 +932,14 @@ const _createGraph = async () => {
             fitToView()
           }
         })
-        // ── 连接线：生物电信号 ──
-        // 暗青色基线（低透明度作底），选中节点的关联边亮琥珀
+        // ── 连接线：默认隐藏，悬停/选中节点才显示其关联边 ──
+        .linkVisibility((link: any) => {
+          const focusId = hoveredNodeId.value || currentNodeId.value
+          if (!focusId) return false
+          const sid = typeof link.source === 'object' ? link.source?.id : link.source
+          const tid = typeof link.target === 'object' ? link.target?.id : link.target
+          return sid === focusId || tid === focusId
+        })
         .linkColor((link: any) => {
           const sid = typeof link.source === 'object' ? link.source?.id : link.source
           const tid = typeof link.target === 'object' ? link.target?.id : link.target
