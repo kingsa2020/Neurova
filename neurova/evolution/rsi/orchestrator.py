@@ -2278,6 +2278,31 @@ class RSIOrchestrator:
             logger.debug("演化预算状态读面失败: %s", exc)
             return None
 
+    def _l3TuningProposal(self) -> Optional[Dict[str, Any]]:
+        """P6-1 第一片：canaryWindow 调参提议（世代管线/策略版本缺席时 None）。"""
+        generation = getattr(self, "generationOrchestrator", None)
+        if generation is None:
+            return None
+        try:
+            from neurova.evolution.harnessn.l3_tuning import (
+                proposeCanaryWindowTuning,
+            )
+            from neurova.evolution.rsi.policy_runtime import activeEvolutionPolicy
+
+            policy = activeEvolutionPolicy()
+            if policy is None:
+                return {
+                    "state": "unevidenced",
+                    "field": "canaryWindow",
+                    "reason": "无策略版本（canaryWindow 交治理默认）",
+                }
+            return proposeCanaryWindowTuning(
+                policy, generation.generationLedger().listAll()
+            )
+        except Exception as exc:  # noqa: BLE001 - 提议失败不阻断状态面
+            logger.debug("L3 调参提议失败: %s", exc)
+            return None
+
     def _l3RegistryReadout(self) -> Optional[Dict[str, Any]]:
         """P6-1 L3 自演化对象只读索引（无策略版本时 state=default）。"""
         try:
@@ -3059,6 +3084,7 @@ class RSIOrchestrator:
                 - evolution_budget: P5-1 全局演化预算（并发/token/墙钟）
                 - composite_gain: P6-3 六指标族复合增益（缺证据 unmeasured）
                 - l3_registry: P6-1 L3 自演化对象只读索引
+                - l3_tuning: P6-1 canaryWindow 调参提议（只提议不入账）
                 - rollback_history: 真实回滚留痕（工单 004 的数据源）
                 - experience_channel: 改进回流通道判据（工单 016：待审队列有界，
                   溢出丢了改进必须看得见，不得静默）
@@ -3112,6 +3138,8 @@ class RSIOrchestrator:
             "composite_gain": self._compositeGainReadout(),
             # P6-1：L3 自演化对象只读索引（变更仍走策略版本账）。
             "l3_registry": self._l3RegistryReadout(),
+            # P6-1 第一片：canaryWindow 调参提议（只提议，不入账）。
+            "l3_tuning": self._l3TuningProposal(),
             # P1-4 金丝雀观测面：开窗世代与观测进度（世代管线未挂接时 None）。
             "canary": self._canaryReadout(),
             # 负债读数（003 M3 的读侧）：只写不读的字段是 AGENTS.md §2 点名的断点。

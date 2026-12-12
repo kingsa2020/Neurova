@@ -163,6 +163,7 @@ Harness^N 增量层：
 - P6-2 改进器自动换版（2026-12-12）：phase≥4 且配对探针 Γ measured 严格为正时，迭代末尾走与人工端点同一份 `_applyApprovedImproverUpgrade`（新增 `min_gamma` 闸）自动入账；低相位/负 Γ/已在账均不动作，`/rsi/status` 增 `auto_improver_upgrade` 读数。
 - P5-1 信号分级（2026-12-12）：仓库当前**没有独立 SignalBus 实现**，现成信号源是 RSI 迭代的 `feedback_signals`；`harnessn/signals.py` 收敛严重度契约（性能<0.5 或 measurement_blind 立案，无读数不立案），升级提案沿用既有 `_escalate_to_proposer_if_needed`。真正的总线式实时立案与持续节奏（P5-2）未实施。
 - P5-2 periodic 兜底（2026-12-12）：`harnessn/cadence.py` 周期/维护窗口纯函数；`wirePeriodicRsi` 在 env 配置周期（≥60s）时向 TaskScheduler 挂 RSI 迭代 job，窗口外跳过；默认关，event-driven 主路径不变。
+- P6-1 第一片调参提议（2026-12-12）：`harnessn/l3_tuning.py` 按近 20 个终局世代回滚率提议 canaryWindow（有回滚×2、零回滚÷2，区间钳制）；`/rsi/status` 增 `l3_tuning`。**只提议不入账**，应用仍待策略版本账接线。
 - P6-1 L3 索引（2026-12-12）：`harnessn/l3_registry.py` 把策略参数登记为只读 L3 对象（区间取自 policy.py forbidden 常量），`/rsi/status` 增 `l3_registry`；变更入口仍是 EvolutionPolicy 版本账（人工/phase≥4 自动），不新开就地改写通道。逐字段自动调参未启动。
 - 尚缺：总线式实时立案器；文本臂仍无子进程影子（开代/应用双闸）。
 
