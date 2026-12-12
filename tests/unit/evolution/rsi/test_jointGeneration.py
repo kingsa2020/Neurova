@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
+
 from neurova.evolution.rsi.gate_verdict import (
     STATE_FAILED,
     STATE_PASSED,
@@ -24,6 +26,22 @@ from neurova.evolution.rsi.survival_probe import CRITERION_ORDER
 from neurova.evolution.rsi.target_registry import EvolutionTargetRegistry
 
 PATCH_TARGET = "neurova/context/rules_sections.py"
+
+
+@pytest.fixture(autouse=True)
+def _fakeSkillLibrary(monkeypatch):
+    """文本基线新鲜度现查：桩技能库当前正文 = 提案基线。"""
+
+    class _Library:
+        def get_skill_info(self, skillId):
+            return {
+                "manifest": {"config": {"context_template": "baseline body"}},
+                "version": "1.0.0",
+            }
+
+    monkeypatch.setattr(
+        "neurova.skills.library_service.agentLibrary", lambda agentId: _Library()
+    )
 
 
 class _StubShadow:
@@ -79,6 +97,7 @@ def _parameterOpt():
 def _textCandidate(candidateId="evo-1", *, skillId="demo", **evidence):
     payload = {
         "run_id": "run-1",
+        "baseline_text": "baseline body",
         "holdout_improvement": 0.25,
         "case_gate_regressions": [],
         "requires_manual_review": False,
@@ -140,6 +159,18 @@ def testTextWithoutRunEvidenceRejectsWholeGeneration():
     assert gen.status == GenerationStatus.REJECTED.value
     assert gen.verdicts["g0"].state == STATE_FAILED
     assert orch.autoApplyAllowed(2) is False
+
+
+def testStaleTextBaselineRejectsGeneration():
+    orch = _orch()
+    gen = orch.onMultiArmProposals(
+        roundNo=10,
+        feedbackSignals={},
+        optimizations=[],
+        armCandidates=[_textCandidate(baseline_text="old body")],
+    )
+    assert gen.status == GenerationStatus.REJECTED.value
+    assert gen.verdicts["g0"].state == STATE_FAILED
 
 
 def testCaseRegressionInTextRejectsGeneration():

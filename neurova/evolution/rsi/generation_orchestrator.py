@@ -121,8 +121,9 @@ RSI_PARAMETER_FAMILY_TARGET = "rsi.parameterFamily"
 _SHADOW_ROOT_PREFIX = "neurovaShadow-"
 
 #: 影子结论里属于「应用判据」的键（随 G0 计：候选连应用都落不了即没资格参评）。
-#: textApply 是 P4 文本臂的证据绑定判据（无子进程影子，见 _textEvidenceResult）。
-_APPLY_VERDICT_KEYS = ("parameterApply", "patchApply", "shadowRun", "textApply")
+#: textApply 是 P4 文本臂的证据绑定判据（无子进程影子，见 _textEvidenceResult）；
+#: textBaseline 是应用前技能正文新鲜度判据（防旧基线提案覆盖已改正文）。
+_APPLY_VERDICT_KEYS = ("parameterApply", "patchApply", "shadowRun", "textApply", "textBaseline")
 
 #: 影子结论里业务/回归判据的键（businessCriteria 回调产出，G2/G3 数据源）。
 _BUSINESS_VERDICT_KEY = "g2Business"
@@ -1777,6 +1778,9 @@ class GenerationOrchestrator:
             verdicts["textApply"] = GateVerdict.failed(
                 "文本提案缺评测 run 证据（run_id 为空），不接纳进联合世代"
             )
+        verdicts["textBaseline"] = self._textBaselineVerdict(
+            arm, str(evidence.get("baseline_text") or "")
+        )
         improvement = evidence.get("holdout_improvement")
         if improvement is None:
             improvement = evidence.get("heldout_improvement")
@@ -1812,6 +1816,41 @@ class GenerationOrchestrator:
             durationMs=0,
             dataRoot="",
             workspace="evidence",
+        )
+
+    def _textBaselineVerdict(
+        self, arm: ArmChange, baseline: str
+    ) -> GateVerdict:
+        """文本臂应用前新鲜度：提案基线必须仍等于当前技能正文。
+
+        文本臂没有子进程影子，联合世代至少要在开代时现查一次；应用时
+        ``SkillEvolutionService._baselineChanged`` 还会再查一次（双闸）。
+        """
+        skillId = str(arm.payload.get("skillId") or "")
+        if not baseline:
+            return GateVerdict.unevidenced(
+                "文本提案未携带基线正文，无法校验新鲜度"
+            )
+        if not skillId:
+            return GateVerdict.failed("文本提案缺 skillId")
+        agentId = str(getattr(self._rsi, "agent_id", "") or "")
+        try:
+            from neurova.skills.library_service import agentLibrary
+
+            info = agentLibrary(agentId).get_skill_info(skillId)
+        except Exception as exc:  # noqa: BLE001 - 技能库不可读按无证据
+            return GateVerdict.unevidenced(f"技能库不可读: {exc}")
+        if not info:
+            return GateVerdict.failed(f"技能不存在: {skillId}")
+        config = (info.get("manifest") or {}).get("config") or {}
+        current = str(config.get("context_template") or "")
+        if current == baseline:
+            return GateVerdict.passed(
+                "提案基线仍等于当前技能正文",
+                evidence={"skill_id": skillId},
+            )
+        return GateVerdict.failed(
+            "基线已变化：提案产出后技能正文被改过，拒绝打包"
         )
 
     def _parentNo(self) -> Optional[int]:

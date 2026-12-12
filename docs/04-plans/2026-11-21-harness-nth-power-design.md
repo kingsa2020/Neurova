@@ -158,7 +158,7 @@ Harness^N 增量层：
 - P4-2 前置（2026-12-12）：`harnessn/capability.py` 执行体能力画像台账（Laplace 存活率、原子落盘、有界）；external 提案 lineage 增 `executor_id`，`autoApplyArms` 按画像分排序同源候选并在应用后回写结局，`/rsi/status` 增 `executor_capability` 只读面。画像只影响排序/派活权重，不自动淘汰执行体。
 - P4-2（2026-12-12）：并行执行体复用既有 `dispatchTeam` 多路 spawn（**不另造第二套并行编排**），外部成员按名册逐路派生、候选走既有 CAS 板；同角色多候选由能力画像加权选人（`_pickCapabilityWeighted`）；外部 run 的候选合入/失败回写画像（source=swarm）；派活回执带 `executor_capability`。画像只影响选择/观测，不自动淘汰执行体。
 - 混合世代回滚联动：`EvolutionGeneration.armApplications` 随账本持久化；参数金丝雀越界时 `_rollbackArmApplications` 按提案回滚文本（随行工件优先，无工件用 baseline 现查兜底）与代码（scope 快照），任一臂回滚失败即按拒绝留档，不伪装“已回滚”。
-- 尚缺：P5 信号驱动立案/持续节奏、P6 自演化对象与复合增益观测面；文本臂仍无子进程影子（证据绑定 + 应用前基线复检双闸）。
+- 尚缺：P5 信号驱动立案/持续节奏、P6 自演化对象与复合增益观测面；文本臂仍无子进程影子——联合世代开代时现查技能正文新鲜度（基线漂移即拒绝），应用时 `decide` 再查一次（双闸）。
 
 ---
 

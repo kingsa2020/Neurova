@@ -266,6 +266,7 @@ def _textArmCandidates(rsi: Any) -> List[SourceCandidate]:
                     "artifact_type": item.get("artifact_type", ""),
                     "status": item.get("status", ""),
                     "run_id": str(item.get("run_id") or ""),
+                    "baseline_text": str(item.get("baseline_text") or ""),
                     "judge_fallback": str(item.get("judge_fallback") or ""),
                     "requires_manual_review": bool(
                         item.get("requires_manual_review")
