@@ -458,6 +458,8 @@ class RSIOrchestrator:
         self._lastJointPlan: Optional[Dict[str, Any]] = None
         # P6-2：改进器自动换版最近一轮读数（phase≥4 且 Γ>0 才入账）。
         self._lastAutoImproverUpgrade: Optional[Dict[str, Any]] = None
+        # P6-1：canaryWindow 自动调参最近一轮读数（phase≥4 且提议可入账）。
+        self._lastL3TuningApplied: Optional[Dict[str, Any]] = None
 
         # P1-3 世代编排器（可选挂接件）：None 时零行为变化（向后兼容旧测试）。
         # 生产装配点在 agent_wiring.wireAgentRsi；接线点为 run_iteration 建议
@@ -1403,6 +1405,8 @@ class RSIOrchestrator:
         auto_arms = self.autoApplyArms()
         # P6-2：相位已达标时尝试改进器自动换版（低相位/负 Γ 不动作）。
         auto_improver = self.autoUpgradeImprover()
+        # P6-1：phase≥4 时尝试 canaryWindow 自动调参入账。
+        l3_tuning_applied = self._autoApplyL3Tuning()
 
         return {
             "feedback_signals": feedback_signals,
@@ -1439,6 +1443,8 @@ class RSIOrchestrator:
             "auto_arms": auto_arms,
             # P6-2 改进器自动换版本轮读数（低相位/无正 Γ 均如实不动作）。
             "auto_improver_upgrade": auto_improver,
+            # P6-1 canaryWindow 自动调参本轮读数。
+            "l3_tuning_applied": l3_tuning_applied,
             "metrics": self.metrics.get_dashboard_data(),
         }
 
@@ -2278,27 +2284,26 @@ class RSIOrchestrator:
             logger.debug("演化预算状态读面失败: %s", exc)
             return None
 
-    def _l3TuningProposal(self) -> Optional[Dict[str, Any]]:
-        """P6-1 第一片：canaryWindow 调参提议（世代管线/策略版本缺席时 None）。"""
+    def _autoApplyL3Tuning(self) -> Optional[Dict[str, Any]]:
+        """P6-1：调用世代编排器的 phase≥4 自动调参入口（fail-soft）。"""
         generation = getattr(self, "generationOrchestrator", None)
-        if generation is None:
+        if generation is None or not hasattr(generation, "autoApplyL3Tuning"):
             return None
         try:
-            from neurova.evolution.harnessn.l3_tuning import (
-                proposeCanaryWindowTuning,
-            )
-            from neurova.evolution.rsi.policy_runtime import activeEvolutionPolicy
+            outcome = generation.autoApplyL3Tuning()
+            self._lastL3TuningApplied = outcome
+            return outcome
+        except Exception as exc:  # noqa: BLE001 - 调参失败不阻断迭代
+            logger.warning("L3 自动调参失败（不阻断迭代）: %s", exc)
+            return {"applied": False, "reason": str(exc)}
 
-            policy = activeEvolutionPolicy()
-            if policy is None:
-                return {
-                    "state": "unevidenced",
-                    "field": "canaryWindow",
-                    "reason": "无策略版本（canaryWindow 交治理默认）",
-                }
-            return proposeCanaryWindowTuning(
-                policy, generation.generationLedger().listAll()
-            )
+    def _l3TuningProposal(self) -> Optional[Dict[str, Any]]:
+        """P6-1 第一片：canaryWindow 调参提议（世代管线缺席时 None）。"""
+        generation = getattr(self, "generationOrchestrator", None)
+        if generation is None or not hasattr(generation, "l3TuningProposal"):
+            return None
+        try:
+            return generation.l3TuningProposal()
         except Exception as exc:  # noqa: BLE001 - 提议失败不阻断状态面
             logger.debug("L3 调参提议失败: %s", exc)
             return None
@@ -3085,6 +3090,7 @@ class RSIOrchestrator:
                 - composite_gain: P6-3 六指标族复合增益（缺证据 unmeasured）
                 - l3_registry: P6-1 L3 自演化对象只读索引
                 - l3_tuning: P6-1 canaryWindow 调参提议（只提议不入账）
+                - l3_tuning_applied: P6-1 自动调参入账读数（phase≥4）
                 - rollback_history: 真实回滚留痕（工单 004 的数据源）
                 - experience_channel: 改进回流通道判据（工单 016：待审队列有界，
                   溢出丢了改进必须看得见，不得静默）
@@ -3140,6 +3146,8 @@ class RSIOrchestrator:
             "l3_registry": self._l3RegistryReadout(),
             # P6-1 第一片：canaryWindow 调参提议（只提议，不入账）。
             "l3_tuning": self._l3TuningProposal(),
+            # P6-1：canaryWindow 自动调参最近一轮入账读数（phase≥4）。
+            "l3_tuning_applied": self._lastL3TuningApplied,
             # P1-4 金丝雀观测面：开窗世代与观测进度（世代管线未挂接时 None）。
             "canary": self._canaryReadout(),
             # 负债读数（003 M3 的读侧）：只写不读的字段是 AGENTS.md §2 点名的断点。

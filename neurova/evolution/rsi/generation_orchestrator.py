@@ -388,6 +388,87 @@ class GenerationOrchestrator:
                        if applied else adjustment.reason),
         }
 
+    # ── P6-1 第一片：canaryWindow 调参提议 → 策略版本账 ──
+
+    def l3TuningProposal(self) -> Dict[str, Any]:
+        """按账本回滚率生成 canaryWindow 调参提议（只读）。"""
+        from neurova.evolution.harnessn.l3_tuning import proposeCanaryWindowTuning
+        from neurova.evolution.rsi.policy import (
+            EvolutionPolicy,
+            get_shared_policy_ledger,
+        )
+
+        latest = get_shared_policy_ledger().latest()
+        policy = (
+            EvolutionPolicy.fromDict(latest["policy"])
+            if latest is not None
+            else EvolutionPolicy.default()
+        )
+        return proposeCanaryWindowTuning(policy, self._ledger.listAll())
+
+    def applyL3Tuning(self, *, approved_by: str) -> Dict[str, Any]:
+        """把 canaryWindow 提议作为新策略版本入账（人工批准通道）。"""
+        if not str(approved_by or "").strip():
+            raise ValueError("approved_by 必填——无人署名的 L3 调参不许入账")
+        from neurova.evolution.rsi.policy import (
+            EvolutionPolicy,
+            get_shared_policy_ledger,
+        )
+
+        ledger = get_shared_policy_ledger()
+        latest = ledger.latest()
+        policy = (
+            EvolutionPolicy.fromDict(latest["policy"])
+            if latest is not None
+            else EvolutionPolicy.default()
+        )
+        baseVersion = str(latest["version"]) if latest is not None else "P_0"
+        proposal = self.l3TuningProposal()
+        if proposal.get("state") != "proposed":
+            raise ValueError(
+                f"无 L3 调参候选（state={proposal.get('state')}）："
+                f"{proposal.get('reason')}"
+            )
+        proposed = int(proposal["proposed"])
+        newPolicy = EvolutionPolicy(
+            sourceWeights=policy.sourceWeights,
+            maxTokensPerGeneration=policy.maxTokensPerGeneration,
+            maxWallMs=policy.maxWallMs,
+            shadowConcurrency=policy.shadowConcurrency,
+            canaryWindow=proposed,
+            gateThresholds=policy.gateThresholds,
+        )
+        version = f"{baseVersion}+l3c{proposed}"
+        ledger.register(
+            version,
+            f"L3 canaryWindow {policy.canaryWindow}->{proposed}（{approved_by}）",
+            newPolicy,
+        )
+        result = {
+            "applied": True,
+            "baseVersion": baseVersion,
+            "newVersion": version,
+            "field": "canaryWindow",
+            "current": int(policy.canaryWindow or 0),
+            "proposed": proposed,
+            "approved_by": str(approved_by),
+        }
+        logger.info("L3 调参入账: %s -> %s（%s）", baseVersion, version, approved_by)
+        return result
+
+    def autoApplyL3Tuning(self) -> Dict[str, Any]:
+        """phase≥4 自动入账 canaryWindow 调参（低相位/无候选均不动作）。"""
+        phase = int(self._rsi.deployment_controller.get_current_phase()) if self._rsi is not None else 0
+        outcome: Dict[str, Any] = {"applied": False, "phase": phase, "reason": ""}
+        if phase < 4:
+            outcome["reason"] = "phase_below_4"
+            return outcome
+        try:
+            outcome.update(self.applyL3Tuning(approved_by=f"auto:rsi:phase{phase}"))
+        except Exception as exc:  # noqa: BLE001 - 无候选/越界均不动作
+            outcome["reason"] = str(exc)
+        return outcome
+
     def _autoApplyMetaAfterTerminal(self) -> None:
         """世代终局后的自动调参触发点（fail-soft：失败不阻断结算）。"""
         try:
