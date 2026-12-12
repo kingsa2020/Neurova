@@ -63,6 +63,11 @@ class RSIManualApplyError(Exception):
 #: 同一计量单位，单源引用，不新造第二个尺度）。
 _PARAM_ACTION_COST = 1
 
+#: 改进器自动换版解锁相位（P6-2：phase≥4 全自动档；低相位仍走人工端点）。
+AUTO_UPGRADE_MIN_PHASE = 4
+#: 自动换版要求配对探针 Γ 严格大于该值（measured 且为正才入账）。
+AUTO_UPGRADE_MIN_GAMMA = 0.0
+
 
 @dataclass(frozen=True)
 class IterationCadence:
@@ -451,6 +456,8 @@ class RSIOrchestrator:
         # P4-1：最近一轮多臂联合世代计划读数（打包臂/延后/冲突；autoApplyArms
         # 用它的主计划候选集做门禁过滤——未验证的候选不自动落地）。
         self._lastJointPlan: Optional[Dict[str, Any]] = None
+        # P6-2：改进器自动换版最近一轮读数（phase≥4 且 Γ>0 才入账）。
+        self._lastAutoImproverUpgrade: Optional[Dict[str, Any]] = None
 
         # P1-3 世代编排器（可选挂接件）：None 时零行为变化（向后兼容旧测试）。
         # 生产装配点在 agent_wiring.wireAgentRsi；接线点为 run_iteration 建议
@@ -689,12 +696,15 @@ class RSIOrchestrator:
             logger.debug("升级可用性读数失败: %s", e)
             return {"available": False, "reason": f"读数故障: {e}"}
 
-    def _applyApprovedImproverUpgrade(self, *, approved_by: str) -> Dict[str, Any]:
+    def _applyApprovedImproverUpgrade(
+        self, *, approved_by: str, min_gamma: Optional[float] = None
+    ) -> Dict[str, Any]:
         """A5 批准闭环（T2）：人工批准 → 探针重跑 → Γ 入账 → 内存策略即换。
 
         提案 gate 的人工半——本方法只由治理端点在管理员显式批准后调用；
         派生与探针在批准时刻现算（fresh），无探针 measured 证据的换版被
         register_upgraded_version 拒（"升级了但没证据"不许入账）。
+        ``min_gamma`` 是自动档（P6-2）的额外闸：要求 Γ measured 且严格大于该值。
         """
         from .candidate_policy import resolve_improver_ledger
         from .improver_paired_probe import ImproverPairedProbe
@@ -716,6 +726,18 @@ class RSIOrchestrator:
             outcome_evaluator=self._probeOutcome,
         )
         readout = probe.run()
+        if min_gamma is not None:
+            gamma = readout.get("score")
+            if (
+                readout.get("state") != "measured"
+                or not isinstance(gamma, (int, float))
+                or float(gamma) <= float(min_gamma)
+            ):
+                raise ValueError(
+                    "自动换版要求配对探针 measured 且 Γ > "
+                    f"{min_gamma}（state={readout.get('state')!r}, "
+                    f"gamma={readout.get('score')!r}）"
+                )
         ledger.register_upgraded_version(
             version=derived.version, summary=derived.summary,
             derived_from=current.version,
@@ -742,6 +764,34 @@ class RSIOrchestrator:
             "probe_gamma": readout.get("score"),
             "approved_by": str(approved_by),
         }
+
+    def autoUpgradeImprover(self) -> Dict[str, Any]:
+        """P6-2：phase≥4 且 Γ>0 时自动换版；低相位/负 Γ 一律不动作。
+
+        与人工端点共用 `_applyApprovedImproverUpgrade` 的同一份派生/探针/入账
+        实现；自动档多一道 ``min_gamma`` 闸（Γ 必须 measured 且严格为正）。
+        """
+        phase = int(self.deployment_controller.get_current_phase())
+        outcome: Dict[str, Any] = {
+            "upgraded": False,
+            "phase": phase,
+            "reason": "",
+        }
+        if phase < AUTO_UPGRADE_MIN_PHASE:
+            outcome["reason"] = f"phase_below_{AUTO_UPGRADE_MIN_PHASE}"
+            self._lastAutoImproverUpgrade = outcome
+            return outcome
+        try:
+            result = self._applyApprovedImproverUpgrade(
+                approved_by=f"auto:rsi:phase{phase}",
+                min_gamma=AUTO_UPGRADE_MIN_GAMMA,
+            )
+            outcome.update({"upgraded": True, **result})
+        except Exception as exc:  # noqa: BLE001 - 无候选/无正 Γ/已在账均不动作
+            outcome["reason"] = str(exc)
+            logger.debug("改进器自动换版未成（phase=%s）：%s", phase, exc)
+        self._lastAutoImproverUpgrade = outcome
+        return outcome
 
     def _checkpointColumns(self) -> Dict[str, Any]:
         """C5 纵报四格：接受率/新成功/回归/恢复成本（D2 预定时刻进台账）。
@@ -1351,6 +1401,8 @@ class RSIOrchestrator:
         #    RSI 的初衷是无人干预地朝更好方向进化；参数臂之外的两臂此前只能
         #    人工批准。本步在阶段评估之后执行，本轮刚晋升的相位立即生效。
         auto_arms = self.autoApplyArms()
+        # P6-2：相位已达标时尝试改进器自动换版（低相位/负 Γ 不动作）。
+        auto_improver = self.autoUpgradeImprover()
 
         return {
             "feedback_signals": feedback_signals,
@@ -1385,6 +1437,8 @@ class RSIOrchestrator:
             "phase_verdict": phase_verdict,
             # eval/external 自动应用臂本轮读数（相位/选择/成功与失败归因）。
             "auto_arms": auto_arms,
+            # P6-2 改进器自动换版本轮读数（低相位/无正 Γ 均如实不动作）。
+            "auto_improver_upgrade": auto_improver,
             "metrics": self.metrics.get_dashboard_data(),
         }
 
@@ -2992,6 +3046,7 @@ class RSIOrchestrator:
                 - candidates: 候选生成/剪枝数与棘轮门通过率
                 - weighted_candidates: sourceWeights 多源调度摘要（三臂顺序/配额）
                 - auto_arms: eval/external 自动应用臂最近一轮执行读数
+                - auto_improver_upgrade: P6-2 改进器自动换版读数（phase≥4/Γ>0）
                 - joint_generation: P4 多臂联合世代计划读数（打包/延后/冲突）
                 - executor_capability: 执行体能力画像（P4-2 前置，只观测）
                 - evolution_budget: P5-1 全局演化预算（并发/token/墙钟）
@@ -3037,6 +3092,8 @@ class RSIOrchestrator:
             "weighted_candidates": self._weightedCandidatesReadout(),
             # eval/external 自动应用臂最近一轮执行结果（相位门控 + 证据硬门）。
             "auto_arms": self._last_auto_arms,
+            # P6-2：改进器自动换版最近一轮读数（phase≥4 且 Γ>0 才入账）。
+            "auto_improver_upgrade": self._lastAutoImproverUpgrade,
             # P4-1：多臂联合世代计划读数（臂组合/延后候选/冲突）。
             "joint_generation": self._lastJointPlan,
             # P4-2 前置：执行体能力画像（观测对象，不自动淘汰执行体）。
