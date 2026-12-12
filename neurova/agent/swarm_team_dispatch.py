@@ -172,6 +172,18 @@ class SwarmTeamDispatchMixin:
                 "rejection": result.get("rejection"),
                 "error": result.get("error"),
             }
+            if member.get("executor"):
+                # P4-2：外部成员派活回执带画像分（观测，不改变本次派活对象）
+                try:
+                    from neurova.evolution.harnessn.capability import (
+                        get_shared_capability_ledger,
+                    )
+
+                    entry["executor_capability"] = get_shared_capability_ledger().score(
+                        str(member.get("user_id") or "")
+                    )
+                except Exception:  # noqa: BLE001 - 画像不可用不阻断派活回执
+                    entry["executor_capability"] = None
             if droppedDeps:
                 entry["dropped_dependencies"] = droppedDeps
             dispatches.append(entry)
@@ -224,24 +236,53 @@ class SwarmTeamDispatchMixin:
                 f"未知团队角色 {roleValue!r}（可选：{', '.join(r.value for r in AgentRole)}）")
         selected: Optional[Dict[str, Any]] = None
         if roleValue:
-            for m in members:
+            matches = [
+                m for m in members
                 if (str(m.get("role") or "") == roleValue
-                        or roleValue in str(m.get("prompt") or "")):
-                    selected = m
-                    break
+                    or roleValue in str(m.get("prompt") or ""))
+            ]
+            selected = self._pickCapabilityWeighted(matches)
         if selected is None:
-            for m in members:
-                name = str(m.get("name") or "")
-                uid = str(m.get("user_id") or "")
-                if (name and name in task) or (uid and uid in task):
-                    selected = m
-                    break
+            matches = [
+                m for m in members
+                if (
+                    (str(m.get("name") or "") and str(m.get("name")) in task)
+                    or (
+                        str(m.get("user_id") or "")
+                        and str(m.get("user_id")) in task
+                    )
+                )
+            ]
+            selected = self._pickCapabilityWeighted(matches)
         if selected is None:
-            for m in members:
-                if str(m.get("prompt") or "").strip():
-                    selected = m
-                    break
+            matches = [
+                m for m in members if str(m.get("prompt") or "").strip()
+            ]
+            selected = self._pickCapabilityWeighted(matches)
         return (selected or members[0]), None
+
+    @staticmethod
+    def _pickCapabilityWeighted(
+        members: List[Dict[str, Any]],
+    ) -> Optional[Dict[str, Any]]:
+        """多候选同分时按执行体能力画像分选人（P4-2；画像只影响选择）。"""
+        if not members:
+            return None
+        if len(members) == 1:
+            return members[0]
+        try:
+            from neurova.evolution.harnessn.capability import (
+                get_shared_capability_ledger,
+            )
+
+            ledger = get_shared_capability_ledger()
+        except Exception:  # noqa: BLE001 - 画像不可用按名册序（首匹配）
+            return members[0]
+        # max 并列时返回首个匹配，保持名册序确定性。
+        return max(
+            members,
+            key=lambda member: ledger.score(str(member.get("user_id") or "")),
+        )
 
     def _autoBackgroundSeconds(self) -> float:
         """前台自动转后台的窗口（秒）；0/未设 = 关闭（前台等到底）。"""

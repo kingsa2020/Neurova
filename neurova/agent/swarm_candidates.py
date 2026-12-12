@@ -145,6 +145,26 @@ class SwarmCandidatesMixin:
                 "candidate_id": getattr(candidate, "candidateId", ""),
             })
 
+    def _recordExternalCandidateOutcome(
+        self, run: SubAgentRun, *, survived: bool
+    ) -> None:
+        """P4-2：外部成员候选合入/失败写执行体能力画像（只观测，不淘汰）。"""
+        if run.subagent_id not in self._externalAdapters:
+            return
+        executorId = str(getattr(run, "agent_id", "") or "")
+        if not executorId:
+            return
+        try:
+            from neurova.evolution.harnessn.capability import (
+                get_shared_capability_ledger,
+            )
+
+            get_shared_capability_ledger().recordOutcome(
+                executorId, survived=bool(survived), source="swarm"
+            )
+        except Exception as e:  # noqa: BLE001 - 画像写失败不改写候选/合入结论
+            logger.debug("Swarm: 执行体能力画像写入失败 (%s): %s", executorId, e)
+
     async def _mergeCandidateForRun(self, run: SubAgentRun, candidate) -> Dict[str, Any]:
         """主侧合入候选：审批链分级（默认 L0 自动留痕）+ CAS；冲突升级人工裁决。
 
@@ -160,6 +180,7 @@ class SwarmCandidatesMixin:
 
         approved, approvalNote = await self._approveMerge(run, candidate)
         if not approved:
+            self._recordExternalCandidateOutcome(run, survived=False)
             return {"merged": False, "cause": "merge_blocked",
                     "error": f"结果合入未获准（{approvalNote}）；候选保留待人工处置"}
         try:
@@ -173,8 +194,9 @@ class SwarmCandidatesMixin:
                                           detail=str(e)[:EVENT_ERROR_SUMMARY_CHARS])
             self.recordEscalation(
                 run, reason="merge_conflict",
-                question=f"候选 {candidate.candidateId} CAS 合入冲突：{e}",
+                question=f"候选 CAS 合入冲突：{e}",
                 severity="high", suggestedAction="clarify")
+            self._recordExternalCandidateOutcome(run, survived=False)
             return {"merged": False, "cause": "merge_conflict",
                     "error": f"结果合入冲突（候选已保留并升级人工裁决）：{e}"}
         except CandidateMergeError as e:
@@ -184,6 +206,7 @@ class SwarmCandidatesMixin:
             })
             self._notifyRoomCandidateSafe(run, "merge_failed", candidate.candidateId,
                                           detail=str(e)[:EVENT_ERROR_SUMMARY_CHARS])
+            self._recordExternalCandidateOutcome(run, survived=False)
             return {"merged": False, "cause": "merge_failed",
                     "error": f"结果合入被拒：{e}"}
         self._logRunEvent(run, "candidate_merged", {
@@ -193,6 +216,7 @@ class SwarmCandidatesMixin:
         })
         self._notifyRoomCandidateSafe(run, "merged", candidate.candidateId,
                                       detail=f"revision={outcome.get('revision')}")
+        self._recordExternalCandidateOutcome(run, survived=True)
         return {"merged": True, "revision": outcome.get("revision")}
 
     async def _approveMerge(self, run: SubAgentRun, candidate) -> tuple:

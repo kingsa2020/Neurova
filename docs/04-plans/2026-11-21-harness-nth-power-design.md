@@ -1,6 +1,6 @@
 # Harness^N 设计文档 —— Neurova Harness 框架的递归自进化（第二期）
 
-> 状态：P4-1 已实施（2026-12-12）；P4-2～P6 仍待启动
+> 状态：P4-1、P4-2 核心已实施（2026-12-12）；P5～P6 仍待启动
 > 日期：2026-11-21（P4-1 实施记录见 §4.1）
 > 内部代号：**Harness^N**（harness 的 n 次方；代码标识符建议 `HarnessN` 类 / `harnessN` 模块，落 `neurova/evolution/harnessn/`）
 > 上游文档：[2026-11-21-recursive-self-evolution-plan.md](2026-11-21-recursive-self-evolution-plan.md)（第一期：本仓递归自进化现状的修补与优化）
@@ -156,7 +156,8 @@ Harness^N 增量层：
 - 接线：RSI 迭代把自动臂资格候选（相位 + 证据门通过）与参数优化一起交给规划器；`/rsi/status` 增 `joint_generation`（臂组合/延后/冲突），世代 signals 增 `armBundle`。
 - 结算：纯非参数世代（无 parameter change）在文本/代码臂应用成功后记 auto 裁决并 `markDeployed`，部署结论显式声明“无参数金丝雀，回滚经文本工件/代码快照通道”；含参数变更的混合世代仍由参数应用段统一开金丝雀窗，不用非参数结算绕过它；应用失败则世代拒绝。
 - P4-2 前置（2026-12-12）：`harnessn/capability.py` 执行体能力画像台账（Laplace 存活率、原子落盘、有界）；external 提案 lineage 增 `executor_id`，`autoApplyArms` 按画像分排序同源候选并在应用后回写结局，`/rsi/status` 增 `executor_capability` 只读面。画像只影响排序/派活权重，不自动淘汰执行体。
-- 尚缺：P4-2 的**多成员并行派活**与画像加权派活接线尚未实施（当前仍单成员执行 + 画像只用于候选排序）；复合增益观测面（P6-3）；文本臂仍无子进程影子（证据绑定 + 应用前基线复检双闸）；混合世代中文本/代码变更不随参数金丝雀回滚（回滚仍走各臂工件/快照通道）。
+- P4-2（2026-12-12）：并行执行体复用既有 `dispatchTeam` 多路 spawn（**不另造第二套并行编排**），外部成员按名册逐路派生、候选走既有 CAS 板；同角色多候选由能力画像加权选人（`_pickCapabilityWeighted`）；外部 run 的候选合入/失败回写画像（source=swarm）；派活回执带 `executor_capability`。画像只影响选择/观测，不自动淘汰执行体。
+- 尚缺：P5 信号驱动立案/持续节奏、P6 自演化对象与复合增益观测面；文本臂仍无子进程影子（证据绑定 + 应用前基线复检双闸）；混合世代中文本/代码变更不随参数金丝雀回滚（回滚仍走各臂工件/快照通道）。
 
 ---
 

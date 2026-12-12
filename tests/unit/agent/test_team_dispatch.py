@@ -118,6 +118,33 @@ class TestDispatchTeam:
         assert first["team_role"] == "author"
         assert second["team_role"] == "reviewer"
 
+    def test_resolve_team_member_uses_capability_profile(
+        self, swarm, teamStore, monkeypatch, tmp_path
+    ):
+        """P4-2：同角色多候选按执行体画像分选人（画像只影响选择）。"""
+        teamStore["team1"]["members_detail"].append(
+            {"user_id": "agent_writer2", "name": "写手2", "role": "author", "prompt": "负责起草"}
+        )
+        monkeypatch.setenv(
+            "NEUROVA_EXECUTOR_CAPABILITY", str(tmp_path / "capability.json")
+        )
+        from neurova.evolution.harnessn.capability import (
+            get_shared_capability_ledger,
+            reset_shared_capability_ledger,
+        )
+
+        reset_shared_capability_ledger()
+        ledger = get_shared_capability_ledger()
+        for _ in range(3):
+            ledger.recordOutcome("agent_writer2", survived=True)
+        ledger.recordOutcome("agent_writer", survived=False)
+
+        member, rejection = swarm._resolveTeamMember("team1", "author", "写文档")
+
+        assert rejection is None
+        assert member["user_id"] == "agent_writer2"
+        reset_shared_capability_ledger()
+
     @pytest.mark.asyncio
     async def test_dispatch_remaps_task_unit_dependencies(self, swarm, teamStore):
         """TaskUnit.dependencies 步间编排：按名册序号/成员名声明的依赖映射到本次 spawn id。"""
