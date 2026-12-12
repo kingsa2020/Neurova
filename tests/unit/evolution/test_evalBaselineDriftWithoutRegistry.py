@@ -9,6 +9,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from neurova.evolution.eval.service import EvolutionProposal, SkillEvolutionService
 
 
@@ -84,3 +86,57 @@ def testDecideAppliesWhenLibraryMatchesBaseline(tmp_path, monkeypatch):
     assert ok is True
     assert applied == ["evo-ok"]
     assert service.list_proposals()[0]["status"] == "applied"
+
+
+def testRollbackProposalFallsBackToBaselineWithoutArtifact(tmp_path, monkeypatch):
+    import neurova.evolution.eval.service as serviceModule
+
+    service = SkillEvolutionService("driftAgent", base_dir=tmp_path)
+    service._append_proposal(
+        EvolutionProposal(
+            proposal_id="evo-rb",
+            agent_id="driftAgent",
+            skill_id="drift_skill",
+            artifact_type="skill",
+            baseline_text="old body",
+            improved_text="new body",
+            status="applied",
+        )
+    )
+    monkeypatch.setattr(
+        serviceModule, "agentLibrary", lambda agentId: _Library("new body")
+    )
+    written: list = []
+    monkeypatch.setattr(
+        service,
+        "_rollbackSkillText",
+        lambda skillId, baseline: written.append((skillId, baseline)) or True,
+    )
+
+    result = service.rollbackProposal("evo-rb")
+
+    assert result["rolled_back"] is True
+    assert written == [("drift_skill", "old body")]
+    assert service.list_proposals()[0]["status"] == "rolled_back"
+
+
+def testRollbackProposalRefusesDriftedText(tmp_path, monkeypatch):
+    import neurova.evolution.eval.service as serviceModule
+
+    service = SkillEvolutionService("driftAgent", base_dir=tmp_path)
+    service._append_proposal(
+        EvolutionProposal(
+            proposal_id="evo-rb2",
+            agent_id="driftAgent",
+            skill_id="drift_skill",
+            artifact_type="skill",
+            baseline_text="old body",
+            improved_text="new body",
+            status="applied",
+        )
+    )
+    monkeypatch.setattr(
+        serviceModule, "agentLibrary", lambda agentId: _Library("human edit")
+    )
+    with pytest.raises(ValueError, match="偏离提案改进形态"):
+        service.rollbackProposal("evo-rb2")

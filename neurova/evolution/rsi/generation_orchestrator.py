@@ -1397,6 +1397,63 @@ class GenerationOrchestrator:
             self._fallbackRollbackManager = RSIRollbackManager()
         return self._fallbackRollbackManager
 
+    def _rollbackArmApplications(self, gen: EvolutionGeneration) -> str:
+        """回滚联合世代已应用的文本/代码臂变更；返回错误串（空=全成功）。
+
+        文本：按提案 id 找随行工件 → ``rollbackArtifact`` 恢复基线正文；
+        代码：按提案 id 找提案 → ``PrPatchChannel.rollback`` 恢复 scope 快照。
+        任何一条回滚失败都必须上抛成错误串——参数已恢复而文本/代码仍在线上
+        不能被记成“已回滚”。
+        """
+        applications = list(getattr(gen, "armApplications", None) or [])
+        if not applications:
+            return ""
+        rsi = self._rsi
+        if rsi is None:
+            return "无可回滚的 RSI 编排器引用"
+        agentId = str(getattr(rsi, "agent_id", "") or "")
+        proposer = getattr(rsi, "self_improvement_proposer", None)
+        errors: List[str] = []
+        for item in applications:
+            candidateId = str(item.get("candidate_id") or "")
+            kind = str(item.get("kind") or "")
+            if not candidateId:
+                errors.append(f"{kind or 'unknown'}: 缺 candidate_id")
+                continue
+            if kind == "text":
+                try:
+                    from neurova.evolution.eval.service import SkillEvolutionService
+
+                    service = SkillEvolutionService(agentId)
+                    service.rollbackProposal(candidateId)
+                except Exception as exc:  # noqa: BLE001 - 单条失败汇总上报
+                    errors.append(f"text {candidateId}: {exc}")
+            elif kind == "patch":
+                try:
+                    proposal = (
+                        next(
+                            (
+                                row
+                                for row in proposer.list_all_proposals()
+                                if str(row.proposal_id) == candidateId
+                            ),
+                            None,
+                        )
+                        if proposer is not None
+                        else None
+                    )
+                    if proposal is None:
+                        errors.append(f"patch {candidateId}: 提案不存在")
+                        continue
+                    error = str(proposer.prPatchChannel.rollback(proposal) or "")
+                    if error:
+                        errors.append(f"patch {candidateId}: {error}")
+                except Exception as exc:  # noqa: BLE001 - 单条失败汇总上报
+                    errors.append(f"patch {candidateId}: {exc}")
+            else:
+                errors.append(f"{kind or 'unknown'} {candidateId}: 无回滚通道")
+        return "; ".join(errors)
+
     def _executeCanaryRollback(
         self,
         roundNo: int,
@@ -1430,6 +1487,10 @@ class GenerationOrchestrator:
                 )
                 restoreOk = False
         parentNo = window.get("parentNo")
+        armErrors = self._rollbackArmApplications(gen)
+        if armErrors:
+            restoreOk = False
+            logger.error("联合世代非参数臂回滚失败（部分变更仍在线上）: %s", armErrors)
         if not restoreOk:
             logger.warning(
                 "世代 %s 金丝雀越界且自动回滚执行失败，按拒绝留档（不伪装已回滚）: %s",
@@ -1437,7 +1498,9 @@ class GenerationOrchestrator:
             )
             self._ledger.markRejected(
                 gen.generationNo,
-                f"金丝雀越界自动回滚执行失败（有害参数仍在线上）：{reason}",
+                f"金丝雀越界自动回滚执行失败（有害参数仍在线上；"
+                f"联合世代臂变更见明细）：{reason}"
+                + (f"；臂回滚={armErrors}" if armErrors else ""),
             )
         elif parentNo is None:
             # 根代无父代世代可指认：诚实走拒绝留痕，不伪装 rolledBackTo。
@@ -1596,6 +1659,14 @@ class GenerationOrchestrator:
             return None
         if generation.status == GenerationStatus.REJECTED.value:
             return generation
+        armApplied = [
+            item for item in applied
+            if str(item.get("kind") or "") != "parameter"
+        ]
+        if armApplied:
+            generation = self._ledger.recordArmApplications(
+                generation.generationNo, armApplied
+            )
         if not applied:
             reasons = [
                 f"{item.get('source')}/{item.get('candidate_id')}:{item.get('reason')}"

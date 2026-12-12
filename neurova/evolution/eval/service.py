@@ -96,6 +96,7 @@ def judgeSealedReadout() -> dict:
 STATUS_PENDING = ProposalStatus.PENDING.value
 STATUS_APPLIED = ProposalStatus.APPLIED.value
 STATUS_REJECTED = ProposalStatus.REJECTED.value
+STATUS_ROLLED_BACK = ProposalStatus.ROLLED_BACK.value
 
 
 def best_anchor_from_ledger(
@@ -1542,6 +1543,77 @@ class SkillEvolutionService:
             raise ValueError("回滚写入失败（技能更新未成功）")
         self.artifactStore.patch(artifact_id, {"status": ARTIFACT_ROLLED_BACK})
         return {"rolled_back": True, "skill_id": skill_id, "artifact_id": artifact_id}
+
+    def rollbackProposal(self, proposal_id: str) -> Dict[str, Any]:
+        """按提案 id 回滚已应用文本（联合世代金丝雀回滚的单源入口）。
+
+        - 有随行工件 → 走 ``rollbackArtifact``（冠军形态校验更严）；
+        - 无工件（手工/旧提案）→ 用提案 ``baseline_text`` 现查当前正文：
+          当前必须等于 ``improved_text``（防覆盖人工改动），写回基线；
+        - 任一环节失败抛 ``ValueError``（调用方据此 fail-closed）。
+        """
+        lock_path = self._proposals_file.with_suffix(".lock")
+        with lock_path.open("a+"):
+            items = self.list_proposals()
+            target = next(
+                (p for p in items if p.get("proposal_id") == proposal_id), None
+            )
+            if target is None:
+                raise ValueError(f"提案不存在: {proposal_id}")
+            if str(target.get("status") or "") != STATUS_APPLIED:
+                raise ValueError(
+                    f"提案 {proposal_id} 状态为 {target.get('status')}，仅 applied 可回滚"
+                )
+            artifact = next(
+                (
+                    row
+                    for row in self.artifactStore.list()
+                    if str(((row.get("evidence") or {}).get("proposal_id") or ""))
+                    == proposal_id
+                    and str(row.get("status") or "") == ARTIFACT_APPLIED
+                ),
+                None,
+            )
+            if artifact is not None:
+                result = self.rollbackArtifact(str(artifact.get("artifact_id") or ""))
+                items = self.list_proposals()
+                target = next(
+                    (p for p in items if p.get("proposal_id") == proposal_id),
+                    None,
+                )
+                if target is not None:
+                    target["status"] = STATUS_ROLLED_BACK
+                    target["rolled_back_at"] = datetime.now(UTC).isoformat()
+                    self._write_proposals(items)
+                return result
+            skill_id = str(target.get("skill_id") or "")
+            baseline = str(target.get("baseline_text") or "")
+            improved = str(target.get("improved_text") or "")
+            if not baseline.strip():
+                raise ValueError("提案未记录基线正文，无法回滚")
+            try:
+                info = agentLibrary(self.agent_id).get_skill_info(skill_id)
+            except Exception as e:  # noqa: BLE001 - 读不到正文就不能判漂移
+                raise ValueError(f"技能服务不可用: {e}") from e
+            if info is None:
+                raise ValueError(f"技能不存在: {skill_id}")
+            config = (info.get("manifest") or {}).get("config") or {}
+            current = str(config.get("context_template") or "")
+            if current == baseline:
+                target["status"] = STATUS_ROLLED_BACK
+                target["rolled_back_at"] = datetime.now(UTC).isoformat()
+                self._write_proposals(items)
+                return {"rolled_back": True, "skill_id": skill_id, "artifact_id": ""}
+            if improved and current != improved:
+                raise ValueError(
+                    "技能正文已偏离提案改进形态（应用后被改过），拒绝覆盖"
+                )
+            if not self._rollbackSkillText(skill_id, baseline):
+                raise ValueError("回滚写入失败（技能更新未成功）")
+            target["status"] = STATUS_ROLLED_BACK
+            target["rolled_back_at"] = datetime.now(UTC).isoformat()
+            self._write_proposals(items)
+            return {"rolled_back": True, "skill_id": skill_id, "artifact_id": ""}
 
     def _rollbackSkillText(self, skill_id: str, baseline_text: str) -> bool:
         """V5 回滚的正文写入：与 _apply_to_skill 同一更新机制（版本号+1）。

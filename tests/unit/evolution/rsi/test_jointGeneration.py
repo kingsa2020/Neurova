@@ -210,6 +210,7 @@ def testNonParameterGenerationSettlesDeployedOnArmApply():
     assert settled.decision is not None and settled.decision.kind == "auto"
     assert "非参数臂" in settled.deployment.canaryConclusion
     assert "无参数金丝雀" in settled.deployment.canaryConclusion
+    assert [item["candidate_id"] for item in settled.armApplications] == ["evo-1"]
 
 
 def testMixedGenerationWaitsForParameterSettlement():
@@ -232,6 +233,9 @@ def testMixedGenerationWaitsForParameterSettlement():
     assert settled is not None
     assert settled.status == GenerationStatus.GATED.value, "参数臂未结算前不得晋升"
     assert settled.decision is None
+    assert [item["candidate_id"] for item in settled.armApplications] == ["evo-1"], (
+        "混合世代的文本应用必须登记，供参数金丝雀回滚联动"
+    )
 
 
 def testArmApplyFailureRejectsGeneration():
@@ -250,3 +254,25 @@ def testArmApplyFailureRejectsGeneration():
     )
     assert settled.status == GenerationStatus.REJECTED.value
     assert "decide_failed" in settled.decision.reason
+
+
+def testCanaryRollbackFailsClosedWhenArmRollbackFails(monkeypatch):
+    from neurova.evolution.rsi.generation_ledger import DecisionRef
+
+    orch = _orch()
+    gen = orch._ledger.openGeneration(None, [], [], "abc1234", roundNo=9)
+    orch._ledger.recordVerdicts(gen.generationNo, {"g0": GateVerdict.passed("ok")})
+    orch._ledger.recordVerdicts(gen.generationNo, {"overall": GateVerdict.passed("ok")})
+    orch._ledger.recordDecision(gen.generationNo, DecisionRef(kind="auto"))
+    canary = orch._ledger.get(gen.generationNo)
+    assert canary.status == GenerationStatus.CANARY.value
+
+    monkeypatch.setattr(
+        orch, "_rollbackArmApplications", lambda generation: "text evo-1: 工件缺失"
+    )
+    settled = orch._executeCanaryRollback(
+        9, {"snapshot": {}, "parentNo": None}, canary, "测试越界"
+    )
+
+    assert settled.status == GenerationStatus.REJECTED.value
+    assert "臂回滚=text evo-1: 工件缺失" in settled.decision.reason

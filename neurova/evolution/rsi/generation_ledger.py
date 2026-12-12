@@ -455,6 +455,9 @@ class EvolutionGeneration:
     # agent_id 落账。agent 单属主租户——归属到 agent 即隔离到租户；空串＝
     # 无主（A0 之前的旧档案），消费面按 fail-closed 排除，不冒充本作用域证据。
     ownerAgentId: str = ""
+    # P4-1 后续：联合世代里已应用的文本/代码臂候选（金丝雀回滚联动）。
+    # 形状 [{"source","candidate_id","kind","approver"}]；参数臂不在其中。
+    armApplications: List[Dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -470,6 +473,7 @@ class EvolutionGeneration:
             "status": self.status,
             "roundNo": self.roundNo,
             "ownerAgentId": self.ownerAgentId,
+            "armApplications": [dict(item) for item in self.armApplications],
         }
 
     @classmethod
@@ -492,6 +496,11 @@ class EvolutionGeneration:
             status=str(raw.get("status", GenerationStatus.PROPOSED.value)),
             roundNo=None if raw.get("roundNo") is None else int(raw["roundNo"]),
             ownerAgentId=str(raw.get("ownerAgentId", "") or ""),
+            armApplications=[
+                dict(item)
+                for item in (raw.get("armApplications") or [])
+                if isinstance(item, dict)
+            ],
         )
 
 
@@ -666,6 +675,34 @@ class GenerationLedger:
             gen.decision = ref
             gen.status = target
             self._persist()
+
+    def recordArmApplications(
+        self, generationNo: int, applications: Any
+    ) -> "EvolutionGeneration":
+        """登记联合世代已应用的文本/代码臂候选（幂等按 candidate_id+kind 去重）。
+
+        金丝雀回滚据此恢复非参数变更；参数臂不在此登记（走参数快照）。
+        """
+        with self._lock:
+            gen = self._require(generationNo)
+            byKey = {
+                (str(item.get("candidate_id") or ""), str(item.get("kind") or "")): dict(item)
+                for item in gen.armApplications
+                if isinstance(item, dict)
+            }
+            for item in applications or []:
+                if not isinstance(item, dict):
+                    continue
+                key = (
+                    str(item.get("candidate_id") or ""),
+                    str(item.get("kind") or ""),
+                )
+                if not key[0]:
+                    continue
+                byKey[key] = dict(item)
+            gen.armApplications = list(byKey.values())
+            self._persist()
+            return gen
 
     def markDeployed(self, generationNo: int, deployment: Any) -> None:
         """晋升生产：canary→deployed；未给 promotedAt 时自动补当前时刻。"""
