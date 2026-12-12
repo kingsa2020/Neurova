@@ -22,6 +22,13 @@
       "description": "_parkDetailsForRow 与三个 graph 投影 helper 迁入 console_run_views.py；实测 2299→2130 行，路由装饰器 26 不变。",
       "console_lines": 2130,
       "router_decorators": 26
+    },
+    {
+      "phase": "Phase 3 会话读面辅助迁出",
+      "date": "2026-12-13",
+      "description": "_check_session_ownership/_session_summary/_find_session_target/_sync_agent_history_from_session 迁入 console_session_views.py（路由仍在 console.py，再导出保引用与 patch 缝）；实测 2130→2072 行，路由装饰器 26 不变。",
+      "console_lines": 2072,
+      "router_decorators": 26
     }
   ]
 }

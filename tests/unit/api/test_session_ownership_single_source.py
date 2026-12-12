@@ -112,16 +112,23 @@ def test_ownerStillManagesOwnSession(client):
 
 
 def test_ownershipPredicateHasOneImplementation(client):
-    """判据单源：归属比较式在 console.py 里只许出现一次。
+    """判据单源：归属比较式在 console 域（门面+读面实现）里只许出现一次。
 
     钉**代码形态**（那句 `target_user_id != user_id` 的比较），不钉函数名——
-    复制一份同样逻辑但换个变量名，就绕过了只钉名字的守卫。
+    复制一份同样逻辑但换个变量名，就绕过了只钉名字的守卫。Phase 3 把实现
+    迁到 console_session_views.py 后，门面本身零比较式；两文件合计仍必须
+    恰好一份。
     """
     import inspect
 
-    src = inspect.getsource(consoleMod)
-    occurrences = src.count("!= user_id")
+    from neurova.api.endpoints import console_session_views as viewsMod
+
+    sources = inspect.getsource(consoleMod) + inspect.getsource(viewsMod)
+    occurrences = sources.count("!= user_id")
     assert occurrences == 1, (
         f"会话归属判据被复制成 {occurrences} 份，各端点会各自漂移；"
         "应收口到 _check_session_ownership 一处调用"
+    )
+    assert inspect.getsource(viewsMod).count("!= user_id") == 1, (
+        "归属比较式必须落在唯一实现模块 console_session_views.py"
     )

@@ -192,11 +192,19 @@ class TestNoPhantomContractRemains:
 
 class TestOwnershipPredicateStillSingleSource:
     def test_consoleStillHoldsTheOnlyComparison(self):
-        """本批不许把归属比较复制出去：整仓 `!= user_id` 的落点仍只有 console 一处。"""
+        """本批不许把归属比较复制出去：console 域（门面+读面实现）合计只许一处。"""
         import inspect
 
+        from neurova.api.endpoints import console_session_views as viewsMod
+
         assert consoleMod.__name__.endswith("console")
-        occurrences = inspect.getsource(consoleMod).count("!= user_id")
-        assert occurrences == 1, f"console 内归属比较式变成 {occurrences} 份"
+        domainOcc = (
+            inspect.getsource(consoleMod).count("!= user_id")
+            + inspect.getsource(viewsMod).count("!= user_id")
+        )
+        assert domainOcc == 1, f"console 域归属比较式变成 {domainOcc} 份"
+        assert inspect.getsource(consoleMod).count("!= user_id") == 0, (
+            "门面里不应再有比较式——唯一实现应在 console_session_views.py"
+        )
         chatOcc = inspect.getsource(chatMod).count("!= user_id")
         assert chatOcc == 0, f"chat.py 新长出 {chatOcc} 份归属比较式"

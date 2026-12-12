@@ -518,13 +518,13 @@
     "name": "limit",
     "kind": "POSITIONAL_OR_KEYWORD",
     "annotation": "builtins.int",
-    "default": "annotation=int required=False default=20 alias='limit' json_schema_extra={} metadata=[Ge(ge=1), Le(le=200)]"
+    "default": "annotation=int required=False default=20 alias='limit' metadata=[Ge(ge=1), Le(le=200)]"
    },
    {
     "name": "scope",
     "kind": "POSITIONAL_OR_KEYWORD",
     "annotation": "builtins.str",
-    "default": "annotation=str required=False default='turns' alias='scope' json_schema_extra={} metadata=[_PydanticGeneralMetadata(pattern='^(turns|subagents)$')]"
+    "default": "annotation=str required=False default='turns' alias='scope' metadata=[_PydanticGeneralMetadata(pattern='^(turns|subagents)$')]"
    },
    {
     "name": "current_user",
@@ -595,13 +595,13 @@
     "name": "session_id",
     "kind": "POSITIONAL_OR_KEYWORD",
     "annotation": "builtins.str",
-    "default": "annotation=str required=False default='' alias='session_id' json_schema_extra={}"
+    "default": "annotation=str required=False default='' alias='session_id'"
    },
    {
     "name": "agent_id",
     "kind": "POSITIONAL_OR_KEYWORD",
     "annotation": "builtins.str",
-    "default": "annotation=str required=False default='' alias='agent_id' json_schema_extra={}"
+    "default": "annotation=str required=False default='' alias='agent_id'"
    },
    {
     "name": "current_user",
@@ -673,6 +673,91 @@
     "kind": "POSITIONAL_OR_KEYWORD",
     "annotation": "typing.Optional[int]",
     "default": null
+   },
+   {
+    "name": "current_user",
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "annotation": "typing.Dict[str, typing.Any]",
+    "default": {
+     "dependency": {
+      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "closure": []
+     },
+     "use_cache": true
+    }
+   }
+  ],
+  "return": "<empty>",
+  "dependencies": {
+   "call": null,
+   "name": null,
+   "use_cache": true,
+   "children": [
+    {
+     "call": {
+      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "closure": []
+     },
+     "name": "current_user",
+     "use_cache": true,
+     "children": [
+      {
+       "call": {
+        "name": "neurova.api.auth.BearerOrQuery",
+        "closure": []
+       },
+       "name": "credentials",
+       "use_cache": true,
+       "children": []
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "kind": "APIRoute",
+  "path": "/chat/swarm/lineage-audit/delete",
+  "methods": [
+   "POST"
+  ],
+  "name": "delete_swarm_lineage_audit",
+  "unique_id": "delete_swarm_lineage_audit_chat_swarm_lineage_audit_delete_post",
+  "operation_id": null,
+  "response_model": null,
+  "status_code": null,
+  "parameters": [
+   {
+    "name": "request",
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "annotation": "starlette.requests.Request",
+    "default": "<empty>"
+   },
+   {
+    "name": "body",
+    "kind": "POSITIONAL_OR_KEYWORD",
+    "annotation": {
+     "type": "neurova.api.endpoints.console_runs.SwarmLineageDeleteRequest",
+     "schema": {
+      "description": "谱系审计批量删除请求（subagent_ids 非空才有意义）。",
+      "properties": {
+       "subagent_ids": {
+        "items": {
+         "type": "string"
+        },
+        "minItems": 1,
+        "title": "Subagent Ids",
+        "type": "array"
+       }
+      },
+      "required": [
+       "subagent_ids"
+      ],
+      "title": "SwarmLineageDeleteRequest",
+      "type": "object"
+     }
+    },
+    "default": "<empty>"
    },
    {
     "name": "current_user",
@@ -820,7 +905,7 @@
     "name": "limit",
     "kind": "POSITIONAL_OR_KEYWORD",
     "annotation": "builtins.int",
-    "default": "annotation=int required=False default=200 alias='limit' json_schema_extra={} metadata=[Ge(ge=1), Le(le=1000)]"
+    "default": "annotation=int required=False default=200 alias='limit' metadata=[Ge(ge=1), Le(le=1000)]"
    },
    {
     "name": "current_user",
@@ -891,7 +976,7 @@
     "name": "limit",
     "kind": "POSITIONAL_OR_KEYWORD",
     "annotation": "builtins.int",
-    "default": "annotation=int required=False default=200 alias='limit' json_schema_extra={} metadata=[Ge(ge=1), Le(le=500)]"
+    "default": "annotation=int required=False default=200 alias='limit' metadata=[Ge(ge=1), Le(le=500)]"
    },
    {
     "name": "current_user",
@@ -1027,13 +1112,13 @@
     "name": "limit",
     "kind": "POSITIONAL_OR_KEYWORD",
     "annotation": "builtins.int",
-    "default": "annotation=int required=False default=0 alias='limit' json_schema_extra={} metadata=[Ge(ge=0), Le(le=5000)]"
+    "default": "annotation=int required=False default=0 alias='limit' metadata=[Ge(ge=0), Le(le=5000)]"
    },
    {
     "name": "offset",
     "kind": "POSITIONAL_OR_KEYWORD",
     "annotation": "builtins.int",
-    "default": "annotation=int required=False default=0 alias='offset' json_schema_extra={} metadata=[Ge(ge=0)]"
+    "default": "annotation=int required=False default=0 alias='offset' metadata=[Ge(ge=0)]"
    },
    {
     "name": "current_user",
@@ -1157,7 +1242,7 @@
     "name": "agent_id",
     "kind": "POSITIONAL_OR_KEYWORD",
     "annotation": "builtins.str",
-    "default": "annotation=str required=False default='' alias='agent_id' json_schema_extra={}"
+    "default": "annotation=str required=False default='' alias='agent_id'"
    },
    {
     "name": "current_user",
@@ -1440,7 +1525,7 @@
     "name": "agent_id",
     "kind": "POSITIONAL_OR_KEYWORD",
     "annotation": "builtins.str",
-    "default": "annotation=str required=False default='' alias='agent_id' json_schema_extra={}"
+    "default": "annotation=str required=False default='' alias='agent_id'"
    },
    {
     "name": "current_user",
@@ -2196,13 +2281,13 @@
     "name": "agent_id",
     "kind": "POSITIONAL_OR_KEYWORD",
     "annotation": "builtins.str",
-    "default": "annotation=str required=False default='' alias='agent_id' json_schema_extra={}"
+    "default": "annotation=str required=False default='' alias='agent_id'"
    },
    {
     "name": "limit",
     "kind": "POSITIONAL_OR_KEYWORD",
     "annotation": "builtins.int",
-    "default": "annotation=int required=False default=50 alias='limit' json_schema_extra={} metadata=[Ge(ge=1), Le(le=200)]"
+    "default": "annotation=int required=False default=50 alias='limit' metadata=[Ge(ge=1), Le(le=200)]"
    }
   ],
   "return": "<empty>",
@@ -2255,7 +2340,7 @@
     "name": "file",
     "kind": "POSITIONAL_OR_KEYWORD",
     "annotation": "fastapi.datastructures.UploadFile",
-    "default": "annotation=UploadFile required=True alias='file' json_schema_extra={}"
+    "default": "annotation=UploadFile required=True alias='file'"
    },
    {
     "name": "current_user",
@@ -2744,7 +2829,7 @@
     "name": "token",
     "kind": "POSITIONAL_OR_KEYWORD",
     "annotation": "builtins.str",
-    "default": "annotation=str required=False default='' alias='token' json_schema_extra={}"
+    "default": "annotation=str required=False default='' alias='token'"
    }
   ],
   "return": "<empty>",
