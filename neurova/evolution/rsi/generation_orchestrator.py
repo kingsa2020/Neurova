@@ -399,6 +399,7 @@ class GenerationOrchestrator:
         from neurova.evolution.harnessn.l3_tuning import (
             proposeBudgetTuning,
             proposeCanaryWindowTuning,
+            proposeShadowConcurrencyTuning,
         )
         from neurova.evolution.rsi.policy import (
             EvolutionPolicy,
@@ -414,6 +415,9 @@ class GenerationOrchestrator:
         generations = self._ledger.listAll()
         proposal = proposeCanaryWindowTuning(policy, generations)
         proposal["budget"] = proposeBudgetTuning(policy, generations)
+        proposal["shadowConcurrency"] = proposeShadowConcurrencyTuning(
+            policy, generations
+        )
         return proposal
 
     def applyL3Tuning(
@@ -438,6 +442,8 @@ class GenerationOrchestrator:
         proposal = self.l3TuningProposal()
         if field == "canaryWindow":
             item = proposal
+        elif field == "shadowConcurrency":
+            item = proposal.get("shadowConcurrency")
         else:
             item = next(
                 (
@@ -468,6 +474,7 @@ class GenerationOrchestrator:
             "canaryWindow": "c",
             "maxTokensPerGeneration": "t",
             "maxWallMs": "w",
+            "shadowConcurrency": "s",
         }[field]
         version = f"{baseVersion}+l3{suffix}{proposed}"
         ledger.register(

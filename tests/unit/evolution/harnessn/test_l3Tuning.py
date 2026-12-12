@@ -9,6 +9,7 @@ from neurova.evolution.harnessn.l3_tuning import (
     MIN_TUNING_SAMPLES,
     proposeBudgetTuning,
     proposeCanaryWindowTuning,
+    proposeShadowConcurrencyTuning,
 )
 from neurova.evolution.rsi.policy import EvolutionPolicy
 
@@ -73,3 +74,37 @@ def testBudgetTuningInsufficientSamples():
     rows = [SimpleNamespace(telemetry={"tokenDelta": 1, "wallMs": 1})]
     for item in proposeBudgetTuning(policy, rows):
         assert item["state"] == "unevidenced"
+
+
+def testShadowConcurrencyRaisesOnBacklog():
+    policy = EvolutionPolicy()  # shadowConcurrency=1
+    rows = [
+        SimpleNamespace(
+            telemetry={"shadowQueueDepthPeak": 1, "shadowTimeoutCount": 0}
+        )
+        for _ in range(MIN_TUNING_SAMPLES)
+    ]
+    out = proposeShadowConcurrencyTuning(policy, rows)
+    assert out["state"] == "proposed"
+    assert out["current"] == 1 and out["proposed"] == 2
+    assert out["queued"] == MIN_TUNING_SAMPLES
+
+
+def testShadowConcurrencyNoBacklogNoChange():
+    policy = EvolutionPolicy()
+    rows = [
+        SimpleNamespace(
+            telemetry={"shadowQueueDepthPeak": 0, "shadowTimeoutCount": 0}
+        )
+        for _ in range(MIN_TUNING_SAMPLES)
+    ]
+    out = proposeShadowConcurrencyTuning(policy, rows)
+    assert out["state"] == "no_change"
+    assert out["current"] == out["proposed"] == 1
+
+
+def testShadowConcurrencyInsufficientSamples():
+    out = proposeShadowConcurrencyTuning(
+        EvolutionPolicy(), [SimpleNamespace(telemetry={"shadowQueueDepthPeak": 1})]
+    )
+    assert out["state"] == "unevidenced"

@@ -105,3 +105,23 @@ def testApplyBudgetFieldRegisters(tkey=0):
     policy = EvolutionPolicy.fromDict(latest["policy"])
     assert policy.maxTokensPerGeneration == 200000
     assert policy.canaryWindow == 300
+
+
+def testApplyShadowConcurrencyField():
+    orch = _orch()
+    orch.l3TuningProposal = lambda: {
+        "shadowConcurrency": {
+            "field": "shadowConcurrency",
+            "state": "proposed",
+            "current": 1,
+            "proposed": 2,
+        }
+    }
+    result = orch.applyL3Tuning(
+        approved_by="admin1", field="shadowConcurrency"
+    )
+    assert result["newVersion"] == "P_0+l3s2"
+    latest = get_shared_policy_ledger().latest()
+    policy = EvolutionPolicy.fromDict(latest["policy"])
+    assert policy.shadowConcurrency == 2
+    assert policy.canaryWindow == 300

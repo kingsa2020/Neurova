@@ -650,7 +650,10 @@ class RsiL3TuningApplyRequest(BaseModel):
     """L3 调参人工应用（canaryWindow / 预算字段单字段入账）。"""
 
     field: Literal[
-        "canaryWindow", "maxTokensPerGeneration", "maxWallMs"
+        "canaryWindow",
+        "maxTokensPerGeneration",
+        "maxWallMs",
+        "shadowConcurrency",
     ] = "canaryWindow"
     approved_by: str = Field(..., min_length=1, description="批准者（人工审批留痕）")
 

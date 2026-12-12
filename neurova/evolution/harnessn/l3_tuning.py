@@ -16,6 +16,7 @@ __all__ = [
     "MIN_TUNING_SAMPLES",
     "proposeBudgetTuning",
     "proposeCanaryWindowTuning",
+    "proposeShadowConcurrencyTuning",
 ]
 
 MIN_TUNING_SAMPLES = 20
@@ -177,3 +178,70 @@ def proposeBudgetTuning(
             minSamples=minSamples,
         ),
     ]
+
+
+def proposeShadowConcurrencyTuning(
+    policy: Any,
+    generations: Iterable[Any],
+    *,
+    minSamples: int = MIN_TUNING_SAMPLES,
+) -> Dict[str, Any]:
+    """按影子排队/超时证据提议 shadowConcurrency（只提议，不自动降）。"""
+    if policy is None:
+        return {
+            "state": "unevidenced",
+            "field": "shadowConcurrency",
+            "current": None,
+            "proposed": None,
+            "reason": "无策略版本",
+            "samples": 0,
+        }
+    current = int(getattr(policy, "shadowConcurrency", 1))
+    queued = 0
+    timeouts = 0
+    failures = 0
+    samples = 0
+    for gen in generations or []:
+        telemetry = getattr(gen, "telemetry", None) or {}
+        if not isinstance(telemetry, dict):
+            continue
+        if "shadowQueueDepthPeak" not in telemetry:
+            continue
+        samples += 1
+        queued += max(0, int(telemetry.get("shadowQueueDepthPeak") or 0))
+        timeouts += max(0, int(telemetry.get("shadowTimeoutCount") or 0))
+        failures += max(0, int(telemetry.get("shadowFailureCount") or 0))
+    if samples < int(minSamples):
+        return {
+            "state": "unevidenced",
+            "field": "shadowConcurrency",
+            "current": current,
+            "proposed": None,
+            "reason": f"带影子遥测世代 {samples} < {minSamples}，样本不足不调",
+            "samples": samples,
+        }
+    if (timeouts or queued) and current < policyModule.MAX_SHADOW_CONCURRENCY:
+        proposed = min(current + 1, policyModule.MAX_SHADOW_CONCURRENCY)
+        return {
+            "state": "proposed",
+            "field": "shadowConcurrency",
+            "current": current,
+            "proposed": proposed,
+            "reason": (
+                f"近 {samples} 代排队峰值累计 {queued}、超时 {timeouts}，并发 +1 观察"
+            ),
+            "samples": samples,
+            "queued": queued,
+            "timeouts": timeouts,
+        }
+    return {
+        "state": "no_change",
+        "field": "shadowConcurrency",
+        "current": current,
+        "proposed": current,
+        "reason": "近样本无排队/超时（或已到上限），不自动下调",
+        "samples": samples,
+        "queued": queued,
+        "timeouts": timeouts,
+        "failures": failures,
+    }
