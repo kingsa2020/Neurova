@@ -1,6 +1,6 @@
 # Harness^N 设计文档 —— Neurova Harness 框架的递归自进化（第二期）
 
-> 状态：P4-1、P4-2 核心已实施（2026-12-12）；P5～P6 仍待启动
+> 状态：P4-1、P4-2 核心已实施；P5-1 全局预算门已实施（2026-12-12）；P5 其余与 P6 待启动
 > 日期：2026-11-21（P4-1 实施记录见 §4.1）
 > 内部代号：**Harness^N**（harness 的 n 次方；代码标识符建议 `HarnessN` 类 / `harnessN` 模块，落 `neurova/evolution/harnessn/`）
 > 上游文档：[2026-11-21-recursive-self-evolution-plan.md](2026-11-21-recursive-self-evolution-plan.md)（第一期：本仓递归自进化现状的修补与优化）
@@ -158,6 +158,7 @@ Harness^N 增量层：
 - P4-2 前置（2026-12-12）：`harnessn/capability.py` 执行体能力画像台账（Laplace 存活率、原子落盘、有界）；external 提案 lineage 增 `executor_id`，`autoApplyArms` 按画像分排序同源候选并在应用后回写结局，`/rsi/status` 增 `executor_capability` 只读面。画像只影响排序/派活权重，不自动淘汰执行体。
 - P4-2（2026-12-12）：并行执行体复用既有 `dispatchTeam` 多路 spawn（**不另造第二套并行编排**），外部成员按名册逐路派生、候选走既有 CAS 板；同角色多候选由能力画像加权选人（`_pickCapabilityWeighted`）；外部 run 的候选合入/失败回写画像（source=swarm）；派活回执带 `executor_capability`。画像只影响选择/观测，不自动淘汰执行体。
 - 混合世代回滚联动：`EvolutionGeneration.armApplications` 随账本持久化；参数金丝雀越界时 `_rollbackArmApplications` 按提案回滚文本（随行工件优先，无工件用 baseline 现查兜底）与代码（scope 快照），任一臂回滚失败即按拒绝留档，不伪装“已回滚”。
+- P5-1 预算门（2026-12-12）：`harnessn/budget.py` 全局预算闸——同时开窗世代数、当日 token/墙钟上限，默认关闭；`GenerationOrchestrator` 开代前检查、开代后记账，`/rsi/status` 增 `evolution_budget`（含 `last_block` 归因）。信号驱动立案器/持续节奏（P5-1 另一半、P5-2）仍未实施。
 - 尚缺：P5 信号驱动立案/持续节奏、P6 自演化对象与复合增益观测面；文本臂仍无子进程影子——联合世代开代时现查技能正文新鲜度（基线漂移即拒绝），应用时 `decide` 再查一次（双闸）。
 
 ---

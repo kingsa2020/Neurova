@@ -52,7 +52,7 @@ import time
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from neurova.core.logger import get_logger
 from neurova.evolution.rsi.gate_chain import (
@@ -240,6 +240,8 @@ class GenerationOrchestrator:
         self._evalHarness: Optional[Any] = None
         #: 最近一次管线故障的诚实留痕（开代失败不阻断迭代，但必须可见）。
         self.lastPipelineError: Optional[str] = None
+        # P5-1 全局预算门：最近一次拒绝开代的读数（None=未被拦）。
+        self._budgetBlock: Optional[Dict[str, Any]] = None
 
     # ── 读面 ──────────────────────────────────────────────────
 
@@ -401,6 +403,23 @@ class GenerationOrchestrator:
 
     # ── 挂接点 1：run_iteration 建议产出点 ────────────────────
 
+    def _budgetAllowsOpen(self) -> Tuple[bool, str]:
+        """P5-1 全局预算门（并发开窗/当日 token/墙钟）；未配置=放行。"""
+        try:
+            from neurova.evolution.harnessn.budget import get_shared_budget_gate
+
+            return get_shared_budget_gate().check(
+                openCanaries=len(self._canaryWindows)
+            )
+        except Exception as exc:  # noqa: BLE001 - 预算门故障不阻断开代（fail-soft）
+            logger.debug("演化预算门读取失败（放行）: %s", exc)
+            return True, ""
+
+    def _recordBudgetBlock(self, roundNo: int, reason: str) -> None:
+        self._budgetBlock = {"blocked": True, "round": int(roundNo), "reason": reason}
+        self.lastPipelineError = f"round {roundNo} budget: {reason}"
+        logger.warning("演化预算门拒绝开代（round=%s）：%s", roundNo, reason)
+
     def onRoundProposals(
         self,
         *,
@@ -416,6 +435,10 @@ class GenerationOrchestrator:
         """
         if not optimizations:
             return None  # 空轮无候选，不开代（没有「改了什么」可记）
+        allowed, budgetReason = self._budgetAllowsOpen()
+        if not allowed:
+            self._recordBudgetBlock(roundNo, budgetReason)
+            return None
         try:
             # C1：I_1 历史证据投影按轮刷新（账本随开代增长，构造期快照会过期；
             # 每代投影走 B1 过滤——隔离硬门在投影层，策略只消费给定投影）。
@@ -454,6 +477,10 @@ class GenerationOrchestrator:
         ``lastPipelineError`` 并返回 None。
         """
         if not optimizations and not armCandidates:
+            return None
+        allowed, budgetReason = self._budgetAllowsOpen()
+        if not allowed:
+            self._recordBudgetBlock(roundNo, budgetReason)
             return None
         try:
             self._refreshPolicyProblemHistory()
@@ -548,6 +575,20 @@ class GenerationOrchestrator:
             plan = self._roundJointPlans.get(int(roundNo))
             return dict(plan) if plan is not None else None
 
+    def budgetReadout(self) -> Dict[str, Any]:
+        """P5-1 全局预算读面（日用量/上限/最近一次开代拒绝）。"""
+        try:
+            from neurova.evolution.harnessn.budget import get_shared_budget_gate
+
+            readout = get_shared_budget_gate().readout()
+        except Exception as exc:  # noqa: BLE001 - 读失败按未配置，不阻断状态面
+            logger.debug("演化预算读面失败: %s", exc)
+            readout = {"configured": False}
+        readout["last_block"] = (
+            dict(self._budgetBlock) if self._budgetBlock is not None else None
+        )
+        return readout
+
     def _armChangeFromCandidate(
         self, candidate: Dict[str, Any]
     ) -> Optional[ArmChange]:
@@ -599,6 +640,7 @@ class GenerationOrchestrator:
         armCandidates: Optional[List[ArmChange]] = None,
         jointPlan: Optional[Dict[str, Any]] = None,
     ) -> EvolutionGeneration:
+        self._budgetBlock = None
         signals = self._summarizeSignals(feedbackSignals, convergenceStatus)
         if jointPlan:
             signals.append(
@@ -762,6 +804,16 @@ class GenerationOrchestrator:
             # （onAutoApplyOutcome），窗满无异常才 markDeployed。
             self._ledger.recordDecision(gen.generationNo, DecisionRef(kind="auto"))
         self._cleanupShadowRoots(roundNo)
+        # P5-1 全局预算记账：本代实际 token/墙钟（预算门关闭时也记，读面有真实用量）。
+        try:
+            from neurova.evolution.harnessn.budget import get_shared_budget_gate
+
+            get_shared_budget_gate().recordGeneration(
+                tokens=max(0, self._usageTotalTokens() - budgetTokensBefore),
+                wallMs=int((time.monotonic() - budgetStarted) * 1000.0),
+            )
+        except Exception as exc:  # noqa: BLE001 - 记账故障不阻断开代结束
+            logger.debug("演化预算记账失败: %s", exc)
         return self._ledger.get(gen.generationNo)
 
     @staticmethod
