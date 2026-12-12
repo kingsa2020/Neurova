@@ -2228,6 +2228,26 @@ class RSIOrchestrator:
             logger.debug("演化预算状态读面失败: %s", exc)
             return None
 
+    def _compositeGainReadout(self) -> Optional[Dict[str, Any]]:
+        """P6-3 六指标族复合增益（世代管线未挂接时 None）。"""
+        generation = getattr(self, "generationOrchestrator", None)
+        if generation is None:
+            return None
+        try:
+            from neurova.evolution.harnessn.composite_gain import (
+                compositeGainReadout,
+            )
+
+            return compositeGainReadout(
+                generations=generation.generationLedger().listAll(),
+                budget=generation.budgetReadout(),
+                improverProbe=self._paired_probe.run(),
+                coverage=self._coverageReadout(),
+            )
+        except Exception as exc:  # noqa: BLE001 - 复合读数失败不阻断状态面
+            logger.debug("复合增益读数失败: %s", exc)
+            return None
+
     def _executorCapabilityReadout(self) -> List[Dict[str, Any]]:
         """执行体能力画像读面（P4-2 前置；读取失败按空表，不阻断状态面）。"""
         try:
@@ -2975,6 +2995,7 @@ class RSIOrchestrator:
                 - joint_generation: P4 多臂联合世代计划读数（打包/延后/冲突）
                 - executor_capability: 执行体能力画像（P4-2 前置，只观测）
                 - evolution_budget: P5-1 全局演化预算（并发/token/墙钟）
+                - composite_gain: P6-3 六指标族复合增益（缺证据 unmeasured）
                 - rollback_history: 真实回滚留痕（工单 004 的数据源）
                 - experience_channel: 改进回流通道判据（工单 016：待审队列有界，
                   溢出丢了改进必须看得见，不得静默）
@@ -3022,6 +3043,8 @@ class RSIOrchestrator:
             "executor_capability": self._executorCapabilityReadout(),
             # P5-1：全局演化预算（并发开窗/当日 token/墙钟；未配置=放行）。
             "evolution_budget": self._evolutionBudgetReadout(),
+            # P6-3：六指标族复合增益（缺证据如实 unmeasured）。
+            "composite_gain": self._compositeGainReadout(),
             # P1-4 金丝雀观测面：开窗世代与观测进度（世代管线未挂接时 None）。
             "canary": self._canaryReadout(),
             # 负债读数（003 M3 的读侧）：只写不读的字段是 AGENTS.md §2 点名的断点。
