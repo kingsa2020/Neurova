@@ -27,6 +27,7 @@ from typing import Any, Dict, NamedTuple, Optional
 
 from neurova.core.data_root import get_data_root
 from neurova.core.logger import get_logger
+from neurova.llm.response_text import responseText
 from neurova.benchmark.evolution_cases import subjectForProposal
 from neurova.benchmark.suite_eval import validateCaseFirst
 from neurova.evolution.eval.config import EvolutionConfig, text_evolution_enabled
@@ -147,7 +148,7 @@ class SimulatedAgent:
                 return ""
         if not result.get("success"):
             return ""
-        return str(result.get("response") or "").strip()
+        return responseText(result.get("response")).strip()
 
 
 #: 未记基座的分组键：读数里"这条证据没绑定过任何型号"必须自成一组、不许消失，

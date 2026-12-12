@@ -17,8 +17,10 @@ import pytest
 from neurova.evolution.rsi.gate_verdict import (
     STATE_FAILED,
     STATE_PASSED,
+    STATE_UNEVIDENCED,
     GateVerdict,
 )
+from neurova.evolution.harnessn.planner import ArmChange
 from neurova.evolution.rsi.generation_ledger import GenerationLedger, GenerationStatus
 from neurova.evolution.rsi.generation_orchestrator import GenerationOrchestrator
 from neurova.evolution.rsi.shadow_verify import ShadowRunResult
@@ -307,3 +309,131 @@ def testCanaryRollbackFailsClosedWhenArmRollbackFails(monkeypatch):
 
     assert settled.status == GenerationStatus.REJECTED.value
     assert "臂回滚=text evo-1: 工件缺失" in settled.decision.reason
+
+
+# ── T1：文本隔离执行面接入联合世代（_textEvidenceResult） ──────────────────
+
+
+def _textArm(**evidence) -> ArmChange:
+    payload = {
+        "run_id": "run-1",
+        "baseline_text": "baseline body",
+        "holdout_improvement": 0.25,
+        "case_gate_regressions": [],
+        "requires_manual_review": False,
+    }
+    payload.update(evidence)
+    return ArmChange(
+        candidateId="evo-1",
+        source="eval",
+        kind="text",
+        targetKey="skill:demo",
+        payload={
+            "candidateId": "evo-1",
+            "source": "eval",
+            "kind": "text",
+            "skillId": "demo",
+            "payload": payload,
+        },
+    )
+
+
+def _fakeShadow(monkeypatch, measured, *, cases=None):
+    monkeypatch.setattr(
+        "neurova.evolution.harnessn.text_shadow.goldenCasesForSkill",
+        lambda skillId, limit=None: (
+            cases if cases is not None else [{"task_input": "t1", "expected_behavior": "r1"}]
+        ),
+    )
+    monkeypatch.setattr(
+        "neurova.evolution.harnessn.text_shadow.run_text_shadow",
+        lambda **_kwargs: dict(measured),
+    )
+
+
+def testTextShadowMeasuredDrivesBusinessAndRegressionGates(monkeypatch):
+    _fakeShadow(
+        monkeypatch,
+        {
+            "status": "measured",
+            "cases": 2,
+            "baselineScore": 0.4,
+            "candidateScore": 0.7,
+            "improvement": 0.3,
+            "caseRegressions": [],
+            "unevidencedCases": [],
+            "evalErrors": 0,
+            "caseAllowance": 1,
+            "executorKind": "simulated",
+        },
+    )
+    orch = _orch()
+
+    result = orch._textEvidenceResult("gen-r1-1", _textArm(candidate_text="candidate body"))
+
+    assert result.verdicts["textShadow"].state == STATE_PASSED
+    assert result.verdicts["g2Business"].state == STATE_PASSED
+    assert result.verdicts["g3Regression"].state == STATE_PASSED
+    assert result.verdicts["g2Business"].evidence["executor_kind"] == "simulated"
+
+
+def testTextShadowCaseRegressionFailsRegressionGate(monkeypatch):
+    _fakeShadow(
+        monkeypatch,
+        {
+            "status": "measured",
+            "cases": 3,
+            "improvement": 0.3,
+            "caseRegressions": ["t1", "t2"],
+            "unevidencedCases": [],
+            "evalErrors": 0,
+            "caseAllowance": 1,
+            "executorKind": "simulated",
+        },
+    )
+    orch = _orch()
+
+    result = orch._textEvidenceResult("gen-r1-1", _textArm(candidate_text="candidate body"))
+
+    assert result.verdicts["textShadow"].state == STATE_PASSED
+    assert result.verdicts["g3Regression"].state == STATE_FAILED
+    assert result.overall == STATE_FAILED
+
+
+def testTextShadowFailureIsFailClosed(monkeypatch):
+    _fakeShadow(monkeypatch, {"status": "failed", "reason": "超时"})
+    orch = _orch()
+
+    result = orch._textEvidenceResult("gen-r1-1", _textArm(candidate_text="candidate body"))
+
+    assert result.verdicts["textShadow"].state == STATE_FAILED
+    assert result.verdicts["g2Business"].state == STATE_UNEVIDENCED
+    assert result.verdicts["g3Regression"].state == STATE_UNEVIDENCED
+
+
+def testNoGoldenFallsBackToFrozenEvidence(monkeypatch):
+    _fakeShadow(monkeypatch, {"status": "measured"}, cases=[])
+    orch = _orch()
+
+    result = orch._textEvidenceResult("gen-r1-1", _textArm(candidate_text="candidate body"))
+
+    assert "textShadow" not in result.verdicts, "无 golden 时不追加影子判据"
+    assert result.verdicts["g2Business"].state == STATE_PASSED, "冻结证据路径照旧生效"
+    assert result.verdicts["g3Regression"].state == STATE_PASSED
+
+
+def testTextShadowSwitchOffKeepsFrozenEvidence(monkeypatch):
+    monkeypatch.setenv("NEUROVA_TEXT_SHADOW", "0")
+
+    def _failRun(**_kwargs):
+        raise AssertionError("开关关闭时不得跑影子")
+
+    monkeypatch.setattr(
+        "neurova.evolution.harnessn.text_shadow.run_text_shadow", _failRun
+    )
+    orch = _orch()
+
+    result = orch._textEvidenceResult("gen-r1-1", _textArm(candidate_text="candidate body"))
+
+    assert "textShadow" not in result.verdicts
+    assert result.verdicts["g2Business"].state == STATE_PASSED

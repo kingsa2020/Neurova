@@ -31,6 +31,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from neurova.core.logger import get_logger
 from neurova.evolution.eval.config import EvolutionConfig
+from neurova.llm.response_text import responseText
 
 logger = get_logger(__name__)
 
@@ -273,11 +274,10 @@ class TestSynthesizer:
         except Exception as e:  # noqa: BLE001
             logger.debug("可执行测试合成 LLM 调用失败: %s", e)
             return {"success": False, "error": str(e)}
-        # 形态归一：部分 provider/mock 路径的 result["response"] 是 LLMResponse
-        # 对象而非字符串——取其 content，保证下游解析面拿到字符串。
-        if result.get("success") and not isinstance(result.get("response"), str):
-            response = result.get("response")
-            result["response"] = str(getattr(response, "content", "") or "")
+        # 形态归一收口到 responseText（chat 信封/LLMResponse/裸串单源）：
+        # 下游解析面只认字符串。
+        if result.get("success"):
+            result["response"] = responseText(result.get("response"))
         return result
 
     async def generate(self, *, skill_text: str, reference_tasks: Optional[List[str]] = None,
@@ -308,7 +308,7 @@ class TestSynthesizer:
             if not result.get("success"):
                 return ExecutableTestSuite(skill_id="", cases=tuple(),
                                            source=last_source)
-            raw = _extractJsonArray(str(result.get("response") or ""))
+            raw = _extractJsonArray(responseText(result.get("response")))
             if raw:
                 return self._build(skill_id="", raw_cases=raw, source="synthetic",
                                    cap=size)

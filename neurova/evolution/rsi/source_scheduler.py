@@ -267,6 +267,9 @@ def _textArmCandidates(rsi: Any) -> List[SourceCandidate]:
                     "status": item.get("status", ""),
                     "run_id": str(item.get("run_id") or ""),
                     "baseline_text": str(item.get("baseline_text") or ""),
+                    # T1 文本隔离执行面：候选正文随臂载荷过界，影子才能在同一批
+                    # golden 上重测（旧提案没有这一键时影子按不适用处理）。
+                    "candidate_text": str(item.get("improved_text") or ""),
                     "judge_fallback": str(item.get("judge_fallback") or ""),
                     "requires_manual_review": bool(
                         item.get("requires_manual_review")

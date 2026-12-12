@@ -16,6 +16,7 @@ from typing import Any, Callable, List, Optional
 
 from neurova.core.logger import get_logger
 from neurova.evolution.eval.config import EvolutionConfig
+from neurova.llm.response_text import responseText
 
 logger = get_logger(__name__)
 
@@ -125,7 +126,7 @@ class ReflectiveMutator:
         result = await self._call_llm(messages, self.config.optimizer_model)
         if not result.get("success"):
             return artifact_text
-        text = (result.get("response") or "").strip()
+        text = responseText(result.get("response")).strip()
         if not text:
             return artifact_text
         text = _strip_fence(text)

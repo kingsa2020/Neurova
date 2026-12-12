@@ -47,22 +47,7 @@ async def call_agent(prompt: str, system_prompt: str = "", agent_getter=None) ->
 
 
 def extract_llm_text(response: Any) -> str:
-    """从多种响应形状中安全提取文本内容"""
-    if isinstance(response, str):
-        return response
-    if isinstance(response, dict):
-        choices = response.get("choices")
-        if isinstance(choices, list) and choices:
-            message = choices[0].get("message", {})
-            if isinstance(message, dict):
-                return str(message.get("content", ""))
-        return str(response)
-    # OpenAI 风格对象：choices[0].message.content
-    try:
-        if hasattr(response, "choices") and response.choices:
-            message = response.choices[0].message
-            if hasattr(message, "content"):
-                return str(message.content)
-    except Exception:
-        pass
-    return str(response)
+    """从多种响应形状中安全提取文本内容（单源：``llm.response_text``）。"""
+    from neurova.llm.response_text import responseText
+
+    return responseText(response)

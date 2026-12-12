@@ -68,6 +68,7 @@ from neurova.evolution.rsi.gate_chain import (
 from neurova.evolution.rsi.gate_verdict import (
     STATE_FAILED,
     STATE_PASSED,
+    STATE_UNEVIDENCED,
     GateVerdict,
 )
 from neurova.evolution.rsi.generation_ledger import (
@@ -121,9 +122,17 @@ RSI_PARAMETER_FAMILY_TARGET = "rsi.parameterFamily"
 _SHADOW_ROOT_PREFIX = "neurovaShadow-"
 
 #: 影子结论里属于「应用判据」的键（随 G0 计：候选连应用都落不了即没资格参评）。
-#: textApply 是 P4 文本臂的证据绑定判据（无子进程影子，见 _textEvidenceResult）；
-#: textBaseline 是应用前技能正文新鲜度判据（防旧基线提案覆盖已改正文）。
-_APPLY_VERDICT_KEYS = ("parameterApply", "patchApply", "shadowRun", "textApply", "textBaseline")
+#: textApply 是 P4 文本臂的证据绑定判据；textBaseline 是应用前技能正文新鲜度
+#: 判据（防旧基线提案覆盖已改正文）；textShadow 是 T1 文本隔离执行面的完成
+#: 判据（无 golden/无候选正文时不追加——冻结证据路径仍有效，见 _textShadowVerdict）。
+_APPLY_VERDICT_KEYS = (
+    "parameterApply",
+    "patchApply",
+    "shadowRun",
+    "textApply",
+    "textBaseline",
+    "textShadow",
+)
 
 #: 影子结论里业务/回归判据的键（businessCriteria 回调产出，G2/G3 数据源）。
 _BUSINESS_VERDICT_KEY = "g2Business"
@@ -2010,12 +2019,18 @@ class GenerationOrchestrator:
     def _textEvidenceResult(
         self, changeId: str, arm: ArmChange
     ) -> ShadowRunResult:
-        """文本臂联合验证：把提案的冻结评测证据绑定成 G0/G2/G3 三态判据。
+        """文本臂联合验证：冻结证据 + T1 隔离影子，产出 G0/G2/G3 三态判据。
 
-        诚实边界：文本臂没有子进程影子执行面（改正文不重启就不可观测），
-        联合世代用提案产出时的留出集/例级门读数作为等价证据；``run_id``
-        缺失或需人工复核的提案在这里直接 failed——自动打包世代不接纳
-        无证据文本。
+        证据优先级（单一事实源，不并列双读）：
+
+        1. T1 文本影子在 golden 上配对测得结论 ⇒ G2/G3 用**独立重测**读数；
+        2. 无 golden / 旧提案无候选正文 / 开关关闭 ⇒ 沿用提案冻结证据
+           （P4 既有路径），不因"这个技能没有 golden"把已有证据判死；
+        3. 影子尝试过但超时/崩溃/判分不可用 ⇒ ``textShadow`` failed，
+           G2/G3 落 unevidenced——不把"没量成"伪装成通过。
+
+        ``run_id`` 缺失或需人工复核的提案在入口直接 failed——自动打包
+        世代不接纳无证据文本。
         """
         evidence = arm.payload.get("payload") or {}
         verdicts: Dict[str, GateVerdict] = {}
@@ -2037,6 +2052,40 @@ class GenerationOrchestrator:
         verdicts["textBaseline"] = self._textBaselineVerdict(
             arm, str(evidence.get("baseline_text") or "")
         )
+        # 应用前置判据已失败（无 run 证据/需人工复核/基线漂移）时不花影子预算：
+        # 世代已注定拒绝，重测也不会改变该结论。
+        shadowVerdict: Optional[GateVerdict] = None
+        shadowMeasured: Optional[Dict[str, Any]] = None
+        if verdicts["textApply"] and verdicts["textBaseline"]:
+            shadowVerdict, shadowMeasured = self._textShadowVerdict(arm, evidence)
+        if shadowVerdict is not None:
+            verdicts["textShadow"] = shadowVerdict
+        if shadowMeasured is not None:
+            verdicts.update(self._textShadowGates(shadowMeasured))
+        elif shadowVerdict is not None and shadowVerdict.state != STATE_PASSED:
+            # 影子尝试过但没产出结论：G2/G3 不得静默回落到冻结证据，否则
+            # "没量成"会被读成"提案证据仍然成立"。fail-closed 落 unevidenced。
+            verdicts[_BUSINESS_VERDICT_KEY] = GateVerdict.unevidenced(
+                "文本影子未产出业务证据，G2 不沿用冻结读数"
+            )
+            verdicts[_REGRESSION_VERDICT_KEY] = GateVerdict.unevidenced(
+                "文本影子未产出回归证据，G3 不沿用冻结读数"
+            )
+        else:
+            verdicts.update(self._textFrozenGates(evidence))
+        return ShadowRunResult(
+            changeId=changeId,
+            kind="text",
+            verdicts=verdicts,
+            overall=aggregateOverall(verdicts),
+            durationMs=0,
+            dataRoot="",
+            workspace="evidence",
+        )
+
+    def _textFrozenGates(self, evidence: Dict[str, Any]) -> Dict[str, GateVerdict]:
+        """P4 冻结证据路径：提案产出时的留出增益与例级门读数。"""
+        verdicts: Dict[str, GateVerdict] = {}
         improvement = evidence.get("holdout_improvement")
         if improvement is None:
             improvement = evidence.get("heldout_improvement")
@@ -2064,15 +2113,115 @@ class GenerationOrchestrator:
             verdicts[_REGRESSION_VERDICT_KEY] = GateVerdict.passed(
                 "例级不退化门无回归"
             )
-        return ShadowRunResult(
-            changeId=changeId,
-            kind="text",
-            verdicts=verdicts,
-            overall=aggregateOverall(verdicts),
-            durationMs=0,
-            dataRoot="",
-            workspace="evidence",
-        )
+        return verdicts
+
+    def _textShadowGates(
+        self, measured: Dict[str, Any]
+    ) -> Dict[str, GateVerdict]:
+        """T1 隔离重测读数 → G2 增益 / G3 例级不退化（与 runner 同一把尺）。
+
+        未量出的单例（``unevidencedCases``/``evalErrors``）两个方向都不记账：
+        G3 落 unevidenced，绝不把器械故障写成"无回归"。
+        """
+        verdicts: Dict[str, GateVerdict] = {}
+        improvement = measured.get("improvement")
+        cases = int(measured.get("cases") or 0)
+        if isinstance(improvement, (int, float)):
+            if float(improvement) > 0.0:
+                verdicts[_BUSINESS_VERDICT_KEY] = GateVerdict.passed(
+                    f"文本影子留出增益 {float(improvement):.4f}（{cases} 例）",
+                    evidence={
+                        "improvement": float(improvement),
+                        "baseline_score": measured.get("baselineScore"),
+                        "candidate_score": measured.get("candidateScore"),
+                        "executor_kind": measured.get("executorKind"),
+                        "cases": cases,
+                    },
+                )
+            else:
+                verdicts[_BUSINESS_VERDICT_KEY] = GateVerdict.failed(
+                    f"文本影子无实质增益（{float(improvement):.4f}，{cases} 例）"
+                )
+        else:
+            verdicts[_BUSINESS_VERDICT_KEY] = GateVerdict.unevidenced(
+                "文本影子未携带数值增益，G2 不冒充通过"
+            )
+        regressions = list(measured.get("caseRegressions") or [])
+        unevidencedCases = list(measured.get("unevidencedCases") or [])
+        evalErrors = int(measured.get("evalErrors") or 0)
+        allowance = max(0, int(measured.get("caseAllowance") or 0))
+        if evalErrors or unevidencedCases:
+            verdicts[_REGRESSION_VERDICT_KEY] = GateVerdict.unevidenced(
+                f"文本影子有 {len(unevidencedCases)} 例未量出（评测异常 {evalErrors}），G3 不冒充通过",
+                evidence={"unevidenced_cases": unevidencedCases[:8]},
+            )
+        elif len(regressions) > allowance:
+            verdicts[_REGRESSION_VERDICT_KEY] = GateVerdict.failed(
+                f"文本影子例级回归 {len(regressions)} 条（容忍 {allowance}）",
+                evidence={"regressions": regressions[:8]},
+            )
+        else:
+            verdicts[_REGRESSION_VERDICT_KEY] = GateVerdict.passed(
+                f"文本影子例级不退化门无回归（容忍 {allowance}）"
+            )
+        return verdicts
+
+    def _textShadowVerdict(
+        self, arm: ArmChange, evidence: Dict[str, Any]
+    ) -> Tuple[Optional[GateVerdict], Optional[Dict[str, Any]]]:
+        """T1 文本隔离执行面：在 golden 上配对重测候选/基线正文。
+
+        返回 ``(判据, 实测读数)``：
+
+        - 两个 None = 本轮不追加判据（开关关闭 / 旧提案无候选正文 /
+          技能无 golden）——冻结证据路径照旧生效；
+        - ``(failed, None)`` = 影子跑过但没产出结论，fail-closed；
+        - ``(passed, measured)`` = 实测读数交给 G2/G3 消费。
+        """
+        from neurova.evolution.harnessn import text_shadow as textShadow
+
+        if not textShadow.textShadowEnabled():
+            return None, None
+        candidateText = str(evidence.get("candidate_text") or "").strip()
+        if not candidateText:
+            # 旧提案没把候选正文写进申请载荷：无从重测，保留冻结证据路径。
+            return None, None
+        skillId = str(arm.payload.get("skillId") or "").strip()
+        baselineText = str(evidence.get("baseline_text") or "")
+        cases = textShadow.goldenCasesForSkill(skillId)
+        if not cases:
+            # golden-only：没有 golden 就不冒领"独立重测"；冻结证据仍有效。
+            return None, None
+        agentId = str(getattr(self._rsi, "agent_id", "") or "")
+        try:
+            measured = textShadow.run_text_shadow(
+                skillId=skillId,
+                agentId=agentId,
+                candidateText=candidateText,
+                baselineText=baselineText,
+                cases=cases,
+                mode="live",
+            )
+        except Exception as exc:  # noqa: BLE001 - 影子故障不得伪装成测量
+            return GateVerdict.failed(
+                f"文本影子执行异常: {type(exc).__name__}: {exc}"
+            ), None
+        status = str(measured.get("status") or "")
+        if status == "measured":
+            return GateVerdict.passed(
+                "文本影子在 golden 上完成配对重测",
+                evidence={
+                    "cases": measured.get("cases"),
+                    "baseline_score": measured.get("baselineScore"),
+                    "candidate_score": measured.get("candidateScore"),
+                    "improvement": measured.get("improvement"),
+                    "executor_kind": measured.get("executorKind"),
+                },
+            ), measured
+        return GateVerdict.failed(
+            f"文本影子未产出结论: {str(measured.get('reason') or status or 'unknown')}",
+            evidence={"status": status},
+        ), None
 
     def _textBaselineVerdict(
         self, arm: ArmChange, baseline: str

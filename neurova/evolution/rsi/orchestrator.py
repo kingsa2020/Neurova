@@ -775,8 +775,22 @@ class RSIOrchestrator:
         与人工端点共用 `_applyApprovedImproverUpgrade` 的同一份派生/探针/入账
         实现；自动档多一道 ``min_gamma`` 闸（Γ 必须 measured 且严格为正）。
         """
-        phase = int(self.deployment_controller.get_current_phase())
-        outcome: Dict[str, Any] = {
+        rawPhase = self.deployment_controller.get_current_phase()
+        try:
+            phase = int(rawPhase)
+        except (TypeError, ValueError):
+            # 相位不可解析（Mock/字符串/空值）⇒ 不动作。与自动臂同一条纪律：
+            # "没法判定相位"在语义上等于"不允许自动换版"，不得把迭代炸掉。
+            outcome: Dict[str, Any] = {
+                "upgraded": False,
+                "phase": None,
+                "phase_raw": str(rawPhase),
+                "reason": "phase_unavailable",
+            }
+            self._lastAutoImproverUpgrade = outcome
+            logger.warning("改进器自动换版跳过：部署相位不可解析（%r）", rawPhase)
+            return outcome
+        outcome = {
             "upgraded": False,
             "phase": phase,
             "reason": "",

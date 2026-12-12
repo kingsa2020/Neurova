@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from typing import Any, Optional
 
 from neurova.core.logger import get_logger
+from neurova.llm.response_text import responseText
 
 logger = get_logger(__name__)
 
@@ -170,7 +171,9 @@ class LeakCritic:
             logger.debug("泄漏审查 LLM 层失败: %s", e)
             return LeakVerdict(leaked=False, category=_LLM_UNAVAILABLE,
                                evidence=str(e)[:200])
-        response = str((result or {}).get("response") or "")
+        response = responseText(
+            (result or {}).get("response") if isinstance(result, dict) else result
+        )
         parsed = self._parse_verdict(response)
         if parsed is None:
             return LeakVerdict(leaked=False, category=_LLM_UNAVAILABLE,

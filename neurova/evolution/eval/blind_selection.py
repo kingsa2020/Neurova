@@ -11,6 +11,8 @@ import json
 import re
 from typing import Any, Sequence
 
+from neurova.llm.response_text import responseText
+
 _BLIND_SYSTEM = (
     "你在两份匿名答案之间做选择。你不知道它们由谁、用什么配置产生。"
     "只根据任务要求判断哪一份更好：覆盖是否完整、事实是否自洽、格式是否符合要求。"
@@ -87,7 +89,10 @@ async def blind_ab(
         except Exception:  # noqa: BLE001 - 选择器故障按未解析计，不伪造胜场
             unparsed += 1
             continue
-        choice = _parseChoice((result or {}).get("response")) if (result or {}).get("success") else ""
+        choice = (
+            _parseChoice(responseText((result or {}).get("response")))
+            if (result or {}).get("success") else ""
+        )
         if choice not in ("A", "B"):
             unparsed += 1
         elif (choice == "A") == candidate_is_a:

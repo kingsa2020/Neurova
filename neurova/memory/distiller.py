@@ -273,18 +273,10 @@ def _parseCandidates(text: str) -> List[Dict[str, str]]:
 
 
 def _responseText(response: Any) -> str:
-    """LLM 响应归一为文本（chat 信封/对象/裸串三形态单源）。"""
-    if isinstance(response, dict):
-        if not response.get("success", True):
-            return ""
-        payload = response.get("response")
-    else:
-        payload = response
-    if isinstance(payload, dict):
-        return str(payload.get("content") or "")
-    if isinstance(payload, str):
-        return payload
-    return str(getattr(payload, "content", "") or "")
+    """LLM 响应归一为文本（单源：``neurova.llm.response_text.responseText``）。"""
+    from neurova.llm.response_text import responseText
+
+    return responseText(response)
 
 
 def _isSelfContained(content: str, entities, event_time: str = "") -> bool:

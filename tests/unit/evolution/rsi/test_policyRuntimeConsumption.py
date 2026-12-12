@@ -111,7 +111,7 @@ def testShadowConcurrencyRunsCandidatesInParallel(monkeypatch):
     monkeypatch.setattr(orch, "_verifyChange", fakeVerify)
     changes = [ShadowChange(changeId="c1"), ShadowChange(changeId="c2"),
                ShadowChange(changeId="c3")]
-    results = orch._verifyChanges(object(), changes)
+    results = orch._verifyChanges(SimpleNamespace(generationNo=1), changes)
     assert len(results) == 3
     assert state["max"] >= 2, "策略并发度 >1 时必须真的并行验证"
 

@@ -19,6 +19,7 @@ from typing import Any, Callable, Iterable, Optional
 
 from neurova.core.logger import get_logger
 from neurova.evolution.eval.dataset import EvalDataset, EvalExample
+from neurova.llm.response_text import responseText
 # ── 密钥检测：本模块不再自带表（§6-416 批 P-5 第三格，教义第 6/7 条）。──
 # 原先这里是一份 `SECRET_PATTERNS`（内容级敏感信息的第八张表）＋一个同名 `contains_secret`
 # 函数——与 `neurova/security/sensitive_info.py` 那份是同一功能的第二份实装。
@@ -130,7 +131,7 @@ class RelevanceScorer:
             return None
         if not result.get("success"):
             return None
-        return _extract_json(result.get("response") or "")
+        return _extract_json(responseText(result.get("response")))
 
 
 def _extract_json(text: str) -> Optional[dict]:

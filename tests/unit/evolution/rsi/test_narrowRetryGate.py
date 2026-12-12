@@ -71,6 +71,8 @@ class TestSwitchOffZeroDiff:
         pipe._roundGenerations = {}
         pipe._roundChanges = {}
         pipe._roundShadow = {}
+        pipe._shadowConcurrencyPeak = {}
+        pipe._shadowRunTelemetry = {}
         pipe._narrowRetryRounds = set()
         pipe._ledger = _FakeLedger()
         pipe._shadow = lambda: _FakeShadow()
@@ -129,6 +131,8 @@ class TestSwitchOffZeroDiff:
         pipe._roundGenerations = {}
         pipe._roundChanges = {}
         pipe._roundShadow = {}
+        pipe._shadowConcurrencyPeak = {}
+        pipe._shadowRunTelemetry = {}
         pipe._narrowRetryRounds = set()
         pipe._ledger = _FakeLedger()
         pipe._shadow = lambda: _FakeShadow()
@@ -189,6 +193,8 @@ class TestG0NoRetry:
         pipe._roundGenerations = {}
         pipe._roundChanges = {}
         pipe._roundShadow = {}
+        pipe._shadowConcurrencyPeak = {}
+        pipe._shadowRunTelemetry = {}
         pipe._narrowRetryRounds = set()
         pipe._ledger = _FakeLedger()
         pipe._shadow = lambda: _FakeShadow()
@@ -258,6 +264,8 @@ class TestNarrowRetryPasses:
         pipe._roundGenerations = {}
         pipe._roundChanges = {}
         pipe._roundShadow = {}
+        pipe._shadowConcurrencyPeak = {}
+        pipe._shadowRunTelemetry = {}
         pipe._narrowRetryRounds = set()
         pipe._ledger = _FakeLedger()
         pipe._shadow = lambda: _FakeShadow()
@@ -329,6 +337,8 @@ class TestNarrowRetryPasses:
         pipe._roundGenerations = {}
         pipe._roundChanges = {}
         pipe._roundShadow = {}
+        pipe._shadowConcurrencyPeak = {}
+        pipe._shadowRunTelemetry = {}
         pipe._narrowRetryRounds = set()
         pipe._ledger = _FakeLedger()
         pipe._shadow = lambda: _FakeShadow()
@@ -394,6 +404,8 @@ class TestNarrowRetryFailsAgain:
         pipe._roundGenerations = {}
         pipe._roundChanges = {}
         pipe._roundShadow = {}
+        pipe._shadowConcurrencyPeak = {}
+        pipe._shadowRunTelemetry = {}
         pipe._narrowRetryRounds = set()
         pipe._ledger = _FakeLedger()
         pipe._shadow = lambda: _FakeShadow()
@@ -462,6 +474,8 @@ class TestBothRoundsAccounted:
         pipe._roundGenerations = {}
         pipe._roundChanges = {}
         pipe._roundShadow = {}
+        pipe._shadowConcurrencyPeak = {}
+        pipe._shadowRunTelemetry = {}
         pipe._narrowRetryRounds = set()
         pipe._ledger = _FakeLedger()
         pipe._shadow = lambda: _FakeShadow()

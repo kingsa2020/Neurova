@@ -21,6 +21,7 @@ from typing import Any, Callable, Optional
 
 from neurova.core.logger import get_logger
 from neurova.evolution.eval.config import EvolutionConfig
+from neurova.llm.response_text import responseText
 
 logger = get_logger(__name__)
 
@@ -137,7 +138,7 @@ class LLMJudge:
                 feedback="judge 调用失败,退回中性分",
                 judge_available=False,
             )
-        parsed = _extract_json(result.get("response") or "")
+        parsed = _extract_json(responseText(result.get("response")))
         if parsed is None:
             return FitnessScore(
                 correctness=_NEUTRAL,

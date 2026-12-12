@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, Optional
 from urllib.parse import urlparse
 
 from neurova.core.logger import get_logger
+from neurova.llm.response_text import responseText
 
 if TYPE_CHECKING:  # 仅注解用：避免与 browser_manager 的模块级环导入
     from neurova.computer_use.browser_manager import BrowserResult
@@ -303,7 +304,7 @@ async def _llmReviewer(
         raise RuntimeError(
             f"LLM 复核不可用：{str((result or {}).get('error') or '无结果')[:200]}"
         )
-    answer = str(result.get("response") or "")
+    answer = responseText(result.get("response"))
     if _ALLOW_PATTERN.search(answer):
         return DECISION_ALLOW
     if _DENY_PATTERN.search(answer):

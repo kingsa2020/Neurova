@@ -32,6 +32,7 @@ from contextvars import ContextVar, Token
 from typing import Any, Dict, Optional, Tuple
 
 from neurova.core.logger import get_logger
+from neurova.llm.response_text import responseText
 
 logger = get_logger(__name__)
 
@@ -171,7 +172,7 @@ async def classifyTaskProfile(text: str, *, llm_call: Any = None,
             result = await get_multi_model_client().chat(messages, model=model or None)
         if not result.get("success"):
             return ("standard", "classifier_failed", 0.0)
-        parsed = _extractJson(str(result.get("response") or ""))
+        parsed = _extractJson(responseText(result.get("response")))
         if not parsed:
             return ("standard", "classifier_failed", 0.0)
         profile = str(parsed.get("profile", "")).strip().lower()

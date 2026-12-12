@@ -15,6 +15,7 @@ from typing import Any, Callable, Optional
 from neurova.core.logger import get_logger
 from neurova.evolution.eval.config import EvolutionConfig
 from neurova.evolution.eval.dataset import EvalDataset, EvalExample
+from neurova.llm.response_text import responseText
 
 logger = get_logger(__name__)
 
@@ -86,7 +87,7 @@ class SyntheticDatasetBuilder:
         )
         if not result.get("success"):
             return EvalDataset()
-        cases = _extract_json_array(result.get("response") or "")
+        cases = _extract_json_array(responseText(result.get("response")))
         if not cases:
             logger.debug("合成数据集输出不可解析为 JSON 数组")
             return EvalDataset()

@@ -78,3 +78,20 @@ def testUpgradeRejectionIsHonest(monkeypatch):
 
     assert outcome["upgraded"] is False
     assert "Γ" in outcome["reason"]
+
+
+def testUnavailablePhaseIsFailSoftAndDoesNotAct(monkeypatch):
+    """相位读不出来（Mock/字符串）不得把迭代炸掉：不动作并点名原因。"""
+    rsi = object.__new__(RSIOrchestrator)
+    rsi.deployment_controller = MagicMock()
+    rsi.deployment_controller.get_current_phase = lambda: "unknown"
+    called: list = []
+    monkeypatch.setattr(
+        rsi, "_applyApprovedImproverUpgrade", lambda **kwargs: called.append(kwargs)
+    )
+
+    outcome = rsi.autoUpgradeImprover()
+
+    assert outcome["upgraded"] is False
+    assert outcome["reason"] == "phase_unavailable"
+    assert called == []

@@ -152,21 +152,23 @@ Harness^N 增量层：
 ### 4.1 P4-1 实施记录（2026-12-12）
 
 - 规划器：`neurova/evolution/harnessn/planner.py`——同参数/同技能/同文件冲突检测，first-fit 拆代，单代容量上限；冲突与超容候选留 PENDING 延后下一轮（**不并发开多代**：同轮多代会争同一父基线并让 auto gate 无法归属，延后是保守设计而非缺口）。
-- 联合世代：`GenerationOrchestrator.onMultiArmProposals`——参数 + 文本 + 代码进同一账本；参数/代码走隔离子进程影子，文本臂用提案冻结评测证据绑定 G0/G2/G3（`run_id` 缺失、需人工复核、例级回归 → 世代拒绝）。文本臂无子进程影子是**已知边界**，不以造假判据补齐。
+- 联合世代：`GenerationOrchestrator.onMultiArmProposals`——参数 + 文本 + 代码进同一账本；参数/代码走隔离子进程影子，文本臂用提案冻结评测证据绑定 G0/G2/G3（`run_id` 缺失、需人工复核、例级回归 → 世代拒绝）。文本臂的独立子进程影子见下方 T1 记录。
 - 接线：RSI 迭代把自动臂资格候选（相位 + 证据门通过）与参数优化一起交给规划器；`/rsi/status` 增 `joint_generation`（臂组合/延后/冲突），世代 signals 增 `armBundle`。
 - 结算：纯非参数世代（无 parameter change）在文本/代码臂应用成功后记 auto 裁决并 `markDeployed`，部署结论显式声明“无参数金丝雀，回滚经文本工件/代码快照通道”；含参数变更的混合世代仍由参数应用段统一开金丝雀窗，不用非参数结算绕过它；应用失败则世代拒绝。
 - P4-2 前置（2026-12-12）：`harnessn/capability.py` 执行体能力画像台账（Laplace 存活率、原子落盘、有界）；external 提案 lineage 增 `executor_id`，`autoApplyArms` 按画像分排序同源候选并在应用后回写结局，`/rsi/status` 增 `executor_capability` 只读面。画像只影响排序/派活权重，不自动淘汰执行体。
 - P4-2（2026-12-12）：并行执行体复用既有 `dispatchTeam` 多路 spawn（**不另造第二套并行编排**），外部成员按名册逐路派生、候选走既有 CAS 板；同角色多候选由能力画像加权选人（`_pickCapabilityWeighted`）；外部 run 的候选合入/失败回写画像（source=swarm）；派活回执带 `executor_capability`。画像只影响选择/观测，不自动淘汰执行体。
 - 混合世代回滚联动：`EvolutionGeneration.armApplications` 随账本持久化；参数金丝雀越界时 `_rollbackArmApplications` 按提案回滚文本（随行工件优先，无工件用 baseline 现查兜底）与代码（scope 快照），任一臂回滚失败即按拒绝留档，不伪装“已回滚”。
-- P5-1 预算门（2026-12-12）：`harnessn/budget.py` 全局预算闸——同时开窗世代数、当日 token/墙钟上限，默认关闭；`GenerationOrchestrator` 开代前检查、开代后记账，`/rsi/status` 增 `evolution_budget`（含 `last_block` 归因）。信号驱动立案器/持续节奏（P5-1 另一半、P5-2）仍未实施。
+- P5-1 预算门（2026-12-12）：`harnessn/budget.py` 全局预算闸——同时开窗世代数、当日 token/墙钟上限，默认关闭；`GenerationOrchestrator` 开代前检查、开代后记账，`/rsi/status` 增 `evolution_budget`（含 `last_block` 归因）。信号总线与周期兜底见下方 S1/P5-2 记录。
 - P6-3 复合增益（2026-12-12）：`harnessn/composite_gain.py` 六指标族读面——候选存活率/门禁一次通过/改进器 Γ/可演化面覆盖用现有账本与探针读数聚合；世代账本不存逐代增益成本与 G2 绝对分的两族如实 `unmeasured`（不冒充 0）。`/rsi/status` 增 `composite_gain`。
 - P6-2 改进器自动换版（2026-12-12）：phase≥4 且配对探针 Γ measured 严格为正时，迭代末尾走与人工端点同一份 `_applyApprovedImproverUpgrade`（新增 `min_gamma` 闸）自动入账；低相位/负 Γ/已在账均不动作，`/rsi/status` 增 `auto_improver_upgrade` 读数。
-- P5-1 信号分级（2026-12-12）：仓库当前**没有独立 SignalBus 实现**，现成信号源是 RSI 迭代的 `feedback_signals`；`harnessn/signals.py` 收敛严重度契约（性能<0.5 或 measurement_blind 立案，无读数不立案），升级提案沿用既有 `_escalate_to_proposer_if_needed`。真正的总线式实时立案与持续节奏（P5-2）未实施。
+- P5-1 信号分级（2026-12-12）：`harnessn/signals.py` 收敛严重度契约（性能<0.5 或 measurement_blind 立案，无读数不立案），升级提案沿用既有 `_escalate_to_proposer_if_needed`。总线式实时立案后由 S1 补齐：`harnessn/signal_bus.py` 进程内有界队列（去重 TTL/小时配额/维护窗），`feedback_high`/`g2_regression_cluster`/`error_reflection`/`human_takeover` 四类发布者，RSI 迭代 drain 进 `signal_incidents`（不混入 `feedback_signals`）；默认关（`NEUROVA_SIGNAL_BUS_ENABLED=1` 开）。
 - P5-2 periodic 兜底（2026-12-12）：`harnessn/cadence.py` 周期/维护窗口纯函数；`wirePeriodicRsi` 在 env 配置周期（≥60s）时向 TaskScheduler 挂 RSI 迭代 job，窗口外跳过；默认关，event-driven 主路径不变。
 - P6-1 canaryWindow 调参入账（2026-12-12）：`GenerationOrchestrator.applyL3Tuning` 把 `l3_tuning` 提议写成新 EvolutionPolicy 版本（人工批准）；`autoApplyL3Tuning` 在 phase≥4 自动入账；越界由 EvolutionPolicy 构造期拒绝，回滚=回退上一策略版本。`/rsi/status` 增 `l3_tuning_applied`。shadowConcurrency/maxTokens/maxWall 调参仍未启动。
 - P6-1 L3 索引（2026-12-12）：`harnessn/l3_registry.py` 把策略参数登记为只读 L3 对象（区间取自 policy.py forbidden 常量），`/rsi/status` 增 `l3_registry`；变更入口仍是 EvolutionPolicy 版本账（人工/phase≥4 自动），不新开就地改写通道。逐字段自动调参未启动。
 - 世代遥测（2026-12-12）：`EvolutionGeneration.telemetry` 随账本持久化每代 `wallMs/tokenDelta/shadowConcurrencyPeak/gain/gainEvidenced`；`_openAndShadow` 与结算点入账。P6-3 `unit_budget_gain` 已据此从 `unmeasured` 转实测（增益/每千 token）。
-- 尚缺：总线式实时立案器；文本臂仍无子进程影子（开代/应用双闸）。
+- T1 文本隔离执行面（2026-12-13）：`harnessn/text_shadow_worker.py`（stdin/stdout JSON 协议，golden 上配对执行/判分，stdout 只留哨兵行）+ `harnessn/text_shadow.py`（主进程隔离根/超时/预算封装）。`_textEvidenceResult` 在**有 golden 且有候选正文**时以独立重测读数驱动 G2/G3（`textShadow` 计入 G0）；无 golden/旧提案无正文时保留冻结证据路径，影子尝试过但失败则 fail-closed（G2/G3 unevidenced）。子进程执行器与既有离线装配同路（`resolveEvolutionExecutor`），`executorKind` 如实出街；默认开，`NEUROVA_TEXT_SHADOW=0` 可关，用例数/超时 env 可调。
+- T1 附带根修（2026-12-13）：`chat()` 成功信封的 `response` 是 `LLMResponse` 对象，但 judge/执行器/合成器/变异器按字符串消费——真模型路径判分恒不可用（live 探针实测 `the JSON object must be str, bytes or bytearray, not LLMResponse`）。新增 `neurova/llm/response_text.py::responseText` 单源，eval 域与既有 `llm_bridge.extract_llm_text`、`distiller._responseText` 统一委托；live-verify 由 `judge_unavailable` 转 `measured`（2 例、18652 tokens）。
+- 尚缺：总线式实时立案器。
 
 ---
 
