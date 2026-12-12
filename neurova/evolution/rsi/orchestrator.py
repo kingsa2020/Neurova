@@ -1604,19 +1604,22 @@ class RSIOrchestrator:
                     "reason": f"该系统已有待审提案（{escalation_target}），不重复问人工",
                 })
                 continue
-            performance = self._extract_performance(signals)
-            if performance is None:
-                outcome["skipped"].append({
-                    "system": system_name,
-                    "reason": "无性能读数（performance_score/success_rate/"
-                              "avg_success_rate/stability 皆缺），不凭空提案",
-                })
-                continue
-            if performance >= 0.5 and not blind:
-                outcome["skipped"].append({
-                    "system": system_name,
-                    "reason": f"性能 {performance:.2f} 未低于升级线 0.5，非本系统之过",
-                })
+            from neurova.evolution.harnessn.signals import classifySignal
+
+            classification = classifySignal(signals, measurementBlind=blind)
+            performance = classification.get("performance")
+            if classification.get("severity") != "high":
+                if performance is None:
+                    outcome["skipped"].append({
+                        "system": system_name,
+                        "reason": "无性能读数（performance_score/success_rate/"
+                                  "avg_success_rate/stability 皆缺），不凭空提案",
+                    })
+                else:
+                    outcome["skipped"].append({
+                        "system": system_name,
+                        "reason": f"性能 {performance:.2f} 未低于升级线 0.5，非本系统之过",
+                    })
                 continue
 
             proposal_id = self._submit_escalation_proposal(
@@ -1865,17 +1868,10 @@ class RSIOrchestrator:
                     "regressions": [], "reason": str(e)}
 
     def _extract_performance(self, signals: Dict[str, Any]) -> Optional[float]:
-        """从反馈信号中提取性能指标（0.0-1.0）
+        """从反馈信号中提取性能指标（单源在 harnessn.signals.extractPerformance）。"""
+        from neurova.evolution.harnessn.signals import extractPerformance
 
-        优先级：performance_score > success_rate > avg_success_rate > stability
-        """
-        if not isinstance(signals, dict):
-            return None
-        for key in ("performance_score", "success_rate", "avg_success_rate", "stability"):
-            val = signals.get(key)
-            if isinstance(val, (int, float)) and 0.0 <= val <= 1.0:
-                return float(val)
-        return None
+        return extractPerformance(signals)
 
     def _debt_gate_verdict(self) -> DebtVerdict:
         """反向闸判据：欠账未清则本次不动作。

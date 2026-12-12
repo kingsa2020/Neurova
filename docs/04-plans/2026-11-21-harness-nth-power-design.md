@@ -161,7 +161,8 @@ Harness^N 增量层：
 - P5-1 预算门（2026-12-12）：`harnessn/budget.py` 全局预算闸——同时开窗世代数、当日 token/墙钟上限，默认关闭；`GenerationOrchestrator` 开代前检查、开代后记账，`/rsi/status` 增 `evolution_budget`（含 `last_block` 归因）。信号驱动立案器/持续节奏（P5-1 另一半、P5-2）仍未实施。
 - P6-3 复合增益（2026-12-12）：`harnessn/composite_gain.py` 六指标族读面——候选存活率/门禁一次通过/改进器 Γ/可演化面覆盖用现有账本与探针读数聚合；世代账本不存逐代增益成本与 G2 绝对分的两族如实 `unmeasured`（不冒充 0）。`/rsi/status` 增 `composite_gain`。
 - P6-2 改进器自动换版（2026-12-12）：phase≥4 且配对探针 Γ measured 严格为正时，迭代末尾走与人工端点同一份 `_applyApprovedImproverUpgrade`（新增 `min_gamma` 闸）自动入账；低相位/负 Γ/已在账均不动作，`/rsi/status` 增 `auto_improver_upgrade` 读数。
-- 尚缺：P5 信号驱动立案/持续节奏、P6-1 L3 自演化对象入注册表；文本臂仍无子进程影子——联合世代开代时现查技能正文新鲜度（基线漂移即拒绝），应用时 `decide` 再查一次（双闸）。
+- P5-1 信号分级（2026-12-12）：仓库当前**没有独立 SignalBus 实现**，现成信号源是 RSI 迭代的 `feedback_signals`；`harnessn/signals.py` 收敛严重度契约（性能<0.5 或 measurement_blind 立案，无读数不立案），升级提案沿用既有 `_escalate_to_proposer_if_needed`。真正的总线式实时立案与持续节奏（P5-2）未实施。
+- 尚缺：P5 持续节奏、P6-1 L3 自演化对象；文本臂仍无子进程影子（开代/应用双闸）。
 
 ---
 
