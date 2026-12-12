@@ -165,6 +165,7 @@ Harness^N 增量层：
 - P5-2 periodic 兜底（2026-12-12）：`harnessn/cadence.py` 周期/维护窗口纯函数；`wirePeriodicRsi` 在 env 配置周期（≥60s）时向 TaskScheduler 挂 RSI 迭代 job，窗口外跳过；默认关，event-driven 主路径不变。
 - P6-1 canaryWindow 调参入账（2026-12-12）：`GenerationOrchestrator.applyL3Tuning` 把 `l3_tuning` 提议写成新 EvolutionPolicy 版本（人工批准）；`autoApplyL3Tuning` 在 phase≥4 自动入账；越界由 EvolutionPolicy 构造期拒绝，回滚=回退上一策略版本。`/rsi/status` 增 `l3_tuning_applied`。shadowConcurrency/maxTokens/maxWall 调参仍未启动。
 - P6-1 L3 索引（2026-12-12）：`harnessn/l3_registry.py` 把策略参数登记为只读 L3 对象（区间取自 policy.py forbidden 常量），`/rsi/status` 增 `l3_registry`；变更入口仍是 EvolutionPolicy 版本账（人工/phase≥4 自动），不新开就地改写通道。逐字段自动调参未启动。
+- 世代遥测（2026-12-12）：`EvolutionGeneration.telemetry` 随账本持久化每代 `wallMs/tokenDelta/shadowConcurrencyPeak`；`_openAndShadow` 结束入账。这是 `shadowConcurrency`/`maxTokens`/`maxWall` 调参与 P6-3 单位预算增益的证据前置。
 - 尚缺：总线式实时立案器；文本臂仍无子进程影子（开代/应用双闸）。
 
 ---

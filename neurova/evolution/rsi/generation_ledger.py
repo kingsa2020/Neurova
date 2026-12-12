@@ -458,6 +458,9 @@ class EvolutionGeneration:
     # P4-1 后续：联合世代里已应用的文本/代码臂候选（金丝雀回滚联动）。
     # 形状 [{"source","candidate_id","kind","approver"}]；参数臂不在其中。
     armApplications: List[Dict[str, Any]] = field(default_factory=list)
+    # P6-1/P6-3 前置：每代遥测（wallMs/tokenDelta/shadowConcurrencyPeak）。
+    # 无读数=空 dict，不伪造 0。
+    telemetry: Dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -474,6 +477,7 @@ class EvolutionGeneration:
             "roundNo": self.roundNo,
             "ownerAgentId": self.ownerAgentId,
             "armApplications": [dict(item) for item in self.armApplications],
+            "telemetry": dict(self.telemetry),
         }
 
     @classmethod
@@ -501,6 +505,7 @@ class EvolutionGeneration:
                 for item in (raw.get("armApplications") or [])
                 if isinstance(item, dict)
             ],
+            telemetry=dict(raw.get("telemetry") or {}),
         )
 
 
@@ -701,6 +706,19 @@ class GenerationLedger:
                     continue
                 byKey[key] = dict(item)
             gen.armApplications = list(byKey.values())
+            self._persist()
+            return gen
+
+    def recordGenerationTelemetry(
+        self, generationNo: int, telemetry: Dict[str, Any]
+    ) -> "EvolutionGeneration":
+        """合并写入每代遥测（wallMs/tokenDelta/shadowConcurrencyPeak）。"""
+        with self._lock:
+            gen = self._require(generationNo)
+            merged = dict(gen.telemetry or {})
+            for key, value in (telemetry or {}).items():
+                merged[str(key)] = value
+            gen.telemetry = merged
             self._persist()
             return gen
 

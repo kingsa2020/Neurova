@@ -230,6 +230,8 @@ class GenerationOrchestrator:
         self._roundShadow: Dict[int, Dict[str, ShadowRunResult]] = {}
         # P4-1：本轮多臂打包计划读数（冲突拆分/被延后候选），读面出街用。
         self._roundJointPlans: Dict[int, Dict[str, Any]] = {}
+        # P6-1 遥测：每代影子并发峰值（按 generationNo 索引）。
+        self._shadowConcurrencyPeak: Dict[int, int] = {}
         # E1（2026-12-01）窄化重试门：本轮已完成过窄化重试的轮次集合
         # （每轮至多一次）。
         self._narrowRetryRounds: set = set()
@@ -885,6 +887,22 @@ class GenerationOrchestrator:
             # （onAutoApplyOutcome），窗满无异常才 markDeployed。
             self._ledger.recordDecision(gen.generationNo, DecisionRef(kind="auto"))
         self._cleanupShadowRoots(roundNo)
+        # P6-1/P6-3 前置：每代遥测入账（wall/token/影子并发峰值）。
+        try:
+            self._ledger.recordGenerationTelemetry(
+                gen.generationNo,
+                {
+                    "wallMs": int((time.monotonic() - budgetStarted) * 1000.0),
+                    "tokenDelta": max(
+                        0, self._usageTotalTokens() - budgetTokensBefore
+                    ),
+                    "shadowConcurrencyPeak": int(
+                        self._shadowConcurrencyPeak.get(gen.generationNo, 1)
+                    ),
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 - 遥测失败不阻断开代结束
+            logger.debug("世代遥测入账失败: %s", exc)
         # P5-1 全局预算记账：本代实际 token/墙钟（预算门关闭时也记，读面有真实用量）。
         try:
             from neurova.evolution.harnessn.budget import get_shared_budget_gate
@@ -1031,6 +1049,9 @@ class GenerationOrchestrator:
             concurrency = max(1, int(activeShadowConcurrency()))
         except Exception as exc:  # noqa: BLE001 - 策略读取失败按串行
             logger.debug("影子并发度读取失败，按串行执行: %s", exc)
+        self._shadowConcurrencyPeak[gen.generationNo] = max(
+            1, min(concurrency, len(changes))
+        )
         if concurrency <= 1 or len(changes) <= 1:
             return [self._verifyChange(gen, change) for change in changes]
         self._shadow()  # 预热单例（懒建在锁内，线程池内不再竞建）
