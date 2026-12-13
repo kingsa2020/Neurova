@@ -77,70 +77,10 @@ class GeneratePairingResponse(BaseModel):
     pairing_id: str
 
 
-class ResolvePairingRequest(BaseModel):
-    """手机端扫码后换取回连地址的请求（匿名口，只凭一次性 `ref`）"""
-
-    ref: str = Field(..., description="二维码里的高熵一次性引用")
-
-
-class ResolvePairingResponse(BaseModel):
-    """回连地址——**不含任何凭证**：地址可以进日志，凭据不行（§4.2）"""
-
-    ws_url: str
-    pairing_id: str
-    expires_in: int
-    status: str
-
-
-class ConfirmPairingRequest(BaseModel):
-    """确认配对请求
-
-    `ref`（扫码来）与 `code`（手输来）二选一；两个入口指向同一条配对记录。
-    """
-
-    ref: Optional[str] = Field(default=None, description="二维码里的 ref")
-    code: Optional[str] = Field(default=None, description="手输的 6 位配对码")
-    device_name: Optional[str] = Field(default=None, description="设备名称")
-    device_id: Optional[str] = Field(default=None, description="设备 ID")
-
-
-class ConfirmPairingResponse(BaseModel):
-    """确认配对响应
-
-    `device_secret` 只在这一次回出（库里存的是它的摘要）：它是"这台设备是谁"的凭据，
-    之后每次续签用它换**短时效**的 `connect_ticket`，不再需要回到屏幕前扫码。
-    """
-
-    success: bool
-    connect_ticket: Optional[str] = None
-    ws_url: Optional[str] = None
-    device_secret: Optional[str] = None
-    pairing_id: Optional[str] = None
-    message: str
-    expires_in: int = protocol.CONNECT_TICKET_TTL_SECONDS
-
-
 class CancelPairingRequest(BaseModel):
     """面板主动撤码（§5.1 的 `aborted`：误扫/换码不必干等 300 秒）"""
 
     code: str = Field(..., description="要撤回的配对码")
-
-
-class RefreshPairingRequest(BaseModel):
-    """接入凭证续签：设备身份（`pairing_id` + `device_secret`）＋一次性 `challenge`"""
-
-    pairing_id: str
-    device_secret: str
-    challenge: str = Field(default="", description="与本张 ticket 绑定的随机数")
-
-
-class RefreshPairingResponse(BaseModel):
-    """续签只换凭证，**不动在册状态**（§5.1b 判据）"""
-
-    connect_ticket: str
-    pairing_id: str
-    expires_in: int
-    message: str = "已续签"
 
 
 class PairingStatusResponse(BaseModel):
@@ -399,6 +339,23 @@ from neurova.api.endpoints.mobile_pairing_devices import (  # noqa: F401
     _handle_scope_change,
     _scopeKeyAdmissible,
 )
+
+# 配对确认/续签写面已迁出（T6 第五刀）；再导出保持 `mp.confirm_pairing` /
+# `mp.ConfirmPairingRequest` 等历史引用与直接调用路径不破。
+from neurova.api.endpoints.mobile_pairing_confirm import (  # noqa: F401
+    ConfirmPairingRequest,
+    ConfirmPairingResponse,
+    RefreshPairingRequest,
+    RefreshPairingResponse,
+    ResolvePairingRequest,
+    ResolvePairingResponse,
+    confirm_pairing,
+    refresh_pairing,
+    resolve_pairing,
+)
+from neurova.api.endpoints.mobile_pairing_confirm import router as _confirmRouter
+
+router.include_router(_confirmRouter)
 
 
 
@@ -1359,91 +1316,6 @@ async def get_pairing_qrcode(
     )
 
 
-@router.post("/pairing/resolve", response_model=ResolvePairingResponse)
-async def resolve_pairing(request: Request, body: ResolvePairingRequest):
-    """扫码后换取回连地址（手机端调用，无需 JWT）。
-
-    这一步把「谁」翻译成「在哪」：载荷里只有 ref，地址是**现在**算出来的，
-    所以服务端换了出口（DDNS 漂移、中继重注册）不影响已经发出去的那张图。
-    `ref` 在此**一次性消费**——`pending → scanned`，同一张图第二次兑换必被拒（§10.1）。
-    """
-    _check_confirm_rate_limit(request.client.host if request.client else "unknown")
-
-    if not protocol.isPairingRefShape(body.ref):
-        raise HTTPException(status_code=404, detail="Unknown pairing reference")
-
-    pairing = _pairingByRef(body.ref)
-    if not pairing:
-        raise HTTPException(status_code=404, detail="Unknown pairing reference")
-    _requireExchangeablePairing(pairing)
-
-    pairing["status"] = "scanned"
-    pairing["scanned_at"] = time.time()
-
-    return ResolvePairingResponse(
-        ws_url=_build_ws_url(request),
-        pairing_id=pairing["pairing_id"],
-        # 剩下的窗口按原 TTL 算：不另起一个计时器，否则面板与手机看到的倒计时会分叉
-        expires_in=max(0, int(pairing["expires_at"] - time.time())),
-        status="scanned",
-    )
-
-
-@router.post("/pairing/confirm", response_model=ConfirmPairingResponse)
-async def confirm_pairing(request: Request, body: ConfirmPairingRequest):
-    """确认配对（手机端调用，无需 JWT）——`ref`（扫码）或 `code`（手输）二选一。
-
-    回两样东西：一次性接入凭证 `connect_ticket` 与长期设备身份 `device_secret`。
-    地址里**不带任何凭证**（§4.2）：这条 URL 会进中继的访问日志，凭证不能跟着它走。
-    """
-    _check_confirm_rate_limit(request.client.host if request.client else "unknown")
-
-    if body.ref:
-        if not protocol.isPairingRefShape(body.ref):
-            raise HTTPException(status_code=404, detail="Invalid pairing reference")
-        pairing = _pairingByRef(body.ref)
-    elif body.code:
-        pairing = _pairing_codes.get(body.code)
-    else:
-        raise HTTPException(status_code=422, detail="Either ref or code is required")
-
-    if not pairing:
-        raise HTTPException(status_code=404, detail="Invalid pairing code")
-    _requireConfirmablePairing(pairing)
-
-    # 确认配对
-    pairing["status"] = "confirmed"
-    pairing["confirmed_at"] = time.time()
-    pairing["device_name"] = body.device_name or pairing.get("device_name", "Unknown Device")
-    pairing["device_id"] = body.device_id
-
-    # 设备身份：长期密钥只在这一次回出，库里存它的摘要（§4.7）
-    deviceSecret = secrets.token_urlsafe(32)
-    registry = getDeviceRegistry()
-    registry.register(
-        pairingId=pairing["pairing_id"],
-        userId=pairing["user_id"],
-        deviceName=pairing["device_name"],
-        deviceType=pairing.get("device_type", "mobile"),
-        deviceId=body.device_id or "",
-        deviceSecret=deviceSecret,
-    )
-
-    ticket = _issueConnectTicket(
-        pairing["user_id"], pairing["pairing_id"],
-        registry.epochOf(pairing["pairing_id"]) or 0)
-
-    return ConfirmPairingResponse(
-        success=True,
-        connect_ticket=ticket,
-        ws_url=_build_ws_url(request),
-        device_secret=deviceSecret,
-        pairing_id=pairing["pairing_id"],
-        message="配对成功",
-        expires_in=protocol.CONNECT_TICKET_TTL_SECONDS,
-    )
-
-
 @router.post("/pairing/cancel", response_model=dict)
 async def cancel_pairing(body: CancelPairingRequest, user_id: str = Depends(_get_current_user_id)):
     """属主主动撤码：`pending/scanned → aborted`（§5.1）。
@@ -1463,35 +1335,6 @@ async def cancel_pairing(body: CancelPairingRequest, user_id: str = Depends(_get
 
     pairing["status"] = "aborted"
     return {"code": 0, "message": "配对码已撤回", "status": "aborted"}
-
-
-@router.post("/pairing/refresh", response_model=RefreshPairingResponse)
-async def refresh_pairing(request: Request, body: RefreshPairingRequest):
-    """接入凭证过期后由**设备身份**续签（§10.2 已裁＝丙）。
-
-    这一口的存在就是为了让"关机过夜／飞行模式一天"不必回到屏幕前重扫：
-    旧形态只在 `confirm` 时铸一次凭证，超窗口即永久失效，而仓内没有任何再签发路径。
-
-    判据三条，缺一就退回旧问题：设备身份必须验、设备必须**仍在册**、
-    且**不改在册状态**（改了就等于把续签做成了重新配对）。
-    """
-    _check_confirm_rate_limit(request.client.host if request.client else "unknown")
-
-    registry = getDeviceRegistry()
-    if not registry.verifyDeviceSecret(body.pairing_id, body.device_secret):
-        raise HTTPException(status_code=403, detail="device_deregistered_or_not_this_device")
-    device = registry.get(body.pairing_id)
-    if not registry.isAdmissible(body.pairing_id, registry.epochOf(body.pairing_id)):
-        raise HTTPException(status_code=410, detail="device_deregistered")
-
-    ticket = _issueConnectTicket(
-        device["user_id"], body.pairing_id, registry.epochOf(body.pairing_id) or 0)
-
-    return RefreshPairingResponse(
-        connect_ticket=ticket,
-        pairing_id=body.pairing_id,
-        expires_in=protocol.CONNECT_TICKET_TTL_SECONDS,
-    )
 
 
 @router.get("/pairing/status/{code}", response_model=PairingStatusResponse)

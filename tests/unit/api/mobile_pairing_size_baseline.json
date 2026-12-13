@@ -31,6 +31,12 @@
       "date": "2026-12-13",
       "description": "_scopeKeyAdmissible/_handle_device_hello/_handle_device_task/_handle_scope_change 迁入 mobile_pairing_devices.py（门面再导出保 patch 缝）；实测 2130→1999 行。",
       "lines": 1999
+    },
+    {
+      "phase": "Phase 5 配对确认/续签写面迁出",
+      "date": "2026-12-13",
+      "description": "resolve/confirm/refresh 三路由及其请求/响应模型迁入 mobile_pairing_confirm.py（子路由 include + 门面再导出，依赖经门面惰性读取保 patch 缝）；实测 1999→1842 行。",
+      "lines": 1842
     }
   ]
 }

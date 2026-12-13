@@ -35,6 +35,7 @@ from fastapi.testclient import TestClient
 os.environ.setdefault("NEUROVA_JWT_SECRET_KEY", "test_secret_key_for_oracle_01234567")
 
 from neurova.api.endpoints import mobile_pairing as MP
+from tests.route_table import leafRoutes
 from neurova.tunnel import protocol
 
 PREFIX = "/api/v1/mobile"
@@ -150,7 +151,7 @@ class TestEveryCodeSpeakingRouteIsGated:
     def test_registry_enumerates_itself_and_finds_no_ungated_door(self):
         """判据自己数口：除设计上公开的那一条，按码回话的 HTTP 口都得有门。"""
         missing, seen = [], []
-        for route in MP.router.routes:
+        for route in leafRoutes(MP.router):
             path = route.path
             if path in PUBLIC_BY_DESIGN:
                 continue
@@ -167,7 +168,7 @@ class TestEveryCodeSpeakingRouteIsGated:
 
     def test_websocket_route_authenticates_inside_the_handler(self):
         """WS 被排除在上面那条门账之外，不等于它是匿名口——它必须在函数体内认凭证。"""
-        wsRoutes = [r for r in MP.router.routes if _isWs(r)]
+        wsRoutes = [r for r in leafRoutes(MP.router) if _isWs(r)]
         assert len(wsRoutes) == 1, f"WS 路由数不是 1：{[r.path for r in wsRoutes]}"
         source = inspect.getsource(wsRoutes[0].endpoint)
         assert "4001" in source and "Missing authentication" in source, (
@@ -175,7 +176,7 @@ class TestEveryCodeSpeakingRouteIsGated:
 
     def test_confirm_stays_public_but_keeps_its_rate_limiter(self):
         """公开面是设计不是漏洞：它必须仍然公开，且每 IP 限流还在函数体里。"""
-        route = next((r for r in MP.router.routes if r.path == "/pairing/confirm"), None)
+        route = next((r for r in leafRoutes(MP.router) if r.path == "/pairing/confirm"), None)
         assert route is not None, "confirm 这条路由没了——上面那条豁免名单就成了悬空许可"
         assert _gateOf(route) is None, (
             "confirm 被加上了登录门：手机那一侧没有 JWT，配对流程会当场断掉")
@@ -191,7 +192,7 @@ class TestEveryCodeSpeakingRouteIsGated:
         """
         ungated = []
         for path in sorted(PUBLIC_BY_DESIGN):
-            route = next((r for r in MP.router.routes if r.path == path), None)
+            route = next((r for r in leafRoutes(MP.router) if r.path == path), None)
             if route is None:
                 ungated.append(f"{path}（路由不存在，豁免名单悬空）")
                 continue
