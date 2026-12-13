@@ -163,6 +163,9 @@ class KnowledgeConflictJudge:
         if declared == "manual":
             return {"policy": "manual", "winner": None,
                     "basis": "谓词声明 manual（W8 conflict_policy 数据化）"}
+        if declared == "keep_both":
+            return {"policy": "keep_both", "winner": None,
+                    "basis": "谓词声明 keep_both（多值关系保留双行，不自动取代）"}
         # rowid 进排序键只为同刻并列时稳定取"后写入者"（rowid 单调递增），
         # 不参与下面的可分性阶梯——断言支持数/置信仍可胜过新近（K-09 语义不松）。
         ordered = sorted(members, key=lambda m: (_recencyClock(m)[0],

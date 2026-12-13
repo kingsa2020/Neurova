@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional
 
 from neurova.core.logger import get_logger
 from neurova.core.tenant_scope import tenant_sql_where
-from ..foundation.knowledge_facts import KnowledgeFactStore
+from ..foundation.knowledge_facts import FactExclusion, KnowledgeFactStore
 
 logger = get_logger(__name__)
 
@@ -25,7 +25,8 @@ MAX_ABDUCTION_BRANCHES = 50
 
 def _factsFor(store: Any, agentId: str, predicate: str,
               subjectKey: str = "", objectTerm: str = "",
-              tenantId: str = "default") -> List[Dict[str, Any]]:
+              tenantId: str = "default",
+              exclusion: Optional[FactExclusion] = None) -> List[Dict[str, Any]]:
     factTenantClause, factTenantParams = tenant_sql_where(tenantId, alias="f")
     currentClause, currentParams = KnowledgeFactStore.currentFactWhere("f")
     sql = ("SELECT f.fact_id, s.canonical_label AS subject_label,"
@@ -41,16 +42,51 @@ def _factsFor(store: Any, agentId: str, predicate: str,
     if objectTerm:
         sql += " AND f.object_term = ?"
         params.append(objectTerm)
+    if exclusion is not None:
+        exclusionClause, exclusionParams = exclusion.whereClause("f")
+        if exclusionClause:
+            sql += " AND " + exclusionClause
+            params.extend(exclusionParams)
     sql += " LIMIT 200"
     with store._lock:
         rows = store._conn.execute(sql, params).fetchall()
     return [dict(r) for r in rows]
 
 
+def _proofSteps(store: Any, nodes: List[Dict[str, Any]], *,
+                depth: int, path: List[str]) -> List[Dict[str, Any]]:
+    """把 proveGoal 的嵌套证明树摊平成解释步（保留 rule/fact 引用）。"""
+    steps: List[Dict[str, Any]] = []
+    for node in nodes or []:
+        kind = str(node.get("kind") or "")
+        if kind == "rule":
+            ruleId = str(node.get("ref") or "")
+            nextPath = path + [ruleId]
+            steps.append({"kind": "rule", "rule_id": ruleId,
+                          "depth": depth, "path": " → ".join(nextPath)})
+            steps.extend(_proofSteps(
+                store, node.get("sub") or [], depth=max(0, depth - 1),
+                path=nextPath))
+        elif kind == "fact":
+            ref = str(node.get("ref") or "")
+            row = store.fact(ref) or {}
+            subjectKey = str(row.get("subject_key") or "")
+            subjectRow = store.subjectFor(subjectKey) if subjectKey else None
+            label = str((subjectRow or {}).get("canonical_label") or subjectKey)
+            steps.append({
+                "kind": "fact", "fact_id": ref, "subject": label,
+                "predicate": str(row.get("predicate_term_id") or ""),
+                "object": str(row.get("object_term") or ""),
+                "depth": depth, "path": " → ".join(path),
+            })
+    return steps
+
+
 def explainGoal(store: Any, subjectLabel: str, predicate: str, objectTerm: str,
                 agentId: str = "default", tenantId: str = "default",
                 maxDepth: int = MAX_ABDUCTION_DEPTH,
-                maxBranches: int = MAX_ABDUCTION_BRANCHES) -> Dict[str, Any]:
+                maxBranches: int = MAX_ABDUCTION_BRANCHES,
+                exclusion: Optional[FactExclusion] = None) -> Dict[str, Any]:
     """目标解释：直接事实命中（satisfied）或规则展开（树）或缺失前提清单。"""
     from .rule_engine import ForwardChainingEngine
 
@@ -97,7 +133,8 @@ def explainGoal(store: Any, subjectLabel: str, predicate: str, objectTerm: str,
 
         # ① 已有事实直接满足
         facts = _factsFor(store, agentId, subPredicate,
-                          subjectKey=subKey, objectTerm=obj or "", tenantId=tenantId)
+                          subjectKey=subKey, objectTerm=obj or "", tenantId=tenantId,
+                          exclusion=exclusion)
         if facts:
             for f in facts:
                 steps.append({"kind": "fact", "fact_id": f["fact_id"],
@@ -161,6 +198,21 @@ def explainGoal(store: Any, subjectLabel: str, predicate: str, objectTerm: str,
 
     satisfied = _expand(subjectLabel, predicate, objectTerm, maxDepth,
                         [subjectLabel])
+    if not satisfied and not steps and maxDepth > 0:
+        # 简易展开不做中间变元合一；失败时交给多路径合一的证明器兜底。
+        from .backward_chaining import proveGoal
+
+        proof = proveGoal(
+            store, subjectLabel, predicate, objectTerm,
+            tenantId=tenantId, agentId=agentId, maxDepth=maxDepth,
+            exclusion=exclusion,
+        )
+        if proof.get("proved"):
+            steps = _proofSteps(
+                store, proof.get("steps") or [], depth=maxDepth, path=[predicate]
+            )
+            missing = []
+            satisfied = True
     return {
         "goal": {"subject": subjectLabel, "predicate": predicate,
                  "object": objectTerm},

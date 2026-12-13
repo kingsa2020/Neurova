@@ -25,13 +25,14 @@ def judge(store):
     return KnowledgeConflictJudge(store)
 
 
-def _fact(store, agent, label, predicate, obj, *, validUntil=None, evidence="evidenced", qualifier=None):
+def _fact(store, agent, label, predicate, obj, *, validUntil=None, evidence="evidenced",
+          qualifier=None, recordedAt=None):
     key = store.upsertSubject(agent, label)
-    fid = store.upsertFact(agent, key, predicate, obj, "正文 %s %s" % (label, obj), qualifier=qualifier)
+    fid = store.upsertFact(agent, key, predicate, obj, "正文 %s %s" % (label, obj),
+                           qualifier=qualifier, recordedAt=recordedAt)
+    store.setEvidenceState(fid, evidence)
     if validUntil:
         store.setValidUntil(fid, validUntil)
-    if evidence != "evidenced":
-        store.setEvidenceState(fid, evidence)
     return fid
 
 
@@ -93,8 +94,8 @@ class TestConflictKinds:
 
 class TestConflictPersistence:
     def test_detectPersistsAndDeduplicates(self, store, judge):
-        _fact(store, "a", "神经瓦", "version", "1.0")
-        _fact(store, "a", "神经瓦", "version", "2.0")
+        _fact(store, "a", "神经瓦", "version", "1.0", evidence="unevidenced")
+        _fact(store, "a", "神经瓦", "version", "2.0", evidence="unevidenced")
 
         first = judge.record(subjectLabel="神经瓦", predicateTermId="version")
         second = judge.record(subjectLabel="神经瓦", predicateTermId="version")
@@ -103,8 +104,8 @@ class TestConflictPersistence:
         assert store.pendingConflictCount() == 1
 
     def test_resolvedConflictIsQueryableByStatus(self, store, judge):
-        _fact(store, "a", "神经瓦", "version", "1.0")
-        _fact(store, "a", "神经瓦", "version", "2.0")
+        _fact(store, "a", "神经瓦", "version", "1.0", evidence="unevidenced")
+        _fact(store, "a", "神经瓦", "version", "2.0", evidence="unevidenced")
         conflict = judge.record(subjectLabel="神经瓦", predicateTermId="version")[0]
 
         ok = store.resolveConflict(conflict["conflict_id"], "keep_both", resolvedBy="u1")
@@ -114,8 +115,8 @@ class TestConflictPersistence:
         assert len(store.conflicts(status="resolved")) == 1
 
     def test_unknownResolutionValueIsRejected(self, store, judge):
-        _fact(store, "a", "神经瓦", "version", "1.0")
-        _fact(store, "a", "神经瓦", "version", "2.0")
+        _fact(store, "a", "神经瓦", "version", "1.0", evidence="unevidenced")
+        _fact(store, "a", "神经瓦", "version", "2.0", evidence="unevidenced")
         conflict = judge.record(subjectLabel="神经瓦", predicateTermId="version")[0]
 
         with pytest.raises(ValueError, match="未知裁决"):

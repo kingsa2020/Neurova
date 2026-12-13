@@ -14,6 +14,7 @@ import sqlite3
 import threading
 import uuid
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -36,6 +37,29 @@ class StatePlanError(ValueError):
         self.code = str(code)
         self.factId = str(factId or "")
         super().__init__(message or self.code)
+
+
+@dataclass(frozen=True)
+class FactExclusion:
+    """O1 只读排除：掩码时不动生产行，只从读面 SQL 排除指定 fact_id。
+
+    `proveGoal`/`explainGoal` 通过 `whereClause()` 复用同一 SQL 片段；
+    空集合不拼子句、不改变参数个数（旧行为逐字节不变）。
+    """
+
+    excludeFactIds: frozenset[str] = frozenset()
+
+    @classmethod
+    def of(cls, factIds: Any) -> "FactExclusion":
+        return cls(frozenset(str(x) for x in (factIds or ()) if str(x)))
+
+    def whereClause(self, alias: str = "") -> Tuple[str, List[str]]:
+        ids = sorted(self.excludeFactIds)
+        if not ids:
+            return "", []
+        prefix = f"{alias}." if alias else ""
+        placeholders = ",".join("?" for _ in ids)
+        return f"{prefix}fact_id NOT IN ({placeholders})", ids
 
 # 置信度聚合只有一处算法源；store 在输入变化处回算，避免派生列腐烂
 _AGGREGATOR = ConfidenceAggregator()
@@ -827,6 +851,24 @@ class KnowledgeFactStore(UsageLedgerMixin):
             if alias and alias not in merged:
                 merged.append(alias)
         return merged
+
+    def subjectKeyByExternalKey(
+        self, agentId: str, externalKey: str, tenantId: str = "default"
+    ) -> Optional[str]:
+        """按显式身份键取主体（只读）；不存在/已合并返回 None。"""
+        key = str(externalKey or "").strip()
+        if not key:
+            return None
+        tenantClause, tenantParams = tenant_sql_where(str(tenantId or "default"))
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT subject_key FROM knowledge_subjects"
+                " WHERE agent_id = ? AND %s AND external_key = ?"
+                " AND status != 'merged'"
+                " AND (merged_into IS NULL OR merged_into = '')" % tenantClause,
+                (agentId, *tenantParams, key),
+            ).fetchone()
+        return str(row["subject_key"]) if row is not None else None
 
     def resolveSubjectKey(
         self, agentId: str, labelOrAlias: str, tenantId: str = "default"

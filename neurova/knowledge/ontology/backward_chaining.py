@@ -31,7 +31,7 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from neurova.core.tenant_scope import tenant_sql_where
-from ..foundation.knowledge_facts import KnowledgeFactStore, normalizeLabel
+from ..foundation.knowledge_facts import FactExclusion, KnowledgeFactStore, normalizeLabel
 from .rule_engine import ForwardChainingEngine
 
 #: 与 rule_engine 同一口径：规则变元是单个大写字母。
@@ -57,7 +57,8 @@ def _maxDepthFromEnv() -> int:
 
 def proveGoal(store: Any, subjectTerm: str, predicateTerm: str, objectTerm: str, *,
               tenantId: str = "default", agentId: str = "default",
-              maxDepth: Optional[int] = None) -> Dict[str, Any]:
+              maxDepth: Optional[int] = None,
+              exclusion: Optional[FactExclusion] = None) -> Dict[str, Any]:
     """从目标三元组 (subjectTerm, predicateTerm, objectTerm) 反向搜索证明。
 
     严格只读：不写任何表、不产生派生事实、不调 admit。
@@ -72,7 +73,7 @@ def proveGoal(store: Any, subjectTerm: str, predicateTerm: str, objectTerm: str,
       unproven / cycle / depth / negation_blocked / negation_unsupported。
     """
     prover = _BackwardProver(store, tenantId=tenantId, agentId=agentId,
-                             maxDepth=maxDepth)
+                             maxDepth=maxDepth, exclusion=exclusion)
     return prover.prove(str(subjectTerm or ""), str(predicateTerm or ""),
                         str(objectTerm or ""))
 
@@ -85,11 +86,13 @@ class _BackwardProver:
     """
 
     def __init__(self, store: Any, *, tenantId: str, agentId: str,
-                 maxDepth: Optional[int]) -> None:
+                 maxDepth: Optional[int],
+                 exclusion: Optional[FactExclusion] = None) -> None:
         self._store = store
         self._tenantId = str(tenantId or "default")
         self._agentId = str(agentId or "default")
         self._maxDepth = int(maxDepth) if maxDepth is not None else _maxDepthFromEnv()
+        self._exclusion = exclusion
         self._rules = self._loadRules()
         self._facts = self._loadProvenFacts()
         self._factsByPredicate: Dict[str, List[Dict[str, Any]]] = {}
@@ -129,6 +132,11 @@ class _BackwardProver:
         if tenantClause:
             sql += " AND " + tenantClause
             params.extend(tenantParams)
+        if self._exclusion is not None:
+            exclusionClause, exclusionParams = self._exclusion.whereClause("f")
+            if exclusionClause:
+                sql += " AND " + exclusionClause
+                params.extend(exclusionParams)
         # observe 档排除片段由账本单源提供（enforce 档派生照常算已证）。
         sql += " AND " + self._store._derivationLedger.derivedExclusionClause("f")
         sql += " ORDER BY f.fact_id"

@@ -86,6 +86,21 @@ class TestRegistryPolicyWiring:
         assert store.fact(older)["status"] == "superseded"
         assert store.fact(newer)["status"] == "active"
 
+    def test_declaredKeepBothPolicyKeepsBothActive(self, store):
+        """多值关系声明 keep_both 后，新近不得把旧行静默取代。"""
+        registry = OntologyTermRegistry(store)
+        registry.register("version", "relation", conflictPolicy="keep_both")
+        older = _fact(store, "1.0", recordedAt="2026-01-01T00:00:00+00:00")
+        newer = _fact(store, "2.0", recordedAt="2026-06-01T00:00:00+00:00")
+        judge = KnowledgeConflictJudge(store, registry)
+
+        conflicts = judge.record("神经瓦", "version")
+
+        assert conflicts[0]["status"] == "pending"
+        assert conflicts[0]["recommended_policy"] == "keep_both"
+        assert store.fact(older)["status"] == "active"
+        assert store.fact(newer)["status"] == "active"
+
     def test_classificationReadsCardinalityFromFactTenant(self, store):
         registry = OntologyTermRegistry(store)
         registry.register("version", "relation")
