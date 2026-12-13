@@ -1,0 +1,97 @@
+# -*- coding: utf-8 -*-
+"""O3 结果接地：事实采纳结果预测的离线指标（先红后绿）。
+
+纪律：`adoption_outcome` 是三态 success/failure/unevidenced；只有前两类进模型，
+unevidenced 单列并报缺失率。本模块只算指标与特征，不写生产决策。
+"""
+from __future__ import annotations
+
+from neurova.benchmark.fact_outcome import (
+    evaluateOutcomePrediction,
+    extractFeatures,
+    labelOf,
+    timeSplit,
+)
+
+
+def _sample(label, confidence):
+    return {"label": label, "features": {"confidence": confidence}}
+
+
+def testLabelOfThreeState():
+    assert labelOf({"adoption_outcome": "success"}) == "success"
+    assert labelOf({"adoption_outcome": "failure"}) == "failure"
+    assert labelOf({"adoption_outcome": "unevidenced"}) == "unevidenced"
+    assert labelOf({}) == "unevidenced"
+
+
+def testEvaluateExcludesUnevidencedAndReportsMissingRate():
+    samples = [
+        _sample("success", 0.9),
+        _sample("success", 0.8),
+        _sample("failure", 0.2),
+        _sample("failure", 0.1),
+        _sample("unevidenced", 0.5),
+    ]
+
+    report = evaluateOutcomePrediction(samples, lambda features: features["confidence"])
+
+    assert report["sampleCount"] == 4
+    assert report["missingLabelRate"] == 0.2
+    assert report["auc"] == 1.0
+    assert report["auc_state"] == "measured"
+
+
+def testInvertedScoresGiveZeroAuc():
+    samples = [
+        _sample("success", 0.1),
+        _sample("failure", 0.9),
+    ]
+
+    report = evaluateOutcomePrediction(samples, lambda features: features["confidence"])
+
+    assert report["auc"] == 0.0
+
+
+def testSingleClassIsUnevidenced():
+    samples = [_sample("success", 0.9), _sample("success", 0.8)]
+
+    report = evaluateOutcomePrediction(samples, lambda features: features["confidence"])
+
+    assert report["auc"] is None
+    assert report["auc_state"] == "unevidenced"
+    assert report["sampleCount"] == 2
+
+
+def testTimeSplitIsChronological():
+    rows = [
+        {"fact_id": "c", "recorded_at": "2026-03-01"},
+        {"fact_id": "a", "recorded_at": "2026-01-01"},
+        {"fact_id": "b", "recorded_at": "2026-02-01"},
+    ]
+
+    train, test = timeSplit(rows, cutoff="2026-02-15")
+
+    assert [row["fact_id"] for row in train] == ["a", "b"]
+    assert [row["fact_id"] for row in test] == ["c"]
+
+
+def testExtractFeaturesAvoidsOutcomeLeakage():
+    features = extractFeatures(
+        {
+            "adoption_outcome": "success",
+            "evidence_state": "evidenced",
+            "confidence": 0.7,
+            "assertion_count": 3,
+            "injected_count": 2,
+            "contradicted_by": ["x"],
+            "recorded_at": "2026-12-01T00:00:00+00:00",
+        },
+        now="2026-12-11T00:00:00+00:00",
+    )
+
+    assert features["evidence"] == 1.0
+    assert features["confidence"] == 0.7
+    assert features["contradictions"] == 1.0
+    assert features["recencyDays"] == 10.0
+    assert "adoption_outcome" not in features

@@ -6,7 +6,7 @@
 > **单文档收口（R8）**：原「主报告 + 记忆/本体专项深挖 + PHL 设计备稿 + MIE 设计备稿」四份已合并为本文件，旧四份退役删除；本文件是唯一现行版本。教义原文以 [`AGENTS.md`](../../AGENTS.md) 为准。
 > **本文纪律**：**不与 agent OS 做总分对比**（对象域不同，总分无解释力）；只评可迁移度与本仓缺口；不引用第三方实名、不写“对齐 XX 实现”；研究参考不作事实源。
 > **结论先行**：可直接复用的代码为零；可迁移的是**共享坐标 + 掩码补全 + 结果接地**三件套。本仓的真缺口不在“再加一套模型”，而在：记忆外层融合丢失共享坐标、本体评测停在“接线态”、框架缺少**预测—观察—误差—决策**回路。解法是 PHL（框架原生预测/决策，零额外 LLM token）+ MIE（推理即补全，复用既有证明器/溯因/推演）。
-> **当前状态（2026-12-13）**：P1-10 已拍板 **A**（`fuseRecallSources` 取代链级 `fuseRetrievalResults`，内层 `_rrf_fusion` 保留）；稳定性方案见 §3.2.1。P0 全闭；P1 计数/清单闭；P2 全补；**S1/S5/S6 已闭**；**S2 代码已实现且配对黄金集 A/B 已跑通**（`off / shadow / on`，30 条查询，3 次复跑；`off==shadow` 三次逐项不变 0.7667/0.6494/trap 3，`on` hit5 稳定 0.8000、MRR 0.6789、trap 3，meanTopOverlap 0.9810/meanKendallTau 0.9800；top10 口径 hit@10 0.8667→**1.0000**、MRR 0.6616→0.7047、条件 trap 4→4（raw 4→5 属召回增益副作用）；**默认仍 off，翻默认待人工拍板**）；**S4 窗口已实现**（3×100 错误率 >1% + p95 >50ms 绝对上限 + 连续错误阈值 3；2× legacy 配对基线已实现为诊断开关 `NEUROVA_RECALL_FUSION_BASELINE=1`（默认关，生产不双跑））；S7 未做。M1 已开始切片实施（未提交、未推）；**O1 掩码子集已落地**（`FactExclusion` 只读排除 + `proveGoal`/`explainGoal` 下沉 + 真库掩码基准：derivable exact 1.0、unrecoverable missing 1.0、leak 探针为真、只读 6→6、reliability 1.0；CQ `expected`/`accuracy` 未动）；M2 掩码重建探针 + 合并审计 + 召回指标已落地（8+3+47 passed；行为门因现行准入已是近等价/子串而不设，避免死门）；**M3 foresight 最小闭环已落地**（迁移/生产/索引门/验证，8+34 passed）；**O2 实体坐标最小切片已落地**（SourceEntityAdapter，4 passed）；PHL/MIE 只 shadow/离线。
+> **当前状态（2026-12-13）**：P1-10 已拍板 **A**（`fuseRecallSources` 取代链级 `fuseRetrievalResults`，内层 `_rrf_fusion` 保留）；稳定性方案见 §3.2.1。P0 全闭；P1 计数/清单闭；P2 全补；**S1/S5/S6 已闭**；**S2 代码已实现且配对黄金集 A/B 已跑通**（`off / shadow / on`，30 条查询，3 次复跑；`off==shadow` 三次逐项不变 0.7667/0.6494/trap 3，`on` hit5 稳定 0.8000、MRR 0.6789、trap 3，meanTopOverlap 0.9810/meanKendallTau 0.9800；top10 口径 hit@10 0.8667→**1.0000**、MRR 0.6616→0.7047、条件 trap 4→4（raw 4→5 属召回增益副作用）；**默认仍 off，翻默认待人工拍板**）；**S4 窗口已实现**（3×100 错误率 >1% + p95 >50ms 绝对上限 + 连续错误阈值 3；2× legacy 配对基线已实现为诊断开关 `NEUROVA_RECALL_FUSION_BASELINE=1`（默认关，生产不双跑））；S7 未做。M1 已开始切片实施（未提交、未推）；**O1 掩码子集已落地**（`FactExclusion` 只读排除 + `proveGoal`/`explainGoal` 下沉 + 真库掩码基准：derivable exact 1.0、unrecoverable missing 1.0、leak 探针为真、只读 6→6、reliability 1.0；CQ `expected`/`accuracy` 未动）；M2 掩码重建探针 + 合并审计 + 召回指标已落地（8+3+47 passed；行为门因现行准入已是近等价/子串而不设，避免死门）；**M3 foresight 最小闭环已落地**（迁移/生产/索引门/验证，8+34 passed）；**O2 实体坐标最小切片已落地**（SourceEntityAdapter，4 passed）；**O3 结果接地最小切片已落地**（fact_outcome，6 passed）；PHL/MIE 只 shadow/离线。
 
 ---
 
@@ -325,6 +325,8 @@ A 是结构简化，不是一次性切换。**编码顺序先红**：`test_recal
 **外部依据**：刺激特征全掩码，从脑活动预测外部刺激（论文 §A.4）；验证损失可预测下游（§3.2）。本仓 `knowledge_facts` 已有 `adoption_outcome/latest_adoption_outcome/assertion_count/injected_count/last_injected_at`；`read_surface.py:183-203` 读 adoption outcome，`feedback_prior.py:32` 用它加权，`context/injector.py:768` 记注入；但没有“给定 T 时刻事实集，预测 T 后哪些 fact 会被采纳成功/失败”的评测。
 
 **设计**：`factOutcomePrediction` 离线基准——按时间切分；特征用 evidence_state/confidence/assertion_count/source 种类/时间新鲜度/矛盾数/被注入次数；指标 AUC/PR、校准曲线、按来源分组；基线是“全 success”/“按 confidence 排序”；低接地事实进人工复核/退休候选，不自动删。先规则/简单分类器，有效再谈模型化。**标签纪律**：`adoption_outcome` 是三态 `success/failure/unevidenced`（`knowledge_facts.py:50`）；只对 success/failure 建模，`unevidenced` 单列/排除，报标签缺失率与选择偏差——把“没测过”折成负类，正好违反三态纪律。
+
+**实施态（2026-12-13，最小切片）**：`fact_outcome.py` 已落 `labelOf`/`extractFeatures`（不读 outcome，防泄漏）/`timeSplit`/`evaluateOutcomePrediction`（AUC + AP + 缺失率；单类标 `unevidenced`）。真库 live-verify 用 `recordAdoption`/`recordInjection` 播种并按时间切分 PASS。校准曲线、按来源分组、低接地复核队列未做。
 
 ### 4.5 O4 · 源条件化冲突裁决（P2）
 
@@ -788,7 +790,7 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
 | M4 绝对强度/不确定性 | 待开工 | — | — | — | — | — |
 | M5 每源校准 | 待开工 | — | — | — | — | — |
 | O2 共享实体坐标 | 最小切片已落地：`SourceEntityAdapter`（`sourceType:sourceId` 显式键；同键标签漂移沿用原坐标；跨源同名共享既有坐标）+ 只读 `subjectKeyByExternalKey`；**企业源/记忆实体接线未做** | 未提交 | 红 `ModuleNotFoundError: source_entity_adapter` | 4 passed（适配器）+ fact store 回归 70 passed | 真库：同源同 ID 必合、标签漂移不新建、跨源同名共享、异名分建 | 生产池 +112（adapter 70 + knowledge_facts 42） |
-| O3 结果接地 | 待开工 | — | — | — | — | — |
+| O3 结果接地 | 最小切片已落地：`fact_outcome.py`（三态标签/特征无泄漏/时间切分/置信基线 AUC·AP）；`unevidenced` 单列报缺失率；**不写生产决策、不自动退休** | 未提交 | 红 `ModuleNotFoundError: fact_outcome` | 6 passed（指标/标签/切分/无泄漏） | 真 `KnowledgeFactStore`：recordAdoption+recordInjection+时间切分 PASS（AUC 1.0、缺失率 0.25） | 生产池 +132 |
 | O4 源条件化裁决 | 待开工 | — | — | — | — | — |
 | O5 离散码本 | 待开工 | — | — | — | — | — |
 | 卫生项：计数单源/前端 | 待开工 | — | — | — | — | — |
@@ -908,7 +910,7 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
 - **复评维度**：同六维（事实核验/合并完整性/内部一致性/教义合规/可执行性/过度声明）。
 - **放行规则**：P0 未闭环 → 不进入编码；P1 有未决 → 先补文档/决策，不编码；P2 可延后但不得留错误事实。
 - **已知未闭环**：P1-10、P1-14（附录 C 逐文件清单）与 S1 shadow 副本/快照红灯均已闭环；当前未闭环是 **S7 硬退役**、**HTTP 多源融合验证**、**翻默认拍板**——它们不是文档待办，是后续实施卡。
-- **实施态（2026-12-13，P1-10=A）**：P0 全闭；P1 计数/清单闭；P2 全补；**S1/S5/S6 已闭**（S1 含 in-process live-verify + HTTP 单路 shadow 日志实测；HTTP 多源融合未验证）；**S2 代码已实现且配对黄金集 A/B 已跑通**（`off / shadow / on`，30 条×3 次复跑；`off==shadow` 三次不变，`on` hit5 0.8000、MRR 0.6789、trap 3；默认仍 off，翻默认待拍板）；**S4 窗口已实现**（3×100 错误率 >1% + p95 >50ms 绝对上限 + 连续错误阈值 3；2× legacy 配对基线已实现为诊断开关 `NEUROVA_RECALL_FUSION_BASELINE=1`（默认关，生产不双跑））；S7 未做。M1 已开始切片实施（未提交、未推）；**O1 掩码子集已落地**（`FactExclusion` 只读排除 + `proveGoal`/`explainGoal` 下沉 + 真库掩码基准：derivable exact 1.0、unrecoverable missing 1.0、leak 探针为真、只读 6→6、reliability 1.0；CQ `expected`/`accuracy` 未动）；M2 掩码重建探针 + 合并审计 + 召回指标已落地（8+3+47 passed；行为门因现行准入已是近等价/子串而不设，避免死门）；**M3 foresight 最小闭环已落地**（迁移/生产/索引门/验证，8+34 passed）；**O2 实体坐标最小切片已落地**（SourceEntityAdapter，4 passed）；PHL/MIE 只 shadow/离线。
+- **实施态（2026-12-13，P1-10=A）**：P0 全闭；P1 计数/清单闭；P2 全补；**S1/S5/S6 已闭**（S1 含 in-process live-verify + HTTP 单路 shadow 日志实测；HTTP 多源融合未验证）；**S2 代码已实现且配对黄金集 A/B 已跑通**（`off / shadow / on`，30 条×3 次复跑；`off==shadow` 三次不变，`on` hit5 0.8000、MRR 0.6789、trap 3；默认仍 off，翻默认待拍板）；**S4 窗口已实现**（3×100 错误率 >1% + p95 >50ms 绝对上限 + 连续错误阈值 3；2× legacy 配对基线已实现为诊断开关 `NEUROVA_RECALL_FUSION_BASELINE=1`（默认关，生产不双跑））；S7 未做。M1 已开始切片实施（未提交、未推）；**O1 掩码子集已落地**（`FactExclusion` 只读排除 + `proveGoal`/`explainGoal` 下沉 + 真库掩码基准：derivable exact 1.0、unrecoverable missing 1.0、leak 探针为真、只读 6→6、reliability 1.0；CQ `expected`/`accuracy` 未动）；M2 掩码重建探针 + 合并审计 + 召回指标已落地（8+3+47 passed；行为门因现行准入已是近等价/子串而不设，避免死门）；**M3 foresight 最小闭环已落地**（迁移/生产/索引门/验证，8+34 passed）；**O2 实体坐标最小切片已落地**（SourceEntityAdapter，4 passed）；**O3 结果接地最小切片已落地**（fact_outcome，6 passed）；PHL/MIE 只 shadow/离线。
 
 ---
 
