@@ -248,6 +248,8 @@ class TestTheCatchAllNoLongerSwallowsSilently:
         "neurova/api/endpoints/mobile_pairing.py",
         # 回合收发已迁出（Phase 8）：门面 + 实现模块同属一档，扫描面必须合并
         "neurova/api/endpoints/mobile_pairing_chat.py",
+        # WS 消息处理器已迁出（Phase 9）：同样并入扫描面
+        "neurova/api/endpoints/mobile_pairing_ws_handlers.py",
     )
 
     @classmethod

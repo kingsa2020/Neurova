@@ -55,6 +55,12 @@
       "date": "2026-12-13",
       "description": "_handle_chat_send 整条回合装配迁入 mobile_pairing_chat.py（取消标记/时间线/工具派生事件经门面惰性读取，WS 主循环留门面；吞异常探测面合并门面+实现模块）；实测 1438→1109 行。",
       "lines": 1109
+    },
+    {
+      "phase": "Phase 9 WS 消息处理器迁出",
+      "date": "2026-12-13",
+      "description": "模型列表/上下文面板/产物内容/代理切换/会话列表/会话创建/分发器迁入 mobile_pairing_ws_handlers.py（分发目标经门面惰性读取保 patch 缝；吞异常探测面再并入该模块）；实测 1109→936 行。",
+      "lines": 936
     }
   ]
 }
