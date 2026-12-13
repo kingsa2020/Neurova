@@ -332,10 +332,29 @@ def run_recall_queries(
     """
     per_cat: Dict[str, Dict[str, Any]] = {}
     trap_failures: List[Dict[str, Any]] = []
+    reconstructionSum = 0.0
+    reconstructionN = 0
+    from neurova.cognitive_layers.memory_layer.reconstruction_probe import (
+        extractMaskableTokens,
+        maskAndReconstruct,
+    )
+
     for category, query, expected_rid, confusable_rid in queries:
         expected = role_to_id[expected_rid]
         result = engine.recall(query, limit=limit, channels=channels)
         recalled = [m.memory_id for m in result.recalled_memories[:limit]]
+        # M2：查询里的值 token 能否从召回正文读回（区分“相似但不可用”）。
+        queryTokens = extractMaskableTokens(query)
+        if queryTokens:
+            contents = [
+                str(getattr(memory, "content", "") or "")
+                for memory in result.recalled_memories[:limit]
+            ]
+            probe = maskAndReconstruct(
+                query, 1.0, neighbors=contents, maskTokens=queryTokens
+            )
+            reconstructionSum += float(probe["reconstructionRecall"])
+            reconstructionN += 1
         hit = expected in recalled
         rank = recalled.index(expected) + 1 if expected in recalled else 0
         mrr = 1.0 / rank if rank else 0.0
@@ -382,6 +401,11 @@ def run_recall_queries(
         metrics["n"] += agg["n"]
     metrics["hit5"] = metrics["hit5"] / metrics["n"]
     metrics["mrr"] = metrics["mrr"] / metrics["n"]
+    metrics["reconstruction_state"] = "measured" if reconstructionN else "unevidenced"
+    metrics["reconstruction_recall"] = (
+        round(reconstructionSum / reconstructionN, 4) if reconstructionN else None
+    )
+    metrics["reconstruction_measured"] = reconstructionN
     return metrics, per_cat
 
 

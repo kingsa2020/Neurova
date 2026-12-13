@@ -67,6 +67,19 @@ def _mergeGroups(consolidation, records) -> list:
 # ═══════════════════════════════════════════════════════════
 
 
+def test_mergeAuditCarriesReconstructionReadout():
+    """合并审计必须带“丢弃变体能否从保留行重建”的读数（M2 消费面）。"""
+    from neurova.cognitive_layers.memory_layer.sleep import SleepConsolidation
+
+    engine = SleepConsolidation(memory_manager=None)
+    engine.consolidate([_record("r1", SHORT, UNIT), _record("r2", LONG, UNIT)])
+
+    audit = engine._conflict_resolutions[-1]
+    assert audit["reconstruction_safe"] is True
+    assert audit["reconstruction_recall"] == 1.0
+    assert audit["reconstruction_missing"] == []
+
+
 def test_verbatimDuplicateStillMerges():
     """正例·逐字重复照合：两条内容相同、方向相同的记忆仍要并（这是合并这条腿仅剩的本意）。"""
     from neurova.cognitive_layers.memory_layer.sleep import SleepConsolidation

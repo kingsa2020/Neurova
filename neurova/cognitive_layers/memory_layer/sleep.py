@@ -434,6 +434,9 @@ class SleepConsolidation(StateValuesStore):
             kept = longest.content
             dropped = [c for c in contents if c != kept]
             from neurova.collaboration.memory_scope import scope_from_metadata
+            from .reconstruction_probe import mergePreservesDetails
+
+            reconstruction = mergePreservesDetails(contents)
 
             self._conflict_resolutions.insert(
                 0,
@@ -451,6 +454,9 @@ class SleepConsolidation(StateValuesStore):
                     "scope": [cluster[0].agent_id, cluster[0].neuser_id,
                               cluster[0].user_id, scope_from_metadata(cluster[0].metadata)],
                     "success": True,
+                    "reconstruction_safe": reconstruction["safe"],
+                    "reconstruction_recall": reconstruction["reconstructionRecall"],
+                    "reconstruction_missing": reconstruction["missingTokens"],
                     "created_at": datetime.now().isoformat(),
                 },
             )
