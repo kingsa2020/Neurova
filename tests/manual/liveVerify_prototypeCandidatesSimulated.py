@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -18,6 +19,9 @@ from neurova.benchmark.discrete_codebook import (  # noqa: E402
     buildCodebook,
     prototypeCandidates,
 )
+from neurova.knowledge.foundation.knowledge_facts import KnowledgeFactStore  # noqa: E402
+from neurova.knowledge.ontology.prototype_approval import approvePrototype  # noqa: E402
+from neurova.knowledge.ontology.term_registry import OntologyTermRegistry  # noqa: E402
 
 VECTORS = [
     [0.0, 0.0], [0.1, 0.0],
@@ -40,7 +44,18 @@ def main() -> int:
     humanReview = [item for item in candidates if item["status"] == "pending"]
     print(f"autoPromoted={len(candidates)} humanReview={len(humanReview)}")
     assert humanReview == []
-    print("PASS: O5 原型候选模拟观测（码本/纯度/自动晋升；零本体写入）")
+
+    # 显式审批才写本体：只注册第一个候选，第二个保持未落笔。
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        store = KnowledgeFactStore(str(Path(tmp) / "prototype.db"))
+        registry = OntologyTermRegistry(store)
+        receipt = approvePrototype(registry, candidates[0], approvedBy="simulated-calibrator")
+        print(f"approval={receipt}")
+        assert receipt["status"] == "approved"
+        assert registry.term("Order")["kind"] == "concept"
+        assert registry.term("Invoice") is None
+        store.close()
+    print("PASS: O5 原型候选模拟观测（码本/纯度/自动晋升/显式审批；仅审批写本体）")
     return 0
 
 
