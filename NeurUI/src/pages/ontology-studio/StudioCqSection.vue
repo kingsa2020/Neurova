@@ -13,6 +13,8 @@
           <th>{{ t('ontology.cqPriority') }}</th>
           <th>{{ t('ontology.cqQuery') }}</th>
           <th>{{ t('ontology.cqTest') }}</th>
+          <th>{{ t('ontology.cqExpected') }}</th>
+          <th>{{ t('ontology.cqAccuracy') }}</th>
           <th>{{ t('ontology.cqStatus') }}</th>
         </tr>
       </thead>
@@ -24,6 +26,8 @@
           <td>{{ row.priority }}</td>
           <td class="mono query-cell">{{ row.query }}</td>
           <td class="mono query-cell">{{ row.testId }}</td>
+          <td>{{ row.expected || '—' }}</td>
+          <td>{{ accuracyLabel(row) }}</td>
           <td>
             <a-tag :color="statusColor(row.status)" data-testid="cq-status">
               {{ statusLabel(row.status) }}
@@ -67,6 +71,13 @@ function statusLabel(status: CqRow['status']): string {
   if (status === 'implemented') return t('ontology.cqStatusImplemented')
   if (status === 'partial') return t('ontology.cqStatusPartial')
   return t('ontology.cqStatusPlanned')
+}
+
+function accuracyLabel(row: CqRow): string {
+  if (row.accuracyState === 'measured' && row.accuracy !== null) {
+    return `${Math.round(row.accuracy * 100)}%`
+  }
+  return t('ontology.cqAccuracyUnevidenced')
 }
 </script>
 

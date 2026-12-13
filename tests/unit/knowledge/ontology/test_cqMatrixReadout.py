@@ -84,6 +84,18 @@ def test_probeStatusesMatchProductFace():
     # CQ-12 随 W2 转正（specs/2026-11-12 §4）：函数层登记/引擎/MCP/REST 四符号在册。
 
 
+def test_accuracyFieldsDefaultUnevidenced():
+    """O1：expected/accuracy/accuracy_state 字段存在；无期望答案时如实标 unevidenced。"""
+    from neurova.knowledge.ontology.cq_matrix import cqTraceRows
+
+    rows = cqTraceRows()
+    assert rows
+    for row in rows:
+        assert row["expected"] == "", row["cqId"]
+        assert row["accuracy"] is None, row["cqId"]
+        assert row["accuracyState"] == "unevidenced", row["cqId"]
+
+
 def test_statusVocabularyClosed():
     """status 闭集与 specs 票面词汇一致。"""
     from neurova.knowledge.ontology.cq_matrix import cqTraceRows
@@ -114,7 +126,10 @@ def test_readoutRowsExposeDisplayFields():
     rows = cqTraceRows()
     assert len(rows) == 25
     for row in rows:
-        assert set(row) == {"cqId", "question", "actor", "priority", "query", "testId", "status"}
+        assert set(row) == {
+            "cqId", "question", "actor", "priority", "query", "testId", "status",
+            "expected", "accuracy", "accuracyState",
+        }
         assert row["question"] and row["query"] and row["testId"]
 
 

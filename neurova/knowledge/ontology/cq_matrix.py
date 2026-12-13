@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import inspect
 from dataclasses import dataclass
-from typing import Callable, Dict, List
+from typing import Any, Callable, Dict, List, Optional
 
 
 # ---------------------------------------------------------------------------
@@ -296,6 +296,11 @@ class CqTraceRow:
     #: 追溯键，逐字照抄 specs（含 ::类名段）。
     testId: str
     probe: Callable[[], str]
+    #: O1：期望答案与正确率。未补 expected 时 accuracy 必须为 None、
+    #: accuracyState=unevidenced——不把计划态/接线态混成正确率。
+    expected: str = ""
+    accuracy: Optional[float] = None
+    accuracyState: str = "unevidenced"
 
 
 #: 顺序即面板顺序；元数据与 specs 追溯矩阵逐行对齐（对拍判据当场红）。
@@ -428,12 +433,9 @@ CQ_TRACE_ROWS: tuple = (
 )
 
 
-def cqTraceRows() -> List[Dict[str, str]]:
-    """一次答完 11 条：元数据照 specs、status 为探针现值。
-
-    不回探针名/归属模块等工程内部——页面是能力面板，不是工程面板。
-    """
-    rows: List[Dict[str, str]] = []
+def cqTraceRows() -> List[Dict[str, Any]]:
+    """一次答完：元数据照 specs、status 为探针现值、accuracy 三态如实报。"""
+    rows: List[Dict[str, Any]] = []
     for entry in CQ_TRACE_ROWS:
         rows.append({
             "cqId": entry.cqId,
@@ -443,5 +445,8 @@ def cqTraceRows() -> List[Dict[str, str]]:
             "query": entry.query,
             "testId": entry.testId,
             "status": entry.probe(),
+            "expected": entry.expected,
+            "accuracy": entry.accuracy,
+            "accuracyState": entry.accuracyState,
         })
     return rows

@@ -546,6 +546,9 @@ export interface CqRow {
   priority: 'P1' | 'P2'
   query: string
   testId: string
+  expected: string
+  accuracy: number | null
+  accuracyState: 'measured' | 'unevidenced'
   status: 'implemented' | 'planned' | 'partial'
 }
 
