@@ -60,6 +60,22 @@ def main() -> int:
         assert report["sources"]["crm"]["calibratedEce"] == 0.0
         assert applySourceCalibration(model, "erp", 0.1) == 1.0
         assert applySourceCalibration(model, "new-source", 0.7) == 0.75
+
+        # 模拟外部反馈：crm 过自信（0.9 只有 30% 成功），erp 欠自信（0.1 有 80%）。
+        simulated = [
+            {"source": "crm", "score": 0.9,
+             "label": "success" if index < 30 else "failure"}
+            for index in range(100)
+        ] + [
+            {"source": "erp", "score": 0.1,
+             "label": "success" if index < 80 else "failure"}
+            for index in range(100)
+        ]
+        simulatedModel = fitSourceCalibration(simulated, bins=10)
+        simulatedReport = calibrationReport(simulated, simulatedModel)
+        print(f"simulated report={simulatedReport}")
+        assert simulatedReport["rawEce"] > 0.5
+        assert simulatedReport["calibratedEce"] == 0.0
         print("PASS: M5 每源校准影子诊断（真库/真采纳反馈/校准前后 ECE）")
         store.close()
         return 0
