@@ -37,6 +37,12 @@
       "date": "2026-12-13",
       "description": "resolve/confirm/refresh 三路由及其请求/响应模型迁入 mobile_pairing_confirm.py（子路由 include + 门面再导出，依赖经门面惰性读取保 patch 缝）；实测 1999→1842 行。",
       "lines": 1842
+    },
+    {
+      "phase": "Phase 6 配对生成/设备读面迁出",
+      "date": "2026-12-13",
+      "description": "generate/qrcode/status/list/capabilities/notification-events/revoke 七路由与三个模型迁入 mobile_pairing_registry.py，JWT 依赖迁入 mobile_pairing_auth.py（子路由 include + 门面再导出，Depends 对象同一性保持）；实测 1842→1576 行。",
+      "lines": 1576
     }
   ]
 }

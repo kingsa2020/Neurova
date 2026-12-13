@@ -43,8 +43,6 @@ logger = get_logger(__name__)
 
 __all__ = ['_get_ws_secret', '_pruneTickets', '_outstanding_tickets', '_spent_tickets']  # 再导出（实现已迁 mobile_pairing_tokens）
 router = APIRouter()
-security = HTTPBearer(auto_error=False)
-
 # 移动端回合思考档位合法域：light/standard/deep——消费点单源在
 # chat_pipeline（_THINKING_DIRECTIVES 键 + standard=默认不注入），此处只做
 # 入口校验，不另立第二套语义
@@ -56,40 +54,10 @@ _MOBILE_THINKING_EFFORTS = frozenset({"light", "standard", "deep"})
 # ---------------------------------------------------------------------------
 
 
-class GeneratePairingRequest(BaseModel):
-    """生成配对请求"""
-
-    device_name: Optional[str] = Field(default=None, description="设备名称")
-    device_type: str = Field(default="mobile", description="设备类型")
-
-
-class GeneratePairingResponse(BaseModel):
-    """生成配对响应
-
-    `ref` 是给手机的那一份（进二维码）；`code` 是**同一条记录**的手输入口，
-    不是第二个凭据体系（设计方案 §4.1）。
-    """
-
-    code: str
-    ref: str
-    qr_code_url: str
-    expires_in: int
-    pairing_id: str
-
-
 class CancelPairingRequest(BaseModel):
     """面板主动撤码（§5.1 的 `aborted`：误扫/换码不必干等 300 秒）"""
 
     code: str = Field(..., description="要撤回的配对码")
-
-
-class PairingStatusResponse(BaseModel):
-    """配对状态响应"""
-
-    code: str
-    status: str  # pending, confirmed, expired, revoked
-    device_name: Optional[str] = None
-    confirmed_at: Optional[float] = None
 
 
 class PairedDeviceResponse(BaseModel):
@@ -273,29 +241,6 @@ def _build_ws_url(request) -> str:
     return f"{scheme}://{netloc}{prefix}{routePath}"
 
 
-async def _get_current_user_id(
-    credentials: HTTPAuthorizationCredentials = Depends(security),
-) -> str:
-    """从 JWT Token 提取 user_id（真正的 JWT 解析）"""
-    if not credentials:
-        raise HTTPException(status_code=401, detail="Missing authorization")
-
-    try:
-        from neurova.api.auth import verify_access_token
-
-        payload = verify_access_token(credentials.credentials)
-        if payload is None:
-            raise HTTPException(status_code=401, detail="Invalid or expired token")
-        uid = payload.get("sub")
-        if not uid:
-            raise HTTPException(status_code=401, detail="Token missing subject")
-        return uid
-    except HTTPException:
-        raise
-    except Exception:
-        raise HTTPException(status_code=401, detail="Invalid or expired token")
-
-
 from neurova.api.endpoints.mobile_pairing_tokens import (  # noqa: F401  再导出：票据/密钥已迁出（T6）
     _consumeConnectTicket,
     _get_ws_secret,
@@ -356,6 +301,31 @@ from neurova.api.endpoints.mobile_pairing_confirm import (  # noqa: F401
 from neurova.api.endpoints.mobile_pairing_confirm import router as _confirmRouter
 
 router.include_router(_confirmRouter)
+
+# JWT 依赖已迁出（T6 第六刀）；再导出保持 `mp._get_current_user_id` / `mp.security`
+# 历史引用（FastAPI 的 Depends 与测试 override 都按对象认，门面与新路由共用同一对象）。
+from neurova.api.endpoints.mobile_pairing_auth import (  # noqa: F401
+    _get_current_user_id,
+    security,
+)
+
+# 配对生成/设备在册读面已迁出（T6 第六刀）；再导出保持 `mp.generate_pairing` /
+# `mp.GeneratePairingRequest` 等历史引用与直接调用路径不破。
+from neurova.api.endpoints.mobile_pairing_registry import (  # noqa: F401
+    GeneratePairingRequest,
+    GeneratePairingResponse,
+    PairingStatusResponse,
+    generate_pairing,
+    get_device_capabilities,
+    get_device_notification_events,
+    get_pairing_qrcode,
+    get_pairing_status,
+    list_paired_devices,
+    revoke_pairing,
+)
+from neurova.api.endpoints.mobile_pairing_registry import router as _registryRouter
+
+router.include_router(_registryRouter)
 
 
 
@@ -1231,91 +1201,6 @@ def _requireScannableChannel() -> None:
         )
 
 
-@router.post("/pairing/generate", response_model=GeneratePairingResponse)
-async def generate_pairing(
-    request: Request,
-    body: GeneratePairingRequest,
-    user_id: str = Depends(_get_current_user_id),
-):
-    """生成配对码 + 二维码"""
-    _requireScannableChannel()
-    code = _generate_pairing_code()
-    ref = protocol.generatePairingRef()
-    pairing_id = f"pair-{uuid.uuid4().hex[:12]}"
-    expires_in = protocol.PAIRING_CODE_TTL_SECONDS  # 口径单源在 protocol，此处不写字面量
-
-    # P2-8: 创建新码时顺带回收已过期码，防 _pairing_codes 只增不清
-    _prune_expired_pairing_codes()
-
-    _pairing_codes[code] = {
-        "code": code,
-        "ref": ref,
-        "pairing_id": pairing_id,
-        "user_id": user_id,
-        "device_name": body.device_name,
-        "device_type": body.device_type,
-        "status": "pending",
-        "created_at": time.time(),
-        "expires_at": time.time() + expires_in,
-    }
-
-    # 二维码必须同源出（§6-172 批 25）：原先回的是外部渲染服务的 URL，等于把配对凭据
-    # 连 ws 地址一起交给第三方，而确认后那条设备就挂到账号名下。路径由路由表自己给
-    # （`url_for`），不在端点里再抄一份 `/api/v1/mobile/…`。
-    qr_code_url = str(request.url_for("get_pairing_qrcode", code=code))
-
-    return GeneratePairingResponse(
-        code=code,
-        ref=ref,
-        qr_code_url=qr_code_url,
-        expires_in=expires_in,
-        pairing_id=pairing_id,
-    )
-
-
-@router.get("/pairing/qrcode/{code}")
-async def get_pairing_qrcode(
-    code: str,
-    request: Request,
-    user_id: str = Depends(_get_current_user_id),
-):
-    """配对二维码（PNG）——渲染只走渠道侧那**唯一一份** segno 实现（§6-172 批 25）。
-
-    原先这里 `import qrcode`，而那个库**不在依赖清单**（清单里声明的是 segno），
-    于是 `try` 恒定落到 `except ImportError`，回的是一张"方框里写着配对码"的 SVG 占位图：
-    手机扫它扫不出任何东西，端点却承诺"获取配对二维码图片（PNG）"——失败被一张
-    看着像成功的图盖住了（教义第 2 条禁止的形态）。现在渲染器全仓一处，渲染不出就显式 5xx。
-
-    文本形状由 `protocol.pairingQrPayload()` 定（2026-11-16 按用户裁定升为**一扫配全**：
-    载荷含 `ref` ＋ 对外地址 `host`，手机扫码即完成服务器档案配置与设备配对；
-    host 取 `_wsOrigin()` 同源：隧道 route > advertised > 入站请求）。
-
-    审计 API-08（2026-11-25）：读图限**配对记录属主**——原先只验登录，任何登录
-    用户拿到他人的 code 就能取走那张二维码（图里是一次性配对引用 `ref`）。判据与
-    `cancel_pairing` / `get_pairing_status` 同源：非属主与码不存在同形 404，不给
-    枚举者确认存在性的机会。
-    """
-    pairing = _pairing_codes.get(code)
-    if not pairing or pairing.get("user_id") != user_id:
-        raise HTTPException(status_code=404, detail="Pairing code not found")
-
-    from fastapi.responses import Response
-
-    # 函数内 import 与渠道侧调用方同一形态（`channel_config.py:300`），也保住测试的替换面
-    from neurova.channels.qrcode_auth import generate_qrcode_image
-
-    ws_scheme, netloc, prefix = _wsOrigin(request)
-    host = f"{'https' if ws_scheme == 'wss' else 'http'}://{netloc}{prefix}"
-    png = base64.b64decode(
-        generate_qrcode_image(protocol.pairingQrPayload(pairing["ref"], host))
-    )
-    return Response(
-        content=png,
-        media_type="image/png",
-        headers={"Content-Disposition": f'inline; filename="qr-{code}.png"'},
-    )
-
-
 @router.post("/pairing/cancel", response_model=dict)
 async def cancel_pairing(body: CancelPairingRequest, user_id: str = Depends(_get_current_user_id)):
     """属主主动撤码：`pending/scanned → aborted`（§5.1）。
@@ -1337,162 +1222,11 @@ async def cancel_pairing(body: CancelPairingRequest, user_id: str = Depends(_get
     return {"code": 0, "message": "配对码已撤回", "status": "aborted"}
 
 
-@router.get("/pairing/status/{code}", response_model=PairingStatusResponse)
-async def get_pairing_status(code: str, user_id: str = Depends(_get_current_user_id)):
-    """轮询配对状态——**只给登录本人读**（§6-172 批 28，裁定乙）。
-
-    这两个按码回话的读面原先无门（`s08_route_auth_baseline:787` 整节 `router_deps=[]`）：
-    认码回图/状态、不认回 404，而 6 位配对码是 `_generate_pairing_code` 自陈的**唯一认证凭据**，
-    只有 10^6 个取值——匿名调用方拿它当枚举预言机，探到一个存在的码就能去 `confirm` 它，
-    设备随即挂到别人账号名下。`confirm` 有每 IP 限流，这两个口一个都没有。
-
-    审计 §3.1-15：登录之外还须是**配对记录属主**——他人登录后拿枚举到的码
-    依然不该读出状态。非属主与码不存在同形 404，不给枚举者确认存在性的机会。
-    """
-    pairing = _pairing_codes.get(code)
-    if not pairing or pairing.get("user_id") != user_id:
-        raise HTTPException(status_code=404, detail="Pairing code not found")
-
-    # 检查是否过期
-    if pairing["status"] == "pending" and time.time() > pairing["expires_at"]:
-        pairing["status"] = "expired"
-
-    return PairingStatusResponse(
-        code=code,
-        status=pairing["status"],
-        device_name=pairing.get("device_name"),
-        confirmed_at=pairing.get("confirmed_at"),
-    )
-
-
 def listDevicesForUser(userId: str) -> List[Dict[str, Any]]:
     """在册设备读数单源（REST /pairing/list 与 MCP device_status 共用，批三 B6）：
     持久注册表 + 当下活连接叠加，属主过滤只在这一处。"""
     return getDeviceRegistry().listForUser(
         userId, livePairingIds=set(_ws_connections), now=time.time())
-
-
-@router.get("/pairing/list")
-async def list_paired_devices(
-    user_id: str = Depends(_get_current_user_id),
-):
-    """列出在册设备（需 JWT 认证）——读的是**持久注册表**，不是进程记忆。
-
-    原实现在这里做了两件不该做的事（§4.8／§4.9 实测）：
-
-    - 「离线且配对超 24h 就删」：系统代属主删掉了他自己配的设备，且删完不吭声。
-      现在长期在册，满 30 天无活动只投一个 `dormant` 提醒位，处置权在面板上。
-    - 在线态只在挂载/确认/解除三个时刻快照一次，之后永不刷新：面板开着，
-      「在线/离线」就是死的。现在每次读都叠加当下的活连接（`_ws_connections`）。
-    """
-    devices = listDevicesForUser(user_id)
-
-    return {
-        "code": 0,
-        "data": {
-            "devices": devices,
-            "total": len(devices),
-        },
-    }
-
-
-@router.get("/pairing/devices/{pairing_id}/capabilities")
-async def get_device_capabilities(
-    pairing_id: str,
-    user_id: str = Depends(_get_current_user_id),
-):
-    """读设备能力快照（设备桥 B1 读面；JWT + 属主）。
-
-    他人设备一律 404：读面不区分「不存在」与「不是你的」，不泄露设备存在性
-    （比 revoke 的 403 更严一档——读面零枚举线索）。
-    """
-    registry = getDeviceRegistry()
-    device = registry.get(pairing_id)
-    if (not device or device.get("user_id") != user_id
-            or device.get("state") == "revoked"):
-        raise HTTPException(status_code=404, detail="Pairing not found")
-    from neurova.device_bridge.registry import getDeviceBridgeRegistry
-
-    live = getDeviceBridgeRegistry().get(pairing_id)
-    return {
-        "code": 0,
-        "data": {
-            "pairing_id": pairing_id,
-            "platform": device.get("platform") or "",
-            "protocol_version": int(device.get("protocol_version") or 0),
-            "capabilities": registry.capabilitiesOf(pairing_id),
-            "app_state": device.get("app_state") or "",
-            "last_hello_at": device.get("last_hello_at"),
-            "online": live is not None,
-        },
-    }
-
-
-@router.get("/pairing/devices/{pairing_id}/notification-events")
-async def get_device_notification_events(
-    pairing_id: str,
-    limit: int = 50,
-    user_id: str = Depends(_get_current_user_id),
-):
-    """读设备上报的通知事件（A5 推送路径读面；JWT + 属主，他人 404）。"""
-    registry = getDeviceRegistry()
-    device = registry.get(pairing_id)
-    if (not device or device.get("user_id") != user_id
-            or device.get("state") == "revoked"):
-        raise HTTPException(status_code=404, detail="Pairing not found")
-    from neurova.device_bridge import notification_ingest
-
-    return {
-        "code": 0,
-        "data": {
-            "pairing_id": pairing_id,
-            "events": notification_ingest.readDeviceEvents(pairing_id, limit=limit),
-        },
-    }
-
-
-@router.delete("/pairing/{pairing_id}")
-async def revoke_pairing(
-    pairing_id: str,
-    user_id: str = Depends(_get_current_user_id),
-):
-    """解除配对（需 JWT 认证）——撤销的效力落在**放行判定**上，不只落在断开连接。
-
-    今天这一口只做到「关掉当下那条连接」：在册记录被删掉后没有任何读者，
-    设备随后重连照样通过（旧 token 的 HMAC 仍然自洽）。本批补上 epoch，
-    并让产生这台设备的那条码一并转 `revoked`（§2.5：那个态此前从不产生，
-    面板因此把「有人解除了设备」读成 404 网络故障）。
-    """
-    registry = getDeviceRegistry()
-    device = registry.get(pairing_id)
-    if not device:
-        raise HTTPException(status_code=404, detail="Pairing not found")
-
-    if device["user_id"] != user_id:
-        raise HTTPException(status_code=403, detail="Not your device")
-
-    epoch = registry.revoke(pairing_id)
-    if epoch is None:
-        # 走到这里说明记录在读取与撤销之间消失了；诚实报错，不假装撤销成功
-        raise HTTPException(status_code=409, detail="Pairing disappeared during revoke")
-
-    # 由这条配对产生的码转 revoked：面板要能读出"是解除"，而不是"码不存在"
-    for pairing in _pairing_codes.values():
-        if pairing.get("pairing_id") == pairing_id:
-            pairing["status"] = "revoked"
-
-    # 关闭当下那条活连接
-    if pairing_id in _ws_connections:
-        ws = _ws_connections.pop(pairing_id)
-        try:
-            await ws.close()
-        except Exception:
-            pass
-
-    return {
-        "code": 0,
-        "message": f"设备 '{device['device_name']}' 已解除配对",
-    }
 
 
 # 设备注册/订阅处理实现已迁入 mobile_pairing_devices.py（T6 第四刀），
