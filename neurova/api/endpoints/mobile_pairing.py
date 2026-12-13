@@ -136,34 +136,6 @@ _cancelled_sessions: Dict[str, bool] = {}
 _chat_tasks: Set["asyncio.Task"] = set()
 
 
-async def _run_chat_stream(ws, data: dict, user_id: str):
-    """B-6: 独立 task 执行 chat:send 流式回复。
-
-    任务被 cancel（chat:cancel 中途取消 / 连接断开收尸）时 CancelledError
-    不经 _handle_chat_send 的 except Exception（BaseException 不被捕获）：
-    先级联取消回合与事件泵两个子 task 并等它们收尾（防孤儿回合继续烧
-    token），再补发 chat:cancelled 保持客户端取消事件契约，最后原样上抛。
-    """
-    sid = data.get("session_id", "")
-    workers: List[asyncio.Task] = []
-    try:
-        await _handle_chat_send(ws, data, user_id, workers.append)
-        if workers:
-            await asyncio.gather(*workers)
-    except asyncio.CancelledError:
-        for task in workers:
-            if not task.done():
-                task.cancel()
-        try:
-            await ws.send_json({"type": "chat:cancelled", "session_id": sid})
-        except Exception:
-            pass  # 连接已断，通知失败不影响收尸
-        for task in workers:
-            try:
-                await task
-            except BaseException:  # noqa: BLE001 - 收尸不外泄（含 CancelledError）
-                pass
-        raise
 
 
 # ---------------------------------------------------------------------------
@@ -348,7 +320,10 @@ router.include_router(_tunnelRouter)
 # 回合收发实现已迁出（T6 第八刀）；再导出保持 `mp._handle_chat_send` 历史
 # 调用与测试 patch 缝不破。
 from neurova.api.endpoints.mobile_pairing_chat import (  # noqa: F401
+    _handle_chat_cancel,
     _handle_chat_send,
+    _run_chat_stream,
+    _sendToolResultDerivedEvents,
 )
 # WS 消息处理器已迁出（T6 第九刀）；再导出保持 `mp._handle_*` 历史调用与
 # `patch.object(mp, "_handle_session_list", ...)` 等替换缝不破。
@@ -394,55 +369,6 @@ def _appendTurnTimeline(agent_id: str, session_id: str, event: Dict[str, Any]) -
         pass
 
 
-async def _sendToolResultDerivedEvents(ws, payload: dict, session_id: str,
-                                       agent_id: str, user_id: str) -> None:
-    """console 对话面从 tool_result 派生的三类增强事件 → 移动 WS（对齐 PC）。
-
-    plan_update / approval_required / artifact 三个提取函数单一事实源在
-    console.py 与 artifacts_api.py（移动端不复制解析逻辑）；派生失败只丢
-    增强能力、不影响 tool_result 本体（与 console.py:477 的 fail-soft 同口径）。
-    """
-    name = str(payload.get("name") or "")
-    content = payload.get("content")
-    contentText = content if isinstance(content, str) else (
-        json.dumps(content, ensure_ascii=False, default=str) if content is not None else "")
-    if not contentText:
-        return
-    try:
-        from neurova.api.endpoints.console import _extract_approval_payload, _extract_plan_update
-
-        planEvent = _extract_plan_update(content if isinstance(content, (dict, str)) else contentText)
-        if planEvent:
-            planPayload = {"plan": planEvent.get("plan", []),
-                           "explanation": planEvent.get("explanation", "")}
-            await ws.send_json({"type": "chat:plan_update", "session_id": session_id,
-                                "data": planPayload})
-            _appendTurnTimeline(agent_id, session_id, {"type": "plan_update", "data": planPayload})
-    except Exception:  # noqa: BLE001 — 派生增强失败不影响本体
-        pass
-    try:
-        # 与上一块共用同一惰性导入：console 不可用时两块一起降级，不复制第二次导入
-        approvalPayload = _extract_approval_payload(contentText, {"tool_name": name})
-        if approvalPayload:
-            await ws.send_json({"type": "chat:approval_required", "session_id": session_id,
-                                "data": approvalPayload})
-            _appendTurnTimeline(agent_id, session_id,
-                                {"type": "approval_required", "data": approvalPayload})
-    except Exception:  # noqa: BLE001
-        pass
-    try:
-        from neurova.api.endpoints.artifacts_api import extract_tool_artifacts
-
-        for artifactEvent in extract_tool_artifacts(name, contentText,
-                                                    agent_id=agent_id, user_id=user_id):
-            artifactPayload = {key: artifactEvent.get(key)
-                               for key in ("artifact_id", "kind", "name", "size", "path")}
-            await ws.send_json({"type": "chat:artifact", "session_id": session_id,
-                                "data": artifactPayload})
-            _appendTurnTimeline(agent_id, session_id,
-                                {"type": "artifact", "data": artifactPayload})
-    except Exception:  # noqa: BLE001
-        pass
 
 
 _ARTIFACT_WS_MAX_BYTES = 2 * 1024 * 1024
@@ -458,14 +384,6 @@ _ARTIFACT_WS_MAX_BYTES = 2 * 1024 * 1024
 # 顶部再导出；WS 主循环仍按原名调用，patch 缝不变。
 
 
-async def _handle_chat_cancel(ws, data: dict):
-    """处理 chat:cancel -- 取消进行中的聊天"""
-    session_id = data.get("session_id", "")
-    if session_id:
-        _cancelled_sessions[session_id] = True
-        # 资源修复 #3: 封顶兜底——孤儿标记（无在流会话弹出）超限逐出最旧
-        while len(_cancelled_sessions) > _CANCELLED_SESSIONS_MAX:
-            _cancelled_sessions.pop(next(iter(_cancelled_sessions)))
 
 
 

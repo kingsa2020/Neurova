@@ -67,6 +67,12 @@
       "date": "2026-12-13",
       "description": "mobile_websocket 路由体迁入 mobile_pairing_ws.py（门面只留签名与文档；_ws_connections/_chat_tasks/getDeviceRegistry 等经门面惰性读取；注册表放行与 4401 鉴权判据扫描面随迁）；实测 936→625 行。",
       "lines": 625
+    },
+    {
+      "phase": "Phase 11 回合执行/事件派发辅助迁出",
+      "date": "2026-12-13",
+      "description": "_run_chat_stream/_sendToolResultDerivedEvents/_handle_chat_cancel 迁入 mobile_pairing_chat.py（回合取消标记/时间线经门面惰性读取）；实测 625→543 行。",
+      "lines": 543
     }
   ]
 }
