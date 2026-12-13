@@ -97,6 +97,42 @@ def codebookStability(runs: Sequence[Sequence[int]]) -> float:
     return round(agree / total, 4) if total else 0.0
 
 
+def prototypeCandidates(
+    model: Mapping[str, Any],
+    vectors: Sequence[Sequence[float]],
+    labels: Sequence[str],
+) -> List[Dict[str, Any]]:
+    """把码本簇整理成**候选原型**（待审批，不写本体）。
+
+    每个 code 给：质心、支持数、纯度（多数标签占比）、建议标签；
+    标签由调用方提供的语义标注给出——本模块不猜概念名。
+    """
+    if len(vectors) != len(labels):
+        raise ValueError("vectors/labels 长度不一致")
+    grouped: Dict[int, List[str]] = {}
+    for vector, label in zip(vectors, labels):
+        code = encodeVector(model, vector)
+        grouped.setdefault(code, []).append(str(label))
+    candidates: List[Dict[str, Any]] = []
+    for code in sorted(grouped):
+        members = grouped[code]
+        counts: Dict[str, int] = {}
+        for label in members:
+            counts[label] = counts.get(label, 0) + 1
+        suggested = sorted(counts, key=lambda name: (-counts[name], name))[0]
+        candidates.append(
+            {
+                "code": code,
+                "centroid": list(model["centroids"][code]),
+                "support": len(members),
+                "purity": round(counts[suggested] / len(members), 4),
+                "suggestedLabel": suggested,
+                "status": "pending",
+            }
+        )
+    return candidates
+
+
 def codeTransitions(codes: Sequence[int]) -> Dict[str, int]:
     """相邻 code 的转移计数，键形如 `0->1`。"""
     transitions: Dict[str, int] = {}

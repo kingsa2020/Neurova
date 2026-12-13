@@ -8,6 +8,7 @@ from neurova.benchmark.discrete_codebook import (
     codeTransitions,
     encodeSequence,
     encodeVector,
+    prototypeCandidates,
 )
 
 
@@ -51,6 +52,29 @@ def testKIsClampedToVectorCount():
     model = buildCodebook(_vectors(), k=10)
 
     assert model["k"] == 4
+
+
+def testPrototypeCandidatesSummarizeCodeClusters():
+    model = buildCodebook(_vectors(), k=2)
+    labels = ["Order", "Order", "Invoice", "Invoice"]
+
+    candidates = prototypeCandidates(model, _vectors(), labels)
+
+    assert len(candidates) == 2
+    assert all(item["status"] == "pending" for item in candidates)
+    assert {item["suggestedLabel"] for item in candidates} == {"Order", "Invoice"}
+    assert all(item["support"] == 2 for item in candidates)
+    assert all(item["purity"] == 1.0 for item in candidates)
+
+
+def testPrototypeCandidatesReportMixedPurity():
+    model = buildCodebook(_vectors(), k=2)
+    labels = ["Order", "Invoice", "Invoice", "Invoice"]
+
+    candidates = prototypeCandidates(model, _vectors(), labels)
+
+    purities = sorted(item["purity"] for item in candidates)
+    assert purities == [0.5, 1.0]
 
 
 def testEmptyInputIsRejected():
