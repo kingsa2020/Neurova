@@ -20,6 +20,7 @@ from .protocols import ChangeBatch, EnterpriseSourceAdapter, SourceCursor, SOURC
 from .schema_mapping import (
     MappingError,
     VARIANT_CLOSED_SETS,
+    _TEMPLATE_SLOT,
     applyMapping,
     validateDescriptor,
 )
@@ -368,6 +369,15 @@ class EnterpriseIngestor:
                 continue
             statement = "%s %s %s" % (mapped["subjectLabel"], mapped["predicateTermId"],
                                       mapped["objectTerm"])
+            # O2：描述符可声明主体身份模板；键按 sourceId 前缀，跨源不误合。
+            externalKey = ""
+            externalKeyTemplate = str((descriptor.get("subject") or {}).get("externalKey") or "")
+            if externalKeyTemplate:
+                filled = externalKeyTemplate
+                for slot in _TEMPLATE_SLOT.findall(externalKeyTemplate):
+                    filled = filled.replace("{%s}" % slot, str(row.get(slot, "")))
+                if filled:
+                    externalKey = "%s:%s" % (sourceId, filled) if sourceId else filled
             qualifier = dict(mapped.get("qualifier") or {})
             # O4：显式声明 trust 的源把画像随事实落库；未声明不写，旧冲突路径零漂移。
             if "trust" in descriptor:
@@ -385,6 +395,7 @@ class EnterpriseIngestor:
                 agentId=str(descriptor.get("agentId") or "default"),
                 tenantId=tenantId,
                 subjectLabel=mapped["subjectLabel"],
+                subjectExternalKey=externalKey,
                 predicateTermId=mapped["predicateTermId"],
                 objectTerm=mapped["objectTerm"],
                 content=statement,

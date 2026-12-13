@@ -60,6 +60,15 @@ class TestEnterpriseIngestAdmission:
         assert any(f["canonical_label"] == "order:42" and f["object_term"] == "open"
                    for f in facts), "事实经咽喉落库"
 
+    def test_descriptorExternalKeyColumnLandsStableIdentity(self, store, ingestor):
+        """O2：描述符声明 subject.externalKey 模板时，主体落显式身份键。"""
+        descriptor = _descriptor()
+        descriptor["subject"]["externalKey"] = "{order_id}"
+        ingestor.ingestBatch(descriptor, [{"order_id": "42", "status": "open"}])
+
+        subject = store.subjectFor(store.resolveSubjectKey("default", "order:42"))
+        assert subject["external_key"] == "erp_prod:42"
+
     def test_descriptorTrustLandsSourceProfile(self, store, ingestor):
         """O4：显式声明 trust 的源把 _source_profile 随事实落库。"""
         descriptor = _descriptor()
