@@ -174,6 +174,12 @@ class MergeResult:
     avg_temperature: float
     avg_importance: float
     combined_categories: List[str]
+    merge_stats: Dict[str, Any] = field(default_factory=dict)
+    review_candidate: bool = False
+
+
+#: M4：合并温度方差达到该值（≈标准差 20）时标 review 候选；只标读数，不自动归档。
+MERGE_REVIEW_TEMPERATURE_VAR = 400.0
 
 
 class SleepConsolidation(StateValuesStore):
@@ -396,6 +402,13 @@ class SleepConsolidation(StateValuesStore):
                 avg_temperature=mem.temperature,
                 avg_importance=mem.importance,
                 combined_categories=mem.categories.copy(),
+                merge_stats={
+                    "sourceTotal": 1,
+                    "accessCountSum": int(mem.recall_count),
+                    "importanceSum": float(mem.importance),
+                    "temperatureVar": 0.0,
+                },
+                review_candidate=False,
             )
 
         # 取最长的内容
@@ -404,6 +417,16 @@ class SleepConsolidation(StateValuesStore):
         # 计算平均值
         avg_temp = sum(m.temperature for m in cluster) / len(cluster)
         avg_importance = sum(m.importance for m in cluster) / len(cluster)
+        temperatureVar = sum(
+            (m.temperature - avg_temp) ** 2 for m in cluster
+        ) / len(cluster)
+        merge_stats = {
+            "sourceTotal": len(cluster),
+            "accessCountSum": sum(int(m.recall_count) for m in cluster),
+            "importanceSum": float(sum(m.importance for m in cluster)),
+            "temperatureVar": round(float(temperatureVar), 4),
+        }
+        review_candidate = temperatureVar >= MERGE_REVIEW_TEMPERATURE_VAR
 
         # 合并分类（去重）
         all_categories = list(set(cat for m in cluster for cat in m.categories))
@@ -421,6 +444,8 @@ class SleepConsolidation(StateValuesStore):
             avg_temperature=avg_temp,
             avg_importance=avg_importance,
             combined_categories=all_categories,
+            merge_stats=merge_stats,
+            review_candidate=review_candidate,
         )
 
         # 冲突解决审计: 多成员簇且内容有差异时记录"保留了什么、合并了什么"。
@@ -620,6 +645,8 @@ class SleepConsolidation(StateValuesStore):
                 metadata={
                     **dict(cluster[0].metadata or {}),
                     "chat_scope": scope_from_metadata(cluster[0].metadata),
+                    "_merge_stats": dict(merge_result.merge_stats),
+                    "_merge_review": bool(merge_result.review_candidate),
                 },
             )
 
