@@ -344,7 +344,7 @@ A 是结构简化，不是一次性切换。**编码顺序先红**：`test_recal
 
 **设计（探索）**：现有 embedding + k-means 建码本；记忆 episode→code，频繁 code 转移→模式，code 序列可审计；实体/关系 embedding→concept prototype，作为候选类/关系提交审批，不直接入本体。不训练新模型，不改现有检索；先离线评估码本稳定性/可解释性。码只是桥，不替代符号事实。
 
-**实施态（2026-12-13，离线探索）**：`discrete_codebook.py` 已落确定性 k-means（前 k 条初始化，无随机源）、`encodeVector/encodeSequence`、`codebookStability`（按位置一致率）、`codeTransitions`。**不接生产 embedding、不写本体**；concept prototype 审批链未做。
+**实施态（2026-12-13，离线探索）**：`discrete_codebook.py` 已落确定性 k-means、`encodeVector/encodeSequence`、`codebookStability`、`codeTransitions`；`prototypeCandidates` 把码本簇整理成待审批原型（质心/支持数/纯度/建议标签/status=pending），标签由调用方提供，不猜概念名。**不接生产 embedding、不写本体**；审批链仍未接 ontology。
 
 ---
 
@@ -800,7 +800,7 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
 | O2 共享实体坐标 | 已落地：`SourceEntityAdapter`（显式键/标签漂移/跨源同名）+ `subjectKeyByExternalKey`；**企业描述符 `subject.externalKey` 模板按 `sourceId:值` 透传 `subjectExternalKey`**；未声明模板的源旧路径零漂移；记忆实体仍未接 | 7ca194ed4 + 68e1f06f3 | 红 `ModuleNotFoundError: source_entity_adapter`；企业键红 `external_key is None` | 4 passed（适配器）+ 企业 ingest 7 passed + enterprise 全量 325 passed | 真库：同源同 ID 必合、标签漂移不新建、跨源同名共享、异名分建；企业 `{order_id}` → `erp_prod:42` | 生产池 +123（adapter 70 + knowledge_facts 42 + 企业键 11） |
 | O3 结果接地 | 最小切片 + 校准/分组 + 复核队列已落地：`fact_outcome.py`（三态标签/特征无泄漏/时间切分/AUC·AP/校准分桶·ECE/按 source 分组/低接地复核候选）；`unevidenced` 单列报缺失率；**不写生产决策、不自动退休** | bc2279d00 + ce2879464 + 6ec088f4c | 红 `ModuleNotFoundError: fact_outcome`；校准红 `ImportError: calibrationBins`；复核红 `ImportError: reviewCandidates` | 10 passed（指标/标签/切分/无泄漏/校准/分组/复核） | 真 `KnowledgeFactStore`：AUC 1.0/AP 1.0、ECE 0.2、校准 measured；reviewCandidates 返回 2 条 failure、success 不进；缺失率 0.25 | 生产池 +243（初版 132 + 校准/分组 78 + 复核 33） |
 | O4 源条件化裁决 | 已落地：`SourceProfile` + `selectSourcePolicy`（全成员带画像且信任差 ≥0.05 才自动；近平局 pending；无 profiles 旧路径不变）；**企业描述符显式 trust 时写 `_source_profile` 注记，裁决自动恢复画像**；`_qualifierKey` 忽略注记不拆冲突组 | 6617fc82a + cb7a6a004 | 红 `ModuleNotFoundError: source_profile`；自动恢复红无 `source_trust`；分组红 detect=0；企业注入红 `KeyError: _source_profile` | 5 passed（O4）+ 6 passed（企业 ingest）+ 26 passed 合跑；conflict 回归 67 passed + 1 预存顺序污染（HEAD 复现） | 真库：qualifier 0.2/0.9 → 自动 source_trust；企业 trust=0.8 → 落库 `_source_profile.sourceType=sql` | 生产池 +127/−5（初版 +85/−3 + 生产接线 +42/−2） |
-| O5 离散码本 | 最小切片已落地：`discrete_codebook.py`（确定性 k-means/encode/码本稳定性/code 转移）；纯离线探索，不接生产 embedding、不写本体 | ec94f9e20 | 红 `ModuleNotFoundError: discrete_codebook` | 5 passed（双簇/稳定/转移/k clamp/空输入） | 不适用（纯离线，本批不接生产链路） | 生产池 +106 |
+| O5 离散码本 | 已落地：确定性 k-means/encode/码本稳定性/code 转移 + `prototypeCandidates`（质心/支持数/纯度/建议标签/status=pending）；纯离线探索，不写本体；审批动作未接 ontology | ec94f9e20 + 19b4da8e5 | 红 `ModuleNotFoundError: discrete_codebook`；原型红 `ImportError: prototypeCandidates` | 7 passed（双簇/稳定/转移/k clamp/空输入/原型/混合纯度） | 不适用（纯离线）；模拟观测：Order/Invoice 两候选支持2 纯度1.0、全 pending | 生产池 +142（初版 106 + 原型 36） |
 | 卫生项：计数单源/前端 | 待开工 | — | — | — | — | — |
 
 ---
