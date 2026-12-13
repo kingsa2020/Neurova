@@ -16,7 +16,7 @@ from neurova.knowledge.foundation.admission import (
 )
 from neurova.knowledge.foundation.knowledge_facts import KnowledgeFactStore
 from neurova.knowledge.ontology.rule_engine import ForwardChainingEngine
-from neurova.knowledge.ontology.term_registry import OntologyTermRegistry
+from neurova.knowledge.ontology.term_registry import IS_A_PREDICATE, OntologyTermRegistry
 
 
 @pytest.fixture
@@ -202,6 +202,70 @@ def testBitemporalMismatchDropsAccuracy(tmp_path, monkeypatch):
 
     cq10 = next(item for item in reports if item["cqId"] == "CQ-10")
     assert cq10["accuracy"] == 0.0
+    store.close()
+
+
+def _conditionKb(tmp_path):
+    store = KnowledgeFactStore(str(tmp_path / "cq01.db"))
+    registry = OntologyTermRegistry(store)
+    registry.registerMany([
+        {"termId": "Order", "kind": "concept"},
+        {"termId": "HighRiskOrder", "kind": "concept"},
+        {"termId": "hasRiskLevel", "kind": "relation"},
+    ])
+    gate = productionAdmissionGate(store)
+
+    def admit(subject, predicate, obj):
+        content = "%s %s %s" % (subject, predicate, obj)
+        gate.admit(AdmissionRequest(
+            agentId="default", subjectLabel=subject, predicateTermId=predicate,
+            objectTerm=obj, content=content,
+            assertions=[{
+                "actorType": "pipeline", "actorId": "unit",
+                "mediumRef": "unit:cq01", "statementText": content,
+            }],
+        ), allowPendingSegments=True)
+
+    for label, level in (("订单D01", "High"), ("订单D02", "Low")):
+        admit(label, IS_A_PREDICATE, "Order")
+        admit(label, "hasRiskLevel", level)
+        registry.assignSubjectType(store.resolveSubjectKey("default", label), "Order")
+    engine = ForwardChainingEngine(store, gateFactory=productionAdmissionGate)
+    engine.registerRule(
+        "high_risk_order", IS_A_PREDICATE,
+        [{"atom": IS_A_PREDICATE, "subject": "X", "objectConst": "Order"},
+         {"atom": "hasRiskLevel", "subject": "X", "objectConst": "High"}],
+        headObjectConst="HighRiskOrder",
+    )
+    return store, engine
+
+
+def testConditionClassOracleMatchesDerivedFacts(tmp_path):
+    store, engine = _conditionKb(tmp_path)
+
+    reports = evaluateCqAccuracy(store, engine)
+
+    cq01 = next(item for item in reports if item["cqId"] == "CQ-01")
+    assert cq01["accuracyState"] == "measured"
+    assert cq01["accuracy"] == 1.0
+    assert cq01["caseCount"] == 1
+    store.close()
+
+
+def testConditionClassMismatchDropsAccuracy(tmp_path):
+    store, engine = _conditionKb(tmp_path)
+    derived = [
+        row for row in store.searchableFacts(agentId="default")
+        if row.get("predicate_term_id") == IS_A_PREDICATE
+        and row.get("object_term") == "HighRiskOrder"
+    ]
+    assert derived
+    store.retract(derived[0]["fact_id"], reason="测试撤推导")
+
+    reports = evaluateCqAccuracy(store, engine)
+
+    cq01 = next(item for item in reports if item["cqId"] == "CQ-01")
+    assert cq01["accuracy"] == 0.0
     store.close()
 
 

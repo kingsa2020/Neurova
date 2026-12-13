@@ -270,6 +270,84 @@ def _cq10Report(
     }
 
 
+def _activeSubjectKeysForObject(
+    store: Any, agentId: str, predicate: str, objectConst: str
+) -> Set[str]:
+    currentClause, currentParams = KnowledgeFactStore.currentFactWhere("f")
+    rows = store.queryReadOnly(
+        "SELECT f.subject_key FROM knowledge_facts f"
+        " WHERE f.agent_id = ? AND f.predicate_term_id = ? AND f.object_term = ?"
+        " AND " + currentClause + " AND f.record_kind = 'triple'",
+        (agentId, predicate, objectConst, *currentParams),
+    )
+    return {str(row["subject_key"]) for row in rows}
+
+
+def _cq01Report(store: Any, engine: Any, agentId: str) -> Dict[str, Any]:
+    """条件类推导：独立求 body 原子主体交集，对拍实际派生实例。"""
+    rules = [
+        rule for rule in (engine.rules() or [])
+        if str(rule.get("head_object_const") or "")
+    ]
+    if not rules:
+        return {
+            "cqId": "CQ-01", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+        }
+    cases: List[bool] = []
+    for rule in rules:
+        headVar = str(rule.get("head_subject_var") or "X")
+        expected: Optional[Set[str]] = None
+        valid = True
+        for atom in rule.get("body") or []:
+            if str(atom.get("subject") or "") != headVar:
+                valid = False
+                break
+            objectConst = str(
+                atom.get("objectConst") or atom.get("object_const") or ""
+            )
+            predicate = str(atom.get("atom") or atom.get("predicate") or "")
+            if not objectConst or not predicate:
+                valid = False
+                break
+            subjects = _activeSubjectKeysForObject(
+                store, agentId, predicate, objectConst
+            )
+            expected = subjects if expected is None else (expected & subjects)
+        if not valid or expected is None:
+            continue
+        headObject = str(rule.get("head_object_const") or "")
+        headPredicate = str(rule.get("head_predicate") or "")
+        currentClause, currentParams = KnowledgeFactStore.currentFactWhere("f")
+        rows = store.queryReadOnly(
+            "SELECT f.subject_key, f.qualifier_json FROM knowledge_facts f"
+            " WHERE f.agent_id = ? AND f.predicate_term_id = ?"
+            " AND f.object_term = ? AND " + currentClause
+            + " AND f.record_kind = 'triple'",
+            (agentId, headPredicate, headObject, *currentParams),
+        )
+        actual = set()
+        for row in rows:
+            try:
+                qualifier = json.loads(row.get("qualifier_json") or "{}") or {}
+            except (TypeError, ValueError):
+                qualifier = {}
+            if str(qualifier.get("derived_by") or "") == str(rule.get("rule_id") or ""):
+                actual.add(str(row["subject_key"]))
+        cases.append(expected == actual)
+    if not cases:
+        return {
+            "cqId": "CQ-01", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+        }
+    accuracy = round(sum(1 for exact in cases if exact) / len(cases), 4)
+    return {
+        "cqId": "CQ-01", "caseCount": len(cases),
+        "exactRecall": accuracy, "accuracy": accuracy,
+        "accuracyState": "measured",
+    }
+
+
 def evaluateCqAccuracy(
     store: Any,
     engine: Any,
@@ -297,6 +375,7 @@ def evaluateCqAccuracy(
             _cq02Report(store, agentId),
             _cq05Report(store, engine, agentId),
             _cq10Report(store, agentId, asOfs),
+            _cq01Report(store, engine, agentId),
         ]
     exact = sum(
         1 for subjectKey in subjects
@@ -314,4 +393,5 @@ def evaluateCqAccuracy(
         _cq02Report(store, agentId),
         _cq05Report(store, engine, agentId),
         _cq10Report(store, agentId, asOfs),
+        _cq01Report(store, engine, agentId),
     ]
