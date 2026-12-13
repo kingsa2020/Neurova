@@ -19,7 +19,7 @@ def _activeFacts(
 ) -> List[Dict[str, Any]]:
     currentClause, currentParams = KnowledgeFactStore.currentFactWhere("f")
     sql = (
-        "SELECT f.subject_key, f.object_term FROM knowledge_facts f"
+        "SELECT f.fact_id, f.subject_key, f.object_term FROM knowledge_facts f"
         " WHERE f.agent_id = ? AND f.predicate_term_id = ?"
         " AND " + currentClause + " AND f.record_kind = 'triple'"
     )
@@ -136,6 +136,93 @@ def _cq02Report(store: Any, agentId: str) -> Dict[str, Any]:
     }
 
 
+def _relayRules(engine: Any) -> List[Dict[str, Any]]:
+    rules = []
+    for rule in engine.rules() or []:
+        body = list(rule.get("body") or [])
+        if len(body) != 2:
+            continue
+        first, second = body
+        if str(first.get("subject") or "") != str(
+            rule.get("head_subject_var") or "X"
+        ):
+            continue
+        if str(second.get("subject") or "") != str(first.get("object") or ""):
+            continue
+        rules.append(rule)
+    return rules
+
+
+def _cq05Report(store: Any, engine: Any, agentId: str) -> Dict[str, Any]:
+    """relay 规则体独立推导期望前提，对拍 derivation ledger 的实际前提集。"""
+    rules = _relayRules(engine)
+    if not rules:
+        return {
+            "cqId": "CQ-05", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+        }
+    labelToKey = _labelToKey(store, agentId)
+    cache: Dict[str, List[Dict[str, Any]]] = {}
+
+    def _facts(predicate: str) -> List[Dict[str, Any]]:
+        if predicate not in cache:
+            cache[predicate] = _activeFacts(store, agentId, predicate)
+        return cache[predicate]
+
+    rulesByHead: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    for rule in rules:
+        rulesByHead[str(rule.get("head_predicate") or "")].append(rule)
+
+    cases: List[bool] = []
+    for derivedId in store._derivationLedger.derivedFactIds():
+        row = store.fact(derivedId)
+        if not row or str(row.get("status") or "") != "active":
+            continue
+        subjectKey = str(row.get("subject_key") or "")
+        objectTerm = str(row.get("object_term") or "")
+        expectedSets = set()
+        for rule in rulesByHead.get(str(row.get("predicate_term_id") or ""), []):
+            first, second = list(rule.get("body") or [])
+            firstPredicate = str(first.get("atom") or first.get("predicate") or "")
+            secondPredicate = str(second.get("atom") or second.get("predicate") or "")
+            for firstFact in _facts(firstPredicate):
+                if str(firstFact["subject_key"]) != subjectKey:
+                    continue
+                bridge = str(firstFact["object_term"])
+                bridgeKey = labelToKey.get(bridge.strip().lower())
+                if not bridgeKey:
+                    continue
+                for secondFact in _facts(secondPredicate):
+                    if (
+                        str(secondFact["subject_key"]) == bridgeKey
+                        and str(secondFact["object_term"]) == objectTerm
+                    ):
+                        expectedSets.add(
+                            frozenset({
+                                str(firstFact["fact_id"]),
+                                str(secondFact["fact_id"]),
+                            })
+                        )
+        if not expectedSets:
+            continue
+        actual = frozenset(
+            str(item["premise_fact_id"])
+            for item in store._derivationLedger.premisesOf(derivedId)
+        )
+        cases.append(actual in expectedSets)
+    if not cases:
+        return {
+            "cqId": "CQ-05", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+        }
+    accuracy = round(sum(1 for exact in cases if exact) / len(cases), 4)
+    return {
+        "cqId": "CQ-05", "caseCount": len(cases),
+        "exactRecall": accuracy, "accuracy": accuracy,
+        "accuracyState": "measured",
+    }
+
+
 def evaluateCqAccuracy(
     store: Any,
     engine: Any,
@@ -160,6 +247,7 @@ def evaluateCqAccuracy(
                 "accuracyState": "unevidenced",
             },
             _cq02Report(store, agentId),
+            _cq05Report(store, engine, agentId),
         ]
     exact = sum(
         1 for subjectKey in subjects
@@ -175,4 +263,5 @@ def evaluateCqAccuracy(
             "accuracyState": "measured",
         },
         _cq02Report(store, agentId),
+        _cq05Report(store, engine, agentId),
     ]

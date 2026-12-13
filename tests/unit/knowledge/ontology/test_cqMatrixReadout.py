@@ -96,6 +96,9 @@ def test_autoAccuracyMergesOnlyMeasuredCq(tmp_path):
         def transitiveClosure(self, agentId, predicate):
             return [(self._subjectKey, "B")]
 
+        def rules(self):
+            return []
+
     store = KnowledgeFactStore(str(tmp_path / "cq_auto.db"))
     key = store.upsertSubject("default", "A")
     store.upsertFact("default", key, "p", "B", "A p B")

@@ -135,7 +135,7 @@ def main() -> int:
         accuracy = measured / len(cases)
         autoReport = evaluateCqAccuracy(store, engine)
         print(f"autoOracle={autoReport}")
-        assert {item["cqId"] for item in autoReport} == {"CQ-02", "CQ-03"}
+        assert {item["cqId"] for item in autoReport} == {"CQ-02", "CQ-03", "CQ-05"}
         assert all(item["accuracyState"] == "measured" for item in autoReport)
         assert all(item["accuracy"] == 1.0 for item in autoReport)
         print(f"simulated accuracy={accuracy:.2f} accuracyState=measured "

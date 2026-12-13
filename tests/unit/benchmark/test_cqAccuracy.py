@@ -111,6 +111,56 @@ def testDirectRelationMismatchDropsAccuracy(tmp_path, monkeypatch):
     store.close()
 
 
+def testDerivationPremisesMatchRelayOracle(tmp_path):
+    store = KnowledgeFactStore(str(tmp_path / "cq05.db"))
+    keyA = store.upsertSubject("default", "A")
+    store.upsertSubject("default", "B")
+    store.upsertFact("default", keyA, "p", "B", "A p B")
+    keyB = store.resolveSubjectKey("default", "B")
+    store.upsertFact("default", keyB, "p", "C", "B p C")
+    engine = ForwardChainingEngine(store, gateFactory=productionAdmissionGate)
+    engine.registerRule(
+        "p_transitive", "p",
+        [{"atom": "p", "subject": "X", "object": "Z"},
+         {"atom": "p", "subject": "Z", "object": "Y"}],
+        materialization="enforce",
+    )
+    engine.fireAll(agentId="default")
+
+    reports = evaluateCqAccuracy(store, engine)
+
+    cq05 = next(item for item in reports if item["cqId"] == "CQ-05")
+    assert cq05["accuracyState"] == "measured"
+    assert cq05["accuracy"] == 1.0
+    assert cq05["caseCount"] >= 1
+    store.close()
+
+
+def testDerivationPremiseMismatchDropsAccuracy(tmp_path, monkeypatch):
+    store = KnowledgeFactStore(str(tmp_path / "cq05bad.db"))
+    keyA = store.upsertSubject("default", "A")
+    store.upsertFact("default", keyA, "p", "B", "A p B")
+    keyB = store.upsertSubject("default", "B")
+    store.upsertFact("default", keyB, "p", "C", "B p C")
+    engine = ForwardChainingEngine(store, gateFactory=productionAdmissionGate)
+    engine.registerRule(
+        "p_transitive", "p",
+        [{"atom": "p", "subject": "X", "object": "Z"},
+         {"atom": "p", "subject": "Z", "object": "Y"}],
+        materialization="enforce",
+    )
+    engine.fireAll(agentId="default")
+    monkeypatch.setattr(
+        store._derivationLedger, "premisesOf", lambda derivedFactId: []
+    )
+
+    reports = evaluateCqAccuracy(store, engine)
+
+    cq05 = next(item for item in reports if item["cqId"] == "CQ-05")
+    assert cq05["accuracy"] == 0.0
+    store.close()
+
+
 def testNoFactsIsUnevidenced(tmp_path):
     store = KnowledgeFactStore(str(tmp_path / "empty.db"))
     engine = ForwardChainingEngine(store, gateFactory=productionAdmissionGate)
