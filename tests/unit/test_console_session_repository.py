@@ -111,12 +111,17 @@ class TestEndpointsUseRepository:
             "createSession 应调用 repo.create_session"
 
     def test_chat_uses_repo_save_message(self, mock_repo):
-        """RED: POST /console/chat 应调用 repo.save_message"""
-        import neurova.api.endpoints.console as console_mod
+        """RED: POST /console/chat 应调用 repo.save_message（实现已迁 chat 模块）"""
         import inspect
-        source = inspect.getsource(console_mod.post_console_chat)
+
+        import neurova.api.endpoints.console as console_mod
+        from neurova.api.endpoints import console_chat as chat_mod
+
+        assert "runConsoleChat" in inspect.getsource(console_mod.post_console_chat), (
+            "门面路由应委托 console_chat.runConsoleChat")
+        source = inspect.getsource(chat_mod.runConsoleChat)
         assert "save_message" in source, \
-            "post_console_chat 应调用 repo.save_message"
+            "runConsoleChat 应调用 repo.save_message"
 
     def test_get_history_uses_repo(self, mock_repo):
         """RED: GET /console/chat/history 应调用 repo.get_history（实现已迁 reads）"""

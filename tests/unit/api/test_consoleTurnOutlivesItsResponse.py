@@ -183,7 +183,12 @@ def test_detachedTurn_keepsItsLeaseAlive():
     import ast
     import pathlib
 
-    srcTxt = pathlib.Path("neurova/api/endpoints/console.py").read_text(encoding="utf-8")
+    srcTxt = (
+        pathlib.Path("neurova/api/endpoints/console.py").read_text(encoding="utf-8")
+        + "\n"
+        # 流式聊天实现已迁出（Phase 8）：结构判据随实现模块一起扫描
+        + pathlib.Path("neurova/api/endpoints/console_chat.py").read_text(encoding="utf-8")
+    )
     tree = parseSource(srcTxt)
 
     def _fn(name):
