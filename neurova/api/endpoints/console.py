@@ -111,6 +111,13 @@ from neurova.api.endpoints.console_reads import (  # noqa: F401
 from neurova.api.endpoints.console_chat import (  # noqa: F401
     runConsoleChat,
 )
+# 聊天控制面实现已迁出（批次 5 Phase 9）；同上，门面只留签名。
+from neurova.api.endpoints.console_chat_controls import (  # noqa: F401
+    resumeChat,
+    reviewChat,
+    steerChat,
+    stopChat,
+)
 
 from neurova.session_repository import get_session_repository
 
@@ -501,24 +508,8 @@ async def post_console_chat_review(
     body: ReviewRequest,
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    """代码评审受限子会话。
-
-    禁工具/禁网（纯文本进出）、独立 rubric、强制 JSON findings
-    （P0-P3 优先级 + code_location），解析失败如实返回 raw。
-    """
-    content = (body.content or "").strip()
-    if not content:
-        raise HTTPException(status_code=400, detail="content 不能为空（提供待评审的 diff 或文本）")
-    # P1-1：评审驱动的是该 agent 的 LLM，实例在而身份不可访问先 403（503 语义保持）
-    _gate_agent_instance(body.agent_id or "", current_user, action="评审")
-    agent = get_agent_instance(body.agent_id or "")
-    if agent is None or getattr(agent, "llm_client", None) is None:
-        raise HTTPException(status_code=503, detail="Agent 未就绪")
-    from neurova.agent.review import run_review
-
-    llm = agent.llm_client
-    result = await run_review(lambda messages: llm.chat(messages), content, focus=body.focus)
-    return {"code": 0, "message": "success", "data": result}
+    """代码评审受限子会话（实现已迁 console_chat_controls）。"""
+    return await reviewChat(body, current_user)
 
 
 @router.post("/chat/steer")
@@ -527,28 +518,8 @@ async def post_console_chat_steer(
     request: Request,
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    """turn 进行中插话。
-
-    消息进会话级 steer 邮箱，agent loop 在工具轮间隙排空并并入下一轮
-    采样（不取消、不重启 turn）。TTL 300s 无消费自动丢弃。
-    """
-    session_id = str(body.get("session_id", "") or "")
-    message = str(body.get("message", "") or "")
-    if not session_id or not message.strip():
-        raise HTTPException(status_code=400, detail="session_id 与 message 不能为空")
-    repo = get_session_repository()
-    target = repo.find_session(session_id)
-    if target is not None:
-        _check_session_ownership(target, _get_user_id(request, current_user))
-    from neurova.core.steer_queue import get_steer_queue
-
-    queue = get_steer_queue()
-    queued = queue.push(session_id, message)
-    return {
-        "code": 0,
-        "message": "success",
-        "data": {"queued": queued, "pending": queue.pending(session_id)},
-    }
+    """turn 进行中插话（实现已迁 console_chat_controls）。"""
+    return await steerChat(body, request, current_user)
 
 
 @router.post("/chat/stop")
@@ -557,39 +528,8 @@ async def post_console_chat_stop(
     request: Request,
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    """停止运行中的对话
-
-    P0-2 真取消：cancel per-session 注册的 chat asyncio task，取消沿
-    await 点传播中断 LLM/工具执行；SSE 流以 stopped+done 收尾。
-    审计 2026-09-11 P0-3：补鉴权 + 会话归属校验（原实现匿名可停任意会话）。
-    复核修正：归属校验只拒绝"已落盘且属他人"的会话（403）——新会话
-    首轮流式期间 session 文件尚未落盘（add_message 轮末才写），此时
-    find_session 返回 None，若照搬 history 的 404 语义会把停止按钮
-    打断在最需要取消的场景上；会话不存在时放行旧语义（取消按 session_id
-    匹配运行任务，无可取消则 stopped=False）。
-    """
-    repo = get_session_repository()
-    target = repo.find_session(session_id)
-    if target is not None:
-        # 与 history/delete 端点同规（空 user_id 视为共享会话放行）
-        _check_session_ownership(target, _get_user_id(request, current_user))
-    from neurova.core.task_tracker import get_task_tracker
-
-    stopped = get_task_tracker().request_session_stop(session_id)
-# 取消意图落库（台账里的活跃 run 标 cancel_requested，
-# 供执行侧/审计/重启对账可见；fail-open 不影响停止结果）
-    try:
-        from neurova.core import agent_run_store as _ars
-
-        if _ars.run_gate_enabled():
-            await asyncio.to_thread(_ars.get_agent_run_store().request_cancel, session_id)
-    except Exception:  # noqa: BLE001
-        logger.debug("AgentRun 取消意图落库失败（忽略）", exc_info=True)
-    return {
-        "code": 0,
-        "message": "Chat stopped" if stopped else "No running task",
-        "data": {"session_id": session_id, "stopped": stopped > 0},
-    }
+    """停止运行中的对话（实现已迁 console_chat_controls）。"""
+    return await stopChat(session_id, request, current_user)
 
 
 @router.post("/chat/resume")
@@ -598,72 +538,8 @@ async def post_console_chat_resume(
     request: Request,
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    """人工续跑一条 parked 回合（拍板权限＝该回合属主 + 管理员）。
-
-    这里**不另起第二条流式实现**：把行翻回 queued 后委托对应入口的处理协程，并带上
-    `resume_run_id` 复用原行。台账与闸口的执行体只有一份（`core/agent_run_ledger`），
-    续跑按载荷里的 `entry` 回到它原来那条入口——见下方分支。
-    """
-    from neurova.core import agent_run_store as _ars
-
-    user_id = _get_user_id(request, current_user)
-    row = await _requireRunRow(run_id)
-    if not _isAdminIdentity(current_user):
-        # 身份先判、状态后判：反过来会让陌生账号先拿到 409（等于确认这条 run 存在
-        # 且已结束），归属面就漏了一格
-        _check_session_ownership({"user_id": row.get("user_id") or ""}, user_id)
-    if row.get("status") != _ars.PARKED_STATUS:
-        raise HTTPException(
-            status_code=409,
-            detail=f"run {run_id!r} 当前是 {row.get('status')}，不是 parked，无可续跑的挂起回合",
-        )
-
-    rawPayload = row.get("resume_payload") or ""
-    try:
-        payload = json.loads(rawPayload) if rawPayload else None
-    except json.JSONDecodeError:
-        payload = None
-    if not isinstance(payload, dict) or not str(payload.get("message", "")).strip():
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                f"run {run_id!r} 处于 parked 但没有可用载荷（旧行或台账缺口），"
-                "无法续跑——请让用户重发这一条"
-            ),
-        )
-
-    flipped = await asyncio.to_thread(_ars.get_agent_run_store().takeForResume, run_id)
-    if flipped is None:
-        # 并发点续跑：另一发已经把它取走了。这里必须拒，不能把同一回合跑两遍
-        raise HTTPException(status_code=409, detail=f"run {run_id!r} 已被取走或不再处于 parked")
-
-    # 回到**它原来那条入口**重跑：`/v1/chat*` 的 temperature/max_tokens/metadata 在
-    # 网页请求体里没有对应字段，一律按 ChatRequest 重建就是静默丢参数——那不是"近似
-    # 重跑"，是另一轮对话。渠道挂起的这一轮走网页入口（会话本就落在属主的控制台里）。
-    entry = str(payload.get("entry") or ENTRY_CONSOLE)
-    if entry in (ENTRY_V1CHAT, ENTRY_V1CHAT_STREAM):
-        from neurova.api.endpoints import chat as chat_mod
-
-        if entry == ENTRY_V1CHAT:
-            return await chat_mod.chat(
-                request=request,
-                body=chat_mod.turnRequestFromPayload(payload),
-                current_user=current_user,
-                resume_run_id=run_id,
-            )
-        return await chat_mod.chat_stream(
-            request=request,
-            body=chat_mod.turnRequestFromPayload(payload),
-            current_user=current_user,
-            resume_run_id=run_id,
-        )
-
-    return await post_console_chat(
-        body=_turnRequestFromPayload(payload),
-        request=request,
-        current_user=current_user,
-        resume_run_id=run_id,
-    )
+    """人工续跑一条 parked 回合（实现已迁 console_chat_controls）。"""
+    return await resumeChat(run_id, request, current_user)
 
 
 from neurova.api.endpoints.console_runs import (

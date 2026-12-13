@@ -64,6 +64,13 @@
       "description": "post_console_chat 路由体（SSE 主链）迁入 console_chat.py（门面只留签名与文档，状态/helper 经 console 门面惰性读取；仓储与租约结构判据扫描面随迁）；实测 1662→1050 行，路由装饰器 26 不变。",
       "console_lines": 1050,
       "router_decorators": 26
+    },
+    {
+      "phase": "Phase 9 聊天控制面迁出",
+      "date": "2026-12-13",
+      "description": "review/steer/stop/resume 四路由体迁入 console_chat_controls.py（门面只留签名与文档，helper/常量经 console 门面惰性读取）；实测 1050→926 行，路由装饰器 26 不变。",
+      "console_lines": 926,
+      "router_decorators": 26
     }
   ]
 }
