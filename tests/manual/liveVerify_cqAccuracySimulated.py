@@ -1,11 +1,13 @@
 # -*- coding: utf-8 -*-
-"""O1 CQ 正确率：**模拟外部期望答案**下的真实引擎观测。
+"""O1 CQ 正确率：**模拟外部期望答案**下的真实引擎观测（多 CQ）。
 
-模拟数据只用于观察管道：临时 ontology 库 + 真 `ForwardChainingEngine.
-transitiveClosure`；期望答案由脚本内 fixture 给出，不写生产 CQ 矩阵，
-不冒充产品正确率。
+模拟数据只用于观察管道：临时 ontology 库 + 真 engine/账本；期望答案由脚本
+fixture 给出，不写生产 CQ 矩阵，不冒充产品正确率。
 
-CQ-03「从某实体出发沿传递关系能到哪些实体？」→ 三个主体各一条期望集合。
+覆盖：
+- CQ-03 传递闭包（A/B/C 三个主体）；
+- CQ-02 A↔B 直接关系集合；
+- CQ-05 推导结论的前提事实集合。
 """
 from __future__ import annotations
 
@@ -25,21 +27,25 @@ from neurova.knowledge.foundation.knowledge_facts import KnowledgeFactStore  # n
 from neurova.knowledge.ontology.rule_engine import ForwardChainingEngine  # noqa: E402
 from neurova.knowledge.ontology.term_registry import OntologyTermRegistry  # noqa: E402
 
-#: 模拟期望答案：从主体出发的可达客体集合（不含自反）。
-SIMULATED_EXPECTED = {
+SIMULATED_CLOSURE = {
     "A": {"B", "C", "D"},
     "B": {"C", "D"},
     "C": {"D"},
 }
+SIMULATED_DIRECT_RELATIONS = {"p", "q"}
+TRANSITIVE = [
+    {"atom": "p", "subject": "X", "object": "Z"},
+    {"atom": "p", "subject": "Z", "object": "Y"},
+]
 
 
-def _admit(gate, subject, obj):
-    content = f"{subject} p {obj}"
+def _admit(gate, subject, predicate, obj):
+    content = f"{subject} {predicate} {obj}"
     return gate.admit(
         AdmissionRequest(
             agentId="default",
             subjectLabel=subject,
-            predicateTermId="p",
+            predicateTermId=predicate,
             objectTerm=obj,
             content=content,
             assertions=[
@@ -59,32 +65,77 @@ def main() -> int:
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         store = KnowledgeFactStore(str(Path(tmp) / "cq_acc.db"))
         registry = OntologyTermRegistry(store)
-        registry.register("p", "relation")
+        for predicate in ("p", "q"):
+            registry.register(predicate, "relation")
         gate = productionAdmissionGate(store)
-        for subject, obj in (("A", "B"), ("B", "C"), ("C", "D")):
-            _admit(gate, subject, obj)
 
+        ab = _admit(gate, "A", "p", "B")
+        _aqb = _admit(gate, "A", "q", "B")
+        bc = _admit(gate, "B", "p", "C")
+        cd = _admit(gate, "C", "p", "D")
         engine = ForwardChainingEngine(store, gateFactory=productionAdmissionGate)
-        rows = engine.transitiveClosure("default", "p")
-        actual = {}
-        for subjectKey, obj in rows:
+        engine.registerRule(
+            "p_transitive", "p", TRANSITIVE, materialization="enforce"
+        )
+        derived = engine.fireAll(agentId="default")["derived"]
+
+        cases = []
+
+        # CQ-03：传递闭包
+        closureRows = engine.transitiveClosure("default", "p")
+        actualClosure = {}
+        for subjectKey, obj in closureRows:
             subject = (store.subjectFor(subjectKey) or {}).get("canonical_label") or ""
-            actual.setdefault(subject, set()).add(obj)
+            actualClosure.setdefault(subject, set()).add(obj)
+        for subject, expected in SIMULATED_CLOSURE.items():
+            got = actualClosure.get(subject, set())
+            cases.append(
+                ("CQ-03", f"closure:{subject}", expected == got, sorted(got), sorted(expected))
+            )
 
-        measured = 0
-        for subject, expected in SIMULATED_EXPECTED.items():
-            got = actual.get(subject, set())
-            exact = got == expected
-            measured += int(exact)
-            print(f"CQ-03 subject={subject} expected={sorted(expected)} "
-                  f"actual={sorted(got)} exact={exact}")
+        # CQ-02：A↔B 直接关系集合（排除推导行）
+        keyA = store.resolveSubjectKey("default", "A")
+        actualRelations = {
+            row["predicate_term_id"]
+            for row in store.factsForSubject(keyA)
+            if row["object_term"] == "B"
+            and not (row.get("qualifier") or {}).get("derived_by")
+        }
+        cases.append(
+            (
+                "CQ-02",
+                "relations:A-B",
+                actualRelations == SIMULATED_DIRECT_RELATIONS,
+                sorted(actualRelations),
+                sorted(SIMULATED_DIRECT_RELATIONS),
+            )
+        )
 
-        accuracy = measured / len(SIMULATED_EXPECTED)
+        # CQ-05：A p C 的前提事实集合
+        derivedFact = derived[0]
+        actualPremises = {
+            item["premise_fact_id"]
+            for item in store._derivationLedger.premisesOf(derivedFact)
+        }
+        expectedPremises = {bc, cd}
+        cases.append(
+            (
+                "CQ-05",
+                "premises:B-D",
+                actualPremises == expectedPremises,
+                sorted(actualPremises),
+                sorted(expectedPremises),
+            )
+        )
+
+        measured = sum(1 for case in cases if case[2])
+        for cqId, name, exact, actual, expected in cases:
+            print(f"{cqId} {name} exact={exact} actual={actual} expected={expected}")
+        accuracy = measured / len(cases)
         print(f"simulated accuracy={accuracy:.2f} accuracyState=measured "
-              f"(cases={len(SIMULATED_EXPECTED)})")
+              f"(cases={len(cases)})")
         assert accuracy == 1.0
-        assert accuracy is not None and 0.0 <= accuracy <= 1.0
-        print("PASS: O1 CQ 正确率模拟观测（真 engine/临时库/期望答案仅 fixture）")
+        print("PASS: O1 CQ 正确率模拟观测（真 engine/真账本/期望仅 fixture）")
         store.close()
         return 0
 
