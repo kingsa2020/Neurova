@@ -17,6 +17,7 @@ if str(ROOT) not in sys.path:
 from neurova.benchmark.fact_outcome import labelOf  # noqa: E402
 from neurova.benchmark.source_calibration import (  # noqa: E402
     applySourceCalibration,
+    autoCalibrationDecision,
     calibrationReport,
     fitSourceCalibration,
 )
@@ -55,6 +56,8 @@ def main() -> int:
         print(f"model.globalRate={model['globalRate']}")
         print(f"report={report}")
         print(f"unknown@0.7={applySourceCalibration(model, 'new-source', 0.7)}")
+        print(f"realDecision={autoCalibrationDecision(report)}")
+        assert autoCalibrationDecision(report)["mode"] == "shadow"
 
         assert report["sources"]["crm"]["rawEce"] == 0.4
         assert report["sources"]["crm"]["calibratedEce"] == 0.0
@@ -74,6 +77,8 @@ def main() -> int:
         simulatedModel = fitSourceCalibration(simulated, bins=10)
         simulatedReport = calibrationReport(simulated, simulatedModel)
         print(f"simulated report={simulatedReport}")
+        print(f"simulatedDecision={autoCalibrationDecision(simulatedReport)}")
+        assert autoCalibrationDecision(simulatedReport)["mode"] == "on"
         assert simulatedReport["rawEce"] > 0.5
         assert simulatedReport["calibratedEce"] == 0.0
         print("PASS: M5 每源校准影子诊断（真库/真采纳反馈/校准前后 ECE）")

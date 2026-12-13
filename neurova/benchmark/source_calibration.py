@@ -146,6 +146,7 @@ def calibrationReport(
         }
     return {
         "sources": sources,
+        "sampleCount": sum(item["sampleCount"] for item in sources.values()),
         "missingLabelRate": (
             round((total - len(labelled)) / total, 4) if total else 0.0
         ),
@@ -156,4 +157,36 @@ def calibrationReport(
                 model, str(s.get("source") or "unknown"), s.get("score")
             ),
         ),
+    }
+
+
+def autoCalibrationDecision(
+    report: Mapping[str, Any],
+    *,
+    minSamples: int = 100,
+    maxEce: float = 0.05,
+) -> Dict[str, Any]:
+    """按样本量与校准后 ECE 自动决定 shadow→on；不达标保持 shadow。"""
+    sampleCount = int(
+        report.get("sampleCount")
+        or sum(
+            int(item.get("sampleCount") or 0)
+            for item in (report.get("sources") or {}).values()
+        )
+    )
+    calibrated = report.get("calibratedEce")
+    if sampleCount < int(minSamples):
+        return {
+            "mode": "shadow", "sampleCount": sampleCount,
+            "basis": "样本不足：%s < %s" % (sampleCount, minSamples),
+        }
+    if calibrated is None or float(calibrated) > float(maxEce):
+        return {
+            "mode": "shadow", "sampleCount": sampleCount,
+            "basis": "校准 ECE 未达阈值：%s > %s" % (calibrated, maxEce),
+        }
+    return {
+        "mode": "on", "sampleCount": sampleCount,
+        "basis": "样本 %s ≥ %s 且校准 ECE %s ≤ %s"
+                 % (sampleCount, minSamples, calibrated, maxEce),
     }

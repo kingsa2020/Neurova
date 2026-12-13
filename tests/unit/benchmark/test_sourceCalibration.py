@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from neurova.benchmark.source_calibration import (
     applySourceCalibration,
+    autoCalibrationDecision,
     calibrationReport,
     fitSourceCalibration,
 )
@@ -44,6 +45,26 @@ def testUnknownSourceFallsBackToGlobalRate():
     model = fitSourceCalibration(samples, bins=5)
 
     assert applySourceCalibration(model, "new-source", 0.7) == 0.75
+
+
+def testAutoDecisionEnablesWithEnoughSamples():
+    samples = _samples("crm", 0.9, ["success"] * 50 + ["failure"] * 50)
+    report = calibrationReport(samples, fitSourceCalibration(samples, bins=10))
+
+    decision = autoCalibrationDecision(report, minSamples=100, maxEce=0.05)
+
+    assert decision["mode"] == "on"
+    assert decision["sampleCount"] == 100
+
+
+def testAutoDecisionKeepsShadowWhenSparse():
+    samples = _samples("crm", 0.9, ["success", "failure"])
+    report = calibrationReport(samples, fitSourceCalibration(samples, bins=5))
+
+    decision = autoCalibrationDecision(report, minSamples=100, maxEce=0.05)
+
+    assert decision["mode"] == "shadow"
+    assert "样本" in decision["basis"]
 
 
 def testReportKeepsUnevidencedOutOfDenominator():
