@@ -7,6 +7,7 @@ CQ-03 的 expected 由 Python 朴素 BFS 从 active 事实算出，actual 取真
 """
 from __future__ import annotations
 
+import json
 from collections import defaultdict
 from typing import Any, Dict, List, Sequence, Set
 
@@ -68,6 +69,73 @@ def _engineClosure(
     return closure
 
 
+def _directRelations(
+    store: Any, agentId: str
+) -> Dict[str, Dict[str, Set[str]]]:
+    """裸 active 事实的直接关系：subject → object → 谓词集合（排除推导行）。"""
+    currentClause, currentParams = KnowledgeFactStore.currentFactWhere("f")
+    rows = store.queryReadOnly(
+        "SELECT f.subject_key, f.predicate_term_id, f.object_term, f.qualifier_json"
+        " FROM knowledge_facts f WHERE f.agent_id = ? AND " + currentClause +
+        " AND f.record_kind = 'triple'",
+        (agentId, *currentParams),
+    )
+    relations: Dict[str, Dict[str, Set[str]]] = defaultdict(lambda: defaultdict(set))
+    for row in rows:
+        qualifier = json.loads(row.get("qualifier_json") or "{}") or {}
+        if qualifier.get("derived_by"):
+            continue
+        relations[str(row["subject_key"])][str(row["object_term"])].add(
+            str(row["predicate_term_id"])
+        )
+    return relations
+
+
+def _factsForSubjectRelations(
+    store: Any, subjectKeys: Set[str]
+) -> Dict[str, Dict[str, Set[str]]]:
+    relations: Dict[str, Dict[str, Set[str]]] = defaultdict(lambda: defaultdict(set))
+    for subjectKey in subjectKeys:
+        for row in store.factsForSubject(subjectKey):
+            qualifier = row.get("qualifier") or {}
+            if qualifier.get("derived_by"):
+                continue
+            relations[subjectKey][str(row["object_term"])].add(
+                str(row["predicate_term_id"])
+            )
+    return relations
+
+
+def _cq02Report(store: Any, agentId: str) -> Dict[str, Any]:
+    expected = _directRelations(store, agentId)
+    actual = _factsForSubjectRelations(store, set(expected))
+    pairs = {
+        (subjectKey, obj)
+        for subjectKey, objects in expected.items()
+        for obj in objects
+    } | {
+        (subjectKey, obj)
+        for subjectKey, objects in actual.items()
+        for obj in objects
+    }
+    if not pairs:
+        return {
+            "cqId": "CQ-02", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+        }
+    exact = sum(
+        1 for subjectKey, obj in pairs
+        if expected.get(subjectKey, {}).get(obj, set())
+        == actual.get(subjectKey, {}).get(obj, set())
+    )
+    accuracy = round(exact / len(pairs), 4)
+    return {
+        "cqId": "CQ-02", "caseCount": len(pairs),
+        "exactRecall": accuracy, "accuracy": accuracy,
+        "accuracyState": "measured",
+    }
+
+
 def evaluateCqAccuracy(
     store: Any,
     engine: Any,
@@ -83,22 +151,28 @@ def evaluateCqAccuracy(
     actual = _engineClosure(engine, agentId, predicate)
     subjects = set(expected) | set(actual)
     if not subjects:
-        return [{
-            "cqId": "CQ-03",
-            "caseCount": 0,
-            "exactRecall": None,
-            "accuracy": None,
-            "accuracyState": "unevidenced",
-        }]
+        return [
+            {
+                "cqId": "CQ-03",
+                "caseCount": 0,
+                "exactRecall": None,
+                "accuracy": None,
+                "accuracyState": "unevidenced",
+            },
+            _cq02Report(store, agentId),
+        ]
     exact = sum(
         1 for subjectKey in subjects
         if expected.get(subjectKey, set()) == actual.get(subjectKey, set())
     )
     accuracy = round(exact / len(subjects), 4)
-    return [{
-        "cqId": "CQ-03",
-        "caseCount": len(subjects),
-        "exactRecall": accuracy,
-        "accuracy": accuracy,
-        "accuracyState": "measured",
-    }]
+    return [
+        {
+            "cqId": "CQ-03",
+            "caseCount": len(subjects),
+            "exactRecall": accuracy,
+            "accuracy": accuracy,
+            "accuracyState": "measured",
+        },
+        _cq02Report(store, agentId),
+    ]

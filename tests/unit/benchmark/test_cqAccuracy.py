@@ -72,6 +72,45 @@ def testEngineMismatchDropsAccuracy(kb, monkeypatch):
     assert cq03["accuracy"] == 0.0
 
 
+def testDirectRelationsMatchFactsForSubject(tmp_path):
+    store = KnowledgeFactStore(str(tmp_path / "cq02.db"))
+    engine = ForwardChainingEngine(store, gateFactory=productionAdmissionGate)
+    keyA = store.upsertSubject("default", "A")
+    store.upsertSubject("default", "B")
+    store.upsertFact("default", keyA, "p", "B", "A p B")
+    store.upsertFact("default", keyA, "q", "B", "A q B")
+
+    reports = evaluateCqAccuracy(store, engine)
+
+    cq02 = next(item for item in reports if item["cqId"] == "CQ-02")
+    assert cq02["accuracyState"] == "measured"
+    assert cq02["accuracy"] == 1.0
+    assert cq02["caseCount"] == 1
+    store.close()
+
+
+def testDirectRelationMismatchDropsAccuracy(tmp_path, monkeypatch):
+    store = KnowledgeFactStore(str(tmp_path / "cq02bad.db"))
+    engine = ForwardChainingEngine(store, gateFactory=productionAdmissionGate)
+    keyA = store.upsertSubject("default", "A")
+    store.upsertFact("default", keyA, "p", "B", "A p B")
+    store.upsertFact("default", keyA, "q", "B", "A q B")
+    original = store.factsForSubject
+    monkeypatch.setattr(
+        store, "factsForSubject",
+        lambda subjectKey: [
+            row for row in original(subjectKey)
+            if row["predicate_term_id"] != "q"
+        ],
+    )
+
+    reports = evaluateCqAccuracy(store, engine)
+
+    cq02 = next(item for item in reports if item["cqId"] == "CQ-02")
+    assert cq02["accuracy"] == 0.0
+    store.close()
+
+
 def testNoFactsIsUnevidenced(tmp_path):
     store = KnowledgeFactStore(str(tmp_path / "empty.db"))
     engine = ForwardChainingEngine(store, gateFactory=productionAdmissionGate)
