@@ -160,6 +160,28 @@ def calibrationReport(
     }
 
 
+def rerankCandidates(
+    model: Mapping[str, Any],
+    candidates: Sequence[Mapping[str, Any]],
+    *,
+    sourceKey: str = "source",
+    scoreKey: str = "score",
+) -> List[Dict[str, Any]]:
+    """按校准后成功率重排候选；只用于离线/影子观测，不改生产融合。"""
+    ranked = [dict(candidate) for candidate in candidates]
+    ranked.sort(
+        key=lambda candidate: (
+            -applySourceCalibration(
+                model,
+                str(candidate.get(sourceKey) or "unknown"),
+                float(candidate.get(scoreKey) or 0.0),
+            ),
+            str(candidate.get("id") or ""),
+        )
+    )
+    return ranked
+
+
 def autoCalibrationDecision(
     report: Mapping[str, Any],
     *,

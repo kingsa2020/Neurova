@@ -20,6 +20,7 @@ from neurova.benchmark.source_calibration import (  # noqa: E402
     autoCalibrationDecision,
     calibrationReport,
     fitSourceCalibration,
+    rerankCandidates,
 )
 from neurova.knowledge.foundation.knowledge_facts import KnowledgeFactStore  # noqa: E402
 
@@ -78,6 +79,15 @@ def main() -> int:
         simulatedReport = calibrationReport(simulated, simulatedModel)
         print(f"simulated report={simulatedReport}")
         print(f"simulatedDecision={autoCalibrationDecision(simulatedReport)}")
+        ranked = rerankCandidates(
+            simulatedModel,
+            [
+                {"id": "overconfident", "source": "crm", "score": 0.9},
+                {"id": "underconfident", "source": "erp", "score": 0.1},
+            ],
+        )
+        print(f"calibratedRanking={[item['id'] for item in ranked]}")
+        assert ranked[0]["id"] == "underconfident"
         assert autoCalibrationDecision(simulatedReport)["mode"] == "on"
         assert simulatedReport["rawEce"] > 0.5
         assert simulatedReport["calibratedEce"] == 0.0

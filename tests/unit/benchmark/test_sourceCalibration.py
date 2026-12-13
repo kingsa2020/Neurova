@@ -7,6 +7,7 @@ from neurova.benchmark.source_calibration import (
     autoCalibrationDecision,
     calibrationReport,
     fitSourceCalibration,
+    rerankCandidates,
 )
 
 
@@ -45,6 +46,24 @@ def testUnknownSourceFallsBackToGlobalRate():
     model = fitSourceCalibration(samples, bins=5)
 
     assert applySourceCalibration(model, "new-source", 0.7) == 0.75
+
+
+def testRerankUsesCalibratedRates():
+    samples = (
+        _samples("crm", 0.9, ["failure"] * 5)
+        + _samples("erp", 0.1, ["success"] * 5)
+    )
+    model = fitSourceCalibration(samples, bins=5)
+
+    ranked = rerankCandidates(
+        model,
+        [
+            {"id": "overconfident", "source": "crm", "score": 0.9},
+            {"id": "underconfident", "source": "erp", "score": 0.1},
+        ],
+    )
+
+    assert [item["id"] for item in ranked] == ["underconfident", "overconfident"]
 
 
 def testAutoDecisionEnablesWithEnoughSamples():
