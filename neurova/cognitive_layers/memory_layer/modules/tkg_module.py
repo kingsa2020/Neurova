@@ -92,6 +92,7 @@ class TKGModule:
         tenantId: str = "",
         mediumRef: str = "",
         statementText: str = "",
+        subjectExternalKey: str = "",
     ) -> str:
         """写一条时序事实（经唯一咽喉）。返回 fact_id。
 
@@ -112,6 +113,7 @@ class TKGModule:
             tenantId=tenantId or self._tenantId(),
             strictTenant=True,
             subjectLabel=str(subject),
+            subjectExternalKey=str(subjectExternalKey or ""),
             predicateTermId=str(predicate),
             objectTerm=str(obj),
             content=statement,
