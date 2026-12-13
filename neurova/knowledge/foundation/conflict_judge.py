@@ -78,7 +78,8 @@ class KnowledgeConflictJudge:
             if len(distinct) < 2:
                 continue
             kind = self._classify(
-                members, qualifierScoped=bool(members[0].get("qualifier")), tenantId=tenantId)
+                members, qualifierScoped=_qualifierKey(members[0]) != "{}",
+                tenantId=tenantId)
             conflicts.append({
                 "kind": kind,
                 "subject_key": members[0]["subject_key"],
@@ -260,6 +261,28 @@ class KnowledgeConflictJudge:
         if auditSink is not None:
             auditSink.append(activityId)
 
+    @staticmethod
+    def _profilesFromMembers(
+        members: List[Dict[str, Any]],
+    ) -> Optional[Mapping[str, SourceProfile]]:
+        """从事实 qualifier 的 `_source_profile` 注记恢复源画像；缺一即不自动裁。"""
+        profiles: Dict[str, SourceProfile] = {}
+        for member in members:
+            raw = (member.get("qualifier") or {}).get("_source_profile")
+            if not isinstance(raw, dict):
+                continue
+            try:
+                trust = float(raw.get("trust", 0.5))
+            except (TypeError, ValueError):
+                trust = 0.5
+            profiles[str(member.get("fact_id") or "")] = SourceProfile(
+                sourceType=str(raw.get("sourceType") or ""),
+                trust=trust,
+                latency=float(raw.get("latency") or 0.0),
+                granularity=str(raw.get("granularity") or ""),
+            )
+        return profiles or None
+
     def record(self, subjectLabel: str, predicateTermId: str,
                tenantId: str = "default", *, now: Any = None,
                decision: Optional[str] = None,
@@ -298,10 +321,15 @@ class KnowledgeConflictJudge:
                                         conflict["member_fact_ids"], auditSink)
                         continue
                 members = self._store.factsByIds(memberIds)
+                effectiveProfiles = (
+                    profiles
+                    if profiles is not None
+                    else self._profilesFromMembers(members)
+                )
                 verdict = self.decide(
                     members, tenantId=tenantId,
                     conflictKind=str(conflict.get("kind") or ""),
-                    profiles=profiles,
+                    profiles=effectiveProfiles,
                 )
                 status = "auto_resolved" if verdict["winner"] else "pending"
                 conflictId = self._store.insertConflict(
@@ -352,6 +380,8 @@ def _qualifierKey(fact: Dict[str, Any]) -> str:
     # 参与分组会把"同一 slot 的竞争主张"按来源拆散，冲突就此漏判。
     qualifier = dict(fact.get("qualifier") or {})
     qualifier.pop("shared_from", None)
+    # 源画像只是裁决注记，不是业务限定条件——参与分组会把同 slot 冲突按来源拆散。
+    qualifier.pop("_source_profile", None)
     return json.dumps(qualifier, ensure_ascii=False, sort_keys=True)
 
 

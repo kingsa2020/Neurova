@@ -60,6 +60,22 @@ class TestEnterpriseIngestAdmission:
         assert any(f["canonical_label"] == "order:42" and f["object_term"] == "open"
                    for f in facts), "事实经咽喉落库"
 
+    def test_descriptorTrustLandsSourceProfile(self, store, ingestor):
+        """O4：显式声明 trust 的源把 _source_profile 随事实落库。"""
+        descriptor = _descriptor()
+        descriptor["trust"] = 0.8
+        ingestor.ingestBatch(descriptor, [{"order_id": "42", "status": "open"}])
+
+        facts = store.searchableFacts(agentId="default")
+        row = next(
+            item for item in facts
+            if item["canonical_label"] == "order:42" and item["object_term"] == "open"
+        )
+        stored = store.fact(row["fact_id"])
+        assert stored["qualifier"]["_source_profile"] == {
+            "sourceType": "sql", "trust": 0.8,
+        }
+
     def test_badRowDoesNotDragTheBatch(self, store, ingestor):
         """本体违规的一行只退它自己，finding 留名——好行照常落库。"""
         result = ingestor.ingestBatch(

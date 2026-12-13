@@ -64,6 +64,48 @@ def testNearTieLeavesConflictPending(store):
     assert store.fact(newer)["status"] == "active"
 
 
+def testProfilesDerivedFromFactQualifier(store):
+    key = store.upsertSubject("default", "神经瓦")
+    older = store.upsertFact(
+        "default", key, "version", "1.0", "旧说法",
+        recordedAt="2026-01-01T00:00:00+00:00",
+        qualifier={"_source_profile": {"sourceType": "crm", "trust": 0.2}},
+    )
+    newer = store.upsertFact(
+        "default", key, "version", "2.0", "新说法",
+        recordedAt="2026-06-01T00:00:00+00:00",
+        qualifier={"_source_profile": {"sourceType": "erp", "trust": 0.9}},
+    )
+    for factId in (older, newer):
+        store.setEvidenceState(factId, "evidenced")
+    judge = KnowledgeConflictJudge(store)
+
+    conflicts = judge.record("神经瓦", "version")
+
+    assert conflicts[0]["recommended_policy"] == "source_trust"
+    assert conflicts[0]["status"] == "auto_resolved"
+    assert store.fact(older)["status"] == "superseded"
+    assert store.fact(newer)["status"] == "active"
+
+
+def testSourceProfileQualifierDoesNotSplitConflictGroups(store):
+    key = store.upsertSubject("default", "神经瓦")
+    store.upsertFact(
+        "default", key, "version", "1.0", "旧说法",
+        qualifier={"_source_profile": {"sourceType": "crm", "trust": 0.2}},
+    )
+    store.upsertFact(
+        "default", key, "version", "2.0", "新说法",
+        qualifier={"_source_profile": {"sourceType": "erp", "trust": 0.9}},
+    )
+    judge = KnowledgeConflictJudge(store)
+
+    conflicts = judge.detect("神经瓦", "version")
+
+    assert len(conflicts) == 1
+    assert conflicts[0]["kind"] == "value"
+
+
 def testNoProfilesKeepsLegacyRecencyBehavior(store):
     older, newer = _facts(store)
     judge = KnowledgeConflictJudge(store)
