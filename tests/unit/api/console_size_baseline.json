@@ -29,6 +29,13 @@
       "description": "_check_session_ownership/_session_summary/_find_session_target/_sync_agent_history_from_session 迁入 console_session_views.py（路由仍在 console.py，再导出保引用与 patch 缝）；实测 2130→2072 行，路由装饰器 26 不变。",
       "console_lines": 2072,
       "router_decorators": 26
+    },
+    {
+      "phase": "Phase 4 反馈写面迁出",
+      "date": "2026-12-13",
+      "description": "post_chat_feedback 路由体迁入 console_feedback.submitChatFeedback（门面只留签名与文档，依赖经 console 门面惰性读取保 patch 缝）；实测 2072→1966 行，路由装饰器 26 不变。",
+      "console_lines": 1966,
+      "router_decorators": 26
     }
   ]
 }

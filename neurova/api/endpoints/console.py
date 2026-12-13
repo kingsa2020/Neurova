@@ -71,6 +71,7 @@ from neurova.api.endpoints.console_feedback import (  # noqa: F401
     _apply_feedback_to_memory,
     _apply_feedback_to_reflections,
     _maybe_crystallize_annotation,
+    submitChatFeedback,
 )
 # 会话读面辅助已迁出（批次 5 Phase 3）；再导出保持 `console._xxx` 的历史
 # 引用与 monkeypatch 路径不破（契约见 test_console_split_contract）。
@@ -1651,121 +1652,14 @@ async def post_chat_feedback(
     request: Request,
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    """点赞/点踩 agent 回复。
+    """点赞/点踩 agent 回复（实现已迁 console_feedback.submitChatFeedback）。
 
     持久化到该轮 assistant 消息 metadata（随 session 留存，供质量分析），
     并作用于该轮记忆温度形成质量闭环：like 强化（+10，更易召回）、
     dislike 抑制（-15，加速遗忘）。feedback=None 表示取消已有反馈。
     timestamp 为所在轮次的定位键（与删除轮次同一套双路定位规则）。
     """
-    user_id = _get_user_id(request, current_user)
-    repo = get_session_repository()
-    target = _find_session_target(repo, body.session_id, user_id)
-    agent_id = target.get("agent_id", "")
-    # P1-1：反馈扇出（记忆温度/通道权重/结晶/反思/动机）全部按该 agent 实例落笔，
-    # 会话属主不等于 agent 属主——在此过一次属主门，覆盖端点体与各 _apply_feedback_*
-    # 助手里全部 get_agent_instance 命中点（教义第 5 条同路径一次收口）。
-    _gate_agent_instance(agent_id, current_user, action="提交反馈")
-
-    ok = repo.update_message_metadata(
-        agent_id=agent_id,
-        session_id=body.session_id,
-        timestamp=body.timestamp,
-        metadata_patch={"feedback": body.feedback},
-        role="assistant",
-    )
-    if not ok:
-        raise HTTPException(status_code=404, detail="Message not found")
-
-    fact_result = {"recorded": 0, "errors": [], "outcome": None}
-    entry_result = {"recorded": 0, "errors": [], "outcome": None}
-    # 记忆温度反馈（best-effort，不阻断反馈持久化结果；取消反馈不做温度操作）
-    if body.feedback:
-        try:
-            _round = repo.get_round(
-                agent_id=agent_id, session_id=body.session_id, timestamp=body.timestamp
-            )
-            _assistant_meta = ((_round or {}).get("assistant") or {}).get("metadata") or {}
-            fact_result = _apply_feedback_to_facts(
-                _assistant_meta.get("knowledge_lineage_ids"),
-                body.feedback,
-                body.corrected_answer,
-            )
-            entry_result = _apply_feedback_to_entries(
-                repo, agent_id,
-                _assistant_meta.get("knowledge_entry_ids"),
-                body.feedback,
-                body.corrected_answer,
-            )
-        except Exception as e:  # noqa: BLE001 — 采纳回写失败不阻断既有反馈链
-            logger.warning("知识采纳回写失败: %s", e)
-        _apply_feedback_to_memory(repo, agent_id, body.session_id, body.timestamp, body.feedback)
-        # 反馈自适应通道：按该会话最近一轮的意图/贡献通道调权重（写侧）。
-        _apply_feedback_to_channels(agent_id, body.session_id, body.feedback)
-        # §6-209 第四面扇出：把该轮回执补进结晶器证据面（只补工具条目，寒暄轮不补）。
-        _apply_feedback_to_crystallizer(
-            repo, agent_id, body.session_id, body.timestamp, body.feedback)
-        # 第五面扇出（T1 证据供给增强）：补进 EKB 成败位——只填 NULL，证据态不动。
-        _apply_feedback_to_ekb(
-            repo, agent_id, body.session_id, body.timestamp, body.feedback)
-        # 2026-09-15 P0b 反思效力反馈：赞/踩裁决该轮实际注入过的反思日志
-        # （assistant metadata.injected_reflections 留痕，见 turn_context）。
-        # like→validated（升最高信任层）；dislike→降置信/转 rejected。best-effort。
-        try:
-            _rflx_agent = get_agent_instance(agent_id=agent_id or "")
-            _verdicts = await _apply_feedback_to_reflections(
-                _rflx_agent, repo, body.session_id, body.timestamp, body.feedback
-            )
-            if _verdicts:
-                logger.info(
-                    "反思效力反馈裁决 %s 条 (session=%s, feedback=%s)", _verdicts, body.session_id, body.feedback
-                )
-        except Exception as e:  # noqa: BLE001
-            logger.warning("反思效力反馈处理失败: %s", e)
-        # 2026-09-15 动机真实化：点赞→使命感观察（用户肯定贡献价值）。
-        # 点踩不记贡献——PurposeDrive 强度按窗口内贡献计数，低 impact 同样
-        # 虚增；负反馈的真实效果已由上方记忆温度 -15 链路承担。best-effort。
-        if body.feedback == "like":
-            try:
-                _agent = get_agent_instance(agent_id=agent_id or "")
-                _ledger = getattr(_agent, "intrinsic_motivation", None) if _agent else None
-                if _ledger:
-                    _ledger.observe_purpose(
-                        contribution=f"用户对回复点赞（session {body.session_id[:8]}）",
-                        impact=0.9,
-                    )
-            except Exception as e:  # noqa: BLE001
-                logger.debug("反馈动机观察失败: %s", e)
-        # P2 标注闭环：点赞 + 修正 → 精准回复命中表（best-effort）
-        if body.corrected_answer is not None:
-            try:
-                round_data = repo.get_round(agent_id=agent_id, session_id=body.session_id, timestamp=body.timestamp)
-                _round_user = (round_data or {}).get("user")
-                _round_assistant = (round_data or {}).get("assistant")
-                _user_text = _round_user.get("content", "") if isinstance(_round_user, dict) else ""
-                _agent_text = _round_assistant.get("content", "") if isinstance(_round_assistant, dict) else ""
-                from neurova.core.annotation_store import get_annotation_store
-
-                _maybe_crystallize_annotation(
-                    get_annotation_store(), body.feedback, _user_text, _agent_text, body.corrected_answer
-                )
-            except Exception as e:  # noqa: BLE001
-                logger.warning("标注闭环处理失败: %s", e)
-
-    response = {"code": 0, "message": "Feedback saved"}
-    if (
-        fact_result.get("recorded") or fact_result.get("errors")
-        or entry_result.get("recorded") or entry_result.get("errors")
-    ):
-        response["data"] = {
-            "facts_recorded": fact_result.get("recorded", 0),
-            "fact_errors": fact_result.get("errors", []),
-            "fact_outcome": fact_result.get("outcome"),
-            "entries_recorded": entry_result.get("recorded", 0),
-            "entry_errors": entry_result.get("errors", []),
-            "entry_outcome": entry_result.get("outcome"),
-        }
-    return response
+    return await submitChatFeedback(body, request, current_user)
 
 
 class ForkSessionRequest(BaseModel):
