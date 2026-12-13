@@ -313,7 +313,7 @@ class TestLegacyQueryTokenStillGuarded:
                 and id(node) not in docstrings]
 
     def test_ws_url_builder_puts_no_credential_into_the_url(self):
-        tree = parseSource(io.open(REPO / "neurova/api/endpoints/mobile_pairing.py",
+        tree = parseSource(io.open(REPO / "neurova/api/endpoints/mobile_pairing_address.py",
                                  encoding="utf-8").read())
         body = self._functionCodeText(tree, "_build_ws_url")
         for forbidden in ("token", "ticket", "code"):
@@ -322,7 +322,7 @@ class TestLegacyQueryTokenStillGuarded:
 
     def test_payload_text_is_built_in_exactly_one_place(self):
         """载荷文本只在 `protocol.pairingQrPayload()` 造一次，端点不自己拼第二份。"""
-        endpointTree = parseSource(io.open(REPO / "neurova/api/endpoints/mobile_pairing.py",
+        endpointTree = parseSource(io.open(REPO / "neurova/api/endpoints/mobile_pairing_address.py",
                                          encoding="utf-8").read())
         protocolTree = parseSource(io.open(REPO / "neurova/tunnel/protocol.py",
                                          encoding="utf-8").read())

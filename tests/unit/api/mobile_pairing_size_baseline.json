@@ -73,6 +73,12 @@
       "date": "2026-12-13",
       "description": "_run_chat_stream/_sendToolResultDerivedEvents/_handle_chat_cancel 迁入 mobile_pairing_chat.py（回合取消标记/时间线经门面惰性读取）；实测 625→543 行。",
       "lines": 543
+    },
+    {
+      "phase": "Phase 12 对外地址/通道判定迁出",
+      "date": "2026-12-13",
+      "description": "_advertisedBaseUrl/_wsOrigin/_build_ws_url/_addressSource/_relayRouteIsUsable/_requireScannableChannel 迁入 mobile_pairing_address.py（门面再导出；内部互调经门面惰性读取；单源/路径/无凭据源码判据扫描面随迁）；实测 543→432 行。",
+      "lines": 432
     }
   ]
 }

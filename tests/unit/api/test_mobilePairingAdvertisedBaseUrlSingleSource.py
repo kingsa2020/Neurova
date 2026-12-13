@@ -157,7 +157,7 @@ def test_advertised_reader_goes_through_the_config_entrypoint():
     `connection_config.effectiveAdvertisedBaseUrl()`（按面板选择解析优先级），
     env 兜底仍在统一入口——两层都不许出现散装 `os.getenv`。
     """
-    text = (REPO / "neurova/api/endpoints/mobile_pairing.py").read_text(encoding="utf-8")
+    text = (REPO / "neurova/api/endpoints/mobile_pairing_address.py").read_text(encoding="utf-8")
     body = re.search(r"def _advertisedBaseUrl\(.*?\n(?=\S)", text, re.S)
     assert body, "找不到 `_advertisedBaseUrl()`——对外地址的读处必须唯一"
     assert "os.getenv" not in body.group(0), "对外地址不得散装读环境变量"

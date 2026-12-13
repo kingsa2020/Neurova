@@ -110,7 +110,7 @@ class TestAddressComesFromTheRouteTable:
             f"发出去的路径 {advertised} ≠ 路由表里的 {wsPath}——前缀是抄的，不是问的")
 
     def test_builder_no_longer_hardcodes_the_path(self):
-        src = (REPO / "neurova/api/endpoints/mobile_pairing.py").read_text(encoding="utf-8")
+        src = (REPO / "neurova/api/endpoints/mobile_pairing_address.py").read_text(encoding="utf-8")
         body = _functionSource(src, "_build_ws_url")
         assert "/mobile/ws" not in body, "路径又被手抄回来了（挂载前缀的第二份事实源）"
         assert "url_for" in body, "没向框架要路径，就还得靠人记住挂在哪儿"
