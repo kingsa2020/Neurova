@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from neurova.benchmark.cq_accuracy import evaluateCqAccuracy  # noqa: E402
 from neurova.knowledge.foundation.admission import (  # noqa: E402
     AdmissionRequest,
     productionAdmissionGate,
@@ -132,6 +133,10 @@ def main() -> int:
         for cqId, name, exact, actual, expected in cases:
             print(f"{cqId} {name} exact={exact} actual={actual} expected={expected}")
         accuracy = measured / len(cases)
+        autoReport = evaluateCqAccuracy(store, engine)
+        print(f"autoOracle={autoReport}")
+        assert autoReport[0]["accuracyState"] == "measured"
+        assert autoReport[0]["accuracy"] == 1.0
         print(f"simulated accuracy={accuracy:.2f} accuracyState=measured "
               f"(cases={len(cases)})")
         assert accuracy == 1.0
