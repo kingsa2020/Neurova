@@ -43,6 +43,12 @@
       "date": "2026-12-13",
       "description": "generate/qrcode/status/list/capabilities/notification-events/revoke 七路由与三个模型迁入 mobile_pairing_registry.py，JWT 依赖迁入 mobile_pairing_auth.py（子路由 include + 门面再导出，Depends 对象同一性保持）；实测 1842→1576 行。",
       "lines": 1576
+    },
+    {
+      "phase": "Phase 7 连接配置/中继代部署写面迁出",
+      "date": "2026-12-13",
+      "description": "connection-config 读写/预检/remote-deploy 三路由与四个模型迁入 mobile_pairing_tunnel.py，admin 门迁入 mobile_pairing_auth.py（子路由 include + 门面再导出，Depends 对象同一性保持）；实测 1576→1438 行。",
+      "lines": 1438
     }
   ]
 }

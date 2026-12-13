@@ -14,7 +14,13 @@ from __future__ import annotations
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from neurova.api.deps import require_admin
+
 security = HTTPBearer(auto_error=False)
+
+#: 连接配置/中继部署写面（全局配置 + 机密令牌）的 admin 门。
+#: 与门面 `mobile_pairing._requireAdminDep` 是**同一对象**（Depends 身份判据）。
+_requireAdminDep = require_admin()
 
 
 async def _get_current_user_id(
