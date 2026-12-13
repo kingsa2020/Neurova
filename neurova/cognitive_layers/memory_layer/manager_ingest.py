@@ -668,6 +668,44 @@ class MemoryIngestMixin:
 
             return mem_id
 
+    #: M3：后续记忆里出现“预测时间 + 冲突信号”才记一次 hit；没有信号不猜 miss。
+    _FORESIGHT_CONFLICT_WORDS = (
+        "没空", "有事", "冲突", "不方便", "取消", "改期",
+    )
+
+    def _verifyForesightAgainst(self, mem: "Memory") -> int:
+        """用新写入的记忆验证本作用域内未验证的 foresight（只记正向命中）。
+
+        返回本次验证的线索数。失败 fail-soft：验证不阻断记忆写入。
+        """
+        store = self._associationCues
+        if store is None:
+            return 0
+        content = str(mem.content or "")
+        if not any(word in content for word in self._FORESIGHT_CONFLICT_WORDS):
+            return 0
+        verified = 0
+        try:
+            scope = (mem.neuser_id, mem.user_id)
+            for cue in store.pendingForesightCues(scope):
+                if cue.get("memory_id") == mem.id:
+                    continue
+                predicted = str(cue.get("predicted_for") or "")
+                if not predicted or predicted not in content:
+                    continue
+                if not any(word in content for word in self._FORESIGHT_CONFLICT_WORDS):
+                    continue
+                if store.verifyForesight(
+                    cue["cue_id"],
+                    hit=True,
+                    verifiedAt=str(mem.created_at or ""),
+                    scope=scope,
+                ):
+                    verified += 1
+        except Exception as e:  # noqa: BLE001 - 验证失败不阻断记忆写入
+            logger.warning("foresight 验证失败（记忆 %s）: %s", mem.id, e)
+        return verified
+
     def _attachRuleAssociationCues(self, mem: "Memory") -> int:
         """为一条已入库的记忆派生并落**规则**联想线索，随后把它并进关键词倒排。
 
@@ -684,6 +722,10 @@ class MemoryIngestMixin:
                 category=resolveManagerSymbol(globals(), "_labelValue")(mem.category),
                 emotion=resolveManagerSymbol(globals(), "_labelValue")(mem.emotion),
             )
+            from neurova.cognitive_layers.memory_layer import association_cues
+
+            cues.extend(association_cues.deriveForesightCues(mem.content))
+            self._verifyForesightAgainst(mem)
             if not cues:
                 return 0
             for cue in cues:

@@ -354,6 +354,29 @@ register_migration(9, _migrateStandingAnswers, domain=MEMORY_BODY_DOMAIN)
 register_migration(10, _migrateStandingAnswersChatScope, domain=MEMORY_BODY_DOMAIN)
 
 
+def _migrateBodyForesightCues(conn) -> None:
+    """memory 域 v11：foresight 线索验证列（M3）。
+
+    `predicted_for`＝预测指向的时间短语；`verified_at`＝最近一次验证时刻；
+    `hit_count/miss_count`＝后续回合命中/未命中累计。未验证（两计数均 0）的
+    foresight 不进索引，验证命中率由索引查询的同一 SQL 判据算，不新增冗余列。
+    """
+    for column in (
+        "predicted_for TEXT NOT NULL DEFAULT ''",
+        "verified_at TEXT NOT NULL DEFAULT ''",
+        "hit_count INTEGER NOT NULL DEFAULT 0",
+        "miss_count INTEGER NOT NULL DEFAULT 0",
+    ):
+        try:
+            conn.execute("ALTER TABLE memory_cues ADD COLUMN " + column)
+        except resolveManagerSymbol(globals(), "sqlite3").OperationalError as exc:
+            if "duplicate column" not in str(exc).lower():
+                raise
+
+
+register_migration(11, _migrateBodyForesightCues, domain=MEMORY_BODY_DOMAIN)
+
+
 class MemoryStorageMixin:
 
     # M-25: id 为全表主键, 原 INSERT OR REPLACE 按 id 覆盖 —— A 作用域自定义 id

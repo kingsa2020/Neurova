@@ -30,6 +30,10 @@ CUE_KINDS = ("hypernym", "situation", "foresight")
 #: 规则派生的来源标记；模型派生写 `model`，预算与审计据此分账。
 CUE_SOURCE_RULE = "rule"
 
+#: M3：foresight 线索进索引的最低验证命中率。未验证（hit+miss=0）一律不进；
+#: 该值只在本模块定义一次，`cueRowsForIndex`/`cueTextsByMemory` 共用同一 SQL 判据。
+FORESIGHT_MIN_HIT_RATE = 0.6
+
 #: 每条记忆的规则线索上限。上限是**形态上限**（防止一条记忆刷出一片线索污染倒排），
 #: 不是调用预算上限——本批根本没有调用。
 MAX_RULE_CUES_PER_MEMORY = 6
@@ -96,8 +100,37 @@ def cueTokens(text: str) -> List[str]:
     return [tok for tok in _CJK_RUN.findall(normalizeCueText(text)) if tok]
 
 
-def deriveRuleAssociationCues(
-    content: str,
+#: M3：未来时间短语 + 事件词 → 一条可验证的 foresight。保守规则：两者都命中才产，
+#: 不猜“可能没空”的具体含义；验证由后续回合的 hit/miss 决定。
+_FUTURE_TIME = re.compile(r"(下周[一二三四五六日天]|明天|后天|下个月\d{1,2}[日号])")
+_EVENT_WORD = re.compile(r"(训练|会议|出差|航班|预约|体检|考试|聚会|面试)")
+
+
+def deriveForesightCues(content: str) -> List[Dict[str, Any]]:
+    """由“未来时间短语 + 事件词”派生一条 foresight 线索（确定性、零模型）。
+
+    未验证的 foresight 不进索引（见 `FORESIGHT_MIN_HIT_RATE` / `cueRowsForIndex`）。
+    """
+    text = str(content or "")
+    timeMatch = _FUTURE_TIME.search(text)
+    eventMatch = _EVENT_WORD.search(text)
+    if not timeMatch or not eventMatch:
+        return []
+    predictedFor = timeMatch.group(1)
+    cueText = f"{predictedFor}可能有安排，提前确认"
+    return [
+        {
+            "cue_text": cueText,
+            "cue_kind": "foresight",
+            "cue_source": CUE_SOURCE_RULE,
+            "confidence": 0.45,
+            "predicted_for": predictedFor,
+            "norm_key": cueNormKey(cueText),
+        }
+    ]
+
+
+def deriveRuleAssociationCues(    content: str,
     memoryType: Optional[str] = None,
     category: Optional[str] = None,
     inferredCategories: Optional[Iterable[str]] = None,
@@ -194,8 +227,8 @@ class AssociationCueStore:
                 conn.execute(
                     "INSERT INTO memory_cues ("
                     " cue_id, memory_id, cue_text, cue_kind, cue_source, confidence,"
-                    " norm_key, agent_id, neuser_id, user_id, created_at)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    " norm_key, predicted_for, agent_id, neuser_id, user_id, created_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         f"cue_{norm}_{memoryId}",
                         memoryId,
@@ -204,6 +237,7 @@ class AssociationCueStore:
                         cue.get("cue_source", CUE_SOURCE_RULE),
                         float(cue.get("confidence", 0.0)),
                         norm,
+                        str(cue.get("predicted_for", "") or ""),
                         self._agent_id,
                         neuserId,
                         userId,
@@ -222,6 +256,58 @@ class AssociationCueStore:
             conn.execute("DELETE FROM memory_cues WHERE memory_id = ?", (memoryId,))
             conn.commit()
 
+    def verifyForesight(
+        self,
+        cueId: str,
+        *,
+        hit: bool,
+        verifiedAt: str,
+        scope: Tuple[str, str],
+    ) -> bool:
+        """记录一次 foresight 验证结果（hit/miss 累计 + verified_at）。
+
+        只接受 foresight 线索；跨作用域或非 foresight 返回 False（不静默改写）。
+        """
+        if not cueId:
+            return False
+        neuserId, userId = scope
+        with self._lock:
+            conn = self._connGetter()
+            cursor = conn.execute(
+                "UPDATE memory_cues"
+                " SET hit_count = hit_count + ?, miss_count = miss_count + ?,"
+                " verified_at = ?"
+                " WHERE cue_id = ? AND cue_kind = 'foresight'"
+                " AND agent_id = ? AND neuser_id = ? AND user_id = ?",
+                (
+                    1 if hit else 0,
+                    0 if hit else 1,
+                    str(verifiedAt or ""),
+                    cueId,
+                    self._agent_id,
+                    neuserId,
+                    userId,
+                ),
+            )
+            conn.commit()
+            return cursor.rowcount > 0
+
+    def pendingForesightCues(self, scope: Tuple[str, str]) -> List[Dict[str, Any]]:
+        """本作用域内仍未验证的 foresight 线索（供后续回合做 hit 检测）。"""
+        neuserId, userId = scope
+        with self._lock:
+            conn = self._connGetter()
+            rows = conn.execute(
+                "SELECT cue_id, memory_id, predicted_for FROM memory_cues"
+                " WHERE agent_id = ? AND neuser_id = ? AND user_id = ?"
+                " AND cue_kind = 'foresight' AND hit_count + miss_count = 0",
+                (self._agent_id, neuserId, userId),
+            ).fetchall()
+        return [
+            {"cue_id": row[0], "memory_id": row[1], "predicted_for": row[2]}
+            for row in rows
+        ]
+
     def listForMemory(self, memoryId: str, scope: Tuple[str, str]) -> List[Dict[str, Any]]:
         """按作用域取一条记忆的线索。跨作用域取不到——这是门，不是排序问题。"""
         if not memoryId:
@@ -230,22 +316,37 @@ class AssociationCueStore:
         with self._lock:
             conn = self._connGetter()
             rows = conn.execute(
-                "SELECT cue_text, cue_kind, cue_source, confidence, norm_key"
+                "SELECT cue_text, cue_kind, cue_source, confidence, norm_key,"
+                " predicted_for, verified_at, hit_count, miss_count"
                 " FROM memory_cues"
                 " WHERE memory_id = ? AND agent_id = ? AND neuser_id = ? AND user_id = ?"
                 " ORDER BY cue_kind, cue_text",
                 (memoryId, self._agent_id, neuserId, userId),
             ).fetchall()
-        return [
-            {
-                "cue_text": row[0],
-                "cue_kind": row[1],
-                "cue_source": row[2],
-                "confidence": row[3],
-                "norm_key": row[4],
-            }
-            for row in rows
-        ]
+        cues = []
+        for row in rows:
+            hits = int(row[7] or 0)
+            misses = int(row[8] or 0)
+            cues.append(
+                {
+                    "cue_text": row[0],
+                    "cue_kind": row[1],
+                    "cue_source": row[2],
+                    "confidence": row[3],
+                    "norm_key": row[4],
+                    "predicted_for": row[5],
+                    "verified_at": row[6],
+                    "hit_count": hits,
+                    "miss_count": misses,
+                    "verification_state": (
+                        "verified" if hits + misses > 0 else "unevidenced"
+                    ),
+                    "verified_hit_rate": (
+                        round(hits / (hits + misses), 4) if hits + misses else None
+                    ),
+                }
+            )
+        return cues
 
     def cueTextsByMemory(self, scope: Tuple[str, str]) -> Dict[str, List[str]]:
         """整作用域的 `memory_id → [线索文本]`，供重启后重建倒排一次批量取。"""
@@ -255,8 +356,16 @@ class AssociationCueStore:
             rows = conn.execute(
                 "SELECT memory_id, cue_text FROM memory_cues"
                 " WHERE agent_id = ? AND neuser_id = ? AND user_id = ?"
+                " AND (cue_kind <> 'foresight' OR ("
+                "  hit_count + miss_count > 0"
+                "  AND CAST(hit_count AS REAL) / (hit_count + miss_count) >= ?))"
                 " ORDER BY cue_kind, cue_text",
-                (self._agent_id, neuserId, userId),
+                (
+                    self._agent_id,
+                    neuserId,
+                    userId,
+                    FORESIGHT_MIN_HIT_RATE,
+                ),
             ).fetchall()
         grouped: Dict[str, List[str]] = {}
         for memoryId, cueText in rows:
@@ -276,8 +385,17 @@ class AssociationCueStore:
                 "SELECT cue_id, memory_id, cue_text, cue_kind, cue_source, confidence, norm_key"
                 " FROM memory_cues"
                 " WHERE agent_id = ? AND neuser_id = ? AND user_id = ?"
+                " AND (cue_kind <> 'foresight' OR ("
+                "  hit_count + miss_count > 0"
+                "  AND CAST(hit_count AS REAL) / (hit_count + miss_count) >= ?))"
                 " ORDER BY created_at DESC, cue_id LIMIT ?",
-                (self._agent_id, neuserId, userId, int(maxEntries)),
+                (
+                    self._agent_id,
+                    neuserId,
+                    userId,
+                    FORESIGHT_MIN_HIT_RATE,
+                    int(maxEntries),
+                ),
             ).fetchall()
         return [
             {
