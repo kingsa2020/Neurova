@@ -87,6 +87,17 @@ from neurova.api.endpoints.console_round_ops import (  # noqa: F401
     forkSession,
     setCheckpoint,
 )
+# 会话生命周期写面实现已迁出（批次 5 Phase 6）；同上，门面只留签名。
+from neurova.api.endpoints.console_session_ops import (  # noqa: F401
+    archiveSession,
+    autoTitleSession,
+    createSession,
+    deleteSession,
+    pinSession,
+    renameSession,
+    reorderSessions,
+    unarchiveSession,
+)
 
 from neurova.session_repository import get_session_repository
 
@@ -1343,26 +1354,8 @@ async def get_console_session_timeline(
 async def post_console_chat_new(
     request: Request,
     current_user: Dict[str, Any] = Depends(get_current_user),):
-    """创建新会话"""
-    user_id = _get_user_id(request, current_user)
-    repo = get_session_repository()
-    agent_id = ""
-    title = "新对话"
-    try:
-        body = await request.json()
-    except Exception:
-        body = None
-    if isinstance(body, dict):
-        agent_id = body.get("agent_id") or ""
-        title = body.get("title") or "新对话"
-    from neurova.core.agent_workspaces import agent_exists
-
-    if agent_id and not agent_exists(agent_id):
-        raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' 不存在")
-    session_id = repo.create_session(agent_id=agent_id, user_id=user_id, title=title)
-    return {"code": 0, "message": "Session created", "data": {"session_id": session_id}}
-
-
+    """创建新会话（实现已迁 console_session_ops）。"""
+    return await createSession(request, current_user)
 @router.get("/chat/sessions")
 async def get_chat_sessions(
     request: Request,
@@ -1408,92 +1401,21 @@ async def reorder_chat_sessions(
     request: Request,
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    """按用户拖拽顺序持久化会话排序。"""
-    user_id = _get_user_id(request, current_user)
-    repo = get_session_repository()
-    ordered_ids = [sid for sid in (body.ordered_ids or []) if sid]
-    if not ordered_ids:
-        raise HTTPException(status_code=400, detail="ordered_ids is required")
-    # 越权防护:逐一校验会话归属——visible 集必须带 user_id 过滤，否则
-    # 其他用户在该 agent 下的会话也会被本端点重排序（批 X1 契约对齐）
-    sessions = repo.list_sessions(agent_id=body.agent_id, user_id=user_id)
-    visible = {s.get("session_id") or s.get("id", "") for s in sessions}
-    unknown = [sid for sid in ordered_ids if sid not in visible]
-    if unknown:
-        raise HTTPException(status_code=404, detail=f"Sessions not found: {unknown[:5]}")
-    if not repo.set_sessions_sort_order(agent_id=body.agent_id, ordered_ids=ordered_ids):
-        raise HTTPException(status_code=500, detail="Failed to persist session order")
-    return {"code": 0, "message": "ok", "data": {"agent_id": body.agent_id, "ordered_ids": ordered_ids}}
-
-
+    """按用户拖拽顺序持久化会话排序（实现已迁 console_session_ops）。"""
+    return await reorderSessions(body, request, current_user)
 @router.delete("/chat/sessions/{session_id}")
 async def delete_chat_session(session_id: str, request: Request,
     current_user: Dict[str, Any] = Depends(get_current_user),):
-    """删除指定会话"""
-    user_id = _get_user_id(request, current_user)
-    repo = get_session_repository()
-    # 查找 session 验证 user_id（P1-F4：索引式定位替代全库扫描）
-    target = repo.find_session(session_id)
-    if not target:
-        raise HTTPException(status_code=404, detail="Session not found")
-    # user_id 校验口径不变: 空 user_id (None 或 "") 视为"共享"，允许任何已认证用户删除
-    # （修复 "看得到删不掉" 死锁）
-    _check_session_ownership(target, user_id)
-    agent_id = target.get("agent_id", "")
-    repo.delete_session(agent_id=agent_id, session_id=session_id)
-    return {"code": 0, "message": "Session deleted"}
-
-
+    """删除指定会话（实现已迁 console_session_ops）。"""
+    return await deleteSession(session_id, request, current_user)
 @router.post("/chat/sessions/{session_id}/auto-title")
 async def auto_title_chat_session(session_id: str, request: Request,
     current_user: Dict[str, Any] = Depends(get_current_user),):
+    """会话语义标题自动填充（实现已迁 console_session_ops）。
+
+    LLM 概括首轮对话，失败回退首条用户消息截断；失败不返回 500。
     """
-    会话语义标题自动填充：LLM 概括首轮对话，失败回退首条用户消息截断。
-
-    仅当会话仍为默认标题（新对话/新建对话）时应被调用（前端判定）；
-    端点为幂等重命名，失败不返回 500（标题生成内部已兜底）。
-    """
-    user_id = _get_user_id(request, current_user)
-    repo = get_session_repository()
-    # 审计 P1-F4：索引式定位
-    target = repo.find_session(session_id)
-    if not target:
-        raise HTTPException(status_code=404, detail="Session not found")
-    _check_session_ownership(target, user_id)
-    agent_id = target.get("agent_id", "")
-    # P1-1：会话属主 ≠ agent 属主（历史会话可指向任意 agent），用其 LLM 起标题前过门
-    _gate_agent_instance(agent_id, current_user, action="生成会话标题")
-
-    messages = repo.get_history(agent_id=agent_id, session_id=session_id)
-    first_user = next((m for m in messages if m.get("role") == "user"), None)
-    if first_user is None or not (first_user.get("content") or "").strip():
-        raise HTTPException(status_code=400, detail="会话暂无对话内容")
-    assistant_reply = next(
-        (m for m in messages if m.get("role") == "assistant" and (m.get("content") or "").strip()),
-        None,
-    )
-
-    # 函数内导入：测试可 monkeypatch neurova.session_title.generate_semantic_title
-    from neurova.session_title import generate_semantic_title
-
-    # 优先用会话 agent 的 LLM 客户端（与聊天同机制：带 provider/model 上下文）；
-    # 拿不到 agent 时传 None，生成器回退多模型客户端/截断（绝不 500）。
-    llm = None
-    try:
-        agent = get_agent_instance(agent_id=agent_id or "")
-        llm = getattr(agent, "llm_client", None)
-    except Exception:
-        llm = None
-
-    title = await generate_semantic_title(
-        first_user.get("content", ""),
-        (assistant_reply or {}).get("content", ""),
-        llm=llm,
-    )
-    repo.rename_session(agent_id=agent_id, session_id=session_id, title=title)
-    return {"code": 0, "message": "success", "data": {"session_id": session_id, "title": title}}
-
-
+    return await autoTitleSession(session_id, request, current_user)
 # ── 会话存档（删除 → 存档：历史列表隐藏，可随时恢复） ──────────────────
 # 归属判据/摘要投影/定位/历史同步的实现已迁入 console_session_views.py，
 # 顶部再导出（Phase 3 拆分；路由与 patch 缝不变）。
@@ -1524,49 +1446,18 @@ async def pin_chat_session(
     request: Request,
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    """置顶/取消置顶会话（补课 2.3）"""
-    user_id = _get_user_id(request, current_user)
-    repo = get_session_repository()
-    target = _find_session_target(repo, session_id, user_id)
-    agent_id = target.get("agent_id", "")
-    if not repo.set_session_pinned(agent_id=agent_id, session_id=session_id, pinned=body.pinned):
-        raise HTTPException(status_code=404, detail="Session files not found")
-    return {"code": 0, "message": "ok", "data": {"session_id": session_id, "pinned": body.pinned}}
-
-
+    """置顶/取消置顶会话（补课 2.3；实现已迁 console_session_ops）。"""
+    return await pinSession(session_id, body, request, current_user)
 @router.post("/chat/sessions/{session_id}/archive")
 async def archive_chat_session(session_id: str, request: Request,
     current_user: Dict[str, Any] = Depends(get_current_user),):
-    """存档会话（历史列表隐藏，数据保留，可恢复）"""
-    user_id = _get_user_id(request, current_user)
-    repo = get_session_repository()
-    target = _find_session_target(repo, session_id, user_id)
-    agent_id = target.get("agent_id", "")
-    if not repo.archive_session(agent_id=agent_id, session_id=session_id):
-        raise HTTPException(status_code=404, detail="Session files not found")
-    return {"code": 0, "message": "Session archived", "data": {"session_id": session_id}}
-
-
+    """存档会话（历史列表隐藏，数据保留，可恢复；实现已迁 console_session_ops）。"""
+    return await archiveSession(session_id, request, current_user)
 @router.post("/chat/sessions/{session_id}/unarchive")
 async def unarchive_chat_session(session_id: str, request: Request,
     current_user: Dict[str, Any] = Depends(get_current_user),):
-    """恢复存档会话为正常会话"""
-    user_id = _get_user_id(request, current_user)
-    repo = get_session_repository()
-    archived = repo.list_archived_sessions()
-    target = next(
-        (s for s in archived if s.get("session_id") == session_id or s.get("id") == session_id),
-        None,
-    )
-    if not target:
-        raise HTTPException(status_code=404, detail="Archived session not found")
-    _check_session_ownership(target, user_id)
-    agent_id = target.get("agent_id", "")
-    if not repo.unarchive_session(agent_id=agent_id, session_id=session_id):
-        raise HTTPException(status_code=404, detail="Archived session files not found")
-    return {"code": 0, "message": "Session restored", "data": {"session_id": session_id}}
-
-
+    """恢复存档会话为正常会话（实现已迁 console_session_ops）。"""
+    return await unarchiveSession(session_id, request, current_user)
 class RenameSessionRequest(BaseModel):
     title: str
 
@@ -1574,20 +1465,8 @@ class RenameSessionRequest(BaseModel):
 @router.put("/chat/sessions/{session_id}")
 async def rename_chat_session(session_id: str, body: RenameSessionRequest, request: Request,
     current_user: Dict[str, Any] = Depends(get_current_user),):
-    """重命名指定会话"""
-    user_id = _get_user_id(request, current_user)
-    repo = get_session_repository()
-    # 查找 session 验证 user_id（与 delete_chat_session 保持一致：空 user_id 视为共享，
-    # 允许任何已认证用户重命名，避免"看得到改不了"的死锁，P2-#20）。
-    # 审计 P1-F4：索引式定位
-    target = repo.find_session(session_id)
-    if not target:
-        raise HTTPException(status_code=404, detail="Session not found")
-    _check_session_ownership(target, user_id)
-    agent_id = target.get("agent_id", "")
-    new_title = body.title.strip() or target.get("title", "新对话")
-    repo.rename_session(agent_id=agent_id, session_id=session_id, title=new_title)
-    return {"code": 0, "message": "Session renamed", "data": {"id": session_id, "title": new_title}}
+    """重命名指定会话（实现已迁 console_session_ops）。"""
+    return await renameSession(session_id, body, request, current_user)
 
 
 # ── Round operations（chat 页：编辑最后一条用户消息 / 删除一轮 / 点赞点踩） ──

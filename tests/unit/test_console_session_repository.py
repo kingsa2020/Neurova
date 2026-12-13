@@ -98,13 +98,17 @@ class TestEndpointsUseRepository:
             yield mock
 
     def test_create_session_uses_repo(self, mock_repo):
-        """RED: POST /console/chat/new 应调用 repo.create_session"""
-        # 重新加载 console 模块以应用 mock
-        import neurova.api.endpoints.console as console_mod
+        """RED: POST /console/chat/new 应调用 repo.create_session（实现已迁 ops 模块）"""
         import inspect
-        source = inspect.getsource(console_mod.post_console_chat_new)
+
+        import neurova.api.endpoints.console as console_mod
+        from neurova.api.endpoints import console_session_ops as ops_mod
+
+        route_src = inspect.getsource(console_mod.post_console_chat_new)
+        assert "createSession" in route_src, "门面路由应委托 console_session_ops.createSession"
+        source = inspect.getsource(ops_mod.createSession)
         assert "create_session" in source, \
-            "post_console_chat_new 应调用 repo.create_session"
+            "createSession 应调用 repo.create_session"
 
     def test_chat_uses_repo_save_message(self, mock_repo):
         """RED: POST /console/chat 应调用 repo.save_message"""
@@ -134,17 +138,28 @@ class TestEndpointsUseRepository:
         """RED: DELETE /console/chat/sessions/{id} 应调用 repo.delete_session"""
         import neurova.api.endpoints.console as console_mod
         import inspect
-        source = inspect.getsource(console_mod.delete_chat_session)
+
+        import neurova.api.endpoints.console as console_mod
+        from neurova.api.endpoints import console_session_ops as ops_mod
+
+        assert "deleteSession" in inspect.getsource(console_mod.delete_chat_session), (
+            "门面路由应委托 console_session_ops.deleteSession")
+        source = inspect.getsource(ops_mod.deleteSession)
         assert "delete_session" in source, \
-            "delete_chat_session 应调用 repo.delete_session"
+            "deleteSession 应调用 repo.delete_session"
 
     def test_rename_session_uses_repo(self, mock_repo):
-        """RED: PUT /console/chat/sessions/{id} 应调用 repo.rename_session"""
-        import neurova.api.endpoints.console as console_mod
+        """RED: PUT /console/chat/sessions/{id} 应调用 repo.rename_session（实现已迁 ops）"""
         import inspect
-        source = inspect.getsource(console_mod.rename_chat_session)
+
+        import neurova.api.endpoints.console as console_mod
+        from neurova.api.endpoints import console_session_ops as ops_mod
+
+        assert "renameSession" in inspect.getsource(console_mod.rename_chat_session), (
+            "门面路由应委托 console_session_ops.renameSession")
+        source = inspect.getsource(ops_mod.renameSession)
         assert "rename_session" in source, \
-            "rename_chat_session 应调用 repo.rename_session"
+            "renameSession 应调用 repo.rename_session"
 
 
 # ============================================================

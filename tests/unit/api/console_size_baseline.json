@@ -43,6 +43,13 @@
       "description": "delete_chat_round/fork_chat_session/set_chat_checkpoint 路由体迁入 console_round_ops.py（门面只留签名与文档，依赖经 console 门面惰性读取保 patch 缝）；实测 1966→1880 行，路由装饰器 26 不变。",
       "console_lines": 1880,
       "router_decorators": 26
+    },
+    {
+      "phase": "Phase 6 会话生命周期写面迁出",
+      "date": "2026-12-13",
+      "description": "新建/排序/删除/自动标题/置顶/存档/恢复/重命名八路由体迁入 console_session_ops.py（源码判据改为实现模块 + 门面委托双断言）；实测 1880→1759 行，路由装饰器 26 不变。",
+      "console_lines": 1759,
+      "router_decorators": 26
     }
   ]
 }
