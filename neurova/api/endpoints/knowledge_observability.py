@@ -91,6 +91,38 @@ async def getCqMatrix(
     }
 
 
+@router.get("/outcome/review-candidates")
+async def getOutcomeReviewCandidates(
+    current_user: Dict[str, Any] = Depends(get_current_user_or_service),
+    agent_id: str = Query("default"),
+    limit: int = Query(50, ge=1, le=200),
+):
+    """低接地事实复核候选（只读）：failure 全列；unevidenced 且低分也列。
+
+    不写状态、不自动退休；供运营/校准台按来源与分数处理。
+    """
+    from neurova.benchmark.fact_outcome import reviewCandidates
+    import neurova.knowledge.foundation as foundation
+
+    store = foundation.get_knowledge_fact_store()
+    agent = agent_id if isinstance(agent_id, str) else "default"
+    maxItems = int(limit) if isinstance(limit, int) else 50
+    rows = store.searchableFacts(
+        agentId=agent, tenantId=resolve_tenant(current_user)
+    )
+    candidates = reviewCandidates(
+        rows, lambda row: float(row.get("confidence") or 0.0)
+    )
+    return {
+        "code": 0,
+        "message": "success",
+        "data": {
+            "items": candidates[:maxItems],
+            "count": len(candidates),
+        },
+    }
+
+
 @router.get("/ontology/readiness")
 async def getKnowledgeReadiness(
     request: Request,
