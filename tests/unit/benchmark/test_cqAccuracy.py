@@ -161,6 +161,50 @@ def testDerivationPremiseMismatchDropsAccuracy(tmp_path, monkeypatch):
     store.close()
 
 
+def testBitemporalOracleMatchesFactsBitemporal(tmp_path):
+    store = KnowledgeFactStore(str(tmp_path / "cq10.db"))
+    engine = ForwardChainingEngine(store, gateFactory=productionAdmissionGate)
+    key = store.upsertSubject("default", "A")
+    store.upsertFact(
+        "default", key, "p", "B", "A p B",
+        validFrom="2025-01-01T00:00:00+00:00",
+        validUntil="2026-01-01T00:00:00+00:00",
+    )
+    store.upsertFact("default", key, "p", "C", "A p C")
+
+    reports = evaluateCqAccuracy(
+        store, engine,
+        asOfs=("2025-06-01T00:00:00+00:00", "2026-06-01T00:00:00+00:00"),
+    )
+
+    cq10 = next(item for item in reports if item["cqId"] == "CQ-10")
+    assert cq10["accuracyState"] == "measured"
+    assert cq10["accuracy"] == 1.0
+    assert cq10["caseCount"] == 2
+    store.close()
+
+
+def testBitemporalMismatchDropsAccuracy(tmp_path, monkeypatch):
+    store = KnowledgeFactStore(str(tmp_path / "cq10bad.db"))
+    engine = ForwardChainingEngine(store, gateFactory=productionAdmissionGate)
+    key = store.upsertSubject("default", "A")
+    store.upsertFact(
+        "default", key, "p", "B", "A p B",
+        validFrom="2025-01-01T00:00:00+00:00",
+        validUntil="2026-01-01T00:00:00+00:00",
+    )
+    monkeypatch.setattr(store, "factsBitemporal", lambda *a, **k: [])
+
+    reports = evaluateCqAccuracy(
+        store, engine,
+        asOfs=("2025-06-01T00:00:00+00:00",),
+    )
+
+    cq10 = next(item for item in reports if item["cqId"] == "CQ-10")
+    assert cq10["accuracy"] == 0.0
+    store.close()
+
+
 def testNoFactsIsUnevidenced(tmp_path):
     store = KnowledgeFactStore(str(tmp_path / "empty.db"))
     engine = ForwardChainingEngine(store, gateFactory=productionAdmissionGate)

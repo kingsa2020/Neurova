@@ -223,12 +223,60 @@ def _cq05Report(store: Any, engine: Any, agentId: str) -> Dict[str, Any]:
     }
 
 
+def _cq10Report(
+    store: Any, agentId: str, asOfs: Sequence[str]
+) -> Dict[str, Any]:
+    """双时态：裸 valid_from/valid_until 过滤 vs `factsBitemporal` 读面。"""
+    rows = store.queryReadOnly(
+        "SELECT fact_id, valid_from, valid_until, recorded_at, status"
+        " FROM knowledge_facts WHERE agent_id = ? AND record_kind = 'triple'",
+        (agentId,),
+    )
+    windowed = [
+        row for row in rows
+        if str(row.get("valid_from") or "") or str(row.get("valid_until") or "")
+    ]
+    if not windowed or not asOfs:
+        return {
+            "cqId": "CQ-10", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+        }
+    cases: List[bool] = []
+    for asOf in asOfs:
+        boundary = str(asOf)
+        expected = {
+            str(row["fact_id"])
+            for row in rows
+            if str(row.get("status") or "") == "active"
+            and (
+                not str(row.get("valid_from") or "")
+                or str(row.get("valid_from")) <= boundary
+            )
+            and (
+                not str(row.get("valid_until") or "")
+                or boundary < str(row.get("valid_until"))
+            )
+        }
+        actual = {
+            str(row["fact_id"])
+            for row in store.factsBitemporal(agentId, asOf=boundary)
+        }
+        cases.append(expected == actual)
+    accuracy = round(sum(1 for exact in cases if exact) / len(cases), 4)
+    return {
+        "cqId": "CQ-10", "caseCount": len(cases),
+        "exactRecall": accuracy, "accuracy": accuracy,
+        "accuracyState": "measured",
+    }
+
+
 def evaluateCqAccuracy(
     store: Any,
     engine: Any,
     *,
     agentId: str = "default",
     predicate: str = "p",
+    asOfs: Sequence[str] = (),
 ) -> List[Dict[str, Any]]:
     """跑规则可推导 CQ 子集，返回逐 CQ 的 accuracy 读数。"""
     expected = _naiveClosure(
@@ -248,6 +296,7 @@ def evaluateCqAccuracy(
             },
             _cq02Report(store, agentId),
             _cq05Report(store, engine, agentId),
+            _cq10Report(store, agentId, asOfs),
         ]
     exact = sum(
         1 for subjectKey in subjects
@@ -264,4 +313,5 @@ def evaluateCqAccuracy(
         },
         _cq02Report(store, agentId),
         _cq05Report(store, engine, agentId),
+        _cq10Report(store, agentId, asOfs),
     ]
