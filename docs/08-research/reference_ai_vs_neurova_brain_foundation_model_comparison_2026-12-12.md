@@ -6,7 +6,7 @@
 > **单文档收口（R8）**：原「主报告 + 记忆/本体专项深挖 + PHL 设计备稿 + MIE 设计备稿」四份已合并为本文件，旧四份退役删除；本文件是唯一现行版本。教义原文以 [`AGENTS.md`](../../AGENTS.md) 为准。
 > **本文纪律**：**不与 agent OS 做总分对比**（对象域不同，总分无解释力）；只评可迁移度与本仓缺口；不引用第三方实名、不写“对齐 XX 实现”；研究参考不作事实源。
 > **结论先行**：可直接复用的代码为零；可迁移的是**共享坐标 + 掩码补全 + 结果接地**三件套。本仓的真缺口不在“再加一套模型”，而在：记忆外层融合丢失共享坐标、本体评测停在“接线态”、框架缺少**预测—观察—误差—决策**回路。解法是 PHL（框架原生预测/决策，零额外 LLM token）+ MIE（推理即补全，复用既有证明器/溯因/推演）。
-> **当前状态（2026-12-13）**：P1-10 已拍板 **A**（`fuseRecallSources` 取代链级 `fuseRetrievalResults`，内层 `_rrf_fusion` 保留）；稳定性方案见 §3.2.1。P0 全闭；P1 计数/清单闭；P2 全补；**S1/S5/S6 已闭**；**S2 代码已实现且配对黄金集 A/B 已跑通**（`off / shadow / on`，30 条查询，3 次复跑；`off==shadow` 三次逐项不变 0.7667/0.6494/trap 3，`on` hit5 稳定 0.8000、MRR 0.6789、trap 3，meanTopOverlap 0.9810/meanKendallTau 0.9800；top10 口径 hit@10 0.8667→**1.0000**、MRR 0.6616→0.7047、条件 trap 4→4（raw 4→5 属召回增益副作用）；**默认仍 off，翻默认待人工拍板**）；**S4 窗口已实现**（3×100 错误率 >1% + p95 >50ms 绝对上限 + 连续错误阈值 3；2× legacy 配对基线已实现为诊断开关 `NEUROVA_RECALL_FUSION_BASELINE=1`（默认关，生产不双跑））；S7 未做。**M1/O1/M2/M3/M4/M5/O2/O3 已提交并推双远端（5800d54e5…8523e9144）**；**O1 掩码子集已落地**（`FactExclusion` 只读排除 + `proveGoal`/`explainGoal` 下沉 + 真库掩码基准：derivable exact 1.0、unrecoverable missing 1.0、leak 探针为真、只读 6→6、reliability 1.0；CQ `expected`/`accuracy` 未动）；M2 掩码重建探针 + 合并审计 + 召回指标已落地（8+3+47 passed；行为门因现行准入已是近等价/子串而不设，避免死门）；**M3 foresight 最小闭环已落地**（迁移/生产/索引门/验证，8+34 passed）；**O2 实体坐标最小切片已落地**（SourceEntityAdapter，4 passed）；**O3 结果接地最小切片+校准/分组已落地**（fact_outcome，9 passed）；**M4 合并统计/复核读数已落地**（4+34 passed）；**M5 每源校准影子诊断已落地**（4 passed）；**O4 源条件化裁决最小切片已落地**（3 passed）；PHL/MIE 只 shadow/离线。
+> **当前状态（2026-12-13）**：P1-10 已拍板 **A**（`fuseRecallSources` 取代链级 `fuseRetrievalResults`，内层 `_rrf_fusion` 保留）；稳定性方案见 §3.2.1。P0 全闭；P1 计数/清单闭；P2 全补；**S1/S5/S6 已闭**；**S2 代码已实现且配对黄金集 A/B 已跑通**（`off / shadow / on`，30 条查询，3 次复跑；`off==shadow` 三次逐项不变 0.7667/0.6494/trap 3，`on` hit5 稳定 0.8000、MRR 0.6789、trap 3，meanTopOverlap 0.9810/meanKendallTau 0.9800；top10 口径 hit@10 0.8667→**1.0000**、MRR 0.6616→0.7047、条件 trap 4→4（raw 4→5 属召回增益副作用）；**默认仍 off，翻默认待人工拍板**）；**S4 窗口已实现**（3×100 错误率 >1% + p95 >50ms 绝对上限 + 连续错误阈值 3；2× legacy 配对基线已实现为诊断开关 `NEUROVA_RECALL_FUSION_BASELINE=1`（默认关，生产不双跑））；S7 未做。**M1/O1/M2/M3/M4/M5/O2/O3 已提交并推双远端（5800d54e5…8523e9144）**；**O1 掩码子集已落地**（`FactExclusion` 只读排除 + `proveGoal`/`explainGoal` 下沉 + 真库掩码基准：derivable exact 1.0、unrecoverable missing 1.0、leak 探针为真、只读 6→6、reliability 1.0；CQ `expected`/`accuracy` 未动）；M2 掩码重建探针 + 合并审计 + 召回指标已落地（8+3+47 passed；行为门因现行准入已是近等价/子串而不设，避免死门）；**M3 foresight 最小闭环已落地**（迁移/生产/索引门/验证，8+34 passed）；**O2 实体坐标最小切片已落地**（SourceEntityAdapter，4 passed）；**O3 结果接地最小切片+校准/分组已落地**（fact_outcome，9 passed）；**M4 合并统计/复核读数已落地**（4+34 passed）；**M5 每源校准影子诊断已落地**（4 passed）；**O4 源条件化裁决最小切片已落地**（3 passed）；**O5 离散码本离线探索已落地**（5 passed）；PHL/MIE 只 shadow/离线。
 
 ---
 
@@ -343,6 +343,8 @@ A 是结构简化，不是一次性切换。**编码顺序先红**：`test_recal
 **外部依据**：残差向量量化把连续 patch 变离散码（论文 §A.4）。本仓是“连续 embedding + 符号事实”两套；`pattern_crystallizer.py` 用关键词/Hebb 结晶；`evolution/pattern_miner.py` 挖的是**工具调用序列**，不是记忆序列；记忆侧没有共享离散原型层。
 
 **设计（探索）**：现有 embedding + k-means 建码本；记忆 episode→code，频繁 code 转移→模式，code 序列可审计；实体/关系 embedding→concept prototype，作为候选类/关系提交审批，不直接入本体。不训练新模型，不改现有检索；先离线评估码本稳定性/可解释性。码只是桥，不替代符号事实。
+
+**实施态（2026-12-13，离线探索）**：`discrete_codebook.py` 已落确定性 k-means（前 k 条初始化，无随机源）、`encodeVector/encodeSequence`、`codebookStability`（按位置一致率）、`codeTransitions`。**不接生产 embedding、不写本体**；concept prototype 审批链未做。
 
 ---
 
@@ -798,7 +800,7 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
 | O2 共享实体坐标 | 最小切片已落地：`SourceEntityAdapter`（`sourceType:sourceId` 显式键；同键标签漂移沿用原坐标；跨源同名共享既有坐标）+ 只读 `subjectKeyByExternalKey`；**企业源/记忆实体接线未做** | 7ca194ed4 | 红 `ModuleNotFoundError: source_entity_adapter` | 4 passed（适配器）+ fact store 回归 70 passed | 真库：同源同 ID 必合、标签漂移不新建、跨源同名共享、异名分建 | 生产池 +112（adapter 70 + knowledge_facts 42） |
 | O3 结果接地 | 最小切片 + 校准/分组已落地：`fact_outcome.py`（三态标签/特征无泄漏/时间切分/AUC·AP/校准分桶·ECE/按 source 分组）；`unevidenced` 单列报缺失率；**不写生产决策、不自动退休** | bc2279d00 + ce2879464 | 红 `ModuleNotFoundError: fact_outcome`；校准红 `ImportError: calibrationBins` | 9 passed（指标/标签/切分/无泄漏/校准/分组） | 真 `KnowledgeFactStore`：AUC 1.0/AP 1.0、ECE 0.2、校准 measured；按 source 分组同值；缺失率 0.25 | 生产池 +210（初版 132 + 校准/分组 78） |
 | O4 源条件化裁决 | 最小切片已落地：`SourceProfile` + `selectSourcePolicy`（全成员带画像且最高/次高信任差 ≥0.05 才自动；近平局 pending；无 profiles 旧路径不变）；`record(profiles=...)` 可选接入，生产调用未接 | 6617fc82a | 红 `ModuleNotFoundError: source_profile` | 3 passed（信任胜出/近平局/旧行为）+ conflict 回归 85 passed；1 预存顺序污染（HEAD 复现） | 真 `KnowledgeConflictJudge`：0.2 vs 0.9 → auto_resolved/source_trust；0.51 vs 0.50 → pending/manual | 生产池 +85/−3 |
-| O5 离散码本 | 待开工 | — | — | — | — | — |
+| O5 离散码本 | 最小切片已落地：`discrete_codebook.py`（确定性 k-means/encode/码本稳定性/code 转移）；纯离线探索，不接生产 embedding、不写本体 | ec94f9e20 | 红 `ModuleNotFoundError: discrete_codebook` | 5 passed（双簇/稳定/转移/k clamp/空输入） | 不适用（纯离线，本批不接生产链路） | 生产池 +106 |
 | 卫生项：计数单源/前端 | 待开工 | — | — | — | — | — |
 
 ---
@@ -916,7 +918,7 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
 - **复评维度**：同六维（事实核验/合并完整性/内部一致性/教义合规/可执行性/过度声明）。
 - **放行规则**：P0 未闭环 → 不进入编码；P1 有未决 → 先补文档/决策，不编码；P2 可延后但不得留错误事实。
 - **已知未闭环**：P1-10、P1-14（附录 C 逐文件清单）与 S1 shadow 副本/快照红灯均已闭环；当前未闭环是 **S7 硬退役**、**HTTP 多源融合验证**、**翻默认拍板**——它们不是文档待办，是后续实施卡。
-- **实施态（2026-12-13，P1-10=A）**：P0 全闭；P1 计数/清单闭；P2 全补；**S1/S5/S6 已闭**（S1 含 in-process live-verify + HTTP 单路 shadow 日志实测；HTTP 多源融合未验证）；**S2 代码已实现且配对黄金集 A/B 已跑通**（`off / shadow / on`，30 条×3 次复跑；`off==shadow` 三次不变，`on` hit5 0.8000、MRR 0.6789、trap 3；默认仍 off，翻默认待拍板）；**S4 窗口已实现**（3×100 错误率 >1% + p95 >50ms 绝对上限 + 连续错误阈值 3；2× legacy 配对基线已实现为诊断开关 `NEUROVA_RECALL_FUSION_BASELINE=1`（默认关，生产不双跑））；S7 未做。**M1/O1/M2/M3/M4/M5/O2/O3 已提交并推双远端（5800d54e5…8523e9144）**；**O1 掩码子集已落地**（`FactExclusion` 只读排除 + `proveGoal`/`explainGoal` 下沉 + 真库掩码基准：derivable exact 1.0、unrecoverable missing 1.0、leak 探针为真、只读 6→6、reliability 1.0；CQ `expected`/`accuracy` 未动）；M2 掩码重建探针 + 合并审计 + 召回指标已落地（8+3+47 passed；行为门因现行准入已是近等价/子串而不设，避免死门）；**M3 foresight 最小闭环已落地**（迁移/生产/索引门/验证，8+34 passed）；**O2 实体坐标最小切片已落地**（SourceEntityAdapter，4 passed）；**O3 结果接地最小切片+校准/分组已落地**（fact_outcome，9 passed）；**M4 合并统计/复核读数已落地**（4+34 passed）；**M5 每源校准影子诊断已落地**（4 passed）；**O4 源条件化裁决最小切片已落地**（3 passed）；PHL/MIE 只 shadow/离线。
+- **实施态（2026-12-13，P1-10=A）**：P0 全闭；P1 计数/清单闭；P2 全补；**S1/S5/S6 已闭**（S1 含 in-process live-verify + HTTP 单路 shadow 日志实测；HTTP 多源融合未验证）；**S2 代码已实现且配对黄金集 A/B 已跑通**（`off / shadow / on`，30 条×3 次复跑；`off==shadow` 三次不变，`on` hit5 0.8000、MRR 0.6789、trap 3；默认仍 off，翻默认待拍板）；**S4 窗口已实现**（3×100 错误率 >1% + p95 >50ms 绝对上限 + 连续错误阈值 3；2× legacy 配对基线已实现为诊断开关 `NEUROVA_RECALL_FUSION_BASELINE=1`（默认关，生产不双跑））；S7 未做。**M1/O1/M2/M3/M4/M5/O2/O3 已提交并推双远端（5800d54e5…8523e9144）**；**O1 掩码子集已落地**（`FactExclusion` 只读排除 + `proveGoal`/`explainGoal` 下沉 + 真库掩码基准：derivable exact 1.0、unrecoverable missing 1.0、leak 探针为真、只读 6→6、reliability 1.0；CQ `expected`/`accuracy` 未动）；M2 掩码重建探针 + 合并审计 + 召回指标已落地（8+3+47 passed；行为门因现行准入已是近等价/子串而不设，避免死门）；**M3 foresight 最小闭环已落地**（迁移/生产/索引门/验证，8+34 passed）；**O2 实体坐标最小切片已落地**（SourceEntityAdapter，4 passed）；**O3 结果接地最小切片+校准/分组已落地**（fact_outcome，9 passed）；**M4 合并统计/复核读数已落地**（4+34 passed）；**M5 每源校准影子诊断已落地**（4 passed）；**O4 源条件化裁决最小切片已落地**（3 passed）；**O5 离散码本离线探索已落地**（5 passed）；PHL/MIE 只 shadow/离线。
 
 ---
 
