@@ -101,7 +101,7 @@ mcp>=2.0.0
 # tests/unit/test_dev_path_and_runtime_dep_guards.py 的 TestCiTestRunnerAndFixtureDepsAreReal。
 pytest>=9.2.0
 pytest-asyncio>=0.21.0
-pytest-cov>=4.1.0
+pytest-cov>=7.1.0
 pytest-timeout>=2.3
 pyflakes>=4.1.0
 prometheus_client>=0.20
