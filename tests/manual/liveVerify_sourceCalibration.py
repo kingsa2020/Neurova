@@ -1,0 +1,69 @@
+# -*- coding: utf-8 -*-
+"""M5 live-verify：真事实库的采纳反馈上做每源校准影子诊断。
+
+真 `KnowledgeFactStore` + 真 `recordAdoption`；category 作来源分组，confidence
+作原始分。只报校准前后 ECE，不改融合层。
+"""
+from __future__ import annotations
+
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from neurova.benchmark.fact_outcome import labelOf  # noqa: E402
+from neurova.benchmark.source_calibration import (  # noqa: E402
+    applySourceCalibration,
+    calibrationReport,
+    fitSourceCalibration,
+)
+from neurova.knowledge.foundation.knowledge_facts import KnowledgeFactStore  # noqa: E402
+
+SEED = [
+    ("crm-1", "crm", 0.9, "success"),
+    ("crm-2", "crm", 0.9, "failure"),
+    ("erp-1", "erp", 0.1, "success"),
+    ("erp-2", "erp", 0.1, "success"),
+]
+
+
+def main() -> int:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        store = KnowledgeFactStore(str(Path(tmp) / "calibration.db"))
+        samples = []
+        for key, category, confidence, outcome in SEED:
+            subject = store.upsertSubject("default", key)
+            factId = store.upsertFact(
+                "default", subject, "calibration_predicate", key,
+                f"事实 {key}", confidence=confidence, category=category,
+            )
+            store.recordAdoption(factId, outcome)
+            row = store.fact(factId)
+            samples.append(
+                {
+                    "source": row["category"],
+                    "score": float(row["confidence"]),
+                    "label": labelOf(row),
+                }
+            )
+
+        model = fitSourceCalibration(samples, bins=5)
+        report = calibrationReport(samples, model)
+        print(f"model.globalRate={model['globalRate']}")
+        print(f"report={report}")
+        print(f"unknown@0.7={applySourceCalibration(model, 'new-source', 0.7)}")
+
+        assert report["sources"]["crm"]["rawEce"] == 0.4
+        assert report["sources"]["crm"]["calibratedEce"] == 0.0
+        assert applySourceCalibration(model, "erp", 0.1) == 1.0
+        assert applySourceCalibration(model, "new-source", 0.7) == 0.75
+        print("PASS: M5 每源校准影子诊断（真库/真采纳反馈/校准前后 ECE）")
+        store.close()
+        return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
