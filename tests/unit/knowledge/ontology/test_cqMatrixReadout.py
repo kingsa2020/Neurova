@@ -84,6 +84,57 @@ def test_probeStatusesMatchProductFace():
     # CQ-12 随 W2 转正（specs/2026-11-12 §4）：函数层登记/引擎/MCP/REST 四符号在册。
 
 
+def test_autoAccuracyMergesOnlyMeasuredCq(tmp_path):
+    """O1：自动 oracle 只覆盖 CQ-03，其余行保持 unevidenced。"""
+    from neurova.knowledge.foundation.knowledge_facts import KnowledgeFactStore
+    from neurova.knowledge.ontology.cq_matrix import cqTraceRowsWithAccuracy
+
+    class _Engine:
+        def __init__(self, subjectKey):
+            self._subjectKey = subjectKey
+
+        def transitiveClosure(self, agentId, predicate):
+            return [(self._subjectKey, "B")]
+
+    store = KnowledgeFactStore(str(tmp_path / "cq_auto.db"))
+    key = store.upsertSubject("default", "A")
+    store.upsertFact("default", key, "p", "B", "A p B")
+
+    rows = cqTraceRowsWithAccuracy(store, _Engine(key))
+
+    cq03 = next(row for row in rows if row["cqId"] == "CQ-03")
+    assert cq03["accuracyState"] == "measured"
+    assert cq03["accuracy"] == 1.0
+    assert all(
+        row["accuracyState"] == "unevidenced"
+        for row in rows if row["cqId"] != "CQ-03"
+    )
+    store.close()
+
+
+def testEndpointWithAccuracyMergesCq03(tmp_path, monkeypatch):
+    """端点显式 `with_accuracy=true` 时 CQ-03 转 measured；默认关不读全局库。"""
+    from neurova.api.endpoints.knowledge_observability import getCqMatrix
+    from neurova.knowledge.foundation.knowledge_facts import KnowledgeFactStore
+
+    store = KnowledgeFactStore(str(tmp_path / "cq_endpoint.db"))
+    key = store.upsertSubject("default", "A")
+    store.upsertFact("default", key, "p", "B", "A p B")
+    monkeypatch.setattr(
+        "neurova.knowledge.foundation.get_knowledge_fact_store", lambda: store
+    )
+
+    result = asyncio.run(
+        getCqMatrix({"role": "user", "tenant_id": "default"},
+                    with_accuracy=True, agent_id="default")
+    )
+
+    cq03 = next(row for row in result["data"]["items"] if row["cqId"] == "CQ-03")
+    assert cq03["accuracyState"] == "measured"
+    assert cq03["accuracy"] == 1.0
+    store.close()
+
+
 def test_accuracyFieldsDefaultUnevidenced():
     """O1：expected/accuracy/accuracy_state 字段存在；无期望答案时如实标 unevidenced。"""
     from neurova.knowledge.ontology.cq_matrix import cqTraceRows

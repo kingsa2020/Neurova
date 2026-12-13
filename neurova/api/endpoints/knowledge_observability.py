@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from neurova.api.auth import get_current_user_or_service
@@ -44,19 +44,51 @@ async def getDefaultOffReadings(
     return {"code": 0, "message": "success", "data": {"items": defaultOffReadings()}}
 
 
+def _cqRowsForReadout(*, with_accuracy: Any = False, agent_id: Any = "default"):
+    """CQ 名册；`with_accuracy=true` 时合并规则可推导 CQ 的自动 oracle 读数。
+
+    FastAPI 直接调用（测试）时 query 默认值是 `Query` 对象，不是 bool——
+    非 bool 一律按关闭处理，避免测试/内部调用误触全局事实库。
+    """
+    from neurova.knowledge.ontology.cq_matrix import (
+        cqTraceRows,
+        cqTraceRowsWithAccuracy,
+    )
+
+    if not isinstance(with_accuracy, bool) or not with_accuracy:
+        return cqTraceRows()
+    from neurova.knowledge.foundation import get_knowledge_fact_store
+    from neurova.knowledge.ontology.rule_engine import ForwardChainingEngine
+
+    store = get_knowledge_fact_store()
+    engine = ForwardChainingEngine(store)
+    agent = agent_id if isinstance(agent_id, str) else "default"
+    return cqTraceRowsWithAccuracy(store, engine, agentId=agent)
+
+
 @router.get("/ontology/cq-matrix")
 async def getCqMatrix(
     current_user: Dict[str, Any] = Depends(get_current_user_or_service),
+    with_accuracy: bool = Query(False),
+    agent_id: str = Query("default"),
 ):
     """CQ 追溯现值读数（登录可读）：元数据照 specs 票面，status 为探针现值。
 
     与 default-off 不同门：能力现值不是服务器配置面（探针只查产品面符号，
     不读任何开关），本体的 CQ 目录对全部登录使用者可见——知识使用者/审计员
     也是票面里的角色。名册与探针在 `neurova/knowledge/ontology/cq_matrix.py`。
+    `with_accuracy=true` 时对规则可推导子集跑独立 oracle；默认关，避免每次
+    页面加载都读全局事实库。
     """
-    from neurova.knowledge.ontology.cq_matrix import cqTraceRows
-
-    return {"code": 0, "message": "success", "data": {"items": cqTraceRows()}}
+    return {
+        "code": 0,
+        "message": "success",
+        "data": {
+            "items": _cqRowsForReadout(
+                with_accuracy=with_accuracy, agent_id=agent_id
+            )
+        },
+    }
 
 
 @router.get("/ontology/readiness")

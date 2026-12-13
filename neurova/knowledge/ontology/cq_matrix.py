@@ -433,6 +433,29 @@ CQ_TRACE_ROWS: tuple = (
 )
 
 
+def cqTraceRowsWithAccuracy(
+    store: Any, engine: Any, *, agentId: str = "default"
+) -> List[Dict[str, Any]]:
+    """在名册上合并规则可推导 CQ 的自动 accuracy（独立 oracle 对拍）。
+
+    只有注册了 oracle 的 CQ 会从 `unevidenced` 转 `measured`；其余保持原状。
+    """
+    from neurova.benchmark.cq_accuracy import evaluateCqAccuracy
+
+    reports = {
+        item["cqId"]: item
+        for item in evaluateCqAccuracy(store, engine, agentId=agentId)
+    }
+    rows = cqTraceRows()
+    for row in rows:
+        report = reports.get(row["cqId"])
+        if report is None:
+            continue
+        row["accuracy"] = report["accuracy"]
+        row["accuracyState"] = report["accuracyState"]
+    return rows
+
+
 def cqTraceRows() -> List[Dict[str, Any]]:
     """一次答完：元数据照 specs、status 为探针现值、accuracy 三态如实报。"""
     rows: List[Dict[str, Any]] = []
