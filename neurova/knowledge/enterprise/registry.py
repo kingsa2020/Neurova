@@ -377,7 +377,9 @@ class EnterpriseIngestor:
                 for slot in _TEMPLATE_SLOT.findall(externalKeyTemplate):
                     filled = filled.replace("{%s}" % slot, str(row.get(slot, "")))
                 if filled:
-                    externalKey = "%s:%s" % (sourceId, filled) if sourceId else filled
+                    from ..foundation.source_entity_adapter import sourceEntityKey
+
+                    externalKey = sourceEntityKey(sourceId, filled)
             qualifier = dict(mapped.get("qualifier") or {})
             # O4：显式声明 trust 的源把画像随事实落库；未声明不写，旧冲突路径零漂移。
             if "trust" in descriptor:

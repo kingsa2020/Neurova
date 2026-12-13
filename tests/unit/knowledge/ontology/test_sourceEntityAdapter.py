@@ -5,7 +5,10 @@ from __future__ import annotations
 import pytest
 
 from neurova.knowledge.foundation.knowledge_facts import KnowledgeFactStore
-from neurova.knowledge.foundation.source_entity_adapter import SourceEntityAdapter
+from neurova.knowledge.foundation.source_entity_adapter import (
+    SourceEntityAdapter,
+    sourceEntityKey,
+)
 
 
 @pytest.fixture
@@ -17,6 +20,14 @@ def store(tmp_path):
 
 def _adapter(store, sourceType="crm"):
     return SourceEntityAdapter(store=store, sourceType=sourceType)
+
+
+def testSourceEntityKeyIsSingleConstruction():
+    assert sourceEntityKey("crm", "u1") == "crm:u1"
+    with pytest.raises(ValueError):
+        sourceEntityKey("", "u1")
+    with pytest.raises(ValueError):
+        sourceEntityKey("crm", "")
 
 
 def testSameSourceIdResolvesSameSubject(store):

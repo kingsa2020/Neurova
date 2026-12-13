@@ -15,6 +15,15 @@ from typing import Any, List, Optional
 _EXTERNAL_KEY_TAKEN_MARK = "已持有不同 external_key"
 
 
+def sourceEntityKey(sourceScope: str, entityId: str) -> str:
+    """外部身份键的唯一构造点：`scope:entity`；空段显式拒绝。"""
+    scope = str(sourceScope or "").strip()
+    entity = str(entityId or "").strip()
+    if not scope or not entity:
+        raise ValueError("sourceScope/entityId 不能为空")
+    return f"{scope}:{entity}"
+
+
 @dataclass(frozen=True)
 class SourceEntityAdapter:
     """把一个外部源的实体标识映射到本体的唯一主体坐标。"""
@@ -25,11 +34,7 @@ class SourceEntityAdapter:
     agentId: str = "default"
 
     def sourceKey(self, sourceId: str) -> str:
-        source = str(sourceId or "").strip()
-        kind = str(self.sourceType or "").strip()
-        if not kind or not source:
-            raise ValueError("sourceType/sourceId 不能为空")
-        return f"{kind}:{source}"
+        return sourceEntityKey(self.sourceType, sourceId)
 
     def resolve(
         self,
