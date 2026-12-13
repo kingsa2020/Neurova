@@ -202,6 +202,9 @@ class MemoryRetrievalChain:
         print(f"结果数量: {len(result.memories)}")
     """
 
+    #: S4：连续错误阈值；达到即熔断到 legacy（本实例生命周期内）。
+    FUSION_CIRCUIT_THRESHOLD = 3
+
     def __init__(self):
         """初始化 MemoryRetrievalChain"""
         self._retrievers: List[Retriever] = []
@@ -221,6 +224,14 @@ class MemoryRetrievalChain:
             "_success_quality_count": 0,
         }
         self._stats_lock = threading.Lock()  # C-4: 统计更新加锁
+        #: S1 shadow 观测面：只记录新融合秩与旧 top，不改返回结果。
+        self.lastShadow: Dict[str, Any] = {}
+        #: S4 熔断状态：连续错误达到阈值后，本实例回退 legacy。
+        self._fusionErrorStreak = 0
+        self._fusionCircuitOpen = False
+        from neurova.agent.recall_coordinate import FusionWindow
+
+        self._fusionWindow = FusionWindow()
 
         logger.debug("MemoryRetrievalChain initialized")
 
@@ -282,6 +293,7 @@ class MemoryRetrievalChain:
         """
         with self._stats_lock:
             self._statistics["total_retrievals"] += 1
+        self.lastShadow = {}
 
         logger.info("Starting retrieval: query='%s...', strategy=%s", context.query[:50], context.strategy.value)
 
@@ -368,6 +380,61 @@ class MemoryRetrievalChain:
     # 内部方法
     # ================================================================
 
+    def _recordShadow(
+        self,
+        result: RetrievalResult,
+        validResults: List[RetrievalResult],
+        context: RetrievalContext,
+    ) -> None:
+        """S1：在副本上算新融合，只记录，不改 `result`。"""
+        from neurova.agent.recall_coordinate import (
+            memoryKey,
+            fusionMode,
+            shadowFusionEnabled,
+            fuseRecallSources,
+        )
+
+        if fusionMode() == "on":
+            legacyTop = [memoryKey(row) for row in result.memories[: context.limit]]
+            if not self.lastShadow:
+                self.lastShadow = {
+                    "fusion_mode": "on",
+                    "fusion_state": "legacy_single",
+                }
+            self.lastShadow["legacyTop"] = legacyTop
+            return
+
+        if not shadowFusionEnabled() or not validResults:
+            return
+        try:
+            shadow = fuseRecallSources(validResults, limit=context.limit)
+        except Exception as exc:  # noqa: BLE001 - shadow 是观测面，失败不阻断检索
+            self.lastShadow = {"error": f"{type(exc).__name__}: {exc}"}
+            logger.warning("[retrieval-shadow] shadow_error=%s", self.lastShadow["error"])
+            return
+        divergence = shadow.get("divergence", {}) or {}
+        shadowTop = [memoryKey(row) for row in shadow.get("shadow", [])]
+        self.lastShadow = {
+            "legacyTop": [memoryKey(row) for row in result.memories[: context.limit]],
+            "shadowTop": shadowTop,
+            "candidateCount": shadow.get("candidateCount", 0),
+            "routes": shadow.get("routes", []),
+            "topOverlap": divergence.get("topOverlap"),
+            "kendallTau": divergence.get("kendallTau"),
+            "fusion_state": "ok" if shadowTop else "fallback_unevidenced",
+            "divergence": divergence,
+        }
+        logger.info(
+            "[retrieval-shadow] legacy=%s shadow=%s candidates=%s routes=%s "
+            "topOverlap=%s kendallTau=%s",
+            self.lastShadow["legacyTop"],
+            self.lastShadow["shadowTop"],
+            self.lastShadow["candidateCount"],
+            self.lastShadow["routes"],
+            self.lastShadow.get("topOverlap"),
+            self.lastShadow.get("kendallTau"),
+        )
+
     async def _retrieve_chain(self, context: RetrievalContext) -> RetrievalResult:
         """
         责任链检索：按优先级尝试，第一个成功即返回。
@@ -377,6 +444,10 @@ class MemoryRetrievalChain:
         """
         primary_result: Optional[RetrievalResult] = None
         supplement_result: Optional[RetrievalResult] = None
+        accepted_results: List[RetrievalResult] = []
+        from neurova.agent.recall_coordinate import fusionMode
+
+        mode = fusionMode()
         for retriever in self._retrievers:
             try:
                 logger.debug("Trying retriever: %s", retriever.name)
@@ -423,6 +494,7 @@ class MemoryRetrievalChain:
                         pass
 
                 if result.memories and result.quality >= context.min_quality:
+                    accepted_results.append(result)
                     # 知识库检索器作为补充源：即使主检索命中，也保留知识结果
                     # 并继续执行（不提前返回），最终合并知识条目到主结果
                     if retriever.name == "KnowledgeRetriever":
@@ -435,7 +507,10 @@ class MemoryRetrievalChain:
                             primary_result = result
                         # 非知识检索器命中即视为主源完成，但让知识检索器仍有机会执行
                         # 知识检索器优先级 25，位于 Cache(30) 之前
-                        if not any(r.name == "KnowledgeRetriever" for r in self._retrievers):
+                        if mode != "on" and not any(
+                            r.name == "KnowledgeRetriever" for r in self._retrievers
+                        ):
+                            self._recordShadow(result, accepted_results, context)
                             return result
                 else:
                     logger.debug("Retriever %s returned insufficient results", retriever.name)
@@ -448,6 +523,128 @@ class MemoryRetrievalChain:
                     except Exception:  # noqa: BLE001
                         pass
                 continue
+
+        if mode == "on" and len(accepted_results) > 1:
+            from neurova.agent.recall_coordinate import (
+                memoryKey,
+                fuseRecallSources,
+                pairBaselineEnabled,
+            )
+
+            if self._fusionWindow.shouldTrip():
+                self._fusionCircuitOpen = True
+            if self._fusionCircuitOpen:
+                self.lastShadow = {
+                    "fusion_mode": "on",
+                    "fusion_state": "fallback_circuit_open",
+                    "fusionWindow": self._fusionWindow.readout(),
+                }
+                logger.warning(
+                    "[retrieval-shadow] on_fallback=circuit_open window=%s",
+                    self.lastShadow["fusionWindow"],
+                )
+            else:
+                started = time.monotonic()
+                try:
+                    fused = fuseRecallSources(accepted_results, limit=context.limit)
+                except Exception as exc:  # noqa: BLE001 - 熔断降级，不阻断检索
+                    elapsedMs = (time.monotonic() - started) * 1000.0
+                    self._fusionWindow.record(False, elapsedMs)
+                    self._fusionErrorStreak += 1
+                    if self._fusionErrorStreak >= self.FUSION_CIRCUIT_THRESHOLD:
+                        self._fusionCircuitOpen = True
+                    self.lastShadow = {
+                        "fusion_mode": "on",
+                        "fusion_state": "fallback_error",
+                        "error": f"{type(exc).__name__}: {exc}",
+                        "errorStreak": self._fusionErrorStreak,
+                        "fusionWindow": self._fusionWindow.readout(),
+                    }
+                    logger.warning(
+                        "[retrieval-shadow] on_fallback=error error=%s streak=%s",
+                        self.lastShadow["error"],
+                        self._fusionErrorStreak,
+                    )
+                else:
+                    elapsedMs = (time.monotonic() - started) * 1000.0
+                    if pairBaselineEnabled():
+                        from neurova.agent.retrieval_fusion import fuseRetrievalResults
+
+                        baselineStarted = time.monotonic()
+                        try:
+                            fuseRetrievalResults(accepted_results, limit=context.limit)
+                        except Exception as exc:  # noqa: BLE001 - 诊断基线失败不阻断检索
+                            logger.warning(
+                                "[retrieval-shadow] pair_baseline_error=%s",
+                                f"{type(exc).__name__}: {exc}",
+                            )
+                        else:
+                            baselineMs = (time.monotonic() - baselineStarted) * 1000.0
+                            self._fusionWindow.recordPair(elapsedMs, baselineMs)
+                    self._fusionWindow.record(True, elapsedMs)
+                    if self._fusionWindow.shouldTrip():
+                        self._fusionCircuitOpen = True
+                    self._fusionErrorStreak = 0
+                    shadow_rows = list(fused.get("shadow") or [])
+                    if shadow_rows:
+                        best = max(accepted_results, key=lambda r: r.quality)
+                        fused_result = RetrievalResult(
+                            memories=shadow_rows,
+                            source="recall_fusion_v2",
+                            quality=best.quality,
+                            quality_level=best.quality_level,
+                            retrieval_time=max(
+                                r.retrieval_time for r in accepted_results
+                            ),
+                            metadata={
+                                "recall_fusion": {
+                                    "routes": fused.get("routes", []),
+                                    "candidateCount": fused.get("candidateCount", 0),
+                                    "shadowTop": [
+                                        memoryKey(row) for row in shadow_rows
+                                    ],
+                                }
+                            },
+                        )
+                        divergence = fused.get("divergence", {}) or {}
+                        self.lastShadow = {
+                            "fusion_mode": "on",
+                            "fusion_state": "ok",
+                            "shadowTop": [
+                                memoryKey(row) for row in shadow_rows
+                            ],
+                            "candidateCount": fused.get("candidateCount", 0),
+                            "routes": fused.get("routes", []),
+                            "topOverlap": divergence.get("topOverlap"),
+                            "kendallTau": divergence.get("kendallTau"),
+                            "divergence": divergence,
+                            "fusionWindow": self._fusionWindow.readout(),
+                        }
+                        logger.info(
+                            "[retrieval-shadow] on top=%s candidates=%s routes=%s "
+                            "topOverlap=%s kendallTau=%s",
+                            self.lastShadow["shadowTop"],
+                            self.lastShadow["candidateCount"],
+                            self.lastShadow["routes"],
+                            self.lastShadow.get("topOverlap"),
+                            self.lastShadow.get("kendallTau"),
+                        )
+                        return fused_result
+                    divergence = fused.get("divergence", {}) or {}
+                    self.lastShadow = {
+                        "fusion_mode": "on",
+                        "fusion_state": "fallback_unevidenced",
+                        "shadowTop": [],
+                        "candidateCount": fused.get("candidateCount", 0),
+                        "routes": fused.get("routes", []),
+                        "divergence": divergence,
+                        "fusionWindow": self._fusionWindow.readout(),
+                    }
+                    logger.info(
+                        "[retrieval-shadow] on_fallback=unevidenced candidates=%s routes=%s",
+                        self.lastShadow["candidateCount"],
+                        self.lastShadow["routes"],
+                    )
 
         # 合并：主检索结果 + 知识库补充结果（知识命中时追加，保证知识可用）
         if primary_result is not None and supplement_result is not None:
@@ -472,7 +669,7 @@ class MemoryRetrievalChain:
             supplementAmbiguity = (supplement_result.metadata or {}).get("ambiguity")
             if supplementAmbiguity:
                 mergedMetadata["ambiguity"] = supplementAmbiguity
-            return RetrievalResult(
+            merged = RetrievalResult(
                 memories=merged_memories,
                 source=f"{primary_result.source}+KnowledgeRetriever",
                 quality=primary_result.quality,
@@ -480,13 +677,17 @@ class MemoryRetrievalChain:
                 retrieval_time=primary_result.retrieval_time,
                 metadata=mergedMetadata,
             )
+            self._recordShadow(merged, accepted_results, context)
+            return merged
 
         # 知识独立命中（主源未命中）
         if supplement_result is not None:
+            self._recordShadow(supplement_result, accepted_results, context)
             return supplement_result
 
         # 主源命中（无知识补充）
         if primary_result is not None:
+            self._recordShadow(primary_result, accepted_results, context)
             return primary_result
 
         # 所有检索器都失败，返回空结果
@@ -550,7 +751,7 @@ class MemoryRetrievalChain:
             )
             if fused:
                 best = max(valid_results, key=lambda r: r.quality)
-                return RetrievalResult(
+                fused_result = RetrievalResult(
                     memories=fused,
                     source="rrf_fusion",
                     quality=best.quality,
@@ -559,11 +760,14 @@ class MemoryRetrievalChain:
                     metadata={"retrieval_fusion": fusionMeta,
                               "retriever_type": "rrf_fusion"},
                 )
+                self._recordShadow(fused_result, valid_results, context)
+                return fused_result
 
         # 选择质量最高的结果（legacy 默认）
         best_result = max(valid_results, key=lambda r: r.quality)
         best_result.retrieval_time = time.monotonic() - start_time
 
+        self._recordShadow(best_result, valid_results, context)
         return best_result
 
     async def _retrieve_best(self, context: RetrievalContext) -> RetrievalResult:
