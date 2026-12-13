@@ -12,6 +12,7 @@ from neurova.benchmark.fact_outcome import (
     evaluateOutcomePrediction,
     extractFeatures,
     labelOf,
+    reviewCandidates,
     timeSplit,
 )
 
@@ -54,6 +55,22 @@ def testEvaluateBySourceGroupsReports():
     assert grouped["crm"]["sampleCount"] == 2
     assert grouped["erp"]["sampleCount"] == 1
     assert grouped["crm"]["auc"] == 1.0
+
+
+def testReviewCandidatesOnlyLowGroundingFacts():
+    facts = [
+        {"fact_id": "ok", "adoption_outcome": "success", "confidence": 0.9},
+        {"fact_id": "bad", "adoption_outcome": "failure", "confidence": 0.2},
+        {"fact_id": "blind", "adoption_outcome": "unevidenced", "confidence": 0.1},
+        {"fact_id": "blindHigh", "adoption_outcome": "unevidenced", "confidence": 0.9},
+        {"fact_id": "badHigh", "adoption_outcome": "failure", "confidence": 0.8},
+    ]
+
+    candidates = reviewCandidates(facts, lambda row: row["confidence"])
+
+    assert [item["factId"] for item in candidates] == ["blind", "bad", "badHigh"]
+    assert candidates[0]["reasons"] == ["unevidenced_low_score"]
+    assert candidates[1]["reasons"] == ["adoption_failure"]
 
 
 def testLabelOfThreeState():

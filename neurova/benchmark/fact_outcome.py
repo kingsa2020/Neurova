@@ -194,6 +194,39 @@ def evaluateOutcomeBySource(
     }
 
 
+def reviewCandidates(
+    facts: Sequence[Mapping[str, Any]],
+    scoreFn: Callable[[Mapping[str, Any]], float],
+    *,
+    threshold: float = 0.5,
+) -> List[Dict[str, Any]]:
+    """低接地事实的人工复核候选（只读；不自动删/退休）。
+
+    - `failure`：实际采纳失败，全部进候选；
+    - `unevidenced` 且预测成功率 < threshold：没测过又低分，进候选；
+    - `success` 与高分 `unevidenced` 不进。
+    """
+    candidates: List[Dict[str, Any]] = []
+    for fact in facts:
+        label = labelOf(fact)
+        score = float(scoreFn(fact))
+        reasons: List[str] = []
+        if label == FAILURE:
+            reasons.append("adoption_failure")
+        elif label == UNEVIDENCED and score < float(threshold):
+            reasons.append("unevidenced_low_score")
+        if reasons:
+            candidates.append(
+                {
+                    "factId": str(fact.get("fact_id") or ""),
+                    "label": label,
+                    "score": round(score, 4),
+                    "reasons": reasons,
+                }
+            )
+    return sorted(candidates, key=lambda item: (item["score"], item["factId"]))
+
+
 def timeSplit(
     rows: Sequence[Mapping[str, Any]], *, cutoff: str
 ) -> Tuple[List[Mapping[str, Any]], List[Mapping[str, Any]]]:

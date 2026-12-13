@@ -19,6 +19,7 @@ from neurova.benchmark.fact_outcome import (  # noqa: E402
     evaluateOutcomePrediction,
     extractFeatures,
     labelOf,
+    reviewCandidates,
     timeSplit,
 )
 from neurova.knowledge.foundation.knowledge_facts import KnowledgeFactStore  # noqa: E402
@@ -61,6 +62,13 @@ def main() -> int:
         print(f"labels: {[labelOf(row) for row in rows]}")
         print(f"report: {report}")
         print(f"bySource: {evaluateOutcomeBySource(samples, lambda features: features["confidence"])}")
+        candidates = reviewCandidates(
+            rows, lambda row: float(row.get("confidence") or 0.0)
+        )
+        print(
+            "reviewCandidates: "
+            f"{[(item['label'], item['score'], item['reasons']) for item in candidates]}"
+        )
 
         assert len(train) == 2 and len(test) == 4
         assert report["missingLabelRate"] == 1 / 4
@@ -69,6 +77,8 @@ def main() -> int:
         assert report["averagePrecision"] == 1.0
         assert report["calibration_state"] == "measured"
         assert report["expectedCalibrationError"] is not None
+        assert len(candidates) == 2
+        assert all(item["reasons"] == ["adoption_failure"] for item in candidates)
         print("PASS: O3 结果接地离线预测（真库/真回写/时间切分/unevidenced 单列）")
         store.close()
         return 0
