@@ -104,7 +104,7 @@ pytest-asyncio>=0.21.0
 pytest-cov>=4.1.0
 pytest-timeout>=2.3
 pyflakes>=4.1.0
-prometheus_client>=0.20
+prometheus_client>=0.26.0
 
 # 文档出件（write_pdf：中间树 → PDF）——`neurova/document_pdf.py:335` 是唯一 import 处。
 # 受保护子集里 tests/unit/document/test_document_pdf.py 与 tests/unit/tools/test_write_pdf.py
