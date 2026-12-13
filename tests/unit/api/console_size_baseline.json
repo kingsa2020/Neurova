@@ -71,6 +71,13 @@
       "description": "review/steer/stop/resume 四路由体迁入 console_chat_controls.py（门面只留签名与文档，helper/常量经 console 门面惰性读取）；实测 1050→926 行，路由装饰器 26 不变。",
       "console_lines": 926,
       "router_decorators": 26
+    },
+    {
+      "phase": "Phase 10 推送 WS 通道迁出",
+      "date": "2026-12-13",
+      "description": "websocket_console 路由体迁入 console_ws.py（门面只留签名与文档，_manager/属主门经 console 门面惰性读取；WS 属主门判据扫描面随迁）；实测 926→865 行，路由装饰器 26 不变。",
+      "console_lines": 865,
+      "router_decorators": 26
     }
   ]
 }

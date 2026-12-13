@@ -141,8 +141,11 @@ def test_console_ws_chat_leg_wires_the_gate():
     import inspect
 
     from neurova.api.endpoints import console as console_mod
+    from neurova.api.endpoints import console_ws as ws_mod
 
-    src = inspect.getsource(console_mod.websocket_console)
+    assert "runConsoleWs" in inspect.getsource(console_mod.websocket_console), (
+        "门面路由应委托 console_ws.runConsoleWs")
+    src = inspect.getsource(ws_mod.runConsoleWs)
     assert "_agentAccessible" in src, "WS 腿 chat 分支必须过属主门"
 
 

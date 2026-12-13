@@ -1,0 +1,94 @@
+# -*- coding: utf-8 -*-
+"""console 推送 WS 通道（批次 5 Phase 10：`websocket_console` 路由体迁出）。
+
+迁出 `/ws/{client_id}` 的鉴权、连接登记、ping/chat/ack 消息循环与 finally
+清理。路由装饰器仍在 `console.py`（薄包装），门面再导出保持直接调用与
+测试 patch 缝不破；`_manager`/`get_agent_instance`/`defaultAgentId`/
+`_agentAccessible`/`_establishRequestOwner` 经 `console` 模块惰性读取。
+"""
+
+from __future__ import annotations
+
+import time
+import uuid
+
+from fastapi import WebSocketDisconnect
+
+from neurova.core.logger import get_logger
+
+logger = get_logger(__name__)
+
+
+async def runConsoleWs(websocket, client_id: str, token: str = ""):
+    from neurova.api.endpoints import console as consoleModule
+
+    """WebSocket 连接，支持推送消息和双向通信。
+
+    根因修复 2026-09-07：原实现直接 accept 无鉴权，未认证者可驱动 agent.chat。
+    现要求 query ?token=<JWT>（或 Authorization: Bearer 头），校验失败关闭 4401。
+
+    BUG AUDIT S-17 残余:
+    - 连接键由服务端派生 f"{user}:{uuid4().hex[:8]}" —— 路径参数仅保留路由
+      形状（前端兼容），不作为身份；否则客户端可指定他人 client_id 冒用条目。
+    - try/finally 收口清理 —— 原仅 except WebSocketDisconnect，其他异常
+      （如 receive_json 解析失败）时条目永久滞留 consoleModule._manager。
+    """
+    from neurova.api.auth import verify_access_token
+
+    payload = verify_access_token(token) if token else None
+    if not payload:
+        await websocket.close(code=4401)
+        return
+    # 同一条请求边界口径（§6-153 扫出的第二个命中点）：这条面也跑回合，身份却只停在
+    # `conn_id` 的字符串里——不建立请求级属主，usage 就记 `"anonymous"`、按日配额不判、
+    # `agent.chat` 之后落盘的会话也是空属主（对全员可见）。取数走 `_user_identity`
+    # 那份单点，不在这里另推一遍 `sub` 的口径。
+    from neurova.api.auth import _user_identity
+
+    wsIdentity = _user_identity(payload)
+    user_id = str(wsIdentity.get("user_id") or "")
+    wsRole = str(wsIdentity.get("role") or "user")
+    consoleModule._establishRequestOwner(user_id)
+    conn_id = f"{payload.get('sub', 'unknown')}:{uuid.uuid4().hex[:8]}"
+    await consoleModule._manager.connect(websocket, conn_id)
+    try:
+        while True:
+            data = await websocket.receive_json()
+            msg_type = data.get("type", "message")
+
+            if msg_type == "ping":
+                await websocket.send_json({"type": "pong", "timestamp": time.time()})
+            elif msg_type == "chat":
+                message = data.get("message", "")
+                ws_session_id = data.get("session_id") or str(uuid.uuid4())
+                try:
+                    agent = consoleModule.get_agent_instance()
+                    # P1-1：WS 腿固定吃"当前默认 agent"，而默认位可被 /agent/{id}/switch
+                    # 改到他人私有 agent（P1-2 越权链）。无主/他人 agent 对非 admin 一律
+                    # 拒——判据与 HTTP 聊天面同源，不再把无主默认 agent 供任意用户对话。
+                    if agent is not None and not consoleModule._agentAccessible(consoleModule.defaultAgentId(), user_id, wsRole):
+                        await websocket.send_json(
+                            {"type": "error", "message": "无权使用该智能体（仅属主或管理员）"}
+                        )
+                        continue
+                    # Bug V2-4 修复:不强制传 metadata={"history": []}。
+                    # 原代码强制空历史,LLM 缺对话上下文,工具参数指代不清。
+                    # 现在不传 metadata,让 agent.chat() 自行从 session 恢复历史。
+                    reply = await agent.chat(
+                        message,
+                        session_id=ws_session_id,
+                    ) if agent else f"Echo: {message}"
+                except Exception as e:
+                    # 批 F2：agent 故障必须以 error 帧出去——吞成 Echo 与
+                    # HTTP 面 2026-09-07 根治的是同一个病（WS 腿漏网）
+                    await websocket.send_json(
+                        {"type": "error", "message": f"chat failed: {e}"}
+                    )
+                    continue
+                await websocket.send_json({"type": "chat_reply", "content": reply})
+            else:
+                await websocket.send_json({"type": "ack", "data": data})
+    except WebSocketDisconnect:
+        pass
+    finally:
+        consoleModule._manager.disconnect(conn_id)
