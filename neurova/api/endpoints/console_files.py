@@ -5,6 +5,7 @@
 修前共享目录全可见可删，任何登录用户可动他人附件。
 """
 import re
+import typing
 from typing import Any, Dict
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
@@ -110,3 +111,34 @@ async def delete_console_upload(
         raise HTTPException(status_code=404, detail="File not found")
     path.unlink()
     return {"code": 0, "message": "File deleted"}
+
+
+def resolveAttachments(file_ids, userId: str) -> typing.List[dict]:
+    """解析前端携带的 file_ids 为附件元数据列表（仅属主可见）。
+
+    R-3 修复: 按 id 从 files_api 存储读取元数据；无效/非属主 id 跳过，
+    不中断整轮对话。结果可 JSON 序列化（metadata 落盘经 _json_safe）。
+    实现自 console.py 迁出（Phase 11）；门面以 `attach_files` 再导出。
+    """
+    if not file_ids:
+        return []
+    try:
+        from neurova.api.endpoints import files_api
+    except Exception:  # noqa: BLE001 - 依赖缺失时降级为空附件列表
+        return []
+    attachments: typing.List[dict] = []
+    for fid in file_ids:
+        info = files_api.get_attachment_info(fid, userId)
+        if not info:
+            continue
+        attachments.append(
+            {
+                "file_id": info.get("file_id", ""),
+                "filename": info.get("filename", ""),
+                "file_type": info.get("file_type", "file"),
+                "mime_type": info.get("mime_type", ""),
+                "size": info.get("size", 0),
+                "path": info.get("path", ""),
+            }
+        )
+    return attachments

@@ -78,6 +78,13 @@
       "description": "websocket_console 路由体迁入 console_ws.py（门面只留签名与文档，_manager/属主门经 console 门面惰性读取；WS 属主门判据扫描面随迁）；实测 926→865 行，路由装饰器 26 不变。",
       "console_lines": 865,
       "router_decorators": 26
+    },
+    {
+      "phase": "Phase 11 附件解析/推送消息迁出",
+      "date": "2026-12-13",
+      "description": "attach_files→console_files.resolveAttachments（别名再导出），push 两路由体→console_ws.listPushMessages/postPushMessage；实测 865→826 行，路由装饰器 26 不变。",
+      "console_lines": 826,
+      "router_decorators": 26
     }
   ]
 }

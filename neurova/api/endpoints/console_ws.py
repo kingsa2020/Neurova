@@ -92,3 +92,32 @@ async def runConsoleWs(websocket, client_id: str, token: str = ""):
         pass
     finally:
         consoleModule._manager.disconnect(conn_id)
+
+
+async def listPushMessages(request, since: float, current_user):
+    """获取推送消息（轮询方式）——实现自 console.py 迁出（Phase 11）。"""
+    from neurova.api.endpoints import console as consoleModule
+
+    user_id = consoleModule._get_user_id(request, current_user)
+    messages = consoleModule._manager.get_messages(user_id, since)
+    return {
+        "code": 0,
+        "message": "success",
+        "data": {"messages": messages, "total": len(messages)},
+    }
+
+
+async def postPushMessage(body, request, current_user):
+    """发送推送消息（管理员广播）——实现自 console.py 迁出（Phase 11）。"""
+    from neurova.api.endpoints import console as consoleModule
+
+    user_id = consoleModule._get_user_id(request, current_user)
+    message = {
+        "type": "push",
+        "content": body.get("content", ""),
+        "sender": user_id,
+        "timestamp": time.time(),
+    }
+    await consoleModule._manager.broadcast(message)
+    consoleModule._manager.store_message(user_id, message)
+    return {"code": 0, "message": "Push sent"}

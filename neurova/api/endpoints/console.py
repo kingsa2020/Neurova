@@ -120,6 +120,8 @@ from neurova.api.endpoints.console_chat_controls import (  # noqa: F401
 )
 # 推送 WS 实现已迁出（批次 5 Phase 10）；同上，门面只留签名与文档。
 from neurova.api.endpoints.console_ws import (  # noqa: F401
+    listPushMessages,
+    postPushMessage,
     runConsoleWs,
 )
 
@@ -286,36 +288,6 @@ class ChatRequest(BaseModel):
     replay_from: typing.Optional[int] = None
     # 构建会话：本回合由 BuildSession 发起时携带；工具门禁据此做就绪检查
     build_session_id: typing.Optional[str] = None
-
-
-def attach_files(file_ids: typing.Optional[typing.List[str]], user_id: str) -> typing.List[dict]:
-    """解析前端携带的 file_ids 为附件元数据列表（仅属主可见）。
-
-    R-3 修复: 按 id 从 files_api 存储读取元数据；无效/非属主 id 跳过，
-    不中断整轮对话。结果可 JSON 序列化（metadata 落盘经 _json_safe）。
-    """
-    if not file_ids:
-        return []
-    try:
-        from neurova.api.endpoints import files_api
-    except Exception:  # noqa: BLE001 - 依赖缺失时降级为空附件列表
-        return []
-    attachments: typing.List[dict] = []
-    for fid in file_ids:
-        info = files_api.get_attachment_info(fid, user_id)
-        if not info:
-            continue
-        attachments.append(
-            {
-                "file_id": info.get("file_id", ""),
-                "filename": info.get("filename", ""),
-                "file_type": info.get("file_type", "file"),
-                "mime_type": info.get("mime_type", ""),
-                "size": info.get("size", 0),
-                "path": info.get("path", ""),
-            }
-        )
-    return attachments
 
 
 # 真流式：发射器队列的结束哨兵
@@ -793,6 +765,9 @@ async def get_feedback_stats(
 from .console_files import (  # noqa: E402
     router as _files_router,
     post_console_upload, list_console_uploads, get_console_upload, delete_console_upload,
+    # 附件解析已迁 console_files（Phase 11）；别名再导出保持 `console.attach_files`
+    # 的直接调用与聊天实现经门面读取的路径不破。
+    resolveAttachments as attach_files,
 )
 
 router.include_router(_files_router)
@@ -828,10 +803,8 @@ async def get_push_messages(
     since: float = 0,
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    """获取推送消息（轮询方式）"""
-    user_id = _get_user_id(request, current_user)
-    messages = _manager.get_messages(user_id, since)
-    return {"code": 0, "message": "success", "data": {"messages": messages, "total": len(messages)}}
+    """获取推送消息（轮询方式；实现已迁 console_ws）。"""
+    return await listPushMessages(request, since, current_user)
 
 
 @router.post("/push/message")
@@ -840,20 +813,8 @@ async def post_push_message(
     request: Request,
     current_user: Dict[str, Any] = Depends(require_admin()),
 ):
-    """发送推送消息（广播给所有WebSocket连接）。
-
-    BUG AUDIT S-18: 原仅要求登录, 任意用户可向全体连接广播（消息注入）;
-    参照本文件 /debug/* 端点收口为仅管理员。
-    """
-    message = {
-        "type": "push",
-        "content": body.get("content", ""),
-        "sender": _get_user_id(request, current_user),
-        "timestamp": time.time(),
-    }
-    await _manager.broadcast(message)
-    _manager.store_message(_get_user_id(request, current_user), message)
-    return {"code": 0, "message": "Push sent"}
+    """发送推送消息（广播给所有 WebSocket 连接；实现已迁 console_ws）。"""
+    return await postPushMessage(body, request, current_user)
 
 
 @router.get("/tasks")
