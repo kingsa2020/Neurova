@@ -336,7 +336,7 @@ A 是结构简化，不是一次性切换。**编码顺序先红**：`test_recal
 
 **外部依据**：learned device embedding 让共享编码器知道“哪种设备”（论文 §A.4）。本仓 `conflict_judge.py:194-199` 在断言数并列时按 `assertion_count` 决胜；来源种类只进 confidence 异构加分，没有进冲突策略选择。**设计**：`SourceProfile`（sourceType/trust/latency/granularity）随事实落库/读取；冲突裁决按“冲突类型 × 源 profile”选策略，并写 `policy_basis`。不引入“源一定对”的硬编码。
 
-**实施态（2026-12-13，最小切片）**：`source_profile.py` 已落 `SourceProfile`（sourceType/trust/latency/granularity）与 `selectSourcePolicy`；`KnowledgeConflictJudge.decide/record` 接受可选 `profiles`，全部成员带画像且信任差 ≥0.05 才自动选 winner，近平局留人工；`policy_basis` 写明两源 trust/margin。**不传 profiles 时旧路径逐位不变**；生产调用尚未注入画像。
+**实施态（2026-12-13，最小切片）**：`source_profile.py` 已落 `SourceProfile`（sourceType/trust/latency/granularity）与 `selectSourcePolicy`；`KnowledgeConflictJudge.decide/record` 接受可选 `profiles`，全部成员带画像且信任差 ≥0.05 才自动选 winner，近平局留人工；`policy_basis` 写明两源 trust/margin。**不传 profiles 时旧路径逐位不变**。生产接线已落：企业描述符显式声明 `trust` 时，`_requestsFor` 把 `_source_profile` 写进 qualifier；`record` 无显式 profiles 时从成员 qualifier 恢复；`_qualifierKey` 忽略该注记，冲突分组与旧口径一致。
 
 ### 4.6 O5 · 离散码本：神经-符号桥（P2，探索）
 
@@ -799,7 +799,7 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
 | M5 每源校准 | 影子校准器已落地：`source_calibration.py`（按 source 分桶拟合经验成功率/apply/校准前后 ECE/未知源回落全局率）；**不接融合层、不改各源分数**；M1 每源残余未测 | 8523e9144 | 红 `ModuleNotFoundError: source_calibration` | 4 passed（过/欠自信、未知源、unevidenced） | 真 `KnowledgeFactStore`+`recordAdoption`：crm rawEce 0.4→0、erp 0.1→1.0、未知源 0.75 | 生产池 +159 |
 | O2 共享实体坐标 | 最小切片已落地：`SourceEntityAdapter`（`sourceType:sourceId` 显式键；同键标签漂移沿用原坐标；跨源同名共享既有坐标）+ 只读 `subjectKeyByExternalKey`；**企业源/记忆实体接线未做** | 7ca194ed4 | 红 `ModuleNotFoundError: source_entity_adapter` | 4 passed（适配器）+ fact store 回归 70 passed | 真库：同源同 ID 必合、标签漂移不新建、跨源同名共享、异名分建 | 生产池 +112（adapter 70 + knowledge_facts 42） |
 | O3 结果接地 | 最小切片 + 校准/分组 + 复核队列已落地：`fact_outcome.py`（三态标签/特征无泄漏/时间切分/AUC·AP/校准分桶·ECE/按 source 分组/低接地复核候选）；`unevidenced` 单列报缺失率；**不写生产决策、不自动退休** | bc2279d00 + ce2879464 + 6ec088f4c | 红 `ModuleNotFoundError: fact_outcome`；校准红 `ImportError: calibrationBins`；复核红 `ImportError: reviewCandidates` | 10 passed（指标/标签/切分/无泄漏/校准/分组/复核） | 真 `KnowledgeFactStore`：AUC 1.0/AP 1.0、ECE 0.2、校准 measured；reviewCandidates 返回 2 条 failure、success 不进；缺失率 0.25 | 生产池 +243（初版 132 + 校准/分组 78 + 复核 33） |
-| O4 源条件化裁决 | 最小切片已落地：`SourceProfile` + `selectSourcePolicy`（全成员带画像且最高/次高信任差 ≥0.05 才自动；近平局 pending；无 profiles 旧路径不变）；`record(profiles=...)` 可选接入，生产调用未接 | 6617fc82a | 红 `ModuleNotFoundError: source_profile` | 3 passed（信任胜出/近平局/旧行为）+ conflict 回归 85 passed；1 预存顺序污染（HEAD 复现） | 真 `KnowledgeConflictJudge`：0.2 vs 0.9 → auto_resolved/source_trust；0.51 vs 0.50 → pending/manual | 生产池 +85/−3 |
+| O4 源条件化裁决 | 已落地：`SourceProfile` + `selectSourcePolicy`（全成员带画像且信任差 ≥0.05 才自动；近平局 pending；无 profiles 旧路径不变）；**企业描述符显式 trust 时写 `_source_profile` 注记，裁决自动恢复画像**；`_qualifierKey` 忽略注记不拆冲突组 | 6617fc82a + cb7a6a004 | 红 `ModuleNotFoundError: source_profile`；自动恢复红无 `source_trust`；分组红 detect=0；企业注入红 `KeyError: _source_profile` | 5 passed（O4）+ 6 passed（企业 ingest）+ 26 passed 合跑；conflict 回归 67 passed + 1 预存顺序污染（HEAD 复现） | 真库：qualifier 0.2/0.9 → 自动 source_trust；企业 trust=0.8 → 落库 `_source_profile.sourceType=sql` | 生产池 +127/−5（初版 +85/−3 + 生产接线 +42/−2） |
 | O5 离散码本 | 最小切片已落地：`discrete_codebook.py`（确定性 k-means/encode/码本稳定性/code 转移）；纯离线探索，不接生产 embedding、不写本体 | ec94f9e20 | 红 `ModuleNotFoundError: discrete_codebook` | 5 passed（双簇/稳定/转移/k clamp/空输入） | 不适用（纯离线，本批不接生产链路） | 生产池 +106 |
 | 卫生项：计数单源/前端 | 待开工 | — | — | — | — | — |
 
