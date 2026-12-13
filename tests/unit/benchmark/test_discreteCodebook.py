@@ -61,7 +61,7 @@ def testPrototypeCandidatesSummarizeCodeClusters():
     candidates = prototypeCandidates(model, _vectors(), labels)
 
     assert len(candidates) == 2
-    assert all(item["status"] == "pending" for item in candidates)
+    assert all(item["status"] == "auto_promoted" for item in candidates)
     assert {item["suggestedLabel"] for item in candidates} == {"Order", "Invoice"}
     assert all(item["support"] == 2 for item in candidates)
     assert all(item["purity"] == 1.0 for item in candidates)
@@ -75,6 +75,17 @@ def testPrototypeCandidatesReportMixedPurity():
 
     purities = sorted(item["purity"] for item in candidates)
     assert purities == [0.5, 1.0]
+    statuses = sorted(item["status"] for item in candidates)
+    assert statuses == ["auto_promoted", "pending"]
+
+
+def testLowSupportCandidateStaysPending():
+    model = buildCodebook(_vectors(), k=4)
+
+    candidates = prototypeCandidates(model, _vectors(), ["Order", "Order", "Invoice", "Invoice"], autoPromoteSupport=2)
+
+    assert all(item["support"] == 1 for item in candidates)
+    assert all(item["status"] == "pending" for item in candidates)
 
 
 def testEmptyInputIsRejected():

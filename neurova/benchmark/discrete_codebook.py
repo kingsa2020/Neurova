@@ -101,11 +101,13 @@ def prototypeCandidates(
     model: Mapping[str, Any],
     vectors: Sequence[Sequence[float]],
     labels: Sequence[str],
+    *,
+    autoPromotePurity: float = 0.9,
+    autoPromoteSupport: int = 2,
 ) -> List[Dict[str, Any]]:
-    """把码本簇整理成**候选原型**（待审批，不写本体）。
+    """把码本簇整理成候选原型；高纯度/足支持自动晋升，其余待审批。
 
-    每个 code 给：质心、支持数、纯度（多数标签占比）、建议标签；
-    标签由调用方提供的语义标注给出——本模块不猜概念名。
+    自动晋升只改候选状态，不写本体；标签由调用方提供，本模块不猜概念名。
     """
     if len(vectors) != len(labels):
         raise ValueError("vectors/labels 长度不一致")
@@ -120,14 +122,19 @@ def prototypeCandidates(
         for label in members:
             counts[label] = counts.get(label, 0) + 1
         suggested = sorted(counts, key=lambda name: (-counts[name], name))[0]
+        purity = round(counts[suggested] / len(members), 4)
+        autoPromoted = (
+            purity >= float(autoPromotePurity)
+            and len(members) >= int(autoPromoteSupport)
+        )
         candidates.append(
             {
                 "code": code,
                 "centroid": list(model["centroids"][code]),
                 "support": len(members),
-                "purity": round(counts[suggested] / len(members), 4),
+                "purity": purity,
                 "suggestedLabel": suggested,
-                "status": "pending",
+                "status": "auto_promoted" if autoPromoted else "pending",
             }
         )
     return candidates

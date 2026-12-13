@@ -33,16 +33,14 @@ def main() -> int:
 
     assert len(candidates) == 2
     assert {item["suggestedLabel"] for item in candidates} == {"Order", "Invoice"}
-    assert all(item["status"] == "pending" for item in candidates)
+    assert all(item["status"] == "auto_promoted" for item in candidates)
     assert all(item["support"] == 2 and item["purity"] == 1.0 for item in candidates)
 
-    # 模拟审批：只把第一个候选标 approved；其余保持 pending，不写本体。
-    approved = [dict(item) for item in candidates]
-    approved[0]["status"] = "approved"
-    print(f"simulatedApproval={[(item['suggestedLabel'], item['status']) for item in approved]}")
-    assert approved[0]["status"] == "approved"
-    assert approved[1]["status"] == "pending"
-    print("PASS: O5 原型候选模拟观测（码本/纯度/待审批；零本体写入）")
+    # 高纯度/足支持已自动晋升；人工只需复核低纯度/低支持项（本例 0 条）。
+    humanReview = [item for item in candidates if item["status"] == "pending"]
+    print(f"autoPromoted={len(candidates)} humanReview={len(humanReview)}")
+    assert humanReview == []
+    print("PASS: O5 原型候选模拟观测（码本/纯度/自动晋升；零本体写入）")
     return 0
 
 
