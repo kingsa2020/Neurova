@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import json
 import os
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Mapping, Optional
 
 from neurova.core.logger import get_logger
 
 from .admission import NARRATIVE_RECORD_KIND
+from .source_profile import SourceProfile, selectSourcePolicy
 
 logger = get_logger(__name__)
 
@@ -125,7 +126,9 @@ class KnowledgeConflictJudge:
     # ── 策略与依据 ────────────────────────────────────────────
 
     def decide(self, members: List[Dict[str, Any]],
-               tenantId: str = "default") -> Dict[str, Any]:
+               tenantId: str = "default", *,
+               conflictKind: str = "",
+               profiles: Optional[Mapping[str, SourceProfile]] = None) -> Dict[str, Any]:
         """返回 (policy, basis, winner)。basis 为空即不得自动裁决。
 
         阶梯顺序刻意如此：confidence 自 009 起是断言聚合出来的**派生值**，
@@ -182,6 +185,13 @@ class KnowledgeConflictJudge:
             best = max(members, key=lambda m: float(m.get("confidence") or 0.0))
             return {"policy": "highest_confidence", "winner": best["fact_id"],
                     "basis": "谓词声明 highest_confidence（W8 conflict_policy 数据化）"}
+        if profiles:
+            sourceVerdict = selectSourcePolicy(
+                [str(member.get("fact_id") or "") for member in members],
+                profiles,
+            )
+            if sourceVerdict is not None:
+                return sourceVerdict
         if len({_recencyClock(m)[0] for m in ordered}) > 1:
             winner = ordered[-1]
             winnerClockName = _recencyClock(winner)[1]
@@ -253,6 +263,7 @@ class KnowledgeConflictJudge:
     def record(self, subjectLabel: str, predicateTermId: str,
                tenantId: str = "default", *, now: Any = None,
                decision: Optional[str] = None,
+               profiles: Optional[Mapping[str, SourceProfile]] = None,
                auditSink: Optional[List[str]] = None) -> List[Dict[str, Any]]:
         """检测并成账；可自动裁决的顺手取代败方。重复检测同一组成员不再开新账。
 
@@ -287,7 +298,11 @@ class KnowledgeConflictJudge:
                                         conflict["member_fact_ids"], auditSink)
                         continue
                 members = self._store.factsByIds(memberIds)
-                verdict = self.decide(members, tenantId=tenantId)
+                verdict = self.decide(
+                    members, tenantId=tenantId,
+                    conflictKind=str(conflict.get("kind") or ""),
+                    profiles=profiles,
+                )
                 status = "auto_resolved" if verdict["winner"] else "pending"
                 conflictId = self._store.insertConflict(
                     kind=conflict["kind"],

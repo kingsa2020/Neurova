@@ -1,0 +1,74 @@
+# -*- coding: utf-8 -*-
+"""O4：源条件化冲突裁决（显式 SourceProfile，近平局留人工）。"""
+from __future__ import annotations
+
+import pytest
+
+from neurova.knowledge.foundation.conflict_judge import KnowledgeConflictJudge
+from neurova.knowledge.foundation.knowledge_facts import KnowledgeFactStore
+from neurova.knowledge.foundation.source_profile import SourceProfile
+
+
+@pytest.fixture
+def store(tmp_path):
+    instance = KnowledgeFactStore(str(tmp_path / "source_conflict.db"))
+    yield instance
+    instance.close()
+
+
+def _facts(store):
+    key = store.upsertSubject("default", "神经瓦")
+    older = store.upsertFact(
+        "default", key, "version", "1.0", "旧说法",
+        recordedAt="2026-01-01T00:00:00+00:00",
+    )
+    newer = store.upsertFact(
+        "default", key, "version", "2.0", "新说法",
+        recordedAt="2026-06-01T00:00:00+00:00",
+    )
+    for factId in (older, newer):
+        store.setEvidenceState(factId, "evidenced")
+    return older, newer
+
+
+def testHigherTrustSourceWinsWithBasis(store):
+    older, newer = _facts(store)
+    judge = KnowledgeConflictJudge(store)
+    profiles = {
+        older: SourceProfile(sourceType="crm", trust=0.2),
+        newer: SourceProfile(sourceType="erp", trust=0.9),
+    }
+
+    conflicts = judge.record("神经瓦", "version", profiles=profiles)
+
+    assert conflicts[0]["status"] == "auto_resolved"
+    assert conflicts[0]["recommended_policy"] == "source_trust"
+    assert "trust" in conflicts[0]["policy_basis"]
+    assert store.fact(older)["status"] == "superseded"
+    assert store.fact(newer)["status"] == "active"
+
+
+def testNearTieLeavesConflictPending(store):
+    older, newer = _facts(store)
+    judge = KnowledgeConflictJudge(store)
+    profiles = {
+        older: SourceProfile(sourceType="crm", trust=0.51),
+        newer: SourceProfile(sourceType="erp", trust=0.50),
+    }
+
+    conflicts = judge.record("神经瓦", "version", profiles=profiles)
+
+    assert conflicts[0]["status"] == "pending"
+    assert conflicts[0]["recommended_policy"] == "manual"
+    assert store.fact(older)["status"] == "active"
+    assert store.fact(newer)["status"] == "active"
+
+
+def testNoProfilesKeepsLegacyRecencyBehavior(store):
+    older, newer = _facts(store)
+    judge = KnowledgeConflictJudge(store)
+
+    conflicts = judge.record("神经瓦", "version")
+
+    assert conflicts[0]["recommended_policy"] == "most_recent"
+    assert store.fact(older)["status"] == "superseded"
