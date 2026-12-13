@@ -50,6 +50,13 @@
       "description": "新建/排序/删除/自动标题/置顶/存档/恢复/重命名八路由体迁入 console_session_ops.py（源码判据改为实现模块 + 门面委托双断言）；实测 1880→1759 行，路由装饰器 26 不变。",
       "console_lines": 1759,
       "router_decorators": 26
+    },
+    {
+      "phase": "Phase 7 存量只读面迁出",
+      "date": "2026-12-13",
+      "description": "历史/时间线/会话列表/存档列表/反馈统计/任务快照六路由体迁入 console_reads.py（仓储源码判据改为实现模块 + 门面委托双断言）；实测 1759→1662 行，路由装饰器 26 不变。",
+      "console_lines": 1662,
+      "router_decorators": 26
     }
   ]
 }

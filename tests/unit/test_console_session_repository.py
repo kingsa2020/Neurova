@@ -119,20 +119,30 @@ class TestEndpointsUseRepository:
             "post_console_chat 应调用 repo.save_message"
 
     def test_get_history_uses_repo(self, mock_repo):
-        """RED: GET /console/chat/history 应调用 repo.get_history"""
-        import neurova.api.endpoints.console as console_mod
+        """RED: GET /console/chat/history 应调用 repo.get_history（实现已迁 reads）"""
         import inspect
-        source = inspect.getsource(console_mod.get_chat_history)
+
+        import neurova.api.endpoints.console as console_mod
+        from neurova.api.endpoints import console_reads as reads_mod
+
+        assert "getHistory" in inspect.getsource(console_mod.get_chat_history), (
+            "门面路由应委托 console_reads.getHistory")
+        source = inspect.getsource(reads_mod.getHistory)
         assert "get_history" in source, \
-            "get_chat_history 应调用 repo.get_history"
+            "getHistory 应调用 repo.get_history"
 
     def test_list_sessions_uses_repo(self, mock_repo):
-        """RED: GET /console/chat/sessions 应调用 repo.list_sessions"""
-        import neurova.api.endpoints.console as console_mod
+        """RED: GET /console/chat/sessions 应调用 repo.list_sessions（实现已迁 reads）"""
         import inspect
-        source = inspect.getsource(console_mod.get_chat_sessions)
+
+        import neurova.api.endpoints.console as console_mod
+        from neurova.api.endpoints import console_reads as reads_mod
+
+        assert "listSessions" in inspect.getsource(console_mod.get_chat_sessions), (
+            "门面路由应委托 console_reads.listSessions")
+        source = inspect.getsource(reads_mod.listSessions)
         assert "list_sessions" in source, \
-            "get_chat_sessions 应调用 repo.list_sessions"
+            "listSessions 应调用 repo.list_sessions"
 
     def test_delete_session_uses_repo(self, mock_repo):
         """RED: DELETE /console/chat/sessions/{id} 应调用 repo.delete_session"""

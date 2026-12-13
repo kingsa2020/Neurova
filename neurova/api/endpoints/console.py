@@ -98,6 +98,15 @@ from neurova.api.endpoints.console_session_ops import (  # noqa: F401
     reorderSessions,
     unarchiveSession,
 )
+# 存量只读面实现已迁出（批次 5 Phase 7）；同上，门面只留签名。
+from neurova.api.endpoints.console_reads import (  # noqa: F401
+    getFeedbackStats,
+    getHistory,
+    getTimeline,
+    listArchived,
+    listRunningTasks,
+    listSessions,
+)
 
 from neurova.session_repository import get_session_repository
 
@@ -1303,21 +1312,8 @@ async def get_chat_history(
     request: Request,
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    """获取聊天历史"""
-    repo = get_session_repository()
-    # 归属校验（根因修复 2026-09-07：原实现无鉴权可读任意会话）
-    _find_session_target(repo, session_id, _get_user_id(request, current_user))
-    # history 端点没有 agent_id 参数，用空字符串查询（SessionManager 支持）
-    messages = repo.get_history(agent_id="", session_id=session_id)
-    if not messages:
-        # 尝试扫描所有 agent 目录（session_id 唯一）
-        sessions = repo.list_sessions()
-        matched = [s for s in sessions if s.get("session_id") == session_id or s.get("id") == session_id]
-        if not matched:
-            raise HTTPException(status_code=404, detail="Session not found")
-        agent_id = matched[0].get("agent_id", "")
-        messages = repo.get_history(agent_id=agent_id, session_id=session_id)
-    return {"code": 0, "message": "success", "data": {"messages": messages, "session_id": session_id}}
+    """获取聊天历史（实现已迁 console_reads）。"""
+    return await getHistory(session_id, request, current_user)
 
 
 @router.get("/chat/sessions/{session_id}/timeline")
@@ -1328,26 +1324,13 @@ async def get_console_session_timeline(
     offset: int = Query(default=0, ge=0),
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    """会话时间线。
+    """会话时间线（实现已迁 console_reads）。
 
     SSE 事件的 append-only JSONL 只读重放面：断线重连/审计回放按行取回，
     limit>0 取最近 N 条。归属校验与 history 端点同规。
     offset：跳过前 N 条（移动端按已缓存条数增量拉取；total 恒为全量条数）。
     """
-    user_id = _get_user_id(request, current_user)
-    repo = get_session_repository()
-    target = _find_session_target(repo, session_id, user_id) or {}
-    agent_id = str(target.get("agent_id", ""))
-    read_tl = getattr(repo, "read_timeline", None)
-    events = read_tl(agent_id, session_id, limit=limit) if callable(read_tl) else []
-    total = len(events)
-    if offset > 0:
-        events = events[offset:]
-    return {
-        "code": 0,
-        "message": "success",
-        "data": {"session_id": session_id, "events": events, "total": total},
-    }
+    return await getTimeline(session_id, request, limit, offset, current_user)
 
 
 @router.post("/chat/new")
@@ -1362,32 +1345,8 @@ async def get_chat_sessions(
     agent_id: str = Query(default=""),
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    """列出所有会话（按 agent_id 过滤）"""
-    user_id = _get_user_id(request, current_user)
-    repo = get_session_repository()
-    sessions = repo.list_sessions(agent_id=agent_id, user_id=user_id)
-    # 区分群聊与单聊：过滤掉协作房间会话（session_id 以 project_ 前缀），
-    # 群记录只在协作房间页按 room_id 读取，不混入单聊侧栏。
-    sessions = [
-        s for s in sessions
-        if not str(s.get("session_id") or s.get("id", "")).startswith("project_")
-    ]
-    # 只返回摘要信息，不返回完整消息列表
-    summaries = [
-        {
-            "id": s.get("session_id") or s.get("id", ""),
-            "title": s.get("title", "新对话"),
-            "agent_id": s.get("agent_id", ""),
-            "created_at": s.get("created_at", ""),
-            "updated_at": s.get("updated_at", ""),
-            "pinned": bool(s.get("pinned", False)),
-            "sort_order": int(s.get("sort_order", 0) or 0),
-            "source_channel": s.get("source_channel", ""),
-            "channel_name": s.get("channel_name", ""),
-        }
-        for s in sessions
-    ]
-    return {"code": 0, "message": "success", "data": {"sessions": summaries, "total": len(summaries)}}
+    """列出所有会话（按 agent_id 过滤；实现已迁 console_reads）。"""
+    return await listSessions(agent_id, request, current_user)
 
 
 class ReorderSessionsRequest(BaseModel):
@@ -1427,12 +1386,8 @@ async def get_archived_chat_sessions(
     agent_id: str = Query(default=""),
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    """列出存档会话"""
-    user_id = _get_user_id(request, current_user)
-    repo = get_session_repository()
-    sessions = repo.list_archived_sessions(agent_id=agent_id, user_id=user_id)
-    summaries = [_session_summary(s) for s in sessions]
-    return {"code": 0, "message": "success", "data": {"sessions": summaries, "total": len(summaries)}}
+    """列出存档会话（实现已迁 console_reads）。"""
+    return await listArchived(agent_id, request, current_user)
 
 
 class PinSessionRequest(BaseModel):
@@ -1560,40 +1515,14 @@ async def get_feedback_stats(
     agent_id: str = Query(default=""),
     limit: int = Query(default=50, ge=1, le=200),
 ):
-    """点赞/点踩统计（按 agent 聚合，供回复质量分析看板）。
-
-    B-9 v2（sidecar 索引）：经 repo.get_feedback_aggregate 走会话摘要
-    sidecar 索引聚合——计数 O(索引)、明细取索引内最近反馈条目，
-    不再逐会话 get_history 全量拉消息正文。响应契约字段不变。
-    """
-    user_id = _get_user_id(request, current_user)
-    repo = get_session_repository()
-    try:
-        agg = repo.get_feedback_aggregate(agent_id=agent_id, user_id=user_id, limit=limit)
-    except Exception as e:
-        logger.warning("feedback stats 聚合失败: %s", e)
-        agg = {"like": 0, "dislike": 0, "recent": [], "sessions_scanned": 0}
-
-    like = agg.get("like", 0)
-    dislike = agg.get("dislike", 0)
-    return {
-        "code": 0,
-        "message": "success",
-        "data": {
-            "agent_id": agent_id,
-            "sessions_scanned": agg.get("sessions_scanned", 0),
-            "total_feedback": like + dislike,
-            "like": like,
-            "dislike": dislike,
-            "recent": agg.get("recent", [])[:20],
-        },
-    }
+    """点赞/点踩统计（按 agent 聚合，供回复质量分析看板；实现已迁 console_reads）。"""
+    return await getFeedbackStats(request, current_user, agent_id, limit)
 
 
 # ── File endpoints ─────────────────────────────────────
 
 
-from .console_files import (
+from .console_files import (  # noqa: E402
     router as _files_router,
     post_console_upload, list_console_uploads, get_console_upload, delete_console_upload,
 )
@@ -1604,16 +1533,13 @@ router.include_router(_files_router)
 # ── Debug endpoints ────────────────────────────────────
 
 
-from .console_system import (
+from .console_system import (  # noqa: E402
     router as _debug_router, bind_command_endpoint as _bind_command_endpoint,
     get_backend_debug_logs, get_system_status,
 )
 
 post_debug_run_command = _bind_command_endpoint(CommandRequest)
 router.include_router(_debug_router)
-
-
-# ── WebSocket ──────────────────────────────────────────
 
 
 @router.websocket("/ws/{client_id}")
@@ -1732,28 +1658,5 @@ async def list_console_running_tasks(
     request: Request,
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    """运行中任务快照（B3-3 后台任务面板数据源；P0-2 任务跟踪器）。
-
-    返回 per-session 注册的 asyncio 任务（kind/started_at/duration），
-    供前端后台任务面板分组展示与取消操作联动 POST /console/chat/stop。
-    审计 2026-09-11 P0-3：补鉴权（原实现匿名泄露全部会话任务面）。
-
-    `run_ledger` 是**持久台账**的四档计数：进程内快照只看得见"这个进程还在跑的任务"，
-    而 `AgentRunStore.stats()` 早就算好了 running/queued/parked/terminal 却全仓无人取——
-    运维面板因此看不到"库里还挂着几条待办"，尤其是重启后那些被收敛成终态的行。
-    parked 单列不可折进 terminal：那是"等人续跑"，报成"已结束"就是把待办说成完成。
-    """
-    _ = request
-    from neurova.core.agent_run_store import get_agent_run_store
-    from neurova.core.task_tracker import get_task_tracker
-
-    tasks = get_task_tracker().snapshot_async_tasks()
-    return {
-        "code": 0,
-        "message": "success",
-        "data": {
-            "tasks": tasks,
-            "total": len(tasks),
-            "run_ledger": get_agent_run_store().stats(),
-        },
-    }
+    """运行中任务快照（实现已迁 console_reads；含持久台账四档计数）。"""
+    return await listRunningTasks(request, current_user)
