@@ -32,6 +32,12 @@ def mock_provider_manager():
     provider_config.enabled = True
     provider_config.health_status = "healthy"
     provider_config.models = ["gpt-4", "gpt-3.5-turbo"]
+    provider_config.api_key = "sk-test"
+    provider_config.owner_scope = "admin"
+    provider_config.shared_globally = False
+    provider_config.shared_models = []
+    provider_config.weight = 1.0
+    provider_config.embedding_model = None
 
     # 设置方法返回值
     manager.list_providers.return_value = [provider_config]

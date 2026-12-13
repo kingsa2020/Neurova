@@ -84,7 +84,7 @@ class TestGenerationTenantIsolation:
         """创建点从 JWT 落 tenant_id（缺省 default），不依赖前端传参。"""
 
         def fake_resolve(protocol_hint, model, provider_id, api_key, base_url,
-                         default_base):
+                         default_base, scope=None):
             return ProtocolCredentials(api_key="k", base_url="https://queue.fal.run",
                                        model="fal-ai/musicgen", protocol=protocol_hint)
 

@@ -237,6 +237,9 @@ _KB_ROUTES = [
     ('/{knowledge_id}/submit-public', 'POST'),
     ('/{knowledge_id}/unshare', 'POST'),
     ('/{knowledge_id}/versions', 'GET'),
+    ('/ontology/conflict-advice', 'GET'),
+    ('/ontology/recommend', 'POST'),
+    ('/ontology/temporal-relations', 'GET'),
 ]
 
 

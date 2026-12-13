@@ -20,6 +20,7 @@ import pytest
 os.environ.setdefault("NEUROVA_JWT_SECRET_KEY", "test_secret_key_for_s13_0123456789abc")
 
 import neurova.api.app as app_module
+import neurova.api.app_lifecycle as lifecycle_module
 import neurova.api.endpoints as endpoints_pkg
 import neurova.collaboration.neurflow.storage as nf_storage_module
 import neurova.collaboration.neurflow.triggers as nf_triggers_module
@@ -62,8 +63,9 @@ def isolated_startup(monkeypatch):
     def _fake_init(state):
         ran_on_threads.append(threading.get_ident())
 
-    monkeypatch.setattr(app_module, "_initialize_components", _fake_init)
-    monkeypatch.setattr(app_module, "_schedule_mcp_bootstrap", lambda state: None)
+    # 生命周期实现已迁 app_lifecycle（批次 5）：patch 打在真正调用点
+    monkeypatch.setattr(lifecycle_module, "_initialize_components", _fake_init)
+    monkeypatch.setattr(lifecycle_module, "_schedule_mcp_bootstrap", lambda state: None)
     monkeypatch.setattr(closed_loop_module, "bootstrap_evolution_persistence", lambda: None)
     monkeypatch.setattr(nf_storage_module, "NeurflowStorage", _FakeNfStorage)
     monkeypatch.setattr(nf_triggers_module, "setup_workflow_triggers", _async_noop)

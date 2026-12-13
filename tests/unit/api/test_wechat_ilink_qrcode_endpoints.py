@@ -81,8 +81,10 @@ class TestSaveNeedsScan:
         adapter = MagicMock()
         adapter.is_connected = False
         adapter.disconnect = AsyncMock()
+        adapter.connect = AsyncMock(return_value=True)
         monkeypatch.setattr(cc, "_create_adapter", MagicMock(return_value=adapter))
         manager = MagicMock()
+        manager.get_adapter.return_value = None  # 无旧适配器，避免 MagicMock 冒充可 await 的 disconnect
         monkeypatch.setattr(cc, "get_channel_manager", MagicMock(return_value=manager))
 
         request = ChannelConfigRequest(
@@ -99,8 +101,10 @@ class TestSaveNeedsScan:
     def test_save_non_wechat_channel_unchanged(self, isolated_env, monkeypatch):
         """向后兼容：其他渠道绝不带 needs_scan 阻断，适配器照常创建。"""
         adapter = MagicMock()
+        adapter.connect = AsyncMock(return_value=True)
         monkeypatch.setattr(cc, "_create_adapter", MagicMock(return_value=adapter))
         manager = MagicMock()
+        manager.get_adapter.return_value = None  # 无旧适配器，避免 MagicMock 冒充可 await 的 disconnect
         monkeypatch.setattr(cc, "get_channel_manager", MagicMock(return_value=manager))
 
         request = ChannelConfigRequest(

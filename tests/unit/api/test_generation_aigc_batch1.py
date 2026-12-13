@@ -74,7 +74,7 @@ class TestImageAutoRoute:
     def test_auto_routes_to_image_capable_model(self, client, monkeypatch, tmp_ledger):
         captured = {}
 
-        def fake_resolve(protocol_hint, model, provider_id, api_key, base_url, default_base):
+        def fake_resolve(protocol_hint, model, provider_id, api_key, base_url, default_base, scope=None):
             captured["model"] = model
             captured["provider_id"] = provider_id
             return ProtocolCredentials(api_key="k", base_url="https://gw.test/v1",
@@ -110,7 +110,7 @@ class TestImageAutoRoute:
     def test_explicit_model_skips_routing(self, client, monkeypatch, tmp_ledger, tmp_path):
         captured = {}
 
-        def fake_resolve(protocol_hint, model, provider_id, api_key, base_url, default_base):
+        def fake_resolve(protocol_hint, model, provider_id, api_key, base_url, default_base, scope=None):
             captured["model"] = model
             return ProtocolCredentials(api_key=api_key or "k", base_url=base_url or "https://x",
                                        model=model, protocol=protocol_hint)
@@ -158,7 +158,7 @@ class TestVideoAutoRoute:
     def test_video_auto_routes_to_video_capable_model(self, client, monkeypatch, tmp_ledger):
         captured = {}
 
-        def fake_resolve(protocol_hint, model, provider_id, api_key, base_url, default_base):
+        def fake_resolve(protocol_hint, model, provider_id, api_key, base_url, default_base, scope=None):
             captured["model"] = model
             captured["provider_id"] = provider_id
             return ProtocolCredentials(api_key="k", base_url="https://x", model=model or "",

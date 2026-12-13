@@ -241,6 +241,9 @@ export interface ValidateTriple {
   predicateTermId: string
   objectTerm: string
   qualifier?: Record<string, unknown>
+  /** 时态有效窗（与后端 OntologyTriple.validFrom/validUntil 同名；缺省=不限） */
+  validFrom?: string
+  validUntil?: string
 }
 
 // ---------------------------------------------------------------------------

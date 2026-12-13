@@ -24,6 +24,36 @@ from neurova.api.app_state import (  # noqa: F401  状态与装配助手单源�
 logger = get_logger(__name__)
 
 
+def syncRouterOnStartup() -> None:
+    """启动时把 Provider 配置同步到全局 LLMRouter（失败只告警，路由惰性初始化）。"""
+    try:
+        from neurova.llm.llm_router import sync_llm_router
+
+        sync_llm_router()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("LLMRouter 同步失败（多模态路由将惰性初始化）: %s", e)
+
+
+def startBackgroundBootstraps() -> None:
+    """首启后台装配：可选运行库安装 + 模型权重预取（两者 fail-soft，互不拖累）。
+
+    商店包不内置重型运行库/模型权重，启动只在后台线程拉取；本函数只负责
+    接线，任一依赖缺失或安装失败都只记 warning，不阻塞服务启动。
+    """
+    try:
+        from neurova.core.optional_deps import startOptionalDeps
+
+        startOptionalDeps()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("可选依赖安装启动失败（不影响服务）: %s", e)
+    try:
+        from neurova.core.model_prefetch import startModelPrefetch
+
+        startModelPrefetch()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("模型预取启动失败（不影响服务）: %s", e)
+
+
 async def _on_startup(app_state: AppState) -> None:
     """
     应用启动事件

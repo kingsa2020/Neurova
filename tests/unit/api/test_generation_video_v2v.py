@@ -42,7 +42,7 @@ class TestVideoV2VEndpoint:
     def test_video_url_reaches_protocol_submit(self, client, monkeypatch, tmp_ledger):
         captured = {}
 
-        def fake_resolve(protocol_hint, model, provider_id, api_key, base_url, default_base):
+        def fake_resolve(protocol_hint, model, provider_id, api_key, base_url, default_base, scope=None):
             return ProtocolCredentials(api_key="k", base_url=base_url or "https://x",
                                        model=model or "wan2.7-videoedit",
                                        protocol=protocol_hint)

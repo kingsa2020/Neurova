@@ -48,15 +48,16 @@ from neurova.api.app_registry import (
     _register_routes,
     _registerSpaStatic,
 )
-from neurova.api.app_lifecycle import _on_shutdown, _on_startup  # noqa
+from neurova.api.app_lifecycle import (  # noqa
+    _on_shutdown,
+    _on_startup,
+    startBackgroundBootstraps,
+    syncRouterOnStartup,
+)
 
 logger = get_logger(__name__)
 
 __all__ = ['AGENT_SHUTDOWN_TIMEOUT', 'AppState', '_initialize_components', '_make_database_health_check', '_on_shutdown', '_on_startup', '_register_core_modules', '_register_default_health_checks', '_schedule_channel_bootstrap', '_schedule_mcp_bootstrap']
-
-# 关闭超时保护: agent.shutdown() 含睡眠整理/缓冲刷新等可能长时间阻塞的操作，
-# 无超时会令服务器无法退出（测试与生产 Ctrl+C 均会挂起）。常量真值见 app_state
-# （上方已导入 AGENT_SHUTDOWN_TIMEOUT，本行只保留历史名）。
 
 
 
@@ -455,13 +456,8 @@ def create_app(
                 except Exception:
                     pass
                 raise
-            # 将 LLM Provider 同步到全局 LLMRouter，使多模态路由可用（P0-#4）
-            try:
-                from neurova.llm.llm_router import sync_llm_router
-
-                sync_llm_router()
-            except Exception as e:  # noqa: BLE001
-                logger.warning("LLMRouter 同步失败（多模态路由将惰性初始化）: %s", e)
+            # 将 Provider 同步到全局 LLMRouter（失败只告警，P0-#4）
+            syncRouterOnStartup()
             # W3：状态事件桥（缺省 off）＋企业源 interval 同步注册——启动钩子在此
             # 一处装配，各自 fail-soft 不互相拖垮
             try:
@@ -474,20 +470,8 @@ def create_app(
                 _bridge.start()
             except Exception as e:  # noqa: BLE001
                 logger.warning("状态事件桥启动失败（事件→状态写入将不可用）: %s", e)
-            # 商店包不内置重型运行库：首启后台按需安装（NEUROVA_OPTIONAL_DEPS，默认 asr）
-            try:
-                from neurova.core.optional_deps import startOptionalDeps
-
-                startOptionalDeps()
-            except Exception as e:  # noqa: BLE001
-                logger.warning("可选依赖安装启动失败（不影响服务）: %s", e)
-            # 商店包不内置模型权重：首启后台预取（embedding/TTS/ASR，fail-soft 非阻塞）
-            try:
-                from neurova.core.model_prefetch import startModelPrefetch
-
-                startModelPrefetch()
-            except Exception as e:  # noqa: BLE001
-                logger.warning("模型预取启动失败（不影响服务）: %s", e)
+            # 首启后台装配（可选运行库/模型预取；fail-soft，不阻塞启动）
+            startBackgroundBootstraps()
             try:
                 from neurova.agent.scheduler import init_scheduler
 

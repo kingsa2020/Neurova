@@ -79,13 +79,13 @@ class TestCoordinatorReadface:
 class TestEndpoint:
 
     def test_query_returns_result(self, client, monkeypatch):
-        from neurova.api.endpoints import console as console_mod
+        from neurova.api.endpoints import console_runs as console_runs_mod
 
         class _OwnedRepo:
             def get_session(self, agent_id: str, session_id: str):
                 return {"user_id": "user-a"}
 
-        monkeypatch.setattr(console_mod, "get_session_repository", lambda: _OwnedRepo())
+        monkeypatch.setattr(console_runs_mod, "get_session_repository", lambda: _OwnedRepo())
         r = client.get(f"{TOOL_BASE}/bg_ok/result",
                        params={"session_id": "sess-1"}, headers=_token())
         assert r.status_code == 200, r.text

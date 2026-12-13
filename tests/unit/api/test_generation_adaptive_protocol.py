@@ -66,7 +66,7 @@ PROVIDERS = [
 
 @pytest.fixture()
 def manager(monkeypatch):
-    monkeypatch.setattr(provider_manager_mod, "get_provider_manager", lambda: FakeManager(PROVIDERS))
+    monkeypatch.setattr(provider_manager_mod, "get_provider_manager", lambda *a, **k: FakeManager(PROVIDERS))
     return FakeManager(PROVIDERS)
 
 
@@ -183,7 +183,7 @@ class TestVideoEndpointAdaptive:
         captured = _capture_submit(monkeypatch)
         monkeypatch.setattr(
             generation_ep, "_route_selection",
-            lambda request_type: SimpleNamespace(model="doubao-video", provider_id="volces"))
+            lambda request_type, scope=None: SimpleNamespace(model="doubao-video", provider_id="volces"))
         resp = client.post("/api/v1/generation/video", json={"prompt": "p", "model": "auto"})
         assert resp.status_code == 200, resp.text
         assert resp.json()["data"]["protocol"] == "seedance2"

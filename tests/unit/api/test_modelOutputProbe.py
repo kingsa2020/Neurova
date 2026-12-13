@@ -40,7 +40,10 @@ class FakeProviderManager:
             "detail": "accepted",
         }
 
-    def get_all_models(self):
+    def list_providers(self, enabled_only=True):
+        return []
+
+    def get_all_models(self, providers=None):
         return [
             SimpleNamespace(
                 id="sample-flash-model",

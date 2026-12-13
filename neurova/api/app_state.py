@@ -20,6 +20,8 @@ from neurova.api.health_checks import _register_default_health_checks
 
 logger = get_logger(__name__)
 
+# 关闭超时保护: agent.shutdown() 含睡眠整理/缓冲刷新等可能长时间阻塞的操作，
+# 无超时会令服务器无法退出（测试与生产 Ctrl+C 均会挂起）。
 AGENT_SHUTDOWN_TIMEOUT = float(os.getenv("NEUROVA_AGENT_SHUTDOWN_TIMEOUT", "30"))
 
 class AppState:

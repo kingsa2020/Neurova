@@ -61,7 +61,7 @@ class TestMusicSubmitEndpoint:
     ):
         captured = {}
 
-        def fake_resolve(protocol_hint, model, provider_id, api_key, base_url, default_base):
+        def fake_resolve(protocol_hint, model, provider_id, api_key, base_url, default_base, scope=None):
             captured["protocol"] = protocol_hint
             captured["model"] = model
             captured["default_base"] = default_base

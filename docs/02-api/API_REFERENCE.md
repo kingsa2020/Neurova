@@ -457,7 +457,7 @@
 > 守卫 `tests/unit/api/test_authSurfaceFreshness.py` 逐字比对，漂移即红。
 > 口径：只认**路由依赖图**里的身份/角色门；在 handler 体内自验 token 的那一类**未覆盖**，要确认它只能真打请求。404/405 不算门。
 
-**汇总**：路由 1084 条（含方法展开）——需认证 **1060**、公开 **24**。
+**汇总**：路由 1073 条（含方法展开）——需认证 **1052**、公开 **21**。
 
 | 模块前缀 | 路由 | 需认证 | 公开 |
 |----------|------|--------|------|
@@ -494,7 +494,7 @@
 | `files` | 12 | 12 | 0 |
 | `firewall` | 6 | 6 | 0 |
 | `generation` | 12 | 12 | 0 |
-| `governance` | 43 | 43 | 0 |
+| `governance` | 47 | 47 | 0 |
 | `groups` | 8 | 8 | 0 |
 | `growth` | 13 | 13 | 0 |
 | `health` | 6 | 1 | 5 |
@@ -513,7 +513,7 @@
 | `memory-settings` | 9 | 9 | 0 |
 | `memory-share-groups` | 11 | 11 | 0 |
 | `metacognition` | 7 | 7 | 0 |
-| `mobile` | 21 | 18 | 3 |
+| `mobile` | 5 | 5 | 0 |
 | `models` | 15 | 15 | 0 |
 | `monitor` | 5 | 5 | 0 |
 | `negative-screen` | 4 | 4 | 0 |
@@ -524,7 +524,7 @@
 | `plans` | 6 | 6 | 0 |
 | `plugins` | 24 | 24 | 0 |
 | `projects` | 16 | 16 | 0 |
-| `providers` | 17 | 17 | 0 |
+| `providers` | 18 | 18 | 0 |
 | `quality` | 4 | 4 | 0 |
 | `rules` | 8 | 8 | 0 |
 | `runtime` | 4 | 4 | 0 |
@@ -573,9 +573,6 @@
 - `GET /api/v1/health/checks/{name}`
 - `POST /api/v1/health/recover`
 - `GET /api/v1/health/report`
-- `POST /api/v1/mobile/pairing/confirm`
-- `POST /api/v1/mobile/pairing/refresh`
-- `POST /api/v1/mobile/pairing/resolve`
 <!-- auth-surface:end -->
 
 > **抽样复核（裁定 C，2026-10-22）**：对机器段里 49 条安全的 GET 逐条以无凭证真打（隔离数据根）

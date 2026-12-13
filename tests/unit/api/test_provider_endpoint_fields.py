@@ -35,6 +35,9 @@ def mock_provider_config():
     # D-R2/R11 收尾：读投影须回带配置现值（PC/移动端表单回填依赖）
     provider.weight = 3.0
     provider.embedding_model = "bge-m3"
+    provider.owner_scope = "admin"
+    provider.shared_globally = False
+    provider.shared_models = []
     return provider
 
 
@@ -166,6 +169,10 @@ class TestDisabledProvider:
         provider.enabled = False
         provider.health_status = "unknown"
         provider.models = []
+        provider.api_key = "sk-disabled"
+        provider.owner_scope = "admin"
+        provider.shared_globally = False
+        provider.shared_models = []
         return provider
 
     @pytest.fixture

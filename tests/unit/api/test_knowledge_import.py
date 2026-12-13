@@ -233,7 +233,7 @@ class TestImportUrl:
         monkeypatch.setattr(
             socket,
             "getaddrinfo",
-            lambda host, port: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))],
+            lambda host, port, **kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))],
         )
         assert kb._validate_import_url("https://example.com/page") is True
         assert kb._validate_import_url("http://example.com") is True
@@ -265,7 +265,7 @@ class TestImportUrl:
         monkeypatch.setattr(
             socket,
             "getaddrinfo",
-            lambda host, port: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))],
+            lambda host, port, **kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))],
         )
 
         html = b"<html><body><h1>Remote Title</h1><p>Remote body content</p></body></html>"

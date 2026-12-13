@@ -45,6 +45,7 @@ def fake_models():
         u.id = 1
         u.username = kwargs.get("username", "u")
         u.role = kwargs.get("role", "user")
+        u.auth_version = 0  # users_auth_token_version 迁移后 token 需非负整数
         return u
 
     def _create_user(**kwargs):

@@ -54,7 +54,7 @@ def client(tmp_ledger, tmp_path, monkeypatch):
 
 
 def _stub_image_pipeline(monkeypatch, tmp_path):
-    def fake_resolve(protocol_hint, model, provider_id, api_key, base_url, default_base):
+    def fake_resolve(protocol_hint, model, provider_id, api_key, base_url, default_base, scope=None):
         return ProtocolCredentials(api_key="k", base_url=base_url or "https://x",
                                    model=model or "m", protocol=protocol_hint)
 

@@ -417,8 +417,9 @@ class TestShutdownTimeout:
     @pytest.mark.asyncio
     async def test_on_shutdown_survives_hanging_agent(self, monkeypatch):
         from neurova.api import app as app_module
+        from neurova.api import app_lifecycle as lifecycle_module
 
-        monkeypatch.setattr(app_module, "AGENT_SHUTDOWN_TIMEOUT", 0.3)
+        monkeypatch.setattr(lifecycle_module, "AGENT_SHUTDOWN_TIMEOUT", 0.3)
         state = app_module.AppState()
 
         class HangingAgent:
@@ -435,8 +436,9 @@ class TestShutdownTimeout:
     @pytest.mark.asyncio
     async def test_on_shutdown_still_calls_normal_agent_shutdown(self, monkeypatch):
         from neurova.api import app as app_module
+        from neurova.api import app_lifecycle as lifecycle_module
 
-        monkeypatch.setattr(app_module, "AGENT_SHUTDOWN_TIMEOUT", 5)
+        monkeypatch.setattr(lifecycle_module, "AGENT_SHUTDOWN_TIMEOUT", 5)
         state = app_module.AppState()
         called = []
 
