@@ -109,6 +109,11 @@ from neurova.api.endpoints.console_reads import (  # noqa: F401
 )
 # 流式聊天实现已迁出（批次 5 Phase 8）；同上，门面只留签名与文档。
 from neurova.api.endpoints.console_chat import (  # noqa: F401
+    _buffer_replay_events,
+    _error_event_payload,
+    _get_replay_tail,
+    _requireRunRow,
+    _should_emit_quota_event,
     runConsoleChat,
 )
 # 聊天控制面实现已迁出（批次 5 Phase 9）；同上，门面只留签名。
@@ -309,40 +314,8 @@ _TURN_TASKS: "set[asyncio.Task]" = set()
 _replay_buffers_lock = asyncio.Lock()
 
 
-def _buffer_replay_events(session_id: str, events: typing.List[Dict[str, Any]]) -> None:
-    """把一轮事件追加进会话缓冲（有界，超限丢最旧）。"""
-    buf = _replay_buffers.get(session_id)
-    if buf is None:
-        if len(_replay_buffers) >= MAX_REPLAY_SESSIONS:
-            # LRU：淘汰最旧 last_active
-            oldest = min(_replay_buffers.items(), key=lambda kv: kv[1]["last_active"])
-            _replay_buffers.pop(oldest[0], None)
-        buf = {"events": [], "next_seq": 0, "last_active": time.time()}
-        _replay_buffers[session_id] = buf
-    buf["last_active"] = time.time()
-    for event in events:
-        seq = buf["next_seq"]
-        buf["next_seq"] += 1
-        buf["events"].append((seq, event))
-    if len(buf["events"]) > MAX_BUFFERED_EVENTS:
-        buf["events"] = buf["events"][-MAX_BUFFERED_EVENTS:]
 
 
-def _get_replay_tail(session_id: str, replay_from: int) -> typing.List[Dict[str, Any]]:
-    """取 seq > replay_from 的待重放事件；缓冲不存在/过期返回空。
-
-    审计 §3.1-17：原实现先写 `last_active = now` 再拿它判 TTL——
-    `now - last_active ≈ 0` 恒小于 TTL，过期判定是死代码。改为先读旧值判定，
-    未过期才触碰 last_active。
-    """
-    buf = _replay_buffers.get(session_id)
-    if buf is None:
-        return []
-    now = time.time()
-    if now - float(buf.get("last_active") or 0) > _REPLAY_BUFFER_TTL_SECONDS:
-        return []
-    buf["last_active"] = now
-    return [event for seq, event in buf["events"] if seq > replay_from]
 
 
 async def _gc_replay_buffers() -> None:
@@ -392,19 +365,6 @@ def _turnRequestFromPayload(payload: Dict[str, Any]) -> ChatRequest:
     return ChatRequest(**data)
 
 
-async def _requireRunRow(run_id: str) -> Dict[str, Any]:
-    """按 run_id 取行；台账关着或行不存在都如实失败（不返回 None 让上层猜）。"""
-    from neurova.core import agent_run_store as _ars
-
-    if not _ars.run_gate_enabled():
-        raise HTTPException(
-            status_code=503,
-            detail="run 台账已关闭（NEUROVA_RUN_GATE=off），挂起/续跑能力随之不可用",
-        )
-    row = await asyncio.to_thread(_ars.get_agent_run_store().get, run_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail=f"未找到 run {run_id!r}")
-    return row
 
 
 def _isAdminIdentity(current_user: Any) -> bool:
@@ -423,27 +383,8 @@ class CommandRequest(BaseModel):
 # ── Chat endpoints ─────────────────────────────────────
 
 
-def _error_event_payload(message) -> dict:
-    """P1-3：错误事件结构化分型。
-
-    可重试白名单 = rate_limited / transient；认证/参数/上下文溢出等不可重试。
-    分类失败 fail-open 返回空 dict，不影响 error 事件本体。
-    """
-    text = str(message or "")
-    if not text.strip():
-        return {}
-    try:
-        from neurova.llm.model_error_policy import classify_model_error
-
-        decision = classify_model_error(text)
-        return {"error_kind": decision.kind, "retryable": decision.retryable}
-    except Exception:  # noqa: BLE001
-        return {}
 
 
-def _should_emit_quota_event(message) -> bool:
-    """配额类错误（rate_limited）发独立 quota_limited 事件（配额横幅引导）。"""
-    return _error_event_payload(message).get("error_kind") == "rate_limited"
 
 
 

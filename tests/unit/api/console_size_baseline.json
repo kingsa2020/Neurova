@@ -85,6 +85,13 @@
       "description": "attach_files→console_files.resolveAttachments（别名再导出），push 两路由体→console_ws.listPushMessages/postPushMessage；实测 865→826 行，路由装饰器 26 不变。",
       "console_lines": 826,
       "router_decorators": 26
+    },
+    {
+      "phase": "Phase 12 回放/错误分型辅助迁出",
+      "date": "2026-12-13",
+      "description": "_buffer_replay_events/_get_replay_tail/_requireRunRow/_error_event_payload/_should_emit_quota_event 迁入 console_chat.py（缓冲表与常量经门面惰性读取）；实测 826→767 行，路由装饰器 26 不变。",
+      "console_lines": 767,
+      "router_decorators": 26
     }
   ]
 }
