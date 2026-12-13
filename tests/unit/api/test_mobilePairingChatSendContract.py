@@ -244,7 +244,11 @@ class TestTheCatchAllNoLongerSwallowsSilently:
     `session:create`、分发器），只钉报告里那一条就是本卷点过四次的老毛病。
     """
 
-    MODULE = "neurova/api/endpoints/mobile_pairing.py"
+    MODULES = (
+        "neurova/api/endpoints/mobile_pairing.py",
+        # 回合收发已迁出（Phase 8）：门面 + 实现模块同属一档，扫描面必须合并
+        "neurova/api/endpoints/mobile_pairing_chat.py",
+    )
 
     @classmethod
     def _swallowsWithoutLogging(cls, source: str) -> List[str]:
@@ -276,7 +280,7 @@ class TestTheCatchAllNoLongerSwallowsSilently:
         return offenders
 
     def test_everyClientFacingSwallowLogs(self):
-        source = (REPO / self.MODULE).read_text(encoding="utf-8")
+        source = "\n".join((REPO / rel).read_text(encoding="utf-8") for rel in self.MODULES)
         offenders = self._swallowsWithoutLogging(source)
         assert not offenders, (
             f"这些 catch-all 把异常转成客户端事件却不记日志：{offenders}——"
@@ -290,7 +294,7 @@ class TestTheCatchAllNoLongerSwallowsSilently:
         修之前这一格验的是"加了日志仍判违例"，修之后翻成"摘掉日志仍判合规"——
         转绿时把对照方向一起翻过来，这本身就是判据的一部分。
         """
-        source = (REPO / self.MODULE).read_text(encoding="utf-8")
+        source = "\n".join((REPO / rel).read_text(encoding="utf-8") for rel in self.MODULES)
         assert self._swallowsWithoutLogging(source) == [], "现码本侧失败：仍有不记日志的命中点"
 
         stripped = "\n".join(line for line in source.splitlines()
