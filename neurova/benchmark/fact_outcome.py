@@ -78,6 +78,62 @@ def _averagePrecision(scored: Sequence[Tuple[float, str]]) -> Optional[float]:
     return round(sum(precisions) / len(precisions), 4) if precisions else None
 
 
+def calibrationBins(
+    samples: Sequence[Mapping[str, Any]],
+    scoreFn: Callable[[Mapping[str, float]], float],
+    *,
+    bins: int = 10,
+) -> List[Dict[str, Any]]:
+    """按分数分桶的校准曲线；只收 success/failure，空桶也返回（曲线连续）。"""
+    count = max(1, int(bins))
+    buckets = [
+        {"lower": index / count, "upper": (index + 1) / count,
+         "count": 0, "scoreSum": 0.0, "positive": 0}
+        for index in range(count)
+    ]
+    for sample in samples:
+        label = str(sample.get("label") or "").lower()
+        if label not in (SUCCESS, FAILURE):
+            continue
+        score = min(1.0, max(0.0, float(scoreFn(sample.get("features") or {}))))
+        index = min(count - 1, int(score * count))
+        bucket = buckets[index]
+        bucket["count"] += 1
+        bucket["scoreSum"] += score
+        bucket["positive"] += int(label == SUCCESS)
+    return [
+        {
+            "lower": round(bucket["lower"], 4),
+            "upper": round(bucket["upper"], 4),
+            "count": bucket["count"],
+            "meanScore": (
+                round(bucket["scoreSum"] / bucket["count"], 4)
+                if bucket["count"] else None
+            ),
+            "positiveRate": (
+                round(bucket["positive"] / bucket["count"], 4)
+                if bucket["count"] else None
+            ),
+        }
+        for bucket in buckets
+    ]
+
+
+def _expectedCalibrationError(bins: Sequence[Mapping[str, Any]]) -> Optional[float]:
+    total = sum(int(bucket["count"]) for bucket in bins)
+    if not total:
+        return None
+    error = 0.0
+    for bucket in bins:
+        count = int(bucket["count"])
+        if not count:
+            continue
+        error += (count / total) * abs(
+            float(bucket["positiveRate"]) - float(bucket["meanScore"])
+        )
+    return round(error, 4)
+
+
 def evaluateOutcomePrediction(
     samples: Sequence[Mapping[str, Any]],
     scoreFn: Callable[[Mapping[str, float]], float],
@@ -104,6 +160,8 @@ def evaluateOutcomePrediction(
         (float(scoreFn(sample.get("features") or {})), str(sample.get("label")).lower())
         for sample in labelled
     ]
+    bins = calibrationBins(samples, scoreFn)
+    calibrationError = _expectedCalibrationError(bins)
     return {
         "sampleCount": len(labelled),
         "missingLabelRate": round(missing / total, 4) if total else 0.0,
@@ -113,6 +171,26 @@ def evaluateOutcomePrediction(
         "auc": auc,
         "auc_state": "measured" if auc is not None else UNEVIDENCED,
         "averagePrecision": _averagePrecision(scored) if labelled else None,
+        "calibration": bins,
+        "expectedCalibrationError": calibrationError,
+        "calibration_state": (
+            "measured" if calibrationError is not None else UNEVIDENCED
+        ),
+    }
+
+
+def evaluateOutcomeBySource(
+    samples: Sequence[Mapping[str, Any]],
+    scoreFn: Callable[[Mapping[str, float]], float],
+) -> Dict[str, Dict[str, Any]]:
+    """按 `sample["source"]` 分组，各组独立算同一套指标。"""
+    grouped: Dict[str, List[Mapping[str, Any]]] = {}
+    for sample in samples:
+        source = str(sample.get("source") or "unknown")
+        grouped.setdefault(source, []).append(sample)
+    return {
+        source: evaluateOutcomePrediction(rows, scoreFn)
+        for source, rows in grouped.items()
     }
 
 

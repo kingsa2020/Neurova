@@ -15,6 +15,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from neurova.benchmark.fact_outcome import (  # noqa: E402
+    evaluateOutcomeBySource,
     evaluateOutcomePrediction,
     extractFeatures,
     labelOf,
@@ -50,7 +51,7 @@ def main() -> int:
 
         train, test = timeSplit(rows, cutoff="2026-03-01")
         samples = [
-            {"label": labelOf(row), "features": extractFeatures(row)}
+            {"label": labelOf(row), "features": extractFeatures(row), "source": "seed"}
             for row in test
         ]
         report = evaluateOutcomePrediction(
@@ -59,12 +60,15 @@ def main() -> int:
         print(f"timeSplit: train={len(train)} test={len(test)}")
         print(f"labels: {[labelOf(row) for row in rows]}")
         print(f"report: {report}")
+        print(f"bySource: {evaluateOutcomeBySource(samples, lambda features: features["confidence"])}")
 
         assert len(train) == 2 and len(test) == 4
         assert report["missingLabelRate"] == 1 / 4
         assert report["auc"] == 1.0
         assert report["auc_state"] == "measured"
         assert report["averagePrecision"] == 1.0
+        assert report["calibration_state"] == "measured"
+        assert report["expectedCalibrationError"] is not None
         print("PASS: O3 结果接地离线预测（真库/真回写/时间切分/unevidenced 单列）")
         store.close()
         return 0

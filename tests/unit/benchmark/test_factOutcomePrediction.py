@@ -7,6 +7,8 @@ unevidenced 单列并报缺失率。本模块只算指标与特征，不写生�
 from __future__ import annotations
 
 from neurova.benchmark.fact_outcome import (
+    calibrationBins,
+    evaluateOutcomeBySource,
     evaluateOutcomePrediction,
     extractFeatures,
     labelOf,
@@ -16,6 +18,42 @@ from neurova.benchmark.fact_outcome import (
 
 def _sample(label, confidence):
     return {"label": label, "features": {"confidence": confidence}}
+
+
+def testCalibrationBinsTrackObservedRates():
+    samples = [_sample("success", 0.9), _sample("failure", 0.1)]
+
+    bins = calibrationBins(samples, lambda features: features["confidence"])
+
+    occupied = {round(item["lower"], 1): item for item in bins if item["count"]}
+    assert occupied[0.9]["positiveRate"] == 1.0
+    assert occupied[0.1]["positiveRate"] == 0.0
+    assert sum(item["count"] for item in bins) == 2
+
+
+def testExpectedCalibrationErrorFlagsMiscalibration():
+    samples = [_sample("success", 0.1)]
+
+    report = evaluateOutcomePrediction(samples, lambda features: features["confidence"])
+
+    assert report["expectedCalibrationError"] == 0.9
+    assert report["calibration_state"] == "measured"
+
+
+def testEvaluateBySourceGroupsReports():
+    samples = [
+        {**_sample("success", 0.9), "source": "crm"},
+        {**_sample("failure", 0.2), "source": "crm"},
+        {**_sample("success", 0.8), "source": "erp"},
+    ]
+
+    grouped = evaluateOutcomeBySource(
+        samples, lambda features: features["confidence"]
+    )
+
+    assert grouped["crm"]["sampleCount"] == 2
+    assert grouped["erp"]["sampleCount"] == 1
+    assert grouped["crm"]["auc"] == 1.0
 
 
 def testLabelOfThreeState():
