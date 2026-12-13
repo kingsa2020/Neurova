@@ -168,9 +168,13 @@ class TestEveryCodeSpeakingRouteIsGated:
 
     def test_websocket_route_authenticates_inside_the_handler(self):
         """WS 被排除在上面那条门账之外，不等于它是匿名口——它必须在函数体内认凭证。"""
+        from neurova.api.endpoints import mobile_pairing_ws as ws_mod
+
         wsRoutes = [r for r in leafRoutes(MP.router) if _isWs(r)]
         assert len(wsRoutes) == 1, f"WS 路由数不是 1：{[r.path for r in wsRoutes]}"
-        source = inspect.getsource(wsRoutes[0].endpoint)
+        wrapper = inspect.getsource(wsRoutes[0].endpoint)
+        assert "runMobileWs" in wrapper, "门面 WS 路由应委托 mobile_pairing_ws.runMobileWs"
+        source = inspect.getsource(ws_mod.runMobileWs)
         assert "4001" in source and "Missing authentication" in source, (
             "WS 处理函数不再拒绝匿名连接——那条豁免就成了无门口的许可证")
 

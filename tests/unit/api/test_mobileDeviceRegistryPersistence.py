@@ -128,7 +128,11 @@ class TestRevocationStopsReconnect:
         """
         import inspect
 
-        source = inspect.getsource(MP.mobile_websocket)
+        from neurova.api.endpoints import mobile_pairing_ws as ws_mod
+
+        assert "runMobileWs" in inspect.getsource(MP.mobile_websocket), (
+            "门面路由应委托 mobile_pairing_ws.runMobileWs")
+        source = inspect.getsource(ws_mod.runMobileWs)
         assert "getDeviceRegistry()" in source and "isAdmissible" in source, (
             "WS 放行路径不读在册注册表——撤销写的标记没有任何读者（AGENTS §2 只写不读）")
 

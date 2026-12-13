@@ -61,6 +61,12 @@
       "date": "2026-12-13",
       "description": "模型列表/上下文面板/产物内容/代理切换/会话列表/会话创建/分发器迁入 mobile_pairing_ws_handlers.py（分发目标经门面惰性读取保 patch 缝；吞异常探测面再并入该模块）；实测 1109→936 行。",
       "lines": 936
+    },
+    {
+      "phase": "Phase 10 WS 主循环迁出",
+      "date": "2026-12-13",
+      "description": "mobile_websocket 路由体迁入 mobile_pairing_ws.py（门面只留签名与文档；_ws_connections/_chat_tasks/getDeviceRegistry 等经门面惰性读取；注册表放行与 4401 鉴权判据扫描面随迁）；实测 936→625 行。",
+      "lines": 625
     }
   ]
 }
