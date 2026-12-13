@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Mapping, Optional
 from neurova.core.logger import get_logger
 
 from .admission import NARRATIVE_RECORD_KIND
-from .source_profile import SourceProfile, selectSourcePolicy
+from .source_profile import SourceProfile, inferTrustBySource, selectSourcePolicy
 
 logger = get_logger(__name__)
 
@@ -261,22 +261,40 @@ class KnowledgeConflictJudge:
         if auditSink is not None:
             auditSink.append(activityId)
 
-    @staticmethod
     def _profilesFromMembers(
+        self,
         members: List[Dict[str, Any]],
+        tenantId: str = "default",
     ) -> Optional[Mapping[str, SourceProfile]]:
-        """从事实 qualifier 的 `_source_profile` 注记恢复源画像；缺一即不自动裁。"""
+        """从 qualifier 恢复源画像；缺 trust 时按同源采纳历史自动估，样本不足不裁。"""
         profiles: Dict[str, SourceProfile] = {}
+        inferred = None
         for member in members:
             raw = (member.get("qualifier") or {}).get("_source_profile")
             if not isinstance(raw, dict):
-                continue
-            try:
-                trust = float(raw.get("trust", 0.5))
-            except (TypeError, ValueError):
-                trust = 0.5
+                return None
+            sourceType = str(raw.get("sourceType") or "")
+            if not sourceType:
+                return None
+            trustValue = raw.get("trust")
+            if trustValue is None:
+                if inferred is None:
+                    inferred = inferTrustBySource(
+                        self._store,
+                        agentId=str(member.get("agent_id") or "default"),
+                        tenantId=tenantId,
+                    )
+                stats = inferred.get(sourceType)
+                if stats is None:
+                    return None
+                trust = float(stats["trust"])
+            else:
+                try:
+                    trust = float(trustValue)
+                except (TypeError, ValueError):
+                    return None
             profiles[str(member.get("fact_id") or "")] = SourceProfile(
-                sourceType=str(raw.get("sourceType") or ""),
+                sourceType=sourceType,
                 trust=trust,
                 latency=float(raw.get("latency") or 0.0),
                 granularity=str(raw.get("granularity") or ""),
@@ -324,7 +342,7 @@ class KnowledgeConflictJudge:
                 effectiveProfiles = (
                     profiles
                     if profiles is not None
-                    else self._profilesFromMembers(members)
+                    else self._profilesFromMembers(members, tenantId=tenantId)
                 )
                 verdict = self.decide(
                     members, tenantId=tenantId,

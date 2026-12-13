@@ -381,16 +381,16 @@ class EnterpriseIngestor:
 
                     externalKey = sourceEntityKey(sourceId, filled)
             qualifier = dict(mapped.get("qualifier") or {})
-            # O4：显式声明 trust 的源把画像随事实落库；未声明不写，旧冲突路径零漂移。
-            if "trust" in descriptor:
-                try:
-                    trust = float(descriptor.get("trust"))
-                except (TypeError, ValueError):
-                    trust = 0.5
-                qualifier["_source_profile"] = {
-                    "sourceType": str(descriptor.get("sourceType") or ""),
-                    "trust": trust,
-                }
+            # O4：源类型始终落画像；显式 trust 才带数值，否则裁决时按历史自动估。
+            sourceType = str(descriptor.get("sourceType") or "")
+            if sourceType:
+                profile = {"sourceType": sourceType}
+                if "trust" in descriptor:
+                    try:
+                        profile["trust"] = float(descriptor.get("trust"))
+                    except (TypeError, ValueError):
+                        profile["trust"] = 0.5
+                qualifier["_source_profile"] = profile
             if originTenant:
                 qualifier["shared_from"] = originTenant
             requests.append(AdmissionRequest(

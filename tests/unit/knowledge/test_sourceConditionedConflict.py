@@ -106,6 +106,65 @@ def testSourceProfileQualifierDoesNotSplitConflictGroups(store):
     assert conflicts[0]["kind"] == "value"
 
 
+def _seed_history(store, sourceType, outcomes):
+    key = store.upsertSubject("default", "%s-history" % sourceType)
+    for index, outcome in enumerate(outcomes):
+        factId = store.upsertFact(
+            "default", key, "hist", "%s-%s" % (sourceType, index),
+            "%s %s" % (sourceType, index),
+            qualifier={"_source_profile": {"sourceType": sourceType}},
+        )
+        store.recordAdoption(factId, outcome)
+
+
+def testTrustInferredFromAdoptionHistory(store):
+    _seed_history(store, "crm", ["failure"] * 5)
+    _seed_history(store, "erp", ["success"] * 5)
+    key = store.upsertSubject("default", "神经瓦")
+    older = store.upsertFact(
+        "default", key, "version", "1.0", "旧说法",
+        qualifier={"_source_profile": {"sourceType": "crm"}},
+    )
+    newer = store.upsertFact(
+        "default", key, "version", "2.0", "新说法",
+        qualifier={"_source_profile": {"sourceType": "erp"}},
+    )
+    for factId in (older, newer):
+        store.setEvidenceState(factId, "evidenced")
+    judge = KnowledgeConflictJudge(store)
+
+    conflicts = judge.record("神经瓦", "version")
+
+    assert conflicts[0]["recommended_policy"] == "source_trust"
+    assert conflicts[0]["status"] == "auto_resolved"
+    assert store.fact(newer)["status"] == "active"
+    assert store.fact(older)["status"] == "superseded"
+
+
+def testInsufficientHistoryFallsBackToLegacy(store):
+    _seed_history(store, "crm", ["failure"] * 2)
+    _seed_history(store, "erp", ["success"] * 2)
+    key = store.upsertSubject("default", "神经瓦")
+    older = store.upsertFact(
+        "default", key, "version", "1.0", "旧说法",
+        recordedAt="2026-01-01T00:00:00+00:00",
+        qualifier={"_source_profile": {"sourceType": "crm"}},
+    )
+    newer = store.upsertFact(
+        "default", key, "version", "2.0", "新说法",
+        recordedAt="2026-06-01T00:00:00+00:00",
+        qualifier={"_source_profile": {"sourceType": "erp"}},
+    )
+    for factId in (older, newer):
+        store.setEvidenceState(factId, "evidenced")
+    judge = KnowledgeConflictJudge(store)
+
+    conflicts = judge.record("神经瓦", "version")
+
+    assert conflicts[0]["recommended_policy"] == "most_recent"
+    assert store.fact(newer)["status"] == "active"
+
+
 def testNoProfilesKeepsLegacyRecencyBehavior(store):
     older, newer = _facts(store)
     judge = KnowledgeConflictJudge(store)

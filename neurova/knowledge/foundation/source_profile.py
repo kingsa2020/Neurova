@@ -8,11 +8,15 @@
 """
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from typing import Any, Dict, Mapping, Optional, Sequence
 
 #: 自动裁决所需的最小信任差；小于此值视为近平局。
 MIN_TRUST_MARGIN = 0.05
+
+#: 自动估 trust 所需的最小同源采纳样本数；不足不自动裁。
+MIN_AUTO_TRUST_SAMPLES = 5
 
 
 @dataclass(frozen=True)
@@ -23,6 +27,48 @@ class SourceProfile:
     trust: float = 0.5
     latency: float = 0.0
     granularity: str = ""
+
+
+def trustFromOutcomes(
+    outcomes: Sequence[str], *, minSamples: int = MIN_AUTO_TRUST_SAMPLES
+) -> Optional[Dict[str, Any]]:
+    """同源 success/failure 历史 → trust；样本不足返回 None（不猜）。"""
+    success = sum(1 for outcome in outcomes if str(outcome) == "success")
+    failure = sum(1 for outcome in outcomes if str(outcome) == "failure")
+    total = success + failure
+    if total < int(minSamples):
+        return None
+    return {"trust": round(success / total, 4), "sampleCount": total}
+
+
+def inferTrustBySource(
+    store: Any, *, agentId: str = "default", tenantId: str = "default"
+) -> Dict[str, Dict[str, Any]]:
+    """从事实 qualifier 的 `_source_profile.sourceType` + adoption_outcome 估 trust。"""
+    rows = store.queryReadOnly(
+        "SELECT qualifier_json, adoption_outcome FROM knowledge_facts"
+        " WHERE agent_id = ? AND tenant_id = ?"
+        " AND adoption_outcome IN ('success', 'failure')",
+        (agentId, tenantId),
+    )
+    outcomes: Dict[str, list] = {}
+    for row in rows:
+        raw = row.get("qualifier_json")
+        try:
+            qualifier = json.loads(raw) if raw else {}
+        except (TypeError, ValueError):
+            continue
+        profile = qualifier.get("_source_profile") or {}
+        sourceType = str(profile.get("sourceType") or "")
+        if not sourceType:
+            continue
+        outcomes.setdefault(sourceType, []).append(str(row["adoption_outcome"]))
+    inferred: Dict[str, Dict[str, Any]] = {}
+    for sourceType, values in outcomes.items():
+        stats = trustFromOutcomes(values)
+        if stats is not None:
+            inferred[sourceType] = stats
+    return inferred
 
 
 def selectSourcePolicy(
