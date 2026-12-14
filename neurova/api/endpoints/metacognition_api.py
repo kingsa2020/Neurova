@@ -13,7 +13,7 @@
 from neurova.core.logger import get_logger
 import typing
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from neurova.api.auth import get_current_user_or_default
 
@@ -152,6 +152,56 @@ async def get_metacognition_history(
     """反思报告时间线（时间线表数据源）"""
     items = get_meta_ledger(agent_id).reflection_history(agent_id, limit=limit)
     return {"code": 0, "message": "success", "data": {"items": items, "total": len(items)}}
+
+
+@router.get("/{agent_id}/metacognition/predictions")
+async def getPredictionReport(
+    agent_id: str,
+    head: str = Query("toolOutcome"),
+    limit: int = Query(500, ge=1, le=2000),
+    user: dict = Depends(get_current_user_or_default),
+):
+    """PHL-P0 预测账读面（admin，只读）：AUC/Brier/ECE 与样本计数。
+
+    `head` 只接受三个预测头；`limit` 限制参与统计的预测条数（按文件顺序），
+    结果只读，不改预测/结果，也不影响工具执行。
+    """
+    if str((user or {}).get("role") or "") != "admin":
+        raise HTTPException(status_code=403, detail="预测账是框架内部读数，仅管理员可读")
+    if head not in ("toolOutcome", "selfPerf", "missingInfo"):
+        raise HTTPException(status_code=400, detail="head 必须是 toolOutcome/selfPerf/missingInfo")
+    from neurova.agent.prediction_ledger import (
+        evaluatePredictionRows,
+        ledgerPath,
+        loadPredictionRows,
+    )
+
+    rows = loadPredictionRows(ledgerPath())
+    predictions = [
+        row for row in rows
+        if row.get("kind") == "prediction"
+        and str(row.get("agentId") or "") == str(agent_id)
+    ][:max(1, int(limit))]
+    ids = {str(row.get("predictionId") or "") for row in predictions}
+    outcomes = [
+        row for row in rows
+        if row.get("kind") == "outcome"
+        and str(row.get("predictionId") or "") in ids
+    ]
+    report = evaluatePredictionRows(
+        [*predictions, *outcomes], head=str(head)
+    )
+    return {
+        "code": 0,
+        "message": "success",
+        "data": {
+            "agentId": str(agent_id),
+            "head": str(head),
+            "predictionCount": len(predictions),
+            "outcomeCount": len(outcomes),
+            "report": report,
+        },
+    }
 
 
 @router.post("/{agent_id}/metacognition/reflect")
