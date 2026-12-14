@@ -9,7 +9,7 @@ from neurova.benchmark.cq_simulated_domain import (
 from neurova.knowledge.foundation.knowledge_facts import KnowledgeFactStore
 
 
-def testSimulatedDomainCoversFiveCqsAtFullAccuracy(tmp_path):
+def testSimulatedDomainCoversSixCqsAtFullAccuracy(tmp_path):
     store = KnowledgeFactStore(str(tmp_path / "domain.db"))
     context = buildSimulatedDomain(store)
 
@@ -17,10 +17,10 @@ def testSimulatedDomainCoversFiveCqsAtFullAccuracy(tmp_path):
 
     assert report["simulated"] is True
     assert report["source"] == "simulated-domain-v1"
-    assert report["caseCount"] == 5
+    assert report["caseCount"] == 6
     assert report["accuracy"] == 1.0
     assert {case["cqId"] for case in report["cases"]} >= {
-        "CQ-02", "CQ-03", "CQ-05", "CQ-06", "CQ-13",
+        "CQ-02", "CQ-03", "CQ-05", "CQ-06", "CQ-10", "CQ-13",
     }
     store.close()
 

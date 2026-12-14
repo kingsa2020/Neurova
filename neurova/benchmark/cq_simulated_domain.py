@@ -56,6 +56,15 @@ def buildSimulatedDomain(store: Any) -> Dict[str, Any]:
     gate = productionAdmissionGate(store)
 
     o1Ships = _admit(gate, "O1", "ships_to", "C1")
+    _o2Old = _admit(
+        gate, "O2", "ships_to", "C1",
+        validFrom="2026-01-01T00:00:00+00:00",
+        validUntil="2026-02-01T00:00:00+00:00",
+    )
+    _o2New = _admit(
+        gate, "O2", "ships_to", "C2",
+        validFrom="2026-02-01T00:00:00+00:00",
+    )
     c1Located = _admit(gate, "C1", "located_in", "RegionA")
     regionLocated = _admit(gate, "RegionA", "located_in", "RegionRoot")
     o1State = _admit(gate, "O1", "has_state", "paid")
@@ -96,6 +105,10 @@ def buildSimulatedDomain(store: Any) -> Dict[str, Any]:
             },
             "CQ-05": {c1Located, regionLocated},
             "CQ-06": [True, False],
+            "CQ-10": {
+                "2026-01-15T00:00:00+00:00": ["C1"],
+                "2026-03-01T00:00:00+00:00": ["C2"],
+            },
             "CQ-13": ["cancelled", "shipped"],
         },
     }
@@ -156,6 +169,16 @@ def evaluateSimulatedDomain(store: Any, context: Dict[str, Any]) -> Dict[str, An
     actual["CQ-06"] = [
         bool((row.get("derivation") or {}).get("derived")) for row in annotated
     ]
+    o2Key = store.resolveSubjectKey("default", "O2")
+    actual["CQ-10"] = {}
+    for asOf in expected["CQ-10"]:
+        rows = store.factsBitemporal(
+            "default", predicate="ships_to", asOf=asOf
+        )
+        actual["CQ-10"][asOf] = sorted({
+            str(row["object_term"]) for row in rows
+            if row.get("subject_key") == o2Key
+        })
     machine = StateMachineRegistry(store).get("orders") or {}
     actual["CQ-13"] = sorted(
         str(item.get("to"))
@@ -164,7 +187,7 @@ def evaluateSimulatedDomain(store: Any, context: Dict[str, Any]) -> Dict[str, An
     )
 
     cases: List[Dict[str, Any]] = []
-    for cqId in ("CQ-02", "CQ-03", "CQ-05", "CQ-06", "CQ-13"):
+    for cqId in ("CQ-02", "CQ-03", "CQ-05", "CQ-06", "CQ-10", "CQ-13"):
         cases.append({
             "cqId": cqId,
             "expected": expected[cqId],
