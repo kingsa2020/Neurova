@@ -50,9 +50,15 @@ def buildSimulatedDomain(store: Any) -> Dict[str, Any]:
     """建域并返回 engine/事实 id/期望答案；调用方负责临时库生命周期。"""
     registry = OntologyTermRegistry(store)
     registry.register("orders", "concept", label="订单")
+    registry.register("warehouse", "concept", label="仓库")
     registry.register("located_in", "relation")
     registry.register("ships_to", "relation")
     registry.register("has_state", "relation", cardinality=1)
+    registry.register(
+        "stores", "relation",
+        qualifierSchema={"allowed": {"capacity": {"type": "number"}}},
+    )
+    registry.register("stock_level", "relation")
     gate = productionAdmissionGate(store)
 
     o1Ships = _admit(gate, "O1", "ships_to", "C1")
@@ -68,6 +74,8 @@ def buildSimulatedDomain(store: Any) -> Dict[str, Any]:
     c1Located = _admit(gate, "C1", "located_in", "RegionA")
     regionLocated = _admit(gate, "RegionA", "located_in", "RegionRoot")
     o1State = _admit(gate, "O1", "has_state", "paid")
+    _w1 = _admit(gate, "W1", "stores", "100")
+    _w2 = _admit(gate, "W2", "stores", "50")
 
     engine = ForwardChainingEngine(store, gateFactory=productionAdmissionGate)
     engine.registerRule(
@@ -78,6 +86,12 @@ def buildSimulatedDomain(store: Any) -> Dict[str, Any]:
 
     o1Key = store.resolveSubjectKey("default", "O1")
     registry.assignSubjectType(o1Key, "orders")
+    registry.assignSubjectType(
+        store.resolveSubjectKey("default", "W1"), "warehouse"
+    )
+    registry.assignSubjectType(
+        store.resolveSubjectKey("default", "W2"), "warehouse"
+    )
     StateMachineRegistry(store).register(
         termId="orders",
         tenantId="default",
@@ -88,6 +102,16 @@ def buildSimulatedDomain(store: Any) -> Dict[str, Any]:
             {"from": "paid", "to": "cancelled"},
         ],
         initialState="created",
+    )
+    from neurova.knowledge.ontology.function_registry import FunctionRegistry
+
+    FunctionRegistry(store).register(
+        functionId="stock_level_fn",
+        tenantId="default",
+        exprText='sum(facts("stores", {"subject_key": "$subject"}))',
+        outputPredicate="stock_level",
+        inputBindings={"subject": "仓库"},
+        materialization="observe",
     )
     return {
         "engine": engine,
@@ -109,6 +133,7 @@ def buildSimulatedDomain(store: Any) -> Dict[str, Any]:
                 "2026-01-15T00:00:00+00:00": ["C1"],
                 "2026-03-01T00:00:00+00:00": ["C2"],
             },
+            "CQ-12": {"W1": 100.0, "W2": 50.0},
             "CQ-13": ["cancelled", "shipped"],
         },
     }
@@ -179,6 +204,15 @@ def evaluateSimulatedDomain(store: Any, context: Dict[str, Any]) -> Dict[str, An
             str(row["object_term"]) for row in rows
             if row.get("subject_key") == o2Key
         })
+    from neurova.knowledge.ontology.function_engine import FunctionEngine
+
+    functionEngine = FunctionEngine(store)
+    actual["CQ-12"] = {}
+    for subject in expected["CQ-12"]:
+        result = functionEngine.dryEval(
+            "stock_level_fn", subject=subject, tenantId="default"
+        )
+        actual["CQ-12"][subject] = float(result["value"])
     machine = StateMachineRegistry(store).get("orders") or {}
     actual["CQ-13"] = sorted(
         str(item.get("to"))
@@ -187,7 +221,7 @@ def evaluateSimulatedDomain(store: Any, context: Dict[str, Any]) -> Dict[str, An
     )
 
     cases: List[Dict[str, Any]] = []
-    for cqId in ("CQ-02", "CQ-03", "CQ-05", "CQ-06", "CQ-10", "CQ-13"):
+    for cqId in ("CQ-02", "CQ-03", "CQ-05", "CQ-06", "CQ-10", "CQ-12", "CQ-13"):
         cases.append({
             "cqId": cqId,
             "expected": expected[cqId],
