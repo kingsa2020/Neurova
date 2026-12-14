@@ -99,8 +99,9 @@ async def test_r2_finish_task_failure_does_not_kill_reply():
 # ── C2：责任链主源命中不被后续检索器覆写 ─────────────────────────────────
 
 @pytest.mark.asyncio
-async def test_c2_primary_result_not_overwritten_by_later_hits():
+async def test_c2_primary_result_not_overwritten_by_later_hits(monkeypatch):
     """Annotation(quality=1.0) 命中后，MoE/Fallback 的低分命中不得覆写主源。"""
+    monkeypatch.setenv("NEUROVA_RECALL_FUSION_V2", "off")
     from neurova.agent.memory_retrieval_chain import (
         MemoryRetrievalChain, RetrievalContext, RetrievalQuality, RetrievalResult,
     )
