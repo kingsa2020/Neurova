@@ -1084,7 +1084,8 @@ class ForwardChainingEngine:
                     "headPredicate": parent,
                     "body": [{"atom": termId, "subject": "X", "object": "Y"}],
                     "shape": "relay"}
-            if term.get("transitive"):
+            # `is_a` 传递性由结构层固定：存量列漂成 0 不得被当"声明已撤"删规则。
+            if term.get("transitive") or termId == IS_A_PREDICATE:
                 transitiveId = ("is_a_transitive" if termId == IS_A_PREDICATE
                                 else "auto_transitive:%s" % termId)
                 desired[transitiveId] = {

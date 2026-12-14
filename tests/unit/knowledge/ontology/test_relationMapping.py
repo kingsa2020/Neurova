@@ -14,7 +14,10 @@ from neurova.knowledge.foundation.admission import (
     productionAdmissionGate,
 )
 from neurova.knowledge.foundation.knowledge_facts import KnowledgeFactStore
-from neurova.knowledge.ontology.rule_engine import ForwardChainingEngine
+from neurova.knowledge.ontology.rule_engine import (
+    ForwardChainingEngine,
+    seedBuiltinRules,
+)
 from neurova.knowledge.ontology.term_registry import (
     IS_A_PREDICATE,
     OntologyTermRegistry,
@@ -344,6 +347,32 @@ class TestSeedRuleAbsorption:
         _admit(store, "甲类", IS_A_PREDICATE, "乙类")
         _admit(store, "乙类", IS_A_PREDICATE, "丙类")
         assert len(_facts(store, IS_A_PREDICATE)) == 3, "结论集与旧手工种子逐条一致"
+
+    def test_isATransitiveSeedSurvivesLegacyTermFlag(self, store, engine):
+        """⑩ 存量库 `is_a.transitive` 漂成 0 时，结构性种子规则不得被自动退场。
+
+        回归场景（2026-12-14 生产库实测）：旧行标志位为 0，而种子规则已登记；
+        任一次 `ensureAutoRules` 都会把 `is_a_transitive` 当"声明已撤"删掉，
+        并级联撤回全部类型闭包结论。`is_a` 的传递性由结构层固定，
+        不随可编辑的标志位消失。
+        """
+        registry = OntologyTermRegistry(store)
+        with store._conn as conn:
+            cursor = conn.execute(
+                "UPDATE ontology_terms SET transitive = 0"
+                " WHERE tenant_id = 'default' AND term_id = ?", (IS_A_PREDICATE,))
+            assert cursor.rowcount == 1
+        assert registry.term(IS_A_PREDICATE)["transitive"] == 0
+        seedBuiltinRules(engine)
+
+        engine.ensureAutoRules()
+
+        rule = engine.rule("is_a_transitive")
+        assert rule is not None and rule.get("enabled"), \
+            "is_a 是结构固定的传递关系，种子规则不得因存量标志位退场"
+        _admit(store, "甲类", IS_A_PREDICATE, "乙类")
+        _admit(store, "乙类", IS_A_PREDICATE, "丙类")
+        assert len(_facts(store, IS_A_PREDICATE)) == 3, "传递闭包仍能推出"
 
     def test_otherSeedRelationsDefaultAllOff(self, store):
         """⑩ 其余种子关系特征默认全关：领域假设不写进默认数据。"""
