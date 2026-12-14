@@ -216,13 +216,21 @@ def _cq05Report(store: Any, engine: Any, agentId: str) -> Dict[str, Any]:
                                 str(secondFact["fact_id"]),
                             })
                         )
+        # 账本按前提记边、不按证明分组：同一结论有两条独立证明时，读回的是
+        # 两对前提的并集（A→B→D 与 A→C→D 留下 4 条边）。判据因此改为：
+        # 每条实际前提都归属某组合法证明，且至少存在一组完整证明；结论自指
+        # 的环上边不参与对拍（它不是一条可用的证明前提）。
+        expectedSets = {pair for pair in expectedSets if derivedId not in pair}
         if not expectedSets:
             continue
+        validPremises = {premise for pair in expectedSets for premise in pair}
         actual = frozenset(
             str(item["premise_fact_id"])
             for item in store._derivationLedger.premisesOf(derivedId)
+            if str(item["premise_fact_id"]) != derivedId
         )
-        cases.append(actual in expectedSets)
+        cases.append(bool(actual) and actual <= validPremises
+                     and any(pair <= actual for pair in expectedSets))
     if not cases:
         return {
             "cqId": "CQ-05", "caseCount": 0, "exactRecall": None,

@@ -136,6 +136,33 @@ def testDerivationPremisesMatchRelayOracle(tmp_path):
     store.close()
 
 
+def testDerivationOracleAcceptsMultipleIndependentProofs(tmp_path):
+    """同一结论有两条独立证明时，账本按前提记边会留下两对边的并集。
+
+    A→B→D 与 A→C→D 都推出 A p D：账本 4 条前提边是两组合法证明的并集，
+    不是单组前提。CQ-05 必须认这种多证明形态，否则把有效推导误判成不一致。
+    """
+    store = KnowledgeFactStore(str(tmp_path / "cq05multi.db"))
+    for subject, obj in (("A", "B"), ("A", "C"), ("B", "D"), ("C", "D")):
+        key = store.upsertSubject("default", subject)
+        store.upsertFact("default", key, "p", obj, "%s p %s" % (subject, obj))
+    engine = ForwardChainingEngine(store, gateFactory=productionAdmissionGate)
+    engine.registerRule(
+        "p_transitive", "p",
+        [{"atom": "p", "subject": "X", "object": "Z"},
+         {"atom": "p", "subject": "Z", "object": "Y"}],
+        materialization="enforce",
+    )
+    engine.fireAll(agentId="default")
+
+    reports = evaluateCqAccuracy(store, engine)
+
+    cq05 = next(item for item in reports if item["cqId"] == "CQ-05")
+    assert cq05["accuracyState"] == "measured"
+    assert cq05["accuracy"] == 1.0, "两组合法证明的并集应视为一致"
+    store.close()
+
+
 def testDerivationPremiseMismatchDropsAccuracy(tmp_path, monkeypatch):
     store = KnowledgeFactStore(str(tmp_path / "cq05bad.db"))
     keyA = store.upsertSubject("default", "A")
