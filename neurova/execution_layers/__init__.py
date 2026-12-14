@@ -19,6 +19,7 @@ Execution Runtime Abstraction v1.0.0
 """
 
 from neurova.core.logger import get_logger
+from neurova.core.process_output import decodeProcessOutput
 import asyncio
 import os
 import subprocess as _subprocess
@@ -320,8 +321,8 @@ class LocalExecutor(ExecutionRuntime):
             return ExecutionResult(
                 success=exit_code == 0,
                 exit_code=exit_code,
-                stdout=stdout.decode("utf-8", errors="replace") if stdout else None,
-                stderr=stderr.decode("utf-8", errors="replace") if stderr else None,
+                stdout=decodeProcessOutput(stdout) if stdout else None,
+                stderr=decodeProcessOutput(stderr) if stderr else None,
                 duration_ms=duration_ms,
                 timed_out=timedOut,
             )
@@ -509,8 +510,8 @@ class DockerExecutor(ExecutionRuntime):
             return ExecutionResult(
                 success=exit_code == 0,
                 exit_code=exit_code,
-                stdout=stdout.decode("utf-8", errors="replace") if stdout else None,
-                stderr=stderr.decode("utf-8", errors="replace") if stderr else None,
+                stdout=decodeProcessOutput(stdout) if stdout else None,
+                stderr=decodeProcessOutput(stderr) if stderr else None,
                 duration_ms=duration_ms,
                 timed_out=timedOut,
             )

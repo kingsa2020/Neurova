@@ -16,7 +16,6 @@
 from __future__ import annotations
 
 import asyncio
-import codecs
 import os
 import subprocess
 import threading
@@ -25,6 +24,7 @@ from collections import deque
 from typing import Any, Dict, List, Optional
 
 from neurova.core.logger import get_logger
+from neurova.core.process_output import ProcessOutputDecoder
 from neurova.sandbox.exec_sandbox import killProcessTree, spawnKwargsForKill
 
 logger = get_logger(__name__)
@@ -68,6 +68,16 @@ class _OutputBuffer:
                     dropped = self._tail.popleft()
                     self._tail_len -= len(dropped)
 
+    def replace(self, text: str) -> None:
+        """用全文重解结果替换缓冲（编码从 UTF-8 切到 OEM 时，旧片段是乱码）。"""
+        with self._lock:
+            self._head = []
+            self._head_len = 0
+            self._tail.clear()
+            self._tail_len = 0
+            self._total = 0
+        self.append(text)
+
     def text(self) -> str:
         with self._lock:
             head = "".join(self._head)
@@ -103,7 +113,7 @@ class _ShellSession:
         self.exit_code: Optional[int] = None
         self.created_at = time.time()
         self.finished_at: Optional[float] = None
-        self.decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        self.decoder = ProcessOutputDecoder()
         self.proc = subprocess.Popen(
             argv if argv is not None else command,
             shell=argv is None,
@@ -144,11 +154,17 @@ class _ShellSession:
                     break
                 if not chunk:
                     break
-                self.buffer.append(self.decoder.decode(chunk))
+                text, replaced = self.decoder.decode(chunk)
+                if replaced:
+                    self.buffer.replace(text)
+                elif text:
+                    self.buffer.append(text)
         finally:
             try:
-                rest = self.decoder.decode(b"", final=True)
-                if rest:
+                rest, replaced = self.decoder.decode(b"", final=True)
+                if replaced:
+                    self.buffer.replace(rest)
+                elif rest:
                     self.buffer.append(rest)
             finally:
                 self.finished.set()
