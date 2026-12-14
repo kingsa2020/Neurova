@@ -341,7 +341,7 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
         # 超时处置 KILL：同 exec_command，放弃即须终止那个 shell 进程。
         "capability": {"readOnly": False, "concurrentSafe": False, "writeScopes": ("shared",),
                        "timeoutDisposition": "kill"},
-        "description": "【Shell 命令】在用户计算机执行 shell 命令（Windows 经 cmd.exe /c）：进程/服务、环境变量、批量文件整理、装依赖。cmd 不认单引号，含空格/特殊字符的路径参数必须双引号。默认超时 30 秒，长任务用 timeout 参数（1..600 秒）；超过 600 秒或需要持续交互的用 exec_command。【何时不用】数据处理/计算用 run_code（数值禁止心算），抓网页用 web_fetch。",
+        "description": "【Shell 命令】在用户计算机执行 shell 命令（Windows 经 cmd.exe /c）：进程/服务、环境变量、批量文件整理、装依赖。cmd 不认单引号，含空格/特殊字符的路径参数必须双引号。默认超时 30 秒，长任务用 timeout 参数（1..600 秒）；超过 600 秒或需要持续交互的用 exec_command。命令继承后端进程的工作目录与 PATH（python 常是系统解释器、缺项目依赖）：项目脚本/计算用 run_code，需要工作区相对路径用 exec_command。打开本地文件/网页预览用 browser_tab_open（file://）；Windows 的 explorer.exe 成功也常返回 1，不要用它判成败。【何时不用】数据处理/计算用 run_code（数值禁止心算），抓网页用 web_fetch。",
         "sandbox_required": True,
         "parameters": {
             "type": "object",

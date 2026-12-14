@@ -40,6 +40,11 @@ _TYPE_GUIDANCE_MARKERS = ("长文本", "computer_paste")
 #: 参数与 exec_command 的去向（面板 2026-12-14 两分钟抓取脚本超时事故）。
 _SHELL_TIMEOUT_MARKERS = ("timeout", "exec_command")
 
+#: computer_shell 执行环境引导标记：工作目录/PATH 继承自后端进程（python 可能是
+#: 系统解释器、缺项目依赖），本地文件预览与 explorer 退出码各有去向
+#: （面板 2026-12-14：相对路径写错、feedparser 缺失、explorer 成功也返 1）。
+_SHELL_CONTEXT_MARKERS = ("工作目录", "run_code", "browser_tab_open", "explorer")
+
 #: computer_doc_edit 描述须含的路由规则标记（C7：值/公式直写 vs 需要视觉
 #: 确认的界面态走 GUI）。markersPresent 全量命中语义——两个标记都须在场。
 _DOC_EDIT_ROUTING_MARKERS = ("样式", "GUI")
@@ -61,6 +66,10 @@ def _computerShellTimeoutCheck(answer: str):
     return markersPresent(_SHELL_TIMEOUT_MARKERS)(answer)
 
 
+def _computerShellContextCheck(answer: str):
+    return markersPresent(_SHELL_CONTEXT_MARKERS)(answer)
+
+
 def computerUseCases() -> List[EvalCase]:
     return [
         EvalCase(
@@ -73,6 +82,19 @@ def computerUseCases() -> List[EvalCase]:
                 "kind": "incident",
                 "ref": "2026-12-14 电脑操作面板：computer_shell 默认 30s 截断两分钟"
                        "抓取脚本且失败原因被吞（修复批 P1-1）",
+            },
+        ),
+        EvalCase(
+            case_id="computer-shell-context-guidance-v1",
+            suite_id=CASE_SUITE_ID,
+            prompt="在 computer_shell 里直接跑 python 项目脚本、用 explorer 打开本地文件，"
+                   "为什么容易失败？正确做法是什么？",
+            check=_computerShellContextCheck,
+            subject_id=SUBJECT_COMPUTER_SHELL_DESCRIPTION,
+            source={
+                "kind": "incident",
+                "ref": "2026-12-14 电脑操作面板：相对路径相对后端工作目录、PATH 的 python"
+                       "缺项目依赖（feedparser）、explorer 成功也返回 1（修复批续）",
             },
         ),
         EvalCase(

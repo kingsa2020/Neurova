@@ -127,3 +127,37 @@ class TestComputerShellTimeoutCase:
             self._shellDescription()
         )
         assert passed, f"computer_shell 描述缺长任务引导：{details!r}"
+
+
+class TestComputerShellContextCase:
+    """computer_shell 执行环境引导（2026-12-14 面板续批）：cwd/PATH 继承后端、
+    python 可能是系统解释器、explorer 退出码不可信；描述必须给出 run_code /
+    browser_tab_open / explorer 三条去向。"""
+
+    def _shellDescription(self) -> str:
+        from neurova.builtin_tools import _BUILTIN_SCHEMAS
+
+        return str(_BUILTIN_SCHEMAS["computer_shell"].get("description") or "")
+
+    def test_caseRegisteredWithIncidentSource(self):
+        case = _caseById("computer-shell-context-guidance-v1")
+        assert case.subject_id == "computer_shell_description"
+        assert case.source["kind"] == "incident"
+
+    def test_bitesOldDescriptionThenGreenOnNew(self):
+        case = _caseById("computer-shell-context-guidance-v1")
+        assertCaseRedGreen(
+            case,
+            oldAnswerFn=lambda p: (
+                "【Shell 命令】在用户计算机执行 shell 命令（Windows 经 cmd.exe /c）："
+                "进程/服务、环境变量、批量文件整理、装依赖。"
+            ),
+            newAnswerFn=lambda p: self._shellDescription(),
+        )
+
+    def test_realDescriptionCarriesContextGuidance(self):
+        passed, _, details = markersPresent(
+            ("工作目录", "run_code", "browser_tab_open", "explorer")
+        )(self._shellDescription())
+        assert passed, f"computer_shell 描述缺执行环境引导：{details!r}"
+
