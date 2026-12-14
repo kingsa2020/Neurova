@@ -578,6 +578,10 @@ class ForwardChainingEngine:
         tenant = str(tenantId or "default")
         # B8：每轮求值前把术语表上的关系特征幂等对齐成 auto_* 规则（声明即推理）。
         self.ensureAutoRules(tenantId=tenant)
+        if not agentId:
+            # 无圈域不等于"把所有人前提推成 default 结论"：逐 agent 各推一遍，
+            # 否则他 agent 的闭包会被咽喉写成 default 事实（跨 agent 串味）。
+            return self._fireAllAgents(tenant, maxIterations=maxIterations)
         rounds: List[int] = []
         derived: List[str] = []
         deltaPredicates: Optional[set] = None  # None＝首轮全量
@@ -600,6 +604,29 @@ class ForwardChainingEngine:
         return {"derived": derived, "rounds": rounds,
                 "iterations": len(rounds),
                 "rules": [r["rule_id"] for r in self.rules(tenantId=tenant)]}
+
+    def _fireAllAgents(self, tenantId: str, maxIterations: int) -> Dict[str, Any]:
+        """无 agent 圈域时按事实表里的 agent 逐个重推，轮次按位置求和。"""
+        tenantClause, tenantParams = tenant_sql_where(tenantId)
+        rows = self._store.queryReadOnly(
+            "SELECT DISTINCT agent_id FROM knowledge_facts WHERE %s AND agent_id <> ''"
+            % tenantClause, tuple(tenantParams))
+        agentIds = sorted({str(row["agent_id"]) for row in rows})
+        rounds: List[int] = []
+        derived: List[str] = []
+        rules: List[str] = []
+        for agent in agentIds:
+            result = self.fireAll(agentId=agent, maxIterations=maxIterations,
+                                  tenantId=tenantId)
+            derived.extend(result["derived"])
+            rules = result["rules"]
+            for index, count in enumerate(result["rounds"]):
+                if index == len(rounds):
+                    rounds.append(0)
+                rounds[index] += count
+        return {"derived": derived, "rounds": rounds,
+                "iterations": len(rounds), "rules": rules,
+                "agents": agentIds}
 
     def predicateOf(self, factId: str) -> str:
         fact = self._store.fact(factId)

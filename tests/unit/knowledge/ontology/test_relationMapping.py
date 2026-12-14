@@ -41,10 +41,10 @@ def _gate(store):
     return productionAdmissionGate(store, toolVersion="unit")
 
 
-def _admit(store, subject, predicate, obj):
+def _admit(store, subject, predicate, obj, agentId="default"):
     content = "%s %s %s" % (subject, predicate, obj)
     return _gate(store).admit(AdmissionRequest(
-        agentId="default", subjectLabel=subject, predicateTermId=predicate, objectTerm=obj,
+        agentId=agentId, subjectLabel=subject, predicateTermId=predicate, objectTerm=obj,
         content=content,
         assertions=[{"actorType": "pipeline", "actorId": "unit", "mediumRef": "unit:test",
                      "statementText": content}],
@@ -373,6 +373,30 @@ class TestSeedRuleAbsorption:
         _admit(store, "甲类", IS_A_PREDICATE, "乙类")
         _admit(store, "乙类", IS_A_PREDICATE, "丙类")
         assert len(_facts(store, IS_A_PREDICATE)) == 3, "传递闭包仍能推出"
+
+    def test_fireAllWithoutAgentKeepsDerivationsInTheirAgent(self, store, engine):
+        """无 agent 圈域的全量重推必须逐 agent 各推一遍，不得把他 agent 结论写进 default。
+
+        生产入口 `ontology/pipeline.py` 的回滚路径就是 `fireAll(tenantId)`：
+        不圈 agent 时原实现把各 agent 前提的结论统一以 `agentId=None or "default"`
+        写回，实测会把 kai 的 7 条闭包复制成 default 事实（跨 agent 串味）。
+        """
+        OntologyTermRegistry(store)
+        engine.ensureAutoRules()
+        _admit(store, "默认甲", IS_A_PREDICATE, "默认乙")
+        _admit(store, "默认乙", IS_A_PREDICATE, "默认丙")
+        _admit(store, "kai甲", IS_A_PREDICATE, "kai乙", agentId="kai")
+        _admit(store, "kai乙", IS_A_PREDICATE, "kai丙", agentId="kai")
+
+        engine.fireAll(tenantId="default")
+
+        for agentId in ("default", "kai"):
+            rows = [fact for fact in store.searchableFacts(agentId=agentId)
+                    if fact["predicate_term_id"] == IS_A_PREDICATE]
+            assert len(rows) == 3, \
+                "%s 应有 2 条原始 + 1 条自域推导，实得 %d" % (agentId, len(rows))
+            assert {fact["agent_id"] for fact in rows} == {agentId}, \
+                "推导结论不得写进其他 agent"
 
     def test_otherSeedRelationsDefaultAllOff(self, store):
         """⑩ 其余种子关系特征默认全关：领域假设不写进默认数据。"""
