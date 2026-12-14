@@ -179,6 +179,8 @@ def testSuitesExposeWiredStatus():
     suites = client.get("/api/v1/benchmark/suites").json()["data"]["suites"]
     byId = {s["id"]: s for s in suites}
     assert byId["reasoning-v1"]["wired"] is True
+    assert byId["reasoning-v1"]["planned_tasks"] == 50
+    assert "tasks" not in byId["reasoning-v1"]
     assert byId["reasoning-v1"]["executable_tasks"] == len(getSuiteTasks("reasoning-v1"))
     assert byId["multimodal-v1"]["wired"] is False
     assert byId["multimodal-v1"]["executable_tasks"] == 0

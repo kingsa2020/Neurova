@@ -29,7 +29,7 @@
           <div class="suite-body">
             <p class="suite-desc">{{ suiteDesc(suite) }}</p>
             <div class="suite-meta">
-              <span>{{ suite.tests_count || 0 }} {{ t('benchmark.tests') }}</span>
+              <span>{{ suite.executable_tasks ?? 0 }} {{ t('benchmark.tests') }}</span>
               <span v-if="suite.last_run">{{ t('benchmark.lastRun') }}{{ formatTimestampText(suite.last_run) }}</span>
             </div>
           </div>

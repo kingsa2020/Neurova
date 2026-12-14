@@ -76,8 +76,8 @@ const suitesEnvelope = {
   message: 'success',
   data: {
     suites: [
-      { id: 'reasoning-v1', name: 'Logical Reasoning', tasks: 50 },
-      { id: 'coding-v1', name: 'Code Generation', tasks: 30 },
+      { id: 'reasoning-v1', name: 'Logical Reasoning', tasks: 50, executable_tasks: 6 },
+      { id: 'coding-v1', name: 'Code Generation', tasks: 30, executable_tasks: 4 },
     ],
     total: 2,
   },
@@ -121,6 +121,14 @@ describe('BenchmarkPage 套件列表解包', () => {
     expect(text).toContain('测试逻辑推演与问题求解')
     expect(text).toContain('代码生成')
     expect(text).not.toContain('Logical Reasoning')
+  })
+
+  it('套件题数读 executable_tasks，不再显示恒 0 的 tests_count', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+    const text = wrapper.text()
+    expect(text).toContain('6 测试')
+    expect(text).toContain('4 测试')
   })
 
   it('空套件列表渲染暂无数据且无幽灵卡片', async () => {
