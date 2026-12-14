@@ -137,11 +137,7 @@
                 <div class="nr-pv-row">
                   <span class="nr-pv-label">{{ t('model.apiKey') }}</span>
                   <template v-if="p.api_key_configured">
-                    <span class="nr-pv-val mono">{{ revealKey[p.id] && p.api_key ? p.api_key : (p.api_key_masked || maskApiKey(p.api_key) || '••••••') }}</span>
-                    <button v-if="p.api_key" class="nr-icon-btn" @click="revealKey[p.id] = !revealKey[p.id]" :title="revealKey[p.id] ? 'Hide' : 'Show'">
-                      {{ revealKey[p.id] ? '🙈' : '👁' }}
-                    </button>
-                    <button v-if="p.api_key" class="nr-icon-btn nr-save-sm" @click="saveProviderKey(p)" :title="t('model.save')">✓</button>
+                    <span class="nr-pv-val mono">{{ p.api_key_masked || '••••••' }}</span>
                   </template>
                   <template v-else-if="p.status === 'not_configured' || p.status === 'not_ready'">
                     <div class="nr-inline-key">
@@ -263,8 +259,7 @@
               <div v-if="credentialRows.length === 0" class="nr-hint">{{ t('model.credentialEmpty') }}</div>
               <div v-for="c in credentialRows" :key="c.credential_id" class="nr-cred-row">
                 <span class="nr-cred-name mono">{{ c.label || c.credential_id }}</span>
-                <span class="nr-cred-key mono">{{ revealCredKeys[c.credential_id] && c.api_key ? c.api_key : (c.masked_api_key || '••••••') }}</span>
-                <button v-if="c.api_key" type="button" class="nr-icon-btn nr-key-eye" @click="revealCredKeys[c.credential_id] = !revealCredKeys[c.credential_id]" :title="revealCredKeys[c.credential_id] ? 'Hide' : 'Show'">{{ revealCredKeys[c.credential_id] ? '🙈' : '👁' }}</button>
+                <span class="nr-cred-key mono">{{ c.masked_api_key || '••••••' }}</span>
                 <label class="nr-cred-enable">
                   <input type="checkbox" :checked="c.enabled" @change="(e: Event) => toggleCredential(c, (e.target as HTMLInputElement).checked)" />
                   {{ t('model.credentialEnabled') }}
@@ -601,11 +596,6 @@ const isAdmin = computed(() => authStore.user?.role === 'admin')
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-function maskApiKey(key?: string): string {
-  if (!key) return ''
-  if (key.length <= 8) return '••••••'
-  return key.slice(0, 6) + '•••••' + key.slice(-2)
-}
 
 /** Map a backend ModelInfo to our frontend ModelItem. */
 function mapModel(m: any, fallbackProvider = ''): ModelItem {
@@ -729,11 +719,10 @@ const configureTarget = ref<Provider | null>(null)
 const credentialRows = ref<ProviderCredential[]>([])
 const newCredentialKey = ref('')
 const newCredentialLabel = ref('')
-// 眼睛揭示状态：与卡片 revealKey 同风格，四处 Key 字段各自独立
+// 眼睛揭示状态：写面输入框（新增/配置/新凭据）各自独立；读面只回掩码
 const revealAddKey = ref(false)
 const revealConfigKey = ref(false)
 const revealNewCredKey = ref(false)
-const revealCredKeys = reactive<Record<string, boolean>>({})
 
 async function loadCredentials(providerId: string) {
   credentialRows.value = []
@@ -984,9 +973,8 @@ function mergeProviders(apiList: any[]): Provider[] {
       status: resolveStatus(apiData),
       statusLabel: resolveStatusLabel(apiData),
       base_url: apiData.base_url || '',
-      api_key: apiData.api_key,
-      api_key_configured: !!apiData.api_key || !!apiData.api_key_configured,
-      api_key_masked: apiData.api_key_masked || '', 
+      api_key_configured: !!apiData.api_key_configured,
+      api_key_masked: apiData.api_key_masked || '',
       auth_method: apiData.auth_method || 'api_key',
       protocol: apiData.provider_type || 'openai',
       models: [],
@@ -1014,8 +1002,7 @@ function buildProvider(seed: SeedProvider, apiData?: any): Provider {
     ...seed,
     protocol: apiData?.provider_type || seed.protocol,
     base_url: apiData?.base_url || seed.base_url,
-    api_key: apiData?.api_key,
-    api_key_configured: !!apiData?.api_key || !!apiData?.api_key_configured || (seed.category === 'free' && !['github-models', 'google-gemini', 'zhipu'].includes(seed.id)),
+    api_key_configured: !!apiData?.api_key_configured || (seed.category === 'free' && !['github-models', 'google-gemini', 'zhipu'].includes(seed.id)),
     api_key_masked: apiData?.api_key_masked || '',
     auth_method: apiData?.auth_method || (seed.protocol === 'anthropic' ? 'api_key' : 'bearer'),
     status: resolveStatus(apiData || {}),
@@ -1043,7 +1030,7 @@ function buildDefaultProviders(): Provider[] {
 function resolveStatus(data: any): Provider['status'] {
   if (data.status === 'active' || data.is_active || data.enabled) return 'available'
   if (data.models?.length > 0 || data.models_count > 0) return 'available'
-  if (data.api_key) return 'not_ready'
+  if (data.api_key_configured) return 'not_ready'
   return 'not_configured'
 }
 
@@ -1100,8 +1087,9 @@ async function saveInlineKey(p: Provider) {
   try {
     await ensureProvider(p)
     await updateProvider(p.id, { api_key: key })
-    p.api_key = key
+    // 读面不回明文：本地只更新“已配置”态，输入的明文留在请求体里
     p.api_key_configured = true
+    inlineApiKeys[p.id] = ''
     message.success(t('common.success'))
   } catch (err) {
     message.error(extractApiDetail(err) || t('common.error'))
@@ -1139,18 +1127,6 @@ async function ensureProvider(p: { id: string; name: string; base_url: string; p
     } else {
       throw err
     }
-  }
-}
-
-async function saveProviderKey(p: Provider) {
-  // Re-save the existing key (e.g., after toggling visibility or updating)
-  if (!p.api_key) return
-  try {
-    await ensureProvider(p)
-    await updateProvider(p.id, { api_key: p.api_key })
-    message.success(t('common.success'))
-  } catch (err) {
-    message.error(extractApiDetail(err) || t('common.error'))
   }
 }
 
@@ -1444,7 +1420,8 @@ function openConfigure(p: Provider) {
   configureTarget.value = p
   configForm.provider_type = p.protocol || 'openai'
   configForm.base_url = p.base_url
-  configForm.api_key = p.api_key || ''
+  // 读面不回明文：配置框留空；空=不改，输入新值才覆盖
+  configForm.api_key = ''
   configForm.auth_method = p.auth_method || (p.protocol === 'anthropic' ? 'api_key' : 'bearer')
   configForm.headers = p.headers
     ? Object.entries(p.headers).map(([key, value]) => ({ rowId: nextHeaderRowId(), key, value }))
@@ -1514,8 +1491,9 @@ async function saveConfiguration() {
     await updateProvider(configureTarget.value.id, configPayload)
     configureTarget.value.protocol = configForm.provider_type
     configureTarget.value.base_url = configForm.base_url
-    configureTarget.value.api_key = configForm.api_key
-    configureTarget.value.api_key_configured = !!configForm.api_key
+    // 明文只进请求体：本地只记“已配置”，并清空输入框
+    if (configForm.api_key) configureTarget.value.api_key_configured = true
+    configForm.api_key = ''
     configureTarget.value.auth_method = configForm.auth_method
     configureTarget.value.headers = headers
     configureTarget.value.config = genParams

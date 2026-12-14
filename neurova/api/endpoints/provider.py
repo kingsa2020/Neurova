@@ -45,8 +45,7 @@ class ProviderInfo(BaseModel):
     health: str = "unknown"
     # 聊天模型切换器过滤依据：未配置 key 的种子服务商模型不可联通
     api_key_configured: bool = False
-    # 属主可见明文（仅归属作用域回填；选用方恒 None 只见已配置态）
-    api_key: Optional[str] = None
+    # 读面只回掩码；明文只允许出现在写请求体（2026-12-14 明文回显收口）
     api_key_masked: str = ""
     # D-R2/R11 收尾：读投影回带配置现值（PC/移动端表单回填依赖；
     # 旧配置缺属性时回退 1.0/None，存量行为不变）
@@ -114,12 +113,11 @@ class UpdateProviderRequest(BaseModel):
 
 
 class CredentialInfo(BaseModel):
-    """S1 凭据读面（选用方只见掩码；属主回明文供眼睛揭示，S6 增）"""
+    """S1 凭据读面（只回掩码；明文只允许出现在写请求体）"""
 
     credential_id: str
     label: str = ""
     masked_api_key: str = ""
-    api_key: Optional[str] = None
     enabled: bool = True
     priority: int = 0
     weight: float = 1.0
@@ -262,8 +260,8 @@ def _maskApiKey(key: Optional[str]) -> str:
     return key[:6] + "•••••" + key[-2:]
 
 
-def _providerInfo(provider, provider_id: str = "", *, readonly_shared: bool = False, status: str = "unknown",
-                  include_plaintext_key: bool = False) -> ProviderInfo:
+def _providerInfo(provider, provider_id: str = "", *, readonly_shared: bool = False,
+                  status: str = "unknown") -> ProviderInfo:
     _raw_key = getattr(provider, "api_key", None)
     return ProviderInfo(
         provider_id=getattr(provider, "id", provider_id) or provider_id,
@@ -274,7 +272,6 @@ def _providerInfo(provider, provider_id: str = "", *, readonly_shared: bool = Fa
         status=status if status != "unknown" else getattr(provider, "health_status", "unknown"),
         models_count=len(getattr(provider, "models", []) or []),
         api_key_configured=bool(_raw_key),
-        api_key=_raw_key if include_plaintext_key else None,
         api_key_masked=_maskApiKey(_raw_key),
         weight=_providerWeight(getattr(provider, "weight", 1.0)),
         embedding_model=_providerEmbeddingModel(getattr(provider, "embedding_model", None)),
@@ -349,8 +346,7 @@ async def list_providers(request: Request, current_user: Dict[str, Any] = Depend
             owned = own_scope == "admin" or _providerOwnedBy(provider, own_scope)
             readonly = (own_scope != "admin" and not owned
                         and bool(getattr(provider, "shared_globally", False)))
-            providers.append(_providerInfo(provider, readonly_shared=readonly,
-                                           include_plaintext_key=owned))
+            providers.append(_providerInfo(provider, readonly_shared=readonly))
     except Exception as e:
         logger.warning("List providers error: %s", e)
 
@@ -431,9 +427,7 @@ async def get_provider(
                 provider = hit
                 readonly = not _providerOwnedBy(hit, own_scope)
         if provider:
-            owned = own_scope == "admin" or _providerOwnedBy(provider, own_scope)
-            return _providerInfo(provider, provider_id, readonly_shared=readonly,
-                                 include_plaintext_key=owned)
+            return _providerInfo(provider, provider_id, readonly_shared=readonly)
     except HTTPException:
         raise
     except Exception as e:
@@ -468,19 +462,8 @@ async def create_provider(
             )
             logger.info(f"Provider created successfully: {provider.id}")
 
-            return ProviderInfo(
-                provider_id=getattr(provider, "id", ""),
-                name=getattr(provider, "name", body.name),
-                provider_type=getattr(provider, "provider", body.provider_type),
-                base_url=getattr(provider, "base_url", ""),
-                is_active=getattr(provider, "enabled", True),
-                status="created",
-                api_key_configured=bool(getattr(provider, "api_key", None)),
-                api_key=getattr(provider, "api_key", None),
-                api_key_masked=_maskApiKey(getattr(provider, "api_key", None)),
-                weight=_providerWeight(getattr(provider, "weight", 1.0)),
-                embedding_model=_providerEmbeddingModel(getattr(provider, "embedding_model", None)),
-            )
+            # 读写同源：创建响应也走 _providerInfo（读面只回掩码，明文只进请求体）
+            return _providerInfo(provider, status="created")
         else:
             logger.error("Provider manager does not have add_provider method")
             raise HTTPException(status_code=500, detail="Provider manager not properly initialized")
@@ -570,19 +553,7 @@ async def update_provider(
                 if hasattr(provider_manager, "get_provider"):
                     provider = provider_manager.get_provider(provider_id)
                 if provider:
-                    return ProviderInfo(
-                        provider_id=getattr(provider, "id", provider_id),
-                        name=getattr(provider, "name", "Unknown"),
-                        provider_type=getattr(provider, "provider", ""),
-                        base_url=getattr(provider, "base_url", ""),
-                        is_active=getattr(provider, "enabled", False),
-                        status="updated",
-                        api_key_configured=bool(getattr(provider, "api_key", None)),
-                        api_key=getattr(provider, "api_key", None),
-                        api_key_masked=_maskApiKey(getattr(provider, "api_key", None)),
-                        weight=_providerWeight(getattr(provider, "weight", 1.0)),
-                        embedding_model=_providerEmbeddingModel(getattr(provider, "embedding_model", None)),
-                    )
+                    return _providerInfo(provider, provider_id, status="updated")
                 return ProviderInfo(
                     provider_id=provider_id,
                     name="Unknown",
@@ -629,7 +600,7 @@ async def delete_provider(
 
 
 # ── S1 凭据池子资源（同服务商多 API Key；作用域沿 _get_provider_manager）──
-def _credentialInfo(cred, provider_id: str = "", *, include_plaintext_key: bool = False) -> CredentialInfo:
+def _credentialInfo(cred, provider_id: str = "") -> CredentialInfo:
     masked = getattr(cred, "maskedApiKey", "") or ""
     blocked_remaining = None
     if provider_id:
@@ -649,7 +620,6 @@ def _credentialInfo(cred, provider_id: str = "", *, include_plaintext_key: bool 
         credential_id=getattr(cred, "credential_id", ""),
         label=getattr(cred, "label", "") or "",
         masked_api_key=masked,
-        api_key=getattr(cred, "api_key", None) if include_plaintext_key else None,
         enabled=bool(getattr(cred, "enabled", True)),
         priority=int(getattr(cred, "priority", 0) or 0),
         weight=float(getattr(cred, "weight", 1.0) or 0.0),
@@ -673,8 +643,7 @@ async def list_credentials(
         provider = next((p for p in _merged_providers(current_user) if p.id == provider_id), None)
     if not provider:
         raise HTTPException(status_code=404, detail=f"Provider '{provider_id}' not found")
-    _owned = _own_scope(current_user) == "admin" or _providerOwnedBy(provider, _own_scope(current_user))
-    return [_credentialInfo(c, provider_id, include_plaintext_key=_owned) for c in (getattr(provider, "credentials", None) or [])]
+    return [_credentialInfo(c, provider_id) for c in (getattr(provider, "credentials", None) or [])]
 
 
 @router.post("/{provider_id}/credentials", response_model=CredentialInfo)
@@ -698,7 +667,7 @@ async def create_credential(
     if cred is None:
         raise HTTPException(status_code=404, detail=f"Provider '{provider_id}' not found")
     _refreshRuntimeProviderClients(provider_id)
-    return _credentialInfo(cred, provider_id, include_plaintext_key=True)
+    return _credentialInfo(cred, provider_id)
 
 
 @router.put("/{provider_id}/credentials/{credential_id}", response_model=CredentialInfo)
@@ -727,7 +696,7 @@ async def update_credential(
                  if getattr(c, "credential_id", None) == credential_id), None)
     if cred is None:
         raise HTTPException(status_code=404, detail="Credential not found")
-    return _credentialInfo(cred, provider_id, include_plaintext_key=True)
+    return _credentialInfo(cred, provider_id)
 
 
 @router.delete("/{provider_id}/credentials/{credential_id}")

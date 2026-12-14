@@ -9,7 +9,7 @@ export interface Provider {
   name: string
   provider_type?: string
   base_url?: string
-  api_key?: string
+  /** 读面只回“是否已配置”与掩码；明文只允许出现在写请求体 */
   api_key_configured?: boolean
   api_key_masked?: string
   enabled?: boolean
@@ -30,7 +30,6 @@ export interface ProviderCredential {
   credential_id: string
   label: string
   masked_api_key: string
-  api_key?: string
   enabled: boolean
   priority: number
   weight: number
