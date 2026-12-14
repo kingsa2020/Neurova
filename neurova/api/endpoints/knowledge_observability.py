@@ -91,6 +91,73 @@ async def getCqMatrix(
     }
 
 
+def _prototypeQueuePath() -> str:
+    from neurova.core.data_root import dataPath
+
+    return dataPath("ontology", "prototype_candidates.jsonl")
+
+
+def _requireAdmin(current_user: Dict[str, Any]) -> None:
+    if str(current_user.get("role") or "") != "admin":
+        raise HTTPException(status_code=403, detail="候选审批是本体写面，仅管理员")
+
+
+@router.get("/ontology/prototype-candidates")
+async def listPrototypeCandidates(
+    current_user: Dict[str, Any] = Depends(get_current_user_or_service),
+    status: str = Query(""),
+):
+    """O5 候选队列读数（admin）：auto_promoted/pending/approved/rejected。"""
+    _requireAdmin(current_user)
+    from neurova.knowledge.ontology.prototype_queue import loadQueue
+
+    rows = loadQueue(_prototypeQueuePath())
+    wanted = status if isinstance(status, str) else ""
+    if wanted:
+        rows = [row for row in rows if str(row.get("status") or "") == wanted]
+    return {"code": 0, "message": "success",
+            "data": {"items": rows, "count": len(rows)}}
+
+
+@router.post("/ontology/prototype-candidates/{candidate_id}/approve")
+async def approvePrototypeCandidate(
+    candidate_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user_or_service),
+    kind: str = Query("concept"),
+):
+    """显式审批候选 → 写 ontology 术语（admin）。"""
+    _requireAdmin(current_user)
+    from neurova.knowledge.foundation import get_knowledge_fact_store
+    from neurova.knowledge.ontology.prototype_queue import approveQueuedCandidate
+    from neurova.knowledge.ontology.term_registry import OntologyTermRegistry
+
+    receipt = approveQueuedCandidate(
+        OntologyTermRegistry(get_knowledge_fact_store()),
+        _prototypeQueuePath(),
+        candidate_id,
+        approvedBy=str(current_user.get("username") or current_user.get("user_id") or ""),
+        kind=kind if isinstance(kind, str) and kind else "concept",
+    )
+    return {"code": 0, "message": "success", "data": receipt}
+
+
+@router.post("/ontology/prototype-candidates/{candidate_id}/reject")
+async def rejectPrototypeCandidate(
+    candidate_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user_or_service),
+):
+    """显式拒绝候选：只改队列，不写 ontology（admin）。"""
+    _requireAdmin(current_user)
+    from neurova.knowledge.ontology.prototype_queue import rejectQueuedCandidate
+
+    receipt = rejectQueuedCandidate(
+        _prototypeQueuePath(),
+        candidate_id,
+        rejectedBy=str(current_user.get("username") or current_user.get("user_id") or ""),
+    )
+    return {"code": 0, "message": "success", "data": receipt}
+
+
 @router.get("/outcome/review-candidates")
 async def getOutcomeReviewCandidates(
     current_user: Dict[str, Any] = Depends(get_current_user_or_service),
