@@ -307,6 +307,60 @@ def evaluatePredictionRows(
     return report
 
 
+def replayJournalPredictions(
+    history: Sequence[Mapping[str, Any]], *, limit: int = 2000
+) -> Dict[str, Any]:
+    """真工具账本时序回放：每条只用**此前**同工具历史预测，样本不足回落全局。
+
+    这是 P0 停止线的真数据读数：不是模拟、不是先看答案再写预测。只收
+    succeeded/failed；unknown/running 不进标签，也不进历史。
+    """
+    from neurova.benchmark.fact_outcome import evaluateOutcomePrediction
+
+    ordered = sorted(
+        history,
+        key=lambda row: (
+            float(row.get("created_at") or 0.0),
+            str(row.get("tool_name") or ""),
+        ),
+    )[:max(1, int(limit))]
+    perTool: Dict[str, List[Mapping[str, Any]]] = {}
+    globalPrior: List[Mapping[str, Any]] = []
+    samples: List[Dict[str, Any]] = []
+    fallbackSamples = 0
+    for row in ordered:
+        status = str(row.get("status") or "").strip().lower()
+        if status not in ("succeeded", "failed"):
+            continue
+        toolName = str(row.get("tool_name") or "")
+        prediction = predictToolOutcome(toolName, perTool.get(toolName, []))
+        usedFallback = False
+        if prediction["successProbability"] is None:
+            prediction = predictToolOutcome(toolName, globalPrior)
+            usedFallback = True
+        probability = prediction["successProbability"]
+        if probability is not None:
+            samples.append({
+                "label": "success" if status == "succeeded" else "failure",
+                "features": {"score": float(probability)},
+                "source": toolName,
+            })
+            if usedFallback:
+                fallbackSamples += 1
+        perTool.setdefault(toolName, []).append(row)
+        globalPrior.append(row)
+    report = evaluateOutcomePrediction(samples, lambda features: features["score"])
+    brier = _brier(samples)
+    report.update({
+        "journalCount": len(history),
+        "toolCount": len(perTool),
+        "fallbackSamples": fallbackSamples,
+        "brier": brier,
+        "brier_state": "measured" if brier is not None else "unevidenced",
+    })
+    return report
+
+
 def _journalHistory(toolName: str, limit: int = 200) -> List[Dict[str, Any]]:
     try:
         from neurova.core.tool_call_journal import get_tool_call_journal
@@ -325,6 +379,20 @@ def _runHistory(limit: int = 200) -> List[Dict[str, Any]]:
         return get_agent_run_store().list_runs_for_audit(limit=limit)
     except Exception:  # noqa: BLE001 - 同上
         return []
+
+
+def _toolOutcomeHead(toolName: str) -> Dict[str, Any]:
+    """同工具历史优先；样本<3 时回落全局工具历史，并如实标来源。"""
+    prediction = predictToolOutcome(toolName, _journalHistory(toolName))
+    if prediction["successProbability"] is not None:
+        return prediction
+    globalPrediction = predictToolOutcome(
+        toolName, _journalHistory("", limit=500)
+    )
+    if globalPrediction["successProbability"] is not None:
+        globalPrediction["historySource"] = "tool_call_journal:global"
+        return globalPrediction
+    return prediction
 
 
 def beginToolPrediction(
@@ -353,7 +421,7 @@ def beginToolPrediction(
     agentId = str(getattr(agent, "agent_id", "") or "default")
     target = path if path is not None else ledgerPath()
     heads = {
-        "toolOutcome": predictToolOutcome(toolName, _journalHistory(toolName)),
+        "toolOutcome": _toolOutcomeHead(toolName),
         "selfPerf": predictSelfPerf(_runHistory()),
         "missingInfo": predictMissingInfo(toolName, params),
     }

@@ -248,12 +248,12 @@ class ToolCallJournal:
         """只读历史：取已收敛账目（succeeded/failed/unknown），供预测基线。
 
         不计 running/cancelled——未判定或主动取消不是成功/失败证据。
-        返回 dict 列表（含 status/error_class/settled_at），按时间倒序。
+        返回 dict 列表（含 status/error_class/settled_at/created_at），按时间倒序。
         """
         if not self.enabled:
             return []
         query = (
-            "SELECT tool_name, status, error_class, settled_at"
+            "SELECT tool_name, status, error_class, settled_at, created_at"
             " FROM tool_call_journal"
             " WHERE status IN ('succeeded', 'failed', 'unknown')"
         )
@@ -262,7 +262,7 @@ class ToolCallJournal:
             query += " AND tool_name = ?"
             args.append(str(tool_name).strip())
         query += " ORDER BY id DESC LIMIT ?"
-        args.append(max(1, min(int(limit or 200), 500)))
+        args.append(max(1, min(int(limit or 200), 2000)))
         with self._lock:
             rows = self._conn.execute(query, tuple(args)).fetchall()
         return [dict(row) for row in rows]

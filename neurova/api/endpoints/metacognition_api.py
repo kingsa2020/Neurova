@@ -204,6 +204,35 @@ async def getPredictionReport(
     }
 
 
+@router.get("/{agent_id}/metacognition/predictions/journal")
+async def getJournalPredictionReplay(
+    agent_id: str,
+    limit: int = Query(500, ge=1, le=2000),
+    user: dict = Depends(get_current_user_or_default),
+):
+    """PHL-P0 真工具账本时序回放（admin，只读）：AUC/Brier/ECE。
+
+    每条只用此前历史预测下一条，样本不足回落全局工具历史；工具账本无
+    agent 列，本读面是全局口径，`agent_id` 仅保持路由形态一致。
+    """
+    if str((user or {}).get("role") or "") != "admin":
+        raise HTTPException(status_code=403, detail="预测账是框架内部读数，仅管理员可读")
+    from neurova.agent.prediction_ledger import replayJournalPredictions
+    from neurova.core.tool_call_journal import get_tool_call_journal
+
+    rows = get_tool_call_journal().recentEntries(limit=int(limit))
+    report = replayJournalPredictions(rows, limit=int(limit))
+    return {
+        "code": 0,
+        "message": "success",
+        "data": {
+            "agentId": str(agent_id),
+            "journalCount": len(rows),
+            "report": report,
+        },
+    }
+
+
 @router.post("/{agent_id}/metacognition/reflect")
 async def trigger_metacognition_reflect(
     agent_id: str,
