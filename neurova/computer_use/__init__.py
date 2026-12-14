@@ -855,13 +855,15 @@ class ComputerUseManager:
             await runtime.start()
             try:
                 if runtime_type == "docker":
-                    # 容器内固定 POSIX shell；本机则按平台选择
-                    cmd, args = "sh", ["-c", command]
-                elif os.name == "nt":
-                    cmd, args = "cmd.exe", ["/c", command]
+                    # 容器内固定 POSIX shell；本机走 execShell 的 shell=True 语义
+                    exec_result = await runtime.exec(
+                        command="sh", args=["-c", command], timeout=timeout
+                    )
                 else:
-                    cmd, args = "/bin/sh", ["-c", command]
-                exec_result = await runtime.exec(command=cmd, args=args, timeout=timeout)
+                    # shell 语义必须把整串原样交给 shell：`Popen(["cmd.exe", "/c", command])`
+                    # 会先按 CRT 规则给引号补反斜杠，cmd.exe 不按该规则回读——带空格的
+                    # 引号路径实测被拼成非法路径（`[Errno 22]`）。见 LocalExecutor.execShell。
+                    exec_result = await runtime.execShell(command, timeout=timeout)
                 return {
                     "returncode": exec_result.exit_code,
                     "stdout": exec_result.stdout or "",

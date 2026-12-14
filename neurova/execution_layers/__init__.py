@@ -34,7 +34,7 @@ logger = get_logger(__name__)
 
 
 async def _spawnProcess(
-    cmd: List[str], onCancel: Callable[[Any], None], **kwargs
+    cmd: Any, onCancel: Callable[[Any], None], **kwargs
 ) -> _subprocess.Popen:
     """在线程里创建进程；创建期间取消也必须收尸，不能留下无句柄子进程。"""
     spawnTask = asyncio.create_task(asyncio.to_thread(_subprocess.Popen, cmd, **kwargs))
@@ -207,7 +207,40 @@ class LocalExecutor(ExecutionRuntime):
         cwd: Optional[str] = None,
         timeout: Optional[float] = None,
     ) -> ExecutionResult:
-        """执行本地命令。
+        """执行本地命令（argv 语义：每个参数原样传递，不经 shell 重组）。"""
+        return await self._run(
+            [command] + (args or []), shell=False, env=env, cwd=cwd, timeout=timeout
+        )
+
+    async def execShell(
+        self,
+        command: str,
+        env: Optional[Dict[str, str]] = None,
+        cwd: Optional[str] = None,
+        timeout: Optional[float] = None,
+    ) -> ExecutionResult:
+        """执行一条 shell 命令行（整串原样交给 shell，不经 argv 重组）。
+
+        Windows 上 `Popen(["cmd.exe", "/c", command])` 会先按 CRT 规则转义引号，
+        而 cmd.exe 不按该规则回读：`python "C:\\a b.py"` 被拼成
+        `python C:\\"C:\\a b.py"`（实测 `[Errno 22] Invalid argument`）。
+        shell 语义只能把整串原样交给 shell（`Popen(command, shell=True)`），
+        与 `ShellSessionManager` 的起进程形态同源。
+        """
+        return await self._run(
+            command, shell=True, env=env, cwd=cwd, timeout=timeout
+        )
+
+    async def _run(
+        self,
+        commandOrArgv: Any,
+        *,
+        shell: bool,
+        env: Optional[Dict[str, str]] = None,
+        cwd: Optional[str] = None,
+        timeout: Optional[float] = None,
+    ) -> ExecutionResult:
+        """exec/execShell 共用的执行链（超时、取消与进程树杀灭单源）。
 
         两处此前是**结构性**缺陷，都在这里根修：
 
@@ -229,7 +262,7 @@ class LocalExecutor(ExecutionRuntime):
                 spawnKwargsForKill,
             )
 
-            cmd = [command] + (args or [])
+            cmd = commandOrArgv
             merged_env = {**os.environ, **(env or {})}
 
             process = await _spawnProcess(
@@ -239,6 +272,7 @@ class LocalExecutor(ExecutionRuntime):
                 stderr=_subprocess.PIPE,
                 env=merged_env,
                 cwd=cwd,
+                shell=shell,
                 **spawnKwargsForKill(),
             )
             # 句柄立刻交给取消令牌：用户停止 / 超时都能兑现为进程组杀灭。
