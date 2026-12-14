@@ -255,6 +255,34 @@ async def getSourceCalibrationReport(
     return {"code": 0, "message": "success", "data": report}
 
 
+@router.get("/outcome/source-trust")
+async def getSourceTrustReport(
+    current_user: Dict[str, Any] = Depends(get_current_user_or_service),
+    agent_id: str = Query("default"),
+):
+    """O4 源信任读面（admin）：同源采纳历史 → trust；样本<5 不出现。
+
+    只读：不写画像、不改裁决；供运营查看冲突裁决实际会用的源信任。
+    """
+    _requireAdmin(current_user)
+    from neurova.knowledge.foundation.source_profile import inferTrustBySource
+    import neurova.knowledge.foundation as foundation
+
+    store = foundation.get_knowledge_fact_store()
+    agent = agent_id if isinstance(agent_id, str) else "default"
+    inferred = inferTrustBySource(
+        store, agentId=agent, tenantId=resolve_tenant(current_user)
+    )
+    items = [
+        {"sourceType": sourceType, **stats}
+        for sourceType, stats in sorted(inferred.items())
+    ]
+    return {
+        "code": 0, "message": "success",
+        "data": {"items": items, "count": len(items)},
+    }
+
+
 @router.get("/ontology/readiness")
 async def getKnowledgeReadiness(
     request: Request,
