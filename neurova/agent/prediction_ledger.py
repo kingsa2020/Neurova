@@ -1,0 +1,389 @@
+# -*- coding: utf-8 -*-
+"""PHL-P0 确定性预测账：工具执行前落预测，执行后落结果，离线算信号。
+
+零额外 LLM token。三头：
+- ``toolOutcome``：工具成功概率，Beta(1,1) 后验，历史取工具调用账本；
+- ``selfPerf``：回合成功概率，Beta(1,1) 后验，历史取运行台账；
+- ``missingInfo``：工具必填项缺口，确定性计数（不猜）。
+
+样本不足一律 ``unevidenced`` + 概率 None，不拿 0.5 冒充中间值。
+预测账只读写 JSONL，不改决策/门控/上下文；默认关（``NEUROVA_PHL_PREDICTIONS=1``
+才落账），打开后也不影响工具执行结果。
+"""
+from __future__ import annotations
+
+import json
+import os
+import threading
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Mapping, Optional, Sequence
+
+from neurova.core.logger import get_logger
+
+logger = get_logger(__name__)
+
+ENV_PREDICTIONS = "NEUROVA_PHL_PREDICTIONS"
+SUCCESS_STATUSES = frozenset({"succeeded", "success", "completed"})
+FAILURE_STATUSES = frozenset({"failed", "error", "unknown"})
+SELF_FAILURE_STATUSES = frozenset({"failed", "error"})
+MIN_SAMPLES = 3
+_LEDGER_LOCK = threading.RLock()
+
+
+def predictionsEnabled() -> bool:
+    """默认关；1/true/on/shadow 打开（shadow 与 on 在 P0 行为相同：只观测）。"""
+    return str(os.environ.get(ENV_PREDICTIONS) or "").strip().lower() in (
+        "1", "true", "on", "shadow",
+    )
+
+
+def ledgerPath() -> Path:
+    from neurova.core.data_root import dataPath
+
+    return Path(dataPath("phl", "predictions.jsonl"))
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _betaProbability(successes: int, failures: int) -> Optional[float]:
+    total = successes + failures
+    if total <= 0:
+        return None
+    return round((1.0 + successes) / (2.0 + total), 4)
+
+
+def _predictionHead(probability: Optional[float], sampleCount: int) -> Dict[str, Any]:
+    if probability is None or sampleCount < MIN_SAMPLES:
+        return {
+            "successProbability": None,
+            "sampleCount": int(sampleCount),
+            "confidence": "unevidenced",
+        }
+    return {
+        "successProbability": float(probability),
+        "sampleCount": int(sampleCount),
+        "confidence": "measured",
+    }
+
+
+def predictToolOutcome(
+    toolName: str, history: Sequence[Mapping[str, Any]]
+) -> Dict[str, Any]:
+    """工具成功概率：只统计 succeeded/failed/unknown，其余状态不计样本。"""
+    successes = failures = 0
+    for row in history:
+        status = str(row.get("status") or "").strip().lower()
+        if status in SUCCESS_STATUSES:
+            successes += 1
+        elif status in FAILURE_STATUSES:
+            failures += 1
+    head = _predictionHead(_betaProbability(successes, failures), successes + failures)
+    return {
+        "head": "toolOutcome",
+        "toolName": str(toolName or ""),
+        "historySource": "tool_call_journal",
+        **head,
+    }
+
+
+def predictSelfPerf(history: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
+    """回合成功概率：只统计 completed/failed，running/queued/cancelled 不计。"""
+    successes = failures = 0
+    for row in history:
+        status = str(row.get("status") or "").strip().lower()
+        if status in SUCCESS_STATUSES:
+            successes += 1
+        elif status in SELF_FAILURE_STATUSES:
+            failures += 1
+    head = _predictionHead(_betaProbability(successes, failures), successes + failures)
+    return {
+        "head": "selfPerf",
+        "historySource": "agent_runs",
+        **head,
+    }
+
+
+def predictMissingInfo(
+    toolName: str,
+    params: Optional[Mapping[str, Any]],
+    *,
+    schema: Optional[Mapping[str, Any]] = None,
+) -> Dict[str, Any]:
+    """工具必填项缺口：确定性计数；未知工具如实标 unknown，不猜必填项。"""
+    resolved = schema
+    if resolved is None:
+        try:
+            from neurova.builtin_tools import get_builtin_tool_params
+
+            resolved = get_builtin_tool_params(str(toolName or ""))
+        except Exception:  # noqa: BLE001 - schema 面故障不影响工具执行
+            resolved = None
+    if not isinstance(resolved, Mapping):
+        return {
+            "head": "missingInfo",
+            "toolName": str(toolName or ""),
+            "state": "unknown",
+            "missing": [],
+            "requiredCount": 0,
+            "providedCount": len(params or {}),
+            "confidence": "deterministic",
+        }
+    parameters = resolved.get("parameters")
+    requiredSource = parameters if isinstance(parameters, Mapping) else resolved
+    required = [
+        str(name) for name in (requiredSource.get("required") or [])
+        if str(name or "").strip()
+    ]
+    provided = params or {}
+    missing = [
+        name for name in required
+        if name not in provided or provided.get(name) in (None, "")
+    ]
+    return {
+        "head": "missingInfo",
+        "toolName": str(toolName or ""),
+        "state": "missing" if missing else "complete",
+        "missing": missing,
+        "requiredCount": len(required),
+        "providedCount": len(provided),
+        "confidence": "deterministic",
+    }
+
+
+def loadPredictionRows(path: Any) -> List[Dict[str, Any]]:
+    target = Path(path)
+    if not target.exists():
+        return []
+    rows: List[Dict[str, Any]] = []
+    for lineNumber, line in enumerate(
+        target.read_text(encoding="utf-8").splitlines(), start=1
+    ):
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError as exc:
+            raise ValueError(
+                "预测账第 %s 行不是合法 JSON: %s" % (lineNumber, exc)
+            ) from exc
+        if not isinstance(row, dict):
+            raise ValueError("预测账第 %s 行不是对象" % lineNumber)
+        rows.append(row)
+    return rows
+
+
+def _append(path: Any, row: Mapping[str, Any]) -> Dict[str, Any]:
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload = dict(row)
+    with _LEDGER_LOCK:
+        with target.open("a", encoding="utf-8") as handle:
+            handle.write(
+                json.dumps(payload, ensure_ascii=False, sort_keys=True) + "\n"
+            )
+    return payload
+
+
+def recordToolPrediction(
+    path: Any,
+    predictionId: str,
+    toolName: str,
+    heads: Mapping[str, Any],
+    *,
+    sessionId: str = "",
+    agentId: str = "",
+    createdAt: str = "",
+) -> Dict[str, Any]:
+    """执行前落一条预测；同 predictionId 幂等（重试不追加）。"""
+    target = Path(path)
+    if not target.exists():
+        target.parent.mkdir(parents=True, exist_ok=True)
+    with _LEDGER_LOCK:
+        existing = next(
+            (row for row in loadPredictionRows(target)
+             if row.get("kind") == "prediction"
+             and str(row.get("predictionId") or "") == str(predictionId)),
+            None,
+        )
+        if existing is not None:
+            return existing
+    return _append(target, {
+        "kind": "prediction",
+        "predictionId": str(predictionId),
+        "toolName": str(toolName or ""),
+        "heads": dict(heads),
+        "sessionId": str(sessionId or ""),
+        "agentId": str(agentId or ""),
+        "createdAt": str(createdAt or _now()),
+    })
+
+
+def settleToolPrediction(
+    path: Any,
+    predictionId: str,
+    result: Optional[Mapping[str, Any]],
+    *,
+    success: Optional[bool] = None,
+    skipped: bool = False,
+    error: str = "",
+) -> Optional[Dict[str, Any]]:
+    """执行后落一条结果；同 predictionId 幂等（先写入者为准）。"""
+    if not str(predictionId or ""):
+        return None
+    target = Path(path)
+    if not target.exists():
+        target.parent.mkdir(parents=True, exist_ok=True)
+    with _LEDGER_LOCK:
+        existing = next(
+            (row for row in loadPredictionRows(target)
+             if row.get("kind") == "outcome"
+             and str(row.get("predictionId") or "") == str(predictionId)),
+            None,
+        )
+        if existing is not None:
+            return existing
+    if success is None and not skipped:
+        if isinstance(result, Mapping):
+            success = not result.get("error") and result.get("success") is not False
+        else:
+            success = error == ""
+    return _append(target, {
+        "kind": "outcome",
+        "predictionId": str(predictionId),
+        "success": None if skipped else bool(success),
+        "skipped": bool(skipped),
+        "error": str(error or "")[:200],
+        "settledAt": _now(),
+    })
+
+
+def _brier(samples: Sequence[Mapping[str, Any]]) -> Optional[float]:
+    if not samples:
+        return None
+    total = 0.0
+    for sample in samples:
+        probability = float(sample["features"]["score"])
+        actual = 1.0 if sample["label"] == "success" else 0.0
+        total += (probability - actual) ** 2
+    return round(total / len(samples), 4)
+
+
+def evaluatePredictionRows(
+    rows: Sequence[Mapping[str, Any]], *, head: str = "toolOutcome"
+) -> Dict[str, Any]:
+    """配对预测与结果，复用 O3 的 AUC/ECE 实现；只收 measured 且已执行样本。"""
+    from neurova.benchmark.fact_outcome import evaluateOutcomePrediction
+
+    predictions = {
+        str(row.get("predictionId") or ""): row
+        for row in rows if row.get("kind") == "prediction"
+    }
+    samples: List[Dict[str, Any]] = []
+    for outcome in rows:
+        if outcome.get("kind") != "outcome" or outcome.get("skipped"):
+            continue
+        prediction = predictions.get(str(outcome.get("predictionId") or ""))
+        if prediction is None:
+            continue
+        headRow = (prediction.get("heads") or {}).get(head) or {}
+        probability = headRow.get("successProbability")
+        if probability is None:
+            continue
+        samples.append({
+            "label": "success" if outcome.get("success") else "failure",
+            "features": {"score": float(probability)},
+            "source": str(prediction.get("toolName") or ""),
+        })
+    report = evaluateOutcomePrediction(samples, lambda features: features["score"])
+    brier = _brier(samples)
+    report.update({
+        "head": head,
+        "brier": brier,
+        "brier_state": "measured" if brier is not None else "unevidenced",
+    })
+    return report
+
+
+def _journalHistory(toolName: str, limit: int = 200) -> List[Dict[str, Any]]:
+    try:
+        from neurova.core.tool_call_journal import get_tool_call_journal
+
+        return get_tool_call_journal().recentEntries(
+            tool_name=str(toolName or ""), limit=limit
+        )
+    except Exception:  # noqa: BLE001 - 历史面故障按无数据（unevidenced）处理
+        return []
+
+
+def _runHistory(limit: int = 200) -> List[Dict[str, Any]]:
+    try:
+        from neurova.core.agent_run_store import get_agent_run_store
+
+        return get_agent_run_store().list_runs_for_audit(limit=limit)
+    except Exception:  # noqa: BLE001 - 同上
+        return []
+
+
+def beginToolPrediction(
+    toolName: str,
+    params: Optional[Mapping[str, Any]],
+    *,
+    executor: Any = None,
+    path: Any = None,
+    callId: Optional[str] = None,
+) -> str:
+    """执行前入口；未开启/无 call ID 返回空串（调用方零分支）。"""
+    if not predictionsEnabled():
+        return ""
+    if callId is None:
+        try:
+            from neurova.core.turn_context import get_turn_tool_call_id
+
+            callId = get_turn_tool_call_id()
+        except Exception:  # noqa: BLE001
+            callId = ""
+    callId = str(callId or "")
+    if not callId:
+        return ""
+    agent = getattr(executor, "_agent", None) if executor is not None else None
+    sessionId = str(getattr(agent, "current_session_id", "") or "")
+    agentId = str(getattr(agent, "agent_id", "") or "default")
+    target = path if path is not None else ledgerPath()
+    heads = {
+        "toolOutcome": predictToolOutcome(toolName, _journalHistory(toolName)),
+        "selfPerf": predictSelfPerf(_runHistory()),
+        "missingInfo": predictMissingInfo(toolName, params),
+    }
+    try:
+        recordToolPrediction(
+            target, callId, toolName, heads,
+            sessionId=sessionId, agentId=agentId,
+        )
+    except Exception:  # noqa: BLE001 - 预测账故障不阻断工具执行
+        logger.debug("预测账写入失败（忽略）: %s", toolName, exc_info=True)
+    return callId
+
+
+def finishToolPrediction(
+    predictionId: str,
+    result: Optional[Mapping[str, Any]],
+    *,
+    path: Any = None,
+    skipped: bool = False,
+    success: Optional[bool] = None,
+    error: str = "",
+) -> None:
+    """执行后入口：工具账本拒绝（未真执行）标 skipped，不混入成功/失败分母。"""
+    if not predictionId:
+        return
+    target = path if path is not None else ledgerPath()
+    try:
+        settleToolPrediction(
+            target, predictionId, result,
+            success=success, skipped=skipped, error=error,
+        )
+    except Exception:  # noqa: BLE001 - 同上
+        logger.debug("预测账收敛失败（忽略）: %s", predictionId, exc_info=True)

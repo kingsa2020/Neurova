@@ -242,6 +242,31 @@ class ToolCallJournal:
             ).fetchone()
         return self._toEntry(row) if row is not None else None
 
+    def recentEntries(
+        self, tool_name: str = "", limit: int = 200
+    ) -> list:
+        """只读历史：取已收敛账目（succeeded/failed/unknown），供预测基线。
+
+        不计 running/cancelled——未判定或主动取消不是成功/失败证据。
+        返回 dict 列表（含 status/error_class/settled_at），按时间倒序。
+        """
+        if not self.enabled:
+            return []
+        query = (
+            "SELECT tool_name, status, error_class, settled_at"
+            " FROM tool_call_journal"
+            " WHERE status IN ('succeeded', 'failed', 'unknown')"
+        )
+        args: list = []
+        if str(tool_name or "").strip():
+            query += " AND tool_name = ?"
+            args.append(str(tool_name).strip())
+        query += " ORDER BY id DESC LIMIT ?"
+        args.append(max(1, min(int(limit or 200), 500)))
+        with self._lock:
+            rows = self._conn.execute(query, tuple(args)).fetchall()
+        return [dict(row) for row in rows]
+
     def hasUnknown(
         self,
         tool_names: Optional[frozenset] = None,
@@ -480,6 +505,25 @@ async def executeWithJournal(executor: Any, tool_name: str, params: Dict[str, An
 
 
 async def _runJournaledCall(executor: Any, tool_name: str, params: Dict[str, Any]) -> Dict[str, Any]:
+    from neurova.agent import prediction_ledger
+
+    predictionId = prediction_ledger.beginToolPrediction(
+        tool_name, params, executor=executor
+    )
+    try:
+        result = await _runJournaledCallCore(executor, tool_name, params)
+    except BaseException as exc:
+        prediction_ledger.finishToolPrediction(
+            predictionId, None, success=False, error=str(exc)
+        )
+        raise
+    prediction_ledger.finishToolPrediction(
+        predictionId, result, skipped=isJournalRejection(result)
+    )
+    return result
+
+
+async def _runJournaledCallCore(executor: Any, tool_name: str, params: Dict[str, Any]) -> Dict[str, Any]:
     journal = get_tool_call_journal()
     if not journal.enabled or not _shouldJournal(executor, tool_name):
         return await executor._execute_single_tool(tool_name, params)
