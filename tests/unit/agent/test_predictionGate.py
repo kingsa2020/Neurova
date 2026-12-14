@@ -17,9 +17,10 @@ def _history(statuses):
     ]
 
 
-def testModeDefaultsOffAndRejectsUnknown():
-    assert predictionGateMode() == "off"
-    assert buildPredictionGate() is None
+def testModeDefaultsShadow(monkeypatch):
+    monkeypatch.delenv("NEUROVA_PHL_GATES", raising=False)
+    assert predictionGateMode() == "shadow"
+    assert buildPredictionGate() is not None
 
 
 def testOnModeInterruptsHighFailureProbability(monkeypatch):
@@ -92,7 +93,7 @@ def testProductionAssemblyOmitsGateWhenOff(monkeypatch):
 
     from neurova.agent.loops.openai_loop import OpenAILoop
 
-    monkeypatch.delenv("NEUROVA_PHL_GATES", raising=False)
+    monkeypatch.setenv("NEUROVA_PHL_GATES", "off")
     agent = MagicMock()
     agent.config.name = "probe-agent"
     agent.config.agent_id = "probe-agent-id"

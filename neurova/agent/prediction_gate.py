@@ -20,8 +20,8 @@ GATE_NAME = "phl_prediction"
 
 
 def predictionGateMode() -> str:
-    """off|shadow|on；未设/非法回落 off（默认零行为变化）。"""
-    raw = str(os.environ.get(ENV_GATES) or "").strip().lower()
+    """off|shadow|on；未设默认 shadow（只装配不拦），非法回落 off。"""
+    raw = str(os.environ.get(ENV_GATES) or "shadow").strip().lower()
     return raw if raw in ("off", "shadow", "on") else "off"
 
 
@@ -100,7 +100,7 @@ class PredictionGate(StopGate):
 
 
 def buildPredictionGate() -> Optional[PredictionGate]:
-    """装配入口：off 返回 None（零行为变化）；shadow/on 返回门实例。"""
+    """装配入口：off 返回 None；shadow/on 返回门实例（默认 shadow）。"""
     if predictionGateMode() == "off":
         return None
     return PredictionGate()
