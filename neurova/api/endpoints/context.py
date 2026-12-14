@@ -536,6 +536,41 @@ def _sessionCooldownState(agent_id: str, session_id: str) -> Optional[ContextCom
         return None
 
 
+@router.get("/workspace")
+async def get_workspace_state(
+    agent_id: str = Query(default="", description="Agent ID"),
+    session_id: str = Query(default="", description="会话 ID（空=池当前会话）"),
+    limit: int = Query(default=50, ge=1, le=200),
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """P2-A 只读稳定投影：池条目 → source/confidence/evidenceState/validAt。
+
+    只读：不写池、不改淘汰、不替上下文编排做取舍；stable 段供编排消费，
+    provisional 段与 conflicts 供澄清/补证。无已登记池时如实空。
+    """
+    from neurova.context.workspace_state import buildWorkspaceView
+
+    userId = str(current_user.get("user_id") or "unknown")
+    pool = _get_context_builder(
+        user_id=userId,
+        agent_id=agent_id or "default_agent",
+        session_id=session_id or None,
+    )
+    if pool is None:
+        return {
+            "code": 0,
+            "message": "success",
+            "data": {
+                "entries": [], "stable": [], "provisional": [],
+                "conflicts": [], "source": "context_pool", "readonly": True,
+            },
+        }
+    view = buildWorkspaceView(
+        pool, sessionId=session_id or "", limit=int(limit)
+    )
+    return {"code": 0, "message": "success", "data": view}
+
+
 @router.get("/composition", response_model=ContextCompositionResponse)
 async def get_context_composition(
     request: Request,
