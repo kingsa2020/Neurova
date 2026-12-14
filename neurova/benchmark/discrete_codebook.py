@@ -6,7 +6,7 @@
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Mapping, Sequence
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 DEFAULT_ITERATIONS = 20
 
@@ -104,25 +104,37 @@ def prototypeCandidates(
     *,
     autoPromotePurity: float = 0.9,
     autoPromoteSupport: int = 2,
+    labelResolver: Optional[
+        Callable[[int, List[int]], Optional[Tuple[str, str, float]]]
+    ] = None,
 ) -> List[Dict[str, Any]]:
     """把码本簇整理成候选原型；高纯度/足支持自动晋升，其余待审批。
 
     自动晋升只改候选状态，不写本体；标签由调用方提供，本模块不猜概念名。
+    `labelResolver` 是可选标签增强缝：拿到 (`code`, 成员下标) 可返回
+    (`suggestedLabel`, `labelSource`, `labelCoverage`)；默认不启用。
     """
     if len(vectors) != len(labels):
         raise ValueError("vectors/labels 长度不一致")
-    grouped: Dict[int, List[str]] = {}
-    for vector, label in zip(vectors, labels):
+    grouped: Dict[int, List[int]] = {}
+    for index, vector in enumerate(vectors):
         code = encodeVector(model, vector)
-        grouped.setdefault(code, []).append(str(label))
+        grouped.setdefault(code, []).append(index)
     candidates: List[Dict[str, Any]] = []
     for code in sorted(grouped):
-        members = grouped[code]
+        indices = grouped[code]
+        members = [str(labels[index]) for index in indices]
         counts: Dict[str, int] = {}
         for label in members:
             counts[label] = counts.get(label, 0) + 1
         suggested = sorted(counts, key=lambda name: (-counts[name], name))[0]
         purity = round(counts[suggested] / len(members), 4)
+        labelSource = "member-label"
+        labelCoverage = 1.0
+        if labelResolver is not None:
+            resolved = labelResolver(code, list(indices))
+            if resolved is not None:
+                suggested, labelSource, labelCoverage = resolved
         autoPromoted = (
             purity >= float(autoPromotePurity)
             and len(members) >= int(autoPromoteSupport)
@@ -134,6 +146,8 @@ def prototypeCandidates(
                 "support": len(members),
                 "purity": purity,
                 "suggestedLabel": suggested,
+                "labelSource": labelSource,
+                "labelCoverage": round(float(labelCoverage), 4),
                 "status": "auto_promoted" if autoPromoted else "pending",
             }
         )
