@@ -113,6 +113,12 @@ def buildSimulatedDomain(store: Any) -> Dict[str, Any]:
         inputBindings={"subject": "仓库"},
         materialization="observe",
     )
+    from neurova.knowledge.ontology.relation_candidates import RelationCandidateStore
+
+    RelationCandidateStore(store).record(
+        "default", "发货",
+        sourceEntryId="sim:entry", sourceText="订单发货",
+    )
     return {
         "engine": engine,
         "factIds": {
@@ -127,8 +133,10 @@ def buildSimulatedDomain(store: Any) -> Dict[str, Any]:
                 "C1": {"RegionA", "RegionRoot"},
                 "RegionA": {"RegionRoot"},
             },
+            "CQ-04": ["发货"],
             "CQ-05": {c1Located, regionLocated},
             "CQ-06": [True, False],
+            "CQ-08": [["pipeline", "simulated-domain", "sim:domain"]],
             "CQ-10": {
                 "2026-01-15T00:00:00+00:00": ["C1"],
                 "2026-03-01T00:00:00+00:00": ["C2"],
@@ -182,11 +190,28 @@ def evaluateSimulatedDomain(store: Any, context: Dict[str, Any]) -> Dict[str, An
         store, store.resolveSubjectKey("default", "O1")
     )
     actual["CQ-03"] = _closureByLabel(store, engine, "located_in")
+    from neurova.knowledge.ontology.relation_candidates import RelationCandidateStore
+
+    actual["CQ-04"] = sorted(
+        str(row["surface"])
+        for row in RelationCandidateStore(store).list(status="pending")
+    )
     derivedId = _derivedFactId(store, engine)
     actual["CQ-05"] = {
         str(row["premise_fact_id"])
         for row in store._derivationLedger.premisesOf(derivedId)
     }
+    actual["CQ-08"] = sorted(
+        [
+            str(row["actor_type"]), str(row["actor_id"]),
+            str(row["medium_ref"]),
+        ]
+        for row in store.queryReadOnly(
+            "SELECT actor_type, actor_id, medium_ref"
+            " FROM knowledge_assertions WHERE fact_id = ?",
+            (factIds["o1Ships"],),
+        )
+    )
     annotated = annotateDerivations([
         {"lineage_id": derivedId},
         {"lineage_id": factIds["c1Located"]},
@@ -221,7 +246,10 @@ def evaluateSimulatedDomain(store: Any, context: Dict[str, Any]) -> Dict[str, An
     )
 
     cases: List[Dict[str, Any]] = []
-    for cqId in ("CQ-02", "CQ-03", "CQ-05", "CQ-06", "CQ-10", "CQ-12", "CQ-13"):
+    for cqId in (
+        "CQ-02", "CQ-03", "CQ-04", "CQ-05", "CQ-06",
+        "CQ-08", "CQ-10", "CQ-12", "CQ-13",
+    ):
         cases.append({
             "cqId": cqId,
             "expected": expected[cqId],
