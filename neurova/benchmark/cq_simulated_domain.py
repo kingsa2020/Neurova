@@ -60,6 +60,7 @@ def buildSimulatedDomain(store: Any) -> Dict[str, Any]:
     """建域并返回 engine/事实 id/期望答案；调用方负责临时库生命周期。"""
     registry = OntologyTermRegistry(store)
     registry.register("orders", "concept", label="订单")
+    registry.register("QualifiedOrder", "concept", label="合格订单")
     registry.register("warehouse", "concept", label="仓库")
     registry.register("located_in", "relation")
     registry.register("ships_to", "relation")
@@ -90,6 +91,15 @@ def buildSimulatedDomain(store: Any) -> Dict[str, Any]:
     engine = ForwardChainingEngine(store, gateFactory=productionAdmissionGate)
     engine.registerRule(
         "located_in_transitive", "located_in", TRANSITIVE,
+        materialization="enforce",
+    )
+    engine.registerRule(
+        "qualified_order", "is_a",
+        [
+            {"atom": "has_state", "subject": "X", "objectConst": "paid"},
+            {"atom": "ships_to", "subject": "X", "objectConst": "C1"},
+        ],
+        headObjectConst="QualifiedOrder",
         materialization="enforce",
     )
     engine.fireAll(agentId="default")
@@ -158,6 +168,7 @@ def buildSimulatedDomain(store: Any) -> Dict[str, Any]:
             "o1State": o1State,
         },
         "expected": {
+            "CQ-01": ["O1"],
             "CQ-02": {"ships_to", "has_state"},
             "CQ-03": {
                 "C1": {"RegionA", "RegionRoot"},
@@ -229,6 +240,31 @@ def evaluateSimulatedDomain(store: Any, context: Dict[str, Any]) -> Dict[str, An
     factIds = context["factIds"]
     actual: Dict[str, Any] = {}
 
+    from neurova.benchmark.cq_accuracy import evaluateCqAccuracy
+
+    auto = evaluateCqAccuracy(
+        store, engine,
+        agentId="default",
+        predicate="located_in",
+        asOfs=(
+            "2026-01-15T00:00:00+00:00",
+            "2026-03-01T00:00:00+00:00",
+        ),
+    )
+    from neurova.knowledge.foundation.knowledge_facts import KnowledgeFactStore
+
+    currentClause, currentParams = KnowledgeFactStore.currentFactWhere("f")
+    derivedQualified = store.queryReadOnly(
+        "SELECT f.subject_key FROM knowledge_facts f"
+        " WHERE f.agent_id = 'default' AND f.predicate_term_id = 'is_a'"
+        " AND f.object_term = 'QualifiedOrder' AND " + currentClause
+        + " AND f.record_kind = 'triple'",
+        tuple(currentParams),
+    )
+    actual["CQ-01"] = sorted(
+        str((store.subjectFor(str(row["subject_key"])) or {}).get("canonical_label") or "")
+        for row in derivedQualified
+    )
     actual["CQ-02"] = _directRelations(
         store, store.resolveSubjectKey("default", "O1")
     )
@@ -339,7 +375,7 @@ def evaluateSimulatedDomain(store: Any, context: Dict[str, Any]) -> Dict[str, An
 
     cases: List[Dict[str, Any]] = []
     for cqId in (
-        "CQ-02", "CQ-03", "CQ-04", "CQ-05", "CQ-06",
+        "CQ-01", "CQ-02", "CQ-03", "CQ-04", "CQ-05", "CQ-06",
         "CQ-08", "CQ-10", "CQ-12", "CQ-13", "CQ-14", "CQ-15",
     ):
         cases.append({
@@ -356,6 +392,8 @@ def evaluateSimulatedDomain(store: Any, context: Dict[str, Any]) -> Dict[str, An
         "passed": passed,
         "accuracy": round(passed / len(cases), 4) if cases else None,
         "cases": cases,
+        # 同一模拟域再跑生产 oracle 本体，证明 CQ-01/02/03/05/10 自动读数可用。
+        "auto": auto,
     }
 
 
