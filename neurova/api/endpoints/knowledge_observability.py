@@ -158,6 +158,38 @@ async def rejectPrototypeCandidate(
     return {"code": 0, "message": "success", "data": receipt}
 
 
+class MaskedReasoningRequest(BaseModel):
+    ratio: float = Field(default=0.5, ge=0.01, le=1.0)
+    limit: int = Field(default=20, ge=1, le=100)
+    agent_id: str = "default"
+
+
+@router.post("/ontology/masked-reasoning")
+async def runMaskedReasoningShadow(
+    body: MaskedReasoningRequest,
+    current_user: Dict[str, Any] = Depends(get_current_user_or_service),
+):
+    """MIE-P1 shadow 读面（admin）：在真实事实上跑掩码补全，只读返回报告。
+
+    手动触发、不接聊天主链、不改回答；`maskAndComplete` 只走 FactExclusion
+    读侧排除，报告里的 `readonly.written` 必须为 false。样本先截 limit 再按
+    ratio 选掩码，避免全库重算。
+    """
+    _requireAdmin(current_user)
+    from neurova.benchmark.masked_reasoning import maskAndComplete, selectMaskedFacts
+    from neurova.knowledge.foundation import get_knowledge_fact_store
+
+    store = get_knowledge_fact_store()
+    agent = body.agent_id if isinstance(body.agent_id, str) and body.agent_id else "default"
+    tenant = resolve_tenant(current_user)
+    limit = int(body.limit) if isinstance(body.limit, int) else 20
+    ratio = float(body.ratio) if isinstance(body.ratio, (int, float)) else 0.5
+    pool = store.searchableFacts(agentId=agent, tenantId=tenant)[:max(1, limit)]
+    selected = selectMaskedFacts(pool, ratio)
+    report = maskAndComplete(store, selected, tenantId=tenant, agentId=agent)
+    return {"code": 0, "message": "success", "data": report}
+
+
 @router.get("/outcome/review-candidates")
 async def getOutcomeReviewCandidates(
     current_user: Dict[str, Any] = Depends(get_current_user_or_service),
