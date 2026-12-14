@@ -829,7 +829,14 @@ class ComputerUseManager:
             logger.error("编辑文件失败: %s", e)
             return False
 
-    async def shell(self, command: str, timeout: int = 30, runtime_type: str = "local") -> typing.Dict[str, typing.Any]:
+    async def shell(
+        self,
+        command: str,
+        timeout: int = 30,
+        runtime_type: str = "local",
+        cwd: str = None,
+        env: typing.Optional[typing.Dict[str, str]] = None,
+    ) -> typing.Dict[str, typing.Any]:
         """执行 shell 命令（委托执行层，本模块不自行拼装进程）。
 
         能力定位就是执行任意 shell 命令；命令内容是否放行由调用链上游的
@@ -837,6 +844,8 @@ class ComputerUseManager:
 
         runtime_type: "local"（默认，本机执行）| "docker"（容器内执行，
         跨平台隔离；Docker 不可用时返回明确错误）。
+        cwd/env：本机 shell 的启动目录与环境覆盖（由工具层按 agent 工作区/
+        项目 venv 统一下发；Docker 档忽略）。
         """
         if not command or not command.strip():
             return {"returncode": -1, "error": "缺少命令"}
@@ -863,7 +872,9 @@ class ComputerUseManager:
                     # shell 语义必须把整串原样交给 shell：`Popen(["cmd.exe", "/c", command])`
                     # 会先按 CRT 规则给引号补反斜杠，cmd.exe 不按该规则回读——带空格的
                     # 引号路径实测被拼成非法路径（`[Errno 22]`）。见 LocalExecutor.execShell。
-                    exec_result = await runtime.execShell(command, timeout=timeout)
+                    exec_result = await runtime.execShell(
+                        command, timeout=timeout, cwd=cwd, env=env
+                    )
                 payload: typing.Dict[str, typing.Any] = {
                     "returncode": exec_result.exit_code,
                     "stdout": exec_result.stdout or "",

@@ -2,6 +2,7 @@
 """桌面、UIA、SSH 与常驻 shell 工具族。"""
 import asyncio
 import json
+import os
 import threading
 import time
 from collections import OrderedDict
@@ -185,7 +186,7 @@ _COMPUTER_TOOL_PARAM_KEYS: Dict[str, frozenset] = {
     "computer_click": frozenset({"x", "y", "button", "frame_id", "operation_id"}),
     "computer_type": frozenset({"text", "interval", "operation_id"}),
     "computer_scroll": frozenset({"scroll_x", "scroll_y", "x", "y", "operation_id"}),
-    "computer_shell": frozenset({"command", "timeout", "operation_id"}),
+    "computer_shell": frozenset({"command", "timeout", "workdir", "operation_id"}),
     "computer_dom_snapshot": frozenset(
         {"window_title", "max_nodes", "max_depth", "root_index", "root_runtime_id", "skeleton", "surface_hwnd"}
     ),
@@ -927,12 +928,50 @@ class ComputerToolsMixin:
                     }
 
             from neurova.computer_use import get_computer_use_manager
+            from neurova.computer_use.local_launcher import (
+                openLocalTarget,
+                parseLocalLaunchCommand,
+            )
+            from neurova.execution_engine.shell_environment import (
+                resolveShellWorkdir,
+                shellEnvWithProjectVenv,
+            )
+
+            # explorer/start 打开本地文件：系统 API 的成败才可信（explorer 成功也
+            # 返回 1）；单条、目标真实存在才拦截，其余形态原样交给 shell。
+            launchTarget = parseLocalLaunchCommand(command)
+            if launchTarget:
+                outcome = await asyncio.to_thread(openLocalTarget, launchTarget)
+                launcherResult = {
+                    "success": bool(outcome.get("success")),
+                    "command": command,
+                    "stdout": "",
+                    "stderr": "",
+                    "opened": launchTarget,
+                    "launcher": "open_local_target",
+                }
+                if not launcherResult["success"]:
+                    launcherResult["error"] = str(
+                        outcome.get("error") or "打开本地目标失败"
+                    )
+                await self._emit_computer_event(
+                    "computer_shell", params, launcherResult
+                )
+                return launcherResult
+
+            workspace = str(getattr(self._agent, "workspace_path", "") or "")
+            workdir = resolveShellWorkdir(workspace, params.get("workdir"))
+            shellEnv = shellEnvWithProjectVenv()
 
             manager = get_computer_use_manager()
             if requestedTimeout is None:
-                raw = await manager.shell(command)
+                raw = await manager.shell(
+                    command, cwd=workdir, env=shellEnv
+                )
             else:
-                raw = await manager.shell(command, timeout=requestedTimeout)
+                raw = await manager.shell(
+                    command, timeout=requestedTimeout, cwd=workdir, env=shellEnv
+                )
 
             returncode = raw.get("returncode", -1)
             result = {
@@ -990,25 +1029,27 @@ class ComputerToolsMixin:
                 return await asyncio.to_thread(
                     self._execCommandStrongIsolation, command, params.get("timeout"))
 
-            import os as _os
-
+            from neurova.execution_engine.shell_environment import (
+                resolveShellWorkdir,
+                shellEnvWithProjectVenv,
+            )
             from neurova.execution_engine.shell_sessions import get_shell_session_manager
 
-            workdir = str(params.get("workdir", "") or "").strip()
-            if workdir and not _os.path.isabs(workdir):
-                ws = str(getattr(self._agent, "workspace_path", "") or "")
-                if ws:
-                    workdir = _os.path.join(ws, workdir)
+            # 缺省 workdir=agent 工作区（与 schema 声明一致；相对值锚定工作区）；
+            # PATH 前置项目 .venv，python/pip 与 run_code 同环境。
+            workspace = str(getattr(self._agent, "workspace_path", "") or "")
+            workdir = resolveShellWorkdir(workspace, params.get("workdir"))
             user_id, agent_id = self._agent_identity()
             if not str(user_id or "").strip() or not str(agent_id or "").strip():
                 return {"error": "exec_command 缺少可绑定的用户与 Agent 身份"}
             result = await get_shell_session_manager().start_session(
                 command,
-                workdir=workdir or None,
+                workdir=workdir,
                 yield_time_ms=params.get("yield_time_ms"),
                 max_output_tokens=params.get("max_output_tokens") or 10000,
                 owner_user_id=user_id,
                 owner_agent_id=agent_id,
+                env=shellEnvWithProjectVenv(),
             )
             # U10：会话进程的超时/用户停止清算走 kill_tree（含 shell 之下
             # 孵化的孙进程），失败降级逐 pid terminate。挂在本轮取消令牌上，

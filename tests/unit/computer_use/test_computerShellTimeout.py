@@ -9,6 +9,7 @@
 """
 
 import os
+from types import SimpleNamespace
 
 import pytest
 
@@ -42,7 +43,7 @@ class _FakeShellManager:
         self.raw = raw
         self.calls = []
 
-    async def shell(self, command, timeout=30):
+    async def shell(self, command, timeout=30, cwd=None, env=None):
         self.calls.append((command, timeout))
         return dict(self.raw)
 
@@ -74,6 +75,7 @@ async def test_computerShellPassesTimeoutAndExposesFailure(monkeypatch):
         emitted.update(tool_name=tool_name, result=result, kwargs=kwargs)
 
     dummy = object.__new__(ComputerToolsMixin)
+    dummy._agent = SimpleNamespace(workspace_path="", current_session_id=None)  # type: ignore[attr-defined]
     dummy._emit_computer_event = _emit  # type: ignore[attr-defined]
 
     result = await dummy._execute_computer_shell(
@@ -118,6 +120,7 @@ async def test_computerShellRejectsOutOfRangeTimeout(monkeypatch):
         raise AssertionError("越界参数不应执行到事件广播")
 
     dummy = object.__new__(ComputerToolsMixin)
+    dummy._agent = SimpleNamespace(workspace_path="", current_session_id=None)  # type: ignore[attr-defined]
     dummy._emit_computer_event = _emit  # type: ignore[attr-defined]
 
     result = await dummy._execute_computer_shell({"command": "x", "timeout": 0})

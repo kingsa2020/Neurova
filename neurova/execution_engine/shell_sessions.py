@@ -92,6 +92,7 @@ class _ShellSession:
         argv: Optional[List[str]] = None,
         owner_user_id: str = "",
         owner_agent_id: str = "",
+        env: Optional[Dict[str, str]] = None,
     ) -> None:
         self.session_id = session_id
         self.command = command
@@ -107,6 +108,7 @@ class _ShellSession:
             argv if argv is not None else command,
             shell=argv is None,
             cwd=cwd or None,
+            env={**os.environ, **(env or {})},
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             stdin=subprocess.PIPE,
@@ -297,6 +299,7 @@ class ShellSessionManager:
         owner_user_id: str = "",
         owner_agent_id: str = "",
         argv: Optional[List[str]] = None,
+        env: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         try:
             owner_user_id, owner_agent_id = self._owner(owner_user_id, owner_agent_id)
@@ -317,6 +320,7 @@ class ShellSessionManager:
                 session = _ShellSession(
                     self._next_id, command, workdir, argv=argv,
                     owner_user_id=owner_user_id, owner_agent_id=owner_agent_id,
+                    env=env,
                 )
             except OSError as e:
                 return {"status": "rejected", "error": f"进程启动失败: {e}"}
