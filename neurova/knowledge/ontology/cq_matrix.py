@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import inspect
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 
 # ---------------------------------------------------------------------------
@@ -438,6 +438,7 @@ CQ_TRACE_ROWS: tuple = (
 def cqTraceRowsWithAccuracy(
     store: Any, engine: Any, *, agentId: str = "default",
     tenantId: str = "default", predicate: str = "",
+    asOfs: Sequence[str] = (),
 ) -> List[Dict[str, Any]]:
     """在名册上合并规则可推导 CQ 的自动 accuracy（独立 oracle 对拍）。
 
@@ -456,7 +457,7 @@ def cqTraceRowsWithAccuracy(
     reports = {
         item["cqId"]: item
         for item in evaluateCqAccuracy(
-            store, engine, agentId=agentId, predicate=resolved
+            store, engine, agentId=agentId, predicate=resolved, asOfs=asOfs
         )
     }
     rows = cqTraceRows()

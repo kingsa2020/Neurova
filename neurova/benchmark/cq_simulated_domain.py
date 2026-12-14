@@ -397,4 +397,33 @@ def evaluateSimulatedDomain(store: Any, context: Dict[str, Any]) -> Dict[str, An
     }
 
 
-__all__ = ["SIMULATED_SOURCE", "buildSimulatedDomain", "evaluateSimulatedDomain"]
+SIMULATED_ASOFS = (
+    "2026-01-15T00:00:00+00:00",
+    "2026-03-01T00:00:00+00:00",
+)
+
+
+def simulatedProductionRows(
+    store: Any, context: Dict[str, Any], *, agentId: str = "default"
+) -> Dict[str, Any]:
+    """在模拟生产域上跑**生产 CQ 矩阵读面**（25 行），含 CQ-01/10 状态。
+
+    只读、`simulated=true`；不写生产矩阵，生产库仍按真实样本三态报。
+    """
+    from neurova.knowledge.ontology.cq_matrix import cqTraceRowsWithAccuracy
+
+    rows = cqTraceRowsWithAccuracy(
+        store, context["engine"],
+        agentId=agentId,
+        predicate="located_in",
+        asOfs=SIMULATED_ASOFS,
+    )
+    return {"simulated": True, "source": SIMULATED_SOURCE, "rows": rows}
+
+
+__all__ = [
+    "SIMULATED_SOURCE",
+    "buildSimulatedDomain",
+    "evaluateSimulatedDomain",
+    "simulatedProductionRows",
+]

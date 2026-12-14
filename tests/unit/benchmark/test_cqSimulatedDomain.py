@@ -49,3 +49,20 @@ def testSimulatedDomainAutoOraclesMeasureAllFiveCqs(tmp_path):
     assert all(row["accuracyState"] == "measured" for row in auto.values())
     assert all(row["accuracy"] == 1.0 for row in auto.values())
     store.close()
+
+
+def testSimulatedProductionRowsMeasureCq01And10(tmp_path):
+    from neurova.benchmark.cq_simulated_domain import simulatedProductionRows
+
+    store = KnowledgeFactStore(str(tmp_path / "rows.db"))
+    context = buildSimulatedDomain(store)
+
+    report = simulatedProductionRows(store, context)
+
+    byId = {row["cqId"]: row for row in report["rows"]}
+    assert report["simulated"] is True
+    assert len(byId) == 25
+    for cqId in ("CQ-01", "CQ-02", "CQ-03", "CQ-05", "CQ-10"):
+        assert byId[cqId]["accuracyState"] == "measured", cqId
+        assert byId[cqId]["accuracy"] == 1.0, cqId
+    store.close()
