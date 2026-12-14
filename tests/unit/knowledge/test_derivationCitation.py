@@ -126,3 +126,32 @@ class TestDerivationCitation:
         annotated = annotateDerivations(items, seeded["store"])
 
         assert derivationSummary(annotated) == {"hits": 2, "derived_hits": 1}
+
+
+class TestEnforceDerivedAnnotation:
+    def test_enforceRuleConclusionIsAlsoMarkedDerived(self, store):
+        registry = OntologyTermRegistry(store)
+        registry.register("p", "relation")
+        _admit(store, "A", "p", "B")
+        _admit(store, "B", "p", "C")
+        engine = ForwardChainingEngine(
+            store, gateFactory=lambda st: productionAdmissionGate(st)
+        )
+        engine.registerRule(
+            "p_transitive", "p",
+            [{"atom": "p", "subject": "X", "object": "Z"},
+             {"atom": "p", "subject": "Z", "object": "Y"}],
+            materialization="enforce",
+        )
+        engine.fireAll(agentId="default")
+        derivedId = [
+            f["fact_id"] for f in store.searchableFacts(agentId="default")
+            if f["predicate_term_id"] == "p" and f["object_term"] == "C"
+        ][0]
+
+        annotated = annotateDerivations(
+            [{"knowledge_id": "k1", "lineage_id": derivedId}], store
+        )
+
+        assert annotated[0]["derivation"]["derived"] is True
+        assert annotated[0]["derivation"]["ruleId"] == "p_transitive"

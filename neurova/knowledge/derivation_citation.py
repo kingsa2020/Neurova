@@ -110,10 +110,11 @@ def annotateDerivations(items: List[Dict[str, Any]],
         str(item["lineage_id"]) for item in items if item.get("lineage_id")
     ]
     try:
-        derived = _derivedFactIds(store)
+        # 逐条查推导边，而不是只查 `hiddenDerivedFactIds`：enforce 档结论同样
+        # 是推导事实（只是不隐藏），漏标会把规则结论伪装成观察事实（CQ-06）。
         edgesById = {
-            factId: store._derivationLedger.premisesOf(factId) for factId in derived
-            if factId in set(lineageIds)
+            factId: store._derivationLedger.premisesOf(factId)
+            for factId in dict.fromkeys(lineageIds)
         }
     except Exception:  # noqa: BLE001 - 标注失败只丢标注，不丢命中
         return items
