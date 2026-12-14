@@ -20,9 +20,6 @@ RRF_K = 60
 #: S1 shadow 开关；只记录，不改变用户可见结果。
 SHADOW_ENV = "NEUROVA_RECALL_FUSION_V2"
 
-#: S4 配对延迟基线诊断开关；默认关（生产不付双跑成本）。
-PAIR_BASELINE_ENV = "NEUROVA_RECALL_FUSION_BASELINE"
-
 _ID_KEYS = ("memory_id", "knowledge_id", "fact_id", "id")
 
 
@@ -44,40 +41,25 @@ def shadowFusionEnabled() -> bool:
     return fusionMode() in ("shadow", "on")
 
 
-def pairBaselineEnabled() -> bool:
-    """S4 是否在同请求跑旧融合取配对延迟基线（诊断开关，默认关）。"""
-    value = str(os.environ.get(PAIR_BASELINE_ENV) or "").strip().lower()
-    return value in ("1", "true", "yes", "on")
-
-
 class FusionWindow:
     """S4 滚动窗口：3×100 次融合的错误率 + p95 延迟熔断判据。
 
     - 错误率：每 100 次一块，三块都 >1% 才触发；
-    - 延迟：最近 300 次 p95 > `MAX_P95_MS` 触发（绝对上限；2× legacy 的
-      配对基线需要同一请求跑两套融合，当前未做，文档已标部分）。
+    - 延迟：最近 300 次 p95 > `MAX_P95_MS` 触发（绝对上限）。
     """
 
     WINDOW_SIZE = 100
     WINDOW_COUNT = 3
     ERROR_RATE = 0.01
     MAX_P95_MS = 50.0
-    PAIRED_MIN_SAMPLES = 100
-    PAIRED_RATIO = 2.0
-    PAIRED_MIN_LEGACY_MS = 0.5
 
     def __init__(self) -> None:
         self._rows: Deque[Tuple[bool, float]] = deque(
             maxlen=self.WINDOW_SIZE * self.WINDOW_COUNT
         )
-        self._pairs: Deque[Tuple[float, float]] = deque(maxlen=self.WINDOW_SIZE)
 
     def record(self, ok: bool, elapsedMs: float) -> None:
         self._rows.append((bool(ok), max(0.0, float(elapsedMs))))
-
-    def recordPair(self, fusionMs: float, legacyMs: float) -> None:
-        """记录同请求配对样本：新融合耗时 vs 旧融合基线耗时。"""
-        self._pairs.append((max(0.0, float(fusionMs)), max(0.0, float(legacyMs))))
 
     @staticmethod
     def _percentile(values: List[float], ratio: float) -> float:
@@ -106,23 +88,11 @@ class FusionWindow:
             p95 = self._percentile([elapsed for _, elapsed in rows], 0.95)
             if p95 > self.MAX_P95_MS:
                 return True
-        pairs = list(self._pairs)
-        if len(pairs) >= self.PAIRED_MIN_SAMPLES:
-            fusionP95 = self._percentile([fusion for fusion, _ in pairs], 0.95)
-            legacyP95 = self._percentile([legacy for _, legacy in pairs], 0.95)
-            if (
-                legacyP95 >= self.PAIRED_MIN_LEGACY_MS
-                and fusionP95 > self.PAIRED_RATIO * legacyP95
-            ):
-                return True
         return False
 
     def readout(self) -> Dict[str, Any]:
         rows = list(self._rows)
         errors = sum(1 for ok, _ in rows if not ok)
-        pairs = list(self._pairs)
-        fusionP95 = self._percentile([fusion for fusion, _ in pairs], 0.95)
-        legacyP95 = self._percentile([legacy for _, legacy in pairs], 0.95)
         return {
             "count": len(rows),
             "errorRate": round(errors / len(rows), 4) if rows else 0.0,
@@ -131,17 +101,6 @@ class FusionWindow:
             "windowSize": self.WINDOW_SIZE,
             "windowCount": self.WINDOW_COUNT,
             "maxP95Ms": self.MAX_P95_MS,
-            "pairedCount": len(pairs),
-            "pairedP95Ms": round(fusionP95, 2),
-            "legacyP95Ms": round(legacyP95, 2),
-            "pairedRatio": (
-                round(fusionP95 / legacyP95, 4)
-                if legacyP95 >= self.PAIRED_MIN_LEGACY_MS
-                else None
-            ),
-            "pairedRatioLimit": self.PAIRED_RATIO,
-            "pairedMinSamples": self.PAIRED_MIN_SAMPLES,
-            "pairedMinLegacyMs": self.PAIRED_MIN_LEGACY_MS,
         }
 
 

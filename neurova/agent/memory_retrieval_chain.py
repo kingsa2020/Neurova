@@ -528,7 +528,6 @@ class MemoryRetrievalChain:
             from neurova.agent.recall_coordinate import (
                 memoryKey,
                 fuseRecallSources,
-                pairBaselineEnabled,
             )
 
             if self._fusionWindow.shouldTrip():
@@ -567,20 +566,6 @@ class MemoryRetrievalChain:
                     )
                 else:
                     elapsedMs = (time.monotonic() - started) * 1000.0
-                    if pairBaselineEnabled():
-                        from neurova.agent.retrieval_fusion import fuseRetrievalResults
-
-                        baselineStarted = time.monotonic()
-                        try:
-                            fuseRetrievalResults(accepted_results, limit=context.limit)
-                        except Exception as exc:  # noqa: BLE001 - 诊断基线失败不阻断检索
-                            logger.warning(
-                                "[retrieval-shadow] pair_baseline_error=%s",
-                                f"{type(exc).__name__}: {exc}",
-                            )
-                        else:
-                            baselineMs = (time.monotonic() - baselineStarted) * 1000.0
-                            self._fusionWindow.recordPair(elapsedMs, baselineMs)
                     self._fusionWindow.record(True, elapsedMs)
                     if self._fusionWindow.shouldTrip():
                         self._fusionCircuitOpen = True
@@ -742,28 +727,32 @@ class MemoryRetrievalChain:
                 retrieval_time=time.monotonic() - start_time,
             )
 
-        # 可选链级 RRF：图谱/记忆/知识并列时不再只选一个最高 quality。
-        from neurova.agent.retrieval_fusion import fuseRetrievalResults, fusionEnabled
+        # M1 新融合接管并行链：多源并列时用统一坐标融合，不再走旧链级 RRF。
+        from neurova.agent.recall_coordinate import fusionMode, fuseRecallSources
 
-        if fusionEnabled() and len(valid_results) > 1:
-            fused, fusionMeta = fuseRetrievalResults(
-                valid_results, limit=context.limit
-            )
-            if fused:
+        if fusionMode() == "on" and len(valid_results) > 1:
+            fusion = fuseRecallSources(valid_results, limit=context.limit)
+            shadowRows = list(fusion.get("shadow") or [])
+            if shadowRows:
                 best = max(valid_results, key=lambda r: r.quality)
                 fused_result = RetrievalResult(
-                    memories=fused,
-                    source="rrf_fusion",
+                    memories=shadowRows,
+                    source="recall_fusion_v2",
                     quality=best.quality,
                     quality_level=best.quality_level,
                     retrieval_time=time.monotonic() - start_time,
-                    metadata={"retrieval_fusion": fusionMeta,
-                              "retriever_type": "rrf_fusion"},
+                    metadata={
+                        "recall_fusion": {
+                            "routes": fusion.get("routes") or [],
+                            "candidateCount": fusion.get("candidateCount"),
+                        },
+                        "retriever_type": "recall_fusion_v2",
+                    },
                 )
                 self._recordShadow(fused_result, valid_results, context)
                 return fused_result
 
-        # 选择质量最高的结果（legacy 默认）
+        # 选择质量最高的结果（单源/融合无结果时的旧行为）
         best_result = max(valid_results, key=lambda r: r.quality)
         best_result.retrieval_time = time.monotonic() - start_time
 

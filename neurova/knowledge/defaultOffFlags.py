@@ -80,10 +80,6 @@ DEFAULT_OFF_FLAGS: tuple = (
         homeModule="neurova.knowledge.vector_index", readoutRef="dualVectorMode",
         note="双通道向量（标题/正文各一条）"),
     DefaultOffFlag(
-        flagId="D-11", envKey="NEUROVA_RETRIEVAL_FUSION", declaredDefault="off",
-        homeModule="neurova.agent.retrieval_fusion", readoutRef="fusionMode",
-        note="多路结果融合（RRF）"),
-    DefaultOffFlag(
         flagId="D-16", envKey="NEUROVA_KB_EVENT_SUMMARY", declaredDefault="off",
         homeModule="neurova.api.endpoints.knowledge_common", readoutRef="eventSummaryMode",
         note="条目事件摘要写回并进索引输入（LLM 成本按条目）"),

@@ -622,14 +622,13 @@ class MemCore:
                     NeurovaRecallEngine,
                     buildMemoryReranker,
                 )
-                from neurova.agent.retrieval_fusion import fusionEnabled
-
                 self.recall_engine = NeurovaRecallEngine(
                     memory_manager=self.memory_manager,
                     max_workers=4,
                     timeout_seconds=10.0,
                     use_plugins=True,
-                    fusion_mode="rrf" if fusionEnabled() else "legacy",
+                    # S7：旧链级 D-11 开关退役；内层 `_rrf_fusion` 保留并固定启用。
+                    fusion_mode="rrf",
                     reranker_fn=buildMemoryReranker(),
                 )
                 logger.info("Agent %s: NeurovaRecallEngine（多维融合+钻取）已启用", self.config.name)

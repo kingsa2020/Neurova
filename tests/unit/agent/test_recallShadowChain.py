@@ -114,7 +114,6 @@ async def testChainFusionOnUsesRankFusion(monkeypatch, caplog):
     assert chain.lastShadow["topOverlap"] == 1.0
     assert chain.lastShadow["kendallTau"] == -1.0
     assert chain.lastShadow["fusion_state"] == "ok"
-    assert chain.lastShadow["fusionWindow"]["pairedCount"] == 0
     assert any(
         "[retrieval-shadow] on" in record.message for record in caplog.records
     )
@@ -271,41 +270,6 @@ async def testChainFusionOnErrorWritesRetrievalShadowLog(monkeypatch, caplog):
     messages = [record.message for record in caplog.records]
     assert any("[retrieval-shadow]" in message for message in messages)
     assert any("fusion boom" in message for message in messages)
-
-
-@pytest.mark.asyncio
-async def testChainFusionOnRecordsPairedBaseline(monkeypatch):
-    monkeypatch.setenv("NEUROVA_RECALL_FUSION_V2", "on")
-    monkeypatch.setenv("NEUROVA_RECALL_FUSION_BASELINE", "1")
-    chain = _build(
-        [
-            _FakeRetriever("Primary", 10, [{"memory_id": "z1", "score": 90, "content": "Z"}]),
-            _FakeRetriever(
-                "KnowledgeRetriever",
-                25,
-                [{"memory_id": "a1", "score": 0.9, "content": "A"}],
-                quality=0.6,
-            ),
-        ]
-    )
-
-    from neurova.agent import retrieval_fusion
-
-    monkeypatch.setattr(
-        retrieval_fusion,
-        "fuseRetrievalResults",
-        lambda results, limit=10, weights=None, k=60: (
-            [{"memory_id": "a1", "score": 1.0}],
-            {"routes": 1, "fused": 1},
-        ),
-    )
-
-    await _run(chain)
-
-    window = chain.lastShadow["fusionWindow"]
-    assert window["pairedCount"] == 1
-    assert window["pairedMinSamples"] == 100
-    assert window["pairedRatioLimit"] == 2.0
 
 
 @pytest.mark.asyncio

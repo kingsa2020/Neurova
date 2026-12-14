@@ -224,17 +224,12 @@ async def _integrationReadout(manager, role_to_id, queries, captured):
     os.environ["NEUROVA_RECALL_FUSION_BASELINE"] = "1"
     onChain = _buildChain(recallLegacy, recallRrf)
     onResult = await onChain.retrieve(context)
-    fusionWindow = onChain.lastShadow.get("fusionWindow", {}) or {}
     return {
         "shadow": dict(shadowChain.lastShadow),
         "on": {
             "source": onResult.source,
             "fusionState": onChain.lastShadow.get("fusion_state"),
             "shadowTop": onChain.lastShadow.get("shadowTop"),
-            "pairedCount": fusionWindow.get("pairedCount"),
-            "pairedP95Ms": fusionWindow.get("pairedP95Ms"),
-            "legacyP95Ms": fusionWindow.get("legacyP95Ms"),
-            "pairedRatio": fusionWindow.get("pairedRatio"),
         },
     }
 
@@ -274,11 +269,7 @@ async def main() -> int:
               f"top={readout['shadow'].get('shadowTop')}")
         print(f"readout on: source={readout['on'].get('source')} "
               f"fusion={readout['on'].get('fusionState', '-')} "
-              f"top={readout['on'].get('shadowTop')} "
-              f"paired={readout['on'].get('pairedCount')} "
-              f"fusionP95={readout['on'].get('pairedP95Ms')}ms "
-              f"legacyP95={readout['on'].get('legacyP95Ms')}ms "
-              f"ratio={readout['on'].get('pairedRatio')}")
+              f"top={readout['on'].get('shadowTop')}")
         print(f"divergence: meanTopOverlap={divergence['meanTopOverlap']:.4f} "
               f"minTopOverlap={divergence['minTopOverlap']:.4f} "
               f"meanKendallTau={divergence['meanKendallTau']:.4f} "

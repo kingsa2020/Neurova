@@ -84,7 +84,6 @@ const MATRIX_ROWS = [
   { flagId: 'D-04', envKey: 'NEUROVA_KB_FACT_SURFACE', declaredDefault: 'off', mode: 'off', isDefault: true, homeModule: 'neurova.knowledge.foundation.read_surface', readoutRef: 'factSurfaceMode' },
   { flagId: 'D-06', envKey: 'NEUROVA_CONDITION_CLASSES_ROUTE', declaredDefault: 'off', mode: 'on', isDefault: false, homeModule: 'neurova.knowledge.derivation_citation', readoutRef: 'conditionClassRouteMode' },
   { flagId: 'D-08', envKey: 'NEUROVA_KB_DUAL_VECTOR', declaredDefault: 'off', mode: 'off', isDefault: true, homeModule: 'neurova.knowledge.vector_index', readoutRef: 'dualVectorMode' },
-  { flagId: 'D-11', envKey: 'NEUROVA_RETRIEVAL_FUSION', declaredDefault: 'off', mode: 'off', isDefault: true, homeModule: 'neurova.agent.retrieval_fusion', readoutRef: 'fusionMode' },
   { flagId: 'D-16', envKey: 'NEUROVA_KB_EVENT_SUMMARY', declaredDefault: 'off', mode: 'off', isDefault: true, homeModule: 'neurova.api.endpoints.knowledge_common', readoutRef: 'eventSummaryMode' },
   { flagId: 'D-19', envKey: 'NEUROVA_KB_PARSER', declaredDefault: 'legacy', mode: 'legacy', isDefault: true, homeModule: 'neurova.knowledge.parser_shadow', readoutRef: 'parserMode' },
 ]
