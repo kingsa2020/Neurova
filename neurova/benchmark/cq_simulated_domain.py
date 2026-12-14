@@ -1,0 +1,185 @@
+# -*- coding: utf-8 -*-
+"""O1 模拟生产域真值：一个临时 ontology 域跨 CQ 对拍。
+
+只用于观察管道：临时库 + 真 gate/engine/账本/状态机；预期答案由本模块
+fixture 给出，标记 `simulated=true`，不写生产 CQ 矩阵、不冒充产品正确率。
+覆盖 CQ-02/03/05/06/13；CQ-01/10 另有独立 oracle。
+"""
+from __future__ import annotations
+
+from typing import Any, Dict, List
+
+from neurova.knowledge.derivation_citation import annotateDerivations
+from neurova.knowledge.foundation.admission import (
+    AdmissionRequest,
+    productionAdmissionGate,
+)
+from neurova.knowledge.ontology.rule_engine import ForwardChainingEngine
+from neurova.knowledge.ontology.state_machine_registry import StateMachineRegistry
+from neurova.knowledge.ontology.term_registry import OntologyTermRegistry
+
+SIMULATED_SOURCE = "simulated-domain-v1"
+TRANSITIVE = [
+    {"atom": "located_in", "subject": "X", "object": "Z"},
+    {"atom": "located_in", "subject": "Z", "object": "Y"},
+]
+
+
+def _admit(gate, subject: str, predicate: str, obj: str, **kwargs) -> str:
+    content = "%s %s %s" % (subject, predicate, obj)
+    return gate.admit(
+        AdmissionRequest(
+            agentId="default",
+            subjectLabel=subject,
+            predicateTermId=predicate,
+            objectTerm=obj,
+            content=content,
+            assertions=[{
+                "actorType": "pipeline",
+                "actorId": "simulated-domain",
+                "mediumRef": "sim:domain",
+                "statementText": content,
+            }],
+            **kwargs,
+        ),
+        allowPendingSegments=True,
+    ).factId
+
+
+def buildSimulatedDomain(store: Any) -> Dict[str, Any]:
+    """建域并返回 engine/事实 id/期望答案；调用方负责临时库生命周期。"""
+    registry = OntologyTermRegistry(store)
+    registry.register("orders", "concept", label="订单")
+    registry.register("located_in", "relation")
+    registry.register("ships_to", "relation")
+    registry.register("has_state", "relation", cardinality=1)
+    gate = productionAdmissionGate(store)
+
+    o1Ships = _admit(gate, "O1", "ships_to", "C1")
+    c1Located = _admit(gate, "C1", "located_in", "RegionA")
+    regionLocated = _admit(gate, "RegionA", "located_in", "RegionRoot")
+    o1State = _admit(gate, "O1", "has_state", "paid")
+
+    engine = ForwardChainingEngine(store, gateFactory=productionAdmissionGate)
+    engine.registerRule(
+        "located_in_transitive", "located_in", TRANSITIVE,
+        materialization="enforce",
+    )
+    engine.fireAll(agentId="default")
+
+    o1Key = store.resolveSubjectKey("default", "O1")
+    registry.assignSubjectType(o1Key, "orders")
+    StateMachineRegistry(store).register(
+        termId="orders",
+        tenantId="default",
+        states=["created", "paid", "shipped", "cancelled"],
+        transitions=[
+            {"from": "created", "to": "paid"},
+            {"from": "paid", "to": "shipped"},
+            {"from": "paid", "to": "cancelled"},
+        ],
+        initialState="created",
+    )
+    return {
+        "engine": engine,
+        "factIds": {
+            "o1Ships": o1Ships,
+            "c1Located": c1Located,
+            "regionLocated": regionLocated,
+            "o1State": o1State,
+        },
+        "expected": {
+            "CQ-02": {"ships_to", "has_state"},
+            "CQ-03": {
+                "C1": {"RegionA", "RegionRoot"},
+                "RegionA": {"RegionRoot"},
+            },
+            "CQ-05": {c1Located, regionLocated},
+            "CQ-06": [True, False],
+            "CQ-13": ["cancelled", "shipped"],
+        },
+    }
+
+
+def _directRelations(store: Any, subjectKey: str) -> set:
+    return {
+        str(row.get("predicate_term_id") or "")
+        for row in store.factsForSubject(subjectKey)
+        if not (row.get("qualifier") or {}).get("derived_by")
+    }
+
+
+def _closureByLabel(store: Any, engine: Any, predicate: str) -> Dict[str, set]:
+    labelByKey = {}
+    for subjectKey, _obj in engine.transitiveClosure("default", predicate):
+        subject = store.subjectFor(subjectKey) or {}
+        labelByKey[subjectKey] = str(subject.get("canonical_label") or "")
+    closure: Dict[str, set] = {}
+    for subjectKey, obj in engine.transitiveClosure("default", predicate):
+        label = labelByKey.get(subjectKey) or ""
+        if label:
+            closure.setdefault(label, set()).add(str(obj))
+    return closure
+
+
+def _derivedFactId(store: Any, engine: Any) -> str:
+    c1Key = store.resolveSubjectKey("default", "C1")
+    for row in store.factsForSubject(c1Key):
+        if (
+            row.get("predicate_term_id") == "located_in"
+            and row.get("object_term") == "RegionRoot"
+            and (row.get("qualifier") or {}).get("derived_by")
+        ):
+            return str(row["fact_id"])
+    raise AssertionError("模拟域未推出 C1 located_in RegionRoot")
+
+
+def evaluateSimulatedDomain(store: Any, context: Dict[str, Any]) -> Dict[str, Any]:
+    engine = context["engine"]
+    expected = context["expected"]
+    factIds = context["factIds"]
+    actual: Dict[str, Any] = {}
+
+    actual["CQ-02"] = _directRelations(
+        store, store.resolveSubjectKey("default", "O1")
+    )
+    actual["CQ-03"] = _closureByLabel(store, engine, "located_in")
+    derivedId = _derivedFactId(store, engine)
+    actual["CQ-05"] = {
+        str(row["premise_fact_id"])
+        for row in store._derivationLedger.premisesOf(derivedId)
+    }
+    annotated = annotateDerivations([
+        {"lineage_id": derivedId},
+        {"lineage_id": factIds["c1Located"]},
+    ], store)
+    actual["CQ-06"] = [
+        bool((row.get("derivation") or {}).get("derived")) for row in annotated
+    ]
+    machine = StateMachineRegistry(store).get("orders") or {}
+    actual["CQ-13"] = sorted(
+        str(item.get("to"))
+        for item in (machine.get("transitions") or [])
+        if str(item.get("from")) == "paid"
+    )
+
+    cases: List[Dict[str, Any]] = []
+    for cqId in ("CQ-02", "CQ-03", "CQ-05", "CQ-06", "CQ-13"):
+        cases.append({
+            "cqId": cqId,
+            "expected": expected[cqId],
+            "actual": actual[cqId],
+            "exact": actual[cqId] == expected[cqId],
+        })
+    passed = sum(1 for case in cases if case["exact"])
+    return {
+        "source": SIMULATED_SOURCE,
+        "simulated": True,
+        "caseCount": len(cases),
+        "passed": passed,
+        "accuracy": round(passed / len(cases), 4) if cases else None,
+        "cases": cases,
+    }
+
+
+__all__ = ["SIMULATED_SOURCE", "buildSimulatedDomain", "evaluateSimulatedDomain"]

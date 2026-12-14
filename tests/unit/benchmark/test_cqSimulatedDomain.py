@@ -1,0 +1,38 @@
+# -*- coding: utf-8 -*-
+"""O1 模拟生产域真值：单域 fixture 跨 CQ 对拍（simulated，不冒充生产）。"""
+from __future__ import annotations
+
+from neurova.benchmark.cq_simulated_domain import (
+    buildSimulatedDomain,
+    evaluateSimulatedDomain,
+)
+from neurova.knowledge.foundation.knowledge_facts import KnowledgeFactStore
+
+
+def testSimulatedDomainCoversFiveCqsAtFullAccuracy(tmp_path):
+    store = KnowledgeFactStore(str(tmp_path / "domain.db"))
+    context = buildSimulatedDomain(store)
+
+    report = evaluateSimulatedDomain(store, context)
+
+    assert report["simulated"] is True
+    assert report["source"] == "simulated-domain-v1"
+    assert report["caseCount"] == 5
+    assert report["accuracy"] == 1.0
+    assert {case["cqId"] for case in report["cases"]} >= {
+        "CQ-02", "CQ-03", "CQ-05", "CQ-06", "CQ-13",
+    }
+    store.close()
+
+
+def testSimulatedDomainReportsMismatchInsteadOfForcingPass(tmp_path):
+    store = KnowledgeFactStore(str(tmp_path / "domain2.db"))
+    context = buildSimulatedDomain(store)
+    context["expected"]["CQ-13"] = ["ghost"]
+
+    report = evaluateSimulatedDomain(store, context)
+
+    cq13 = next(case for case in report["cases"] if case["cqId"] == "CQ-13")
+    assert cq13["exact"] is False
+    assert report["accuracy"] < 1.0
+    store.close()
