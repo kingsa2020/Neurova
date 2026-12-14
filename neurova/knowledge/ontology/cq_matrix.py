@@ -301,6 +301,8 @@ class CqTraceRow:
     expected: str = ""
     accuracy: Optional[float] = None
     accuracyState: str = "unevidenced"
+    #: 正确率取数口径（如 CQ-03 的 predicate=is_a）；空=未说明。
+    accuracyBasis: str = ""
 
 
 #: 顺序即面板顺序；元数据与 specs 追溯矩阵逐行对齐（对拍判据当场红）。
@@ -434,17 +436,28 @@ CQ_TRACE_ROWS: tuple = (
 
 
 def cqTraceRowsWithAccuracy(
-    store: Any, engine: Any, *, agentId: str = "default"
+    store: Any, engine: Any, *, agentId: str = "default",
+    tenantId: str = "default", predicate: str = "",
 ) -> List[Dict[str, Any]]:
     """在名册上合并规则可推导 CQ 的自动 accuracy（独立 oracle 对拍）。
 
     只有注册了 oracle 的 CQ 会从 `unevidenced` 转 `measured`；其余保持原状。
+    CQ-03 未显式给 predicate 时取生产事实最多的传递谓词（不再固定测试用 `p`）。
     """
-    from neurova.benchmark.cq_accuracy import evaluateCqAccuracy
+    from neurova.benchmark.cq_accuracy import (
+        evaluateCqAccuracy,
+        resolveTransitivePredicate,
+    )
 
+    resolved = str(
+        predicate
+        or resolveTransitivePredicate(store, agentId=agentId, tenantId=tenantId)
+    )
     reports = {
         item["cqId"]: item
-        for item in evaluateCqAccuracy(store, engine, agentId=agentId)
+        for item in evaluateCqAccuracy(
+            store, engine, agentId=agentId, predicate=resolved
+        )
     }
     rows = cqTraceRows()
     for row in rows:
@@ -453,6 +466,8 @@ def cqTraceRowsWithAccuracy(
             continue
         row["accuracy"] = report["accuracy"]
         row["accuracyState"] = report["accuracyState"]
+        if row["cqId"] == "CQ-03":
+            row["accuracyBasis"] = "predicate=%s" % resolved
     return rows
 
 
@@ -471,5 +486,6 @@ def cqTraceRows() -> List[Dict[str, Any]]:
             "expected": entry.expected,
             "accuracy": entry.accuracy,
             "accuracyState": entry.accuracyState,
+            "accuracyBasis": entry.accuracyBasis,
         })
     return rows

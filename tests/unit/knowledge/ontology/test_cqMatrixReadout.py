@@ -185,7 +185,7 @@ def test_readoutRowsExposeDisplayFields():
     for row in rows:
         assert set(row) == {
             "cqId", "question", "actor", "priority", "query", "testId", "status",
-            "expected", "accuracy", "accuracyState",
+            "expected", "accuracy", "accuracyState", "accuracyBasis",
         }
         assert row["question"] and row["query"] and row["testId"]
 

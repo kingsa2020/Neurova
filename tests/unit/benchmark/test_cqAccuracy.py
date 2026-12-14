@@ -297,3 +297,40 @@ def testCq02IgnoresNarrativeRows(tmp_path):
     cq02 = next(item for item in reports if item["cqId"] == "CQ-02")
     assert cq02["accuracy"] == 1.0, "叙述行不是三元关系，不得把 CQ-02 判成不一致"
     store.close()
+
+
+def testSelfLoopDoesNotCountAsReachableEntity(tmp_path):
+    store = KnowledgeFactStore(str(tmp_path / "cq_selfloop.db"))
+    registry = OntologyTermRegistry(store)
+    registry.register("p", "relation")
+    gate = productionAdmissionGate(store)
+    engine = ForwardChainingEngine(store, gateFactory=productionAdmissionGate)
+    for subject, obj in (("A", "B"), ("B", "C"), ("A", "A")):
+        content = "%s p %s" % (subject, obj)
+        gate.admit(AdmissionRequest(
+            agentId="default", subjectLabel=subject, predicateTermId="p",
+            objectTerm=obj, content=content,
+            assertions=[{"actorType": "pipeline", "actorId": "unit",
+                         "mediumRef": "unit:cq", "statementText": content}],
+        ), allowPendingSegments=True)
+
+    reports = evaluateCqAccuracy(store, engine, predicate="p")
+
+    cq03 = next(item for item in reports if item["cqId"] == "CQ-03")
+    assert cq03["accuracy"] == 1.0, "自环不是可达实体，oracle 不得把 A 自己算进闭包"
+    store.close()
+
+
+def testResolveTransitivePredicatePicksMostPopulated(tmp_path):
+    from neurova.benchmark.cq_accuracy import resolveTransitivePredicate
+
+    store = KnowledgeFactStore(str(tmp_path / "cq_transitive.db"))
+    registry = OntologyTermRegistry(store)
+    registry.register("part_of", "relation", transitive=True)
+    registry.register("is_a", "relation", transitive=True)
+    keyA = store.upsertSubject("default", "A")
+    store.upsertSubject("default", "B")
+    store.upsertFact("default", keyA, "part_of", "B", "A part_of B")
+
+    assert resolveTransitivePredicate(store) == "part_of"
+    store.close()

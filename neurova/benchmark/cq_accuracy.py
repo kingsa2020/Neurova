@@ -52,9 +52,13 @@ def _naiveClosure(
             obj = stack.pop()
             if obj in reached:
                 continue
-            reached.add(obj)
             nextKey = labelToKey.get(obj.strip().lower())
-            if nextKey and nextKey != start:
+            if nextKey and nextKey == start:
+                # 自环不是"可达实体"：引擎 CTE 不把起点算进自己的闭包，
+                # oracle 同口径（生产库存在 Skill is_a skill 这类自环行）。
+                continue
+            reached.add(obj)
+            if nextKey:
                 stack.extend(graph.get(nextKey, ()))
         closure[start] = reached
     return closure
@@ -351,6 +355,62 @@ def _cq01Report(store: Any, engine: Any, agentId: str) -> Dict[str, Any]:
         "exactRecall": accuracy, "accuracy": accuracy,
         "accuracyState": "measured",
     }
+
+
+def resolveTransitivePredicate(
+    store: Any, *, agentId: str = "default", tenantId: str = "default"
+) -> str:
+    """选生产里事实最多的传递谓词；无声明回落测试默认 `p`。
+
+    CQ-03 的正确率必须对真实传递关系取数；此前读面固定 `predicate="p"`，
+    生产库没有 `p` 事实，导致 CQ-03 恒 unevidenced。
+    """
+    rows = store.queryReadOnly(
+        "SELECT head_predicate, body_json FROM ontology_rules"
+        " WHERE tenant_id = ? AND enabled = 1",
+        (str(tenantId),),
+    )
+    candidates = set()
+    for row in rows:
+        head = str(row.get("head_predicate") or "")
+        try:
+            body = json.loads(row.get("body_json") or "[]") or []
+        except (TypeError, ValueError):
+            body = []
+        predicates = [
+            str((atom or {}).get("predicate") or atom.get("atom") or "")
+            for atom in body if isinstance(atom, dict)
+        ]
+        if head and len(predicates) >= 2 and all(
+            predicate == head for predicate in predicates
+        ):
+            candidates.add(head)
+    if not candidates:
+        termRows = store.queryReadOnly(
+            "SELECT DISTINCT term_id FROM ontology_terms"
+            " WHERE tenant_id = ? AND transitive = 1",
+            (str(tenantId),),
+        )
+        candidates = {
+            str(row.get("term_id") or "") for row in termRows
+            if str(row.get("term_id") or "").strip()
+        }
+    candidates = sorted(candidates)
+    if not candidates:
+        return "p"
+    currentClause, currentParams = KnowledgeFactStore.currentFactWhere("f")
+    best = ("p", -1)
+    for predicate in candidates:
+        countRow = store.queryReadOnly(
+            "SELECT COUNT(*) AS n FROM knowledge_facts f"
+            " WHERE f.agent_id = ? AND f.predicate_term_id = ? AND "
+            + currentClause + " AND f.record_kind = 'triple'",
+            (str(agentId), predicate, *currentParams),
+        )
+        count = int(countRow[0]["n"]) if countRow else 0
+        if count > best[1]:
+            best = (predicate, count)
+    return best[0] if best[1] > 0 else (candidates[0] if len(candidates) == 1 else "p")
 
 
 def evaluateCqAccuracy(
