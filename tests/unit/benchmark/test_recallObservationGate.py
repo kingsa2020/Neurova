@@ -1,0 +1,52 @@
+# -*- coding: utf-8 -*-
+"""M1 观察期门禁：3 批 / ≥14 天 + A/B 指标不退化。simulated 必须如实标记。"""
+from __future__ import annotations
+
+from neurova.benchmark.recall_observation_gate import evaluateObservationGate
+
+
+def _record(day, *, hit5=0.80, mrr=0.68, trap=0, simulated=False):
+    return {
+        "observedAt": "2026-12-%02dT00:00:00+00:00" % day,
+        "hit5": hit5, "mrr": mrr, "trapDelta": trap,
+        "simulated": simulated,
+    }
+
+
+def testThreeBatchesOverTwoWeeksPasses():
+    records = [_record(1), _record(8), _record(15)]
+
+    gate = evaluateObservationGate(records)
+
+    assert gate["eligible"] is True
+    assert gate["batches"] == 3
+    assert gate["observedDays"] == 14
+
+
+def testSameDayDoesNotCountAsTwoWeeks():
+    records = [_record(1), _record(1), _record(1)]
+
+    gate = evaluateObservationGate(records)
+
+    assert gate["eligible"] is False
+    assert gate["observedDays"] == 0
+
+
+def testMetricRegressionBlocksEligibility():
+    records = [_record(1, mrr=0.60), _record(8), _record(15)]
+
+    gate = evaluateObservationGate(records)
+
+    assert gate["eligible"] is False
+    assert "MRR" in gate["basis"]
+
+
+def testSimulatedRecordsAreReportedButStillEvaluated():
+    records = [_record(1, simulated=True), _record(8, simulated=True),
+               _record(15, simulated=True)]
+
+    gate = evaluateObservationGate(records)
+
+    assert gate["eligible"] is True
+    assert gate["simulatedCount"] == 3
+    assert gate["simulated"] is True
