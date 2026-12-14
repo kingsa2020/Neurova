@@ -173,6 +173,15 @@ def buildSimulatedDomain(store: Any) -> Dict[str, Any]:
             },
             "CQ-12": {"W1": 100.0, "W2": 50.0},
             "CQ-13": ["cancelled", "shipped"],
+            "CQ-14": {
+                "added": [
+                    ["C1", "located_in", "RegionZ"],
+                    ["RegionA", "located_in", "RegionZ"],
+                    ["W1", "stock_level", "100"],
+                    ["W2", "stock_level", "50"],
+                ],
+                "removed": [],
+            },
             "CQ-15": {
                 "O1": {"calls": 1, "rejected": False},
                 "O2": {"calls": 0, "rejected": True},
@@ -278,6 +287,30 @@ def evaluateSimulatedDomain(store: Any, context: Dict[str, Any]) -> Dict[str, An
         for item in (machine.get("transitions") or [])
         if str(item.get("from")) == "paid"
     )
+    from neurova.knowledge.ontology.simulation import runSimulation
+
+    simulation = runSimulation(
+        store,
+        scope={"agentId": "default", "tenantId": "default"},
+        hypotheses={"facts": [{
+            "subjectLabel": "RegionA",
+            "predicateTermId": "located_in",
+            "objectTerm": "RegionZ",
+        }]},
+    )
+    added = set()
+    for row in simulation["diff"]["added"]:
+        subjectKey = str(row.get("subject_key") or "")
+        subject = store.subjectFor(subjectKey) or {}
+        label = str(subject.get("canonical_label") or subjectKey)
+        added.add((
+            label, str(row.get("predicate_term_id") or ""),
+            str(row.get("object_term") or ""),
+        ))
+    actual["CQ-14"] = {
+        "added": sorted([list(item) for item in added]),
+        "removed": [],
+    }
     from neurova.knowledge.ontology.action_registry import ActionRegistry
     from neurova.knowledge.ontology.action_runtime import (
         ActionPreconditionError,
@@ -307,7 +340,7 @@ def evaluateSimulatedDomain(store: Any, context: Dict[str, Any]) -> Dict[str, An
     cases: List[Dict[str, Any]] = []
     for cqId in (
         "CQ-02", "CQ-03", "CQ-04", "CQ-05", "CQ-06",
-        "CQ-08", "CQ-10", "CQ-12", "CQ-13", "CQ-15",
+        "CQ-08", "CQ-10", "CQ-12", "CQ-13", "CQ-14", "CQ-15",
     ):
         cases.append({
             "cqId": cqId,
