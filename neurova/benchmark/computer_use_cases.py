@@ -32,6 +32,7 @@ SUBJECT_DOC_EDIT_DESCRIPTION = "computer_doc_edit_description"
 SUBJECT_COMPUTER_SCREENSHOT_DESCRIPTION = "computer_screenshot_description"
 SUBJECT_COMPUTER_RULES_SECTION = "computer_rules_section"
 SUBJECT_COMPUTER_SHELL_DESCRIPTION = "computer_shell_description"
+SUBJECT_COMPUTER_DOM_SNAPSHOT_DESCRIPTION = "computer_dom_snapshot_description"
 
 #: computer_type 描述须含的引导标记（长文本 → computer_paste）。
 _TYPE_GUIDANCE_MARKERS = ("长文本", "computer_paste")
@@ -44,6 +45,15 @@ _SHELL_TIMEOUT_MARKERS = ("timeout", "exec_command")
 #: 系统解释器、缺项目依赖），本地文件预览与 explorer 退出码各有去向
 #: （面板 2026-12-14：相对路径写错、feedparser 缺失、explorer 成功也返 1）。
 _SHELL_CONTEXT_MARKERS = ("工作目录", "run_code", "browser_tab_open", "explorer")
+
+#: dom_snapshot 描述修剪护栏：深度剪枝下钻、骨架概览、surface 寻址三组语义
+#: 标记修剪时不得丢（2026-12-14 描述预算棘轮 604>600 的修复护栏）。
+_DOM_SNAPSHOT_GUIDANCE_MARKERS = (
+    "depth_truncated",
+    "root_index",
+    "skeleton",
+    "surface_hwnd",
+)
 
 #: computer_doc_edit 描述须含的路由规则标记（C7：值/公式直写 vs 需要视觉
 #: 确认的界面态走 GUI）。markersPresent 全量命中语义——两个标记都须在场。
@@ -68,6 +78,10 @@ def _computerShellTimeoutCheck(answer: str):
 
 def _computerShellContextCheck(answer: str):
     return markersPresent(_SHELL_CONTEXT_MARKERS)(answer)
+
+
+def _computerDomSnapshotGuidanceCheck(answer: str):
+    return markersPresent(_DOM_SNAPSHOT_GUIDANCE_MARKERS)(answer)
 
 
 def computerUseCases() -> List[EvalCase]:
@@ -95,6 +109,19 @@ def computerUseCases() -> List[EvalCase]:
                 "kind": "incident",
                 "ref": "2026-12-14 电脑操作面板：相对路径相对后端工作目录、PATH 的 python"
                        "缺项目依赖（feedparser）、explorer 成功也返回 1（修复批续）",
+            },
+        ),
+        EvalCase(
+            case_id="computer-dom-snapshot-depth-guidance-v1",
+            suite_id=CASE_SUITE_ID,
+            prompt="桌面控件树被深度剪枝、想先看骨架、或要定位菜单 surface 时，"
+                   "dom_snapshot 的哪些参数与结果字段可用？",
+            check=_computerDomSnapshotGuidanceCheck,
+            subject_id=SUBJECT_COMPUTER_DOM_SNAPSHOT_DESCRIPTION,
+            source={
+                "kind": "review",
+                "ref": "2026-12-14 描述预算棘轮红（computer_dom_snapshot 604>600）："
+                       "修剪时锁定深度剪枝下钻/骨架概览/surface 寻址标记不丢",
             },
         ),
         EvalCase(

@@ -161,3 +161,33 @@ class TestComputerShellContextCase:
         )(self._shellDescription())
         assert passed, f"computer_shell 描述缺执行环境引导：{details!r}"
 
+
+class TestComputerDomSnapshotGuidanceCase:
+    """dom_snapshot 描述修剪护栏（2026-12-14 预算棘轮 604>600）：深度剪枝下钻、
+    骨架概览、surface 寻址三组语义标记在修剪后必须仍在场。"""
+
+    def _snapshotDescription(self) -> str:
+        from neurova.builtin_tools import _BUILTIN_SCHEMAS
+
+        return str(_BUILTIN_SCHEMAS["computer_dom_snapshot"].get("description") or "")
+
+    def test_caseRegisteredWithReviewSource(self):
+        case = _caseById("computer-dom-snapshot-depth-guidance-v1")
+        assert case.subject_id == "computer_dom_snapshot_description"
+        assert case.source["kind"] == "review"
+
+    def test_bitesOldDescriptionThenGreenOnNew(self):
+        case = _caseById("computer-dom-snapshot-depth-guidance-v1")
+        assertCaseRedGreen(
+            case,
+            oldAnswerFn=lambda p: "【桌面可访问性快照】枚举窗口控件树（index/名称/矩形）。",
+            newAnswerFn=lambda p: self._snapshotDescription(),
+        )
+
+    def test_realDescriptionKeepsDepthAndSurfaceGuidance(self):
+        passed, _, details = markersPresent(
+            ("depth_truncated", "root_index", "skeleton", "surface_hwnd")
+        )(self._snapshotDescription())
+        assert passed, f"computer_dom_snapshot 描述缺深度/surface 引导：{details!r}"
+
+
