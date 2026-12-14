@@ -187,6 +187,10 @@ def _cq05Report(store: Any, engine: Any, agentId: str) -> Dict[str, Any]:
         row = store.fact(derivedId)
         if not row or str(row.get("status") or "") != "active":
             continue
+        # 多 agent 共库：只对拍本 agent 的派生行，否则 kai 的推导会被
+        # default 读面拿去和 default 前提比，恒 0（生产实测 7 条被埋）。
+        if str(row.get("agent_id") or "") != str(agentId):
+            continue
         subjectKey = str(row.get("subject_key") or "")
         objectTerm = str(row.get("object_term") or "")
         expectedSets = set()

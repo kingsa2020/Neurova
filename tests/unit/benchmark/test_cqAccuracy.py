@@ -334,3 +334,39 @@ def testResolveTransitivePredicatePicksMostPopulated(tmp_path):
 
     assert resolveTransitivePredicate(store) == "part_of"
     store.close()
+
+
+def testCq05IsAgentScoped(tmp_path):
+    store = KnowledgeFactStore(str(tmp_path / "cq05_agents.db"))
+    registry = OntologyTermRegistry(store)
+    registry.register("p", "relation")
+    gate = productionAdmissionGate(store)
+    engine = ForwardChainingEngine(store, gateFactory=productionAdmissionGate)
+    for subject, obj in (("A", "B"), ("B", "C")):
+        content = "%s p %s" % (subject, obj)
+        gate.admit(AdmissionRequest(
+            agentId="kai", subjectLabel=subject, predicateTermId="p",
+            objectTerm=obj, content=content,
+            assertions=[{"actorType": "pipeline", "actorId": "unit",
+                         "mediumRef": "unit:cq", "statementText": content}],
+        ), allowPendingSegments=True)
+    engine.registerRule(
+        "p_transitive", "p",
+        [{"atom": "p", "subject": "X", "object": "Z"},
+         {"atom": "p", "subject": "Z", "object": "Y"}],
+        materialization="enforce",
+    )
+    engine.fireAll(agentId="kai")
+
+    kai = next(item for item in evaluateCqAccuracy(
+        store, engine, agentId="kai", predicate="p"
+    ) if item["cqId"] == "CQ-05")
+    default = next(item for item in evaluateCqAccuracy(
+        store, engine, agentId="default", predicate="p"
+    ) if item["cqId"] == "CQ-05")
+
+    assert kai["accuracyState"] == "measured"
+    assert kai["accuracy"] == 1.0
+    assert default["accuracyState"] == "unevidenced", \
+        "kai 的派生行不得被 default 读面拿去对拍"
+    store.close()
