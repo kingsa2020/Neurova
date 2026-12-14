@@ -804,3 +804,15 @@ export interface ExplainFactResponse {
   missing: Array<{ ref?: string; reason: string }>
   text: string
 }
+
+/** O5 原型候选（JSONL 队列行；approve 才写 ontology，reject 只改队列）。 */
+export interface PrototypeCandidate {
+  candidateId: string
+  code?: string | number
+  suggestedLabel: string
+  support?: number
+  purity?: number
+  status: string
+  source?: string
+  queuedAt?: string
+}

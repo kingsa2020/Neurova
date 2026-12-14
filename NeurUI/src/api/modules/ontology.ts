@@ -50,6 +50,7 @@ import type {
   PipelineDiffResponse,
   PipelineRollbackResponse,
   PipelineRunResponse,
+  PrototypeCandidate,
   ProveGoalResponse,
   QualityGateResponse,
   QualityGateThresholds,
@@ -820,4 +821,25 @@ export function listNl2SqlHistory(sourceId: string, limit = 50) {
 export function suggestNl2SqlPatterns(sourceId: string) {
   return api.post<ApiResponse<{ patterns_suggested: number; history_rows_considered: number }>>(
     `${BASE}/enterprise/sources/${encodeURIComponent(sourceId)}/nl2sql/suggest-patterns`)
+}
+
+/** O5 原型候选队列（admin；status 空=全部）。 */
+export function listPrototypeCandidates(status = '') {
+  return api.get<ApiResponse<{ items: PrototypeCandidate[]; count: number }>>(
+    `${BASE}/ontology/prototype-candidates`,
+    { params: status ? { status } : {} },
+  )
+}
+
+/** O5 候选审批：approve 写 ontology，reject 只改队列（admin）。 */
+export function decidePrototypeCandidate(
+  candidateId: string,
+  action: 'approve' | 'reject',
+  kind = 'concept',
+) {
+  return api.post<ApiResponse<Record<string, unknown>>>(
+    `${BASE}/ontology/prototype-candidates/${encodeURIComponent(candidateId)}/${action}`,
+    {},
+    { params: action === 'approve' ? { kind } : {} },
+  )
 }

@@ -139,16 +139,81 @@
         </tr>
       </tbody>
     </table>
+    <!-- O5：离散码本原型候选（admin；approve 才写本体，reject 只改队列） -->
+    <template v-if="isAdmin">
+      <h4 class="section-title">{{ t('ontology.prototypeTitle') }}</h4>
+      <div class="sparql-panel" data-testid="prototype-panel">
+        <p class="prototype-note">{{ t('ontology.prototypeNote') }}</p>
+        <GlassButton size="sm" :loading="prototypeLoading"
+                     data-testid="prototype-refresh" @click="loadPrototypeCandidates">
+          {{ t('ontology.prototypeRefresh') }}
+        </GlassButton>
+        <div v-if="prototypeError" class="inline-error" data-testid="prototype-error">
+          {{ prototypeError }}
+        </div>
+        <table v-if="prototypeCandidates.length" class="rules-table" data-testid="prototype-table">
+          <thead>
+            <tr>
+              <th>{{ t('ontology.termId') }}</th>
+              <th>{{ t('ontology.termLabel') }}</th>
+              <th>{{ t('ontology.termVersion') }}</th>
+              <th>{{ t('ontology.prototypeStatus') }}</th>
+              <th>{{ t('ontology.prototypeActions') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="candidate in prototypeCandidates" :key="candidate.candidateId">
+              <td class="mono">{{ candidate.code ?? '-' }}</td>
+              <td>{{ candidate.suggestedLabel }}</td>
+              <td>{{ prototypeMetrics(candidate) }}</td>
+              <td>
+                <a-tag :color="prototypeStatusColor(candidate.status)">
+                  {{ prototypeStatusText(candidate.status) }}
+                </a-tag>
+              </td>
+              <td>
+                <template v-if="canDecidePrototype(candidate)">
+                  <GlassButton size="sm"
+                               :data-testid="`prototype-approve-${candidate.candidateId}`"
+                               @click="decidePrototype(candidate, 'approve')">
+                    {{ t('ontology.prototypeApprove') }}
+                  </GlassButton>
+                  <GlassButton size="sm"
+                               :data-testid="`prototype-reject-${candidate.candidateId}`"
+                               @click="decidePrototype(candidate, 'reject')">
+                    {{ t('ontology.prototypeReject') }}
+                  </GlassButton>
+                </template>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <a-empty v-else :description="t('ontology.prototypeEmpty')" />
+      </div>
+    </template>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import GlassButton from '@/components/GlassButton.vue'
 import { useAuthStore } from '@/stores/auth'
-import { explainFact, proveGoal, runOntologyAbduce, runOntologySparql } from '@/api/modules/ontology'
-import type { ExplainFactResponse, OntologyProofStep, OntologySchemaData, ProveGoalResponse } from '@/types/ontology'
+import {
+  decidePrototypeCandidate,
+  explainFact,
+  listPrototypeCandidates,
+  proveGoal,
+  runOntologyAbduce,
+  runOntologySparql,
+} from '@/api/modules/ontology'
+import type {
+  ExplainFactResponse,
+  OntologyProofStep,
+  OntologySchemaData,
+  PrototypeCandidate,
+  ProveGoalResponse,
+} from '@/types/ontology'
 
 const props = defineProps<{ schema: OntologySchemaData | null }>()
 const { t } = useI18n()
@@ -160,6 +225,66 @@ const isAdmin = computed(() => {
   const user = authStore.user as { role?: string } | null | undefined
   return user?.role === 'admin'
 })
+
+// O5：原型候选队列（admin；approve 才写 ontology，reject 只改队列）
+const prototypeCandidates = ref<PrototypeCandidate[]>([])
+const prototypeLoading = ref(false)
+const prototypeError = ref('')
+
+async function loadPrototypeCandidates() {
+  if (!isAdmin.value) return
+  prototypeLoading.value = true
+  prototypeError.value = ''
+  try {
+    const res = await listPrototypeCandidates()
+    prototypeCandidates.value = res.data?.items ?? []
+  } catch {
+    prototypeError.value = t('ontology.prototypeLoadFailed')
+  } finally {
+    prototypeLoading.value = false
+  }
+}
+
+function prototypeMetrics(candidate: PrototypeCandidate) {
+  return t('ontology.prototypeMetrics', {
+    support: candidate.support ?? 0,
+    purity: candidate.purity ?? 0,
+  })
+}
+
+function prototypeStatusText(status: string) {
+  if (status === 'auto_promoted') return t('ontology.prototypeStatusAuto')
+  if (status === 'pending') return t('ontology.prototypeStatusPending')
+  if (status === 'approved') return t('ontology.prototypeStatusApproved')
+  if (status === 'rejected') return t('ontology.prototypeStatusRejected')
+  return status || t('ontology.prototypeStatusUnknown')
+}
+
+function prototypeStatusColor(status: string) {
+  if (status === 'approved') return 'green'
+  if (status === 'rejected') return 'red'
+  return 'blue'
+}
+
+function canDecidePrototype(candidate: PrototypeCandidate) {
+  return isAdmin.value && ['auto_promoted', 'pending'].includes(candidate.status)
+}
+
+async function decidePrototype(candidate: PrototypeCandidate, action: 'approve' | 'reject') {
+  prototypeError.value = ''
+  try {
+    await decidePrototypeCandidate(candidate.candidateId, action)
+    const nextStatus = action === 'approve' ? 'approved' : 'rejected'
+    prototypeCandidates.value = prototypeCandidates.value.map((row) =>
+      row.candidateId === candidate.candidateId ? { ...row, status: nextStatus } : row,
+    )
+  } catch {
+    prototypeError.value = t('ontology.prototypeDecideFailed')
+  }
+}
+
+onMounted(loadPrototypeCandidates)
+
 // 引擎缺省（knowledge/ontology/rule_engine.py EVALUATION_STRATEGIES 闭集，
 // 缺省 full_replay）——无 HTTP 切换端点，只读展示不造假交互（3.6-13）。
 const evalStrategy = ref('full_replay')
