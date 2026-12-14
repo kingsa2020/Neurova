@@ -70,6 +70,10 @@ async def add_temporal_fact(
     """
     try:
         manager = get_memory_manager(agent_id, user)
+        metadata = request.metadata if isinstance(request.metadata, dict) else {}
+        externalId = str(
+            metadata.get("externalId") or metadata.get("external_id") or ""
+        ).strip()
         fact_id = manager.tkg_add_fact(
             # 显式映射：请求字段名 → 权威字段名。空值由委托层报错，不静默写空行。
             subject=request.entity,
@@ -79,6 +83,8 @@ async def add_temporal_fact(
             valid_from=request.valid_from or request.timestamp,
             valid_until=request.valid_until,
             source=request.source,
+            # O2 接缝：调用方给外部实体 ID 时才建显式身份键；缺省旧路径零漂移。
+            subjectExternalKey="memory:%s" % externalId if externalId else "",
         )
 
         return success_response(

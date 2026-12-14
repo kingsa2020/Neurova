@@ -122,3 +122,25 @@ class TestNoSecondFactStore:
 
         module = TKGModule()
         assert not hasattr(module, "_facts"), "私有事实字典是第二个事实源，必须删净"
+
+
+class TestMemoryExternalKeySeam:
+    def testMetadataExternalIdBecomesSubjectExternalKey(self, client, store):
+        resp = client.post("/api/v1/memory/tkg/facts", json={
+            "entity": "神经瓦", "attribute": "version", "value": "2.0",
+            "metadata": {"externalId": "m-42"},
+        })
+        assert resp.status_code == 200, resp.text
+
+        subjects = store.listSubjects("tkg-agent")
+        row = next(s for s in subjects if s["canonical_label"] == "神经瓦")
+        assert row["external_key"] == "memory:m-42"
+
+    def testWithoutMetadataKeepsOldNoKeyPath(self, client, store):
+        client.post("/api/v1/memory/tkg/facts", json={
+            "entity": "神经瓦", "attribute": "version", "value": "2.0",
+        })
+
+        subjects = store.listSubjects("tkg-agent")
+        row = next(s for s in subjects if s["canonical_label"] == "神经瓦")
+        assert not row.get("external_key")

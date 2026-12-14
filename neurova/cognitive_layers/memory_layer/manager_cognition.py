@@ -441,6 +441,11 @@ class MemoryCognitionMixin:
             agentId=kwargs.get("agent_id") or self._agent_id,
             mediumRef=str(kwargs.get("source") or ""),
             statementText=str(kwargs.get("statement_text") or ""),
+            subjectExternalKey=str(
+                kwargs.get("subjectExternalKey")
+                or kwargs.get("subject_external_key")
+                or ""
+            ),
         )
 
 
