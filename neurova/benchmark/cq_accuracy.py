@@ -250,9 +250,51 @@ def _cq10Report(
         if str(row.get("valid_from") or "") or str(row.get("valid_until") or "")
     ]
     if not windowed or not asOfs:
+        # 生产事实很少写 valid 窗口，但 recorded_at/retracted_at 是真实事务时间；
+        # 用 knownAt 轴仍可测双时态读面（不伪造 valid_from）。
+        txnRows = store.queryReadOnly(
+            "SELECT fact_id, COALESCE(NULLIF(state_plan_activated_at, ''),"
+            " recorded_at) AS txn, retracted_at,"
+            " COALESCE(state_plan_status, '') AS plan"
+            " FROM knowledge_facts WHERE agent_id = ? AND record_kind = 'triple'",
+            (agentId,),
+        )
+        txnRows = [
+            row for row in txnRows
+            if str(row.get("plan") or "") in ("", "activated")
+            and str(row.get("txn") or "")
+        ]
+        if not txnRows:
+            return {
+                "cqId": "CQ-10", "caseCount": 0, "exactRecall": None,
+                "accuracy": None, "accuracyState": "unevidenced",
+            }
+        boundaries = sorted({str(row["txn"]) for row in txnRows})
+        selected = sorted({
+            boundaries[0],
+            boundaries[len(boundaries) // 2],
+            boundaries[-1],
+        })
+        cases: List[bool] = []
+        for boundary in selected:
+            expected = {
+                str(row["fact_id"]) for row in txnRows
+                if str(row["txn"]) <= boundary
+                and (
+                    not str(row.get("retracted_at") or "")
+                    or boundary < str(row["retracted_at"])
+                )
+            }
+            actual = {
+                str(row["fact_id"])
+                for row in store.factsBitemporal(agentId, knownAt=boundary)
+            }
+            cases.append(expected == actual)
+        accuracy = round(sum(1 for exact in cases if exact) / len(cases), 4)
         return {
-            "cqId": "CQ-10", "caseCount": 0, "exactRecall": None,
-            "accuracy": None, "accuracyState": "unevidenced",
+            "cqId": "CQ-10", "caseCount": len(cases),
+            "exactRecall": accuracy, "accuracy": accuracy,
+            "accuracyState": "measured", "accuracyBasis": "knownAt",
         }
     cases: List[bool] = []
     for asOf in asOfs:

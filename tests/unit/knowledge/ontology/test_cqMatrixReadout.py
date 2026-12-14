@@ -108,12 +108,12 @@ def test_autoAccuracyMergesOnlyMeasuredCq(tmp_path):
     cq03 = next(row for row in rows if row["cqId"] == "CQ-03")
     assert cq03["accuracyState"] == "measured"
     assert cq03["accuracy"] == 1.0
-    for cqId in ("CQ-02", "CQ-03"):
+    for cqId in ("CQ-02", "CQ-03", "CQ-10"):
         row = next(item for item in rows if item["cqId"] == cqId)
         assert row["accuracyState"] == "measured", cqId
     assert all(
         row["accuracyState"] == "unevidenced"
-        for row in rows if row["cqId"] not in ("CQ-02", "CQ-03")
+        for row in rows if row["cqId"] not in ("CQ-02", "CQ-03", "CQ-10")
     )
     store.close()
 

@@ -467,6 +467,7 @@ def cqTraceRowsWithAccuracy(
             continue
         row["accuracy"] = report["accuracy"]
         row["accuracyState"] = report["accuracyState"]
+        row["accuracyBasis"] = str(report.get("accuracyBasis") or "")
         if row["cqId"] == "CQ-03":
             row["accuracyBasis"] = "predicate=%s" % resolved
     return rows
