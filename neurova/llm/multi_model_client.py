@@ -101,6 +101,33 @@ def _model_matches(client_model: str, requested: str) -> bool:
     return _strip_model_version_suffix(client_model) == _strip_model_version_suffix(requested)
 
 
+#: 流式专用网关的拒绝标记（OpenAI 兼容网关 400 streaming_required）。
+#: 只有命中这些标记才降级为流式聚合；其它 4xx/5xx 原样抛出，不掩盖。
+_STREAMING_REQUIRED_MARKERS = (
+    "streaming is required",
+    "stream is required",
+    "set 'stream': true",
+    'set "stream": true',
+)
+
+
+def _isStreamingRequiredError(error: BaseException) -> bool:
+    message = str(error or "").lower()
+    return any(marker in message for marker in _STREAMING_REQUIRED_MARKERS)
+
+
+async def _invokeChat(rawClient: Any, messages: List[Dict[str, str]], **kwargs) -> Any:
+    """调用底层聊天方法（同步/异步两种客户端形态的单源入口）。
+
+    `ModelClient.chatOrCollectStream` 与 retry 内层对"鸭子类型客户端"
+    （测试桩/旧包装）共用这一处，避免 inspect/to_thread 逻辑写两遍。
+    """
+    chatFn = rawClient.chat
+    if inspect.isawaitable(chatFn) or inspect.iscoroutinefunction(chatFn):
+        return await chatFn(messages, **kwargs)
+    return await asyncio.to_thread(chatFn, messages, **kwargs)
+
+
 class ModelClient:
     """单个模型的客户端封装（S2：绑定到一条凭据）"""
 
@@ -127,6 +154,104 @@ class ModelClient:
         self.last_used = time.time()
         if not success:
             self.error_count += 1
+
+    async def chatOrCollectStream(self, messages: List[Dict[str, str]], **kwargs) -> LLMResponse:
+        """非流式优先；网关强制流式（400 streaming_required）时收集流式分片。
+
+        某些 OpenAI 兼容网关只接受 stream=true，非流式调用直接 400。此前这类
+        服务商只能服务流式调用方（agent 聊天），preflight/review/guardrail/演化
+        等非流式调用点全部失败。网关能力差异应在客户端边界吸收：同一次请求降级
+        为流式并在本地聚合成一条 LLMResponse，调用方契约不变。
+
+        仅当错误文本确认是"必须流式"才降级；其它错误原样抛出，不掩盖。
+        """
+        try:
+            return await _invokeChat(self.client, messages, **kwargs)
+        except Exception as error:
+            if not _isStreamingRequiredError(error):
+                raise
+            logger.info(
+                "网关要求流式，降级收集流式响应: provider=%s model=%s",
+                getattr(self.provider, "id", "?"),
+                self.model or "?",
+            )
+            return await self._collectStreamResponse(messages, **kwargs)
+
+    async def _collectStreamResponse(self, messages: List[Dict[str, str]], **kwargs) -> LLMResponse:
+        """把流式分片聚合成一条 LLMResponse（content/reasoning/usage/tool_calls）。"""
+        contentParts: List[str] = []
+        reasoningParts: List[str] = []
+        usage: Dict[str, Any] = {}
+        finishReason: Optional[str] = None
+        modelName = self.model or ""
+        responseId: Optional[str] = None
+        toolSlots: Dict[int, Dict[str, Any]] = {}
+
+        def mergeChunk(chunk: Any) -> None:
+            nonlocal finishReason, modelName, responseId
+            content = getattr(chunk, "content", "") or ""
+            if content:
+                contentParts.append(str(content))
+            reasoning = getattr(chunk, "reasoning_content", None)
+            if reasoning:
+                reasoningParts.append(str(reasoning))
+            chunkUsage = getattr(chunk, "usage", None)
+            if isinstance(chunkUsage, dict) and chunkUsage:
+                usage.update(chunkUsage)
+            finish = getattr(chunk, "finish_reason", None)
+            if finish:
+                finishReason = str(finish)
+            chunkModel = getattr(chunk, "model", "") or ""
+            if chunkModel:
+                modelName = str(chunkModel)
+            chunkResponseId = getattr(chunk, "response_id", None)
+            if chunkResponseId:
+                responseId = str(chunkResponseId)
+            for toolCall in (getattr(chunk, "tool_calls", None) or []):
+                if not isinstance(toolCall, dict):
+                    continue
+                index = toolCall.get("index")
+                slotKey = index if isinstance(index, int) else len(toolSlots)
+                slot = toolSlots.setdefault(
+                    slotKey,
+                    {"id": toolCall.get("id"), "type": toolCall.get("type"),
+                     "function": {"name": "", "arguments": ""}},
+                )
+                if toolCall.get("id"):
+                    slot["id"] = toolCall["id"]
+                if toolCall.get("type"):
+                    slot["type"] = toolCall["type"]
+                function = toolCall.get("function") or {}
+                if function.get("name"):
+                    slot["function"]["name"] = function["name"]
+                if function.get("arguments"):
+                    slot["function"]["arguments"] += function["arguments"]
+
+        streamAsync = getattr(self.client, "chat_stream_async", None)
+        if callable(streamAsync):
+            async for chunk in streamAsync(messages, **kwargs):
+                mergeChunk(chunk)
+        else:
+            streamSync = getattr(self.client, "chat_stream", None)
+            if not callable(streamSync):
+                raise RuntimeError("网关要求流式，但客户端未提供流式接口")
+            chunks = await asyncio.to_thread(lambda: list(streamSync(messages, **kwargs)))
+            for chunk in chunks:
+                mergeChunk(chunk)
+
+        toolCalls = None
+        if toolSlots:
+            toolCalls = [toolSlots[key] for key in sorted(toolSlots)]
+        return LLMResponse(
+            content="".join(contentParts),
+            role="assistant",
+            model=modelName,
+            reasoning_content="".join(reasoningParts) or None,
+            tool_calls=toolCalls,
+            usage=usage,
+            finish_reason=finishReason,
+            response_id=responseId,
+        )
 
 
 class MultiModelLLMClient:
@@ -935,14 +1060,17 @@ class MultiModelLLMClient:
 
         async def _attempt():
             self._ensureBudgetAllowed(client)
-            # BUG AUDIT L-01: AnthropicNativeClient.chat / GeminiNativeClient.chat
-            # 是 async 方法。asyncio.to_thread 只会"创建"协程并立刻返回它，
-            # 从不执行、从不 await → 调用方拿到 coroutine 对象（空回复 +
-            # "coroutine was never awaited" 告警），token 按 0 记账。
-            chat_fn = client.client.chat
-            if inspect.isawaitable(chat_fn) or inspect.iscoroutinefunction(chat_fn):
-                return await chat_fn(messages, **kwargs)
-            return await asyncio.to_thread(chat_fn, messages, **kwargs)
+            # BUG AUDIT L-01：AnthropicNativeClient.chat / GeminiNativeClient.chat
+            # 是 async 方法；await/线程分派收口在 `_invokeChat`（与
+            # ModelClient.chatOrCollectStream 同一入口）。
+            # 非流式优先；网关强制流式时在客户端边界降级收集（见
+            # ModelClient.chatOrCollectStream），preflight/review/guardrail 等
+            # 非流式调用点不必各自实现流式聚合。
+            chatOrCollect = getattr(client, "chatOrCollectStream", None)
+            if callable(chatOrCollect):
+                return await chatOrCollect(messages, **kwargs)
+            # 鸭子类型客户端（测试桩/旧包装）没有新方法：退回同一底层入口
+            return await _invokeChat(client.client, messages, **kwargs)
 
         if bypass_guard:
             return await _attempt()
