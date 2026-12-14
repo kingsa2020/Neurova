@@ -296,6 +296,31 @@ def testConditionClassMismatchDropsAccuracy(tmp_path):
     store.close()
 
 
+def testConditionClassWithNoInstancesIsUnevidenced(tmp_path):
+    """规则已登记但无任何命中主体时，0==0 不是证据：CQ-01 必须如实报 unevidenced。"""
+    store = KnowledgeFactStore(str(tmp_path / "cq01empty.db"))
+    registry = OntologyTermRegistry(store)
+    registry.registerMany([
+        {"termId": "Order", "kind": "concept"},
+        {"termId": "HighRiskOrder", "kind": "concept"},
+        {"termId": "hasRiskLevel", "kind": "relation"},
+    ])
+    engine = ForwardChainingEngine(store, gateFactory=productionAdmissionGate)
+    engine.registerRule(
+        "high_risk_order", IS_A_PREDICATE,
+        [{"atom": IS_A_PREDICATE, "subject": "X", "objectConst": "Order"},
+         {"atom": "hasRiskLevel", "subject": "X", "objectConst": "High"}],
+        headObjectConst="HighRiskOrder",
+    )
+
+    reports = evaluateCqAccuracy(store, engine)
+
+    cq01 = next(item for item in reports if item["cqId"] == "CQ-01")
+    assert cq01["accuracyState"] == "unevidenced"
+    assert cq01["accuracy"] is None
+    store.close()
+
+
 def testNoFactsIsUnevidenced(tmp_path):
     store = KnowledgeFactStore(str(tmp_path / "empty.db"))
     engine = ForwardChainingEngine(store, gateFactory=productionAdmissionGate)

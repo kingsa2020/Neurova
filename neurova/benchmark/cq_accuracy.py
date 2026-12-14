@@ -397,6 +397,8 @@ def _cq01Report(store: Any, engine: Any, agentId: str) -> Dict[str, Any]:
                 qualifier = {}
             if str(qualifier.get("derived_by") or "") == str(rule.get("rule_id") or ""):
                 actual.add(str(row["subject_key"]))
+        if not expected and not actual:
+            continue  # 0 == 0 不是证据：规则无命中主体时如实报 unevidenced
         cases.append(expected == actual)
     if not cases:
         return {
