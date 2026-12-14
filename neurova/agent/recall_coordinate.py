@@ -30,8 +30,8 @@ FUSION_MODES = ("off", "shadow", "on")
 
 
 def fusionMode() -> str:
-    """召回融合模式：`off`（默认）/ `shadow`（只记录）/ `on`（新秩融合）。"""
-    value = str(os.environ.get(SHADOW_ENV) or "off").strip().lower()
+    """召回融合模式：`off` / `shadow`（只记录）/ `on`（新秩融合，默认）。"""
+    value = str(os.environ.get(SHADOW_ENV) or "on").strip().lower()
     if value in FUSION_MODES:
         return value
     if value in ("1", "true", "yes"):

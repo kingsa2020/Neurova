@@ -69,7 +69,7 @@ async def testChainShadowDoesNotChangeMergedResult(monkeypatch):
         ),
     ]
 
-    monkeypatch.delenv("NEUROVA_RECALL_FUSION_V2", raising=False)
+    monkeypatch.setenv("NEUROVA_RECALL_FUSION_V2", "off")
     legacy_chain = _build(retrievers)
     legacy = await _run(legacy_chain)
 
@@ -98,7 +98,7 @@ async def testChainFusionOnUsesRankFusion(monkeypatch, caplog):
         ),
     ]
 
-    monkeypatch.delenv("NEUROVA_RECALL_FUSION_V2", raising=False)
+    monkeypatch.setenv("NEUROVA_RECALL_FUSION_V2", "off")
     legacy = await _run(_build(retrievers))
     assert [row.get("memory_id") for row in legacy.memories] == ["z1", "a1"]
 
@@ -326,3 +326,13 @@ async def testChainShadowFailureDoesNotBlockRetrieval(monkeypatch):
 
     assert [row.get("memory_id") for row in result.memories] == ["a"]
     assert "shadow boom" in chain.lastShadow["error"]
+
+
+def testDefaultFusionModeIsOn(monkeypatch):
+    from neurova.agent.recall_coordinate import fusionMode
+
+    monkeypatch.delenv("NEUROVA_RECALL_FUSION_V2", raising=False)
+    assert fusionMode() == "on", "2026-12-14 人工拍板：M1 默认 on"
+
+    monkeypatch.setenv("NEUROVA_RECALL_FUSION_V2", "off")
+    assert fusionMode() == "off", "显式 off 仍可回滚"
