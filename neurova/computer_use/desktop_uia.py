@@ -35,6 +35,30 @@ EXCLUDE_PROCESSES_ENV = "NEUROVA_CU_EXCLUDE_PROCESSES"
 UIA_SEARCH_TIMEOUT_DEFAULT_S = 2.0
 BACKEND_FAIL_REBUILD_THRESHOLD = 5
 
+#: COM 公寓按线程生效：comtypes 只在首次 import 的线程里 CoInitializeEx。
+_comApartmentState = threading.local()
+
+
+def ensureComApartment() -> None:
+    """确保当前线程已初始化 COM 公寓（每个线程一次）。
+
+    UIA 客户端（uiautomation 经 comtypes 建的 UIAutomationCore 对象）要求调用线程
+    已 CoInitializeEx。comtypes 只在**它首次 import 的线程**里做这件事：后端启动期
+    主线程先加载过 comtypes 时，asyncio.to_thread 的工作线程直接调 UIA 会抛
+    `[WinError -2147221008] 尚未调用 CoInitialize`（真机 computer_list_windows
+    实测）。这里按线程补一次；失败不吞后续调用的如实报错。
+    """
+    if getattr(_comApartmentState, "ready", False):
+        return
+    if os.name == "nt":
+        try:
+            import comtypes
+
+            comtypes.CoInitializeEx()
+        except Exception as e:  # noqa: BLE001 - 初始化失败交给后续 UIA 调用如实报错
+            logger.debug("COM 公寓初始化失败: %s", e)
+    _comApartmentState.ready = True
+
 
 def excludedProcesses() -> set:
     """进程排除名单（basename，大小写不敏感；空/未设 = 不排除任何进程）。"""
@@ -1207,6 +1231,7 @@ class UiautomationBackend:
     def get_focused_editable(self) -> Optional[Dict[str, Any]]:
         """当前焦点控件（仅当其为 ValuePattern 可写元素时返回元素事实）"""
         try:
+            ensureComApartment()
             import uiautomation as auto
 
             ctrl = auto.GetFocusedControl()
@@ -1225,6 +1250,7 @@ class UiautomationBackend:
         surface_hwnd: Optional[int] = None,
     ) -> Optional[Dict[str, Any]]:
         try:
+            ensureComApartment()
             import uiautomation as auto
 
             if surface_hwnd is not None:
@@ -1297,6 +1323,7 @@ class UiautomationBackend:
         与 snapshot 的窗口解析同源（GetRootControl 子树 + _window_info），
         focused 以前台窗口 hwnd 比对判定。
         """
+        ensureComApartment()
         import uiautomation as auto
 
         focused_hwnd = 0
@@ -1338,6 +1365,7 @@ class UiautomationBackend:
         与 list_windows 同源（GetRootControl 子树 + _window_info）：kind 由
         Win32 窗口类与扩展样式判定，不另做 UIA 类型推断。
         """
+        ensureComApartment()
         import uiautomation as auto
 
         rows: list = []
@@ -1361,6 +1389,7 @@ class UiautomationBackend:
 
         任何单轴读取失败按 None 处置（不可判定），绝不用默认值伪造见证。
         """
+        ensureComApartment()
         ctrl = element.get("_control")
         if ctrl is None:
             return None
@@ -1425,6 +1454,7 @@ class UiautomationBackend:
     # ── 语义动作（元素 dict 携带 _control）──────────
 
     def invoke(self, element: Dict[str, Any]) -> bool:
+        ensureComApartment()
         ctrl = element.get("_control")
         if ctrl is None or not element.get("invokable"):
             return False
@@ -1435,6 +1465,7 @@ class UiautomationBackend:
             return False
 
     def toggle(self, element: Dict[str, Any]) -> bool:
+        ensureComApartment()
         ctrl = element.get("_control")
         if ctrl is None or not element.get("togglable"):
             return False
@@ -1445,6 +1476,7 @@ class UiautomationBackend:
             return False
 
     def expand(self, element: Dict[str, Any]) -> bool:
+        ensureComApartment()
         ctrl = element.get("_control")
         if ctrl is None or not element.get("expandable"):
             return False
@@ -1455,6 +1487,7 @@ class UiautomationBackend:
             return False
 
     def legacy_default(self, element: Dict[str, Any]) -> bool:
+        ensureComApartment()
         ctrl = element.get("_control")
         if ctrl is None or not element.get("legacy_default"):
             return False
@@ -1514,6 +1547,7 @@ class UiautomationBackend:
             return False
 
     def set_value(self, element: Dict[str, Any], value: str) -> Optional[str]:
+        ensureComApartment()
         ctrl = element.get("_control")
         if ctrl is None:
             return None
@@ -1525,6 +1559,7 @@ class UiautomationBackend:
             return None
 
     def focus(self, element: Dict[str, Any]) -> bool:
+        ensureComApartment()
         ctrl = element.get("_control")
         try:
             if ctrl is not None:
