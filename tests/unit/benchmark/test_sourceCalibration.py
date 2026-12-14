@@ -93,3 +93,32 @@ def testReportKeepsUnevidencedOutOfDenominator():
 
     assert report["sources"]["crm"]["sampleCount"] == 1
     assert report["missingLabelRate"] == 0.5
+
+
+def testSamplesFromFactsReadsSourceProfileAndAdoptionLabel():
+    from neurova.benchmark.source_calibration import samplesFromFacts
+
+    facts = [
+        {
+            "adoption_outcome": "success",
+            "confidence": 0.9,
+            "qualifier": {"_source_profile": {"sourceType": "crm"}},
+        },
+        {
+            "adoption_outcome": "failure",
+            "confidence": 0.2,
+            "source": "erp",
+        },
+        {
+            "adoption_outcome": None,
+            "confidence": 0.5,
+        },
+    ]
+
+    samples = samplesFromFacts(facts)
+
+    assert samples == [
+        {"source": "crm", "score": 0.9, "label": "success"},
+        {"source": "erp", "score": 0.2, "label": "failure"},
+        {"source": "unknown", "score": 0.5, "label": "unevidenced"},
+    ]

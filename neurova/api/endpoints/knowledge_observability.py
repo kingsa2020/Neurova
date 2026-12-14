@@ -222,6 +222,39 @@ async def getOutcomeReviewCandidates(
     }
 
 
+@router.get("/outcome/source-calibration")
+async def getSourceCalibrationReport(
+    current_user: Dict[str, Any] = Depends(get_current_user_or_service),
+    agent_id: str = Query("default"),
+    bins: int = Query(5, ge=2, le=20),
+):
+    """M5 每源校准影子读面（admin）：真实采纳结果 → 校准前后 ECE + 自动判定。
+
+    只读：不接融合层、不改各源分数；`decision` 只给出 shadow/on 建议，
+    样本不足或 ECE 不达标一律保持 shadow。
+    """
+    _requireAdmin(current_user)
+    from neurova.benchmark.source_calibration import (
+        autoCalibrationDecision,
+        calibrationReport,
+        fitSourceCalibration,
+        samplesFromFacts,
+    )
+    import neurova.knowledge.foundation as foundation
+
+    store = foundation.get_knowledge_fact_store()
+    agent = agent_id if isinstance(agent_id, str) else "default"
+    binCount = int(bins) if isinstance(bins, int) else 5
+    rows = store.searchableFacts(
+        agentId=agent, tenantId=resolve_tenant(current_user)
+    )
+    samples = samplesFromFacts(rows)
+    model = fitSourceCalibration(samples, bins=binCount)
+    report = calibrationReport(samples, model)
+    report["decision"] = autoCalibrationDecision(report)
+    return {"code": 0, "message": "success", "data": report}
+
+
 @router.get("/ontology/readiness")
 async def getKnowledgeReadiness(
     request: Request,

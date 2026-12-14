@@ -118,6 +118,41 @@ def _expectedCalibrationError(
     return round(error, 4)
 
 
+def samplesFromFacts(
+    facts: Sequence[Mapping[str, Any]]
+) -> List[Dict[str, Any]]:
+    """事实行 → 校准样本：来源优先取 `source`，其次 `_source_profile.sourceType`。
+
+    `confidence` 作原始分；标签只认 success/failure，其余一律 unevidenced。
+    只做只读投影，不改事实、不改融合。
+    """
+    samples: List[Dict[str, Any]] = []
+    for fact in facts:
+        qualifier = fact.get("qualifier")
+        profile = (
+            qualifier.get("_source_profile")
+            if isinstance(qualifier, Mapping) else None
+        )
+        source = str(
+            fact.get("source")
+            or (profile.get("sourceType") if isinstance(profile, Mapping) else "")
+            or "unknown"
+        )
+        label = str(
+            fact.get("adoption_outcome")
+            or fact.get("latest_adoption_outcome")
+            or ""
+        ).lower()
+        if label not in (SUCCESS, FAILURE):
+            label = "unevidenced"
+        samples.append({
+            "source": source,
+            "score": min(1.0, max(0.0, float(fact.get("confidence") or 0.0))),
+            "label": label,
+        })
+    return samples
+
+
 def calibrationReport(
     samples: Sequence[Mapping[str, Any]], model: Mapping[str, Any]
 ) -> Dict[str, Any]:
