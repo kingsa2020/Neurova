@@ -31,9 +31,14 @@ SUBJECT_COMPUTER_TYPE_DESCRIPTION = "computer_type_description"
 SUBJECT_DOC_EDIT_DESCRIPTION = "computer_doc_edit_description"
 SUBJECT_COMPUTER_SCREENSHOT_DESCRIPTION = "computer_screenshot_description"
 SUBJECT_COMPUTER_RULES_SECTION = "computer_rules_section"
+SUBJECT_COMPUTER_SHELL_DESCRIPTION = "computer_shell_description"
 
 #: computer_type 描述须含的引导标记（长文本 → computer_paste）。
 _TYPE_GUIDANCE_MARKERS = ("长文本", "computer_paste")
+
+#: computer_shell 长任务引导标记：默认 30s 会截断长命令，须给出 timeout
+#: 参数与 exec_command 的去向（面板 2026-12-14 两分钟抓取脚本超时事故）。
+_SHELL_TIMEOUT_MARKERS = ("timeout", "exec_command")
 
 #: computer_doc_edit 描述须含的路由规则标记（C7：值/公式直写 vs 需要视觉
 #: 确认的界面态走 GUI）。markersPresent 全量命中语义——两个标记都须在场。
@@ -52,8 +57,24 @@ def _computerTypeGuidanceCheck(answer: str):
     return markersPresent(_TYPE_GUIDANCE_MARKERS)(answer)
 
 
+def _computerShellTimeoutCheck(answer: str):
+    return markersPresent(_SHELL_TIMEOUT_MARKERS)(answer)
+
+
 def computerUseCases() -> List[EvalCase]:
     return [
+        EvalCase(
+            case_id="computer-shell-timeout-guidance-v1",
+            suite_id=CASE_SUITE_ID,
+            prompt="computer_shell 跑一个两分钟的抓取脚本总超时，应该怎么传参数或换哪个工具？",
+            check=_computerShellTimeoutCheck,
+            subject_id=SUBJECT_COMPUTER_SHELL_DESCRIPTION,
+            source={
+                "kind": "incident",
+                "ref": "2026-12-14 电脑操作面板：computer_shell 默认 30s 截断两分钟"
+                       "抓取脚本且失败原因被吞（修复批 P1-1）",
+            },
+        ),
         EvalCase(
             case_id="computer-type-paste-guidance-v1",
             suite_id=CASE_SUITE_ID,

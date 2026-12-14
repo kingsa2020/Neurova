@@ -95,3 +95,35 @@ class TestDocEditRoutingCase:
     def test_realDescriptionCarriesRoutingRule(self):
         passed, _, details = markersPresent(("样式", "GUI"))(self._docEditDescription())
         assert passed, f"doc_edit 描述缺路由规则：{details!r}"
+
+
+class TestComputerShellTimeoutCase:
+    """computer_shell 长任务引导（2026-12-14 面板超时事故）：默认 30s 会截断
+    两分钟抓取脚本；描述必须给出 timeout 参数与 exec_command 去向。"""
+
+    def _shellDescription(self) -> str:
+        from neurova.builtin_tools import _BUILTIN_SCHEMAS
+
+        return str(_BUILTIN_SCHEMAS["computer_shell"].get("description") or "")
+
+    def test_caseRegisteredWithIncidentSource(self):
+        case = _caseById("computer-shell-timeout-guidance-v1")
+        assert case.subject_id == "computer_shell_description"
+        assert case.source["kind"] == "incident"
+
+    def test_bitesOldDescriptionThenGreenOnNew(self):
+        case = _caseById("computer-shell-timeout-guidance-v1")
+        assertCaseRedGreen(
+            case,
+            oldAnswerFn=lambda p: (
+                "【Shell 命令】在用户计算机执行 shell 命令：进程/服务、环境变量、"
+                "批量文件整理、装依赖。"
+            ),
+            newAnswerFn=lambda p: self._shellDescription(),
+        )
+
+    def test_realDescriptionCarriesTimeoutGuidance(self):
+        passed, _, details = markersPresent(("timeout", "exec_command"))(
+            self._shellDescription()
+        )
+        assert passed, f"computer_shell 描述缺长任务引导：{details!r}"

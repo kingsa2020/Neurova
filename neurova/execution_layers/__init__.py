@@ -120,6 +120,7 @@ class ExecutionResult:
     stderr: Optional[str] = None
     duration_ms: float = 0.0
     error: Optional[str] = None
+    timed_out: bool = False
     metadata: Dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -130,6 +131,7 @@ class ExecutionResult:
             "stderr": self.stderr[:1000] if self.stderr else None,
             "duration_ms": self.duration_ms,
             "error": self.error,
+            "timed_out": self.timed_out,
             "metadata": self.metadata,
         }
 
@@ -294,10 +296,12 @@ class LocalExecutor(ExecutionRuntime):
             def _reap(grace: Optional[float]):
                 return process.communicate(timeout=grace)
 
+            timedOut = False
             try:
                 stdout, stderr = await asyncio.to_thread(_reap, timeout)
                 exit_code = process.returncode
             except _subprocess.TimeoutExpired:
+                timedOut = True
                 await asyncio.to_thread(killProcessTree, process)
                 try:
                     stdout, stderr = await asyncio.to_thread(_reap, KILL_GRACE_S)
@@ -319,6 +323,7 @@ class LocalExecutor(ExecutionRuntime):
                 stdout=stdout.decode("utf-8", errors="replace") if stdout else None,
                 stderr=stderr.decode("utf-8", errors="replace") if stderr else None,
                 duration_ms=duration_ms,
+                timed_out=timedOut,
             )
 
         except Exception as e:
@@ -481,11 +486,13 @@ class DockerExecutor(ExecutionRuntime):
             try:
                 # communicate 是阻塞等待（CLI 附着容器直到结束），下沉线程执行；
                 # timeout 必须走关键字——第一个位置参是 stdin 内容。
+                timedOut = False
                 stdout, stderr = await asyncio.to_thread(
                     process.communicate, timeout=timeout
                 )
                 exit_code = process.returncode
             except _subprocess.TimeoutExpired:
+                timedOut = True
                 # 只杀 CLI 不会停容器：按 --name 显式 docker stop（--rm 随停随删）。
                 await asyncio.to_thread(process.kill)
                 stopped = await asyncio.to_thread(self._stopContainer, containerName)
@@ -505,6 +512,7 @@ class DockerExecutor(ExecutionRuntime):
                 stdout=stdout.decode("utf-8", errors="replace") if stdout else None,
                 stderr=stderr.decode("utf-8", errors="replace") if stderr else None,
                 duration_ms=duration_ms,
+                timed_out=timedOut,
             )
 
         except Exception as e:

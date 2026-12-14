@@ -864,12 +864,22 @@ class ComputerUseManager:
                     # 会先按 CRT 规则给引号补反斜杠，cmd.exe 不按该规则回读——带空格的
                     # 引号路径实测被拼成非法路径（`[Errno 22]`）。见 LocalExecutor.execShell。
                     exec_result = await runtime.execShell(command, timeout=timeout)
-                return {
+                payload: typing.Dict[str, typing.Any] = {
                     "returncode": exec_result.exit_code,
                     "stdout": exec_result.stdout or "",
                     "stderr": exec_result.stderr or "",
                     "runtime": runtime_type,
+                    "timeout": timeout,
                 }
+                # 失败原因必须随结果走：此前只回 returncode/stdout/stderr，
+                # LocalExecutor 的 error 与 timed_out 在门面这一层就被丢掉，
+                # 工具层只能回一句"工具执行失败"（实测超时完全不可见）。
+                if exec_result.timed_out:
+                    payload["timed_out"] = True
+                    payload["error"] = f"命令执行超时（{timeout}s），已终止进程树"
+                elif exec_result.error:
+                    payload["error"] = str(exec_result.error)
+                return payload
             finally:
                 await runtime.stop()
         except Exception as e:

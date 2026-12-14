@@ -185,7 +185,7 @@ _COMPUTER_TOOL_PARAM_KEYS: Dict[str, frozenset] = {
     "computer_click": frozenset({"x", "y", "button", "frame_id", "operation_id"}),
     "computer_type": frozenset({"text", "interval", "operation_id"}),
     "computer_scroll": frozenset({"scroll_x", "scroll_y", "x", "y", "operation_id"}),
-    "computer_shell": frozenset({"command", "operation_id"}),
+    "computer_shell": frozenset({"command", "timeout", "operation_id"}),
     "computer_dom_snapshot": frozenset(
         {"window_title", "max_nodes", "max_depth", "root_index", "root_runtime_id", "skeleton", "surface_hwnd"}
     ),
@@ -241,7 +241,7 @@ _BUTTON_ALIASES = {
     "primary": "left", "secondary": "right", "middle_button": "middle",
 }
 
-_INT_KEYS = frozenset({"scroll_x", "scroll_y", "max_nodes", "max_depth", "generation", "index", "offset", "chunk_size", "ms", "delay", "repeat", "surface_hwnd", "pid", "timeout_ms", "poll_interval_ms", "limit", "match_index", "verify_timeout_ms", "since_seconds", "scan_limit"})
+_INT_KEYS = frozenset({"scroll_x", "scroll_y", "max_nodes", "max_depth", "generation", "index", "offset", "chunk_size", "ms", "delay", "repeat", "surface_hwnd", "pid", "timeout", "timeout_ms", "poll_interval_ms", "limit", "match_index", "verify_timeout_ms", "since_seconds", "scan_limit"})
 _FLOAT_KEYS = frozenset({"x", "y", "interval", "start_x", "start_y", "end_x", "end_y", "duration"})
 
 
@@ -909,25 +909,59 @@ class ComputerToolsMixin:
             return {"error": f"拖拽执行失败: {str(e)}"}
 
     async def _execute_computer_shell(self, params: Dict) -> Dict:
-        """执行 shell 命令"""
+        """执行 shell 命令。"""
         try:
-            command = params.get("command", "")
+            command = str(params.get("command", "") or "")
             if not command:
                 return {"error": "缺少命令参数"}
+
+            requestedTimeout = params.get("timeout")
+            if requestedTimeout is not None:
+                try:
+                    requestedTimeout = int(requestedTimeout)
+                except (TypeError, ValueError):
+                    return {"error": f"timeout 必须是整数秒，得到 {params.get('timeout')!r}"}
+                if requestedTimeout < 1 or requestedTimeout > 600:
+                    return {
+                        "error": f"timeout 必须在 1..600 秒之间，得到 {requestedTimeout}"
+                    }
 
             from neurova.computer_use import get_computer_use_manager
 
             manager = get_computer_use_manager()
-            raw = await manager.shell(command)
+            if requestedTimeout is None:
+                raw = await manager.shell(command)
+            else:
+                raw = await manager.shell(command, timeout=requestedTimeout)
 
+            returncode = raw.get("returncode", -1)
             result = {
-                "success": raw.get("returncode", -1) == 0,
-                "returncode": raw.get("returncode", -1),
+                "success": returncode == 0,
+                "returncode": returncode,
                 "stdout": raw.get("stdout", ""),
                 "stderr": raw.get("stderr", ""),
                 "command": command,
+                "timeout": raw.get("timeout"),
             }
-            await self._emit_computer_event("computer_shell", params, result)
+            # 失败原因（尤其是超时）随结果走：模型与面板都靠它判读；旧实现只回
+            # returncode/stdout/stderr，超时被压成一句"工具执行失败"。
+            if raw.get("timed_out"):
+                result["timed_out"] = True
+            error = raw.get("error")
+            if error:
+                result["error"] = str(error)
+            await self._emit_computer_event(
+                "computer_shell",
+                params,
+                result,
+                # 终端载荷：面板以 command/stdout/stderr/exit 渲染，日志行不再只剩红叉。
+                terminal={
+                    "command": command,
+                    "stdout": result["stdout"],
+                    "stderr": result["stderr"],
+                    "exit": returncode,
+                },
+            )
             return result
         except Exception as e:
             logger.error("Shell 命令执行失败: %s", e)

@@ -341,12 +341,13 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
         # 超时处置 KILL：同 exec_command，放弃即须终止那个 shell 进程。
         "capability": {"readOnly": False, "concurrentSafe": False, "writeScopes": ("shared",),
                        "timeoutDisposition": "kill"},
-        "description": "【Shell 命令】在用户计算机执行 shell 命令（Windows 经 cmd.exe /c）：进程/服务、环境变量、批量文件整理、装依赖。cmd 不认单引号，含空格/特殊字符的路径参数必须双引号；【何时不用】数据处理/计算用 run_code（数值禁止心算），抓网页用 web_fetch。",
+        "description": "【Shell 命令】在用户计算机执行 shell 命令（Windows 经 cmd.exe /c）：进程/服务、环境变量、批量文件整理、装依赖。cmd 不认单引号，含空格/特殊字符的路径参数必须双引号。默认超时 30 秒，长任务用 timeout 参数（1..600 秒）；超过 600 秒或需要持续交互的用 exec_command。【何时不用】数据处理/计算用 run_code（数值禁止心算），抓网页用 web_fetch。",
         "sandbox_required": True,
         "parameters": {
             "type": "object",
             "properties": {
                 "command": {"type": "string", "description": "shell 命令（Windows 下为 cmd.exe 语法，字符串参数用双引号包裹）"},
+                "timeout": {"type": "integer", "description": "可选。执行超时秒数（1..600），默认 30；超时后进程树被杀并显式报 timed_out。长任务/持续交互改用 exec_command", "minimum": 1, "maximum": 600, "default": 30},
                 "operation_id": {"type": "string", "description": "【幂等】可选操作 ID（如 op-<uuid>）：同一 ID+同参数重入返回缓存结果（cached=true，不再执行）；同 ID 不同参数将被拒绝（operation_conflict）。上次结果不确定（中断/失败）后重发同一操作时必须携带"},
             },
             "required": ["command"],
