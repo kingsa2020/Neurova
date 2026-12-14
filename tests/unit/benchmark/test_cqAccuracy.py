@@ -279,3 +279,21 @@ def testNoFactsIsUnevidenced(tmp_path):
     assert cq03["accuracyState"] == "unevidenced"
     assert cq03["accuracy"] is None
     store.close()
+
+
+def testCq02IgnoresNarrativeRows(tmp_path):
+    store = KnowledgeFactStore(str(tmp_path / "cq02narrative.db"))
+    engine = ForwardChainingEngine(store, gateFactory=productionAdmissionGate)
+    keyA = store.upsertSubject("default", "A")
+    store.upsertSubject("default", "B")
+    store.upsertFact("default", keyA, "p", "B", "A p B")
+    store.upsertFact(
+        "default", keyA, "documented_as", "B", "A 的叙述行",
+        recordKind="narrative",
+    )
+
+    reports = evaluateCqAccuracy(store, engine)
+
+    cq02 = next(item for item in reports if item["cqId"] == "CQ-02")
+    assert cq02["accuracy"] == 1.0, "叙述行不是三元关系，不得把 CQ-02 判成不一致"
+    store.close()

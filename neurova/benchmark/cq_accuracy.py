@@ -97,6 +97,11 @@ def _factsForSubjectRelations(
     relations: Dict[str, Dict[str, Set[str]]] = defaultdict(lambda: defaultdict(set))
     for subjectKey in subjectKeys:
         for row in store.factsForSubject(subjectKey):
+            # factsForSubject 会带叙述记录；CQ-02 问的是三元关系，
+            # 与 _directRelations 的 record_kind='triple' 同口径（否则
+            # 生产库里 active narrative 行会把正确关系判成不一致）。
+            if str(row.get("record_kind") or "triple") != "triple":
+                continue
             qualifier = row.get("qualifier") or {}
             if qualifier.get("derived_by"):
                 continue
