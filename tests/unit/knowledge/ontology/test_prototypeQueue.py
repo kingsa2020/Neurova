@@ -79,3 +79,15 @@ def testRejectDoesNotWriteOntology(tmp_path, registry):
 
     assert receipt["status"] == "rejected"
     assert registry.term("Invoice") is None
+
+
+def testEnqueueCreatesMissingParentDirectory(tmp_path):
+    path = tmp_path / "nested" / "queue.jsonl"
+
+    inserted = enqueueCandidates(path, [{
+        "code": 0, "suggestedLabel": "订单", "support": 2,
+        "purity": 1.0, "status": "auto_promoted",
+    }])
+
+    assert len(inserted) == 1
+    assert path.exists()

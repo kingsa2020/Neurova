@@ -115,6 +115,7 @@ def enqueueCandidates(
         existing.add(candidateId)
         inserted.append(row)
     if inserted:
+        target.parent.mkdir(parents=True, exist_ok=True)
         with target.open("a", encoding="utf-8") as handle:
             for row in inserted:
                 handle.write(
