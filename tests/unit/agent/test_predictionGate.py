@@ -1,0 +1,103 @@
+# -*- coding: utf-8 -*-
+"""PHL-P1 决策门：工具历史失败概率高且置信已测时才拦；无数据走旧门控。"""
+from __future__ import annotations
+
+from neurova.agent.gates import StopAction
+from neurova.agent.prediction_gate import (
+    PredictionGate,
+    buildPredictionGate,
+    predictionGateMode,
+)
+
+
+def _history(statuses):
+    return [
+        {"tool_name": "run_code", "status": status, "created_at": float(index)}
+        for index, status in enumerate(statuses)
+    ]
+
+
+def testModeDefaultsOffAndRejectsUnknown():
+    assert predictionGateMode() == "off"
+    assert buildPredictionGate() is None
+
+
+def testOnModeInterruptsHighFailureProbability(monkeypatch):
+    monkeypatch.setenv("NEUROVA_PHL_GATES", "on")
+    gate = PredictionGate(historyProvider=lambda: _history(
+        ["failed", "failed", "failed", "failed", "succeeded"]
+    ))
+
+    decision = gate.check({})
+
+    assert decision.action == StopAction.INTERRUPT_AND_CONTINUE
+    assert decision.gate_name == "phl_prediction"
+    assert "run_code" in decision.reason
+    assert decision.continuation_prompt
+
+
+def testHighSuccessProbabilityPasses(monkeypatch):
+    monkeypatch.setenv("NEUROVA_PHL_GATES", "on")
+    gate = PredictionGate(historyProvider=lambda: _history(
+        ["succeeded"] * 5
+    ))
+
+    assert gate.check({}).action == StopAction.BYPASS
+
+
+def testSparseHistoryPasses(monkeypatch):
+    monkeypatch.setenv("NEUROVA_PHL_GATES", "on")
+    gate = PredictionGate(historyProvider=lambda: _history(
+        ["failed", "failed"]
+    ))
+
+    assert gate.check({}).action == StopAction.BYPASS
+
+
+def testShadowNeverInterrupts(monkeypatch):
+    monkeypatch.setenv("NEUROVA_PHL_GATES", "shadow")
+    gate = PredictionGate(historyProvider=lambda: _history(
+        ["failed", "failed", "failed", "failed", "succeeded"]
+    ))
+
+    assert buildPredictionGate() is not None
+    assert gate.check({}).action == StopAction.BYPASS
+
+
+def testNoHistoryPasses(monkeypatch):
+    monkeypatch.setenv("NEUROVA_PHL_GATES", "on")
+    gate = PredictionGate(historyProvider=lambda: [])
+
+    assert gate.check({}).action == StopAction.BYPASS
+
+
+def testProductionAssemblyIncludesGateWhenOn(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from neurova.agent.loops.openai_loop import OpenAILoop
+
+    monkeypatch.setenv("NEUROVA_PHL_GATES", "on")
+    agent = MagicMock()
+    agent.config.name = "probe-agent"
+    agent.config.agent_id = "probe-agent-id"
+    agent.llm_client = MagicMock()
+
+    names = [getattr(gate, "name", "") for gate in OpenAILoop(agent)._buildGateRunner().gates]
+
+    assert "phl_prediction" in names
+
+
+def testProductionAssemblyOmitsGateWhenOff(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from neurova.agent.loops.openai_loop import OpenAILoop
+
+    monkeypatch.delenv("NEUROVA_PHL_GATES", raising=False)
+    agent = MagicMock()
+    agent.config.name = "probe-agent"
+    agent.config.agent_id = "probe-agent-id"
+    agent.llm_client = MagicMock()
+
+    names = [getattr(gate, "name", "") for gate in OpenAILoop(agent)._buildGateRunner().gates]
+
+    assert "phl_prediction" not in names

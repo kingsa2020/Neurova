@@ -540,6 +540,14 @@ class BaseAgentLoop(ABC):
                 max_rounds=self._goalRoundBudget(limits),
             )
         )
+        # PHL-P1：默认 off 不装配；shadow/on 才进入门控链（on 才可能 INTERRUPT）。
+        # 装配失败按 off 处理，不拖垮主门控。
+        try:
+            from neurova.agent.prediction_gate import buildPredictionGate
+
+            phl_gate = buildPredictionGate()
+        except Exception:  # noqa: BLE001 - 预测门装配故障不阻断旧门控
+            phl_gate = None
         return GateRunner([
             # 死循环门的三个在用阈值同样从配置单源取数——此前这里是 `DoomLoopGate()`
             # 无参构造，门限只活在 gates.py 的字面量上（同下面那条 GoalGate 注释
@@ -555,6 +563,7 @@ class BaseAgentLoop(ABC):
             IterationGate(max_rounds=resolveToolRoundBudget()),
             TokenBudgetGate(max_tokens=limits["token_budget"]),
             goal_gate,
+            *([phl_gate] if phl_gate is not None else []),
             *list(getattr(self, "_extra_gate_specs", None) or []),
         ])
 
