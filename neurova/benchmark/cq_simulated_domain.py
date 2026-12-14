@@ -7,6 +7,7 @@ fixture 给出，标记 `simulated=true`，不写生产 CQ 矩阵、不冒充产
 """
 from __future__ import annotations
 
+import asyncio
 from typing import Any, Dict, List
 
 from neurova.knowledge.derivation_citation import annotateDerivations
@@ -23,6 +24,15 @@ TRANSITIVE = [
     {"atom": "located_in", "subject": "X", "object": "Z"},
     {"atom": "located_in", "subject": "Z", "object": "Y"},
 ]
+
+
+class _ToolRecorder:
+    def __init__(self) -> None:
+        self.calls: List[Any] = []
+
+    async def execute(self, tool_name: str, params: Dict[str, Any]):
+        self.calls.append((tool_name, params))
+        return {"success": True, "result": "ok"}
 
 
 def _admit(gate, subject: str, predicate: str, obj: str, **kwargs) -> str:
@@ -92,6 +102,9 @@ def buildSimulatedDomain(store: Any) -> Dict[str, Any]:
     registry.assignSubjectType(
         store.resolveSubjectKey("default", "W2"), "warehouse"
     )
+    registry.assignSubjectType(
+        store.resolveSubjectKey("default", "O2"), "orders"
+    )
     StateMachineRegistry(store).register(
         termId="orders",
         tenantId="default",
@@ -119,6 +132,23 @@ def buildSimulatedDomain(store: Any) -> Dict[str, Any]:
         "default", "发货",
         sourceEntryId="sim:entry", sourceText="订单发货",
     )
+    from neurova.knowledge.ontology.action_registry import ActionRegistry
+
+    ActionRegistry(store).upsert(
+        actionId="ship_order",
+        label="发货",
+        precondition={"facts": [{
+            "predicate": "has_state",
+            "subjectParam": "order",
+            "op": "equals",
+            "value": "paid",
+        }]},
+        impact=["has_state"],
+        stateChange={"subjectParam": "order", "toState": "shipped"},
+        boundTool="noop_tool",
+        riskTier="medium",
+        registeredTools=["noop_tool"],
+    )
     return {
         "engine": engine,
         "factIds": {
@@ -143,6 +173,10 @@ def buildSimulatedDomain(store: Any) -> Dict[str, Any]:
             },
             "CQ-12": {"W1": 100.0, "W2": 50.0},
             "CQ-13": ["cancelled", "shipped"],
+            "CQ-15": {
+                "O1": {"calls": 1, "rejected": False},
+                "O2": {"calls": 0, "rejected": True},
+            },
         },
     }
 
@@ -244,11 +278,36 @@ def evaluateSimulatedDomain(store: Any, context: Dict[str, Any]) -> Dict[str, An
         for item in (machine.get("transitions") or [])
         if str(item.get("from")) == "paid"
     )
+    from neurova.knowledge.ontology.action_registry import ActionRegistry
+    from neurova.knowledge.ontology.action_runtime import (
+        ActionPreconditionError,
+        executeAction,
+    )
+
+    actionRow = next(
+        row for row in ActionRegistry(store).list()
+        if str(row.get("action_id") or "") == "ship_order"
+    )
+    actual["CQ-15"] = {}
+    for order in expected["CQ-15"]:
+        executor = _ToolRecorder()
+        rejected = False
+        try:
+            asyncio.run(executeAction(
+                actionRow, {"order": order}, executor,
+                store=store, agentId="default", tenantId="default",
+                machineRegistry=StateMachineRegistry(store),
+            ))
+        except ActionPreconditionError:
+            rejected = True
+        actual["CQ-15"][order] = {
+            "calls": len(executor.calls), "rejected": rejected,
+        }
 
     cases: List[Dict[str, Any]] = []
     for cqId in (
         "CQ-02", "CQ-03", "CQ-04", "CQ-05", "CQ-06",
-        "CQ-08", "CQ-10", "CQ-12", "CQ-13",
+        "CQ-08", "CQ-10", "CQ-12", "CQ-13", "CQ-15",
     ):
         cases.append({
             "cqId": cqId,
