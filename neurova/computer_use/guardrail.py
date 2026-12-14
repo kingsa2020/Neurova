@@ -6,8 +6,8 @@
 
 - ``classify(action)`` → ``readonly | follow_nav | sensitive``
   只读白名单直行；``browser_navigate`` 目标与当前页同 registrable domain
-  （末两段比对，localhost/127.0.0.1/[::1] 视为同一回环站）**或**是当前页已见
-  链接 → follow_nav 免审；其余 sensitive。
+  （末两段比对，localhost/127.0.0.1/[::1] 视为同一回环站）、是当前页已见
+  链接、或为本地 ``file:`` 预览 → follow_nav 免审；其余 sensitive。
 - ``review(sensitive)`` → ``allow | deny | unavailable``
   交复核者裁决（默认走仓内 LLM 调用入口 multi_model_client.chat，也可注入
   自定义复核回调）；**复核超时/异常一律返回 unavailable，调用方按拒处理**
@@ -197,7 +197,7 @@ def classify(
     params: Optional[Dict[str, Any]] = None,
     context: Optional[Dict[str, Any]] = None,
 ) -> Classification:
-    """动作分类：只读白名单直行；同站/已见链接导航免审；其余 sensitive。
+    """动作分类：只读白名单直行；同站/已见链接/本地文件导航免审；其余 sensitive。
 
     - action：动作名（browser_* 工具名或 BrowserManager.execute 的裸动作名）；
     - params：动作参数（导航取 ``url``）；
@@ -217,6 +217,17 @@ def classify(
         if not target:
             return Classification(
                 LEVEL_SENSITIVE, "导航缺少目标 URL，无法判同站", "navigate_missing_url"
+            )
+        # 本地文件（file:）没有"站"的概念：同站判据恒 False、已见链接册也只在
+        # 导航成功后才收录，于是本地报告预览永远落到 sensitive → LLM 复核；
+        # 复核一超时/熔断就 fail-closed 拒死（2026-12-14 面板事故：agent 生成的
+        # HTML 报告打不开）。本地文件不进跨站面，单独给免审跟随档；只认 file:
+        # 一个 scheme，javascript:/data:/ftp: 等仍走 sensitive 复核，不扩放行面。
+        if urlparse(target).scheme.lower() == "file":
+            return Classification(
+                LEVEL_FOLLOW_NAV,
+                "本地文件预览（file://，无同站概念）",
+                "follow_local_file",
             )
         current = str(context.get("currentUrl") or "").strip()
         if current and sameRegistrableDomain(target, current):
