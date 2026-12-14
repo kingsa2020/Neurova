@@ -361,6 +361,39 @@ def replayJournalPredictions(
     return report
 
 
+def replaySelfPerfHistory(
+    history: Sequence[Mapping[str, Any]], *, limit: int = 2000
+) -> Dict[str, Any]:
+    """真运行账本时序回放：每条只用此前 completed/failed 预测下一条。"""
+    from neurova.benchmark.fact_outcome import evaluateOutcomePrediction
+
+    ordered = sorted(
+        history, key=lambda row: float(row.get("created_at") or 0.0)
+    )[:max(1, int(limit))]
+    prior: List[Mapping[str, Any]] = []
+    samples: List[Dict[str, Any]] = []
+    for row in ordered:
+        status = str(row.get("status") or "").strip().lower()
+        if status not in ("completed", "failed"):
+            continue
+        prediction = predictSelfPerf(prior)
+        probability = prediction["successProbability"]
+        if probability is not None:
+            samples.append({
+                "label": "success" if status == "completed" else "failure",
+                "features": {"score": float(probability)},
+            })
+        prior.append(row)
+    report = evaluateOutcomePrediction(samples, lambda features: features["score"])
+    brier = _brier(samples)
+    report.update({
+        "runCount": len(history),
+        "brier": brier,
+        "brier_state": "measured" if brier is not None else "unevidenced",
+    })
+    return report
+
+
 def _journalHistory(toolName: str, limit: int = 200) -> List[Dict[str, Any]]:
     try:
         from neurova.core.tool_call_journal import get_tool_call_journal

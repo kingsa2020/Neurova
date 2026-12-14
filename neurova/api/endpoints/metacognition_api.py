@@ -233,6 +233,35 @@ async def getJournalPredictionReplay(
     }
 
 
+@router.get("/{agent_id}/metacognition/predictions/selftrace")
+async def getSelfPerfReplay(
+    agent_id: str,
+    limit: int = Query(500, ge=1, le=2000),
+    user: dict = Depends(get_current_user_or_default),
+):
+    """PHL-P0 selfPerf 真运行账本回放（admin，只读）：AUC/Brier/ECE。
+
+    每条只用此前 completed/failed 预测下一条；cancelled/running 不入样本。
+    agent_runs 无租户/agent 过滤时是全局口径，`agent_id` 仅保持路由形态一致。
+    """
+    if str((user or {}).get("role") or "") != "admin":
+        raise HTTPException(status_code=403, detail="预测账是框架内部读数，仅管理员可读")
+    from neurova.agent.prediction_ledger import replaySelfPerfHistory
+    from neurova.core.agent_run_store import get_agent_run_store
+
+    rows = get_agent_run_store().list_runs_for_audit(limit=int(limit))
+    report = replaySelfPerfHistory(rows, limit=int(limit))
+    return {
+        "code": 0,
+        "message": "success",
+        "data": {
+            "agentId": str(agent_id),
+            "runCount": len(rows),
+            "report": report,
+        },
+    }
+
+
 @router.post("/{agent_id}/metacognition/reflect")
 async def trigger_metacognition_reflect(
     agent_id: str,
