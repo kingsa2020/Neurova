@@ -107,7 +107,7 @@ def testPlaywrightMethodsHaveExactlyOneDefinitionAcrossMixinsAndShell() -> None:
         "_verifyRefTarget", "click_ref", "fill_ref", "click_role", "fill_role",
         "hover_role", "select_role", "check_role", "cookies", "storage",
         "console_messages", "_artifactStem", "print_pdf", "download_file",
-        "drag_role", "upload_files", "initialize", "navigate", "screenshot",
+        "drag_role", "upload_files", "_launchBrowser", "initialize", "navigate", "screenshot",
         "click", "type_text", "extract_text", "extract_links", "go_back",
         "go_forward", "reload_page", "wait_for", "scroll_by", "press_key",
         "execute_js", "snapshot", "close",

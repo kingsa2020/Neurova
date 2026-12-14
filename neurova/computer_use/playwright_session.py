@@ -33,7 +33,18 @@ class PlaywrightSessionMixin:
             1, int((config or {}).get("max_user_contexts")
                    or DEFAULT_BROWSER_CONFIG.get("max_user_contexts", 4))
         )
-        self._headless = config.get("headless", True) if config else True
+        # 启动参数：声明位在 `backends.playwright`（DEFAULT_BROWSER_CONFIG 同源），
+        # 顶层同名键保留兼容。channel 为空 = 先试内置内核，缺失时再回退系统通道。
+        backendConfig = (config or {}).get("backends")
+        playwrightConfig = backendConfig.get("playwright") if isinstance(backendConfig, dict) else None
+        if not isinstance(playwrightConfig, dict):
+            playwrightConfig = {}
+        self._headless = bool(
+            playwrightConfig.get("headless", (config or {}).get("headless", True))
+        )
+        self._launchChannel = str(
+            playwrightConfig.get("channel") or (config or {}).get("channel") or ""
+        ).strip()
         # JS 对话框的应答与留档都交给 manager 那一份 `DialogHandler`（不是自己新建一份，
         # 否则事件写进第二个口袋，`BrowserManager.dialogLog()` 永远读不到）。
         # 只有本后端拿得到这个事件：`ScraplingBackend` 走 fetcher 没有实时页面，
@@ -42,6 +53,38 @@ class PlaywrightSessionMixin:
         # 最近一次 initialize 失败的分诊（diagnoseKernelFailure 产物）；成功后清空。
         # 供 _get_backend 拒绝文案与 browser_install 的引导面读取。
         self.initFailure: Optional[Dict[str, str]] = None
+
+    async def _launchBrowser(self):
+        """启动浏览器：显式 channel 优先；未配置时内置内核缺失则回退系统通道。
+
+        本机常见形态：Playwright 缓存没有 chromium 内核，但系统装有 Edge/Chrome。
+        此时直接报 “Executable doesn't exist” 等于把可用浏览器一起判死；回退只
+        发生在 `diagnoseKernelFailure` 确认是内核缺失时，其它启动错误原样抛出。
+        显式配置 channel 时只认配置，不偷偷换通道。
+        """
+        from neurova.computer_use.capability_state import diagnoseKernelFailure
+
+        launch = self._playwright.chromium.launch
+        if self._launchChannel:
+            return await launch(headless=self._headless, channel=self._launchChannel)
+        try:
+            return await launch(headless=self._headless)
+        except Exception as firstError:
+            if diagnoseKernelFailure(str(firstError)) is None:
+                raise
+            for candidate in ("msedge", "chrome"):
+                try:
+                    browser = await launch(headless=self._headless, channel=candidate)
+                    logger.warning(
+                        "Playwright 内置内核缺失，回退系统浏览器通道: %s", candidate
+                    )
+                    return browser
+                except Exception as candidateError:  # noqa: BLE001 - 逐个探通道
+                    logger.debug(
+                        "系统浏览器通道 %s 不可用: %s", candidate, candidateError
+                    )
+            # 全部通道失败：保留内置内核缺失的原始分诊（install 指引不能丢）
+            raise firstError
 
     @property
     def _context(self):

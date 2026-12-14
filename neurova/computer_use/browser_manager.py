@@ -411,7 +411,7 @@ class PlaywrightBackend(PlaywrightSessionMixin, PlaywrightObservationMixin, Play
             from playwright.async_api import async_playwright
 
             self._playwright = await async_playwright().start()
-            self._browser = await self._playwright.chromium.launch(headless=self._headless)
+            self._browser = await self._launchBrowser()
             # 首个 BrowserContext 归**当前属主**（U20 池化；其余属主经
             # ensureOwnerSession/_contextForOwner 懒建，各自独立不共享）。
             # 对话框/console 事件侧在 _contextForOwner 建 context 时注册。
