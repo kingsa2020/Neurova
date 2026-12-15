@@ -864,7 +864,7 @@ class ComputerUseManager:
             await runtime.start()
             try:
                 if runtime_type == "docker":
-                    # 容器内固定 POSIX shell；本机走 execShell 的 shell=True 语义
+                    # 容器内固定 POSIX shell；本机走 execShell 的 shell 直通语义
                     exec_result = await runtime.exec(
                         command="sh", args=["-c", command], timeout=timeout
                     )

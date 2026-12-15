@@ -18,6 +18,10 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
+# 子进程等待子墙=90s（见下方 subprocess timeout），父墙必须严格更高：
+# Windows 侧 pytest-timeout 走 thread 法，全局 30s 先到会终止整场跑测。
+pytestmark = pytest.mark.timeout(120)
+
 PROBE = r'''
 import concurrent.futures
 import sys

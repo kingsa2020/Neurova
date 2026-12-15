@@ -694,7 +694,10 @@ class TestFullDeclarationCoverage:
             "file_read", "file_search", "get_datetime",
             # 知识图谱只读走查（递归 CTE 只读、无写作用域，依据行在 builtin_tools.py 声明位）。
             "graph_search",
-            "list_agents", "list_teams", "memory_search",
+            "list_agents", "list_teams",
+            # 记忆探针（M4）：按精确题面做只读探测，readOnly+concurrentSafe+writeScopes=none
+            # （声明位在 builtin_tool_schema_catalog.py 该条目上方）；不写共享态，随声明长入并集。
+            "memory_probe", "memory_search",
             # 环境预检：只读环境变量名与 SecretStore 键名、不读凭据值、无写作用域，
             # 故与同批其余只读工具并发安全（依据行在 `builtin_tools.py` 该声明位上方）。
             "node_env_preflight",

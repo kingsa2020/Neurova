@@ -15,8 +15,10 @@
 | --- | --- | --- |
 | `api/endpoints/chat.py` | 登录用户 `current_user['user_id']`（非流式 + 流式各一处） | 同一个变量塞进 metadata，由管线读取 |
 | `api/endpoints/agent.py` | 登录用户 `current_user['user_id']`（`/{agent_id}/decision` 决策轮） | 同一个变量进 metadata['user_id'] |
-| `api/endpoints/console.py` | REST 用 `current_user`，`/ws` 自验 JWT | 同一个变量进 dict 字面量 |
-| `api/endpoints/mobile_pairing.py` | WS 接入层解出后按参数交给处理器（§6-154） | 同一个变量进 `turnMetadata` |
+| `api/endpoints/console.py` | 只定义 `_establishRequestOwner` 门面（本模块不自跑回合） | 载体由调用方产出（见下三行） |
+| `api/endpoints/console_chat.py`（批 5 Phase 12 拆分自 console.py） | REST `current_user['user_id']` 经门面写一次 | 同一个变量进 `metadata['user_id']` |
+| `api/endpoints/console_ws.py`（同批拆分） | `/ws` 自验 JWT 后经门面写一次 | 该腿 `agent.chat` 不传 metadata（载体缺口在条目里如实登记） |
+| `api/endpoints/mobile_pairing_chat.py`（批 5 Phase 8 拆分） | WS 接入层解出后按参数交给处理器（§6-154） | 同一个变量进 `turnMetadata` |
 | `tool_executor.py` | `self._agent_identity()[0]` —— 门面读数转写过来 | 它不写载体，它读通道 |
 | `tool_layers/mcp_server.py` | `get_request_user_id()` —— 同一条通道自读自写 | 不涉及 |
 | `api/endpoints/mcp_server_api.py` | 登录用户 `current_user['user_id']`（§6-334 裁定甲：这一面此前有 401 闸却不写通道，下游 `_current_user_id()` 恒空） | 该入口不产生 metadata 载体，身份由 `mcp_server.py` 从同一通道读回透传 |
@@ -51,7 +53,7 @@
 
 import ast
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 from tests import ast_scan
 from tests.ast_scan import parseSource
@@ -80,7 +82,7 @@ TURN_WRITER = "set_request_identity"
 #: profile 池，`mcp_server_api.py` 为 MCP 触发的执行链（工作流属主 / CUA 透传）。
 #: 两种落点共用一格的根据：它们对载体的承诺同形（不写载体），检查也就同形（③ 那条）。
 KINDS = ("boundaryFeedsMetadata", "derivedFromFacadeRead",
-         "sameChannelPassThrough", "notATurnEntry")
+         "sameChannelPassThrough", "notATurnEntry", "boundaryOnly")
 
 ENTRY_POINTS: Dict[str, Dict[str, object]] = {
     "neurova/api/endpoints/chat.py": {
@@ -99,14 +101,35 @@ ENTRY_POINTS: Dict[str, Dict[str, object]] = {
         "feedsVia": "user_id",
     },
     "neurova/api/endpoints/console.py": {
+        # 批 5 Phase 12 拆分后本模块只剩门面定义：`_establishRequestOwner(user_id)`
+        # 是 `/chat` 与 `/ws` 共用的唯一写点取法，两个调用方在 console_chat.py /
+        # console_ws.py（各自由自己的边界取人后传入）。本模块不自跑回合、不产出载体。
+        "kind": "notATurnEntry",
+        "requestSource": "user_id 形参 —— 由调用方（console_chat 的 REST 边界 / "
+                         "console_ws 的 JWT 自验）在 `create_task` 之前传入",
+        "carrierSource": "不产生 metadata 载体；载体由调用方产出（console_chat 把同一 "
+                         "user_id 进 metadata['user_id']；WS 腿不传 metadata，见其条目）",
+    },
+    "neurova/api/endpoints/console_chat.py": {
         "kind": "boundaryFeedsMetadata",
-        "requestSource": "current_user['user_id']（REST `/chat`）与 JWT `_user_identity()`"
-                         "（`/ws/{client_id}`）；两处都写在跑回合的那条链上、"
-                         "`create_task(run_chat())` 之前",
+        "requestSource": "current_user['user_id']（REST，入参 user_id）——经 "
+                         "`consoleModule._establishRequestOwner(user_id)` 写唯一通道，"
+                         "写在一切副作用与 create_task 之前",
         "carrierSource": "同一个 user_id 进 metadata['user_id']（dict 字面量）",
         "feedsVia": "user_id",
     },
-    "neurova/api/endpoints/mobile_pairing.py": {
+    "neurova/api/endpoints/console_ws.py": {
+        # Phase 12 拆分后 WS 腿独居本模块：写通道取自 JWT `_user_identity()`。
+        # 载体缺口如实登记：该腿 `agent.chat(...)` 沿既有行为**不传 metadata**
+        # （让 agent 自行从 session 恢复历史），故没有 metadata['user_id'] 这一格。
+        # 这不是「已对齐」而是「当前形态」——收口它要动 WS 腿的 metadata 契约，
+        # 与本次拆分的同批变更不是一件事，单独排期。
+        "kind": "boundaryOnly",
+        "requestSource": "`_user_identity(payload)['user_id']`（JWT 自验）——经 "
+                         "`consoleModule._establishRequestOwner(user_id)` 写唯一通道",
+        "carrierSource": "不产生 metadata 载体（该腿不传 metadata，缺口已在此登记）",
+    },
+    "neurova/api/endpoints/mobile_pairing_chat.py": {
         "kind": "boundaryFeedsMetadata",
         "requestSource": "user_id 形参——由 `_get_current_user_id`（JWT）或配对码在 WS 接入层解出后"
                          "按参数交给 `_handle_chat_send`（§6-154 合修：这条面此前只把人留在参数里，"
@@ -414,7 +437,49 @@ def metadataUserOrigins(tree: ast.AST) -> List[str]:
     return out
 
 
-def ownerWritesByTurnHandler(tree: ast.AST) -> Dict[str, bool]:
+def _callsAgentChat(fn: ast.AST) -> bool:
+    return any(
+        isinstance(node, ast.Call)
+        and getattr(node.func, "attr", None) == "chat"
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "agent"
+        for node in ast.walk(fn)
+    )
+
+
+def _turnRunnerOwnership(sources: Dict[str, ast.AST]) -> "tuple[Dict[str, tuple], List[str]]":
+    """顶层函数里**直接**调 `agent.chat(...)` 的 → 它有没有写请求级属主。
+
+    批 5 Phase 12 拆分后，路由入口与回合体分居两模块（`post_console_chat` 在
+    console.py 只留 Depends + 委托，回合体 `runConsoleChat` 迁到 console_chat.py）。
+    ⑤ 若只认"入口函数自己调 agent.chat"，整条 console 面会从判据里消失——反向
+    对照 `test_theHandlerDetectorSeesTheEntriesItClaims` 正是钉这个。故先把
+    「回合体是否写属主」按函数名建表，入口经委托调用时按表判。
+
+    返回 (name→writes, 重名清单)。重名会让"按名委托"失去确定性（A 模块的写属主
+    被 B 模块的同名函数借去），故调用方必须对重名 fail-closed。
+    """
+    owners: Dict[str, tuple] = {}
+    dup: List[str] = []
+    for tree in sources.values():
+        for fn in tree.body:
+            if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            if not _callsAgentChat(fn):
+                continue
+            ownResolve = any(
+                _calleeName(node) in ("verify_access_token", "_user_identity")
+                for node in ast.walk(fn) if isinstance(node, ast.Call)
+            )
+            verdict = (bool(_callsNamed(fn, REQUEST_WRITERS)), ownResolve)
+            if fn.name in owners and owners[fn.name] != verdict:
+                dup.append(fn.name)
+            owners[fn.name] = verdict
+    return owners, dup
+
+
+def ownerWritesByTurnHandler(tree: ast.AST,
+                             runnerOwnership: Optional[Dict[str, bool]] = None) -> Dict[str, bool]:
     """顶层函数里"既取到了登录身份（`Depends` 或自验 token）、又会跑 `agent.chat(...)`"的入口
     → 它有没有在自己的链上写请求级属主。
 
@@ -440,17 +505,22 @@ def ownerWritesByTurnHandler(tree: ast.AST) -> Dict[str, bool]:
         # 只认前两种会把整条路径判成"不归本判据管"，而它同样是"已鉴权且跑回合"。
         resolvesIdentity = (
             any(isinstance(d, ast.Call) and _calleeName(d) == "Depends" for d in defaults)
-            or any(_calleeName(node) == "verify_access_token"
+            or any(_calleeName(node) in ("verify_access_token", "_user_identity")
                    for node in ast.walk(fn) if isinstance(node, ast.Call))
             or "user_id" in params
         )
-        runsTurn = any(isinstance(node, ast.Call)
-                       and getattr(node.func, "attr", None) == "chat"
-                       and isinstance(node.func.value, ast.Name)
-                       and node.func.value.id == "agent"
-                       for node in ast.walk(fn))
+        runners = runnerOwnership or {}
+        calls = [n for n in ast.walk(fn) if isinstance(n, ast.Call)]
+        delegated = [_calleeName(c) for c in calls if _calleeName(c) in runners]
+        runsTurn = _callsAgentChat(fn) or bool(delegated)
+        # 身份来源同样可委托：入口只做路由委托、自验 JWT 在回合体里（Phase 12 后的
+        # `websocket_console` → `runConsoleWs` 就是这个形状）。
+        resolvesIdentity = resolvesIdentity or any(runners[n][1] for n in delegated)
         if resolvesIdentity and runsTurn:
-            out[fn.name] = bool(_callsNamed(fn, REQUEST_WRITERS))
+            # 写属主两种形态：本函数里直接写（set_* / clear_* / 门面调用），
+            # 或委托给一个**自己会写**的回合体（Phase 12 之后的 console 面）。
+            delegatedWrites = any(runners.get(_calleeName(c), (False, False))[0] for c in calls)
+            out[fn.name] = bool(_callsNamed(fn, REQUEST_WRITERS)) or delegatedWrites
     return out
 
 
@@ -596,10 +666,16 @@ class TestEveryTurnEntryEstablishesTheOwner:
     """
 
     def test_noAuthenticatedTurnEntryLeavesTheOwnerUnset(self):
+        sources = productionSources()
+        runners, dup = _turnRunnerOwnership(sources)
+        assert not dup, (
+            f"跨模块存在同名回合体：{sorted(set(dup))}——按名委托会失去确定性，"
+            "要么改名，要么把委托键换成模块限定形（不许静默放过）"
+        )
         offenders = [
             f"{rel}::{name}"
-            for rel, tree in productionSources().items()
-            for name, writesOwner in ownerWritesByTurnHandler(tree).items()
+            for rel, tree in sources.items()
+            for name, writesOwner in ownerWritesByTurnHandler(tree, runners).items()
             if not writesOwner
         ]
         assert not offenders, (
@@ -617,18 +693,37 @@ class TestEveryTurnEntryEstablishesTheOwner:
         这一格同时钉住前提本身：`post_console_chat` 确实在"带 Depends 且跑 agent.chat"
         的集合里。摘掉写点后它才被判成违例，说明 ⑤ 不是靠"入口压根没被数到"买来的绿。
         """
-        rel = "neurova/api/endpoints/console.py"
-        source = (REPO_ROOT / rel).read_text(encoding="utf-8")
-        # 摘的是**门面那一句**，不是各调用方：两个入口现在共用 `_establishRequestOwner`，
-        # 只摘调用点等于留着那条写路径（写点仍在门面里），对照会假合规。
-        stripped = source.replace("set_request_user_id(user_id)", "pass")
-        assert stripped != source, "console.py 里没有可摘的写点，本对照不可信"
-        # 再把包了一层的那一处也摘掉：门面的函数体与它的两个调用点一起消失，
-        # 才是"这一面一个写点都没有"的形状。
-        stripped = stripped.replace("_establishRequestOwner(user_id)", "pass")
-        stripped = stripped.replace("def _establishRequestOwner(user_id: str) -> None:", "def _retiredOwnerSeam(user_id: str) -> None:")
+        # 批 5 Phase 12 拆分后写路径横跨三模块：门面定义在 console.py、两个调用方
+        # 在 console_chat.py / console_ws.py、回合体也随迁。只摘一处会留下另一条写路径，
+        # 对照就假合规——故三处一起摘，再按全仓口径（委托表同批重算）判。
+        strips = {
+            "neurova/api/endpoints/console.py": (
+                ("set_request_user_id(user_id)", "pass"),
+                ("def _establishRequestOwner(user_id: str) -> None:",
+                 "def _retiredOwnerSeam(user_id: str) -> None:"),
+            ),
+            "neurova/api/endpoints/console_chat.py": (
+                # 拆分后该模块自身有一处直写 + 一处经门面写，两处都要摘净。
+                ("set_request_user_id(user_id)", "pass"),
+                ("consoleModule._establishRequestOwner(user_id)", "pass"),
+            ),
+            "neurova/api/endpoints/console_ws.py": (
+                ("consoleModule._establishRequestOwner(user_id)", "pass"),
+            ),
+        }
+        trees = {}
+        for rel, pairs in strips.items():
+            source = (REPO_ROOT / rel).read_text(encoding="utf-8")
+            stripped = source
+            for old, new in pairs:
+                assert old in stripped, f"{rel} 里没有可摘的写点 {old!r}，本对照不可信"
+                stripped = stripped.replace(old, new)
+            trees[rel] = parseSource(stripped)
 
-        found = ownerWritesByTurnHandler(parseSource(stripped))
+        strippedRunners, _ = _turnRunnerOwnership(trees)
+        found: Dict[str, bool] = {}
+        for tree in trees.values():
+            found.update(ownerWritesByTurnHandler(tree, strippedRunners))
         assert {"post_console_chat", "websocket_console"} <= set(found), (
             f"探测器没把这两个入口当「跑回合的鉴权端点」：{sorted(found)}——"
             "⑤ 对它们永远不会红（形状口径失效，不是代码没问题）"
@@ -636,7 +731,11 @@ class TestEveryTurnEntryEstablishesTheOwner:
         assert found.get("post_console_chat") is False and found.get("websocket_console") is False, (
             f"写点已摘净却仍判「有写」：{found}——⑤ 是恒真的空守卫"
         )
-        live = ownerWritesByTurnHandler(productionSources()[rel])
+        liveSources = productionSources()
+        liveRunners, _ = _turnRunnerOwnership(liveSources)
+        live: Dict[str, bool] = {}
+        for rel in strips:
+            live.update(ownerWritesByTurnHandler(liveSources[rel], liveRunners))
         assert live and all(live.values()), f"实况面本该全部有写：{live}"
 
 

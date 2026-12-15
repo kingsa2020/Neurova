@@ -177,8 +177,10 @@ class TestAdoptionWriteSurfaceIsWired:
         repoRoot = Path(__file__).resolve().parents[3]
         sites = _adoptionCallSites(repoRoot / 'neurova')
         files = {site.split(':', 1)[0] for site in sites}
+        # console 侧反馈写面随批次 5 Phase 12 拆分迁到 console_feedback.py（原 console.py
+        # 的路由体迁出），写面仍是同两处：控制台反馈 + 知识核心读面回写。
         assert files == {
-            'api/endpoints/console.py',
+            'api/endpoints/console_feedback.py',
             'api/endpoints/knowledge_core.py',
         }, '采纳写面出现未声明的调用点: %s' % sites
 

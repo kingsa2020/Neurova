@@ -110,6 +110,9 @@ READERS: Dict[str, Set[str]] = {
         # 五结果决策见 tests/unit/agent/test_provider_switch_tenant.py。
         "neurova/agent/swarm_run_control.py::SwarmRunControlMixin.resumeFinishedRun",
         "neurova/agent/swarm_run_control.py::SwarmRunControlMixin._initiatorIsPlatformAdmin",
+        # 2026-12-15 补登（预测门批次）：工具历史回放按「当前请求用户 + agent/tenant
+        # 圈域」取 scopePrefix，无身份回落旧行为；读法就是 `get_request_user_id()`。
+        "neurova/agent/prediction_gate.py::_defaultHistory",
         # 2026-11-22 补登（a16ff1c91/ead7506bf/bae2b703c 批次新增的合法读方，
         # 台账漏同步致本测试存量红）：ASR 纪要归因、梦境规则审计、
         # computer_use 并发 lane 作用域、工具调用日志 scope。
