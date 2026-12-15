@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
-from typing import Any, Dict, List, Sequence, Set
+from typing import Any, Dict, List, Optional, Sequence, Set
 
 from neurova.core.tenant_scope import tenant_sql_where
 from neurova.knowledge.foundation.knowledge_facts import KnowledgeFactStore
