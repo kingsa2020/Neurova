@@ -61,11 +61,53 @@ def dedupe_experience_sources(experiences, crystallized_patterns):
     return out
 
 
-def select_reflection_logs(growth_log_manager, total_limit: int = 3, validated_limit: int = 2) -> list:
-    """P3 注入分层（效力闭环 2026-09-15）：
+def reflectionLessonText(entry: Any) -> str:
+    """反思条目的注入正文——选择侧与渲染侧共用的唯一取法（`insights[0]` 优先）。
+
+    P3 选择、B6-11 进视图文本比对与 envelope 渲染都必须读同一段文字，否则
+    "选中的"与"注入的"会各说一套（教义第 6 条）。
+    """
+    insights = getattr(entry, "insights", None) or []
+    return str((insights[0] if insights else getattr(entry, "content", "")) or getattr(entry, "title", ""))
+
+
+def _relevanceFiltered(entries: list, user_input: str) -> list:
+    """按当前输入做**软相关过滤**：至少一条有重叠才剔除无关条目，全零重叠退回全集。
+
+    旧实现不看当前输入，旧教训会被无条件取回。这里只做过滤、不改排序；
+    分词复用知识库批次的单源实现（`_tokenize_for_match`），不引入新分词器。
+    """
+    query = str(user_input or "").strip()
+    if not query or not entries:
+        return entries
+    try:
+        from neurova.skills.experience_knowledge_base import _tokenize_for_match
+    except Exception:  # noqa: BLE001 - 分词缺席时保持旧行为，不阻断注入
+        return entries
+    queryTokens = set(_tokenize_for_match(query))
+    if not queryTokens:
+        return entries
+    scored = [
+        (len(queryTokens & set(_tokenize_for_match(reflectionLessonText(entry)))), entry)
+        for entry in entries
+    ]
+    if not any(score for score, _ in scored):
+        return entries
+    return [entry for score, entry in scored if score > 0]
+
+
+def select_reflection_logs(
+    growth_log_manager,
+    total_limit: int = 3,
+    validated_limit: int = 2,
+    user_input: str = "",
+) -> list:
+    """P3 注入分层（效力闭环 2026-09-15；2026-12-15 补相关性）：
 
     - 资格：VALIDATED / APPLIED / PENDING（rejected/archived 排除——负反馈
       与过期治理在此收口，脱离恒定注入但仍可被池语义召回）；
+    - 相关性：`user_input` 非空时先做软过滤（全零重叠退回全集），避免旧教训
+      与当前任务无关也占名额；缺省空串保持旧行为；
     - 排序：已验证按置信 top2 优先；不足名额用待应用/待验证（最新优先）补足；
     - 总量 ≤3 条，取代旧 validated(3)+pending(2) 的 5 条恒定噪声。
     """
@@ -74,13 +116,24 @@ def select_reflection_logs(growth_log_manager, total_limit: int = 3, validated_l
     from neurova.cognitive_layers.meta_cognition_layer.growth_log import ReflectionLogStatus
 
     entries = growth_log_manager.read_logs(limit=50)
+    eligible = [
+        e
+        for e in entries
+        if e.status
+        in (
+            ReflectionLogStatus.VALIDATED,
+            ReflectionLogStatus.PENDING,
+            ReflectionLogStatus.APPLIED,
+        )
+    ]
+    eligible = _relevanceFiltered(eligible, user_input)
     validated = sorted(
-        [e for e in entries if e.status == ReflectionLogStatus.VALIDATED],
+        [e for e in eligible if e.status == ReflectionLogStatus.VALIDATED],
         key=lambda e: e.confidence,
         reverse=True,
     )[:validated_limit]
     others = [
-        e for e in entries if e.status in (ReflectionLogStatus.PENDING, ReflectionLogStatus.APPLIED)
+        e for e in eligible if e.status in (ReflectionLogStatus.PENDING, ReflectionLogStatus.APPLIED)
     ]  # read_logs 已按时间倒序
     selected = list(validated)
     selected.extend(others[: max(0, total_limit - len(selected))])
@@ -208,8 +261,7 @@ class ContextReflectionMixin:
     @staticmethod
     def _reflectionLesson(entry: Any) -> str:
         """条目的教训正文（渲染侧同一个取法：`insights[0]` 优先，回落 content/title）。"""
-        insights = getattr(entry, "insights", None) or []
-        return str((insights[0] if insights else getattr(entry, "content", "")) or getattr(entry, "title", ""))
+        return reflectionLessonText(entry)
 
 
     @staticmethod
