@@ -2,9 +2,9 @@
 
 <!-- API-INVENTORY:BEGIN -->
 > **生成命令**：`python scripts/generate_api_inventory.py --write`
-> **快照日期**：2026-12-08
+> **快照日期**：2026-12-15
 > **事实源**：前端模块 `NeurUI/src/api/modules/`；后端端点 `neurova/api/endpoints/`与真实 `create_app().openapi()`。
-> **真实 API 读数**：端点模块 101 个；OpenAPI 路径 1150 条；HTTP 操作 1346 个（DELETE 81 / GET 613 / PATCH 1 / POST 551 / PUT 100）。
+> **真实 API 读数**：端点模块 101 个；OpenAPI 路径 1177 条；HTTP 操作 1374 个（DELETE 81 / GET 632 / PATCH 1 / POST 559 / PUT 101）。
 > 本表**由脚本产出，不要手改**；接口报文与字段以 [API_REFERENCE.md](../02-api/API_REFERENCE.md) 为准。
 
 过期判据不是日历而是**双向差集**：代码树增删一个模块，本表与代码树的差集即非空，守卫 `tests/unit/test_api_inventory_freshness_guard.py` 立刻报红并给出差集两侧的名单。
@@ -60,7 +60,7 @@
 | `NeurUI/src/api/modules/neuacp.ts` | `/external-agents`, `/teams` | 是 | 7 |
 | `NeurUI/src/api/modules/neurflow.ts` | `/neurflow` | 是 | 7 |
 | `NeurUI/src/api/modules/notifications.ts` | `/notifications` | 是 | 5 |
-| `NeurUI/src/api/modules/ontology.ts` | `/knowledge` | **否** | 42 |
+| `NeurUI/src/api/modules/ontology.ts` | `/knowledge` | **否** | 43 |
 | `NeurUI/src/api/modules/plans.ts` | `/plans` | 是 | 3 |
 | `NeurUI/src/api/modules/plugins.ts` | `/plugins` | 是 | 0 |
 | `NeurUI/src/api/modules/projects.ts` | `/projects` | 是 | 5 |
@@ -241,7 +241,7 @@
 | `/swarm-queue` |
 | `/workspace` |
 
-## 六、OpenAPI 端点清单（1150 条路径）
+## 六、OpenAPI 端点清单（1177 条路径）
 
 | 路径 | HTTP 方法 |
 |------|------------|
@@ -539,6 +539,7 @@
 | `/api/v1/context/inject/memories` | GET |
 | `/api/v1/context/inject/reflection` | GET |
 | `/api/v1/context/stats` | GET |
+| `/api/v1/context/workspace` | GET |
 | `/api/v1/context/{context_id}/compress` | POST |
 | `/api/v1/context/{context_id}/preview` | GET |
 | `/api/v1/cost-rollup/agent/{agent_id}/cost` | GET |
@@ -633,12 +634,16 @@
 | `/api/v1/governance/llm-retry` | GET, PUT |
 | `/api/v1/governance/profile-grants` | DELETE, GET, POST |
 | `/api/v1/governance/retrieval-recipe` | GET, PUT |
+| `/api/v1/governance/rsi/candidates/weighted` | GET |
 | `/api/v1/governance/rsi/generations` | GET |
 | `/api/v1/governance/rsi/generations/current` | GET |
 | `/api/v1/governance/rsi/generations/{generation_no}` | GET |
 | `/api/v1/governance/rsi/generations/{generation_no}/lineage` | GET |
 | `/api/v1/governance/rsi/improver-upgrade/approve` | POST |
+| `/api/v1/governance/rsi/l3-tuning/apply` | POST |
 | `/api/v1/governance/rsi/optimizations/apply` | POST |
+| `/api/v1/governance/rsi/policy/adjustment` | GET |
+| `/api/v1/governance/rsi/policy/adjustment/approve` | POST |
 | `/api/v1/governance/rsi/proposals` | GET |
 | `/api/v1/governance/rsi/proposals/pending` | GET |
 | `/api/v1/governance/rsi/proposals/{proposal_id}/approve` | POST |
@@ -797,8 +802,10 @@
 | `/api/v1/knowledge/ontology/communities/detect` | POST |
 | `/api/v1/knowledge/ontology/communities/refresh` | POST |
 | `/api/v1/knowledge/ontology/community-search` | POST |
+| `/api/v1/knowledge/ontology/conflict-advice` | GET |
 | `/api/v1/knowledge/ontology/conflict-policy/{term_id}` | GET |
 | `/api/v1/knowledge/ontology/cq-matrix` | GET |
+| `/api/v1/knowledge/ontology/cq-matrix/simulated` | GET |
 | `/api/v1/knowledge/ontology/decisions` | GET, POST |
 | `/api/v1/knowledge/ontology/decisions/precedents` | GET |
 | `/api/v1/knowledge/ontology/decisions/{decision_id}/links` | POST |
@@ -832,20 +839,28 @@
 | `/api/v1/knowledge/ontology/import-artifact/latest` | GET |
 | `/api/v1/knowledge/ontology/import-ossie` | POST |
 | `/api/v1/knowledge/ontology/import-rdf` | POST |
+| `/api/v1/knowledge/ontology/inference-ledger` | GET |
 | `/api/v1/knowledge/ontology/iri/{iri}` | GET |
 | `/api/v1/knowledge/ontology/knowledge-pack/export` | GET |
 | `/api/v1/knowledge/ontology/knowledge-pack/import` | POST |
 | `/api/v1/knowledge/ontology/knowledge-pack/validate` | POST |
 | `/api/v1/knowledge/ontology/knowledge-pack/verify` | GET |
+| `/api/v1/knowledge/ontology/label-codebook/run` | POST |
+| `/api/v1/knowledge/ontology/masked-reasoning` | POST |
 | `/api/v1/knowledge/ontology/namespaces` | GET |
 | `/api/v1/knowledge/ontology/pipeline/diff` | GET |
 | `/api/v1/knowledge/ontology/pipeline/rollback` | POST |
 | `/api/v1/knowledge/ontology/pipeline/run` | POST |
+| `/api/v1/knowledge/ontology/prototype-candidates` | GET |
+| `/api/v1/knowledge/ontology/prototype-candidates/{candidate_id}/approve` | POST |
+| `/api/v1/knowledge/ontology/prototype-candidates/{candidate_id}/reject` | POST |
+| `/api/v1/knowledge/ontology/prototype-usage` | GET |
 | `/api/v1/knowledge/ontology/prove` | POST |
 | `/api/v1/knowledge/ontology/quality` | GET |
 | `/api/v1/knowledge/ontology/quality/gate` | POST |
 | `/api/v1/knowledge/ontology/query/stats` | GET |
 | `/api/v1/knowledge/ontology/readiness` | GET |
+| `/api/v1/knowledge/ontology/recommend` | POST |
 | `/api/v1/knowledge/ontology/relation-candidates` | GET |
 | `/api/v1/knowledge/ontology/relation-candidates/{candidate_id}/approve` | POST |
 | `/api/v1/knowledge/ontology/relation-candidates/{candidate_id}/reject` | POST |
@@ -869,6 +884,7 @@
 | `/api/v1/knowledge/ontology/state-plans/{fact_id}/adopt` | POST |
 | `/api/v1/knowledge/ontology/state-plans/{fact_id}/promote` | POST |
 | `/api/v1/knowledge/ontology/state-plans/{fact_id}/reject` | POST |
+| `/api/v1/knowledge/ontology/temporal-relations` | GET |
 | `/api/v1/knowledge/ontology/terms` | GET, POST |
 | `/api/v1/knowledge/ontology/terms/{term_id}` | DELETE, PUT |
 | `/api/v1/knowledge/ontology/validate` | POST |
@@ -878,6 +894,10 @@
 | `/api/v1/knowledge/ontology/webhook/receive` | POST |
 | `/api/v1/knowledge/ontology/webhook/rotate` | POST |
 | `/api/v1/knowledge/ontology/webhook/simulate` | POST |
+| `/api/v1/knowledge/outcome/prediction-report` | GET |
+| `/api/v1/knowledge/outcome/review-candidates` | GET |
+| `/api/v1/knowledge/outcome/source-calibration` | GET |
+| `/api/v1/knowledge/outcome/source-trust` | GET |
 | `/api/v1/knowledge/preview-chunking` | POST |
 | `/api/v1/knowledge/public-submissions` | GET |
 | `/api/v1/knowledge/search` | POST |
@@ -937,6 +957,7 @@
 | `/api/v1/memory-enhancement/{memory_id}/forget` | POST |
 | `/api/v1/memory-enhancement/{memory_id}/strengthen` | POST |
 | `/api/v1/memory-settings/settings` | GET, PUT |
+| `/api/v1/memory-settings/settings/discipline` | GET, PUT |
 | `/api/v1/memory-settings/settings/export` | GET |
 | `/api/v1/memory-settings/settings/import` | PUT |
 | `/api/v1/memory-settings/settings/reset` | PUT |
@@ -1017,6 +1038,9 @@
 | `/api/v1/metacognition/{agent_id}/metacognition` | GET, POST |
 | `/api/v1/metacognition/{agent_id}/metacognition/history` | GET |
 | `/api/v1/metacognition/{agent_id}/metacognition/lessons` | GET |
+| `/api/v1/metacognition/{agent_id}/metacognition/predictions` | GET |
+| `/api/v1/metacognition/{agent_id}/metacognition/predictions/journal` | GET |
+| `/api/v1/metacognition/{agent_id}/metacognition/predictions/selftrace` | GET |
 | `/api/v1/metacognition/{agent_id}/metacognition/reflect` | POST |
 | `/api/v1/metacognition/{agent_id}/metacognition/state` | GET |
 | `/api/v1/metacognition/{agent_id}/metacognition/stats` | GET |
@@ -1190,6 +1214,7 @@
 | `/api/v1/providers/{provider_id}/models/discover/merge` | POST |
 | `/api/v1/providers/{provider_id}/models/filter` | POST |
 | `/api/v1/providers/{provider_id}/models/series` | GET |
+| `/api/v1/providers/{provider_id}/models/{model}/schema` | GET |
 | `/api/v1/quality/metrics` | GET |
 | `/api/v1/quality/outcomes` | POST |
 | `/api/v1/quality/sessions/{session_id}/takeover` | GET |
@@ -1291,6 +1316,8 @@
 | `/api/v1/sleep/{agent_id}/inductions` | GET |
 | `/api/v1/sleep/{agent_id}/insights` | GET |
 | `/api/v1/sleep/{agent_id}/insights/{insight_id}` | GET |
+| `/api/v1/sleep/{agent_id}/merge-reviews` | GET |
+| `/api/v1/sleep/{agent_id}/merge-reviews/{review_id}/resolve` | POST |
 | `/api/v1/sleep/{agent_id}/merges` | GET |
 | `/api/v1/sleep/{agent_id}/merges/{merge_id}` | GET |
 | `/api/v1/sleep/{agent_id}/settings` | GET, PUT |

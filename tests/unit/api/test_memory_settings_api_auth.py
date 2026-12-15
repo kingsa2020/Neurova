@@ -131,3 +131,42 @@ class TestWriteEndpointsRequireAdmin:
     def test_update_unauthorized(self, client):
         r = client.put(BASE, json={"settings": {"temperature.decay_rate": 0.2}})
         assert r.status_code == 401
+
+
+class TestDisciplineGateReadout:
+    """记忆重纪律灰度读数/开关（2026-12-15）：翻不翻默认前必须先有读面。"""
+
+    def test_readout_requires_auth(self, client):
+        r = client.get(f"{BASE}/discipline")
+        assert r.status_code == 401
+
+    def test_readout_as_user_forbidden(self, user_client):
+        r = user_client.get(f"{BASE}/discipline")
+        assert r.status_code == 403
+
+    def test_readout_as_admin_returns_gate_state(self, admin_client):
+        r = admin_client.get(f"{BASE}/discipline")
+        assert r.status_code == 200, r.text
+        data = r.json()["data"]
+        assert isinstance(data["enabled"], bool)
+        assert data["env"] == "NEUROVA_MEMORY_DISCIPLINE"
+        assert {"candidateMarked", "promoted", "superseded"} <= set(data["counters"])
+        assert data["promotionMinTasks"] >= 1
+        assert data["supersessionScanLimit"] >= 1
+
+    def test_toggle_as_user_forbidden(self, user_client):
+        r = user_client.put(f"{BASE}/discipline", json={"enabled": True})
+        assert r.status_code == 403
+
+    def test_toggle_roundtrip_restores_off(self, admin_client):
+        """运行期开关可读回；测试结束必须恢复 off（进程级状态，防泄漏）。"""
+        from neurova.memory_discipline import setMemoryDisciplineEnabled
+
+        try:
+            r = admin_client.put(f"{BASE}/discipline", json={"enabled": True})
+            assert r.status_code == 200, r.text
+            assert r.json()["data"]["enabled"] is True
+            readback = admin_client.get(f"{BASE}/discipline")
+            assert readback.json()["data"]["enabled"] is True
+        finally:
+            setMemoryDisciplineEnabled(False)

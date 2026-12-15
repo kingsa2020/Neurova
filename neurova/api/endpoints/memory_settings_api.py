@@ -97,6 +97,61 @@ async def export_memory_settings(
     }
 
 
+# 字面路由 `/settings/discipline` 必须先于 `/settings/{section}` 注册（同上）。
+class DisciplineToggleRequest(BaseModel):
+    """记忆重纪律运行期开关请求"""
+    enabled: bool = Field(
+        ...,
+        description="true=开启候选/世代/审阅纪律；false=关闭（现状默认）",
+    )
+
+
+@router.get("/settings/discipline")
+async def get_memory_discipline(
+    admin: Dict[str, Any] = Depends(require_admin()),
+):
+    """记忆重纪律灰度读数（仅管理员）：门控状态 + 进程内计数。
+
+    `NEUROVA_MEMORY_DISCIPLINE` 默认 off；翻默认是产品决策，先在本读面看
+    candidate/promoted/superseded 再拍板（复用 `disciplineCounters` 单源）。
+    """
+    from neurova.memory_discipline import (
+        DISCIPLINE_ENV,
+        MEMORY_PROMOTION_MIN_TASKS,
+        SUPERSESSION_SCAN_LIMIT,
+        disciplineCounters,
+        memoryDisciplineEnabled,
+    )
+
+    return {
+        "code": 0,
+        "message": "success",
+        "data": {
+            "enabled": memoryDisciplineEnabled(),
+            "env": DISCIPLINE_ENV,
+            "counters": disciplineCounters(),
+            "promotionMinTasks": MEMORY_PROMOTION_MIN_TASKS,
+            "supersessionScanLimit": SUPERSESSION_SCAN_LIMIT,
+        },
+    }
+
+
+@router.put("/settings/discipline")
+async def set_memory_discipline(
+    body: DisciplineToggleRequest,
+    admin: Dict[str, Any] = Depends(require_admin()),
+):
+    """运行期切换记忆重纪律（仅管理员）：进程内生效，重启回落 env 初值。"""
+    from neurova.memory_discipline import setMemoryDisciplineEnabled
+
+    enabled = setMemoryDisciplineEnabled(body.enabled)
+    return {
+        "code": 0,
+        "message": "success",
+        "data": {"enabled": enabled},
+    }
+
+
 class TuningRunRequest(BaseModel):
     """自动调参请求"""
     floors: Optional[List[float]] = Field(

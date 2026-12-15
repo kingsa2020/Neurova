@@ -210,6 +210,16 @@ def memoryLineage(
                     )
                     queue.append((neighbor, depth + 1))
 
+    # T2 溯源接线（2026-12-15）：每个链节点挂最近若干条来源记录（写入来源 +
+    # 改写前原文）。读口只有本处一个；作用域三键过滤在 `provenanceRecordsFor`
+    # 内 fail-closed（M-25 允许自定义 id 跨作用域重号，只按 id 读会串域）。
+    provenanceFor = getattr(manager, "provenanceRecordsFor", None)
+    if callable(provenanceFor):
+        for nodeId, node in nodes.items():
+            row = byId.get(nodeId) or (root if nodeId == root_id else None)
+            if isinstance(row, dict):
+                node["provenance"] = provenanceFor(row)
+
     logger.debug(
         "世代链读取: root=%s nodes=%s edges=%s hops<=%s", root_id, len(nodes), len(edges), hops
     )

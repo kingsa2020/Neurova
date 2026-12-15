@@ -226,6 +226,7 @@ class MemoryIngestMixin:
         # 降级成「明文+标记」的坏行。加密器缺席时 encrypt_sensitive_content
         # 点名拒绝（security.py），不会静默明文落行。
         secMeta = (mem.metadata or {}).get("_security") or {}
+        oldContent = mem.content
         if isinstance(secMeta, dict) and secMeta.get("encrypted") == "fernet" and newContent:
             from neurova.cognitive_layers.memory_layer.security import (
                 EncryptionMethod,
@@ -238,6 +239,11 @@ class MemoryIngestMixin:
         mem.content = newContent
         mem.embedding = self._embeddingForNewRow(newContent)
         self._persist_memory(mem)
+        # T2 溯源接线（2026-12-15）：正文改写落一条 content_update，存改写前原文
+        if oldContent != newContent:
+            self._recordProvenance(
+                mem, transformations="content_update", originalContent=oldContent
+            )
 
         store = self._associationCues
         if store is not None:
@@ -628,6 +634,8 @@ class MemoryIngestMixin:
             # 持久化到 SQLite（跨重启保留）
             if final_metadata.get("type") != "question_queue":
                 self._persist_memory(mem)
+            # T2 溯源接线（2026-12-15）：新写入落一条来源行（普通写入不存原文）
+            self._recordProvenance(mem)
 
             # 自动情感标注（如果 content 包含情感关键词）
             if self._emotion_module and not emotion and auto_analyze_emotion:

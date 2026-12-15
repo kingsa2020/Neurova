@@ -3752,7 +3752,6 @@
               "title": "Device Secret"
             },
             "expires_in": {
-              "default": 60,
               "title": "Expires In",
               "type": "integer"
             },
@@ -3789,7 +3788,8 @@
           },
           "required": [
             "success",
-            "message"
+            "message",
+            "expires_in"
           ],
           "title": "ConfirmPairingResponse",
           "type": "object"
@@ -4762,19 +4762,8 @@
           "type": "object"
         },
         "CredentialInfo": {
-          "description": "S1 凭据读面（选用方只见掩码；属主回明文供眼睛揭示，S6 增）",
+          "description": "S1 凭据读面（只回掩码；明文只允许出现在写请求体）",
           "properties": {
-            "api_key": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Api Key"
-            },
             "blocked_remaining_seconds": {
               "anyOf": [
                 {
@@ -5072,6 +5061,21 @@
             }
           },
           "title": "DetectCapabilitiesRequest",
+          "type": "object"
+        },
+        "DisciplineToggleRequest": {
+          "description": "记忆重纪律运行期开关请求",
+          "properties": {
+            "enabled": {
+              "description": "true=开启候选/世代/审阅纪律；false=关闭（现状默认）",
+              "title": "Enabled",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "enabled"
+          ],
+          "title": "DisciplineToggleRequest",
           "type": "object"
         },
         "DiscoverPluginsRequest": {
@@ -9368,6 +9372,84 @@
           "title": "MarketplaceSkillUpdate",
           "type": "object"
         },
+        "MaskedReasoningRequest": {
+          "properties": {
+            "agent_id": {
+              "default": "default",
+              "title": "Agent Id",
+              "type": "string"
+            },
+            "annotated_premise_ids": {
+              "items": {
+                "type": "string"
+              },
+              "title": "Annotated Premise Ids",
+              "type": "array"
+            },
+            "attribute": {
+              "default": true,
+              "title": "Attribute",
+              "type": "boolean"
+            },
+            "goal_object": {
+              "default": "",
+              "title": "Goal Object",
+              "type": "string"
+            },
+            "goal_predicate": {
+              "default": "",
+              "title": "Goal Predicate",
+              "type": "string"
+            },
+            "goal_subject": {
+              "default": "",
+              "title": "Goal Subject",
+              "type": "string"
+            },
+            "iterate_budget": {
+              "default": 3,
+              "maximum": 10.0,
+              "minimum": 1.0,
+              "title": "Iterate Budget",
+              "type": "integer"
+            },
+            "iterate_goals": {
+              "items": {
+                "type": "string"
+              },
+              "title": "Iterate Goals",
+              "type": "array"
+            },
+            "limit": {
+              "default": 20,
+              "maximum": 100.0,
+              "minimum": 1.0,
+              "title": "Limit",
+              "type": "integer"
+            },
+            "premise_ids": {
+              "items": {
+                "type": "string"
+              },
+              "title": "Premise Ids",
+              "type": "array"
+            },
+            "ratio": {
+              "default": 0.5,
+              "maximum": 1.0,
+              "minimum": 0.01,
+              "title": "Ratio",
+              "type": "number"
+            },
+            "record_ledger": {
+              "default": false,
+              "title": "Record Ledger",
+              "type": "boolean"
+            }
+          },
+          "title": "MaskedReasoningRequest",
+          "type": "object"
+        },
         "MatchSkillsRequest": {
           "description": "匹配技能请求\n\n只有 `query` 这一件是契约的一部分。原先这里还挂着 `top_k`（默认 5），而\n`MemoryManager.meta_match_skills(self, query)` 只收 query——端点每次都把它传下去，\n于是 `POST /meta/skills/match` **每次必 500**（带不带 top_k 都一样，因为它有默认值）。\n删除它的形态是\"从模型里拿掉\"而不是\"留着不消费\"：留着就是继续在对外广告一件做不到的事。\n真要做\"取前 N 条\"得先让 manager 有可排序的匹配度，那是另一张票。",
           "properties": {
@@ -10190,6 +10272,31 @@
           "title": "Nl2SqlAskRequest",
           "type": "object"
         },
+        "OntologyRecommendRequest": {
+          "description": "反馈文本 → 偏好约束 → 产品推荐（B-L-F F-1/F-2 的只读消费口）。",
+          "properties": {
+            "customer_id": {
+              "default": "",
+              "title": "Customer Id",
+              "type": "string"
+            },
+            "feedback_text": {
+              "default": "",
+              "title": "Feedback Text",
+              "type": "string"
+            },
+            "products": {
+              "items": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "title": "Products",
+              "type": "array"
+            }
+          },
+          "title": "OntologyRecommendRequest",
+          "type": "object"
+        },
         "OntologyValidateCandidate": {
           "properties": {
             "objectTerm": {
@@ -10213,6 +10320,28 @@
             "subjectLabel": {
               "title": "Subjectlabel",
               "type": "string"
+            },
+            "validFrom": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Validfrom"
+            },
+            "validUntil": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Validuntil"
             }
           },
           "required": [
@@ -11457,17 +11586,6 @@
         "ProviderInfo": {
           "description": "服务商信息",
           "properties": {
-            "api_key": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Api Key"
-            },
             "api_key_configured": {
               "default": false,
               "title": "Api Key Configured",
@@ -11891,9 +12009,15 @@
               "title": "Agent Id",
               "type": "string"
             },
+            "mode": {
+              "default": "single",
+              "description": "single（默认）或 cross_entry（M2 跨条目多跳）",
+              "title": "Mode",
+              "type": "string"
+            },
             "neighbors": {
               "default": 1,
-              "description": "同条目邻居窗口",
+              "description": "同条目邻居窗口（single）",
               "maximum": 10.0,
               "minimum": 0.0,
               "title": "Neighbors",
@@ -11901,7 +12025,7 @@
             },
             "sample_n": {
               "default": 10,
-              "description": "采样锚块数",
+              "description": "采样锚块数/最多产出题数",
               "maximum": 200.0,
               "minimum": 1.0,
               "title": "Sample N",
@@ -12460,6 +12584,18 @@
           "title": "ResolveConflictRequest",
           "type": "object"
         },
+        "ResolveMergeReviewRequest": {
+          "description": "M4 合并复核裁决：accepted/rejected 只改队列状态，不改产物内容。",
+          "properties": {
+            "resolution": {
+              "default": "accepted",
+              "title": "Resolution",
+              "type": "string"
+            }
+          },
+          "title": "ResolveMergeReviewRequest",
+          "type": "object"
+        },
         "ResolvePairingRequest": {
           "description": "手机端扫码后换取回连地址的请求（匿名口，只凭一次性 `ref`）",
           "properties": {
@@ -12748,6 +12884,49 @@
             "approved_by"
           ],
           "title": "RsiApproveRequest",
+          "type": "object"
+        },
+        "RsiL3TuningApplyRequest": {
+          "description": "L3 调参人工应用（canaryWindow / 预算字段单字段入账）。",
+          "properties": {
+            "approved_by": {
+              "description": "批准者（人工审批留痕）",
+              "minLength": 1,
+              "title": "Approved By",
+              "type": "string"
+            },
+            "field": {
+              "default": "canaryWindow",
+              "enum": [
+                "canaryWindow",
+                "maxTokensPerGeneration",
+                "maxWallMs",
+                "shadowConcurrency"
+              ],
+              "title": "Field",
+              "type": "string"
+            }
+          },
+          "required": [
+            "approved_by"
+          ],
+          "title": "RsiL3TuningApplyRequest",
+          "type": "object"
+        },
+        "RsiPolicyAdjustmentApproveRequest": {
+          "description": "元层调参人工批准（P3-2：新策略版本入账）",
+          "properties": {
+            "approved_by": {
+              "description": "批准者（人工审批留痕）",
+              "minLength": 1,
+              "title": "Approved By",
+              "type": "string"
+            }
+          },
+          "required": [
+            "approved_by"
+          ],
+          "title": "RsiPolicyAdjustmentApproveRequest",
           "type": "object"
         },
         "RsiRejectRequest": {
@@ -25777,7 +25956,7 @@
       },
       "/api/v1/benchmark/rag-datasets/generate": {
         "post": {
-          "description": "自动出题（锚块=可见知识条目块，gold=`knowledge_id#chunk_index`）。\n\nLLM 通道不可用时如实 503——拒绝伪造题目（simulated 诚实纪律）。\nLLM 调用 N 次为秒级重活，to_thread 隔离不阻塞事件循环。",
+          "description": "自动出题（锚块=可见知识条目块，gold=`knowledge_id#chunk_index`）。\n\nsingle：LLM 通道不可用时如实 503——拒绝伪造题目（simulated 诚实纪律）。\ncross_entry（M2）：确定性模板路径不依赖 LLM，无模型也能出题；LLM 仅作\n可选润色。cross_entry schema 与 RAG eval 数据集不同，save_as_dataset\n显式拒绝（422），不静默写成不可评估的数据集。\nLLM 调用 N 次为秒级重活，to_thread 隔离不阻塞事件循环。",
           "operationId": "rag_datasets_generate_rag_datasets_generate_post",
           "requestBody": {
             "content": {
@@ -33165,7 +33344,7 @@
       },
       "/api/v1/console/chat": {
         "post": {
-          "description": "流式聊天接口（SSE）\n\n`resume_run_id` 只由 `/chat/resume` 端点在服务端填入（不是请求体字段，客户端\n无从伪造）：它让续跑复用台账里的原行，并以**原回合属主**的身份执行。",
+          "description": "流式聊天接口（SSE），实现已迁 console_chat.runConsoleChat。\n\n`resume_run_id` 只由 `/chat/resume` 端点在服务端填入（不是请求体字段，客户端\n无从伪造）：它让续跑复用台账里的原行，并以**原回合属主**的身份执行。",
           "operationId": "post_console_chat_chat_post",
           "parameters": [
             {
@@ -33222,7 +33401,7 @@
       },
       "/api/v1/console/chat/checkpoint": {
         "post": {
-          "description": "消息钩子/检查点：写消息 metadata.checkpoint。\n\n前端在消息操作条设/撤钩子；加载历史时读取 metadata 渲染锚点标记。\n复用 feedback 的双路定位契约。",
+          "description": "消息钩子/检查点：写消息 metadata.checkpoint（实现已迁 console_round_ops）。\n\n前端在消息操作条设/撤钩子；加载历史时读取 metadata 渲染锚点标记。\n复用 feedback 的双路定位契约。",
           "operationId": "set_chat_checkpoint_chat_checkpoint_post",
           "requestBody": {
             "content": {
@@ -33267,7 +33446,7 @@
       },
       "/api/v1/console/chat/feedback": {
         "post": {
-          "description": "点赞/点踩 agent 回复。\n\n持久化到该轮 assistant 消息 metadata（随 session 留存，供质量分析），\n并作用于该轮记忆温度形成质量闭环：like 强化（+10，更易召回）、\ndislike 抑制（-15，加速遗忘）。feedback=None 表示取消已有反馈。\ntimestamp 为所在轮次的定位键（与删除轮次同一套双路定位规则）。",
+          "description": "点赞/点踩 agent 回复（实现已迁 console_feedback.submitChatFeedback）。\n\n持久化到该轮 assistant 消息 metadata（随 session 留存，供质量分析），\n并作用于该轮记忆温度形成质量闭环：like 强化（+10，更易召回）、\ndislike 抑制（-15，加速遗忘）。feedback=None 表示取消已有反馈。\ntimestamp 为所在轮次的定位键（与删除轮次同一套双路定位规则）。",
           "operationId": "post_chat_feedback_chat_feedback_post",
           "requestBody": {
             "content": {
@@ -33312,7 +33491,7 @@
       },
       "/api/v1/console/chat/feedback/stats": {
         "get": {
-          "description": "点赞/点踩统计（按 agent 聚合，供回复质量分析看板）。\n\nB-9 v2（sidecar 索引）：经 repo.get_feedback_aggregate 走会话摘要\nsidecar 索引聚合——计数 O(索引)、明细取索引内最近反馈条目，\n不再逐会话 get_history 全量拉消息正文。响应契约字段不变。",
+          "description": "点赞/点踩统计（按 agent 聚合，供回复质量分析看板；实现已迁 console_reads）。",
           "operationId": "get_feedback_stats_chat_feedback_stats_get",
           "parameters": [
             {
@@ -33371,7 +33550,7 @@
       },
       "/api/v1/console/chat/history": {
         "get": {
-          "description": "获取聊天历史",
+          "description": "获取聊天历史（实现已迁 console_reads）。",
           "operationId": "get_chat_history_chat_history_get",
           "parameters": [
             {
@@ -33417,7 +33596,7 @@
       },
       "/api/v1/console/chat/new": {
         "post": {
-          "description": "创建新会话",
+          "description": "创建新会话（实现已迁 console_session_ops）。",
           "operationId": "post_console_chat_new_chat_new_post",
           "responses": {
             "200": {
@@ -33442,7 +33621,7 @@
       },
       "/api/v1/console/chat/resume": {
         "post": {
-          "description": "人工续跑一条 parked 回合（拍板权限＝该回合属主 + 管理员）。\n\n这里**不另起第二条流式实现**：把行翻回 queued 后委托对应入口的处理协程，并带上\n`resume_run_id` 复用原行。台账与闸口的执行体只有一份（`core/agent_run_ledger`），\n续跑按载荷里的 `entry` 回到它原来那条入口——见下方分支。",
+          "description": "人工续跑一条 parked 回合（实现已迁 console_chat_controls）。",
           "operationId": "post_console_chat_resume_chat_resume_post",
           "parameters": [
             {
@@ -33488,7 +33667,7 @@
       },
       "/api/v1/console/chat/review": {
         "post": {
-          "description": "代码评审受限子会话。\n\n禁工具/禁网（纯文本进出）、独立 rubric、强制 JSON findings\n（P0-P3 优先级 + code_location），解析失败如实返回 raw。",
+          "description": "代码评审受限子会话（实现已迁 console_chat_controls）。",
           "operationId": "post_console_chat_review_chat_review_post",
           "requestBody": {
             "content": {
@@ -33533,7 +33712,7 @@
       },
       "/api/v1/console/chat/rounds": {
         "delete": {
-          "description": "删除一轮对话（user 消息 + 相邻 assistant 回复）。\n\n同时清除该轮对应的记忆并同步存活 agent 的内存会话历史，\n否则 agent 仍会\"记得\"已删除的轮次。前端\"编辑最后一条用户消息\"\n也复用本端点（删旧轮 → 走原发送链路重发 → 管线写入新轮记录与记忆）。",
+          "description": "删除一轮对话（user 消息 + 相邻 assistant 回复），实现已迁 console_round_ops。\n\n同时清除该轮对应的记忆并同步存活 agent 的内存会话历史，\n否则 agent 仍会\"记得\"已删除的轮次。前端\"编辑最后一条用户消息\"\n也复用本端点（删旧轮 → 走原发送链路重发 → 管线写入新轮记录与记忆）。",
           "operationId": "delete_chat_round_chat_rounds_delete",
           "parameters": [
             {
@@ -33773,7 +33952,7 @@
       },
       "/api/v1/console/chat/sessions": {
         "get": {
-          "description": "列出所有会话（按 agent_id 过滤）",
+          "description": "列出所有会话（按 agent_id 过滤；实现已迁 console_reads）。",
           "operationId": "get_chat_sessions_chat_sessions_get",
           "parameters": [
             {
@@ -33820,7 +33999,7 @@
       },
       "/api/v1/console/chat/sessions/archived": {
         "get": {
-          "description": "列出存档会话",
+          "description": "列出存档会话（实现已迁 console_reads）。",
           "operationId": "get_archived_chat_sessions_chat_sessions_archived_get",
           "parameters": [
             {
@@ -33867,7 +34046,7 @@
       },
       "/api/v1/console/chat/sessions/reorder": {
         "post": {
-          "description": "按用户拖拽顺序持久化会话排序。",
+          "description": "按用户拖拽顺序持久化会话排序（实现已迁 console_session_ops）。",
           "operationId": "reorder_chat_sessions_chat_sessions_reorder_post",
           "requestBody": {
             "content": {
@@ -33912,7 +34091,7 @@
       },
       "/api/v1/console/chat/sessions/{session_id}": {
         "delete": {
-          "description": "删除指定会话",
+          "description": "删除指定会话（实现已迁 console_session_ops）。",
           "operationId": "delete_chat_session_chat_sessions__session_id__delete",
           "parameters": [
             {
@@ -33956,7 +34135,7 @@
           ]
         },
         "put": {
-          "description": "重命名指定会话",
+          "description": "重命名指定会话（实现已迁 console_session_ops）。",
           "operationId": "rename_chat_session_chat_sessions__session_id__put",
           "parameters": [
             {
@@ -34012,7 +34191,7 @@
       },
       "/api/v1/console/chat/sessions/{session_id}/archive": {
         "post": {
-          "description": "存档会话（历史列表隐藏，数据保留，可恢复）",
+          "description": "存档会话（历史列表隐藏，数据保留，可恢复；实现已迁 console_session_ops）。",
           "operationId": "archive_chat_session_chat_sessions__session_id__archive_post",
           "parameters": [
             {
@@ -34058,7 +34237,7 @@
       },
       "/api/v1/console/chat/sessions/{session_id}/auto-title": {
         "post": {
-          "description": "会话语义标题自动填充：LLM 概括首轮对话，失败回退首条用户消息截断。\n\n仅当会话仍为默认标题（新对话/新建对话）时应被调用（前端判定）；\n端点为幂等重命名，失败不返回 500（标题生成内部已兜底）。",
+          "description": "会话语义标题自动填充（实现已迁 console_session_ops）。\n\nLLM 概括首轮对话，失败回退首条用户消息截断；失败不返回 500。",
           "operationId": "auto_title_chat_session_chat_sessions__session_id__auto_title_post",
           "parameters": [
             {
@@ -34104,7 +34283,7 @@
       },
       "/api/v1/console/chat/sessions/{session_id}/fork": {
         "post": {
-          "description": "会话分叉：按 until_timestamp 截取历史复制为新会话。\n\n双路定位（timestamp / metadata.client_timestamp）与删除轮次同一套规则；\n分叉出的新会话独立演进，原会话不动。agent 内存历史不注入（由新会话\n首轮对话按正常链路加载 session 历史）。",
+          "description": "会话分叉：按 until_timestamp 截取历史复制为新会话（实现已迁 console_round_ops）。\n\n双路定位（timestamp / metadata.client_timestamp）与删除轮次同一套规则；\n分叉出的新会话独立演进，原会话不动。agent 内存历史不注入（由新会话\n首轮对话按正常链路加载 session 历史）。",
           "operationId": "fork_chat_session_chat_sessions__session_id__fork_post",
           "parameters": [
             {
@@ -34160,7 +34339,7 @@
       },
       "/api/v1/console/chat/sessions/{session_id}/pin": {
         "post": {
-          "description": "置顶/取消置顶会话（补课 2.3）",
+          "description": "置顶/取消置顶会话（补课 2.3；实现已迁 console_session_ops）。",
           "operationId": "pin_chat_session_chat_sessions__session_id__pin_post",
           "parameters": [
             {
@@ -34216,7 +34395,7 @@
       },
       "/api/v1/console/chat/sessions/{session_id}/timeline": {
         "get": {
-          "description": "会话时间线。\n\nSSE 事件的 append-only JSONL 只读重放面：断线重连/审计回放按行取回，\nlimit>0 取最近 N 条。归属校验与 history 端点同规。\noffset：跳过前 N 条（移动端按已缓存条数增量拉取；total 恒为全量条数）。",
+          "description": "会话时间线（实现已迁 console_reads）。\n\nSSE 事件的 append-only JSONL 只读重放面：断线重连/审计回放按行取回，\nlimit>0 取最近 N 条。归属校验与 history 端点同规。\noffset：跳过前 N 条（移动端按已缓存条数增量拉取；total 恒为全量条数）。",
           "operationId": "get_console_session_timeline_chat_sessions__session_id__timeline_get",
           "parameters": [
             {
@@ -34285,7 +34464,7 @@
       },
       "/api/v1/console/chat/sessions/{session_id}/unarchive": {
         "post": {
-          "description": "恢复存档会话为正常会话",
+          "description": "恢复存档会话为正常会话（实现已迁 console_session_ops）。",
           "operationId": "unarchive_chat_session_chat_sessions__session_id__unarchive_post",
           "parameters": [
             {
@@ -34331,7 +34510,7 @@
       },
       "/api/v1/console/chat/steer": {
         "post": {
-          "description": "turn 进行中插话。\n\n消息进会话级 steer 邮箱，agent loop 在工具轮间隙排空并并入下一轮\n采样（不取消、不重启 turn）。TTL 300s 无消费自动丢弃。",
+          "description": "turn 进行中插话（实现已迁 console_chat_controls）。",
           "operationId": "post_console_chat_steer_chat_steer_post",
           "requestBody": {
             "content": {
@@ -34378,7 +34557,7 @@
       },
       "/api/v1/console/chat/stop": {
         "post": {
-          "description": "停止运行中的对话\n\nP0-2 真取消：cancel per-session 注册的 chat asyncio task，取消沿\nawait 点传播中断 LLM/工具执行；SSE 流以 stopped+done 收尾。\n审计 2026-09-11 P0-3：补鉴权 + 会话归属校验（原实现匿名可停任意会话）。\n复核修正：归属校验只拒绝\"已落盘且属他人\"的会话（403）——新会话\n首轮流式期间 session 文件尚未落盘（add_message 轮末才写），此时\nfind_session 返回 None，若照搬 history 的 404 语义会把停止按钮\n打断在最需要取消的场景上；会话不存在时放行旧语义（取消按 session_id\n匹配运行任务，无可取消则 stopped=False）。",
+          "description": "停止运行中的对话（实现已迁 console_chat_controls）。",
           "operationId": "post_console_chat_stop_chat_stop_post",
           "parameters": [
             {
@@ -34781,7 +34960,7 @@
       },
       "/api/v1/console/push/message": {
         "post": {
-          "description": "发送推送消息（广播给所有WebSocket连接）。\n\nBUG AUDIT S-18: 原仅要求登录, 任意用户可向全体连接广播（消息注入）;\n参照本文件 /debug/* 端点收口为仅管理员。",
+          "description": "发送推送消息（广播给所有 WebSocket 连接；实现已迁 console_ws）。",
           "operationId": "post_push_message_push_message_post",
           "requestBody": {
             "content": {
@@ -34828,7 +35007,7 @@
       },
       "/api/v1/console/push/messages": {
         "get": {
-          "description": "获取推送消息（轮询方式）",
+          "description": "获取推送消息（轮询方式；实现已迁 console_ws）。",
           "operationId": "get_push_messages_push_messages_get",
           "parameters": [
             {
@@ -34875,7 +35054,7 @@
       },
       "/api/v1/console/tasks": {
         "get": {
-          "description": "运行中任务快照（B3-3 后台任务面板数据源；P0-2 任务跟踪器）。\n\n返回 per-session 注册的 asyncio 任务（kind/started_at/duration），\n供前端后台任务面板分组展示与取消操作联动 POST /console/chat/stop。\n审计 2026-09-11 P0-3：补鉴权（原实现匿名泄露全部会话任务面）。\n\n`run_ledger` 是**持久台账**的四档计数：进程内快照只看得见\"这个进程还在跑的任务\"，\n而 `AgentRunStore.stats()` 早就算好了 running/queued/parked/terminal 却全仓无人取——\n运维面板因此看不到\"库里还挂着几条待办\"，尤其是重启后那些被收敛成终态的行。\nparked 单列不可折进 terminal：那是\"等人续跑\"，报成\"已结束\"就是把待办说成完成。",
+          "description": "运行中任务快照（实现已迁 console_reads；含持久台账四档计数）。",
           "operationId": "list_console_running_tasks_tasks_get",
           "responses": {
             "200": {
@@ -35597,6 +35776,79 @@
             }
           ],
           "summary": "Get Context Stats",
+          "tags": [
+            "Context API"
+          ]
+        }
+      },
+      "/api/v1/context/workspace": {
+        "get": {
+          "description": "P2-A 只读稳定投影：池条目 → source/confidence/evidenceState/validAt。\n\n只读：不写池、不改淘汰、不替上下文编排做取舍；stable 段供编排消费，\nprovisional 段与 conflicts 供澄清/补证。无已登记池时如实空。",
+          "operationId": "get_workspace_state_workspace_get",
+          "parameters": [
+            {
+              "description": "Agent ID",
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "default": "",
+                "description": "Agent ID",
+                "title": "Agent Id",
+                "type": "string"
+              }
+            },
+            {
+              "description": "会话 ID（空=池当前会话）",
+              "in": "query",
+              "name": "session_id",
+              "required": false,
+              "schema": {
+                "default": "",
+                "description": "会话 ID（空=池当前会话）",
+                "title": "Session Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "query",
+              "name": "limit",
+              "required": false,
+              "schema": {
+                "default": 50,
+                "maximum": 200,
+                "minimum": 1,
+                "title": "Limit",
+                "type": "integer"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Get Workspace State",
           "tags": [
             "Context API"
           ]
@@ -40897,6 +41149,71 @@
           ]
         }
       },
+      "/api/v1/governance/rsi/candidates/weighted": {
+        "get": {
+          "description": "三臂待处理候选的 sourceWeights 加权调度顺序（只选择，不应用）。\n\n数据源＝``GenerationOrchestrator.weightedPendingCandidates``：RSI 参数臂、\neval 文本臂、external 代码臂的 PENDING 候选按最新策略版本权重排优先级与\n配额；``configuredWeights`` 为台账原值，``weights`` 为现存源归一后的\n真实生效值。应用仍走各臂人工批准通道，本读面不改变任何提案状态。",
+          "operationId": "list_weighted_rsi_candidates_rsi_candidates_weighted_get",
+          "parameters": [
+            {
+              "in": "query",
+              "name": "limit",
+              "required": false,
+              "schema": {
+                "default": 50,
+                "maximum": 500,
+                "minimum": 1,
+                "title": "Limit",
+                "type": "integer"
+              }
+            },
+            {
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Agent Id"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "List Weighted Rsi Candidates",
+          "tags": [
+            "Governance API"
+          ]
+        }
+      },
       "/api/v1/governance/rsi/generations": {
         "get": {
           "description": "世代列表（P1-5）：序号/父代/状态/裁决/晋升时间，支持 limit 与 status 过滤。\n\nlimit 截取**最近** N 代（账本自然升序的尾部）；status 非法 422；\n账本空 → 空列表（200），世代管线未装配 → 503。",
@@ -41220,6 +41537,69 @@
           ]
         }
       },
+      "/api/v1/governance/rsi/l3-tuning/apply": {
+        "post": {
+          "description": "把 `/rsi/status.l3_tuning` 的 proposed 项写成新策略版本（人工批准）。\n\n只接受 state=proposed 的字段；越界由 EvolutionPolicy 构造期拒绝（409）；\n回滚=回退上一策略版本。预算字段不接自动档。",
+          "operationId": "apply_rsi_l3_tuning_rsi_l3_tuning_apply_post",
+          "parameters": [
+            {
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Agent Id"
+              }
+            }
+          ],
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RsiL3TuningApplyRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Apply Rsi L3 Tuning",
+          "tags": [
+            "Governance API"
+          ]
+        }
+      },
       "/api/v1/governance/rsi/optimizations/apply": {
         "post": {
           "description": "人工批准并应用最近一轮 RSI 参数优化（R1 闭环咬合的合法路径）。\n\nphase 1（手动档）下 run_iteration 只产出提案不自动应用——phase 语义即\n\"生成优化建议，人工审批\"，本端点就是那道人工审批：经管理员批准后，走与\n自动档**同一份**\"应用 → 前后实测 → 棘轮保留/回滚\"实现落地，并按当前相位\n计入实做次数账。守卫：RSI 未装配 503；观察期/无待批提案/重复应用/债务闸\n409；越界 optimization_id / 轮次 / 缺署名 422；非管理员 403。",
@@ -41278,6 +41658,122 @@
             }
           ],
           "summary": "Apply Rsi Optimizations",
+          "tags": [
+            "Governance API"
+          ]
+        }
+      },
+      "/api/v1/governance/rsi/policy/adjustment": {
+        "get": {
+          "description": "元层调参提议（P3-2）：按世代账本 + 当前策略台账现算，不自动应用。\n\n数据不足/无显著信号时 ``applied=False`` 并点名原因；候选只作提议，\n入账必须走 POST 的人工批准。世代管线未装配 503，账本空也不造数据。",
+          "operationId": "get_rsi_policy_adjustment_rsi_policy_adjustment_get",
+          "parameters": [
+            {
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Agent Id"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Get Rsi Policy Adjustment",
+          "tags": [
+            "Governance API"
+          ]
+        }
+      },
+      "/api/v1/governance/rsi/policy/adjustment/approve": {
+        "post": {
+          "description": "人工批准元层调参：入账新策略版本；无候选/无人批准/版本冲突 409。",
+          "operationId": "approve_rsi_policy_adjustment_rsi_policy_adjustment_approve_post",
+          "parameters": [
+            {
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Agent Id"
+              }
+            }
+          ],
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RsiPolicyAdjustmentApproveRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Approve Rsi Policy Adjustment",
           "tags": [
             "Governance API"
           ]
@@ -51039,6 +51535,81 @@
           ]
         }
       },
+      "/api/v1/knowledge/ontology/conflict-advice": {
+        "get": {
+          "description": "同 (主体, 谓词) 多源冲突的**只读**消解建议（U6）。\n\n事实源 `ontology/conflict_advice.py::adviseConflict`：不写表、不取代事实；\n真正落裁决仍归 `conflict_judge` / 人工处置面。租户取登录态，调用方不能自报。",
+          "operationId": "getConflictAdvice_ontology_conflict_advice_get",
+          "parameters": [
+            {
+              "in": "query",
+              "name": "subject_key",
+              "required": true,
+              "schema": {
+                "minLength": 1,
+                "title": "Subject Key",
+                "type": "string"
+              }
+            },
+            {
+              "in": "query",
+              "name": "predicate_term_id",
+              "required": true,
+              "schema": {
+                "minLength": 1,
+                "title": "Predicate Term Id",
+                "type": "string"
+              }
+            },
+            {
+              "description": "消解策略闭集；缺省按置信/票数自动选择，证据不足升级人工",
+              "in": "query",
+              "name": "strategy",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "消解策略闭集；缺省按置信/票数自动选择，证据不足升级人工",
+                "title": "Strategy"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Getconflictadvice",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
       "/api/v1/knowledge/ontology/conflict-policy/{term_id}": {
         "get": {
           "description": "U3 冲突队列 conflict_policy 声明读数（登录可读）。",
@@ -51087,8 +51658,65 @@
       },
       "/api/v1/knowledge/ontology/cq-matrix": {
         "get": {
-          "description": "CQ 追溯现值读数（登录可读）：元数据照 specs 票面，status 为探针现值。\n\n与 default-off 不同门：能力现值不是服务器配置面（探针只查产品面符号，\n不读任何开关），本体的 CQ 目录对全部登录使用者可见——知识使用者/审计员\n也是票面里的角色。名册与探针在 `neurova/knowledge/ontology/cq_matrix.py`。",
+          "description": "CQ 追溯现值读数（登录可读）：元数据照 specs 票面，status 为探针现值。\n\n与 default-off 不同门：能力现值不是服务器配置面（探针只查产品面符号，\n不读任何开关），本体的 CQ 目录对全部登录使用者可见——知识使用者/审计员\n也是票面里的角色。名册与探针在 `neurova/knowledge/ontology/cq_matrix.py`。\n`with_accuracy=true` 时对规则可推导子集跑独立 oracle；默认关，避免每次\n页面加载都读全局事实库。",
           "operationId": "getCqMatrix_ontology_cq_matrix_get",
+          "parameters": [
+            {
+              "in": "query",
+              "name": "with_accuracy",
+              "required": false,
+              "schema": {
+                "default": false,
+                "title": "With Accuracy",
+                "type": "boolean"
+              }
+            },
+            {
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "default": "default",
+                "title": "Agent Id",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Getcqmatrix",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
+      "/api/v1/knowledge/ontology/cq-matrix/simulated": {
+        "get": {
+          "description": "25-CQ 模拟域矩阵（admin）：临时库跑 fixture，绝不回写生产矩阵。",
+          "operationId": "getSimulatedCqMatrix_ontology_cq_matrix_simulated_get",
           "responses": {
             "200": {
               "content": {
@@ -51104,7 +51732,7 @@
               "HTTPBearer": []
             }
           ],
-          "summary": "Getcqmatrix",
+          "summary": "Getsimulatedcqmatrix",
           "tags": [
             "Knowledge API"
           ]
@@ -52827,6 +53455,65 @@
           ]
         }
       },
+      "/api/v1/knowledge/ontology/inference-ledger": {
+        "get": {
+          "description": "U6/MIE 推理账本只读面（admin）：报告可回放/审计。",
+          "operationId": "getInferenceLedger_ontology_inference_ledger_get",
+          "parameters": [
+            {
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "default": "default",
+                "title": "Agent Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "query",
+              "name": "limit",
+              "required": false,
+              "schema": {
+                "default": 50,
+                "maximum": 200,
+                "minimum": 1,
+                "title": "Limit",
+                "type": "integer"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Getinferenceledger",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
       "/api/v1/knowledge/ontology/iri/{iri}": {
         "get": {
           "description": "稳定 IRI 解析（登录可读）：kbg:<term> 与外部 IRI → 术语行；未知 404。",
@@ -53084,6 +53771,100 @@
           ]
         }
       },
+      "/api/v1/knowledge/ontology/label-codebook/run": {
+        "post": {
+          "description": "O5 候选生成操作化（admin）：本体标签→码本→候选→队列。",
+          "operationId": "runLabelCodebook_ontology_label_codebook_run_post",
+          "parameters": [
+            {
+              "in": "query",
+              "name": "k",
+              "required": false,
+              "schema": {
+                "default": 8,
+                "maximum": 32,
+                "minimum": 2,
+                "title": "K",
+                "type": "integer"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Runlabelcodebook",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
+      "/api/v1/knowledge/ontology/masked-reasoning": {
+        "post": {
+          "description": "MIE-P1 shadow 读面（admin）：在真实事实上跑掩码补全，只读返回报告。\n\n手动触发、不接聊天主链、不改回答；`maskAndComplete` 只走 FactExclusion\n读侧排除，报告里的 `readonly.written` 必须为 false。样本先截 limit 再按\nratio 选掩码，避免全库重算。\n\nU6 接线：`attribute`（默认开）对首个掩码 case 或显式 goal 跑\n`necessaryPremises` 反事实归因；`iterate_goals` 非空时跑\n`iterateInference` 确定性迭代；`record_ledger=true` 才把报告落\n`inference_ledger`（只追加报告，不改事实）。",
+          "operationId": "runMaskedReasoningShadow_ontology_masked_reasoning_post",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MaskedReasoningRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Runmaskedreasoningshadow",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
       "/api/v1/knowledge/ontology/namespaces": {
         "get": {
           "description": "G4：可用 IRI 命名空间注册表（前缀 → 基座）——术语表单下拉与领域包导入的\n选项源；空 namespace 语义（缺省 kbg:）由前端固定项表达，不进注册表。",
@@ -53259,6 +54040,180 @@
           ]
         }
       },
+      "/api/v1/knowledge/ontology/prototype-candidates": {
+        "get": {
+          "description": "O5 候选队列读数（admin）：auto_promoted/pending/approved/rejected。",
+          "operationId": "listPrototypeCandidates_ontology_prototype_candidates_get",
+          "parameters": [
+            {
+              "in": "query",
+              "name": "status",
+              "required": false,
+              "schema": {
+                "default": "",
+                "title": "Status",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Listprototypecandidates",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
+      "/api/v1/knowledge/ontology/prototype-candidates/{candidate_id}/approve": {
+        "post": {
+          "description": "显式审批候选 → 写 ontology 术语（admin）。",
+          "operationId": "approvePrototypeCandidate_ontology_prototype_candidates__candidate_id__approve_post",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "candidate_id",
+              "required": true,
+              "schema": {
+                "title": "Candidate Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "query",
+              "name": "kind",
+              "required": false,
+              "schema": {
+                "default": "concept",
+                "title": "Kind",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Approveprototypecandidate",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
+      "/api/v1/knowledge/ontology/prototype-candidates/{candidate_id}/reject": {
+        "post": {
+          "description": "显式拒绝候选：只改队列，不写 ontology（admin）。",
+          "operationId": "rejectPrototypeCandidate_ontology_prototype_candidates__candidate_id__reject_post",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "candidate_id",
+              "required": true,
+              "schema": {
+                "title": "Candidate Id",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Rejectprototypecandidate",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
+      "/api/v1/knowledge/ontology/prototype-usage": {
+        "get": {
+          "description": "O5 已批准原型引用面（admin）：主体类型/谓词/客体/规则头计数。",
+          "operationId": "getPrototypeUsage_ontology_prototype_usage_get",
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Getprototypeusage",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
       "/api/v1/knowledge/ontology/prove": {
         "post": {
           "description": "反向链定理证明（U12）：从目标三元组反向搜索证明树。严格只读——\n不写表、不产生派生事实；missing 如实记录 unproven/cycle/depth。",
@@ -53421,6 +54376,51 @@
             }
           ],
           "summary": "Getknowledgereadiness",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
+      "/api/v1/knowledge/ontology/recommend": {
+        "post": {
+          "description": "从客户反馈文本抽取偏好约束，按约束推理给产品推荐（确定性、零 ML）。\n\n事实源：`preference_extractor.extractPreferences`（反馈→Constraint）与\n`recommender.OntologyRecommender`（硬过滤→软排序→理由）。无写路径。",
+          "operationId": "recommendFromFeedback_ontology_recommend_post",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OntologyRecommendRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Recommendfromfeedback",
           "tags": [
             "Knowledge API"
           ]
@@ -54883,6 +55883,55 @@
           ]
         }
       },
+      "/api/v1/knowledge/ontology/temporal-relations": {
+        "get": {
+          "description": "时效事实两两 Allen 关系（U4，只读）。\n\n事实源 `ontology/temporal_algebra.py::relationsForFacts`（13 关系闭集）；\n端点只做取行 + 租户过滤，不生成派生事实。端点缺失有效期的配对不产出结果。",
+          "operationId": "listTemporalRelations_ontology_temporal_relations_get",
+          "parameters": [
+            {
+              "description": "逗号分隔的事实 id（2..50 条）",
+              "in": "query",
+              "name": "fact_ids",
+              "required": true,
+              "schema": {
+                "description": "逗号分隔的事实 id（2..50 条）",
+                "minLength": 1,
+                "title": "Fact Ids",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Listtemporalrelations",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
       "/api/v1/knowledge/ontology/terms": {
         "get": {
           "description": "术语列表（B12 L6）：cursor 键集分页 + fields 投影（缺省全字段兼容旧读数）。",
@@ -55333,6 +56382,218 @@
             }
           ],
           "summary": "Simulate Webhook Push",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
+      "/api/v1/knowledge/outcome/prediction-report": {
+        "get": {
+          "description": "O3 生产只读预测评测（admin）：AUC/AP/ECE + 按源分组，不写决策。",
+          "operationId": "getOutcomePredictionReport_outcome_prediction_report_get",
+          "parameters": [
+            {
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "default": "default",
+                "title": "Agent Id",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Getoutcomepredictionreport",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
+      "/api/v1/knowledge/outcome/review-candidates": {
+        "get": {
+          "description": "低接地事实复核候选（只读）：failure 全列；unevidenced 且低分也列。\n\n不写状态、不自动退休；供运营/校准台按来源与分数处理。",
+          "operationId": "getOutcomeReviewCandidates_outcome_review_candidates_get",
+          "parameters": [
+            {
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "default": "default",
+                "title": "Agent Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "query",
+              "name": "limit",
+              "required": false,
+              "schema": {
+                "default": 50,
+                "maximum": 200,
+                "minimum": 1,
+                "title": "Limit",
+                "type": "integer"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Getoutcomereviewcandidates",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
+      "/api/v1/knowledge/outcome/source-calibration": {
+        "get": {
+          "description": "M5 每源校准影子读面（admin）：真实采纳结果 → 校准前后 ECE + 自动判定。\n\n只读：不接融合层、不改各源分数；`decision` 只给出 shadow/on 建议，\n样本不足或 ECE 不达标一律保持 shadow。",
+          "operationId": "getSourceCalibrationReport_outcome_source_calibration_get",
+          "parameters": [
+            {
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "default": "default",
+                "title": "Agent Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "query",
+              "name": "bins",
+              "required": false,
+              "schema": {
+                "default": 5,
+                "maximum": 20,
+                "minimum": 2,
+                "title": "Bins",
+                "type": "integer"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Getsourcecalibrationreport",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
+      "/api/v1/knowledge/outcome/source-trust": {
+        "get": {
+          "description": "O4 源信任读面（admin）：同源采纳历史 → trust；样本<5 不出现。\n\n只读：不写画像、不改裁决；供运营查看冲突裁决实际会用的源信任。",
+          "operationId": "getSourceTrustReport_outcome_source_trust_get",
+          "parameters": [
+            {
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "default": "default",
+                "title": "Agent Id",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Getsourcetrustreport",
           "tags": [
             "Knowledge API"
           ]
@@ -59389,6 +60650,74 @@
             }
           ],
           "summary": "Update Memory Settings",
+          "tags": [
+            "Memory Settings API"
+          ]
+        }
+      },
+      "/api/v1/memory-settings/settings/discipline": {
+        "get": {
+          "description": "记忆重纪律灰度读数（仅管理员）：门控状态 + 进程内计数。\n\n`NEUROVA_MEMORY_DISCIPLINE` 默认 off；翻默认是产品决策，先在本读面看\ncandidate/promoted/superseded 再拍板（复用 `disciplineCounters` 单源）。",
+          "operationId": "get_memory_discipline_settings_discipline_get",
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Get Memory Discipline",
+          "tags": [
+            "Memory Settings API"
+          ]
+        },
+        "put": {
+          "description": "运行期切换记忆重纪律（仅管理员）：进程内生效，重启回落 env 初值。",
+          "operationId": "set_memory_discipline_settings_discipline_put",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DisciplineToggleRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Set Memory Discipline",
           "tags": [
             "Memory Settings API"
           ]
@@ -65022,6 +66351,190 @@
             }
           ],
           "summary": "Get Metacognition Lessons",
+          "tags": [
+            "Metacognition API"
+          ]
+        }
+      },
+      "/api/v1/metacognition/{agent_id}/metacognition/predictions": {
+        "get": {
+          "description": "PHL-P0 预测账读面（admin，只读）：AUC/Brier/ECE 与样本计数。\n\n`head` 只接受三个预测头；`limit` 限制参与统计的预测条数（按文件顺序），\n结果只读，不改预测/结果，也不影响工具执行。",
+          "operationId": "getPredictionReport__agent_id__metacognition_predictions_get",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "agent_id",
+              "required": true,
+              "schema": {
+                "title": "Agent Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "query",
+              "name": "head",
+              "required": false,
+              "schema": {
+                "default": "toolOutcome",
+                "title": "Head",
+                "type": "string"
+              }
+            },
+            {
+              "in": "query",
+              "name": "limit",
+              "required": false,
+              "schema": {
+                "default": 500,
+                "maximum": 2000,
+                "minimum": 1,
+                "title": "Limit",
+                "type": "integer"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Getpredictionreport",
+          "tags": [
+            "Metacognition API"
+          ]
+        }
+      },
+      "/api/v1/metacognition/{agent_id}/metacognition/predictions/journal": {
+        "get": {
+          "description": "PHL-P0 真工具账本时序回放（admin，只读）：AUC/Brier/ECE。\n\n每条只用此前历史预测下一条，样本不足回落全局工具历史；工具账本无\nagent 列，本读面是全局口径，`agent_id` 仅保持路由形态一致。",
+          "operationId": "getJournalPredictionReplay__agent_id__metacognition_predictions_journal_get",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "agent_id",
+              "required": true,
+              "schema": {
+                "title": "Agent Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "query",
+              "name": "limit",
+              "required": false,
+              "schema": {
+                "default": 500,
+                "maximum": 2000,
+                "minimum": 1,
+                "title": "Limit",
+                "type": "integer"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Getjournalpredictionreplay",
+          "tags": [
+            "Metacognition API"
+          ]
+        }
+      },
+      "/api/v1/metacognition/{agent_id}/metacognition/predictions/selftrace": {
+        "get": {
+          "description": "PHL-P0 selfPerf 真运行账本回放（admin，只读）：AUC/Brier/ECE。\n\n每条只用此前 completed/failed 预测下一条；cancelled/running 不入样本。\nagent_runs 无租户/agent 过滤时是全局口径，`agent_id` 仅保持路由形态一致。",
+          "operationId": "getSelfPerfReplay__agent_id__metacognition_predictions_selftrace_get",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "agent_id",
+              "required": true,
+              "schema": {
+                "title": "Agent Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "query",
+              "name": "limit",
+              "required": false,
+              "schema": {
+                "default": 500,
+                "maximum": 2000,
+                "minimum": 1,
+                "title": "Limit",
+                "type": "integer"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Getselfperfreplay",
           "tags": [
             "Metacognition API"
           ]
@@ -74747,6 +76260,61 @@
           ]
         }
       },
+      "/api/v1/providers/{provider_id}/models/{model}/schema": {
+        "get": {
+          "description": "模型 schema 读面（能力 / 上下文 / 参数规则）。\n\n事实源是 `llm/model_runtime/schema.py::get_model_schema`：能力取自三层既有\n目录（显式元数据 > 预埋 preset > 名称启发式），限额取自 model_limits，\n参数规则由 ModelSchema 统一给出——端点不另算一份。N-05 的生产消费方。",
+          "operationId": "get_provider_model_schema__provider_id__models__model__schema_get",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "provider_id",
+              "required": true,
+              "schema": {
+                "title": "Provider Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "path",
+              "name": "model",
+              "required": true,
+              "schema": {
+                "title": "Model",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Get Provider Model Schema",
+          "tags": [
+            "Provider API"
+          ]
+        }
+      },
       "/api/v1/quality/metrics": {
         "get": {
           "description": "会话质量 + token 归因读数；没有分母的率返回 None，不伪造 0。\n\ntenant_id 三态：不传＝全部租户；传租户串＝只算该租户；传空串＝只算\n无租户段行（历史/未接线入口）。",
@@ -80988,6 +82556,176 @@
             }
           ],
           "summary": "Get Dream Insight",
+          "tags": [
+            "Sleep API"
+          ]
+        }
+      },
+      "/api/v1/sleep/{agent_id}/merge-reviews": {
+        "get": {
+          "description": "M4 高方差合并复核队列（只读；未决产物不自动归档）。",
+          "operationId": "get_merge_reviews__agent_id__merge_reviews_get",
+          "parameters": [
+            {
+              "description": "Agent ID",
+              "in": "path",
+              "name": "agent_id",
+              "required": true,
+              "schema": {
+                "description": "Agent ID",
+                "title": "Agent Id",
+                "type": "string"
+              }
+            },
+            {
+              "description": "pending/resolved/空",
+              "in": "query",
+              "name": "status",
+              "required": false,
+              "schema": {
+                "default": "pending",
+                "description": "pending/resolved/空",
+                "title": "Status",
+                "type": "string"
+              }
+            },
+            {
+              "in": "query",
+              "name": "limit",
+              "required": false,
+              "schema": {
+                "default": 50,
+                "maximum": 200,
+                "minimum": 1,
+                "title": "Limit",
+                "type": "integer"
+              }
+            },
+            {
+              "in": "query",
+              "name": "offset",
+              "required": false,
+              "schema": {
+                "default": 0,
+                "minimum": 0,
+                "title": "Offset",
+                "type": "integer"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "items": {
+                      "additionalProperties": true,
+                      "type": "object"
+                    },
+                    "title": "Response Get Merge Reviews Api V1 Sleep  Agent Id  Merge Reviews Get",
+                    "type": "array"
+                  }
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Get Merge Reviews",
+          "tags": [
+            "Sleep API"
+          ]
+        }
+      },
+      "/api/v1/sleep/{agent_id}/merge-reviews/{review_id}/resolve": {
+        "post": {
+          "description": "M4 人工复核裁决：resolved 后产物才回常规归档/巩固判据。",
+          "operationId": "resolve_merge_review__agent_id__merge_reviews__review_id__resolve_post",
+          "parameters": [
+            {
+              "description": "Agent ID",
+              "in": "path",
+              "name": "agent_id",
+              "required": true,
+              "schema": {
+                "description": "Agent ID",
+                "title": "Agent Id",
+                "type": "string"
+              }
+            },
+            {
+              "description": "复核ID",
+              "in": "path",
+              "name": "review_id",
+              "required": true,
+              "schema": {
+                "description": "复核ID",
+                "title": "Review Id",
+                "type": "string"
+              }
+            }
+          ],
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ResolveMergeReviewRequest"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Body"
+                }
+              }
+            }
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "additionalProperties": true,
+                    "title": "Response Resolve Merge Review Api V1 Sleep  Agent Id  Merge Reviews  Review Id  Resolve Post",
+                    "type": "object"
+                  }
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Resolve Merge Review",
           "tags": [
             "Sleep API"
           ]

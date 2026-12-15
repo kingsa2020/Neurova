@@ -511,6 +511,25 @@ class MemoryStorageMixin:
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_mem_temperature ON memories(temperature)"
             )
+            # T2 溯源接线（2026-12-15）：DDL 与 `memory/scripts/init_db.py` 同构。
+            # 只回答"从哪来、改写过什么"：普通写入 original_content=NULL（不拿
+            # 存储换一个读不出来的字段），正文改写才存改写前原文。
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS memory_provenance (
+                    id TEXT PRIMARY KEY,
+                    memory_id TEXT NOT NULL,
+                    origin TEXT NOT NULL,
+                    original_content TEXT,
+                    transformations TEXT,
+                    creation_context TEXT,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    created_by TEXT,
+                    FOREIGN KEY (memory_id) REFERENCES memories(id) ON DELETE CASCADE
+                )
+            """)
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_provenance_memory ON memory_provenance(memory_id)"
+            )
             applyMigrations(conn, MEMORY_BODY_DOMAIN)
             conn.commit()
             # 联想线索存储与 `memories` 共用这一条常驻连接（同库同锁；
@@ -1442,6 +1461,111 @@ class MemoryStorageMixin:
                 logger.error("Persist memory retry failed (id=%s): %s", mem.id, e2)
                 if strict:
                     raise OSError("Question queue persistence failed") from e2
+
+    # ── T2 溯源读写（2026-12-15）：来源与改写前原文的唯一写点/读点 ──
+
+    def _recordProvenance(
+        self, mem, *, transformations=None, originalContent=None
+    ) -> bool:
+        """落一条溯源行（fail-soft：溯源失败不阻断记忆写入）。
+
+        口径：普通 `remember` 不存 `original_content`（NULL）；只有正文改写
+        （`_applyContentChange`）存改写前原文并标 `content_update`。
+        `creation_context` 固定落作用域三键，读侧据此对跨作用域同 id 行 fail-closed。
+        """
+        conn = getattr(self, "_persist_conn", None)
+        lock = getattr(self, "_persist_db_lock", None)
+        if conn is None or lock is None:
+            return False
+        import uuid as _uuid
+
+        origin = getattr(mem, "origin", None)
+        context = {
+            "agent_id": str(getattr(mem, "agent_id", "") or ""),
+            "neuser_id": str(getattr(mem, "neuser_id", "") or ""),
+            "user_id": str(getattr(mem, "user_id", "") or ""),
+        }
+        try:
+            with lock:
+                conn.execute(
+                    "INSERT INTO memory_provenance "
+                    "(id, memory_id, origin, original_content, transformations, "
+                    "creation_context, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        _uuid.uuid4().hex,
+                        str(getattr(mem, "id", "") or ""),
+                        str(getattr(origin, "value", origin) or "agent"),
+                        originalContent,
+                        transformations,
+                        json.dumps(context, ensure_ascii=False),
+                        context["user_id"],
+                    ),
+                )
+                conn.commit()
+            return True
+        except Exception as e:  # noqa: BLE001 - 溯源是旁路，不阻断记忆写入
+            logger.warning(
+                "记忆溯源写入失败（不阻断写入）: id=%s: %s", getattr(mem, "id", ""), e
+            )
+            return False
+
+    def provenanceRecordsFor(self, row, *, limit: int = 20) -> List[Dict[str, Any]]:
+        """读一条记忆的溯源记录（新→旧，上限 `limit`）。
+
+        作用域三键（agent/neuser/user）取自记录写入时的 `creation_context`；
+        与当前行不一致或缺失的条目一律丢弃——M-25 允许自定义 id 跨作用域重号，
+        只按 memory_id 读会把别的作用域的来源混进来。
+        """
+        conn = getattr(self, "_persist_conn", None)
+        lock = getattr(self, "_persist_db_lock", None)
+        if conn is None or lock is None or not isinstance(row, dict):
+            return []
+        memory_id = str(row.get("id") or "")
+        if not memory_id:
+            return []
+        expected = (
+            str(row.get("agent_id") or ""),
+            str(row.get("neuser_id") or ""),
+            str(row.get("user_id") or ""),
+        )
+        try:
+            with lock:
+                cursor = conn.execute(
+                    "SELECT id, origin, original_content, transformations, "
+                    "creation_context, created_by, created_at "
+                    "FROM memory_provenance WHERE memory_id = ? "
+                    "ORDER BY created_at DESC, rowid DESC LIMIT ?",
+                    (memory_id, max(1, int(limit))),
+                )
+                rows = cursor.fetchall()
+        except Exception as e:  # noqa: BLE001 - 读失败按无溯源处理
+            logger.warning("记忆溯源读取失败: id=%s: %s", memory_id, e)
+            return []
+        records: List[Dict[str, Any]] = []
+        for item in rows:
+            rawContext = item[4] or ""
+            try:
+                context = json.loads(rawContext)
+            except (TypeError, ValueError):
+                context = {}
+            if (
+                str(context.get("agent_id") or ""),
+                str(context.get("neuser_id") or ""),
+                str(context.get("user_id") or ""),
+            ) != expected:
+                continue
+            records.append(
+                {
+                    "id": str(item[0] or ""),
+                    "origin": str(item[1] or ""),
+                    "original_content": item[2],
+                    "transformations": item[3],
+                    "creation_context": rawContext,
+                    "created_by": str(item[5] or ""),
+                    "created_at": str(item[6] or ""),
+                }
+            )
+        return records
 
     def _delete_persisted_memory(self, memory_id: str, owner=None):
         """从 SQLite 删除持久化记忆
