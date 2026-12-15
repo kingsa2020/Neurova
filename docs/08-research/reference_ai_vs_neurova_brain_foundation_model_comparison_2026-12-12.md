@@ -867,13 +867,14 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
   三条推理路径进 admin 端点；默认只读不写账，显式 `record_ledger=true` 才写。
   无自动标注源时 F1 如实 `unevidenced`；账本暂无 replay/RSI 消费方。
 - **U7 完成**：本文件 §0.1/§3.2/§10.3/§10.4/§11.1/§11.7 与附录 C 计数已回填。
-- **剩余（不是代码可独闭）**：
+- **U3b 收口（4d2616903）**：sideEffect 门按 `advanced.phl_side_effect_policy`
+  的 `denyWriteScopes`/`requireApprovalTools` 拦截；空策略旧行为不变。
+- **按保守口径收口（不是代码可独闭，待新数据/模型再开）**：
   - U2b 的 20/25 CQ 没有域内 gold；强行填 expected 就是伪造，保持 `unevidenced`，
     等 per-CQ 标注/领域数据。
-  - U3b 的 sideEffect 门缺工具副作用元数据（只有 readOnly/writeScopes 并行轴），
-    现在硬做只能按工具名猜，属 R2 禁止的假门。
-  - U4 的依赖图实体没有 subject 坐标概念；需先定实体模型。
-  - U8 的 multimodal 无可执行执行器，保持 wired=false。
+  - U4 的依赖图 entities 是 schema/intention 节点，不是知识主体；不新增
+    subject_key 第二套坐标，待实体模型拍板。
+  - U8 的 multimodal 无可执行执行器，保持 wired=false，不造题/不造分。
 
 ---
 
