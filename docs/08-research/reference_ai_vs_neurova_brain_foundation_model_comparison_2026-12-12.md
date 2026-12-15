@@ -917,6 +917,15 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
 | **V15 O2-DEPGRAPH** | P2 | `dependency_graph` 是 schema/intention 节点，无 subject_key；已写边界不私加 | 若要做：先定实体-知识主体映射，再迁移+消费方；否则维持边界 | `dependency_graph.py`、`source_entity_adapter.py` | 需实体模型拍板 |
 | **V16 MM-EXEC** | P2 | `suite_eval` 只有文本 `answerFn`；multimodal 0/wired=false | 有执行器才注册题；分数可复现；无执行器保持 0 | `suite_eval.py`、视觉/音频执行器 | 需模型/fixture/预算 |
 
+**2026-12-15 无人值守批进度**：
+- V5 部分完成（dcaee37c3）：failure 头（error_class 众数，稀疏 unevidenced）已落；
+  intent 头仍无结构化数据源。
+- V10 完成（09d86c93f）：O3 生产只读 AUC/AP/ECE + 按源读面，admin 端点。
+- V11 完成（04101c22f）：O4 近平局按 conflictKind 消费 latency/granularity，
+  未登记粒度仍 manual。
+- V14 部分完成（e9b7a7016）：账本 admin 读面已落；replay/RSI 消费未做。
+- 其余 V1/V2/V3/V4/V6/V7/V8/V9/V12/V13/V15/V16 仍按原表待做。
+
 ---
 
 ## 11. 评审回修台账（2026-12-12）
