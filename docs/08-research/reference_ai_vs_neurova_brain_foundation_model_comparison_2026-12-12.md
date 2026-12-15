@@ -959,7 +959,7 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
   反事实报告的必要前提，报 stable/drifted/skipped 与漂移原因；
   admin `POST /ontology/inference-ledger/replay` 可回放并可选按 goal
   提交人工标注算 P/R/F1。只读、不追加报告；聊天主链明确不接（离线 shadow）。
-- V6 部分完成（待提交）：shadow 也真实求值 missing/sideEffect/失败率门，
+- V6 部分完成（67cddf83c）：shadow 也真实求值 missing/sideEffect/失败率门，
   `NEUROVA_PHL_DECISION_LEDGER=on` 时把 would_interrupt/actual interrupt
   写既有 `ontology_decisions`（category=`phl_gate`，默认关）；预测账 Replay
   已有。SurpriseRouter/RSI/Learned Trace Predictor 仍未落。
