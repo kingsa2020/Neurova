@@ -7595,6 +7595,35 @@
           "title": "InductionLogItem",
           "type": "object"
         },
+        "InferenceReplayRequest": {
+          "description": "反事实报告回放：按当前事实重算必要前提，只读。",
+          "properties": {
+            "agent_id": {
+              "default": "default",
+              "title": "Agent Id",
+              "type": "string"
+            },
+            "annotated": {
+              "additionalProperties": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "title": "Annotated",
+              "type": "object"
+            },
+            "limit": {
+              "default": 20,
+              "maximum": 200.0,
+              "minimum": 1.0,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          "title": "InferenceReplayRequest",
+          "type": "object"
+        },
         "InitialLoadRequest": {
           "description": "初始批量装载请求（P2-4）：dry_run 缺省 true（先预检后装载）。",
           "properties": {
@@ -35854,6 +35883,67 @@
           ]
         }
       },
+      "/api/v1/context/workspace/conflicts": {
+        "get": {
+          "description": "P2-A 工作区冲突台账（只读）：同键异内容的检测历史，不存原文。",
+          "operationId": "get_workspace_conflicts_workspace_conflicts_get",
+          "parameters": [
+            {
+              "description": "会话 ID（空=全部）",
+              "in": "query",
+              "name": "session_id",
+              "required": false,
+              "schema": {
+                "default": "",
+                "description": "会话 ID（空=全部）",
+                "title": "Session Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "query",
+              "name": "limit",
+              "required": false,
+              "schema": {
+                "default": 100,
+                "maximum": 500,
+                "minimum": 1,
+                "title": "Limit",
+                "type": "integer"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Get Workspace Conflicts",
+          "tags": [
+            "Context API"
+          ]
+        }
+      },
       "/api/v1/context/{context_id}/compress": {
         "post": {
           "description": "压缩上下文（P2-1 实装：保留最近段落在目标 token 预算内，淘汰最旧段；\n压缩结果写回登记，后续 preview 读到的是压缩后版本）",
@@ -53509,6 +53599,51 @@
             }
           ],
           "summary": "Getinferenceledger",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
+      "/api/v1/knowledge/ontology/inference-ledger/replay": {
+        "post": {
+          "description": "V14 账本回放（admin）：重算反事实报告并报稳定/漂移。",
+          "operationId": "replayInferenceLedger_ontology_inference_ledger_replay_post",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InferenceReplayRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Replayinferenceledger",
           "tags": [
             "Knowledge API"
           ]

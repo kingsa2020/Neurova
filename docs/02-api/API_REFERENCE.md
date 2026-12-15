@@ -457,7 +457,7 @@
 > 守卫 `tests/unit/api/test_authSurfaceFreshness.py` 逐字比对，漂移即红。
 > 口径：只认**路由依赖图**里的身份/角色门；在 handler 体内自验 token 的那一类**未覆盖**，要确认它只能真打请求。404/405 不算门。
 
-**汇总**：路由 1073 条（含方法展开）——需认证 **1052**、公开 **21**。
+**汇总**：路由 1082 条（含方法展开）——需认证 **1061**、公开 **21**。
 
 | 模块前缀 | 路由 | 需认证 | 公开 |
 |----------|------|--------|------|
@@ -483,7 +483,7 @@
 | `computer` | 33 | 33 | 0 |
 | `computers` | 12 | 11 | 1 |
 | `console` | 25 | 25 | 0 |
-| `context` | 11 | 11 | 0 |
+| `context` | 13 | 13 | 0 |
 | `cost-rollup` | 8 | 8 | 0 |
 | `diagnostics` | 1 | 1 | 0 |
 | `enhanced-memory-search` | 11 | 11 | 0 |
@@ -510,9 +510,9 @@
 | `media` | 15 | 15 | 0 |
 | `memory` | 72 | 72 | 0 |
 | `memory-enhancement` | 6 | 6 | 0 |
-| `memory-settings` | 9 | 9 | 0 |
+| `memory-settings` | 11 | 11 | 0 |
 | `memory-share-groups` | 11 | 11 | 0 |
-| `metacognition` | 7 | 7 | 0 |
+| `metacognition` | 10 | 10 | 0 |
 | `mobile` | 5 | 5 | 0 |
 | `models` | 15 | 15 | 0 |
 | `monitor` | 5 | 5 | 0 |
@@ -536,7 +536,7 @@
 | `skill-pool` | 37 | 37 | 0 |
 | `skill-versions` | 8 | 8 | 0 |
 | `skills` | 8 | 8 | 0 |
-| `sleep` | 15 | 15 | 0 |
+| `sleep` | 17 | 17 | 0 |
 | `stats` | 9 | 9 | 0 |
 | `studio` | 21 | 21 | 0 |
 | `swarm-queue` | 8 | 8 | 0 |
