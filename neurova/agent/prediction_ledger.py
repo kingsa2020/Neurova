@@ -374,6 +374,116 @@ def evaluatePredictionRows(
     return report
 
 
+#: P3 结构化 surprise 分类闭集（设计 §5.2：tool/factual/temporal/causal/intent/cost）。
+SURPRISE_CATEGORIES = ("tool", "factual", "temporal", "causal", "intent", "cost")
+#: 预测概率与实际 0/1 相差超过一半才记方向性错位。
+SURPRISE_ERROR_THRESHOLD = 0.5
+_MISSING_MARKERS = ("missing", "required", "缺少", "缺失", "参数")
+
+
+def surpriseProfile(
+    rows: Sequence[Mapping[str, Any]], *, limit: int = 500
+) -> Dict[str, Any]:
+    """结算账 → 结构化 surprise 分类（只读，不自动改策略）。
+
+    SurpriseRouter 的数据面：只在有观测的类别计数，其余类别如实
+    `unevidenced`。
+    - tool：toolOutcome 方向错位 + failure 预测类与真实 error 不匹配；
+    - intent：missingInfo 预测缺失但成功（over-ask）、预测齐全但失败报缺参
+      （under-ask）。
+    """
+    predictions = {
+        str(row.get("predictionId") or ""): row
+        for row in rows if row.get("kind") == "prediction"
+    }
+    pairs: List[tuple] = []
+    for outcome in rows:
+        if outcome.get("kind") != "outcome" or outcome.get("skipped"):
+            continue
+        prediction = predictions.get(str(outcome.get("predictionId") or ""))
+        if prediction is not None:
+            pairs.append((prediction, outcome))
+    pairs = pairs[:max(1, int(limit))]
+
+    toolCounts = {
+        "outcomeSamples": 0, "outcomeSurprises": 0,
+        "failureSamples": 0, "failureSurprises": 0,
+    }
+    intentCounts = {"overAsk": 0, "underAsk": 0, "samples": 0}
+    for prediction, outcome in pairs:
+        heads = prediction.get("heads") or {}
+        actual = 1.0 if outcome.get("success") else 0.0
+        errorText = str(outcome.get("error") or "").strip().lower()
+
+        outcomeHead = heads.get("toolOutcome") or {}
+        probability = outcomeHead.get("successProbability")
+        if probability is not None:
+            toolCounts["outcomeSamples"] += 1
+            if abs(float(probability) - actual) > SURPRISE_ERROR_THRESHOLD:
+                toolCounts["outcomeSurprises"] += 1
+
+        failureHead = heads.get("failure") or {}
+        likelyClass = str(failureHead.get("likelyClass") or "").strip().lower()
+        if actual == 0.0 and likelyClass and likelyClass != "unknown":
+            toolCounts["failureSamples"] += 1
+            if likelyClass not in errorText:
+                toolCounts["failureSurprises"] += 1
+
+        missingHead = heads.get("missingInfo") or {}
+        missingState = str(missingHead.get("state") or "")
+        if missingState in ("missing", "complete"):
+            intentCounts["samples"] += 1
+            if missingState == "missing" and actual == 1.0:
+                intentCounts["overAsk"] += 1
+            elif (
+                missingState == "complete"
+                and actual == 0.0
+                and any(marker in errorText for marker in _MISSING_MARKERS)
+            ):
+                intentCounts["underAsk"] += 1
+
+    categories: Dict[str, Dict[str, Any]] = {}
+    toolSamples = toolCounts["outcomeSamples"] + toolCounts["failureSamples"]
+    toolSurprises = toolCounts["outcomeSurprises"] + toolCounts["failureSurprises"]
+    if toolSamples:
+        categories["tool"] = {
+            "state": "measured",
+            **toolCounts,
+            "samples": toolSamples,
+            "surprises": toolSurprises,
+            "rate": round(toolSurprises / toolSamples, 4),
+        }
+    else:
+        categories["tool"] = {
+            "state": "unevidenced",
+            "reason": "no_settled_tool_prediction",
+        }
+    if intentCounts["samples"]:
+        intentSurprises = intentCounts["overAsk"] + intentCounts["underAsk"]
+        categories["intent"] = {
+            "state": "measured",
+            **intentCounts,
+            "surprises": intentSurprises,
+            "rate": round(intentSurprises / intentCounts["samples"], 4),
+        }
+    else:
+        categories["intent"] = {
+            "state": "unevidenced",
+            "reason": "no_settled_missing_info",
+        }
+    for category in ("factual", "temporal", "causal", "cost"):
+        categories[category] = {
+            "state": "unevidenced",
+            "reason": "no_observed_head",
+        }
+    return {
+        "pairCount": len(pairs),
+        "categories": categories,
+        "basis": "settled_prediction_ledger",
+        "readonly": True,
+    }
+
+
 def replayJournalPredictions(
     history: Sequence[Mapping[str, Any]], *, limit: int = 2000
 ) -> Dict[str, Any]:

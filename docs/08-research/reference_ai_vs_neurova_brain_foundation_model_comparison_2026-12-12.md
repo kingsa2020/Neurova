@@ -910,7 +910,7 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
 | **V3 M1-OBS** | P1 | M1 默认 on 依据模拟 15 批/14 天；真实观察仍 0；S2 仅进程 env，S3 金丝雀未启用 | 真实 3 批/≥14 天观察 ledger 非 simulated；按租户/agent 可灰度回滚 | `recall_observation*`、`recall_coordinate.py`、配置源 | 需真实流量；S3 需租户风险分级 |
 | **V4 EVAL-HELDOUT** | P1 | 四套文本题 23/22/22/22，但没有 held-out ≥100/每类 ≥20 的独立评测集；multimodal 0 | held-out 集与开发集切分；四套可重复跑；multimodal 有执行器才计 | `suite_eval.py`、`benchmark/suites/` | held-out 标注成本；multimodal 需执行器 |
 | **V5 PHL-HEADS2** | P2 | 六头只落 toolOutcome/selfPerf/missingInfo/sideEffect；intent/failure 无数据源 | 两头有确定性读数或如实 `unevidenced`；无数据不硬上 | `prediction_ledger.py`、`gates` | 需 intent/failure 数据源 |
-| **V6 PHL-P3/P4** | P3 | DecisionPolicy 决策落账已接（shadow/on → `ontology_decisions`，默认关）；预测账 Replay 已有；SurpriseRouter/RSI/Learned Trace Predictor 未落 | 预测误差能路由更新；关掉 predictor/gate 有反事实差异；P4 仅在 P0–P3 有信号后 | `agent/` 新模块、`decision_ledger` | 依赖 V5 intent + 真实观察；P4 仍不启 |
+| **V6 PHL-P3/P4** | P3 | DecisionPolicy 决策落账已接（shadow/on → `ontology_decisions`，默认关）；SurpriseRouter 数据面已落（tool/intent 分类，其余类别 `unevidenced`，只读不自动更新）；预测账 Replay 已有；RSI/Learned Trace Predictor 未落 | 预测误差能路由更新；关掉 predictor/gate 有反事实差异；P4 仅在 P0–P3 有信号后 | `agent/prediction_ledger.py`、`decision_ledger` | 依赖 V5 intent + 真实观察；P4 仍不启 |
 | **V7 M2-GATE** | P2 | `NEUROVA_MEMORY_MERGE_POLICY=semantic` 时启用 reconstruction 门：补不回细节整簇拒绝合并；默认 near_equivalent 策略不受影响 | 语义合并策略启用时，不可重建细节不得自动丢弃；当前近等价/子串准入下门不空转 | `sleep.py`、`reconstruction_probe.py` | 策略默认 near_equivalent；semantic 为显式选择 |
 | **V8 M3-MISS** | P2 | foresight hit 自动记录；miss 只测试调用，生产不降权/淘汰 | 后续回合/结果有 miss 自动路径；命中率只升不降的缺陷关闭 | `manager_ingest.py`、`association_cues.py` | 需“预测未命中”的可判定结果源 |
 | **V9 M4-GP** | P2 | 高方差复核队列已消费；排序已按温度方差降序；GP `returnVar` 未选（走 ensemble 路线，不双轨） | 选定路线后消费不确定性；高方差仍只复核不自动归档 | `cognitive_optimizer.py`、`gp_surrogate.py`、`sleep.py` | 路线已拍定 (a)；GP 衰减方差无训练目标 |
@@ -959,10 +959,12 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
   反事实报告的必要前提，报 stable/drifted/skipped 与漂移原因；
   admin `POST /ontology/inference-ledger/replay` 可回放并可选按 goal
   提交人工标注算 P/R/F1。只读、不追加报告；聊天主链明确不接（离线 shadow）。
-- V6 部分完成（67cddf83c）：shadow 也真实求值 missing/sideEffect/失败率门，
+- V6 部分完成（67cddf83c + 待提交）：shadow 也真实求值 missing/sideEffect/失败率门，
   `NEUROVA_PHL_DECISION_LEDGER=on` 时把 would_interrupt/actual interrupt
   写既有 `ontology_decisions`（category=`phl_gate`，默认关）；预测账 Replay
-  已有。SurpriseRouter/RSI/Learned Trace Predictor 仍未落。
+  已有；SurpriseRouter 数据面已落（`surpriseProfile` 把结算账分到
+  tool/intent，其余四类如实 `unevidenced`，挂在既有预测报告读面）。
+  RSI fitness 与 Learned Trace Predictor 仍未落。
 - 其余 V1/V4/V15/V16 仍按原表待做；
   V1/V3/V4/V15/V16 明确依赖数据/模型/执行器，不是代码可独闭。
 
@@ -973,7 +975,7 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
 | V1 CQ-GOLD | 生产 20/25 无域内 gold | 人工/业务导出补 expected；先补 5 条高风险，影响 `cq_accuracy` 域数据与生产读数，不可逆成本是标注工时 | 保持 5 条 measured + 模拟域 25 条回归 | A 分批，先 5 条 |
 | V3 M1-OBS | 真实观察需 3 批/≥14 天流量；S3 首版明确不启用 | 等真实流量积累，零额外代码 | 启用 S3 需先定义租户风险分级与最小 30 查询，影响 `recall_coordinate`/观察账本，回滚路径需另建 | B |
 | V4 EVAL-HELDOUT | held-out ≥100/每类 ≥20 未标注 | 新标注独立集并切分，成本高、不可逆点低 | 先把现有 23/22/22/22 扩到 40/类再切分 | B 先行，A 视预算 |
-| V6 PHL-P3/P4 | DecisionPolicy 已落账；SurpriseRouter/RSI/Learned Trace 未落，且需 intent 数据源与真实观察 | 先做只覆盖 tool/sideEffect 的 SurpriseRouter，增量小但可测；P4 仍不启 | 等 intent 数据与真实观察后再做 P3/P4 | B（避免给无数据头硬编码分类） |
+| V6 PHL-P3/P4 | DecisionPolicy 与 SurpriseRouter 数据面已落；RSI fitness/Learned Trace 未落，且需 intent/cost 数据与真实观察 | 用现有预测账把 tool/intent surprise 接进观察；P4 仍不启 | 等 intent/cost 数据与真实观察后再做 RSI/P4 | B（无数据的类别保持 `unevidenced`） |
 | V15 O2-DEPGRAPH | `dependency_graph` 是 schema/intention 节点，无实体-主体映射模型 | 建映射表并迁移+消费方，影响 `dependency_graph.py`/`source_entity_adapter.py` | 维持已写边界，不私加 `subject_key` | B |
 | V16 MM-EXEC | 无多模态执行器与 fixture/预算 | 接 CUA/ASR 执行器并注册题，成本高 | 保持 `wired=false`、分数如实 0 | B |
 

@@ -75,3 +75,26 @@ def testPredictionReportIsAdminOnly(tmp_path, monkeypatch):
         ))
 
     assert exc.value.status_code == 403
+
+
+def testPredictionReportCarriesSurpriseProfile(tmp_path, monkeypatch):
+    path = tmp_path / "predictions.jsonl"
+    prediction_ledger.recordToolPrediction(
+        path, "p1", "file_read", {
+            "toolOutcome": {"successProbability": 0.2},
+            "missingInfo": {"state": "missing", "missing": ["file_path"]},
+        },
+        agentId="default",
+    )
+    prediction_ledger.settleToolPrediction(path, "p1", {"success": True})
+    monkeypatch.setattr(prediction_ledger, "ledgerPath", lambda: path)
+
+    result = asyncio.run(getPredictionReport(
+        "default", head="toolOutcome", limit=100,
+        user={"role": "admin", "username": "root"},
+    ))
+
+    surprise = result["data"]["surprise"]
+    assert surprise["categories"]["tool"]["outcomeSurprises"] == 1
+    assert surprise["categories"]["intent"]["overAsk"] == 1
+    assert surprise["readonly"] is True

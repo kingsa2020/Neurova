@@ -174,6 +174,7 @@ async def getPredictionReport(
         evaluatePredictionRows,
         ledgerPath,
         loadPredictionRows,
+        surpriseProfile,
     )
 
     rows = loadPredictionRows(ledgerPath())
@@ -200,6 +201,7 @@ async def getPredictionReport(
             "predictionCount": len(predictions),
             "outcomeCount": len(outcomes),
             "report": report,
+            "surprise": surpriseProfile([*predictions, *outcomes]),
         },
     }
 
