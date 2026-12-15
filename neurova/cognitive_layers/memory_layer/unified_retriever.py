@@ -123,6 +123,7 @@ class UnifiedRetriever:
             "id": node.id,
             "content": node.content,
             "score": node.temperature,
+            "scoreKind": "temperature",
             "source": node.memory_type.value,
             "temperature": node.temperature,
             "category": node.category,
@@ -154,7 +155,14 @@ class UnifiedRetriever:
                 seen.add(key)
                 unique.append(r)
 
-        # 按分数降序排序
-        unique.sort(key=lambda x: x.get("score", 0), reverse=True)
+        # M1：同一 kind 内才比较 raw score；跨 kind 用校准分（0..1），
+        # 不再让温度 90 直接压过 relevance 0.9。
+        from neurova.agent.recall_coordinate import calibrateRows
 
-        return unique[:limit]
+        return calibrateRows(
+            unique,
+            sourceOf=lambda row: row.get("source") or "unified",
+            scoreOf=lambda row: row.get("score", 0),
+            kindOf=lambda row: row.get("scoreKind") or "relevance",
+            limit=limit,
+        )

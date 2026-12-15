@@ -17,6 +17,26 @@ from typing import Any, Deque, Dict, List, Mapping, Sequence, Tuple
 
 RRF_K = 60
 
+#: M1 共享坐标：不同 kind 的 raw score 不直接比；校准后统一到 0..1。
+SCORE_KINDS = ("relevance", "temperature", "confidence", "activation")
+SOURCE_TRUST = {
+    "annotation": 1.0,
+    "knowledgeretriever": 0.8,
+    "knowledge": 0.8,
+    "tkgretriever": 0.7,
+    "graphretriever": 0.6,
+    "unified": 0.5,
+    "moeretriever": 0.5,
+    "cache": 0.4,
+    "fallback": 0.3,
+}
+SOURCE_SCORE_KIND = {
+    "moeretriever": "activation",
+    "cache": "confidence",
+    "fallback": "confidence",
+    "annotation": "relevance",
+}
+
 #: S1 shadow 开关；只记录，不改变用户可见结果。
 SHADOW_ENV = "NEUROVA_RECALL_FUSION_V2"
 
@@ -139,6 +159,90 @@ def _rankedId(item: Any) -> str:
     return str(item or "")
 
 
+def scoreKindOf(source: str) -> str:
+    """源 → scoreKind；未知源按 relevance（秩可比，不拿 raw score 猜量纲）。"""
+    key = str(source or "").strip().lower()
+    return SOURCE_SCORE_KIND.get(key, "relevance")
+
+
+def trustOf(source: str) -> float:
+    """源信任先验；仅用于坐标读数/权重，不替代反馈校准。"""
+    return float(SOURCE_TRUST.get(str(source or "").strip().lower(), 0.5))
+
+
+def calibrateRows(
+    rows: Sequence[Any],
+    *,
+    sourceOf: Any,
+    scoreOf: Any,
+    kindOf: Any,
+    limit: int = 0,
+) -> List[Dict[str, Any]]:
+    """把一批异构行按 kind 分组、组内秩归一，再跨组按校准分排序。
+
+    同一 kind 内才比较 raw score；跨 kind 只比较 `calibratedScore`（0..1），
+    从而消灭“温度 90 压过 relevance 0.9”这类量纲错配。
+    """
+    grouped: Dict[str, List[Tuple[int, Any, str, float]]] = {}
+    for index, row in enumerate(rows or []):
+        source = str(sourceOf(row) or "")
+        kind = str(kindOf(row) or "relevance")
+        if kind not in SCORE_KINDS:
+            kind = "relevance"
+        score = scoreOf(row)
+        grouped.setdefault(kind, []).append((index, row, source, score))
+
+    calibrated: List[Tuple[float, float, int, Dict[str, Any]]] = []
+    for kind, group in grouped.items():
+        group.sort(key=lambda item: (-float(item[3]), item[0]))
+        size = max(1, len(group))
+        for rank, (index, row, source, score) in enumerate(group, start=1):
+            coordinate = dict(row) if isinstance(row, Mapping) else {"value": row}
+            coordinate["scoreKind"] = kind
+            coordinate["source"] = source
+            coordinate["rank"] = rank
+            coordinate["calibratedScore"] = round(1.0 - (rank - 1) / size, 4)
+            coordinate["trust"] = trustOf(source)
+            coordinate["recency"] = coordinate.get("recency")
+            coordinate["scope"] = coordinate.get("scope") or ""
+            coordinate["time"] = coordinate.get("created_at") or coordinate.get("time") or ""
+            calibrated.append((coordinate["calibratedScore"], float(score), index, coordinate))
+
+    calibrated.sort(key=lambda item: (-item[0], -item[1], item[2]))
+    out = [coordinate for _, _, _, coordinate in calibrated]
+    return out[: max(0, int(limit))] if limit else out
+
+
+def recallCoordinates(results: Sequence[Any], *, limit: int = 10) -> List[Dict[str, Any]]:
+    """`RetrievalResult` 列表 → M1 坐标读数（id/source/rank/kind/校准分/信任/时间）。"""
+    flat: List[Any] = []
+    sourceByRow: Dict[int, str] = {}
+    for result in results or []:
+        source = str(getattr(result, "source", "") or "")
+        for row in list(getattr(result, "memories", None) or []):
+            sourceByRow[id(row)] = source
+            flat.append(row)
+    kindByRow = {id(row): scoreKindOf(sourceByRow.get(id(row), "")) for row in flat}
+
+    def sourceOf(row: Any) -> str:
+        return sourceByRow.get(id(row), "")
+
+    def scoreOf(row: Any) -> float:
+        return _memoryScore(row)
+
+    def kindOf(row: Any) -> str:
+        return kindByRow.get(id(row), "relevance")
+
+    coordinates = calibrateRows(
+        flat, sourceOf=sourceOf, scoreOf=scoreOf, kindOf=kindOf, limit=limit)
+    for coordinate in coordinates:
+        for key in ("id", "memory_id", "knowledge_id", "fact_id"):
+            if key in coordinate:
+                coordinate["id"] = str(coordinate.get(key) or "")
+                break
+    return coordinates
+
+
 def shadowFuseRecallSources(
     legacyMemories: Sequence[Any],
     routes: Sequence[Mapping[str, Any]],
@@ -257,4 +361,5 @@ def fuseRecallSources(
     out = shadowFuseRecallSources(candidates, routes, limit=limit, weights=weights)
     out["candidateCount"] = len(candidates)
     out["routes"] = [route["source"] for route in routes]
+    out["coordinates"] = recallCoordinates(results, limit=limit)
     return out

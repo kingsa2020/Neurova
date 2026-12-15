@@ -606,12 +606,14 @@ class MemoryRetrievalChain:
                             source="recall_fusion_v2",
                             quality=best.quality,
                             quality_level=best.quality_level,
+                            quality_state=best.quality_state,
                             retrieval_time=max(
                                 r.retrieval_time for r in accepted_results
                             ),
                             metadata={
                                 "recall_fusion": {
                                     "routes": fused.get("routes", []),
+                                    "coordinates": fused.get("coordinates", []),
                                     "candidateCount": fused.get("candidateCount", 0),
                                     "shadowTop": [
                                         memoryKey(row) for row in shadow_rows
@@ -768,10 +770,12 @@ class MemoryRetrievalChain:
                     source="recall_fusion_v2",
                     quality=best.quality,
                     quality_level=best.quality_level,
+                    quality_state=best.quality_state,
                     retrieval_time=time.monotonic() - start_time,
                     metadata={
                         "recall_fusion": {
                             "routes": fusion.get("routes") or [],
+                            "coordinates": fusion.get("coordinates") or [],
                             "candidateCount": fusion.get("candidateCount"),
                         },
                         "retriever_type": "recall_fusion_v2",
