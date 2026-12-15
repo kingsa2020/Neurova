@@ -308,6 +308,44 @@ class AssociationCueStore:
             for row in rows
         ]
 
+    def expireStaleForesightCues(
+        self, scope: Tuple[str, str], *, now: Optional[str] = None,
+        maxAgeDays: int = 14,
+    ) -> int:
+        """超过 maxAgeDays 仍未验证的 foresight 记 miss（不猜具体结果，只作废）。
+
+        线索只在“预测时间 + 冲突词”命中时记 hit；若长期没有后续证据，永远停在
+        unevidenced 会让陈旧 cue 永不降权。到期记一次 miss，hit_rate 归 0，
+        索引门自然把它挡在外面；记忆本身不删。
+        """
+        from datetime import datetime, timedelta, timezone
+
+        current = now or datetime.now(timezone.utc).isoformat()
+        try:
+            cutoff = (
+                datetime.fromisoformat(str(current).replace("Z", "+00:00"))
+                - timedelta(days=max(1, int(maxAgeDays)))
+            ).isoformat()
+        except (TypeError, ValueError):
+            return 0
+        neuserId, userId = scope
+        with self._lock:
+            conn = self._connGetter()
+            rows = conn.execute(
+                "SELECT cue_id FROM memory_cues"
+                " WHERE agent_id = ? AND neuser_id = ? AND user_id = ?"
+                " AND cue_kind = 'foresight' AND hit_count + miss_count = 0"
+                " AND created_at < ?",
+                (self._agent_id, neuserId, userId, cutoff),
+            ).fetchall()
+        expired = 0
+        for row in rows:
+            if self.verifyForesight(
+                str(row[0]), hit=False, verifiedAt=str(current), scope=scope,
+            ):
+                expired += 1
+        return expired
+
     def listForMemory(self, memoryId: str, scope: Tuple[str, str]) -> List[Dict[str, Any]]:
         """按作用域取一条记忆的线索。跨作用域取不到——这是门，不是排序问题。"""
         if not memoryId:

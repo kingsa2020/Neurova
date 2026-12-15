@@ -726,6 +726,13 @@ class MemoryIngestMixin:
 
             cues.extend(association_cues.deriveForesightCues(mem.content))
             self._verifyForesightAgainst(mem)
+            try:
+                store.expireStaleForesightCues(
+                    (str(mem.neuser_id), str(mem.user_id)),
+                    now=str(mem.created_at or ""),
+                )
+            except Exception as e:  # noqa: BLE001 - 到期作废失败不阻断写入
+                logger.debug("foresight 到期作废失败: %s", e)
             if not cues:
                 return 0
             for cue in cues:

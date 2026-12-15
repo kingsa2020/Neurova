@@ -125,6 +125,30 @@ def testVerifiedForesightEntersIndexAndMissesDropIt(manager):
     assert all(row["cue_kind"] != "foresight" for row in rows)
 
 
+def testStaleForesightExpiresToMissAndLeavesIndex(manager):
+    memoryId = manager.remember(content="下周二游泳训练", memory_type="episodic")
+    memory = manager._memories[memoryId]
+    scope = (memory.neuser_id, memory.user_id)
+    cue = next(
+        item for item in manager.get_associationCues(memoryId)
+        if item["cue_kind"] == "foresight"
+    )
+
+    expired = manager._associationCues.expireStaleForesightCues(
+        scope, now="2026-12-30T00:00:00+00:00", maxAgeDays=14,
+    )
+
+    assert expired == 1
+    listed = next(
+        item for item in manager.get_associationCues(memoryId)
+        if item["norm_key"] == cue["norm_key"]
+    )
+    assert listed["miss_count"] == 1
+    assert listed["verification_state"] == "verified"
+    rows = manager._associationCues.cueRowsForIndex(scope, 100)
+    assert all(row["cue_kind"] != "foresight" for row in rows)
+
+
 def testHypernymCueIsNeverFiltered(manager):
     memoryId = manager.remember(content="下周二游泳训练", memory_type="episodic")
     memory = manager._memories[memoryId]
