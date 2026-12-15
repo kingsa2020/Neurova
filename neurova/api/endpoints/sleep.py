@@ -18,7 +18,7 @@ import time
 import uuid
 from contextlib import contextmanager
 from datetime import datetime
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from pydantic import BaseModel
@@ -169,6 +169,12 @@ class ResolveConflictRequest(BaseModel):
 
     resolution: str = "keep_longest"
     apply_to_store: bool = False
+
+
+class ResolveMergeReviewRequest(BaseModel):
+    """M4 合并复核裁决：accepted/rejected 只改队列状态，不改产物内容。"""
+
+    resolution: str = "accepted"
 
 
 class InductionLogItem(BaseModel):
@@ -496,6 +502,48 @@ async def get_memory_merge(
         raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
 
     return _findHistory(agent, user, "get_memory_merges", "merge_id", merge_id)
+
+
+@router.get("/{agent_id}/merge-reviews")
+async def get_merge_reviews(
+    request: Request,
+    agent_id: str = Path(..., description="Agent ID"),
+    user: dict = Depends(get_current_user),
+    status: str = Query(default="pending", description="pending/resolved/空"),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+) -> List[Dict[str, Any]]:
+    """M4 高方差合并复核队列（只读；未决产物不自动归档）。"""
+    manager = _get_sleep_manager(agent_id, user)
+    reader = getattr(manager, "getMergeReviewQueue", None)
+    if not callable(reader):
+        return []
+    return reader(
+        limit=limit, offset=offset,
+        status=status if status in ("pending", "resolved") else None,
+    )
+
+
+@router.post("/{agent_id}/merge-reviews/{review_id}/resolve")
+async def resolve_merge_review(
+    request: Request,
+    agent_id: str = Path(..., description="Agent ID"),
+    review_id: str = Path(..., description="复核ID"),
+    user: dict = Depends(get_current_user),
+    body: Optional[ResolveMergeReviewRequest] = None,
+) -> Dict[str, Any]:
+    """M4 人工复核裁决：resolved 后产物才回常规归档/巩固判据。"""
+    manager = _get_sleep_manager(agent_id, user)
+    resolver = getattr(manager, "resolveMergeReview", None)
+    if not callable(resolver):
+        raise HTTPException(status_code=404, detail="合并复核队列不可用")
+    entry = resolver(
+        review_id,
+        resolution=str((body or ResolveMergeReviewRequest()).resolution),
+    )
+    if entry is None:
+        raise HTTPException(status_code=404, detail="复核项不存在")
+    return entry
 
 
 @router.get("/{agent_id}/conflicts", response_model=List[MergeConflictItem])
