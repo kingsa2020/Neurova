@@ -559,3 +559,30 @@ def testSparqlQueryMatchesSqlOnActivePredicate(kb):
     assert cq22["accuracyState"] == "measured"
     assert cq22["accuracy"] == 1.0
     assert cq22["caseCount"] == 1
+
+
+def testActionPreconditionGoldIsMeasured(kb):
+    from neurova.knowledge.ontology.action_registry import ActionRegistry
+    from neurova.knowledge.ontology.term_registry import OntologyTermRegistry as _OTR
+
+    store, engine = kb
+    registry = _OTR(store)
+    registry.register("has_state", "relation")
+    ActionRegistry(store).upsert(
+        "ship", label="发货", boundTool="get_datetime",
+        precondition={"facts": [{
+            "predicate": "has_state", "subjectParam": "order",
+            "op": "equals", "value": "paid",
+        }]},
+    )
+    for label, state in (("订单P", "paid"), ("订单C", "created")):
+        key = store.upsertSubject("default", label)
+        store.upsertFact("default", key, "has_state", state,
+                         f"{label} has_state {state}")
+
+    reports = {item["cqId"]: item for item in evaluateCqAccuracy(store, engine)}
+
+    cq15 = reports["CQ-15"]
+    assert cq15["accuracyState"] == "measured"
+    assert cq15["accuracy"] == 1.0
+    assert cq15["caseCount"] >= 2

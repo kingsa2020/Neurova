@@ -1232,6 +1232,102 @@ def _cq22Report(
     }
 
 
+def _cq15Report(
+    store: Any, agentId: str, tenantId: str = "default", limit: int = 50
+) -> Dict[str, Any]:
+    """CQ-15：动作前置条件用独立 SQL 事实判定 vs `evaluatePrecondition`。"""
+    from neurova.knowledge.ontology.action_registry import ActionRegistry
+    from neurova.knowledge.ontology.action_runtime import (
+        ActionPreconditionError,
+        evaluatePrecondition,
+    )
+
+    actions = [
+        action for action in ActionRegistry(store).list(tenantId=tenantId)
+        if bool(action.get("enabled"))
+        and not str((action.get("precondition") or {}).get("expr") or "").strip()
+        and (action.get("precondition") or {}).get("facts")
+    ]
+    if not actions:
+        return {
+            "cqId": "CQ-15", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+            "accuracyBasis": "action_precondition_vs_sql",
+        }
+    currentClause, currentParams = KnowledgeFactStore.currentFactWhere("f")
+    tenantClause, tenantParams = tenant_sql_where(tenantId, alias="f")
+    subjectRows = store.queryReadOnly(
+        "SELECT DISTINCT s.subject_key, s.canonical_label"
+        " FROM knowledge_facts f JOIN knowledge_subjects s"
+        " ON s.subject_key = f.subject_key"
+        " WHERE f.agent_id = ? AND f.predicate_term_id = 'has_state'"
+        " AND " + currentClause + " AND f.record_kind = 'triple' AND "
+        + tenantClause + " LIMIT ?",
+        (agentId, *currentParams, *tenantParams, max(1, int(limit))),
+    )
+    if not subjectRows:
+        return {
+            "cqId": "CQ-15", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+            "accuracyBasis": "action_precondition_vs_sql",
+        }
+    cases = 0
+    correct = 0
+    for action in actions:
+        specs = (action.get("precondition") or {}).get("facts") or []
+        for subject in subjectRows:
+            subjectKey = str(subject.get("subject_key") or "")
+            label = str(subject.get("canonical_label") or "")
+            expected = True
+            for spec in specs:
+                predicate = str(spec.get("predicate") or "")
+                op = str(spec.get("op") or "exists")
+                expectedValue = spec.get("value")
+                rows = store.queryReadOnly(
+                    "SELECT object_term FROM knowledge_facts f"
+                    " WHERE f.agent_id = ? AND f.subject_key = ?"
+                    " AND f.predicate_term_id = ? AND " + currentClause
+                    + " AND f.record_kind = 'triple' AND " + tenantClause,
+                    (agentId, subjectKey, predicate, *currentParams,
+                     *tenantParams),
+                )
+                values = [str(row.get("object_term")) for row in rows]
+                if op == "equals" and expectedValue is not None:
+                    holds = str(expectedValue) in values
+                else:
+                    holds = bool(values)
+                if not holds:
+                    expected = False
+                    break
+            params = {
+                str(spec.get("subjectParam")): label
+                for spec in specs if spec.get("subjectParam")
+            }
+            try:
+                evaluatePrecondition(action, params, store, agentId, tenantId)
+                actual = True
+            except ActionPreconditionError:
+                actual = False
+            cases += 1
+            if actual == expected:
+                correct += 1
+    if not cases:
+        return {
+            "cqId": "CQ-15", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+            "accuracyBasis": "action_precondition_vs_sql",
+        }
+    accuracy = round(correct / cases, 4)
+    return {
+        "cqId": "CQ-15",
+        "caseCount": cases,
+        "exactRecall": accuracy,
+        "accuracy": accuracy,
+        "accuracyState": "measured",
+        "accuracyBasis": "action_precondition_vs_sql",
+    }
+
+
 def evaluateCqAccuracy(
     store: Any,
     engine: Any,
@@ -1272,6 +1368,7 @@ def evaluateCqAccuracy(
             _cq20Report(store, tenantId),
             _cq25Report(store, tenantId),
             _cq22Report(store, agentId, tenantId),
+            _cq15Report(store, agentId, tenantId),
         ]
     exact = sum(
         1 for subjectKey in subjects
@@ -1301,4 +1398,5 @@ def evaluateCqAccuracy(
         _cq20Report(store, tenantId),
         _cq25Report(store, tenantId),
         _cq22Report(store, agentId, tenantId),
+        _cq15Report(store, agentId, tenantId),
     ]
