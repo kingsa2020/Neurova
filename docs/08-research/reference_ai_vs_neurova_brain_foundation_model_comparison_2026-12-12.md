@@ -918,13 +918,17 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
 | **V16 MM-EXEC** | P2 | `suite_eval` 只有文本 `answerFn`；multimodal 0/wired=false | 有执行器才注册题；分数可复现；无执行器保持 0 | `suite_eval.py`、视觉/音频执行器 | 需模型/fixture/预算 |
 
 **2026-12-15 无人值守批进度**：
+- V2 完成（71e7a68bb）：journal 增 agent_id/tenant_id；begin/run 写入；
+  `recentEntries` 按 agent/tenant 过滤；PredictionGate 装配带入当前
+  agent fingerprint + 租户；空圈域保持旧行为。
 - V5 部分完成（dcaee37c3）：failure 头（error_class 众数，稀疏 unevidenced）已落；
   intent 头仍无结构化数据源。
 - V10 完成（09d86c93f）：O3 生产只读 AUC/AP/ECE + 按源读面，admin 端点。
 - V11 完成（04101c22f）：O4 近平局按 conflictKind 消费 latency/granularity，
   未登记粒度仍 manual。
 - V14 部分完成（e9b7a7016）：账本 admin 读面已落；replay/RSI 消费未做。
-- 其余 V1/V2/V3/V4/V6/V7/V8/V9/V12/V13/V15/V16 仍按原表待做。
+- 其余 V1/V3/V4/V6/V7/V8/V9/V12/V13/V15/V16 仍按原表待做；
+  V1/V3/V4/V15/V16 明确依赖数据/模型/执行器，不是代码可独闭。
 
 ---
 
