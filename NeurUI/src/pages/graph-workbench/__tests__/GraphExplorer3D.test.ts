@@ -296,6 +296,7 @@ describe('GraphExplorer3D 星系外观', () => {
     const orbit = groups.find((gr: any) => gr.children?.some((c: any) => c.isLineLoop))
     expect(nebula, '缺少 3D 星云 Sprite 组').toBeTruthy()
     expect(orbit, '缺少 3D 轨道环').toBeTruthy()
+    expect(nebula.children.filter((c: any) => c.isSprite).length).toBeGreaterThanOrEqual(10)
     expect(g.sceneObj.fog, '缺少景深雾').toBeTruthy()
     // 装饰对象不得参与 zoomToFit 包围盒，否则相机会被星云/轨道环拉远
     expect(nebula.__graphObjType).toBe('decor')
@@ -326,8 +327,12 @@ describe('GraphExplorer3D 螺旋星系布局', () => {
     expect(roleById).toEqual({ n1: 'planet', n2: 'sun', n3: 'planet' })
     const sunNode = nodes.find((n) => n.id === 'n2')
     const planetNode = nodes.find((n) => n.id === 'n1')
-    const sunStar = g._nodeThreeObjectCb?.(sunNode).children[0]
-    const planetStar = g._nodeThreeObjectCb?.(planetNode).children[0]
+    const sunObj = g._nodeThreeObjectCb?.(sunNode)
+    const planetObj = g._nodeThreeObjectCb?.(planetNode)
+    expect(sunObj.children.length).toBeGreaterThan(1)
+    expect(planetObj.children.length).toBe(1)
+    const sunStar = sunObj.children[0]
+    const planetStar = planetObj.children[0]
     expect(sunStar.scale.x).toBeGreaterThan(planetStar.scale.x)
     // 行星要围绕恒星缓慢公转
     expect(planetNode.orbitRadius).toBeGreaterThan(0)
@@ -370,6 +375,9 @@ describe('GraphExplorer3D 螺旋星系布局', () => {
     expect(g.calls.linkVisibility.length).toBeGreaterThan(visibilityCalls)
     expect(visibility({ source: 'n1', target: 'n2' })).toBe(true)
     expect(visibility({ source: 'n2', target: 'n3' })).toBe(false)
+    const hoveredNeighbourStar = g._nodeThreeObjectCb?.({ id: 'n2', name: 'Beta', type: 'person' }).children[0]
+    const hoveredUnrelatedStar = g._nodeThreeObjectCb?.({ id: 'n3', name: 'Gamma', type: 'concept' }).children[0]
+    expect(hoveredNeighbourStar.material.opts.opacity).toBeGreaterThan(hoveredUnrelatedStar.material.opts.opacity)
     const hoveredStar = g._nodeThreeObjectCb?.({ id: 'n1', name: 'Alpha', type: 'concept' }).children[0]
     const normalStar = g._nodeThreeObjectCb?.({ id: 'n2', name: 'Beta', type: 'person' }).children[0]
     expect(hoveredStar.scale.x).toBeGreaterThan(normalStar.scale.x)

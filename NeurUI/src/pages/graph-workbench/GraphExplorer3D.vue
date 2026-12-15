@@ -104,14 +104,15 @@ const linkHash = (link: any): number => {
 }
 let systemOfNode = new Map<string, number>()
 const activeNodeIds = computed<Set<string> | null>(() => {
-  const selected = currentNodeId.value
-  if (!selected) return null
-  const active = new Set<string>([selected])
+  // hover 优先于选中：悬停节点的邻域保持亮度，其余节点降透明
+  const focus = hoveredNodeId.value || currentNodeId.value
+  if (!focus) return null
+  const active = new Set<string>([focus])
   for (const link of rawLinks) {
     const source = linkEndId(link.source)
     const target = linkEndId(link.target)
-    if (source === selected) active.add(target)
-    if (target === selected) active.add(source)
+    if (source === focus) active.add(target)
+    if (target === focus) active.add(source)
   }
   return active
 })
@@ -252,6 +253,7 @@ const withAlpha = (color: string, alpha: number): string => {
 // 背景不再铺星点；星云只用低透明度彩色雾团，颜色取主题令牌。
 const nebulaTextureCache = new Map<string, { texture: any; canvas: any }>()
 let nebulaGroup: any = null
+let coreHaloSprite: any = null
 
 const makeNebulaTexture = (color: string, three: any) => {
   const cached = nebulaTextureCache.get(color)
@@ -326,6 +328,22 @@ const mountNebula = (graph: any, three: any) => {
     sprite.renderOrder = -1
     group.add(sprite)
   }
+  // 中央核心呼吸光晕：仿深海光球，给星系一个视觉锚点
+  const { texture: coreTexture } = makeNebulaTexture(LINK_HIGHLIGHT, three)
+  const coreMaterial = new three.SpriteMaterial({
+    map: coreTexture,
+    transparent: true,
+    depthWrite: false,
+    depthTest: false,
+    blending: three.AdditiveBlending,
+    opacity: 0.22,
+  })
+  const core = new three.Sprite(coreMaterial)
+  core.position.set(0, 0, 0)
+  core.scale.set(180, 180, 1)
+  core.renderOrder = -1
+  group.add(core)
+  coreHaloSprite = core
   graph.scene().add(group)
   return group
 }
@@ -384,6 +402,7 @@ const disposeSceneDecor = () => {
     }
     nebulaGroup = null
   }
+  coreHaloSprite = null
   if (orbitGroup) {
     try {
       graph?.scene?.().remove?.(orbitGroup)
@@ -577,9 +596,9 @@ const makeNodeObject = (node: any, three: any) => {
     group.add(halo)
   }
 
-  // 常态标签 Sprite
+  // 标签降噪：默认只给恒星显示，行星在悬停/选中时才显示标签
   const label = String(node?.name ?? node?.id ?? '')
-  if (label) {
+  if (label && (isSun || isSelected || isHovered)) {
     const { texture: labelTexture, canvas } = makeLabelSprite(label, three, color)
     const spriteMat = new three.SpriteMaterial({
       map: labelTexture,
@@ -759,6 +778,14 @@ const startOrbit = (nodes: any[]) => {
       node.fx = x
       node.fy = y
       node.fz = z
+    }
+    if (coreHaloSprite) {
+      const breath = 0.5 + 0.5 * Math.sin(now * 0.0011)
+      const scale = 170 + breath * 24
+      coreHaloSprite.scale.set(scale, scale, 1)
+      if (coreHaloSprite.material) {
+        coreHaloSprite.material.opacity = 0.16 + breath * 0.10
+      }
     }
     orbitFrameId = requestAnimationFrame(tick)
   }
