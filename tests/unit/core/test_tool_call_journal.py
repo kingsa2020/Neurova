@@ -34,6 +34,21 @@ class TestJournalStorage:
 
         assert [row["tool_name"] for row in rows] == ["tool_u1"]
 
+    def test_recentEntriesFiltersAgentAndTenant(self, journal):
+        """PHL 预测不得拿别的 agent/租户失败率触发本回合门控。"""
+        first, _ = journal.begin(
+            "k-a1", "tool_a1", scope="u:s1", owner="o1",
+            agentId="a1", tenantId="t1")
+        journal.settle(first.id, "failed", owner="o1")
+        second, _ = journal.begin(
+            "k-a2", "tool_a2", scope="u:s1", owner="o2",
+            agentId="a2", tenantId="t1")
+        journal.settle(second.id, "succeeded", owner="o2")
+
+        rows = journal.recentEntries(agentId="a1", tenantId="t1")
+
+        assert [row["tool_name"] for row in rows] == ["tool_a1"]
+
     def test_begin_creates_running_entry(self, journal):
         entry, claimed = journal.begin("k1", "gmail_send", scope="u:s", owner="call-1")
         assert claimed is True

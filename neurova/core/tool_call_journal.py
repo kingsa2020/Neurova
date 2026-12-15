@@ -57,6 +57,8 @@ CREATE TABLE IF NOT EXISTS tool_call_journal (
     tool_name TEXT NOT NULL,
     scope TEXT NOT NULL DEFAULT '',
     owner TEXT NOT NULL DEFAULT '',
+    agent_id TEXT NOT NULL DEFAULT '',
+    tenant_id TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'running',
     result_json TEXT,
     error_class TEXT,
@@ -87,6 +89,8 @@ class JournalEntry:
     replay_count: int = 0
     created_at: float = 0.0
     settled_at: Optional[float] = None
+    agent_id: str = ""
+    tenant_id: str = ""
 
 
 def computeKey(tool_name: str, params: Dict[str, Any], scope: str, callId: str) -> str:
@@ -154,10 +158,12 @@ class ToolCallJournal:
             columns = {row[1] for row in self._conn.execute(
                 "PRAGMA table_info(tool_call_journal)"
             )}
-            if "owner" not in columns:
-                self._conn.execute(
-                    "ALTER TABLE tool_call_journal ADD COLUMN owner TEXT NOT NULL DEFAULT ''"
-                )
+            for column in ("owner", "agent_id", "tenant_id"):
+                if column not in columns:
+                    self._conn.execute(
+                        "ALTER TABLE tool_call_journal ADD COLUMN %s TEXT NOT NULL DEFAULT ''"
+                        % column
+                    )
 
     def close(self) -> None:
         with self._lock:
@@ -166,7 +172,8 @@ class ToolCallJournal:
     # ── 存储层 ──────────────────────────────────────────────────────
 
     def begin(
-        self, idem_key: str, tool_name: str, scope: str = "", owner: str = ""
+        self, idem_key: str, tool_name: str, scope: str = "", owner: str = "",
+        agentId: str = "", tenantId: str = "",
     ) -> Tuple[JournalEntry, bool]:
         """原子创建并认领；返回 (条目, 是否本次创建)。已有 running 只有 owner 能继续。"""
         owner = str(owner or "")
@@ -176,9 +183,11 @@ class ToolCallJournal:
         with self._lock, self._conn:
             cursor = self._conn.execute(
                 "INSERT OR IGNORE INTO tool_call_journal"
-                " (idem_key, tool_name, scope, owner, status, created_at)"
-                " VALUES (?, ?, ?, ?, 'running', ?)",
-                (idem_key, tool_name, scope, owner, now),
+                " (idem_key, tool_name, scope, owner, agent_id, tenant_id,"
+                "  status, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, 'running', ?)",
+                (idem_key, tool_name, scope, owner,
+                 str(agentId or ""), str(tenantId or ""), now),
             )
             claimed = cursor.rowcount == 1
             row = self._conn.execute(
@@ -243,7 +252,8 @@ class ToolCallJournal:
         return self._toEntry(row) if row is not None else None
 
     def recentEntries(
-        self, tool_name: str = "", limit: int = 200, scopePrefix: str = ""
+        self, tool_name: str = "", limit: int = 200, scopePrefix: str = "",
+        agentId: str = "", tenantId: str = "",
     ) -> list:
         """只读历史：取已收敛账目（succeeded/failed/unknown），供预测基线。
 
@@ -267,6 +277,12 @@ class ToolCallJournal:
         if prefix:
             query += " AND substr(scope, 1, ?) = ?"
             args.extend([len(prefix), prefix])
+        if str(agentId or "").strip():
+            query += " AND agent_id = ?"
+            args.append(str(agentId).strip())
+        if str(tenantId or "").strip():
+            query += " AND tenant_id = ?"
+            args.append(str(tenantId).strip())
         query += " ORDER BY id DESC LIMIT ?"
         args.append(max(1, min(int(limit or 200), 2000)))
         with self._lock:
@@ -307,6 +323,8 @@ class ToolCallJournal:
             tool_name=str(row["tool_name"]),
             scope=str(row["scope"] or ""),
             owner=str(row["owner"] or ""),
+            agent_id=str(row["agent_id"] or ""),
+            tenant_id=str(row["tenant_id"] or ""),
             status=str(row["status"]),
             result_json=row["result_json"],
             error_class=row["error_class"],
@@ -325,6 +343,8 @@ class ToolCallJournal:
         invoke: Callable[[], Any],
         is_success: Callable[[Dict[str, Any]], bool],
         owner: str = "",
+        agentId: str = "",
+        tenantId: str = "",
     ) -> Dict[str, Any]:
         """先记账再执行的编排入口（键由调用方经 ``computeKey`` 预计算）。
 
@@ -340,7 +360,10 @@ class ToolCallJournal:
         owner = str(owner or "")
         if not owner:
             raise ValueError("工具账本执行必须提供请求级 call ID")
-        entry, claimed = self.begin(idem_key, tool_name, scope, owner=owner)
+        entry, claimed = self.begin(
+            idem_key, tool_name, scope, owner=owner,
+            agentId=agentId, tenantId=tenantId,
+        )
 
         if entry.status == "cancelled":
             return {
@@ -544,6 +567,14 @@ async def _runJournaledCallCore(executor: Any, tool_name: str, params: Dict[str,
             "tool_name": tool_name,
         }
     key = computeKey(tool_name, params, scope, callId)
+    agent = getattr(executor, "_agent", None)
+    agentId = str(getattr(agent, "agent_id", "") or "")
+    try:
+        from neurova.auth.user_group_model import currentUserTenantId
+
+        tenantId = str(currentUserTenantId() or "")
+    except Exception:  # noqa: BLE001 - 租户面故障按空作用域（旧行为）
+        tenantId = ""
     result = await journal.run(
         key,
         tool_name,
@@ -551,6 +582,8 @@ async def _runJournaledCallCore(executor: Any, tool_name: str, params: Dict[str,
         invoke=lambda: executor._execute_single_tool(tool_name, params),
         is_success=getattr(executor, "_result_is_success", None) or (lambda result: True),
         owner=callId,
+        agentId=agentId,
+        tenantId=tenantId,
     )
     # 未知结果进统一收据（J1）：只给路线可判定的 computer_* 工具补 action_result；
     # 非计算机工具/路线不可判定工具保持原结构（不伪造 route）。

@@ -25,14 +25,17 @@ def predictionGateMode() -> str:
     return raw if raw in ("off", "shadow", "on") else "off"
 
 
-def _defaultHistory() -> List[Dict[str, Any]]:
-    """当前请求用户作用域内的工具历史；无身份时回落全库（旧行为）。"""
+def _defaultHistory(agentId: str = "", tenantId: str = "") -> List[Dict[str, Any]]:
+    """当前请求用户 + agent/tenant 圈域内的工具历史；无身份回落旧行为。"""
     from neurova.core.identity_context import get_request_user_id
     from neurova.core.tool_call_journal import get_tool_call_journal
 
     userId = str(get_request_user_id() or "").strip()
     prefix = f"{userId}:" if userId else ""
-    return get_tool_call_journal().recentEntries(limit=200, scopePrefix=prefix)
+    return get_tool_call_journal().recentEntries(
+        limit=200, scopePrefix=prefix,
+        agentId=str(agentId or ""), tenantId=str(tenantId or ""),
+    )
 
 
 class PredictionGate(StopGate):
@@ -46,8 +49,12 @@ class PredictionGate(StopGate):
         historyProvider: Optional[Callable[[], List[Mapping[str, Any]]]] = None,
         failureCeiling: float = FAILURE_CEILING,
         sideEffectPolicy: Optional[Mapping[str, Any]] = None,
+        agentId: str = "",
+        tenantId: str = "",
     ):
-        self._historyProvider = historyProvider or _defaultHistory
+        self._historyProvider = historyProvider or (
+            lambda: _defaultHistory(agentId, tenantId)
+        )
         self._failureCeiling = float(failureCeiling)
         self._sideEffectPolicy = sideEffectPolicy
 
@@ -213,11 +220,13 @@ class PredictionGate(StopGate):
         )
 
 
-def buildPredictionGate() -> Optional[PredictionGate]:
+def buildPredictionGate(
+    agentId: str = "", tenantId: str = ""
+) -> Optional[PredictionGate]:
     """装配入口：off 返回 None；shadow/on 返回门实例（默认 shadow）。"""
     if predictionGateMode() == "off":
         return None
-    return PredictionGate()
+    return PredictionGate(agentId=agentId, tenantId=tenantId)
 
 
 __all__ = [

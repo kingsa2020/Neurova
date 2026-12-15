@@ -516,7 +516,14 @@ class BaseAgentLoop(ABC):
         try:
             from neurova.agent.prediction_gate import buildPredictionGate
 
-            phl_gate = buildPredictionGate()
+            try:
+                from neurova.auth.user_group_model import currentUserTenantId
+
+                tenantId = str(currentUserTenantId() or "")
+            except Exception:  # noqa: BLE001 - 租户面故障按空圈域
+                tenantId = ""
+            phl_gate = buildPredictionGate(
+                agentId=self._agentFingerprint(), tenantId=tenantId)
         except Exception:  # noqa: BLE001 - 预测门装配故障不阻断旧门控
             phl_gate = None
         # 对照批 B1：声明式停止门编译——advanced.loop_gates_spec 声明了
