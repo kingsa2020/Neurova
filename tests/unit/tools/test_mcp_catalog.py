@@ -161,7 +161,9 @@ class TestMCPEndpointContract:
         client = self._client_as_admin()
         mgr = Mock()
         mgr.add_mcp_server = Mock(return_value=True)
-        mgr.get_mcp_server = Mock(return_value={"id": "probe_http"})
+        # 409 预检查（e74076a35）按「已存在即拒」判；本用例要验的是新注册的传输门，
+        # 故这里必须返回 None（无同名 server），否则请求在预检查处就 409 了。
+        mgr.get_mcp_server = Mock(return_value=None)
         mcp_client = Mock()
         mcp_client.connect_server = AsyncMock(return_value=False)  # 连接失败不影响传输判定
         mcp_client.get_server_status = Mock(return_value={"tool_count": 0})
@@ -181,7 +183,7 @@ class TestMCPEndpointContract:
         client = self._client_as_admin()
         mgr = Mock()
         mgr.add_mcp_server = Mock(return_value=True)
-        mgr.get_mcp_server = Mock(return_value={"id": "authed"})
+        mgr.get_mcp_server = Mock(return_value=None)
         mcp_client = Mock()
         mcp_client.connect_server = AsyncMock(return_value=True)
         mcp_client.get_server_status = Mock(return_value={"tool_count": 3})
