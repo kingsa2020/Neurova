@@ -41,6 +41,11 @@ _PATTERNS = (
 # 目标遗留 = 0：新出站点一律走 safe_fetch / url_guard + http_fetch 通路。
 # ══════════════════════════════════════════════════════════════
 ALLOW_REGISTRY: dict[str, str] = {
+    # 配对地址连通性预检（admin 专用）：目标就是手机可达的**内网/本机**配对地址，正是 safe_fetch 的
+    # 通用出站策略会拦的面，故不走那条通路；本面 admin 门 + 云元数据主机黑名单双保险，只读状态码、
+    # 不取内容（404 也算可达）。SSRF 处置与理由见 neurova/api/endpoints/mobile_pairing_tunnel.py。
+    "neurova/api/endpoints/mobile_pairing_tunnel.py":
+        "配对地址连通性预检（admin 门 + 云元数据黑名单；只读状态码不取内容）",
     # ── 安全门与引擎自身 ──
     "neurova/security/safe_fetch.py": "safe_fetch 使能层自身（判定委托 url_guard 单源）",
     "neurova/http_fetch.py": "引擎层：curl_cffi 优先、urllib 兜底（禁自动跟随），经 safe_fetch/validator 契约暴露",
@@ -60,7 +65,6 @@ ALLOW_REGISTRY: dict[str, str] = {
     "neurova/channels/feishu_auth.py": "第三方平台 API 常量 + 运维配置凭据拼接",
     "neurova/channels/qclaw.py": "第三方平台 API 常量 + 运维配置凭据拼接",
     "neurova/channels/qclaw_service.py": "第三方平台 API 常量 + 运维配置凭据拼接",
-    "neurova/channels/qq.py": "第三方平台 API 常量 + 运维配置凭据拼接",
     "neurova/channels/qq_ws.py": "第三方平台 API 常量 + 运维配置凭据拼接",
     "neurova/channels/qqbot.py": "第三方平台 API 常量 + 运维配置凭据拼接",
     "neurova/channels/qrcode_auth.py": "第三方平台 API 常量 + 运维配置凭据拼接",
