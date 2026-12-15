@@ -977,8 +977,10 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
   CQ-17（判例检索人工查询 gold）、CQ-20（blocking vs 暴力基线）、
   CQ-25（跨账行数一致性）；第三批 1 条：CQ-22（SPARQL 投影结果 vs 同谓词
   SQL active 行集）。生产 default 十一条均 1.0；生产 measured 5/25→16/25。
-- 余 9 条 CQ 的**模拟域数据已存在**（`cq_simulated_sources` 25/25），但按
-  V1 规则不回写生产 measured；各条要上生产还缺的真实数据：
+- 余 9 条 CQ 的**模拟域数据已存在**（`cq_simulated_sources` 25/25），且已把
+  fixture-only 判据逐条固化到 `tests/unit/benchmark/test_cqFixtureOnlyCriteria.py`
+  （9 条 expected/actual 全等，并断言生产 oracle 不认领这些 CQ）；按 V1 规则
+  不回写生产 measured；各条要上生产还缺的真实数据：
 
 | CQ | 模拟域现成 fixture | 生产还缺 |
 |---|---|---|
