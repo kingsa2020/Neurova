@@ -635,7 +635,7 @@ def evaluateSimulatedAllCqs(store: Any, context: Dict[str, Any]) -> Dict[str, An
 
 #: 仍需真实域数据、当前只用虚拟 fixture 判据的 CQ（CQ-15/19 已升生产 oracle）。
 VIRTUAL_ONLY_CQ_IDS = (
-    "CQ-04", "CQ-11", "CQ-14", "CQ-21",
+    "CQ-04", "CQ-14", "CQ-21",
 )
 
 

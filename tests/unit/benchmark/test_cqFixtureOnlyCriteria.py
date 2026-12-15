@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""V1 余 4 条 CQ 的 fixture-only 判据（只算模拟域，不冒充生产 measured）。
+"""V1 余 3 条 CQ 的 fixture-only 判据（只算模拟域，不冒充生产 measured）。
 
 这些 CQ 在生产库没有可独立取数的域数据；先把模拟域 fixture 的设计真值
 固化成逐条判据，等真实数据到位再写生产 oracle。生产矩阵仍不得出现它们。
@@ -14,8 +14,6 @@ from neurova.knowledge.foundation.knowledge_facts import KnowledgeFactStore
 
 FIXTURE_ONLY_CRITERIA = {
     "CQ-04": ["发货"],
-    "CQ-11": {"findingCounts": {"High": 0, "Medium": 1},
-              "allowedAdmitted": True},
     "CQ-14": {
         "added": [["C1", "located_in", "RegionZ"],
                   ["RegionA", "located_in", "RegionZ"],
@@ -67,8 +65,8 @@ def testVirtualMissingDomainReportCoversSevenFixtureOnlyCqs(tmp_path):
     report = virtualMissingDomainReport(store, context)
 
     assert report["simulated"] is True
-    assert report["caseCount"] == 4
-    assert report["passed"] == 4
+    assert report["caseCount"] == 3
+    assert report["passed"] == 3
     assert report["accuracy"] == 1.0
     assert {case["cqId"] for case in report["cases"]} == set(FIXTURE_ONLY_CRITERIA)
     assert all(case["simulated"] is True for case in report["cases"])

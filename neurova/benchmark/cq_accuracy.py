@@ -1646,6 +1646,82 @@ def _cq23Report(
     }
 
 
+def _cq11Report(
+    store: Any, agentId: str, tenantId: str = "default"
+) -> Dict[str, Any]:
+    """CQ-11：已登记 shape 的 pattern/in 约束与独立判定对拍（不落库）。"""
+    import re as _re
+    from types import SimpleNamespace
+
+    from neurova.knowledge.ontology.shapes import ShapeRegistry
+    from neurova.knowledge.ontology.term_registry import OntologyTermRegistry
+
+    shapes = [
+        shape for shape in ShapeRegistry(store).list(
+            tenantId=tenantId, enabledOnly=True)
+        if shape.get("target_kind") == "relation"
+        and shape.get("constraint_kind") in ("pattern", "in")
+    ]
+    if not shapes:
+        return {
+            "cqId": "CQ-11", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+            "accuracyBasis": "shape_constraint_vs_independent",
+        }
+    registry = OntologyTermRegistry(store)
+    shapeRegistry = ShapeRegistry(store)
+    cases = 0
+    correct = 0
+    for shape in shapes:
+        predicate = str(shape.get("target_term_id") or "")
+        constraint = shape.get("constraint") or {}
+        kind = str(shape.get("constraint_kind") or "")
+        if kind == "pattern":
+            pattern = str(constraint.get("pattern") or "")
+            if not pattern:
+                continue
+            values = ["123.45", "0", "abc", ""]
+            def _expected(value: str) -> bool:
+                return _re.match(pattern, value) is not None
+        else:
+            allowed = [str(v) for v in (constraint.get("values") or [])]
+            if not allowed:
+                continue
+            values = allowed + ["__invalid__"]
+            allowedSet = set(allowed)
+            def _expected(value: str) -> bool:
+                return value in allowedSet
+        for value in values:
+            request = SimpleNamespace(
+                tenantId=str(tenantId or "default"), agentId=agentId,
+                predicateTermId=predicate, objectTerm=value,
+            )
+            findings = shapeRegistry.evaluateForRequest(
+                request, "", registry)
+            actual = not any(
+                str(item.get("rule") or "") == "shape:" + str(shape.get("shape_id") or "")
+                for item in findings
+            )
+            cases += 1
+            if actual == _expected(value):
+                correct += 1
+    if not cases:
+        return {
+            "cqId": "CQ-11", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+            "accuracyBasis": "shape_constraint_vs_independent",
+        }
+    accuracy = round(correct / cases, 4)
+    return {
+        "cqId": "CQ-11",
+        "caseCount": cases,
+        "exactRecall": accuracy,
+        "accuracy": accuracy,
+        "accuracyState": "measured",
+        "accuracyBasis": "shape_constraint_vs_independent",
+    }
+
+
 def evaluateCqAccuracy(
     store: Any,
     engine: Any,
@@ -1691,6 +1767,7 @@ def evaluateCqAccuracy(
             _cq12Report(store, agentId, tenantId),
             _cq18Report(store, agentId, tenantId),
             _cq23Report(store, agentId, tenantId),
+            _cq11Report(store, agentId, tenantId),
         ]
     exact = sum(
         1 for subjectKey in subjects
@@ -1725,4 +1802,5 @@ def evaluateCqAccuracy(
         _cq12Report(store, agentId, tenantId),
         _cq18Report(store, agentId, tenantId),
         _cq23Report(store, agentId, tenantId),
+        _cq11Report(store, agentId, tenantId),
     ]

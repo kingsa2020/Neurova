@@ -683,3 +683,23 @@ def testEnterpriseSourceRowsMatchIngestedFacts(kb, tmp_path):
     cq23 = reports["CQ-23"]
     assert cq23["accuracyState"] == "measured"
     assert cq23["accuracy"] == 1.0
+
+
+def testShapePatternMatchesIndependentRegex(kb):
+    from neurova.knowledge.ontology.shapes import ShapeRegistry
+
+    store, engine = kb
+    registry = OntologyTermRegistry(store)
+    registry.register("gdp_billions", "relation")
+    ShapeRegistry(store).register(
+        "default", "gdp_numeric", "relation", "pattern",
+        {"pattern": r"^\d+(\.\d+)?$"},
+        targetTermId="gdp_billions", severity="violation",
+        message="GDP must be numeric",
+    )
+
+    reports = {item["cqId"]: item for item in evaluateCqAccuracy(store, engine)}
+
+    cq11 = reports["CQ-11"]
+    assert cq11["accuracyState"] == "measured"
+    assert cq11["accuracy"] == 1.0

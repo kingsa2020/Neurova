@@ -42,7 +42,7 @@
 | CQ-08 | 一条事实的说法来源与证据链是什么？ | 审计员 | P1 | `knowledge_assertions`/`knowledge_activities`（血缘段） | tests/unit/knowledge/test_digest_chain_integrity.py | implemented | oracle: trace 断言跳 == assertions/activities 原表 | measured |
 | CQ-09 | 上层本体（实体/事件/代理）如何约束类型层级？ | 本体建模者 | P1 | upper-lite 种子（`seedUpperLite`）＋父链查询 | tests/unit/knowledge/ontology/test_upperLite.py::TestUpperLiteSeeds | implemented | oracle: upper-lite 七类父链 == 设计票面 | measured |
 | CQ-10 | 某类事实在历史某时点是否成立（双时态）？ | 审计员 | P2 | asOf/knownAt 查询（B11 落地；W0-1 补 accessQuery 显式签名＋MCP 透传＋非法 4xx） | tests/unit/knowledge/ontology/test_bitemporalQuery.py | implemented | — | unevidenced |
-| CQ-11 | 写入前能否按自定义形状（SHACL 语义）做完整性校验？ | 本体管理员 | P2 | shapes 注册表＋dry-run（B10 落地） | tests/unit/knowledge/ontology/test_ontologyShapes.py | implemented | — | unevidenced |
+| CQ-11 | 写入前能否按自定义形状（SHACL 语义）做完整性校验？ | 本体管理员 | P2 | shapes 注册表＋dry-run（B10 落地） | tests/unit/knowledge/ontology/test_ontologyShapes.py | implemented | oracle: shape pattern/in 独立判定 == evaluateForRequest | measured |
 | CQ-12 | 数值属性能否参与计算（聚合/比较出结论）？ | 分析师 | P2 | 函数层（specs/2026-11-12 W2 落地：受限 AST＋selector 聚合＋咽喉入账） | tests/unit/knowledge/ontology/test_functionDerivationGovernance.py | implemented | oracle: sum(facts) 数值函数 == SQL 数值求和 | measured |
 | CQ-13 | 对象当前处于什么状态、允许哪些迁移？ | 运维员 | P2 | 状态机（specs/2026-11-12 W3 落地：has_state＋迁移闭集＋事件桥） | tests/unit/knowledge/ontology/test_stateMachineValidation.py | implemented | oracle: orders 状态机 == 人工规范 | measured |
 | CQ-15 | 动作的前置条件不满足时是否拒绝执行？ | 运维员 | P2 | 动作语义（specs/2026-11-12 W4 落地：precondition 不触工具＋单管道转交） | tests/unit/knowledge/ontology/test_actionPrecondition.py | implemented | oracle: 动作前置独立 SQL == evaluatePrecondition | measured |
