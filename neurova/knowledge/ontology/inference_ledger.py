@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from neurova.core.time_utils import nowIso as _now
 from neurova.core.tenant_scope import tenant_sql_where
@@ -94,6 +94,106 @@ class InferenceLedger:
             params.append(max(1, int(limit)))
             rows = self._store._conn.execute(sql, params).fetchall()
         return [self._hydrate(row) for row in rows]
+
+    def replayCounterfact(
+        self,
+        *,
+        tenantId: str = "default",
+        agentId: str = "",
+        limit: int = 20,
+        annotatedByGoal: Optional[Mapping[str, Sequence[str]]] = None,
+    ) -> Dict[str, Any]:
+        """回放已落账的反事实报告：按当前事实重算必要前提，报稳定/漂移。
+
+        只读：`necessaryPremises` 不传 ledger，不追加新报告、不改事实。
+        漂移表示账本记录与当前事实库不再一致（前提被撤/规则变更），
+        供 RSI 以「预测误差/漂移下降」作 fitness 的读取面；没有标注时
+        归因如实 `unevidenced`。
+        """
+        from neurova.benchmark.masked_reasoning import necessaryPremises
+
+        rows = self.list(tenantId=tenantId, agentId=agentId,
+                         limit=max(1, min(200, int(limit))))
+        items: List[Dict[str, Any]] = []
+        stable = drifted = replayed = 0
+        for row in rows:
+            operator = str(row.get("operator") or "")
+            goal = row.get("goal") or {}
+            result = row.get("result") or {}
+            subject = str(goal.get("subject") or "")
+            predicate = str(goal.get("predicate") or "")
+            obj = str(goal.get("object") or "")
+            checked = [str(value) for value in (result.get("checked") or [])
+                       if str(value)]
+            base = {
+                "report_id": str(row.get("report_id") or ""),
+                "goal": {"subject": subject, "predicate": predicate,
+                         "object": obj},
+            }
+            if operator != "counterfact":
+                items.append({**base, "status": "skipped",
+                              "reason": "operator_not_counterfact"})
+                continue
+            if not subject or not predicate or not obj:
+                items.append({**base, "status": "skipped",
+                              "reason": "goal_incomplete"})
+                continue
+            if not checked:
+                items.append({**base, "status": "skipped",
+                              "reason": "no_checked_premises"})
+                continue
+            storedNecessary = {str(value) for value in
+                               (result.get("necessary") or []) if str(value)}
+            goalKey = "%s|%s|%s" % (subject, predicate, obj)
+            annotations = (
+                list((annotatedByGoal or {}).get(goalKey) or [])
+                if annotatedByGoal is not None else None
+            )
+            replayedReport = necessaryPremises(
+                self._store,
+                {"subject": subject, "predicate": predicate, "object": obj},
+                checked,
+                tenantId=tenantId,
+                agentId=str(row.get("agent_id") or "default"),
+                annotated=annotations,
+            )
+            replayedNecessary = {
+                str(value) for value in (replayedReport.get("necessary") or [])
+                if str(value)
+            }
+            replayed += 1
+            item = {
+                **base,
+                "storedNecessary": sorted(storedNecessary),
+                "replayedNecessary": sorted(replayedNecessary),
+                "added": sorted(replayedNecessary - storedNecessary),
+                "removed": sorted(storedNecessary - replayedNecessary),
+            }
+            if not replayedReport.get("proved"):
+                item["status"] = "drifted"
+                item["reason"] = str(
+                    replayedReport.get("reason") or "goal_not_proven")
+                drifted += 1
+            elif replayedNecessary == storedNecessary:
+                item["status"] = "stable"
+                stable += 1
+            else:
+                item["status"] = "drifted"
+                item["reason"] = "necessary_set_changed"
+                drifted += 1
+            attribution = replayedReport.get("attribution") or {}
+            if attribution.get("state") == "measured":
+                item["attribution"] = attribution
+            items.append(item)
+        return {
+            "reports": len(rows),
+            "replayed": replayed,
+            "stable": stable,
+            "drifted": drifted,
+            "skipped": len(rows) - replayed,
+            "driftRate": round(drifted / replayed, 4) if replayed else None,
+            "items": items,
+        }
 
     @staticmethod
     def _hydrate(row: Any) -> Dict[str, Any]:

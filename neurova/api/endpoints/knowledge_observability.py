@@ -89,6 +89,35 @@ async def getInferenceLedger(
     return {"code": 0, "message": "success", "data": {"items": rows}}
 
 
+class InferenceReplayRequest(BaseModel):
+    """反事实报告回放：按当前事实重算必要前提，只读。"""
+
+    agent_id: str = "default"
+    limit: int = Field(default=20, ge=1, le=200)
+    # goalKey "subject|predicate|object" → 人工标注的前提 fact_id 列表；
+    # 给了才计算 P/R/F1，没给整块 unevidenced。
+    annotated: Dict[str, List[str]] = Field(default_factory=dict)
+
+
+@router.post("/ontology/inference-ledger/replay")
+def replayInferenceLedger(
+    body: InferenceReplayRequest,
+    current_user: Dict[str, Any] = Depends(get_current_user_or_service),
+):
+    """V14 账本回放（admin）：重算反事实报告并报稳定/漂移。"""
+    _requireAdmin(current_user)
+    from neurova.knowledge.ontology.inference_ledger import InferenceLedger
+    import neurova.knowledge.foundation as foundation
+
+    report = InferenceLedger(foundation.get_knowledge_fact_store()).replayCounterfact(
+        tenantId=resolve_tenant(current_user),
+        agentId=str(body.agent_id or ""),
+        limit=int(body.limit),
+        annotatedByGoal=dict(body.annotated or {}),
+    )
+    return {"code": 0, "message": "success", "data": report}
+
+
 @router.get("/ontology/cq-matrix/simulated")
 def getSimulatedCqMatrix(
     current_user: Dict[str, Any] = Depends(get_current_user_or_service),

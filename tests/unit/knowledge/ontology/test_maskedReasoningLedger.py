@@ -231,3 +231,86 @@ def testIterateInferenceRecordsReport(tmp_path):
     assert rows[0]["operator"] == "iterateInference"
     assert rows[0]["goal"]["goals"] == ["g1", "g3"]
     assert rows[0]["result"]["inferred"] == report["inferred"] == ["g2"]
+
+
+def testReplayCounterfactReportIsStableAgainstCurrentFacts(tmp_path):
+    store, ids, derivedReach = _storeWithRules(tmp_path, twoPaths=False)
+    premiseIds = [
+        row["premise_fact_id"]
+        for row in store._derivationLedger.premisesOf(derivedReach)
+    ]
+    ledger = InferenceLedger(store)
+    necessaryPremises(
+        store,
+        {"subject": "A", "predicate": REACH, "object": "C"},
+        premiseIds,
+        tenantId="default",
+        agentId="default",
+        ledger=ledger,
+    )
+
+    replay = ledger.replayCounterfact(tenantId="default", agentId="default")
+
+    assert replay["replayed"] == 1
+    assert replay["stable"] == 1
+    assert replay["drifted"] == 0
+    assert replay["items"][0]["report_id"]
+    assert set(replay["items"][0]["replayedNecessary"]) == {
+        ids["q"], ids["r"],
+    }
+
+
+def testReplayCounterfactDetectsDriftAfterPremiseRetracted(tmp_path):
+    store, ids, derivedReach = _storeWithRules(tmp_path, twoPaths=False)
+    premiseIds = [
+        row["premise_fact_id"]
+        for row in store._derivationLedger.premisesOf(derivedReach)
+    ]
+    ledger = InferenceLedger(store)
+    necessaryPremises(
+        store,
+        {"subject": "A", "predicate": REACH, "object": "C"},
+        premiseIds,
+        tenantId="default",
+        agentId="default",
+        ledger=ledger,
+    )
+    store.retract(ids["q"], "replay drift")
+
+    replay = ledger.replayCounterfact(tenantId="default", agentId="default")
+
+    assert replay["replayed"] == 1
+    assert replay["drifted"] == 1
+    item = replay["items"][0]
+    assert item["status"] == "drifted"
+    assert item["reason"] == "goal_not_proven"
+    assert set(item["removed"]) == {ids["q"], ids["r"]}
+
+
+def testReplayCounterfactComputesF1WhenAnnotationProvided(tmp_path):
+    store, ids, derivedReach = _storeWithRules(tmp_path, twoPaths=False)
+    premiseIds = [
+        row["premise_fact_id"]
+        for row in store._derivationLedger.premisesOf(derivedReach)
+    ]
+    ledger = InferenceLedger(store)
+    necessaryPremises(
+        store,
+        {"subject": "A", "predicate": REACH, "object": "C"},
+        premiseIds,
+        tenantId="default",
+        agentId="default",
+        ledger=ledger,
+    )
+
+    replay = ledger.replayCounterfact(
+        tenantId="default",
+        agentId="default",
+        annotatedByGoal={
+            "A|%s|C" % REACH: [ids["q"], ids["r"]],
+        },
+    )
+
+    attribution = replay["items"][0]["attribution"]
+    assert attribution["state"] == "measured"
+    assert attribution["f1"] == 1.0

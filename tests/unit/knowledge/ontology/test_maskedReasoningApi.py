@@ -9,9 +9,12 @@ from fastapi import HTTPException
 
 import neurova.knowledge.foundation as foundation
 from neurova.api.endpoints.knowledge_observability import (
+    InferenceReplayRequest,
     MaskedReasoningRequest,
+    replayInferenceLedger,
     runMaskedReasoningShadow,
 )
+from neurova.benchmark.masked_reasoning import necessaryPremises
 from neurova.knowledge.ontology.inference_ledger import InferenceLedger
 from tests.unit.knowledge.ontology.test_maskedReasoning import REACH, _storeWithRules
 
@@ -133,3 +136,44 @@ def testShadowRecordsLedgerOnlyWhenExplicit(tmp_path, monkeypatch):
     assert result["data"]["ledger"]["recorded"] >= 1
     rows = InferenceLedger(store).list(tenantId="default", agentId="default")
     assert len(rows) == result["data"]["ledger"]["recorded"]
+
+
+def testReplayEndpointRecomputesCounterfactReports(tmp_path, monkeypatch):
+    store, ids, derivedReach = _storeWithRules(tmp_path, twoPaths=False)
+    monkeypatch.setattr(foundation, "get_knowledge_fact_store", lambda: store)
+    premiseIds = [
+        row["premise_fact_id"]
+        for row in store._derivationLedger.premisesOf(derivedReach)
+    ]
+    necessaryPremises(
+        store,
+        {"subject": "A", "predicate": REACH, "object": "C"},
+        premiseIds,
+        tenantId="default",
+        agentId="default",
+        ledger=InferenceLedger(store),
+    )
+
+    result = replayInferenceLedger(
+        InferenceReplayRequest(agent_id="default", limit=10),
+        {"role": "admin", "username": "root", "tenant_id": "default"},
+    )
+
+    report = result["data"]
+    assert result["code"] == 0
+    assert report["replayed"] == 1
+    assert report["stable"] == 1
+    assert report["drifted"] == 0
+
+
+def testReplayEndpointIsAdminOnly(tmp_path, monkeypatch):
+    store, _ids, _derived = _storeWithRules(tmp_path, twoPaths=False)
+    monkeypatch.setattr(foundation, "get_knowledge_fact_store", lambda: store)
+
+    with pytest.raises(HTTPException) as exc:
+        replayInferenceLedger(
+            InferenceReplayRequest(agent_id="default"),
+            {"role": "user", "username": "alice"},
+        )
+
+    assert exc.value.status_code == 403

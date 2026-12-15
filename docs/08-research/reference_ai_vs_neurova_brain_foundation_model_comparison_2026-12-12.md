@@ -915,7 +915,7 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
 | **V11 O4-PROFILE** | P2 | 源策略只比 trust；latency/granularity/conflictKind 未参与；仅企业源有画像 | 冲突类型×源 profile 选策略；缺字段不自动裁决；trust 限幅 | `source_profile.py`、`conflict_judge.py`、企业 descriptor | 需定义画像字段语义 |
 | **V12 O5-CONSUME** | P2 | 2 个 approved 原型只写 `ontology_terms`，对主体/事实/规则零引用；码本未接记忆检索；候选生成已补 API（本轮） | 批准原型至少绑定一类消费（主体/关系/规则）；码本或标签有生产读方 | `prototype_queue.py`、`label_codebook.py`、检索面 | 引用面读数/码本 API 已补，落地语义仍需拍板 |
 | **V13 WS-CONSUME** | P2 | WorkspaceState 只有 `GET /context/workspace`，无编排消费；冲突未入账本 | 上下文编排读 stable/provisional；冲突写冲突账本 | `workspace_state.py`、`context` 编排 | 需编排取舍接口 |
-| **V14 MIE-P2** | P2 | 账本/admin 读面已落；无 replay/RSI 消费；F1 需人工 annotated；未接聊天主链 | 账本可回放；有标注时 F1 可算；主链只读接线或明确不接 | `inference_ledger.py`、`masked_reasoning.py`、`knowledge_observability.py` | 需标注源/主链接线决策 |
+| **V14 MIE-P2** | P2 | 账本/admin 读面已落；反事实报告可按当前事实回放（stable/drift）；有标注时 F1 可算；主链明确不接（MIE 保持离线 shadow） | 账本可回放；有标注时 F1 可算；主链只读接线或明确不接 | `inference_ledger.py`、`masked_reasoning.py`、`knowledge_observability.py` | replay/漂移已接；主链不接是决定 |
 | **V15 O2-DEPGRAPH** | P2 | `dependency_graph` 是 schema/intention 节点，无 subject_key；已写边界不私加 | 若要做：先定实体-知识主体映射，再迁移+消费方；否则维持边界 | `dependency_graph.py`、`source_entity_adapter.py` | 需实体模型拍板 |
 | **V16 MM-EXEC** | P2 | `suite_eval` 只有文本 `answerFn`；multimodal 0/wired=false | 有执行器才注册题；分数可复现；无执行器保持 0 | `suite_eval.py`、视觉/音频执行器 | 需模型/fixture/预算 |
 
@@ -942,9 +942,13 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
   `POST /ontology/label-codebook/run` 把标签码本→候选→队列接成一条命令。
   引用面仍是**读数**不是消费：approve 仍不自动绑定主体/关系/规则，
   码本仍未接记忆检索。
-- V9 完成（待提交）：M4 路线拍定 (a) 温度方差；`getMergeReviewQueue`
+- V9 完成（31e51a391）：M4 路线拍定 (a) 温度方差；`getMergeReviewQueue`
   按 `merge_stats.temperatureVar` 降序排序，方差高的合并产物先复核；
   仍只复核不自动归档。GP `returnVar` 不接衰减方差（无训练目标，避免双轨）。
+- V14 完成（待提交）：`InferenceLedger.replayCounterfact` 按当前事实重算
+  反事实报告的必要前提，报 stable/drifted/skipped 与漂移原因；
+  admin `POST /ontology/inference-ledger/replay` 可回放并可选按 goal
+  提交人工标注算 P/R/F1。只读、不追加报告；聊天主链明确不接（离线 shadow）。
 - 其余 V1/V4/V6/V7/V15/V16 仍按原表待做；
   V1/V3/V4/V15/V16 明确依赖数据/模型/执行器，不是代码可独闭。
 
