@@ -45,9 +45,23 @@ class PredictionGate(StopGate):
         self,
         historyProvider: Optional[Callable[[], List[Mapping[str, Any]]]] = None,
         failureCeiling: float = FAILURE_CEILING,
+        sideEffectPolicy: Optional[Mapping[str, Any]] = None,
     ):
         self._historyProvider = historyProvider or _defaultHistory
         self._failureCeiling = float(failureCeiling)
+        self._sideEffectPolicy = sideEffectPolicy
+
+    def _sideEffectPolicyRead(self) -> Mapping[str, Any]:
+        """副作用策略：默认读 advanced 配置；未配置=空策略（不拦旧行为）。"""
+        if self._sideEffectPolicy is not None:
+            return self._sideEffectPolicy
+        try:
+            from neurova.core.app_settings import get_advanced_settings
+
+            policy = get_advanced_settings().get("phl_side_effect_policy")
+        except Exception:  # noqa: BLE001 - 设置故障按空策略
+            return {}
+        return policy if isinstance(policy, Mapping) else {}
 
     def _latestPrediction(self) -> Optional[Dict[str, Any]]:
         from neurova.agent.prediction_ledger import predictToolOutcome
@@ -71,26 +85,32 @@ class PredictionGate(StopGate):
         return prediction
 
     @staticmethod
-    def _missingInfoDecision(ctx: Dict[str, Any]) -> Optional[StopDecision]:
-        """工具必填项缺口：确定性计数命中才拦，不猜未知工具。"""
+    def _parseToolCall(call: Any) -> tuple:
+        """OpenAI/Anthropic 工具调用 → (name, params)；坏参数返回空。"""
         import json
 
+        function = call.get("function") if isinstance(call, dict) else None
+        name = str((function or {}).get("name") or "")
+        rawArgs = (function or {}).get("arguments") or {}
+        if not name:
+            return "", {}
+        if isinstance(rawArgs, str):
+            try:
+                params = json.loads(rawArgs or "{}")
+            except (TypeError, ValueError):
+                return name, None
+        else:
+            params = rawArgs
+        return name, params if isinstance(params, dict) else None
+
+    @staticmethod
+    def _missingInfoDecision(ctx: Dict[str, Any]) -> Optional[StopDecision]:
+        """工具必填项缺口：确定性计数命中才拦，不猜未知工具。"""
         from neurova.agent.prediction_ledger import predictMissingInfo
 
         for call in ctx.get("tool_calls") or []:
-            function = call.get("function") if isinstance(call, dict) else None
-            name = str((function or {}).get("name") or "")
-            rawArgs = (function or {}).get("arguments") or {}
-            if not name:
-                continue
-            if isinstance(rawArgs, str):
-                try:
-                    params = json.loads(rawArgs or "{}")
-                except (TypeError, ValueError):
-                    continue
-            else:
-                params = rawArgs
-            if not isinstance(params, dict):
+            name, params = PredictionGate._parseToolCall(call)
+            if not name or params is None:
                 continue
             prediction = predictMissingInfo(name, params)
             if prediction.get("state") != "missing":
@@ -106,6 +126,53 @@ class PredictionGate(StopGate):
             )
         return None
 
+    def _sideEffectDecision(self, ctx: Dict[str, Any]) -> Optional[StopDecision]:
+        """按显式策略拦写副作用；空策略/未知工具不猜（旧行为不变）。
+
+        策略来自 `advanced.phl_side_effect_policy`：
+        `denyWriteScopes` 命中工具声明的写作用域即拦；
+        `requireApprovalTools` 点名的工具一律先审批后执行。
+        """
+        from neurova.agent.prediction_ledger import predictSideEffect
+
+        policy = self._sideEffectPolicyRead()
+        denyScopes = {
+            str(item).strip().lower()
+            for item in (policy.get("denyWriteScopes") or [])
+            if str(item).strip()
+        }
+        approvalTools = {
+            str(item).strip()
+            for item in (policy.get("requireApprovalTools") or [])
+            if str(item).strip()
+        }
+        if not denyScopes and not approvalTools:
+            return None
+        for call in ctx.get("tool_calls") or []:
+            name, params = self._parseToolCall(call)
+            if not name or params is None:
+                continue
+            reading = predictSideEffect(name, params)
+            if reading.get("state") != "write":
+                continue
+            if name in approvalTools:
+                return StopDecision(
+                    action=StopAction.INTERRUPT_AND_CONTINUE,
+                    reason="工具 %s 在审批名单，先走审批再执行" % name,
+                    gate_name=GATE_NAME,
+                    continuation_prompt="先发起审批/向用户确认，不要直接执行写操作。",
+                )
+            scopes = {str(item).lower() for item in reading.get("writeScopes") or []}
+            if scopes & denyScopes:
+                return StopDecision(
+                    action=StopAction.INTERRUPT_AND_CONTINUE,
+                    reason="工具 %s 写作用域 %s 被策略禁止" % (
+                        name, ",".join(sorted(scopes & denyScopes))),
+                    gate_name=GATE_NAME,
+                    continuation_prompt="改用只读路径，或先取得对应作用域的授权。",
+                )
+        return None
+
     def check(self, ctx: Dict[str, Any]) -> StopDecision:
         if predictionGateMode() == "off":
             return StopDecision.bypass()
@@ -113,6 +180,9 @@ class PredictionGate(StopGate):
             missing = self._missingInfoDecision(ctx)
             if missing is not None:
                 return missing
+            sideEffect = self._sideEffectDecision(ctx)
+            if sideEffect is not None:
+                return sideEffect
         prediction = self._latestPrediction()
         if prediction is None:
             return StopDecision.bypass()

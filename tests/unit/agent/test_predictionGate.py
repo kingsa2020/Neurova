@@ -108,6 +108,46 @@ def testCompleteMissingInfoFallsThroughToOldGate(monkeypatch):
     assert decision.action == StopAction.BYPASS
 
 
+def testOnModeSideEffectPolicyInterruptsWriteScope(monkeypatch):
+    monkeypatch.setenv("NEUROVA_PHL_GATES", "on")
+    gate = PredictionGate(
+        historyProvider=lambda: [],
+        sideEffectPolicy={"denyWriteScopes": ["shared"]},
+    )
+
+    decision = gate.check({
+        "tool_calls": [{"function": {"name": "file_write", "arguments": '{"file_path": "a", "content": "x"}'}}],
+    })
+
+    assert decision.action == StopAction.INTERRUPT_AND_CONTINUE
+    assert "shared" in decision.reason
+
+
+def testSideEffectPolicyLetsReadOnlyThrough(monkeypatch):
+    monkeypatch.setenv("NEUROVA_PHL_GATES", "on")
+    gate = PredictionGate(
+        historyProvider=lambda: [],
+        sideEffectPolicy={"denyWriteScopes": ["shared"]},
+    )
+
+    decision = gate.check({
+        "tool_calls": [{"function": {"name": "file_read", "arguments": '{"file_path": "a"}'}}],
+    })
+
+    assert decision.action == StopAction.BYPASS
+
+
+def testNoSideEffectPolicyKeepsLegacy(monkeypatch):
+    monkeypatch.setenv("NEUROVA_PHL_GATES", "on")
+    gate = PredictionGate(historyProvider=lambda: [], sideEffectPolicy={})
+
+    decision = gate.check({
+        "tool_calls": [{"function": {"name": "file_write", "arguments": '{"file_path": "a", "content": "x"}'}}],
+    })
+
+    assert decision.action == StopAction.BYPASS
+
+
 def testProductionAssemblyIncludesGateWhenOn(monkeypatch):
     from unittest.mock import MagicMock
 
