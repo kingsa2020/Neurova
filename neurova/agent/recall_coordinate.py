@@ -8,6 +8,7 @@ score 快照，在副本上做 RRF，返回旧快照 / 新排序 / 分歧读数�
 """
 from __future__ import annotations
 
+import json
 import math
 import os
 from collections import deque
@@ -45,15 +46,52 @@ _ID_KEYS = ("memory_id", "knowledge_id", "fact_id", "id")
 
 FUSION_MODES = ("off", "shadow", "on")
 
+#: S2 灰度：JSON 对象把 `tenant` / `tenant:agent` / `*:agent` 映射到模式；
+#: 未命中回全局 env（进程级）。非法 JSON/非法值一律忽略，不阻断检索。
+SCOPES_ENV = "NEUROVA_RECALL_FUSION_V2_SCOPES"
 
-def fusionMode() -> str:
-    """召回融合模式：`off` / `shadow`（只记录）/ `on`（新秩融合，默认）。"""
-    value = str(os.environ.get(SHADOW_ENV) or "on").strip().lower()
-    if value in FUSION_MODES:
-        return value
-    if value in ("1", "true", "yes"):
+
+def _normalizeMode(value: str) -> str:
+    raw = str(value or "").strip().lower()
+    if raw in FUSION_MODES:
+        return raw
+    if raw in ("1", "true", "yes"):
         return "on"
     return "off"
+
+
+def fusionMode(tenantId: str = "", agentId: str = "") -> str:
+    """召回融合模式：`off` / `shadow`（只记录）/ `on`（新秩融合，默认）。
+
+    `SCOPES_ENV` 的显式租户/agent 映射优先于进程级 `SHADOW_ENV`；未命中回落。
+    """
+    base = _normalizeMode(os.environ.get(SHADOW_ENV) or "on")
+    scopesRaw = os.environ.get(SCOPES_ENV)
+    if not scopesRaw or not (tenantId or agentId):
+        return base
+    try:
+        scopes = json.loads(scopesRaw)
+    except (TypeError, ValueError):
+        return base
+    if not isinstance(scopes, dict):
+        return base
+    tenant = str(tenantId or "").strip()
+    agent = str(agentId or "").strip()
+    for key in (f"{tenant}:{agent}", tenant, f"*:{agent}", "*"):
+        if key and key in scopes:
+            return _normalizeMode(str(scopes[key]))
+    return base
+
+
+def fusionModeForContext(context: Any) -> str:
+    """按检索上下文 metadata 的 tenant/agent 选模式；无 metadata 回全局。"""
+    metadata = getattr(context, "metadata", None) or {}
+    if not isinstance(metadata, Mapping):
+        return fusionMode()
+    return fusionMode(
+        tenantId=str(metadata.get("tenant_id") or ""),
+        agentId=str(metadata.get("agent_id") or ""),
+    )
 
 
 def shadowFusionEnabled() -> bool:

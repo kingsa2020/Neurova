@@ -566,12 +566,12 @@ class MemoryRetrievalChain:
         """S1：在副本上算新融合，只记录，不改 `result`。"""
         from neurova.agent.recall_coordinate import (
             memoryKey,
-            fusionMode,
-            shadowFusionEnabled,
+            fusionModeForContext,
             fuseRecallSources,
         )
 
-        if fusionMode() == "on":
+        mode = fusionModeForContext(context)
+        if mode == "on":
             legacyTop = [memoryKey(row) for row in result.memories[: context.limit]]
             if not self.lastShadow:
                 self.lastShadow = {
@@ -581,7 +581,7 @@ class MemoryRetrievalChain:
             self.lastShadow["legacyTop"] = legacyTop
             return
 
-        if not shadowFusionEnabled() or not validResults:
+        if mode not in ("shadow", "on") or not validResults:
             return
         try:
             weights = self._fusionWeights(validResults, context)
@@ -626,9 +626,9 @@ class MemoryRetrievalChain:
         primary_result: Optional[RetrievalResult] = None
         supplement_result: Optional[RetrievalResult] = None
         accepted_results: List[RetrievalResult] = []
-        from neurova.agent.recall_coordinate import fusionMode
+        from neurova.agent.recall_coordinate import fusionModeForContext
 
-        mode = fusionMode()
+        mode = fusionModeForContext(context)
         for retriever in self._retrievers:
             try:
                 logger.debug("Trying retriever: %s", retriever.name)
@@ -916,9 +916,12 @@ class MemoryRetrievalChain:
             )
 
         # M1 新融合接管并行链：多源并列时用统一坐标融合，不再走旧链级 RRF。
-        from neurova.agent.recall_coordinate import fusionMode, fuseRecallSources
+        from neurova.agent.recall_coordinate import (
+            fusionModeForContext,
+            fuseRecallSources,
+        )
 
-        if fusionMode() == "on" and len(valid_results) > 1:
+        if fusionModeForContext(context) == "on" and len(valid_results) > 1:
             weights = self._fusionWeights(valid_results, context)
             fusion = fuseRecallSources(
                 valid_results, limit=context.limit, weights=weights
