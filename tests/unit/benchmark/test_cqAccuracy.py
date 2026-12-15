@@ -548,3 +548,14 @@ def testBlockingCandidatePairsMatchBruteForce(kb):
     cq20 = reports["CQ-20"]
     assert cq20["accuracyState"] == "measured"
     assert cq20["accuracy"] == 1.0
+
+
+def testSparqlQueryMatchesSqlOnActivePredicate(kb):
+    store, engine = kb
+
+    reports = {item["cqId"]: item for item in evaluateCqAccuracy(store, engine)}
+
+    cq22 = reports["CQ-22"]
+    assert cq22["accuracyState"] == "measured"
+    assert cq22["accuracy"] == 1.0
+    assert cq22["caseCount"] == 1

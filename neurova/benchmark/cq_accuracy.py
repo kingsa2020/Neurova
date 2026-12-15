@@ -1158,6 +1158,80 @@ def _cq25Report(
     }
 
 
+def _cq22Report(
+    store: Any, agentId: str, tenantId: str = "default"
+) -> Dict[str, Any]:
+    """CQ-22：SPARQL 投影查询结果与同一谓词的 SQL active 行集独立对拍。"""
+    from neurova.knowledge.ontology.sparql_query import (
+        SparqlNotSupported,
+        runSparqlQuery,
+    )
+    from neurova.knowledge.ontology.turtle import NAMESPACE, _safePredicate, iriLocal
+
+    currentClause, currentParams = KnowledgeFactStore.currentFactWhere("f")
+    tenantClause, tenantParams = tenant_sql_where(tenantId, alias="f")
+    counts = store.queryReadOnly(
+        "SELECT f.predicate_term_id, COUNT(*) AS n FROM knowledge_facts f"
+        " WHERE f.agent_id = ? AND " + currentClause
+        + " AND f.record_kind = 'triple' AND " + tenantClause
+        + " GROUP BY f.predicate_term_id ORDER BY n DESC",
+        (agentId, *currentParams, *tenantParams),
+    )
+    predicate = ""
+    for row in counts:
+        candidate = str(row.get("predicate_term_id") or "")
+        if candidate and candidate != "is_a":
+            predicate = candidate
+            break
+    if not predicate:
+        return {
+            "cqId": "CQ-22", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+            "accuracyBasis": "sparql_vs_sql",
+        }
+    expectedRows = store.queryReadOnly(
+        "SELECT f.subject_key, f.object_term FROM knowledge_facts f"
+        " WHERE f.agent_id = ? AND f.predicate_term_id = ? AND "
+        + currentClause + " AND f.record_kind = 'triple' AND " + tenantClause
+        + " ORDER BY f.subject_key, f.object_term LIMIT 200",
+        (agentId, predicate, *currentParams, *tenantParams),
+    )
+    expected = {
+        (NAMESPACE + iriLocal(str(row.get("subject_key") or "")),
+         str(row.get("object_term") or ""))
+        for row in expectedRows
+    }
+    if not expected:
+        return {
+            "cqId": "CQ-22", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+            "accuracyBasis": "sparql_vs_sql",
+        }
+    query = "SELECT ?s ?o WHERE { ?s kbg:%s ?o }" % _safePredicate(predicate)
+    try:
+        result = runSparqlQuery(store, query, agentId=agentId, tenantId=tenantId)
+    except SparqlNotSupported as exc:
+        return {
+            "cqId": "CQ-22", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+            "accuracyBasis": "sparql_vs_sql", "error": str(exc)[:200],
+        }
+    actual = {
+        (str(row.get("s") or ""), str(row.get("o") or ""))
+        for row in result.get("rows") or []
+    }
+    accuracy = 1.0 if actual == expected else 0.0
+    return {
+        "cqId": "CQ-22",
+        "caseCount": 1,
+        "exactRecall": accuracy,
+        "accuracy": accuracy,
+        "accuracyState": "measured",
+        "accuracyBasis": "sparql_vs_sql",
+        "predicate": predicate,
+    }
+
+
 def evaluateCqAccuracy(
     store: Any,
     engine: Any,
@@ -1197,6 +1271,7 @@ def evaluateCqAccuracy(
             _cq13Report(store, tenantId),
             _cq20Report(store, tenantId),
             _cq25Report(store, tenantId),
+            _cq22Report(store, agentId, tenantId),
         ]
     exact = sum(
         1 for subjectKey in subjects
@@ -1225,4 +1300,5 @@ def evaluateCqAccuracy(
         _cq13Report(store, tenantId),
         _cq20Report(store, tenantId),
         _cq25Report(store, tenantId),
+        _cq22Report(store, agentId, tenantId),
     ]

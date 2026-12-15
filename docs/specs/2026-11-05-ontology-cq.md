@@ -52,7 +52,7 @@
 | CQ-19 | 整个语料库的社区结构与摘要能否检索？ | 知识使用者 | P2 | 社区检索（specs/2026-11-12 W8 落地：标签传播＋global/drift） | tests/unit/knowledge/test_communityGraphRAG.py | implemented | — | unevidenced |
 | CQ-20 | 消解候选对是否被 blocking 收敛？ | 知识管理员 | P2 | 消解补强（specs/2026-11-12 W8 落地：倒排桶 blocking＋近形守卫） | tests/unit/knowledge/test_resolutionBlocking.py | implemented | oracle: blocking 候选 == 暴力基线 | measured |
 | CQ-21 | 递归推理在增量下结论还一致吗？ | 知识管理员 | P2 | 推理广度（specs/2026-11-12 W9 落地：semi-naive 增量＋rete 策略槽） | tests/unit/knowledge/ontology/test_semiNaiveEquivalence.py | implemented | — | unevidenced |
-| CQ-22 | 能否用 SPARQL 查询/溯因解释一条事实？ | 集成方 | P2 | SPARQL/溯因（specs/2026-11-12 W9 落地：投影只读＋解释树） | tests/unit/knowledge/ontology/test_sparqlReadOnly.py | implemented | — | unevidenced |
+| CQ-22 | 能否用 SPARQL 查询/溯因解释一条事实？ | 集成方 | P2 | SPARQL/溯因（specs/2026-11-12 W9 落地：投影只读＋解释树） | tests/unit/knowledge/ontology/test_sparqlReadOnly.py | implemented | oracle: SPARQL 投影 == 同谓词 SQL active 行集 | measured |
 | CQ-23 | 湖仓/HTTP 推送源能否进同一摄取管道？ | 集成方 | P2 | 摄取广度（specs/2026-11-12 W10 落地：三连接器＋http_pull 接线＋webhook 幂等） | tests/unit/knowledge/enterprise/test_lakehouseConnectors.py | implemented | — | unevidenced |
 | CQ-24 | 全库能否导出为外部图库可消化的格式？ | 集成方 | P2 | 多格式导出（specs/2026-11-12 W11 落地：GraphML/GEXF/Cypher/CSV 确定性） | tests/unit/knowledge/ontology/test_exportFormats.py | implemented | oracle: 四格式导出边集 == DB active triple | measured |
 | CQ-25 | 谁→依据什么→做了什么→改了什么？ | 审计员 | P2 | 追责审计（specs/2026-11-12 W12 落地：跨五账聚合＋防篡改验证＋CSV） | tests/unit/knowledge/ontology/test_accountabilityQuery.py | implemented | oracle: 跨账 total == 事件行数/计数和 | measured |
