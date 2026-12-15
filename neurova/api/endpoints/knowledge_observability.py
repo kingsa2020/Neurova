@@ -15,7 +15,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
@@ -165,6 +165,18 @@ class MaskedReasoningRequest(BaseModel):
     ratio: float = Field(default=0.5, ge=0.01, le=1.0)
     limit: int = Field(default=20, ge=1, le=100)
     agent_id: str = "default"
+    # U6：默认对首个掩码 case 做必要前提归因；显式 goal/premise 可覆盖。
+    attribute: bool = True
+    goal_subject: str = ""
+    goal_predicate: str = ""
+    goal_object: str = ""
+    premise_ids: List[str] = Field(default_factory=list)
+    annotated_premise_ids: List[str] = Field(default_factory=list)
+    # 迭代推理：每个目标形如 "subject|predicate|object"，走 proveGoal 确定性重试。
+    iterate_goals: List[str] = Field(default_factory=list)
+    iterate_budget: int = Field(default=3, ge=1, le=10)
+    # 推理报告落账默认关；admin 显式开启才写 inference_ledger（不写事实）。
+    record_ledger: bool = False
 
 
 @router.post("/ontology/masked-reasoning")
@@ -177,19 +189,88 @@ async def runMaskedReasoningShadow(
     手动触发、不接聊天主链、不改回答；`maskAndComplete` 只走 FactExclusion
     读侧排除，报告里的 `readonly.written` 必须为 false。样本先截 limit 再按
     ratio 选掩码，避免全库重算。
+
+    U6 接线：`attribute`（默认开）对首个掩码 case 或显式 goal 跑
+    `necessaryPremises` 反事实归因；`iterate_goals` 非空时跑
+    `iterateInference` 确定性迭代；`record_ledger=true` 才把报告落
+    `inference_ledger`（只追加报告，不改事实）。
     """
     _requireAdmin(current_user)
-    from neurova.benchmark.masked_reasoning import maskAndComplete, selectMaskedFacts
+    from neurova.benchmark.masked_reasoning import (
+        iterateInference,
+        maskAndComplete,
+        necessaryPremises,
+        selectMaskedFacts,
+    )
     from neurova.knowledge.foundation import get_knowledge_fact_store
+    from neurova.knowledge.ontology.backward_chaining import proveGoal
+    from neurova.knowledge.ontology.inference_ledger import InferenceLedger
 
     store = get_knowledge_fact_store()
     agent = body.agent_id if isinstance(body.agent_id, str) and body.agent_id else "default"
     tenant = resolve_tenant(current_user)
     limit = int(body.limit) if isinstance(body.limit, int) else 20
     ratio = float(body.ratio) if isinstance(body.ratio, (int, float)) else 0.5
+    ledger = InferenceLedger(store) if body.record_ledger else None
     pool = store.searchableFacts(agentId=agent, tenantId=tenant)[:max(1, limit)]
     selected = selectMaskedFacts(pool, ratio)
-    report = maskAndComplete(store, selected, tenantId=tenant, agentId=agent)
+    report = maskAndComplete(
+        store, selected, tenantId=tenant, agentId=agent,
+        ledger=ledger, record=True if ledger is not None else None,
+    )
+    recordedIds = list(report.get("ledger", {}).get("reportIds") or [])
+
+    if body.attribute:
+        goal = None
+        if body.goal_subject and body.goal_predicate:
+            goal = {"subject": body.goal_subject,
+                    "predicate": body.goal_predicate,
+                    "object": body.goal_object}
+        elif report["cases"]:
+            goal = report["cases"][0]["goal"]
+        if goal is not None:
+            premiseIds = list(body.premise_ids)
+            if not premiseIds and report["cases"]:
+                premiseIds = list(report["cases"][0].get("premises") or [])
+            attribution = necessaryPremises(
+                store, goal, premiseIds, tenantId=tenant, agentId=agent,
+                annotated=body.annotated_premise_ids or None,
+                ledger=ledger, record=True if ledger is not None else None,
+            )
+            report["premiseAttribution"] = attribution
+            recordedIds += list(
+                attribution.get("ledger", {}).get("reportIds") or [])
+
+    if body.iterate_goals:
+        def inferGoal(goalText: str) -> Dict[str, Any]:
+            parts = [part.strip() for part in str(goalText).split("|")]
+            if len(parts) != 3 or not parts[0] or not parts[1]:
+                return {"proved": False, "reason": "invalid_goal"}
+            proof = proveGoal(
+                store, parts[0], parts[1], parts[2],
+                tenantId=tenant, agentId=agent,
+            )
+            if proof.get("proved"):
+                return {"proved": True, "fact": parts[2]}
+            missing = list(proof.get("missing") or [])
+            reason = str((missing[0] or {}).get("reason") or "unproven") \
+                if missing else "unproven"
+            return {"proved": False, "reason": reason}
+
+        iteration = iterateInference(
+            body.iterate_goals, inferGoal,
+            budget=body.iterate_budget,
+            tenantId=tenant, agentId=agent,
+            ledger=ledger, record=True if ledger is not None else None,
+        )
+        report["iteration"] = iteration
+        recordedIds += list(iteration.get("ledger", {}).get("reportIds") or [])
+
+    if ledger is not None:
+        report["ledger"] = {
+            "recorded": len(recordedIds),
+            "reportIds": recordedIds,
+        }
     return {"code": 0, "message": "success", "data": report}
 
 

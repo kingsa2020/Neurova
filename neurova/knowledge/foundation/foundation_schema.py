@@ -54,6 +54,7 @@ from ..ontology.relation_candidates import _SCHEMA_V54_CANDIDATE_EVIDENCE
 from ..ontology.schema_suggester import _SCHEMA_V54_SUGGESTION_EVIDENCE
 from ..ontology.artifact_store import _SCHEMA_V50_ARTIFACTS
 from ..ontology.schema_suggester import _SCHEMA_V52_SUGGESTIONS
+from ..ontology.inference_ledger import _SCHEMA_V65_INFERENCES
 from ..ontology.decision_ledger import _SCHEMA_V47_DECISIONS
 from ..ontology.simulation import _SCHEMA_V46_SIMULATIONS
 from ..ontology.state_machine_registry import _SCHEMA_V44_STATE_MACHINES
@@ -277,6 +278,10 @@ _STEPS: List[tuple] = [
     (63, _migrateV63PackRegistry),
     # v64：状态计划行生命周期列 + 同槽唯一/到期部分索引（AH-13 批 1）。
     (64, migrateV64StatePlan),
+    # v65：MIE 推理账本（U6，2026-12-15）——inference_ledger 只追加推理报告
+    #      （report_id/agent/tenant/operator/goal/result/created_at），
+    #      不改事实；供 replay/RSI 读取。
+    (65, _SCHEMA_V65_INFERENCES),
 ]
 
 _registered = False

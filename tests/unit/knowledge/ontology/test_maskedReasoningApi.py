@@ -12,7 +12,8 @@ from neurova.api.endpoints.knowledge_observability import (
     MaskedReasoningRequest,
     runMaskedReasoningShadow,
 )
-from tests.unit.knowledge.ontology.test_maskedReasoning import _storeWithRules
+from neurova.knowledge.ontology.inference_ledger import InferenceLedger
+from tests.unit.knowledge.ontology.test_maskedReasoning import REACH, _storeWithRules
 
 
 def testShadowReadoutReturnsMaskedReasoningReport(tmp_path, monkeypatch):
@@ -47,3 +48,88 @@ def testShadowReadoutIsAdminOnly(tmp_path, monkeypatch):
         )
 
     assert exc.value.status_code == 403
+
+
+def testShadowResponseWiresNecessaryPremisesAttribution(tmp_path, monkeypatch):
+    store, ids, _derived = _storeWithRules(tmp_path, twoPaths=False)
+    monkeypatch.setattr(foundation, "get_knowledge_fact_store", lambda: store)
+
+    result = asyncio.run(
+        runMaskedReasoningShadow(
+            MaskedReasoningRequest(
+                ratio=0.5,
+                limit=5,
+                agent_id="default",
+                goal_subject="A",
+                goal_predicate=REACH,
+                goal_object="C",
+                premise_ids=[ids["q"], ids["r"], ids["u"]],
+                annotated_premise_ids=[ids["q"], ids["r"]],
+            ),
+            {"role": "admin", "username": "root", "tenant_id": "default"},
+        )
+    )
+
+    attribution = result["data"]["premiseAttribution"]
+    assert attribution["proved"] is True
+    assert set(attribution["necessary"]) == {ids["q"], ids["r"]}
+    assert attribution["attribution"]["state"] == "measured"
+    assert attribution["attribution"]["f1"] == 1.0
+
+
+def testShadowResponseWiresIterateInference(tmp_path, monkeypatch):
+    store, _ids, _derived = _storeWithRules(tmp_path, twoPaths=True)
+    monkeypatch.setattr(foundation, "get_knowledge_fact_store", lambda: store)
+
+    result = asyncio.run(
+        runMaskedReasoningShadow(
+            MaskedReasoningRequest(
+                ratio=0.5,
+                limit=5,
+                agent_id="default",
+                iterate_goals=["A|%s|C" % REACH],
+                iterate_budget=2,
+            ),
+            {"role": "admin", "username": "root", "tenant_id": "default"},
+        )
+    )
+
+    iteration = result["data"]["iteration"]
+    assert iteration["inferred"] == ["C"]
+    assert iteration["unresolved"] == []
+    assert iteration["rounds"] <= 2
+
+
+def testShadowDefaultDoesNotWriteLedger(tmp_path, monkeypatch):
+    store, _ids, _derived = _storeWithRules(tmp_path, twoPaths=True)
+    monkeypatch.setattr(foundation, "get_knowledge_fact_store", lambda: store)
+
+    result = asyncio.run(
+        runMaskedReasoningShadow(
+            MaskedReasoningRequest(ratio=0.5, limit=5, agent_id="default"),
+            {"role": "admin", "username": "root", "tenant_id": "default"},
+        )
+    )
+
+    assert result["data"]["readonly"]["written"] is False
+    rows = store._conn.execute(
+        "SELECT COUNT(*) FROM inference_ledger").fetchone()[0]
+    assert rows == 0
+
+
+def testShadowRecordsLedgerOnlyWhenExplicit(tmp_path, monkeypatch):
+    store, _ids, _derived = _storeWithRules(tmp_path, twoPaths=True)
+    monkeypatch.setattr(foundation, "get_knowledge_fact_store", lambda: store)
+
+    result = asyncio.run(
+        runMaskedReasoningShadow(
+            MaskedReasoningRequest(
+                ratio=0.5, limit=5, agent_id="default", record_ledger=True
+            ),
+            {"role": "admin", "username": "root", "tenant_id": "default"},
+        )
+    )
+
+    assert result["data"]["ledger"]["recorded"] >= 1
+    rows = InferenceLedger(store).list(tenantId="default", agentId="default")
+    assert len(rows) == result["data"]["ledger"]["recorded"]
