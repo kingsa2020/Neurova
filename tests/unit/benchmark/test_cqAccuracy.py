@@ -441,3 +441,46 @@ def testCq05IsAgentScoped(tmp_path):
     assert default["accuracyState"] == "unevidenced", \
         "kai 的派生行不得被 default 读面拿去对拍"
     store.close()
+
+
+def testTurtleExportRoundTripIsMeasured(kb):
+    store, engine = kb
+
+    reports = evaluateCqAccuracy(store, engine)
+
+    cq07 = next(item for item in reports if item["cqId"] == "CQ-07")
+    assert cq07["accuracyState"] == "measured"
+    assert cq07["caseCount"] == 2
+    assert cq07["accuracy"] == 1.0
+    assert cq07["accuracyBasis"] == "rdflib_facts_section_roundtrip"
+
+
+def testDerivationAnnotationAndLineageAndExportAreMeasured(kb):
+    store, engine = kb
+
+    reports = {item["cqId"]: item for item in evaluateCqAccuracy(store, engine)}
+
+    assert reports["CQ-06"]["accuracyState"] == "measured"
+    assert reports["CQ-06"]["accuracy"] == 1.0
+    assert reports["CQ-08"]["accuracyState"] == "measured"
+    assert reports["CQ-08"]["accuracy"] == 1.0
+    assert reports["CQ-24"]["accuracyState"] == "measured"
+    assert reports["CQ-24"]["caseCount"] == 4
+    assert reports["CQ-24"]["accuracy"] == 1.0
+
+
+def testUpperLiteParentChainsAreMeasured(tmp_path):
+    from neurova.knowledge.ontology.upper_lite import seedUpperLite
+
+    store = KnowledgeFactStore(str(tmp_path / "cq_upper.db"))
+    registry = OntologyTermRegistry(store)
+    seedUpperLite(registry)
+    engine = ForwardChainingEngine(store, gateFactory=productionAdmissionGate)
+
+    reports = {item["cqId"]: item for item in evaluateCqAccuracy(store, engine)}
+
+    cq09 = reports["CQ-09"]
+    assert cq09["accuracyState"] == "measured"
+    assert cq09["caseCount"] == 7
+    assert cq09["accuracy"] == 1.0
+    store.close()

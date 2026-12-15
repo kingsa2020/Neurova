@@ -85,7 +85,7 @@ def test_probeStatusesMatchProductFace():
 
 
 def test_autoAccuracyMergesOnlyMeasuredCq(tmp_path):
-    """O1：自动 oracle 只覆盖 CQ-03，其余行保持 unevidenced。"""
+    """O1：自动 oracle 覆盖 CQ-02/03/06/07/10/24，其余行保持 unevidenced。"""
     from neurova.knowledge.foundation.knowledge_facts import KnowledgeFactStore
     from neurova.knowledge.ontology.cq_matrix import cqTraceRowsWithAccuracy
 
@@ -108,12 +108,13 @@ def test_autoAccuracyMergesOnlyMeasuredCq(tmp_path):
     cq03 = next(row for row in rows if row["cqId"] == "CQ-03")
     assert cq03["accuracyState"] == "measured"
     assert cq03["accuracy"] == 1.0
-    for cqId in ("CQ-02", "CQ-03", "CQ-10"):
+    measuredCqs = ("CQ-02", "CQ-03", "CQ-06", "CQ-07", "CQ-10", "CQ-24")
+    for cqId in measuredCqs:
         row = next(item for item in rows if item["cqId"] == cqId)
         assert row["accuracyState"] == "measured", cqId
     assert all(
         row["accuracyState"] == "unevidenced"
-        for row in rows if row["cqId"] not in ("CQ-02", "CQ-03", "CQ-10")
+        for row in rows if row["cqId"] not in measuredCqs
     )
     store.close()
 

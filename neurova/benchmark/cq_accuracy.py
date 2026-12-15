@@ -490,6 +490,396 @@ def resolveTransitivePredicate(
     return best[0] if best[1] > 0 else (candidates[0] if len(candidates) == 1 else "p")
 
 
+def _cq07Report(
+    store: Any, agentId: str, tenantId: str = "default"
+) -> Dict[str, Any]:
+    """CQ-07：Turtle 导出的 facts 段用 rdflib 独立解析后与 DB 事实对拍。
+
+    expected 从 `knowledge_facts` 当前窗口 + `record_kind='triple'` 独立构造；
+    actual 取 `serializeAll` 的 facts 段交给 rdflib 解析。两边按主体分组，
+    主体三元组集合全等才算该主体通过；无事实 → `unevidenced`。
+    """
+    try:
+        from rdflib import Graph
+
+        from neurova.knowledge.ontology.term_registry import NAMESPACE_REGISTRY
+        from neurova.knowledge.ontology.turtle import (
+            NAMESPACE,
+            _safePredicate,
+            iriLocal,
+            serializeAll,
+        )
+    except Exception as exc:  # noqa: BLE001 - rdflib 是可选依赖
+        return {
+            "cqId": "CQ-07", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+            "accuracyBasis": "rdflib_unavailable", "error": str(exc)[:200],
+        }
+    try:
+        text = serializeAll(store, tenantId=tenantId, agentId=agentId)
+    except Exception as exc:  # noqa: BLE001 - 导出失败如实报，不吞
+        return {
+            "cqId": "CQ-07", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+            "accuracyBasis": "turtle_export_failed", "error": str(exc)[:200],
+        }
+
+    currentClause, currentParams = KnowledgeFactStore.currentFactWhere("f")
+    tenantClause, tenantParams = tenant_sql_where(tenantId, alias="f")
+    rows = store.queryReadOnly(
+        "SELECT f.subject_key, f.predicate_term_id, f.object_term"
+        " FROM knowledge_facts f WHERE f.agent_id = ? AND " + currentClause
+        + " AND f.record_kind = 'triple' AND " + tenantClause,
+        (agentId, *currentParams, *tenantParams),
+    )
+    termRows = store.queryReadOnly(
+        "SELECT term_id, namespace FROM ontology_terms WHERE tenant_id = ?",
+        (str(tenantId or "default"),),
+    )
+    namespaceByTerm = {
+        str(row.get("term_id") or ""): str(row.get("namespace") or "")
+        for row in termRows
+    }
+
+    def termIri(termId: str) -> str:
+        namespace = namespaceByTerm.get(str(termId), "")
+        if namespace:
+            base = NAMESPACE_REGISTRY.get(namespace)
+            if base:
+                return base + str(termId)
+        # 与 `turtle.iri()` 同一字形收口：无 namespace 的术语/概念走 iriLocal。
+        return NAMESPACE + iriLocal(str(termId))
+
+    expected: Dict[str, Set[tuple]] = defaultdict(set)
+    for row in rows:
+        subject = NAMESPACE + iriLocal(str(row.get("subject_key") or ""))
+        predicate = str(row.get("predicate_term_id") or "")
+        obj = str(row.get("object_term") or "")
+        if predicate == "is_a":
+            expected[subject].add((
+                subject,
+                "http://www.w3.org/1999/02/22-rdf-syntax-ns#type",
+                termIri(obj),
+            ))
+        else:
+            expected[subject].add((
+                subject, NAMESPACE + _safePredicate(predicate), obj,
+            ))
+
+    marker = "# facts:"
+    prefixBlock = text.split("# terms:")[0]
+    factsText = text[text.index(marker):] if marker in text else ""
+    actual: Dict[str, Set[tuple]] = defaultdict(set)
+    try:
+        graph = Graph()
+        if factsText:
+            graph.parse(data=prefixBlock + "\n" + factsText, format="turtle")
+        for subject, predicate, obj in graph:
+            subjectText = str(subject)
+            if not subjectText.startswith(NAMESPACE):
+                continue
+            actual[subjectText].add((subjectText, str(predicate), str(obj)))
+    except Exception as exc:  # noqa: BLE001 - 解析失败如实报
+        return {
+            "cqId": "CQ-07", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+            "accuracyBasis": "rdflib_parse_failed", "error": str(exc)[:200],
+        }
+
+    subjects = set(expected) | set(actual)
+    if not subjects:
+        return {
+            "cqId": "CQ-07", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+            "accuracyBasis": "rdflib_facts_section_roundtrip",
+        }
+    exact = sum(
+        1 for subject in subjects
+        if expected.get(subject, set()) == actual.get(subject, set())
+    )
+    accuracy = round(exact / len(subjects), 4)
+    return {
+        "cqId": "CQ-07",
+        "caseCount": len(subjects),
+        "exactRecall": accuracy,
+        "accuracy": accuracy,
+        "accuracyState": "measured",
+        "accuracyBasis": "rdflib_facts_section_roundtrip",
+    }
+
+
+_UPPER_LITE_CHAINS: Dict[str, List[str]] = {
+    "Entity": [],
+    "Continuant": ["Entity"],
+    "Occurrent": ["Entity"],
+    "Agent": ["Continuant", "Entity"],
+    "Document": ["Continuant", "Entity"],
+    "Concept": ["Continuant", "Entity"],
+    "Event": ["Occurrent", "Entity"],
+}
+
+
+def _cq09Report(store: Any, tenantId: str = "default") -> Dict[str, Any]:
+    """CQ-09：upper-lite 七类的父链（从设计票面手写）与注册表现值对拍。"""
+    rows = store.queryReadOnly(
+        "SELECT term_id, parent_term_id FROM ontology_terms WHERE tenant_id = ?",
+        (str(tenantId or "default"),),
+    )
+    parent = {
+        str(row.get("term_id") or ""): str(row.get("parent_term_id") or "")
+        for row in rows
+    }
+    present = [term for term in _UPPER_LITE_CHAINS if term in parent]
+    if not present:
+        return {
+            "cqId": "CQ-09", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+            "accuracyBasis": "upper_lite_parent_chains",
+        }
+    correct = 0
+    for term, expected in _UPPER_LITE_CHAINS.items():
+        actual: List[str] = []
+        current = parent.get(term, "")
+        seen: Set[str] = set()
+        while current and current not in seen:
+            seen.add(current)
+            actual.append(current)
+            current = parent.get(current, "")
+        if actual == expected:
+            correct += 1
+    accuracy = round(correct / len(_UPPER_LITE_CHAINS), 4)
+    return {
+        "cqId": "CQ-09",
+        "caseCount": len(_UPPER_LITE_CHAINS),
+        "exactRecall": accuracy,
+        "accuracy": accuracy,
+        "accuracyState": "measured",
+        "accuracyBasis": "upper_lite_parent_chains",
+    }
+
+
+def _cq24Report(
+    store: Any, agentId: str, tenantId: str = "default"
+) -> Dict[str, Any]:
+    """CQ-24：四格式导出的边集与 DB active triple 独立对拍（stdlib 解析）。"""
+    import csv
+    import io
+    import re
+    import xml.etree.ElementTree as ET
+
+    from neurova.knowledge.ontology.export.graph_exchange import (
+        _safeRel,
+        exportCsv,
+        exportCypher,
+        exportGexf,
+        exportGraphML,
+    )
+
+    currentClause, currentParams = KnowledgeFactStore.currentFactWhere("f")
+    tenantClause, tenantParams = tenant_sql_where(tenantId, alias="f")
+    sql = (
+        "SELECT s.canonical_label AS source, f.object_term AS target,"
+        " f.predicate_term_id AS predicate FROM knowledge_facts f"
+        " JOIN knowledge_subjects s ON s.subject_key = f.subject_key"
+        " WHERE " + currentClause + " AND f.record_kind = 'triple' AND "
+        + tenantClause
+    )
+    params: List[Any] = [*currentParams, *tenantParams]
+    if agentId:
+        sql += " AND f.agent_id = ?"
+        params.append(agentId)
+    rows = store.queryReadOnly(sql, tuple(params))
+    expected = {
+        (str(row.get("source") or ""), str(row.get("target") or ""),
+         str(row.get("predicate") or ""))
+        for row in rows
+    }
+    if not expected:
+        return {
+            "cqId": "CQ-24", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+            "accuracyBasis": "multi_format_edge_sets",
+        }
+
+    def _parseGraphml(text: str) -> Set[tuple]:
+        root = ET.fromstring(text)
+        ns = {"g": "http://graphml.graphdrawing.org/xmlns"}
+        out = set()
+        for edge in root.findall(".//g:edge", ns):
+            data = edge.find("g:data", ns)
+            out.add((edge.get("source") or "", edge.get("target") or "",
+                     (data.text if data is not None else "") or ""))
+        return out
+
+    def _parseGexf(text: str) -> Set[tuple]:
+        root = ET.fromstring(text)
+        ns = {"g": "http://gexf.net/1.3"}
+        return {
+            (edge.get("source") or "", edge.get("target") or "",
+             edge.get("label") or "")
+            for edge in root.findall(".//g:edge", ns)
+        }
+
+    def _parseCypher(text: str) -> Set[tuple]:
+        pattern = re.compile(
+            r"MATCH \(a:Entity \{id: '(.*?)'\}\), \(b:Entity \{id: '(.*?)'\}\)"
+            r" CREATE \(a\)-\[:([A-Z0-9_]+)\]->\(b\);"
+        )
+        return {
+            (match.group(1).replace("\\'", "'"),
+             match.group(2).replace("\\'", "'"), match.group(3))
+            for match in pattern.finditer(text)
+        }
+
+    def _parseCsv(text: str) -> Set[tuple]:
+        body = text.split("=== edges ===\n", 1)
+        if len(body) < 2:
+            return set()
+        reader = csv.reader(io.StringIO(body[1]))
+        rows_ = list(reader)
+        return {(row[0], row[1], row[2]) for row in rows_[1:] if len(row) >= 3}
+
+    exporters = {
+        "graphml": (exportGraphML, _parseGraphml,
+                    lambda item: item),
+        "gexf": (exportGexf, _parseGexf, lambda item: item),
+        "cypher": (exportCypher, _parseCypher,
+                   lambda item: (item[0], item[1], _safeRel(item[2]))),
+        "csv": (exportCsv, _parseCsv, lambda item: item),
+    }
+    correct = 0
+    errors: Dict[str, str] = {}
+    for name, (exporter, parser, normalize) in exporters.items():
+        try:
+            actual = parser(exporter(store, tenantId, agentId))
+        except Exception as exc:  # noqa: BLE001 - 单格式故障记错，不中断四格式
+            errors[name] = "%s: %s" % (type(exc).__name__, str(exc)[:160])
+            continue
+        if actual == {normalize(item) for item in expected}:
+            correct += 1
+    accuracy = round(correct / len(exporters), 4)
+    report = {
+        "cqId": "CQ-24",
+        "caseCount": len(exporters),
+        "exactRecall": accuracy,
+        "accuracy": accuracy,
+        "accuracyState": "measured",
+        "accuracyBasis": "multi_format_edge_sets",
+    }
+    if errors:
+        report["errors"] = errors
+    return report
+
+
+def _cq08Report(
+    store: Any, agentId: str, tenantId: str = "default", limit: int = 50
+) -> Dict[str, Any]:
+    """CQ-08：血缘视图的断言跳与 assertions/activities 原表独立对拍。"""
+    from neurova.knowledge.foundation.lineage_view import FactLineageView
+
+    currentClause, currentParams = KnowledgeFactStore.currentFactWhere("f")
+    tenantClause, tenantParams = tenant_sql_where(tenantId, alias="f")
+    factRows = store.queryReadOnly(
+        "SELECT DISTINCT f.fact_id FROM knowledge_facts f"
+        " JOIN knowledge_assertions a ON a.fact_id = f.fact_id"
+        " WHERE f.agent_id = ? AND " + currentClause + " AND "
+        + tenantClause + " LIMIT ?",
+        (agentId, *currentParams, *tenantParams, max(1, int(limit))),
+    )
+    if not factRows:
+        return {
+            "cqId": "CQ-08", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+            "accuracyBasis": "lineage_view_assertion_hops",
+        }
+    view = FactLineageView(store)
+    correct = 0
+    for row in factRows:
+        factId = str(row.get("fact_id") or "")
+        expectedRows = store.lineageRows(factId)
+        expected = [
+            (
+                str(item.get("assertion_id") or ""),
+                str(item.get("actor_type") or ""),
+                str(item.get("actor_id") or ""),
+                str(item.get("statement_text") or ""),
+                str(item.get("asserted_at") or ""),
+                str(item.get("activity_kind") or ""),
+                str(item.get("activity_basis") or ""),
+                int(item.get("seq") or 0),
+                str(item.get("digest") or ""),
+            )
+            for item in expectedRows
+        ]
+        trace = view.trace(factId) or {}
+        actual = [
+            (
+                str(hop.get("assertion_id") or ""),
+                str(hop.get("actor_type") or ""),
+                str(hop.get("actor_id") or ""),
+                str(hop.get("statement_text") or ""),
+                str(hop.get("asserted_at") or ""),
+                str(hop.get("activity_kind") or ""),
+                str(hop.get("activity_basis") or ""),
+                int(hop.get("seq") or 0),
+                str(hop.get("digest") or ""),
+            )
+            for hop in trace.get("hops") or []
+            if hop.get("kind") == "assertion"
+        ]
+        if actual == expected:
+            correct += 1
+    accuracy = round(correct / len(factRows), 4)
+    return {
+        "cqId": "CQ-08",
+        "caseCount": len(factRows),
+        "exactRecall": accuracy,
+        "accuracy": accuracy,
+        "accuracyState": "measured",
+        "accuracyBasis": "lineage_view_assertion_hops",
+    }
+
+
+def _cq06Report(
+    store: Any, agentId: str, tenantId: str = "default", limit: int = 50
+) -> Dict[str, Any]:
+    """CQ-06：检索命中的推导标注与推导账边逐条对拍（观测不得伪装成推导）。"""
+    from neurova.knowledge.derivation_citation import annotateDerivations
+
+    currentClause, currentParams = KnowledgeFactStore.currentFactWhere("f")
+    tenantClause, tenantParams = tenant_sql_where(tenantId, alias="f")
+    rows = store.queryReadOnly(
+        "SELECT f.fact_id FROM knowledge_facts f WHERE f.agent_id = ? AND "
+        + currentClause + " AND f.record_kind = 'triple' AND " + tenantClause
+        + " LIMIT ?",
+        (agentId, *currentParams, *tenantParams, max(1, int(limit))),
+    )
+    if not rows:
+        return {
+            "cqId": "CQ-06", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+            "accuracyBasis": "derivation_annotation_vs_ledger",
+        }
+    items = [{"lineage_id": str(row.get("fact_id") or "")} for row in rows]
+    annotated = annotateDerivations(items, store)
+    correct = 0
+    for item in annotated:
+        factId = str(item.get("lineage_id") or "")
+        expected = bool(store._derivationLedger.premisesOf(factId))
+        actual = bool((item.get("derivation") or {}).get("derived"))
+        if actual == expected:
+            correct += 1
+    accuracy = round(correct / len(annotated), 4)
+    return {
+        "cqId": "CQ-06",
+        "caseCount": len(annotated),
+        "exactRecall": accuracy,
+        "accuracy": accuracy,
+        "accuracyState": "measured",
+        "accuracyBasis": "derivation_annotation_vs_ledger",
+    }
+
+
 def evaluateCqAccuracy(
     store: Any,
     engine: Any,
@@ -519,6 +909,11 @@ def evaluateCqAccuracy(
             _cq05Report(store, engine, agentId, tenantId),
             _cq10Report(store, agentId, asOfs, tenantId),
             _cq01Report(store, engine, agentId, tenantId),
+            _cq07Report(store, agentId, tenantId),
+            _cq06Report(store, agentId, tenantId),
+            _cq08Report(store, agentId, tenantId),
+            _cq09Report(store, tenantId),
+            _cq24Report(store, agentId, tenantId),
         ]
     exact = sum(
         1 for subjectKey in subjects
@@ -537,4 +932,9 @@ def evaluateCqAccuracy(
         _cq05Report(store, engine, agentId, tenantId),
         _cq10Report(store, agentId, asOfs, tenantId),
         _cq01Report(store, engine, agentId, tenantId),
+        _cq07Report(store, agentId, tenantId),
+        _cq06Report(store, agentId, tenantId),
+        _cq08Report(store, agentId, tenantId),
+        _cq09Report(store, tenantId),
+        _cq24Report(store, agentId, tenantId),
     ]
