@@ -1564,6 +1564,88 @@ def _cq18Report(
     }
 
 
+def _cq23Report(
+    store: Any, agentId: str, tenantId: str = "default"
+) -> Dict[str, Any]:
+    """CQ-23：企业源 CSV 行按描述符独立映射 vs 摄取管道落库事实。"""
+    import csv as _csv
+    import json as _json
+
+    tenantClause, tenantParams = tenant_sql_where(str(tenantId or "default"))
+    configs = store.queryReadOnly(
+        "SELECT source_id, descriptor_json FROM enterprise_source_configs"
+        " WHERE %s ORDER BY source_id" % tenantClause, tuple(tenantParams),
+    )
+    cases = 0
+    correct = 0
+    for config in configs:
+        try:
+            descriptor = _json.loads(config.get("descriptor_json") or "{}")
+        except (TypeError, ValueError):
+            continue
+        path = str(descriptor.get("path") or "")
+        columns = list(descriptor.get("columns") or [])
+        obj = descriptor.get("object") or {}
+        predicate = str((descriptor.get("predicate") or {}).get("termId") or "")
+        subject = descriptor.get("subject") or {}
+        template = str(subject.get("template") or "")
+        objColumn = str(obj.get("column") or "")
+        if (
+            not path or not columns or obj.get("kind") != "column"
+            or not objColumn or not predicate or not template
+        ):
+            continue
+        try:
+            with open(path, encoding="utf-8", newline="") as handle:
+                rows = list(_csv.DictReader(handle))
+        except OSError:
+            continue
+        limit = int(descriptor.get("row_limit") or 0)
+        if limit > 0:
+            rows = rows[:limit]
+        if not rows:
+            continue
+        expected = set()
+        for row in rows:
+            label = template
+            for column in columns:
+                label = label.replace("{%s}" % column, str(row.get(column) or ""))
+            expected.add((label, str(row.get(objColumn) or "")))
+        currentClause, currentParams = KnowledgeFactStore.currentFactWhere("f")
+        fTenantClause, fTenantParams = tenant_sql_where(tenantId, alias="f")
+        factRows = store.queryReadOnly(
+            "SELECT s.canonical_label AS label, f.object_term AS value"
+            " FROM knowledge_facts f JOIN knowledge_subjects s"
+            " ON s.subject_key = f.subject_key"
+            " WHERE f.agent_id = ? AND f.predicate_term_id = ? AND "
+            + currentClause + " AND f.record_kind = 'triple' AND "
+            + fTenantClause,
+            (agentId, predicate, *currentParams, *fTenantParams),
+        )
+        actual = {
+            (str(row.get("label") or ""), str(row.get("value") or ""))
+            for row in factRows
+        }
+        cases += 1
+        if actual == expected:
+            correct += 1
+    if not cases:
+        return {
+            "cqId": "CQ-23", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+            "accuracyBasis": "enterprise_source_rows_vs_facts",
+        }
+    accuracy = round(correct / cases, 4)
+    return {
+        "cqId": "CQ-23",
+        "caseCount": cases,
+        "exactRecall": accuracy,
+        "accuracy": accuracy,
+        "accuracyState": "measured",
+        "accuracyBasis": "enterprise_source_rows_vs_facts",
+    }
+
+
 def evaluateCqAccuracy(
     store: Any,
     engine: Any,
@@ -1608,6 +1690,7 @@ def evaluateCqAccuracy(
             _cq19Report(store, agentId, tenantId),
             _cq12Report(store, agentId, tenantId),
             _cq18Report(store, agentId, tenantId),
+            _cq23Report(store, agentId, tenantId),
         ]
     exact = sum(
         1 for subjectKey in subjects
@@ -1641,4 +1724,5 @@ def evaluateCqAccuracy(
         _cq19Report(store, agentId, tenantId),
         _cq12Report(store, agentId, tenantId),
         _cq18Report(store, agentId, tenantId),
+        _cq23Report(store, agentId, tenantId),
     ]

@@ -649,3 +649,37 @@ def testChunkStrategyMatchesIndependentSplit(kb):
     assert cq18["accuracyState"] == "measured"
     assert cq18["accuracy"] == 1.0
     assert cq18["caseCount"] == 1
+
+
+def testEnterpriseSourceRowsMatchIngestedFacts(kb, tmp_path):
+    from neurova.knowledge.enterprise.registry import EnterpriseIngestor
+
+    store, engine = kb
+    registry = OntologyTermRegistry(store)
+    registry.register("enterprise_gdp_value", "relation")
+    csvPath = tmp_path / "gdp.csv"
+    csvPath.write_text("COUNTRY,GDP (BILLIONS)\nAfghanistan,1.5\nAlbania,2.5\n", encoding="utf-8")
+    descriptor = {
+        "sourceId": "open_src", "sourceType": "file", "format": "csv",
+        "columns": ["COUNTRY", "GDP (BILLIONS)"],
+        "entity": "economy_gdp",
+        "subject": {"template": "{COUNTRY}"},
+        "predicate": {"termId": "enterprise_gdp_value"},
+        "object": {"kind": "column", "column": "GDP (BILLIONS)"},
+        "primary_key": "COUNTRY",
+        "path": str(csvPath),
+        "row_limit": 2,
+    }
+    ingestor = EnterpriseIngestor(store)
+    ingestor.saveConfig("default", "open_src", descriptor, enabled=False)
+    receipt = ingestor.ingestBatch(descriptor, [
+        {"COUNTRY": "Afghanistan", "GDP (BILLIONS)": "1.5"},
+        {"COUNTRY": "Albania", "GDP (BILLIONS)": "2.5"},
+    ])
+    assert receipt["admitted"] == 2
+
+    reports = {item["cqId"]: item for item in evaluateCqAccuracy(store, engine)}
+
+    cq23 = reports["CQ-23"]
+    assert cq23["accuracyState"] == "measured"
+    assert cq23["accuracy"] == 1.0
