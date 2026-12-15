@@ -162,6 +162,8 @@ const LINK_BASE = '#ff8a00'
 const LINK_PARTICLE = '#ffffff'
 const LINK_HIGHLIGHT = '#ffd166'
 const SELECT_NEURON = '#f59e0b'
+const RELATION_STRONG = new Set(['contains', 'part_of', 'has_a'])
+const RELATION_CAUSAL = new Set(['depends_on', 'causes', 'is_a'])
 
 const neuronColor = (node: any) =>
   node?.id === currentNodeId.value
@@ -389,7 +391,60 @@ const mountOrbitRings = (graph: any, three: any) => {
   return group
 }
 
+// ── 首次加载径向光点入场：从星系核心向外扩散，2.2s 淡出 ──────
+const INTRO_BURST_COUNT = 96
+const INTRO_BURST_MS = 2200
+let introBurstGroup: any = null
+let introBurstPoints: any = null
+let introBurstMeta: Array<{ angle: number; radius: number; y: number }> = []
+let introBurstStart = 0
+const mountIntroBurst = (graph: any, three: any) => {
+  if (reducedMotion) return
+  const positions = new Float32Array(INTRO_BURST_COUNT * 3)
+  const geometry = new three.BufferGeometry()
+  geometry.setAttribute('position', new three.BufferAttribute(positions, 3))
+  const material = new three.PointsMaterial({
+    color: LINK_HIGHLIGHT,
+    size: 3.2,
+    transparent: true,
+    opacity: 0.9,
+    depthWrite: false,
+    blending: three.AdditiveBlending,
+  })
+  const points = new three.Points(geometry, material)
+  points.__graphObjType = 'decor'
+  points.renderOrder = -1
+  const group = new three.Group()
+  group.__graphObjType = 'decor'
+  group.add(points)
+  introBurstMeta = Array.from({ length: INTRO_BURST_COUNT }, (_, i) => ({
+    angle: (i / INTRO_BURST_COUNT) * Math.PI * 2 + Math.sin(i * 12.9) * 0.3,
+    radius: 40 + ((i * 37) % 100) / 100 * 440,
+    y: (((i * 13) % 7) - 3) * 3.5,
+  }))
+  graph.scene().add(group)
+  introBurstGroup = group
+  introBurstPoints = points
+  introBurstStart = typeof performance !== 'undefined' ? performance.now() : Date.now()
+}
+
+const disposeIntroBurst = () => {
+  if (introBurstGroup) {
+    try {
+      graph?.scene?.().remove?.(introBurstGroup)
+    } catch {
+      // 场景已销毁时忽略
+    }
+    introBurstPoints?.geometry?.dispose?.()
+    introBurstPoints?.material?.dispose?.()
+  }
+  introBurstGroup = null
+  introBurstPoints = null
+  introBurstMeta = []
+}
+
 const disposeSceneDecor = () => {
+  disposeIntroBurst()
   if (nebulaGroup) {
     try {
       graph?.scene?.().remove?.(nebulaGroup)
@@ -779,6 +834,24 @@ const startOrbit = (nodes: any[]) => {
       node.fy = y
       node.fz = z
     }
+    if (introBurstPoints) {
+      const t = Math.min(1, Math.max(0, (now - introBurstStart) / INTRO_BURST_MS))
+      const ease = 1 - Math.pow(1 - t, 2.4)
+      const attr = introBurstPoints.geometry?.attributes?.position
+      if (attr?.array) {
+        for (let i = 0; i < introBurstMeta.length; i++) {
+          const meta = introBurstMeta[i]
+          attr.array[i * 3] = Math.cos(meta.angle) * meta.radius * ease
+          attr.array[i * 3 + 1] = meta.y * ease
+          attr.array[i * 3 + 2] = Math.sin(meta.angle) * meta.radius * ease
+        }
+        attr.needsUpdate = true
+      }
+      if (introBurstPoints.material) {
+        introBurstPoints.material.opacity = Math.max(0, 1 - t) * 0.9
+      }
+      if (t >= 1) disposeIntroBurst()
+    }
     if (coreHaloSprite) {
       const breath = 0.5 + 0.5 * Math.sin(now * 0.0011)
       const scale = 170 + breath * 24
@@ -970,11 +1043,14 @@ const _createGraph = async () => {
         .linkColor((link: any) => {
           const sid = typeof link.source === 'object' ? link.source?.id : link.source
           const tid = typeof link.target === 'object' ? link.target?.id : link.target
-          // hover 优先于选中：悬停节点的连接线亮金，离开后回落到选中态
+          // hover 优先于选中：焦点边亮金；其余按关系类型分色/降透明
           const focusId = hoveredNodeId.value || currentNodeId.value
-          return sid === focusId || tid === focusId
-            ? LINK_HIGHLIGHT
-            : LINK_BASE
+          if (sid === focusId || tid === focusId) return withAlpha(LINK_PARTICLE, 1)
+          const relation = String(link?.relation ?? '').toLowerCase()
+          if (RELATION_CAUSAL.has(relation)) return withAlpha(LINK_HIGHLIGHT, 1)
+          if (RELATION_STRONG.has(relation)) return withAlpha(LINK_BASE, 1)
+          if (relation) return withAlpha(LINK_BASE, 0.55)
+          return withAlpha(LINK_BASE, 1)
         })
         /* 橙色光纤：同太阳系 0.3，跨系统 0.12 弱线，减少长距离凌乱 */
         .linkWidth((link: any) => {
@@ -1009,6 +1085,7 @@ const _createGraph = async () => {
       }
       nebulaGroup = mountNebula(graph, three)
       orbitGroup = mountOrbitRings(graph, three)
+      mountIntroBurst(graph, three)
       // 景深雾：远处节点/星云淡入暗场，避免全图等亮度的平面感
       const bgDeep = typeof document !== 'undefined'
         ? getComputedStyle(document.documentElement).getPropertyValue('--nr-bg-deep').trim()

@@ -127,8 +127,14 @@ vi.mock('three', () => {
   }
   class BufferGeometry {
     points: any[] = []
+    attributes: Record<string, any> = {}
     setFromPoints(points: any[]) { this.points = points }
+    setAttribute(name: string, attr: any) { this.attributes[name] = attr }
     dispose() {}
+  }
+  class BufferAttribute {
+    needsUpdate = false
+    constructor(public array: any, public itemSize: number) {}
   }
   class LineBasicMaterial {
     constructor(public opts?: any) {}
@@ -168,6 +174,9 @@ vi.mock('three', () => {
     MeshStandardMaterial: class {},
     MeshBasicMaterial: class { constructor(opts: any = {}) { Object.assign(this, opts) } },
     Mesh,
+    PointsMaterial: class { constructor(opts: any = {}) { Object.assign(this, opts) } },
+    Points: class { isPoints = true; constructor(public geometry?: any, public material?: any) {} },
+    BufferAttribute,
     PlaneGeometry,
     BoxGeometry,
     Vector2,
@@ -296,6 +305,8 @@ describe('GraphExplorer3D 星系外观', () => {
     const orbit = groups.find((gr: any) => gr.children?.some((c: any) => c.isLineLoop))
     expect(nebula, '缺少 3D 星云 Sprite 组').toBeTruthy()
     expect(orbit, '缺少 3D 轨道环').toBeTruthy()
+    const burst = groups.find((gr: any) => gr.children?.some((c: any) => c.isPoints))
+    expect(burst, '缺少径向入场光点').toBeTruthy()
     expect(nebula.children.filter((c: any) => c.isSprite).length).toBeGreaterThanOrEqual(10)
     expect(g.sceneObj.fog, '缺少景深雾').toBeTruthy()
     // 装饰对象不得参与 zoomToFit 包围盒，否则相机会被星云/轨道环拉远
@@ -382,8 +393,8 @@ describe('GraphExplorer3D 螺旋星系布局', () => {
     const normalStar = g._nodeThreeObjectCb?.({ id: 'n2', name: 'Beta', type: 'person' }).children[0]
     expect(hoveredStar.scale.x).toBeGreaterThan(normalStar.scale.x)
     // hover 节点的连接线亮金，其他边保持橙色
-    expect(g._linkColorCb?.({ source: 'n1', target: 'n2' })).toBe('#ffd166')
-    expect(g._linkColorCb?.({ source: 'n2', target: 'n3' })).toBe('#ff8a00')
+    expect(g._linkColorCb?.({ source: 'n1', target: 'n2' })).toBe('#ffffffff')
+    expect(g._linkColorCb?.({ source: 'n2', target: 'n3' })).toBe('#ff8a00ff')
     // 选中后非关联子图降透明（n1 选中，n2 邻居，n3 无关）
     g._onNodeClickCb?.({ id: 'n1', name: 'Alpha' })
     const selectedStar = g._nodeThreeObjectCb?.({ id: 'n1', name: 'Alpha', type: 'concept' }).children[0]
@@ -400,12 +411,16 @@ describe('GraphExplorer3D 光纤配色', () => {
     const wrapper = await mountExplorer()
     const g = lastGraph()
     const fiberColor = g._linkColorCb?.({ source: 'a', target: 'b' })
-    expect(fiberColor).toBe('#ff8a00')
+    expect(fiberColor).toBe('#ff8a00ff')
     expect(g.calls.linkDirectionalParticleColor.at(-1)).toBe('#ffffff')
+    // 关系类型分色：结构=橙、因果=红橙、弱关联=暗橙半透明
+    expect(g._linkColorCb?.({ source: 'a', target: 'b', relation: 'part_of' })).toBe('#ff8a00ff')
+    expect(g._linkColorCb?.({ source: 'a', target: 'b', relation: 'depends_on' })).toBe('#ffd166ff')
+    expect(g._linkColorCb?.({ source: 'a', target: 'b', relation: 'related_to' })).toBe('#ff8a008c')
     // 选中节点后，无关边也必须保持橙色光纤，不再降成近黑色
     g._onNodeClickCb?.({ id: 'n1', name: 'Alpha' })
     const unrelated = g._linkColorCb?.({ source: 'n2', target: 'n3' })
-    expect(unrelated).toBe('#ff8a00')
+    expect(unrelated).toBe('#ff8a00ff')
     wrapper.unmount()
   })
 })
