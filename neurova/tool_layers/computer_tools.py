@@ -2,7 +2,6 @@
 """桌面、UIA、SSH 与常驻 shell 工具族。"""
 import asyncio
 import json
-import os
 import threading
 import time
 from collections import OrderedDict
