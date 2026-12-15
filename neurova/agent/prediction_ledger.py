@@ -153,6 +153,41 @@ def predictMissingInfo(
     }
 
 
+def predictFailure(
+    toolName: str, history: Sequence[Mapping[str, Any]]
+) -> Dict[str, Any]:
+    """工具失败类型预测：最近同工具失败记录的 error_class 众数；样本<3 不猜。"""
+    failures = [
+        str(row.get("error_class") or "unknown")
+        for row in history or []
+        if str(row.get("tool_name") or "") == str(toolName or "")
+        and str(row.get("status") or "") in ("failed", "unknown")
+    ]
+    if len(failures) < 3:
+        return {
+            "head": "failure",
+            "toolName": str(toolName or ""),
+            "state": "unevidenced",
+            "likelyClass": "",
+            "probability": None,
+            "sampleCount": len(failures),
+            "confidence": "unevidenced",
+        }
+    counts: Dict[str, int] = {}
+    for name in failures:
+        counts[name] = counts.get(name, 0) + 1
+    likely = max(counts, key=lambda name: (counts[name], name))
+    return {
+        "head": "failure",
+        "toolName": str(toolName or ""),
+        "state": "measured",
+        "likelyClass": likely,
+        "probability": round(counts[likely] / len(failures), 4),
+        "sampleCount": len(failures),
+        "confidence": "measured",
+    }
+
+
 def predictSideEffect(toolName: str, params: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
     """工具副作用预测：只读 known capability，未知工具如实 unknown。
 
@@ -490,6 +525,7 @@ def beginToolPrediction(
         "selfPerf": predictSelfPerf(_runHistory()),
         "missingInfo": predictMissingInfo(toolName, params),
         "sideEffect": predictSideEffect(toolName, params),
+        "failure": predictFailure(toolName, _journalHistory(toolName)),
     }
     try:
         recordToolPrediction(

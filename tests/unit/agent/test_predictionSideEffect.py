@@ -5,6 +5,7 @@ from __future__ import annotations
 from neurova.agent.prediction_ledger import (
     beginToolPrediction,
     loadPredictionRows,
+    predictFailure,
     predictSideEffect,
 )
 
@@ -31,6 +32,32 @@ def testUnknownToolStaysUnevidenced():
     assert reading["state"] == "unknown"
     assert reading["confidence"] == "unevidenced"
     assert reading["writeScopes"] == []
+
+
+def testFailureHeadUsesErrorClassMode():
+    history = [
+        {"tool_name": "run", "status": "failed", "error_class": "PermissionError"},
+        {"tool_name": "run", "status": "failed", "error_class": "PermissionError"},
+        {"tool_name": "run", "status": "failed", "error_class": "TimeoutError"},
+        {"tool_name": "other", "status": "failed", "error_class": "ValueError"},
+    ]
+
+    reading = predictFailure("run", history)
+
+    assert reading["state"] == "measured"
+    assert reading["likelyClass"] == "PermissionError"
+    assert reading["probability"] == 0.6667
+    assert reading["sampleCount"] == 3
+
+
+def testFailureHeadSparseIsUnevidenced():
+    reading = predictFailure("run", [
+        {"tool_name": "run", "status": "failed", "error_class": "E"},
+        {"tool_name": "run", "status": "failed", "error_class": "E"},
+    ])
+
+    assert reading["state"] == "unevidenced"
+    assert reading["probability"] is None
 
 
 def testBeginPredictionRecordsSideEffectHead(tmp_path, monkeypatch):
