@@ -62,6 +62,44 @@ class TestToolSearchDefaultOn:
         orch = _orchestrator()
         assert orch._apply_tool_search_compaction([]) == []
 
+    def test_workflow_intent_promotes_canvas_tools_to_direct(self, monkeypatch):
+        """工作流意图回合：画布/定时工具必须直接进工具面，不再只藏在目录里。"""
+        from neurova.core.turn_context import set_turn_user_input
+
+        monkeypatch.delenv("NEUROVA_TOOL_SEARCH", raising=False)
+        orch = _orchestrator()
+        tools = _fake_tools(60)
+        for name in (
+            "canvas_create",
+            "canvas_apply_batch",
+            "canvas_list_nodes",
+            "canvas_run",
+            "schedule_task",
+            "node_schema",
+            "sync_nodes",
+            "canvas_read",
+        ):
+            tools.append(
+                {
+                    "type": "function",
+                    "function": {
+                        "name": name,
+                        "description": f"画布工具 {name}",
+                        "parameters": {"type": "object", "properties": {}},
+                    },
+                }
+            )
+        set_turn_user_input("帮我搭一条亚马逊广告监控与调优流程")
+        try:
+            out = orch._apply_tool_search_compaction(tools)
+        finally:
+            set_turn_user_input(None)
+        names = {t["function"]["name"] for t in out}
+        assert "canvas_create" in names
+        assert "canvas_apply_batch" in names
+        assert "schedule_task" in names
+        assert "longtail_tool_0" not in names
+
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

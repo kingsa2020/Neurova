@@ -185,6 +185,24 @@ class ContextPromptMixin:
         return ""
 
 
+    def _product_capability_section(self) -> str:
+        """工作流意图时注入「无限画布工作流」能力段；非意图回合空串零注入。
+
+        单源约束：与 `_workspace_docs_section` 同纪律——build_context（实际
+        调用路径，经 processor_pipeline 的 product_capability 处理器）与
+        build_system_prompt（工具方法）都只调本 helper；能力文本与直连工具
+        清单的单一事实源在 `neurova.context.product_capability`。
+        """
+        try:
+            from neurova.context.product_capability import workflowCapabilitySection
+            from neurova.core.turn_context import get_turn_user_input
+
+            return workflowCapabilitySection(get_turn_user_input())
+        except Exception:  # noqa: BLE001 - 能力段失败不阻断 system prompt
+            logger.warning("产品能力段构建失败(跳过)", exc_info=True)
+            return ""
+
+
     def _resolve_recall_flag(self, config_attr: str, settings_key: str) -> bool:
         """技能召回开关三态解析（2026-09-15 SettingPage 收口）。
 
@@ -320,6 +338,11 @@ class ContextPromptMixin:
         workspace_section = self._workspace_docs_section()
         if workspace_section:
             parts.append("\n\n" + workspace_section)
+
+        # 产品能力段（工作流意图时）：与 build_context 主链同单源 helper
+        capability_section = self._product_capability_section()
+        if capability_section:
+            parts.append("\n\n" + capability_section)
 
         # P0-3：可用技能目录段——同单源 helper
         catalog_section = self._skill_catalog_section()

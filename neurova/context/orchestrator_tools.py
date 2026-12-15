@@ -169,6 +169,23 @@ class ContextToolsMixin:
                 ).split(",")
                 if n.strip()
             ]
+            # 2026-12-15 工作流发现性根修：意图回合把画布/定时工具提升为直连。
+            # 根因与清单单源见 neurova/context/product_capability.py：普通聊天
+            # 只看到 10 个直连工具，canvas_* 藏在 20k 目录的边缘，模型遇到
+            # 「设计一个工作流」时不会主动检索，产出独立 Python 而不走画布。
+            try:
+                from neurova.context.product_capability import (
+                    detectWorkflowIntent,
+                    workflowCanvasDirectTools,
+                )
+                from neurova.core.turn_context import get_turn_user_input
+
+                if detectWorkflowIntent(get_turn_user_input()):
+                    for name in workflowCanvasDirectTools():
+                        if name not in direct:
+                            direct.append(name)
+            except Exception as e:  # noqa: BLE001 - 扩展失败只回退旧工具面，不阻断压缩
+                logger.warning("工作流意图工具面扩展跳过: %s", e)
             try:
                 min_catalog = int(_os.environ.get("NEUROVA_TOOL_SEARCH_MIN_CATALOG", "40"))
             except ValueError:

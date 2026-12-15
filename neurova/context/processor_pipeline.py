@@ -9,7 +9,10 @@ sections 进 recordContextBudget 读数），不再手工拼接。
 - 段序 = 阶段号升序，同阶段号按注册序（稳定排序）。默认阶段表：
   1.0 identity（soul/personality/personality_traits/constitution/
   constitution_rules，冻结快照优先、无快照活值兜底）→ 2.0 time →
-  3.0 rules → 4.0 workspace_docs → 5.0 skill_catalog → 6.0 self_model。
+  3.0 rules → 4.0 workspace_docs → 4.5 product_capability →
+  5.0 skill_catalog → 6.0 self_model。`product_capability` 只在当前轮
+  用户输入命中工作流意图时非空（普通闲聊零注入），文本单源在
+  `neurova.context.product_capability`。
   插件在两阶段之间注入取中间阶段号（如 2.55 落在 time 与 rules 之间）。
 - build(orch, context) 返回 Dict[str, str]：一个或多个命名段；
   空串值/空 dict = 不注入（instructions 只收非空段文本）。
@@ -196,6 +199,15 @@ def _buildWorkspaceDocsSection(orch: Any, context: Dict[str, Any]) -> Dict[str, 
     return {"workspace_docs": orch._workspace_docs_section() or ""}
 
 
+def _buildProductCapabilitySection(orch: Any, context: Dict[str, Any]) -> Dict[str, str]:
+    """产品能力段：工作流意图时注入无限画布能力；非意图回合空串零注入。
+
+    文本单源在 `neurova.context.product_capability`；本处理器只经编排器
+    单源 helper 取数，保证 build_context 与 build_system_prompt 双路径一致。
+    """
+    return {"product_capability": orch._product_capability_section() or ""}
+
+
 def _buildSkillCatalogSection(orch: Any, context: Dict[str, Any]) -> Dict[str, str]:
     """P0-3：可用技能目录段；默认关/无技能返回空串（零注入）。"""
     return {"skill_catalog": orch._skill_catalog_section() or ""}
@@ -233,6 +245,11 @@ def defaultSystemPipeline() -> SystemInstructionPipeline:
     pipeline.register(SystemSectionSpec(name="rules", stage=3.0, build=_buildRulesSection))
     pipeline.register(
         SystemSectionSpec(name="workspace_docs", stage=4.0, build=_buildWorkspaceDocsSection)
+    )
+    pipeline.register(
+        SystemSectionSpec(
+            name="product_capability", stage=4.5, build=_buildProductCapabilitySection
+        )
     )
     pipeline.register(
         SystemSectionSpec(name="skill_catalog", stage=5.0, build=_buildSkillCatalogSection)

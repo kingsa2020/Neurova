@@ -163,9 +163,31 @@ class TestDefaultPipelineByteIdentity:
             "time",
             "rules",
             "workspace_docs",
+            "product_capability",
             "skill_catalog",
             "self_model",
         ]
+
+    def test_product_capability_section_only_on_workflow_intent(self):
+        """工作流意图时注入能力段；普通闲聊零注入。"""
+        from neurova.core.turn_context import set_turn_user_input
+
+        orch = makeOrchestrator(makeAgent())
+        try:
+            set_turn_user_input("帮我搭一条亚马逊广告监控与调优流程")
+            result = defaultSystemPipeline().assemble(orch)
+            assert "无限画布工作流" in result.sections["product_capability"]
+            assert "canvas_apply_batch" in result.sections["product_capability"]
+            assert result.sections["product_capability"] in result.instructions
+            idx_workspace = result.instructions.index(result.sections["workspace_docs"])
+            idx_capability = result.instructions.index(result.sections["product_capability"])
+            assert idx_workspace < idx_capability, "能力段应紧跟工作区文档之后"
+        finally:
+            set_turn_user_input(None)
+
+        result = defaultSystemPipeline().assemble(orch)
+        assert result.sections["product_capability"] == ""
+        assert result.sections["product_capability"] not in result.instructions
 
     def test_sections_carry_raw_values_for_budget(self):
         """sections 保留各段原文（供预算读数），instructions 只收非空段。"""
