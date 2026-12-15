@@ -3,6 +3,12 @@
 基于 MEEM 基准测试的 NEURON 架构核心组件。
 支持 SQLite 持久化、内存索引、BFS/DFS 图查询、缓存机制。
 
+O2 坐标边界（2026-12-15）：本图实体是 schema/intention/归纳节点，不是
+`knowledge_subjects` 的知识主体，**不挂 `subject_key`**。共享实体坐标走
+`SourceEntityAdapter` + 企业/TKG 写面；把两套实体模型硬并会在同一实体上
+产生两个身份源（R6）。若未来要映射，先定实体-知识主体模型再迁，不在本表
+私加第二份坐标。
+
 运行时成本: $0（纯规则+图算法，无LLM调用）
 """
 

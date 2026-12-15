@@ -185,8 +185,9 @@ def test_readoutRowsExposeDisplayFields():
     for row in rows:
         assert set(row) == {
             "cqId", "question", "actor", "priority", "query", "testId", "status",
-            "expected", "accuracy", "accuracyState", "accuracyBasis",
+            "expected", "accuracy", "accuracyState", "accuracyBasis", "simulated",
         }
+        assert row["simulated"] is False, "生产读面不得混入模拟行"
         assert row["question"] and row["query"] and row["testId"]
 
 

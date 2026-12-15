@@ -553,6 +553,10 @@ export interface CqRow {
   accuracy: number | null
   accuracyState: 'measured' | 'unevidenced'
   status: 'implemented' | 'planned' | 'partial'
+  /** 生产读面恒 false；模拟域读面为 true（模拟值不回写生产）。 */
+  simulated?: boolean
+  /** 模拟真值类型：independent / roundtrip。 */
+  truthKind?: string
 }
 
 /**

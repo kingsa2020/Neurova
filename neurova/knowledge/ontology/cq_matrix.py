@@ -490,5 +490,7 @@ def cqTraceRows() -> List[Dict[str, Any]]:
             "accuracy": entry.accuracy,
             "accuracyState": entry.accuracyState,
             "accuracyBasis": entry.accuracyBasis,
+            # 生产读面恒 False；模拟域读面在行上覆写 True（边界不可混）。
+            "simulated": False,
         })
     return rows
