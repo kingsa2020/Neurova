@@ -51,7 +51,7 @@ python-multipart>=0.0.6
 pycryptodome>=4.5.0  # AES-GCM for secret_store encryption
 
 # LLM Providers
-openai>=3.9.0
+openai>=3.66.0
 anthropic>=0.8.0
 # provider 聊天模型构造面（requirements.txt 同四件，理由见那边的注释）。CI 薄环境
 # 必须同样装上：本仓的模型连接契约判据
@@ -60,7 +60,7 @@ anthropic>=0.8.0
 # 四件均为纯 Python、不拉 torch，不属本文件刻意排除的重依赖之列。
 langchain-openai>=1.0
 langchain-anthropic>=1.7.10
-langchain-ollama>=1.0
+langchain-ollama>=1.1.0
 langchain-google-genai>=4.0
 
 # Utilities
@@ -101,10 +101,10 @@ mcp>=2.0.0
 # tests/unit/test_dev_path_and_runtime_dep_guards.py 的 TestCiTestRunnerAndFixtureDepsAreReal。
 pytest>=9.2.0
 pytest-asyncio>=0.21.0
-pytest-cov>=4.1.0
+pytest-cov>=7.1.0
 pytest-timeout>=2.3
 pyflakes>=4.1.0
-prometheus_client>=0.20
+prometheus_client>=0.26.0
 
 # 文档出件（write_pdf：中间树 → PDF）——`neurova/document_pdf.py:335` 是唯一 import 处。
 # 受保护子集里 tests/unit/document/test_document_pdf.py 与 tests/unit/tools/test_write_pdf.py

@@ -198,7 +198,7 @@ ollama==0.6.3
     # via langchain-ollama
 onnxruntime==1.31.0
     # via -r requirements-ci.txt
-openai==3.14.1
+openai==3.69.1
     # via
     #   -r requirements-ci.txt
     #   langchain-openai
