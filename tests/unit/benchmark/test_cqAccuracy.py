@@ -628,3 +628,24 @@ def testFunctionSumMatchesSqlSum(kb):
     assert cq12["accuracyState"] == "measured"
     assert cq12["accuracy"] == 1.0
     assert cq12["caseCount"] >= 1
+
+
+def testChunkStrategyMatchesIndependentSplit(kb):
+    from neurova.knowledge.chunk_dispatch import ChunkStrategyRegistry
+
+    store, engine = kb
+    registry = OntologyTermRegistry(store)
+    registry.register("document_sample", "relation")
+    ChunkStrategyRegistry(store).register(
+        "fixed_20", kind="fixed", params={"maxChars": 20})
+    key = store.upsertSubject("default", "Doc1")
+    text = "甲" * 45
+    store.upsertFact("default", key, "document_sample", text,
+                     f"Doc1 document_sample {text}")
+
+    reports = {item["cqId"]: item for item in evaluateCqAccuracy(store, engine)}
+
+    cq18 = reports["CQ-18"]
+    assert cq18["accuracyState"] == "measured"
+    assert cq18["accuracy"] == 1.0
+    assert cq18["caseCount"] == 1

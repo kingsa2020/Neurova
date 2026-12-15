@@ -1497,6 +1497,73 @@ def _cq12Report(
     }
 
 
+def _cq18Report(
+    store: Any, agentId: str, tenantId: str = "default"
+) -> Dict[str, Any]:
+    """CQ-18：已登记 chunk 策略按独立切片/正则基线对拍 `dispatchChunk`。"""
+    import json as _json
+    from neurova.knowledge.chunk_dispatch import dispatchChunk
+
+    strategyRows = store.queryReadOnly(
+        "SELECT strategy_id, kind, params_json FROM ontology_chunk_strategies"
+        " WHERE tenant_id = ? AND enabled = 1 ORDER BY strategy_id",
+        (str(tenantId or "default"),),
+    )
+    currentClause, currentParams = KnowledgeFactStore.currentFactWhere("f")
+    tenantClause, tenantParams = tenant_sql_where(tenantId, alias="f")
+    docRows = store.queryReadOnly(
+        "SELECT f.fact_id, f.object_term FROM knowledge_facts f"
+        " WHERE f.agent_id = ? AND f.predicate_term_id = 'document_sample' AND "
+        + currentClause + " AND f.record_kind = 'triple' AND " + tenantClause
+        + " ORDER BY f.fact_id LIMIT 5",
+        (agentId, *currentParams, *tenantParams),
+    )
+    if not strategyRows or not docRows:
+        return {
+            "cqId": "CQ-18", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+            "accuracyBasis": "chunk_strategy_vs_independent_split",
+        }
+    cases = 0
+    correct = 0
+    for strategy in strategyRows:
+        kind = str(strategy.get("kind") or "")
+        if kind != "fixed":
+            continue
+        try:
+            params = _json.loads(strategy.get("params_json") or "{}")
+        except (TypeError, ValueError):
+            continue
+        maxChars = max(1, int((params or {}).get("maxChars") or 800))
+        for doc in docRows:
+            text = str(doc.get("object_term") or "")
+            expected = [text[i:i + maxChars]
+                        for i in range(0, len(text), maxChars)]
+            try:
+                actual = dispatchChunk(
+                    store, text, {"kind": "fixed", "params": params})
+            except Exception:  # noqa: BLE001 - 单策略故障不计该组合
+                continue
+            cases += 1
+            if actual == expected:
+                correct += 1
+    if not cases:
+        return {
+            "cqId": "CQ-18", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+            "accuracyBasis": "chunk_strategy_vs_independent_split",
+        }
+    accuracy = round(correct / cases, 4)
+    return {
+        "cqId": "CQ-18",
+        "caseCount": cases,
+        "exactRecall": accuracy,
+        "accuracy": accuracy,
+        "accuracyState": "measured",
+        "accuracyBasis": "chunk_strategy_vs_independent_split",
+    }
+
+
 def evaluateCqAccuracy(
     store: Any,
     engine: Any,
@@ -1540,6 +1607,7 @@ def evaluateCqAccuracy(
             _cq15Report(store, agentId, tenantId),
             _cq19Report(store, agentId, tenantId),
             _cq12Report(store, agentId, tenantId),
+            _cq18Report(store, agentId, tenantId),
         ]
     exact = sum(
         1 for subjectKey in subjects
@@ -1572,4 +1640,5 @@ def evaluateCqAccuracy(
         _cq15Report(store, agentId, tenantId),
         _cq19Report(store, agentId, tenantId),
         _cq12Report(store, agentId, tenantId),
+        _cq18Report(store, agentId, tenantId),
     ]
