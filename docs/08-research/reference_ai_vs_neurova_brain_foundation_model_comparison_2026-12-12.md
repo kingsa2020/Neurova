@@ -965,7 +965,7 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
   已有；SurpriseRouter 数据面已落（`surpriseProfile` 把结算账分到
   tool/intent，其余四类如实 `unevidenced`，挂在既有预测报告读面）。
   RSI fitness 与 Learned Trace Predictor 仍未落。
-- V4 部分完成（待提交）：`splitSuiteTasks` 按 `sha1(salt|task_id)` 确定性切
+- V4 部分完成（33f311d0a）：`splitSuiteTasks` 按 `sha1(salt|task_id)` 确定性切
   dev/held-out（两侧非空、互斥），`evaluateSuiteSplit`/`runSuiteSplit` 两段
   各跑一遍。四套实测：reasoning 17/6、coding 16/6、memory 16/6、creative
   16/6，重复 run 的任务序列一致；规模仍 22-23/套，未达 ≥100/每类 ≥20。
