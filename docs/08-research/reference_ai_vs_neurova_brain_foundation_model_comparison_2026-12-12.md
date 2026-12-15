@@ -850,8 +850,10 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
 - **U3a 已完成（4a97a61a6）**：`loop_gates_spec` 声明时 PHL 门不再被绕过。
 - **U3b 部分完成**：4611b00df 工具历史按当前请求用户 scopePrefix 过滤；
   589f990a1 missingInfo 门（`file_read` 空参 → on 拦截、shadow 放行）并接
-  OpenAI/Anthropic 四条 gateContext。**未做**：agent/tenant 维度、sideEffect 门
-  （仓内无工具副作用元数据，需先有治理字段，不能靠工具名猜）。
+  OpenAI/Anthropic 四条 gateContext；3cfca227a 补 sideEffect 预测头
+  （只读 capability.readOnly/writeScopes，未知工具 unevidenced）。
+  **未做**：agent/tenant 维度、sideEffect 门——仓内没有租户/预算/审批
+  副作用策略，硬拦只能按工具名猜，属 R2 假门，留待治理字段。
 - **U4 完成**：76da79bc5 企业 ingest 走 `SourceEntityAdapter.resolve` +
   `AdmissionRequest.subjectKey`；c4e9b5954 记忆 TKG 同批接入。同外键标签漂移
   不再整行拒收。依赖图实体仍无 subject 坐标概念，未接。
