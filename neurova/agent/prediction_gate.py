@@ -26,9 +26,13 @@ def predictionGateMode() -> str:
 
 
 def _defaultHistory() -> List[Dict[str, Any]]:
+    """当前请求用户作用域内的工具历史；无身份时回落全库（旧行为）。"""
+    from neurova.core.identity_context import get_request_user_id
     from neurova.core.tool_call_journal import get_tool_call_journal
 
-    return get_tool_call_journal().recentEntries(limit=200)
+    userId = str(get_request_user_id() or "").strip()
+    prefix = f"{userId}:" if userId else ""
+    return get_tool_call_journal().recentEntries(limit=200, scopePrefix=prefix)
 
 
 class PredictionGate(StopGate):

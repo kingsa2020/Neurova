@@ -243,11 +243,13 @@ class ToolCallJournal:
         return self._toEntry(row) if row is not None else None
 
     def recentEntries(
-        self, tool_name: str = "", limit: int = 200
+        self, tool_name: str = "", limit: int = 200, scopePrefix: str = ""
     ) -> list:
         """只读历史：取已收敛账目（succeeded/failed/unknown），供预测基线。
 
         不计 running/cancelled——未判定或主动取消不是成功/失败证据。
+        `scopePrefix` 非空时只取该前缀的作用域（PHL 预测不得拿别的用户/会话
+        的失败率触发本回合门控）；空串保持旧全库行为。
         返回 dict 列表（含 status/error_class/settled_at/created_at），按时间倒序。
         """
         if not self.enabled:
@@ -261,6 +263,10 @@ class ToolCallJournal:
         if str(tool_name or "").strip():
             query += " AND tool_name = ?"
             args.append(str(tool_name).strip())
+        prefix = str(scopePrefix or "")
+        if prefix:
+            query += " AND substr(scope, 1, ?) = ?"
+            args.extend([len(prefix), prefix])
         query += " ORDER BY id DESC LIMIT ?"
         args.append(max(1, min(int(limit or 200), 2000)))
         with self._lock:

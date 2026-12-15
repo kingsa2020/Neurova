@@ -23,6 +23,17 @@ def journal(tmp_path):
 
 
 class TestJournalStorage:
+    def test_recentEntriesFiltersScopePrefix(self, journal):
+        """PHL 预测只读本用户作用域：别的用户/会话失败率不得混入。"""
+        first, _ = journal.begin("k-u1", "tool_u1", scope="u1:s1", owner="o1")
+        journal.settle(first.id, "failed", owner="o1")
+        second, _ = journal.begin("k-u2", "tool_u2", scope="u2:s1", owner="o2")
+        journal.settle(second.id, "succeeded", owner="o2")
+
+        rows = journal.recentEntries(scopePrefix="u1:")
+
+        assert [row["tool_name"] for row in rows] == ["tool_u1"]
+
     def test_begin_creates_running_entry(self, journal):
         entry, claimed = journal.begin("k1", "gmail_send", scope="u:s", owner="call-1")
         assert claimed is True
