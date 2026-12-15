@@ -908,7 +908,7 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
 | **V1 CQ-GOLD** | P1 | 生产 20/25 CQ 无域内 gold；模拟域 25/25 已存在（`cq_simulated_sources`） | 生产矩阵新增 measured 行必须附可审计 expected/数据来源；不得用模拟值回写 | `cq_accuracy.py`、`cq_matrix.py`、域数据 | 需领域标注/数据源 |
 | **V2 PHL-SCOPE2** | P1 | PHL 工具历史只按请求用户 `scopePrefix` 过滤；无 agent/tenant 维度 | 跨租户/agent 历史不参与预测；journal schema/写入/过滤三处同契约 | `tool_call_journal.py`、`prediction_gate.py`、journal 写入方 | 需 journal 增 agent/tenant 列与迁移 |
 | **V3 M1-OBS** | P1 | M1 默认 on 依据模拟 15 批/14 天；真实观察仍 0；S2 仅进程 env，S3 金丝雀未启用 | 真实 3 批/≥14 天观察 ledger 非 simulated；按租户/agent 可灰度回滚 | `recall_observation*`、`recall_coordinate.py`、配置源 | 需真实流量；S3 需租户风险分级 |
-| **V4 EVAL-HELDOUT** | P1 | 四套文本题 23/22/22/22，但没有 held-out ≥100/每类 ≥20 的独立评测集；multimodal 0 | held-out 集与开发集切分；四套可重复跑；multimodal 有执行器才计 | `suite_eval.py`、`benchmark/suites/` | held-out 标注成本；multimodal 需执行器 |
+| **V4 EVAL-HELDOUT** | P1 | 确定性 dev/held-out 切分已落（`splitSuiteTasks`/`evaluateSuiteSplit`/`runSuiteSplit`，四套实测可重复）；但任务规模仍 23/22/22/22，未达 ≥100/每类 ≥20；multimodal 0 | held-out 集与开发集切分；四套可重复跑；multimodal 有执行器才计 | `suite_eval.py`、`benchmark/suites/` | 规模/标注成本未达；multimodal 需执行器 |
 | **V5 PHL-HEADS2** | P2 | 六头只落 toolOutcome/selfPerf/missingInfo/sideEffect；intent/failure 无数据源 | 两头有确定性读数或如实 `unevidenced`；无数据不硬上 | `prediction_ledger.py`、`gates` | 需 intent/failure 数据源 |
 | **V6 PHL-P3/P4** | P3 | DecisionPolicy 决策落账已接（shadow/on → `ontology_decisions`，默认关）；SurpriseRouter 数据面已落（tool/intent 分类，其余类别 `unevidenced`，只读不自动更新）；预测账 Replay 已有；RSI/Learned Trace Predictor 未落 | 预测误差能路由更新；关掉 predictor/gate 有反事实差异；P4 仅在 P0–P3 有信号后 | `agent/prediction_ledger.py`、`decision_ledger` | 依赖 V5 intent + 真实观察；P4 仍不启 |
 | **V7 M2-GATE** | P2 | `NEUROVA_MEMORY_MERGE_POLICY=semantic` 时启用 reconstruction 门：补不回细节整簇拒绝合并；默认 near_equivalent 策略不受影响 | 语义合并策略启用时，不可重建细节不得自动丢弃；当前近等价/子串准入下门不空转 | `sleep.py`、`reconstruction_probe.py` | 策略默认 near_equivalent；semantic 为显式选择 |
@@ -965,8 +965,12 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
   已有；SurpriseRouter 数据面已落（`surpriseProfile` 把结算账分到
   tool/intent，其余四类如实 `unevidenced`，挂在既有预测报告读面）。
   RSI fitness 与 Learned Trace Predictor 仍未落。
-- 其余 V1/V4/V15/V16 仍按原表待做；
-  V1/V3/V4/V15/V16 明确依赖数据/模型/执行器，不是代码可独闭。
+- V4 部分完成（待提交）：`splitSuiteTasks` 按 `sha1(salt|task_id)` 确定性切
+  dev/held-out（两侧非空、互斥），`evaluateSuiteSplit`/`runSuiteSplit` 两段
+  各跑一遍。四套实测：reasoning 17/6、coding 16/6、memory 16/6、creative
+  16/6，重复 run 的任务序列一致；规模仍 22-23/套，未达 ≥100/每类 ≥20。
+- 其余 V1/V15/V16 仍按原表待做；
+  V1/V3/V15/V16 明确依赖数据/模型/执行器，不是代码可独闭。
 
 **剩余卡阻断面与拍板影响（2026-12-15）**：
 
@@ -974,7 +978,7 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
 |---|---|---|---|---|
 | V1 CQ-GOLD | 生产 20/25 无域内 gold | 人工/业务导出补 expected；先补 5 条高风险，影响 `cq_accuracy` 域数据与生产读数，不可逆成本是标注工时 | 保持 5 条 measured + 模拟域 25 条回归 | A 分批，先 5 条 |
 | V3 M1-OBS | 真实观察需 3 批/≥14 天流量；S3 首版明确不启用 | 等真实流量积累，零额外代码 | 启用 S3 需先定义租户风险分级与最小 30 查询，影响 `recall_coordinate`/观察账本，回滚路径需另建 | B |
-| V4 EVAL-HELDOUT | held-out ≥100/每类 ≥20 未标注 | 新标注独立集并切分，成本高、不可逆点低 | 先把现有 23/22/22/22 扩到 40/类再切分 | B 先行，A 视预算 |
+| V4 EVAL-HELDOUT | 切分机制已落；任务规模仍 23/22/22/22，未达 ≥100/每类 ≥20 | 新标注独立题并并入四套，成本高、不可逆点低 | 先把现有题量扩到 40/类再扩 held-out | B 先行，A 视预算 |
 | V6 PHL-P3/P4 | DecisionPolicy 与 SurpriseRouter 数据面已落；RSI fitness/Learned Trace 未落，且需 intent/cost 数据与真实观察 | 用现有预测账把 tool/intent surprise 接进观察；P4 仍不启 | 等 intent/cost 数据与真实观察后再做 RSI/P4 | B（无数据的类别保持 `unevidenced`） |
 | V15 O2-DEPGRAPH | `dependency_graph` 是 schema/intention 节点，无实体-主体映射模型 | 建映射表并迁移+消费方，影响 `dependency_graph.py`/`source_entity_adapter.py` | 维持已写边界，不私加 `subject_key` | B |
 | V16 MM-EXEC | 无多模态执行器与 fixture/预算 | 接 CUA/ASR 执行器并注册题，成本高 | 保持 `wired=false`、分数如实 0 | B |

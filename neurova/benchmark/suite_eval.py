@@ -37,6 +37,7 @@ case 须标注来源（Issue/事故/评审）与成本口径；覆盖检查单�
 """
 from __future__ import annotations
 
+import hashlib
 import threading
 import time
 import unicodedata
@@ -427,6 +428,90 @@ def runSuite(
     }
     if costNote is not None:
         report["cost_note"] = dict(costNote)
+    return report
+
+
+#: V4 held-out 目标规模（V1/V4 数据卡口径；当前四套各 22-23 题，未达标）。
+HELDOUT_MIN_TASKS = 100
+
+
+def splitSuiteTasks(
+    tasks: Sequence[SuiteTask],
+    *,
+    heldoutRatio: float = 0.25,
+    salt: str = "v1",
+) -> Tuple[List[SuiteTask], List[SuiteTask]]:
+    """按 `sha1(salt|task_id)` 确定性切 dev/held-out；两侧都非空、无交集。
+
+    只做切分，不生成/不补题：任务数不变，held-out 与 dev 只是同一批真实
+    任务的互斥子集；规模未达 `HELDOUT_MIN_TASKS` 时由调用方如实标注。
+    """
+    ordered = list(tasks)
+    if len(ordered) < 2:
+        return ordered, []
+    ratio = min(0.5, max(0.05, float(heldoutRatio)))
+    ranked = sorted(
+        ordered,
+        key=lambda task: (
+            hashlib.sha1(
+                ("%s|%s" % (salt, task.task_id)).encode("utf-8")
+            ).hexdigest(),
+            task.task_id,
+        ),
+    )
+    heldoutCount = max(1, min(len(ranked) - 1, int(round(len(ranked) * ratio))))
+    heldIds = {id(task) for task in ranked[:heldoutCount]}
+    dev = [task for task in ordered if id(task) not in heldIds]
+    heldout = [task for task in ordered if id(task) in heldIds]
+    return dev, heldout
+
+
+def evaluateSuiteSplit(
+    tasks: Sequence[SuiteTask],
+    answerFn: Callable[[str], str],
+    *,
+    heldoutRatio: float = 0.25,
+    salt: str = "v1",
+    limit: Optional[int] = None,
+    costNote: Optional[dict] = None,
+) -> dict:
+    """同一批任务切 dev/held-out 后各跑一遍，返回两段可重复的 run 报告。"""
+    selected = list(tasks)
+    if limit is not None:
+        selected = selected[: max(1, int(limit))]
+    dev, heldout = splitSuiteTasks(
+        selected, heldoutRatio=heldoutRatio, salt=salt)
+    return {
+        "taskCount": len(selected),
+        "devSize": len(dev),
+        "heldoutSize": len(heldout),
+        "heldoutRatio": round(len(heldout) / len(selected), 4) if selected else 0.0,
+        "salt": str(salt),
+        "belowTarget": len(selected) < HELDOUT_MIN_TASKS,
+        "dev": runSuite(dev, answerFn, costNote=costNote),
+        "heldout": runSuite(heldout, answerFn, costNote=costNote),
+    }
+
+
+def runSuiteSplit(
+    suiteId: str,
+    answerFn: Callable[[str], str],
+    *,
+    heldoutRatio: float = 0.25,
+    salt: str = "v1",
+    limit: Optional[int] = None,
+    costNote: Optional[dict] = None,
+) -> dict:
+    """按已注册 suiteId 跑 dev/held-out 两段；未接任务库显式拒绝。"""
+    tasks = getSuiteTasks(suiteId)
+    if not tasks:
+        raise ValueError("suite 未接任务库，无法切分: %s" % suiteId)
+    report = evaluateSuiteSplit(
+        tasks, answerFn,
+        heldoutRatio=heldoutRatio, salt=salt,
+        limit=limit, costNote=costNote,
+    )
+    report["suiteId"] = str(suiteId)
     return report
 
 
