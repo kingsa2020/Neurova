@@ -172,6 +172,11 @@ def labelCodebookCandidates(
                 and float(candidate.get("labelCoverage") or 0.0) >= 0.5
                 else "pending"
             )
+        candidate["memberKeys"] = [
+            str(entities[index].get("entityKey") or "")
+            for index in candidate.get("memberIndices") or []
+            if str(entities[index].get("entityKey") or "")
+        ]
     return {
         "entityCount": len(entities),
         "k": int(k),

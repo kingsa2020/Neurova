@@ -357,7 +357,7 @@ success/failure，`unevidenced` 不进分母，同源 measured<20 或全局率 0
 
 **设计（探索）**：现有 embedding + k-means 建码本；记忆 episode→code，频繁 code 转移→模式，code 序列可审计；实体/关系 embedding→concept prototype，作为候选类/关系提交审批，不直接入本体。不训练新模型，不改现有检索；先离线评估码本稳定性/可解释性。码只是桥，不替代符号事实。
 
-**实施态（2026-12-13，离线探索）**：`discrete_codebook.py` 已落确定性 k-means、`encodeVector/encodeSequence`、`codebookStability`、`codeTransitions`；`prototypeCandidates` 把码本簇整理成原型候选（质心/支持数/纯度/建议标签）；纯度≥0.9 且支持≥2 自动晋升，低纯度/低支持 pending，标签由调用方提供，不猜概念名。**不接生产 embedding、不写本体**。审批链已接：JSONL 候选队列（幂等入队、approve/reject、approve 才写 ontology）+ admin API；`enqueueFromCodebook` 把码本→候选→入队串成一条命令，自动晋升候选直接进队列。
+**实施态（2026-12-13，离线探索）**：`discrete_codebook.py` 已落确定性 k-means、`encodeVector/encodeSequence`、`codebookStability`、`codeTransitions`；`prototypeCandidates` 把码本簇整理成原型候选（质心/支持数/纯度/建议标签/成员下标）；纯度≥0.9 且支持≥2 自动晋升，低纯度/低支持 pending，标签由调用方提供，不猜概念名。**不接生产 embedding、不写本体**。审批链已接：JSONL 候选队列（幂等入队、approve/reject、approve 才写 ontology）+ admin API；`enqueueFromCodebook` 把码本→候选→入队串成一条命令，自动晋升候选直接进队列。**主体绑定已接（2026-12-15）**：标签码本把成员下标映射成 `memberKeys` 入队；approve 后把簇内主体 `assignSubjectType` 到新 term，回执带 `boundSubjects/bindErrors`，引用面读数随之非零。
 
 ---
 
@@ -884,7 +884,8 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
   `GET/POST /sleep/{agent_id}/merge-reviews` 可读可裁决。
 - **U6 完成（d64265a7e）**：`inference_ledger` v65 + P/R/F1 + 矛盾计数；
   三条推理路径进 admin 端点；默认只读不写账，显式 `record_ledger=true` 才写。
-  无自动标注源时 F1 如实 `unevidenced`；账本暂无 replay/RSI 消费方。
+  无自动标注源时 F1 如实 `unevidenced`；**replay 已补（7e93c0398：
+  `replayCounterfact` + admin 回放端点，报 stable/drift）；RSI 消费仍无**。
 - **U7 完成**：本文件 §0.1/§3.2/§10.3/§10.4/§11.1/§11.7 与附录 C 计数已回填。
 - **U3b 收口（4d2616903）**：sideEffect 门按 `advanced.phl_side_effect_policy`
   的 `denyWriteScopes`/`requireApprovalTools` 拦截；空策略旧行为不变。
@@ -913,7 +914,7 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
 | **V9 M4-GP** | P2 | 高方差复核队列已消费；排序已按温度方差降序；GP `returnVar` 未选（走 ensemble 路线，不双轨） | 选定路线后消费不确定性；高方差仍只复核不自动归档 | `cognitive_optimizer.py`、`gp_surrogate.py`、`sleep.py` | 路线已拍定 (a)；GP 衰减方差无训练目标 |
 | **V10 O3-PROD** | P2 | `fact_outcome` 有 AUC/AP/ECE/复核候选，但无生产预测器/读面；特征缺来源种类 | 生产只读 AUC/ECE 读面；source 特征进模型；低接地进复核 | `fact_outcome.py`、`knowledge_observability.py` | 需标签/时间切分样本 |
 | **V11 O4-PROFILE** | P2 | 源策略只比 trust；latency/granularity/conflictKind 未参与；仅企业源有画像 | 冲突类型×源 profile 选策略；缺字段不自动裁决；trust 限幅 | `source_profile.py`、`conflict_judge.py`、企业 descriptor | 需定义画像字段语义 |
-| **V12 O5-CONSUME** | P2 | 2 个 approved 原型只写 `ontology_terms`，对主体/事实/规则零引用；码本未接记忆检索；候选生成已补 API（本轮） | 批准原型至少绑定一类消费（主体/关系/规则）；码本或标签有生产读方 | `prototype_queue.py`、`label_codebook.py`、检索面 | 引用面读数/码本 API 已补，落地语义仍需拍板 |
+| **V12 O5-CONSUME** | P2 | approve 会把候选簇成员主体绑定到新 term（`memberKeys`，回执 `boundSubjects/bindErrors`）；引用面读数可查；码本仍不进记忆检索 | 批准原型至少绑定一类消费（主体/关系/规则）；码本或标签有生产读方 | `prototype_queue.py`、`label_codebook.py`、`discrete_codebook.py` | 主体绑定已接；记忆检索接入不在本卡验收内 |
 | **V13 WS-CONSUME** | P2 | WorkspaceState 已进上下文装配；冲突检测结果落 JSONL 台账（不存原文），`GET /context/workspace/conflicts` 可读 | 上下文编排读 stable/provisional；冲突写冲突账本 | `workspace_state.py`、`workspace_conflicts.py`、`context` 编排 | stable/冲突账本已接；不做自动取舍 |
 | **V14 MIE-P2** | P2 | 账本/admin 读面已落；反事实报告可按当前事实回放（stable/drift）；有标注时 F1 可算；主链明确不接（MIE 保持离线 shadow） | 账本可回放；有标注时 F1 可算；主链只读接线或明确不接 | `inference_ledger.py`、`masked_reasoning.py`、`knowledge_observability.py` | replay/漂移已接；主链不接是决定 |
 | **V15 O2-DEPGRAPH** | P2 | `dependency_graph` 是 schema/intention 节点，无 subject_key；已写边界不私加 | 若要做：先定实体-知识主体映射，再迁移+消费方；否则维持边界 | `dependency_graph.py`、`source_entity_adapter.py` | 需实体模型拍板 |
@@ -939,12 +940,12 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
 - V3 部分完成（90aff6558）：S2 增 `NEUROVA_RECALL_FUSION_V2_SCOPES`
   租户/agent 映射（tenant/tenant:agent/*:agent/*，非法回落全局），
   链级/并行/阴影三处按上下文圈域取模式；真实观察/S3 金丝雀仍未做。
-- V12 部分完成（4b2e0c048）：批准候选把 `termId` 回写队列；
+- V12 完成（4b2e0c048 + 待提交补笔）：批准候选把 `termId` 回写队列；
   `approvedPrototypeUsage` 与 admin `GET /ontology/prototype-usage` 给出
-  主体类型/谓词事实/客体事实/规则头四类引用计数；新增 admin
-  `POST /ontology/label-codebook/run` 把标签码本→候选→队列接成一条命令。
-  引用面仍是**读数**不是消费：approve 仍不自动绑定主体/关系/规则，
-  码本仍未接记忆检索。
+  主体类型/谓词事实/客体事实/规则头四类引用计数；admin
+  `POST /ontology/label-codebook/run` 把标签码本→候选→队列接成一条命令；
+  **approve 现在按 `memberKeys` 把簇内主体绑定到新 term**，回执报
+  `boundSubjects/bindErrors`，引用面随之非零。码本仍不进记忆检索（非本卡验收项）。
 - V9 完成（31e51a391）：M4 路线拍定 (a) 温度方差；`getMergeReviewQueue`
   按 `merge_stats.temperatureVar` 降序排序，方差高的合并产物先复核；
   仍只复核不自动归档。GP `returnVar` 不接衰减方差（无训练目标，避免双轨）。

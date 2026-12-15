@@ -149,6 +149,8 @@ def prototypeCandidates(
                 "labelSource": labelSource,
                 "labelCoverage": round(float(labelCoverage), 4),
                 "status": "auto_promoted" if autoPromoted else "pending",
+                # 成员下标供调用方映射回实体键（审批后绑定主体），本模块不猜 id。
+                "memberIndices": list(indices),
             }
         )
     return candidates

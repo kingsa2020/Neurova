@@ -109,3 +109,30 @@ def testEnqueueCreatesMissingParentDirectory(tmp_path):
 
     assert len(inserted) == 1
     assert path.exists()
+
+
+def testApproveBindsClusterSubjectsToPrototypeTerm(tmp_path, registry):
+    path = tmp_path / "bind.jsonl"
+    keyA = registry._store.upsertSubject("default", "订单甲")
+    keyB = registry._store.upsertSubject("default", "订单乙")
+    enqueueCandidates(path, [{
+        "code": 0, "suggestedLabel": "Order", "support": 2,
+        "purity": 1.0, "status": "auto_promoted",
+        "memberKeys": [keyA, keyB],
+    }])
+    candidateId = loadQueue(path)[0]["candidateId"]
+
+    receipt = approveQueuedCandidate(
+        registry, path, candidateId, approvedBy="calibrator")
+
+    assert receipt["boundSubjects"] == 2
+    row = next(item for item in loadQueue(path) if item["candidateId"] == candidateId)
+    assert set(row["memberKeys"]) == {keyA, keyB}
+    types = {
+        registry._store.subjectFor(key)["type_term_id"]
+        for key in (keyA, keyB)
+    }
+    assert types == {"Order"}
+    usage = approvedPrototypeUsage(registry._store, path)
+    order = next(item for item in usage if item["termId"] == "Order")
+    assert order["subjectTypes"] == 2

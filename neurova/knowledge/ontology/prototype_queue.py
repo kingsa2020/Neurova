@@ -112,6 +112,10 @@ def enqueueCandidates(
             "source": str(source),
             "queuedAt": stamp,
         }
+        memberKeys = [str(key) for key in (candidate.get("memberKeys") or [])
+                      if str(key)]
+        if memberKeys:
+            row["memberKeys"] = memberKeys
         existing.add(candidateId)
         inserted.append(row)
     if inserted:
@@ -159,15 +163,33 @@ def approveQueuedCandidate(
     receipt = approvePrototype(
         registry, row, kind=kind, approvedBy=approvedBy
     )
+    termId = str(receipt.get("termId") or "")
+    boundSubjects = 0
+    bindErrors: List[Dict[str, str]] = []
+    if termId:
+        for subjectKey in row.get("memberKeys") or []:
+            try:
+                registry.assignSubjectType(str(subjectKey), termId)
+                boundSubjects += 1
+            except Exception as exc:  # noqa: BLE001 - 逐主体记录，不吞审批
+                bindErrors.append({
+                    "subjectKey": str(subjectKey),
+                    "error": str(exc)[:200],
+                })
     updated = _update(
         path, candidateId,
         status="approved",
         approvedBy=str(approvedBy or ""),
         approvedAt=datetime.now(timezone.utc).isoformat(),
         kind=kind,
-        termId=str(receipt.get("termId") or ""),
+        termId=termId,
+        boundSubjects=boundSubjects,
+        bindErrors=bindErrors,
     )
-    return {**updated, **receipt, "candidateId": candidateId}
+    return {
+        **updated, **receipt, "candidateId": candidateId,
+        "boundSubjects": boundSubjects, "bindErrors": bindErrors,
+    }
 
 
 def approvedPrototypeUsage(

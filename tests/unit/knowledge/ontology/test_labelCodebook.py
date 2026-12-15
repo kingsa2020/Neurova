@@ -59,3 +59,18 @@ def testClusterKeywordOverridesGenericTypeLabel():
         candidate["labelSource"] == "cluster-keyword"
         for candidate in report["candidates"]
     )
+
+
+def testLabelCodebookCandidatesCarryMemberEntityKeys():
+    entities = [
+        {"entityKey": "e1", "text": "订单A", "label": "订单"},
+        {"entityKey": "e2", "text": "订单B", "label": "订单"},
+        {"entityKey": "e3", "text": "发票A", "label": "发票"},
+        {"entityKey": "e4", "text": "发票B", "label": "发票"},
+    ]
+    vectors = [[0.0, 0.0], [0.1, 0.0], [10.0, 10.0], [10.1, 10.0]]
+
+    report = labelCodebookCandidates(entities, vectors, k=2)
+
+    members = {tuple(sorted(candidate["memberKeys"])) for candidate in report["candidates"]}
+    assert members == {("e1", "e2"), ("e3", "e4")}
