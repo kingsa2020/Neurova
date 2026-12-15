@@ -49,14 +49,15 @@ class FunctionEngine:
 
     def dryEval(self, functionId: str, subject: str = "",
                 tenantId: str = "default",
-                bindings: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+                bindings: Optional[Dict[str, Any]] = None,
+                agentId: str = "default") -> Dict[str, Any]:
         """只读 dry 求值（ontology_compute 承载）：零落库，带输入快照与表达式回显。"""
         from .function_registry import FunctionRegistry
 
         fn = FunctionRegistry(self._store).get(functionId, tenantId=tenantId)
         if fn is None:
             raise LookupError("函数未登记: %s" % functionId)
-        agentId = "default"
+        agentId = str(agentId or "default")
         compiled, runner = self._compile(fn, agentId, tenantId)
         merged = dict(fn.get("input_bindings") or {})
         merged.update({k: self._bindingValue(v, subject) for k, v in merged.items()})

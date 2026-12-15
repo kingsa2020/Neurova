@@ -603,3 +603,28 @@ def testCommunityDetectionMatchesIndependentReference(kb):
     assert cq19["accuracyState"] == "measured"
     assert cq19["accuracy"] == 1.0
     assert cq19["caseCount"] == 1
+
+
+def testFunctionSumMatchesSqlSum(kb):
+    from neurova.knowledge.ontology.function_registry import FunctionRegistry
+
+    store, engine = kb
+    registry = OntologyTermRegistry(store)
+    registry.register("stores_live", "relation")
+    registry.register("total_live", "relation")
+    FunctionRegistry(store).register(
+        "sum_fn", exprText='sum(facts("stores_live"))',
+        outputPredicate="total_live",
+        inputBindings={"subject": "subject"},
+    )
+    for label, value in (("W1", "100"), ("W2", "50")):
+        key = store.upsertSubject("default", label)
+        store.upsertFact("default", key, "stores_live", value,
+                         f"{label} stores_live {value}")
+
+    reports = {item["cqId"]: item for item in evaluateCqAccuracy(store, engine)}
+
+    cq12 = reports["CQ-12"]
+    assert cq12["accuracyState"] == "measured"
+    assert cq12["accuracy"] == 1.0
+    assert cq12["caseCount"] >= 1

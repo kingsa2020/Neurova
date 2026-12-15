@@ -1413,6 +1413,90 @@ def _cq19Report(
     }
 
 
+def _cq12Report(
+    store: Any, agentId: str, tenantId: str = "default"
+) -> Dict[str, Any]:
+    """CQ-12：`sum(facts("p"))` 数值函数与独立 SQL 全局数值求和逐函数对拍。"""
+    import re
+
+    from neurova.knowledge.ontology.function_engine import FunctionEngine
+    from neurova.knowledge.ontology.function_registry import FunctionRegistry
+
+    pattern = re.compile(r'^sum\(facts\("([A-Za-z0-9_]+)"\)\)$')
+    functions = []
+    for fn in FunctionRegistry(store).list(tenantId=tenantId):
+        match = pattern.match(str(fn.get("expr_text") or "").strip())
+        if not match:
+            continue
+        bindings = fn.get("input_bindings") or {}
+        subjectParam = next((
+            key for key, value in bindings.items()
+            if str(value).strip().casefold() in ("subject", "仓库")
+        ), "")
+        if subjectParam:
+            functions.append((fn, match.group(1), subjectParam))
+    if not functions:
+        return {
+            "cqId": "CQ-12", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+            "accuracyBasis": "function_sum_vs_sql",
+        }
+    currentClause, currentParams = KnowledgeFactStore.currentFactWhere("f")
+    tenantClause, tenantParams = tenant_sql_where(tenantId, alias="f")
+    cases = 0
+    correct = 0
+    engine = FunctionEngine(store)
+    for fn, predicate, subjectParam in functions:
+        rows = store.queryReadOnly(
+            "SELECT f.object_term AS value FROM knowledge_facts f"
+            " WHERE f.agent_id = ? AND f.predicate_term_id = ? AND "
+            + currentClause + " AND f.record_kind = 'triple' AND "
+            + tenantClause + " LIMIT 500",
+            (agentId, predicate, *currentParams, *tenantParams),
+        )
+        values: List[float] = []
+        for row in rows:
+            try:
+                values.append(float(row.get("value")))
+            except (TypeError, ValueError):
+                continue
+        if not values:
+            continue
+        expected = sum(values)
+        try:
+            result = engine.dryEval(
+                str(fn.get("function_id") or ""), subject="",
+                tenantId=tenantId, bindings={subjectParam: ""},
+                agentId=agentId,
+            )
+        except Exception:  # noqa: BLE001 - 单函数失败不计该函数
+            continue
+        if result.get("rejected") or result.get("value") is None:
+            continue
+        try:
+            actual = float(result.get("value"))
+        except (TypeError, ValueError):
+            continue
+        cases += 1
+        if abs(actual - expected) <= 1e-3 * max(1.0, abs(expected)):
+            correct += 1
+    if not cases:
+        return {
+            "cqId": "CQ-12", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+            "accuracyBasis": "function_sum_vs_sql",
+        }
+    accuracy = round(correct / cases, 4)
+    return {
+        "cqId": "CQ-12",
+        "caseCount": cases,
+        "exactRecall": accuracy,
+        "accuracy": accuracy,
+        "accuracyState": "measured",
+        "accuracyBasis": "function_sum_vs_sql",
+    }
+
+
 def evaluateCqAccuracy(
     store: Any,
     engine: Any,
@@ -1455,6 +1539,7 @@ def evaluateCqAccuracy(
             _cq22Report(store, agentId, tenantId),
             _cq15Report(store, agentId, tenantId),
             _cq19Report(store, agentId, tenantId),
+            _cq12Report(store, agentId, tenantId),
         ]
     exact = sum(
         1 for subjectKey in subjects
@@ -1486,4 +1571,5 @@ def evaluateCqAccuracy(
         _cq22Report(store, agentId, tenantId),
         _cq15Report(store, agentId, tenantId),
         _cq19Report(store, agentId, tenantId),
+        _cq12Report(store, agentId, tenantId),
     ]
