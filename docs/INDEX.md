@@ -30,7 +30,7 @@
 | 鸿蒙端 | `HARMONYOS_*.md` | Mobile/harmony 端事实源 |
 
 <!-- API-FACTS:BEGIN -->
-> **API 读数（生成物）**：端点模块 101 个；OpenAPI 路径 1177 条；HTTP 操作 1374 个（DELETE 81 / GET 632 / PATCH 1 / POST 559 / PUT 101）。
+> **API 读数（生成物）**：端点模块 101 个；OpenAPI 路径 1179 条；HTTP 操作 1376 个（DELETE 81 / GET 633 / PATCH 1 / POST 560 / PUT 101）。
 > 事实源：`neurova.api.app.create_app().openapi()`；生成命令：`python scripts/generate_api_inventory.py --write`。
 <!-- API-FACTS:END -->
 
