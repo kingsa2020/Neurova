@@ -117,6 +117,26 @@ def testSimulatedAllCqsReportMismatchInsteadOfForcingPass(tmp_path):
     store.close()
 
 
+def testSimulatedCqMatrixRowsMarksAllTwentyFiveMeasured(tmp_path):
+    from neurova.benchmark.cq_simulated_sources import (
+        buildSimulatedAllCqs,
+        simulatedCqMatrixRows,
+    )
+
+    store = KnowledgeFactStore(str(tmp_path / "simrows.db"))
+    context = buildSimulatedAllCqs(store)
+
+    report = simulatedCqMatrixRows(store, context)
+
+    assert report["simulated"] is True
+    assert report["caseCount"] == 25 and report["passed"] == 25
+    assert len(report["rows"]) == 25
+    assert all(row["simulated"] is True for row in report["rows"])
+    assert all(row["accuracyState"] == "measured" for row in report["rows"])
+    assert all(row["accuracy"] == 1.0 for row in report["rows"])
+    store.close()
+
+
 def testSimulatedAllCqsDoNotWriteProductionMatrix(tmp_path, monkeypatch):
     """模拟域只读生产读面之外的部分：不得调用 cqTraceRowsWithAccuracy 写矩阵。"""
     from neurova.knowledge.ontology import cq_matrix

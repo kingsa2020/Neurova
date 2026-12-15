@@ -633,10 +633,44 @@ def evaluateSimulatedAllCqs(store: Any, context: Dict[str, Any]) -> Dict[str, An
     }
 
 
+def simulatedCqMatrixRows(store: Any, context: Dict[str, Any]) -> Dict[str, Any]:
+    """25 行 CQ 名册 + 模拟 accuracy（`simulated=true`，不写生产矩阵）。
+
+    与 `simulatedProductionRows` 的区别：后者只把生产 oracle 可算的 5 行
+    转 measured；本函数用 25-CQ 模拟域把其余 20 行也标成模拟 measured，
+    供能力矩阵/前端在“模拟生产域”口径下查看，绝不回写生产库。
+
+    与 `evaluateSimulatedAllCqs` 同一 store 上只跑一次（内部即调用它；
+    重复运行会二次执行动作写入门，改变 CQ-15 观测状态）。
+    """
+    from neurova.knowledge.ontology.cq_matrix import cqTraceRows
+
+    report = evaluateSimulatedAllCqs(store, context)
+    cases = {case["cqId"]: case for case in report["cases"]}
+    rows = cqTraceRows()
+    for row in rows:
+        case = cases.get(str(row.get("cqId") or ""))
+        if case is None:
+            continue
+        row["accuracy"] = 1.0 if case["exact"] else 0.0
+        row["accuracyState"] = "measured"
+        row["accuracyBasis"] = "simulated:%s" % case.get("truthKind", "")
+        row["simulated"] = True
+        row["truthKind"] = case.get("truthKind", "")
+    return {
+        "simulated": True,
+        "source": SIMULATED_SOURCE_ALL,
+        "caseCount": report["caseCount"],
+        "passed": report["passed"],
+        "rows": rows,
+    }
+
+
 __all__ = [
     "EXTRA_CQ_IDS",
     "SIMULATED_SOURCE_ALL",
     "TRUTH_KIND_BY_CQ",
     "buildSimulatedAllCqs",
     "evaluateSimulatedAllCqs",
+    "simulatedCqMatrixRows",
 ]
