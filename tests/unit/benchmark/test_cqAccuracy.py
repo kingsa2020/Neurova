@@ -703,3 +703,16 @@ def testShapePatternMatchesIndependentRegex(kb):
     cq11 = reports["CQ-11"]
     assert cq11["accuracyState"] == "measured"
     assert cq11["accuracy"] == 1.0
+
+
+def testSimulationDiffMatchesIndependentExpectation(kb):
+    store, engine = kb
+    registry = OntologyTermRegistry(store)
+    registry.register("document_sample", "relation")
+
+    reports = {item["cqId"]: item for item in evaluateCqAccuracy(store, engine)}
+
+    cq14 = reports["CQ-14"]
+    assert cq14["accuracyState"] == "measured"
+    assert cq14["accuracy"] == 1.0
+    assert cq14["caseCount"] == 1

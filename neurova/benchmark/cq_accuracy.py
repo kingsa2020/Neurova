@@ -1722,6 +1722,66 @@ def _cq11Report(
     }
 
 
+def _cq14Report(
+    store: Any, agentId: str, tenantId: str = "default"
+) -> Dict[str, Any]:
+    """CQ-14：推演 diff 与独立期望（单条无规则假设 → 恰好新增该事实）对拍。"""
+    from neurova.knowledge.ontology.simulation import runSimulation
+
+    term = store.queryReadOnly(
+        "SELECT 1 AS ok FROM ontology_terms WHERE tenant_id = ? AND term_id = ?",
+        (str(tenantId or "default"), "document_sample"),
+    )
+    if not term:
+        return {
+            "cqId": "CQ-14", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+            "accuracyBasis": "simulation_diff_vs_independent",
+        }
+    hypothesis = {
+        "facts": [{
+            "subjectLabel": "CQ14Probe",
+            "predicateTermId": "document_sample",
+            "objectTerm": "probe",
+        }],
+    }
+    try:
+        # 独立 agent 圈域：无 gdp/规则事实，函数与规则不会在 diff 里插入
+        # 额外推导；期望 diff 恰好只有假设注入的那一条事实。
+        result = runSimulation(
+            store, {"agentId": "cq14-probe", "tenantId": tenantId}, hypothesis,
+            recordLedger=False)
+    except Exception as exc:  # noqa: BLE001 - 推演失败如实记 unevidenced
+        return {
+            "cqId": "CQ-14", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+            "accuracyBasis": "simulation_diff_vs_independent",
+            "error": str(exc)[:200],
+        }
+    diff = result.get("diff") or {}
+    added = list(diff.get("added") or [])
+    removed = list(diff.get("removed") or [])
+    affected = list(diff.get("affected_subjects") or [])
+    states = list(diff.get("state_changes") or [])
+    ok = (
+        len(added) == 1
+        and str(added[0].get("predicate_term_id") or "") == "document_sample"
+        and str(added[0].get("object_term") or "") == "probe"
+        and not removed
+        and affected == ["CQ14Probe"]
+        and not states
+    )
+    accuracy = 1.0 if ok else 0.0
+    return {
+        "cqId": "CQ-14",
+        "caseCount": 1,
+        "exactRecall": accuracy,
+        "accuracy": accuracy,
+        "accuracyState": "measured",
+        "accuracyBasis": "simulation_diff_vs_independent",
+    }
+
+
 def evaluateCqAccuracy(
     store: Any,
     engine: Any,
@@ -1768,6 +1828,7 @@ def evaluateCqAccuracy(
             _cq18Report(store, agentId, tenantId),
             _cq23Report(store, agentId, tenantId),
             _cq11Report(store, agentId, tenantId),
+            _cq14Report(store, agentId, tenantId),
         ]
     exact = sum(
         1 for subjectKey in subjects
@@ -1803,4 +1864,5 @@ def evaluateCqAccuracy(
         _cq18Report(store, agentId, tenantId),
         _cq23Report(store, agentId, tenantId),
         _cq11Report(store, agentId, tenantId),
+        _cq14Report(store, agentId, tenantId),
     ]

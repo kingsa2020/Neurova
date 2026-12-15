@@ -122,11 +122,13 @@ def _injectHypotheses(copyStore: Any, hypotheses: Dict[str, Any],
 def runSimulation(store: Any, scope: Dict[str, Any], hypotheses: Dict[str, Any],
                   workDir: Optional[str] = None,
                   simulationId: Optional[str] = None,
-                  trustedIdentity: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+                  trustedIdentity: Optional[Dict[str, str]] = None,
+                  recordLedger: bool = True) -> Dict[str, Any]:
     """克隆世界推演：备份→副本注入→引擎到不动点→diff→台账追加→副本即删。
 
     返回 {simulation_id, diff:{added,removed,affected_subjects}, scoped_facts}。
-    生产库唯一写＝台账追加一行；其余全部发生在副本内。
+    生产库唯一写＝台账追加一行；`recordLedger=False` 时连这一行也不写
+    （只读演练/基准 oracle 用）。其余全部发生在副本内。
     ``trustedIdentity`` 由已完成认证与 Agent ACL 的调用方显式传入；给出时
     scope 中的同名身份只能一致，不得覆盖或冲突。
     """
@@ -205,6 +207,14 @@ def runSimulation(store: Any, scope: Dict[str, Any], hypotheses: Dict[str, Any],
                 for pred in (fn.get("scope") or {}).get("depends_on", []):
                     functions.fireFor(agentId, pred, tenantId=tenantId)
             after = _snapshot(copyStore, agentId, tenantId)
+            # 新增主体的标签只在副本里（生产库没有这一行）；必须在副本关闭前取，
+            # 否则 `_labelOf(store, ...)` 查不到就退回随机 subject_key。
+            copyLabels = {
+                str(row["subject_key"]): str(row["canonical_label"])
+                for row in copyStore.queryReadOnly(
+                    "SELECT subject_key, canonical_label FROM knowledge_subjects"
+                    " WHERE tenant_id = ?", (tenantId,))
+            }
         finally:
             copyStore.close()
     finally:
@@ -218,15 +228,21 @@ def runSimulation(store: Any, scope: Dict[str, Any], hypotheses: Dict[str, Any],
 
     added = [after[fid] for fid in after.keys() if fid not in baseline]
     removed = [baseline[fid] for fid in baseline.keys() if fid not in after]
-    affectedSubjects = sorted({_labelOf(store, f["subject_key"]) for f in added})
+    affectedSubjects = sorted({
+        copyLabels.get(f["subject_key"], _labelOf(store, f["subject_key"]))
+        for f in added
+    })
     diff = {"added": added, "removed": removed,
             "affected_subjects": affectedSubjects,
             "state_changes": [f for f in added
                               if f["predicate_term_id"] == "has_state"]}
-    simulationId = _appendLedger(store, tenantId, agentId, scope, hypotheses,
-                                 {"added_count": len(added),
-                                  "removed_count": len(removed),
-                                  "affected_subjects": affectedSubjects})
+    simulationId = ""
+    if recordLedger:
+        simulationId = _appendLedger(
+            store, tenantId, agentId, scope, hypotheses,
+            {"added_count": len(added),
+             "removed_count": len(removed),
+             "affected_subjects": affectedSubjects})
     return {"simulation_id": simulationId, "diff": diff,
             "scoped_facts": len(baseline)}
 
