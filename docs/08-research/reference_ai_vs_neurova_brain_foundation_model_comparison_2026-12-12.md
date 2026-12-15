@@ -933,7 +933,7 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
   未登记粒度仍 manual。
 - V8 完成（1a8312d77）：foresight 到期未验证自动记 miss（14 天），索引门
   驱逐陈旧 cue，记忆不删；入库路径自动调用。
-- V13 完成（06f78badd + 待提交补笔）：`stableWorkspaceLines` 把稳定段注入
+- V13 完成（06f78badd + dbfa9e752）：`stableWorkspaceLines` 把稳定段注入
   上下文装配（已注入哈希去重），同键异内容冲突数进 tooling；本轮补
   `workspace_conflicts.py`：冲突检测结果按会话幂等落 JSONL 台账（只存 key/
   内容哈希/来源，不存原文），`GET /context/workspace/conflicts` 可读；
@@ -941,7 +941,7 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
 - V3 部分完成（90aff6558）：S2 增 `NEUROVA_RECALL_FUSION_V2_SCOPES`
   租户/agent 映射（tenant/tenant:agent/*:agent/*，非法回落全局），
   链级/并行/阴影三处按上下文圈域取模式；真实观察/S3 金丝雀仍未做。
-- V12 完成（4b2e0c048 + 待提交补笔）：批准候选把 `termId` 回写队列；
+- V12 完成（4b2e0c048 + 1b7f07c87）：批准候选把 `termId` 回写队列；
   `approvedPrototypeUsage` 与 admin `GET /ontology/prototype-usage` 给出
   主体类型/谓词事实/客体事实/规则头四类引用计数；admin
   `POST /ontology/label-codebook/run` 把标签码本→候选→队列接成一条命令；
@@ -950,7 +950,7 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
 - V9 完成（31e51a391）：M4 路线拍定 (a) 温度方差；`getMergeReviewQueue`
   按 `merge_stats.temperatureVar` 降序排序，方差高的合并产物先复核；
   仍只复核不自动归档。GP `returnVar` 不接衰减方差（无训练目标，避免双轨）。
-- V7 完成（待提交）：新增显式合并策略 `NEUROVA_MEMORY_MERGE_POLICY`
+- V7 完成（bd5e8511a）：新增显式合并策略 `NEUROVA_MEMORY_MERGE_POLICY`
   （默认 `near_equivalent`，可选 `semantic`）。semantic 下准入放宽为余弦，
   但 `merge_cluster` 先跑 `mergePreservesDetails`：补不回被丢弃细节整簇
   拒绝合并（`blocked=True`，原记忆原样保留），审计行记
