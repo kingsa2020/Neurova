@@ -257,7 +257,7 @@ langchain-openai==1.6.7
     # via -r requirements.txt
 langchain-protocol==0.0.22
     # via langchain-core
-langsmith==0.16.9
+langsmith==0.16.12
     # via langchain-core
 lark-oapi==1.7.3
     # via -r requirements.txt
@@ -283,6 +283,8 @@ mcp-types==2.2.0
     # via mcp
 mdurl==0.1.2
     # via markdown-it-py
+meteorjson==3.13.0 ; platform_python_implementation != 'PyPy'
+    # via langsmith
 modelscope==1.40.1
     # via
     #   -r requirements.txt
@@ -394,8 +396,6 @@ opentelemetry-api==1.46.1
     # via
     #   fastapi
     #   mcp
-orjson==3.13.0 ; platform_python_implementation != 'PyPy'
-    # via langsmith
 oss2==2.19.1
     # via funasr
 owlrl==7.6.2

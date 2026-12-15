@@ -188,6 +188,22 @@ class TestKnownDriftsStayFixed:
             "修复：uv pip compile --universal --python-version 3.11 requirements-ci.txt -o requirements-ci.lock"
         )
 
+    def test_orjson_absent_from_both_locks(self):
+        """orjson 4 条公告全部「最末受影响版本 3.13.0」且上游未修复——载体不得残留。
+
+        PYSEC-2026-4403（loads 键哈希碰撞可替换对象键，验证过签名的 JSON 也能被
+        改字段）/ 4404（dumps 字符串后跟数字越界写）/ 4405（released memoryview
+        use-after-free）/ 4406（嵌套数组收尾越界写），2026-12-10 公开时均无修复版。
+        本仓无直接 import，唯一载体是 langsmith：0.16.12 起改用 meteorjson>=3.13.0。
+        故锁里出现 orjson 即说明 langsmith 被降回旧线，pip-audit 必红——此处提前钉。
+        """
+        for lock in ("requirements-ci.lock", "requirements-full.lock"):
+            assert "orjson" not in parse_lock(lock), (
+                f"{lock} 残留 orjson（无修复公告的载体）——"
+                "检查 langsmith 是否被降回 <0.16.12；修复："
+                "uv pip compile ... --upgrade-package langsmith <txt> -o <lock>"
+            )
+
     def test_litellm_not_in_ci_lock(self, ci_lock):
         """#56-2：litellm 已从 txt 摘除（改 openai 3.x 原生通道），锁不得残留。"""
         assert "litellm" not in ci_lock, (
