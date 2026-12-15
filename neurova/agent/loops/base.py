@@ -511,8 +511,16 @@ class BaseAgentLoop(ABC):
         from neurova.agent.loops.turn_run_state import resolveToolRoundBudget
 
         limits = self._load_agent_limits()
+        # PHL-P1：独立特性门，shadow/on 才进入门控链（on 才可能 INTERRUPT）；
+        # 声明式基础门替换默认门集时不得把它一起绕过（fail-soft 按 off）。
+        try:
+            from neurova.agent.prediction_gate import buildPredictionGate
+
+            phl_gate = buildPredictionGate()
+        except Exception:  # noqa: BLE001 - 预测门装配故障不阻断旧门控
+            phl_gate = None
         # 对照批 B1：声明式停止门编译——advanced.loop_gates_spec 声明了
-        # 就**完全按声明**装配（不与默认并集）；未声明返回 None 走既有默认装配
+        # 就**完全按声明**装配基础门（不与默认并集）；未声明返回 None 走既有默认装配
         # （默认行为零变化）。GoalGate 仍走下方既有 goal 装配路径（非纯参数门）。
         try:
             from neurova.core.app_settings import get_advanced_settings
@@ -525,6 +533,8 @@ class BaseAgentLoop(ABC):
 
             _compiled = compileLoopGates(_declared_gates, limits)
             if _compiled is not None:
+                if phl_gate is not None:
+                    _compiled.add_gate(phl_gate)
                 return _compiled
         # G2：GoalGate 默认进装配；`set_goal_gate` 只登记**规格**，不再持有第二份
         # 装配路径——规格与默认装配同在这一个构造点成型。
@@ -540,14 +550,6 @@ class BaseAgentLoop(ABC):
                 max_rounds=self._goalRoundBudget(limits),
             )
         )
-        # PHL-P1：默认 off 不装配；shadow/on 才进入门控链（on 才可能 INTERRUPT）。
-        # 装配失败按 off 处理，不拖垮主门控。
-        try:
-            from neurova.agent.prediction_gate import buildPredictionGate
-
-            phl_gate = buildPredictionGate()
-        except Exception:  # noqa: BLE001 - 预测门装配故障不阻断旧门控
-            phl_gate = None
         return GateRunner([
             # 死循环门的三个在用阈值同样从配置单源取数——此前这里是 `DoomLoopGate()`
             # 无参构造，门限只活在 gates.py 的字面量上（同下面那条 GoalGate 注释

@@ -88,6 +88,29 @@ def testProductionAssemblyIncludesGateWhenOn(monkeypatch):
     assert "phl_prediction" in names
 
 
+def testDeclaredLoopGatesDoNotBypassPHL(monkeypatch):
+    """声明式 `loop_gates_spec` 只替换基础门集合，不得把独立 PHL 门一起绕过。"""
+    from unittest.mock import MagicMock
+
+    from neurova.agent.loops.openai_loop import OpenAILoop
+    from neurova.core import app_settings
+
+    monkeypatch.setenv("NEURVA_PHL_GATES", "shadow")
+    monkeypatch.setattr(
+        app_settings,
+        "get_advanced_settings",
+        lambda: {"loop_gates_spec": [{"kind": "iteration", "max_rounds": 2}]},
+    )
+    agent = MagicMock()
+    agent.config.name = "probe-agent"
+    agent.config.agent_id = "probe-agent-id"
+    agent.llm_client = MagicMock()
+
+    names = [getattr(gate, "name", "") for gate in OpenAILoop(agent)._buildGateRunner().gates]
+
+    assert "phl_prediction" in names
+
+
 def testProductionAssemblyOmitsGateWhenOff(monkeypatch):
     from unittest.mock import MagicMock
 
