@@ -337,9 +337,16 @@ export function listDefaultOffFlags() {
 // CQ 追溯现值读数面（登录可读；名册与探针在 neurova/knowledge/ontology/cq_matrix.py）
 // ---------------------------------------------------------------------------
 
-/** GET /ontology/cq-matrix：元数据照 specs 票面，status 为探针现值（非抄表）。 */
-export function listCqMatrix() {
-  return api.get<ApiResponse<{ items: CqRow[] }>>(`${BASE}/ontology/cq-matrix`)
+/** GET /ontology/cq-matrix：元数据照 specs 票面，status 为探针现值（非抄表）。
+ *
+ * `with_accuracy` 默认 true：页面要看的是 `accuracy/accuracy_state`，不是只有
+ * status 的名册；后端默认 false 是给“只读名册”的调用方省 oracle 计算。
+ */
+export function listCqMatrix(withAccuracy = true) {
+  const accuracy = withAccuracy ? 'true' : 'false'
+  return api.get<ApiResponse<{ items: CqRow[] }>>(
+    `${BASE}/ontology/cq-matrix?with_accuracy=${accuracy}`,
+  )
 }
 
 // ---------------------------------------------------------------------------
