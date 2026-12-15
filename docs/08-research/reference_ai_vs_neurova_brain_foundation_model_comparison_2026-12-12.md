@@ -268,13 +268,24 @@ A 是结构简化，不是一次性切换。**编码顺序先红**：`test_recal
 
 **设计**：合并产物 metadata 增 `_merge_stats = {sourceTotal, accessCountSum, importanceSum, temperatureVar}`；排序可选消费。不确定性有两条路，先选一条：**(a) 先用 ensemble 方差**（现成，低成本）；**(b) 新增 GP 衰减模型/训练目标**（才配谈 `returnVar`），不得暗示现成 GP 可直接给 decay 方差。高方差 → `review`，不直接 `archive`。固定 `MemoryOrigin` 权重管信任，方差管“预测有多不确定”。
 
-**实施态（2026-12-13，最小切片）**：`MergeResult.merge_stats` 与 `review_candidate` 已落；`consolidate` 产物 metadata 带 `_merge_stats/_merge_review`。方差用温度总体方差（10/90 → 1600，≥400 标 review）；**只标读数，不改排序/归档**。GP `returnVar` 路线未接（按文档先走 ensemble 方差）。
+**实施态（2026-12-15，复核后）**：`MergeResult.merge_stats` 与 `review_candidate` 已落；
+`consolidate` 产物 metadata 带 `_merge_stats/_merge_review`。方差用温度总体方差
+（10/90 → 1600，≥400 标 review）。**消费点已接**：高方差合并进持久化
+`_merge_review_queue`（随睡眠日志落盘），pending 产物不自动归档、不参与下一轮
+聚类；`GET/POST /sleep/{agent_id}/merge-reviews` 可读可裁决（468edaef0/c5755b711）。
+GP `returnVar` 路线仍未接（按文档先走 ensemble 方差），排序面也未按方差重排。
 
 ### 3.6 M5 · 每源校准适配器（P2，视 M1 结果）
 
 **外部依据**：fMRI 每脑区 rank-64 输入投影 + 共享投影 + 每脑区输出头（论文 §A.4）。M1 的秩融合是无参数校准；若 A/B 仍显示某源系统性偏低，再加每源单调/低秩校准：用历史反馈（被点击/引用/采纳）拟合，只改融合层，不改各源内部；反馈稀疏先 shadow，时间切分防过拟合。
 
-**实施态（2026-12-13，影子诊断）**：`source_calibration.py` 已落按 source 分桶经验成功率、`applySourceCalibration`、`calibrationReport`（校准前后 ECE）与 `autoCalibrationDecision`（样本≥100 且 ECE≤0.05 自动 shadow→on，否则 shadow）；未知源回落全局率，unevidenced 不进分母。**未接融合层调用点**——决策已自动，接线待 M1 每源残余确认。
+**实施态（2026-12-15，复核后）**：`source_calibration.py` 已落按 source 分桶经验成功率、
+`applySourceCalibration`、`calibrationReport`（校准前后 ECE）与
+`autoCalibrationDecision`；**融合层调用点已接**：`fusionWeightsFromSamples` 只吃
+success/failure，`unevidenced` 不进分母，同源 measured<20 或全局率 0 时权重 1.0，
+权重=源率/全局率收口 0.25..2.0；`MemoryRetrievalChain` 60s TTL 惰性读事实样本，
+三处 `fuseRecallSources` 都传 weights，`NEUROVA_RECALL_SOURCE_WEIGHTS=off` 回滚
+（468edaef0）。**默认 on**（min 20 measured 才生效）；仍缺每源残余的独立 A/B 报告。
 
 ---
 
@@ -836,7 +847,7 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
 | **U7 DOC-HYGIENE** | P2 | 清理 §0.1/§11.7/附录 C 过期状态；统一“默认 on/shadow”文案 | 文档状态与代码逐条一致；`RetrievalResult(` 计数现场重算 | 本文件、`docs/specs/2026-11-05-ontology-cq.md` |
 | **U8 EVAL-DATA** | P1 | D6 题集扩到每类 ≥20 或 held-out ≥100；补 M1 真实观察数据 | suite 可执行题数达标；真实观察非 simulated；PHL/O1 结论可外推 | `suite_eval.py`、`benchmark/suites/`、`tests/manual/` |
 
-### 10.4 任务卡进度（2026-12-15，main 本地未推）
+### 10.4 任务卡进度（2026-12-15，main 已推双远端）
 
 - **U1a 已完成（570b642ef）**：`QualityReading`/`qualityFromEvidence`/`quality_state`；
   八生产方改走 `get_quality_reading`；链级 `meetsMinQuality`/`qualityRankKey`；
@@ -881,6 +892,30 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
   - U4 的依赖图 entities 是 schema/intention 节点，不是知识主体；不新增
     subject_key 第二套坐标，待实体模型拍板。
   - U8 的 multimodal 无可执行执行器，保持 wired=false，不造题/不造分。
+
+### 10.5 2026-12-15 二次复核：未完成项与任务卡
+
+复核口径：当前 HEAD 代码 + 本文件 §3/§4/§5/§6 + 现场 grep/单测；已完成的 U1–U8
+不再列。下表只收仍缺的**行为/消费/验证**，不把“数据没给”写成代码待办。
+
+| 卡 | 优先级 | 现状/缺口 | 验收判据 | 主要落点 | 前置/边界 |
+|---|---|---|---|---|---|
+| **V1 CQ-GOLD** | P1 | 生产 20/25 CQ 无域内 gold；模拟域 25/25 已存在（`cq_simulated_sources`） | 生产矩阵新增 measured 行必须附可审计 expected/数据来源；不得用模拟值回写 | `cq_accuracy.py`、`cq_matrix.py`、域数据 | 需领域标注/数据源 |
+| **V2 PHL-SCOPE2** | P1 | PHL 工具历史只按请求用户 `scopePrefix` 过滤；无 agent/tenant 维度 | 跨租户/agent 历史不参与预测；journal schema/写入/过滤三处同契约 | `tool_call_journal.py`、`prediction_gate.py`、journal 写入方 | 需 journal 增 agent/tenant 列与迁移 |
+| **V3 M1-OBS** | P1 | M1 默认 on 依据模拟 15 批/14 天；真实观察仍 0；S2 仅进程 env，S3 金丝雀未启用 | 真实 3 批/≥14 天观察 ledger 非 simulated；按租户/agent 可灰度回滚 | `recall_observation*`、`recall_coordinate.py`、配置源 | 需真实流量；S3 需租户风险分级 |
+| **V4 EVAL-HELDOUT** | P1 | 四套文本题 23/22/22/22，但没有 held-out ≥100/每类 ≥20 的独立评测集；multimodal 0 | held-out 集与开发集切分；四套可重复跑；multimodal 有执行器才计 | `suite_eval.py`、`benchmark/suites/` | held-out 标注成本；multimodal 需执行器 |
+| **V5 PHL-HEADS2** | P2 | 六头只落 toolOutcome/selfPerf/missingInfo/sideEffect；intent/failure 无数据源 | 两头有确定性读数或如实 `unevidenced`；无数据不硬上 | `prediction_ledger.py`、`gates` | 需 intent/failure 数据源 |
+| **V6 PHL-P3/P4** | P3 | SurpriseRouter/DecisionPolicy/Replay/RSI/Learned Trace Predictor 均未落 | 预测误差能路由更新；关掉 predictor/gate 有反事实差异；P4 仅在 P0–P3 有信号后 | `agent/` 新模块、`decision_ledger` | 依赖 V5 + 真实观察 |
+| **V7 M2-GATE** | P2 | 合并审计写 `reconstruction_safe`，但没有阻断门 | 语义合并策略启用时，不可重建细节不得自动丢弃；当前近等价/子串准入下门不空转 | `sleep.py`、`reconstruction_probe.py` | 等合并策略允许语义合并 |
+| **V8 M3-MISS** | P2 | foresight hit 自动记录；miss 只测试调用，生产不降权/淘汰 | 后续回合/结果有 miss 自动路径；命中率只升不降的缺陷关闭 | `manager_ingest.py`、`association_cues.py` | 需“预测未命中”的可判定结果源 |
+| **V9 M4-GP** | P2 | 高方差复核队列已消费；GP `returnVar` 未接，排序不按方差 | 选定 GP 路线后训练/回放；高方差仍只复核不自动归档 | `cognitive_optimizer.py`、`gp_surrogate.py`、`sleep.py` | 先选 ensemble 方差或 GP，不双轨 |
+| **V10 O3-PROD** | P2 | `fact_outcome` 有 AUC/AP/ECE/复核候选，但无生产预测器/读面；特征缺来源种类 | 生产只读 AUC/ECE 读面；source 特征进模型；低接地进复核 | `fact_outcome.py`、`knowledge_observability.py` | 需标签/时间切分样本 |
+| **V11 O4-PROFILE** | P2 | 源策略只比 trust；latency/granularity/conflictKind 未参与；仅企业源有画像 | 冲突类型×源 profile 选策略；缺字段不自动裁决；trust 限幅 | `source_profile.py`、`conflict_judge.py`、企业 descriptor | 需定义画像字段语义 |
+| **V12 O5-CONSUME** | P2 | 2 个 approved 原型只写 `ontology_terms`，对主体/事实/规则零引用；码本未接记忆检索；候选生成无 CLI/API | 批准原型至少绑定一类消费（主体/关系/规则）；码本或标签有生产读方 | `prototype_queue.py`、`label_codebook.py`、检索面 | 需确定原型落地语义 |
+| **V13 WS-CONSUME** | P2 | WorkspaceState 只有 `GET /context/workspace`，无编排消费；冲突未入账本 | 上下文编排读 stable/provisional；冲突写冲突账本 | `workspace_state.py`、`context` 编排 | 需编排取舍接口 |
+| **V14 MIE-P2** | P2 | 账本/admin 读面已落；无 replay/RSI 消费；F1 需人工 annotated；未接聊天主链 | 账本可回放；有标注时 F1 可算；主链只读接线或明确不接 | `inference_ledger.py`、`masked_reasoning.py`、`knowledge_observability.py` | 需标注源/主链接线决策 |
+| **V15 O2-DEPGRAPH** | P2 | `dependency_graph` 是 schema/intention 节点，无 subject_key；已写边界不私加 | 若要做：先定实体-知识主体映射，再迁移+消费方；否则维持边界 | `dependency_graph.py`、`source_entity_adapter.py` | 需实体模型拍板 |
+| **V16 MM-EXEC** | P2 | `suite_eval` 只有文本 `answerFn`；multimodal 0/wired=false | 有执行器才注册题；分数可复现；无执行器保持 0 | `suite_eval.py`、视觉/音频执行器 | 需模型/fixture/预算 |
 
 ---
 
