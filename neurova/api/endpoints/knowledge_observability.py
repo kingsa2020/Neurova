@@ -379,6 +379,28 @@ async def getSourceCalibrationReport(
     return {"code": 0, "message": "success", "data": report}
 
 
+@router.get("/outcome/prediction-report")
+async def getOutcomePredictionReport(
+    current_user: Dict[str, Any] = Depends(get_current_user_or_service),
+    agent_id: str = Query("default"),
+):
+    """O3 生产只读预测评测（admin）：AUC/AP/ECE + 按源分组，不写决策。"""
+    _requireAdmin(current_user)
+    from neurova.benchmark.fact_outcome import predictionReportFromFacts
+    import neurova.knowledge.foundation as foundation
+
+    store = foundation.get_knowledge_fact_store()
+    agent = agent_id if isinstance(agent_id, str) else "default"
+    facts = store.searchableFacts(
+        agentId=agent, tenantId=resolve_tenant(current_user)
+    )
+    return {
+        "code": 0,
+        "message": "success",
+        "data": predictionReportFromFacts(facts),
+    }
+
+
 @router.get("/outcome/source-trust")
 async def getSourceTrustReport(
     current_user: Dict[str, Any] = Depends(get_current_user_or_service),

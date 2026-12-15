@@ -12,6 +12,7 @@ from neurova.benchmark.fact_outcome import (
     evaluateOutcomePrediction,
     extractFeatures,
     labelOf,
+    predictionReportFromFacts,
     reviewCandidates,
     timeSplit,
 )
@@ -150,3 +151,21 @@ def testExtractFeaturesAvoidsOutcomeLeakage():
     assert features["contradictions"] == 1.0
     assert features["recencyDays"] == 10.0
     assert "adoption_outcome" not in features
+
+
+def testPredictionReportFromFactsExposesAucBySource():
+    facts = [
+        {"adoption_outcome": "success", "confidence": 0.9, "source": "erp"},
+        {"adoption_outcome": "failure", "confidence": 0.1, "source": "erp"},
+        {"adoption_outcome": "unevidenced", "confidence": 0.5, "source": "crm"},
+    ]
+
+    report = predictionReportFromFacts(facts)
+
+    assert report["sampleCount"] == 3
+    assert report["labelledCount"] == 2
+    assert report["missingRate"] == 0.3333
+    assert report["overall"]["auc"] == 1.0
+    assert report["overall"]["auc_state"] == "measured"
+    assert report["bySource"]["erp"]["auc"] == 1.0
+    assert report["bySource"]["crm"]["auc_state"] == "unevidenced"

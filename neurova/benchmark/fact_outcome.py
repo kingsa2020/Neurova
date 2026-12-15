@@ -227,6 +227,37 @@ def reviewCandidates(
     return sorted(candidates, key=lambda item: (item["score"], item["factId"]))
 
 
+def outcomeSamplesFromFacts(facts: Sequence[Mapping[str, Any]]) -> List[Dict[str, Any]]:
+    """事实行 → 预测评测样本：label 三态 + 特征 + 来源（只读投影）。"""
+    samples: List[Dict[str, Any]] = []
+    for fact in facts or []:
+        samples.append({
+            "label": labelOf(fact),
+            "features": extractFeatures(fact),
+            "source": str(fact.get("source") or "unknown"),
+        })
+    return samples
+
+
+def predictionReportFromFacts(
+    facts: Sequence[Mapping[str, Any]],
+    *,
+    scoreFn: Optional[Callable[[Mapping[str, float]], float]] = None,
+) -> Dict[str, Any]:
+    """生产只读预测评测：AUC/AP/ECE + 按源分组；无标签一律 unevidenced。"""
+    samples = outcomeSamplesFromFacts(facts)
+    scorer = scoreFn or (lambda features: float(features.get("confidence") or 0.0))
+    labelled = sum(1 for sample in samples
+                   if sample["label"] in (SUCCESS, FAILURE))
+    return {
+        "sampleCount": len(samples),
+        "labelledCount": labelled,
+        "missingRate": round(1.0 - labelled / len(samples), 4) if samples else None,
+        "overall": evaluateOutcomePrediction(samples, scorer),
+        "bySource": evaluateOutcomeBySource(samples, scorer),
+    }
+
+
 def timeSplit(
     rows: Sequence[Mapping[str, Any]], *, cutoff: str
 ) -> Tuple[List[Mapping[str, Any]], List[Mapping[str, Any]]]:
