@@ -2,7 +2,7 @@
 """ContextOrchestrator 主上下文装配。"""
 from __future__ import annotations
 from typing import Any, Dict, List, Optional
-from neurova.context.orchestrator_reflection import dedupe_experience_sources, select_reflection_logs
+from neurova.context.orchestrator_reflection import dedupe_experience_sources, reflectionLessonText, select_reflection_logs
 from neurova.core.logger import get_logger
 logger = get_logger(__name__)
 
@@ -59,6 +59,32 @@ class ContextAssemblyMixin:
             blocks = collected['blocks']
             injected_hashes = collected['injected_hashes']
             self._drawPoolHistory(user_input, window_budget, window_msgs, blocks, injected_hashes, chat_collab, chat_room_id, chat_channel_group, chat_channel, chat_group_id)
+            # P2-A 消费点：稳定工作区段进入上下文；已注入哈希跳过，不重复。
+            try:
+                from neurova.context.workspace_state import (
+                    buildWorkspaceView,
+                    stableWorkspaceLines,
+                )
+
+                workspace = buildWorkspaceView(
+                    self.context_pool,
+                    sessionId=self._resolveTurnSessionId(),
+                    limit=100,
+                )
+                stableLines = stableWorkspaceLines(
+                    workspace, excludeHashes=injected_hashes)
+                if stableLines:
+                    blocks.setdefault('memories', []).extend(stableLines)
+                    injected_hashes.update(
+                        str(entry.get('hash') or '')
+                        for entry in workspace.get('stable') or []
+                    )
+                if workspace.get('conflicts'):
+                    blocks.setdefault('tooling', []).append(
+                        "[工作区冲突] %d 组同键异内容，待裁决"
+                        % len(workspace['conflicts']))
+            except Exception as e:  # noqa: BLE001 - 工作区投影失败不阻断装配
+                logger.debug('workspace view 注入跳过: %s', e)
             self._appendPoolEnvelope(context, blocks, user_input, voice_context, pinned_view, tool_memory_result, auto_execute_result, tool_memory_context, agent_emotion, retrieval_guidance, window_budget, window_msgs)
             return await self._finishContext(context)
         candidate_pool = self._buildCandidatePool(system_instructions, developer_instructions, user_input, conversation_context, retrieval_guidance, relevant_memories, experience_items, crystallized_patterns, agent_emotion, voice_context, reflection_logs)
@@ -99,9 +125,9 @@ class ContextAssemblyMixin:
         agent_emotion = self._analyze_user_emotion(user_input)
         reflection_logs: list = []
         try:
-            selected = select_reflection_logs(self.growth_log_manager)
+            selected = select_reflection_logs(self.growth_log_manager, user_input=user_input)
             if selected:
-                reflection_logs = [{'id': l.id, 'lesson': (l.insights[0] if l.insights else l.content) or l.title, 'title': l.title, 'reflection_type': l.type.value, 'status': l.status.value} for l in selected]
+                reflection_logs = [{'id': l.id, 'lesson': reflectionLessonText(l), 'title': l.title, 'reflection_type': l.type.value, 'status': l.status.value} for l in selected]
                 self._turnReflectionCandidates = list(selected)
         except Exception as e:
             logger.debug('反思日志获取跳过: %s', e)

@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 from neurova.context.pool_models import ContextInput, ContextSource
-from neurova.context.workspace_state import buildWorkspaceView, detectWorkspaceConflicts
+from neurova.context.workspace_state import (
+    buildWorkspaceView,
+    detectWorkspaceConflicts,
+    stableWorkspaceLines,
+)
 from neurova.context_pool import ContextPool
 
 
@@ -89,3 +93,17 @@ def testEntriesWithoutExplicitKeyDoNotConflict():
     ]
 
     assert detectWorkspaceConflicts(entries) == []
+
+
+def testStableWorkspaceLinesInjectOnlyNonDuplicateEntries():
+    view = buildWorkspaceView(_pool(), sessionId="s1")
+
+    lines = stableWorkspaceLines(view)
+    assert any(line.startswith("[工作区]") for line in lines)
+    assert any("订单已发货" in line for line in lines)
+
+    firstHash = view["stable"][0]["hash"]
+    filtered = stableWorkspaceLines(view, excludeHashes=[firstHash])
+    assert len(filtered) == len(lines) - 1
+    assert all("订单已发货" not in line for line in filtered
+               if view["stable"][0]["content"] == "订单已发货")

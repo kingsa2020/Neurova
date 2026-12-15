@@ -107,9 +107,25 @@ def buildWorkspaceView(
     }
 
 
+def stableWorkspaceLines(
+    view: Mapping[str, Any], *, excludeHashes: Sequence[str] = ()
+) -> List[str]:
+    """稳定段 → 可注入行；已注入哈希跳过（不重复喂同一条池条目）。"""
+    excluded = {str(item) for item in (excludeHashes or ())}
+    lines: List[str] = []
+    for entry in view.get("stable") or []:
+        if str(entry.get("hash") or "") in excluded:
+            continue
+        content = str(entry.get("content") or "").strip()
+        if content:
+            lines.append("[工作区] %s" % content)
+    return lines
+
+
 __all__ = [
     "STABLE_MIN_CONFIDENCE",
     "WorkspaceEntry",
     "buildWorkspaceView",
     "detectWorkspaceConflicts",
+    "stableWorkspaceLines",
 ]
