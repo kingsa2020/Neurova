@@ -484,3 +484,67 @@ def testUpperLiteParentChainsAreMeasured(tmp_path):
     assert cq09["caseCount"] == 7
     assert cq09["accuracy"] == 1.0
     store.close()
+
+
+def testDecisionChainAndPrecedentsAreMeasured(kb):
+    from neurova.knowledge.ontology.decision_ledger import DecisionLedger
+
+    store, engine = kb
+    ledger = DecisionLedger(store)
+    ledger.recordDecision(
+        "default", "shipping", "大促物流延迟", "流量激增批准延迟",
+        "approved", 0.8, "admin", decisionId="d1")
+    ledger.recordDecision(
+        "default", "shipping", "补发登记", "延迟引发补发，批准人工登记",
+        "approved", 0.8, "admin", decisionId="d2")
+    ledger.linkDecisions("d1", "d2", "caused", "default", "admin")
+
+    reports = {item["cqId"]: item for item in evaluateCqAccuracy(store, engine)}
+
+    assert reports["CQ-16"]["accuracyState"] == "measured"
+    assert reports["CQ-16"]["accuracy"] == 1.0
+    assert reports["CQ-17"]["accuracyState"] == "measured"
+    assert reports["CQ-17"]["accuracy"] == 1.0
+    assert reports["CQ-25"]["accuracyState"] == "measured"
+    assert reports["CQ-25"]["accuracy"] == 1.0
+
+
+def testStateMachineGoldIsMeasured(tmp_path):
+    from neurova.knowledge.ontology.state_machine_registry import StateMachineRegistry
+
+    store = KnowledgeFactStore(str(tmp_path / "cq_state.db"))
+    registry = OntologyTermRegistry(store)
+    registry.register("orders", "concept")
+    StateMachineRegistry(store).register(
+        "orders",
+        states=["created", "paid", "shipped"],
+        transitions=[{"from": "created", "to": "paid"},
+                     {"from": "paid", "to": "shipped"}],
+        initialState="created",
+    )
+    engine = ForwardChainingEngine(store, gateFactory=productionAdmissionGate)
+
+    reports = {item["cqId"]: item for item in evaluateCqAccuracy(store, engine)}
+
+    cq13 = reports["CQ-13"]
+    assert cq13["accuracyState"] == "measured"
+    assert cq13["accuracy"] == 1.0
+    store.close()
+
+
+def testBlockingCandidatePairsMatchBruteForce(kb):
+    store, engine = kb
+    registry = OntologyTermRegistry(store)
+    registry.register("ConceptX", "concept")
+    registry.register("RelationX", "relation")
+    for label in ("订单A", "订单B", "发票A"):
+        key = store.upsertSubject("default", label)
+        registry.assignSubjectType(key, "ConceptX")
+    key = store.upsertSubject("default", "订单甲")
+    registry.assignSubjectType(key, "RelationX")
+
+    reports = {item["cqId"]: item for item in evaluateCqAccuracy(store, engine)}
+
+    cq20 = reports["CQ-20"]
+    assert cq20["accuracyState"] == "measured"
+    assert cq20["accuracy"] == 1.0

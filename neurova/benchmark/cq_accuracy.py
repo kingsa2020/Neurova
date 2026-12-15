@@ -880,6 +880,284 @@ def _cq06Report(
     }
 
 
+#: CQ-13 生产状态机 gold（2026-12-15 从 `orders` 登记面人工核定）。
+_CQ13_GOLD: Dict[str, Dict[str, Any]] = {
+    "orders": {
+        "states": {"created", "paid", "shipped"},
+        "transitions": {("created", "paid"), ("paid", "shipped")},
+        "initial": "created",
+    },
+}
+
+#: CQ-17 判例检索 gold：查询词 → 期望命中的场景片段（人工核定）。
+_CQ17_GOLD: Sequence[tuple] = (
+    ("大促", "大促物流延迟"),
+    ("补发", "补发登记"),
+)
+
+
+def _cq16Report(
+    store: Any, tenantId: str = "default", limit: int = 50
+) -> Dict[str, Any]:
+    """CQ-16：决策因果链用独立 BFS 对拍 `traceDecisionChain`。"""
+    from neurova.knowledge.ontology.decision_ledger import DecisionLedger
+
+    clauses, params = tenant_sql_where(str(tenantId or "default"))
+    links = store.queryReadOnly(
+        "SELECT source_decision_id, target_decision_id, link_kind"
+        " FROM ontology_decision_links WHERE %s" % clauses, tuple(params),
+    )
+    if not links:
+        return {
+            "cqId": "CQ-16", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+            "accuracyBasis": "decision_chain_naive_bfs",
+        }
+    down: Dict[str, List[tuple]] = defaultdict(list)
+    up: Dict[str, List[tuple]] = defaultdict(list)
+    incident: Set[str] = set()
+    for row in links:
+        source = str(row.get("source_decision_id") or "")
+        target = str(row.get("target_decision_id") or "")
+        kind = str(row.get("link_kind") or "")
+        down[source].append((target, kind))
+        up[target].append((source, kind))
+        incident.update((source, target))
+    ledger = DecisionLedger(store)
+    correct = 0
+    decisions = sorted(incident)[: max(1, int(limit))]
+    for decisionId in decisions:
+        expected: Set[tuple] = set()
+        seen = {decisionId}
+        frontier = [decisionId]
+        for _depth in range(10):
+            if not frontier:
+                break
+            nextFrontier: List[str] = []
+            for node in frontier:
+                for target, kind in down.get(node, []):
+                    if target not in seen:
+                        seen.add(target)
+                        nextFrontier.append(target)
+                        expected.add((target, kind, "down"))
+                for source, kind in up.get(node, []):
+                    if source not in seen:
+                        seen.add(source)
+                        nextFrontier.append(source)
+                        expected.add((source, kind, "up"))
+            frontier = nextFrontier
+        actual = {
+            (str(item.get("decision_id") or ""),
+             str(item.get("link_kind") or ""),
+             str(item.get("side") or ""))
+            for item in ledger.traceDecisionChain(
+                decisionId, "both", tenantId=tenantId)
+        }
+        if actual == expected:
+            correct += 1
+    accuracy = round(correct / len(decisions), 4)
+    return {
+        "cqId": "CQ-16",
+        "caseCount": len(decisions),
+        "exactRecall": accuracy,
+        "accuracy": accuracy,
+        "accuracyState": "measured",
+        "accuracyBasis": "decision_chain_naive_bfs",
+    }
+
+
+def _cq17Report(
+    store: Any, tenantId: str = "default"
+) -> Dict[str, Any]:
+    """CQ-17：判例检索用人工核定的查询→场景 gold 对拍。"""
+    from neurova.knowledge.ontology.decision_ledger import DecisionLedger
+
+    ledger = DecisionLedger(store)
+    decisions = ledger.list(tenantId=tenantId, limit=500)
+    if not decisions:
+        return {
+            "cqId": "CQ-17", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+            "accuracyBasis": "manual_precedent_queries",
+        }
+    scenarios = [str(item.get("scenario") or "") for item in decisions]
+    applicable = [
+        (query, scenario) for query, scenario in _CQ17_GOLD
+        if any(scenario in current for current in scenarios)
+    ]
+    if not applicable:
+        return {
+            "cqId": "CQ-17", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+            "accuracyBasis": "manual_precedent_queries",
+        }
+    correct = 0
+    for query, expectedScenario in applicable:
+        rows = ledger.findPrecedents(query, limit=1, tenantId=tenantId)
+        top = rows[0] if rows else {}
+        if expectedScenario in str(top.get("scenario") or ""):
+            correct += 1
+    accuracy = round(correct / len(applicable), 4)
+    return {
+        "cqId": "CQ-17",
+        "caseCount": len(applicable),
+        "exactRecall": accuracy,
+        "accuracy": accuracy,
+        "accuracyState": "measured",
+        "accuracyBasis": "manual_precedent_queries",
+    }
+
+
+def _cq13Report(
+    store: Any, tenantId: str = "default"
+) -> Dict[str, Any]:
+    """CQ-13：已登记状态机与人工核定的 orders 规范对拍。"""
+    import json as _json
+
+    rows = store.queryReadOnly(
+        "SELECT term_id, states_json, transitions_json, initial_state, enabled"
+        " FROM ontology_state_machines WHERE tenant_id = ?",
+        (str(tenantId or "default"),),
+    )
+    if not rows:
+        return {
+            "cqId": "CQ-13", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+            "accuracyBasis": "manual_state_machine_spec",
+        }
+    byTerm = {str(row.get("term_id") or ""): row for row in rows}
+    correct = 0
+    for termId, gold in _CQ13_GOLD.items():
+        row = byTerm.get(termId)
+        if row is None:
+            continue
+        try:
+            states = set(_json.loads(row.get("states_json") or "[]"))
+            transitions = {
+                (str(item.get("from") or ""), str(item.get("to") or ""))
+                for item in _json.loads(row.get("transitions_json") or "[]")
+            }
+        except (TypeError, ValueError):
+            continue
+        if (
+            states == gold["states"]
+            and transitions == gold["transitions"]
+            and str(row.get("initial_state") or "") == gold["initial"]
+            and int(row.get("enabled") or 0) == 1
+        ):
+            correct += 1
+    accuracy = round(correct / len(_CQ13_GOLD), 4)
+    return {
+        "cqId": "CQ-13",
+        "caseCount": len(_CQ13_GOLD),
+        "exactRecall": accuracy,
+        "accuracy": accuracy,
+        "accuracyState": "measured",
+        "accuracyBasis": "manual_state_machine_spec",
+    }
+
+
+def _cq20Report(
+    store: Any, tenantId: str = "default", limit: int = 200
+) -> Dict[str, Any]:
+    """CQ-20：blocking 候选对与按票面规则重写的暴力基线对拍。"""
+    import difflib
+    import re
+
+    from neurova.knowledge.resolution import candidatePairsBlocking
+
+    rows = store.queryReadOnly(
+        "SELECT subject_key, canonical_label, type_term_id FROM knowledge_subjects"
+        " WHERE tenant_id = ? AND status = 'active'"
+        " AND type_term_id IS NOT NULL AND type_term_id != ''"
+        " AND (merged_into IS NULL OR merged_into = '') LIMIT ?",
+        (str(tenantId or "default"), max(1, int(limit))),
+    )
+
+    class _Node:
+        def __init__(self, nodeId: str, label: str, nodeType: str):
+            self.node_id = nodeId
+            self.label = label
+            self.node_type = nodeType
+
+    nodes = [
+        _Node(str(row.get("subject_key") or ""),
+              str(row.get("canonical_label") or ""),
+              str(row.get("type_term_id") or ""))
+        for row in rows
+    ]
+    if len(nodes) < 2:
+        return {
+            "cqId": "CQ-20", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+            "accuracyBasis": "blocking_vs_bruteforce",
+        }
+
+    def _tokens(label: str) -> Set[str]:
+        return {
+            word.casefold() for word in re.split(r"[\s\-_:，,。]+", label)
+            if word
+        }
+
+    expected: Set[tuple] = set()
+    for index, left in enumerate(nodes):
+        for right in nodes[index + 1:]:
+            if left.node_type != right.node_type:
+                continue
+            shared = _tokens(left.label) & _tokens(right.label)
+            ratio = difflib.SequenceMatcher(
+                None, left.label.casefold(), right.label.casefold()).ratio()
+            if shared or ratio >= 0.6:
+                expected.add(tuple(sorted((left.node_id, right.node_id))))
+    actual = {
+        tuple(sorted((str(a), str(b))))
+        for a, b in candidatePairsBlocking(nodes)
+    }
+    accuracy = 1.0 if actual == expected else 0.0
+    return {
+        "cqId": "CQ-20",
+        "caseCount": len(nodes),
+        "exactRecall": accuracy,
+        "accuracy": accuracy,
+        "accuracyState": "measured",
+        "accuracyBasis": "blocking_vs_bruteforce",
+    }
+
+
+def _cq25Report(
+    store: Any, tenantId: str = "default"
+) -> Dict[str, Any]:
+    """CQ-25：跨账聚合的行数/计数/必填字段一致性（只读）。"""
+    from neurova.knowledge.ontology.accountability import accountabilityQuery
+
+    report = accountabilityQuery(store, tenantId=tenantId)
+    events = list(report.get("events") or [])
+    counts = dict(report.get("ledger_counts") or {})
+    localLedgers = ("change_log", "derivation_ledger", "decision_ledger")
+    if not events or not any(int(counts.get(name) or 0) for name in localLedgers):
+        # 只命中进程级 agent_run 账不算本库追责数据（避免跨库/测试串味）。
+        return {
+            "cqId": "CQ-25", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+            "accuracyBasis": "cross_ledger_counts_consistency",
+        }
+    required = ("ledger", "who", "when", "action", "outcome")
+    ok = (
+        int(report.get("total") or 0) == len(events)
+        and sum(int(value) for value in counts.values()) == len(events)
+        and all(all(key in event for key in required) for event in events)
+    )
+    accuracy = 1.0 if ok else 0.0
+    return {
+        "cqId": "CQ-25",
+        "caseCount": len(events),
+        "exactRecall": accuracy,
+        "accuracy": accuracy,
+        "accuracyState": "measured",
+        "accuracyBasis": "cross_ledger_counts_consistency",
+    }
+
+
 def evaluateCqAccuracy(
     store: Any,
     engine: Any,
@@ -914,6 +1192,11 @@ def evaluateCqAccuracy(
             _cq08Report(store, agentId, tenantId),
             _cq09Report(store, tenantId),
             _cq24Report(store, agentId, tenantId),
+            _cq16Report(store, tenantId),
+            _cq17Report(store, tenantId),
+            _cq13Report(store, tenantId),
+            _cq20Report(store, tenantId),
+            _cq25Report(store, tenantId),
         ]
     exact = sum(
         1 for subjectKey in subjects
@@ -937,4 +1220,9 @@ def evaluateCqAccuracy(
         _cq08Report(store, agentId, tenantId),
         _cq09Report(store, tenantId),
         _cq24Report(store, agentId, tenantId),
+        _cq16Report(store, tenantId),
+        _cq17Report(store, tenantId),
+        _cq13Report(store, tenantId),
+        _cq20Report(store, tenantId),
+        _cq25Report(store, tenantId),
     ]

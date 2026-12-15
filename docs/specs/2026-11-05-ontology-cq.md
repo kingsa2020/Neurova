@@ -44,19 +44,19 @@
 | CQ-10 | 某类事实在历史某时点是否成立（双时态）？ | 审计员 | P2 | asOf/knownAt 查询（B11 落地；W0-1 补 accessQuery 显式签名＋MCP 透传＋非法 4xx） | tests/unit/knowledge/ontology/test_bitemporalQuery.py | implemented | — | unevidenced |
 | CQ-11 | 写入前能否按自定义形状（SHACL 语义）做完整性校验？ | 本体管理员 | P2 | shapes 注册表＋dry-run（B10 落地） | tests/unit/knowledge/ontology/test_ontologyShapes.py | implemented | — | unevidenced |
 | CQ-12 | 数值属性能否参与计算（聚合/比较出结论）？ | 分析师 | P2 | 函数层（specs/2026-11-12 W2 落地：受限 AST＋selector 聚合＋咽喉入账） | tests/unit/knowledge/ontology/test_functionDerivationGovernance.py | implemented | — | unevidenced |
-| CQ-13 | 对象当前处于什么状态、允许哪些迁移？ | 运维员 | P2 | 状态机（specs/2026-11-12 W3 落地：has_state＋迁移闭集＋事件桥） | tests/unit/knowledge/ontology/test_stateMachineValidation.py | implemented | — | unevidenced |
+| CQ-13 | 对象当前处于什么状态、允许哪些迁移？ | 运维员 | P2 | 状态机（specs/2026-11-12 W3 落地：has_state＋迁移闭集＋事件桥） | tests/unit/knowledge/ontology/test_stateMachineValidation.py | implemented | oracle: orders 状态机 == 人工规范 | measured |
 | CQ-15 | 动作的前置条件不满足时是否拒绝执行？ | 运维员 | P2 | 动作语义（specs/2026-11-12 W4 落地：precondition 不触工具＋单管道转交） | tests/unit/knowledge/ontology/test_actionPrecondition.py | implemented | — | unevidenced |
 | CQ-14 | 假设某状态变化后下游会受什么影响？ | 运维员 | P2 | 推演（specs/2026-11-12 W5 落地：副本隔离零生产写＋diff 报告） | tests/unit/knowledge/ontology/test_simulationDiff.py | implemented | — | unevidenced |
-| CQ-16 | 这个决定依据什么、导致了什么下游后果？ | 审计员 | P2 | 决策因果（specs/2026-11-12 W7 落地：决策台账＋caused 闭包 trace） | tests/unit/knowledge/ontology/test_decisionCausalChain.py | implemented | — | unevidenced |
+| CQ-16 | 这个决定依据什么、导致了什么下游后果？ | 审计员 | P2 | 决策因果（specs/2026-11-12 W7 落地：决策台账＋caused 闭包 trace） | tests/unit/knowledge/ontology/test_decisionCausalChain.py | implemented | oracle: trace 因果链 == 独立 BFS | measured |
 | CQ-18 | 同一篇文档能否按声明的策略切块？ | 知识管理员 | P2 | 切块策略（specs/2026-11-12 W8 落地：十三 kind 注册表＋单点分派） | tests/unit/knowledge/test_chunkStrategyRegistry.py | implemented | — | unevidenced |
 | CQ-19 | 整个语料库的社区结构与摘要能否检索？ | 知识使用者 | P2 | 社区检索（specs/2026-11-12 W8 落地：标签传播＋global/drift） | tests/unit/knowledge/test_communityGraphRAG.py | implemented | — | unevidenced |
-| CQ-20 | 消解候选对是否被 blocking 收敛？ | 知识管理员 | P2 | 消解补强（specs/2026-11-12 W8 落地：倒排桶 blocking＋近形守卫） | tests/unit/knowledge/test_resolutionBlocking.py | implemented | — | unevidenced |
+| CQ-20 | 消解候选对是否被 blocking 收敛？ | 知识管理员 | P2 | 消解补强（specs/2026-11-12 W8 落地：倒排桶 blocking＋近形守卫） | tests/unit/knowledge/test_resolutionBlocking.py | implemented | oracle: blocking 候选 == 暴力基线 | measured |
 | CQ-21 | 递归推理在增量下结论还一致吗？ | 知识管理员 | P2 | 推理广度（specs/2026-11-12 W9 落地：semi-naive 增量＋rete 策略槽） | tests/unit/knowledge/ontology/test_semiNaiveEquivalence.py | implemented | — | unevidenced |
 | CQ-22 | 能否用 SPARQL 查询/溯因解释一条事实？ | 集成方 | P2 | SPARQL/溯因（specs/2026-11-12 W9 落地：投影只读＋解释树） | tests/unit/knowledge/ontology/test_sparqlReadOnly.py | implemented | — | unevidenced |
 | CQ-23 | 湖仓/HTTP 推送源能否进同一摄取管道？ | 集成方 | P2 | 摄取广度（specs/2026-11-12 W10 落地：三连接器＋http_pull 接线＋webhook 幂等） | tests/unit/knowledge/enterprise/test_lakehouseConnectors.py | implemented | — | unevidenced |
 | CQ-24 | 全库能否导出为外部图库可消化的格式？ | 集成方 | P2 | 多格式导出（specs/2026-11-12 W11 落地：GraphML/GEXF/Cypher/CSV 确定性） | tests/unit/knowledge/ontology/test_exportFormats.py | implemented | oracle: 四格式导出边集 == DB active triple | measured |
-| CQ-25 | 谁→依据什么→做了什么→改了什么？ | 审计员 | P2 | 追责审计（specs/2026-11-12 W12 落地：跨五账聚合＋防篡改验证＋CSV） | tests/unit/knowledge/ontology/test_accountabilityQuery.py | implemented | — | unevidenced |
-| CQ-17 | 过去有没有同类场景的判例？ | 审计员 | P2 | 判例检索（specs/2026-11-12 W7 落地：词法混合计分，嵌入偏差登记） | tests/unit/knowledge/ontology/test_decisionPrecedents.py | implemented | — | unevidenced |
+| CQ-25 | 谁→依据什么→做了什么→改了什么？ | 审计员 | P2 | 追责审计（specs/2026-11-12 W12 落地：跨五账聚合＋防篡改验证＋CSV） | tests/unit/knowledge/ontology/test_accountabilityQuery.py | implemented | oracle: 跨账 total == 事件行数/计数和 | measured |
+| CQ-17 | 过去有没有同类场景的判例？ | 审计员 | P2 | 判例检索（specs/2026-11-12 W7 落地：词法混合计分，嵌入偏差登记） | tests/unit/knowledge/ontology/test_decisionPrecedents.py | implemented | oracle: 判例查询 top == 人工场景 gold | measured |
 
 ## 追溯规则
 
