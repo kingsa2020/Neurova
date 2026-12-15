@@ -6,7 +6,7 @@
 > **单文档收口（R8）**：原「主报告 + 记忆/本体专项深挖 + PHL 设计备稿 + MIE 设计备稿」四份已合并为本文件，旧四份退役删除；本文件是唯一现行版本。教义原文以 [`AGENTS.md`](../../AGENTS.md) 为准。
 > **本文纪律**：**不与 agent OS 做总分对比**（对象域不同，总分无解释力）；只评可迁移度与本仓缺口；不引用第三方实名、不写“对齐 XX 实现”；研究参考不作事实源。
 > **结论先行**：可直接复用的代码为零；可迁移的是**共享坐标 + 掩码补全 + 结果接地**三件套。本仓的真缺口不在“再加一套模型”，而在：记忆外层融合丢失共享坐标、本体评测停在“接线态”、框架缺少**预测—观察—误差—决策**回路。解法是 PHL（框架原生预测/决策，零额外 LLM token）+ MIE（推理即补全，复用既有证明器/溯因/推演）。
-> **当前状态（2026-12-15）**：P1-10 已拍板 **A**（`fuseRecallSources` 取代链级 `fuseRetrievalResults`，内层 `_rrf_fusion` 保留）；稳定性方案见 §3.2.1。P0 部分（M1 质量契约/八生产方已补、RecallCoordinate/Unified raw 排序未落；O1 仅 5/25 CQ）；P1/P2 为最小切片，未全量；详见 §10.3 复核与任务卡；**S1/S5/S6 已闭**；**S2 代码已实现且配对黄金集 A/B 已跑通**（`off / shadow / on`，30 条查询，3 次复跑；`off==shadow` 三次逐项不变 0.7667/0.6494/trap 3，`on` hit5 稳定 0.8000、MRR 0.6789、trap 3，meanTopOverlap 0.9810/meanKendallTau 0.9800；top10 口径 hit@10 0.8667→**1.0000**、MRR 0.6616→0.7047、条件 trap 4→4（raw 4→5 属召回增益副作用）；**2026-12-14 默认已切 on（模拟 15 批/14 天人工拍板；真实观察仍 0；S7 已退役 bc2475d6c）**）；**S4 窗口已实现**（3×100 错误率 >1% + p95 >50ms 绝对上限 + 连续错误阈值 3；配对延迟基线随 S7 退役（旧融合已删））；S7 已退役（旧链级 RRF/开关/配对基线删净）；观察期门禁 `evaluateObservationGate` 已落（3 批/≥14 天/指标下限，simulated 如实标注）。**M1/O1/M2/M3/M4/M5/O2/O3 已提交并推双远端（5800d54e5 + 8e6a850ff…8523e9144 + fe181c46f + f09ba3ace）**；**O1 掩码子集已落地**（含模拟生产域真值包 12 CQ）（`FactExclusion` 只读排除 + `proveGoal`/`explainGoal` 下沉 + 真库掩码基准：derivable exact 1.0、unrecoverable missing 1.0、leak 探针为真、只读 6→6、reliability 1.0；CQ `expected`/`accuracy` 管道已落（生产 CQ-02 1.0/439、CQ-03 1.0/254、CQ-05 kai 1.0/7 measured；生产 default CQ-01 1.0/2（`high_risk_order` 手工风险策略 + `agent_dependent_component` 真实架构事实：PostChatPipeline part_of Neurova + depends_on Agent）、CQ-05 1.0/14、CQ-10 1.0/3（knownAt）已 measured；kai CQ-01 无命中主体仍 unevidenced））；M2 掩码重建探针 + 合并审计 + 召回指标已落地（8+3+47 passed；行为门因现行准入已是近等价/子串而不设，避免死门）；**M3 foresight 最小闭环已落地**（迁移/生产/索引门/验证，8+34 passed）；**O2 实体坐标已落地**（SourceEntityAdapter + 企业键 + 记忆 TKG metadata.externalId→memory:<id>，7 passed）；**O3 结果接地最小切片+校准/分组+复核队列已落地**（fact_outcome，10 passed）；**M4 合并统计/复核读数已落地**（4+34 passed）；**M5 每源校准影子诊断+只读读面已落地**（`samplesFromFacts` + admin 端点，10 passed）；**O4 源条件化裁决已落地**（自动信任 + admin 源信任读面，9 passed）；**O5 离散码本+候选队列+本地 embedding 语义标签生成+前端审批面板已落地**（真库 251 主体→15 候选，auto 2 已批准；后端 31 + 前端 3045 passed）；**PHL-P0 预测账已落地**（三头/JSONL/真账本回放 + admin 读面，默认关；真工具账本 AUC 0.6663（约 34 failure ≥30/类）、selfPerf 真账本 AUC 0.5593→P1 已落地默认 shadow）；**MIE-P0 掩码推理控制层 + P1 admin shadow 读面已落地**（真库掩码补全/反事实归因，只读零写）；**P2-A WorkspaceState v1 已落地**（池上只读稳定投影 + `/context/workspace`）；计数卫生已收口（planned/executable 分离、前端不再读 `tests_count`）。
+> **当前状态（2026-12-15）**：P1-10 已拍板 **A**（`fuseRecallSources` 取代链级 `fuseRetrievalResults`，内层 `_rrf_fusion` 保留）；稳定性方案见 §3.2.1。P0 部分（M1 质量契约/八生产方/RecallCoordinate 已补；O1 仅 5/25 CQ 有 oracle）；P1/P2 为最小切片，未全量；详见 §10.3 复核与任务卡；**S1/S5/S6 已闭**；**S2 代码已实现且配对黄金集 A/B 已跑通**（`off / shadow / on`，30 条查询，3 次复跑；`off==shadow` 三次逐项不变 0.7667/0.6494/trap 3，`on` hit5 稳定 0.8000、MRR 0.6789、trap 3，meanTopOverlap 0.9810/meanKendallTau 0.9800；top10 口径 hit@10 0.8667→**1.0000**、MRR 0.6616→0.7047、条件 trap 4→4（raw 4→5 属召回增益副作用）；**2026-12-14 默认已切 on（模拟 15 批/14 天人工拍板；真实观察仍 0；S7 已退役 bc2475d6c）**）；**S4 窗口已实现**（3×100 错误率 >1% + p95 >50ms 绝对上限 + 连续错误阈值 3；配对延迟基线随 S7 退役（旧融合已删））；S7 已退役（旧链级 RRF/开关/配对基线删净）；观察期门禁 `evaluateObservationGate` 已落（3 批/≥14 天/指标下限，simulated 如实标注）。**M1/O1/M2/M3/M4/M5/O2/O3 已提交并推双远端（5800d54e5 + 8e6a850ff…8523e9144 + fe181c46f + f09ba3ace）**；**O1 掩码子集已落地**（含模拟生产域真值包 12 CQ）（`FactExclusion` 只读排除 + `proveGoal`/`explainGoal` 下沉 + 真库掩码基准：derivable exact 1.0、unrecoverable missing 1.0、leak 探针为真、只读 6→6、reliability 1.0；CQ `expected`/`accuracy` 管道已落（生产 CQ-02 1.0/439、CQ-03 1.0/254、CQ-05 kai 1.0/7 measured；生产 default CQ-01 1.0/2（`high_risk_order` 手工风险策略 + `agent_dependent_component` 真实架构事实：PostChatPipeline part_of Neurova + depends_on Agent）、CQ-05 1.0/14、CQ-10 1.0/3（knownAt）已 measured；kai CQ-01 无命中主体仍 unevidenced））；M2 掩码重建探针 + 合并审计 + 召回指标已落地（8+3+47 passed；行为门因现行准入已是近等价/子串而不设，避免死门）；**M3 foresight 最小闭环已落地**（迁移/生产/索引门/验证，8+34 passed）；**O2 实体坐标已落地**（SourceEntityAdapter + 企业键 + 记忆 TKG metadata.externalId→memory:<id>，7 passed）；**O3 结果接地最小切片+校准/分组+复核队列已落地**（fact_outcome，10 passed）；**M4 合并统计/复核读数已落地**（4+34 passed）；**M5 每源校准影子诊断+只读读面已落地**（`samplesFromFacts` + admin 端点，10 passed）；**O4 源条件化裁决已落地**（自动信任 + admin 源信任读面，9 passed）；**O5 离散码本+候选队列+本地 embedding 语义标签生成+前端审批面板已落地**（真库 251 主体→15 候选，auto 2 已批准；后端 31 + 前端 3045 passed）；**PHL-P0 预测账已落地**（三头/JSONL/真账本回放 + admin 读面，默认关；真工具账本 AUC 0.6663（约 34 failure ≥30/类）、selfPerf 真账本 AUC 0.5593→P1 已落地默认 shadow）；**MIE-P0 掩码推理控制层 + P1 admin shadow 读面已落地**（真库掩码补全/反事实归因，只读零写）；**P2-A WorkspaceState v1 已落地**（池上只读稳定投影 + `/context/workspace`）；计数卫生已收口（planned/executable 分离、前端不再读 `tests_count`）。
 
 ---
 
@@ -37,7 +37,7 @@
 
 | 卡 | 放行条件 | 当前状态 |
 |---|---|---|
-| M1 | **P1-10=A 已拍板（2026-12-13）**；grep 45 处 `RetrievalResult(` + 206 处 `quality/quality_level` 全消费方；八个生产方测试清单齐；legacy 退役条件/期限写死；按 §3.2.1 的 S1 shadow→S2 开关→S4 熔断→S7 硬退役切换 | **外层融合 + 质量契约/八生产方已落（570b642ef）；RecallCoordinate/Unified raw 排序未落（§10.3 U1b）** |
+| M1 | **P1-10=A 已拍板（2026-12-13）**；grep 45 处 `RetrievalResult(` + 206 处 `quality/quality_level` 全消费方；八个生产方测试清单齐；legacy 退役条件/期限写死；按 §3.2.1 的 S1 shadow→S2 开关→S4 熔断→S7 硬退役切换 | **外层融合 + 质量契约/八生产方 + RecallCoordinate/Unified 校准排序已落（570b642ef/7c1ac325b）** |
 | O1 | 先写 CQ `expected`、新增 `accuracy/accuracy_state`（status 不动）、改 specs/前端；先做“规则可推导事实”子集 | **掩码子集已落；CQ 仅 5/25，全量未放行** |
 | PHL-P0 | 只做 toolOutcome/selfPerf/missingInfo 三头；intent/failure/sideEffect 无数据不硬上 | **已实施；默认关（三头）** |
 | PHL-P1 | PHL-P0 AUC > 0.55 且样本 ≥30/类 | **已放行（真账本 AUC 0.6663/约 34 failure），代码落地默认 shadow** |
@@ -840,14 +840,38 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
 
 - **U1a 已完成（570b642ef）**：`QualityReading`/`qualityFromEvidence`/`quality_state`；
   八生产方改走 `get_quality_reading`；链级 `meetsMinQuality`/`qualityRankKey`；
-  `unevidenced` 不按 0 分淘汰。**U1b 未做**：`RecallCoordinate`/`scoreKind`/
-  `calibratedScore`/Unified `_dedup_rank` raw score 排序。
+  `unevidenced` 不按 0 分淘汰。
+- **U1b 已完成（7c1ac325b）**：`RecallCoordinate` 契约（`calibrateRows`/
+  `recallCoordinates`）；Unified `_dedup_rank` 跨 kind 只比校准分；fusion metadata
+  带 coordinates。**残留**：坐标 recency/scope 仍是可选空值，需真实来源再补。
 - **U2a 已完成（532169468）**：前端 `listCqMatrix()` 默认 `with_accuracy=true`。
-  **U2b 未做**：CQ 计算 tenant 透传、其余 20 个 CQ 的 expected/oracle。
+- **U2b 部分完成（259f685cd）**：CQ 全链 tenant 透传 + `transitiveClosure` 租户
+  SQL + HTTP 从登录身份取租户。**未做**：其余 20 个 CQ 的 expected/oracle。
 - **U3a 已完成（4a97a61a6）**：`loop_gates_spec` 声明时 PHL 门不再被绕过。
-  **U3b 未做**：预测历史 scope/tenant 过滤、missingInfo/sideEffect 门。
-- **U4–U8 未开始**：O2 生产实体适配、M5/M4 消费、MIE 账本/F1、D6 题集、
-  文档卫生（本轮已部分回填）。
+- **U3b 部分完成**：4611b00df 工具历史按当前请求用户 scopePrefix 过滤；
+  589f990a1 missingInfo 门（`file_read` 空参 → on 拦截、shadow 放行）并接
+  OpenAI/Anthropic 四条 gateContext。**未做**：agent/tenant 维度、sideEffect 门
+  （仓内无工具副作用元数据，需先有治理字段，不能靠工具名猜）。
+- **U4 完成**：76da79bc5 企业 ingest 走 `SourceEntityAdapter.resolve` +
+  `AdmissionRequest.subjectKey`；c4e9b5954 记忆 TKG 同批接入。同外键标签漂移
+  不再整行拒收。依赖图实体仍无 subject 坐标概念，未接。
+- **U8 完成（7979403f8）**：reasoning 23 / coding 22 / memory 22 / creative 22，
+  multimodal 保持 0/wired=false（无可执行执行器，不伪造）。
+- **U5 完成（468edaef0 + c5755b711）**：M5 源权重接三处融合（默认 on，
+  measured<20/unevidenced 保持 1.0，0.25..2.0 收口，off 回滚）；
+  M4 高方差合并进持久化复核队列，pending 不归档/不再合并，
+  `GET/POST /sleep/{agent_id}/merge-reviews` 可读可裁决。
+- **U6 完成（d64265a7e）**：`inference_ledger` v65 + P/R/F1 + 矛盾计数；
+  三条推理路径进 admin 端点；默认只读不写账，显式 `record_ledger=true` 才写。
+  无自动标注源时 F1 如实 `unevidenced`；账本暂无 replay/RSI 消费方。
+- **U7 完成**：本文件 §0.1/§3.2/§10.3/§10.4/§11.1/§11.7 与附录 C 计数已回填。
+- **剩余（不是代码可独闭）**：
+  - U2b 的 20/25 CQ 没有域内 gold；强行填 expected 就是伪造，保持 `unevidenced`，
+    等 per-CQ 标注/领域数据。
+  - U3b 的 sideEffect 门缺工具副作用元数据（只有 readOnly/writeScopes 并行轴），
+    现在硬做只能按工具名猜，属 R2 禁止的假门。
+  - U4 的依赖图实体没有 subject 坐标概念；需先定实体模型。
+  - U8 的 multimodal 无可执行执行器，保持 wired=false。
 
 ---
 
@@ -964,15 +988,15 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
 - **复评维度**：同六维（事实核验/合并完整性/内部一致性/教义合规/可执行性/过度声明）。
 - **放行规则**：P0 未闭环 → 不进入编码；P1 有未决 → 先补文档/决策，不编码；P2 可延后但不得留错误事实。
 - **已知未闭环**：P1-10、P1-14（附录 C 逐文件清单）与 S1 shadow 副本/快照红灯均已闭环；S7 已硬退役、默认已切 on；当前真实未闭环见 §10.3/§10.4 任务卡（M1 坐标/raw 排序、O1 20/25、PHL scope/MIE 账本等）。
-- **实施态（2026-12-15，P1-10=A）**：P0 部分（M1 质量契约/八生产方已补、RecallCoordinate/Unified raw 排序未落；O1 仅 5/25 CQ）；P1/P2 为最小切片，未全量；详见 §10.3 复核与任务卡；**S1/S5/S6 已闭**（S1 含 in-process live-verify + HTTP 多源融合实测）；**S2 代码已实现且配对黄金集 A/B 已跑通**（`off / shadow / on`，30 条×3 次复跑；`off==shadow` 三次不变，`on` hit5 0.8000、MRR 0.6789、trap 3；默认已切 on（模拟 15 批/14 天人工拍板；真实观察仍 0；S7 已退役））；**S4 窗口已实现**（3×100 错误率 >1% + p95 >50ms 绝对上限 + 连续错误阈值 3；配对延迟基线随 S7 退役（旧融合已删））；S7 已退役（bc2475d6c）。**M1/O1/M2/M3/M4/M5/O2/O3 已提交并推双远端（5800d54e5…8523e9144 + fe181c46f + f09ba3ace）**；**O1 掩码子集已落地**（含模拟生产域真值包 12 CQ）（`FactExclusion` 只读排除 + `proveGoal`/`explainGoal` 下沉 + 真库掩码基准：derivable exact 1.0、unrecoverable missing 1.0、leak 探针为真、只读 6→6、reliability 1.0；CQ `expected`/`accuracy` 管道已落（生产 CQ-02 1.0/439、CQ-03 1.0/254、CQ-05 kai 1.0/7 measured；生产 default CQ-01 1.0/2（`high_risk_order` 手工风险策略 + `agent_dependent_component` 真实架构事实：PostChatPipeline part_of Neurova + depends_on Agent）、CQ-05 1.0/14、CQ-10 1.0/3（knownAt）已 measured；kai CQ-01 无命中主体仍 unevidenced））；M2 掩码重建探针 + 合并审计 + 召回指标已落地（8+3+47 passed；行为门因现行准入已是近等价/子串而不设，避免死门）；**M3 foresight 最小闭环已落地**（迁移/生产/索引门/验证，8+34 passed）；**O2 实体坐标已落地**（SourceEntityAdapter + 企业键 + 记忆 TKG metadata.externalId→memory:<id>，7 passed）；**O3 结果接地最小切片+校准/分组+复核队列已落地**（fact_outcome，10 passed）；**M4 合并统计/复核读数已落地**（4+34 passed）；**M5 每源校准影子诊断+只读读面已落地**（`samplesFromFacts` + admin 端点，10 passed）；**O4 源条件化裁决已落地**（自动信任 + admin 源信任读面，9 passed）；**O5 离散码本+候选队列+本地 embedding 语义标签生成+前端审批面板已落地**（真库 251 主体→15 候选，auto 2 已批准；后端 31 + 前端 3045 passed）；**PHL-P0 预测账已落地**（三头/JSONL/真账本回放 + admin 读面，默认关；真工具账本 AUC 0.6663（约 34 failure ≥30/类）、selfPerf 真账本 AUC 0.5593→P1 已落地默认 shadow）；**MIE-P0 掩码推理控制层 + P1 admin shadow 读面已落地**（真库掩码补全/反事实归因，只读零写）；**P2-A WorkspaceState v1 已落地**（池上只读稳定投影 + `/context/workspace`）；计数卫生已收口（planned/executable 分离、前端不再读 `tests_count`）。
+- **实施态（2026-12-15，P1-10=A）**：P0 部分（M1 质量契约/八生产方/RecallCoordinate 已补；O1 仅 5/25 CQ 有 oracle）；P1/P2 为最小切片，未全量；详见 §10.3 复核与任务卡；**S1/S5/S6 已闭**（S1 含 in-process live-verify + HTTP 多源融合实测）；**S2 代码已实现且配对黄金集 A/B 已跑通**（`off / shadow / on`，30 条×3 次复跑；`off==shadow` 三次不变，`on` hit5 0.8000、MRR 0.6789、trap 3；默认已切 on（模拟 15 批/14 天人工拍板；真实观察仍 0；S7 已退役））；**S4 窗口已实现**（3×100 错误率 >1% + p95 >50ms 绝对上限 + 连续错误阈值 3；配对延迟基线随 S7 退役（旧融合已删））；S7 已退役（bc2475d6c）。**M1/O1/M2/M3/M4/M5/O2/O3 已提交并推双远端（5800d54e5…8523e9144 + fe181c46f + f09ba3ace）**；**O1 掩码子集已落地**（含模拟生产域真值包 12 CQ）（`FactExclusion` 只读排除 + `proveGoal`/`explainGoal` 下沉 + 真库掩码基准：derivable exact 1.0、unrecoverable missing 1.0、leak 探针为真、只读 6→6、reliability 1.0；CQ `expected`/`accuracy` 管道已落（生产 CQ-02 1.0/439、CQ-03 1.0/254、CQ-05 kai 1.0/7 measured；生产 default CQ-01 1.0/2（`high_risk_order` 手工风险策略 + `agent_dependent_component` 真实架构事实：PostChatPipeline part_of Neurova + depends_on Agent）、CQ-05 1.0/14、CQ-10 1.0/3（knownAt）已 measured；kai CQ-01 无命中主体仍 unevidenced））；M2 掩码重建探针 + 合并审计 + 召回指标已落地（8+3+47 passed；行为门因现行准入已是近等价/子串而不设，避免死门）；**M3 foresight 最小闭环已落地**（迁移/生产/索引门/验证，8+34 passed）；**O2 实体坐标已落地**（SourceEntityAdapter + 企业键 + 记忆 TKG metadata.externalId→memory:<id>，7 passed）；**O3 结果接地最小切片+校准/分组+复核队列已落地**（fact_outcome，10 passed）；**M4 合并统计/复核读数已落地**（4+34 passed）；**M5 每源校准影子诊断+只读读面已落地**（`samplesFromFacts` + admin 端点，10 passed）；**O4 源条件化裁决已落地**（自动信任 + admin 源信任读面，9 passed）；**O5 离散码本+候选队列+本地 embedding 语义标签生成+前端审批面板已落地**（真库 251 主体→15 候选，auto 2 已批准；后端 31 + 前端 3045 passed）；**PHL-P0 预测账已落地**（三头/JSONL/真账本回放 + admin 读面，默认关；真工具账本 AUC 0.6663（约 34 failure ≥30/类）、selfPerf 真账本 AUC 0.5593→P1 已落地默认 shadow）；**MIE-P0 掩码推理控制层 + P1 admin shadow 读面已落地**（真库掩码补全/反事实归因，只读零写）；**P2-A WorkspaceState v1 已落地**（池上只读稳定投影 + `/context/workspace`）；计数卫生已收口（planned/executable 分离、前端不再读 `tests_count`）。
 
 ---
 
 ## 附录 C · M1 开工清单（45/206 逐文件，2026-12-13）
 
-> 口径：`RetrievalResult(` 为 45 处**构造器**；`quality/quality_level` 为 206 处**粗筛**，含 UI/RSI 的非检索 `quality` 字段。M1 前必须按 `RetrievalResult` 变量/类型精确过滤；45 处全部进“同批改/退役”清单，206 处只改与检索结果相关的部分。
+> 口径：`RetrievalResult(` 构造器计数随测试增长；2026-12-15 现场为 58 处（生产 30 / 测试 28）。`quality/quality_level` 的 206 处仍是**粗筛**，含 UI/RSI 的非检索 `quality` 字段；改检索面时只动与 `RetrievalResult` 相关的部分。
 
-**45 处 `RetrievalResult(`（生产 29 / 测试 16）**
+**58 处 `RetrievalResult(`（生产 30 / 测试 28，2026-12-15 现场）**
 
 ```text
 9  neurova/agent/memory_retrieval_chain.py
