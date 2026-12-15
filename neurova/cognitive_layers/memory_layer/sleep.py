@@ -180,6 +180,8 @@ class MergeResult:
 
 #: M4：合并温度方差达到该值（≈标准差 20）时标 review 候选；只标读数，不自动归档。
 MERGE_REVIEW_TEMPERATURE_VAR = 400.0
+#: 复核队列上限：随既有睡眠日志落盘，不另建第二套存储。
+MERGE_REVIEW_QUEUE_MAX = 200
 
 
 class SleepConsolidation(StateValuesStore):
@@ -259,6 +261,9 @@ class SleepConsolidation(StateValuesStore):
         self._MAX_INVOLVED_IDS = 100
         self._dream_logs: List[Dict[str, Any]] = []
         self._merge_history: List[Dict[str, Any]] = []
+        # M4：高方差合并的复核队列（随睡眠日志落盘）。复核未决的产物不得
+        # 自动归档，也不在下一轮巩固里被再次合并——否则"人工复核"永远看不到原件。
+        self._merge_review_queue: List[Dict[str, Any]] = []
         # REM/休眠洞察：从真实合并统计派生（_last_cycle_stats），/insights 端点数据源
         self._insights: List[Dict[str, Any]] = []
         # 冲突解决审计记录（多成员簇合并时产生, /conflicts 端点数据源）
@@ -447,6 +452,8 @@ class SleepConsolidation(StateValuesStore):
             merge_stats=merge_stats,
             review_candidate=review_candidate,
         )
+        if review_candidate:
+            self._enqueueMergeReview(result, cluster)
 
         # 冲突解决审计: 多成员簇且内容有差异时记录"保留了什么、合并了什么"。
         # 相同内容的重复记忆是普通去重, 不算冲突。conflict_resolution_enabled
@@ -488,6 +495,81 @@ class SleepConsolidation(StateValuesStore):
 
         logger.debug("合并簇: %s 条记忆 → %s", len(cluster), merged_id)
         return result
+
+    def _enqueueMergeReview(self, merge_result: MergeResult, cluster: List[MemoryRecord]) -> None:
+        """高方差合并 → 复核队列（复用睡眠日志落盘，不另建第二套存储）。
+
+        队列只登记待复核原件，不改归档/排序；同一 `merge_id` 只保留一条，
+        再次合并同一产物时以最新读数刷新。
+        """
+        if not merge_result.review_candidate or len(cluster) < 2:
+            return
+        from neurova.collaboration.memory_scope import scope_from_metadata
+
+        source = cluster[0]
+        now = time.time()
+        entry = {
+            "review_id": "merge_review_%s_%s" % (merge_result.merged_id, int(now * 1000)),
+            "merge_id": merge_result.merged_id,
+            "agent_id": source.agent_id,
+            "neuser_id": source.neuser_id,
+            "user_id": source.user_id,
+            "chat_scope": scope_from_metadata(source.metadata),
+            "timestamp": now,
+            "status": "pending",
+            "reason": "temperature_variance",
+            "source_memories": list(merge_result.source_ids[: self._MAX_INVOLVED_IDS]),
+            "source_total": len(merge_result.source_ids),
+            "merge_stats": dict(merge_result.merge_stats),
+            "content_preview": str(merge_result.merged_content or "")[:200],
+        }
+        with self._settings_lock:
+            for existing in self._merge_review_queue:
+                if str(existing.get("merge_id") or "") == merge_result.merged_id:
+                    existing.update(entry)
+                    break
+            else:
+                self._merge_review_queue.append(entry)
+            if len(self._merge_review_queue) > MERGE_REVIEW_QUEUE_MAX:
+                self._merge_review_queue = self._merge_review_queue[-MERGE_REVIEW_QUEUE_MAX:]
+
+    def getMergeReviewQueue(
+        self, limit: int = 50, offset: int = 0, status: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        """读复核队列（默认全部，按 `status="pending"` 过滤未决项）。"""
+        with self._settings_lock:
+            rows = [
+                dict(entry) for entry in self._merge_review_queue
+                if status is None or str(entry.get("status") or "") == str(status)
+            ]
+        return rows[max(0, int(offset)): max(0, int(offset)) + max(0, int(limit))]
+
+    def resolveMergeReview(
+        self, review_id: str, resolution: str = "accepted"
+    ) -> Optional[Dict[str, Any]]:
+        """人工复核落账：状态转 resolved 后，产物才回到常规归档/巩固判据。"""
+        with self._settings_lock:
+            for entry in self._merge_review_queue:
+                if str(entry.get("review_id") or "") == str(review_id or ""):
+                    entry["status"] = "resolved"
+                    entry["resolution"] = str(resolution or "accepted")
+                    entry["resolved_at"] = datetime.now().isoformat()
+                    return dict(entry)
+        return None
+
+    def _mergeReviewStatus(self, memory_id: str) -> Optional[str]:
+        with self._settings_lock:
+            for entry in self._merge_review_queue:
+                if str(entry.get("merge_id") or "") == str(memory_id or ""):
+                    return str(entry.get("status") or "")
+        return None
+
+    def _archiveBlockedByReview(self, memory: MemoryRecord) -> bool:
+        """复核未决的产物不得自动归档；队列缺席时退回产物自带的 `_merge_review`。"""
+        status = self._mergeReviewStatus(str(memory.id or ""))
+        if status is not None:
+            return status == "pending"
+        return bool((memory.metadata or {}).get("_merge_review"))
 
     @property
     def merge_threshold(self) -> float:
@@ -545,7 +627,11 @@ class SleepConsolidation(StateValuesStore):
             if engine is not None:
                 # 归档阈值语义保留（TemperatureEngine 不管归档）
                 for memory in memories:
-                    if memory.temperature < self.archive_threshold and not memory.is_archived:
+                    if (
+                        memory.temperature < self.archive_threshold
+                        and not memory.is_archived
+                        and not self._archiveBlockedByReview(memory)
+                    ):
                         memory.is_archived = True
                         logger.debug("记忆 %s 已归档 (温度: %.1f)", memory.id, memory.temperature)
                 return memories
@@ -557,7 +643,10 @@ class SleepConsolidation(StateValuesStore):
             importance_protection = 1.0 - 0.5 * memory.importance
             actual_decay = decay * importance_protection
             memory.temperature = max(0.0, memory.temperature - actual_decay)
-            if memory.temperature < self.archive_threshold:
+            if (
+                memory.temperature < self.archive_threshold
+                and not self._archiveBlockedByReview(memory)
+            ):
                 memory.is_archived = True
                 logger.debug("记忆 %s 已归档 (温度: %.1f)", memory.id, memory.temperature)
         return memories
@@ -590,6 +679,16 @@ class SleepConsolidation(StateValuesStore):
         # 两处必须一起修：只修键，聚类照旧收它们；只修聚类，判据恒 False 等于没修。
         retired = [m for m in memories if m.is_archived]
         working = [m for m in memories if not m.is_archived]
+        # M4：复核未决的合并产物不参与下一轮聚类——人工还没看到原件，巩固先把它
+        # 再并进别的簇就等于把待复核对象抹掉。这里读的是上一轮写入的复核队列。
+        with self._settings_lock:
+            pendingReviewIds = {
+                str(entry.get("merge_id") or "")
+                for entry in self._merge_review_queue
+                if str(entry.get("status") or "") == "pending"
+            }
+        reviewLocked = [m for m in working if str(m.id or "") in pendingReviewIds]
+        working = [m for m in working if str(m.id or "") not in pendingReviewIds]
         # 再按隔离作用域分桶（乙，§6-223）：`get_all_memories()` 给的是这只 agent 的**全部用户**
         # 的行，而合并是"取最长、其余退役"——跨 neuser/user 并成一簇就等于把 alice 的事实变成
         # bob 的行（检索可见性跟着串）。同归属内该合的照合。
@@ -655,6 +754,9 @@ class SleepConsolidation(StateValuesStore):
                 merged_memory.embedding = cluster[0].embedding
 
             merged_memories.append(merged_memory)
+
+        # 复核未决产物原样留在输出里（继续走温度衰减，但归档门被复核队列挡住）。
+        merged_memories.extend(reviewLocked)
 
         # 3. 温度衰减
         merged_memories = self.apply_sleep_decay(merged_memories)
@@ -1237,6 +1339,7 @@ class SleepConsolidation(StateValuesStore):
             if isinstance(raw, dict):
                 self._dream_logs = list(raw.get("dream_logs", []))
                 self._merge_history = list(raw.get("merge_history", []))
+                self._merge_review_queue = list(raw.get("merge_review_queue", []))
                 self._insights = list(raw.get("insight_logs", []))
                 self._conflict_resolutions = list(raw.get("conflict_resolutions", []))
                 self._induction_logs = list(raw.get("induction_logs", []))
@@ -1258,6 +1361,7 @@ class SleepConsolidation(StateValuesStore):
             payload = {
                 "dream_logs": self._dream_logs[: self._MAX_DREAM_LOGS],
                 "merge_history": self._merge_history[-self._MAX_MERGE_HISTORY:],
+                "merge_review_queue": self._merge_review_queue[:MERGE_REVIEW_QUEUE_MAX],
                 "insight_logs": self._insights[: self._MAX_INSIGHTS],
                 "conflict_resolutions": self._conflict_resolutions[: 2 * self._MAX_MERGE_HISTORY],
                 "induction_logs": self._induction_logs[: self._MAX_INDUCTION_LOGS],

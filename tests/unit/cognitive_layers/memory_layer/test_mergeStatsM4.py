@@ -84,3 +84,90 @@ def testVarianceFormulaIsPopulationVariance():
 
     expected = ((40 - 50) ** 2 + (60 - 50) ** 2) / 2
     assert math.isclose(result.merge_stats["temperatureVar"], expected)
+
+
+def testHighVarianceMergeEntersReviewQueueWithoutAutoArchive():
+    # archive_threshold 抬到 30：产物均温 20 本会落归档分支，复核未决时不得自动归档。
+    engine = SleepConsolidation(memory_manager=None, archive_threshold=30.0)
+
+    merged, _ = engine.consolidate(
+        [
+            _record("a", SHORT, 0.0),
+            _record("b", LONG, 40.0),
+        ]
+    )
+
+    product = next(memory for memory in merged if memory.merged_from)
+    queue = engine.getMergeReviewQueue()
+    assert len(queue) == 1
+    entry = queue[0]
+    assert entry["merge_id"] == product.id
+    assert entry["status"] == "pending"
+    assert entry["source_memories"] == ["a", "b"]
+    assert entry["merge_stats"]["temperatureVar"] == 400.0
+    assert product.metadata["_merge_review"] is True
+    assert product.is_archived is False
+
+
+def testPendingReviewProductIsHeldOutOfNextConsolidation():
+    engine = SleepConsolidation(memory_manager=None, archive_threshold=30.0)
+    merged, _ = engine.consolidate(
+        [
+            _record("a", SHORT, 0.0),
+            _record("b", LONG, 40.0),
+        ]
+    )
+    product = next(memory for memory in merged if memory.merged_from)
+
+    mergedSecond, resultsSecond = engine.consolidate(
+        [product, _record("c", LONG + "，重试三次后仍未恢复", 60.0)]
+    )
+
+    assert any(memory.id == product.id for memory in mergedSecond)
+    assert all(len(result.source_ids) < 2 for result in resultsSecond)
+    assert len(engine.getMergeReviewQueue(status="pending")) == 1
+
+
+def testResolvedReviewEntryLetsProductFollowArchiveThreshold():
+    engine = SleepConsolidation(memory_manager=None, archive_threshold=30.0)
+    engine.consolidate(
+        [
+            _record("a", SHORT, 0.0),
+            _record("b", LONG, 40.0),
+        ]
+    )
+    entry = engine.getMergeReviewQueue()[0]
+
+    updated = engine.resolveMergeReview(entry["review_id"], "accepted")
+
+    assert updated["status"] == "resolved"
+    assert engine.getMergeReviewQueue(status="pending") == []
+    product = MemoryRecord(
+        id=entry["merge_id"],
+        content=LONG,
+        temperature=20.0,
+        metadata={"_merge_review": True},
+    )
+    assert engine.apply_sleep_decay([product])[0].is_archived is True
+
+
+def testMergeReviewQueuePersistsInSleepLogFile(tmp_path):
+    path = tmp_path / "sleep_logs.json"
+    engine = SleepConsolidation(
+        memory_manager=None, logs_store_path=str(path), archive_threshold=30.0
+    )
+    engine.consolidate(
+        [
+            _record("a", SHORT, 0.0),
+            _record("b", LONG, 40.0),
+        ]
+    )
+    engine.persist_logs()
+
+    reloaded = SleepConsolidation(
+        memory_manager=None, logs_store_path=str(path), archive_threshold=30.0
+    )
+    queue = reloaded.getMergeReviewQueue()
+
+    assert len(queue) == 1
+    assert queue[0]["merge_id"] == engine.getMergeReviewQueue()[0]["merge_id"]

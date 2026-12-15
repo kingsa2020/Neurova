@@ -16,6 +16,7 @@ MemoryRetrievalChain 深度模块 - 记忆检索责任链
 
 import asyncio
 import hashlib
+import os
 import time
 from neurova.core.logger import get_logger
 import threading
@@ -23,9 +24,146 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Callable, Dict, List, Optional, Protocol, runtime_checkable
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    List,
+    Mapping,
+    Optional,
+    Protocol,
+    Sequence,
+    Tuple,
+    runtime_checkable,
+)
 
 logger = get_logger(__name__)
+
+
+#: M5：每源校准权重接融合层的回滚开关。默认 on；`off` 时权重恒 1.0，
+#: 与接校准前逐位一致。样本侧仍只认 measured（见 source_calibration）。
+SOURCE_WEIGHT_ENV = "NEUROVA_RECALL_SOURCE_WEIGHTS"
+#: 权重缓存：事实采纳反馈变化慢，且每次融合都读库会拖慢热路径。
+SOURCE_WEIGHT_CACHE_TTL = 60.0
+_SOURCE_WEIGHT_CACHE: Dict[Tuple[str, str], Tuple[float, Dict[str, float]]] = {}
+_SOURCE_WEIGHT_LOCK = threading.RLock()
+
+
+def sourceWeightGateEnabled() -> bool:
+    """每源校准权重是否生效（`off`/`0`/`false` 供 A/B 与回滚）。"""
+    value = str(os.environ.get(SOURCE_WEIGHT_ENV) or "on").strip().lower()
+    return value not in ("0", "off", "false", "no", "disabled")
+
+
+def resetSourceCalibrationWeightCache() -> None:
+    """清空每源权重缓存（A/B、回滚与测试的显式复位口）。"""
+    with _SOURCE_WEIGHT_LOCK:
+        _SOURCE_WEIGHT_CACHE.clear()
+
+
+def _rowSourceOf(row: Any) -> str:
+    """检索行的事实来源：行自带 `source` 优先，其次 `_source_profile.sourceType`。"""
+    if isinstance(row, Mapping):
+        source = row.get("source")
+        if source:
+            return str(source).strip().lower()
+        for key in ("metadata", "qualifier"):
+            block = row.get(key)
+            if not isinstance(block, Mapping):
+                continue
+            profile = block.get("_source_profile")
+            if isinstance(profile, Mapping) and profile.get("sourceType"):
+                return str(profile["sourceType"]).strip().lower()
+        return ""
+    source = getattr(row, "source", None)
+    if source:
+        return str(source).strip().lower()
+    metadata = getattr(row, "metadata", None)
+    if isinstance(metadata, Mapping):
+        profile = metadata.get("_source_profile")
+        if isinstance(profile, Mapping) and profile.get("sourceType"):
+            return str(profile["sourceType"]).strip().lower()
+    return ""
+
+
+def _loadSourceCalibrationWeights(agentId: str, tenantId: str) -> Dict[str, float]:
+    """从 KnowledgeFactStore 的 adoption 样本算每源权重；失败如实回落空表。
+
+    返回的是**带 measured 样本的源**（含权重恰好 1.0 的源），供调用方区分
+    “该源测过但无偏”和“该源根本没测过”。任何异常都不阻断检索，只退化为
+    全部 1.0（旧行为）。
+    """
+    if not sourceWeightGateEnabled():
+        return {}
+    cacheKey = (str(agentId or "default"), str(tenantId or "default"))
+    now = time.monotonic()
+    with _SOURCE_WEIGHT_LOCK:
+        cached = _SOURCE_WEIGHT_CACHE.get(cacheKey)
+        if cached is not None and now - cached[0] < SOURCE_WEIGHT_CACHE_TTL:
+            return dict(cached[1])
+    try:
+        from neurova.knowledge.foundation.knowledge_facts import (
+            get_knowledge_fact_store,
+        )
+        from neurova.benchmark.source_calibration import (
+            fusionWeightsFromSamples,
+            samplesFromFacts,
+        )
+
+        facts = get_knowledge_fact_store().searchableFacts(
+            agentId=cacheKey[0], tenantId=cacheKey[1]
+        )
+        weights = fusionWeightsFromSamples(samplesFromFacts(facts))
+    except Exception as exc:  # noqa: BLE001 - 校准权重是增强读数，失败不阻断检索
+        logger.debug("[retrieval-shadow] source_weight_load_failed=%s", exc)
+        weights = {}
+    with _SOURCE_WEIGHT_LOCK:
+        _SOURCE_WEIGHT_CACHE[cacheKey] = (now, dict(weights))
+    return weights
+
+
+def sourceCalibrationWeights(
+    sources: Sequence[str], *, agentId: str = "default", tenantId: str = "default"
+) -> Dict[str, float]:
+    """按源名取校准权重；未 measured/样本不足/开关 off 一律 1.0。"""
+    names = [str(source or "unknown").strip().lower() for source in sources or []]
+    if not names:
+        return {}
+    measured = _loadSourceCalibrationWeights(agentId, tenantId)
+    return {name: float(measured.get(name, 1.0)) for name in names}
+
+
+def fusionWeightsForResults(
+    results: Sequence[Any],
+    *,
+    agentId: str = "default",
+    tenantId: str = "default",
+) -> Dict[str, float]:
+    """为一批检索结果生成 route → 权重。
+
+    路由名本身命中 measured 源时直接取该源权重；否则按该结果返回行的
+    `source`/`_source_profile.sourceType` 取均值——知识检索器的路由名是
+    `KnowledgeRetriever`，事实来源却是 crm/erp 这类 sourceType，缺了这一段
+    校准就只对同名路由生效，等于没接生产。
+    """
+    measured = _loadSourceCalibrationWeights(agentId, tenantId)
+    weights: Dict[str, float] = {}
+    for result in results or []:
+        route = str(getattr(result, "source", "") or "unknown")
+        direct = measured.get(route.strip().lower())
+        if direct is not None:
+            weights[route] = float(direct)
+            continue
+        rowWeights: List[float] = []
+        for row in list(getattr(result, "memories", None) or []):
+            source = _rowSourceOf(row)
+            value = measured.get(source) if source else None
+            if value is not None:
+                rowWeights.append(float(value))
+        weights[route] = (
+            round(sum(rowWeights) / len(rowWeights), 4) if rowWeights else 1.0
+        )
+    return weights
 
 
 class RetrievalQuality(Enum):
@@ -408,6 +546,17 @@ class MemoryRetrievalChain:
     # 内部方法
     # ================================================================
 
+    def _fusionWeights(
+        self, results: Sequence[RetrievalResult], context: RetrievalContext
+    ) -> Dict[str, float]:
+        """M5：按请求作用域取每源校准权重交给 M1 融合。"""
+        metadata = context.metadata if isinstance(context.metadata, Mapping) else {}
+        return fusionWeightsForResults(
+            results,
+            agentId=str(metadata.get("agent_id") or "default"),
+            tenantId=str(metadata.get("tenant_id") or "default"),
+        )
+
     def _recordShadow(
         self,
         result: RetrievalResult,
@@ -435,7 +584,10 @@ class MemoryRetrievalChain:
         if not shadowFusionEnabled() or not validResults:
             return
         try:
-            shadow = fuseRecallSources(validResults, limit=context.limit)
+            weights = self._fusionWeights(validResults, context)
+            shadow = fuseRecallSources(
+                validResults, limit=context.limit, weights=weights
+            )
         except Exception as exc:  # noqa: BLE001 - shadow 是观测面，失败不阻断检索
             self.lastShadow = {"error": f"{type(exc).__name__}: {exc}"}
             logger.warning("[retrieval-shadow] shadow_error=%s", self.lastShadow["error"])
@@ -447,6 +599,7 @@ class MemoryRetrievalChain:
             "shadowTop": shadowTop,
             "candidateCount": shadow.get("candidateCount", 0),
             "routes": shadow.get("routes", []),
+            "weights": weights,
             "topOverlap": divergence.get("topOverlap"),
             "kendallTau": divergence.get("kendallTau"),
             "fusion_state": "ok" if shadowTop else "fallback_unevidenced",
@@ -573,7 +726,10 @@ class MemoryRetrievalChain:
             else:
                 started = time.monotonic()
                 try:
-                    fused = fuseRecallSources(accepted_results, limit=context.limit)
+                    weights = self._fusionWeights(accepted_results, context)
+                    fused = fuseRecallSources(
+                        accepted_results, limit=context.limit, weights=weights
+                    )
                 except Exception as exc:  # noqa: BLE001 - 熔断降级，不阻断检索
                     elapsedMs = (time.monotonic() - started) * 1000.0
                     self._fusionWindow.record(False, elapsedMs)
@@ -615,6 +771,7 @@ class MemoryRetrievalChain:
                                     "routes": fused.get("routes", []),
                                     "coordinates": fused.get("coordinates", []),
                                     "candidateCount": fused.get("candidateCount", 0),
+                                    "weights": weights,
                                     "shadowTop": [
                                         memoryKey(row) for row in shadow_rows
                                     ],
@@ -630,6 +787,7 @@ class MemoryRetrievalChain:
                             ],
                             "candidateCount": fused.get("candidateCount", 0),
                             "routes": fused.get("routes", []),
+                            "weights": weights,
                             "topOverlap": divergence.get("topOverlap"),
                             "kendallTau": divergence.get("kendallTau"),
                             "divergence": divergence,
@@ -761,7 +919,10 @@ class MemoryRetrievalChain:
         from neurova.agent.recall_coordinate import fusionMode, fuseRecallSources
 
         if fusionMode() == "on" and len(valid_results) > 1:
-            fusion = fuseRecallSources(valid_results, limit=context.limit)
+            weights = self._fusionWeights(valid_results, context)
+            fusion = fuseRecallSources(
+                valid_results, limit=context.limit, weights=weights
+            )
             shadowRows = list(fusion.get("shadow") or [])
             if shadowRows:
                 best = max(valid_results, key=qualityRankKey)
@@ -777,6 +938,7 @@ class MemoryRetrievalChain:
                             "routes": fusion.get("routes") or [],
                             "coordinates": fusion.get("coordinates") or [],
                             "candidateCount": fusion.get("candidateCount"),
+                            "weights": weights,
                         },
                         "retriever_type": "recall_fusion_v2",
                     },

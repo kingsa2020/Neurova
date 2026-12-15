@@ -1,7 +1,10 @@
 # -*- coding: utf-8 -*-
-"""M5 每源校准影子诊断：按来源拟合分桶经验成功率。
+"""M5 每源校准：分桶影子诊断 + 运行时融合权重来源。
 
-只报告校准前后的 ECE，不改融合层、不改各源分数；反馈稀疏时模型只作影子读数。
+- 诊断面：按来源拟合分桶经验成功率，报告校准前后 ECE，不改各源分数；
+- 运行时面：`fusionWeightsFromSamples` 只吃 success/failure 样本，给出每源
+  `成功率 / 全局成功率` 的融合权重；unevidenced 不进分母，样本不足保持 1.0。
+
 标签纪律同 O3：success/failure 进拟合，unevidenced 单列报缺失率。
 """
 from __future__ import annotations
@@ -86,6 +89,56 @@ def applySourceCalibration(
     if bucket.get("count"):
         return float(bucket["rate"])
     return float(entry.get("rate") or model.get("globalRate") or 0.0)
+
+
+#: M5 接融合层：同源 measured 样本达到该数后才启用每源权重。
+MIN_FUSION_WEIGHT_SAMPLES = 20
+#: 权重收口：不让偏差源被整段剔除，也不让高成功率源压死其他源。
+MIN_FUSION_WEIGHT = 0.25
+MAX_FUSION_WEIGHT = 2.0
+
+
+def fusionWeightsFromSamples(
+    samples: Sequence[Mapping[str, Any]],
+    *,
+    sources: Sequence[str] | None = None,
+    minSamples: int = MIN_FUSION_WEIGHT_SAMPLES,
+    minWeight: float = MIN_FUSION_WEIGHT,
+    maxWeight: float = MAX_FUSION_WEIGHT,
+) -> Dict[str, float]:
+    """每源融合权重 = 该源成功率 / 全局成功率；只吃 success/failure。
+
+    - `unevidenced` 不进 `fitSourceCalibration` 的分子分母，因此"没测过"不会被
+      折成低分，也不会把已测源的平均成功率拉偏；
+    - 同源 measured 样本不足 `minSamples`、或全局成功率为 0（比值无意义）时
+      权重保持 1.0，即默认行为不变；
+    - 返回键统一小写，供 M1 融合按路由/行来源查表；`sources` 不传时只返回
+      出现过的 measured 源。
+    """
+    model = fitSourceCalibration(samples)
+    measured = {
+        str(source).strip().lower(): entry
+        for source, entry in (model.get("sources") or {}).items()
+    }
+    names = list(measured) if sources is None else [
+        str(source or "unknown").strip().lower() for source in sources
+    ]
+    globalRate = float(model.get("globalRate") or 0.0)
+    weights: Dict[str, float] = {}
+    for name in names:
+        entry = measured.get(name)
+        if (
+            not entry
+            or globalRate <= 0.0
+            or int(entry.get("sampleCount") or 0) < int(minSamples)
+        ):
+            weights[name] = 1.0
+            continue
+        raw = float(entry.get("rate") or 0.0) / globalRate
+        weights[name] = round(
+            min(float(maxWeight), max(float(minWeight), raw)), 4
+        )
+    return weights
 
 
 def _expectedCalibrationError(
