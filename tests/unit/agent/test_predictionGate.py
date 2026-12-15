@@ -72,6 +72,42 @@ def testNoHistoryPasses(monkeypatch):
     assert gate.check({}).action == StopAction.BYPASS
 
 
+def testOnModeMissingInfoInterrupts(monkeypatch):
+    monkeypatch.setenv("NEUROVA_PHL_GATES", "on")
+    gate = PredictionGate(historyProvider=lambda: [])
+
+    decision = gate.check({
+        "tool_calls": [{"function": {"name": "file_read", "arguments": "{}"}}],
+    })
+
+    assert decision.action == StopAction.INTERRUPT_AND_CONTINUE
+    assert "file_path" in decision.reason
+
+
+def testShadowMissingInfoBypasses(monkeypatch):
+    monkeypatch.setenv("NEUROVA_PHL_GATES", "shadow")
+    gate = PredictionGate(historyProvider=lambda: [])
+
+    decision = gate.check({
+        "tool_calls": [{"function": {"name": "file_read", "arguments": "{}"}}],
+    })
+
+    assert decision.action == StopAction.BYPASS
+
+
+def testCompleteMissingInfoFallsThroughToOldGate(monkeypatch):
+    monkeypatch.setenv("NEUROVA_PHL_GATES", "on")
+    gate = PredictionGate(historyProvider=lambda: [])
+
+    decision = gate.check({
+        "tool_calls": [{
+            "function": {"name": "file_read", "arguments": '{"file_path": "a.txt"}'},
+        }],
+    })
+
+    assert decision.action == StopAction.BYPASS
+
+
 def testProductionAssemblyIncludesGateWhenOn(monkeypatch):
     from unittest.mock import MagicMock
 
@@ -95,7 +131,7 @@ def testDeclaredLoopGatesDoNotBypassPHL(monkeypatch):
     from neurova.agent.loops.openai_loop import OpenAILoop
     from neurova.core import app_settings
 
-    monkeypatch.setenv("NEURVA_PHL_GATES", "shadow")
+    monkeypatch.setenv("NEUROVA_PHL_GATES", "shadow")
     monkeypatch.setattr(
         app_settings,
         "get_advanced_settings",

@@ -70,9 +70,49 @@ class PredictionGate(StopGate):
         prediction["toolName"] = toolName
         return prediction
 
+    @staticmethod
+    def _missingInfoDecision(ctx: Dict[str, Any]) -> Optional[StopDecision]:
+        """工具必填项缺口：确定性计数命中才拦，不猜未知工具。"""
+        import json
+
+        from neurova.agent.prediction_ledger import predictMissingInfo
+
+        for call in ctx.get("tool_calls") or []:
+            function = call.get("function") if isinstance(call, dict) else None
+            name = str((function or {}).get("name") or "")
+            rawArgs = (function or {}).get("arguments") or {}
+            if not name:
+                continue
+            if isinstance(rawArgs, str):
+                try:
+                    params = json.loads(rawArgs or "{}")
+                except (TypeError, ValueError):
+                    continue
+            else:
+                params = rawArgs
+            if not isinstance(params, dict):
+                continue
+            prediction = predictMissingInfo(name, params)
+            if prediction.get("state") != "missing":
+                continue
+            missing = ", ".join(str(item) for item in prediction.get("missing") or [])
+            return StopDecision(
+                action=StopAction.INTERRUPT_AND_CONTINUE,
+                reason="工具 %s 缺少必填参数：%s" % (name, missing),
+                gate_name=GATE_NAME,
+                continuation_prompt=(
+                    "先补齐工具必填参数或向用户确认必要信息，不要用空参数调用。"
+                ),
+            )
+        return None
+
     def check(self, ctx: Dict[str, Any]) -> StopDecision:
         if predictionGateMode() == "off":
             return StopDecision.bypass()
+        if predictionGateMode() == "on":
+            missing = self._missingInfoDecision(ctx)
+            if missing is not None:
+                return missing
         prediction = self._latestPrediction()
         if prediction is None:
             return StopDecision.bypass()

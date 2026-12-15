@@ -543,6 +543,7 @@ class OpenAILoop(BaseAgentLoop):
                 round_reply=getattr(response, "content", "") or "",
                 round_usage=state.roundUsage,
                 goal=self.resolveTurnGoal() or {},
+                tool_calls=tool_calls,
             ))
             if _gd is not None and _gd.action == _SA.TERMINATE:
                 logger.warning("门控 %s 终止非流式循环: %s", _gd.gate_name, _gd.reason)
@@ -1092,6 +1093,7 @@ class OpenAILoop(BaseAgentLoop):
                     round_reply=round_reply,
                     round_usage=state.roundUsage,
                     goal=self.resolveTurnGoal() or {},
+                    tool_calls=pending_tool_calls,
                 ))
             if gate_decision.action.value == "terminate":
                 logger.warning("门控 %s 终止循环: %s", gate_decision.gate_name, gate_decision.reason)

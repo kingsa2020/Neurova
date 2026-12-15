@@ -191,6 +191,7 @@ class AnthropicLoop(BaseAgentLoop):
                     round_reply=getattr(response, "content", "") or "",
                     round_usage=state.roundUsage,
                     goal=self.resolveTurnGoal() or {},
+                    tool_calls=response.tool_calls,
                 ))
                 if _gd is not None and _gd.action == _SA.TERMINATE:
                     logger.warning(
@@ -400,6 +401,7 @@ class AnthropicLoop(BaseAgentLoop):
                     round_reply=round_reply,
                     round_usage=state.roundUsage,
                     goal=self.resolveTurnGoal() or {},
+                    tool_calls=pending_tool_calls,
                 ))
                 if _gd is not None and _gd.action == _SA.TERMINATE:
                     logger.warning("门控 %s 终止 Anthropic 流式循环: %s", _gd.gate_name, _gd.reason)
