@@ -222,6 +222,41 @@ async def rejectPrototypeCandidate(
     return {"code": 0, "message": "success", "data": receipt}
 
 
+@router.get("/ontology/prototype-usage")
+async def getPrototypeUsage(
+    current_user: Dict[str, Any] = Depends(get_current_user_or_service),
+):
+    """O5 已批准原型引用面（admin）：主体类型/谓词/客体/规则头计数。"""
+    _requireAdmin(current_user)
+    from neurova.knowledge.foundation import get_knowledge_fact_store
+    from neurova.knowledge.ontology.prototype_queue import approvedPrototypeUsage
+
+    rows = approvedPrototypeUsage(
+        get_knowledge_fact_store(), _prototypeQueuePath(),
+        tenantId=resolve_tenant(current_user),
+    )
+    return {"code": 0, "message": "success",
+            "data": {"items": rows, "count": len(rows)}}
+
+
+@router.post("/ontology/label-codebook/run")
+async def runLabelCodebook(
+    current_user: Dict[str, Any] = Depends(get_current_user_or_service),
+    k: int = Query(8, ge=2, le=32),
+):
+    """O5 候选生成操作化（admin）：本体标签→码本→候选→队列。"""
+    _requireAdmin(current_user)
+    from neurova.knowledge.foundation import get_knowledge_fact_store
+    from neurova.knowledge.ontology.label_codebook import buildLabelPrototypes
+
+    report = buildLabelPrototypes(
+        get_knowledge_fact_store(),
+        k=int(k) if isinstance(k, int) else 8,
+        path=_prototypeQueuePath(),
+    )
+    return {"code": 0, "message": "success", "data": report}
+
+
 class MaskedReasoningRequest(BaseModel):
     ratio: float = Field(default=0.5, ge=0.01, le=1.0)
     limit: int = Field(default=20, ge=1, le=100)

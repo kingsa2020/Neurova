@@ -911,7 +911,7 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
 | **V9 M4-GP** | P2 | 高方差复核队列已消费；GP `returnVar` 未接，排序不按方差 | 选定 GP 路线后训练/回放；高方差仍只复核不自动归档 | `cognitive_optimizer.py`、`gp_surrogate.py`、`sleep.py` | 先选 ensemble 方差或 GP，不双轨 |
 | **V10 O3-PROD** | P2 | `fact_outcome` 有 AUC/AP/ECE/复核候选，但无生产预测器/读面；特征缺来源种类 | 生产只读 AUC/ECE 读面；source 特征进模型；低接地进复核 | `fact_outcome.py`、`knowledge_observability.py` | 需标签/时间切分样本 |
 | **V11 O4-PROFILE** | P2 | 源策略只比 trust；latency/granularity/conflictKind 未参与；仅企业源有画像 | 冲突类型×源 profile 选策略；缺字段不自动裁决；trust 限幅 | `source_profile.py`、`conflict_judge.py`、企业 descriptor | 需定义画像字段语义 |
-| **V12 O5-CONSUME** | P2 | 2 个 approved 原型只写 `ontology_terms`，对主体/事实/规则零引用；码本未接记忆检索；候选生成无 CLI/API | 批准原型至少绑定一类消费（主体/关系/规则）；码本或标签有生产读方 | `prototype_queue.py`、`label_codebook.py`、检索面 | 需确定原型落地语义 |
+| **V12 O5-CONSUME** | P2 | 2 个 approved 原型只写 `ontology_terms`，对主体/事实/规则零引用；码本未接记忆检索；候选生成已补 API（本轮） | 批准原型至少绑定一类消费（主体/关系/规则）；码本或标签有生产读方 | `prototype_queue.py`、`label_codebook.py`、检索面 | 引用面读数/码本 API 已补，落地语义仍需拍板 |
 | **V13 WS-CONSUME** | P2 | WorkspaceState 只有 `GET /context/workspace`，无编排消费；冲突未入账本 | 上下文编排读 stable/provisional；冲突写冲突账本 | `workspace_state.py`、`context` 编排 | 需编排取舍接口 |
 | **V14 MIE-P2** | P2 | 账本/admin 读面已落；无 replay/RSI 消费；F1 需人工 annotated；未接聊天主链 | 账本可回放；有标注时 F1 可算；主链只读接线或明确不接 | `inference_ledger.py`、`masked_reasoning.py`、`knowledge_observability.py` | 需标注源/主链接线决策 |
 | **V15 O2-DEPGRAPH** | P2 | `dependency_graph` 是 schema/intention 节点，无 subject_key；已写边界不私加 | 若要做：先定实体-知识主体映射，再迁移+消费方；否则维持边界 | `dependency_graph.py`、`source_entity_adapter.py` | 需实体模型拍板 |
@@ -934,7 +934,13 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
 - V3 部分完成（90aff6558）：S2 增 `NEUROVA_RECALL_FUSION_V2_SCOPES`
   租户/agent 映射（tenant/tenant:agent/*:agent/*，非法回落全局），
   链级/并行/阴影三处按上下文圈域取模式；真实观察/S3 金丝雀仍未做。
-- 其余 V1/V4/V6/V7/V9/V12/V15/V16 仍按原表待做；
+- V12 部分完成（待提交）：批准候选把 `termId` 回写队列；
+  `approvedPrototypeUsage` 与 admin `GET /ontology/prototype-usage` 给出
+  主体类型/谓词事实/客体事实/规则头四类引用计数；新增 admin
+  `POST /ontology/label-codebook/run` 把标签码本→候选→队列接成一条命令。
+  引用面仍是**读数**不是消费：approve 仍不自动绑定主体/关系/规则，
+  码本仍未接记忆检索。
+- 其余 V1/V4/V6/V7/V9/V15/V16 仍按原表待做；
   V1/V3/V4/V15/V16 明确依赖数据/模型/执行器，不是代码可独闭。
 
 ---

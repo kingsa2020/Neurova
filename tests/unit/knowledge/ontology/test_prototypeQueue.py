@@ -7,6 +7,7 @@ import pytest
 from neurova.knowledge.foundation.knowledge_facts import KnowledgeFactStore
 from neurova.knowledge.ontology.prototype_queue import (
     approveQueuedCandidate,
+    approvedPrototypeUsage,
     enqueueCandidates,
     enqueueFromCodebook,
     loadQueue,
@@ -68,6 +69,23 @@ def testApproveWritesOntologyAndUpdatesQueue(tmp_path, registry):
     assert registry.term("Order")["kind"] == "concept"
     row = next(item for item in loadQueue(path) if item["candidateId"] == candidateId)
     assert row["status"] == "approved"
+    assert row["termId"] == "Order", "批准必须把 termId 回写队列"
+
+
+def testApprovedPrototypeUsageCountsSubjectTypes(tmp_path, registry):
+    path = tmp_path / "usage.jsonl"
+    enqueueCandidates(path, _candidates())
+    candidateId = loadQueue(path)[0]["candidateId"]
+    approveQueuedCandidate(registry, path, candidateId, approvedBy="calibrator")
+    store = registry._store
+    key = store.upsertSubject("default", "订单X")
+    registry.assignSubjectType(key, "Order")
+
+    rows = approvedPrototypeUsage(store, path)
+
+    order = next(row for row in rows if row["termId"] == "Order")
+    assert order["subjectTypes"] == 1
+    assert order["predicateFacts"] == 0
 
 
 def testRejectDoesNotWriteOntology(tmp_path, registry):

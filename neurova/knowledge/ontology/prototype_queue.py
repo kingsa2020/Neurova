@@ -165,8 +165,57 @@ def approveQueuedCandidate(
         approvedBy=str(approvedBy or ""),
         approvedAt=datetime.now(timezone.utc).isoformat(),
         kind=kind,
+        termId=str(receipt.get("termId") or ""),
     )
     return {**updated, **receipt, "candidateId": candidateId}
+
+
+def approvedPrototypeUsage(
+    store: Any, path: Any, *, tenantId: str = "default",
+) -> List[Dict[str, Any]]:
+    """已批准原型的引用面：主体类型/谓词/客体/规则头各多少（只读）。
+
+    `termId` 以队列批准时落的值优先；旧行没存则用 suggestedLabel（审批桥
+    当时以 label 作 term_id）。零引用也如实列出，供人工决定绑定或退役。
+    """
+    tenant = str(tenantId or "default")
+    rows: List[Dict[str, Any]] = []
+    for row in loadQueue(path):
+        if str(row.get("status") or "") != "approved":
+            continue
+        termId = str(row.get("termId") or row.get("suggestedLabel") or "")
+        if not termId:
+            continue
+        subjectTypes = store.queryReadOnly(
+            "SELECT COUNT(*) AS n FROM knowledge_subjects"
+            " WHERE tenant_id = ? AND type_term_id = ?",
+            (tenant, termId),
+        )[0]["n"]
+        predicateFacts = store.queryReadOnly(
+            "SELECT COUNT(*) AS n FROM knowledge_facts"
+            " WHERE tenant_id = ? AND predicate_term_id = ?",
+            (tenant, termId),
+        )[0]["n"]
+        objectFacts = store.queryReadOnly(
+            "SELECT COUNT(*) AS n FROM knowledge_facts"
+            " WHERE tenant_id = ? AND object_term = ?",
+            (tenant, termId),
+        )[0]["n"]
+        rules = store.queryReadOnly(
+            "SELECT COUNT(*) AS n FROM ontology_rules"
+            " WHERE tenant_id = ? AND (head_predicate = ? OR body_json LIKE ?)",
+            (tenant, termId, f'%"{termId}"%'),
+        )[0]["n"]
+        rows.append({
+            "candidateId": str(row.get("candidateId") or ""),
+            "termId": termId,
+            "label": str(row.get("suggestedLabel") or ""),
+            "subjectTypes": int(subjectTypes),
+            "predicateFacts": int(predicateFacts),
+            "objectFacts": int(objectFacts),
+            "ruleRefs": int(rules),
+        })
+    return rows
 
 
 def rejectQueuedCandidate(
