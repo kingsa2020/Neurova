@@ -849,7 +849,9 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
   `transitiveClosure` 租户 SQL + HTTP 从登录身份取租户；20 个非生产 CQ 用
   `cq_simulated_sources` 造模拟数据源，25/25 exact（24 independent、
   CQ-07 roundtrip），`simulatedCqMatrixRows` 给出 25 行 simulated measured。
-  **生产仍 5/25 有域内 gold**；模拟不改写生产矩阵。
+  **生产仍 5/25 有域内 gold**；模拟不改写生产矩阵。6f38fc0e2 新增
+  admin `GET /knowledge/ontology/cq-matrix/simulated`（临时库 25 行全
+  simulated measured，用完即删）。
 - **U3a 已完成（4a97a61a6）**：`loop_gates_spec` 声明时 PHL 门不再被绕过。
 - **U3b 部分完成**：4611b00df 工具历史按当前请求用户 scopePrefix 过滤；
   589f990a1 missingInfo 门（`file_read` 空参 → on 拦截、shadow 放行）并接
