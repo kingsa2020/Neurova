@@ -335,7 +335,7 @@ success/failure，`unevidenced` 不进分母，同源 measured<20 或全局率 0
 
 **设计**：`SourceEntityAdapter` 每源映射源 ID/标签 → `subject_key` + `sourceType/tenant/validFrom/validUntil/confidence`；共享推理只认 `subject_key`；源侧标签/方言保留在适配器与 aliases，不污染全局；冲突按“同 subject_key + 时间窗”判，不因标签不同新建 subject。**坐标统一，词表分开。**
 
-**实施态（2026-12-13）**：`source_entity_adapter.py` 已落地 `SourceEntityAdapter.resolve(sourceId,label)`：`sourceType:sourceId` 作为显式身份键；同键标签漂移沿用既有 `subject_key`；跨源同名共享；异源异名分建。`KnowledgeFactStore.subjectKeyByExternalKey` 提供只读反查。**企业接入已落**：描述符声明 `subject.externalKey` 模板时，`_requestsFor` 填值并按 `sourceId:值` 透传 `AdmissionRequest.subjectExternalKey`；未声明旧路径零漂移。记忆实体/依赖图实体接线仍未做。
+**实施态（2026-12-13）**：`source_entity_adapter.py` 已落地 `SourceEntityAdapter.resolve(sourceId,label)`：`sourceType:sourceId` 作为显式身份键；同键标签漂移沿用既有 `subject_key`；跨源同名共享；异源异名分建。`KnowledgeFactStore.subjectKeyByExternalKey` 提供只读反查。**企业接入已落**：描述符声明 `subject.externalKey` 模板时，`_requestsFor` 填值并按 `sourceId:值` 透传 `AdmissionRequest.subjectExternalKey`；未声明旧路径零漂移。**记忆实体已接**（c4e9b5954，`metadata.externalId→memory:<id>`）；依赖图实体仍是 schema/intention 节点，无 subject 坐标概念（V15）。
 
 ### 4.4 O3 · 结果接地（P1）
 
@@ -343,7 +343,7 @@ success/failure，`unevidenced` 不进分母，同源 measured<20 或全局率 0
 
 **设计**：`factOutcomePrediction` 离线基准——按时间切分；特征用 evidence_state/confidence/assertion_count/source 种类/时间新鲜度/矛盾数/被注入次数；指标 AUC/PR、校准曲线、按来源分组；基线是“全 success”/“按 confidence 排序”；低接地事实进人工复核/退休候选，不自动删。先规则/简单分类器，有效再谈模型化。**标签纪律**：`adoption_outcome` 是三态 `success/failure/unevidenced`（`knowledge_facts.py:50`）；只对 success/failure 建模，`unevidenced` 单列/排除，报标签缺失率与选择偏差——把“没测过”折成负类，正好违反三态纪律。
 
-**实施态（2026-12-13，最小切片）**：`fact_outcome.py` 已落 `labelOf`/`extractFeatures`（不读 outcome，防泄漏）/`timeSplit`/`evaluateOutcomePrediction`（AUC + AP + 缺失率；单类标 `unevidenced`）。真库 live-verify 用 `recordAdoption`/`recordInjection` 播种并按时间切分 PASS；`calibrationBins`/ECE 与 `evaluateOutcomeBySource` 已接入，ECE 0.2、按源分组同值。低接地复核队列未做。
+**实施态（2026-12-13，最小切片）**：`fact_outcome.py` 已落 `labelOf`/`extractFeatures`（不读 outcome，防泄漏）/`timeSplit`/`evaluateOutcomePrediction`（AUC + AP + 缺失率；单类标 `unevidenced`）。真库 live-verify 用 `recordAdoption`/`recordInjection` 播种并按时间切分 PASS；`calibrationBins`/ECE 与 `evaluateOutcomeBySource` 已接入，ECE 0.2、按源分组同值。**低接地复核队列已落**：`reviewCandidates` 只读候选 + admin `GET /outcome/review-candidates`，不自动删/退休。
 
 ### 4.5 O4 · 源条件化冲突裁决（P2）
 
@@ -872,7 +872,9 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
   （只读 capability.readOnly/writeScopes，未知工具 unevidenced）；
   4d2616903 侧 effect 门按 `advanced.phl_side_effect_policy` 的
   denyWriteScopes/requireApprovalTools 拦截，空策略旧行为不变。
-  **未做**：agent/tenant 维度的历史过滤（当前按请求用户 scopePrefix）。
+  **agent/tenant 维度历史过滤已由 V2 补齐**（71e7a68bb：journal 增
+  agent_id/tenant_id 列，begin/run 写入，recentEntries 按 agent/tenant 过滤，
+  PredictionGate 装配带入当前 agent/租户）。
 - **U4 完成**：76da79bc5 企业 ingest 走 `SourceEntityAdapter.resolve` +
   `AdmissionRequest.subjectKey`；c4e9b5954 记忆 TKG 同批接入。同外键标签漂移
   不再整行拒收。依赖图实体仍无 subject 坐标概念，未接。
@@ -929,7 +931,6 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
 - V10 完成（09d86c93f）：O3 生产只读 AUC/AP/ECE + 按源读面，admin 端点。
 - V11 完成（04101c22f）：O4 近平局按 conflictKind 消费 latency/granularity，
   未登记粒度仍 manual。
-- V14 部分完成（e9b7a7016）：账本 admin 读面已落；replay/RSI 消费未做。
 - V8 完成（1a8312d77）：foresight 到期未验证自动记 miss（14 天），索引门
   驱逐陈旧 cue，记忆不删；入库路径自动调用。
 - V13 完成（06f78badd + 待提交补笔）：`stableWorkspaceLines` 把稳定段注入
