@@ -969,7 +969,7 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
   dev/held-out（两侧非空、互斥），`evaluateSuiteSplit`/`runSuiteSplit` 两段
   各跑一遍。四套实测：reasoning 17/6、coding 16/6、memory 16/6、creative
   16/6，重复 run 的任务序列一致；规模仍 22-23/套，未达 ≥100/每类 ≥20。
-- V1 部分完成（8b9149c68 + 4cf6ef220 + 08f80540c + a6a60bd05 + bf19a2b4a + 2323e9de4 + a107175f1 + f0f75321d）：第一批 5 条独立 oracle：
+- V1 部分完成（8b9149c68 + 4cf6ef220 + 08f80540c + a6a60bd05 + bf19a2b4a + 2323e9de4 + a107175f1 + f0f75321d + 699c6950a）：第一批 5 条独立 oracle：
   CQ-06（推导标注 vs 推导账边）、CQ-07（Turtle facts 段 rdflib 解析 vs DB）、
   CQ-08（血缘视图断言跳 vs assertions/activities 原表）、
   CQ-09（upper-lite 父链 vs 设计票面）、CQ-24（四格式导出边集 vs DB）；
