@@ -16,6 +16,7 @@ from neurova.core.sleep_settings_store import SleepSettingsStore
 # BaseModule 共享构造链，只共用那一份读写实现（§6-409 批 O-3 收口三处实装）。
 from neurova.core.base_module import StateValuesStore
 import json
+import os
 import threading
 import time
 from dataclasses import dataclass, field
@@ -46,6 +47,17 @@ _RETIRED_STAGES = frozenset({"archived", "forgotten"})
 #: 这个下限不许被 `similarity_threshold` 调低拉穿——§6-218 实测的误伤正是从"只看余弦"
 #: 进来的（`IMP-探针` 与 `DB-探针` 余弦 1.0 却被并成一条）。
 MERGE_NEAR_EQUIV_COSINE = 0.98
+
+#: V7 合并策略：默认近等价/子串（不丢细节）；`semantic` 允许余弦相近但非子串
+#: 的簇进入合并，但必须先过 reconstruction 门——补不回的细节整簇拒绝合并。
+MERGE_POLICY_ENV = "NEUROVA_MEMORY_MERGE_POLICY"
+MERGE_POLICIES = ("near_equivalent", "semantic")
+
+
+def mergePolicy() -> str:
+    """当前合并准入策略；未设/非法回落 `near_equivalent`（旧行为）。"""
+    raw = str(os.environ.get(MERGE_POLICY_ENV) or "").strip().lower()
+    return raw if raw in MERGE_POLICIES else "near_equivalent"
 
 
 def _retiredFromDict(data: Dict[str, Any]) -> bool:
@@ -176,6 +188,8 @@ class MergeResult:
     combined_categories: List[str]
     merge_stats: Dict[str, Any] = field(default_factory=dict)
     review_candidate: bool = False
+    #: V7：语义策略下细节不可重建，整簇拒绝合并（不给 merged 产物）。
+    blocked: bool = False
 
 
 #: M4：合并温度方差达到该值（≈标准差 20）时标 review 候选；只标读数，不自动归档。
@@ -335,6 +349,10 @@ class SleepConsolidation(StateValuesStore):
         # 空键＝没有内容身份（纯空白/纯标点），不得互吞（content_identity 的口径）
         if not left_key or not right_key:
             return None
+        if mergePolicy() == "semantic":
+            # 语义策略只放宽"必须子串"这一腿；细节是否可重建由
+            # `merge_cluster` 的 reconstruction 门整簇裁决。
+            return cosine
         shorter, longer = sorted((left_key, right_key), key=len)
         return cosine if shorter in longer else None
 
@@ -442,6 +460,19 @@ class SleepConsolidation(StateValuesStore):
         # 记录来源
         source_ids = [m.id for m in cluster]
 
+        # V7：语义策略下先做 reconstruction 门；补不回被丢弃的细节就整簇拒绝。
+        contents = [m.content for m in cluster]
+        from .reconstruction_probe import mergePreservesDetails
+
+        if len(set(contents)) > 1:
+            reconstruction = mergePreservesDetails(contents)
+        else:
+            reconstruction = {
+                "safe": True, "reconstructionRecall": 1.0, "missingTokens": [],
+            }
+        blocked = mergePolicy() == "semantic" and not bool(reconstruction["safe"])
+        merge_stats["reconstruction_safe"] = bool(reconstruction["safe"])
+
         result = MergeResult(
             merged_id=merged_id,
             merged_content=longest.content,
@@ -451,14 +482,19 @@ class SleepConsolidation(StateValuesStore):
             combined_categories=all_categories,
             merge_stats=merge_stats,
             review_candidate=review_candidate,
+            blocked=blocked,
         )
-        if review_candidate:
+        if blocked:
+            logger.warning(
+                "语义合并被 reconstruction 门拒绝: %s 条记忆，缺失 %s",
+                len(cluster), reconstruction["missingTokens"],
+            )
+        elif review_candidate:
             self._enqueueMergeReview(result, cluster)
 
         # 冲突解决审计: 多成员簇且内容有差异时记录"保留了什么、合并了什么"。
         # 相同内容的重复记忆是普通去重, 不算冲突。conflict_resolution_enabled
         # 关闭时不记录。此前该设置键无消费方, /conflicts 端点恒为空。
-        contents = [m.content for m in cluster]
         if (
             self._settings.get("conflict_resolution_enabled", True)
             and len(set(contents)) > 1
@@ -466,9 +502,6 @@ class SleepConsolidation(StateValuesStore):
             kept = longest.content
             dropped = [c for c in contents if c != kept]
             from neurova.collaboration.memory_scope import scope_from_metadata
-            from .reconstruction_probe import mergePreservesDetails
-
-            reconstruction = mergePreservesDetails(contents)
 
             self._conflict_resolutions.insert(
                 0,
@@ -478,14 +511,18 @@ class SleepConsolidation(StateValuesStore):
                     "field": "content",
                     "local_value": kept[:200],
                     "remote_value": " | ".join(c[:200] for c in dropped),
-                    "resolved": True,
-                    "resolution": "keep_longest",
-                    "resolution_strategy": "keep_longest",
+                    "resolved": not blocked,
+                    "resolution": (
+                        "blocked_reconstruction" if blocked else "keep_longest"
+                    ),
+                    "resolution_strategy": (
+                        "blocked_reconstruction" if blocked else "keep_longest"
+                    ),
                     "conflict_type": "memory_merge",
                     "source_memories": source_ids,
                     "scope": [cluster[0].agent_id, cluster[0].neuser_id,
                               cluster[0].user_id, scope_from_metadata(cluster[0].metadata)],
-                    "success": True,
+                    "success": not blocked,
                     "reconstruction_safe": reconstruction["safe"],
                     "reconstruction_recall": reconstruction["reconstructionRecall"],
                     "reconstruction_missing": reconstruction["missingTokens"],
@@ -733,6 +770,16 @@ class SleepConsolidation(StateValuesStore):
                     mem.neuser_id = isolation_context.neuser_id
                     mem.user_id = isolation_context.user_id
                 merged_memories.append(mem)
+                continue
+
+            # V7：语义合并被 reconstruction 门拒绝——整簇原样保留，不产出合并行。
+            if merge_result.blocked:
+                for mem in cluster:
+                    if isolation_context is not None:
+                        mem.agent_id = isolation_context.agent_id
+                        mem.neuser_id = isolation_context.neuser_id
+                        mem.user_id = isolation_context.user_id
+                    merged_memories.append(mem)
                 continue
 
             # 创建合并后的记忆记录
