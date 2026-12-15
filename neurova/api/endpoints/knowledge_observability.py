@@ -68,6 +68,27 @@ def _cqRowsForReadout(*, with_accuracy: Any = False, agent_id: Any = "default",
     return cqTraceRowsWithAccuracy(store, engine, agentId=agent, tenantId=tenant)
 
 
+@router.get("/ontology/inference-ledger")
+async def getInferenceLedger(
+    current_user: Dict[str, Any] = Depends(get_current_user_or_service),
+    agent_id: str = Query("default"),
+    limit: int = Query(50, ge=1, le=200),
+):
+    """U6/MIE 推理账本只读面（admin）：报告可回放/审计。"""
+    _requireAdmin(current_user)
+    from neurova.knowledge.ontology.inference_ledger import InferenceLedger
+    import neurova.knowledge.foundation as foundation
+
+    store = foundation.get_knowledge_fact_store()
+    agent = agent_id if isinstance(agent_id, str) else "default"
+    rows = InferenceLedger(store).list(
+        tenantId=resolve_tenant(current_user),
+        agentId=agent,
+        limit=int(limit) if isinstance(limit, int) else 50,
+    )
+    return {"code": 0, "message": "success", "data": {"items": rows}}
+
+
 @router.get("/ontology/cq-matrix/simulated")
 def getSimulatedCqMatrix(
     current_user: Dict[str, Any] = Depends(get_current_user_or_service),

@@ -71,3 +71,21 @@ def testListFiltersByTenantAndAgent(kb):
 
     assert len(rows) == 1
     assert rows[0]["goal"] == {"subject": "A"}
+
+
+def testAdminEndpointReturnsLedgerRows(kb, monkeypatch):
+    import asyncio
+    import neurova.knowledge.foundation as foundation
+    from neurova.api.endpoints.knowledge_observability import getInferenceLedger
+
+    InferenceLedger(kb).recordReport(
+        agentId="default", tenantId="default", operator="deduce",
+        goal={"subject": "A"}, result={"reconstructed": True},
+    )
+    monkeypatch.setattr(foundation, "get_knowledge_fact_store", lambda: kb)
+
+    result = asyncio.run(getInferenceLedger(
+        {"role": "admin", "tenant_id": "default"}, "default", 50))
+
+    assert len(result["data"]["items"]) == 1
+    assert result["data"]["items"][0]["operator"] == "deduce"
