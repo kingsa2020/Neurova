@@ -165,6 +165,55 @@ def testInsufficientHistoryFallsBackToLegacy(store):
     assert store.fact(newer)["status"] == "active"
 
 
+def testNearTieTemporalPrefersLowestLatency():
+    from neurova.knowledge.foundation.source_profile import selectSourcePolicy
+
+    verdict = selectSourcePolicy(
+        ["slow", "fast"],
+        {
+            "slow": SourceProfile(sourceType="crm", trust=0.51, latency=2.5),
+            "fast": SourceProfile(sourceType="erp", trust=0.50, latency=0.2),
+        },
+        conflictKind="temporal",
+    )
+
+    assert verdict["policy"] == "source_latency"
+    assert verdict["winner"] == "fast"
+    assert "latency" in verdict["basis"]
+
+
+def testNearTieValuePrefersFinestKnownGranularity():
+    from neurova.knowledge.foundation.source_profile import selectSourcePolicy
+
+    verdict = selectSourcePolicy(
+        ["daily", "realtime"],
+        {
+            "daily": SourceProfile(sourceType="crm", trust=0.51, granularity="daily"),
+            "realtime": SourceProfile(sourceType="erp", trust=0.50, granularity="realtime"),
+        },
+        conflictKind="value",
+    )
+
+    assert verdict["policy"] == "source_granularity"
+    assert verdict["winner"] == "realtime"
+
+
+def testNearTieUnknownMetricsStillManual():
+    from neurova.knowledge.foundation.source_profile import selectSourcePolicy
+
+    verdict = selectSourcePolicy(
+        ["a", "b"],
+        {
+            "a": SourceProfile(sourceType="crm", trust=0.51, granularity="custom"),
+            "b": SourceProfile(sourceType="erp", trust=0.50, granularity="custom2"),
+        },
+        conflictKind="value",
+    )
+
+    assert verdict["policy"] == "manual"
+    assert verdict["winner"] is None
+
+
 def testNoProfilesKeepsLegacyRecencyBehavior(store):
     older, newer = _facts(store)
     judge = KnowledgeConflictJudge(store)

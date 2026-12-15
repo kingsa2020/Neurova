@@ -71,11 +71,25 @@ def inferTrustBySource(
     return inferred
 
 
+#: 粒度由粗到细的**显式闭集**；未登记字符串不参与自动裁决（不猜）。
+GRANULARITY_RANK = {
+    "batch": 1, "daily": 2, "hourly": 3, "event": 4, "realtime": 5,
+}
+
+
 def selectSourcePolicy(
     memberIds: Sequence[str],
     profiles: Optional[Mapping[str, SourceProfile]],
+    *,
+    conflictKind: str = "",
 ) -> Optional[Dict[str, Any]]:
-    """按显式源信任选 winner；缺画像/近平局返回 manual（winner=None）。"""
+    """按显式源信任选 winner；近平局按冲突类型看 latency/granularity。
+
+    - 信任差 ≥ MIN_TRUST_MARGIN：source_trust；
+    - `temporal` 近平局：唯一最低 latency 胜（更接近事件时刻）；
+    - `value` 近平局：粒度闭集内唯一最细者胜（realtime > event > hourly > daily > batch）；
+    - 其余/不唯一/无字段：manual，不猜。
+    """
     if not profiles or not memberIds:
         return None
     entries = []
@@ -91,12 +105,49 @@ def selectSourcePolicy(
     runnerUpId, runnerUp = ordered[1]
     margin = float(winner.trust) - float(runnerUp.trust)
     if margin < MIN_TRUST_MARGIN:
+        if str(conflictKind or "").lower() == "temporal":
+            latencies = [(factId, float(profile.latency))
+                         for factId, profile in entries]
+            bestLatency = min(value for _, value in latencies)
+            fastest = [factId for factId, value in latencies
+                       if value == bestLatency]
+            if bestLatency > 0 and len(fastest) == 1:
+                return {
+                    "policy": "source_latency",
+                    "winner": fastest[0],
+                    "basis": (
+                        "temporal 近平局按最低 latency：%s=%.3f（其余 %s）"
+                        % (fastest[0], bestLatency,
+                           ", ".join("%s=%s" % item for item in latencies))
+                    ),
+                }
+        if str(conflictKind or "").lower() == "value":
+            ranked = [(factId, GRANULARITY_RANK.get(
+                str(profile.granularity or "").strip().lower(), 0))
+                for factId, profile in entries]
+            bestRank = max(rank for _, rank in ranked)
+            finest = [factId for factId, rank in ranked if rank == bestRank]
+            if bestRank > 0 and len(finest) == 1:
+                return {
+                    "policy": "source_granularity",
+                    "winner": finest[0],
+                    "basis": (
+                        "value 近平局按最细粒度：%s=%s（闭集 %s）"
+                        % (finest[0],
+                           next(profile.granularity for factId, profile in entries
+                                if factId == finest[0]),
+                           "/".join(sorted(GRANULARITY_RANK,
+                                           key=GRANULARITY_RANK.get)))
+                    ),
+                }
         return {
             "policy": "manual",
             "winner": None,
             "basis": (
-                "源信任差不足（%.2f vs %.2f，margin %.2f < %.2f），留人工"
-                % (winner.trust, runnerUp.trust, margin, MIN_TRUST_MARGIN)
+                "源信任差不足（%.2f vs %.2f，margin %.2f < %.2f），"
+                "conflictKind=%s 无可判定 latency/granularity 优势，留人工"
+                % (winner.trust, runnerUp.trust, margin, MIN_TRUST_MARGIN,
+                   conflictKind or "unspecified")
             ),
         }
     return {

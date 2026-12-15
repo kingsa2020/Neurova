@@ -190,6 +190,7 @@ class KnowledgeConflictJudge:
             sourceVerdict = selectSourcePolicy(
                 [str(member.get("fact_id") or "") for member in members],
                 profiles,
+                conflictKind=conflictKind,
             )
             if sourceVerdict is not None:
                 return sourceVerdict
