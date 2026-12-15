@@ -945,12 +945,24 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
 - V9 完成（31e51a391）：M4 路线拍定 (a) 温度方差；`getMergeReviewQueue`
   按 `merge_stats.temperatureVar` 降序排序，方差高的合并产物先复核；
   仍只复核不自动归档。GP `returnVar` 不接衰减方差（无训练目标，避免双轨）。
-- V14 完成（待提交）：`InferenceLedger.replayCounterfact` 按当前事实重算
+- V14 完成（7e93c0398）：`InferenceLedger.replayCounterfact` 按当前事实重算
   反事实报告的必要前提，报 stable/drifted/skipped 与漂移原因；
   admin `POST /ontology/inference-ledger/replay` 可回放并可选按 goal
   提交人工标注算 P/R/F1。只读、不追加报告；聊天主链明确不接（离线 shadow）。
 - 其余 V1/V4/V6/V7/V15/V16 仍按原表待做；
   V1/V3/V4/V15/V16 明确依赖数据/模型/执行器，不是代码可独闭。
+
+**剩余卡阻断面与拍板影响（2026-12-15）**：
+
+| 卡 | 阻断点 | 选项 A（做） | 选项 B（不做/等） | 推荐 |
+|---|---|---|---|---|
+| V1 CQ-GOLD | 生产 20/25 无域内 gold | 人工/业务导出补 expected；先补 5 条高风险，影响 `cq_accuracy` 域数据与生产读数，不可逆成本是标注工时 | 保持 5 条 measured + 模拟域 25 条回归 | A 分批，先 5 条 |
+| V3 M1-OBS | 真实观察需 3 批/≥14 天流量；S3 首版明确不启用 | 等真实流量积累，零额外代码 | 启用 S3 需先定义租户风险分级与最小 30 查询，影响 `recall_coordinate`/观察账本，回滚路径需另建 | B |
+| V4 EVAL-HELDOUT | held-out ≥100/每类 ≥20 未标注 | 新标注独立集并切分，成本高、不可逆点低 | 先把现有 23/22/22/22 扩到 40/类再切分 | B 先行，A 视预算 |
+| V6 PHL-P3/P4 | V5 intent 头无结构化数据源、真实观察为 0 | 先做只覆盖 tool/sideEffect 的 SurpriseRouter，增量小但可测；P4 仍不启 | 等 intent 数据与真实观察后再做 P3/P4 | B（避免给无数据头硬编码分类） |
+| V7 M2-GATE | 现行准入是近等价/子串，语义合并不存在，门不会触发 | 先定义语义合并策略再落门，影响 `sleep.py`/`reconstruction_probe.py` | 维持审计只读，等策略拍板 | B |
+| V15 O2-DEPGRAPH | `dependency_graph` 是 schema/intention 节点，无实体-主体映射模型 | 建映射表并迁移+消费方，影响 `dependency_graph.py`/`source_entity_adapter.py` | 维持已写边界，不私加 `subject_key` | B |
+| V16 MM-EXEC | 无多模态执行器与 fixture/预算 | 接 CUA/ASR 执行器并注册题，成本高 | 保持 `wired=false`、分数如实 0 | B |
 
 ---
 
