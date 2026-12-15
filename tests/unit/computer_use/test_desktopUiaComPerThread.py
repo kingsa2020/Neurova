@@ -50,6 +50,7 @@ def test_uiaListWindowsWorksInWorkerThreadAfterComtypesLoadedOnMain():
         text=True,
         encoding="utf-8",
         errors="replace",
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
         timeout=90,
     )
     assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"

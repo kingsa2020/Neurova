@@ -511,6 +511,15 @@ def _isLiveClockArith(node: ast.AST, tree: ast.AST) -> bool:
 #: 台账为空是默认政策（此处不允许留墙钟）；确需留墙钟的命中点必须逐条写明理由，
 #: 且**同一契约的结构面必须另有用例钉住**——只留比值等于把契约交给机器速度。
 WALLCLOCK_LEDGER: Dict[str, Tuple[int, str]] = {
+    "tests/unit/knowledge/test_ontologyValidateEndpoint.py"
+    "::test_tenCandidates_smokeWithin50ms": (
+        1,
+        "性能冒烟（升级计划 §5 B2）：10 条候选的纯本地 SQLite 读写，50ms 是宽松的"
+        "冒烟上限而非契约阈值（单条 insert+select 的量级远低于此），命中的是同机同库"
+        "的一次真实调用，不跨机器比较；契约的结构面由同一用例的"
+        "`summary.total == 10` 与逐候选 verdict 字段断言钉住。放宽阈值也不改变结论，"
+        "因为目的只是拦住「schema 变更把本地读变成全表扫描」这类数量级退化。",
+    ),
     "tests/unit/context/test_ledger_write_batching.py"
     "::test_batch_round_is_far_below_per_row_shape": (
         1,
@@ -700,11 +709,12 @@ OUTSIDE_SUBSET_LEDGER: Dict[str, int] = {
     # 墙钟只兜"数量级退化"。改造它属于性能基准口径的另一票。
     #
     # 后者是 dry-run 出口的**冒烟预算**（10 条候选 < 50ms）。这一处确实是
-    # 「判据与机器速度捆绑」的形态，但它今天不进 CI 子集、也不在本单的
-    # 阻塞面上；把它改成结构不变量要动 B2 端点的可观测口径（得分段读数），
-    # 与「CI 转绿」不是同一件事，故本轮只登记、不擅改。
+    # 「判据与机器速度捆绑」的形态，此前不在 CI 子集内、只登记不擅改；
+    # 2026-12-15 起该文件已进受保护子集（分片实跑），故本条从**子集外**
+    # 台账销账，改由上方 WALLCLOCK_LEDGER 按逐条结论登记（同一份理由）。
+    # 把它改成结构不变量仍要动 B2 端点的可观测口径（得分段读数），
+    # 与「CI 转绿」不是同一件事。
     "tests/performance/knowledge/test_admissionThroughput.py": 1,
-    "tests/unit/knowledge/test_ontologyValidateEndpoint.py": 1,
     # ── 以下 4 处为 2026-11-20 分布比对待处理，全部由既有批次带进（此前未登记，
     # 属"新增了却没人登记"的漏账）。均不在受保护子集、不阻塞 CI；按教义第 5 条
     # 如实登记，逐条写明形态与为何本轮不动。

@@ -13,9 +13,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+# 以文件路径执行时（`python scripts/benchmark_multihop.py`）没有仓库根在 sys.path，
+# `from neurova...` 会 ModuleNotFoundError；放在所有 neurova 导入之前。
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 
 def _loadDataset(args: argparse.Namespace) -> Dict[str, Any]:

@@ -47,6 +47,13 @@ CLOCK_PATTERNS = {
 #: 逐条结论台账：键 = 受保护子集相对路径，值 = (用到的时钟, 结论)。
 #: 结论文本必须点名"这份文件量什么、为什么这个口径"。
 CLOCK_LEDGER: Dict[str, tuple] = {
+    "tests/unit/knowledge/test_ontologyValidateEndpoint.py": (
+        ("wallClock",),
+        "性能冒烟（升级计划 §5 B2）：`perf_counter` 量 10 条候选的本地 SQLite 读写总耗时，"
+        "量的是墙钟（用户视角的端点响应路径），但只作 50ms 宽松冒烟上限、不编码契约；"
+        "结构面由同用例的 total==10 与逐候选 verdict 断言钉住。与 WALLCLOCK_LEDGER "
+        "同一份结论。",
+    ),
     "tests/unit/api/test_consoleTurnOutlivesItsResponse.py": (
         ("wallClock",),
         "轮询护栏：等的是「后端那一轮在连接断开/回执返回之后仍要跑完」这件状态迁移，"

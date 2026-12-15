@@ -18,6 +18,14 @@ import asyncio
 import json
 import sys
 from pathlib import Path
+
+# 本脚本全程往终端念中文（扫描/审批读数）。Windows 默认 cp936 控制台上不钉这两行，
+# 任何一句 print 都会抛 UnicodeEncodeError 把退出码变 1——报错指向编码而非被诊断的
+# 行为。钉 stdout 是**进程所有者**的责任（被 import 的模块不自己钉）。
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 from typing import Any, Dict, List, Optional
 
 # 直接 `python scripts/...` 执行时脚本目录在 sys.path，仓库根不在——补一次。
