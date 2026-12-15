@@ -457,7 +457,8 @@ def cqTraceRowsWithAccuracy(
     reports = {
         item["cqId"]: item
         for item in evaluateCqAccuracy(
-            store, engine, agentId=agentId, predicate=resolved, asOfs=asOfs
+            store, engine, agentId=agentId, tenantId=tenantId,
+            predicate=resolved, asOfs=asOfs
         )
     }
     rows = cqTraceRows()

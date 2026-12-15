@@ -44,7 +44,8 @@ async def getDefaultOffReadings(
     return {"code": 0, "message": "success", "data": {"items": defaultOffReadings()}}
 
 
-def _cqRowsForReadout(*, with_accuracy: Any = False, agent_id: Any = "default"):
+def _cqRowsForReadout(*, with_accuracy: Any = False, agent_id: Any = "default",
+                      tenant_id: Any = "default"):
     """CQ 名册；`with_accuracy=true` 时合并规则可推导 CQ 的自动 oracle 读数。
 
     FastAPI 直接调用（测试）时 query 默认值是 `Query` 对象，不是 bool——
@@ -63,7 +64,8 @@ def _cqRowsForReadout(*, with_accuracy: Any = False, agent_id: Any = "default"):
     store = get_knowledge_fact_store()
     engine = ForwardChainingEngine(store)
     agent = agent_id if isinstance(agent_id, str) else "default"
-    return cqTraceRowsWithAccuracy(store, engine, agentId=agent)
+    tenant = tenant_id if isinstance(tenant_id, str) else "default"
+    return cqTraceRowsWithAccuracy(store, engine, agentId=agent, tenantId=tenant)
 
 
 @router.get("/ontology/cq-matrix")
@@ -80,12 +82,13 @@ async def getCqMatrix(
     `with_accuracy=true` 时对规则可推导子集跑独立 oracle；默认关，避免每次
     页面加载都读全局事实库。
     """
+    tenant = str((current_user or {}).get("tenant_id") or "default")
     return {
         "code": 0,
         "message": "success",
         "data": {
             "items": _cqRowsForReadout(
-                with_accuracy=with_accuracy, agent_id=agent_id
+                with_accuracy=with_accuracy, agent_id=agent_id, tenant_id=tenant
             )
         },
     }

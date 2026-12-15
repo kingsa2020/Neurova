@@ -58,11 +58,30 @@ def testTransitiveClosureMatchesIndependentOracle(kb):
     assert cq03["accuracy"] == 1.0
 
 
+def testTenantIsolationKeepsCqOraclesInTheirTenant(tmp_path):
+    """CQ oracle 必须按租户取数；他租户事实不得把本租户从 unevidenced 抬成 measured。"""
+    store = KnowledgeFactStore(str(tmp_path / "cq_tenant.db"))
+    engine = ForwardChainingEngine(store, gateFactory=productionAdmissionGate)
+    keyA = store.upsertSubject("default", "A", tenantId="t1")
+    store.upsertFact("default", keyA, "p", "B", "A p B", tenantId="t1")
+    keyB = store.upsertSubject("default", "B", tenantId="t1")
+    store.upsertFact("default", keyB, "p", "C", "B p C", tenantId="t1")
+
+    t1 = next(item for item in evaluateCqAccuracy(
+        store, engine, tenantId="t1", predicate="p") if item["cqId"] == "CQ-03")
+    t2 = next(item for item in evaluateCqAccuracy(
+        store, engine, tenantId="t2", predicate="p") if item["cqId"] == "CQ-03")
+
+    assert t1["accuracyState"] == "measured"
+    assert t2["accuracyState"] == "unevidenced", "t2 没有事实，不得读 t1 的闭包"
+    store.close()
+
+
 def testEngineMismatchDropsAccuracy(kb, monkeypatch):
     store, engine = kb
     monkeypatch.setattr(
         engine, "transitiveClosure",
-        lambda agentId, predicate: [("broken", "answer")],
+        lambda agentId, predicate, **kwargs: [("broken", "answer")],
     )
 
     reports = evaluateCqAccuracy(store, engine)

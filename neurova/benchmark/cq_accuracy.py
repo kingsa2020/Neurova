@@ -11,29 +11,32 @@ import json
 from collections import defaultdict
 from typing import Any, Dict, List, Sequence, Set
 
+from neurova.core.tenant_scope import tenant_sql_where
 from neurova.knowledge.foundation.knowledge_facts import KnowledgeFactStore
 
 
 def _activeFacts(
-    store: Any, agentId: str, predicate: str
+    store: Any, agentId: str, predicate: str, tenantId: str = "default"
 ) -> List[Dict[str, Any]]:
     currentClause, currentParams = KnowledgeFactStore.currentFactWhere("f")
+    tenantClause, tenantParams = tenant_sql_where(tenantId, alias="f")
     sql = (
         "SELECT f.fact_id, f.subject_key, f.object_term FROM knowledge_facts f"
         " WHERE f.agent_id = ? AND f.predicate_term_id = ?"
         " AND " + currentClause + " AND f.record_kind = 'triple'"
+        " AND " + tenantClause
     )
     return store.queryReadOnly(
-        sql, (agentId, predicate, *currentParams)
+        sql, (agentId, predicate, *currentParams, *tenantParams)
     )
 
 
-def _labelToKey(store: Any, agentId: str) -> Dict[str, str]:
+def _labelToKey(store: Any, agentId: str, tenantId: str = "default") -> Dict[str, str]:
     rows = store.queryReadOnly(
         "SELECT subject_key, normalized_label FROM knowledge_subjects"
-        " WHERE agent_id = ? AND status = 'active'"
+        " WHERE agent_id = ? AND tenant_id = ? AND status = 'active'"
         " AND (merged_into IS NULL OR merged_into = '')",
-        (agentId,),
+        (agentId, str(tenantId or "default")),
     )
     return {str(row["normalized_label"]): str(row["subject_key"]) for row in rows}
 
@@ -65,24 +68,27 @@ def _naiveClosure(
 
 
 def _engineClosure(
-    engine: Any, agentId: str, predicate: str
+    engine: Any, agentId: str, predicate: str, tenantId: str = "default"
 ) -> Dict[str, Set[str]]:
     closure: Dict[str, Set[str]] = defaultdict(set)
-    for subjectKey, obj in engine.transitiveClosure(agentId, predicate):
+    for subjectKey, obj in engine.transitiveClosure(
+        agentId, predicate, tenantId=tenantId
+    ):
         closure[str(subjectKey)].add(str(obj))
     return closure
 
 
 def _directRelations(
-    store: Any, agentId: str
+    store: Any, agentId: str, tenantId: str = "default"
 ) -> Dict[str, Dict[str, Set[str]]]:
     """裸 active 事实的直接关系：subject → object → 谓词集合（排除推导行）。"""
     currentClause, currentParams = KnowledgeFactStore.currentFactWhere("f")
+    tenantClause, tenantParams = tenant_sql_where(tenantId, alias="f")
     rows = store.queryReadOnly(
         "SELECT f.subject_key, f.predicate_term_id, f.object_term, f.qualifier_json"
         " FROM knowledge_facts f WHERE f.agent_id = ? AND " + currentClause +
-        " AND f.record_kind = 'triple'",
-        (agentId, *currentParams),
+        " AND f.record_kind = 'triple' AND " + tenantClause,
+        (agentId, *currentParams, *tenantParams),
     )
     relations: Dict[str, Dict[str, Set[str]]] = defaultdict(lambda: defaultdict(set))
     for row in rows:
@@ -96,11 +102,14 @@ def _directRelations(
 
 
 def _factsForSubjectRelations(
-    store: Any, subjectKeys: Set[str]
+    store: Any, subjectKeys: Set[str], tenantId: str = "default"
 ) -> Dict[str, Dict[str, Set[str]]]:
     relations: Dict[str, Dict[str, Set[str]]] = defaultdict(lambda: defaultdict(set))
+    tenant = str(tenantId or "default")
     for subjectKey in subjectKeys:
         for row in store.factsForSubject(subjectKey):
+            if str(row.get("tenant_id") or "default") != tenant:
+                continue
             # factsForSubject 会带叙述记录；CQ-02 问的是三元关系，
             # 与 _directRelations 的 record_kind='triple' 同口径（否则
             # 生产库里 active narrative 行会把正确关系判成不一致）。
@@ -115,9 +124,9 @@ def _factsForSubjectRelations(
     return relations
 
 
-def _cq02Report(store: Any, agentId: str) -> Dict[str, Any]:
-    expected = _directRelations(store, agentId)
-    actual = _factsForSubjectRelations(store, set(expected))
+def _cq02Report(store: Any, agentId: str, tenantId: str = "default") -> Dict[str, Any]:
+    expected = _directRelations(store, agentId, tenantId)
+    actual = _factsForSubjectRelations(store, set(expected), tenantId)
     pairs = {
         (subjectKey, obj)
         for subjectKey, objects in expected.items()
@@ -145,9 +154,9 @@ def _cq02Report(store: Any, agentId: str) -> Dict[str, Any]:
     }
 
 
-def _relayRules(engine: Any) -> List[Dict[str, Any]]:
+def _relayRules(engine: Any, tenantId: str = "default") -> List[Dict[str, Any]]:
     rules = []
-    for rule in engine.rules() or []:
+    for rule in engine.rules(tenantId=tenantId) or []:
         body = list(rule.get("body") or [])
         if len(body) != 2:
             continue
@@ -162,20 +171,22 @@ def _relayRules(engine: Any) -> List[Dict[str, Any]]:
     return rules
 
 
-def _cq05Report(store: Any, engine: Any, agentId: str) -> Dict[str, Any]:
+def _cq05Report(
+    store: Any, engine: Any, agentId: str, tenantId: str = "default"
+) -> Dict[str, Any]:
     """relay 规则体独立推导期望前提，对拍 derivation ledger 的实际前提集。"""
-    rules = _relayRules(engine)
+    rules = _relayRules(engine, tenantId=tenantId)
     if not rules:
         return {
             "cqId": "CQ-05", "caseCount": 0, "exactRecall": None,
             "accuracy": None, "accuracyState": "unevidenced",
         }
-    labelToKey = _labelToKey(store, agentId)
+    labelToKey = _labelToKey(store, agentId, tenantId)
     cache: Dict[str, List[Dict[str, Any]]] = {}
 
     def _facts(predicate: str) -> List[Dict[str, Any]]:
         if predicate not in cache:
-            cache[predicate] = _activeFacts(store, agentId, predicate)
+            cache[predicate] = _activeFacts(store, agentId, predicate, tenantId)
         return cache[predicate]
 
     rulesByHead: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
@@ -245,13 +256,14 @@ def _cq05Report(store: Any, engine: Any, agentId: str) -> Dict[str, Any]:
 
 
 def _cq10Report(
-    store: Any, agentId: str, asOfs: Sequence[str]
+    store: Any, agentId: str, asOfs: Sequence[str], tenantId: str = "default"
 ) -> Dict[str, Any]:
     """双时态：裸 valid_from/valid_until 过滤 vs `factsBitemporal` 读面。"""
     rows = store.queryReadOnly(
         "SELECT fact_id, valid_from, valid_until, recorded_at, status"
-        " FROM knowledge_facts WHERE agent_id = ? AND record_kind = 'triple'",
-        (agentId,),
+        " FROM knowledge_facts WHERE agent_id = ? AND tenant_id = ?"
+        " AND record_kind = 'triple'",
+        (agentId, str(tenantId or "default")),
     )
     windowed = [
         row for row in rows
@@ -264,8 +276,9 @@ def _cq10Report(
             "SELECT fact_id, COALESCE(NULLIF(state_plan_activated_at, ''),"
             " recorded_at) AS txn, retracted_at,"
             " COALESCE(state_plan_status, '') AS plan"
-            " FROM knowledge_facts WHERE agent_id = ? AND record_kind = 'triple'",
-            (agentId,),
+            " FROM knowledge_facts WHERE agent_id = ? AND tenant_id = ?"
+            " AND record_kind = 'triple'",
+            (agentId, str(tenantId or "default")),
         )
         txnRows = [
             row for row in txnRows
@@ -295,7 +308,8 @@ def _cq10Report(
             }
             actual = {
                 str(row["fact_id"])
-                for row in store.factsBitemporal(agentId, knownAt=boundary)
+                for row in store.factsBitemporal(
+                    agentId, tenantId=str(tenantId or "default"), knownAt=boundary)
             }
             cases.append(expected == actual)
         accuracy = round(sum(1 for exact in cases if exact) / len(cases), 4)
@@ -334,22 +348,27 @@ def _cq10Report(
 
 
 def _activeSubjectKeysForObject(
-    store: Any, agentId: str, predicate: str, objectConst: str
+    store: Any, agentId: str, predicate: str, objectConst: str,
+    tenantId: str = "default",
 ) -> Set[str]:
     currentClause, currentParams = KnowledgeFactStore.currentFactWhere("f")
+    tenantClause, tenantParams = tenant_sql_where(tenantId, alias="f")
     rows = store.queryReadOnly(
         "SELECT f.subject_key FROM knowledge_facts f"
         " WHERE f.agent_id = ? AND f.predicate_term_id = ? AND f.object_term = ?"
-        " AND " + currentClause + " AND f.record_kind = 'triple'",
-        (agentId, predicate, objectConst, *currentParams),
+        " AND " + currentClause + " AND f.record_kind = 'triple'"
+        " AND " + tenantClause,
+        (agentId, predicate, objectConst, *currentParams, *tenantParams),
     )
     return {str(row["subject_key"]) for row in rows}
 
 
-def _cq01Report(store: Any, engine: Any, agentId: str) -> Dict[str, Any]:
+def _cq01Report(
+    store: Any, engine: Any, agentId: str, tenantId: str = "default"
+) -> Dict[str, Any]:
     """条件类推导：独立求 body 原子主体交集，对拍实际派生实例。"""
     rules = [
-        rule for rule in (engine.rules() or [])
+        rule for rule in (engine.rules(tenantId=tenantId) or [])
         if str(rule.get("head_object_const") or "")
     ]
     if not rules:
@@ -374,7 +393,7 @@ def _cq01Report(store: Any, engine: Any, agentId: str) -> Dict[str, Any]:
                 valid = False
                 break
             subjects = _activeSubjectKeysForObject(
-                store, agentId, predicate, objectConst
+                store, agentId, predicate, objectConst, tenantId
             )
             expected = subjects if expected is None else (expected & subjects)
         if not valid or expected is None:
@@ -382,12 +401,13 @@ def _cq01Report(store: Any, engine: Any, agentId: str) -> Dict[str, Any]:
         headObject = str(rule.get("head_object_const") or "")
         headPredicate = str(rule.get("head_predicate") or "")
         currentClause, currentParams = KnowledgeFactStore.currentFactWhere("f")
+        tenantClause, tenantParams = tenant_sql_where(tenantId, alias="f")
         rows = store.queryReadOnly(
             "SELECT f.subject_key, f.qualifier_json FROM knowledge_facts f"
             " WHERE f.agent_id = ? AND f.predicate_term_id = ?"
             " AND f.object_term = ? AND " + currentClause
-            + " AND f.record_kind = 'triple'",
-            (agentId, headPredicate, headObject, *currentParams),
+            + " AND f.record_kind = 'triple' AND " + tenantClause,
+            (agentId, headPredicate, headObject, *currentParams, *tenantParams),
         )
         actual = set()
         for row in rows:
@@ -455,13 +475,14 @@ def resolveTransitivePredicate(
     if not candidates:
         return "p"
     currentClause, currentParams = KnowledgeFactStore.currentFactWhere("f")
+    tenantClause, tenantParams = tenant_sql_where(tenantId, alias="f")
     best = ("p", -1)
     for predicate in candidates:
         countRow = store.queryReadOnly(
             "SELECT COUNT(*) AS n FROM knowledge_facts f"
             " WHERE f.agent_id = ? AND f.predicate_term_id = ? AND "
-            + currentClause + " AND f.record_kind = 'triple'",
-            (str(agentId), predicate, *currentParams),
+            + currentClause + " AND f.record_kind = 'triple' AND " + tenantClause,
+            (str(agentId), predicate, *currentParams, *tenantParams),
         )
         count = int(countRow[0]["n"]) if countRow else 0
         if count > best[1]:
@@ -474,15 +495,16 @@ def evaluateCqAccuracy(
     engine: Any,
     *,
     agentId: str = "default",
+    tenantId: str = "default",
     predicate: str = "p",
     asOfs: Sequence[str] = (),
 ) -> List[Dict[str, Any]]:
     """跑规则可推导 CQ 子集，返回逐 CQ 的 accuracy 读数。"""
     expected = _naiveClosure(
-        _activeFacts(store, agentId, predicate),
-        _labelToKey(store, agentId),
+        _activeFacts(store, agentId, predicate, tenantId),
+        _labelToKey(store, agentId, tenantId),
     )
-    actual = _engineClosure(engine, agentId, predicate)
+    actual = _engineClosure(engine, agentId, predicate, tenantId)
     subjects = set(expected) | set(actual)
     if not subjects:
         return [
@@ -493,10 +515,10 @@ def evaluateCqAccuracy(
                 "accuracy": None,
                 "accuracyState": "unevidenced",
             },
-            _cq02Report(store, agentId),
-            _cq05Report(store, engine, agentId),
-            _cq10Report(store, agentId, asOfs),
-            _cq01Report(store, engine, agentId),
+            _cq02Report(store, agentId, tenantId),
+            _cq05Report(store, engine, agentId, tenantId),
+            _cq10Report(store, agentId, asOfs, tenantId),
+            _cq01Report(store, engine, agentId, tenantId),
         ]
     exact = sum(
         1 for subjectKey in subjects
@@ -511,8 +533,8 @@ def evaluateCqAccuracy(
             "accuracy": accuracy,
             "accuracyState": "measured",
         },
-        _cq02Report(store, agentId),
-        _cq05Report(store, engine, agentId),
-        _cq10Report(store, agentId, asOfs),
-        _cq01Report(store, engine, agentId),
+        _cq02Report(store, agentId, tenantId),
+        _cq05Report(store, engine, agentId, tenantId),
+        _cq10Report(store, agentId, asOfs, tenantId),
+        _cq01Report(store, engine, agentId, tenantId),
     ]

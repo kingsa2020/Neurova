@@ -1213,7 +1213,8 @@ class ForwardChainingEngine:
         ledger.recordFire(rule, [factId])
         return factId
 
-    def transitiveClosure(self, agentId: str, predicate: str) -> List[Tuple[str, str]]:
+    def transitiveClosure(self, agentId: str, predicate: str,
+                          tenantId: str = "default") -> List[Tuple[str, str]]:
         """传递闭包交给递归 CTE：一次查询算完，不在 Python 里迭代到不动点。
 
         链的接法与 `_fireRule` 一致——上一跳的客体按规范标签找到下一跳的主体；
@@ -1222,6 +1223,8 @@ class ForwardChainingEngine:
         """
         rootClause, rootParams = KnowledgeFactStore.currentFactWhere()
         stepClause, stepParams = KnowledgeFactStore.currentFactWhere("f", now=rootParams[0])
+        tenantClause, tenantParams = tenant_sql_where(tenantId)
+        stepTenantClause, stepTenantParams = tenant_sql_where(tenantId, alias="f")
         sql = (
             "WITH RECURSIVE closure(agent_id, subject_key, object_term, path) AS ("
             "  SELECT agent_id, subject_key, object_term,"
@@ -1229,6 +1232,7 @@ class ForwardChainingEngine:
             "  FROM knowledge_facts"
             "  WHERE agent_id = ? AND predicate_term_id = ?"
             "    AND " + rootClause + " AND record_kind = 'triple'"
+            "    AND " + tenantClause +
             "  UNION"
             "  SELECT c.agent_id, c.subject_key, f.object_term,"
             "         c.path || f.object_term || '|'"
@@ -1238,6 +1242,7 @@ class ForwardChainingEngine:
             "  JOIN knowledge_facts f ON f.subject_key = s2.subject_key"
             "    AND f.agent_id = c.agent_id AND f.predicate_term_id = ?"
             "    AND " + stepClause + " AND f.record_kind = 'triple'"
+            "    AND " + stepTenantClause +
             "    AND instr(c.path, '|' || f.object_term || '|') = 0"
             ") SELECT c.subject_key, c.object_term FROM closure c"
             " LEFT JOIN knowledge_subjects s3 ON s3.agent_id = c.agent_id"
@@ -1248,7 +1253,8 @@ class ForwardChainingEngine:
         )
         with self._store._lock:
             rows = self._store._conn.execute(
-                sql, (agentId, predicate, *rootParams, predicate, *stepParams)).fetchall()
+                sql, (agentId, predicate, *rootParams, *tenantParams,
+                      predicate, *stepParams, *stepTenantParams)).fetchall()
         # B8：传递闭包上限——超限显式报错，不静默截断（截断的闭包是错的语义）。
         maxClosureRows = int(os.environ.get("NEUROVA_TRANSITIVE_CLOSURE_MAX", "200000") or 200000)
         if len(rows) > maxClosureRows:
