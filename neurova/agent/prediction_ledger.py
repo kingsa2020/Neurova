@@ -153,6 +153,38 @@ def predictMissingInfo(
     }
 
 
+def predictSideEffect(toolName: str, params: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    """工具副作用预测：只读 known capability，未知工具如实 unknown。
+
+    不从工具名猜“会不会写”；写作用域来自工具自身声明（capability.writeScopes）。
+    跨租户/网络/预算副作用没有 metadata，state 只到 read_only|write|unknown，
+    不把未知折成“无副作用”。
+    """
+    try:
+        from neurova.builtin_tools import get_builtin_tool_capability
+
+        capability = get_builtin_tool_capability(str(toolName or ""))
+    except Exception:  # noqa: BLE001 - capability 面故障按未知
+        capability = None
+    if capability is None:
+        return {
+            "head": "sideEffect",
+            "toolName": str(toolName or ""),
+            "state": "unknown",
+            "readOnly": None,
+            "writeScopes": [],
+            "confidence": "unevidenced",
+        }
+    return {
+        "head": "sideEffect",
+        "toolName": str(toolName or ""),
+        "state": "read_only" if capability.readOnly else "write",
+        "readOnly": bool(capability.readOnly),
+        "writeScopes": sorted(scope.value for scope in capability.writeScopes),
+        "confidence": "deterministic",
+    }
+
+
 def loadPredictionRows(path: Any) -> List[Dict[str, Any]]:
     target = Path(path)
     if not target.exists():
@@ -457,6 +489,7 @@ def beginToolPrediction(
         "toolOutcome": _toolOutcomeHead(toolName),
         "selfPerf": predictSelfPerf(_runHistory()),
         "missingInfo": predictMissingInfo(toolName, params),
+        "sideEffect": predictSideEffect(toolName, params),
     }
     try:
         recordToolPrediction(
