@@ -171,3 +171,27 @@ def testMergeReviewQueuePersistsInSleepLogFile(tmp_path):
 
     assert len(queue) == 1
     assert queue[0]["merge_id"] == engine.getMergeReviewQueue()[0]["merge_id"]
+
+
+def testMergeReviewQueueOrdersByTemperatureVariance():
+    # 复核队列的排序面消费方差：不确定度高的先看，而不是按入队先后。
+    engine = SleepConsolidation(memory_manager=None, archive_threshold=30.0)
+    engine.consolidate(
+        [
+            _record("a", SHORT, 0.0),
+            _record("b", LONG, 40.0),
+        ]
+    )
+    engine.consolidate(
+        [
+            _record("c", "归档任务失败后重跑", 0.0),
+            _record("d", "归档任务失败后重跑并补齐索引", 100.0),
+        ]
+    )
+
+    queue = engine.getMergeReviewQueue()
+
+    assert [entry["merge_stats"]["temperatureVar"] for entry in queue] == [
+        2500.0, 400.0,
+    ]
+

@@ -273,7 +273,9 @@ A 是结构简化，不是一次性切换。**编码顺序先红**：`test_recal
 （10/90 → 1600，≥400 标 review）。**消费点已接**：高方差合并进持久化
 `_merge_review_queue`（随睡眠日志落盘），pending 产物不自动归档、不参与下一轮
 聚类；`GET/POST /sleep/{agent_id}/merge-reviews` 可读可裁决（468edaef0/c5755b711）。
-GP `returnVar` 路线仍未接（按文档先走 ensemble 方差），排序面也未按方差重排。
+**路线拍定 (a)**：排序面按 `merge_stats.temperatureVar` 降序（同方差保持入队先后），
+高不确定的先复核；GP `returnVar` 不接 M4 衰减方差（没有该训练目标，避免双轨），
+仍只复核不自动归档。
 
 ### 3.6 M5 · 每源校准适配器（P2，视 M1 结果）
 
@@ -908,7 +910,7 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
 | **V6 PHL-P3/P4** | P3 | SurpriseRouter/DecisionPolicy/Replay/RSI/Learned Trace Predictor 均未落 | 预测误差能路由更新；关掉 predictor/gate 有反事实差异；P4 仅在 P0–P3 有信号后 | `agent/` 新模块、`decision_ledger` | 依赖 V5 + 真实观察 |
 | **V7 M2-GATE** | P2 | 合并审计写 `reconstruction_safe`，但没有阻断门 | 语义合并策略启用时，不可重建细节不得自动丢弃；当前近等价/子串准入下门不空转 | `sleep.py`、`reconstruction_probe.py` | 等合并策略允许语义合并 |
 | **V8 M3-MISS** | P2 | foresight hit 自动记录；miss 只测试调用，生产不降权/淘汰 | 后续回合/结果有 miss 自动路径；命中率只升不降的缺陷关闭 | `manager_ingest.py`、`association_cues.py` | 需“预测未命中”的可判定结果源 |
-| **V9 M4-GP** | P2 | 高方差复核队列已消费；GP `returnVar` 未接，排序不按方差 | 选定 GP 路线后训练/回放；高方差仍只复核不自动归档 | `cognitive_optimizer.py`、`gp_surrogate.py`、`sleep.py` | 先选 ensemble 方差或 GP，不双轨 |
+| **V9 M4-GP** | P2 | 高方差复核队列已消费；排序已按温度方差降序；GP `returnVar` 未选（走 ensemble 路线，不双轨） | 选定路线后消费不确定性；高方差仍只复核不自动归档 | `cognitive_optimizer.py`、`gp_surrogate.py`、`sleep.py` | 路线已拍定 (a)；GP 衰减方差无训练目标 |
 | **V10 O3-PROD** | P2 | `fact_outcome` 有 AUC/AP/ECE/复核候选，但无生产预测器/读面；特征缺来源种类 | 生产只读 AUC/ECE 读面；source 特征进模型；低接地进复核 | `fact_outcome.py`、`knowledge_observability.py` | 需标签/时间切分样本 |
 | **V11 O4-PROFILE** | P2 | 源策略只比 trust；latency/granularity/conflictKind 未参与；仅企业源有画像 | 冲突类型×源 profile 选策略；缺字段不自动裁决；trust 限幅 | `source_profile.py`、`conflict_judge.py`、企业 descriptor | 需定义画像字段语义 |
 | **V12 O5-CONSUME** | P2 | 2 个 approved 原型只写 `ontology_terms`，对主体/事实/规则零引用；码本未接记忆检索；候选生成已补 API（本轮） | 批准原型至少绑定一类消费（主体/关系/规则）；码本或标签有生产读方 | `prototype_queue.py`、`label_codebook.py`、检索面 | 引用面读数/码本 API 已补，落地语义仍需拍板 |
@@ -934,13 +936,16 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
 - V3 部分完成（90aff6558）：S2 增 `NEUROVA_RECALL_FUSION_V2_SCOPES`
   租户/agent 映射（tenant/tenant:agent/*:agent/*，非法回落全局），
   链级/并行/阴影三处按上下文圈域取模式；真实观察/S3 金丝雀仍未做。
-- V12 部分完成（待提交）：批准候选把 `termId` 回写队列；
+- V12 部分完成（4b2e0c048）：批准候选把 `termId` 回写队列；
   `approvedPrototypeUsage` 与 admin `GET /ontology/prototype-usage` 给出
   主体类型/谓词事实/客体事实/规则头四类引用计数；新增 admin
   `POST /ontology/label-codebook/run` 把标签码本→候选→队列接成一条命令。
   引用面仍是**读数**不是消费：approve 仍不自动绑定主体/关系/规则，
   码本仍未接记忆检索。
-- 其余 V1/V4/V6/V7/V9/V15/V16 仍按原表待做；
+- V9 完成（待提交）：M4 路线拍定 (a) 温度方差；`getMergeReviewQueue`
+  按 `merge_stats.temperatureVar` 降序排序，方差高的合并产物先复核；
+  仍只复核不自动归档。GP `returnVar` 不接衰减方差（无训练目标，避免双轨）。
+- 其余 V1/V4/V6/V7/V15/V16 仍按原表待做；
   V1/V3/V4/V15/V16 明确依赖数据/模型/执行器，不是代码可独闭。
 
 ---

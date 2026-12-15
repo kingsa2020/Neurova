@@ -536,12 +536,22 @@ class SleepConsolidation(StateValuesStore):
     def getMergeReviewQueue(
         self, limit: int = 50, offset: int = 0, status: Optional[str] = None
     ) -> List[Dict[str, Any]]:
-        """读复核队列（默认全部，按 `status="pending"` 过滤未决项）。"""
+        """读复核队列（默认全部，按 `status="pending"` 过滤未决项）。
+
+        排序面消费不确定性：按 `merge_stats.temperatureVar` 降序，方差高的
+        合并产物先复核；同方差保持入队先后（`sort` 稳定）。这条走的是
+        温度方差的既有读数，不接 GP `returnVar`（未选该路线，避免双轨）。
+        """
         with self._settings_lock:
             rows = [
                 dict(entry) for entry in self._merge_review_queue
                 if status is None or str(entry.get("status") or "") == str(status)
             ]
+        rows.sort(
+            key=lambda entry: -float(
+                (entry.get("merge_stats") or {}).get("temperatureVar") or 0.0
+            )
+        )
         return rows[max(0, int(offset)): max(0, int(offset)) + max(0, int(limit))]
 
     def resolveMergeReview(
