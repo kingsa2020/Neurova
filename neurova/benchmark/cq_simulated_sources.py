@@ -633,31 +633,6 @@ def evaluateSimulatedAllCqs(store: Any, context: Dict[str, Any]) -> Dict[str, An
     }
 
 
-#: 仍需真实域数据、当前只用虚拟 fixture 判据的 CQ（CQ-15/19 已升生产 oracle）。
-VIRTUAL_ONLY_CQ_IDS = (
-    "CQ-04", "CQ-21",
-)
-
-
-def virtualMissingDomainReport(store: Any, context: Dict[str, Any]) -> Dict[str, Any]:
-    """虚拟补齐缺失域数据的读面：只跑 fixture-only 的 CQ，`simulated=true`。
-
-    生产矩阵不得消费本报告；它只证明这些 CQ 的模拟数据与判据完备。
-    """
-    report = evaluateSimulatedAllCqs(store, context)
-    cases = [case for case in report["cases"]
-             if case["cqId"] in VIRTUAL_ONLY_CQ_IDS]
-    passed = sum(1 for case in cases if case.get("exact"))
-    return {
-        "simulated": True,
-        "source": "virtual-fixture-only-v1",
-        "caseCount": len(cases),
-        "passed": passed,
-        "accuracy": round(passed / len(cases), 4) if cases else None,
-        "cases": cases,
-    }
-
-
 def simulatedCqMatrixRows(store: Any, context: Dict[str, Any]) -> Dict[str, Any]:
     """25 行 CQ 名册 + 模拟 accuracy（`simulated=true`，不写生产矩阵）。
 
@@ -698,6 +673,4 @@ __all__ = [
     "buildSimulatedAllCqs",
     "evaluateSimulatedAllCqs",
     "simulatedCqMatrixRows",
-    "VIRTUAL_ONLY_CQ_IDS",
-    "virtualMissingDomainReport",
 ]

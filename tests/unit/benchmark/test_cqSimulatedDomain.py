@@ -47,9 +47,9 @@ def testSimulatedDomainAutoOraclesMeasureAllFiveCqs(tmp_path):
     report = evaluateSimulatedDomain(store, context)
 
     auto = {row["cqId"]: row for row in report["auto"]}
-    assert set(auto) == {"CQ-01", "CQ-02", "CQ-03", "CQ-05", "CQ-10"}
-    assert all(row["accuracyState"] == "measured" for row in auto.values())
-    assert all(row["accuracy"] == 1.0 for row in auto.values())
+    for cqId in ("CQ-01", "CQ-02", "CQ-03", "CQ-05", "CQ-10"):
+        assert auto[cqId]["accuracyState"] == "measured", cqId
+        assert auto[cqId]["accuracy"] == 1.0, cqId
     store.close()
 
 

@@ -35,7 +35,7 @@
 | CQ-01 | 哪些订单当前被归为高风险订单？ | 知识使用者 | P1 | `GET /v1/knowledge-graph/{agent_id}/knowledge-graph`（条件类推导实例，`HighRiskOrder`） | tests/unit/knowledge/ontology/test_conditionClassDerivation.py::TestConditionClassDerivation | implemented | — | unevidenced |
 | CQ-02 | 某主体与另一主体之间有哪些直接关系？ | 知识使用者 | P1 | `POST /v1/knowledge/access/query`（facts 检索，谓词过滤） | tests/unit/knowledge/ontology/test_ontology_gate.py::TestFiveRules | implemented | — | unevidenced |
 | CQ-03 | 从某实体出发沿传递关系能到哪些实体？ | 知识使用者 | P1 | `ForwardChainingEngine.transitiveClosure(agentId, predicate)` | tests/unit/knowledge/ontology/test_forward_chaining.py::TestTransitiveClosure | implemented | — | unevidenced |
-| CQ-04 | 抽取出的未登记关系词形去了哪里、如何转正？ | 本体管理员 | P1 | `GET / POST /v1/knowledge/ontology/relation-candidates*` | tests/unit/knowledge/ontology/test_relationMapping.py::TestUnknownRelationCandidate | implemented | — | unevidenced |
+| CQ-04 | 抽取出的未登记关系词形去了哪里、如何转正？ | 本体管理员 | P1 | `GET / POST /v1/knowledge/ontology/relation-candidates*` | tests/unit/knowledge/ontology/test_relationMapping.py::TestUnknownRelationCandidate | implemented | oracle: 未知关系候选队列不变量 == 账本行 | measured |
 | CQ-05 | 一条推导结论由哪些规则与前提得出、如何精确撤销？ | 本体管理员 | P1 | `DerivationLedger.premisesOf(factId)`／`dropRule` | tests/unit/knowledge/ontology/test_derivation_retract.py | implemented | — | unevidenced |
 | CQ-06 | 检索命中里哪些是推导事实、哪些是观察事实？ | 知识使用者 | P1 | 检索命中 `derivation` 标注（derivation_citation 单源） | tests/unit/knowledge/test_derivationCitation.py | implemented | oracle: 推导标注 == 推导账边非空 | measured |
 | CQ-07 | 本体全库能否确定性交换导出、读回无损？ | 集成方 | P1 | `GET /v1/knowledge/ontology/export.ttl` | tests/unit/knowledge/ontology/test_turtleExport.py | implemented | oracle: rdflib 解析 facts 段 == DB active triple | measured |
@@ -51,7 +51,7 @@
 | CQ-18 | 同一篇文档能否按声明的策略切块？ | 知识管理员 | P2 | 切块策略（specs/2026-11-12 W8 落地：十三 kind 注册表＋单点分派） | tests/unit/knowledge/test_chunkStrategyRegistry.py | implemented | oracle: chunk 策略独立切片 == dispatchChunk | measured |
 | CQ-19 | 整个语料库的社区结构与摘要能否检索？ | 知识使用者 | P2 | 社区检索（specs/2026-11-12 W8 落地：标签传播＋global/drift） | tests/unit/knowledge/test_communityGraphRAG.py | implemented | oracle: 社区分区 == 独立参考 label propagation | measured |
 | CQ-20 | 消解候选对是否被 blocking 收敛？ | 知识管理员 | P2 | 消解补强（specs/2026-11-12 W8 落地：倒排桶 blocking＋近形守卫） | tests/unit/knowledge/test_resolutionBlocking.py | implemented | oracle: blocking 候选 == 暴力基线 | measured |
-| CQ-21 | 递归推理在增量下结论还一致吗？ | 知识管理员 | P2 | 推理广度（specs/2026-11-12 W9 落地：semi-naive 增量＋rete 策略槽） | tests/unit/knowledge/ontology/test_semiNaiveEquivalence.py | implemented | — | unevidenced |
+| CQ-21 | 递归推理在增量下结论还一致吗？ | 知识管理员 | P2 | 推理广度（specs/2026-11-12 W9 落地：semi-naive 增量＋rete 策略槽） | tests/unit/knowledge/ontology/test_semiNaiveEquivalence.py | implemented | oracle: 增量递归闭包 == 独立期望 | measured |
 | CQ-22 | 能否用 SPARQL 查询/溯因解释一条事实？ | 集成方 | P2 | SPARQL/溯因（specs/2026-11-12 W9 落地：投影只读＋解释树） | tests/unit/knowledge/ontology/test_sparqlReadOnly.py | implemented | oracle: SPARQL 投影 == 同谓词 SQL active 行集 | measured |
 | CQ-23 | 湖仓/HTTP 推送源能否进同一摄取管道？ | 集成方 | P2 | 摄取广度（specs/2026-11-12 W10 落地：三连接器＋http_pull 接线＋webhook 幂等） | tests/unit/knowledge/enterprise/test_lakehouseConnectors.py | implemented | oracle: 企业源映射 == 摄取事实 | measured |
 | CQ-24 | 全库能否导出为外部图库可消化的格式？ | 集成方 | P2 | 多格式导出（specs/2026-11-12 W11 落地：GraphML/GEXF/Cypher/CSV 确定性） | tests/unit/knowledge/ontology/test_exportFormats.py | implemented | oracle: 四格式导出边集 == DB active triple | measured |

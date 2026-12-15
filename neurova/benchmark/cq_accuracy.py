@@ -1782,6 +1782,116 @@ def _cq14Report(
     }
 
 
+def _cq04Report(
+    store: Any, tenantId: str = "default"
+) -> Dict[str, Any]:
+    """CQ-04：未知关系候选队列的闭集/归一/转正不变量与账本行对拍。"""
+    import re as _re
+
+    from neurova.knowledge.ontology.relation_candidates import RelationCandidateStore
+
+    rows = RelationCandidateStore(store).list(tenantId=tenantId)
+    if not rows:
+        return {
+            "cqId": "CQ-04", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+            "accuracyBasis": "relation_candidate_queue_invariants",
+        }
+    termIds = {
+        str(row.get("term_id") or "")
+        for row in store.queryReadOnly(
+            "SELECT term_id FROM ontology_terms WHERE tenant_id = ?",
+            (str(tenantId or "default"),))
+    }
+    closed = {"pending", "approved", "rejected"}
+    correct = 0
+    for row in rows:
+        surface = str(row.get("surface") or "").strip()
+        normalized = _re.sub(r"[\s\W_]+", "", surface.lower())
+        status = str(row.get("status") or "")
+        promoted = str(row.get("promoted_term_id") or "")
+        ok = (
+            bool(surface)
+            and str(row.get("normalized_surface") or "") == normalized
+            and status in closed
+            and (
+                (status == "pending" and promoted == "")
+                or (status != "pending" and promoted in termIds)
+            )
+        )
+        if ok:
+            correct += 1
+    accuracy = round(correct / len(rows), 4)
+    return {
+        "cqId": "CQ-04",
+        "caseCount": len(rows),
+        "exactRecall": accuracy,
+        "accuracy": accuracy,
+        "accuracyState": "measured",
+        "accuracyBasis": "relation_candidate_queue_invariants",
+    }
+
+
+def _cq21Report(
+    store: Any, agentId: str, tenantId: str = "default"
+) -> Dict[str, Any]:
+    """CQ-21：隔离副本上注入 is_a 链，验证增量递归推导的闭包与独立期望一致。"""
+    from collections import Counter
+
+    from neurova.knowledge.ontology.simulation import runSimulation
+
+    required = {"is_a", "Agent", "Continuant", "Entity"}
+    present = {
+        str(row.get("term_id") or "")
+        for row in store.queryReadOnly(
+            "SELECT term_id FROM ontology_terms WHERE tenant_id = ?",
+            (str(tenantId or "default"),))
+    }
+    if not required <= present:
+        return {
+            "cqId": "CQ-21", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+            "accuracyBasis": "incremental_closure_vs_independent",
+        }
+    hypothesis = {
+        "facts": [
+            {"subjectLabel": "Agent", "predicateTermId": "is_a",
+             "objectTerm": "Continuant"},
+            {"subjectLabel": "Continuant", "predicateTermId": "is_a",
+             "objectTerm": "Entity"},
+        ],
+    }
+    try:
+        result = runSimulation(
+            store, {"agentId": "cq21-probe", "tenantId": tenantId}, hypothesis,
+            recordLedger=False)
+    except Exception:  # noqa: BLE001 - 推演失败如实 unevidenced
+        return {
+            "cqId": "CQ-21", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+            "accuracyBasis": "incremental_closure_vs_independent",
+        }
+    diff = result.get("diff") or {}
+    added = list(diff.get("added") or [])
+    removed = list(diff.get("removed") or [])
+    counts = Counter(
+        (str(row.get("predicate_term_id") or ""),
+         str(row.get("object_term") or ""))
+        for row in added
+    )
+    expected = Counter({("is_a", "Entity"): 2, ("is_a", "Continuant"): 1})
+    ok = not removed and counts == expected
+    accuracy = 1.0 if ok else 0.0
+    return {
+        "cqId": "CQ-21",
+        "caseCount": 1,
+        "exactRecall": accuracy,
+        "accuracy": accuracy,
+        "accuracyState": "measured",
+        "accuracyBasis": "incremental_closure_vs_independent",
+    }
+
+
 def evaluateCqAccuracy(
     store: Any,
     engine: Any,
@@ -1829,6 +1939,8 @@ def evaluateCqAccuracy(
             _cq23Report(store, agentId, tenantId),
             _cq11Report(store, agentId, tenantId),
             _cq14Report(store, agentId, tenantId),
+            _cq04Report(store, tenantId),
+            _cq21Report(store, agentId, tenantId),
         ]
     exact = sum(
         1 for subjectKey in subjects
@@ -1865,4 +1977,6 @@ def evaluateCqAccuracy(
         _cq23Report(store, agentId, tenantId),
         _cq11Report(store, agentId, tenantId),
         _cq14Report(store, agentId, tenantId),
+        _cq04Report(store, tenantId),
+        _cq21Report(store, agentId, tenantId),
     ]

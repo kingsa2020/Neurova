@@ -716,3 +716,33 @@ def testSimulationDiffMatchesIndependentExpectation(kb):
     assert cq14["accuracyState"] == "measured"
     assert cq14["accuracy"] == 1.0
     assert cq14["caseCount"] == 1
+
+
+def testRelationCandidateQueueInvariantsAreMeasured(kb):
+    from neurova.knowledge.ontology.relation_candidates import RelationCandidateStore
+
+    store, engine = kb
+    RelationCandidateStore(store).record(
+        "default", "has_code", sourceEntryId="doc-1",
+        sourceText="Afghanistan has_code AFG")
+
+    reports = {item["cqId"]: item for item in evaluateCqAccuracy(store, engine)}
+
+    cq04 = reports["CQ-04"]
+    assert cq04["accuracyState"] == "measured"
+    assert cq04["accuracy"] == 1.0
+    assert cq04["caseCount"] == 1
+
+
+def testSemiNaiveTransitiveClosureMatchesExpected(kb):
+    store, engine = kb
+    registry = OntologyTermRegistry(store)
+    for concept in ("Agent", "Continuant", "Entity"):
+        registry.register(concept, "concept")
+
+    reports = {item["cqId"]: item for item in evaluateCqAccuracy(store, engine)}
+
+    cq21 = reports["CQ-21"]
+    assert cq21["accuracyState"] == "measured"
+    assert cq21["accuracy"] == 1.0
+    assert cq21["caseCount"] == 1
