@@ -92,13 +92,13 @@ async def test_qualityScoredOnExecutedQuery(store, monkeypatch):
         {"knowledge_id": "k1", "title": "客户流失率口径说明", "content": "按月统计"},
     ])
     captured = {}
-    original = KnowledgeRetrieverAdapter.get_quality_score
+    original = KnowledgeRetrieverAdapter.get_quality_reading
 
     def spying(self, items, query):
         captured["query"] = query
         return original(self, items, query)
 
-    monkeypatch.setattr(KnowledgeRetrieverAdapter, "get_quality_score", spying)
+    monkeypatch.setattr(KnowledgeRetrieverAdapter, "get_quality_reading", spying)
     await adapter.retrieve(RetrievalContext(
         query="跑量", limit=5, user_id="u1",
         metadata={"agent_id": "a1", "tenant_id": "t1"},

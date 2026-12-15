@@ -11,6 +11,7 @@
 import asyncio
 import time
 from neurova.agent.memory_retrieval_chain import qualityFromScore
+from neurova.agent.retrieval_quality import QualityReading, qualityFromEvidence
 from neurova.core.cache import MemoryCache
 from neurova.core.logger import get_logger
 from typing import Any, Dict, List
@@ -65,7 +66,8 @@ class UnifiedRetrieverAdapter:
             elapsed = time.monotonic() - start_time
 
             # 评估质量
-            quality = self.get_quality_score(memories, context.query)
+            reading = self.get_quality_reading(memories, context.query)
+            quality = reading.score
             quality_level = qualityFromScore(quality)
 
             return RetrievalResult(
@@ -73,6 +75,7 @@ class UnifiedRetrieverAdapter:
                 source=self._name,
                 quality=quality,
                 quality_level=quality_level,
+                quality_state=reading.state,
                 retrieval_time=elapsed,
                 metadata={"retriever_type": "unified"},
             )
@@ -81,31 +84,29 @@ class UnifiedRetrieverAdapter:
             logger.error("UnifiedRetriever failed: %s", e)
             raise
 
-    def get_quality_score(self, memories: List[Dict[str, Any]], query: str) -> float:
-        """评估检索结果质量"""
+    def get_quality_reading(self, memories: List[Dict[str, Any]], query: str) -> QualityReading:
+        """统一证据读数：命中数 + 查询关键词重合。"""
         if not memories:
-            return 0.0
+            return qualityFromEvidence(source="unified", hits=0)
 
-        # 基础分数：结果数量
-        count_score = min(len(memories) / 10, 1.0)  # 10条结果为满分
-
-        # 相关性分数：查询关键词匹配
         query_keywords = set(query.lower().split())
         relevance_score = 0.0
-
         for memory in memories:
             content = memory.get("content", "").lower()
             content_keywords = set(content.split())
             overlap = len(query_keywords.intersection(content_keywords))
             if query_keywords:
                 relevance_score += overlap / len(query_keywords)
+        relevance_score /= len(memories)
 
-        if memories:
-            relevance_score /= len(memories)
+        return qualityFromEvidence(
+            source="unified", hits=len(memories), relevance=relevance_score,
+            weights={"count": 0.6, "relevance": 0.4},
+        )
 
-        # 综合分数
-        quality = 0.6 * count_score + 0.4 * relevance_score
-        return min(max(quality, 0.0), 1.0)
+    def get_quality_score(self, memories: List[Dict[str, Any]], query: str) -> float:
+        """协议兼容：只返回 float；三态由 get_quality_reading 提供。"""
+        return self.get_quality_reading(memories, query).score
 
 class MoERetrieverAdapter:
     """适配 MoEMemoryRouter"""
@@ -157,7 +158,8 @@ class MoERetrieverAdapter:
             elapsed = time.monotonic() - start_time
 
             # 评估质量
-            quality = self.get_quality_score(memories, context.query)
+            reading = self.get_quality_reading(memories, context.query)
+            quality = reading.score
             quality_level = qualityFromScore(quality)
 
             return RetrievalResult(
@@ -165,6 +167,7 @@ class MoERetrieverAdapter:
                 source=self._name,
                 quality=quality,
                 quality_level=quality_level,
+                quality_state=reading.state,
                 retrieval_time=elapsed,
                 metadata={"retriever_type": "moe"},
             )
@@ -173,18 +176,11 @@ class MoERetrieverAdapter:
             logger.error("MoERetriever failed: %s", e)
             raise
 
-    def get_quality_score(self, memories: List[Dict[str, Any]], query: str) -> float:
-        """评估检索结果质量"""
+    def get_quality_reading(self, memories: List[Dict[str, Any]], query: str) -> QualityReading:
+        """统一证据读数：数量 50% + 路由 20% + 相关性 30%。"""
         if not memories:
-            return 0.0
+            return qualityFromEvidence(source="moe", hits=0)
 
-        # 基础分数：结果数量
-        count_score = min(len(memories) / 5, 1.0)  # 5条结果为满分
-
-        # 路由分数：MoE 路由质量(使用类常量,便于统一调参与回归)
-        routing_score = self.DEFAULT_ROUTING_SCORE
-
-        # 相关性分数：查询关键词与记忆内容重叠（防止"数量多但不相关"误判高质量）
         query_keywords = set((query or "").lower().split())
         relevance_score = 0.0
         if query_keywords:
@@ -199,10 +195,15 @@ class MoERetrieverAdapter:
                     n += 1
             relevance_score = total / n if n else 0.0
 
-        # 综合分数：数量 50% + 路由 20% + 相关性 30%
-        # 相关性权重保证不相关记忆库命中不会被高估（知识库检索得以继续）
-        quality = 0.5 * count_score + 0.2 * routing_score + 0.3 * relevance_score
-        return min(max(quality, 0.0), 1.0)
+        return qualityFromEvidence(
+            source="moe", hits=len(memories), countScale=5,
+            relevance=relevance_score, base=self.DEFAULT_ROUTING_SCORE,
+            weights={"count": 0.5, "base": 0.2, "relevance": 0.3},
+        )
+
+    def get_quality_score(self, memories: List[Dict[str, Any]], query: str) -> float:
+        """协议兼容：只返回 float；三态由 get_quality_reading 提供。"""
+        return self.get_quality_reading(memories, query).score
 
 class CacheRetrieverAdapter:
     """适配缓存检索"""
@@ -256,7 +257,8 @@ class CacheRetrieverAdapter:
             elapsed = time.monotonic() - start_time
 
             # 评估质量
-            quality = self.get_quality_score(memories, context.query)
+            reading = self.get_quality_reading(memories, context.query)
+            quality = reading.score
             quality_level = qualityFromScore(quality)
 
             # BUG#4: retrieve 成功后写入 _simple_cache(无 cache_manager 时作为本地缓存)
@@ -268,6 +270,7 @@ class CacheRetrieverAdapter:
                 source=self._name,
                 quality=quality,
                 quality_level=quality_level,
+                quality_state=reading.state,
                 retrieval_time=elapsed,
                 metadata={"retriever_type": "cache"},
             )
@@ -276,13 +279,14 @@ class CacheRetrieverAdapter:
             logger.error("CacheRetriever failed: %s", e)
             raise
 
-    def get_quality_score(self, memories: List[Dict[str, Any]], query: str) -> float:
-        """评估检索结果质量"""
-        if not memories:
-            return 0.0
+    def get_quality_reading(self, memories: List[Dict[str, Any]], query: str) -> QualityReading:
+        """缓存结果质量较低（可能是过时数据）：常数档。"""
+        return qualityFromEvidence(source="cache", hits=len(memories), mode="constant",
+                                   constant=0.4 if memories else 0.0)
 
-        # 缓存结果质量较低（可能是过时数据）
-        return 0.4
+    def get_quality_score(self, memories: List[Dict[str, Any]], query: str) -> float:
+        """协议兼容：只返回 float；三态由 get_quality_reading 提供。"""
+        return self.get_quality_reading(memories, query).score
 
 class FallbackRetrieverAdapter:
     """适配降级检索"""
@@ -326,7 +330,8 @@ class FallbackRetrieverAdapter:
             elapsed = time.monotonic() - start_time
 
             # 评估质量
-            quality = self.get_quality_score(memories, context.query)
+            reading = self.get_quality_reading(memories, context.query)
+            quality = reading.score
             quality_level = qualityFromScore(quality)
 
             return RetrievalResult(
@@ -334,6 +339,7 @@ class FallbackRetrieverAdapter:
                 source=self._name,
                 quality=quality,
                 quality_level=quality_level,
+                quality_state=reading.state,
                 retrieval_time=elapsed,
                 metadata={"retriever_type": "fallback"},
             )
@@ -342,11 +348,12 @@ class FallbackRetrieverAdapter:
             logger.error("FallbackRetriever failed: %s", e)
             raise
 
-    def get_quality_score(self, memories: List[Dict[str, Any]], query: str) -> float:
-        """评估检索结果质量"""
-        if not memories:
-            return 0.0
+    def get_quality_reading(self, memories: List[Dict[str, Any]], query: str) -> QualityReading:
+        """降级检索质量较低：常数档。"""
+        return qualityFromEvidence(source="fallback", hits=len(memories), mode="constant",
+                                   constant=0.3 if memories else 0.0)
 
-        # 降级检索质量较低
-        return 0.3
+    def get_quality_score(self, memories: List[Dict[str, Any]], query: str) -> float:
+        """协议兼容：只返回 float；三态由 get_quality_reading 提供。"""
+        return self.get_quality_reading(memories, query).score
 

@@ -528,9 +528,9 @@ class TestBug7RoutingScoreHardcoded:
         assert hasattr(MoERetrieverAdapter, "DEFAULT_ROUTING_SCORE")
         assert MoERetrieverAdapter.DEFAULT_ROUTING_SCORE == 0.8
 
-    def test_get_quality_score_uses_constant(self):
-        """get_quality_score 应引用类常量,而非字面量 0.8。"""
-        src = inspect.getsource(MoERetrieverAdapter.get_quality_score)
+    def test_get_quality_reading_uses_constant(self):
+        """get_quality_reading 应引用类常量,而非字面量 0.8。"""
+        src = inspect.getsource(MoERetrieverAdapter.get_quality_reading)
         # 不应再出现裸的字面量 0.8 作为 routing_score
         assert "routing_score = 0.8" not in src
         # 应使用类常量

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
+from neurova.agent.retrieval_quality import QualityReading, qualityFromEvidence
 from neurova.core.logger import get_logger
 
 logger = get_logger(__name__)
@@ -41,24 +42,23 @@ class AnnotationRetrieverAdapter:
     def priority(self) -> int:
         return self._priority
 
-    def get_quality_score(self, memories: List[Dict[str, Any]], query: str) -> float:
-        """评估标注检索结果质量。
-
-        人工定标是最高权威来源，故命中即满分（quality=1.0 与 `retrieve` 的口径
-        同源——两处若各写一套阈值，就会出现"命中却读成低质量"从而被下游熔断）。
-        未命中给 0.0：与其它适配器一致，由责任链继续往下走。
-
-        本方法是 `Retriever` 协议的一员：缺席曾导致 `add_retriever` 的
-        `isinstance` 守卫拒收，而装配点的 except 把拒收降级成一条 warning——
-        人工标注这条检索源因此在每个 Agent 上静默缺席（Issue #189）。
-        """
+    def get_quality_reading(self, memories: List[Dict[str, Any]], query: str) -> QualityReading:
+        """人工定标命中即满分（1.0/0.0 保留），作为 annotation 高信任读数。"""
         if not memories:
-            return 0.0
+            return qualityFromEvidence(source="annotation", hits=0, mode="constant", constant=0.0)
         for entry in memories:
             metadata = entry.get("metadata") or {}
             if metadata.get("annotation") is True:
-                return 1.0
-        return 0.0
+                return qualityFromEvidence(
+                    source="annotation", hits=len(memories), mode="constant",
+                    constant=1.0, evidenceState="measured",
+                )
+        return qualityFromEvidence(source="annotation", hits=len(memories), mode="constant",
+                                   constant=0.0)
+
+    def get_quality_score(self, memories: List[Dict[str, Any]], query: str) -> float:
+        """协议兼容：只返回 float；三态由 get_quality_reading 提供。"""
+        return self.get_quality_reading(memories, query).score
 
     async def retrieve(self, context) -> Any:
         """执行标注检索（归一精确 → 归一子串兜底）。"""
@@ -74,6 +74,7 @@ class AnnotationRetrieverAdapter:
                     source=self._name,
                     quality=0.0,
                     quality_level=RetrievalQuality.FAILED,
+                    quality_state="unevidenced",
                     retrieval_time=0.0,
                     metadata={"annotation": False},
                 )
@@ -92,6 +93,7 @@ class AnnotationRetrieverAdapter:
                 source=self._name,
                 quality=1.0,  # 人工定标
                 quality_level=RetrievalQuality.EXCELLENT,
+                quality_state="measured",
                 retrieval_time=0.0,
                 metadata={"annotation": True},
             )
@@ -102,6 +104,7 @@ class AnnotationRetrieverAdapter:
                 source=self._name,
                 quality=0.0,
                 quality_level=RetrievalQuality.FAILED,
+                quality_state="unevidenced",
                 retrieval_time=0.0,
                 metadata={"annotation": False, "error": str(e)},
             )

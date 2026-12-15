@@ -16,6 +16,7 @@ import time
 from typing import Any, Dict, List, Optional
 
 from neurova.agent.memory_retrieval_chain import qualityFromKnowledgeScore
+from neurova.agent.retrieval_quality import QualityReading, qualityFromEvidence
 from neurova.core.logger import get_logger
 from neurova.core.tenant_scope import resolve_tenant
 
@@ -77,12 +78,14 @@ class TKGRetrieverAdapter:
                     source=self._name,
                     quality=0.0,
                     quality_level=RetrievalQuality.FAILED,
+                    quality_state="unevidenced",
                     retrieval_time=elapsed,
                     metadata={"retriever_type": "tkg", "hits": 0},
                 )
 
             memories = [self._fact_to_dict(f) for f in facts[: context.limit]]
-            quality = self.get_quality_score(memories, context.query)
+            reading = self.get_quality_reading(memories, context.query)
+            quality = reading.score
             quality_level = qualityFromKnowledgeScore(quality)
 
             return RetrievalResult(
@@ -90,6 +93,7 @@ class TKGRetrieverAdapter:
                 source=self._name,
                 quality=quality,
                 quality_level=quality_level,
+                quality_state=reading.state,
                 retrieval_time=elapsed,
                 metadata={"retriever_type": "tkg", "hits": len(memories)},
             )
@@ -122,12 +126,10 @@ class TKGRetrieverAdapter:
             "created_at": str(created),
         }
 
-    def get_quality_score(self, results: List[Dict[str, Any]], query: str) -> float:
-        """评估 TKG 检索质量：数量 + subject/predicate/object 关键词相关度"""
+    def get_quality_reading(self, results: List[Dict[str, Any]], query: str) -> QualityReading:
+        """评估 TKG 检索质量：数量 30% + 关键词重合 70%。"""
         if not results:
-            return 0.0
-
-        count_score = min(len(results) / 10, 1.0)
+            return qualityFromEvidence(source="tkg", hits=0)
 
         query_keywords = set((query or "").lower().split())
         relevance_score = 0.0
@@ -144,5 +146,12 @@ class TKGRetrieverAdapter:
             if n:
                 relevance_score = total_overlap / n
 
-        return min(count_score * 0.3 + relevance_score * 0.7, 1.0)
+        return qualityFromEvidence(
+            source="tkg", hits=len(results), relevance=relevance_score,
+            weights={"count": 0.3, "relevance": 0.7},
+        )
+
+    def get_quality_score(self, results: List[Dict[str, Any]], query: str) -> float:
+        """协议兼容：只返回 float；三态由 get_quality_reading 提供。"""
+        return self.get_quality_reading(results, query).score
 

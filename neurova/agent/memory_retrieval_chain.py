@@ -88,6 +88,9 @@ class RetrievalResult:
     retrieval_time: float  # 检索耗时（秒）
     timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     metadata: Optional[Dict[str, Any]] = None
+    #: 质量三态：measured | unevidenced。默认 measured 保护既有构造器；
+    #: `quality` 仍是 float（M1 契约：不得把字符串塞进分数）。
+    quality_state: str = "measured"
 
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典"""
@@ -99,6 +102,7 @@ class RetrievalResult:
             "retrieval_time": self.retrieval_time,
             "timestamp": self.timestamp.isoformat(),
             "metadata": self.metadata,
+            "quality_state": self.quality_state,
         }
 
 
@@ -164,6 +168,9 @@ def should_need_more_context(
     memories = getattr(result, "memories", None) or []
     if not memories:
         return True
+    # unevidenced＝没有读数，不等于低分：走“补证据/旧门控”，不按 0 分淘汰。
+    if str(getattr(result, "quality_state", "measured") or "measured") == "unevidenced":
+        return True
     level = str(getattr(result, "quality_level", ""))
     if level in (RetrievalQuality.POOR.value, RetrievalQuality.FAILED.value):
         return True
@@ -171,6 +178,27 @@ def should_need_more_context(
     if not isinstance(quality, (int, float)):
         return True
     return float(quality) < min_quality
+
+
+def qualityRankKey(result: "RetrievalResult") -> tuple:
+    """排序键：measured 读数优先于 unevidenced；同态内仍按 float 分。"""
+    state = str(getattr(result, "quality_state", "measured") or "measured")
+    quality = getattr(result, "quality", 0.0)
+    score = float(quality) if isinstance(quality, (int, float)) else 0.0
+    return (state != "unevidenced", score)
+
+
+def meetsMinQuality(result: Optional["RetrievalResult"], min_quality: float) -> bool:
+    """链级质量门：`unevidenced` 不是低分，不按 0 分淘汰；空结果仍不通过。"""
+    memories = getattr(result, "memories", None) or []
+    if not memories:
+        return False
+    if str(getattr(result, "quality_state", "measured") or "measured") == "unevidenced":
+        return True
+    quality = getattr(result, "quality", None)
+    if not isinstance(quality, (int, float)):
+        return False
+    return float(quality) >= float(min_quality)
 
 
 class MemoryRetrievalChain:
@@ -310,11 +338,11 @@ class MemoryRetrievalChain:
                 raise ValueError(f"Unknown retrieval strategy: {context.strategy}")
 
             # 检查质量是否满足要求
-            if result.quality < context.min_quality:
+            if not meetsMinQuality(result, context.min_quality):
                 logger.warning("Retrieval quality %.2f < min_quality %.2f", result.quality, context.min_quality)
                 # 尝试缓存降级
                 cache_result = await self._retrieve_from_cache(context)
-                if cache_result and cache_result.quality >= context.min_quality:
+                if meetsMinQuality(cache_result, context.min_quality):
                     result = cache_result
                     # BUG#3: 质量不达标路径采用 cache_result 后补齐 cache_hits 统计
                     with self._stats_lock:
@@ -487,13 +515,13 @@ class MemoryRetrievalChain:
                                 "retriever": retriever.name,
                                 "count": len(result.memories),
                                 "ms": round(elapsed * 1000, 1),
-                                "accepted": bool(result.memories and result.quality >= context.min_quality),
+                                "accepted": meetsMinQuality(result, context.min_quality),
                             }
                         )
                     except Exception:  # noqa: BLE001
                         pass
 
-                if result.memories and result.quality >= context.min_quality:
+                if meetsMinQuality(result, context.min_quality):
                     accepted_results.append(result)
                     # 知识库检索器作为补充源：即使主检索命中，也保留知识结果
                     # 并继续执行（不提前返回），最终合并知识条目到主结果
@@ -572,7 +600,7 @@ class MemoryRetrievalChain:
                     self._fusionErrorStreak = 0
                     shadow_rows = list(fused.get("shadow") or [])
                     if shadow_rows:
-                        best = max(accepted_results, key=lambda r: r.quality)
+                        best = max(accepted_results, key=qualityRankKey)
                         fused_result = RetrievalResult(
                             memories=shadow_rows,
                             source="recall_fusion_v2",
@@ -734,7 +762,7 @@ class MemoryRetrievalChain:
             fusion = fuseRecallSources(valid_results, limit=context.limit)
             shadowRows = list(fusion.get("shadow") or [])
             if shadowRows:
-                best = max(valid_results, key=lambda r: r.quality)
+                best = max(valid_results, key=qualityRankKey)
                 fused_result = RetrievalResult(
                     memories=shadowRows,
                     source="recall_fusion_v2",
@@ -753,7 +781,7 @@ class MemoryRetrievalChain:
                 return fused_result
 
         # 选择质量最高的结果（单源/融合无结果时的旧行为）
-        best_result = max(valid_results, key=lambda r: r.quality)
+        best_result = max(valid_results, key=qualityRankKey)
         best_result.retrieval_time = time.monotonic() - start_time
 
         self._recordShadow(best_result, valid_results, context)
@@ -802,7 +830,7 @@ class MemoryRetrievalChain:
             )
 
         # 选择质量最高的结果
-        best_result = max(all_results, key=lambda r: r.quality)
+        best_result = max(all_results, key=qualityRankKey)
         return best_result
 
     async def _retrieve_fallback(self, context: RetrievalContext) -> RetrievalResult:
@@ -845,7 +873,7 @@ class MemoryRetrievalChain:
             if result is not None:
                 result.retrieval_time = time.monotonic() - start_time
 
-                if result.memories and result.quality >= context.min_quality:
+                if meetsMinQuality(result, context.min_quality):
                     return result
                 else:
                     logger.debug("Primary retriever %s failed quality check", primary_retriever.name)
@@ -872,7 +900,7 @@ class MemoryRetrievalChain:
                 result.retrieval_time = time.monotonic() - start_time
 
                 # BUG#5: 备用检索器也要检查 quality >= min_quality(与 _retrieve_chain:326 对齐)
-                if result.memories and result.quality >= context.min_quality:
+                if meetsMinQuality(result, context.min_quality):
                     return result
                 else:
                     logger.debug("Fallback retriever %s failed quality check", retriever.name)
@@ -918,7 +946,8 @@ class MemoryRetrievalChain:
 
     def _update_cache(self, context: RetrievalContext, result: RetrievalResult) -> None:
         """更新缓存(LRU: 超限时淘汰最旧条目；S4：键带作用域、带落缓存时刻)"""
-        if result.memories and result.quality > 0.5:  # 只缓存高质量结果
+        if (result.memories and result.quality_state == "measured"
+                and result.quality > 0.5):  # 只缓存有证据的高质量结果
             cache_key = self._get_cache_key(context)
             self._cache[cache_key] = (result, time.monotonic())
             # C-3: 新条目移到末尾

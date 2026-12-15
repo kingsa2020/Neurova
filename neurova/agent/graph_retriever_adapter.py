@@ -13,6 +13,7 @@ from __future__ import annotations
 import time
 from typing import Any, Dict, List
 
+from neurova.agent.retrieval_quality import QualityReading, qualityFromEvidence
 from neurova.core.tenant_scope import resolve_tenant
 
 
@@ -48,16 +49,18 @@ class GraphRetrieverAdapter:
         if not hops:
             return RetrievalResult(
                 memories=[], source=self._name, quality=0.0,
-                quality_level=RetrievalQuality.FAILED, retrieval_time=elapsed,
+                quality_level=RetrievalQuality.FAILED,
+                quality_state="unevidenced", retrieval_time=elapsed,
                 metadata={"retriever_type": "graph", "hits": 0},
             )
 
         memories = [self._hopToDict(h) for h in hops[: context.limit]]
         self._recordInjection([h["id"] for h in hops[: context.limit]])
-        quality = self.get_quality_score(memories, context.query)
+        reading = self.get_quality_reading(memories, context.query)
         return RetrievalResult(
-            memories=memories, source=self._name, quality=quality,
-            quality_level=self._qualityFromScore(quality), retrieval_time=elapsed,
+            memories=memories, source=self._name, quality=reading.score,
+            quality_level=self._qualityFromScore(reading.score),
+            quality_state=reading.state, retrieval_time=elapsed,
             metadata={"retriever_type": "graph", "hits": len(memories)},
         )
 
@@ -80,13 +83,18 @@ class GraphRetrieverAdapter:
             "created_at": "",
         }
 
-    def get_quality_score(self, results: List[Dict[str, Any]], query: str) -> float:
-        """跳数越近越可信（每多一跳就多一次"客体等于主体名"的巧合风险）。"""
+    def get_quality_reading(self, results: List[Dict[str, Any]], query: str) -> QualityReading:
+        """跳数越近越可信（每多一跳就多一次“客体等于主体名”的巧合风险）。"""
         if not results:
-            return 0.0
+            return qualityFromEvidence(source="graph", hits=0, mode="hops")
         closest = min(int(r.get("hops", 2)) for r in results)
-        score = 0.85 - 0.15 * max(closest - 2, 0)
-        return round(max(min(score, 1.0), 0.1), 4)
+        return qualityFromEvidence(source="graph", hits=len(results), mode="hops",
+                                   hops=closest, minHops=2, hopBase=0.85,
+                                   hopPenalty=0.15, minScore=0.1)
+
+    def get_quality_score(self, results: List[Dict[str, Any]], query: str) -> float:
+        """协议兼容：只返回 float；三态由 get_quality_reading 提供。"""
+        return self.get_quality_reading(results, query).score
 
     @staticmethod
     def _qualityFromScore(score: float):

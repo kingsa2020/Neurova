@@ -16,6 +16,7 @@ import time
 from typing import Any, Dict, List, Optional
 
 from neurova.agent.memory_retrieval_chain import qualityFromKnowledgeScore
+from neurova.agent.retrieval_quality import QualityReading, qualityFromEvidence
 from neurova.core.logger import get_logger
 from neurova.core.tenant_scope import resolve_tenant
 from neurova.knowledge.ambiguity_clarification import ambiguityMode, buildAmbiguityBlock
@@ -612,6 +613,7 @@ class KnowledgeRetrieverAdapter:
                     source=self._name,
                     quality=0.0,
                     quality_level=RetrievalQuality.FAILED,
+                    quality_state="unevidenced",
                     retrieval_time=elapsed,
                     metadata=emptyMetadata,
                 )
@@ -621,7 +623,8 @@ class KnowledgeRetrieverAdapter:
 
             # 质量重合按**实跑查询**计：W1 展开追加的规范词才是真正命中正文
             # 的词——按原始查询计，别名驱动的命中重合恒为 0（双重折损）。
-            quality = self.get_quality_score(knowledge_items, searchQuery)
+            reading = self.get_quality_reading(knowledge_items, searchQuery)
+            quality = reading.score
             quality_level = qualityFromKnowledgeScore(quality)
 
             resultMetadata: Dict[str, Any] = {
@@ -656,6 +659,7 @@ class KnowledgeRetrieverAdapter:
                 source=self._name,
                 quality=quality,
                 quality_level=quality_level,
+                quality_state=reading.state,
                 retrieval_time=elapsed,
                 metadata=resultMetadata,
             )
@@ -664,23 +668,10 @@ class KnowledgeRetrieverAdapter:
             logger.error("KnowledgeRetriever failed: %s", e)
             raise
 
-    def get_quality_score(self, results: List[Dict[str, Any]], query: str) -> float:
-        """评估知识检索质量：命中数量 + 查询词面重合，两通道取大。
-
-        重合按"查询词在标题/正文中出现"计（分词与 bm25 同源走 tokenize，
-        CJK 可分词）；旧实现按空格切词做集合相等，中文查询的重合恒为 0，
-        relevance 通道对中文从来是死重。
-
-        通道取大而非加权和一票否决：命中数项（0.6×命中数/10）是语义/向量
-        命中的唯一载体，词面重合项（0.75×重合，≥0.4 即独立过门）是精确小
-        语料的唯一载体——specs/2026-10-30 §11.4 的缺陷形态是加权和把 1 条
-        半重合的别名命中稀释到 0.26 < min_quality(0.3)，整包被链丢弃，
-        MoE 的 no_memory 占位（score=1.0）反而当选。
-        """
+    def get_quality_reading(self, results: List[Dict[str, Any]], query: str) -> QualityReading:
+        """评估知识检索质量：命中数量 + 查询词面重合，两通道取大。"""
         if not results:
-            return 0.0
-
-        count_score = min(len(results) / 10, 1.0)
+            return qualityFromEvidence(source="knowledge", hits=0)
 
         from neurova.knowledge.search import tokenize as _tokenize
 
@@ -698,11 +689,14 @@ class KnowledgeRetrieverAdapter:
                 n += 1
             relevance_score = total_overlap / n if n else 0.0
 
-        quality = max(
-            0.6 * count_score + 0.4 * relevance_score,
-            0.75 * relevance_score,
+        return qualityFromEvidence(
+            source="knowledge", hits=len(results), relevance=relevance_score,
+            weights={"count": 0.6, "relevance": 0.4}, relevanceFloor=0.75,
         )
-        return min(max(quality, 0.0), 1.0)
+
+    def get_quality_score(self, results: List[Dict[str, Any]], query: str) -> float:
+        """协议兼容：只返回 float；三态由 get_quality_reading 提供。"""
+        return self.get_quality_reading(results, query).score
 
     # P1-9 来源信任分级: 知识条目 source → origin 闭集映射。
     # fail-safe：未知来源一律 untrusted（外部可写面，绝不静默升权）。
