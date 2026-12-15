@@ -106,14 +106,27 @@ class TKGModule:
         from neurova.knowledge.foundation.admission import AdmissionRequest, productionAdmissionGate
 
         domain = str(agentId or self._agentId())
+        tenant = str(tenantId or self._tenantId())
+        externalKey = str(subjectExternalKey or "")
+        subjectKey = ""
+        if externalKey:
+            from neurova.knowledge.foundation.source_entity_adapter import SourceEntityAdapter
+
+            sourceType, _, sourceId = externalKey.partition(":")
+            if sourceType and sourceId:
+                subjectKey = SourceEntityAdapter(
+                    self._store(), sourceType=sourceType, tenantId=tenant,
+                    agentId=domain,
+                ).resolve(sourceId, str(subject))
         statement = statementText or "%s %s %s" % (subject, predicate, obj)
         gate = productionAdmissionGate(self._store(), toolVersion="tkg-module")
         receipt = gate.admit(AdmissionRequest(
             agentId=domain,
-            tenantId=tenantId or self._tenantId(),
+            tenantId=tenant,
             strictTenant=True,
             subjectLabel=str(subject),
-            subjectExternalKey=str(subjectExternalKey or ""),
+            subjectExternalKey=externalKey,
+            subjectKey=subjectKey,
             predicateTermId=str(predicate),
             objectTerm=str(obj),
             content=statement,
