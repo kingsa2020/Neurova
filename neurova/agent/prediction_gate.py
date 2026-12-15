@@ -13,10 +13,49 @@ import os
 from typing import Any, Callable, Dict, List, Mapping, Optional
 
 from neurova.agent.gates import StopAction, StopDecision, StopGate
+from neurova.core.logger import get_logger
+
+logger = get_logger(__name__)
 
 ENV_GATES = "NEUROVA_PHL_GATES"
+#: shadow/on 决策落 `ontology_decisions` 的显式开关（默认关，避免每门一次写）。
+ENV_DECISION_LEDGER = "NEUROVA_PHL_DECISION_LEDGER"
 FAILURE_CEILING = 0.35
 GATE_NAME = "phl_prediction"
+
+
+def decisionLedgerEnabled() -> bool:
+    raw = str(os.environ.get(ENV_DECISION_LEDGER) or "").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
+def _decisionLedgerRecorder(
+    agentId: str = "", tenantId: str = ""
+) -> Callable[[Dict[str, Any]], None]:
+    """把门决策写进既有 `ontology_decisions`（问责台账，不新建第二套存储）。"""
+
+    def _record(payload: Dict[str, Any]) -> None:
+        from neurova.knowledge.foundation import get_knowledge_fact_store
+        from neurova.knowledge.ontology.decision_ledger import DecisionLedger
+
+        confidence = float(payload.get("confidence") or 0.0)
+        DecisionLedger(get_knowledge_fact_store()).recordDecision(
+            tenantId=str(tenantId or "default"),
+            category="phl_gate",
+            scenario=str(payload.get("scenario") or "gate_chain"),
+            reasoning=str(payload.get("reasoning") or "shadow would interrupt"),
+            outcome=str(payload.get("outcome") or "would_interrupt"),
+            confidence=min(1.0, max(0.0, confidence)),
+            decisionMaker="phl_prediction",
+            agentId=str(agentId or ""),
+            sessionId=str(payload.get("sessionId") or ""),
+            metadata={
+                "mode": str(payload.get("mode") or ""),
+                "gate": GATE_NAME,
+            },
+        )
+
+    return _record
 
 
 def predictionGateMode() -> str:
@@ -51,12 +90,49 @@ class PredictionGate(StopGate):
         sideEffectPolicy: Optional[Mapping[str, Any]] = None,
         agentId: str = "",
         tenantId: str = "",
+        decisionRecorder: Optional[Callable[[Dict[str, Any]], None]] = None,
     ):
         self._historyProvider = historyProvider or (
             lambda: _defaultHistory(agentId, tenantId)
         )
         self._failureCeiling = float(failureCeiling)
         self._sideEffectPolicy = sideEffectPolicy
+        self._decisionRecorder = decisionRecorder
+
+    def _recordDecision(
+        self,
+        decision: Optional[StopDecision],
+        *,
+        mode: str,
+        scenario: str = "",
+        reasoning: str = "",
+        probability: Optional[float] = None,
+        sessionId: str = "",
+    ) -> None:
+        """落 shadow/on 的决策读数；落账故障不阻断门本身。"""
+        if self._decisionRecorder is None:
+            return
+        try:
+            self._decisionRecorder({
+                "mode": str(mode),
+                "outcome": "interrupt" if mode == "on" else "would_interrupt",
+                "scenario": str(scenario or "gate_chain"),
+                "reasoning": str(
+                    reasoning or (decision.reason if decision is not None else "")
+                    or "shadow would interrupt"
+                ),
+                "confidence": float(probability or 0.0),
+                "sessionId": str(sessionId or ""),
+            })
+        except Exception:  # noqa: BLE001 - 观测面故障不改变门决策
+            logger.debug("PHL 决策落账失败（忽略）", exc_info=True)
+
+    def _firstToolName(self, ctx: Dict[str, Any]) -> str:
+        for call in ctx.get("tool_calls") or []:
+            name, _params = self._parseToolCall(call)
+            if name:
+                return name
+        return ""
 
     def _sideEffectPolicyRead(self) -> Mapping[str, Any]:
         """副作用策略：默认读 advanced 配置；未配置=空策略（不拦旧行为）。"""
@@ -181,15 +257,24 @@ class PredictionGate(StopGate):
         return None
 
     def check(self, ctx: Dict[str, Any]) -> StopDecision:
-        if predictionGateMode() == "off":
+        mode = predictionGateMode()
+        if mode == "off":
             return StopDecision.bypass()
-        if predictionGateMode() == "on":
+        sessionId = str(ctx.get("session_id") or "")
+        if mode in ("on", "shadow"):
+            # shadow 也真正求值：记录 on 会怎么拦，行为仍 BYPASS（A/B 观察面）。
             missing = self._missingInfoDecision(ctx)
             if missing is not None:
-                return missing
+                self._recordDecision(
+                    missing, mode=mode,
+                    scenario=self._firstToolName(ctx), sessionId=sessionId)
+                return missing if mode == "on" else StopDecision.bypass()
             sideEffect = self._sideEffectDecision(ctx)
             if sideEffect is not None:
-                return sideEffect
+                self._recordDecision(
+                    sideEffect, mode=mode,
+                    scenario=self._firstToolName(ctx), sessionId=sessionId)
+                return sideEffect if mode == "on" else StopDecision.bypass()
         prediction = self._latestPrediction()
         if prediction is None:
             return StopDecision.bypass()
@@ -200,10 +285,19 @@ class PredictionGate(StopGate):
             or float(probability) > self._failureCeiling
         ):
             return StopDecision.bypass()
-        if predictionGateMode() == "shadow":
-            return StopDecision.bypass()
         toolName = str(prediction.get("toolName") or "")
-        return StopDecision(
+        if mode == "shadow":
+            self._recordDecision(
+                None, mode="shadow", scenario=toolName,
+                reasoning=(
+                    "工具 %s 历史成功率预测仅 %.2f（样本 %s），shadow 建议换路"
+                    % (toolName, float(probability),
+                       int(prediction.get("sampleCount") or 0))
+                ),
+                probability=float(probability), sessionId=sessionId,
+            )
+            return StopDecision.bypass()
+        decision = StopDecision(
             action=StopAction.INTERRUPT_AND_CONTINUE,
             reason=(
                 "工具 %s 历史成功率预测仅 %.2f（样本 %s），高失败概率，"
@@ -218,21 +312,36 @@ class PredictionGate(StopGate):
                 "改用替代路径或向用户确认必要信息。"
             ),
         )
+        self._recordDecision(
+            decision, mode="on", scenario=toolName,
+            probability=float(probability), sessionId=sessionId)
+        return decision
 
 
 def buildPredictionGate(
     agentId: str = "", tenantId: str = ""
 ) -> Optional[PredictionGate]:
-    """装配入口：off 返回 None；shadow/on 返回门实例（默认 shadow）。"""
+    """装配入口：off 返回 None；shadow/on 返回门实例（默认 shadow）。
+
+    `NEUROVA_PHL_DECISION_LEDGER=on` 时附决策落账（写既有 ontology_decisions），
+    默认关——观测开关不影响门行为。
+    """
     if predictionGateMode() == "off":
         return None
-    return PredictionGate(agentId=agentId, tenantId=tenantId)
+    recorder = (
+        _decisionLedgerRecorder(agentId, tenantId)
+        if decisionLedgerEnabled() else None
+    )
+    return PredictionGate(
+        agentId=agentId, tenantId=tenantId, decisionRecorder=recorder)
 
 
 __all__ = [
+    "ENV_DECISION_LEDGER",
     "ENV_GATES",
     "FAILURE_CEILING",
     "PredictionGate",
     "buildPredictionGate",
+    "decisionLedgerEnabled",
     "predictionGateMode",
 ]

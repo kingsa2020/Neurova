@@ -201,3 +201,78 @@ def testProductionAssemblyOmitsGateWhenOff(monkeypatch):
     names = [getattr(gate, "name", "") for gate in OpenAILoop(agent)._buildGateRunner().gates]
 
     assert "phl_prediction" not in names
+
+
+def testShadowRecordsWouldInterruptDecision(monkeypatch):
+    monkeypatch.setenv("NEUROVA_PHL_GATES", "shadow")
+    recorded = []
+    gate = PredictionGate(
+        historyProvider=lambda: _history(
+            ["failed", "failed", "failed", "failed", "succeeded"]),
+        decisionRecorder=recorded.append,
+    )
+
+    decision = gate.check({})
+
+    assert decision.action == StopAction.BYPASS
+    assert len(recorded) == 1
+    assert recorded[0]["mode"] == "shadow"
+    assert recorded[0]["outcome"] == "would_interrupt"
+    assert "run_code" in recorded[0]["scenario"]
+
+
+def testOnRecordsActualInterruptDecision(monkeypatch):
+    monkeypatch.setenv("NEUROVA_PHL_GATES", "on")
+    recorded = []
+    gate = PredictionGate(
+        historyProvider=lambda: _history(
+            ["failed", "failed", "failed", "failed", "succeeded"]),
+        decisionRecorder=recorded.append,
+    )
+
+    decision = gate.check({})
+
+    assert decision.action == StopAction.INTERRUPT_AND_CONTINUE
+    assert len(recorded) == 1
+    assert recorded[0]["mode"] == "on"
+    assert recorded[0]["outcome"] == "interrupt"
+
+
+def testShadowRecordsMissingInfoWouldInterrupt(monkeypatch):
+    monkeypatch.setenv("NEUROVA_PHL_GATES", "shadow")
+    recorded = []
+    gate = PredictionGate(
+        historyProvider=lambda: [], decisionRecorder=recorded.append)
+
+    decision = gate.check({"tool_calls": [{
+        "function": {"name": "file_read", "arguments": "{}"}
+    }]})
+
+    assert decision.action == StopAction.BYPASS
+    assert len(recorded) == 1
+    assert recorded[0]["outcome"] == "would_interrupt"
+    assert "file_read" in recorded[0]["scenario"]
+
+
+def testDecisionLedgerRecorderWritesReadableRow(monkeypatch, tmp_path):
+    from neurova.knowledge.foundation.knowledge_facts import KnowledgeFactStore
+    from neurova.knowledge.ontology.decision_ledger import DecisionLedger
+    from neurova.agent.prediction_gate import _decisionLedgerRecorder
+
+    store = KnowledgeFactStore(str(tmp_path / "decisions.db"))
+    monkeypatch.setattr(
+        "neurova.knowledge.foundation.get_knowledge_fact_store", lambda: store)
+
+    recorder = _decisionLedgerRecorder("agent-x", "tenant-y")
+    recorder({
+        "mode": "shadow", "outcome": "would_interrupt",
+        "scenario": "run_code", "reasoning": "高失败概率",
+        "confidence": 0.2, "sessionId": "s1",
+    })
+
+    rows = DecisionLedger(store).list(tenantId="tenant-y")
+    assert len(rows) == 1
+    assert rows[0]["category"] == "phl_gate"
+    assert rows[0]["outcome"] == "would_interrupt"
+    assert rows[0]["agent_id"] == "agent-x"
+    store.close()
