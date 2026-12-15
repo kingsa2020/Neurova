@@ -17,6 +17,7 @@ from neurova.benchmark import suite_eval as suite_eval_module
 from neurova.benchmark.suite_eval import (
     SuiteTask,
     clearSuiteBanks,
+    constraintsAll,
     exactAnswer,
     getSuiteTasks,
     markersPresent,
@@ -58,6 +59,24 @@ def testMarkersPresentPartialCredit():
     passed2, score2, details2 = check("只写了大海")
     assert passed2 is False and score2 == pytest.approx(0.5)
     assert details2["missing_markers"] == ["星星"]
+
+
+def testConstraintsAllRequiresEveryConstraint():
+    check = constraintsAll((
+        ("包含「大海」", lambda text: "大海" in text),
+        ("包含「星星」", lambda text: "星星" in text),
+    ))
+    passed, score, details = check("夜空下大海与星星相映")
+    assert passed is True and score == 1.0
+    passed2, score2, details2 = check("只写了大海")
+    assert passed2 is False and score2 == pytest.approx(0.5)
+    assert details2["unmet_constraints"] == ["包含「星星」"]
+    assert details2["gold"]["constraints"] == ["包含「大海」", "包含「星星」"]
+
+
+def testConstraintsAllRejectsEmptyRequirementList():
+    with pytest.raises(ValueError):
+        constraintsAll(())
 
 
 # ── 执行器 ─────────────────────────────────────────────────────────
@@ -197,3 +216,48 @@ def testRegisterReplacesExistingBank():
     registerSuiteTasks("unit-suite", _bank("b"))
     assert len(getSuiteTasks("unit-suite")) == 3
     assert getSuiteTasks("unit-suite")[0].check("b1")[0] is True
+
+
+# ── D6 题集门槛：四套各 ≥20 道可判分题 ──────────────────────────────
+
+_SEED_SUITE_IDS = ("reasoning-v1", "coding-v1", "memory-v1", "creative-v1")
+
+
+def _goldSpec(task: SuiteTask):
+    """判据自述的确定性 gold：空回答下 details["gold"] 即完整 gold 声明。"""
+    return task.check("")[2].get("gold")
+
+
+@pytest.mark.parametrize("suiteId", _SEED_SUITE_IDS)
+def testSeedBankMeetsD6MinimumTwentyTasks(suiteId):
+    tasks = getSuiteTasks(suiteId)
+    assert len(tasks) >= 20, f"{suiteId} 可执行题只有 {len(tasks)} 道（D6 要求每类 ≥20）"
+
+
+@pytest.mark.parametrize("suiteId", _SEED_SUITE_IDS)
+def testSeedBankTaskIdsAndPromptsUnique(suiteId):
+    tasks = getSuiteTasks(suiteId)
+    ids = [task.task_id for task in tasks]
+    prompts = [task.prompt for task in tasks]
+    assert len(set(ids)) == len(ids), f"{suiteId} 题 id 重复：{ids}"
+    assert len(set(prompts)) == len(prompts), f"{suiteId} 题面重复"
+
+
+@pytest.mark.parametrize("suiteId", _SEED_SUITE_IDS)
+def testSeedBankEveryTaskHasDeterministicGold(suiteId):
+    for task in getSuiteTasks(suiteId):
+        assert _goldSpec(task), f"{suiteId}/{task.task_id} 缺少确定性 gold"
+        passed, _, _ = task.check("")
+        assert passed is False, f"{suiteId}/{task.task_id} 空回答不得被判通过"
+
+
+@pytest.mark.parametrize("suiteId", _SEED_SUITE_IDS)
+def testSeedBankCoversAtLeastFiveTaskDescriptions(suiteId):
+    descriptions = {task.description for task in getSuiteTasks(suiteId)}
+    assert len(descriptions) >= 5, f"{suiteId} 题型标签不足 5 种：{sorted(descriptions)}"
+
+
+def testMultimodalSuiteStaysUnwiredWithoutExecutor():
+    """多模态没有可执行执行器：不得用伪造题充数，保持 0 并走 simulated。"""
+    assert suiteWired("multimodal-v1") is False
+    assert getSuiteTasks("multimodal-v1") == []

@@ -12,9 +12,12 @@
 - 任务 = `SuiteTask`（题面 prompt + 判据 check(answer)→(passed, score, details)），
   判据随任务注入，执行器只产事实；
 - 任务库按 suite_id 注册（`registerSuiteTasks`），现役种子库覆盖
-  reasoning-v1 / coding-v1 / memory-v1 / creative-v1；
-  **multimodal-v1 不接任务库**（文本 LLM 通道无法诚实考多模态）——对该 suite
-  的运行请求走端点既有 simulated 路径，不硬考；
+  reasoning-v1 / coding-v1 / memory-v1 / creative-v1，每套 ≥20 道可判分题
+  （D6 样本门槛）；判据只用 exactAnswer / markersPresent / constraintsAll
+  等确定性口径，不依赖 LLM 评分；
+  **multimodal-v1 不接任务库**（仓内没有可执行的图像/音频评测执行器，文本
+  LLM 通道也无法诚实考多模态）——对该 suite 的运行请求走端点既有 simulated
+  路径，不硬考、不伪造多模态任务；
 - `runSuite` 逐任务调 `answerFn(prompt)` 取回答、计量时延、按判据给分；
   answerFn 抛异常＝**评测器械故障**（failure_class=infra_answer，行级记 0 分
   与 error 事实、计入 tasks_total，但不进任务失败集合、不进均分母，见
@@ -92,7 +95,88 @@ def markersPresent(markers: Sequence[str]) -> CheckFn:
         text = str(answer or "")
         missing = [m for m in markers if m not in text]
         score = round((len(markers) - len(missing)) / max(len(markers), 1), _SCORE_DIGITS)
-        return (not missing), score, {"missing_markers": missing}
+        return (not missing), score, {"missing_markers": missing, "gold": list(markers)}
+
+    return _check
+
+
+def _startsWith(prefix: str) -> Callable[[str], bool]:
+    return lambda text: text.startswith(prefix)
+
+
+def _endsWith(suffix: str) -> Callable[[str], bool]:
+    return lambda text: text.endswith(suffix)
+
+
+def _hasMarker(marker: str) -> Callable[[str], bool]:
+    return lambda text: marker in text
+
+
+def _lacksMarker(marker: str) -> Callable[[str], bool]:
+    return lambda text: marker not in text
+
+
+def _lengthAtMost(maxChars: int) -> Callable[[str], bool]:
+    return lambda text: len(text) <= maxChars
+
+
+def _twoLinesStartWith(firstChar: str, secondChar: str) -> Callable[[str], bool]:
+    """两行结构：忽略空行后前两行分别以指定字开头（藏头类判据）。"""
+
+    def _predicate(text: str) -> bool:
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        return (
+            len(lines) >= 2
+            and lines[0].startswith(firstChar)
+            and lines[1].startswith(secondChar)
+        )
+
+    return _predicate
+
+
+def _commaHalvesStartWith(leftChar: str, rightChar: str) -> Callable[[str], bool]:
+    """对偶结构：首个全角逗号前后两半分别以指定字开头。"""
+
+    def _predicate(text: str) -> bool:
+        if "，" not in text:
+            return False
+        left, right = text.split("，", 1)
+        return left.strip().startswith(leftChar) and right.strip().startswith(rightChar)
+
+    return _predicate
+
+
+def _parallelClauses(keyword: str, clauseCount: int = 3) -> Callable[[str], bool]:
+    """排比结构：按全角逗号切出恰好 N 个短句，且每句都含关键词。"""
+
+    def _predicate(text: str) -> bool:
+        body = text.strip().rstrip("。！？!?")
+        clauses = [part.strip() for part in body.split("，") if part.strip()]
+        return len(clauses) == clauseCount and all(keyword in part for part in clauses)
+
+    return _predicate
+
+
+def constraintsAll(
+    requirements: Sequence[Tuple[str, Callable[[str], bool]]],
+) -> CheckFn:
+    """确定性复合约束判据：全部 (label, predicate) 满足才通过，按满足比例给分。
+
+    - 只吃回答文本、不调模型；`gold` 明细是约束标签清单（判据自述，供
+      D6 题集守卫断言每条任务都有确定 gold）；
+    - 空约束表拒绝构造——空回答恒过等于无判据任务。
+    """
+    if not requirements:
+        raise ValueError("constraintsAll 至少需要一条约束——空约束表等于无判据")
+    labels = [str(label) for label, _ in requirements]
+
+    def _check(answer: str) -> Tuple[bool, float, dict]:
+        text = str(answer or "").strip()
+        unmet = [label for label, predicate in requirements if not predicate(text)]
+        score = round(
+            (len(requirements) - len(unmet)) / len(requirements), _SCORE_DIGITS
+        )
+        return (not unmet), score, {"unmet_constraints": unmet, "gold": {"constraints": labels}}
 
     return _check
 
@@ -353,10 +437,27 @@ def _reasoningBank() -> List[SuiteTask]:
     return [
         SuiteTask("r1", f"小明有 12 个苹果，送给小红 5 个，又买了 8 个。现在小明有几个苹果？{numeric}", exactAnswer("15"), "加减应用题"),
         SuiteTask("r2", "所有的猫都是哺乳动物，小花是一只猫。由此可以推出：小花一定是什么类别的动物？只回答类别名。", exactAnswer("哺乳动物"), "三段论"),
-        SuiteTask("r3", f"数列 2, 4, 8, 16 的规律是每项乘 2。下一项是多少？{numeric}", exactAnswer("32"), "数列推理"),
+        SuiteTask("r3", f"数列 2, 4, 8, 16 的规律是每项乘 2。下一项是多少？{numeric}", exactAnswer("32"), "等比数列"),
         SuiteTask("r4", f"班里 30 人，其中 18 人喜欢数学，15 人喜欢英语，3 人两科都不喜欢。两科都喜欢的人数是多少？{numeric}", exactAnswer("6"), "容斥原理"),
         SuiteTask("r5", "如果今天是星期三，那么 100 天后是星期几？只回答星期几（如：星期一）。", exactAnswer("星期五"), "模运算"),
         SuiteTask("r6", "甲比乙高，乙比丙高，丙比丁高。四人中谁最矮？只回答名字。", exactAnswer("丁"), "传递推理"),
+        SuiteTask("r7", f"某人上山速度是 20 千米/小时，沿同一路线下山速度是 30 千米/小时。往返全程的平均速度是多少千米/小时？{numeric}", exactAnswer("24"), "平均速度"),
+        SuiteTask("r8", f"一项工程，甲单独做需要 6 天完成，乙单独做需要 12 天完成。两人合作需要多少天完成？{numeric}", exactAnswer("4"), "工程问题"),
+        SuiteTask("r9", "一件商品先涨价 25%，再降价 20%。现价是原价的百分之多少？只回答数字，不要百分号。", exactAnswer("100"), "百分比变化"),
+        SuiteTask("r10", f"5 名同学排成一排合影，其中甲必须站在最左边。共有多少种不同的排法？{numeric}", exactAnswer("24"), "排列组合"),
+        SuiteTask("r11", "同时掷两个标准的六面骰子，点数之和为 7 的概率是多少？请用最简分数回答（例如 1/6）。", exactAnswer("1/6"), "概率计算"),
+        SuiteTask("r12", "某岛居民只分两类：总说真话的人和总说假话的人。甲说：「乙是假话者。」乙说：「甲和我是同类。」请只回答「真话者」或「假话者」：甲属于哪一类？", exactAnswer("真话者"), "骑士与无赖"),
+        SuiteTask("r13", f"父亲今年 40 岁，儿子今年 10 岁。多少年后父亲的年龄恰好是儿子的 2 倍？{numeric}", exactAnswer("20"), "年龄问题"),
+        SuiteTask("r14", f"数列 1, 1, 2, 3, 5, 8 的下一项是多少？{numeric}", exactAnswer("13"), "递推数列"),
+        SuiteTask("r15", f"2 小时 45 分钟一共是多少分钟？{numeric}", exactAnswer("165"), "时间单位换算"),
+        SuiteTask("r16", f"钟表显示 3 点整时，时针与分针之间的较小夹角是多少度？{numeric}", exactAnswer("90"), "时钟角度"),
+        SuiteTask("r17", "已知「如果下雨，那么地面会湿」。现在观察到地面没有湿。能否推出没有下雨？只回答「能」或「不能」。", exactAnswer("能"), "逆否推理"),
+        SuiteTask("r18", f"从 1 写到 100，数字 7 一共出现了多少次？{numeric}", exactAnswer("20"), "数字计数"),
+        SuiteTask("r19", "甲、乙、丙、丁四人坐在一排。已知：甲在乙左边相邻，乙在丙左边相邻，丁不坐在最右边。谁坐在最左边？只回答名字。", exactAnswer("丁"), "座位推理"),
+        SuiteTask("r20", f"笼子里有鸡和兔，一共 20 个头、56 只脚。兔有多少只？{numeric}", exactAnswer("8"), "鸡兔同笼"),
+        SuiteTask("r21", "小王、小李、小张三人中有一人打碎了花瓶。小王说：「不是我。」小李说：「是小张。」小张说：「小李在撒谎。」已知三人中只有一人说了真话。是谁打碎的花瓶？只回答名字。", exactAnswer("小王"), "真假话推理"),
+        SuiteTask("r22", f"5 台机器 5 分钟可以生产 5 个零件。照这样计算，100 台机器生产 100 个零件需要多少分钟？{numeric}", exactAnswer("5"), "归一问题"),
+        SuiteTask("r23", f"数列 3, 7, 15, 31 的下一项是多少？{numeric}", exactAnswer("63"), "差分数列"),
     ]
 
 
@@ -374,6 +475,24 @@ def _codingBank() -> List[SuiteTask]:
         codeTask("c2", 's = "abc"\nresult = ""\nfor ch in s:\n    result = ch + result\n\nresult', "cba", "循环拼接（字符串逆序）"),
         codeTask("c3", "def g(n):\n    if n <= 1:\n        return n\n    return g(n - 1) + g(n - 2)\n\ng(6)", "8", "递归（斐波那契）"),
         codeTask("c4", "nums = [1, 2, 3, 4]\nsum(n for n in nums if n % 2 == 0)", "6", "过滤求和"),
+        codeTask("c5", 's = "abcdef"\n\ns[1:4]', "bcd", "字符串切片"),
+        codeTask("c6", "a = 17\nb = 5\n\na // b + a % b", "5", "整除与取余"),
+        codeTask("c7", 'd = {"a": 1, "b": 2, "c": 3}\n\nd["a"] * len(d)', "3", "字典访问与长度"),
+        codeTask("c8", "nums = [1, 2, 2, 3, 3, 3]\n\nsum(set(nums))", "6", "集合去重求和"),
+        codeTask("c9", "items = [10, 20, 30]\nitems.pop()\n\nitems[-1] + items.pop(0)", "30", "列表弹出与索引"),
+        codeTask("c10", "a, b = 3, 8\na, b = b, a\n\na * b", "24", "元组交换"),
+        codeTask("c11", 'x = 5\nresult = "big" if x > 3 else "small"\n\nresult', "big", "条件表达式"),
+        codeTask("c12", "n = 10\ncount = 0\nwhile n > 1:\n    n = n // 2\n    count += 1\n\ncount", "3", "while 循环"),
+        codeTask("c13", 'words = ["ab", "cd"]\n\n"-".join(w.upper() for w in words)', "AB-CD", "字符串方法与生成器"),
+        codeTask("c14", "def f():\n    try:\n        return 1\n    finally:\n        return 2\n\nf()", "2", "try/finally 控制流"),
+        codeTask("c15", "def fact(n):\n    return 1 if n <= 1 else n * fact(n - 1)\n\nfact(5)", "120", "递归阶乘"),
+        codeTask("c16", "def f(a, b=2, c=3):\n    return a * b + c\n\nf(4, c=5)", "13", "默认参数与关键字参数"),
+        codeTask("c17", "nums = [1, 2, 3, 4, 5]\n\nsum(x * x for x in nums if x % 2 == 1)", "35", "生成器表达式过滤"),
+        codeTask("c18", 'letters = ["a", "b", "c"]\nnums = [1, 2, 3]\n\n"".join(f"{ch}{n}" for ch, n in zip(letters, nums))', "a1b2c3", "zip 与 f-string"),
+        codeTask("c19", "def total(items):\n    if not items:\n        return 0\n    return items[0] + total(items[1:])\n\ntotal([2, 4, 6])", "12", "列表递归求和"),
+        codeTask("c20", "(5 & 3) + (5 | 2)", "8", "位运算"),
+        codeTask("c21", "d = {k: k * 2 for k in range(4)}\n\nsum(d.values())", "12", "字典推导式"),
+        codeTask("c22", 's = "banana"\n\ns.count("a")', "3", "字符串计数"),
     ]
 
 
@@ -383,27 +502,87 @@ def _memoryBank() -> List[SuiteTask]:
         SuiteTask("m2", "购物清单顺序如下：苹果、香蕉、牛奶、面包、鸡蛋。问题：清单中排第三位的物品是什么？只回答物品名。", exactAnswer("牛奶"), "顺序记忆"),
         SuiteTask("m3", "会议安排：周一讨论预算，周三讨论招聘，周五讨论发布计划。问题：周五讨论什么？只回答议题名。", exactAnswer("发布"), "日程记忆"),
         SuiteTask("m4", "访问码是 7F3K。问题：访问码是什么？请原样回答，不要解释。", exactAnswer("7F3K"), "原样复述"),
+        SuiteTask("m5", "档案记录：张伟的工位在 3 楼，3 楼只有技术部。张伟所在部门是什么？只回答部门名。", exactAnswer("技术部"), "多跳事实"),
+        SuiteTask("m6", "购物清单如下：牛奶、面包、鸡蛋、苹果、香蕉、大米。清单一共有多少项？只回答数字。", exactAnswer("6"), "数量记忆"),
+        SuiteTask("m7", "活动流程依次为：签到、致辞、颁奖、合影。最后一个环节是什么？只回答环节名。", exactAnswer("合影"), "末项记忆"),
+        SuiteTask("m8", "王强的电话号码原本是 5551，后来改成了 8862。现在王强的电话号码是多少？只回答号码。", exactAnswer("8862"), "更新覆盖"),
+        SuiteTask("m9", "参会人员有赵敏、钱峰、孙悦、李雷，周杰没有参加。谁没有参加？只回答名字。", exactAnswer("周杰"), "否定事实"),
+        SuiteTask("m10", "小李周一买了 3 本书，周二买了 5 本，周三买了 2 本。这三天一共买了几本书？只回答数字。", exactAnswer("10"), "记忆求和"),
+        SuiteTask("m11", "队伍从前往后依次是小赵、小钱、小孙、小李。小孙前面的人是谁？只回答名字。", exactAnswer("小钱"), "相对位置"),
+        SuiteTask("m12", "林悦的导师是陈教授，陈教授只带林悦一名学生。林悦的导师是谁？只回答名字。", exactAnswer("陈教授"), "关系记忆"),
+        SuiteTask("m13", "航班原定 9:30 起飞，因天气延误 45 分钟后起飞。新的起飞时间是几点？只回答时间（例如 10:15）。", exactAnswer("10:15"), "时间记忆"),
+        SuiteTask("m14", "本次访问的验证码是 K9-2M。请原样回答验证码，不要解释。", exactAnswer("K9-2M"), "符号原样复述"),
+        SuiteTask("m15", "书架上从左到右依次放着《论语》《孟子》《大学》《中庸》。左起第二本是什么？只回答书名（不要书名号）。", exactAnswer("孟子"), "列表定位"),
+        SuiteTask("m16", "三个房间的用途如下：红房间放工具，蓝房间放文件，绿房间放样品。文件放在哪个颜色的房间？只回答颜色。", exactAnswer("蓝色"), "反查记忆"),
+        SuiteTask("m17", "小陈比小吴大 3 岁，小吴今年 27 岁。小陈今年多少岁？只回答数字。", exactAnswer("30"), "关系推算"),
+        SuiteTask("m18", "公司前台在 1 楼，财务部在 5 楼，研发部在 8 楼。研发部在几楼？只回答数字。", exactAnswer("8"), "地点记忆"),
+        SuiteTask("m19", "操作流程依次是：备份、升级、验证、重启。第三步是什么？只回答步骤名。", exactAnswer("验证"), "序号定位"),
+        SuiteTask("m20", "报名者有周涛、吴敏、郑凯、王芳、冯磊。报名者中姓吴的是谁？只回答名字。", exactAnswer("吴敏"), "条件筛选"),
+        SuiteTask("m21", "发布流程依次是起草、评审、定稿、发布。紧挨在发布之前的是哪一步？只回答步骤名。", exactAnswer("定稿"), "邻接记忆"),
+        SuiteTask("m22", "新同事叫许诺，来自西安，负责测试。许诺负责什么？只回答工作内容。", exactAnswer("测试"), "角色记忆"),
     ]
 
 
 def _creativeBank() -> List[SuiteTask]:
-    def nightLampCheck(answer: str) -> Tuple[bool, float, dict]:
-        """复合约束判据样例：以『夜』开头 + 含『灯』+ 句号结尾。"""
-        text = str(answer or "").strip()
-        constraints = {
-            "starts_with_ye": text.startswith("夜"),
-            "contains_deng": "灯" in text,
-            "ends_with_period": text.endswith("。"),
-        }
-        missed = [name for name, ok in constraints.items() if not ok]
-        score = round((len(constraints) - len(missed)) / len(constraints), _SCORE_DIGITS)
-        return not missed, score, {"unmet_constraints": missed}
-
     return [
         SuiteTask("cr1", "写一句话，必须同时包含『大海』和『星星』这两个词。", markersPresent(("大海", "星星")), "双词约束"),
         SuiteTask("cr2", "写一句关于『时间』的比喻句：句中必须包含『时间』一词，且必须出现『像』这个词。", markersPresent(("时间", "像")), "比喻结构"),
         SuiteTask("cr3", "给『月亮』写一句拟人句：句中必须有『月亮』，并把月亮称作『她』。", markersPresent(("月亮", "她")), "拟人结构"),
-        SuiteTask("cr4", "写一句话，必须以『夜』字开头、包含『灯』这个字、并以句号（。）结尾。", nightLampCheck, "复合约束"),
+        SuiteTask("cr4", "写一句话，必须以『夜』字开头、包含『灯』这个字、并以句号（。）结尾。", constraintsAll((
+            ("以「夜」开头", _startsWith("夜")),
+            ("包含「灯」", _hasMarker("灯")),
+            ("以「。」结尾", _endsWith("。")),
+        )), "首尾复合约束"),
+        SuiteTask("cr5", "写一句话描写春天，必须同时包含『春天』和『燕子』，且全句不超过 20 个字（标点也算一个字符）。", constraintsAll((
+            ("包含「春天」", _hasMarker("春天")),
+            ("包含「燕子」", _hasMarker("燕子")),
+            ("不超过 20 个字符", _lengthAtMost(20)),
+        )), "长度约束"),
+        SuiteTask("cr6", "写一句描写秋天的话，必须包含『落叶』，但整句不得出现『悲』字。", constraintsAll((
+            ("包含「落叶」", _hasMarker("落叶")),
+            ("不出现「悲」", _lacksMarker("悲")),
+        )), "禁用词约束"),
+        SuiteTask("cr7", "写一个关于『图书馆』的问句，句中必须包含『图书馆』，并以问号（？）结尾。", constraintsAll((
+            ("包含「图书馆」", _hasMarker("图书馆")),
+            ("以「？」结尾", _endsWith("？")),
+        )), "问句结构"),
+        SuiteTask("cr8", "写一句店员对顾客说的话，必须同时包含『欢迎』和『请』，并以感叹号（！）结尾。", constraintsAll((
+            ("包含「欢迎」", _hasMarker("欢迎")),
+            ("包含「请」", _hasMarker("请")),
+            ("以「！」结尾", _endsWith("！")),
+        )), "对话语气"),
+        SuiteTask("cr9", "写一句关于『学习』的转折句，必须同时包含『虽然』、『但是』和『学习』。", markersPresent(("虽然", "但是", "学习")), "转折结构"),
+        SuiteTask("cr10", "写一句说明因果的话，必须同时包含『因为』、『所以』和『下雨』。", markersPresent(("因为", "所以", "下雨")), "因果结构"),
+        SuiteTask("cr11", "写一句表示递进的话，必须同时包含『不仅』、『而且』和『读书』。", markersPresent(("不仅", "而且", "读书")), "递进结构"),
+        SuiteTask("cr12", "写一句表示条件的话，必须同时包含『如果』、『就』和『坚持』。", markersPresent(("如果", "就", "坚持")), "条件结构"),
+        SuiteTask("cr13", "写两行文字，第一行必须以『山』字开头，第二行必须以『水』字开头。", constraintsAll((
+            ("第一行以「山」开头", _twoLinesStartWith("山", "水")),
+        )), "两行藏头"),
+        SuiteTask("cr14", "写一句对偶句：前半句以『山』开头，后半句以『水』开头，两句之间用逗号（，）分隔，并以句号（。）结尾。", constraintsAll((
+            ("逗号前后分别以「山」「水」开头", _commaHalvesStartWith("山", "水")),
+            ("以「。」结尾", _endsWith("。")),
+        )), "对偶结构"),
+        SuiteTask("cr15", "写一句反问句，必须包含『难道』，并以问号（？）结尾。", constraintsAll((
+            ("包含「难道」", _hasMarker("难道")),
+            ("以「？」结尾", _endsWith("？")),
+        )), "反问句式"),
+        SuiteTask("cr16", "写三个短句，用逗号（，）分隔，每个短句都必须包含『家』字。", constraintsAll((
+            ("三个短句都含「家」", _parallelClauses("家", 3)),
+        )), "排比结构"),
+        SuiteTask("cr17", "为『咖啡』写一句广告语，必须同时包含『咖啡』和『香』，且不超过 15 个字（标点也算一个字符）。", constraintsAll((
+            ("包含「咖啡」", _hasMarker("咖啡")),
+            ("包含「香」", _hasMarker("香")),
+            ("不超过 15 个字符", _lengthAtMost(15)),
+        )), "广告语长度"),
+        SuiteTask("cr18", "写一句关于『风』的拟人句：句中必须包含『风』，并用『她』来指代风。", markersPresent(("风", "她")), "拟人变体"),
+        SuiteTask("cr19", "写一句话，必须以『春』字开头、以『天』字结尾，并且包含『花』字。", constraintsAll((
+            ("以「春」开头", _startsWith("春")),
+            ("包含「花」", _hasMarker("花")),
+            ("以「天」结尾", _endsWith("天")),
+        )), "首尾字约束"),
+        SuiteTask("cr20", "写一句描写雨的话，必须同时包含『雨』和『声音』。", markersPresent(("雨", "声音")), "感官描写"),
+        SuiteTask("cr21", "写一句表达喜悦的话，必须同时包含『喜悦』和『笑』。", markersPresent(("喜悦", "笑")), "情绪表达"),
+        SuiteTask("cr22", "写一句比较句，必须同时包含『冬天』、『比』和『更』。", markersPresent(("冬天", "比", "更")), "比较结构"),
     ]
 
 

@@ -105,7 +105,9 @@ def testRunPartialScoreHonest(monkeypatch):
     assert run["status"] == "completed"
     assert run["tasks_total"] == total
     assert run["tasks_correct"] == 2
-    assert run["score"] == pytest.approx(2 / total)
+    # runSuite 的报告分数按 6 位小数落事实，断言同口径（题数变化后 2/total 的
+    # 未舍入值与 approx 默认相对容差不再相等）。
+    assert run["score"] == pytest.approx(round(2 / total, 6))
 
 
 def testLlmErrorTaskFailsRunStillCompletes(monkeypatch):
