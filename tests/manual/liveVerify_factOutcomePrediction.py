@@ -61,7 +61,7 @@ def main() -> int:
         print(f"timeSplit: train={len(train)} test={len(test)}")
         print(f"labels: {[labelOf(row) for row in rows]}")
         print(f"report: {report}")
-        print(f"bySource: {evaluateOutcomeBySource(samples, lambda features: features["confidence"])}")
+        print(f"bySource: {evaluateOutcomeBySource(samples, lambda features: features['confidence'])}")
         candidates = reviewCandidates(
             rows, lambda row: float(row.get("confidence") or 0.0)
         )
