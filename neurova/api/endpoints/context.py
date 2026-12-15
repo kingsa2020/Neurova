@@ -571,6 +571,22 @@ async def get_workspace_state(
     return {"code": 0, "message": "success", "data": view}
 
 
+@router.get("/workspace/conflicts")
+async def get_workspace_conflicts(
+    session_id: str = Query(default="", description="会话 ID（空=全部）"),
+    limit: int = Query(default=100, ge=1, le=500),
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """P2-A 工作区冲突台账（只读）：同键异内容的检测历史，不存原文。"""
+    from neurova.context.workspace_conflicts import loadWorkspaceConflicts
+
+    rows = loadWorkspaceConflicts(
+        sessionId=session_id or "", limit=int(limit)
+    )
+    return {"code": 0, "message": "success",
+            "data": {"items": rows, "count": len(rows)}}
+
+
 @router.get("/composition", response_model=ContextCompositionResponse)
 async def get_context_composition(
     request: Request,

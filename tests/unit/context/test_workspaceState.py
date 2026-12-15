@@ -107,3 +107,68 @@ def testStableWorkspaceLinesInjectOnlyNonDuplicateEntries():
     assert len(filtered) == len(lines) - 1
     assert all("订单已发货" not in line for line in filtered
                if view["stable"][0]["content"] == "订单已发货")
+
+
+def testWorkspaceConflictsAreRecordedOnceWithoutRawContent(tmp_path):
+    from neurova.context.workspace_conflicts import (
+        loadWorkspaceConflicts,
+        recordWorkspaceConflicts,
+    )
+
+    path = tmp_path / "workspace_conflicts.jsonl"
+    view = buildWorkspaceView(_pool(), sessionId="s1")
+
+    first = recordWorkspaceConflicts(
+        view["conflicts"], sessionId="s1", path=path
+    )
+    second = recordWorkspaceConflicts(
+        view["conflicts"], sessionId="s1", path=path
+    )
+
+    assert len(first) == 1
+    assert second == []
+    rows = loadWorkspaceConflicts(path=path, sessionId="s1")
+    assert len(rows) == 1
+    assert rows[0]["key"] == "order:1"
+    assert rows[0]["contentHashes"]
+    assert "content" not in rows[0]
+    assert "contents" not in rows[0]
+
+
+def testWorkspaceConflictsAreScopedPerSession(tmp_path):
+    from neurova.context.workspace_conflicts import (
+        loadWorkspaceConflicts,
+        recordWorkspaceConflicts,
+    )
+
+    path = tmp_path / "workspace_conflicts.jsonl"
+    view = buildWorkspaceView(_pool(), sessionId="s1")
+
+    recordWorkspaceConflicts(view["conflicts"], sessionId="s1", path=path)
+    recordWorkspaceConflicts(view["conflicts"], sessionId="s2", path=path)
+
+    assert len(loadWorkspaceConflicts(path=path, sessionId="s1")) == 1
+    assert len(loadWorkspaceConflicts(path=path, sessionId="s2")) == 1
+    assert len(loadWorkspaceConflicts(path=path)) == 2
+
+
+def testWorkspaceConflictLedgerEndpointReadsRecordedRows(tmp_path, monkeypatch):
+    import asyncio
+
+    from neurova.api.endpoints import context as contextApi
+    from neurova.context import workspace_conflicts
+
+    path = tmp_path / "workspace_conflicts.jsonl"
+    monkeypatch.setattr(workspace_conflicts, "_defaultPath", lambda: str(path))
+    view = buildWorkspaceView(_pool(), sessionId="s1")
+    workspace_conflicts.recordWorkspaceConflicts(
+        view["conflicts"], sessionId="s1", path=path
+    )
+
+    result = asyncio.run(contextApi.get_workspace_conflicts(
+        session_id="s1", limit=10,
+        current_user={"role": "user", "user_id": "u1"},
+    ))
+
+    assert result["data"]["count"] == 1
+    assert result["data"]["items"][0]["key"] == "order:1"

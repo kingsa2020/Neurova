@@ -80,6 +80,17 @@ class ContextAssemblyMixin:
                         for entry in workspace.get('stable') or []
                     )
                 if workspace.get('conflicts'):
+                    try:
+                        from neurova.context.workspace_conflicts import (
+                            recordWorkspaceConflicts,
+                        )
+
+                        recordWorkspaceConflicts(
+                            workspace['conflicts'],
+                            sessionId=self._resolveTurnSessionId(),
+                        )
+                    except Exception as recordError:  # noqa: BLE001
+                        logger.debug('workspace 冲突落账跳过: %s', recordError)
                     blocks.setdefault('tooling', []).append(
                         "[工作区冲突] %d 组同键异内容，待裁决"
                         % len(workspace['conflicts']))

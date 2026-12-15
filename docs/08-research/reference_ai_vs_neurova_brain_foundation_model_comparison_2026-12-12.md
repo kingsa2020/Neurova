@@ -914,7 +914,7 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
 | **V10 O3-PROD** | P2 | `fact_outcome` 有 AUC/AP/ECE/复核候选，但无生产预测器/读面；特征缺来源种类 | 生产只读 AUC/ECE 读面；source 特征进模型；低接地进复核 | `fact_outcome.py`、`knowledge_observability.py` | 需标签/时间切分样本 |
 | **V11 O4-PROFILE** | P2 | 源策略只比 trust；latency/granularity/conflictKind 未参与；仅企业源有画像 | 冲突类型×源 profile 选策略；缺字段不自动裁决；trust 限幅 | `source_profile.py`、`conflict_judge.py`、企业 descriptor | 需定义画像字段语义 |
 | **V12 O5-CONSUME** | P2 | 2 个 approved 原型只写 `ontology_terms`，对主体/事实/规则零引用；码本未接记忆检索；候选生成已补 API（本轮） | 批准原型至少绑定一类消费（主体/关系/规则）；码本或标签有生产读方 | `prototype_queue.py`、`label_codebook.py`、检索面 | 引用面读数/码本 API 已补，落地语义仍需拍板 |
-| **V13 WS-CONSUME** | P2 | WorkspaceState 只有 `GET /context/workspace`，无编排消费；冲突未入账本 | 上下文编排读 stable/provisional；冲突写冲突账本 | `workspace_state.py`、`context` 编排 | 需编排取舍接口 |
+| **V13 WS-CONSUME** | P2 | WorkspaceState 已进上下文装配；冲突检测结果落 JSONL 台账（不存原文），`GET /context/workspace/conflicts` 可读 | 上下文编排读 stable/provisional；冲突写冲突账本 | `workspace_state.py`、`workspace_conflicts.py`、`context` 编排 | stable/冲突账本已接；不做自动取舍 |
 | **V14 MIE-P2** | P2 | 账本/admin 读面已落；反事实报告可按当前事实回放（stable/drift）；有标注时 F1 可算；主链明确不接（MIE 保持离线 shadow） | 账本可回放；有标注时 F1 可算；主链只读接线或明确不接 | `inference_ledger.py`、`masked_reasoning.py`、`knowledge_observability.py` | replay/漂移已接；主链不接是决定 |
 | **V15 O2-DEPGRAPH** | P2 | `dependency_graph` 是 schema/intention 节点，无 subject_key；已写边界不私加 | 若要做：先定实体-知识主体映射，再迁移+消费方；否则维持边界 | `dependency_graph.py`、`source_entity_adapter.py` | 需实体模型拍板 |
 | **V16 MM-EXEC** | P2 | `suite_eval` 只有文本 `answerFn`；multimodal 0/wired=false | 有执行器才注册题；分数可复现；无执行器保持 0 | `suite_eval.py`、视觉/音频执行器 | 需模型/fixture/预算 |
@@ -931,8 +931,11 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
 - V14 部分完成（e9b7a7016）：账本 admin 读面已落；replay/RSI 消费未做。
 - V8 完成（1a8312d77）：foresight 到期未验证自动记 miss（14 天），索引门
   驱逐陈旧 cue，记忆不删；入库路径自动调用。
-- V13 完成（06f78badd）：`stableWorkspaceLines` 把稳定段注入上下文装配
-  （已注入哈希去重），同键异内容冲突数进 tooling；不改池/淘汰/取舍。
+- V13 完成（06f78badd + 待提交补笔）：`stableWorkspaceLines` 把稳定段注入
+  上下文装配（已注入哈希去重），同键异内容冲突数进 tooling；本轮补
+  `workspace_conflicts.py`：冲突检测结果按会话幂等落 JSONL 台账（只存 key/
+  内容哈希/来源，不存原文），`GET /context/workspace/conflicts` 可读；
+  不改池/淘汰/取舍。
 - V3 部分完成（90aff6558）：S2 增 `NEUROVA_RECALL_FUSION_V2_SCOPES`
   租户/agent 映射（tenant/tenant:agent/*:agent/*，非法回落全局），
   链级/并行/阴影三处按上下文圈域取模式；真实观察/S3 金丝雀仍未做。
