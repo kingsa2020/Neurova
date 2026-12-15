@@ -357,7 +357,7 @@ success/failure，`unevidenced` 不进分母，同源 measured<20 或全局率 0
 
 **设计（探索）**：现有 embedding + k-means 建码本；记忆 episode→code，频繁 code 转移→模式，code 序列可审计；实体/关系 embedding→concept prototype，作为候选类/关系提交审批，不直接入本体。不训练新模型，不改现有检索；先离线评估码本稳定性/可解释性。码只是桥，不替代符号事实。
 
-**实施态（2026-12-13，离线探索）**：`discrete_codebook.py` 已落确定性 k-means、`encodeVector/encodeSequence`、`codebookStability`、`codeTransitions`；`prototypeCandidates` 把码本簇整理成原型候选（质心/支持数/纯度/建议标签/成员下标）；纯度≥0.9 且支持≥2 自动晋升，低纯度/低支持 pending，标签由调用方提供，不猜概念名。**不接生产 embedding、不写本体**。审批链已接：JSONL 候选队列（幂等入队、approve/reject、approve 才写 ontology）+ admin API；`enqueueFromCodebook` 把码本→候选→入队串成一条命令，自动晋升候选直接进队列。**主体绑定已接（2026-12-15）**：标签码本把成员下标映射成 `memberKeys` 入队；approve 后把簇内主体 `assignSubjectType` 到新 term，回执带 `boundSubjects/bindErrors`，引用面读数随之非零。
+**实施态（2026-12-13，离线探索）**：`discrete_codebook.py` 已落确定性 k-means、`encodeVector/encodeSequence`、`codebookStability`、`codeTransitions`；`prototypeCandidates` 把码本簇整理成原型候选（质心/支持数/纯度/建议标签/成员下标）；纯度≥0.9 且支持≥2 自动晋升，低纯度/低支持 pending，标签由调用方提供，不猜概念名。**不接生产 embedding、不写本体**。审批链已接：JSONL 候选队列（幂等入队、approve/reject、approve 才写 ontology）+ admin API；生产一条命令走 `buildLabelPrototypes`（带成员键），旧的通用 `enqueueFromCodebook` 无调用方已按 R7 退役。**主体绑定已接（2026-12-15）**：标签码本把成员下标映射成 `memberKeys` 入队；approve 后把簇内主体 `assignSubjectType` 到新 term，回执带 `boundSubjects/bindErrors`，引用面读数随之非零。
 
 ---
 

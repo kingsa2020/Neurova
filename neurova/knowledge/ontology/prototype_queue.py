@@ -59,25 +59,6 @@ def _writeQueue(path: Any, rows: Sequence[Mapping[str, Any]]) -> None:
     temporary.replace(target)
 
 
-def enqueueFromCodebook(
-    path: Any,
-    vectors: Sequence[Sequence[float]],
-    labels: Sequence[str],
-    *,
-    k: int,
-    source: str = "codebook",
-) -> List[Dict[str, Any]]:
-    """码本→候选→自动入队一条龙；高纯度/足支持候选由原型函数自动晋升。"""
-    from neurova.benchmark.discrete_codebook import (
-        buildCodebook,
-        prototypeCandidates,
-    )
-
-    model = buildCodebook(vectors, k=k)
-    candidates = prototypeCandidates(model, vectors, labels)
-    return enqueueCandidates(path, candidates, source=source)
-
-
 def enqueueCandidates(
     path: Any,
     candidates: Sequence[Mapping[str, Any]],

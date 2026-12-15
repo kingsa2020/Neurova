@@ -9,7 +9,6 @@ from neurova.knowledge.ontology.prototype_queue import (
     approveQueuedCandidate,
     approvedPrototypeUsage,
     enqueueCandidates,
-    enqueueFromCodebook,
     loadQueue,
     rejectQueuedCandidate,
 )
@@ -30,19 +29,6 @@ def _candidates():
         {"code": 1, "suggestedLabel": "Invoice", "support": 1,
          "purity": 1.0, "status": "pending"},
     ]
-
-
-def testEnqueueFromCodebookAutoPromotes(tmp_path):
-    path = tmp_path / "from_codebook.jsonl"
-    vectors = [[0.0, 0.0], [0.1, 0.0], [10.0, 10.0], [10.1, 10.0]]
-
-    rows = enqueueFromCodebook(
-        path, vectors, ["Order", "Order", "Invoice", "Invoice"], k=2
-    )
-
-    assert len(rows) == 2
-    assert {row["status"] for row in rows} == {"auto_promoted"}
-    assert {row["suggestedLabel"] for row in rows} == {"Order", "Invoice"}
 
 
 def testEnqueueIsIdempotent(tmp_path):
