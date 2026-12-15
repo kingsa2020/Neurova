@@ -371,15 +371,25 @@ class EnterpriseIngestor:
                                       mapped["objectTerm"])
             # O2：描述符可声明主体身份模板；键按 sourceId 前缀，跨源不误合。
             externalKey = ""
+            subjectKey = ""
             externalKeyTemplate = str((descriptor.get("subject") or {}).get("externalKey") or "")
             if externalKeyTemplate:
                 filled = externalKeyTemplate
                 for slot in _TEMPLATE_SLOT.findall(externalKeyTemplate):
                     filled = filled.replace("{%s}" % slot, str(row.get(slot, "")))
                 if filled:
-                    from ..foundation.source_entity_adapter import sourceEntityKey
+                    from ..foundation.source_entity_adapter import (
+                        SourceEntityAdapter,
+                        sourceEntityKey,
+                    )
 
                     externalKey = sourceEntityKey(sourceId, filled)
+                    # O2 生产接线：同键标签漂移/跨源同名由适配器回退到既有坐标，
+                    # 不再让 admission 的 upsertSubject 冲突把整行拒掉。
+                    subjectKey = SourceEntityAdapter(
+                        self._store, sourceType=sourceId, tenantId=tenantId,
+                        agentId=str(descriptor.get("agentId") or "default"),
+                    ).resolve(filled, mapped["subjectLabel"])
             qualifier = dict(mapped.get("qualifier") or {})
             # O4：源类型始终落画像；显式 trust 才带数值，否则裁决时按历史自动估。
             sourceType = str(descriptor.get("sourceType") or "")
@@ -398,6 +408,7 @@ class EnterpriseIngestor:
                 tenantId=tenantId,
                 subjectLabel=mapped["subjectLabel"],
                 subjectExternalKey=externalKey,
+                subjectKey=subjectKey,
                 predicateTermId=mapped["predicateTermId"],
                 objectTerm=mapped["objectTerm"],
                 content=statement,

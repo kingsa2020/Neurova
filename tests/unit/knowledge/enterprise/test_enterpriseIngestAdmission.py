@@ -69,6 +69,22 @@ class TestEnterpriseIngestAdmission:
         subject = store.subjectFor(store.resolveSubjectKey("default", "order:42"))
         assert subject["external_key"] == "erp_prod:42"
 
+    def test_externalKeyLabelDriftReusesSubject(self, store, ingestor):
+        """O2：同源同外键、源侧标签改名时复用原 subject_key，不整行拒收。"""
+        descriptor = _descriptor()
+        descriptor["subject"]["externalKey"] = "{order_id}"
+        first = ingestor.ingestBatch(descriptor, [{"order_id": "42", "status": "open"}])
+        original = store.subjectKeyByExternalKey("default", "erp_prod:42")
+
+        renamed = _descriptor()
+        renamed["subject"]["template"] = "renamed_order:{order_id}"
+        renamed["subject"]["externalKey"] = "{order_id}"
+        second = ingestor.ingestBatch(renamed, [{"order_id": "42", "status": "closed"}])
+
+        assert first["admitted"] == 1 and second["admitted"] == 1
+        assert store.subjectKeyByExternalKey("default", "erp_prod:42") == original
+        assert store.subjectFor(original)["external_key"] == "erp_prod:42"
+
     def test_descriptorTrustLandsSourceProfile(self, store, ingestor):
         """O4：显式声明 trust 的源把 _source_profile 随事实落库。"""
         descriptor = _descriptor()

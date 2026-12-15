@@ -138,6 +138,9 @@ class AdmissionRequest:
     strictTenant: bool = False
     # 显式主体外部键（有键必走键，不查相似度）；事件键 event: 由事件编码器内部构造。
     subjectExternalKey: str = ""
+    # 调用方已用 `SourceEntityAdapter.resolve` 解出的主体坐标；非空时跳过消解，
+    # 供企业/记忆适配器在“同键标签漂移”时复用既有 subject_key（O2）。
+    subjectKey: str = ""
     subjectTypeTermId: str = ""
     # 导入专用：同三元组异内容/同内容异三元组在读行处显式拒（防 content-dedupe 早退）。
     rejectOnTripleConflict: bool = False
@@ -412,11 +415,13 @@ class KnowledgeAdmissionGate:
         # 三元组身份（根因卡 A）：非 narrative 先消解主体，再按「同 content 且
         # 同三元组」判重；同 content 异三元组不再折回，继续走正常写入新建行。
         # narrative 的身份是内容键，保持原折回口径（其 objectTerm 已是内容键）。
-        subjectKey = None
+        subjectKey = str(request.subjectKey or "").strip() or None
         needsReview = False
         resolveApplied: List[str] = []
-        if request.recordKind != NARRATIVE_RECORD_KIND:
+        if request.recordKind != NARRATIVE_RECORD_KIND and subjectKey is None:
             subjectKey, needsReview, resolveApplied = self._resolveSubject(request)
+        elif subjectKey is not None:
+            resolveApplied = ["explicit_subject_key"]
         planIntent = self._statePlanIntent(request, subjectKey) if subjectKey else False
         if subjectKey and self._profile != "pack_import":
             # AH-13：写入触达——主体消解后、内容判重/本体校验前，先把到期计划激活/拒绝。
