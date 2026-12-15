@@ -68,6 +68,46 @@ def _cqRowsForReadout(*, with_accuracy: Any = False, agent_id: Any = "default",
     return cqTraceRowsWithAccuracy(store, engine, agentId=agent, tenantId=tenant)
 
 
+@router.get("/ontology/cq-matrix/simulated")
+def getSimulatedCqMatrix(
+    current_user: Dict[str, Any] = Depends(get_current_user_or_service),
+):
+    """25-CQ 模拟域矩阵（admin）：临时库跑 fixture，绝不回写生产矩阵。"""
+    if str((current_user or {}).get("role") or "") != "admin":
+        raise HTTPException(status_code=403, detail="模拟 CQ 矩阵仅管理员可读")
+    import os
+    import shutil
+    import tempfile
+
+    from neurova.benchmark.cq_simulated_sources import (
+        buildSimulatedAllCqs,
+        simulatedCqMatrixRows,
+    )
+    from neurova.knowledge.foundation.knowledge_facts import KnowledgeFactStore
+
+    root = tempfile.mkdtemp(prefix="neurova_cq_sim_")
+    store = None
+    try:
+        store = KnowledgeFactStore(os.path.join(root, "sim.db"))
+        context = buildSimulatedAllCqs(store)
+        report = simulatedCqMatrixRows(store, context)
+    finally:
+        if store is not None:
+            store.close()
+        shutil.rmtree(root, ignore_errors=True)
+    return {
+        "code": 0,
+        "message": "success",
+        "data": {
+            "simulated": True,
+            "source": report["source"],
+            "caseCount": report["caseCount"],
+            "passed": report["passed"],
+            "items": report["rows"],
+        },
+    }
+
+
 @router.get("/ontology/cq-matrix")
 async def getCqMatrix(
     current_user: Dict[str, Any] = Depends(get_current_user_or_service),
