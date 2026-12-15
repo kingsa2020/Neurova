@@ -1328,6 +1328,91 @@ def _cq15Report(
     }
 
 
+def _cq19Report(
+    store: Any, agentId: str, tenantId: str = "default"
+) -> Dict[str, Any]:
+    """CQ-19：社区分区用独立参考实现 vs 模块 `_labelPropagation`（只读）。"""
+    from collections import Counter
+
+    from neurova.knowledge.community_graph import _labelPropagation
+
+    tenantClause, tenantParams = tenant_sql_where(tenantId)
+    nodeRows = store.queryReadOnly(
+        "SELECT canonical_label FROM knowledge_subjects"
+        " WHERE agent_id = ? AND " + tenantClause
+        + " AND status = 'active' ORDER BY canonical_label",
+        (agentId, *tenantParams),
+    )
+    currentClause, currentParams = KnowledgeFactStore.currentFactWhere("f")
+    fTenantClause, fTenantParams = tenant_sql_where(tenantId, alias="f")
+    edgeRows = store.queryReadOnly(
+        "SELECT s.canonical_label AS src, f.object_term AS dst"
+        " FROM knowledge_facts f JOIN knowledge_subjects s"
+        " ON s.subject_key = f.subject_key"
+        " WHERE f.agent_id = ? AND " + fTenantClause + " AND "
+        + currentClause + " AND f.record_kind = 'triple'"
+        " ORDER BY s.canonical_label, f.object_term, f.fact_id",
+        (agentId, *fTenantParams, *currentParams),
+    )
+    nodes = [str(row.get("canonical_label") or "") for row in nodeRows]
+    edges = [
+        (str(row.get("src") or ""), str(row.get("dst") or ""))
+        for row in edgeRows
+    ]
+    if not nodes or not edges:
+        return {
+            "cqId": "CQ-19", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+            "accuracyBasis": "community_label_propagation_reference",
+        }
+
+    # 独立参考实现：边权无向双向计数；标签按邻居权重多数传播（平票保己）。
+    weights: Dict[tuple, int] = {}
+    for left, right in edges:
+        if left == right:
+            continue
+        weights[(left, right)] = weights.get((left, right), 0) + 1
+        weights[(right, left)] = weights.get((right, left), 0) + 1
+    labels = {node: node for node in nodes}
+    for left, right in weights:
+        labels.setdefault(left, left)
+        labels.setdefault(right, right)
+    outgoing: Dict[str, List[tuple]] = defaultdict(list)
+    for (left, right), weight in weights.items():
+        outgoing[left].append((right, weight))
+    for _round in range(len(labels) + 1):
+        changed = False
+        for node in labels:
+            tally: Counter = Counter()
+            for neighbor, weight in outgoing.get(node, ()):
+                tally[labels[neighbor]] += weight
+            if not tally:
+                continue
+            majority = tally.most_common(1)[0][0]
+            if labels[node] != majority:
+                labels[node] = majority
+                changed = True
+        if not changed:
+            break
+    groups: Dict[str, List[str]] = {}
+    for node, label in labels.items():
+        groups.setdefault(label, []).append(node)
+    expected = sorted(
+        [sorted(group) for group in groups.values()],
+        key=lambda group: -len(group),
+    )
+    actual = _labelPropagation(nodes, edges)
+    accuracy = 1.0 if expected == actual else 0.0
+    return {
+        "cqId": "CQ-19",
+        "caseCount": 1,
+        "exactRecall": accuracy,
+        "accuracy": accuracy,
+        "accuracyState": "measured",
+        "accuracyBasis": "community_label_propagation_reference",
+    }
+
+
 def evaluateCqAccuracy(
     store: Any,
     engine: Any,
@@ -1369,6 +1454,7 @@ def evaluateCqAccuracy(
             _cq25Report(store, tenantId),
             _cq22Report(store, agentId, tenantId),
             _cq15Report(store, agentId, tenantId),
+            _cq19Report(store, agentId, tenantId),
         ]
     exact = sum(
         1 for subjectKey in subjects
@@ -1399,4 +1485,5 @@ def evaluateCqAccuracy(
         _cq25Report(store, tenantId),
         _cq22Report(store, agentId, tenantId),
         _cq15Report(store, agentId, tenantId),
+        _cq19Report(store, agentId, tenantId),
     ]

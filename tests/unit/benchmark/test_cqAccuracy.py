@@ -586,3 +586,20 @@ def testActionPreconditionGoldIsMeasured(kb):
     assert cq15["accuracyState"] == "measured"
     assert cq15["accuracy"] == 1.0
     assert cq15["caseCount"] >= 2
+
+
+def testCommunityDetectionMatchesIndependentReference(kb):
+    store, engine = kb
+    registry = OntologyTermRegistry(store)
+    registry.register("linked", "relation")
+    for label in ("N1", "N2", "N3"):
+        key = store.upsertSubject("default", label)
+        store.upsertFact("default", key, "linked", "hub",
+                         f"{label} linked hub")
+
+    reports = {item["cqId"]: item for item in evaluateCqAccuracy(store, engine)}
+
+    cq19 = reports["CQ-19"]
+    assert cq19["accuracyState"] == "measured"
+    assert cq19["accuracy"] == 1.0
+    assert cq19["caseCount"] == 1
