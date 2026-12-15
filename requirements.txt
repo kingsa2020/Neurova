@@ -22,7 +22,7 @@ passlib[bcrypt]>=1.7.4
 python-multipart>=0.0.6
 
 # LLM Providers
-openai>=3.66.0
+openai>=3.68.0
 # provider 聊天模型构造面（neurova/llm/providers/*_provider.py 的 create_chat_model）。
 # 此前四件在代码里被 import、却在声明面零出现：模块级 try/except 把
 # ChatOpenAI/ChatAnthropic/ChatOllama/ChatGoogleGenerativeAI 静默置 None，
