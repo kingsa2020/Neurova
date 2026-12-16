@@ -5,12 +5,11 @@
 测试内容:
 1. Language 枚举
 2. LanguageManager
-3. TimezoneManager
 
 对齐说明：生产代码已重构（language 枚举名从 zh_CN/en_US 改为 zh/en；
-Translation/UserLanguagePreference 为 dataclass；TimezoneInfo 构造为
-name/offset/utc_offset）。本文件对齐当前实现。
-（S7 死码退役批：原 4. UserWorkspace 两类已随 core/user_workspace.py 退役摘除。）
+Translation/UserLanguagePreference 为 dataclass）。本文件对齐当前实现。
+（S7 死码退役批：原 4. UserWorkspace 两类已随 core/user_workspace.py 退役摘除；
+timezone_manager 容量未接线已随本次退役删除。）
 """
 
 import shutil
@@ -24,7 +23,6 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from neurova.language.models import Language, Translation, UserLanguagePreference
 from neurova.language.manager import LanguageManager
-from neurova.core.timezone_manager import TimezoneManager, TimezoneInfo
 
 
 class TestLanguageEnum(unittest.TestCase):
@@ -176,80 +174,3 @@ class TestLanguageManager(unittest.TestCase):
         self.assertIn("total_translations", stats)
         self.assertGreater(stats["total_translations"], 0)
         self.assertIn("available_languages", stats)
-
-
-class TestTimezoneInfo(unittest.TestCase):
-    """测试 TimezoneInfo 类"""
-
-    def test_timezone_info_creation(self):
-        """测试创建时区信息"""
-        info = TimezoneInfo(name="Asia/Shanghai", offset="+0800", utc_offset=8.0)
-        self.assertEqual(info.name, "Asia/Shanghai")
-        self.assertEqual(info.offset, "+0800")
-        self.assertEqual(info.utc_offset, 8.0)
-
-    def test_timezone_info_to_dict(self):
-        """测试转换为字典"""
-        info = TimezoneInfo(name="America/New_York", offset="-0500", utc_offset=-5.0)
-        result = info.to_dict()
-        self.assertEqual(result["name"], "America/New_York")
-        self.assertEqual(result["offset"], "-0500")
-        self.assertEqual(result["utc_offset"], -5.0)
-
-
-class TestTimezoneManager(unittest.TestCase):
-    """测试 TimezoneManager 类"""
-
-    def setUp(self):
-        """测试前准备"""
-        self.manager = TimezoneManager()
-
-    def test_get_all_timezones(self):
-        """测试获取所有时区"""
-        timezones = self.manager.get_all_timezones()
-        self.assertGreater(len(timezones), 0)
-        self.assertIn("Asia/Shanghai", timezones)
-        self.assertIn("America/New_York", timezones)
-
-    def test_is_valid_timezone(self):
-        """测试验证时区"""
-        self.assertTrue(self.manager.is_valid_timezone("Asia/Shanghai"))
-        self.assertTrue(self.manager.is_valid_timezone("America/New_York"))
-        self.assertFalse(self.manager.is_valid_timezone("Invalid/Timezone"))
-
-    def test_get_timezone_info(self):
-        """测试获取时区信息"""
-        info = self.manager.get_timezone_info("Asia/Shanghai")
-        self.assertIsNotNone(info)
-        self.assertEqual(info.name, "Asia/Shanghai")
-        self.assertEqual(info.utc_offset, 8.0)
-
-    def test_get_common_timezones(self):
-        """测试获取常用时区"""
-        common = self.manager.get_common_timezones()
-        self.assertIn("Asia/Shanghai", common)
-        self.assertIn("Europe/London", common)
-        self.assertIn("America/New_York", common)
-
-    def test_get_all_timezone_info(self):
-        """测试获取所有时区详细信息"""
-        info_list = self.manager.get_all_timezone_info()
-        self.assertGreater(len(info_list), 0)
-
-        # 检查第一个元素的结构
-        first = info_list[0]
-        self.assertIsInstance(first, TimezoneInfo)
-        self.assertTrue(first.name)
-        self.assertIsInstance(first.utc_offset, float)
-
-    def test_user_timezone(self):
-        """测试用户时区设置"""
-        self.manager.set_user_timezone("Asia/Tokyo", user_id="tz_user")
-        self.assertEqual(self.manager.get_user_timezone("tz_user"), "Asia/Tokyo")
-
-    def test_timezone_offset(self):
-        """测试时区偏移量"""
-        offset = self.manager.get_timezone_offset("Asia/Shanghai")
-        self.assertEqual(offset, 8.0)
-
-
