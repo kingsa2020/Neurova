@@ -1,10 +1,13 @@
 # -*- coding: utf-8 -*-
 """PHL-P0 确定性预测账：工具执行前落预测，执行后落结果，离线算信号。
 
-零额外 LLM token。三头：
+零额外 LLM token。六头：
 - ``toolOutcome``：工具成功概率，Beta(1,1) 后验，历史取工具调用账本；
 - ``selfPerf``：回合成功概率，Beta(1,1) 后验，历史取运行台账；
-- ``missingInfo``：工具必填项缺口，确定性计数（不猜）。
+- ``missingInfo``：工具必填项缺口，确定性计数（不猜）；
+- ``sideEffect``：工具副作用分类，只读工具自身 capability；
+- ``failure``：失败类型众数，历史取同工具失败记录；
+- ``intent``：无结构化标签源时如实 ``unevidenced``，不猜概率。
 
 样本不足一律 ``unevidenced`` + 概率 None，不拿 0.5 冒充中间值。
 预测账只读写 JSONL，不改决策/门控/上下文；默认关（``NEUROVA_PHL_PREDICTIONS=1``
@@ -185,6 +188,21 @@ def predictFailure(
         "probability": round(counts[likely] / len(failures), 4),
         "sampleCount": len(failures),
         "confidence": "measured",
+    }
+
+
+def predictIntent() -> Dict[str, Any]:
+    """用户意图头：当前无结构化标签源，固定如实 unevidenced。
+
+    不从文本或工具名猜意图；等有确定性标签账本后再接，样本不足前不产出概率。
+    """
+    return {
+        "head": "intent",
+        "state": "unevidenced",
+        "probability": None,
+        "sampleCount": 0,
+        "confidence": "unevidenced",
+        "reason": "no_structured_intent_source",
     }
 
 
@@ -742,6 +760,7 @@ def beginToolPrediction(
         "missingInfo": predictMissingInfo(toolName, params),
         "sideEffect": predictSideEffect(toolName, params),
         "failure": predictFailure(toolName, _journalHistory(toolName)),
+        "intent": predictIntent(),
     }
     try:
         recordToolPrediction(
