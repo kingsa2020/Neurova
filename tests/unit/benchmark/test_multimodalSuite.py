@@ -2,7 +2,19 @@
 """V16：multimodal-v1 图像 OCR / 音频音名 / 语音转写执行器与按可用性懒注册。"""
 from __future__ import annotations
 
-from neurova.benchmark import multimodal_eval, suite_eval as suite_eval_module
+from neurova.benchmark import (
+    multimodal_eval,
+    multimodal_vqa,
+    suite_eval as suite_eval_module,
+)
+from neurova.benchmark.multimodal_vqa import (
+    VQA_FIXTURES,
+    MultimodalVqaExecutor,
+    multimodalVqaExecutorAvailable,
+    multimodalVqaTaskSpecs,
+    renderVqaImage,
+    vqaPrompt,
+)
 from neurova.benchmark.multimodal_eval import (
     AUDIO_FIXTURES,
     SPEECH_FIXTURES,
@@ -118,6 +130,34 @@ def testSpeechTaskSpecsAndFakeExecutor():
     assert len(seen) == 1 and seen[0].startswith(b"RIFF")
 
 
+def testVqaTaskSpecsAndFakeExecutor():
+    assert len(VQA_FIXTURES) == 10
+    specs = multimodalVqaTaskSpecs()
+    assert len(specs) == 10
+    for spec in specs:
+        assert spec["gold"] not in spec["prompt"]
+        assert "[vqa:" in spec["prompt"]
+    first = renderVqaImage("vqa")
+    second = renderVqaImage("vqb")
+    assert first.startswith(b"\x89PNG\r\n\x1a\n")
+
+    assert second.startswith(b"\x89PNG\r\n\x1a\n")
+
+    assert first != second
+
+    seen = []
+
+    def fakeAsk(question: str, image: bytes) -> str:
+        seen.append((question, image))
+        return "3"
+
+    executor = MultimodalVqaExecutor(ask=fakeAsk)
+    answer = executor.answer(vqaPrompt("vqa"))
+    assert answer == "3"
+    assert len(seen) == 1 and "红色圆形" in seen[0][0]
+    assert seen[0][1].startswith(b"\x89PNG")
+
+
 def testMultimodalBankRegistersOnlyWhenExecutorAvailable(monkeypatch):
     original = suite_eval_module._SUITE_BANKS.get("multimodal-v1")
     suite_eval_module._SUITE_BANKS.pop("multimodal-v1", None)
@@ -131,6 +171,9 @@ def testMultimodalBankRegistersOnlyWhenExecutorAvailable(monkeypatch):
         monkeypatch.setattr(
             multimodal_eval, "multimodalSpeechExecutorAvailable", lambda: False
         )
+        monkeypatch.setattr(
+            multimodal_vqa, "multimodalVqaExecutorAvailable", lambda: False
+        )
         assert getSuiteTasks("multimodal-v1") == []
         assert suiteWired("multimodal-v1") is False
 
@@ -143,8 +186,11 @@ def testMultimodalBankRegistersOnlyWhenExecutorAvailable(monkeypatch):
         monkeypatch.setattr(
             multimodal_eval, "multimodalSpeechExecutorAvailable", lambda: True
         )
+        monkeypatch.setattr(
+            multimodal_vqa, "multimodalVqaExecutorAvailable", lambda: True
+        )
         tasks = getSuiteTasks("multimodal-v1")
-        assert len(tasks) == 51
+        assert len(tasks) == 61
         assert suiteWired("multimodal-v1") is True
         assert all(task.check("")[0] is False for task in tasks)
     finally:
@@ -159,8 +205,45 @@ def testEnvOffDisablesMultimodalExecutor(monkeypatch):
     assert multimodalExecutorAvailable() is False
     assert multimodalAudioExecutorAvailable() is False
     assert multimodalSpeechExecutorAvailable() is False
+    assert multimodalVqaExecutorAvailable() is False
     monkeypatch.setenv("NEUROVA_MULTIMODAL_EXECUTOR", "on")
     # 真实引擎是否安装取决于环境；on 时只检查不被 env 短路
     assert isinstance(multimodalExecutorAvailable(), bool)
     assert isinstance(multimodalAudioExecutorAvailable(), bool)
     assert isinstance(multimodalSpeechExecutorAvailable(), bool)
+    assert isinstance(multimodalVqaExecutorAvailable(), bool)
+
+
+def testAskVisionModelUsesLlmRouterSelection(monkeypatch):
+    from types import SimpleNamespace
+
+    from neurova.benchmark.multimodal_vqa import askVisionModel
+    from neurova.llm import llm_router, multi_model_client
+
+    calls = {}
+
+    class FakeClient:
+        async def chat(self, messages, model=None, provider_id=None, **kwargs):
+            calls.update({
+                "messages": messages, "model": model,
+                "provider_id": provider_id, "kwargs": kwargs,
+            })
+            return {"success": True, "response": SimpleNamespace(content="3")}
+
+    monkeypatch.setattr(
+        llm_router, "select_model_for_request",
+        lambda _requestType: SimpleNamespace(provider_id="p1", model="vision-m"),
+    )
+    monkeypatch.setattr(
+        multi_model_client, "get_multi_model_client",
+        lambda scope=None: FakeClient(),
+    )
+
+    answer = askVisionModel("图中有几个红色圆形？只回答阿拉伯数字。", renderVqaImage("vqa"))
+
+    assert answer == "3"
+    assert calls["model"] == "vision-m"
+    assert calls["provider_id"] == "p1"
+    content = calls["messages"][0]["content"]
+    assert content[0]["type"] == "text"
+    assert content[1]["type"] == "image_url"

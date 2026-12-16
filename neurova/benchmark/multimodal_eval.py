@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""V16 多模态评测执行器（图像 OCR / 音频音名 / 语音转写切片）。
+"""V16 多模态评测执行器（图像 OCR / 音频音名 / 语音转写 + VQA 分发）。
 
 不接付费模型、不造分：
 - 图像：31 道 fixture 内存渲染 PNG，本地 OCR 引擎（`knowledge.ocr_engines`
@@ -467,18 +467,29 @@ class MultimodalSpeechExecutor:
 
 
 def multimodalAnswerFn() -> Optional[Callable[[str], str]]:
-    """端点用执行器入口；按题面标记分发图像/音频/语音，全不可用返回 None。"""
+    """端点用执行器入口；按题面标记分发图像/音频/语音/VQA，全不可用返回 None。"""
+    from neurova.benchmark.multimodal_vqa import (
+        MultimodalVqaExecutor,
+        multimodalVqaExecutorAvailable,
+    )
+
     imageOk = multimodalExecutorAvailable()
     audioOk = multimodalAudioExecutorAvailable()
     speechOk = multimodalSpeechExecutorAvailable()
-    if not imageOk and not audioOk and not speechOk:
+    vqaOk = multimodalVqaExecutorAvailable()
+    if not imageOk and not audioOk and not speechOk and not vqaOk:
         return None
     imageExecutor = MultimodalImageExecutor() if imageOk else None
     audioExecutor = MultimodalAudioExecutor() if audioOk else None
     speechExecutor = MultimodalSpeechExecutor() if speechOk else None
+    vqaExecutor = MultimodalVqaExecutor() if vqaOk else None
 
     def _answer(prompt: str) -> str:
         text = str(prompt or "")
+        if "[vqa:" in text:
+            if vqaExecutor is None:
+                raise RuntimeError("vqa_executor_unavailable")
+            return vqaExecutor.answer(text)
         if "[speech:" in text:
             if speechExecutor is None:
                 raise RuntimeError("speech_executor_unavailable")

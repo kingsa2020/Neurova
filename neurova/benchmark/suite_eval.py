@@ -207,6 +207,10 @@ def _ensureLazySuiteBank(suiteId: str) -> None:
         multimodalSpeechTaskSpecs,
         multimodalTaskSpecs,
     )
+    from neurova.benchmark.multimodal_vqa import (
+        multimodalVqaExecutorAvailable,
+        multimodalVqaTaskSpecs,
+    )
 
     specs = []
     if multimodalExecutorAvailable():
@@ -215,12 +219,15 @@ def _ensureLazySuiteBank(suiteId: str) -> None:
         specs.extend(multimodalAudioTaskSpecs())
     if multimodalSpeechExecutorAvailable():
         specs.extend(multimodalSpeechTaskSpecs())
+    if multimodalVqaExecutorAvailable():
+        specs.extend(multimodalVqaTaskSpecs())
     if not specs:
         return
     descriptionByModality = {
         "image": "图像 OCR 编号识别",
         "audio": "音频音名识别",
         "speech": "语音句子转写",
+        "vqa": "图像语义问答",
     }
     _SUITE_BANKS[suiteId] = [
         SuiteTask(
