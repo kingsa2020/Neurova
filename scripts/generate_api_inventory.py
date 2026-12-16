@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""从前端与后端代码树重生成前端 API 清单（`docs/09-dev-progress/api_inventory.md`）。
+"""从前端与后端代码树重生成前端 API 清单（`docs/02-api/api_inventory.md`）。
 
 根因（不是形状）：那篇清单是一份**专职指路文档**（被 `docs/0-index/README.md` 列为
 `09-dev-progress` 领域入口，导航可达），但它此前是**手写**的——手写的模块表必然随
@@ -35,7 +35,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-INVENTORY_PATH = PROJECT_ROOT / "docs" / "09-dev-progress" / "api_inventory.md"
+INVENTORY_PATH = PROJECT_ROOT / "docs" / "02-api" / "api_inventory.md"
 
 #: API 读数的全部活跃文档消费点。数字只在生成区出现，索引/上下文/API 参考不再手抄。
 API_FACT_PATHS = (
@@ -1031,7 +1031,7 @@ def renderInventory(generatedOn: str) -> str:
         "那是人工维护的第二份事实源，必然漂移。第六节改由真实 `create_app().openapi()`"
         "逐路径生成，接口报文与字段以 `docs/02-api/API_REFERENCE.md` 与运行时 `/docs` 为准。",
         "2. **导航归属**：本表定位仍是**现行清单**，保留在 `docs/0-index/README.md` 的"
-        " `09-dev-progress` 领域入口表内；重生成后其路径引用全部可解析，"
+        " `02-api` 领域入口表内；重生成后其路径引用全部可解析，"
         "不再构成「指路条目」形态的失效引用。",
         "3. **快照纪律**：头部生成日期与生成命令必须同时在场；"
         "超过约定周期未重生成时，以代码树差集（而非日期）判定是否过期。",

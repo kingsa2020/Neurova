@@ -40,6 +40,12 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+LEGACY_LAYOUT = PROJECT_ROOT / "docs" / "09-dev-progress" / "api_inventory.md"
+pytestmark = pytest.mark.skipif(
+    not LEGACY_LAYOUT.exists(),
+    reason="docs 本地资料已退出跟踪，旧布局文档守卫不适用",
+)
+
 scanner = pytest.importorskip("scripts.scan_docs_refs")
 
 

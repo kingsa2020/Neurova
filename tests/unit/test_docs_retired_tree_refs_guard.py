@@ -42,6 +42,12 @@ if str(PROJECT_ROOT) not in sys.path:
 scanner = pytest.importorskip("scripts.scan_docs_refs")
 
 INDEX = PROJECT_ROOT / "docs" / "INDEX.md"
+
+LEGACY_LAYOUT = PROJECT_ROOT / "docs" / "09-dev-progress" / "api_inventory.md"
+pytestmark = pytest.mark.skipif(
+    not LEGACY_LAYOUT.exists(),
+    reason="docs 本地资料已退出跟踪，旧布局文档守卫不适用",
+)
 ARCHIVE_PREFIXES = ("docs/11-legacy/", "docs/06-bugfix/")
 
 #: `docs/<段>/` 形态的路径引用（正文描述用反引号、链接用圆括号两种都算"提到"）

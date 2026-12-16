@@ -540,3 +540,17 @@ Mobile/signing/harmony/
 /layout2.json
 /graphify-out/
 /Mobile/harmony/.merkle-snapshot.json
+
+# ==================== docs 本地资料（不随仓库跟踪） ====================
+# 2026-12-16 用户裁定：以下目录仅本地保留，HEAD 与双远端不再跟踪（含子目录）。
+docs/04-plans/
+docs/05-reports/
+docs/06-bugfix/
+docs/08-research/
+docs/09-dev-progress/
+docs/10-configuration/
+docs/architecture/
+docs/architecture-model/
+docs/dashboard-screenshots/
+docs/external/
+docs/security/

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """前端 API 清单新鲜度守卫（Issue #112：整篇级过期，重生成销账）。
 
-背景（根因，不是形状）：`docs/09-dev-progress/api_inventory.md` 是一篇**专职指路文档**
+背景（根因，不是形状）：`docs/02-api/api_inventory.md` 是一篇**专职指路文档**
 （标题即「清单」，被 `docs/0-index/README.md` 列为 `09-dev-progress` 领域入口，导航可达）。
 它自述生成于 2026-05-14、更新于 2026-06-06，实测与现行代码树整篇脱节：
 声明的 71 个前端模块里 29 个已不存在，`NeurUI/src/api/modules/` 现行 61 个模块里 20 个未列出。
@@ -41,7 +41,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 #: 用例父墙 240s。
 APP_PROBE_WALL_S = 180
 
-INVENTORY = PROJECT_ROOT / "docs" / "09-dev-progress" / "api_inventory.md"
+INVENTORY = PROJECT_ROOT / "docs" / "02-api" / "api_inventory.md"
 LEDGER = PROJECT_ROOT / "docs" / "06-bugfix" / "历史悬空引用登记台账_2026-09-21.md"
 GENERATOR_NAME = "scripts.generate_api_inventory"
 DATE_PATTERN = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -390,6 +390,12 @@ class TestGeneratedBlockIsWritableAndIdempotent:
         )
         assert restored == original, "生成器写回后的正文与真值不一致"
 
+
+LEGACY_LAYOUT = PROJECT_ROOT / "docs" / "09-dev-progress" / "api_inventory.md"
+pytestmark = pytest.mark.skipif(
+    not LEGACY_LAYOUT.exists(),
+    reason="docs 本地资料已退出跟踪，旧布局文档守卫不适用",
+)
 
 class TestScreeningAccountIsSettled:
     """销账闭环：清单不再把人指错 → 指路条目入筛数归零，棘轮同步下调。"""

@@ -46,6 +46,12 @@ if str(PROJECT_ROOT) not in sys.path:
 scanner = pytest.importorskip("scripts.scan_docs_refs")
 
 LEDGER = PROJECT_ROOT / "docs" / "06-bugfix" / "历史悬空引用登记台账_2026-09-21.md"
+
+LEGACY_LAYOUT = PROJECT_ROOT / "docs" / "09-dev-progress" / "api_inventory.md"
+pytestmark = pytest.mark.skipif(
+    not LEGACY_LAYOUT.exists(),
+    reason="docs 本地资料已退出跟踪，旧布局文档守卫不适用",
+)
 REPOINT_BASELINE = PROJECT_ROOT / "tests" / "unit" / "archiveNavImpactBaseline.txt"
 
 

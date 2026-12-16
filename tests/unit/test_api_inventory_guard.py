@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """前端 API 清单守卫（Issue #112 销账 / Issue #68 归档层导航影响筛选·乙类）。
 
-背景（根因，不是形状）：`docs/09-dev-progress/api_inventory.md` 是一份**专职指路文档**——
+背景（根因，不是形状）：`docs/02-api/api_inventory.md` 是一份**专职指路文档**——
 它被 `docs/0-index/README.md` 列为 `09-dev-progress` 领域入口，读者顺着它去找前端 API
 模块。但它自 2026-06-06 起就没再对齐代码树：声明的模块里近半已改名或合并，另有一批
 现行模块根本没进清单。
