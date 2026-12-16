@@ -164,7 +164,6 @@
     "neurova/evolution/rsi/generation_orchestrator.py": 1,
     "neurova/evolution/skill_attribution.py": 1,
     "neurova/evolution/skill_evidence.py": 2,
-    "neurova/execution_engine/agent_colab.py": 1,
     "neurova/execution_engine/shell_sessions.py": 1,
     "neurova/guest_agent/client.py": 1,
     "neurova/http_fetch.py": 3,
@@ -236,5 +235,5 @@
     "neurova/tunnel/remote_deploy.py": 2,
     "neurova/workflow/scripted/engine.py": 1
   },
-  "total": 413
+  "total": 412
 }

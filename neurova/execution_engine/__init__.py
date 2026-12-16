@@ -3,7 +3,6 @@ Neurova CogArch 1.0.0 - 执行引擎（手脚）
 
 核心模块：
 - tool_engine: 工具引擎 - 智能工具选择与执行
-- agent_colab: 多Agent协作引擎
 - execution_monitor: 执行监控器
 
 （这里原先还列着 `mcp_manager`（MCP 协议管理器）。它 424 行在生产侧零消费者，出向 MCP
