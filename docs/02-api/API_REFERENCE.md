@@ -592,7 +592,7 @@
 ### 项目统计
 
 <!-- API-FACTS:BEGIN -->
-> **API 读数（生成物）**：端点模块 101 个；OpenAPI 路径 1183 条；HTTP 操作 1380 个（DELETE 81 / GET 635 / PATCH 1 / POST 562 / PUT 101）。
+> **API 读数（生成物）**：端点模块 101 个；OpenAPI 路径 1184 条；HTTP 操作 1381 个（DELETE 81 / GET 635 / PATCH 1 / POST 563 / PUT 101）。
 > 事实源：`neurova.api.app.create_app().openapi()`；生成命令：`python scripts/generate_api_inventory.py --write`。
 <!-- API-FACTS:END -->
 

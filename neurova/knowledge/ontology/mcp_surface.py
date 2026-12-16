@@ -29,6 +29,8 @@ CURATED_TOOLS: Tuple[dict, ...] = (
      "when_to_use": "把一条业务断言写入知识底座；走逐字可核闸与异步人审兜底。"},
     {"name": "ontology_sparql",
      "when_to_use": "需要图模式查询（SPARQL 投影）时用；简单词匹配用 ontology_query。"},
+    {"name": "ontology_relax_query",
+     "when_to_use": "精确按谓词/概念查无结果时，按父关系或兄弟关系找退一步的关联事实；结果带 relaxed 标注。"},
     {"name": "ontology_abduce",
      "when_to_use": "反向搜索「什么前提能解释这个结论」，用于假设排查。"},
     {"name": "ontology_community_search",

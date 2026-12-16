@@ -434,6 +434,28 @@ async def ontology_sparql(
 
 
 @_agentScopedTool()
+async def ontology_relax_query(
+    ctx: Context,
+    predicate_term_id: str = "",
+    concept_term_id: str = "",
+    subject_key: str = "",
+    max_steps: int = 3,
+) -> dict:
+    """松弛查询（AK-3，只读）：精确谓词/概念查询无结果时，按父关系/子孙/兄弟
+    关系给出退一步的关联事实；每步带 kind/from/to/similarity/hit，绝不静默替换。"""
+    from neurova.knowledge.ontology.query_relaxation import relaxFactQuery
+
+    user = _currentUserFromContext(ctx)
+    try:
+        return relaxFactQuery(
+            _store(), agentId=_agentIdOf(user, None), tenantId=_tenantOf(user),
+            predicateTermId=predicate_term_id, conceptTermId=concept_term_id,
+            subjectKey=subject_key, maxSteps=max_steps)
+    except ValueError as exc:
+        return {"rejected": True, "detail": str(exc)}
+
+
+@_agentScopedTool()
 async def ontology_abduce(
     ctx: Context,
     subject_label: str,

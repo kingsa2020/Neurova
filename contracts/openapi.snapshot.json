@@ -12539,6 +12539,34 @@
           "title": "RegisterRequest",
           "type": "object"
         },
+        "RelaxedQueryRequest": {
+          "properties": {
+            "concept_term_id": {
+              "default": "",
+              "title": "Concept Term Id",
+              "type": "string"
+            },
+            "max_steps": {
+              "default": 3,
+              "maximum": 3.0,
+              "minimum": 0.0,
+              "title": "Max Steps",
+              "type": "integer"
+            },
+            "predicate_term_id": {
+              "default": "",
+              "title": "Predicate Term Id",
+              "type": "string"
+            },
+            "subject_key": {
+              "default": "",
+              "title": "Subject Key",
+              "type": "string"
+            }
+          },
+          "title": "RelaxedQueryRequest",
+          "type": "object"
+        },
         "RemoteDeployRequest": {
           "description": "代部署请求（档三）：agent 以所给 SSH 凭据登录用户服务器，代装自建中继。",
           "properties": {
@@ -54817,6 +54845,51 @@
             }
           ],
           "summary": "Check Ontology Quality Gate",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
+      "/api/v1/knowledge/ontology/query/relaxed": {
+        "post": {
+          "description": "AK-3 精确查无结果时的松弛阶梯（只读）：GEN 父链/子孙 + SIB 兄弟。\n\n显式调用才执行（既有查询不自动回落）；每步带 kind/from/to/similarity/hit。",
+          "operationId": "query_ontology_relaxed_ontology_query_relaxed_post",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelaxedQueryRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Query Ontology Relaxed",
           "tags": [
             "Knowledge API"
           ]

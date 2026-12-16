@@ -120,6 +120,37 @@ async def get_ontology_term_derived(
     return {"code": 0, "message": "success", "data": view}
 
 
+class RelaxedQueryRequest(BaseModel):
+    predicate_term_id: str = ""
+    concept_term_id: str = ""
+    subject_key: str = ""
+    max_steps: int = Field(default=3, ge=0, le=3)
+
+
+@router.post("/ontology/query/relaxed")
+async def query_ontology_relaxed(
+    body: RelaxedQueryRequest,
+    current_user: Dict = Depends(get_current_user_or_service),
+):
+    """AK-3 精确查无结果时的松弛阶梯（只读）：GEN 父链/子孙 + SIB 兄弟。
+
+    显式调用才执行（既有查询不自动回落）；每步带 kind/from/to/similarity/hit。"""
+    from neurova.knowledge.ontology.query_relaxation import relaxFactQuery
+
+    store, _registry, _engine = _ontologyParts()
+    try:
+        result = relaxFactQuery(
+            store, agentId=str(current_user.get("agent_id") or "default"),
+            tenantId=_tenantOf(current_user),
+            predicateTermId=body.predicate_term_id,
+            conceptTermId=body.concept_term_id,
+            subjectKey=body.subject_key,
+            maxSteps=body.max_steps)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"code": 0, "message": "success", "data": result}
+
+
 @router.get("/ontology/schema")
 async def get_ontology_schema(
     request: Request,

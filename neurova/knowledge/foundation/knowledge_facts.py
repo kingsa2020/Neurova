@@ -1649,6 +1649,32 @@ class KnowledgeFactStore(UsageLedgerMixin):
             rows = self._conn.execute(sql, params).fetchall()
         return [self._hydrate(r) for r in rows]
 
+    def factsByPredicate(self, agentId: str, predicateTermId: str, *,
+                         tenantId: str = "default", subjectKey: str = "",
+                         limit: int = 200) -> List[Dict[str, Any]]:
+        """按谓词取当前窗口 triple 事实（AK-3 读面）。
+
+        可见性判据复用 `currentFactWhere` + `tenant_sql_where`（与 searchableFacts
+        同口径），LEFT JOIN 主体带 canonical_label；只读、不做写入。
+        """
+        currentClause, currentParams = self.currentFactWhere("f")
+        tenantClause, tenantParams = tenant_sql_where(
+            str(tenantId or "default"), alias="f")
+        sql = ("SELECT f.*, s.canonical_label FROM knowledge_facts f"
+               " LEFT JOIN knowledge_subjects s ON s.subject_key = f.subject_key"
+               "  AND s.agent_id = f.agent_id AND s.tenant_id = f.tenant_id"
+               " WHERE f.agent_id = ? AND f.predicate_term_id = ? AND %s AND %s"
+               "  AND f.record_kind = 'triple'" % (currentClause, tenantClause))
+        params: List[Any] = [agentId, predicateTermId, *currentParams, *tenantParams]
+        if subjectKey:
+            sql += " AND f.subject_key = ?"
+            params.append(subjectKey)
+        sql += " ORDER BY f.recorded_at DESC, f.rowid DESC LIMIT ?"
+        params.append(max(1, int(limit)))
+        with self._lock:
+            rows = self._conn.execute(sql, params).fetchall()
+        return [self._hydrate(r) for r in rows]
+
     @staticmethod
     def _hydrate(row: sqlite3.Row) -> Dict[str, Any]:
         d = dict(row)
