@@ -22,7 +22,10 @@ import json
 import uuid
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
+from neurova.core.logger import get_logger
 from neurova.knowledge.foundation.admission import AdmissionRequest
+
+logger = get_logger(__name__)
 from neurova.core.time_utils import nowIso as _now
 from neurova.core.tenant_scope import resolve_tenant, tenant_sql_where
 
@@ -938,7 +941,11 @@ def checkGate(store: Any, agentId: str, tenantId: str,
                     and not os.listdir(workDir):
                 os.rmdir(workDir)
         except OSError as exc:  # noqa: BLE001 - 清理失败留名，不吞
-            reasons.append("副本清理失败：%s" % exc)
+            # 异常原文带内部临时路径，回给调用方就是路径泄露（CodeQL
+            # py/stack-trace-exposure #722）；明细进服务端日志，响应只留类名+errno。
+            logger.warning("checkGate 副本清理失败: %s", exc)
+            reasons.append("副本清理失败：%s(errno=%r)"
+                           % (type(exc).__name__, exc.errno))
 
     for index, (beforeVerdict, afterVerdict) in enumerate(
             zip(baseline["verdicts"], draft["verdicts"])):
