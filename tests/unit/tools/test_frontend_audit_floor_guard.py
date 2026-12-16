@@ -53,17 +53,23 @@ _KNOWN_FLOORS = {
     # 即启动响应并销毁会话，请求体错误二次进入错误路径 → 未捕获 TypeError 终止
     # Node 进程；同批第二条：缓存拦截器的 MemoryCacheStore/SqliteCacheStore 按
     # chunk 持有小 Buffer，对象开销绕过字节上限，数个并发响应/Sqlite 单响应即可
-    # 耗尽堆。两条修复线同为 7.30.4 / 8.14.1。前端唯一承载者 jsdom 31.3.0 已声明
-    # `undici ^8.14.1`，故 overrides 直接顶到 8.14.1（同时覆盖旧三条公告）。
+    # 耗尽堆。同批第三至六条：跨源重定向沿用首请求 TLS servername（证书主机名
+    # 错配）；缓存投毒修复的 `//` 协议相对路径绕过（CVE-2026-109829 /
+    # CVE-2026-116592）；Host 头与 origin 不同导致缓存串读；ProxyAgent 共享
+    # headers 泄露代理凭证。六条修复线同为 7.30.4 / 8.14.1。前端唯一承载者
+    # jsdom 31.3.0 已声明 `undici ^8.14.1`，故 overrides 直接顶到 8.14.1
+    # （同时覆盖旧三条公告）。
     "undici": (
         "8.14.1",
         "GHSA-4qv8-2p9j-2685 / GHSA-f72v-6w45-q472 / GHSA-xjj6-f33q-929c "
-        "+ 2026-12 通告（HTTP/2 stream 请求体崩溃；缓存存储分块对象开销 DoS；"
-        "修复线 7.30.4/8.14.1）",
+        "+ 2026-12 通告批（HTTP/2 stream 请求体崩溃；缓存存储分块对象开销 DoS；"
+        "重定向 TLS 主机名校验；缓存投毒 // 绕过（CVE-2026-109829 / CVE-2026-116592）；"
+        "Host 头缓存串读；ProxyAgent 凭证泄露；修复线 7.30.4/8.14.1）",
         "EventSource 解析器无界内存 DoS / 非小写算法 token 绕过 SRI / "
         "过量 content-encoding 未捕获异常 DoS / HTTP/2 流式上传请求体错误二次回调"
         "致进程退出 / 缓存拦截器按 chunk 持有小 Buffer，对象级开销绕过字节上限"
-        "导致堆耗尽",
+        "导致堆耗尽 / 跨源重定向证书按首主机名校验 / `//` 路径绕过缓存每跳源检查 / "
+        "Host/origin 不一致缓存串读 / ProxyAgent 共享 headers 泄露代理凭证",
     ),
     "minimatch": (
         "11.0.8",
