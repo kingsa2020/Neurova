@@ -910,7 +910,7 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
 |---|---|---|---|---|---|
 | **V1 CQ-GOLD** | P1 | **生产 25/25 全部 measured**（CQ-01..25 均有独立/可审计 oracle；模拟域 25/25 仍保留） | 生产矩阵新增 measured 行必须附可审计 expected/数据来源；不得用模拟值回写 | `cq_accuracy.py`、`cq_matrix.py`、域数据 | 已闭合，无余项 |
 | **V2 PHL-SCOPE2** | P1 | **已闭合（71e7a68bb）**：journal 增 `agent_id/tenant_id` 并传入 begin/run；`recentEntries` 按 agent/tenant 过滤；PredictionGate 装配带入当前 agent fingerprint + 租户；空圈域保持旧行为 | 跨租户/agent 历史不参与预测；journal schema/写入/过滤三处同契约 | `tool_call_journal.py`、`prediction_gate.py`、journal 写入方 | 已闭合 |
-| **V3 M1-OBS** | P1 | **已按用户 2026-12-16 指示以模拟观察闭合（651584deb）**：真实配对 A/B 在 3 个逻辑日期（2026-11-30/12-07/12-14，跨度 14 天）各跑 30 查询，写 `data/benchmark/recall_ab_observations.jsonl`（`simulated=true`、`queryCount=30`、`simulatedEligible=true`；生产 `eligible=false` 防冒充）；S2 scopes 已支持按租户/agent 灰度回滚，S3 金丝雀维持不启用 | 模拟观测 3 批×30 查询/14 天且指标不下限；真实生产观察未声明（simulated 如实标注）；按租户/agent 可灰度回滚 | `recall_observation*`、`recall_coordinate.py`、配置源 | 模拟闭合；真实流量与 S3 租户风险分级留作后续 |
+| **V3 M1-OBS** | P1 | **已闭合（模拟观察 651584deb + S3 金丝雀 de9725e6c）**：真实配对 A/B 在 3 个逻辑日期（2026-11-30/12-07/12-14，跨度 14 天）各跑 30 查询，写 `data/benchmark/recall_ab_observations.jsonl`（`simulated=true`、`queryCount=30`、`simulatedEligible=true`；生产 `eligible=false` 防冒充）；S2 scopes 按租户/agent 映射；**S3 补租户风险分级**：`recall_canary` 按 agent 数/高风险工具/跨租户/opt-in 评低/中/高，低风险+opt-in 才可在 `NEUROVA_RECALL_FUSION_V2_CANARY=on` 下从全局 off/shadow 提升为 on；显式 scopes 优先、移除 opt-in 即回滚 | 模拟观测 3 批×30 查询/14 天且指标不下限；真实生产观察未声明（simulated 如实标注）；按租户/agent 可灰度回滚 | `recall_observation*`、`recall_canary.py`、`recall_coordinate.py`、配置源 | 已闭合；真实流量留作后续 |
 | **V4 EVAL-HELDOUT** | P1 | 四套各扩到 31 题（reasoning/coding/memory/creative）；`heldoutCoverage` ratio 0.8 得每套 25 heldout/6 dev，合计 heldout 100、每类 ≥20，`targetMet=true`；multimodal 0 | held-out 集与开发集切分；四套可重复跑；multimodal 有执行器才计 | `suite_eval.py`、`benchmark/suites/` | 目标规模已达标；multimodal 需执行器 |
 | **V5 PHL-HEADS2** | P2 | **已闭合**：六头齐（toolOutcome/selfPerf/missingInfo/sideEffect/failure/intent）；failure 用同工具 error_class 众数（稀疏 unevidenced），intent 无结构化标签源固定如实 `unevidenced`（`probability=None`、`reason=no_structured_intent_source`，不猜概率） | 两头有确定性读数或如实 `unevidenced`；无数据不硬上 | `prediction_ledger.py`、`gates` | 已闭合；intent 待结构化标签账本再升级 |
 | **V6 PHL-P3/P4** | P3 | DecisionPolicy 决策落账、SurpriseRouter 数据面、预测账 Replay、P4 学习诊断、RSI fitness、门反事实读数（真账本 `failureLift=0.4958`）均已落 | 预测误差能路由更新；关掉 predictor/gate 有反事实差异；P4 仅在 P0–P3 有信号后 | `agent/prediction_ledger.py`、`agent/learned_trace_predictor.py`、`rsi/integration_manager.py`、`decision_ledger` | 已闭合；intent/cost 类别仍如实 `unevidenced` |
@@ -922,8 +922,8 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
 | **V12 O5-CONSUME** | P2 | **已闭合（4b2e0c048 + 1b7f07c87）**：approve 按 `memberKeys` 绑定簇内主体到新 term（回执 `boundSubjects/bindErrors`），`approvedPrototypeUsage` 与 admin 端点给出四类引用计数；码本→候选→队列一条命令；码本仍不进记忆检索（非本卡验收项） | 批准原型至少绑定一类消费（主体/关系/规则）；码本或标签有生产读方 | `prototype_queue.py`、`label_codebook.py`、`discrete_codebook.py` | 已闭合 |
 | **V13 WS-CONSUME** | P2 | **已闭合（06f78badd + dbfa9e752）**：`stableWorkspaceLines` 把稳定段注入上下文装配（已注入哈希去重）；冲突结果按会话幂等落 JSONL 台账（只存 key/哈希/来源，不存原文），`GET /context/workspace/conflicts` 可读；不做自动取舍 | 上下文编排读 stable/provisional；冲突写冲突账本 | `workspace_state.py`、`workspace_conflicts.py`、`context` 编排 | 已闭合 |
 | **V14 MIE-P2** | P2 | **已闭合（7e93c0398）**：`InferenceLedger.replayCounterfact` 按当前事实回放反事实报告，报 stable/drifted/skipped 与漂移原因；admin `POST /ontology/inference-ledger/replay` 可读并可选标注算 P/R/F1；只读不追加；聊天主链明确不接（离线 shadow） | 账本可回放；有标注时 F1 可算；主链只读接线或明确不接 | `inference_ledger.py`、`masked_reasoning.py`、`knowledge_observability.py` | 已闭合 |
-| **V15 O2-DEPGRAPH** | P2 | **按边界闭合（维持不做，代码已写死边界）**：`dependency_graph` 是 schema/intention 节点，无 `subject_key`；与 `knowledge_subjects` 是两套实体模型，硬并会造第二身份源（R6）；若未来要映射须先立实体-知识主体模型再迁移+消费方 | 若要做：先定实体-知识主体映射，再迁移+消费方；否则维持边界 | `dependency_graph.py`、`source_entity_adapter.py` | 已按 B 闭合；新需求另立卡 |
-| **V16 MM-EXEC** | P2 | **按边界闭合（维持不做，代码已写死边界）**：仓内无可执行图像/音频评测执行器且无 fixture/预算；`multimodal-v1` 有意不接任务库，`multimodal=0/wired=false` 如实保持；有执行器再注册题 | 有执行器才注册题；分数可复现；无执行器保持 0 | `suite_eval.py`、视觉/音频执行器 | 已按 B 闭合；新需求另立卡 |
+| **V15 O2-DEPGRAPH** | P2 | **已实现（8e110456f）**：映射模型定为“显式引用、不自动建主体”——`EntityNode.subject_key` + migration v2 列/索引；图写门拒绝不同 `subject_key` 同名归一/覆盖；`bindSubjectKey` 显式绑定、`entitiesBySubjectKey` 查询；NEURON API 创建接受 `subject_key` 且列表可按其过滤 | 先定实体-知识主体映射，再迁移+消费方 | `dependency_graph.py`、`neuron.py` | 已闭合；无隐性双身份 |
+| **V16 MM-EXEC** | P2 | **已实现（39bde24be）**：新增本地图像 OCR 确定性执行器 `multimodal_eval`，20 道图像 fixture 内存渲染 PNG + 本地 OCR（RapidOCR 经 `ocr_engines` 单源）+ `exactAnswer` 判分；有可用 OCR 且未 `NEUROVA_MULTIMODAL_EXECUTOR=off` 时懒注册 `multimodal-v1`，否则保持 `wired=false` 走 simulated；音频未注册（无音频执行器） | 有执行器才注册题；分数可复现；无执行器保持 0 | `multimodal_eval.py`、`suite_eval.py`、`benchmark.py` | 已闭合；实测 20/20、零 LLM token |
 
 **2026-12-15 无人值守批进度**：
 - V2 完成（71e7a68bb）：journal 增 agent_id/tenant_id；begin/run 写入；
@@ -943,7 +943,7 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
   `workspace_conflicts.py`：冲突检测结果按会话幂等落 JSONL 台账（只存 key/
   内容哈希/来源，不存原文），`GET /context/workspace/conflicts` 可读；
   不改池/淘汰/取舍。
-- V3 完成（90aff6558 + 448660d4e + 651584deb）：S2 增
+- V3 完成（90aff6558 + 448660d4e + 651584deb + de9725e6c）：S2 增
   `NEUROVA_RECALL_FUSION_V2_SCOPES` 租户/agent 映射
   （tenant/tenant:agent/*:agent/*，非法回落全局），链级/并行/阴影三处按上下文
   圈域取模式；门禁加固（448660d4e）：台账含 simulated 记录即阻断 `eligible`
@@ -953,8 +953,11 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
   2026-11-30/12-07/12-14 各跑 30 查询写
   `data/benchmark/recall_ab_observations.jsonl`（`simulated=true`、
   `simulatedEligible=true`、`eligible=false`），`on` 三批均
-  hit5=0.8000/MRR=0.6789/trapDelta=0；S3 金丝雀维持不启用。
-  真实生产观察未声明，留作真实流量/租户风险分级后续。
+  hit5=0.8000/MRR=0.6789/trapDelta=0；**S3 金丝雀闭合（de9725e6c）**：
+  `recall_canary.py` 按真实属主索引 agent 数/工具账本高风险工具/跨租户/
+  opt-in 评低/中/高，低风险+opt-in 在 `NEUROVA_RECALL_FUSION_V2_CANARY=on`
+  下从全局 off/shadow 提升为 on；显式 scopes 优先、移除 opt-in 即回滚。
+  真实生产观察未声明，留作真实流量后续。
 - V12 完成（4b2e0c048 + 1b7f07c87）：批准候选把 `termId` 回写队列；
   `approvedPrototypeUsage` 与 admin `GET /ontology/prototype-usage` 给出
   主体类型/谓词事实/客体事实/规则头四类引用计数；admin
@@ -1017,18 +1020,25 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
   经 graph_bridge 导入真实 `has_code` 候选）、CQ-21（隔离副本 is_a 链增量
   递归闭包 vs 独立期望）。生产 measured 5/25→**25/25**，V1 全部 CQ 均有
   生产 oracle；虚拟 fixture-only 读面与判据已无消费者，按 R7 退役。
-- V3 已按 2026-12-16 用户指示以模拟观测闭合（651584deb）；V15/V16 已按
-  原推荐 B 维持边界闭合（不私加 `subject_key`、多模态保持 `wired=false`）；
-  V1–V16 已全部收口。
+- V15 完成（8e110456f）：`dependency_graph` 增 `EntityNode.subject_key` 与
+  migration v2 列/索引；映射模型为显式引用不自动建主体；不同 key 同名归一/
+  覆盖被拒；`bindSubjectKey`/`entitiesBySubjectKey` 与 NEURON API
+  create/list 过滤接通；真实 SQLite 重开验证映射可读、冲突绑定被拒。
+- V16 完成（39bde24be）：新增 `multimodal_eval` 图像 OCR 确定性执行器，
+  20 道 image fixture 内存渲染 PNG + RapidOCR 识别 + `exactAnswer` 判分；
+  有引擎且未 `NEUROVA_MULTIMODAL_EXECUTOR=off` 时懒注册 `multimodal-v1`，
+  无引擎保持 `wired=false`/simulated；实测 20/20、score=1.0、18.36s、
+  零 LLM token；音频执行器未接（未注册音频题）。
+- V1–V3/V15/V16 及此前 V4–V14 均已收口（实现闭合或按用户指示模拟观察）。
 
 **剩余卡阻断面与拍板影响（2026-12-15）**：
 
 | 卡 | 阻断点 | 选项 A（做） | 选项 B（不做/等） | 推荐 |
 |---|---|---|---|---|
 | V1 CQ-GOLD | 生产 2/25 无域内 gold；CQ-06/07/08/09/11/12/13/14/15/16/17/18/19/20/22/23/24/25 已补 measured | 人工/业务导出继续补 expected；影响 `cq_accuracy` 域数据与生产读数，不可逆成本是标注工时 | 保持 25 条 measured + 模拟域 25 条回归 | A 分批继续 |
-| V3 M1-OBS | **已按 2026-12-16 用户指示模拟观测闭合**（3 批×30 查询/14 天真实配对 A/B，`simulated=true`、`simulatedEligible=true`、生产 `eligible=false`；651584deb）；S3 仍不启用 | 若要补真实生产观察：等真实流量积累，零额外代码 | 若要启用 S3：先定义租户风险分级与最小 30 查询，影响 `recall_coordinate`/观察账本，回滚路径需另建 | 模拟闭合，S3 保持 B |
-| V15 O2-DEPGRAPH | **已按 B 边界闭合**：`dependency_graph` 是 schema/intention 节点，无实体-主体映射模型；不私加 `subject_key` | 若未来要做：建映射表并迁移+消费方，影响 `dependency_graph.py`/`source_entity_adapter.py` | 维持已写边界 | B（当前） |
-| V16 MM-EXEC | **已按 B 边界闭合**：无多模态执行器与 fixture/预算，`multimodal=0/wired=false` 如实保持 | 若未来要做：接 CUA/ASR 执行器并注册题，成本高 | 保持 `wired=false`、分数如实 0 | B（当前） |
+| V3 M1-OBS | **已闭合**：模拟观测（3 批×30 查询/14 天真实配对 A/B，simulated=true；651584deb）+ S3 金丝雀风险分级/opt-in 灰度/回滚（de9725e6c）已落；生产 eligible 仍不对 simulated 放行 | 若补真实生产观察：等真实流量积累，零额外代码 | 若放宽 S3：调风险阈值/opt-in；当前低风险+opt-in 才提升 | 已闭合，真实流量后续 |
+| V15 O2-DEPGRAPH | **已闭合（8e110456f）**：`subject_key` 显式映射列/迁移/冲突保护 + `bindSubjectKey`/`entitiesBySubjectKey` + NEURON API 写读面 | — | — | 已实现 |
+| V16 MM-EXEC | **已闭合（39bde24be）**：本地 OCR 图像执行器 20 题懒注册，实测 20/20、零 LLM token；无引擎保持 0/simulated；音频未接 | 若未来接音频执行器：另立卡补 fixture/预算 | 保持音频 0 不造题 | 已实现图像切片 |
 
 ---
 
