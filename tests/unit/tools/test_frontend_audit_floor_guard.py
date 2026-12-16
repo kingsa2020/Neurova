@@ -113,10 +113,24 @@ _KNOWN_FLOORS = {
         "反斜杠紧邻引号；非纯程序名路径）——父包 cross-env ^7.0.6 / eslint ^7.0.6 "
         "区间可达修复版，刷锁即修，无需顶替",
     ),
+    # 2026-12 通告（用户通告，未附 GHSA/CVE 编号）：vue-i18n v9+ 的
+    # mergeLocaleMessage/mergeDateTimeFormat/mergeNumberFormat 用
+    # `container[locale]` 查找目标，locale 为 Object.prototype 键（__proto__/
+    # constructor/toString 等）时会向内置对象写入；set* 对 `__proto__` 会替换
+    # 容器原型。修复线 11.5.0（v11/v12 alpha 已修；v7–v10 不修）。
+    # 直接依赖，`^11.4.28` 区间可解到已修的 11.5.x；本仓把区间显式抬到
+    # `^11.5.0` 并钉锁内下界，防 lock 重生成时回退到 11.4.x。
+    "vue-i18n": (
+        "11.5.0",
+        "2026-12 通告（原型链污染：merge*/set* 对 Object.prototype 键写入；修复线 11.5.0）",
+        "locale 传 Object.prototype 键名（__proto__/constructor/toString 等）时，"
+        "mergeLocaleMessage/mergeDateTimeFormat/mergeNumberFormat 向内置对象写入；"
+        "setLocaleMessage/setDateTimeFormat/setNumberFormat 用 __proto__ 可替换容器原型",
+    ),
 }
 
 #: 修复版落在父包声明区间内、靠刷锁即可到达的登记——只钉锁内下界，**不**要求 overrides。
-_OVERRIDE_OPTIONAL_FLOORS = {"follow-redirects", "cross-spawn"}
+_OVERRIDE_OPTIONAL_FLOORS = {"follow-redirects", "cross-spawn", "vue-i18n"}
 
 #: 必须在 `overrides` 里被顶替的包（父包声明区间顶不到修复版，靠 install 抬不动）。
 _REQUIRED_OVERRIDES = set(_KNOWN_FLOORS) - _OVERRIDE_OPTIONAL_FLOORS
