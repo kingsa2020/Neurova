@@ -69,9 +69,15 @@ def client(app):
 
 @pytest.fixture
 def upload_dir():
-    """获取上传目录"""
-    from neurova.api.endpoints.console import _CONSOLE_UPLOAD_DIR as UPLOAD_DIR
-    return UPLOAD_DIR
+    """获取上传目录——按用户域作用域（上传面已按 user_id 隔离）。
+
+    旧夹具直接写 `_CONSOLE_UPLOAD_DIR` 根目录，而下载/删除端点取
+    `_user_scope(current_user)`（`_CONSOLE_UPLOAD_DIR/<user_id>`）⇒ 夹具造的文件
+    在端点眼里恒 404。夹具改走同一作用域函数，与 client 的 test_user 对齐。
+    """
+    from neurova.api.endpoints.console_files import _user_scope
+
+    return _user_scope({"user_id": "test_user"})
 
 
 @pytest.fixture
