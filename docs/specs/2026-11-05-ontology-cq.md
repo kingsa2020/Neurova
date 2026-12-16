@@ -57,6 +57,10 @@
 | CQ-24 | 全库能否导出为外部图库可消化的格式？ | 集成方 | P2 | 多格式导出（specs/2026-11-12 W11 落地：GraphML/GEXF/Cypher/CSV 确定性） | tests/unit/knowledge/ontology/test_exportFormats.py | implemented | oracle: 四格式导出边集 == DB active triple | measured |
 | CQ-25 | 谁→依据什么→做了什么→改了什么？ | 审计员 | P2 | 追责审计（specs/2026-11-12 W12 落地：跨五账聚合＋防篡改验证＋CSV） | tests/unit/knowledge/ontology/test_accountabilityQuery.py | implemented | oracle: 跨账 total == 事件行数/计数和 | measured |
 | CQ-17 | 过去有没有同类场景的判例？ | 审计员 | P2 | 判例检索（specs/2026-11-12 W7 落地：词法混合计分，嵌入偏差登记） | tests/unit/knowledge/ontology/test_decisionPrecedents.py | implemented | oracle: 判例查询 top == 人工场景 gold | measured |
+| CQ-26 | 查询里的未登记术语/类别错位能否在查询期被点名并给出建议？ | 知识使用者 | P2 | `POST /v1/knowledge/ontology/sparql`（diagnostics：未知术语 warning+建议、kind 错位 error） | tests/unit/knowledge/ontology/test_queryDiagnostics.py | implemented | oracle: diagnostics findings == 独立术语表比对 + 近似建议含正确 term_id | unevidenced |
+| CQ-27 | 能否按父类查询到全部子类实例并读出术语派生属性？ | 知识使用者 | P2 | `GET /v1/knowledge/ontology/terms/{term_id}/derived`（ancestors/descendants/domain/range） | tests/unit/knowledge/ontology/test_queryPolymorphism.py | implemented | oracle: descendants == 独立父链 BFS + derivedAttributes 字段对拍 | unevidenced |
+| CQ-28 | 精确查询无结果时能否按父关系/兄弟关系给出带相似度的松弛阶梯？ | 集成方 | P2 | `POST /v1/knowledge/ontology/query/relaxed`（GEN/SIB + MCP ontology_relax_query） | tests/unit/knowledge/ontology/test_queryRelaxation.py | implemented | oracle: 松弛步 == 层级独立遍历 + 零写入计数不变 | unevidenced |
+| CQ-29 | 多语言 label/altLabel 能否参与术语解析与按语言查询？ | 本体管理员 | P2 | `OntologyTermRegistry.findTermsBySurface(lang=...)` + MCP ontology_query lang | tests/unit/knowledge/ontology/test_multilingualTermResolution.py | implemented | oracle: 语言词形命中 == labels/alt_labels 独立索引 | unevidenced |
 
 ## 追溯规则
 

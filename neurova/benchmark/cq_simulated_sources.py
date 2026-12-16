@@ -647,7 +647,10 @@ def simulatedCqMatrixRows(store: Any, context: Dict[str, Any]) -> Dict[str, Any]
 
     report = evaluateSimulatedAllCqs(store, context)
     cases = {case["cqId"]: case for case in report["cases"]}
-    rows = cqTraceRows()
+    # 只列模拟域已有 case 的 CQ：新增 CQ（AK 批）未进模拟域时不出现在模拟矩阵，
+    # 不伪造 measured；生产 cq-matrix 读面仍按 CQ_TRACE_ROWS 全量输出。
+    rows = [row for row in cqTraceRows()
+            if str(row.get("cqId") or "") in cases]
     for row in rows:
         case = cases.get(str(row.get("cqId") or ""))
         if case is None:

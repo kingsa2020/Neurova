@@ -84,11 +84,12 @@ _ACCURACY_ROW = re.compile(
 
 
 def test_accuracyColumnsMatchMeasuredOracles():
-    """O1 V1 已收口 25/25 生产 oracle：规格静态 expected/accuracy_state 不得再留 unevidenced。
+    """O1 V1 已收口原 25/25 生产 oracle：静态列不得再退化；新增 AL 行先 unevidenced。
 
     与 `cq_matrix.cqTraceRowsWithAccuracy` 的动态读数分列：规格表是文档面，
-    但既然 25 条 CQ 均已补独立 oracle（提交 06d74ca87 起），静态列应如实写
-    measured 与 oracle 口径，避免“唯一事实源”与产品读数互相矛盾。
+    既有的原 25 条 CQ 均已补独立 oracle（提交 06d74ca87 起），静态列应如实写
+    measured 与 oracle 口径；AK-26..29 新增行如实写 oracle 口径、accuracy_state
+    先 unevidenced（不凑 measured 数字）。
     """
     text = CQ_DOC.read_text(encoding="utf-8")
     rows = {
@@ -98,14 +99,23 @@ def test_accuracyColumnsMatchMeasuredOracles():
         }
         for m in _ACCURACY_ROW.finditer(text)
     }
-    assert len(rows) == 25, "规格表应解析出 25 行含 expected/accuracy_state 的 CQ"
+    original = {"CQ-%02d" % i for i in range(1, 26)}
+    assert len(rows) >= 25, "规格表应解析出至少 25 行含 expected/accuracy_state 的 CQ"
+    assert original <= set(rows), "原 25 条 CQ 不得缺失：%s" % sorted(original - set(rows))
     notMeasured = [
         "%s(expected=%r, accuracy_state=%r)"
         % (cqId, row["expected"], row["accuracy_state"])
         for cqId, row in sorted(rows.items())
-        if row["accuracy_state"] != "measured" or row["expected"] in ("", "—")
+        if cqId in original
+        and (row["accuracy_state"] != "measured" or row["expected"] in ("", "—"))
     ]
     assert notMeasured == [], (
-        "以下 CQ 的静态 expected/accuracy_state 仍是未回填态，与 25/25 已 measured 的生产 oracle 不一致：\n"
+        "以下原 25 条 CQ 的静态 expected/accuracy_state 仍是未回填态：\n"
         + "\n".join(notMeasured)
     )
+    newRows = {cqId: row for cqId, row in rows.items() if cqId not in original}
+    assert newRows, "AK-26..29 新增 CQ 行应进入规格表"
+    assert all(row["expected"] not in ("", "—") for row in newRows.values()), (
+        "新增 CQ 行必须写 oracle 口径 expected")
+    assert all(row["accuracy_state"] in ("unevidenced", "measured")
+               for row in newRows.values()), "新增 CQ accuracy_state 闭集"

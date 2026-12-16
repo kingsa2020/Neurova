@@ -51,7 +51,7 @@ def test_registryMetadataMatchesSpecDocRowByRow():
     from neurova.knowledge.ontology.cq_matrix import CQ_TRACE_ROWS
 
     docRows = _docRows()
-    assert len(docRows) == 25, "specs 追溯矩阵应有 25 行"
+    assert len(docRows) == len(CQ_TRACE_ROWS), "specs 追溯矩阵行数应与名册一致"
     assert {row.cqId for row in CQ_TRACE_ROWS} == set(docRows), "名册与 specs 的 CQ 全集不一致"
     for row in CQ_TRACE_ROWS:
         doc = docRows[row.cqId]
@@ -76,6 +76,7 @@ def test_probeStatusesMatchProductFace():
         "CQ-01", "CQ-02", "CQ-03", "CQ-04", "CQ-05",
         "CQ-06", "CQ-07", "CQ-08", "CQ-09", "CQ-10", "CQ-11", "CQ-12",
         "CQ-13", "CQ-14", "CQ-15", "CQ-16", "CQ-17", "CQ-18", "CQ-19", "CQ-20", "CQ-21", "CQ-22", "CQ-23", "CQ-24", "CQ-25",
+        "CQ-26", "CQ-27", "CQ-28", "CQ-29",
     }
     for cqId in sorted(implemented):
         assert rows[cqId] == "implemented", cqId
@@ -182,7 +183,7 @@ def test_readoutRowsExposeDisplayFields():
     from neurova.knowledge.ontology.cq_matrix import cqTraceRows
 
     rows = cqTraceRows()
-    assert len(rows) == 25
+    assert len(rows) == len(_docRows())
     for row in rows:
         assert set(row) == {
             "cqId", "question", "actor", "priority", "query", "testId", "status",
@@ -199,5 +200,5 @@ def test_endpointReadingsShapeAndGate():
     result = asyncio.run(getCqMatrix({"role": "user", "tenant_id": "default"}))
     assert result["code"] == 0
     items = result["data"]["items"]
-    assert len(items) == 25
+    assert len(items) == len(_docRows())
     assert {item["cqId"] for item in items} == set(_docRows())

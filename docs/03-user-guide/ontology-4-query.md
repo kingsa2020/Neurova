@@ -125,6 +125,31 @@ for hop in hops:
 - 开关 `GraphWalkConfig.fromEnv()`（默认开）；`allowedCategories`
   分类白名单下推到锚点段与递归段，空列表 = 零命中，None = 不启用。
 
+## 4.1 查询期增强（AK-1/2/3/4，只读）
+
+- **查询诊断（AK-1）**：`runSparqlQuery(store, query, ..., diagnostics=True)` 在返回副本上
+  附 `diagnostics`（`findings[] + healthy`）：谓词位未知术语 warning、concept 当谓词 error，
+  `rdf:type` 宾语位非 concept error，`rdfs:subClassOf` 等宾语位未知 warning；
+  建议由 `term_registry.findTermsBySurface` + 近似匹配给出；`strict=True`（REST body
+  `strict: true`）对 error 级抛 400 / MCP rejected。底层默认关闭，REST/MCP 默认开。
+  标准词汇与 `turtle.PROJECTION_PREDICATES` 结构谓词不误报；主体位不判。
+- **多态与派生属性（AK-2）**：`GET /v1/knowledge/ontology/terms/{term_id}/derived`
+  返回 `ancestors/descendants/children/truncated/domain_terms/range_terms/disjoint_with/
+  inverse_of/symmetric/transitive`（`OntologyTermRegistry.derivedAttributes` 单源）。
+  `GraphFactWalker.walkFromQuery(..., includeSubtypes=True)` 与 MCP `graph_search`
+  的 `include_subtypes` 显式开启概念锚点传递展开（默认关，旧行为不变）。
+- **无结果松弛（AK-3）**：`POST /v1/knowledge/ontology/query/relaxed`（body
+  `predicate_term_id`/`concept_term_id`/`subject_key`/`max_steps`）或 MCP
+  `ontology_relax_query` 显式调用。精确 0 行时返回 GEN（谓词父链 / 概念子孙）与
+  SIB（同父同 kind 兄弟）步骤，每步带 `kind/step/from/to/similarity/hit/rows/count`
+  与 `relaxed_applied`；精确有行时默认短路不松弛；既有查询不自动回落。
+- **多语言术语解析（AK-4）**：`OntologyTermRegistry.findTermsBySurface(surface,
+  lang=..., kind=...)` 按 term_id → label → 语言 labels/alt_labels → aliases → 子串
+  确定性分层命中并回传 `matched_field/matched_lang`；`resolveRelationAlias(...,
+  lang=...)`、answerability、graph_walk 锚点、MCP `ontology_query(lang=...)` 均消费
+  多语言 label/altLabel；Turtle 导出默认不变，`serializeAll(..., emitMultilingual=True)`
+  才按语言逐条发 `label/altLabel` 字面量。
+
 ## 5. 常见错误
 
 - **拿 `kbg:is_a` 查 SPARQL 查不到**：`is_a` 在投影里映射成标准槽位

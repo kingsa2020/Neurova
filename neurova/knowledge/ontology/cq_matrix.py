@@ -139,6 +139,63 @@ def _probeAccountability() -> str:
     return "implemented" if hits == 4 else ("partial" if hits else "planned")
 
 
+def _probeQueryDiagnostics() -> str:
+    """CQ-26：查询期本体感知诊断（AK-1）——模块/返回签名 diagnostics/strict。"""
+    import inspect
+
+    from neurova.knowledge.ontology import query_checks, sparql_query
+
+    params = inspect.signature(sparql_query.runSparqlQuery).parameters
+    hits = (
+        hasattr(query_checks, "diagnoseSparqlQuery")
+        + hasattr(query_checks, "diagnosticErrors")
+        + ("diagnostics" in params)
+        + ("strict" in params)
+    )
+    return "implemented" if hits == 4 else ("partial" if hits else "planned")
+
+
+def _probePolymorphicQuery() -> str:
+    """CQ-27：多态查询与派生属性（AK-2）——层级闭包/派生视图/API 路由。"""
+    from neurova.api.endpoints import knowledge_ontology_read
+    from neurova.knowledge.ontology.term_registry import OntologyTermRegistry
+
+    hits = (
+        hasattr(OntologyTermRegistry, "derivedAttributes")
+        + hasattr(OntologyTermRegistry, "descendantTermIds")
+        + hasattr(knowledge_ontology_read, "get_ontology_term_derived")
+    )
+    return "implemented" if hits == 3 else ("partial" if hits else "planned")
+
+
+def _probeRelaxedQuery() -> str:
+    """CQ-28：无结果松弛阶梯（AK-3）——模块/端点/MCP curated 工具。"""
+    from neurova.api.endpoints import knowledge_ontology_read
+    from neurova.knowledge.ontology import mcp_surface, query_relaxation
+
+    hits = (
+        hasattr(query_relaxation, "relaxFactQuery")
+        + hasattr(knowledge_ontology_read, "query_ontology_relaxed")
+        + any(entry.get("name") == "ontology_relax_query"
+              for entry in mcp_surface.CURATED_TOOLS)
+    )
+    return "implemented" if hits == 3 else ("partial" if hits else "planned")
+
+
+def _probeMultilingualTermResolution() -> str:
+    """CQ-29：多语言术语解析（AK-4）——findTermsBySurface + resolveRelationAlias lang。"""
+    import inspect
+
+    from neurova.knowledge.ontology.term_registry import OntologyTermRegistry
+
+    params = inspect.signature(OntologyTermRegistry.resolveRelationAlias).parameters
+    hits = (
+        hasattr(OntologyTermRegistry, "findTermsBySurface")
+        + ("lang" in params)
+    )
+    return "implemented" if hits == 2 else ("partial" if hits else "planned")
+
+
 def _probeExportBreadth() -> str:
     """CQ-24：多格式导出（specs/2026-11-12 W11）——GraphML/GEXF/Cypher/CSV 端点。"""
     from neurova.knowledge.ontology.export import graph_exchange
@@ -432,6 +489,26 @@ CQ_TRACE_ROWS: tuple = (
         query="判例检索（specs/2026-11-12 W7 落地：词法混合计分，嵌入偏差登记）",
         testId="tests/unit/knowledge/ontology/test_decisionPrecedents.py",
         probe=_probeDecisions),
+    CqTraceRow(
+        cqId="CQ-26", question="查询里的未登记术语/类别错位能否在查询期被点名并给出建议？", actor="知识使用者", priority="P2",
+        query="POST /v1/knowledge/ontology/sparql（diagnostics：未知术语 warning+建议、kind 错位 error）",
+        testId="tests/unit/knowledge/ontology/test_queryDiagnostics.py",
+        probe=_probeQueryDiagnostics),
+    CqTraceRow(
+        cqId="CQ-27", question="能否按父类查询到全部子类实例并读出术语派生属性？", actor="知识使用者", priority="P2",
+        query="GET /v1/knowledge/ontology/terms/{term_id}/derived（ancestors/descendants/domain/range）",
+        testId="tests/unit/knowledge/ontology/test_queryPolymorphism.py",
+        probe=_probePolymorphicQuery),
+    CqTraceRow(
+        cqId="CQ-28", question="精确查询无结果时能否按父关系/兄弟关系给出带相似度的松弛阶梯？", actor="集成方", priority="P2",
+        query="POST /v1/knowledge/ontology/query/relaxed（GEN/SIB + MCP ontology_relax_query）",
+        testId="tests/unit/knowledge/ontology/test_queryRelaxation.py",
+        probe=_probeRelaxedQuery),
+    CqTraceRow(
+        cqId="CQ-29", question="多语言 label/altLabel 能否参与术语解析与按语言查询？", actor="本体管理员", priority="P2",
+        query="OntologyTermRegistry.findTermsBySurface(lang=...) + MCP ontology_query lang",
+        testId="tests/unit/knowledge/ontology/test_multilingualTermResolution.py",
+        probe=_probeMultilingualTermResolution),
 )
 
 
