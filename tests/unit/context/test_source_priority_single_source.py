@@ -66,7 +66,7 @@ class TestEndpointUsesLadder:
 
         app = FastAPI()
         app.include_router(ctx_mod.router, prefix="/context")
-        app.dependency_overrides[get_current_user] = lambda: {"user_id": "u1"}
+        app.dependency_overrides[get_current_user] = lambda: {"user_id": "u1", "role": "admin"}
         return ctx_mod, TestClient(app)
 
     def _agent_with_pool(self):

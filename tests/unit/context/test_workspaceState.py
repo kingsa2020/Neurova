@@ -167,7 +167,7 @@ def testWorkspaceConflictLedgerEndpointReadsRecordedRows(tmp_path, monkeypatch):
 
     result = asyncio.run(contextApi.get_workspace_conflicts(
         session_id="s1", limit=10,
-        current_user={"role": "user", "user_id": "u1"},
+        current_user={"role": "admin", "user_id": "u1"},
     ))
 
     assert result["data"]["count"] == 1
