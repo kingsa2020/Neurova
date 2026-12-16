@@ -36,6 +36,42 @@
     <div class="explorer3d-stage">
       <div ref="containerRef" class="explorer3d-canvas"></div>
       <div class="explorer3d-vignette" aria-hidden="true"></div>
+      <div v-if="focusSystemId" class="explorer3d-focus-bar">
+        <span class="explorer3d-focus-chip">{{ focusSystemName }}</span>
+        <GlassButton size="sm" variant="secondary" @click="exitSystemFocus()">
+          {{ t('knowledge.workbenchFullGraph') }}
+        </GlassButton>
+      </div>
+      <aside
+        v-if="selectionPanel"
+        class="explorer3d-analysis"
+        data-testid="explorer3d-analysis"
+      >
+        <div class="analysis-head">
+          <span class="analysis-name">{{ selectionPanel.name }}</span>
+          <span class="analysis-type">{{ selectionPanel.type }}</span>
+        </div>
+        <div class="analysis-title">{{ t('knowledge.workbenchLinkAnalysis') }}</div>
+        <div class="analysis-stats">
+          <span>{{ t('knowledge.workbenchOutLinks') }} {{ selectionPanel.outCount }}</span>
+          <span>{{ t('knowledge.workbenchInLinks') }} {{ selectionPanel.inCount }}</span>
+          <span>{{ t('knowledge.workbenchMutualLinks') }} {{ selectionPanel.mutualCount }}</span>
+        </div>
+        <div v-if="selectionPanel.neighbors.length" class="analysis-neighbors">
+          <div class="analysis-subtitle">{{ t('knowledge.workbenchNeighbors') }}</div>
+          <button
+            v-for="neighbor in selectionPanel.neighbors"
+            :key="neighbor.id"
+            type="button"
+            class="analysis-neighbor"
+            data-testid="explorer3d-neighbor"
+            @click="selectFromPanel(neighbor)"
+          >
+            <span class="neighbor-name">{{ neighbor.name }}</span>
+            <span class="neighbor-dir">{{ neighbor.direction }}</span>
+          </button>
+        </div>
+      </aside>
     </div>
     <div v-if="empty3d && !loading" class="explorer3d-empty">
       <a-empty :description="t('common.noData')" />
@@ -86,11 +122,23 @@ const totalNodes = ref(0)
 const visibleTypes = ref<string[]>([])
 let rawNodes: Array<{ id: string; name: string; type: string }> = []
 let rawLinks: Array<{ source: string; target: string; relation: string }> = []
+let nodeById = new Map<string, any>()
+let systemOfNode = new Map<string, number>()
+let systemMembers = new Map<number, string[]>()
+let mutualPairs = new Set<string>()
+// 反应式版本号：布局重建后让依赖节点表/星系表/互链表的 computed 失效重算。
+const graphRevision = ref(0)
+// 太阳系下钻锚点：存恒星节点 ID（而非 systemIndex），父级 focusId 触发
+// subgraph 重拉后重新按新布局解析所属星系，下钻态不随索引漂移丢失。
+const focusSystemId = ref('')
 
 // 选中节点的一跳邻域：只让关联子图保持亮度，其余降透明。
 // source/target 在 graphData 后可能被库替换成节点对象，两种形态都认。
 const linkEndId = (end: any): string =>
   typeof end === 'object' ? String(end?.id ?? '') : String(end ?? '')
+
+const orderedPairKey = (a: string, b: string): string =>
+  a < b ? `${a}|${b}` : `${b}|${a}`
 
 // 每条链接一个稳定哈希：用于错开扫光相位/速度，避免全图同起同灭。
 const linkHash = (link: any): number => {
@@ -102,11 +150,50 @@ const linkHash = (link: any): number => {
   }
   return (hash >>> 0) / 4294967295
 }
-let systemOfNode = new Map<string, number>()
+
+const isMutualLink = (link: any): boolean => {
+  const source = linkEndId(link?.source)
+  const target = linkEndId(link?.target)
+  return Boolean(source && target && mutualPairs.has(orderedPairKey(source, target)))
+}
+
+const isWeakRelation = (link: any): boolean => {
+  const relation = String(link?.relation ?? '').toLowerCase()
+  return Boolean(relation)
+    && !RELATION_STRONG.has(relation)
+    && !RELATION_CAUSAL.has(relation)
+}
+
+const focusSystemIndex = computed<number | null>(() => {
+  void graphRevision.value
+  if (!focusSystemId.value) return null
+  const anchor = nodeById.get(focusSystemId.value)
+  return typeof anchor?.systemIndex === 'number' ? anchor.systemIndex : null
+})
+
+// 下钻面包屑显示星系锚点名称（恒星节点名），重拉子图后不跟着 systemIndex 漂移。
+const focusSystemName = computed<string>(() => {
+  void graphRevision.value
+  if (!focusSystemId.value) return ''
+  const anchor = nodeById.get(focusSystemId.value)
+  return String(anchor?.name ?? focusSystemId.value)
+})
+
 const activeNodeIds = computed<Set<string> | null>(() => {
+  void graphRevision.value
+  const focusedSystem = focusSystemIndex.value
+  if (focusedSystem !== null) {
+    return new Set(systemMembers.get(focusedSystem) ?? [])
+  }
   // hover 优先于选中：悬停节点的邻域保持亮度，其余节点降透明
   const focus = hoveredNodeId.value || currentNodeId.value
   if (!focus) return null
+  const focusNode = nodeById.get(focus)
+  // 悬停恒星＝整组高亮：同一太阳系的行星全部保持亮度
+  if (focusNode?.orbitalRole === 'sun' && typeof focusNode.systemIndex === 'number') {
+    const members = systemMembers.get(focusNode.systemIndex)
+    if (members?.length) return new Set(members)
+  }
   const active = new Set<string>([focus])
   for (const link of rawLinks) {
     const source = linkEndId(link.source)
@@ -122,11 +209,21 @@ let disposed = false
 // 一次性 fit 标记：每次 graphData 后置位，引擎冷却消费一次——避免用户拖拽/ reheats
 // 后的每次冷却都把相机抢回全图。
 let fitPending = false
+// 固定布局节点不产生力导冷却，onEngineStop 不一定触发；补一次短延迟取景兜底，
+// 否则父级 focus 重拉子图后相机停在旧图坐标，下钻视图落空。
+let fitTimer: ReturnType<typeof setTimeout> | null = null
 
 // 全节点入视：把力导布局的包围盒框进当前视口（修「固定相机裁掉边缘节点」）。
 // 空集不 fit（无包围盒可框）。resize/全屏后视口变了也走这里重框。
+// 下钻太阳系时第三个参数按系统节点过滤，并放宽 padding 让单星系居中。
 const fitToView = (durationMs = 400) => {
-  if (graph && rawNodes.length) graph.zoomToFit(durationMs, 40)
+  if (!(graph && rawNodes.length)) return
+  const focusedSystem = focusSystemIndex.value
+  if (focusedSystem !== null) {
+    graph.zoomToFit(durationMs, 80, (node: any) => node?.systemIndex === focusedSystem)
+  } else {
+    graph.zoomToFit(durationMs, 40)
+  }
 }
 
 // 选中/悬停变化后只刷新节点对象与边色，不重建图数据/布局。
@@ -139,10 +236,83 @@ const refreshSelectionStyles = () => {
   } catch {
     // 桩实现/旧库无 getter：节点已刷新，边色下次数据更新再生效
   }
+  refreshSelectionInfo()
 }
 
 const currentNodeId = ref('')
 const hoveredNodeId = ref('')
+
+// 节点链路分析：出链/入链/互链计数 + 可点击邻居列表（关系方向来自 rawLinks）。
+const selectionPanel = ref<{
+  id: string
+  name: string
+  type: string
+  outCount: number
+  inCount: number
+  mutualCount: number
+  neighbors: Array<{ id: string; name: string; relation: string; direction: string }>
+} | null>(null)
+
+const refreshSelectionInfo = () => {
+  void graphRevision.value
+  const id = currentNodeId.value
+  if (!id) {
+    selectionPanel.value = null
+    return
+  }
+  const node = nodeById.get(id)
+  if (!node) {
+    selectionPanel.value = null
+    return
+  }
+  const outLinks = rawLinks.filter((link) => linkEndId(link.source) === id)
+  const inLinks = rawLinks.filter((link) => linkEndId(link.target) === id)
+  const outIds = new Set(outLinks.map((link) => linkEndId(link.target)))
+  const inIds = new Set(inLinks.map((link) => linkEndId(link.source)))
+  const mutualCount = Array.from(outIds)
+    .filter((target) => inIds.has(target) && mutualPairs.has(orderedPairKey(id, target))).length
+
+  const neighborMap = new Map<string, {
+    id: string; name: string; relation: string; direction: string
+  }>()
+  for (const link of rawLinks) {
+    const source = linkEndId(link.source)
+    const target = linkEndId(link.target)
+    if (source !== id && target !== id) continue
+    const other = source === id ? target : source
+    if (!other || other === id) continue
+    const direction = mutualPairs.has(orderedPairKey(id, other))
+      ? 'mutual'
+      : (source === id ? 'out' : 'in')
+    if (!neighborMap.has(other)) {
+      neighborMap.set(other, {
+        id: other,
+        name: String(nodeById.get(other)?.name ?? other),
+        relation: String(link.relation ?? ''),
+        direction,
+      })
+    }
+  }
+  const neighbors = Array.from(neighborMap.values())
+    .sort((a, b) => Number(b.direction === 'mutual') - Number(a.direction === 'mutual')
+      || a.name.localeCompare(b.name))
+    .slice(0, 12)
+  selectionPanel.value = {
+    id,
+    name: String(node.name ?? id),
+    type: String(node.type ?? ''),
+    outCount: outLinks.length,
+    inCount: inLinks.length,
+    mutualCount,
+    neighbors,
+  }
+}
+
+const selectFromPanel = (neighbor: { id: string; name: string }) => {
+  currentNodeId.value = neighbor.id
+  emit('select', neighbor.id, neighbor.name)
+  refreshSelectionStyles()
+}
 
 // ── B12 UI：生物电信号配色 ────────────────────────────────────────
 /** 节点类型 → 辉光色（生物荧光盘：靛/青/翠/琥珀/洋红/冰蓝） */
@@ -164,6 +334,20 @@ const LINK_HIGHLIGHT = '#ffd166'
 const SELECT_NEURON = '#f59e0b'
 const RELATION_STRONG = new Set(['contains', 'part_of', 'has_a'])
 const RELATION_CAUSAL = new Set(['depends_on', 'causes', 'is_a'])
+
+// 连接线与方向箭头共用配色：焦点边亮白；因果关系亮金；结构关系橙；
+// 其余弱关系半透明橙（暗场里弱化，不抢结构边）。
+const linkColorFor = (link: any): string => {
+  const sid = linkEndId(link?.source)
+  const tid = linkEndId(link?.target)
+  const focusId = hoveredNodeId.value || currentNodeId.value
+  if (sid === focusId || tid === focusId) return withAlpha(LINK_PARTICLE, 1)
+  const relation = String(link?.relation ?? '').toLowerCase()
+  if (RELATION_CAUSAL.has(relation)) return withAlpha(LINK_HIGHLIGHT, 1)
+  if (RELATION_STRONG.has(relation)) return withAlpha(LINK_BASE, 1)
+  if (relation) return withAlpha(LINK_BASE, 0.55)
+  return withAlpha(LINK_BASE, 1)
+}
 
 const neuronColor = (node: any) =>
   node?.id === currentNodeId.value
@@ -920,7 +1104,33 @@ const render = async (data: { nodes: Array<{ id: string; name: string; type: str
   if (!containerRef.value || disposed) return
   const positioned = solarLayout(data.nodes, data.links, props.communities ?? [])
   const nodes = data.nodes.map((node) => positioned.get(node.id) ?? node)
-  systemOfNode = new Map(nodes.map((node) => [node.id, node.systemIndex]))
+  nodeById = new Map(nodes.map((node: any) => [String(node.id), node]))
+  systemOfNode = new Map(nodes.map((node: any) => [String(node.id), node.systemIndex]))
+  systemMembers = new Map()
+  for (const node of nodes as any[]) {
+    if (typeof node.systemIndex !== 'number') continue
+    const members = systemMembers.get(node.systemIndex) ?? []
+    members.push(String(node.id))
+    systemMembers.set(node.systemIndex, members)
+  }
+  // 互链识别：A→B 与 B→A 同时存在即成对，供弯弧/双脉冲/粗细分析使用。
+  const directions = new Set<string>()
+  for (const link of data.links) {
+    const source = linkEndId(link.source)
+    const target = linkEndId(link.target)
+    if (source && target && source !== target) directions.add(`${source}>${target}`)
+  }
+  const nextMutual = new Set<string>()
+  for (const link of data.links) {
+    const source = linkEndId(link.source)
+    const target = linkEndId(link.target)
+    if (source && target && directions.has(`${target}>${source}`)) {
+      nextMutual.add(orderedPairKey(source, target))
+    }
+  }
+  mutualPairs = nextMutual
+  if (focusSystemId.value && !nodeById.has(focusSystemId.value)) focusSystemId.value = ''
+  graphRevision.value += 1
   const links = data.links
   empty3d.value = nodes.length === 0
   if (!graph) {
@@ -932,8 +1142,18 @@ const render = async (data: { nodes: Array<{ id: string; name: string; type: str
     await initPromise
   }
   graph.graphData({ nodes, links })
+  if (fitTimer) clearTimeout(fitTimer)
   fitPending = nodes.length > 0
+  if (fitPending) {
+    fitTimer = setTimeout(() => {
+      fitTimer = null
+      if (disposed || !fitPending) return
+      fitPending = false
+      fitToView(400)
+    }, 120)
+  }
   startOrbit(nodes.filter((node: any) => node.orbitalRole === 'planet' && node.orbitCenter))
+  refreshSelectionInfo()
 }
 
 let initPromise: Promise<void> | null = null
@@ -1000,9 +1220,22 @@ const _createGraph = async () => {
         .nodeThreeObjectExtend(false)
         .nodeLabel((node: any) => String(node?.name ?? node?.id ?? ''))
         .onNodeClick((node: any) => {
-          currentNodeId.value = String(node?.id ?? '')
-          emit('select', currentNodeId.value, String(node?.name ?? ''))
+          const nextId = String(node?.id ?? '')
+          currentNodeId.value = nextId
+          const previousFocus = focusSystemIndex.value
+          const nextSystem = typeof node?.systemIndex === 'number' ? node.systemIndex : null
+          // 点恒星＝下钻该太阳系；下钻态里点别的星系节点＝切换下钻目标。
+          // 全图态点行星只做选中（链路分析侧栏），不隐藏其他星系。
+          if (nextSystem !== null
+              && (node?.orbitalRole === 'sun'
+                || (previousFocus !== null && previousFocus !== nextSystem))) {
+            focusSystemId.value = nextId
+          } else if (previousFocus !== null && nextSystem !== previousFocus) {
+            focusSystemId.value = ''
+          }
+          emit('select', nextId, String(node?.name ?? ''))
           refreshSelectionStyles()
+          if (previousFocus !== focusSystemIndex.value) fitToView(600)
         })
         // 悬停放大星芒：只改渲染尺寸，不动图数据/螺旋布局
         .onNodeHover((node: any) => {
@@ -1015,6 +1248,10 @@ const _createGraph = async () => {
         // 点空白两态：聚焦视图里退回全图；全图态至多清节点高亮。
         // 此前无条件 resetToFull——全图态点空白＝刷新图谱（实测 bug）。
         .onBackgroundClick(() => {
+          if (focusSystemId.value) {
+            exitSystemFocus()
+            return
+          }
           if (props.focusId || focusInput.value.trim()) {
             resetToFull()
             return
@@ -1029,45 +1266,53 @@ const _createGraph = async () => {
         .onEngineStop(() => {
           if (fitPending) {
             fitPending = false
+            if (fitTimer) {
+              clearTimeout(fitTimer)
+              fitTimer = null
+            }
             fitToView()
           }
         })
         // ── 连接线：默认隐藏，悬停/选中节点才显示其关联边 ──
         .linkVisibility((link: any) => {
+          const sid = linkEndId(link?.source)
+          const tid = linkEndId(link?.target)
+          const focusedSystem = focusSystemIndex.value
+          if (focusedSystem !== null) {
+            return systemOfNode.get(sid) === focusedSystem
+              && systemOfNode.get(tid) === focusedSystem
+          }
           const focusId = hoveredNodeId.value || currentNodeId.value
           if (!focusId) return false
-          const sid = typeof link.source === 'object' ? link.source?.id : link.source
-          const tid = typeof link.target === 'object' ? link.target?.id : link.target
           return sid === focusId || tid === focusId
         })
-        .linkColor((link: any) => {
-          const sid = typeof link.source === 'object' ? link.source?.id : link.source
-          const tid = typeof link.target === 'object' ? link.target?.id : link.target
-          // hover 优先于选中：焦点边亮金；其余按关系类型分色/降透明
-          const focusId = hoveredNodeId.value || currentNodeId.value
-          if (sid === focusId || tid === focusId) return withAlpha(LINK_PARTICLE, 1)
-          const relation = String(link?.relation ?? '').toLowerCase()
-          if (RELATION_CAUSAL.has(relation)) return withAlpha(LINK_HIGHLIGHT, 1)
-          if (RELATION_STRONG.has(relation)) return withAlpha(LINK_BASE, 1)
-          if (relation) return withAlpha(LINK_BASE, 0.55)
-          return withAlpha(LINK_BASE, 1)
-        })
-        /* 橙色光纤：同太阳系 0.3，跨系统 0.12 弱线，减少长距离凌乱 */
+        .linkColor(linkColorFor)
+        /* 橙色光纤：同太阳系 0.3，跨系统 0.12 弱线；互链更粗、弱关系更细 */
         .linkWidth((link: any) => {
           const source = linkEndId(link?.source)
           const target = linkEndId(link?.target)
-          return systemOfNode.get(source) === systemOfNode.get(target) ? 0.3 : 0.12
+          const base = systemOfNode.get(source) === systemOfNode.get(target) ? 0.3 : 0.12
+          const mutualBonus = isMutualLink(link) ? 0.06 : 0
+          const weakScale = isWeakRelation(link) ? 0.65 : 1
+          return (base + mutualBonus) * weakScale
         })
         .linkOpacity(0.8)
-        // 强曲率让连线像绕星系中心的轨道弧，不是 CAD 直线
-        .linkCurvature(0.42)
-        // ── 白色长条扫光：每条链接独立相位/速度，缓慢滑过 ──
-        .linkDirectionalParticles(1)
-        .linkDirectionalParticleSpeed((link: any) => 0.004 + linkHash(link) * 0.004)
+        // 强曲率让连线像绕星系中心的轨道弧；互链弯弧更大，两条对向边不重叠
+        .linkCurvature((link: any) => isMutualLink(link) ? 0.68 : 0.42)
+        // ── 白色长条扫光：每条链接独立相位/速度，缓慢滑过；互链双脉冲 ──
+        .linkDirectionalParticles((link: any) => isMutualLink(link) ? 2 : 1)
+        .linkDirectionalParticleSpeed((link: any) => {
+          const speed = 0.004 + linkHash(link) * 0.004
+          return isMutualLink(link) ? speed * 1.25 : speed
+        })
         .linkDirectionalParticleOffset(linkHash)
         .linkDirectionalParticleWidth(1.0)
         .linkDirectionalParticleColor(LINK_PARTICLE)
         .linkDirectionalParticleThreeObject(() => streakParticle)
+        // ── 方向箭头：弱关系箭头更短，落点在目标端 ──
+        .linkDirectionalArrowLength((link: any) => isWeakRelation(link) ? 1.4 : 2.2)
+        .linkDirectionalArrowRelPos(1)
+        .linkDirectionalArrowColor(linkColorFor)
         // ── 灯光：暗场点光＋环境光（辉光材质需要） ──
         .lights([
           new three.AmbientLight(0x1a1a2e, Math.PI * 0.5),
@@ -1125,10 +1370,42 @@ const resetToFull = () => {
   // 漏任何一处，下一次 refetch 都会带着旧 focus 又回到邻域视图。
   currentNodeId.value = ''
   focusInput.value = ''
+  focusSystemId.value = ''
   emit('clear')
+  refreshSelectionStyles()
   // forceFull：emit('clear') 后父级 prop 同步晚于本次请求，若读 props.focusId
   // 会把原聚焦视图原样拉回来——「回到全图」按钮与点空白退出同根因。
   void refetch({ forceFull: true })
+}
+
+// 退出太阳系下钻：清掉下钻锚点与选中态，镜头平滑回到全图。
+// 若当前处于父级聚焦子图（点节点触发了 focusId 重拉），需要拉回完整图；
+// 纯全图本地下钻则直接复用现有数据，不额外发请求。
+const exitSystemFocus = () => {
+  if (!focusSystemId.value) return
+  const needsFullRefetch = Boolean(props.focusId || focusInput.value.trim())
+  focusSystemId.value = ''
+  currentNodeId.value = ''
+  hoveredNodeId.value = ''
+  emit('clear')
+  refreshSelectionStyles()
+  fitToView(600)
+  if (needsFullRefetch) void refetch({ forceFull: true })
+}
+
+// Esc：优先退出太阳系下钻；否则清掉当前节点选中。
+const handleExplorerKeydown = (event: KeyboardEvent) => {
+  if (event.key !== 'Escape') return
+  if (focusSystemId.value) {
+    exitSystemFocus()
+    return
+  }
+  if (currentNodeId.value) {
+    currentNodeId.value = ''
+    hoveredNodeId.value = ''
+    emit('clear')
+    refreshSelectionStyles()
+  }
 }
 
 const handleResize = () => {
@@ -1146,12 +1423,17 @@ const handleResize = () => {
 
 onMounted(async () => {
   window.addEventListener('resize', handleResize)
+  window.addEventListener('keydown', handleExplorerKeydown)
   await refetch()
   handleResize()
 })
 
 onBeforeUnmount(() => {
   disposed = true
+  if (fitTimer) {
+    clearTimeout(fitTimer)
+    fitTimer = null
+  }
   stopOrbit()
   if (containerRef.value) containerRef.value.style.cursor = ''
   labelTextureCache.clear()
@@ -1159,6 +1441,7 @@ onBeforeUnmount(() => {
   disposeSceneDecor()
   disposePostFx()
   window.removeEventListener('resize', handleResize)
+  window.removeEventListener('keydown', handleExplorerKeydown)
   try {
     graph?._destructor?.()
   } catch {
@@ -1239,6 +1522,122 @@ onBeforeUnmount(() => {
   pointer-events: none;
   background: radial-gradient(ellipse at center, transparent 48%, var(--nr-bg-deep) 100%);
   opacity: 0.55;
+}
+
+.explorer3d-focus-bar {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border: 1px solid var(--nr-glass-border);
+  border-radius: 999px;
+  background: var(--nr-bg-overlay);
+  backdrop-filter: blur(10px);
+}
+
+.explorer3d-focus-chip {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--nr-accent);
+}
+
+.explorer3d-analysis {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 210px;
+  max-height: calc(100% - 20px);
+  overflow: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--nr-glass-border);
+  border-radius: var(--nr-radius-md, 12px);
+  background: var(--nr-bg-overlay);
+  backdrop-filter: blur(10px);
+  color: var(--nr-text-primary);
+  font-size: 12px;
+}
+
+.analysis-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.analysis-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.analysis-type {
+  flex: none;
+  color: var(--nr-text-tertiary);
+  font-size: 11px;
+}
+
+.analysis-title,
+.analysis-subtitle {
+  color: var(--nr-text-tertiary);
+  font-size: 11px;
+}
+
+.analysis-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  color: var(--nr-text-secondary);
+}
+
+.analysis-neighbors {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.analysis-neighbor {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--nr-glass-bg);
+  color: var(--nr-text-primary);
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.analysis-neighbor:hover {
+  border-color: var(--nr-glass-border-hover);
+  background: var(--nr-glass-bg-hover);
+}
+
+.neighbor-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.neighbor-dir {
+  flex: none;
+  color: var(--nr-text-tertiary);
+  font-size: 10px;
 }
 
 .explorer3d-empty {

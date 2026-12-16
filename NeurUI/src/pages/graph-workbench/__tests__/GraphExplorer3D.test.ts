@@ -31,6 +31,8 @@ vi.mock('3d-force-graph', () => {
     'linkDirectionalParticleWidth', 'linkDirectionalParticleColor', 'lights',
     'linkDirectionalParticleThreeObject', 'linkDirectionalParticleOffset',
     'linkVisibility',
+    'linkDirectionalArrowLength', 'linkDirectionalArrowRelPos',
+    'linkDirectionalArrowColor',
   ]
   class ForceGraph3D {
     el: any
@@ -219,6 +221,9 @@ const i18n = createI18n({
         workbenchFocus: '焦点节点 ID', workbenchHops: '跳数',
         workbenchFullGraph: '回到全图', workbenchFilterTypes: '类型',
         workbenchTruncatedHint: '共 {total} 节点',
+        workbenchLinkAnalysis: '链路分析', workbenchOutLinks: '出链',
+        workbenchInLinks: '入链', workbenchMutualLinks: '互链',
+        workbenchNeighbors: '邻居',
       },
       common: { refresh: '刷新', error: '操作失败', noData: '暂无数据' },
     },
@@ -362,7 +367,7 @@ describe('GraphExplorer3D 螺旋星系布局', () => {
     expect(stripRadius * 2).toBeGreaterThan(linkWidth)
     expect(stripRadius * 2).toBeLessThan(linkWidth * 2.2)
     expect(particle.material.map).toBeTruthy()
-    expect(g.calls.linkDirectionalParticles.at(-1)).toBeGreaterThan(0)
+    expect(typeof g.calls.linkDirectionalParticles.at(-1)).toBe('function')
     const speedAccessor = g.calls.linkDirectionalParticleSpeed.at(-1)
     expect(typeof speedAccessor).toBe('function')
     expect(speedAccessor(fakeLink)).toBeGreaterThan(0)
@@ -371,11 +376,19 @@ describe('GraphExplorer3D 螺旋星系布局', () => {
     expect(typeof offsetAccessor).toBe('function')
     expect(offsetAccessor(fakeLink)).toBeGreaterThanOrEqual(0)
     expect(offsetAccessor(fakeLink)).toBeLessThan(1)
-    expect(g.calls.linkCurvature.at(-1)).toBeGreaterThanOrEqual(0.35)
+    const curvatureAccessor = g.calls.linkCurvature.at(-1)
+    expect(typeof curvatureAccessor).toBe('function')
+    expect(curvatureAccessor(fakeLink)).toBeGreaterThanOrEqual(0.35)
     // 光纤不透明度 80%，扫光是密集小白点而非大球
     expect(g.calls.linkOpacity.at(-1)).toBeGreaterThanOrEqual(0.7)
-    expect(g.calls.linkDirectionalParticles.at(-1)).toBeGreaterThan(0)
+    const particleCountAccessor = g.calls.linkDirectionalParticles.at(-1)
+    expect(typeof particleCountAccessor).toBe('function')
+    expect(particleCountAccessor(fakeLink)).toBeGreaterThan(0)
     expect(g.calls.linkDirectionalParticleWidth.at(-1)).toBeLessThanOrEqual(1)
+    // 边方向：箭头长度为正、箭头落在目标端（relPos=1）
+    const arrowLength = g.calls.linkDirectionalArrowLength.at(-1)
+    expect(arrowLength?.(fakeLink) ?? arrowLength).toBeGreaterThan(0)
+    expect(g.calls.linkDirectionalArrowRelPos.at(-1)).toBe(1)
     // 默认不画边；悬停节点后只显示该节点关联边
     const visibility = g.calls.linkVisibility.at(-1)
     expect(typeof visibility).toBe('function')
@@ -487,6 +500,185 @@ describe('GraphExplorer3D 渲染上限单源', () => {
       '/knowledge-graph/agent-1/subgraph',
       { params: { hops: 2 } },
     )
+  })
+})
+
+describe('GraphExplorer3D P1/P2 图谱增强', () => {
+  beforeEach(() => {
+    graphState.instances.length = 0
+    vi.clearAllMocks()
+  })
+
+  const mutualFixture = {
+    nodes: [
+      { id: 'n1', label: 'Alpha', type: 'concept' },
+      { id: 'n2', label: 'Beta', type: 'person' },
+      { id: 'n3', label: 'Gamma', type: 'concept' },
+    ],
+    edges: [
+      { source: 'n1', target: 'n2', relation: 'related_to' },
+      { source: 'n2', target: 'n1', relation: 'related_to' },
+      { source: 'n2', target: 'n3', relation: 'related_to' },
+    ],
+    total_nodes: 3,
+    truncated: false,
+  }
+
+  it('互链识别：互为关系的边弯弧更大、脉冲双份、线更粗；弱关系更细', async () => {
+    await mountExplorer(mutualFixture)
+    const g = lastGraph()
+    const mutualLink = { source: 'n1', target: 'n2', relation: 'related_to' }
+    const singleLink = { source: 'n2', target: 'n3', relation: 'related_to' }
+    const curvature = g.calls.linkCurvature.at(-1)
+    expect(typeof curvature).toBe('function')
+    expect(curvature(mutualLink)).toBeGreaterThan(curvature(singleLink))
+    const particles = g.calls.linkDirectionalParticles.at(-1)
+    expect(typeof particles).toBe('function')
+    expect(particles(mutualLink)).toBe(2)
+    expect(particles(singleLink)).toBe(1)
+    const width = g.calls.linkWidth.at(-1)
+    expect(width(mutualLink)).toBeGreaterThan(width(singleLink))
+    // 同端点同系统下，弱关系比强关系细
+    const weak = width({ source: 'n2', target: 'n3', relation: 'related_to' })
+    const strong = width({ source: 'n2', target: 'n3', relation: 'part_of' })
+    expect(weak).toBeLessThan(strong)
+  })
+
+  it('点击恒星下钻太阳系：仅保留本星系边、按星系节点过滤取景；Esc/返回退出', async () => {
+    const fixture = {
+      nodes: [
+        { id: 'n1', label: 'Alpha', type: 'concept' },
+        { id: 'n2', label: 'Beta', type: 'person' },
+        { id: 'n3', label: 'Gamma', type: 'concept' },
+        { id: 'n4', label: 'Delta', type: 'concept' },
+      ],
+      edges: [
+        { source: 'n1', target: 'n2', relation: 'part_of' },
+        { source: 'n2', target: 'n1', relation: 'part_of' },
+        { source: 'n2', target: 'n3', relation: 'part_of' },
+        { source: 'n3', target: 'n4', relation: 'part_of' },
+      ],
+      total_nodes: 4,
+      truncated: false,
+    }
+    const communities = [
+      { community_id: 'c1', member_labels: ['Alpha', 'Beta'], summary_text: '' },
+      { community_id: 'c2', member_labels: ['Gamma', 'Delta'], summary_text: '' },
+    ]
+    const wrapper = await mountExplorer(fixture, { communities })
+    const g = lastGraph()
+    const data = g.calls.graphData.at(-1)
+    const sun = data.nodes.find((n: any) => n.orbitalRole === 'sun' && n.systemIndex === 0)
+    expect(sun?.id).toBe('n2')
+    g._onNodeClickCb?.(sun)
+    await flushPromises()
+    expect(wrapper.find('.explorer3d-focus-bar').exists()).toBe(true)
+    // 取景带星系节点过滤器，且是平滑过渡（duration >= 400）
+    const fitCall = g.calls.zoomToFit.at(-1)
+    expect(Array.isArray(fitCall)).toBe(true)
+    expect(fitCall[0]).toBeGreaterThanOrEqual(400)
+    expect(typeof fitCall[2]).toBe('function')
+    expect(fitCall[2]({ id: 'n1', systemIndex: 0 })).toBe(true)
+    expect(fitCall[2]({ id: 'n2', systemIndex: 0 })).toBe(true)
+    expect(fitCall[2]({ id: 'n3', systemIndex: 1 })).toBe(false)
+    // 下钻后只显示同一太阳系内部的边，跨星系边隐藏
+    const visibility = g.calls.linkVisibility.at(-1)
+    expect(visibility({ source: 'n1', target: 'n2' })).toBe(true)
+    expect(visibility({ source: 'n2', target: 'n3' })).toBe(false)
+    expect(visibility({ source: 'n3', target: 'n4' })).toBe(false)
+    // 返回按钮退出下钻并恢复全图取景
+    await wrapper.find('.explorer3d-focus-bar button').trigger('click')
+    expect(wrapper.find('.explorer3d-focus-bar').exists()).toBe(false)
+    expect(g.calls.zoomToFit.at(-1)[2]).toBeUndefined()
+    // 再进入后用 Esc 退出
+    g._onNodeClickCb?.(sun)
+    await flushPromises()
+    expect(wrapper.find('.explorer3d-focus-bar').exists()).toBe(true)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await flushPromises()
+    expect(wrapper.find('.explorer3d-focus-bar').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('悬停恒星高亮整个太阳系（含未与恒星直接相连的行星）', async () => {
+    const fixture = {
+      nodes: [
+        { id: 'n1', label: 'Alpha', type: 'concept' },
+        { id: 'n2', label: 'Beta', type: 'person' },
+        { id: 'n3', label: 'Gamma', type: 'concept' },
+        { id: 'n4', label: 'Delta', type: 'concept' },
+      ],
+      edges: [
+        { source: 'n2', target: 'n1', relation: 'part_of' },
+        { source: 'n1', target: 'n3', relation: 'part_of' },
+        { source: 'n3', target: 'n4', relation: 'part_of' },
+      ],
+      total_nodes: 4,
+      truncated: false,
+    }
+    await mountExplorer(fixture)
+    const g = lastGraph()
+    const data = g.calls.graphData.at(-1)
+    const sun = data.nodes.find((n: any) => n.orbitalRole === 'sun')
+    expect(sun.id).toBe('n1')
+    const indirectPlanet = data.nodes.find((n: any) => n.id === 'n4')
+    expect(indirectPlanet.systemIndex).toBe(sun.systemIndex)
+    g._onNodeHoverCb?.(sun)
+    const indirectObj = g._nodeThreeObjectCb?.(indirectPlanet)
+    const indirectStar = indirectObj.children[0]
+    expect(
+      indirectStar.material.opts.opacity,
+      '悬停恒星应让同太阳系全部行星保持高亮，而不是只亮一跳邻居',
+    ).toBeGreaterThan(0.5)
+  })
+
+  it('节点链路分析侧栏：出入链/互链计数、邻居可点击跳转选中', async () => {
+    const wrapper = await mountExplorer(mutualFixture)
+    const g = lastGraph()
+    g._onNodeClickCb?.({ id: 'n1', name: 'Alpha' })
+    await flushPromises()
+    const panel = wrapper.find('[data-testid="explorer3d-analysis"]')
+    expect(panel.exists()).toBe(true)
+    const text = panel.text()
+    expect(text).toContain('链路分析')
+    expect(text).toContain('Alpha')
+    expect(text).toContain('出链 1')
+    expect(text).toContain('入链 1')
+    expect(text).toContain('互链 1')
+    expect(text).toContain('Beta')
+    // 点邻居跳转选中：面板切到 Beta（出链 n2 2 条、入链 n1->n2 1 条、互链 1）
+    await panel.find('[data-testid="explorer3d-neighbor"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.emitted('select')?.some((args) => args[0] === 'n2')).toBe(true)
+    const nextText = wrapper.find('[data-testid="explorer3d-analysis"]').text()
+    expect(nextText).toContain('Beta')
+    expect(nextText).toContain('出链 2')
+    expect(nextText).toContain('入链 1')
+    expect(nextText).toContain('互链 1')
+    expect(nextText).toContain('Gamma')
+    wrapper.unmount()
+  })
+})
+
+describe('GraphExplorer3D 重载后自动取景', () => {
+  beforeEach(() => {
+    graphState.instances.length = 0
+    vi.clearAllMocks()
+  })
+
+  it('固定布局不触发 onEngineStop 时，图数据重建后仍会重新 zoomToFit（下钻重拉子图不落空镜）', async () => {
+    const wrapper = await mountExplorer()
+    const g = lastGraph()
+    // 初次渲染（含挂载时 resize）已取景；清计数后模拟父级 focus 重拉替换图数据
+    await flushPromises()
+    g.calls.zoomToFit.length = 0
+    await wrapper.setProps({ communityOverlayOn: true })
+    await new Promise((resolve) => setTimeout(resolve, 260))
+    expect(
+      g.calls.zoomToFit.length,
+      '固定布局节点不会触发引擎冷却，render 后必须自行补一次取景，否则下钻子图显示为空',
+    ).toBeGreaterThan(0)
+    wrapper.unmount()
   })
 })
 
