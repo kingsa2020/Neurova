@@ -66,7 +66,8 @@ class HookEngine:
             return None
         try:
             stat = os.stat(path)
-        except OSError:
+        except OSError as exc:
+            logger.debug("hooks 配置指纹读取失败（按配置缺失处理）: %s", exc)
             return None
         return (int(stat.st_mtime_ns), int(stat.st_size))
 

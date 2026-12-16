@@ -18,6 +18,9 @@ from pathlib import Path
 from typing import List, Optional
 
 from neurova.core.data_root import get_data_root
+from neurova.core.logger import get_logger
+
+logger = get_logger(__name__)
 
 _SENSITIVE_NAMES = frozenset({
     ".jwt_secret",
@@ -60,8 +63,8 @@ def protectedDataPaths() -> List[str]:
             str(resolved / "users.db"),
             str(resolved / "hooks.json"),
         ])
-    except Exception:  # noqa: BLE001 - 数据根不可解析时按无额外保护根处理
-        pass
+    except Exception as exc:  # noqa: BLE001 - 数据根不可解析时按无额外保护根处理
+        logger.debug("数据根保护路径解析失败（按无额外保护根处理）: %s", exc)
     hooksConfig = str(os.environ.get("NEUROVA_HOOKS_CONFIG") or "").strip()
     if hooksConfig:
         try:
@@ -85,8 +88,8 @@ def protectedDataPathReason(path: str) -> Optional[str]:
     candidates = [raw, expanded]
     try:
         candidates.append(os.path.abspath(expanded))
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("路径绝对化失败（保留原串候选）: %s", exc)
     baseName = os.path.basename(raw.replace("\\", "/").rstrip("/")).lower()
     if baseName in _SENSITIVE_NAMES:
         return baseName

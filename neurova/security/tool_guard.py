@@ -650,8 +650,8 @@ class FilePathGuardian(BaseGuardian):
             from neurova.security.protected_paths import protectedDataPaths
 
             self._protected_paths.update(protectedDataPaths())
-        except Exception:  # noqa: BLE001 - 路径根不可解析时不阻断构造
-            pass
+        except Exception as exc:  # noqa: BLE001 - 路径根不可解析时不阻断构造
+            logger.debug("FilePathGuardian 动态保护根初始化失败: %s", exc)
 
     @property
     def name(self) -> str:
@@ -716,8 +716,8 @@ class FilePathGuardian(BaseGuardian):
             from neurova.security.protected_paths import protectedDataPaths
 
             candidates.extend(protectedDataPaths())
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("命令文本扫描的动态保护根读取失败: %s", exc)
         for prefix in self._windows_protected_prefixes:
             candidates.append(prefix)
         seen = set()
@@ -814,16 +814,16 @@ class FilePathGuardian(BaseGuardian):
         candidates = {path, expanded}
         try:
             candidates.add(os.path.abspath(expanded))
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("路径绝对化失败（保留原串候选）: %s", exc)
         hit_protected: Optional[str] = None
         protectedRoots = list(self._protected_paths)
         try:
             from neurova.security.protected_paths import protectedDataPaths
 
             protectedRoots.extend(protectedDataPaths())
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("路径裁决的动态保护根读取失败: %s", exc)
         for candidate in candidates:
             norm = candidate.replace("\\", "/")
             if norm in self._safe_paths:
