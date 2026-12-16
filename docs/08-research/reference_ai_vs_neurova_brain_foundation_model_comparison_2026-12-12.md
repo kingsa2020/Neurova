@@ -909,7 +909,7 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
 | **V2 PHL-SCOPE2** | P1 | PHL 工具历史只按请求用户 `scopePrefix` 过滤；无 agent/tenant 维度 | 跨租户/agent 历史不参与预测；journal schema/写入/过滤三处同契约 | `tool_call_journal.py`、`prediction_gate.py`、journal 写入方 | 需 journal 增 agent/tenant 列与迁移 |
 | **V3 M1-OBS** | P1 | M1 默认 on 依据模拟 15 批/14 天；真实观察仍 0；S2 仅进程 env，S3 金丝雀未启用 | 真实 3 批/≥14 天观察 ledger 非 simulated；按租户/agent 可灰度回滚 | `recall_observation*`、`recall_coordinate.py`、配置源 | 需真实流量；S3 需租户风险分级 |
 | **V4 EVAL-HELDOUT** | P1 | 四套各扩到 31 题（reasoning/coding/memory/creative）；`heldoutCoverage` ratio 0.8 得每套 25 heldout/6 dev，合计 heldout 100、每类 ≥20，`targetMet=true`；multimodal 0 | held-out 集与开发集切分；四套可重复跑；multimodal 有执行器才计 | `suite_eval.py`、`benchmark/suites/` | 目标规模已达标；multimodal 需执行器 |
-| **V5 PHL-HEADS2** | P2 | 六头只落 toolOutcome/selfPerf/missingInfo/sideEffect；intent/failure 无数据源 | 两头有确定性读数或如实 `unevidenced`；无数据不硬上 | `prediction_ledger.py`、`gates` | 需 intent/failure 数据源 |
+| **V5 PHL-HEADS2** | P2 | **已闭合**：六头齐（toolOutcome/selfPerf/missingInfo/sideEffect/failure/intent）；failure 用同工具 error_class 众数（稀疏 unevidenced），intent 无结构化标签源固定如实 `unevidenced`（`probability=None`、`reason=no_structured_intent_source`，不猜概率） | 两头有确定性读数或如实 `unevidenced`；无数据不硬上 | `prediction_ledger.py`、`gates` | 已闭合；intent 待结构化标签账本再升级 |
 | **V6 PHL-P3/P4** | P3 | DecisionPolicy 决策落账、SurpriseRouter 数据面、预测账 Replay、P4 学习诊断、RSI fitness、门反事实读数（真账本 `failureLift=0.4958`）均已落 | 预测误差能路由更新；关掉 predictor/gate 有反事实差异；P4 仅在 P0–P3 有信号后 | `agent/prediction_ledger.py`、`agent/learned_trace_predictor.py`、`rsi/integration_manager.py`、`decision_ledger` | 已闭合；intent/cost 类别仍如实 `unevidenced` |
 | **V7 M2-GATE** | P2 | `NEUROVA_MEMORY_MERGE_POLICY=semantic` 时启用 reconstruction 门：补不回细节整簇拒绝合并；默认 near_equivalent 策略不受影响 | 语义合并策略启用时，不可重建细节不得自动丢弃；当前近等价/子串准入下门不空转 | `sleep.py`、`reconstruction_probe.py` | 策略默认 near_equivalent；semantic 为显式选择 |
 | **V8 M3-MISS** | P2 | foresight hit 自动记录；miss 只测试调用，生产不降权/淘汰 | 后续回合/结果有 miss 自动路径；命中率只升不降的缺陷关闭 | `manager_ingest.py`、`association_cues.py` | 需“预测未命中”的可判定结果源 |
@@ -926,8 +926,10 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
 - V2 完成（71e7a68bb）：journal 增 agent_id/tenant_id；begin/run 写入；
   `recentEntries` 按 agent/tenant 过滤；PredictionGate 装配带入当前
   agent fingerprint + 租户；空圈域保持旧行为。
-- V5 部分完成（dcaee37c3）：failure 头（error_class 众数，稀疏 unevidenced）已落；
-  intent 头仍无结构化数据源。
+- V5 完成（dcaee37c3 + c2ecd099e）：failure 头（error_class 众数，稀疏
+  unevidenced）已落；intent 头纳入 `beginToolPrediction` 并固定如实
+  `unevidenced`（`probability=None`、`reason=no_structured_intent_source`），
+  不从文本/工具名猜概率，不接门控。
 - V10 完成（09d86c93f）：O3 生产只读 AUC/AP/ECE + 按源读面，admin 端点。
 - V11 完成（04101c22f）：O4 近平局按 conflictKind 消费 latency/granularity，
   未登记粒度仍 manual。
