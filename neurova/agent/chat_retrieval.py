@@ -20,6 +20,23 @@ from neurova.voice_context_module import VOICE_CONTEXT_KEY
 logger = get_logger(__name__)
 
 
+def applyExtraSystemPrompt(context: List[Dict], systemPrompt: Optional[str]) -> None:
+    """A09-02：把调用方附加的系统提示并入/前置到上下文首条 system 消息。
+
+    单点消费（只由 `_step_retrieve_and_build_context` 调用）：已有 system
+    消息则前置合并（领域角色指令优先于基础段），否则在上下文头部插入一条。
+    """
+    text = str(systemPrompt or "").strip()
+    if not text or not isinstance(context, list):
+        return
+    for message in context:
+        if isinstance(message, dict) and message.get("role") == "system":
+            existing = str(message.get("content") or "")
+            message["content"] = f"{text}\n\n{existing}" if existing else text
+            return
+    context.insert(0, {"role": "system", "content": text})
+
+
 def _adaptive_retrieval_enabled(agent: Any, ctx: "ChatContext") -> bool:
     """Adaptive Retrieval 开关（批次 4）：默认关闭。
 
@@ -306,6 +323,9 @@ class ChatRetrievalMixin:
                 else None
             ),
         )
+
+        if ctx.system_prompt:
+            applyExtraSystemPrompt(ctx.context, ctx.system_prompt)
 
         # Private guidance is turn-local, never archived into the shared experience pool.
         for item in ctx.experience_items:

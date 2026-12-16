@@ -50,6 +50,10 @@ def responseText(response: Any) -> str:
     """把一次 chat 调用的返回值归一为模型输出文本（失败/缺席 ⇒ 空串）。"""
     payload = response
     if isinstance(payload, dict) and "choices" not in payload:
+        # Agent.chat/ChatPipeline 结果信封 {"text": ...}（与 multi-model
+        # {"success","response"} 信封并存）：先收 text，再按 success/response 解。
+        if "text" in payload and "response" not in payload:
+            return str(payload.get("text") or "")
         if not payload.get("success", True):
             return ""
         payload = payload.get("response")

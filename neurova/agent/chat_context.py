@@ -20,6 +20,9 @@ class ChatContext:
     post_chat_ran: bool = False
     session_id: Optional[str] = None
     metadata: Optional[Dict[str, Any]] = None
+    # A09-02：调用方附加的系统提示（AIGC/neurflow 的领域角色指令）；
+    # 由 `_step_retrieve_and_build_context` 单点并入首条 system 消息。
+    system_prompt: Optional[str] = None
     enable_tts: bool = False
     # [蜂群流式] 可选事件发射器 (event_type, data) -> None：
     # 流式路径每收到 content/reasoning chunk 时回调，供 SwarmManager

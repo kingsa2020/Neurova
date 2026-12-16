@@ -1153,10 +1153,10 @@ async def exec_llm(config: Dict[str, Any], ctx: Dict[str, Any]) -> Dict[str, Any
         }
 
     try:
+        # A09-02：Agent.chat 真签名只收支持参数（无 temperature/max_tokens），
+        # 领域系统提示走显式 system_prompt；响应文本走单源提取（dict {"text":...}）。
         response = await agent.chat(
             prompt,
-            temperature=temperature,
-            max_tokens=max_tokens,
             system_prompt=system_prompt,
             metadata={"history": []},
         )
@@ -1166,7 +1166,7 @@ async def exec_llm(config: Dict[str, Any], ctx: Dict[str, Any]) -> Dict[str, Any
         return {
             "status": "success",
             "output": {
-                "text": response if isinstance(response, str) else str(response),
+                "text": _extract_llm_text(response),
                 "usage": _usage,
             },
         }

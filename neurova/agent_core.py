@@ -1690,6 +1690,7 @@ class Agent:
         enable_tts: bool = None,
         event_emitter: Optional[Callable] = None,
         model: Optional[str] = None,
+        system_prompt: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         与用户对话（底层方法，由 Router 调用）
@@ -1737,6 +1738,7 @@ class Agent:
             save_memory=save_memory,
             session_id=session_id,
             metadata=metadata,
+            system_prompt=system_prompt,
             enable_tts=enable_tts,
             # BUG AUDIT A-02: event_emitter 此前未透传，导致调用方传入的
             # 流式/推理事件回调恒为 None，SSE 客户端收不到 content 事件。

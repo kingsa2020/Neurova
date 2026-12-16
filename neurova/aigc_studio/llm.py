@@ -83,4 +83,6 @@ async def call_llm(prompt: str, system_prompt: str = "",
     if model:
         metadata["model"] = model
     response = await agent.chat(prompt, system_prompt=system_prompt, metadata=metadata)
-    return response if isinstance(response, str) else str(response)
+    from neurova.llm.response_text import responseText
+
+    return responseText(response)

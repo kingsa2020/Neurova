@@ -43,7 +43,7 @@ async def call_agent(prompt: str, system_prompt: str = "", agent_getter=None) ->
         system_prompt=system_prompt,
         metadata={"history": []},
     )
-    return response if isinstance(response, str) else str(response)
+    return extract_llm_text(response)
 
 
 def extract_llm_text(response: Any) -> str:
