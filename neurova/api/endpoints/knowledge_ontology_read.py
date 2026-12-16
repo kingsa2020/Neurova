@@ -105,6 +105,21 @@ async def list_ontology_terms(
             "data": {"items": page, "total": len(terms), "next_cursor": nextCursor}}
 
 
+@router.get("/ontology/terms/{term_id}/derived")
+async def get_ontology_term_derived(
+    term_id: str,
+    current_user: Dict = Depends(get_current_user_or_service),
+):
+    """AK-2 术语派生属性只读视图：祖先/子孙（传递闭包）/域值域/关系特征。
+
+    与注册表 `derivedAttributes()` 单源；未登记 404（诚实拒绝，不造空图）。"""
+    _store, registry, _engine = _ontologyParts()
+    view = registry.derivedAttributes(term_id, tenantId=_tenantOf(current_user))
+    if view is None:
+        raise HTTPException(status_code=404, detail="术语未登记: %s" % term_id)
+    return {"code": 0, "message": "success", "data": view}
+
+
 @router.get("/ontology/schema")
 async def get_ontology_schema(
     request: Request,

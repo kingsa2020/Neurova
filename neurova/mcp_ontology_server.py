@@ -487,11 +487,13 @@ async def graph_search(
     mode: str = "walk",
     max_hops: int = 2,
     limit: int = 8,
+    include_subtypes: bool = False,
 ) -> dict:
     """知识图谱检索（对照批 C4，只读）：mode=walk（从查询主体沿
     事实边多跳走查，答实体间关系链）、global（社区摘要匹配）、drift（实体
     邻域＋所属社区摘要）。与内置工具 graph_search 同语义、同租户/agent 域
-    过滤；max_hops 钳位 2-4，limit 钳位 1-50。"""
+    过滤；max_hops 钳位 2-4，limit 钳位 1-50。AK-2：include_subtypes=True
+    时概念锚点传递展开子类（默认关，旧行为不变）。"""
     if mode not in ("walk", "global", "drift"):
         return {"rejected": True, "detail": "mode %r 只支持 walk|global|drift" % mode}
     try:
@@ -514,10 +516,12 @@ async def graph_search(
 
         walker = GraphFactWalker(
             store, agentId=agentId,
-            config=GraphWalkConfig(enabled=True, maxHops=maxHops, limit=limit),
+            config=GraphWalkConfig(enabled=True, maxHops=maxHops, limit=limit,
+                                   includeSubtypes=bool(include_subtypes)),
         )
         results = walker.walkFromQuery(query, maxHops=maxHops, limit=limit,
-                                       tenantId=tenant)
+                                       tenantId=tenant,
+                                       includeSubtypes=bool(include_subtypes))
     elif mode == "global":
         from neurova.knowledge.community_graph import communityGlobalSearch
 

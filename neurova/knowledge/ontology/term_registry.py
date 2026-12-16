@@ -865,19 +865,111 @@ class OntologyTermRegistry:
             "child_terms": children,
         }
 
+    def ancestorTermIds(self, termId: str, tenantId: str = "default",
+                        *, maxDepth: Optional[int] = None) -> List[str]:
+        """沿 parent_term_id 向上的祖先闭包（最近在前；环用 seen 兜底）。"""
+        start = str(termId or "").strip()
+        if not start:
+            return []
+        out: List[str] = []
+        seen: set = {start}
+        current = self.term(start, tenantId=tenantId)
+        depth = 0
+        while current and current.get("parent_term_id"):
+            if maxDepth is not None and depth >= maxDepth:
+                break
+            parent = str(current.get("parent_term_id") or "")
+            if not parent or parent in seen:
+                break
+            seen.add(parent)
+            out.append(parent)
+            depth += 1
+            current = self.term(parent, tenantId=tenantId)
+        return out
+
+    def _descendantScan(self, termId: str, tenantId: str = "default",
+                        *, maxDepth: Optional[int] = None,
+                        maxCount: Optional[int] = None) -> tuple:
+        """子孙闭包扫描（BFS 确定排序）：返回 (ids, truncated)。"""
+        start = str(termId or "").strip()
+        if not start or self.term(start, tenantId=tenantId) is None:
+            return [], False
+        tenantClause, tenantParams = tenant_sql_where(str(tenantId or "default"))
+        with self._store._lock:
+            rows = self._store._conn.execute(
+                "SELECT term_id, parent_term_id FROM ontology_terms WHERE %s"
+                % tenantClause, tenantParams).fetchall()
+        adjacency: Dict[str, List[str]] = {}
+        for row in rows:
+            parent = str(row["parent_term_id"] or "")
+            if parent:
+                adjacency.setdefault(parent, []).append(str(row["term_id"]))
+        out: List[str] = []
+        seen: set = {start}
+        frontier: List[str] = [start]
+        depth = 0
+        while frontier:
+            if maxDepth is not None and depth >= maxDepth:
+                break
+            nextFrontier: List[str] = []
+            for parent in sorted(frontier):
+                for child in sorted(adjacency.get(parent, [])):
+                    if child in seen:
+                        continue
+                    seen.add(child)
+                    if maxCount is not None and len(out) >= maxCount:
+                        return out, True
+                    out.append(child)
+                    nextFrontier.append(child)
+            frontier = nextFrontier
+            depth += 1
+        return out, False
+
+    def descendantTermIds(self, termId: str, tenantId: str = "default",
+                          *, maxDepth: Optional[int] = None,
+                          maxCount: Optional[int] = None) -> List[str]:
+        """子孙闭包（传递子类/子属性）：确定性 BFS，环安全，可按 maxCount 封顶。"""
+        descendants, _truncated = self._descendantScan(
+            termId, tenantId=tenantId, maxDepth=maxDepth, maxCount=maxCount)
+        return descendants
+
+    def derivedAttributes(self, termId: str, tenantId: str = "default",
+                          *, maxCount: int = 64) -> Optional[Dict[str, Any]]:
+        """术语派生属性只读视图（AK-2）；未登记返回 None。
+
+        OntoQL `#subclasses/#superclasses` 对应 descendants/ancestors；本仓无
+        类-属性归属表，以 domain_terms/range_terms（含父属性继承）如实替代，
+        不造第二份归属事实。
+        """
+        term = self.term(termId, tenantId=tenantId)
+        if term is None:
+            return None
+        descendants, truncated = self._descendantScan(
+            termId, tenantId=tenantId, maxCount=maxCount)
+        children, _ = self._descendantScan(
+            termId, tenantId=tenantId, maxDepth=1, maxCount=maxCount)
+        return {
+            "term_id": str(term.get("term_id") or ""),
+            "kind": str(term.get("kind") or ""),
+            "label": str(term.get("label") or ""),
+            "ancestors": self.ancestorTermIds(termId, tenantId=tenantId),
+            "descendants": descendants,
+            "children": children,
+            "truncated": bool(truncated),
+            "domain_terms": self.domainOf(termId, tenantId=tenantId),
+            "range_terms": self.rangeOf(termId, tenantId=tenantId),
+            "disjoint_with": self.disjointWith(termId, tenantId=tenantId),
+            "inverse_of": str(term.get("inverse_of") or ""),
+            "symmetric": bool(term.get("symmetric")),
+            "transitive": bool(term.get("transitive")),
+        }
+
     def isSubtypeOf(self, termId: str, ancestorId: str, tenantId: str = "default",
                     _seen: Optional[set] = None) -> bool:
-        seen = _seen or set()
-        if termId in seen:
-            return False          # 环不追（结构上 register 已挡自父，跨三条以上才可能绕回来）
-        seen.add(termId)
-        current = self.term(termId, tenantId=tenantId)
-        while current and current.get("parent_term_id"):
-            parent = current["parent_term_id"]
-            if parent == ancestorId:
-                return True
-            current = self.term(parent, tenantId=tenantId)
-        return False
+        """是否祖先的后代（AK-2 起与 ancestorTermIds 同源遍历）。"""
+        if not termId or not ancestorId:
+            return False
+        return str(ancestorId) in self.ancestorTermIds(termId, tenantId=tenantId)
 
     def matchesDomain(self, termId: str, domainTerms: List[str],
                       tenantId: str = "default") -> bool:

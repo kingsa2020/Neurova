@@ -8019,6 +8019,25 @@
           "title": "KnowledgeCreate",
           "type": "object"
         },
+        "KnowledgeDuplicateReceipt": {
+          "description": "同内容重复命中回执（A13-02）：只回既有条目身份与重复标记，不回正文。",
+          "properties": {
+            "duplicate": {
+              "default": true,
+              "title": "Duplicate",
+              "type": "boolean"
+            },
+            "knowledge_id": {
+              "title": "Knowledge Id",
+              "type": "string"
+            }
+          },
+          "required": [
+            "knowledge_id"
+          ],
+          "title": "KnowledgeDuplicateReceipt",
+          "type": "object"
+        },
         "KnowledgeExpiryRequest": {
           "description": "到期条目归档开关；默认 dry-run，不让审计动作顺手改数据。",
           "properties": {
@@ -14235,6 +14254,17 @@
                 }
               ],
               "title": "Rsi Backoff Every Turns"
+            },
+            "rsi_cross_context_evidence_enabled": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Rsi Cross Context Evidence Enabled"
             },
             "rsi_event_throttle_seconds": {
               "anyOf": [
@@ -45279,7 +45309,15 @@
               "content": {
                 "application/json": {
                   "schema": {
-                    "$ref": "#/components/schemas/KnowledgeItem"
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/KnowledgeItem"
+                      },
+                      {
+                        "$ref": "#/components/schemas/KnowledgeDuplicateReceipt"
+                      }
+                    ],
+                    "title": "Response Create Knowledge Api V1 Knowledge Post"
                   }
                 }
               },
@@ -55926,7 +55964,7 @@
       },
       "/api/v1/knowledge/ontology/sparql": {
         "post": {
-          "description": "W9：SPARQL 只读查询（登录可读；rdflib 未装显式 501 not_supported）。",
+          "description": "W9：SPARQL 只读查询（登录可读；rdflib 未装显式 501 not_supported）。\n\nAK-1：请求体可选 `diagnostics`（默认 True，只增响应 `diagnostics` 字段）\n与 `strict`（默认 False，error 级 finding 走 400）。只读，不改行集与上限。",
           "operationId": "run_ontology_sparql_ontology_sparql_post",
           "requestBody": {
             "content": {
@@ -56634,6 +56672,52 @@
             }
           ],
           "summary": "Update Ontology Term",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
+      "/api/v1/knowledge/ontology/terms/{term_id}/derived": {
+        "get": {
+          "description": "AK-2 术语派生属性只读视图：祖先/子孙（传递闭包）/域值域/关系特征。\n\n与注册表 `derivedAttributes()` 单源；未登记 404（诚实拒绝，不造空图）。",
+          "operationId": "get_ontology_term_derived_ontology_terms__term_id__derived_get",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "term_id",
+              "required": true,
+              "schema": {
+                "title": "Term Id",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Get Ontology Term Derived",
           "tags": [
             "Knowledge API"
           ]
@@ -58119,7 +58203,7 @@
       },
       "/api/v1/knowledge/{knowledge_id}/versions": {
         "get": {
-          "description": "版本快照链（最新在前）：回滚/同名重传/编辑留下的完整版本档。",
+          "description": "版本快照链（最新在前）：回滚/同名重传/编辑留下的完整版本档（仅可见条目）。",
           "operationId": "list_knowledge_versions__knowledge_id__versions_get",
           "parameters": [
             {
@@ -83659,7 +83743,7 @@
       },
       "/api/v1/stats/agents": {
         "get": {
-          "description": "获取 Agent 统计（每 agent 会话/消息真实，无粒度源字段诚实 0）\n\n分桶口径与首页一致：会话摘要按调用者 `user_id` 过滤，空属主仍对所有人可见。\n用 `get_current_user_or_default` 而不是 `get_current_user`——本端点此前**一道门都\n没有**、匿名可达，补硬门会把既有匿名调用方打断；回落 default 桶既保住可用性，\n又不再把全体用户的会话聚合给单个人看。",
+          "description": "获取 Agent 统计（每 agent 会话/消息真实，无粒度源字段诚实 0）\n\n分桶口径与首页一致：会话摘要按调用者 `user_id` 过滤，空属主仍对所有人可见。\nM-07：读面统一收严格登录门，匿名不再回落到 default 共享桶。",
           "operationId": "get_agents_stats_agents_get",
           "responses": {
             "200": {
@@ -83673,7 +83757,7 @@
           },
           "security": [
             {
-              "HTTPBearer": []
+              "BearerOrQuery": []
             }
           ],
           "summary": "Get Agents Stats",
@@ -83698,7 +83782,7 @@
           },
           "security": [
             {
-              "HTTPBearer": []
+              "BearerOrQuery": []
             }
           ],
           "summary": "Export Stats",

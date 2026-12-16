@@ -61,6 +61,8 @@ class GraphWalkConfig:
     enabled: bool = True
     maxHops: int = 2
     limit: int = 8
+    #: AK-2 多态展开：True 时概念锚点传递展开全部子孙；默认 False（旧行为逐位）
+    includeSubtypes: bool = False
 
     @classmethod
     def fromEnv(cls) -> "GraphWalkConfig":
@@ -89,13 +91,15 @@ class GraphFactWalker:
         return self._config.enabled
 
     def resolveQueryAnchors(self, query: str, tenantId: Optional[str] = None,
-                            now: Optional[datetime.datetime] = None) -> List[str]:
+                            now: Optional[datetime.datetime] = None,
+                            includeSubtypes: Optional[bool] = None) -> List[str]:
         """查询锚点（AH-4b 唯一解析器 + W0-2 术语扩展增补；不含 BM25 兜底）。
 
         时效读面与多跳走查共用同一份"问的是谁"（subject_recall）；术语/类型
         扩展只增补不排挤。BM25 兜底（`_seedAnchors`）不在本方法内——它是走查
         专属的历史兜底链，是否退役由 AH-1 benchmark 裁定（计划 §5 AH-4b）。
         AH-5 的共享实体扩展也以这里的结果为种子。
+        AK-2：includeSubtypes 显式 True 才传递展开子孙概念（缺省取 config，默认关）。
         """
         moment = now or datetime.datetime.now(datetime.timezone.utc)
         tenant = str(tenantId or "").strip()
@@ -114,7 +118,10 @@ class GraphFactWalker:
             anchors = list(recall.subjectKeys)
         # W0-2 本体扩展（query_expander 先比后合退役并入，D6）：强判据优先，
         # 概念实例/关系主体只增补，不排挤既有锚。
-        expanded = self._expandedAnchors(query or "", tenantId, now=moment)
+        expandSubtypes = (self._config.includeSubtypes if includeSubtypes is None
+                          else bool(includeSubtypes))
+        expanded = self._expandedAnchors(
+            query or "", tenantId, now=moment, includeSubtypes=expandSubtypes)
         if expanded:
             existing = set(anchors)
             anchors = anchors + [k for k in expanded if k not in existing]
@@ -124,7 +131,8 @@ class GraphFactWalker:
                       limit: Optional[int] = None,
                       now: Optional[datetime.datetime] = None,
                       tenantId: Optional[str] = None,
-                      allowedCategories: Optional[List[str]] = None) -> List[Dict[str, Any]]:
+                      allowedCategories: Optional[List[str]] = None,
+                      includeSubtypes: Optional[bool] = None) -> List[Dict[str, Any]]:
         """返回 hop ≥ 2 的终点事实，按跳数由近及远、同跳内按置信与新近。
 
         allowedCategories（specs/2026-11-07 批 E）：部门分类白名单下推——
@@ -139,7 +147,8 @@ class GraphFactWalker:
         moment = (now or datetime.datetime.now(datetime.timezone.utc)).astimezone(
             datetime.timezone.utc)
         tenant = str(tenantId or "").strip()
-        anchors = self.resolveQueryAnchors(query or "", tenantId, moment)
+        anchors = self.resolveQueryAnchors(
+            query or "", tenantId, moment, includeSubtypes=includeSubtypes)
         seeded = False
         if not anchors:
             # on 档的候选生成已含 BM25 腿（RRF），不再另起 _seedAnchors 分支；
@@ -185,7 +194,8 @@ class GraphFactWalker:
     # ── 内部 ──────────────────────────────────────────────────
 
     def _expandedAnchors(self, query: str, tenantId: Optional[str],
-                         now: Optional[datetime.datetime] = None) -> List[str]:
+                         now: Optional[datetime.datetime] = None,
+                         includeSubtypes: bool = False) -> List[str]:
         """本体级锚点扩展（W0-2：query_expander 先比后合退役，不可替代部分并入此处）。
 
         查询文本包含注册术语词形（term_id/label/别名，casefold）时：
@@ -261,9 +271,12 @@ class GraphFactWalker:
             kind = str(term.get("kind") or "")
             termId = str(term.get("term_id") or "")
             if kind == "concept":
-                children = [termId] + [str(t["term_id"])
-                                       for t in registry.terms(tenantId=tenant)
-                                       if t.get("parent_term_id") == termId]
+                if includeSubtypes:
+                    children = [termId] + registry.descendantTermIds(
+                        termId, tenantId=tenant, maxCount=_EXPANSION_ANCHOR_CAP)
+                else:
+                    children = [termId] + registry.descendantTermIds(
+                        termId, tenantId=tenant, maxDepth=1, maxCount=None)
                 sql = ("SELECT subject_key FROM knowledge_subjects"
                        " WHERE type_term_id IN (%s) AND status = 'active'"
                        % ",".join("?" * len(children)))
