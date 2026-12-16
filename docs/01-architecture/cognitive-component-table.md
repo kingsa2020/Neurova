@@ -22,14 +22,14 @@
 ## 摘要
 
 <!-- COGNITIVE:SUMMARY:BEGIN -->
-共 **104** 个模块 / **43935** 行。按状态：**在役 54** · **仅层内 49** · **仅测试 1** · **零读者 0**。
+共 **104** 个模块 / **44061** 行。按状态：**在役 54** · **仅层内 49** · **仅测试 1** · **零读者 0**。
 
 | 子层 | 模块数 | 行数 |
 |---|---|---|
 | `emotion_context_layer` | 4 | 1530 |
 | `growth_layer` | 1 | 539 |
 | `knowledge_graph` | 1 | 1340 |
-| `memory_layer` | 90 | 37075 |
+| `memory_layer` | 90 | 37201 |
 | `meta_cognition_layer` | 5 | 2661 |
 | `（根）` | 3 | 790 |
 <!-- COGNITIVE:SUMMARY:END -->
@@ -88,7 +88,7 @@
 | `neurova/cognitive_layers/memory_layer/consolidation_triage.py` | 128 | 0 | 2 | 1 | 仅层内 |
 | `neurova/cognitive_layers/memory_layer/conversation_buffer.py` | 425 | 2 | 2 | 14 | 在役 |
 | `neurova/cognitive_layers/memory_layer/conversation_rule_extractor.py` | 198 | 1 | 0 | 1 | 在役 |
-| `neurova/cognitive_layers/memory_layer/dependency_graph.py` | 730 | 2 | 4 | 11 | 在役 |
+| `neurova/cognitive_layers/memory_layer/dependency_graph.py` | 809 | 2 | 4 | 12 | 在役 |
 | `neurova/cognitive_layers/memory_layer/emotion.py` | 452 | 3 | 0 | 3 | 在役 |
 | `neurova/cognitive_layers/memory_layer/entity_normalization.py` | 155 | 2 | 8 | 1 | 在役 |
 | `neurova/cognitive_layers/memory_layer/graph_traversal.py` | 587 | 1 | 2 | 5 | 在役 |
@@ -128,7 +128,7 @@
 | `neurova/cognitive_layers/memory_layer/moe_dependency_extractor.py` | 307 | 1 | 2 | 5 | 在役 |
 | `neurova/cognitive_layers/memory_layer/moe_router.py` | 528 | 1 | 1 | 9 | 在役 |
 | `neurova/cognitive_layers/memory_layer/muscle_memory.py` | 861 | 1 | 0 | 15 | 在役 |
-| `neurova/cognitive_layers/memory_layer/neurova_recall.py` | 2498 | 3 | 1 | 33 | 在役 |
+| `neurova/cognitive_layers/memory_layer/neurova_recall.py` | 2498 | 3 | 1 | 34 | 在役 |
 | `neurova/cognitive_layers/memory_layer/pattern_crystallizer.py` | 684 | 3 | 1 | 16 | 在役 |
 | `neurova/cognitive_layers/memory_layer/persist_landing.py` | 28 | 2 | 1 | 5 | 在役 |
 | `neurova/cognitive_layers/memory_layer/pollution_purge.py` | 355 | 0 | 0 | 2 | 仅测试 |
@@ -141,7 +141,7 @@
 | `neurova/cognitive_layers/memory_layer/semantic_search.py` | 339 | 1 | 5 | 16 | 在役 |
 | `neurova/cognitive_layers/memory_layer/settings_config.py` | 375 | 5 | 9 | 13 | 在役 |
 | `neurova/cognitive_layers/memory_layer/share_group.py` | 314 | 1 | 1 | 2 | 在役 |
-| `neurova/cognitive_layers/memory_layer/sleep.py` | 1507 | 7 | 0 | 55 | 在役 |
+| `neurova/cognitive_layers/memory_layer/sleep.py` | 1554 | 7 | 0 | 56 | 在役 |
 | `neurova/cognitive_layers/memory_layer/sleep_induction.py` | 839 | 0 | 2 | 5 | 仅层内 |
 | `neurova/cognitive_layers/memory_layer/sleep_writeback.py` | 133 | 2 | 1 | 11 | 在役 |
 | `neurova/cognitive_layers/memory_layer/standing_answers.py` | 454 | 2 | 1 | 4 | 在役 |

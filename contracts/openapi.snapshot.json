@@ -3017,6 +3017,21 @@
         "CheckGateRequest": {
           "description": "三臂对照门禁的候选面（P1-1）：术语/规则/事实候选一次提交。",
           "properties": {
+            "agent_id": {
+              "default": "",
+              "title": "Agent Id",
+              "type": "string"
+            },
+            "evidence_mode": {
+              "default": "shadow",
+              "enum": [
+                "off",
+                "shadow",
+                "enforce"
+              ],
+              "title": "Evidence Mode",
+              "type": "string"
+            },
             "fact_candidates": {
               "items": {
                 "additionalProperties": true,
@@ -3024,6 +3039,23 @@
               },
               "title": "Fact Candidates",
               "type": "array"
+            },
+            "fitness_cq_ids": {
+              "items": {
+                "type": "string"
+              },
+              "title": "Fitness Cq Ids",
+              "type": "array"
+            },
+            "fitness_mode": {
+              "default": "off",
+              "enum": [
+                "off",
+                "shadow",
+                "enforce"
+              ],
+              "title": "Fitness Mode",
+              "type": "string"
             },
             "rule_registrations": {
               "items": {
@@ -4428,6 +4460,57 @@
           "title": "CorsConfigResponse",
           "type": "object"
         },
+        "CqExtensionProposeRequest": {
+          "properties": {
+            "cq_id": {
+              "default": "",
+              "title": "Cq Id",
+              "type": "string"
+            },
+            "enqueue": {
+              "default": true,
+              "title": "Enqueue",
+              "type": "boolean"
+            },
+            "limit": {
+              "default": 8,
+              "maximum": 50.0,
+              "minimum": 1.0,
+              "title": "Limit",
+              "type": "integer"
+            },
+            "question": {
+              "default": "",
+              "title": "Question",
+              "type": "string"
+            }
+          },
+          "title": "CqExtensionProposeRequest",
+          "type": "object"
+        },
+        "CqExtensionRequest": {
+          "properties": {
+            "cq_id": {
+              "default": "",
+              "title": "Cq Id",
+              "type": "string"
+            },
+            "limit": {
+              "default": 8,
+              "maximum": 50.0,
+              "minimum": 1.0,
+              "title": "Limit",
+              "type": "integer"
+            },
+            "question": {
+              "default": "",
+              "title": "Question",
+              "type": "string"
+            }
+          },
+          "title": "CqExtensionRequest",
+          "type": "object"
+        },
         "CreateAgentRequest": {
           "description": "创建 Agent 请求",
           "properties": {
@@ -5419,6 +5502,18 @@
               "description": "实体名称",
               "title": "Name",
               "type": "string"
+            },
+            "subject_key": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "可选：显式关联的 knowledge subject_key（不自动建主体）",
+              "title": "Subject Key"
             }
           },
           "required": [
@@ -10769,6 +10864,13 @@
               "title": "Enabled",
               "type": "boolean"
             },
+            "evidenceRefs": {
+              "items": {
+                "type": "string"
+              },
+              "title": "Evidencerefs",
+              "type": "array"
+            },
             "headObjectConst": {
               "default": "",
               "title": "Headobjectconst",
@@ -10786,6 +10888,11 @@
             "materialization": {
               "default": "observe",
               "title": "Materialization",
+              "type": "string"
+            },
+            "rationale": {
+              "default": "",
+              "title": "Rationale",
               "type": "string"
             },
             "ruleId": {
@@ -10810,6 +10917,16 @@
             "agentId": {
               "default": "",
               "title": "Agentid",
+              "type": "string"
+            },
+            "evidenceMode": {
+              "default": "shadow",
+              "enum": [
+                "off",
+                "shadow",
+                "enforce"
+              ],
+              "title": "Evidencemode",
               "type": "string"
             },
             "factCandidates": {
@@ -10950,6 +11067,13 @@
               ],
               "title": "Domain"
             },
+            "evidenceRefs": {
+              "items": {
+                "type": "string"
+              },
+              "title": "Evidencerefs",
+              "type": "array"
+            },
             "externalIris": {
               "anyOf": [
                 {
@@ -11076,6 +11200,11 @@
                 }
               ],
               "title": "Rangeterms"
+            },
+            "rationale": {
+              "default": "",
+              "title": "Rationale",
+              "type": "string"
             },
             "replacedBy": {
               "anyOf": [
@@ -14260,6 +14389,13 @@
               "title": "Enabled",
               "type": "boolean"
             },
+            "evidence_refs": {
+              "items": {
+                "type": "string"
+              },
+              "title": "Evidence Refs",
+              "type": "array"
+            },
             "message": {
               "default": "",
               "title": "Message",
@@ -14269,6 +14405,11 @@
               "additionalProperties": true,
               "title": "Path",
               "type": "object"
+            },
+            "rationale": {
+              "default": "",
+              "title": "Rationale",
+              "type": "string"
             },
             "severity": {
               "default": "violation",
@@ -21703,6 +21844,24 @@
               }
             },
             {
+              "description": "知识主体 key 过滤",
+              "in": "query",
+              "name": "subject_key",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "知识主体 key 过滤",
+                "title": "Subject Key"
+              }
+            },
+            {
               "description": "返回数量限制",
               "in": "query",
               "name": "limit",
@@ -26279,7 +26438,7 @@
       },
       "/api/v1/benchmark/run": {
         "post": {
-          "description": "执行基准测试（N3 真执行器，2026-11-17）。\n\n历史：原实现用 random.randint 伪造分数/延迟并谎称 completed——P6 诚实化后\n改为记录 simulated 运行（score=None，不编造数字）；当年 `neurova/benchmark`\n门面从未服务过本端点（/suites 用本文件 _SUITES，台账用进程内 _RUNS_STORE），\n已按票④退役。现按 rag_eval 同构模式**新建**真执行器 `neurova.benchmark.suite_eval`：\n\n- 已接任务库的 suite（reasoning/coding/memory/creative）→ 真执行：被测 agent\n  的 LLM 通道（_rag_llm_fn 单一事实源）逐任务作答、按判据打分，产出真实\n  tasks_total/tasks_correct/score/avg_latency_ms。执行形态=后台线程+状态查询\n  （POST 即返 running，GET /runs/{run_id} 轮询终态），长 suite 不阻塞请求。\n- 未接任务库的 suite（multimodal-v1：文本 LLM 通道无法诚实考多模态）或显式\n  config.simulated=true → 保留 simulated 记录路径（score=None，不编造）。\n- 无可用 LLM 通道 → 503 如实拒绝，不伪造回答。",
+          "description": "执行基准测试（N3 真执行器，2026-11-17）。\n\n历史：原实现用 random.randint 伪造分数/延迟并谎称 completed——P6 诚实化后\n改为记录 simulated 运行（score=None，不编造数字）；当年 `neurova/benchmark`\n门面从未服务过本端点（/suites 用本文件 _SUITES，台账用进程内 _RUNS_STORE），\n已按票④退役。现按 rag_eval 同构模式**新建**真执行器 `neurova.benchmark.suite_eval`：\n\n- 已接任务库的 suite（reasoning/coding/memory/creative）→ 真执行：被测 agent\n  的 LLM 通道（_rag_llm_fn 单一事实源）逐任务作答、按判据打分，产出真实\n  tasks_total/tasks_correct/score/avg_latency_ms。执行形态=后台线程+状态查询\n  （POST 即返 running，GET /runs/{run_id} 轮询终态）。\n- multimodal-v1 有可用本地 OCR 执行器时（V16）→ 真执行，由\n  `multimodal_eval.multimodalAnswerFn` 读图识别；无引擎或显式\n  config.simulated=true → 保留 simulated 记录路径（score=None，不编造）。\n- 无可用 LLM 通道 → 503 如实拒绝，不伪造回答。",
           "operationId": "run_benchmark_run_post",
           "requestBody": {
             "content": {
@@ -51344,7 +51503,7 @@
       },
       "/api/v1/knowledge/ontology/check-gate": {
         "post": {
-          "description": "三臂对照门禁（P1-1，仅管理员）：候选上线前在克隆副本里先演。\n\n臂1 基线 dry-run / 臂2 副本应用假设后对照 / 臂3 基线重放（确定性对照）。\n候选出现「基线 pass、草稿 violation」倒退、写入被拒或 post-state 新增\nviolation 即 fail；只读，生产库零写入。判据单一出处\n`neurova/knowledge/ontology/pipeline.py::checkGate`。",
+          "description": "三臂对照门禁（P1-1，仅管理员）：候选上线前在克隆副本里先演。\n\n臂1 基线 dry-run / 臂2 副本应用假设后对照 / 臂3 基线重放（确定性对照）。\n候选出现「基线 pass、草稿 violation」倒退、写入被拒或 post-state 新增\nviolation 即 fail；`fitness_mode` 开启时附配对任务判据回执（AJ-1）。\n只读，生产库零写入。判据单一出处\n`neurova/knowledge/ontology/pipeline.py::checkGate`。",
           "operationId": "runOntologyCheckGate_ontology_check_gate_post",
           "requestBody": {
             "content": {
@@ -51741,6 +51900,96 @@
             }
           ],
           "summary": "Get Conflict Policy",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
+      "/api/v1/knowledge/ontology/cq-extension/propose": {
+        "post": {
+          "description": "CQ/问题 → 片段 → LLM 严格 JSON 候选 → 入既有建议审批流（默认关，管理员）。",
+          "operationId": "proposeCqExtension_ontology_cq_extension_propose_post",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CqExtensionProposeRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Proposecqextension",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
+      "/api/v1/knowledge/ontology/cq-extension/retrieve": {
+        "post": {
+          "description": "按 CQ/问题词面检索最小 TBox 片段（只读；默认关，管理员）。",
+          "operationId": "retrieveCqExtension_ontology_cq_extension_retrieve_post",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CqExtensionRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Retrievecqextension",
           "tags": [
             "Knowledge API"
           ]
@@ -54224,7 +54473,7 @@
       },
       "/api/v1/knowledge/ontology/prototype-candidates/{candidate_id}/approve": {
         "post": {
-          "description": "显式审批候选 → 写 ontology 术语（admin）。",
+          "description": "显式审批候选 → 写 ontology 术语（admin；AJ-3 evidence_mode 默认 shadow）。",
           "operationId": "approvePrototypeCandidate_ontology_prototype_candidates__candidate_id__approve_post",
           "parameters": [
             {
@@ -54243,6 +54492,16 @@
               "schema": {
                 "default": "concept",
                 "title": "Kind",
+                "type": "string"
+              }
+            },
+            {
+              "in": "query",
+              "name": "evidence_mode",
+              "required": false,
+              "schema": {
+                "default": "shadow",
+                "title": "Evidence Mode",
                 "type": "string"
               }
             }
@@ -55101,7 +55360,7 @@
       },
       "/api/v1/knowledge/ontology/schema-suggestions/{suggestion_id}/approve": {
         "post": {
-          "description": "批准术语建议（仅管理员）：登记概念术语 + 回填目录 term_id 链接。\n\nevidence_hash（P3-1a）：建议绑定证据内容哈希，审批请求必须回带同一哈希。",
+          "description": "批准术语建议（仅管理员）：登记概念术语 + 回填目录 term_id 链接。\n\nevidence_hash（P3-1a）：建议绑定证据内容哈希，审批请求必须回带同一哈希。\nevidence_mode（AJ-3）：默认 shadow 只展示 evidence 回执；enforce 校验失败拒批。",
           "operationId": "approveSchemaSuggestion_ontology_schema_suggestions__suggestion_id__approve_post",
           "parameters": [
             {
@@ -55120,6 +55379,16 @@
               "schema": {
                 "default": "",
                 "title": "Evidence Hash",
+                "type": "string"
+              }
+            },
+            {
+              "in": "query",
+              "name": "evidence_mode",
+              "required": false,
+              "schema": {
+                "default": "shadow",
+                "title": "Evidence Mode",
                 "type": "string"
               }
             }
@@ -55328,8 +55597,20 @@
           ]
         },
         "post": {
-          "description": "登记形状（B10 L4）：与内置 6 项校验撞车即拒；写前/dry-run 同求值器。",
+          "description": "登记形状（B10 L4）：与内置 6 项校验撞车即拒；写前/dry-run 同求值器。\n\nAJ-3：body 可带 rationale/evidence_refs；evidence_mode 默认 shadow。",
           "operationId": "create_ontology_shape_ontology_shapes_post",
+          "parameters": [
+            {
+              "in": "query",
+              "name": "evidence_mode",
+              "required": false,
+              "schema": {
+                "default": "shadow",
+                "title": "Evidence Mode",
+                "type": "string"
+              }
+            }
+          ],
           "requestBody": {
             "content": {
               "application/json": {
@@ -55427,7 +55708,7 @@
           ]
         },
         "put": {
-          "description": "更新形状（B10 L4）：不存在 404；不允许 PUT 静默新建。",
+          "description": "更新形状（B10 L4）：不存在 404；不允许 PUT 静默新建。AJ-3 证据同 create。",
           "operationId": "update_ontology_shape_ontology_shapes__shape_id__put",
           "parameters": [
             {
@@ -55436,6 +55717,16 @@
               "required": true,
               "schema": {
                 "title": "Shape Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "query",
+              "name": "evidence_mode",
+              "required": false,
+              "schema": {
+                "default": "shadow",
+                "title": "Evidence Mode",
                 "type": "string"
               }
             }
