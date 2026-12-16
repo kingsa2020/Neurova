@@ -426,6 +426,21 @@ class ProviderConfig:
         return cls(**providerConfigFields)
 
 
+def assertProviderBaseUrlAllowed(baseUrl: str) -> None:
+    """A09-01：provider `base_url` 出网边界（与全仓 url_guard 单源）。
+
+    空串放行（沿用实现默认地址）；http/https 公网地址放行；内网/回环/云元数据
+    被拒；可信主机经 `NEUROVA_SSRF_ALLOWLIST` 放行。调用面：创建/更新端点与
+    每次出站 fetch 前复检（防 DNS 重绑定）。
+    """
+    url = str(baseUrl or "").strip()
+    if not url:
+        return
+    from neurova.security.url_guard import assert_public_url
+
+    assert_public_url(url)
+
+
 class LLMProviderManager(Module):
     """LLM 服务商配置管理器"""
 
@@ -1304,6 +1319,11 @@ class LLMProviderManager(Module):
         provider = self.get_provider(provider_id)
         if provider is None:
             return []
+        try:
+            assertProviderBaseUrlAllowed(getattr(provider, "base_url", ""))
+        except ValueError as exc:
+            logger.warning("filter_provider_models 拒绝出站 %s: %s", provider_id, exc)
+            raise
         instance = self._get_provider_instance(provider_id)
         if instance is None:
             return []
@@ -1499,6 +1519,20 @@ class LLMProviderManager(Module):
                 "used_static_fallback": True,
                 "error_kind": "configuration",
                 "message": "该服务商尚未配置 API Key，请先在设置中填写后再获取模型",
+            }
+
+        try:
+            assertProviderBaseUrlAllowed(getattr(provider, "base_url", ""))
+        except ValueError as exc:
+            logger.warning("discover_provider_models 拒绝出站 %s: %s", provider_id, exc)
+            return {
+                "success": False,
+                "models": _static_view(),
+                "discovered_count": 0,
+                "last_synced_at": provider.models_last_synced_at,
+                "used_static_fallback": True,
+                "error_kind": "configuration",
+                "message": f"base_url 不允许: {exc}",
             }
 
         instance = self._get_provider_instance(provider_id)
@@ -1762,6 +1796,10 @@ class LLMProviderManager(Module):
             }
         if not provider.api_key:
             return {"supported": False, "detail": "Provider has no API key"}
+        try:
+            assertProviderBaseUrlAllowed(getattr(provider, "base_url", ""))
+        except ValueError as exc:
+            return {"supported": False, "detail": f"base_url 不允许: {exc}"}
 
         try:
             candidate_int = int(candidate or self.get_model_output_limit(provider_id, model_id) or 65536)
@@ -2128,6 +2166,15 @@ class LLMProviderManager(Module):
         provider = self._resolve_provider(model_id, provider_id)
         if provider is None:
             return ConnectionResult(success=False, error="Model not found")
+        try:
+            assertProviderBaseUrlAllowed(getattr(provider, "base_url", ""))
+        except ValueError as exc:
+            logger.warning("check_model_connection 拒绝出站 %s: %s", provider.id, exc)
+            return ConnectionResult(
+                success=False,
+                error=f"base_url 不允许: {exc}",
+                error_category="configuration",
+            )
 
         instance = self._get_provider_instance(provider.id)
         if instance is None:
@@ -2200,6 +2247,17 @@ class LLMProviderManager(Module):
                 error="Provider API key not configured",
                 error_category="configuration",
                 error_hint="该服务商尚未配置 API Key，请先填写 API Key 后再测试连接",
+            )
+
+        try:
+            assertProviderBaseUrlAllowed(getattr(provider, "base_url", ""))
+        except ValueError as exc:
+            logger.warning("check_provider_connection 拒绝出站 %s: %s", provider_id, exc)
+            return ConnectionResult(
+                success=False,
+                error=f"base_url 不允许: {exc}",
+                error_category="configuration",
+                error_hint="服务商地址仅允许公网 http/https；可信内网主机请配置 NEUROVA_SSRF_ALLOWLIST",
             )
 
         instance = self._get_provider_instance(provider_id)

@@ -186,6 +186,7 @@ class TestSeriesEndpoint:
         from neurova.api.endpoints import provider as provider_module
 
         mock_mgr = MagicMock()
+        mock_mgr.get_provider.return_value.base_url = "https://openrouter.ai/api/v1"
         fake_instance = MagicMock()
         fake_instance.get_available_providers = AsyncMock(
             return_value=["anthropic", "openai"],
@@ -207,6 +208,7 @@ class TestSeriesEndpoint:
         from neurova.api.endpoints import provider as provider_module
 
         mock_mgr = MagicMock()
+        mock_mgr.get_provider.return_value.base_url = "https://openrouter.ai/api/v1"
         mock_mgr._get_provider_instance = MagicMock(return_value=None)
         with patch.object(
             provider_module, "_get_provider_manager", return_value=mock_mgr
@@ -226,6 +228,7 @@ class TestFilterEndpoint:
         from neurova.api.endpoints import provider as provider_module
 
         mock_mgr = MagicMock()
+        mock_mgr.get_provider.return_value.base_url = "https://openrouter.ai/api/v1"
         models = [
             ModelInfo(
                 id="openai/gpt-4o",

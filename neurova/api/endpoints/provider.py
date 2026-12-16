@@ -190,6 +190,26 @@ def _get_request_id(request: Request) -> str:
     return getattr(request.state, "request_id", str(uuid.uuid4()))
 
 
+def _assertProviderBaseUrlAllowed(baseUrl: Optional[str]) -> None:
+    """A09-01：provider `base_url` 必须过全仓 url_guard（SSRF 边界单源）。
+
+    非法（内网/回环/云元数据/非 http(s)）→ 400 点名；可信内网主机经
+    `NEUROVA_SSRF_ALLOWLIST` 配置放行。创建/更新/每次出站前都走这一处。
+    """
+    from neurova.llm.provider_manager import assertProviderBaseUrlAllowed
+
+    try:
+        assertProviderBaseUrlAllowed(str(baseUrl or ""))
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"base_url 不允许: {exc}"
+                "（仅公网 http/https；可信内网主机请配置 NEUROVA_SSRF_ALLOWLIST）"
+            ),
+        )
+
+
 def _refreshRuntimeProviderClients(provider_id: str) -> None:
     """provider 配置改完，让运行态客户端跟着重建。
 
@@ -449,6 +469,8 @@ async def create_provider(
     if not provider_manager:
         raise HTTPException(status_code=503, detail="Provider manager not available")
 
+    _assertProviderBaseUrlAllowed(body.base_url)
+
     try:
         if hasattr(provider_manager, "add_provider"):
             logger.info(f"Creating provider: name={body.name}, provider_type={body.provider_type}, base_url={body.base_url}")
@@ -491,6 +513,8 @@ async def update_provider(
         raise HTTPException(status_code=503, detail="Provider manager not available")
 
     _guardSharedWrite(current_user, provider_id)
+    if body.base_url is not None:
+        _assertProviderBaseUrlAllowed(body.base_url)
     try:
         # 处理 config 中的特殊指令
         config = body.config or {}
@@ -740,6 +764,8 @@ async def discover_models(
                 if hasattr(provider_manager, "get_provider")
                 else None
             )
+            if provider is not None:
+                _assertProviderBaseUrlAllowed(getattr(provider, "base_url", ""))
             result = await provider_manager.discover_provider_models(provider_id, merge=False)
             message = result.get("message", "")
             if (
@@ -763,6 +789,8 @@ async def discover_models(
                     "message": message,
                 },
             }
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Discover models error: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to discover models: {str(e)}")
@@ -784,12 +812,21 @@ async def get_provider_series(
         raise HTTPException(status_code=503, detail="Provider manager not available")
 
     try:
+        provider = (
+            provider_manager.get_provider(provider_id)
+            if hasattr(provider_manager, "get_provider")
+            else None
+        )
+        if provider is not None:
+            _assertProviderBaseUrlAllowed(getattr(provider, "base_url", ""))
         instance = getattr(provider_manager, "_get_provider_instance", lambda _: None)(
             provider_id,
         )
         if instance is not None and hasattr(instance, "get_available_providers"):
             series = await instance.get_available_providers()
             return {"code": 0, "data": {"provider_id": provider_id, "series": series}}
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Get series error: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to get series: {str(e)}")
@@ -833,6 +870,7 @@ async def filter_provider_models(
             }
 
         if hasattr(provider_manager, "filter_provider_models"):
+            _assertProviderBaseUrlAllowed(getattr(provider, "base_url", ""))
             models = await provider_manager.filter_provider_models(
                 provider_id,
                 providers=body.providers or None,
@@ -850,6 +888,8 @@ async def filter_provider_models(
                     "total_count": len(payload),
                 },
             }
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Filter models error: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to filter models: {str(e)}")
