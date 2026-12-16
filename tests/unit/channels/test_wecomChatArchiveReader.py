@@ -37,9 +37,14 @@ from neurova.channels import wechat_kf_crypto, wecom_archive
 # ── 夹具 ─────────────────────────────────────────────────────
 
 
+#: 夹具固定随机密钥（_rawRow 用公钥封装它；假 SDK 按真 SDK 的 AES 钥面比对）。
+KNOWN_RANDOM_KEY = b"0123456789abcdef0123456789abcdef"
+
+
 class FakeArchiveSdk:
     """假 SDK：getChatData 只返回 seq > 入参的行（官方「从 seq+1 起」语义）；
-    decryptData 恒等解（AES 半边在 SDK 内的替身）。记录调用防双重推进。"""
+    decryptData 按 AES 钥面判：错钥即与真 SDK 同形失败（非零返回），对钥恒等解。
+    记录调用防双重推进。"""
 
     def __init__(self, rowsBySeq=None):
         self._rows = dict(rowsBySeq or {})
@@ -50,6 +55,12 @@ class FakeArchiveSdk:
         return [self._rows[s] for s in sorted(self._rows) if s > int(seq)][: int(limit)]
 
     def decryptData(self, encryptKey: bytes, encryptMsg: bytes) -> bytes:
+        # 恒等解会把「错钥 RSA 垃圾」放行到 JSON 阶段（那是合法 JSON），使「错钥
+        # 必须显式失败」退化成平台相关的 PKCS1 有效填充概率（Linux/Windows 的
+        # cryptography 后端返回长度不同，CI 实测出现过一次未抛）。真 SDK 的 AES
+        # 半边遇错钥必非零返回，这里按同一面判。
+        if encryptKey != KNOWN_RANDOM_KEY:
+            raise wecom_archive.ArchiveSdkError("DecryptData 失败 ret=-1（AES 密钥不匹配）")
         return encryptMsg
 
     def close(self):
@@ -71,8 +82,7 @@ def _rsaKeyPair():
 
 def _rawRow(seq, plainMsg, publicKey, ver="v1", msgid=None):
     """按官方返回行形状构造密文行：RSA 半边走真实现（公钥封装 random key）。"""
-    randomKey = b"0123456789abcdef0123456789abcdef"
-    sealed = publicKey.encrypt(randomKey, padding.PKCS1v15())
+    sealed = publicKey.encrypt(KNOWN_RANDOM_KEY, padding.PKCS1v15())
     return {
         "seq": seq,
         "msgid": msgid or ("msg_%d" % seq),
@@ -163,11 +173,17 @@ def test_limit_clamped_to_official_max(keyPair, keyMap):
 
 
 def test_rsa_failure_raises_not_silently_archived(keyPair, keyMap):
-    """密文与私钥不匹配 → 显式抛（§5），该批整体失败，不落半行密文。"""
+    """密文与私钥不匹配 → 显式抛（§5），该批整体失败，不落半行密文。
+
+    失败点两种都算数：RSA 域（cryptography PKCS1 解密报错或解出非 AES 长度）与
+    AES 域（假 SDK 按真 SDK 面判错钥非零返回）。错钥时 PKCS1 是否报错取决于后端
+    的隐式拒绝策略（Linux/Windows 实测不同），故断言接受两种显式失败，绝不放行
+    静默落账。
+    """
     _priv, _pem, pub = keyPair
     _p2, _pem2, pub2 = _rsaKeyPair()
     sdk = FakeArchiveSdk({1: _rawRow(1, _plain(1), pub2, ver="v1")})
-    with pytest.raises(ValueError):
+    with pytest.raises((ValueError, wecom_archive.ArchiveSdkError)):
         wecom_archive.pullArchiveBatch(sdk, 0, 10, keyMap)
 
 
