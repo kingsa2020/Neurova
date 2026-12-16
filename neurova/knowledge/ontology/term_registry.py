@@ -527,10 +527,14 @@ class OntologyTermRegistry:
 
         return _re.sub(r"[\s\W_]+", "", str(text or "").lower())
 
-    def resolveRelationAlias(self, surface: str, tenantId: str = "default") -> Optional[str]:
-        """关系词形归一（B8 ③）：精确 term_id → 别名精确 → 规范化 surface → 规范 label。
+    def resolveRelationAlias(self, surface: str, tenantId: str = "default",
+                             lang: Optional[str] = None) -> Optional[str]:
+        """关系词形归一（B8 ③）：精确 term_id → [lang] 语言 label/alt → 别名精确
+        → 规范化 surface → 规范 label → 多语言补集（AK-4）。
 
-        未命中返回 None，交由抽取侧落未知关系候选——这里不猜、不造新术语。
+        `lang=None` 时既有顺序与命中逐位不变；多语言补集只在旧步骤全部未命中后
+        才生效（原本返回 None 的输入才可能变化）。未命中返回 None，交由抽取侧落
+        未知关系候选——这里不猜、不造新术语。
         """
         text = str(surface or "").strip()
         if not text:
@@ -539,6 +543,11 @@ class OntologyTermRegistry:
             return text
         normalized = self._normalizeSurface(text)
         relations = self.terms("relation", tenantId=tenantId)
+        langKey = str(lang or "").strip()
+        if langKey:
+            for term in relations:
+                if self._languageLabelMatches(term, normalized, langKey):
+                    return str(term["term_id"])
         for term in relations:
             aliases = [str(a) for a in (term.get("aliases") or [])]
             if text in aliases or normalized in {self._normalizeSurface(a) for a in aliases}:
@@ -546,6 +555,119 @@ class OntologyTermRegistry:
         for term in relations:
             if self._normalizeSurface(term.get("label") or "") == normalized:
                 return str(term["term_id"])
+        fallback = self.findTermsBySurface(
+            text, tenantId=tenantId, lang=langKey or None, kind="relation", limit=1)
+        if fallback:
+            return str(fallback[0]["term_id"])
+        return None
+
+    def _languageLabelMatches(self, term: Dict[str, Any], normalized: str,
+                              langKey: str) -> bool:
+        labels = term.get("labels") if isinstance(term.get("labels"), dict) else {}
+        value = labels.get(langKey)
+        if value is not None and self._normalizeSurface(value) == normalized:
+            return True
+        altLabels = term.get("alt_labels") if isinstance(term.get("alt_labels"), dict) else {}
+        for item in (altLabels.get(langKey) or []):
+            if self._normalizeSurface(item) == normalized:
+                return True
+        return False
+
+    def findTermsBySurface(self, surface: str, *, tenantId: str = "default",
+                           lang: Optional[str] = None, kind: Optional[str] = None,
+                           limit: int = 10) -> List[Dict[str, Any]]:
+        """多语言词形解析（AK-4）：term_id/label/多语言 labels·alt_labels/aliases。
+
+        匹配层级（确定性，同层按 term_id）：term_id → 规范 label → 指定语言 labels
+        → 指定语言 alt_labels → 其他语言 labels → 其他语言 alt_labels → aliases
+        → 子串；未命中返回 []，不猜不造。`matched_field`/`matched_lang` 回传给调用
+        方做诊断建议与展示；`lang` 是偏好而非硬过滤（旧命中零回归）。
+        """
+        raw = str(surface or "").strip()
+        if not raw:
+            return []
+        normalized = self._normalizeSurface(raw)
+        if not normalized:
+            return []
+        langKey = str(lang or "").strip()
+        ranked: List[Dict[str, Any]] = []
+        for term in self.terms(kind=kind, tenantId=tenantId):
+            picked = self._surfaceTier(term, raw, normalized, langKey)
+            if picked is None:
+                continue
+            tier, field, matchedLang, matchedSurface = picked
+            ranked.append({
+                "term_id": str(term.get("term_id") or ""),
+                "kind": str(term.get("kind") or ""),
+                "label": str(term.get("label") or ""),
+                "matched_field": field,
+                "matched_lang": matchedLang,
+                "surface": matchedSurface,
+                "score": round(max(0.1, 1.0 - 0.1 * tier), 2),
+                "_tier": tier,
+            })
+        ranked.sort(key=lambda item: (item["_tier"], item["term_id"]))
+        for item in ranked:
+            item.pop("_tier", None)
+        return ranked[:max(1, int(limit))]
+
+    def _surfaceTier(self, term: Dict[str, Any], raw: str, normalized: str,
+                     langKey: str):
+        norm = self._normalizeSurface
+        termId = str(term.get("term_id") or "")
+        if raw == termId or norm(raw) == norm(termId):
+            return (0, "term_id", "", raw)
+        label = str(term.get("label") or "")
+        if label and norm(label) == normalized:
+            return (1, "label", "", label)
+        labels = term.get("labels") if isinstance(term.get("labels"), dict) else {}
+        altLabels = term.get("alt_labels") if isinstance(term.get("alt_labels"), dict) else {}
+        if langKey:
+            value = labels.get(langKey)
+            if value is not None and norm(value) == normalized:
+                return (2, "labels", langKey, str(value))
+            for item in (altLabels.get(langKey) or []):
+                if norm(item) == normalized:
+                    return (3, "alt_labels", langKey, str(item))
+            for key in sorted(labels):
+                if key == langKey:
+                    continue
+                value = labels.get(key)
+                if value is not None and norm(value) == normalized:
+                    return (4, "labels", str(key), str(value))
+            for key in sorted(altLabels):
+                if key == langKey:
+                    continue
+                for item in (altLabels.get(key) or []):
+                    if norm(item) == normalized:
+                        return (5, "alt_labels", str(key), str(item))
+        else:
+            for key in sorted(labels):
+                value = labels.get(key)
+                if value is not None and norm(value) == normalized:
+                    return (2, "labels", str(key), str(value))
+            for key in sorted(altLabels):
+                for item in (altLabels.get(key) or []):
+                    if norm(item) == normalized:
+                        return (3, "alt_labels", str(key), str(item))
+        for alias in (term.get("aliases") or []):
+            if str(alias or "").strip() and norm(alias) == normalized:
+                return (6, "aliases", "", str(alias))
+        for candidate, field, matchedLang in (
+                (termId, "term_id", ""), (label, "label", "")):
+            if candidate and normalized in norm(candidate):
+                return (7, field, matchedLang, candidate)
+        for key in sorted(labels):
+            value = labels.get(key)
+            if value is not None and normalized in norm(value):
+                return (7, "labels", str(key), str(value))
+        for key in sorted(altLabels):
+            for item in (altLabels.get(key) or []):
+                if normalized in norm(item):
+                    return (7, "alt_labels", str(key), str(item))
+        for alias in (term.get("aliases") or []):
+            if normalized in norm(alias):
+                return (7, "aliases", "", str(alias))
         return None
 
     def registerMany(self, terms: List[Dict[str, Any]], tenantId: str = "default",

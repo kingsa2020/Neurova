@@ -206,10 +206,12 @@ async def ontology_query(
     namespace: str = "",
     as_of: str = "",
     known_at: str = "",
+    lang: str = "",
 ) -> dict:
-    """查询本体术语（只读）：按 term_id/label/别名模糊匹配。query 传关键词；
-    kind 可选 concept/relation/property；namespace 可选过滤（so = 标准本体
-    领域包；空 = 全部命名空间）。动作清单随 A4 批次扩展。
+    """查询本体术语（只读）：按 term_id/label/别名/多语言 label·altLabel 模糊匹配。
+    query 传关键词；kind 可选 concept/relation/property；namespace 可选过滤
+    （so = 标准本体领域包；空 = 全部命名空间）。lang 可选语言偏好（BCP47 形状），
+    命中语言记在 matched_lang（AK-4）。动作清单随 A4 批次扩展。
     W0-1：as_of/known_at 任一给出时切换为双时态时点事实查询（透传存储层
     factsBitemporal，CQ-10）；不可解析时间显式结构化拒绝，不静默忽略。"""
     from neurova.knowledge.ontology.term_registry import OntologyTermRegistry
@@ -265,19 +267,43 @@ async def ontology_query(
         return {"tenant_id": tenant, "matches": hits, "count": len(hits)}
 
     matches: List[Dict[str, Any]] = []
+    langKey = str(lang or "").strip()
     for term in registry.terms(kind=kind or None, tenantId=tenant):
         if namespace and term.get("namespace") != namespace:
             continue
         termId = str(term.get("term_id") or "")
+        labels = term.get("labels") if isinstance(term.get("labels"), dict) else {}
+        altLabels = term.get("alt_labels") if isinstance(term.get("alt_labels"), dict) else {}
+        multiWords = [str(v) for v in labels.values() if str(v or "").strip()]
+        for values in altLabels.values():
+            if isinstance(values, list):
+                multiWords += [str(v) for v in values if str(v or "").strip()]
         haystack = " ".join([termId, str(term.get("label") or ""),
-                             *(term.get("aliases") or [])]).lower()
+                             *(term.get("aliases") or []), *multiWords]).lower()
         if needle and needle not in haystack:
             continue
-        matches.append({k: term.get(k) for k in
-                        ("term_id", "kind", "label", "definition", "datatype",
-                         "namespace", "parent_term_id", "aliases")})
+        matchedLang = ""
+        if needle:
+            for key in sorted(labels):
+                if needle in str(labels.get(key) or "").lower():
+                    matchedLang = str(key)
+                    break
+            if not matchedLang:
+                for key in sorted(altLabels):
+                    if any(needle in str(item).lower()
+                           for item in (altLabels.get(key) or [])):
+                        matchedLang = str(key)
+                        break
+        entry = {k: term.get(k) for k in
+                 ("term_id", "kind", "label", "definition", "datatype",
+                  "namespace", "parent_term_id", "aliases")}
+        entry["matched_lang"] = matchedLang
+        matches.append(entry)
         if len(matches) >= 50:
             break
+    if langKey:
+        matches.sort(key=lambda m: (0 if m.get("matched_lang") == langKey else 1,
+                                    str(m.get("term_id") or "")))
     return {"tenant_id": tenant, "matches": matches, "count": len(matches)}
 
 

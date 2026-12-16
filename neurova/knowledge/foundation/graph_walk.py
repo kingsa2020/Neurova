@@ -211,6 +211,13 @@ class GraphFactWalker:
             for term in registry.terms(tenantId=tenant):
                 words = [str(term.get("term_id") or ""), str(term.get("label") or "")]
                 words += [str(a) for a in (term.get("aliases") or [])]
+                # AK-4：多语言 label/altLabel 作为增补词形（旧词形与优先级不变）
+                labels = term.get("labels") if isinstance(term.get("labels"), dict) else {}
+                words += [str(v) for v in labels.values() if str(v or "").strip()]
+                altLabels = term.get("alt_labels") if isinstance(term.get("alt_labels"), dict) else {}
+                for values in altLabels.values():
+                    if isinstance(values, list):
+                        words += [str(v) for v in values if str(v or "").strip()]
                 words = [w for w in words
                          if len(w.strip()) >= _EXPANSION_MIN_WORD_CHARS]
                 if not words:

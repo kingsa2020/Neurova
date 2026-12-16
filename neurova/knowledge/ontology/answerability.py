@@ -125,6 +125,13 @@ def assessAnswerability(store: Any, question: str, tenantId: str = "default",
     for term in registry.terms(tenantId=tenant):
         names = [str(term.get("term_id") or ""), str(term.get("label") or "")]
         names += [str(a) for a in (term.get("aliases") or [])]
+        # AK-4：多语言 label/altLabel 也进入覆盖匹配（旧命中优先级不变，纯补集）
+        labels = term.get("labels") if isinstance(term.get("labels"), dict) else {}
+        names += [str(v) for v in labels.values() if str(v or "").strip()]
+        altLabels = term.get("alt_labels") if isinstance(term.get("alt_labels"), dict) else {}
+        for values in altLabels.values():
+            if isinstance(values, list):
+                names += [str(v) for v in values if str(v or "").strip()]
         termCandidates.append({"names": [n for n in names if n],
                                "term_id": str(term.get("term_id") or "")})
 

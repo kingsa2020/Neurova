@@ -83,8 +83,8 @@ def _safePredicate(name: str) -> str:
     return cleaned if re.match(r"^[A-Za-z]", cleaned) else "term_" + cleaned
 
 
-def literal(text: Any) -> str:
-    return '"%s"@%s' % (_escape(text), LANG)
+def literal(text: Any, lang: str = LANG) -> str:
+    return '"%s"@%s' % (_escape(text), lang)
 
 
 def _subjectBlock(subject: str, rows: List[Tuple[str, str]],
@@ -162,7 +162,8 @@ def _canonicalJson(text: Any) -> str:
 def serializeAll(store: Any, tenantId: str = "default",
                  agentId: Optional[str] = None,
                  subjectKeys: Optional[Sequence[str]] = None,
-                 extraFacts: Optional[Sequence[Dict[str, Any]]] = None) -> str:
+                 extraFacts: Optional[Sequence[Dict[str, Any]]] = None,
+                 emitMultilingual: bool = False) -> str:
     """本租户全库导出成单个 Turtle 文档（升级计划 B5，A4 互通面）。
 
     三段注释分段：terms（ontology_terms 全部行）→ rules（ontology_rules 全部行）
@@ -266,6 +267,41 @@ def serializeAll(store: Any, tenantId: str = "default",
         if "definition" in row.keys() and str(row["definition"] or "").strip():
             rows.append(("definition", literal(row["definition"])))
         rows.append(("version", literal(row["version"])))
+        if emitMultilingual:
+            # AK-4 opt-in：多语言 label/altLabel 逐语言发字面量（默认关，golden 零漂移）
+            emitted = set(rows)
+            labels = row["labels_json"] if "labels_json" in row.keys() else "{}"
+            altLabels = row["alt_labels_json"] if "alt_labels_json" in row.keys() else "{}"
+            try:
+                labelMap = json.loads(labels or "{}")
+            except Exception:  # noqa: BLE001 - 脏 JSON 不挡默认导出，跳过该段
+                labelMap = {}
+            try:
+                altMap = json.loads(altLabels or "{}")
+            except Exception:  # noqa: BLE001
+                altMap = {}
+            if isinstance(labelMap, dict):
+                for langKey in sorted(labelMap):
+                    value = str(labelMap.get(langKey) or "").strip()
+                    if not value or not str(langKey).strip():
+                        continue
+                    pair = ("label", literal(value, lang=str(langKey)))
+                    if pair not in emitted:
+                        emitted.add(pair)
+                        rows.append(pair)
+            if isinstance(altMap, dict):
+                for langKey in sorted(altMap):
+                    values = altMap.get(langKey)
+                    if not isinstance(values, list):
+                        continue
+                    for value in values:
+                        text = str(value or "").strip()
+                        if not text or not str(langKey).strip():
+                            continue
+                        pair = ("altLabel", literal(text, lang=str(langKey)))
+                        if pair not in emitted:
+                            emitted.add(pair)
+                            rows.append(pair)
         lines.append(_subjectBlock(row["term_id"], rows, subjectPrefix=termNs))
 
     # B8 ⑧：标准槽位语义行——概念父类 rdfs:subClassOf、关系父属性
