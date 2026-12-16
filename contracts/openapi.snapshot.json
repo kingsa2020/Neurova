@@ -53316,6 +53316,65 @@
           ]
         }
       },
+      "/api/v1/knowledge/ontology/gap-mining": {
+        "get": {
+          "description": "AJ-5 只读缺口挖掘（管理员）：按关系公理外推报告缺失事实，不写任何状态。",
+          "operationId": "get_ontology_gap_mining_ontology_gap_mining_get",
+          "parameters": [
+            {
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "default": "default",
+                "title": "Agent Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "query",
+              "name": "limit",
+              "required": false,
+              "schema": {
+                "default": 200,
+                "maximum": 500,
+                "minimum": 1,
+                "title": "Limit",
+                "type": "integer"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Get Ontology Gap Mining",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
       "/api/v1/knowledge/ontology/graph/communities": {
         "get": {
           "description": "社区检测（P1-3，只读投影）：复用既有标签传播实现，不落库。",
