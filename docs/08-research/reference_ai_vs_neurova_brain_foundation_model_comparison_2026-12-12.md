@@ -967,7 +967,7 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
   RSI fitness 与 Learned Trace Predictor 仍未落。**P4 诊断已补（299059de7）**：
   `learnedTraceReport` 用 sklearn 逻辑回归在时间切分上比 predictor/Beta
   基线 AUC/Brier，挂进既有 journal replay 读面；只读不接门控，sklearn
-  缺席/样本<12 如实 unevidenced。**RSI fitness 已补（待提交）**：
+  缺席/样本<12 如实 unevidenced。**RSI fitness 已补（05c35811d）**：
   `phlFitnessReadout` 用真工具账本回放算 0.5*successRate+0.5*(1-brier)，
   并入 RSI tool_memory 信号（无直读 performance_score 时作为 performance_score）。
 - V4 完成（33f311d0a + f303d08cc）：四套任务库各扩到 31 题（新增 35 题）；
