@@ -33,6 +33,7 @@ vi.mock('3d-force-graph', () => {
     'linkVisibility',
     'linkDirectionalArrowLength', 'linkDirectionalArrowRelPos',
     'linkDirectionalArrowColor',
+    'cooldownTicks', 'cooldownTime', 'd3AlphaMin',
   ]
   class ForceGraph3D {
     el: any
@@ -657,6 +658,24 @@ describe('GraphExplorer3D P1/P2 图谱增强', () => {
     expect(nextText).toContain('互链 1')
     expect(nextText).toContain('Gamma')
     wrapper.unmount()
+  })
+})
+
+describe('GraphExplorer3D 行星公转持续', () => {
+  beforeEach(() => {
+    graphState.instances.length = 0
+    vi.clearAllMocks()
+  })
+
+  it('关闭 15s 力导冷却：引擎持续 tick 才能把公转坐标同步到 Three 节点/链接', async () => {
+    await mountExplorer()
+    const g = lastGraph()
+    expect(
+      g.calls.cooldownTime.at(-1),
+      '默认 cooldownTime=15000 会在 15s 后停 tick，行星/链接对象坐标随即冻结',
+    ).toBe(Number.POSITIVE_INFINITY)
+    expect(g.calls.cooldownTicks.at(-1)).toBe(Number.POSITIVE_INFINITY)
+    expect(g.calls.d3AlphaMin.at(-1)).toBe(0)
   })
 })
 

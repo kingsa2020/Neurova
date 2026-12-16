@@ -1215,6 +1215,13 @@ const _createGraph = async () => {
       graph = new ForceGraph3D(containerRef.value)
         // 透明画布：星流/星云在 CSS 底层，3D 节点像悬在星系里
         .backgroundColor('rgba(0,0,0,0)')
+        // 公转是持续动画：three-forcegraph 只在引擎 tick 时把节点/链接坐标同步到
+        // Three 场景对象；默认 cooldownTime=15000 冷却后停 tick，会出现数据坐标仍在
+        // 前进但行星画面冻结（15s 卡死）。关闭冷却与 alpha 停机条件；reduced-motion
+        // 下无公转，保留默认冷却避免无谓 tick。
+        .cooldownTicks(Number.POSITIVE_INFINITY)
+        .cooldownTime(reducedMotion ? 15000 : Number.POSITIVE_INFINITY)
+        .d3AlphaMin(0)
         // ── 节点：自定义 Group（辉光球体＋常态标签 Sprite） ──
         .nodeThreeObject((node: any) => makeNodeObject(node, three))
         .nodeThreeObjectExtend(false)
