@@ -959,7 +959,7 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
   反事实报告的必要前提，报 stable/drifted/skipped 与漂移原因；
   admin `POST /ontology/inference-ledger/replay` 可回放并可选按 goal
   提交人工标注算 P/R/F1。只读、不追加报告；聊天主链明确不接（离线 shadow）。
-- V6 完成（67cddf83c + 443e26f58 + 299059de7 + 05c35811d + 待提交）：shadow 也真实求值 missing/sideEffect/失败率门，
+- V6 完成（67cddf83c + 443e26f58 + 299059de7 + 05c35811d + 58e0ba6d5）：shadow 也真实求值 missing/sideEffect/失败率门，
   `NEUROVA_PHL_DECISION_LEDGER=on` 时把 would_interrupt/actual interrupt
   写既有 `ontology_decisions`（category=`phl_gate`，默认关）；预测账 Replay
   已有；SurpriseRouter 数据面已落（`surpriseProfile` 把结算账分到
@@ -970,7 +970,7 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
   缺席/样本<12 如实 unevidenced。**RSI fitness 已补（05c35811d）**：
   `phlFitnessReadout` 用真工具账本回放算 0.5*successRate+0.5*(1-brier)，
   并入 RSI tool_memory 信号（无直读 performance_score 时作为 performance_score）。
-  **门反事实读数已补（待提交）**：`gateCounterfactualReport` 按真工具账本
+  **门反事实读数已补（58e0ba6d5）**：`gateCounterfactualReport` 按真工具账本
   回放 ceiling=0.35 的拦截决策，生产 316 条样本中 wouldInterrupt=27、
   interruptedFailureRate=0.6667 vs baseline 0.1709、failureLift=0.4958；
   intent/cost 类别仍如实 unevidenced。
