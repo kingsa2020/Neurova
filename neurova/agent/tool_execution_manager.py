@@ -246,9 +246,11 @@ class ToolExecutionManager:
                 raise ValueError(f"Unknown timeout strategy: {strategy}")
 
         except asyncio.CancelledError:
-            # 任务被取消
+            # 任务被取消：落终态后必须重新抛出（A04-09）——吞掉 CancelledError
+            # 等于取消不传播，用户点停止/客户端断连时上层回合会继续推进。
             logger.info("Tool execution cancelled: %s", tool_name)
             self._set_status(context_id, ExecutionStatus.CANCELLED, "Execution cancelled")
+            raise
 
         except Exception as e:
             logger.error("Tool execution failed: %s, error: %s", tool_name, e)
