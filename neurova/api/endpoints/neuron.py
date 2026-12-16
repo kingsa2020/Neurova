@@ -54,6 +54,9 @@ class EntityCreate(BaseModel):
     name: str = Field(..., description="实体名称")
     entity_type: str = Field(..., description="实体类型")
     metadata: Dict[str, Any] = Field(default_factory=dict, description="元数据")
+    subject_key: Optional[str] = Field(
+        None, description="可选：显式关联的 knowledge subject_key（不自动建主体）",
+    )
 
 
 class DependencyCreate(BaseModel):
@@ -90,6 +93,7 @@ class DependencyExtractRequest(BaseModel):
 @router.get("/entities")
 async def list_entities(
     entity_type: Optional[str] = Query(None, description="实体类型过滤"),
+    subject_key: Optional[str] = Query(None, description="知识主体 key 过滤"),
     limit: int = Query(100, description="返回数量限制"),
     agent_id: str = Query("default", description="Agent 作用域"),
     chat_scope: str = Query("direct", description="聊天作用域"),
@@ -103,6 +107,10 @@ async def list_entities(
         
         if entity_type:
             entities = [e for e in entities if e.entity_type == entity_type]
+        if subject_key:
+            entities = [
+                e for e in entities if str(e.subject_key or "") == str(subject_key)
+            ]
         
         # Ensure limit is an integer (handle Query object case)
         try:
@@ -142,6 +150,7 @@ async def create_entity(
             name=request.name,
             entity_type=request.entity_type,
             metadata=request.metadata,
+            subject_key=(request.subject_key or "").strip(),
             agent_id=scope[0], neuser_id=scope[1], user_id=scope[2], chat_scope=scope[3],
         )
         if not graph.add_entity(entity):

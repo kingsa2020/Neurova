@@ -3,11 +3,11 @@
 基于 MEEM 基准测试的 NEURON 架构核心组件。
 支持 SQLite 持久化、内存索引、BFS/DFS 图查询、缓存机制。
 
-O2 坐标边界（2026-12-15）：本图实体是 schema/intention/归纳节点，不是
-`knowledge_subjects` 的知识主体，**不挂 `subject_key`**。共享实体坐标走
-`SourceEntityAdapter` + 企业/TKG 写面；把两套实体模型硬并会在同一实体上
-产生两个身份源（R6）。若未来要映射，先定实体-知识主体模型再迁，不在本表
-私加第二份坐标。
+V15 实体-知识主体映射（2026-12-16）：本图实体默认是 schema/intention/归纳
+节点，不自动创建 `knowledge_subjects` 主体；需要与知识主体对齐时，由写方
+显式提供 `subject_key`（或调用 `bindSubjectKey`），图只做一层只读引用并
+按 `entitiesBySubjectKey` 提供消费面。不同 `subject_key` 的同名实体拒绝
+归一合并，避免把两个知识主体压成一个身份源（R6）。
 
 运行时成本: $0（纯规则+图算法，无LLM调用）
 """
@@ -67,6 +67,8 @@ class EntityNode:
     neuser_id: str = "default"
     user_id: str = "default"
     chat_scope: str = "direct"
+    #: 可选：显式关联的 knowledge_subjects.subject_key（不自动建主体）
+    subject_key: str = ""
 
     @property
     def scope(self) -> Tuple[str, str, str, str]:
@@ -162,6 +164,22 @@ def _migrateDependencyGraphScope(conn) -> None:
 register_migration(1, _migrateDependencyGraphScope, domain="dependency_graph")
 
 
+def _migrateDependencyGraphSubjectKey(conn) -> None:
+    """dependency_graph v2：可选 subject_key 映射列与查询索引。"""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(entities)")}
+    if "subject_key" not in columns:
+        conn.execute(
+            "ALTER TABLE entities ADD COLUMN subject_key TEXT NOT NULL DEFAULT ''"
+        )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_entities_subject_key"
+        " ON entities(agent_id, neuser_id, user_id, chat_scope, subject_key)"
+    )
+
+
+register_migration(2, _migrateDependencyGraphSubjectKey, domain="dependency_graph")
+
+
 def _entityNames(entity: "EntityNode") -> set:
     names = {normalizeName(entity.name)}
     aliases = entity.metadata.get("aliases") or []
@@ -250,6 +268,7 @@ class DependencyGraph:
                     neuser_id=row["neuser_id"],
                     user_id=row["user_id"],
                     chat_scope=row["chat_scope"],
+                    subject_key=row["subject_key"] or "",
                 )
             for row in conn.execute("SELECT * FROM edges LIMIT 200000"):
                 edge = DependencyEdge(
@@ -281,11 +300,11 @@ class DependencyGraph:
         try:
             conn.execute(
                 "INSERT OR REPLACE INTO entities"
-                " (id,name,entity_type,metadata,created_at,updated_at,agent_id,neuser_id,user_id,chat_scope)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?)",
+                " (id,name,entity_type,metadata,created_at,updated_at,agent_id,neuser_id,user_id,chat_scope,subject_key)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 (entity.id, entity.name, entity.entity_type,
                  json.dumps(entity.metadata), entity.created_at, entity.updated_at,
-                 *entity.scope)
+                 *entity.scope, str(entity.subject_key or ""))
             )
             conn.commit()
         finally:
@@ -317,12 +336,23 @@ class DependencyGraph:
             if not entity.id or not entity.name:
                 logger.warning("实体 ID 或名称为空")
                 return False
+            incomingKey = str(entity.subject_key or "").strip()
+            entity.subject_key = incomingKey
 
             existing = self.entities.get(entity.id)
             if existing is not None:
                 if existing.scope != entity.scope:
                     logger.warning("拒绝跨作用域复用实体 ID: %s", entity.id)
                     return False
+                existingKey = str(existing.subject_key or "").strip()
+                if incomingKey and existingKey and incomingKey != existingKey:
+                    logger.warning(
+                        "拒绝覆盖实体 subject_key 映射: %s (%s -> %s)",
+                        entity.id, existingKey, incomingKey,
+                    )
+                    return False
+                if incomingKey and not existingKey:
+                    existing.subject_key = incomingKey
                 existing.name = entity.name
                 existing.entity_type = entity.entity_type
                 existing.metadata.update(entity.metadata)
@@ -333,6 +363,18 @@ class DependencyGraph:
 
             scope = entity.scope
             candidates = self._normalizationCandidates(entity)
+            conflicting = [
+                candidate for candidate in candidates
+                if incomingKey
+                and str(candidate.subject_key or "").strip()
+                and str(candidate.subject_key or "").strip() != incomingKey
+            ]
+            if conflicting:
+                logger.warning(
+                    "拒绝把不同 subject_key 的同名实体归一: %s vs %s",
+                    incomingKey, conflicting[0].subject_key,
+                )
+                return False
             canonical = chooseCanonical(entity, candidates)
             if canonical is None:
                 self.entities[entity.id] = entity
@@ -340,6 +382,8 @@ class DependencyGraph:
                 self._invalidate_cache()
                 return True
 
+            if incomingKey and not str(canonical.subject_key or "").strip():
+                canonical.subject_key = incomingKey
             canonical.metadata = mergedMetadata(canonical, entity)
             canonical.updated_at = time.time()
             self._save_entity_to_db(canonical)
@@ -418,6 +462,41 @@ class DependencyGraph:
         if entity is None or (scope is not None and entity.scope != normalizeScope(scope)):
             return None
         return entity
+
+    def bindSubjectKey(self, entity_id: str, subject_key: str) -> bool:
+        """把既有实体显式绑定到 knowledge subject_key；冲突映射拒绝覆盖。"""
+        key = str(subject_key or "").strip()
+        if not key:
+            return False
+        with self._lock:
+            entity = self.entities.get(entity_id)
+            if entity is None:
+                return False
+            existing = str(entity.subject_key or "").strip()
+            if existing and existing != key:
+                logger.warning(
+                    "拒绝覆盖实体 subject_key 映射: %s (%s -> %s)",
+                    entity_id, existing, key,
+                )
+                return False
+            if existing != key:
+                entity.subject_key = key
+                entity.updated_at = time.time()
+                self._save_entity_to_db(entity)
+                self._invalidate_cache()
+            return True
+
+    def entitiesBySubjectKey(self, subject_key: str, scope=None) -> List[EntityNode]:
+        """按显式 subject_key 查实体；`scope` 缺省跨作用域，仅作只读查询。"""
+        key = str(subject_key or "").strip()
+        if not key:
+            return []
+        normalized = normalizeScope(scope) if scope is not None else None
+        return [
+            entity for entity in self.entities.values()
+            if str(entity.subject_key or "").strip() == key
+            and (normalized is None or entity.scope == normalized)
+        ]
 
     def remove_entity(self, entity_id: str, scope=None) -> bool:
         """移除实体及其所有关联边"""
