@@ -2995,6 +2995,8 @@ conflictTimeReadout: 'Lecture temporelle : {basis} (ancienne {old} → nouvelle 
     rollbackPersistenceHint: "Désactivée, l'historique des rollbacks et la date d'installation ne sont plus persistés : le critère de promotion « jours depuis le dernier rollback » n'a plus de source de données.",
     narrowRetryLabel: "Porte de re-rétrécissement",
     narrowRetryHint: "Quand activé, les candidats paramètres ayant échoué aux portes G2 métier/G3 régression sont rétrécis une fois (à mi-chemin vers la valeur actuelle) puis revalidés par shadow testing complet. Les échecs de survie G0 ne sont pas réessayés. Une fois par génération au maximum.",
+    crossContextEvidenceLabel: "Isolation des preuves inter-contextes (I_2)",
+    crossContextEvidenceHint: "Quand activé, le bras paramètres choisit la politique de preuves historiques I_2 : les preuves du même contexte gardent tout leur poids, tandis que les échecs d'un autre contexte (ancien modèle/fournisseur) sont réduits d'un demi-cran (×0.75) ; quand désactivé, le comportement par défaut I_0 reste inchangé.",
     phaseMinAppliedLabel: "Nombre minimal d'applications pour la promotion",
     phaseMinAppliedHint: "Nombre cumulé minimal d'applications réelles (itérations avec applied_count>0) avant de passer à la phase suivante.",
     phaseNLabel: "Seuil de la phase {phase}",

@@ -329,6 +329,11 @@ class RSIOrchestrator(RSIArmAutonomyMixin):
                     _upgraded["version"], _upgraded.get("derived_from"),
                     _upgraded.get("probe_gamma"),
                 )
+            elif self._crossContextEvidenceEnabled():
+                # C2 显式开关（默认关）：无台账换版条目时按治理键选择 I_2；
+                # 关时保持 I_0（零行为差），有换版条目时仍以台账证据为准。
+                self._candidate_policy = CandidatePolicy.I_2(**_policy_deps)
+                logger.info("跨期证据隔离策略已按设置启用：%s", I_2_VERSION)
         except Exception as e:  # noqa: BLE001 - 台账故障不阻断装配，读数如实告警
             logger.warning("改进器版本台账装配失败（回退 I_0）: %s", e)
 
@@ -667,6 +672,19 @@ class RSIOrchestrator(RSIArmAutonomyMixin):
                               else "no_new_feedback（F3 实验档，参考切断）")
         readout["arm"] = self._experiment_arm
         return readout
+
+    @staticmethod
+    def _crossContextEvidenceEnabled() -> bool:
+        """C2 治理键读取（默认关；读取故障按关闭——不因配置故障改默认策略）。"""
+        try:
+            from neurova.evolution.evolution_settings import load_settings
+
+            return bool(
+                getattr(load_settings(), "rsi_cross_context_evidence_enabled", False)
+            )
+        except Exception as exc:  # noqa: BLE001 - 配置故障按关（保守，零行为差）
+            logger.debug("跨期证据隔离开关读取失败（按关闭）: %s", exc)
+            return False
 
     def _improverUpgradeReadout(self) -> Dict[str, Any]:
         """A5 升级可用性读数（T2 生产环面）：失败史派生＋探针预演。

@@ -82,6 +82,10 @@ class EvolutionSettings:
     # 重走全量影子验证+门禁链。过→以窄化值落账；再败→原样拒绝。
     # G0 存活失败不重试（结构问题不是幅度问题）；每轮至多一次；开关关零行为差。
     rsi_narrow_retry_enabled: bool = False
+    # C2（2026-12-16）跨期证据隔离策略开关（默认关）：开时装配期选 I_2
+    # （历史证据按 attempt 的策略来源分期——同期优先、跨期负证据 ×0.75 降半档）；
+    # 关时维持 I_0/I_t 台账既有选择，零行为差。I_2 须已注册进改进器版本台账。
+    rsi_cross_context_evidence_enabled: bool = False
     # ── 真臂预算（P1-C 线：进化主路径可切真 agent 轨迹）──
     # 一次真臂运行要花多少个**完整 agent 回合**的上限。默认 40 是裁定本身，不是实现细节：
     # 按默认配置（iterations=10、20 条用例、锚定地板开）一次整轮进化要 231 个回合，
@@ -228,7 +232,8 @@ def update_settings(**patch: Any) -> EvolutionSettings:
         for k in ("text_evolution", "auto_apply_skill_evolution", "lifecycle_sweep",
                   "rsi_rollback_persistence_enabled",
                   "rsi_generations_legacy_import_enabled",
-                  "rsi_narrow_retry_enabled"):
+                  "rsi_narrow_retry_enabled",
+                  "rsi_cross_context_evidence_enabled"):
             data[k] = bool(data[k])
         try:
             data["lifecycle_interval_hours"] = max(1, int(data["lifecycle_interval_hours"]))

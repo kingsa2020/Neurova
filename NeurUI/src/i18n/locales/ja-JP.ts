@@ -2995,6 +2995,8 @@ conflictTimeReadout: '時刻の読み取り: {basis}（旧 {old} → 新 {new}�
     rollbackPersistenceHint: "オフにすると、ロールバック履歴と組み込み時刻が保存されなくなり、昇格判定「最後のロールバックからの日数」のデータソースが失われます。",
     narrowRetryLabel: "窄化リトライゲート",
     narrowRetryHint: "有効時、G2 業務/G3 回帰ゲート不合格のパラメータ候補を1回だけ窄化（現在値へ半歩）して影子里程 Crochetを再実行します。G0 生存失敗はリトライしません。世代ごとに最大1回。",
+    crossContextEvidenceLabel: "コンテキスト間エビデンス隔離（I_2）",
+    crossContextEvidenceHint: "有効時、パラメータアームは I_2 履歴エビデンス戦略を選択します：同一コンテキストのエビデンスは本来の重みを保ち、旧モデル/プロバイダのコンテキスト違いの失敗は半段階だけ割り引かれます（×0.75）。無効時は現行の I_0 デフォルトを維持します。",
     phaseMinAppliedLabel: "昇格のための最小適用回数",
     phaseMinAppliedHint: "次の段階へ昇格する前に必要な、実適用（applied_count>0 の反復）の最小累計回数。",
     phaseNLabel: "段階 {phase} のしきい値",

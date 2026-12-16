@@ -353,3 +353,9 @@
 **判据与实测**：红灯 `tests/unit/evolution/rsi/test_policyProvenance.py` 收集期 `ImportError: cannot import name 'CROSS_CONTEXT_EVIDENCE_PENALTY'`（1 error）→ 绿灯 19 passed；定向回归 160 passed；全目录 A/B（`tests/unit/evolution/rsi/`）：基线 703 passed / 0 failed，改后 389+333=722 passed / 0 failed（+19 全为本卡判据，零新增失败）。**live-verify**：真 `wireAgentRsi` 装配 + 真版本台账换版（装配出 I_2）+ 真 `GenerationLedger` 落盘读回 + 真 `ProblemLedger` + 真 `get_status`（仅影子子进程验证用确定性桩）：`gen1 rejected policyContext=prov-a/model-a` → 切换 `prov-b/model-b` 后 `genOrch.currentPolicyContext()` 实时更新 → 跨期仅负证据 `cross_only_score=0.375`（×0.75）→ 同期再拒 `same_negative_score=0.25`（×0.5）→ 反向不降档 0.5 → `attempt_contexts` 标注 `[False, True]` → `payload_version=3` 落盘读回一致，`PROVENANCE_LIVE_OK`。
 
 **诚实边界**：生产默认装配仍为 I_0；I_2 与 I_1 一样只经改进器版本台账通道被选中（本次 live-verify 经预注册换版条目验证该通道可达）；是否把默认策略切到 I_2 属另行拍板的行为变更。
+
+**A 收口（2026-12-16 用户拍板选 A）：补生产激活通道，形成真闭环**
+
+- **治理键**：`EvolutionSettings` 增 `rsi_cross_context_evidence_enabled`（默认关，布尔收敛表同批；API `SettingsPatch` 白名单 + 治理页运行参数区开关 + 11 语言 locale 同批）。关＝零行为差（维持 I_0/I_t 台账既有选择）；开＝装配期在无台账换版条目时选 `I_2`（`I_2` 仍先走版本台账登记；有升级条目时台账证据优先）。
+- **实测**：红灯（开关四测）3 failed（缺字段/开关未接线）→ 绿灯确认后 24 passed；定向后端 59 passed；全目录 A/B 仍 389+337=726 passed / 0 failed（较上轮 +4 新判据，零新增失败）；前端全量 vitest 387 files / 3053 passed（1 skipped / 16 todo）＋`npx vue-tsc --noEmit` 零错。**live-verify**：`switch_off_policy: I_0` → `switch_on_policy: I_2`（真 `wireAgentRsi` 装配读治理键）→ 切换模型后 `cross_only_score=0.375` / `same_negative_score=0.25` / `attempt_contexts [False, True]` / `get_status` + 落盘读回一致 → `SWITCH_AND_PROVENANCE_LIVE_OK`。
+- **闭环链路**：开代写 `policyContext` → `ProblemLedger` 投影标注同期/跨期 → `I_2` 打分消费（跨期负证据降半档）→ 下代继续落账，默认关无行为风险；开关可在治理页开合。

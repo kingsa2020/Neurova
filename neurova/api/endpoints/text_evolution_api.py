@@ -62,6 +62,9 @@ class SettingsPatch(BaseModel):
     # 窄开关两枚：EvolutionSettings 已定义而 PUT 面缺席，前端读得到写不到
     rsi_generations_legacy_import_enabled: Optional[bool] = None
     rsi_narrow_retry_enabled: Optional[bool] = None
+    # C2：跨期证据隔离策略开关（默认关）——开时装配期选 I_2（同期优先、跨期
+    # 负证据降半档）；关时维持 I_0/I_t 台账既有选择。
+    rsi_cross_context_evidence_enabled: Optional[bool] = None
 
 
 @router.get("/settings")

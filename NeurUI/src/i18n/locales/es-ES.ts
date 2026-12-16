@@ -2995,6 +2995,8 @@ conflictTimeReadout: 'Lectura temporal: {basis} (antigua {old} → nueva {new})'
     rollbackPersistenceHint: "Al desactivarla, el historial de reversiones y la hora de instalación dejan de persistirse; el criterio de ascenso «días desde la última reversión» se queda sin fuente de datos.",
     narrowRetryLabel: "Puerta de reintento estrecho",
     narrowRetryHint: "Al activarse, los candidatos de parámetros que fallen las puertas G2 de negocio/G3 de regresión se estrechan una vez (mitad del camino al valor actual) y se vuelven a validar con sombra completa. Los fallos de supervivencia G0 no se reintentan. Máximo una vez por generación.",
+    crossContextEvidenceLabel: "Aislamiento de evidencia entre contextos (I_2)",
+    crossContextEvidenceHint: "Al activarse, el brazo de parámetros elige la política de evidencia histórica I_2: la evidencia del mismo contexto conserva su peso completo, mientras los fallos de otro contexto de un modelo/proveedor antiguo se rebajan media categoría (×0.75); al desactivarse, se mantiene el valor predeterminado actual I_0.",
     phaseMinAppliedLabel: "Mínimo de aplicaciones para el ascenso",
     phaseMinAppliedHint: "Recuento acumulado mínimo de aplicaciones reales (iteraciones con applied_count>0) antes de pasar a la siguiente fase.",
     phaseNLabel: "Umbral de la fase {phase}",

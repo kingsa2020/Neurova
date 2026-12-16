@@ -397,6 +397,63 @@ class TestOrchestratorProvenanceWiring:
         assert out["currentPolicyContext"] == {"provider": "p1", "model": "m2"}
 
 
+class TestCrossContextSwitchActivation:
+    """A：默认关的 opt-in 治理键——开时装配选 I_2，关时维持 I_0（零行为差）。"""
+
+    @staticmethod
+    def _buildRsi(tmp_path, monkeypatch, *, enabled):
+        from neurova.evolution.rsi.orchestrator import RSIOrchestrator
+        from tests.unit.evolution.conftest import _default_systems
+
+        settings_path = tmp_path / "evolution_settings.json"
+        settings_path.write_text(
+            json.dumps({"rsi_cross_context_evidence_enabled": enabled}),
+            encoding="utf-8",
+        )
+        monkeypatch.setenv("NEUROVA_EVOLUTION_SETTINGS", str(settings_path))
+        monkeypatch.setenv(
+            "NEUROVA_RSI_IMPROVER_LEDGER", str(tmp_path / "improver_ledger.json")
+        )
+        gov_path = tmp_path / "governance_settings.json"
+        gov_path.write_text("{}", encoding="utf-8")
+        monkeypatch.setenv("NEUROVA_GOVERNANCE_SETTINGS", str(gov_path))
+        systems = _default_systems(None)
+        return RSIOrchestrator(
+            sleep_system=systems["sleep"],
+            emotion_system=systems["emotion"],
+            experience_system=systems["experience"],
+            tool_memory_system=systems["tool_memory"],
+            agent_id="pc-switch",
+        )
+
+    def test_switch_defaults_off(self):
+        from neurova.evolution.evolution_settings import EvolutionSettings
+
+        assert EvolutionSettings().rsi_cross_context_evidence_enabled is False
+
+    def test_switch_on_selects_i2_at_assembly(self, tmp_path, monkeypatch):
+        orch = self._buildRsi(tmp_path, monkeypatch, enabled=True)
+        assert orch._candidate_policy.version == I_2_VERSION
+
+    def test_switch_off_keeps_i0(self, tmp_path, monkeypatch):
+        orch = self._buildRsi(tmp_path, monkeypatch, enabled=False)
+        assert orch._candidate_policy.version == I_0_VERSION
+
+    def test_switch_bool_coerced_on_update(self, tmp_path, monkeypatch):
+        from neurova.evolution.evolution_settings import update_settings
+
+        monkeypatch.setenv(
+            "NEUROVA_EVOLUTION_SETTINGS", str(tmp_path / "evolution_settings.json")
+        )
+        updated = update_settings(rsi_cross_context_evidence_enabled=1)
+        assert updated.rsi_cross_context_evidence_enabled is True
+
+    def test_settings_patch_exposes_switch(self):
+        from neurova.api.endpoints.text_evolution_api import SettingsPatch
+
+        assert "rsi_cross_context_evidence_enabled" in SettingsPatch.model_fields
+
+
 class TestAgentWiringPolicyContext:
     def test_wireAgentRsiReadsLiveModelSwitch(self, monkeypatch):
         from neurova.evolution.rsi.agent_wiring import wireAgentRsi
