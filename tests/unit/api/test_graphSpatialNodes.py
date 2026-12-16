@@ -47,7 +47,7 @@ def client(tmp_path, monkeypatch):
     app.dependency_overrides[
         knowledge_auth.get_current_user_or_service] = lambda: dict(USER)
     app.dependency_overrides[
-        knowledge_auth.get_current_user_or_default] = lambda: dict(USER)
+        knowledge_auth.get_current_user] = lambda: dict(USER)
     return TestClient(app)
 
 
@@ -71,7 +71,7 @@ class TestSpatialNodes:
         app = FastAPI()
         app.include_router(kg_module.router, prefix=PREFIX)
         app.dependency_overrides[
-            knowledge_auth.get_current_user_or_default] = lambda: dict(USER)
+            knowledge_auth.get_current_user] = lambda: dict(USER)
         c = TestClient(app)
         r = c.get(f"{PREFIX}/default/spatial-nodes")
         assert r.status_code == 200 and r.json()["data"] == []

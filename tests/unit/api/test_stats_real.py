@@ -137,11 +137,9 @@ class StatsCall:
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
 
-        from neurova.api.auth import get_current_user_or_default
-
         app = FastAPI()
         app.include_router(stats_endpoint.router, prefix="/api/v1/stats")
-        app.dependency_overrides[get_current_user_or_default] = lambda: {
+        app.dependency_overrides[stats_endpoint.get_current_user] = lambda: {
             "user_id": "alice", "username": "alice", "role": "user", "neuser_id": "ne-alice",
         }
         resp = TestClient(app).get(path)

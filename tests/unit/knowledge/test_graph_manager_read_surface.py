@@ -98,7 +98,7 @@ def test_endpointsDelegateGraphTraversalToManager(monkeypatch):
     )
     app = FastAPI()
     app.include_router(kg_module.router, prefix="/api/v1/agents")
-    app.dependency_overrides[knowledge_auth.get_current_user_or_default] = lambda: dict(USER)
+    app.dependency_overrides[knowledge_auth.get_current_user] = lambda: dict(USER)
     app.dependency_overrides[knowledge_auth.get_current_user_or_service] = lambda: dict(USER)
     client = TestClient(app)
 

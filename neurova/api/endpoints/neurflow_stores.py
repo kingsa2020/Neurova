@@ -5,7 +5,7 @@ from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse
-from neurova.api.auth import get_current_user_or_default
+from neurova.api.auth import get_current_user
 
 router = APIRouter()
 
@@ -32,7 +32,7 @@ def _get_store_manager():
 @router.get("/stores")
 async def list_stores(
     platform: Optional[str] = Query(None, description="按平台过滤"),
-    current_user: Dict[str, Any] = Depends(get_current_user_or_default),
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ):
     """店铺列表（密钥脱敏；按归属用户隔离）"""
     from neurova.api.endpoints import neurflow_api as api
@@ -46,7 +46,7 @@ async def list_stores(
 @router.post("/stores")
 async def create_store(
     data: Dict[str, Any] = Body(...),
-    current_user: Dict[str, Any] = Depends(get_current_user_or_default),
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ):
     """连接店铺：注册表 + 凭据入库（Tier 1 手工录入）"""
     from neurova.api.endpoints import neurflow_api as api
@@ -70,7 +70,7 @@ async def create_store(
 
 
 @router.get("/stores/{store_id}")
-async def get_store(store_id: str, current_user: Dict[str, Any] = Depends(get_current_user_or_default)):
+async def get_store(store_id: str, current_user: Dict[str, Any] = Depends(get_current_user)):
     """店铺详情（脱敏；仅限归属用户）"""
     from neurova.api.endpoints import neurflow_api as api
 
@@ -86,7 +86,7 @@ async def get_store(store_id: str, current_user: Dict[str, Any] = Depends(get_cu
 async def update_store(
     store_id: str,
     data: Dict[str, Any] = Body(...),
-    current_user: Dict[str, Any] = Depends(get_current_user_or_default),
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ):
     """更新店铺（名称/站点参数/凭据轮换；仅限归属用户）"""
     from neurova.api.endpoints import neurflow_api as api
@@ -104,7 +104,7 @@ async def update_store(
 
 
 @router.delete("/stores/{store_id}")
-async def delete_store(store_id: str, current_user: Dict[str, Any] = Depends(get_current_user_or_default)):
+async def delete_store(store_id: str, current_user: Dict[str, Any] = Depends(get_current_user)):
     """删除店铺（含 SecretStore 密钥清理；仅限归属用户）。
 
     EVO-13：结果分层如实——凭据清理失败显式 503 可重试，不假成功。
@@ -125,7 +125,7 @@ async def delete_store(store_id: str, current_user: Dict[str, Any] = Depends(get
 
 
 @router.post("/stores/{store_id}/test")
-async def test_store_connection(store_id: str, current_user: Dict[str, Any] = Depends(get_current_user_or_default)):
+async def test_store_connection(store_id: str, current_user: Dict[str, Any] = Depends(get_current_user)):
     """连接测试（回写 status/last_error，TikTok 可回写 shop_cipher；仅限归属用户）"""
     from neurova.api.endpoints import neurflow_api as api
 
@@ -138,7 +138,7 @@ async def test_store_connection(store_id: str, current_user: Dict[str, Any] = De
 
 
 @router.post("/stores/{store_id}/refresh")
-async def refresh_store_token(store_id: str, current_user: Dict[str, Any] = Depends(get_current_user_or_default)):
+async def refresh_store_token(store_id: str, current_user: Dict[str, Any] = Depends(get_current_user)):
     """强制刷新令牌（仅限归属用户）"""
     from neurova.api.endpoints import neurflow_api as api
 
@@ -240,7 +240,7 @@ async def _oauth_exchange_token(platform: str, app_key: str, app_secret: str, co
 async def oauth_authorize(
     request: Request,
     data: Dict[str, Any] = Body(...),
-    current_user: Dict[str, Any] = Depends(get_current_user_or_default),
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ):
     """构造平台授权 URL（Tier 2）；凭据走 POST body，不进 URL/访问日志。"""
     from neurova.api.endpoints import neurflow_api as api

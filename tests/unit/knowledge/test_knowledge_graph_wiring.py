@@ -23,7 +23,9 @@ def client_factory():
 
         mp = pytest.MonkeyPatch()
         mp.setattr(kg_mod, "_get_kg_manager", lambda agent_id="default", tenant_id="default": manager)
-        client = TestClient(app)
+        from tests.auth_headers import bearerHeaders
+
+        client = TestClient(app, headers=bearerHeaders('admin-user', role='admin'))
         client._mp = mp  # type: ignore[attr-defined]
         made.append(mp)
         return client

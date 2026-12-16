@@ -48,6 +48,14 @@ helm install neurova ./helm/neurova --namespace neurova --create-namespace
 
 ### 高级配置
 
+#### 全局鉴权总闸
+
+`NEUROVA_GLOBAL_AUTH` 默认 `off`，由 `GlobalAuthMiddleware` 兜底放行历史匿名面。
+把部署收口到 `enforce` 前必须完成两件前置条件：补全 `PUBLIC_EXACT_PATHS` 精确白名单
+（健康/指标/登录等公开路径，不做前缀扩散），并完成前端调用凭证审计（所有前端请求带
+Bearer，SSE 走 fetch 请求头而非 EventSource）。M-07 已把负一屏/店铺/通知/图谱读/统计
+的裸端点收紧为严格登录或属主门，但其它历史面仍依赖该开关，`enforce` 是唯一的最终总闸。
+
 #### 环境变量
 
 ```yaml

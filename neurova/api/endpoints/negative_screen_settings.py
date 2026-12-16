@@ -17,7 +17,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
-from neurova.api.auth import get_current_user_or_default
+from neurova.api.auth import get_current_user
 from neurova.core.config_schema import form_options
 from neurova.notifications.negative_screen import (
     NegativeScreenConfig,
@@ -102,7 +102,7 @@ def _get_request_id(request: Request) -> str:
 @router.get("", response_model=NegativeScreenConfigResponse)
 async def get_negative_screen_config(
     request: Request,
-    current_user: Dict[str, Any] = Depends(get_current_user_or_default),
+    current_user: Dict[str, Any] = Depends(get_current_user),
     config_manager: NegativeScreenConfigManager = Depends(_get_config_manager),
 ):
     """获取用户负一屏配置"""
@@ -142,7 +142,7 @@ async def get_negative_screen_config(
 async def update_negative_screen_config(
     request: Request,
     body: UpdateNegativeScreenConfigRequest,
-    current_user: Dict[str, Any] = Depends(get_current_user_or_default),
+    current_user: Dict[str, Any] = Depends(get_current_user),
     config_manager: NegativeScreenConfigManager = Depends(_get_config_manager),
 ):
     """更新用户负一屏配置"""
@@ -200,7 +200,7 @@ async def update_negative_screen_config(
 async def test_negative_screen_push(
     request: Request,
     body: TestPushRequest,
-    current_user: Dict[str, Any] = Depends(get_current_user_or_default),
+    current_user: Dict[str, Any] = Depends(get_current_user),
     config_manager: NegativeScreenConfigManager = Depends(_get_config_manager),
     pusher: NegativeScreenPusher = Depends(_get_pusher),
 ):
@@ -265,7 +265,7 @@ async def test_negative_screen_push(
 @router.delete("")
 async def delete_negative_screen_config(
     request: Request,
-    current_user: Dict[str, Any] = Depends(get_current_user_or_default),
+    current_user: Dict[str, Any] = Depends(get_current_user),
     config_manager: NegativeScreenConfigManager = Depends(_get_config_manager),
 ):
     """删除用户负一屏配置"""

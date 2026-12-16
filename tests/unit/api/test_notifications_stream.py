@@ -16,13 +16,13 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("NEUROVA_NOTIFICATIONS_PATH", str(tmp_path / "notifications.json"))
 
     from neurova.api.endpoints import notifications as notif_mod
-    from neurova.api.auth import get_current_user_or_default
+    from neurova.api.auth import get_current_user
 
     notif_mod.reset_notification_manager()
 
     app = FastAPI()
     app.include_router(notif_mod.router, prefix="/v1/notifications")
-    app.dependency_overrides[get_current_user_or_default] = lambda: {
+    app.dependency_overrides[get_current_user] = lambda: {
         "user_id": "u-admin",
         "role": "admin",
     }

@@ -4,7 +4,7 @@
     "path": "/stores",
     "name": "list_stores",
     "decorator": "router.get('/stores')",
-    "signature": "platform: Optional[str]=Query(None, description='按平台过滤'), current_user: Dict[str, Any]=Depends(get_current_user_or_default)",
+    "signature": "platform: Optional[str]=Query(None, description='按平台过滤'), current_user: Dict[str, Any]=Depends(get_current_user)",
     "doc": "店铺列表（密钥脱敏；按归属用户隔离）"
   },
   {
@@ -12,7 +12,7 @@
     "path": "/stores",
     "name": "create_store",
     "decorator": "router.post('/stores')",
-    "signature": "data: Dict[str, Any]=Body(...), current_user: Dict[str, Any]=Depends(get_current_user_or_default)",
+    "signature": "data: Dict[str, Any]=Body(...), current_user: Dict[str, Any]=Depends(get_current_user)",
     "doc": "连接店铺：注册表 + 凭据入库（Tier 1 手工录入）"
   },
   {
@@ -20,7 +20,7 @@
     "path": "/stores/{store_id}",
     "name": "get_store",
     "decorator": "router.get('/stores/{store_id}')",
-    "signature": "store_id: str, current_user: Dict[str, Any]=Depends(get_current_user_or_default)",
+    "signature": "store_id: str, current_user: Dict[str, Any]=Depends(get_current_user)",
     "doc": "店铺详情（脱敏；仅限归属用户）"
   },
   {
@@ -28,7 +28,7 @@
     "path": "/stores/{store_id}",
     "name": "update_store",
     "decorator": "router.put('/stores/{store_id}')",
-    "signature": "store_id: str, data: Dict[str, Any]=Body(...), current_user: Dict[str, Any]=Depends(get_current_user_or_default)",
+    "signature": "store_id: str, data: Dict[str, Any]=Body(...), current_user: Dict[str, Any]=Depends(get_current_user)",
     "doc": "更新店铺（名称/站点参数/凭据轮换；仅限归属用户）"
   },
   {
@@ -36,7 +36,7 @@
     "path": "/stores/{store_id}",
     "name": "delete_store",
     "decorator": "router.delete('/stores/{store_id}')",
-    "signature": "store_id: str, current_user: Dict[str, Any]=Depends(get_current_user_or_default)",
+    "signature": "store_id: str, current_user: Dict[str, Any]=Depends(get_current_user)",
     "doc": "删除店铺（含 SecretStore 密钥清理；仅限归属用户）。\n\nEVO-13：结果分层如实——凭据清理失败显式 503 可重试，不假成功。"
   },
   {
@@ -44,7 +44,7 @@
     "path": "/stores/{store_id}/test",
     "name": "test_store_connection",
     "decorator": "router.post('/stores/{store_id}/test')",
-    "signature": "store_id: str, current_user: Dict[str, Any]=Depends(get_current_user_or_default)",
+    "signature": "store_id: str, current_user: Dict[str, Any]=Depends(get_current_user)",
     "doc": "连接测试（回写 status/last_error，TikTok 可回写 shop_cipher；仅限归属用户）"
   },
   {
@@ -52,7 +52,7 @@
     "path": "/stores/{store_id}/refresh",
     "name": "refresh_store_token",
     "decorator": "router.post('/stores/{store_id}/refresh')",
-    "signature": "store_id: str, current_user: Dict[str, Any]=Depends(get_current_user_or_default)",
+    "signature": "store_id: str, current_user: Dict[str, Any]=Depends(get_current_user)",
     "doc": "强制刷新令牌（仅限归属用户）"
   },
   {
@@ -60,7 +60,7 @@
     "path": "/stores/oauth/authorize",
     "name": "oauth_authorize",
     "decorator": "router.post('/stores/oauth/authorize')",
-    "signature": "request: Request, data: Dict[str, Any]=Body(...), current_user: Dict[str, Any]=Depends(get_current_user_or_default)",
+    "signature": "request: Request, data: Dict[str, Any]=Body(...), current_user: Dict[str, Any]=Depends(get_current_user)",
     "doc": "构造平台授权 URL（Tier 2）；凭据走 POST body，不进 URL/访问日志。"
   },
   {

@@ -43,7 +43,9 @@ def makeClient(monkeypatch):
             lambda agent_id="default", tenant_id="default": manager)
         app = FastAPI()
         app.include_router(kg_mod.router, prefix=PREFIX)
-        return TestClient(app)
+        from tests.auth_headers import bearerHeaders
+
+        return TestClient(app, headers=bearerHeaders('admin-user', role='admin'))
 
     return _make
 

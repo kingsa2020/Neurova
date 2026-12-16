@@ -10,7 +10,8 @@ is_demo:false + 引导提示（hint），图谱 manager 是唯一数据源。
 （"知识条目→图谱节点"的写入链路见 neurova/knowledge/graph_bridge.py，批次 3）
 """
 
-from neurova.api.auth import get_current_user_or_default
+from neurova.api.agent_access import requireAgentOwner
+from neurova.api.auth import get_current_user
 from neurova.core import app_settings
 from neurova.core.logger import get_logger
 from neurova.core.tenant_scope import resolve_tenant
@@ -93,9 +94,10 @@ def _statsOf(manager) -> dict:
 @router.get("/{agent_id}/knowledge-graph")
 async def get_knowledge_graph(
     agent_id: str, request: Request, limit: int = Query(100, ge=1, le=500),
-    current_user: Dict = Depends(get_current_user_or_default),
+    current_user: Dict = Depends(get_current_user),
 ):
     """获取 Agent 的知识图谱数据（真实 KnowledgeGraphManager 唯一数据源；空图返回空数组+引导）"""
+    requireAgentOwner(agent_id, current_user, action="查看知识图谱")
     _get_request_id(request)
     try:
         manager = _get_kg_manager(agent_id, _tenant_of(current_user))
@@ -131,7 +133,7 @@ async def get_knowledge_graph(
 async def get_graph_spatial_nodes(
     agent_id: str,
     request: Request,
-    current_user: Dict[str, Any] = Depends(get_current_user_or_default),
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ):
     """空间视图（A6）节点落图：可见图节点按同名条目的 geo 解析坐标。
 
@@ -139,6 +141,7 @@ async def get_graph_spatial_nodes(
     经纬度时节点才落图；无坐标节点不进结果（诚实不造坐标）。可见性边界
     与条目读数同源（repo.visible_items）。
     """
+    requireAgentOwner(agent_id, current_user, action="查看图谱空间节点")
     manager = _get_kg_manager(agent_id, _tenant_of(current_user))
     nodes = manager.nodesSnapshot() if manager is not None else []
     from neurova.api.endpoints.knowledge_common import get_repository
@@ -163,9 +166,10 @@ async def get_graph_spatial_nodes(
 async def search_graph_nodes(
     agent_id: str, request: Request, q: str = Query(..., min_length=1),
     limit: int = Query(20, ge=1, le=100),
-    current_user: Dict = Depends(get_current_user_or_default),
+    current_user: Dict = Depends(get_current_user),
 ):
     """搜索知识图谱中的节点（走真实 search_nodes 索引）"""
+    requireAgentOwner(agent_id, current_user, action="搜索知识图谱")
     _get_request_id(request)
     try:
         manager = _get_kg_manager(agent_id, _tenant_of(current_user))
@@ -181,9 +185,10 @@ async def search_graph_nodes(
 @router.get("/{agent_id}/knowledge-graph/nodes/{node_id}")
 async def get_graph_node_detail(
     agent_id: str, request: Request, node_id: str,
-    current_user: Dict = Depends(get_current_user_or_default),
+    current_user: Dict = Depends(get_current_user),
 ):
     """获取指定节点的详细信息及关联节点"""
+    requireAgentOwner(agent_id, current_user, action="查看图谱节点详情")
     _get_request_id(request)
     try:
         manager = _get_kg_manager(agent_id, _tenant_of(current_user))

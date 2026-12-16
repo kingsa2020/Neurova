@@ -697,7 +697,10 @@ class TestNegativeScreenSettingsAPI:
             data_dir=str(tmp_path / "negative_screen")
         )
         app.dependency_overrides[ns_ep._get_config_manager] = lambda: isolated_manager
-        client = TestClient(app)
+        from tests.auth_headers import bearerHeaders
+
+        # M-07：负一屏端点收严格登录门；用 sub="default" 的真 JWT 保留既有用户桶断言。
+        client = TestClient(app, headers=bearerHeaders("default"))
         # 供测试读回隔离存储验证落盘（GET 已不回传明文 auth_code）
         client.ns_manager = isolated_manager
         return client

@@ -30,7 +30,6 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, Query, Request
 
 from neurova.api.deps import get_current_user, get_optional_user
-from neurova.api.auth import get_current_user_or_default
 from neurova.api.endpoints import get_app_state
 from neurova.core.logger import get_logger
 
@@ -229,14 +228,12 @@ def _agentStatsRows(callerId: str) -> list:
 @router.get("/agents")
 async def get_agents_stats(
     request: Request,
-    user: Dict[str, Any] = Depends(get_current_user_or_default),
+    user: Dict[str, Any] = Depends(get_current_user),
 ):
     """获取 Agent 统计（每 agent 会话/消息真实，无粒度源字段诚实 0）
 
     分桶口径与首页一致：会话摘要按调用者 `user_id` 过滤，空属主仍对所有人可见。
-    用 `get_current_user_or_default` 而不是 `get_current_user`——本端点此前**一道门都
-    没有**、匿名可达，补硬门会把既有匿名调用方打断；回落 default 桶既保住可用性，
-    又不再把全体用户的会话聚合给单个人看。
+    M-07：读面统一收严格登录门，匿名不再回落到 default 共享桶。
     """
     _get_request_id(request)
     return _agentStatsRows(str((user or {}).get("user_id") or ""))
@@ -569,7 +566,7 @@ async def get_provider_usage(
 @router.get("/export")
 async def export_stats(
     request: Request,
-    user: Dict[str, Any] = Depends(get_current_user_or_default),
+    user: Dict[str, Any] = Depends(get_current_user),
 ):
     """导出统计汇总（JSON blob，供前端导出按钮下载）
 

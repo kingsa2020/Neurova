@@ -30,7 +30,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, sta
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from neurova.api.auth import get_current_user_or_default
+from neurova.api.auth import get_current_user
 from neurova.core.logger import get_logger
 
 logger = get_logger(__name__)
@@ -179,7 +179,7 @@ def _convert_notification_to_item(notification: Notification) -> NotificationIte
 @router.get("", response_model=None)
 async def get_notifications(
     request: Request,
-    current_user: Dict[str, Any] = Depends(get_current_user_or_default),
+    current_user: Dict[str, Any] = Depends(get_current_user),
     read: Optional[bool] = Query(default=None, description="已读状态筛选"),
     notification_type: Optional[str] = Query(default=None, description="通知类型筛选"),
     limit: int = Query(default=20, ge=1, le=100, description="数量限制"),
@@ -216,7 +216,7 @@ async def get_notifications(
 
 
 @router.get("/unread-count")
-async def get_unread_count(request: Request, current_user: Dict[str, Any] = Depends(get_current_user_or_default)):
+async def get_unread_count(request: Request, current_user: Dict[str, Any] = Depends(get_current_user)):
     """获取未读通知数量（data.total，前端铃铛消费）"""
     try:
         user_id = current_user["user_id"]
@@ -239,7 +239,7 @@ async def get_unread_count(request: Request, current_user: Dict[str, Any] = Depe
 @router.get("/stream")
 async def stream_notifications(
     request: Request,
-    current_user: Dict[str, Any] = Depends(get_current_user_or_default),
+    current_user: Dict[str, Any] = Depends(get_current_user),
     interval: float = Query(default=10.0, ge=2.0, le=60.0, description="轮询间隔秒"),
     max_events: Optional[int] = Query(default=None, ge=1, le=1000, description="最多发送帧数（测试钩子；生产不传=无限流）"),
 ):
@@ -304,7 +304,7 @@ def _mark_read_impl(request: Request, notification_id: str, current_user: Dict[s
 @router.post("/{notification_id}/read")
 async def mark_as_read_post(
     request: Request,
-    current_user: Dict[str, Any] = Depends(get_current_user_or_default),
+    current_user: Dict[str, Any] = Depends(get_current_user),
     notification_id: str = Path(..., description="通知ID"),
 ):
     """标记通知已读（POST，前端契约）"""
@@ -322,7 +322,7 @@ async def mark_as_read_post(
 @router.put("/{notification_id}/read")
 async def mark_as_read(
     request: Request,
-    current_user: Dict[str, Any] = Depends(get_current_user_or_default),
+    current_user: Dict[str, Any] = Depends(get_current_user),
     notification_id: str = Path(..., description="通知ID"),
 ):
     """标记通知已读（PUT 兼容保留）"""
@@ -350,7 +350,7 @@ def _mark_all_read_impl(request: Request, current_user: Dict[str, Any]):
 
 
 @router.post("/mark-all-read")
-async def mark_all_as_read_post(request: Request, current_user: Dict[str, Any] = Depends(get_current_user_or_default)):
+async def mark_all_as_read_post(request: Request, current_user: Dict[str, Any] = Depends(get_current_user)):
     """标记所有通知已读（POST，前端契约）"""
     try:
         return _mark_all_read_impl(request, current_user)
@@ -363,7 +363,7 @@ async def mark_all_as_read_post(request: Request, current_user: Dict[str, Any] =
 
 
 @router.put("/read-all")
-async def mark_all_as_read(request: Request, current_user: Dict[str, Any] = Depends(get_current_user_or_default)):
+async def mark_all_as_read(request: Request, current_user: Dict[str, Any] = Depends(get_current_user)):
     """标记所有通知已读（PUT /read-all 兼容保留）"""
     try:
         return _mark_all_read_impl(request, current_user)
@@ -378,7 +378,7 @@ async def mark_all_as_read(request: Request, current_user: Dict[str, Any] = Depe
 @router.delete("/{notification_id}")
 async def delete_notification(
     request: Request,
-    current_user: Dict[str, Any] = Depends(get_current_user_or_default),
+    current_user: Dict[str, Any] = Depends(get_current_user),
     notification_id: str = Path(..., description="通知ID"),
 ):
     """删除通知"""
@@ -412,7 +412,7 @@ async def delete_notification(
 
 
 @router.get("/push-statistics")
-async def get_push_statistics(request: Request, current_user: Dict[str, Any] = Depends(get_current_user_or_default)):
+async def get_push_statistics(request: Request, current_user: Dict[str, Any] = Depends(get_current_user)):
     """获取推送统计"""
     request_id = _get_request_id(request)
 

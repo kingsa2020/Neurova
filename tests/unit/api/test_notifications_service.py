@@ -37,7 +37,7 @@ def api(tmp_path, monkeypatch):
     notif_module.reset_notification_manager()
     app = FastAPI()
     app.include_router(notif_module.router, prefix=PREFIX)
-    app.dependency_overrides[notif_module.get_current_user_or_default] = lambda: dict(USER)
+    app.dependency_overrides[notif_module.get_current_user] = lambda: dict(USER)
     client = TestClient(app)
     return client, app, tmp_path
 
