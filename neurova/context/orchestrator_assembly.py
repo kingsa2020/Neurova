@@ -9,6 +9,42 @@ logger = get_logger(__name__)
 class ContextAssemblyMixin:
 
     async def build_context(self, user_input: str, tool_memory_result: Optional[Dict]=None, auto_execute_result: Optional[Dict]=None, tool_decision: str='do_not_execute', experience_items: Optional[list]=None, relevant_memories: Optional[list]=None, session_context: Optional[list]=None, crystallized_patterns: Optional[list]=None, voice_context: Optional[Dict]=None, citation_registry: Optional[Any]=None, chat_collab: bool=False, chat_room_id: str='', chat_channel_group: bool=False, chat_channel: str='', chat_group_id: str='', retrieval_guidance: Optional[str]=None, pinned_view: Optional[str]=None) -> List[Dict]:
+        """构建完整的 LLM 上下文（Phase 2-5）。
+
+        A12-01：本轮会话身份写入任务级 ContextVar 覆盖（并发会话各自隔离），
+        结束后复位——不再把每轮 session/scope 写到池/编排器的共享可变属性上。
+        """
+        from neurova.context.orchestrator_runtime import (
+            _TURN_SESSION_OVERRIDE,
+            _resolveTurnSessionForBuild,
+        )
+
+        turn_session = _resolveTurnSessionForBuild(self, chat_room_id)
+        token = _TURN_SESSION_OVERRIDE.set(turn_session or "")
+        try:
+            return await self._buildContextWithTurn(
+                user_input=user_input,
+                tool_memory_result=tool_memory_result,
+                auto_execute_result=auto_execute_result,
+                tool_decision=tool_decision,
+                experience_items=experience_items,
+                relevant_memories=relevant_memories,
+                session_context=session_context,
+                crystallized_patterns=crystallized_patterns,
+                voice_context=voice_context,
+                citation_registry=citation_registry,
+                chat_collab=chat_collab,
+                chat_room_id=chat_room_id,
+                chat_channel_group=chat_channel_group,
+                chat_channel=chat_channel,
+                chat_group_id=chat_group_id,
+                retrieval_guidance=retrieval_guidance,
+                pinned_view=pinned_view,
+            )
+        finally:
+            _TURN_SESSION_OVERRIDE.reset(token)
+
+    async def _buildContextWithTurn(self, user_input: str, tool_memory_result: Optional[Dict]=None, auto_execute_result: Optional[Dict]=None, tool_decision: str='do_not_execute', experience_items: Optional[list]=None, relevant_memories: Optional[list]=None, session_context: Optional[list]=None, crystallized_patterns: Optional[list]=None, voice_context: Optional[Dict]=None, citation_registry: Optional[Any]=None, chat_collab: bool=False, chat_room_id: str='', chat_channel_group: bool=False, chat_channel: str='', chat_group_id: str='', retrieval_guidance: Optional[str]=None, pinned_view: Optional[str]=None) -> List[Dict]:
         """构建完整的 LLM 上下文（Phase 2-5）
 
         Args:
@@ -40,22 +76,23 @@ class ContextAssemblyMixin:
         else:
             conversation_context = list(({'role': m['role'], 'content': m['content']} for m in self.conversation_history or []))
         from neurova.context.reflection_view import authoredTexts
-        self._turnAuthoredTexts = authoredTexts(user_input, conversation_context)
+        # A12-01：本轮 authored/反思候选走局部变量（不再写共享属性）
+        authored = authoredTexts(user_input, conversation_context)
         logger.info('[CTX_TRACE] conversation_context=%d msgs, session_context_provided=%s', len(conversation_context), bool(session_context))
         tool_memory_context = dict(tool_memory_result) if tool_memory_result else {}
         if auto_execute_result:
             tool_memory_context['auto_execute_result'] = auto_execute_result
         tool_memory_context['tool_decision'] = tool_decision
         system = await self._buildSystemSections(user_input)
-        tools_desc, system_instructions, behavior_rules, developer_instructions, agent_emotion, reflection_logs, _system_assembly = system
+        tools_desc, system_instructions, behavior_rules, developer_instructions, agent_emotion, reflection_logs, _system_assembly, reflection_selected = system
         if self.use_pool and self.context_pool:
-            self._archivePoolInputs(conversation_context, relevant_memories, experience_items, crystallized_patterns, reflection_logs, chat_collab, chat_room_id, chat_channel_group, chat_channel, chat_group_id)
-            window = await self._assemblePoolWindow(system_instructions, developer_instructions, tools_desc, behavior_rules, conversation_context, _system_assembly)
+            turn_scope = self._archivePoolInputs(conversation_context, relevant_memories, experience_items, crystallized_patterns, reflection_logs, chat_collab, chat_room_id, chat_channel_group, chat_channel, chat_group_id)
+            window = await self._assemblePoolWindow(system_instructions, developer_instructions, tools_desc, behavior_rules, conversation_context, _system_assembly, turn_scope=turn_scope)
             context = window['context']
             window_msgs = window['window_msgs']
             window_budget = window['window_budget']
             _system_assembly = window['system_assembly']
-            collected = self._collectPoolBlocks(window_msgs, relevant_memories, experience_items, crystallized_patterns, citation_registry)
+            collected = self._collectPoolBlocks(window_msgs, relevant_memories, experience_items, crystallized_patterns, citation_registry, folded_hashes=window.get('folded_hashes'))
             blocks = collected['blocks']
             injected_hashes = collected['injected_hashes']
             self._drawPoolHistory(user_input, window_budget, window_msgs, blocks, injected_hashes, chat_collab, chat_room_id, chat_channel_group, chat_channel, chat_group_id)
@@ -97,7 +134,7 @@ class ContextAssemblyMixin:
             except Exception as e:  # noqa: BLE001 - 工作区投影失败不阻断装配
                 logger.debug('workspace view 注入跳过: %s', e)
             self._appendPoolEnvelope(context, blocks, user_input, voice_context, pinned_view, tool_memory_result, auto_execute_result, tool_memory_context, agent_emotion, retrieval_guidance, window_budget, window_msgs)
-            return await self._finishContext(context)
+            return await self._finishContext(context, reflectionCandidates=reflection_selected, authoredTexts=authored)
         candidate_pool = self._buildCandidatePool(system_instructions, developer_instructions, user_input, conversation_context, retrieval_guidance, relevant_memories, experience_items, crystallized_patterns, agent_emotion, voice_context, reflection_logs)
         if not hasattr(self._agent, 'context_builder') or self._agent.context_builder is None:
             logger.warning('context_builder 不可用，降级为简单上下文构建（保留已收集的候选上下文，避免丢失记忆/对话）')
@@ -112,7 +149,7 @@ class ContextAssemblyMixin:
             _memory_lines = [str(item.content) for item in candidate_pool if getattr(item, 'content', None) and 'MEMORY' in str(getattr(item, 'source', ''))]
             _env = _build_envelope({'memories': '\n'.join(_memory_lines), 'time': _build_time_block()} if _memory_lines else {'time': _build_time_block()})
             fallback.append({'role': 'user', 'content': f'{_env}\n\n{user_input}' if _env else user_input})
-            return await self._finishContext(fallback)
+            return await self._finishContext(fallback, reflectionCandidates=reflection_selected, authoredTexts=authored)
         context = self.context_builder.build_from_pool(candidate_pool, conversation_history=None, user_input=user_input)
         context = self.context_builder.compress_if_needed(context)
         try:
@@ -120,7 +157,7 @@ class ContextAssemblyMixin:
             context = repair_tool_turns(context)
         except Exception as e:
             logger.debug('tool-turn 修复跳过: %s', e)
-        return await self._finishContext(context)
+        return await self._finishContext(context, reflectionCandidates=reflection_selected, authoredTexts=authored)
 
     async def _buildSystemSections(self, user_input):
         tools_desc = await self.get_tools_description()
@@ -135,44 +172,53 @@ class ContextAssemblyMixin:
             developer_instructions.append(tools_desc)
         agent_emotion = self._analyze_user_emotion(user_input)
         reflection_logs: list = []
+        selected = []
         try:
             selected = select_reflection_logs(self.growth_log_manager, user_input=user_input)
             if selected:
                 reflection_logs = [{'id': l.id, 'lesson': reflectionLessonText(l), 'title': l.title, 'reflection_type': l.type.value, 'status': l.status.value} for l in selected]
-                self._turnReflectionCandidates = list(selected)
         except Exception as e:
             logger.debug('反思日志获取跳过: %s', e)
-        return (tools_desc, system_instructions, behavior_rules, developer_instructions, agent_emotion, reflection_logs, _system_assembly)
+        return (tools_desc, system_instructions, behavior_rules, developer_instructions, agent_emotion, reflection_logs, _system_assembly, list(selected))
 
     def _archivePoolInputs(self, conversation_context, relevant_memories, experience_items, crystallized_patterns, reflection_logs, chat_collab, chat_room_id, chat_channel_group, chat_channel, chat_group_id):
         from neurova.context_pool import ContextInput, ContextSource
         from neurova.collaboration.memory_scope import scope_tag_for_turn
-        self._turn_collab = bool(chat_collab)
-        self._turn_channel_group = bool(chat_channel_group)
-        self._turn_channel = chat_channel or ''
-        self._turn_channel_chat_id = chat_group_id or ''
-        self._turn_room_id = chat_room_id or (self._session_id or '')
-        turn_scope = scope_tag_for_turn(collab=self._turn_collab, room_id=self._turn_room_id, channel_group=getattr(self, '_turn_channel_group', False), channel=getattr(self, '_turn_channel', ''), chat_id=getattr(self, '_turn_channel_chat_id', ''))
+        # A12-01：本轮会话/作用域只用局部变量，不写池/编排器共享属性（并发串写根因）。
+        turn_collab = bool(chat_collab)
+        turn_channel_group = bool(chat_channel_group)
+        turn_channel = chat_channel or ''
+        turn_channel_chat_id = chat_group_id or ''
+        turn_room_id = chat_room_id or (self._session_id or '')
+        turn_scope = scope_tag_for_turn(collab=turn_collab, room_id=turn_room_id, channel_group=turn_channel_group, channel=turn_channel, chat_id=turn_channel_chat_id)
         turn_session = self._resolveTurnSessionId()
         self._recordTurnIdentity(turn_session)
-        self.context_pool.turn_scope = turn_scope
-        self.context_pool.session_id = turn_session
         self._retryContextAssemblies()
         with self.context_pool.archiveBatch():
-            self._archive_conversation_to_pool(conversation_context)
+            self._archive_conversation_to_pool(conversation_context, session_id=turn_session, scope=turn_scope)
             for memory in relevant_memories or []:
                 if isinstance(memory, dict):
                     content = memory.get('content', str(memory))
                 else:
                     content = str(memory)
-                self.context_pool.add_context(ContextInput(source=ContextSource.MEMORY, content=content))
+                self.context_pool.add_context(
+                    ContextInput(source=ContextSource.MEMORY, content=content),
+                    session_id=turn_session, scope=turn_scope,
+                )
             for tag, content, prio in dedupe_experience_sources(experience_items, crystallized_patterns):
-                self.context_pool.add_context(ContextInput(source=ContextSource.EXPERIENCE, content=f'{tag}{content}', priority=prio))
+                self.context_pool.add_context(
+                    ContextInput(source=ContextSource.EXPERIENCE, content=f'{tag}{content}', priority=prio),
+                    session_id=turn_session, scope=turn_scope,
+                )
             for log in reflection_logs:
                 full = f"{log.get('lesson', str(log))}（{log.get('title', '')}）"
-                self.context_pool.add_context(ContextInput(source=ContextSource.REFLECTION, content=full))
+                self.context_pool.add_context(
+                    ContextInput(source=ContextSource.REFLECTION, content=full),
+                    session_id=turn_session, scope=turn_scope,
+                )
+        return turn_scope
 
-    async def _assemblePoolWindow(self, system_instructions, developer_instructions, tools_desc, behavior_rules, conversation_context, _system_assembly):
+    async def _assemblePoolWindow(self, system_instructions, developer_instructions, tools_desc, behavior_rules, conversation_context, _system_assembly, turn_scope=None):
         context: List[Dict] = []
         for instruction in system_instructions:
             context.append({'role': 'system', 'content': instruction})
@@ -180,7 +226,14 @@ class ContextAssemblyMixin:
             context.append({'role': 'system', 'content': instruction})
         window_budget = self._effectiveWindowBudget(self._compute_window_budget(system_instructions, developer_instructions, tools_desc))
         envelope_reserve = self._ENVELOPE_MIN_TOKENS
-        window_msgs = await self._apply_window_budget(conversation_context, max(0, window_budget - envelope_reserve), cache_key=self._resolve_window_cache_key())
+        fold_state: Dict[str, Any] = {}
+        window_msgs = await self._apply_window_budget(
+            conversation_context,
+            max(0, window_budget - envelope_reserve),
+            cache_key=self._resolve_window_cache_key(),
+            turn_scope=turn_scope,
+            state=fold_state,
+        )
         try:
             window_msgs = self._clear_old_tool_results(window_msgs, model_window_tokens=self._resolve_auto_compact_hard_limit())
         except Exception as e:
@@ -201,9 +254,15 @@ class ContextAssemblyMixin:
             logger.debug('常驻上下文预算记录失败: %s', budget_err)
         for msg in window_msgs:
             context.append({key: value for key, value in msg.items() if value is not None})
-        return {'context': context, 'window_msgs': window_msgs, 'window_budget': window_budget, 'system_assembly': _system_assembly}
+        return {
+            'context': context,
+            'window_msgs': window_msgs,
+            'window_budget': window_budget,
+            'system_assembly': _system_assembly,
+            'folded_hashes': set(fold_state.get('folded_hashes') or ()),
+        }
 
-    def _collectPoolBlocks(self, window_msgs, relevant_memories, experience_items, crystallized_patterns, citation_registry):
+    def _collectPoolBlocks(self, window_msgs, relevant_memories, experience_items, crystallized_patterns, citation_registry, folded_hashes=None):
         from neurova.context_pool import ContextInput, ContextSource
         blocks: Dict[str, list] = {'memories': [], 'lessons': [], 'experience': [], 'emotion': [], 'tooling': [], 'history': []}
         _poolInjector = getattr(self, '_unifiedInjector', None)
@@ -213,7 +272,9 @@ class ContextAssemblyMixin:
                 blocks['lessons'].append(_lessonsText)
         window_hashes = {ContextInput.compute_hash(ContextSource.CONVERSATION, msg['content']) for msg in window_msgs}
         injected_hashes = set(window_hashes)
-        injected_hashes |= getattr(self, '_last_folded_hashes', set()) or set()
+        if folded_hashes is None:
+            folded_hashes = getattr(self, '_last_folded_hashes', set()) or set()
+        injected_hashes |= set(folded_hashes or ())
         for memory in relevant_memories or []:
             content = memory.get('content', str(memory)) if isinstance(memory, dict) else str(memory)
             injected_hashes.add(ContextInput.compute_hash(ContextSource.MEMORY, content))

@@ -237,9 +237,14 @@ class TestPoolOwnershipFollowsTurnIdentity:
 
         await _build(orch, history=[{"role": "user", "content": "普通单聊一轮"}])
 
-        assert orch.context_pool.session_id == "sess_pool", (
-            "非协作轮把 None 写进池归属 —— 条目 metadata 与持久台账的会话列双双失去依据"
+        archived = [
+            c for c in orch.context_pool.get_contexts() if "普通单聊一轮" in str(c.content)
+        ]
+        assert archived, "单聊内容未入池——本用例没打到归档路径"
+        assert (archived[0].metadata or {}).get("session_id") == "sess_pool", (
+            "非协作轮条目的会话归属缺失 —— metadata 与持久台账的会话列双双失去依据"
         )
+        assert orch.context_pool.session_id is None, "每轮 build 不得改写池共享属性"
 
     @pytest.mark.asyncio
     async def test_archived_entries_carry_the_turn_session(self):

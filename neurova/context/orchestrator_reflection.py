@@ -2,7 +2,7 @@
 """ContextOrchestrator 反思注入、归档与窗口指纹。"""
 from __future__ import annotations
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from neurova.context.recovery import assign_turn_ids
 from neurova.core.logger import get_logger
@@ -153,7 +153,13 @@ async def mark_injected_logs(growth_log_manager, logs: list) -> None:
 
 
 class ContextReflectionMixin:
-    async def _finishContext(self, context: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    async def _finishContext(
+        self,
+        context: List[Dict[str, Any]],
+        *,
+        reflectionCandidates: Optional[list] = None,
+        authoredTexts: Optional[list] = None,
+    ) -> List[Dict[str, Any]]:
         """装配出口的唯一收尾点（D5 / B6-11）：反思记账 + 降档兜底。
 
         **为什么收在出口而不是各装配分支里**：三条分支（池 / 非池降级 / 非池
@@ -161,9 +167,16 @@ class ContextReflectionMixin:
         一份判定就是三份判据，改一处漏两处（修复教义第 6 条）。且分支内部
         `draw` 之后还有一步 `compress_envelope` 确定性淘汰，只有出口能看见
         最终落地形态。
+
+        A12-01：本轮反思候选/作者文本由 build_context 以参数传入（并发会话
+        各自隔离），不再读共享 self._turnReflectionCandidates。
         """
         try:
-            await self._accountReflectionInjection(context)
+            await self._accountReflectionInjection(
+                context,
+                candidates=reflectionCandidates,
+                authored=authoredTexts,
+            )
         except Exception as exc:  # noqa: BLE001 - 记账故障不阻断上下文构建
             readout = self._contextHealthSlot("reflection_injection")
             readout["last_error"] = f"{type(exc).__name__}: {exc}"
@@ -196,7 +209,13 @@ class ContextReflectionMixin:
         return context
 
 
-    async def _accountReflectionInjection(self, context: List[Dict[str, Any]]) -> None:
+    async def _accountReflectionInjection(
+        self,
+        context: List[Dict[str, Any]],
+        *,
+        candidates: Optional[list] = None,
+        authored: Optional[list] = None,
+    ) -> None:
         """进视图才记账 + 未进视图降档兜底（D5 两条，单点实现）。
 
         - **记账**：`applied` 与本轮痕迹（`core.turn_context` 的
@@ -209,10 +228,16 @@ class ContextReflectionMixin:
         """
         from neurova.context.reflection_view import VIEW_MISS_LIMIT, enteredViewIds
 
-        candidates = list(getattr(self, "_turnReflectionCandidates", None) or [])
-        self._turnReflectionCandidates = []
-        authored = list(getattr(self, "_turnAuthoredTexts", None) or [])
-        self._turnAuthoredTexts = []
+        if candidates is None:
+            candidates = list(getattr(self, "_turnReflectionCandidates", None) or [])
+            self._turnReflectionCandidates = []
+        else:
+            candidates = list(candidates)
+        if authored is None:
+            authored = list(getattr(self, "_turnAuthoredTexts", None) or [])
+            self._turnAuthoredTexts = []
+        else:
+            authored = list(authored)
         readout = self._contextHealthSlot("reflection_injection")
         readout["selected"] = len(candidates)
         readout["missed"] = 0
@@ -289,13 +314,14 @@ class ContextReflectionMixin:
         return ContextInput.compute_hash(source, content)
 
 
-    def _archive_conversation_to_pool(self, conversation_context: List[Dict[str, Any]]) -> None:
+    def _archive_conversation_to_pool(self, conversation_context: List[Dict[str, Any]], *, session_id=None, scope=None) -> None:
         """P1-1① 写入侧归档：对话轮次打标 + tool 结果以 TOOL_CALL 源入池。
 
         - user 消息开新轮（assign_turn_ids → turn_N）
         - role=tool 的消息以 TOOL_CALL 源归档并写 pairs_with=当前轮——
           配对完整性校验（pool.draw 出口 validate_pairing）的锚点；
           视图选取产生的孤儿会在出口被剔除，池内归档不受影响
+        - A12-01：`session_id` / `scope` 显式透传给 add_context（并发会话隔离）。
         """
         # 局部导入（与 build_context 同模式，避免模块级循环依赖）
         from neurova.context_pool import ContextInput, ContextSource
@@ -328,7 +354,9 @@ class ContextReflectionMixin:
             else:
                 metadata = {"role": role, "turn_id": turn_id}
             self.context_pool.add_context(
-                ContextInput(source=source, content=content, metadata=metadata)
+                ContextInput(source=source, content=content, metadata=metadata),
+                session_id=session_id,
+                scope=scope,
             )
         # 修2：暴露本轮归档的窗口 hash 集（窗口折叠发生在归档之后——零丢失判据）
         self._last_archived_window_hashes = archived_hashes

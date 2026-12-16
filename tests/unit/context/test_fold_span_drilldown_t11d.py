@@ -277,7 +277,13 @@ class TestDrilldownByRef:
         assert line is not None, "视图里没有摘要行——本用例没打到折叠路径"
 
         pool = orch.context_pool
-        roomTurn = pool.drilldown(line)
+        from neurova.core.turn_context import set_turn_chat_scope
+
+        set_turn_chat_scope("room:project_roomD")
+        try:
+            roomTurn = pool.drilldown(line)
+        finally:
+            set_turn_chat_scope(None)
         assert roomTurn["entries"], (
             "本群轮下钻取不到本群档位的原文——作用域闸口把合法内容也挡了"
         )
@@ -285,6 +291,7 @@ class TestDrilldownByRef:
         # 换成单聊轮：同一引用不得再吐出房间内容
         pool.turn_scope = None
         pool.session_id = "sess-t11d"
+        set_turn_chat_scope(None)
         directTurn = pool.drilldown(line)
         assert not directTurn["entries"], (
             f"单聊轮按群聊档位下钻取到了房间原文：{directTurn['entries'][:1]} —— "

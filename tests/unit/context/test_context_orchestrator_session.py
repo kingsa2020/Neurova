@@ -111,8 +111,16 @@ class TestContextOrchestratorSessionBinding:
                 chat_room_id="project_roomB",
             )
 
-        assert co.context_pool.session_id == "project_roomB", (
-            "本轮有效会话没有写进池 —— `build_context` 是唯一的可变写入点"
+        # A12-01：每轮身份不再写池共享属性（并发会话会串写）；归到本轮条目 metadata 上。
+        assert co.context_pool.session_id == "s1", (
+            "每轮 build 改写了池构造期归属 —— 共享属性不再承载轮次身份"
+        )
+        archived = [
+            c for c in co.context_pool.get_contexts() if "hi" in str(c.content)
+        ]
+        assert archived, "本轮历史未入池"
+        assert (archived[0].metadata or {}).get("session_id") == "project_roomB", (
+            "本轮有效会话没有进入条目归属"
         )
         assert co.session_id == "s1", "构造期初值被就地改写（身份又变成两处可写）"
 

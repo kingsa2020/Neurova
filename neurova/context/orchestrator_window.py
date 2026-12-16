@@ -16,6 +16,8 @@ class ContextWindowMixin:
         conversation_context: list,
         budget_tokens: int,
         cache_key: Optional[str] = None,
+        turn_scope: Optional[str] = None,
+        state: Optional[dict] = None,
     ) -> list:
         """窗口预算裁剪：未超预算原样返回；超预算折叠老消息为摘要行 + 尾部窗口。
 
@@ -32,6 +34,8 @@ class ContextWindowMixin:
             normalizeViewMessages,
         )
 
+        if state is not None:
+            state.setdefault("folded_hashes", set())
         # 计量带模型名（B 卡合流）：现场有模型名即传，溢出保证金按模型生效
         # （无记录=1.0，估算与既有行为一致）。
         modelName = str(getattr(self.config, "llm_model", "") or "")
@@ -49,7 +53,11 @@ class ContextWindowMixin:
         if not msgs:
             return []
 
-        cache = self._window_cache_slot(cache_key or self._resolve_window_cache_key())
+        session_key = cache_key or self._resolve_window_cache_key()
+        cache = self._window_cache_slot(session_key)
+        if turn_scope is not None:
+            # A12-01：作用域随会话槽保存（并发会话各写各的槽，不碰池共享属性）
+            cache["_turn_scope"] = turn_scope
         total_tokens = estimate_window_tokens(msgs, model_id=modelName)
 
         # ── SC-7：反思游标水印刷新（MetaLedger 只读；每轮建图一次 SELECT）。
@@ -110,7 +118,7 @@ class ContextWindowMixin:
         if not decision.should_fold:
             # B2：零折叠轮也走冻结头——视图 = 冻结摘要行 + 未覆盖尾部，
             # 已覆盖前缀不再以裸原文反复进出视图（前缀缓存跨轮存活）。
-            return self._frozenView(msgs, cache)
+            return self._frozenView(msgs, cache, session_key=session_key)
 
         # ── B2：冻结已折叠前缀，折叠只作用于未覆盖尾部（增量折叠）。
         # 改前每次折叠都对整窗重切重摘（previous_summary 链式续写），视图头部
@@ -123,7 +131,7 @@ class ContextWindowMixin:
         if incremental:
             head_rows = cache.get("frozen_head_rows")
             if not head_rows:
-                head_rows = self._renderFrozenHead(cache, budget_tokens)
+                head_rows = self._renderFrozenHead(cache, budget_tokens, session_key=session_key)
             head_tokens = estimate_window_tokens(head_rows, model_id=modelName)
             fold_budget = max(1000, budget_tokens - head_tokens)
             if (
@@ -164,7 +172,7 @@ class ContextWindowMixin:
         carry_msgs: List[dict] = []
         if decision.reason == REASON_GROWTH_GATE:
             phaseSignal = self._phaseSuppressionSignal(
-                cache_key or self._resolve_window_cache_key()
+                session_key
             )
             if phaseSignal.get("active"):
                 self._recordFoldSuppression("phase", phaseSignal)
@@ -182,7 +190,7 @@ class ContextWindowMixin:
                 self._recordFoldSuppression(
                     "protected_all", {"carried": len(carry_msgs)}
                 )
-                return self._frozenView(msgs, cache)
+                return self._frozenView(msgs, cache, session_key=session_key)
 
         # 增量防抖（两条路径同判据）：距上次成功摘要新追加的消息数 ≤ 阈值时
         # 复用缓存摘要/免调摘要（省一轮摘要 LLM——实测摘要链路 30s+）。
@@ -229,6 +237,8 @@ class ContextWindowMixin:
         )
         if compaction is None or compaction.compacted_count == 0:
             self._last_folded_hashes = set()
+            if state is not None:
+                state["folded_hashes"] = set()
             return msgs
 
         # 本轮被折叠消息 hash 集（build_context 据此当轮防召回——刚折叠即召回
@@ -240,6 +250,8 @@ class ContextWindowMixin:
             for m in fold_source
             if m.get("content", "") not in kept_contents
         }
+        if state is not None:
+            state["folded_hashes"] = set(self._last_folded_hashes)
         # 零丢失判据的消费点：折叠发生即对归档对账，读数并进
         # get_context_health()["fold_integrity"]。
         from neurova.context.fold_integrity import verifyOrchestratorFoldIntegrity
@@ -274,7 +286,8 @@ class ContextWindowMixin:
             coveredDelta = coveredNow
             # T-11a/T-11b：新摘要推进代际栈（旧摘要降一层）并写进池带 covers。
             self._advanceFoldGeneration(
-                cache, compaction.summary, covers=coveredNow, turnIds=turnIdsNow
+                cache, compaction.summary, covers=coveredNow, turnIds=turnIdsNow,
+                session_key=session_key, scope=cache.get("_turn_scope"),
             )
         elif compaction.compacted_count > 0 and summarize is not None:
             # T-11e：本轮摘要失败（或没轮到它）。折叠发生了，但覆盖账**不推进**
@@ -292,7 +305,7 @@ class ContextWindowMixin:
                     turnsNow.append(turnId)
                     droppedMsgs.append(m)
                 worker.dispatch(
-                    sessionKey=cache_key or self._resolve_window_cache_key(),
+                    sessionKey=session_key,
                     summarize=summarize,
                     droppedMsgs=droppedMsgs,
                     covers=coversNow,
@@ -306,7 +319,7 @@ class ContextWindowMixin:
         # S6'：基线随会话时间线持久化（重启后重放恢复，冷却重建同模式）
         self._persistFoldBaseline(
             cache,
-            cache_key or self._resolve_window_cache_key(),
+            session_key,
             coveredDelta,
             reason=decision.reason,
         )
@@ -317,7 +330,7 @@ class ContextWindowMixin:
             # 在两次折叠之间逐字节复用，这正是前缀缓存存活的判据。
             # 新代摘要行由阶梯统一渲染（head_rows 已含全部代际），compaction
             # 里的那行不再重复拼入——否则最新一代在视图里出现两次。
-            head_rows = self._renderFrozenHead(cache, budget_tokens)
+            head_rows = self._renderFrozenHead(cache, budget_tokens, session_key=session_key)
             cache["frozen_head_rows"] = head_rows
             keptTail = [
                 m
@@ -353,11 +366,11 @@ class ContextWindowMixin:
                 window = [{"role": "system", "content": stub}] + window
 
             # T-11d：把这一代的 `covers_ref` 内联进摘要行 —— 模型据此**确定性**下钻。
-            window = self._inlineCoversRef(window, cache)
+            window = self._inlineCoversRef(window, cache, session_key=session_key)
             # T-11c：把唯一那行摘要换成**按距离几何退避的多档概览**（近细远粗）。
-            window = self._assembleResolutionLadder(window, cache, budget_tokens)
+            window = self._assembleResolutionLadder(window, cache, budget_tokens, session_key=session_key)
             # B2：整窗折叠后也缓存冻结头（下次零折叠轮直接复用）
-            cache["frozen_head_rows"] = self._renderFrozenHead(cache, budget_tokens)
+            cache["frozen_head_rows"] = self._renderFrozenHead(cache, budget_tokens, session_key=session_key)
 
         # SC-1/SC-8：保护尾段（边界锚点/活跃教训引用原文）原样保留在视图尾部
         # ——它们从未进折叠区（fold_source 已切除），此处只接回视图，不重复入池。

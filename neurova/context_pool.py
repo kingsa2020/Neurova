@@ -25,6 +25,9 @@ from typing import Any, Dict, Iterable, List, Optional
 
 logger = get_logger(__name__)
 
+# A12-01：显式参数「未传」哨兵——区分「调用方传了 None/空串」与「沿用池默认属性」。
+_UNSET = object()
+
 # 进程内已创建池的弱引用登记表（Issue #65 埋点）：
 # /metrics 抓取时需要枚举"活着的池"来暴露常驻条数/回收计数。弱引用保证
 # 登记本身不延长池生命周期（池被回收即自动出表），与 observe_caches 的
@@ -539,7 +542,7 @@ class ContextPool:
         session_part = self.turn_scope or self.session_id or "default"
         return f"{self.user_id}:{self.agent_id}:{session_part}"
 
-    def add_context(self, context):
+    def add_context(self, context, *, session_id=_UNSET, scope=_UNSET):
         # P3-9：持久化挪到锁外——锁内只改内存结构与待落库判定，SQLite 提交
         # （_persist_archived → _writeArchived）在锁外执行（参照同文件
         # archiveBatch 的"锁内入批、锁外 flush"形态）。写库期间不再持池锁，
@@ -559,7 +562,8 @@ class ContextPool:
             self._reclaimExpiredOnWrite()
             # 根因 A 修复: 自动注入 session_id/agent_id/user_id 到 chunk.metadata
             # (用户显式传入的字段优先,不被覆盖)
-            self._inject_isolation_tags(context)
+            # A12-01：并发会话按调用参数传入各自 session/scope，不依赖共享的池属性。
+            self._inject_isolation_tags(context, session_id=session_id, scope=scope)
 
             if self.auto_tag and hasattr(self, "_auto_tagger"):
                 context = self._auto_tagger.auto_tag(context)
@@ -866,7 +870,7 @@ class ContextPool:
         # #65：source/session 分区随整体重排同步（顺序也被重建，故不保留旧分区）
         self._read_index.rebuild(self._collector._contexts)
 
-    def _inject_isolation_tags(self, context) -> None:
+    def _inject_isolation_tags(self, context, *, session_id=_UNSET, scope=_UNSET) -> None:
         """把作用域与归属标签注入 chunk.metadata（池的唯一写入咽喉）。
 
         标签三件套 + 作用域：
@@ -875,14 +879,18 @@ class ContextPool:
         - `session_id` / `agent_id` / `user_id`：隔离键与查询分区用。
 
         用户显式传入的字段优先，不被覆盖（本轮显式作用域 > 池的轮次作用域）。
+        A12-01：`session_id`/`scope` 可由调用方逐次传入（并发会话不得改写池的
+        共享属性）；未传时才沿用构造期/池属性。
         """
         if context.metadata is None:
             context.metadata = {}
+        scope_val = self.turn_scope if scope is _UNSET else scope
+        session_val = self.session_id if session_id is _UNSET else session_id
         # 仅在缺失时注入, 尊重用户显式传入的值
-        if "chat_scope" not in context.metadata and self.turn_scope:
-            context.metadata["chat_scope"] = self.turn_scope
-        if "session_id" not in context.metadata and self.session_id is not None:
-            context.metadata["session_id"] = self.session_id
+        if "chat_scope" not in context.metadata and scope_val:
+            context.metadata["chat_scope"] = scope_val
+        if "session_id" not in context.metadata and session_val is not None:
+            context.metadata["session_id"] = session_val
         if "agent_id" not in context.metadata and self.agent_id is not None:
             context.metadata["agent_id"] = self.agent_id
         if "user_id" not in context.metadata and self.user_id is not None:
@@ -1297,11 +1305,21 @@ class ContextPool:
         """
         from neurova.collaboration.memory_scope import filter_by_tag
 
+        scope = self.turn_scope
+        if not scope:
+            # A12-01：池不再每轮被改写 turn_scope；同一条任务上下文里请求边界写
+            # 的 chat_scope 是并发安全的回落单源。
+            try:
+                from neurova.core.turn_context import get_turn_chat_scope
+
+                scope = get_turn_chat_scope() or ""
+            except Exception:  # noqa: BLE001 - 作用域面故障按 direct
+                scope = ""
         # 只认本轮那一个标签：room / chgrp / direct 三种口径的解析收在 `allowed_scopes_for_tag`
         # 一处。此处原先自带 `startswith("room:")`，接上 chgrp 后会把群归档一律判成非协作，
         # 于是"写了 chgrp: 却只放 direct"——群内容比改造前更召不回，且不会有任何判据红。
         return filter_by_tag(
-            items, lambda c: (getattr(c, "metadata", None) or {}), self.turn_scope or ""
+            items, lambda c: (getattr(c, "metadata", None) or {}), scope or ""
         )
 
     def recall_evicted(self, query: str = None, limit: int = 20) -> List:
@@ -1430,6 +1448,9 @@ class ContextPool:
         source_summary: str = "",
         covers: Optional[Dict[str, Any]] = None,
         foldSeq: Optional[int] = None,
+        *,
+        session_id=_UNSET,
+        scope=_UNSET,
     ) -> None:
         """P1-1③：把折叠摘要以 SUMMARY 源回写池（高优先级，视图可调取）。
 
@@ -1438,6 +1459,7 @@ class ContextPool:
         T-11b：可选的层索引参数（`foldSeq` / `covers`）由折叠路径传入，本方法只是
         把它交给池的唯一写入咽喉 —— 作用域因此自动继承（教义第 5 条：不在每个
         写入点各自打标）。不传则维持原有形状（溢出恢复路径的摘要不参加层索引）。
+        A12-01：`session_id` / `scope` 显式透传到写入咽喉（并发会话各自打标）。
         """
         if not (summary or "").strip():
             return
@@ -1454,10 +1476,12 @@ class ContextPool:
                 source=ContextSource.SUMMARY,
                 content=summary.strip(),
                 metadata=metadata,
-            )
+            ),
+            session_id=session_id,
+            scope=scope,
         )
 
-    def summaryLayers(self) -> List[Dict[str, Any]]:
+    def summaryLayers(self, session_id: Optional[str] = None) -> List[Dict[str, Any]]:
         """层索引的**唯一读面**（T-11b）：常驻 + 持久两源合并，档号在这里派生。
 
         返回值每条 = `{content, level, fold_seq, covers, session_id, hash}`，
@@ -1499,7 +1523,14 @@ class ContextPool:
                 except Exception as exc:  # noqa: BLE001 - 读面失败必须可见，不静默
                     self._layer_index_error = f"{type(exc).__name__}: {exc}"
                     logger.warning("层索引持久读回失败：%s", self._layer_index_error, exc_info=True)
-            return self._projectLayers(lanes)
+            layers = self._projectLayers(lanes)
+            if session_id is not None:
+                # A12-01：按调用方显式会话过滤（不再靠池共享属性）。
+                return [
+                    layer for layer in layers
+                    if str(layer.get("session_id") or "") == str(session_id)
+                ]
+            return layers
 
     def _projectLayers(self, lanes: List[Any]) -> List[Dict[str, Any]]:
         """把层节点候选投影成档号有序的索引（调用方须持 `_lock`）。

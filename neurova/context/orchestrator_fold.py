@@ -33,6 +33,9 @@ class ContextFoldMixin:
         summary: str,
         covers: Optional[List[str]] = None,
         turnIds: Optional[List[str]] = None,
+        *,
+        session_key: Optional[str] = None,
+        scope: Optional[str] = None,
     ) -> None:
         """把本轮新摘要推进代际栈：旧摘要**降一层**保留，而不是被覆盖（T-11a）。
 
@@ -81,16 +84,21 @@ class ContextFoldMixin:
             from neurova.context.fold_index import buildCovers
 
             slot["fold_seq"] = int(slot.get("fold_seq") or 0) + 1
+            archive_args = {}
+            if scope is not None:
+                archive_args["scope"] = scope
             self.context_pool.archive_summary(
                 summary,
                 source_summary=slot.get("summary_prev", ""),
                 covers=buildCovers(turnIds or (), coveredNow),
                 foldSeq=slot["fold_seq"],
+                session_id=session_key or self._resolve_window_cache_key(),
+                **archive_args,
             )
         slot["summary_prev"] = summary
 
 
-    def _inlineCoversRef(self, window: list, slot: dict) -> list:
+    def _inlineCoversRef(self, window: list, slot: dict, session_key: Optional[str] = None) -> list:
         """把这一代的 `covers_ref` 追加到窗口里的摘要行尾部（T-11d）。
 
         引用由 `fold_index.renderCoversRef` 单点派生（与解析同模块，语法只有一个
@@ -106,7 +114,7 @@ class ContextFoldMixin:
             return window
         from neurova.context.fold_index import renderCoversRef
 
-        ref = renderCoversRef(foldSeq, self._resolve_window_cache_key())
+        ref = renderCoversRef(foldSeq, session_key or self._resolve_window_cache_key())
         return [self._withCoversRef(msg, ref) for msg in window]
 
 
@@ -124,7 +132,7 @@ class ContextFoldMixin:
 
 
     def _assembleResolutionLadder(
-        self, window: list, slot: dict, windowBudget: int
+        self, window: list, slot: dict, windowBudget: int, session_key: Optional[str] = None
     ) -> list:
         """按位置几何退避装配多档概览行（T-11c，工单 §12.4 第 17 步）。
 
@@ -194,11 +202,8 @@ class ContextFoldMixin:
         # 而台账库按 (user, agent) 分库、内含该 agent 其它会话的层行。不过滤就会
         # 把别人的摘要装进本轮视图（P1-1/T-03 同族）。判据取池的本轮身份
         # （`pool.session_id`，就是写入侧打标的同一个值，不另算一份身份）。
-        layers = [
-            layer
-            for layer in pool.summaryLayers()
-            if layer.get("session_id") == pool.session_id
-        ]
+        sessionKey = session_key or self._resolve_window_cache_key()
+        layers = list(pool.summaryLayers(session_id=sessionKey))
         if not layers:
             # 本会话从未成功摘要（`fold_seq` 恒 0，或索引里只有别人的档）：
             # 视图里那行是静态折叠桩，是本票之前就有的诚实降级面，原样留着。
@@ -215,7 +220,7 @@ class ContextFoldMixin:
         )
         budgets = ladderBudgets(len(layers), regionBudget)
 
-        sessionKey = self._resolve_window_cache_key()
+        sessionKey = session_key or self._resolve_window_cache_key()
         rows: list = []
         truncated = 0
         assembled = 0
@@ -302,7 +307,10 @@ class ContextFoldMixin:
         cache["last_count"] = max(int(cache.get("last_count") or 0), int(lastCount))
         for fingerprint in covers:
             cache["covered"].add(fingerprint)
-        self._advanceFoldGeneration(cache, summary, covers=covers, turnIds=turnIds)
+        self._advanceFoldGeneration(
+            cache, summary, covers=covers, turnIds=turnIds,
+            session_key=sessionKey, scope=cache.get("_turn_scope"),
+        )
         # SC-6：后台补做提交的覆盖账同样进折叠后召回率账本（与热路径同源）
         self._noteFoldRecallEvent(sessionKey, covers, cache, reason="rollup")
 
@@ -473,7 +481,7 @@ class ContextFoldMixin:
             logger.debug("折叠基线重放失败（按无基线处理）", exc_info=True)
 
 
-    def _renderFrozenHead(self, cache: dict, budget_tokens: int) -> list:
+    def _renderFrozenHead(self, cache: dict, budget_tokens: int, session_key: Optional[str] = None) -> list:
         """B2：把已覆盖前缀渲染成冻结头（代际阶梯，region=整预算）。
 
         与尾部实占解耦：同一批代际渲染出的行**只取决于（代际栈，预算）**，
@@ -493,12 +501,12 @@ class ContextFoldMixin:
                     "如需细节请让我检索历史记忆。）"
                 ),
             }
-        rows = self._inlineCoversRef([row], cache)
-        rows = self._assembleResolutionLadder(rows, cache, budget_tokens)
+        rows = self._inlineCoversRef([row], cache, session_key=session_key)
+        rows = self._assembleResolutionLadder(rows, cache, budget_tokens, session_key=session_key)
         return rows
 
 
-    def _frozenView(self, msgs: list, cache: dict) -> list:
+    def _frozenView(self, msgs: list, cache: dict, session_key: Optional[str] = None) -> list:
         """B2：零折叠轮的视图 = 冻结头 + 未覆盖尾部。
 
         无已覆盖前缀时原样返回（与改前逐字一致）。冻结头渲染产物缓存在
@@ -514,7 +522,9 @@ class ContextFoldMixin:
         head_rows = cache.get("frozen_head_rows")
         if not head_rows:
             head_rows = self._renderFrozenHead(
-                cache, self._effectiveWindowBudget(self._resolve_window_token_budget())
+                cache,
+                self._effectiveWindowBudget(self._resolve_window_token_budget()),
+                session_key=session_key,
             )
         cache["frozen_head_rows"] = head_rows
         return head_rows + rest
@@ -581,7 +591,8 @@ class ContextFoldMixin:
         # 与 auto 路径同源（_resolve_window_token_budget → _window_token_budget
         # 覆盖生效），保证测试/运维显式预算下两路结论一致
         budget = max(1500, self._resolve_window_token_budget() // 2)
-        cache = self._window_cache_slot(self._resolve_window_cache_key())
+        manualSessionKey = self._resolve_window_cache_key()
+        cache = self._window_cache_slot(manualSessionKey)
 
         compaction = await compact_window(
             msgs,
@@ -617,11 +628,12 @@ class ContextFoldMixin:
                 turnIdsNow.append(turnId)
             prevFoldSeq = int(cache.get("fold_seq") or 0)
             self._advanceFoldGeneration(
-                cache, compaction.summary, covers=coveredNow, turnIds=turnIdsNow
+                cache, compaction.summary, covers=coveredNow, turnIds=turnIdsNow,
+                session_key=manualSessionKey, scope=cache.get("_turn_scope"),
             )
             # S6'：手动压缩推进的覆盖账/代际同样落时间线（与自动折叠同一事实源）
             self._persistFoldBaseline(
-                cache, self._resolve_window_cache_key(), coveredNow, reason="manual_compact"
+                cache, manualSessionKey, coveredNow, reason="manual_compact"
             )
             if int(cache.get("fold_seq") or 0) > prevFoldSeq:
                 # SC-5：仅当这一代真的归档进了池索引（层序推进了），才把寻址

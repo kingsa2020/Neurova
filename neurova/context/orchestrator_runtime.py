@@ -2,6 +2,7 @@
 """ContextOrchestrator 健康读数、运行装配与生命周期。"""
 from __future__ import annotations
 
+from contextvars import ContextVar
 from typing import Any, Dict, Optional
 
 from neurova.context.builder import ContextBuilder
@@ -11,6 +12,28 @@ from neurova.context.orchestrator_fold import _foldRecallWindowTurnsForShape
 from neurova.core.logger import get_logger
 
 logger = get_logger(__name__)
+
+# A12-01：本轮有效会话身份的任务级覆盖（并发 build_context 各自隔离；不是
+# 共享可变属性）。未设置时回落到原有回落链。
+_TURN_SESSION_UNSET = object()
+_TURN_SESSION_OVERRIDE: ContextVar = ContextVar(
+    "neurova_context_orchestrator_turn_session", default=_TURN_SESSION_UNSET
+)
+
+
+def _resolveTurnSessionForBuild(orch: Any, chat_room_id: str) -> Optional[str]:
+    """按本轮调用参数解析会话键：房间 → 构造期显式覆盖 → 每轮身份单源。"""
+    room = str(chat_room_id or "").strip()
+    if room:
+        return room
+    explicit = getattr(orch, "_session_id", None)
+    if explicit:
+        return str(explicit)
+    agent = getattr(orch, "_agent", None)
+    turn_session = getattr(agent, "current_session_id", None) if agent is not None else None
+    if not isinstance(turn_session, str):
+        turn_session = ""
+    return turn_session.strip() or None
 
 
 class ContextRuntimeMixin:
@@ -463,6 +486,9 @@ class ContextRuntimeMixin:
         刻意**不**给 `build_context` 加 `session_id` 形参：那会与第 3 条并存成两份
         定义（修复教义第 6 条），掩盖入口真正缺的是"读单源"而不是"少个参数"。
         """
+        override = _TURN_SESSION_OVERRIDE.get()
+        if override is not _TURN_SESSION_UNSET:
+            return str(override or "").strip() or None
         room = getattr(self, "_turn_room_id", "") or ""
         if room:
             return room

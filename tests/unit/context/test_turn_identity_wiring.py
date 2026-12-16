@@ -200,9 +200,8 @@ class TestPoolIdentityFollowsTurnSession:
             collab=False,
         )
 
-        assert orch.context_pool.session_id == "sess-pool-1", (
-            "非协作轮把 None 写进 pool.session_id —— 条目 metadata / query 的本会话优先 / "
-            "持久台账 session 列三处同时失效"
+        assert orch.context_pool.session_id is None, (
+            "A12-01：每轮 build 不得把本轮身份写进池共享属性（并发会话会串写）"
         )
         archived = [
             c for c in orch.context_pool.get_contexts() if "家里地址" in str(c.content)
@@ -224,9 +223,14 @@ class TestPoolIdentityFollowsTurnSession:
             room_id="project_roomB",
         )
 
-        assert orch.context_pool.session_id == "project_roomB", (
-            "协作轮的房间身份被每轮 turn session 覆盖"
+        archived = [
+            c for c in orch.context_pool.get_contexts() if "ZEPHYR-9" in str(c.content)
+        ]
+        assert archived, "群内容未入池——本用例没打到归档路径"
+        assert (archived[0].metadata or {}).get("session_id") == "project_roomB", (
+            "协作轮的房间身份没有成为本轮条目归属（被 turn session 覆盖）"
         )
+        assert orch.context_pool.session_id is None
 
 
 class TestIdentitylessTurnIsVisible:

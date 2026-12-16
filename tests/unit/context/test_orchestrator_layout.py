@@ -69,7 +69,8 @@ def testBuildContextMovesButSignatureStays():
 
 def testBuildContextIsSplitWithoutChangingSectionOrder():
     mixin = import_module("neurova.context.orchestrator_assembly").ContextAssemblyMixin
-    source = inspect.getsource(mixin.build_context)
+    # A12-01：build_context 为任务级会话覆盖包装，主体步骤在 _buildContextWithTurn。
+    source = inspect.getsource(getattr(mixin, "_buildContextWithTurn", mixin.build_context))
     assert len(source.splitlines()) <= 160
     tree = ast.parse(textwrap.dedent(source))
     expectedCalls = [
