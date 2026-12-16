@@ -8,6 +8,17 @@
         class="terms-search"
         :placeholder="t('ontology.termSearch')"
       />
+      <a-select
+        v-model:value="langFilter"
+        size="sm"
+        class="terms-lang-filter"
+        data-testid="terms-lang-filter"
+      >
+        <a-select-option value="">{{ t('ontology.termLangAll') }}</a-select-option>
+        <a-select-option v-for="lang in availableLangs" :key="lang" :value="lang">
+          {{ lang }}
+        </a-select-option>
+      </a-select>
       <GlassButton v-if="isAdmin" size="sm" data-testid="terms-new" @click="openCreate">
         {{ t('ontology.newTerm') }}
       </GlassButton>
@@ -55,7 +66,13 @@
             >
               <td class="mono">{{ term.term_id }}</td>
               <td>{{ term.kind }}</td>
-              <td>{{ term.label }}</td>
+              <td>
+                <span class="term-label-main">{{ displayLabel(term) }}</span>
+                <a-tag v-if="displayLang(term)" class="term-lang-tag">{{ displayLang(term) }}</a-tag>
+                <div v-if="termLangLabels(term).length" class="term-lang-list">
+                  <a-tag v-for="item in termLangLabels(term)" :key="item.lang">{{ item.lang }}: {{ item.value }}</a-tag>
+                </div>
+              </td>
               <td class="mono">{{ term.parent_term_id || '-' }}</td>
               <td>{{ term.version }}</td>
               <td v-if="isAdmin">
@@ -310,6 +327,7 @@ const { t } = useI18n()
 const loading = ref(false)
 const saving = ref(false)
 const filter = ref('')
+const langFilter = ref('')
 const terms = ref<OntologyTerm[]>([])
 
 const editorVisible = ref(false)
@@ -379,15 +397,62 @@ const form = reactive<TermForm>(emptyForm())
 
 const conceptTerms = computed(() => terms.value.filter((item) => item.kind === 'concept'))
 
+/** 可用语言集合：来自本租户术语的 labels/alt_labels 键（服务端数据驱动，不写死语言表）。 */
+const availableLangs = computed(() => {
+  const langs = new Set<string>()
+  for (const term of terms.value) {
+    for (const lang of Object.keys(term.labels ?? {})) langs.add(lang)
+    for (const lang of Object.keys(term.alt_labels ?? {})) langs.add(lang)
+  }
+  return [...langs].sort()
+})
+
+function termLangLabels(term: OntologyTerm): Array<{ lang: string; value: string }> {
+  const labels = term.labels ?? {}
+  return Object.keys(labels)
+    .sort()
+    .map((lang) => ({ lang, value: String(labels[lang] ?? '') }))
+    .filter((item) => item.value.trim())
+}
+
+function displayLabel(term: OntologyTerm): string {
+  const lang = langFilter.value
+  if (lang && term.labels && term.labels[lang]) return String(term.labels[lang])
+  return term.label ?? ''
+}
+
+function displayLang(term: OntologyTerm): string {
+  const lang = langFilter.value
+  return lang && term.labels && term.labels[lang] ? lang : ''
+}
+
 const filteredTerms = computed(() => {
   /* 分页在模板层做切片 */
   const needle = filter.value.trim().toLowerCase()
-  if (!needle) return terms.value
+  const lang = langFilter.value
   return terms.value.filter((term) => {
-    const haystack = [term.term_id, term.label, ...(term.aliases ?? [])].join(' ').toLowerCase()
+    if (lang) {
+      const labels = term.labels ?? {}
+      const altLabels = term.alt_labels ?? {}
+      const hasLang = Boolean(String(labels[lang] ?? '').trim())
+        || (Array.isArray(altLabels[lang]) && altLabels[lang].length > 0)
+      if (!hasLang) return false
+    }
+    if (!needle) return true
+    const multi = [
+      ...Object.values(term.labels ?? {}).map((v) => String(v ?? '')),
+      ...Object.values(term.alt_labels ?? {}).flatMap((vals) => (
+        Array.isArray(vals) ? vals.map((v) => String(v ?? '')) : []
+      )),
+    ]
+    const haystack = [term.term_id, term.label, ...(term.aliases ?? []), ...multi]
+      .join(' ')
+      .toLowerCase()
     return haystack.includes(needle)
   })
 })
+
+watch(langFilter, () => { termsCurrentPage.value = 1 })
 
 const termsCurrentPage = ref(1)
 const pagedTerms = computed(() => filteredTerms.value.slice((termsCurrentPage.value - 1) * 20, termsCurrentPage.value * 20))
@@ -625,6 +690,19 @@ defineExpose({ loadTerms })
 }
 .terms-search {
   max-width: 240px;
+}
+.terms-lang-filter {
+  width: 130px;
+  flex: none;
+}
+.term-lang-tag {
+  margin-left: 6px;
+}
+.term-lang-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
 }
 .terms-layout {
   display: grid;
