@@ -26,6 +26,21 @@ if TYPE_CHECKING:  # 只为注解：实体在 chat_pipeline，反向导入会成
 logger = get_logger(__name__)
 
 
+def raiseForLlmErrorText(reply: str) -> str:
+    """A04-03：调用生成处的 `[LLM Error]` 文本统一归一为 LLMError 异常。
+
+    非流式失败曾以正常回复字符串返回，主链当真实答复落会话并喂经验提炼；
+    流式路径则抛异常走失败落点——同一失败三种语义。所有调用出口都经此处
+    归一，交给 ChatPipeline 既有失败落点（_landFailedTurn）统一处置。
+    """
+    if isinstance(reply, str) and reply.startswith("[LLM Error]"):
+        from neurova.llm_client import LLMError
+
+        detail = reply[len("[LLM Error]"):].strip() or "LLM 调用失败"
+        raise LLMError(detail)
+    return reply
+
+
 async def callLegacyNormal(pipeline, ctx: "ChatContext") -> str:
     """非流式 fallback"""
     response = await pipeline.llm_client.chat(ctx.context)
@@ -39,12 +54,19 @@ async def callLegacyNormal(pipeline, ctx: "ChatContext") -> str:
             else:
                 reply = str(raw)
         else:
-            reply = f"[LLM Error] {response.get('error', 'Unknown error')}"
+            from neurova.agent.loops.base import BaseAgentLoop
+            from neurova.llm_client import LLMError
+
+            rawError = response.get("error", "Unknown error")
+            exc = BaseAgentLoop._raise_for_error_dict(response)
+            if not isinstance(exc, LLMError):
+                exc = LLMError(str(rawError))
+            raise exc
     elif hasattr(response, "content"):
         reply = response.content
     else:
         reply = str(response)
-    return reply
+    return raiseForLlmErrorText(reply)
 
 
 

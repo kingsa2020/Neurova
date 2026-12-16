@@ -400,9 +400,10 @@ class ChatLlmMixin:
         """通过 Agent Loop 调用 LLM"""
         try:
             if ctx.stream:
-                return await self._call_loop_stream(ctx, tools_for_llm)
+                reply = await self._call_loop_stream(ctx, tools_for_llm)
             else:
-                return await self._call_loop_normal(ctx, tools_for_llm)
+                reply = await self._call_loop_normal(ctx, tools_for_llm)
+            return legacy_call.raiseForLlmErrorText(reply)
         except Exception as e:
             # LLM 供应商错误（限流/认证/连接/token 超限）必须直接上抛：
             # 静默 fallback 到 legacy 会掩盖真实原因（实测缺陷：限流被转译成
@@ -415,7 +416,7 @@ class ChatLlmMixin:
                 raise
             # Loop 实现错误 fallback 到 legacy（记录原因，禁止静默）
             logger.warning("Agent Loop failed (%s: %s), falling back to legacy", type(e).__name__, e)
-            return await self._call_legacy(ctx)
+            return legacy_call.raiseForLlmErrorText(await self._call_legacy(ctx))
 
     async def _call_loop_normal(self, ctx: ChatContext, tools_for_llm: Optional[List]) -> str:
         """非流式调用 Agent Loop（含自动续写）"""
@@ -426,6 +427,7 @@ class ChatLlmMixin:
             thinking_budget=self._thinking_budget_of(ctx),
         )
         reply = response.content if response else ""
+        legacy_call.raiseForLlmErrorText(reply)
 
         # 捕获思考过程
         if response and hasattr(response, "reasoning_content") and response.reasoning_content:
