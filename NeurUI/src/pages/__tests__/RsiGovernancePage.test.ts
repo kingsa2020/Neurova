@@ -234,7 +234,7 @@ describe('RsiGovernancePage — 运行参数区（R7）', () => {
     expect(inputOf(wrapper, '[data-testid="rsi-param-phase"]').value).toBe('2')
     expect(inputOf(wrapper, '[data-testid="rsi-param-metacog"]').checked).toBe(true)
     expect(inputOf(wrapper, '[data-testid="rsi-param-rollback-persistence"]').checked).toBe(false)
-    expect(inputOf(wrapper, '[data-testid="rsi-param-cross-context-evidence"]').checked).toBe(false)
+    expect(inputOf(wrapper, '[data-testid="rsi-param-cross-context-evidence"]').checked).toBe(true)
     expect(inputOf(wrapper, '[data-testid="rsi-param-canary-window"]').value).toBe('600')
     expect(inputOf(wrapper, '[data-testid="rsi-param-max-error-rate"]').value).toBe('0.3')
     expect(inputOf(wrapper, '[data-testid="rsi-param-min-success-drop"]').value).toBe('0.2')
@@ -253,7 +253,7 @@ describe('RsiGovernancePage — 运行参数区（R7）', () => {
     await wrapper.find('[data-testid="rsi-param-max-error-rate"]').setValue(0.5)
     await wrapper.find('[data-testid="rsi-param-metacog"]').setValue(false)
     await wrapper.find('[data-testid="rsi-param-rollback-persistence"]').setValue(true)
-    await wrapper.find('[data-testid="rsi-param-cross-context-evidence"]').setValue(true)
+    await wrapper.find('[data-testid="rsi-param-cross-context-evidence"]').setValue(false)
     await wrapper.find('[data-testid="rsi-params-save"]').trigger('click')
     await flushPromises()
 
@@ -268,7 +268,7 @@ describe('RsiGovernancePage — 运行参数区（R7）', () => {
     expect(updateEvolutionSettings).toHaveBeenCalledWith({
       rsi_rollback_persistence_enabled: true,
       rsi_narrow_retry_enabled: false,
-      rsi_cross_context_evidence_enabled: true,
+      rsi_cross_context_evidence_enabled: false,
     })
     expect(message.success).toHaveBeenCalled()
   })

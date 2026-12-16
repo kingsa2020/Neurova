@@ -600,7 +600,7 @@ class GenerationOrchestrator:
             self._recordBudgetBlock(roundNo, budgetReason)
             return None
         try:
-            # C1：I_1 历史证据投影按轮刷新（账本随开代增长，构造期快照会过期；
+            # I_2：历史证据投影按轮刷新（账本随开代增长，构造期快照会过期；
             # 每代投影走 B1 过滤——隔离硬门在投影层，策略只消费给定投影）。
             self._refreshPolicyProblemHistory()
             with self._lock:
@@ -2302,7 +2302,7 @@ class GenerationOrchestrator:
         return str(getattr(rsi, "agent_id", "") or "").strip()
 
     def _refreshPolicyProblemHistory(self) -> None:
-        """C1/C2：按轮把 B1 过滤投影刷新进历史证据策略（证据随行增长）。
+        """I_2：按轮把 B1 过滤投影刷新进历史证据策略（证据随行增长）。
 
         只在策略版本消费历史证据时动手（I_0/其他版本不消费投影）；投影带
         当前策略来源（policyContext），I_2 据此区分同期/跨期证据。账本读面

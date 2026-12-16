@@ -19,7 +19,7 @@
 - **有界读面**：``readoutForPrompt(maxChars)`` 按「回滚数降序 → 最近失败优先」
   排序输出，超预算截断处显式 ``…（截断）``，不给无界注入留门。
 
-消费方：批二 B2（文本臂变异上下文注入）、批三 C1（I_1 历史证据打分）。
+消费方：批二 B2（文本臂变异上下文注入）、I_2（历史证据打分）。
 """
 
 from typing import Any, Dict, List, Optional, Tuple

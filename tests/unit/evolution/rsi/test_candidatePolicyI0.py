@@ -178,7 +178,12 @@ class TestVersionLedger:
 
 
 def test_orchestrator_registers_I0_and_delegates(tmp_path, monkeypatch):
-    """装配格：编排器构造即注册 I_0；generate_optimizations 产出自策略步进值集。"""
+    """装配格：开关关时编排器装配 I_0；generate_optimizations 产出自策略步进值集。"""
+    settings_path = tmp_path / "evolution_settings.json"
+    settings_path.write_text(
+        json.dumps({"rsi_cross_context_evidence_enabled": False}), encoding="utf-8"
+    )
+    monkeypatch.setenv("NEUROVA_EVOLUTION_SETTINGS", str(settings_path))
     ledger_path = tmp_path / "improver_versions.json"
     monkeypatch.setenv("NEUROVA_RSI_IMPROVER_LEDGER", str(ledger_path))
     from unittest.mock import MagicMock

@@ -2996,7 +2996,7 @@ conflictTimeReadout: 'Lettura temporale: {basis} (vecchia {old} → nuova {new})
     narrowRetryLabel: "Porta di ritento di restringimento",
     narrowRetryHint: "Se attivata, i candidati parametro che non superano i cancelli G2 business/G3 regressione vengono ristretti una volta (a metà strada verso il valore attuale) e rivalidati con verifica baypass completa. I fallimenti di sopravvivenza G0 non vengono ritentati. Al massimo una volta per generazione.",
     crossContextEvidenceLabel: "Isolamento delle prove tra contesti (I_2)",
-    crossContextEvidenceHint: "Se attivata, il braccio parametri sceglie la politica di evidenza storica I_2: l'evidenza dello stesso contesto mantiene il peso pieno, mentre i fallimenti di contesto diverso da un vecchio modello/provider sono ridotti di mezzo livello (×0.75); se disattivata, l'impostazione predefinita I_0 resta invariata.",
+    crossContextEvidenceHint: "Attivata per impostazione predefinita: il braccio parametri sceglie la politica di evidenza storica I_2 — l'evidenza dello stesso contesto mantiene il peso pieno, mentre i fallimenti di contesto diverso da un vecchio modello/provider sono ridotti di mezzo livello (×0.75); se disattivata si usa I_0 (senza evidenza storica).",
     phaseMinAppliedLabel: "Numero minimo di applicazioni per la promozione",
     phaseMinAppliedHint: "Numero cumulativo minimo di applicazioni reali (iterazioni con applied_count>0) prima di passare alla fase successiva.",
     phaseNLabel: "Soglia della fase {phase}",

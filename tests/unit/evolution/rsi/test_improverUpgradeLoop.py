@@ -89,18 +89,18 @@ class TestApprovalGate:
 
         with pytest.raises(Exception):
             ledger.register_upgraded_version(
-                version="I_1", summary="derived", derived_from="I_0",
+                version="I_t1", summary="derived", derived_from="I_0",
                 derivation={"ratios_excluded": [0.2]},
                 probe_readout=None,  # 无证据
             )
         # 带证据的换版入账，且 Γ 读数落账可读回
         ledger.register_upgraded_version(
-            version="I_1", summary="derived", derived_from="I_0",
+            version="I_t1", summary="derived", derived_from="I_0",
             derivation={"ratios_excluded": [0.2]},
             probe_readout={"state": "measured", "score": 0.012},
         )
         entries = ledger.readAll()
-        upgraded = [e for e in entries if e["version"] == "I_1"]
+        upgraded = [e for e in entries if e["version"] == "I_t1"]
         assert upgraded and upgraded[0]["probe_gamma"] == 0.012
         assert upgraded[0]["derivation"]["ratios_excluded"] == [0.2]
 
@@ -121,7 +121,7 @@ class TestApprovalGate:
         ledger.register("I_0", I_0_SUMMARY)
         with pytest.raises(Exception):
             ledger.register_upgraded_version(
-                version="I_1", summary="d", derived_from="I_0", derivation={},
+                version="I_t1", summary="d", derived_from="I_0", derivation={},
                 probe_readout={"state": "insufficient_data", "score": None},
             )
 
@@ -134,7 +134,7 @@ class TestPolicyRebuildFromLedger:
         ledger = resolve_improver_ledger()
         ledger.register("I_0", I_0_SUMMARY)
         ledger.register_upgraded_version(
-            version="I_1", summary="drop 0.20 tier", derived_from="I_0",
+            version="I_t1", summary="drop 0.20 tier", derived_from="I_0",
             derivation={"ratios_excluded": [0.2]},
             probe_readout={"state": "measured", "score": 0.01},
         )
@@ -147,7 +147,7 @@ class TestPolicyRebuildFromLedger:
             sleep_system=MagicMock(), emotion_system=MagicMock(),
             experience_system=MagicMock(), tool_memory_system=MagicMock(),
         )
-        assert orch._candidate_policy.version == "I_1", (
+        assert orch._candidate_policy.version == "I_t1", (
             f"构造期没按台账重建 I_t：{orch._candidate_policy.version}")
         ratios = {c.parameters["adjustment_ratio"]
                   for c in orch._candidate_policy.stepCandidates(
@@ -155,6 +155,12 @@ class TestPolicyRebuildFromLedger:
         assert 0.20 not in ratios
 
     def test_no_upgrade_entry_falls_back_to_I0(self, tmp_path, monkeypatch):
+        settings_path = tmp_path / "evolution_settings.json"
+        settings_path.write_text(
+            json.dumps({"rsi_cross_context_evidence_enabled": False}),
+            encoding="utf-8",
+        )
+        monkeypatch.setenv("NEUROVA_EVOLUTION_SETTINGS", str(settings_path))
         monkeypatch.setenv("NEUROVA_RSI_IMPROVER_LEDGER", str(tmp_path / "l.json"))
         from unittest.mock import MagicMock
 

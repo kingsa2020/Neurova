@@ -279,7 +279,7 @@ const params = ref({
   metacog_gate_enabled: false,
   rsi_rollback_persistence_enabled: true,
   rsi_narrow_retry_enabled: false,
-  rsi_cross_context_evidence_enabled: false,
+  rsi_cross_context_evidence_enabled: true,
   rsi_phase_min_applied: {} as Record<string, number>,
   rsi_canary_window_seconds: 300,
   max_error_rate: 0.2,
@@ -326,7 +326,7 @@ async function loadParams() {
     params.value.rsi_narrow_retry_enabled =
       evo.rsi_narrow_retry_enabled === true
     params.value.rsi_cross_context_evidence_enabled =
-      evo.rsi_cross_context_evidence_enabled === true
+      evo.rsi_cross_context_evidence_enabled !== false
     paramsLoaded.value = true
   } catch (err) {
     // 读数失败不冒充加载成功：提示行给出原因，提交被 saveParams 拦下

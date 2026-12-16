@@ -25,7 +25,6 @@ from neurova.evolution.rsi.candidate_policy import (
     CROSS_CONTEXT_EVIDENCE_PENALTY,
     HISTORY_EVIDENCE_PENALTY,
     I_0_VERSION,
-    I_1_VERSION,
     I_2_SUMMARY,
     I_2_VERSION,
     CandidatePolicy,
@@ -85,12 +84,12 @@ def _group(attempts, parameter="s.p", direction="up"):
     }
 
 
-def _attempt(no, *, status="rejected", same=None, context=None):
+def _attempt(no, *, status="rejected", same=None, context=None, observed=None):
     record = {
         "generationNo": no,
         "rationale": "尝试",
         "predictedTargets": [],
-        "observedOutcome": {},
+        "observedOutcome": dict(observed or {}),
         "verdict": {},
         "decision": None,
         "status": status,
@@ -276,14 +275,90 @@ class TestCandidatePolicyI2:
         base = CandidatePolicy.I_0(**_deps()).heuristicScore(_candidate())
         assert i2.heuristicScore(_candidate()) == pytest.approx(base)
 
-    def test_i1_behavior_unchanged_with_provenance_fields(self):
-        i1 = CandidatePolicy.I_1(problem_history=[
-            _group(attempts=[_attempt(1, status="rejected", same=False)]),
+    def test_full_chain_identical_without_projection(self):
+        c0 = _candidate()
+        i0 = CandidatePolicy.I_0(**_deps())
+        i2 = CandidatePolicy.I_2(problem_history=[], **_deps())
+        assert i2.heuristicScore(c0) == i0.heuristicScore(c0)
+        assert i2.quickEvalScore(c0) == i0.quickEvalScore(c0)
+        assert i2.validationResult(c0) == i0.validationResult(c0)
+
+    def test_rolledback_recent_penalizes(self):
+        i2 = CandidatePolicy.I_2(problem_history=[
+            _group(attempts=[
+                _attempt(1, status="deployed", same=True),
+                _attempt(2, status="rolledBack", same=True,
+                         observed={"rolledBack": True}),
+            ]),
         ], **_deps())
         base = CandidatePolicy.I_0(**_deps()).heuristicScore(_candidate())
-        assert i1.heuristicScore(_candidate()) == pytest.approx(
+        assert i2.heuristicScore(_candidate()) == pytest.approx(
             base * HISTORY_EVIDENCE_PENALTY
         )
+
+    def test_window_is_three_recent(self):
+        i2 = CandidatePolicy.I_2(problem_history=[
+            _group(attempts=[
+                _attempt(1, status="rejected", same=True),
+                _attempt(2, status="deployed", same=True),
+                _attempt(3, status="deployed", same=True),
+                _attempt(4, status="deployed", same=True),
+            ]),
+        ], **_deps())
+        base = CandidatePolicy.I_0(**_deps()).heuristicScore(_candidate())
+        assert i2.heuristicScore(_candidate()) == pytest.approx(base)
+
+    def test_reverse_direction_not_penalized(self):
+        i2 = CandidatePolicy.I_2(problem_history=[
+            _group(direction="up", attempts=[
+                _attempt(1, status="rejected", same=True)]),
+        ], **_deps())
+        cand = _candidate(current=0.9, new=0.8)
+        assert i2.heuristicScore(cand) == pytest.approx(
+            CandidatePolicy.I_0(**_deps()).heuristicScore(cand)
+        )
+
+    def test_different_parameter_not_penalized(self):
+        i2 = CandidatePolicy.I_2(problem_history=[
+            _group(parameter="other.p", attempts=[
+                _attempt(1, status="rejected", same=True)]),
+        ], **_deps())
+        base = CandidatePolicy.I_0(**_deps()).heuristicScore(_candidate())
+        assert i2.heuristicScore(_candidate()) == pytest.approx(base)
+
+    def test_all_green_deployed_restores_base(self):
+        i2 = CandidatePolicy.I_2(problem_history=[
+            _group(attempts=[
+                _attempt(1, status="deployed", same=True),
+                _attempt(2, status="deployed", same=True),
+            ]),
+        ], **_deps())
+        base = CandidatePolicy.I_0(**_deps()).heuristicScore(_candidate())
+        assert i2.heuristicScore(_candidate()) == pytest.approx(base)
+
+    def test_mixed_evidence_penalizes(self):
+        i2 = CandidatePolicy.I_2(problem_history=[
+            _group(attempts=[
+                _attempt(1, status="deployed", same=True),
+                _attempt(2, status="rejected", same=True),
+            ]),
+        ], **_deps())
+        base = CandidatePolicy.I_0(**_deps()).heuristicScore(_candidate())
+        assert i2.heuristicScore(_candidate()) == pytest.approx(
+            base * HISTORY_EVIDENCE_PENALTY
+        )
+
+    def test_i1_retired_from_candidate_policy(self):
+        import neurova.evolution.rsi.candidate_policy as module
+
+        assert not hasattr(module, "I_1_VERSION")
+        assert not hasattr(module, "I_1_SUMMARY")
+        assert not hasattr(CandidatePolicy, "I_1")
+
+    def test_forged_version_rejected(self):
+        ledger = ImproverVersionLedger()
+        with pytest.raises(KeyError, match="未在台账注册"):
+            ledger.requireKnown("I_9")
 
     def test_i2_goes_through_version_ledger_and_rebuilds(self, tmp_path):
         ledger = ImproverVersionLedger(path=tmp_path / "ledger.json")
@@ -398,19 +473,24 @@ class TestOrchestratorProvenanceWiring:
 
 
 class TestCrossContextSwitchActivation:
-    """A：默认关的 opt-in 治理键——开时装配选 I_2，关时维持 I_0（零行为差）。"""
+    """默认开启：默认装配选 I_2；显式关闭维持 I_0（零行为差）。"""
 
     @staticmethod
-    def _buildRsi(tmp_path, monkeypatch, *, enabled):
+    def _buildRsi(tmp_path, monkeypatch, *, enabled=None):
         from neurova.evolution.rsi.orchestrator import RSIOrchestrator
         from tests.unit.evolution.conftest import _default_systems
 
         settings_path = tmp_path / "evolution_settings.json"
-        settings_path.write_text(
-            json.dumps({"rsi_cross_context_evidence_enabled": enabled}),
-            encoding="utf-8",
-        )
-        monkeypatch.setenv("NEUROVA_EVOLUTION_SETTINGS", str(settings_path))
+        if enabled is None:
+            monkeypatch.setenv(
+                "NEUROVA_EVOLUTION_SETTINGS", str(tmp_path / "no_settings.json")
+            )
+        else:
+            settings_path.write_text(
+                json.dumps({"rsi_cross_context_evidence_enabled": enabled}),
+                encoding="utf-8",
+            )
+            monkeypatch.setenv("NEUROVA_EVOLUTION_SETTINGS", str(settings_path))
         monkeypatch.setenv(
             "NEUROVA_RSI_IMPROVER_LEDGER", str(tmp_path / "improver_ledger.json")
         )
@@ -426,10 +506,14 @@ class TestCrossContextSwitchActivation:
             agent_id="pc-switch",
         )
 
-    def test_switch_defaults_off(self):
+    def test_switch_defaults_on(self):
         from neurova.evolution.evolution_settings import EvolutionSettings
 
-        assert EvolutionSettings().rsi_cross_context_evidence_enabled is False
+        assert EvolutionSettings().rsi_cross_context_evidence_enabled is True
+
+    def test_default_assembly_selects_i2(self, tmp_path, monkeypatch):
+        orch = self._buildRsi(tmp_path, monkeypatch, enabled=None)
+        assert orch._candidate_policy.version == I_2_VERSION
 
     def test_switch_on_selects_i2_at_assembly(self, tmp_path, monkeypatch):
         orch = self._buildRsi(tmp_path, monkeypatch, enabled=True)
@@ -438,6 +522,14 @@ class TestCrossContextSwitchActivation:
     def test_switch_off_keeps_i0(self, tmp_path, monkeypatch):
         orch = self._buildRsi(tmp_path, monkeypatch, enabled=False)
         assert orch._candidate_policy.version == I_0_VERSION
+
+    def test_assembly_does_not_register_retired_i1(self, tmp_path, monkeypatch):
+        from neurova.evolution.rsi.candidate_policy import resolve_improver_ledger
+
+        self._buildRsi(tmp_path, monkeypatch, enabled=True)
+        versions = [e["version"] for e in resolve_improver_ledger().readAll()]
+        assert "I_1" not in versions
+        assert I_2_VERSION in versions
 
     def test_switch_bool_coerced_on_update(self, tmp_path, monkeypatch):
         from neurova.evolution.evolution_settings import update_settings

@@ -293,8 +293,6 @@ class RSIOrchestrator(RSIArmAutonomyMixin):
         from .candidate_policy import (
             I_0_SUMMARY,
             I_0_VERSION,
-            I_1_SUMMARY,
-            I_1_VERSION,
             I_2_SUMMARY,
             I_2_VERSION,
             CandidatePolicy,
@@ -310,13 +308,7 @@ class RSIOrchestrator(RSIArmAutonomyMixin):
 
             _ledger = resolve_improver_ledger()
             _ledger.register(I_0_VERSION, I_0_SUMMARY)
-            # C1：I_1 历史负证据过滤版本登记（走版本台账，I_0 一字不动；
-            # 投影是活数据不落台账——重建时由世代管线按轮注入）。台账已存在
-            # 同号条目（升级谱线已用 I_1，如 tier-drop 换版）时不覆盖——既有
-            # 谱线的摘要是那条谱线的证据，装配期无权改写。
-            if I_1_VERSION not in {e["version"] for e in _ledger.readAll()}:
-                _ledger.register(I_1_VERSION, I_1_SUMMARY)
-            # C2：I_2（历史负证据 + 跨期证据隔离）同规登记——台账已有同号条目
+            # I_2（历史负证据 + 跨期证据隔离）登记——台账已有同号条目
             # （其他谱线占用）时不覆盖，装配期不改写既有证据。
             if I_2_VERSION not in {e["version"] for e in _ledger.readAll()}:
                 _ledger.register(I_2_VERSION, I_2_SUMMARY)
@@ -330,8 +322,8 @@ class RSIOrchestrator(RSIArmAutonomyMixin):
                     _upgraded.get("probe_gamma"),
                 )
             elif self._crossContextEvidenceEnabled():
-                # C2 显式开关（默认关）：无台账换版条目时按治理键选择 I_2；
-                # 关时保持 I_0（零行为差），有换版条目时仍以台账证据为准。
+                # 默认开（治理键可关）：无台账换版条目时选 I_2；关时保持 I_0
+                # （零行为差），有换版条目时仍以台账证据为准。
                 self._candidate_policy = CandidatePolicy.I_2(**_policy_deps)
                 logger.info("跨期证据隔离策略已按设置启用：%s", I_2_VERSION)
         except Exception as e:  # noqa: BLE001 - 台账故障不阻断装配，读数如实告警
@@ -675,7 +667,7 @@ class RSIOrchestrator(RSIArmAutonomyMixin):
 
     @staticmethod
     def _crossContextEvidenceEnabled() -> bool:
-        """C2 治理键读取（默认关；读取故障按关闭——不因配置故障改默认策略）。"""
+        """跨期证据隔离治理键读取（默认开；读取故障按关闭——不因配置故障改默认策略）。"""
         try:
             from neurova.evolution.evolution_settings import load_settings
 
