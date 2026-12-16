@@ -542,7 +542,8 @@ def installFrontendDeps() -> bool:
 def installBrowserEngine() -> bool:
     """安装 Playwright Chromium 内核（browser_read / computer_use 的运行时依赖）。
 
-    非致命：装不上只降级浏览器类工具，不影响后端与界面。
+    失败返回 False（A01-04：退出码携带事实，主流程不再打印「安装完成」）；
+    WARN/提示文案保留，告知可稍后手动补装。
     """
     venvPython = get_venv_python()
     probe = subprocess.run(
@@ -566,7 +567,7 @@ def installBrowserEngine() -> bool:
 
     print(t("browser_warn", error="playwright install chromium"))
     print(t("browser_hint", cmd=f"{venvPython} -m playwright install chromium"))
-    return True
+    return False
 
 
 def installAsrEnginePackages(manifest: dict) -> bool:
@@ -589,7 +590,7 @@ def installAsrEnginePackages(manifest: dict) -> bool:
     )
     if not ok:
         print(t("engines_warn", error=", ".join(specs)))
-        return True  # 非致命：ASR 是可选能力，其余功能不受影响
+        return False  # A01-04：显式安装阶段失败须让退出码携带事实
 
     # 装完按声明探针复核（不是"pip 返回 0 就算装好"）
     probe = subprocess.run(
@@ -598,7 +599,7 @@ def installAsrEnginePackages(manifest: dict) -> bool:
     if probe.returncode != 0:
         detail = probe.stderr.decode("utf-8", "replace").strip().splitlines()[-1:]
         print(t("engines_warn", error=", ".join(probes) + " " + " ".join(detail)))
-        return True
+        return False
 
     print(t("engines_ok", packages=", ".join(specs)))
     if any(s.startswith("funasr") for s in specs):

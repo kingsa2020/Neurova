@@ -73,3 +73,36 @@ def testFreshTracebackAfterLaunchStillAborts(logFile, neverReady, capsys):
     out = capsys.readouterr().out
     assert result is False
     assert "服务器启动失败" in out
+
+
+def testFailSoftStartupWarningDoesNotAbortStartup(logFile, neverReady, capsys):
+    """A01-02：含“启动失败（不影响服务）”的 WARNING 不是本次启动致命失败。"""
+    result = wait_for_server(
+        port=59999, timeout=2, interval=1,
+        on_progress=_appendOnFirstTick(
+            logFile,
+            "2026-10-06 18:30 - neurova.api.app_lifecycle - WARNING - "
+            "可选依赖安装启动失败（不影响服务）: optional dep missing\n",
+        ),
+        check_log=True,
+    )
+    out = capsys.readouterr().out
+    assert result is False
+    assert "服务器启动失败" not in out, (
+        f"fail-soft 启动告警被当成致命失败提前判死：{out[-500:]}"
+    )
+    assert "启动超时" in out
+
+
+def testExplicitAbortMarkerStillAborts(logFile, neverReady, capsys):
+    """A01-02：显式 [启动中止] / ERROR 级真实失败仍立即判死。"""
+    result = wait_for_server(
+        port=59999, timeout=10, interval=1,
+        on_progress=_appendOnFirstTick(
+            logFile, "2026-10-06 18:30 - neurova.api.app - ERROR - [启动中止] port bind failed\n"
+        ),
+        check_log=True,
+    )
+    out = capsys.readouterr().out
+    assert result is False
+    assert "服务器启动失败" in out

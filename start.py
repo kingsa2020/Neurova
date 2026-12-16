@@ -159,13 +159,14 @@ def _rotate_log_file(path: Path, max_bytes: int = 20 * 1024 * 1024, backups: int
             return
         oldest = path.with_name(f"{path.name}.{backups}")
         oldest.unlink(missing_ok=True)
-        for i in range(backups - 1, 1, -1):
-            src = path.with_name(f"{path.name}.{i - 1}")
+        for i in range(backups - 1, 0, -1):
+            src = path.with_name(f"{path.name}.{i}")
             if src.exists():
-                src.rename(path.with_name(f"{path.name}.{i}"))
-        path.rename(path.with_name(f"{path.name}.1"))
-    except Exception:
-        pass  # 轮转失败不阻塞启动
+                os.replace(src, path.with_name(f"{path.name}.{i + 1}"))
+        os.replace(path, path.with_name(f"{path.name}.1"))
+    except Exception as exc:
+        # 轮转失败不阻塞启动，但必须留痕（A01-03：静默吞掉会让 20MB 上限悄悄失效）
+        _appendLauncherLog(f"[launcher] 日志轮转失败: {type(exc).__name__}: {exc}")
 
 
 def _appendLauncherLog(message: str) -> None:

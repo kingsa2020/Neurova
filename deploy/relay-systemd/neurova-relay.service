@@ -19,7 +19,9 @@ NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-ReadWritePaths=/var/lib/neurova-relay
+# 中继无本地状态落盘（凭据全在 EnvironmentFile）；不给它不需要的写路径。
+# 如未来需要持久状态，用 StateDirectory=neurova-relay（systemd 自建并 chown），
+# 不要写 ReadWritePaths 指向 install.sh 从未创建的目录（A01-05）。
 
 [Install]
 WantedBy=multi-user.target

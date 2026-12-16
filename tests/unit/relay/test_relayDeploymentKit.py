@@ -72,6 +72,9 @@ class TestServiceUnit:
         assert "Environment=PYTHONPATH=/opt/neurova-relay/lib" in text
         assert "ExecStart=/opt/neurova-relay/venv/bin/python -m neurova.relay" in text
         assert "User=neurova-relay" in text
+        assert "ReadWritePaths=/var/lib/neurova-relay" not in text, (
+            "A01-05：ReadWritePaths 指向 install.sh 从未创建的目录，systemd 挂载命名空间起不来"
+        )
 
     def test_install_script_is_valid_shell(self):
         script = (KIT / "install.sh").read_text(encoding="utf-8")

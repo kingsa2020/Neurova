@@ -86,12 +86,16 @@ def wait_for_server(
             fresh_content, log_cursor = _read_log_since(log_cursor)
             if fresh_content:
                 # 仅检测真正的启动失败，忽略网络重试等非致命错误
-                # 致命标志: "Server failed to start", Python Traceback, "启动失败"
+                # 致命标志: "Server failed to start", Python Traceback, "[启动中止]",
+                #           ERROR 级日志前缀（A01-02：裸「启动失败」会撞 fail-soft
+                #           启动告警，如「可选依赖安装启动失败（不影响服务）」）
                 # 非致命(忽略): HuggingFace/网络重试 (WinError, Retry, huggingface_hub)
                 fatal_markers = [
                     'Server failed to start',
                     'Traceback (most recent call last)',
-                    '启动失败',
+                    '[启动中止]',
+                    ' - ERROR - ',
+                    '"levelname": "ERROR"',
                 ]
                 has_fatal = any(marker in fresh_content for marker in fatal_markers)
                 if has_fatal:
