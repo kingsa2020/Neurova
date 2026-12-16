@@ -73,6 +73,7 @@ def testReplayEndpointIsAdminReadout(monkeypatch):
     assert result["code"] == 0
     assert result["data"]["journalCount"] == 8
     assert result["data"]["report"]["sampleCount"] == 5
+    assert result["data"]["learned"]["state"] == "unevidenced"
 
 
 def testReplayEndpointIsAdminOnly(monkeypatch):
