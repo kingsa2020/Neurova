@@ -572,6 +572,78 @@ def phlFitnessReadout(
     }
 
 
+def gateCounterfactualReport(
+    history: Sequence[Mapping[str, Any]], *, ceiling: Optional[float] = None,
+    limit: int = 2000,
+) -> Dict[str, Any]:
+    """PHL 门反事实读数：按真工具账本逐条回放"若门开着会不会拦、拦对没有"。
+
+    每条只用此前同工具历史预测（与门读历史同口径，无全局回退）；拦住样本
+    的失败率与全体失败率之差 `failureLift` 即反事实差异。只读、不改历史。
+    """
+    if ceiling is None:
+        try:
+            from neurova.agent.prediction_gate import FAILURE_CEILING
+
+            ceiling = FAILURE_CEILING
+        except Exception:  # noqa: BLE001 - 常量缺席回落默认阈值
+            ceiling = 0.35
+    ordered = sorted(
+        history or [],
+        key=lambda row: (
+            float(row.get("created_at") or 0.0),
+            str(row.get("tool_name") or ""),
+        ),
+    )[:max(1, int(limit))]
+    perTool: Dict[str, List[Mapping[str, Any]]] = {}
+    terminal = 0
+    failures = 0
+    measuredPredictions = 0
+    interrupted = 0
+    interruptedFailures = 0
+    for row in ordered:
+        status = str(row.get("status") or "").strip().lower()
+        if status not in ("succeeded", "failed", "unknown"):
+            continue
+        toolName = str(row.get("tool_name") or "")
+        prediction = predictToolOutcome(toolName, perTool.get(toolName, []))
+        probability = prediction.get("successProbability")
+        if prediction.get("confidence") == "measured" and probability is not None:
+            measuredPredictions += 1
+            if float(probability) <= float(ceiling):
+                interrupted += 1
+                if status != "succeeded":
+                    interruptedFailures += 1
+        terminal += 1
+        if status != "succeeded":
+            failures += 1
+        perTool.setdefault(toolName, []).append(row)
+    if not terminal:
+        return {
+            "state": "unevidenced",
+            "reason": "no_terminal_journal_rows",
+            "sampleCount": 0,
+        }
+    baselineFailureRate = round(failures / terminal, 4)
+    interruptedFailureRate = (
+        round(interruptedFailures / interrupted, 4) if interrupted else None
+    )
+    return {
+        "state": "measured" if measuredPredictions else "unevidenced",
+        "ceiling": round(float(ceiling), 4),
+        "sampleCount": terminal,
+        "measuredPredictions": measuredPredictions,
+        "wouldInterrupt": interrupted,
+        "interruptedFailureRate": interruptedFailureRate,
+        "baselineFailureRate": baselineFailureRate,
+        "failureLift": (
+            round(interruptedFailureRate - baselineFailureRate, 4)
+            if interruptedFailureRate is not None else None
+        ),
+        "basis": "prior_same_tool_history",
+    }
+
+
 def replaySelfPerfHistory(
     history: Sequence[Mapping[str, Any]], *, limit: int = 2000
 ) -> Dict[str, Any]:

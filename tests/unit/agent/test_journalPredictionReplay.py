@@ -94,3 +94,23 @@ def testReplayEndpointIsAdminOnly(monkeypatch):
         ))
 
     assert exc.value.status_code == 403
+
+
+def testGateCounterfactualReportsInterruptedFailureLift():
+    from neurova.agent.prediction_ledger import gateCounterfactualReport
+
+    rows = [
+        {"tool_name": "bad", "status": "failed", "created_at": float(i)}
+        for i in range(4)
+    ] + [
+        {"tool_name": "bad", "status": "succeeded", "created_at": 4.0},
+    ] + [
+        {"tool_name": "good", "status": "succeeded", "created_at": float(i)}
+        for i in range(5, 10)
+    ]
+    report = gateCounterfactualReport(rows)
+
+    assert report["state"] == "measured"
+    assert report["wouldInterrupt"] >= 1
+    assert report["interruptedFailureRate"] is not None
+    assert report["failureLift"] > 0

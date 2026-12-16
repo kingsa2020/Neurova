@@ -221,6 +221,7 @@ async def getJournalPredictionReplay(
         raise HTTPException(status_code=403, detail="预测账是框架内部读数，仅管理员可读")
     from neurova.agent.learned_trace_predictor import learnedTraceReport
     from neurova.agent.prediction_ledger import (
+        gateCounterfactualReport,
         phlFitnessReadout,
         replayJournalPredictions,
     )
@@ -237,6 +238,7 @@ async def getJournalPredictionReplay(
             "report": report,
             "learned": learnedTraceReport(rows),
             "fitness": phlFitnessReadout(rows, limit=int(limit)),
+            "counterfactual": gateCounterfactualReport(rows, limit=int(limit)),
         },
     }
 

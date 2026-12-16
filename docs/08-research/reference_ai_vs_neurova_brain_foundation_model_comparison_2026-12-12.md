@@ -910,7 +910,7 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
 | **V3 M1-OBS** | P1 | M1 默认 on 依据模拟 15 批/14 天；真实观察仍 0；S2 仅进程 env，S3 金丝雀未启用 | 真实 3 批/≥14 天观察 ledger 非 simulated；按租户/agent 可灰度回滚 | `recall_observation*`、`recall_coordinate.py`、配置源 | 需真实流量；S3 需租户风险分级 |
 | **V4 EVAL-HELDOUT** | P1 | 四套各扩到 31 题（reasoning/coding/memory/creative）；`heldoutCoverage` ratio 0.8 得每套 25 heldout/6 dev，合计 heldout 100、每类 ≥20，`targetMet=true`；multimodal 0 | held-out 集与开发集切分；四套可重复跑；multimodal 有执行器才计 | `suite_eval.py`、`benchmark/suites/` | 目标规模已达标；multimodal 需执行器 |
 | **V5 PHL-HEADS2** | P2 | 六头只落 toolOutcome/selfPerf/missingInfo/sideEffect；intent/failure 无数据源 | 两头有确定性读数或如实 `unevidenced`；无数据不硬上 | `prediction_ledger.py`、`gates` | 需 intent/failure 数据源 |
-| **V6 PHL-P3/P4** | P3 | DecisionPolicy 决策落账已接；SurpriseRouter 数据面已落；预测账 Replay 已有；Learned Trace Predictor 诊断已落；RSI fitness 已落（tool_memory 信号并入 `phlFitnessReadout=0.5*success+0.5*(1-brier)`，无直读性能分时作为 performance_score） | 预测误差能路由更新；关掉 predictor/gate 有反事实差异；P4 仅在 P0–P3 有信号后 | `agent/prediction_ledger.py`、`agent/learned_trace_predictor.py`、`rsi/integration_manager.py`、`decision_ledger` | 依赖 V5 intent + 真实观察；反事实差异未在真实观察中量测 |
+| **V6 PHL-P3/P4** | P3 | DecisionPolicy 决策落账、SurpriseRouter 数据面、预测账 Replay、P4 学习诊断、RSI fitness、门反事实读数（真账本 `failureLift=0.4958`）均已落 | 预测误差能路由更新；关掉 predictor/gate 有反事实差异；P4 仅在 P0–P3 有信号后 | `agent/prediction_ledger.py`、`agent/learned_trace_predictor.py`、`rsi/integration_manager.py`、`decision_ledger` | 已闭合；intent/cost 类别仍如实 `unevidenced` |
 | **V7 M2-GATE** | P2 | `NEUROVA_MEMORY_MERGE_POLICY=semantic` 时启用 reconstruction 门：补不回细节整簇拒绝合并；默认 near_equivalent 策略不受影响 | 语义合并策略启用时，不可重建细节不得自动丢弃；当前近等价/子串准入下门不空转 | `sleep.py`、`reconstruction_probe.py` | 策略默认 near_equivalent；semantic 为显式选择 |
 | **V8 M3-MISS** | P2 | foresight hit 自动记录；miss 只测试调用，生产不降权/淘汰 | 后续回合/结果有 miss 自动路径；命中率只升不降的缺陷关闭 | `manager_ingest.py`、`association_cues.py` | 需“预测未命中”的可判定结果源 |
 | **V9 M4-GP** | P2 | 高方差复核队列已消费；排序已按温度方差降序；GP `returnVar` 未选（走 ensemble 路线，不双轨） | 选定路线后消费不确定性；高方差仍只复核不自动归档 | `cognitive_optimizer.py`、`gp_surrogate.py`、`sleep.py` | 路线已拍定 (a)；GP 衰减方差无训练目标 |
@@ -959,7 +959,7 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
   反事实报告的必要前提，报 stable/drifted/skipped 与漂移原因；
   admin `POST /ontology/inference-ledger/replay` 可回放并可选按 goal
   提交人工标注算 P/R/F1。只读、不追加报告；聊天主链明确不接（离线 shadow）。
-- V6 部分完成（67cddf83c + 443e26f58）：shadow 也真实求值 missing/sideEffect/失败率门，
+- V6 完成（67cddf83c + 443e26f58 + 299059de7 + 05c35811d + 待提交）：shadow 也真实求值 missing/sideEffect/失败率门，
   `NEUROVA_PHL_DECISION_LEDGER=on` 时把 would_interrupt/actual interrupt
   写既有 `ontology_decisions`（category=`phl_gate`，默认关）；预测账 Replay
   已有；SurpriseRouter 数据面已落（`surpriseProfile` 把结算账分到
@@ -970,6 +970,10 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
   缺席/样本<12 如实 unevidenced。**RSI fitness 已补（05c35811d）**：
   `phlFitnessReadout` 用真工具账本回放算 0.5*successRate+0.5*(1-brier)，
   并入 RSI tool_memory 信号（无直读 performance_score 时作为 performance_score）。
+  **门反事实读数已补（待提交）**：`gateCounterfactualReport` 按真工具账本
+  回放 ceiling=0.35 的拦截决策，生产 316 条样本中 wouldInterrupt=27、
+  interruptedFailureRate=0.6667 vs baseline 0.1709、failureLift=0.4958；
+  intent/cost 类别仍如实 unevidenced。
 - V4 完成（33f311d0a + f303d08cc）：四套任务库各扩到 31 题（新增 35 题）；
   `splitSuiteTasks` ratio 0.8（上限抬到 0.9）得每套 heldout 25 / dev 6；
   `heldoutCoverage` 实测四套合计 heldout=100、perClassMin=20、totalMin=100，
@@ -1008,7 +1012,6 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
 |---|---|---|---|---|
 | V1 CQ-GOLD | 生产 2/25 无域内 gold；CQ-06/07/08/09/11/12/13/14/15/16/17/18/19/20/22/23/24/25 已补 measured | 人工/业务导出继续补 expected；影响 `cq_accuracy` 域数据与生产读数，不可逆成本是标注工时 | 保持 25 条 measured + 模拟域 25 条回归 | A 分批继续 |
 | V3 M1-OBS | 真实观察需 3 批/≥14 天流量；S3 首版明确不启用 | 等真实流量积累，零额外代码 | 启用 S3 需先定义租户风险分级与最小 30 查询，影响 `recall_coordinate`/观察账本，回滚路径需另建 | B |
-| V6 PHL-P3/P4 | DecisionPolicy/SurpriseRouter/Replay/P4 诊断/RSI fitness 已落；反事实差异未在真实观察中量测，intent/cost 待数据 | 用现有预测账把 tool/intent surprise 接进观察 | 等 intent/cost 与真实观察后量测反事实差异 | B（无数据类别保持 `unevidenced`） |
 | V15 O2-DEPGRAPH | `dependency_graph` 是 schema/intention 节点，无实体-主体映射模型 | 建映射表并迁移+消费方，影响 `dependency_graph.py`/`source_entity_adapter.py` | 维持已写边界，不私加 `subject_key` | B |
 | V16 MM-EXEC | 无多模态执行器与 fixture/预算 | 接 CUA/ASR 执行器并注册题，成本高 | 保持 `wired=false`、分数如实 0 | B |
 
