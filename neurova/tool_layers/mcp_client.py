@@ -234,13 +234,14 @@ class MCPToolClient:
         try:
             tenantId = "default"
             try:
-                from neurova.auth.user_group_model import resolveUserDepartment
+                from neurova.auth.user_group_model import resolveDepartmentByUserId
 
+                # A03-01：ownerId 是 JWT sub（数字账号 id），名册按 username 记账。
                 tenantId = str(
-                    (resolveUserDepartment(ownerId) or {}).get("tenant_id") or "default"
+                    (resolveDepartmentByUserId(ownerId) or {}).get("tenant_id") or "default"
                 )
-            except Exception:  # noqa: BLE001 - 租户解析失败回落 default
-                pass
+            except Exception as exc:  # noqa: BLE001 - 租户解析失败回落 default
+                logger.debug("MCP 端点 %s 租户解析失败，回落 default: %s", server_id, exc)
             from neurova.remote_exec.registry import (
                 KIND_MCP,
                 RemoteEndpoint,

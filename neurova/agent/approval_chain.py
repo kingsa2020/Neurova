@@ -839,11 +839,15 @@ async def requestRunApproval(
 
 
 def _deciderTenant(actor: str) -> str:
-    """裁决人租户（部门根）；查不到/解析失败回落 default。"""
-    try:
-        from neurova.auth.user_group_model import resolveUserDepartment
+    """裁决人租户（部门根）；查不到/解析失败回落 default。
 
-        return resolve_tenant(resolveUserDepartment(actor))
+    actor 可能是 JWT sub（数字 user_id）也可能是 username：统一走
+    `resolveDepartmentByUserId` 单源先做 id→username 再解析（A03-01）。
+    """
+    try:
+        from neurova.auth.user_group_model import resolveDepartmentByUserId
+
+        return resolve_tenant(resolveDepartmentByUserId(actor))
     except Exception:
         return "default"
 

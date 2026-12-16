@@ -1098,13 +1098,41 @@ def resolveUserDepartment(
         return dict(empty)
 
 
+def resolveDepartmentByUserId(userId: Any) -> Dict[str, Any]:
+    """按用户标识（JWT sub 的数字账号 id 或历史 username）解析部门。
+
+    A03-01 根修：身份通道装的是 JWT sub（数字账号 id），而部门名册
+    （UserGroup.members）按 username 记账——先 id→username 再走
+    :func:`resolveUserDepartment` 单源；非数字/查无此用户时按原值解析，
+    保持历史 username 身份与"解析失败回落 default"的语义不变。
+    """
+    raw = str(userId or "").strip()
+    username = raw
+    if raw:
+        try:
+            uid = int(raw)
+        except ValueError:
+            uid = None
+        if uid is not None:
+            try:
+                from neurova.auth.user_model import UserModel
+
+                row = UserModel().get_user_by_id(uid)
+                resolved = str(getattr(row, "username", "") or "").strip()
+                if resolved:
+                    username = resolved
+            except Exception as exc:  # noqa: BLE001 - 查表失败按原值解析（解析器再回落 default）
+                logger.debug("user_id 查用户名失败，按原值解析部门 user_id=%s: %s", raw, exc)
+    return resolveUserDepartment(username)
+
+
 def currentUserTenantId() -> str:
     """当前请求租户（部门根）单源。
 
     读唯一身份通道（``get_request_user_id``）取"这轮是谁"，经
-    :func:`resolveUserDepartment` 解析部门根；无身份/解析失败回落
-    ``default``。teams_api / swarm / approval_chain / tool_executor 的
-    租户判定统一转调本函数（A5/A9 收敛，身份读点台账同步登记）。
+    :func:`resolveDepartmentByUserId`（先 id→username 再解析部门根）；
+    无身份/解析失败回落 ``default``。teams_api / swarm / approval_chain /
+    tool_executor 的租户判定统一转调本函数（A5/A9 收敛，身份读点台账同步登记）。
     """
     try:
         from neurova.core.identity_context import get_request_user_id
@@ -1115,7 +1143,8 @@ def currentUserTenantId() -> str:
     if not user_id:
         return "default"
     try:
-        info = resolveUserDepartment(user_id) or {}
+        info = resolveDepartmentByUserId(user_id) or {}
         return str(info.get("tenant_id") or "default")
-    except Exception:
+    except Exception as exc:
+        logger.debug("currentUserTenantId 部门解析失败，回落 default: %s", exc)
         return "default"
