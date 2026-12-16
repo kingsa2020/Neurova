@@ -287,3 +287,45 @@ def testAskVisionModelUsesLlmRouterSelection(monkeypatch):
     content = calls["messages"][0]["content"]
     assert content[0]["type"] == "text"
     assert content[1]["type"] == "image_url"
+
+
+def testAskVisionModelFallsBackToNextCandidateOnFailure(monkeypatch):
+    from types import SimpleNamespace
+
+    from neurova.benchmark import multimodal_vqa as vqa
+    from neurova.llm import llm_router, multi_model_client
+
+    vqa._VISION_COOLDOWN.clear()
+    attempts = []
+
+    class FakeClient:
+        async def chat(self, messages, model=None, provider_id=None, **kwargs):
+            attempts.append((provider_id, model))
+            if provider_id == "p1":
+                return {"success": False, "error": "429 rate limited"}
+            return {"success": True, "response": SimpleNamespace(content="3")}
+
+    class FakeRouter:
+        def select_model(self, requestType, exclude_providers=None, **kwargs):
+            excluded = set(exclude_providers or [])
+            if "p1" not in excluded:
+                return SimpleNamespace(provider_id="p1", model="vision-1")
+            return SimpleNamespace(provider_id="p2", model="vision-2")
+
+    monkeypatch.setattr(
+        llm_router, "select_model_for_request",
+        lambda requestType: SimpleNamespace(provider_id="p1", model="vision-1"),
+    )
+    monkeypatch.setattr(llm_router, "get_llm_router", lambda: FakeRouter())
+    monkeypatch.setattr(
+        multi_model_client, "get_multi_model_client", lambda scope=None: FakeClient()
+    )
+
+    try:
+        answer = vqa.askVisionModel(
+            "图中有几个红色圆形？只回答阿拉伯数字。", renderVqaImage("vqa")
+        )
+        assert answer == "3"
+        assert attempts == [("p1", "vision-1"), ("p2", "vision-2")]
+    finally:
+        vqa._VISION_COOLDOWN.clear()

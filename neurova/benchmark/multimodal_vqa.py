@@ -56,21 +56,62 @@ _SHAPE_COLORS = {
     "green": (56, 142, 60),
     "yellow": (251, 192, 45),
 }
+_VISION_COOLDOWN: Dict[str, float] = {}
+
+
+def _visionProviderCooling(providerId: str) -> bool:
+    import time
+
+    return _VISION_COOLDOWN.get(str(providerId), 0.0) > time.time()
+
+
+def _markVisionFailure(providerId: str) -> None:
+    import time
+
+    if str(providerId or "").strip():
+        _VISION_COOLDOWN[str(providerId)] = time.time() + 120.0
+
+
+def _selectVisionCandidate() -> Any:
+    """经 LLMRouter 自适应选当前视觉候选，跳过冷却中的服务商。"""
+    from neurova.llm.llm_router import (
+        RequestType,
+        get_llm_router,
+        select_model_for_request,
+    )
+
+    first = select_model_for_request(RequestType.IMAGE_UNDERSTANDING)
+    if first is None:
+        return None
+    excluded = [
+        provider for provider in _VISION_COOLDOWN
+        if _visionProviderCooling(provider)
+    ]
+    if str(first.provider_id) not in excluded:
+        return first
+    router = get_llm_router()
+    for _ in range(5):
+        selection = router.select_model(
+            RequestType.IMAGE_UNDERSTANDING, exclude_providers=excluded,
+        )
+        if selection is None:
+            return None
+        if str(selection.provider_id) not in excluded:
+            return selection
+        excluded.append(str(selection.provider_id))
+    return None
 
 
 def multimodalVqaExecutorAvailable() -> bool:
-    """是否有可用的 LLM 视觉模型候选（显式 env off 时始终 False）。"""
+    """VQA 执行器只依赖本地图像渲染与 LLMRouter，不预配视觉模型。
+
+    视觉模型由运行时 `select_model_for_request(IMAGE_UNDERSTANDING)` 自适应
+    选择；显式 env off 时仍禁用。
+    """
     raw = str(os.environ.get(ENV_EXECUTOR) or "").strip().lower()
     if raw in ("0", "off", "false", "no"):
         return False
-    if importlib.util.find_spec("PIL") is None:
-        return False
-    try:
-        from neurova.llm.llm_router import RequestType, select_model_for_request
-
-        return select_model_for_request(RequestType.IMAGE_UNDERSTANDING) is not None
-    except Exception:  # noqa: BLE001 - 目录不可用按无执行器
-        return False
+    return importlib.util.find_spec("PIL") is not None
 
 
 def vqaFixtureIdFromPrompt(prompt: str) -> str:
@@ -149,21 +190,19 @@ def multimodalVqaTaskSpecs() -> List[Dict[str, str]]:
 
 
 def askVisionModel(question: str, image: bytes) -> str:
-    """LLMRouter 选视觉模型 → MultiModelLLMClient 真调用图像问答。
+    """LLMRouter 自适应选视觉模型 → MultiModelLLMClient 真调用图像问答。
 
-    首选模型瞬时返回空/异常时同一选择重试一次；仍失败则显式抛错
-    （suite_eval 记 infra_answer，不伪造分数）。
+    不依赖预配某个视觉模型：运行时经
+    `LLMRouter.select_model_for_request(IMAGE_UNDERSTANDING)` 选当前健康候选；
+    失败/空响应把服务商标记 120s 冷却并用 LLMRouter exclude 选下一候选重试
+    （最多 2 次）；仍失败显式抛错（suite_eval 记 infra_answer，不伪造）。
     """
     import time
 
     from neurova.agent.attachment_turn_injection import visionImagePart
-    from neurova.llm.llm_router import RequestType, select_model_for_request
     from neurova.llm.multi_model_client import get_multi_model_client
     from neurova.mem_core import run_async_safely
 
-    selection = select_model_for_request(RequestType.IMAGE_UNDERSTANDING)
-    if selection is None:
-        raise RuntimeError("vision_model_unavailable")
     messages = [{
         "role": "user",
         "content": [
@@ -172,23 +211,30 @@ def askVisionModel(question: str, image: bytes) -> str:
         ],
     }]
 
-    async def _call() -> Any:
-        client = get_multi_model_client()
-        return await asyncio.wait_for(
-            client.chat(
-                messages,
-                model=selection.model,
-                provider_id=selection.provider_id,
-                max_tokens=256,
-            ),
-            timeout=120,
-        )
-
-    lastError = ""
+    lastError = "vision_model_unavailable"
     for attempt in range(2):
+        selection = _selectVisionCandidate()
+        if selection is None:
+            lastError = lastError if lastError != "vision_model_unavailable" else "vision_model_unavailable"
+            break
+        providerId = str(getattr(selection, "provider_id", "") or "")
+        modelName = str(getattr(selection, "model", "") or "")
+
+        async def _call() -> Any:
+            client = get_multi_model_client()
+            return await asyncio.wait_for(
+                client.chat(
+                    messages,
+                    model=modelName,
+                    provider_id=providerId,
+                    max_tokens=256,
+                ),
+                timeout=30,
+            )
+
         try:
             result = run_async_safely(_call())
-        except Exception as exc:  # noqa: BLE001 - 视觉模型瞬时故障重试
+        except Exception as exc:  # noqa: BLE001 - 标记冷却并换下一候选
             lastError = "%s: %s" % (type(exc).__name__, exc)
             result = None
         if isinstance(result, dict) and result.get("success"):
@@ -204,8 +250,9 @@ def askVisionModel(question: str, image: bytes) -> str:
             lastError = str(result.get("error") or "unknown error")
         elif result is not None:
             lastError = str(result)
+        _markVisionFailure(providerId)
         if attempt == 0:
-            time.sleep(0.5)
+            time.sleep(0.2)
     raise RuntimeError("vision_llm_failed: %s" % lastError[:200])
 
 def _questionWantsOcrText(question: str) -> bool:
