@@ -1,14 +1,20 @@
 # -*- coding: utf-8 -*-
-"""V16：multimodal-v1 图像 OCR 执行器与按可用性懒注册。"""
+"""V16：multimodal-v1 图像 OCR / 音频音名执行器与按可用性懒注册。"""
 from __future__ import annotations
 
 from neurova.benchmark import multimodal_eval, suite_eval as suite_eval_module
 from neurova.benchmark.multimodal_eval import (
-    IMAGE_FIXTURES,
+    AUDIO_FIXTURES,
+    MultimodalAudioExecutor,
     MultimodalImageExecutor,
+    audioFixturePrompt,
     fixturePrompt,
+    multimodalAudioExecutorAvailable,
+    multimodalAudioTaskSpecs,
     multimodalExecutorAvailable,
     multimodalTaskSpecs,
+    recognizeToneNote,
+    renderFixtureAudio,
     renderFixtureImage,
 )
 from neurova.benchmark.suite_eval import exactAnswer, getSuiteTasks, suiteWired
@@ -50,6 +56,37 @@ def testExecutorRoutesPromptToRecognizerAndPassesExactCheck():
     assert exactAnswer("ORDER-4821")(answer)[0] is True
 
 
+def testAudioFixturesProduceWavAndRecognizeAllNotes():
+    assert len(AUDIO_FIXTURES) == 10
+    specs = multimodalAudioTaskSpecs()
+    assert len(specs) == 10
+    assert len({spec["taskId"] for spec in specs}) == 10
+    for spec in specs:
+        assert spec["gold"] not in spec["prompt"]
+        assert "[audio:" in spec["prompt"]
+
+    for fixtureId, note in AUDIO_FIXTURES:
+        audio = renderFixtureAudio(fixtureId)
+        assert audio[:4] == b"RIFF" and audio[8:12] == b"WAVE"
+        assert recognizeToneNote(audio) == note
+        assert exactAnswer(note)(note)[0] is True
+    assert "[audio:" in audioFixturePrompt("au01")
+
+
+def testAudioExecutorRoutesPromptToRecognizer():
+    seen = []
+
+    def fakeRecognize(audio: bytes) -> str:
+        seen.append(audio)
+        return "A4"
+
+    executor = MultimodalAudioExecutor(recognize=fakeRecognize)
+    answer = executor.answer(audioFixturePrompt("au06"))
+
+    assert answer == "A4"
+    assert len(seen) == 1 and seen[0][:4] == b"RIFF"
+
+
 def testMultimodalBankRegistersOnlyWhenExecutorAvailable(monkeypatch):
     original = suite_eval_module._SUITE_BANKS.get("multimodal-v1")
     suite_eval_module._SUITE_BANKS.pop("multimodal-v1", None)
@@ -57,14 +94,20 @@ def testMultimodalBankRegistersOnlyWhenExecutorAvailable(monkeypatch):
         monkeypatch.setattr(
             multimodal_eval, "multimodalExecutorAvailable", lambda: False
         )
+        monkeypatch.setattr(
+            multimodal_eval, "multimodalAudioExecutorAvailable", lambda: False
+        )
         assert getSuiteTasks("multimodal-v1") == []
         assert suiteWired("multimodal-v1") is False
 
         monkeypatch.setattr(
             multimodal_eval, "multimodalExecutorAvailable", lambda: True
         )
+        monkeypatch.setattr(
+            multimodal_eval, "multimodalAudioExecutorAvailable", lambda: True
+        )
         tasks = getSuiteTasks("multimodal-v1")
-        assert len(tasks) == 31
+        assert len(tasks) == 41
         assert suiteWired("multimodal-v1") is True
         assert all(task.check("")[0] is False for task in tasks)
     finally:
@@ -77,6 +120,8 @@ def testEnvOffDisablesMultimodalExecutor(monkeypatch):
     monkeypatch.setenv("NEUROVA_MULTIMODAL_EXECUTOR", "off")
 
     assert multimodalExecutorAvailable() is False
+    assert multimodalAudioExecutorAvailable() is False
     monkeypatch.setenv("NEUROVA_MULTIMODAL_EXECUTOR", "on")
     # 真实引擎是否安装取决于环境；on 时只检查不被 env 短路
     assert isinstance(multimodalExecutorAvailable(), bool)
+    assert isinstance(multimodalAudioExecutorAvailable(), bool)

@@ -181,7 +181,10 @@ def testUnwiredSuiteStillSimulated(monkeypatch):
 
 
 def testSuitesExposeWiredStatus():
-    from neurova.benchmark.multimodal_eval import multimodalExecutorAvailable
+    from neurova.benchmark.multimodal_eval import (
+        multimodalAudioExecutorAvailable,
+        multimodalExecutorAvailable,
+    )
 
     client = _make_client()
     suites = client.get("/api/v1/benchmark/suites").json()["data"]["suites"]
@@ -190,10 +193,14 @@ def testSuitesExposeWiredStatus():
     assert byId["reasoning-v1"]["planned_tasks"] == 50
     assert "tasks" not in byId["reasoning-v1"]
     assert byId["reasoning-v1"]["executable_tasks"] == len(getSuiteTasks("reasoning-v1"))
-    if multimodalExecutorAvailable():
+    expectedMultimodal = (
+        (31 if multimodalExecutorAvailable() else 0)
+        + (10 if multimodalAudioExecutorAvailable() else 0)
+    )
+    if expectedMultimodal:
         assert byId["multimodal-v1"]["wired"] is True
         assert byId["multimodal-v1"]["executable_tasks"] == len(getSuiteTasks("multimodal-v1"))
-        assert byId["multimodal-v1"]["executable_tasks"] >= 20
+        assert byId["multimodal-v1"]["executable_tasks"] >= expectedMultimodal
     else:
         assert byId["multimodal-v1"]["wired"] is False
         assert byId["multimodal-v1"]["executable_tasks"] == 0
@@ -203,11 +210,13 @@ def testMultimodalSuiteExecutesThroughOcrExecutor(monkeypatch):
     from neurova.benchmark import multimodal_eval, suite_eval as suite_eval_module
 
     monkeypatch.setattr(multimodal_eval, "multimodalExecutorAvailable", lambda: True)
+    monkeypatch.setattr(multimodal_eval, "multimodalAudioExecutorAvailable", lambda: True)
     monkeypatch.delitem(suite_eval_module._SUITE_BANKS, "multimodal-v1", raising=False)
+    tasks = getSuiteTasks("multimodal-v1")
+    gold = {task.prompt: str(task.check("")[2].get("gold", "")) for task in tasks}
     monkeypatch.setattr(
         multimodal_eval, "multimodalAnswerFn",
-        lambda: (lambda prompt: multimodal_eval.fixtureText(
-            multimodal_eval.fixtureIdFromPrompt(prompt))),
+        lambda: (lambda prompt: gold.get(prompt, "")),
     )
     client = _make_client()
     resp = client.post(
@@ -218,7 +227,7 @@ def testMultimodalSuiteExecutesThroughOcrExecutor(monkeypatch):
     run = _waitForRun(client, resp.json()["data"]["run_id"])
     assert run["simulated"] is False
     assert run["status"] == "completed"
-    assert run["tasks_total"] >= 20
+    assert run["tasks_total"] == len(tasks) >= 41
     assert run["score"] == 1.0
 
 

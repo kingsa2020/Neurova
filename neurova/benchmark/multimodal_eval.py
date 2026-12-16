@@ -55,6 +55,29 @@ IMAGE_FIXTURES: Tuple[Tuple[str, str], ...] = (
 )
 
 _FIXTURE_TEXT: Dict[str, str] = dict(IMAGE_FIXTURES)
+
+#: (audioFixtureId, 音名)；纯音正弦 WAV 由标准库确定性合成，FFT 判音名。
+AUDIO_FIXTURES: Tuple[Tuple[str, str], ...] = (
+    ("au01", "C4"),
+    ("au02", "D4"),
+    ("au03", "E4"),
+    ("au04", "F4"),
+    ("au05", "G4"),
+    ("au06", "A4"),
+    ("au07", "B4"),
+    ("au08", "C5"),
+    ("au09", "D5"),
+    ("au10", "E5"),
+)
+_AUDIO_NOTE: Dict[str, str] = dict(AUDIO_FIXTURES)
+_AUDIO_MARKER = re.compile(r"\[audio:([A-Za-z0-9_-]+)\]")
+_NOTE_SEMITONES = {
+    "C": 0, "C#": 1, "D": 2, "D#": 3, "E": 4, "F": 5,
+    "F#": 6, "G": 7, "G#": 8, "A": 9, "A#": 10, "B": 11,
+}
+_NOTE_NAMES = (
+    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+)
 _FONT_PATHS = (
     "C:/Windows/Fonts/arial.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
@@ -74,11 +97,109 @@ def multimodalExecutorAvailable() -> bool:
     ) and importlib.util.find_spec("PIL") is not None
 
 
+def multimodalAudioExecutorAvailable() -> bool:
+    """是否有可执行的本地音频音名分析器（纯音 FFT，无外部模型）。"""
+    raw = str(os.environ.get(ENV_EXECUTOR) or "").strip().lower()
+    if raw in ("0", "off", "false", "no"):
+        return False
+    return importlib.util.find_spec("numpy") is not None
+
+
 def fixturePrompt(fixtureId: str) -> str:
     """生成题面；只暴露 fixtureId，不泄露 gold 文字。"""
     if fixtureId not in _FIXTURE_TEXT:
         raise KeyError("未知多模态 fixture: %s" % fixtureId)
     return "请读取图片中的编号并原样返回，不要解释。[fixture:%s]" % fixtureId
+
+
+def audioFixturePrompt(fixtureId: str) -> str:
+    if fixtureId not in _AUDIO_NOTE:
+        raise KeyError("未知音频 fixture: %s" % fixtureId)
+    return "请识别音频中的音名并原样返回（格式为字母加八度）。[audio:%s]" % fixtureId
+
+
+def audioFixtureNote(fixtureId: str) -> str:
+    if fixtureId not in _AUDIO_NOTE:
+        raise KeyError("未知音频 fixture: %s" % fixtureId)
+    return _AUDIO_NOTE[fixtureId]
+
+
+def audioFixtureIdFromPrompt(prompt: str) -> str:
+    match = _AUDIO_MARKER.search(str(prompt or ""))
+    if not match:
+        raise ValueError("题面缺少 [audio:<id>] 标记")
+    fixtureId = match.group(1)
+    if fixtureId not in _AUDIO_NOTE:
+        raise KeyError("未知音频 fixture: %s" % fixtureId)
+    return fixtureId
+
+
+def _noteFrequency(note: str) -> float:
+    raw = str(note or "").strip().upper()
+    if len(raw) < 2 or raw[:-1] not in _NOTE_SEMITONES:
+        raise ValueError("非法音名: %s" % note)
+    octave = int(raw[-1])
+    midi = 12 * (octave + 1) + _NOTE_SEMITONES[raw[:-1]]
+    return 440.0 * (2.0 ** ((midi - 69) / 12.0))
+
+
+def _frequencyNote(freq: float) -> str:
+    import math
+
+    midiValue = int(round(69 + 12 * math.log2(max(1e-6, float(freq)) / 440.0)))
+    return "%s%d" % (_NOTE_NAMES[midiValue % 12], midiValue // 12 - 1)
+
+
+def renderFixtureAudio(fixtureId: str) -> bytes:
+    """确定性合成 0.35s / 16kHz / 16-bit mono 纯音 WAV 字节。"""
+    import math
+    import struct
+    import wave
+
+    note = audioFixtureNote(fixtureId)
+    frequency = _noteFrequency(note)
+    sampleRate = 16000
+    durationSeconds = 0.35
+    totalSamples = int(sampleRate * durationSeconds)
+    frames = bytearray()
+    amplitude = 0.6 * 32767
+    for index in range(totalSamples):
+        # 10ms 淡入淡出，避免首尾爆音影响频谱
+        edge = min(index, totalSamples - 1 - index) / 160.0
+        envelope = min(1.0, edge)
+        value = int(amplitude * envelope * math.sin(
+            2.0 * math.pi * frequency * index / sampleRate
+        ))
+        frames.extend(struct.pack("<h", value))
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as writer:
+        writer.setnchannels(1)
+        writer.setsampwidth(2)
+        writer.setframerate(sampleRate)
+        writer.writeframes(bytes(frames))
+    return buffer.getvalue()
+
+
+def recognizeToneNote(audioBytes: bytes) -> str:
+    """对 WAV 做 FFT 取主频并映射到最近十二平均律音名。"""
+    import wave
+
+    import numpy as np
+
+    with wave.open(io.BytesIO(audioBytes), "rb") as reader:
+        sampleRate = reader.getframerate()
+        channels = reader.getnchannels()
+        frames = reader.readframes(reader.getnframes())
+    samples = np.frombuffer(frames, dtype="<i2").astype(np.float64)
+    if channels > 1:
+        samples = samples.reshape(-1, channels).mean(axis=1)
+    if samples.size == 0:
+        raise ValueError("空音频")
+    windowed = samples * np.hanning(samples.size)
+    spectrum = np.abs(np.fft.rfft(windowed))
+    frequencies = np.fft.rfftfreq(samples.size, d=1.0 / sampleRate)
+    peakFrequency = float(frequencies[int(np.argmax(spectrum[1:])) + 1])
+    return _frequencyNote(peakFrequency)
 
 
 def fixtureText(fixtureId: str) -> str:
@@ -135,8 +256,23 @@ def multimodalTaskSpecs() -> List[Dict[str, str]]:
             "prompt": fixturePrompt(fixtureId),
             "gold": text,
             "fixtureId": fixtureId,
+            "modality": "image",
         }
         for fixtureId, text in IMAGE_FIXTURES
+    ]
+
+
+def multimodalAudioTaskSpecs() -> List[Dict[str, str]]:
+    """音频任务规格：id/prompt/gold/fixtureId（纯音音名识别）。"""
+    return [
+        {
+            "taskId": "au-%s" % fixtureId.removeprefix("au"),
+            "prompt": audioFixturePrompt(fixtureId),
+            "gold": note,
+            "fixtureId": fixtureId,
+            "modality": "audio",
+        }
+        for fixtureId, note in AUDIO_FIXTURES
     ]
 
 
@@ -165,8 +301,36 @@ class MultimodalImageExecutor:
         return self._engineRecognize(image)
 
 
+class MultimodalAudioExecutor:
+    """题面 → audio fixture → WAV → FFT 音名；recognize 可注入测试替身。"""
+
+    def __init__(self, recognize: Optional[Callable[[bytes], str]] = None):
+        self._recognize = recognize
+
+    def answer(self, prompt: str) -> str:
+        fixtureId = audioFixtureIdFromPrompt(prompt)
+        audio = renderFixtureAudio(fixtureId)
+        if self._recognize is not None:
+            return str(self._recognize(audio) or "")
+        return recognizeToneNote(audio)
+
+
 def multimodalAnswerFn() -> Optional[Callable[[str], str]]:
-    """端点用执行器入口；不可用时返回 None，由调用方如实拒绝。"""
-    if not multimodalExecutorAvailable():
+    """端点用执行器入口；按题面标记分发图像/音频，全部不可用返回 None。"""
+    imageOk = multimodalExecutorAvailable()
+    audioOk = multimodalAudioExecutorAvailable()
+    if not imageOk and not audioOk:
         return None
-    return MultimodalImageExecutor().answer
+    imageExecutor = MultimodalImageExecutor() if imageOk else None
+    audioExecutor = MultimodalAudioExecutor() if audioOk else None
+
+    def _answer(prompt: str) -> str:
+        if "[audio:" in str(prompt or ""):
+            if audioExecutor is None:
+                raise RuntimeError("audio_executor_unavailable")
+            return audioExecutor.answer(prompt)
+        if imageExecutor is None:
+            raise RuntimeError("image_executor_unavailable")
+        return imageExecutor.answer(prompt)
+
+    return _answer
