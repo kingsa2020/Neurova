@@ -968,7 +968,7 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
   `learnedTraceReport` 用 sklearn 逻辑回归在时间切分上比 predictor/Beta
   基线 AUC/Brier，挂进既有 journal replay 读面；只读不接门控，sklearn
   缺席/样本<12 如实 unevidenced；RSI fitness 仍未落。
-- V4 完成（33f311d0a + 待提交）：四套任务库各扩到 31 题（新增 35 题）；
+- V4 完成（33f311d0a + f303d08cc）：四套任务库各扩到 31 题（新增 35 题）；
   `splitSuiteTasks` ratio 0.8（上限抬到 0.9）得每套 heldout 25 / dev 6；
   `heldoutCoverage` 实测四套合计 heldout=100、perClassMin=20、totalMin=100，
   `perClassOk/totalOk/targetMet=true`，两次切分任务序列一致；multimodal 仍 0。
