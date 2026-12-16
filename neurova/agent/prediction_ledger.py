@@ -1,13 +1,14 @@
 # -*- coding: utf-8 -*-
 """PHL-P0 确定性预测账：工具执行前落预测，执行后落结果，离线算信号。
 
-零额外 LLM token。六头：
+零额外 LLM token。预测头：
 - ``toolOutcome``：工具成功概率，Beta(1,1) 后验，历史取工具调用账本；
 - ``selfPerf``：回合成功概率，Beta(1,1) 后验，历史取运行台账；
 - ``missingInfo``：工具必填项缺口，确定性计数（不猜）；
 - ``sideEffect``：工具副作用分类，只读工具自身 capability；
 - ``failure``：失败类型众数，历史取同工具失败记录；
-- ``intent``：无结构化标签源时如实 ``unevidenced``，不猜概率。
+- ``intent``：当前轮用户输入的确定性动作意图分类；无输入时如实 ``unevidenced``；
+- ``cost``：同工具历史耗时的慢调用概率（≥10s 记慢）；样本不足如实 ``unevidenced``。
 
 样本不足一律 ``unevidenced`` + 概率 None，不拿 0.5 冒充中间值。
 预测账只读写 JSONL，不改决策/门控/上下文；默认关（``NEUROVA_PHL_PREDICTIONS=1``
@@ -32,6 +33,18 @@ FAILURE_STATUSES = frozenset({"failed", "error", "unknown"})
 SELF_FAILURE_STATUSES = frozenset({"failed", "error"})
 MIN_SAMPLES = 3
 _LEDGER_LOCK = threading.RLock()
+COST_SLOW_THRESHOLD_SECONDS = 10.0
+_INTENT_KEYWORDS = {
+    "write": ("写", "创建", "新建", "保存", "修改", "删除", "发送", "邮件", "通知",
+              "写入", "生成文件", "write", "create", "save", "delete", "send", "edit"),
+    "execute": ("执行", "运行", "跑", "测试", "构建", "安装", "启动", "命令",
+                "终端", "run", "execute", "test", "build", "install", "shell"),
+    "read": ("查看", "读取", "读", "搜索", "查找", "列出", "打开", "显示",
+             "read", "view", "search", "find", "list", "open", "show"),
+    "communicate": ("回复", "告诉", "回答", "解释", "总结", "翻译",
+                    "reply", "answer", "explain", "summarize", "translate"),
+}
+_INTENT_CLASSES = ("read", "write", "execute", "communicate", "other")
 
 
 def predictionsEnabled() -> bool:
@@ -191,19 +204,123 @@ def predictFailure(
     }
 
 
-def predictIntent() -> Dict[str, Any]:
-    """用户意图头：当前无结构化标签源，固定如实 unevidenced。
+def _classifyIntentText(text: str) -> tuple:
+    lowered = str(text or "").lower()
+    scored = [
+        (sum(1 for keyword in keywords if keyword in lowered), category, keywords)
+        for category, keywords in _INTENT_KEYWORDS.items()
+    ]
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    hits, category, keywords = scored[0]
+    if hits <= 0:
+        return "other", 0.25, []
+    matched = [keyword for keyword in keywords if keyword in lowered]
+    return category, round(min(0.95, 0.55 + 0.1 * hits), 4), matched
 
-    不从文本或工具名猜意图；等有确定性标签账本后再接，样本不足前不产出概率。
-    """
+
+def predictIntent(userInput: Optional[str] = None) -> Dict[str, Any]:
+    """当前轮用户输入的确定性动作意图分类；无输入时如实 unevidenced。"""
+    text = userInput
+    if text is None:
+        try:
+            from neurova.core.turn_context import get_turn_user_input
+
+            text = get_turn_user_input()
+        except Exception:  # noqa: BLE001 - 上下文面故障按无输入
+            text = None
+    text = str(text or "").strip()
+    if not text:
+        return {
+            "head": "intent",
+            "state": "unevidenced",
+            "probability": None,
+            "sampleCount": 0,
+            "confidence": "unevidenced",
+            "reason": "no_structured_intent_source",
+        }
+    predictedClass, probability, matched = _classifyIntentText(text)
     return {
         "head": "intent",
-        "state": "unevidenced",
-        "probability": None,
-        "sampleCount": 0,
-        "confidence": "unevidenced",
-        "reason": "no_structured_intent_source",
+        "state": "measured",
+        "predictedClass": predictedClass,
+        "probability": probability,
+        "matchedKeywords": matched,
+        "sampleCount": 1,
+        "confidence": "rule",
+        "source": "turn_user_input",
+        "reason": "",
     }
+
+
+def predictCost(
+    toolName: str, history: Sequence[Mapping[str, Any]]
+) -> Dict[str, Any]:
+    """同工具历史耗时 → 慢调用（≥10s）概率；样本<3 不猜。"""
+    durations: List[float] = []
+    for row in history or []:
+        if str(row.get("tool_name") or "") != str(toolName or ""):
+            continue
+        try:
+            created = float(row.get("created_at"))
+            settled = float(row.get("settled_at"))
+        except (TypeError, ValueError):
+            continue
+        if settled < created:
+            continue
+        durations.append(settled - created)
+    if len(durations) < MIN_SAMPLES:
+        return {
+            "head": "cost",
+            "toolName": str(toolName or ""),
+            "state": "unevidenced",
+            "slowProbability": None,
+            "thresholdSeconds": COST_SLOW_THRESHOLD_SECONDS,
+            "sampleCount": len(durations),
+            "confidence": "unevidenced",
+            "historySource": "tool_call_journal",
+        }
+    slow = sum(
+        1 for duration in durations
+        if duration >= COST_SLOW_THRESHOLD_SECONDS
+    )
+    ordered = sorted(durations)
+    median = ordered[len(ordered) // 2]
+    return {
+        "head": "cost",
+        "toolName": str(toolName or ""),
+        "state": "measured",
+        "slowProbability": round((1.0 + slow) / (2.0 + len(durations)), 4),
+        "thresholdSeconds": COST_SLOW_THRESHOLD_SECONDS,
+        "medianSeconds": round(median, 4),
+        "sampleCount": len(durations),
+        "confidence": "measured",
+        "historySource": "tool_call_journal",
+    }
+
+
+def _actualIntentClass(toolName: str) -> str:
+    """执行后的工具动作意图标签（与 predictIntent 同一闭集）。"""
+    name = str(toolName or "").strip().lower()
+    if not name:
+        return "other"
+    if any(token in name for token in (
+        "send", "email", "message", "notify", "reply", "chat",
+    )):
+        return "communicate"
+    if any(token in name for token in (
+        "shell", "terminal", "run", "execute", "browser", "computer",
+        "test", "build", "install",
+    )):
+        return "execute"
+    try:
+        from neurova.builtin_tools import get_builtin_tool_capability
+
+        capability = get_builtin_tool_capability(name)
+    except Exception:  # noqa: BLE001 - 能力面故障按未知
+        capability = None
+    if capability is not None:
+        return "read" if capability.readOnly else "write"
+    return "other"
 
 
 def predictSideEffect(toolName: str, params: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
@@ -314,6 +431,8 @@ def settleToolPrediction(
     success: Optional[bool] = None,
     skipped: bool = False,
     error: str = "",
+    actualIntent: str = "",
+    elapsedMs: Optional[float] = None,
 ) -> Optional[Dict[str, Any]]:
     """执行后落一条结果；同 predictionId 幂等（先写入者为准）。"""
     if not str(predictionId or ""):
@@ -335,14 +454,19 @@ def settleToolPrediction(
             success = not result.get("error") and result.get("success") is not False
         else:
             success = error == ""
-    return _append(target, {
+    row: Dict[str, Any] = {
         "kind": "outcome",
         "predictionId": str(predictionId),
         "success": None if skipped else bool(success),
         "skipped": bool(skipped),
         "error": str(error or "")[:200],
         "settledAt": _now(),
-    })
+    }
+    if actualIntent:
+        row["actualIntent"] = str(actualIntent)[:64]
+    if elapsedMs is not None:
+        row["elapsedMs"] = round(max(0.0, float(elapsedMs)), 2)
+    return _append(target, row)
 
 
 def _brier(samples: Sequence[Mapping[str, Any]]) -> Optional[float]:
@@ -408,7 +532,8 @@ def surpriseProfile(
     `unevidenced`。
     - tool：toolOutcome 方向错位 + failure 预测类与真实 error 不匹配；
     - intent：missingInfo 预测缺失但成功（over-ask）、预测齐全但失败报缺参
-      （under-ask）。
+      （under-ask），以及 intent 预测类与 outcome.actualIntent 不一致；
+    - cost：cost.slowProbability 与 outcome.elapsedMs 的慢/快方向错位。
     """
     predictions = {
         str(row.get("predictionId") or ""): row
@@ -427,7 +552,11 @@ def surpriseProfile(
         "outcomeSamples": 0, "outcomeSurprises": 0,
         "failureSamples": 0, "failureSurprises": 0,
     }
-    intentCounts = {"overAsk": 0, "underAsk": 0, "samples": 0}
+    intentCounts = {
+        "overAsk": 0, "underAsk": 0, "samples": 0,
+        "headSamples": 0, "headSurprises": 0,
+    }
+    costCounts = {"samples": 0, "surprises": 0}
     for prediction, outcome in pairs:
         heads = prediction.get("heads") or {}
         actual = 1.0 if outcome.get("success") else 0.0
@@ -460,6 +589,38 @@ def surpriseProfile(
             ):
                 intentCounts["underAsk"] += 1
 
+        intentHead = heads.get("intent") or {}
+        predictedClass = str(intentHead.get("predictedClass") or "")
+        actualIntent = str(outcome.get("actualIntent") or "")
+        if (
+            intentHead.get("state") == "measured"
+            and predictedClass
+            and actualIntent
+        ):
+            intentCounts["headSamples"] += 1
+            if predictedClass != actualIntent:
+                intentCounts["headSurprises"] += 1
+
+        costHead = heads.get("cost") or {}
+        slowProbability = costHead.get("slowProbability")
+        elapsedMs = outcome.get("elapsedMs")
+        if (
+            costHead.get("state") == "measured"
+            and slowProbability is not None
+            and elapsedMs is not None
+        ):
+            try:
+                threshold = float(
+                    costHead.get("thresholdSeconds") or COST_SLOW_THRESHOLD_SECONDS
+                )
+                actualSlow = (float(elapsedMs) / 1000.0) >= threshold
+            except (TypeError, ValueError):
+                actualSlow = None
+            if actualSlow is not None:
+                costCounts["samples"] += 1
+                if abs(float(slowProbability) - (1.0 if actualSlow else 0.0)) > SURPRISE_ERROR_THRESHOLD:
+                    costCounts["surprises"] += 1
+
     categories: Dict[str, Dict[str, Any]] = {}
     toolSamples = toolCounts["outcomeSamples"] + toolCounts["failureSamples"]
     toolSurprises = toolCounts["outcomeSurprises"] + toolCounts["failureSurprises"]
@@ -476,20 +637,36 @@ def surpriseProfile(
             "state": "unevidenced",
             "reason": "no_settled_tool_prediction",
         }
-    if intentCounts["samples"]:
-        intentSurprises = intentCounts["overAsk"] + intentCounts["underAsk"]
+    intentSamples = intentCounts["samples"] + intentCounts["headSamples"]
+    if intentSamples:
+        intentSurprises = (
+            intentCounts["overAsk"]
+            + intentCounts["underAsk"]
+            + intentCounts["headSurprises"]
+        )
         categories["intent"] = {
             "state": "measured",
             **intentCounts,
             "surprises": intentSurprises,
-            "rate": round(intentSurprises / intentCounts["samples"], 4),
+            "rate": round(intentSurprises / intentSamples, 4),
         }
     else:
         categories["intent"] = {
             "state": "unevidenced",
             "reason": "no_settled_missing_info",
         }
-    for category in ("factual", "temporal", "causal", "cost"):
+    if costCounts["samples"]:
+        categories["cost"] = {
+            "state": "measured",
+            **costCounts,
+            "rate": round(costCounts["surprises"] / costCounts["samples"], 4),
+        }
+    else:
+        categories["cost"] = {
+            "state": "unevidenced",
+            "reason": "no_settled_cost_prediction",
+        }
+    for category in ("factual", "temporal", "causal"):
         categories[category] = {
             "state": "unevidenced",
             "reason": "no_observed_head",
@@ -754,13 +931,15 @@ def beginToolPrediction(
     sessionId = str(getattr(agent, "current_session_id", "") or "")
     agentId = str(getattr(agent, "agent_id", "") or "default")
     target = path if path is not None else ledgerPath()
+    journalHistory = _journalHistory(toolName)
     heads = {
         "toolOutcome": _toolOutcomeHead(toolName),
         "selfPerf": predictSelfPerf(_runHistory()),
         "missingInfo": predictMissingInfo(toolName, params),
         "sideEffect": predictSideEffect(toolName, params),
-        "failure": predictFailure(toolName, _journalHistory(toolName)),
+        "failure": predictFailure(toolName, journalHistory),
         "intent": predictIntent(),
+        "cost": predictCost(toolName, journalHistory),
     }
     try:
         recordToolPrediction(
@@ -780,6 +959,8 @@ def finishToolPrediction(
     skipped: bool = False,
     success: Optional[bool] = None,
     error: str = "",
+    toolName: str = "",
+    elapsedMs: Optional[float] = None,
 ) -> None:
     """执行后入口：工具账本拒绝（未真执行）标 skipped，不混入成功/失败分母。"""
     if not predictionId:
@@ -789,6 +970,8 @@ def finishToolPrediction(
         settleToolPrediction(
             target, predictionId, result,
             success=success, skipped=skipped, error=error,
+            actualIntent=_actualIntentClass(toolName) if toolName else "",
+            elapsedMs=elapsedMs,
         )
     except Exception:  # noqa: BLE001 - 同上
         logger.debug("预测账收敛失败（忽略）: %s", predictionId, exc_info=True)

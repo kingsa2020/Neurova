@@ -539,15 +539,20 @@ async def _runJournaledCall(executor: Any, tool_name: str, params: Dict[str, Any
     predictionId = prediction_ledger.beginToolPrediction(
         tool_name, params, executor=executor
     )
+    started = time.monotonic()
     try:
         result = await _runJournaledCallCore(executor, tool_name, params)
     except BaseException as exc:
         prediction_ledger.finishToolPrediction(
-            predictionId, None, success=False, error=str(exc)
+            predictionId, None, success=False, error=str(exc),
+            toolName=tool_name,
+            elapsedMs=(time.monotonic() - started) * 1000.0,
         )
         raise
     prediction_ledger.finishToolPrediction(
-        predictionId, result, skipped=isJournalRejection(result)
+        predictionId, result, skipped=isJournalRejection(result),
+        toolName=tool_name,
+        elapsedMs=(time.monotonic() - started) * 1000.0,
     )
     return result
 
