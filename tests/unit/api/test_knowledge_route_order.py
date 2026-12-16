@@ -140,6 +140,7 @@ _KB_ROUTES = [
     ('/ontology/cq-extension/propose', 'POST'),
     ('/ontology/cq-extension/retrieve', 'POST'),
     ('/ontology/cq-matrix', 'GET'),
+    ('/ontology/gap-mining', 'GET'),
     ('/ontology/decisions', 'GET'),
     ('/ontology/decisions', 'POST'),
     ('/ontology/decisions/precedents', 'GET'),

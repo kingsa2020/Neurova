@@ -677,3 +677,22 @@ async def create_graph_instance(
             ),
         },
     }
+
+
+@router.get("/ontology/gap-mining")
+async def get_ontology_gap_mining(
+    agent_id: str = Query("default"),
+    limit: int = Query(200, ge=1, le=500),
+    current_user: Dict = Depends(get_current_user_or_service),
+):
+    """AJ-5 只读缺口挖掘（管理员）：按关系公理外推报告缺失事实，不写任何状态。"""
+    _requireAdmin(current_user)
+    from neurova.knowledge.foundation import get_knowledge_fact_store
+    from neurova.knowledge.ontology.gap_mining import mineOntologyGaps
+
+    store = get_knowledge_fact_store()
+    out = mineOntologyGaps(
+        store, tenantId=_tenantOf(current_user),
+        agentId=str(agent_id or "default").strip() or "default",
+        limit=int(limit))
+    return {"code": 0, "message": "success", "data": out}
