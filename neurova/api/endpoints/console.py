@@ -202,8 +202,16 @@ _CONSOLE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def _safe_filename(filename: str) -> str:
+    """上传名归一：路径分隔符与元字符一律替换为下划线，特殊目录名显式拒绝。
+
+    `"."`/`".."` 替换后仍会指向上级/当前目录（`scope / ".."`），虽不改文件但会让
+    unlink 撞目录报 500——按非法名收口到占位名（CodeQL py/path-injection 的自定义
+    消毒器不识别，告警按误报处置，理由见台账）。
+    """
     name = re.sub(r"[^\w\.\-]", "_", filename)
-    return name[:200] if name else "unnamed"
+    if name in ("", ".", ".."):
+        return "unnamed"
+    return name[:200]
 
 
 def _tail_text_file(path: str, lines: int = 100) -> str:
