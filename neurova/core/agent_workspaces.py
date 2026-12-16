@@ -8,7 +8,7 @@
         soul.json              # 灵魂配置
         personality.json       # 人格特质
         sleep_settings.json    # 睡眠设置
-        media_config.json      # 媒体存储配置
+        media_config.json      # legacy 迁移保留（运行时媒体配置在数据根）
         seen_cursors.json      # 协作游标
         context_ledger.db      # 上下文淘汰账本（SQLite）
         checkpoints.git/       # 检查点 bare 仓库
@@ -348,10 +348,6 @@ def get_agent_personality_path(agent_id: str = "") -> Path:
 
 def get_agent_sleep_settings_path(agent_id: str = "") -> Path:
     return get_agent_root_dir(agent_id) / "sleep_settings.json"
-
-
-def get_agent_media_config_path(agent_id: str = "") -> Path:
-    return get_agent_root_dir(agent_id) / "media_config.json"
 
 
 def get_agent_cursors_path(agent_id: str = "") -> Path:

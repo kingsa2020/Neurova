@@ -3,8 +3,8 @@
 病灶（Issue #75 §7.7 登记为"另一根族"、本批实测为**真 CWD 泄露**）：
 `core/data_root.py` 把 `data/` 这一族收口了，`files_api` 的
 `storage/`、`core/trace_recorder.py` 的 `trajectories/`、`api/auth.py` 的
-`.jwt_secret`、`session_manager.py` 的 `sessions/`、`media/config.py` 的
-`config/media`、`execution_monitor.py` 的 `logs/executions` 等仍是裸相对字面量。
+`.jwt_secret`、`session_manager.py` 的 `sessions/`、
+`execution_monitor.py` 的 `logs/executions` 等仍是裸相对字面量。
 上一批把它们登记为"运行期数据、改名会让既有令牌与轨迹失联"而未动；本批实测它们
 **在任意 CWD 下都会就地造出文件**（真构造点 + 临时 CWD，见下），比 `data/` 那族更坏：
 `data/` 至少还锚在仓库根，这些锚在"进程碰巧从哪儿启动"。
@@ -468,12 +468,8 @@ class TestConstructorsDoNotTouchCwd:
         ExecutionMonitor().load_execution_history()
         assert self._leaked(elsewhere) == [], "执行日志目录仍落在 CWD"
 
-    def test_mediaConfigLandsUnderDataRoot(self, elsewhere):
-        from neurova.media.config import MediaStorageConfigManager
-
-        assert MediaStorageConfigManager().config_dir.is_absolute()
-        assert self._leaked(elsewhere) == [], "媒体配置目录仍落在 CWD"
-
+    # 2026-12-17 退役：test_mediaConfigLandsUnderDataRoot 随未接线的
+    # neurova/media/config.py 退役摘除（端点 _media_config 仍经 dataPath 落在数据根）。
     # P1-13 退役：test_projectToSkillLandsUnderDataRoot 随 project_to_skill
     # 退役摘除（数据根落点纪律由本类其余组件的同型格继续覆盖）。
 

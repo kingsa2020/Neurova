@@ -154,9 +154,9 @@ class TestTheNameTableIsClosingDown:
     def testDeclarationIsInterpretedInExactlyOnePlace(self):
         """声明只有一个读者：取数口一处定义，而 guardian 自己不许再去读 `format`。
 
-        （第一版这格是按键名 `"format"` 全仓扫，被三处无关同名字段自咬——`media/config.py`、
-        `neurflow/drama_nodes.py`、`security/arg_grounding.py` 各读各的 `format`，红得没有意义。
-        改成钉代码形态：定义数＋调用位置。）
+        （第一版这格是按键名 `"format"` 全仓扫，被三处无关同名字段自咬——已退役的
+        `media/config.py`、`neurflow/drama_nodes.py`、`security/arg_grounding.py` 各读各的
+        `format`，红得没有意义。改成钉代码形态：定义数＋调用位置。）
         """
         definitions, guardianReadsFormat = [], False
         for path, node in ast_scan.nodeScan(

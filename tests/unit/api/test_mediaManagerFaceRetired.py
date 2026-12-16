@@ -12,7 +12,9 @@
 **没有并过去的**：`update_media()`（改任意元数据字段，零消费者、无需求，按 §6-125 对 `clear()`
 同口径处理——不因为"原来有"就搬家）；`get_stats()` 不需并（端点早有 `GET /stats/{agent_id}`）。
 
-本文件钉"别再长出第二份资产索引"，并反向钉住在役那两件不许被这波带走。
+本文件钉"别再长出第二份资产索引"，并反向钉住在役那几件不许被这波带走。
+未接线的第二套媒体配置 `media/config.py` 已于 2026-12-17 退役（端点 `_media_config`
+是唯一事实源），同一反向断言改为钉它不得回树。
 """
 from __future__ import annotations
 
@@ -73,8 +75,8 @@ def test_survivingFacesUntouched():
     assert "hashlib.sha256" in ep, "校验位的写侧没了"
     assert "checksum_ok" in ep, "校验位的读侧判定没了"
     assert "_INDEX_LOCK" in ep, "索引写侧的锁没了——并发上传会互相覆盖条目"
-    assert (PKG / "media" / "config.py").is_file(), (
-        "media/config.py 属需人裁（§6-128），不许被这波顺手带走")
+    assert not (PKG / "media" / "config.py").is_file(), (
+        "未接线第二套媒体配置 media/config.py 已退役，不得回树")
     assert (TESTS / "unit" / "api" / "test_mediaChecksumIsRecorded.py").is_file(), (
         "并过来的能力判据不在了")
 

@@ -66,7 +66,6 @@ def test_remaining_agent_faces_under_agent_root(unified):
     # soul.json 已退役结构化读写（P3-4）：仅作为 agent 根目录的 legacy 标记文件存在
     assert aw.get_agent_personality_path("kai") == root / "personality.json"
     assert aw.get_agent_sleep_settings_path("kai") == root / "sleep_settings.json"
-    assert aw.get_agent_media_config_path("kai") == root / "media_config.json"
     assert aw.get_agent_cursors_path("kai") == root / "seen_cursors.json"
     assert aw.get_agent_context_ledger_path("kai") == root / "context_ledger.db"
     assert aw.get_agent_checkpoints_dir("kai") == root / "checkpoints.git"
