@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from neurova.api.auth import get_current_user_or_service
 from neurova.core.logger import get_logger
 from neurova.api.endpoints.knowledge_ontology_common import (
+    _actorOf,
     _ontologyParts,
     _requireAdmin,
     _tenantOf,
@@ -139,7 +140,8 @@ async def import_knowledge_pack(
         receipt = importKnowledgePack(
             store, body["pack"], targetTenantId=targetTenant,
             targetAgentId=targetAgent, tenantMapping=mapping,
-            dropScopeFn=_dropKnowledgePackScope)
+            dropScopeFn=_dropKnowledgePackScope,
+            actorId=_actorOf(current_user))
     except PackTooLarge as exc:
         raise HTTPException(status_code=413, detail=str(exc))
     except (PackValidationError, ValueError, json.JSONDecodeError) as exc:

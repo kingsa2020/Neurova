@@ -119,7 +119,7 @@ class RelationCandidateStore:
 
     def approve(self, candidateId: str, tenantId: str = "default",
                 reviewedBy: str = "", termRegistry: Any = None,
-                evidenceHash: str = "") -> Dict[str, Any]:
+                evidenceHash: str = "", reason: str = "") -> Dict[str, Any]:
         """批准：登记术语（term_id 即规范化的 surface）并回填 promoted_term_id。
 
         批准动作落在注册表 `register` 上——候选面只做审批流，不另造一条登记路径。
@@ -133,8 +133,10 @@ class RelationCandidateStore:
         termId = str(row["normalized_surface"])
         if termRegistry is not None:
             if termRegistry.term(termId, tenantId=tenantId) is None:
-                termRegistry.register(termId, "relation", label=str(row["surface"]),
-                                      tenantId=tenantId)
+                termRegistry.register(
+                    termId, "relation", label=str(row["surface"]),
+                    tenantId=tenantId, actorId=str(reviewedBy or ""),
+                    reason=str(reason or ("关系候选批准：%s" % candidateId)))
         with self._store._lock, self._store._conn:
             self._store._conn.execute(
                 "UPDATE ontology_relation_candidates SET status = 'approved',"

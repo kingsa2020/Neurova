@@ -34,6 +34,8 @@ def approvePrototype(
         label=label,
         definition=definition or "codebook prototype",
         version="v1",
+        actorId=str(approvedBy or ""),
+        reason="原型候选批准：%s" % label,
     ) or {}
     return {
         "status": "approved",

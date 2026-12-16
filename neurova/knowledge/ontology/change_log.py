@@ -31,6 +31,17 @@ CREATE INDEX IF NOT EXISTS idx_change_log_review
 """
 
 
+def recordOntologyChange(store: Any, *, tenantId: str, actor: str, action: str,
+                         targetType: str, targetId: str, before: Any = None,
+                         after: Any = None, reason: str = "",
+                         baselineId: str = "") -> str:
+    """写面统一落账单点：空快照一律落 `{}`，actor/reason 缺省如实空串不代编。"""
+    return ChangeLog(store).append(
+        tenantId=tenantId, actor=actor, action=action, targetType=targetType,
+        targetId=targetId, beforeJson=before or {}, afterJson=after or {},
+        reason=reason, baselineId=baselineId)
+
+
 class ChangeLog:
     """`ontology_change_log` 的唯一读写面（append/list 两个动词，刻意不多）。"""
 

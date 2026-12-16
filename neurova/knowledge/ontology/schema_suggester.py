@@ -407,7 +407,8 @@ class SchemaSuggester:
                     label=str(payload.get("name") or ""),
                     definition=str(payload.get("description") or ""),
                     aliases=[str(a) for a in (payload.get("synonyms") or [])],
-                    tenantId=tenant)
+                    tenantId=tenant, actorId=str(reviewedBy or ""),
+                    reason="schema 建议批准：%s" % suggestionId)
             self._catalog.linkTableTerm(tenant, str(payload.get("table_id") or ""), termId)
             applied = {"term_id": termId,
                        "table_id": str(payload.get("table_id") or "")}

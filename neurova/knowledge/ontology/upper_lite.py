@@ -69,4 +69,4 @@ UPPER_LITE_TERMS: List[Dict[str, Any]] = [
 def seedUpperLite(registry: Any, tenantId: str = "default") -> int:
     """upper-lite 幂等播种（只补缺）。与 seedBuiltinTerms 同一 owner 纪律：
     构造期种 default 租户；非 default 租户由调用方（咽喉首跳或管理面）显式补。"""
-    return registry.seedMissing(UPPER_LITE_TERMS, tenantId=tenantId)
+    return registry.seedMissing(UPPER_LITE_TERMS, tenantId=tenantId, recordChange=False)

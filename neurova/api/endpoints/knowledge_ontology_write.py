@@ -13,6 +13,7 @@ from pydantic import BaseModel
 
 from neurova.api.auth import get_current_user_or_service
 from neurova.api.endpoints.knowledge_ontology_common import (
+    _actorOf,
     _landActivity,
     _ontologyParts,
     _requireAdmin,
@@ -85,7 +86,7 @@ class RuleWriteRequest(BaseModel):
 
 
 def _registerTerm(registry: Any, termId: str, body: TermWriteRequest,
-                  tenantId: str) -> Dict[str, Any]:
+                  tenantId: str, *, actorId: str = "", reason: str = "") -> Dict[str, Any]:
     return registry.register(
         termId, body.kind, label=body.label, parentTermId=body.parent_term_id,
         domain=body.domain, rangeTerms=body.range_terms, rangeKinds=body.range_kinds,
@@ -100,7 +101,7 @@ def _registerTerm(registry: Any, termId: str, body: TermWriteRequest,
         labels=body.labels, altLabels=body.alt_labels,
         module=body.module or "", identityKeys=body.identity_keys,
         qualifierSchema=body.qualifier_schema, conflictPolicy=body.conflict_policy or "",
-        tenantId=tenantId)
+        tenantId=tenantId, actorId=actorId, reason=reason)
 
 
 def _putDeclaration(body: TermWriteRequest) -> Dict[str, Any]:
@@ -155,11 +156,13 @@ async def create_ontology_term(
     if registry.term(termId, tenantId=tenant):
         raise HTTPException(status_code=409, detail="术语已存在: %s（更新走 PUT）" % termId)
     try:
-        term = _registerTerm(registry, termId, body, tenant)
+        term = _registerTerm(registry, termId, body, tenant,
+                             actorId=_actorOf(current_user), reason=body.basis)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     # B8：关系特征声明即推理——术语落定后把 auto_* 规则幂等对齐（含撤声明退场）。
-    engine.ensureAutoRules(tenantId=tenant)
+    engine.ensureAutoRules(tenantId=tenant, actorId=_actorOf(current_user),
+                           reason=body.basis)
     activityId = _landActivity(store, "ontology_term_write", current_user,
                                "create", {"term_id": termId}, body.basis)
     return {"code": 0, "message": "success",
@@ -179,11 +182,14 @@ async def update_ontology_term(
     if not registry.term(termId, tenantId=tenant):
         raise HTTPException(status_code=404, detail="术语未登记: %s" % term_id)
     try:
-        term = registry.declarePartial(termId, body.kind, _putDeclaration(body), tenant)
+        term = registry.declarePartial(
+            termId, body.kind, _putDeclaration(body), tenant,
+            actorId=_actorOf(current_user), reason=body.basis)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     # B8：特征翻转/撤除在这里生效——auto 规则随之重建或退场（结论经账本精确撤销）。
-    engine.ensureAutoRules(tenantId=tenant)
+    engine.ensureAutoRules(tenantId=tenant, actorId=_actorOf(current_user),
+                           reason=body.basis)
     activityId = _landActivity(store, "ontology_term_write", current_user,
                                "update", {"term_id": termId}, body.basis)
     return {"code": 0, "message": "success",
@@ -210,11 +216,13 @@ async def delete_ontology_term(
             status_code=409,
             detail={"message": "术语被引用，先清引用再删", "impact": impact})
     try:
-        registry.dropTerm(termId, tenantId=tenant)
+        registry.dropTerm(termId, tenantId=tenant, actorId=_actorOf(current_user),
+                          reason=basis)
     except (LookupError, ValueError) as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     # B8：术语删了，它的 auto_* 规则不能还在对外推理（结论经账本精确撤销）。
-    engine.ensureAutoRules(tenantId=tenant)
+    engine.ensureAutoRules(tenantId=tenant, actorId=_actorOf(current_user),
+                           reason=basis)
     activityId = _landActivity(store, "ontology_term_write", current_user,
                                "delete", {"term_id": termId}, basis)
     return {"code": 0, "message": "success",
@@ -287,13 +295,15 @@ async def approve_relation_candidate(
         candidate = RelationCandidateStore(store).approve(
             str(candidate_id or "").strip(), tenantId=_tenantOf(current_user),
             reviewedBy=str(current_user.get("username") or current_user.get("user_id") or ""),
-            termRegistry=registry, evidenceHash=str(evidence_hash or "").strip())
+            termRegistry=registry, evidenceHash=str(evidence_hash or "").strip(),
+            reason=basis)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     # 批准即登记术语：特征对齐一次（新术语此刻特征全关，登记面可再声明）。
-    engine.ensureAutoRules(tenantId=_tenantOf(current_user))
+    engine.ensureAutoRules(tenantId=_tenantOf(current_user),
+                           actorId=_actorOf(current_user), reason=basis)
     activityId = _landActivity(store, "ontology_candidate_review", current_user,
                                "approve", {"candidate_id": str(candidate_id).strip(),
                                            "promoted_term_id": candidate.get("promoted_term_id")},
@@ -355,7 +365,8 @@ async def create_ontology_rule(
             shape=body.shape or "",
             materialization=body.materialization or "observe",
             enabled=True if body.enabled is None else body.enabled,
-            version=body.version or "v1", tenantId=tenant)
+            version=body.version or "v1", tenantId=tenant,
+            actorId=_actorOf(current_user), reason=body.basis)
     except (ValueError,) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     activityId = _landActivity(store, "ontology_rule_write", current_user,
@@ -395,7 +406,7 @@ async def update_ontology_rule(
             enabled=(body.enabled if body.enabled is not None
                      else bool(existing.get("enabled", True))),
             version=body.version or existing.get("version") or "v1",
-            tenantId=tenant)
+            tenantId=tenant, actorId=_actorOf(current_user), reason=body.basis)
     except (ValueError,) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     activityId = _landActivity(store, "ontology_rule_write", current_user,
@@ -415,7 +426,8 @@ async def delete_ontology_rule(
     store, _registry, engine = _ontologyParts()
     try:
         engine.dropRule(str(rule_id or "").strip(), basis,
-                        tenantId=_tenantOf(current_user))
+                        tenantId=_tenantOf(current_user),
+                        actorId=_actorOf(current_user))
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     activityId = _landActivity(store, "ontology_rule_write", current_user,

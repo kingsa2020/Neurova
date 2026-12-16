@@ -69,7 +69,9 @@ class ShapeRegistry:
                  pathJson: Optional[Dict[str, Any]] = None,
                  targetTermId: str = "", severity: str = "violation",
                  message: str = "", enabled: bool = True,
-                 version: str = "v1") -> Dict[str, Any]:
+                 version: str = "v1", *, actorId: str = "", reason: str = "",
+                 changeAction: str = "", baselineId: str = "",
+                 recordChange: bool = True) -> Dict[str, Any]:
         tenant = str(tenantId or "default")
         shapeId = str(shapeId or "").strip()
         constraintKind = str(constraintKind or "").strip()
@@ -88,6 +90,7 @@ class ShapeRegistry:
                 % (constraintKind, " / ".join(DSL_CONSTRAINT_KINDS)))
         if severity not in _SEVERITIES:
             raise ValueError("未知 severity %r（有效值: %s）" % (severity, " / ".join(_SEVERITIES)))
+        beforeShape = self.get(shapeId, tenantId=tenant)
         stamp = _now()
         with self._store._lock, self._store._conn:
             existClause, existParams = tenant_sql_where(tenant)
@@ -106,7 +109,17 @@ class ShapeRegistry:
                  str(message or ""), 1 if enabled else 0, str(version or "v1"),
                  existing["created_at"] if existing else stamp, stamp),
             )
-        return self.get(shapeId, tenantId=tenant) or {}
+        afterShape = self.get(shapeId, tenantId=tenant) or {}
+        if recordChange:
+            from .change_log import recordOntologyChange
+
+            recordOntologyChange(
+                self._store, tenantId=tenant, actor=str(actorId or ""),
+                action=str(changeAction or ("update" if beforeShape else "create")),
+                targetType="shape", targetId=shapeId,
+                before=beforeShape or {}, after=afterShape,
+                reason=str(reason or ""), baselineId=str(baselineId or ""))
+        return afterShape
 
     def list(self, tenantId: str = "default", enabledOnly: bool = False) -> List[Dict[str, Any]]:
         tenantClause, tenantParams = tenant_sql_where(str(tenantId or "default"))
@@ -126,7 +139,10 @@ class ShapeRegistry:
                 (*getParams, str(shapeId or ""))).fetchone()
         return self._hydrate(row) if row else None
 
-    def setEnabled(self, shapeId: str, enabled: bool, tenantId: str = "default") -> None:
+    def setEnabled(self, shapeId: str, enabled: bool, tenantId: str = "default",
+                   *, actorId: str = "", reason: str = "", changeAction: str = "",
+                   baselineId: str = "", recordChange: bool = True) -> None:
+        beforeShape = self.get(shapeId, tenantId=tenantId)
         with self._store._lock, self._store._conn:
             setClause, setParams = tenant_sql_where(str(tenantId or "default"))
             cursor = self._store._conn.execute(
@@ -135,8 +151,21 @@ class ShapeRegistry:
                 (1 if enabled else 0, _now(), *setParams, str(shapeId or "")))
             if cursor.rowcount == 0:
                 raise LookupError("形状不存在: %s" % shapeId)
+        if recordChange:
+            from .change_log import recordOntologyChange
 
-    def delete(self, shapeId: str, tenantId: str = "default") -> None:
+            recordOntologyChange(
+                self._store, tenantId=str(tenantId or "default"),
+                actor=str(actorId or ""),
+                action=str(changeAction or "update"), targetType="shape",
+                targetId=str(shapeId or ""), before=beforeShape or {},
+                after=self.get(shapeId, tenantId=tenantId) or {},
+                reason=str(reason or ""), baselineId=str(baselineId or ""))
+
+    def delete(self, shapeId: str, tenantId: str = "default", *,
+               actorId: str = "", reason: str = "", changeAction: str = "",
+               baselineId: str = "", recordChange: bool = True) -> None:
+        beforeShape = self.get(shapeId, tenantId=tenantId)
         with self._store._lock, self._store._conn:
             delClause, delParams = tenant_sql_where(str(tenantId or "default"))
             cursor = self._store._conn.execute(
@@ -144,6 +173,15 @@ class ShapeRegistry:
                 (*delParams, str(shapeId or "")))
             if cursor.rowcount == 0:
                 raise LookupError("形状不存在: %s" % shapeId)
+        if recordChange:
+            from .change_log import recordOntologyChange
+
+            recordOntologyChange(
+                self._store, tenantId=str(tenantId or "default"),
+                actor=str(actorId or ""), action=str(changeAction or "delete"),
+                targetType="shape", targetId=str(shapeId or ""),
+                before=beforeShape or {}, after={}, reason=str(reason or ""),
+                baselineId=str(baselineId or ""))
 
     @staticmethod
     def _hydrate(row) -> Dict[str, Any]:

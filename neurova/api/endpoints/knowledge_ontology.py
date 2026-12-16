@@ -33,6 +33,7 @@ from neurova.api.endpoints.knowledge_ontology_iri import router as _iriRouter
 router.include_router(_iriRouter)
 
 from neurova.api.endpoints.knowledge_ontology_common import (
+    _actorOf,
     _landActivity,
     _ontologyParts,
     _requireAdmin,
@@ -445,7 +446,7 @@ async def create_ontology_shape(
             _tenantOf(current_user), shapeId, body.target_kind, body.constraint_kind,
             body.constraint, pathJson=body.path, targetTermId=body.target_term_id,
             severity=body.severity, message=body.message, enabled=body.enabled,
-            version=body.version)
+            version=body.version, actorId=_actorOf(current_user), reason=body.message)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     activityId = _landActivity(store, "ontology_shape_write", current_user, "create",
@@ -472,7 +473,7 @@ async def update_ontology_shape(
             tenant, shapeId, body.target_kind, body.constraint_kind,
             body.constraint, pathJson=body.path, targetTermId=body.target_term_id,
             severity=body.severity, message=body.message, enabled=body.enabled,
-            version=body.version)
+            version=body.version, actorId=_actorOf(current_user), reason=body.message)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     activityId = _landActivity(store, "ontology_shape_write", current_user, "update",
@@ -494,7 +495,8 @@ async def delete_ontology_shape(
     shapeId = str(shape_id or "").strip()
     if not registry.get(shapeId, tenantId=_tenantOf(current_user)):
         raise HTTPException(status_code=404, detail="形状不存在: %s" % shapeId)
-    registry.delete(shapeId, tenantId=_tenantOf(current_user))
+    registry.delete(shapeId, tenantId=_tenantOf(current_user),
+                    actorId=_actorOf(current_user), reason=basis)
     activityId = _landActivity(store, "ontology_shape_write", current_user, "delete",
                                {"shape_id": shapeId}, basis)
     return {"code": 0, "message": "success", "data": {"activity_id": activityId}}

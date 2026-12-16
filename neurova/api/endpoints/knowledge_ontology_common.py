@@ -18,6 +18,11 @@ def _tenantOf(current_user: Dict[str, Any]) -> str:
     return resolve_tenant(current_user)
 
 
+def _actorOf(current_user: Dict[str, Any]) -> str:
+    """操作者标识：本体写面审计账的 actor（用户名优先，缺省落 user_id）。"""
+    return str(current_user.get("username") or current_user.get("user_id") or "")
+
+
 def _requireAdmin(current_user: Dict[str, Any]) -> None:
     if str(current_user.get("role") or "") != "admin":
         raise HTTPException(

@@ -246,7 +246,12 @@ class OntologyTermRegistry:
                  qualifierSchema: Optional[Dict[str, Any]] = None,
                  conflictPolicy: str = "",
                  version: str = "v1",
-                 tenantId: str = "default") -> Dict[str, Any]:
+                 tenantId: str = "default",
+                 actorId: str = "",
+                 reason: str = "",
+                 changeAction: str = "",
+                 baselineId: str = "",
+                 recordChange: bool = True) -> Dict[str, Any]:
         """登记/更新一个术语。非法结构在**写入处**就拒，不留到查询时才炸。
 
         `rangeKinds` 按类别声明值域（如 `["concept"]` = 客体必须是已登记的概念术语）；
@@ -263,6 +268,7 @@ class OntologyTermRegistry:
         tenant = str(tenantId or "default")
         if not termId:
             raise ValueError("term_id 不能为空")
+        beforeTerm = self.term(termId, tenantId=tenant)
         if kind not in _TERM_KINDS:
             raise ValueError("未知术语类别 %r（有效值: %s）" % (kind, "/".join(_TERM_KINDS)))
         for declared in rangeKinds or []:
@@ -415,6 +421,8 @@ class OntologyTermRegistry:
             )
         # inverse_of 双向补齐：A inverse_of B ⇒ B inverse_of A（登记处收口，
         # 单边态在存储层不存在；目标行其他字段不动，只补这一列）。
+        beforeInverse = (self.term(inverseOf, tenantId=tenant)
+                         if inverseOf and inverseOf != termId else None)
         if inverseOf and inverseOf != termId:
             with self._store._lock, self._store._conn:
                 invClause, invParams = tenant_sql_where(tenant)
@@ -422,10 +430,32 @@ class OntologyTermRegistry:
                     "UPDATE ontology_terms SET inverse_of = ?, updated_at = ?"
                     " WHERE %s AND term_id = ?" % invClause,
                     (termId, _now(), *invParams, inverseOf))
-        return self.term(termId, tenantId=tenant) or {}
+        afterTerm = self.term(termId, tenantId=tenant) or {}
+        if recordChange:
+            from .change_log import recordOntologyChange
+
+            action = str(changeAction or ("update" if beforeTerm else "create"))
+            recordOntologyChange(
+                self._store, tenantId=tenant, actor=str(actorId or ""),
+                action=action, targetType="term", targetId=termId,
+                before=beforeTerm or {}, after=afterTerm,
+                reason=str(reason or ""), baselineId=str(baselineId or ""))
+            if inverseOf and str(inverseOf) != termId:
+                afterInverse = self.term(inverseOf, tenantId=tenant)
+                if afterInverse != beforeInverse:
+                    recordOntologyChange(
+                        self._store, tenantId=tenant, actor=str(actorId or ""),
+                        action=action, targetType="term",
+                        targetId=str(inverseOf),
+                        before=beforeInverse or {}, after=afterInverse or {},
+                        reason=str(reason or ("inverse_of 双向补齐：%s" % termId)),
+                        baselineId=str(baselineId or ""))
+        return afterTerm
 
     def declarePartial(self, termId: str, kind: str, declared: Dict[str, Any],
-                       tenantId: str = "default") -> Dict[str, Any]:
+                       tenantId: str = "default", *, actorId: str = "",
+                       reason: str = "", changeAction: str = "",
+                       baselineId: str = "", recordChange: bool = True) -> Dict[str, Any]:
         """**部分声明**的登记：没给出（None）的栏从现值补齐，再交回 `register`。
 
         `register()` 是 INSERT OR REPLACE——批次或 PUT 只带一两栏时，其余声明会被写回
@@ -457,7 +487,10 @@ class OntologyTermRegistry:
                                 ("version", str(existing.get("version") or "v1"))):
             if declared.get(param) is not None and not str(merged[param]).strip():
                 merged[param] = fallback
-        return self.register(termId, kind, tenantId=tenantId, **merged)
+        return self.register(termId, kind, tenantId=tenantId,
+                             actorId=actorId, reason=reason,
+                             changeAction=changeAction, baselineId=baselineId,
+                             recordChange=recordChange, **merged)
 
     def _ensureNoParentCycle(self, termId: str, parentTermId: str,
                              tenantId: str = "default") -> None:
@@ -515,7 +548,9 @@ class OntologyTermRegistry:
                 return str(term["term_id"])
         return None
 
-    def registerMany(self, terms: List[Dict[str, Any]], tenantId: str = "default") -> int:
+    def registerMany(self, terms: List[Dict[str, Any]], tenantId: str = "default",
+                     *, actorId: str = "", reason: str = "",
+                     recordChange: bool = True) -> int:
         """批量登记（018 收编枚举值、以及"加类型不改 .py"的入口都是这里）。"""
         for spec in terms:
             self.register(
@@ -538,11 +573,14 @@ class OntologyTermRegistry:
                 namespace=spec.get("namespace") or "",
                 qualifierSchema=spec.get("qualifierSchema"),
                 conflictPolicy=spec.get("conflictPolicy", ""),
-                tenantId=tenantId,
+                tenantId=tenantId, actorId=actorId, reason=reason,
+                recordChange=recordChange,
             )
         return len(terms)
 
-    def seedMissing(self, terms: List[Dict[str, Any]], tenantId: str = "default") -> int:
+    def seedMissing(self, terms: List[Dict[str, Any]], tenantId: str = "default",
+                    *, actorId: str = "", reason: str = "",
+                    recordChange: bool = True) -> int:
         """**只补缺**的批量写入：已存在的术语一行都不动，返回真正补上的条数。
 
         与 `register`/`registerMany` 的分工必须分清：那两个是"更新"动词（写入方
@@ -576,7 +614,8 @@ class OntologyTermRegistry:
                 namespace=spec.get("namespace") or "",
                 qualifierSchema=spec.get("qualifierSchema"),
                 conflictPolicy=spec.get("conflictPolicy", ""),
-                tenantId=tenantId,
+                tenantId=tenantId, actorId=actorId, reason=reason,
+                recordChange=recordChange,
             )
             added += 1
         return added
@@ -643,12 +682,16 @@ class OntologyTermRegistry:
         return [self.term(i, tenantId=tenantId) for i in ids
                 if self.term(i, tenantId=tenantId)]
 
-    def dropTerm(self, termId: str, tenantId: str = "default") -> None:
+    def dropTerm(self, termId: str, tenantId: str = "default", *,
+                 actorId: str = "", reason: str = "",
+                 changeAction: str = "", baselineId: str = "",
+                 recordChange: bool = True) -> None:
         """删除术语。子术语判据在这里守最后一道：悬空 parent 边比缺一个类型更糟；
         事实/主体类型/规则引用由写入口按 impactOf 面先行裁定。"""
         termId = str(termId or "").strip()
         tenant = str(tenantId or "default")
         tenantClause, tenantParams = tenant_sql_where(tenant)
+        beforeTerm = self.term(termId, tenantId=tenant)
         with self._store._lock, self._store._conn:
             child = self._store._conn.execute(
                 "SELECT term_id FROM ontology_terms WHERE %s AND parent_term_id = ?" % tenantClause,
@@ -661,6 +704,14 @@ class OntologyTermRegistry:
                 (*tenantParams, termId))
             if cur.rowcount == 0:
                 raise LookupError("术语未登记: %s" % termId)
+        if recordChange:
+            from .change_log import recordOntologyChange
+
+            recordOntologyChange(
+                self._store, tenantId=tenant, actor=str(actorId or ""),
+                action=str(changeAction or "delete"), targetType="term",
+                targetId=termId, before=beforeTerm or {}, after={},
+                reason=str(reason or ""), baselineId=str(baselineId or ""))
 
     def impactOf(self, termId: str, tenantId: str = "default") -> Dict[str, Any]:
         """术语在本域的引用面：谓词事实、主体类型断言、子术语。
@@ -876,7 +927,7 @@ def seedBuiltinTerms(registry: "OntologyTermRegistry", tenantId: str = "default"
     declared = {str(spec["termId"]) for spec in _SEED_TERMS}
     return registry.seedMissing(
         [t for t in legacyGraphTerms() if str(t["termId"]) not in declared] + _SEED_TERMS,
-        tenantId=tenantId)
+        tenantId=tenantId, recordChange=False)
 
 
 def versionedIri(termId: str, version: str, namespace: str = "") -> str:

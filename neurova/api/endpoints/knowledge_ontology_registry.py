@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from neurova.api.auth import get_current_user_or_service
 from neurova.api.deps import require_admin
 from neurova.api.endpoints.knowledge_ontology_common import (
+    _actorOf,
     _landActivity,
     _ontologyParts,
     _tenantOf,
@@ -74,7 +75,8 @@ async def import_domain_pack(
     store, registry, _engine = _ontologyParts()
     tenant = _tenantOf(current_user)
     try:
-        added = importDomainPack(registry, pack_id, tenantId=tenant)
+        added = importDomainPack(registry, pack_id, tenantId=tenant,
+                                 actorId=_actorOf(current_user))
     except ValueError as exc:
         raise HTTPException(status_code=404 if "未注册领域包" in str(exc) else 400,
                             detail=str(exc))

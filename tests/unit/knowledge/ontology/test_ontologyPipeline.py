@@ -185,6 +185,21 @@ class TestPipelineDiff:
         with pytest.raises(LookupError):
             pipeline.diff("kb_missing")
 
+    def test_liveDiffCarriesFourStateImpactAnnotations(self, store, pipeline):
+        first = pipeline.run(agentId="a1", tenantId="default",
+                             termUpserts=[{"termId": "device", "kind": "concept"},
+                                          {"termId": "router", "kind": "concept",
+                                           "parentTermId": "device"}],
+                             ruleRegistrations=[], factCandidates=[])
+        pipeline._registry.dropTerm("router", tenantId="default", recordChange=False)
+
+        report = pipeline.diff(first["baselineId"])
+
+        assert "impact" in report, "diff 必须附带 impactOfDiff 四态影响预标注"
+        assert {"kind": "term", "id": "router", "action": "removed",
+                "impact": ["breaking"]} in report["impact"]["items"]
+        assert report["impact"]["summary"]["breaking"] >= 1
+
     def test_factBaseline_rejectedAsPipelineBaseline(self, store, pipeline):
         created = store.createBaseline(reason="事实基线")
         with pytest.raises(ValueError, match="不是本体流水线基线"):
@@ -261,6 +276,8 @@ class TestPipelineEndpoints:
         assert diffResp.status_code == 200, diffResp.text
         report = diffResp.json()["data"]
         assert report["toState"] == "live"
+        assert "impact" in report, "diff 端点必须回传 impact 四态影响预标注"
+        assert "summary" in report["impact"] and "items" in report["impact"]
 
     def test_diff_unknownBaseline_mapsTo404(self, client):
         client, _holder = client

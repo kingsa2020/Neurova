@@ -76,3 +76,36 @@ def test_statusVocabularyClosed():
     for row in _rows():
         assert row["status"].lower() in allowed, \
             "%s 的 status %r 不在闭集内" % (row["cq_id"], row["status"])
+
+
+_ACCURACY_ROW = re.compile(
+    r"^\|\s*(?P<cq_id>CQ-\d+)\s*\|(?:[^|]*\|){6}\s*(?P<expected>[^|]*)\|"
+    r"\s*(?P<accuracy_state>[^|]+)\|\s*$", re.MULTILINE)
+
+
+def test_accuracyColumnsMatchMeasuredOracles():
+    """O1 V1 已收口 25/25 生产 oracle：规格静态 expected/accuracy_state 不得再留 unevidenced。
+
+    与 `cq_matrix.cqTraceRowsWithAccuracy` 的动态读数分列：规格表是文档面，
+    但既然 25 条 CQ 均已补独立 oracle（提交 06d74ca87 起），静态列应如实写
+    measured 与 oracle 口径，避免“唯一事实源”与产品读数互相矛盾。
+    """
+    text = CQ_DOC.read_text(encoding="utf-8")
+    rows = {
+        m.group("cq_id"): {
+            "expected": m.group("expected").strip(),
+            "accuracy_state": m.group("accuracy_state").strip(),
+        }
+        for m in _ACCURACY_ROW.finditer(text)
+    }
+    assert len(rows) == 25, "规格表应解析出 25 行含 expected/accuracy_state 的 CQ"
+    notMeasured = [
+        "%s(expected=%r, accuracy_state=%r)"
+        % (cqId, row["expected"], row["accuracy_state"])
+        for cqId, row in sorted(rows.items())
+        if row["accuracy_state"] != "measured" or row["expected"] in ("", "—")
+    ]
+    assert notMeasured == [], (
+        "以下 CQ 的静态 expected/accuracy_state 仍是未回填态，与 25/25 已 measured 的生产 oracle 不一致：\n"
+        + "\n".join(notMeasured)
+    )

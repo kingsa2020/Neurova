@@ -225,26 +225,40 @@ class OntologyPipeline:
         # ② 依次应用术语 upsert 与规则登记（registerRule 只登记，不触发求值）
         appliedTermIds: List[str] = []
         appliedRuleIds: List[str] = []
+        pendingChanges: List[Dict[str, Any]] = []
         try:
             for spec in termUpserts:
                 # 部分声明合并走注册表单点（declarePartial）：批次没写的栏保留现值，
                 # 与 REST PUT 同一口径，不在这里抄第二份字段清单。
+                termId = str(spec.get("termId") or "").strip()
+                beforeTerm = self._registry.term(termId, tenantId=tenant)
                 term = self._registry.declarePartial(
-                    str(spec.get("termId") or "").strip(),
+                    termId,
                     str(spec.get("kind") or "").strip(),
-                    dict(spec), tenantId=tenant)
+                    dict(spec), tenantId=tenant, recordChange=False)
                 appliedTermIds.append(term["term_id"])
+                pendingChanges.append({
+                    "targetType": "term", "targetId": term["term_id"],
+                    "action": "update" if beforeTerm else "create",
+                    "before": beforeTerm or {}, "after": term})
             for spec in ruleRegistrations:
+                ruleId = str(spec.get("ruleId") or "").strip()
+                beforeRule = self._engine.rule(ruleId, tenantId=tenant)
                 rule = self._engine.registerRule(
-                    str(spec.get("ruleId") or "").strip(),
+                    ruleId,
                     str(spec.get("headPredicate") or "").strip(),
                     list(spec.get("body") or []),
                     headSubjectVar=str(spec.get("headSubjectVar") or "X"),
                     headObjectConst=str(spec.get("headObjectConst") or ""),
                     materialization=str(spec.get("materialization") or "observe"),
                     enabled=bool(spec.get("enabled", True)),
-                    version=str(spec.get("version") or "v1"), tenantId=tenant)
+                    version=str(spec.get("version") or "v1"), tenantId=tenant,
+                    recordChange=False)
                 appliedRuleIds.append(rule["rule_id"])
+                pendingChanges.append({
+                    "targetType": "rule", "targetId": rule["rule_id"],
+                    "action": "update" if beforeRule else "create",
+                    "before": beforeRule or {}, "after": rule})
         except ValueError as exc:
             rollback = self._rollbackApplied(appliedTermIds, appliedRuleIds, tenant)
             raise ValueError(
@@ -274,6 +288,15 @@ class OntologyPipeline:
                 (baselineId, ONTOLOGY_PIPELINE_SCOPE, str(agentId or ""),
                  json.dumps(snapshot, ensure_ascii=False, sort_keys=True),
                  str(createdBy or ""), str(reason or ""), _now(), tenant))
+        from .change_log import recordOntologyChange
+
+        for change in pendingChanges:
+            recordOntologyChange(
+                self._store, tenantId=tenant, actor=str(createdBy or ""),
+                action=change["action"], targetType=change["targetType"],
+                targetId=change["targetId"], before=change["before"],
+                after=change["after"], reason=str(reason or ""),
+                baselineId=baselineId)
         result = {
             "accepted": True,
             "baselineId": baselineId,
@@ -305,12 +328,13 @@ class OntologyPipeline:
         failures: List[Dict[str, Any]] = []
         for ruleId in reversed(appliedRuleIds):
             try:
-                self._engine.dropRule(ruleId, "本体流水线应用失败回滚", tenantId=tenantId)
+                self._engine.dropRule(ruleId, "本体流水线应用失败回滚",
+                                      tenantId=tenantId, recordChange=False)
             except Exception as exc:  # noqa: BLE001 — 回滚失败点名，不静默
                 failures.append({"kind": "rule", "id": ruleId, "reason": str(exc)})
         for termId in reversed(appliedTermIds):
             try:
-                self._registry.dropTerm(termId, tenantId=tenantId)
+                self._registry.dropTerm(termId, tenantId=tenantId, recordChange=False)
             except Exception as exc:  # noqa: BLE001 — 回滚失败点名，不静默
                 failures.append({"kind": "term", "id": termId, "reason": str(exc)})
         return {"terms": list(appliedTermIds), "rules": list(appliedRuleIds),
@@ -364,7 +388,7 @@ class OntologyPipeline:
                 if projection(fromMap[key]) != projection(toMap[key])]
             return {"added": added, "removed": removed, "changed": changed}
 
-        return {
+        result = {
             "fromBaselineId": str(fromRow.get("baseline_id") or ""),
             "toBaselineId": toBaselineOut,
             "toState": toState,
@@ -374,6 +398,11 @@ class OntologyPipeline:
             "rules": delta(fromSnapshot.get("rules") or [], toRules,
                            "rule_id", self._RULE_DIFF_FIELDS),
         }
+        # P2-2：diff → 四态影响预标注（纯展示/审批辅助；diff 是唯一生产方）。
+        from .semver import impactOfDiff
+
+        result["impact"] = impactOfDiff(result)
+        return result
 
     def rollback(self, toBaselineId: str, tenantId: str = "default",
                  actor: str = "") -> Dict[str, Any]:
@@ -411,9 +440,12 @@ class OntologyPipeline:
                            or impact.get("child_terms"))
                 if not blocked:
                     try:
-                        self._registry.dropTerm(currentId, tenantId=tenant)
+                        currentTerm = self._registry.term(currentId, tenantId=tenant)
+                        self._registry.dropTerm(currentId, tenantId=tenant,
+                                                recordChange=False)
                         log.append(tenantId=tenant, actor=actor, action="rollback_delete",
                                    targetType="term", targetId=currentId,
+                                   beforeJson=currentTerm or {}, afterJson={},
                                    reason="回滚到 %s" % toBaselineId, baselineId=toBaselineId)
                     except (LookupError, ValueError):
                         pass
@@ -437,7 +469,8 @@ class OntologyPipeline:
                     identityKeys=spec.get("identity_keys"),
                     labels=spec.get("labels"), altLabels=spec.get("alt_labels"),
                     module=spec.get("module", ""), qualifierSchema=spec.get("qualifier_schema"),
-                    version=spec.get("version", "v1"), tenantId=tenant)
+                    version=spec.get("version", "v1"), tenantId=tenant,
+                    recordChange=False)
                 log.append(tenantId=tenant, actor=actor, action="rollback_restore",
                            targetType="term", targetId=termId,
                            beforeJson=current, afterJson=spec,
@@ -447,34 +480,40 @@ class OntologyPipeline:
         snapRules = {r["rule_id"]: r for r in (snapshot.get("rules") or [])}
         for currentId in [r["rule_id"] for r in self._engine.rules(tenantId=tenant)]:
             if currentId not in snapRules:
+                currentRule = self._engine.rule(currentId, tenantId=tenant)
                 self._engine.dropRule(currentId, reason="回滚到 %s" % toBaselineId,
-                                      tenantId=tenant)
+                                      tenantId=tenant, recordChange=False)
                 log.append(tenantId=tenant, actor=actor, action="rollback_delete",
                            targetType="rule", targetId=currentId,
+                           beforeJson=currentRule or {}, afterJson={},
                            reason="回滚到 %s" % toBaselineId, baselineId=toBaselineId)
         for ruleId, spec in snapRules.items():
             current = self._engine.rule(ruleId, tenantId=tenant)
             if current is None or current.get("body") != spec.get("body"):
                 self._engine.registerRule(
-                    ruleId, spec["head_predicate"], spec.get("body") or [],
+                    ruleId, spec["head_predicate"],
+                    self._engine.toAuthoringBody(spec.get("body") or []),
                     headSubjectVar=spec.get("head_subject_var", "X"),
                     enabled=spec.get("enabled", True),
                     version=spec.get("version", "v1"),
                     headObjectConst=spec.get("head_object_const", ""),
                     shape=spec.get("shape", ""),
                     materialization=spec.get("materialization", "observe"),
-                    tenantId=tenant)
+                    tenantId=tenant, recordChange=False)
                 log.append(tenantId=tenant, actor=actor, action="rollback_restore",
                            targetType="rule", targetId=ruleId,
+                           beforeJson=current or {}, afterJson=spec,
                            reason="回滚到 %s" % toBaselineId, baselineId=toBaselineId)
                 restored["rules"] += 1
 
         snapShapes = {s["shape_id"]: s for s in (snapshot.get("shapes") or [])}
         for currentId in [s["shape_id"] for s in shapesRegistry.list(tenantId=tenant)]:
             if currentId not in snapShapes:
-                shapesRegistry.delete(currentId, tenantId=tenant)
+                currentShape = shapesRegistry.get(currentId, tenantId=tenant)
+                shapesRegistry.delete(currentId, tenantId=tenant, recordChange=False)
                 log.append(tenantId=tenant, actor=actor, action="rollback_delete",
                            targetType="shape", targetId=currentId,
+                           beforeJson=currentShape or {}, afterJson={},
                            reason="回滚到 %s" % toBaselineId, baselineId=toBaselineId)
         for shapeId, spec in snapShapes.items():
             current = shapesRegistry.get(shapeId, tenantId=tenant)
@@ -486,13 +525,14 @@ class OntologyPipeline:
                     pathJson=spec.get("path"), constraintKind=spec.get("constraint_kind"),
                     constraintJson=spec.get("constraint"), severity=spec.get("severity"),
                     message=spec.get("message", ""), enabled=spec.get("enabled", True),
-                    version=spec.get("version", "v1"))
+                    version=spec.get("version", "v1"), recordChange=False)
                 log.append(tenantId=tenant, actor=actor, action="rollback_restore",
                            targetType="shape", targetId=shapeId,
+                           beforeJson=current or {}, afterJson=spec,
                            reason="回滚到 %s" % toBaselineId, baselineId=toBaselineId)
                 restored["shapes"] += 1
 
-        self._engine.ensureAutoRules(tenantId=tenant)
+        self._engine.ensureAutoRules(tenantId=tenant, recordChange=False)
         self._engine.fireAll(tenantId=tenant)
         # C5：回滚后图面已变，社区增量维护照走（fail-soft）
         return {"accepted": True, "baselineId": toBaselineId, "restored": restored,
@@ -628,7 +668,7 @@ def checkGate(store: Any, agentId: str, tenantId: str,
         for spec in termUpserts:
             copyRegistry.declarePartial(str(spec.get("termId") or "").strip(),
                                         str(spec.get("kind") or "").strip(),
-                                        dict(spec), tenantId=tenant)
+                                        dict(spec), tenantId=tenant, recordChange=False)
         copyEngine = ForwardChainingEngine(
             copyStore,
             gateFactory=lambda target: _CheckGateAdmission(target, injectionNotes))
@@ -641,7 +681,8 @@ def checkGate(store: Any, agentId: str, tenantId: str,
                 headObjectConst=str(spec.get("headObjectConst") or ""),
                 materialization=str(spec.get("materialization") or "observe"),
                 enabled=bool(spec.get("enabled", True)),
-                version=str(spec.get("version") or "v1"), tenantId=tenant)
+                version=str(spec.get("version") or "v1"), tenantId=tenant,
+                recordChange=False)
         draft = _arm(copyStore)
         # 候选事实经同一咽喉注入副本（dispatch 自动点燃规则+函数引擎）
         from ..foundation.admission import AdmissionRequest

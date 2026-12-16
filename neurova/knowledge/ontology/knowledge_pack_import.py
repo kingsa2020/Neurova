@@ -151,6 +151,8 @@ def importKnowledgePack(
     tenantMapping: Optional[Dict[str, str]] = None,
     registry: Any = None,
     dropScopeFn: Any = None,
+    actorId: str = "",
+    reason: str = "",
 ) -> Dict[str, Any]:
     """导入：预检→术语补齐→主体→事实（pack_import profile）→登记。
 
@@ -185,7 +187,9 @@ def importKnowledgePack(
     # 2) 术语补缺（seedMissing 只补缺；冲突已由预检产出）
     terms = [dict(t) for t in (pack.get("terms") or [])]
     registry2 = registry or OntologyTermRegistry(store)
-    termsAdded = registry2.seedMissing(terms, tenantId=targetTenant)
+    termsAdded = registry2.seedMissing(
+        terms, tenantId=targetTenant, actorId=actorId,
+        reason=str(reason or ("知识包导入：%s" % (pack.get("packId") or ""))))
 
     # 3) 主体先行（v2 externalKey/type；v1 只有 label/aliases）
     from neurova.knowledge.foundation.knowledge_facts import normalizeLabel

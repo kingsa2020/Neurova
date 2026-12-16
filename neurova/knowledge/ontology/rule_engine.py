@@ -122,7 +122,7 @@ def seedBuiltinRules(engine: "ForwardChainingEngine", tenantId: str = "default")
             spec["ruleId"], spec["headPredicate"], spec["body"],
             headSubjectVar=spec.get("headSubjectVar", "X"),
             version=spec.get("version", "v1"),
-            tenantId=tenantId,
+            tenantId=tenantId, recordChange=False,
         )
         planted += 1
     return planted
@@ -167,7 +167,12 @@ class ForwardChainingEngine:
                     headObjectConst: str = "",
                     shape: str = "",
                     materialization: str = "observe",
-                    evaluationStrategy: str = "") -> Dict[str, Any]:
+                    evaluationStrategy: str = "",
+                    actorId: str = "",
+                    reason: str = "",
+                    changeAction: str = "",
+                    baselineId: str = "",
+                    recordChange: bool = True) -> Dict[str, Any]:
         """登记一条规则。形状、变量、层序在这里一次判完——坏规则进不了表。
 
         body 元素：`{"atom": predicate, "subject": var, "object": var}` 或
@@ -268,6 +273,7 @@ class ForwardChainingEngine:
                                         [a["predicate"] for a in negated],
                                         [a["predicate"] for a in positive],
                                         tenantId=tenant)
+        beforeRule = self.rule(ruleId, tenantId=tenant)
         stamp = _now()
         with self._store._lock, self._store._conn:
             existClause, existParams = tenant_sql_where(tenant)
@@ -298,7 +304,17 @@ class ForwardChainingEngine:
         if headConst and enabled:
             # 事务外触发：推导照旧走咽喉，观察态过滤在检索读侧（不在写入侧拦）。
             self._fireConditionClassAcrossAgents(ruleId, tenantId=tenant)
-        return self.rule(ruleId, tenantId=tenant) or {}
+        afterRule = self.rule(ruleId, tenantId=tenant) or {}
+        if recordChange:
+            from .change_log import recordOntologyChange
+
+            recordOntologyChange(
+                self._store, tenantId=tenant, actor=str(actorId or ""),
+                action=str(changeAction or ("update" if beforeRule else "create")),
+                targetType="rule", targetId=ruleId,
+                before=beforeRule or {}, after=afterRule,
+                reason=str(reason or ""), baselineId=str(baselineId or ""))
+        return afterRule
 
     def _validateConditionClass(self, ruleId: str, headPredicate: str, headConst: str,
                                 positive: List[Dict[str, str]],
@@ -513,7 +529,9 @@ class ForwardChainingEngine:
                     break
         return sorted(out)
 
-    def dropRule(self, ruleId: str, reason: str = "", tenantId: str = "default") -> None:
+    def dropRule(self, ruleId: str, reason: str = "", tenantId: str = "default", *,
+                 actorId: str = "", changeAction: str = "", baselineId: str = "",
+                 recordChange: bool = True) -> None:
         """删除规则并撤回它推过的全部结论——规则没了，它的推导不能还在对外检索。"""
         ruleId = str(ruleId or "").strip()
         tenant = str(tenantId or "default")
@@ -524,9 +542,18 @@ class ForwardChainingEngine:
                 (*findParams, ruleId)).fetchone()
         if row is None:
             raise LookupError("规则未登记: %s" % ruleId)
+        beforeRule = self.rule(ruleId, tenantId=tenant)
         self._store._derivationLedger.retractAllFromRule(
             ruleId, reason or "规则 %s 已删除" % ruleId, tenantId=tenant)
         self._dropRule(ruleId, tenantId=tenant)
+        if recordChange:
+            from .change_log import recordOntologyChange
+
+            recordOntologyChange(
+                self._store, tenantId=tenant, actor=str(actorId or ""),
+                action=str(changeAction or "delete"), targetType="rule",
+                targetId=ruleId, before=beforeRule or {}, after={},
+                reason=str(reason or ""), baselineId=str(baselineId or ""))
 
     @staticmethod
     def _hydrate(row) -> Dict[str, Any]:
@@ -1091,7 +1118,8 @@ class ForwardChainingEngine:
                 written.append(factId)
         return written
 
-    def ensureAutoRules(self, tenantId: str = "default") -> Dict[str, int]:
+    def ensureAutoRules(self, tenantId: str = "default", *, actorId: str = "",
+                        reason: str = "", recordChange: bool = True) -> Dict[str, int]:
         """把术语表上的关系特征对齐成 auto_* 规则行（B8）：幂等，声明消失即退场。
 
         与 `seedBuiltinRules` 同一 owner 纪律：auto 规则的唯一生成点在这里，
@@ -1148,12 +1176,14 @@ class ForwardChainingEngine:
             self.registerRule(ruleId, spec["headPredicate"], spec["body"],
                               shape=spec["shape"],
                               headSubjectVar=spec.get("headSubjectVar", "X"),
-                              tenantId=tenantId)
+                              tenantId=tenantId, actorId=actorId, reason=reason,
+                              recordChange=recordChange)
             stats["created"] += 1
         for ruleId, row in existing.items():
             if ruleId not in desired and row.get("enabled"):
-                self.dropRule(ruleId, reason="关系声明已撤，auto 规则退场",
-                              tenantId=tenantId)
+                self.dropRule(ruleId, reason=reason or "关系声明已撤，auto 规则退场",
+                              tenantId=tenantId, actorId=actorId,
+                              recordChange=recordChange)
                 stats["retired"] += 1
         return stats
 
