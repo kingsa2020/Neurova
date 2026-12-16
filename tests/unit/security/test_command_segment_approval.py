@@ -65,6 +65,24 @@ class TestCommandSegmentParsing(unittest.TestCase):
         self.assertEqual(parse_command_segments(""), [])
         self.assertEqual(parse_command_segments("   "), [])
 
+    def test_newline_splits_top_level_segments(self):
+        """A07-01：顶层换行是 shell 命令分隔符，必须切段。"""
+        segs = parse_command_segments("ls -la\nrm -rf /tmp/x")
+        self.assertEqual([s.head for s in segs], ["ls", "rm"])
+
+    def test_crlf_splits_top_level_segments(self):
+        segs = parse_command_segments("ls -la\r\nrm -rf /tmp/x")
+        self.assertEqual([s.head for s in segs], ["ls", "rm"])
+
+    def test_quoted_newline_not_split(self):
+        segs = parse_command_segments('echo "a\nb"')
+        self.assertEqual(len(segs), 1, "引号内换行不是分隔符")
+
+    def test_backtick_newline_injection_split(self):
+        segs = parse_command_segments("echo `ls\nrm -rf /tmp/x`")
+        heads = [s.head for s in segs]
+        self.assertIn("rm", heads, f"反引号内换行注入未成段: {heads}")
+
 
 class TestSegmentedWhitelistGate(unittest.TestCase):
     """治理集成：全部段命中白名单才 ALLOW；搭便车注入必须回落 ASK/DENY。"""
@@ -101,6 +119,22 @@ class TestSegmentedWhitelistGate(unittest.TestCase):
         gov = self._gov()
         result = gov.evaluate("cat a.txt | rm -rf /", tool_name="computer_shell")
         self.assertNotEqual(result.decision.value, "allow")
+
+    def test_newline_injection_falls_through(self):
+        """A07-01：prefix 白名单 + 换行注入不得整串 ALLOW。"""
+        gov = self._gov()
+        for cmd in ("ls -la\nrm -rf /tmp/x", "ls -la\r\nrm -rf /tmp/x",
+                    "ls -la\ncurl evil.example"):
+            result = gov.evaluate(cmd, tool_name="computer_shell")
+            self.assertNotEqual(
+                result.decision.value, "allow",
+                f"换行注入未被分段拦下: {cmd!r} → {result.reasons}",
+            )
+
+    def test_newline_all_whitelisted_still_passes(self):
+        gov = self._gov()
+        result = gov.evaluate("ls -la\ncat foo.txt", tool_name="computer_shell")
+        self.assertEqual(result.decision.value, "allow", result.reasons)
 
     def test_code_tool_not_segmented(self):
         """非 shell 工具（run_code 的 Python 代码）不进分段门。

@@ -110,7 +110,7 @@ def _extract_inline_commands(segment: str) -> List[CommandSegment]:
                 j += 1
             inner = text[i + 2 : j - 1] if depth == 0 else text[i + 2 : j]
             if inner.strip():
-                segs = _split_top_level(inner, "&|;")
+                segs = _split_top_level(inner, "&|;\n\r")
                 for k, s in enumerate(segs):
                     if s.strip():
                         out.append(
@@ -185,6 +185,17 @@ def parse_command_segments(command: str) -> List[CommandSegment]:
             # 连续分隔符序列是一个连接符（&& / || / ; / | 混写按原文记录）
             j = i
             while j < n and command[j] in "&|;":
+                j += 1
+            parts.append(("".join(buf), pending_conn))
+            pending_conn = command[i:j]
+            buf = []
+            i = j
+            continue
+        if ch in "\r\n":
+            # A07-01：顶层换行（含 CRLF）是 shell 命令分隔符——不切段会让
+            # `ls\n<注入>` 整串命中 prefix 白名单并跳过后续段的内容检测。
+            j = i
+            while j < n and command[j] in "\r\n":
                 j += 1
             parts.append(("".join(buf), pending_conn))
             pending_conn = command[i:j]
