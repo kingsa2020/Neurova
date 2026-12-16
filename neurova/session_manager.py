@@ -1115,45 +1115,83 @@ class SessionManager(SessionRepository):
         return removed
 
     def get_session(self, agent_id: str, session_id: str, date: str = None) -> SessionRecord:
-        """获取session记录"""
-        if date is None:
-            date = datetime.now().strftime("%Y-%m-%d")
+        """获取session记录；date 缺省按 session_id 聚合全部日期分片。
 
-        file_path = self._get_session_file(agent_id, session_id, date)
-        session_data = self._read_session_file(file_path)
+        A11-04 根因：缺省只读当天分片，跨天会话返回空记录 → 检查点恢复的
+        属主读取取空后回落管理员、把会话属主改写并丢跨天历史。现在缺省
+        聚合全部日期（旧→新）；显式 date 仍只读该日分片（兼容既有调用）。
+        """
+        def _toMessages(session_data: Dict[str, Any]) -> List[Any]:
+            messages: List[Any] = []
+            for msg_data in session_data.get("messages", []):
+                if isinstance(msg_data, dict):
+                    messages.append(
+                        SessionMessage(
+                            role=msg_data.get("role", ""),
+                            content=msg_data.get("content", ""),
+                            timestamp=msg_data.get("timestamp", ""),
+                            metadata=msg_data.get("metadata"),
+                        )
+                    )
+                else:
+                    messages.append(msg_data)
+            return messages
 
-        if session_data is None:
+        if date is not None:
+            file_path = self._get_session_file(agent_id, session_id, date)
+            session_data = self._read_session_file(file_path)
+            if session_data is None:
+                return SessionRecord(
+                    agent_id=agent_id,
+                    session_id=session_id,
+                    session_date=date,
+                )
+            return SessionRecord(
+                agent_id=session_data.get("agent_id", agent_id),
+                session_id=session_data.get("session_id", session_id),
+                session_date=session_data.get("session_date", date),
+                messages=_toMessages(session_data),
+                created_at=session_data.get("created_at", ""),
+                updated_at=session_data.get("updated_at", ""),
+                total_messages=session_data.get("total_messages", 0),
+                title=session_data.get("title", ""),
+                user_id=resolveStoredSessionOwner(session_data.get("user_id")),
+            )
+
+        shards = [data for data in self._get_session_data_list(agent_id, session_id) if data]
+        if not shards:
             return SessionRecord(
                 agent_id=agent_id,
                 session_id=session_id,
-                session_date=date,
+                session_date=datetime.now().strftime("%Y-%m-%d"),
             )
-
-        # 转换为SessionRecord对象
-        messages = []
-        for msg_data in session_data.get("messages", []):
-            if isinstance(msg_data, dict):
-                messages.append(
-                    SessionMessage(
-                        role=msg_data.get("role", ""),
-                        content=msg_data.get("content", ""),
-                        timestamp=msg_data.get("timestamp", ""),
-                        metadata=msg_data.get("metadata"),
-                    )
-                )
-            else:
-                messages.append(msg_data)
-
+        shards.sort(key=lambda data: str(data.get("session_date") or ""))
+        messages: List[Any] = []
+        for shard in shards:
+            messages.extend(_toMessages(shard))
+        created_at = next(
+            (str(data.get("created_at") or "") for data in shards if data.get("created_at")), ""
+        )
+        updated_at = next(
+            (str(data.get("updated_at") or "") for data in reversed(shards) if data.get("updated_at")), ""
+        )
+        raw_owner = next(
+            (str(data.get("user_id") or "") for data in reversed(shards) if str(data.get("user_id") or "")), ""
+        )
+        title = next(
+            (str(data.get("title") or "") for data in reversed(shards) if str(data.get("title") or "")), ""
+        )
+        latest = shards[-1]
         return SessionRecord(
-            agent_id=session_data.get("agent_id", agent_id),
-            session_id=session_data.get("session_id", session_id),
-            session_date=session_data.get("session_date", date),
+            agent_id=latest.get("agent_id", agent_id),
+            session_id=latest.get("session_id", session_id),
+            session_date=str(latest.get("session_date") or datetime.now().strftime("%Y-%m-%d")),
             messages=messages,
-            created_at=session_data.get("created_at", ""),
-            updated_at=session_data.get("updated_at", ""),
-            total_messages=session_data.get("total_messages", 0),
-            title=session_data.get("title", ""),
-            user_id=resolveStoredSessionOwner(session_data.get("user_id")),
+            created_at=created_at,
+            updated_at=updated_at,
+            total_messages=len(messages),
+            title=title,
+            user_id=resolveStoredSessionOwner(raw_owner),
         )
 
     def get_sessions_by_agent(self, agent_id: str) -> List[Dict[str, Any]]:
