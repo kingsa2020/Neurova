@@ -24,7 +24,7 @@ os.environ.setdefault("NEUROVA_JWT_SECRET_KEY", "test_secret_key_for_p0_fixes_01
 from neurova.api.endpoints import context as context_endpoint
 from neurova.context.composition import measure_composition, reset_composition
 
-MOCK_USER = {"user_id": "test_user", "username": "testuser", "role": "user"}
+MOCK_USER = {"user_id": "test_user", "username": "testuser", "role": "admin"}
 
 
 @pytest.fixture(autouse=True)

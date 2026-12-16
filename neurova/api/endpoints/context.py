@@ -22,6 +22,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from pydantic import BaseModel, Field
 
+from neurova.api.agent_access import requireAgentOwner
 from neurova.api.auth import get_current_user
 from neurova.context_pool import ContextInput, ContextSource
 
@@ -128,6 +129,7 @@ def _store_built_context(
     sources: List[str],
     agent_id: str = "",
     session_id: Optional[str] = None,
+    user_id: str = "",
 ) -> None:
     _built_contexts[context_id] = {
         "content": content,
@@ -135,6 +137,7 @@ def _store_built_context(
         "sources": list(sources or []),
         "agent_id": agent_id,
         "session_id": session_id,
+        "user_id": str(user_id or ""),
         "created_at": time.time(),
     }
     while len(_built_contexts) > _BUILT_CONTEXTS_MAX:
@@ -145,6 +148,30 @@ def _store_built_context(
 def _get_request_id(request: Request) -> str:
     """获取请求ID"""
     return getattr(request.state, "request_id", str(uuid.uuid4()))
+
+
+def _requireContextAgentAccess(agent_id: str, current_user: Dict[str, Any], action: str) -> str:
+    """A11-02 / N-16-01：context 端点统一按 agent 属主门单源鉴权。
+
+    admin 全量 / 非 admin 仅属主 / 无主仅 admin；缺省 agent_id 按当前默认
+    agent 解析（不把空串当无主绕过）。返回解析后的 agent_id。
+    """
+    resolved = str(agent_id or "").strip()
+    if not resolved:
+        from neurova.api.endpoints import defaultAgentId
+
+        resolved = defaultAgentId()
+    requireAgentOwner(resolved, current_user, action=action)
+    return resolved
+
+
+def _requireBuiltContextAccess(entry: Dict[str, Any], current_user: Dict[str, Any]) -> None:
+    """构建产物按创建者归属（非属主/admin 按不存在处理）。"""
+    owner = str(entry.get("user_id") or "")
+    role = str((current_user or {}).get("role") or "user")
+    caller = str((current_user or {}).get("user_id") or "")
+    if owner and role != "admin" and caller != owner:
+        raise HTTPException(status_code=404, detail="Context not found")
 
 
 def _get_agent(agent_id: str = ""):
@@ -179,8 +206,16 @@ def _get_context_builder(user_id: str = None, agent_id: str = None, session_id: 
         orchestrator = getattr(agent, "context_orchestrator", None) if agent is not None else None
         agent_pool = getattr(orchestrator, "context_pool", None) if orchestrator is not None else None
         if agent_pool is not None:
-            get_registry().adopt(agent_pool)
-            return agent_pool
+            # N-16-01：属主比对——不能把已载 agent 的编排器池无条件返回给
+            # 任意登录用户（此前调用方 user_id 与池属主不比对，跨用户读工作区）。
+            pool_user = str(getattr(agent_pool, "user_id", "") or "")
+            if not pool_user or pool_user == str(user_id or ""):
+                get_registry().adopt(agent_pool)
+                return agent_pool
+            logger.warning(
+                "上下文池属主不匹配，拒绝返回 agent 池 agent_id=%s caller=%s pool_user=%s",
+                agent_id, user_id, pool_user,
+            )
 
         existing = get_context_pool(user_id=user_id, agent_id=agent_id, session_id=session_id)
         if existing is not None:
@@ -221,7 +256,7 @@ async def build_context(
     try:
         # 从JWT获取用户ID，确保隔离
         user_id = current_user.get("user_id", "unknown")
-        agent_id = body.agent_id
+        agent_id = _requireContextAgentAccess(body.agent_id, current_user, "构建上下文")
         session_id = body.session_id
 
         # 使用隔离的上下文构建器
@@ -285,7 +320,7 @@ async def build_context(
 
         token_count = _count_tokens(context_content)
         # P2-1：构建产物按 id 落册——preview/compress 由此有物可查
-        _store_built_context(context_id, context_content, token_count, sources, agent_id, session_id)
+        _store_built_context(context_id, context_content, token_count, sources, agent_id, session_id, user_id=user_id)
 
         return BuildContextResponse(
             context_id=context_id,
@@ -318,7 +353,7 @@ async def build_context_v2(
     try:
         # 从JWT获取用户ID，确保隔离
         user_id = current_user.get("user_id", "unknown")
-        agent_id = body.agent_id
+        agent_id = _requireContextAgentAccess(body.agent_id, current_user, "构建上下文")
         session_id = body.session_id
 
         # 使用隔离的上下文构建器
@@ -399,7 +434,7 @@ async def build_context_v2(
 
         token_count = _count_tokens(context_content)
         # P2-1：同 /build，构建产物按 id 落册
-        _store_built_context(context_id, context_content, token_count, sources, agent_id, session_id)
+        _store_built_context(context_id, context_content, token_count, sources, agent_id, session_id, user_id=user_id)
 
         return BuildContextResponse(
             context_id=context_id,
@@ -445,6 +480,8 @@ async def get_context_stats(
         softTargetTokens=_subagentSoftTargetTokens(),
         cooldownSteps=[int(s) for s in COMPACTION_FAILURE_COOLDOWN_STEPS],
     )
+    if agent_id:
+        agent_id = _requireContextAgentAccess(agent_id, current_user, "读取上下文统计")
     cooldown_state = _sessionCooldownState(agent_id, session_id)
 
     pools = get_registry().allPools()
@@ -551,9 +588,10 @@ async def get_workspace_state(
     from neurova.context.workspace_state import buildWorkspaceView
 
     userId = str(current_user.get("user_id") or "unknown")
+    resolved_agent_id = _requireContextAgentAccess(agent_id, current_user, "读取工作区投影")
     pool = _get_context_builder(
         user_id=userId,
-        agent_id=agent_id or "default_agent",
+        agent_id=resolved_agent_id,
         session_id=session_id or None,
     )
     if pool is None:
@@ -580,6 +618,41 @@ async def get_workspace_conflicts(
     """P2-A 工作区冲突台账（只读）：同键异内容的检测历史，不存原文。"""
     from neurova.context.workspace_conflicts import loadWorkspaceConflicts
 
+    role = str((current_user or {}).get("role") or "user")
+    if role != "admin":
+        caller = str((current_user or {}).get("user_id") or "")
+        if not session_id:
+            raise HTTPException(status_code=403, detail="仅管理员可查看全量工作区冲突台账")
+        # N-16-01：非 admin 只允许读自己会话的冲突——先查已登记池属主，
+        # 再按会话反查 agent 走 requireAgentOwner 单源；无法确认归属 fail-closed。
+        owned = False
+        try:
+            from neurova.context_pool_registry import get_registry
+
+            for pool in get_registry().allPools():
+                if (
+                    str(getattr(pool, "session_id", "") or "") == str(session_id)
+                    and str(getattr(pool, "user_id", "") or "") == caller
+                ):
+                    owned = True
+                    break
+        except Exception as exc:  # noqa: BLE001 - 注册表读失败继续走会话反查
+            logger.debug("工作区冲突归属：注册表查询失败 %s", exc)
+        if not owned:
+            resolved_agent = ""
+            try:
+                from neurova.context.structure_doctor import _findAgentIdForSession
+                from neurova.session_manager import get_session_manager
+
+                resolved_agent = _findAgentIdForSession(get_session_manager(), session_id)
+            except Exception as exc:  # noqa: BLE001 - 反查失败 fail-closed
+                logger.debug("工作区冲突归属：会话反查失败 %s", exc)
+            if resolved_agent:
+                requireAgentOwner(resolved_agent, current_user, action="查看工作区冲突")
+            else:
+                return {"code": 0, "message": "success",
+                        "data": {"items": [], "count": 0}}
+
     rows = loadWorkspaceConflicts(
         sessionId=session_id or "", limit=int(limit)
     )
@@ -602,6 +675,7 @@ async def get_context_composition(
     """
     from neurova.context.composition import estimate_composition_from_history, get_last_composition
 
+    agent_id = _requireContextAgentAccess(agent_id, current_user, "读取上下文组成")
     comp = get_last_composition(agent_id or "default", session_id or None)
     if comp is None and session_id:
         # 该会话尚无实测快照（修复前创建的老会话）→ 用会话历史估算兜底。
@@ -623,6 +697,7 @@ async def get_context_budget(
     """
     from neurova.context.budget_report import getContextBudget
 
+    agent_id = _requireContextAgentAccess(agent_id, current_user, "读取上下文预算")
     report = getContextBudget(agent_id or "default")
     if report is None:
         raise HTTPException(status_code=404, detail="No always-on budget measured for this agent yet")
@@ -646,6 +721,9 @@ async def diagnose_context_structure(
     空报告冒充健康。
     """
     request_id = _get_request_id(request)
+    resolved_agent = str(agent_id or "").strip()
+    if resolved_agent:
+        requireAgentOwner(resolved_agent, current_user, action="诊断上下文结构")
     try:
         from neurova.context.structure_doctor import diagnoseSession
 
@@ -655,6 +733,11 @@ async def diagnose_context_structure(
     except Exception as e:
         logger.error(f"Structure diagnosis error: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to diagnose structure: {str(e)}")
+    if not resolved_agent:
+        diagnosis_agent = str(getattr(diagnosis, "agent_id", "") or "")
+        if diagnosis_agent:
+            # 未显式传 agent_id 时按会话反查结果适格后再验属主（不能绕过）
+            requireAgentOwner(diagnosis_agent, current_user, action="诊断上下文结构")
     if not diagnosis.checked.get("session_found"):
         raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found")
     return {
@@ -678,6 +761,7 @@ async def get_context_preview(
             status_code=404,
             detail=f"Context '{context_id}' not found（构建产物有界过期，请重新 /build 后再取）",
         )
+    _requireBuiltContextAccess(entry, current_user)
     return ContextPreview(
         context_id=context_id,
         content=entry["content"],
@@ -702,6 +786,7 @@ async def compress_context(
             status_code=404,
             detail=f"Context '{context_id}' not found（构建产物有界过期，请重新 /build 后再压缩）",
         )
+    _requireBuiltContextAccess(entry, current_user)
     if target_tokens <= 0:
         raise HTTPException(status_code=400, detail="target_tokens 必须为正数")
 
@@ -757,6 +842,7 @@ async def inject_reflection_log(
 ):
     """注入反思日志到上下文"""
     request_id = _get_request_id(request)
+    agent_id = _requireContextAgentAccess(agent_id, current_user, "读取反思日志")
 
     try:
         agent = _get_agent(agent_id)
@@ -797,6 +883,7 @@ async def inject_memories(
 ):
     """注入相关记忆到上下文"""
     request_id = _get_request_id(request)
+    agent_id = _requireContextAgentAccess(agent_id, current_user, "读取记忆")
 
     try:
         agent = _get_agent(agent_id)
@@ -836,6 +923,7 @@ async def inject_hot_memories(
 ):
     """注入高温记忆到上下文"""
     request_id = _get_request_id(request)
+    agent_id = _requireContextAgentAccess(agent_id, current_user, "读取高温记忆")
 
     try:
         agent = _get_agent(agent_id)

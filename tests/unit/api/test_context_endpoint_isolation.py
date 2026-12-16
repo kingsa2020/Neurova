@@ -32,10 +32,12 @@ def mock_context_pool():
 
 
 @pytest.fixture
-def app_with_isolation(mock_current_user, mock_context_pool):
+def app_with_isolation(mock_current_user, mock_context_pool, monkeypatch):
     """创建带隔离的测试应用"""
     from neurova.api.endpoints.context import router, _get_context_builder
-    
+    from neurova.api import agent_access
+
+    monkeypatch.setattr(agent_access, "agentOwnerById", lambda _aid: "user_123")
     app = FastAPI()
     app.include_router(router)
     
@@ -139,7 +141,7 @@ class TestContextEndpointIsolation:
     ):
         """测试不同用户获得不同的上下文池"""
         # 第一个用户
-        user1 = {"user_id": "user_1", "username": "user1", "role": "user"}
+        user1 = {"user_id": "user_1", "username": "user1", "role": "admin"}
         
         app1 = FastAPI()
         from neurova.api.endpoints.context import router
@@ -158,7 +160,7 @@ class TestContextEndpointIsolation:
         assert call_args.kwargs.get("user_id") == "user_1" or call_args[1].get("user_id") == "user_1"
         
         # 第二个用户
-        user2 = {"user_id": "user_2", "username": "user2", "role": "user"}
+        user2 = {"user_id": "user_2", "username": "user2", "role": "admin"}
         
         app2 = FastAPI()
         app2.include_router(router)

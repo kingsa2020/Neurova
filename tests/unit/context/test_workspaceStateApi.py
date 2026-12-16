@@ -15,7 +15,7 @@ def testWorkspaceEndpointReturnsView(monkeypatch):
 
     result = asyncio.run(get_workspace_state(
         agent_id="a1", session_id="s1", limit=50,
-        current_user={"user_id": "u1"},
+        current_user={"user_id": "u1", "role": "admin"},
     ))
 
     assert result["code"] == 0
@@ -30,7 +30,7 @@ def testWorkspaceEndpointWithoutPoolReturnsEmpty(monkeypatch):
 
     result = asyncio.run(get_workspace_state(
         agent_id="a1", session_id="", limit=50,
-        current_user={"user_id": "u1"},
+        current_user={"user_id": "u1", "role": "admin"},
     ))
 
     assert result["code"] == 0

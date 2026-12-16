@@ -17,7 +17,7 @@ from neurova.context.budget_report import (
     resetContextBudget,
 )
 
-MOCK_USER = {"user_id": "test_user", "username": "testuser", "role": "user"}
+MOCK_USER = {"user_id": "test_user", "username": "testuser", "role": "admin"}
 
 
 @pytest.fixture(autouse=True)
