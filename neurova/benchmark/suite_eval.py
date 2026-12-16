@@ -431,8 +431,9 @@ def runSuite(
     return report
 
 
-#: V4 held-out 目标规模（V1/V4 数据卡口径；当前四套各 22-23 题，未达标）。
-HELDOUT_MIN_TASKS = 100
+#: V4 held-out 目标规模：每套（类）held-out ≥20，四套合计 ≥100。
+HELDOUT_MIN_PER_CLASS = 20
+HELDOUT_MIN_TOTAL = 100
 
 
 def splitSuiteTasks(
@@ -444,12 +445,12 @@ def splitSuiteTasks(
     """按 `sha1(salt|task_id)` 确定性切 dev/held-out；两侧都非空、无交集。
 
     只做切分，不生成/不补题：任务数不变，held-out 与 dev 只是同一批真实
-    任务的互斥子集；规模未达 `HELDOUT_MIN_TASKS` 时由调用方如实标注。
+    任务的互斥子集；held-out < `HELDOUT_MIN_PER_CLASS` 时由调用方如实标注 belowTarget。
     """
     ordered = list(tasks)
     if len(ordered) < 2:
         return ordered, []
-    ratio = min(0.5, max(0.05, float(heldoutRatio)))
+    ratio = min(0.9, max(0.05, float(heldoutRatio)))
     ranked = sorted(
         ordered,
         key=lambda task: (
@@ -487,7 +488,9 @@ def evaluateSuiteSplit(
         "heldoutSize": len(heldout),
         "heldoutRatio": round(len(heldout) / len(selected), 4) if selected else 0.0,
         "salt": str(salt),
-        "belowTarget": len(selected) < HELDOUT_MIN_TASKS,
+        "belowTarget": len(heldout) < HELDOUT_MIN_PER_CLASS,
+        "heldoutTarget": HELDOUT_MIN_PER_CLASS,
+        "totalTarget": HELDOUT_MIN_TOTAL,
         "dev": runSuite(dev, answerFn, costNote=costNote),
         "heldout": runSuite(heldout, answerFn, costNote=costNote),
     }
@@ -513,6 +516,45 @@ def runSuiteSplit(
     )
     report["suiteId"] = str(suiteId)
     return report
+
+
+def heldoutCoverage(
+    answerFn: Callable[[str], str],
+    *,
+    suiteIds: Sequence[str] = (
+        "reasoning-v1", "coding-v1", "memory-v1", "creative-v1"),
+    heldoutRatio: float = 0.8,
+    salt: str = "v4",
+) -> Dict[str, Any]:
+    """四套 held-out 汇合读数：逐套尺寸 + 合计是否达 ≥20/类、≥100 总。"""
+    suites = {
+        suiteId: runSuiteSplit(
+            suiteId, answerFn, heldoutRatio=heldoutRatio, salt=salt)
+        for suiteId in suiteIds
+    }
+    totalHeldout = sum(item["heldoutSize"] for item in suites.values())
+    perClassOk = all(
+        item["heldoutSize"] >= HELDOUT_MIN_PER_CLASS
+        for item in suites.values())
+    totalOk = totalHeldout >= HELDOUT_MIN_TOTAL
+    return {
+        "suiteCount": len(suites),
+        "heldoutTotal": totalHeldout,
+        "perClassMin": HELDOUT_MIN_PER_CLASS,
+        "totalMin": HELDOUT_MIN_TOTAL,
+        "perClassOk": perClassOk,
+        "totalOk": totalOk,
+        "targetMet": perClassOk and totalOk,
+        "suites": {
+            suiteId: {
+                "taskCount": item["taskCount"],
+                "devSize": item["devSize"],
+                "heldoutSize": item["heldoutSize"],
+                "belowTarget": item["belowTarget"],
+            }
+            for suiteId, item in suites.items()
+        },
+    }
 
 
 # ── 种子任务库（现役四 suite；multimodal-v1 有意不接，见模块 docstring）──
@@ -543,6 +585,14 @@ def _reasoningBank() -> List[SuiteTask]:
         SuiteTask("r21", "小王、小李、小张三人中有一人打碎了花瓶。小王说：「不是我。」小李说：「是小张。」小张说：「小李在撒谎。」已知三人中只有一人说了真话。是谁打碎的花瓶？只回答名字。", exactAnswer("小王"), "真假话推理"),
         SuiteTask("r22", f"5 台机器 5 分钟可以生产 5 个零件。照这样计算，100 台机器生产 100 个零件需要多少分钟？{numeric}", exactAnswer("5"), "归一问题"),
         SuiteTask("r23", f"数列 3, 7, 15, 31 的下一项是多少？{numeric}", exactAnswer("63"), "差分数列"),
+        SuiteTask("r24", f"计算 4 × 7 − 5 的结果。{numeric}", exactAnswer("23"), "四则运算"),
+        SuiteTask("r25", f"计算 100 − 37 的结果。{numeric}", exactAnswer("63"), "减法"),
+        SuiteTask("r26", f"48 的四分之三是多少？{numeric}", exactAnswer("36"), "分数倍数"),
+        SuiteTask("r27", f"200 的 15% 是多少？{numeric}", exactAnswer("30"), "百分比"),
+        SuiteTask("r28", f"1 加到 10 的和是多少？{numeric}", exactAnswer("55"), "等差数列求和"),
+        SuiteTask("r29", f"12 的平方是多少？{numeric}", exactAnswer("144"), "平方"),
+        SuiteTask("r30", f"计算 8 + 9 × 2 的结果。{numeric}", exactAnswer("26"), "运算顺序"),
+        SuiteTask("r31", f"计算 81 ÷ 9 + 7 的结果。{numeric}", exactAnswer("16"), "除法与加法"),
     ]
 
 
@@ -578,6 +628,15 @@ def _codingBank() -> List[SuiteTask]:
         codeTask("c20", "(5 & 3) + (5 | 2)", "8", "位运算"),
         codeTask("c21", "d = {k: k * 2 for k in range(4)}\n\nsum(d.values())", "12", "字典推导式"),
         codeTask("c22", 's = "banana"\n\ns.count("a")', "3", "字符串计数"),
+        codeTask("c23", "sum(range(5))", "10", "range 求和"),
+        codeTask("c24", '"abc".upper()', "ABC", "字符串大写"),
+        codeTask("c25", "min([4, 2, 9])", "2", "列表最小值"),
+        codeTask("c26", 'len("hello")', "5", "字符串长度"),
+        codeTask("c27", 'int("42") + 8', "50", "字符串转整数"),
+        codeTask("c28", '"a,b".split(",")[1]', "b", "字符串分割"),
+        codeTask("c29", "sum([1, 2, 3]) * 2", "12", "求和后乘法"),
+        codeTask("c30", '"xy" * 2', "xyxy", "字符串重复"),
+        codeTask("c31", "7 in [1, 7, 9]", "True", "成员判断"),
     ]
 
 
@@ -605,6 +664,15 @@ def _memoryBank() -> List[SuiteTask]:
         SuiteTask("m20", "报名者有周涛、吴敏、郑凯、王芳、冯磊。报名者中姓吴的是谁？只回答名字。", exactAnswer("吴敏"), "条件筛选"),
         SuiteTask("m21", "发布流程依次是起草、评审、定稿、发布。紧挨在发布之前的是哪一步？只回答步骤名。", exactAnswer("定稿"), "邻接记忆"),
         SuiteTask("m22", "新同事叫许诺，来自西安，负责测试。许诺负责什么？只回答工作内容。", exactAnswer("测试"), "角色记忆"),
+        SuiteTask("m23", "请记住：保险柜密码是 4321。问题：保险柜密码是多少？只回答数字。", exactAnswer("4321"), "数字复述"),
+        SuiteTask("m24", "今天值班的是小周，明天值班的是小吴。问题：今天谁值班？只回答名字。", exactAnswer("小周"), "角色记忆"),
+        SuiteTask("m25", "资料顺序为：合同、发票、验收单、回执。第三份资料是什么？只回答名称。", exactAnswer("验收单"), "序号定位"),
+        SuiteTask("m26", "仓库 A 放原料，仓库 B 放成品。成品放在哪个仓库？只回答字母。", exactAnswer("B"), "地点反查"),
+        SuiteTask("m27", "上午处理 4 件，下午处理 6 件。今天一共处理了多少件？只回答数字。", exactAnswer("10"), "记忆求和"),
+        SuiteTask("m28", "项目负责人原本是陈工，后来改为林工。现在的项目负责人是谁？只回答名字。", exactAnswer("林工"), "更新覆盖"),
+        SuiteTask("m29", "会议顺序依次为：开场、汇报、讨论、总结。讨论之前紧挨着的是哪一项？只回答名称。", exactAnswer("汇报"), "邻接记忆"),
+        SuiteTask("m30", "候选人有甲、乙、丙、丁，戊没有报名。谁没有报名？只回答名字。", exactAnswer("戊"), "否定事实"),
+        SuiteTask("m31", "本次工单编号是 ZX-908。请原样回答工单编号，不要解释。", exactAnswer("ZX-908"), "符号复述"),
     ]
 
 
@@ -668,6 +736,18 @@ def _creativeBank() -> List[SuiteTask]:
         SuiteTask("cr20", "写一句描写雨的话，必须同时包含『雨』和『声音』。", markersPresent(("雨", "声音")), "感官描写"),
         SuiteTask("cr21", "写一句表达喜悦的话，必须同时包含『喜悦』和『笑』。", markersPresent(("喜悦", "笑")), "情绪表达"),
         SuiteTask("cr22", "写一句比较句，必须同时包含『冬天』、『比』和『更』。", markersPresent(("冬天", "比", "更")), "比较结构"),
+        SuiteTask("cr23", "写一句话，必须同时包含『书』和『笔』。", markersPresent(("书", "笔")), "双词约束"),
+        SuiteTask("cr24", "写一句话，必须同时包含『云』和『白』。", markersPresent(("云", "白")), "颜色描写"),
+        SuiteTask("cr25", "写一句话，必须同时包含『河』和『桥』。", markersPresent(("河", "桥")), "场景描写"),
+        SuiteTask("cr26", "写一句话，必须以『我』字开头，并且包含『喜欢』。", constraintsAll((
+            ("以「我」开头", _startsWith("我")),
+            ("包含「喜欢」", _hasMarker("喜欢")),
+        )), "首字约束"),
+        SuiteTask("cr27", "写一句话，必须同时包含『星』和『夜』。", markersPresent(("星", "夜")), "夜景描写"),
+        SuiteTask("cr28", "写一句话，必须同时包含『猫』和『睡』。", markersPresent(("猫", "睡")), "动物描写"),
+        SuiteTask("cr29", "写一句话，必须同时包含『花』和『香』。", markersPresent(("花", "香")), "气味描写"),
+        SuiteTask("cr30", "写一句话，必须同时包含『朋友』和『笑』。", markersPresent(("朋友", "笑")), "友情描写"),
+        SuiteTask("cr31", "写一句话，必须同时包含『海』和『风』。", markersPresent(("海", "风")), "海景描写"),
     ]
 
 

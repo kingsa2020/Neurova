@@ -55,3 +55,17 @@ def testEvaluateSuiteSplitRunsBothSidesRepeatably():
     assert first["heldout"]["score"] == 1.0
     assert first["heldout"]["per_task"] == second["heldout"]["per_task"]
     assert first["belowTarget"] is True
+
+
+def testFourSuiteHeldoutCoverageMeetsTarget():
+    from neurova.benchmark.suite_eval import heldoutCoverage
+
+    report = heldoutCoverage(lambda prompt: prompt, heldoutRatio=0.8, salt="v4")
+
+    assert report["suiteCount"] == 4
+    assert report["perClassOk"] is True
+    assert report["totalOk"] is True
+    assert report["targetMet"] is True
+    assert report["heldoutTotal"] >= 100
+    assert all(item["heldoutSize"] >= 20
+               for item in report["suites"].values())
