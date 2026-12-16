@@ -906,21 +906,21 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
 | 卡 | 优先级 | 现状/缺口 | 验收判据 | 主要落点 | 前置/边界 |
 |---|---|---|---|---|---|
 | **V1 CQ-GOLD** | P1 | **生产 25/25 全部 measured**（CQ-01..25 均有独立/可审计 oracle；模拟域 25/25 仍保留） | 生产矩阵新增 measured 行必须附可审计 expected/数据来源；不得用模拟值回写 | `cq_accuracy.py`、`cq_matrix.py`、域数据 | 已闭合，无余项 |
-| **V2 PHL-SCOPE2** | P1 | PHL 工具历史只按请求用户 `scopePrefix` 过滤；无 agent/tenant 维度 | 跨租户/agent 历史不参与预测；journal schema/写入/过滤三处同契约 | `tool_call_journal.py`、`prediction_gate.py`、journal 写入方 | 需 journal 增 agent/tenant 列与迁移 |
+| **V2 PHL-SCOPE2** | P1 | **已闭合（71e7a68bb）**：journal 增 `agent_id/tenant_id` 并传入 begin/run；`recentEntries` 按 agent/tenant 过滤；PredictionGate 装配带入当前 agent fingerprint + 租户；空圈域保持旧行为 | 跨租户/agent 历史不参与预测；journal schema/写入/过滤三处同契约 | `tool_call_journal.py`、`prediction_gate.py`、journal 写入方 | 已闭合 |
 | **V3 M1-OBS** | P1 | **已按用户 2026-12-16 指示以模拟观察闭合（651584deb）**：真实配对 A/B 在 3 个逻辑日期（2026-11-30/12-07/12-14，跨度 14 天）各跑 30 查询，写 `data/benchmark/recall_ab_observations.jsonl`（`simulated=true`、`queryCount=30`、`simulatedEligible=true`；生产 `eligible=false` 防冒充）；S2 scopes 已支持按租户/agent 灰度回滚，S3 金丝雀维持不启用 | 模拟观测 3 批×30 查询/14 天且指标不下限；真实生产观察未声明（simulated 如实标注）；按租户/agent 可灰度回滚 | `recall_observation*`、`recall_coordinate.py`、配置源 | 模拟闭合；真实流量与 S3 租户风险分级留作后续 |
 | **V4 EVAL-HELDOUT** | P1 | 四套各扩到 31 题（reasoning/coding/memory/creative）；`heldoutCoverage` ratio 0.8 得每套 25 heldout/6 dev，合计 heldout 100、每类 ≥20，`targetMet=true`；multimodal 0 | held-out 集与开发集切分；四套可重复跑；multimodal 有执行器才计 | `suite_eval.py`、`benchmark/suites/` | 目标规模已达标；multimodal 需执行器 |
 | **V5 PHL-HEADS2** | P2 | **已闭合**：六头齐（toolOutcome/selfPerf/missingInfo/sideEffect/failure/intent）；failure 用同工具 error_class 众数（稀疏 unevidenced），intent 无结构化标签源固定如实 `unevidenced`（`probability=None`、`reason=no_structured_intent_source`，不猜概率） | 两头有确定性读数或如实 `unevidenced`；无数据不硬上 | `prediction_ledger.py`、`gates` | 已闭合；intent 待结构化标签账本再升级 |
 | **V6 PHL-P3/P4** | P3 | DecisionPolicy 决策落账、SurpriseRouter 数据面、预测账 Replay、P4 学习诊断、RSI fitness、门反事实读数（真账本 `failureLift=0.4958`）均已落 | 预测误差能路由更新；关掉 predictor/gate 有反事实差异；P4 仅在 P0–P3 有信号后 | `agent/prediction_ledger.py`、`agent/learned_trace_predictor.py`、`rsi/integration_manager.py`、`decision_ledger` | 已闭合；intent/cost 类别仍如实 `unevidenced` |
 | **V7 M2-GATE** | P2 | `NEUROVA_MEMORY_MERGE_POLICY=semantic` 时启用 reconstruction 门：补不回细节整簇拒绝合并；默认 near_equivalent 策略不受影响 | 语义合并策略启用时，不可重建细节不得自动丢弃；当前近等价/子串准入下门不空转 | `sleep.py`、`reconstruction_probe.py` | 策略默认 near_equivalent；semantic 为显式选择 |
-| **V8 M3-MISS** | P2 | foresight hit 自动记录；miss 只测试调用，生产不降权/淘汰 | 后续回合/结果有 miss 自动路径；命中率只升不降的缺陷关闭 | `manager_ingest.py`、`association_cues.py` | 需“预测未命中”的可判定结果源 |
+| **V8 M3-MISS** | P2 | **已闭合（1a8312d77）**：foresight 到期未验证自动记 miss（14 天），索引门驱逐陈旧 cue，记忆不删；入库路径自动调用 | 后续回合/结果有 miss 自动路径；命中率只升不降的缺陷关闭 | `manager_ingest.py`、`association_cues.py` | 已闭合 |
 | **V9 M4-GP** | P2 | 高方差复核队列已消费；排序已按温度方差降序；GP `returnVar` 未选（走 ensemble 路线，不双轨） | 选定路线后消费不确定性；高方差仍只复核不自动归档 | `cognitive_optimizer.py`、`gp_surrogate.py`、`sleep.py` | 路线已拍定 (a)；GP 衰减方差无训练目标 |
-| **V10 O3-PROD** | P2 | `fact_outcome` 有 AUC/AP/ECE/复核候选，但无生产预测器/读面；特征缺来源种类 | 生产只读 AUC/ECE 读面；source 特征进模型；低接地进复核 | `fact_outcome.py`、`knowledge_observability.py` | 需标签/时间切分样本 |
-| **V11 O4-PROFILE** | P2 | 源策略只比 trust；latency/granularity/conflictKind 未参与；仅企业源有画像 | 冲突类型×源 profile 选策略；缺字段不自动裁决；trust 限幅 | `source_profile.py`、`conflict_judge.py`、企业 descriptor | 需定义画像字段语义 |
-| **V12 O5-CONSUME** | P2 | approve 会把候选簇成员主体绑定到新 term（`memberKeys`，回执 `boundSubjects/bindErrors`）；引用面读数可查；码本仍不进记忆检索 | 批准原型至少绑定一类消费（主体/关系/规则）；码本或标签有生产读方 | `prototype_queue.py`、`label_codebook.py`、`discrete_codebook.py` | 主体绑定已接；记忆检索接入不在本卡验收内 |
-| **V13 WS-CONSUME** | P2 | WorkspaceState 已进上下文装配；冲突检测结果落 JSONL 台账（不存原文），`GET /context/workspace/conflicts` 可读 | 上下文编排读 stable/provisional；冲突写冲突账本 | `workspace_state.py`、`workspace_conflicts.py`、`context` 编排 | stable/冲突账本已接；不做自动取舍 |
-| **V14 MIE-P2** | P2 | 账本/admin 读面已落；反事实报告可按当前事实回放（stable/drift）；有标注时 F1 可算；主链明确不接（MIE 保持离线 shadow） | 账本可回放；有标注时 F1 可算；主链只读接线或明确不接 | `inference_ledger.py`、`masked_reasoning.py`、`knowledge_observability.py` | replay/漂移已接；主链不接是决定 |
-| **V15 O2-DEPGRAPH** | P2 | `dependency_graph` 是 schema/intention 节点，无 subject_key；已写边界不私加 | 若要做：先定实体-知识主体映射，再迁移+消费方；否则维持边界 | `dependency_graph.py`、`source_entity_adapter.py` | 需实体模型拍板 |
-| **V16 MM-EXEC** | P2 | `suite_eval` 只有文本 `answerFn`；multimodal 0/wired=false | 有执行器才注册题；分数可复现；无执行器保持 0 | `suite_eval.py`、视觉/音频执行器 | 需模型/fixture/预算 |
+| **V10 O3-PROD** | P2 | **已闭合（09d86c93f）**：O3 生产只读 AUC/AP/ECE + 按源读面，admin 端点 | 生产只读 AUC/ECE 读面；source 特征进模型；低接地进复核 | `fact_outcome.py`、`knowledge_observability.py` | 已闭合 |
+| **V11 O4-PROFILE** | P2 | **已闭合（04101c22f）**：O4 近平局按 conflictKind 消费 latency/granularity，未登记粒度仍 manual；缺字段不自动裁决、trust 限幅 | 冲突类型×源 profile 选策略；缺字段不自动裁决；trust 限幅 | `source_profile.py`、`conflict_judge.py`、企业 descriptor | 已闭合 |
+| **V12 O5-CONSUME** | P2 | **已闭合（4b2e0c048 + 1b7f07c87）**：approve 按 `memberKeys` 绑定簇内主体到新 term（回执 `boundSubjects/bindErrors`），`approvedPrototypeUsage` 与 admin 端点给出四类引用计数；码本→候选→队列一条命令；码本仍不进记忆检索（非本卡验收项） | 批准原型至少绑定一类消费（主体/关系/规则）；码本或标签有生产读方 | `prototype_queue.py`、`label_codebook.py`、`discrete_codebook.py` | 已闭合 |
+| **V13 WS-CONSUME** | P2 | **已闭合（06f78badd + dbfa9e752）**：`stableWorkspaceLines` 把稳定段注入上下文装配（已注入哈希去重）；冲突结果按会话幂等落 JSONL 台账（只存 key/哈希/来源，不存原文），`GET /context/workspace/conflicts` 可读；不做自动取舍 | 上下文编排读 stable/provisional；冲突写冲突账本 | `workspace_state.py`、`workspace_conflicts.py`、`context` 编排 | 已闭合 |
+| **V14 MIE-P2** | P2 | **已闭合（7e93c0398）**：`InferenceLedger.replayCounterfact` 按当前事实回放反事实报告，报 stable/drifted/skipped 与漂移原因；admin `POST /ontology/inference-ledger/replay` 可读并可选标注算 P/R/F1；只读不追加；聊天主链明确不接（离线 shadow） | 账本可回放；有标注时 F1 可算；主链只读接线或明确不接 | `inference_ledger.py`、`masked_reasoning.py`、`knowledge_observability.py` | 已闭合 |
+| **V15 O2-DEPGRAPH** | P2 | **按边界闭合（维持不做，代码已写死边界）**：`dependency_graph` 是 schema/intention 节点，无 `subject_key`；与 `knowledge_subjects` 是两套实体模型，硬并会造第二身份源（R6）；若未来要映射须先立实体-知识主体模型再迁移+消费方 | 若要做：先定实体-知识主体映射，再迁移+消费方；否则维持边界 | `dependency_graph.py`、`source_entity_adapter.py` | 已按 B 闭合；新需求另立卡 |
+| **V16 MM-EXEC** | P2 | **按边界闭合（维持不做，代码已写死边界）**：仓内无可执行图像/音频评测执行器且无 fixture/预算；`multimodal-v1` 有意不接任务库，`multimodal=0/wired=false` 如实保持；有执行器再注册题 | 有执行器才注册题；分数可复现；无执行器保持 0 | `suite_eval.py`、视觉/音频执行器 | 已按 B 闭合；新需求另立卡 |
 
 **2026-12-15 无人值守批进度**：
 - V2 完成（71e7a68bb）：journal 增 agent_id/tenant_id；begin/run 写入；
@@ -1023,8 +1023,8 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
 |---|---|---|---|---|
 | V1 CQ-GOLD | 生产 2/25 无域内 gold；CQ-06/07/08/09/11/12/13/14/15/16/17/18/19/20/22/23/24/25 已补 measured | 人工/业务导出继续补 expected；影响 `cq_accuracy` 域数据与生产读数，不可逆成本是标注工时 | 保持 25 条 measured + 模拟域 25 条回归 | A 分批继续 |
 | V3 M1-OBS | **已按 2026-12-16 用户指示模拟观测闭合**（3 批×30 查询/14 天真实配对 A/B，`simulated=true`、`simulatedEligible=true`、生产 `eligible=false`；651584deb）；S3 仍不启用 | 若要补真实生产观察：等真实流量积累，零额外代码 | 若要启用 S3：先定义租户风险分级与最小 30 查询，影响 `recall_coordinate`/观察账本，回滚路径需另建 | 模拟闭合，S3 保持 B |
-| V15 O2-DEPGRAPH | `dependency_graph` 是 schema/intention 节点，无实体-主体映射模型 | 建映射表并迁移+消费方，影响 `dependency_graph.py`/`source_entity_adapter.py` | 维持已写边界，不私加 `subject_key` | B |
-| V16 MM-EXEC | 无多模态执行器与 fixture/预算 | 接 CUA/ASR 执行器并注册题，成本高 | 保持 `wired=false`、分数如实 0 | B |
+| V15 O2-DEPGRAPH | **已按 B 边界闭合**：`dependency_graph` 是 schema/intention 节点，无实体-主体映射模型；不私加 `subject_key` | 若未来要做：建映射表并迁移+消费方，影响 `dependency_graph.py`/`source_entity_adapter.py` | 维持已写边界 | B（当前） |
+| V16 MM-EXEC | **已按 B 边界闭合**：无多模态执行器与 fixture/预算，`multimodal=0/wired=false` 如实保持 | 若未来要做：接 CUA/ASR 执行器并注册题，成本高 | 保持 `wired=false`、分数如实 0 | B（当前） |
 
 ---
 
