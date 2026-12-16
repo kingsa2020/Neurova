@@ -165,7 +165,7 @@
 - `temporal_facts`（`temporal_knowledge_graph.py:167-189`）：构造默认 `":memory:"`（`:194`），REST 面已改走知识库底座 → 该表在记忆域实际不落盘。
 - `entities`/`edges`（`dependency_graph.py:114/124`）：`_save` 无 `db_path` 时直接 return（`:186-188`），而 `agent_core.py:425 get_dependency_graph()` 不传路径 → **零落盘** `[未复核]`。
 - `memory_versions`（`version_control.py:154-176`）：`storage=None` 时 `:146-147` 提前 return，而 `agent_core.py:418/596` 正是不传 storage → **生产零读写** `[未复核]`。
-- `neurova/memory/scripts/init_db.py` 的 19 表注册表落 `data/yi_ling_memory.db`：实测**该库文件不存在**，且其中 16 张表在 `neurova/` 内零引用 `[实测+未复核]`。
+- `scripts/legacy/memory_seed/init_db.py`（已迁出生产包的离线旧蓝图）的 19 表注册表落 `data/yi_ling_memory.db`：实测**该库文件不存在**，且其中 16 张表在 `neurova/` 内零引用 `[实测+未复核]`。
 
 连接方式（本轮亲验 + `[未复核]` 细节）：记忆域**不走** `core/connection_pool.py`；`manager.py:341-346` 自持 `sqlite3.connect(..., check_same_thread=False)` + `PRAGMA journal_mode=WAL / synchronous=NORMAL / busy_timeout=4000`，写锁 `_persist_db_lock = RLock`（`:340`），读路径另有 `_load_from_db` 的常驻连接/短连接池双分支（`:485-491`，ADR 0014）。实测落盘产物：`agent_workspaces/default/memory/` 下 persist 库存在且伴随 `-wal`。
 

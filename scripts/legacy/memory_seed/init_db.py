@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """
 数据库初始化脚本 - 按蓝图生成完整的记忆系统数据库结构
-运行: cd Neurova && python -m memory.scripts.init_db
+运行: python -m scripts.legacy.memory_seed.init_db
 """
 
 import os
 import sqlite3
 import sys
-from neurova.memory.scripts.seed_db_landing import seedDbPath
 
 project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 sys.path.insert(0, project_root)
+from scripts.legacy.memory_seed.seed_db_landing import seedDbPath
 
 
 def get_db_path() -> str:

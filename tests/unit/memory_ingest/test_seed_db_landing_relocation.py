@@ -26,12 +26,13 @@ import pytest
 from tests import ast_scan
 
 from neurova.core import data_root
-from neurova.memory.scripts import seed_db_landing
+from scripts.legacy.memory_seed import seed_db_landing
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
-SCRIPTS_ROOT = PROJECT_ROOT / "neurova" / "memory" / "scripts"
+SCRIPTS_ROOT = PROJECT_ROOT / "scripts" / "legacy" / "memory_seed"
 #: 扫描根单点（必须是模块级：函数内的局部名会被面自证棘轮解成动态值，那档就静默掉出它的面）。
 NEUROVA = PROJECT_ROOT / "neurova"
+SCAN_ROOTS = (NEUROVA, SCRIPTS_ROOT)
 
 SEED_SCRIPTS = (
     "init_db",
@@ -83,9 +84,9 @@ class TestSeedScriptsShareOneLanding:
     def test_legacyAnchorIsDeclaredOnce(self):
         """全仓只准一处声明旧锚点（AGENTS.md 第 6 条）。"""
         offenders = []
-        sources = sorted(NEUROVA.rglob("*.py"))
+        sources = sorted(path for root in SCAN_ROOTS for path in root.rglob("*.py"))
         assert len(sources) > 500, (
-            f"扫描面现读 {len(sources)} 档（根＝{NEUROVA}，本判据的域＝生产源码）——"
+            f"扫描面现读 {len(sources)} 档（根＝neurova/ + scripts/legacy/memory_seed/）——"
             "根被改窄时「旧锚点只有一处」只是没在看代码")
         for path in sources:
             if path == Path(seed_db_landing.__file__):

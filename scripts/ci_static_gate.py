@@ -10,8 +10,8 @@
   - 只拦截"代码缺陷"，不拦截"环境缺依赖"。
     对已知可选重依赖（numpy/torch/onnxruntime 等）缺失导致的 ModuleNotFoundError
     记为 OPTIONAL-SKIP（优雅降级），不计为失败。
-  - 排除 run-on-import 的独立脚本子包（neurova.memory.scripts），
-    避免导入巡检触发写库等副作用。
+  - 离线一次性记忆种子脚本已迁出生产包（`scripts/legacy/memory_seed/`），
+    导入巡检只遍历 `neurova`，不再需要额外排除项。
   - 任一硬性检查失败 -> 退出码非 0，供 CI 判定。
 
 用法：
@@ -87,12 +87,6 @@ KNOWN_OPTIONAL_DEPS = {
     "pyautogui",
     "playwright",
 }
-
-# 导入巡检时排除的模块路径片段（run-on-import 独立脚本，导入会触发副作用）
-IMPORT_EXCLUDE_SUBSTRINGS = (
-    ".scripts.",  # neurova.memory.scripts.* 为一次性脚本，导入即执行
-)
-
 
 # 子进程写侧编码口径的单源在生产侧（§6-490）：三份逐字相同的 helper 在这里收一。
 from neurova.core.text_encoding import utf8ChildEnv
@@ -398,10 +392,6 @@ def _iter_module_names():
         if not parts:
             continue
         name = ".".join(parts)
-        if any(sub in ("." + name + ".") or ("." + name).endswith(sub.rstrip(".")) for sub in IMPORT_EXCLUDE_SUBSTRINGS):
-            continue
-        if any(sub.strip(".") in parts for sub in IMPORT_EXCLUDE_SUBSTRINGS):
-            continue
         if name not in seen:
             seen.add(name)
             yield name

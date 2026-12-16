@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent))
 from neurova.cognitive_layers.memory_layer.manager import MemoryManager
-from neurova.memory.scripts.seed_db_landing import seedDbPath
+from scripts.legacy.memory_seed.seed_db_landing import seedDbPath
 
 mm = MemoryManager(db_path=str(seedDbPath()))
 

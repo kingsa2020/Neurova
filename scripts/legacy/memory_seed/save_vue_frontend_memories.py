@@ -5,7 +5,7 @@
 import json
 import sqlite3
 import time
-from neurova.memory.scripts.seed_db_landing import seedDbPath
+from scripts.legacy.memory_seed.seed_db_landing import seedDbPath
 
 db_path = seedDbPath()
 

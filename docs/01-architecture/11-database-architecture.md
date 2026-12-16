@@ -1,6 +1,6 @@
 # 数据库架构设计（主副表与索引机制）
 
-> ⚠️ **Schema 来源说明（2026-11-19 核对）**：本文 DDL 对应 `neurova/memory/scripts/init_db.py` 种子蓝图；运行时在线 schema 由 `neurova/cognitive_layers/memory_layer/manager.py` 的 `_init_persistence_db()`（:562 起，memories 主表 DDL 约 :594-617；旧注释仍称 `_initPersistDb`）自建，并经 `neurova/core/db_migration.py` 迁移，两者存在差异。逐节修订前请以代码为准。
+> ⚠️ **Schema 来源说明（2026-11-19 核对）**：本文 DDL 对应 `scripts/legacy/memory_seed/init_db.py` 种子蓝图（已迁出生产包）；运行时在线 schema 由 `neurova/cognitive_layers/memory_layer/manager.py` 的 `_init_persistence_db()`（:562 起，memories 主表 DDL 约 :594-617；旧注释仍称 `_initPersistDb`）自建，并经 `neurova/core/db_migration.py` 迁移，两者存在差异。逐节修订前请以代码为准。
 
 ## 1. 概述
 

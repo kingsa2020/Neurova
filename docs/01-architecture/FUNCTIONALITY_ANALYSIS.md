@@ -201,19 +201,19 @@
 
 | ID | 模块 | 状态 | 文件/位置 | 备注 |
 |----|------|------|-----------|------|
-| K1 | 记忆主表 | ✅ 已实现 | `neurova/memory/scripts/init_db.py` | memories表 |
-| K2 | 会话主表 | ✅ 已实现 | `neurova/memory/scripts/init_db.py` | sessions表 |
-| K3 | 情感副表 | ✅ 已实现 | `neurova/memory/scripts/init_db.py` | memory_emotions表 |
-| K4 | 关联副表 | ✅ 已实现 | `neurova/memory/scripts/init_db.py` | memory_relations表 |
-| K5 | 关键词副表 | ✅ 已实现 | `neurova/memory/scripts/init_db.py` | memory_keywords表 |
-| K6 | 会话消息副表 | ✅ 已实现 | `neurova/memory/scripts/init_db.py` | session_messages表 |
-| K7 | 上下文快照副表 | ✅ 已实现 | `neurova/memory/scripts/init_db.py` | session_context_snapshots表 |
-| K8 | FTS5全文检索 | ✅ 已实现 | `neurova/memory/scripts/init_db.py` | memories_fts虚拟表 |
-| K9 | 访问日志副表 | ✅ 已实现 | `neurova/memory/scripts/init_db.py` | privacy_logs表 |
-| K10 | 关联索引 | ✅ 已实现 | `neurova/memory/scripts/init_db.py` | 35+个索引 |
-| K11 | agents表 | ✅ 已实现 | `neurova/memory/scripts/init_db.py` | Agent配置 |
-| K12 | tasks表 | ✅ 已实现 | `neurova/memory/scripts/init_db.py` | 任务存储 |
-| K13 | plugins表 | ✅ 已实现 | `neurova/memory/scripts/init_db.py` | 插件存储 |
+| K1 | 记忆主表 | ✅ 已实现 | `scripts/legacy/memory_seed/init_db.py` | memories表 |
+| K2 | 会话主表 | ✅ 已实现 | `scripts/legacy/memory_seed/init_db.py` | sessions表 |
+| K3 | 情感副表 | ✅ 已实现 | `scripts/legacy/memory_seed/init_db.py` | memory_emotions表 |
+| K4 | 关联副表 | ✅ 已实现 | `scripts/legacy/memory_seed/init_db.py` | memory_relations表 |
+| K5 | 关键词副表 | ✅ 已实现 | `scripts/legacy/memory_seed/init_db.py` | memory_keywords表 |
+| K6 | 会话消息副表 | ✅ 已实现 | `scripts/legacy/memory_seed/init_db.py` | session_messages表 |
+| K7 | 上下文快照副表 | ✅ 已实现 | `scripts/legacy/memory_seed/init_db.py` | session_context_snapshots表 |
+| K8 | FTS5全文检索 | ✅ 已实现 | `scripts/legacy/memory_seed/init_db.py` | memories_fts虚拟表 |
+| K9 | 访问日志副表 | ✅ 已实现 | `scripts/legacy/memory_seed/init_db.py` | privacy_logs表 |
+| K10 | 关联索引 | ✅ 已实现 | `scripts/legacy/memory_seed/init_db.py` | 35+个索引 |
+| K11 | agents表 | ✅ 已实现 | `scripts/legacy/memory_seed/init_db.py` | Agent配置 |
+| K12 | tasks表 | ✅ 已实现 | `scripts/legacy/memory_seed/init_db.py` | 任务存储 |
+| K13 | plugins表 | ✅ 已实现 | `scripts/legacy/memory_seed/init_db.py` | 插件存储 |
 
 ### L. 时间感知模块 (5/5 已实现)
 
@@ -423,13 +423,13 @@
 | T6 | 缓存压缩测试 | ✅ 已实现 | `tests/test_context_cache_compression.py` | 缓存和压缩集成测试 |
 | T7 | 测试配置 | ✅ 已实现 | `tests/conftest.py` | Pytest 夹具配置 |
 
-### 6.7 数据库脚本 (14/14 已实现)
+### 6.7 数据库脚本（Legacy 离线存档）
 
 | ID | 模块 | 状态 | 文件/位置 | 备注 |
 |----|------|------|-----------|------|
-| DB1 | 数据库初始化 | ✅ 已实现 | `memory/scripts/init_db.py` | 创建所有表/索引/FTS5 |
-| DB2-7 | 记忆初始化脚本 | ✅ 已实现 | `memory/scripts/save_*.py` (6 个文件) | 示例记忆/故事/秘密/信件 |
-| DB8-14 | 测试脚本 | ✅ 已实现 | `memory/scripts/test_*.py` (7 个文件) | 各阶段模块测试/召回/技能/渠道 |
+| DB1 | 数据库初始化 | 🗄️ 离线存档 | `scripts/legacy/memory_seed/init_db.py` | 旧种子蓝图（非运行时 schema 源） |
+| DB2-7 | 记忆初始化脚本 | 🗄️ 离线存档 | `scripts/legacy/memory_seed/` 的 `init_memories.py` + `save_*.py` (6 个) | 一次性个人种子数据，run-on-import |
+| DB8-14 | 测试脚本 | ❌ 已移除 | — | 历史清单中的 `test_*.py` 不存在；过期 `verify_channels.py` 已删除 |
 
 ---
 

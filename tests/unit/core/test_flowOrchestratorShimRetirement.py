@@ -14,7 +14,7 @@
    （`MemoryCoordinator` 的存取是全内存 list、`ContextMemoryBridge` 缓存自己的 deepcopy、
    `ToolFeedbackLoop` 注册表无人填），接线等于重写每个相位。
    它名义上的"梦境报告读侧"（`get_dream_reports`）读的是自己那个 list——
-   `dream_reports` 表由 `memory/scripts/init_db.py:330` 建表却**从无写侧也无人读**，
+   `dream_reports` 表由 `scripts/legacy/memory_seed/init_db.py:330` 建表却**从无写侧也无人读**，
    那条断点不随本刀消失，登记在 §6-346 的"仍开"里（表要删得走 `db_migration` 注册表，属数据动作，需人裁）。
 
 本格钉四件事，全部按代码形态判，不钉词（241/268 那一族）：两份档本体不在树里、

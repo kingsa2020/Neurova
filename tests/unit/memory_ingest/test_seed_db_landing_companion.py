@@ -36,7 +36,7 @@ from pathlib import Path
 import pytest
 
 from neurova.core import data_root
-from neurova.memory.scripts import seed_db_landing
+from scripts.legacy.memory_seed import seed_db_landing
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 

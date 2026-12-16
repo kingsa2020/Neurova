@@ -2,7 +2,7 @@
 #4 SQLite 孤儿表删除测试
 
 背景:
-    neurova/memory/scripts/init_db.py 中定义了三张孤儿表:
+    scripts/legacy/memory_seed/init_db.py 中定义了三张孤儿表:
     - sessions (line 76-87)
     - session_messages (line 90-101)
     - session_context_snapshots (line 104-113)
@@ -33,7 +33,7 @@ import tempfile
 import pytest
 
 # init_db 模块路径
-INIT_DB_PATH = os.path.join("neurova", "memory", "scripts", "init_db.py")
+INIT_DB_PATH = os.path.join("scripts", "legacy", "memory_seed", "init_db.py")
 
 
 @pytest.fixture
@@ -41,7 +41,7 @@ def init_db_module():
     """加载 init_db 模块"""
     import importlib
 
-    mod = importlib.import_module("neurova.memory.scripts.init_db")
+    mod = importlib.import_module("scripts.legacy.memory_seed.init_db")
     return mod
 
 

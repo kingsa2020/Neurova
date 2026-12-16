@@ -56,7 +56,7 @@ def testAllTrackedPythonSourcesRemainVisibleToZCode(tmp_path):
         "scripts/check_frontend_api_paths.py",
         "scripts/check_openapi_snapshot.py",
         "scripts/migrate_agent_layout_v3.py",
-        "neurova/memory/scripts/verify_channels.py",
+        "scripts/legacy/memory_seed/seed_db_landing.py",
         "tests/runners/run_unit.py",
         "tests/unit/ci/test_zcodeignore_source_coverage.py",
     ],

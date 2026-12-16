@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 智星的记忆初始化脚本
-运行: cd Neurova && python -m memory.scripts.init_memories
+运行: python -m scripts.legacy.memory_seed.init_memories
 """
 
 import os
@@ -11,7 +11,7 @@ project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..
 sys.path.insert(0, project_root)
 
 from neurova.cognitive_layers.memory_layer.manager import MemoryManager
-from neurova.memory.scripts.seed_db_landing import seedDbPath
+from scripts.legacy.memory_seed.seed_db_landing import seedDbPath
 
 
 def import_initial_memories():

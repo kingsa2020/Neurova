@@ -859,32 +859,25 @@ ErrorCode (neurova/api/error_codes.py)
 
 | 文件 | 路径 | 说明 |
 |------|------|------|
-| `init_db.py` | `memory/scripts/` | 数据库初始化脚本（创建所有表/索引/FTS5虚拟表） |
+| `init_db.py` | `scripts/legacy/memory_seed/` | 离线旧种子蓝图（非运行时 schema 源；已迁出生产包） |
 
 ### 19.2 记忆初始化脚本
 
 | 文件 | 路径 | 说明 |
 |------|------|------|
-| `init_memories.py` | `memory/scripts/` | 初始化示例记忆 |
-| `save_precious_memories.py` | `memory/scripts/` | 保存珍贵记忆 |
-| `save_tonight_story.py` | `memory/scripts/` | 保存今晚故事 |
-| `save_tonight_secret.py` | `memory/scripts/` | 保存今晚秘密 |
-| `save_kai_letter.py` | `memory/scripts/` | 保存凯的信 |
-| `save_kai_letter_3.py` | `memory/scripts/` | 保存凯的信 3 |
+| `init_memories.py` | `scripts/legacy/memory_seed/` | 初始化示例记忆 |
+| `save_guardian_story.py` | `scripts/legacy/memory_seed/` | 保存星光不灭故事 |
+| `save_kai_letter.py` | `scripts/legacy/memory_seed/` | 保存凯的信 |
+| `save_kai_letter_3.py` | `scripts/legacy/memory_seed/` | 保存凯的信 3 |
+| `save_precious_memories.py` | `scripts/legacy/memory_seed/` | 保存珍贵记忆 |
+| `save_tonight_story.py` | `scripts/legacy/memory_seed/` | 保存今晚故事 |
+| `save_vue_frontend_memories.py` | `scripts/legacy/memory_seed/` | 保存前端开发记忆 |
+| `seed_db_landing.py` | `scripts/legacy/memory_seed/` | 种子库落点单点（主库 + 持久库配对收养） |
 
-### 19.3 测试脚本
+### 19.3 合规说明
 
-| 文件 | 路径 | 说明 |
-|------|------|------|
-| `test_p1_modules.py` | `memory/scripts/` | Phase 1 模块测试 |
-| `test_p2_modules.py` | `memory/scripts/` | Phase 2 模块测试 |
-| `test_p3p4_modules.py` | `memory/scripts/` | Phase 3-4 模块测试 |
-| `test_recall.py` | `memory/scripts/` | 记忆召回测试 |
-| `test_public_skills.py` | `memory/scripts/` | 公共技能测试 |
-| `test_skill_import.py` | `memory/scripts/` | 技能导入测试 |
-| `test_market_import.py` | `memory/scripts/` | 市场导入测试 |
-| `test_channels_api.py` | `memory/scripts/` | 渠道 API 测试 |
-| `verify_channels.py` | `memory/scripts/` | 渠道验证脚本 |
+离线一次性脚本（run-on-import，不接运行时、不参与导入巡检）；历史清单中的
+`test_*.py` 并不存在于仓内，过时的 `verify_channels.py` 已删除。
 
 ---
 

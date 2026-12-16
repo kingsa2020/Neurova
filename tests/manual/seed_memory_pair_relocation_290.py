@@ -40,7 +40,7 @@ from neurova.cognitive_layers.memory_layer.persist_landing import (  # noqa: E40
     PERSIST_COMPANION_NAME,
     persistCompanionPath,
 )
-from neurova.memory.scripts import seed_db_landing  # noqa: E402
+from scripts.legacy.memory_seed import seed_db_landing  # noqa: E402
 
 SEED_CONTENTS = ("种子记忆·甲", "种子记忆·乙", "种子记忆·丙")
 

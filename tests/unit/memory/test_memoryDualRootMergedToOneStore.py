@@ -39,7 +39,7 @@ CJK_TERM = "记忆保护好"
 _NEUROVA = Path(__file__).resolve().parents[3] / "neurova"
 _MEMORIES_DDL = "CREATE TABLE IF NOT EXISTS memories ("
 # 扫描面 = 记忆正文的装配面（memory_layer 包 + mem_core）。
-# `neurova/memory/scripts/*.py` 那三处建的是 legacy 种子库 `yi_ling_memory.db`
+# `scripts/legacy/memory_seed/*.py` 那三处建的是 legacy 种子库 `yi_ling_memory.db`
 # （列集是另一套：type/weight/content_hash），属另一功能面、无生产与 CI 入口，
 # 已按教义第 5 条登记进档案 §7，不在本批退役。
 _BODY_SCHEMA_DIR = _NEUROVA / "cognitive_layers" / "memory_layer"

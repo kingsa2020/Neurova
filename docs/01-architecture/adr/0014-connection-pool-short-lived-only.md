@@ -89,7 +89,7 @@ glob 逐库计数）、`context/eviction_ledger_db.py`（每个 user+agent 一�
   `cognitive_layers/memory_layer/dependency_graph.py`（后续单批再评估，需先定路径基数上限）；
 - 探针：`api/app.py:_make_database_health_check`、`api/endpoints/monitor.py:_db_connection`；
 - 只读 URI：`llm/generators/retention.py`；
-- 独立脚本：`memory/scripts/*`（run-on-import，导入巡检刻意排除）。
+- 独立脚本：`scripts/legacy/memory_seed/*`（离线一次性种子脚本，已迁出 `neurova` 包，不参与导入巡检）。
 
 ## Consequences
 

@@ -1,6 +1,6 @@
 """记忆溯源接线：写入落溯源行、改写留原文、世代链可读（2026-12-15）。
 
-背景：`memory_provenance` 此前只有 DDL（`memory/scripts/init_db.py:174`），
+背景：`memory_provenance` 此前只有 DDL（`scripts/legacy/memory_seed/init_db.py:174`），
 全仓零写入零读取——`schema` 看起来有溯源能力，实际回答不了"这条记忆从哪来、
 改写过什么"。本测试钉住四件事：
 

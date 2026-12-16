@@ -511,7 +511,7 @@ class MemoryStorageMixin:
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_mem_temperature ON memories(temperature)"
             )
-            # T2 溯源接线（2026-12-15）：DDL 与 `memory/scripts/init_db.py` 同构。
+            # T2 溯源接线（2026-12-15）：DDL 与 `scripts/legacy/memory_seed/init_db.py` 同构。
             # 只回答"从哪来、改写过什么"：普通写入 original_content=NULL（不拿
             # 存储换一个读不出来的字段），正文改写才存改写前原文。
             conn.execute("""
