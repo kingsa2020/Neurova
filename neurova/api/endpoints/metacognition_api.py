@@ -220,7 +220,10 @@ async def getJournalPredictionReplay(
     if str((user or {}).get("role") or "") != "admin":
         raise HTTPException(status_code=403, detail="预测账是框架内部读数，仅管理员可读")
     from neurova.agent.learned_trace_predictor import learnedTraceReport
-    from neurova.agent.prediction_ledger import replayJournalPredictions
+    from neurova.agent.prediction_ledger import (
+        phlFitnessReadout,
+        replayJournalPredictions,
+    )
     from neurova.core.tool_call_journal import get_tool_call_journal
 
     rows = get_tool_call_journal().recentEntries(limit=int(limit))
@@ -233,6 +236,7 @@ async def getJournalPredictionReplay(
             "journalCount": len(rows),
             "report": report,
             "learned": learnedTraceReport(rows),
+            "fitness": phlFitnessReadout(rows, limit=int(limit)),
         },
     }
 

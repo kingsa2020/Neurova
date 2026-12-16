@@ -538,6 +538,40 @@ def replayJournalPredictions(
     return report
 
 
+def phlFitnessReadout(
+    history: Sequence[Mapping[str, Any]], *, limit: int = 2000
+) -> Dict[str, Any]:
+    """RSI fitness 读数：任务成功率与预测误差（Brier）同升。
+
+    fitness = 0.5 * successRate + 0.5 * (1 - brier)，夹在 0..1；无样本或
+    Brier 不可测时如实 unevidenced，不给占位分。
+    """
+    report = replayJournalPredictions(history, limit=limit)
+    brier = report.get("brier")
+    successRate = report.get("positiveRate")
+    if (
+        report.get("brier_state") != "measured"
+        or brier is None
+        or successRate is None
+    ):
+        return {
+            "state": "unevidenced",
+            "reason": "insufficient_samples",
+            "sampleCount": int(report.get("sampleCount") or 0),
+        }
+    fitness = round(min(1.0, max(0.0,
+        0.5 * float(successRate) + 0.5 * (1.0 - float(brier)))), 4)
+    return {
+        "state": "measured",
+        "fitness": fitness,
+        "brier": float(brier),
+        "successRate": float(successRate),
+        "sampleCount": int(report.get("sampleCount") or 0),
+        "auc": report.get("auc"),
+        "formula": "0.5*successRate+0.5*(1-brier)",
+    }
+
+
 def replaySelfPerfHistory(
     history: Sequence[Mapping[str, Any]], *, limit: int = 2000
 ) -> Dict[str, Any]:

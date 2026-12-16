@@ -79,6 +79,20 @@ def _run_ledger_signals() -> Optional[Dict[str, Any]]:
     return {str(k): int(v) for k, v in stats.items()}
 
 
+def _phl_fitness_signals() -> Optional[Dict[str, Any]]:
+    """PHL 预测 fitness 读数（真工具账本 → 成功率与 Brier 联合分）。"""
+    try:
+        from neurova.agent.prediction_ledger import phlFitnessReadout
+        from neurova.core.tool_call_journal import get_tool_call_journal
+
+        rows = get_tool_call_journal().recentEntries(limit=500)
+        readout = phlFitnessReadout(rows, limit=500)
+    except Exception as e:  # noqa: BLE001 - 读数失败不造数
+        logger.debug("PHL fitness 读取失败: %s", e)
+        return None
+    return readout if readout.get("state") == "measured" else None
+
+
 def _augment_with_real_sources(
     system_name: str, system: Any, signal: Dict[str, Any]
 ) -> Dict[str, Any]:
@@ -90,6 +104,11 @@ def _augment_with_real_sources(
         weights_readout = _real_tool_weight_signals(system)
         if weights_readout is not None:
             signal["tool_weights"] = weights_readout
+        phl_readout = _phl_fitness_signals()
+        if phl_readout is not None:
+            signal["phl_fitness"] = phl_readout
+            if not isinstance(signal.get("performance_score"), (int, float)):
+                signal["performance_score"] = phl_readout["fitness"]
     if system_name == "experience":
         ekb_readout = _experience_kb_signals()
         if ekb_readout is not None:
