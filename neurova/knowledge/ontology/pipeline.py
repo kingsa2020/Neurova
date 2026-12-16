@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from neurova.knowledge.foundation.admission import AdmissionRequest
 from neurova.core.time_utils import nowIso as _now
@@ -597,11 +597,105 @@ def _violationKey(row: Dict[str, Any]) -> tuple:
             str(finding.get("term_id") or ""), str(finding.get("message") or ""))
 
 
+#: AJ-1（主文档 §5.1）：门禁外部任务判据的合法模式（与仓内 off|shadow|enforce 单源口径一致）。
+GATE_FITNESS_MODES = ("off", "shadow", "enforce")
+#: 首期默认评估集＝规则/推导/双时态 CQ 子集（O1 独立 oracle 可测、零付费模型）。
+#: 调用方可用 `fitnessCqIds` 传 held-out 子集，不把已见失败集当唯一判据。
+GATE_FITNESS_DEFAULT_CQ_IDS = ("CQ-01", "CQ-02", "CQ-03", "CQ-05", "CQ-10")
+
+
+def _normalizeGateFitnessPayload(payload: Any) -> tuple:
+    """evaluator 返回归一：接受 `{metric: score}` 或 `{"scores": {...}}` 两形。"""
+    if not isinstance(payload, dict):
+        raise ValueError("fitnessEvaluator 必须返回 dict，收到 %r"
+                         % type(payload).__name__)
+    if isinstance(payload.get("scores"), dict):
+        rawScores = payload["scores"]
+        meta = payload
+    else:
+        rawScores = payload
+        meta = {}
+    scores: Dict[str, Optional[float]] = {}
+    for key, value in rawScores.items():
+        if value is None:
+            scores[str(key)] = None
+            continue
+        if isinstance(value, bool):
+            raise ValueError("fitness score 不能是布尔值（%r）" % key)
+        try:
+            scores[str(key)] = round(float(value), 4)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("fitness score 非数值（%r=%r）" % (key, value)) from exc
+    return scores, meta
+
+
+def _buildCqAccuracyGateEvaluator(cqIds: Sequence[str], predicate: str):
+    """默认评估器：O1 CQ 正确率 oracle（只跑选定子集、同 predicate）。"""
+    def _evaluate(armStore: Any, armEngine: Any, agentId: str,
+                  tenantId: str) -> Dict[str, Any]:
+        from neurova.benchmark.cq_accuracy import evaluateCqAccuracy
+
+        reports = evaluateCqAccuracy(
+            armStore, armEngine, agentId=agentId, tenantId=tenantId,
+            predicate=predicate, cqIds=list(cqIds))
+        byId = {str(report.get("cqId") or ""): report for report in reports}
+        scores: Dict[str, Optional[float]] = {}
+        for cqId in cqIds:
+            report = byId.get(cqId) or {}
+            measured = (str(report.get("accuracyState") or "") == "measured"
+                        and report.get("accuracy") is not None)
+            scores[cqId] = float(report["accuracy"]) if measured else None
+        return {"scores": scores, "evaluator": "cq-accuracy-oracle-v1",
+                "evaluationSet": sorted(cqIds), "predicate": predicate}
+    return _evaluate
+
+
+def _compareGateFitness(baselineScores: Dict[str, Optional[float]],
+                        draftScores: Dict[str, Optional[float]]) -> Dict[str, Any]:
+    """配对比较两臂分数：退化＝基线有测量且草稿缺失或更低；只此一态判 regress。"""
+    items: List[Dict[str, Any]] = []
+    for cqId in sorted(set(baselineScores) | set(draftScores)):
+        baselineValue = baselineScores.get(cqId)
+        draftValue = draftScores.get(cqId)
+        delta = None
+        if baselineValue is not None and draftValue is not None:
+            delta = round(float(draftValue) - float(baselineValue), 4)
+        if baselineValue is None and draftValue is None:
+            status = "unmeasured"
+        elif baselineValue is not None and draftValue is None:
+            status = "regressed"
+        elif baselineValue is not None and draftValue < baselineValue:
+            status = "regressed"
+        elif baselineValue is None and draftValue is not None:
+            status = "newly_measured"
+        elif draftValue > baselineValue:
+            status = "improved"
+        else:
+            status = "unchanged"
+        items.append({"cqId": cqId, "baselineAccuracy": baselineValue,
+                      "draftAccuracy": draftValue, "delta": delta,
+                      "status": status})
+    summary = {
+        "compared": sum(1 for item in items if item["delta"] is not None),
+        "improved": sum(1 for item in items if item["status"] == "improved"),
+        "regressed": sum(1 for item in items if item["status"] == "regressed"),
+        "newlyMeasured": sum(1 for item in items if item["status"] == "newly_measured"),
+        "unchanged": sum(1 for item in items if item["status"] == "unchanged"),
+        "unmeasured": sum(1 for item in items if item["status"] == "unmeasured"),
+    }
+    return {"verdict": "regress" if summary["regressed"] else "pass",
+            "items": items, "summary": summary}
+
+
 def checkGate(store: Any, agentId: str, tenantId: str,
               termUpserts: Optional[List[Dict[str, Any]]] = None,
               ruleRegistrations: Optional[List[Dict[str, Any]]] = None,
               factCandidates: Optional[List[Dict[str, Any]]] = None,
-              workDir: Optional[str] = None) -> Dict[str, Any]:
+              workDir: Optional[str] = None,
+              fitnessMode: str = "off",
+              fitnessCqIds: Optional[Sequence[str]] = None,
+              fitnessEvaluator: Optional[Callable[..., Dict[str, Any]]] = None,
+              ) -> Dict[str, Any]:
     """三臂对照门禁（对照研究 P1-1，2026-11-19）：候选上线前在克隆副本里先演。
 
     - 臂1 baseline：现库对候选事实 dry-run（零成本）；
@@ -615,6 +709,12 @@ def checkGate(store: Any, agentId: str, tenantId: str,
     推导到不动点后按同一验证器复验 post-state，仅新增 violation 才 fail，
     存量违规不连坐。只读：生产库零写入（副本即删）；不落台账（门禁是审批
     辅助，结论随审批流记录）。
+
+    AJ-1 外部任务判据（可选，默认 off）：`fitnessMode` 三态——off 旁路；
+    shadow 在现库与克隆副本上跑同一 evaluator（默认 O1 CQ 正确率 oracle，
+    只跑 `fitnessCqIds` 子集），回执附 baseline/draft 分数、逐 CQ delta 与
+    verdict，但不改门禁判定；enforce 下任一 CQ 从有测量退化为更低/失测即
+    fail（记为 fitness regressed）。评估只读两臂，不落生产表。
     """
     import os
     import sqlite3
@@ -627,6 +727,26 @@ def checkGate(store: Any, agentId: str, tenantId: str,
     termUpserts = list(termUpserts or [])
     ruleRegistrations = list(ruleRegistrations or [])
     factCandidates = list(factCandidates or [])
+    mode = str(fitnessMode or "off").strip().lower()
+    if mode not in GATE_FITNESS_MODES:
+        raise ValueError("fitnessMode 仅允许 %s，收到 %r"
+                         % (" / ".join(GATE_FITNESS_MODES), fitnessMode))
+    customCqIds = [str(cqId).strip() for cqId in (fitnessCqIds or [])
+                   if str(cqId).strip()]
+    wantedCqIds = tuple(customCqIds) or GATE_FITNESS_DEFAULT_CQ_IDS
+    gateEvaluator: Optional[Callable[..., Dict[str, Any]]] = None
+    evaluatorName = "custom"
+    evaluationSetId = "custom-cq-subset" if customCqIds else "rule-cq-oracle-v1"
+    if mode != "off":
+        if fitnessEvaluator is not None:
+            gateEvaluator = fitnessEvaluator
+            evaluatorName = str(getattr(fitnessEvaluator, "__name__", "custom"))
+        else:
+            from neurova.benchmark.cq_accuracy import resolveTransitivePredicate
+            predicate = resolveTransitivePredicate(store, agentId=agent,
+                                                    tenantId=tenant)
+            gateEvaluator = _buildCqAccuracyGateEvaluator(wantedCqIds, predicate)
+            evaluatorName = "cq-accuracy-oracle-v1"
 
     def _arm(target: Any) -> Dict[str, Any]:
         rows = dryRunFactCandidates(target, agent, tenant, factCandidates)
@@ -644,6 +764,7 @@ def checkGate(store: Any, agentId: str, tenantId: str,
     draft: Dict[str, Any] = {"rows": 0, "violations": 0, "verdicts": []}
     shifts: Dict[str, Any] = {"added": 0, "removed": 0, "affected_subjects": [],
                               "notes": []}
+    fitness: Optional[Dict[str, Any]] = None
     injectionNotes: List[str] = []
     workDirCreated = False
     copyPath = ""
@@ -717,6 +838,31 @@ def checkGate(store: Any, agentId: str, tenantId: str,
                   "affected_subjects": sorted({after[k]["subject_key"]
                                                for k in addedKeys}),
                   "notes": injectionNotes}
+        if mode != "off" and gateEvaluator is not None:
+            baselineEngine = ForwardChainingEngine(store)
+            baselineScores, baselineMeta = _normalizeGateFitnessPayload(
+                gateEvaluator(store, baselineEngine, agent, tenant))
+            draftScores, draftMeta = _normalizeGateFitnessPayload(
+                gateEvaluator(copyStore, copyEngine, agent, tenant))
+            comparison = _compareGateFitness(baselineScores, draftScores)
+            evaluationSet = (draftMeta.get("evaluationSet")
+                             or baselineMeta.get("evaluationSet")
+                             or sorted(set(baselineScores) | set(draftScores)))
+            fitness = {
+                "mode": mode,
+                "enforced": mode == "enforce",
+                "evaluator": str(baselineMeta.get("evaluator")
+                                 or draftMeta.get("evaluator") or evaluatorName),
+                "evaluationSetId": evaluationSetId,
+                "evaluationSet": [str(item) for item in evaluationSet],
+                "predicate": str(baselineMeta.get("predicate")
+                                 or draftMeta.get("predicate") or ""),
+                "baseline": baselineScores,
+                "draft": draftScores,
+                "items": comparison["items"],
+                "summary": comparison["summary"],
+                "verdict": comparison["verdict"],
+            }
     finally:
         if copyStore is not None:
             copyStore.close()
@@ -744,9 +890,18 @@ def checkGate(store: Any, agentId: str, tenantId: str,
         reasons.append("post-state %s violation[%s] fact_id=%s：%s"
                        % (row["predicate_term_id"], finding.get("rule"),
                           row["fact_id"], finding.get("message")))
-    return {"gate": "fail" if reasons else "pass", "reasons": reasons,
-            "arms": {"baseline": baseline, "draft": draft, "replay": replay},
-            "shifts": shifts}
+    if fitness is not None and mode == "enforce" \
+            and fitness.get("verdict") == "regress":
+        regressed = [item["cqId"] for item in fitness.get("items") or []
+                     if item.get("status") == "regressed"]
+        reasons.append("fitness regressed：候选导致任务判据退化（%s）"
+                       % ", ".join(regressed or ["unknown"]))
+    result = {"gate": "fail" if reasons else "pass", "reasons": reasons,
+              "arms": {"baseline": baseline, "draft": draft, "replay": replay},
+              "shifts": shifts}
+    if fitness is not None:
+        result["fitness"] = fitness
+    return result
 
 
 def _factSnapshot(store: Any, agentId: str, tenantId: str) -> Dict[str, Dict[str, Any]]:

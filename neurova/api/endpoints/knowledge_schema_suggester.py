@@ -13,7 +13,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -230,6 +230,11 @@ class CheckGateRequest(BaseModel):
     term_upserts: List[Dict[str, Any]] = Field(default_factory=list)
     rule_registrations: List[Dict[str, Any]] = Field(default_factory=list)
     fact_candidates: List[Dict[str, Any]] = Field(default_factory=list)
+    # AJ-1：外部任务判据（默认 off 旁路；shadow 只记账；enforce 退化即 fail）
+    fitness_mode: Literal["off", "shadow", "enforce"] = "off"
+    fitness_cq_ids: List[str] = Field(default_factory=list)
+    # 缺省仍按 "default" 作用域（兼容既有调用方）；可显式指定候选所属 agent
+    agent_id: str = ""
 
 
 @router.post("/ontology/check-gate")
@@ -241,16 +246,20 @@ async def runOntologyCheckGate(
 
     臂1 基线 dry-run / 臂2 副本应用假设后对照 / 臂3 基线重放（确定性对照）。
     候选出现「基线 pass、草稿 violation」倒退、写入被拒或 post-state 新增
-    violation 即 fail；只读，生产库零写入。判据单一出处
+    violation 即 fail；`fitness_mode` 开启时附配对任务判据回执（AJ-1）。
+    只读，生产库零写入。判据单一出处
     `neurova/knowledge/ontology/pipeline.py::checkGate`。
     """
     _requireAdmin(current_user)
     from neurova.knowledge.foundation import get_knowledge_fact_store
     from neurova.knowledge.ontology.pipeline import checkGate
 
-    out = checkGate(get_knowledge_fact_store(), "default",
+    agentId = str(body.agent_id or "default").strip() or "default"
+    out = checkGate(get_knowledge_fact_store(), agentId,
                     _tenantOf(current_user),
                     termUpserts=body.term_upserts,
                     ruleRegistrations=body.rule_registrations,
-                    factCandidates=body.fact_candidates)
+                    factCandidates=body.fact_candidates,
+                    fitnessMode=body.fitness_mode,
+                    fitnessCqIds=body.fitness_cq_ids or None)
     return {"code": 0, "message": "success", "data": out}

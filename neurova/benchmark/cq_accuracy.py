@@ -1900,83 +1900,75 @@ def evaluateCqAccuracy(
     tenantId: str = "default",
     predicate: str = "p",
     asOfs: Sequence[str] = (),
+    cqIds: Optional[Sequence[str]] = None,
 ) -> List[Dict[str, Any]]:
-    """跑规则可推导 CQ 子集，返回逐 CQ 的 accuracy 读数。"""
-    expected = _naiveClosure(
-        _activeFacts(store, agentId, predicate, tenantId),
-        _labelToKey(store, agentId, tenantId),
-    )
-    actual = _engineClosure(engine, agentId, predicate, tenantId)
-    subjects = set(expected) | set(actual)
-    if not subjects:
-        return [
-            {
+    """跑规则可推导 CQ 子集，返回逐 CQ 的 accuracy 读数。
+
+    `cqIds` 可选过滤：候选门禁配对评估只跑选定子集，避免为无关 CQ 做昂贵
+    的副本推演；不传＝保持既有 25 条全量行为。
+    """
+    wanted = {str(cqId).strip() for cqId in (cqIds or ()) if str(cqId).strip()}
+
+    def _want(cqId: str) -> bool:
+        return not wanted or cqId in wanted
+
+    reports: List[Dict[str, Any]] = []
+    if _want("CQ-03"):
+        expected = _naiveClosure(
+            _activeFacts(store, agentId, predicate, tenantId),
+            _labelToKey(store, agentId, tenantId),
+        )
+        actual = _engineClosure(engine, agentId, predicate, tenantId)
+        subjects = set(expected) | set(actual)
+        if not subjects:
+            reports.append({
                 "cqId": "CQ-03",
                 "caseCount": 0,
                 "exactRecall": None,
                 "accuracy": None,
                 "accuracyState": "unevidenced",
-            },
-            _cq02Report(store, agentId, tenantId),
-            _cq05Report(store, engine, agentId, tenantId),
-            _cq10Report(store, agentId, asOfs, tenantId),
-            _cq01Report(store, engine, agentId, tenantId),
-            _cq07Report(store, agentId, tenantId),
-            _cq06Report(store, agentId, tenantId),
-            _cq08Report(store, agentId, tenantId),
-            _cq09Report(store, tenantId),
-            _cq24Report(store, agentId, tenantId),
-            _cq16Report(store, tenantId),
-            _cq17Report(store, tenantId),
-            _cq13Report(store, tenantId),
-            _cq20Report(store, tenantId),
-            _cq25Report(store, tenantId),
-            _cq22Report(store, agentId, tenantId),
-            _cq15Report(store, agentId, tenantId),
-            _cq19Report(store, agentId, tenantId),
-            _cq12Report(store, agentId, tenantId),
-            _cq18Report(store, agentId, tenantId),
-            _cq23Report(store, agentId, tenantId),
-            _cq11Report(store, agentId, tenantId),
-            _cq14Report(store, agentId, tenantId),
-            _cq04Report(store, tenantId),
-            _cq21Report(store, agentId, tenantId),
-        ]
-    exact = sum(
-        1 for subjectKey in subjects
-        if expected.get(subjectKey, set()) == actual.get(subjectKey, set())
+            })
+        else:
+            exact = sum(
+                1 for subjectKey in subjects
+                if expected.get(subjectKey, set()) == actual.get(subjectKey, set())
+            )
+            accuracy = round(exact / len(subjects), 4)
+            reports.append({
+                "cqId": "CQ-03",
+                "caseCount": len(subjects),
+                "exactRecall": accuracy,
+                "accuracy": accuracy,
+                "accuracyState": "measured",
+            })
+
+    builders = (
+        ("CQ-02", lambda: _cq02Report(store, agentId, tenantId)),
+        ("CQ-05", lambda: _cq05Report(store, engine, agentId, tenantId)),
+        ("CQ-10", lambda: _cq10Report(store, agentId, asOfs, tenantId)),
+        ("CQ-01", lambda: _cq01Report(store, engine, agentId, tenantId)),
+        ("CQ-07", lambda: _cq07Report(store, agentId, tenantId)),
+        ("CQ-06", lambda: _cq06Report(store, agentId, tenantId)),
+        ("CQ-08", lambda: _cq08Report(store, agentId, tenantId)),
+        ("CQ-09", lambda: _cq09Report(store, tenantId)),
+        ("CQ-24", lambda: _cq24Report(store, agentId, tenantId)),
+        ("CQ-16", lambda: _cq16Report(store, tenantId)),
+        ("CQ-17", lambda: _cq17Report(store, tenantId)),
+        ("CQ-13", lambda: _cq13Report(store, tenantId)),
+        ("CQ-20", lambda: _cq20Report(store, tenantId)),
+        ("CQ-25", lambda: _cq25Report(store, tenantId)),
+        ("CQ-22", lambda: _cq22Report(store, agentId, tenantId)),
+        ("CQ-15", lambda: _cq15Report(store, agentId, tenantId)),
+        ("CQ-19", lambda: _cq19Report(store, agentId, tenantId)),
+        ("CQ-12", lambda: _cq12Report(store, agentId, tenantId)),
+        ("CQ-18", lambda: _cq18Report(store, tenantId)),
+        ("CQ-23", lambda: _cq23Report(store, agentId, tenantId)),
+        ("CQ-11", lambda: _cq11Report(store, agentId, tenantId)),
+        ("CQ-14", lambda: _cq14Report(store, agentId, tenantId)),
+        ("CQ-04", lambda: _cq04Report(store, tenantId)),
+        ("CQ-21", lambda: _cq21Report(store, agentId, tenantId)),
     )
-    accuracy = round(exact / len(subjects), 4)
-    return [
-        {
-            "cqId": "CQ-03",
-            "caseCount": len(subjects),
-            "exactRecall": accuracy,
-            "accuracy": accuracy,
-            "accuracyState": "measured",
-        },
-        _cq02Report(store, agentId, tenantId),
-        _cq05Report(store, engine, agentId, tenantId),
-        _cq10Report(store, agentId, asOfs, tenantId),
-        _cq01Report(store, engine, agentId, tenantId),
-        _cq07Report(store, agentId, tenantId),
-        _cq06Report(store, agentId, tenantId),
-        _cq08Report(store, agentId, tenantId),
-        _cq09Report(store, tenantId),
-        _cq24Report(store, agentId, tenantId),
-        _cq16Report(store, tenantId),
-        _cq17Report(store, tenantId),
-        _cq13Report(store, tenantId),
-        _cq20Report(store, tenantId),
-        _cq25Report(store, tenantId),
-        _cq22Report(store, agentId, tenantId),
-        _cq15Report(store, agentId, tenantId),
-        _cq19Report(store, agentId, tenantId),
-        _cq12Report(store, agentId, tenantId),
-        _cq18Report(store, agentId, tenantId),
-        _cq23Report(store, agentId, tenantId),
-        _cq11Report(store, agentId, tenantId),
-        _cq14Report(store, agentId, tenantId),
-        _cq04Report(store, tenantId),
-        _cq21Report(store, agentId, tenantId),
-    ]
+    for cqId, build in builders:
+        if _want(cqId):
+            reports.append(build())
+    return reports
