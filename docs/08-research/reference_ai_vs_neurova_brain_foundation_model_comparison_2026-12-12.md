@@ -907,7 +907,7 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
 |---|---|---|---|---|---|
 | **V1 CQ-GOLD** | P1 | **生产 25/25 全部 measured**（CQ-01..25 均有独立/可审计 oracle；模拟域 25/25 仍保留） | 生产矩阵新增 measured 行必须附可审计 expected/数据来源；不得用模拟值回写 | `cq_accuracy.py`、`cq_matrix.py`、域数据 | 已闭合，无余项 |
 | **V2 PHL-SCOPE2** | P1 | PHL 工具历史只按请求用户 `scopePrefix` 过滤；无 agent/tenant 维度 | 跨租户/agent 历史不参与预测；journal schema/写入/过滤三处同契约 | `tool_call_journal.py`、`prediction_gate.py`、journal 写入方 | 需 journal 增 agent/tenant 列与迁移 |
-| **V3 M1-OBS** | P1 | M1 默认 on 依据模拟 15 批/14 天；真实观察仍 0；S2 仅进程 env，S3 金丝雀未启用 | 真实 3 批/≥14 天观察 ledger 非 simulated；按租户/agent 可灰度回滚 | `recall_observation*`、`recall_coordinate.py`、配置源 | 需真实流量；S3 需租户风险分级 |
+| **V3 M1-OBS** | P1 | M1 默认 on 依据模拟 15 批/14 天；真实观察仍 0；S2 仅进程 env，S3 金丝雀未启用；**门禁已加固（448660d4e）**：台账含 simulated 记录即 `eligible=false` 并在 `basis` 点名，不再把回溯 fixture 当生产观察期 | 真实 3 批/≥14 天观察 ledger 非 simulated；按租户/agent 可灰度回滚 | `recall_observation*`、`recall_coordinate.py`、配置源 | 门禁已防伪；真实流量/S3 租户风险分级仍未就绪 |
 | **V4 EVAL-HELDOUT** | P1 | 四套各扩到 31 题（reasoning/coding/memory/creative）；`heldoutCoverage` ratio 0.8 得每套 25 heldout/6 dev，合计 heldout 100、每类 ≥20，`targetMet=true`；multimodal 0 | held-out 集与开发集切分；四套可重复跑；multimodal 有执行器才计 | `suite_eval.py`、`benchmark/suites/` | 目标规模已达标；multimodal 需执行器 |
 | **V5 PHL-HEADS2** | P2 | **已闭合**：六头齐（toolOutcome/selfPerf/missingInfo/sideEffect/failure/intent）；failure 用同工具 error_class 众数（稀疏 unevidenced），intent 无结构化标签源固定如实 `unevidenced`（`probability=None`、`reason=no_structured_intent_source`，不猜概率） | 两头有确定性读数或如实 `unevidenced`；无数据不硬上 | `prediction_ledger.py`、`gates` | 已闭合；intent 待结构化标签账本再升级 |
 | **V6 PHL-P3/P4** | P3 | DecisionPolicy 决策落账、SurpriseRouter 数据面、预测账 Replay、P4 学习诊断、RSI fitness、门反事实读数（真账本 `failureLift=0.4958`）均已落 | 预测误差能路由更新；关掉 predictor/gate 有反事实差异；P4 仅在 P0–P3 有信号后 | `agent/prediction_ledger.py`、`agent/learned_trace_predictor.py`、`rsi/integration_manager.py`、`decision_ledger` | 已闭合；intent/cost 类别仍如实 `unevidenced` |
@@ -940,9 +940,12 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
   `workspace_conflicts.py`：冲突检测结果按会话幂等落 JSONL 台账（只存 key/
   内容哈希/来源，不存原文），`GET /context/workspace/conflicts` 可读；
   不改池/淘汰/取舍。
-- V3 部分完成（90aff6558）：S2 增 `NEUROVA_RECALL_FUSION_V2_SCOPES`
+- V3 部分完成（90aff6558 + 448660d4e）：S2 增 `NEUROVA_RECALL_FUSION_V2_SCOPES`
   租户/agent 映射（tenant/tenant:agent/*:agent/*，非法回落全局），
-  链级/并行/阴影三处按上下文圈域取模式；真实观察/S3 金丝雀仍未做。
+  链级/并行/阴影三处按上下文圈域取模式；**门禁加固（448660d4e）**：
+  `evaluateObservationGate` 遇 simulated 记录阻断 `eligible` 并在 `basis`
+  点名（真实台账三个 JSONL 均 `eligible=false`），防止模拟 fixture 冒充
+  生产观察期；真实观察/S3 金丝雀仍待真实流量与租户风险分级。
 - V12 完成（4b2e0c048 + 1b7f07c87）：批准候选把 `termId` 回写队列；
   `approvedPrototypeUsage` 与 admin `GET /ontology/prototype-usage` 给出
   主体类型/谓词事实/客体事实/规则头四类引用计数；admin
