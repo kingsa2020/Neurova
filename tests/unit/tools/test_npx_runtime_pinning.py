@@ -282,11 +282,19 @@ class TestNoKnownVulnerableRuntimePackages:
         # 过了 Node 默认的 hostname + 证书链检查就被接受。Agent 是 request / fetch /
         # setGlobalDispatcher 背后的默认调度器，故受影响面就是默认路径。
         # 引入链：@upstash/context7-mcp 声明 `undici ^7.0.0`，7.x 线解析到 7.29.1（本单前）。
+        # 2026-12 通告：HTTP/2 + stream API + Readable 请求体时，服务端在请求体
+        # 未发完即启动响应并销毁会话，请求体错误会两次进入错误路径，二次调用清掉
+        # 已存回调，响应可写流的错误处理器抛未捕获 TypeError → Node 进程退出。
+        # 远程触发要求 streaming request body；request/Buffer/generator 不受影响。
+        # 修复线 7.30.4 / 8.14.1（7.x 父包区间声明的下界内）——下界由 7.30.1 抬到 7.30.4。
         "undici": (
-            "7.30.1",
+            "7.30.4",
             ("node_modules/@upstash/context7-mcp",),
-            "CVE-2026-109383 / GHSA-xjj6-f33q-929c / GHSA-f72v-6w45-q472 / GHSA-4qv8-2p9j-2685",
-            "证书验证绕过（tls 选项经 JSON 深克隆转发时检查函数被丢弃）+ 过量 content-encoding 的未捕获错误（DoS）",
+            "CVE-2026-109383 / GHSA-xjj6-f33q-929c / GHSA-f72v-6w45-q472 / GHSA-4qv8-2p9j-2685 "
+            "+ 2026-12 通告（HTTP/2 stream 请求体崩溃，修复线 7.30.4/8.14.1）",
+            "证书验证绕过（tls 选项经 JSON 深克隆转发时检查函数被丢弃）+ 过量 "
+            "content-encoding 的未捕获错误（DoS）+ HTTP/2 流式上传时请求体错误二次回调"
+            "导致未捕获 TypeError 终止 Node 进程",
         ),
         "fast-uri": (
             "3.1.9",

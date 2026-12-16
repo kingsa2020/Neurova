@@ -49,11 +49,17 @@ def releaseTuple(version: str) -> tuple:
 
 #: 包名 → (修复下界, CVE/公告, 说明)。前端树里每条登记都必须是**已修**的下界。
 _KNOWN_FLOORS = {
+    # 2026-12 通告：HTTP/2 + stream API + Readable 请求体，服务端在请求体未发完
+    # 即启动响应并销毁会话，请求体错误二次进入错误路径 → 未捕获 TypeError 终止
+    # Node 进程；修复线 7.30.4 / 8.14.1。前端唯一承载者 jsdom 31.3.0 已声明
+    # `undici ^8.14.1`，故 overrides 直接顶到 8.14.1（同时覆盖旧三条公告）。
     "undici": (
-        "7.30.1",
-        "GHSA-4qv8-2p9j-2685 / GHSA-f72v-6w45-q472 / GHSA-xjj6-f33q-929c",
+        "8.14.1",
+        "GHSA-4qv8-2p9j-2685 / GHSA-f72v-6w45-q472 / GHSA-xjj6-f33q-929c "
+        "+ 2026-12 通告（HTTP/2 stream 请求体崩溃，修复线 7.30.4/8.14.1）",
         "EventSource 解析器无界内存 DoS / 非小写算法 token 绕过 SRI / "
-        "过量 content-encoding 未捕获异常 DoS",
+        "过量 content-encoding 未捕获异常 DoS / HTTP/2 流式上传请求体错误二次回调"
+        "致进程退出",
     ),
     "minimatch": (
         "11.0.8",
