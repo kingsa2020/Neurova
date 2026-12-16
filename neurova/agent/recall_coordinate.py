@@ -208,6 +208,41 @@ def trustOf(source: str) -> float:
     return float(SOURCE_TRUST.get(str(source or "").strip().lower(), 0.5))
 
 
+def _coordinateRecency(row: Any) -> Any:
+    """从行字段取 recency 读数：显式值优先，其次最近访问/更新时间。"""
+    if not isinstance(row, Mapping):
+        return None
+    for key in ("recency", "last_accessed_at", "updated_at", "created_at"):
+        value = row.get(key)
+        if value not in (None, ""):
+            return value
+    return None
+
+
+def _coordinateScope(row: Any) -> str:
+    """从行/元数据取 scope 字符串；列表形态按冒号拼接。"""
+    if not isinstance(row, Mapping):
+        return ""
+    metadata = row.get("metadata")
+    if not isinstance(metadata, Mapping):
+        metadata = {}
+    for value in (
+        row.get("scope"),
+        metadata.get("scope"),
+        metadata.get("chat_scope"),
+        row.get("chat_scope"),
+    ):
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+        if isinstance(value, (list, tuple)) and value:
+            joined = ":".join(
+                str(part) for part in value if part not in (None, "")
+            )
+            if joined:
+                return joined
+    return ""
+
+
 def calibrateRows(
     rows: Sequence[Any],
     *,
@@ -241,8 +276,8 @@ def calibrateRows(
             coordinate["rank"] = rank
             coordinate["calibratedScore"] = round(1.0 - (rank - 1) / size, 4)
             coordinate["trust"] = trustOf(source)
-            coordinate["recency"] = coordinate.get("recency")
-            coordinate["scope"] = coordinate.get("scope") or ""
+            coordinate["recency"] = _coordinateRecency(coordinate)
+            coordinate["scope"] = _coordinateScope(coordinate)
             coordinate["time"] = coordinate.get("created_at") or coordinate.get("time") or ""
             calibrated.append((coordinate["calibratedScore"], float(score), index, coordinate))
 
