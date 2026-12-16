@@ -626,7 +626,8 @@ class FilePathGuardian(BaseGuardian):
     # 对照批 B5：后缀族与 skill_scanner 的 CREDENTIAL_SUFFIXES 对齐——
     # 「正当目录下的凭据后缀文件」（keys/server.pem、backups/db.kdbx）同样是凭据。
     _SENSITIVE_FILES = {".env", ".netrc", "id_rsa", "id_ed25519", "id_ecdsa",
-                        "credentials", "credentials.json"}
+                        "credentials", "credentials.json",
+                        ".jwt_secret", "users.db", "hooks.json"}
     _SENSITIVE_SUFFIXES = {".pem", ".key", ".ppk", ".p12", ".pfx", ".kdbx",
                            ".git-credentials", ".htpasswd"}
 
@@ -644,6 +645,13 @@ class FilePathGuardian(BaseGuardian):
         self._safe_paths = {"/dev/null", "/dev/zero", "/dev/random", "/dev/urandom"}
         # Windows 系统目录（大小写不敏感前缀匹配）
         self._windows_protected_prefixes = ("c:\\windows", "c:\\program files")
+        # M-08：数据根（.jwt_secret/users.db/hooks.json/agents/agent 私有区）同受保护
+        try:
+            from neurova.security.protected_paths import protectedDataPaths
+
+            self._protected_paths.update(protectedDataPaths())
+        except Exception:  # noqa: BLE001 - 路径根不可解析时不阻断构造
+            pass
 
     @property
     def name(self) -> str:
@@ -704,6 +712,12 @@ class FilePathGuardian(BaseGuardian):
         """在命令文本中扫描受保护路径（路径段边界匹配，防 /usr/root 类误报）。"""
         findings: List[GuardFinding] = []
         candidates = list(self._protected_paths)
+        try:
+            from neurova.security.protected_paths import protectedDataPaths
+
+            candidates.extend(protectedDataPaths())
+        except Exception:  # noqa: BLE001
+            pass
         for prefix in self._windows_protected_prefixes:
             candidates.append(prefix)
         seen = set()
@@ -798,12 +812,23 @@ class FilePathGuardian(BaseGuardian):
         # 检查系统保护路径（兼容 ~ 展开形式与原始形式）
         expanded = os.path.expanduser(path)
         candidates = {path, expanded}
+        try:
+            candidates.add(os.path.abspath(expanded))
+        except Exception:  # noqa: BLE001
+            pass
         hit_protected: Optional[str] = None
+        protectedRoots = list(self._protected_paths)
+        try:
+            from neurova.security.protected_paths import protectedDataPaths
+
+            protectedRoots.extend(protectedDataPaths())
+        except Exception:  # noqa: BLE001
+            pass
         for candidate in candidates:
             norm = candidate.replace("\\", "/")
             if norm in self._safe_paths:
                 continue
-            for protected in self._protected_paths:
+            for protected in protectedRoots:
                 if self._isUnderProtected(norm, protected) or self._isUnderProtected(
                     candidate, protected
                 ):

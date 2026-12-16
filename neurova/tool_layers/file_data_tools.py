@@ -260,6 +260,10 @@ class FileDataToolsMixin:
         file_path, err = self._resolve_agent_path(params.get("file_path", ""))
         if err:
             return {"error": err}
+        from neurova.security.protected_paths import isHooksConfigPath
+
+        if isHooksConfigPath(file_path):
+            return {"error": "hooks.json 是 hooks 执行配置，禁止通过文件工具写入"}
 
         try:
             from pathlib import Path
@@ -281,6 +285,10 @@ class FileDataToolsMixin:
         file_path, err = self._resolve_agent_path(params.get("file_path", ""))
         if err:
             return {"error": err}
+        from neurova.security.protected_paths import isHooksConfigPath
+
+        if isHooksConfigPath(file_path):
+            return {"error": "hooks.json 是 hooks 执行配置，禁止通过文件工具创建"}
 
         try:
             from pathlib import Path
@@ -301,6 +309,10 @@ class FileDataToolsMixin:
         file_path, err = self._resolve_agent_path(params.get("file_path", ""))
         if err:
             return {"error": err}
+        from neurova.security.protected_paths import isHooksConfigPath
+
+        if isHooksConfigPath(file_path):
+            return {"error": "hooks.json 是 hooks 执行配置，禁止通过文件工具删除"}
 
         try:
             def _delete() -> Dict:
@@ -322,6 +334,10 @@ class FileDataToolsMixin:
         file_path, err = self._resolve_agent_path(params.get("file_path", ""))
         if err:
             return {"error": err}
+        from neurova.security.protected_paths import isHooksConfigPath
+
+        if isHooksConfigPath(file_path):
+            return {"error": "hooks.json 是 hooks 执行配置，禁止通过文件工具编辑"}
 
         try:
             def _edit() -> Dict:
@@ -615,8 +631,15 @@ class FileDataToolsMixin:
 
         if not file_path:
             return "", "缺少 file_path 参数"
+        from neurova.security.protected_paths import protectedDataPathReason
+
         p = Path(file_path)
         if p.is_absolute():
+            reason = protectedDataPathReason(str(p))
+            if reason:
+                return "", (
+                    f"访问受保护路径被拒绝（数据根/凭据/执行配置边界）: {reason}"
+                )
             return str(p), None
         base = Path(self._workspace_base()).resolve()
         resolved = (base / p).resolve()
@@ -662,11 +685,20 @@ class FileDataToolsMixin:
         recursive = bool(params.get("recursive", True))
 
         try:
+            from neurova.security.protected_paths import protectedDataPathReason
+
             if os.path.isabs(pattern):
+                reason = protectedDataPathReason(pattern)
+                if reason:
+                    return {"error": f"访问受保护路径被拒绝（数据根/凭据/执行配置边界）: {reason}"}
                 # 绝对模式：已单独拒绝 ..，不做基目录约束
                 full_pattern = pattern
                 base_abs = None
             else:
+                if os.path.isabs(str(base)):
+                    reason = protectedDataPathReason(str(base))
+                    if reason:
+                        return {"error": f"访问受保护路径被拒绝（数据根/凭据/执行配置边界）: {reason}"}
                 base_abs, err = self._safe_search_base(base)
                 if err:
                     return {"error": err}
@@ -727,7 +759,13 @@ class FileDataToolsMixin:
             offset = 0
 
         # 相对基准目录同样锚定 agent 工作区（与文件读写同一解析口径）
-        if not os.path.isabs(path):
+        if os.path.isabs(path):
+            from neurova.security.protected_paths import protectedDataPathReason
+
+            reason = protectedDataPathReason(path)
+            if reason:
+                return {"error": f"访问受保护路径被拒绝（数据根/凭据/执行配置边界）: {reason}"}
+        else:
             path = os.path.join(self._workspace_base(), path)
 
         target, err = self._safe_search_base(path)

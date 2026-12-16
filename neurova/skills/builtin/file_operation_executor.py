@@ -65,7 +65,13 @@ class FileOperationSkillExecutor(BaseSkillExecutor):
         base = base_dir if base_dir is not None else self.base_dir
         p = Path(file_path)
         if p.is_absolute():
-            # 绝对路径：保留原行为，不做沙箱限制
+            from neurova.security.protected_paths import protectedDataPathReason
+
+            reason = protectedDataPathReason(str(p))
+            if reason:
+                raise ValueError(
+                    f"访问受保护路径被拒绝（数据根/凭据/执行配置边界）: {reason}"
+                )
             return p.resolve()
 
         candidate = (base / file_path).resolve()
@@ -94,6 +100,13 @@ class FileOperationSkillExecutor(BaseSkillExecutor):
     ) -> SkillResult:
         try:
             path = self._resolve(file_path, effective_base)
+            from neurova.security.protected_paths import isHooksConfigPath
+
+            if isHooksConfigPath(str(path)):
+                return SkillResult(
+                    success=False,
+                    error="hooks.json 是 hooks 执行配置，禁止通过文件工具写入",
+                )
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(content, encoding="utf-8")
             # 输出回解析后的绝对路径：SSE artifact 注册/预览都以该路径
@@ -134,6 +147,13 @@ class FileOperationSkillExecutor(BaseSkillExecutor):
     ) -> SkillResult:
         try:
             path = self._resolve(file_path, effective_base)
+            from neurova.security.protected_paths import isHooksConfigPath
+
+            if isHooksConfigPath(str(path)):
+                return SkillResult(
+                    success=False,
+                    error="hooks.json 是 hooks 执行配置，禁止通过文件工具删除",
+                )
             if path.is_dir():
                 import shutil
 
