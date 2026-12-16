@@ -964,7 +964,7 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
   写既有 `ontology_decisions`（category=`phl_gate`，默认关）；预测账 Replay
   已有；SurpriseRouter 数据面已落（`surpriseProfile` 把结算账分到
   tool/intent，其余四类如实 `unevidenced`，挂在既有预测报告读面）。
-  RSI fitness 与 Learned Trace Predictor 仍未落。**P4 诊断已补（待提交）**：
+  RSI fitness 与 Learned Trace Predictor 仍未落。**P4 诊断已补（299059de7）**：
   `learnedTraceReport` 用 sklearn 逻辑回归在时间切分上比 predictor/Beta
   基线 AUC/Brier，挂进既有 journal replay 读面；只读不接门控，sklearn
   缺席/样本<12 如实 unevidenced；RSI fitness 仍未落。
