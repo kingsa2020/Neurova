@@ -37,8 +37,8 @@ KNOWN_CAPABILITY_CACHE_MODULES = {
     "neurova/llm/model_capability_cache.py",
 }
 
-# 生产路径禁止 import 的离线/探测缓存形态（capability_cache 已退役，防复活；
-# capability_detector 是探测栈在役件，生产接入仍禁）。
+# 生产路径禁止 import 的离线/探测缓存形态（capability_cache 与旧
+# providers/capability_detector 均已退役，保留路径禁入防回树）。
 FORBIDDEN_IN_PRODUCTION = (OFFLINE_CAPABILITY_CACHE, "neurova.llm.providers.capability_detector")
 
 

@@ -14,10 +14,9 @@
   `file_type == "video"` 必然走到 `extract_attachment_text` 返回 None 的分支
   （`attachment_parser.py:9` 规格明写「image / audio / video → 不抽取文本」），于是本轮只留下一句
   「未能解析」提示，模型手里**没有一个视频字节**。
-- 能力档实测：`ModelCapability.VIDEO` 在探知面根本没有条目（`providers/capability_detector.py:79`
-  的 `_probe_prompts` 只有 VISION，probe 的 elif 链亦无 VIDEO 分支）⇒ 按 VIDEO 选模型恒空。
-  故接线形态是**抽帧复用既有 VISION 单通道**（`resolve_vision_capable_model` +
-  `_apply_vision_attachments`），不新造第二条多模态出口。
+- 视频注入形态：对话多模态注入只有 image 切片分支，视频按帧抽取后复用既有
+  vision 单通道（`resolve_vision_capable_model` + `_apply_vision_attachments`），
+  不新造第二条多模态出口。
 
 判据写法：断「视频轮真的产出了 image_url 切片」与「抽不到帧时诚实留痕」，都在真入口上断，
 不 patch 生产装配点本身；抽帧这一 seam 的可注入形态比照既有先例 `_read_attachment_bytes`。

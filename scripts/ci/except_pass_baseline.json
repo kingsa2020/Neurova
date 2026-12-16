@@ -184,7 +184,6 @@
     "neurova/llm/multi_model_client.py": 12,
     "neurova/llm/presets.py": 1,
     "neurova/llm/provider_manager.py": 2,
-    "neurova/llm/providers/capability_detector.py": 1,
     "neurova/llm/providers/error_mapping.py": 1,
     "neurova/llm_client.py": 2,
     "neurova/mcp_ontology_server.py": 1,
@@ -235,5 +234,5 @@
     "neurova/tunnel/remote_deploy.py": 2,
     "neurova/workflow/scripted/engine.py": 1
   },
-  "total": 412
+  "total": 411
 }

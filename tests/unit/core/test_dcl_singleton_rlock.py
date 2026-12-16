@@ -25,8 +25,6 @@ def _assertRLock(lock: object, where: str) -> None:
     "module_path,attr",
     [
         ("neurova.llm.provider_manager", "_provider_manager_lock"),
-        ("neurova.llm.providers.capability_detector", "_detector_lock"),
-        ("neurova.llm.providers.capability_detector", "_cache_lock"),
         ("neurova.llm.providers.multimodal_prober", "_singleton_lock"),
         ("neurova.core.aigc_usage", "_instance_lock"),
         ("neurova.core.usage_history", "_usage_lock"),
