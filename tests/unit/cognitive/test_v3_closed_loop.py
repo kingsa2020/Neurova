@@ -45,10 +45,12 @@ class V3ClosedLoopTest(unittest.TestCase):
 
     def _make_client(self):
         from neurova.api.endpoints import metacognition_api
+        from tests.auth_headers import bearerHeaders
 
         app = FastAPI()
         app.include_router(metacognition_api.router, prefix="/api/v1/metacognition")
-        return TestClient(app)
+        # M-06：元认知端点已挂属主门；本闭环契约用管理员身份走同一端点。
+        return TestClient(app, headers=bearerHeaders("admin-user", role="admin"))
 
     def test_full_loop_event_to_lesson_to_gate_to_injection_to_api(self):
         # 1. 工具事件入台账

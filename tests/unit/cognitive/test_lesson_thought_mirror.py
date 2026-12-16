@@ -146,9 +146,10 @@ class TestLessonThoughtMirror(unittest.TestCase):
         self.engine.reflect(trigger="api")
         app = FastAPI()
         from neurova.api.endpoints import metacognition_api
+        from tests.auth_headers import bearerHeaders
 
         app.include_router(metacognition_api.router, prefix="/api/v1/metacognition")
-        client = TestClient(app)
+        client = TestClient(app, headers=bearerHeaders("admin-user", role="admin"))
         data = client.get(f"/api/v1/metacognition/{AGENT}/metacognition").json()["data"]
         self.assertGreaterEqual(data["total"], 1)
         self.assertTrue(any("web_search" in it["content"] for it in data["items"]))

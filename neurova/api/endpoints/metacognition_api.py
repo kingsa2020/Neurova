@@ -15,7 +15,9 @@ import typing
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
-from neurova.api.auth import get_current_user_or_default
+from neurova.api.agent_access import requireAgentOwner
+from neurova.api.auth import get_current_user
+from neurova.api.deps import require_admin
 
 from neurova.cognitive_layers.meta_cognition_layer.ledger import get_meta_ledger
 from neurova.cognitive_layers.meta_cognition_layer.self_model import get_self_model_engine
@@ -57,9 +59,10 @@ async def get_metacognition_records(
     type: typing.Optional[str] = Query(None, alias="type"),
     page: int = Query(1, ge=1),
     size: int = Query(20, ge=1, le=100),
-    user: dict = Depends(get_current_user_or_default),
+    user: dict = Depends(get_current_user),
 ):
     """获取 Agent 的元认知记录列表（台账读投影；只返回 thought 条目）"""
+    requireAgentOwner(agent_id, user, action="查看元认知记录")
     result = get_meta_ledger(agent_id).list_records(
         agent_id=agent_id, page=page, size=size, record_type=type, kind="thought"
     )
@@ -71,9 +74,10 @@ async def create_metacognition_record(
     agent_id: str,
     body: MetacognitionRecordCreate,
     request: Request,
-    user: dict = Depends(get_current_user_or_default),
+    user: dict = Depends(get_current_user),
 ):
     """创建一条元认知记录（落库持久）"""
+    requireAgentOwner(agent_id, user, action="写入元认知记录")
     rid = get_meta_ledger(agent_id).create_record(
         agent_id=agent_id,
         kind="thought",
@@ -92,9 +96,10 @@ async def create_metacognition_record(
 async def get_metacognition_stats(
     agent_id: str,
     request: Request,
-    user: dict = Depends(get_current_user_or_default),
+    user: dict = Depends(get_current_user),
 ):
     """元认知统计（契约字段：total_entries/by_type/avg_confidence/recent_trend）"""
+    requireAgentOwner(agent_id, user, action="查看元认知统计")
     return {"code": 0, "message": "success", "data": get_meta_ledger(agent_id).record_stats(agent_id)}
 
 
@@ -102,9 +107,10 @@ async def get_metacognition_stats(
 async def get_metacognition_state(
     agent_id: str,
     request: Request,
-    user: dict = Depends(get_current_user_or_default),
+    user: dict = Depends(get_current_user),
 ):
     """认知负荷真状态（B 状态机写穿透的台账快照 + 四因子）"""
+    requireAgentOwner(agent_id, user, action="查看认知负荷状态")
     state = get_meta_ledger(agent_id).latest_state(agent_id)
     if not state:
         state = {
@@ -128,9 +134,10 @@ async def get_metacognition_lessons(
     agent_id: str,
     request: Request,
     limit: int = Query(20, ge=1, le=100),
-    user: dict = Depends(get_current_user_or_default),
+    user: dict = Depends(get_current_user),
 ):
     """结构化洞察列表（kind=lesson，仅活跃期内——与调控门同口径）"""
+    requireAgentOwner(agent_id, user, action="查看元认知洞察")
     result = get_meta_ledger(agent_id).list_records(
         agent_id=agent_id, page=1, size=100, kind="lesson"
     )
@@ -147,9 +154,10 @@ async def get_metacognition_history(
     agent_id: str,
     request: Request,
     limit: int = Query(20, ge=1, le=100),
-    user: dict = Depends(get_current_user_or_default),
+    user: dict = Depends(get_current_user),
 ):
     """反思报告时间线（时间线表数据源）"""
+    requireAgentOwner(agent_id, user, action="查看元认知历史")
     items = get_meta_ledger(agent_id).reflection_history(agent_id, limit=limit)
     return {"code": 0, "message": "success", "data": {"items": items, "total": len(items)}}
 
@@ -159,7 +167,7 @@ async def getPredictionReport(
     agent_id: str,
     head: str = Query("toolOutcome"),
     limit: int = Query(500, ge=1, le=2000),
-    user: dict = Depends(get_current_user_or_default),
+    user: dict = Depends(require_admin()),
 ):
     """PHL-P0 预测账读面（admin，只读）：AUC/Brier/ECE 与样本计数。
 
@@ -210,7 +218,7 @@ async def getPredictionReport(
 async def getJournalPredictionReplay(
     agent_id: str,
     limit: int = Query(500, ge=1, le=2000),
-    user: dict = Depends(get_current_user_or_default),
+    user: dict = Depends(require_admin()),
 ):
     """PHL-P0 真工具账本时序回放（admin，只读）：AUC/Brier/ECE。
 
@@ -247,7 +255,7 @@ async def getJournalPredictionReplay(
 async def getSelfPerfReplay(
     agent_id: str,
     limit: int = Query(500, ge=1, le=2000),
-    user: dict = Depends(get_current_user_or_default),
+    user: dict = Depends(require_admin()),
 ):
     """PHL-P0 selfPerf 真运行账本回放（admin，只读）：AUC/Brier/ECE。
 
@@ -276,8 +284,9 @@ async def getSelfPerfReplay(
 async def trigger_metacognition_reflect(
     agent_id: str,
     request: Request,
-    user: dict = Depends(get_current_user_or_default),
+    user: dict = Depends(get_current_user),
 ):
     """手动触发真反思（SelfModelEngine 五算子，全确定性零 LLM）"""
+    requireAgentOwner(agent_id, user, action="触发元认知反思")
     report = get_self_model_engine(agent_id).reflect(trigger="manual")
     return {"code": 0, "message": "反思完成", "data": report}

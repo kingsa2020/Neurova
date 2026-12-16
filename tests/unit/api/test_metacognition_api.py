@@ -34,12 +34,13 @@ class MetacognitionApiTest(unittest.TestCase):
 
         app = FastAPI()
         app.include_router(metacognition_api.router, prefix="/api/v1/metacognition")
-        self.client = TestClient(app)
+        from tests.auth_headers import bearerHeaders
+
+        # M-06：元认知端点已挂严格登录 + 属主门；契约测试用管理员身份直读台账。
+        self.client = TestClient(app, headers=bearerHeaders("admin-user", role="admin"))
 
         app_mem = FastAPI()
         app_mem.include_router(memory_metacog.router, prefix="/api/v1/memory")
-        from tests.auth_headers import bearerHeaders
-
         self.mem_client = TestClient(app_mem, headers=bearerHeaders(AGENT))
 
         ledger = get_meta_ledger(AGENT)
