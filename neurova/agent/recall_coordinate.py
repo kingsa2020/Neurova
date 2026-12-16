@@ -63,23 +63,30 @@ def _normalizeMode(value: str) -> str:
 def fusionMode(tenantId: str = "", agentId: str = "") -> str:
     """召回融合模式：`off` / `shadow`（只记录）/ `on`（新秩融合，默认）。
 
-    `SCOPES_ENV` 的显式租户/agent 映射优先于进程级 `SHADOW_ENV`；未命中回落。
+    `SCOPES_ENV` 的显式租户/agent 映射优先；未命中时若 S3 金丝雀开启且
+    该作用域风险低 + opt-in，可提升为 `on`；否则回落进程级 `SHADOW_ENV`。
     """
     base = _normalizeMode(os.environ.get(SHADOW_ENV) or "on")
-    scopesRaw = os.environ.get(SCOPES_ENV)
-    if not scopesRaw or not (tenantId or agentId):
-        return base
-    try:
-        scopes = json.loads(scopesRaw)
-    except (TypeError, ValueError):
-        return base
-    if not isinstance(scopes, dict):
-        return base
     tenant = str(tenantId or "").strip()
     agent = str(agentId or "").strip()
-    for key in (f"{tenant}:{agent}", tenant, f"*:{agent}", "*"):
-        if key and key in scopes:
-            return _normalizeMode(str(scopes[key]))
+    scopesRaw = os.environ.get(SCOPES_ENV)
+    if scopesRaw and (tenant or agent):
+        try:
+            scopes = json.loads(scopesRaw)
+        except (TypeError, ValueError):
+            scopes = None
+        if isinstance(scopes, dict):
+            for key in (f"{tenant}:{agent}", tenant, f"*:{agent}", "*"):
+                if key and key in scopes:
+                    return _normalizeMode(str(scopes[key]))
+    if tenant or agent:
+        try:
+            from neurova.agent.recall_canary import canaryEligible, canaryEnabled
+
+            if canaryEnabled() and canaryEligible(tenant, agent).get("eligible"):
+                return "on"
+        except Exception:  # noqa: BLE001 - 金丝雀评估故障回落基础模式
+            pass
     return base
 
 
