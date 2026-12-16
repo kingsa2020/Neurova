@@ -62,7 +62,10 @@ def testFourSuiteHeldoutCoverageMeetsTarget():
 
     report = heldoutCoverage(lambda prompt: prompt, heldoutRatio=0.8, salt="v4")
 
-    assert report["suiteCount"] == 4
+    from neurova.benchmark.suite_eval import suiteWired
+
+    expectedSuites = 4 + (1 if suiteWired("multimodal-v1") else 0)
+    assert report["suiteCount"] == expectedSuites
     assert report["perClassOk"] is True
     assert report["totalOk"] is True
     assert report["targetMet"] is True

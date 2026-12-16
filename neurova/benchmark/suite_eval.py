@@ -546,12 +546,15 @@ def runSuiteSplit(
 def heldoutCoverage(
     answerFn: Callable[[str], str],
     *,
-    suiteIds: Sequence[str] = (
-        "reasoning-v1", "coding-v1", "memory-v1", "creative-v1"),
+    suiteIds: Optional[Sequence[str]] = None,
     heldoutRatio: float = 0.8,
     salt: str = "v4",
 ) -> Dict[str, Any]:
-    """四套 held-out 汇合读数：逐套尺寸 + 合计是否达 ≥20/类、≥100 总。"""
+    """held-out 汇合读数：四套 + 可用时 multimodal-v1；≥20/类、≥100 总。"""
+    if suiteIds is None:
+        suiteIds = ["reasoning-v1", "coding-v1", "memory-v1", "creative-v1"]
+        if suiteWired("multimodal-v1"):
+            suiteIds.append("multimodal-v1")
     suites = {
         suiteId: runSuiteSplit(
             suiteId, answerFn, heldoutRatio=heldoutRatio, salt=salt)

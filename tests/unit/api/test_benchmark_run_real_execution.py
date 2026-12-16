@@ -192,7 +192,8 @@ def testSuitesExposeWiredStatus():
     assert byId["reasoning-v1"]["executable_tasks"] == len(getSuiteTasks("reasoning-v1"))
     if multimodalExecutorAvailable():
         assert byId["multimodal-v1"]["wired"] is True
-        assert byId["multimodal-v1"]["executable_tasks"] == 20
+        assert byId["multimodal-v1"]["executable_tasks"] == len(getSuiteTasks("multimodal-v1"))
+        assert byId["multimodal-v1"]["executable_tasks"] >= 20
     else:
         assert byId["multimodal-v1"]["wired"] is False
         assert byId["multimodal-v1"]["executable_tasks"] == 0
@@ -217,7 +218,7 @@ def testMultimodalSuiteExecutesThroughOcrExecutor(monkeypatch):
     run = _waitForRun(client, resp.json()["data"]["run_id"])
     assert run["simulated"] is False
     assert run["status"] == "completed"
-    assert run["tasks_total"] == 20
+    assert run["tasks_total"] >= 20
     assert run["score"] == 1.0
 
 

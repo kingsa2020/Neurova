@@ -41,6 +41,17 @@ IMAGE_FIXTURES: Tuple[Tuple[str, str], ...] = (
     ("mm18", "PIANO-845"),
     ("mm19", "TRAIN-206"),
     ("mm20", "HARBOR-731"),
+    ("mm21", "BREAD-519"),
+    ("mm22", "CHAIR-284"),
+    ("mm23", "TABLE-637"),
+    ("mm24", "WATER-402"),
+    ("mm25", "FLAME-916"),
+    ("mm26", "PEARL-350"),
+    ("mm27", "ROBIN-728"),
+    ("mm28", "SWIFT-149"),
+    ("mm29", "VAPOR-506"),
+    ("mm30", "WHEAT-873"),
+    ("mm31", "YACHT-294"),
 )
 
 _FIXTURE_TEXT: Dict[str, str] = dict(IMAGE_FIXTURES)

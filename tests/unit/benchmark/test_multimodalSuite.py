@@ -17,9 +17,9 @@ from neurova.benchmark.suite_eval import exactAnswer, getSuiteTasks, suiteWired
 def testMultimodalFixturesAndPromptsDoNotLeakGold():
     specs = multimodalTaskSpecs()
 
-    assert len(specs) == 20
-    assert len({spec["taskId"] for spec in specs}) == 20
-    assert len({spec["prompt"] for spec in specs}) == 20
+    assert len(specs) == 31
+    assert len({spec["taskId"] for spec in specs}) == 31
+    assert len({spec["prompt"] for spec in specs}) == 31
     for spec in specs:
         assert spec["gold"]
         assert spec["gold"] not in spec["prompt"]
@@ -64,7 +64,7 @@ def testMultimodalBankRegistersOnlyWhenExecutorAvailable(monkeypatch):
             multimodal_eval, "multimodalExecutorAvailable", lambda: True
         )
         tasks = getSuiteTasks("multimodal-v1")
-        assert len(tasks) == 20
+        assert len(tasks) == 31
         assert suiteWired("multimodal-v1") is True
         assert all(task.check("")[0] is False for task in tasks)
     finally:
