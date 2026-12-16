@@ -116,11 +116,11 @@ XIANYU_KEY_NAMES: Dict[str, List[str]] = {
 
 
 _CORE_SPECS: Tuple[EnvSpec, ...] = (
-    EnvSpec("NEUROVA_HOST", "str", "0.0.0.0", "服务器配置", "后端监听地址", consumers=("api.app",)),
+    EnvSpec("NEUROVA_HOST", "str", "127.0.0.1", "服务器配置", "后端监听地址", consumers=("api.app",)),
     EnvSpec("NEUROVA_PORT", "int", "9527", "服务器配置", "后端监听端口", consumers=("api.app",)),
     EnvSpec("NEUROVA_DEBUG", "bool", "false", "服务器配置", "开发调试开关", consumers=("api.app", "api.auth")),
     EnvSpec("NEUROVA_JWT_SECRET", "str", "", "安全配置", "JWT 签名密钥；生产必须注入强随机值", sensitive=True, consumers=("api.auth",)),
-    EnvSpec("NEUROVA_ENV", "str", "development", "安全配置", "运行环境标识", consumers=("api.auth",)),
+    EnvSpec("NEUROVA_ENV", "str", "production", "安全配置", "运行环境标识", consumers=("api.auth",)),
     EnvSpec("NEUROVA_MASTER_RECOVERY_PASSWORD", "str", "", "安全配置", "最高权重恢复口令；未注入时恢复端点禁用", sensitive=True, consumers=("api.endpoints.auth",)),
     EnvSpec("OPENAI_API_KEY", "str", "", "LLM 配置", "OpenAI 兼容服务密钥", sensitive=True, dynamic=True, consumers=("provider templates", "remote whisper")),
     EnvSpec("ANTHROPIC_API_KEY", "str", "", "LLM 配置", "Anthropic 服务密钥", sensitive=True, dynamic=True, consumers=("provider templates",)),
@@ -153,7 +153,7 @@ _CORE_SPECS: Tuple[EnvSpec, ...] = (
     EnvSpec("NEUROVA_CAMOFOX_TRACE_TTL_HOURS", "int", "24", "浏览器", "camofox trace 保留小时数", consumers=("computer_use.camofox_supervisor",)),
     EnvSpec("NEUROVA_LLM_MOCK", "bool", "false", "运行开关", "无网络 CI/演示 mock 开关", consumers=("llm.multi_model_client",)),
     EnvSpec("NEUROVA_POSTCHAT_BACKGROUND", "bool", "true", "运行开关", "对话后处理后台化", consumers=("post_chat_pipeline",)),
-    EnvSpec("NEUROVA_METRICS_ACCESS", "str", "public", "可观测性", "指标访问策略：public/local/token", consumers=("api.metrics_access",)),
+    EnvSpec("NEUROVA_METRICS_ACCESS", "str", "local", "可观测性", "指标访问策略：public/local/token", consumers=("api.metrics_access",)),
     EnvSpec("NEUROVA_METRICS_TOKEN", "str", "", "可观测性", "指标 Bearer Token", sensitive=True, consumers=("api.metrics_access",)),
 )
 

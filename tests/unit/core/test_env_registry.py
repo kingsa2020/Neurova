@@ -95,3 +95,27 @@ def testGeneratorCheckModeReportsDrift(tmp_path):
     )
     assert result.returncode == 1
     assert registry.ENV_SPECS
+
+
+def testCoreSecurityDefaultsMatchCodeReadPoints(monkeypatch):
+    """A01-01：注册表默认必须等于生产代码读点缺省，不得把安全默认反转。"""
+    registry = _registry()
+    defaults = {spec.key: spec.default for spec in registry.ENV_SPECS}
+
+    assert defaults["NEUROVA_HOST"] == "127.0.0.1", (
+        f".env.example 默认绑定 {defaults['NEUROVA_HOST']!r} 反转了 start_server 的回环默认"
+    )
+    start_server = (ROOT / "start_server.py").read_text(encoding="utf-8")
+    assert 'os.environ.get("NEUROVA_HOST", "127.0.0.1")' in start_server
+
+    monkeypatch.delenv("NEUROVA_METRICS_ACCESS", raising=False)
+    from neurova.api.metrics_access import get_metrics_access_mode
+
+    assert defaults["NEUROVA_METRICS_ACCESS"] == get_metrics_access_mode() == "local"
+
+    monkeypatch.delenv("NEUROVA_ENV", raising=False)
+    monkeypatch.delenv("NEUROVA_DEBUG", raising=False)
+    from neurova.api import auth as auth_module
+
+    assert auth_module._is_production() is True
+    assert defaults["NEUROVA_ENV"] == "production"
