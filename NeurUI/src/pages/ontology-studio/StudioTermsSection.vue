@@ -229,6 +229,49 @@
           </div>
           <p class="field-hint">{{ t('ontology.termFunctionalNote') }}</p>
 
+          <div v-if="editingId" class="term-derived" data-testid="term-derived">
+            <h5 class="derived-title">{{ t('ontology.termDerivedTitle') }}</h5>
+            <div v-if="derivedLoading" class="derived-loading mono" data-testid="term-derived-loading">…</div>
+            <div v-else-if="derivedError" class="inline-error" data-testid="term-derived-error">{{ derivedError }}</div>
+            <template v-else-if="derived">
+              <div class="derived-row" data-testid="derived-ancestors">
+                <span class="derived-label">{{ t('ontology.termDerivedAncestors') }}:</span>
+                <a-tag v-for="item in derived.ancestors" :key="`anc-${item}`">{{ item }}</a-tag>
+                <span v-if="!derived.ancestors.length" class="mono">-</span>
+              </div>
+              <div class="derived-row" data-testid="derived-descendants">
+                <span class="derived-label">{{ t('ontology.termDerivedDescendants') }}:</span>
+                <a-tag v-for="item in derived.descendants" :key="`desc-${item}`">{{ item }}</a-tag>
+                <span v-if="!derived.descendants.length" class="mono">-</span>
+              </div>
+              <div class="derived-row" data-testid="derived-domain">
+                <span class="derived-label">{{ t('ontology.termDomain') }}:</span>
+                <a-tag v-for="item in derived.domain_terms" :key="`dom-${item}`">{{ item }}</a-tag>
+                <span v-if="!derived.domain_terms.length" class="mono">-</span>
+              </div>
+              <div class="derived-row" data-testid="derived-range">
+                <span class="derived-label">{{ t('ontology.termRange') }}:</span>
+                <a-tag v-for="item in derived.range_terms" :key="`rng-${item}`">{{ item }}</a-tag>
+                <span v-if="!derived.range_terms.length" class="mono">-</span>
+              </div>
+              <div v-if="derived.disjoint_with.length" class="derived-row" data-testid="derived-disjoint">
+                <span class="derived-label">{{ t('ontology.termDisjoint') }}:</span>
+                <a-tag v-for="item in derived.disjoint_with" :key="`dis-${item}`">{{ item }}</a-tag>
+              </div>
+              <div v-if="derived.inverse_of" class="derived-row" data-testid="derived-inverse">
+                <span class="derived-label">{{ t('ontology.inverseOf') }}:</span>
+                <a-tag>{{ derived.inverse_of }}</a-tag>
+              </div>
+              <div v-if="derived.symmetric || derived.transitive" class="derived-row">
+                <a-tag v-if="derived.symmetric">{{ t('ontology.symmetricTag') }}</a-tag>
+                <a-tag v-if="derived.transitive">{{ t('ontology.transitiveTag') }}</a-tag>
+              </div>
+              <div v-if="derived.truncated" class="derived-truncated" data-testid="derived-truncated">
+                {{ t('ontology.termDerivedTruncated') }}
+              </div>
+            </template>
+          </div>
+
           <div class="editor-actions">
             <GlassButton size="sm" :loading="saving" data-testid="term-save" @click="saveTerm">
               {{ t('common.confirm') }}
@@ -252,11 +295,12 @@ import GlassButton from '@/components/GlassButton.vue'
 import {
   createOntologyTerm,
   deleteOntologyTerm,
+  getOntologyTermDerived,
   listOntologyNamespaces,
   listOntologyTerms,
   updateOntologyTerm,
 } from '@/api/modules/ontology'
-import type { OntologyTerm, OntologyTermWrite } from '@/types/ontology'
+import type { OntologyTerm, OntologyTermDerived, OntologyTermWrite } from '@/types/ontology'
 import { impactCount, ontologyErrorDetail, splitList } from '@/utils/ontologyFormat'
 
 const props = defineProps<{ isAdmin: boolean }>()
@@ -271,6 +315,9 @@ const terms = ref<OntologyTerm[]>([])
 const editorVisible = ref(false)
 const editingId = ref('')
 const selectedId = ref('')
+const derived = ref<OntologyTermDerived | null>(null)
+const derivedLoading = ref(false)
+const derivedError = ref('')
 
 interface TermForm {
   term_id: string
@@ -428,7 +475,24 @@ async function loadTerms() {
 function openCreate() {
   Object.assign(form, emptyForm())
   editingId.value = ''
+  derived.value = null
+  derivedError.value = ''
   editorVisible.value = true
+}
+
+async function loadDerived(termId: string) {
+  derived.value = null
+  derivedError.value = ''
+  derivedLoading.value = true
+  try {
+    const res = await getOntologyTermDerived(termId)
+    derived.value = res.data ?? null
+  } catch (error) {
+    const { message: reject } = ontologyErrorDetail(error)
+    derivedError.value = reject || t('ontology.termsLoadFailed')
+  } finally {
+    derivedLoading.value = false
+  }
 }
 
 function openEdit(term: OntologyTerm) {
@@ -460,11 +524,14 @@ function openEdit(term: OntologyTerm) {
   form.deprecated = !!term.deprecated
   editingId.value = term.term_id
   editorVisible.value = true
+  void loadDerived(term.term_id)
 }
 
 function closeEditor() {
   editorVisible.value = false
   editingId.value = ''
+  derived.value = null
+  derivedError.value = ''
 }
 
 function buildPayload(): OntologyTermWrite {
@@ -675,6 +742,32 @@ defineExpose({ loadTerms })
   display: flex;
   gap: 8px;
   margin-top: 12px;
+}
+.term-derived {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--nr-border, rgba(128, 128, 128, 0.25));
+  border-radius: 8px;
+}
+.derived-title {
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+.derived-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+.derived-label {
+  font-size: 12px;
+  color: var(--nr-text-secondary, inherit);
+}
+.derived-truncated,
+.inline-error {
+  color: var(--nr-error, #ef4444);
+  font-size: 12px;
 }
 .list-pagination {
   margin-top: 10px;

@@ -18,6 +18,29 @@
       <div v-if="sparqlResult" class="mono" data-testid="sparql-result">
         {{ t('ontology.sparqlRows', { count: sparqlResult.row_count }) }}
       </div>
+      <div
+        v-if="sparqlResult?.diagnostics?.findings?.length"
+        class="sparql-diagnostics"
+        data-testid="sparql-diagnostics"
+      >
+        <h5 class="result-subtitle">{{ t('ontology.sparqlDiagnosticsTitle') }}</h5>
+        <ul class="diagnostics-list">
+          <li
+            v-for="(finding, index) in sparqlResult.diagnostics.findings"
+            :key="`${finding.code}-${finding.term}-${index}`"
+            class="diagnostic-row mono"
+            :data-testid="`sparql-diagnostic-${index}`"
+          >
+            <a-tag :color="finding.level === 'error' ? 'red' : 'orange'">{{ finding.level }}</a-tag>
+            <span class="diagnostic-term">{{ finding.term }}</span>
+            <span class="diagnostic-code">{{ finding.code }}</span>
+            <span class="diagnostic-message">{{ finding.message }}</span>
+            <span v-if="finding.suggestions?.length" class="diagnostic-suggestions">
+              → {{ finding.suggestions.map((item) => item.term_id).join(', ') }}
+            </span>
+          </li>
+        </ul>
+      </div>
     </div>
     <h4 class="section-title">{{ t('ontology.abduceTitle') }}</h4>
     <div class="sparql-panel" data-testid="abduce-panel">
@@ -211,6 +234,7 @@ import type {
   ExplainFactResponse,
   OntologyProofStep,
   OntologySchemaData,
+  OntologySparqlResult,
   PrototypeCandidate,
   ProveGoalResponse,
 } from '@/types/ontology'
@@ -292,7 +316,7 @@ const evalStrategy = ref('full_replay')
 // W9：SPARQL 只读查询＋溯因解释树（501 not_supported 显式横幅）
 const sparqlQuery = ref('')
 const sparqlError = ref('')
-const sparqlResult = ref<{ row_count: number; rows: Array<Record<string, unknown>> } | null>(null)
+const sparqlResult = ref<OntologySparqlResult | null>(null)
 const abduceForm = ref({ subject: '', predicate: '', object: '' })
 const abduceResult = ref<{ satisfied: boolean; missing: Array<unknown> } | null>(null)
 

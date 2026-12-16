@@ -128,6 +128,53 @@ export interface OntologyTermWrite {
   basis?: string
 }
 
+/** AK-2 术语派生属性只读视图（GET /ontology/terms/{id}/derived）。 */
+export interface OntologyTermDerived {
+  term_id: string
+  kind: string
+  label: string
+  ancestors: string[]
+  descendants: string[]
+  children: string[]
+  truncated: boolean
+  domain_terms: string[]
+  range_terms: string[]
+  disjoint_with: string[]
+  inverse_of: string
+  symmetric: boolean
+  transitive: boolean
+}
+
+/** AK-1 SPARQL 诊断（POST /ontology/sparql 的 data.diagnostics）。 */
+export interface OntologySparqlFindingSuggestion {
+  term_id: string
+  label?: string
+  score?: number
+}
+
+export interface OntologySparqlFinding {
+  level: 'warning' | 'error' | string
+  code: string
+  term: string
+  iri?: string
+  message: string
+  suggestions?: OntologySparqlFindingSuggestion[]
+}
+
+export interface OntologySparqlDiagnostics {
+  findings: OntologySparqlFinding[]
+  healthy: boolean
+  truncated?: boolean
+}
+
+export interface OntologySparqlResult {
+  variables?: string[]
+  rows?: Array<Record<string, unknown>>
+  row_count: number
+  truncated?: boolean
+  diagnostics?: OntologySparqlDiagnostics
+}
+
 // ---------------------------------------------------------------------------
 // 规则与 schema
 // ---------------------------------------------------------------------------

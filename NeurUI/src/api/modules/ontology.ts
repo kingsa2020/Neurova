@@ -43,7 +43,9 @@ import type {
   OntologyShape,
   OntologyStateMachineRow,
   OntologyShapeWrite,
+  OntologySparqlResult,
   OntologyTerm,
+  OntologyTermDerived,
   OntologyTermWrite,
   OntologyValidateResponse,
   OssieImportResult,
@@ -587,8 +589,14 @@ export function listChunkStrategies() {
 }
 
 export function runOntologySparql(query: string) {
-  return api.post<ApiResponse<Record<string, unknown>>>(
+  return api.post<ApiResponse<OntologySparqlResult>>(
     '/knowledge/ontology/sparql', { query })
+}
+
+/** AK-2 术语派生属性只读视图（祖先/子孙/域值域/关系特征）。 */
+export function getOntologyTermDerived(termId: string) {
+  return api.get<ApiResponse<OntologyTermDerived>>(
+    `${BASE}/ontology/terms/${encodeURIComponent(termId)}/derived`)
 }
 
 export function runOntologyAbduce(body: {
