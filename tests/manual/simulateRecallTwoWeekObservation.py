@@ -42,10 +42,11 @@ def main() -> int:
         inserted += 1
     gate = observationGateFromLedger(path)
     print("path=%s inserted=%s gate=%s" % (path, inserted, gate))
-    assert gate["eligible"] is True
+    assert gate["eligible"] is False
     assert gate["observedDays"] == 14
     assert gate["simulatedCount"] >= 3
-    print("PASS: M1 模拟两周观察（15 批/14 天，simulated）")
+    assert "simulated" in gate["basis"].lower()
+    print("PASS: M1 模拟两周观察（15 批/14 天，simulated；不能通过生产门禁）")
     return 0
 
 

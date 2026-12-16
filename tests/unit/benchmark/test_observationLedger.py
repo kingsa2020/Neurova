@@ -19,9 +19,10 @@ def testInjectTwoWeekWindowWritesThreeBatches(tmp_path):
     assert len(records) == 3
     assert len(loadObservations(path)) == 3
     gate = observationGateFromLedger(path)
-    assert gate["eligible"] is True
+    assert gate["eligible"] is False
     assert gate["observedDays"] == 14
     assert gate["simulatedCount"] == 3
+    assert "simulated" in gate["basis"].lower()
 
 
 def testInjectionIsIdempotentByBatchId(tmp_path):

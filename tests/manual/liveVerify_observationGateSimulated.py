@@ -27,17 +27,18 @@ SIMULATED = [
 def main() -> int:
     gate = evaluateObservationGate(SIMULATED)
     print(f"simulatedGate={gate}")
-    assert gate["eligible"] is True
+    assert gate["eligible"] is False
     assert gate["batches"] == 3
     assert gate["observedDays"] == 14
     assert gate["simulated"] is True and gate["simulatedCount"] == 3
+    assert "simulated" in gate["basis"].lower()
 
     sameDay = [dict(item, observedAt="2026-12-14T00:00:00+00:00") for item in SIMULATED]
     blocked = evaluateObservationGate(sameDay)
     print(f"sameDayGate={blocked}")
     assert blocked["eligible"] is False
     assert blocked["observedDays"] == 0
-    print("PASS: M1 观察期门禁模拟（3 批×14 天通过；同日三批被挡；日期为模拟，未翻默认）")
+    print("PASS: M1 观察期门禁模拟（模拟三批×14 天被挡，不构成生产观察期；同日三批被挡）")
     return 0
 
 

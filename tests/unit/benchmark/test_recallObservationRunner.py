@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""M1 replay 观察 runner：三个逻辑日期自动跑批次、写台账、过门禁。"""
+"""M1 replay 观察 runner：三个逻辑日期自动跑批次、写台账，simulated 不能过生产门禁。"""
 from __future__ import annotations
 
 from neurova.benchmark.recall_observation_runner import runReplayObservationSpan
@@ -9,7 +9,7 @@ def _provider(_date):
     return {"hit5": 0.80, "mrr": 0.6789, "trapDelta": 0}
 
 
-def testReplaySpanWritesThreeBatchesAndPassesGate(tmp_path):
+def testReplaySpanWritesThreeSimulatedBatchesAndGateRejects(tmp_path):
     path = tmp_path / "replay.jsonl"
 
     result = runReplayObservationSpan(
@@ -23,9 +23,10 @@ def testReplaySpanWritesThreeBatchesAndPassesGate(tmp_path):
     )
 
     assert len(result["records"]) == 3
-    assert result["gate"]["eligible"] is True
+    assert result["gate"]["eligible"] is False
     assert result["gate"]["observedDays"] == 14
     assert result["gate"]["simulatedCount"] == 3
+    assert "simulated" in result["gate"]["basis"].lower()
 
 
 def testReplaySpanSameDayIsBlocked(tmp_path):
@@ -57,4 +58,5 @@ def testReplaySpanIsIdempotentByDate(tmp_path):
     second = runReplayObservationSpan(path, dates=dates, provider=_provider)
 
     assert second["records"] == []
-    assert second["gate"]["eligible"] is True
+    assert second["gate"]["eligible"] is False
+    assert second["gate"]["simulatedCount"] == 3

@@ -41,12 +41,26 @@ def testMetricRegressionBlocksEligibility():
     assert "MRR" in gate["basis"]
 
 
-def testSimulatedRecordsAreReportedButStillEvaluated():
+def testSimulatedRecordsCannotSatisfyProductionObservationGate():
     records = [_record(1, simulated=True), _record(8, simulated=True),
                _record(15, simulated=True)]
 
     gate = evaluateObservationGate(records)
 
-    assert gate["eligible"] is True
+    assert gate["eligible"] is False
+    assert gate["simulatedCount"] == 3
+    assert "simulated" in gate["basis"].lower()
+
+
+def testSimulatedRecordsAreReportedButNotEligible():
+    records = [_record(1, simulated=True), _record(8, simulated=True),
+               _record(15, simulated=True)]
+
+    gate = evaluateObservationGate(records)
+
+    assert gate["eligible"] is False
+    assert gate["batches"] == 3
+    assert gate["observedDays"] == 14
     assert gate["simulatedCount"] == 3
     assert gate["simulated"] is True
+    assert "simulated" in gate["basis"].lower()

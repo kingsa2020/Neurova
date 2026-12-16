@@ -2,7 +2,8 @@
 """M1 观察期门禁：3 批 / ≥14 天 + A/B 指标不退化。
 
 只做门禁判定，不自动翻默认、不退役。`simulated` 记录会被如实计数并标注——
-开发环境可用回溯日期填充 fixture，但不得当成生产观察期。
+开发环境可用回溯日期填充 fixture，但模拟记录本身阻断 `eligible`，
+不得当成生产观察期。
 """
 from __future__ import annotations
 
@@ -48,6 +49,10 @@ def evaluateObservationGate(
     hit5 = min(float(row.get("hit5") or 0.0) for row in rows)
     trap = max(int(row.get("trapDelta") or 0) for row in rows)
     reasons: List[str] = []
+    if simulatedCount:
+        reasons.append(
+            "含 %s 条 simulated 记录（模拟不构成真实观察期）" % simulatedCount
+        )
     if batches < MIN_BATCHES:
         reasons.append("批次数 %s < %s" % (batches, MIN_BATCHES))
     if observedDays < MIN_OBSERVED_DAYS:

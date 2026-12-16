@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""M1 逻辑两周自动观察：三个 replay 日期跑批次、写台账、过门禁。
+"""M1 逻辑两周自动观察：三个 replay 日期跑批次、写台账，simulated 不能过生产门禁。
 
 日期是逻辑填充（simulated/replay），不等待真实时间、不需要人工；
 不翻默认、不退役 S7。
@@ -32,10 +32,11 @@ def main() -> int:
     result = runReplayObservationSpan(path, dates=DATES, provider=_provider)
     print(f"inserted={len(result['records'])} path={path}")
     print(f"gate={result['gate']}")
-    assert result["gate"]["eligible"] is True
+    assert result["gate"]["eligible"] is False
     assert result["gate"]["observedDays"] == 14
     assert result["gate"]["simulatedCount"] >= 3
-    print("PASS: M1 逻辑两周自动观察（replay 3 批×14 天；未翻默认/S7）")
+    assert "simulated" in result["gate"]["basis"].lower()
+    print("PASS: M1 逻辑两周自动观察（replay 3 批×14 天；simulated 不能过生产门禁；未翻默认/S7）")
     return 0
 
 
