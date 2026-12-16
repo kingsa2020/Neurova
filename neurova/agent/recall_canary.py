@@ -17,6 +17,10 @@ import threading
 from collections import deque
 from typing import Any, Deque, Dict, Iterable, Set, Tuple
 
+from neurova.core.logger import get_logger
+
+logger = get_logger(__name__)
+
 CANARY_ENV = "NEUROVA_RECALL_FUSION_V2_CANARY"
 OPT_IN_ENV = "NEUROVA_RECALL_CANARY_OPT_IN"
 BASELINE_ENV = "NEUROVA_RECALL_CANARY_BASELINE_SUCCESS"
@@ -60,7 +64,11 @@ def _loadStopsLocked() -> None:
     try:
         with open(_stopsFile(), "r", encoding="utf-8") as handle:
             raw = json.loads(handle.read())
-    except (OSError, ValueError):
+    except FileNotFoundError:
+        logger.debug("recall canary 停机表尚未创建，按空表处理")
+        return
+    except (OSError, ValueError) as exc:
+        logger.warning("读取 recall canary 停机表失败，按空表处理: %s", exc)
         return
     if not isinstance(raw, dict):
         return
@@ -85,8 +93,8 @@ def _persistStopsLocked() -> None:
             json.dumps(payload, ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
-    except OSError:
-        pass
+    except OSError as exc:
+        logger.warning("持久化 recall canary 停机表失败: %s", exc)
 
 
 def resetCanaryGuard() -> None:
@@ -100,8 +108,8 @@ def resetCanaryGuard() -> None:
             path = _stopsFile()
             if path.exists():
                 path.unlink()
-        except OSError:
-            pass
+        except OSError as exc:
+            logger.debug("清理 recall canary 停机表失败: %s", exc)
 
 
 def _baselineSuccessRate() -> float:

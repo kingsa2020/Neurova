@@ -88,8 +88,8 @@ async def runConsoleWs(websocket, client_id: str, token: str = ""):
                 await websocket.send_json({"type": "chat_reply", "content": reply})
             else:
                 await websocket.send_json({"type": "ack", "data": data})
-    except WebSocketDisconnect:
-        pass
+    except WebSocketDisconnect as exc:
+        logger.debug("console WS 连接断开 %s: %s", conn_id, exc)
     finally:
         consoleModule._manager.disconnect(conn_id)
 

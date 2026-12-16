@@ -73,6 +73,9 @@ EXPECTED_CORE_COMMANDS = {
     "static-gate": [
         "python scripts/ci_static_gate.py --skip-import",
         "python -m ruff check neurova tests --no-cache",
+        # M-02：吞异常双棘轮（pass / return None）双侧同跑，门禁红即可拦合并。
+        "python scripts/ci/except_pass_ratchet.py",
+        "python scripts/ci/except_return_none_ratchet.py",
     ],
     "deploy-config": ["python scripts/ci/deploy_config_consistency_check.py"],
     # P1-7：架构门双侧同命令（strict-ratchet = 基线只降不升的棘轮口径）。

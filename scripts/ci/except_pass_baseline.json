@@ -14,7 +14,6 @@
     "neurova/agent/loops/base.py": 1,
     "neurova/agent/loops/openai_loop.py": 1,
     "neurova/agent/mail_outbox.py": 1,
-    "neurova/agent/memory_retrieval_chain.py": 4,
     "neurova/agent/neuacp/acp_client.py": 6,
     "neurova/agent/neuacp/acp_executor.py": 7,
     "neurova/agent/neuacp/plugin_executor.py": 4,
@@ -35,7 +34,7 @@
     "neurova/aigc_studio/services.py": 2,
     "neurova/aigc_studio/store.py": 1,
     "neurova/aigc_studio/video_reconcile.py": 1,
-    "neurova/api/app.py": 2,
+    "neurova/api/app.py": 1,
     "neurova/api/auth.py": 4,
     "neurova/api/endpoints/agent.py": 2,
     "neurova/api/endpoints/agent_checkpoints_api.py": 1,
@@ -50,7 +49,6 @@
     "neurova/api/endpoints/channel_sharing.py": 1,
     "neurova/api/endpoints/chat.py": 2,
     "neurova/api/endpoints/computer.py": 2,
-    "neurova/api/endpoints/console.py": 11,
     "neurova/api/endpoints/console_runs.py": 1,
     "neurova/api/endpoints/experience_knowledge_api.py": 1,
     "neurova/api/endpoints/external_agents_api.py": 6,
@@ -60,7 +58,7 @@
     "neurova/api/endpoints/knowledge_ingestion.py": 1,
     "neurova/api/endpoints/marketplace.py": 2,
     "neurova/api/endpoints/media.py": 4,
-    "neurova/api/endpoints/mobile_pairing.py": 10,
+    "neurova/api/endpoints/mobile_pairing.py": 1,
     "neurova/api/endpoints/neurflow_triggers.py": 1,
     "neurova/api/endpoints/session_sync.py": 1,
     "neurova/api/endpoints/skill_version_api.py": 1,
@@ -100,7 +98,6 @@
     "neurova/collaboration/neurflow/external_clients/pdd.py": 2,
     "neurova/collaboration/neurflow/external_clients/taobao.py": 2,
     "neurova/collaboration/neurflow/external_clients/tiktok.py": 3,
-    "neurova/collaboration/neurflow/llm_bridge.py": 1,
     "neurova/collaboration/neurflow/workflow_repair.py": 2,
     "neurova/collaboration/seen_cursor.py": 1,
     "neurova/collaboration/triage_feedback.py": 1,
@@ -239,5 +236,5 @@
     "neurova/tunnel/remote_deploy.py": 2,
     "neurova/workflow/scripted/engine.py": 1
   },
-  "total": 439
+  "total": 413
 }

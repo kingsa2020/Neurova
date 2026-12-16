@@ -292,7 +292,8 @@ class KnowledgeConflictJudge:
             else:
                 try:
                     trust = float(trustValue)
-                except (TypeError, ValueError):
+                except (TypeError, ValueError) as exc:
+                    logger.debug("源画像 trust 非法，无法恢复该成员画像: %r (%s)", trustValue, exc)
                     return None
             profiles[str(member.get("fact_id") or "")] = SourceProfile(
                 sourceType=sourceType,

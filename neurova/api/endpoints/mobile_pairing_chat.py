@@ -159,8 +159,8 @@ async def _handle_chat_send(ws, data: dict, user_id: str, register=None):
         # 管线在事件循环线程内同步回调；put_nowait 不阻塞主流程
         try:
             stream_queue.put_nowait((kind, data))
-        except Exception:  # noqa: BLE001 - 队列异常不拖垮聊天
-            pass
+        except Exception as exc:  # noqa: BLE001 - 队列异常不拖垮聊天
+            logger.debug("mobile chat 事件入队失败（不拖垮聊天）: %s", exc)
 
     async def _admissionWait(attempt: int, waitSeconds: float, reason: str) -> None:
         await ledger.heartbeat(force=True)
@@ -341,8 +341,8 @@ async def _handle_chat_send(ws, data: dict, user_id: str, register=None):
                                                  "completion_tokens": int(lastUsage.get("completion_tokens", 0)),
                                                  "total_tokens": int(lastUsage.get("total_tokens", 0)),
                                                  "estimated": bool(lastUsage.get("estimated", False))}})
-            except Exception:  # noqa: BLE001 — 用量事件失败不影响本轮（console 同口径）
-                pass
+            except Exception as exc:  # noqa: BLE001 — 用量事件失败不影响本轮（console 同口径）
+                logger.debug("mobile usage 事件发射失败（不影响本轮）: %s", exc)
             await ws.send_json({"type": "chat:done", "session_id": session_id,
                                 "message_id": f"msg-{uuid.uuid4().hex[:8]}"})
             mobileModule._appendTurnTimeline(agent_id, session_id, {"type": "done"})
@@ -386,13 +386,15 @@ async def _run_chat_stream(ws, data: dict, user_id: str):
                 task.cancel()
         try:
             await ws.send_json({"type": "chat:cancelled", "session_id": sid})
-        except Exception:
-            pass  # 连接已断，通知失败不影响收尸
+        except Exception as exc:
+            logger.debug("mobile 通知取消失败（连接已断，不影响收尸）: %s", exc)
         for task in workers:
             try:
                 await task
-            except BaseException:  # noqa: BLE001 - 收尸不外泄（含 CancelledError）
-                pass
+            except asyncio.CancelledError:
+                logger.debug("mobile 收尸子任务已取消")
+            except Exception as exc:  # noqa: BLE001 - 收尸不外泄（不影响主取消传播）
+                logger.debug("mobile 收尸子任务异常（不收尸外泄）: %s", exc)
         raise
 
 
@@ -422,8 +424,8 @@ async def _sendToolResultDerivedEvents(ws, payload: dict, session_id: str,
             await ws.send_json({"type": "chat:plan_update", "session_id": session_id,
                                 "data": planPayload})
             mobileModule._appendTurnTimeline(agent_id, session_id, {"type": "plan_update", "data": planPayload})
-    except Exception:  # noqa: BLE001 — 派生增强失败不影响本体
-        pass
+    except Exception as exc:  # noqa: BLE001 — 派生增强失败不影响本体
+        logger.debug("mobile plan_update 派生事件失败（不影响本体）: %s", exc)
     try:
         # 与上一块共用同一惰性导入：console 不可用时两块一起降级，不复制第二次导入
         approvalPayload = _extract_approval_payload(contentText, {"tool_name": name})
@@ -432,8 +434,8 @@ async def _sendToolResultDerivedEvents(ws, payload: dict, session_id: str,
                                 "data": approvalPayload})
             mobileModule._appendTurnTimeline(agent_id, session_id,
                                 {"type": "approval_required", "data": approvalPayload})
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("mobile approval_required 派生事件失败（不影响本体）: %s", exc)
     try:
         from neurova.api.endpoints.artifacts_api import extract_tool_artifacts
 
@@ -445,8 +447,8 @@ async def _sendToolResultDerivedEvents(ws, payload: dict, session_id: str,
                                 "data": artifactPayload})
             mobileModule._appendTurnTimeline(agent_id, session_id,
                                 {"type": "artifact", "data": artifactPayload})
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("mobile artifact 派生事件失败（不影响本体）: %s", exc)
 
 
 async def _handle_chat_cancel(ws, data: dict):

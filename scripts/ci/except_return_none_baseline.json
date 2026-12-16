@@ -25,7 +25,6 @@
     "neurova/api/endpoints/knowledge_nl2sql.py": 2,
     "neurova/api/endpoints/knowledge_schema_suggester.py": 2,
     "neurova/api/endpoints/mcp_server_api.py": 1,
-    "neurova/api/endpoints/mobile_pairing.py": 1,
     "neurova/api/endpoints/model.py": 1,
     "neurova/api/endpoints/tool_layers.py": 1,
     "neurova/api/project_access.py": 1,
@@ -98,7 +97,6 @@
     "neurova/evolution/eval/fitness.py": 1,
     "neurova/evolution/eval/leak_critic.py": 1,
     "neurova/evolution/eval/miner.py": 1,
-    "neurova/evolution/eval/service.py": 1,
     "neurova/evolution/eval/synthetic.py": 1,
     "neurova/evolution/rsi/generation_orchestrator.py": 1,
     "neurova/evolution/rsi/meta_evaluator.py": 1,
@@ -120,7 +118,7 @@
     "neurova/llm/generators/retention.py": 2,
     "neurova/llm/model_error_policy.py": 2,
     "neurova/llm/model_rate_limiter.py": 1,
-    "neurova/llm/multi_model_client.py": 3,
+    "neurova/llm/multi_model_client.py": 2,
     "neurova/llm/provider_manager.py": 1,
     "neurova/llm/providers/protocol_thinking.py": 1,
     "neurova/llm/providers/secret_store_clean.py": 4,
@@ -153,5 +151,5 @@
     "neurova/tool_layers/web_research_tools.py": 1,
     "neurova/tools/recall_expression.py": 2
   },
-  "total": 230
+  "total": 227
 }

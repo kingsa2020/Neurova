@@ -9,6 +9,10 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
+from neurova.core.logger import get_logger
+
+logger = get_logger(__name__)
+
 SUCCESS = "success"
 FAILURE = "failure"
 UNEVIDENCED = "unevidenced"
@@ -22,7 +26,8 @@ def _parseInstant(value: Any) -> Optional[datetime]:
         return None
     try:
         parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
-    except ValueError:
+    except ValueError as exc:
+        logger.debug("时间戳解析失败，按缺失处理: %r (%s)", text, exc)
         return None
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 

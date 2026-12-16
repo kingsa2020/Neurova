@@ -16,6 +16,10 @@ from copy import copy
 from itertools import combinations
 from typing import Any, Deque, Dict, List, Mapping, Sequence, Tuple
 
+from neurova.core.logger import get_logger
+
+logger = get_logger(__name__)
+
 RRF_K = 60
 
 #: M1 共享坐标：不同 kind 的 raw score 不直接比；校准后统一到 0..1。
@@ -93,8 +97,8 @@ def fusionMode(tenantId: str = "", agentId: str = "") -> str:
                 and not canaryStopped(tenant, agent)
             ):
                 return "on"
-        except Exception:  # noqa: BLE001 - 金丝雀评估故障回落基础模式
-            pass
+        except Exception as exc:  # noqa: BLE001 - 金丝雀评估故障回落基础模式
+            logger.debug("金丝雀评估失败，回落基础模式: %s", exc)
     return base
 
 

@@ -78,8 +78,8 @@ def _recordCanaryOutcome(context: Any, ok: bool) -> None:
         agent = str(metadata.get("agent_id") or "").strip()
         if tenant or agent:
             recordCanaryOutcome(tenant, agent, success=bool(ok))
-    except Exception:  # noqa: BLE001 - 观测面故障不阻断检索
-        pass
+    except Exception as exc:  # noqa: BLE001 - 观测面故障不阻断检索
+        logger.debug("记录召回金丝雀结果失败（不阻断检索）: %s", exc)
 
 
 def _rowSourceOf(row: Any) -> str:
@@ -660,8 +660,8 @@ class MemoryRetrievalChain:
                 if progress_cb:
                     try:
                         progress_cb({"stage": "retriever_start", "retriever": retriever.name})
-                    except Exception:  # noqa: BLE001 - 进度回调失败不阻断检索
-                        pass
+                    except Exception as exc:  # noqa: BLE001 - 进度回调失败不阻断检索
+                        logger.debug("progress_callback(retriever_start) 失败: %s", exc)
 
                 # C-2: 添加超时控制
                 try:
@@ -673,8 +673,8 @@ class MemoryRetrievalChain:
                     if progress_cb:
                         try:
                             progress_cb({"stage": "retriever_timeout", "retriever": retriever.name})
-                        except Exception:  # noqa: BLE001
-                            pass
+                        except Exception as exc:  # noqa: BLE001
+                            logger.debug("progress_callback(retriever_timeout) 失败: %s", exc)
                     continue
 
                 elapsed = time.monotonic() - start_time
@@ -692,8 +692,8 @@ class MemoryRetrievalChain:
                                 "accepted": meetsMinQuality(result, context.min_quality),
                             }
                         )
-                    except Exception:  # noqa: BLE001
-                        pass
+                    except Exception as exc:  # noqa: BLE001
+                        logger.debug("progress_callback(retriever_done) 失败: %s", exc)
 
                 if meetsMinQuality(result, context.min_quality):
                     accepted_results.append(result)
@@ -722,8 +722,8 @@ class MemoryRetrievalChain:
                 if getattr(context, "progress_callback", None):
                     try:
                         context.progress_callback({"stage": "retriever_error", "retriever": retriever.name})
-                    except Exception:  # noqa: BLE001
-                        pass
+                    except Exception as exc:  # noqa: BLE001
+                        logger.debug("progress_callback(retriever_error) 失败: %s", exc)
                 continue
 
         if mode == "on" and len(accepted_results) > 1:

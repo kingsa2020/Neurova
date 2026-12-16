@@ -338,7 +338,7 @@ async def runMobileWs(websocket: WebSocket):
                 try:
                     await current_chat_task
                 except asyncio.CancelledError:
-                    pass
+                    logger.debug("移动 WS 流任务收尾已取消，继续关闭写者")
                 except Exception as exc:  # 任务自身已负责错误帧，这里只收尾
                     logger.debug("移动 WS 在流任务收尾异常: %s", exc)
                 await ledgerWs.close()

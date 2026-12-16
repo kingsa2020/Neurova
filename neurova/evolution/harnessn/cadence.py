@@ -13,6 +13,10 @@ import os
 from datetime import datetime, time
 from typing import Optional
 
+from neurova.core.logger import get_logger
+
+logger = get_logger(__name__)
+
 __all__ = [
     "MAINTENANCE_WINDOW_ENV",
     "PERIODIC_SECONDS_ENV",
@@ -42,7 +46,8 @@ def _parseClock(text: str) -> Optional[time]:
         return None
     try:
         hour, minute = int(parts[0]), int(parts[1])
-    except ValueError:
+    except ValueError as exc:
+        logger.debug("维护窗口时间解析失败，按未配置处理: %r (%s)", text, exc)
         return None
     if not (0 <= hour <= 23 and 0 <= minute <= 59):
         return None

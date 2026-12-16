@@ -187,7 +187,8 @@ def _parseWorkerStdout(stdout: str) -> Optional[Dict[str, Any]]:
         if line.startswith(WORKER_SENTINEL):
             try:
                 payload = json.loads(line[len(WORKER_SENTINEL):])
-            except json.JSONDecodeError:
+            except json.JSONDecodeError as exc:
+                logger.debug("text_shadow 子进程输出 JSON 解析失败，按无结论处理: %s", exc)
                 return None
             return payload if isinstance(payload, dict) else None
     return None

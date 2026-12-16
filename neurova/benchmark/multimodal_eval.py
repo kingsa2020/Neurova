@@ -23,6 +23,10 @@ import sys
 import threading
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from neurova.core.logger import get_logger
+
+logger = get_logger(__name__)
+
 ENV_EXECUTOR = "NEUROVA_MULTIMODAL_EXECUTOR"
 _FIXTURE_MARKER = re.compile(r"\[fixture:([A-Za-z0-9_-]+)\]")
 
@@ -440,8 +444,8 @@ class MultimodalImageExecutor:
             text, confidence = ocrImageText(image)
             if text and confidence >= 0.35:
                 return text
-        except Exception:  # noqa: BLE001 - OCR 故障走视觉模型兜底
-            pass
+        except Exception as exc:  # noqa: BLE001 - OCR 故障走视觉模型兜底
+            logger.debug("OCR 失败，走视觉模型兜底: %s", exc)
         question = _FIXTURE_MARKER.sub("", str(prompt or "")).strip()
         if self._fallback is not None:
             return str(self._fallback(question, image) or "")

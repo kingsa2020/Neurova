@@ -29,8 +29,10 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from neurova.api.endpoints.mobile_pairing_auth import _get_current_user_id
+from neurova.core.logger import get_logger
 from neurova.tunnel import protocol
 
+logger = get_logger(__name__)
 router = APIRouter()
 
 
@@ -303,8 +305,8 @@ async def revoke_pairing(
         ws = mobileModule._ws_connections.pop(pairing_id)
         try:
             await ws.close()
-        except Exception:  # noqa: BLE001 - 连接已断不阻断撤销结果
-            pass
+        except Exception as exc:  # noqa: BLE001 - 连接已断不阻断撤销结果
+            logger.debug("解除配对时关闭连接失败（连接已断，不影响撤销）: %s", exc)
 
     return {
         "code": 0,

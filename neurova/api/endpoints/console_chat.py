@@ -335,8 +335,8 @@ async def runConsoleChat(
                             queue.put_nowait(("events", group))
                 elif out:
                     queue.put_nowait(("events", out))
-            except Exception:  # noqa: BLE001 - 队列异常不拖垮聊天
-                pass
+            except Exception as exc:  # noqa: BLE001 - 队列异常不拖垮聊天
+                logger.debug("console 聊天事件入队失败（不拖垮聊天）: %s", exc)
 
 # run 先落库（queued）再执行，同 session
 # 单活 + FIFO 晋升；排队期先行 queued 事件（fail-open 见类注释）
@@ -376,8 +376,10 @@ async def runConsoleChat(
             ledger.attach(turnTask)
             try:
                 await turnTask
-            except BaseException:  # noqa: BLE001 - 终态与落点已由 run_chat 负责，这里只保引用
-                pass
+            except asyncio.CancelledError:
+                logger.debug("console 回合任务被取消（终态与落点已由 run_chat 负责）")
+            except Exception as exc:  # noqa: BLE001 - 终态与落点已由 run_chat 负责，这里只保引用
+                logger.warning("console 回合任务收尾异常（终态已由 run_chat 负责）: %s", exc)
 
         # ── 生产侧记账（第 0 步）────────────────────────────────
         # 时间线、断线重放缓冲、done 收尾信号、回合租约——四件全都跟着
@@ -514,8 +516,8 @@ async def runConsoleChat(
                             "total_tokens": int(_last.get("total_tokens", 0)),
                             "estimated": bool(_last.get("estimated", False)),
                         })
-                except Exception:  # noqa: BLE001 — usage 事件失败不影响本轮
-                    pass
+                except Exception as exc:  # noqa: BLE001 — usage 事件失败不影响本轮
+                    logger.debug("console usage 事件发射失败（不影响本轮）: %s", exc)
                 if isinstance(response, dict):
                     turnSucceeded = True
                     return {

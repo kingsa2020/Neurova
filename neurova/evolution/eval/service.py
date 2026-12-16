@@ -1671,7 +1671,8 @@ class SkillEvolutionService:
                 return str(config.get("context_template") or "")
         try:
             info = agentLibrary(self.agent_id).get_skill_info(skillId)
-        except Exception:  # noqa: BLE001 - 读不到就按"无从判断"处理（不误拒）
+        except Exception as exc:  # noqa: BLE001 - 读不到就按"无从判断"处理（不误拒）
+            logger.debug("读取技能信息失败，按无从判断处理 skill=%s: %s", skillId, exc)
             return None
         if not info:
             return None
@@ -1846,7 +1847,8 @@ class SkillEvolutionService:
         try:
             payload = json.loads(
                 (self._runsDir() / f"{run_id}.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError) as exc:
+            logger.debug("读取运行审计文件失败 run_id=%s: %s", run_id, exc)
             return None
         return payload if isinstance(payload, dict) else None
 

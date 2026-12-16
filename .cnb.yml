@@ -109,6 +109,13 @@ main:
         - name: ruff check
           script: python -m ruff check neurova tests --no-cache
           timeout: 15m
+        # M-02：吞异常双棘轮进 CI（与 GitHub static-gate job 同命令同判据）。
+        - name: swallowed-exception ratchets (except-pass / return-none)
+          script: |
+            set -e
+            python scripts/ci/except_pass_ratchet.py
+            python scripts/ci/except_return_none_ratchet.py
+          timeout: 10m
         # ── 安全 lint 双保险（拍板 D-W2：两扫描器均默认 strict，违规即阻断）──
         # U19 判据：shell 拼接必须过 command_segments 分段治理（或登记 ALLOW）；
         # U2 判据：出站 HTTP 直用点必须登记 ALLOW（走 safe_fetch/url_guard 通路）。

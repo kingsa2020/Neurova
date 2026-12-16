@@ -70,6 +70,13 @@ jobs:
       - name: Ruff (规则集与 per-file 豁免见 pyproject)
         run: python -m ruff check neurova tests --no-cache
 
+      # M-02：吞异常双棘轮进 CI（与 .cnb.yml static-gate 同命令同判据）。
+      # 此前两脚本只在本地/守卫单测存在，CI 从未执行——门禁红也拦不住合并。
+      - name: Swallowed-exception ratchets (except-pass / return-none)
+        run: |
+          python scripts/ci/except_pass_ratchet.py
+          python scripts/ci/except_return_none_ratchet.py
+
       # 安全 lint 双保险（拍板 D-W2：两扫描器均默认 strict，违规即阻断）——
       # U19：shell 拼接必须过 command_segments 分段治理（或登记 ALLOW）；
       # U2：出站 HTTP 直用点必须登记 ALLOW（走 safe_fetch/url_guard 通路）。
