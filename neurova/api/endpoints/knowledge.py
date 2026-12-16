@@ -80,6 +80,9 @@ from neurova.api.endpoints.knowledge_core import (  # noqa: E402,F401
     create_knowledge as _create_knowledge,
     get_knowledge as _get_knowledge,
 )
+from neurova.api.endpoints.knowledge_common import (  # noqa: E402
+    KnowledgeDuplicateReceipt as _KnowledgeDuplicateReceipt,
+)
 
 router.add_api_route(
     "",
@@ -90,7 +93,7 @@ router.add_api_route(
     "",
     _create_knowledge,
     methods=["POST"],
-    response_model=_KnowledgeItem,
+    response_model=_KnowledgeItem | _KnowledgeDuplicateReceipt,
 )
 
 # ---------------------------------------------------------------------------

@@ -44,7 +44,9 @@ from neurova.api.endpoints.knowledge_common import (  # noqa: E402,F401
 #: 默认 off＝旧行为；开闸时复用导入抽取同一条管线，增量 admit 不删旧 facts。
 
 def _build_item_dict(item: Dict[str, Any]) -> Dict[str, Any]:
-    """导入响应投影：剔 chunks 正文冗余（块已含于 content），附 chunk_count。"""
+    """导入响应投影：重复命中只回最小回执；新建条目剔 chunks 冗余附 chunk_count。"""
+    if item.get("duplicate"):
+        return {"knowledge_id": item.get("knowledge_id"), "duplicate": True}
     item = dict(item)
     chunks = item.pop("chunks", None) or []
     item["chunk_count"] = len(chunks) or 1

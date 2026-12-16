@@ -997,15 +997,19 @@ class KnowledgeRepository:
             tenant = str(tenant_id).strip() if explicitTenant else "default"
         if not tenant:
             tenant = "default"
+        ownerKey = str(owner_user_id or "default")
         fingerprint = _contentFingerprint(tenant, content)
         # P2-5：指纹去重先于 TB 覆盖。同一份内容再次导入不是"更新"——即使
         # 源修改时间更晚（回退钟/同名文件尤其如此），也不该追加一条 old==new
         # 的 source_update_reingest 修订、刷新入库时间。
+        # A13-02：去重只在同属主内生效——跨属主同内容必须新立条目，不得把
+        # 他人私有条目当作自己的重复命中、回他人 id/owner 或追加来源证据。
         if dedupe:
             with self._lock:
                 for existing in self._items.get(agent_id, []):
                     if (
                         resolve_tenant(existing) == tenant
+                        and str(existing.get("owner_user_id") or "default") == ownerKey
                         and str(existing.get("content_fingerprint") or "") == fingerprint
                     ):
                         evidence = _sourceEvidence({
@@ -1016,9 +1020,12 @@ class KnowledgeRepository:
                         if evidence.get("source") and evidence not in sources:
                             sources.append(evidence)
                             self._save()
-                        duplicate = dict(existing)
-                        duplicate["duplicate"] = True
-                        return duplicate
+                        # A13-02：重复回执收敛为最小凭据，不把既有条目正文/属主/
+                        # 共享清单整份回给调用方冒充当次创建结果。
+                        return {
+                            "knowledge_id": str(existing.get("knowledge_id") or ""),
+                            "duplicate": True,
+                        }
         # 批 TB（T-E 已裁）：同源更新重入库——同 source_path 且源修改时间
         # 明确更晚 ⇒ 覆盖既有条目（旧值进 revisions、刷新入库时间、保留
         # knowledge_id），不并存两代。更早/相同/不可考 ⇒ 维持现状不猜。
@@ -1036,6 +1043,7 @@ class KnowledgeRepository:
                     for existing in self._items.get(agent_id, []):
                         if (
                             resolve_tenant(existing) != tenant
+                            or str(existing.get("owner_user_id") or "default") != ownerKey
                             or str(existing.get("source_path") or "") != str(source_path)
                         ):
                             continue
@@ -1097,7 +1105,7 @@ class KnowledgeRepository:
             "source_modified_at": str(source_modified_at or ""),
             **({"source_modified_estimated": True} if source_modified_estimated else {}),
             "visibility": visibility if visibility in (VISIBILITY_PUBLIC, VISIBILITY_PRIVATE) else VISIBILITY_PRIVATE,
-            "owner_user_id": str(owner_user_id or "default"),
+            "owner_user_id": ownerKey,
             "tenant_id": tenant,
             "tenant_explicit": explicitTenant,
             "content_fingerprint": fingerprint,

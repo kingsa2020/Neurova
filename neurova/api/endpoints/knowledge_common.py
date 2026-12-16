@@ -62,6 +62,13 @@ class KnowledgeItem(BaseModel):
     origin_knowledge_id: Optional[str] = None
 
 
+class KnowledgeDuplicateReceipt(BaseModel):
+    """同内容重复命中回执（A13-02）：只回既有条目身份与重复标记，不回正文。"""
+
+    knowledge_id: str
+    duplicate: bool = True
+
+
 class KnowledgeCreate(BaseModel):
     """创建知识请求"""
 

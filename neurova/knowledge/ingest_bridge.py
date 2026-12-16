@@ -262,7 +262,10 @@ class KnowledgeIngestBridge:
                      "tenant_id": tenant},
                     source_id=str(parsed.doc_id or source),
                 )
-            return {"status": "accepted", "knowledge_id": item.get("knowledge_id")}
+            return {
+                "status": "duplicate" if item.get("duplicate") else "accepted",
+                "knowledge_id": item.get("knowledge_id"),
+            }
         except DocumentParseError as exc:
             return {"status": "failed", "reason": exc.reason}
         except Exception as exc:  # noqa: BLE001 - 入站失败不改聊天主链

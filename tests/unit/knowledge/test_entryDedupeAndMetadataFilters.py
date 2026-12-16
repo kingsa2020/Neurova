@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 """条目级精确去重（A1）与元数据过滤（A3）的判据咬合。
 
-A1 验收（计划 §5 Batch A1）：同租户同文重复导入返回既有条目并追加来源证据，
-不新建记录；空白/全半角差异不算不同文档；跨租户同文不互斥；默认关闭时行为逐字不变。
+A1 验收（计划 §5 Batch A1）：同租户同属主同文重复导入向既有条目追加来源证据并
+回最小重复回执（只含 duplicate/knowledge_id），不新建记录；空白/全半角差异不算
+不同文档；跨租户同文不互斥；默认关闭时行为逐字不变。
 A3 验收（Batch A3）：`author/source_type/ocr_used/page_min` 过滤先于检索，
 且过滤组合不越过租户边界。
 """
@@ -30,10 +31,10 @@ class TestExactDedupe:
             "agent", "预算口径", "2026 年预算 100 万元",
             source="upload", source_type="pdf", tenant_id="t1", dedupe=True)
 
-        assert second["knowledge_id"] == first["knowledge_id"]
-        assert second.get("duplicate") is True
-        sources = [s.get("source") for s in second.get("sources", [])]
-        assert sources == ["wecom", "upload"], second.get("sources")
+        assert second == {"knowledge_id": first["knowledge_id"], "duplicate": True}
+        stored = repo.find_item(first["knowledge_id"])[1]
+        sources = [s.get("source") for s in stored.get("sources", [])]
+        assert sources == ["wecom", "upload"], stored.get("sources")
         assert len(repo.visible_items(T1_USER)) == 1
 
     def testWhitespaceAndCaseVariantsShareFingerprint(self, repo):
@@ -66,15 +67,16 @@ class TestExactDedupe:
         assert len(repo.visible_items(T1_USER)) == 2
 
     def testSameSourceEvidenceNotAppendedTwice(self, repo):
-        repo.create_knowledge(
+        first = repo.create_knowledge(
             "agent", "标题", "正文", source="wecom", source_type="im",
             source_path="/x.pdf", tenant_id="t1", dedupe=True)
         second = repo.create_knowledge(
             "agent", "标题", "正文", source="wecom", source_type="im",
             source_path="/x.pdf", tenant_id="t1", dedupe=True)
 
-        assert second.get("duplicate") is True
-        assert len(second.get("sources", [])) == 1
+        assert second == {"knowledge_id": first["knowledge_id"], "duplicate": True}
+        stored = repo.find_item(first["knowledge_id"])[1]
+        assert len(stored.get("sources", [])) == 1
 
 
 class TestMetadataFilters:

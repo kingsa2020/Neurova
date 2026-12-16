@@ -367,6 +367,11 @@ async def create_knowledge(
         geo=body.geo,
         dedupe=True,
     )
+    if item.get("duplicate"):
+        return {
+            "knowledge_id": item.get("knowledge_id"),
+            "duplicate": True,
+        }
     return item_response(item)
 
 
