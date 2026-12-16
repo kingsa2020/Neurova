@@ -24,7 +24,9 @@ DATES = (
 
 def _provider(_date: str):
     # A/B on 档实测读数（fixture 固定值；真实 provider 可替换为跑管线）。
-    return {"hit5": 0.80, "mrr": 0.6789, "trapDelta": 0}
+    return {
+        "hit5": 0.80, "mrr": 0.6789, "trapDelta": 0, "queryCount": 30,
+    }
 
 
 def main() -> int:
@@ -33,8 +35,10 @@ def main() -> int:
     print(f"inserted={len(result['records'])} path={path}")
     print(f"gate={result['gate']}")
     assert result["gate"]["eligible"] is False
+    assert result["gate"]["simulatedEligible"] is True
     assert result["gate"]["observedDays"] == 14
     assert result["gate"]["simulatedCount"] >= 3
+    assert result["gate"]["minQueryCount"] == 30
     assert "simulated" in result["gate"]["basis"].lower()
     print("PASS: M1 逻辑两周自动观察（replay 3 批×14 天；simulated 不能过生产门禁；未翻默认/S7）")
     return 0

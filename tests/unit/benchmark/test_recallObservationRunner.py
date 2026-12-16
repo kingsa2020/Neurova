@@ -6,7 +6,7 @@ from neurova.benchmark.recall_observation_runner import runReplayObservationSpan
 
 
 def _provider(_date):
-    return {"hit5": 0.80, "mrr": 0.6789, "trapDelta": 0}
+    return {"hit5": 0.80, "mrr": 0.6789, "trapDelta": 0, "queryCount": 30}
 
 
 def testReplaySpanWritesThreeSimulatedBatchesAndGateRejects(tmp_path):
@@ -24,8 +24,10 @@ def testReplaySpanWritesThreeSimulatedBatchesAndGateRejects(tmp_path):
 
     assert len(result["records"]) == 3
     assert result["gate"]["eligible"] is False
+    assert result["gate"]["simulatedEligible"] is True
     assert result["gate"]["observedDays"] == 14
     assert result["gate"]["simulatedCount"] == 3
+    assert result["gate"]["minQueryCount"] == 30
     assert "simulated" in result["gate"]["basis"].lower()
 
 
@@ -59,4 +61,5 @@ def testReplaySpanIsIdempotentByDate(tmp_path):
 
     assert second["records"] == []
     assert second["gate"]["eligible"] is False
+    assert second["gate"]["simulatedEligible"] is True
     assert second["gate"]["simulatedCount"] == 3

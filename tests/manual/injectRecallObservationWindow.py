@@ -40,6 +40,8 @@ def main() -> int:
     print(f"gate={gate}")
     assert gate["eligible"] is False
     assert gate["simulated"] is True
+    assert gate["simulatedEligible"] is True
+    assert gate["minQueryCount"] == 30
     assert "simulated" in gate["basis"].lower()
     print("PASS: 两周模拟观察数据已注入（simulated；不构成生产观察期，不翻默认）")
     return 0

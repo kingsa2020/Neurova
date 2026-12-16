@@ -16,11 +16,11 @@ from neurova.benchmark.recall_observation_gate import evaluateObservationGate  #
 
 SIMULATED = [
     {"observedAt": "2026-11-30T00:00:00+00:00", "hit5": 0.80,
-     "mrr": 0.6789, "trapDelta": 0, "simulated": True},
+     "mrr": 0.6789, "trapDelta": 0, "queryCount": 30, "simulated": True},
     {"observedAt": "2026-12-07T00:00:00+00:00", "hit5": 0.80,
-     "mrr": 0.6789, "trapDelta": 0, "simulated": True},
+     "mrr": 0.6789, "trapDelta": 0, "queryCount": 30, "simulated": True},
     {"observedAt": "2026-12-14T00:00:00+00:00", "hit5": 0.80,
-     "mrr": 0.6789, "trapDelta": 0, "simulated": True},
+     "mrr": 0.6789, "trapDelta": 0, "queryCount": 30, "simulated": True},
 ]
 
 
@@ -28,8 +28,10 @@ def main() -> int:
     gate = evaluateObservationGate(SIMULATED)
     print(f"simulatedGate={gate}")
     assert gate["eligible"] is False
+    assert gate["simulatedEligible"] is True
     assert gate["batches"] == 3
     assert gate["observedDays"] == 14
+    assert gate["minQueryCount"] == 30
     assert gate["simulated"] is True and gate["simulatedCount"] == 3
     assert "simulated" in gate["basis"].lower()
 

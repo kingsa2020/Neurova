@@ -14,7 +14,9 @@ from typing import Any, Dict, List, Mapping, Sequence
 from neurova.benchmark.recall_observation_gate import evaluateObservationGate
 
 SIMULATED_SOURCE = "simulated-fixture"
-DEFAULT_METRICS = {"hit5": 0.80, "mrr": 0.6789, "trapDelta": 0}
+DEFAULT_METRICS = {
+    "hit5": 0.80, "mrr": 0.6789, "trapDelta": 0, "queryCount": 30,
+}
 
 
 def loadObservations(path: Any) -> List[Dict[str, Any]]:
@@ -45,7 +47,7 @@ def appendObservation(path: Any, record: Mapping[str, Any]) -> Dict[str, Any]:
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     row = dict(record)
-    for key in ("observedAt", "hit5", "mrr", "trapDelta"):
+    for key in ("observedAt", "hit5", "mrr", "trapDelta", "queryCount"):
         if key not in row:
             raise ValueError("观察记录缺字段: %s" % key)
     with target.open("a", encoding="utf-8") as handle:
@@ -82,6 +84,7 @@ def injectObservationWindow(
             "hit5": float(values["hit5"]),
             "mrr": float(values["mrr"]),
             "trapDelta": int(values["trapDelta"]),
+            "queryCount": int(values.get("queryCount") or 0),
             "simulated": bool(simulated),
             "source": SIMULATED_SOURCE,
         })
