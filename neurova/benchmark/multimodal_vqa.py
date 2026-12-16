@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
-"""V16 图像语义 VQA 执行器：LLMRouter 选多模态视觉模型真答。
+"""V16 图像语义 VQA 执行器：本地 OCR 优先，LLMRouter 视觉模型兜底。
 
-fixture 由确定性图形绘制（红/蓝/绿/黄 圆/方/三角 + 数量），问题只问可见
-属性，gold 为阿拉伯数字；执行器用 `LLMRouter.select_model_for_request(
-IMAGE_UNDERSTANDING)` 选视觉模型，再经 `MultiModelLLMClient.chat` 传
-OpenAI image_url 切片真调用。无视觉模型/配置或显式
-`NEUROVA_MULTIMODAL_EXECUTOR=off` 时不注册，不伪造分数。
+fixture 两类：文字编号图（OCR 可直接读出）与图形计数图（无文字，需语义
+理解）。执行器先跑本地 OCR：问题要读图中文字且 OCR 有结果/置信度够时直接
+返回（零 LLM 成本）；OCR 无结果/不够或不适用时，才用
+`LLMRouter.select_model_for_request(IMAGE_UNDERSTANDING)` 选视觉模型，经
+`MultiModelLLMClient.chat` 传 OpenAI image_url 切片真调用。无视觉模型/配置
+或显式 `NEUROVA_MULTIMODAL_EXECUTOR=off` 时不注册，不伪造分数。
 """
 from __future__ import annotations
 
@@ -41,6 +42,10 @@ VQA_FIXTURES: Tuple[Dict[str, Any], ...] = (
      "gold": "1", "shapes": (("circle", "blue", 1),)},
     {"id": "vqj", "question": "图中有几个黄色三角形？只回答阿拉伯数字。",
      "gold": "3", "shapes": (("triangle", "yellow", 3),)},
+    {"id": "vqk", "question": "图片中的编号是什么？请原样回答。",
+     "gold": "INVOICE-520", "text": "INVOICE-520"},
+    {"id": "vql", "question": "图片中的编号是什么？请原样回答。",
+     "gold": "TICKET-814", "text": "TICKET-814"},
 )
 _VQA_BY_ID: Dict[str, Dict[str, Any]] = {
     str(item["id"]): item for item in VQA_FIXTURES
@@ -103,6 +108,10 @@ def renderVqaImage(fixtureId: str) -> bytes:
     item = _VQA_BY_ID.get(str(fixtureId))
     if item is None:
         raise KeyError("未知 VQA fixture: %s" % fixtureId)
+    if item.get("text"):
+        from neurova.benchmark.multimodal_eval import renderTextPng
+
+        return renderTextPng(str(item["text"]))
     image = Image.new("RGB", (420, 300), "white")
     draw = ImageDraw.Draw(image)
     slots = [(70 + (index % 4) * 95, 70 + (index // 4) * 95)
@@ -199,16 +208,52 @@ def askVisionModel(question: str, image: bytes) -> str:
             time.sleep(0.5)
     raise RuntimeError("vision_llm_failed: %s" % lastError[:200])
 
-class MultimodalVqaExecutor:
-    """题面 → VQA fixture 图 → LLMRouter 视觉模型回答；ask 可注入测试替身。"""
+def _questionWantsOcrText(question: str) -> bool:
+    text = str(question or "")
+    return any(marker in text for marker in (
+        "读出", "读取", "编号", "文字", "写了", "内容", "原样",
+    ))
 
-    def __init__(self, ask: Optional[Callable[[str, bytes], str]] = None):
+
+class MultimodalVqaExecutor:
+    """题面 → OCR 优先（文字题）→ 失败/不适用才走 LLMRouter 视觉模型。"""
+
+    def __init__(
+        self,
+        ask: Optional[Callable[[str, bytes], str]] = None,
+        ocr: Optional[Callable[[bytes], Any]] = None,
+    ):
         self._ask = ask
+        self._ocr = ocr
+
+    def _ocrRead(self, image: bytes) -> Tuple[str, float]:
+        if self._ocr is not None:
+            result = self._ocr(image)
+            if isinstance(result, tuple) and len(result) >= 2:
+                return str(result[0] or "").strip(), float(result[1] or 0.0)
+            return str(result or "").strip(), 1.0
+        from neurova.benchmark.multimodal_eval import ocrImageText
+
+        return ocrImageText(image)
 
     def answer(self, prompt: str) -> str:
         fixtureId = vqaFixtureIdFromPrompt(prompt)
         question = vqaQuestionFromPrompt(prompt)
         image = renderVqaImage(fixtureId)
+        if _questionWantsOcrText(question) and self._ask is None and self._ocr is None:
+            try:
+                text, confidence = self._ocrRead(image)
+            except Exception:  # noqa: BLE001 - OCR 故障转视觉兜底
+                text, confidence = "", 0.0
+            if text and confidence >= 0.35:
+                return text
+        elif _questionWantsOcrText(question):
+            try:
+                text, confidence = self._ocrRead(image)
+            except Exception:  # noqa: BLE001
+                text, confidence = "", 0.0
+            if text and confidence >= 0.35:
+                return text
         if self._ask is not None:
             return str(self._ask(question, image) or "")
         return askVisionModel(question, image)

@@ -333,11 +333,10 @@ def fixtureIdFromPrompt(prompt: str) -> str:
     return fixtureId
 
 
-def renderFixtureImage(fixtureId: str) -> bytes:
+def renderTextPng(text: str) -> bytes:
     """确定性渲染黑字白底 PNG（返回字节，不落盘）。"""
     from PIL import Image, ImageDraw, ImageFont
 
-    text = fixtureText(fixtureId)
     fontSize = 64
     font = None
     for path in _FONT_PATHS:
@@ -361,6 +360,22 @@ def renderFixtureImage(fixtureId: str) -> bytes:
     buffer = io.BytesIO()
     image.save(buffer, format="PNG")
     return buffer.getvalue()
+
+
+def renderFixtureImage(fixtureId: str) -> bytes:
+    """确定性渲染 OCR fixture 图（黑字白底 PNG）。"""
+    return renderTextPng(fixtureText(fixtureId))
+
+
+def ocrImageText(image: bytes) -> Tuple[str, float]:
+    """本地 OCR 单点：返回 (文本, 置信度)；引擎不可用显式抛错。"""
+    from neurova.knowledge.ocr_engines import selectOcrEngine
+
+    engine = selectOcrEngine()
+    if not engine.available():
+        raise RuntimeError("ocr_unavailable")
+    text, confidence, _name = engine.recognize(image)
+    return str(text or "").strip(), float(confidence or 0.0)
 
 
 def multimodalTaskSpecs() -> List[Dict[str, str]]:
@@ -406,28 +421,33 @@ def multimodalSpeechTaskSpecs() -> List[Dict[str, str]]:
 
 
 class MultimodalImageExecutor:
-    """题面 → fixtureId → PNG → 本地 OCR 文本；recognize 可注入测试替身。"""
+    """题面 → PNG → 本地 OCR 优先；OCR 空/失败回落 LLMRouter 视觉模型。"""
 
-    def __init__(self, recognize: Optional[Callable[[bytes], str]] = None):
+    def __init__(
+        self,
+        recognize: Optional[Callable[[bytes], str]] = None,
+        fallback: Optional[Callable[[str, bytes], str]] = None,
+    ):
         self._recognize = recognize
-        self._engine: Any = None
-
-    def _engineRecognize(self, image: bytes) -> str:
-        if self._engine is None:
-            from neurova.knowledge.ocr_engines import selectOcrEngine
-
-            self._engine = selectOcrEngine()
-        if not self._engine.available():
-            raise RuntimeError("ocr_unavailable")
-        text, _confidence, _name = self._engine.recognize(image)
-        return text
+        self._fallback = fallback
 
     def answer(self, prompt: str) -> str:
         fixtureId = fixtureIdFromPrompt(prompt)
         image = renderFixtureImage(fixtureId)
         if self._recognize is not None:
             return str(self._recognize(image) or "")
-        return self._engineRecognize(image)
+        try:
+            text, confidence = ocrImageText(image)
+            if text and confidence >= 0.35:
+                return text
+        except Exception:  # noqa: BLE001 - OCR 故障走视觉模型兜底
+            pass
+        question = _FIXTURE_MARKER.sub("", str(prompt or "")).strip()
+        if self._fallback is not None:
+            return str(self._fallback(question, image) or "")
+        from neurova.benchmark.multimodal_vqa import askVisionModel
+
+        return askVisionModel(question, image)
 
 
 class MultimodalAudioExecutor:

@@ -131,9 +131,9 @@ def testSpeechTaskSpecsAndFakeExecutor():
 
 
 def testVqaTaskSpecsAndFakeExecutor():
-    assert len(VQA_FIXTURES) == 10
+    assert len(VQA_FIXTURES) == 12
     specs = multimodalVqaTaskSpecs()
-    assert len(specs) == 10
+    assert len(specs) == 12
     for spec in specs:
         assert spec["gold"] not in spec["prompt"]
         assert "[vqa:" in spec["prompt"]
@@ -156,6 +156,46 @@ def testVqaTaskSpecsAndFakeExecutor():
     assert answer == "3"
     assert len(seen) == 1 and "红色圆形" in seen[0][0]
     assert seen[0][1].startswith(b"\x89PNG")
+
+
+def testVqaOcrFirstThenVisionFallback():
+    calls = []
+    ocrExecutor = MultimodalVqaExecutor(
+        ask=lambda question, image: calls.append(("ask", question)) or "3",
+        ocr=lambda image: ("INVOICE-520", 0.99),
+    )
+    assert ocrExecutor.answer(vqaPrompt("vqk")) == "INVOICE-520"
+    assert calls == []
+
+    visionExecutor = MultimodalVqaExecutor(
+        ask=lambda question, image: calls.append(("ask", question)) or "3",
+        ocr=lambda image: ("", 0.0),
+    )
+    assert visionExecutor.answer(vqaPrompt("vqa")) == "3"
+    assert len(calls) == 1 and "红色圆形" in calls[0][1]
+
+
+def testImageExecutorOcrPrimaryVisionFallback(monkeypatch):
+    from neurova.benchmark.multimodal_eval import MultimodalImageExecutor
+
+    fallbackCalls = []
+
+    def fallback(question, image):
+        fallbackCalls.append(question)
+        return "ORDER-4821"
+
+    executor = MultimodalImageExecutor(fallback=fallback)
+    monkeypatch.setattr(
+        multimodal_eval, "ocrImageText", lambda image: ("ORDER-4821", 0.99)
+    )
+    assert executor.answer(fixturePrompt("mm01")) == "ORDER-4821"
+    assert fallbackCalls == []
+
+    monkeypatch.setattr(
+        multimodal_eval, "ocrImageText", lambda image: ("", 0.0)
+    )
+    assert executor.answer(fixturePrompt("mm01")) == "ORDER-4821"
+    assert len(fallbackCalls) == 1 and "编号" in fallbackCalls[0]
 
 
 def testMultimodalBankRegistersOnlyWhenExecutorAvailable(monkeypatch):
@@ -190,7 +230,7 @@ def testMultimodalBankRegistersOnlyWhenExecutorAvailable(monkeypatch):
             multimodal_vqa, "multimodalVqaExecutorAvailable", lambda: True
         )
         tasks = getSuiteTasks("multimodal-v1")
-        assert len(tasks) == 61
+        assert len(tasks) == 63
         assert suiteWired("multimodal-v1") is True
         assert all(task.check("")[0] is False for task in tasks)
     finally:
