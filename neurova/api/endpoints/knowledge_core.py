@@ -1170,8 +1170,9 @@ async def list_knowledge_versions(
     knowledge_id: str = Path(..., description="知识ID"),
     current_user: Dict[str, Any] = Depends(get_current_user_or_service),
 ):
-    """版本快照链（最新在前）：回滚/同名重传/编辑留下的完整版本档。"""
+    """版本快照链（最新在前）：回滚/同名重传/编辑留下的完整版本档（仅可见条目）。"""
     repo = get_repository()
+    entry_or_404(repo, knowledge_id, current_user)
     return {"code": 0, "message": "ok", "data": repo.list_versions(knowledge_id)}
 
 @router.post("/{knowledge_id}/revisions/{revision_index}/rollback")

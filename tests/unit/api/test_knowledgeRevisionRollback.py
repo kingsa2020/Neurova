@@ -148,3 +148,48 @@ class TestRevisionRollback:
             knowledge_deps.strictIdentityGate] = lambda: dict(OTHER)
         r = client.post(f"{PREFIX}/{kid}/revisions/0/rollback")
         assert r.status_code == 403
+
+
+class TestVersionsVisibility:
+    """A13-01：/versions 与相邻 /revisions 同门，不可见条目 404，不泄露历史正文。"""
+
+    def _asUser(self, client, user):
+        client.app.dependency_overrides[
+            knowledge_auth.get_current_user_or_service] = lambda: dict(user)
+        client.app.dependency_overrides[
+            knowledge_deps.strictIdentityGate] = lambda: dict(user)
+
+    def test_privateVersionsHiddenFromOtherUser(self, client, repo):
+        entry = _seedEntry(repo, "v1")
+        kid = entry["knowledge_id"]
+        repo.update_knowledge("default", kid, {"title": "v2", "content": "机密正文"})
+        self._asUser(client, OTHER)
+        r = client.get(f"{PREFIX}/{kid}/versions")
+        assert r.status_code == 404, (
+            f"他人读到了私有条目版本链：{r.status_code} {r.text[:200]}"
+        )
+
+    def test_publicVersionsReadableByOtherUser(self, client, repo):
+        entry = repo.create_knowledge(
+            agent_id="default", title="pub-v1", content="公开正文",
+            category="general", tags=[], source="entry", confidence=0.9,
+            visibility="public", owner_user_id=OWNER["user_id"],
+            tenant_id="default", dedupe=False)
+        kid = entry["knowledge_id"]
+        repo.update_knowledge("default", kid, {"title": "pub-v2"})
+        self._asUser(client, OTHER)
+        r = client.get(f"{PREFIX}/{kid}/versions")
+        assert r.status_code == 200, r.text[:200]
+        assert r.json()["data"]
+
+    def test_ownerVersionsReadable(self, client, repo):
+        entry = _seedEntry(repo, "v1")
+        kid = entry["knowledge_id"]
+        repo.update_knowledge("default", kid, {"title": "v2"})
+        r = client.get(f"{PREFIX}/{kid}/versions")
+        assert r.status_code == 200, r.text[:200]
+        assert len(r.json()["data"]) >= 1
+
+    def test_missingEntry404(self, client):
+        r = client.get(f"{PREFIX}/no-such-knowledge/versions")
+        assert r.status_code == 404
