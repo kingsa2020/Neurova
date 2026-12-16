@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, List, Optional
+from typing import Any, Dict, List, Optional
 
 #: `upsertSubject` 的显式身份冲突文案；命中时按“同一实体”回退读既有坐标。
 _EXTERNAL_KEY_TAKEN_MARK = "已持有不同 external_key"
@@ -73,3 +73,72 @@ class SourceEntityAdapter:
                 if byLabel:
                     return byLabel
             raise
+
+
+def backfillGraphSubjectKeys(
+    graph: Any,
+    store: Any,
+    *,
+    agentId: str = "default",
+    tenantId: str = "default",
+    dryRun: bool = False,
+) -> Dict[str, Any]:
+    """把已有 dependency_graph 历史实体按唯一名称/别名回填到既有 subject_key。
+
+    只做确定性唯一匹配：同名/别名在同 agent+tenant 下命中恰好一个知识主体才
+    绑定；多个命中记 ambiguous 跳过；不新建主体、不改已有非空映射。
+    """
+    from neurova.cognitive_layers.memory_layer.dependency_graph import _entityNames
+    from neurova.cognitive_layers.memory_layer.entity_normalization import normalizeName
+
+    subjects = store.listSubjects(str(agentId), tenantId=str(tenantId))
+    labelIndex: Dict[str, set] = {}
+    for row in subjects:
+        key = str(row.get("subject_key") or "").strip()
+        if not key:
+            continue
+        labels = [row.get("canonical_label")]
+        labels.extend(list(row.get("aliases") or []))
+        for label in labels:
+            normalized = normalizeName(str(label or ""))
+            if normalized:
+                labelIndex.setdefault(normalized, set()).add(key)
+
+    stats = {
+        "agentId": str(agentId),
+        "tenantId": str(tenantId),
+        "dryRun": bool(dryRun),
+        "scanned": 0,
+        "matched": 0,
+        "bound": 0,
+        "wouldBind": 0,
+        "alreadyBound": 0,
+        "ambiguous": 0,
+        "noMatch": 0,
+        "conflicts": 0,
+    }
+    for entity in list(graph.entities.values()):
+        if str(getattr(entity, "agent_id", "") or "") != str(agentId):
+            continue
+        stats["scanned"] += 1
+        if str(getattr(entity, "subject_key", "") or "").strip():
+            stats["alreadyBound"] += 1
+            continue
+        candidates = set()
+        for name in _entityNames(entity):
+            candidates.update(labelIndex.get(name, set()))
+        if not candidates:
+            stats["noMatch"] += 1
+            continue
+        if len(candidates) > 1:
+            stats["ambiguous"] += 1
+            continue
+        stats["matched"] += 1
+        if dryRun:
+            stats["wouldBind"] += 1
+            continue
+        if graph.bindSubjectKey(entity.id, next(iter(candidates))):
+            stats["bound"] += 1
+        else:
+            stats["conflicts"] += 1
+    return stats
