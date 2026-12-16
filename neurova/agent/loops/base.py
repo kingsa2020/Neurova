@@ -1073,6 +1073,13 @@ class BaseAgentLoop(ABC):
                 toolName, exc, exc_info=True,
             )
             return self._failedToolOutcome(tool_call, exc)
+        finally:
+            # A05-01：worker 在任务级 ContextVar 写下本次 call ID；调用结束立即
+            # 清理，避免长驻任务（串行批次在同一任务上下文续跑）把旧 call ID
+            # 带给下一次调用，导致同参调用误回放旧结果。
+            from neurova.core.turn_context import set_turn_tool_call_id
+
+            set_turn_tool_call_id(None)
 
     def _failedToolOutcome(self, tool_call: Dict, exc: BaseException) -> tuple:
         """为一条没有下文的生产调用合成诚实的失败结果（协议仍配对）。"""

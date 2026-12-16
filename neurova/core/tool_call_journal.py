@@ -28,6 +28,7 @@ import os
 import sqlite3
 import threading
 import time
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Tuple
@@ -562,44 +563,51 @@ async def _runJournaledCallCore(executor: Any, tool_name: str, params: Dict[str,
     if not journal.enabled or not _shouldJournal(executor, tool_name):
         return await executor._execute_single_tool(tool_name, params)
     scope = _journalScope(executor)
-    from neurova.core.turn_context import get_turn_tool_call_id
+    from neurova.core.turn_context import get_turn_tool_call_id, set_turn_tool_call_id
 
-    callId = str(get_turn_tool_call_id() or "")
+    callId = str(get_turn_tool_call_id() or "").strip()
+    generatedCallId = False
     if not callId:
-        return {
-            "error": "工具调用缺少请求级 call ID，拒绝写入工具账本",
-            "code": "tool_call_id_missing",
-            "tool_name": tool_name,
-        }
-    key = computeKey(tool_name, params, scope, callId)
-    agent = getattr(executor, "_agent", None)
-    agentId = str(getattr(agent, "agent_id", "") or "")
+        # A05-01 根修：REST/肌肉记忆/本体动作/CUA 评测等非原生工具轮入口没有
+        # 请求级 call ID；账本拒绝会把所有写工具 100% 挡死。此处生成"本次调用级"
+        # 唯一 ID（任务级 ContextVar，执行期给治理/审批/重试闸同一身份），
+        # 执行完立即清理——下一次同参调用生成新 key，不复用旧结果。
+        callId = f"auto_{uuid.uuid4().hex}"
+        set_turn_tool_call_id(callId)
+        generatedCallId = True
     try:
-        from neurova.auth.user_group_model import currentUserTenantId
-
-        tenantId = str(currentUserTenantId() or "")
-    except Exception:  # noqa: BLE001 - 租户面故障按空作用域（旧行为）
-        tenantId = ""
-    result = await journal.run(
-        key,
-        tool_name,
-        scope,
-        invoke=lambda: executor._execute_single_tool(tool_name, params),
-        is_success=getattr(executor, "_result_is_success", None) or (lambda result: True),
-        owner=callId,
-        agentId=agentId,
-        tenantId=tenantId,
-    )
-    # 未知结果进统一收据（J1）：只给路线可判定的 computer_* 工具补 action_result；
-    # 非计算机工具/路线不可判定工具保持原结构（不伪造 route）。
-    if isinstance(result, dict) and tool_name.startswith("computer_"):
+        key = computeKey(tool_name, params, scope, callId)
+        agent = getattr(executor, "_agent", None)
+        agentId = str(getattr(agent, "agent_id", "") or "")
         try:
-            from neurova.computer_use.action_result import attachOutcomeUnknown
+            from neurova.auth.user_group_model import currentUserTenantId
 
-            result = attachOutcomeUnknown(tool_name, result, callId)
-        except Exception:  # noqa: BLE001 - 收据补全失败不改变账本拦截事实
-            logger.debug("未知收据补全失败（忽略）: %s", tool_name, exc_info=True)
-    return result
+            tenantId = str(currentUserTenantId() or "")
+        except Exception:  # noqa: BLE001 - 租户面故障按空作用域（旧行为）
+            tenantId = ""
+        result = await journal.run(
+            key,
+            tool_name,
+            scope,
+            invoke=lambda: executor._execute_single_tool(tool_name, params),
+            is_success=getattr(executor, "_result_is_success", None) or (lambda result: True),
+            owner=callId,
+            agentId=agentId,
+            tenantId=tenantId,
+        )
+        # 未知结果进统一收据（J1）：只给路线可判定的 computer_* 工具补 action_result；
+        # 非计算机工具/路线不可判定工具保持原结构（不伪造 route）。
+        if isinstance(result, dict) and tool_name.startswith("computer_"):
+            try:
+                from neurova.computer_use.action_result import attachOutcomeUnknown
+
+                result = attachOutcomeUnknown(tool_name, result, callId)
+            except Exception:  # noqa: BLE001 - 收据补全失败不改变账本拦截事实
+                logger.debug("未知收据补全失败（忽略）: %s", tool_name, exc_info=True)
+        return result
+    finally:
+        if generatedCallId:
+            set_turn_tool_call_id(None)
 
 
 def _shouldJournal(executor: Any, tool_name: str) -> bool:
