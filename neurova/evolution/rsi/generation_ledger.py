@@ -44,6 +44,7 @@ logger = get_logger(__name__)
 __all__ = [
     "DECISION_KINDS",
     "GENERATIONS_STATE_ENV",
+    "POLICY_CONTEXT_KEYS",
     "ChangeRef",
     "DecisionRef",
     "DeploymentRef",
@@ -52,12 +53,62 @@ __all__ = [
     "GenerationStatus",
     "GenerationTransitionError",
     "SignalRef",
+    "normalizePolicyContext",
     "resolveGenerationsPersistencePath",
     "resolveGenerationsStatePath",
     "safeFileName",
+    "samePolicyContext",
 ]
 
-_PAYLOAD_VERSION = 2
+_PAYLOAD_VERSION = 3
+
+#: 尝试级策略来源（policyContext）的已知键单一事实源：产生该尝试时 agent 所用
+#: 的策略模型身份。只认这两个键；空值/未知键不落（取不到就如实空，不编造）。
+POLICY_CONTEXT_KEYS = ("provider", "model")
+
+
+def normalizePolicyContext(raw: Any) -> Dict[str, str]:
+    """策略来源归一：只留 provider/model 的非空去空白字符串，其余丢弃。
+
+    单一事实源：开代落账、投影标注、读面出街都走这一份；空结果＝来源未知。
+    """
+    if not isinstance(raw, dict):
+        return {}
+    normalized: Dict[str, str] = {}
+    for key in POLICY_CONTEXT_KEYS:
+        value = raw.get(key)
+        if value is None:
+            continue
+        text = str(value).strip()
+        if text:
+            normalized[key] = text
+    return normalized
+
+
+def samePolicyContext(
+    attemptContext: Any, currentContext: Any
+) -> Optional[bool]:
+    """尝试来源与当前策略上下文是否同期（三态：True 同期 / False 跨期 / None 未知）。
+
+    诚实边界：未知不冒充同期也不冒充跨期——任一侧无可用来源、共同键无交集或
+    只有一侧可知时返回 None（消费方按无来源旧行兼容语义处理）；仅当双方共同
+    已知的键全部一致才判同期，出现分歧即判跨期。
+    """
+    attempt = normalizePolicyContext(attemptContext)
+    current = normalizePolicyContext(currentContext)
+    if not attempt or not current:
+        return None
+    compared = False
+    for key in POLICY_CONTEXT_KEYS:
+        left = attempt.get(key)
+        right = current.get(key)
+        if left and right:
+            compared = True
+            if left != right:
+                return False
+        elif left or right:
+            return None  # 只有一侧已知：无法判定同期
+    return True if compared else None
 
 # 世代账本落盘路径开关。未显式设置时不做任何 IO ——
 # 与 NEUROVA_EVOLUTION_ROLLBACK / NEUROVA_EVOLUTION_RSI_SUMMARIES 同款约定。
@@ -461,6 +512,9 @@ class EvolutionGeneration:
     # P6-1/P6-3 前置：每代遥测（wallMs/tokenDelta/shadowConcurrencyPeak）。
     # 无读数=空 dict，不伪造 0。
     telemetry: Dict[str, Any] = field(default_factory=dict)
+    # 尝试级策略来源（policyContext）：产生本代时的策略模型身份（provider/model）。
+    # 空 dict＝取不到（不编造）；跨期证据隔离以该字段为判据（未知按无来源旧行）。
+    policyContext: Dict[str, str] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -478,6 +532,7 @@ class EvolutionGeneration:
             "ownerAgentId": self.ownerAgentId,
             "armApplications": [dict(item) for item in self.armApplications],
             "telemetry": dict(self.telemetry),
+            "policyContext": normalizePolicyContext(self.policyContext),
         }
 
     @classmethod
@@ -506,6 +561,7 @@ class EvolutionGeneration:
                 if isinstance(item, dict)
             ],
             telemetry=dict(raw.get("telemetry") or {}),
+            policyContext=normalizePolicyContext(raw.get("policyContext")),
         )
 
 
@@ -583,6 +639,7 @@ class GenerationLedger:
         basisCommit: str,
         roundNo: Optional[int] = None,
         ownerAgentId: Optional[str] = None,
+        policyContext: Optional[Dict[str, Any]] = None,
     ) -> EvolutionGeneration:
         """开启新一代：status=proposed，世代序号自增；parentNo 必须可解析。
 
@@ -590,6 +647,8 @@ class GenerationLedger:
         据此从账本重建「轮次→世代」映射，不依赖进程内存。
         ``ownerAgentId``（A1 代内归属）：开代方传入的 agent 归属，随世代落盘；
         缺省为空＝无主（消费面按 fail-closed 排除），编排器恒传，不冒充归属。
+        ``policyContext``（尝试级策略来源）：产生本代的策略模型身份
+        （provider/model），归一只留已知非空键；缺省/取不到为空（不编造）。
         """
         with self._lock:
             if parentNo is not None and int(parentNo) not in self._generations:
@@ -603,6 +662,7 @@ class GenerationLedger:
                 changes=[_coerceChange(c) for c in (changes or [])],
                 roundNo=None if roundNo is None else int(roundNo),
                 ownerAgentId=str(ownerAgentId or "").strip(),
+                policyContext=normalizePolicyContext(policyContext),
             )
             self._generations[gen.generationNo] = gen
             self._persist()

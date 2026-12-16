@@ -24,7 +24,11 @@
 
 from typing import Any, Dict, List, Optional, Tuple
 
-from neurova.evolution.rsi.generation_ledger import EvolutionGeneration
+from neurova.evolution.rsi.generation_ledger import (
+    EvolutionGeneration,
+    normalizePolicyContext,
+    samePolicyContext,
+)
 
 # 方向符号：由 ref 中 current -> new 的数值比较机械判定。
 _DIRECTION_UP = "up"
@@ -189,8 +193,10 @@ class ProblemLedger:
     每问题读面：``{ownerAgentId, targetId, parameter, direction, attempts,
     attemptCount, hitCount, rollbackCount, lastOutcome, lastStatus}``；
     ``attempts`` 为逐变更尝试记录 ``{generationNo, rationale, predictedTargets,
-    observedOutcome, verdict, decision, status}``，时间升序（账本序 =
-    generationNo 升序），失败尝试完整保留。
+    observedOutcome, verdict, decision, status, policyContext, samePolicyContext}``，
+    时间升序（账本序 = generationNo 升序），失败尝试完整保留。
+    ``samePolicyContext`` 三态：True 同期 / False 跨期 / None 未知（缺当前上下文
+    或无来源旧行）；跨期判定单源在 ``generation_ledger.samePolicyContext``。
     """
 
     def __init__(
@@ -198,6 +204,7 @@ class ProblemLedger:
         generations: List[Any],
         *,
         ownerAgentId: Optional[str] = None,
+        currentPolicyContext: Optional[Dict[str, Any]] = None,
     ) -> None:
         owner = str(ownerAgentId or "").strip()
         if not owner:
@@ -206,6 +213,7 @@ class ProblemLedger:
                 "缺归属的投影会把跨 agent 尝试并成同一问题组）"
             )
         self._ownerAgentId = owner
+        self._currentPolicyContext = normalizePolicyContext(currentPolicyContext)
         self._excludedLegacy = 0
         self._groups: Dict[Tuple[str, str, str], _ProblemGroup] = {}
         for row in generations:
@@ -248,6 +256,10 @@ class ProblemLedger:
                     "verdict": dict(verdictMap),
                     "decision": decision,
                     "status": str(gen.status),
+                    "policyContext": normalizePolicyContext(gen.policyContext),
+                    "samePolicyContext": samePolicyContext(
+                        gen.policyContext, self._currentPolicyContext
+                    ),
                 }
             )
 

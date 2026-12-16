@@ -80,8 +80,9 @@ from neurova.evolution.rsi.generation_ledger import (
     GenerationStatus,
     GenerationTransitionError,
     SignalRef,
+    normalizePolicyContext,
 )
-from neurova.evolution.rsi.candidate_policy import I_1_VERSION
+from neurova.evolution.rsi.candidate_policy import HISTORY_EVIDENCE_VERSIONS
 from neurova.evolution.rsi.orchestrator import RSIManualApplyError
 from neurova.evolution.rsi.shadow_verify import (
     KIND_PARAMETER,
@@ -201,6 +202,11 @@ class GenerationOrchestrator:
     （``observeOpenCanaries``，P1-4）。
     """
 
+    #: 策略来源回调（构造期注入）；类级缺省 None 让 __new__ 形态测试桩也有一致读法。
+    _policyContextProvider: Optional[
+        Callable[[], Optional[Dict[str, Any]]]
+    ] = None
+
     def __init__(
         self,
         *,
@@ -210,6 +216,7 @@ class GenerationOrchestrator:
         shadowVerify: Optional[Any] = None,
         canaryWindowSeconds: Optional[float] = None,
         canaryHealthCallback: Optional[Callable[[], Optional[Dict[str, Any]]]] = None,
+        policyContextProvider: Optional[Callable[[], Optional[Dict[str, Any]]]] = None,
     ):
         """
         Args:
@@ -226,6 +233,9 @@ class GenerationOrchestrator:
                 返回 ``{"error_rate": x, "success_rate": y, "baseline_success_rate": z}``
                 或 None；缺省 None＝阈值不参与判定（当前无生产错误率信号源，
                 诚实预留，不造假信号）。
+            policyContextProvider: 当前策略来源（provider/model）读取回调（生产装配
+                由 agent 的 LLM 配置/客户端派生，每次开代现读以捕获模型切换）；
+                缺省＝来源未知（空 dict，不编造）。
         """
         self._rsi = rsiOrchestrator
         self._ledger = ledger if ledger is not None else GenerationLedger()
@@ -233,6 +243,7 @@ class GenerationOrchestrator:
         self._shadowVerify = shadowVerify
         self._canaryWindowSeconds = canaryWindowSeconds
         self._canaryHealthCallback = canaryHealthCallback
+        self._policyContextProvider = policyContextProvider
         self._lock = threading.RLock()
         self._roundGenerations: Dict[int, EvolutionGeneration] = {}
         self._roundChanges: Dict[int, List[ShadowChange]] = {}
@@ -270,6 +281,21 @@ class GenerationOrchestrator:
         本访问器只暴露读取入口，不新增状态。
         """
         return self._ledger
+
+    def currentPolicyContext(self) -> Dict[str, str]:
+        """当前策略来源（provider/model）：开代点与治理读面共用的单一读取口。
+
+        每次调用现读 provider 回调（模型/provider 可运行时切换，快照会过期）；
+        未注入或读取失败⇒空 dict（来源未知，不编造）。
+        """
+        provider = self._policyContextProvider
+        if provider is None:
+            return {}
+        try:
+            return normalizePolicyContext(provider())
+        except Exception as exc:  # noqa: BLE001 - 来源取不到按未知（不阻断开代）
+            logger.debug("策略来源读取失败（按未知处理）: %s", exc)
+            return {}
 
     # ── sourceWeights 完整多源：三臂待处理候选的加权调度（读面）──
 
@@ -813,6 +839,7 @@ class GenerationOrchestrator:
             basisCommit=gitHeadShort(),
             roundNo=int(roundNo),
             ownerAgentId=self._ownerAgentId(),
+            policyContext=self.currentPolicyContext(),
         )
         self._roundGenerations[roundNo] = gen
         self._roundChanges[roundNo] = shadowChanges
@@ -2275,23 +2302,29 @@ class GenerationOrchestrator:
         return str(getattr(rsi, "agent_id", "") or "").strip()
 
     def _refreshPolicyProblemHistory(self) -> None:
-        """C1：按轮把 B1 过滤投影刷新进 I_1（证据随行增长）。
+        """C1/C2：按轮把 B1 过滤投影刷新进历史证据策略（证据随行增长）。
 
-        只在策略版本为 I_1 时动手（I_0/其他版本不消费投影）；账本读面故障
-        fail-soft——投影缺席＝无证据逐值等 I_0，不阻断开代。
+        只在策略版本消费历史证据时动手（I_0/其他版本不消费投影）；投影带
+        当前策略来源（policyContext），I_2 据此区分同期/跨期证据。账本读面
+        故障 fail-soft——投影缺席＝无证据逐值等 I_0，不阻断开代。
         """
         policy = getattr(self._rsi, "_candidate_policy", None) if self._rsi else None
-        if policy is None or getattr(policy, "version", "") != I_1_VERSION:
+        if (
+            policy is None
+            or getattr(policy, "version", "") not in HISTORY_EVIDENCE_VERSIONS
+        ):
             return
         try:
             from .problem_ledger import ProblemLedger
 
             groups = ProblemLedger(
-                self._ledger.listAll(), ownerAgentId=self._ownerAgentId()
+                self._ledger.listAll(),
+                ownerAgentId=self._ownerAgentId(),
+                currentPolicyContext=self.currentPolicyContext(),
             ).groupProblems()
             policy.refreshProblemHistory(groups)
         except Exception as exc:  # noqa: BLE001 - 投影故障不阻断开代（无证据诚实降级）
-            logger.debug("I_1 历史证据投影刷新失败(忽略): %s", exc)
+            logger.debug("历史证据投影刷新失败(忽略): %s", exc)
 
     def _annotateAttemptOutcomes(
         self, gen: EvolutionGeneration, outcome: Dict[str, Any]

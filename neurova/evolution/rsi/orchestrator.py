@@ -22,7 +22,7 @@ from .convergence_analyzer import (
     create_convergence_analyzer,
 )
 from .gate_verdict import GateVerdict
-from .generation_ledger import GenerationStatus
+from .generation_ledger import GenerationStatus, samePolicyContext
 
 from .deployment_controller import (
     create_deployment_controller,
@@ -295,6 +295,8 @@ class RSIOrchestrator(RSIArmAutonomyMixin):
             I_0_VERSION,
             I_1_SUMMARY,
             I_1_VERSION,
+            I_2_SUMMARY,
+            I_2_VERSION,
             CandidatePolicy,
         )
         _policy_deps = dict(
@@ -314,6 +316,10 @@ class RSIOrchestrator(RSIArmAutonomyMixin):
             # 谱线的摘要是那条谱线的证据，装配期无权改写。
             if I_1_VERSION not in {e["version"] for e in _ledger.readAll()}:
                 _ledger.register(I_1_VERSION, I_1_SUMMARY)
+            # C2：I_2（历史负证据 + 跨期证据隔离）同规登记——台账已有同号条目
+            # （其他谱线占用）时不覆盖，装配期不改写既有证据。
+            if I_2_VERSION not in {e["version"] for e in _ledger.readAll()}:
+                _ledger.register(I_2_VERSION, I_2_SUMMARY)
             _upgraded = _ledger.latestUpgradedEntry()
             if _upgraded is not None:
                 self._candidate_policy = CandidatePolicy.fromLedgerEntry(
@@ -2633,6 +2639,11 @@ class RSIOrchestrator(RSIArmAutonomyMixin):
         """
         genOrch = getattr(self, "generationOrchestrator", None)
         ledger = genOrch.generationLedger() if genOrch is not None else None
+        currentPolicyContext: Dict[str, str] = {}
+        if genOrch is not None:
+            resolver = getattr(genOrch, "currentPolicyContext", None)
+            if callable(resolver):
+                currentPolicyContext = dict(resolver() or {})
         buckets: Dict[str, Any] = {}
         if ledger is not None:
             gens = ledger.listAll()
@@ -2643,6 +2654,10 @@ class RSIOrchestrator(RSIArmAutonomyMixin):
                 rejected = (
                     gen.status == GenerationStatus.REJECTED.value
                     or (gen.decision is not None and gen.decision.kind == "rejected")
+                )
+                genPolicyContext = dict(getattr(gen, "policyContext", {}) or {})
+                sameContext = samePolicyContext(
+                    genPolicyContext, currentPolicyContext
                 )
                 for idx, change in enumerate(gen.changes):
                     outcome = change.observedOutcome or {}
@@ -2655,10 +2670,13 @@ class RSIOrchestrator(RSIArmAutonomyMixin):
                         "gain": outcome.get("gain"),
                         "rolledBack": outcome.get("rolledBack"),
                         "rejected": rejected,
+                        "policyContext": genPolicyContext,
+                        "samePolicyContext": sameContext,
                     })
                     bucket["changes"] += 1
         return {
             "windowGenerations": _ATTEMPT_ATTRIBUTION_WINDOW,
+            "currentPolicyContext": currentPolicyContext,
             "buckets": buckets,
         }
 

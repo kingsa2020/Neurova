@@ -115,11 +115,35 @@ def wireAgentRsi(agent) -> None:
         try:
             from neurova.evolution.rsi.generation_ledger import (
                 GenerationLedger,
+                normalizePolicyContext,
                 resolveGenerationsPersistencePath,
             )
             from neurova.evolution.rsi.generation_orchestrator import (
                 GenerationOrchestrator,
             )
+
+            def _currentPolicyContext() -> dict:
+                """当前策略来源（provider/model）：每次开代现读，捕获运行时换模型。
+
+                读取优先级：运行时 llm_client（update_agent 重建后的实例）＞
+                agent.config（持久化配置）。取不到如实空（来源未知不编造）。
+                """
+                client = getattr(agent, "llm_client", None)
+                cfg = getattr(agent, "config", None)
+                llmCfg = getattr(cfg, "llm_config", None)
+                provider = (
+                    getattr(client, "provider_id", "")
+                    or getattr(client, "provider", "")
+                    or getattr(cfg, "llm_provider", "")
+                )
+                model = (
+                    getattr(client, "model", "")
+                    or getattr(llmCfg, "model", "")
+                    or getattr(cfg, "llm_model", "")
+                )
+                return normalizePolicyContext(
+                    {"provider": provider, "model": model}
+                )
 
             # EVO-03：生产装配默认挂载持久化账本——治理状态（在途世代/门禁结论/
             # 金丝雀窗）不得因重启丢失；env 显式路径优先，设置键关闭时退化为内存。
@@ -131,6 +155,7 @@ def wireAgentRsi(agent) -> None:
                         agentId=str(getattr(config, "agent_id", "") or "")
                     )
                 ),
+                policyContextProvider=_currentPolicyContext,
             )
             agent.rsi_orchestrator.generationOrchestrator = generationOrchestrator
             # P0-③ 断点续跑：装配即从世代账本重放在途状态（canary 观测窗重挂、

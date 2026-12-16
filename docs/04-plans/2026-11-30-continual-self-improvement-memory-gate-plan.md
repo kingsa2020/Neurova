@@ -335,3 +335,21 @@
 ## 附：实施顺序建议
 
 与 §7.1 一致：主线 批一（A0→A1→A2→A3）→ 批二（B1→B2→F2）→ 批三（C1）；支线 批四（D1→D2）与 批五（E2→E1）无依赖可并行会话拆分——但 `generation_orchestrator.py` 与 `orchestrator.py` 为共享热区，并行会话须按「同文件在途 hunk 用过滤 patch 精确暂存」纪律协同（仓内存档技法），或串行执行避免叠加。批六余量（F1/F4/F3）挂起待各自前置达成。
+
+---
+
+## 11. 后续增量（2026-12-16）：尝试级策略来源 + 跨期证据隔离（C2）
+
+**来源**：2026-12-10 复读 arXiv:2611.18856v2 的 provenance 字段（逐尝试记 domain/benchmark/policy/round）后识别的本仓真缺口——世代账本 `ChangeRef`/`EvolutionGeneration` 无逐尝试策略模型来源，换 provider/model 后旧模型的失败证据仍以同等权重参与 I_1 打分；D2 只标记「继承待重评」，不隔离旧证据。
+
+**设计**（单卡，P1）：
+
+- **来源落账**：`EvolutionGeneration.policyContext`（只认 `provider`/`model` 非空键，单源归一 `normalizePolicyContext`）；开代点 `GenerationOrchestrator._openAndShadow` 经 `policyContextProvider` 现读并写入（生产装配 `wireAgentRsi` 从运行时 `llm_client`／`agent.config` 派生，换模型实时可见）；payload 版本 2→3，旧档缺键读回空（来源未知，不编造）。
+- **同期判定单源**：`samePolicyContext(attempt, current)` 三态（True 同期／False 跨期／None 未知；只有一侧已知的键判 None，不冒充同期）。
+- **投影与读面**：`ProblemLedger` 构造可带 `currentPolicyContext`，逐 attempt 带 `policyContext` 与 `samePolicyContext`；治理读面 `attemptAttribution` 逐条带同上字段并在顶层带 `currentPolicyContext`。
+- **证据消费（I_2，走版本台账）**：`CandidatePolicy.I_2` 同期（含无来源旧行 None，向后兼容）证据按原权重（负证据 ×0.5 降一档）；同期证据在场时跨期证据不参与（同期优先）；无同期证据时跨期负证据只降半档（×0.75，不清零）。I_1 行为不动；I_2 注册同规「台账未知才登记、同号不覆盖」；`fromLedgerEntry` 可按换版条目重建。
+- **不放松**：无历史投影时 I_2 与 I_0 逐值相等；不触 G0–G3／G4 任何门；不改模型可见 prompt 文本（B2 `readoutForPrompt` 原样）。
+
+**判据与实测**：红灯 `tests/unit/evolution/rsi/test_policyProvenance.py` 收集期 `ImportError: cannot import name 'CROSS_CONTEXT_EVIDENCE_PENALTY'`（1 error）→ 绿灯 19 passed；定向回归 160 passed；全目录 A/B（`tests/unit/evolution/rsi/`）：基线 703 passed / 0 failed，改后 389+333=722 passed / 0 failed（+19 全为本卡判据，零新增失败）。**live-verify**：真 `wireAgentRsi` 装配 + 真版本台账换版（装配出 I_2）+ 真 `GenerationLedger` 落盘读回 + 真 `ProblemLedger` + 真 `get_status`（仅影子子进程验证用确定性桩）：`gen1 rejected policyContext=prov-a/model-a` → 切换 `prov-b/model-b` 后 `genOrch.currentPolicyContext()` 实时更新 → 跨期仅负证据 `cross_only_score=0.375`（×0.75）→ 同期再拒 `same_negative_score=0.25`（×0.5）→ 反向不降档 0.5 → `attempt_contexts` 标注 `[False, True]` → `payload_version=3` 落盘读回一致，`PROVENANCE_LIVE_OK`。
+
+**诚实边界**：生产默认装配仍为 I_0；I_2 与 I_1 一样只经改进器版本台账通道被选中（本次 live-verify 经预注册换版条目验证该通道可达）；是否把默认策略切到 I_2 属另行拍板的行为变更。

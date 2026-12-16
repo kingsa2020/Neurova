@@ -65,6 +65,20 @@ HISTORY_EVIDENCE_WINDOW = 3
 #: 负证据降档系数（降一档）。
 HISTORY_EVIDENCE_PENALTY = 0.5
 
+#: I_2：跨期证据隔离——历史证据带策略来源（policyContext）后，同期证据仍按
+#: I_1 全权重（×0.5 降一档）；无同期证据时跨期负证据只降半档（×0.75），
+#: 旧策略模型下的失败不按同期权重否决新模型候选。
+I_2_VERSION = "I_2"
+I_2_SUMMARY = (
+    "历史负证据过滤+跨期证据隔离：同期（含无来源旧行）最近 3 次 attempt "
+    "rejected/rolledBack 降一档（×0.5）；无同期证据时跨期负证据降半档（×0.75）；"
+    "证据源 ProblemLedger 带 policyContext/samePolicyContext 投影"
+)
+CROSS_CONTEXT_EVIDENCE_PENALTY = 0.75
+
+#: 消费历史证据投影的策略版本（I_1 旧语义；I_2 带跨期隔离）。
+HISTORY_EVIDENCE_VERSIONS = (I_1_VERSION, I_2_VERSION)
+
 #: 改进器版本台账的落盘路径 env（与负债账本 NEUROVA_RSI_RECEIPTS 同款约定）。
 IMPROVER_LEDGER_ENV = "NEUROVA_RSI_IMPROVER_LEDGER"
 
@@ -209,6 +223,30 @@ class CandidatePolicy:
             problem_history=problem_history,
         )
 
+    @classmethod
+    def I_2(
+        cls,
+        *,
+        setpoint_lookup: Callable[[str, str], Any],
+        performance_extractor: Callable[[Dict[str, Any]], Optional[float]],
+        sealed_validator: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]],
+        problem_history: Optional[List[Dict[str, Any]]] = None,
+    ) -> "CandidatePolicy":
+        """I_2 历史负证据过滤 + 跨期证据隔离：I_1 之上按来源分期定权。
+
+        证据源 = ProblemLedger 带 ``samePolicyContext`` 的过滤投影（装配方构造期
+        注入，B1 隔离硬门已过滤他 agent 与无主行）；缺投影＝无证据，与 I_0 逐值
+        相等（安全性质同 I_1）。
+        """
+        return cls(
+            version=I_2_VERSION,
+            summary=I_2_SUMMARY,
+            setpoint_lookup=setpoint_lookup,
+            performance_extractor=performance_extractor,
+            sealed_validator=sealed_validator,
+            problem_history=problem_history,
+        )
+
     def refreshProblemHistory(self, problem_history: Optional[List[Dict[str, Any]]]) -> None:
         """C1：装配方按轮刷新历史证据投影（账本随世代增长，构造期快照会过期）。"""
         self._problemHistory = list(problem_history or [])
@@ -268,6 +306,12 @@ class CandidatePolicy:
 
     # ── 自由度二＋三：剪枝次序与打分公式 ──
 
+    @staticmethod
+    def _recentNegative(attempts: List[Dict[str, Any]]) -> bool:
+        return any(
+            str(a.get("status")) in ("rejected", "rolledBack") for a in attempts
+        )
+
     def heuristicScore(self, candidate: Candidate) -> float:
         """粗筛打分。
 
@@ -275,9 +319,18 @@ class CandidatePolicy:
         同参数同方向最近 K 次 attempt 出现 rejected/rolledBack → 降一档
         （× HISTORY_EVIDENCE_PENALTY）；全绿 deployed → 恢复基础分（× 1.0）。
         负证据优先于正证据（混合降档）；窗口外旧失败不追责（如实）。
+
+        I_2（同一公式 + 跨期证据隔离）：按 attempt 带的 ``samePolicyContext``
+        分期——同期（含无来源旧行 None，向后兼容）证据优先决定档位；存在同期
+        证据时跨期证据不参与；无同期证据时跨期负证据只降半档
+        （× CROSS_CONTEXT_EVIDENCE_PENALTY），旧模型下的失败不按同期权重否决
+        新模型候选。
         """
         base = candidate.heuristic_score
-        if self.version != I_1_VERSION or not self._problemHistory:
+        if (
+            self.version not in HISTORY_EVIDENCE_VERSIONS
+            or not self._problemHistory
+        ):
             return base
         opt = candidate.metadata.get("optimization", {})
         parameter = str(opt.get("parameter") or "")
@@ -292,13 +345,22 @@ class CandidatePolicy:
             recent = list(group.get("attempts") or [])[-HISTORY_EVIDENCE_WINDOW:]
             if not recent:
                 continue
-            negatives = [
-                a for a in recent
-                if str(a.get("status")) in ("rejected", "rolledBack")
+            if self.version == I_1_VERSION:
+                if self._recentNegative(recent):
+                    return base * HISTORY_EVIDENCE_PENALTY
+                return base
+            # I_2：同期优先（samePolicyContext 非 False 视为同期/无来源旧行）；
+            # 仅有跨期证据时才消费，且只降半档。
+            sameEvidence = [
+                a for a in recent if a.get("samePolicyContext") is not False
             ]
-            if negatives:
-                return base * HISTORY_EVIDENCE_PENALTY
-            return base  # 全绿：恢复基础分
+            if sameEvidence:
+                if self._recentNegative(sameEvidence):
+                    return base * HISTORY_EVIDENCE_PENALTY
+                return base
+            if self._recentNegative(recent):
+                return base * CROSS_CONTEXT_EVIDENCE_PENALTY
+            return base
         return base
 
     def quickEvalScore(self, candidate: Candidate) -> float:
