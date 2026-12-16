@@ -286,15 +286,21 @@ class TestNoKnownVulnerableRuntimePackages:
         # 未发完即启动响应并销毁会话，请求体错误会两次进入错误路径，二次调用清掉
         # 已存回调，响应可写流的错误处理器抛未捕获 TypeError → Node 进程退出。
         # 远程触发要求 streaming request body；request/Buffer/generator 不受影响。
-        # 修复线 7.30.4 / 8.14.1（7.x 父包区间声明的下界内）——下界由 7.30.1 抬到 7.30.4。
+        # 同批第二条：MemoryCacheStore/SqliteCacheStore 计算响应体字节数时把每个
+        # chunk 作为独立 Buffer 持有——大量 1 字节块的对象开销不受字节上限约束；
+        # Memory 数个并发响应、Sqlite（默认条目上限 2GB）单个响应即可耗尽堆。
+        # 修复线同为 7.30.4 / 8.14.1（7.x 父包区间声明的下界内）——下界由 7.30.1
+        # 抬到 7.30.4。
         "undici": (
             "7.30.4",
             ("node_modules/@upstash/context7-mcp",),
             "CVE-2026-109383 / GHSA-xjj6-f33q-929c / GHSA-f72v-6w45-q472 / GHSA-4qv8-2p9j-2685 "
-            "+ 2026-12 通告（HTTP/2 stream 请求体崩溃，修复线 7.30.4/8.14.1）",
+            "+ 2026-12 通告（HTTP/2 stream 请求体崩溃；缓存存储分块对象开销 DoS；"
+            "修复线 7.30.4/8.14.1）",
             "证书验证绕过（tls 选项经 JSON 深克隆转发时检查函数被丢弃）+ 过量 "
             "content-encoding 的未捕获错误（DoS）+ HTTP/2 流式上传时请求体错误二次回调"
-            "导致未捕获 TypeError 终止 Node 进程",
+            "导致未捕获 TypeError 终止 Node 进程 + 缓存拦截器按 chunk 持有小 Buffer，"
+            "对象级开销绕过字节上限导致堆耗尽",
         ),
         "fast-uri": (
             "3.1.9",
