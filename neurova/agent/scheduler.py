@@ -307,6 +307,22 @@ class AutomationTask:
     success_count: int = 0
     failure_count: int = 0
 
+    def __post_init__(self) -> None:
+        """M-09 硬闸：SCRIPT 任务禁止创建（受限 exec 可经类内省逃逸）。
+
+        原 `ScriptTaskExecutor` 的白名单 builtins 仍拦不住
+        `().__class__.__bases__[0].__subclasses__()` 类内省逃逸；当前唯一
+        AutomationTask 构造点 projects_api 只建 WORKFLOW，属潜伏面。在构造处
+        显式拒绝全部 SCRIPT 形态（含 task.type 与 request.type 错配），防未来
+        新增入口无意打开；真要启用须先改成子进程沙箱并同批更新本守卫。
+        """
+        requestType = self.request.type if self.request is not None else None
+        if self.type == TaskType.SCRIPT or requestType == TaskType.SCRIPT:
+            raise ValueError(
+                "SCRIPT 定时任务已被禁用：受限 exec 存在类内省逃逸面，"
+                "禁止通过任务体系创建脚本任务（需先改子进程沙箱）"
+            )
+
     def to_dict(self) -> Dict[str, Any]:
         return {
             "id": self.id,
