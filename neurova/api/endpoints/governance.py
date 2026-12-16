@@ -363,7 +363,20 @@ async def approve_and_execute(request: Request, request_id: str,
         return {"code": 0, "data": data}
 
     executor = ToolExecutor(agent)
-    result = await executor._execute_single_tool(tool_name, params, skip_governance=True)
+    # A05-02 根修：带外审批由本端点消费（默认 0s 等待，consumer != waiter），
+    # 执行期没有请求边界身份 → 技能租户/SSH 凭据桶/MCP per-user 规则全按
+    # default 判定。重放前后恢复发起者身份（try/finally 还原，不泄漏）。
+    from neurova.core.identity_context import get_request_user_id, set_request_user_id
+
+    previousUserId = get_request_user_id()
+    initiatorUserId = str(req.user_id or "").strip()
+    if initiatorUserId:
+        set_request_user_id(initiatorUserId)
+    try:
+        result = await executor._execute_single_tool(tool_name, params, skip_governance=True)
+    finally:
+        if initiatorUserId:
+            set_request_user_id(previousUserId)
     am._record_execution_result(request_id, "endpoint", result)
     logger.info("审批 %s 已批准并重放执行: %s", request_id, tool_name)
 
