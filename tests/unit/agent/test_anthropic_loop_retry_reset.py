@@ -14,9 +14,21 @@ from unittest.mock import MagicMock
 import pytest
 
 from neurova.agent.loops.anthropic_loop import AnthropicLoop
+from neurova.agent_core import AgentLLMClient
 from neurova.llm_client import LLMResponse
 
 MODEL = "claude-3-5-sonnet"
+
+
+class _FacadeClient(AgentLLMClient):
+    """走真实装配点门面：只把路由层流源换成测试替身。"""
+
+    def __init__(self, inner):
+        super().__init__(model=MODEL, provider_id="test-provider")
+        self._inner = inner
+
+    def _get_client(self):
+        return self._inner
 
 
 class StreamClient:
@@ -41,8 +53,8 @@ def makeLoop(client):
     agent.config.agent_id = "anthropic-probe-id"
     agent.config.llm_model = MODEL
     loop = AnthropicLoop(agent)
-    loop.llm_client = client
-    agent.llm_client = client
+    loop.llm_client = _FacadeClient(client)
+    agent.llm_client = loop.llm_client
     return loop
 
 

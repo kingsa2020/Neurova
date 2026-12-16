@@ -212,10 +212,14 @@ class AgentLLMClient:
         async for chunk in self._get_client().chat_stream(
             messages, model=call_model, provider_id=call_provider, **kwargs
         ):
-            # 渠道消费者无倒计时 UI：retry_status 过程事件不下发（错误 dict 照旧
-            # 透传）。Web 聊天走 chat_pipeline→loop→llm_client，不经过此处。
+            # 渠道消费者无倒计时 UI：非 reset 的 retry_status 过程事件不下发；
+            # 但 reset=True 表示半截回复作废——必须透传，否则 OpenAI/Anthropic
+            # 环与 legacy 的 reply_parts.clear() 永不触发，两候选模型的输出
+            # 会被拼成一条缝合回复（A04-01）。错误 dict 照旧透传。
             if isinstance(chunk, dict) and chunk.get("retry_status") and not chunk.get("error"):
-                continue
+                payload = chunk.get("retry_status")
+                if not (isinstance(payload, dict) and payload.get("reset")):
+                    continue
             yield chunk
 
     def get_stats(self):

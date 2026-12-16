@@ -16,10 +16,29 @@ import pytest
 
 from neurova.agent.chat_pipeline import ChatContext, ChatPipeline
 from neurova.agent.loops.openai_loop import OpenAILoop
+from neurova.agent_core import AgentLLMClient
 
 
 def run(coro):
     return asyncio.run(coro)
+
+
+def _facade(chunks):
+    """走真实装配点 `AgentLLMClient.chat_stream` 过滤层（只替换路由层流源）。"""
+
+    class _RouterClient:
+        async def chat_stream(self, messages, **kwargs):
+            for c in chunks:
+                yield c
+
+    class _Facade(AgentLLMClient):
+        def __init__(self):
+            super().__init__(model="test-model", provider_id="test-provider")
+
+        def _get_client(self):
+            return _RouterClient()
+
+    return _Facade()
 
 
 def _chunk(text):
@@ -39,12 +58,8 @@ class TestOpenAILoopRetryStatusEvents:
     def _loop(self, chunks):
         loop = OpenAILoop.__new__(OpenAILoop)
         loop.agent = MagicMock()
-        loop.llm_client = SimpleNamespace(chat_stream=lambda messages, **kw: self._agen(chunks))
+        loop.llm_client = _facade(chunks)
         return loop
-
-    async def _agen(self, chunks):
-        for c in chunks:
-            yield c
 
     def test_retry_status_dict_forwarded_as_event(self):
         loop = self._loop([
@@ -61,7 +76,8 @@ class TestOpenAILoopRetryStatusEvents:
 
         events = run(collect())
         types = [e["type"] for e in events]
-        assert types.count("retry_status") == 1
+        # 非 reset 的倒计时事件在 AgentLLMClient 门面被吞（渠道/前端无倒计时 UI 语义）
+        assert types.count("retry_status") == 0
         assert types.count("content") == 2
         done = [e for e in events if e["type"] == "done"][0]
         # 无 reset：前半+后半都计入回复
@@ -171,13 +187,9 @@ class TestLegacyStreamReset:
         pipeline = ChatPipeline.__new__(ChatPipeline)
         chunks = [_chunk("前半"), _status("waiting", reset=True), _chunk("后半")]
 
-        async def _agen(cs):
-            for c in cs:
-                yield c
-
         pipeline._agent = MagicMock()
-        # llm_client 是只读属性（读 self._agent.llm_client），经 agent 注入
-        pipeline._agent.llm_client = SimpleNamespace(chat_stream=lambda messages: _agen(chunks))
+        # 走真实装配点门面（只替换路由层流源）
+        pipeline._agent.llm_client = _facade(chunks)
 
         reply = run(pipeline._call_legacy_stream(
             ChatContext(user_input="q", stream=True, metadata={})
