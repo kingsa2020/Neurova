@@ -81,9 +81,17 @@ def fusionMode(tenantId: str = "", agentId: str = "") -> str:
                     return _normalizeMode(str(scopes[key]))
     if tenant or agent:
         try:
-            from neurova.agent.recall_canary import canaryEligible, canaryEnabled
+            from neurova.agent.recall_canary import (
+                canaryEligible,
+                canaryEnabled,
+                canaryStopped,
+            )
 
-            if canaryEnabled() and canaryEligible(tenant, agent).get("eligible"):
+            if (
+                canaryEnabled()
+                and canaryEligible(tenant, agent).get("eligible")
+                and not canaryStopped(tenant, agent)
+            ):
                 return "on"
         except Exception:  # noqa: BLE001 - 金丝雀评估故障回落基础模式
             pass

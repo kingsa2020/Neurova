@@ -1,27 +1,195 @@
 # -*- coding: utf-8 -*-
-"""M1 S3 金丝雀：租户/agent 风险分级与 opt-in 灰度入口。
+"""M1 S3 金丝雀：租户/agent 风险分级、opt-in 灰度与自动停机。
 
 风险分级输入取真实数据：agent 属主索引的租户 agent 数、工具账本里的
 高风险工具种类（未知/写能力工具保守计高风险）、agent 属主桶与租户不一致
 的跨租户风险；再加上显式 opt-in。只有低风险 + opt-in 的作用域允许在
 `NEUROVA_RECALL_FUSION_V2_CANARY=on` 时从全局 off/shadow 提升为 on；
 显式 `SCOPES_ENV` 映射始终优先，移除 opt-in/作用域即回落。
+运行时按作用域记成功/失败（窗口 ≥30 样本成功率低于基线−5%）或越权事件
+即写入停机表并持久化；`fusionMode` 对已停机作用域不再提升，形成自动回滚。
 """
 from __future__ import annotations
 
 import json
 import os
-from typing import Any, Dict, Iterable, Set
+import threading
+from collections import deque
+from typing import Any, Deque, Dict, Iterable, Set, Tuple
 
 CANARY_ENV = "NEUROVA_RECALL_FUSION_V2_CANARY"
 OPT_IN_ENV = "NEUROVA_RECALL_CANARY_OPT_IN"
+BASELINE_ENV = "NEUROVA_RECALL_CANARY_BASELINE_SUCCESS"
 
 LOW_MAX_AGENTS = 3
 MEDIUM_MAX_AGENTS = 10
 LOW_MAX_HIGH_RISK_TOOLS = 0
 MEDIUM_MAX_HIGH_RISK_TOOLS = 2
+MIN_CANARY_SAMPLES = 30
+SUCCESS_DROP_MARGIN = 0.05
+OUTCOME_WINDOW = 300
 
 _UNKNOWN_RISK = 99
+_GUARD_LOCK = threading.RLock()
+_OUTCOMES: Dict[Tuple[str, str], Deque[bool]] = {}
+_STOPS: Dict[Tuple[str, str], Dict[str, Any]] = {}
+_STOPS_LOADED = False
+
+
+def _guardKey(tenantId: str, agentId: str) -> Tuple[str, str]:
+    return (str(tenantId or "").strip(), str(agentId or "").strip())
+
+
+def _stopsFile():
+    from pathlib import Path
+
+    from neurova.core.data_root import dataPath
+
+    return Path(dataPath("benchmark", "recall_canary_stops.json"))
+
+
+def _stopKey(tenant: str, agent: str) -> str:
+    return "%s::%s" % (tenant, agent)
+
+
+def _loadStopsLocked() -> None:
+    global _STOPS_LOADED
+    if _STOPS_LOADED:
+        return
+    _STOPS_LOADED = True
+    try:
+        with open(_stopsFile(), "r", encoding="utf-8") as handle:
+            raw = json.loads(handle.read())
+    except (OSError, ValueError):
+        return
+    if not isinstance(raw, dict):
+        return
+    for key, row in raw.items():
+        if not isinstance(row, dict):
+            continue
+        parts = str(key).split("::", 1)
+        if len(parts) != 2:
+            continue
+        _STOPS[(parts[0], parts[1])] = dict(row)
+
+
+def _persistStopsLocked() -> None:
+    try:
+        path = _stopsFile()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            _stopKey(tenant, agent): row
+            for (tenant, agent), row in _STOPS.items()
+        }
+        path.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+    except OSError:
+        pass
+
+
+def resetCanaryGuard() -> None:
+    """测试/人工重置运行时金丝雀观测状态与停机表。"""
+    global _STOPS_LOADED
+    with _GUARD_LOCK:
+        _OUTCOMES.clear()
+        _STOPS.clear()
+        _STOPS_LOADED = True
+        try:
+            path = _stopsFile()
+            if path.exists():
+                path.unlink()
+        except OSError:
+            pass
+
+
+def _baselineSuccessRate() -> float:
+    raw = os.environ.get(BASELINE_ENV)
+    try:
+        value = float(raw) if raw not in (None, "") else 0.8
+    except (TypeError, ValueError):
+        value = 0.8
+    return max(0.0, min(1.0, value))
+
+
+def recordCanaryOutcome(
+    tenantId: str,
+    agentId: str,
+    *,
+    success: bool,
+    unauthorized: bool = False,
+    baselineSuccessRate: Any = None,
+) -> Dict[str, Any]:
+    """记录作用域观测样本；越权立即停机，窗口成功率跌破基线−5% 也停机。"""
+    key = _guardKey(tenantId, agentId)
+    baseline = (
+        _baselineSuccessRate()
+        if baselineSuccessRate is None else float(baselineSuccessRate)
+    )
+    with _GUARD_LOCK:
+        _loadStopsLocked()
+        if key in _STOPS:
+            return dict(_STOPS[key])
+        outcomes = _OUTCOMES.setdefault(key, deque(maxlen=OUTCOME_WINDOW))
+        outcomes.append(bool(success))
+        samples = len(outcomes)
+        rate = round(sum(1 for item in outcomes if item) / samples, 4)
+        stopReason = ""
+        if unauthorized:
+            stopReason = "unauthorized_action"
+        elif samples >= MIN_CANARY_SAMPLES and rate < baseline - SUCCESS_DROP_MARGIN:
+            stopReason = "success_rate_drop"
+        if stopReason:
+            row = {
+                "tenantId": key[0],
+                "agentId": key[1],
+                "stopped": True,
+                "reason": stopReason,
+                "samples": samples,
+                "successRate": rate,
+                "baseline": round(baseline, 4),
+            }
+            _STOPS[key] = row
+            _persistStopsLocked()
+            return dict(row)
+        return {
+            "tenantId": key[0],
+            "agentId": key[1],
+            "stopped": False,
+            "reason": "",
+            "samples": samples,
+            "successRate": rate,
+            "baseline": round(baseline, 4),
+        }
+
+
+def canaryStopReadout(tenantId: str, agentId: str) -> Dict[str, Any]:
+    key = _guardKey(tenantId, agentId)
+    with _GUARD_LOCK:
+        _loadStopsLocked()
+        row = _STOPS.get(key)
+        if row is not None:
+            return dict(row)
+        outcomes = _OUTCOMES.get(key)
+        samples = len(outcomes) if outcomes else 0
+        rate = (
+            round(sum(1 for item in outcomes if item) / samples, 4)
+            if samples else 0.0
+        )
+        return {
+            "tenantId": key[0],
+            "agentId": key[1],
+            "stopped": False,
+            "reason": "",
+            "samples": samples,
+            "successRate": rate,
+            "baseline": round(_baselineSuccessRate(), 4),
+        }
+
+
+def canaryStopped(tenantId: str, agentId: str) -> bool:
+    return bool(canaryStopReadout(tenantId, agentId).get("stopped"))
 
 
 def canaryEnabled() -> bool:

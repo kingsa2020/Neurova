@@ -61,6 +61,27 @@ def resetSourceCalibrationWeightCache() -> None:
         _SOURCE_WEIGHT_CACHE.clear()
 
 
+def _recordCanaryOutcome(context: Any, ok: bool) -> None:
+    """把一次 on 融合结果计入 S3 金丝雀作用域窗口（仅 canary 开启时）。"""
+    try:
+        from neurova.agent.recall_canary import (
+            canaryEnabled,
+            recordCanaryOutcome,
+        )
+
+        if not canaryEnabled():
+            return
+        metadata = getattr(context, "metadata", None) or {}
+        if not isinstance(metadata, Mapping):
+            return
+        tenant = str(metadata.get("tenant_id") or "").strip()
+        agent = str(metadata.get("agent_id") or "").strip()
+        if tenant or agent:
+            recordCanaryOutcome(tenant, agent, success=bool(ok))
+    except Exception:  # noqa: BLE001 - 观测面故障不阻断检索
+        pass
+
+
 def _rowSourceOf(row: Any) -> str:
     """检索行的事实来源：行自带 `source` 优先，其次 `_source_profile.sourceType`。"""
     if isinstance(row, Mapping):
@@ -733,6 +754,7 @@ class MemoryRetrievalChain:
                 except Exception as exc:  # noqa: BLE001 - 熔断降级，不阻断检索
                     elapsedMs = (time.monotonic() - started) * 1000.0
                     self._fusionWindow.record(False, elapsedMs)
+                    _recordCanaryOutcome(context, False)
                     self._fusionErrorStreak += 1
                     if self._fusionErrorStreak >= self.FUSION_CIRCUIT_THRESHOLD:
                         self._fusionCircuitOpen = True
@@ -751,6 +773,7 @@ class MemoryRetrievalChain:
                 else:
                     elapsedMs = (time.monotonic() - started) * 1000.0
                     self._fusionWindow.record(True, elapsedMs)
+                    _recordCanaryOutcome(context, True)
                     if self._fusionWindow.shouldTrip():
                         self._fusionCircuitOpen = True
                     self._fusionErrorStreak = 0

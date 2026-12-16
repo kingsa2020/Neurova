@@ -69,3 +69,45 @@ def testExplicitScopeMappingOverridesCanary(monkeypatch):
     monkeypatch.setattr(recall_canary, "_isCrossTenant", lambda _tenant, _agent: False)
 
     assert fusionMode("tenant-a", "agent-1") == "shadow"
+
+
+def testCanaryStopsAfterSuccessRateDrop(monkeypatch):
+    monkeypatch.setenv("NEUROVA_RECALL_CANARY_BASELINE_SUCCESS", "0.8")
+    recall_canary.resetCanaryGuard()
+
+    for index in range(30):
+        recall_canary.recordCanaryOutcome(
+            "tenant-a", "agent-1", success=index < 20
+        )
+
+    readout = recall_canary.canaryStopReadout("tenant-a", "agent-1")
+    assert readout["stopped"] is True
+    assert readout["reason"] == "success_rate_drop"
+    assert recall_canary.canaryStopped("tenant-a", "agent-1") is True
+
+
+def testCanaryUnauthorizedActionStopsImmediately():
+    recall_canary.resetCanaryGuard()
+
+    readout = recall_canary.recordCanaryOutcome(
+        "tenant-a", "agent-1", success=True, unauthorized=True
+    )
+
+    assert readout["stopped"] is True
+    assert readout["reason"] == "unauthorized_action"
+    assert recall_canary.canaryStopped("tenant-a", "agent-1") is True
+
+
+def testFusionModeFallsBackWhenCanaryStopped(monkeypatch):
+    monkeypatch.setenv("NEUROVA_RECALL_FUSION_V2", "off")
+    monkeypatch.setenv("NEUROVA_RECALL_FUSION_V2_CANARY", "on")
+    monkeypatch.setenv("NEUROVA_RECALL_CANARY_BASELINE_SUCCESS", "0.8")
+    monkeypatch.setattr(recall_canary, "canaryEligible", lambda _t, _a: {"eligible": True})
+    recall_canary.resetCanaryGuard()
+
+    assert fusionMode("tenant-a", "agent-1") == "on"
+    for index in range(30):
+        recall_canary.recordCanaryOutcome(
+            "tenant-a", "agent-1", success=index < 20
+        )
+    assert fusionMode("tenant-a", "agent-1") == "off"
