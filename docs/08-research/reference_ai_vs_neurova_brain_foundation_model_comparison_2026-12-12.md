@@ -856,7 +856,10 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
   `unevidenced` 不按 0 分淘汰。
 - **U1b 已完成（7c1ac325b）**：`RecallCoordinate` 契约（`calibrateRows`/
   `recallCoordinates`）；Unified `_dedup_rank` 跨 kind 只比校准分；fusion metadata
-  带 coordinates。**残留**：坐标 recency/scope 仍是可选空值，需真实来源再补。
+  带 coordinates。**残留已补（7ac84eff7）**：坐标 recency 从行
+  `recency/last_accessed_at/updated_at/created_at` 读取，scope 从行
+  `scope/metadata.scope/metadata.chat_scope/chat_scope` 读取（列表按冒号
+  拼接；无源时仍如实空，不猜值）。
 - **U2a 已完成（532169468）**：前端 `listCqMatrix()` 默认 `with_accuracy=true`。
 - **U2b 完成（259f685cd + dc7c9e2fa + 9a8cb452f）**：CQ 全链 tenant 透传 +
   `transitiveClosure` 租户 SQL + HTTP 从登录身份取租户；20 个非生产 CQ 用
@@ -1014,8 +1017,9 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
   经 graph_bridge 导入真实 `has_code` 候选）、CQ-21（隔离副本 is_a 链增量
   递归闭包 vs 独立期望）。生产 measured 5/25→**25/25**，V1 全部 CQ 均有
   生产 oracle；虚拟 fixture-only 读面与判据已无消费者，按 R7 退役。
-- 其余 V15/V16 仍按原表待做；
-  V3/V15/V16 明确依赖数据/模型/执行器，不是代码可独闭。
+- V3 已按 2026-12-16 用户指示以模拟观测闭合（651584deb）；V15/V16 已按
+  原推荐 B 维持边界闭合（不私加 `subject_key`、多模态保持 `wired=false`）；
+  V1–V16 已全部收口。
 
 **剩余卡阻断面与拍板影响（2026-12-15）**：
 
