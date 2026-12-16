@@ -161,18 +161,21 @@ async def runSchemaSuggestions(
 async def approveSchemaSuggestion(
     suggestion_id: str,
     evidence_hash: str = "",
+    evidence_mode: str = "shadow",
     current_user: Dict[str, Any] = Depends(get_current_user_or_service),
 ):
     """批准术语建议（仅管理员）：登记概念术语 + 回填目录 term_id 链接。
 
     evidence_hash（P3-1a）：建议绑定证据内容哈希，审批请求必须回带同一哈希。
+    evidence_mode（AJ-3）：默认 shadow 只展示 evidence 回执；enforce 校验失败拒批。
     """
     _requireAdmin(current_user)
     try:
         result = _suggester().decideSuggestion(
             _tenantOf(current_user), str(suggestion_id or "").strip(),
             "approved", reviewedBy=str(current_user.get("username") or ""),
-            evidenceHash=str(evidence_hash or "").strip())
+            evidenceHash=str(evidence_hash or "").strip(),
+            evidenceMode=str(evidence_mode or "shadow"))
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except ValueError as exc:
@@ -233,6 +236,8 @@ class CheckGateRequest(BaseModel):
     # AJ-1：外部任务判据（默认 off 旁路；shadow 只记账；enforce 退化即 fail）
     fitness_mode: Literal["off", "shadow", "enforce"] = "off"
     fitness_cq_ids: List[str] = Field(default_factory=list)
+    # AJ-3：schema 编辑证据处置档位（默认 shadow 只记账）
+    evidence_mode: Literal["off", "shadow", "enforce"] = "shadow"
     # 缺省仍按 "default" 作用域（兼容既有调用方）；可显式指定候选所属 agent
     agent_id: str = ""
 
@@ -261,5 +266,6 @@ async def runOntologyCheckGate(
                     ruleRegistrations=body.rule_registrations,
                     factCandidates=body.fact_candidates,
                     fitnessMode=body.fitness_mode,
-                    fitnessCqIds=body.fitness_cq_ids or None)
+                    fitnessCqIds=body.fitness_cq_ids or None,
+                    evidenceMode=body.evidence_mode)
     return {"code": 0, "message": "success", "data": out}

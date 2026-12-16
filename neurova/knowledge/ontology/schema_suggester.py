@@ -367,13 +367,21 @@ class SchemaSuggester:
         return out
 
     def decideSuggestion(self, tenantId: str, suggestionId: str, decision: str,
-                         reviewedBy: str = "", evidenceHash: str = "") -> Dict[str, Any]:
+                         reviewedBy: str = "", evidenceHash: str = "",
+                         evidenceMode: str = "shadow") -> Dict[str, Any]:
         """人工处置：approved 落术语并回填目录链接；rejected 留审计不再重生。
 
         证据哈希绑定（P3-1a）：建议带 evidence_hash 时审批请求必须回带同一哈希。
+        AJ-3：payload 可选带 `rationale`/`evidenceRefs`，审批回执展示确定性证据
+        报告；evidenceMode=shadow 只记账，enforce 下证据未通过即拒绝。
         """
         if decision not in ("approved", "rejected"):
             raise ValueError("decision 只允许 approved|rejected，收到 %r" % decision)
+        mode = str(evidenceMode or "shadow").strip().lower()
+        from .schema_evidence import SCHEMA_EVIDENCE_MODES, validateSchemaEditEvidence
+        if mode not in SCHEMA_EVIDENCE_MODES:
+            raise ValueError("evidenceMode 仅允许 %s，收到 %r"
+                             % (" / ".join(SCHEMA_EVIDENCE_MODES), evidenceMode))
         tenant = str(tenantId or "default")
         with self._store._lock:
             getClause, getParams = tenant_sql_where(tenant)
@@ -398,6 +406,22 @@ class SchemaSuggester:
                     "建议 %s 的证据哈希不匹配（expected %s, got %s）"
                     % (suggestionId, expectedHash, got))
         payload = json.loads(row["payload_json"] or "{}")
+        evidenceReport = None
+        if decision == "approved" and mode != "off":
+            evidenceReport = validateSchemaEditEvidence(
+                self._store, tenant, [{
+                    "targetType": "schema_suggestion",
+                    "targetId": str(row["target"] or suggestionId),
+                    "rationale": payload.get("rationale") or "",
+                    "evidenceRefs": payload.get("evidenceRefs",
+                                                payload.get("evidence_refs")),
+                }], registry=self._terms)
+            evidenceReport["mode"] = mode
+            if mode == "enforce" and evidenceReport["verdict"] == "fail":
+                summary = evidenceReport["summary"]
+                raise ValueError(
+                    "evidence fail：schema 建议 %s 证据校验未通过（缺理由 %d / 无效引用 %d）"
+                    % (suggestionId, summary["missingRationale"], summary["invalidRefs"]))
         applied: Dict[str, Any] = {}
         if decision == "approved" and row["kind"] == "term":
             termId = _slugTermId(str(payload.get("name") or ""))
@@ -408,7 +432,8 @@ class SchemaSuggester:
                     definition=str(payload.get("description") or ""),
                     aliases=[str(a) for a in (payload.get("synonyms") or [])],
                     tenantId=tenant, actorId=str(reviewedBy or ""),
-                    reason="schema 建议批准：%s" % suggestionId)
+                    reason=str(payload.get("rationale")
+                               or ("schema 建议批准：%s" % suggestionId)))
             self._catalog.linkTableTerm(tenant, str(payload.get("table_id") or ""), termId)
             applied = {"term_id": termId,
                        "table_id": str(payload.get("table_id") or "")}
@@ -419,6 +444,8 @@ class SchemaSuggester:
                 (decision, _now(), str(reviewedBy or ""), str(suggestionId or "")))
         result = dict(applied)
         result.update({"suggestion_id": str(suggestionId), "status": decision})
+        if evidenceReport is not None:
+            result["evidence"] = evidenceReport
         return result
 
     # ── 内部 ────────────────────────────────────────────────

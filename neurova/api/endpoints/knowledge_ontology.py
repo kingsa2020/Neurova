@@ -17,7 +17,7 @@ S2 开写面：术语/规则 CRUD、删除前影响面、变更留痕。判据�
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Path
 from pydantic import BaseModel, Field
@@ -129,6 +129,9 @@ class ShapeWriteRequest(BaseModel):
     message: str = ""
     enabled: bool = True
     version: str = "v1"
+    # AJ-3：schema 编辑证据（可选；evidence_mode 默认 shadow 只记账）
+    rationale: str = ""
+    evidence_refs: List[str] = Field(default_factory=list)
 
 
 def _shapeRegistry(store: Any):
@@ -434,52 +437,103 @@ async def list_ontology_shapes(
 async def create_ontology_shape(
     body: ShapeWriteRequest, request: Request,
     current_user: Dict = Depends(get_current_user_or_service),
+    evidence_mode: str = "shadow",
 ):
-    """登记形状（B10 L4）：与内置 6 项校验撞车即拒；写前/dry-run 同求值器。"""
+    """登记形状（B10 L4）：与内置 6 项校验撞车即拒；写前/dry-run 同求值器。
+
+    AJ-3：body 可带 rationale/evidence_refs；evidence_mode 默认 shadow。
+    """
     _requireAdmin(current_user)
+    from neurova.knowledge.ontology.schema_evidence import (
+        SCHEMA_EVIDENCE_MODES, validateSchemaEditEvidence,
+    )
+
     store, _, _ = _ontologyParts()
+    tenant = _tenantOf(current_user)
+    registry = _shapeRegistry(store)
     shapeId = str(body.shape_id or "").strip()
     if not shapeId:
         raise HTTPException(status_code=400, detail="shape_id 不能为空")
+    mode = str(evidence_mode or "shadow").strip().lower()
+    if mode not in SCHEMA_EVIDENCE_MODES:
+        raise HTTPException(status_code=400, detail="evidence_mode 非法: %s" % evidence_mode)
+    evidenceReport = None
+    if mode != "off":
+        evidenceReport = validateSchemaEditEvidence(
+            store, tenant, [{
+                "targetType": "shape", "targetId": shapeId,
+                "rationale": body.rationale, "evidenceRefs": body.evidence_refs,
+            }], shapes=registry)
+        evidenceReport["mode"] = mode
+        if mode == "enforce" and evidenceReport["verdict"] == "fail":
+            raise HTTPException(status_code=400, detail={
+                "message": "evidence fail：形状 %s 证据校验未通过" % shapeId,
+                "evidence": evidenceReport})
     try:
-        shape = _shapeRegistry(store).register(
-            _tenantOf(current_user), shapeId, body.target_kind, body.constraint_kind,
+        shape = registry.register(
+            tenant, shapeId, body.target_kind, body.constraint_kind,
             body.constraint, pathJson=body.path, targetTermId=body.target_term_id,
             severity=body.severity, message=body.message, enabled=body.enabled,
-            version=body.version, actorId=_actorOf(current_user), reason=body.message)
+            version=body.version, actorId=_actorOf(current_user),
+            reason=str(body.rationale or body.message))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     activityId = _landActivity(store, "ontology_shape_write", current_user, "create",
                                {"shape_id": shapeId}, body.message)
-    return {"code": 0, "message": "success",
-            "data": {"shape": shape, "activity_id": activityId}}
+    data = {"shape": shape, "activity_id": activityId}
+    if evidenceReport is not None:
+        data["evidence"] = evidenceReport
+    return {"code": 0, "message": "success", "data": data}
 
 
 @router.put("/ontology/shapes/{shape_id}")
 async def update_ontology_shape(
     shape_id: str, body: ShapeWriteRequest, request: Request,
     current_user: Dict = Depends(get_current_user_or_service),
+    evidence_mode: str = "shadow",
 ):
-    """更新形状（B10 L4）：不存在 404；不允许 PUT 静默新建。"""
+    """更新形状（B10 L4）：不存在 404；不允许 PUT 静默新建。AJ-3 证据同 create。"""
     _requireAdmin(current_user)
+    from neurova.knowledge.ontology.schema_evidence import (
+        SCHEMA_EVIDENCE_MODES, validateSchemaEditEvidence,
+    )
+
     store, _, _ = _ontologyParts()
     tenant = _tenantOf(current_user)
     registry = _shapeRegistry(store)
     shapeId = str(shape_id or "").strip()
     if not registry.get(shapeId, tenantId=tenant):
         raise HTTPException(status_code=404, detail="形状不存在: %s" % shapeId)
+    mode = str(evidence_mode or "shadow").strip().lower()
+    if mode not in SCHEMA_EVIDENCE_MODES:
+        raise HTTPException(status_code=400, detail="evidence_mode 非法: %s" % evidence_mode)
+    evidenceReport = None
+    if mode != "off":
+        evidenceReport = validateSchemaEditEvidence(
+            store, tenant, [{
+                "targetType": "shape", "targetId": shapeId,
+                "rationale": body.rationale, "evidenceRefs": body.evidence_refs,
+            }], shapes=registry)
+        evidenceReport["mode"] = mode
+        if mode == "enforce" and evidenceReport["verdict"] == "fail":
+            raise HTTPException(status_code=400, detail={
+                "message": "evidence fail：形状 %s 证据校验未通过" % shapeId,
+                "evidence": evidenceReport})
     try:
         shape = registry.register(
             tenant, shapeId, body.target_kind, body.constraint_kind,
             body.constraint, pathJson=body.path, targetTermId=body.target_term_id,
             severity=body.severity, message=body.message, enabled=body.enabled,
-            version=body.version, actorId=_actorOf(current_user), reason=body.message)
+            version=body.version, actorId=_actorOf(current_user),
+            reason=str(body.rationale or body.message))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     activityId = _landActivity(store, "ontology_shape_write", current_user, "update",
                                {"shape_id": shapeId}, body.message)
-    return {"code": 0, "message": "success",
-            "data": {"shape": shape, "activity_id": activityId}}
+    data = {"shape": shape, "activity_id": activityId}
+    if evidenceReport is not None:
+        data["evidence"] = evidenceReport
+    return {"code": 0, "message": "success", "data": data}
 
 
 @router.delete("/ontology/shapes/{shape_id}")

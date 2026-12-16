@@ -217,20 +217,27 @@ async def approvePrototypeCandidate(
     candidate_id: str,
     current_user: Dict[str, Any] = Depends(get_current_user_or_service),
     kind: str = Query("concept"),
+    evidence_mode: str = "shadow",
 ):
-    """显式审批候选 → 写 ontology 术语（admin）。"""
+    """显式审批候选 → 写 ontology 术语（admin；AJ-3 evidence_mode 默认 shadow）。"""
     _requireAdmin(current_user)
     from neurova.knowledge.foundation import get_knowledge_fact_store
     from neurova.knowledge.ontology.prototype_queue import approveQueuedCandidate
     from neurova.knowledge.ontology.term_registry import OntologyTermRegistry
 
-    receipt = approveQueuedCandidate(
-        OntologyTermRegistry(get_knowledge_fact_store()),
-        _prototypeQueuePath(),
-        candidate_id,
-        approvedBy=str(current_user.get("username") or current_user.get("user_id") or ""),
-        kind=kind if isinstance(kind, str) and kind else "concept",
-    )
+    try:
+        receipt = approveQueuedCandidate(
+            OntologyTermRegistry(get_knowledge_fact_store()),
+            _prototypeQueuePath(),
+            candidate_id,
+            approvedBy=str(current_user.get("username") or current_user.get("user_id") or ""),
+            kind=kind if isinstance(kind, str) and kind else "concept",
+            evidenceMode=str(evidence_mode or "shadow"),
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     return {"code": 0, "message": "success", "data": receipt}
 
 

@@ -27,6 +27,7 @@ from neurova.core.time_utils import nowIso as _now
 from neurova.core.tenant_scope import resolve_tenant, tenant_sql_where
 
 from .rule_engine import ForwardChainingEngine
+from .schema_evidence import SCHEMA_EVIDENCE_MODES, validateSchemaEditEvidence
 from .shapes import ShapeRegistry
 from .term_registry import OntologyTermRegistry
 from .validation import OntologyValidationReport
@@ -188,8 +189,9 @@ class OntologyPipeline:
         createdBy: str = "",
         reason: str = "",
         refreshCommunities: bool = True,
+        evidenceMode: str = "shadow",
     ) -> Dict[str, Any]:
-        """一批变更成版。返回 `{accepted, baselineId, applied, summary[, rejections, communities]}`。"""
+        """一批变更成版。返回 `{accepted, baselineId, applied, summary[, rejections, communities, evidence]}`。"""
         tenant = str(tenantId or "default")
         termUpserts = list(termUpserts or [])
         ruleRegistrations = list(ruleRegistrations or [])
@@ -200,6 +202,37 @@ class OntologyPipeline:
                 raise ValueError(
                     "factCandidates[%d] 缺 subjectLabel/predicateTermId，无法 dry-run"
                     % index)
+
+        mode = str(evidenceMode or "shadow").strip().lower()
+        if mode not in SCHEMA_EVIDENCE_MODES:
+            raise ValueError("evidenceMode 仅允许 %s，收到 %r"
+                             % (" / ".join(SCHEMA_EVIDENCE_MODES), evidenceMode))
+        evidenceReport: Optional[Dict[str, Any]] = None
+        if mode != "off":
+            evidenceEntries = [
+                {**spec, "targetType": "term",
+                 "targetId": str(spec.get("termId") or "").strip()}
+                for spec in termUpserts
+            ] + [
+                {**spec, "targetType": "rule",
+                 "targetId": str(spec.get("ruleId") or "").strip()}
+                for spec in ruleRegistrations
+            ]
+            evidenceReport = validateSchemaEditEvidence(
+                self._store, tenant, evidenceEntries,
+                registry=self._registry, engine=self._engine)
+            evidenceReport["mode"] = mode
+            if mode == "enforce" and evidenceReport["verdict"] == "fail":
+                return {
+                    "accepted": False,
+                    "baselineId": "",
+                    "applied": {"terms": 0, "rules": 0, "facts": 0},
+                    "rejections": [],
+                    "evidence": evidenceReport,
+                    "summary": "整批拒绝：schema 编辑证据校验未通过（%d/%d 项），零落盘"
+                               % (evidenceReport["summary"]["fail"],
+                                  len(evidenceEntries)),
+                }
 
         # 非 default 租户的种子按本租户幂等补齐（与写咽喉首跳同款；default 已由
         # 注册表构造期种过）——这是基础设施补种，不属于"候选落盘"。
@@ -213,7 +246,7 @@ class OntologyPipeline:
             registry=self._registry, report=self._validator)
         rejections = [row for row in dryRunRows if row["violations"]]
         if rejections:
-            return {
+            rejected = {
                 "accepted": False,
                 "baselineId": "",
                 "applied": {"terms": 0, "rules": 0, "facts": 0},
@@ -221,6 +254,9 @@ class OntologyPipeline:
                 "summary": "整批拒绝：%d/%d 条候选事实违规，零落盘"
                            % (len(rejections), len(dryRunRows)),
             }
+            if evidenceReport is not None:
+                rejected["evidence"] = evidenceReport
+            return rejected
 
         # ② 依次应用术语 upsert 与规则登记（registerRule 只登记，不触发求值）
         appliedTermIds: List[str] = []
@@ -240,7 +276,8 @@ class OntologyPipeline:
                 pendingChanges.append({
                     "targetType": "term", "targetId": term["term_id"],
                     "action": "update" if beforeTerm else "create",
-                    "before": beforeTerm or {}, "after": term})
+                    "before": beforeTerm or {}, "after": term,
+                    "reason": str(spec.get("rationale") or reason or "")})
             for spec in ruleRegistrations:
                 ruleId = str(spec.get("ruleId") or "").strip()
                 beforeRule = self._engine.rule(ruleId, tenantId=tenant)
@@ -258,7 +295,8 @@ class OntologyPipeline:
                 pendingChanges.append({
                     "targetType": "rule", "targetId": rule["rule_id"],
                     "action": "update" if beforeRule else "create",
-                    "before": beforeRule or {}, "after": rule})
+                    "before": beforeRule or {}, "after": rule,
+                    "reason": str(spec.get("rationale") or reason or "")})
         except ValueError as exc:
             rollback = self._rollbackApplied(appliedTermIds, appliedRuleIds, tenant)
             raise ValueError(
@@ -295,7 +333,8 @@ class OntologyPipeline:
                 self._store, tenantId=tenant, actor=str(createdBy or ""),
                 action=change["action"], targetType=change["targetType"],
                 targetId=change["targetId"], before=change["before"],
-                after=change["after"], reason=str(reason or ""),
+                after=change["after"],
+                reason=str(change.get("reason") or reason or ""),
                 baselineId=baselineId)
         result = {
             "accepted": True,
@@ -305,6 +344,8 @@ class OntologyPipeline:
                        "基线已冻结" % (len(appliedTermIds), len(appliedRuleIds),
                                        len(factCandidates)),
         }
+        if evidenceReport is not None:
+            result["evidence"] = evidenceReport
         if refreshCommunities:
             # C5：落盘后社区图增量维护（fail-soft，不影响流水线主结果）
             result["communities"] = self._refreshCommunities(agentId, tenant)
@@ -695,6 +736,7 @@ def checkGate(store: Any, agentId: str, tenantId: str,
               fitnessMode: str = "off",
               fitnessCqIds: Optional[Sequence[str]] = None,
               fitnessEvaluator: Optional[Callable[..., Dict[str, Any]]] = None,
+              evidenceMode: str = "shadow",
               ) -> Dict[str, Any]:
     """三臂对照门禁（对照研究 P1-1，2026-11-19）：候选上线前在克隆副本里先演。
 
@@ -715,6 +757,10 @@ def checkGate(store: Any, agentId: str, tenantId: str,
     只跑 `fitnessCqIds` 子集），回执附 baseline/draft 分数、逐 CQ delta 与
     verdict，但不改门禁判定；enforce 下任一 CQ 从有测量退化为更低/失测即
     fail（记为 fitness regressed）。评估只读两臂，不落生产表。
+
+    AJ-3 schema 编辑证据（可选，默认 shadow）：`evidenceMode` 三态——off
+    旁路；shadow 回执附 `evidence` 报告但不改门禁判定；enforce 下缺
+    rationale/evidenceRefs 或引用不存在即 fail（记为 evidence fail）。
     """
     import os
     import sqlite3
@@ -747,6 +793,25 @@ def checkGate(store: Any, agentId: str, tenantId: str,
                                                     tenantId=tenant)
             gateEvaluator = _buildCqAccuracyGateEvaluator(wantedCqIds, predicate)
             evaluatorName = "cq-accuracy-oracle-v1"
+
+    evidenceModeNorm = str(evidenceMode or "shadow").strip().lower()
+    if evidenceModeNorm not in SCHEMA_EVIDENCE_MODES:
+        raise ValueError("evidenceMode 仅允许 %s，收到 %r"
+                         % (" / ".join(SCHEMA_EVIDENCE_MODES), evidenceMode))
+    evidenceReport: Optional[Dict[str, Any]] = None
+    if evidenceModeNorm != "off":
+        evidenceEntries = [
+            {**spec, "targetType": "term",
+             "targetId": str(spec.get("termId") or "").strip()}
+            for spec in termUpserts
+        ] + [
+            {**spec, "targetType": "rule",
+             "targetId": str(spec.get("ruleId") or "").strip()}
+            for spec in ruleRegistrations
+        ]
+        evidenceReport = validateSchemaEditEvidence(
+            store, tenant, evidenceEntries)
+        evidenceReport["mode"] = evidenceModeNorm
 
     def _arm(target: Any) -> Dict[str, Any]:
         rows = dryRunFactCandidates(target, agent, tenant, factCandidates)
@@ -896,9 +961,15 @@ def checkGate(store: Any, agentId: str, tenantId: str,
                      if item.get("status") == "regressed"]
         reasons.append("fitness regressed：候选导致任务判据退化（%s）"
                        % ", ".join(regressed or ["unknown"]))
+    if evidenceReport is not None and evidenceModeNorm == "enforce" \
+            and evidenceReport["verdict"] == "fail":
+        reasons.append("evidence fail：候选 schema 编辑证据校验未通过（%d 项）"
+                       % evidenceReport["summary"]["fail"])
     result = {"gate": "fail" if reasons else "pass", "reasons": reasons,
               "arms": {"baseline": baseline, "draft": draft, "replay": replay},
               "shifts": shifts}
+    if evidenceReport is not None:
+        result["evidence"] = evidenceReport
     if fitness is not None:
         result["fitness"] = fitness
     return result

@@ -97,6 +97,21 @@ def enqueueCandidates(
                       if str(key)]
         if memberKeys:
             row["memberKeys"] = memberKeys
+        # AJ-3：schema 编辑证据随候选行持久化（缺省兼容旧行；审批回执原样展示）
+        rationale = str(candidate.get("rationale") or "").strip()
+        if rationale:
+            row["rationale"] = rationale
+        rawRefs = candidate.get("evidenceRefs")
+        if not rawRefs:
+            rawRefs = candidate.get("evidence_refs")
+        if isinstance(rawRefs, str):
+            refs = [rawRefs.strip()] if rawRefs.strip() else []
+        elif isinstance(rawRefs, (list, tuple)):
+            refs = [str(item).strip() for item in rawRefs if str(item).strip()]
+        else:
+            refs = []
+        if refs:
+            row["evidenceRefs"] = refs
         existing.add(candidateId)
         inserted.append(row)
     if inserted:
@@ -130,6 +145,7 @@ def approveQueuedCandidate(
     *,
     approvedBy: str = "",
     kind: str = "concept",
+    evidenceMode: str = "shadow",
 ) -> Dict[str, Any]:
     """显式审批：写 ontology 术语并把队列行标 approved。"""
     row = next(
@@ -142,7 +158,8 @@ def approveQueuedCandidate(
     if str(row.get("status") or "") == "approved":
         return {**row, "status": "approved"}
     receipt = approvePrototype(
-        registry, row, kind=kind, approvedBy=approvedBy
+        registry, row, kind=kind, approvedBy=approvedBy,
+        evidenceMode=evidenceMode,
     )
     termId = str(receipt.get("termId") or "")
     boundSubjects = 0

@@ -6,7 +6,7 @@ B2 只读校验面与 B6 流水线（termUpserts/规则登记/事实候选/运�
 knowledge 包，不反向 import 主模块（由拆分契约测试反证）。
 """
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
@@ -117,6 +117,9 @@ class PipelineTermUpsert(BaseModel):
     conflictPolicy: Optional[str] = None
     # None = 保留现值（版本推进是治理动作，不该由不带 version 的批次顺手重置）
     version: Optional[str] = None
+    # AJ-3：schema 编辑证据（可选；evidenceMode 默认 shadow 只记账不拒绝）
+    rationale: str = ""
+    evidenceRefs: List[str] = Field(default_factory=list)
 
 
 class PipelineRuleRegistration(BaseModel):
@@ -130,6 +133,9 @@ class PipelineRuleRegistration(BaseModel):
     version: str = "v1"
     # 发布批次也要能声明档位：写面两条路径的形状参数不许只有一半
     materialization: str = "observe"
+    # AJ-3：schema 编辑证据（可选）
+    rationale: str = ""
+    evidenceRefs: List[str] = Field(default_factory=list)
 
 
 class PipelineFactCandidate(BaseModel):
@@ -147,6 +153,8 @@ class PipelineRunRequest(BaseModel):
     ruleRegistrations: List[PipelineRuleRegistration] = Field(default_factory=list)
     factCandidates: List[PipelineFactCandidate] = Field(default_factory=list)
     reason: str = ""
+    # AJ-3：schema 编辑证据处置档位（默认 shadow 只记账；enforce 证据失败整批拒）
+    evidenceMode: Literal["off", "shadow", "enforce"] = "shadow"
 
 
 @router.post("/ontology/pipeline/run")
@@ -176,14 +184,16 @@ async def runOntologyPipeline(
             factCandidates=[spec.model_dump() for spec in body.factCandidates],
             createdBy=str(current_user.get("user_id") or ""),
             reason=str(body.reason or ""),
+            evidenceMode=str(body.evidenceMode),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     if not result.get("accepted"):
-        raise HTTPException(
-            status_code=400,
-            detail={"message": str(result.get("summary") or "本体流水线整批拒绝"),
-                    "rejections": result.get("rejections") or []})
+        detail = {"message": str(result.get("summary") or "本体流水线整批拒绝"),
+                  "rejections": result.get("rejections") or []}
+        if "evidence" in result:
+            detail["evidence"] = result["evidence"]
+        raise HTTPException(status_code=400, detail=detail)
     activityId = _landActivity(
         store, "ontology_pipeline_run", current_user, "run",
         {"baseline_id": result["baselineId"], **result["applied"]}, body.reason)
