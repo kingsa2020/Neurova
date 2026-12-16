@@ -29,6 +29,16 @@ NAMESPACE = "https://neurova.local/knowledge/"
 PREFIX_LINE = "@prefix kbg: <%s> ."
 LANG = "zh"
 
+#: Turtle 投影 terms/rules 段的结构谓词唯一白名单（AK-1 诊断跳过判据，序列化面共用）
+PROJECTION_PREDICATES = (
+    "termId", "kind", "label", "parentTermId", "cardinality",
+    "domainTerms", "rangeTerms", "rangeKinds", "disjointWith",
+    "requiredProps", "aliases", "externalIris", "definition", "version",
+    "altLabel",
+    "ruleId", "headPredicate", "headSubjectVar", "body",
+    "negatedPredicates", "stratificationLevel", "enabled",
+)
+
 _TOKEN = re.compile(r"\s+")
 _IRI = re.compile(r"^<[^<>]+>$")
 # B8 ⑧：前缀名从只认 kbg: 放宽到任意 prefix:local——导出层的标准槽位

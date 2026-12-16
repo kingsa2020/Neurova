@@ -410,9 +410,13 @@ def _resolveAgentForActions(agentId: str) -> Optional[Dict[str, Any]]:
 async def ontology_sparql(
     ctx: Context,
     query: str,
+    diagnostics: bool = True,
+    strict: bool = False,
 ) -> dict:
     """SPARQL 只读查询（W9，D8 已裁）：RDF 投影（turtle 单源）→rdflib SELECT/ASK。
-    写形不支持；rdflib 未装显式 not_supported；行数上限/超时常量。"""
+    写形不支持；rdflib 未装显式 not_supported；行数上限/超时常量。
+    AK-1：默认返回 diagnostics（未知术语 warning+建议/类别错位 error）；
+    strict=True 时 error 级 finding 拒绝（rejected）。"""
     from neurova.knowledge.ontology.sparql_query import (
         SparqlNotSupported,
         runSparqlQuery,
@@ -421,7 +425,8 @@ async def ontology_sparql(
     user = _currentUserFromContext(ctx)
     try:
         return runSparqlQuery(_store(), query, agentId=_agentIdOf(user, None),
-                              tenantId=_tenantOf(user))
+                              tenantId=_tenantOf(user),
+                              diagnostics=diagnostics, strict=strict)
     except SparqlNotSupported as exc:
         return {"rejected": True, "not_supported": True, "detail": str(exc)}
     except ValueError as exc:

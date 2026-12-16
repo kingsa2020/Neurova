@@ -91,7 +91,10 @@ async def run_ontology_sparql(
     body: Dict[str, Any],
     current_user: Dict = Depends(get_current_user_or_service),
 ):
-    """W9：SPARQL 只读查询（登录可读；rdflib 未装显式 501 not_supported）。"""
+    """W9：SPARQL 只读查询（登录可读；rdflib 未装显式 501 not_supported）。
+
+    AK-1：请求体可选 `diagnostics`（默认 True，只增响应 `diagnostics` 字段）
+    与 `strict`（默认 False，error 级 finding 走 400）。只读，不改行集与上限。"""
     from neurova.knowledge.ontology.sparql_query import (
         SparqlNotSupported,
         runSparqlQuery,
@@ -99,9 +102,12 @@ async def run_ontology_sparql(
 
     store, _registry, _engine = _ontologyParts()
     try:
-        result = runSparqlQuery(store, str(body.get("query") or ""),
-                                agentId=str(current_user.get("agent_id") or "default"),
-                                tenantId=_tenantOf(current_user))
+        result = runSparqlQuery(
+            store, str(body.get("query") or ""),
+            agentId=str(current_user.get("agent_id") or "default"),
+            tenantId=_tenantOf(current_user),
+            diagnostics=bool(body.get("diagnostics", True)),
+            strict=bool(body.get("strict", False)))
     except SparqlNotSupported as exc:
         raise HTTPException(status_code=501, detail=str(exc))
     except ValueError as exc:
