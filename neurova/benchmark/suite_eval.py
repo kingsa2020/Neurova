@@ -15,9 +15,10 @@
   reasoning-v1 / coding-v1 / memory-v1 / creative-v1，每套 ≥20 道可判分题
   （D6 样本门槛）；判据只用 exactAnswer / markersPresent / constraintsAll
   等确定性口径，不依赖 LLM 评分；
-  **multimodal-v1 不接任务库**（仓内没有可执行的图像/音频评测执行器，文本
-  LLM 通道也无法诚实考多模态）——对该 suite 的运行请求走端点既有 simulated
-  路径，不硬考、不伪造多模态任务；
+  **multimodal-v1 按执行器可用性懒注册**（V16，本地图像 OCR 节选）：有
+  可用本地 OCR 引擎时由 `multimodal_eval` 注册 20 道图像题，无引擎或显式
+  `NEUROVA_MULTIMODAL_EXECUTOR=off` 时保持 `wired=false`，对该 suite 的运行
+  请求走端点既有 simulated 路径，不硬考、不伪造多模态任务；
 - `runSuite` 逐任务调 `answerFn(prompt)` 取回答、计量时延、按判据给分；
   answerFn 抛异常＝**评测器械故障**（failure_class=infra_answer，行级记 0 分
   与 error 事实、计入 tasks_total，但不进任务失败集合、不进均分母，见
@@ -194,14 +195,38 @@ def registerSuiteTasks(suiteId: str, tasks: Sequence[SuiteTask]) -> None:
         _SUITE_BANKS[suiteId] = list(tasks)
 
 
+def _ensureLazySuiteBank(suiteId: str) -> None:
+    """按可用执行器懒注册任务库（当前仅 multimodal-v1；无引擎保持 0 题）。"""
+    if suiteId != "multimodal-v1" or suiteId in _SUITE_BANKS:
+        return
+    from neurova.benchmark.multimodal_eval import (
+        multimodalExecutorAvailable,
+        multimodalTaskSpecs,
+    )
+
+    if not multimodalExecutorAvailable():
+        return
+    _SUITE_BANKS[suiteId] = [
+        SuiteTask(
+            spec["taskId"],
+            spec["prompt"],
+            exactAnswer(spec["gold"]),
+            "图像 OCR 编号识别",
+        )
+        for spec in multimodalTaskSpecs()
+    ]
+
+
 def getSuiteTasks(suiteId: str) -> List[SuiteTask]:
     with _BANK_LOCK:
+        _ensureLazySuiteBank(suiteId)
         return list(_SUITE_BANKS.get(suiteId, []))
 
 
 def suiteWired(suiteId: str) -> bool:
     """该 suite 是否接了真实任务库（未接＝端点走 simulated，不硬考）。"""
     with _BANK_LOCK:
+        _ensureLazySuiteBank(suiteId)
         return bool(_SUITE_BANKS.get(suiteId))
 
 

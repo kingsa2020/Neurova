@@ -257,7 +257,9 @@ def testSeedBankCoversAtLeastFiveTaskDescriptions(suiteId):
     assert len(descriptions) >= 5, f"{suiteId} 题型标签不足 5 种：{sorted(descriptions)}"
 
 
-def testMultimodalSuiteStaysUnwiredWithoutExecutor():
-    """多模态没有可执行执行器：不得用伪造题充数，保持 0 并走 simulated。"""
+def testMultimodalSuiteStaysUnwiredWithoutExecutor(monkeypatch):
+    """显式关闭/无执行器：不得用伪造题充数，保持 0 并走 simulated。"""
+    monkeypatch.setenv("NEUROVA_MULTIMODAL_EXECUTOR", "off")
+    suite_eval_module._SUITE_BANKS.pop("multimodal-v1", None)
     assert suiteWired("multimodal-v1") is False
     assert getSuiteTasks("multimodal-v1") == []

@@ -189,8 +189,9 @@ async def run_benchmark(body: BenchmarkRunRequest, request: Request):
     - 已接任务库的 suite（reasoning/coding/memory/creative）→ 真执行：被测 agent
       的 LLM 通道（_rag_llm_fn 单一事实源）逐任务作答、按判据打分，产出真实
       tasks_total/tasks_correct/score/avg_latency_ms。执行形态=后台线程+状态查询
-      （POST 即返 running，GET /runs/{run_id} 轮询终态），长 suite 不阻塞请求。
-    - 未接任务库的 suite（multimodal-v1：文本 LLM 通道无法诚实考多模态）或显式
+      （POST 即返 running，GET /runs/{run_id} 轮询终态）。
+    - multimodal-v1 有可用本地 OCR 执行器时（V16）→ 真执行，由
+      `multimodal_eval.multimodalAnswerFn` 读图识别；无引擎或显式
       config.simulated=true → 保留 simulated 记录路径（score=None，不编造）。
     - 无可用 LLM 通道 → 503 如实拒绝，不伪造回答。
     """
@@ -241,9 +242,19 @@ async def run_benchmark(body: BenchmarkRunRequest, request: Request):
             "data": run_data,
         }
 
-    answerFn = _rag_llm_fn(body.agent_id)
-    if answerFn is None:
-        raise HTTPException(status_code=503, detail="LLM 通道不可用（无已配置模型），真评测拒绝伪造回答")
+    if body.suite_id == "multimodal-v1":
+        from neurova.benchmark.multimodal_eval import multimodalAnswerFn
+
+        answerFn = multimodalAnswerFn()
+        if answerFn is None:
+            raise HTTPException(
+                status_code=503,
+                detail="多模态 OCR 执行器不可用（无可用本地 OCR 引擎），真评测拒绝伪造回答",
+            )
+    else:
+        answerFn = _rag_llm_fn(body.agent_id)
+        if answerFn is None:
+            raise HTTPException(status_code=503, detail="LLM 通道不可用（无已配置模型），真评测拒绝伪造回答")
 
     run_data = {
         "run_id": run_id,
