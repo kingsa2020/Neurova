@@ -137,6 +137,8 @@ _KB_ROUTES = [
     ('/ontology/communities/refresh', 'POST'),
     ('/ontology/community-search', 'POST'),
     ('/ontology/conflict-policy/{term_id}', 'GET'),
+    ('/ontology/cq-extension/propose', 'POST'),
+    ('/ontology/cq-extension/retrieve', 'POST'),
     ('/ontology/cq-matrix', 'GET'),
     ('/ontology/decisions', 'GET'),
     ('/ontology/decisions', 'POST'),
@@ -240,6 +242,20 @@ _KB_ROUTES = [
     ('/ontology/conflict-advice', 'GET'),
     ('/ontology/recommend', 'POST'),
     ('/ontology/temporal-relations', 'GET'),
+    # 2026-12-16 AJ-4 随批补登记 + 既有遗漏补齐（此前快照未收，测试预存失败）
+    ('/ontology/cq-matrix/simulated', 'GET'),
+    ('/ontology/inference-ledger', 'GET'),
+    ('/ontology/inference-ledger/replay', 'POST'),
+    ('/ontology/label-codebook/run', 'POST'),
+    ('/ontology/masked-reasoning', 'POST'),
+    ('/ontology/prototype-candidates', 'GET'),
+    ('/ontology/prototype-candidates/{candidate_id}/approve', 'POST'),
+    ('/ontology/prototype-candidates/{candidate_id}/reject', 'POST'),
+    ('/ontology/prototype-usage', 'GET'),
+    ('/outcome/prediction-report', 'GET'),
+    ('/outcome/review-candidates', 'GET'),
+    ('/outcome/source-calibration', 'GET'),
+    ('/outcome/source-trust', 'GET'),
 ]
 
 

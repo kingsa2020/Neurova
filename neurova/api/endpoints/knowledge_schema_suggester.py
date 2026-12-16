@@ -269,3 +269,81 @@ async def runOntologyCheckGate(
                     fitnessCqIds=body.fitness_cq_ids or None,
                     evidenceMode=body.evidence_mode)
     return {"code": 0, "message": "success", "data": out}
+
+
+# ── AJ-4：CQ 驱动 TBox 片段扩展（默认关 D-28；管理员手动触发） ──────────────
+
+
+def _requireCqExtensionEnabled() -> None:
+    from neurova.knowledge.ontology.cq_extension import cqExtensionMode
+
+    if cqExtensionMode() != "on":
+        raise HTTPException(
+            status_code=403,
+            detail="CQ 驱动本体扩展默认关闭（D-28：NEUROVA_ONTOLOGY_CQ_EXTENSION=on 才启用）")
+
+
+class CqExtensionRequest(BaseModel):
+    cq_id: str = ""
+    question: str = ""
+    limit: int = Field(default=8, ge=1, le=50)
+
+
+class CqExtensionProposeRequest(CqExtensionRequest):
+    enqueue: bool = True
+
+
+@router.post("/ontology/cq-extension/retrieve")
+async def retrieveCqExtension(body: CqExtensionRequest,
+                              current_user: Dict[str, Any] = Depends(
+                                  get_current_user_or_service)):
+    """按 CQ/问题词面检索最小 TBox 片段（只读；默认关，管理员）。"""
+    _requireAdmin(current_user)
+    _requireCqExtensionEnabled()
+    from neurova.knowledge.foundation import get_knowledge_fact_store
+    from neurova.knowledge.ontology.cq_extension import (
+        resolveCqQuestion, retrieveOntologyFragment,
+    )
+
+    try:
+        cqId, question = resolveCqQuestion(body.cq_id, body.question)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    out = retrieveOntologyFragment(
+        get_knowledge_fact_store(), _tenantOf(current_user), question,
+        limit=int(body.limit))
+    out["cqId"] = cqId
+    return {"code": 0, "message": "success", "data": out}
+
+
+@router.post("/ontology/cq-extension/propose")
+async def proposeCqExtension(body: CqExtensionProposeRequest, request: Request,
+                             current_user: Dict[str, Any] = Depends(
+                                 get_current_user_or_service)):
+    """CQ/问题 → 片段 → LLM 严格 JSON 候选 → 入既有建议审批流（默认关，管理员）。"""
+    _requireAdmin(current_user)
+    _requireCqExtensionEnabled()
+    from neurova.knowledge.foundation import get_knowledge_fact_store
+    from neurova.knowledge.ontology.cq_extension import proposeOntologyExtension
+
+    tenant = _tenantOf(current_user)
+    llmCall = _llmCallOrNull(request, tenant)
+    if llmCall is None:
+        raise HTTPException(
+            status_code=503,
+            detail="LLM 不可用：无法生成 CQ 扩展候选（可用 retrieve 只读检索片段）")
+    try:
+        out = proposeOntologyExtension(
+            get_knowledge_fact_store(), tenant,
+            question=str(body.question or ""), cqId=str(body.cq_id or ""),
+            llmCall=llmCall, limit=int(body.limit), enqueue=bool(body.enqueue))
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if out.get("status") == "llm_error":
+        raise HTTPException(status_code=502, detail={
+            "message": "LLM 调用失败", "error": out.get("error", "")})
+    return {"code": 0, "message": "success", "data": out}

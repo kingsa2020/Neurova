@@ -437,6 +437,51 @@ class SchemaSuggester:
             self._catalog.linkTableTerm(tenant, str(payload.get("table_id") or ""), termId)
             applied = {"term_id": termId,
                        "table_id": str(payload.get("table_id") or "")}
+        elif decision == "approved" and row["kind"] in ("cq_term", "cq_rule"):
+            # AJ-4：CQ 驱动扩展候选（术语/规则）批准统一走 pipeline.run（dry-run+基线）
+            from .pipeline import OntologyPipeline
+
+            pipeline = OntologyPipeline(self._store)
+            rationale = str(payload.get("rationale")
+                            or ("CQ 扩展建议批准：%s" % suggestionId))
+            evidenceRefs = list(payload.get("evidenceRefs")
+                                or payload.get("evidence_refs") or [])
+            if row["kind"] == "cq_term":
+                termSpec: Dict[str, Any] = {
+                    "termId": str(payload.get("termId") or "").strip(),
+                    "kind": str(payload.get("kind") or "concept"),
+                    "label": str(payload.get("label") or payload.get("termId") or ""),
+                    "definition": str(payload.get("definition") or ""),
+                    "rationale": rationale, "evidenceRefs": evidenceRefs,
+                }
+                if payload.get("parentTermId"):
+                    termSpec["parentTermId"] = str(payload["parentTermId"])
+                if payload.get("aliases"):
+                    termSpec["aliases"] = list(payload["aliases"])
+                runResult = pipeline.run(
+                    agentId="default", tenantId=tenant, termUpserts=[termSpec],
+                    factCandidates=[], createdBy=str(reviewedBy or ""),
+                    reason=rationale, evidenceMode=mode)
+            else:
+                ruleSpec: Dict[str, Any] = {
+                    "ruleId": str(payload.get("ruleId") or "").strip(),
+                    "headPredicate": str(payload.get("headPredicate") or "").strip(),
+                    "body": list(payload.get("body") or []),
+                    "rationale": rationale, "evidenceRefs": evidenceRefs,
+                }
+                for key in ("headSubjectVar", "headObjectConst", "materialization"):
+                    if payload.get(key):
+                        ruleSpec[key] = payload[key]
+                runResult = pipeline.run(
+                    agentId="default", tenantId=tenant, ruleRegistrations=[ruleSpec],
+                    factCandidates=[], createdBy=str(reviewedBy or ""),
+                    reason=rationale, evidenceMode=mode)
+            if not runResult.get("accepted"):
+                raise ValueError(
+                    "CQ 扩展建议应用失败：%s"
+                    % (runResult.get("summary") or "整批拒绝"))
+            applied = {"candidate_kind": row["kind"],
+                       "baseline_id": str(runResult.get("baselineId") or "")}
         with self._store._lock, self._store._conn:
             self._store._conn.execute(
                 "UPDATE ontology_schema_suggestions SET status = ?, reviewed_at = ?,"

@@ -125,6 +125,11 @@ DEFAULT_OFF_FLAGS: tuple = (
         homeModule="neurova.knowledge.foundation.conflict_judge",
         readoutRef="temporalConflictWindowMode",
         note="冲突裁决时效窄修：on（默认，缺陷根修）|off 旧行为逃生"),
+    DefaultOffFlag(
+        flagId="D-28", envKey="NEUROVA_ONTOLOGY_CQ_EXTENSION", declaredDefault="off",
+        homeModule="neurova.knowledge.ontology.cq_extension",
+        readoutRef="cqExtensionMode",
+        note="CQ 驱动 TBox 扩展（AJ-4）：off 默认关 / on 管理员手动检索与候选入审批"),
 )
 
 
