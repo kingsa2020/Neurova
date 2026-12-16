@@ -923,7 +923,7 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
 | **V13 WS-CONSUME** | P2 | **已闭合（06f78badd + dbfa9e752）**：`stableWorkspaceLines` 把稳定段注入上下文装配（已注入哈希去重）；冲突结果按会话幂等落 JSONL 台账（只存 key/哈希/来源，不存原文），`GET /context/workspace/conflicts` 可读；不做自动取舍 | 上下文编排读 stable/provisional；冲突写冲突账本 | `workspace_state.py`、`workspace_conflicts.py`、`context` 编排 | 已闭合 |
 | **V14 MIE-P2** | P2 | **已闭合（7e93c0398）**：`InferenceLedger.replayCounterfact` 按当前事实回放反事实报告，报 stable/drifted/skipped 与漂移原因；admin `POST /ontology/inference-ledger/replay` 可读并可选标注算 P/R/F1；只读不追加；聊天主链明确不接（离线 shadow） | 账本可回放；有标注时 F1 可算；主链只读接线或明确不接 | `inference_ledger.py`、`masked_reasoning.py`、`knowledge_observability.py` | 已闭合 |
 | **V15 O2-DEPGRAPH** | P2 | **已实现（8e110456f + 回填 d65f2646f）**：映射模型为“显式引用、不自动建主体”——`EntityNode.subject_key` + migration v2 列/索引；不同 key 同名归一/覆盖被拒；`bindSubjectKey`/`entitiesBySubjectKey` + NEURON API 写读面；**历史回填** `backfillGraphSubjectKeys` 按既有主体 canonical_label/aliases 做唯一匹配（歧义/无匹配/冲突计数，不新建主体、支持 dryRun）；真实生产知识库副本 20 主体回填验证通过 | 先定实体-知识主体映射，再迁移+消费方 | `dependency_graph.py`、`neuron.py`、`source_entity_adapter.py` | 已闭合；历史实体可显式回填 |
-| **V16 MM-EXEC** | P2 | **已实现（39bde24be + b4669b5c8 + 8e8f355f2 + 3add1fc4a + 9d60f2cfb + 8691cdf74）**：`multimodal_eval` 含图像 OCR（31 道 PNG+RapidOCR）、音频音名（10 道纯音 WAV+FFT）、语音 ASR（10 道 SAPI5 TTS WAV+Whisper en）、图像语义 VQA（12 题：2 文字编号 OCR 直答 + 10 图形计数；**OCR 优先，OCR 空/不适用才 `LLMRouter` 选视觉模型 + `MultiModelLLMClient` image_url 兜底**）；按四切片可用性懒注册 `multimodal-v1`（当前环境 63 题）；无引擎/非 Windows/off 保持 `wired=false`/simulated | 有执行器才注册题；分数可复现；无执行器保持 0 | `multimodal_eval.py`、`multimodal_vqa.py`、`suite_eval.py`、`benchmark.py` | 已闭合；OCR/音名/语音 51/51、VQA 12/12；VQA 视觉兜底有外部 token 成本 |
+| **V16 MM-EXEC** | P2 | **已实现（39bde24be + b4669b5c8 + 8e8f355f2 + 3add1fc4a + 9d60f2cfb + 8691cdf74）**：`multimodal_eval` 含图像 OCR（31 道 PNG+RapidOCR）、音频音名（10 道纯音 WAV+FFT）、语音 ASR（10 道 SAPI5 TTS WAV+Whisper en）、图像语义 VQA（12 题：2 文字编号 OCR 直答 + 10 图形计数；**OCR 优先，OCR 空/不适用才经 `LLMRouter` 自适应选视觉候选（不预配/不钉死模型，失败冷却换下一候选）+ `MultiModelLLMClient` image_url 兜底**）；按四切片可用性懒注册 `multimodal-v1`（当前环境 63 题）；无引擎/非 Windows/off 保持 `wired=false`/simulated | 有执行器才注册题；分数可复现；无执行器保持 0 | `multimodal_eval.py`、`multimodal_vqa.py`、`suite_eval.py`、`benchmark.py` | 已闭合；OCR/音名/语音 51/51、VQA 12/12；VQA 视觉兜底由 LLMRouter 自适应路由，有外部 token 成本 |
 
 **2026-12-15 无人值守批进度**：
 - V2 完成（71e7a68bb）：journal 增 agent_id/tenant_id；begin/run 写入；
@@ -1044,7 +1044,7 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
   （≥10s）Beta 概率，outcome 记 elapsedMs；SurpriseRouter 的 cost/intentHead
   类别可 measured；无输入/样本不足仍如实 unevidenced。
 - V1–V3/V15/V16 及此前 V4–V14 均已收口（实现闭合或按用户指示模拟观察）；
-  四类非任务卡残留已处理；图像语义 VQA 已按用户指引用 LLMRouter 选多模态视觉模型接通（9d60f2cfb）。
+  四类非任务卡残留已处理；图像语义 VQA 已按用户指引用 LLMRouter 自适应选多模态视觉模型接通（9d60f2cfb + 570890485），不预配/不钉死视觉模型。
 
 **剩余卡阻断面与拍板影响（2026-12-15）**：
 
@@ -1053,7 +1053,7 @@ PHL 是外层控制回路（预测/验证/决策），MIE 是内层推理内核�
 | V1 CQ-GOLD | 生产 2/25 无域内 gold；CQ-06/07/08/09/11/12/13/14/15/16/17/18/19/20/22/23/24/25 已补 measured | 人工/业务导出继续补 expected；影响 `cq_accuracy` 域数据与生产读数，不可逆成本是标注工时 | 保持 25 条 measured + 模拟域 25 条回归 | A 分批继续 |
 | V3 M1-OBS | **已闭合**：模拟观测（3 批×30 查询/14 天真实配对 A/B，simulated=true；651584deb）+ S3 风险分级/opt-in/窗口自动停机与持久化回滚（de9725e6c + b332155be）；生产 eligible 仍不对 simulated 放行 | 若补真实生产观察：等真实流量积累，零额外代码 | 若放宽 S3：调基线/阈值/opt-in；当前低风险+opt-in 才提升 | 已闭合，真实流量后续 |
 | V15 O2-DEPGRAPH | **已闭合（8e110456f + d65f2646f）**：`subject_key` 显式映射列/迁移/冲突保护 + API 写读面 + 历史实体唯一匹配回填工具（dryRun、不新建主体） | — | — | 已实现 |
-| V16 MM-EXEC | **已闭合（39bde24be + b4669b5c8 + 8e8f355f2 + 3add1fc4a + 9d60f2cfb + 8691cdf74）**：OCR 31 + 音名 10 + 语音 ASR 10 + VQA 12（OCR 优先，视觉模型兜底）= 63 题懒注册；VQA 12/12；无引擎/off 保持 0/simulated | 若换视觉模型：配 LLMRouter 候选即可 | 不造分 | 已实现四切片 |
+| V16 MM-EXEC | **已闭合（39bde24be + b4669b5c8 + 8e8f355f2 + 3add1fc4a + 9d60f2cfb + 8691cdf74 + 570890485）**：OCR 31 + 音名 10 + 语音 ASR 10 + VQA 12（OCR 优先，视觉模型兜底）= 63 题懒注册；VQA 12/12；无引擎/off 保持 0/simulated | 若换视觉模型：配 LLMRouter 候选即可 | 不造分 | 已实现四切片 |
 
 ---
 
