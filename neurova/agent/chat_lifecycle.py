@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """ChatPipeline 轮次状态、提前落盘、同步与失败收尾。"""
+import asyncio
 import uuid
 from typing import Any, Dict
 
@@ -308,11 +309,14 @@ class ChatLifecycleMixin:
             try:
                 from neurova.core.hooks_engine import runSessionStartHooks
 
-                runSessionStartHooks({
-                    "session_id": ctx.session_id,
-                    "agent_id": getattr(getattr(self, "config", None), "agent_id", None),
-                    "restored_messages": len(ctx.session_context or []),
-                })
+                await asyncio.to_thread(
+                    runSessionStartHooks,
+                    {
+                        "session_id": ctx.session_id,
+                        "agent_id": getattr(getattr(self, "config", None), "agent_id", None),
+                        "restored_messages": len(ctx.session_context or []),
+                    },
+                )
             except Exception as session_hook_err:
                 logger.debug("SessionStart 钩子跳过: %s", session_hook_err)
         except Exception as e:

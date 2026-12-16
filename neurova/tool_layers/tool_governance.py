@@ -336,11 +336,14 @@ class ToolGovernanceMixin:
         try:
             from neurova.core.hooks_engine import runPermissionRequestHooks
 
-            _prOutcomes = runPermissionRequestHooks({
-                "tool_name": tool_name,
-                "params": params,
-                "session_id": self._approvalRoutingAddress().get("session_id"),
-            })
+            _prOutcomes = await asyncio.to_thread(
+                runPermissionRequestHooks,
+                {
+                    "tool_name": tool_name,
+                    "params": params,
+                    "session_id": self._approvalRoutingAddress().get("session_id"),
+                },
+            )
             _prBlocked = [o for o in _prOutcomes if o.get("blocked")]
             if _prBlocked:
                 _prReasons = [o.get("reason") or "blocked" for o in _prBlocked]

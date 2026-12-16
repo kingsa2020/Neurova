@@ -579,14 +579,16 @@ class ToolExecutor(
         try:
             from neurova.core.hooks_engine import get_hook_engine
 
-            for outcome in get_hook_engine().run(
+            _preOutcomes = await asyncio.to_thread(
+                get_hook_engine().run,
                 "PreToolUse",
                 {
                     "tool_name": tool_name,
                     "params": params,
                     "session_id": getattr(self._agent, "current_session_id", None),
                 },
-            ):
+            )
+            for outcome in _preOutcomes:
                 if outcome.get("blocked"):
                     logger.warning(
                         "PreToolUse hook 拦截 %s: %s", tool_name, outcome.get("reason")
@@ -668,7 +670,8 @@ class ToolExecutor(
             from neurova.core.hooks_engine import get_hook_engine
 
             _notes = []
-            for outcome in get_hook_engine().run(
+            _postOutcomes = await asyncio.to_thread(
+                get_hook_engine().run,
                 "PostToolUse",
                 {
                     "tool_name": tool_name,
@@ -676,7 +679,8 @@ class ToolExecutor(
                     "result": result,
                     "session_id": getattr(self._agent, "current_session_id", None),
                 },
-            ):
+            )
+            for outcome in _postOutcomes:
                 if outcome.get("additional_context"):
                     _notes.append(outcome["additional_context"])
             if _notes and isinstance(result, dict):
@@ -901,14 +905,17 @@ class ToolExecutor(
                     from neurova.core.hooks_engine import runPostToolUseFailureHooks
                     from neurova.core.turn_context import get_turn_session_id
 
-                    runPostToolUseFailureHooks({
-                        "tool_name": tool_name,
-                        "error": (
-                            str(result.get("error"))[:500]
-                            if isinstance(result, dict) else ""
-                        ),
-                        "session_id": get_turn_session_id(),
-                    })
+                    await asyncio.to_thread(
+                        runPostToolUseFailureHooks,
+                        {
+                            "tool_name": tool_name,
+                            "error": (
+                                str(result.get("error"))[:500]
+                                if isinstance(result, dict) else ""
+                            ),
+                            "session_id": get_turn_session_id(),
+                        },
+                    )
                 except Exception as failure_hook_err:
                     logger.debug("PostToolUseFailure 钩子跳过: %s", failure_hook_err)
             return result

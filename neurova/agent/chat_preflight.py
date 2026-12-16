@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """ChatPipeline 命令、钩子、可行动性与认知安全预检。"""
+import asyncio
 from neurova.agent.actionability import evaluate_actionability
 from neurova.agent.chat_context import ChatContext
 from neurova.agent.turn_origin import is_machine_origin_value, resolve_turn_origin
@@ -119,11 +120,14 @@ class ChatPreflightMixin:
         try:
             from neurova.core.hooks_engine import runUserPromptSubmitHooks
 
-            outcomes = runUserPromptSubmitHooks({
-                "session_id": ctx.session_id,
-                "agent_id": getattr(getattr(self, "config", None), "agent_id", None),
-                "user_input": ctx.user_input,
-            })
+            outcomes = await asyncio.to_thread(
+                runUserPromptSubmitHooks,
+                {
+                    "session_id": ctx.session_id,
+                    "agent_id": getattr(getattr(self, "config", None), "agent_id", None),
+                    "user_input": ctx.user_input,
+                },
+            )
             if not outcomes:
                 return
             blocked = [o for o in outcomes if o.get("blocked")]
