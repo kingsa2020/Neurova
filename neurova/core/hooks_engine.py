@@ -52,16 +52,29 @@ class HookEngine:
         self.config_file = config_file or os.environ.get(
             "NEUROVA_HOOKS_CONFIG", _DEFAULT_HOOKS_FILE
         )
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._hooks: Dict[str, List[Dict[str, Any]]] = {}
         self._loaded = False
+        self._loadedFingerprint: Optional[tuple] = None
 
     # ── 配置 ──────────────────────────────────────────────────────
+
+    def _configFingerprint(self) -> Optional[tuple]:
+        """配置变更指纹（mtime_ns + size）；缺失/不可读返回 None。"""
+        path = self.config_file
+        if not path:
+            return None
+        try:
+            stat = os.stat(path)
+        except OSError:
+            return None
+        return (int(stat.st_mtime_ns), int(stat.st_size))
 
     def _load_locked(self) -> None:
         if self._loaded:
             return
         self._loaded = True
+        self._loadedFingerprint = self._configFingerprint()
         if os.environ.get("NEUROVA_HOOKS", "1") == "0":
             return
         path = self.config_file
@@ -82,10 +95,15 @@ class HookEngine:
         with self._lock:
             self._hooks.clear()
             self._loaded = False
+            self._loadedFingerprint = None
             self._load_locked()
 
     def hooks_for(self, event: str) -> List[Dict[str, Any]]:
         with self._lock:
+            if self._loaded and self._configFingerprint() != self._loadedFingerprint:
+                # A07-04：配置被修改/删除/新建 → 自动重载，不沿用进程启动时的旧命令
+                self._hooks.clear()
+                self._loaded = False
             self._load_locked()
             return list(self._hooks.get(event, []))
 
