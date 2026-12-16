@@ -119,7 +119,10 @@ class TestGovernanceHonestSeverity:
     def test_platform_has_enforced_sandbox_true_on_linux_bwrap(self):
         from neurova.security import governance as gov
 
-        fake_ok = type("B", (), {"available": staticmethod(lambda: True)})()
+        fake_ok = type("B", (), {
+            "available": staticmethod(lambda: True),
+            "enforced_severities": staticmethod(lambda: {SandboxSeverity.READ_ONLY}),
+        })()
         with patch.object(gov, "_ENFORCED_SANDBOX_BACKENDS", {"bubblewrap": fake_ok}):
             assert gov._platform_has_enforced_sandbox() is True
 

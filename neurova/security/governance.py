@@ -85,17 +85,33 @@ def is_policy_denial(result: Any) -> bool:
     )
 
 
-def _platform_has_enforced_sandbox() -> bool:
-    """当前平台是否存在任一可用真隔离后端（诚实化：占位后端不算数）。
+def _platform_has_enforced_sandbox(
+    severity: SandboxSeverity = SandboxSeverity.READ_ONLY,
+) -> bool:
+    """当前平台是否存在对请求 severity 真隔离的后端（A07-03 单一口径）。
 
-    表内条目兼容类与实例两种形态（类则实例化探测；实例直接调
-    available()）——P1-7 存量测试以实例注入契约。
+    与后端 `enforced_severities()` / `enforced()` 同源：只 available() 不算数
+    （受限令牌 enforced_severities=∅ 曾被算成真隔离），且必须覆盖请求档位
+    （AppContainer 只强制 NETWORK_OFF，不对 READ_ONLY/FULL 冒充隔离）。
     """
     for name, backend in _ENFORCED_SANDBOX_BACKENDS.items():
         try:
-            probe = backend() if isinstance(backend, type) else backend
-            if probe.available():
-                return True
+            if isinstance(backend, type):
+                try:
+                    probe = backend(severity)
+                except TypeError:
+                    probe = backend()
+            else:
+                probe = backend
+            if not probe.available():
+                continue
+            enforcedSeverities = getattr(probe, "enforced_severities", None)
+            if callable(enforcedSeverities):
+                if severity in enforcedSeverities():
+                    return True
+            elif callable(getattr(probe, "enforced", None)):
+                if bool(probe.enforced()):
+                    return True
         except Exception:  # noqa: BLE001 - 探测失败按后端不可用处理
             continue
     return False
@@ -419,7 +435,7 @@ class GovernancePolicy:
                 )
             # P1-7 诚实化：平台上无真隔离后端时，SANDBOX 判定是谎言（实际裸跑），
             # 升级为 DENY——拒绝优于静默放行
-            if not _platform_has_enforced_sandbox():
+            if not _platform_has_enforced_sandbox(self.sandbox_severity):
                 return GovernanceResult(
                     path_values=adjudicatedPaths,
                     decision=GovernanceDecision.DENY,
@@ -567,7 +583,7 @@ class GovernancePolicy:
                 ],
                 severity=SandboxSeverity.NONE,
             )
-        if _platform_has_enforced_sandbox():
+        if _platform_has_enforced_sandbox(self.sandbox_severity):
             return GovernanceResult(
                 decision=GovernanceDecision.SANDBOX,
                 reasons=[f"工具 '{tool_name}' 声明 sandboxRequired，强制沙箱执行"],

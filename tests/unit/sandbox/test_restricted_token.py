@@ -32,9 +32,9 @@ class TestRestrictedTokenSandbox:
         result = sb.execute("cmd /c echo hello-restricted", timeout=15)
         assert result["success"] is True, result["error"]
         assert "hello-restricted" in result["output"]
-        # 诚实自报字段
-        assert result["sandbox_enforced"] is True
-        assert result["isolated"] is True
+        # 诚实自报字段（A07-03 统一口径）：特权剥离 != severity 隔离落实
+        assert result["sandbox_enforced"] is False
+        assert result["isolated"] is False
         assert result["isolation_kind"] == "privilege_drop"
         assert result["enforced_severities"] == []  # SRP 无 severity 语义——不谎报
 

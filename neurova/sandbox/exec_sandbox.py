@@ -104,6 +104,13 @@ class SandboxSeverity(str, Enum):
     FULL = "full"  # 禁网络 + 只读 + 受限 fs
 
 
+_ISOLATED_SEVERITIES = frozenset({
+    SandboxSeverity.NETWORK_OFF,
+    SandboxSeverity.READ_ONLY,
+    SandboxSeverity.FULL,
+})
+
+
 class ExecSandbox:
     """沙箱执行基类。"""
 
@@ -148,13 +155,22 @@ class ExecSandbox:
     ) -> List[str]:
         return argv
 
+    def enforced_severities(self) -> frozenset:
+        """本后端真实强制的一组 severity（A07-03 单一判据）。
+
+        未声明的档位一律视为未强制；`enforced()` 与 execute 结果字段、
+        治理层探测全部读这一处，不再各写一份口径。
+        """
+        return frozenset()
+
     def enforced(self) -> bool:
         """该后端是否真实落实了声明的隔离（P1-7 诚实化：占位实现返回 False）。
 
-        子类按平台能力重写；False 时调用方结果将携带 sandbox_enforced=False
-        与 warning 自报，治理层据此升级裁决（拒绝优于静默放行）。
+        统一口径：可用 + 当前 severity 属于 `enforced_severities`；False 时
+        调用方结果携带 sandbox_enforced=False 与 warning 自报，治理层据此
+        升级裁决（拒绝优于静默放行）。
         """
-        return False
+        return bool(self.available()) and self.severity in self.enforced_severities()
 
     def _base_result(self) -> Dict[str, Any]:
         enforced = self.enforced()
@@ -260,8 +276,8 @@ class BubblewrapSandbox(ExecSandbox):
     def backend_name(self) -> str:
         return "bubblewrap"
 
-    def enforced(self) -> bool:
-        return True
+    def enforced_severities(self) -> frozenset:
+        return _ISOLATED_SEVERITIES
 
     def wrap_argv(self, command: str, cwd: Optional[str] = None) -> List[str]:
         # bwrap 注入隔离前缀；command 作为 sh -c 的单个 argv（无转义层）
@@ -288,8 +304,8 @@ class SeatbeltSandbox(ExecSandbox):
     def backend_name(self) -> str:
         return "seatbelt"
 
-    def enforced(self) -> bool:
-        return True
+    def enforced_severities(self) -> frozenset:
+        return _ISOLATED_SEVERITIES
 
     def wrap_argv(self, command: str, cwd: Optional[str] = None) -> List[str]:
         profile = (

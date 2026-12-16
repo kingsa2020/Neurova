@@ -27,7 +27,9 @@ class TestAppContainerReal:
         assert sb.backend_name() == "appcontainer"
 
     def test_execute_echo(self, tmp_path):
-        sb = AppContainerSandbox()
+        from neurova.sandbox.exec_sandbox import SandboxSeverity
+
+        sb = AppContainerSandbox(SandboxSeverity.NETWORK_OFF)
         result = sb.execute("echo hello-ac", timeout=30, cwd=str(tmp_path))
         assert result["success"] is True, result["error"]
         assert "hello-ac" in result["output"]

@@ -182,9 +182,7 @@ class AppContainerSandbox:
         判据不新造口径，只取本模块已有的两个事实：API 绑定可用 + 声明档在真实生效集合内。
         `severity` 未指定时返回 False——没声称的档位不去谎称已隔离。
         """
-        from neurova.sandbox.exec_sandbox import SandboxSeverity
-
-        return bool(_DLL.load()) and self.severity in self.enforced_severities()
+        return bool(self.available()) and self.severity in self.enforced_severities()
 
     def execute_argv(
         self,
@@ -278,12 +276,23 @@ class AppContainerSandbox:
                 "return_code": -1,
             }
         k32 = _DLL.k32
+        enforced = self.enforced()
         base: Dict[str, Any] = {
             "sandbox": self.backend_name(),
-            "sandbox_enforced": True,
-            "isolated": True,
+            "sandbox_enforced": enforced,
+            "isolated": enforced,
             "isolation_kind": "appcontainer",
+            "enforced_severities": list(self.enforced_severities()),
         }
+        if (
+            self.severity is not None
+            and getattr(self.severity, "value", "none") != "none"
+            and not enforced
+        ):
+            base["warning"] = (
+                f"AppContainer 仅强制 NETWORK_OFF，未强制 severity="
+                f"{self.severity.value}（真实隔离档位未覆盖）"
+            )
 
         out_dir = tempfile.mkdtemp(prefix="nv_ac_")
         out_path = os.path.join(out_dir, "out.txt")

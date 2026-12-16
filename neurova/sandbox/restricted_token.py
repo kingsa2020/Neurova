@@ -94,13 +94,8 @@ class RestrictedTokenSandbox:
         return frozenset()
 
     def enforced(self) -> bool:
-        """补齐基类契约（`ExecSandbox.enforced`）：调用方无条件调它，缺了就 AttributeError。
-
-        本后端真实强制的 severity 集合是空——特权剥离不等于隔离档位落实，
-        所以这里**如实返回 False**。结果里的 `sandbox_enforced=True` 只声称
-        "受限令牌生效"（模块头第 16 行已作此区分），不能拿来冒充本问题的答案。
-        """
-        return self.severity in self.enforced_severities
+        """A07-03 统一口径：可用 + severity 在 enforced_severities（本后端为空）。"""
+        return bool(self.available()) and self.severity in self.enforced_severities
 
     def available(self) -> bool:
         """win32 且 SAFER API 可达（轻探测：不 spawn，仅 API 绑定）。"""
@@ -171,12 +166,13 @@ class RestrictedTokenSandbox:
         import subprocess as _sp
 
         k32 = ctypes.windll.kernel32
+        enforced = self.enforced()
         base: Dict[str, Any] = {
             "sandbox": self.backend_name(),
-            # 诚实自报：受限令牌生效（特权剥离），但 severity 声明（网络/FS）
-            # 不由本后端强制——调用方按 enforced_severities 核查
-            "sandbox_enforced": True,
-            "isolated": True,
+            # A07-03 统一口径：enforced_severities 为空 → 不谎报 severity 隔离；
+            # 特权剥离事实单独由 isolation_kind=privilege_drop 标出。
+            "sandbox_enforced": enforced,
+            "isolated": enforced,
             "enforced_severities": list(self.enforced_severities),
             "isolation_kind": "privilege_drop",
         }
