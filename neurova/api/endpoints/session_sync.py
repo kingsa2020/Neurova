@@ -24,6 +24,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 
+from neurova.api.agent_access import requireAgentOwner
 from neurova.api.auth import verify_access_token
 from neurova.api.deps import get_current_user
 from neurova.sync.session_sync_manager import (
@@ -288,14 +289,19 @@ async def websocket_sync(
                 async def _acceptMessage(event_id: str) -> None:
                     await websocket.send_json({"type": "message_sent", "event_id": event_id})
 
-                await _dispatchSyncMessage(
-                    session,
-                    content=content,
-                    channel_type=channel_type,
-                    current_user=ws_current_user,
-                    metadata=message.get("metadata", {}),
-                    on_accepted=_acceptMessage,
-                )
+                try:
+                    await _dispatchSyncMessage(
+                        session,
+                        content=content,
+                        channel_type=channel_type,
+                        current_user=ws_current_user,
+                        metadata=message.get("metadata", {}),
+                        on_accepted=_acceptMessage,
+                    )
+                except HTTPException as exc:
+                    # A11-01：WS 入站与 REST 共用 _dispatchSyncMessage 的属主门；
+                    # 拒吞回显式错误帧，保持连接可解释（不得把 403 当普通消息继续跑）。
+                    await websocket.send_json({"error": exc.detail})
 
             # 处理同步请求
             elif msg_type == "sync_request":
@@ -377,14 +383,25 @@ async def _dispatchSyncMessage(
     from neurova.channels.channel_router import process_inbound
     from neurova.channels.manager import get_channel_manager
 
+    # A11-01 派发前复验：会话可能在加固前已建（或经 WS 建）且 agent_id 指向他人
+    # Agent——门必须在广播与执行之前，否则先污染历史再报错。REST 与 WS 共用本口。
+    requireAgentOwner(
+        str(getattr(session, "agent_id", "") or "default"),
+        current_user,
+        action="向同步会话发送消息",
+    )
+
     manager = get_session_sync_manager()
     sender_id = _callerUserId(current_user)
     sender_neuser_id = str(current_user.get("neuser_id") or sender_id)
+    # 客户端 metadata 先铺、权威字段后写：后者不可被请求体覆盖（R5 同根因
+    # 第二命中点——`metadata.agent_id` 曾把 channel_router 的 lookup 改道到他人
+    # Agent，绕过 _dispatchSyncMessage 的属主门）。
     message_metadata = {
-        "agent_id": session.agent_id,
+        **dict(metadata or {}),
+        "agent_id": str(getattr(session, "agent_id", "") or "default"),
         "sync_session_id": session.session_id,
         "source": "session_sync",
-        **dict(metadata or {}),
     }
     user_event = SessionEvent(
         event_type=EventType.USER_MESSAGE,
@@ -473,6 +490,11 @@ async def create_session(
 ):
     """创建同步会话"""
     manager = get_session_sync_manager()
+
+    # A11-01（P0）：agent_id 来自客户端，必须过 agent 属主门——否则任意登录用户
+    # 可为受害者 Agent 建 sync 会话，随后经 channel_router 以该 Agent 的密钥/
+    # 记忆/工具面执行。判据复用 agent_access 单源（admin 全量 / 属主 / 无主仅 admin）。
+    requireAgentOwner(str(body.agent_id or "default"), current_user, action="创建同步会话")
 
     # BUG AUDIT S-03: 会话归属以 token 身份为准，避免客户端伪造 user_id 越权
     owner_id = current_user.get("user_id") or body.user_id

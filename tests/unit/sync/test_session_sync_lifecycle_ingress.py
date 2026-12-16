@@ -27,7 +27,7 @@ from tests.auth_headers import pinJwtSecret
 class _Agent:
     """真实调用面的事实替身：记录 session/metadata，并返回可回放的回复。"""
 
-    def __init__(self, owner_user_id: str = "agent-owner"):
+    def __init__(self, owner_user_id: str = "alice"):
         self.config = SimpleNamespace(owner_user_id=owner_user_id)
         self.calls: list[dict] = []
         self.current_reasoning = ""
@@ -95,7 +95,7 @@ def test_restWithoutWsRunsAgentAndPersistsReply(assembled):
     call = ctx.agent.calls[0]
     assert call["session_id"] == sid
     assert call["metadata"]["user_id"] == "alice", "发送者 token 身份被渠道身份解析覆盖"
-    assert call["metadata"]["session_owner_id"] == "agent-owner", "Agent 属主身份丢失"
+    assert call["metadata"]["session_owner_id"] == "alice", "Agent 属主身份丢失"
     messages = ctx.sync.get_messages(sid, limit=10)
     assert [m["role"] for m in messages] == ["user", "assistant"], messages
     assert messages[-1]["content"] == "reply:hello"
@@ -119,7 +119,7 @@ def test_wsMessageUsesSameIngressAndReceivesAgentReply(assembled):
 
     assert len(ctx.agent.calls) == 1
     assert ctx.agent.calls[0]["metadata"]["user_id"] == "alice"
-    assert ctx.agent.calls[0]["metadata"]["session_owner_id"] == "agent-owner"
+    assert ctx.agent.calls[0]["metadata"]["session_owner_id"] == "alice"
 
 
 def test_wsIdentityUsesTokenSubjectRatherThanNeuserId(assembled):

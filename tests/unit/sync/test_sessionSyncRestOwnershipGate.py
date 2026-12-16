@@ -43,8 +43,13 @@ BOB_SID = "c3-bob-session"
 
 
 @pytest.fixture
-def client():
-    """真 router + 真 SessionSyncManager（生产单例），只隔离到测试用的显式 session_id。"""
+def client(monkeypatch):
+    """真 router + 真 SessionSyncManager（生产单例），只隔离到测试用的显式 session_id。
+
+    A11-01 后派发还校验 agent 属主：本文件测的是会话归属门，故把 a1 的属主
+    钉成 alice（正证用例的发送者），非属主用例在会话门就已 403。
+    """
+    monkeypatch.setattr("neurova.api.agent_access.agentOwnerById", lambda agent_id: "alice")
     app = FastAPI()
     register_error_handlers(app)
     app.include_router(syncMod.router, prefix="/api/v1/sync")
