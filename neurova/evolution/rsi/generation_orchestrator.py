@@ -1250,7 +1250,10 @@ class GenerationOrchestrator:
         self, *, roundNo: int, outcome: Dict[str, Any]
     ) -> Optional[EvolutionGeneration]:
         """自动档应用段落定后的部署挂接（P1-4）：与人工通道同一套观测窗语义。"""
-        return self._settlePostApply(roundNo, outcome, channel="自动档", channelNote="")
+        return self._settlePostApply(
+            roundNo, outcome, channel="自动档", channelNote="",
+            recordAutoDecision=True,
+        )
 
     def _settlePostApply(
         self,
@@ -1259,6 +1262,7 @@ class GenerationOrchestrator:
         *,
         channel: str,
         channelNote: str,
+        recordAutoDecision: bool = False,
     ) -> Optional[EvolutionGeneration]:
         """应用段落定共通处理：落地 → 开观测窗；回滚/未落地 → 拒绝留档。
 
@@ -1296,12 +1300,25 @@ class GenerationOrchestrator:
             self._settleReject(
                 gen, f"{channel}应用段触发回滚判据，世代淘汰（未部署）"
             )
-        elif int(outcome.get("applied_count") or 0) >= 1 and (
-            gen.status == GenerationStatus.CANARY.value
-        ):
-            if int(roundNo) in self._canaryWindows:
-                return gen  # 应用中断重试：窗口已在观测，不重复开窗
-            self._openCanaryWindow(int(roundNo), gen)
+        elif int(outcome.get("applied_count") or 0) >= 1:
+            # A17-01：自动通道（phase≥2 低风险自动应用）在应用落地后必须像
+            # 人工批准通道一样先落裁决（GATED→CANARY），否则生产注册表全为
+            # approval 档时 _openAndShadow 不会落裁决，世代永远停在 gated：
+            # 不开观测窗、不晋升、越界也不自动回滚。自动通道的裁决类型明确
+            # 记 auto（无人工审批人），与自动应用事实一致。
+            if recordAutoDecision and gen.status == GenerationStatus.GATED.value:
+                self._ledger.recordDecision(
+                    gen.generationNo,
+                    DecisionRef(
+                        kind="auto",
+                        reason=f"{channel}参数应用已落地，自动进入金丝雀观测",
+                    ),
+                )
+                gen = self._ledger.get(gen.generationNo)
+            if gen.status == GenerationStatus.CANARY.value:
+                if int(roundNo) in self._canaryWindows:
+                    return gen  # 应用中断重试：窗口已在观测，不重复开窗
+                self._openCanaryWindow(int(roundNo), gen)
         elif gen.status == GenerationStatus.CANARY.value:
             self._settleReject(
                 gen,
