@@ -1,19 +1,26 @@
 # -*- coding: utf-8 -*-
-"""V16 多模态评测执行器（图像 OCR 确定性切片）。
+"""V16 多模态评测执行器（图像 OCR / 音频音名 / 语音转写切片）。
 
-不接付费模型、不造分：20 道图像题各自由确定性 fixture 渲染 PNG，再由
-本地 OCR 引擎（`knowledge.ocr_engines` 单源，缺省 RapidOCR）读出文字，
-判据 `exactAnswer` 得分。无可用 OCR 引擎或显式
-`NEUROVA_MULTIMODAL_EXECUTOR=off` 时不注册任务库，multimodal-v1 保持
-`wired=false`；运行时 OCR 失败走 suite_eval 既有 infra_answer 事实记录，
-静默不造假。音频执行器不在本切片内（未注册音频题）。
+不接付费模型、不造分：
+- 图像：31 道 fixture 内存渲染 PNG，本地 OCR 引擎（`knowledge.ocr_engines`
+  单源，缺省 RapidOCR）读出文字，`exactAnswer` 判分；
+- 音频：10 道纯音 WAV 标准库合成，FFT 主频→十二平均律音名；
+- 语音：10 道英文句子由本地 TTS 合成 WAV，再由本地 Whisper ASR（显式
+  language=en）转写文本，`exactAnswer` 判分（仅 Windows SAPI5 + 本地模型
+  均可用时注册）。
+无对应执行器或显式 `NEUROVA_MULTIMODAL_EXECUTOR=off` 时不注册该切片，
+multimodal-v1 无任何切片时保持 `wired=false`；运行时故障走 suite_eval 既有
+infra_answer 事实记录，静默不造假。
 """
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import io
 import os
 import re
+import sys
+import threading
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 ENV_EXECUTOR = "NEUROVA_MULTIMODAL_EXECUTOR"
@@ -78,6 +85,24 @@ _NOTE_SEMITONES = {
 _NOTE_NAMES = (
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
 )
+
+#: (speechFixtureId, 英文句子/gold)；本地 SAPI5 TTS 合成，Whisper en 转写。
+SPEECH_FIXTURES: Tuple[Tuple[str, str], ...] = (
+    ("sp01", "Please open the report file."),
+    ("sp02", "Create a new document now."),
+    ("sp03", "The server is running normally."),
+    ("sp04", "Send the email to the manager."),
+    ("sp05", "Save the changes before closing."),
+    ("sp06", "Check the weather forecast today."),
+    ("sp07", "Read the latest news headline."),
+    ("sp08", "Start the backup process now."),
+    ("sp09", "The project is ready for review."),
+    ("sp10", "Close the window after the meeting."),
+)
+_SPEECH_TEXT: Dict[str, str] = dict(SPEECH_FIXTURES)
+_SPEECH_MARKER = re.compile(r"\[speech:([A-Za-z0-9_-]+)\]")
+_SPEECH_ASR: Any = None
+_SPEECH_ASR_LOCK = threading.RLock()
 _FONT_PATHS = (
     "C:/Windows/Fonts/arial.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
@@ -103,6 +128,24 @@ def multimodalAudioExecutorAvailable() -> bool:
     if raw in ("0", "off", "false", "no"):
         return False
     return importlib.util.find_spec("numpy") is not None
+
+
+def multimodalSpeechExecutorAvailable() -> bool:
+    """本地 SAPI5 TTS + Whisper 模型均可用时才暴露语音切片。"""
+    raw = str(os.environ.get(ENV_EXECUTOR) or "").strip().lower()
+    if raw in ("0", "off", "false", "no"):
+        return False
+    if sys.platform != "win32":
+        return False
+    for moduleName in ("comtypes", "whisper", "soundfile", "torch"):
+        if importlib.util.find_spec(moduleName) is None:
+            return False
+    try:
+        from neurova.core.data_root import repoAsset
+
+        return repoAsset("models", "asr", "whisper", "base.pt").exists()
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def fixturePrompt(fixtureId: str) -> str:
@@ -132,6 +175,78 @@ def audioFixtureIdFromPrompt(prompt: str) -> str:
     if fixtureId not in _AUDIO_NOTE:
         raise KeyError("未知音频 fixture: %s" % fixtureId)
     return fixtureId
+
+
+def speechFixturePrompt(fixtureId: str) -> str:
+    if fixtureId not in _SPEECH_TEXT:
+        raise KeyError("未知语音 fixture: %s" % fixtureId)
+    return "请听音频并把句子原样转写出来，不要解释。[speech:%s]" % fixtureId
+
+
+def speechFixtureText(fixtureId: str) -> str:
+    if fixtureId not in _SPEECH_TEXT:
+        raise KeyError("未知语音 fixture: %s" % fixtureId)
+    return _SPEECH_TEXT[fixtureId]
+
+
+def speechFixtureIdFromPrompt(prompt: str) -> str:
+    match = _SPEECH_MARKER.search(str(prompt or ""))
+    if not match:
+        raise ValueError("题面缺少 [speech:<id>] 标记")
+    fixtureId = match.group(1)
+    if fixtureId not in _SPEECH_TEXT:
+        raise KeyError("未知语音 fixture: %s" % fixtureId)
+    return fixtureId
+
+
+def renderFixtureSpeech(fixtureId: str) -> bytes:
+    """本地 SAPI5 英文 TTS 合成 WAV 字节（仅 Windows 可用时调用）。"""
+    text = speechFixtureText(fixtureId)
+
+    async def _synth() -> bytes:
+        from neurova.tts.sapi5_tts import SAPI5TTS
+
+        tts = SAPI5TTS(voice_name="Zira")
+        if not await tts.initialize():
+            raise RuntimeError("tts_unavailable")
+        try:
+            audio = await tts.synthesize(text)
+        finally:
+            await tts.shutdown()
+        if not audio:
+            raise RuntimeError("tts_failed")
+        return audio
+
+    return asyncio.run(_synth())
+
+
+def _getSpeechAsr() -> Any:
+    global _SPEECH_ASR
+    with _SPEECH_ASR_LOCK:
+        if _SPEECH_ASR is None:
+            from neurova.asr.manager import ASRConfig, ASRManager
+            from neurova.core.data_root import repoAsset
+
+            manager = ASRManager(ASRConfig(
+                engine="whisper",
+                auto_download=False,
+                local_whisper_consent=True,
+                model_path=str(repoAsset("models", "asr", "whisper")),
+            ))
+            if not asyncio.run(manager.initialize()):
+                raise RuntimeError("asr_unavailable")
+            _SPEECH_ASR = manager
+        return _SPEECH_ASR
+
+
+def transcribeSpeech(audioBytes: bytes) -> str:
+    """本地 Whisper 英文转写；失败显式抛错（由 suite_eval 记 infra_answer）。"""
+    manager = _getSpeechAsr()
+    result = asyncio.run(manager.transcribe(audioBytes, language="en"))
+    text = str((result or {}).get("text") or "").strip()
+    if not text or (result or {}).get("error"):
+        raise RuntimeError("asr_failed: %s" % ((result or {}).get("error") or "empty"))
+    return text
 
 
 def _noteFrequency(note: str) -> float:
@@ -276,6 +391,20 @@ def multimodalAudioTaskSpecs() -> List[Dict[str, str]]:
     ]
 
 
+def multimodalSpeechTaskSpecs() -> List[Dict[str, str]]:
+    """语音任务规格：id/prompt/gold/fixtureId（本地 TTS→Whisper 英文转写）。"""
+    return [
+        {
+            "taskId": "sp-%s" % fixtureId.removeprefix("sp"),
+            "prompt": speechFixturePrompt(fixtureId),
+            "gold": text,
+            "fixtureId": fixtureId,
+            "modality": "speech",
+        }
+        for fixtureId, text in SPEECH_FIXTURES
+    ]
+
+
 class MultimodalImageExecutor:
     """题面 → fixtureId → PNG → 本地 OCR 文本；recognize 可注入测试替身。"""
 
@@ -315,22 +444,51 @@ class MultimodalAudioExecutor:
         return recognizeToneNote(audio)
 
 
+class MultimodalSpeechExecutor:
+    """题面 → speech fixture → WAV（TTS）→ 英文转写；recognize 可注入替身。"""
+
+    def __init__(
+        self,
+        recognize: Optional[Callable[[bytes], str]] = None,
+        synthesize: Optional[Callable[[str], bytes]] = None,
+    ):
+        self._recognize = recognize
+        self._synthesize = synthesize
+
+    def answer(self, prompt: str) -> str:
+        fixtureId = speechFixtureIdFromPrompt(prompt)
+        if self._synthesize is not None:
+            audio = self._synthesize(fixtureId)
+        else:
+            audio = renderFixtureSpeech(fixtureId)
+        if self._recognize is not None:
+            return str(self._recognize(audio) or "")
+        return transcribeSpeech(audio)
+
+
 def multimodalAnswerFn() -> Optional[Callable[[str], str]]:
-    """端点用执行器入口；按题面标记分发图像/音频，全部不可用返回 None。"""
+    """端点用执行器入口；按题面标记分发图像/音频/语音，全不可用返回 None。"""
     imageOk = multimodalExecutorAvailable()
     audioOk = multimodalAudioExecutorAvailable()
-    if not imageOk and not audioOk:
+    speechOk = multimodalSpeechExecutorAvailable()
+    if not imageOk and not audioOk and not speechOk:
         return None
     imageExecutor = MultimodalImageExecutor() if imageOk else None
     audioExecutor = MultimodalAudioExecutor() if audioOk else None
+    speechExecutor = MultimodalSpeechExecutor() if speechOk else None
 
     def _answer(prompt: str) -> str:
-        if "[audio:" in str(prompt or ""):
+        text = str(prompt or "")
+        if "[speech:" in text:
+            if speechExecutor is None:
+                raise RuntimeError("speech_executor_unavailable")
+            return speechExecutor.answer(text)
+        if "[audio:" in text:
             if audioExecutor is None:
                 raise RuntimeError("audio_executor_unavailable")
-            return audioExecutor.answer(prompt)
+            return audioExecutor.answer(text)
         if imageExecutor is None:
             raise RuntimeError("image_executor_unavailable")
-        return imageExecutor.answer(prompt)
+        return imageExecutor.answer(text)
 
     return _answer

@@ -184,6 +184,7 @@ def testSuitesExposeWiredStatus():
     from neurova.benchmark.multimodal_eval import (
         multimodalAudioExecutorAvailable,
         multimodalExecutorAvailable,
+        multimodalSpeechExecutorAvailable,
     )
 
     client = _make_client()
@@ -196,6 +197,7 @@ def testSuitesExposeWiredStatus():
     expectedMultimodal = (
         (31 if multimodalExecutorAvailable() else 0)
         + (10 if multimodalAudioExecutorAvailable() else 0)
+        + (10 if multimodalSpeechExecutorAvailable() else 0)
     )
     if expectedMultimodal:
         assert byId["multimodal-v1"]["wired"] is True

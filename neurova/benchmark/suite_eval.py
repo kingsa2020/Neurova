@@ -196,13 +196,15 @@ def registerSuiteTasks(suiteId: str, tasks: Sequence[SuiteTask]) -> None:
 
 
 def _ensureLazySuiteBank(suiteId: str) -> None:
-    """按可用执行器懒注册任务库（multimodal-v1：图像 OCR/音频音名分别判可用）。"""
+    """按可用执行器懒注册任务库（图像 OCR/音频音名/语音转写分别判可用）。"""
     if suiteId != "multimodal-v1" or suiteId in _SUITE_BANKS:
         return
     from neurova.benchmark.multimodal_eval import (
         multimodalAudioExecutorAvailable,
         multimodalAudioTaskSpecs,
         multimodalExecutorAvailable,
+        multimodalSpeechExecutorAvailable,
+        multimodalSpeechTaskSpecs,
         multimodalTaskSpecs,
     )
 
@@ -211,14 +213,21 @@ def _ensureLazySuiteBank(suiteId: str) -> None:
         specs.extend(multimodalTaskSpecs())
     if multimodalAudioExecutorAvailable():
         specs.extend(multimodalAudioTaskSpecs())
+    if multimodalSpeechExecutorAvailable():
+        specs.extend(multimodalSpeechTaskSpecs())
     if not specs:
         return
+    descriptionByModality = {
+        "image": "图像 OCR 编号识别",
+        "audio": "音频音名识别",
+        "speech": "语音句子转写",
+    }
     _SUITE_BANKS[suiteId] = [
         SuiteTask(
             spec["taskId"],
             spec["prompt"],
             exactAnswer(spec["gold"]),
-            "图像 OCR 编号识别" if spec.get("modality") == "image" else "音频音名识别",
+            descriptionByModality.get(spec.get("modality"), "多模态识别"),
         )
         for spec in specs
     ]
