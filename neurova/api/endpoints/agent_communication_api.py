@@ -180,6 +180,13 @@ def _externalQuotaRules(auth: Dict[str, Any]) -> Dict[str, Any]:
     return get_firewall().get_effective_rules(auth.get("user_id", "default"))
 
 
+def _assertExternalAgentOwnership(agent_id: str, auth: Dict[str, Any]) -> None:
+    """外部 Agent 归属唯一：已被他人占用则拒绝覆盖（防回调 URL 劫持）。"""
+    existing = _external_agents.get(agent_id)
+    if existing is not None and existing.get("user_id") != auth.get("user_id", "default"):
+        raise HTTPException(status_code=403, detail="该外部 Agent ID 已被其他用户占用")
+
+
 # ---------------------------------------------------------------------------
 # Routes - API Key Management
 # ---------------------------------------------------------------------------
@@ -305,6 +312,7 @@ async def handshake(
     if not accepted:
         raise HTTPException(status_code=400, detail=reason)
 
+    _assertExternalAgentOwnership(body.agent_id, auth)
     externalRules = _externalQuotaRules(auth)
 
     handshake_id = str(uuid.uuid4())
@@ -453,6 +461,7 @@ async def register_external_agent(
     auth: Dict[str, Any] = Depends(get_current_user_or_api_key),
 ):
     """注册外部Agent"""
+    _assertExternalAgentOwnership(body.agent_id, auth)
     now = time.time()
     _external_agents[body.agent_id] = {
         "agent_id": body.agent_id,

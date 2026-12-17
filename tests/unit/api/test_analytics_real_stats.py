@@ -79,7 +79,7 @@ class TestUsageRealStats:
         _patch_home_sources(monkeypatch)
         snap = _seed_usage_accounting()
 
-        res = await analytics.get_usage_stats(MagicMock(), period="week", current_user={"user_id": "1"})
+        res = await analytics.get_usage_stats(MagicMock(), period="week", current_user={"user_id": "1", "role": "admin"})
 
         assert res["period"] == "week"
         assert res["total_requests"] == snap["total"]["calls"] == 1
@@ -113,7 +113,7 @@ class TestUsageRealStats:
         monkeypatch.setattr("neurova.session_repository.get_session_repository", boom)
         monkeypatch.setattr("neurova.api.endpoints.home._sum_agent_persist_counts", boom)
 
-        res = await analytics.get_usage_stats(MagicMock(), period="day", current_user={"user_id": "1"})
+        res = await analytics.get_usage_stats(MagicMock(), period="day", current_user={"user_id": "1", "role": "admin"})
 
         assert res["total_requests"] == 0
         assert res["total_tokens"] == 0
@@ -143,7 +143,7 @@ class TestPerformanceRealStats:
         # 固定 uptime 保证吞吐断言确定性（真实进程 uptime 不可控）
         monkeypatch.setattr("neurova.api.endpoints.analytics._uptime", lambda: 100.0)
 
-        res = await analytics.get_performance_stats(MagicMock(), period="day", current_user={"user_id": "1"})
+        res = await analytics.get_performance_stats(MagicMock(), period="day", current_user={"user_id": "1", "role": "admin"})
 
         assert res["period"] == "day"
         assert res["avg_latency_ms"] == 200.0
@@ -164,7 +164,7 @@ class TestPerformanceRealStats:
                      "p95_latency_ms": 0.0, "by_model": []},
         )
 
-        res = await analytics.get_performance_stats(MagicMock(), period="week", current_user={"user_id": "1"})
+        res = await analytics.get_performance_stats(MagicMock(), period="week", current_user={"user_id": "1", "role": "admin"})
 
         assert res["avg_latency_ms"] == 0
         assert res["error_rate"] == 0
@@ -183,7 +183,7 @@ class TestBehaviorRealStats:
             lambda: [{"name": "web_search", "usage_count": 5, "success_count": 4, "avg_duration_ms": 120.0}],
         )
 
-        res = await analytics.get_behavior_stats(MagicMock(), period="week", current_user={"user_id": "1"})
+        res = await analytics.get_behavior_stats(MagicMock(), period="week", current_user={"user_id": "1", "role": "admin"})
 
         assert res["top_tools"] == [{"name": "web_search", "usage_count": 5, "success_count": 4, "avg_duration_ms": 120.0}]
         # 无真实源的项严格空数组
@@ -207,7 +207,7 @@ class TestErrorsRealStats:
             lambda: dict(TestPerformanceRealStats.SEED, failed_calls=2),
         )
 
-        res = await analytics.get_error_stats(MagicMock(), period="day", current_user={"user_id": "1"})
+        res = await analytics.get_error_stats(MagicMock(), period="day", current_user={"user_id": "1", "role": "admin"})
 
         assert res["period"] == "day"
         assert res["total_errors"] == 2
@@ -223,7 +223,7 @@ class TestErrorsRealStats:
                      "p95_latency_ms": 0.0, "by_model": []},
         )
 
-        res = await analytics.get_error_stats(MagicMock(), period="week", current_user={"user_id": "1"})
+        res = await analytics.get_error_stats(MagicMock(), period="week", current_user={"user_id": "1", "role": "admin"})
 
         assert res["total_errors"] == 0
         assert res["by_type"] == []

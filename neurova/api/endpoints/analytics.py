@@ -15,6 +15,7 @@ from __future__ import annotations
 - GET /api/v1/analytics/usage|performance|behavior|errors
 """
 
+from collections.abc import Mapping
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -186,26 +187,68 @@ def _read_tool_metrics(top_n: int = 5) -> List[Dict[str, Any]]:
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-def _sessions() -> List[Dict[str, Any]]:
-    """全部会话摘要（异常时空列表）。"""
+def _isAdmin(current_user: Any) -> bool:
+    identity = current_user if isinstance(current_user, Mapping) else {}
+    return str(identity.get("role") or "").lower() == "admin"
+
+
+def _scopeUserId(current_user: Any) -> str:
+    """非 admin 的过滤 user_id；admin 返回空串表示全量。"""
+    if _isAdmin(current_user):
+        return ""
+    identity = current_user if isinstance(current_user, Mapping) else {}
+    return str(identity.get("user_id") or "").strip()
+
+
+def _sessions(current_user: Any = None) -> List[Dict[str, Any]]:
+    """按调用者作用域读取会话摘要（admin 全量；非 admin 仅本人；异常时空列表）。"""
     try:
         from neurova.session_repository import get_session_repository
 
-        return get_session_repository().list_sessions()
+        repo = get_session_repository()
+        if _isAdmin(current_user):
+            return repo.list_sessions()
+        uid = _scopeUserId(current_user)
+        if not uid:
+            return []
+        return repo.list_sessions(user_id=uid)
     except Exception:
         return []
 
 
-def _token_snapshot() -> Dict[str, int]:
-    """Token/调用总额（记账器快照，异常回退 0）。"""
+def _token_snapshot(current_user: Any = None) -> Dict[str, Any]:
+    """Token/调用总额：admin 取进程记账快照；非 admin 取本人持久化历史（无全局旁路）。"""
+    if not _isAdmin(current_user):
+        uid = _scopeUserId(current_user)
+        if not uid:
+            return {"calls": 0, "tokens": 0, "by_model": {}}
+        try:
+            from neurova.core.usage_history import get_usage_history
+
+            rows = get_usage_history().per_user_cost_totals(user_id=uid)
+            entry = rows[0] if rows else {}
+            return {
+                "calls": int(entry.get("calls", 0) or 0),
+                "tokens": int(entry.get("tokens", 0) or 0),
+                "by_model": {
+                    str(m.get("model")): {
+                        "calls": int(m.get("calls", 0) or 0),
+                        "total_tokens": int(m.get("tokens", 0) or 0),
+                    }
+                    for m in entry.get("by_model", []) or []
+                },
+            }
+        except Exception:
+            return {"calls": 0, "tokens": 0, "by_model": {}}
     try:
         from neurova.core.usage_accounting import get_usage_accounting
 
-        total = get_usage_accounting().snapshot().get("total", {})
+        snapshot = get_usage_accounting().snapshot()
+        total = snapshot.get("total", {}) or {}
         return {
             "calls": int(total.get("calls", 0)),
             "tokens": int(total.get("total_tokens", 0)),
-            "by_model": get_usage_accounting().snapshot().get("by_model", {}),
+            "by_model": snapshot.get("by_model", {}) or {},
         }
     except Exception:
         return {"calls": 0, "tokens": 0, "by_model": {}}
@@ -270,13 +313,17 @@ async def get_usage_stats(
     try:
         from neurova.api.endpoints import home
 
-        sessions = _sessions()
-        token = _token_snapshot()
+        scopeUserId = _scopeUserId(current_user)
+        canReadScope = _isAdmin(current_user) or bool(scopeUserId)
+        sessions = _sessions(current_user)
+        token = _token_snapshot(current_user)
 
-        # 按天聚合（会话+消息；复用 home 的确定性实现）
+        # 按天聚合（会话+消息；复用 home 的确定性实现，user_id 同源透传）
         daily_trend: List[Dict[str, Any]] = []
         try:
-            agg = home._aggregate_daily(days=7)
+            if not canReadScope:
+                raise RuntimeError("anonymous analytics scope")
+            agg = home._aggregate_daily(days=7, user_id=scopeUserId)
             daily_trend = [
                 {"date": d, "requests": c, "tokens": 0}
                 for d, c in zip(agg["labels"], agg["conv_data"])
@@ -288,7 +335,7 @@ async def get_usage_stats(
 
                 daily_tokens_mmdd = {
                     r["usage_date"][5:]: int(r["tokens"] or 0)
-                    for r in get_usage_history().daily_totals()
+                    for r in get_usage_history().daily_totals(user_id=scopeUserId or None)
                 }
             except Exception:
                 daily_tokens_mmdd = {}
@@ -303,22 +350,24 @@ async def get_usage_stats(
             aid = str(s.get("agent_id") or "default")
             by_agent_counter[aid] = by_agent_counter.get(aid, 0) + 1
 
-        # B3-2：按 agent token 记账（usage_history agent_id 列，真值聚合）
+        # B3-2：按 agent token 记账（usage_history agent_id 列，真值聚合，按用户作用域过滤）
         agent_token_totals: Dict[str, Dict[str, Any]] = {}
         try:
-            from neurova.core.usage_history import get_usage_history
+            if canReadScope:
+                from neurova.core.usage_history import get_usage_history
 
-            for r in get_usage_history().agent_token_totals():
-                agent_token_totals[str(r.get("agent_id") or "default")] = r
+                for r in get_usage_history().agent_token_totals(user_id=scopeUserId or None):
+                    agent_token_totals[str(r.get("agent_id") or "default")] = r
         except Exception:
             agent_token_totals = {}
 
-        # B1-5：Prompt Cache 命中/写入累计与命中率（真值，读不到明细为 0）
+        # B1-5：Prompt Cache 命中/写入累计与命中率（真值，读不到明细为 0；按用户作用域过滤）
         cache_summary: Dict[str, Any] = {}
         try:
-            from neurova.core.usage_history import get_usage_history
+            if canReadScope:
+                from neurova.core.usage_history import get_usage_history
 
-            cache_summary = get_usage_history().cache_totals()
+                cache_summary = get_usage_history().cache_totals(user_id=scopeUserId or None)
         except Exception:
             cache_summary = {}
 
@@ -370,8 +419,22 @@ async def get_performance_stats(
     period: str = Query(default="week", description="统计周期 day/week/month"),
     current_user: dict = Depends(get_current_user),
 ):
-    """性能统计：LLM 延迟分布/错误率/吞吐（prometheus 真实埋点）。"""
+    """性能统计：LLM 延迟分布/错误率/吞吐（prometheus 真实埋点）。
+
+    进程级 prometheus 指标没有用户标签，无法按用户归集；非管理员如实返回零态，
+    不把全站延迟/吞吐当成个人面板。
+    """
     _ = request
+    if not _isAdmin(current_user):
+        return {
+            "period": period,
+            "avg_latency_ms": 0.0,
+            "p95_latency_ms": 0.0,
+            "p99_latency_ms": 0.0,
+            "error_rate": 0.0,
+            "throughput_rps": 0.0,
+            "by_endpoint": [],
+        }
     try:
         m = _read_llm_metrics()
         total = m["total_calls"]
@@ -417,12 +480,12 @@ async def get_behavior_stats(
     _ = request
     try:
         try:
-            sessions = _sessions()
+            sessions = _sessions(current_user)
         except Exception:
             sessions = []
         return {
             "period": period,
-            "top_tools": _read_tool_metrics(),
+            "top_tools": _read_tool_metrics() if _isAdmin(current_user) else [],
             "top_skills": [],  # 技能执行无独立埋点源，诚实空
             "conversation_patterns": [],  # 会话模式无结构化源，诚实空
             "peak_hours": _peak_hours_from_sessions(sessions),
@@ -444,8 +507,20 @@ async def get_error_stats(
     period: str = Query(default="week", description="统计周期 day/week/month"),
     current_user: dict = Depends(get_current_user),
 ):
-    """错误统计：LLM 失败计数（prometheus），按 provider 聚合；无明细源恒空。"""
+    """错误统计：LLM 失败计数（prometheus），按 provider 聚合；无明细源恒空。
+
+    进程级 prometheus 指标无用户标签，非管理员如实返回零态（不泄露全站调用数）。
+    """
     _ = request
+    if not _isAdmin(current_user):
+        return {
+            "period": period,
+            "total_errors": 0,
+            "error_rate": 0.0,
+            "by_type": [],
+            "by_endpoint": [],
+            "recent_errors": [],
+        }
     try:
         m = _read_llm_metrics()
         total = m["total_calls"]
@@ -484,35 +559,68 @@ async def get_cost_readout(
 ):
     """R8/R9 成本读数出街（2026-11-13）：进程级记账 + 按用户/模型的历史成本估算。
 
-    - `process`：当前进程记账器快照（含 Prompt Cache 命中）与定价目录估算成本；
+    - `process`：admin 取当前进程记账器快照；非 admin 取本人持久化历史汇总；
     - `by_user`：持久化历史（usage_history）按用户×模型聚合的 token 与成本
       估算（同一张定价目录、同一个口径——`estimate_cost_for` 单点；未知模型
-      计 0，不伪造）。
+      计 0，不伪造）。非 admin 仅返回本人一条。
     成本均为**定价目录估算值**，非账单（provider 折扣/长上下文乘数不可得，
     与外部 pricing 口径同限，如实声明）。
     """
     from neurova.core.usage_accounting import get_usage_accounting
     from neurova.core.usage_history import get_usage_history
 
-    snapshot = get_usage_accounting().snapshot()
-    total = snapshot.get("total") or {}
-    try:
-        by_user = get_usage_history().per_user_cost_totals()[: max(1, int(top_n))]
-    except Exception as e:  # noqa: BLE001 - 读数失败不冒充空账（诚实回空由 store 层兜）
-        logger.debug("按用户成本读数失败: %s", e)
+    topN = max(1, int(top_n))
+    if _isAdmin(current_user):
+        snapshot = get_usage_accounting().snapshot()
+        total = snapshot.get("total") or {}
+        process = {
+            "calls": int(total.get("calls") or 0),
+            "prompt_tokens": int(total.get("prompt_tokens") or 0),
+            "completion_tokens": int(total.get("completion_tokens") or 0),
+            "total_tokens": int(total.get("total_tokens") or 0),
+            "cache_read_tokens": int(total.get("cache_read_tokens") or 0),
+            "cache_write_tokens": int(total.get("cache_write_tokens") or 0),
+            "estimated_cost_usd": round(float(snapshot.get("total_cost") or 0.0), 6),
+        }
+        try:
+            by_user = get_usage_history().per_user_cost_totals()[:topN]
+        except Exception as e:  # noqa: BLE001 - 读数失败不冒充空账（诚实回空由 store 层兜）
+            logger.debug("按用户成本读数失败: %s", e)
+            by_user = []
+    else:
+        uid = _scopeUserId(current_user)
+        process = {
+            "calls": 0,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 0,
+            "estimated_cost_usd": 0.0,
+        }
         by_user = []
+        if uid:
+            try:
+                store = get_usage_history()
+                rows = store.per_user_cost_totals(user_id=uid)
+                by_user = rows[:topN]
+                own = rows[0] if rows else {}
+                cache = store.cache_totals(user_id=uid)
+                process = {
+                    "calls": int(own.get("calls") or 0),
+                    "prompt_tokens": int(own.get("prompt_tokens") or 0),
+                    "completion_tokens": int(own.get("completion_tokens") or 0),
+                    "total_tokens": int(own.get("tokens") or 0),
+                    "cache_read_tokens": int(cache.get("cache_read_tokens") or 0),
+                    "cache_write_tokens": int(cache.get("cache_write_tokens") or 0),
+                    "estimated_cost_usd": round(float(own.get("cost_usd") or 0.0), 6),
+                }
+            except Exception as e:  # noqa: BLE001 - 读数失败诚实回零态
+                logger.debug("按用户成本读数失败: %s", e)
     return {
         "code": 0,
         "data": {
-            "process": {
-                "calls": int(total.get("calls") or 0),
-                "prompt_tokens": int(total.get("prompt_tokens") or 0),
-                "completion_tokens": int(total.get("completion_tokens") or 0),
-                "total_tokens": int(total.get("total_tokens") or 0),
-                "cache_read_tokens": int(total.get("cache_read_tokens") or 0),
-                "cache_write_tokens": int(total.get("cache_write_tokens") or 0),
-                "estimated_cost_usd": round(float(snapshot.get("total_cost") or 0.0), 6),
-            },
+            "process": process,
             "by_user": by_user,
         },
     }

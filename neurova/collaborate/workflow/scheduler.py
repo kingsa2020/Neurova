@@ -187,43 +187,81 @@ class AgentScheduler:
             return task
 
     def update_task(self, task_id: str, updates: Dict[str, Any]) -> Optional[ScheduledTask]:
-        """更新任务的可编辑字段（名称/描述/最大次数/调度表达式）。
+        """更新任务的可编辑字段（名称/描述/最大次数/调度表达式/Agent/计划时间）。
 
         cron 与 interval 二选一：提供 cron_expression 时清 interval，反之亦然；
-        调度变化后 next_run_at 自现在重算。非法 cron 抛 ValueError（工具层转错误结果）。
+        调度变化后 next_run_at 自现在重算。所有校验先于字段写入，非法值抛
+        ValueError 时不留下半截修改（工具层/API 层转 4xx）。
         """
         with self._task_lock:
             task = self._tasks.get(task_id)
             if task is None:
                 return None
+
+            new_name: Optional[str] = None
             if "name" in updates and str(updates["name"] or "").strip():
-                task.name = str(updates["name"]).strip()
+                new_name = str(updates["name"]).strip()
+            new_description: Optional[str] = None
             if "description" in updates:
-                task.description = str(updates["description"] or "")
+                new_description = str(updates["description"] or "")
+
+            new_max_runs = task.max_runs
             if "max_runs" in updates:
-                raw = updates["max_runs"]
-                task.max_runs = int(raw) if raw not in (None, "") else None
+                raw_max = updates["max_runs"]
+                try:
+                    new_max_runs = int(raw_max) if raw_max not in (None, "") else None
+                except (TypeError, ValueError):
+                    raise ValueError("max_runs 必须是整数")
+
+            new_cron = task.cron_expression
+            new_interval = task.interval_seconds
+            new_scheduled_at = task.scheduled_at
+            new_agent_id = task.agent_id
             scheduleChanged = False
+
             if "cron_expression" in updates:
                 cron = str(updates["cron_expression"] or "").strip() or None
                 if cron and len(cron.split()) != 5:
                     raise ValueError(f"cron 表达式无法解析（需要 5 段：分 时 日 月 周）: {cron!r}")
+                if cron is not None and compute_next_run(cron_expression=cron) is None:
+                    raise ValueError(f"cron 表达式无法解析（需要 5 段：分 时 日 月 周）: {cron!r}")
                 if cron != task.cron_expression:
-                    task.cron_expression = cron
-                    task.interval_seconds = None
+                    new_cron = cron
+                    new_interval = None
                     scheduleChanged = True
+
             if "interval_seconds" in updates:
-                raw = updates["interval_seconds"]
-                if raw in (None, ""):
-                    interval = None
-                else:
-                    interval = int(raw)
-                    if interval <= 0:
-                        raise ValueError("interval_seconds 必须大于 0")
+                raw_interval = updates["interval_seconds"]
+                try:
+                    interval = None if raw_interval in (None, "") else int(raw_interval)
+                except (TypeError, ValueError):
+                    raise ValueError("interval_seconds 必须是整数")
+                if interval is not None and interval <= 0:
+                    raise ValueError("interval_seconds 必须大于 0")
                 if interval != task.interval_seconds:
-                    task.interval_seconds = interval
-                    task.cron_expression = None
+                    new_interval = interval
+                    new_cron = None
                     scheduleChanged = True
+
+            if "scheduled_at" in updates:
+                raw_sched = updates["scheduled_at"]
+                try:
+                    new_scheduled_at = None if raw_sched in (None, "") else float(raw_sched)
+                except (TypeError, ValueError):
+                    raise ValueError("scheduled_at 必须是时间戳数字")
+
+            if "agent_id" in updates:
+                new_agent_id = str(updates["agent_id"] or "")
+
+            if new_name is not None:
+                task.name = new_name
+            if new_description is not None:
+                task.description = new_description
+            task.max_runs = new_max_runs
+            task.cron_expression = new_cron
+            task.interval_seconds = new_interval
+            task.scheduled_at = new_scheduled_at
+            task.agent_id = new_agent_id
             if scheduleChanged:
                 if task.cron_expression:
                     task.next_run_at = compute_next_run(cron_expression=task.cron_expression)
@@ -261,6 +299,7 @@ class AgentScheduler:
         interval_seconds: int = None,
         parameters: Dict[str, Any] = None,
         cron_expression: str = None,
+        owner_user_id: str = "",
     ) -> ScheduledTask:
         """创建并添加任务
 
@@ -272,6 +311,7 @@ class AgentScheduler:
             interval_seconds: 重复间隔（秒）
             parameters: 动作参数
             cron_expression: Cron 表达式(5 段 分时日月周)
+            owner_user_id: 创建者用户 ID（无主任务仅管理员可管）
 
         Returns:
             创建的任务
@@ -280,6 +320,7 @@ class AgentScheduler:
             name=name,
             action=action,
             agent_id=agent_id,
+            owner_user_id=owner_user_id,
             scheduled_at=scheduled_at,
             interval_seconds=interval_seconds,
             cron_expression=cron_expression,

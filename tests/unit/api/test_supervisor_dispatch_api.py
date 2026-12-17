@@ -22,7 +22,7 @@ def api(monkeypatch):
     )
     app = FastAPI()
     app.include_router(acp_api.router, prefix="/v1/acp")
-    app.dependency_overrides[acp_api.get_current_user] = lambda: {"user_id": "u1", "role": "user"}
+    app.dependency_overrides[acp_api.get_current_user] = lambda: {"user_id": "u1", "role": "admin"}
     return TestClient(app)
 
 

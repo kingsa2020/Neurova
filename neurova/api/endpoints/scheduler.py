@@ -12,15 +12,19 @@ from __future__ import annotations
 """
 
 from neurova.core.logger import get_logger
-import time
 import uuid
+from collections.abc import Mapping
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from pydantic import BaseModel, Field
 
 from neurova.api.deps import get_current_user
-from neurova.api.agent_access import requireAgentOwner
+from neurova.api.agent_access import (
+    agentOwnerById,
+    can_access_agent,
+    requireAgentOwner,
+)
 
 logger = get_logger(__name__)
 
@@ -90,6 +94,36 @@ def _get_request_id(request: Request) -> str:
     return getattr(request.state, "request_id", str(uuid.uuid4()))
 
 
+def _userId(current_user: Any) -> str:
+    identity = current_user if isinstance(current_user, Mapping) else {}
+    return str(identity.get("user_id") or "")
+
+
+def _canAccessTask(task: Any, current_user: Any) -> bool:
+    """任务访问判定：admin 全量；任务创建者或其 Agent 属主；无主仅 admin。"""
+    identity = current_user if isinstance(current_user, Mapping) else {}
+    uid = str(identity.get("user_id") or "")
+    role = str(identity.get("role") or "user")
+    if role == "admin":
+        return True
+    owner = str(getattr(task, "owner_user_id", "") or "").strip()
+    if owner and uid and owner == uid:
+        return True
+    agent_id = str(getattr(task, "agent_id", "") or "").strip()
+    if agent_id:
+        return can_access_agent(uid, role, agentOwnerById(agent_id))
+    return False
+
+
+def _requireTaskAccess(task: Any, current_user: Any, *, action: str = "访问") -> None:
+    if _canAccessTask(task, current_user):
+        return
+    raise HTTPException(
+        status_code=403,
+        detail=f"无权{action}定时任务『{getattr(task, 'task_id', '')}』（仅创建者、Agent 属主或管理员可操作）",
+    )
+
+
 @router.get("/status", response_model=SchedulerStatus)
 async def get_scheduler_status(
     request: Request,
@@ -132,6 +166,8 @@ async def get_tasks(
         tasks = scheduler.list_tasks(status=status)
         if agent_id:
             tasks = [t for t in tasks if (t.agent_id or "") == agent_id]
+        # 列表按可访问任务过滤：普通用户不得看到他人或系统任务
+        tasks = [t for t in tasks if _canAccessTask(t, current_user)]
 
         # 限制数量
         tasks = tasks[:limit]
@@ -195,6 +231,7 @@ async def create_task(
             interval_seconds=body.interval_seconds,
             parameters=body.parameters,
             cron_expression=body.cron_expression,
+            owner_user_id=_userId(current_user),
         )
 
         # 设置描述
@@ -244,6 +281,7 @@ async def get_task(
 
         if task is None:
             raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
+        _requireTaskAccess(task, current_user, action="查看")
 
         return ScheduledTaskResponse(
             task_id=task.task_id,
@@ -292,32 +330,21 @@ async def update_task(
 
         if task is None:
             raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
+        _requireTaskAccess(task, current_user, action="修改")
 
-        # 更新任务属性
-        if body.name is not None:
-            task.name = body.name
-        if body.description is not None:
-            task.description = body.description
-        if body.scheduled_at is not None:
-            task.scheduled_at = body.scheduled_at
-        if body.interval_seconds is not None:
-            task.interval_seconds = body.interval_seconds
-        if body.cron_expression is not None:
-            task.cron_expression = body.cron_expression
-        if body.agent_id is not None:
-            task.agent_id = body.agent_id
-
-        # 更新时间戳
-        task.updated_at = time.time()
-
-        # 重算排程: cron/interval 变更后重新预置 next_run_at, 否则旧排程保留/永不到期
-        if body.cron_expression is not None or body.interval_seconds is not None:
-            from neurova.collaborate.workflow.models import compute_next_run
-
-            task.next_run_at = compute_next_run(
-                cron_expression=task.cron_expression,
-                interval_seconds=task.interval_seconds,
-            )
+        updates: Dict[str, Any] = {}
+        for field in ("name", "description", "scheduled_at", "interval_seconds", "cron_expression", "agent_id"):
+            value = getattr(body, field)
+            if value is not None:
+                updates[field] = value
+        # 统一走 AgentScheduler.update_task：加锁、校验 cron/interval、重算排程并落盘
+        try:
+            updated = scheduler.update_task(task_id, updates)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if updated is None:
+            raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
+        task = updated
 
         return ScheduledTaskResponse(
             task_id=task.task_id,
@@ -357,6 +384,10 @@ async def delete_task(
 
     try:
         scheduler = get_scheduler()
+        task = scheduler.get_task(task_id)
+        if task is None:
+            raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
+        _requireTaskAccess(task, current_user, action="删除")
         success = scheduler.remove_task(task_id)
 
         if not success:
@@ -394,6 +425,7 @@ def run_task_now(
     task = scheduler.get_task(task_id)
     if task is None:
         raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
+    _requireTaskAccess(task, current_user, action="运行")
 
     # 重跑: pending/failed 任务直接执行; completed 任务重置为 pending 后可重复触发
     if task.status == "completed":
@@ -431,6 +463,7 @@ def pause_scheduled_task(
         task = scheduler.get_task(task_id)
         if task is None:
             raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
+        _requireTaskAccess(task, current_user, action="暂停")
 
         paused = scheduler.pause_task(task_id)
         if paused is None:
@@ -468,6 +501,7 @@ def resume_scheduled_task(
         task = scheduler.get_task(task_id)
         if task is None:
             raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
+        _requireTaskAccess(task, current_user, action="恢复")
 
         resumed = scheduler.resume_task(task_id)
         if resumed is None:

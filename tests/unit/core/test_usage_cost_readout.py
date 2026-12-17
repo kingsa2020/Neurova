@@ -87,7 +87,7 @@ class TestCostReadoutEndpoint:
             __import__("neurova.core.usage_history", fromlist=["get_usage_history"]),
             "get_usage_history", lambda: store)
 
-        response = await analytics.get_cost_readout(current_user={"user_id": "u"})
+        response = await analytics.get_cost_readout(current_user={"user_id": "u", "role": "admin"})
         data = response["data"]
         assert data["process"]["total_tokens"] == 550
         assert data["process"]["estimated_cost_usd"] > 0

@@ -95,6 +95,7 @@ class ScheduledTask:
 
     # 执行配置
     agent_id: str = ""  # 执行的 Agent ID
+    owner_user_id: str = ""  # 任务创建者（属主门：无主任务仅管理员可见/可管）
     action: str = ""  # 执行的动作
     parameters: Dict[str, Any] = field(default_factory=dict)  # 动作参数
 

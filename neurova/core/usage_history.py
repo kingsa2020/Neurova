@@ -365,11 +365,15 @@ class UsageHistoryStore:
                     "user_id": str(row["user_id"]),
                     "tokens": 0,
                     "calls": 0,
+                    "prompt_tokens": 0,
+                    "completion_tokens": 0,
                     "cost_usd": 0.0,
                     "by_model": [],
                 })
                 entry["tokens"] += int(row["tokens"] or 0)
                 entry["calls"] += int(row["calls"] or 0)
+                entry["prompt_tokens"] += int(row["prompt_tokens"] or 0)
+                entry["completion_tokens"] += int(row["completion_tokens"] or 0)
                 cost = TokenUsageAccounting.estimate_cost_for(
                     str(row["model"]),
                     int(row["prompt_tokens"] or 0),
