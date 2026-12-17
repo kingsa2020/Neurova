@@ -9,6 +9,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from neurova.core.logger import get_logger
 import json
 import os
@@ -29,6 +31,31 @@ from neurova.core.data_root import dataPath
 logger = get_logger(__name__)
 
 _DEFAULT_STORAGE = dataPath("notifications.json")
+
+#: 模块级推送事件循环线程（B10）：所有通知推送复用同一个 loop/线程，
+#: 不再每条通知新建 daemon thread + asyncio.new_event_loop()。
+_PUSH_LOOP: Optional[asyncio.AbstractEventLoop] = None
+_PUSH_LOOP_LOCK = threading.Lock()
+_PUSH_LOOP_THREAD: Optional[threading.Thread] = None
+
+
+def _runPushLoop(loop: asyncio.AbstractEventLoop) -> None:
+    asyncio.set_event_loop(loop)
+    loop.run_forever()
+
+
+def _getPushLoop() -> asyncio.AbstractEventLoop:
+    global _PUSH_LOOP, _PUSH_LOOP_THREAD
+    with _PUSH_LOOP_LOCK:
+        if _PUSH_LOOP is None or _PUSH_LOOP.is_closed():
+            loop = asyncio.new_event_loop()
+            thread = threading.Thread(
+                target=_runPushLoop, args=(loop,), daemon=True, name="notification-push-loop"
+            )
+            thread.start()
+            _PUSH_LOOP = loop
+            _PUSH_LOOP_THREAD = thread
+        return _PUSH_LOOP
 
 
 @dataclass
@@ -221,24 +248,15 @@ class NotificationManager:
             task_content = notification.data.get("task_content", notification.message)
             task_result = notification.data.get("task_result", "任务已完成")
 
-            # 使用线程异步推送
-            def push_async():
+            # 复用模块级事件循环线程异步推送（B10：不再每条通知新建线程+loop）
+            async def push_async():
                 try:
-                    import asyncio
-
-                    loop = asyncio.new_event_loop()
-                    asyncio.set_event_loop(loop)
-
-                    result = loop.run_until_complete(
-                        self._negative_screen_pusher.push_task(
-                            config=config,
-                            task_name=task_name,
-                            task_content=task_content,
-                            task_result=task_result,
-                        )
+                    result = await self._negative_screen_pusher.push_task(
+                        config=config,
+                        task_name=task_name,
+                        task_content=task_content,
+                        task_result=task_result,
                     )
-
-                    loop.close()
 
                     # 更新通知状态
                     with self._lock:
@@ -262,8 +280,16 @@ class NotificationManager:
                 except Exception as e:
                     logger.error("负一屏推送异常: %s, error=%s", notification.notification_id, e)
 
-            thread = threading.Thread(target=push_async, daemon=True)
-            thread.start()
+            future = asyncio.run_coroutine_threadsafe(push_async(), _getPushLoop())
+
+            def _logPushFailure(fut):
+                if fut.cancelled():
+                    return
+                exc = fut.exception()
+                if exc is not None:
+                    logger.error("负一屏推送任务异常: %s", exc)
+
+            future.add_done_callback(_logPushFailure)
 
         except Exception as e:
             logger.error("调度负一屏推送失败: %s", e)
