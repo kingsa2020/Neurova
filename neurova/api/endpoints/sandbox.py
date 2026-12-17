@@ -33,13 +33,15 @@ import asyncio
 import threading
 import typing
 import uuid
+from collections.abc import Mapping
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 
 from neurova.api.auth import get_current_user, get_current_user_or_default
-from neurova.api.endpoints import get_agent_instance
+from neurova.api.agent_access import requireAgentOwner
+from neurova.api.endpoints import defaultAgentId, get_agent_instance
 from neurova.core.logger import get_logger
 from neurova.sandbox.code_sandbox import (
     CodeSandboxSession,
@@ -170,13 +172,58 @@ def _closeSessionCarrier(session: typing.Any) -> None:
             pass
 
 
+def _identity(current_user: typing.Any) -> typing.Tuple[str, str, str]:
+    identity = current_user if isinstance(current_user, Mapping) else {}
+    uid = str(identity.get("user_id") or "").strip()
+    role = str(identity.get("role") or "user").strip().lower()
+    tenant = str(identity.get("tenant_id") or "default").strip() or "default"
+    return uid, role, tenant
+
+
+def _isAdmin(current_user: typing.Any) -> bool:
+    return _identity(current_user)[1] == "admin"
+
+
+def _canAccessSession(session: dict, current_user: typing.Any) -> bool:
+    """会话访问判定：admin 全量；非 admin 仅会话属主；无主仅 admin。"""
+    uid, role, _ = _identity(current_user)
+    if role == "admin":
+        return True
+    owner = str(session.get("owner_user_id") or "").strip()
+    return bool(uid) and bool(owner) and owner == uid
+
+
+def _requireSessionAccess(
+    session: dict, sandbox_id: str, current_user: typing.Any, *, action: str = "访问"
+) -> None:
+    if _canAccessSession(session, current_user):
+        return
+    raise HTTPException(
+        status_code=403,
+        detail=f"无权{action}沙箱『{sandbox_id}』（仅属主或管理员可操作）",
+    )
+
+
+def _isThoughtKey(session_key: str) -> bool:
+    return session_key == THOUGHT_SESSION_ID or session_key.startswith(THOUGHT_SESSION_ID + ":")
+
+
+def _thoughtKey(current_user: typing.Any) -> str:
+    uid, role, _ = _identity(current_user)
+    if role == "admin":
+        return THOUGHT_SESSION_ID
+    if not uid:
+        raise HTTPException(status_code=403, detail="无法识别思维沙箱归属身份")
+    return f"{THOUGHT_SESSION_ID}:{uid}"
+
+
 def _reapSessionsLocked(now: typing.Optional[datetime] = None) -> None:
-    """持有 _SESSIONS_LOCK 时回收过期/超量 session（保留 id='null' 思维沙箱）。"""
+    """持有 _SESSIONS_LOCK 时回收过期/超量 session（保留思维沙箱）。"""
     current = now or datetime.now(timezone.utc)
     ttl = float(SANDBOX_SESSION_TTL_SECONDS)
     expired = []
     for sid, session in list(_SESSIONS.items()):
-        if sid == THOUGHT_SESSION_ID:
+        if _isThoughtKey(sid):
             continue
         updated = _parseSessionIso(session.get("updated_at") or session.get("created_at"))
         if updated is None:
@@ -187,10 +234,11 @@ def _reapSessionsLocked(now: typing.Optional[datetime] = None) -> None:
         session = _SESSIONS.pop(sid, None)
         _closeSessionCarrier(session)
 
-    overflow = len(_SESSIONS) - int(SANDBOX_MAX_SESSIONS)
+    normal = [(sid, s) for sid, s in _SESSIONS.items() if not _isThoughtKey(sid)]
+    overflow = len(normal) - int(SANDBOX_MAX_SESSIONS)
     if overflow > 0:
         candidates = sorted(
-            [(sid, s) for sid, s in _SESSIONS.items() if sid != THOUGHT_SESSION_ID],
+            normal,
             key=lambda item: str(item[1].get("updated_at") or item[1].get("created_at") or ""),
         )
         for sid, session in candidates[:overflow]:
@@ -226,20 +274,23 @@ def _publicView(session: dict) -> dict:
     }
 
 
-def _requireSession(sandbox_id: str) -> dict:
+def _requireSession(sandbox_id: str, current_user: typing.Any = None, *, action: str = "访问") -> dict:
     with _SESSIONS_LOCK:
         _reapSessionsLocked()
         session = _SESSIONS.get(sandbox_id)
     if not session:
         raise HTTPException(status_code=404, detail=f"Sandbox '{sandbox_id}' not found")
+    _requireSessionAccess(session, sandbox_id, current_user, action=action)
     return session
 
 
-def _thoughtSession() -> dict:
-    """保留的思维沙箱 session：无容器承载，随需自举。"""
+def _thoughtSession(current_user: typing.Any = None) -> dict:
+    """保留的思维沙箱 session：无容器承载，随需自举（按属主分桶）。"""
+    key = _thoughtKey(current_user)
+    uid, _role, tenant = _identity(current_user)
     with _SESSIONS_LOCK:
         _reapSessionsLocked()
-        session = _SESSIONS.get(THOUGHT_SESSION_ID)
+        session = _SESSIONS.get(key)
         if session is None:
             now = _now()
             session = {
@@ -258,8 +309,10 @@ def _thoughtSession() -> dict:
                 "created_at": now,
                 "updated_at": now,
                 "carrier": None,
+                "owner_user_id": uid,
+                "tenant_id": tenant,
             }
-            _SESSIONS[THOUGHT_SESSION_ID] = session
+            _SESSIONS[key] = session
         return session
 
 
@@ -267,11 +320,18 @@ def _thoughtSession() -> dict:
 
 
 @router.get("")
-async def list_all_sandboxes(status: typing.Optional[str] = None):
-    """列出所有沙箱"""
+async def list_all_sandboxes(
+    status: typing.Optional[str] = None,
+    current_user: typing.Dict[str, typing.Any] = Depends(get_current_user),
+):
+    """列出当前用户可访问的沙箱（admin 全量）"""
     with _SESSIONS_LOCK:
         _reapSessionsLocked()
-        results = [_publicView(s) for s in _SESSIONS.values()]
+        results = [
+            _publicView(s)
+            for s in _SESSIONS.values()
+            if _canAccessSession(s, current_user)
+        ]
     if status:
         results = [s for s in results if s["status"] == status]
     results.sort(key=lambda x: x.get("created_at", ""), reverse=True)
@@ -279,11 +339,20 @@ async def list_all_sandboxes(status: typing.Optional[str] = None):
 
 
 @router.get("/agent/{agent_id}")
-async def list_sandboxes(agent_id: str, status: typing.Optional[str] = None):
-    """列出某 Agent 的所有沙箱"""
+async def list_sandboxes(
+    agent_id: str,
+    status: typing.Optional[str] = None,
+    current_user: typing.Dict[str, typing.Any] = Depends(get_current_user),
+):
+    """列出某 Agent 的所有沙箱（需该 Agent 属主或管理员）"""
+    requireAgentOwner(agent_id, current_user, action="查看智能体沙箱")
     with _SESSIONS_LOCK:
         _reapSessionsLocked()
-        results = [_publicView(s) for s in _SESSIONS.values() if s.get("agent_id") == agent_id]
+        results = [
+            _publicView(s)
+            for s in _SESSIONS.values()
+            if s.get("agent_id") == agent_id and _canAccessSession(s, current_user)
+        ]
     if status:
         results = [s for s in results if s["status"] == status]
     results.sort(key=lambda x: x.get("created_at", ""), reverse=True)
@@ -291,14 +360,17 @@ async def list_sandboxes(agent_id: str, status: typing.Optional[str] = None):
 
 
 @router.post("/start")
-async def start_sandbox(body: SandboxStartRequest):
+async def start_sandbox(
+    body: SandboxStartRequest,
+    current_user: typing.Dict[str, typing.Any] = Depends(get_current_user),
+):
     """开启沙箱。
 
     带 `agent_id`/`topic` → 思维沙箱（保留 id `null`，无容器承载）；
     否则 → 代码执行沙箱（真 session，镜像白名单校验）。
     """
     if body.agent_id or body.topic:
-        return _startThoughtCapability(body)
+        return _startThoughtCapability(body, current_user)
 
     image = body.image or DEFAULT_IMAGE
     if image not in ALLOWED_IMAGES:
@@ -327,6 +399,7 @@ async def start_sandbox(body: SandboxStartRequest):
 
     sandbox_id = uuid.uuid4().hex[:12]
     now = _now()
+    uid, _role, tenant = _identity(current_user)
     session = {
         "id": sandbox_id,
         "name": body.name or f"code-{sandbox_id}",
@@ -343,6 +416,8 @@ async def start_sandbox(body: SandboxStartRequest):
         "created_at": now,
         "updated_at": now,
         "carrier": None,
+        "owner_user_id": uid,
+        "tenant_id": tenant,
     }
     with _SESSIONS_LOCK:
         _reapSessionsLocked()
@@ -350,14 +425,16 @@ async def start_sandbox(body: SandboxStartRequest):
     return {"code": 0, "message": "Sandbox started", "data": _publicView(session)}
 
 
-def _startThoughtCapability(body: SandboxStartRequest) -> dict:
+def _startThoughtCapability(body: SandboxStartRequest, current_user: typing.Any = None) -> dict:
     """思维沙箱面：落在保留 id `null` 上，收敛 `max_steps` 与 topic。"""
     if not (body.agent_id and body.topic):
         raise HTTPException(
             status_code=422,
             detail="思维沙箱需要同时给 agent_id 与 topic；只给其一是半截请求",
         )
-    session = _thoughtSession()
+    requireAgentOwner(body.agent_id, current_user, action="启动智能体思维沙箱")
+    session = _thoughtSession(current_user)
+    uid, _role, tenant = _identity(current_user)
     with _SESSIONS_LOCK:
         session.update(
             {
@@ -367,22 +444,39 @@ def _startThoughtCapability(body: SandboxStartRequest) -> dict:
                 "max_steps": body.max_steps,
                 "status": "running",
                 "updated_at": _now(),
+                "owner_user_id": uid,
+                "tenant_id": tenant,
             }
         )
     return {"code": 0, "message": "Thought sandbox ready", "data": _publicView(session)}
 
 
 @router.get("/{sandbox_id}")
-async def get_sandbox_status(sandbox_id: str):
+async def get_sandbox_status(
+    sandbox_id: str,
+    current_user: typing.Dict[str, typing.Any] = Depends(get_current_user),
+):
     """查询沙箱状态"""
-    session = _thoughtSession() if sandbox_id == THOUGHT_SESSION_ID else _requireSession(sandbox_id)
+    session = (
+        _thoughtSession(current_user)
+        if sandbox_id == THOUGHT_SESSION_ID
+        else _requireSession(sandbox_id, current_user)
+    )
     return {"code": 0, "message": "success", "data": _publicView(session)}
 
 
 @router.post("/{sandbox_id}/execute")
-async def execute_in_session(sandbox_id: str, body: ExecuteRequest):
+async def execute_in_session(
+    sandbox_id: str,
+    body: ExecuteRequest,
+    current_user: typing.Dict[str, typing.Any] = Depends(get_current_user),
+):
     """在代码执行沙箱中真跑一段代码（前端 `/execute` 的唯一对应路由）。"""
-    session = _thoughtSession() if sandbox_id == THOUGHT_SESSION_ID else _requireSession(sandbox_id)
+    session = (
+        _thoughtSession(current_user)
+        if sandbox_id == THOUGHT_SESSION_ID
+        else _requireSession(sandbox_id, current_user, action="执行")
+    )
     if sandbox_id == THOUGHT_SESSION_ID:
         raise HTTPException(
             status_code=400,
@@ -405,11 +499,14 @@ async def execute_in_session(sandbox_id: str, body: ExecuteRequest):
 
     carrier = session.get("carrier")
     if not isinstance(carrier, CodeSandboxSession):
-        carrier = CodeSandboxSession(
-            image=session["image"],
-            backend=session.get("backend", "auto"),
-        )
-        session["carrier"] = carrier
+        with _SESSIONS_LOCK:
+            carrier = session.get("carrier")
+            if not isinstance(carrier, CodeSandboxSession):
+                carrier = CodeSandboxSession(
+                    image=session["image"],
+                    backend=session.get("backend", "auto"),
+                )
+                session["carrier"] = carrier
 
     try:
         outcome = await asyncio.to_thread(
@@ -461,9 +558,17 @@ async def execute_in_session(sandbox_id: str, body: ExecuteRequest):
 
 
 @router.post("/{sandbox_id}/step")
-async def execute_step(sandbox_id: str, body: StepRequest):
+async def execute_step(
+    sandbox_id: str,
+    body: StepRequest,
+    current_user: typing.Dict[str, typing.Any] = Depends(get_current_user),
+):
     """思维沙箱中执行一步思考（保留 id `null` 的限定能力面）。"""
-    session = _thoughtSession() if sandbox_id == THOUGHT_SESSION_ID else _requireSession(sandbox_id)
+    session = (
+        _thoughtSession(current_user)
+        if sandbox_id == THOUGHT_SESSION_ID
+        else _requireSession(sandbox_id, current_user, action="步进")
+    )
     if sandbox_id != THOUGHT_SESSION_ID:
         raise HTTPException(
             status_code=400,
@@ -514,15 +619,26 @@ async def execute_step(sandbox_id: str, body: StepRequest):
 async def commit_sandbox(
     sandbox_id: str,
     body: typing.Optional[SandboxCommitRequest] = Body(default=None),
+    current_user: typing.Dict[str, typing.Any] = Depends(get_current_user),
 ):
     """提交沙箱状态（结论可写记忆），然后冻结执行。前端不带 body。"""
-    session = _requireSession(sandbox_id)
+    session = (
+        _thoughtSession(current_user)
+        if sandbox_id == THOUGHT_SESSION_ID
+        else _requireSession(sandbox_id, current_user, action="提交")
+    )
     request = body or SandboxCommitRequest()
 
     conclusion = request.conclusion
     if conclusion is None:
         # 无结论时用最后一步的产物作结论——不臆造，也不落空
         conclusion = _lastOutcomeAsConclusion(session)
+
+    if request.save_to_memory and conclusion:
+        # 写记忆前先过目标 Agent 属主门（失败即 403，不改会话状态）
+        requireAgentOwner(
+            _targetAgentId(session), current_user, action="将沙箱结论写入智能体记忆"
+        )
 
     with _SESSIONS_LOCK:
         session["status"] = "committed"
@@ -556,10 +672,16 @@ def _lastOutcomeAsConclusion(session: dict) -> str:
     return tail[-2000:]
 
 
+def _targetAgentId(session: dict) -> str:
+    """沙箱结论归属的 Agent：显式绑定的 agent_id 优先，否则默认 Agent。"""
+    return str(session.get("agent_id") or "").strip() or defaultAgentId()
+
+
 def _persistConclusion(session: dict, conclusion: str, tags: typing.List[str]) -> bool:
     """把结论写进持久记忆；返回是否真的写入（不谎报 saved_to_memory）。"""
+    agentId = _targetAgentId(session)
     try:
-        agent = get_agent_instance()
+        agent = get_agent_instance(agentId)
     except Exception as e:  # noqa: BLE001 - agent 未装配属正常态
         logger.warning("沙箱提交：agent 未装配，跳过记忆写入: %s", e)
         return False
@@ -582,7 +704,10 @@ def _persistConclusion(session: dict, conclusion: str, tags: typing.List[str]) -
 
 
 @router.delete("/{sandbox_id}")
-async def destroy_sandbox(sandbox_id: str):
+async def destroy_sandbox(
+    sandbox_id: str,
+    current_user: typing.Dict[str, typing.Any] = Depends(get_current_user),
+):
     """销毁沙箱（丢弃中间过程）"""
     if sandbox_id == THOUGHT_SESSION_ID:
         raise HTTPException(
@@ -590,9 +715,11 @@ async def destroy_sandbox(sandbox_id: str):
             detail="'null' 是保留 session（思维沙箱面），不可销毁",
         )
     with _SESSIONS_LOCK:
-        session = _SESSIONS.pop(sandbox_id, None)
-    if not session:
-        raise HTTPException(status_code=404, detail=f"Sandbox '{sandbox_id}' not found")
+        session = _SESSIONS.get(sandbox_id)
+        if not session:
+            raise HTTPException(status_code=404, detail=f"Sandbox '{sandbox_id}' not found")
+        _requireSessionAccess(session, sandbox_id, current_user, action="销毁")
+        _SESSIONS.pop(sandbox_id, None)
     carrier = session.get("carrier")
     if isinstance(carrier, CodeSandboxSession):
         carrier.close()

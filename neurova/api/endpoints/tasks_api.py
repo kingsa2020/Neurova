@@ -23,6 +23,7 @@ from neurova.api.endpoints._pydantic_compat import safe_model_dump  # s9: pydant
 import os
 import time
 import uuid
+from collections.abc import Mapping
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Query
@@ -34,6 +35,58 @@ from neurova.core.data_root import dataPath
 logger = get_logger(__name__)
 
 router = APIRouter(dependencies=[Depends(get_current_user)],)
+
+
+def _identity(current_user: Any) -> tuple:
+    identity = current_user if isinstance(current_user, Mapping) else {}
+    uid = str(identity.get("user_id") or "").strip()
+    role = str(identity.get("role") or "user").strip().lower()
+    tenant = str(identity.get("tenant_id") or "default").strip() or "default"
+    return uid, role, tenant
+
+
+def _boardOwner(board: Dict[str, Any]) -> str:
+    return str(board.get("owner_user_id") or "").strip()
+
+
+def _canAccessBoard(board: Dict[str, Any], current_user: Any) -> bool:
+    """看板访问判定：admin 全量；非 admin 仅属主；无主（含旧数据）仅 admin。"""
+    uid, role, _ = _identity(current_user)
+    if role == "admin":
+        return True
+    owner = _boardOwner(board)
+    return bool(uid) and bool(owner) and owner == uid
+
+
+def _requireBoardAccess(
+    board: Dict[str, Any], current_user: Any, *, action: str = "访问"
+) -> None:
+    if _canAccessBoard(board, current_user):
+        return
+    raise HTTPException(
+        status_code=403,
+        detail=f"无权{action}看板『{board.get('id', '')}』（仅属主或管理员可操作）",
+    )
+
+
+def _canAccessTask(task: Dict[str, Any], current_user: Any) -> bool:
+    uid, role, _ = _identity(current_user)
+    if role == "admin":
+        return True
+    board = _boards_store.get(str(task.get("board_id") or ""))
+    if board is not None:
+        return _canAccessBoard(board, current_user)
+    owner = str(task.get("owner_user_id") or "").strip()
+    return bool(uid) and bool(owner) and owner == uid
+
+
+def _requireTaskAccess(task: Dict[str, Any], current_user: Any, *, action: str = "访问") -> None:
+    if _canAccessTask(task, current_user):
+        return
+    raise HTTPException(
+        status_code=403,
+        detail=f"无权{action}任务『{task.get('id', '')}』（仅看板属主或管理员可操作）",
+    )
 
 
 class BoardInfo(BaseModel):
@@ -159,11 +212,16 @@ def createTaskFromVoiceMinutes(title: str, description: str,
     - 元数据带来源（source/job_id）便于追溯 to 哪条录音；
     - 返回任务 dict（含 id）。store 写与端点同锁（进程内互斥，落盘即时）。
     """
-    boardName = str((sourceMeta or {}).get("board_name") or "语音纪要")
+    source = dict(sourceMeta or {})
+    ownerUserId = str(source.get("user_id") or source.get("owner_user_id") or "").strip()
+    tenantId = str(source.get("tenant_id") or "default").strip() or "default"
+    boardName = str(source.get("board_name") or "语音纪要")
     with path_lock(_STORE_FILE):
-        board = next((b for b in _boards_store.values() if b.get("name") == boardName), None)
+        # 只在同一属主的看板里选/建，避免把他人任务写进别人的看板
+        ownedBoards = [b for b in _boards_store.values() if _boardOwner(b) == ownerUserId]
+        board = next((b for b in ownedBoards if b.get("name") == boardName), None)
         if board is None:
-            board = next(iter(_boards_store.values()), None)
+            board = ownedBoards[0] if ownedBoards else None
         if board is None:
             boardId = str(uuid.uuid4())
             now = time.time()
@@ -176,6 +234,8 @@ def createTaskFromVoiceMinutes(title: str, description: str,
                             enumerate(["todo", "in-progress", "done"])],
                 "created_at": now,
                 "updated_at": now,
+                "owner_user_id": ownerUserId,
+                "tenant_id": tenantId,
             }
             _boards_store[boardId] = board
         taskId = str(uuid.uuid4())
@@ -191,8 +251,10 @@ def createTaskFromVoiceMinutes(title: str, description: str,
             "board_id": board["id"],
             "created_at": now,
             "updated_at": now,
-            "source": str((sourceMeta or {}).get("source") or "voice_minutes"),
-            "source_job_id": str((sourceMeta or {}).get("job_id") or ""),
+            "owner_user_id": ownerUserId,
+            "tenant_id": tenantId,
+            "source": str(source.get("source") or "voice_minutes"),
+            "source_job_id": str(source.get("job_id") or ""),
         }
         _tasks_store[taskId] = task
         _save_store()
@@ -207,10 +269,14 @@ def createTaskFromVoiceMinutes(title: str, description: str,
 
 @router.post("/boards", response_model=BoardInfo)
 @json_store_mutation(lambda: _STORE_FILE)
-async def create_board(body: BoardCreate):
+async def create_board(
+    body: BoardCreate,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
     """创建看板"""
     board_id = str(uuid.uuid4())
     now = time.time()
+    uid, _role, tenant = _identity(current_user)
     columns = [{"name": col, "order": i} for i, col in enumerate(body.columns)]
 
     board = {
@@ -221,6 +287,8 @@ async def create_board(body: BoardCreate):
         "columns": columns,
         "created_at": now,
         "updated_at": now,
+        "owner_user_id": uid,
+        "tenant_id": tenant,
     }
     _boards_store[board_id] = board
     _save_store()
@@ -228,28 +296,40 @@ async def create_board(body: BoardCreate):
 
 
 @router.get("/boards", response_model=List[BoardInfo])
-async def list_boards(project_id: Optional[str] = Query(default=None)):
-    """列出看板"""
-    boards = list(_boards_store.values())
+async def list_boards(
+    project_id: Optional[str] = Query(default=None),
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """列出当前用户可访问的看板（admin 全量）"""
+    boards = [b for b in _boards_store.values() if _canAccessBoard(b, current_user)]
     if project_id:
         boards = [b for b in boards if b.get("project_id") == project_id]
     return [BoardInfo(**b) for b in boards]
 
 
 @router.get("/boards/{board_id}", response_model=BoardInfo)
-async def get_board(board_id: str):
+async def get_board(
+    board_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
     """获取看板详情"""
     board = _boards_store.get(board_id)
     if not board:
         raise HTTPException(status_code=404, detail=f"Board '{board_id}' not found")
+    _requireBoardAccess(board, current_user, action="查看")
     return BoardInfo(**board)
 
 
 @router.get("/boards/{board_id}/tasks", response_model=List[TaskInfo])
-async def list_board_tasks(board_id: str):
+async def list_board_tasks(
+    board_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
     """列出看板任务（FE TaskPage fetchTasks 契约）"""
-    if board_id not in _boards_store:
+    board = _boards_store.get(board_id)
+    if not board:
         raise HTTPException(status_code=404, detail=f"Board '{board_id}' not found")
+    _requireBoardAccess(board, current_user, action="查看")
     tasks = [t for t in _tasks_store.values() if t.get("board_id") == board_id]
     tasks.sort(key=lambda t: t.get("created_at", 0))
     return [TaskInfo(**t) for t in tasks]
@@ -257,14 +337,20 @@ async def list_board_tasks(board_id: str):
 
 @router.post("/boards/{board_id}/tasks", response_model=TaskInfo)
 @json_store_mutation(lambda: _STORE_FILE)
-async def create_task(board_id: str, body: TaskCreate):
+async def create_task(
+    board_id: str,
+    body: TaskCreate,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
     """创建任务"""
     board = _boards_store.get(board_id)
     if not board:
         raise HTTPException(status_code=404, detail=f"Board '{board_id}' not found")
+    _requireBoardAccess(board, current_user, action="创建任务于")
 
     task_id = str(uuid.uuid4())
     now = time.time()
+    uid, _role, tenant = _identity(current_user)
     task = {
         "id": task_id,
         "title": body.title,
@@ -276,6 +362,8 @@ async def create_task(board_id: str, body: TaskCreate):
         "board_id": board_id,
         "created_at": now,
         "updated_at": now,
+        "owner_user_id": uid,
+        "tenant_id": tenant,
     }
     _tasks_store[task_id] = task
     _save_store()
@@ -284,11 +372,16 @@ async def create_task(board_id: str, body: TaskCreate):
 
 @router.put("/tasks/{task_id}", response_model=TaskInfo)
 @json_store_mutation(lambda: _STORE_FILE)
-async def update_task(task_id: str, body: TaskUpdate):
+async def update_task(
+    task_id: str,
+    body: TaskUpdate,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
     """更新任务"""
     task = _tasks_store.get(task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
+    _requireTaskAccess(task, current_user, action="修改")
 
     for field, value in safe_model_dump(body, exclude_none=True).items():  # s9: pydantic v1 兼容
         task[field] = value
@@ -299,11 +392,16 @@ async def update_task(task_id: str, body: TaskUpdate):
 
 @router.put("/tasks/{task_id}/move", response_model=TaskInfo)
 @json_store_mutation(lambda: _STORE_FILE)
-async def move_task(task_id: str, body: TaskMove):
+async def move_task(
+    task_id: str,
+    body: TaskMove,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
     """移动任务"""
     task = _tasks_store.get(task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
+    _requireTaskAccess(task, current_user, action="移动")
 
     task["status"] = body.status
     task["updated_at"] = time.time()
@@ -312,11 +410,15 @@ async def move_task(task_id: str, body: TaskMove):
 
 
 @router.get("/boards/{board_id}/stats", response_model=BoardStats)
-async def get_board_stats(board_id: str):
+async def get_board_stats(
+    board_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
     """获取看板统计"""
     board = _boards_store.get(board_id)
     if not board:
         raise HTTPException(status_code=404, detail=f"Board '{board_id}' not found")
+    _requireBoardAccess(board, current_user, action="查看")
 
     board_tasks = [t for t in _tasks_store.values() if t.get("board_id") == board_id]
     by_status: Dict[str, int] = {}

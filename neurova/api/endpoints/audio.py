@@ -524,7 +524,11 @@ async def create_voice_minutes(
     if not audioBytes:
         raise HTTPException(status_code=400, detail="empty_audio")
     pipeline = getMinutesPipeline()
-    result = pipeline.submit(audioBytes, filename=file.filename or "")
+    userId = str((current_user or {}).get("user_id") or "")
+    tenantId = str((current_user or {}).get("tenant_id") or "default")
+    result = pipeline.submit(
+        audioBytes, filename=file.filename or "", user_id=userId, tenant_id=tenantId
+    )
     if not result.get("queued"):
         # 有界背压的诚实形态：429 + 证据已落审计（input_gap），不装成功
         raise HTTPException(status_code=429, detail=result)

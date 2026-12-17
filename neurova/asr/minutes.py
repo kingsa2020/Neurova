@@ -80,6 +80,8 @@ class MinutesJob:
     created_at: float = field(default_factory=time.time)
     finished_at: float = 0.0
     _audio: bytes = b""
+    user_id: str = ""
+    tenant_id: str = "default"
 
     def toDict(self) -> Dict[str, Any]:
         return {
@@ -171,7 +173,13 @@ class RecordingMinutesPipeline:
 
     # ── 提交侧（调用方线程/事件循环）────────────────────────────────
 
-    def submit(self, audioBytes: bytes, filename: str = "") -> Dict[str, Any]:
+    def submit(
+        self,
+        audioBytes: bytes,
+        filename: str = "",
+        user_id: str = "",
+        tenant_id: str = "default",
+    ) -> Dict[str, Any]:
         """入队一条录音纪要作业；队列满时记 input_gap 证据并如实拒绝。"""
         if not audioBytes:
             return {"queued": False, "reason": "empty_audio"}
@@ -179,6 +187,8 @@ class RecordingMinutesPipeline:
             job_id=f"mins-{uuid.uuid4().hex[:12]}",
             filename=str(filename or ""),
             _audio=audioBytes,
+            user_id=str(user_id or "").strip(),
+            tenant_id=str(tenant_id or "default").strip() or "default",
         )
         try:
             self._queue.put_nowait(job)
@@ -264,7 +274,8 @@ class RecordingMinutesPipeline:
                         title,
                         description,
                         {"source": "voice_minutes", "job_id": job.job_id,
-                         "board_name": DEFAULT_MINUTES_BOARD},
+                         "board_name": DEFAULT_MINUTES_BOARD,
+                         "user_id": job.user_id, "tenant_id": job.tenant_id},
                     )
                     with self._jobsLock:
                         job.task_id = str((task or {}).get("id") or "")

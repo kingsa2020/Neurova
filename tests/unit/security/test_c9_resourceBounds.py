@@ -178,7 +178,8 @@ class TestSandboxSessionTtlAndCap:
             sandbox._SESSIONS["old_session"] = self._session("old_session", old)
             sandbox._SESSIONS["fresh_session"] = self._session("fresh_session", fresh)
         try:
-            out = asyncio.run(sandbox.list_all_sandboxes())
+            out = asyncio.run(sandbox.list_all_sandboxes(
+                current_user={"user_id": "admin", "role": "admin"}))
             ids = [s["id"] for s in out["data"]["sandboxes"]]
             assert "old_session" not in ids, f"过期 session 未被回收：{ids}"
             assert "fresh_session" in ids
@@ -200,7 +201,8 @@ class TestSandboxSessionTtlAndCap:
                     sid, now - timedelta(seconds=delta)
                 )
         try:
-            asyncio.run(sandbox.list_all_sandboxes())
+            asyncio.run(sandbox.list_all_sandboxes(
+                current_user={"user_id": "admin", "role": "admin"}))
             with sandbox._SESSIONS_LOCK:
                 remaining = set(sandbox._SESSIONS)
             assert len(remaining) <= 2, f"session 数未封顶：{remaining}"
