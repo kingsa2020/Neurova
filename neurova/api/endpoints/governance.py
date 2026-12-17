@@ -80,6 +80,13 @@ def _pending_status():
     return ApprovalStatus.PENDING
 
 
+def _serverActor(user: Any) -> str:
+    """审批/操作的归属只认认证身份（username 优先，回退 user_id），不认请求体。"""
+    if isinstance(user, dict):
+        return str(user.get("username") or user.get("user_id") or "").strip()
+    return str(user or "").strip()
+
+
 def _get_agent(agent_id: Optional[str] = None) -> Optional[Any]:
     """按 agent_id 定位 Agent 实例——单源取法，与 chat/context/skill/model/generation/sleep 同源。
 
@@ -278,19 +285,26 @@ async def approve_and_execute(request: Request, request_id: str,
     if req is None:
         raise HTTPException(status_code=404, detail=f"审批请求不存在: {request_id}")
     # D4（加固批放宽）：desktop_review 类单据的批准对象是用户自己的桌面操作，
-    # 属主本人批自己合理——原口径 admin-only 放宽为"属主本人或 admin"，
-    # 他用户仍 403。admin 判定口径复用 requireAgentOwner 同源（role）。
+    # 属主本人批自己合理；其余类别一律强制 admin。
     uid = str((current_user or {}).get("user_id") or "")
     role = str((current_user or {}).get("role") or "user")
-    if role != "admin" and str(req.user_id or "") != uid:
-        raise HTTPException(
-            status_code=403,
-            detail="无权批准该审批请求（仅属主本人或管理员可操作）",
+    metadata: Dict[str, Any] = req.metadata or {}
+    kind = str(metadata.get("kind") or "")
+    if role != "admin":
+        ownerSelfAllowed = (
+            bool(uid)
+            and str(getattr(req, "user_id", "") or "") == uid
+            and kind == "desktop_review"
         )
+        if not ownerSelfAllowed:
+            raise HTTPException(
+                status_code=403,
+                detail="无权批准该审批请求（仅管理员可批准；desktop_review 可由属主本人批准）",
+            )
     if req.status != _pending_status():
         raise HTTPException(status_code=409, detail=f"审批请求状态为 {req.status}，无法批准")
 
-    metadata: Dict[str, Any] = req.metadata or {}
+    actor = _serverActor(current_user) or "unknown"
     tool_name = metadata.get("tool_name")
     params = metadata.get("params") or {}
 
@@ -310,25 +324,33 @@ async def approve_and_execute(request: Request, request_id: str,
 
     consumer = req.execution_consumer or reserveExecutionConsumer(request_id)
     if not am.approve_request(
-        request_id, approved_by=body.approved_by, note=body.note, remember=body.remember
+        request_id, approved_by=actor, note=body.note, remember=body.remember
     ):
         raise HTTPException(status_code=500, detail="批准操作失败")
 
     # R3-4：kind=profile_grant 的审批批准后落附身授权（无 tool_name 重放，
     # 批准本身即授权动作，须在下方"无可重放内容"早返回之前处理）。
+    profileGrantMinted: Optional[bool] = None
     if metadata.get("kind") == "profile_grant":
         try:
             from neurova.security.profile_grant import mint_from_approval
 
-            minted = mint_from_approval(metadata, approved_by=str(body.approved_by or ""))
-            logger.info("profile 附身授权已铸造: %s (minted=%s)", request_id, minted)
+            profileGrantMinted = bool(mint_from_approval(metadata, approved_by=actor))
         except Exception as _pg_err:  # noqa: BLE001
-            logger.warning("profile 授权铸造失败: %s", _pg_err)
+            logger.error("profile 授权铸造失败: %s (%s)", request_id, _pg_err)
+            raise HTTPException(
+                status_code=500, detail=f"profile 授权铸造失败: {_pg_err}"
+            ) from _pg_err
+        if not profileGrantMinted:
+            logger.error("profile 授权铸造失败（minted=False）: %s", request_id)
+            raise HTTPException(status_code=500, detail="profile 授权铸造失败")
+        logger.info("profile 附身授权已铸造: %s (minted=%s)", request_id, profileGrantMinted)
 
     # 无可重放内容（纯记录型请求）→ 仅返回批准结果
     if not tool_name:
         return {"code": 0, "data": {
             "approved": True, "executed": False, "execution_consumer": consumer,
+            **({"profile_grant_minted": True} if profileGrantMinted else {}),
         }}
 
     # 重放必须落在**发起这次调用的那个 agent** 上：审批记录自带 agent_id，
@@ -414,13 +436,14 @@ async def approve_and_execute(request: Request, request_id: str,
 
             mcp_parts = parse_mcp_tool_name(tool_name)
             if mcp_parts:
-                get_tool_grant_store().mint_grant(*mcp_parts, approved_by=str(body.approved_by or ""))
+                get_tool_grant_store().mint_grant(*mcp_parts, approved_by=actor)
                 logger.info("已铸造 MCP 工具持久授权: %s", tool_name)
         except Exception as _mint_err:
             logger.warning("MCP 工具授权铸造失败: %s", _mint_err)
 
     return {"code": 0, "data": {"approved": True, "executed": True,
-                                "execution_consumer": "endpoint", "result": result}}
+                                "execution_consumer": "endpoint", "result": result,
+                                **({"profile_grant_minted": True} if profileGrantMinted else {})}}
 
 
 @router.post("/approvals/{request_id}/reject")
@@ -431,7 +454,9 @@ async def reject_approval(request: Request, request_id: str,
     req = am.get_request(request_id)
     if req is None:
         raise HTTPException(status_code=404, detail=f"审批请求不存在: {request_id}")
-    if not am.reject_request(request_id, rejected_by=body.approved_by, note=body.note):
+    if not am.reject_request(
+        request_id, rejected_by=_serverActor(_admin) or "unknown", note=body.note
+    ):
         raise HTTPException(status_code=500, detail="拒绝操作失败")
     logger.info("审批 %s 已拒绝", request_id)
 
@@ -652,8 +677,9 @@ async def approve_improver_upgrade(
     内存策略即时换版。无候选/已在账同样 409 并点名理由。
     """
     rsi = _requireRsiOrchestrator(agent_id)
+    actor = _serverActor(_admin) or "unknown"
     try:
-        result = rsi._applyApprovedImproverUpgrade(approved_by=body.approved_by)
+        result = rsi._applyApprovedImproverUpgrade(approved_by=actor)
     except ValueError as e:
         raise HTTPException(status_code=409, detail=str(e)) from e
     return {"code": 0, "data": result}
@@ -686,9 +712,10 @@ async def apply_rsi_l3_tuning(
     genOrchestrator = getattr(rsi, "generationOrchestrator", None)
     if genOrchestrator is None:
         raise _generationPipelineNotAssembled(agent_id)
+    actor = _serverActor(_admin) or "unknown"
     try:
         result = genOrchestrator.applyL3Tuning(
-            approved_by=body.approved_by, field=body.field
+            approved_by=actor, field=body.field
         )
     except ValueError as e:
         raise HTTPException(status_code=409, detail=str(e)) from e
@@ -725,18 +752,19 @@ async def apply_rsi_optimizations(
     409；越界 optimization_id / 轮次 / 缺署名 422；非管理员 403。
     """
     rsi = _requireRsiOrchestrator(agent_id or body.agent_id)
+    actor = _serverActor(_admin) or "unknown"
     try:
         result = rsi.applyApprovedOptimizations(
             optimization_ids=body.optimization_ids,
             expected_round=body.round,
-            approved_by=body.approved_by,
+            approved_by=actor,
         )
     except RSIManualApplyError as e:
         raise HTTPException(status_code=e.status_code, detail=str(e)) from e
     logger.info(
         "RSI 参数优化经人工批准应用：round=%s applied=%s gain=%s evidenced=%s by=%s",
         result.get("round"), result.get("applied_count"), result.get("gain"),
-        result.get("gain_evidenced"), body.approved_by,
+        result.get("gain_evidenced"), actor,
     )
     return {"code": 0, "data": result}
 
@@ -750,15 +778,16 @@ async def approve_rsi_proposal(
 ):
     """人工批准并应用 RSI 升级提案（状态机守卫：仅 PENDING）"""
     rsi = _requireRsiOrchestrator(agent_id)
+    actor = _serverActor(_admin) or "unknown"
     result = rsi.self_improvement_proposer.approve_and_apply(
-        proposal_id, approver=body.approved_by, tool_sequence=body.tool_sequence
+        proposal_id, approver=actor, tool_sequence=body.tool_sequence
     )
     if result is None or not getattr(result, "success", False):
         error = getattr(result, "error", "") or "批准失败"
         if "not found" in error:
             raise HTTPException(status_code=404, detail=error)
         raise HTTPException(status_code=409, detail=error)
-    logger.info("RSI 提案 %s 已批准并应用（by %s）", proposal_id, body.approved_by)
+    logger.info("RSI 提案 %s 已批准并应用（by %s）", proposal_id, actor)
     # 生效证据（工单 010）：装了哪个技能、回灌后注册表是否真取得到。
     # 只回 "applied: true" 就是本单拆掉的那个假象本身。
     return {
@@ -967,8 +996,9 @@ async def approve_rsi_policy_adjustment(
 ):
     """人工批准元层调参：入账新策略版本；无候选/无人批准/版本冲突 409。"""
     orchestrator = _requireGenerationOrchestrator(agent_id)
+    actor = _serverActor(_admin) or "unknown"
     try:
-        result = orchestrator.applyMetaAdjustment(approver=body.approved_by)
+        result = orchestrator.applyMetaAdjustment(approver=actor)
     except ValueError as exc:  # 同号异摘要/异策略（伪造或并发）如实暴露
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if not result.get("applied"):
@@ -978,7 +1008,7 @@ async def approve_rsi_policy_adjustment(
         )
     logger.info(
         "RSI 元层调参经人工批准入账: %s by=%s",
-        result.get("newVersion"), body.approved_by,
+        result.get("newVersion"), actor,
     )
     return {"code": 0, "data": result}
 
@@ -1065,25 +1095,26 @@ async def rollback_skill_to_archive(
     if context is None:
         raise _skill_surface_not_ready(body.agent_id)
     store, registry, service = context
+    actor = _serverActor(_admin) or "unknown"
     if not store.get_archives(skill_id):
         raise HTTPException(
             status_code=409,
             detail=f"技能 {skill_id} 没有可回滚的归档（空归档不得静默成功）",
         )
     if not store.rollback_skill(
-        skill_id, registry, skill_service=service, operator=body.operator
+        skill_id, registry, skill_service=service, operator=actor
     ):
         raise HTTPException(
             status_code=409,
             detail=f"技能 {skill_id} 回滚未生效（注册表里取不到该技能或落盘失败）",
         )
-    logger.info("技能 %s 已回滚至最近归档（操作者 %s）", skill_id, body.operator)
+    logger.info("技能 %s 已回滚至最近归档（操作者 %s）", skill_id, actor)
     return {
         "code": 0,
         "data": {
             "rolled_back": True,
             "skill_id": skill_id,
-            "operator": body.operator,
+            "operator": actor,
             "archives_left": len(store.get_archives(skill_id)),
         },
     }
@@ -1679,7 +1710,10 @@ async def mint_profile_grant(request: Request, body: ProfileGrantRequest, _admin
     """直接铸造 profile 授权（管理员显式授予；正常路径走审批批准后自动铸造）。"""
     from neurova.security.profile_grant import get_profile_grant_store
 
-    ok = get_profile_grant_store().mint(body.user_id, body.profile, scope=body.scope, approved_by="admin")
+    ok = get_profile_grant_store().mint(
+        body.user_id, body.profile, scope=body.scope,
+        approved_by=_serverActor(_admin) or "unknown",
+    )
     if not ok:
         raise HTTPException(status_code=422, detail="授权铸造失败（user_id/profile 不能为空）")
     return {"code": 0, "data": {"granted": True}}

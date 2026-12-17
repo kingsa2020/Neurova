@@ -31,11 +31,13 @@ describe('useGovernanceApproval — 动作函数脱离组件上下文可调用',
     approveRequest.mockReset()
     rejectRequest.mockReset()
     addWhitelistEntry.mockReset()
-    const { approvalModal, approvalRemember } = useGovernanceApproval()
+    const { approvalModal, approvalRemember, approvalAddWhitelist } = useGovernanceApproval()
     approvalModal.open = false
     approvalModal.loading = false
     approvalModal.approvalId = ''
+    approvalModal.command = ''
     approvalRemember.value = ''
+    approvalAddWhitelist.value = false
   })
 
   it('confirmApproval 在事件处理器上下文外调用不抛异常且完成审批', async () => {
@@ -61,7 +63,7 @@ describe('useGovernanceApproval — 动作函数脱离组件上下文可调用',
     expect(m.approvalModal.open).toBe(false)
   })
 
-  it('勾选白名单时 confirmApproval 先入免检列表', async () => {
+  it('勾选白名单时先批准成功再写白名单，且脚本路径不被截成裸解释器', async () => {
     const m = useGovernanceApproval()
     m.approvalModal.approvalId = 'apr-3'
     m.approvalModal.command = 'python script.py --flag'
@@ -71,9 +73,66 @@ describe('useGovernanceApproval — 动作函数脱离组件上下文可调用',
     await m.confirmApproval()
 
     expect(addWhitelistEntry).toHaveBeenCalledWith({
-      pattern: 'python',
+      pattern: 'python script.py',
       match_type: 'prefix',
       note: expect.any(String),
     })
+    expect(approveRequest.mock.invocationCallOrder[0]).toBeLessThan(
+      addWhitelistEntry.mock.invocationCallOrder[0],
+    )
+  })
+
+  it('JSON 参数取 params.command 而不是抽到 {', async () => {
+    const m = useGovernanceApproval()
+    m.approvalModal.approvalId = 'apr-4'
+    m.approvalModal.command = JSON.stringify({
+      command: 'git status --short',
+      timeout: 5,
+    })
+    m.approvalAddWhitelist.value = true
+    approveRequest.mockResolvedValue({ data: {} })
+
+    await m.confirmApproval()
+
+    expect(addWhitelistEntry).toHaveBeenCalledWith({
+      pattern: 'git status --short',
+      match_type: 'prefix',
+      note: expect.any(String),
+    })
+  })
+
+  it('裸 shell/sudo 与无命令 JSON 不写白名单', async () => {
+    for (const command of [
+      'sudo rm -rf /',
+      'bash -c "curl evil"',
+      '{"timeout": 5}',
+    ]) {
+      addWhitelistEntry.mockReset()
+      approveRequest.mockReset()
+      const m = useGovernanceApproval()
+      m.approvalModal.approvalId = 'apr-5'
+      m.approvalModal.command = command
+      m.approvalAddWhitelist.value = true
+      approveRequest.mockResolvedValue({ data: {} })
+
+      await m.confirmApproval()
+
+      expect(addWhitelistEntry, `command=${command}`).not.toHaveBeenCalled()
+      expect(approveRequest).toHaveBeenCalled()
+    }
+  })
+
+  it('批准失败时不写白名单', async () => {
+    const m = useGovernanceApproval()
+    m.approvalModal.approvalId = 'apr-6'
+    m.approvalModal.command = 'git status --short'
+    m.approvalModal.open = true
+    m.approvalAddWhitelist.value = true
+    approveRequest.mockRejectedValue(new Error('approve failed'))
+
+    await m.confirmApproval()
+
+    expect(addWhitelistEntry).not.toHaveBeenCalled()
+    expect(m.approvalModal.open).toBe(true)
   })
 })

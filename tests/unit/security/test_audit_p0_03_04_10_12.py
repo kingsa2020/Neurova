@@ -176,7 +176,8 @@ class TestApprovalSingleConsumer:
         monkeypatch.setattr("neurova.tool_executor.ToolExecutor", _Executor)
         try:
             response = await gov.approve_and_execute(
-                None, request.request_id, gov.ApprovalActionRequest(approved_by="admin"), _admin=None
+                None, request.request_id, gov.ApprovalActionRequest(approved_by="admin"),
+                current_user={"user_id": "admin", "role": "admin"},
             )
             assert response["data"]["executed"] is False
             assert response["data"]["execution_consumer"] == "waiter"

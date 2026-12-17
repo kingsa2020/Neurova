@@ -66,30 +66,50 @@ function openApprovalModal(event: Record<string, any>): void {
   approvalModal.open = true
 }
 
-/** 从命令中提取适合加入白名单的前缀（首个词或可执行文件名） */
+/**
+ * 提取可加入白名单的模式：从 params.command 取值（JSON 参数先取 command 字段），
+ * 仅允许完整命令或具体脚本路径——拒绝多段/替换/裸 shell 与 sudo（只写首词过宽）。
+ */
 function extractWhitelistPattern(command: string): string {
-  const trimmed = (command || '').trim()
+  let trimmed = (command || '').trim()
   if (!trimmed) return ''
-  const head = trimmed.split(/[|;&]/)[0].trim()
-  return head.split(/\s+/)[0] || head
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed)
+      trimmed = typeof parsed?.command === 'string' ? parsed.command.trim() : ''
+    } catch {
+      return ''
+    }
+  }
+  if (!trimmed) return ''
+  if (/[|;&`$()<>{}\n\r'"]/.test(trimmed)) return ''
+  const tokens = trimmed.split(/\s+/)
+  const rawProgram = tokens[0] || ''
+  const base = rawProgram.split(/[\\/]/).pop()!.replace(/\.exe$/i, '').toLowerCase()
+  const shellOrInterpreter = new Set([
+    'sudo', 'su', 'env', 'eval', 'exec', 'xargs',
+    'bash', 'sh', 'zsh', 'fish', 'cmd', 'powershell', 'pwsh',
+    'python', 'python3', 'node', 'perl', 'ruby', 'php',
+  ])
+  if (shellOrInterpreter.has(base)) {
+    if (base === 'sudo' || base === 'su' || base === 'env' || base === 'eval'
+      || base === 'exec' || base === 'xargs') return ''
+    const script = tokens[1] || ''
+    if (!script || script.startsWith('-')) return ''
+    const looksLikePath = /^(?:[A-Za-z]:[\\/]|\/|\.\.?[\\/])/.test(script)
+      || /\.(?:sh|bash|py|js|mjs|cjs|ts|ps1|bat|cmd|rb|pl|php)$/i.test(script)
+    if (!looksLikePath) return ''
+    return `${rawProgram} ${script}`
+  }
+  return trimmed
 }
 
-/** 批准执行；勾选白名单时先加入免检列表再批准 */
+/** 批准执行；审批成功后再按需写白名单（批准失败不得先改白名单） */
 async function confirmApproval(): Promise<void> {
   const t = i18n.global.t
   if (!approvalModal.approvalId || approvalModal.loading) return
   approvalModal.loading = true
   try {
-    if (approvalAddWhitelist.value) {
-      const pattern = extractWhitelistPattern(approvalModal.command)
-      if (pattern) {
-        await addWhitelistEntry({
-          pattern,
-          match_type: 'prefix',
-          note: t('ui.approvalNote', { id: approvalModal.approvalId }),
-        })
-      }
-    }
     const resp = await apiApproveRequest(
       approvalModal.approvalId,
       t('ui.userConfirmed'),
@@ -102,6 +122,21 @@ async function confirmApproval(): Promise<void> {
       uiMessage.success(t('ui.approvedExecuted'))
     } else {
       uiMessage.success(t('ui.approved'))
+    }
+    if (approvalAddWhitelist.value) {
+      const pattern = extractWhitelistPattern(approvalModal.command)
+      if (pattern) {
+        try {
+          await addWhitelistEntry({
+            pattern,
+            match_type: 'prefix',
+            note: t('ui.approvalNote', { id: approvalModal.approvalId }),
+          })
+        } catch (whitelistErr) {
+          console.error('[Approval] add whitelist failed:', whitelistErr)
+          uiMessage.error(t('ui.approveFailed'))
+        }
+      }
     }
   } catch (e) {
     console.error('[Approval] approve failed:', e)

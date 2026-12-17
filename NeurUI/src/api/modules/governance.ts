@@ -100,7 +100,7 @@ export type ApprovalRemember = 'exact' | 'similar'
 export function approveRequest(requestId: string, note = '', remember?: ApprovalRemember) {
   return api.post<ApiResponse<ApproveResult>>(
     `${BASE}/approvals/${requestId}/approve`,
-    { note, approved_by: 'user', ...(remember ? { remember } : {}) }
+    { note, ...(remember ? { remember } : {}) }
   )
 }
 
@@ -108,7 +108,7 @@ export function approveRequest(requestId: string, note = '', remember?: Approval
 export function rejectRequest(requestId: string, note = '') {
   return api.post<ApiResponse<{ approved: boolean }>>(
     `${BASE}/approvals/${requestId}/reject`,
-    { note, approved_by: 'user' }
+    { note }
   )
 }
 
