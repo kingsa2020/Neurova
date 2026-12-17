@@ -18,6 +18,7 @@ record_skill_funnel 写穿 manifest usage（与 C11 use_count 同层，不替代
 """
 
 import json
+import threading
 
 import pytest
 
@@ -159,6 +160,7 @@ def test_get_skill_usage_zero_division_safe():
 
     service = SkillService.__new__(SkillService)
     service._skills = {}
+    service._lock = threading.RLock()
     usage = service.get_skill_usage("ghost")
     assert usage["completions"] == 0
     assert usage["applied_rate"] == 0.0

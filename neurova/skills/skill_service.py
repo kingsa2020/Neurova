@@ -428,25 +428,26 @@ class SkillService:
             保存是否成功
         """
         try:
-            import os
-            import tempfile
+            with self._lock:
+                import os
+                import tempfile
 
-            fd, tmp_path = tempfile.mkstemp(
-                dir=str(self.skills_dir), prefix="manifest_", suffix=".tmp"
-            )
-            try:
-                with open(fd, "w", encoding="utf-8") as f:
-                    json.dump(self._skills, f, indent=2, ensure_ascii=False)
-                    f.flush()
-                    os.fsync(f.fileno())
-                os.replace(tmp_path, self.manifest_path)
-            except Exception:
+                fd, tmp_path = tempfile.mkstemp(
+                    dir=str(self.skills_dir), prefix="manifest_", suffix=".tmp"
+                )
                 try:
-                    os.unlink(tmp_path)
-                except OSError:
-                    pass
-                raise
-            self._logger.debug("Saved manifest with %d skills", len(self._skills))
+                    with open(fd, "w", encoding="utf-8") as f:
+                        json.dump(self._skills, f, indent=2, ensure_ascii=False)
+                        f.flush()
+                        os.fsync(f.fileno())
+                    os.replace(tmp_path, self.manifest_path)
+                except Exception:
+                    try:
+                        os.unlink(tmp_path)
+                    except OSError:
+                        pass
+                    raise
+                self._logger.debug("Saved manifest with %d skills", len(self._skills))
             return True
         except Exception as e:
             self._logger.error("Failed to save manifest: %s", e)
@@ -1045,7 +1046,7 @@ class SkillService:
                 usage.setdefault("pinned", False)
                 usage.setdefault("created_at_ms", now_ms)
                 usage.setdefault("created_by", self._derive_created_by(info))
-            self._save_manifest()
+                self._save_manifest()
             return True
         except Exception as e:
             self._logger.warning("记录技能使用失败: %s", e)
@@ -1170,37 +1171,39 @@ class SkillService:
 
     def get_skill_usage(self, skill_id: str) -> Dict[str, Any]:
         """读取技能使用计数 + 质量漏斗（无记录返回零值；存量键名不变）。"""
-        info = self._skills.get(skill_id) or {}
-        usage = info.get("usage") or {}
-        identity = info.get("identity") or {}
-        trust = identity.get("trust") or {}
-        funnel = {
-            key: max(0, int(usage.get(key, 0) or 0))
-            for key in ("presentations", "selections", "applications",
-                        "completions", "fallbacks")
-        }
-        selections = funnel["selections"]
-        applications = funnel["applications"]
-        result = {
-            "use_count": int(usage.get("use_count", 0)),
-            "success_count": int(usage.get("success_count", 0)),
-            "last_used_at_ms": int(usage.get("last_used_at_ms", 0)),
-            # P0-2 信任态：无 trust 记录（导入/存量）默认 trusted
-            "trust_state": str(trust.get("state") or "trusted"),
-            "trust_transitions": list(identity.get("trust_transitions") or []),
-            **funnel,
-            # 派生率
-            "applied_rate": round(applications / selections, 4) if selections else 0.0,
-            "completion_rate": (
-                round(funnel["completions"] / applications, 4) if applications else 0.0
-            ),
-            "fallback_rate": (
-                round(funnel["fallbacks"] / applications, 4) if applications else 0.0
-            ),
-            "effective_rate": (
-                round(funnel["completions"] / selections, 4) if selections else 0.0
-            ),
-        }
+        with self._lock:
+            info = self._skills.get(skill_id) or {}
+            usage = dict(info.get("usage") or {})
+            identity = dict(info.get("identity") or {})
+            trust = dict(identity.get("trust") or {})
+            transitions = list(identity.get("trust_transitions") or [])
+            funnel = {
+                key: max(0, int(usage.get(key, 0) or 0))
+                for key in ("presentations", "selections", "applications",
+                            "completions", "fallbacks")
+            }
+            selections = funnel["selections"]
+            applications = funnel["applications"]
+            result = {
+                "use_count": int(usage.get("use_count", 0)),
+                "success_count": int(usage.get("success_count", 0)),
+                "last_used_at_ms": int(usage.get("last_used_at_ms", 0)),
+                # P0-2 信任态：无 trust 记录（导入/存量）默认 trusted
+                "trust_state": str(trust.get("state") or "trusted"),
+                "trust_transitions": transitions,
+                **funnel,
+                # 派生率
+                "applied_rate": round(applications / selections, 4) if selections else 0.0,
+                "completion_rate": (
+                    round(funnel["completions"] / applications, 4) if applications else 0.0
+                ),
+                "fallback_rate": (
+                    round(funnel["fallbacks"] / applications, 4) if applications else 0.0
+                ),
+                "effective_rate": (
+                    round(funnel["completions"] / selections, 4) if selections else 0.0
+                ),
+            }
         return result
 
     # ── 生命周期接口──────
@@ -1261,7 +1264,7 @@ class SkillService:
                 usage["state"] = state
                 if not usage.get("created_at_ms"):
                     usage["created_at_ms"] = int(usage.get("last_used_at_ms") or 0)
-            self._save_manifest()
+                self._save_manifest()
             return True
         except Exception as e:
             self._logger.warning("更新技能状态失败 %s -> %s: %s", skill_id, state, e)
@@ -1277,7 +1280,7 @@ class SkillService:
                 usage = info.setdefault("usage", {})
                 usage["pinned"] = bool(pinned)
                 usage.setdefault("state", "active")
-            self._save_manifest()
+                self._save_manifest()
             return True
         except Exception as e:
             self._logger.warning("更新技能钉住失败 %s: %s", skill_id, e)
@@ -1305,7 +1308,7 @@ class SkillService:
                 usage.setdefault("last_activity_at_ms", 0)
                 usage.setdefault("created_at_ms", now_ms)
                 usage.setdefault("created_by", self._derive_created_by(info))
-            self._save_manifest()
+                self._save_manifest()
             return True
         except Exception as e:
             self._logger.warning("播种技能使用记录失败 %s: %s", skill_id, e)
@@ -1337,7 +1340,7 @@ class SkillService:
                     info["path"] = str(target)
                     info["archived_from"] = str(skill_path)
                     moved = True
-            self._save_manifest()
+                self._save_manifest()
             self._logger.info("Archived skill %s (moved=%s)", skill_id, moved)
             return {"success": True, "moved": moved}
         except Exception as e:
