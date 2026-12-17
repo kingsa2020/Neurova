@@ -11,9 +11,14 @@
 scheme 仍走 sensitive 复核，不借这次修复扩大放行面。
 """
 
+from pathlib import Path
+
 import pytest
 
 from neurova.computer_use import guardrail
+
+#: 允许根（cwd）内的本地报告路径——file:// 只放行显式允许根，见审计 C7。
+REPORT_URL = (Path.cwd() / "report.html").as_uri()
 
 
 @pytest.fixture(autouse=True)
@@ -28,7 +33,7 @@ def guardrailClean():
 class TestLocalFileClassification:
     def test_fileUrlFromBlankPageIsFollowNav(self):
         verdict = guardrail.classify(
-            "browser_navigate", {"url": "file:///E:/work/report.html"}, {}
+            "browser_navigate", {"url": REPORT_URL}, {}
         )
         assert verdict.level == "follow_nav"
         assert verdict.reason_code == "follow_local_file"
@@ -36,7 +41,7 @@ class TestLocalFileClassification:
     def test_fileUrlFromWebsiteIsFollowNav(self):
         ctx = {"currentUrl": "https://portal.example.com/inbox", "seenLinks": set()}
         verdict = guardrail.classify(
-            "open_target", {"url": "file:///E:/work/report.html"}, ctx
+            "open_target", {"url": REPORT_URL}, ctx
         )
         assert verdict.level == "follow_nav"
         assert verdict.reason_code == "follow_local_file"
@@ -76,7 +81,7 @@ class TestLocalFileNavigationSeam:
 
         guardrail.setReviewer(reviewer)
         refusal = await guardrail.navigationRefusal(
-            _ManagerStub(), "file:///E:/work/report.html"
+            _ManagerStub(), REPORT_URL
         )
         assert refusal is None
         assert calls == []

@@ -5,9 +5,11 @@
 过去一律直通。本模块给导航入口一个统一分类器：
 
 - ``classify(action)`` → ``readonly | follow_nav | sensitive``
-  只读白名单直行；``browser_navigate`` 目标与当前页同 registrable domain
-  （末两段比对，localhost/127.0.0.1/[::1] 视为同一回环站）、是当前页已见
-  链接、或为本地 ``file:`` 预览 → follow_nav 免审；其余 sensitive。
+  只读白名单直行；``browser_navigate`` 目标与当前页同站（保守 eTLD+1，
+  IP 精确主机，localhost/127.0.0.1/[::1] 视为同一回环站）、是当前页已见
+  链接、或为允许根内的本地 ``file:`` 预览 → follow_nav 免审；其余 sensitive。
+  本地文件不是"无站"就放行：只放行 ``NEUROVA_CUA_LOCAL_FILE_ROOTS`` 指定根
+  （缺省 cwd + 数据根 + 系统临时目录），越界/远端 share 一律 sensitive。
 - ``review(sensitive)`` → ``allow | deny | unavailable``
   交复核者裁决（默认走仓内 LLM 调用入口 multi_model_client.chat，也可注入
   自定义复核回调）；**复核超时/异常一律返回 unavailable，调用方按拒处理**
@@ -23,11 +25,14 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import os
 import re
+import tempfile
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, Optional
-from urllib.parse import urlparse
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, Optional, Tuple
+from urllib.parse import unquote, urlparse
 
 from neurova.core.logger import get_logger
 from neurova.llm.response_text import responseText
@@ -44,6 +49,7 @@ __all__ = [
     "review",
     "sameRegistrableDomain",
     "registrableDomain",
+    "localFileRoots",
     "guardrailEnabled",
     "setReviewer",
     "resetReviewer",
@@ -143,14 +149,29 @@ def resetReadonlyWhitelist() -> None:
 
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "[::1]"})
 
+#: 常见多段公共后缀（保守子集）：命中的主机按 eTLD+1 取末三段。
+#: 完整 PSL 需要外部数据源；这里收住审计点名的同族绕过（a.co.uk/b.co.uk），
+#: 未知多段后缀仍回退末两段——宁可少放行（不同站），不可多放行（同站）。
+_MULTI_LABEL_PUBLIC_SUFFIXES = frozenset({
+    "co.uk", "org.uk", "ltd.uk", "plc.uk", "me.uk", "net.uk", "ac.uk",
+    "com.cn", "net.cn", "org.cn", "gov.cn", "edu.cn",
+    "com.hk", "org.hk", "net.hk", "com.tw", "org.tw", "net.tw",
+    "com.au", "net.au", "org.au", "edu.au", "gov.au",
+    "co.jp", "ne.jp", "or.jp", "ac.jp", "go.jp",
+    "com.br", "net.br", "org.br", "com.mx", "com.tr",
+    "com.sg", "com.my", "co.in", "co.nz", "co.za",
+})
+
 
 def registrableDomain(host: str) -> str:
-    """取 registrable domain（publicsuffix 兜底口径：末两段）。
+    """取 registrable domain（IP 精确主机、域名保守 eTLD+1）。
 
     - 回环地址（localhost / 127.0.0.1 / ::1）统一归一为 ``localhost``——
       本机不同端口的服务视为同一站；
-    - 纯 IP 主机原样返回（按精确主机比对）；
-    - 域名取末两段（如 ``a.b.example.com`` → ``example.com``）。
+    - 纯 IP 主机返回规整后的字面地址（IPv4 逐主机精确比对，不再取末两段；
+      IPv6 亦按字面）；
+    - 域名命中共建的多段公共后缀时取 eTLD+1（``a.co.uk`` → ``a.co.uk``）；
+      其余取末两段。末两段本身即公共后缀（如 ``co.uk``）不构成同站。
     """
     host = str(host or "").strip().lower()
     if not host:
@@ -159,13 +180,73 @@ def registrableDomain(host: str) -> str:
         return "localhost"
     if host.startswith("[") and host.endswith("]"):
         host = host[1:-1]
-    if ":" in host and host.replace(":", "").replace(".", "").replace("%", "").isalnum():
-        # 含冒号且形如 IPv6（无端口语境），按字面比对
-        return host
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        address = None
+    if address is not None:
+        return "localhost" if address.is_loopback else str(address)
     labels = [part for part in host.split(".") if part]
     if len(labels) <= 2:
         return ".".join(labels)
-    return ".".join(labels[-2:])
+    suffix = ".".join(labels[-2:])
+    if suffix in _MULTI_LABEL_PUBLIC_SUFFIXES:
+        return ".".join(labels[-3:])
+    return suffix
+
+
+#: 本地文件允许根（``file:`` 预览的边界）；``NEUROVA_CUA_LOCAL_FILE_ROOTS``
+#: 为 ``os.pathsep`` 分隔的显式覆盖，未设置时取 cwd + 数据根 + 系统临时目录。
+LOCAL_FILE_ROOTS_ENV = "NEUROVA_CUA_LOCAL_FILE_ROOTS"
+
+
+def localFileRoots() -> Tuple[Path, ...]:
+    """当前生效的本地文件允许根（调用期解析，支持测试/部署注入）。"""
+    raw = os.environ.get(LOCAL_FILE_ROOTS_ENV, "").strip()
+    if raw:
+        candidates = [part.strip() for part in raw.split(os.pathsep) if part.strip()]
+    else:
+        candidates = [str(Path.cwd()), tempfile.gettempdir()]
+        try:
+            from neurova.core.data_root import get_data_root
+
+            candidates.append(str(get_data_root()))
+        except Exception as exc:  # noqa: BLE001 - 数据根不可得时仍可用 cwd/临时目录
+            logger.debug("本地文件允许根：数据根解析失败（忽略）: %s", exc)
+    roots: list[Path] = []
+    for candidate in candidates:
+        try:
+            resolved = Path(candidate).expanduser().resolve()
+        except OSError as exc:
+            logger.warning("本地文件允许根无法解析，已忽略: %s (%s)", candidate, exc)
+            continue
+        roots.append(resolved)
+    return tuple(roots)
+
+
+def _localFileUrlAllowed(url: str) -> bool:
+    """``file:`` URL 是否落在允许根内（fail-closed：畸形/越界/远端 share 均 False）。"""
+    parsed = urlparse(str(url or ""))
+    if parsed.scheme.lower() != "file":
+        return False
+    netloc = (parsed.netloc or "").strip().lower()
+    if netloc and netloc not in ("localhost", "127.0.0.1", "::1"):
+        return False
+    raw_path = unquote(parsed.path or "")
+    if not raw_path:
+        return False
+    # Windows 的 file:///E:/x 解析为 /E:/x；去掉前导斜杠再交给 Path
+    if os.name == "nt" and re.match(r"^/[A-Za-z]:", raw_path):
+        raw_path = raw_path[1:]
+    try:
+        candidate = Path(raw_path).expanduser().resolve()
+    except OSError as exc:
+        logger.warning("本地文件路径解析失败，按拒绝处理: %s (%s)", raw_path, exc)
+        return False
+    roots = localFileRoots()
+    if not roots:
+        return False
+    return any(candidate == root or root in candidate.parents for root in roots)
 
 
 def sameRegistrableDomain(url_a: str, url_b: str) -> bool:
@@ -224,10 +305,16 @@ def classify(
         # HTML 报告打不开）。本地文件不进跨站面，单独给免审跟随档；只认 file:
         # 一个 scheme，javascript:/data:/ftp: 等仍走 sensitive 复核，不扩放行面。
         if urlparse(target).scheme.lower() == "file":
+            if _localFileUrlAllowed(target):
+                return Classification(
+                    LEVEL_FOLLOW_NAV,
+                    "本地文件预览（file://，位于允许根内）",
+                    "follow_local_file",
+                )
             return Classification(
-                LEVEL_FOLLOW_NAV,
-                "本地文件预览（file://，无同站概念）",
-                "follow_local_file",
+                LEVEL_SENSITIVE,
+                "本地文件路径不在允许根内（file:// 不无条件免审）",
+                "local_file_outside_roots",
             )
         current = str(context.get("currentUrl") or "").strip()
         if current and sameRegistrableDomain(target, current):
@@ -287,7 +374,14 @@ _REVIEW_SYSTEM_PROMPT = (
 )
 
 _ALLOW_PATTERN = re.compile(r"\ballow\b|\bapprove[d]?\b|\bpermit\b|同意|允许|放行", re.I)
-_DENY_PATTERN = re.compile(r"\bdeny\b|\breject(?:ed)?\b|\brefuse[d]?\b|\bblock\b|拒绝|不允许|阻止", re.I)
+#: 否定式必须显式进 deny：中文「不允许/不同意/不批准/不通过」都含 allow 词根，
+#: 只看 allow 正则会把否定答复读成放行。deny 先于 allow 判定（见 _llmReviewer）。
+_DENY_PATTERN = re.compile(
+    r"\bdeny\b|\breject(?:ed)?\b|\brefuse[d]?\b|\bblock\b"
+    r"|\bnot\s+(?:allow(?:ed)?|approve[d]?|permit(?:ted)?)\b"
+    r"|拒绝|不允许|阻止|不同意|不批准|不通过|不放行|不可行|不能",
+    re.I,
+)
 
 
 async def _llmReviewer(
@@ -316,10 +410,11 @@ async def _llmReviewer(
             f"LLM 复核不可用：{str((result or {}).get('error') or '无结果')[:200]}"
         )
     answer = responseText(result.get("response"))
-    if _ALLOW_PATTERN.search(answer):
-        return DECISION_ALLOW
+    # 先判 deny：否定句（不允许/不同意/not allowed）含 allow 词根，反序会放行。
     if _DENY_PATTERN.search(answer):
         return DECISION_DENY
+    if _ALLOW_PATTERN.search(answer):
+        return DECISION_ALLOW
     # 复核者答非所问：按 deny（不给含糊答案放行的口子）
     return DECISION_DENY
 
