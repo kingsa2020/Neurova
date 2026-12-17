@@ -539,6 +539,8 @@ def run_server(
     """
     # 加载环境变量（.env 装配单源在 config.loadEnvFile，start_server.py 同源调用）
     config.loadEnvFile()
+    # AGENTS §0：清理宿主代理变量，避免 NO_PROXY 的 CIDR/IPv6 令 httpx 假故障
+    config.clearProxyEnv()
 
     # 从环境变量读取配置
     host = config.get("NEUROVA_HOST", host)
@@ -557,16 +559,43 @@ def run_server(
 
     logger.info("Starting server on %s:%s", host, port)
 
-    # 运行服务器
+    log_level = "debug" if debug else "info"
+    if reload or workers > 1:
+        # 子进程无法继承内存里的 app 实例：交环境感知 factory 恢复配置口径
+        uvicorn.run(
+            "neurova.api.app:_createAppFromEnv",
+            host=host,
+            port=port,
+            reload=reload,
+            workers=workers,
+            log_level=log_level,
+            factory=True,
+            **config.proxyUvicornArgs(),
+        )
+        return
+    # 单进程：复用已创建的 app 对象，不再按 import string 二次装配
     uvicorn.run(
-        "neurova.api.app:create_app",
+        app,
         host=host,
         port=port,
-        reload=reload,
-        workers=workers,
-        log_level="debug" if debug else "info",
-        factory=True,
+        reload=False,
+        workers=1,
+        log_level=log_level,
         **config.proxyUvicornArgs(),
+    )
+
+
+def _createAppFromEnv() -> FastAPI:
+    """uvicorn 多进程/reload 子进程的 app 工厂：经环境变量恢复 host/port/debug。
+
+    原 run_server 让 uvicorn 以无参 `create_app` factory 启动；workers>1 或
+    reload 时子进程重新 import 模块，`_app_instance` 为空，create_app() 回退
+    默认 127.0.0.1:8000——父进程配置的 host/port/debug 全部丢失。
+    """
+    return create_app(
+        host=config.get("NEUROVA_HOST", "127.0.0.1"),
+        port=config.get_int("NEUROVA_PORT", 8000),
+        debug=config.get_bool("NEUROVA_DEBUG", False),
     )
 
 
