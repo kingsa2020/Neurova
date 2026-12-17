@@ -714,6 +714,8 @@ class EnterpriseIngestor:
           两者仍是分开的读数；工厂抛错如实冒泡，不吞成空轮）；
         - 游标在 source batch **成功后**逐批推进（ingestBatch 抛错 → 本轮中止 →
           游标停在上一成功批 → 下轮必然重试，方案 §4 失败不推进语义）；
+        - share_tenants 投影任一目标租户失败 → 同样不推进该批游标并中止本轮
+          （保留此前成功批游标），历史如实落 error + 失败目标名，下轮重放幂等补齐；
         - 超过 _RUN_ONCE_MAX_BATCHES 批仍 hasMore → 如实报 truncated=True；
         - 每轮结果落 `enterprise_sync_history`（D1，fail-soft）。
         """
@@ -778,6 +780,7 @@ class EnterpriseIngestor:
                     admitted += int(result.get("admitted") or 0)
                     rejected += int(result.get("rejected") or 0)
                     rowsSkipped += len(result.get("skipped") or [])
+                    batchProjectionFailed = False
                     for targetTenant in shareTo:
                         try:
                             projected = self.ingestBatch(
@@ -787,14 +790,18 @@ class EnterpriseIngestor:
                             projectedCounts[targetTenant] = (
                                 projectedCounts.get(targetTenant, 0)
                                 + int(projected.get("admitted") or 0))
-                        except Exception as exc:  # noqa: BLE001 - 投影失败不回滚源轮，
-                            # 但必须点名（静默丢数据=教义第 2 条）；下轮重拉按内容键幂等补齐
+                        except Exception as exc:  # noqa: BLE001 - 投影失败不静默
+                            # 丢数据（教义第 2 条）：记录失败并中止本轮，游标不越过
+                            # 该批；下轮重放按内容键幂等补齐。
+                            batchProjectionFailed = True
                             projectionErrors[targetTenant] = str(exc)
                             from neurova.core.logger import get_logger
 
                             get_logger(__name__).error(
                                 "企业源投影到目标租户失败（%s/%s → %s）：%s",
                                 tenantId, sourceId, targetTenant, exc)
+                    if batchProjectionFailed:
+                        break
                     # 正文分档能力钩子（批 C7c，§14-C）：适配器若提供 writeArchiveEntries
                     # （现仅存档面聊天源），行集在 facts 之外另承正文进条目链——
                     # registry 不感知 chat 细节，只认能力面。
@@ -821,6 +828,23 @@ class EnterpriseIngestor:
                                     truncated=truncated, cursorBefore=cursorBefore,
                                     cursorAfter=str(cursor.token or ""))
             raise
+        if projectionErrors:
+            reason = "投影失败：" + "；".join(
+                "%s: %s" % (target, message)
+                for target, message in projectionErrors.items())
+            self._recordHistorySafe(tenantId, sourceId, triggerKind, "error",
+                                    startedAt, reason=reason, batches=batches,
+                                    admitted=admitted, rejected=rejected,
+                                    rowsSkipped=rowsSkipped,
+                                    entriesWritten=entries.get("written", 0),
+                                    truncated=truncated, cursorBefore=cursorBefore,
+                                    cursorAfter=str(cursor.token or ""))
+            return {"admitted": admitted, "rejected": rejected,
+                    "entries": entries,
+                    "batches": batches, "truncated": truncated,
+                    "cursor": str(cursor.token or ""),
+                    "projected": projectedCounts,
+                    "projection_errors": projectionErrors}
         self._recordHistorySafe(tenantId, sourceId, triggerKind, "ok", startedAt,
                                 batches=batches, admitted=admitted, rejected=rejected,
                                 rowsSkipped=rowsSkipped,

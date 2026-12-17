@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 
 from neurova.api import auth as knowledge_auth
 from neurova.api.endpoints import knowledge_enterprise as ke
-from neurova.knowledge.enterprise.protocols import ChangeBatch
+from neurova.knowledge.enterprise.protocols import ChangeBatch, SourceCursor
 from neurova.knowledge.enterprise.registry import (
     EnterpriseIngestor,
     getSourceRegistry,
@@ -210,6 +210,190 @@ class TestShareTenantsEndpoints:
         resp = client.put(f"{PREFIX}/enterprise/sources/src_share/share-tenants",
                           json={"tenant_ids": [TARGET]})
         assert resp.status_code == 403
+
+
+class CursorAdapter:
+    """返回带 nextCursor 的单批；记录每次 fetchBatch 传入的游标（验证重放起点）。"""
+
+    def __init__(self, rows, nextToken="cursor-1", hasMore=False):
+        self._rows = list(rows)
+        self._nextToken = nextToken
+        self._hasMore = hasMore
+        self.calls = []
+
+    async def fetchBatch(self, cursor, limit):
+        self.calls.append(None if cursor is None or cursor.isEmpty() else cursor.token)
+        nextCursor = (SourceCursor(self._nextToken)
+                      if self._nextToken is not None else None)
+        return ChangeBatch(rows=list(self._rows), nextCursor=nextCursor,
+                           hasMore=self._hasMore)
+
+    async def health(self):
+        from neurova.knowledge.enterprise.protocols import SourceHealth
+
+        return SourceHealth(status="ok", reason="")
+
+
+class TestProjectionFailureCursorRetention:
+    """A4：投影失败不得推进游标越过该批，历史不得记 ok，下轮重放幂等补齐。"""
+
+    def test_projectionFailure_keepsCursor_recordsError_andRetriesNextRound(
+            self, kb, monkeypatch):
+        targetOk = "tenant-b"
+        targetFail = "tenant-c"
+        ingestor = _mkSource(kb, rows=[{"id": "A"}],
+                             shareTenants=[targetOk, targetFail])
+        adapter = CursorAdapter([{"id": "A"}], nextToken="cursor-1")
+        getSourceRegistry().register("src_share", "sql", adapter)
+        realIngest = ingestor.ingestBatch
+        fail = {"on": True}
+
+        def flakyIngest(descriptor, rows, cursorToken="", tenantOverride="",
+                        originTenant=""):
+            if tenantOverride == targetFail and fail["on"]:
+                raise RuntimeError("target projection exploded")
+            return realIngest(descriptor, rows, cursorToken=cursorToken,
+                              tenantOverride=tenantOverride, originTenant=originTenant)
+
+        monkeypatch.setattr(ingestor, "ingestBatch", flakyIngest)
+        saved = []
+        realSave = ingestor.saveCursor
+
+        def spySave(tenantId, sourceId, token):
+            saved.append(token)
+            return realSave(tenantId, sourceId, token)
+
+        monkeypatch.setattr(ingestor, "saveCursor", spySave)
+
+        result = asyncio_run(ingestor.runOnceAsync("default", "src_share"))
+
+        assert result["projected"] == {targetOk: 1}, "已成功目标租户计数须保留"
+        assert targetFail in (result.get("projection_errors") or {})
+        assert "target projection exploded" in result["projection_errors"][targetFail]
+        assert saved == [], "投影失败批不得保存新游标"
+        assert ingestor.loadConfig("default", "src_share")["cursor"] == "", \
+            "配置游标必须停在失败批之前"
+        history = kb._conn.execute(
+            "SELECT * FROM enterprise_sync_history WHERE source_id = 'src_share'"
+            " ORDER BY started_at DESC, history_id DESC LIMIT 1").fetchone()
+        assert history is not None and history["status"] != "ok", \
+            "投影失败历史不得写 ok"
+        assert targetFail in str(history["reason"] or "")
+        assert str(history["cursor_after"] or "") == ""
+        assert adapter.calls == [None], "失败批后必须中止本轮，不继续拉下一批"
+
+        # 下一轮恢复：目标租户投影恢复成功，重放同一批并从旧游标推进
+        fail["on"] = False
+        adapter.calls.clear()
+        saved.clear()
+        recovered = asyncio_run(ingestor.runOnceAsync("default", "src_share"))
+
+        assert recovered["projected"] == {targetOk: 1, targetFail: 1}
+        assert "projection_errors" not in recovered
+        assert adapter.calls == [None], "恢复轮必须从失败批之前的游标重放"
+        assert saved == ["cursor-1"], "恢复成功后游标才推进"
+        assert ingestor.loadConfig("default", "src_share")["cursor"] == "cursor-1"
+        history = kb._conn.execute(
+            "SELECT * FROM enterprise_sync_history WHERE source_id = 'src_share'"
+            " ORDER BY started_at DESC, history_id DESC LIMIT 1").fetchone()
+        assert history["status"] == "ok"
+        assert str(history["cursor_after"] or "") == "cursor-1"
+        # 源租户 ingest 重放幂等：目标与源分区各一行事实，不重复
+        for tenant in ("default", targetOk, targetFail):
+            count = kb._conn.execute(
+                "SELECT COUNT(*) AS n FROM knowledge_facts WHERE tenant_id = ?",
+                (tenant,)).fetchone()["n"]
+            assert count == 1, "重放后 %s 分区事实应幂等唯一" % tenant
+
+    def test_projectionFailure_withoutNextCursor_noAdvance_andHonestHistory(
+            self, kb, monkeypatch):
+        """边界：批 nextCursor=None 且投影失败——不崩、不推进、历史非 ok。"""
+        ingestor = _mkSource(kb, rows=[{"id": "A"}], shareTenants=[TARGET])
+        adapter = CursorAdapter([{"id": "A"}], nextToken=None)
+        getSourceRegistry().register("src_share", "sql", adapter)
+        ingestor.saveCursor("default", "src_share", "cursor-prev")
+
+        realIngest = ingestor.ingestBatch
+
+        def failingProjection(descriptor, rows, cursorToken="", tenantOverride="",
+                              originTenant=""):
+            if tenantOverride == TARGET:
+                raise RuntimeError("none-cursor projection exploded")
+            return realIngest(descriptor, rows, cursorToken=cursorToken,
+                              tenantOverride=tenantOverride, originTenant=originTenant)
+
+        monkeypatch.setattr(ingestor, "ingestBatch", failingProjection)
+        result = asyncio_run(ingestor.runOnceAsync("default", "src_share"))
+
+        assert "none-cursor projection exploded" in (
+            result.get("projection_errors") or {}).get(TARGET, "")
+        assert ingestor.loadConfig("default", "src_share")["cursor"] == "cursor-prev", \
+            "nextCursor 为 None 时仍不得推进游标"
+        history = kb._conn.execute(
+            "SELECT * FROM enterprise_sync_history WHERE source_id = 'src_share'"
+            " ORDER BY started_at DESC, history_id DESC LIMIT 1").fetchone()
+        assert history["status"] != "ok"
+        assert str(history["cursor_after"] or "") == "cursor-prev"
+
+    def test_secondBatchProjectionFailure_keepsFirstBatchCursor(
+            self, kb, monkeypatch):
+        """多批：第一批成功游标已落盘，第二批投影失败不得越过第二批。"""
+        class TwoBatchAdapter:
+            def __init__(self):
+                self.calls = []
+
+            async def fetchBatch(self, cursor, limit):
+                token = "" if cursor is None else cursor.token
+                self.calls.append(token or None)
+                if not token:
+                    return ChangeBatch(rows=[{"id": "A"}],
+                                       nextCursor=SourceCursor("cursor-1"),
+                                       hasMore=True)
+                if token == "cursor-1":
+                    return ChangeBatch(rows=[{"id": "B"}],
+                                       nextCursor=SourceCursor("cursor-2"),
+                                       hasMore=False)
+                return ChangeBatch(rows=[], nextCursor=None, hasMore=False)
+
+            async def health(self):
+                from neurova.knowledge.enterprise.protocols import SourceHealth
+
+                return SourceHealth(status="ok", reason="")
+
+        ingestor = _mkSource(kb, rows=None, shareTenants=[TARGET])
+        adapter = TwoBatchAdapter()
+        getSourceRegistry().register("src_share", "sql", adapter)
+        realIngest = ingestor.ingestBatch
+
+        def flakySecondBatch(descriptor, rows, cursorToken="", tenantOverride="",
+                             originTenant=""):
+            if tenantOverride == TARGET and any(r.get("id") == "B" for r in rows):
+                raise RuntimeError("second batch projection exploded")
+            return realIngest(descriptor, rows, cursorToken=cursorToken,
+                              tenantOverride=tenantOverride, originTenant=originTenant)
+
+        monkeypatch.setattr(ingestor, "ingestBatch", flakySecondBatch)
+        saved = []
+        realSave = ingestor.saveCursor
+
+        def spySave(tenantId, sourceId, token):
+            saved.append(token)
+            return realSave(tenantId, sourceId, token)
+
+        monkeypatch.setattr(ingestor, "saveCursor", spySave)
+
+        result = asyncio_run(ingestor.runOnceAsync("default", "src_share"))
+
+        assert result["projected"] == {TARGET: 1}
+        assert TARGET in (result.get("projection_errors") or {})
+        assert saved == ["cursor-1"], "仅第一批成功游标可落盘，第二批不得推进"
+        assert ingestor.loadConfig("default", "src_share")["cursor"] == "cursor-1"
+        assert adapter.calls == [None, "cursor-1"]
+        history = kb._conn.execute(
+            "SELECT * FROM enterprise_sync_history WHERE source_id = 'src_share'"
+            " ORDER BY started_at DESC, history_id DESC LIMIT 1").fetchone()
+        assert history["status"] != "ok"
+        assert str(history["cursor_after"] or "") == "cursor-1"
 
 
 def asyncio_run(coro):
