@@ -588,9 +588,11 @@ export function listChunkStrategies() {
     '/knowledge/ontology/chunk-strategies')
 }
 
-export function runOntologySparql(query: string) {
+export function runOntologySparql(query: string, options?: { includeMetadata?: boolean }) {
+  const body: Record<string, unknown> = { query }
+  if (options?.includeMetadata) body.include_metadata = true
   return api.post<ApiResponse<OntologySparqlResult>>(
-    '/knowledge/ontology/sparql', { query })
+    '/knowledge/ontology/sparql', body)
 }
 
 /** AK-2 术语派生属性只读视图（祖先/子孙/域值域/关系特征）。 */

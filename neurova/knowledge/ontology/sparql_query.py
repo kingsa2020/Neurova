@@ -93,7 +93,8 @@ def graphCacheFor(store: Any) -> GraphProjectionCache:
 def runSparqlQuery(store: Any, query: str, agentId: str = "default",
                    tenantId: str = "default", *,
                    diagnostics: bool = False,
-                   strict: bool = False) -> Dict[str, Any]:
+                   strict: bool = False,
+                   includeMetadata: bool = False) -> Dict[str, Any]:
     """SPARQL 只读查询：投影构图→rdflib 执行 SELECT/ASK→行集。
 
     校验（空查/写形/rdflib 可用性）一律在前，缓存在后——命中不豁免任何校验，
@@ -104,6 +105,8 @@ def runSparqlQuery(store: Any, query: str, agentId: str = "default",
     不改行集、不写入缓存对象）；`strict=True` 对 error 级 finding 抛 ValueError
     （与空查/写形同形态，REST 400 / MCP rejected）。两者默认 False——既有调用
     方返回键集逐位不变。
+    OC-3：`includeMetadata=True` 构图时发射事实元数据 reification 块（opt-in），
+    结果副本附 `projection={"include_metadata": True}`；默认 False 行为/字节不变。
     """
     query = str(query or "").strip()
     if not query:
@@ -122,7 +125,7 @@ def runSparqlQuery(store: Any, query: str, agentId: str = "default",
     cached = None
     if cache.enabled:
         cacheKey = cache.buildKey(store, tenantId=tenantId, agentId=agentId,
-                                  query=query)
+                                  query=query, includeMetadata=includeMetadata)
         cached = cache.lookup(cacheKey)
 
     if cached is not None:
@@ -132,7 +135,8 @@ def runSparqlQuery(store: Any, query: str, agentId: str = "default",
         # 投影图在条目锁内取出/增量拼接，行集提取也在锁内完成——图不会边查边改。
         # 投影租户＝请求租户（KNOW-01）：非 default 租户读自己的知识图。
         with graphCache.reading(store, tenantId=tenantId,
-                                agentId=agentId) as graph:
+                                agentId=agentId,
+                                includeMetadata=includeMetadata) as graph:
             fullQuery = query if query.upper().startswith("PREFIX") \
                 else (_SPARQL_PREFIX + "\n" + query)
             results = graph.query(fullQuery)
@@ -151,6 +155,10 @@ def runSparqlQuery(store: Any, query: str, agentId: str = "default",
                   "truncated": len(rows) >= MAX_SPARQL_ROWS}
         if cacheKey is not None:
             cache.store(cacheKey, result)
+
+    if includeMetadata:
+        result = dict(result)
+        result["projection"] = {"include_metadata": True}
 
     if diagnostics or strict:
         from neurova.knowledge.ontology.query_checks import (

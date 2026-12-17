@@ -211,7 +211,8 @@ def _cmdSparql(args: argparse.Namespace) -> int:
     store, owned = openStore(args.db)
     try:
         result = runSparqlQuery(store, args.query, agentId=args.agent,
-                                tenantId=args.tenant)
+                                tenantId=args.tenant,
+                                includeMetadata=bool(getattr(args, "include_metadata", False)))
     except (ValueError, SparqlNotSupported) as exc:
         # 空查/写形/依赖缺位：处理函数的拒绝原因如实透出（诚实形态，不吞不改写）
         errConsole.print(Text("✕ SPARQL 查询被拒: %s" % exc, style="bold red"))
@@ -330,6 +331,9 @@ def buildParser() -> argparse.ArgumentParser:
     pSparql = sub.add_parser("sparql", parents=[common],
                              help="SPARQL 只读查询（写形不支持）")
     pSparql.add_argument("query", help="SELECT/ASK 查询文本（kbg: 前缀自动补齐）")
+    pSparql.add_argument("--include-metadata", action="store_true",
+                         default=False,
+                         help="投影事实元数据 reification（有效期/置信度/qualifier）")
 
     pValidate = sub.add_parser("validate", parents=[common],
                                help="SHACL 运行时校验 dry-run（只读）")

@@ -95,8 +95,9 @@ def factsWatermark(store: Any, tenantId: str, agentId: Any) -> str:
         scopeSql += " AND agent_id = ?"
         scopeParams.append(str(agentId))
     sql = ("SELECT subject_key, predicate_term_id, object_term, fact_id,"
-           " status, recorded_at, valid_from, valid_until, rowid" + scopeSql +
-           " AND " + currentClause + " ORDER BY rowid")
+           " status, recorded_at, valid_from, valid_until, confidence,"
+           " evidence_state, qualifier_json, source_turn_id, assertion_count, rowid"
+           + scopeSql + " AND " + currentClause + " ORDER BY rowid")
     effective = "COALESCE(NULLIF(valid_from, ''), recorded_at)"
     boundarySql = (
         "SELECT MIN(boundary) AS next_boundary FROM ("
@@ -118,6 +119,9 @@ def factsWatermark(store: Any, tenantId: str, agentId: Any) -> str:
                 str(row["object_term"]), str(row["fact_id"]),
                 str(row["status"]), str(row["recorded_at"]),
                 str(row["valid_from"] or ""), str(row["valid_until"] or ""),
+                str(row["confidence"] if row["confidence"] is not None else ""),
+                str(row["evidence_state"] or ""), str(row["qualifier_json"] or ""),
+                str(row["source_turn_id"] or ""), str(row["assertion_count"]),
                 int(row["rowid"]))
         rolling = ((rolling * 1000003) ^ hash(item)) & 0xFFFFFFFFFFFFFFFF
     nextBoundary = str(boundaryRow["next_boundary"] or "") if boundaryRow else ""
@@ -158,8 +162,8 @@ class SparqlProjectionCache:
         return self._cache is not None
 
     def buildKey(self, store: Any, tenantId: str, agentId: Any,
-                 query: str) -> Tuple[str, str, str, str, str]:
-        """缓存键：调用方维度（tenant/agent/查询）＋库内容维度（指纹/水印）。
+                 query: str, includeMetadata: bool = False) -> Tuple[str, ...]:
+        """缓存键：调用方维度（tenant/agent/查询/投影模式）＋库内容维度（指纹/水印）。
 
         指纹与水印盯住请求租户（KNOW-01）：投影按请求租户读行，失效判据
         必须对齐同一批行——跨租户指纹会让他租户写入击不穿本租户缓存。
@@ -169,7 +173,8 @@ class SparqlProjectionCache:
                 str(agentId) if agentId else "",
                 str(query or "").strip(),
                 termsFingerprint(store, tenant),
-                factsWatermark(store, tenant, agentId))
+                factsWatermark(store, tenant, agentId),
+                "fact-meta" if includeMetadata else "base")
 
     def lookup(self, key: Tuple[str, ...]) -> Optional[Dict[str, Any]]:
         """命中返回快照拷贝；未命中/禁用返回 None（结果恒为 dict，None 无歧义）。"""

@@ -11,12 +11,22 @@
       <textarea v-model="sparqlQuery" class="sparql-input mono"
                 :placeholder="t('ontology.sparqlPlaceholder')"
                 data-testid="sparql-input" />
+      <label class="sparql-meta-toggle">
+        <input type="checkbox" v-model="sparqlIncludeMetadata"
+               data-testid="sparql-include-metadata" />
+        <span>{{ t('ontology.sparqlIncludeMetadata') }}</span>
+      </label>
       <GlassButton size="sm" data-testid="sparql-run" @click="runSparql">
         {{ t('ontology.sparqlRun') }}
       </GlassButton>
       <div v-if="sparqlError" class="inline-error" data-testid="sparql-error">{{ sparqlError }}</div>
       <div v-if="sparqlResult" class="mono" data-testid="sparql-result">
         {{ t('ontology.sparqlRows', { count: sparqlResult.row_count }) }}
+        <span
+          v-if="sparqlResult.projection?.include_metadata"
+          class="sparql-meta-badge"
+          data-testid="sparql-metadata-active"
+        >{{ t('ontology.sparqlMetadataActive') }}</span>
       </div>
       <div
         v-if="sparqlResult?.diagnostics?.findings?.length"
@@ -315,6 +325,7 @@ const evalStrategy = ref('full_replay')
 
 // W9：SPARQL 只读查询＋溯因解释树（501 not_supported 显式横幅）
 const sparqlQuery = ref('')
+const sparqlIncludeMetadata = ref(false)
 const sparqlError = ref('')
 const sparqlResult = ref<OntologySparqlResult | null>(null)
 const abduceForm = ref({ subject: '', predicate: '', object: '' })
@@ -324,7 +335,9 @@ async function runSparql() {
   sparqlError.value = ''
   sparqlResult.value = null
   try {
-    const res = await runOntologySparql(sparqlQuery.value)
+    const res = await runOntologySparql(sparqlQuery.value, {
+      includeMetadata: sparqlIncludeMetadata.value,
+    })
     sparqlResult.value = res.data as unknown as typeof sparqlResult.value
   } catch (err) {
     const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail
@@ -507,5 +520,19 @@ async function runExplain() {
   margin: 0;
   font-size: 12px;
   white-space: pre-wrap;
+}
+.sparql-meta-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--nr-text-secondary, inherit);
+}
+.sparql-meta-badge {
+  margin-left: 8px;
+  padding: 1px 6px;
+  border: 1px solid var(--nr-border, rgba(128, 128, 128, 0.25));
+  border-radius: 6px;
+  font-size: 11px;
 }
 </style>

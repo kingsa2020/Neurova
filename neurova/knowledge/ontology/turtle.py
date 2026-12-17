@@ -29,7 +29,7 @@ NAMESPACE = "https://neurova.local/knowledge/"
 PREFIX_LINE = "@prefix kbg: <%s> ."
 LANG = "zh"
 
-#: Turtle 投影 terms/rules 段的结构谓词唯一白名单（AK-1 诊断跳过判据，序列化面共用）
+#: Turtle 投影 terms/rules/facts 段的结构谓词唯一白名单（AK-1 诊断跳过判据，序列化面共用）
 PROJECTION_PREDICATES = (
     "termId", "kind", "label", "parentTermId", "cardinality",
     "domainTerms", "rangeTerms", "rangeKinds", "disjointWith",
@@ -37,6 +37,10 @@ PROJECTION_PREDICATES = (
     "altLabel",
     "ruleId", "headPredicate", "headSubjectVar", "body",
     "negatedPredicates", "stratificationLevel", "enabled",
+    # OC-3 元数据投影谓词（reification 块）
+    "factId", "recordKind", "status", "recordedAt", "validFrom", "validUntil",
+    "confidence", "evidenceState", "sourceTurnId", "assertionCount",
+    "qualifier", "key", "value", "valueType",
 )
 
 _TOKEN = re.compile(r"\s+")
@@ -111,6 +115,23 @@ def _subjectBlock(subject: str, rows: List[Tuple[str, str]],
                      for index, line in enumerate(body))
 
 
+def _rawBlock(subjectIri: str, rows: List[Tuple[str, str]]) -> str:
+    """完整谓词名的主语块（标准词汇 rdf:/xsd: 不能走 kbg: 自动前缀）。"""
+    body = ["  %s %s" % (predicate, value) for predicate, value in rows]
+    body[0] = "%s %s" % (subjectIri, body[0].strip())
+    return "\n".join(line + (" ;" if index < len(body) - 1 else " .")
+                     for index, line in enumerate(body))
+
+
+def _typedLiteral(text: Any, datatype: str) -> str:
+    return '"%s"^^%s' % (_escape(text), datatype)
+
+
+def _plainLiteral(text: Any) -> str:
+    """无语言标签/无类型的机器可读字面量（元数据槽位与 SPARQL 字符串比较对齐）。"""
+    return '"%s"' % _escape(text)
+
+
 def serialize(subject: str, rows: List[Tuple[str, str]]) -> str:
     """主语与首跳同行，其余逐行；整段以单个 `.` 收尾（Turtle 的谓语列表形）。"""
     return "%s\n%s\n" % (PREFIX_LINE % NAMESPACE, _subjectBlock(subject, rows))
@@ -173,7 +194,8 @@ def serializeAll(store: Any, tenantId: str = "default",
                  agentId: Optional[str] = None,
                  subjectKeys: Optional[Sequence[str]] = None,
                  extraFacts: Optional[Sequence[Dict[str, Any]]] = None,
-                 emitMultilingual: bool = False) -> str:
+                 emitMultilingual: bool = False,
+                 includeFactMetadata: bool = False) -> str:
     """本租户全库导出成单个 Turtle 文档（升级计划 B5，A4 互通面）。
 
     三段注释分段：terms（ontology_terms 全部行）→ rules（ontology_rules 全部行）
@@ -207,7 +229,10 @@ def serializeAll(store: Any, tenantId: str = "default",
             ruleParams).fetchall()
         factTenantClause, factTenantParams = tenant_sql_where(tenant)
         currentClause, currentParams = store.currentFactWhere()
-        factSql = ("SELECT subject_key, predicate_term_id, object_term, fact_id FROM knowledge_facts"
+        factSql = ("SELECT subject_key, predicate_term_id, object_term, fact_id,"
+                   " status, recorded_at, valid_from, valid_until, confidence,"
+                   " evidence_state, qualifier_json, source_turn_id, assertion_count"
+                   " FROM knowledge_facts"
                    " WHERE %s AND %s AND record_kind = 'triple'"
                    % (factTenantClause, currentClause))
         factParams: List[Any] = [*factTenantParams, *currentParams]
@@ -242,6 +267,8 @@ def serializeAll(store: Any, tenantId: str = "default",
     lines.append("@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .")
     lines.append("@prefix owl: <http://www.w3.org/2002/07/owl#> .")
     lines.append("@prefix skos: <http://www.w3.org/2004/02/skos/core#> .")
+    if includeFactMetadata:
+        lines.append("@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .")
 
     # G4：术语 namespace 非空的多前缀声明（前缀/基座来自注册表闭集）
     from neurova.knowledge.ontology.term_registry import NAMESPACE_REGISTRY
@@ -338,6 +365,89 @@ def serializeAll(store: Any, tenantId: str = "default",
         "skos_relatedMatch": "skos:relatedMatch",
     }
 
+    def _rowGet(row: Any, key: str, default: Any = "") -> Any:
+        if isinstance(row, dict):
+            return row.get(key, default)
+        try:
+            return row[key]
+        except (KeyError, IndexError):
+            return default
+
+    def _qualifierValue(value: Any) -> Tuple[str, str]:
+        if isinstance(value, bool):
+            return ("true" if value else "false"), "boolean"
+        if isinstance(value, (int, float)):
+            return str(value), "number"
+        if isinstance(value, str):
+            return value, "string"
+        return json.dumps(value, ensure_ascii=False, sort_keys=True), "json"
+
+    def _factMetadataBlocks(row: Any) -> List[str]:
+        factId = str(_rowGet(row, "fact_id", "") or "")
+        if not factId:
+            return []
+        factNode = iri(factId)
+        subjectKey = str(_rowGet(row, "subject_key", "") or "")
+        predicateTerm = str(_rowGet(row, "predicate_term_id", "") or "")
+        objectTerm = str(_rowGet(row, "object_term", "") or "")
+        pairs: List[Tuple[str, str]] = [
+            ("rdf:type", "rdf:Statement"),
+            ("rdf:subject", iri(subjectKey)),
+            ("rdf:predicate", _termIri(predicateTerm)),
+            ("rdf:object",
+             _termIri(objectTerm) if predicateTerm == "is_a" else literal(objectTerm)),
+            ("kbg:factId", _plainLiteral(factId)),
+            ("kbg:recordKind", _plainLiteral("triple")),
+            ("kbg:status", _plainLiteral(str(_rowGet(row, "status", "") or "active"))),
+        ]
+        recordedAt = str(_rowGet(row, "recorded_at", "") or "")
+        if recordedAt:
+            pairs.append(("kbg:recordedAt", _typedLiteral(recordedAt, "xsd:dateTime")))
+        for field, predicate in (("valid_from", "kbg:validFrom"),
+                                 ("valid_until", "kbg:validUntil")):
+            value = str(_rowGet(row, field, "") or "")
+            if value:
+                pairs.append((predicate, _typedLiteral(value, "xsd:dateTime")))
+        confidence = _rowGet(row, "confidence", None)
+        if confidence is not None and str(confidence).strip() != "":
+            try:
+                number = float(confidence)
+            except (TypeError, ValueError):
+                number = None
+            if number is not None:
+                pairs.append(("kbg:confidence",
+                              _typedLiteral(format(number, ".15g"), "xsd:decimal")))
+        evidenceState = str(_rowGet(row, "evidence_state", "") or "")
+        if evidenceState:
+            pairs.append(("kbg:evidenceState", _plainLiteral(evidenceState)))
+        sourceTurnId = str(_rowGet(row, "source_turn_id", "") or "")
+        if sourceTurnId:
+            pairs.append(("kbg:sourceTurnId", _plainLiteral(sourceTurnId)))
+        assertionCount = _rowGet(row, "assertion_count", None)
+        if assertionCount is not None and str(assertionCount) != "":
+            try:
+                pairs.append(("kbg:assertionCount",
+                              _typedLiteral(int(assertionCount), "xsd:integer")))
+            except (TypeError, ValueError):
+                pass
+        qualifierBlocks: List[str] = []
+        rawQualifier = _rowGet(row, "qualifier_json", "{}") or "{}"
+        try:
+            qualifier = json.loads(rawQualifier)
+        except Exception:  # noqa: BLE001 - 脏限定 JSON 不挡事实主投影
+            qualifier = {}
+        if isinstance(qualifier, dict):
+            for index, key in enumerate(sorted(qualifier)):
+                node = iri("%s_q_%d" % (factId, index))
+                pairs.append(("kbg:qualifier", node))
+                text, valueType = _qualifierValue(qualifier[key])
+                qualifierBlocks.append(_rawBlock(node, [
+                    ("kbg:key", _plainLiteral(str(key))),
+                    ("kbg:value", _plainLiteral(text)),
+                    ("kbg:valueType", _plainLiteral(valueType)),
+                ]))
+        return [_rawBlock(factNode, pairs)] + qualifierBlocks
+
     lines.append("# standards")
     termsById = {str(r["term_id"]): r for r in termRows}
     for row in termRows:
@@ -381,10 +491,12 @@ def serializeAll(store: Any, tenantId: str = "default",
             # kbg: 块形状（B5 判据面）。
             lines.append("%s rdf:type %s ." % (iri(row["subject_key"]),
                                                _termIri(row["object_term"])))
-            continue
-        lines.append(_subjectBlock(row["subject_key"], [
-            (_safePredicate(row["predicate_term_id"]), literal(row["object_term"])),
-        ]))
+        else:
+            lines.append(_subjectBlock(row["subject_key"], [
+                (_safePredicate(row["predicate_term_id"]), literal(row["object_term"])),
+            ]))
+        if includeFactMetadata:
+            lines.extend(_factMetadataBlocks(row))
 
     return "\n".join(lines) + "\n"
 

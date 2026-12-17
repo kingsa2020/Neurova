@@ -150,6 +150,38 @@ for hop in hops:
   多语言 label/altLabel；Turtle 导出默认不变，`serializeAll(..., emitMultilingual=True)`
   才按语言逐条发 `label/altLabel` 字面量。
 
+## 4.2 事实元数据投影（OC-3，opt-in）
+
+`runSparqlQuery(..., includeMetadata=True)` / REST body `include_metadata: true` /
+MCP `ontology_sparql(include_metadata=True)` / CLI `--include-metadata` 会让投影在
+facts 段的既有简单三元组之外，为每条当前窗口 active 事实追加 RDF 1.1 reification
+块（`rdf:Statement` + `rdf:subject/rdf:predicate/rdf:object` 与 `kbg:factId/
+recordKind/status/recordedAt/validFrom/validUntil/confidence/evidenceState/
+sourceTurnId/assertionCount`，限定关系为 `kbg:qualifier` → `kbg:key/kbg:value/
+kbg:valueType` 节点）。默认 `includeMetadata=False` 输出与行为逐字节不变。
+
+```sparql
+PREFIX kbg: <https://neurova.local/knowledge/>
+PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+SELECT ?fact ?state ?conf ?unit WHERE {
+  ?f rdf:type rdf:Statement ;
+     rdf:subject ?s ;
+     rdf:predicate kbg:hasStatus ;
+     rdf:object ?state ;
+     kbg:factId ?fact ;
+     kbg:confidence ?conf ;
+     kbg:qualifier ?q .
+  ?q kbg:key "unit" ; kbg:value ?unit .
+  FILTER(?conf > 0.8)
+}
+```
+
+注意：元数据机器字段用无语言标签字面量（时间/置信度/计数为 `xsd:dateTime/
+xsd:decimal/xsd:integer`），`rdf:object` 仍与简单三元组同形（`@zh`）；元数据投影
+仅覆盖当前窗口 active 事实，历史 asOf/knownAt 仍走 `factsBitemporal`；元数据模式
+变化走全量重建，缓存键含投影模式与元数据水印，不会复用旧快照。SPARQL 仍只读、
+行数上限 200；`SPARQL_TIMEOUT_SECONDS` 当前无消费方，不宣称强制超时。
+
 ## 5. 常见错误
 
 - **拿 `kbg:is_a` 查 SPARQL 查不到**：`is_a` 在投影里映射成标准槽位
@@ -167,8 +199,9 @@ for hop in hops:
 
 ## 6. 边界与诚实声明
 
-- **投影是简化词表**：Turtle 投影服务本仓的导出/校验/缓存链路，不承诺
-  完整 RDF 映射（如 qualifier、叙述记录、账本细节各有专门导出面）。
+- **投影是简化词表**：Turtle 投影服务本仓的导出/校验/缓存链路，默认不承诺
+  完整 RDF 映射（qualifier、时间、置信度需 `includeMetadata=True` 或专门导出面；
+  叙述记录/账本细节各有专门导出面）。
 - **SPARQL 能力以 rdflib 为界**：本仓不自带 SPARQL 引擎；rdflib 支持的
   SELECT/ASK 子集可用，更新类语法一律拒绝。
 - **走查是启发式召回**：多跳走查按结构邻近度取事实，不做语义相关度排序；

@@ -73,7 +73,7 @@ def resolveGraphCacheCapacity(explicit: Optional[int] = None) -> int:
 
 
 def _subjectFingerprints(store: Any, tenantId: str,
-                         agentId: Any) -> Dict[str, int]:
+                         agentId: Any, includeMetadata: bool = False) -> Dict[str, int]:
     """主体粒度内容指纹：投影可见行（与 serializeAll 的 facts 段同形过滤与排序）
     按 subject_key 做滚动哈希。
 
@@ -81,12 +81,17 @@ def _subjectFingerprints(store: Any, tenantId: str,
     object_term（等长改写连长度和都探不到），行号聚合也只探增删。这里逐行
     取 (predicate, object, fact_id) 滚动哈希——同一主体任一行内容变化，
     指纹必变；哈希只在进程内用于失效比对（缓存不跨进程存活），随机化无妨。
+    includeMetadata=True 时把投影发射的元数据列一并入哈希（防元数据变了不击穿）。
     """
     clause, clauseParams = tenant_sql_where(str(tenantId or "default"))
     currentClause, currentParams = KnowledgeFactStore.currentFactWhere()
-    sql = ("SELECT subject_key, predicate_term_id, object_term, fact_id"
+    columns = "subject_key, predicate_term_id, object_term, fact_id"
+    if includeMetadata:
+        columns += (", status, recorded_at, valid_from, valid_until, confidence,"
+                    " evidence_state, qualifier_json, source_turn_id, assertion_count")
+    sql = ("SELECT %s"
            " FROM knowledge_facts WHERE %s AND %s AND record_kind = 'triple'"
-           % (clause, currentClause))
+           % (columns, clause, currentClause))
     params: list = [*clauseParams, *currentParams]
     if agentId:
         sql += " AND agent_id = ?"
@@ -97,8 +102,18 @@ def _subjectFingerprints(store: Any, tenantId: str,
     fps: Dict[str, int] = {}
     for row in rows:
         key = str(row["subject_key"])
-        item = (str(row["predicate_term_id"]), str(row["object_term"]),
-                str(row["fact_id"]))
+        if includeMetadata:
+            item = (
+                str(row["predicate_term_id"]), str(row["object_term"]),
+                str(row["fact_id"]), str(row["status"]), str(row["recorded_at"]),
+                str(row["valid_from"] or ""), str(row["valid_until"] or ""),
+                str(row["confidence"] if row["confidence"] is not None else ""),
+                str(row["evidence_state"] or ""), str(row["qualifier_json"] or ""),
+                str(row["source_turn_id"] or ""), str(row["assertion_count"]),
+            )
+        else:
+            item = (str(row["predicate_term_id"]), str(row["object_term"]),
+                    str(row["fact_id"]))
         fps[key] = ((fps.get(key, 0) * 1000003) ^ hash(item)) & 0xFFFFFFFFFFFFFFFF
     return fps
 
@@ -116,7 +131,7 @@ class GraphProjectionCache:
         self._cache: Optional[MemoryCache] = (
             MemoryCache(capacity=self._capacity, cleanup_interval=0)
             if self._capacity > 0 else None)
-        self._entryLocks: Dict[Tuple[str, str], threading.RLock] = {}
+        self._entryLocks: Dict[Tuple[str, str, bool], threading.RLock] = {}
         # 观测计数（stats 读面与判据用）
         self._fullRebuilds = 0
         self._incrementalSplices = 0
@@ -130,7 +145,7 @@ class GraphProjectionCache:
     def enabled(self) -> bool:
         return self._cache is not None
 
-    def _entryLock(self, key: Tuple[str, str]) -> threading.RLock:
+    def _entryLock(self, key: Tuple[str, str, bool]) -> threading.RLock:
         with self._lock:
             lock = self._entryLocks.get(key)
             if lock is None:
@@ -139,22 +154,25 @@ class GraphProjectionCache:
             return lock
 
     @contextmanager
-    def reading(self, store: Any, *, tenantId: str, agentId: Any):
+    def reading(self, store: Any, *, tenantId: str, agentId: Any,
+                includeMetadata: bool = False):
         """取出（或增量拼接出）当前投影图，并在条目锁内交给调用方求值。"""
+        meta = bool(includeMetadata)
         if self._cache is None:
-            yield self._buildFull(store, tenantId, agentId)
+            yield self._buildFull(store, tenantId, agentId, meta)
             return
-        key = (str(tenantId or "default"), str(agentId) if agentId else "")
+        key = (str(tenantId or "default"), str(agentId) if agentId else "", meta)
         with self._entryLock(key):
-            graph = self._resolve(store, tenantId, agentId, key)
+            graph = self._resolve(store, tenantId, agentId, key, meta)
             yield graph
 
     def _resolve(self, store: Any, tenantId: str, agentId: Any,
-                 key: Tuple[str, str]):
+                 key: Tuple[str, str, bool], includeMetadata: bool = False):
         import rdflib
 
         termsFp = termsFingerprint(store, str(tenantId or "default"))
-        subjectFps = _subjectFingerprints(store, tenantId, agentId)
+        subjectFps = _subjectFingerprints(
+            store, tenantId, agentId, includeMetadata=includeMetadata)
         with self._lock:
             entry = self._cache.get(key, _MISS)
         if entry is not _MISS and entry["termsFp"] == termsFp:
@@ -164,27 +182,34 @@ class GraphProjectionCache:
                            if oldFps.get(k) != fp)
             gone = sorted(k for k in oldFps if k not in subjectFps)
             if dirty or gone:
-                self._splice(store, graph, tenantId, agentId, dirty, gone)
-                self._incrementalSplices += 1
-                self._subjectsSpliced += len(dirty) + len(gone)
+                if includeMetadata:
+                    # 元数据块的主语是事实节点而非主体 IRI，按主体摘除会留下旧
+                    # fact/qualifier 三元组；元数据模式变化时全量重建保证正确。
+                    graph = self._buildFull(store, tenantId, agentId, True)
+                else:
+                    self._splice(store, graph, tenantId, agentId, dirty, gone)
+                    self._incrementalSplices += 1
+                    self._subjectsSpliced += len(dirty) + len(gone)
             with self._lock:
                 self._cache.set(key, {"graph": graph, "termsFp": termsFp,
                                       "subjectFps": subjectFps})
             return graph
-        graph = self._buildFull(store, tenantId, agentId)
+        graph = self._buildFull(store, tenantId, agentId, includeMetadata)
         with self._lock:
             self._cache.set(key, {"graph": graph, "termsFp": termsFp,
                                   "subjectFps": subjectFps})
         return graph
 
-    def _buildFull(self, store: Any, tenantId: str, agentId: Any):
+    def _buildFull(self, store: Any, tenantId: str, agentId: Any,
+                   includeMetadata: bool = False):
         """全量重建：serializeAll 全库 → rdflib 解析。"""
         import rdflib
 
         from neurova.knowledge.ontology.turtle import serializeAll
 
         turtleText = serializeAll(store, tenantId=str(tenantId or "default"),
-                                  agentId=agentId)
+                                  agentId=agentId,
+                                  includeFactMetadata=bool(includeMetadata))
         graph = rdflib.Graph()
         graph.parse(data=turtleText, format="turtle")
         self._fullRebuilds += 1

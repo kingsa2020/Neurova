@@ -173,6 +173,7 @@ export interface OntologySparqlResult {
   row_count: number
   truncated?: boolean
   diagnostics?: OntologySparqlDiagnostics
+  projection?: { include_metadata?: boolean }
 }
 
 // ---------------------------------------------------------------------------
