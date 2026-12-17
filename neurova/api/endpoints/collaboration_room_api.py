@@ -100,6 +100,7 @@ def _member_dicts(project: Any) -> List[Dict[str, str]]:
 @router.get("/rooms/{room_id}")
 async def get_room(room_id: str, current_user: Dict[str, Any] = Depends(get_current_user)):
     project = _require_project(room_id)
+    _require_room_member(project, _room_actor(current_user), current_user)
     meta = getattr(project, "metadata", {}) or {}
     return {
         "code": 0,
@@ -121,7 +122,9 @@ async def get_room_messages(
     limit: int = Query(default=200, ge=1, le=500),
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    _require_project(room_id)
+    project = _require_project(room_id)
+    # NEW-API-1：房间消息读面与写面同判据——非成员/非 admin 不可读取元数据与历史
+    _require_room_member(project, _room_actor(current_user), current_user)
     return {"code": 0, "message": "success", "data": get_room_store().history(room_id, limit=limit)}
 
 

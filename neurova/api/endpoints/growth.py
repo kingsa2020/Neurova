@@ -330,14 +330,11 @@ async def get_agent_growth(
 async def get_growth_capabilities(
     request: Request,
     agent_id: str = Query(default="default", description="Agent ID"),
+    current_user: dict = Depends(get_current_user),
 ):
     """获取 Agent 能力成长分数（GrowthAnalyzer 真实数据；未装配返回 data=null）"""
     request_id = _get_request_id(request)
-
-    agent = _get_agent(agent_id)
-    if not agent:
-        raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
-
+    agent, _user_id = _authorized_question_agent(agent_id, current_user)
     return envelope(request_id, _capabilities_payload(agent))
 
 
@@ -347,12 +344,11 @@ async def get_reflection_logs(
     agent_id: str = Query(default="default", description="Agent ID"),
     limit: int = Query(default=20, ge=1, le=100, description="数量限制"),
     offset: int = Query(default=0, ge=0, description="偏移量"),
+    current_user: dict = Depends(get_current_user),
 ):
     """获取反思日志列表（envelope.data 为列表，与 /questions /proactive 同族契约）"""
     request_id = _get_request_id(request)
-    agent = _get_agent(agent_id)
-    if not agent:
-        raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
+    agent, _user_id = _authorized_question_agent(agent_id, current_user)
 
     logs = []
     if hasattr(agent, "growth_log_manager") and agent.growth_log_manager:
@@ -373,13 +369,11 @@ async def create_reflection_log(
     request: Request,
     agent_id: str = Query(default="default", description="Agent ID"),
     body: ReflectionLogCreate = ReflectionLogCreate(content=""),
+    current_user: dict = Depends(get_current_user),
 ):
     """创建新的反思日志（envelope.data 为创建后的 ReflectionLog dict）"""
     request_id = _get_request_id(request)
-
-    agent = _get_agent(agent_id)
-    if not agent:
-        raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
+    agent, _user_id = _authorized_question_agent(agent_id, current_user)
 
     # 创建反思日志（根因修复: add_log 不存在 → generate_log 真实落库）
     created_entry = None
@@ -422,12 +416,11 @@ async def create_reflection_log(
 async def get_reflection_stats(
     request: Request,
     agent_id: str = Query(default="default", description="Agent ID"),
+    current_user: dict = Depends(get_current_user),
 ):
     """获取反思统计"""
     request_id = _get_request_id(request)
-    agent = _get_agent(agent_id)
-    if not agent:
-        raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
+    agent, _user_id = _authorized_question_agent(agent_id, current_user)
 
     stats = {
         "total_reflections": 0,
@@ -621,12 +614,11 @@ async def get_proactive_actions(
     request: Request,
     agent_id: str = Query(default="default", description="Agent ID"),
     limit: int = Query(default=20, ge=1, le=100, description="数量限制"),
+    current_user: dict = Depends(get_current_user),
 ):
     """获取主动行为记录（envelope.data 为列表，与 /reflection /questions 同族契约）"""
     request_id = _get_request_id(request)
-    agent = _get_agent(agent_id)
-    if not agent:
-        raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
+    agent, _user_id = _authorized_question_agent(agent_id, current_user)
 
     actions = []
     if hasattr(agent, "proactive_behavior_engine") and agent.proactive_behavior_engine:
@@ -647,13 +639,11 @@ async def trigger_proactive_action(
     request: Request,
     agent_id: str = Query(default="default", description="Agent ID"),
     body: ProactiveActionCreate = ProactiveActionCreate(content=""),
+    current_user: dict = Depends(get_current_user),
 ):
     """触发主动行为（真实落账本；未装配引擎诚实 400，不再回显假记录）"""
     request_id = _get_request_id(request)
-
-    agent = _get_agent(agent_id)
-    if not agent:
-        raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
+    agent, _user_id = _authorized_question_agent(agent_id, current_user)
 
     engine = getattr(agent, "proactive_behavior_engine", None)
     if not engine:
@@ -680,12 +670,11 @@ async def trigger_proactive_action(
 async def get_motivation_level(
     request: Request,
     agent_id: str = Query(default="default", description="Agent ID"),
+    current_user: dict = Depends(get_current_user),
 ):
     """获取内在动机真实快照（MotivationLedger；未装配返回 data=null，不吐常量假状态）"""
     request_id = _get_request_id(request)
-    agent = _get_agent(agent_id)
-    if not agent:
-        raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
+    agent, _user_id = _authorized_question_agent(agent_id, current_user)
 
     ledger = getattr(agent, "intrinsic_motivation", None)
     return envelope(request_id, ledger.snapshot() if ledger else None)
@@ -696,11 +685,10 @@ async def update_motivation_level(
     request: Request,
     agent_id: str = Query(default="default", description="Agent ID"),
     body: MotivationWeightsUpdate = MotivationWeightsUpdate(),
+    current_user: dict = Depends(get_current_user),
 ):
     """更新驱动权重（全量替换语义：传入键=完整分布，未传键置 0，自动归一）"""
-    agent = _get_agent(agent_id)
-    if not agent:
-        raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
+    agent, _user_id = _authorized_question_agent(agent_id, current_user)
 
     ledger = getattr(agent, "intrinsic_motivation", None)
     if not ledger:
@@ -711,4 +699,4 @@ async def update_motivation_level(
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
 
-    return await get_motivation_level(request, agent_id)
+    return await get_motivation_level(request, agent_id, current_user)

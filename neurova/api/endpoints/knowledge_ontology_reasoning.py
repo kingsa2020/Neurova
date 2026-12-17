@@ -11,6 +11,7 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 
 from neurova.api.auth import get_current_user_or_service
+from neurova.api.agent_access import requireAgentOwner
 from neurova.api.endpoints.knowledge_ontology_common import (
     _ontologyParts,
     _tenantOf,
@@ -34,6 +35,9 @@ async def validate_ontology_shacl(
     from neurova.knowledge.ontology.shacl_runtime import validateShapesRuntime
 
     payload = body or {}
+    agentId = str(payload.get("agent_id") or "").strip()
+    if agentId:
+        requireAgentOwner(agentId, current_user, action="校验本体形状")
     store, _registry, _engine = _ontologyParts()
     subjectKey = str(payload.get("subject_key") or "") or None
     report = validateShapesRuntime(
@@ -63,8 +67,9 @@ async def bulk_load_ontology_facts(
     for row in rows:
         if not isinstance(row, dict):
             raise HTTPException(status_code=400, detail="rows 元素必须是对象")
-        safeRows.append({**row, "tenantId": tenant,
-                         "agentId": str(row.get("agentId") or "default")})
+        rowAgent = str(row.get("agentId") or "default")
+        requireAgentOwner(rowAgent, current_user, action="批量装载本体事实")
+        safeRows.append({**row, "tenantId": tenant, "agentId": rowAgent})
     store, _registry, _engine = _ontologyParts()
     try:
         receipt = bulkLoadFacts(
@@ -120,11 +125,13 @@ async def prove_ontology_goal(
     if not (subject and predicate and obj):
         raise HTTPException(status_code=400, detail="subject/predicate/object 均必填")
     maxDepth = payload.get("max_depth")
+    agentId = str(payload.get("agent_id") or "") or "default"
+    requireAgentOwner(agentId, current_user, action="证明本体目标")
     store, _registry, _engine = _ontologyParts()
     proof = proveGoal(
         store, subject, predicate, obj,
         tenantId=_tenantOf(current_user),
-        agentId=str(payload.get("agent_id") or "") or "default",
+        agentId=agentId,
         maxDepth=int(maxDepth) if maxDepth else None)
     return {"code": 0, "message": "success", "data": proof}
 
@@ -158,6 +165,7 @@ async def ontology_graph_neighbors(
     节点与触及边。分析面与 community_graph 同一份数据形状，零写入。"""
     from neurova.knowledge.ontology.graph_analytics import kHopNeighbors
 
+    requireAgentOwner(agent_id or "default", current_user, action="查看本体图邻域")
     store, _registry, _engine = _ontologyParts()
     return {"code": 0, "message": "success", "data": kHopNeighbors(
         store, agentId=(agent_id or None), tenantId=_tenantOf(current_user),
@@ -175,6 +183,7 @@ async def ontology_graph_path(
     """最短路（P1-3，只读）：两实体间沿事实边的无向最短路径（BFS）。"""
     from neurova.knowledge.ontology.graph_analytics import shortestPath
 
+    requireAgentOwner(agent_id or "default", current_user, action="查看本体图路径")
     store, _registry, _engine = _ontologyParts()
     return {"code": 0, "message": "success", "data": shortestPath(
         store, agentId=(agent_id or None), tenantId=_tenantOf(current_user),
@@ -190,6 +199,7 @@ async def ontology_graph_overview(
     """图概览（P1-3，只读）：节点/边计数、谓词分布、无向度 Top-K。"""
     from neurova.knowledge.ontology.graph_analytics import graphOverview
 
+    requireAgentOwner(agent_id or "default", current_user, action="查看本体图概览")
     store, _registry, _engine = _ontologyParts()
     return {"code": 0, "message": "success", "data": graphOverview(
         store, agentId=(agent_id or None), tenantId=_tenantOf(current_user),
@@ -205,6 +215,7 @@ async def ontology_graph_communities(
     """社区检测（P1-3，只读投影）：复用既有标签传播实现，不落库。"""
     from neurova.knowledge.ontology.graph_analytics import detectOntologyCommunities
 
+    requireAgentOwner(agent_id or "default", current_user, action="查看本体图社区")
     store, _registry, _engine = _ontologyParts()
     return {"code": 0, "message": "success", "data": detectOntologyCommunities(
         store, agentId=(agent_id or None), tenantId=_tenantOf(current_user),

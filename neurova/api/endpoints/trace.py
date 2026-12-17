@@ -57,6 +57,38 @@ def _recorder():
     return get_trajectory_recorder()
 
 
+def _traceAllowed(entry: Dict[str, Any], current_user: Dict[str, Any]) -> bool:
+    """轨迹读面属主判定（C6/F-06）：admin 全量；本人轨迹；或可访问其 Agent。"""
+    role = str((current_user or {}).get("role") or "user")
+    uid = str((current_user or {}).get("user_id") or (current_user or {}).get("neuser_id") or "")
+    if role == "admin":
+        return True
+    owner = str((entry or {}).get("user_id") or "")
+    if uid and owner == uid:
+        return True
+    agent_id = str((entry or {}).get("agent_id") or "")
+    if agent_id:
+        try:
+            from neurova.api.agent_access import agentOwnerById, can_access_agent
+
+            if can_access_agent(uid, role, agentOwnerById(agent_id)):
+                return True
+        except Exception:  # noqa: BLE001 - 归属面故障按拒绝（fail-closed）
+            pass
+    return False
+
+
+def _requireTraceAccess(trace_id: str, current_user: Dict[str, Any]):
+    """按 trace_id 加载并向调用方校验属主；越权与不存在同形 404。"""
+    trace = _recorder().load_trace(trace_id)
+    if trace is None:
+        raise HTTPException(status_code=404, detail=f"Trace '{trace_id}' not found")
+    meta = {"user_id": getattr(trace, "user_id", ""), "agent_id": getattr(trace, "agent_id", "")}
+    if not _traceAllowed(meta, current_user):
+        raise HTTPException(status_code=404, detail=f"Trace '{trace_id}' not found")
+    return trace
+
+
 def _derive_status(stats: Dict[str, Any]) -> str:
     """stats.status 是 span 状态计数 dict，派生轨迹级状态"""
     counts = stats.get("status") or {}
@@ -156,10 +188,12 @@ def _build_detail(trace_dict: Dict[str, Any], trace_id: str) -> Dict[str, Any]:
 async def get_traces(
     agent_id: str = Query(default="default", description="Agent ID"),
     limit: int = Query(default=50, ge=1, le=200, description="数量限制"),
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    """获取轨迹列表（真实数据源：TrajectoryRecorder 落盘轨迹）"""
+    """获取轨迹列表（真实数据源：TrajectoryRecorder 落盘轨迹；按属主过滤）"""
     try:
         entries = _recorder().list_traces(agent_id=agent_id, limit=limit)
+        entries = [e for e in entries if _traceAllowed(e, current_user)]
         items = [_entry_to_item(e) for e in entries]
         items.sort(key=lambda i: i.started_at or "", reverse=True)
         return items
@@ -171,10 +205,15 @@ async def get_traces(
 @router.get("/stats", response_model=TraceStatsOut)
 async def get_trace_stats(
     agent_id: str = Query(default="default", description="Agent ID"),
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    """获取轨迹统计（聚合真实轨迹）"""
+    """获取轨迹统计（聚合真实轨迹；按属主过滤）"""
     try:
-        items = [_entry_to_item(e) for e in _recorder().list_traces(agent_id=agent_id, limit=1000)]
+        entries = [
+            e for e in _recorder().list_traces(agent_id=agent_id, limit=1000)
+            if _traceAllowed(e, current_user)
+        ]
+        items = [_entry_to_item(e) for e in entries]
         if not items:
             return TraceStatsOut()
         total = len(items)
@@ -191,29 +230,32 @@ async def get_trace_stats(
 
 
 @router.get("/{trace_id}")
-async def get_trace(trace_id: str = Path(..., description="轨迹ID")):
+async def get_trace(
+    trace_id: str = Path(..., description="轨迹ID"),
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
     """获取单个轨迹详情（tool_calls/llm_calls/breakdown/events 按 FE TraceDetail 契约）"""
-    trace = _recorder().load_trace(trace_id)
-    if trace is None:
-        raise HTTPException(status_code=404, detail=f"Trace '{trace_id}' not found")
+    trace = _requireTraceAccess(trace_id, current_user)
     return _build_detail(trace.to_dict(), trace_id)
 
 
 @router.get("/{trace_id}/events")
-async def get_trace_events(trace_id: str = Path(..., description="轨迹ID")):
+async def get_trace_events(
+    trace_id: str = Path(..., description="轨迹ID"),
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
     """获取轨迹事件时间轴（S-08 契约路由保留；数据源同详情 events）"""
-    trace = _recorder().load_trace(trace_id)
-    if trace is None:
-        raise HTTPException(status_code=404, detail=f"Trace '{trace_id}' not found")
+    trace = _requireTraceAccess(trace_id, current_user)
     return _build_detail(trace.to_dict(), trace_id)["events"]
 
 
 @router.get("/{trace_id}/export")
-async def export_trace(trace_id: str = Path(..., description="轨迹ID")):
+async def export_trace(
+    trace_id: str = Path(..., description="轨迹ID"),
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
     """导出完整轨迹 JSON（FE exportTrace 按钮；原后端无此路由恒 404）"""
-    trace = _recorder().load_trace(trace_id)
-    if trace is None:
-        raise HTTPException(status_code=404, detail=f"Trace '{trace_id}' not found")
+    trace = _requireTraceAccess(trace_id, current_user)
     return JSONResponse(
         content=trace.to_dict(),
         headers={"Content-Disposition": f"attachment; filename=trace_{trace_id}.json"},

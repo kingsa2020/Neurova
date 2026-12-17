@@ -238,6 +238,7 @@ async def list_resolution_reviews(
     current_user: Dict = Depends(get_current_user_or_service),
 ):
     """实体消解人工队列（灰区对：高置信已自动处置，低置信转人工）"""
+    requireAgentOwner(agent_id, current_user, action="查看实体消解")
     _admin_or_403(current_user)
     resolver = _get_resolver(agent_id, _tenant_of(current_user))
     return {"code": 0, "data": {"reviews": resolver.list_human_reviews(status=status)}}
@@ -251,6 +252,7 @@ async def resolve_resolution_review(
     current_user: Dict = Depends(get_current_user_or_service),
 ):
     """人工裁决灰区对：merged 执行合并（可 undo_merge 回滚），kept 关闭不再提议"""
+    requireAgentOwner(agent_id, current_user, action="裁决实体消解")
     _admin_or_403(current_user)
     resolver = _get_resolver(agent_id, _tenant_of(current_user))
     try:
@@ -271,6 +273,7 @@ async def run_resolution(
     current_user: Dict = Depends(get_current_user_or_service),
 ):
     """运行一轮消解：灰区召回 + 攒批裁决（未配 LLM 时灰区对全部转人工）"""
+    requireAgentOwner(agent_id, current_user, action="运行实体消解")
     _admin_or_403(current_user)
     resolver = _get_resolver(agent_id, _tenant_of(current_user))
 
@@ -308,6 +311,7 @@ async def backfill_graph_from_knowledge(
 
     越权门必须先于 llm 早退分支：无 LLM 时若先走 200 兜底，门就永远摸不到。
     """
+    requireAgentOwner(agent_id, current_user, action="补建知识图谱")
     if str(current_user.get("role") or "") != "admin":
         raise HTTPException(
             status_code=403,
@@ -401,6 +405,7 @@ async def graph_authority_drift(
     from neurova.knowledge.foundation.knowledge_facts import get_knowledge_fact_store
     from neurova.knowledge.graph_bridge import projectionDrift
 
+    requireAgentOwner(agent_id, current_user, action="查看图谱权威漂移")
     tenant = _tenant_of(current_user)
     graph = _get_kg_manager(agent_id, tenant)
     drift = projectionDrift(
@@ -423,6 +428,7 @@ async def rebuild_graph_projection(
     from neurova.knowledge.foundation.knowledge_facts import get_knowledge_fact_store
     from neurova.knowledge.graph_bridge import rebuildProjectionFromAuthority
 
+    requireAgentOwner(agent_id, current_user, action="重建图谱投影")
     tenant = _tenant_of(current_user)
     graph = _get_kg_manager(agent_id, tenant)
     outcome = rebuildProjectionFromAuthority(
@@ -455,6 +461,7 @@ async def get_knowledge_graph_studio(
     """
     from neurova.api.endpoints.knowledge_ontology import ontologySchemaData
 
+    requireAgentOwner(agent_id, current_user, action="查看图谱工作台")
     tenant = _tenant_of(current_user)
     manager = _get_kg_manager(agent_id, tenant)
     try:
@@ -501,6 +508,7 @@ async def get_knowledge_graph_subgraph(
     扩展（换焦点/加跳数）是下一次请求，不是客户端养一张大图。
     limit 缺省跟全局设置 advanced.graph_studio_limit（高级设置卡），显式参数最优先。
     """
+    requireAgentOwner(agent_id, current_user, action="查看图谱子图")
     tenant = _tenant_of(current_user)
     manager = _get_kg_manager(agent_id, tenant)
     typeSet = {t.strip() for t in str(types or "").split(",") if t.strip()}

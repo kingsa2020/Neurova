@@ -10,6 +10,7 @@ import time
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 
 from neurova.api.auth import get_current_user
+from neurova.api.agent_access import requireAgentOwner
 from neurova.api.endpoints.growth_common import envelope, get_agent, get_request_id
 from neurova.api.endpoints.personality_persistence import (
     PersonalityUpdate,
@@ -28,6 +29,7 @@ def _not_found(agent_id: str):
 async def get_personality(
     request: Request,
     agent_id: str = Query(default="default", description="Agent ID"),
+    current_user: dict = Depends(get_current_user),
 ):
     """获取人格信息（traits/values/风格读独立持久源，非 agent.personality md 文本）
 
@@ -36,6 +38,7 @@ async def get_personality(
     与 /capabilities、/motivation 同族，统一 {code, message, data} envelope。
     """
     request_id = get_request_id(request)
+    requireAgentOwner(agent_id, current_user, action="查看人格")
     agent = get_agent(agent_id)
     if not agent:
         raise _not_found(agent_id)
@@ -59,8 +62,10 @@ async def update_personality(
         default_factory=PersonalityUpdate,
         json_schema_extra={"default": {}},
     ),
+    current_user: dict = Depends(get_current_user),
 ):
     """更新人格信息（写独立持久源并回读；envelope 同 GET，见 get_personality）"""
+    requireAgentOwner(agent_id, current_user, action="修改人格")
     agent = get_agent(agent_id)
     if not agent:
         raise _not_found(agent_id)
@@ -68,16 +73,18 @@ async def update_personality(
     data = load_personality_data(agent_id)
     data.update(body.dict(exclude_unset=True))
     save_personality_data(agent_id, data)
-    return await get_personality(request, agent_id)
+    return await get_personality(request, agent_id, current_user)
 
 
 @router.get("/personality/traits")
 async def get_personality_traits(
     request: Request,
     agent_id: str = Query(default="default", description="Agent ID"),
+    current_user: dict = Depends(get_current_user),
 ):
     """获取人格特质列表"""
     request_id = get_request_id(request)
+    requireAgentOwner(agent_id, current_user, action="查看人格特质")
     agent = get_agent(agent_id)
     if not agent:
         raise _not_found(agent_id)
@@ -90,12 +97,14 @@ async def evolve_personality(
     request: Request,
     agent_id: str = Query(default="default", description="Agent ID"),
     learning_data: dict = Body(default_factory=dict, json_schema_extra={"default": {}}),
+    current_user: dict = Depends(get_current_user),
 ):
     """根据学习数据进化人格
 
     2026-09-12 诚实化：此前 TODO 未实现却直返成功壳（谎报 code 0）。
     """
     request_id = get_request_id(request)
+    requireAgentOwner(agent_id, current_user, action="进化人格")
 
     agent = get_agent(agent_id)
     if not agent:

@@ -12,6 +12,7 @@ from typing import Any, Dict, List
 from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query, Request
 
 from neurova.api.auth import get_current_user
+from neurova.api.agent_access import requireAgentOwner
 from neurova.api.endpoints._pydantic_compat import safe_model_dump
 from neurova.api.endpoints.constitution_persistence import (
     ConstitutionRuleCreate,
@@ -33,9 +34,11 @@ def _not_found(agent_id: str):
 async def get_constitution(
     request: Request,
     agent_id: str = Query(default="default", description="Agent ID"),
+    current_user: dict = Depends(get_current_user),
 ):
     """获取宪法信息（overview，读持久源）"""
     request_id = get_request_id(request)
+    requireAgentOwner(agent_id, current_user, action="查看宪法")
     agent = get_agent(agent_id)
     if not agent:
         raise _not_found(agent_id)
@@ -48,9 +51,11 @@ async def update_constitution(
     request: Request,
     agent_id: str = Query(default="default", description="Agent ID"),
     constitution: List[Dict[str, Any]] = Body(...),
+    current_user: dict = Depends(get_current_user),
 ):
     """整表更新宪法（落盘）"""
     request_id = get_request_id(request)
+    requireAgentOwner(agent_id, current_user, action="修改宪法")
 
     agent = get_agent(agent_id)
     if not agent:
@@ -64,9 +69,11 @@ async def update_constitution(
 async def get_constitution_rules(
     request: Request,
     agent_id: str = Query(default="default", description="Agent ID"),
+    current_user: dict = Depends(get_current_user),
 ):
     """获取宪法规则列表（envelope.data 为列表，与 /reflection /questions /proactive 同族契约）"""
     request_id = get_request_id(request)
+    requireAgentOwner(agent_id, current_user, action="查看宪法规则")
     agent = get_agent(agent_id)
     if not agent:
         raise _not_found(agent_id)
@@ -86,9 +93,11 @@ async def add_constitution_rule(
         default_factory=_newConstitutionRuleCreate,
         json_schema_extra={"default": {"rule_type": "behavior", "content": "", "priority": 0}},
     ),
+    current_user: dict = Depends(get_current_user),
 ):
     """添加宪法规则（envelope.data 为创建后的 ConstitutionRule dict）"""
     request_id = get_request_id(request)
+    requireAgentOwner(agent_id, current_user, action="添加宪法规则")
 
     agent = get_agent(agent_id)
     if not agent:
@@ -118,9 +127,11 @@ async def update_constitution_rule(
         default_factory=ConstitutionRuleUpdate,
         json_schema_extra={"default": {}},
     ),
+    current_user: dict = Depends(get_current_user),
 ):
     """更新宪法规则（局部：只改请求里出现的键）"""
     request_id = get_request_id(request)
+    requireAgentOwner(agent_id, current_user, action="更新宪法规则")
 
     agent = get_agent(agent_id)
     if not agent:
@@ -142,9 +153,11 @@ async def delete_constitution_rule(
     request: Request,
     agent_id: str = Query(default="default", description="Agent ID"),
     rule_id: str = Path(..., description="规则ID"),
+    current_user: dict = Depends(get_current_user),
 ):
     """删除宪法规则"""
     request_id = get_request_id(request)
+    requireAgentOwner(agent_id, current_user, action="删除宪法规则")
 
     agent = get_agent(agent_id)
     if not agent:
