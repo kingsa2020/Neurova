@@ -90,6 +90,14 @@ class IdentityReviewResolveRequest(BaseModel):
     reason: str = Field(default="", max_length=500)
 
 
+class IdentityReviewScanRequest(BaseModel):
+    """存量身份扫描（OC-2）：默认 dry_run 只报告；显式 false 才入队。"""
+
+    agent_id: str = "default"
+    dry_run: bool = True
+    limit: int = Field(default=100, ge=1, le=200)
+
+
 def _subjectForTenant(subject_key: str, current_user: Dict[str, Any]):
     """主体读面租户门：跨租户与不存在统一 404（不泄露存在性）。"""
     from neurova.knowledge.foundation import get_knowledge_fact_store
@@ -186,6 +194,28 @@ async def list_identity_reviews(
         raise HTTPException(status_code=400, detail=str(exc))
     return {"code": 0, "message": "ok", "data": {
         "items": items, "total": len(items)}}
+
+
+@router.post("/identity-reviews/scan")
+async def scan_identity_reviews(
+    body: IdentityReviewScanRequest = None,
+    current_user: Dict[str, Any] = Depends(get_current_user_or_service),
+):
+    """存量主体身份扫描（OC-2，管理员）：灰区对入队，auto 对只报告不自动合并。"""
+    if str(current_user.get("role") or "") != "admin":
+        raise HTTPException(status_code=403, detail="身份评审队列仅管理员可操作")
+    from neurova.knowledge.foundation import get_knowledge_fact_store
+
+    payload = body or IdentityReviewScanRequest()
+    store = get_knowledge_fact_store()
+    try:
+        result = store.scanIdentityReviewCandidates(
+            str(payload.agent_id or "default"),
+            tenantId=str(current_user.get("tenant_id") or "default"),
+            dryRun=bool(payload.dry_run), limit=int(payload.limit))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"code": 0, "message": "success", "data": result}
 
 
 @router.post("/identity-reviews/{review_id}/resolve")

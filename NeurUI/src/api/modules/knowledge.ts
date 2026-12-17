@@ -623,6 +623,72 @@ export function resolveIdentityReview(
   )
 }
 
+export interface IdentityReviewScanItem {
+  left_subject_key: string
+  right_subject_key: string
+  left_label: string
+  right_label: string
+  similarity: number
+  review_id: string
+}
+
+export interface IdentityReviewScanResult {
+  dry_run: boolean
+  subjects_scanned: number
+  subjects_total: number
+  subjects_truncated: boolean
+  candidate_pairs: number
+  auto_candidates: number
+  created: number
+  skipped: number
+  items: IdentityReviewScanItem[]
+  auto_sample: Array<{ left: string; right: string; score: number }>
+}
+
+export function scanIdentityReviews(body: {
+  agent_id?: string
+  dry_run?: boolean
+  limit?: number
+} = {}) {
+  return api.post<ApiResponse<IdentityReviewScanResult>>(
+    `${BASE}/identity-reviews/scan`, body,
+  )
+}
+
+// ---------------------------------------------------------------------------
+// OC-1 主体多源身份坐标
+// ---------------------------------------------------------------------------
+
+export interface SubjectSourceIdItem {
+  source_scope: string
+  source_id: string
+  subject_key: string
+  first_seen_at: string
+  last_seen_at: string
+}
+
+export function listSubjectSourceIds(subjectKey: string) {
+  return api.get<ApiResponse<{ subject_key: string; items: SubjectSourceIdItem[]; total: number }>>(
+    `${BASE}/subjects/${encodeURIComponent(subjectKey)}/source-ids`,
+  )
+}
+
+export function addSubjectSourceIds(
+  subjectKey: string,
+  items: Array<{ source_scope: string; source_id: string }>,
+) {
+  return api.post<ApiResponse<{ subject_key: string; items: SubjectSourceIdItem[]; total: number }>>(
+    `${BASE}/subjects/${encodeURIComponent(subjectKey)}/source-ids`,
+    { items },
+  )
+}
+
+export function removeSubjectSourceId(subjectKey: string, sourceScope: string, sourceId: string) {
+  return api.delete<ApiResponse<{ subject_key: string; source_scope: string; source_id: string; removed: boolean }>>(
+    `${BASE}/subjects/${encodeURIComponent(subjectKey)}/source-ids/${encodeURIComponent(sourceScope)}/${encodeURIComponent(sourceId)}`,
+  )
+}
+
 
 // ---------------------------------------------------------------------------
 // P1#12：飞书同步 / 块编辑 / 切分预览

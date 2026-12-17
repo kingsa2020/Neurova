@@ -868,3 +868,34 @@ export interface PrototypeCandidate {
   source?: string
   queuedAt?: string
 }
+
+/** OC-5：上传 RDF/XML 的导入回执（inert 留档，不执行公理）。 */
+export interface RdfImportUploadResult {
+  triple_count: number
+  inert: boolean
+  unsupported_count: number
+  unsupported: string[]
+  original_bytes: number
+  sha256: string
+  artifact_sha256: string
+  artifact_created: boolean
+}
+
+/** OC-5：RDF/XML 导入只读预览摘要（按租户隔离）。 */
+export interface RdfImportPreview {
+  triple_count: number
+  inert: boolean
+  sha256: string
+  unsupported_total: number
+  unsupported: string[]
+  unsupported_truncated: boolean
+  owl: Record<string, number>
+  shacl: Record<string, number>
+  predicates: Array<{ iri: string; count: number }>
+  predicates_total: number
+  predicates_truncated: boolean
+  namespaces: Array<{ namespace: string; count: number }>
+  namespaces_total: number
+  namespaces_truncated: boolean
+  artifact_kind: string
+}

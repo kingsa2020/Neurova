@@ -540,9 +540,14 @@
     <GlassPanel v-if="isAdmin" class="kb-identity-reviews" data-testid="identity-review-panel">
       <div class="kb-review-header">
         <h3 class="kb-review-title">{{ t('knowledge.identityReviewQueue') }}</h3>
-        <a-button size="small" :loading="identityReviewLoading" data-testid="identity-review-refresh" @click="fetchIdentityReviews">
-          {{ t('knowledge.identityReviewRefresh') }}
-        </a-button>
+        <div class="kb-review-actions">
+          <a-button size="small" :loading="identityScanLoading" data-testid="identity-review-scan" @click="handleScanIdentityReviews">
+            {{ t('knowledge.identityReviewScan') }}
+          </a-button>
+          <a-button size="small" :loading="identityReviewLoading" data-testid="identity-review-refresh" @click="fetchIdentityReviews">
+            {{ t('knowledge.identityReviewRefresh') }}
+          </a-button>
+        </div>
       </div>
       <a-empty v-if="!identityReviews.length" :description="t('knowledge.identityReviewEmpty')" />
       <a-list v-else :data-source="identityReviews" row-key="review_id">
@@ -581,6 +586,9 @@
         </template>
       </a-list>
     </GlassPanel>
+
+    <!-- OC-1 主体多源身份坐标管理（admin） -->
+    <KnowledgeSubjectSourceIdsPanel v-if="isAdmin" class="kb-subject-source" />
 
     <!-- Create / Edit Modal -->
     <a-modal
@@ -1097,6 +1105,7 @@ import {
   runEntityResolution,
   listIdentityReviews,
   resolveIdentityReview,
+  scanIdentityReviews,
 } from '@/api/modules/knowledge'
 import type { KbConfig, KbCollection, KnowledgeNode, KnowledgeScope, KnowledgeConflict, ConflictTimeContext, DeletedKnowledge, GraphResolutionReview, IdentityReviewItem, KnowledgeChunkRow, IngressTask, IngressSpan } from '@/api/modules/knowledge'
 import { listKnowledgeCategories } from '@/api/modules/knowledge'
@@ -1113,6 +1122,7 @@ import {
 import { listChunkStrategies, searchCommunityGraph, getOntologyBlockingStats, getOntologyConflictPolicy } from '@/api/modules/ontology'
 import { useAuthStore } from '@/stores/auth'
 import GlassPanel from '@/components/GlassPanel.vue'
+import KnowledgeSubjectSourceIdsPanel from '@/pages/KnowledgeSubjectSourceIdsPanel.vue'
 import AnnotationDrawer from '@/modules/collaboration/AnnotationDrawer.vue'
 import KnowledgeLineageDrawer from '@/components/KnowledgeLineageDrawer.vue'
 import CategoryManagerModal from '@/components/CategoryManagerModal.vue'
@@ -1195,6 +1205,7 @@ const identityReviews = ref<IdentityReviewItem[]>([])
 const identityReviewReasons = reactive<Record<string, string>>({})
 const identityReviewLoading = ref(false)
 const identityReviewBusy = ref('')
+const identityScanLoading = ref(false)
 // U3：blocking 预读数（候选对/全对比）＋术语级 conflict_policy 声明缓存
 const blockingStats = ref<{ full_scan: number; blocking: number; reduction_pct: number } | null>(null)
 const conflictPolicies = ref<Record<string, string>>({})
@@ -2344,6 +2355,27 @@ async function fetchIdentityReviews() {
   }
 }
 
+async function handleScanIdentityReviews() {
+  identityScanLoading.value = true
+  try {
+    const res: any = await scanIdentityReviews({
+      agent_id: agentId.value,
+      dry_run: false,
+      limit: 100,
+    })
+    const data = res?.data ?? {}
+    message.success(t('knowledge.identityReviewScanDone', {
+      created: data.created ?? 0,
+      pairs: data.candidate_pairs ?? 0,
+    }))
+    await fetchIdentityReviews()
+  } catch (err: any) {
+    message.error(extractApiDetail(err) || t('knowledge.identityReviewError'))
+  } finally {
+    identityScanLoading.value = false
+  }
+}
+
 async function handleResolveIdentityReview(
   item: IdentityReviewItem,
   decision: 'merged' | 'kept',
@@ -2825,6 +2857,11 @@ watch(agentId, () => {
   justify-content: space-between;
   gap: 8px;
   margin-bottom: 12px;
+}
+.kb-review-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .kb-review-title {

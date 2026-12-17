@@ -54,6 +54,8 @@ import type {
   PipelineRunResponse,
   PrototypeCandidate,
   ProveGoalResponse,
+  RdfImportPreview,
+  RdfImportUploadResult,
   QualityGateResponse,
   QualityGateThresholds,
   RelationCandidate,
@@ -818,6 +820,22 @@ export function exportOssieYaml() {
 export function importOssieYaml(document: string, apply: boolean, reason = '') {
   return api.post<ApiResponse<OssieImportResult>>(
     `${BASE}/ontology/import-ossie`, { document, apply, reason })
+}
+
+/** OC-5：上传 RDF/XML（admin；inert 留档，不注册规则/形状）。 */
+export function uploadOntologyRdfXml(xml: string) {
+  return api.post<ApiResponse<RdfImportUploadResult>>(
+    `${BASE}/ontology/import-rdf`,
+    xml,
+    { headers: { 'Content-Type': 'application/rdf+xml' } },
+  )
+}
+
+/** OC-5：RDF/XML 导入只读预览（admin；按租户隔离）。 */
+export function previewOntologyRdfImport(sha256: string) {
+  return api.get<ApiResponse<RdfImportPreview>>(
+    `${BASE}/ontology/imports/${encodeURIComponent(sha256)}/preview`,
+  )
 }
 
 /** P1-4：自然语言问数（admin + env 门控；答案带 SQL 与步骤）。 */

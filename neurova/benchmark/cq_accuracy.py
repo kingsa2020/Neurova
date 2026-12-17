@@ -1892,6 +1892,572 @@ def _cq21Report(
     }
 
 
+def _cq30Report(
+    store: Any, agentId: str = "default", tenantId: str = "default"
+) -> Dict[str, Any]:
+    """CQ-30：多源源坐标解析 vs 独立坐标表 + merge 链推导。"""
+    tenantClause, tenantParams = tenant_sql_where(str(tenantId or "default"))
+    rows = store.queryReadOnly(
+        "SELECT agent_id, source_scope, source_id, subject_key"
+        " FROM knowledge_subject_source_ids WHERE " + tenantClause +
+        " AND agent_id = ? ORDER BY agent_id, source_scope, source_id",
+        (*tenantParams, agentId),
+    )
+    if not rows:
+        return {
+            "cqId": "CQ-30", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+            "accuracyBasis": "source_ids_vs_independent_resolution",
+        }
+    subjectRows = store.queryReadOnly(
+        "SELECT subject_key, merged_into FROM knowledge_subjects WHERE "
+        + tenantClause, (*tenantParams,),
+    )
+    mergeMap = {str(r["subject_key"]): str(r["merged_into"] or "")
+                for r in subjectRows}
+
+    def _root(key: str) -> str:
+        current = key
+        seen = set()
+        while mergeMap.get(current) and current not in seen:
+            seen.add(current)
+            current = mergeMap[current]
+        return current
+
+    cases = 0
+    correct = 0
+    for row in rows:
+        expected = _root(str(row["subject_key"]))
+        actual = store.subjectKeyBySourceRef(
+            str(row["agent_id"]), str(row["source_scope"]),
+            str(row["source_id"]), tenantId=str(tenantId or "default"))
+        cases += 1
+        if actual == expected:
+            correct += 1
+    return {
+        "cqId": "CQ-30",
+        "caseCount": cases,
+        "exactRecall": round(correct / cases, 4),
+        "accuracy": round(correct / cases, 4),
+        "accuracyState": "measured",
+        "accuracyBasis": "source_ids_vs_independent_resolution",
+    }
+
+
+def _cq31Report(
+    store: Any, agentId: str = "default", tenantId: str = "default"
+) -> Dict[str, Any]:
+    """CQ-31：身份评审队列行与独立语义不变量对拍（pending/merged/kept）。"""
+    tenant = str(tenantId or "default")
+    rows = store.queryReadOnly(
+        "SELECT * FROM knowledge_identity_reviews"
+        " WHERE tenant_id = ? AND agent_id = ? ORDER BY review_id",
+        (tenant, agentId),
+    )
+    if not rows:
+        return {
+            "cqId": "CQ-31", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+            "accuracyBasis": "identity_review_state_invariants",
+        }
+    subjectRows = store.queryReadOnly(
+        "SELECT subject_key, status, merged_into FROM knowledge_subjects"
+        " WHERE tenant_id = ? AND agent_id = ?", (tenant, agentId),
+    )
+    subjects = {str(r["subject_key"]): {
+        "status": str(r["status"] or ""),
+        "merged_into": str(r["merged_into"] or ""),
+    } for r in subjectRows}
+
+    cases = 0
+    correct = 0
+    for row in rows:
+        left = str(row["left_subject_key"])
+        right = str(row["right_subject_key"])
+        status = str(row["status"] or "")
+        decision = str(row["decision"] or "")
+        leftRow = subjects.get(left) or {}
+        rightRow = subjects.get(right) or {}
+        ok = False
+        if status == "pending":
+            ok = (
+                left != right
+                and leftRow.get("status") != "merged" and not leftRow.get("merged_into")
+                and rightRow.get("status") != "merged" and not rightRow.get("merged_into")
+                and bool(leftRow) and bool(rightRow)
+            )
+        elif status == "resolved":
+            audited = bool(row.get("decided_by")) and bool(row.get("decided_at"))
+            if decision == "merged":
+                ok = (
+                    audited and bool(str(row.get("reason") or "").strip())
+                    and leftRow.get("status") == "merged"
+                    and leftRow.get("merged_into") == right
+                    and rightRow.get("status") != "merged" and not rightRow.get("merged_into")
+                )
+            elif decision == "kept":
+                ok = (
+                    audited
+                    and leftRow.get("status") != "merged" and not leftRow.get("merged_into")
+                    and rightRow.get("status") != "merged" and not rightRow.get("merged_into")
+                    and bool(leftRow) and bool(rightRow)
+                )
+        cases += 1
+        if ok:
+            correct += 1
+    return {
+        "cqId": "CQ-31",
+        "caseCount": cases,
+        "exactRecall": round(correct / cases, 4),
+        "accuracy": round(correct / cases, 4),
+        "accuracyState": "measured",
+        "accuracyBasis": "identity_review_state_invariants",
+    }
+
+
+def _normConfidence(value: Any) -> Any:
+    if value is None or str(value).strip() == "":
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return str(value)
+
+
+def _cq32Report(
+    store: Any, agentId: str = "default", tenantId: str = "default"
+) -> Dict[str, Any]:
+    """CQ-32：SPARQL opt-in 元数据查询结果 vs 独立 SQL 事实字段。"""
+    import re as _re
+
+    from neurova.knowledge.ontology.sparql_query import runSparqlQuery
+
+    tenant = str(tenantId or "default")
+    currentClause, currentParams = KnowledgeFactStore.currentFactWhere("f")
+    tenantClause, tenantParams = tenant_sql_where(tenant, alias="f")
+    rows = store.queryReadOnly(
+        "SELECT f.fact_id, f.predicate_term_id, f.confidence, f.valid_until"
+        " FROM knowledge_facts f WHERE f.agent_id = ? AND " + currentClause +
+        " AND f.record_kind = 'triple' AND " + tenantClause +
+        " ORDER BY f.predicate_term_id, f.fact_id",
+        (agentId, *currentParams, *tenantParams),
+    )
+    grouped: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    for row in rows:
+        predicate = str(row.get("predicate_term_id") or "")
+        if _re.match(r"^[A-Za-z_][A-Za-z0-9_.-]*$", predicate):
+            grouped[predicate].append(row)
+    if not grouped:
+        return {
+            "cqId": "CQ-32", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+            "accuracyBasis": "sparql_metadata_vs_sql_projection",
+        }
+    cases = 0
+    correct = 0
+    for predicate, factRows in sorted(grouped.items())[:10]:
+        expected = {
+            str(row["fact_id"]): (
+                _normConfidence(row.get("confidence")),
+                str(row.get("valid_until") or ""),
+            )
+            for row in factRows
+        }
+        query = (
+            "PREFIX kbg: <https://neurova.local/knowledge/>\n"
+            "PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>\n"
+            "SELECT ?fact ?conf ?until WHERE {\n"
+            "  ?f rdf:type rdf:Statement ; rdf:predicate kbg:%s ; kbg:factId ?fact .\n"
+            "  OPTIONAL { ?f kbg:confidence ?conf }\n"
+            "  OPTIONAL { ?f kbg:validUntil ?until }\n"
+            "}" % predicate
+        )
+        try:
+            result = runSparqlQuery(
+                store, query, agentId=agentId, tenantId=tenant,
+                includeMetadata=True)
+            actual = {
+                str(row.get("fact") or ""): (
+                    _normConfidence(row.get("conf")),
+                    str(row.get("until") or ""),
+                )
+                for row in (result.get("rows") or [])
+            }
+        except Exception:  # noqa: BLE001 - 查询失败按该谓词全错计
+            actual = {}
+        for factId in sorted(set(expected) | set(actual)):
+            cases += 1
+            if expected.get(factId) == actual.get(factId):
+                correct += 1
+    return {
+        "cqId": "CQ-32",
+        "caseCount": cases,
+        "exactRecall": round(correct / cases, 4),
+        "accuracy": round(correct / cases, 4),
+        "accuracyState": "measured",
+        "accuracyBasis": "sparql_metadata_vs_sql_projection",
+    }
+
+
+def _shapeExpectedPass(kind: str, constraint: Dict[str, Any], value: str) -> bool:
+    import datetime as _dt
+    import re as _re
+    from decimal import Decimal, InvalidOperation
+    from urllib.parse import urlparse
+
+    if kind == "in":
+        return value in [str(v) for v in (constraint.get("values") or [])]
+    if kind == "pattern":
+        pattern = str(constraint.get("pattern") or "")
+        return True if not pattern else _re.match(pattern, value) is not None
+    if kind == "datatype":
+        datatype = str(constraint.get("datatype") or "")
+        if datatype == "text":
+            return True
+        if datatype == "number":
+            try:
+                return Decimal(value.strip()).is_finite()
+            except (InvalidOperation, ValueError):
+                return False
+        if datatype == "boolean":
+            return value.strip().lower() in ("true", "false")
+        if datatype == "date":
+            try:
+                _dt.date.fromisoformat(value.strip())
+                return True
+            except ValueError:
+                return False
+        if datatype == "url":
+            parsed = urlparse(value.strip())
+            return parsed.scheme in ("http", "https") and bool(parsed.netloc)
+    return False
+
+
+def _cq33Report(
+    store: Any, agentId: str = "default", tenantId: str = "default"
+) -> Dict[str, Any]:
+    """CQ-33：形状 native 求值、pyshacl 判定、SHACL 导出结构三方独立对拍。"""
+    from types import SimpleNamespace
+
+    from neurova.knowledge.ontology.export.shacl import exportShaclShapes
+    from neurova.knowledge.ontology.shapes import ShapeRegistry
+    from neurova.knowledge.ontology.term_registry import OntologyTermRegistry
+
+    tenant = str(tenantId or "default")
+    shapes = ShapeRegistry(store).list(tenantId=tenant, enabledOnly=True)
+    if not shapes:
+        return {
+            "cqId": "CQ-33", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+            "accuracyBasis": "shape_native_pyshacl_export_parity",
+        }
+    try:
+        import pyshacl
+        import rdflib
+    except ImportError:
+        return {
+            "cqId": "CQ-33", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+            "accuracyBasis": "shape_native_pyshacl_export_parity",
+        }
+    from neurova.knowledge.ontology.turtle import NAMESPACE as KB_NS
+
+    SH = "http://www.w3.org/ns/shacl#"
+    shapesGraph = rdflib.Graph().parse(
+        data=exportShaclShapes(store, tenant), format="turtle")
+    registry = OntologyTermRegistry(store)
+    shapeRegistry = ShapeRegistry(store)
+    targetCounts: Dict[str, int] = {}
+    for shape in shapes:
+        target = str(shape.get("target_term_id") or "")
+        targetCounts[target] = targetCounts.get(target, 0) + 1
+    cases = 0
+    correct = 0
+    for shape in shapes:
+        shapeId = str(shape.get("shape_id") or "")
+        nodeIri = rdflib.URIRef(KB_NS + "shape_" + shapeId)
+        kind = str(shape.get("constraint_kind") or "")
+        targetKind = str(shape.get("target_kind") or "")
+        target = str(shape.get("target_term_id") or "")
+        constraint = shape.get("constraint") or {}
+        exportOk = (nodeIri, rdflib.RDF.type,
+                    rdflib.URIRef(SH + "NodeShape")) in shapesGraph
+        if exportOk and targetKind == "relation":
+            if kind in ("in", "pattern", "datatype"):
+                exportOk = shapesGraph.value(
+                    nodeIri, rdflib.URIRef(SH + "targetObjectsOf")
+                ) == rdflib.URIRef(KB_NS + target)
+            elif kind in ("minCount", "maxCount"):
+                exportOk = shapesGraph.value(
+                    nodeIri, rdflib.URIRef(SH + "targetSubjectsOf")
+                ) == rdflib.URIRef(KB_NS + target)
+                prop = shapesGraph.value(nodeIri, rdflib.URIRef(SH + "property"))
+                exportOk = exportOk and prop is not None and (
+                    shapesGraph.value(prop, rdflib.URIRef(SH + kind)) is not None)
+            elif kind == "class":
+                exportOk = shapesGraph.value(
+                    nodeIri, rdflib.URIRef(SH + "targetSubjectsOf")
+                ) == rdflib.URIRef(KB_NS + target) and shapesGraph.value(
+                    nodeIri, rdflib.URIRef(SH + "class")) is not None
+        elif exportOk and targetKind == "concept":
+            exportOk = shapesGraph.value(
+                nodeIri, rdflib.URIRef(SH + "targetClass")
+            ) == rdflib.URIRef(KB_NS + target)
+        cases += 1
+        if exportOk:
+            correct += 1
+        if targetKind != "relation" or kind not in ("in", "pattern", "datatype"):
+            continue
+        if targetCounts.get(target, 0) != 1:
+            continue
+        if kind == "in":
+            allowed = [str(v) for v in (constraint.get("values") or [])]
+            values = allowed[:2] + ["__invalid__"]
+        elif kind == "pattern":
+            values = ["DEV-123", "xDEV-123", "abc", ""]
+        else:
+            values = ["12.50", "not-a-number", "0", "true"]
+        for value in values:
+            expectedPass = _shapeExpectedPass(kind, constraint, value)
+            nsReq = SimpleNamespace(
+                tenantId=tenant, agentId=agentId,
+                predicateTermId=target, objectTerm=value,
+            )
+            findings = shapeRegistry.evaluateForRequest(nsReq, "", registry)
+            nativeViolation = any(
+                f.get("rule") == "shape:" + shapeId for f in findings)
+            escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+            dataTtl = (
+                "@prefix kbg: <https://neurova.local/knowledge/> .\n"
+                'kbg:subj_x kbg:%s "%s"@zh .\n' % (target, escaped))
+            try:
+                dataGraph = rdflib.Graph().parse(data=dataTtl, format="turtle")
+                conforms, _r, _t = pyshacl.validate(
+                    data_graph=dataGraph, shacl_graph=shapesGraph,
+                    inference="none")
+                pyshaclViolation = not conforms
+                ok = (nativeViolation == pyshaclViolation
+                      and pyshaclViolation == (not expectedPass))
+            except Exception:  # noqa: BLE001 - 单样本失败计错
+                ok = False
+            cases += 1
+            if ok:
+                correct += 1
+    if not cases:
+        return {
+            "cqId": "CQ-33", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+            "accuracyBasis": "shape_native_pyshacl_export_parity",
+        }
+    return {
+        "cqId": "CQ-33",
+        "caseCount": cases,
+        "exactRecall": round(correct / cases, 4),
+        "accuracy": round(correct / cases, 4),
+        "accuracyState": "measured",
+        "accuracyBasis": "shape_native_pyshacl_export_parity",
+    }
+
+
+def _cq34Report(
+    store: Any, agentId: str = "default", tenantId: str = "default"
+) -> Dict[str, Any]:
+    """CQ-34：OWL 导出公理 vs 独立术语表推导；导入摘要 vs 独立三元组计数。"""
+    import re as _re
+
+    from neurova.knowledge.ontology.export.owl import exportOwlAxioms
+    from neurova.knowledge.ontology.rdf_import import (
+        importRdfXml, summarizeRdfImport,
+    )
+
+    tenant = str(tenantId or "default")
+    termRows = store.queryReadOnly(
+        "SELECT * FROM ontology_terms WHERE tenant_id = ? ORDER BY term_id", (tenant,))
+    cases = 0
+    correct = 0
+
+    def _jsonList(value: Any) -> List[str]:
+        try:
+            data = json.loads(str(value or "[]"))
+            return [str(v) for v in data] if isinstance(data, list) else []
+        except (TypeError, ValueError):
+            return []
+
+    def _local(token: str) -> str:
+        return token.split(":", 1)[-1] if ":" in token else token
+
+    if termRows:
+        terms = {str(r["term_id"]): r for r in termRows}
+        kinds = {tid: str(r["kind"] or "") for tid, r in terms.items()}
+        parents = {tid: str(r["parent_term_id"] or "") for tid, r in terms.items()}
+        ownDomain = {tid: _jsonList(r.get("domain_terms")) for tid, r in terms.items()}
+        ownRange = {tid: _jsonList(r.get("range_terms")) for tid, r in terms.items()}
+        rangeKinds = {tid: _jsonList(r.get("range_kinds")) for tid, r in terms.items()}
+        kindMembers: Dict[str, List[str]] = defaultdict(list)
+        for tid, kind in kinds.items():
+            kindMembers[kind].append(tid)
+
+        def _effDomain(tid: str, seen: Optional[Set[str]] = None) -> Set[str]:
+            seen = set(seen or ())
+            if tid in seen or tid not in terms:
+                return set()
+            seen.add(tid)
+            out = set(ownDomain.get(tid) or [])
+            parent = parents.get(tid) or ""
+            if parent:
+                out |= _effDomain(parent, seen)
+            return out
+
+        def _effRange(tid: str, seen: Optional[Set[str]] = None) -> Set[str]:
+            seen = set(seen or ())
+            if tid in seen or tid not in terms:
+                return set()
+            seen.add(tid)
+            out = set(ownRange.get(tid) or [])
+            for kind in rangeKinds.get(tid) or []:
+                out |= set(kindMembers.get(kind) or [])
+            parent = parents.get(tid) or ""
+            if parent:
+                out |= _effRange(parent, seen)
+            return out
+
+        expectedDisjoint = set()
+        for tid, row in terms.items():
+            if kinds.get(tid) != "concept":
+                continue
+            for other in _jsonList(row.get("disjoint_with")):
+                if other in terms and kinds.get(other) == "concept" and other != tid:
+                    expectedDisjoint.add(tuple(sorted((tid, other))))
+        expectedDomain = set()
+        expectedRange = set()
+        multiDomain = set()
+        multiRange = set()
+        for tid, kind in kinds.items():
+            if kind not in ("relation", "property"):
+                continue
+            domains = _effDomain(tid)
+            if len(domains) == 1:
+                dom = next(iter(domains))
+                if kinds.get(dom) == "concept":
+                    expectedDomain.add((tid, dom))
+            elif len(domains) > 1:
+                multiDomain.add(tid)
+            if kind == "relation":
+                ranges = _effRange(tid)
+                if len(ranges) == 1:
+                    rng = next(iter(ranges))
+                    if kinds.get(rng) == "concept":
+                        expectedRange.add((tid, rng))
+                elif len(ranges) > 1:
+                    multiRange.add(tid)
+        exported = exportOwlAxioms(store, tenantId=tenant)
+        actualDisjoint = set()
+        actualDomain = set()
+        actualRange = set()
+        for line in exported.splitlines():
+            line = line.strip()
+            match = _re.match(r"^(\S+)\s+owl:disjointWith\s+(\S+)\s+\.$", line)
+            if match:
+                actualDisjoint.add(tuple(sorted((_local(match.group(1)),
+                                                 _local(match.group(2))))))
+                continue
+            match = _re.match(r"^(\S+)\s+rdfs:domain\s+(\S+)\s+\.$", line)
+            if match:
+                actualDomain.add((_local(match.group(1)), _local(match.group(2))))
+                continue
+            match = _re.match(r"^(\S+)\s+rdfs:range\s+(\S+)\s+\.$", line)
+            if match:
+                actualRange.add((_local(match.group(1)), _local(match.group(2))))
+        for labelExpected, labelActual in ((expectedDisjoint, actualDisjoint),
+                                            (expectedDomain, actualDomain),
+                                            (expectedRange, actualRange)):
+            for item in sorted(set(labelExpected) | set(labelActual)):
+                cases += 1
+                if item in labelExpected and item in labelActual:
+                    correct += 1
+        for tid in sorted(multiDomain):
+            cases += 1
+            if not any(subject == tid for subject, _obj in actualDomain):
+                correct += 1
+        for tid in sorted(multiRange):
+            cases += 1
+            if not any(subject == tid for subject, _obj in actualRange):
+                correct += 1
+
+    artifactRows = store.queryReadOnly(
+        "SELECT artifact_sha256, content FROM ontology_artifacts"
+        " WHERE tenant_id = ? AND kind = 'rdf_import'"
+        " ORDER BY registered_at DESC, artifact_sha256 LIMIT 5", (tenant,))
+    owlNs = "http://www.w3.org/2002/07/owl#"
+    shNs = "http://www.w3.org/ns/shacl#"
+    rdfType = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
+    rdfsSubClass = "http://www.w3.org/2000/01/rdf-schema#subClassOf"
+    for artifact in artifactRows:
+        cases += 1
+        try:
+            result = importRdfXml(bytes(artifact.get("content") or b""))
+            summary = summarizeRdfImport(result)
+            triples = result.triples
+            expectedOwl = {
+                "class_count": sum(1 for t in triples if t["predicate"] == rdfType
+                                   and t["object"] == owlNs + "Class"),
+                "object_property_count": sum(1 for t in triples if t["predicate"] == rdfType
+                                             and t["object"] == owlNs + "ObjectProperty"),
+                "datatype_property_count": sum(1 for t in triples if t["predicate"] == rdfType
+                                               and t["object"] == owlNs + "DatatypeProperty"),
+                "sub_class_of": sum(1 for t in triples if t["predicate"] == rdfsSubClass),
+                "sub_property_of": sum(
+                    1 for t in triples if t["predicate"] ==
+                    "http://www.w3.org/2000/01/rdf-schema#subPropertyOf"),
+                "disjoint_with": sum(1 for t in triples if t["predicate"] ==
+                                     owlNs + "disjointWith"),
+                "inverse_of": sum(1 for t in triples if t["predicate"] ==
+                                  owlNs + "inverseOf"),
+                "restriction_count": sum(1 for t in triples if t["predicate"] == rdfType
+                                         and t["object"] == owlNs + "Restriction"),
+            }
+            expectedShacl = {
+                "node_shape_count": sum(1 for t in triples if t["predicate"] == rdfType
+                                        and t["object"] == shNs + "NodeShape"),
+                "property_shape_count": sum(1 for t in triples if t["predicate"] == rdfType
+                                            and t["object"] == shNs + "PropertyShape"),
+                "target_class": sum(1 for t in triples if t["predicate"] == shNs + "targetClass"),
+                "target_objects_of": sum(1 for t in triples if t["predicate"] ==
+                                         shNs + "targetObjectsOf"),
+                "target_subjects_of": sum(1 for t in triples if t["predicate"] ==
+                                          shNs + "targetSubjectsOf"),
+            }
+            unsupported = sum(
+                1 for t in triples
+                if t["predicate"].startswith(owlNs) or t["predicate"].startswith(shNs))
+            ok = (
+                summary.get("inert") is True
+                and summary.get("triple_count") == len(triples)
+                and summary.get("owl") == expectedOwl
+                and summary.get("shacl") == expectedShacl
+                and summary.get("unsupported_total") == unsupported
+            )
+            if ok:
+                correct += 1
+        except Exception:  # noqa: BLE001 - 单工件失败计错
+            pass
+
+    if not cases:
+        return {
+            "cqId": "CQ-34", "caseCount": 0, "exactRecall": None,
+            "accuracy": None, "accuracyState": "unevidenced",
+            "accuracyBasis": "owl_axioms_vs_terms_and_preview_vs_triples",
+        }
+    return {
+        "cqId": "CQ-34",
+        "caseCount": cases,
+        "exactRecall": round(correct / cases, 4),
+        "accuracy": round(correct / cases, 4),
+        "accuracyState": "measured",
+        "accuracyBasis": "owl_axioms_vs_terms_and_preview_vs_triples",
+    }
+
+
 def evaluateCqAccuracy(
     store: Any,
     engine: Any,
@@ -1967,6 +2533,11 @@ def evaluateCqAccuracy(
         ("CQ-14", lambda: _cq14Report(store, agentId, tenantId)),
         ("CQ-04", lambda: _cq04Report(store, tenantId)),
         ("CQ-21", lambda: _cq21Report(store, agentId, tenantId)),
+        ("CQ-30", lambda: _cq30Report(store, agentId, tenantId)),
+        ("CQ-31", lambda: _cq31Report(store, agentId, tenantId)),
+        ("CQ-32", lambda: _cq32Report(store, agentId, tenantId)),
+        ("CQ-33", lambda: _cq33Report(store, agentId, tenantId)),
+        ("CQ-34", lambda: _cq34Report(store, agentId, tenantId)),
     )
     for cqId, build in builders:
         if _want(cqId):

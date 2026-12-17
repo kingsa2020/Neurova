@@ -55,6 +55,7 @@ def testSimulatedDomainAutoOraclesMeasureAllFiveCqs(tmp_path):
 
 def testSimulatedProductionRowsMeasureCq01And10(tmp_path):
     from neurova.benchmark.cq_simulated_domain import simulatedProductionRows
+    from neurova.knowledge.ontology.cq_matrix import CQ_TRACE_ROWS
 
     store = KnowledgeFactStore(str(tmp_path / "rows.db"))
     context = buildSimulatedDomain(store)
@@ -63,7 +64,7 @@ def testSimulatedProductionRowsMeasureCq01And10(tmp_path):
 
     byId = {row["cqId"]: row for row in report["rows"]}
     assert report["simulated"] is True
-    assert len(byId) == 25
+    assert len(byId) == len(CQ_TRACE_ROWS)
     for cqId in ("CQ-01", "CQ-02", "CQ-03", "CQ-05", "CQ-10"):
         assert byId[cqId]["accuracyState"] == "measured", cqId
         assert byId[cqId]["accuracy"] == 1.0, cqId

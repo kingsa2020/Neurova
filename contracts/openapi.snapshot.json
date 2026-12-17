@@ -7562,6 +7562,30 @@
           "title": "IdentityReviewResolveRequest",
           "type": "object"
         },
+        "IdentityReviewScanRequest": {
+          "description": "存量身份扫描（OC-2）：默认 dry_run 只报告；显式 false 才入队。",
+          "properties": {
+            "agent_id": {
+              "default": "default",
+              "title": "Agent Id",
+              "type": "string"
+            },
+            "dry_run": {
+              "default": true,
+              "title": "Dry Run",
+              "type": "boolean"
+            },
+            "limit": {
+              "default": 100,
+              "maximum": 200.0,
+              "minimum": 1.0,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          "title": "IdentityReviewScanRequest",
+          "type": "object"
+        },
         "ImageGenerationRequest": {
           "description": "图像生成请求（B2-a：真实协议矩阵 + 按提供商凭据）",
           "properties": {
@@ -50627,6 +50651,50 @@
             }
           ],
           "summary": "List Identity Reviews",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
+      "/api/v1/knowledge/identity-reviews/scan": {
+        "post": {
+          "description": "存量主体身份扫描（OC-2，管理员）：灰区对入队，auto 对只报告不自动合并。",
+          "operationId": "scan_identity_reviews_identity_reviews_scan_post",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityReviewScanRequest"
+                }
+              }
+            }
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Scan Identity Reviews",
           "tags": [
             "Knowledge API"
           ]

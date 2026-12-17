@@ -1261,6 +1261,81 @@ class KnowledgeFactStore(UsageLedgerMixin):
                 raise LookupError("评审项读回失败: %s" % reviewId)
             return updated
 
+    def scanIdentityReviewCandidates(
+        self, agentId: str, tenantId: str = "default", *,
+        dryRun: bool = True, limit: int = 100, maxSubjects: int = 2000,
+    ) -> Dict[str, Any]:
+        """存量主体身份评审扫描（OC-2）：灰区对入队，auto 对仅报告不合并。
+
+        默认 dryRun=True 只报告；写入走 enqueueIdentityReview（pending 幂等、
+        kept 不重提）。扫描排除有 external_key / 源坐标的主体（与 admission 同口径）。
+        """
+        from neurova.knowledge.identity.subject_resolver import SubjectResolver
+
+        tenant = str(tenantId or "default")
+        try:
+            cap = max(1, min(int(limit), 200))
+        except (TypeError, ValueError):
+            cap = 100
+        subjects = self.listSubjects(
+            str(agentId or ""), tenantId=tenant, excludeKeyed=True)
+        totalSubjects = len(subjects)
+        truncatedSubjects = totalSubjects > int(maxSubjects)
+        subjects = subjects[:int(maxSubjects)]
+        scan = SubjectResolver().scanCandidates(subjects)
+        reviewCandidates = scan.get("review") or []
+        autoCandidates = scan.get("auto") or []
+        labels = {str(row.get("subject_key") or ""): str(row.get("canonical_label") or "")
+                  for row in subjects}
+        created = 0
+        skipped = 0
+        items: List[Dict[str, Any]] = []
+        for candidate in reviewCandidates[:cap]:
+            left = str(candidate["left"])
+            right = str(candidate["right"])
+            reviewId = ""
+            if not dryRun:
+                with self._lock:
+                    tc, tp = tenant_sql_where(tenant, alias="r")
+                    existing = self._conn.execute(
+                        "SELECT review_id FROM knowledge_identity_reviews r"
+                        " WHERE r.tenant_id = ? AND r.agent_id = ? AND r.status = 'pending' AND"
+                        " ((r.left_subject_key = ? AND r.right_subject_key = ?)"
+                        "  OR (r.left_subject_key = ? AND r.right_subject_key = ?))",
+                        (tenant, str(agentId or ""), left, right, right, left),
+                    ).fetchone()
+                if existing is not None:
+                    skipped += 1
+                    reviewId = str(existing["review_id"])
+                else:
+                    reviewId = self.enqueueIdentityReview(
+                        str(agentId or ""), left, right, float(candidate["score"]),
+                        tenantId=tenant, origin="scan") or ""
+                    if reviewId:
+                        created += 1
+                    else:
+                        skipped += 1
+            items.append({
+                "left_subject_key": left,
+                "right_subject_key": right,
+                "left_label": labels.get(left, left),
+                "right_label": labels.get(right, right),
+                "similarity": float(candidate["score"]),
+                "review_id": reviewId,
+            })
+        return {
+            "dry_run": bool(dryRun),
+            "subjects_scanned": len(subjects),
+            "subjects_total": totalSubjects,
+            "subjects_truncated": truncatedSubjects,
+            "candidate_pairs": len(reviewCandidates),
+            "auto_candidates": len(autoCandidates),
+            "created": created,
+            "skipped": skipped,
+            "items": items,
+            "auto_sample": autoCandidates[:20],
+        }
+
     def subjectKeyByExternalKey(
         self, agentId: str, externalKey: str, tenantId: str = "default"
     ) -> Optional[str]:

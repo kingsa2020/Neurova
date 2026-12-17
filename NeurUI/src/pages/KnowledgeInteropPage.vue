@@ -73,6 +73,86 @@
       </div>
     </GlassPanel>
 
+    <!-- OC-5：RDF/XML 导入只读预览（inert 姿态，不执行公理） -->
+    <GlassPanel class="panel" data-testid="rdf-preview-panel">
+      <div class="panel-head">
+        <span class="panel-title" data-testid="rdf-preview-title">{{ t('ontology.rdfPreviewTitle') }}</span>
+        <span class="admin-note">{{ t('ontology.exportAdminOnly') }}</span>
+      </div>
+      <p class="honest-note">{{ t('ontology.rdfPreviewInertNote') }}</p>
+      <div class="rdf-upload-row">
+        <input
+          type="file"
+          accept=".rdf,.xml,application/rdf+xml"
+          data-testid="rdf-preview-file"
+          @change="onRdfFileChange"
+        />
+        <GlassButton
+          size="sm"
+          :loading="rdfUploading"
+          :disabled="!isAdmin || !rdfFile"
+          data-testid="rdf-preview-upload"
+          @click="uploadAndPreview"
+        >{{ t('ontology.rdfPreviewUpload') }}</GlassButton>
+      </div>
+      <div class="iri-bar">
+        <a-input
+          v-model:value="rdfSha"
+          size="sm"
+          class="iri-input mono"
+          :placeholder="t('ontology.rdfPreviewShaPh')"
+          data-testid="rdf-preview-sha"
+          @press-enter="lookupPreview()"
+        />
+        <GlassButton
+          size="sm"
+          :loading="rdfPreviewing"
+          :disabled="!isAdmin || !rdfSha.trim()"
+          data-testid="rdf-preview-lookup"
+          @click="lookupPreview()"
+        >{{ t('ontology.rdfPreviewLookup') }}</GlassButton>
+      </div>
+      <div v-if="rdfPreviewError" class="rdf-preview-error" data-testid="rdf-preview-error">{{ rdfPreviewError }}</div>
+      <div v-if="rdfPreview" class="rdf-preview-result" data-testid="rdf-preview-result">
+        <div class="detail-row">
+          <span class="k">inert</span>
+          <span class="v mono" data-testid="rdf-preview-inert">
+            {{ rdfPreview.inert ? t('ontology.rdfPreviewInertTrue') : t('ontology.rdfPreviewInertFalse') }}
+          </span>
+        </div>
+        <div class="detail-row">
+          <span class="k">{{ t('ontology.rdfPreviewTriples') }}</span>
+          <span class="v mono" data-testid="rdf-preview-triples">{{ rdfPreview.triple_count }}</span>
+        </div>
+        <div class="detail-row">
+          <span class="k">OWL</span>
+          <span class="v mono" data-testid="rdf-preview-owl">{{ owlSummary }}</span>
+        </div>
+        <div class="detail-row">
+          <span class="k">SHACL</span>
+          <span class="v mono" data-testid="rdf-preview-shacl">{{ shaclSummary }}</span>
+        </div>
+        <div class="detail-row">
+          <span class="k">{{ t('ontology.rdfPreviewUnsupported') }}</span>
+          <span class="v mono" data-testid="rdf-preview-unsupported-total">{{ rdfPreview.unsupported_total }}</span>
+        </div>
+        <ul v-if="rdfPreview.unsupported.length" class="rdf-preview-list" data-testid="rdf-preview-unsupported-list">
+          <li v-for="(line, index) in rdfPreview.unsupported" :key="index" class="mono">{{ line }}</li>
+        </ul>
+        <div class="detail-row">
+          <span class="k">{{ t('ontology.rdfPreviewPredicates') }}</span>
+          <span class="v mono" data-testid="rdf-preview-predicates">{{ predicateSummary }}</span>
+        </div>
+        <div class="detail-row">
+          <span class="k">{{ t('ontology.rdfPreviewNamespaces') }}</span>
+          <span class="v mono" data-testid="rdf-preview-namespaces">{{ namespaceSummary }}</span>
+        </div>
+        <p v-if="rdfPreviewTruncated" class="honest-note" data-testid="rdf-preview-truncated">
+          {{ t('ontology.rdfPreviewTruncated') }}
+        </p>
+      </div>
+    </GlassPanel>
+
     <!-- 稳定 IRI 解析（B12）：kbg:/外部 IRI → 术语行；失败显式报错 -->
     <GlassPanel class="panel">
       <div class="panel-head">
@@ -143,9 +223,11 @@ import {
   exportOntologyTtl,
   exportOssieYaml,
   importOssieYaml,
+  uploadOntologyRdfXml,
+  previewOntologyRdfImport,
   resolveOntologyIri,
 } from '@/api/modules/ontology'
-import type { IriResolution, OssieImportResult } from '@/types/ontology'
+import type { IriResolution, OssieImportResult, RdfImportPreview } from '@/types/ontology'
 import { jsonOrDash } from '@/utils/ontologyFormat'
 
 const authStore = useAuthStore()
@@ -185,6 +267,93 @@ const ossieDocument = ref('')
 const ossieDryRun = ref(true)
 const ossieImporting = ref(false)
 const ossieResult = ref<OssieImportResult | null>(null)
+
+// OC-5：RDF/XML inert 导入预览（上传留档后读摘要；或直接按 sha 查询）
+const rdfFile = ref<File | null>(null)
+const rdfSha = ref('')
+const rdfUploading = ref(false)
+const rdfPreviewing = ref(false)
+const rdfPreview = ref<RdfImportPreview | null>(null)
+const rdfPreviewError = ref('')
+
+const rdfPreviewTruncated = computed(() => Boolean(
+  rdfPreview.value?.unsupported_truncated
+  || rdfPreview.value?.predicates_truncated
+  || rdfPreview.value?.namespaces_truncated
+))
+
+function summarizeCounts(counts: Record<string, number> | undefined) {
+  const entries = Object.entries(counts ?? {}).filter(([, value]) => Number(value) > 0)
+  return entries.length ? entries.map(([key, value]) => `${key}=${value}`).join(', ') : '-'
+}
+
+const owlSummary = computed(() => summarizeCounts(rdfPreview.value?.owl))
+const shaclSummary = computed(() => summarizeCounts(rdfPreview.value?.shacl))
+const predicateSummary = computed(() => {
+  const rows = rdfPreview.value?.predicates ?? []
+  return rows.length ? rows.slice(0, 5).map((row) => `${row.iri}×${row.count}`).join('; ') : '-'
+})
+const namespaceSummary = computed(() => {
+  const rows = rdfPreview.value?.namespaces ?? []
+  return rows.length ? rows.slice(0, 5).map((row) => `${row.namespace}×${row.count}`).join('; ') : '-'
+})
+
+function onRdfFileChange(event: Event) {
+  const target = event.target as HTMLInputElement | null
+  rdfFile.value = target?.files?.[0] ?? null
+}
+
+async function readFileText(file: File): Promise<string> {
+  if (typeof file.text === 'function') return file.text()
+  return await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result ?? ''))
+    reader.onerror = () => reject(reader.error ?? new Error('file read failed'))
+    reader.readAsText(file)
+  })
+}
+
+async function lookupPreview(shaOverride?: string) {
+  const sha = String(shaOverride ?? rdfSha.value).trim()
+  if (!sha) return
+  rdfPreviewing.value = true
+  rdfPreviewError.value = ''
+  rdfPreview.value = null
+  try {
+    const res: any = await previewOntologyRdfImport(sha)
+    rdfPreview.value = res?.data ?? null
+    rdfSha.value = sha
+  } catch (e: any) {
+    const detail = e?.response?.data?.detail
+    rdfPreviewError.value = typeof detail === 'string' && detail
+      ? detail : t('ontology.rdfPreviewError')
+  } finally {
+    rdfPreviewing.value = false
+  }
+}
+
+async function uploadAndPreview() {
+  const file = rdfFile.value
+  if (!file) return
+  rdfUploading.value = true
+  rdfPreviewError.value = ''
+  try {
+    const xml = await readFileText(file)
+    const res: any = await uploadOntologyRdfXml(xml)
+    const sha = String(res?.data?.artifact_sha256 || res?.data?.sha256 || '')
+    if (!sha) {
+      rdfPreviewError.value = t('ontology.rdfPreviewError')
+      return
+    }
+    await lookupPreview(sha)
+  } catch (e: any) {
+    const detail = e?.response?.data?.detail
+    rdfPreviewError.value = typeof detail === 'string' && detail
+      ? detail : t('ontology.rdfPreviewError')
+  } finally {
+    rdfUploading.value = false
+  }
+}
 
 async function doOssieImport() {
   const document = ossieDocument.value.trim()
@@ -389,5 +558,26 @@ const isAdmin = computed(() => {
 }
 .ossie-finding {
   word-break: break-all;
+}
+.rdf-upload-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0;
+}
+.rdf-preview-error,
+.inline-error {
+  margin: 6px 0;
+  color: var(--nr-error, #ef4444);
+  font-size: 12px;
+}
+.rdf-preview-result {
+  margin-top: 10px;
+}
+.rdf-preview-list {
+  margin: 4px 0 8px;
+  padding-left: 18px;
+  font-size: 12px;
 }
 </style>

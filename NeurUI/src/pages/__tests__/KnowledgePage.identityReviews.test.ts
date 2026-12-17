@@ -45,6 +45,10 @@ const api = vi.hoisted(() => ({
   getOntologyBlockingStats: vi.fn().mockResolvedValue({ data: null }),
   listIdentityReviews: vi.fn().mockResolvedValue({ data: { items: [], total: 0 } }),
   resolveIdentityReview: vi.fn().mockResolvedValue({ code: 0, message: 'ok' }),
+  scanIdentityReviews: vi.fn().mockResolvedValue({ code: 0, data: { candidate_pairs: 2, created: 1 } }),
+  listSubjectSourceIds: vi.fn().mockResolvedValue({ data: { items: [], total: 0 } }),
+  addSubjectSourceIds: vi.fn(),
+  removeSubjectSourceId: vi.fn(),
   listKnowledgeCategories: vi.fn().mockResolvedValue({ data: [] }),
   listCopyRequests: vi.fn().mockResolvedValue({ data: [] }),
 }))
@@ -155,5 +159,16 @@ describe('KnowledgePage 身份待审队列（OC-2）', () => {
     expect(api.resolveIdentityReview).toHaveBeenCalledWith('idr_abc123', {
       decision: 'kept', reason: '',
     })
+  })
+
+  it('扫描存量按钮：调用 scanIdentityReviews（dry_run=false）并刷新队列', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+    await wrapper.find('[data-testid="identity-review-scan"]').trigger('click')
+    await flushPromises()
+    expect(api.scanIdentityReviews).toHaveBeenCalledWith({
+      agent_id: 'default', dry_run: false, limit: 100,
+    })
+    expect(api.listIdentityReviews.mock.calls.length).toBeGreaterThanOrEqual(2)
   })
 })

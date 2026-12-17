@@ -406,7 +406,7 @@ SIMULATED_ASOFS = (
 def simulatedProductionRows(
     store: Any, context: Dict[str, Any], *, agentId: str = "default"
 ) -> Dict[str, Any]:
-    """在模拟生产域上跑**生产 CQ 矩阵读面**（25 行），含 CQ-01/10 状态。
+    """在模拟生产域上跑**全量 CQ 矩阵读面**（CQ_TRACE_ROWS 全行），含 CQ-01/10 状态。
 
     只读、`simulated=true`；不写生产矩阵，生产库仍按真实样本三态报。
     """

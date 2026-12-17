@@ -259,6 +259,7 @@ _KB_ROUTES = [
     ('/outcome/source-trust', 'GET'),
     # 2026-12-17 OC-1/OC-2 随批补登记：主体多源身份坐标三路由 + 身份评审两路由
     ('/identity-reviews', 'GET'),
+    ('/identity-reviews/scan', 'POST'),
     ('/identity-reviews/{review_id}/resolve', 'POST'),
     ('/ontology/imports/{sha256}/preview', 'GET'),
     ('/ontology/query/relaxed', 'POST'),

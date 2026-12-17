@@ -132,6 +132,35 @@ class SubjectResolver:
         ]
         return self._merger.cluster(proposals)
 
+    def scanCandidates(
+        self, subjects: Sequence[Dict[str, Any]]
+    ) -> Dict[str, List[Dict[str, Any]]]:
+        """存量主体扫描（OC-2 人工评审）：复用 blocking + SimilarityFusion 分桶评分。
+
+        返回 {"review": [...], "auto": [...]}；review 为 [reviewThreshold, autoThreshold)
+        待人工，auto 为 >= autoThreshold 仅报告不自动合并。确定性排序，不写存储。
+        """
+        entities = [
+            _asEntity(row) for row in subjects
+            if str(row.get("subject_key", row.get("key", "")) or "").strip()
+        ]
+        byKey = {entity["key"]: entity for entity in entities}
+        review: List[Dict[str, Any]] = []
+        auto: List[Dict[str, Any]] = []
+        for left, right in self._blocking.candidatePairs(entities):
+            try:
+                score = float(self._fusion.score(byKey[left], byKey[right]))
+            except ValueError:
+                continue
+            item = {"left": left, "right": right, "score": round(score, 6)}
+            if score >= self._auto:
+                auto.append(item)
+            elif score >= self._review:
+                review.append(item)
+        review.sort(key=lambda row: (-row["score"], row["left"], row["right"]))
+        auto.sort(key=lambda row: (-row["score"], row["left"], row["right"]))
+        return {"review": review, "auto": auto}
+
 
 def _same(left: Any, right: Any) -> bool:
     return bool(left) and bool(right) and normalizeLabel(str(left)) == normalizeLabel(str(right))
