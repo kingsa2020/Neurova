@@ -799,12 +799,19 @@ class KnowledgeFactStore(UsageLedgerMixin):
                 stamp = _now()
                 if row:
                     key = row["subject_key"]
-                    merged = self._mergeAliases(json.loads(row["aliases_json"]), aliases or [])
+                    oldAliases = json.loads(row["aliases_json"])
+                    merged = self._mergeAliases(oldAliases, aliases or [])
                     self._conn.execute(
                         "UPDATE knowledge_subjects SET aliases_json = ?, updated_at = ?,"
                         " type_term_id = COALESCE(?, type_term_id) WHERE subject_key = ?",
                         (json.dumps(merged, ensure_ascii=False), stamp, typeTermId, key),
                     )
+                    if merged != oldAliases:
+                        from neurova.knowledge.query_normalization import (
+                            invalidateQueryNormalizationCache,
+                        )
+
+                        invalidateQueryNormalizationCache()
                     if pairs:
                         self._linkSourceRefsLocked(agentId, key, pairs, tenant, stamp)
                     return key
@@ -820,6 +827,11 @@ class KnowledgeFactStore(UsageLedgerMixin):
                 )
                 if pairs:
                     self._linkSourceRefsLocked(agentId, key, pairs, tenant, stamp)
+                from neurova.knowledge.query_normalization import (
+                    invalidateQueryNormalizationCache,
+                )
+
+                invalidateQueryNormalizationCache()
                 return key
 
         rawKey = str(externalKey).strip()
@@ -876,14 +888,20 @@ class KnowledgeFactStore(UsageLedgerMixin):
                 if typeTermId:
                     if row["type_term_id"] and str(row["type_term_id"]) != str(typeTermId):
                         raise ValueError("label 命中主体类型不一致: %s" % rawKey)
-                mergedAliases = self._mergeAliases(
-                    json.loads(row["aliases_json"] or "[]"), aliases or [])
+                oldAliases = json.loads(row["aliases_json"] or "[]")
+                mergedAliases = self._mergeAliases(oldAliases, aliases or [])
                 self._conn.execute(
                     "UPDATE knowledge_subjects SET external_key = COALESCE(external_key, ?),"
                     " type_term_id = COALESCE(type_term_id, ?), aliases_json = ?,"
                     " updated_at = ? WHERE subject_key = ?",
                     (rawKey, typeTermId, json.dumps(mergedAliases, ensure_ascii=False),
                      _now(), target))
+                if mergedAliases != oldAliases:
+                    from neurova.knowledge.query_normalization import (
+                        invalidateQueryNormalizationCache,
+                    )
+
+                    invalidateQueryNormalizationCache()
                 if pairs:
                     self._linkSourceRefsLocked(agentId, target, pairs, tenant, _now())
                 return target
@@ -901,6 +919,11 @@ class KnowledgeFactStore(UsageLedgerMixin):
                  json.dumps(aliases or [], ensure_ascii=False), stamp, stamp, rawKey))
             if pairs:
                 self._linkSourceRefsLocked(agentId, key, pairs, tenant, stamp)
+            from neurova.knowledge.query_normalization import (
+                invalidateQueryNormalizationCache,
+            )
+
+            invalidateQueryNormalizationCache()
             return key
 
     def _normalizeSourceRefs(self, sourceRefs: Any) -> List[Tuple[str, str]]:
@@ -1415,6 +1438,11 @@ class KnowledgeFactStore(UsageLedgerMixin):
             "UPDATE knowledge_facts SET subject_key = ? WHERE subject_key = ?",
             (newKey, oldKey),
         )
+        from neurova.knowledge.query_normalization import (
+            invalidateQueryNormalizationCache,
+        )
+
+        invalidateQueryNormalizationCache()
 
     def mergeSubjects(self, oldKey: str, newKey: str, reason: str = "") -> None:
         with self._lock, self._conn:
@@ -1594,6 +1622,11 @@ class KnowledgeFactStore(UsageLedgerMixin):
                 " WHERE subject_key = ?",
                 (json.dumps(merged, ensure_ascii=False), _now(), subjectKey),
             )
+        from neurova.knowledge.query_normalization import (
+            invalidateQueryNormalizationCache,
+        )
+
+        invalidateQueryNormalizationCache()
         activityId = self.insertActivity(
             "subject_alias_attached",
             inputs={"subject_key": subjectKey, "alias": alias, "agent_id": agentId},
