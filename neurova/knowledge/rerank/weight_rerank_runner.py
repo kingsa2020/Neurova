@@ -6,13 +6,22 @@ score = Σ_c w_c · doc[c]（缺通道按 0）；与查询无关——通道分�
 
 
 class WeightRerankRunner:
-    DEFAULT_WEIGHTS = {"bm25": 0.4, "vector": 0.4, "fts": 0.2}
+    # 主路召回的全部通道都参与加权：只配 bm25/vector/fts 会让仅命中
+    # tfidf/graph 的候选恒得 0 分，在精排段被系统性降权。
+    DEFAULT_WEIGHTS = {
+        "bm25": 0.35,
+        "vector": 0.35,
+        "fts": 0.15,
+        "tfidf": 0.10,
+        "graph": 0.05,
+    }
 
     def __init__(self, weights=None):
         self._weights = dict(weights) if weights else dict(self.DEFAULT_WEIGHTS)
 
     def rerank(self, query, docs):
-        """docs: [{"index": int, "id": str, "bm25"?: f, "vector"?: f, "fts"?: f}, ...]
+        """docs: [{"index": int, "id": str, "bm25"?: f, "vector"?: f, "fts"?: f,
+        "tfidf"?: f, "graph"?: f}, ...]
 
         返回 [{"index", "score", "doc"(原引用)}] 按 score 降序。
         """

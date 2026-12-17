@@ -110,6 +110,7 @@ def refineMainPathResults(query: str, pool: List[Dict[str, Any]], *, limit: int,
             "bm25": float(breakdown.get("bm25", 0.0) or 0.0),
             "fts": float(breakdown.get("fts", 0.0) or 0.0),
             "vector": float(breakdown.get("vector", 0.0) or 0.0),
+            "graph": float(breakdown.get("graph", 0.0) or 0.0),
         })
 
     if runner is None:
@@ -120,6 +121,14 @@ def refineMainPathResults(query: str, pool: List[Dict[str, Any]], *, limit: int,
         method = label
 
     scored = runner.rerank(query, docs)
+    degraded = getattr(runner, "last_error", None)
+    if degraded and method == "model":
+        # provider 失败后 runner 内部已回落到加权分：实际生效的是 weight，
+        # 继续标 model 就是冒充模型排序已生效。
+        method = "weight"
+        note = dict(note or {})
+        note.setdefault("requested", cfg.method)
+        note["reason"] = f"model_degraded: {degraded}"
     out: List[Dict[str, Any]] = []
     for row in scored:
         position = int(row.get("index", 0))
