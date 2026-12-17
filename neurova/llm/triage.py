@@ -153,16 +153,8 @@ Agent: "Starting task Y with deadline tomorrow"
         """
         self._stats["total_tries"] += 1
 
-        # Generate conversation hash for caching
-        conv_hash = self._generate_conversation_hash(conversation_id)
-
-        # Check cache first
-        cached_result = self._get_from_cache(conv_hash)
-        if cached_result:
-            logger.debug(f"Cache hit for conversation {conversation_id}")
-            return cached_result
-
-        # Fetch conversation history
+        # Fetch conversation history first：缓存键必须绑定消息内容指纹，
+        # 同一会话推进后旧结论立即失效（先按 id 查缓存再取历史会命中旧结论）。
         conversation_history = await self._fetch_conversation_history(conversation_id)
 
         if not conversation_history:
@@ -170,6 +162,15 @@ Agent: "Starting task Y with deadline tomorrow"
                 f"conversation '{conversation_id}' 无可分诊的消息历史"
                 f"（会话不存在或尚无消息事件）——拒绝无凭据放行"
             )
+
+        conv_hash = self._generate_conversation_hash(
+            conversation_id, conversation_history)
+
+        # Check cache first
+        cached_result = self._get_from_cache(conv_hash)
+        if cached_result:
+            logger.debug(f"Cache hit for conversation {conversation_id}")
+            return cached_result
 
         # Prepare messages for triage
         messages = self._prepare_triage_messages(conversation_history)
@@ -279,9 +280,21 @@ Agent: "Starting task Y with deadline tomorrow"
 
         return messages
 
-    def _generate_conversation_hash(self, conversation_id: str) -> str:
-        """Generate hash for conversation"""
-        return hashlib.md5(conversation_id.encode()).hexdigest()[:16]
+    def _generate_conversation_hash(
+        self,
+        conversation_id: str,
+        conversation_history: Optional[List[Dict]] = None,
+    ) -> str:
+        """Generate hash for conversation (id + message content fingerprint).
+
+        内容指纹纳入角色与正文：同一会话新增/改写消息后哈希变化，缓存自然失效；
+        仅传入 id 时退化为 id 哈希（向后兼容旧调用）。
+        """
+        parts = [str(conversation_id)]
+        for msg in conversation_history or []:
+            parts.append(f"{msg.get('role', '')}\x1f{msg.get('content', '')}")
+        raw = "\x1e".join(parts)
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
     def _get_from_cache(self, conv_hash: str) -> Optional[TriageResult]:
         """Get result from cache if valid"""
