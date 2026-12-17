@@ -77,6 +77,7 @@ def test_probeStatusesMatchProductFace():
         "CQ-06", "CQ-07", "CQ-08", "CQ-09", "CQ-10", "CQ-11", "CQ-12",
         "CQ-13", "CQ-14", "CQ-15", "CQ-16", "CQ-17", "CQ-18", "CQ-19", "CQ-20", "CQ-21", "CQ-22", "CQ-23", "CQ-24", "CQ-25",
         "CQ-26", "CQ-27", "CQ-28", "CQ-29",
+        "CQ-30", "CQ-31", "CQ-32", "CQ-33", "CQ-34",
     }
     for cqId in sorted(implemented):
         assert rows[cqId] == "implemented", cqId

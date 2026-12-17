@@ -7368,6 +7368,30 @@
           "title": "HybridSearchRequest",
           "type": "object"
         },
+        "IdentityReviewResolveRequest": {
+          "description": "事实侧身份评审裁决（OC-2）：merged 需理由，kept 关闭不重提。",
+          "properties": {
+            "decision": {
+              "enum": [
+                "merged",
+                "kept"
+              ],
+              "title": "Decision",
+              "type": "string"
+            },
+            "reason": {
+              "default": "",
+              "maxLength": 500,
+              "title": "Reason",
+              "type": "string"
+            }
+          },
+          "required": [
+            "decision"
+          ],
+          "title": "IdentityReviewResolveRequest",
+          "type": "object"
+        },
         "ImageGenerationRequest": {
           "description": "图像生成请求（B2-a：真实协议矩阵 + 按提供商凭据）",
           "properties": {
@@ -15898,6 +15922,43 @@
             }
           },
           "title": "StrengthenMemoryRequest",
+          "type": "object"
+        },
+        "SubjectSourceIdItem": {
+          "description": "主体源坐标项（OC-1）：source_scope/source_id 分开传，不拆 external_key。",
+          "properties": {
+            "source_id": {
+              "title": "Source Id",
+              "type": "string"
+            },
+            "source_scope": {
+              "title": "Source Scope",
+              "type": "string"
+            }
+          },
+          "required": [
+            "source_scope",
+            "source_id"
+          ],
+          "title": "SubjectSourceIdItem",
+          "type": "object"
+        },
+        "SubjectSourceIdsRequest": {
+          "properties": {
+            "items": {
+              "items": {
+                "$ref": "#/components/schemas/SubjectSourceIdItem"
+              },
+              "maxItems": 200,
+              "minItems": 1,
+              "title": "Items",
+              "type": "array"
+            }
+          },
+          "required": [
+            "items"
+          ],
+          "title": "SubjectSourceIdsRequest",
           "type": "object"
         },
         "SupervisorDispatchRequest": {
@@ -50326,6 +50387,137 @@
           ]
         }
       },
+      "/api/v1/knowledge/identity-reviews": {
+        "get": {
+          "description": "事实侧低置信身份待审队列（OC-2，管理员，租户隔离）。",
+          "operationId": "list_identity_reviews_identity_reviews_get",
+          "parameters": [
+            {
+              "in": "query",
+              "name": "status",
+              "required": false,
+              "schema": {
+                "default": "pending",
+                "title": "Status",
+                "type": "string"
+              }
+            },
+            {
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Agent Id"
+              }
+            },
+            {
+              "in": "query",
+              "name": "limit",
+              "required": false,
+              "schema": {
+                "default": 50,
+                "maximum": 200,
+                "minimum": 1,
+                "title": "Limit",
+                "type": "integer"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "List Identity Reviews",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
+      "/api/v1/knowledge/identity-reviews/{review_id}/resolve": {
+        "post": {
+          "description": "裁决低置信身份评审项（OC-2，管理员）：merged 走主体合并原语并留痕。",
+          "operationId": "resolve_identity_review_identity_reviews__review_id__resolve_post",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "review_id",
+              "required": true,
+              "schema": {
+                "title": "Review Id",
+                "type": "string"
+              }
+            }
+          ],
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityReviewResolveRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Resolve Identity Review",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
       "/api/v1/knowledge/import": {
         "post": {
           "description": "导入知识文件（txt/md/docx/xlsx/pptx/pdf/html/csv）。\n\nR-4: 复用 attachment_parser 抽取文本，抽取成功则创建知识条目\n（归属当前用户、默认私有）。批次 3：导入后触发图谱抽取。\nP1-#9：sync=false 走持久化摄取队列（落文件+入队即返 task_id，崩溃可重跑；\n异步路径不做图谱抽取，结果标 skipped_async）。",
@@ -53919,6 +54111,52 @@
           ]
         }
       },
+      "/api/v1/knowledge/ontology/imports/{sha256}/preview": {
+        "get": {
+          "description": "OC-5：RDF/XML 导入只读预览（管理员，按租户隔离，inert 姿态不改任何业务表）。\n\n重新解析不可变工件并按 OWL/SHACL/谓词/命名空间分类摘要；跨租户/不存在统一 404。",
+          "operationId": "preview_ontology_rdf_import_ontology_imports__sha256__preview_get",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "sha256",
+              "required": true,
+              "schema": {
+                "title": "Sha256",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Preview Ontology Rdf Import",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
       "/api/v1/knowledge/ontology/inference-ledger": {
         "get": {
           "description": "U6/MIE 推理账本只读面（admin）：报告可回放/审计。",
@@ -56037,7 +56275,7 @@
       },
       "/api/v1/knowledge/ontology/sparql": {
         "post": {
-          "description": "W9：SPARQL 只读查询（登录可读；rdflib 未装显式 501 not_supported）。\n\nAK-1：请求体可选 `diagnostics`（默认 True，只增响应 `diagnostics` 字段）\n与 `strict`（默认 False，error 级 finding 走 400）。只读，不改行集与上限。",
+          "description": "W9：SPARQL 只读查询（登录可读；rdflib 未装显式 501 not_supported）。\n\nAK-1：请求体可选 `diagnostics`（默认 True，只增响应 `diagnostics` 字段）\n与 `strict`（默认 False，error 级 finding 走 400）。OC-3：可选\n`include_metadata`（默认 False）发射事实元数据 reification 块。只读。",
           "operationId": "run_ontology_sparql_ontology_sparql_post",
           "requestBody": {
             "content": {
@@ -57391,6 +57629,170 @@
             }
           ],
           "summary": "Search Knowledge",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
+      "/api/v1/knowledge/subjects/{subject_key}/source-ids": {
+        "get": {
+          "description": "读取主体持有的多源坐标（OC-1，登录可读，租户隔离）。",
+          "operationId": "list_subject_source_ids_subjects__subject_key__source_ids_get",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "subject_key",
+              "required": true,
+              "schema": {
+                "title": "Subject Key",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "List Subject Source Ids",
+          "tags": [
+            "Knowledge API"
+          ]
+        },
+        "post": {
+          "description": "绑定多源坐标（OC-1，管理员；冲突 409 不静默重绑）。",
+          "operationId": "add_subject_source_ids_subjects__subject_key__source_ids_post",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "subject_key",
+              "required": true,
+              "schema": {
+                "title": "Subject Key",
+                "type": "string"
+              }
+            }
+          ],
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubjectSourceIdsRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Add Subject Source Ids",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
+      "/api/v1/knowledge/subjects/{subject_key}/source-ids/{source_scope}/{source_id}": {
+        "delete": {
+          "description": "解绑单个源坐标（OC-1，管理员）。",
+          "operationId": "remove_subject_source_id_subjects__subject_key__source_ids__source_scope___source_id__delete",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "subject_key",
+              "required": true,
+              "schema": {
+                "title": "Subject Key",
+                "type": "string"
+              }
+            },
+            {
+              "in": "path",
+              "name": "source_scope",
+              "required": true,
+              "schema": {
+                "title": "Source Scope",
+                "type": "string"
+              }
+            },
+            {
+              "in": "path",
+              "name": "source_id",
+              "required": true,
+              "schema": {
+                "title": "Source Id",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Remove Subject Source Id",
           "tags": [
             "Knowledge API"
           ]

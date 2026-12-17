@@ -61,6 +61,11 @@
 | CQ-27 | 能否按父类查询到全部子类实例并读出术语派生属性？ | 知识使用者 | P2 | `GET /v1/knowledge/ontology/terms/{term_id}/derived`（ancestors/descendants/domain/range） | tests/unit/knowledge/ontology/test_queryPolymorphism.py | implemented | oracle: descendants == 独立父链 BFS + derivedAttributes 字段对拍 | unevidenced |
 | CQ-28 | 精确查询无结果时能否按父关系/兄弟关系给出带相似度的松弛阶梯？ | 集成方 | P2 | `POST /v1/knowledge/ontology/query/relaxed`（GEN/SIB + MCP ontology_relax_query） | tests/unit/knowledge/ontology/test_queryRelaxation.py | implemented | oracle: 松弛步 == 层级独立遍历 + 零写入计数不变 | unevidenced |
 | CQ-29 | 多语言 label/altLabel 能否参与术语解析与按语言查询？ | 本体管理员 | P2 | `OntologyTermRegistry.findTermsBySurface(lang=...)` + MCP ontology_query lang | tests/unit/knowledge/ontology/test_multilingualTermResolution.py | implemented | oracle: 语言词形命中 == labels/alt_labels 独立索引 | unevidenced |
+| CQ-30 | 同一主体能否持有 CRM/ERP 多个源 ID，并按任一坐标解析到同一 subject_key？ | 本体管理员 | P2 | `knowledge_subject_source_ids` + POST/GET/DELETE `/subjects/{subject_key}/source-ids` | tests/unit/knowledge/test_multiSourceSubjectIds.py | implemented | oracle: 源坐标解析 == 独立坐标表查询 + 冲突拒绝 | unevidenced |
+| CQ-31 | 事实侧低置信身份候选能否进入人工评审并合并/保持留痕？ | 知识管理员 | P2 | `knowledge_identity_reviews` + GET `/identity-reviews` + POST `/identity-reviews/{id}/resolve` | tests/unit/knowledge/test_identityReviewQueue.py | implemented | oracle: 独立计算灰区分数 + 合并前后事实归属 | unevidenced |
+| CQ-32 | SPARQL 能否按有效期/置信度/限定条件过滤当前事实并回到事实血缘？ | 知识使用者 | P2 | `runSparqlQuery(includeMetadata=True)` reification 投影（REST include_metadata / MCP / CLI） | tests/unit/knowledge/ontology/test_sparqlFactMetadata.py | implemented | oracle: 独立 SQL 过滤行集 == SPARQL reification 行集 | unevidenced |
+| CQ-33 | 概念级/关系级形状能否在 native 与 SHACL 导出路径上给出同一判定？ | 本体管理员 | P2 | `ShapeRegistry` concept path/datatype + `exportShaclShapes` PropertyShape 对齐 | tests/unit/knowledge/ontology/test_shapeSemanticsParity.py | implemented | oracle: 独立规则判定 vs native/pyshacl 三方对拍 | unevidenced |
+| CQ-34 | 导出的 OWL 是否含 disjoint/单值 domain·range 且不误写多值并集？ | 集成方 | P2 | `exportOwlAxioms` + GET `/ontology/imports/{sha256}/preview`（inert 导入只读摘要） | tests/unit/knowledge/ontology/test_owlExportAndImportPreview.py | implemented | oracle: 术语表声明集生成期待公理 == OWL 导出集合；预览计数 == 独立解析计数 | unevidenced |
 
 ## 追溯规则
 

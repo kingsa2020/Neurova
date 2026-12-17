@@ -196,6 +196,82 @@ def _probeMultilingualTermResolution() -> str:
     return "implemented" if hits == 2 else ("partial" if hits else "planned")
 
 
+def _probeMultiSourceIdentity() -> str:
+    """CQ-30：多源外部身份键（OC-1）——存储原语 + 三 REST 路由。"""
+    from neurova.api.endpoints import knowledge_core
+    from neurova.knowledge.foundation.knowledge_facts import KnowledgeFactStore
+
+    hits = (
+        hasattr(KnowledgeFactStore, "linkSubjectSourceIds")
+        + hasattr(KnowledgeFactStore, "subjectKeyBySourceRef")
+        + hasattr(knowledge_core, "list_subject_source_ids")
+        + hasattr(knowledge_core, "add_subject_source_ids")
+        + hasattr(knowledge_core, "remove_subject_source_id")
+    )
+    return "implemented" if hits == 5 else ("partial" if hits else "planned")
+
+
+def _probeIdentityReviewQueue() -> str:
+    """CQ-31：事实侧低置信身份人工评审（OC-2）——队列存储原语 + 两 REST 路由。"""
+    from neurova.api.endpoints import knowledge_core
+    from neurova.knowledge.foundation.knowledge_facts import KnowledgeFactStore
+
+    hits = (
+        hasattr(KnowledgeFactStore, "enqueueIdentityReview")
+        + hasattr(KnowledgeFactStore, "listIdentityReviews")
+        + hasattr(KnowledgeFactStore, "resolveIdentityReview")
+        + hasattr(knowledge_core, "list_identity_reviews")
+        + hasattr(knowledge_core, "resolve_identity_review")
+    )
+    return "implemented" if hits == 5 else ("partial" if hits else "planned")
+
+
+def _probeSparqlFactMetadata() -> str:
+    """CQ-32：SPARQL opt-in 事实元数据投影（OC-3）——投影/查询/图缓存三签名。"""
+    from neurova.knowledge.ontology import graph_projection_cache, sparql_query, turtle
+
+    queryParams = inspect.signature(sparql_query.runSparqlQuery).parameters
+    turtleParams = inspect.signature(turtle.serializeAll).parameters
+    cacheParams = inspect.signature(graph_projection_cache.GraphProjectionCache.reading).parameters
+    hits = (
+        ("includeMetadata" in queryParams)
+        + ("includeFactMetadata" in turtleParams)
+        + ("includeMetadata" in cacheParams)
+    )
+    return "implemented" if hits == 3 else ("partial" if hits else "planned")
+
+
+def _probeShapeSemanticsParity() -> str:
+    """CQ-33：形状语义补齐与导出对齐（OC-4）——datatype/概念目标/PropertyShape 导出。"""
+    from neurova.knowledge.ontology import shapes
+    from neurova.knowledge.ontology.export import shacl as shacl_export
+
+    hits = (
+        ("datatype" in shapes.DSL_CONSTRAINT_KINDS)
+        + hasattr(shapes, "DATATYPE_PATTERNS")
+        + hasattr(shacl_export, "_propertyShapeLines")
+        + hasattr(shapes.ShapeRegistry, "evaluateForRequest")
+    )
+    return "implemented" if hits == 4 else ("partial" if hits else "planned")
+
+
+def _probeOwlExportAndImportPreview() -> str:
+    """CQ-34：OWL 导出对齐 + RDF/XML 惰性导入预览（OC-5）。"""
+    from neurova.api.endpoints import knowledge_ontology_graph_io
+    from neurova.knowledge.ontology import artifact_store, rdf_import
+    from neurova.knowledge.ontology.export import owl as owl_export
+
+    source = inspect.getsource(owl_export.exportOwlAxioms)
+    hits = (
+        ("owl:disjointWith" in source)
+        + ("rdfs:domain" in source)
+        + hasattr(rdf_import, "summarizeRdfImport")
+        + hasattr(knowledge_ontology_graph_io, "preview_ontology_rdf_import")
+        + hasattr(artifact_store, "getArtifactForTenant")
+    )
+    return "implemented" if hits == 5 else ("partial" if hits else "planned")
+
+
 def _probeExportBreadth() -> str:
     """CQ-24：多格式导出（specs/2026-11-12 W11）——GraphML/GEXF/Cypher/CSV 端点。"""
     from neurova.knowledge.ontology.export import graph_exchange
@@ -509,6 +585,31 @@ CQ_TRACE_ROWS: tuple = (
         query="OntologyTermRegistry.findTermsBySurface(lang=...) + MCP ontology_query lang",
         testId="tests/unit/knowledge/ontology/test_multilingualTermResolution.py",
         probe=_probeMultilingualTermResolution),
+    CqTraceRow(
+        cqId="CQ-30", question="同一主体能否持有 CRM/ERP 多个源 ID，并按任一坐标解析到同一 subject_key？", actor="本体管理员", priority="P2",
+        query="knowledge_subject_source_ids + POST/GET/DELETE /subjects/{subject_key}/source-ids",
+        testId="tests/unit/knowledge/test_multiSourceSubjectIds.py",
+        probe=_probeMultiSourceIdentity),
+    CqTraceRow(
+        cqId="CQ-31", question="事实侧低置信身份候选能否进入人工评审并合并/保持留痕？", actor="知识管理员", priority="P2",
+        query="knowledge_identity_reviews + GET /identity-reviews + POST /identity-reviews/{id}/resolve",
+        testId="tests/unit/knowledge/test_identityReviewQueue.py",
+        probe=_probeIdentityReviewQueue),
+    CqTraceRow(
+        cqId="CQ-32", question="SPARQL 能否按有效期/置信度/限定条件过滤当前事实并回到事实血缘？", actor="知识使用者", priority="P2",
+        query="runSparqlQuery(includeMetadata=True) reification 投影（REST include_metadata / MCP / CLI）",
+        testId="tests/unit/knowledge/ontology/test_sparqlFactMetadata.py",
+        probe=_probeSparqlFactMetadata),
+    CqTraceRow(
+        cqId="CQ-33", question="概念级/关系级形状能否在 native 与 SHACL 导出路径上给出同一判定？", actor="本体管理员", priority="P2",
+        query="ShapeRegistry concept path/datatype + exportShaclShapes PropertyShape 对齐",
+        testId="tests/unit/knowledge/ontology/test_shapeSemanticsParity.py",
+        probe=_probeShapeSemanticsParity),
+    CqTraceRow(
+        cqId="CQ-34", question="导出的 OWL 是否含 disjoint/单值 domain·range 且不误写多值并集？", actor="集成方", priority="P2",
+        query="exportOwlAxioms + GET /ontology/imports/{sha256}/preview（inert 导入只读摘要）",
+        testId="tests/unit/knowledge/ontology/test_owlExportAndImportPreview.py",
+        probe=_probeOwlExportAndImportPreview),
 )
 
 

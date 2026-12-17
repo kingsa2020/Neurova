@@ -4,7 +4,7 @@
 > **生成命令**：`python scripts/generate_api_inventory.py --write`
 > **快照日期**：2026-12-17
 > **事实源**：前端模块 `NeurUI/src/api/modules/`；后端端点 `neurova/api/endpoints/`与真实 `create_app().openapi()`。
-> **真实 API 读数**：端点模块 101 个；OpenAPI 路径 1184 条；HTTP 操作 1381 个（DELETE 81 / GET 635 / PATCH 1 / POST 563 / PUT 101）。
+> **真实 API 读数**：端点模块 101 个；OpenAPI 路径 1189 条；HTTP 操作 1387 个（DELETE 82 / GET 638 / PATCH 1 / POST 565 / PUT 101）。
 > 本表**由脚本产出，不要手改**；接口报文与字段以 [API_REFERENCE.md](../02-api/API_REFERENCE.md) 为准。
 
 过期判据不是日历而是**双向差集**：代码树增删一个模块，本表与代码树的差集即非空，守卫 `tests/unit/test_api_inventory_freshness_guard.py` 立刻报红并给出差集两侧的名单。
@@ -60,7 +60,7 @@
 | `NeurUI/src/api/modules/neuacp.ts` | `/external-agents`, `/teams` | 是 | 7 |
 | `NeurUI/src/api/modules/neurflow.ts` | `/neurflow` | 是 | 7 |
 | `NeurUI/src/api/modules/notifications.ts` | `/notifications` | 是 | 5 |
-| `NeurUI/src/api/modules/ontology.ts` | `/knowledge` | **否** | 43 |
+| `NeurUI/src/api/modules/ontology.ts` | `/knowledge` | **否** | 46 |
 | `NeurUI/src/api/modules/plans.ts` | `/plans` | 是 | 3 |
 | `NeurUI/src/api/modules/plugins.ts` | `/plugins` | 是 | 0 |
 | `NeurUI/src/api/modules/projects.ts` | `/projects` | 是 | 5 |
@@ -241,7 +241,7 @@
 | `/swarm-queue` |
 | `/workspace` |
 
-## 六、OpenAPI 端点清单（1184 条路径）
+## 六、OpenAPI 端点清单（1189 条路径）
 
 | 路径 | HTTP 方法 |
 |------|------------|
@@ -776,6 +776,8 @@
 | `/api/v1/knowledge/foundation/usage` | GET |
 | `/api/v1/knowledge/geo` | GET |
 | `/api/v1/knowledge/graph/instances` | POST |
+| `/api/v1/knowledge/identity-reviews` | GET |
+| `/api/v1/knowledge/identity-reviews/{review_id}/resolve` | POST |
 | `/api/v1/knowledge/import` | POST |
 | `/api/v1/knowledge/import-url` | POST |
 | `/api/v1/knowledge/ingress-tasks` | GET |
@@ -843,6 +845,7 @@
 | `/api/v1/knowledge/ontology/import-artifact/latest` | GET |
 | `/api/v1/knowledge/ontology/import-ossie` | POST |
 | `/api/v1/knowledge/ontology/import-rdf` | POST |
+| `/api/v1/knowledge/ontology/imports/{sha256}/preview` | GET |
 | `/api/v1/knowledge/ontology/inference-ledger` | GET |
 | `/api/v1/knowledge/ontology/inference-ledger/replay` | POST |
 | `/api/v1/knowledge/ontology/iri/{iri}` | GET |
@@ -908,6 +911,8 @@
 | `/api/v1/knowledge/preview-chunking` | POST |
 | `/api/v1/knowledge/public-submissions` | GET |
 | `/api/v1/knowledge/search` | POST |
+| `/api/v1/knowledge/subjects/{subject_key}/source-ids` | GET, POST |
+| `/api/v1/knowledge/subjects/{subject_key}/source-ids/{source_scope}/{source_id}` | DELETE |
 | `/api/v1/knowledge/{knowledge_id}` | DELETE, GET, PUT |
 | `/api/v1/knowledge/{knowledge_id}/chunks` | GET |
 | `/api/v1/knowledge/{knowledge_id}/chunks/{index}` | PUT |
