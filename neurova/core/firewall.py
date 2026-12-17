@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from neurova.core.data_root import dataPath
+from neurova.core.atomic_io import atomic_write_text
 
 logger = get_logger(__name__)
 
@@ -204,8 +205,9 @@ class AgentFirewall:
                 "global": self._global_rules.to_dict(),
                 "users": {uid: rules.to_dict() for uid, rules in self._user_rules.items()},
             }
-            with open(self._config_path, "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False, indent=2)
+            atomic_write_text(
+                self._config_path, json.dumps(data, ensure_ascii=False, indent=2)
+            )
         except Exception as e:
             logger.error("Failed to save firewall config: %s", e)
 
@@ -421,9 +423,42 @@ class AgentFirewall:
 
         return True, ""
 
+    @staticmethod
+    def _normalizeHost(value: str) -> str:
+        """主机名归一：小写、去端口、URL 取 hostname、去尾点。"""
+        raw = str(value or "").strip().lower()
+        if not raw:
+            return ""
+        if "://" in raw:
+            from urllib.parse import urlparse
+
+            raw = urlparse(raw).hostname or ""
+        elif "/" in raw:
+            from urllib.parse import urlparse
+
+            raw = urlparse("//" + raw).hostname or raw.split("/", 1)[0]
+        if raw.startswith("["):
+            end = raw.find("]")
+            if end > 0:
+                raw = raw[1:end]
+        elif raw.count(":") == 1:
+            host, port = raw.rsplit(":", 1)
+            if port.isdigit():
+                raw = host
+        return raw.rstrip(".")
+
     def is_llm_internal(self, domain: str) -> bool:
-        """检查是否为 LLM 内部信任域"""
-        return any(trust in domain for trust in self._global_rules.llm_trust_domains)
+        """检查是否为 LLM 内部信任域（主机精确匹配或子域后缀匹配，绝不做子串匹配）。"""
+        host = self._normalizeHost(domain)
+        if not host:
+            return False
+        for trustValue in self._global_rules.llm_trust_domains:
+            trust = self._normalizeHost(trustValue).lstrip(".")
+            if not trust:
+                continue
+            if host == trust or host.endswith("." + trust):
+                return True
+        return False
 
     def validate_input(self, text: str, user_id: str = "") -> Tuple[bool, str]:
         """
@@ -483,9 +518,15 @@ class AgentFirewall:
         effective = self.get_effective_rules(user_id) if user_id else self._global_rules.to_dict()
         blocked = effective.get("blocked_paths", [])
 
-        resolved = str(Path(filepath).resolve())
+        resolved = Path(filepath).resolve()
         for blocked_path in blocked:
-            if resolved.startswith(str(Path(blocked_path).resolve())):
+            try:
+                blocked_root = Path(blocked_path).resolve()
+            except Exception:  # noqa: BLE001 - 畸形规则项跳过，不拖垮其余规则
+                continue
+            # 段边界 containment（路径对象比较）：/home2 不会命中 /home，
+            # .. 与大小写/符号链接经 resolve() 归一后同口径。
+            if resolved == blocked_root or blocked_root in resolved.parents:
                 return False, f"Access to {blocked_path} is blocked"
 
         return True, ""

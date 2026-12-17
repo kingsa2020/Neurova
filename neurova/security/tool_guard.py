@@ -13,6 +13,7 @@ from neurova.core.logger import get_logger
 from neurova.security.shell_normalization import normalize_posix_line_continuations
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 from enum import Enum
 from typing import Any, Dict, List, Optional, Pattern, Set
 
@@ -41,6 +42,7 @@ class GuardThreatCategory(str, Enum):
     DATA_LEAKAGE = "data_leakage"  # 数据泄漏
     REMOTE_CONTROL = "remote_control"  # 远程控制（反弹 shell 等）
     DESTRUCTIVE_COMMAND = "destructive_command"  # 毁灭性命令（rm -rf / 等）
+    GUARD_FAILURE = "guard_failure"  # 守护者自身故障（fail-closed）
 
 
 @dataclass
@@ -768,9 +770,14 @@ class FilePathGuardian(BaseGuardian):
         # P0-1 同根因族补口：受保护路径出现在命令文本内（如 `cat /etc/passwd`）也须覆盖。
         # 这一支过去挂在 `if not path:` 下面，于是"带 path 参数的 shell 调用"里命令行写的受保护
         # 路径从不被查（case 2）。它按**文本**裁决，与上面按**值**裁决是两个归属，互不去重。
-        command_text = context.get("command") if isinstance(context, dict) else None
-        if isinstance(command_text, str) and command_text:
-            findings.extend(self._scan_protected_paths_in_text(command_text))
+        # F-10：run_code 的 code 与 write_stdin 的 chars 同样是可执行文本语义，一并扫；
+        # 同一文本（write_stdin 经 commandParamsForTool 补齐 command=chars）只扫一次。
+        scanned_texts = set()
+        for key in ("command", "code", "chars"):
+            text = context.get(key) if isinstance(context, dict) else None
+            if isinstance(text, str) and text and text not in scanned_texts:
+                scanned_texts.add(text)
+                findings.extend(self._scan_protected_paths_in_text(text))
         return findings
 
     @staticmethod
@@ -816,6 +823,15 @@ class FilePathGuardian(BaseGuardian):
             candidates.add(os.path.abspath(expanded))
         except Exception as exc:  # noqa: BLE001
             logger.debug("路径绝对化失败（保留原串候选）: %s", exc)
+        # F-10：解析符号链接/目录联接后的真实路径纳入候选——工作区内指向
+        # 受保护路径或凭据文件的链接不能靠"链接名无害"绕过判定。
+        resolved_candidates = set()
+        for candidate in list(candidates):
+            try:
+                resolved_candidates.add(str(Path(candidate).resolve(strict=False)))
+            except Exception as exc:  # noqa: BLE001 - 解析失败保留原候选继续判
+                logger.debug("路径解析失败（保留原串候选）: %s", exc)
+        candidates.update(resolved_candidates)
         hit_protected: Optional[str] = None
         protectedRoots = list(self._protected_paths)
         try:
@@ -848,9 +864,9 @@ class FilePathGuardian(BaseGuardian):
                 )
             )
 
-        # 检查 Windows 系统目录（大小写不敏感）
-        lowered = path.lower()
-        if any(lowered.startswith(p) for p in self._windows_protected_prefixes):
+        # 检查 Windows 系统目录（大小写不敏感；含链接解析后的真实路径）
+        lowered_paths = [path.lower()] + [candidate.lower() for candidate in resolved_candidates]
+        if any(lowered.startswith(p) for lowered in lowered_paths for p in self._windows_protected_prefixes):
             findings.append(
                 GuardFinding(
                     rule_id="windows_system_path",
@@ -868,6 +884,11 @@ class FilePathGuardian(BaseGuardian):
         expanded_path = self._expandPathVars(path)
         sensitive_hit = (self._match_sensitive_component(path)
                          or self._match_sensitive_component(expanded_path))
+        if not sensitive_hit:
+            for candidate in resolved_candidates:
+                sensitive_hit = self._match_sensitive_component(candidate)
+                if sensitive_hit:
+                    break
         if sensitive_hit:
             findings.append(
                 GuardFinding(
@@ -1019,7 +1040,22 @@ class ToolGuardEngine:
                 findings = guardian.guard(surface, guardianContext)
                 all_findings.extend(findings)
             except Exception as e:
-                logger.warning("守护者 %s 异常: %s", guardian.name, e)
+                # 安全门 fail-closed（F-10）：守护者异常＝这项检查没有做成，
+                # 不能按"没发现问题"放行；转为 CRITICAL 发现让 _evaluate_safety 阻断。
+                logger.error("守护者 %s 异常，按 fail-closed 阻断: %s", guardian.name, e)
+                all_findings.append(
+                    GuardFinding(
+                        rule_id="guardian_error",
+                        severity=GuardSeverity.CRITICAL,
+                        category=GuardThreatCategory.GUARD_FAILURE,
+                        message=(
+                            f"守护者 {guardian.name} 执行异常，无法确认安全: "
+                            f"{type(e).__name__}: {e}"
+                        ),
+                        evidence=str(e)[:200],
+                        suggestion="安全守卫异常按 fail-closed 处理，请修复或移除故障守护者",
+                    )
+                )
 
         # 根据审批模式判断安全性
         safe = self._evaluate_safety(all_findings)
