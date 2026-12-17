@@ -150,6 +150,19 @@ async def update_negative_screen_config(
     user_id = current_user["user_id"]
 
     try:
+        # push_url 先校验再改内存对象：非法值不得产生任何部分写入
+        validatedPushUrl = None
+        if body.push_url is not None:
+            from neurova.notifications.negative_screen import validate_push_url
+
+            try:
+                validatedPushUrl = validate_push_url(body.push_url)
+            except ValueError as bad:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=str(bad),
+                )
+
         # 获取现有配置或创建新配置
         config = config_manager.get_config(user_id)
 
@@ -161,8 +174,8 @@ async def update_negative_screen_config(
             config.auth_code = body.auth_code
         if body.enabled is not None:
             config.enabled = body.enabled
-        if body.push_url is not None:
-            config.push_url = body.push_url
+        if validatedPushUrl is not None:
+            config.push_url = validatedPushUrl
 
         # 保存配置
         success = config_manager.save_config(config)

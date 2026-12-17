@@ -4,11 +4,13 @@
 import time
 import uuid
 from typing import TYPE_CHECKING, List, Optional
+from urllib.parse import urljoin, urlparse
 
 from neurova.computer_use.browser_contract import (
     NO_ACTIVE_TAB_ERROR, BrowserResult, _currentRequestUserId,
     _currentTurnSessionId, resolveBrowserOwnerKey,
 )
+from neurova.security.url_guard import resolvePublicUrl
 
 if TYPE_CHECKING:
     from neurova.computer_use.playwright_observation import PlaywrightObservationMixin
@@ -282,21 +284,48 @@ class PlaywrightActionsMixin:
             return BrowserResult(success=False, error="缺少 url 参数", duration_ms=(time.time() - start_time) * 1000)
         try:
             ctx = await self._contextForOwner()
-            response = await ctx.request.get(url)
+            from neurova import http_fetch
+
+            # SSRF 单源：每跳（含重定向目标）先过 url_guard，再单跳请求；
+            # 禁止 Playwright 自动跟随重定向（否则 302 到私网/元数据会绕过校验）。
+            current = url
+            response = None
+            for hop in range(http_fetch.MAX_REDIRECT_HOPS + 1):
+                try:
+                    resolvePublicUrl(current)
+                except ValueError as bad:
+                    return BrowserResult(
+                        success=False,
+                        error=f"URL 未通过出站安全校验: {bad}",
+                        duration_ms=(time.time() - start_time) * 1000,
+                    )
+                response = await ctx.request.get(current, max_redirects=0)
+                hopStatus = int(getattr(response, "status", 0) or 0)
+                if 300 <= hopStatus < 400:
+                    headers = getattr(response, "headers", None) or {}
+                    location = headers.get("location") or headers.get("Location")
+                    if not location or hop >= http_fetch.MAX_REDIRECT_HOPS:
+                        return BrowserResult(
+                            success=False,
+                            error=f"下载失败：HTTP {hopStatus}（重定向被拒绝或超过上限）",
+                            duration_ms=(time.time() - start_time) * 1000,
+                        )
+                    current = urljoin(current, str(location))
+                    continue
+                break
             status = int(getattr(response, "status", 0) or 0)
             if status < 200 or status >= 300:
                 return BrowserResult(
                     success=False,
-                    error=f"下载失败：HTTP {status}（{url}）",
+                    error=f"下载失败：HTTP {status}（{current}）",
                     duration_ms=(time.time() - start_time) * 1000,
                 )
             body = await response.body()
             from pathlib import Path
-            from urllib.parse import urlparse
 
             from neurova.llm.generators.runtime import persist_bytes
 
-            tail = [s for s in urlparse(url).path.split("/") if s]
+            tail = [s for s in urlparse(current).path.split("/") if s]
             ext = tail[-1].rsplit(".", 1)[-1] if tail and "." in tail[-1] else "bin"
             ext = ("".join(c for c in ext.lower() if c.isalnum())[:8]) or "bin"
             # 产物 stem 带属主段+唯一后缀（防覆盖），账本登记属主（原始 user id，
@@ -310,7 +339,7 @@ class PlaywrightActionsMixin:
             return BrowserResult(
                 success=True,
                 data={"file_path": path, "file_name": Path(path).name, "bytes": len(body), "status": status},
-                url=url,
+                url=current,
                 duration_ms=(time.time() - start_time) * 1000,
                 generation=self._active_generation(),
             )

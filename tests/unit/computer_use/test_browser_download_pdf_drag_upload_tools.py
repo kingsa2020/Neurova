@@ -123,11 +123,15 @@ class TestPlaywrightBackend:
 
     @pytest.mark.asyncio
     async def test_downloadFetchesAndPersists(self, monkeypatch):
+        import neurova.computer_use.playwright_actions as actions
+
         b, _, context, _, _ = self._backend()
         self._patchPersist(monkeypatch)
+        monkeypatch.setattr(actions, "resolvePublicUrl", lambda url, **k: None)
         result = await b.download_file("https://example.com/f/data.csv")
         assert result.success
-        context.request.get.assert_awaited_once_with("https://example.com/f/data.csv")
+        context.request.get.assert_awaited_once_with(
+            "https://example.com/f/data.csv", max_redirects=0)
         # U20：stem = 前缀-属主段-唯一后缀，扩展名保持 .csv 不变
         assert result.data["file_path"].startswith("/fake/out/browser-download-default-")
         assert result.data["file_path"].endswith(".csv")
@@ -136,7 +140,10 @@ class TestPlaywrightBackend:
 
     @pytest.mark.asyncio
     async def test_downloadNon2xxIsHonest(self, monkeypatch):
+        import neurova.computer_use.playwright_actions as actions
+
         b, _, context, _, _ = self._backend()
+        monkeypatch.setattr(actions, "resolvePublicUrl", lambda url, **k: None)
         context.request.get = AsyncMock(return_value=MagicMock(status=404, body=AsyncMock(return_value=b"no")))
         result = await b.download_file("https://example.com/missing")
         assert not result.success and "404" in result.error

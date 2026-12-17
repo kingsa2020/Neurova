@@ -54,7 +54,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 #: (模块相对路径, 点位说明)
 EGRESS_POINTS_REQUIRING_GUARD = [
     (
-        "neurova/tool_executor.py",
+        "neurova/tool_layers/web_research_tools.py",
         "_execute_web_fetch：web_fetch 工具抓取任意 url（模型/用户完全可控），"
         "经 resolvePublicUrl→http_fetch 固定 DNS",
     ),

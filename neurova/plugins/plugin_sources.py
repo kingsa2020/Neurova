@@ -27,15 +27,17 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import time
-import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
+from neurova import http_fetch
 from neurova.core.atomic_io import atomic_write_text, quarantine_corrupt_file
 from neurova.core.logger import get_logger
+from neurova.security.safe_fetch import SSRFBlockedError, assertHopAllowed
 
 logger = get_logger(__name__)
 
@@ -116,6 +118,27 @@ def saveSources(pluginRoot: Any, entries: List[Dict[str, str]]) -> bool:
         return False
 
 
+def _isPrivateOrLoopbackHost(host: str) -> bool:
+    """主机是否私网/回环/链路本地/未指定等非公网面。
+
+    字面 IP 与 localhost 在登记期就拒；域名经取回时逐跳 url_guard 解析拦截。
+    """
+    lowered = str(host or "").strip().lower().strip("[]")
+    if not lowered or lowered == "localhost" or lowered.endswith(".localhost"):
+        return True
+    try:
+        ip = ipaddress.ip_address(lowered)
+    except ValueError:
+        return False
+    mapped = getattr(ip, "ipv4_mapped", None)
+    if mapped is not None:
+        ip = mapped
+    return bool(
+        ip.is_loopback or ip.is_private or ip.is_link_local
+        or ip.is_unspecified or ip.is_reserved or ip.is_multicast
+    )
+
+
 def registerSource(pluginRoot: Any, host: str, baseUrl: str) -> bool:
     """登记一个源：host 与 baseUrl 的 host 必须一致（否则登记的是一张假名单）。"""
     host = str(host or "").strip().lower()
@@ -127,6 +150,9 @@ def registerSource(pluginRoot: Any, host: str, baseUrl: str) -> bool:
     if parsed.hostname.lower() != host:
         raise PluginSourceError(REASON_SOURCE_NOT_ALLOWED,
                                 "host 与 baseUrl 不一致：%r vs %r" % (host, parsed.hostname))
+    if _isPrivateOrLoopbackHost(host):
+        raise PluginSourceError(REASON_SOURCE_NOT_ALLOWED,
+                                "插件源不得指向私网/回环/链路本地地址：%r" % host)
     entries = [e for e in loadSources(pluginRoot) if e["host"] != host]
     entries.append({"host": host, "baseUrl": baseUrl})
     entries.sort(key=lambda e: e["host"])
@@ -155,47 +181,95 @@ def isAllowedSource(pluginRoot: Any, url: str) -> bool:
     return bool(host) and host in set(allowedHosts(pluginRoot))
 
 
-def fetchArchive(pluginRoot: Any, url: str) -> Dict[str, Any]:
-    """按白名单取回一个插件包的字节。
+def _requestOnce(
+    url: str,
+    *,
+    headers: Dict[str, str],
+    timeout: float,
+    max_bytes: int,
+    resolution: Any = None,
+):
+    """单跳请求原语（抽成模块函数便于测试注入）。"""
+    return http_fetch.request_once(
+        url,
+        method="GET",
+        headers=headers,
+        timeout=timeout,
+        max_bytes=max_bytes,
+        resolution=resolution,
+    )
 
-    顺序是刻意的：**先判 host → 再发请求 → 读完后再判一次最终 URL 的 host**
-    （urllib 默认跟随重定向；不复查的话，一个白名单 host 可以 302 到任意地方）。
-    超过 `MAX_PLUGIN_ZIP_BYTES` 立即中止，不把超限字节读进内存。
-    """
+
+def _validateFetchHop(pluginRoot: Any, url: str) -> Any:
+    """每一跳请求前的双重门：已注册 host 白名单 + url_guard 公网校验/地址固定。"""
     if not isAllowedSource(pluginRoot, url):
         raise PluginSourceError(
             REASON_SOURCE_NOT_ALLOWED,
-            "插件源未注册：%s（已注册：%s）" % (url, allowedHosts(pluginRoot) or "无"))
-
-    request = urllib.request.Request(
-        str(url), headers={"Accept": "*/*", "User-Agent": "Neurova-Plugin/1.0"})
+            "插件源未注册：%s（已注册：%s）"
+            % (url, allowedHosts(pluginRoot) or "无"),
+        )
     try:
-        with urllib.request.urlopen(request, timeout=PLUGIN_FETCH_TIMEOUT_SECONDS) as response:
-            finalHost = (urlparse(response.geturl()).hostname or "").lower()
-            if finalHost not in set(allowedHosts(pluginRoot)):
-                raise PluginSourceError(
-                    REASON_SOURCE_NOT_ALLOWED,
-                    "取回被重定向到未注册 host：%s" % finalHost)
-            status = getattr(response, "status", 200)
-            if status != 200:
-                raise PluginSourceError(REASON_FETCH_FAILED, "HTTP %s for %s" % (status, url))
-            payload = response.read(MAX_PLUGIN_ZIP_BYTES + 1)
-            if len(payload) > MAX_PLUGIN_ZIP_BYTES:
-                raise PluginSourceError(
-                    REASON_FETCH_TOO_LARGE,
-                    "插件包超过单包上限 %s 字节：%s" % (MAX_PLUGIN_ZIP_BYTES, url))
-    except PluginSourceError:
-        raise
-    except Exception as e:  # noqa: BLE001
-        raise PluginSourceError(REASON_FETCH_FAILED, "取回失败：%s（%s）" % (url, e))
+        return assertHopAllowed(url)
+    except (SSRFBlockedError, ValueError) as e:
+        raise PluginSourceError(
+            REASON_SOURCE_NOT_ALLOWED,
+            "插件源地址未过出站安全校验：%s（%s）" % (url, e),
+        )
 
-    return {
-        "url": str(url),
-        "host": (urlparse(str(url)).hostname or "").lower(),
-        "bytes": payload,
-        "size": len(payload),
-        "fetched_at": time.time(),
-    }
+
+def fetchArchive(pluginRoot: Any, url: str) -> Dict[str, Any]:
+    """按白名单 + url_guard 逐跳校验取回一个插件包的字节。
+
+    顺序是刻意的：**每一跳先判 host 白名单与出站安全（url_guard 解析并固定
+    地址计划）→ 单跳请求不自动跟随 → 3xx Location 回到下一跳再判**；
+    超过 `MAX_PLUGIN_ZIP_BYTES` 立即中止，不把超限字节读进内存。
+    """
+    headers = {"Accept": "*/*", "User-Agent": "Neurova-Plugin/1.0"}
+    current = str(url)
+    for hop in range(http_fetch.MAX_REDIRECT_HOPS + 1):
+        resolution = _validateFetchHop(pluginRoot, current)
+        try:
+            hopResult = _requestOnce(
+                current,
+                headers=headers,
+                timeout=PLUGIN_FETCH_TIMEOUT_SECONDS,
+                max_bytes=MAX_PLUGIN_ZIP_BYTES,
+                resolution=resolution,
+            )
+        except http_fetch.PayloadTooLargeError:
+            raise PluginSourceError(
+                REASON_FETCH_TOO_LARGE,
+                "插件包超过单包上限 %s 字节：%s" % (MAX_PLUGIN_ZIP_BYTES, current),
+            )
+        except PluginSourceError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            raise PluginSourceError(
+                REASON_FETCH_FAILED, "取回失败：%s（%s）" % (current, e))
+        status = int(getattr(hopResult, "status", 0) or 0)
+        location = getattr(hopResult, "location", None)
+        if 300 <= status < 400 and location:
+            if hop >= http_fetch.MAX_REDIRECT_HOPS:
+                raise PluginSourceError(
+                    REASON_FETCH_FAILED,
+                    "插件源重定向超过 %s 跳：%s" % (http_fetch.MAX_REDIRECT_HOPS, url),
+                )
+            current = urljoin(current, str(location))
+            continue
+        if status != 200:
+            raise PluginSourceError(REASON_FETCH_FAILED, "HTTP %s for %s" % (status, current))
+        payload = hopResult.content
+        return {
+            "url": str(url),
+            "host": (urlparse(str(url)).hostname or "").lower(),
+            "bytes": payload,
+            "size": len(payload),
+            "fetched_at": time.time(),
+        }
+    raise PluginSourceError(
+        REASON_FETCH_FAILED,
+        "插件源重定向超过 %s 跳：%s" % (http_fetch.MAX_REDIRECT_HOPS, url),
+    )
 
 
 __all__ = [

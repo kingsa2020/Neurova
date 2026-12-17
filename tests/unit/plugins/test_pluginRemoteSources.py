@@ -84,7 +84,7 @@ class TestRegistry:
             called.append(args)
             raise AssertionError("未注册 host 竟然发出了请求")
 
-        monkeypatch.setattr(plugin_sources.urllib.request, "urlopen", blow)
+        monkeypatch.setattr(plugin_sources, "_requestOnce", blow)
 
         with pytest.raises(plugin_sources.PluginSourceError) as exc:
             plugin_sources.fetchArchive(pluginRoot, "https://evil.example/x.zip")
@@ -119,26 +119,39 @@ class TestRegistry:
                    for rec in caplog.records), [r.getMessage() for r in caplog.records]
 
     def testRedirectToAnotherHostIsRefused(self, pluginRoot, monkeypatch):
+        from neurova.http_fetch import HopResult
+
         plugin_sources.registerSource(pluginRoot, "plugins.example.com",
                                       "https://plugins.example.com/")
+        calls = []
+        monkeypatch.setattr(plugin_sources, "assertHopAllowed",
+                            lambda url, **k: None)
         monkeypatch.setattr(
-            plugin_sources.urllib.request, "urlopen",
-            lambda *a, **k: _FakeResponse(b"PK", finalUrl="https://evil.example/x.zip"))
+            plugin_sources, "_requestOnce",
+            lambda url, **k: (calls.append(url), HopResult(
+                status=302, headers={"location": "https://evil.example/x.zip"},
+                content=b"", location="https://evil.example/x.zip"))[1])
 
         with pytest.raises(plugin_sources.PluginSourceError) as exc:
             plugin_sources.fetchArchive(pluginRoot, "https://plugins.example.com/x.zip")
 
         assert exc.value.reason == plugin_sources.REASON_SOURCE_NOT_ALLOWED, (
             "重定向后没复查 host：白名单 host 可以 302 到任意地方")
+        assert calls == ["https://plugins.example.com/x.zip"], (
+            "重定向目标未过白名单前不得发出第二跳请求")
 
     def testOversizePayloadIsRefused(self, pluginRoot, monkeypatch):
         plugin_sources.registerSource(pluginRoot, "plugins.example.com",
                                       "https://plugins.example.com/")
         monkeypatch.setattr(plugin_sources, "MAX_PLUGIN_ZIP_BYTES", 16)
-        monkeypatch.setattr(
-            plugin_sources.urllib.request, "urlopen",
-            lambda *a, **k: _FakeResponse(b"x" * 17,
-                                          finalUrl="https://plugins.example.com/x.zip"))
+        monkeypatch.setattr(plugin_sources, "assertHopAllowed",
+                            lambda url, **k: None)
+
+        def _tooLarge(url, **kwargs):
+            assert kwargs.get("max_bytes") == 16
+            raise plugin_sources.http_fetch.PayloadTooLargeError("超过上限")
+
+        monkeypatch.setattr(plugin_sources, "_requestOnce", _tooLarge)
 
         with pytest.raises(plugin_sources.PluginSourceError) as exc:
             plugin_sources.fetchArchive(pluginRoot, "https://plugins.example.com/x.zip")

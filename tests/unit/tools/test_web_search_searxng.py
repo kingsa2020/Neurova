@@ -76,7 +76,7 @@ class TestSearxngBackend:
 
         exe = _make_executor()
 
-        def fake_fetch(url, ua, timeout=10):
+        def fake_fetch(url, ua, timeout=10, url_validator=None):
             if "127.0.0.1:8888" in url:
                 raise urllib.error.URLError("connection refused")
             return BING_HTML
@@ -90,7 +90,7 @@ class TestSearxngBackend:
     async def test_searxng_invalid_json_falls_back(self):
         exe = _make_executor()
 
-        def fake_fetch(url, ua, timeout=10):
+        def fake_fetch(url, ua, timeout=10, url_validator=None):
             if "127.0.0.1:8888" in url:
                 return "<html>not json (format=json 未开启)"
             return BING_HTML

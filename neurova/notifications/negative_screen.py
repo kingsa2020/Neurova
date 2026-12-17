@@ -23,9 +23,32 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
+
 from neurova.core.data_root import callerPath
 
 logger = get_logger(__name__)
+
+#: 负一屏推送端点白名单后缀（华为 HiBoard 网关域名族；防止 authCode 外送任意地址）
+ALLOWED_PUSH_HOST_SUFFIX = ".ai.dbankcloud.cn"
+
+
+def validate_push_url(url: str) -> str:
+    """校验负一屏 push_url：仅 https 且 host 属于华为 HiBoard 网关域。
+
+    返回规范后的 URL；非法一律抛 ValueError（调用方 fail-closed，不发出请求）。
+    """
+    raw = str(url or "").strip()
+    parsed = urlparse(raw)
+    if parsed.scheme.lower() != "https":
+        raise ValueError("负一屏推送 URL 仅允许 https")
+    host = (parsed.hostname or "").lower()
+    if not host or not host.endswith(ALLOWED_PUSH_HOST_SUFFIX):
+        raise ValueError(
+            f"负一屏推送 URL 主机不在白名单（仅允许 *{ALLOWED_PUSH_HOST_SUFFIX}）："
+            f"{host or '(空)'}"
+        )
+    return raw
 
 
 # ─── 数据结构 ─────────────────────────────────────────────────────────────────
@@ -368,6 +391,15 @@ class NegativeScreenPusher:
     ) -> PushResult:
         """执行推送请求"""
         try:
+            push_url = validate_push_url(push_url)
+        except ValueError as bad:
+            logger.warning("负一屏推送 URL 被拒绝: %s", bad)
+            return PushResult(
+                success=False,
+                task_id=task_id,
+                error=f"push_url 未通过安全校验: {bad}",
+            )
+        try:
             import aiohttp
 
             # 华为 HiBoard 网关校验请求头：x-trace-id 缺失/为空直接拒绝
@@ -385,7 +417,16 @@ class NegativeScreenPusher:
                     json=push_data,
                     headers=headers,
                     timeout=aiohttp.ClientTimeout(total=self._timeout),
+                    allow_redirects=False,
                 ) as response:
+                    status = int(getattr(response, "status", 200) or 200)
+                    if status < 200 or status >= 300:
+                        return PushResult(
+                            success=False,
+                            task_id=task_id,
+                            response_code=str(status),
+                            error=f"推送端点返回 HTTP {status}（拒绝重定向/异常状态）",
+                        )
                     response_data = await response.json()
 
                     response_code = response_data.get("code", "")

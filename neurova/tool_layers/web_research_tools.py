@@ -218,7 +218,10 @@ class WebResearchToolsMixin:
         import urllib.parse
 
         url = f"{base_url.rstrip('/')}/search?{urllib.parse.urlencode({'q': query, 'format': 'json'})}"
-        raw = self._blocking_fetch(url, "Mozilla/5.0", timeout=10)
+        from neurova.security.url_guard import resolvePublicUrl
+
+        raw = self._blocking_fetch(url, "Mozilla/5.0", timeout=10,
+                                   url_validator=resolvePublicUrl)
         try:
             payload = json.loads(raw)
         except ValueError:
@@ -294,7 +297,10 @@ class WebResearchToolsMixin:
         if searxng_url:
             try:
                 u = f"{searxng_url.rstrip('/')}/search?{urllib.parse.urlencode({'q': query, 'format': 'json'})}"
-                payload = json.loads(self._blocking_fetch(u, "Mozilla/5.0", timeout=10))
+                from neurova.security.url_guard import resolvePublicUrl
+
+                payload = json.loads(self._blocking_fetch(
+                    u, "Mozilla/5.0", timeout=10, url_validator=resolvePublicUrl))
                 out = []
                 for r in payload.get("results", []):
                     url = str(r.get("url") or "").strip()
