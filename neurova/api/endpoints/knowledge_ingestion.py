@@ -21,6 +21,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile
 
 from neurova.api.auth import get_current_user_or_service
+from neurova.api.upload_limits import UploadTooLargeError, readUploadBytes
 from neurova.core.logger import get_logger
 from neurova.core.tenant_scope import resolve_tenant
 from neurova.knowledge.document_pipeline import resolveSourceDates
@@ -30,6 +31,9 @@ from neurova.api.endpoints.knowledge_common import get_repository
 logger = get_logger(__name__)
 
 router = APIRouter()
+
+#: 知识文件导入大小上限（分块流式读，超限 413）
+MAX_KNOWLEDGE_UPLOAD_BYTES = 50 * 1024 * 1024
 
 # 抽取三件套下沉共享层（endpoints 分层守卫不变量 2：叶子之间零交叉）。
 # 本模块的 /import 路由与 knowledge_core 的 PUT 更新路径共用同一份实装，
@@ -78,7 +82,13 @@ async def import_knowledge_file(
     # 直接调用（测试/内部）时未传该参会是 FastAPI Query 默认对象，不能当字符串用。
     sourcePath = source_path if isinstance(source_path, str) else ""
     categoryParam = category if isinstance(category, str) else ""
-    data = await file.read()
+    try:
+        data = await readUploadBytes(file, MAX_KNOWLEDGE_UPLOAD_BYTES)
+    except UploadTooLargeError as exc:
+        raise HTTPException(
+            status_code=413,
+            detail=f"知识文件超过上限（max {MAX_KNOWLEDGE_UPLOAD_BYTES // (1024 * 1024)}MB）",
+        ) from exc
     if not sync:
         from neurova.knowledge.ingest_queue import get_ingress_queue
 

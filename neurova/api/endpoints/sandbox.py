@@ -33,6 +33,7 @@ import asyncio
 import threading
 import typing
 import uuid
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
@@ -145,6 +146,56 @@ class StepRequest(BaseModel):
 
 _SESSIONS: typing.Dict[str, dict] = {}  # session_id -> session data
 _SESSIONS_LOCK = threading.RLock()
+#: session 空闲 TTL（秒）与上限：无回收会让进度条/容器进程长期累积
+SANDBOX_SESSION_TTL_SECONDS = 2 * 60 * 60
+SANDBOX_MAX_SESSIONS = 64
+
+
+def _parseSessionIso(value: typing.Any) -> typing.Optional[datetime]:
+    try:
+        dt = datetime.fromisoformat(str(value))
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except Exception:  # noqa: BLE001 - 畸形时间戳按无时间处理
+        return None
+
+
+def _closeSessionCarrier(session: typing.Any) -> None:
+    if not isinstance(session, dict):
+        return
+    carrier = session.get("carrier")
+    if isinstance(carrier, CodeSandboxSession):
+        try:
+            carrier.close()
+        except Exception:  # noqa: BLE001 - 回收关闭失败不阻断清理
+            pass
+
+
+def _reapSessionsLocked(now: typing.Optional[datetime] = None) -> None:
+    """持有 _SESSIONS_LOCK 时回收过期/超量 session（保留 id='null' 思维沙箱）。"""
+    current = now or datetime.now(timezone.utc)
+    ttl = float(SANDBOX_SESSION_TTL_SECONDS)
+    expired = []
+    for sid, session in list(_SESSIONS.items()):
+        if sid == THOUGHT_SESSION_ID:
+            continue
+        updated = _parseSessionIso(session.get("updated_at") or session.get("created_at"))
+        if updated is None:
+            updated = _parseSessionIso(session.get("created_at"))
+        if updated is not None and (current - updated).total_seconds() > ttl:
+            expired.append(sid)
+    for sid in expired:
+        session = _SESSIONS.pop(sid, None)
+        _closeSessionCarrier(session)
+
+    overflow = len(_SESSIONS) - int(SANDBOX_MAX_SESSIONS)
+    if overflow > 0:
+        candidates = sorted(
+            [(sid, s) for sid, s in _SESSIONS.items() if sid != THOUGHT_SESSION_ID],
+            key=lambda item: str(item[1].get("updated_at") or item[1].get("created_at") or ""),
+        )
+        for sid, session in candidates[:overflow]:
+            _SESSIONS.pop(sid, None)
+            _closeSessionCarrier(session)
 
 
 def reset_execution_sandboxes() -> None:
@@ -177,6 +228,7 @@ def _publicView(session: dict) -> dict:
 
 def _requireSession(sandbox_id: str) -> dict:
     with _SESSIONS_LOCK:
+        _reapSessionsLocked()
         session = _SESSIONS.get(sandbox_id)
     if not session:
         raise HTTPException(status_code=404, detail=f"Sandbox '{sandbox_id}' not found")
@@ -186,6 +238,7 @@ def _requireSession(sandbox_id: str) -> dict:
 def _thoughtSession() -> dict:
     """保留的思维沙箱 session：无容器承载，随需自举。"""
     with _SESSIONS_LOCK:
+        _reapSessionsLocked()
         session = _SESSIONS.get(THOUGHT_SESSION_ID)
         if session is None:
             now = _now()
@@ -217,6 +270,7 @@ def _thoughtSession() -> dict:
 async def list_all_sandboxes(status: typing.Optional[str] = None):
     """列出所有沙箱"""
     with _SESSIONS_LOCK:
+        _reapSessionsLocked()
         results = [_publicView(s) for s in _SESSIONS.values()]
     if status:
         results = [s for s in results if s["status"] == status]
@@ -228,6 +282,7 @@ async def list_all_sandboxes(status: typing.Optional[str] = None):
 async def list_sandboxes(agent_id: str, status: typing.Optional[str] = None):
     """列出某 Agent 的所有沙箱"""
     with _SESSIONS_LOCK:
+        _reapSessionsLocked()
         results = [_publicView(s) for s in _SESSIONS.values() if s.get("agent_id") == agent_id]
     if status:
         results = [s for s in results if s["status"] == status]
@@ -290,6 +345,7 @@ async def start_sandbox(body: SandboxStartRequest):
         "carrier": None,
     }
     with _SESSIONS_LOCK:
+        _reapSessionsLocked()
         _SESSIONS[sandbox_id] = session
     return {"code": 0, "message": "Sandbox started", "data": _publicView(session)}
 

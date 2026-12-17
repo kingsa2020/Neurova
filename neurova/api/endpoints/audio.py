@@ -39,6 +39,10 @@ router = APIRouter()
 from neurova.api.endpoints import get_app_state
 from neurova.api.auth import get_current_user
 from neurova.asr.minutes import getMinutesPipeline, minutesCounters
+from neurova.api.upload_limits import UploadTooLargeError, readUploadBytes
+
+#: 录音纪要上传大小上限（分块流式读，超限 413）
+MAX_VOICE_MINUTES_UPLOAD_BYTES = 50 * 1024 * 1024
 
 
 def require_admin_dep():
@@ -510,7 +514,13 @@ async def create_voice_minutes(
     不静默丢）；处理异步进行，用 GET /minutes/{job_id} 轮询结果。
     判定为"办事"的任务自动落任务看板（createTaskFromVoiceMinutes）。
     """
-    audioBytes = await file.read()
+    try:
+        audioBytes = await readUploadBytes(file, MAX_VOICE_MINUTES_UPLOAD_BYTES)
+    except UploadTooLargeError as exc:
+        raise HTTPException(
+            status_code=413,
+            detail=f"audio_too_large: max {MAX_VOICE_MINUTES_UPLOAD_BYTES} bytes",
+        ) from exc
     if not audioBytes:
         raise HTTPException(status_code=400, detail="empty_audio")
     pipeline = getMinutesPipeline()

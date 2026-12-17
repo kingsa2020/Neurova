@@ -10,8 +10,12 @@ from typing import Any, Dict
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from neurova.api.deps import get_current_user
+from neurova.api.upload_limits import UploadTooLargeError, streamUploadToFile
 
 router = APIRouter()
+
+#: 控制台上传大小上限（分块流式落盘，超限 413 并清理半截文件）
+MAX_CONSOLE_UPLOAD_BYTES = 100 * 1024 * 1024
 
 _SAFE_USER_SEGMENT = re.compile(r"[^A-Za-z0-9_\-]")
 
@@ -40,15 +44,15 @@ async def post_console_upload(
     file_id = str(api.uuid.uuid4())[:8]
     dest = scope / f"{file_id}_{safe_name}"
 
-    content = await file.read()
-    if len(content) > 100 * 1024 * 1024:
-        raise HTTPException(status_code=413, detail="File too large (max 100MB)")
-    dest.write_bytes(content)
+    try:
+        size = await streamUploadToFile(file, dest, MAX_CONSOLE_UPLOAD_BYTES)
+    except UploadTooLargeError as exc:
+        raise HTTPException(status_code=413, detail="File too large (max 100MB)") from exc
 
     file_info = {
         "file_id": file_id,
         "filename": safe_name,
-        "size": len(content),
+        "size": size,
         "content_type": file.content_type or "application/octet-stream",
         "path": str(dest),
         "uploaded_at": api.datetime.datetime.now(api.datetime.timezone.utc).isoformat(),

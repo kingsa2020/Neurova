@@ -108,6 +108,9 @@ _handshakes: Dict[str, Dict[str, Any]] = {}
 _messages: List[Dict[str, Any]] = []
 _external_agents: Dict[str, Dict[str, Any]] = {}
 
+#: 进程内消息日志上限（只保留最新 N 条，防无限 append 打爆内存）
+MAX_COMMUNICATION_MESSAGES = 1000
+
 
 # ---------------------------------------------------------------------------
 # P2-2（评测报告 G-9）：握手与外部 Agent 注册持久化
@@ -380,6 +383,8 @@ async def send_message(
         "status": "sent",
     }
     _messages.append(message)
+    if len(_messages) > MAX_COMMUNICATION_MESSAGES:
+        del _messages[: len(_messages) - MAX_COMMUNICATION_MESSAGES]
 
     # 尝试通过Agent路由发送
     try:
