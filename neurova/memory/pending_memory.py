@@ -241,6 +241,19 @@ def _migrate_entities_column(conn: "sqlite3.Connection") -> None:
         conn.execute("ALTER TABLE pending_memories ADD COLUMN entities TEXT NOT NULL DEFAULT '[]'")
 
 
+def _migrate_merge_columns(conn: "sqlite3.Connection") -> None:
+    """P0-3：合并/更新提案需要 merged_from 目标列表与 metadata（provenance/work_subtype）。"""
+    existing = {row[1] for row in conn.execute("PRAGMA table_info(pending_memories)")}
+    if "merged_from_json" not in existing:
+        conn.execute(
+            "ALTER TABLE pending_memories ADD COLUMN merged_from_json TEXT NOT NULL DEFAULT '[]'"
+        )
+    if "metadata_json" not in existing:
+        conn.execute(
+            "ALTER TABLE pending_memories ADD COLUMN metadata_json TEXT NOT NULL DEFAULT '{}'"
+        )
+
+
 PENDING_MEMORY_DOMAIN = "pending_memories"
 PENDING_SCOPE_KEYS = ("scope_agent_id", "scope_neuser_id", "scope_user_id", "scope_chat_scope")
 
@@ -296,6 +309,7 @@ register_migration(4, _migrate_sensitive_column, domain=PENDING_MEMORY_DOMAIN)
 register_migration(5, _migrate_pending_scope, domain=PENDING_MEMORY_DOMAIN)
 register_migration(6, _migrate_event_time_column, domain=PENDING_MEMORY_DOMAIN)
 register_migration(7, _migrate_entities_column, domain=PENDING_MEMORY_DOMAIN)
+register_migration(8, _migrate_merge_columns, domain=PENDING_MEMORY_DOMAIN)
 
 
 class PendingMemoryStore:
@@ -364,16 +378,22 @@ class PendingMemoryStore:
         sensitive_rule: str = "",
         event_time: str = "",
         entities: Optional[List[str]] = None,
+        merged_from: Optional[List[str]] = None,
+        metadata: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """写入待审记录。命中未决指纹幂等回指（rejected 墓碑 → 拒绝标记，
         pending → 回指既有记录），不新建。判重按提议人隔离：
         (指纹, proposed_by) 分区内至多一条未决行，跨用户互不封存。
 
         核验轮修复②（forget 审批闭环）：proposed_action 标记动作类型
-        （store 新增 / forget 遗忘），confirm 端点据此分流执行——此前
-        forget 提议与普通新增无差别，确认会把遗忘摘要当新记忆入主库。
+        （store 新增 / forget 遗忘 / merge 合并 / update 更新），confirm 端点据此
+        分流执行——此前 forget 提议与普通新增无差别，确认会把遗忘摘要当新记忆入主库。
 
-        S16 人工审阅接通：store 提议（会进主库的动作）经
+        P0-3 合并扩展：merge/update 提案携带 target_memory_id（首目标兼容）+
+        merged_from（全部目标 id 列表）+ metadata（work_subtype / distill_provenance）；
+        仍需人工确认后才落库，确认时由调用方负责旧目标 supersede。
+
+        S16 人工审阅接通：store/merge/update 提议（会进主库的动作）经
         screenPendingProposal 过敏感模式族，命中即落 sensitive_rule 标记
         + 审计留痕，进入人工审阅；forget 提议（内容是删除摘要，不进主库）
         不做筛查。门控关闭时行为与现状完全一致（不标记）。"""
@@ -389,19 +409,37 @@ class PendingMemoryStore:
             raise ValueError("待确认记忆 entities 含拒收敏感信息")
         entitiesJson = json.dumps(sanitizedEntities, ensure_ascii=False)
         action = str(proposed_action or "store").strip().lower()
-        if action not in ("store", "forget"):
+        if action not in ("store", "forget", "merge", "update"):
             raise ValueError(f"未知 proposed_action: {action}")
+        rawMergedFrom = merged_from if isinstance(merged_from, (list, tuple)) else []
+        mergedTargets: List[str] = []
+        for item in rawMergedFrom:
+            targetId = str(item or "").strip()
+            if targetId and targetId not in mergedTargets:
+                mergedTargets.append(targetId)
         target = str(target_memory_id or "").strip()
         if action == "forget" and not target:
             raise ValueError("forget 提议缺少 target_memory_id")
-        # P1#11：store 提议命中遗忘墓碑 → 直接拒绝（不新建 pending）。
+        if action in ("merge", "update"):
+            if not target and mergedTargets:
+                target = mergedTargets[0]
+            if not mergedTargets and target:
+                mergedTargets = [target]
+            if not mergedTargets:
+                raise ValueError(f"{action} 提议缺少合并目标记忆 ID")
+            if target not in mergedTargets:
+                mergedTargets.insert(0, target)
+        metaPayload = metadata if isinstance(metadata, dict) else {}
+        metaJson = json.dumps(metaPayload, ensure_ascii=False, sort_keys=True)
+        mergedJson = json.dumps(mergedTargets, ensure_ascii=False)
+        # P1#11：写库类提议命中遗忘墓碑 → 直接拒绝（不新建 pending）。
         # forget 动作提议不受内容墓碑误伤（其语义是"删目标记忆"，非复活）。
-        if action == "store" and self.is_content_tombstoned(content, scope=scope):
+        if action != "forget" and self.is_content_tombstoned(content, scope=scope):
             return {"rejected": True, "reason": "previously_forgotten", "content": content}
-        # S16：propose 点敏感筛查（仅 store 动作；命中只标记不拒收——本队列
+        # S16：propose 点敏感筛查（仅写库动作；命中只标记不拒收——本队列
         # 即人工审阅面，放行/拒收由人工决定并留痕）。
         sensitiveHit = None
-        if action == "store":
+        if action != "forget":
             from neurova.memory_discipline import screenPendingProposal
 
             sensitiveHit = screenPendingProposal(content)
@@ -415,6 +453,8 @@ class PendingMemoryStore:
         # store 提议互相顶替（确认语义反转：删变存）。
         if action == "forget":
             fp = _fingerprint(f"forget\x00{target}")
+        elif action in ("merge", "update"):
+            fp = _fingerprint(f"{action}\x00{target}\x00{content}")
         owner = str(proposed_by or "")
         scopeValues = _pendingScope(scope)
         with self._lock:
@@ -437,8 +477,9 @@ class PendingMemoryStore:
                 "INSERT INTO pending_memories"
                 " (id, content, category, memory_type, source_sentence, status,"
                 "  fingerprint, proposed_by, created_at, proposed_action, target_memory_id,"
-                "  sensitive_rule, scope_agent_id, scope_neuser_id, scope_user_id, scope_chat_scope, event_time, entities)"
-                " VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "  sensitive_rule, scope_agent_id, scope_neuser_id, scope_user_id, scope_chat_scope,"
+                "  event_time, entities, merged_from_json, metadata_json)"
+                " VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     rec_id,
                     content,
@@ -454,6 +495,8 @@ class PendingMemoryStore:
                     *scopeValues,
                     str(event_time or "").strip(),
                     entitiesJson,
+                    mergedJson,
+                    metaJson,
                 ),
             )
             self._conn.commit()
@@ -470,7 +513,7 @@ class PendingMemoryStore:
         with self._lock:
             row = self._conn.execute(
                 "SELECT id, content, category, memory_type, source_sentence, status,"
-                " memory_id, proposed_by, created_at, decided_by, decided_at, note, proposed_action, target_memory_id, sensitive_rule, scope_agent_id, scope_neuser_id, scope_user_id, scope_chat_scope, event_time, entities"
+                " memory_id, proposed_by, created_at, decided_by, decided_at, note, proposed_action, target_memory_id, sensitive_rule, scope_agent_id, scope_neuser_id, scope_user_id, scope_chat_scope, event_time, entities, merged_from_json, metadata_json"
                 " FROM pending_memories WHERE id = ?",
                 (pending_id,),
             ).fetchone()
@@ -496,7 +539,8 @@ class PendingMemoryStore:
                 "SELECT id, content, category, memory_type, source_sentence, status,"
                 " memory_id, proposed_by, created_at, decided_by, decided_at, note,"
                 " proposed_action, target_memory_id, sensitive_rule, scope_agent_id,"
-                " scope_neuser_id, scope_user_id, scope_chat_scope, event_time, entities"
+                " scope_neuser_id, scope_user_id, scope_chat_scope, event_time, entities,"
+                " merged_from_json, metadata_json"
                 " FROM pending_memories WHERE " + " AND ".join(clauses)
                 + " ORDER BY created_at DESC, rowid DESC",
                 params,
@@ -510,7 +554,7 @@ class PendingMemoryStore:
         with self._lock:
             rows = self._conn.execute(
                 "SELECT id, content, category, memory_type, source_sentence, status,"
-                " memory_id, proposed_by, created_at, decided_by, decided_at, note, proposed_action, target_memory_id, sensitive_rule, scope_agent_id, scope_neuser_id, scope_user_id, scope_chat_scope, event_time, entities"
+                " memory_id, proposed_by, created_at, decided_by, decided_at, note, proposed_action, target_memory_id, sensitive_rule, scope_agent_id, scope_neuser_id, scope_user_id, scope_chat_scope, event_time, entities, merged_from_json, metadata_json"
                 " FROM pending_memories WHERE status = ? ORDER BY decided_at DESC, rowid DESC",
                 (status,),
             ).fetchall()
@@ -518,6 +562,14 @@ class PendingMemoryStore:
 
     @staticmethod
     def _to_dict(row) -> Dict[str, Any]:
+        try:
+            mergedFrom = json.loads(row[21] or "[]")
+        except (TypeError, ValueError, IndexError):
+            mergedFrom = []
+        try:
+            metadata = json.loads(row[22] or "{}")
+        except (TypeError, ValueError, IndexError):
+            metadata = {}
         return {
             "id": row[0],
             "content": row[1],
@@ -540,6 +592,8 @@ class PendingMemoryStore:
             "scope_chat_scope": row[18],
             "event_time": row[19],
             "entities": json.loads(row[20] or "[]"),
+            "merged_from": mergedFrom if isinstance(mergedFrom, list) else [],
+            "metadata": metadata if isinstance(metadata, dict) else {},
         }
 
     # ── 裁决 ──────────────────────────────────────────────────

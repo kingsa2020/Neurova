@@ -30,7 +30,7 @@
 | 鸿蒙端 | `HARMONYOS_*.md` | Mobile/harmony 端事实源 |
 
 <!-- API-FACTS:BEGIN -->
-> **API 读数（生成物）**：端点模块 101 个；OpenAPI 路径 1189 条；HTTP 操作 1387 个（DELETE 82 / GET 638 / PATCH 1 / POST 565 / PUT 101）。
+> **API 读数（生成物）**：端点模块 103 个；OpenAPI 路径 1197 条；HTTP 操作 1399 个（DELETE 85 / GET 641 / PATCH 2 / POST 570 / PUT 101）。
 > 事实源：`neurova.api.app.create_app().openapi()`；生成命令：`python scripts/generate_api_inventory.py --write`。
 <!-- API-FACTS:END -->
 
@@ -166,6 +166,7 @@
 [`08-research/reference_ai_vs_neurova_brain_foundation_model_comparison_2026-12-12.md`](08-research/reference_ai_vs_neurova_brain_foundation_model_comparison_2026-12-12.md)（外部五模态脑信号基础模型（EEG/MEG/iEEG/fMRI/fNIRS，代码 MIT/权重 CC BY-NC）与 Neurova 的**单文档总报告**（2026-12-12 收口：原主报告+记忆/本体专项深挖+PHL+MIE 四份合并，旧四份已退役）：不作总分对比；四条可迁移方法论（各自编码+共享坐标/重建+预测双目标/四次根配比/评测有效性纪律）；记忆深挖 M1 共享召回坐标（代码级推断：外层 `_dedup_rank` raw-score 混排可能打穿内层 RRF，旧账 2026-09-21 已登记；待 M1 红灯实测证实或否证）+ M2 掩码重建 + M3 foresight 半空槽（零生产者 + 索引无验证过滤）+ M4 绝对强度 + M5 每源校准；本体深挖 O1 掩码事实补全/CQ 能力矩阵（`cq_matrix` 仅 hasattr 接线态；CQ 用 `expected`/`accuracy_state`）+ O2 共享实体坐标 + O3 结果接地（`adoption_outcome`）+ O4 源条件化 + O5 离散码本；PHL 框架原生预测/决策（零额外 LLM token）；MIE 推理即补全（四类算子 + 闭包子项：`proveGoal`/`explainGoal`/类比/反事实 + 闭包；`FactExclusion` 只读排除参数）；优先级 P0=M1+O1、P1=M2/M3/O2/O3、P2=M4/M5/O4/O5，D-11 降为 M1 子项；教义 R1–R8 实施门与提交自检；附套件宣称题数 vs 可执行题数、前端 `tests_count` 恒 0 两处漂移，研究参考）
 
 [`08-research/reference_aj_vs_neurova_ontology_evolution_evaluation_2026-12-16.md`](08-research/reference_aj_vs_neurova_ontology_evolution_evaluation_2026-12-16.md)（公众号文章《本体ontology自进化是否可行？3点结论、3个阶段及5个代表工作梳理》（2026-12-13）所述五个工作（EvoOntology / AutoSchemaKG / Evo-DKD / OntoExtend / Evontree）与 Neurova 本体演化域对照：不做总分；文章三结论＝判据在验收侧/本体当策略/收益边际递减；本仓 `neurova/knowledge/ontology/` 基线 `f8b08c69f` 逐条 file:line 核验（64 py / 15,398 行）；借鉴 AJ-1 外部任务判据进候选门禁（CQ accuracy/掩码补全配对评估+漂移）、AJ-2 变更审计账接通常规写面、AJ-3 schema 编辑理由+证据交叉验证、AJ-4 CQ 驱动 TBox 片段扩展、AJ-5 规则外推缺口挖掘；顺带核出 change_log 仅 rollback 写、impactOfDiff 零生产消费、CQ accuracy_state 静态列漂移三处；不照搬×7；研究参考）
+[`08-research/reference_al_vs_neurova_memory_hub_evaluation_2026-12-17.md`](08-research/reference_al_vs_neurova_memory_hub_evaluation_2026-12-17.md)（TencentCloud/TencentDB-Agent-Memory 团队级记忆枢纽与 Neurova 记忆系统**十维加权代码级对照评测**：**Neurova 8.28 vs TencentDB 7.35**——对方强在四类记忆资产统一化/Agent Loadout+ACL/透明 LLM 代理零改接入/L0→L3 自动抽取与溯源（D/F 领先）；本仓强在模型/生命周期/检索融合/时间推理/准入审阅/隔离/测试工程（A/C/G/H 领先）；核出对方测试极薄（13 文件/Proxy 0/Core 1）/CI 无测试/PersonaMem 不可复现/默认鉴权空/ACL 走样/存储型注入未封/去重仅 session 内/L1 溯源丢失/CodeGraph 为外部包桥接；借鉴 P0×3（透明代理接入、团队资产注册+Loadout、L2-L3 场景画像与旧件保护合并）+P1×5+P2×4、不照搬×10；静态读数、未实跑，研究参考）
 [`08-research/reference_ak_vs_neurova_ontology_query_language_evaluation_2026-12-16.md`](08-research/reference_ak_vs_neurova_ontology_query_language_evaluation_2026-12-16.md)（OntoQL / OntoDB（`lias-laboratory/ontoql_v2` 主研，附 `ontoql_v1` 与 `ontodb` 平台；LIAS/ENSMA 学术工作，LGPL-3.0、Java 8 + ANTLR 2.7.7；v2 主源 30,504 行 / 测试 14,836 行 / 249 @Test）与 Neurova 本体域**本体数据库与查询语言专项对照评测**（8 维 20 子项等权 0–5，满分 100）：**OntoQL 64/100 vs Neurova 85/100**——对方=三层（实例/模型/元模型）×（定义/操作/查询）+ VDL 语言家族 + OntoDB 四部存储 + `CREATE EXTENT`/多态 `*` 投影/`typeOf`/`APPROX GEN·SIB` 松弛/三级缓存/三方言 SQL 生成/SPARQL 2006 子集翻译；本仓=治理型本体栈（准入咽喉/规则推理/推导撤销/审计账/租户隔离/九格式导出/MCP 24 curated/901 测试）。核心四维 A–D 40 vs 43 几乎打平，分差来自 E–H 平台治理工程（24 vs 42）；借鉴 AK-1（P1）查询期本体感知校验与诊断、AK-2（P1）多态查询与派生属性闭包、AK-3（P2）无结果松弛阶梯 GEN·SIB、AK-4（P2）多语言术语解析、AK-5（P3，观察）extent/视图映射档案、AK-6（P3，观察）可插拔方言；不照搬×9（用户改元模型/十二层语言家族/运行时物理 extent DDL/无界 SPARQL/无租户会话/字符串版本/硬编码多语言列/NYIE 占位/单次导入快照维护姿态）；静态读数、未跑 Java 侧；研究参考）
 
 ### 2.5 审计报告 / 验证（历史留痕）
@@ -178,6 +179,7 @@
 `全库断点断链与死码审计_2026-11-12.md`（2026-11-12 全库断点审计：50 项发现与执行回执）、
 [`05-reports/全库代码审计报告_2026-11-14.md`](05-reports/全库代码审计报告_2026-11-14.md)（2026-11-14 全库审计：67 项发现＋七项拍板＋全部执行回执）
 - [`05-reports/全仓逐文件审计报告_2026-11-25.md`](05-reports/全仓逐文件审计报告_2026-11-25.md)（2026-11-25 全仓审计：7,394 文件逐文件台账、171 个发现编号、P0×12/P1×96/P2×31、安全复现与优化清单；固定基线 `9fa75e4f1`）
+- [`05-reports/全仓主文件审计报告_2026-12-14.md`](05-reports/全仓主文件审计报告_2026-12-14.md)（2026-12-14 主文件深度审计：入口 + 导入图枢纽 + 119 个 ≥800 行大文件（156 py / 167,982 行 / 生产池 31.2%）；实测 main 三道门禁红（ruff F821×24、吞异常双棘轮、前端 vitest 台账过期）；**1 条 P0**（`/v1/sync` 借任意 agent_id 驱动他人在载 Agent）+ 15 条 P1（门禁红×2、元认知跨用户写、租户键错位、流式 reset、工具账本 call ID、审批重放身份、provider SSRF、AIGC 签名、换行绕过分段、上下文池串写、知识去重跨属主、RSI 自动档不落裁决、context 缺属主门、跨天恢复改属主）与 M-07/M-08 等 P2；10 分片完成/24 分片未启动；基线 `578117104`；**2026-12-16 复核见 §11**：M-01(F821)/M-03(vitest) 已修，棘轮恶化至 9/6 文件越线，1 P0+15 P1 仍在，新增 `/context/workspace` 跨用户读 P1）
 - [`05-reports/全库文件扫描台账_2026-11-25.csv`](05-reports/全库文件扫描台账_2026-11-25.csv)（逐文件扫描深度、发现编号、严重度与结果；`static_scan_only` 不代表人工逐行审过）
 
 ### 2.6 产品 / 品牌 / 鸿蒙端

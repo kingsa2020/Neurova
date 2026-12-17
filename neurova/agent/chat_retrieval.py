@@ -299,6 +299,23 @@ class ChatRetrievalMixin:
         # shadow 只留 metadata（上面已落到 ctx.metadata），不碰提示词。
         retrievalGuidance = self._mergeHookGuidance(ctx, self._ambiguityGuidance(ctx))
 
+        # P0-2：Agent Loadout —— 仅注入调用方 ACL 允许的绑定资产；故障 fail-soft 为空。
+        loadoutBlocks = []
+        try:
+            from neurova.core.identity_context import get_request_user_id
+            from neurova.core.memory_asset_store import resolveLoadoutBlocksForTurn
+            from neurova.core.tenant_scope import resolve_tenant
+
+            _meta = ctx.metadata if isinstance(ctx.metadata, dict) else {}
+            _cfg = getattr(getattr(self, "_agent", None), "config", None)
+            _agentId = str(getattr(_cfg, "agent_id", "") or getattr(getattr(self, "_agent", None), "agent_id", "") or "default")
+            _userId = str(get_request_user_id() or _meta.get("user_id") or getattr(_cfg, "owner_user_id", "") or "")
+            _tenantId = resolve_tenant(_meta)
+            _role = str(_meta.get("role") or "")
+            loadoutBlocks = resolveLoadoutBlocksForTurn(_agentId, _userId, _tenantId, role=_role)
+        except Exception as _loadoutErr:  # noqa: BLE001 - 资产注入是增强面，故障不中断主对话
+            logger.debug("记忆资产 loadout 注入解析跳过: %s", _loadoutErr)
+
         ctx.context = await self.context_orchestrator.build_context(
             user_input=ctx.user_input,
             tool_memory_result=ctx.tool_memory_result,
@@ -322,6 +339,7 @@ class ChatRetrievalMixin:
                 if isinstance(ctx.metadata, dict) and ctx.metadata.get("replay")
                 else None
             ),
+            loadout_blocks=loadoutBlocks,
         )
 
         if ctx.system_prompt:

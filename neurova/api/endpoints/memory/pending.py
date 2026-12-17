@@ -243,18 +243,31 @@ async def confirm_pending_memory(
                     logger.info("normalized_key 覆盖旧记忆 %s（新说法接管）", superseded)
             except Exception:  # noqa: BLE001
                 logger.debug("normalized_key 覆盖跳过", exc_info=True)
-            return manager.remember(
+            meta = {
+                "from_pending": True,
+                "pending_id": pending_id,
+                "chat_scope": candidateScope[3] if all(candidateScope) else "direct",
+                "entities": rec.get("entities") or [],
+            }
+            recMeta = rec.get("metadata") if isinstance(rec.get("metadata"), dict) else {}
+            meta.update(recMeta)
+            newId = manager.remember(
                 content=content,
                 category=category,
                 memory_type=memory_type,
-                metadata={
-                    "from_pending": True,
-                    "pending_id": pending_id,
-                    "chat_scope": candidateScope[3] if all(candidateScope) else "direct",
-                    "entities": rec.get("entities") or [],
-                },
+                metadata=meta,
                 occurred_at=rec.get("event_time") or None,
             )
+            action = str(rec.get("proposed_action") or "store").strip().lower()
+            mergedFrom = rec.get("merged_from") or []
+            if action in ("merge", "update") and newId and mergedFrom:
+                from neurova.memory.conflict_merge import supersedeMergedTargets
+
+                done = supersedeMergedTargets(
+                    manager, mergedFrom, str(newId), basis=f"llm_{action}",
+                )
+                logger.info("待审合并确认：新=%s 旧目标失效=%s", newId, done)
+            return newId
 
         with _recordChatScope(candidateScope):
             out = store.confirm(

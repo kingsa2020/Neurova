@@ -25,6 +25,12 @@ import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
+from neurova.memory.conflict_merge import (
+    MERGE_PROMPT_VERSION,
+    adjudicateConflictMerge,
+    mergeEnabled,
+    normalizeWorkType,
+)
 from neurova.memory.pending_memory import PENDING_SCOPE_KEYS, get_pending_memory_store
 from neurova.memory_admission import currentAdmissionPolicy, screenMemoryContent
 
@@ -32,6 +38,7 @@ logger = logging.getLogger(__name__)
 
 #: 灰度开关：默认 sparse（仅 episodic 轮；显式 off 关闭）
 DISTILL_ENV = "NEUROVA_MEMORY_DISTILL"
+DISTILL_PROMPT_VERSION = "distill-v2"
 
 #: 单次归纳的 LLM 超时（秒）
 _LLM_TIMEOUT_S = 30.0
@@ -79,6 +86,9 @@ _counters: Dict[str, int] = {
     "flagged": 0,
     "rewritten": 0,
     "rewriteFailed": 0,
+    "merged": 0,
+    "mergeSkipped": 0,
+    "mergeCalls": 0,
 }
 
 
@@ -222,8 +232,11 @@ def _buildPrompt(window: str) -> str:
         "（用户偏好、约束、项目背景、明确结论）。\n"
         "只输出 JSON 数组，每项形如 "
         '{"content": "事实一句话", "category": "preference|constraint|project|fact", '
-        '"memory_type": "semantic", "event_time": "YYYY-MM-DD 或空串", '
+        '"memory_type": "semantic", "subtype": "", "event_time": "YYYY-MM-DD 或空串", '
         '"entities": ["实体名称"]}。'
+        "subtype 可选：遇到工作协作记忆时填 work_fact/work_task/work_method/work_artifact"
+        "（分别表示项目事实/任务/方法/资产），普通对话留空串；"
+        "后端会把 work_* 归一到现有 memory_type/category 闭集。"
         "event_time 只在对话里出现明确事件日期时填写，没有就给空串——不要编造。"
         "entities 只列事实中明确出现的人物、组织、地点或项目，没有就给 []。"
         "content 必须是自包含事实句：不得使用代词/指示词（他/她/它/这个/那个/"
@@ -264,11 +277,21 @@ def _parseCandidates(text: str) -> List[Dict[str, str]]:
             "content": content,
             "category": str(item.get("category") or "").strip() or "fact",
             "memory_type": str(item.get("memory_type") or "").strip() or "semantic",
+            "subtype": str(item.get("subtype") or "").strip().lower(),
             # W1：事件时间维度（T1 occurred_at 的抽取上游）；缺省空串=诚实
             # 「没提」，不编造日期
             "event_time": str(item.get("event_time") or "").strip(),
             "entities": entities[:16],
         })
+    # P0-3：work_* 类型映射回既有 memory_type/category 闭集（原类型保留在 subtype）
+    for candidate in out:
+        baseType, baseCategory, subtype = normalizeWorkType(
+            candidate.get("memory_type"), candidate.get("category"),
+            candidate.get("subtype"),
+        )
+        candidate["memory_type"] = baseType
+        candidate["category"] = baseCategory
+        candidate["subtype"] = subtype
     return out
 
 
@@ -400,10 +423,11 @@ async def _distillWindow(
     inputTokens = estimate_tokens(window)
     _bump("turns")
     _recordMetric("turn")
+    extractPrompt = _buildPrompt(window)
     try:
         response = await asyncio.wait_for(
             llm.chat(
-                [{"role": "user", "content": _buildPrompt(window)}],
+                [{"role": "user", "content": extractPrompt}],
                 temperature=0.0, max_tokens=_maxOutputTokens(),
             ),
             timeout=_LLM_TIMEOUT_S,
@@ -432,6 +456,33 @@ async def _distillWindow(
     # M1：写入侧自包含/实体显化（sparse 只标记；full 每候选一次有界重写）
     candidates = await _applySelfContainment(llm, candidates, mode)
 
+    # P0-3：跨会话冲突合并裁决（批量一次；旧件保护/降级在 conflict_merge 确定性执行）
+    mergeAttempted = False
+    if candidates and mergeEnabled():
+        beforeMerge = candidates
+        candidates = await adjudicateConflictMerge(
+            agent, llm, candidates, scope=scope, sessionId=session_id,
+        )
+        mergeAttempted = candidates is not beforeMerge or any(
+            (c.get("distill_metadata") or {}).get("distill_provenance", {}).get(
+                "merge_prompt_version") == MERGE_PROMPT_VERSION
+            for c in candidates
+        )
+        if mergeAttempted:
+            _bump("mergeCalls")
+    extractSha = hashlib.sha256(extractPrompt.encode("utf-8")).hexdigest()[:16]
+    for candidate in candidates:
+        meta = dict(candidate.get("distill_metadata") or {})
+        prov = dict(meta.get("distill_provenance") or {})
+        prov.setdefault("extract_prompt_version", DISTILL_PROMPT_VERSION)
+        prov["extract_prompt_sha256"] = extractSha
+        prov.setdefault("action", "store")
+        prov.setdefault("targets", [])
+        meta["distill_provenance"] = prov
+        if candidate.get("subtype"):
+            meta["work_subtype"] = candidate["subtype"]
+        candidate["distill_metadata"] = meta
+
     def usageValue(key):
         value = usage.get(key) if isinstance(usage, dict) else getattr(usage, key, None)
         return int(value or 0)
@@ -451,10 +502,18 @@ async def _distillWindow(
         str(row.get("id") or "")
         for row in store.list_pending(proposed_by="distiller", scope=scope)
     }
-    submitted = skipped_sensitive = duplicates = 0
+    submitted = skipped_sensitive = duplicates = merged = mergeSkipped = 0
     enforce = currentAdmissionPolicy() == "enforce"
     for candidate in candidates:
         content = candidate["content"]
+        action = str(candidate.get("proposed_action") or "store").strip().lower()
+        if action == "skip":
+            mergeSkipped += 1
+            _bump("mergeSkipped")
+            continue
+        if action not in ("merge", "update"):
+            action = "store"
+        targetIds = [str(t) for t in (candidate.get("target_ids") or []) if str(t)]
         if enforce and screenMemoryContent(content) is not None:
             skipped_sensitive += 1
             _bump("skippedSensitive")
@@ -467,9 +526,13 @@ async def _distillWindow(
                 memory_type=candidate["memory_type"],
                 source_sentence=source_sentence[:200],
                 proposed_by="distiller",
+                proposed_action=action,
+                target_memory_id=targetIds[0] if targetIds else "",
                 scope=scope,
                 event_time=candidate.get("event_time", ""),
                 entities=candidate.get("entities") or [],
+                merged_from=targetIds,
+                metadata=candidate.get("distill_metadata") or {},
             )
         except Exception as exc:  # noqa: BLE001 - 单条候选失败不拖垮整批
             logger.warning("蒸馏候选落候选队列失败: %s", exc)
@@ -489,16 +552,20 @@ async def _distillWindow(
             existing_ids.add(record_id)
         submitted += 1
         _bump("submitted")
+        if action in ("merge", "update"):
+            merged += 1
+            _bump("merged")
         _recordMetric("submitted")
 
     _noteSuccess(agent_id)
     logger.info(
-        "记忆蒸馏完成（%s/%s）：候选 %d，入候选队列 %d，敏感跳过 %d，重复 %d",
-        agent_id, session_id or "-", len(candidates), submitted,
+        "记忆蒸馏完成（%s/%s）：候选 %d，入候选队列 %d，合并/更新 %d，合并跳过 %d，敏感跳过 %d，重复 %d",
+        agent_id, session_id or "-", len(candidates), submitted, merged, mergeSkipped,
         skipped_sensitive, duplicates,
     )
     return {
         "candidates": len(candidates), "submitted": submitted,
+        "merged": merged, "merge_skipped": mergeSkipped,
         "skipped_sensitive": skipped_sensitive, "duplicates": duplicates,
         "usage": usageReading,
         "agent_id": agent_id,

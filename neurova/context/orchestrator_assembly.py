@@ -8,7 +8,7 @@ logger = get_logger(__name__)
 
 class ContextAssemblyMixin:
 
-    async def build_context(self, user_input: str, tool_memory_result: Optional[Dict]=None, auto_execute_result: Optional[Dict]=None, tool_decision: str='do_not_execute', experience_items: Optional[list]=None, relevant_memories: Optional[list]=None, session_context: Optional[list]=None, crystallized_patterns: Optional[list]=None, voice_context: Optional[Dict]=None, citation_registry: Optional[Any]=None, chat_collab: bool=False, chat_room_id: str='', chat_channel_group: bool=False, chat_channel: str='', chat_group_id: str='', retrieval_guidance: Optional[str]=None, pinned_view: Optional[str]=None) -> List[Dict]:
+    async def build_context(self, user_input: str, tool_memory_result: Optional[Dict]=None, auto_execute_result: Optional[Dict]=None, tool_decision: str='do_not_execute', experience_items: Optional[list]=None, relevant_memories: Optional[list]=None, session_context: Optional[list]=None, crystallized_patterns: Optional[list]=None, voice_context: Optional[Dict]=None, citation_registry: Optional[Any]=None, chat_collab: bool=False, chat_room_id: str='', chat_channel_group: bool=False, chat_channel: str='', chat_group_id: str='', retrieval_guidance: Optional[str]=None, pinned_view: Optional[str]=None, loadout_blocks: Optional[list]=None) -> List[Dict]:
         """构建完整的 LLM 上下文（Phase 2-5）。
 
         A12-01：本轮会话身份写入任务级 ContextVar 覆盖（并发会话各自隔离），
@@ -40,11 +40,12 @@ class ContextAssemblyMixin:
                 chat_group_id=chat_group_id,
                 retrieval_guidance=retrieval_guidance,
                 pinned_view=pinned_view,
+                loadout_blocks=loadout_blocks,
             )
         finally:
             _TURN_SESSION_OVERRIDE.reset(token)
 
-    async def _buildContextWithTurn(self, user_input: str, tool_memory_result: Optional[Dict]=None, auto_execute_result: Optional[Dict]=None, tool_decision: str='do_not_execute', experience_items: Optional[list]=None, relevant_memories: Optional[list]=None, session_context: Optional[list]=None, crystallized_patterns: Optional[list]=None, voice_context: Optional[Dict]=None, citation_registry: Optional[Any]=None, chat_collab: bool=False, chat_room_id: str='', chat_channel_group: bool=False, chat_channel: str='', chat_group_id: str='', retrieval_guidance: Optional[str]=None, pinned_view: Optional[str]=None) -> List[Dict]:
+    async def _buildContextWithTurn(self, user_input: str, tool_memory_result: Optional[Dict]=None, auto_execute_result: Optional[Dict]=None, tool_decision: str='do_not_execute', experience_items: Optional[list]=None, relevant_memories: Optional[list]=None, session_context: Optional[list]=None, crystallized_patterns: Optional[list]=None, voice_context: Optional[Dict]=None, citation_registry: Optional[Any]=None, chat_collab: bool=False, chat_room_id: str='', chat_channel_group: bool=False, chat_channel: str='', chat_group_id: str='', retrieval_guidance: Optional[str]=None, pinned_view: Optional[str]=None, loadout_blocks: Optional[list]=None) -> List[Dict]:
         """构建完整的 LLM 上下文（Phase 2-5）
 
         Args:
@@ -92,7 +93,7 @@ class ContextAssemblyMixin:
             window_msgs = window['window_msgs']
             window_budget = window['window_budget']
             _system_assembly = window['system_assembly']
-            collected = self._collectPoolBlocks(window_msgs, relevant_memories, experience_items, crystallized_patterns, citation_registry, folded_hashes=window.get('folded_hashes'))
+            collected = self._collectPoolBlocks(window_msgs, relevant_memories, experience_items, crystallized_patterns, citation_registry, folded_hashes=window.get('folded_hashes'), loadout_blocks=loadout_blocks)
             blocks = collected['blocks']
             injected_hashes = collected['injected_hashes']
             self._drawPoolHistory(user_input, window_budget, window_msgs, blocks, injected_hashes, chat_collab, chat_room_id, chat_channel_group, chat_channel, chat_group_id)
@@ -135,7 +136,7 @@ class ContextAssemblyMixin:
                 logger.debug('workspace view 注入跳过: %s', e)
             self._appendPoolEnvelope(context, blocks, user_input, voice_context, pinned_view, tool_memory_result, auto_execute_result, tool_memory_context, agent_emotion, retrieval_guidance, window_budget, window_msgs)
             return await self._finishContext(context, reflectionCandidates=reflection_selected, authoredTexts=authored)
-        candidate_pool = self._buildCandidatePool(system_instructions, developer_instructions, user_input, conversation_context, retrieval_guidance, relevant_memories, experience_items, crystallized_patterns, agent_emotion, voice_context, reflection_logs)
+        candidate_pool = self._buildCandidatePool(system_instructions, developer_instructions, user_input, conversation_context, retrieval_guidance, relevant_memories, experience_items, crystallized_patterns, agent_emotion, voice_context, reflection_logs, loadout_blocks=loadout_blocks)
         if not hasattr(self._agent, 'context_builder') or self._agent.context_builder is None:
             logger.warning('context_builder 不可用，降级为简单上下文构建（保留已收集的候选上下文，避免丢失记忆/对话）')
             fallback = [{'role': 'system', 'content': '\n\n'.join(system_instructions)}]
@@ -262,7 +263,7 @@ class ContextAssemblyMixin:
             'folded_hashes': set(fold_state.get('folded_hashes') or ()),
         }
 
-    def _collectPoolBlocks(self, window_msgs, relevant_memories, experience_items, crystallized_patterns, citation_registry, folded_hashes=None):
+    def _collectPoolBlocks(self, window_msgs, relevant_memories, experience_items, crystallized_patterns, citation_registry, folded_hashes=None, loadout_blocks=None):
         from neurova.context_pool import ContextInput, ContextSource
         blocks: Dict[str, list] = {'memories': [], 'lessons': [], 'experience': [], 'emotion': [], 'tooling': [], 'history': []}
         _poolInjector = getattr(self, '_unifiedInjector', None)
@@ -283,6 +284,12 @@ class ContextAssemblyMixin:
                 blocks['memories'].append(render_memory_line(memory, registry=citation_registry))
             except Exception:
                 blocks['memories'].append(f'[记忆] {content}')
+        for block in loadout_blocks or []:
+            text = str(block or '').strip()
+            if not text:
+                continue
+            injected_hashes.add(ContextInput.compute_hash(ContextSource.MEMORY, text))
+            blocks['memories'].append(text)
         for experience in experience_items or []:
             content = experience.get('content', str(experience)) if isinstance(experience, dict) else str(experience)
             injected_hashes.add(ContextInput.compute_hash(ContextSource.EXPERIENCE, content))
@@ -388,7 +395,7 @@ class ContextAssemblyMixin:
             self._poolDiscardReadout = _discard_report
         context.append({'role': 'user', 'content': f'{_env}\n\n{user_input}' if _env else user_input})
 
-    def _buildCandidatePool(self, system_instructions, developer_instructions, user_input, conversation_context, retrieval_guidance, relevant_memories, experience_items, crystallized_patterns, agent_emotion, voice_context, reflection_logs):
+    def _buildCandidatePool(self, system_instructions, developer_instructions, user_input, conversation_context, retrieval_guidance, relevant_memories, experience_items, crystallized_patterns, agent_emotion, voice_context, reflection_logs, loadout_blocks=None):
         from neurova.context_pool import ContextInput, ContextSource
         candidate_pool = []
         for instruction in system_instructions:
@@ -408,6 +415,10 @@ class ContextAssemblyMixin:
                 content = str(memory)
                 metadata = {}
             candidate_pool.append(ContextInput(source=ContextSource.MEMORY, content=content, metadata=metadata))
+        for block in loadout_blocks or []:
+            text = str(block or '').strip()
+            if text:
+                candidate_pool.append(ContextInput(source=ContextSource.MEMORY, content=text, metadata={'kind': 'memory_asset'}))
         for tag, content, prio in dedupe_experience_sources(experience_items, crystallized_patterns):
             candidate_pool.append(ContextInput(source=ContextSource.EXPERIENCE, content=f'{tag}{content}', priority=prio))
         if agent_emotion:

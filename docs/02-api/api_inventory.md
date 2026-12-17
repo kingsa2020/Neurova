@@ -4,7 +4,7 @@
 > **生成命令**：`python scripts/generate_api_inventory.py --write`
 > **快照日期**：2026-12-17
 > **事实源**：前端模块 `NeurUI/src/api/modules/`；后端端点 `neurova/api/endpoints/`与真实 `create_app().openapi()`。
-> **真实 API 读数**：端点模块 101 个；OpenAPI 路径 1189 条；HTTP 操作 1387 个（DELETE 82 / GET 638 / PATCH 1 / POST 565 / PUT 101）。
+> **真实 API 读数**：端点模块 103 个；OpenAPI 路径 1197 条；HTTP 操作 1399 个（DELETE 85 / GET 641 / PATCH 2 / POST 570 / PUT 101）。
 > 本表**由脚本产出，不要手改**；接口报文与字段以 [API_REFERENCE.md](../02-api/API_REFERENCE.md) 为准。
 
 过期判据不是日历而是**双向差集**：代码树增删一个模块，本表与代码树的差集即非空，守卫 `tests/unit/test_api_inventory_freshness_guard.py` 立刻报红并给出差集两侧的名单。
@@ -90,7 +90,7 @@
 
 > `NeurUI/src/api/index.ts` 是 axios 实例与鉴权拦截器，`NeurUI/src/api/auth.ts` / `NeurUI/src/api/neuron.ts` 是模块目录之外的单文件客户端，三者不属本表模块口径。
 
-## 二、后端挂载前缀（103 条）
+## 二、后端挂载前缀（105 条）
 
 | 端点模块 | 挂载前缀 |
 |------|------|
@@ -153,7 +153,9 @@
 | `neurova/api/endpoints/mcp_server_api.py` | `/api/v1/mcp` |
 | `neurova/api/endpoints/media.py` | `/api/v1/media` |
 | `neurova/api/endpoints/memory/crud.py` | `/api/v1/memory` |
+| `neurova/api/endpoints/memory_assets_api.py` | `/api/v1/memory-assets` |
 | `neurova/api/endpoints/memory_enhancement.py` | `/api/v1/memory-enhancement` |
+| `neurova/api/endpoints/memory_proxy_api.py` | `/api/v1/memory-proxy` |
 | `neurova/api/endpoints/memory_settings_api.py` | `/api/v1/memory-settings` |
 | `neurova/api/endpoints/memory_share_groups.py` | `/api/v1/memory-share-groups` |
 | `neurova/api/endpoints/metacognition_api.py` | `/api/v1/metacognition` |
@@ -210,7 +212,7 @@
 
 **未挂载路由模块**（全仓定义了路由、装配后却不在路由表里 —— 运行时不提供服务）：无
 
-**后端已注册、前端无模块直连的挂载点**（内部/平台面，通常由控制台或 SDK 消费）：`/api/acp`, `/api/coordination`, `/api/neuron`, `/api/v1/artifacts`, `/api/v1/auth`, `/api/v1/auth/2fa`, `/api/v1/auth/oidc`, `/api/v1/backups`, `/api/v1/chat`, `/api/v1/computers`, `/api/v1/diagnostics`, `/api/v1/knowledge-integration`, `/api/v1/knowledge/categories`, `/api/v1/logs`, `/api/v1/mcp`, `/api/v1/mobile/push`, `/api/v1/openplatform`, `/api/v1/phase3`, `/api/v1/skill-versions`, `/api/v1/skills`, `/api/v1/swarm-queue`, `/api/v1/workspace`, `/v1/mcp`, `/v1/mcp/agent-tools`
+**后端已注册、前端无模块直连的挂载点**（内部/平台面，通常由控制台或 SDK 消费）：`/api/acp`, `/api/coordination`, `/api/neuron`, `/api/v1/artifacts`, `/api/v1/auth`, `/api/v1/auth/2fa`, `/api/v1/auth/oidc`, `/api/v1/backups`, `/api/v1/chat`, `/api/v1/computers`, `/api/v1/diagnostics`, `/api/v1/knowledge-integration`, `/api/v1/knowledge/categories`, `/api/v1/logs`, `/api/v1/mcp`, `/api/v1/memory-assets`, `/api/v1/memory-proxy`, `/api/v1/mobile/push`, `/api/v1/openplatform`, `/api/v1/phase3`, `/api/v1/skill-versions`, `/api/v1/skills`, `/api/v1/swarm-queue`, `/api/v1/workspace`, `/v1/mcp`, `/v1/mcp/agent-tools`
 
 
 ## 四、前端调用 ↔ 后端注册 差集
@@ -219,7 +221,7 @@
 
 ## 五、后端已注册 ↔ 前端消费方 差集
 
-下列 **17** 个后端挂载前缀无任何前端模块直连，属「后端已就位、前端待补消费方」的显式清单：
+下列 **19** 个后端挂载前缀无任何前端模块直连，属「后端已就位、前端待补消费方」的显式清单：
 
 | 后端挂载前缀 |
 |------|
@@ -232,6 +234,8 @@
 | `/frontend` |
 | `/knowledge-integration` |
 | `/mcp` |
+| `/memory-assets` |
+| `/memory-proxy` |
 | `/metrics` |
 | `/openplatform` |
 | `/phase3` |
@@ -241,7 +245,7 @@
 | `/swarm-queue` |
 | `/workspace` |
 
-## 六、OpenAPI 端点清单（1189 条路径）
+## 六、OpenAPI 端点清单（1197 条路径）
 
 | 路径 | HTTP 方法 |
 |------|------------|
@@ -962,12 +966,20 @@
 | `/api/v1/media/{media_id}/metadata` | GET |
 | `/api/v1/media/{media_id}/restore` | POST |
 | `/api/v1/memory` | GET, POST |
+| `/api/v1/memory-assets` | GET, POST |
+| `/api/v1/memory-assets/loadout/{agent_id}` | GET |
+| `/api/v1/memory-assets/{asset_id}` | DELETE, GET, PATCH |
+| `/api/v1/memory-assets/{asset_id}/acl` | DELETE, POST |
+| `/api/v1/memory-assets/{asset_id}/bind` | POST |
+| `/api/v1/memory-assets/{asset_id}/bind/{agent_id}` | DELETE |
 | `/api/v1/memory-enhancement/batch` | POST |
 | `/api/v1/memory-enhancement/categories` | GET |
 | `/api/v1/memory-enhancement/export` | GET |
 | `/api/v1/memory-enhancement/import` | POST |
 | `/api/v1/memory-enhancement/{memory_id}/forget` | POST |
 | `/api/v1/memory-enhancement/{memory_id}/strengthen` | POST |
+| `/api/v1/memory-proxy/{agent_id}/v1/chat/completions` | POST |
+| `/api/v1/memory-proxy/{agent_id}/v1/messages` | POST |
 | `/api/v1/memory-settings/settings` | GET, PUT |
 | `/api/v1/memory-settings/settings/discipline` | GET, PUT |
 | `/api/v1/memory-settings/settings/export` | GET |

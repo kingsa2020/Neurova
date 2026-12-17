@@ -15,7 +15,7 @@
 | API 参考 | [API_REFERENCE.md](../02-api/API_REFERENCE.md) | 接口事实源；端点读数见下方生成区 |
 
 <!-- API-FACTS:BEGIN -->
-> **API 读数（生成物）**：端点模块 101 个；OpenAPI 路径 1189 条；HTTP 操作 1387 个（DELETE 82 / GET 638 / PATCH 1 / POST 565 / PUT 101）。
+> **API 读数（生成物）**：端点模块 103 个；OpenAPI 路径 1197 条；HTTP 操作 1399 个（DELETE 85 / GET 641 / PATCH 2 / POST 570 / PUT 101）。
 > 事实源：`neurova.api.app.create_app().openapi()`；生成命令：`python scripts/generate_api_inventory.py --write`。
 <!-- API-FACTS:END -->
 
@@ -264,10 +264,11 @@
 
 ### 05-reports 报告
 
-**全仓审计（2026-11-25）**：
+**全仓审计（2026-11-25 / 2026-12-14）**：
 
 - [全仓逐文件审计报告_2026-11-25.md](../05-reports/全仓逐文件审计报告_2026-11-25.md) — 7,394 文件审计台账配套报告；171 个发现编号（P0×12/P1×96/P2×31、未接线/死码×15、重复/误报收窄×5、优化×12），固定基线 `9fa75e4f1`
 - [全库文件扫描台账_2026-11-25.csv](../05-reports/全库文件扫描台账_2026-11-25.csv) — 逐文件记录扫描深度、发现编号、最高严重度与审计结果；静态扫描不等同于人工逐行审过
+- [全仓主文件审计报告_2026-12-14.md](../05-reports/全仓主文件审计报告_2026-12-14.md) — 入口 + 导入图枢纽 + 119 个 ≥800 行大文件深度审计（156 py / 167,982 行 / 生产池 31.2%）；实测 main 三道门禁红；**1 条 P0**（`/v1/sync` 借任意 agent_id 驱动他人在载 Agent）+ 15 条 P1（门禁红×2、元认知跨用户写、租户键错位、流式 reset、工具账本 call ID、审批重放身份、provider SSRF、AIGC 签名、换行绕过分段、上下文池串写、知识去重跨属主、RSI 自动档不落裁决、context 缺属主门、跨天恢复改属主）与 M-07/M-08 等 P2；34 分片覆盖表（10 片完成/24 片未启动）；基线 `578117104`；2026-12-16 复核（§11）：M-01/M-03 已修、棘轮恶化、1 P0+15 P1 仍在、新增 `/context/workspace` 跨用户读
 
 **测试报告**：
 
@@ -315,6 +316,7 @@
 
 ### 08-research 研究
 
+- [reference_al_vs_neurova_memory_hub_evaluation_2026-12-17.md](../08-research/reference_al_vs_neurova_memory_hub_evaluation_2026-12-17.md) — 与 TencentCloud/TencentDB-Agent-Memory（团队级 Agent 记忆枢纽，默认分支 `feat/server_team` @ `8dd01fedd`，MIT，31.5k stars，四服务 TypeScript 262.7k 行）的**记忆系统十维加权代码级对照评测**：**Neurova 8.28 vs TencentDB 7.35**——对方强在四类资产统一化（ChatMemory/Skill/Wiki/CodeGraph）+ Agent Loadout/ACL + 透明 OpenAI/Anthropic 代理（9 客户端零改接入）+ L0→L3 自动抽取 + 生成溯源（D 9.0/F 9.0）；本仓强在记忆模型/生命周期/常驻答案、加权 RRF 多通道检索、时间推理、准入审阅、隔离与 3,531 测试文件工程底盘（A/C/G/H 领先）；同时核出对方公开树硬伤：仅 13 个跟踪测试文件（Proxy 0/Core 1）、CI 仅 main PR 无测试、PersonaMem +59% 无复现脚本、默认部署鉴权空/ACL 多处走样/存储型注入未封/去重仅 session 内/L1 溯源读回丢失/hybrid 忽略阈值/CodeGraph 实为外部包桥接；借鉴清单 P0×3（透明代理接入/团队资产注册+Loadout/L2-L3 场景画像与旧件保护合并）+P1×5（缓存友好注入/原生代码图谱/可观测审计/Prompt 溯源/运维小件）+P2×4；不照搬×10；静态读数、未跑对方服务；研究参考（竞品/外部对标，研究参考）
 - [reference_ak_vs_neurova_ontology_query_language_evaluation_2026-12-16.md](../08-research/reference_ak_vs_neurova_ontology_query_language_evaluation_2026-12-16.md) — 与 OntoQL / OntoDB（LIAS/ENSMA 的本体数据库语言引擎，`lias-laboratory/ontoql_v2` / `ontoql_v1` / `ontodb`，LGPL-3.0、Java 8 + ANTLR 2.7.7）的**本体数据库与查询语言专项对照评测**（8 维 20 子项等权 0–5）：**OntoQL 64/100 vs Neurova 85/100**——对方强在 B/C（OntoDB 四部存储 + extent/视图 + 三层九类声明式语言 + SQL 式查询/`*` 多态/`typeOf`/`APPROX GEN·SIB` 松弛，24 vs 19）；本仓强在 D/F/G/H（规则推理与约束校验、治理版本审计租户、API/MCP/导出、测试工程）；**核心四维 A–D 40 vs 43 几乎打平，分差来自平台工程**；借鉴 AK-1（P1）查询期本体感知校验与诊断、AK-2（P1）多态查询与派生属性闭包、AK-3（P2）无结果松弛阶梯、AK-4（P2）多语言术语解析、AK-5（P3，观察）extent/视图映射档案、AK-6（P3，观察）可插拔方言；不照搬×9（用户改元模型/十二层语言家族/运行时物理 extent DDL/无界 SPARQL/无租户会话/字符串版本/硬编码多语言列/NYIE 占位/单次导入快照维护姿态）；静态读数、未跑 Java 侧；研究参考
 - [reference_aj_vs_neurova_ontology_evolution_evaluation_2026-12-16.md](../08-research/reference_aj_vs_neurova_ontology_evolution_evaluation_2026-12-16.md) — 与公众号文章《本体ontology自进化是否可行？3点结论、3个阶段及5个代表工作梳理》（2026-12-13）所述五个工作（EvoOntology / AutoSchemaKG / Evo-DKD / OntoExtend / Evontree）的**本体演化域对照与借鉴候选**（研究参考，未做总分对比）：文章主旨＝判据在验收侧、本体当策略（版本/审计/灰度/回滚）；本仓侧以 `f8b08c69f` 工作树逐条 file:line 核验 `neurova/knowledge/ontology/`（64 py / 15,398 行）——治理面（基线回滚/三臂门禁/dry-run/审批/推导撤销/质量门）总体强于五工作共同短板；借鉴 AJ-1（P1）候选门禁接外部任务判据（CQ accuracy / 掩码补全配对评估 + 多轮漂移）、AJ-2（P1）变更审计账接通常规写面、AJ-3（P2）schema 编辑理由+证据交叉验证、AJ-4（P2）CQ 驱动 TBox 片段扩展、AJ-5（P2）规则外推缺口挖掘；顺带核出三处漂移（change_log 仅 rollback 写、impactOfDiff 零生产消费、5 行 CQ accuracy_state 静态列漂移，均附影响面）；不照搬×7；研究参考
 - [reference_ag_vs_neurova_memory_system_evaluation_2026-11-30.md](../08-research/reference_ag_vs_neurova_memory_system_evaluation_2026-11-30.md) — 与 vectorize-io/hindsight（专用 agent 记忆系统，MIT、v1.3.0、64k 星、主实现 395 文件约 19.8 万行+测试 776 文件+122 迁移，LongMemEval SOTA 自报 83.6%~91.4%，论文 arXiv:2512.12818）的**记忆域全链路代码级对照评测**（十维各 10 分，逐格双方 file:line 证据）：**Neurova 72.0 vs 参照系 ag 90.0**——对方大胜写入管线（LLM 结构化抽取 4 模式+双时间戳+实体两阶段解析+delta retain content_hash diff+流式 mini-batch）、检索融合（四路并行+RRF k=60 纯 rank 融合+cross-encoder fallback 链+三乘性 boost+SearchTracer）、巩固演化（写入后自动巩固+决策模型 triage 省 40% LLM+evidence/proof_count+refine 不覆盖+observation_history）、时间推理（occurred/mentioned 双时间戳+temporal 通道+text2date 16 语言）、反思常驻知识（reflect ReAct agent+mental models/pages 常驻答案 DB read 零 LLM+delta 刷新 token -70%+RetractedGrounding 反撤回）与评测方法论（system-tests/system-evals 双包分离+category 化+冻结重放+诱饵+trap 先判+judge 多数复核）；**本仓唯一反超维=生命周期治理 9.0 vs 6.5**（温度贝叶斯遗忘曲线/软删恢复/S16 世代失效/judgeClauseConflict 确定性冲突裁决单源/pending 人工审阅，对方无 TTL 无主动遗忘冲突判定全靠 LLM 且自认批失败丢删除指令盲区）；借鉴已升级为**超越计划 15 卡五批次**（目标=综合复评 ≥91 超越对方 90；逐维涨分预算 +18.5（满预算 72→90.5，验收线 ≥91 需额外 +0.5）；批次一评测三件套+RRF 融合先行、批次二时间推理 T1 双时间戳/T2 temporal 通道/T3 规则式日期解析最大单项 +3.5、批次三巩固 triage+evidence+常驻答案+反撤回、批次四 LLM 抽取档/实体归一/delta diff、批次五 redact 档+SQLite 任务队列恢复语义；守恒项七条防涨分吞掉本仓强项——D8 门不动/巩固不造第二套/抽取不绕 S7+S16 闸/确定性优先/净 LOC/A-B 零新增/**隔离不变式全卡基线（一切改动遵守租户+agent 隔离：行级四元组+isolation fail-closed，新表必须带作用域列，禁止跨作用域合并/共享〔对方 shared scope 全局合并语义不学〕，后台任务原作用域恢复，复评违规一票否决）**；不学×5；复评只认机制在场+消费面闭环+红绿证据三件齐；**2026-11-30 十五卡独立复审未通过：版本接口跨作用域泄漏触发隔离一票否决，生产插件召回增强链路另获阻断；两项根因已修复，待重新独立复评，先前 91.0 已撤回**；评分为当日静态读数，引用对方机制前先核上游版本（竞品/外部对标，研究参考）

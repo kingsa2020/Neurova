@@ -230,6 +230,19 @@ ENTRY_POINTS: Dict[str, Dict[str, object]] = {
         "requestSource": "get_current_user()['user_id'] or 'default'（浏览器 profile 按用户池化）",
         "carrierSource": "该入口不跑对话回合，不产生 metadata 载体",
     },
+    "neurova/api/endpoints/governance.py": {
+        "kind": "notATurnEntry",
+        "requestSource": "req.user_id（带外审批记录的发起者 id）——A05-02 根修在重放执行前写入、"
+                         "try/finally 还原唯一通道，避免执行期技能租户/凭据桶落到 default",
+        "carrierSource": "不产生 metadata 载体；重放已批准工具，不是对话回合入口",
+    },
+    "neurova/api/endpoints/memory_proxy_api.py": {
+        "kind": "notATurnEntry",
+        "requestSource": "caller['user_id']（get_proxy_caller 解出的服务端身份：JWT 或 API key，"
+                         "不接受 body 自报身份）——请求边界写唯一通道，供记忆召回/落库/成本归属",
+        "carrierSource": "不产生 metadata 载体；外部协议代理直连 multi_model_client，"
+                         "不调用 agent.chat，身份同时用于 Agent 属主门与记忆作用域",
+    },
 }
 
 

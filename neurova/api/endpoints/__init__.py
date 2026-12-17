@@ -311,6 +311,8 @@ ENDPOINT_MODULES = [
     ("neurova.api.endpoints.channel_sharing", "/v1/channel-sharing", "Channel Sharing API"),
     ("neurova.api.endpoints.audio", "/v1/audio", "Audio API"),
     ("neurova.api.endpoints.memory_share_groups", "/v1", "Memory Share Groups API"),
+    ("neurova.api.endpoints.memory_assets_api", "/v1", "Memory Assets API"),
+    ("neurova.api.endpoints.memory_proxy_api", "/v1", "Memory Proxy API"),
     ("neurova.api.endpoints.session_sync", "/v1/sync", "Session Sync API"),
     ("neurova.api.endpoints.neurflow_api", "/v1/neurflow", "Neurflow Workflow API"),
     ("neurova.api.endpoints.mcp_server_api", "/v1/mcp", "Neurova MCP Server Face"),

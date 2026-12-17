@@ -417,6 +417,21 @@ class IdleTimeTracker(BaseModule):
                                 self.log_info(f"常驻答案随 idle 巩固刷新: {len(refreshed)} 条")
                     except Exception as e:  # noqa: BLE001 - 刷新失败不阻断整理
                         self.log_debug(f"Standing answer refresh skipped: {e}")
+                    # P0-3：L2 场景 / L3 画像轻量摘要（确定性、作用域内、幂等；fail-soft）
+                    try:
+                        from neurova.memory.layered_digest import (
+                            layeredDigestEnabled,
+                            synthesizeLayeredDigest,
+                        )
+
+                        if layeredDigestEnabled():
+                            digestStats = synthesizeLayeredDigest(
+                                self._memory_manager, chat_scope=str(chat_scope or "direct"),
+                            )
+                            if digestStats.get("created") or digestStats.get("updated"):
+                                self.log_info(f"分层摘要随 idle 巩固刷新: {digestStats}")
+                    except Exception as e:  # noqa: BLE001 - 摘要失败不阻断整理，但留痕
+                        self.log_debug(f"Layered digest refresh skipped: {e}")
                     # 主动回忆·定时巩固（14 号设计稿落地批，2026-11-20 拍板挂
                     # 睡眠周期尾部）：整理落定后对久未访问记忆做一轮模拟回忆
                     # 升温（proactive_recall.enabled 总开关；fail-soft，

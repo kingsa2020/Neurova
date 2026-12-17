@@ -842,6 +842,21 @@ async def get_current_user_or_service(
     return await get_current_user(credentials)
 
 
+def _apiKeyIdentity(apiKey: Any) -> Dict[str, Any]:
+    """API 密钥 → 统一身份字典（get_current_user_or_api_key / 记忆代理共用单源）。"""
+    return {
+        "user_id": apiKey.user_id,
+        "username": f"apikey:{apiKey.name}",
+        "role": "user",
+        # 密钥只绑定到 user 一层，第二层按 `_user_identity` 的既有口径回退同一身份
+        "neuser_id": apiKey.user_id,
+        "agent_id": apiKey.agent_id,
+        "key_id": apiKey.key_id,
+        "tenant_id": str(getattr(apiKey, "tenant_id", "") or "default"),
+        "auth_source": "api_key",
+    }
+
+
 async def get_current_user_or_api_key(
     request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
@@ -872,17 +887,58 @@ async def get_current_user_or_api_key(
                 detail="Invalid, revoked or expired API key",
                 headers={"WWW-Authenticate": "Bearer"},
             )
-        return {
-            "user_id": apiKey.user_id,
-            "username": f"apikey:{apiKey.name}",
-            "role": "user",
-            # 密钥只绑定到 user 一层，第二层按 `_user_identity` 的既有口径回退同一身份
-            "neuser_id": apiKey.user_id,
-            "agent_id": apiKey.agent_id,
-            "key_id": apiKey.key_id,
-            "tenant_id": str(getattr(apiKey, "tenant_id", "") or "default"),
-            "auth_source": "api_key",
-        }
+        return _apiKeyIdentity(apiKey)
+
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Not authenticated",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+async def get_proxy_caller(
+    request: Request,
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
+) -> Dict[str, Any]:
+    """记忆代理专用凭证门：JWT 或 API 密钥，两种客户端头形态都认。
+
+    与 `get_current_user_or_api_key` 的差别只在「Bearer 里放的可能是 API 密钥」：
+    OpenAI 兼容客户端把 api_key 放 Authorization: Bearer，Anthropic 客户端放
+    x-api-key。判据按 token 形状分流（三段点分视为 JWT，走严格 JWT 校验且失败
+    不降级；否则走 APIKeyManager 校验）——不静默把坏 JWT 当密钥，也不放宽 JWT 面。
+    返回身份字典附加 `permissions`（供代理端判定只读密钥不得消费/写记忆）。
+    """
+    if credentials:
+        token = str(credentials.credentials or "").strip()
+        if token.count(".") == 2:
+            return await get_current_user(credentials)
+        from neurova.api.api_key_manager import get_api_key_manager
+
+        apiKey = get_api_key_manager().validate_key(token)
+        if apiKey is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid, revoked or expired API key",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        identity = _apiKeyIdentity(apiKey)
+        identity["permissions"] = list(getattr(apiKey, "permissions", []) or [])
+        return identity
+
+    rawKey = (request.headers.get(_API_KEY_HEADER) or "").strip()
+    if rawKey:
+        from neurova.api.api_key_manager import get_api_key_manager
+
+        apiKey = get_api_key_manager().validate_key(rawKey)
+        if apiKey is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid, revoked or expired API key",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        identity = _apiKeyIdentity(apiKey)
+        identity["permissions"] = list(getattr(apiKey, "permissions", []) or [])
+        return identity
 
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,

@@ -76,7 +76,7 @@ class TestGeneratedApiFacts:
             )
 
     def test_inventory_publishes_every_real_openapi_operation(self, realOpenApi):
-        published = (PROJECT_ROOT / "docs/09-dev-progress/api_inventory.md").read_text(encoding="utf-8")
+        published = generator.INVENTORY_PATH.read_text(encoding="utf-8")
         assert published.count("> **真实 API 读数**") == 1, "清单头部生成读数重复"
         text = generator.renderInventory("2026-11-28")
         assert "## 六、OpenAPI 端点清单" in text, "清单没有逐端点生成区"
@@ -114,7 +114,7 @@ class TestGeneratedApiFacts:
         assert generator.apiFactProblems() == []
 
     def test_report_names_a_drifted_inventory_machine_block(self, tmp_path, monkeypatch):
-        source = (PROJECT_ROOT / "docs/09-dev-progress/api_inventory.md").read_text(encoding="utf-8")
+        source = generator.INVENTORY_PATH.read_text(encoding="utf-8")
         target = tmp_path / "api_inventory.md"
         target.write_text(
             source.replace(generator.BLOCK_END, "陈旧端点行\n" + generator.BLOCK_END),
@@ -128,7 +128,7 @@ class TestGeneratedApiFacts:
         )
 
     def test_inventory_writer_preserves_manual_prose(self, tmp_path, monkeypatch):
-        source = (PROJECT_ROOT / "docs/09-dev-progress/api_inventory.md").read_text(encoding="utf-8")
+        source = generator.INVENTORY_PATH.read_text(encoding="utf-8")
         target = tmp_path / "api_inventory.md"
         target.write_text(source + "\n人工尾注必须保留\n", encoding="utf-8")
         monkeypatch.setattr(generator, "INVENTORY_PATH", target)
@@ -138,7 +138,7 @@ class TestGeneratedApiFacts:
         )
 
     def test_snapshot_date_advances_when_generated_inventory_changes(self, tmp_path, monkeypatch):
-        source = (PROJECT_ROOT / "docs/09-dev-progress/api_inventory.md").read_text(encoding="utf-8")
+        source = generator.INVENTORY_PATH.read_text(encoding="utf-8")
         currentDate = generator.extractSnapshotDate(source)
         assert currentDate is not None, "清单快照日期缺失，日期推进判据无从作答"
         source = source.replace(currentDate.isoformat(), "2020-01-02", 1)

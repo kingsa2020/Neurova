@@ -167,6 +167,33 @@
           "title": "AbsenceCheckRequest",
           "type": "object"
         },
+        "AclGrantRequest": {
+          "properties": {
+            "permission": {
+              "default": "read",
+              "description": "read | use | admin",
+              "title": "Permission",
+              "type": "string"
+            },
+            "principal_id": {
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Principal Id",
+              "type": "string"
+            },
+            "principal_type": {
+              "description": "user | role | agent",
+              "title": "Principal Type",
+              "type": "string"
+            }
+          },
+          "required": [
+            "principal_type",
+            "principal_id"
+          ],
+          "title": "AclGrantRequest",
+          "type": "object"
+        },
         "ActivateModelRequest": {
           "description": "激活模型请求",
           "properties": {
@@ -1430,6 +1457,121 @@
           "title": "ArtifactInfo",
           "type": "object"
         },
+        "AssetCreateRequest": {
+          "properties": {
+            "agent_id": {
+              "default": "",
+              "description": "属主 Agent（visibility=agent 时必填）",
+              "title": "Agent Id",
+              "type": "string"
+            },
+            "asset_type": {
+              "description": "chat_memory | skill | wiki | code_graph",
+              "title": "Asset Type",
+              "type": "string"
+            },
+            "content_text": {
+              "default": "",
+              "maxLength": 20000,
+              "title": "Content Text",
+              "type": "string"
+            },
+            "description": {
+              "default": "",
+              "maxLength": 4000,
+              "title": "Description",
+              "type": "string"
+            },
+            "metadata": {
+              "additionalProperties": true,
+              "title": "Metadata",
+              "type": "object"
+            },
+            "name": {
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Name",
+              "type": "string"
+            },
+            "visibility": {
+              "default": "private",
+              "description": "private | team | restricted | agent",
+              "title": "Visibility",
+              "type": "string"
+            }
+          },
+          "required": [
+            "asset_type",
+            "name"
+          ],
+          "title": "AssetCreateRequest",
+          "type": "object"
+        },
+        "AssetUpdateRequest": {
+          "properties": {
+            "content_text": {
+              "anyOf": [
+                {
+                  "maxLength": 20000,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Content Text"
+            },
+            "description": {
+              "anyOf": [
+                {
+                  "maxLength": 4000,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Description"
+            },
+            "metadata": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Metadata"
+            },
+            "name": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Name"
+            },
+            "visibility": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Visibility"
+            }
+          },
+          "title": "AssetUpdateRequest",
+          "type": "object"
+        },
         "AttachmentRequest": {
           "description": "附件请求",
           "properties": {
@@ -1891,6 +2033,34 @@
             "agent_id"
           ],
           "title": "BenchmarkRunRequest",
+          "type": "object"
+        },
+        "BindingRequest": {
+          "properties": {
+            "agent_id": {
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Agent Id",
+              "type": "string"
+            },
+            "injection_mode": {
+              "default": "summary",
+              "description": "direct | summary | tool | reference",
+              "title": "Injection Mode",
+              "type": "string"
+            },
+            "priority": {
+              "default": 50,
+              "maximum": 100.0,
+              "minimum": 0.0,
+              "title": "Priority",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "agent_id"
+          ],
+          "title": "BindingRequest",
           "type": "object"
         },
         "BoardCreate": {
@@ -61201,6 +61371,535 @@
           ]
         }
       },
+      "/api/v1/memory-assets": {
+        "get": {
+          "operationId": "list_memory_assets_memory_assets_get",
+          "parameters": [
+            {
+              "in": "query",
+              "name": "asset_type",
+              "required": false,
+              "schema": {
+                "default": "",
+                "title": "Asset Type",
+                "type": "string"
+              }
+            },
+            {
+              "in": "query",
+              "name": "include_archived",
+              "required": false,
+              "schema": {
+                "default": false,
+                "title": "Include Archived",
+                "type": "boolean"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "列出调用方可见的记忆资产",
+          "tags": [
+            "Memory Assets API",
+            "memory-assets"
+          ]
+        },
+        "post": {
+          "operationId": "create_memory_asset_memory_assets_post",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetCreateRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "创建记忆资产（owner/tenant 由服务端身份派生）",
+          "tags": [
+            "Memory Assets API",
+            "memory-assets"
+          ]
+        }
+      },
+      "/api/v1/memory-assets/loadout/{agent_id}": {
+        "get": {
+          "operationId": "get_agent_loadout_memory_assets_loadout__agent_id__get",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "agent_id",
+              "required": true,
+              "schema": {
+                "title": "Agent Id",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "读取 Agent 固定装配的资产与渲染块",
+          "tags": [
+            "Memory Assets API",
+            "memory-assets"
+          ]
+        }
+      },
+      "/api/v1/memory-assets/{asset_id}": {
+        "delete": {
+          "operationId": "delete_memory_asset_memory_assets__asset_id__delete",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "asset_id",
+              "required": true,
+              "schema": {
+                "title": "Asset Id",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "软删除记忆资产（owner/admin）",
+          "tags": [
+            "Memory Assets API",
+            "memory-assets"
+          ]
+        },
+        "get": {
+          "operationId": "get_memory_asset_memory_assets__asset_id__get",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "asset_id",
+              "required": true,
+              "schema": {
+                "title": "Asset Id",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "读取单条记忆资产",
+          "tags": [
+            "Memory Assets API",
+            "memory-assets"
+          ]
+        },
+        "patch": {
+          "operationId": "update_memory_asset_memory_assets__asset_id__patch",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "asset_id",
+              "required": true,
+              "schema": {
+                "title": "Asset Id",
+                "type": "string"
+              }
+            }
+          ],
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetUpdateRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "更新记忆资产（owner/admin）",
+          "tags": [
+            "Memory Assets API",
+            "memory-assets"
+          ]
+        }
+      },
+      "/api/v1/memory-assets/{asset_id}/acl": {
+        "delete": {
+          "operationId": "revoke_asset_acl_memory_assets__asset_id__acl_delete",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "asset_id",
+              "required": true,
+              "schema": {
+                "title": "Asset Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "query",
+              "name": "principal_type",
+              "required": true,
+              "schema": {
+                "title": "Principal Type",
+                "type": "string"
+              }
+            },
+            {
+              "in": "query",
+              "name": "principal_id",
+              "required": true,
+              "schema": {
+                "title": "Principal Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "query",
+              "name": "permission",
+              "required": false,
+              "schema": {
+                "default": "read",
+                "title": "Permission",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "撤销资产 ACL（owner/admin）",
+          "tags": [
+            "Memory Assets API",
+            "memory-assets"
+          ]
+        },
+        "post": {
+          "operationId": "grant_asset_acl_memory_assets__asset_id__acl_post",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "asset_id",
+              "required": true,
+              "schema": {
+                "title": "Asset Id",
+                "type": "string"
+              }
+            }
+          ],
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AclGrantRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "授予资产 ACL（owner/admin）",
+          "tags": [
+            "Memory Assets API",
+            "memory-assets"
+          ]
+        }
+      },
+      "/api/v1/memory-assets/{asset_id}/bind": {
+        "post": {
+          "operationId": "bind_asset_to_agent_memory_assets__asset_id__bind_post",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "asset_id",
+              "required": true,
+              "schema": {
+                "title": "Asset Id",
+                "type": "string"
+              }
+            }
+          ],
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BindingRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "将资产固定装配到 Agent（owner/admin）",
+          "tags": [
+            "Memory Assets API",
+            "memory-assets"
+          ]
+        }
+      },
+      "/api/v1/memory-assets/{asset_id}/bind/{agent_id}": {
+        "delete": {
+          "operationId": "unbind_asset_from_agent_memory_assets__asset_id__bind__agent_id__delete",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "asset_id",
+              "required": true,
+              "schema": {
+                "title": "Asset Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "path",
+              "name": "agent_id",
+              "required": true,
+              "schema": {
+                "title": "Agent Id",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "解除 Agent 装配（owner/admin）",
+          "tags": [
+            "Memory Assets API",
+            "memory-assets"
+          ]
+        }
+      },
       "/api/v1/memory-enhancement/batch": {
         "post": {
           "description": "批量操作记忆 —— 逐条落真库，失败逐条点名（不回退影子副本）",
@@ -61628,6 +62327,122 @@
           "summary": "Strengthen Memory",
           "tags": [
             "Memory Enhancement API"
+          ]
+        }
+      },
+      "/api/v1/memory-proxy/{agent_id}/v1/chat/completions": {
+        "post": {
+          "operationId": "proxyOpenAIChatCompletions_memory_proxy__agent_id__v1_chat_completions_post",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "agent_id",
+              "required": true,
+              "schema": {
+                "title": "Agent Id",
+                "type": "string"
+              }
+            }
+          ],
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Body",
+                  "type": "object"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "OpenAI 兼容记忆代理",
+          "tags": [
+            "Memory Proxy API",
+            "memory-proxy"
+          ]
+        }
+      },
+      "/api/v1/memory-proxy/{agent_id}/v1/messages": {
+        "post": {
+          "operationId": "proxyAnthropicMessages_memory_proxy__agent_id__v1_messages_post",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "agent_id",
+              "required": true,
+              "schema": {
+                "title": "Agent Id",
+                "type": "string"
+              }
+            }
+          ],
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Body",
+                  "type": "object"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Anthropic 兼容记忆代理",
+          "tags": [
+            "Memory Proxy API",
+            "memory-proxy"
           ]
         }
       },
@@ -89736,7 +90551,7 @@
       }
     }
   },
-  "routeCount": 109,
+  "routeCount": 111,
   "websocketPaths": [
     "/api/v1/audio/asr/stream",
     "/api/v1/console/ws/{client_id}",

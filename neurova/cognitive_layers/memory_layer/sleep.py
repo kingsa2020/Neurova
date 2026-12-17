@@ -1227,6 +1227,25 @@ class SleepConsolidation(StateValuesStore):
                     except Exception as e:  # noqa: BLE001 - 刷新失败不阻断睡眠
                         logger.warning("常驻答案刷新失败（不阻断睡眠）: %s", e)
 
+                    # P0-3：L2 场景 / L3 画像摘要刷新（确定性、作用域内、幂等；fail-soft）
+                    try:
+                        from neurova.memory.layered_digest import (
+                            layeredDigestEnabled,
+                            synthesizeLayeredDigest,
+                        )
+
+                        from neurova.core.turn_context import get_turn_chat_scope
+
+                        if layeredDigestEnabled():
+                            digestStats = synthesizeLayeredDigest(
+                                self.memory_manager,
+                                chat_scope=str(get_turn_chat_scope() or "direct"),
+                            )
+                            if digestStats.get("created") or digestStats.get("updated"):
+                                logger.info("分层摘要随睡眠刷新: %s", digestStats)
+                    except Exception as e:  # noqa: BLE001 - 摘要失败不阻断睡眠，但留痕
+                        logger.warning("分层摘要刷新失败（不阻断睡眠）: %s", e)
+
                     result = {
                         "duration_minutes": duration_minutes,
                         "total_processed": cycle["total_processed"],
