@@ -88,6 +88,25 @@ LANGUAGES: Dict[str, Dict[str, Any]] = {
 #: 语言别名收口（前端下拉值 → 规范名）
 LANGUAGE_ALIASES = {"js": "javascript"}
 
+#: 平台后端子进程的最小环境白名单（键名大写比较，Windows 环境变量名不区分大小写）。
+#: 只透传解释器与子进程运行所需键；宿主凭据（NEUROVA_*、*_API_KEY、JWT/密钥等）一律不带入。
+SANDBOX_ENV_ALLOWLIST = frozenset({
+    "PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC",
+    "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE", "LOCALAPPDATA",
+    "LANG", "LC_ALL", "LC_CTYPE", "PYTHONIOENCODING",
+})
+
+
+def buildSandboxEnv(source: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+    """构造沙箱子进程环境：白名单投影 + 解释器必需项，绝不 `dict(os.environ)` 全量透传。"""
+    origin = os.environ if source is None else source
+    env = {
+        key: value for key, value in origin.items()
+        if str(key).upper() in SANDBOX_ENV_ALLOWLIST
+    }
+    env.setdefault("PYTHONIOENCODING", "utf-8")
+    return env
+
 
 def supportedLanguages() -> List[str]:
     """支持的语言（有限枚举，与前端下拉对齐）。"""
@@ -236,8 +255,7 @@ class CodeSandboxSession:
                 "不静默换成别的解释器执行"
             )
         workspace = self.workspace()
-        env = dict(os.environ)
-        env.setdefault("PYTHONIOENCODING", "utf-8")
+        env = buildSandboxEnv()
         if resolved["backend"] == "appcontainer":
             if language == "python":
                 argv = [executable, "-c", command]

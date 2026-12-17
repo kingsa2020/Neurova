@@ -38,6 +38,7 @@ from neurova.security.safe_archive import UnsafeArchiveError, safe_extract_zip
 from neurova.core.lazy_singleton import lazySingleton
 from neurova.plugins import plugin_sources
 from neurova.plugins.plugin_errors import PluginError  # noqa: F401  (既有 import 面继续可用)
+from neurova.plugins.plugin_manifest import resolvePluginEntryPoint, validatePluginName
 
 logger = get_logger(__name__)
 
@@ -335,7 +336,8 @@ class PluginManager:
             manifest = self._load_manifest(pluginRootDir)
             if not manifest:
                 raise PluginError("no_manifest", "远程包解出后没有可解析的 manifest")
-            name = str(manifest.get("name") or pluginRootDir.name)
+            name = validatePluginName(manifest.get("name") or pluginRootDir.name)
+            resolvePluginEntryPoint(pluginRootDir, manifest.get("entry_point", "main.py"))
             if expectedName and name != expectedName:
                 raise PluginError(
                     "name_mismatch",
@@ -383,8 +385,10 @@ class PluginManager:
                 manifest = self._load_manifest(item)
                 if manifest:
                     try:
+                        itemName = validatePluginName(manifest.get("name", item.name))
+                        resolvePluginEntryPoint(item, manifest.get("entry_point", "main.py"))
                         record = PluginRecord(
-                            name=manifest.get("name", item.name),
+                            name=itemName,
                             version=manifest.get("version", "1.0.0"),
                             description=manifest.get("description", ""),
                             author=manifest.get("author", ""),
@@ -470,7 +474,8 @@ class PluginManager:
                 "不自动映射——execute:commands → system 是变宽，那种决定只能由人重做一次"
                 % plugin_path.name)
 
-        name = manifest.get("name", plugin_path.name)
+        name = validatePluginName(manifest.get("name", plugin_path.name))
+        resolvePluginEntryPoint(plugin_path, manifest.get("entry_point", "main.py"))
         existing = self._plugins.get(name)
         if existing is not None:
             if existing.loaded or self.routesMounted(name)[0]:
@@ -614,6 +619,11 @@ class PluginManager:
         if not record.enabled:
             raise PluginError("not_enabled", "插件未启用，不能装载：%s" % plugin_name)
 
+        # 入口/名字边界先于摘要对账：state.json 与清单都可能被改写，越界入口
+        # 不能等到 exec_module 才发现（且摘要只钉插件根，覆盖不到根外 .py）。
+        validatePluginName(record.name)
+        entryPoint = resolvePluginEntryPoint(record.path, record.entry_point)
+
         # 装载前对账（§6-172 批 31 / P3 插件半区）：与技能通道同一处判定
         # （`artifact_digest.checkArtifact` 是全仓唯一的"钉过没有 / 符不符"口径）。
         # 刻意放在这里而不是 `_load_plugin_module` 里——那个函数的宽
@@ -623,7 +633,7 @@ class PluginManager:
             record.path, record.artifactDigest,
             anchorKey=artifact_digest.artifactKey("plugin", record.name))
         if digestStatus == artifact_digest.STATUS_UNPINNED:
-            if not (Path(record.path) / record.entry_point).exists():
+            if not entryPoint.is_file():
                 # 空壳不首钉、不落账：登记里没摘要、盘上又连入口都没有，把这份状态钉成权威，
                 # 日后真补上字节反被这份读数判篡改。拒因交给下面 `_load_plugin_module` 那条
                 # 既有的 `entry_not_loaded`——同一件事不另造一套词（§6-259 末段同根因第二命中点）。
@@ -969,9 +979,9 @@ class PluginManager:
         """
         try:
             plugin_path = Path(record.path)
-            entry_point = plugin_path / record.entry_point
+            entry_point = resolvePluginEntryPoint(plugin_path, record.entry_point)
 
-            if not entry_point.exists():
+            if not entry_point.is_file():
                 logger.error("Entry point not found: %s", entry_point)
                 return None
 

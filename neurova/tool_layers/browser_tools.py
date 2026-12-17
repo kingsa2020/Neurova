@@ -710,6 +710,36 @@ class BrowserToolsMixin:
             return {"error": "缺少 role 参数（文件输入元素，来自快照）"}
         if not isinstance(paths, list) or not [p for p in paths if str(p).strip()]:
             return {"error": "缺少 paths（要上传的本地文件路径列表）"}
+        from pathlib import Path
+
+        from neurova.security.tool_guard import FilePathGuardian
+        from neurova.skills.sandbox_root import resolveWorkspaceRoot
+
+        # 上传边界（审计 C3 / F-04）：逐路径锚定 agent 工作区并做 containment，
+        # 拒绝工作区外文件与工作区内的凭据文件；相对路径按工作区解析后传给后端。
+        workspace = Path(resolveWorkspaceRoot(getattr(self, "_agent", None))).resolve()
+        guardian = FilePathGuardian()
+        resolvedPaths = []
+        for raw in paths:
+            text = str(raw).strip()
+            if not text:
+                continue
+            rawPath = Path(text)
+            candidate = (rawPath if rawPath.is_absolute() else workspace / text).resolve()
+            if candidate != workspace and workspace not in candidate.parents:
+                return {
+                    "success": False,
+                    "error": (
+                        f"路径越界: '{text}' 不在 agent 工作区 {workspace} 内"
+                        "（browser_upload 只允许上传工作区内文件）"
+                    ),
+                }
+            if not candidate.is_file():
+                return {"success": False, "error": f"文件不存在: {text}"}
+            sensitive = guardian._match_sensitive_component(str(candidate))
+            if sensitive:
+                return {"success": False, "error": f"拒绝上传敏感文件（{sensitive}）: {text}"}
+            resolvedPaths.append(str(candidate))
         name = params.get("name")
         generation = params.get("generation")
         try:
@@ -719,7 +749,7 @@ class BrowserToolsMixin:
             result = self._normalize_browser_result(
                 await manager.browser_upload(
                     role,
-                    [str(p) for p in paths],
+                    resolvedPaths,
                     name=name,
                     generation=int(generation) if generation is not None else None,
                 )

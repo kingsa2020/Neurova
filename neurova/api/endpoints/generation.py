@@ -942,7 +942,7 @@ async def serve_generation_file(
         raise HTTPException(status_code=400, detail="非法文件名")
     root = Path(_GENERATION_OUTPUT_DIR).resolve()
     path = (root / name).resolve()
-    if not str(path).startswith(str(root)) or not path.is_file():
+    if not path.is_relative_to(root) or not path.is_file():
         raise HTTPException(status_code=404, detail="文件不存在")
     owner = get_generation_task_ledger().ownerForLocalFilename(name)
     uid = str(current_user.get("user_id") or "")

@@ -66,6 +66,8 @@ _REASON_TO_STATUS = {
     "not_a_directory": 400,
     "no_manifest": 400,
     "empty_source": 400,
+    "invalid_name": 400,           # 清单 name 不是单一路径段（不可拼插件根/路由命名空间）
+    "invalid_entry_point": 400,    # 清单 entry_point 越出插件根（不可执行根外 .py）
     "unmet_dependencies": 409,
     # 盘上字节 ≠ 登记时钉下的那份（P3 构件完整性，§6-172 批 31）：与"依赖不满足"同类，
     # 都是"资源状态不允许这个动作"，人要从登记面重装或还原文件，不是改请求参数。

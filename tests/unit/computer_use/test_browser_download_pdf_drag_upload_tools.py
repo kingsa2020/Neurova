@@ -271,11 +271,13 @@ class TestExecutorWiring:
     @pytest.mark.asyncio
     async def test_uploadPassesPaths(self, executor, tmp_path):
         inst, fake = executor
+        # C3 起上传路径锚定 agent 工作区并做 containment，测试文件须落在工作区内
+        inst._agent.workspace_path = str(tmp_path)
         f = tmp_path / "a.txt"
         f.write_text("x")
         result = await inst._execute_browser_upload({"role": "button", "paths": [str(f)]})
         assert result["success"] is True
-        assert fake.calls[0][:3] == ("browser_upload", "button", [str(f)])
+        assert fake.calls[0][:3] == ("browser_upload", "button", [str(f.resolve())])
 
     @pytest.mark.asyncio
     async def test_uploadRequiresRoleAndPaths(self, executor):

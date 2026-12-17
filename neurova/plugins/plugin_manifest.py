@@ -12,9 +12,13 @@ from __future__ import annotations
 """
 
 import json
+import re
 import typing
 from dataclasses import dataclass
 from enum import Enum
+from pathlib import Path
+
+from neurova.plugins.plugin_errors import PluginError
 
 
 class SemVersion:
@@ -441,3 +445,47 @@ def parse_manifest(data: typing.Union[str, typing.Dict[str, typing.Any]]) -> Plu
         raise ValueError(f"缺少必填字段: {', '.join(missing_fields)}")
 
     return PluginManifest.from_dict(data)
+
+
+#: 插件名合法形状：单一路径段（同时也是插件根下目录名与路由命名空间段）。
+_PLUGIN_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+
+
+def validatePluginName(name: typing.Any) -> str:
+    """校验插件名是单一路径段；越界/空名一律 `invalid_name`（fail-closed）。
+
+    `install_remote_plugin` 会用清单里的 `name` 拼 `root / name` 并搬目录，
+    路由挂载又会把 `pluginId` 拼进 URL 命名空间——名字一旦能含 `/`、`..`
+    或绝对路径，就等于让包内清单决定写到哪/挂到哪。
+    """
+    text = str(name if name is not None else "").strip()
+    if not text or ".." in text or not _PLUGIN_NAME_RE.fullmatch(text):
+        raise PluginError(
+            "invalid_name",
+            "插件名 %r 非法：必须是单一路径段（字母/数字开头，仅含字母数字、.、_、-，最长 64 字符）"
+            % (name,),
+        )
+    return text
+
+
+def resolvePluginEntryPoint(pluginPath: typing.Any, entryPoint: typing.Any) -> Path:
+    """把清单 `entry_point` 收成插件根内的真实文件路径；越界一律 `invalid_entry_point`。
+
+    入口文件经 `importlib` 直接执行，且 `artifact_digest` 只钉插件根目录——
+    入口若能用 `..` 或绝对路径落到根外，摘要检查与根内权限面同时失效。
+    """
+    root = Path(pluginPath).resolve()
+    raw = str(entryPoint if entryPoint is not None else "main.py").strip() or "main.py"
+    rel = Path(raw)
+    if rel.is_absolute():
+        raise PluginError(
+            "invalid_entry_point",
+            "插件入口 %r 不能是绝对路径（只能指向插件根内相对路径）" % raw,
+        )
+    candidate = (root / rel).resolve()
+    if candidate == root or not candidate.is_relative_to(root):
+        raise PluginError(
+            "invalid_entry_point",
+            "插件入口 %r 越出插件根 %s" % (raw, root),
+        )
+    return candidate

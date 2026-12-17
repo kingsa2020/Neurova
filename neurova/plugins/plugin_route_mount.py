@@ -92,6 +92,15 @@ def resolveMountedPath(pluginId: str, declaredPath: str) -> str:
     绝对声明（`/api/v1/...`）**拒**而不是剥掉前导斜杠：剥了就等于替插件改写了它自己
     声明的意图，人审的是清单里那一串，挂上去的却是另一串。命名空间由框架定，不由声明选。
     """
+    from neurova.plugins.plugin_manifest import validatePluginName
+
+    try:
+        pluginId = validatePluginName(pluginId)
+    except PluginError:
+        raise PluginError(
+            "path_out_of_namespace",
+            "插件 ID %r 不是单一路径段——挂载路径只能由其名字与相对路径组成" % (pluginId,),
+        )
     raw = str(declaredPath or "").strip()
     if raw.startswith("/"):
         raise PluginError(
