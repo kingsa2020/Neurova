@@ -52,34 +52,34 @@ class FileOperationSkillExecutor(BaseSkillExecutor):
     def _resolve(self, file_path: str, base_dir: Path | None = None) -> Path:
         """将传入路径解析为沙箱内的绝对路径，校验无越界。
 
-        - 相对路径：在 base_dir（缺省实例 base_dir）内解析，并校验最终
-          位置仍位于 base_dir 之内，从而拦截 `../` 形式的目录穿越（安全改进）。
-        - 绝对路径：沿用原行为直接允许（与旧 FileOperationSkill 兼容，
-          测试亦以此方式传入 tmp_path）；沙箱仅约束相对路径。
+        所有路径（相对与绝对）一律先锚定（绝对路径保持原值、相对路径拼到
+        base_dir）再 `resolve()`，随后强制落在 base_dir（缺省实例 base_dir）
+        之内，否则抛出 ValueError（fail-closed）。绝对路径不再享有绕过沙箱的
+        兼容分支；`../` 与符号链接逃逸都会在解析后被同一道共同前缀校验拦下。
 
-        返回解析后的 Path；相对路径越界时抛出 ValueError。
+        受保护数据根/凭据/执行配置路径检查（`protectedDataPathReason`）保留，
+        仍只对绝对路径生效（相对路径锚定在 base_dir 内，由 containment 约束）。
         """
         if not file_path:
             raise ValueError("缺少 file_path 参数")
 
-        base = base_dir if base_dir is not None else self.base_dir
-        p = Path(file_path)
-        if p.is_absolute():
-            from neurova.security.protected_paths import protectedDataPathReason
-
-            reason = protectedDataPathReason(str(p))
-            if reason:
-                raise ValueError(
-                    f"访问受保护路径被拒绝（数据根/凭据/执行配置边界）: {reason}"
-                )
-            return p.resolve()
-
-        candidate = (base / file_path).resolve()
+        base = (base_dir if base_dir is not None else self.base_dir).resolve()
+        raw = Path(file_path)
+        candidate = (raw if raw.is_absolute() else base / file_path).resolve()
         # 共同前缀校验，等价于 candidate 在 base_dir 之内（含 base_dir 本身）
         if candidate != base and base not in candidate.parents:
             raise ValueError(
                 f"路径越界: '{file_path}' 不在允许的根目录 {base} 内"
             )
+
+        if raw.is_absolute():
+            from neurova.security.protected_paths import protectedDataPathReason
+
+            reason = protectedDataPathReason(str(candidate))
+            if reason:
+                raise ValueError(
+                    f"访问受保护路径被拒绝（数据根/凭据/执行配置边界）: {reason}"
+                )
         return candidate
 
     def _read(self, file_path: str, effective_base: Path | None = None) -> SkillResult:

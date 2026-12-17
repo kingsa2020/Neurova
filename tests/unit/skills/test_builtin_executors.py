@@ -110,11 +110,16 @@ class TestFileOperationSkillExecutor:
         assert isinstance(result, SkillResult)
 
     def test_write_operation(self, tmp_path):
-        """operation=write 写入文件成功"""
+        """operation=write 写入文件成功（绝对路径须落在显式 _base_dir 内）"""
         exe = FileOperationSkillExecutor()
         test_file = tmp_path / "test.txt"
         result = exe.execute(
-            params={"operation": "write", "file_path": str(test_file), "content": "hello"}
+            params={
+                "operation": "write",
+                "file_path": str(test_file),
+                "content": "hello",
+                "_base_dir": str(tmp_path),
+            }
         )
         assert result.success is True
         assert test_file.read_text() == "hello"
