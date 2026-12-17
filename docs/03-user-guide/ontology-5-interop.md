@@ -60,17 +60,27 @@ for name, text in documents.items():
 ### 2.1 SHACL shapes 的 DSL 映射
 
 `exportShaclShapes` 把 `ShapeRegistry` 的 JSON DSL 逐项映射到 sh: 词汇：
-`pattern → sh:pattern`、`in → sh:in`、`class → sh:class`、
-`minCount/maxCount → sh:minCount/sh:maxCount`；target 走
-`sh:targetObjectsOf <谓词>`（无目标术语时退 `sh:targetClass kbg:Term`）；
-严重级发射为 `sh:severity sh:Violation|Warning|Info`。内置 6 项校验
+值约束（`pattern → sh:pattern`（按 native 前缀匹配导出为 `^(?:pattern)`）、
+`in → sh:in`（字符串值逐项加引号并带投影语言标签 `@zh`，与 facts 段同形）、
+`datatype → sh:pattern`（投影值是 `@zh` 字面量，`sh:datatype` 无法命中，导出用
+词法正则镜像 native 判定））；
+`class → sh:class` 与 native 一样校验主体被断言类型（relation 目标走
+`sh:targetSubjectsOf`；concept 目标走 `sh:targetClass`）；计数约束
+`minCount/maxCount → sh:property [ sh:path ... ; sh:minCount/maxCount ]`
+（PropertyShape，能过 pyshacl）；concept 目标（`target_kind="concept"` +
+`path.predicate`）导出为 `sh:targetClass` + `sh:property sh:path` 校验该路径的
+现有值/计数；严重级发射为 `sh:severity sh:Violation|Warning|Info`。内置 6 项校验
 （domain/range/…）不重复导出——它们是写面判据，不是数据形状。
 
 ## 3. SHACL 运行时校验（U1 三档）
 
 形状的单一事实源是 `ShapeRegistry`（DSL 闭集：`in / pattern / minCount /
-maxCount / class`，严重级三态 `violation / warning / info`）。运行时校验
-把同一份形状经 `exportShaclShapes` 导出成 SHACL 文档，交 pyshacl 求值：
+maxCount / class / datatype`，严重级三态 `violation / warning / info`）。
+relation 目标的 `target_term_id` 是谓词；concept 目标的 `target_term_id` 是概念，
+必须提供 `path.predicate` 关系谓词（缺失登记即拒），对该概念实例匹配路径上的
+现有值与候选求值（覆盖「必须有状态/名称」类必需属性）。用户形状写入前由
+native 求值器始终执行（与 `NEUROVA_ONTOLOGY_SHACL_RUNTIME` 档位无关）；运行时
+校验再把同一份形状经 `exportShaclShapes` 导出成 SHACL 文档交 pyshacl 复核：
 
 ```python
 from neurova.knowledge.ontology.shacl_runtime import (
@@ -132,14 +142,12 @@ print(result.unsupported)      # owl#/shacl# 谓词的三元组进这里（不�
 
 ## 5. 常见错误
 
-- **给形状用 `minCount`/`maxCount` 后跑 pyshacl 报
-  `ConstraintLoadError`**：标准 SHACL 里这两个分量只能挂在
-  PropertyShape（`sh:property`）上，而本仓导出面把用户形状统一发射成
-  NodeShape。写前 DSL 校验（`ShapeRegistry._evaluateOne`）对二者都生效；
-  要同时过 pyshacl，请选 NodeShape 合法分量（`pattern`/`in`/`class`）。
-- **`in` 形状填字符串值后 SHACL 文档解析失败**：导出按
-  `sh:in ( v1 v2 ... )` 裸词发射，字符串值不是合法 Turtle 项——`in`
-  形状的导出互通目前只对数值取值可靠；字符串枚举请改用 `pattern`。
+- **concept 目标漏填 `path.predicate`**：concept 形状必须说明校验哪个关系路径
+  （`path: {"predicate": "hasStatus"}`）；缺 path 登记即拒。存量脏行在求值时
+  显式报「形状配置无效」，不会静默通过。
+- **以为 `class` 约束客体类型**：本仓 `class` 与 SHACL `sh:class` 均校验主体
+  被断言类型（含 `type_term_id` 列与 `is_a` 断言）；客体值类型约束请用
+  `datatype` 或 `in`/`pattern`。
 - **以为 enforce 档会拦下所有形状违规**：只有 `severity="violation"`
   的形状产生 `sh:Violation`；`warning`/`info` 形状任何档位都只记录。
 - **以为导入即生效**：RDF/XML 导入是 inert 的——三元组与字节留档、

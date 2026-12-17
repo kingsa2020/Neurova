@@ -28,6 +28,10 @@
       </label>
       <label class="field"><span>target_term_id</span><a-input v-model:value="form.target_term_id" size="sm" data-testid="shape-target-term" /></label>
       <label class="field">
+        <span>{{ t('ontology.shapesFieldPath') }}</span>
+        <a-input v-model:value="form.path_predicate" size="sm" data-testid="shape-path-predicate" />
+      </label>
+      <label class="field">
         <span>{{ t('ontology.shapesFieldConstraintKind') }}</span>
         <a-select v-model:value="form.constraint_kind" size="sm" data-testid="shape-constraint-kind">
           <a-select-option v-for="kind in CONSTRAINT_KINDS" :key="kind" :value="kind">{{ kind }}</a-select-option>
@@ -158,7 +162,7 @@ import { severityColor } from '@/utils/ontologyFormat'
 const props = defineProps<{ isAdmin: boolean }>()
 const { t } = useI18n()
 
-const CONSTRAINT_KINDS = ['in', 'pattern', 'minCount', 'maxCount', 'class'] as const
+const CONSTRAINT_KINDS = ['in', 'pattern', 'minCount', 'maxCount', 'class', 'datatype'] as const
 const SEVERITIES = ['violation', 'warning', 'info'] as const
 
 const shapes = ref<OntologyShape[]>([])
@@ -174,6 +178,7 @@ const form = reactive({
   shape_id: '',
   target_kind: 'relation' as 'relation' | 'concept',
   target_term_id: '',
+  path_predicate: '',
   constraint_kind: 'in',
   constraint_text: '{"values": ["High", "Low"]}',
   severity: 'violation' as 'violation' | 'warning' | 'info',
@@ -211,11 +216,13 @@ async function createShape() {
     return
   }
   saving.value = true
+  const pathPredicate = form.path_predicate.trim()
   try {
     await createOntologyShape({
       shape_id: form.shape_id.trim(),
       target_kind: form.target_kind,
       target_term_id: form.target_term_id.trim(),
+      path: pathPredicate ? { predicate: pathPredicate } : {},
       constraint_kind: form.constraint_kind,
       constraint,
       severity: form.severity,
@@ -226,6 +233,7 @@ async function createShape() {
     showForm.value = false
     form.shape_id = ''
     form.target_term_id = ''
+    form.path_predicate = ''
     form.message = ''
     await reload()
   } catch {

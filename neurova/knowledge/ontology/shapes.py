@@ -5,16 +5,26 @@
 用户 shape 与内置 shape 撞车（constraintKind 落在内置闭集）登记即拒，不复制第二套。
 
 严重级三态：violation（violations() 收，写前阻断）/ warning（记账）/ info（遥测）。
-形状 DSL 是 JSON 子集（in/pattern/minCount/maxCount/class），不引第三方 SHACL 引擎；
+形状 DSL 是 JSON 子集（in/pattern/minCount/maxCount/class/datatype），不引第三方 SHACL 引擎；
 形状只判数据不触发推导，rule 只推导不做完整性校验（推理与校验分离）。
+
+目标语义（与 export/shacl.py 逐项对齐）：
+- relation：target_term_id 是谓词；in/pattern/datatype 看候选客体，minCount/maxCount
+  统计该主体该谓词的当前事实数，class 看主体被断言类型。
+- concept：target_term_id 是概念（含子类型）；path_json.predicate 必填；在主体匹配该
+  概念（type_term_id 或 is_a 断言）时，对该路径谓词的现有值 + 候选求值（计数/值约束），
+  class 仍看主体类型（与 SHACL NodeShape 的 sh:class 对齐）。
 """
 
 from __future__ import annotations
 
+import datetime
 import json
 import re
 import uuid
+from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
 from neurova.core.time_utils import nowIso as _now
 from neurova.core.tenant_scope import tenant_sql_where
 
@@ -27,7 +37,26 @@ BUILTIN_CONSTRAINT_KINDS = (
 _SEVERITIES = ("violation", "warning", "info")
 
 #: JSON DSL 支持的 constraintKind 闭集（B12 导出 SHACL shapes 时逐项映射）。
-DSL_CONSTRAINT_KINDS = ("in", "pattern", "minCount", "maxCount", "class")
+DSL_CONSTRAINT_KINDS = ("in", "pattern", "minCount", "maxCount", "class", "datatype")
+
+#: datatype 闭集（与术语 datatype 五值及 OWL xsd 映射同源）。
+DATATYPE_KINDS = ("text", "number", "boolean", "date", "url")
+DATATYPE_XSD = {
+    "text": "xsd:string",
+    "number": "xsd:decimal",
+    "boolean": "xsd:boolean",
+    "date": "xsd:date",
+    "url": "xsd:anyURI",
+}
+#: SHACL 投影里事实值统一带 @zh 语言标签（rdf:langString），sh:datatype 无法命中；
+#: 导出用词法正则镜像 native 判定（SHACL 运行时的声明边界见形状语义规格）。
+DATATYPE_PATTERNS = {
+    "text": r"^[\s\S]*$",
+    "number": r"^\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\s*$",
+    "boolean": r"^(?i:true|false)$",
+    "date": r"^\s*\d{4}-\d{2}-\d{2}\s*$",
+    "url": r"^https?://[^\s/$.?#][^\s]*$",
+}
 
 _SCHEMA_V31_SHAPES = """
 CREATE TABLE IF NOT EXISTS ontology_shapes (
@@ -88,6 +117,16 @@ class ShapeRegistry:
             raise ValueError(
                 "未知 constraintKind %r（DSL 闭集: %s）"
                 % (constraintKind, " / ".join(DSL_CONSTRAINT_KINDS)))
+        if targetKind == "concept":
+            pathPredicate = str((pathJson or {}).get("predicate") or "").strip()
+            if not pathPredicate:
+                raise ValueError("concept 形状必须提供 path.predicate（关系谓词）")
+        if constraintKind == "datatype":
+            datatype = str((constraintJson or {}).get("datatype") or "").strip()
+            if datatype not in DATATYPE_KINDS:
+                raise ValueError(
+                    "未知 datatype %r（有效值: %s）"
+                    % (datatype, " / ".join(DATATYPE_KINDS)))
         if severity not in _SEVERITIES:
             raise ValueError("未知 severity %r（有效值: %s）" % (severity, " / ".join(_SEVERITIES)))
         beforeShape = self.get(shapeId, tenantId=tenant)
@@ -198,62 +237,137 @@ class ShapeRegistry:
         """用户 shape 的 findings（与内置校验同一 findings 流，同定位串形状）。
 
         逐 shape 独立判定：一个 shape 炸了按声明严重级生成 finding，不影响其余 shape 与内置校验。
+        relation 形状按谓词匹配；concept 形状按主体被断言类型匹配 + path.predicate 求值。
         """
         tenantId = str(getattr(request, "tenantId", "") or "default")
-        predicate = str(getattr(request, "predicateTermId", "") or "")
-        objectTerm = str(getattr(request, "objectTerm", "") or "")
         out: List[Dict[str, Any]] = []
         for shape in self.list(tenantId=tenantId, enabledOnly=True):
-            if shape["target_kind"] != "relation" \
-                    or shape["target_term_id"] != predicate:
-                continue
             try:
-                finding = self._evaluateOne(shape, request, subjectKey, objectTerm, registry)
+                finding = self._evaluateShape(shape, request, subjectKey, registry)
             except Exception as exc:  # noqa: BLE001 - 单 shape 失败按声明严重级记账
                 out.append({"kind": shape["severity"], "rule": "shape:" + shape["shape_id"],
                             "message": "形状求值异常 %s" % exc,
-                            "term_id": predicate, "subject_key": subjectKey})
+                            "term_id": str(getattr(request, "predicateTermId", "") or ""),
+                            "subject_key": subjectKey})
                 continue
             if finding is not None:
                 out.append(finding)
         return out
 
-    def _evaluateOne(self, shape: Dict[str, Any], request: Any, subjectKey: str,
-                     objectTerm: str, registry: Any) -> Optional[Dict[str, Any]]:
-        kind = shape["constraint_kind"]
-        constraint = shape["constraint"]
-        predicate = str(getattr(request, "predicateTermId", "") or "")
-        finding = {"kind": shape["severity"], "rule": "shape:" + shape["shape_id"],
-                   "message": shape["message"] or ("形状 %s 未满足" % shape["shape_id"]),
-                   "term_id": predicate, "subject_key": subjectKey}
+    @staticmethod
+    def _finding(shape: Dict[str, Any], termId: str, subjectKey: str,
+                 message: Optional[str] = None) -> Dict[str, Any]:
+        return {"kind": shape["severity"], "rule": "shape:" + shape["shape_id"],
+                "message": message or shape["message"] or ("形状 %s 未满足" % shape["shape_id"]),
+                "term_id": termId, "subject_key": subjectKey}
 
-        if kind == "in":
-            allowed = [str(v) for v in constraint.get("values") or []]
-            if objectTerm not in allowed:
-                return finding
+    @staticmethod
+    def _valueMatchesDatatype(value: str, datatype: str) -> bool:
+        text = str(value)
+        if datatype == "text":
+            return True
+        if datatype == "number":
+            try:
+                return Decimal(text.strip()).is_finite()
+            except (InvalidOperation, ValueError):
+                return False
+        if datatype == "boolean":
+            return text.strip().lower() in ("true", "false")
+        if datatype == "date":
+            try:
+                datetime.date.fromisoformat(text.strip())
+                return True
+            except ValueError:
+                return False
+        if datatype == "url":
+            parsed = urlparse(text.strip())
+            return parsed.scheme in ("http", "https") and bool(parsed.netloc)
+        return False
+
+    def _subjectTypes(self, registry: Any, agentId: str, subjectKey: str,
+                      tenantId: str) -> List[str]:
+        if not subjectKey:
+            return []
+        return registry.assertedTypesOf(agentId, subjectKey, tenantId=tenantId)
+
+    def _evaluateShape(self, shape: Dict[str, Any], request: Any, subjectKey: str,
+                       registry: Any) -> Optional[Dict[str, Any]]:
+        tenantId = str(getattr(request, "tenantId", "") or "default")
+        predicate = str(getattr(request, "predicateTermId", "") or "")
+        objectTerm = str(getattr(request, "objectTerm", "") or "")
+        agentId = str(getattr(request, "agentId", "") or "")
+        targetKind = str(shape.get("target_kind") or "")
+        targetTerm = str(shape.get("target_term_id") or "")
+        conceptScope = targetKind == "concept"
+        if targetKind == "relation":
+            if targetTerm != predicate:
+                return None
+            pathPredicate = predicate
+        elif conceptScope:
+            subjectTypes = self._subjectTypes(registry, agentId, subjectKey, tenantId)
+            if not subjectTypes:
+                return None
+            if not any(registry.matchesDomain(t, [targetTerm], tenantId=tenantId)
+                       for t in subjectTypes):
+                return None
+            path = shape.get("path") or {}
+            pathPredicate = str(path.get("predicate") or "").strip()
+            if not pathPredicate:
+                return self._finding(
+                    shape, targetTerm, subjectKey,
+                    "形状配置无效: concept 形状缺少 path.predicate")
+        else:
             return None
-        if kind == "pattern":
-            pattern = str(constraint.get("pattern") or "")
-            if pattern and not re.match(pattern, objectTerm):
-                return finding
-            return None
+
+        kind = shape["constraint_kind"]
+        constraint = shape["constraint"] or {}
+        termId = pathPredicate if conceptScope else predicate
+
         if kind == "class":
             classTerm = str(constraint.get("class") or "")
-            objectType = registry.subjectType(subjectKey, tenantId=shape["tenant_id"]) if subjectKey else None
-            if classTerm and objectType is not None \
-                    and not registry.matchesDomain(objectType, [classTerm], tenantId=shape["tenant_id"]):
-                return finding
+            if not classTerm:
+                return None
+            types = self._subjectTypes(registry, agentId, subjectKey, tenantId)
+            if subjectKey and types and \
+                    not any(registry.matchesDomain(t, [classTerm], tenantId=tenantId)
+                            for t in types):
+                return self._finding(shape, termId, subjectKey)
             return None
+
+        facts = (registry.activeFactsForPredicate(
+            agentId, subjectKey, pathPredicate, tenantId=tenantId)
+            if subjectKey else [])
+        candidateApplies = (not conceptScope) or predicate == pathPredicate
         if kind in ("minCount", "maxCount"):
-            agentId = str(getattr(request, "agentId", "") or "")
             limit = int(constraint.get(kind) or 0)
-            facts = registry.activeFactsForPredicate(agentId, subjectKey, predicate, tenantId=shape["tenant_id"]) \
-                if subjectKey else []
-            others = [f for f in facts
-                      if str(f.get("object_term")) != objectTerm]
-            if kind == "minCount" and len(others) + 1 < limit:
-                return finding
-            if kind == "maxCount" and len(others) + 1 > limit:
-                return finding
+            if candidateApplies:
+                others = [f for f in facts
+                          if str(f.get("object_term")) != objectTerm]
+                count = len(others) + 1
+            else:
+                count = len(facts)
+            if kind == "minCount" and count < limit:
+                return self._finding(shape, termId, subjectKey)
+            if kind == "maxCount" and count > limit:
+                return self._finding(shape, termId, subjectKey)
             return None
+
+        if kind not in ("in", "pattern", "datatype"):
+            return None
+        values = [objectTerm] if not conceptScope else [
+            str(f.get("object_term") or "") for f in facts]
+        if conceptScope and candidateApplies:
+            values.append(objectTerm)
+        if kind == "in":
+            allowed = [str(v) for v in constraint.get("values") or []]
+            passValue = lambda v: v in allowed  # noqa: E731
+        elif kind == "pattern":
+            pattern = str(constraint.get("pattern") or "")
+            passValue = (lambda v: True) if not pattern else \
+                (lambda v: re.match(pattern, v) is not None)  # noqa: E731
+        else:
+            datatype = str(constraint.get("datatype") or "").strip()
+            passValue = lambda v: self._valueMatchesDatatype(v, datatype)  # noqa: E731
+        if any(not passValue(value) for value in values):
+            return self._finding(shape, termId, subjectKey)
         return None
