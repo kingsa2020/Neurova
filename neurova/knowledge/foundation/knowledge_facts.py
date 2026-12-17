@@ -482,6 +482,23 @@ CREATE INDEX IF NOT EXISTS idx_fact_object_norm
   WHERE record_kind = 'triple';
 """
 
+#: v66（OC-1）：多源外部身份坐标——一个规范 subject_key 可持多个源坐标
+#: (source_scope, source_id)；external_key 列保持规范键，不改存量语义。
+_SCHEMA_V66_SUBJECT_SOURCE_IDS = """
+CREATE TABLE IF NOT EXISTS knowledge_subject_source_ids (
+    tenant_id TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    source_scope TEXT NOT NULL,
+    source_id TEXT NOT NULL,
+    subject_key TEXT NOT NULL,
+    first_seen_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL,
+    PRIMARY KEY (tenant_id, agent_id, source_scope, source_id)
+);
+CREATE INDEX IF NOT EXISTS idx_subject_source_ids_subject
+    ON knowledge_subject_source_ids(tenant_id, agent_id, subject_key);
+"""
+
 
 
 
@@ -723,6 +740,7 @@ class KnowledgeFactStore(UsageLedgerMixin):
         typeTermId: Optional[str] = None, tenantId: str = "default",
         externalKey: Optional[str] = None,
         allowReservedNamespace: bool = False,
+        sourceRefs: Optional[List[Dict[str, str]]] = None,
     ) -> str:
         """主体单一写点。`externalKey` 非空走显式身份（AH-6 E1）。
 
@@ -739,6 +757,9 @@ class KnowledgeFactStore(UsageLedgerMixin):
         normalized = normalizeLabel(label)
         if not normalized:
             raise ValueError("subject_label 不能为空")
+        pairs = self._normalizeSourceRefs(sourceRefs)
+        if pairs and not str(tenantId or "").strip():
+            raise ValueError("sourceRefs 需要显式 tenant")
         if externalKey is None:
             tenant = str(tenantId or "default")
             with self._lock, self._conn:
@@ -757,6 +778,8 @@ class KnowledgeFactStore(UsageLedgerMixin):
                         " type_term_id = COALESCE(?, type_term_id) WHERE subject_key = ?",
                         (json.dumps(merged, ensure_ascii=False), stamp, typeTermId, key),
                     )
+                    if pairs:
+                        self._linkSourceRefsLocked(agentId, key, pairs, tenant, stamp)
                     return key
                 key = "subj_" + hashlib.sha256(
                     ("%s|%s|%s" % (agentId, tenant, normalized)).encode("utf-8")
@@ -768,6 +791,8 @@ class KnowledgeFactStore(UsageLedgerMixin):
                     (key, agentId, tenant, label.strip(), normalized, typeTermId,
                      json.dumps(aliases or [], ensure_ascii=False), stamp, stamp),
                 )
+                if pairs:
+                    self._linkSourceRefsLocked(agentId, key, pairs, tenant, stamp)
                 return key
 
         rawKey = str(externalKey).strip()
@@ -801,6 +826,9 @@ class KnowledgeFactStore(UsageLedgerMixin):
                         "UPDATE knowledge_subjects SET type_term_id = ?, updated_at = ?"
                         " WHERE subject_key = ?",
                         (typeTermId, _now(), row["subject_key"]))
+                if pairs:
+                    self._linkSourceRefsLocked(
+                        agentId, str(row["subject_key"]), pairs, tenant, _now())
                 return str(row["subject_key"])
 
             labelRow = self._conn.execute(
@@ -829,6 +857,8 @@ class KnowledgeFactStore(UsageLedgerMixin):
                     " updated_at = ? WHERE subject_key = ?",
                     (rawKey, typeTermId, json.dumps(mergedAliases, ensure_ascii=False),
                      _now(), target))
+                if pairs:
+                    self._linkSourceRefsLocked(agentId, target, pairs, tenant, _now())
                 return target
 
             key = "subj_" + hashlib.sha256(
@@ -842,7 +872,194 @@ class KnowledgeFactStore(UsageLedgerMixin):
                 " VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (key, agentId, tenant, label.strip(), normalized, typeTermId,
                  json.dumps(aliases or [], ensure_ascii=False), stamp, stamp, rawKey))
+            if pairs:
+                self._linkSourceRefsLocked(agentId, key, pairs, tenant, stamp)
             return key
+
+    def _normalizeSourceRefs(self, sourceRefs: Any) -> List[Tuple[str, str]]:
+        if not sourceRefs:
+            return []
+        if not isinstance(sourceRefs, (list, tuple)):
+            raise ValueError("sourceRefs 必须是对象数组")
+        out: List[Tuple[str, str]] = []
+        seen = set()
+        for ref in sourceRefs:
+            if not isinstance(ref, dict):
+                raise ValueError("sourceRefs 元素必须是对象")
+            scope = str(ref.get("sourceScope", ref.get("source_scope", "")) or "").strip()
+            sid = str(ref.get("sourceId", ref.get("source_id", "")) or "").strip()
+            if not scope or not sid:
+                raise ValueError("source_scope/source_id 不能为空")
+            if not self._EXTERNAL_KEY_RE.match(scope):
+                raise ValueError("source_scope 非法: 只允许 1–200 字符 [A-Za-z0-9:_.@#-]")
+            if not self._EXTERNAL_KEY_RE.match(sid):
+                raise ValueError("source_id 非法: 只允许 1–200 字符 [A-Za-z0-9:_.@#-]")
+            pair = (scope, sid)
+            if pair not in seen:
+                seen.add(pair)
+                out.append(pair)
+        return out
+
+    def _linkSourceRefsLocked(self, agentId: str, subjectKey: str,
+                              pairs: List[Tuple[str, str]], tenant: str,
+                              stamp: str) -> None:
+        """调用方须已持有 self._lock 且处于 self._conn 事务作用域内。"""
+        row = self._conn.execute(
+            "SELECT subject_key, status, merged_into FROM knowledge_subjects"
+            " WHERE subject_key = ? AND agent_id = ? AND tenant_id = ?",
+            (str(subjectKey or ""), str(agentId or ""), str(tenant or "")),
+        ).fetchone()
+        if row is None:
+            raise ValueError("目标主体不存在: %s" % subjectKey)
+        if str(row["status"] or "") == "merged" or row["merged_into"]:
+            raise ValueError("目标主体已合并: %s" % subjectKey)
+        root = str(row["subject_key"])
+        for scope, sid in pairs:
+            existing = self._conn.execute(
+                "SELECT subject_key FROM knowledge_subject_source_ids"
+                " WHERE tenant_id = ? AND agent_id = ? AND source_scope = ? AND source_id = ?",
+                (tenant, agentId, scope, sid),
+            ).fetchone()
+            if existing is not None:
+                existingRoot = self._followMerge(str(existing["subject_key"]))
+                if existingRoot != root:
+                    raise ValueError(
+                        "源坐标 %s:%s 已绑定主体 %s，拒绝重绑到 %s"
+                        % (scope, sid, existingRoot, root))
+                self._conn.execute(
+                    "UPDATE knowledge_subject_source_ids SET last_seen_at = ?"
+                    " WHERE tenant_id = ? AND agent_id = ? AND source_scope = ? AND source_id = ?",
+                    (stamp, tenant, agentId, scope, sid))
+            else:
+                self._conn.execute(
+                    "INSERT INTO knowledge_subject_source_ids"
+                    " (tenant_id, agent_id, source_scope, source_id, subject_key,"
+                    "  first_seen_at, last_seen_at) VALUES (?,?,?,?,?,?,?)",
+                    (tenant, agentId, scope, sid, root, stamp, stamp))
+
+    def _subjectRootKeysLocked(self, root: str, tenant: str, agentId: str) -> List[str]:
+        keys = [root]
+        queue = [root]
+        seen = {root}
+        while queue:
+            current = queue.pop(0)
+            rows = self._conn.execute(
+                "SELECT subject_key FROM knowledge_subjects"
+                " WHERE tenant_id = ? AND agent_id = ? AND merged_into = ?",
+                (tenant, agentId, current),
+            ).fetchall()
+            for row in rows:
+                key = str(row["subject_key"])
+                if key not in seen:
+                    seen.add(key)
+                    keys.append(key)
+                    queue.append(key)
+        return keys
+
+    def _sourceIdsForRootLocked(self, subjectKey: str, tenant: str,
+                                agentId: str) -> List[Dict[str, Any]]:
+        root = self._followMerge(str(subjectKey))
+        rootKeys = self._subjectRootKeysLocked(root, tenant, agentId)
+        placeholders = ",".join("?" * len(rootKeys))
+        rows = self._conn.execute(
+            "SELECT source_scope, source_id, first_seen_at, last_seen_at"
+            " FROM knowledge_subject_source_ids"
+            " WHERE tenant_id = ? AND agent_id = ? AND subject_key IN (%s)"
+            " ORDER BY source_scope, source_id" % placeholders,
+            (tenant, agentId, *rootKeys),
+        ).fetchall()
+        return [{"source_scope": row["source_scope"], "source_id": row["source_id"],
+                 "subject_key": root, "first_seen_at": row["first_seen_at"],
+                 "last_seen_at": row["last_seen_at"]} for row in rows]
+
+    def linkSubjectSourceIds(self, agentId: str, subjectKey: str,
+                             sourceRefs: List[Dict[str, str]],
+                             tenantId: str = "") -> List[Dict[str, Any]]:
+        """给主体绑定多个源坐标：坐标已绑到其他主体即显式冲突，不静默重绑。"""
+        tenant = str(tenantId or "").strip()
+        if not tenant:
+            raise ValueError("源坐标需要显式 tenant")
+        pairs = self._normalizeSourceRefs(sourceRefs)
+        with self._lock, self._conn:
+            if pairs:
+                self._linkSourceRefsLocked(
+                    str(agentId or ""), str(subjectKey or ""), pairs, tenant, _now())
+            return self._sourceIdsForRootLocked(
+                str(subjectKey or ""), tenant, str(agentId or ""))
+
+    def subjectKeyBySourceRef(self, agentId: str, sourceScope: str, sourceId: str,
+                              tenantId: str = "default") -> Optional[str]:
+        """按源坐标解析规范主体（跟随 merge）；跨租户/agent 不可见。"""
+        pairs = self._normalizeSourceRefs(
+            [{"sourceScope": sourceScope, "sourceId": sourceId}])
+        if not pairs:
+            return None
+        scope, sid = pairs[0]
+        tenant = str(tenantId or "default")
+        tenantClause, tenantParams = tenant_sql_where(tenant)
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT subject_key FROM knowledge_subject_source_ids"
+                " WHERE agent_id = ? AND %s AND source_scope = ? AND source_id = ?"
+                % tenantClause,
+                (agentId, *tenantParams, scope, sid),
+            ).fetchone()
+            if row is None:
+                return None
+            return self._followMerge(str(row["subject_key"]))
+
+    def resolveSubjectBySourceRefs(self, agentId: str,
+                                   sourceRefs: List[Dict[str, str]],
+                                   tenantId: str = "default") -> Optional[str]:
+        """解析一组源坐标：命中唯一主体则返回；指向多个不同主体显式冲突。"""
+        pairs = self._normalizeSourceRefs(sourceRefs)
+        roots: List[str] = []
+        for scope, sid in pairs:
+            root = self.subjectKeyBySourceRef(agentId, scope, sid, tenantId=tenantId)
+            if root and root not in roots:
+                roots.append(root)
+        if len(roots) > 1:
+            raise ValueError("多源坐标指向不同主体: %s" % ",".join(roots))
+        return roots[0] if roots else None
+
+    def subjectSourceIds(self, subjectKey: str, tenantId: str = "default",
+                         agentId: str = "") -> List[Dict[str, Any]]:
+        """读主体持有的全部源坐标（含合并链旧键上的坐标；输出规范根 key）。"""
+        tenant = str(tenantId or "default")
+        tenantClause, tenantParams = tenant_sql_where(tenant)
+        with self._lock:
+            agent = str(agentId or "").strip()
+            if not agent:
+                row = self._conn.execute(
+                    "SELECT agent_id FROM knowledge_subjects"
+                    " WHERE subject_key = ? AND %s" % tenantClause,
+                    (str(subjectKey or ""), *tenantParams),
+                ).fetchone()
+                if row is None:
+                    return []
+                agent = str(row["agent_id"] or "")
+            return self._sourceIdsForRootLocked(str(subjectKey or ""), tenant, agent)
+
+    def unlinkSubjectSourceId(self, agentId: str, subjectKey: str,
+                              sourceScope: str, sourceId: str,
+                              tenantId: str = "default") -> bool:
+        pairs = self._normalizeSourceRefs(
+            [{"sourceScope": sourceScope, "sourceId": sourceId}])
+        scope, sid = pairs[0]
+        tenant = str(tenantId or "default")
+        with self._lock, self._conn:
+            root = self._followMerge(str(subjectKey or ""))
+            rootKeys = self._subjectRootKeysLocked(root, tenant, str(agentId or ""))
+            placeholders = ",".join("?" * len(rootKeys))
+            cursor = self._conn.execute(
+                "DELETE FROM knowledge_subject_source_ids"
+                " WHERE tenant_id = ? AND agent_id = ? AND source_scope = ? AND source_id = ?"
+                " AND subject_key IN (%s)" % placeholders,
+                (tenant, agentId, scope, sid, *rootKeys),
+            )
+            if cursor.rowcount == 0:
+                raise LookupError("源坐标未绑定: %s:%s" % (scope, sid))
+        return True
 
     @staticmethod
     def _mergeAliases(existing: List[str], added: List[str]) -> List[str]:
@@ -961,7 +1178,15 @@ class KnowledgeFactStore(UsageLedgerMixin):
         if not includeMerged:
             sql += " AND status != 'merged'"
         if excludeKeyed:
-            sql += " AND external_key IS NULL"
+            sql += (" AND external_key IS NULL"
+                    " AND NOT EXISTS (SELECT 1 FROM knowledge_subject_source_ids s"
+                    " WHERE s.tenant_id = knowledge_subjects.tenant_id"
+                    "  AND s.agent_id = knowledge_subjects.agent_id"
+                    "  AND (s.subject_key = knowledge_subjects.subject_key"
+                    "       OR s.subject_key IN (SELECT m.subject_key FROM knowledge_subjects m"
+                    "         WHERE m.merged_into = knowledge_subjects.subject_key"
+                    "          AND m.tenant_id = knowledge_subjects.tenant_id"
+                    "          AND m.agent_id = knowledge_subjects.agent_id)))")
         if not includeEvents:
             sql += " AND (external_key IS NULL OR external_key NOT LIKE 'event:%')"
 

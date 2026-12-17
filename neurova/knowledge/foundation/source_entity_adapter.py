@@ -50,6 +50,7 @@ class SourceEntityAdapter:
         其它类型/身份冲突如实上抛，不静默吞。
         """
         externalKey = self.sourceKey(sourceId)
+        sourceRefs = [{"sourceScope": self.sourceType, "sourceId": str(sourceId)}]
         try:
             return self.store.upsertSubject(
                 self.agentId,
@@ -58,6 +59,7 @@ class SourceEntityAdapter:
                 typeTermId=typeTermId,
                 tenantId=self.tenantId,
                 externalKey=externalKey,
+                sourceRefs=sourceRefs,
             )
         except ValueError as exc:
             message = str(exc)
@@ -65,12 +67,16 @@ class SourceEntityAdapter:
                 self.agentId, externalKey, self.tenantId
             )
             if existing:
+                self.store.linkSubjectSourceIds(
+                    self.agentId, existing, sourceRefs, tenantId=self.tenantId)
                 return existing
             if _EXTERNAL_KEY_TAKEN_MARK in message:
                 byLabel = self.store.resolveSubjectKey(
                     self.agentId, label, self.tenantId
                 )
                 if byLabel:
+                    self.store.linkSubjectSourceIds(
+                        self.agentId, byLabel, sourceRefs, tenantId=self.tenantId)
                     return byLabel
             raise
 

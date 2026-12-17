@@ -141,6 +141,9 @@ class AdmissionRequest:
     # 调用方已用 `SourceEntityAdapter.resolve` 解出的主体坐标；非空时跳过消解，
     # 供企业/记忆适配器在“同键标签漂移”时复用既有 subject_key（O2）。
     subjectKey: str = ""
+    # OC-1：多源外部身份坐标（[{"sourceScope":"crm","sourceId":"C001"}]）；
+    # 命中既有坐标即复用规范主体，零命中走精确 label/新建且不经相似度自动合并。
+    subjectSourceRefs: List[Dict[str, str]] = field(default_factory=list)
     subjectTypeTermId: str = ""
     # 导入专用：同三元组异内容/同内容异三元组在读行处显式拒（防 content-dedupe 早退）。
     rejectOnTripleConflict: bool = False
@@ -422,6 +425,10 @@ class KnowledgeAdmissionGate:
             subjectKey, needsReview, resolveApplied = self._resolveSubject(request)
         elif subjectKey is not None:
             resolveApplied = ["explicit_subject_key"]
+            if request.subjectSourceRefs:
+                self._store.linkSubjectSourceIds(
+                    request.agentId, subjectKey, request.subjectSourceRefs,
+                    tenantId=request.tenantId)
         planIntent = self._statePlanIntent(request, subjectKey) if subjectKey else False
         if subjectKey and self._profile != "pack_import":
             # AH-13：写入触达——主体消解后、内容判重/本体校验前，先把到期计划激活/拒绝。
@@ -912,14 +919,37 @@ class KnowledgeAdmissionGate:
                 typeTermId, tenantId=request.tenantId)
             if not term or str(term.get("kind") or "") != "concept":
                 raise ValueError("subjectTypeTermId 未登记为 concept: %s" % typeTermId)
+        sourceRefs = list(getattr(request, "subjectSourceRefs", None) or [])
         if str(request.subjectExternalKey or ""):
             subjectKey = self._store.upsertSubject(
                 request.agentId, request.subjectLabel, aliases=request.aliases,
                 typeTermId=typeTermId, tenantId=request.tenantId,
                 externalKey=request.subjectExternalKey,
                 allowReservedNamespace=True,
+                sourceRefs=sourceRefs or None,
             )
             return (subjectKey, False, ["identity_resolution(external_key)"])
+        if sourceRefs:
+            existing = self._store.resolveSubjectBySourceRefs(
+                request.agentId, sourceRefs, tenantId=request.tenantId)
+            if existing:
+                if typeTermId:
+                    row = self._store.subjectFor(existing) or {}
+                    rowType = str(row.get("type_term_id") or "")
+                    if rowType and rowType != str(typeTermId):
+                        raise ValueError(
+                            "源坐标命中主体类型不一致: %s" % existing)
+                self._store.linkSubjectSourceIds(
+                    request.agentId, existing, sourceRefs,
+                    tenantId=request.tenantId)
+                return (existing, False, ["identity_resolution(source_ref)"])
+            # 显式源坐标零命中：只认精确 label/别名或新建，不经相似度自动合并
+            subjectKey = self._store.upsertSubject(
+                request.agentId, request.subjectLabel, aliases=request.aliases,
+                typeTermId=typeTermId, tenantId=request.tenantId,
+                sourceRefs=sourceRefs,
+            )
+            return (subjectKey, False, ["identity_resolution(source_ref)"])
         resolver = self._collaborators.get("identity_resolution")
         if resolver is None:
             return (self._store.upsertSubject(

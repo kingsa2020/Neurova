@@ -73,7 +73,8 @@ from ..ontology.term_registry import (
     _SCHEMA_V8,
     _SCHEMA_V12,
 )
-from .knowledge_facts import _SCHEMA_V36, backupBeforeV64, migrateV64StatePlan
+from .knowledge_facts import (
+    _SCHEMA_V36, _SCHEMA_V66_SUBJECT_SOURCE_IDS, backupBeforeV64, migrateV64StatePlan)
 from .narratives import NARRATIVE_DOMAIN, _SCHEMA_V4, _SCHEMA_V6, _SCHEMA_V7
 
 def _migrateV61SubjectExternalKey(conn) -> None:
@@ -282,6 +283,10 @@ _STEPS: List[tuple] = [
     #      （report_id/agent/tenant/operator/goal/result/created_at），
     #      不改事实；供 replay/RSI 读取。
     (65, _SCHEMA_V65_INFERENCES),
+    # v66：多源外部身份坐标（OC-1）——knowledge_subject_source_ids 以
+    #      (tenant, agent, source_scope, source_id) 定位规范 subject_key；
+    #      external_key 列保持规范键，存量语义零变化。
+    (66, _SCHEMA_V66_SUBJECT_SOURCE_IDS),
 ]
 
 _registered = False

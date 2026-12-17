@@ -218,9 +218,11 @@ class TestMigrationVersions:
         # v63：知识包登记表（AH-9 P3）——knowledge_pack_registry。
         # v64：状态计划生命周期列/索引（AH-13 批 1）。
         # v65：MIE 推理账本（U6）——inference_ledger 只追加推理报告，不改事实。
+        # v66：多源外部身份坐标（OC-1）——knowledge_subject_source_ids。
         # 快照断言随每版迁移同步（只增不减）：这条数的就是"链应用到了最新版"。
-        assert int(store._conn.execute('PRAGMA user_version').fetchone()[0]) == 65
+        assert int(store._conn.execute('PRAGMA user_version').fetchone()[0]) == 66
         assert {'knowledge_mcp_sources', 'knowledge_alias_candidates',
+                'knowledge_subject_source_ids',
                 'ontology_relation_candidates', 'ontology_shapes',
                 'ontology_change_log', 'enterprise_source_configs',
                 'knowledge_fts_docs', 'knowledge_fts', 'knowledge_categories',

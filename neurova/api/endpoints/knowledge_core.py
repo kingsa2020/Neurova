@@ -72,6 +72,91 @@ class FactRollbackRequest(BaseModel):
     reason: str = Field(..., min_length=1)
 
 
+class SubjectSourceIdItem(BaseModel):
+    """主体源坐标项（OC-1）：source_scope/source_id 分开传，不拆 external_key。"""
+
+    source_scope: str
+    source_id: str
+
+
+class SubjectSourceIdsRequest(BaseModel):
+    items: List[SubjectSourceIdItem] = Field(..., min_length=1, max_length=200)
+
+
+def _subjectForTenant(subject_key: str, current_user: Dict[str, Any]):
+    """主体读面租户门：跨租户与不存在统一 404（不泄露存在性）。"""
+    from neurova.knowledge.foundation import get_knowledge_fact_store
+
+    store = get_knowledge_fact_store()
+    subject = store.subjectFor(subject_key)
+    if subject is None or not tenant_matches(current_user, subject):
+        raise HTTPException(status_code=404, detail="主体不存在: %s" % subject_key)
+    return store, subject
+
+
+@router.get("/subjects/{subject_key}/source-ids")
+async def list_subject_source_ids(
+    subject_key: str = Path(...),
+    current_user: Dict[str, Any] = Depends(get_current_user_or_service),
+):
+    """读取主体持有的多源坐标（OC-1，登录可读，租户隔离）。"""
+    store, subject = _subjectForTenant(subject_key, current_user)
+    tenant = str(current_user.get("tenant_id") or "default")
+    items = store.subjectSourceIds(
+        subject_key, tenantId=tenant, agentId=str(subject.get("agent_id") or ""))
+    return {"code": 0, "message": "ok", "data": {
+        "subject_key": subject_key, "items": items, "total": len(items)}}
+
+
+@router.post("/subjects/{subject_key}/source-ids")
+async def add_subject_source_ids(
+    body: SubjectSourceIdsRequest,
+    subject_key: str = Path(...),
+    current_user: Dict[str, Any] = Depends(get_current_user_or_service),
+):
+    """绑定多源坐标（OC-1，管理员；冲突 409 不静默重绑）。"""
+    if str(current_user.get("role") or "") != "admin":
+        raise HTTPException(status_code=403, detail="主体源坐标管理仅管理员可操作")
+    store, subject = _subjectForTenant(subject_key, current_user)
+    tenant = str(current_user.get("tenant_id") or "default")
+    refs = [{"sourceScope": item.source_scope, "sourceId": item.source_id}
+            for item in body.items]
+    try:
+        items = store.linkSubjectSourceIds(
+            str(subject.get("agent_id") or ""), subject_key, refs, tenantId=tenant)
+    except ValueError as exc:
+        detail = str(exc)
+        raise HTTPException(
+            status_code=409 if "已绑定" in detail else 400, detail=detail)
+    return {"code": 0, "message": "ok", "data": {
+        "subject_key": subject_key, "items": items, "total": len(items)}}
+
+
+@router.delete("/subjects/{subject_key}/source-ids/{source_scope}/{source_id}")
+async def remove_subject_source_id(
+    subject_key: str = Path(...),
+    source_scope: str = Path(...),
+    source_id: str = Path(...),
+    current_user: Dict[str, Any] = Depends(get_current_user_or_service),
+):
+    """解绑单个源坐标（OC-1，管理员）。"""
+    if str(current_user.get("role") or "") != "admin":
+        raise HTTPException(status_code=403, detail="主体源坐标管理仅管理员可操作")
+    store, subject = _subjectForTenant(subject_key, current_user)
+    tenant = str(current_user.get("tenant_id") or "default")
+    try:
+        store.unlinkSubjectSourceId(
+            str(subject.get("agent_id") or ""), subject_key,
+            source_scope, source_id, tenantId=tenant)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"code": 0, "message": "ok", "data": {
+        "subject_key": subject_key, "source_scope": source_scope,
+        "source_id": source_id, "removed": True}}
+
+
 def _factStoreForTenant(fact_id: str, current_user: Dict[str, Any]):
     """事实治理面的统一隔离门：跨租户按不存在处理（不泄露存在性）。"""
     from neurova.knowledge.foundation import get_knowledge_fact_store
