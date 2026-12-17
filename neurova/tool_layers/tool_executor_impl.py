@@ -113,6 +113,7 @@ from neurova.tool_layers.tool_retry import (
     retryDecisionFor,
     ToolRetryMixin,
 )
+from neurova.tool_layers.tool_result_contract import toolResultIsSuccess
 
 logger = get_logger(__name__)
 
@@ -519,22 +520,8 @@ class ToolExecutor(
         """
         return await self.execute(tool_name, params)
 
-    @staticmethod
-    def _result_is_success(result: Any) -> bool:
-        """依据结果内容判定执行成败
-
-        P1 修复: 各执行路径原实现在拿到返回值后无条件 success=True，
-        但 builtin/skill/router 失败时返回 {"error": ...} 而不抛异常，
-        导致失败被记为成功，污染肌肉记忆晋升与生命周期统计。
-        约定: dict 结果含非空 error 键或 success=False 视为失败。
-        """
-        if isinstance(result, dict):
-            if result.get("error"):
-                return False
-            if result.get("success") is False:
-                return False
-        return True
-
+    # 判据单源见 tool_layers/tool_result_contract.py；尺寸棘轮只降不升，不得回填。
+    _result_is_success = staticmethod(toolResultIsSuccess)
 
 
     # ── U8：长命令 park + 迟交回灌（ssh/exec 类，REST 轮询取回）──
