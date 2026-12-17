@@ -230,6 +230,51 @@ async def import_ontology_rdf(
     }
 
 
+@router.get("/ontology/imports/{sha256}/preview")
+async def preview_ontology_rdf_import(
+    sha256: str = Path(...),
+    current_user: Dict = Depends(require_admin()),
+):
+    """OC-5：RDF/XML 导入只读预览（管理员，按租户隔离，inert 姿态不改任何业务表）。
+
+    重新解析不可变工件并按 OWL/SHACL/谓词/命名空间分类摘要；跨租户/不存在统一 404。
+    """
+    from neurova.knowledge.foundation import get_knowledge_fact_store
+    from neurova.knowledge.ontology.artifact_store import getArtifactForTenant
+    from neurova.knowledge.ontology.rdf_import import (
+        RdfImportLimitError,
+        RdfImportNotSupported,
+        RdfImportSecurityError,
+        importRdfXml,
+        summarizeRdfImport,
+    )
+
+    store = get_knowledge_fact_store()
+    tenant = _tenantOf(current_user)
+    try:
+        content = getArtifactForTenant(store, sha256, tenant, kind="rdf_import")
+    except ValueError as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+    if content is None:
+        raise HTTPException(status_code=404, detail="导入工件不存在: %s" % sha256[:16])
+    try:
+        result = importRdfXml(
+            content, agentId=str(current_user.get("agent_id") or "default"),
+            tenantId=tenant)
+    except RdfImportSecurityError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except RdfImportLimitError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except RdfImportNotSupported as exc:
+        raise HTTPException(status_code=501, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    summary = summarizeRdfImport(result)
+    summary["sha256"] = result.sha256
+    summary["artifact_kind"] = "rdf_import"
+    return {"code": 0, "message": "success", "data": summary, "request_id": ""}
+
+
 @router.post("/ontology/abduce")
 async def run_ontology_abduce(
     body: Dict[str, Any],

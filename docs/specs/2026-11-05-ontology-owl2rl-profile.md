@@ -13,8 +13,9 @@
 |---|---|---|
 | rdfs:subClassOf | 物化（is_a 传递闭包）＋校验（父链一致性） | `ontology_terms.parent_term_id`＋`auto_transitive:is_a`（B8/B9） |
 | rdfs:subPropertyOf | 物化（`auto_subproperty:*` 搬移规则） | `ensureAutoRules`（B8） |
-| rdfs:domain | 校验（写前定义域判定，不物化为 is_a） | `validation.py` domain 项 |
-| rdfs:range | 校验（写前值域判定，不物化） | `validation.py` range 项 |
+| rdfs:domain | 校验（写前定义域判定，不物化为 is_a）＋仅导出（有效域恰好单 concept 时） | `validation.py` domain 项；`export/owl.py` |
+| rdfs:range | 校验（写前值域判定，不物化）＋仅导出（关系有效值域恰好单 concept 时） | `validation.py` range 项；`export/owl.py` |
+| owl:disjointWith | 校验（写前互斥判定）＋仅导出（对称去重） | `validation.py` disjoint 项；`export/owl.py` |
 | owl:inverseOf | 物化（`auto_inverse:*` 反向补边） | `rule_engine._fireInverse`（B8 inverse 形状） |
 | owl:SymmetricProperty | 物化（`auto_symmetric:*` 双向补边） | 同上 |
 | owl:TransitiveProperty | 物化（`auto_transitive:*` 闭包＋递归 CTE） | `transitiveClosure`＋auto 规则 |
@@ -31,6 +32,8 @@
 | owl:sameAs | 明确不做（§6：自动合并误伤不可逆；跨词表用 skos:exactMatch，实体合并走 canonical ID＋人工审批） |
 | 任意嵌套/聚合/算术 | `rule_engine.py:3` 边界声明：那是函数层不是规则语言 |
 | OWL 2 DL 完整语义 / 外部推理机 | 零第三方依赖决策（specs/2026-09-20 六项） |
+| 多值 domain/range 的并集导出 | 本仓 `domain/range` 多值是 any-of 并集，而 OWL 多条同属性约束是交集语义；导出只在单值且为 concept 时发 `rdfs:domain/range`，多值省略（不误写为交集；若要并集须先评估 `owl:unionOf` 支持） |
+| 受限 hasValue 条件的 OWL 公理导出 | 规则形状物化在运行时，OWL 导出仍不承诺等价类表达 |
 
 ## 物化与灰度
 

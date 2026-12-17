@@ -104,6 +104,89 @@ def importRdfXml(data: bytes, agentId: str = "default",
     return result
 
 
+def summarizeRdfImport(result: RdfImportResult, limit: int = 200) -> Dict[str, Any]:
+    """只读导入摘要（OC-5 审阅面）：分类 OWL/SHACL 候选与命名空间/谓词计数。
+
+    不注册术语/规则/形状、不写任何业务表；输出条目有界并带 *_total/truncated。
+    """
+    cap = max(1, min(int(limit or 200), 2000))
+    rdfType = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
+    rdfsSubClass = "http://www.w3.org/2000/01/rdf-schema#subClassOf"
+    rdfsSubProp = "http://www.w3.org/2000/01/rdf-schema#subPropertyOf"
+    owlNs = "http://www.w3.org/2002/07/owl#"
+    shNs = "http://www.w3.org/ns/shacl#"
+    predicates: Dict[str, int] = {}
+    namespaces: Dict[str, int] = {}
+    owl = {
+        "class_count": 0, "object_property_count": 0, "datatype_property_count": 0,
+        "sub_class_of": 0, "sub_property_of": 0, "disjoint_with": 0,
+        "inverse_of": 0, "restriction_count": 0,
+    }
+    shacl = {
+        "node_shape_count": 0, "property_shape_count": 0,
+        "target_class": 0, "target_objects_of": 0, "target_subjects_of": 0,
+    }
+    for triple in result.triples:
+        subject = str(triple.get("subject") or "")
+        predicate = str(triple.get("predicate") or "")
+        obj = str(triple.get("object") or "")
+        predicates[predicate] = predicates.get(predicate, 0) + 1
+        for term in (subject, predicate, obj):
+            if not term.startswith("http"):
+                continue
+            cut = max(term.rfind("#"), term.rfind("/"))
+            if cut > term.find("://") + 2:
+                ns = term[:cut + 1]
+                namespaces[ns] = namespaces.get(ns, 0) + 1
+        if predicate == rdfType and obj == owlNs + "Class":
+            owl["class_count"] += 1
+        elif predicate == rdfType and obj == owlNs + "ObjectProperty":
+            owl["object_property_count"] += 1
+        elif predicate == rdfType and obj == owlNs + "DatatypeProperty":
+            owl["datatype_property_count"] += 1
+        elif predicate == rdfType and obj == owlNs + "Restriction":
+            owl["restriction_count"] += 1
+        elif predicate == rdfType and obj == shNs + "NodeShape":
+            shacl["node_shape_count"] += 1
+        elif predicate == rdfType and obj == shNs + "PropertyShape":
+            shacl["property_shape_count"] += 1
+        elif predicate == rdfsSubClass:
+            owl["sub_class_of"] += 1
+        elif predicate == rdfsSubProp:
+            owl["sub_property_of"] += 1
+        elif predicate == owlNs + "disjointWith":
+            owl["disjoint_with"] += 1
+        elif predicate == owlNs + "inverseOf":
+            owl["inverse_of"] += 1
+        elif predicate == shNs + "targetClass":
+            shacl["target_class"] += 1
+        elif predicate == shNs + "targetObjectsOf":
+            shacl["target_objects_of"] += 1
+        elif predicate == shNs + "targetSubjectsOf":
+            shacl["target_subjects_of"] += 1
+    unsupported = list(result.unsupported or [])
+    predRows = [{"iri": iri, "count": count} for iri, count in sorted(
+        predicates.items(), key=lambda item: (-item[1], item[0]))]
+    nsRows = [{"namespace": ns, "count": count} for ns, count in sorted(
+        namespaces.items(), key=lambda item: (-item[1], item[0]))]
+    return {
+        "triple_count": result.triple_count,
+        "inert": bool(result.inert),
+        "sha256": result.sha256,
+        "unsupported_total": len(unsupported),
+        "unsupported": unsupported[:cap],
+        "unsupported_truncated": len(unsupported) > cap,
+        "owl": owl,
+        "shacl": shacl,
+        "predicates": predRows[:cap],
+        "predicates_total": len(predRows),
+        "predicates_truncated": len(predRows) > cap,
+        "namespaces": nsRows[:cap],
+        "namespaces_total": len(nsRows),
+        "namespaces_truncated": len(nsRows) > cap,
+    }
+
+
 def _rdflibAvailable() -> bool:
     try:
         import rdflib  # noqa: F401

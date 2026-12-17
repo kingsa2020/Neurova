@@ -88,6 +88,29 @@ def getArtifact(store: Any, sha256: str) -> Optional[bytes]:
     return content
 
 
+def getArtifactForTenant(store: Any, sha256: str, tenantId: str,
+                         kind: Optional[str] = None) -> Optional[bytes]:
+    """按哈希 + 租户读工件（OC-5 审阅面）：跨租户/不存在统一 None（不泄露存在性）。"""
+    tenant = str(tenantId or "default")
+    tenantClause, tenantParams = tenant_sql_where(tenant)
+    sql = ("SELECT content FROM ontology_artifacts"
+           " WHERE artifact_sha256 = ? AND %s" % tenantClause)
+    params: List[Any] = [str(sha256 or ""), *tenantParams]
+    if kind:
+        sql += " AND kind = ?"
+        params.append(str(kind))
+    with store._lock:
+        row = store._conn.execute(sql, tuple(params)).fetchone()
+    if row is None:
+        return None
+    content = bytes(row["content"])
+    actual = sha256Of(content)
+    if actual != sha256:
+        raise ValueError(
+            "工件 %s 读出内容哈希 %s 不一致（不可变面被破坏——显式报错）" % (sha256[:16], actual[:16]))
+    return content
+
+
 def verifyArtifact(store: Any, sha256: str) -> Dict[str, Any]:
     """完整性核验：missing / ok / drift（存储内容哈希≠登记键）。"""
     with store._lock:

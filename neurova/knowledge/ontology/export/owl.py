@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from ..term_registry import NAMESPACE_REGISTRY, versionedIri
+from ..term_registry import NAMESPACE_REGISTRY, OntologyTermRegistry, versionedIri
 from neurova.core.tenant_scope import tenant_sql_where
 
 
@@ -71,6 +71,15 @@ def exportOwlAxioms(store: Any, tenantId: str = "default",
     def _iri(termId: str, namespace: str = "") -> str:
         return ("%s:%s" % (namespace, termId)) if namespace else ("kbg:%s" % termId)
 
+    def _iriOf(termId: str) -> str:
+        row = termsById.get(str(termId))
+        ns = (str(row["namespace"] or "") if row is not None
+              and "namespace" in row.keys() else "")
+        return _iri(str(termId), ns)
+
+    registry = OntologyTermRegistry(store)
+    disjointPairs: set = set()
+
     def _mappings(row: Any) -> list:
         if "external_iris_json" not in row.keys():
             return []
@@ -83,6 +92,20 @@ def exportOwlAxioms(store: Any, tenantId: str = "default",
         ns = str(row["namespace"] or "") if "namespace" in row.keys() else ""
         if kind == "concept":
             lines.append("%s rdf:type owl:Class ." % _iri(termId, ns))
+            rawDisjoint = (str(row["disjoint_with"] or "[]")
+                           if "disjoint_with" in row.keys() else "[]")
+            try:
+                disjointList = json.loads(rawDisjoint or "[]")
+            except Exception:  # noqa: BLE001 - 脏声明不挡导出
+                disjointList = []
+            if isinstance(disjointList, list):
+                for other in disjointList:
+                    otherId = str(other or "")
+                    otherRow = termsById.get(otherId)
+                    if not otherId or otherRow is None or otherRow["kind"] != "concept":
+                        continue
+                    if otherId != termId:
+                        disjointPairs.add(tuple(sorted((termId, otherId))))
         elif kind == "property":
             # G2/G6：数据属性声明——此前声明循环缺 property 分支，property 术语
             # 在 export.owl 不可见；datatype 非空出 rdfs:range xsd:*。
@@ -110,6 +133,20 @@ def exportOwlAxioms(store: Any, tenantId: str = "default",
         inverse = str(row["inverse_of"]) if "inverse_of" in row.keys() else ""
         if inverse and inverse in termsById:
             lines.append("%s owl:inverseOf %s ." % (_iri(termId, ns), _iri(inverse)))
+        # OC-5：运行时校验已声明的 domain/range 导出（仅单值；多值是 any-of
+        # 并集，OWL 多条同属性约束是交集语义，宁可不写也不误导）。
+        if kind in ("relation", "property"):
+            domains = registry.domainOf(termId, tenantId=tenant)
+            if len(domains) == 1 and domains[0] in termsById \
+                    and termsById[domains[0]]["kind"] == "concept":
+                lines.append("%s rdfs:domain %s ." % (_iriOf(termId),
+                                                     _iriOf(domains[0])))
+            if kind == "relation":
+                ranges = registry.rangeOf(termId, tenantId=tenant)
+                if len(ranges) == 1 and ranges[0] in termsById \
+                        and termsById[ranges[0]]["kind"] == "concept":
+                    lines.append("%s rdfs:range %s ." % (_iriOf(termId),
+                                                        _iriOf(ranges[0])))
         # G1：定义描述项——非空才出 rdfs:comment（空值零漂移，golden 稳定）
         definition = str(row["definition"] or "") if "definition" in row.keys() else ""
         if definition.strip():
@@ -123,5 +160,8 @@ def exportOwlAxioms(store: Any, tenantId: str = "default",
                 continue
             slot = predicate[0] if kind == "concept" else predicate[1]
             lines.append("%s %s <%s> ." % (_iri(termId, ns), slot, iri))
+
+    for left, right in sorted(disjointPairs):
+        lines.append("%s owl:disjointWith %s ." % (_iriOf(left), _iriOf(right)))
 
     return "\n".join(lines) + "\n"

@@ -140,6 +140,17 @@ print(result.unsupported)      # owl#/shacl# 谓词的三元组进这里（不�
   （10000）→ `RdfImportLimitError`；
 - rdflib 未安装 → `RdfImportNotSupported`（诚实形态）。
 
+导入后可用只读预览面查看分类摘要（OC-5，管理员、按租户隔离、不写业务表）：
+
+- `GET /v1/knowledge/ontology/imports/{sha256}/preview` 重新解析不可变工件，
+  返回 `triple_count`、`inert=true`、`unsupported_total`/截断清单、
+  `owl{class_count,object_property_count,datatype_property_count,sub_class_of,
+  sub_property_of,disjoint_with,inverse_of,restriction_count}`、
+  `shacl{node_shape_count,property_shape_count,target_class,target_objects_of,
+  target_subjects_of}` 以及谓词/命名空间计数（带 `*_total` 与截断标志）。
+- 预览只读：不注册术语/规则/形状、不改任何业务表；跨租户/不存在统一 404；
+  外部公理仍保持 inert，执行决策留给显式审批流。
+
 ## 5. 常见错误
 
 - **concept 目标漏填 `path.predicate`**：concept 形状必须说明校验哪个关系路径
@@ -159,8 +170,10 @@ print(result.unsupported)      # owl#/shacl# 谓词的三元组进这里（不�
 ## 6. 边界与诚实声明
 
 - **不做 OWL DL 一致性校验**：`exportOwlAxioms` 导出的是术语表上可静态
-  表达的公理（层级/互逆/函数属性/不相交等），不运行 OWL 推理机，也不做
-  一致性判定；SHACL 运行时只校验数据图对形状图的符合性。
+  表达的公理（层级/互逆/函数属性/不相交/单值 domain·range 等），不运行 OWL
+  推理机，也不做一致性判定；多值 domain/range 是 any-of 并集，OWL 多条同属性
+  约束是交集，故导出只写单值情形、多值省略（见 OWL 2 RL profile）；SHACL
+  运行时只校验数据图对形状图的符合性。
 - **导出面与校验面同源**：运行时校验用的形状文档与 `exportShaclShapes`
   逐字节同源（单一事实源）；本仓不重排、不翻译形状语义。
 - **RDF 1.2 只观察**：生产基线是 RDF 1.1；新特性不进导出承诺。
