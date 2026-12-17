@@ -40,6 +40,19 @@ _NOT_FOUND_MARKERS = (
     "does not exist",
     "not exist",
     "decommissioned",
+    "unsupported model",
+    "不支持的模型",
+    "模型不存在",
+)
+#: 网关把「模型在自家目录不存在」报成 400 + `Requested model X not supported`
+#: （AMD 2026-12-17 实测）。这是模型级事实，不是请求参数错误：按 bad_request
+#: 就此打住会让 auto failover 停在陈旧模型上，后续候选永远试不到。只匹配
+#: "model ... not supported" 形态；`tools is not supported` 一类能力不匹配
+#: 仍落 bad_request（不得放宽成可回退）。
+_UNSUPPORTED_MODEL_RE = re.compile(
+    r"(?:requested\s+)?model\s+[^\n]{0,200}?\s+(?:is\s+)?not\s+supported\b"
+    r"|模型[^\n]{0,40}?(?:不支持|不存在|未开通|未开放)",
+    re.IGNORECASE,
 )
 _RATE_LIMIT_MARKERS = ("rate limit", "too many requests", "rate_limit")
 _TIMEOUT_MARKERS = ("timeout", "timed out")
@@ -198,7 +211,12 @@ def classify_model_error(error: Union[BaseException, str]) -> ModelErrorDecision
         or any(m in message for m in _AUTHENTICATION_MARKERS)
     ):
         kind = "authentication"
-    elif status == 404 or _mentions_code(message, 404) or any(m in message for m in _NOT_FOUND_MARKERS):
+    elif (
+        status == 404
+        or _mentions_code(message, 404)
+        or any(m in message for m in _NOT_FOUND_MARKERS)
+        or _UNSUPPORTED_MODEL_RE.search(message)
+    ):
         kind = "model_not_found"
     elif status == 429 or _mentions_code(message, 429) or any(m in message for m in _RATE_LIMIT_MARKERS):
         kind = "rate_limited"

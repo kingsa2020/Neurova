@@ -25,6 +25,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from neurova.api.auth import get_current_user
+from neurova.agent.turn_coordinator import resolveTurnModelName
 from neurova.core.agent_run_ledger import (
     ENTRY_V1CHAT,
     ENTRY_V1CHAT_STREAM,
@@ -406,10 +407,12 @@ async def chat(
             call_metadata["allowed_categories"] = speakerCats
 
         # P2-8 §6-46：这条公开 API 与网页面共用同一份模型额度，也就必须问同一道闸
+        # 模型归因键：客户端显式选择优先，否则读 Agent 配置（不落 unknown 混桶）
+        turnModel = resolveTurnModelName(agent, body.model or "")
         admission = await requestTurnAdmission(
             ledger=ledger,
             agentId=body.agent_id,
-            modelName=body.model or "",
+            modelName=turnModel,
             sessionId=sessionId,
             userInput=body.message,
             payload=turnPayloadForV1(body, entry=ENTRY_V1CHAT, sessionId=sessionId),
@@ -626,6 +629,10 @@ async def chat_stream(
         set_request_user_id(user_id)
         setCurrentBuildSessionId((getattr(body, "metadata", None) or {}).get("build_session_id"))
 
+        # 让位闸/节律统计的模型归因：客户端显式选择优先，否则读 Agent 配置。
+        # 只传 body.model 时，前端"用默认模型"的回合会全落进 unknown 桶。
+        turnModel = resolveTurnModelName(agent, body.model or "")
+
         async def _gateWaitNotice(*, attempt: int, waitSeconds: float, reason: str) -> None:
             # 等待预算（默认 10×20s）远超租约 90s：每次入睡前强制续租，并把进度
             # 转成既有 retry 事件（不新造状态面）
@@ -637,7 +644,7 @@ async def chat_stream(
                 "retry": attempt,
                 "wait_seconds": round(float(waitSeconds), 2),
                 "reason": reason,
-                "model": body.model or "",
+                "model": turnModel,
             })
 
         async def run_chat():
@@ -647,7 +654,7 @@ async def chat_stream(
                 admission = await requestTurnAdmission(
                     ledger=ledger,
                     agentId=body.agent_id,
-                    modelName=body.model or "",
+                    modelName=turnModel,
                     sessionId=sessionId,
                     userInput=body.message,
                     payload=turnPayloadForV1(body, entry=ENTRY_V1CHAT_STREAM, sessionId=sessionId),

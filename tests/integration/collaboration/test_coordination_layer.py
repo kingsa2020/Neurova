@@ -272,23 +272,28 @@ class TestOperationLifecycle:
         assert "model_cycle" not in yield_checker._activeOps
     
     def test_failure_tracking(self, yield_checker):
-        """Test failure tracking updates pacing stats"""
+        """Test failure tracking updates pacing stats
+
+        累计计数照旧 +1；`success_rate` 是**最近窗口**的判据（2026-12-17：
+        全生命周期累计会让早年一次失败永久压低节律闸），窗口 10 里由
+        (5 胜 + 5 败) 补种后追加这次失败 = 4 胜 6 败 = 0.4。
+        """
         yield_checker.register_agent("agent_fail", "model_fail")
-        
+
         # Simulate some failures
         yield_checker._pacing_stats["model_fail"] = {
             "total_ops": 10,
             "successful_ops": 5,
             "failed_ops": 5,
         }
-        
+
         # Record another failure
         yield_checker.record_operation_complete("agent_fail", "fail_op", success=False)
-        
+
         stats = yield_checker._pacing_stats["model_fail"]
         assert stats["total_ops"] == 11
         assert stats["successful_ops"] == 5
-        assert stats["success_rate"] == pytest.approx(5 / 11)
+        assert stats["success_rate"] == pytest.approx(4 / 10)
 
 
 class TestCleanup:

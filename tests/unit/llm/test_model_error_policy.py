@@ -43,6 +43,27 @@ class TestClassifyModelError:
         assert d.kind == "model_not_found"
         assert d.fallback_eligible is True
 
+    def test_requested_model_not_supported_is_model_not_found(self):
+        """网关把已下线模型报成 400 + `Requested model ... not supported`。
+
+        这是"该模型在这家网关不存在"的模型级事实，不是请求参数错误；按
+        bad_request 就此打住会让 auto failover 停在陈旧模型上，后续候选永远
+        试不到（2026-12-17 kai：openference 429 → AMD 陈旧默认模型 400 →
+        直接硬失败）。
+        """
+        d = classify_model_error(
+            "请求错误: Error code: 400 - Requested model "
+            "DeepSeek-V4-Flash-Vision-Exp not supported"
+        )
+        assert d.kind == "model_not_found"
+        assert d.fallback_eligible is True
+
+    def test_tool_parameter_not_supported_stays_bad_request(self):
+        """`tools is not supported` 是请求能力不匹配，不是模型不存在——不得放宽成可回退。"""
+        d = classify_model_error("Error code: 400 - tools is not supported")
+        assert d.kind == "bad_request"
+        assert d.fallback_eligible is False
+
     def test_rate_limited_fallback_eligible(self):
         d = classify_model_error("Error code: 429 - too many requests")
         assert d.kind == "rate_limited"

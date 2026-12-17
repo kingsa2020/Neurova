@@ -19,6 +19,7 @@ from typing import Any, Dict
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 
+from neurova.agent.turn_coordinator import resolveTurnModelName
 from neurova.core.logger import get_logger
 
 logger = get_logger(__name__)
@@ -416,6 +417,10 @@ async def runConsoleChat(
         if body.client_timestamp:
             metadata["client_timestamp"] = body.client_timestamp
 
+        # 让位闸/节律统计的模型归因：客户端显式选择优先，否则读 Agent 配置。
+        # 只传 body.model 时，前端"用默认模型"的回合会全落进 unknown 桶。
+        turnModel = resolveTurnModelName(agent, str(getattr(body, "model", "") or ""))
+
         async def _gateWaitNotice(*, attempt: int, waitSeconds: float, reason: str) -> None:
             """等待期的一次心跳 + 一次进度播报（闸在睡之前调它）。
 
@@ -433,7 +438,7 @@ async def runConsoleChat(
                     "max_retries": consoleModule.yieldWaitPolicy().maxAttempts,
                     "wait_seconds": round(float(waitSeconds), 2),
                     "reason": reason,
-                    "model": str(getattr(body, "model", "") or ""),
+                    "model": turnModel,
                     "session_id": session_id,
                 },
             )
@@ -448,7 +453,7 @@ async def runConsoleChat(
                 admission = await consoleModule.requestTurnAdmission(
                     ledger=ledger,
                     agentId=agent_id,
-                    modelName=str(getattr(body, "model", "") or ""),
+                    modelName=turnModel,
                     sessionId=session_id,
                     userInput=body.message or "",
                     payload=consoleModule._turnResumePayload(body, session_id, agent_id),

@@ -59,12 +59,38 @@ __all__ = [
     "YieldWaitPolicy",
     "yieldWaitPolicy",
     "turnOperationIdentity",
+    "resolveTurnModelName",
     "YieldGateOutcome",
     "SKIP_YIELD_REASONS",
     "SKIP_PARK_REASON",
     "requestYieldGate",
     "reportTurnOutcome",
 ]
+
+
+def resolveTurnModelName(agent: Any, requested: str = "") -> str:
+    """回合模型归因键：客户端显式选择 > Agent 配置的模型 > 空串。
+
+    自适应节律的统计键是**模型名**；入口只把 `body.model` 传进来时，前端没选
+    模型（"用 Agent 默认"）的回合会全落进 `unknown` 一个桶——不同模型的失败
+    互相传染，节律闸也就无法按模型减速。Agent 实例在四个入口都已装配好，
+    这里只读它的当前模型，不引入第二个模型事实源。
+    """
+    if requested:
+        return str(requested)
+    getter = getattr(agent, "_current_model_name", None)
+    if callable(getter):
+        try:
+            value = getter()
+            if value:
+                return str(value)
+        except Exception:  # noqa: BLE001 — 归因失败落空串，不阻断回合
+            pass
+    try:
+        llm_config = getattr(getattr(agent, "config", None), "llm_config", None)
+        return str(getattr(llm_config, "model", "") or "")
+    except Exception:  # noqa: BLE001
+        return ""
 
 
 @dataclass(frozen=True)
@@ -185,6 +211,10 @@ async def requestYieldGate(
 
     attempts = 0
     waited = 0.0
+    # 节律闸是"减速"不是"否决"：为 adaptive_pacer 等过一次后，本轮不再重复
+    # 等它——否则等待期间不会产生新的完成回填，成功率永远停在低值，最后只能
+    # 挂起（2026-12-17 kai 0/1 失败率把模型永久锁死）。只跳这一层，其余层照判。
+    pacerWarmed = False
 
     while True:
         attempts += 1
@@ -195,6 +225,7 @@ async def requestYieldGate(
             conversation_id=sessionId or None,
             adoptModelSwitch=adoptModelSwitch,
             userInput=userInput,
+            skipAdaptivePacer=pacerWarmed,
         )
 
         if not decision.should_yield:
@@ -210,6 +241,10 @@ async def requestYieldGate(
             )
 
         reason = str(decision.reason.value) if decision.reason else "unspecified"
+
+        if reason == YieldReason.ADAPTIVE_PACER.value:
+            # 本次入睡就是 pacer 的"减速"动作；下一轮判定跳过这一层去跑真实回合
+            pacerWarmed = True
 
         if reason in SKIP_YIELD_REASONS:
             # skip 语义（SB-4 计划 §6）：本轮不执行、不等待、不 park——

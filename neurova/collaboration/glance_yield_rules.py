@@ -120,6 +120,14 @@ class GlanceYieldChecker:
     DEFAULT_TRIAGE_CONCURRENT_LIMIT = 8
     DEFAULT_WAKE_DEBOUNCE_MS = 2500  # 2.5 seconds
     DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS = 60
+    # 自适应节律只看最近一段完成记录：全生命周期成功率会让一次早年的失败
+    # 永久压低判据（2026-12-17 kai 0/1=0.0 后每轮挂起，见
+    # `_check_adaptive_pacer` 注释）。窗口 + 最小样本缺一不可：
+    # - 窗口：新成功能把旧失败挤出去，模型恢复后能回到正常节律；
+    # - 最小样本：一次失败不足以断言"这个模型不可用"，先照常放行。
+    PACING_WINDOW_SIZE = 10
+    PACING_MIN_SAMPLE = 3
+    PACING_SUCCESS_THRESHOLD = 0.5
     # 占用槽位的租约上限：崩在半路、没走到 record_operation_complete 的操作
     # 不能永久占位（同一形态在 `core/agent_run_store` 用 lease + 启动 reconcile 兜）
     ACTIVE_OP_LEASE_SECONDS = 600.0
@@ -232,6 +240,7 @@ class GlanceYieldChecker:
         conversation_id: Optional[str] = None,
         adoptModelSwitch: bool = False,
         userInput: str = "",
+        skipAdaptivePacer: bool = False,
     ) -> YieldDecision:
         """
         Main entry point: Check all yield rules
@@ -260,9 +269,13 @@ class GlanceYieldChecker:
             return decision
 
         # Layer 3b: Adaptive pacing
-        decision = self._check_adaptive_pacer(agent_id, model_name)
-        if decision.should_yield:
-            return decision
+        # `skipAdaptivePacer` 只由回合闸在"已为 pacer 等过一次"后传 True：
+        # 节律闸是减速不是否决，等的动作已经做过就放本轮去拿真实结果；
+        # 其余层（并发/冷却/新鲜度/分诊）照常判，不能被这一跳顺带绕过。
+        if not skipAdaptivePacer:
+            decision = self._check_adaptive_pacer(agent_id, model_name)
+            if decision.should_yield:
+                return decision
 
         # Layer 4: Rate limit
         decision = self._check_rate_limit(agent_id)
@@ -398,26 +411,48 @@ class GlanceYieldChecker:
         return YieldDecision(should_yield=False)
 
     def _check_adaptive_pacer(self, agent_id: str, model_name: str) -> YieldDecision:
-        """Layer 3b: Adaptive pacing based on error rate"""
-        stats = self._pacing_stats.get(model_name, {"success_rate": 1.0})
-        success_rate = stats.get("success_rate", 1.0)
+        """Layer 3b: 按最近完成记录的失败率减速。
+
+        旧形态读全生命周期 `successful_ops/total_ops`：一次失败就是 0/1=0.0，
+        之后每轮都让位；等待期又不会产生新的完成回填（放行的回合才记账），
+        于是"失败 → 永久让位 → 永远没有下一次成功"自锁。现在只读最近
+        ``PACING_WINDOW_SIZE`` 条，且样本不足 ``PACING_MIN_SAMPLE`` 时不判。
+        """
+        stats = self._pacing_stats.get(model_name)
+        if not stats:
+            return YieldDecision(should_yield=False)
+
+        outcomes = stats.get("recent_outcomes")
+        if isinstance(outcomes, list):
+            sample_size = len(outcomes)
+            if sample_size < self.PACING_MIN_SAMPLE:
+                return YieldDecision(should_yield=False)
+            success_rate = sum(1 for item in outcomes if item) / sample_size
+        else:
+            # 兼容手工注入/旧进程遗留的 stats：没有窗口记录时按累计值判，
+            # 但仍要求达到最小样本（一次失败不得直接判死）。
+            sample_size = int(stats.get("total_ops", 0) or 0)
+            if sample_size < self.PACING_MIN_SAMPLE:
+                return YieldDecision(should_yield=False)
+            success_rate = float(stats.get("success_rate", 1.0))
 
         # Exponential backoff if error rate high
-        if success_rate < 0.5:
+        if success_rate < self.PACING_SUCCESS_THRESHOLD:
             base_wait = 2.0
             backoff_factor = (1.0 - success_rate) * 2
             wait_seconds = base_wait * backoff_factor
 
             logger.warning(
                 f"Adaptive pacer triggered: "
-                f"model={model_name}, success_rate={success_rate:.1%}"
+                f"model={model_name}, success_rate={success_rate:.1%}, "
+                f"sample_size={sample_size}"
             )
 
             return YieldDecision(
                 should_yield=True,
                 reason=YieldReason.ADAPTIVE_PACER,
                 wait_time_seconds=wait_seconds,
-                details={"success_rate": success_rate},
+                details={"success_rate": success_rate, "sample_size": sample_size},
             )
 
         return YieldDecision(should_yield=False)
@@ -676,18 +711,25 @@ class GlanceYieldChecker:
         stats = self._pacing_stats.setdefault(model_name, {
             "total_ops": 0,
             "successful_ops": 0,
+            "recent_outcomes": [],
         })
+        # 旧 stats（手工注入或升级前的进程内记录）没有窗口：按累计计数补一份
+        # 近似窗口后继续滚动，避免第一次 complete 把历史成败全丢掉。
+        if not isinstance(stats.get("recent_outcomes"), list):
+            total = int(stats.get("total_ops", 0) or 0)
+            successes = min(int(stats.get("successful_ops", 0) or 0), total)
+            stats["recent_outcomes"] = (
+                [True] * successes + [False] * (total - successes)
+            )[-self.PACING_WINDOW_SIZE:]
 
         stats["total_ops"] += 1
         if success:
             stats["successful_ops"] += 1
 
-        # Calculate success rate
-        stats["success_rate"] = (
-            stats["successful_ops"] / stats["total_ops"]
-            if stats["total_ops"] > 0
-            else 1.0
-        )
+        outcomes = stats["recent_outcomes"]
+        outcomes.append(bool(success))
+        del outcomes[:-self.PACING_WINDOW_SIZE]
+        stats["success_rate"] = sum(1 for item in outcomes if item) / len(outcomes)
 
         logger.debug(
             f"Operation completed: "
