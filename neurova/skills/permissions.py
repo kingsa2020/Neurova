@@ -17,8 +17,16 @@ Neurova 治理原本只管"调用时"（DENY/SANDBOX/ASK 内容裁决），缺
 
 语义：
 - 无声明（permissions 键缺省）= 存量技能，维持旧行为（治理预检仍兜底）
-- 有声明 = fail-closed：六类能力未声明即拒绝；分类外平台工具
-  （memory_search/planning 等纯平台能力）不受能力面约束
+- 有声明 = fail-closed：六类能力未声明即拒绝；只有显式列入
+  `_PLATFORM_READ_ONLY_TOOLS` 的平台只读安全工具（memory_search/planning
+  等纯平台能力，不触达六类能力面）不受能力面约束；未在分类表也未在平台
+  白名单的工具名一律拒绝（不再默认放行）
+- 全量内置工具覆盖：`BUILTIN_SCHEMAS` 的每个工具都必须归入六类分类表
+  之一或在平台只读白名单内（判据：
+  tests/unit/skills/test_permissionAllBuiltinToolsCovered.py）
+- `sandbox_required` 投影在调用期解析（不缓存失败、不静默退化），与手写
+  `_CATEGORY_TOOLS["system"]` 合流；解析异常时声明隔离工具按 fail-closed
+  拒绝
 """
 
 from __future__ import annotations
@@ -27,7 +35,12 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Set
 
+from neurova.core.logger import get_logger
+
+logger = get_logger(__name__)
+
 # 工具分类注册表（与 builtin_tools.py 注册表保持同步；mcp.* 前缀恒网络）
+# 全量覆盖判据：每个内置工具必须在这里归类，或进入下方平台只读白名单。
 _CATEGORY_TOOLS: Dict[str, Set[str]] = {
     "network": {
         "web_search", "web_fetch", "weather", "rss_read", "youtube_transcript",
@@ -35,8 +48,8 @@ _CATEGORY_TOOLS: Dict[str, Set[str]] = {
         "browser_navigate", "browser_click", "browser_type", "browser_screenshot",
         "browser_extract_text", "browser_dom_snapshot", "browser_dom_read",
         "browser_click_role", "browser_fill_role",
-        # ref 族与 role 族是同一动作面的两种寻址：漏登记时 allows_tool 的
-        # 「未归类即放行」分支会把它做成关不掉的写操作口子
+        # ref 族与 role 族是同一动作面的两种寻址：漏登记会让它掉出网络面
+        # （现在默认拒绝而非默认放行，但仍须显式归类保持全量覆盖）
         "browser_click_ref", "browser_fill_ref",
         # tab 管理与页面脚本逃逸舱：同一浏览器动作面（eval 是任意 JS 执行，必须受网络面约束）
         "browser_tab_open", "browser_tab_list", "browser_tab_switch", "browser_tab_close",
@@ -54,31 +67,98 @@ _CATEGORY_TOOLS: Dict[str, Set[str]] = {
         "browser_install",
         # write_pdf 可内嵌远程图（经 persist_media 出网），与 file 同属其归类面
         "write_pdf",
+        # 外部内容检索/采集面：经本机 CLI 或远端源读取外部信息
+        "agent_reach", "deep_research", "v2ex_hot",
+        # 企业数据只读问数：走外部数据源连接器（LLM 生成只读 SQL）
+        "enterprise_data_query",
     },
     "file": {
         "file_read", "file_write", "file_create", "file_delete",
         "file_edit", "file_list", "file_search", "write_pdf",
+        # 二进制文档解析与附件 SQLite 数据集查询：文件读取面
+        "file_parse", "query_database",
     },
     "system": {
         # 桌面动作族：会改变共享桌面状态（或读取其瞬时态），属本机系统动作
-        "computer_screenshot", "computer_click", "computer_type", "computer_scroll",
-        "computer_click_element", "computer_set_value", "computer_som_snapshot",
-        "computer_dom_snapshot", "computer_click_mark",
-        # 本机代码/进程：无 sandbox_required 声明，但执行的是系统动作
-        "computer_shell", "run_code", "spawn_subagent",
-        # 子代理续跑：与 spawn 同面——复活出的子代理同样执行系统动作
-        "continue_subagent",
+        # （`computer_shell`/`computer_ssh_exec`/`computer_launch_app` 自带
+        # `sandbox_required` 声明，由调用期声明投影收入，不重复手写登记）
+        "computer_action_status", "computer_assert_text_present",
+        "computer_click", "computer_click_element", "computer_click_mark",
+        "computer_click_text", "computer_clipboard_get", "computer_clipboard_set",
+        "computer_doc_edit", "computer_dom_snapshot", "computer_drag",
+        "computer_failure_memory", "computer_find_element", "computer_history",
+        "computer_key", "computer_list_windows", "computer_paste",
+        "computer_point_at", "computer_read_text", "computer_record_workflow",
+        "computer_remote_clear", "computer_remote_close", "computer_remote_list",
+        "computer_remote_open", "computer_remote_select",
+        "computer_retry_alternative", "computer_screenshot", "computer_scroll",
+        "computer_set_value", "computer_som_snapshot", "computer_status",
+        "computer_type", "computer_verify", "computer_wait",
+        "computer_wait_element", "computer_wait_surface", "computer_wait_text",
+        "computer_window_control",
+        # 本机命令/会话/脚本执行：git、会话输入、多步编排与技能创建
+        "git", "write_stdin", "orchestrate_tools", "create_skill",
+        # 子代理/swarm 控制面：与 spawn_subagent 同面
+        "spawn_subagent", "continue_subagent", "cancel_subagent",
+        "rollback_subagent", "decide_subagent_approval", "request_approval",
+        "dispatch_team", "propose_team",
+        # 项目/协作房间写面与交互提问
+        "project_create", "room_post", "ask_user",
+        # 设备桥：控制用户真机（与我方桌面控制同属系统动作面）
+        "device_app_list", "device_clipboard_read", "device_clipboard_write",
+        "device_env", "device_notification_read", "device_open_app",
+        "device_open_url",
     },
-    "model": {"tts_synthesize", "asr_transcribe"},
-    "node": {"run_workflow_agent"},
+    "model": {
+        "tts_synthesize", "asr_transcribe",
+        # 上下文折叠会触发摘要 LLM 调用，属模型面
+        "context_compress",
+    },
+    "node": {
+        "run_workflow_agent",
+        # 画布/自定义节点/工作流定义/节点库同步与调度：节点编排面
+        "build_batch_compensate",
+        "canvas_add_node", "canvas_apply_batch", "canvas_connect",
+        "canvas_create", "canvas_layout", "canvas_list_nodes",
+        "canvas_move_node", "canvas_read", "canvas_remove_node",
+        "canvas_run", "canvas_set_config",
+        "custom_node_activate", "custom_node_create",
+        "custom_node_delete", "custom_node_update",
+        "node_env_preflight", "node_schema",
+        "run_scripted_workflow", "schedule_task", "sync_nodes",
+        "workflow_definition_duplicate", "workflow_definition_get",
+        "workflow_definition_update", "workflow_execute",
+        "workflow_publish", "workflow_repair", "workflow_rollback",
+    },
 }
+
+# ── 平台只读安全工具白名单 ─────────────────────────────────────────────
+# 纯平台能力（记忆/召回/规划/工具目录/只读协作查询等）不触达六类能力面，
+# 不受技能能力声明约束。这里是**显式收口**的集合：只有列入者才可在
+# 未分类时放行；其余未分类工具一律 fail-closed。
+# 例外说明：`planning` 的 schema readOnly=False（维护任务计划状态），但它是
+# 既有契约点名的纯平台能力（无六类能力面访问），存量测试要求其不受能力面
+# 约束，故显式列入并在覆盖测试中标注例外。
+_PLATFORM_READ_ONLY_TOOLS = frozenset({
+    # 记忆/图谱/上下文召回与盘点（只读）
+    "memory_search", "memory_probe", "voice_memory_search", "graph_search",
+    "pool_search", "recall_history", "recall_context_span", "recall_query",
+    "context_status",
+    # 规划与纯计算/时间/文本分析
+    "planning", "update_plan", "calculator", "get_datetime", "emotion_analyze",
+    # 工具/技能目录自省（只读）
+    "discover_skills", "tool_catalog_search", "tool_doc",
+    # 只读协作/蜂群查询与结果回报（平台内部协调，不触达六类能力面）
+    "list_agents", "list_teams", "project_list", "project_detail",
+    "subagent_status", "escalate", "submit_result",
+})
 
 # ── 系统面的**声明面投影**（Issue #271 M5 尾巴） ──────────────────────
 # 上表是手写登记；系统面还须收下一切**工具自己声明了"须真隔离执行"**的工具
 # （`sandbox_required`，M5 已立的声明位）。两条各自答一半：
 #
 #   手写登记  ― 这些工具执行本机系统动作，但没有 sandbox_required 声明
-#               （桌面动作族、run_code、spawn_subagent）；
+#               （桌面动作族、spawn_subagent 等）；
 #   声明投影  ― 工具自己承诺"须在真隔离下执行"，系统面必须收它，否则
 #               声明了 `system: false` 的技能照样能调它。
 #
@@ -86,17 +166,33 @@ _CATEGORY_TOOLS: Dict[str, Set[str]] = {
 # （`shell=True` 跑真命令）都声明了 sandbox_required，却因不在手写表里而
 # **不受系统面约束**——`system: false` 的技能可直接执行它们。
 # 判据：tests/unit/skills/test_permission_system_face_closure.py 逐名复算。
+#
+# 投影必须在**调用期**现读，不得在 import 期一次性并入后冻结：注册表在
+# import 期不可达时若静默退化为空集，之后整个进程生命周期都看不见声明面
+# （审计 NEW-AGENT-4）。失败不缓存、下次调用重试；解析失败时声明工具掉出
+# 分类表，`allows_tool` 的未分类 fail-closed 分支会拒绝它（不因异常放行）。
 def _declaredIsolationTools() -> Set[str]:
-    """声明了 `sandbox_required` 的内置工具（现读，不缓存快照）。"""
+    """声明了 `sandbox_required` 的内置工具（每次调用现读，不缓存快照）。
+
+    解析失败直接抛出，由调用方显式告警并按 fail-closed 处置——不再吞异常
+    返回空集。
+    """
+    from neurova.builtin_tools import list_sandbox_required_tools
+
+    return set(list_sandbox_required_tools())
+
+
+def _resolveIsolationProjection() -> Optional[Set[str]]:
+    """解析 `sandbox_required` 投影；失败时告警并返回 None（供调用方 fail-closed）。"""
     try:
-        from neurova.builtin_tools import list_sandbox_required_tools
+        return _declaredIsolationTools()
+    except Exception as exc:  # noqa: BLE001 - 必须告警，不能静默退化
+        logger.warning(
+            "sandbox_required 声明面解析失败（fail-closed：声明隔离工具本轮不放行）: %s",
+            exc,
+        )
+        return None
 
-        return set(list_sandbox_required_tools())
-    except Exception:  # noqa: BLE001 - 声明表不可达时退回手写登记（不误收紧）
-        return set()
-
-
-_CATEGORY_TOOLS["system"] = _CATEGORY_TOOLS["system"] | _declaredIsolationTools()
 
 _TOOL_TO_CATEGORY: Dict[str, str] = {
     tool: cat for cat, tools in _CATEGORY_TOOLS.items() for tool in tools
@@ -115,17 +211,30 @@ for _tool in _MULTI_CATEGORY_PRIMARY:
     _TOOL_TO_CATEGORY.pop(_tool, None)
 
 # 文件面只读子集（file.read_only=True 时放行）
-_FILE_READ_TOOLS = {"file_read", "file_list", "file_search"}
+_FILE_READ_TOOLS = {
+    "file_read", "file_list", "file_search",
+    # 文档解析/附件数据集查询只读取文件内容，不落盘
+    "file_parse", "query_database",
+}
 
 # 合法能力键（安装门据此报未知键；模型解析时未知键忽略）
 KNOWN_CAPABILITY_KEYS = {"tools", "network", "file", "model", "system", "node", "storage"}
 
 
 def tool_categories(tool_name: str) -> Set[str]:
-    """工具的全部能力归属；多归属工具的授权判定取 AND（每一类都要声明）。"""
-    if (tool_name or "").startswith("mcp."):
+    """工具的全部能力归属；多归属工具的授权判定取 AND（每一类都要声明）。
+
+    平台只读白名单工具返回空集（由 `allows_tool` 的白名单分支放行）；
+    声明了 `sandbox_required` 的工具在调用期投影进系统面。
+    """
+    name = tool_name or ""
+    if name.startswith("mcp."):
         return {"network"}
-    return set(_TOOL_TO_CATEGORIES.get(tool_name or "", set()))
+    categories = set(_TOOL_TO_CATEGORIES.get(name, set()))
+    projection = _resolveIsolationProjection()
+    if projection and name in projection:
+        categories.add("system")
+    return categories
 
 
 def tool_category(tool_name: str) -> Optional[str]:
@@ -133,11 +242,17 @@ def tool_category(tool_name: str) -> Optional[str]:
 
     单归属工具即其类别；多归属工具用显式声明的主类，不靠集合遍历顺序猜。
     """
-    if (tool_name or "").startswith("mcp."):
+    name = tool_name or ""
+    if name.startswith("mcp."):
         return "network"
-    if tool_name in _TOOL_TO_CATEGORY:
-        return _TOOL_TO_CATEGORY[tool_name]
-    return _MULTI_CATEGORY_PRIMARY.get(tool_name or "")
+    if name in _TOOL_TO_CATEGORY:
+        return _TOOL_TO_CATEGORY[name]
+    if name in _MULTI_CATEGORY_PRIMARY:
+        return _MULTI_CATEGORY_PRIMARY[name]
+    projection = _resolveIsolationProjection()
+    if projection and name in projection:
+        return "system"
+    return None
 
 
 def tools_for_categories(*categories: str) -> Set[str]:
@@ -145,6 +260,10 @@ def tools_for_categories(*categories: str) -> Set[str]:
     out: Set[str] = set()
     for c in categories:
         out |= _CATEGORY_TOOLS.get(c, set())
+    if "system" in categories:
+        projection = _resolveIsolationProjection()
+        if projection:
+            out |= projection
     return out
 
 
@@ -229,7 +348,10 @@ class SkillPermissions:
     # ── 仲裁 ─────────────────────────────────────────────────
 
     def allows_tool(self, tool_name: str) -> bool:
-        """白名单优先；分类工具需对应能力声明；未分类平台工具不受约束。
+        """白名单优先；分类工具需对应能力声明；平台只读白名单放行，其余拒绝。
+
+        未分类且不在 `_PLATFORM_READ_ONLY_TOOLS` 的工具一律 fail-closed（返回
+        False）——未知工具与解析失败的声明隔离工具都不会因「未分类」被放行。
 
         多归属工具取 AND：write_pdf 需要 file 与 network 同时授权——只声明文件面的
         技能不该顺带拿到出网能力，反之亦然。
@@ -238,7 +360,7 @@ class SkillPermissions:
             return True
         categories = tool_categories(tool_name)
         if not categories:
-            return True
+            return (tool_name or "") in _PLATFORM_READ_ONLY_TOOLS
         return all(self._allows_category(cat, tool_name) for cat in sorted(categories))
 
     def _allows_category(self, category: str, tool_name: str) -> bool:
@@ -276,7 +398,8 @@ class SkillPermissions:
     #: - `system`：桌面动作族＋`run_code`/`spawn_subagent`，改的是共享本机状态；
     #: - `node`：反调工作流 agent，副作用在另一个执行体里；
     #: - `storage`：配额即写入量声明。
-    #: 剩下 `model`（tts/asr：不改共享状态，产物属本回合）与 `file` 的读子集算读侧。
+    #: 剩下 `model`（tts/asr/上下文折叠：不改共享外部状态，产物属本回合）与
+    #: `file` 的读子集算读侧。
     _WRITE_SIDE_FLAGS = ("network", "file", "system", "node", "storage")
 
     def isReadOnlyFace(self) -> bool:
@@ -326,7 +449,7 @@ def check_tool_permission(permissions_raw: Any, tool_name: str) -> Optional[str]
     perms = permissions_raw if isinstance(permissions_raw, SkillPermissions) else SkillPermissions.from_dict(permissions_raw)
     if perms.allows_tool(tool_name):
         return None
-    cat = "/".join(sorted(tool_categories(tool_name))) or "platform"
+    cat = "/".join(sorted(tool_categories(tool_name))) or "未分类"
     return f"工具 {tool_name} 未在技能权限声明中授权（分类={cat}）"
 
 
