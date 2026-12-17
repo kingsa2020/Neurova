@@ -90,19 +90,26 @@ class FunctionRegistry:
                                    allowedPredicates=allowedPredicates)
         scopeFull = dict(scope or {})
         scopeFull["depends_on"] = sorted(set(compiled.selectorPredicates))
+        tenant = str(tenantId or "default")
+        stamp = _now()
         with self._store._lock, self._store._conn:
+            existingClause, existingParams = tenant_sql_where(tenant)
+            existing = self._store._conn.execute(
+                "SELECT created_at FROM ontology_functions"
+                " WHERE %s AND function_id = ?" % existingClause,
+                (*existingParams, functionId)).fetchone()
             self._store._conn.execute(
                 "INSERT OR REPLACE INTO ontology_functions"
                 " (tenant_id, function_id, label, definition, expr_text,"
                 "  input_bindings_json, output_predicate, scope_json,"
                 "  materialization, enabled, version, created_at, updated_at)"
                 " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (str(tenantId or "default"), functionId, str(label or ""),
+                (tenant, functionId, str(label or ""),
                  str(definition or ""), compiled.exprText,
                  json.dumps(bindings, ensure_ascii=False), outputPredicate,
                  json.dumps(scopeFull, ensure_ascii=False),
                  materialization, 1 if enabled else 0, str(version or "v1"),
-                 _now(), _now()))
+                 existing["created_at"] if existing else stamp, stamp))
         return self.get(functionId, tenantId=tenantId) or {}
 
     def update(self, functionId: str, tenantId: str = "default", **fields: Any) -> Dict[str, Any]:

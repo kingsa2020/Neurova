@@ -105,6 +105,36 @@ class TestFunctionRegistryCrud:
             "删函数只撤其结论（精确撤销复用 derivation_ledger）"
 
 
+class TestCreatedAtPreserved:
+    def test_registerUpdate_preservesCreatedAt_refreshesUpdatedAt(self, kb):
+        """A11：register 用 INSERT OR REPLACE，但已有行的 created_at 必须回填旧值，
+        updated_at 刷新；update 复用 register 不得重置 created_at。"""
+        s, _registry = kb
+        reg = FunctionRegistry(s)
+        reg.register(functionId="f_ts", tenantId="default",
+                     exprText='count(facts("stores"))',
+                     outputPredicate="stock_level")
+        oldCreated = "2020-01-01T00:00:00+00:00"
+        with s._lock, s._conn:
+            s._conn.execute(
+                "UPDATE ontology_functions SET created_at = ?, updated_at = ?"
+                " WHERE tenant_id = 'default' AND function_id = 'f_ts'",
+                (oldCreated, oldCreated))
+
+        updated = reg.update("f_ts", tenantId="default", enabled=False)
+        assert updated["created_at"] == oldCreated, "update 不得重置 created_at"
+        assert updated["updated_at"] != oldCreated, "update 必须刷新 updated_at"
+
+        reregistered = reg.register(
+            functionId="f_ts", tenantId="default",
+            exprText='count(facts("stores"))',
+            outputPredicate="stock_level", label="重登记")
+        assert reregistered["created_at"] == oldCreated, \
+            "register 覆盖已有函数不得重置 created_at"
+        assert reregistered["updated_at"] != oldCreated, \
+            "register 覆盖后 updated_at 须刷新"
+
+
 class TestCompileRejectAtRegistration:
     @pytest.mark.parametrize("expr", [
         "__import__('os').system('x')",              # 恶意调用
