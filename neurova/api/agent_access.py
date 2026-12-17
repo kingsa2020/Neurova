@@ -184,6 +184,19 @@ def requireAgentOwner(agent_id: str, current_user: Any, *, action: str = "访问
     )
 
 
+def requireDefaultAgentOwner(current_user: Any, *, action: str = "访问") -> str:
+    """HTTP 门：默认 Agent 的属主校验（固定落默认 Agent 的端点共用同一判据）。
+
+    目标 id 经 `endpoints.defaultAgentId()` 单源解析（运行期可切换默认位），
+    属主判定复用 `requireAgentOwner`（admin 全量、无主仅 admin、非 admin 仅属主）。
+    """
+    from neurova.api.endpoints import defaultAgentId
+
+    agent_id = defaultAgentId()
+    requireAgentOwner(agent_id, current_user, action=action)
+    return agent_id
+
+
 def migrateUserAgentsToDept(
     username: str,
     *,

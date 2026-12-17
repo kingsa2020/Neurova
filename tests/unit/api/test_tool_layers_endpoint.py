@@ -118,7 +118,7 @@ class TestExecuteToolEndpoint:
             # 直调形态随 P2-6 签名对齐：身份由请求边界注入，直调时显式给普通用户
             response = await execute_tool(
                 body, current_user={"user_id": "u_test", "username": "tester",
-                                    "role": "user", "neuser_id": "ne_test"}
+                                    "role": "admin", "neuser_id": "ne_test"}
             )
 
         # 断言：返回 code:0 且 result 不是 simulated 字符串
@@ -182,7 +182,7 @@ class TestExecuteToolEndpointNoSimulatedFallback:
             # 直调形态随 P2-6 签名对齐：身份由请求边界注入，直调时显式给普通用户
             response = await execute_tool(
                 body, current_user={"user_id": "u_test", "username": "tester",
-                                    "role": "user", "neuser_id": "ne_test"}
+                                    "role": "admin", "neuser_id": "ne_test"}
             )
 
         # 断言：不应返回 code:0 + simulated

@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request
 from neurova.api.auth import get_current_user, Depends
+from neurova.api.agent_access import requireDefaultAgentOwner
 from pydantic import BaseModel, Field
 from neurova.skill_system import SkillStatus
 
@@ -231,9 +232,11 @@ async def get_skill_tips(
 async def learn_from_conversation(
     request: Request,
     body: SkillLearnRequest,
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ):
     """从对话中学习技能"""
     _get_request_id(request)
+    requireDefaultAgentOwner(current_user, action="写入默认智能体记忆")
 
     try:
         agent = _get_agent()
@@ -323,6 +326,7 @@ async def execute_skill(
     request: Request,
     skill_id: str = Path(..., description="技能ID"),
     body: SkillExecuteRequest = SkillExecuteRequest(),
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ):
     """执行技能"""
     _get_request_id(request)
@@ -346,6 +350,9 @@ async def execute_skill(
 
     agent = _get_agent()
     if agent is not None and getattr(agent, "tool_executor", None) is not None:
+        # 固定落默认 Agent 的执行面：先校验默认 Agent 属主（admin/属主），
+        # 再进咽喉执行；非属主不能在他人 Agent 上借技能执行写状态/记忆。
+        requireDefaultAgentOwner(current_user, action="执行默认智能体技能")
         # 执行一律经咽喉（`tool_executor.execute_skill_tool`）：这条路才同时拿到
         # 票据、`on_tool_executed`、治理预检与 Pre/PostToolUse hooks；直调
         # registry 是 002 判死的旁路。端点不再各自实现一份成败判定。

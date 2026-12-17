@@ -191,7 +191,7 @@ class TextCallToolsMixin:
         for idx, call in enumerate(repaired):
             tool_name, arguments = call["name"], call["arguments"]
             try:
-                result = await self._execute_single_tool(tool_name, arguments)
+                result = await self.execute(tool_name, arguments)
                 results.append(f"\n\n**{tool_name} 结果**: {json.dumps(result, ensure_ascii=False)[:2000]}")
                 # P0-B1：轮次级工具展示消息经公有 API 写 ContextVar（原直写单例属性并发互踩）
                 self._agent.append_tool_messages([
@@ -227,7 +227,7 @@ class TextCallToolsMixin:
                         logger.warning("工具 %s 参数非合法 JSON，按原始文本处理: %r", tool_name, args_str)
                         arguments = {"_raw": args_str}
 
-                result = await self._execute_single_tool(tool_name, arguments)
+                result = await self.execute(tool_name, arguments)
                 results.append(f"\n\n**{tool_name} 结果**: {json.dumps(result, ensure_ascii=False)[:2000]}")
 
                 # Bug T-4 修复: 文本模式也写入 _tool_messages_list，与 list 模式（line 203-209）一致
@@ -308,7 +308,7 @@ class TextCallToolsMixin:
                         continue
 
                 # 执行工具
-                result = await self._execute_single_tool(tool_name, arguments)
+                result = await self.execute(tool_name, arguments)
                 results.append(
                     {
                         "tool_call_id": tool_call.get("id", ""),

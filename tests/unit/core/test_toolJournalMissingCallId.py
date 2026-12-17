@@ -98,7 +98,7 @@ def testRestToolExecuteEndpointNotRejectedByJournal(monkeypatch, journalEnv):
         lambda: SimpleNamespace(tool_executor=ex),
     )
 
-    user = {"user_id": "u-a0501", "username": "alice", "role": "user", "neuser_id": "u-a0501"}
+    user = {"user_id": "u-a0501", "username": "alice", "role": "admin", "neuser_id": "u-a0501"}
     body = ToolExecuteRequest(tool_name="gmail_send", arguments={"to": "a@b.c"})
     r1 = asyncio.run(execute_tool(body, current_user=user))
     r2 = asyncio.run(execute_tool(body, current_user=user))

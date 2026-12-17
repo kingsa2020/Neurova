@@ -76,7 +76,10 @@ def _runSkillExecute(monkeypatch, structuredFailure):
     request = MagicMock(spec=Request)
     request.state.request_id = "w3-structured-error-sweep"
     body = skillModule.SkillExecuteRequest(parameters={"q": 1})
-    return asyncio.run(skillModule.execute_skill(request, "probe_skill", body))
+    return asyncio.run(skillModule.execute_skill(
+        request, "probe_skill", body,
+        current_user={"user_id": "u1", "role": "admin"},
+    ))
 
 
 def test_skillFailureCarriesStructuredErrorDetail(monkeypatch):
@@ -119,7 +122,10 @@ def test_skillSuccessDoesNotSetErrorDetail(monkeypatch):
     request = MagicMock(spec=Request)
     request.state.request_id = "w3-structured-error-sweep"
     response = asyncio.run(
-        skillModule.execute_skill(request, "probe_skill", skillModule.SkillExecuteRequest())
+        skillModule.execute_skill(
+            request, "probe_skill", skillModule.SkillExecuteRequest(),
+            current_user={"user_id": "u1", "role": "admin"},
+        )
     )
 
     assert response.success is True

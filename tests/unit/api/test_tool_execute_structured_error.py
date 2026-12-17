@@ -59,7 +59,7 @@ async def test_execute_failure_carries_structured_envelope(field):
         )
         response = await execute_tool(
             body, current_user={"user_id": "u_test", "username": "tester",
-                                "role": "user", "neuser_id": "ne_test"}
+                                "role": "admin", "neuser_id": "ne_test"}
         )
 
     assert response["code"] == 1, "结构化失败载荷应仍判失败（code=1）"

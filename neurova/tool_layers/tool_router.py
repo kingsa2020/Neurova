@@ -162,6 +162,11 @@ class ToolRouter:
         self._tool_executor = tool_executor
         logger.debug("Tool executor set")
 
+    @property
+    def tool_executor(self) -> typing.Any:
+        """绑定到路由器的 ToolExecutor；自动技能步骤据此走完整执行咽喉（治理/账本/hooks）。"""
+        return self._tool_executor
+
     def register_mcp_client(self, server_id: str, client: typing.Any) -> None:
         """
         显式注册 MCP 客户端（bootstrap 的统一入口）

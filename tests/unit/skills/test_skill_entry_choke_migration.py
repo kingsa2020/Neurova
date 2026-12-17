@@ -259,7 +259,7 @@ class TestToolExecuteEndpointGoesThroughChoke:
             response = await execute_tool(
                 ToolExecuteRequest(tool_name="calculator", arguments={"expr": "1+1"}, timeout=5),
                 current_user={"user_id": "u_test", "username": "tester",
-                              "role": "user", "neuser_id": "ne_test"},
+                              "role": "admin", "neuser_id": "ne_test"},
             )
 
         assert executor.execute.await_count == 1, "端点没走咽喉（agent.tool_executor）"

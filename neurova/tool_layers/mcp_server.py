@@ -299,9 +299,9 @@ class NeurovaMCPServer:
     async def _call_computer(self, name: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
         """默认关时按名调用也拒（导出面与清单同源开关）
 
-        工具面：路由到 ToolExecutor._execute_single_tool（单一实现源，走同一
-        governance 预检/桌面审计/ActionResult，与内部直调逐字段等价，不复制实现、
-        不绕治理）。agent 面：agent.chat(goal) 跑一整轮。
+        工具面：路由到 ToolExecutor.execute（完整执行咽喉：治理预检/审批/hooks/
+        幂等缓存/重试守卫/工具账本，与内部调用同一条链，不复制实现、不绕治理）。
+        agent 面：agent.chat(goal) 跑一整轮。
         """
         if not self._cua_export_active():
             return {"isError": True, "error": "CUA MCP 导出未启用（设 NEUROVA_CUA_MCP_EXPORT=1 且提供 agent）"}
@@ -331,7 +331,7 @@ class NeurovaMCPServer:
         from neurova.tool_executor import ToolExecutor
 
         executor = ToolExecutor(agent)
-        return await executor._execute_single_tool(name, dict(arguments or {}), skip_governance=False)
+        return await executor.execute(name, dict(arguments or {}))
 
     def _assembleTurnView(self, agent):
         """把这一发装成「有可见集的回合」——用的就是 chat 主链那**同一个构造口**。

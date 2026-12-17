@@ -70,8 +70,8 @@ class WorkflowToolsMixin:
         resumeRows = journal.readRows() if resumeRunId else None
 
         async def _callTool(toolName: str, toolParams: Dict) -> Dict:
-            # 子调用走本执行器的完整单工具链路（治理/审批/审计不旁路）
-            sub = await self._execute_single_tool(str(toolName), dict(toolParams or {}))
+            # 子调用走完整 execute 管道（治理/审批/hooks/幂等/重试/账本全链）
+            sub = await self.execute(str(toolName), dict(toolParams or {}))
             text = _json.dumps(sub, ensure_ascii=False, default=str)
             if len(text) > 100_000:
                 sub = {

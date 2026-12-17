@@ -185,25 +185,43 @@ class ToolSequenceSkill(Skill):
                 )
             rendered = self._render_params(step_params, step_outputs)
             try:
-                _rv = self._tool_router.execute(
-                    tool_name=tool_name,
-                    params=rendered,
-                    agent_id=context.get("agent_id") if context else None,
-                    user_id=context.get("user_id") if context else None,
-                )
-                result = await _rv if asyncio.iscoroutine(_rv) else _rv
+                _executor = getattr(self._tool_router, "tool_executor", None)
+                if _executor is not None and hasattr(_executor, "execute"):
+                    # 有 ToolExecutor 绑定时走完整执行咽喉（治理预检/审批/journal/
+                    # 幂等/重试/hooks 全链），不再直落 ToolRouter._execute_builtin_tool。
+                    from neurova.tool_layers.tool_result_contract import toolResultIsSuccess
+
+                    result = await _executor.execute(tool_name, rendered)
+                    if isinstance(result, dict):
+                        ok = toolResultIsSuccess(result)
+                        step_error = result.get("error")
+                        step_output = result.get("result", result)
+                    else:
+                        ok = result is not None and bool(getattr(result, "success", False))
+                        step_error = getattr(result, "error", None)
+                        step_output = getattr(result, "result", None)
+                else:
+                    _rv = self._tool_router.execute(
+                        tool_name=tool_name,
+                        params=rendered,
+                        agent_id=context.get("agent_id") if context else None,
+                        user_id=context.get("user_id") if context else None,
+                    )
+                    result = await _rv if asyncio.iscoroutine(_rv) else _rv
+                    ok = result is not None and bool(getattr(result, "success", False))
+                    step_error = getattr(result, "error", None)
+                    step_output = getattr(result, "result", None)
             except Exception as exc:
                 return SkillResult(
                     success=False,
                     error=f"第 {idx} 步工具 {tool_name} 异常: {exc}",
                 )
-            if result is None or not getattr(result, "success", False):
+            if not ok:
                 return SkillResult(
                     success=False,
-                    error=getattr(result, "error", None)
-                    or f"第 {idx} 步工具 {tool_name} 失败",
+                    error=step_error or f"第 {idx} 步工具 {tool_name} 失败",
                 )
-            step_outputs[idx] = getattr(result, "result", None)
+            step_outputs[idx] = step_output
         return SkillResult(success=True, data=step_outputs)
 
     @staticmethod

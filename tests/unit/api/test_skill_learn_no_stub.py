@@ -49,7 +49,9 @@ def test_learn_from_conversation_behavior_persists():
                 messages=[{"role": "user", "content": "hello"}],
                 feedback="good",
             )
-            result = asyncio.run(skill_module.learn_from_conversation(request, body))
+            result = asyncio.run(skill_module.learn_from_conversation(
+                request, body, current_user={"user_id": "u1", "role": "admin"}
+            ))
             # 验证对话被持久化
             assert mock_memory.save_conversation_memory.called, \
                 "agent 不可用时，应调用 save_conversation_memory 持久化对话"

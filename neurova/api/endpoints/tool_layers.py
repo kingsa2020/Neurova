@@ -610,6 +610,11 @@ async def execute_tool(
     agent = get_agent_instance()
     executor = getattr(agent, "tool_executor", None) if agent is not None else None
     if executor is not None:
+        # 固定落默认 Agent 的执行面：先校验默认 Agent 属主（admin/属主），
+        # 再进咽喉执行（门必须在 try 之外，否则 HTTPException 会被除错分支吞掉回落引擎）。
+        from neurova.api.agent_access import requireDefaultAgentOwner
+
+        requireDefaultAgentOwner(current_user, action="通过默认智能体执行工具")
         try:
             result = await executor.execute(body.tool_name, body.arguments)
             # 成败判据单源：咽喉的 `_result_is_success`，不在此另写一套
