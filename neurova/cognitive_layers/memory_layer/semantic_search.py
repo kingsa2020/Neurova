@@ -10,6 +10,7 @@
 
 from neurova.core import vector_math
 import hashlib
+from collections import OrderedDict
 from neurova.core.logger import get_logger
 import re
 import threading
@@ -27,6 +28,9 @@ class SemanticSearch:
     2. 规则模式：基于关键词和TF-IDF的简单相似度（无需模型）
     """
     
+    #: 嵌入缓存容量（条），超限按 LRU 淘汰最旧项
+    _EMBEDDING_CACHE_CAPACITY = 4096
+
     def __init__(self, embedding_model=None, use_embedding: bool = True):
         """
         初始化语义搜索
@@ -37,7 +41,9 @@ class SemanticSearch:
         """
         self._embedding_model = embedding_model
         self._use_embedding = use_embedding and embedding_model is not None
-        self._cache: Dict[str, List[float]] = {}
+        # B10：有界 LRU 嵌入缓存；此前无上限 dict，常驻进程随文本种类永久增长。
+        self._cache: OrderedDict[str, List[float]] = OrderedDict()
+        self._cache_lock = threading.RLock()
         self._keyword_index: Dict[str, List[str]] = {}
         # M-07: 保护 _keyword_index 的并发读写。原 build/upsert/remove/search 全方法
         # 无锁；remove_memory_index 边迭代边 del，并发 upsert/remove/search 时会触发
@@ -154,10 +160,13 @@ class SemanticSearch:
     
     def _get_embedding(self, text: str) -> List[float]:
         """获取文本嵌入"""
-        # 检查缓存
+        # 检查缓存（B10：有界 LRU，命中刷新最近使用顺序）
         cache_key = hashlib.md5(text.encode()).hexdigest()
-        if cache_key in self._cache:
-            return self._cache[cache_key]
+        with self._cache_lock:
+            cached = self._cache.get(cache_key)
+            if cached is not None:
+                self._cache.move_to_end(cache_key)
+                return cached
         
         # 使用嵌入模型。算不出（引擎缺档时它交一列 0）就走下面的字符哈希兜底：
         # 把零向量当"真向量"存进缓存，余弦恒 0 会让语义检索静默退化成全不相似，
@@ -176,7 +185,12 @@ class SemanticSearch:
                 logger.warning("嵌入生成失败: %s", e)
                 embedding = None
             if embedding is not None:
-                self._cache[cache_key] = embedding
+                with self._cache_lock:
+                    self._cache[cache_key] = embedding
+                    self._cache.move_to_end(cache_key)
+                    capacity = max(1, int(self._EMBEDDING_CACHE_CAPACITY))
+                    while len(self._cache) > capacity:
+                        self._cache.popitem(last=False)
                 return embedding
         
         # 降级到关键词嵌入
