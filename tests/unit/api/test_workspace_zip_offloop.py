@@ -31,7 +31,7 @@ def ws_env(tmp_path, monkeypatch):
     # 建目录门（2026-11-24）：w1 需在隔离登记册在册，_workspace_root 才放行
     reg = root / "agents" / "agents.json"
     reg.parent.mkdir(parents=True, exist_ok=True)
-    reg.write_text('{"w1": {"name": "w1"}}', encoding="utf-8")
+    reg.write_text('{"w1": {"name": "w1", "owner_user_id": "u1"}}', encoding="utf-8")
     return root
 
 
@@ -72,7 +72,7 @@ def test_download_zip_offloads_compression_from_event_loop(ws_env, monkeypatch):
 
     async def main():
         return await wf.download_workspace_zip(
-            agent_id="w1", subdir="", current_user={"user_id": "u1"}
+            agent_id="w1", subdir="", current_user={"user_id": "u1", "role": "admin"}
         )
 
     resp = asyncio.run(main())

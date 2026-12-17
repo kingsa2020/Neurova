@@ -365,3 +365,9 @@ class TestListPaginationContract:
         )
         assert len(result["data"]["items"]) == 2
         assert result["data"]["items"][0].title == "old-1"
+
+
+@pytest.fixture(autouse=True)
+def _c6OwnerFixture(monkeypatch):
+    # 本档测导入行为而非属主门；把目标 agent 属主归到测试用户
+    monkeypatch.setattr("neurova.api.agent_access.agentOwnerById", lambda agent_id: "u1")

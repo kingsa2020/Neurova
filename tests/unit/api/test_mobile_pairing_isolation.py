@@ -31,6 +31,10 @@ def clean_state(monkeypatch):
     monkeypatch.setattr(mp, "_cancelled_sessions", {})
     monkeypatch.setattr(mp, "_confirm_attempts", {})
     monkeypatch.setattr(mp.MobileConnectionManager, "_instance", None)
+    monkeypatch.setattr(
+        "neurova.api.agent_access.identityForUserId",
+        lambda uid: {"user_id": str(uid), "role": "admin", "tenant_id": "default"},
+    )
     mp.resetDeviceRegistry()
     yield
 

@@ -23,7 +23,7 @@ def _register(agent_id: str) -> None:
     raw = {}
     if reg.exists():
         raw = json.loads(reg.read_text(encoding="utf-8")) or {}
-    raw[agent_id] = {"name": agent_id}
+    raw[agent_id] = {"name": agent_id, "owner_user_id": "u1"}
     reg.write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
 
 
@@ -36,10 +36,11 @@ def test_unknown_agent_404_and_no_dir():
 
 def test_registered_agent_returns_workspace_dir():
     _register("kai")
-    root = _workspace_root("kai", {"user_id": "u1", "role": "user"})
+    root = _workspace_root("kai", {"user_id": "u1", "role": "admin"})
     assert root == get_agent_root() / "kai" / "workspaces"
 
 
-def test_default_agent_allowed():
-    root = _workspace_root("default", {"user_id": "u1", "role": "user"})
+def test_default_agent_allowed_for_admin():
+    # 无主 agent（含 default）按 agent_access 口径仅 admin 可访问
+    root = _workspace_root("default", {"user_id": "u1", "role": "admin"})
     assert root == get_agent_root() / "default" / "workspaces"

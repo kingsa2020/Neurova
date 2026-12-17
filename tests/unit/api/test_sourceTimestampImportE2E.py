@@ -104,3 +104,9 @@ async def test_reimportWithLaterModifiedUpdatesInPlace(repo):
     assert second[0]["content"].find("第二版正文") != -1, "内容没有更新"
     revs = repo.list_revisions(first[0]["knowledge_id"])
     assert any(r.get("reason") == "source_update_reingest" for r in revs), "旧值没进 revisions"
+
+
+@pytest.fixture(autouse=True)
+def _c6OwnerFixture(monkeypatch):
+    # 本档测导入行为而非属主门；把目标 agent 属主归到测试用户
+    monkeypatch.setattr("neurova.api.agent_access.agentOwnerById", lambda agent_id: "u1")

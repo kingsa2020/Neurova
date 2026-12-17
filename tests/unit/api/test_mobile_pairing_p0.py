@@ -304,6 +304,15 @@ class TestMobilePairingIntegration:
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def _wsIdentityAdminForLegacyContract(monkeypatch):
+    """本文件测试 WS 消息契约而非属主门：统一用管理员身份避免门控遮蔽既有断言。"""
+    monkeypatch.setattr(
+        "neurova.api.agent_access.identityForUserId",
+        lambda uid: {"user_id": str(uid), "role": "admin", "tenant_id": "default"},
+    )
+
+
 class TestWSMessageDispatcher:
     """WS 消息分发器 _handle_ws_message 测试"""
 
@@ -353,7 +362,7 @@ class TestHandleChatSend:
         """会话仓打桩：任何 client id 都视作仓里已有（原样沿用）——
         本类只测流式契约；落库行为归 TestMobileChatSessionPersistence 专测。"""
         repo = MagicMock()
-        repo.get_session.side_effect = lambda agent_id, session_id: {"session_id": session_id}
+        repo.get_session.side_effect = lambda agent_id, session_id: {"session_id": session_id, "user_id": "user-1"}
         with patch("neurova.session_repository.get_session_repository", return_value=repo):
             yield repo
 
@@ -514,7 +523,7 @@ class TestHandleAgentSwitch:
 
         with patch("neurova.api.endpoints.get_agent_instance", return_value=mock_agent):
             await mp._handle_agent_switch(
-                ws, {"type": "agent:switch", "agent_id": "agent-007"}
+                ws, {"type": "agent:switch", "agent_id": "agent-007"}, "user-1"
             )
 
         sent = ws.send_json.call_args.args[0]
@@ -533,7 +542,7 @@ class TestHandleAgentSwitch:
 
         with patch("neurova.api.endpoints.get_agent_instance", return_value=None):
             await mp._handle_agent_switch(
-                ws, {"type": "agent:switch", "agent_id": "missing"}
+                ws, {"type": "agent:switch", "agent_id": "missing"}, "user-1"
             )
 
         sent = ws.send_json.call_args.args[0]
@@ -720,7 +729,7 @@ class TestMobileChatSessionPersistence:
 
         ws = MagicMock()
         ws.send_json = AsyncMock()
-        self.repo.get_session.return_value = {"session_id": "s1", "agent_id": "default"}
+        self.repo.get_session.return_value = {"session_id": "s1", "agent_id": "default", "user_id": "user-1"}
 
         with patch("neurova.api.endpoints.get_agent_instance", return_value=self._send_events_ok()):
             await mp._handle_chat_send(

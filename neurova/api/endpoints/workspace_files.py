@@ -40,31 +40,17 @@ _ZIP_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
 
 def _ensure_workspace_owner(root: Path, agent_id: str, current_user: Dict[str, Any]) -> None:
-    """P0-4：工作区归属校验（choke point——全部端点经 _workspace_root 进入）。
+    """P0-4 / C6 F-10：工作区归属校验（choke point——全部端点经 _workspace_root 进入）。
 
-    归属以 {root}/agent_config.json 的 owner_user_id 为准：
-    - 有主 → 仅属主或 admin 可访问（横向 IDOR 封口）；
-    - 无主/无配置（共享、default、未注册新目录）→ 放行，与 console 会话
-      "空 user_id 视为共享" 既有口径一致。
+    归属判据复用 agent_access 单源（admin 全量；非 admin 仅属主；无主/配置缺失/
+    损坏 → 仅 admin，fail-closed），与 chat/console 执行门同口径；
+    历史上"无主即共享"的口径已废止。
     """
     if not isinstance(current_user, dict) or not current_user.get("user_id"):
         raise HTTPException(status_code=401, detail="Not authenticated")
-    from neurova.core.agent_workspaces import get_agent_config_path
+    from neurova.api.agent_access import requireAgentOwner
 
-    config_path = get_agent_config_path(agent_id)
-    owner = ""
-    if config_path.is_file():
-        try:
-            owner = str((json.loads(config_path.read_text(encoding="utf-8")) or {}).get("owner_user_id") or "")
-        except Exception:  # noqa: BLE001 — 配置损坏按无主处理，不放大为 500
-            owner = ""
-    if not owner:
-        return
-    if str(current_user.get("user_id") or "") == owner:
-        return
-    if current_user.get("role") == "admin":
-        return
-    raise HTTPException(status_code=403, detail=f"无权访问 agent 工作区: {agent_id}")
+    requireAgentOwner(agent_id, current_user, action="访问 agent 工作区")
 
 
 def _workspace_root(agent_id: str, current_user: Dict[str, Any]) -> Path:
@@ -77,9 +63,10 @@ def _workspace_root(agent_id: str, current_user: Dict[str, Any]) -> Path:
     if not agent_exists(agent_id):
         raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' 不存在")
     root = get_agent_workspace_dir(agent_id)
-    root.mkdir(parents=True, exist_ok=True)
+    # 先校验归属再建目录（F-10：原 mkdir 在属主校验前，403 也已落盘空目录）
     root = root.resolve()
     _ensure_workspace_owner(root, agent_id, current_user)
+    root.mkdir(parents=True, exist_ok=True)
     return root
 
 

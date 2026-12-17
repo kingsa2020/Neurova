@@ -99,7 +99,7 @@ class TestKnowledgeImportStreamingLimit:
         upload = _ChunkedUpload(b"0123456789abcdef")
         with pytest.raises(HTTPException) as raised:
             asyncio.run(kb.import_knowledge_file(
-                upload, request=None, current_user={"user_id": "u1"},
+                upload, request=None, current_user={"user_id": "u1", "role": "admin"},
                 agent_id="default", sync=True,
             ))
         assert raised.value.status_code == 413
@@ -117,7 +117,7 @@ class TestKnowledgeImportStreamingLimit:
 
         monkeypatch.setattr(kb, "_import_file_data", fakeImport)
         result = asyncio.run(kb.import_knowledge_file(
-            upload, request=None, current_user={"user_id": "u1"},
+            upload, request=None, current_user={"user_id": "u1", "role": "admin"},
             agent_id="default", sync=True,
         ))
         assert result["code"] == 0

@@ -53,7 +53,20 @@ async def _handle_model_list(ws, user_id: str) -> None:
         logger.warning("mobile model:list 回帧失败（连接可能已断）: %s", e)
 
 
-async def _handle_context_composition(ws, message: dict) -> None:
+async def _requireAgentAccess(ws, agent_id: str, user_id: str, action: str) -> bool:
+    """移动 WS 面 Agent 属主门（C6/F-02）：越权回 agent_forbidden，不泄露内部细节。"""
+    from neurova.api.agent_access import identityForUserId, requireAgentOwner
+
+    try:
+        requireAgentOwner(agent_id, identityForUserId(user_id), action=action)
+        return True
+    except HTTPException as denied:
+        await ws.send_json({"type": "error", "code": "agent_forbidden",
+                            "message": str(denied.detail)})
+        return False
+
+
+async def _handle_context_composition(ws, message: dict, user_id: str = "") -> None:
     """上下文面板数据（PC 悬停面板同源）：最近一轮实测 + 会话历史估算兜底。
 
     该 agent/会话尚无实测快照时 data=None + reason=no_data——前端按「暂无数据」
@@ -61,6 +74,22 @@ async def _handle_context_composition(ws, message: dict) -> None:
     """
     agentId = str(message.get("agent_id") or "default")
     sessionId = str(message.get("session_id") or "")
+    if not await _requireAgentAccess(ws, agentId, user_id, action="查看上下文组成"):
+        return
+    if sessionId:
+        try:
+            from neurova.api.endpoints.console_session_views import _check_session_ownership
+            from neurova.session_repository import get_session_repository
+
+            target = get_session_repository().find_session(sessionId)
+            if target is not None:
+                _check_session_ownership(target, user_id)
+        except HTTPException:
+            await ws.send_json({"type": "error", "code": "session_forbidden",
+                                "message": "会话不存在或无权访问"})
+            return
+        except Exception:  # noqa: BLE001 - 会话仓不可用时按无记录继续
+            pass
     data = None
     reason = ""
     try:
@@ -126,8 +155,8 @@ async def _handle_artifact_content(ws, message: dict, user_id: str) -> None:
                             "message": str(e)})
 
 
-async def _handle_agent_switch(ws, data: dict):
-    """处理 agent:switch -- 切换 Agent"""
+async def _handle_agent_switch(ws, data: dict, user_id: str = ""):
+    """处理 agent:switch -- 切换 Agent（属主门：越权回 agent_forbidden）"""
     agent_id = data.get("agent_id", "")
     agent = None
     agentLookupFailed = False
@@ -150,6 +179,9 @@ async def _handle_agent_switch(ws, data: dict):
         })
         return
 
+    if agent_id and not await _requireAgentAccess(ws, agent_id, user_id, action="切换智能体"):
+        return
+
     await ws.send_json({
         "type": "agent:switched",
         "agent_id": agent_id,
@@ -168,6 +200,8 @@ async def _handle_session_list(ws, data: dict, user_id: str):
     现按 WS 身份的 user_id 过滤, 且只返回摘要而非全文。
     """
     agent_id = data.get("agent_id", "default")
+    if not await _requireAgentAccess(ws, agent_id, user_id, action="查看会话列表"):
+        return
     try:
         from neurova.session_manager import get_session_manager
 
@@ -185,6 +219,8 @@ async def _handle_session_create(ws, data: dict, user_id: str):
     审计修复 (P0-4): 会话必须绑定创建者 user_id, 否则无归属。
     """
     agent_id = data.get("agent_id", "default")
+    if not await _requireAgentAccess(ws, agent_id, user_id, action="创建会话"):
+        return
     try:
         from neurova.session_manager import get_session_manager
 
@@ -207,7 +243,7 @@ async def _handle_ws_message(ws, data: dict, user_id: str, pairing_id: str):
     """
     msg_type = data.get("type", "")
     handlers = {
-        "agent:switch": lambda: mobileModule._handle_agent_switch(ws, data),
+        "agent:switch": lambda: mobileModule._handle_agent_switch(ws, data, user_id),
         "session:list": lambda: mobileModule._handle_session_list(ws, data, user_id),
         "session:create": lambda: mobileModule._handle_session_create(ws, data, user_id),
     }

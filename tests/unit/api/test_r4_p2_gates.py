@@ -313,7 +313,10 @@ def test_agent_status_simulated_flag():
         headers = {}
         state = type("_S", (), {"request_id": "r"})()
 
-    resp = asyncio.run(get_agent_status(request=_Req2(), agent_id="no-such-agent"))
+    resp = asyncio.run(get_agent_status(
+        request=_Req2(), agent_id="no-such-agent",
+        current_user={"user_id": "u1", "role": "admin"},
+    ))
     assert resp.simulated is True, "无 get_status 的占位读数必须标 simulated"
     # 模型默认 False：真实读数不带模拟标记
     assert AgentStatus(agent_id="x").simulated is False

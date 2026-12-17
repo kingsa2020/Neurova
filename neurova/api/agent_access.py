@@ -29,6 +29,7 @@ __all__ = [
     "agentOwnerDeptRootById",
     "can_access_agent",
     "requireAgentOwner",
+    "identityForUserId",
     "resolve_agent_owner",
     "migrateUserAgentsToDept",
 ]
@@ -182,6 +183,34 @@ def requireAgentOwner(agent_id: str, current_user: Any, *, action: str = "访问
         status_code=403,
         detail=f"无权{action}智能体『{agent_id}』（仅属主或管理员可操作）",
     )
+
+
+def identityForUserId(user_id: Any) -> Dict[str, str]:
+    """按 user_id 组装最小身份（WS/配对等仅带 user_id 的入口共用同一口径）。
+
+    - role 取自 users 表（查不到/非数字 id 按普通用户，fail-closed 不放宽）；
+    - tenant_id 取自用户部门解析（查不到落 default，与 resolve_tenant 缺省一致）。
+    """
+    uid = str(user_id or "").strip()
+    role = "user"
+    tenant = "default"
+    try:
+        from neurova.auth.user_model import UserModel
+
+        row = UserModel().get_user_by_id(int(uid))
+        if row is not None:
+            role = str(getattr(row, "role", "") or "user").lower()
+            username = str(getattr(row, "username", "") or "")
+            if username:
+                try:
+                    from neurova.auth.user_group_model import resolveUserDepartment
+
+                    tenant = str(resolveUserDepartment(username).get("tenant_id") or "default")
+                except Exception:  # noqa: BLE001 - 部门面故障按默认租户
+                    pass
+    except Exception:  # noqa: BLE001 - 查表失败按普通用户（fail-closed）
+        pass
+    return {"user_id": uid, "role": role, "tenant_id": tenant}
 
 
 def requireDefaultAgentOwner(current_user: Any, *, action: str = "访问") -> str:

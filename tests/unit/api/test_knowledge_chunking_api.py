@@ -101,3 +101,9 @@ class TestImportChunking:
         assert hits, "应返回块级命中"
         assert "量子纠缠的独特术语" in hits[0]["content"]
         assert hits[0]["chunk_index"] >= 1  # 中后段的块
+
+
+@pytest.fixture(autouse=True)
+def _c6OwnerFixture(monkeypatch):
+    # 本档测导入行为而非属主门；把目标 agent 属主归到测试用户
+    monkeypatch.setattr("neurova.api.agent_access.agentOwnerById", lambda agent_id: "u1")

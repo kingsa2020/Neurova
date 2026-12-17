@@ -11,6 +11,7 @@ from typing import List, Optional
 
 from fastapi import APIRouter, HTTPException
 from neurova.api.auth import get_current_user, Depends
+from neurova.api.deps import require_admin
 from pydantic import BaseModel, Field
 
 from neurova.cognitive_layers.memory_layer.share_group import (
@@ -20,7 +21,10 @@ from neurova.core.data_root import dataPath
 
 logger = get_logger(__name__)
 
-router = APIRouter(dependencies=[Depends(get_current_user)],prefix="/memory-share-groups", tags=["memory-share-groups"])
+# C6/F-04：共享组是跨 Agent 记忆可见性的凭据源——整组接口收归 admin 门，
+# 任意登录用户不能再增删改共享组或拉任意 Agent 入组。
+router = APIRouter(dependencies=[Depends(get_current_user), Depends(require_admin())],
+                   prefix="/memory-share-groups", tags=["memory-share-groups"])
 
 # P7（2026-09-12）：ShareGroupManager 自带 JSON 持久化，但原端点调用
 # get_share_group_manager() 从不传 storage_path（None → _save_to_file 直接

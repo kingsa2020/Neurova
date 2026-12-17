@@ -15,8 +15,9 @@ import time
 import uuid
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from neurova.api.auth import get_current_user, Depends
+from neurova.api.agent_access import requireAgentOwner
 from pydantic import BaseModel
 
 logger = get_logger(__name__)
@@ -102,8 +103,10 @@ def _get_agent(agent_id: str) -> Optional[Any]:
 async def get_agent_status(
     request: Request,
     agent_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ):
     """获取 Agent 运行状态"""
+    requireAgentOwner(agent_id, current_user, action="查看智能体状态")
     agent = _get_agent(agent_id)
 
     # 尝试从Agent获取真实状态
@@ -114,22 +117,18 @@ async def get_agent_status(
         except Exception as e:
             logger.warning("Failed to get agent status: %s", e)
 
-    # 返回模拟状态（显式标注 simulated=True，审计 §3.1-18）
-    now = time.time()
-    status = _agents_status.get(
-        agent_id,
-        {
-            "agent_id": agent_id,
-            "status": "running",
-            "uptime": 3600,
-            "memory_usage": 1024 * 1024 * 100,
-            "message_count": 42,
-            "last_active": now,
-            "created_at": now - 3600,
-        },
-    )
-    status = dict(status)
-    status.setdefault("simulated", True)
+    # 无真实实例：只回占位状态（simulated=True）且不编造 uptime/内存/消息数
+    status = dict(_agents_status.get(agent_id) or {})
+    status.update({
+        "agent_id": agent_id,
+        "status": status.get("status", "running"),
+        "uptime": 0,
+        "memory_usage": 0,
+        "message_count": 0,
+        "last_active": None,
+        "created_at": 0,
+        "simulated": True,
+    })
     return AgentStatus(**status)
 
 
@@ -137,8 +136,10 @@ async def get_agent_status(
 async def get_agent_capabilities(
     request: Request,
     agent_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ):
     """获取 Agent 能力描述"""
+    requireAgentOwner(agent_id, current_user, action="查看智能体能力")
     agent = _get_agent(agent_id)
 
     # 尝试从Agent获取真实能力
@@ -149,22 +150,18 @@ async def get_agent_capabilities(
         except Exception as e:
             logger.warning("Failed to get agent capabilities: %s", e)
 
-    # 返回默认能力
-    return AgentCapabilities(
-        agent_id=agent_id,
-        capabilities=["chat", "memory", "tools", "skills", "multimodal"],
-        tools=["memory_search", "web_search", "file_read", "file_write", "code_execution"],
-        models=["openai", "anthropic", "gemini", "ollama"],
-        channels=["web", "api", "mobile", "feishu", "dingtalk", "wecom"],
-    )
+    # 无真实实例：不编造能力清单（空数组诚实表达"不可用"）
+    return AgentCapabilities(agent_id=agent_id)
 
 
 @router.get("/{agent_id}/health", response_model=AgentHealth)
 async def agent_health_check(
     request: Request,
     agent_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ):
     """Agent 健康检查"""
+    requireAgentOwner(agent_id, current_user, action="检查智能体健康")
     agent = _get_agent(agent_id)
 
     checks = {
@@ -197,8 +194,10 @@ async def agent_health_check(
 async def restart_agent(
     request: Request,
     agent_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ):
     """重启 Agent"""
+    requireAgentOwner(agent_id, current_user, action="重启智能体")
     start = time.time()
     agent = _get_agent(agent_id)
 
@@ -221,20 +220,8 @@ async def restart_agent(
                 restart_time=time.time() - start,
             )
 
-    # 模拟重启
-    _agents_status[agent_id] = {
-        "agent_id": agent_id,
-        "status": "running",
-        "uptime": 0,
-        "memory_usage": 0,
-        "message_count": 0,
-        "last_active": time.time(),
-        "created_at": time.time(),
-    }
-
-    return RestartResponse(
-        agent_id=agent_id,
-        success=True,
-        message=f"Agent '{agent_id}' restarted (simulated)",
-        restart_time=time.time() - start,
+    # C6/F-12：无真实实例/无 restart 能力时诚实失败，不再回 simulated 假成功
+    raise HTTPException(
+        status_code=404,
+        detail=f"Agent '{agent_id}' 不存在或暂不支持重启",
     )

@@ -18,6 +18,8 @@ import json
 import uuid
 from typing import List
 
+from fastapi import HTTPException
+
 from neurova.core.logger import get_logger
 
 logger = get_logger(__name__)
@@ -94,23 +96,8 @@ async def _handle_chat_send(ws, data: dict, user_id: str, register=None):
                              "message": f"Agent '{agent_id}' 不存在"})
         return
 
-    # 会话记录落库走仓内单点 create_session（与 console SSE 面 chat.py 同一入口）：
-    # 移动端此前自铸 `session-<ts>` id 且本路径从不见仓——控制台会话列表
-    # （GET /console/chat/sessions）对移动端聊天恒空，「会话历史与 PC 同源」
-    # 在移动侧断链。客户端 id 仓里没有（或没带）就当场铸真记录；权威 id 随
-    # chunk/done 事件回传，端上采纳后同一会话续聊。
-    from neurova.session_repository import get_session_repository
-
-    repo = get_session_repository()
-    if not session_id or repo.get_session(agent_id, session_id) is None:
-        session_id = repo.create_session(agent_id=agent_id, user_id=user_id, title="新对话")
-
-    # 孤儿取消标记只对在流会话生效：新流开始即消费残留标记
-    mobileModule._cancelled_sessions.pop(session_id, None)
-    # 用户消息落时间线：与后续 chunk/reasoning/tool*/artifact 一起构成可重放
-    # 的完整回合（历史恢复 + 端上增量同步的基准）
-    mobileModule._appendTurnTimeline(agent_id, session_id, {"type": "user_message", "content": content})
-
+    # 先取 Agent 实例（保留原 agent_not_found / agent_lookup_failed 语义），
+    # 再对它做 C6/F-02 属主门（在会话/时间线任何副作用之前）。
     agent = None
     agentLookupFailed = False
     try:
@@ -127,11 +114,76 @@ async def _handle_chat_send(ws, data: dict, user_id: str, register=None):
         await ws.send_json({
             "type": "error",
             "code": "agent_lookup_failed" if agentLookupFailed else "agent_not_found",
-            "session_id": session_id,
+            "session_id": requestedSessionId,
             "message": (f"Agent '{agent_id}' 查询失败（详见服务端日志）" if agentLookupFailed
                         else f"Agent '{agent_id}' 不存在"),
         })
         return
+
+    from neurova.api.agent_access import identityForUserId, requireAgentOwner
+
+    wsIdentity = identityForUserId(user_id)
+    try:
+        requireAgentOwner(agent_id, wsIdentity, action="操作移动端会话")
+    except HTTPException as denied:
+        await ws.send_json({"type": "error", "code": "agent_forbidden",
+                            "session_id": requestedSessionId,
+                            "message": str(denied.detail)})
+        return
+
+    # 会话记录落库走仓内单点 create_session（与 console SSE 面 chat.py 同一入口）：
+    # 移动端此前自铸 `session-<ts>` id 且本路径从不见仓——控制台会话列表
+    # （GET /console/chat/sessions）对移动端聊天恒空，「会话历史与 PC 同源」
+    # 在移动侧断链。客户端 id 仓里没有（或没带）就当场铸真记录；权威 id 随
+    # chunk/done 事件回传，端上采纳后同一会话续聊。
+    from neurova.session_repository import get_session_repository
+
+    repo = get_session_repository()
+    existingSession = None
+    placeholderSession = False
+    if session_id:
+        rawSession = repo.get_session(agent_id, session_id)
+        if isinstance(rawSession, dict):
+            existingSession = rawSession
+        elif rawSession is None:
+            existingSession = None
+        else:
+            # SessionManager.get_session 对缺失会话返回空占位 SessionRecord
+            # （title/user_id 空）：不是真记录，按"沿用客户端 id"的原语义处理，
+            # 不拿空属主去做归属比对（那是伪 403）。
+            target = rawSession.to_dict() if hasattr(rawSession, "to_dict") else {}
+            finder = getattr(repo, "find_session", None)
+            found = None
+            if callable(finder):
+                try:
+                    found = finder(session_id)
+                except Exception:  # noqa: BLE001
+                    found = None
+            if isinstance(found, dict):
+                existingSession = found
+            elif target.get("title") or target.get("user_id"):
+                existingSession = target
+            else:
+                placeholderSession = True
+    if existingSession is None and not placeholderSession:
+        session_id = repo.create_session(agent_id=agent_id, user_id=user_id, title="新对话")
+    elif existingSession is not None:
+        # C6/F-02：复用已有 session_id 必须校验会话属主（防注入他人会话历史）
+        from neurova.api.endpoints.console_session_views import _check_session_ownership
+
+        try:
+            _check_session_ownership(existingSession, user_id)
+        except HTTPException:
+            await ws.send_json({"type": "error", "code": "session_forbidden",
+                                "session_id": session_id,
+                                "message": "会话不存在或无权访问"})
+            return
+
+    # 孤儿取消标记只对在流会话生效：新流开始即消费残留标记
+    mobileModule._cancelled_sessions.pop(session_id, None)
+    # 用户消息落时间线：与后续 chunk/reasoning/tool*/artifact 一起构成可重放
+    # 的完整回合（历史恢复 + 端上增量同步的基准）
+    mobileModule._appendTurnTimeline(agent_id, session_id, {"type": "user_message", "content": content})
 
     from neurova.core.agent_run_ledger import AgentRunLedger, requestTurnAdmission
 
@@ -213,7 +265,8 @@ async def _handle_chat_send(ws, data: dict, user_id: str, register=None):
             await ws.send_json({"type": "chat:done", "session_id": session_id})
             return
 
-        turnMetadata = {"user_id": user_id, "role": "user", "tenant_id": "default",
+        turnMetadata = {"user_id": user_id, "role": wsIdentity.get("role", "user"),
+                        "tenant_id": wsIdentity.get("tenant_id") or "default",
                         "event_emitter": _emit, "emit_status_events": True,
                         # 移动端对齐 PC：工具调用/结果事件透传到会话页卡片
                         "emit_tool_events": True}

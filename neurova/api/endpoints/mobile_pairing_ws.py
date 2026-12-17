@@ -268,7 +268,7 @@ async def runMobileWs(websocket: WebSocket):
                 await mobileModule._handle_model_list(ledgerWs, user_id)
                 continue
             if msg_type == "context:composition":
-                await mobileModule._handle_context_composition(ledgerWs, message)
+                await mobileModule._handle_context_composition(ledgerWs, message, user_id)
                 continue
             if msg_type == "artifact:get":
                 await mobileModule._handle_artifact_content(ledgerWs, message, user_id)

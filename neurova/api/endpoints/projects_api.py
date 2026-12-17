@@ -36,10 +36,6 @@ logger = get_logger(__name__)
 
 router = APIRouter(dependencies=[Depends(get_current_user)],)
 
-# 无鉴权上下文时的默认所有者（API 层暂无用户会话，权限校验在 manager 内按成员角色执行）
-_DEFAULT_OWNER = "default"
-
-
 class ProjectInfo(BaseModel):
     """项目信息"""
 
@@ -120,8 +116,15 @@ def _project_to_info(project) -> ProjectInfo:
     )
 
 
-def _require_project(iso, project_id: str):
-    """取项目；不存在或已软删除 → 404"""
+def _require_project(
+    iso,
+    project_id: str,
+    current_user: Optional[Dict[str, Any]] = None,
+    *,
+    requireEdit: bool = False,
+    action: str = "访问",
+):
+    """取项目并按项目 ACL 校验；不存在/已软删除 → 404，无权 → 403。"""
     project = iso.get_project(project_id)
     if project is None:
         raise HTTPException(status_code=404, detail=f"Project '{project_id}' not found")
@@ -129,6 +132,16 @@ def _require_project(iso, project_id: str):
 
     if project.status == ProjectStatus.DELETED:
         raise HTTPException(status_code=404, detail=f"Project '{project_id}' not found")
+    if current_user is not None:
+        uid = str(current_user.get("user_id") or "").strip()
+        role = str(current_user.get("role") or "user")
+        if role != "admin":
+            if requireEdit:
+                member = project.get_member(uid)
+                if member is None or not member.can_edit():
+                    raise HTTPException(status_code=403, detail=f"无权{action}项目 '{project_id}'")
+            elif not uid or not iso._can_access_project(project, uid):
+                raise HTTPException(status_code=403, detail=f"无权{action}项目 '{project_id}'")
     return project
 
 
@@ -138,10 +151,16 @@ def _require_project(iso, project_id: str):
 
 
 @router.post("", response_model=ProjectInfo)
-async def create_project(body: ProjectCreate):
-    """创建新项目（持久化到 collaboration/projects 目录）"""
+async def create_project(
+    body: ProjectCreate,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """创建新项目（持久化到 collaboration/projects 目录，属主=请求者）"""
+    requester_id = str(current_user.get("user_id") or "").strip()
+    if not requester_id:
+        raise HTTPException(status_code=401, detail="缺少请求者身份")
     iso = _get_iso_manager()
-    project = iso.create_project(name=body.name, description=body.description, owner_id=_DEFAULT_OWNER)
+    project = iso.create_project(name=body.name, description=body.description, owner_id=requester_id)
     if project is None:
         raise HTTPException(status_code=500, detail="项目创建失败")
     return _project_to_info(project)
@@ -167,20 +186,27 @@ async def list_projects(
 
 
 @router.get("/{project_id}", response_model=ProjectInfo)
-async def get_project(project_id: str):
+async def get_project(
+    project_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
     """获取项目详情"""
     iso = _get_iso_manager()
-    project = _require_project(iso, project_id)
+    project = _require_project(iso, project_id, current_user)
     return _project_to_info(project)
 
 
 @router.put("/{project_id}", response_model=ProjectInfo)
-async def update_project(project_id: str, body: ProjectUpdate):
+async def update_project(
+    project_id: str,
+    body: ProjectUpdate,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
     """更新项目（名称/描述经 manager 权限校验；状态映射 archive/restore）"""
     from neurova.collaboration.collaboration_isolation import ProjectStatus
 
     iso = _get_iso_manager()
-    project = _require_project(iso, project_id)
+    project = _require_project(iso, project_id, current_user, requireEdit=True, action="修改")
 
     updates: Dict[str, Any] = {}
     if body.name is not None:
@@ -189,7 +215,10 @@ async def update_project(project_id: str, body: ProjectUpdate):
         updates["description"] = body.description
 
     if updates:
-        updated = iso.update_project(project_id, _DEFAULT_OWNER, updates)
+        requester_id = str(current_user.get("user_id") or "").strip()
+        member = project.get_member(requester_id)
+        actor = requester_id if (member is not None and member.can_edit()) else project.owner_id
+        updated = iso.update_project(project_id, actor, updates)
         if updated is None:
             raise HTTPException(status_code=403, detail="无权限更新项目")
         project = updated
@@ -219,21 +248,33 @@ async def update_project(project_id: str, body: ProjectUpdate):
 
 
 @router.delete("/{project_id}")
-async def delete_project(project_id: str):
+async def delete_project(
+    project_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
     """删除项目（软删除，数据保留在磁盘）"""
     iso = _get_iso_manager()
-    _require_project(iso, project_id)
-
-    if not iso.delete_project(project_id, _DEFAULT_OWNER):
-        raise HTTPException(status_code=403, detail="无权限删除项目")
+    project = _require_project(iso, project_id, current_user, requireEdit=True, action="删除")
+    requester_id = str(current_user.get("user_id") or "").strip()
+    if not iso.delete_project(project_id, requester_id):
+        if str(current_user.get("role") or "") != "admin":
+            raise HTTPException(status_code=403, detail="无权限删除项目")
+        if project.owner_id:
+            iso.delete_project(project_id, project.owner_id)
+        else:
+            project.delete()
+            iso._save_project(project)
     return {"code": 0, "message": "Project deleted"}
 
 
 @router.get("/{project_id}/stats", response_model=ProjectStats)
-async def get_project_stats(project_id: str):
+async def get_project_stats(
+    project_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
     """获取项目统计（团队/任务来自项目存储；工作流计数=画布快照按 project_id 归属）"""
     iso = _get_iso_manager()
-    project = _require_project(iso, project_id)
+    project = _require_project(iso, project_id, current_user)
 
     return ProjectStats(
         project_id=project_id,
@@ -266,13 +307,16 @@ def _count_project_workflows(project_id: str) -> int:
 
 
 @router.get("/{project_id}/workflows")
-async def list_project_workflows(project_id: str):
+async def list_project_workflows(
+    project_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
     """项目下工作流列表（画布快照按 project_id 归属）——项目顶层模型：
 
     项目包含 协作（画布）/ 团队 / 工作流，本端点供项目详情页展示工作流归属。
     """
     iso = _get_iso_manager()
-    _require_project(iso, project_id)
+    _require_project(iso, project_id, current_user)
 
     try:
         from neurova.collaboration.canvas_store import get_canvas_store
@@ -587,7 +631,10 @@ def _sealCollaborationDossier(project, iso) -> None:
 
 
 @router.get("/{project_id}/collaboration")
-async def get_project_collaboration(project_id: str):
+async def get_project_collaboration(
+    project_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
     """项目协作档案（S12）：五类记录聚合读面——留底 + 可观测。
 
     聚合房间消息 / run 台账 / H-4 事件时间线 / S4 候选 / S8 审批审计，全部读
@@ -595,7 +642,7 @@ async def get_project_collaboration(project_id: str):
     已封卷项目的协作总结（留底）随档案一并返回。
     """
     iso = _get_iso_manager()
-    project = _require_project(iso, project_id)
+    project = _require_project(iso, project_id, current_user)
     data = build_collaboration_dossier(project_id)
     data["summary"] = (getattr(project, "metadata", {}) or {}).get(DOSSIER_SUMMARY_META_KEY)
     return {"code": 0, "message": "success", "data": data}
@@ -627,9 +674,13 @@ class ProjectTaskCreate(BaseModel):
 
 
 @router.post("/{project_id}/teams")
-async def create_project_team(project_id: str, body: TeamCreate):
+async def create_project_team(
+    project_id: str,
+    body: TeamCreate,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
     iso = _get_iso_manager()
-    project = _require_project(iso, project_id)
+    project = _require_project(iso, project_id, current_user, requireEdit=True, action="修改")
 
     from neurova.collaboration.collaboration_isolation import ProjectTeam
 
@@ -640,9 +691,12 @@ async def create_project_team(project_id: str, body: TeamCreate):
 
 
 @router.get("/{project_id}/teams")
-async def list_project_teams(project_id: str):
+async def list_project_teams(
+    project_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
     iso = _get_iso_manager()
-    project = _require_project(iso, project_id)
+    project = _require_project(iso, project_id, current_user)
     return {"code": 0, "message": "success", "data": {"teams": [t.to_dict() for t in project.teams.values()]}}
 
 
@@ -654,9 +708,14 @@ def _require_team(project, team_id: str):
 
 
 @router.post("/{project_id}/teams/{team_id}/members")
-async def add_team_member(project_id: str, team_id: str, body: TeamMemberAdd):
+async def add_team_member(
+    project_id: str,
+    team_id: str,
+    body: TeamMemberAdd,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
     iso = _get_iso_manager()
-    project = _require_project(iso, project_id)
+    project = _require_project(iso, project_id, current_user, requireEdit=True, action="修改")
     team = _require_team(project, team_id)
 
     team.members[body.agent_id] = {"agent_name": body.agent_name, "role": body.role}
@@ -665,18 +724,25 @@ async def add_team_member(project_id: str, team_id: str, body: TeamMemberAdd):
 
 
 @router.get("/{project_id}/teams/{team_id}/agents")
-async def list_team_agents(project_id: str, team_id: str):
+async def list_team_agents(
+    project_id: str,
+    team_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
     iso = _get_iso_manager()
-    project = _require_project(iso, project_id)
+    project = _require_project(iso, project_id, current_user)
     team = _require_team(project, team_id)
     agents = [{"agent_id": aid, **info} for aid, info in team.members.items()]
     return {"code": 0, "message": "success", "data": {"agents": agents}}
 
 
 @router.get("/{project_id}/tasks")
-async def list_project_tasks(project_id: str):
+async def list_project_tasks(
+    project_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
     iso = _get_iso_manager()
-    project = _require_project(iso, project_id)
+    project = _require_project(iso, project_id, current_user)
     return {"code": 0, "message": "success", "data": {"tasks": [t.to_dict() for t in project.tasks.values()]}}
 
 
@@ -696,7 +762,11 @@ def _parse_schedule_datetime(value: Any, field: str) -> Optional[datetime]:
 
 
 @router.post("/{project_id}/tasks")
-async def create_project_task(project_id: str, body: ProjectTaskCreate):
+async def create_project_task(
+    project_id: str,
+    body: ProjectTaskCreate,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
     if not body.workflow_id.strip():
         raise HTTPException(status_code=400, detail="workflow_id 不能为空")
 
@@ -709,7 +779,7 @@ async def create_project_task(project_id: str, body: ProjectTaskCreate):
     end_dt = _parse_schedule_datetime(body.schedule_config.get("end_date"), "end_date")
 
     iso = _get_iso_manager()
-    project = _require_project(iso, project_id)
+    project = _require_project(iso, project_id, current_user, requireEdit=True, action="修改")
 
     from neurova.collaboration.collaboration_isolation import ProjectTask
 
@@ -761,9 +831,14 @@ async def create_project_task(project_id: str, body: ProjectTaskCreate):
     return {"code": 0, "message": "success", "data": task.to_dict()}
 
 
-def _set_task_status(project_id: str, task_id: str, status: str) -> Dict[str, Any]:
+def _set_task_status(
+    project_id: str,
+    task_id: str,
+    status: str,
+    current_user: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
     iso = _get_iso_manager()
-    project = _require_project(iso, project_id)
+    project = _require_project(iso, project_id, current_user, requireEdit=True, action="修改")
     task = project.get_task(task_id)
     if task is None:
         raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
@@ -785,10 +860,20 @@ def _set_task_status(project_id: str, task_id: str, status: str) -> Dict[str, An
 
 
 @router.post("/{project_id}/tasks/{task_id}/pause")
-async def pause_project_task(project_id: str, task_id: str):
-    return {"code": 0, "message": "success", "data": _set_task_status(project_id, task_id, "paused")}
+async def pause_project_task(
+    project_id: str,
+    task_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    return {"code": 0, "message": "success",
+            "data": _set_task_status(project_id, task_id, "paused", current_user)}
 
 
 @router.post("/{project_id}/tasks/{task_id}/resume")
-async def resume_project_task(project_id: str, task_id: str):
-    return {"code": 0, "message": "success", "data": _set_task_status(project_id, task_id, "active")}
+async def resume_project_task(
+    project_id: str,
+    task_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    return {"code": 0, "message": "success",
+            "data": _set_task_status(project_id, task_id, "active", current_user)}

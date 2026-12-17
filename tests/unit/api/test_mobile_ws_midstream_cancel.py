@@ -19,6 +19,7 @@
 
 import asyncio
 import json
+from types import SimpleNamespace
 from typing import Any, List
 
 import pytest
@@ -73,6 +74,7 @@ class FakeStreamAgent:
     """
 
     def __init__(self, total: int = 5):
+        self.config = SimpleNamespace(agent_id="default", owner_user_id="u1")
         self.total = total
         self.calls = 0
         self.gate = asyncio.Event()      # 首 chunk 放行

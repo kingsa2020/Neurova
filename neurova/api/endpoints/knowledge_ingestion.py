@@ -21,6 +21,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile
 
 from neurova.api.auth import get_current_user_or_service
+from neurova.api.agent_access import requireAgentOwner
 from neurova.api.upload_limits import UploadTooLargeError, readUploadBytes
 from neurova.core.logger import get_logger
 from neurova.core.tenant_scope import resolve_tenant
@@ -78,6 +79,7 @@ async def import_knowledge_file(
     P1-#9：sync=false 走持久化摄取队列（落文件+入队即返 task_id，崩溃可重跑；
     异步路径不做图谱抽取，结果标 skipped_async）。
     """
+    requireAgentOwner(agent_id, current_user, action="导入知识")
     filename = file.filename or "imported"
     # 直接调用（测试/内部）时未传该参会是 FastAPI Query 默认对象，不能当字符串用。
     sourcePath = source_path if isinstance(source_path, str) else ""
@@ -261,6 +263,7 @@ async def import_knowledge_url(
     category: str = Query(default="", description="业务分类（specs/2026-11-07 导入配套）；缺省=部门缺省分类 > import"),
 ):
     """导入远程网页（抽取正文存为知识条目，归属当前用户、默认私有）"""
+    requireAgentOwner(agent_id, current_user, action="导入知识")
     if not validate_public_http_url(url):
         raise HTTPException(status_code=400, detail="Invalid URL: only public http(s) allowed")
 
