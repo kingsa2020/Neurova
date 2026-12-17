@@ -38,7 +38,7 @@ _QCLAW_KEYFILE_NAME = ".qclaw_secret_key"
 
 
 def _resolve_default_encryption_key() -> Optional[str]:
-    """解析默认加密密钥；解析失败返回 None（调用方退化 Base64 并告警）。"""
+    """解析默认加密密钥；解析失败返回 None（调用方按 fail-closed 拒绝落库）。"""
     import secrets as _secrets
 
     configured = (os.environ.get(_QCLAW_KEY_ENV) or "").strip()
@@ -63,7 +63,7 @@ def _resolve_default_encryption_key() -> Optional[str]:
         logger.info("已生成 QClaw app_secret 加密密钥文件: %s", key_path)
         return new_key
     except Exception as exc:  # noqa: BLE001 - 密钥落盘失败按无默认密钥处理
-        logger.warning("QClaw 默认加密密钥解析失败，app_secret 将退化为 Base64 编码: %s", exc)
+        logger.error("QClaw 默认加密密钥解析失败，app_secret 将拒绝落库（fail-closed）: %s", exc)
         return None
 
 
@@ -555,12 +555,13 @@ class QClawBindingModel:
             加密后的密钥（Base64编码）
         """
         if not HAS_CRYPTOGRAPHY or not self.encryption_key:
-            # 如果没有cryptography库或没有提供密钥，使用简单的Base64编码
-            # 注意：这不是安全的加密，只是编码
-            logger.warning(
-                "Using Base64 encoding instead of encryption (cryptography not available or no key provided)"
+            # fail-closed：可逆 Base64 不是加密，凭据不得以编码形态落库。
+            logger.error(
+                "QClaw app_secret 加密不可用（cryptography 缺失或无密钥），拒绝落库"
             )
-            return base64.b64encode(secret.encode()).decode()
+            raise RuntimeError(
+                "QClaw app_secret 加密不可用（cryptography 缺失或无密钥），拒绝以 Base64 落库"
+            )
 
         try:
             # 使用Fernet加密
@@ -570,9 +571,8 @@ class QClawBindingModel:
             return encrypted.decode()
 
         except Exception as e:
-            logger.error("Failed to encrypt secret: %s", e)
-            # 回退到Base64编码
-            return base64.b64encode(secret.encode()).decode()
+            logger.error("Failed to encrypt secret (fail-closed): %s", e)
+            raise RuntimeError(f"QClaw app_secret 加密失败（拒绝 Base64 回退）: {e}") from e
 
     def _decrypt_secret(self, encrypted_secret: str) -> str:
         """
@@ -585,12 +585,12 @@ class QClawBindingModel:
             原始密钥
         """
         if not HAS_CRYPTOGRAPHY or not self.encryption_key:
-            # 如果没有cryptography库或没有提供密钥，尝试Base64解码
-            try:
-                return base64.b64decode(encrypted_secret.encode()).decode()
-            except Exception:
-                # 如果解码失败，可能已经是明文
-                return encrypted_secret
+            logger.error(
+                "QClaw app_secret 解密不可用（cryptography 缺失或无密钥），拒绝返回"
+            )
+            raise RuntimeError(
+                "QClaw app_secret 解密不可用（cryptography 缺失或无密钥）"
+            )
 
         try:
             # 使用Fernet解密
@@ -600,13 +600,26 @@ class QClawBindingModel:
             return decrypted.decode()
 
         except Exception as e:
-            logger.warning("Failed to decrypt secret, trying Base64 decode: %s", e)
-            # 尝试Base64解码
+            # 仅为存量迁移保留「明确 Base64 形态」的兼容读取；Fernet 令牌损坏
+            # 一律 fail-closed（不以 Base64 回退把编码值当明文返回）。
+            if str(encrypted_secret or "").startswith("gAAAAA"):
+                logger.error("Failed to decrypt Fernet secret (fail-closed): %s", e)
+                raise RuntimeError(
+                    f"QClaw app_secret 解密失败（Fernet 令牌损坏）: {e}"
+                ) from e
             try:
-                return base64.b64decode(encrypted_secret.encode()).decode()
+                legacy = base64.b64decode(
+                    str(encrypted_secret or "").encode("ascii"), validate=True
+                ).decode("utf-8")
             except Exception:
-                # 如果解码失败，可能已经是明文
-                return encrypted_secret
+                logger.error("Failed to decrypt secret (fail-closed): %s", e)
+                raise RuntimeError(
+                    f"QClaw app_secret 解密失败（拒绝 Base64 回退）: {e}"
+                ) from e
+            logger.warning(
+                "QClaw app_secret 仍为存量 Base64 形态，已兼容读取；建议重新绑定以迁移为 Fernet"
+            )
+            return legacy
 
     def _row_to_binding(self, row: sqlite3.Row) -> QClawBinding:
         """

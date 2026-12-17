@@ -20,8 +20,24 @@ from typing import Any, Dict, List
 #: 敏感键名（大小写不敏感；值一律替换，不看内容）
 SENSITIVE_PARAM_KEYS = frozenset(
     {"password", "passwd", "token", "secret", "key_text", "passphrase",
-     "api_key", "apikey", "access_token", "private_key"}
+     "api_key", "apikey", "access_token", "private_key",
+     "authorization", "credential"}
 )
+
+
+def isSensitiveParamKey(key: str) -> bool:
+    """键名是否属敏感集（唯一判定入口；privacy_gate 按同一事实源脱敏）。
+
+    键名归一（小写、连字符转下划线）后先做精确命中，再做子串命中——
+    ``db_password`` / ``x-api-key`` / ``my_access_token`` 这类复合键名仍应
+    被脱敏。判定宁可多打码，不可漏出凭据值。
+    """
+    normalized = str(key or "").strip().lower().replace("-", "_")
+    if not normalized:
+        return False
+    if normalized in SENSITIVE_PARAM_KEYS:
+        return True
+    return any(marker in normalized for marker in SENSITIVE_PARAM_KEYS if len(marker) >= 4)
 
 _MASKED = "***"
 
@@ -57,7 +73,7 @@ def _maskValue(value: Any) -> Any:
     if isinstance(value, dict):
         out: Dict[str, Any] = {}
         for k, v in value.items():
-            if isinstance(k, str) and k.lower() in SENSITIVE_PARAM_KEYS:
+            if isinstance(k, str) and isSensitiveParamKey(k):
                 out[k] = _MASKED
             else:
                 out[k] = _maskValue(v)
@@ -71,4 +87,9 @@ def _maskValue(value: Any) -> Any:
     return value
 
 
-__all__ = ["SENSITIVE_PARAM_KEYS", "maskSensitiveParams", "maskSensitiveText"]
+__all__ = [
+    "SENSITIVE_PARAM_KEYS",
+    "isSensitiveParamKey",
+    "maskSensitiveParams",
+    "maskSensitiveText",
+]

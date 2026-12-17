@@ -8,14 +8,12 @@ AGENT_TOOL_RESULT 等工具事件会广播到 WS/聊天渠道预览。工具 par
 """
 
 import json
-import re
 from typing import Any, Dict, List, Tuple
 
 from neurova.core.logger import get_logger
+from neurova.security.emit_masking import SENSITIVE_PARAM_KEYS, isSensitiveParamKey
 
 logger = get_logger(__name__)
-
-_SENSITIVE_KEY = re.compile(r"password|passwd|secret|token|api_key|apikey|authorization|credential", re.I)
 
 #: 工具事件里承载调用参数的键名（**契约本体**，唯一事实源）。
 #: 调用侧展示记录同时写 `params`（剥离展示参数后的执行参数）与 `arguments`
@@ -37,7 +35,7 @@ def _redact_params(params: Any) -> Any:
     if isinstance(params, dict):
         out = {}
         for k, v in params.items():
-            if _SENSITIVE_KEY.search(str(k)):
+            if isSensitiveParamKey(str(k)):
                 out[k] = _redact_value(v)
             else:
                 out[k] = _redact_params(v)
@@ -53,7 +51,7 @@ def redactSensitiveValueByKey(key: str, value: Any) -> Any:
     trace 落盘等结构化出口按键取值时复用本判定与打码形状——键模式
     （``_SENSITIVE_KEY``）与打码形状都只有这一份定义，不另起炉灶。
     键不敏感时原样返回。"""
-    if _SENSITIVE_KEY.search(str(key)):
+    if isSensitiveParamKey(str(key)):
         return _redact_value(value)
     return value
 
