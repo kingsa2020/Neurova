@@ -400,11 +400,12 @@ async def _build_tools_for_llm(self) -> Optional[List[Dict]]:
             # 质量读数（SkillService manifest 漏斗，无数据=不参熔断）
             _quality_lookup = None
             try:
+                from neurova.skills.library_service import agentLibrary
                 from neurova.skills.skill_injection import QualityInfo as _QI
-                from neurova.skills.skill_service import SkillService as _Svc
 
                 _qmap = {}
-                for _sid, _info in _Svc(agent_id=_agent_id).iter_skills():
+                # B6：经 library_service 唯一缓存单例取库，不再每轮新建 SkillService 读盘
+                for _sid, _info in agentLibrary(_agent_id).iter_skills():
                     _u = _info.get("usage") or {}
                     _app = int(_u.get("applications", 0) or 0)
                     if _app > 0:
