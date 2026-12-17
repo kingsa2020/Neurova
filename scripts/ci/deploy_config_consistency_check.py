@@ -37,6 +37,10 @@ R11 Helm values 引用 模板引用的每个 .Values 路径必须在 values.yaml
 R12 镜像内 config 遮蔽 Helm 不得用 ConfigMap 卷挂到 /app/config（会整体盖掉镜像内
                    config/cors.json 与 config/llm_presets/，与 R10 同类故障）
 R13 环境示例生成     .env.example 必须与环境变量注册表生成结果逐字相等
+R14 镜像监听地址     Dockerfile 生产阶段必须设 ENV NEUROVA_HOST=0.0.0.0（容器内可被
+                   端口映射/ HEALTHCHECK 访问）
+R15 生产必需环境键   生产必需敏感键（当前 NEUROVA_WS_SECRET）必须出现在 .env.example、
+                   docker-compose.yml 与 Helm 模板的注入面（防"全绿但生产请求期 500"）
 
 用法：
     python scripts/ci/deploy_config_consistency_check.py          # 人读报告
@@ -103,6 +107,11 @@ RUNTIME_CONFIG_ASSETS = {
 
 # 最小调度间隔由平台限制（5 分钟）；周级 cadence 的判据见 _check_ci_wiring。
 WEEKLY_CRON = re.compile(r"^crontab:\s*(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s*$")
+
+# 生产路径硬依赖的敏感环境键：缺席时服务能启动、功能在请求期失败（如
+# mobile_pairing_tokens._get_ws_secret 在 production 无 NEUROVA_WS_SECRET 抛 500）。
+# R15 将它们逐一钉在三种交付形态（.env.example / compose / Helm）上。
+REQUIRED_PROD_ENV_KEYS = ("NEUROVA_WS_SECRET",)
 
 class Finding:
     __slots__ = ("level", "rule", "message")
@@ -691,6 +700,75 @@ def _check_env_keys(compose: Dict[str, Any], helm: Dict[str, Any]) -> List[Findi
     return out
 
 
+def _check_image_host(docker_text: str | None = None) -> List[Finding]:
+    """R14：容器镜像必须显式监听 0.0.0.0。
+
+    start_server.py 缺省绑回环是本地单机语义；镜像不覆盖它时 `docker run -p`
+    的端口映射与 HEALTHCHECK 从宿主都进不来，而镜像本身能启动、无任何报错。
+    """
+    text = _read("Dockerfile") if docker_text is None else docker_text
+    if re.search(r"^\s*ENV\s+(?:.*\s)?NEUROVA_HOST=0\.0\.0\.0(?:\s|$)", text, re.M):
+        return []
+    return [
+        Finding(
+            "error",
+            "R14-image-host",
+            "Dockerfile 未设置 ENV NEUROVA_HOST=0.0.0.0 —— 容器内 start_server 默认"
+            "绑定 127.0.0.1，裸镜像端口映射/HEALTHCHECK 从宿主不可达",
+        )
+    ]
+
+
+def _check_required_prod_keys(
+    compose: Dict[str, Any] | None = None,
+    helm: Dict[str, Any] | None = None,
+    env_example: str | None = None,
+) -> List[Finding]:
+    """R15：生产必需敏感键必须出现在 .env.example / compose / Helm 注入面。"""
+    compose = parse_compose() if compose is None else compose
+    helm = parse_helm() if helm is None else helm
+    example = _read(".env.example") if env_example is None else env_example
+    out: List[Finding] = []
+    for key in REQUIRED_PROD_ENV_KEYS:
+        if not re.search(rf"^{re.escape(key)}=", example, re.M):
+            out.append(
+                Finding(
+                    "error",
+                    "R15-required-env",
+                    f".env.example 缺少生产必需键 {key}=（示例面未提示用户配置）",
+                )
+            )
+        if key not in compose["backend"]["env"]:
+            out.append(
+                Finding(
+                    "error",
+                    "R15-required-env",
+                    f"docker-compose.yml backend.environment 未声明 {key}",
+                )
+            )
+        if key not in helm["deployment"]:
+            out.append(
+                Finding(
+                    "error",
+                    "R15-required-env",
+                    f"Helm 模板 deployment-backend.yaml 未注入 {key}",
+                )
+            )
+        elif key == "NEUROVA_WS_SECRET" and (
+            ".Values.auth.wsSecret" not in helm["deployment"]
+            or "ws-secret" not in helm["secret"]
+        ):
+            out.append(
+                Finding(
+                    "error",
+                    "R15-required-env",
+                    "Helm 模板未提供 NEUROVA_WS_SECRET 的 Secret 来源"
+                    "（templates/secret.yaml 缺 ws-secret 或 deployment 未引用 .Values.auth.wsSecret）",
+                )
+            )
+    return out
+
+
 def _check_env_example() -> List[Finding]:
     current = _read(".env.example")
     if current == renderEnvExample():
@@ -1015,6 +1093,8 @@ def run_checks() -> List[Finding]:
     findings += _check_helm_values_refs()
     findings += _check_ci_wiring()
     findings += _check_env_example()
+    findings += _check_image_host()
+    findings += _check_required_prod_keys(compose, helm, _read(".env.example"))
     return findings
 
 

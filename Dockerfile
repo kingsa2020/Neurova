@@ -99,6 +99,10 @@ RUN mkdir -p /app/data /app/logs /app/config && \
 ENV PYTHONPATH=/app
 ENV PATH=/home/neurova/.local/bin:$PATH
 ENV PYTHONUNBUFFERED=1
+# 容器内必须监听 0.0.0.0：start_server.py 的缺省是回环（本地单机语义），
+# 裸镜像不覆盖它时 docker 端口映射与 HEALTHCHECK 从宿主都不可达。
+# 宿主侧发布地址仍由 compose / Helm 显式收窄（见 docker-compose.yml ports 注释）。
+ENV NEUROVA_HOST=0.0.0.0
 
 # 切换到非 root 用户
 USER neurova

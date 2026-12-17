@@ -36,6 +36,10 @@ services:
       # 多副本/多实例场景必须由宿主提供（缺省时空值 → 自动生成，写容器内文件，
       # 重启即失效）。单机默认留空即可。
       - NEUROVA_JWT_SECRET=${NEUROVA_JWT_SECRET:-}
+      # 生产必需：移动配对 WS HMAC 密钥（缺失时配对接口请求期 500）。
+      # 由宿主环境/.env 注入；不写默认值，生成：
+      # python -c "import secrets; print(secrets.token_urlsafe(48))"
+      - "NEUROVA_WS_SECRET=${NEUROVA_WS_SECRET:?NEUROVA_WS_SECRET must be set}"
       # 主恢复口令（P0-1）：经宿主环境/部署环境注入（.env 的
       # NEUROVA_MASTER_RECOVERY_PASSWORD 槽位），分发包内不含口令值。
       # 留空 = POST /api/v1/auth/recover-password 整体禁用（404）。

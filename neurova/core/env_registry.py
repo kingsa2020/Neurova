@@ -120,6 +120,12 @@ _CORE_SPECS: Tuple[EnvSpec, ...] = (
     EnvSpec("NEUROVA_PORT", "int", "9527", "服务器配置", "后端监听端口", consumers=("api.app",)),
     EnvSpec("NEUROVA_DEBUG", "bool", "false", "服务器配置", "开发调试开关", consumers=("api.app", "api.auth")),
     EnvSpec("NEUROVA_JWT_SECRET", "str", "", "安全配置", "JWT 签名密钥；生产必须注入强随机值", sensitive=True, consumers=("api.auth",)),
+    EnvSpec(
+        "NEUROVA_WS_SECRET", "str", "", "安全配置",
+        "移动配对 WS HMAC 密钥；生产必须设置（缺失时配对接口请求期 500）；"
+        "生成：python -c \"import secrets; print(secrets.token_urlsafe(48))\"",
+        sensitive=True, consumers=("api.endpoints.mobile_pairing_tokens",),
+    ),
     EnvSpec("NEUROVA_ENV", "str", "production", "安全配置", "运行环境标识", consumers=("api.auth",)),
     EnvSpec("NEUROVA_MASTER_RECOVERY_PASSWORD", "str", "", "安全配置", "最高权重恢复口令；未注入时恢复端点禁用", sensitive=True, consumers=("api.endpoints.auth",)),
     EnvSpec("OPENAI_API_KEY", "str", "", "LLM 配置", "OpenAI 兼容服务密钥", sensitive=True, dynamic=True, consumers=("provider templates", "remote whisper")),

@@ -25,6 +25,25 @@ def loadEnvFile(envPath: Optional[Path] = None) -> bool:
     return bool(load_dotenv(envPath))
 
 
+_PROXY_ENV_KEYS = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY")
+
+
+def clearProxyEnv() -> List[str]:
+    """清理继承的代理环境变量（大小写形态），返回实际移除的键名。
+
+    AGENTS.md §0：AI 终端/CI runner 常带 `NO_PROXY=localhost,127.0.0.1,127.0.0.0/8,[::1],::1`，
+    httpx 解析不了 CIDR/方括号 IPv6 会抛 `InvalidURL: Invalid port: ':1]'`。
+    启动入口在拉起 uvicorn/子进程前统一调用本函数，避免宿主代理写法伪装成本项目故障。
+    """
+    removed: List[str] = []
+    for key in _PROXY_ENV_KEYS:
+        for variant in (key, key.lower()):
+            if variant in os.environ:
+                os.environ.pop(variant, None)
+                removed.append(variant)
+    return removed
+
+
 def get_int(key: str, default: int = 0) -> int:
     """读取环境变量并转为整数；缺失或非法时返回 default。"""
     val = os.environ.get(key)

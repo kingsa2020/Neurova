@@ -30,17 +30,45 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 # .env 装配必须先于任何环境变量读取（含本模块顶部的 NEUROVA_LOG_LEVEL）。
 # 标准启动器此前不加载 .env，凡经 start.py 的重启都会丢掉 .env 里的部署配置
 # （NEUROVA_ADVERTISED_BASE_URL 丢失 → 移动端 ws_url 通告退回 ws:// → 空回复）。
-from neurova.core.config import loadEnvFile
+from neurova.core.config import clearProxyEnv, loadEnvFile
 
 loadEnvFile()
+# AGENTS.md §0：清掉宿主会话带进来的代理变量（含小写形态），避免 httpx 解析
+# NO_PROXY 的 CIDR/方括号 IPv6 时抛 InvalidURL 伪装成本项目端点故障。
+clearProxyEnv()
 
 # 配置日志
 # 日志级别读 NEUROVA_LOG_LEVEL（ConfigMap/env 注入面）：此前写死 INFO，
 # 于是 Helm/compose 里设的日志级别（且键名还写成 LOG_LEVEL）完全无效。
-_LOG_LEVEL_NAME = os.environ.get("NEUROVA_LOG_LEVEL", "INFO").strip().upper()
-_LOG_LEVEL = getattr(logging, _LOG_LEVEL_NAME, None)
-if not isinstance(_LOG_LEVEL, int):
-    _LOG_LEVEL = logging.INFO
+_VALID_LOG_LEVEL_NAMES = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
+_DEFAULT_LOG_LEVEL_NAME = "INFO"
+
+
+def normalizeLogLevelName(raw: str | None = None) -> str:
+    """把 NEUROVA_LOG_LEVEL 规范到 logging/uvicorn 都认识的白名单级别。
+
+    raw 为 None 时读环境变量；未设置走默认 INFO（不告警）；非法/空串回退 INFO
+    并 logger.warning 留痕。uvicorn.run 必须接收本函数返回值——此前把原始非法串
+    （如 VERBOSE）直接传给 uvicorn，LOG_LEVELS 查表抛 KeyError 致启动崩溃。
+    """
+    if raw is None:
+        raw = os.environ.get("NEUROVA_LOG_LEVEL")
+    if raw is None:
+        return _DEFAULT_LOG_LEVEL_NAME
+    name = str(raw).strip().upper()
+    if name in _VALID_LOG_LEVEL_NAMES:
+        return name
+    logging.getLogger(__name__).warning(
+        "NEUROVA_LOG_LEVEL=%r 非法或为空，回退为 %s（可选值：%s）",
+        raw,
+        _DEFAULT_LOG_LEVEL_NAME,
+        "/".join(_VALID_LOG_LEVEL_NAMES),
+    )
+    return _DEFAULT_LOG_LEVEL_NAME
+
+
+_LOG_LEVEL_NAME = normalizeLogLevelName()
+_LOG_LEVEL = getattr(logging, _LOG_LEVEL_NAME, logging.INFO)
 
 logging.basicConfig(
     level=_LOG_LEVEL,

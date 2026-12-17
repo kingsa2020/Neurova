@@ -144,7 +144,8 @@ class TestGateScriptExists:
 class TestRuleSetNotShrunk:
     RULES = ("R1-ports", "R2-healthcheck", "R3-resources", "R4-images", "R5-env",
              "R6-persistence", "R7-auth", "R8-deps", "R9-wiring", "R10-config-assets",
-             "R11-helm-values", "R12-config-shadow", "R13-env-example")
+             "R11-helm-values", "R12-config-shadow", "R13-env-example",
+             "R14-image-host", "R15-required-env")
 
     def test_all_rules_implemented(self):
         source = io.open(GATE, encoding="utf-8").read()
@@ -159,7 +160,8 @@ class TestRuleSetNotShrunk:
         for fn in ("_check_ports", "_check_health", "_check_resources", "_check_images",
                    "_check_env_keys", "_check_persistence", "_check_auth_secret",
                    "_check_hard_deps", "_check_config_assets", "_check_helm_values_refs",
-                   "_check_helm_config_shadow", "_check_ci_wiring", "_check_env_example"):
+                   "_check_helm_config_shadow", "_check_ci_wiring", "_check_env_example",
+                   "_check_image_host", "_check_required_prod_keys"):
             assert f"def {fn}(" in source, f"门禁检查函数缺失: {fn}"
 
     def test_units_normalized_documented(self):
@@ -299,6 +301,53 @@ class TestEnvReadFaceResolvesConstantAlias:
             "auth.py 经 _MASTER_RECOVERY_PASSWORD_ENV 常量真读的键没进读取面"
             " ⇒ R5-env 把活配置报成死配置"
         )
+
+
+class TestImageHostAndRequiredEnvRules:
+    """R14/R15：镜像监听地址与生产必需环境键（OPS-01/OPS-05 盲区）。"""
+
+    @pytest.mark.parametrize(
+        "text, ok",
+        [
+            ("FROM python:3.12-slim\nENV NEUROVA_HOST=0.0.0.0\n", True),
+            ("FROM python:3.12-slim\nENV PYTHONPATH=/app NEUROVA_HOST=0.0.0.0\n", True),
+            ("FROM python:3.12-slim\nENV PYTHONUNBUFFERED=1\n", False),
+            ("FROM python:3.12-slim\nENV NEUROVA_HOST=127.0.0.1\n", False),
+        ],
+    )
+    def test_imageHostRuleRequiresInsecureContainerBind(self, text, ok):
+        gate = _load_gate_module()
+        findings = gate._check_image_host(text)
+        if ok:
+            assert findings == [], [f.to_dict() for f in findings]
+        else:
+            assert any(f.rule == "R14-image-host" for f in findings), (
+                f"缺少/错误 NEUROVA_HOST 未被 R14 抓住：{text!r}"
+            )
+
+    def test_requiredProdKeyRuleCoversAllDeploymentSurfaces(self):
+        gate = _load_gate_module()
+        compose = gate.parse_compose()
+        helm = gate.parse_helm()
+        example = io.open(PROJECT_ROOT / ".env.example", encoding="utf-8").read()
+        assert [
+            f.to_dict() for f in gate._check_required_prod_keys(compose, helm, example)
+        ] == []
+
+        compose_missing = gate.parse_compose()
+        compose_missing["backend"]["env"].pop("NEUROVA_WS_SECRET", None)
+        findings = gate._check_required_prod_keys(compose_missing, helm, example)
+        assert any(f.rule == "R15-required-env" and "docker-compose" in f.message for f in findings)
+
+        helm_missing = gate.parse_helm()
+        helm_missing["deployment"] = helm_missing["deployment"].replace(
+            "NEUROVA_WS_SECRET", "NEUROVA_OLD_SECRET"
+        )
+        findings = gate._check_required_prod_keys(compose, helm_missing, example)
+        assert any(f.rule == "R15-required-env" and "Helm" in f.message for f in findings)
+
+        findings = gate._check_required_prod_keys(compose, helm, "NEUROVA_PORT=9527\n")
+        assert any(f.rule == "R15-required-env" and ".env.example" in f.message for f in findings)
 
 
 class TestCiWiring:

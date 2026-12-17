@@ -99,6 +99,14 @@ spec:
             {{- else if and .Values.auth.requireJwtSecret (or (gt (int .Values.backend.replicaCount) 1) (and .Values.hpa.enabled (gt (int .Values.hpa.maxReplicas) 1))) }}
             {{- fail "auth.jwtSecret 未设置且 backend.replicaCount > 1 或 HPA 可扩容：多副本必须共享同一 JWT 密钥，否则 token 互不认可" }}
             {{- end }}
+            {{- if .Values.auth.wsSecret }}
+            # 移动配对 WS HMAC 密钥（生产必需）：经 Secret 注入（-ws）；留空不注入。
+            - name: NEUROVA_WS_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "neurova.fullname" . }}-ws
+                  key: ws-secret
+            {{- end }}
             {{- if .Values.auth.masterRecoveryPassword }}
             # 主恢复口令（P0-1）：经 Secret 注入（-master-recovery）；留空不注入，
             # 恢复端点 fail-closed 禁用（404）。

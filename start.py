@@ -55,6 +55,14 @@ if hasattr(sys.stderr, "reconfigure"):
 # 添加项目路径
 sys.path.insert(0, str(Path(__file__).parent.resolve()))
 
+# OPS-02 / OPS-04：.env 必须在 scripts.config 求值前加载（BACKEND_PORT 等模块级常量
+# 在 import 期就读取环境变量）；代理变量在启动器进程内清一次，子进程继承的就是干净环境。
+# 显式进程环境优先于 .env（loadEnvFile -> python-dotenv override=False），CLI 参数优先于两者。
+from neurova.core.config import clearProxyEnv, loadEnvFile
+
+loadEnvFile(Path(__file__).resolve().parent / ".env")
+clearProxyEnv()
+
 from scripts.common import print_logo, c, Colors, ProgressBar
 from scripts.config import (
     ROOT_DIR, FRONTEND_DIR, BACKEND_PORT, FRONTEND_PORT, VENV_DIR,

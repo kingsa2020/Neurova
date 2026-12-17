@@ -5,7 +5,11 @@
 # 虚拟环境
 .venv
 venv
-ENV
+
+# 本地环境变量（凭据不得进入构建上下文；示例文件保留）
+.env
+.env.*
+!.env.example
 
 # IDE
 .vscode
@@ -35,6 +39,14 @@ temp/
 tmp/
 *.tmp
 *.bak
+
+# 本地大目录（不进镜像构建上下文；实测 Mobile/ 655MB、tools/npx-runtime 237MB、
+# audit-reports/ 49MB、Temp/ 14MB、artifacts/ 8MB）
+Mobile/
+tools/
+audit-reports/
+Temp/
+artifacts/
 
 # 数据文件
 data/
