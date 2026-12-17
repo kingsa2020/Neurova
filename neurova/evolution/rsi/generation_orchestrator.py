@@ -1024,6 +1024,11 @@ class GenerationOrchestrator:
             return None
         if roundNo in self._narrowRetryRounds:
             return None  # 每轮至多一次
+        # changeId → optimizations/gen.changes 下标（同轮同序一一对应）；
+        # 窄化注记必须按 changeId 精确落项，不能靠参数名前缀（s.a 会撞 s.a.b）。
+        shadowIndexById = {
+            str(change.changeId): index for index, change in enumerate(shadowChanges)
+        }
         # G0 存活失败不重试
         g0 = (firstChain.get(GATE_SURVIVAL) or [])
         if g0 and g0[0].state == GateVerdict.STATE_FAILED:
@@ -1091,22 +1096,41 @@ class GenerationOrchestrator:
         if secondChainFlat:
             self._ledger.recordVerdicts(gen.generationNo, secondChainFlat)
         if overall and overall.state == GateVerdict.STATE_PASSED:
-            # 窄化过门：以窄化值落账，ref 注记「窄化重试通过」
+            # 窄化过门：把窄化值回写应用源 optimizations（后续 apply 与人工批准
+            # 都读这一份）并落 gen.changes 注记；按 changeId 精确匹配账本项。
             for change, opt in zip(narrowedChanges, optimizations):
-                if change.kind != "parameter":
+                if change.kind != "parameter" or not isinstance(opt, dict):
                     continue
-                originalNew = (
-                    opt.get("new_value") if isinstance(opt, dict) else None)
-                changeId = change.changeId
-                for idx, genChange in enumerate(gen.changes):
-                    if genChange.kind == "parameter" and str(genChange.ref).startswith(
-                            str(opt.get("parameter") or "")):
-                        # frozen dataclass：replace 重建（不改原对象）
-                        gen.changes[idx] = replace(
-                            genChange,
-                            ref=f"{genChange.ref}（窄化重试通过：原值 {originalNew}）",
-                        )
-                        break
+                originalNew = opt.get("new_value")
+                index = shadowIndexById.get(str(change.changeId))
+                if index is None or index >= len(gen.changes):
+                    continue
+                genChange = gen.changes[index]
+                if genChange.kind != "parameter":
+                    continue
+                system = str(opt.get("system") or "")
+                parameter = str(opt.get("parameter") or "")
+                paramName = parameter.split(".", 1)[1] if "." in parameter else parameter
+                narrowedOverrides = change.parameterOverrides or {}
+                narrowedNew = (narrowedOverrides.get(system) or {}).get(paramName)
+                if narrowedNew is None:
+                    continue
+                if (
+                    isinstance(originalNew, int)
+                    and not isinstance(originalNew, bool)
+                    and isinstance(opt.get("current_value"), int)
+                    and not isinstance(opt.get("current_value"), bool)
+                ):
+                    narrowedNew = int(round(float(narrowedNew)))
+                opt["new_value"] = narrowedNew
+                # frozen dataclass：replace 重建（不改原对象）
+                gen.changes[index] = replace(
+                    genChange,
+                    ref=(
+                        f"{genChange.ref}（窄化重试通过：原值 {originalNew} → "
+                        f"窄化值 {narrowedNew}）"
+                    ),
+                )
             self._narrowRetryRounds.add(roundNo)
         # 返回语义：None = 未触发重试；dict = 重试已执行（过门或再败）
         # ——调用方按此决定两轮判据的落账口径。

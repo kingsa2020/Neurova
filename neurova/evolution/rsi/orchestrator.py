@@ -2149,6 +2149,27 @@ class RSIOrchestrator(RSIArmAutonomyMixin):
             "optimizations": proposals,
         }
 
+    def _syncRoundProposalsFromOptimizations(
+        self, optimizations: List[Dict[str, Any]]
+    ) -> None:
+        """窄化重试回写 optimizations.new_value 后同步待批提案副本。
+
+        提案登记用 dict 浅拷贝与原始 optimizations 分开，人工批准通道读的是
+        提案副本；不回写会让手动批准仍落原全幅值（账本与实值分叉）。
+        """
+        store = getattr(self, "_last_round_proposals", None)
+        if not store:
+            return
+        byId = {
+            str(opt.get("optimization_id")): opt
+            for opt in optimizations
+            if isinstance(opt, dict) and opt.get("optimization_id")
+        }
+        for entry in store.get("optimizations") or []:
+            src = byId.get(str(entry.get("optimization_id")))
+            if src is not None:
+                entry["new_value"] = src.get("new_value")
+
     def _markRoundProposalsConsumed(self, state: str) -> None:
         """提案登记随应用段处置（applied_auto / applied_manual / rolled_back）。"""
         store = self._last_round_proposals
@@ -2302,6 +2323,8 @@ class RSIOrchestrator(RSIArmAutonomyMixin):
                     optimizations=optimizations,
                     convergenceStatus=str(convergence.get("status", "")),
                 )
+            # 窄化重试若改写了 optimizations.new_value，待批提案副本同步同一事实源。
+            self._syncRoundProposalsFromOptimizations(optimizations)
         except Exception as e:  # noqa: BLE001 - 挂接面故障不阻断迭代主体
             logger.warning("世代管线挂接失败（不阻断迭代）: %s", e)
 
