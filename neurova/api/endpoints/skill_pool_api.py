@@ -1010,10 +1010,23 @@ def _installReceipt(result, okMessage: str) -> Dict[str, Any]:
     """
     result = result if isinstance(result, dict) else {"success": bool(result)}
     ok = bool(result.get("success", True))
+    findings = list(result.get("findings") or [])
     if ok:
-        return {"success": True, "message": okMessage, "result": result}
+        return {
+            "success": True,
+            "message": okMessage,
+            "findings": findings,
+            "result": result,
+        }
     reason = str(result.get("error") or "安装未成功（未点名原因）")
-    return {"success": False, "error": reason, "message": reason, "result": result}
+    return {
+        "success": False,
+        "error": reason,
+        "message": reason,
+        "blocked": bool(result.get("blocked")),
+        "findings": findings,
+        "result": result,
+    }
 
 
 def _install_target(target, current_user: Dict[str, Any]):

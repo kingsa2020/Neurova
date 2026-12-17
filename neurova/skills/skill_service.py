@@ -751,9 +751,17 @@ class SkillService:
                         self._logger.warning("技能 %s 安装被安全门拦截: %s", skill_id, scan.get("error"))
                         return {
                             "success": False,
+                            "blocked": True,
                             "error": scan.get("error") or "安全扫描未通过",
                             "findings": scan.get("findings") or [],
                         }
+                    scan_findings = list(scan.get("findings") or [])
+                    if scan_findings:
+                        self._logger.info(
+                            "技能 %s 安装扫描存在非阻断读数: %s",
+                            skill_id,
+                            [f.get("rule_id") for f in scan_findings],
+                        )
 
                     target_dir = self.skills_dir / skill_id
                     if target_dir.exists():
@@ -792,6 +800,7 @@ class SkillService:
                         "pool_type": str(_prev.get("pool_type") or pool_type or "agent"),
                         "owner_user_id": str(_prev.get("owner_user_id") or owner_user_id or "") or self.agent_id,
                         "manifest": manifest,
+                        "install_findings": scan_findings,
                     }
                     # 构件完整性钉（§6-172 批 30 / P3 技能半区）：这里算的是**安装门刚扫过的那份字节**
                     # 落位之后的摘要——门只证明"当时干净"，这一格才把它和以后每次 exec 的那份字节绑成
@@ -814,7 +823,12 @@ class SkillService:
                     self._save_manifest()
 
                 self._logger.info("Installed skill: %s", skill_id)
-                return {"success": True, "skill_id": skill_id}
+                return {
+                    "success": True,
+                    "skill_id": skill_id,
+                    "blocked": False,
+                    "findings": scan_findings,
+                }
             finally:
                 if _extract_tmp is not None:
                     shutil.rmtree(_extract_tmp, ignore_errors=True)
@@ -858,6 +872,8 @@ class SkillService:
 
             hub_client = SkillHubClient()
             ok = hub_client.install_skill(remote_skill)
+            hub_verdict = getattr(hub_client, "_last_gate_verdict", None) or {}
+            hub_findings = list(hub_verdict.get("findings") or [])
             if ok:
                 # 同步更新本地清单（让 list_skills/call_skill/uninstall_skill 能找到 URL 安装的技能）
                 with self._lock:
@@ -870,6 +886,7 @@ class SkillService:
                         "installed_at": datetime.datetime.now().isoformat(),
                         "path": str(hub_client._installed_dir / name),  # SkillHubClient 实际安装目录
                         "manifest": {"source": "remote", "url": url},
+                        "install_findings": hub_findings,
                     }
                     # 同上：hub 这支的门在 `SkillHubClient._gate_check_and_rollback` 里，落位与登记
                     # 到本账本的正是那份字节，钉在这里而不是 hub_client 里（hub 侧没有账本，摘要落到
@@ -880,8 +897,18 @@ class SkillService:
                         self._recordArtifactAnchor(name, _digest)
                     self._save_manifest()
                 self._logger.info("Installed skill from URL: %s (skill_id=%s)", url, name)
-                return {"success": True, "skill_id": name}
-            return {"success": False, "error": f"SkillHubClient.install_skill returned False for {url}"}
+                return {
+                    "success": True,
+                    "skill_id": name,
+                    "blocked": False,
+                    "findings": hub_findings,
+                }
+            return {
+                "success": False,
+                "blocked": bool(hub_verdict.get("blocked")),
+                "findings": hub_findings,
+                "error": f"SkillHubClient.install_skill returned False for {url}",
+            }
         except Exception as e:
             self._logger.exception("Failed to install skill from URL %s: %s", url, e)
             return {"success": False, "error": str(e)}

@@ -210,8 +210,8 @@ def evaluate_submission_gate(
     joined = "\n".join(text_fields.values())
 
     scan = scan_text_for_injection(joined, source="market_submission")
+    findings = list(scan.get("findings") or [])
     if scan.get("blocked"):
-        findings = list(scan.get("findings") or [])
         errors.append("提交文本含注入签名（critical）")
 
     from neurova.skills.evolution_inputs_guard import contains_secret
@@ -226,7 +226,7 @@ def evaluate_submission_gate(
     return {
         "blocked": bool(errors),
         "errors": errors,
-        "findings": list(scan.get("findings") or []),
+        "findings": findings,
     }
 
 

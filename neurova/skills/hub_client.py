@@ -312,6 +312,8 @@ class SkillHubClient:
         # 保护 _cache / _cache_ttl / _sources 在并发搜索/安装下的原子性
         # 对照：pool_service.py:70, market_importer.py:100
         self._lock = threading.RLock()
+        # 最近一次安装门结论（含成功路径的非阻断 findings），供调用方返回/落账
+        self._last_gate_verdict: Dict[str, Any] = {}
 
         # 安装目录
         self._installed_dir = self._base_dir / "installed"
@@ -549,6 +551,14 @@ class SkillHubClient:
             perm_raw = (skill_config or {}).get("permissions") if isinstance(skill_config, dict) else None
             perm_verdict = validate_permissions_for_install(perm_raw)
             if perm_verdict.get("blocked"):
+                self._last_gate_verdict = {
+                    "passed": False,
+                    "blocked": True,
+                    "action": "deny",
+                    "findings": [],
+                    "error": "; ".join(perm_verdict.get("errors", [])),
+                    "stage": "permissions",
+                }
                 shutil.rmtree(skill_dir, ignore_errors=True)
                 logger.warning(
                     "Skill %s blocked by permissions gate: %s",
@@ -560,7 +570,15 @@ class SkillHubClient:
                 self._persist_declared_permissions(skill_dir, perm_raw)
 
             verdict = scan_skill_for_install(skill_name, str(skill_dir))
+            self._last_gate_verdict = dict(verdict or {})
         except Exception as e:
+            self._last_gate_verdict = {
+                "passed": False,
+                "blocked": True,
+                "action": "deny",
+                "findings": [],
+                "error": f"安装门异常: {e}",
+            }
             logger.error("Skill install gate failed for %s: %s", skill_name, e)
             shutil.rmtree(skill_dir, ignore_errors=True)
             return False
@@ -570,6 +588,12 @@ class SkillHubClient:
                 "Skill %s blocked by install gate: %s", skill_name, verdict.get("error")
             )
             return False
+        findings = list(verdict.get("findings") or [])
+        if findings:
+            logger.info(
+                "Skill %s installed with non-blocking scan findings: %s",
+                skill_name, [f.get("rule_id") for f in findings],
+            )
         return True
 
     @staticmethod

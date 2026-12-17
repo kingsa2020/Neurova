@@ -349,7 +349,15 @@ def _writeAgentManifestOutcome(
             result = service.install_skill(
                 str(stage), skill_id=skill_id, human_approved=human_approved
             )
-            refused = bool(isinstance(result, dict) and result.get("findings"))
+            # 拒绝看门禁结论（blocked/失败且带 findings），不能仅按 findings 非空：
+            # 成功安装也可能带非阻断扫描读数。
+            refused = bool(
+                isinstance(result, dict)
+                and (
+                    result.get("blocked") is True
+                    or (result.get("success") is False and bool(result.get("findings")))
+                )
+            )
             ok = bool(result and result.get("success", True)) and service.get_skill_info(skill_id) is not None
             return {
                 "ok": ok,
