@@ -1610,8 +1610,9 @@ class MultiModelLLMClient:
                 _calib_collect = token_calibration.wantsSample(_calib_model)
                 _calib_text = ""
                 _calib_tool_seen = False
-                # 审计 P0-C5：上游声明回传 usage（OpenAI 标准行为）→ 无需整段缓冲
-                _needs_reply_text = not getattr(client.client, "_compat_include_stream_usage", lambda: True)()
+                # 始终累积回复文本：审计 P0-C5 曾按 compat 声明跳过整段缓冲，但网关
+                # 声明支持 usage 却实际不回传时 reply_text 恒空 → completion token
+                # 估值恒 0（A9 根因）；真值回传时这笔缓冲不参与任何记账。
                 # 流内静默看门狗（2026-09-10 流中断事故遥测）：任何退出路径都必须
                 # 取消（try/finally 包住整个异步迭代，含消费方中途放弃的 aclose）
                 _stream_state = {
@@ -1697,11 +1698,10 @@ class MultiModelLLMClient:
                             stream_usage = {k: int(v or 0) for k, v in stream_usage.items()}
                             # B1-5：流式路径同样提取 cache 命中/写入
                             _cache_read, _cache_write = self._extract_cache_tokens(_u)
-                        # 审计 P0-C5：条件缓冲——仅当上游网关声明不回传 usage（估算
-                        # token 必须整段重放）时才累积；正常路径长响应内存不再翻倍
-                        if _needs_reply_text:
-                            reply_text += getattr(chunk, "content", "") or ""
-                            reply_text += getattr(chunk, "reasoning_content", "") or ""
+                        # 始终累积回复文本：usage 缺失时估值兜底必须有完整文本
+                        # （content + reasoning 同 chat 路径口径）。
+                        reply_text += getattr(chunk, "content", "") or ""
+                        reply_text += getattr(chunk, "reasoning_content", "") or ""
                         # 静默遥测计数：判读"思考/正文各吐了多少"的证据
                         # R4：载荷判类/取值走 stream_events 单源（dict/对象双形态）
                         _kinds = chunkPayloadKinds(chunk)
@@ -1807,6 +1807,11 @@ class MultiModelLLMClient:
                             except Exception:  # noqa: BLE001 - 估值失败退 0，不阻断主流程
                                 _prompt = 0
                             _completion = _est_client(reply_text)
+                            _estimated = True
+                        elif reply_text:
+                            # 适配器无精确估值器时的保守兜底：按字符数/4 估，绝不记 0。
+                            _prompt = _prompt or 0
+                            _completion = max(1, (len(reply_text) + 3) // 4)
                             _estimated = True
                         else:
                             _prompt = _prompt or 0

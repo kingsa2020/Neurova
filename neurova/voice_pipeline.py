@@ -258,7 +258,15 @@ class UnifiedVoicePipeline:
 
                 elapsed_ms = int((datetime.now(timezone.utc) - start_time).total_seconds() * 1000)
                 result.tts_duration_ms = elapsed_ms
-                result.tts_engine = getattr(self._tts_manager, "_active_engine_name", "unknown")
+                _getName = getattr(self._tts_manager, "get_engine_name", None)
+                if callable(_getName):
+                    result.tts_engine = str(_getName() or "unknown")
+                else:
+                    result.tts_engine = str(
+                        getattr(self._tts_manager, "_engine_name", None)
+                        or getattr(self._tts_manager, "_active_engine_name", None)
+                        or "unknown"
+                    )
                 result.tts_voice = voice or "default"
             else:
                 result.error = "TTSManager 不可用"
@@ -274,6 +282,9 @@ class UnifiedVoicePipeline:
             "voice": result.tts_voice,
             "duration_ms": result.tts_duration_ms,
             "audio_size_bytes": len(result.audio_data) if result.audio_data else 0,
+            "text_length": len(text or ""),
+            "success": result.error is None and bool(result.audio_data),
+            "error": result.error,
         }
 
         if self._voice_context_module and context_pool:
