@@ -56,7 +56,7 @@ def mgr():
 
 @pytest.fixture
 def client(mgr):
-    return TestClient(create_app(manager=mgr))
+    return TestClient(create_app(manager=mgr, allowUnauthenticated=True))
 
 
 class TestGuestServer:
@@ -104,7 +104,7 @@ class TestGuestUiaActions:
                 calls["snapshot"] = (window_title, max_nodes, max_depth, surface_hwnd)
                 return {"success": True, "nodes": [{"index": 1}]}
 
-        c = TestClient(create_app(manager=FakeManager(), uia_manager=FakeUia()))
+        c = TestClient(create_app(manager=FakeManager(), uia_manager=FakeUia(), allowUnauthenticated=True))
         out = c.post("/action", json={"kind": "dom_snapshot", "params": {"window_title": "记事本"}}).json()
         assert out["success"] is True
         assert calls["snapshot"] == ("记事本", None, None, None)
@@ -119,7 +119,7 @@ class TestGuestUiaActions:
                           generation=None, surface_hwnd=None):
                 return {"success": True, "written": value, "surface": surface_hwnd}
 
-        c = TestClient(create_app(manager=FakeManager(), uia_manager=FakeUia()))
+        c = TestClient(create_app(manager=FakeManager(), uia_manager=FakeUia(), allowUnauthenticated=True))
         assert c.post("/action", json={"kind": "click_element", "params": {"index": 3}}).json()["clicked"] == 3
         assert c.post("/action", json={"kind": "set_value", "params": {"value": "hi", "index": 2}}).json()["written"] == "hi"
         # 卡 B：surface_hwnd 透传（来宾侧同一寻址契约）
@@ -134,7 +134,7 @@ class TestGuestUiaActions:
                 return {"success": True, "matched": True, "kind": kind,
                         "pid": pid, "timeout": timeout_ms}
 
-        c = TestClient(create_app(manager=FakeManager(), uia_manager=FakeUia()))
+        c = TestClient(create_app(manager=FakeManager(), uia_manager=FakeUia(), allowUnauthenticated=True))
         out = c.post("/action", json={
             "kind": "wait_surface",
             "params": {"kind": "menu", "pid": 42, "timeout_ms": 1000},

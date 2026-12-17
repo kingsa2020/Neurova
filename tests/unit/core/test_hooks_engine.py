@@ -73,12 +73,38 @@ class TestHookEngine:
         out = HookEngine().run("PreToolUse", {"tool_name": "t"})
         assert out[0]["blocked"] is False
 
-    def test_hook_failure_fail_open(self, tmp_path):
+    def test_hook_failure_fail_closed_for_pretooluse(self, tmp_path):
+        """PreToolUse 安全钩子故障必须拦截（审计 C2 / NEW-CORE-1）。"""
         _write_config(tmp_path, {"PreToolUse": [{"command": "definitely-not-a-command-xyz"}]})
         out = HookEngine().run("PreToolUse", {"tool_name": "t"})
-        # fail-open：hook 挂了不拦截（error 或非零退出码均可，绝不 blocked）
-        assert out[0]["blocked"] is False
+        assert out[0]["blocked"] is True
+        assert out[0].get("reason") in ("hook_error", "hook_exit_nonzero")
         assert out[0].get("error") or out[0].get("exit_code") not in (0, None)
+
+    def test_hook_failure_can_opt_out_per_hook(self, tmp_path):
+        _write_config(tmp_path, {"PreToolUse": [
+            {"command": "definitely-not-a-command-xyz", "onError": "allow"}]})
+        out = HookEngine().run("PreToolUse", {"tool_name": "t"})
+        assert out[0]["blocked"] is False
+
+    def test_hook_timeout_fail_closed(self, tmp_path):
+        cmd = _py("import time; time.sleep(5)")
+        _write_config(tmp_path, {"PreToolUse": [{"command": cmd, "timeout": 1}]})
+        out = HookEngine().run("PreToolUse", {"tool_name": "t"})
+        assert out[0]["blocked"] is True
+        assert out[0]["reason"] == "timeout"
+
+    def test_hook_non_json_output_fail_closed(self, tmp_path):
+        cmd = _py("print('not-json')")
+        _write_config(tmp_path, {"PreToolUse": [{"command": cmd}]})
+        out = HookEngine().run("PreToolUse", {"tool_name": "t"})
+        assert out[0]["blocked"] is True
+        assert out[0]["reason"] == "invalid_json"
+
+    def test_post_tool_use_failure_stays_non_blocking(self, tmp_path):
+        _write_config(tmp_path, {"PostToolUse": [{"command": "definitely-not-a-command-xyz"}]})
+        out = HookEngine().run("PostToolUse", {"tool_name": "t"})
+        assert out[0]["blocked"] is False
 
     def test_env_kill_switch(self, tmp_path, monkeypatch):
         cmd = _py("import sys,json;print(json.dumps({'decision':'block','reason':'x'}))")

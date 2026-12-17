@@ -106,7 +106,7 @@ class TestGuestAgent:
             def list_windows(self, limit=50):
                 return {"success": True, "count": 0, "windows": []}
 
-        app = create_app(manager=object(), uia_manager=StubUia(), token=None)
+        app = create_app(manager=object(), uia_manager=StubUia(), token=None, allowUnauthenticated=True)
         client = TestClient(app)
         r = client.post("/action", json={"kind": "list_windows", "params": {}})
         assert r.status_code == 200

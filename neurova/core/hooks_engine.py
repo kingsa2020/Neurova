@@ -9,6 +9,10 @@
 - 决策语义：PreToolUse {"decision":"block","reason"} → 拦截；PostToolUse/
   Stop 的 {"additionalContext"} 回灌；其余仅副作用
 - 开关：NEUROVA_HOOKS=0 全局关闭；配置文件缺失/损坏 = 无 hooks（fail-open）
+- 失败语义：PreToolUse / UserPromptSubmit / PermissionRequest 默认 fail-closed
+  （超时、执行异常、非零退出、非 JSON 输出一律 blocked=True）；hook 条目可显式
+  声明 `"onError": "allow"` 退回 fail-open。PostToolUse/Stop 等只读/回灌事件
+  失败不阻断（blocked=False）。
 """
 from __future__ import annotations
 
@@ -39,6 +43,9 @@ _DEFAULT_HOOKS_FILE = dataPath("hooks.json")
 _DEFAULT_TIMEOUT = 60
 _MAX_TIMEOUT = 600
 _MAX_CONTEXT_CHARS = 4000
+
+#: 失败必须拦截的事件（安全决策面）；其余事件失败只记录不阻断。
+_FAIL_CLOSED_EVENTS = frozenset({"PreToolUse", "UserPromptSubmit", "PermissionRequest"})
 
 
 class HookOutcome(Dict[str, Any]):
@@ -129,6 +136,20 @@ class HookEngine:
                 outcomes.append(outcome)
         return outcomes
 
+    @staticmethod
+    def _failureOutcome(hook: Dict[str, Any], event: str, reason: str,
+                        error: str = "", exit_code: Optional[int] = None) -> HookOutcome:
+        """hook 故障结果：安全决策面默认拦截；条目显式 onError=allow 才失败开放。"""
+        opt_out = str(hook.get("onError") or hook.get("on_error") or "").strip().lower()
+        failClosed = event in _FAIL_CLOSED_EVENTS and opt_out not in ("allow", "open", "continue")
+        return HookOutcome(
+            hook=str(hook.get("command", "")),
+            blocked=failClosed,
+            reason=reason,
+            error=error or reason,
+            exit_code=exit_code,
+        )
+
     def _run_one(self, hook: Dict[str, Any], event: str, payload: Dict[str, Any]) -> Optional[HookOutcome]:
         try:
             timeout = min(max(int(hook.get("timeout", _DEFAULT_TIMEOUT)), 1), _MAX_TIMEOUT)
@@ -146,22 +167,38 @@ class HookEngine:
             )
         except subprocess.TimeoutExpired:
             logger.warning("hook 超时(%ss): event=%s cmd=%s", hook.get("timeout"), event, hook.get("command"))
-            return HookOutcome(hook=hook.get("command", ""), blocked=False, reason="timeout", error="timeout")
+            return self._failureOutcome(hook, event, "timeout", "timeout")
         except Exception as e:  # noqa: BLE001
-            logger.warning("hook 执行失败(忽略): %s", e)
-            return HookOutcome(hook=str(hook.get("command", "")), blocked=False, error=str(e))
+            logger.warning("hook 执行失败: %s", e)
+            return self._failureOutcome(hook, event, "hook_error", str(e))
+
+        if proc.returncode != 0:
+            logger.warning(
+                "hook 非零退出(%s): event=%s cmd=%s stderr=%s",
+                proc.returncode, event, hook.get("command"), (proc.stderr or "")[:500],
+            )
+            return self._failureOutcome(
+                hook, event, "hook_exit_nonzero",
+                (proc.stderr or "").strip()[:500], exit_code=proc.returncode,
+            )
 
         decision = {}
-        try:
-            parsed = json.loads(proc.stdout or "{}")
+        raw_stdout = (proc.stdout or "").strip()
+        if raw_stdout:
+            try:
+                parsed = json.loads(raw_stdout)
+            except json.JSONDecodeError as exc:
+                logger.warning("hook 输出非 JSON，按故障处理: event=%s cmd=%s", event, hook.get("command"))
+                return self._failureOutcome(
+                    hook, event, "invalid_json", f"{type(exc).__name__}: {exc}",
+                    exit_code=proc.returncode,
+                )
             if isinstance(parsed, dict):
                 decision = parsed
-        except json.JSONDecodeError:
-            pass
 
         blocked = bool(
             decision.get("decision") == "block"
-            and event in ("PreToolUse", "UserPromptSubmit", "PermissionRequest")
+            and event in _FAIL_CLOSED_EVENTS
         )
         additional = str(decision.get("additionalContext", "") or "")[:_MAX_CONTEXT_CHARS]
         return HookOutcome(

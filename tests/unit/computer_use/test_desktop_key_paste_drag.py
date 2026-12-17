@@ -223,7 +223,7 @@ class TestRemoteAndGuest:
 
         from neurova.guest_agent.server import create_app
 
-        app = create_app(manager=RecordingManager(), uia_manager=object(), token=None)
+        app = create_app(manager=RecordingManager(), uia_manager=object(), token=None, allowUnauthenticated=True)
         client = TestClient(app)
         for kind, params in (
             ("key", {"key": "enter"}),

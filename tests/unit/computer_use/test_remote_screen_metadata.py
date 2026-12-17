@@ -57,7 +57,7 @@ class TestRemoteScreenMetadata:
             def screen_metadata(self):
                 return META
 
-        app = create_app(manager=StubMgr(), uia_manager=object(), token=None)
+        app = create_app(manager=StubMgr(), uia_manager=object(), token=None, allowUnauthenticated=True)
         r = TestClient(app).post("/action", json={"kind": "screen_metadata", "params": {}})
         assert r.status_code == 200
         body = r.json()

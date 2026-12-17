@@ -15,6 +15,7 @@ actions.py / desktop_uia.py 动作实现经 HTTP 暴露，端口默认 8765。�
 from __future__ import annotations
 
 import base64
+import hmac
 from typing import Any, Dict, Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException
@@ -32,26 +33,43 @@ class ActionRequest(BaseModel):
     params: Dict[str, Any] = {}
 
 
-def _make_auth(token: Optional[str]):
+def _make_auth(token: Optional[str], allowUnauthenticated: bool = False):
     async def _require_token(authorization: Optional[str] = Header(default=None)):
         if not token:
-            return  # 未配置 token（仅本地测试/受信内网）
-        if not authorization or not authorization.replace("Bearer ", "") == token:
+            if allowUnauthenticated:
+                return  # 仅显式测试/受信内网注入允许绕过
+            raise HTTPException(status_code=401, detail="guest agent token 未配置")
+        provided = str(authorization or "")
+        if not provided.lower().startswith("bearer "):
+            raise HTTPException(status_code=401, detail="guest agent token 校验失败")
+        provided = provided[7:]
+        if not provided or not hmac.compare_digest(provided, token):
             raise HTTPException(status_code=401, detail="guest agent token 校验失败")
     return _require_token
 
 
-def create_app(manager: Any = None, uia_manager: Any = None, token: Optional[str] = None) -> FastAPI:
+def create_app(manager: Any = None, uia_manager: Any = None, token: Optional[str] = None,
+               allowUnauthenticated: bool = False) -> FastAPI:
     """构建 guest agent ASGI 应用。manager/uia_manager 注入便于测试
-    （默认真机 ComputerUseManager / DesktopUIAManager）。"""
+    （默认真机 ComputerUseManager / DesktopUIAManager）。
+
+    安全契约（审计 C2）：未配置 token 时拒绝构建（fail-closed）；仅
+    `allowUnauthenticated=True` 的显式测试/受信内网注入允许绕过。token 比较走
+    `hmac.compare_digest`（常量时间）。
+    """
     # Proactor accept 守护：同 neurova/api/app.py::create_app 的装配理由
     # （WinError 64/995 瞬时失败重挂监听，防一次客户端 RST 拆掉监听）。幂等。
     from neurova.core.proactor_accept_guard import installProactorAcceptGuard
 
     installProactorAcceptGuard()
 
+    if not token and not allowUnauthenticated:
+        raise RuntimeError(
+            "guest agent 未配置 --token：拒绝启动（审计 C2 fail-closed）；"
+            "测试/受信内网请显式传 allowUnauthenticated=True"
+        )
     app = FastAPI(title="neurova-guest-agent")
-    auth = _make_auth(token)
+    auth = _make_auth(token, allowUnauthenticated=allowUnauthenticated)
 
     def _mgr():
         if manager is not None:
