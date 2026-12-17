@@ -138,6 +138,29 @@ class GenerationTaskLedger:
             entry = self._tasks.get(task_id)
             return TaskRecord(**entry) if entry else None
 
+    def ownerForLocalFilename(self, name: str) -> str:
+        """按产物文件名反查任务属主（/files/{name} 鉴权用）。
+
+        B11：锁内直接扫描原始 `_tasks`，不构造 TaskRecord、不 list 排序。
+        多个同名记录沿用既有 `list()` 顺序语义（submitted_at 降序、同值保持
+        插入序）取首个匹配项的 owner_user_id；无匹配返回空串。
+        """
+        baseName = str(name or "")
+        if not baseName:
+            return ""
+        with self._lock:
+            bestOwner = ""
+            bestSubmittedAt: Optional[float] = None
+            for entry in self._tasks.values():
+                localPath = entry.get("local_path")
+                if not localPath or Path(str(localPath)).name != baseName:
+                    continue
+                submittedAt = entry.get("submitted_at", 0)
+                if bestSubmittedAt is None or submittedAt > bestSubmittedAt:
+                    bestSubmittedAt = submittedAt
+                    bestOwner = str(entry.get("owner_user_id") or "")
+            return bestOwner
+
     def list(self, status: Optional[str] = None) -> List[TaskRecord]:
         with self._lock:
             entries = list(self._tasks.values())

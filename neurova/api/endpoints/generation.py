@@ -944,11 +944,7 @@ async def serve_generation_file(
     path = (root / name).resolve()
     if not str(path).startswith(str(root)) or not path.is_file():
         raise HTTPException(status_code=404, detail="文件不存在")
-    owner = ""
-    for t in get_generation_task_ledger().list():
-        if t.local_path and Path(t.local_path).name == name:
-            owner = str(t.owner_user_id or "")
-            break
+    owner = get_generation_task_ledger().ownerForLocalFilename(name)
     uid = str(current_user.get("user_id") or "")
     if owner and owner != uid and current_user.get("role") != "admin":
         raise HTTPException(status_code=403, detail="无权访问该产物")
