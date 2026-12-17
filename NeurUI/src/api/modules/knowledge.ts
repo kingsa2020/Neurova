@@ -588,6 +588,41 @@ export function runEntityResolution(agentId: string) {
   )
 }
 
+// ---------------------------------------------------------------------------
+// OC-2 事实侧低置信身份人工评审队列
+// ---------------------------------------------------------------------------
+
+export interface IdentityReviewItem {
+  review_id: string
+  left_subject_key: string
+  right_subject_key: string
+  left_label: string
+  right_label: string
+  similarity: number
+  origin: string
+  status: string
+  decision: string
+  decided_by: string
+  decided_at?: string | null
+  reason: string
+  created_at: string
+}
+
+export function listIdentityReviews(status: 'pending' | 'resolved' = 'pending', limit = 50) {
+  return api.get<ApiResponse<{ items: IdentityReviewItem[]; total: number }>>(
+    `${BASE}/identity-reviews`, { params: { status, limit } },
+  )
+}
+
+export function resolveIdentityReview(
+  reviewId: string,
+  body: { decision: 'merged' | 'kept'; reason?: string },
+) {
+  return api.post<{ code: number; message: string; data: IdentityReviewItem }>(
+    `${BASE}/identity-reviews/${encodeURIComponent(reviewId)}/resolve`, body,
+  )
+}
+
 
 // ---------------------------------------------------------------------------
 // P1#12：飞书同步 / 块编辑 / 切分预览

@@ -536,6 +536,52 @@
       </a-list>
     </GlassPanel>
 
+    <!-- OC-2 事实侧低置信身份待审队列（admin） -->
+    <GlassPanel v-if="isAdmin" class="kb-identity-reviews" data-testid="identity-review-panel">
+      <div class="kb-review-header">
+        <h3 class="kb-review-title">{{ t('knowledge.identityReviewQueue') }}</h3>
+        <a-button size="small" :loading="identityReviewLoading" data-testid="identity-review-refresh" @click="fetchIdentityReviews">
+          {{ t('knowledge.identityReviewRefresh') }}
+        </a-button>
+      </div>
+      <a-empty v-if="!identityReviews.length" :description="t('knowledge.identityReviewEmpty')" />
+      <a-list v-else :data-source="identityReviews" row-key="review_id">
+        <template #renderItem="{ item }">
+          <a-list-item :data-testid="`identity-review-${item.review_id}`">
+            <a-list-item-meta
+              :title="`${item.left_label} ↔ ${item.right_label}`"
+              :description="t('knowledge.identityReviewSimilarity', { score: (item.similarity * 100).toFixed(0) })"
+            />
+            <template #actions>
+              <a-input
+                v-model:value="identityReviewReasons[item.review_id]"
+                size="small"
+                :placeholder="t('knowledge.identityReviewReasonPh')"
+                :data-testid="`identity-reason-${item.review_id}`"
+              />
+              <a-button
+                size="small"
+                :loading="identityReviewBusy === `${item.review_id}:kept`"
+                :data-testid="`identity-kept-${item.review_id}`"
+                @click="handleResolveIdentityReview(item, 'kept')"
+              >
+                {{ t('knowledge.resolutionKept') }}
+              </a-button>
+              <a-button
+                type="primary"
+                size="small"
+                :loading="identityReviewBusy === `${item.review_id}:merged`"
+                :data-testid="`identity-merged-${item.review_id}`"
+                @click="handleResolveIdentityReview(item, 'merged')"
+              >
+                {{ t('knowledge.resolutionMerged') }}
+              </a-button>
+            </template>
+          </a-list-item>
+        </template>
+      </a-list>
+    </GlassPanel>
+
     <!-- Create / Edit Modal -->
     <a-modal
       v-model:open="modalVisible"
@@ -1049,8 +1095,10 @@ import {
   listResolutionReviews,
   resolveResolutionReview,
   runEntityResolution,
+  listIdentityReviews,
+  resolveIdentityReview,
 } from '@/api/modules/knowledge'
-import type { KbConfig, KbCollection, KnowledgeNode, KnowledgeScope, KnowledgeConflict, ConflictTimeContext, DeletedKnowledge, GraphResolutionReview, KnowledgeChunkRow, IngressTask, IngressSpan } from '@/api/modules/knowledge'
+import type { KbConfig, KbCollection, KnowledgeNode, KnowledgeScope, KnowledgeConflict, ConflictTimeContext, DeletedKnowledge, GraphResolutionReview, IdentityReviewItem, KnowledgeChunkRow, IngressTask, IngressSpan } from '@/api/modules/knowledge'
 import { listKnowledgeCategories } from '@/api/modules/knowledge'
 import {
   listMcpSources,
@@ -1143,6 +1191,10 @@ const conflicts = ref<KnowledgeConflict[]>([])
 const tombstones = ref<DeletedKnowledge[]>([])
 const resolutionReviews = ref<GraphResolutionReview[]>([])
 const resolutionRunning = ref(false)
+const identityReviews = ref<IdentityReviewItem[]>([])
+const identityReviewReasons = reactive<Record<string, string>>({})
+const identityReviewLoading = ref(false)
+const identityReviewBusy = ref('')
 // U3：blocking 预读数（候选对/全对比）＋术语级 conflict_policy 声明缓存
 const blockingStats = ref<{ full_scan: number; blocking: number; reduction_pct: number } | null>(null)
 const conflictPolicies = ref<Record<string, string>>({})
@@ -2279,6 +2331,41 @@ async function handleResolveReview(item: GraphResolutionReview, decision: 'merge
   }
 }
 
+async function fetchIdentityReviews() {
+  if (!isAdmin.value) return
+  identityReviewLoading.value = true
+  try {
+    const res: any = await listIdentityReviews('pending')
+    identityReviews.value = res?.data?.items ?? []
+  } catch {
+    identityReviews.value = []
+  } finally {
+    identityReviewLoading.value = false
+  }
+}
+
+async function handleResolveIdentityReview(
+  item: IdentityReviewItem,
+  decision: 'merged' | 'kept',
+) {
+  const reason = (identityReviewReasons[item.review_id] || '').trim()
+  if (decision === 'merged' && !reason) {
+    message.warning(t('knowledge.identityReviewReasonRequired'))
+    return
+  }
+  identityReviewBusy.value = `${item.review_id}:${decision}`
+  try {
+    await resolveIdentityReview(item.review_id, { decision, reason })
+    message.success(t('knowledge.resolutionResolved'))
+    delete identityReviewReasons[item.review_id]
+    await fetchIdentityReviews()
+  } catch (err: any) {
+    message.error(extractApiDetail(err) || t('knowledge.identityReviewError'))
+  } finally {
+    identityReviewBusy.value = ''
+  }
+}
+
 function editItem(item: KnowledgeItem) {
   editingItem.value = item
   form.value = {
@@ -2575,6 +2662,7 @@ onMounted(() => {
   fetchConflicts()
   fetchTombstones()
   fetchResolutionReviews()
+  fetchIdentityReviews()
   loadCopyRequests()
 })
 
@@ -2582,6 +2670,7 @@ onMounted(() => {
 watch(agentId, () => {
   if (!isAdmin.value) return
   fetchResolutionReviews()
+  fetchIdentityReviews()
 })
 </script>
 

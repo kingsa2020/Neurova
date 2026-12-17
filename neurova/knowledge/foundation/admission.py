@@ -962,7 +962,20 @@ class KnowledgeAdmissionGate:
                                       excludeKeyed=True),
             aliases=request.aliases,
         )
-        subjectKey = outcome.subjectKey or self._store.upsertSubject(
+        if outcome.subjectKey:
+            return (outcome.subjectKey, outcome.needsHumanReview, ["identity_resolution"])
+        if outcome.needsHumanReview and outcome.nearest:
+            with self._store.batchScope():
+                subjectKey = self._store.upsertSubject(
+                    request.agentId, request.subjectLabel, aliases=request.aliases,
+                    typeTermId=typeTermId, tenantId=request.tenantId,
+                )
+                self._store.enqueueIdentityReview(
+                    request.agentId, subjectKey, str(outcome.nearest[0]),
+                    float(outcome.nearest[1]), tenantId=request.tenantId,
+                    origin="admission")
+            return (subjectKey, True, ["identity_resolution"])
+        subjectKey = self._store.upsertSubject(
             request.agentId, request.subjectLabel, aliases=request.aliases,
             typeTermId=typeTermId, tenantId=request.tenantId,
         )

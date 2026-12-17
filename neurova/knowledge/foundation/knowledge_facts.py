@@ -499,6 +499,33 @@ CREATE INDEX IF NOT EXISTS idx_subject_source_ids_subject
     ON knowledge_subject_source_ids(tenant_id, agent_id, subject_key);
 """
 
+#: v67（OC-2）：事实侧低置信身份人工评审队列——left=新建主体、right=最近既有主体；
+#: pending 对唯一；kept 的 pair 不再重提；merged 走 subject 合并原语。
+_SCHEMA_V67_IDENTITY_REVIEWS = """
+CREATE TABLE IF NOT EXISTS knowledge_identity_reviews (
+    review_id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    left_subject_key TEXT NOT NULL,
+    right_subject_key TEXT NOT NULL,
+    similarity REAL NOT NULL,
+    origin TEXT NOT NULL DEFAULT 'admission',
+    origin_ref TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending',
+    decision TEXT NOT NULL DEFAULT '',
+    decided_by TEXT NOT NULL DEFAULT '',
+    decided_at TEXT,
+    reason TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_identity_review_pending_pair
+    ON knowledge_identity_reviews(tenant_id, agent_id, left_subject_key, right_subject_key)
+    WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS idx_identity_review_tenant_status
+    ON knowledge_identity_reviews(tenant_id, agent_id, status, created_at);
+"""
+
 
 
 
@@ -1069,6 +1096,171 @@ class KnowledgeFactStore(UsageLedgerMixin):
                 merged.append(alias)
         return merged
 
+    # ── 事实侧身份评审队列（OC-2） ─────────────────────────────
+
+    @staticmethod
+    def _hydrateIdentityReview(row: Any) -> Dict[str, Any]:
+        d = dict(row)
+        d["left_label"] = d.get("left_label") or d.get("left_subject_key") or ""
+        d["right_label"] = d.get("right_label") or d.get("right_subject_key") or ""
+        return d
+
+    def _identityReviewRowLocked(self, reviewId: str, tenant: str) -> Optional[Dict[str, Any]]:
+        tc, tp = tenant_sql_where(tenant, alias="r")
+        row = self._conn.execute(
+            "SELECT r.*, ls.canonical_label AS left_label, rs.canonical_label AS right_label"
+            " FROM knowledge_identity_reviews r"
+            " LEFT JOIN knowledge_subjects ls ON ls.subject_key = r.left_subject_key"
+            "  AND ls.tenant_id = r.tenant_id AND ls.agent_id = r.agent_id"
+            " LEFT JOIN knowledge_subjects rs ON rs.subject_key = r.right_subject_key"
+            "  AND rs.tenant_id = r.tenant_id AND rs.agent_id = r.agent_id"
+            " WHERE r.review_id = ? AND %s" % tc,
+            (str(reviewId), *tp),
+        ).fetchone()
+        return self._hydrateIdentityReview(row) if row is not None else None
+
+    def enqueueIdentityReview(self, agentId: str, leftSubjectKey: str,
+                              rightSubjectKey: str, similarity: float,
+                              tenantId: str = "default",
+                              origin: str = "admission",
+                              originRef: str = "") -> Optional[str]:
+        """登记低置信身份待审项（pending 对唯一；kept 的 pair 不再重提）。"""
+        tenant = str(tenantId or "default")
+        left = str(leftSubjectKey or "").strip()
+        right = str(rightSubjectKey or "").strip()
+        if not left or not right:
+            raise ValueError("评审主体不能为空")
+        if left == right:
+            raise ValueError("评审主体不能相同")
+        try:
+            sim = float(similarity)
+        except (TypeError, ValueError):
+            raise ValueError("similarity 必须是数值")
+        with self._lock, self._conn:
+            rows = self._conn.execute(
+                "SELECT subject_key, status, merged_into FROM knowledge_subjects"
+                " WHERE tenant_id = ? AND agent_id = ? AND subject_key IN (?, ?)",
+                (tenant, agentId, left, right),
+            ).fetchall()
+            if len(rows) != 2:
+                raise ValueError("评审主体不存在或不属于该租户/agent")
+            for row in rows:
+                if str(row["status"] or "") == "merged" or row["merged_into"]:
+                    raise ValueError("评审主体已合并: %s" % row["subject_key"])
+            existing = self._conn.execute(
+                "SELECT review_id, status, decision FROM knowledge_identity_reviews"
+                " WHERE tenant_id = ? AND agent_id = ? AND"
+                " ((left_subject_key = ? AND right_subject_key = ?)"
+                "  OR (left_subject_key = ? AND right_subject_key = ?))"
+                " ORDER BY created_at DESC LIMIT 1",
+                (tenant, agentId, left, right, right, left),
+            ).fetchone()
+            if existing is not None:
+                if str(existing["status"]) == "pending":
+                    return str(existing["review_id"])
+                if str(existing["decision"] or "") == "kept":
+                    return None
+                return None
+            reviewId = "idr_%s" % uuid.uuid4().hex[:12]
+            stamp = _now()
+            try:
+                self._conn.execute(
+                    "INSERT INTO knowledge_identity_reviews"
+                    " (review_id, tenant_id, agent_id, left_subject_key, right_subject_key,"
+                    "  similarity, origin, origin_ref, status, created_at, updated_at)"
+                    " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                    (reviewId, tenant, agentId, left, right, sim,
+                     str(origin or "admission"), str(originRef or ""),
+                     "pending", stamp, stamp),
+                )
+            except sqlite3.IntegrityError:
+                return None
+            return reviewId
+
+    def listIdentityReviews(self, status: str = "pending", agentId: str = "",
+                            tenantId: str = "default",
+                            limit: int = 50) -> List[Dict[str, Any]]:
+        if status not in ("pending", "resolved"):
+            raise ValueError("未知 status %r（有效值: pending / resolved）" % status)
+        tenant = str(tenantId or "default")
+        try:
+            cap = max(1, min(int(limit), 200))
+        except (TypeError, ValueError):
+            cap = 50
+        tc, tp = tenant_sql_where(tenant, alias="r")
+        sql = (
+            "SELECT r.*, ls.canonical_label AS left_label, rs.canonical_label AS right_label"
+            " FROM knowledge_identity_reviews r"
+            " LEFT JOIN knowledge_subjects ls ON ls.subject_key = r.left_subject_key"
+            "  AND ls.tenant_id = r.tenant_id AND ls.agent_id = r.agent_id"
+            " LEFT JOIN knowledge_subjects rs ON rs.subject_key = r.right_subject_key"
+            "  AND rs.tenant_id = r.tenant_id AND rs.agent_id = r.agent_id"
+            " WHERE %s AND r.status = ?" % tc
+        )
+        params: List[Any] = [*tp, status]
+        if str(agentId or "").strip():
+            sql += " AND r.agent_id = ?"
+            params.append(str(agentId).strip())
+        sql += " ORDER BY r.created_at DESC, r.review_id DESC LIMIT ?"
+        params.append(cap)
+        with self._lock:
+            rows = self._conn.execute(sql, tuple(params)).fetchall()
+        return [self._hydrateIdentityReview(row) for row in rows]
+
+    def resolveIdentityReview(self, reviewId: str, decision: str, *,
+                              decidedBy: str = "", reason: str = "",
+                              tenantId: str = "default",
+                              agentId: str = "") -> Dict[str, Any]:
+        """管理员裁决：merged 把新建主体(left)并入既有主体(right)；kept 关闭。"""
+        if decision not in ("merged", "kept"):
+            raise ValueError(
+                "未知 decision: %r（有效值: merged / kept）" % decision)
+        if decision == "merged" and not str(reason or "").strip():
+            raise ValueError("合并主体必须填写理由")
+        tenant = str(tenantId or "default")
+        with self._lock, self._conn:
+            tc, tp = tenant_sql_where(tenant, alias="r")
+            sql = ("SELECT r.* FROM knowledge_identity_reviews r"
+                   " WHERE r.review_id = ? AND %s AND r.status = 'pending'" % tc)
+            params: List[Any] = [str(reviewId or ""), *tp]
+            if str(agentId or "").strip():
+                sql += " AND r.agent_id = ?"
+                params.append(str(agentId).strip())
+            row = self._conn.execute(sql, tuple(params)).fetchone()
+            if row is None:
+                raise LookupError("评审项不存在或已处理: %s" % reviewId)
+            if decision == "merged":
+                left = str(row["left_subject_key"])
+                right = str(row["right_subject_key"])
+                subjects = self._conn.execute(
+                    "SELECT subject_key, status, merged_into FROM knowledge_subjects"
+                    " WHERE tenant_id = ? AND agent_id = ? AND subject_key IN (?, ?)",
+                    (row["tenant_id"], row["agent_id"], left, right),
+                ).fetchall()
+                if len(subjects) != 2:
+                    raise ValueError("评审主体不存在，无法合并")
+                for subject in subjects:
+                    if str(subject["status"] or "") == "merged" or subject["merged_into"]:
+                        raise ValueError("评审主体已合并，无法重复合并: %s"
+                                         % subject["subject_key"])
+                self._mergeSubjectsLocked(
+                    left, right, str(reason or ("human review %s" % reviewId)))
+            stamp = _now()
+            cursor = self._conn.execute(
+                "UPDATE knowledge_identity_reviews"
+                " SET status = 'resolved', decision = ?, decided_by = ?, decided_at = ?,"
+                " reason = ?, updated_at = ?"
+                " WHERE review_id = ? AND tenant_id = ? AND status = 'pending'",
+                (decision, str(decidedBy or ""), stamp, str(reason or ""),
+                 stamp, str(reviewId), row["tenant_id"]),
+            )
+            if cursor.rowcount == 0:
+                raise LookupError("评审项不存在或已处理: %s" % reviewId)
+            updated = self._identityReviewRowLocked(str(reviewId), row["tenant_id"])
+            if updated is None:
+                raise LookupError("评审项读回失败: %s" % reviewId)
+            return updated
+
     def subjectKeyByExternalKey(
         self, agentId: str, externalKey: str, tenantId: str = "default"
     ) -> Optional[str]:
@@ -1124,31 +1316,34 @@ class KnowledgeFactStore(UsageLedgerMixin):
             current = row["merged_into"]
         raise RuntimeError("主体合并链超 %d 跳，疑似成环: %s" % (maxHops, subjectKey))
 
-    def mergeSubjects(self, oldKey: str, newKey: str, reason: str = "") -> None:
+    def _mergeSubjectsLocked(self, oldKey: str, newKey: str, reason: str = "") -> None:
         if oldKey == newKey:
             raise ValueError("不能把主体并入自身")
+        oldRow = self._conn.execute(
+            "SELECT tenant_id FROM knowledge_subjects WHERE subject_key = ?", (oldKey,)
+        ).fetchone()
+        if oldRow is None:
+            raise LookupError("源主体不存在: %s" % oldKey)
+        newRow = self._conn.execute(
+            "SELECT tenant_id FROM knowledge_subjects WHERE subject_key = ?", (newKey,)
+        ).fetchone()
+        if newRow is None:
+            raise LookupError("目标主体不存在: %s" % newKey)
+        if resolve_tenant(dict(oldRow)) != resolve_tenant(dict(newRow)):
+            raise ValueError("不能跨租户合并主体")
+        self._conn.execute(
+            "UPDATE knowledge_subjects SET merged_into = ?, status = 'merged', updated_at = ?"
+            " WHERE subject_key = ?",
+            (newKey, _now(), oldKey),
+        )
+        self._conn.execute(
+            "UPDATE knowledge_facts SET subject_key = ? WHERE subject_key = ?",
+            (newKey, oldKey),
+        )
+
+    def mergeSubjects(self, oldKey: str, newKey: str, reason: str = "") -> None:
         with self._lock, self._conn:
-            oldRow = self._conn.execute(
-                "SELECT tenant_id FROM knowledge_subjects WHERE subject_key = ?", (oldKey,)
-            ).fetchone()
-            if oldRow is None:
-                raise LookupError("源主体不存在: %s" % oldKey)
-            newRow = self._conn.execute(
-                "SELECT tenant_id FROM knowledge_subjects WHERE subject_key = ?", (newKey,)
-            ).fetchone()
-            if newRow is None:
-                raise LookupError("目标主体不存在: %s" % newKey)
-            if resolve_tenant(dict(oldRow)) != resolve_tenant(dict(newRow)):
-                raise ValueError("不能跨租户合并主体")
-            self._conn.execute(
-                "UPDATE knowledge_subjects SET merged_into = ?, status = 'merged', updated_at = ?"
-                " WHERE subject_key = ?",
-                (newKey, _now(), oldKey),
-            )
-            self._conn.execute(
-                "UPDATE knowledge_facts SET subject_key = ? WHERE subject_key = ?",
-                (newKey, oldKey),
-            )
+            self._mergeSubjectsLocked(oldKey, newKey, reason)
         logger.info("主体合并 %s → %s（%s）", oldKey, newKey, reason)
 
     def subjectFor(self, subjectKey: str) -> Optional[Dict[str, Any]]:

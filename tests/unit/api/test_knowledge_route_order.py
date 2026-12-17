@@ -257,7 +257,9 @@ _KB_ROUTES = [
     ('/outcome/review-candidates', 'GET'),
     ('/outcome/source-calibration', 'GET'),
     ('/outcome/source-trust', 'GET'),
-    # 2026-12-17 OC-1 随批补登记：主体多源身份坐标三路由 + AK 查询面两路由补登记
+    # 2026-12-17 OC-1/OC-2 随批补登记：主体多源身份坐标三路由 + 身份评审两路由
+    ('/identity-reviews', 'GET'),
+    ('/identity-reviews/{review_id}/resolve', 'POST'),
     ('/ontology/query/relaxed', 'POST'),
     ('/ontology/terms/{term_id}/derived', 'GET'),
     ('/subjects/{subject_key}/source-ids', 'GET'),

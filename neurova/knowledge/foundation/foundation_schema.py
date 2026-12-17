@@ -74,7 +74,8 @@ from ..ontology.term_registry import (
     _SCHEMA_V12,
 )
 from .knowledge_facts import (
-    _SCHEMA_V36, _SCHEMA_V66_SUBJECT_SOURCE_IDS, backupBeforeV64, migrateV64StatePlan)
+    _SCHEMA_V36, _SCHEMA_V66_SUBJECT_SOURCE_IDS, _SCHEMA_V67_IDENTITY_REVIEWS,
+    backupBeforeV64, migrateV64StatePlan)
 from .narratives import NARRATIVE_DOMAIN, _SCHEMA_V4, _SCHEMA_V6, _SCHEMA_V7
 
 def _migrateV61SubjectExternalKey(conn) -> None:
@@ -287,6 +288,8 @@ _STEPS: List[tuple] = [
     #      (tenant, agent, source_scope, source_id) 定位规范 subject_key；
     #      external_key 列保持规范键，存量语义零变化。
     (66, _SCHEMA_V66_SUBJECT_SOURCE_IDS),
+    # v67：事实侧低置信身份人工评审队列（OC-2）——knowledge_identity_reviews。
+    (67, _SCHEMA_V67_IDENTITY_REVIEWS),
 ]
 
 _registered = False

@@ -83,6 +83,13 @@ class SubjectSourceIdsRequest(BaseModel):
     items: List[SubjectSourceIdItem] = Field(..., min_length=1, max_length=200)
 
 
+class IdentityReviewResolveRequest(BaseModel):
+    """事实侧身份评审裁决（OC-2）：merged 需理由，kept 关闭不重提。"""
+
+    decision: Literal["merged", "kept"]
+    reason: str = Field(default="", max_length=500)
+
+
 def _subjectForTenant(subject_key: str, current_user: Dict[str, Any]):
     """主体读面租户门：跨租户与不存在统一 404（不泄露存在性）。"""
     from neurova.knowledge.foundation import get_knowledge_fact_store
@@ -155,6 +162,54 @@ async def remove_subject_source_id(
     return {"code": 0, "message": "ok", "data": {
         "subject_key": subject_key, "source_scope": source_scope,
         "source_id": source_id, "removed": True}}
+
+
+@router.get("/identity-reviews")
+async def list_identity_reviews(
+    status: str = Query(default="pending"),
+    agent_id: Optional[str] = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+    current_user: Dict[str, Any] = Depends(get_current_user_or_service),
+):
+    """事实侧低置信身份待审队列（OC-2，管理员，租户隔离）。"""
+    if str(current_user.get("role") or "") != "admin":
+        raise HTTPException(status_code=403, detail="身份评审队列仅管理员可查看")
+    from neurova.knowledge.foundation import get_knowledge_fact_store
+
+    store = get_knowledge_fact_store()
+    try:
+        items = store.listIdentityReviews(
+            status=status, agentId=str(agent_id or ""),
+            tenantId=str(current_user.get("tenant_id") or "default"),
+            limit=limit)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"code": 0, "message": "ok", "data": {
+        "items": items, "total": len(items)}}
+
+
+@router.post("/identity-reviews/{review_id}/resolve")
+async def resolve_identity_review(
+    body: IdentityReviewResolveRequest,
+    review_id: str = Path(...),
+    current_user: Dict[str, Any] = Depends(get_current_user_or_service),
+):
+    """裁决低置信身份评审项（OC-2，管理员）：merged 走主体合并原语并留痕。"""
+    if str(current_user.get("role") or "") != "admin":
+        raise HTTPException(status_code=403, detail="身份评审队列仅管理员可操作")
+    from neurova.knowledge.foundation import get_knowledge_fact_store
+
+    store = get_knowledge_fact_store()
+    operator = str(current_user.get("user_id") or current_user.get("username") or "")
+    try:
+        result = store.resolveIdentityReview(
+            review_id, body.decision, decidedBy=operator, reason=body.reason,
+            tenantId=str(current_user.get("tenant_id") or "default"))
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"code": 0, "message": "resolved (%s)" % body.decision, "data": result}
 
 
 def _factStoreForTenant(fact_id: str, current_user: Dict[str, Any]):

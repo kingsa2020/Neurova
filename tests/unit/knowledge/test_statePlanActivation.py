@@ -68,7 +68,7 @@ def _fact(store, *, subject="甲", predicate="located_in", obj="上海",
 
 
 def test_v64MigrationAddsPlanColumnsAndIndexes(store):
-    assert store._conn.execute("PRAGMA user_version").fetchone()[0] == 66
+    assert store._conn.execute("PRAGMA user_version").fetchone()[0] == 67
     cols = {r[1] for r in store._conn.execute("PRAGMA table_info(knowledge_facts)")}
     assert {"state_plan_status", "state_plan_reason",
             "state_plan_activated_at"} <= cols
@@ -150,7 +150,7 @@ def test_storeBacksUpBeforeV64Migration(tmp_path):
 
     store = KnowledgeFactStore(str(db))
     try:
-        assert store._conn.execute("PRAGMA user_version").fetchone()[0] == 66
+        assert store._conn.execute("PRAGMA user_version").fetchone()[0] == 67
     finally:
         store.close()
     backups = list(Path(tmp_path).glob("knowledge_facts.pre_v64.*.db"))
