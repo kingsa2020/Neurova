@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import functools
 import os
 from pathlib import Path
 from typing import List, Optional
@@ -48,8 +49,8 @@ def _isUnder(path: str, protected: str) -> bool:
     return normPath.startswith(prefix)
 
 
-def protectedDataPaths() -> List[str]:
-    """当前数据根与 hooks 配置的受保护路径清单（调用时解析，支持 env 注入）。"""
+@functools.lru_cache(maxsize=32)
+def _protectedDataPathsCached(dataRootEnv: str, hooksEnv: str) -> tuple:
     paths: List[str] = []
     try:
         root = get_data_root()
@@ -65,14 +66,24 @@ def protectedDataPaths() -> List[str]:
         ])
     except Exception as exc:  # noqa: BLE001 - 数据根不可解析时按无额外保护根处理
         logger.debug("数据根保护路径解析失败（按无额外保护根处理）: %s", exc)
-    hooksConfig = str(os.environ.get("NEUROVA_HOOKS_CONFIG") or "").strip()
-    if hooksConfig:
+    if hooksEnv:
         try:
-            expanded = Path(hooksConfig).expanduser()
+            expanded = Path(hooksEnv).expanduser()
             paths.extend([str(expanded), str(expanded.resolve())])
         except Exception:  # noqa: BLE001
-            paths.append(hooksConfig)
-    return list(dict.fromkeys(paths))
+            paths.append(hooksEnv)
+    return tuple(dict.fromkeys(paths))
+
+
+def protectedDataPaths() -> List[str]:
+    """当前数据根与 hooks 配置的受保护路径清单（按 env 键缓存，调用期失效）。
+
+    路径扫描一次会反复调用本函数；每次重新 resolve/拼装是纯重复开销。
+    缓存键取 env 原文，NEUROVA_DATA_DIR / NEUROVA_HOOKS_CONFIG 变化自然换键。
+    """
+    dataRootEnv = str(os.environ.get("NEUROVA_DATA_DIR") or "")
+    hooksEnv = str(os.environ.get("NEUROVA_HOOKS_CONFIG") or "").strip()
+    return list(_protectedDataPathsCached(dataRootEnv, hooksEnv))
 
 
 def protectedDataPathReason(path: str) -> Optional[str]:
