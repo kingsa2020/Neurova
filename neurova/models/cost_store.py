@@ -17,6 +17,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import threading
+import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -86,7 +87,39 @@ class LlmCostStore:
             or str(defaultDbPath())
         )
         self._lock = threading.RLock()
+        self._writeFailures = 0
+        self._readFailures = 0
+        self._lastFailureLogAt = 0.0
+        self._lastError = ""
         self._init_db()
+
+    def _recordFailure(self, kind: str, exc: Exception, op: str = "") -> None:
+        now = time.monotonic()
+        with self._lock:
+            if kind == "write":
+                self._writeFailures += 1
+                failureCount = self._writeFailures
+            else:
+                self._readFailures += 1
+                failureCount = self._readFailures
+            self._lastError = str(exc)[:300]
+            shouldWarn = self._lastFailureLogAt == 0.0 or now - self._lastFailureLogAt >= 60.0
+            if shouldWarn:
+                self._lastFailureLogAt = now
+        if shouldWarn:
+            logger.warning(
+                "llm_cost %s失败（累计 %d 次，op=%s，db=%s）: %s",
+                "写入" if kind == "write" else "读取",
+                failureCount, op or "-", self._db_path, exc,
+            )
+
+    def stats(self) -> Dict[str, Any]:
+        with self._lock:
+            return {
+                "writeFailures": self._writeFailures,
+                "readFailures": self._readFailures,
+                "lastError": self._lastError,
+            }
 
     # ── install/uninstall（默认关门面） ──────────────────────────────────
 
@@ -177,7 +210,7 @@ class LlmCostStore:
                 )
             return True
         except Exception as e:  # noqa: BLE001 - 落盘失败降级
-            logger.debug("llm_cost 落盘失败: %s", e)
+            self._recordFailure("write", e, "record_call")
             return False
 
     # ── 小时聚合（rollup） ───────────────────────────────────────────────
@@ -224,7 +257,7 @@ class LlmCostStore:
                 )
                 return cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
         except Exception as e:  # noqa: BLE001 - 聚合失败降级
-            logger.debug("llm_cost rollup 失败: %s", e)
+            self._recordFailure("write", e, "rollup_hour")
             return 0
 
     # ── 查询（看板/报表） ────────────────────────────────────────────────
@@ -243,8 +276,8 @@ class LlmCostStore:
                     (since_iso,),
                 ).fetchall()
             return [dict(r) for r in rows]
-        except Exception:
-            logger.debug("成本 rollup 区间查询失败（返回空）", exc_info=True)
+        except Exception as e:
+            self._recordFailure("read", e, "query_rollup_since")
             return []
 
     def query_hourly_trend(self, hours: int = 24) -> List[Dict[str, Any]]:
@@ -267,8 +300,8 @@ class LlmCostStore:
                     (since,),
                 ).fetchall()
             return [dict(r) for r in rows]
-        except Exception:
-            logger.debug("成本小时趋势查询失败（返回空）", exc_info=True)
+        except Exception as e:
+            self._recordFailure("read", e, "query_hourly_trend")
             return []
 
     def query_daily_cost(self, days: int = 30) -> List[Dict[str, Any]]:
@@ -291,8 +324,8 @@ class LlmCostStore:
                     (since,),
                 ).fetchall()
             return [dict(r) for r in rows]
-        except Exception:
-            logger.debug("成本日汇总查询失败（返回空）", exc_info=True)
+        except Exception as e:
+            self._recordFailure("read", e, "query_daily_cost")
             return []
 
     def current_hour_summary(self) -> Dict[str, Any]:
@@ -313,8 +346,8 @@ class LlmCostStore:
                     (start,),
                 ).fetchone()
             return dict(row) if row else {}
-        except Exception:
-            logger.debug("当前小时成本概览查询失败（返回空）", exc_info=True)
+        except Exception as e:
+            self._recordFailure("read", e, "current_hour_summary")
             return {}
 
     def get_agent_cost(
@@ -342,8 +375,8 @@ class LlmCostStore:
                 "summary": summary,
                 "total_cost": sum(float(s["total_cost"] or 0) for s in summary),
             }
-        except Exception:
-            logger.debug("agent 成本查询失败（返回空）", exc_info=True)
+        except Exception as e:
+            self._recordFailure("read", e, "get_agent_cost")
             return {"agent_id": agent_id, "summary": [], "total_cost": 0.0}
 
 

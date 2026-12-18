@@ -18,12 +18,16 @@ from __future__ import annotations
 import os
 import sqlite3
 import threading
+import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from typing import Any, Dict, List, Optional
 from neurova.core.data_root import get_data_root
 from neurova.core.db_migration import migrate as apply_migrations, register_migration
+from neurova.core.logger import get_logger
+
+logger = get_logger(__name__)
 
 def defaultDbPath() -> Path:
     """默认库落点：数据根下的绝对路径（原值 `Path("data")` 随 CWD 漂移）。"""
@@ -68,6 +72,38 @@ class AigcUsageHistory:
         self._db_path = Path(db_path or env_path or defaultDbPath())
         self._lock = threading.RLock()
         self._conn: Optional[sqlite3.Connection] = None
+        self._writeFailures = 0
+        self._readFailures = 0
+        self._lastFailureLogAt = 0.0
+        self._lastError = ""
+
+    def _recordFailure(self, kind: str, exc: Exception) -> None:
+        now = time.monotonic()
+        with self._lock:
+            if kind == "write":
+                self._writeFailures += 1
+                failureCount = self._writeFailures
+            else:
+                self._readFailures += 1
+                failureCount = self._readFailures
+            self._lastError = str(exc)[:300]
+            shouldWarn = self._lastFailureLogAt == 0.0 or now - self._lastFailureLogAt >= 60.0
+            if shouldWarn:
+                self._lastFailureLogAt = now
+        if shouldWarn:
+            logger.warning(
+                "aigc_usage %s失败（累计 %d 次，db=%s）: %s",
+                "写入" if kind == "write" else "读取",
+                failureCount, self._db_path, exc,
+            )
+
+    def stats(self) -> Dict[str, Any]:
+        with self._lock:
+            return {
+                "writeFailures": self._writeFailures,
+                "readFailures": self._readFailures,
+                "lastError": self._lastError,
+            }
 
     def _connect(self) -> sqlite3.Connection:
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -91,7 +127,7 @@ class AigcUsageHistory:
     def record(self, *, kind: str, user_id: str = "", provider: str = "",
                model: str = "", protocol: str = "", status: str = "success",
                items: int = 1, duration_ms: float = 0.0) -> None:
-        """入账一次生成（写失败只 debug 级静默，不影响主流程）。"""
+        """入账一次生成（写失败 fail-soft 但计数+节流告警，不影响主流程）。"""
         try:
             now = datetime.now()
             with self._lock:
@@ -104,8 +140,8 @@ class AigcUsageHistory:
                      user_id or "anonymous", kind, provider or "", model or "",
                      protocol or "", status or "success", max(0, int(items)),
                      max(0, int(duration_ms))))
-        except Exception:  # noqa: BLE001 — 统计写入永不阻断生成主流程
-            pass
+        except Exception as e:  # noqa: BLE001 — 统计写入永不阻断生成主流程
+            self._recordFailure("write", e)
 
     def summary(self, user_id: Optional[str] = None, days: int = 30) -> Dict[str, Any]:
         """近 N 天聚合：按天/按类型/总计（failed 单列）。"""
@@ -132,7 +168,8 @@ class AigcUsageHistory:
                 "totals": [dict(r) for r in total],
                 "days": days,
             }
-        except Exception:  # noqa: BLE001 — 读失败回空账（诚实空）
+        except Exception as e:  # noqa: BLE001 — 读失败回空账（诚实空）
+            self._recordFailure("read", e)
             return {"daily": [], "totals": [], "days": days}
 
     def close(self) -> None:

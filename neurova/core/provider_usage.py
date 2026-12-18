@@ -22,6 +22,7 @@ import os
 import sqlite3
 from contextlib import contextmanager
 import threading
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -67,7 +68,40 @@ class ProviderUsageCollector:
         # provider_id -> fetch 协程/普通函数（返回 Dict 快照）
         self._fetchers: Dict[str, Callable[[], Dict[str, Any]]] = {}
         self._errors: List[Dict[str, Any]] = []
+        self._writeFailures = 0
+        self._readFailures = 0
+        self._lastFailureLogAt = 0.0
+        self._lastError = ""
         self._init_db()
+
+    def _recordFailure(self, kind: str, exc: Exception) -> None:
+        now = time.monotonic()
+        with self._lock:
+            if kind == "write":
+                self._writeFailures += 1
+                failureCount = self._writeFailures
+            else:
+                self._readFailures += 1
+                failureCount = self._readFailures
+            self._lastError = str(exc)[:300]
+            shouldWarn = self._lastFailureLogAt == 0.0 or now - self._lastFailureLogAt >= 60.0
+            if shouldWarn:
+                self._lastFailureLogAt = now
+        if shouldWarn:
+            logger.warning(
+                "provider_usage %s失败（累计 %d 次，db=%s）: %s",
+                "写入" if kind == "write" else "读取",
+                failureCount, self._db_path, exc,
+            )
+
+    def stats(self) -> Dict[str, Any]:
+        with self._lock:
+            return {
+                "writeFailures": self._writeFailures,
+                "readFailures": self._readFailures,
+                "lastError": self._lastError,
+                "fetchErrors": len(self._errors),
+            }
 
     # ── install/uninstall（默认关门面） ──────────────────────────────────
 
@@ -175,7 +209,8 @@ class ProviderUsageCollector:
                         ),
                     )
         except Exception as e:
-            logger.debug("provider_usage 落盘失败: %s", e)
+            self._recordFailure("write", e)
+            raise
 
     def get_collected_usage(self, provider_id: Optional[str] = None) -> List[Dict[str, Any]]:
         """读取采集快照（最新在前）。异常回退空列表（诚实统计）。"""
@@ -200,7 +235,8 @@ class ProviderUsageCollector:
                 }
                 for r in rows
             ]
-        except Exception:
+        except Exception as e:
+            self._recordFailure("read", e)
             return []
 
 
