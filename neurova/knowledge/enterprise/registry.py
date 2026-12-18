@@ -557,21 +557,24 @@ class EnterpriseIngestor:
         with self._store._lock, self._store._conn:
             tenantClause, tenantParams = tenant_sql_where(str(tenantId or "default"))
             existing = self._store._conn.execute(
-                "SELECT created_at, share_tenants_json FROM enterprise_source_configs"
-                " WHERE %s AND source_id = ?" % tenantClause,
+                "SELECT created_at, share_tenants_json, cursor, sync_interval_seconds"
+                " FROM enterprise_source_configs WHERE %s AND source_id = ?" % tenantClause,
                 (*tenantParams, str(sourceId or ""))).fetchone()
             self._store._conn.execute(
                 "INSERT OR REPLACE INTO enterprise_source_configs (source_id, tenant_id,"
                 " descriptor_json, cursor, enabled, created_at, updated_at,"
-                " share_tenants_json)"
-                " VALUES (?,?,?,?,?,?,?,?)",
+                " share_tenants_json, sync_interval_seconds)"
+                " VALUES (?,?,?,?,?,?,?,?,?)",
                 (str(sourceId or ""), str(tenantId or "default"),
                  json.dumps(descriptor, ensure_ascii=False, sort_keys=True),
-                 "", 1 if enabled else 0,
+                 # INSERT OR REPLACE 会清未声明列：增量游标与定时同步间隔是运行时状态，
+                 # 保存描述符/启用态不得顺手重置（否则游标归零全量重拉、interval job 消失）。
+                 (existing["cursor"] if existing else "") or "",
+                 1 if enabled else 0,
                  existing["created_at"] if existing else stamp, stamp,
-                 # INSERT OR REPLACE 会把未声明列清成默认值——共享策略是治理配置，
-                 # 保存描述符不得顺手清掉它（显式带旧值回填）。
-                 (existing["share_tenants_json"] if existing else "[]") or "[]"),
+                 # 共享策略是治理配置，同样显式回填旧值。
+                 (existing["share_tenants_json"] if existing else "[]") or "[]",
+                 int((existing["sync_interval_seconds"] if existing else 0) or 0)),
             )
         # D2 运行时跟随：按落库后的 enabled/间隔现值即时注册/摘除单源 job
         # （INSERT OR REPLACE 会把未声明列清零，故以现值而非入参为准）。
