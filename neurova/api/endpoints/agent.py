@@ -562,6 +562,7 @@ async def create_agent(
         tts_fields = _tts_fields_from_body_config(body.config)
         temperature = _temperature_from_body_config(body.config)
         max_tokens = _max_tokens_from_body_config(body.config)
+        provider = body.provider or (body.config.get("provider", "") if body.config else "")
         config = AgentConfig(
             name=body.name,
             agent_id=agent_id,
@@ -576,7 +577,7 @@ async def create_agent(
             personality=body.personality or "",
             constitution=body.constitution or "",
             llm_model=body.model or "gpt-4",
-            llm_provider=body.provider or body.config.get("provider", "") if body.config else "",
+            llm_provider=provider,
             description=body.description or "",
             enable_tts=tts_fields.get("enable_tts", False),
             tts_voice=tts_fields.get("tts_voice", "zh-CN-XiaoxiaoNeural"),
@@ -604,7 +605,7 @@ async def create_agent(
                 agent_id=agent_id,
                 name=body.name,
                 description=body.description or "",
-                config={"model": body.model or "", "provider": body.provider or "",
+                config={"model": body.model or "", "provider": provider,
                         "group_id": getattr(config, "group_id", None) or "",
                         "personality": body.personality or "",
                         "constitution": body.constitution or ""},
@@ -635,6 +636,8 @@ async def create_agent(
             logger.warning("AgentConfigManager.get_agent 失败: %s", e)
         return AgentInfo(**info)
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Create agent error: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to create agent: {str(e)}")
@@ -745,7 +748,11 @@ async def update_agent(
             from neurova.agent_core import AgentLLMClient
             from neurova.llm.multi_model_client import scope_for_owner
 
-            new_model = body.model or getattr(agent.config.llm_config, "model", "auto") if hasattr(agent.config, "llm_config") else "auto"
+            new_model = (
+                body.model
+                or getattr(getattr(agent.config, "llm_config", None), "model", "auto")
+                or "auto"
+            )
             new_provider = body.provider or getattr(agent.config, "llm_provider", "") or ""
             agent.llm_client = AgentLLMClient(
                 model=new_model,
