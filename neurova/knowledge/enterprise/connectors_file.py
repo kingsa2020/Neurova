@@ -126,13 +126,19 @@ class FileRowAdapter:
             with self._open() as handle:
                 reader = csv.reader(handle, delimiter="\t" if self._format == "tsv" else ",")
                 header = [c.strip() for c in next(reader, [])]
-                for index, record in enumerate(reader):
-                    if index < offset:
+                effectiveIndex = 0
+                for record in reader:
+                    # 空行与 _countRows 同口径跳过：不计入 offset、不产出空 dict
+                    if not record:
+                        continue
+                    if effectiveIndex < offset:
+                        effectiveIndex += 1
                         continue
                     if len(rows) >= limit:
                         break
                     rows.append({header[i]: (record[i] if i < len(record) else "")
                                  for i in range(len(header))})
+                    effectiveIndex += 1
             return rows, header
         if self._format == "jsonl":
             with self._open() as handle:
