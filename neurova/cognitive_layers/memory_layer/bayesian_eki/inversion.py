@@ -6,9 +6,20 @@ from typing import Optional
 
 import numpy as np
 
-from .gp_surrogate import _jitteredCholesky
-
 __all__ = ["ekiUpdate"]
+
+
+def _jitteredCholesky(mat: np.ndarray, tries: int = 6) -> np.ndarray:
+    """带抖动的 Cholesky，应对半正定/病态协方差。"""
+    mat = 0.5 * (mat + mat.T)
+    scale = float(np.trace(mat)) / mat.shape[0]
+    jitter = max(scale, 1.0) * 1e-12
+    for _ in range(tries):
+        try:
+            return np.linalg.cholesky(mat + jitter * np.eye(mat.shape[0]))
+        except np.linalg.LinAlgError:
+            jitter *= 100.0
+    raise np.linalg.LinAlgError("Cholesky failed even with jitter")
 
 
 def ekiUpdate(theta: np.ndarray, g: np.ndarray, yObs: np.ndarray,

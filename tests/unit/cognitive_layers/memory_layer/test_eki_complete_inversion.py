@@ -1,7 +1,7 @@
-"""EKI 在线更新与高斯过程代理验收测试。
+"""EKI 单步更新验收测试。
 
-覆盖 GaussianProcessSurrogate、ekiUpdate，以及 EKIModule/EKICognitiveOptimizer
-到真实单步更新和代理模型的接线。完整批量求解器没有生产消费者，已退役。
+覆盖 ekiUpdate 与 EKIModule 活链接线；无生产消费者的完整求解器、认知优化器与
+高斯过程代理已按 R8 退役（见 test_dead_api_retirement / F-09 守卫）。
 """
 from __future__ import annotations
 
@@ -9,75 +9,12 @@ import os
 import sys
 
 import numpy as np
-import pytest
 
 # 确保能导入 neurova
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "..", "..")))
 
-from neurova.cognitive_layers.memory_layer.bayesian_eki import (
-    GaussianProcessSurrogate,
-    ekiUpdate,
-)
-from neurova.cognitive_layers.memory_layer.bayesian_eki.cognitive_optimizer import (
-    EKICognitiveOptimizer,
-)
+from neurova.cognitive_layers.memory_layer.bayesian_eki import ekiUpdate
 from neurova.cognitive_layers.memory_layer.modules.eki_module import EKIModule
-
-
-# ────── 高斯过程代理 ──────
-
-
-class TestGaussianProcessSurrogate:
-    def test_gp_recovers_smooth_function(self):
-        rng = np.random.default_rng(3)
-        xTrain = np.linspace(0.0, 1.0, 12)[:, None]
-        yTrain = np.sin(2.0 * np.pi * xTrain[:, 0]) + 0.01 * rng.standard_normal(12)
-        gp = GaussianProcessSurrogate(kernel="matern52", seed=0)
-        gp.fit(xTrain, yTrain)
-
-        xTest = np.linspace(0.0, 1.0, 25)[:, None]
-        mu, var = gp.predict(xTest, returnVar=True)
-        truth = np.sin(2.0 * np.pi * xTest[:, 0])
-        assert mu.shape == (25, 1)
-        assert float(np.max(np.abs(mu[:, 0] - truth))) < 0.2
-        # 训练点附近不确定度应低于远离数据的外推点
-        _, varNear = gp.predict(np.array([[0.5]]), returnVar=True)
-        _, varFar = gp.predict(np.array([[3.0]]), returnVar=True)
-        assert float(varNear[0, 0]) < float(varFar[0, 0])
-
-    def test_gp_posterior_sampling_shape_and_center(self):
-        xTrain = np.linspace(0.0, 1.0, 10)[:, None]
-        yTrain = np.cos(3.0 * xTrain[:, 0])
-        gp = GaussianProcessSurrogate(kernel="rbf", seed=1)
-        gp.fit(xTrain, yTrain)
-        xTest = np.linspace(0.0, 1.0, 6)[:, None]
-        samples = gp.samplePosterior(xTest, nSamples=200, rng=np.random.default_rng(5))
-        assert samples.shape == (200, 6, 1)
-        mu = gp.predict(xTest)
-        sampleMean = samples.mean(axis=0)[:, 0]
-        assert float(np.max(np.abs(sampleMean - mu[:, 0]))) < 0.2
-
-    def test_gp_multioutput(self):
-        rng = np.random.default_rng(7)
-        xTrain = rng.uniform(-1.0, 1.0, size=(16, 2))
-        yTrain = np.stack(
-            [xTrain[:, 0] + 0.1 * rng.standard_normal(16),
-             xTrain[:, 1] ** 2 + 0.1 * rng.standard_normal(16)],
-            axis=1,
-        )
-        gp = GaussianProcessSurrogate(seed=2)
-        gp.fit(xTrain, yTrain)
-        mu, var = gp.predict(np.array([[0.2, 0.4]]), returnVar=True)
-        assert mu.shape == (1, 2)
-        assert var.shape == (1, 2)
-        assert bool(np.all(var > 0.0))
-
-    def test_gp_hyperparameters_fitted(self):
-        xTrain = np.linspace(0.0, 1.0, 8)[:, None]
-        gp = GaussianProcessSurrogate(seed=0)
-        gp.fit(xTrain, xTrain[:, 0] ** 2)
-        assert gp.logHp is not None
-        assert np.all(np.isfinite(gp.logHp))
 
 
 # ────── 单步 EKI 更新 ──────
@@ -153,38 +90,3 @@ class TestEkiModuleWiring:
         results = module.batch_update(updates=[("a", 0.8)])
         assert "a" in results
         assert 0.0 <= results["a"] <= 1.0
-
-
-# ────── EKICognitiveOptimizer 代理接线 ──────
-
-
-class TestCognitiveOptimizerSurrogateWiring:
-    def test_train_surrogate_builds_real_gp(self):
-        optimizer = EKICognitiveOptimizer(ensemble_size=8, learning_rate=0.1)
-        optimizer.train_surrogate([
-            ("alpha beta", 0.8),
-            ("alpha beta gamma delta", 0.9),
-            ("zzz qq", 0.1),
-            ("zzz", 0.05),
-        ])
-        assert isinstance(optimizer.surrogate, GaussianProcessSurrogate)
-        assert optimizer.surrogate.logHp is not None
-
-    def test_surrogate_predict_reads_trained_gp(self):
-        optimizer = EKICognitiveOptimizer(ensemble_size=8, learning_rate=0.1)
-        optimizer.train_surrogate([
-            ("important critical urgent", 0.9),
-            ("important critical urgent now", 0.9),
-            ("trivial tiny", 0.1),
-            ("trivial tiny small", 0.1),
-        ])
-        high = optimizer.surrogatePredict("important critical urgent")
-        low = optimizer.surrogatePredict("trivial tiny")
-        assert 0.0 <= high <= 1.0
-        assert 0.0 <= low <= 1.0
-        assert high > low
-
-    def test_train_surrogate_docstring_no_longer_marks_simplified(self):
-        docstring = EKICognitiveOptimizer.train_surrogate.__doc__ or ""
-        assert "简化" not in docstring
-        assert "高斯过程" in docstring
