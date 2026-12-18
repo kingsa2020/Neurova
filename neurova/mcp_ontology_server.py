@@ -23,6 +23,7 @@ from functools import wraps
 from typing import Any, Dict, List, Optional
 
 from mcp.server.mcpserver import Context, MCPServer
+from fastapi import HTTPException
 from starlette.applications import Starlette
 from starlette.responses import JSONResponse
 from starlette.routing import Route
@@ -96,8 +97,12 @@ def _identityFromJwt(token: str) -> Optional[Dict[str, Any]]:
     try:
         creds = HTTPAuthorizationCredentials(scheme="Bearer", credentials=token)
         return _identityFromCredentialsOr401(creds)
-    except Exception:  # noqa: BLE001 - JWT 无效即 401，不降级
-        return None
+    except HTTPException as exc:
+        # F-49：仅 401（无效/过期 JWT）折成 None 交入口回 401；黑名单库故障等
+        # 其他 HTTPException（如 503）原样上抛，由 asgi_entry 输出真实状态码。
+        if exc.status_code == 401:
+            return None
+        raise
 
 
 async def _resolveIdentity(scope: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -1040,7 +1045,13 @@ def build_ontology_mcp_asgi():
     async def asgi_entry(scope, receive, send):
         if scope["type"] != "http":
             return await sub_app(scope, receive, send)
-        user = await _resolveIdentity(scope)
+        try:
+            user = await _resolveIdentity(scope)
+        except HTTPException as exc:
+            # F-49：服务不可用（如黑名单库故障 503）如实回真实状态码，不折成 401
+            resp = JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+            await resp(scope, receive, send)
+            return
         if user is None:
             resp = JSONResponse({"detail": "MCP 端点需要服务令牌、API key 或 JWT"},
                                 status_code=401)

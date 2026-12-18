@@ -20,6 +20,7 @@ JSON-RPC 分派链（四方法 if/elif、自造信封、`include_router` 登记�
 from __future__ import annotations
 
 import json
+import threading
 from typing import Any
 
 from fastapi import HTTPException
@@ -47,36 +48,39 @@ _SERVER_VERSION = "1.0.0"
 _ALLOWED_METHODS = ("POST", "DELETE")
 
 
-def _get_mcp_server():
-    """MCP server 核心单例（测试可 patch）"""
-    from neurova.tool_layers.mcp_server import NeurovaMCPServer
-
-    global _MCP_SERVER
-    if "_MCP_SERVER" not in globals() or _MCP_SERVER is None:
-        try:
-            from neurova.api.endpoints.neurflow_api import _get_storage
-
-            storage = _get_storage()
-        except Exception:  # noqa: BLE001 — storage 不可用时不暴露工作流面
-            storage = None
-        # 惰性 provider（首次 MCP 调用时 agent 可能尚未就绪，每次现取 default agent；
-        # 导出默认关，无 agent 时清单既不含 computer_* 也不含 skill:*）
-        def _agent_provider():
-            try:
-                from neurova.api.endpoints import defaultAgentId, get_agent_instance
-
-                return get_agent_instance(defaultAgentId())
-            except Exception:  # noqa: BLE001
-                return None
-
-        # 技能面不再注入第二份注册表：清单源与执行源都是上面那个 provider 现取的 agent
-        # 自带的那一份（`agent._skill_registry`），构造期再给一份全局单例就是那次双源的入口
-        # （台账 §6-352 的乙，判据见 tests/unit/workflow/test_mcp_server_face.py）。
-        _MCP_SERVER = NeurovaMCPServer(storage=storage, agent_provider=_agent_provider)
-    return _MCP_SERVER
-
-
 _MCP_SERVER = None
+_MCP_SERVER_LOCK = threading.RLock()
+
+
+def _get_mcp_server():
+    """MCP server 核心单例（F-49：DCL + RLock，测试可 patch）。"""
+    global _MCP_SERVER
+    if _MCP_SERVER is None:
+        with _MCP_SERVER_LOCK:
+            if _MCP_SERVER is None:
+                from neurova.tool_layers.mcp_server import NeurovaMCPServer
+
+                try:
+                    from neurova.api.endpoints.neurflow_api import _get_storage
+
+                    storage = _get_storage()
+                except Exception:  # noqa: BLE001 — storage 不可用时不暴露工作流面
+                    storage = None
+                # 惰性 provider（首次 MCP 调用时 agent 可能尚未就绪，每次现取 default agent；
+                # 导出默认关，无 agent 时清单既不含 computer_* 也不含 skill:*）
+                def _agent_provider():
+                    try:
+                        from neurova.api.endpoints import defaultAgentId, get_agent_instance
+
+                        return get_agent_instance(defaultAgentId())
+                    except Exception:  # noqa: BLE001
+                        return None
+
+                # 技能面不再注入第二份注册表：清单源与执行源都是上面那个 provider 现取的 agent
+                # 自带的那一份（`agent._skill_registry`），构造期再给一份全局单例就是那次双源的入口
+                # （台账 §6-352 的乙，判据见 tests/unit/workflow/test_mcp_server_face.py）。
+                _MCP_SERVER = NeurovaMCPServer(storage=storage, agent_provider=_agent_provider)
+    return _MCP_SERVER
 
 
 def _listToolsHandler(caller):
