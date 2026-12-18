@@ -70,7 +70,7 @@ _APP_PROBE = (
     "\n"
     "from starlette.routing import Mount"
     "\n"
-    "app = create_app(enable_memory=False, enable_channels=False)"
+    "app = create_app()"
     "\n"
     "paths = set(app.openapi()['paths'])"
     "\n"

@@ -29,7 +29,7 @@ def client(isolated_repo):
     from neurova.api import auth as auth_mod
     from neurova.api import deps as deps_mod
 
-    app = create_app(enable_memory=False, enable_channels=False)
+    app = create_app()
     user = {"user_id": "test_user", "username": "test_user", "role": "admin"}
     app.dependency_overrides[deps_mod.get_current_user] = lambda: user
     app.dependency_overrides[auth_mod.get_current_user] = lambda: user
@@ -69,7 +69,7 @@ class TestTimelineEndpoint:
 
     def test_timeline_unknown_session_no_leak(self, isolated_repo):
         """无登录态+未知会话：绝不 200 返回数据（401/403/404 皆可，按 app 鉴权形态）。"""
-        app = create_app(enable_memory=False, enable_channels=False)
+        app = create_app()
         client = TestClient(app)  # 无登录态
         resp = client.get("/api/v1/console/chat/sessions/x/timeline")
         assert resp.status_code in (401, 403, 404)

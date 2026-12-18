@@ -30,7 +30,9 @@ TARGET_ROOT = REPO_ROOT / 'neurova'
 # 已知存量（2026-10-10 逐处人工分辨后登记；按 `文件::函数` 记账，行号会漂不写行号）：
 # - `memory/emotion.py::get_emotion_summary`  —— 回 `message="获取成功(降级)"`：半诚实，
 #   用户本轮裁定"改 4 处"未含它（第 4 项"把降级也升成失败"要动前端 200→500，未选）；
-# - `neurflow_api.py::otel_status` —— 状态端点不 500 是注释明写的有意设计，且 data 里带 `error`；
+# - `neurflow_api.py::otel_status` —— **已修，不在本表**（2026-12-18，F-51 残余）：
+#   原注释称"状态端点不 500 是有意设计"，但把投影账目读取故障折成 `code=0` 成功壳，
+#   现改为 HTTP 500 + 点名原因，故障可见可归因；
 # - `auth.py::logout` —— **已修，不在本表**：原注释自辩"登出幂等所以出错也回成功"，
 #   而同函数内层 S-12 又 `raise HTTPException(500)` 并写着"不得谎报登出成功"。
 #   HTTPException 是 Exception 的子类 ⇒ 那记 500 被外层 catch-all 吞掉，意图从未生效。
@@ -41,7 +43,6 @@ TARGET_ROOT = REPO_ROOT / 'neurova'
 # 命中数不等于结论。
 KNOWN_BASELINE = {
     'neurova/api/endpoints/memory/emotion.py::get_emotion_summary',
-    'neurova/api/endpoints/neurflow_api.py::otel_status',
 }
 
 

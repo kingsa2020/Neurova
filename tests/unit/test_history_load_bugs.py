@@ -29,7 +29,7 @@ from fastapi.testclient import TestClient
 def app():
     """创建测试应用（关闭可选模块以加速）"""
     from neurova.api.app import create_app
-    return create_app(enable_memory=False, enable_channels=False)
+    return create_app()
 
 
 @pytest.fixture

@@ -16,7 +16,7 @@ from neurova.security import tool_offload_settings as tos
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("NEUROVA_TOOL_OFFLOAD_SETTINGS", str(tmp_path / "offload.json"))
     monkeypatch.delenv("NEUROVA_TOOL_OFFLOAD_THRESHOLD_KB", raising=False)
-    app = create_app(enable_memory=False, enable_channels=False)
+    app = create_app()
     return TestClient(app)
 
 

@@ -119,6 +119,12 @@ async def runConsoleChat(
     else:
         session_id = repo.create_session(agent_id=agent_id, user_id=user_id, title="新对话")
 
+    # F-51 残余：未落盘新会话的属主在请求边界同步入暂存——首个 SSE 帧发出时
+    # 台账/任务登记可能尚未落地，`/chat/stop|steer` 据此收口而非 fail-open。
+    from neurova.api.endpoints.console_chat_controls import rememberPendingSessionOwner
+
+    rememberPendingSessionOwner(session_id, user_id)
+
     await consoleModule._gc_replay_buffers()
 
     # 断线重连分支（补课 8）：带 replay_from 的请求不启动新 run——
@@ -406,7 +412,9 @@ async def runConsoleChat(
             # P0-2：注册到 per-session asyncio 任务表，/chat/stop 据此真取消
             from neurova.core.task_tracker import get_task_tracker
 
-            get_task_tracker().register_async_task(session_id, turnTask, kind="chat")
+            get_task_tracker().register_async_task(
+                session_id, turnTask, kind="chat", user_id=user_id
+            )
             # 台账终态单点收敛：完成回调（投递者早退也不丢终态）
             ledger.attach(turnTask)
             try:

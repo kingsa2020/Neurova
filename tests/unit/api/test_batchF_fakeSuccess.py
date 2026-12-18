@@ -35,7 +35,7 @@ def ns_client(monkeypatch):
     app = console_mod.build_test_app() if hasattr(console_mod, "build_test_app") else None
     from neurova.api.app import create_app
 
-    app = create_app(enable_memory=False, enable_channels=False)
+    app = create_app()
     app.dependency_overrides[deps_mod.get_current_user] = lambda: dict(USER)
     monkeypatch.setattr(console_mod, "get_agent_instance", lambda agent_id=None: _OkAgent())
     return TestClient(app)
@@ -113,7 +113,7 @@ def eki_env(monkeypatch):
     from neurova.api.app import create_app
     from tests.auth_headers import bearerHeaders
 
-    app = create_app(enable_memory=False, enable_channels=False)
+    app = create_app()
     return TestClient(app, headers=bearerHeaders("u1")), captured
 
 

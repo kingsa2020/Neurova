@@ -64,7 +64,7 @@ class FakeProviderManager:
 
 def _client(monkeypatch, manager):
     monkeypatch.setattr(modelMod, "_get_provider_manager", lambda current_user: manager)
-    app = create_app(enable_memory=False, enable_channels=False)
+    app = create_app()
     return TestClient(app)
 
 

@@ -94,7 +94,7 @@ class TestSteerEndpoint:
         from neurova.api.app import create_app
         from tests.route_table import registeredPaths
 
-        app = create_app(enable_memory=False, enable_channels=False)
+        app = create_app()
         paths = set(registeredPaths(app))
         assert "/api/v1/console/chat/steer" in paths, (
             f"steer 端点不在挂载表上（现算 {len(paths)} 条路径）——"

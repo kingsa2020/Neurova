@@ -76,7 +76,7 @@ def main() -> int:
     mobile_ep._pairing_codes[CODE] = {"status": "confirmed", "user_id": OWNER,
                                       "pairing_id": "pair-live-17"}
 
-    app = create_app(enable_memory=False, enable_channels=False)
+    app = create_app()
     with TestClient(app) as client:
         with client.websocket_connect(f"/api/v1/mobile/ws?code={CODE}") as ws:
             ws.send_json({"type": "chat:send", "content": "活体一枪",

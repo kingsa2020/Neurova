@@ -18,7 +18,7 @@ def client(tmp_path, monkeypatch):
     for key in ("NEUROVA_PROFILE_VARIANTS", "NEUROVA_LINEAGE_PARETO",
                 "NEUROVA_DIAGNOSIS_ROLLOUTS", "NEUROVA_EVOLUTION_REPAIR_ROUNDS"):
         monkeypatch.delenv(key, raising=False)
-    app = create_app(enable_memory=False, enable_channels=False)
+    app = create_app()
     return TestClient(app)
 
 

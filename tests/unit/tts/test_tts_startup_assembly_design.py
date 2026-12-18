@@ -43,7 +43,7 @@ def startedApp(monkeypatch):
     """默认（lazy_release=on）全量启动：断言 tts_manager 的设计态。"""
     monkeypatch.setenv("NEUROVA_ENV", "test")
     _patchFakeEngines(monkeypatch)
-    app = create_app(enable_memory=False, enable_channels=False)
+    app = create_app()
     with TestClient(app):
         yield app
 
@@ -83,7 +83,7 @@ class TestResidentModeInitializesAtStartup:
         monkeypatch.setenv("NEUROVA_ENV", "test")
         monkeypatch.setenv("NEUROVA_TTS_LAZY_RELEASE", "0")
         _patchFakeEngines(monkeypatch)
-        app = create_app(enable_memory=False, enable_channels=False)
+        app = create_app()
         with TestClient(app):
             state = get_app_state()
             manager = state["tts_manager"]

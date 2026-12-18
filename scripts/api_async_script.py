@@ -9,7 +9,7 @@ from httpx import AsyncClient, ASGITransport
 from neurova.api.app import create_app, _add_health_routes
 
 async def main():
-    app = create_app(enable_memory=False, enable_channels=False)
+    app = create_app()
     _add_health_routes(app)
 
     transport = ASGITransport(app=app)

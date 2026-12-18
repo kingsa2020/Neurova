@@ -244,7 +244,7 @@ class TestArtifactApi:
         monkeypatch.setenv("NEUROVA_EVOLUTION_SETTINGS", str(tmp_path / "settings.json"))
         from neurova.api.app import create_app
 
-        app = create_app(enable_memory=False, enable_channels=False)
+        app = create_app()
         override = {"user_id": "adm", "username": "adm", "role": "admin"}
         from neurova.api import auth as auth_mod
         from neurova.api.deps import get_current_user

@@ -188,6 +188,13 @@ def _isolate_api_app_state():
     _appModule._app_state = None
     _appModule._app_instance = None
     _endpointsModule._app_state = None
+    # F-51 残余：未落盘会话属主暂存是进程级表，固定 session_id 的相邻用例不得互相污染。
+    try:
+        from neurova.api.endpoints.console_chat_controls import resetPendingSessionOwners
+
+        resetPendingSessionOwners()
+    except Exception:  # pragma: no cover - 模块不可用时跳过
+        pass
 
 
 @pytest.fixture(autouse=True)

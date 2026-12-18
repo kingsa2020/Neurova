@@ -199,6 +199,58 @@ def _convert_market_skill_to_api(skill: MarketSkill, installed: bool = False) ->
     )
 
 
+def _accessibleAgentIds(current_user: Dict[str, Any]) -> Optional[List[str]]:
+    """当前用户可访问的 Agent ID 列表；admin 返回 None（表示全量不限）。
+
+    判据复用 `agent_access` 单源（admin 全量；非 admin 仅 owner 精确匹配；无主仅 admin），
+    枚举复用 `agent_workspaces.discover_agent_ids` 单源，不另造归属表。
+    """
+    role = str((current_user or {}).get("role") or "user")
+    if role == "admin":
+        return None
+    uid = str((current_user or {}).get("user_id") or "")
+    from neurova.api import agent_access
+    from neurova.core.agent_workspaces import discover_agent_ids
+
+    return [
+        aid
+        for aid in discover_agent_ids()
+        if agent_access.can_access_agent(uid, role, agent_access.agentOwnerById(aid))
+    ]
+
+
+def _marketInstalledSkillsForUser(current_user: Dict[str, Any]) -> List[Dict[str, str]]:
+    """当前用户可见的市场已安装技能（按可访问 Agent 过滤；admin 全量聚合）。
+
+    事实源是各 Agent 技能库（`library_service.agentLibrary` 单例）中
+    `manifest.source == "marketplace"` 的条目：市场缓存目录只是安装期来源，
+    不能代表「谁的 Agent 装了什么」。旧实现直接回全局 `importer.list_installed()`，
+    所有登录用户都能看到全服已安装技能 ID/版本（审计 F-51）。
+    """
+    accessible = _accessibleAgentIds(current_user)
+    if accessible is not None and not accessible:
+        return []
+    from neurova.core.agent_workspaces import discover_agent_ids
+    from neurova.skills.library_service import agentLibrary
+
+    agentIds = discover_agent_ids() if accessible is None else accessible
+    installed: Dict[str, str] = {}
+    for agentId in agentIds:
+        try:
+            library = agentLibrary(agentId)
+            for skillId, info in library.iter_skills():
+                manifest = info.get("manifest") or {}
+                if str(manifest.get("source") or "") != "marketplace":
+                    continue
+                if skillId not in installed:
+                    installed[skillId] = str(
+                        info.get("version") or manifest.get("version") or "1.0.0"
+                    )
+        except Exception as e:  # noqa: BLE001 — 单个 Agent 库读失败不拖垮整表
+            logger.warning("读取 Agent '%s' 技能库失败: %s", agentId, e)
+    return [{"skill_id": sid, "version": ver} for sid, ver in installed.items()]
+
+
 @router.get("/skills", response_model=None)
 async def get_marketplace_skills(
     request: Request,
@@ -230,8 +282,8 @@ async def get_marketplace_skills(
             source=source,
         )
 
-        # 获取已安装技能列表
-        installed_skills = importer.list_installed()
+        # 获取已安装技能列表（按当前用户可访问 Agent 收口，admin 全量）
+        installed_skills = _marketInstalledSkillsForUser(current_user)
         installed_ids = {item["skill_id"] for item in installed_skills}
 
         total = len(skills)
@@ -314,8 +366,8 @@ async def get_marketplace_skill(
         if not target_skill:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Skill '{skill_id}' not found")
 
-        # 检查是否已安装
-        installed_skills = importer.list_installed()
+        # 检查是否已安装（按当前用户可访问 Agent 收口）
+        installed_skills = _marketInstalledSkillsForUser(current_user)
         installed_ids = {item["skill_id"] for item in installed_skills}
         installed = target_skill.skill_id in installed_ids
 
@@ -568,17 +620,14 @@ async def get_installed_skills(
     limit: int = Query(default=20, ge=1, le=100, description="数量限制"),
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    """获取已安装技能 — 登录用户可读"""
+    """获取已安装技能 — 仅返回当前用户可访问 Agent 上的市场安装（admin 全量）"""
     try:
         if get_market_importer is None:
             logger.warning("Market importer service not available")
             return []
 
-        # 获取市场导入器
-        importer = get_market_importer()
-
-        # 获取已安装技能列表
-        installed_skills = importer.list_installed()
+        # 获取已安装技能列表（按可访问 Agent 过滤；市场缓存目录不等于用户安装账）
+        installed_skills = _marketInstalledSkillsForUser(current_user)
 
         # 转换为API格式
         result = []

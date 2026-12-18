@@ -16,12 +16,69 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
+import time
 
 from fastapi import HTTPException
 
 from neurova.core.logger import get_logger
 
 logger = get_logger(__name__)
+
+# ── 未落盘新会话的属主暂存（请求边界写入，补台账/任务登记前的窗口） ──
+# 新会话首轮流式期间 session 文件尚未落盘；run 台账 intake 与任务登记都发生在
+# 请求边界之后的异步段，客户端拿到首个 SSE 帧立刻点停止/插话时可能尚无行可查。
+# 这里在聊天入口同步记下首个属主（首个属主优先，防后来者用已知 session_id 抢占），
+# 带 TTL 与容量上限；落盘后 `find_session` 命中即不再走本表。
+_PENDING_SESSION_OWNERS: dict[str, tuple[str, float]] = {}
+_PENDING_OWNERS_LOCK = threading.RLock()
+_PENDING_OWNER_TTL_SECONDS = 6 * 3600
+_PENDING_OWNERS_MAX = 4096
+
+
+def rememberPendingSessionOwner(session_id: str, user_id: str) -> None:
+    """在请求边界记下未落盘会话的首个属主（同属主刷新时间戳，异属主不覆盖）。"""
+    sid = str(session_id or "").strip()
+    uid = str(user_id or "").strip()
+    if not sid or not uid:
+        return
+    now = time.time()
+    with _PENDING_OWNERS_LOCK:
+        current = _PENDING_SESSION_OWNERS.get(sid)
+        if current is not None and now - current[1] <= _PENDING_OWNER_TTL_SECONDS:
+            if current[0] == uid:
+                _PENDING_SESSION_OWNERS[sid] = (uid, now)
+            return
+        _PENDING_SESSION_OWNERS[sid] = (uid, now)
+        if len(_PENDING_SESSION_OWNERS) > _PENDING_OWNERS_MAX:
+            for key, (_, ts) in list(_PENDING_SESSION_OWNERS.items()):
+                if now - ts > _PENDING_OWNER_TTL_SECONDS:
+                    _PENDING_SESSION_OWNERS.pop(key, None)
+            while len(_PENDING_SESSION_OWNERS) > _PENDING_OWNERS_MAX:
+                oldest = min(_PENDING_SESSION_OWNERS.items(), key=lambda kv: kv[1][1])[0]
+                _PENDING_SESSION_OWNERS.pop(oldest, None)
+
+
+def pendingSessionOwner(session_id: str) -> str | None:
+    """读取未落盘会话属主（过期即摘除并返回 None）。"""
+    sid = str(session_id or "").strip()
+    if not sid:
+        return None
+    now = time.time()
+    with _PENDING_OWNERS_LOCK:
+        item = _PENDING_SESSION_OWNERS.get(sid)
+        if item is None:
+            return None
+        if now - item[1] > _PENDING_OWNER_TTL_SECONDS:
+            _PENDING_SESSION_OWNERS.pop(sid, None)
+            return None
+        return item[0]
+
+
+def resetPendingSessionOwners() -> None:
+    """清空未落盘会话属主暂存（测试隔离）。"""
+    with _PENDING_OWNERS_LOCK:
+        _PENDING_SESSION_OWNERS.clear()
 
 
 async def reviewChat(body, current_user):
@@ -47,6 +104,43 @@ async def reviewChat(body, current_user):
     return {"code": 0, "message": "success", "data": result}
 
 
+def _resolveUnpersistedSessionOwner(session_id: str):
+    """未落盘会话的属主解析（新会话首轮尚未写 session 文件）。
+
+    返回 None＝无任何归属证据（既无 run 台账行，也无带属主的活跃任务登记）；
+    返回 ""＝有台账行但属主列全空（交 `_check_session_ownership` 按空属主归主管理员
+    口径处理）；其余返回非空属主 user_id。
+
+    取数顺序：请求边界属主暂存（首轮流式开局帧就可能被停止/插话，台账尚未 intake）
+    → run 台账（agent_runs）最早一条非空 user_id（首轮发起者即会话属主）
+    → task_tracker 活跃任务登记的 user_id（台账关闭/未建行时的进程内真值）。
+    """
+    owner = pendingSessionOwner(session_id)
+    if owner is not None:
+        return owner
+    try:
+        from neurova.core import agent_run_store as _ars
+
+        if _ars.run_gate_enabled():
+            rows = _ars.get_agent_run_store().list_runs(session_id, limit=50)
+            if rows:
+                for row in reversed(rows):
+                    owner = str(row.get("user_id") or "").strip()
+                    if owner:
+                        return owner
+                return ""
+    except Exception:  # noqa: BLE001 — 台账不可用回退进程内任务登记
+        logger.debug("读取未落盘会话台账属主失败（忽略）: session=%s", session_id, exc_info=True)
+    try:
+        from neurova.core.task_tracker import get_task_tracker
+
+        owner = get_task_tracker().session_owner(session_id)
+        return owner or None
+    except Exception:  # noqa: BLE001
+        logger.debug("读取未落盘会话任务属主失败（忽略）: session=%s", session_id, exc_info=True)
+        return None
+
+
 async def steerChat(body, request, current_user):
     from neurova.api.endpoints import console as consoleModule
 
@@ -59,10 +153,18 @@ async def steerChat(body, request, current_user):
     message = str(body.get("message", "") or "")
     if not session_id or not message.strip():
         raise HTTPException(status_code=400, detail="session_id 与 message 不能为空")
+    uid = consoleModule._get_user_id(request, current_user)
     repo = consoleModule.get_session_repository()
     target = repo.find_session(session_id)
     if target is not None:
-        consoleModule._check_session_ownership(target, consoleModule._get_user_id(request, current_user))
+        consoleModule._check_session_ownership(target, uid)
+    else:
+        # 新会话首轮未落盘：归属判据取 run 台账 / 活跃任务登记属主；无任何证据时
+        # fail-closed（否则任意登录用户可对任意 session_id 堆积插话队列甚至投毒）。
+        owner = _resolveUnpersistedSessionOwner(session_id)
+        if owner is None:
+            raise HTTPException(status_code=404, detail="Session not found")
+        consoleModule._check_session_ownership({"user_id": owner}, uid)
     from neurova.core.steer_queue import get_steer_queue
 
     queue = get_steer_queue()
@@ -85,14 +187,21 @@ async def stopChat(session_id, request, current_user):
     复核修正：归属校验只拒绝"已落盘且属他人"的会话（403）——新会话
     首轮流式期间 session 文件尚未落盘（add_message 轮末才写），此时
     find_session 返回 None，若照搬 history 的 404 语义会把停止按钮
-    打断在最需要取消的场景上；会话不存在时放行旧语义（取消按 session_id
-    匹配运行任务，无可取消则 stopped=False）。
+    打断在最需要取消的场景上；故未落盘会话从 run 台账 / 活跃任务登记
+    解析属主后按同一 `_check_session_ownership` 单源校验（F-51 残余修复：
+    原实现在 find_session 为 None 时整段跳过归属校验，属 fail-open）。
+    无任何归属证据时保留旧语义（取消按 session_id 匹配的运行任务，
+    无可取消则 stopped=False）。
     """
+    uid = consoleModule._get_user_id(request, current_user)
     repo = consoleModule.get_session_repository()
     target = repo.find_session(session_id)
     if target is not None:
-        # 与 history/delete 端点同规（空 user_id 视为共享会话放行）
-        consoleModule._check_session_ownership(target, consoleModule._get_user_id(request, current_user))
+        consoleModule._check_session_ownership(target, uid)
+    else:
+        owner = _resolveUnpersistedSessionOwner(session_id)
+        if owner is not None:
+            consoleModule._check_session_ownership({"user_id": owner}, uid)
     from neurova.core.task_tracker import get_task_tracker
 
     stopped = get_task_tracker().request_session_stop(session_id)

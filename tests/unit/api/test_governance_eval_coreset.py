@@ -14,7 +14,7 @@ from neurova.security import eval_coreset_settings as ecs
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("NEUROVA_EVAL_CORESET_SETTINGS", str(tmp_path / "cs.json"))
     monkeypatch.delenv("NEUROVA_EVAL_CORESET_K", raising=False)
-    app = create_app(enable_memory=False, enable_channels=False)
+    app = create_app()
     return TestClient(app)
 
 

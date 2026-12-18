@@ -27,7 +27,7 @@ def app(monkeypatch):
     from neurova import post_chat_pipeline
 
     monkeypatch.setattr(post_chat_pipeline, "_adminOwnerId", lambda: "u1")
-    return create_app(enable_memory=False, enable_channels=False)
+    return create_app()
 
 
 @pytest.fixture

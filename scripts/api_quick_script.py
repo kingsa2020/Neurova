@@ -6,7 +6,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from neurova.api.app import create_app, _add_health_routes
 from fastapi.testclient import TestClient
 
-app = create_app(enable_memory=False, enable_channels=False)
+app = create_app()
 _add_health_routes(app)
 client = TestClient(app)
 

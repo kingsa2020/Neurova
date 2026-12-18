@@ -18,7 +18,7 @@ from neurova.api.app import create_app
 
 @pytest.fixture
 def app():
-    return create_app(enable_memory=False, enable_channels=False)
+    return create_app()
 
 
 @pytest.fixture

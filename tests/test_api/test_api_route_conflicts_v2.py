@@ -97,7 +97,7 @@ def test_doubleSegmentMountsAreExactlyTheRegisteredOnes():
     """
     from neurova.api.app import create_app
 
-    paths = _mountedPaths(create_app(enable_memory=False, enable_channels=False))
+    paths = _mountedPaths(create_app())
     doubled = {
         p for p in paths
         if any(seg and seg == nxt for seg, nxt in zip(p.split("/")[2:], p.split("/")[3:]))

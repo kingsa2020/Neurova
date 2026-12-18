@@ -1889,13 +1889,18 @@ def _checkpoint_summary(instance, node_ids=None) -> dict:
 
 @router.get("/otel/status")
 def otel_status():
-    """P0-5 OTel 桥状态（可选依赖探测 + 投影账目）。"""
+    """P0-5 OTel 桥状态（可选依赖探测 + 投影账目）。
+
+    状态读取失败如实 5xx 并点名原因——不把故障折成 `code=0` 成功壳
+    （审计 F-51：原 `except Exception` 返回 code=0 + error 字段，HTTP 仍 200）。
+    """
     try:
         from neurova.core.otel_bridge import bridge_stats
 
         return {"code": 0, "message": "ok", "data": {**bridge_stats()}}
-    except Exception as e:  # noqa: BLE001 — 状态端点不 500
-        return {"code": 0, "message": "ok", "data": {"installed": False, "enabled": False, "error": str(e)}}
+    except Exception as e:  # noqa: BLE001 — 故障如实暴露（HTTP 500）
+        logger.warning("读取 OTel 桥状态失败: %s", e, exc_info=True)
+        raise HTTPException(status_code=500, detail=f"读取 OTel 桥状态失败: {e}")
 
 
 router.include_router(_deliveries_router)

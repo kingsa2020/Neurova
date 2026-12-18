@@ -59,10 +59,7 @@ def _authed_client(app):
 @pytest.fixture
 def app():
     """创建测试应用"""
-    return create_app(
-        enable_memory=False,
-        enable_channels=False,
-    )
+    return create_app()
 
 
 @pytest.fixture

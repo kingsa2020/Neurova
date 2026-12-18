@@ -154,7 +154,7 @@ def chatClient(request, monkeypatch):
 
     agent = _FakeAgent()
     monkeypatch.setattr(chat_mod, "_get_agent", lambda agent_id="": agent)
-    app = create_app(enable_memory=False, enable_channels=False)
+    app = create_app()
     identity = {"user_id": OWNER, "username": OWNER, "role": "user"}
     keys = [api_auth.get_current_user, depsUser]
     previous = {key: app.dependency_overrides.get(key, _MISSING) for key in keys}

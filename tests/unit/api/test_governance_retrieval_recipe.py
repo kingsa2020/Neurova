@@ -17,7 +17,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("NEUROVA_RETRIEVAL_RECIPE_SETTINGS",
                        str(tmp_path / "recipe.json"))
     monkeypatch.delenv("NEUROVA_RETRIEVAL_RECIPE", raising=False)
-    app = create_app(enable_memory=False, enable_channels=False)
+    app = create_app()
     return TestClient(app)
 
 

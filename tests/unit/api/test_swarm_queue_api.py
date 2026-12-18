@@ -18,7 +18,7 @@ BASE = "/api/v1/swarm-queue"
 def client():
     from neurova.api.app import create_app
 
-    app = create_app(enable_memory=False, enable_channels=False)
+    app = create_app()
     return TestClient(app)
 
 

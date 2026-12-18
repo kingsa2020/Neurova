@@ -48,7 +48,7 @@ def _upload(client, content: bytes, name="clip.png"):
 
 def main() -> int:
     print(f"数据根（注入隔离）: {WORK_ROOT}")
-    app = create_app(enable_memory=False, enable_channels=False)
+    app = create_app()
     app.dependency_overrides[authUser] = lambda: dict(CALLER)
 
     with TestClient(app, raise_server_exceptions=False) as client:

@@ -114,7 +114,7 @@ def makeClient(request, monkeypatch):
         monkeypatch.setattr(console_mod, "get_agent_instance", lambda agent_id=None: agent)
         monkeypatch.setattr(
             "neurova.api.endpoints.get_agent_instance", lambda agent_id=None: agent)
-        app = create_app(enable_memory=False, enable_channels=False)
+        app = create_app()
         previous = app.dependency_overrides.get(get_current_user, _MISSING_OVERRIDE)
         if identity is None:
             app.dependency_overrides.pop(get_current_user, None)

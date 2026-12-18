@@ -278,7 +278,6 @@ def create_app(
     host: str = "127.0.0.1",
     port: int = 8000,
     debug: bool = False,
-    **kwargs,
 ) -> FastAPI:
     """
     创建 FastAPI 应用
@@ -288,6 +287,10 @@ def create_app(
         host: 监听地址
         port: 监听端口
         debug: 调试模式
+
+    不接受 enable_memory/enable_channels 等功能开关：这些旧参数从未被本函数
+    读取过（历史上 `**kwargs` 把它们静默吞掉，脚本误以为功能已禁用）；现由
+    Python 对未知关键字参数直接报 TypeError，拒绝静默忽略（F-51）。
 
     Returns:
         FastAPI 应用实例
@@ -496,7 +499,6 @@ def run_server(
     debug: bool = False,
     reload: bool = False,
     workers: int = 1,
-    **kwargs,
 ) -> None:
     """
     运行 FastAPI 服务器

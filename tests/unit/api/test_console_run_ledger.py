@@ -62,7 +62,7 @@ def client(store, monkeypatch):
     monkeypatch.setattr(
         console_mod, "get_agent_instance", lambda agent_id=None: _StubAgent()
     )
-    app = create_app(enable_memory=False, enable_channels=False)
+    app = create_app()
     app.dependency_overrides[get_current_user] = lambda: {
         "user_id": "ledger-tester",
         "username": "ledger-tester",
@@ -163,7 +163,9 @@ def test_single_active_run_queues_then_proceeds(client, store):
 
 def test_stop_persists_cancel_intent(client, store):
     sid = "led-c4"
-    r_run = store.intake(sid, "u", "a", "running")
+    # F-51 残余：未落盘会话的 stop 从 run 台账行解析属主并按会话属主单源校验，
+    # 夹具行属主须与调用身份（ledger-tester）一致。
+    r_run = store.intake(sid, "ledger-tester", "a", "running")
     store.claim_next(sid, owner="w")
     resp = client.post(f"/api/v1/console/chat/stop?session_id={sid}")
     assert resp.status_code == 200

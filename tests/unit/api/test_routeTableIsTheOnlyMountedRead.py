@@ -199,7 +199,7 @@ def test_朴素口径确实看不见挂载面():
     from neurova.api.app import create_app
     from tests.route_table import registeredPaths
 
-    app = create_app(enable_memory=False, enable_channels=False)
+    app = create_app()
     mounted = registeredPaths(app)
     naive = {getattr(r, "path", "") for r in app.routes}
     naiveReal = {p for p in naive if p}

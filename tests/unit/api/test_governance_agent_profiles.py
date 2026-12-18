@@ -14,7 +14,7 @@ from neurova.security import agent_profile_settings as aps
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("NEUROVA_AGENT_PROFILES_SETTINGS", str(tmp_path / "profiles.json"))
-    app = create_app(enable_memory=False, enable_channels=False)
+    app = create_app()
     return TestClient(app)
 
 

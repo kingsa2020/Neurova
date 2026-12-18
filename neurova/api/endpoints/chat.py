@@ -362,6 +362,12 @@ async def chat(
         user_id, ownerAgentId = resumeTurnIdentity(row, user_id, body.agent_id)
         body.agent_id = ownerAgentId or body.agent_id
 
+    if sessionId:
+        # F-51 残余：请求边界记未落盘会话属主，供 /console/chat/stop|steer 归属校验
+        from neurova.api.endpoints.console_chat_controls import rememberPendingSessionOwner
+
+        rememberPendingSessionOwner(sessionId, user_id)
+
     ledger = AgentRunLedger(
         sessionId, user_id, body.agent_id, body.message, run_id=resume_run_id or None
     )
@@ -571,6 +577,12 @@ async def chat_stream(
         )
         body.session_id = sessionId
 
+    # F-51 残余：请求边界同步记属主——`start` 帧先于台账 intake/任务登记发出，
+    # 客户端拿到会话 id 立刻停止/插话时仍要能按属主校验放行本人、拒绝他人。
+    from neurova.api.endpoints.console_chat_controls import rememberPendingSessionOwner
+
+    rememberPendingSessionOwner(sessionId, user_id)
+
     # P2（loop 对照 #5）：同 REST 路径——turn 进行中的新输入作为插话并入当前
     # 回合；SSE 通道以单帧 `steered` 事件诚实回执（前端据此提示"已并入"）。
     if not resume_run_id and submitSteer(sessionId, body.message):
@@ -728,7 +740,9 @@ async def chat_stream(
             if body.session_id:
                 from neurova.core.task_tracker import get_task_tracker
 
-                get_task_tracker().register_async_task(body.session_id, task, kind="chat")
+                get_task_tracker().register_async_task(
+                    body.session_id, task, kind="chat", user_id=user_id
+                )
             # 台账终态单点收敛：task 完成回调（生成器早退/断线也不丢终态）
             ledger.attach(task)
             seen_content = False

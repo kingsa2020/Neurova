@@ -452,7 +452,7 @@ class TestAppWiring:
     def test_mountedBeforeOntologyBody(self):
         from neurova.api.app import create_app
 
-        app = create_app(enable_memory=False, enable_channels=False)
+        app = create_app()
         paths = [getattr(r, "path", "") for r in app.router.routes
                  if type(r).__name__ == "Mount" and "mcp" in getattr(r, "path", "")]
         assert "/v1/mcp/agent-tools" in paths, paths
@@ -464,7 +464,7 @@ class TestAppWiring:
         """无尾斜杠写法 307 归一（否则被 /v1/mcp 本体 Mount 截走后 404）。"""
         from neurova.api.app import create_app
 
-        app = create_app(enable_memory=False, enable_channels=False)
+        app = create_app()
         transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 9))
         async with httpx.AsyncClient(transport=transport, base_url="http://t",
                                      follow_redirects=False) as http:

@@ -79,7 +79,7 @@ def main() -> int:
     from neurova.api.app import create_app
     from neurova.api.deps import get_current_user as depsUser
 
-    app = create_app(enable_memory=False, enable_channels=False)
+    app = create_app()
     # 鉴权替身打在 `api.deps.get_current_user` 上：`skill_pool_api.py:37` 引的是**这一个**。
     # 仓里有两份同名不同体的 get_current_user（auth 与 deps），override 打错对象会
     # **静默失效**得到 401——那会被读成"安装面坏了"，其实是探针没接上（本卷记过那形）。

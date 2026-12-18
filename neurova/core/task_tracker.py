@@ -49,14 +49,19 @@ class TaskTracker:
     # ── P0-2：asyncio 任务注册表 ──────────────────────────────────────
 
     def register_async_task(
-        self, session_id: str, task: "asyncio.Task", kind: str = "chat"
+        self, session_id: str, task: "asyncio.Task", kind: str = "chat", user_id: str = ""
     ) -> typing.Dict[str, typing.Any]:
-        """注册运行中的 asyncio 任务；完成后自动移除。"""
+        """注册运行中的 asyncio 任务；完成后自动移除。
+
+        `user_id` 记会话属主（新会话首轮未落盘时，`/console/chat/stop|steer`
+        靠它做归属校验——不能因为没有 session 文件就放行任意登录用户）。
+        """
         entry = {
             "session_id": session_id,
             "kind": kind,
             "task": task,
             "started_at": time.time(),
+            "user_id": str(user_id or ""),
         }
         with self._lock:
             self._async_tasks.setdefault(session_id, []).append(entry)
@@ -80,6 +85,24 @@ class TaskTracker:
             for e in entries
             if not e["task"].done()
         ]
+
+    def session_owner(self, session_id: str) -> str:
+        """会话属主（来自活跃任务登记），多条任务取最早一条非空 `user_id`。
+
+        未落盘新会话在首轮流式期间没有 session 文件，但任务登记带着发起者；
+        `console_chat_controls` 用它补齐归属判据（无属主登记返回空串）。
+        """
+        with self._lock:
+            entries = [
+                e
+                for e in self._async_tasks.get(str(session_id or ""), [])
+                if not e["task"].done()
+            ]
+        for entry in sorted(entries, key=lambda e: float(e.get("started_at") or 0)):
+            uid = str(entry.get("user_id") or "").strip()
+            if uid:
+                return uid
+        return ""
 
     def request_session_stop(self, session_id: str) -> int:
         """取消会话的全部运行中 asyncio 任务，返回取消数量。"""

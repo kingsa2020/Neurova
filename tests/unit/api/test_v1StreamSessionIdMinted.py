@@ -55,7 +55,7 @@ def client(tmp_path, monkeypatch):
 
     monkeypatch.setattr(chat_mod, "_get_agent", lambda agent_id=None: _StubAgent())
     monkeypatch.setattr(chat_mod, "_user_can_access_agent", lambda *a, **k: True)
-    app = create_app(enable_memory=False, enable_channels=False)
+    app = create_app()
     # `chat.py` 用的是 `neurova.api.auth.get_current_user`（console 面用的是 deps 那份）——
     # 覆写要打在同一对象上，否则只有 POST 表面 200、实际 401（本档初版就栽在这儿：
     # 三条判据都 401，只有第一条查了状态码，另两条看起来像"没回传 id"）。
@@ -134,8 +134,8 @@ def test_clientSuppliedSessionIdIsUsedAsIs(client):
 def test_mintedIdIsTheOneTheTurnUsesAsItsKey(client):
     """回传的 id 必须是这一轮**真正用来建台账/注册任务**的那个，不能只是嘴上说一个。
 
-    量法说明：本夹具用 `create_app(enable_memory=False)`，管线不落会话文件，所以不能靠
-    读历史取证；改读 run 台账——它是用同一个 `sessionId` 建行的，若实现只在回传处另算
+    量法说明：本夹具的 `_StubAgent` 不落会话文件，所以不能靠读历史取证；
+    改读 run 台账——它是用同一个 `sessionId` 建行的，若实现只在回传处另算
     一个串、而台账仍按空串建行，这里就取不到行（本档初版一度误用历史读口，红得没意义）。
     """
     from neurova.core import agent_run_store as ars

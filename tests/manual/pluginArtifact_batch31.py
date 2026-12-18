@@ -76,7 +76,7 @@ def main() -> int:
     Path(pluginRoot).mkdir(parents=True, exist_ok=True)
     pdir = _writePlugin(Path(pluginRoot))
 
-    app = create_app(enable_memory=False, enable_channels=False)
+    app = create_app()
     app.dependency_overrides[get_current_user] = lambda: {
         "user_id": "1", "username": "ops", "role": "admin"}
     try:

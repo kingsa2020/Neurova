@@ -19,7 +19,7 @@ from neurova.api.endpoints import get_app_state
 @pytest.fixture()
 def started_app(monkeypatch):
     monkeypatch.setenv("NEUROVA_ENV", "test")
-    app = create_app(enable_memory=False, enable_channels=False)
+    app = create_app()
     with TestClient(app):
         yield app
 

@@ -144,7 +144,7 @@ def test_disconnect_midTurn_stopsDeliveryButNotExecution(quietStack, monkeypatch
     from neurova.api.app import create_app
     from neurova.api.deps import get_current_user
 
-    app = create_app(enable_memory=False, enable_channels=False)
+    app = create_app()
     app.dependency_overrides[get_current_user] = lambda: dict(CURRENT_USER)
     client = TestClient(app)
     with client.stream(
