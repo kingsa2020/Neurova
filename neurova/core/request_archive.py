@@ -134,26 +134,35 @@ class RequestArchiveWriter:
             maxsize=WRITER_QUEUE_MAX_ENTRIES
         )
         self._threadLock = threading.RLock()
+        self._statsLock = threading.RLock()
         self._thread: Optional[threading.Thread] = None
+        self._stopped = False
         self._written = 0
         self._writeFailures = 0
         self._queueDrops = 0
 
     def enqueue(self, entry: Dict[str, Any]) -> None:
+        with self._threadLock:
+            if self._stopped:
+                return
         self._ensureThread()
         try:
             self._queue.put_nowait(entry)
         except queue.Full:
-            self._queueDrops += 1
+            with self._statsLock:
+                self._queueDrops += 1
+                dropped = self._queueDrops
             logger.warning(
                 "请求归档队列已满（上限 %d），丢弃一条（累计 %d）",
-                WRITER_QUEUE_MAX_ENTRIES, self._queueDrops,
+                WRITER_QUEUE_MAX_ENTRIES, dropped,
             )
 
     def _ensureThread(self) -> None:
         if self._thread is not None and self._thread.is_alive():
             return
         with self._threadLock:
+            if self._stopped:
+                return
             if self._thread is None or not self._thread.is_alive():
                 self._thread = threading.Thread(
                     target=self._run, name="request-archive-writer", daemon=True,
@@ -163,11 +172,15 @@ class RequestArchiveWriter:
     def _run(self) -> None:
         while True:
             entry = self._queue.get()
+            if entry is None:
+                self._queue.task_done()
+                return
             try:
                 key = sanitizeArchiveKey(entry.get("sessionId"))
                 self._appendEntry(entry, archiveFilePath(key))
             except Exception as e:  # noqa: BLE001 - fail-soft：日志+计数，不外抛
-                self._writeFailures += 1
+                with self._statsLock:
+                    self._writeFailures += 1
                 logger.warning("请求归档写入失败（不阻断主链路）: %s", e)
             finally:
                 self._queue.task_done()
@@ -177,7 +190,8 @@ class RequestArchiveWriter:
         self._rotateIfNeeded(path)
         with open(path, "a", encoding="utf-8") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
-        self._written += 1
+        with self._statsLock:
+            self._written += 1
 
     def _rotateIfNeeded(self, path: Path) -> None:
         try:
@@ -207,12 +221,29 @@ class RequestArchiveWriter:
             time.sleep(0.01)
         return True
 
+    def stop(self, timeout: float = WRITER_FLUSH_TIMEOUT_SECONDS) -> None:
+        """停止写线程：投递停止哨兵并 join；超时不假称已停。"""
+        with self._threadLock:
+            self._stopped = True
+            thread = self._thread
+        if thread is None or not thread.is_alive():
+            return
+        try:
+            self._queue.put(None, timeout=max(0.1, float(timeout)))
+        except queue.Full:
+            logger.warning("请求归档写线程停止信号入队超时（队列已满）")
+            return
+        thread.join(timeout)
+        if thread.is_alive():
+            logger.warning("请求归档写线程停止超时（%.1fs）", timeout)
+
     def stats(self) -> Dict[str, int]:
-        return {
-            "written": self._written,
-            "writeFailures": self._writeFailures,
-            "queueDrops": self._queueDrops,
-        }
+        with self._statsLock:
+            return {
+                "written": self._written,
+                "writeFailures": self._writeFailures,
+                "queueDrops": self._queueDrops,
+            }
 
 
 _archiveWriter: Optional[RequestArchiveWriter] = None
@@ -237,6 +268,7 @@ def resetRequestArchive() -> None:
         _archiveWriter = None
     if writer is not None:
         writer.flush()
+        writer.stop()
 
 
 def requestArchiveWriteStats() -> Dict[str, int]:
