@@ -28,9 +28,68 @@ except ImportError:  # pragma: no cover - 精简 CI 环境走此分支
 
 logger = get_logger(__name__)
 
-# PBKDF2 降级参数（与 neurova/api/auth.py 保持同格式同强度，可互认）
+# PBKDF2 降级参数（唯一密码哈希实现共用）
 PBKDF2_ITERATIONS = 260000
 PBKDF2_ALGO = "pbkdf2:sha256"
+
+
+def hashPassword(password: str, rounds: int = 12) -> str:
+    """密码哈希唯一实现：优先 bcrypt，缺席降级 PBKDF2-SHA256。"""
+    if BCRYPT_AVAILABLE:
+        try:
+            salt = bcrypt.gensalt(rounds=rounds)
+            return bcrypt.hashpw(password.encode("utf-8"), salt).decode("utf-8")
+        except Exception as e:
+            logger.error("Failed to hash password: %s", e)
+            raise
+    logger.warning("bcrypt 不可用，降级使用 PBKDF2-SHA256 哈希密码")
+    salt = secrets.token_bytes(16)
+    dk = hashlib.pbkdf2_hmac(
+        "sha256", password.encode("utf-8"), salt, iterations=PBKDF2_ITERATIONS
+    )
+    return (
+        f"{PBKDF2_ALGO}:{PBKDF2_ITERATIONS}:"
+        f"{base64.b64encode(salt).decode()}:{base64.b64encode(dk).decode()}"
+    )
+
+
+def _verifyPbkdf2(password: str, hashed_password: str) -> bool:
+    """校验 PBKDF2-SHA256 哈希（格式 pbkdf2:sha256:<iters>:<salt_b64>:<dk_b64>）。"""
+    if not hashed_password.startswith(PBKDF2_ALGO + ":"):
+        return False
+    parts = hashed_password.split(":")
+    if len(parts) != 5:
+        return False
+    _, _, iterations_raw, salt_b64, dk_b64 = parts
+    try:
+        iterations = int(iterations_raw)
+        salt = base64.b64decode(salt_b64)
+        expected = base64.b64decode(dk_b64)
+        dk = hashlib.pbkdf2_hmac(
+            "sha256", password.encode("utf-8"), salt, iterations=iterations
+        )
+    except Exception as e:  # noqa: BLE001 - 坏格式一律拒绝，不抛出/不降级弱哈希
+        logger.debug("Failed to parse PBKDF2 hash: %s", e)
+        return False
+    return secrets.compare_digest(dk, expected)
+
+
+def verifyPassword(password: str, hashed_password: typing.Optional[str]) -> bool:
+    """密码校验唯一实现（api.auth 与 PasswordHasher 共用）。"""
+    if not password or not hashed_password:
+        return False
+    if BCRYPT_AVAILABLE:
+        try:
+            return bcrypt.checkpw(
+                password.encode("utf-8"), str(hashed_password).encode("utf-8")
+            )
+        except ValueError:
+            # 不是 bcrypt 哈希格式（如 PBKDF2 产物）→ 落到下方统一校验
+            pass
+        except Exception as e:  # noqa: BLE001
+            logger.error("Failed to verify password: %s", e)
+            return False
+    return _verifyPbkdf2(password, str(hashed_password))
 
 
 class PasswordHasher:
@@ -68,27 +127,7 @@ class PasswordHasher:
         """
         if not password:
             raise ValueError("Password cannot be empty")
-
-        if BCRYPT_AVAILABLE:
-            try:
-                # 生成盐并哈希密码
-                salt = bcrypt.gensalt(rounds=self.rounds)
-                hashed = bcrypt.hashpw(password.encode("utf-8"), salt)
-                return hashed.decode("utf-8")
-            except Exception as e:
-                logger.error("Failed to hash password: %s", e)
-                raise
-
-        # bcrypt 缺席：降级 PBKDF2-SHA256（带随机盐，NIST 推荐 KDF）
-        logger.warning("bcrypt 不可用，降级使用 PBKDF2-SHA256 哈希密码")
-        salt = secrets.token_bytes(16)
-        dk = hashlib.pbkdf2_hmac(
-            "sha256", password.encode("utf-8"), salt, iterations=PBKDF2_ITERATIONS
-        )
-        return (
-            f"{PBKDF2_ALGO}:{PBKDF2_ITERATIONS}:"
-            f"{base64.b64encode(salt).decode()}:{base64.b64encode(dk).decode()}"
-        )
+        return hashPassword(password, rounds=self.rounds)
 
     def verify_password(self, password: str, hashed_password: str) -> bool:
         """
@@ -106,44 +145,12 @@ class PasswordHasher:
         """
         if not password or not hashed_password:
             raise ValueError("Password and hashed password cannot be empty")
-
-        if BCRYPT_AVAILABLE:
-            try:
-                # 验证密码
-                return bcrypt.checkpw(password.encode("utf-8"), hashed_password.encode("utf-8"))
-            except ValueError:
-                # 不是 bcrypt 哈希格式（如 PBKDF2 产物）→ 落到下方统一校验
-                pass
-            except Exception as e:
-                logger.error("Failed to verify password: %s", e)
-                return False
-
-        # bcrypt 缺席或哈希非 bcrypt 格式：走 PBKDF2-SHA256 校验
-        return self._verify_pbkdf2(password, hashed_password)
+        return verifyPassword(password, hashed_password)
 
     @staticmethod
     def _verify_pbkdf2(password: str, hashed_password: str) -> bool:
-        """校验 PBKDF2-SHA256 哈希（格式 pbkdf2:sha256:<iters>:<salt_b64>:<dk_b64>）。
-
-        未知/无盐格式一律拒绝——不静默回退到弱哈希。
-        """
-        if not hashed_password.startswith(PBKDF2_ALGO + ":"):
-            return False
-        parts = hashed_password.split(":")
-        if len(parts) != 5:
-            return False
-        _, _, iterations_b64, salt_b64, dk_b64 = parts
-        try:
-            iterations = int(iterations_b64)
-            salt = base64.b64decode(salt_b64)
-            expected = base64.b64decode(dk_b64)
-        except (ValueError, TypeError) as e:
-            logger.error("Failed to parse PBKDF2 hash: %s", e)
-            return False
-        dk = hashlib.pbkdf2_hmac(
-            "sha256", password.encode("utf-8"), salt, iterations=iterations
-        )
-        return secrets.compare_digest(dk, expected)
+        """校验 PBKDF2-SHA256 哈希（兼容旧调用，实现委托单源）。"""
+        return _verifyPbkdf2(password, hashed_password)
 
     def generate_random_password(self, length: int = 16) -> str:
         """

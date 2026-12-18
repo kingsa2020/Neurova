@@ -11,6 +11,7 @@ Neurova JWT 认证模块
 """
 
 import datetime
+from neurova.auth import password_hasher as _passwordHasherModule
 from neurova.core import config
 from neurova.core.data_root import dataPath
 from neurova.core.db_migration import register_migration
@@ -648,77 +649,13 @@ def get_token_subject(token: str) -> Optional[str]:
 
 
 def hash_password(password: str) -> str:
-    """
-    安全哈希密码
-
-    优先使用 bcrypt，回退到 PBKDF2-SHA256（带随机盐）。
-    绝不使用无盐哈希。
-
-    Args:
-        password: 明文密码
-
-    Returns:
-        哈希字符串（bcrypt 或 PBKDF2 格式）
-    """
-    try:
-        import bcrypt
-
-        salt = bcrypt.gensalt()
-        return bcrypt.hashpw(password.encode("utf-8"), salt).decode("utf-8")
-    except ImportError:
-        # bcrypt 不可用时，使用 PBKDF2-SHA256（NIST 推荐的 KDF）
-        import base64
-        import hashlib
-
-        salt = secrets.token_bytes(16)
-        dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations=260000)
-        # 格式: pbkdf2:sha256:260000:<salt_b64>:<dk_b64>
-        return f"pbkdf2:sha256:260000:{base64.b64encode(salt).decode()}:{base64.b64encode(dk).decode()}"
+    """安全哈希密码（委托 auth.password_hasher 唯一实现）。"""
+    return _passwordHasherModule.hashPassword(password)
 
 
 def verify_password(password: str, hashed: str) -> bool:
-    """
-    验证密码是否匹配哈希值
-
-    Args:
-        password: 明文密码
-        hashed: 哈希值（bcrypt 或 PBKDF2-SHA256 格式）
-
-    Returns:
-        是否匹配
-
-    安全说明:
-        不再接受无盐 SHA-256 哈希（彩虹表攻击风险）。
-        仅支持 bcrypt 和 PBKDF2-SHA256 两种带盐算法。
-    """
-    if not hashed:
-        return False
-    try:
-        import bcrypt
-
-        try:
-            return bcrypt.checkpw(password.encode("utf-8"), hashed.encode("utf-8"))
-        except ValueError:
-            # 不是 bcrypt 哈希格式，继续尝试 PBKDF2
-            pass
-    except ImportError:
-        pass
-
-    # bcrypt 不可用或哈希不是 bcrypt 格式时，使用 PBKDF2-SHA256 验证
-    import base64
-    import hashlib
-
-    if not hashed.startswith("pbkdf2:sha256:"):
-        # 拒绝无盐 SHA-256 及任何未知格式（安全：不再回退到弱哈希）
-        return False
-    parts = hashed.split(":")
-    if len(parts) != 5:
-        return False
-    _, _, iterations_b64, salt_b64, dk_b64 = parts
-    salt = base64.b64decode(salt_b64)
-    iterations = int(iterations_b64)
-    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations=iterations)
-    return base64.b64encode(dk).decode() == dk_b64
+    """验证密码是否匹配哈希值（委托 auth.password_hasher 唯一实现）。"""
+    return _passwordHasherModule.verifyPassword(password, hashed)
 
 
 def _identityFromCredentialsOr401(
