@@ -5,11 +5,8 @@ NeRF 记忆系统与现有检索引擎的集成测试
 1. 格式适配器：RecalledMemory ↔ VolumeRenderer 输入格式
 2. 意图权重：QueryIntent ↔ VolumeRenderer intent 参数映射
 3. 体渲染替代融合：VolumeRenderer 可作为 _fusion_score 的替代
-4. 位置编码增强温度：TemporalPositionalEncoder 可替代阶梯衰减
 """
 
-import math
-import datetime
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -30,9 +27,6 @@ from neurova.cognitive_layers.memory_layer.volume_renderer import (
     ChannelSample,
     RenderedMemory,
     VolumeRenderer,
-)
-from neurova.cognitive_layers.memory_layer.positional_encoding import (
-    TemporalPositionalEncoder,
 )
 
 
@@ -318,68 +312,6 @@ class TestVolumeRenderingAsFusion:
             assert isinstance(r, RecalledMemory)
             assert r.memory_id
             assert r.score > 0
-
-
-class TestPositionalEncodingAsDecay:
-    """测试位置编码作为温度衰减的连续替代"""
-
-    def test_temporal_encoding_output_is_continuous(self):
-        """时间位置编码输出是连续值（非阶梯）"""
-        encoder = TemporalPositionalEncoder(num_frequencies=10)
-
-        # 测试多个时间点（相对于参考时间的天数差异）
-        now = datetime.datetime.now(datetime.timezone.utc).timestamp()
-        scores = []
-        for days_ago in [0, 1, 3, 7, 14, 30, 90]:
-            timestamp = now - days_ago * 86400
-            encoding = encoder.encode_timestamp(timestamp, reference_time=now)
-            # 取编码的模长作为"衰减因子"的连续替代
-            norm = math.sqrt(sum(x * x for x in encoding))
-            scores.append(norm)
-
-        # 连续值：相邻时间点的差异应该是渐变的
-        for i in range(len(scores) - 1):
-            diff = abs(scores[i + 1] - scores[i])
-            # 差异应该是有限的（非跳跃）
-            assert diff < float('inf')
-
-    def test_encoding_changes_smoothly(self):
-        """编码随时间平滑变化（非阶梯跳跃）"""
-        encoder = TemporalPositionalEncoder(num_frequencies=10)
-
-        now = datetime.datetime.now(datetime.timezone.utc).timestamp()
-        # 计算相邻天数的编码差异
-        diffs = []
-        prev = None
-        for day in range(0, 31):
-            timestamp = now - day * 86400
-            enc = encoder.encode_timestamp(timestamp, reference_time=now)
-            if prev is not None:
-                diff = math.sqrt(sum((a - b) ** 2 for a, b in zip(enc, prev)))
-                diffs.append(diff)
-            prev = enc
-
-        # 所有差异应该是有限的
-        assert all(d < float('inf') for d in diffs)
-        # 差异应该不全为零（编码确实在变化）
-        assert any(d > 0 for d in diffs)
-
-    def test_encoding_captures_periodicity(self):
-        """编码捕捉周期性（周期性访问的模式）"""
-        encoder = TemporalPositionalEncoder(num_frequencies=10)
-
-        now = datetime.datetime.now(datetime.timezone.utc).timestamp()
-        timestamp = now - 7 * 86400  # 7天前
-
-        # 相同时间戳应该产生相同编码
-        enc1 = encoder.encode_timestamp(timestamp, reference_time=now)
-        enc2 = encoder.encode_timestamp(timestamp, reference_time=now)
-        assert enc1 == enc2
-
-        # 不同时间戳应该产生不同编码
-        timestamp2 = now - 14 * 86400  # 14天前
-        enc3 = encoder.encode_timestamp(timestamp2, reference_time=now)
-        assert enc1 != enc3
 
 
 class TestEndToEndIntegration:

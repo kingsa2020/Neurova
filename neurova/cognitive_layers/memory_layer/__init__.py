@@ -72,28 +72,12 @@ try:
 except ImportError as _e:
     _mem_layer_logger.debug("neurova_recall intent classes 未可用: %s", _e)
 
-# NeRF 记忆系统升级模块
-try:
-    from .positional_encoding import (
-        EmotionPositionalEncoder,
-        ImportancePositionalEncoder,
-        PositionalEncoder,
-        PositionalEncodingConfig,
-        TemporalPositionalEncoder,
-        create_emotion_encoder,
-        create_importance_encoder,
-        create_temporal_encoder,
-    )
-except ImportError as _e:
-    _mem_layer_logger.debug("positional_encoding 未可用: %s", _e)
-
+# NeRF 记忆系统升级模块（positional_encoding 与工厂函数已按 R8 退役）
 try:
     from .volume_renderer import (
         ChannelSample,
         RenderedMemory,
         VolumeRenderer,
-        create_volume_renderer,
-        get_volume_renderer,
     )
 except ImportError as _e:
     _mem_layer_logger.debug("volume_renderer 未可用: %s", _e)
@@ -126,20 +110,10 @@ __all__ = [
     "QueryIntent",
     "QueryIntentDetector",
     "IntentAwareRecallStrategy",
-    # NeRF 记忆系统升级模块
-    "PositionalEncodingConfig",
-    "PositionalEncoder",
-    "TemporalPositionalEncoder",
-    "EmotionPositionalEncoder",
-    "ImportancePositionalEncoder",
-    "create_temporal_encoder",
-    "create_emotion_encoder",
-    "create_importance_encoder",
+    # 体渲染融合模块（零消费辅助面已退役）
     "ChannelSample",
     "RenderedMemory",
     "VolumeRenderer",
-    "create_volume_renderer",
-    "get_volume_renderer",
     # §6-224：`neurova/memory/__init__.py:29` 经包路径取它，此前是隐式公开面——契约里没写。
     # 它同样包在 try 里（依赖缺失时由下面的裁剪行摘掉），与本表其余可选依赖模块同形。
     "TemperatureEngine",

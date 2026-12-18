@@ -20,7 +20,6 @@ from neurova.core import vector_math
 from neurova.core.logger import get_logger
 import math
 from dataclasses import dataclass, field
-from enum import Enum
 from typing import Any, Dict, List, Optional, Tuple
 
 logger = get_logger(__name__)
@@ -54,18 +53,6 @@ class RenderedMemory:
     score: float  # 最终融合分数
     channel_scores: Dict[str, float] = field(default_factory=dict)  # 各通道贡献
     metadata: Dict[str, Any] = field(default_factory=dict)
-
-
-# ────── 通道权重策略 ──────
-
-
-class ChannelWeightStrategy(Enum):
-    """通道权重策略"""
-
-    UNIFORM = "uniform"  # 均匀权重
-    INTENT_BASED = "intent"  # 基于查询意图
-    ADAPTIVE = "adaptive"  # 自适应（根据历史表现）
-    MOE = "moe"  # MoE 路由
 
 
 # ────── 体渲染器 ──────
@@ -267,18 +254,3 @@ class VolumeRenderer:
         # 重新排序
         rendered.sort(key=lambda m: m.score, reverse=True)
         return rendered[:limit]
-
-
-# ────── 工厂函数 ──────
-
-
-def create_volume_renderer(density_scale: float = 1.0) -> VolumeRenderer:
-    """创建体渲染器"""
-    return VolumeRenderer(density_scale=density_scale)
-
-
-def get_volume_renderer() -> VolumeRenderer:
-    """获取单例体渲染器"""
-    if not hasattr(get_volume_renderer, "_instance"):
-        get_volume_renderer._instance = VolumeRenderer()
-    return get_volume_renderer._instance
