@@ -149,15 +149,17 @@ class TestHealthCheckReleasesConnection:
     def test_no_deprecated_get_db_conn_in_endpoints(self):
         from pathlib import Path
 
+        # F-36 已退役空转的 endpoints.create_database_check，现役数据库健康检查在
+        # api/health_checks.py（_make_database_health_check）——守卫指向真实落点。
         src = (
             Path(__file__).resolve().parents[3]
             / "neurova"
             / "api"
-            / "endpoints"
-            / "__init__.py"
+            / "health_checks.py"
         ).read_text(encoding="utf-8")
         assert "_get_db_conn" not in src, "健康检查退回 deprecated 且不归还连接的写法"
-        assert "database_connection" in src
+        assert "sqlite3.connect" in src and "conn.close()" in src, (
+            "健康检查须使用独立短连接并显式关闭（不占业务连接池）")
 
 
 class TestObserveStateIsolation:

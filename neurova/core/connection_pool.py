@@ -83,6 +83,7 @@ class SQLiteConnectionPool:
         self._pool: Queue = Queue(maxsize=max_connections)
         self._lock = threading.RLock()
         self._created_count = 0
+        self._closed = False
         # 本池创建的连接集合（P1-4 前置）：return_db_conn 需要判定"这条连接
         # 归哪个池"。没有归属校验时，它按 _get_all_pools() 顺序逐个尝试归还，
         # 而任意有效连接都能通过 SELECT 1 —— 于是 A 库的连接会被塞进 B 库的池，
@@ -135,6 +136,9 @@ class SQLiteConnectionPool:
         Returns:
             sqlite3.Connection: 数据库连接
         """
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("连接池已关闭: %s" % self.db_path)
         try:
             # 非阻塞取空闲连接：空池立即走创建分支。
             # 原实现的阻塞 get(timeout) 会让"空池首次调用"白等一个
@@ -165,6 +169,8 @@ class SQLiteConnectionPool:
         # 3) 等待到手的连接与快路径同规：SELECT 1 校验＋PRAGMA 复原后再借出。
         while True:
             with self._lock:
+                if self._closed:
+                    raise RuntimeError("连接池已关闭: %s" % self.db_path)
                 if self._created_count < self.max_connections:
                     self._created_count += 1  # 预留配额
                     try:
@@ -220,10 +226,18 @@ class SQLiteConnectionPool:
         """
         if conn is None:
             return True
-        if not self.owns(conn):
-            return False
-
         with self._lock:
+            if conn not in self._owned:
+                return False
+            if self._closed:
+                self._owned.discard(conn)
+                self._checked_out.discard(conn)
+                try:
+                    conn.close()
+                except Exception:  # noqa: BLE001
+                    pass
+                _metric_closed(self.db_path)
+                return True
             if conn not in self._checked_out:
                 # 重复归还（同一连接还了两次）或归还了从未借出的连接。
                 # 不得再入队：队列里出现重复条目会让两个借用者拿到同一条连接。
@@ -233,21 +247,20 @@ class SQLiteConnectionPool:
                 )
                 return True
             self._checked_out.discard(conn)
-
-        try:
-            # 清理残留事务：脏连接不入池（WAL 长事务持锁根因）
-            if conn.in_transaction:
-                conn.rollback()
-            # 验证连接是否有效
-            conn.execute("SELECT 1")
-            self._restore_pragma_baseline(conn)
-            # 尝试放回池中
-            self._pool.put_nowait(conn)
-            return True
-        except (sqlite3.ProgrammingError, sqlite3.OperationalError, Full):
-            # 连接已关闭/回滚失败/池已满，丢弃连接
-            self._discard_connection(conn)
-            return True
+            try:
+                # 清理残留事务：脏连接不入池（WAL 长事务持锁根因）
+                if conn.in_transaction:
+                    conn.rollback()
+                # 验证连接是否有效
+                conn.execute("SELECT 1")
+                self._restore_pragma_baseline(conn)
+                # 尝试放回池中（与 close_all 同锁，杜绝塞进已关闭池的竞态）
+                self._pool.put_nowait(conn)
+                return True
+            except (sqlite3.ProgrammingError, sqlite3.OperationalError, Full):
+                # 连接已关闭/回滚失败/池已满，丢弃连接
+                self._discard_connection(conn)
+                return True
 
     def _restore_pragma_baseline(self, conn: sqlite3.Connection) -> None:
         """归还前把连接级 PRAGMA 复原到池基线。
@@ -267,6 +280,10 @@ class SQLiteConnectionPool:
             fk = conn.execute("PRAGMA foreign_keys").fetchone()
             if fk and not int(fk[0]):
                 conn.execute("PRAGMA foreign_keys=ON")
+            modeRow = conn.execute("PRAGMA journal_mode").fetchone()
+            mode = str(modeRow[0]).lower() if modeRow else ""
+            if mode and mode != "wal":
+                conn.execute("PRAGMA journal_mode=WAL").fetchone()
         except (sqlite3.ProgrammingError, sqlite3.OperationalError):
             # 复原失败：连接不再可靠，交给调用方的异常路径丢弃
             raise
@@ -289,23 +306,25 @@ class SQLiteConnectionPool:
         _metric_closed(self.db_path)
     
     def close_all(self) -> None:
-        """关闭所有连接"""
+        """关闭所有空闲连接并标记池关闭；借出中的连接归还时立即关闭。"""
         with self._lock:
+            if self._closed:
+                return
+            self._closed = True
             while not self._pool.empty():
                 try:
                     conn = self._pool.get_nowait()
                     self._owned.discard(conn)
+                    self._checked_out.discard(conn)
                     conn.close()
                     _metric_closed(self.db_path)
                 except Exception:
                     pass
-            # 借出中（不在队列里）的连接无处可关；清空归属登记，避免
-            # 后续误把它们当本池连接归还进已关闭的池
-            self._owned.clear()
-            self._checked_out.clear()
+            # 借出中的连接保留 _owned/_checked_out 登记直到归还：归还时按 _closed
+            # 分支直接关闭（清空登记会让归还方无法辨明归属，进而泄漏句柄）。
             self._created_count = 0
         logger.debug("所有连接已关闭: %s", self.db_path)
-    
+
     @contextmanager
     def connection(self):
         """
@@ -319,7 +338,16 @@ class SQLiteConnectionPool:
         try:
             yield conn
         finally:
-            self.return_connection(conn)
+            returned = False
+            try:
+                returned = self.return_connection(conn)
+            except Exception:  # noqa: BLE001 - 归还异常也必须关掉句柄
+                logger.warning("连接归还异常，直接关闭句柄: %s", self.db_path, exc_info=True)
+            if not returned:
+                try:
+                    conn.close()
+                except Exception:  # noqa: BLE001
+                    logger.debug("非本池连接关闭失败", exc_info=True)
     
     @property
     def pool_size(self) -> int:
