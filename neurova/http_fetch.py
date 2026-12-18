@@ -42,6 +42,9 @@ DEFAULT_TIMEOUT = 20.0
 MAX_REDIRECT_HOPS = 5
 _REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 _CHUNK_SIZE = 8192
+#: 仅这些幂等方法允许在 curl 异常后回落 urllib 重试；POST/PUT/PATCH/DELETE 等
+#: 已发出可能已产生副作用，禁止双引擎重发（E-27）。
+_IDEMPOTENT_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 # Windows libcurl 读不了非 ASCII 路径的 CA 文件（curl 77），而 venv 常位于
 # 含中文的目录（如 E:\项目\...）。检测后一次性复制到 ASCII 临时目录复用。
@@ -461,7 +464,7 @@ def request_once(
     max_bytes: Optional[int] = None,
     resolution=None,
 ) -> HopResult:
-    """单跳请求：curl_cffi 优先，ImportError/引擎故障回落 urllib 一次。
+    """单跳请求：curl_cffi 优先；ImportError 回落 urllib，引擎异常仅幂等方法回落。
 
     与 fetch_bytes 的差异：不跟随重定向（3xx 交上层）、状态透明（4xx/5xx
     不抛）、按 max_bytes 流式限量读体。SSRF 校验不在此层——归 safe_fetch
@@ -469,13 +472,18 @@ def request_once(
     """
     hdrs = dict(headers or {})
     _requireResolutionPlan(resolution)
+    normalizedMethod = str(method or "GET").strip().upper() or "GET"
     try:
         return _curl_once(url, method, hdrs, data, timeout, max_bytes, resolution=resolution)
     except PayloadTooLargeError:
         raise
     except ImportError:
+        # 引擎未安装：请求尚未发出，任意方法可安全回落
         return _urllib_once(url, method, hdrs, data, timeout, max_bytes, resolution=resolution)
     except Exception as curl_err:
+        if normalizedMethod not in _IDEMPOTENT_METHODS:
+            # 请求可能已发出/产生副作用：非幂等不得换引擎再发一次（E-27）
+            raise
         try:
             return _urllib_once(url, method, hdrs, data, timeout, max_bytes, resolution=resolution)
         except Exception:
