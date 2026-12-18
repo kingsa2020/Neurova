@@ -6,6 +6,7 @@ whisper 模型经 openai-whisper 自带下载（~/.cache/whisper），本项目�
 whisper 的格式，故走 whisper.load_model(download_root=...) 的官方通道，
 由本模块负责：目录约定 + 就绪探测 + 下载触发（load_model 本身带进度）。
 """
+import os
 import threading
 from pathlib import Path
 from typing import Optional
@@ -13,6 +14,12 @@ from typing import Optional
 from neurova.core.logger import get_logger
 
 logger = get_logger(__name__)
+
+
+def _integrityEnabled() -> bool:
+    return (os.environ.get("NEUROVA_MODEL_INTEGRITY") or "").strip().lower() not in (
+        "off", "0", "false", "no",
+    )
 
 # 就绪判定文件（whisper.<size>.pt 落 download_root）
 ASR_MODEL_REGISTRY = {
@@ -74,15 +81,36 @@ def ensure_model(size: str = "base", device: str = "cpu") -> Optional[object]:
     model_dir 被忽略、模型散落 ~/.cache 的问题。下载本身由
     whisper.load_model 完成（进度打印到 stdout）。
     """
-    import whisper
-
     key = f"whisper-{size}"
-    if key not in ASR_MODEL_REGISTRY:
+    entry = ASR_MODEL_REGISTRY.get(key)
+    if entry is None:
         logger.error("未知 ASR 模型: %s", key)
         return None
 
     root = get_asr_model_dir()
     root.mkdir(parents=True, exist_ok=True)
+    modelFile = root / entry["model_file"]
+    if _integrityEnabled():
+        from neurova.tts.model_integrity import find_altered_files, verify_model
+
+        if modelFile.is_file():
+            try:
+                altered = find_altered_files(
+                    key, root, files=[entry["model_file"]], use_cache=True
+                )
+                if altered:
+                    for name, _, _ in altered:
+                        (root / name).unlink(missing_ok=True)
+                    logger.error(
+                        "ASR 权重哈希不匹配（拒绝加载，已清理待重下）: %s -> %s",
+                        key, [n for n, _, _ in altered],
+                    )
+                    verify_model(key, root, files=[entry["model_file"]])
+            except Exception as e:  # noqa: BLE001 - 完整性失败拒绝加载
+                logger.error("ASR 模型完整性校验失败（拒绝加载）: %s", e)
+                return None
+
+    import whisper
 
     with _download_lock:
         if _downloading.get(key):
@@ -91,6 +119,16 @@ def ensure_model(size: str = "base", device: str = "cpu") -> Optional[object]:
             _downloading[key] = True
         try:
             model = whisper.load_model(size, device=device, download_root=str(root))
+            if _integrityEnabled():
+                from neurova.tts.model_integrity import find_altered_files, verify_model
+
+                altered = find_altered_files(
+                    key, root, files=[entry["model_file"]], use_cache=False
+                )
+                if altered:
+                    for name, _, _ in altered:
+                        (root / name).unlink(missing_ok=True)
+                    verify_model(key, root, files=[entry["model_file"]])
             logger.info("Whisper 模型就绪: %s @ %s", size, root)
             return model
         except Exception as e:

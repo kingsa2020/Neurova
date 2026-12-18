@@ -15,19 +15,22 @@ onnxruntime 反序列化。此前**零校验**：镜像站投毒、传输截断�
 3. `find_altered_files(...)`：只返回不匹配项（校验后清理重下用）。
 
 设计取舍：
-- **只收 `required_files`**（下载器保证存在的文件）。可选文件（如 bge 的
-  model.onnx、README、meta json）不进清单——不同镜像站的发布集合不完全一致，
-  收进来会把"源差异"误报成"完整性事故"。
-- **不给 `is_model_available` 加哈希校验**：那是每次调用都跑的热路径，对
-  200MB+ 文件逐个 sha256 会让可用性判断变成秒级阻塞。校验只发生在下载之后
-  （一次性）与显式自检时。
+- **只收模型权重与 tokenizer**（`required_files` + ONNX embedding `model.onnx` +
+  ASR whisper 权重）；README/meta json 等非权重文件不进清单，避免把源差异误报为损坏。
+- **不在 `is_model_available` 热路径逐次哈希**：存在性判断仍只看文件是否就绪；完整性
+  校验在下载之后与已有模型首次加载前执行，并按 (path,size,mtime,expected) 缓存结果，
+  命中缓存不重复读盘。
+- **兼容多修订**：仓库 LFS 锚定的 bge ONNX 与上游当前 Xenova 修订哈希不同，两个
+  都作为可接受值，避免旧镜像与新版下载互相误伤。
 """
 
 from __future__ import annotations
 
 import hashlib
+import threading
+from collections import OrderedDict
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple
 
 # 分块读，避免把 440MB 权重整体读进内存
 _CHUNK = 1 << 20
@@ -85,8 +88,61 @@ MANIFEST: Dict[str, Dict[str, str]] = {
         # HF: BAAI/bge-small-zh-v1.5 / MS: AI-ModelScope/bge-small-zh-v1.5
         "model.safetensors": "354763b9b1357bc9c44f62c6be2276321081ed2567773608c0d0785b61d5a026",
         "tokenizer.json": "48cea5d44424912a6fd1ea647bf4fe50b55ab8b1e5879c3275f80e339e8fae26",
+        # ONNX embedding 权重：仓库 LFS 锚定修订（55b6...）；上游 Xenova 当前 master
+        # 为 69a0...（ModelScope/HF API 实测），两者在 COMPATIBLE_HASHES 中同时接受，
+        # 避免旧镜像与新版下载互相误伤。
+        "model.onnx": "55b662cac5fe9fe5c7ab9c922c04c1f47890c169c5a46eb8f2bc82bc8e2def53",
+    },
+    # ASR：openai-whisper `_MODELS` 下载 URL 中的 sha256（官方发布值）
+    "whisper-tiny": {
+        "tiny.pt": "65147644a518d12f04e32d6f3b26facc3f8dd46e5390956a9424a650c0ce22b9",
+    },
+    "whisper-base": {
+        "base.pt": "ed3a0b6b1c0edf879ad9b11b1af5a0e6ab5db9205f891f668f8b0e6c6326e34e",
+    },
+    "whisper-small": {
+        "small.pt": "9ecf779972d90ba49c06d968637d720dd632c55bbf19d441fb42bf17a411e794",
     },
 }
+
+#: 多修订兼容哈希（(模型名, 文件名) → 可接受的另一组 sha256）
+COMPATIBLE_HASHES: Dict[Tuple[str, str], Tuple[str, ...]] = {
+    ("bge-small-zh-v1.5", "model.onnx"): (
+        "69a0b846f4f116b5e6aabf9546ea6754d02264f3211a13a1bd69b31b8040749a",
+    ),
+}
+
+_CACHE_LOCK = threading.RLock()
+_VERIFY_CACHE: "OrderedDict[Tuple[str, str, int, int, Tuple[str, ...]], str]" = OrderedDict()
+_CACHE_MAX = 2048
+
+
+def _accepted_hashes(model_name: str, fname: str, expected: str) -> Tuple[str, ...]:
+    extras = COMPATIBLE_HASHES.get((model_name, fname), ())
+    return (expected,) + tuple(h for h in extras if h != expected)
+
+
+def clear_verification_cache() -> None:
+    with _CACHE_LOCK:
+        _VERIFY_CACHE.clear()
+
+
+def _cached_sha256(model_name: str, fname: str, path: Path,
+                   accepted: Tuple[str, ...]) -> str:
+    st = path.stat()
+    key = (model_name, fname, st.st_size, int(st.st_mtime_ns), accepted)
+    with _CACHE_LOCK:
+        cached = _VERIFY_CACHE.get(key)
+        if cached is not None:
+            _VERIFY_CACHE.move_to_end(key)
+            return cached
+    actual = sha256_file(path)
+    with _CACHE_LOCK:
+        _VERIFY_CACHE[key] = actual
+        _VERIFY_CACHE.move_to_end(key)
+        while len(_VERIFY_CACHE) > _CACHE_MAX:
+            _VERIFY_CACHE.popitem(last=False)
+    return actual
 
 
 def manifest_for(model_name: str) -> Dict[str, str]:
@@ -94,15 +150,22 @@ def manifest_for(model_name: str) -> Dict[str, str]:
     return dict(MANIFEST.get(model_name) or {})
 
 
-def find_altered_files(model_name: str, model_dir: Path) -> List[Tuple[str, str, str]]:
+def find_altered_files(model_name: str, model_dir: Path,
+                       files: Optional[Iterable[str]] = None,
+                       *, use_cache: bool = False) -> List[Tuple[str, str, str]]:
     """返回 [(文件名, 期望 sha256, 实得 sha256)]；全部匹配则为空列表。
 
     上下文：
     - 文件缺失 → 实得值记 "(missing)"，由 `is_model_available` 负责存在性，
       此处只报"对不上"。
     - LFS 指针 → 跳过（未拉取的大文件不是损坏）。
+    - `files` 限定校验子集（如 ONNX 只校验权重）；`use_cache=True` 按
+      (path,size,mtime,expected) 复用校验结果，避免每次加载重复哈希大文件。
     """
     manifest = manifest_for(model_name)
+    if files is not None:
+        wanted = set(files)
+        manifest = {k: v for k, v in manifest.items() if k in wanted}
     altered: List[Tuple[str, str, str]] = []
     for fname, expected in manifest.items():
         p = Path(model_dir) / fname
@@ -111,15 +174,22 @@ def find_altered_files(model_name: str, model_dir: Path) -> List[Tuple[str, str,
         if not p.is_file():
             altered.append((fname, expected, "(missing)"))
             continue
-        actual = sha256_file(p)
-        if actual != expected:
+        accepted = _accepted_hashes(model_name, fname, expected)
+        try:
+            actual = _cached_sha256(model_name, fname, p, accepted) if use_cache else sha256_file(p)
+        except OSError:
+            altered.append((fname, expected, "(missing)"))
+            continue
+        if actual not in accepted:
             altered.append((fname, expected, actual))
     return altered
 
 
-def verify_model(model_name: str, model_dir: Path) -> None:
+def verify_model(model_name: str, model_dir: Path,
+                 files: Optional[Iterable[str]] = None,
+                 *, use_cache: bool = False) -> None:
     """校验模型产物完整性；不匹配抛 RuntimeError（信息含具体文件与双方哈希）。"""
-    altered = find_altered_files(model_name, model_dir)
+    altered = find_altered_files(model_name, model_dir, files=files, use_cache=use_cache)
     if not altered:
         return
     lines = [f"  {n}: 期望 {e} / 实得 {a}" for n, e, a in altered]
@@ -129,6 +199,12 @@ def verify_model(model_name: str, model_dir: Path) -> None:
         + "\n可能原因：镜像站投毒 / 传输截断 / 磁盘损坏。"
         "已按「宁缺勿错」处理——请删除该模型目录后重新下载。"
     )
+
+
+def verify_model_cached(model_name: str, model_dir: Path,
+                        files: Optional[Iterable[str]] = None) -> None:
+    """首次加载前的带缓存校验入口（size/mtime 未变不重复哈希）。"""
+    verify_model(model_name, model_dir, files=files, use_cache=True)
 
 
 def manifest_covers_required_files(model_name: str, required_files: List[str]) -> List[str]:

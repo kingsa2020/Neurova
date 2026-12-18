@@ -214,12 +214,14 @@ class ModelDownloader:
         registry = MODEL_REGISTRY["bge-small-zh-v1.5"]
         target = self.get_model_dir("bge-small-zh-v1.5")
         if not force and self.is_onnx_embedding_available():
+            self._verify_onnx_weights(target, registry, useCache=True)
             return target
 
         with self._ensure_locks_guard:
             onnx_lock = self._ensure_locks.setdefault("bge-small-zh-v1.5:onnx", _threading.Lock())
         with onnx_lock:
             if not force and self.is_onnx_embedding_available():
+                self._verify_onnx_weights(target, registry, useCache=True)
                 return target
             target.mkdir(parents=True, exist_ok=True)
             errors = []
@@ -227,12 +229,35 @@ class ModelDownloader:
                 try:
                     self._downloadOnnxEmbedding(source, target, registry)
                     if self.is_onnx_embedding_available():
+                        self._verify_onnx_weights(target, registry, useCache=False)
                         self._logger.info("ONNX embedding 就绪（来源: %s）: %s", source, target)
                         return target
                     errors.append(f"{source}: 文件不完整")
                 except Exception as e:  # noqa: BLE001 - 逐源降级
                     errors.append(f"{source}: {e}")
             raise RuntimeError("ONNX embedding 下载失败（多源均不可用）: " + "; ".join(errors))
+
+    def _verify_onnx_weights(self, target: Path, registry: dict, *, useCache: bool) -> None:
+        """ONNX embedding 权重加载前校验；损坏清理后抛出完整性命中错误。"""
+        if not self._verify_integrity:
+            return
+        required = list(registry.get("onnx_required_files") or [])
+        weightFiles = [name for name in required if name.lower().endswith(".onnx")]
+        if not weightFiles:
+            return
+        altered = find_altered_files(
+            "bge-small-zh-v1.5", target, files=weightFiles, use_cache=useCache
+        )
+        if not altered:
+            return
+        bad = [n for n, _, _ in altered]
+        for name in bad:
+            try:
+                (target / name).unlink(missing_ok=True)
+            except OSError as e:  # noqa: BLE001 - 清理失败不掩盖校验失败
+                self._logger.warning("清理损坏 ONNX 权重失败: %s - %s", name, e)
+        self._logger.error("ONNX embedding 哈希不匹配（已清理待重下）: %s", bad)
+        verify_model("bge-small-zh-v1.5", target, files=weightFiles)
 
     def _downloadOnnxEmbedding(self, source: str, target: Path, registry: dict) -> None:
         import shutil
@@ -303,8 +328,22 @@ class ModelDownloader:
         model_dir = self.get_model_dir(model_name)
         registry = MODEL_REGISTRY[model_name]
 
-        # 检查是否已下载
+        # 检查是否已下载：存在性通过后仍须过哈希校验（首次加载前一次 + 缓存）
         if not force and self.is_model_available(model_name):
+            if self._verify_integrity:
+                altered = find_altered_files(model_name, model_dir, use_cache=True)
+                if altered:
+                    bad = [n for n, _, _ in altered]
+                    for name in bad:
+                        try:
+                            (model_dir / name).unlink(missing_ok=True)
+                        except OSError as e:  # noqa: BLE001 - 清理失败不掩盖校验失败
+                            self._logger.warning("清理损坏模型文件失败: %s - %s", name, e)
+                    self._logger.error(
+                        "已有模型产物哈希不匹配（拒绝加载，已清理待重下）: %s -> %s",
+                        model_name, bad,
+                    )
+                    verify_model(model_name, model_dir)  # 抛出含双方哈希的 RuntimeError
             self._logger.debug("模型已存在: %s -> %s", model_name, model_dir)
             return model_dir
 
