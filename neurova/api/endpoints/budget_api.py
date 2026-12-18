@@ -63,17 +63,6 @@ class BudgetResponse(BaseModel):
         }
 
 
-class BudgetStatusResponse(BaseModel):
-    """Comprehensive budget status response"""
-    scope: str
-    identifier: str
-    usage: float
-    remaining: float
-    percentage: float
-    is_over_budget: bool
-    alerts_triggered: List[Dict] = []
-
-
 class AlertConfigUpdate(BaseModel):
     """Request model for updating alert configuration"""
     level: str

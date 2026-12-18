@@ -104,17 +104,6 @@ def _get_agent(agent_id: str = ""):
     return get_agent_instance(agent_id)
 
 
-def _get_skill_manager():
-    """获取技能管理器"""
-    try:
-        from neurova.skill_system import SkillRegistry
-
-        return SkillRegistry()
-    except Exception as e:
-        logger.warning("SkillRegistry not available: %s", e)
-        return None
-
-
 def _get_skill_registry_or_503():
     """注册表是技能事实源；不可用必须显式 503，不能回退内置表演列表。"""
     try:

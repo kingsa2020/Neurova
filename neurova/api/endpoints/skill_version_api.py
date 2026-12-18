@@ -101,11 +101,6 @@ def _compare_versions(v1: str, v2: str) -> int:
 compare_versions = _compare_versions
 
 
-def _get_user_id_from_token(request) -> str:
-    """Extract user ID from request state."""
-    return getattr(request.state, "user_id", "anonymous")
-
-
 def _latest_market_version(skill_id: str) -> typing.Optional[str]:
     """市场目录最新版（catalog 单一事实源）。无条目 → None。"""
     try:

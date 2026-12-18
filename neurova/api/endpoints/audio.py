@@ -73,21 +73,6 @@ class SynthesizeRequest(BaseModel):
     voice_ref_text: Optional[str] = Field(default=None, description="参考文本")
 
 
-class TranscribeRequest(BaseModel):
-    """ASR 转写请求"""
-
-    language: str = Field(default="zh", description="语言 (zh/en/auto)")
-
-
-class AudioAPIResponse(BaseModel):
-    """统一 API 响应"""
-
-    code: int = 0
-    message: str = "success"
-    data: Optional[dict] = None
-    request_id: str = ""
-
-
 def _get_voice_engine(engine_type: str):
     """获取 VoiceEngine
 

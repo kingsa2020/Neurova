@@ -68,13 +68,6 @@ class ChannelStatusResponse(BaseModel):
     extra: Dict[str, Any] = Field(default_factory=dict)
 
 
-class ChannelListResponse(BaseModel):
-    """渠道列表响应"""
-
-    running: bool
-    adapters: Dict[str, ChannelStatusResponse]
-
-
 class SendMessageRequest(BaseModel):
     """发送消息请求"""
 
@@ -99,14 +92,6 @@ class ConnectRequest(BaseModel):
     app_secret: str = Field("", description="应用密钥")
     use_stream: bool = Field(True, description="是否使用 Stream 模式")
     extra: Dict[str, Any] = Field(default_factory=dict)
-
-
-class WebhookConfigRequest(BaseModel):
-    """Webhook 配置请求"""
-
-    webhook_url: str = Field("", description="Webhook 回调 URL")
-    token: str = Field("", description="验证 Token")
-    encrypt_key: str = Field("", description="加密密钥")
 
 
 # ============================================================

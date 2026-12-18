@@ -135,17 +135,6 @@ def persist_artifact(info: Dict[str, Any], db_path: Optional[str] = None) -> Non
         logger.warning("artifact 元数据写穿失败（降级内存态）: %s", e)
 
 
-def delete_artifact_record(artifact_id: str, db_path: Optional[str] = None) -> None:
-    """从 artifacts 表删除单条元数据（失败仅告警）。"""
-    try:
-        from neurova.core.database import short_transaction
-
-        with short_transaction(_artifacts_db_path(db_path)) as conn:
-            conn.execute("DELETE FROM artifacts WHERE artifact_id = ?", (artifact_id,))
-    except Exception as e:  # noqa: BLE001
-        logger.warning("artifact 元数据删除失败: %s", e)
-
-
 def hydrate_artifacts_store(db_path: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
     """启动水合：磁盘文件仍在的条目恢复进 `_artifacts_store`，丢盘条目自动清理。
 

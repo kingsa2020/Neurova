@@ -23,12 +23,6 @@ logger = get_logger(__name__)
 router = APIRouter(dependencies=[Depends(get_current_user)],)
 
 
-class SchemaFormat(str, Enum):
-    OPENAI = "openai"
-    ANTHROPIC = "anthropic"
-    NEUROVA = "neurova"
-
-
 class ToolSchema(BaseModel):
     name: str
     description: str = ""

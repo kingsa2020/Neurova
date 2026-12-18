@@ -103,18 +103,6 @@ def get_experience_kb():
     return _kb
 
 
-def reset_experience_kb() -> None:
-    """重置单例（测试用）。"""
-    global _kb
-    with _kb_lock:
-        if _kb is not None:
-            try:
-                _kb.close()
-            except Exception:
-                pass
-        _kb = None
-
-
 # ─────────────────────────────────────────────────────────────────────────────
 # 记录映射（EKB 行 → 前端 ExperienceRecord 契约）
 # ─────────────────────────────────────────────────────────────────────────────

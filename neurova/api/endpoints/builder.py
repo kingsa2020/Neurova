@@ -20,16 +20,6 @@ router = APIRouter(dependencies=[Depends(get_current_user)],)
 # ── Models ─────────────────────────────────────────────
 
 
-class TemplateInfo(BaseModel):
-    id: str = ""
-    name: str = ""
-    description: str = ""
-    personality: str = ""
-    system_prompt: str = ""
-    tags: typing.List[str] = Field(default_factory=list)
-    category: str = "general"
-
-
 class BuildRequest(BaseModel):
     name: str
     template_id: typing.Optional[str] = None
@@ -37,14 +27,6 @@ class BuildRequest(BaseModel):
     personality: str = ""
     model: typing.Optional[str] = None
     config: typing.Optional[dict] = None
-
-
-class BuildResponse(BaseModel):
-    agent_id: str
-    name: str
-    template_id: typing.Optional[str] = None
-    status: str = "created"
-    created_at: str = ""
 
 
 class ValidateRequest(BaseModel):

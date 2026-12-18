@@ -219,17 +219,6 @@ def getTeamRoster(team_id: str) -> Optional[Dict[str, Any]]:
     return dict(team) if team else None
 
 
-def currentUserTenant() -> str:
-    """当前请求租户（内部复用面用；HTTP 面走依赖注入的身份字典）。
-
-    单源已收敛至 user_group_model.currentUserTenantId（A9 收敛），本函数
-    保留为兼容转调。
-    """
-    from neurova.auth.user_group_model import currentUserTenantId
-
-    return currentUserTenantId()
-
-
 # ---------------------------------------------------------------------------
 # S10 临时团队沉淀（agent 提议 → 人批准 → 写入本单源）
 # 团队是用户资产，agent 不得自行立队：提议先挂审批链（L1），批准前只进

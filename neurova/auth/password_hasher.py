@@ -281,9 +281,3 @@ def get_password_hasher() -> PasswordHasher:
     return _password_hasher
 
 
-def reset_password_hasher():
-    """
-    重置密码哈希器实例（用于测试）
-    """
-    global _password_hasher
-    _password_hasher = None

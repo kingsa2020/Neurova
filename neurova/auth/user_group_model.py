@@ -1088,16 +1088,6 @@ def get_user_group_manager() -> UserGroupManager:
     return _user_group_manager
 
 
-def reset_user_group_manager():
-    """
-    重置用户组管理器实例（用于测试）
-    """
-    global _user_group_manager
-    if _user_group_manager is not None:
-        _user_group_manager._save_groups()
-        _user_group_manager = None
-
-
 def resolveUserDepartment(
     username: str,
     *,

@@ -59,18 +59,6 @@ class CancelPairingRequest(BaseModel):
     code: str = Field(..., description="要撤回的配对码")
 
 
-class PairedDeviceResponse(BaseModel):
-    """已配对设备响应"""
-
-    pairing_id: str
-    device_name: str
-    device_type: str
-    device_id: Optional[str] = None
-    paired_at: float
-    last_active: Optional[float] = None
-    is_online: bool = False
-
-
 # ---------------------------------------------------------------------------
 # 配对码（一次性）与在册设备（长期）分两处存
 # ---------------------------------------------------------------------------

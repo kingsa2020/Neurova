@@ -19,7 +19,7 @@ try:
 except ImportError:
     APIVersion = None  # type: ignore[assignment,misc]
 
-from neurova.api.error_codes import ErrorCodes
+from neurova.interfaces.api_standard import ErrorCodes
 
 from neurova.interfaces import api_standard
 

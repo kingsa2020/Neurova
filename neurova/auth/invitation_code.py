@@ -738,13 +738,3 @@ def get_invitation_code_model() -> InvitationCodeModel:
     return _invitation_code_model
 
 
-def reset_invitation_code_model():
-    """
-    重置邀请码管理器实例（用于测试）
-    """
-    global _invitation_code_model
-    if _invitation_code_model is not None:
-        # 关闭数据库连接
-        if _invitation_code_model._conn:
-            _invitation_code_model._conn.close()
-        _invitation_code_model = None

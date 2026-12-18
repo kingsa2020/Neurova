@@ -76,12 +76,6 @@ class AddAgentRequest(BaseModel):
     agent_id: str = Field(..., description="Agent ID", min_length=1)
 
 
-class RemoveAgentRequest(BaseModel):
-    """从共享组移除 Agent 请求"""
-
-    agent_id: str = Field(..., description="Agent ID", min_length=1)
-
-
 # ── API 端点 ──────────────────────────────────────────────────────────────────
 
 

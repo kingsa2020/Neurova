@@ -277,12 +277,6 @@ class UpdateAgentRequest(BaseModel):
     config: Dict[str, Any] = Field(default_factory=dict, description="额外配置")
 
 
-class UpdatePersonalityRequest(BaseModel):
-    """更新性格请求"""
-
-    personality: Dict[str, Any] = Field(..., description="性格配置")
-
-
 class DecisionRequest(BaseModel):
     """决策请求"""
 

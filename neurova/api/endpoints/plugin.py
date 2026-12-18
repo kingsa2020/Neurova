@@ -142,10 +142,6 @@ class InstallPluginRequest(BaseModel):
     config: typing.Optional[dict] = None
 
 
-class PluginConfigUpdateRequest(BaseModel):
-    config: dict
-
-
 def _pluginView(name: str) -> dict:
     """把一个插件拼成端点读数（唯一形态，供列表/详情/状态复用）。
 
