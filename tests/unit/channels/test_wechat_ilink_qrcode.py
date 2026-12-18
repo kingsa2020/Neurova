@@ -117,6 +117,7 @@ class TestAuthenticateIlinkNonBlocking:
         # 硬纪律：触碰 token 路径的测试必须 HOME/USERPROFILE → tmp + 显式 tmp token_file 双保险
         monkeypatch.setenv("HOME", str(tmp_path))
         monkeypatch.setenv("USERPROFILE", str(tmp_path))
+        monkeypatch.setenv("NEUROVA_DATA_DIR", str(tmp_path))  # F-47：tmp 作为允许数据根
 
         post = MagicMock(return_value=_fake_response(
             {"success": True, "qr_code_url": "https://qr.example/x", "qr_id": "qr-1"}
@@ -148,6 +149,7 @@ class TestAuthenticateIlinkNonBlocking:
     def test_qrcode_generation_failure_still_returns_false_fast(self, monkeypatch, tmp_path):
         monkeypatch.setenv("HOME", str(tmp_path))
         monkeypatch.setenv("USERPROFILE", str(tmp_path))
+        monkeypatch.setenv("NEUROVA_DATA_DIR", str(tmp_path))  # F-47：tmp 作为允许数据根
         post = MagicMock(return_value=_fake_response({"success": False}))
         get = MagicMock()
         monkeypatch.setattr(wa.requests, "post", post)
@@ -165,6 +167,7 @@ class TestAuthenticateIlinkNonBlocking:
         """有 bot_token → 真实 verify 链路不变（不得误伤已认证路径）。"""
         monkeypatch.setenv("HOME", str(tmp_path))
         monkeypatch.setenv("USERPROFILE", str(tmp_path))
+        monkeypatch.setenv("NEUROVA_DATA_DIR", str(tmp_path))  # F-47：tmp 作为允许数据根
         get = MagicMock(return_value=_fake_response({"valid": True}))
         post = MagicMock()
         monkeypatch.setattr(wa.requests, "get", get)

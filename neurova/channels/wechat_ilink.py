@@ -28,12 +28,12 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from neurova.channels.base import ChannelAdapter, ChannelConfig, ChannelEventType
+from neurova.channels.ilink_token_path import resolveIlinkTokenPath
 from neurova.channels.voice_ingress import AUDIO_BYTES_KEY, INBOUND_VOICE_PLACEHOLDER
 from neurova.channels.wechat_ilink_client import DEFAULT_BASE_URL, ILinkClient
 
 logger = logging.getLogger(__name__)
 
-_DEFAULT_TOKEN_FILE = "~/.Neurova/weixin_bot_token"
 _TEXT_DEDUP_WINDOW_S = 300.0
 _MAX_BACKOFF_S = 120.0
 
@@ -61,7 +61,8 @@ class WeChatILinkAdapter(ChannelAdapter):
         extra = config.extra or {}
         self._extra = extra
 
-        self._token_file = str(Path(extra.get("token_file") or _DEFAULT_TOKEN_FILE).expanduser())
+        # F-47：token 文件路径仅允许数据根/~/.Neurova 内（越界显式 ValueError）
+        self._token_file = str(resolveIlinkTokenPath(extra.get("token_file")))
         self._base_url = str(extra.get("base_url") or DEFAULT_BASE_URL).rstrip("/")
         self._media_dir = str(extra.get("media_directory") or "")
 
@@ -97,9 +98,10 @@ class WeChatILinkAdapter(ChannelAdapter):
         return bool(self._connected)
 
     def _read_token_file(self) -> str:
+        """读取 token 文件；仅缺失视为未登录，权限/目录等读取故障显式上抛（F-47）。"""
         try:
             return Path(self._token_file).read_text(encoding="utf-8").strip()
-        except (OSError, IOError):
+        except FileNotFoundError:
             return ""
 
     def _load_context_tokens(self) -> None:

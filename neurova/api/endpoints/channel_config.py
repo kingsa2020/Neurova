@@ -31,6 +31,10 @@ from pydantic import BaseModel, Field
 
 from neurova.channels import identity_binding
 from neurova.channels.base import ChannelConfig
+from neurova.channels.ilink_token_path import (  # noqa: F401 - 兼容旧常量名
+    ILINK_DEFAULT_TOKEN_FILE,
+    resolveIlinkTokenPath,
+)
 from neurova.channels.dingtalk import create_dingtalk_adapter
 from neurova.channels.discord import create_discord_adapter
 from neurova.channels.feishu import create_feishu_adapter
@@ -254,17 +258,20 @@ def _requireChannelAccess(agent_id: str, current_user: Any = None, *, action: st
 
 
 # ============================================================
-# iLink 扫码登录辅助（F-2/F-3：非阻塞两段式）
+# iLink 扫码登录辅助（F-2/F-3：非阻塞两段式；F-47：路径单源约束）
 # ============================================================
-
-# 与 wechat_auth._authenticate_ilink 的缺省路径保持一致
-ILINK_DEFAULT_TOKEN_FILE = "~/.Neurova/weixin_bot_token"
 
 
 def _wechat_extra_token_file(extra: Dict[str, Any]) -> str:
-    """解析 iLink token 文件路径（expanduser，绝不写回 ~ 原始串）。"""
-    token_file = (extra or {}).get("token_file") or ILINK_DEFAULT_TOKEN_FILE
-    return str(Path(token_file).expanduser())
+    """解析 iLink token 文件路径（expanduser + 允许根校验，绝不写回 ~ 原始串）。"""
+    return str(resolveIlinkTokenPath((extra or {}).get("token_file")))
+
+
+def _validateWechatTokenPath(extra: Dict[str, Any]) -> None:
+    """wechat ilink 配置路径前置校验（越界显式 ValueError，供端点映射 400）。"""
+    mode = (extra or {}).get("mode", "ilink")
+    if mode == "ilink":
+        resolveIlinkTokenPath((extra or {}).get("token_file"))
 
 
 def _read_token_file(path: str) -> str:
@@ -370,9 +377,18 @@ async def bootstrap_channel_adapters(manager=None) -> Dict[str, int]:
             if not isinstance(cfg, dict) or not cfg.get("enabled", True):
                 stats["skipped"] += 1
                 continue
-            if channel_type == "wechat" and _wechat_needs_scan(cfg.get("extra") or {}):
-                stats["skipped"] += 1
-                continue
+            if channel_type == "wechat":
+                try:
+                    needsScan = _wechat_needs_scan(cfg.get("extra") or {})
+                except ValueError as exc:  # F-47：坏路径不拖垮整场装配
+                    stats["failed"] += 1
+                    logger.error(
+                        "渠道 token 文件路径非法 %s(agent=%s): %s", channel_type, agent_id, exc
+                    )
+                    continue
+                if needsScan:
+                    stats["skipped"] += 1
+                    continue
             channel_config = ChannelConfig(
                 channel_type=channel_type,
                 enabled=True,
@@ -805,6 +821,12 @@ async def create_or_update_config(
     """
 # 钉钉 client_id/client_secret 提升为规范 app_id/app_secret
     _promote_credential_aliases(request.channel_type, request)
+    # F-47：iLink token 文件路径只允许数据根/~/.Neurova 内，越界在落盘前 400 拒
+    if request.channel_type == "wechat":
+        try:
+            _validateWechatTokenPath(request.extra)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
     # 会话存档只收指针（库路径／环境变量名／私钥文件路径）：明文密钥在写入口就拒，
     # 不等到读取面才炸。extra 由 GET 原样回显，明文进来即等于对外泄露。
     if request.channel_type == "wecom":
@@ -991,8 +1013,13 @@ async def migrate_agent_configs(
         cfg = target[channel_type]
         if not cfg.get("enabled", True):
             continue
-        if channel_type == "wechat" and _wechat_needs_scan(cfg.get("extra") or {}):
-            continue
+        if channel_type == "wechat":
+            try:
+                if _wechat_needs_scan(cfg.get("extra") or {}):
+                    continue
+            except ValueError as exc:  # F-47：坏路径显式记入迁移失败
+                migrationFailures.append(f"{channel_type}: token 路径非法({exc})")
+                continue
         channel_config = ChannelConfig(
             channel_type=channel_type,
             enabled=True,
@@ -1075,6 +1102,12 @@ async def test_connection(
     agent_id = _norm_agent(agent_id)
     """测试渠道连接是否正常"""
     _requireChannelAccess(agent_id, current_user, action="test")
+    # F-47：token_file 越界显式 400，不进入 needs_scan/适配器创建
+    if channel_type == "wechat":
+        try:
+            _validateWechatTokenPath(request.extra)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
     # F-2：wechat iLink 无 token 时诚实失败并引导扫码——绝不创建适配器
     # （旧路径会进入 authenticate→二维码 300s 阻塞轮询，或空 extra 假成功）
     if channel_type == "wechat" and _wechat_needs_scan(request.extra):

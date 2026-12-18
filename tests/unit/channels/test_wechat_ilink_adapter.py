@@ -60,6 +60,12 @@ class FakeClient:
         return {"ret": 0, "msg_id": "m-1"}
 
 
+@pytest.fixture(autouse=True)
+def _tokenDataRoot(tmp_path, monkeypatch):
+    """F-47：token 文件路径限数据根/~/.Neurova 内；本档 tmp_path 即数据根。"""
+    monkeypatch.setenv("NEUROVA_DATA_DIR", str(tmp_path))
+
+
 def _cfg(tmp_path, **extra):
     ex = {"token_file": str(tmp_path / "bot_token"), **extra}
     return ChannelConfig(channel_type="wechat", enabled=True, extra=ex)

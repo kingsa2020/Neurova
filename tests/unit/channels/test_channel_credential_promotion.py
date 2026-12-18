@@ -147,9 +147,10 @@ def test_qq_consumes_client_secret_from_extra():
 # ------------------------------------------------------------------
 
 
-def test_wechat_ilink_factory_routes_to_real_protocol_adapter(tmp_path):
+def test_wechat_ilink_factory_routes_to_real_protocol_adapter(tmp_path, monkeypatch):
     from neurova.channels.wechat_ilink import WeChatILinkAdapter
 
+    monkeypatch.setenv("NEUROVA_DATA_DIR", str(tmp_path))  # F-47：tmp 作为允许数据根
     adapter = _create_adapter(
         "wechat",
         _cfg(

@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, Optional
 
+from neurova.channels.ilink_token_path import resolveIlinkTokenPath
 from neurova.channels.wecom_token import buildTokenUrl, parseTokenPayload
 
 try:
@@ -108,7 +109,8 @@ class WeChatAuthMixin:
         """
         a = self.adapter
         a.ilink_bot_token = config.get("bot_token", "")
-        a.ilink_token_file = config.get("token_file", "~/.Neurova/weixin_bot_token")
+        # F-47：token 文件路径仅允许数据根/~/.Neurova 内（越界显式 ValueError）
+        a.ilink_token_file = str(resolveIlinkTokenPath(config.get("token_file")))
         a.ilink_media_dir = config.get("media_directory", "")
         a.ilink_message_merge = config.get("message_merge", "false").lower() == "true"
         a.ilink_private_strategy = config.get("private_strategy", "open")
@@ -118,25 +120,24 @@ class WeChatAuthMixin:
         whitelist = config.get("whitelist_users", "")
         a.ilink_whitelist_users = [u.strip() for u in whitelist.split(",") if u.strip()] if whitelist else []
 
-        # 扩展 token_file 路径
-        if a.ilink_token_file.startswith("~"):
-            a.ilink_token_file = str(Path(a.ilink_token_file).expanduser())
-
         # 如果已有 token，直接验证
         if a.ilink_bot_token:
             return self._verify_ilink_token()
 
-        # 尝试从文件加载 token
+        # 尝试从文件加载 token（仅缺失视为未登录；权限/目录等读取故障显式上抛）
         token_path = Path(a.ilink_token_file)
         if token_path.exists():
             try:
-                with open(token_path, "r") as f:
+                with open(token_path, "r", encoding="utf-8") as f:
                     a.ilink_bot_token = f.read().strip()
-                if a.ilink_bot_token:
-                    logger.info("从文件加载 iLink Token: %s", a.ilink_token_file)
-                    return self._verify_ilink_token()
-            except (OSError, IOError) as e:
-                logger.warning("加载 Token 文件失败: %s", e)
+            except FileNotFoundError:
+                pass
+            except OSError as e:
+                logger.error("加载 Token 文件失败: %s", e)
+                raise
+            if a.ilink_bot_token:
+                logger.info("从文件加载 iLink Token: %s", a.ilink_token_file)
+                return self._verify_ilink_token()
 
         # 无凭证：只生成二维码（单次 POST、零轮询）并诚实返回 False——绝不同步等待扫码
         # （台账②根修：旧的 300s requests.get + time.sleep(3) 同步轮询等待体已删除，
@@ -228,19 +229,21 @@ class WeChatAuthMixin:
             return False
 
     def _save_ilink_token(self):
-        """保存 iLink Token 到本地文件"""
+        """保存 iLink Token 到本地文件（F-47：路径校验；写失败显式上抛）。"""
         a = self.adapter
         if not a.ilink_token_file:
             return
 
+        token_path = resolveIlinkTokenPath(a.ilink_token_file)
+        a.ilink_token_file = str(token_path)
         try:
-            token_path = Path(a.ilink_token_file)
             token_path.parent.mkdir(parents=True, exist_ok=True)
-            with open(token_path, "w") as f:
+            with open(token_path, "w", encoding="utf-8") as f:
                 f.write(a.ilink_bot_token)
             logger.info("iLink Token 已保存到: %s", a.ilink_token_file)
-        except (OSError, IOError) as e:
+        except OSError as e:
             logger.error("保存 Token 失败: %s", e)
+            raise
 
     # ============================================================
     # 微信公众号认证
