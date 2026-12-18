@@ -6,7 +6,7 @@
 import json
 import hashlib
 import re
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from neurova.core.logger import get_logger
 from neurova.session_repository import SessionRepository, resolveStoredSessionOwner
 import threading
@@ -423,36 +423,44 @@ class SessionManager(SessionRepository):
     def readTimelinePage(
         self, agent_id: str, session_id: str, limit: int = 0, offset: int = 0
     ) -> Dict[str, Any]:
-        """分页读取会话时间线（坏行跳过）。
+        """流式逐行分页读取会话时间线（坏行跳过，不整文件载入内存）。
 
-        `offset` 跳过全量前 N 条；`limit>0` 取剩余范围内最近 N 条；`total` 恒为全量有效事件数。
+        `offset` 跳过全量前 N 条；`limit>0` 取剩余范围内最近 N 条（有界 deque 只留
+        limit 条）；`total` 恒为全量有效事件数。
         """
         path = self._get_timeline_file(agent_id, session_id)
         if not path.exists():
             return {"events": [], "total": 0}
-        events: List[Dict[str, Any]] = []
+        pageSize = int(limit or 0)
+        offsetVal = max(0, int(offset or 0))
+        window: Any = deque(maxlen=pageSize) if pageSize > 0 else []
+        total = 0
         file_lock = self._get_file_lock(path)
         with file_lock:
             try:
-                lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+                with path.open("r", encoding="utf-8", errors="replace") as handle:
+                    for rawLine in handle:
+                        line = rawLine.strip()
+                        if not line:
+                            continue
+                        try:
+                            parsed = json.loads(line)
+                        except json.JSONDecodeError:
+                            continue
+                        if not isinstance(parsed, dict):
+                            continue
+                        total += 1
+                        if total <= offsetVal:
+                            continue
+                        window.append(parsed)
             except OSError as e:
                 logger.warning("时间线读取失败: %s", e)
                 return {"events": [], "total": 0}
-        for line in lines:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                parsed = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(parsed, dict):
-                events.append(parsed)
-        total = len(events)
-        return {
-            "events": sliceTimelineEvents(events, limit=limit, offset=offset),
-            "total": total,
-        }
+        events = list(window)
+        # 保持 sliceTimelineEvents 单源口径（limit<=0 等情况与历史一致）
+        if pageSize <= 0:
+            events = sliceTimelineEvents(events, limit=0, offset=0)
+        return {"events": events, "total": total}
 
     def read_timeline(
         self, agent_id: str, session_id: str, limit: int = 0, offset: int = 0
