@@ -470,117 +470,124 @@ class OntologyPipeline:
             raise ValueError(
                 "跨租户回滚拒绝：基线 %s 属于租户 %r，目标租户 %r"
                 % (toBaselineId, resolve_tenant(row), tenant))
-        shapesRegistry = ShapeRegistry(self._store)
-        log = ChangeLog(self._store)
-        restored = {"terms": 0, "rules": 0, "shapes": 0}
+        failures: List[Dict[str, Any]] = []
+        with self._store.batchScope():
+            shapesRegistry = ShapeRegistry(self._store)
+            log = ChangeLog(self._store)
+            restored = {"terms": 0, "rules": 0, "shapes": 0}
 
-        snapTerms = {t["term_id"]: t for t in (snapshot.get("terms") or [])}
-        for currentId in [t["term_id"] for t in self._registry.terms(tenantId=tenant)]:
-            if currentId not in snapTerms:
-                impact = self._registry.impactOf(currentId, tenantId=tenant)
-                # 与 API 删除面同一判据（knowledge_ontology._impactBlocksDelete 同源）：
-                # 被事实/主体类型/子术语引用的不删，进审计账 reasons
-                blocked = (impact.get("fact_count") or impact.get("typed_subject_count")
-                           or impact.get("child_terms"))
-                if not blocked:
-                    try:
+            snapTerms = {t["term_id"]: t for t in (snapshot.get("terms") or [])}
+            for currentId in [t["term_id"] for t in self._registry.terms(tenantId=tenant)]:
+                if currentId not in snapTerms:
+                    impact = self._registry.impactOf(currentId, tenantId=tenant)
+                    # 与 API 删除面同一判据（knowledge_ontology._impactBlocksDelete 同源）：
+                    # 被事实/主体类型/子术语引用的不删，进审计账 reasons
+                    blocked = (impact.get("fact_count") or impact.get("typed_subject_count")
+                               or impact.get("child_terms"))
+                    if not blocked:
                         currentTerm = self._registry.term(currentId, tenantId=tenant)
-                        self._registry.dropTerm(currentId, tenantId=tenant,
-                                                recordChange=False)
-                        log.append(tenantId=tenant, actor=actor, action="rollback_delete",
-                                   targetType="term", targetId=currentId,
-                                   beforeJson=currentTerm or {}, afterJson={},
-                                   reason="回滚到 %s" % toBaselineId, baselineId=toBaselineId)
-                    except (LookupError, ValueError):
-                        pass
-        for termId, spec in sorted(snapTerms.items()):
-            current = self._registry.term(termId, tenantId=tenant)
-            if current != spec:
-                self._registry.register(
-                    termId, spec["kind"], label=spec.get("label", ""),
-                    parentTermId=spec.get("parent_term_id"),
-                    domain=spec.get("domain_terms"), rangeTerms=spec.get("range_terms"),
-                    rangeKinds=spec.get("range_kinds"),
-                    cardinality=spec.get("cardinality"),
-                    disjointWith=spec.get("disjoint_with"),
-                    requiredProps=spec.get("required_props"),
-                    inverseOf=spec.get("inverse_of"), symmetric=spec.get("symmetric", False),
-                    transitive=spec.get("transitive", False),
-                    aliases=spec.get("aliases"), externalIris=spec.get("external_iris"),
-                    definition=spec.get("definition") or "", datatype=spec.get("datatype") or "",
-                    deprecated=spec.get("deprecated", False),
-                    replacedBy=spec.get("replaced_by", ""),
-                    identityKeys=spec.get("identity_keys"),
-                    labels=spec.get("labels"), altLabels=spec.get("alt_labels"),
-                    module=spec.get("module", ""), qualifierSchema=spec.get("qualifier_schema"),
-                    version=spec.get("version", "v1"), tenantId=tenant,
-                    recordChange=False)
-                log.append(tenantId=tenant, actor=actor, action="rollback_restore",
-                           targetType="term", targetId=termId,
-                           beforeJson=current, afterJson=spec,
-                           reason="回滚到 %s" % toBaselineId, baselineId=toBaselineId)
-                restored["terms"] += 1
+                        try:
+                            self._registry.dropTerm(currentId, tenantId=tenant,
+                                                    recordChange=False)
+                        except Exception as exc:  # noqa: BLE001 - 失败进回执，不静默吞
+                            failures.append({"kind": "term", "id": currentId,
+                                             "reason": str(exc)})
+                        else:
+                            log.append(tenantId=tenant, actor=actor, action="rollback_delete",
+                                       targetType="term", targetId=currentId,
+                                       beforeJson=currentTerm or {}, afterJson={},
+                                       reason="回滚到 %s" % toBaselineId, baselineId=toBaselineId)
+            for termId, spec in sorted(snapTerms.items()):
+                current = self._registry.term(termId, tenantId=tenant)
+                if current != spec:
+                    self._registry.register(
+                        termId, spec["kind"], label=spec.get("label", ""),
+                        parentTermId=spec.get("parent_term_id"),
+                        domain=spec.get("domain_terms"), rangeTerms=spec.get("range_terms"),
+                        rangeKinds=spec.get("range_kinds"),
+                        cardinality=spec.get("cardinality"),
+                        disjointWith=spec.get("disjoint_with"),
+                        requiredProps=spec.get("required_props"),
+                        inverseOf=spec.get("inverse_of"), symmetric=spec.get("symmetric", False),
+                        transitive=spec.get("transitive", False),
+                        aliases=spec.get("aliases"), externalIris=spec.get("external_iris"),
+                        definition=spec.get("definition") or "", datatype=spec.get("datatype") or "",
+                        deprecated=spec.get("deprecated", False),
+                        replacedBy=spec.get("replaced_by", ""),
+                        identityKeys=spec.get("identity_keys"),
+                        labels=spec.get("labels"), altLabels=spec.get("alt_labels"),
+                        module=spec.get("module", ""), qualifierSchema=spec.get("qualifier_schema"),
+                        version=spec.get("version", "v1"), tenantId=tenant,
+                        recordChange=False)
+                    log.append(tenantId=tenant, actor=actor, action="rollback_restore",
+                               targetType="term", targetId=termId,
+                               beforeJson=current, afterJson=spec,
+                               reason="回滚到 %s" % toBaselineId, baselineId=toBaselineId)
+                    restored["terms"] += 1
 
-        snapRules = {r["rule_id"]: r for r in (snapshot.get("rules") or [])}
-        for currentId in [r["rule_id"] for r in self._engine.rules(tenantId=tenant)]:
-            if currentId not in snapRules:
-                currentRule = self._engine.rule(currentId, tenantId=tenant)
-                self._engine.dropRule(currentId, reason="回滚到 %s" % toBaselineId,
-                                      tenantId=tenant, recordChange=False)
-                log.append(tenantId=tenant, actor=actor, action="rollback_delete",
-                           targetType="rule", targetId=currentId,
-                           beforeJson=currentRule or {}, afterJson={},
-                           reason="回滚到 %s" % toBaselineId, baselineId=toBaselineId)
-        for ruleId, spec in snapRules.items():
-            current = self._engine.rule(ruleId, tenantId=tenant)
-            if current is None or current.get("body") != spec.get("body"):
-                self._engine.registerRule(
-                    ruleId, spec["head_predicate"],
-                    self._engine.toAuthoringBody(spec.get("body") or []),
-                    headSubjectVar=spec.get("head_subject_var", "X"),
-                    enabled=spec.get("enabled", True),
-                    version=spec.get("version", "v1"),
-                    headObjectConst=spec.get("head_object_const", ""),
-                    shape=spec.get("shape", ""),
-                    materialization=spec.get("materialization", "observe"),
-                    tenantId=tenant, recordChange=False)
-                log.append(tenantId=tenant, actor=actor, action="rollback_restore",
-                           targetType="rule", targetId=ruleId,
-                           beforeJson=current or {}, afterJson=spec,
-                           reason="回滚到 %s" % toBaselineId, baselineId=toBaselineId)
-                restored["rules"] += 1
+            snapRules = {r["rule_id"]: r for r in (snapshot.get("rules") or [])}
+            for currentId in [r["rule_id"] for r in self._engine.rules(tenantId=tenant)]:
+                if currentId not in snapRules:
+                    currentRule = self._engine.rule(currentId, tenantId=tenant)
+                    self._engine.dropRule(currentId, reason="回滚到 %s" % toBaselineId,
+                                          tenantId=tenant, recordChange=False)
+                    log.append(tenantId=tenant, actor=actor, action="rollback_delete",
+                               targetType="rule", targetId=currentId,
+                               beforeJson=currentRule or {}, afterJson={},
+                               reason="回滚到 %s" % toBaselineId, baselineId=toBaselineId)
+            for ruleId, spec in snapRules.items():
+                current = self._engine.rule(ruleId, tenantId=tenant)
+                if current is None or current.get("body") != spec.get("body"):
+                    self._engine.registerRule(
+                        ruleId, spec["head_predicate"],
+                        self._engine.toAuthoringBody(spec.get("body") or []),
+                        headSubjectVar=spec.get("head_subject_var", "X"),
+                        enabled=spec.get("enabled", True),
+                        version=spec.get("version", "v1"),
+                        headObjectConst=spec.get("head_object_const", ""),
+                        shape=spec.get("shape", ""),
+                        materialization=spec.get("materialization", "observe"),
+                        tenantId=tenant, recordChange=False)
+                    log.append(tenantId=tenant, actor=actor, action="rollback_restore",
+                               targetType="rule", targetId=ruleId,
+                               beforeJson=current or {}, afterJson=spec,
+                               reason="回滚到 %s" % toBaselineId, baselineId=toBaselineId)
+                    restored["rules"] += 1
 
-        snapShapes = {s["shape_id"]: s for s in (snapshot.get("shapes") or [])}
-        for currentId in [s["shape_id"] for s in shapesRegistry.list(tenantId=tenant)]:
-            if currentId not in snapShapes:
-                currentShape = shapesRegistry.get(currentId, tenantId=tenant)
-                shapesRegistry.delete(currentId, tenantId=tenant, recordChange=False)
-                log.append(tenantId=tenant, actor=actor, action="rollback_delete",
-                           targetType="shape", targetId=currentId,
-                           beforeJson=currentShape or {}, afterJson={},
-                           reason="回滚到 %s" % toBaselineId, baselineId=toBaselineId)
-        for shapeId, spec in snapShapes.items():
-            current = shapesRegistry.get(shapeId, tenantId=tenant)
-            if current is None or current.get("constraint") != spec.get("constraint"):
-                shapesRegistry.register(
-                    tenantId=tenant, shapeId=shapeId,
-                    targetKind=spec.get("target_kind", "relation"),
-                    targetTermId=spec.get("target_term_id", ""),
-                    pathJson=spec.get("path"), constraintKind=spec.get("constraint_kind"),
-                    constraintJson=spec.get("constraint"), severity=spec.get("severity"),
-                    message=spec.get("message", ""), enabled=spec.get("enabled", True),
-                    version=spec.get("version", "v1"), recordChange=False)
-                log.append(tenantId=tenant, actor=actor, action="rollback_restore",
-                           targetType="shape", targetId=shapeId,
-                           beforeJson=current or {}, afterJson=spec,
-                           reason="回滚到 %s" % toBaselineId, baselineId=toBaselineId)
-                restored["shapes"] += 1
+            snapShapes = {s["shape_id"]: s for s in (snapshot.get("shapes") or [])}
+            for currentId in [s["shape_id"] for s in shapesRegistry.list(tenantId=tenant)]:
+                if currentId not in snapShapes:
+                    currentShape = shapesRegistry.get(currentId, tenantId=tenant)
+                    shapesRegistry.delete(currentId, tenantId=tenant, recordChange=False)
+                    log.append(tenantId=tenant, actor=actor, action="rollback_delete",
+                               targetType="shape", targetId=currentId,
+                               beforeJson=currentShape or {}, afterJson={},
+                               reason="回滚到 %s" % toBaselineId, baselineId=toBaselineId)
+            for shapeId, spec in snapShapes.items():
+                current = shapesRegistry.get(shapeId, tenantId=tenant)
+                if current is None or current.get("constraint") != spec.get("constraint"):
+                    shapesRegistry.register(
+                        tenantId=tenant, shapeId=shapeId,
+                        targetKind=spec.get("target_kind", "relation"),
+                        targetTermId=spec.get("target_term_id", ""),
+                        pathJson=spec.get("path"), constraintKind=spec.get("constraint_kind"),
+                        constraintJson=spec.get("constraint"), severity=spec.get("severity"),
+                        message=spec.get("message", ""), enabled=spec.get("enabled", True),
+                        version=spec.get("version", "v1"), recordChange=False)
+                    log.append(tenantId=tenant, actor=actor, action="rollback_restore",
+                               targetType="shape", targetId=shapeId,
+                               beforeJson=current or {}, afterJson=spec,
+                               reason="回滚到 %s" % toBaselineId, baselineId=toBaselineId)
+                    restored["shapes"] += 1
 
-        self._engine.ensureAutoRules(tenantId=tenant, recordChange=False)
-        self._engine.fireAll(tenantId=tenant)
+            self._engine.ensureAutoRules(tenantId=tenant, recordChange=False)
+            self._engine.fireAll(tenantId=tenant)
         # C5：回滚后图面已变，社区增量维护照走（fail-soft）
-        return {"accepted": True, "baselineId": toBaselineId, "restored": restored,
-                "communities": self._refreshCommunities("", tenant)}
+        result = {"accepted": not failures, "baselineId": toBaselineId, "restored": restored,
+                  "communities": self._refreshCommunities("", tenant)}
+        if failures:
+            result["failures"] = failures
+        return result
 
 
 class _CheckGateAdmission:
@@ -843,11 +850,19 @@ def checkGate(store: Any, agentId: str, tenantId: str,
             workDirCreated = True
         baseName = os.path.basename(str(getattr(store, "_db_path", "") or "kb"))
         copyPath = os.path.join(workDir, "%s-gate-%s.db" % (baseName, uuid.uuid4().hex[:8]))
-        with store._lock:
-            store._conn.commit()
         copyConn = sqlite3.connect(copyPath)
         try:
-            store._conn.backup(copyConn)  # 与 simulation 同法：stdlib backup 整库复制
+            with store._lock:
+                sourcePath = str(getattr(store, "_db_path", "") or "")
+                if sourcePath and sourcePath != ":memory:":
+                    # 独立只读连接取已提交快照：不提交调用方未决事务，也不在锁外备份
+                    sourceConn = sqlite3.connect(sourcePath)
+                    try:
+                        sourceConn.backup(copyConn)
+                    finally:
+                        sourceConn.close()
+                else:
+                    store._conn.backup(copyConn)
         finally:
             copyConn.close()
         copyStore = KnowledgeFactStore(copyPath)

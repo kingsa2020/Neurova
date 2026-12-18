@@ -217,7 +217,9 @@ class OntologyTermRegistry:
     def _ensureTable(self) -> None:
         from ..foundation.foundation_schema import applyTo
 
-        with self._store._lock, self._store._conn:
+        # 只加锁不套 `with conn`：迁移链自身按版本提交；已是最新版本时纯读，
+        # 不得把调用方尚未提交的事务顺带 commit（checkGate/dry-run 只读路径）。
+        with self._store._lock:
             applyTo(self._store._conn)
 
     def _conn(self):

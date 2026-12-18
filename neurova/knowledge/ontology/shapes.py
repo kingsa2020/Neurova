@@ -90,7 +90,9 @@ class ShapeRegistry:
     def _ensureTable(self) -> None:
         from ..foundation.foundation_schema import applyTo
 
-        with self._store._lock, self._store._conn:
+        # 只加锁不套 `with conn`：迁移链自身按版本提交；已最新时纯读，
+        # 不得提交调用方未决事务（checkGate/dry-run 只读路径）。
+        with self._store._lock:
             applyTo(self._store._conn)
 
     def register(self, tenantId: str, shapeId: str, targetKind: str,
