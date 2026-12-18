@@ -57,8 +57,8 @@ def _session_summary(s: Dict[str, Any]) -> Dict[str, Any]:
 def _find_session_target(repo, session_id: str, user_id: str) -> Dict[str, Any]:
     """按 session_id 定位会话并校验 user_id 权限。
 
-    与既有 delete/rename 端点的过滤逻辑一致：空 user_id 视为"共享"，
-    允许任何已认证用户操作（避免"看得到删不掉"死锁，P2-#20）。
+    归属判定委托 `_check_session_ownership` 单源：空属主归主管理员（role=admin
+    中 id 最小者，2026-11-18 拍板废止旧「空即共享」），其余仅属主本人/管理员放行。
     """
     # 审计 P1-F4：索引式定位（原 list_sessions 全库扫描）
     target = repo.find_session(session_id)

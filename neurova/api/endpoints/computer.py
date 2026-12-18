@@ -6,6 +6,7 @@ Computer Use API 端点 v1.0.0 - 浏览器自动化增强版
 
 import asyncio
 import os
+import signal
 from neurova.core.logger import get_logger
 from pathlib import Path
 import typing
@@ -33,11 +34,14 @@ def _require_admin_dep():
 def _resolve_safe_path(raw: str) -> Path:
     """把用户提供的路径限制在工作区根目录内，阻断路径穿越（BUG AUDIT S-02）。
 
-    默认根目录为当前工作目录，可用环境变量 NEUROVA_COMPUTER_ROOT 覆盖。
+    默认根目录为数据根下 `computer_root/`（F-51：原为 Path.cwd()，会随启动目录
+    漂移），可用环境变量 NEUROVA_COMPUTER_ROOT 覆盖。
     未加约束前 /file/read 可读 /etc/passwd、.env、data/users.db，
     /file/write 可覆盖任意代码与配置文件。
     """
-    root = Path(os.environ.get("NEUROVA_COMPUTER_ROOT") or Path.cwd()).resolve()
+    from neurova.core.data_root import dataPath
+
+    root = Path(os.environ.get("NEUROVA_COMPUTER_ROOT") or dataPath("computer_root")).resolve()
     candidate = Path(raw)
     target = candidate.resolve() if candidate.is_absolute() else (root / candidate).resolve()
     if target != root and root not in target.parents:
@@ -711,12 +715,39 @@ async def desktop_emergency_resume(current_user: Any = Depends(get_current_user)
     }}
 
 
+async def _terminateShellProcess(proc) -> None:
+    """终止并回收 shell 子进程（F-51）：Windows 走 taskkill /T，POSIX 杀进程组。"""
+    if proc is None or proc.returncode is not None:
+        return
+    try:
+        if os.name == "nt":
+            killer = await asyncio.create_subprocess_exec(
+                "taskkill", "/F", "/T", "/PID", str(proc.pid),
+                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+            )
+            await killer.wait()
+        else:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+    except Exception:  # noqa: BLE001 - 回退到 proc.kill，仍须回收
+        try:
+            proc.kill()
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        await asyncio.wait_for(proc.wait(), timeout=3.0)
+    except Exception:  # noqa: BLE001 - 回收超时不阻塞响应
+        pass
+
+
 @router.post("/shell", dependencies=[Depends(_require_admin_dep())])
 async def shell(body: ShellRequest):
     """执行 Shell 命令"""
+    proc = None
     try:
+        shellKwargs = {} if os.name == "nt" else {"start_new_session": True}
         proc = await asyncio.create_subprocess_shell(
-            body.command, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+            body.command, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            **shellKwargs,
         )
         stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=body.timeout)
         _log_action("shell", {"command": body.command[:100], "returncode": proc.returncode})
@@ -730,6 +761,7 @@ async def shell(body: ShellRequest):
             },
         }
     except asyncio.TimeoutError:
+        await _terminateShellProcess(proc)
         raise HTTPException(status_code=408, detail="Command timed out")
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

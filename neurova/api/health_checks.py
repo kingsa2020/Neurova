@@ -84,8 +84,10 @@ def _register_default_health_checks(health_checker) -> None:
             if disk.percent > 95:
                 return False, f"Disk usage critical: {disk.percent}%"
             return True, f"Disk OK: {disk.percent}%"
-        except Exception:
-            return True, "Disk check skipped"
+        except ImportError:
+            return False, "psutil not available, disk check unavailable"
+        except Exception as exc:
+            return False, f"Disk check failed: {exc}"
 
     health_checker.register(
         name="disk",
