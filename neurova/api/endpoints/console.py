@@ -113,6 +113,7 @@ from neurova.api.endpoints.console_chat import (  # noqa: F401
     _buffer_replay_events,
     _error_event_payload,
     _get_replay_tail,
+    _get_replay_tail_entries,
     _requireRunRow,
     _should_emit_quota_event,
     runConsoleChat,

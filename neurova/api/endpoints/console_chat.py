@@ -125,14 +125,15 @@ async def runConsoleChat(
     # 快进重放该 session 缓冲中 seq > replay_from 的事件，至 done 为止。
     # 无缓冲（服务重启/超时/全新会话）→ 落回正常新请求（客户端视为失败重发）。
     if body.replay_from is not None:
-        tail = consoleModule._get_replay_tail(session_id, int(body.replay_from))
-        if tail or consoleModule._replay_buffers.get(session_id):
+        replayFrom = int(body.replay_from)
+        tailEntries = consoleModule._get_replay_tail_entries(session_id, replayFrom)
+        if tailEntries or consoleModule._replay_buffers.get(session_id):
 
             async def replay_stream():
-                replayed = 0
-                # 已缓冲段立即快进
-                for event in tail:
-                    replayed += 1
+                lastSeq = replayFrom
+                # 已缓冲段立即快进（以实际 seq 推进阈值，避免缓冲裁剪后重复重放）
+                for seq, event in tailEntries:
+                    lastSeq = max(lastSeq, int(seq))
                     yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
                 # run 未结束则持续跟踪缓冲尾部
                 while True:
@@ -140,10 +141,10 @@ async def runConsoleChat(
                     if not buf:
                         break
                     events = buf["events"]
-                    fresh = [e for s, e in events if s > body.replay_from + replayed]
+                    fresh = [(s, e) for s, e in events if s > lastSeq]
                     if fresh:
-                        for event in fresh:
-                            replayed += 1
+                        for seq, event in fresh:
+                            lastSeq = max(lastSeq, int(seq))
                             yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
                     if buf.get("done"):
                         break
@@ -703,10 +704,12 @@ def _buffer_replay_events(session_id: str, events: typing.List[Dict[str, Any]]) 
         buf["events"] = buf["events"][-consoleModule.MAX_BUFFERED_EVENTS:]
 
 
-def _get_replay_tail(session_id: str, replay_from: int) -> typing.List[Dict[str, Any]]:
+def _get_replay_tail_entries(
+    session_id: str, replay_from: int
+) -> typing.List[typing.Tuple[int, Dict[str, Any]]]:
     from neurova.api.endpoints import console as consoleModule
 
-    """取 seq > replay_from 的待重放事件；缓冲不存在/过期返回空。
+    """取 seq > replay_from 的 (seq, event) 条目；缓冲不存在/过期返回空。
 
     审计 §3.1-17：原实现先写 `last_active = now` 再拿它判 TTL——
     `now - last_active ≈ 0` 恒小于 TTL，过期判定是死代码。改为先读旧值判定，
@@ -719,7 +722,12 @@ def _get_replay_tail(session_id: str, replay_from: int) -> typing.List[Dict[str,
     if now - float(buf.get("last_active") or 0) > consoleModule._REPLAY_BUFFER_TTL_SECONDS:
         return []
     buf["last_active"] = now
-    return [event for seq, event in buf["events"] if seq > replay_from]
+    return [(seq, event) for seq, event in buf["events"] if seq > replay_from]
+
+
+def _get_replay_tail(session_id: str, replay_from: int) -> typing.List[Dict[str, Any]]:
+    """取 seq > replay_from 的待重放事件（兼容旧调用；seq 版见 _get_replay_tail_entries）。"""
+    return [event for _seq, event in _get_replay_tail_entries(session_id, replay_from)]
 
 
 async def _requireRunRow(run_id: str) -> Dict[str, Any]:
