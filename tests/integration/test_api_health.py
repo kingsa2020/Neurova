@@ -22,7 +22,7 @@ from neurova.api.app import create_app
 def client():
     """默认鉴权模式（off）下的测试客户端"""
     app = create_app()
-    with TestClient(app) as client:
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
         yield client
 
 

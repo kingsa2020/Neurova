@@ -138,6 +138,9 @@ class HealthChecker:
         # get_report 还要在迭代前取快照（字典边迭代边被写会抛 RuntimeError）。
         self._resultsLock = threading.RLock()
         self._schedulerTask: Optional[asyncio.Task] = None
+        # 全量刷新的 TTL 缓存 + singleflight：并发请求只跑一轮，当前进程内共享
+        self._fullRefreshLock = threading.Lock()
+        self._lastFullRefreshAt: float = 0.0
 
     # -- 注册 ----------------------------------------------------------------
 
@@ -211,6 +214,21 @@ class HealthChecker:
     def run_all_checks(self) -> Dict[str, HealthCheckResult]:
         """执行所有已注册的健康检查"""
         return {name: self.run_check(name) for name in list(self._checks)}
+
+    def refreshAllChecksIfStale(self, ttlSeconds: float = 10.0) -> bool:
+        """全量检查刷新：TTL 内复用缓存；并发调用由锁合并为一次执行。
+
+        Returns:
+            本次是否真的执行了全量检查。
+        """
+        ttl = max(0.0, float(ttlSeconds))
+        with self._fullRefreshLock:
+            now = time.time()
+            if self._lastFullRefreshAt > 0 and (now - self._lastFullRefreshAt) < ttl:
+                return False
+            self.run_all_checks()
+            self._lastFullRefreshAt = time.time()
+            return True
 
     # -- 周期调度 ------------------------------------------------------------
 

@@ -60,7 +60,15 @@ async def testHealthEndpointDoesNotBlockEventLoop(monkeypatch):
 
     task = asyncio.create_task(heartbeat())
     try:
-        await health_mod.get_health_status()
+        from starlette.requests import Request
+
+        request = Request({
+            "type": "http", "method": "GET", "path": "/api/v1/health",
+            "headers": [], "query_string": b"",
+            "client": ("127.0.0.1", 50000), "server": ("testserver", 80),
+            "scheme": "http", "root_path": "",
+        })
+        await health_mod.get_health_status(request)
     finally:
         task.cancel()
         with pytest.raises(asyncio.CancelledError):

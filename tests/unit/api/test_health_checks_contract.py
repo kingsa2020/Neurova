@@ -49,7 +49,7 @@ def client():
     checker.run_all_checks()
     orig = health_mod._get_health_checker
     health_mod._get_health_checker = lambda: checker
-    with TestClient(app) as c:
+    with TestClient(app, client=("127.0.0.1", 50000)) as c:
         yield c
     health_mod._get_health_checker = orig
 
@@ -93,7 +93,7 @@ class TestHealthStatusDegradationIsObservable:
 
         monkeypatch.setattr(health_mod, "_get_health_checker", lambda: None)
 
-        response = TestClient(app).get("/health")
+        response = TestClient(app, client=("127.0.0.1", 50000)).get("/health")
 
         assert response.status_code == 200, response.text
         assert response.json().get("message") == "Health checker not available", response.text

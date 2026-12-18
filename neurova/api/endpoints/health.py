@@ -17,7 +17,7 @@ from typing import Any, Dict, List
 
 import asyncio
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from neurova.api.auth import get_current_user
@@ -25,6 +25,29 @@ from neurova.api.auth import get_current_user
 logger = get_logger(__name__)
 
 router = APIRouter()
+
+#: /api/v1/health 全量检查刷新的短 TTL（秒）：与周期调度缓存互补，避免每请求跑探测
+HEALTH_REFRESH_TTL_SECONDS = 10.0
+
+
+def _requireHealthAccess(request: Request) -> None:
+    """复用 /health/detailed 的三档访问策略（NEUROVA_HEALTH_ACCESS，默认 local）。"""
+    from neurova.api.metrics_access import check_health_access
+
+    clientHost = request.client.host if request.client else None
+    allowed, reason = check_health_access(clientHost, dict(request.headers))
+    if not allowed:
+        logger.warning("拒绝 /api/v1/health 访问: %s (client=%s)", reason, clientHost or "?")
+        raise HTTPException(status_code=403, detail="forbidden")
+
+
+async def _refreshChecksIfStale(checker: Any) -> None:
+    """TTL 内复用缓存 + 并发 singleflight；检查函数是同步 I/O，送工作线程执行。"""
+    refresh = getattr(checker, "refreshAllChecksIfStale", None)
+    if callable(refresh):
+        await asyncio.to_thread(refresh, HEALTH_REFRESH_TTL_SECONDS)
+    else:
+        await asyncio.to_thread(checker.run_all_checks)
 
 
 class HealthStatusResponse(BaseModel):
@@ -71,8 +94,9 @@ def _get_health_checker():
 
 
 @router.get("", response_model=HealthStatusResponse)
-async def get_health_status():
+async def get_health_status(request: Request):
     """获取系统整体健康状态"""
+    _requireHealthAccess(request)
     checker = _get_health_checker()
     if not checker:
         return HealthStatusResponse(
@@ -81,8 +105,7 @@ async def get_health_status():
             message="Health checker not available",
         )
 
-    # 检查函数是同步 I/O：直接调用会占住事件循环（CORE-04），送工作线程执行。
-    await asyncio.to_thread(checker.run_all_checks)
+    await _refreshChecksIfStale(checker)
     report = checker.get_report()
 
     return HealthStatusResponse(
@@ -95,8 +118,9 @@ async def get_health_status():
 
 
 @router.get("/checks", response_model=List[CheckResultResponse])
-async def get_all_checks():
+async def get_all_checks(request: Request):
     """获取所有已注册的健康检查项及最新结果"""
+    _requireHealthAccess(request)
     checker = _get_health_checker()
     if not checker:
         return []
@@ -115,8 +139,9 @@ async def get_all_checks():
 
 
 @router.get("/checks/{name}", response_model=CheckResultResponse)
-async def get_check_result(name: str):
+async def get_check_result(name: str, request: Request):
     """获取指定健康检查的最新结果"""
+    _requireHealthAccess(request)
     checker = _get_health_checker()
     if not checker:
         raise HTTPException(status_code=503, detail="Health checker not available")
@@ -135,8 +160,13 @@ async def get_check_result(name: str):
 
 
 @router.post("/checks/{name}/run", response_model=CheckResultResponse)
-async def run_check(name: str, current_user: Dict[str, Any] = Depends(get_current_user)):
+async def run_check(
+    name: str,
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
     """手动触发指定健康检查（登录用户可触发，P3-7）"""
+    _requireHealthAccess(request)
     checker = _get_health_checker()
     if not checker:
         raise HTTPException(status_code=503, detail="Health checker not available")
@@ -155,27 +185,28 @@ async def run_check(name: str, current_user: Dict[str, Any] = Depends(get_curren
 
 
 @router.get("/report", response_model=HealthReportResponse)
-async def get_health_report():
+async def get_health_report(request: Request):
     """获取完整的系统健康报告"""
+    _requireHealthAccess(request)
     checker = _get_health_checker()
     if not checker:
         raise HTTPException(status_code=503, detail="Health checker not available")
 
-    # 检查函数是同步 I/O：直接调用会占住事件循环（CORE-04），送工作线程执行。
-    await asyncio.to_thread(checker.run_all_checks)
+    await _refreshChecksIfStale(checker)
     report = checker.get_report()
 
     return HealthReportResponse(**report)
 
 
 @router.post("/recover")
-async def trigger_recovery():
+async def trigger_recovery(request: Request):
     """系统恢复未实现——以显式 501 点名，不再回 `success: true`。
 
     原实现自陈 `# TODO: 实现恢复逻辑`，却返回 `success=True` + `"Recovery triggered"`
     + `actions_taken=["No automatic recovery actions configured"]`：调用方被告知恢复
     已发生，实际零动作（教义第 2 条禁止的假成功）。路由保留，将来实现落地即转 200。
     """
+    _requireHealthAccess(request)
     raise HTTPException(
         status_code=501,
         detail="系统恢复逻辑未实现：本端点无任何自动恢复动作，不返回假成功",
