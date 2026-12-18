@@ -91,7 +91,8 @@ class ExponentialBackoff:
                 last_exc = exc
                 if not self.should_retry_exception(exc):
                     raise
-                if not self.is_retryable(attempt):
+                # 仅当后面还有一次尝试时才消耗预算/退避；末次失败不制造幻影重试。
+                if not self.is_retryable(attempt + 1):
                     raise
                 # P2-9：重试预算（与 aretry 同口径）
                 if self.retry_budget is not None and not self.retry_budget.tryConsume():
@@ -115,7 +116,7 @@ class ExponentialBackoff:
                 last_exc = exc
                 if not self.should_retry_exception(exc):
                     raise
-                if not self.is_retryable(attempt):
+                if not self.is_retryable(attempt + 1):
                     raise
                 # P2-9：重试预算——耗尽时立即停止重试（防重试风暴），上抛末次异常
                 if self.retry_budget is not None and not self.retry_budget.tryConsume():
