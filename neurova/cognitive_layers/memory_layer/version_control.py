@@ -134,6 +134,21 @@ class SqliteVersionStorage:
     def __init__(self, conn: Any, lock: Any = None):
         self._conn = conn
         self._lock = lock or _NoopLock()
+        # 表结构 DDL 单源在 manager_storage.ensureMemoryVersionsSchema（memory 域
+        # v13 迁移共用同一函数）；适配器构造时幂等兜底，防独立连接尚未经过迁移。
+        try:
+            if hasattr(conn, "execute"):
+                from neurova.cognitive_layers.memory_layer.manager_storage import (
+                    ensureMemoryVersionsSchema,
+                )
+
+                with self._lock:
+                    ensureMemoryVersionsSchema(conn)
+                    commit = getattr(conn, "commit", None)
+                    if callable(commit):
+                        commit()
+        except Exception as e:  # noqa: BLE001 - 表初始化失败在控制面记告警，写入路径会再报
+            logger.warning("初始化版本表失败: %s", e)
 
     def execute(self, sql: str, params: Any = None):
         with self._lock:
@@ -211,39 +226,13 @@ class MemoryVersionControl:
             self._init_version_table()
 
     def _init_version_table(self) -> None:
-        """初始化版本表"""
+        """加载既有版本表（表结构由 memory 域 v13 迁移/适配器单源建表）。"""
         if self._storage is None:
             return
 
         try:
             # 创建版本表（如果不存在）
-            if hasattr(self._storage, "execute"):
-                self._storage.execute("""
-                    CREATE TABLE IF NOT EXISTS memory_versions (
-                        version_id TEXT PRIMARY KEY,
-                        memory_id TEXT NOT NULL,
-                        version_type TEXT NOT NULL,
-                        timestamp TEXT NOT NULL,
-                        content TEXT NOT NULL,
-                        metadata TEXT,
-                        parent_version_id TEXT,
-                        changes TEXT,
-                        author TEXT,
-                        description TEXT
-                    )
-                """)
-
-                # 创建索引
-                self._storage.execute("""
-                    CREATE INDEX IF NOT EXISTS idx_memory_versions_memory_id 
-                    ON memory_versions(memory_id)
-                """)
-
-                self._storage.execute("""
-                    CREATE INDEX IF NOT EXISTS idx_memory_versions_timestamp 
-                    ON memory_versions(timestamp)
-                """)
-
+            if hasattr(self._storage, "fetch_all"):
                 # 加载现有版本
                 self._load_versions()
 

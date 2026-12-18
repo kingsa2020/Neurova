@@ -18,11 +18,15 @@ import sqlite3
 import threading
 from typing import Optional
 
+from neurova.core.db_migration import migrate as applyMigrations, register_migration
 from neurova.core.logger import get_logger
 from neurova.core.data_root import dataPath
 from neurova.core.time_utils import nowIso as _now_iso
 
 logger = get_logger(__name__)
+
+#: 元认知台账库（metacognition.db）的 schema 版本域。
+META_LEDGER_DOMAIN = "meta_ledger"
 
 # 落点经数据根推导（2026-09-06 巡检：data/metacognition.db 曾混入 482 行测试
 # agent 数据）。原实现按 __file__ 反推项目根再拼 data/，是同一根的又一份定义。
@@ -76,6 +80,7 @@ CREATE TABLE IF NOT EXISTS meta_states (
 );
 CREATE INDEX IF NOT EXISTS idx_meta_states_agent ON meta_states(agent_id, created_at);
 """
+register_migration(1, _SCHEMA, domain=META_LEDGER_DOMAIN)
 
 
 class MetaLedger:
@@ -97,7 +102,7 @@ class MetaLedger:
         self._conn = sqlite3.connect(self._db_path, check_same_thread=False)
         self._conn.execute("PRAGMA journal_mode=WAL")
         with self._lock:
-            self._conn.executescript(_SCHEMA)
+            applyMigrations(self._conn, META_LEDGER_DOMAIN)
             self._conn.commit()
         logger.info("MetaLedger initialized: %s", self._db_path)
 

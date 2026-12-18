@@ -10,12 +10,25 @@ import json
 import re
 import sqlite3
 import threading
+from neurova.core.db_migration import migrate as applyMigrations, register_migration
 from neurova.core.logger import get_logger
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Dict, List, Optional
 
 logger = get_logger(__name__)
+
+#: 主库 `memory_emotions` 的 schema 版本域（与伴生库 memory 域分离）。
+MEMORY_EMOTIONS_DOMAIN = "memory_emotions"
+_MEMORY_EMOTIONS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS memory_emotions (
+    memory_id TEXT PRIMARY KEY,
+    emotion_data TEXT NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+"""
+register_migration(1, _MEMORY_EMOTIONS_SCHEMA, domain=MEMORY_EMOTIONS_DOMAIN)
 
 
 class EmotionType(str, Enum):
@@ -155,14 +168,7 @@ class EmotionModule:
         """初始化 SQLite 数据库"""
         try:
             self._conn = sqlite3.connect(self._db_path, check_same_thread=False)
-            self._conn.execute("""
-                CREATE TABLE IF NOT EXISTS memory_emotions (
-                    memory_id TEXT PRIMARY KEY,
-                    emotion_data TEXT NOT NULL,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                )
-            """)
+            applyMigrations(self._conn, MEMORY_EMOTIONS_DOMAIN)
             self._conn.commit()
 
             # 从数据库加载到内存

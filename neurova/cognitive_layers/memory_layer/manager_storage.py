@@ -377,6 +377,63 @@ def _migrateBodyForesightCues(conn) -> None:
 register_migration(11, _migrateBodyForesightCues, domain=MEMORY_BODY_DOMAIN)
 
 
+def _migrateBodyProvenance(conn) -> None:
+    """memory 域 v12：`memory_provenance` 溯源表（T2 溯源接线，原 DDL 搬入注册表）。"""
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS memory_provenance (
+            id TEXT PRIMARY KEY,
+            memory_id TEXT NOT NULL,
+            origin TEXT NOT NULL,
+            original_content TEXT,
+            transformations TEXT,
+            creation_context TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            created_by TEXT,
+            FOREIGN KEY (memory_id) REFERENCES memories(id) ON DELETE CASCADE
+        )
+    """)
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_provenance_memory ON memory_provenance(memory_id)"
+    )
+
+
+register_migration(12, _migrateBodyProvenance, domain=MEMORY_BODY_DOMAIN)
+
+
+def ensureMemoryVersionsSchema(conn) -> None:
+    """memory_versions 表/索引的 DDL 单源（迁移 v13 与 SqliteVersionStorage 共用）。"""
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS memory_versions (
+            version_id TEXT PRIMARY KEY,
+            memory_id TEXT NOT NULL,
+            version_type TEXT NOT NULL,
+            timestamp TEXT NOT NULL,
+            content TEXT NOT NULL,
+            metadata TEXT,
+            parent_version_id TEXT,
+            changes TEXT,
+            author TEXT,
+            description TEXT
+        )
+    """)
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS idx_memory_versions_memory_id
+        ON memory_versions(memory_id)
+    """)
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS idx_memory_versions_timestamp
+        ON memory_versions(timestamp)
+    """)
+
+
+def _migrateBodyMemoryVersions(conn) -> None:
+    """memory 域 v13：`memory_versions` 版本快照表（生产已绑定伴生库，入注册表）。"""
+    ensureMemoryVersionsSchema(conn)
+
+
+register_migration(13, _migrateBodyMemoryVersions, domain=MEMORY_BODY_DOMAIN)
+
+
 class MemoryStorageMixin:
 
     # M-25: id 为全表主键, 原 INSERT OR REPLACE 按 id 覆盖 —— A 作用域自定义 id
@@ -511,25 +568,8 @@ class MemoryStorageMixin:
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_mem_temperature ON memories(temperature)"
             )
-            # T2 溯源接线（2026-12-15）：DDL 与 `scripts/legacy/memory_seed/init_db.py` 同构。
-            # 只回答"从哪来、改写过什么"：普通写入 original_content=NULL（不拿
-            # 存储换一个读不出来的字段），正文改写才存改写前原文。
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS memory_provenance (
-                    id TEXT PRIMARY KEY,
-                    memory_id TEXT NOT NULL,
-                    origin TEXT NOT NULL,
-                    original_content TEXT,
-                    transformations TEXT,
-                    creation_context TEXT,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    created_by TEXT,
-                    FOREIGN KEY (memory_id) REFERENCES memories(id) ON DELETE CASCADE
-                )
-            """)
-            conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_provenance_memory ON memory_provenance(memory_id)"
-            )
+            # T2 溯源表（memory_provenance）与版本表（memory_versions）分别由
+            # memory 域 v12/v13 迁移建立，DDL 单源在注册表内，此处不再手写建表。
             applyMigrations(conn, MEMORY_BODY_DOMAIN)
             conn.commit()
             # 联想线索存储与 `memories` 共用这一条常驻连接（同库同锁；
