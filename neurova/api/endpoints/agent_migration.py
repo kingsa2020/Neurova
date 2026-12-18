@@ -76,7 +76,7 @@ async def export_agent_migration_endpoint(
 ):
     """导出 agent 完整迁移包（zip）。"""
     agent = package_api._resolve_agent_or_404(agent_id)
-    package_api._check_owner(agent, current_user)
+    package_api._check_owner(agent, current_user, agent_id)
     package_manifest = await asyncio.to_thread(
         package_api.buildAgentManifest, agent, agent_id
     )

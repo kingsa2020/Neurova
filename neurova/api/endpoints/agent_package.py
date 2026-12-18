@@ -139,18 +139,23 @@ def _resolve_agent_or_404(agent_id: str):
     raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
 
 
-def _check_owner(agent, user: Dict[str, Any]) -> None:
-    """属主校验：admin 直通；否则须匹配 owner_user_id（对齐 agent 端点契约）。"""
-    if user.get("role") == "admin":
-        return
-    owner = ""
-    cfg = getattr(agent, "config", None)
-    if cfg is not None and hasattr(cfg, "owner_user_id"):
-        owner = str(getattr(cfg, "owner_user_id", "") or "")
-    elif isinstance(agent, dict):
-        owner = str(agent.get("owner_user_id", "") or "")
-    # 历史存量 agent 可能无属主记录（空=未登记）——视为公共可读
-    if owner and owner != str(user.get("user_id", "")):
+def _check_owner(agent, user: Dict[str, Any], agent_id: str = "") -> None:
+    """属主校验：复用 agent_access 单源（admin 全量、属主匹配、无主仅 admin）。
+
+    F-39：历史「空 owner = 公共可读」口径废止——无主/未登记 agent 的导出仅 admin。
+    """
+    from neurova.api.agent_access import agentOwnerById, can_access_agent, resolve_agent_owner
+
+    identity = user if isinstance(user, dict) else {}
+    uid = str(identity.get("user_id") or "")
+    role = str(identity.get("role") or "user")
+    if isinstance(agent, dict):
+        owner = resolve_agent_owner(agent_id, registered_cfg=agent)
+    else:
+        owner = resolve_agent_owner(agent_id, state_agent=agent)
+    if not owner and agent_id:
+        owner = agentOwnerById(agent_id)
+    if not can_access_agent(uid, role, owner):
         raise HTTPException(status_code=403, detail="Not the owner of this agent")
 
 
@@ -269,7 +274,7 @@ async def export_agent_package(
 ):
     """导出 agent 应用包（manifest v1）。"""
     agent = _resolve_agent_or_404(agent_id)
-    _check_owner(agent, current_user)
+    _check_owner(agent, current_user, agent_id)
     return buildAgentManifest(agent, agent_id)
 
 
