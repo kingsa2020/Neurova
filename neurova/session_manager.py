@@ -37,6 +37,18 @@ def toolTurnViewEnabled() -> bool:
     return (os.environ.get(_TOOL_TURN_VIEW_ENV, "1") or "1").strip() != "0"
 
 
+def sliceTimelineEvents(
+    events: List[Dict[str, Any]], limit: int = 0, offset: int = 0
+) -> List[Dict[str, Any]]:
+    """时间线分页切片（单源）：offset 跳过全量前 N 条；limit>0 取剩余范围内最近 N 条。"""
+    if offset > 0:
+        events = events[int(offset):]
+    pageSize = int(limit or 0)
+    if pageSize > 0 and len(events) > pageSize:
+        events = events[-pageSize:]
+    return events
+
+
 # ── S5 会话存储追加式改造（两段式：JSONL 增量 + 快照行） ──────────────
 #: 环境门控：`=1/true/on/yes` 打开两段式；默认关闭（保持全量 JSON 写法不变）。
 _SESSION_JSONL_ENV = "NEUROVA_SESSION_JSONL"
@@ -408,13 +420,16 @@ class SessionManager(SessionRepository):
             logger.warning("时间线追加失败(忽略): agent=%s sid=%s: %s", agent_id, session_id, e)
             return False
 
-    def read_timeline(
-        self, agent_id: str, session_id: str, limit: int = 0
-    ) -> List[Dict[str, Any]]:
-        """读取会话时间线（坏行跳过；limit>0 取最近 N 条——重放语义）。"""
+    def readTimelinePage(
+        self, agent_id: str, session_id: str, limit: int = 0, offset: int = 0
+    ) -> Dict[str, Any]:
+        """分页读取会话时间线（坏行跳过）。
+
+        `offset` 跳过全量前 N 条；`limit>0` 取剩余范围内最近 N 条；`total` 恒为全量有效事件数。
+        """
         path = self._get_timeline_file(agent_id, session_id)
         if not path.exists():
-            return []
+            return {"events": [], "total": 0}
         events: List[Dict[str, Any]] = []
         file_lock = self._get_file_lock(path)
         with file_lock:
@@ -422,7 +437,7 @@ class SessionManager(SessionRepository):
                 lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
             except OSError as e:
                 logger.warning("时间线读取失败: %s", e)
-                return []
+                return {"events": [], "total": 0}
         for line in lines:
             line = line.strip()
             if not line:
@@ -433,9 +448,18 @@ class SessionManager(SessionRepository):
                 continue
             if isinstance(parsed, dict):
                 events.append(parsed)
-        if limit and len(events) > limit:
-            events = events[-int(limit):]
-        return events
+        total = len(events)
+        return {
+            "events": sliceTimelineEvents(events, limit=limit, offset=offset),
+            "total": total,
+        }
+
+    def read_timeline(
+        self, agent_id: str, session_id: str, limit: int = 0, offset: int = 0
+    ) -> List[Dict[str, Any]]:
+        """读取会话时间线（坏行跳过；offset 跳过前 N 条，limit>0 取剩余范围内最近 N 条）。"""
+        page = self.readTimelinePage(agent_id, session_id, limit=limit, offset=offset)
+        return page["events"]
 
     def _delete_timeline(self, agent_id: str, session_id: str) -> None:
         """删除会话时间线文件（best-effort，不留孤儿）。"""

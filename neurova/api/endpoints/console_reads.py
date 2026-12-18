@@ -56,20 +56,26 @@ async def getTimeline(
 ) -> typing.Dict[str, typing.Any]:
     """会话时间线（SSE 事件的 append-only JSONL 只读重放面）。
 
-    limit>0 取最近 N 条；offset 跳过前 N 条（total 恒为全量条数）。
+    limit>0 取剩余范围内最近 N 条；offset 跳过前 N 条（total 恒为全量条数）。
     归属校验与 history 端点同规。
     """
     from neurova.api.endpoints import console as consoleModule
+    from neurova.session_manager import sliceTimelineEvents
 
     user_id = consoleModule._get_user_id(request, current_user)
     repo = consoleModule.get_session_repository()
     target = consoleModule._find_session_target(repo, session_id, user_id) or {}
     agent_id = str(target.get("agent_id", ""))
-    read_tl = getattr(repo, "read_timeline", None)
-    events = read_tl(agent_id, session_id, limit=limit) if callable(read_tl) else []
-    total = len(events)
-    if offset > 0:
-        events = events[offset:]
+    readPage = getattr(repo, "readTimelinePage", None)
+    if callable(readPage):
+        page = readPage(agent_id, session_id, limit=limit, offset=offset)
+        events = page.get("events") or []
+        total = int(page.get("total") or 0)
+    else:
+        read_tl = getattr(repo, "read_timeline", None)
+        fullEvents = read_tl(agent_id, session_id, limit=0) if callable(read_tl) else []
+        total = len(fullEvents)
+        events = sliceTimelineEvents(fullEvents, limit=limit, offset=offset)
     return {
         "code": 0,
         "message": "success",
