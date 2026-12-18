@@ -11,6 +11,8 @@ Neurova 邀请码模型
 - 邀请码类型（一次性/多次使用）
 """
 
+import functools
+
 from neurova.core.logger import get_logger
 import os
 import secrets
@@ -23,6 +25,16 @@ from typing import Any, Dict, List, Optional
 from neurova.core.data_root import resolveDataPath
 
 logger = get_logger(__name__)
+
+
+def _synchronized(method):
+    """模型连接串行化（F-48）：所有读写/事务方法共用同一 RLock。"""
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+
+    return wrapper
 
 
 class InvitationCodeType(Enum):
@@ -105,10 +117,9 @@ class InvitationCodeModel:
 
         self.db_path = db_path
         self._conn: Optional[sqlite3.Connection] = None
-        # P2 §3.5-13：模型共用单连接（check_same_thread=False），并发事务的
-        # rollback/commit 会互相波及——use_code 的「读-判-写-提交」在模型锁内
-        # 串行化为原子区。
-        self._useLock = threading.Lock()
+        # F-48：模型共用单连接（check_same_thread=False），所有连接方法经 `_synchronized`
+        # 在同一 RLock 内串行化（可重入：use_code → get_code 嵌套不互锁）。
+        self._lock = threading.RLock()
         self._ensure_db_dir()
         self._init_db()
 
@@ -120,16 +131,25 @@ class InvitationCodeModel:
         if db_dir:
             os.makedirs(db_dir, exist_ok=True)
 
+    @_synchronized
     def _get_conn(self) -> sqlite3.Connection:
         """获取数据库连接"""
         if self._conn is None:
             # 常驻连接跨线程：与 verification_code 同一条根因（FastAPI 线程池不止一条线程，
-            # 缺这个标志即 ProgrammingError → 500）；串行化依赖 sqlite 线程模式 SERIALIZAL，
-            # 该前提由 tests/unit/core/test_connection_pool_scope_adr0014.py 钉住。
+            # 缺这个标志即 ProgrammingError → 500）；并发串行化由模型级 `_lock` 承担。
             self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
             self._conn.row_factory = sqlite3.Row
         return self._conn
 
+    def _rollbackQuietly(self) -> None:
+        """异常分支回滚当前事务（F-48）；回滚失败不覆盖原异常。"""
+        try:
+            if self._conn is not None and self._conn.in_transaction:
+                self._conn.rollback()
+        except Exception:  # noqa: BLE001 - 回滚失败不覆盖原异常
+            pass
+
+    @_synchronized
     def _init_db(self):
         """初始化数据库表"""
         conn = self._get_conn()
@@ -203,6 +223,7 @@ class InvitationCodeModel:
 
         return code
 
+    @_synchronized
     def create_code(
         self,
         code_type: InvitationCodeType = InvitationCodeType.SINGLE_USE,
@@ -282,9 +303,11 @@ class InvitationCodeModel:
             return invitation_code
 
         except Exception as e:
+            self._rollbackQuietly()
             logger.error("Failed to create invitation code: %s", e)
             raise
 
+    @_synchronized
     def get_code(self, code: str) -> Optional[InvitationCode]:
         """
         获取邀请码信息
@@ -337,6 +360,7 @@ class InvitationCodeModel:
             logger.error("Failed to get invitation code: %s", e)
             return None
 
+    @_synchronized
     def validate_code(self, code: str) -> bool:
         """
         验证邀请码是否有效
@@ -353,6 +377,7 @@ class InvitationCodeModel:
 
         return invitation_code.is_valid
 
+    @_synchronized
     def use_code(
         self,
         code: str,
@@ -372,7 +397,6 @@ class InvitationCodeModel:
         Returns:
             更新后的邀请码，如果无法使用则返回None
         """
-        self._useLock.acquire()
         try:
             invitation_code = self.get_code(code)
             if invitation_code is None:
@@ -434,27 +458,12 @@ class InvitationCodeModel:
             # 用条件 UPDATE 后的权威读数回读（不再信任 use 前的陈旧内存对象）
             return self.get_code(code)
 
-            # 记录使用历史
-            cursor.execute(
-                """
-                INSERT INTO invitation_code_usage 
-                (code, used_at, used_by, user_agent, ip_address)
-                VALUES (?, ?, ?, ?, ?)
-            """,
-                (code, time.time(), used_by, user_agent, ip_address),
-            )
-
-            conn.commit()
-
-            logger.info("Used invitation code: %s by %s", code, used_by)
-            return invitation_code
-
         except Exception as e:
+            self._rollbackQuietly()
             logger.error("Failed to use invitation code: %s", e)
             return None
-        finally:
-            self._useLock.release()
 
+    @_synchronized
     def revoke_code(self, code: str) -> bool:
         """
         撤销邀请码
@@ -493,9 +502,11 @@ class InvitationCodeModel:
             return True
 
         except Exception as e:
+            self._rollbackQuietly()
             logger.error("Failed to revoke invitation code: %s", e)
             return False
 
+    @_synchronized
     def list_codes(
         self, include_expired: bool = False, include_inactive: bool = False, limit: int = 100, offset: int = 0
     ) -> List[InvitationCode]:
@@ -563,6 +574,7 @@ class InvitationCodeModel:
             logger.error("Failed to list invitation codes: %s", e)
             return []
 
+    @_synchronized
     def get_usage_history(self, code: str, limit: int = 100) -> List[Dict[str, Any]]:
         """
         获取邀请码使用历史
@@ -609,6 +621,7 @@ class InvitationCodeModel:
             logger.error("Failed to get usage history: %s", e)
             return []
 
+    @_synchronized
     def cleanup_expired_codes(self) -> int:
         """
         清理过期的邀请码
@@ -641,9 +654,11 @@ class InvitationCodeModel:
             return cleaned
 
         except Exception as e:
+            self._rollbackQuietly()
             logger.error("Failed to cleanup expired codes: %s", e)
             return 0
 
+    @_synchronized
     def get_statistics(self) -> Dict[str, Any]:
         """
         获取邀请码统计信息

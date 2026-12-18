@@ -11,6 +11,7 @@ Neurova 验证码模型
 - 注册限流
 """
 
+import functools
 import hashlib
 from neurova.core.logger import get_logger
 import os
@@ -24,6 +25,16 @@ from typing import Any, Dict, Optional
 from neurova.core.data_root import resolveDataPath
 
 logger = get_logger(__name__)
+
+
+def _synchronized(method):
+    """模型连接串行化（F-48）：所有读写/事务在同一 RLock 内，防单连接互相打断。"""
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+
+    return wrapper
 
 
 class VerificationType(Enum):
@@ -100,10 +111,9 @@ class VerificationCodeModel:
 
         self.db_path = db_path
         self._conn: Optional[sqlite3.Connection] = None
-        # P2 §3.5-13：模型共用单连接（check_same_thread=False），并发事务的
-        # commit 会互相波及——verify_code 的「读-判-核销-提交」在模型锁内
-        # 串行化为原子区。
-        self._verifyLock = threading.Lock()
+        # F-48：模型共用单连接（check_same_thread=False），所有读写/事务方法经
+        # `_synchronized` 在同一 RLock 内串行化（可重入：verify 调内部读写不互锁）。
+        self._lock = threading.RLock()
         self._ensure_db_dir()
         self._init_db()
 
@@ -115,6 +125,7 @@ class VerificationCodeModel:
         if db_dir:
             os.makedirs(db_dir, exist_ok=True)
 
+    @_synchronized
     def _get_conn(self) -> sqlite3.Connection:
         """获取数据库连接"""
         if self._conn is None:
@@ -122,12 +133,20 @@ class VerificationCodeModel:
             # 单例在哪条线程上第一次被取用是不可预知的，而 FastAPI 线程池会有多条线程——
             # 渠道侧发码/验码（`channels/identity_binding`）与网页端点分处不同线程时，
             # 缺这个标志就是 ProgrammingError → 500（本机实测）。
-            # 串行化依赖 sqlite 编译期线程模式（现值 `sqlite3.threadsafety == 3`，SERIALIZAL）；
-            # 本表每个方法都是"单语句 + 立即 commit"，不跨语句持有事务。
+            # 并发串行化由模型级 `_lock`（`_synchronized` 装饰器）承担，不依赖 sqlite 线程模式。
             self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
             self._conn.row_factory = sqlite3.Row
         return self._conn
 
+    def _rollbackQuietly(self) -> None:
+        """异常分支回滚当前事务（F-48）；回滚失败不覆盖原异常。"""
+        try:
+            if self._conn is not None and self._conn.in_transaction:
+                self._conn.rollback()
+        except Exception:  # noqa: BLE001 - 回滚失败不覆盖原异常
+            pass
+
+    @_synchronized
     def _init_db(self):
         """初始化数据库表"""
         conn = self._get_conn()
@@ -205,6 +224,7 @@ class VerificationCodeModel:
         code = "".join(secrets.choice("0123456789") for _ in range(length))
         return code
 
+    @_synchronized
     def create_code(
         self,
         target: str,
@@ -282,9 +302,11 @@ class VerificationCodeModel:
             return code
 
         except Exception as e:
+            self._rollbackQuietly()
             logger.error("Failed to create verification code: %s", e)
             raise
 
+    @_synchronized
     def verify_code(self, target: str, code: str, code_type: VerificationType, mark_as_used: bool = True) -> bool:
         """
         验证验证码
@@ -298,7 +320,6 @@ class VerificationCodeModel:
         Returns:
             验证码是否有效
         """
-        self._verifyLock.acquire()
         try:
             # 获取验证码
             verification_code = self.get_code_info(target, code_type)
@@ -338,11 +359,11 @@ class VerificationCodeModel:
             return True
 
         except Exception as e:
+            self._rollbackQuietly()
             logger.error("Failed to verify code: %s", e)
             raise
-        finally:
-            self._verifyLock.release()
 
+    @_synchronized
     def _delete_old_codes(self, target: str, code_type: VerificationType):
         """
         删除旧的验证码
@@ -352,18 +373,21 @@ class VerificationCodeModel:
             code_type: 验证码类型
         """
         conn = self._get_conn()
-        cursor = conn.cursor()
+        try:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                DELETE FROM verification_codes 
+                WHERE target = ? AND code_type = ?
+            """,
+                (target, code_type.value),
+            )
+            conn.commit()
+        except Exception:
+            self._rollbackQuietly()
+            raise
 
-        cursor.execute(
-            """
-            DELETE FROM verification_codes 
-            WHERE target = ? AND code_type = ?
-        """,
-            (target, code_type.value),
-        )
-
-        conn.commit()
-
+    @_synchronized
     def cleanup_expired_codes(self) -> int:
         """
         清理过期的验证码
@@ -392,9 +416,11 @@ class VerificationCodeModel:
             return cleaned
 
         except Exception as e:
+            self._rollbackQuietly()
             logger.error("Failed to cleanup expired codes: %s", e)
             raise
 
+    @_synchronized
     def get_code_info(self, target: str, code_type: VerificationType) -> Optional[VerificationCode]:
         """
         获取验证码信息
@@ -450,6 +476,7 @@ class VerificationCodeModel:
             logger.error("Failed to get code info: %s", e)
             raise
 
+    @_synchronized
     def get_attempts(self, target: str, code_type: VerificationType) -> int:
         """
         获取验证码尝试次数
@@ -466,6 +493,7 @@ class VerificationCodeModel:
             return 0
         return verification_code.attempts
 
+    @_synchronized
     def check_register_rate_limit(self, ip_address: str) -> Dict[str, Any]:
         """
         检查注册限流
@@ -522,6 +550,7 @@ class VerificationCodeModel:
             logger.error("Failed to check register rate limit: %s", e)
             raise
 
+    @_synchronized
     def record_register_attempt(self, ip_address: str, success: bool = False):
         """
         记录注册尝试
@@ -548,9 +577,11 @@ class VerificationCodeModel:
             logger.info("Recorded register attempt from %s (success=%s)", ip_address, success)
 
         except Exception as e:
+            self._rollbackQuietly()
             logger.error("Failed to record register attempt: %s", e)
             raise
 
+    @_synchronized
     def can_send_code(self, target: str, code_type: VerificationType, cooldown: int = 60) -> Dict[str, Any]:
         """
         检查是否可以发送验证码
@@ -584,6 +615,7 @@ class VerificationCodeModel:
             logger.error("Failed to check if can send code: %s", e)
             raise
 
+    @_synchronized
     def _increment_attempts(self, target: str, code_type: VerificationType):
         """
         增加尝试次数
@@ -593,19 +625,22 @@ class VerificationCodeModel:
             code_type: 验证码类型
         """
         conn = self._get_conn()
-        cursor = conn.cursor()
+        try:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                UPDATE verification_codes 
+                SET attempts = attempts + 1
+                WHERE target = ? AND code_type = ?
+            """,
+                (target, code_type.value),
+            )
+            conn.commit()
+        except Exception:
+            self._rollbackQuietly()
+            raise
 
-        cursor.execute(
-            """
-            UPDATE verification_codes 
-            SET attempts = attempts + 1
-            WHERE target = ? AND code_type = ?
-        """,
-            (target, code_type.value),
-        )
-
-        conn.commit()
-
+    @_synchronized
     def _mark_as_used(self, target: str, code_type: VerificationType) -> bool:
         """
         标记为已使用（条件核销）
@@ -620,21 +655,24 @@ class VerificationCodeModel:
             `WHERE is_used = 0`，rowcount=0 即已被他人核销，调用方如实拒绝。
         """
         conn = self._get_conn()
-        cursor = conn.cursor()
+        try:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                UPDATE verification_codes
+                SET is_used = 1
+                WHERE target = ? AND code_type = ? AND is_used = 0
+            """,
+                (target, code_type.value),
+            )
+            consumed = cursor.rowcount == 1
+            conn.commit()
+            return consumed
+        except Exception:
+            self._rollbackQuietly()
+            raise
 
-        cursor.execute(
-            """
-            UPDATE verification_codes
-            SET is_used = 1
-            WHERE target = ? AND code_type = ? AND is_used = 0
-        """,
-            (target, code_type.value),
-        )
-        consumed = cursor.rowcount == 1
-
-        conn.commit()
-        return consumed
-
+    @_synchronized
     def get_statistics(self) -> Dict[str, Any]:
         """
         获取验证码统计信息
