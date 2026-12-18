@@ -80,7 +80,7 @@ _REASON_TO_STATUS = {
     "plugin_fetch_failed": 502,        # 上游取不回来（网络/HTTP 状态）
     "plugin_fetch_too_large": 413,     # 超过单包上限
     "plugin_archive_unsafe": 400,      # zip-slip / 坏 zip / 条目超限
-    "already_installed": 409,          # 远程包名字已存在（不覆盖、不静默换键）
+    "remote_name_collision": 409,      # 远程包名字已存在（不覆盖、不静默换键）
     "name_mismatch": 400,              # 包里 manifest 名字与路径里的 plugin_id 不一致
     "artifact_missing": 409,
     "not_installed": 404,
@@ -113,7 +113,7 @@ _REASON_TO_STATUS = {
     "handler_missing": 400,            # 声明的 handler 名在插件类上取不到
     "no_declared_endpoints": 400,
     "routes_still_live": 500,          # 摘除后活路由表里还有：HTTP 面没真的关掉
-    "already_installed": 409,          # 同名重装前必须先完整拆旧
+    "plugin_still_active": 409,        # 同名校已装载/有活路由，必须先完整拆旧
     "plugin_has_dependents": 409,
     "lifecycle_failed": 500,
     "shutdown_failed": 500,

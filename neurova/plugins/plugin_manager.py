@@ -345,7 +345,7 @@ class PluginManager:
                     " load/uninstall 打在另一个键上" % (name, expectedName))
             final = root / name
             if final.exists():
-                raise PluginError("already_installed", "插件 %r 已存在：%s" % (name, final))
+                raise PluginError("remote_name_collision", "插件 %r 已存在：%s" % (name, final))
             # 解包可能多套一层：把**真正的插件根**挪到位，而不是把壳挪过去
             shutil.move(str(pluginRootDir), str(final))
             if pluginRootDir != staging:
@@ -480,7 +480,7 @@ class PluginManager:
         if existing is not None:
             if existing.loaded or self.routesMounted(name)[0]:
                 raise PluginError(
-                    "already_installed",
+                    "plugin_still_active",
                     "插件 %s 已装载或仍有活路由，必须先完整停机/卸载再重装：%s"
                     % (name, existing.path),
                 )

@@ -233,7 +233,7 @@ class TestRemoteInstall:
             manager.install_remote_plugin("https://plugins.example.com/demo.zip",
                                           expectedName="demo")
 
-        assert exc.value.reason == "already_installed"
+        assert exc.value.reason == "remote_name_collision"
 
 
 class TestHttpSemantics:

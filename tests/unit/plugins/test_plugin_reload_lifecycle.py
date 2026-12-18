@@ -126,7 +126,7 @@ async def test_same_name_reinstall_rejects_loaded_plugin_without_losing_old_inst
     with pytest.raises(PluginError) as raised:
         manager.install_plugin(_write_plugin(root, "probe"))
 
-    assert raised.value.reason == "already_installed"
+    assert raised.value.reason == "plugin_still_active"
     assert manager.get_module("probe") is old
 
 
