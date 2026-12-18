@@ -25,7 +25,12 @@ from neurova.core.data_root import dataPath
 
 logger = get_logger(__name__)
 
-_DEFAULT_DB = dataPath("desktop_action_audit.db")
+#: 测试/特殊部署可注入显式路径；生产留 None -> 调用期 dataPath
+_DEFAULT_DB: Optional[str] = None
+
+
+def _defaultDbPath() -> str:
+    return _DEFAULT_DB or dataPath("desktop_action_audit.db")
 
 # 隐私白名单：审计表全部列（红线不可漂移——测试逐列比对）
 ALLOWED_COLUMNS = (
@@ -121,7 +126,8 @@ def extract_audit_meta(tool_name: str, params: Dict[str, Any], result: Any) -> D
 class DesktopAuditStore:
     """桌面动作审计存储（元数据白名单，SQLite WAL）。"""
 
-    def __init__(self, db_path: str = _DEFAULT_DB):
+    def __init__(self, db_path: Optional[str] = None):
+        db_path = db_path if db_path is not None else _defaultDbPath()
         self._db_path = db_path
         self._lock = threading.RLock()
         if db_path != ":memory:":
@@ -317,7 +323,7 @@ _store: Optional[DesktopAuditStore] = None
 _store_lock = threading.Lock()
 
 
-def get_desktop_audit_store(db_path: str = _DEFAULT_DB) -> DesktopAuditStore:
+def get_desktop_audit_store(db_path: Optional[str] = None) -> DesktopAuditStore:
     global _store
     with _store_lock:
         if _store is None:

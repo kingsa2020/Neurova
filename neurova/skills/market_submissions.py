@@ -23,7 +23,8 @@ from neurova.core.data_root import dataPath
 
 logger = get_logger(__name__)
 
-_DEFAULT_PATH = dataPath("marketplace/submissions.json")
+#: 测试/特殊部署可注入显式路径；生产留 None -> 调用期 dataPath
+_DEFAULT_PATH: Optional[str] = None
 
 _SUBMISSION_PENDING = "pending"
 _SUBMISSION_APPROVED = "approved"
@@ -38,6 +39,7 @@ class MarketSubmissionStore:
             storage_path
             or os.environ.get("NEUROVA_MARKET_SUBMISSIONS")
             or _DEFAULT_PATH
+            or dataPath("marketplace/submissions.json")
         )
         self._items: Dict[str, Dict[str, Any]] = {}
         self._lock = threading.RLock()

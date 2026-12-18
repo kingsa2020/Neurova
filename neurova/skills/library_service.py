@@ -47,8 +47,12 @@ POOL_USER = "user"
 POOL_PUBLIC = "public"
 _VALID_POOLS = (POOL_AGENT, POOL_USER, POOL_PUBLIC)
 
-# 测试注入点：monkeypatch 此值即整体切换库根
-_BASE_DIR = get_data_root()
+# 测试注入点：monkeypatch 此值即整体切换库根；None -> 调用期数据根
+_BASE_DIR: Optional[Path] = None
+
+
+def libraryBaseDir() -> Path:
+    return _BASE_DIR if _BASE_DIR is not None else get_data_root()
 
 # 键白名单：u:<alnum_-+ .> / ch:<alnum_-+ .>:<alnum_-+ .>
 # 禁 "/" ".." 空格 冒号嵌套——目录名安全 = 路径注入第一道闸
@@ -91,12 +95,12 @@ def resolve_library_dir(pool: str, owner_key: str = "") -> Path:
     if pool not in _VALID_POOLS:
         raise ValueError(f"未知技能库类型: {pool!r}")
     if pool == POOL_PUBLIC:
-        return _BASE_DIR / "public" / "skills"
+        return libraryBaseDir() / "public" / "skills"
     if pool == POOL_USER:
         key = normalize_user_key(owner_key)
         if not key:
             raise ValueError("user 库必须携带合法 owner_key")
-        return _BASE_DIR / "users" / _dir_token(key) / "skills"
+        return libraryBaseDir() / "users" / _dir_token(key) / "skills"
     token = str(owner_key or "").strip()
     if not token or not re.match(r"^[A-Za-z0-9_\-]+$", token):
         raise ValueError(f"非法 agent id（agent 库路由）: {owner_key!r}")

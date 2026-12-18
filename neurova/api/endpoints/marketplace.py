@@ -681,7 +681,7 @@ def _broadcast_public_upgrade(skill_id: str, version: str, name: str) -> int:
             get_skill_transfer_store,
         )
 
-        base = _lib._BASE_DIR
+        base = _lib.libraryBaseDir()
         targets = []  # (pool, owner_dir_token, confirm_owner, entry)
         scan_specs = []
         user_root = base / "users"

@@ -30,6 +30,7 @@ import uuid
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Optional
 from neurova.core.data_root import resolveDataPath
 
 
@@ -38,7 +39,8 @@ logger = logging.getLogger(__name__)
 # 与前端 errorReporter.ts 同一端点（官网 nginx rewrite 白名单已登记）
 REPORT_URL = "https://www.neurova.top/error-report.php"
 _HTTP_TIMEOUT = 5.0  # 秒——启动失败场景不能卡死退出流程
-_CLIENT_ID_FILE = resolveDataPath("nv_client_id")
+#: 测试/特殊部署可注入显式路径；生产留 None -> 调用期 resolveDataPath
+_CLIENT_ID_FILE: Optional[Path] = None
 
 _PLATFORM_MAP = {
     "win32": "desktop-windows",
@@ -50,7 +52,7 @@ _PLATFORM = _PLATFORM_MAP.get(sys.platform, "unknown")
 
 def get_or_create_client_id(path: Path | None = None) -> str:
     """客户端代号：首次生成 UUID 持久化，此后永久复用（与前端同策略）。"""
-    p = path or _CLIENT_ID_FILE
+    p = path or _CLIENT_ID_FILE or resolveDataPath("nv_client_id")
     try:
         if p.exists():
             cid = p.read_text(encoding="utf-8").strip()

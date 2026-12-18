@@ -172,8 +172,12 @@ from neurova.core.data_root import dataPath
 
 _EMB_WEIGHT = 0.6
 _BM25_WEIGHT = 0.4
-_INDEX_PATH = dataPath("tool_search_index.json")
+_INDEX_PATH: Optional[str] = None
 _index_lock = threading.RLock()
+
+
+def _indexPath() -> str:
+    return _INDEX_PATH or dataPath("tool_search_index.json")
 
 
 def _embedding_enabled() -> bool:
@@ -206,7 +210,7 @@ def _model_fingerprint(engine) -> str:
 def _load_index(fp: str) -> Dict[str, Dict[str, Any]]:
     """vectors 结构: {name: {"fp": 条目指纹, "v": 向量}}；模型级指纹不符整体作废。"""
     try:
-        with open(_INDEX_PATH, "r", encoding="utf-8") as fh:
+        with open(_indexPath(), "r", encoding="utf-8") as fh:
             doc = json.load(fh)
         if doc.get("fp") == fp:
             return doc.get("vectors") or {}
@@ -216,11 +220,12 @@ def _load_index(fp: str) -> Dict[str, Dict[str, Any]]:
 
 
 def _save_index(fp: str, vectors: Dict[str, Any]) -> None:
-    os.makedirs(os.path.dirname(_INDEX_PATH) or ".", exist_ok=True)
-    tmp = _INDEX_PATH + ".tmp"
+    indexPath = _indexPath()
+    os.makedirs(os.path.dirname(indexPath) or ".", exist_ok=True)
+    tmp = indexPath + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump({"fp": fp, "vectors": vectors}, fh, ensure_ascii=False)
-    os.replace(tmp, _INDEX_PATH)
+    os.replace(tmp, indexPath)
 
 
 
