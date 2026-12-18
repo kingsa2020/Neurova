@@ -19,7 +19,7 @@ def client():
     app = FastAPI()
     app.include_router(synonym_api.router, prefix="/synonyms")
     app.dependency_overrides[synonym_api.get_current_user] = lambda: {
-        "user_id": "u-syn", "username": "syn", "role": "user"}
+        "user_id": "u-syn", "username": "syn", "role": "admin"}
     return TestClient(app)
 
 
