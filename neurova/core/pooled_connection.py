@@ -37,30 +37,37 @@ class PooledConnection:
     （早退分支），若立即借出就需要归还；懒借出把"没用到"变成零成本。
     """
 
-    __slots__ = ("_db_path", "_conn", "_released", "_lock")
+    __slots__ = ("_db_path", "_conn", "_released", "_closed", "_lock")
 
     def __init__(self, db_path: str):
         object.__setattr__(self, "_db_path", str(db_path))
         object.__setattr__(self, "_conn", None)
         object.__setattr__(self, "_released", False)
+        object.__setattr__(self, "_closed", False)
         object.__setattr__(self, "_lock", threading.RLock())
 
     # ── 借出 / 归还 ────────────────────────────────────────────
 
     def _ensure(self) -> sqlite3.Connection:
-        conn = self._conn
-        if conn is None:
-            from neurova.core.database import get_short_connection
+        with self._lock:
+            if self._closed:
+                raise sqlite3.ProgrammingError(
+                    "Cannot operate on a closed PooledConnection (already returned to pool)."
+                )
+            conn = self._conn
+            if conn is None:
+                from neurova.core.database import get_short_connection
 
-            conn = get_short_connection(self._db_path)
-            object.__setattr__(self, "_conn", conn)
-        return conn
+                conn = get_short_connection(self._db_path)
+                object.__setattr__(self, "_conn", conn)
+            return conn
 
     def close(self) -> None:
-        """归还池（不是真的关闭连接）。幂等。"""
+        """归还池（不是真的关闭连接）。幂等；归还后本句柄不可再使用。"""
         with self._lock:
-            if self._released:
+            if self._closed:
                 return
+            object.__setattr__(self, "_closed", True)
             object.__setattr__(self, "_released", True)
             conn = self._conn
             object.__setattr__(self, "_conn", None)
@@ -79,7 +86,7 @@ class PooledConnection:
     def __del__(self):
         """兜底归还：未显式 close 即在此回收（等价于裸写法的 GC 回收）。"""
         try:
-            if self._conn is not None and not self._released:
+            if self._conn is not None:
                 self.close()
         except Exception:  # noqa: BLE001 - 解释器收尾期不抛
             pass
@@ -90,7 +97,7 @@ class PooledConnection:
         return getattr(self._ensure(), name)
 
     def __setattr__(self, name: str, value: Any) -> None:
-        if name in ("_db_path", "_conn", "_released", "_lock"):
+        if name in ("_db_path", "_conn", "_released", "_closed", "_lock"):
             object.__setattr__(self, name, value)
             return
         setattr(self._ensure(), name, value)
