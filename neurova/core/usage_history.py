@@ -19,6 +19,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import threading
+import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -104,6 +105,8 @@ class UsageHistoryStore:
         # 审计 P1-E5：常驻连接（原每次 record 新建 sqlite3 连接；
         # WAL 下写入与查询互不阻塞，省去每次连接建立开销）
         self._conn: Optional[sqlite3.Connection] = None
+        self._writeFailures = 0
+        self._lastFailureLogAt = 0.0
         self._init_db()
 
     def _connect(self) -> sqlite3.Connection:
@@ -207,8 +210,37 @@ class UsageHistoryStore:
                             str(agent_id or ""),
                         ),
                     )
-        except Exception:
-            pass
+        except Exception as e:  # noqa: BLE001 - 统计副路径 fail-soft，但失败必须可读
+            now = time.monotonic()
+            with self._lock:
+                self._writeFailures += 1
+                failedCount = self._writeFailures
+                shouldWarn = (
+                    self._lastFailureLogAt == 0.0 or now - self._lastFailureLogAt >= 60.0
+                )
+                if shouldWarn:
+                    self._lastFailureLogAt = now
+            if shouldWarn:
+                logger.warning(
+                    "usage_history 写入失败（累计 %d 次，db=%s）: %s",
+                    failedCount, self._db_path, e,
+                )
+
+    def close(self) -> None:
+        """关闭常驻连接（幂等）；重置单例/应用关停时调用，防句柄悬挂。"""
+        with self._lock:
+            conn = self._conn
+            self._conn = None
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception as e:  # noqa: BLE001 - 关闭失败只告警
+                logger.warning("usage_history 连接关闭失败: %s", e)
+
+    def writeStats(self) -> Dict[str, int]:
+        """写侧失败读数（供健康/排障区分「无流量」与「坏库」）。"""
+        with self._lock:
+            return {"writeFailures": self._writeFailures}
 
     # ── 聚合查询（异常回退空/0，不抛） ─────────────────────────────────────
 
@@ -613,4 +645,7 @@ def get_usage_history() -> UsageHistoryStore:
 def reset_usage_history() -> None:
     global _usage_history
     with _usage_lock:
+        old = _usage_history
         _usage_history = None
+    if old is not None:
+        old.close()
