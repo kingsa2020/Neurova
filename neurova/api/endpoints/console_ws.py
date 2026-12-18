@@ -62,11 +62,23 @@ async def runConsoleWs(websocket, client_id: str, token: str = ""):
                 message = data.get("message", "")
                 ws_session_id = data.get("session_id") or str(uuid.uuid4())
                 try:
+                    # 会话复用属主复核：已有会话必须归当前身份（空属主归主管理员，
+                    # 与 HTTP console 读/写面同源 _check_session_ownership）；新会话放行。
+                    repo = consoleModule.get_session_repository()
+                    findSession = getattr(repo, "find_session", None)
+                    target = findSession(ws_session_id) if callable(findSession) else None
+                    if target:
+                        consoleModule._check_session_ownership(target, user_id)
                     agent = consoleModule.get_agent_instance()
+                    if agent is None:
+                        await websocket.send_json(
+                            {"type": "error", "message": "Agent 未装配，对话服务暂不可用"}
+                        )
+                        continue
                     # P1-1：WS 腿固定吃"当前默认 agent"，而默认位可被 /agent/{id}/switch
                     # 改到他人私有 agent（P1-2 越权链）。无主/他人 agent 对非 admin 一律
                     # 拒——判据与 HTTP 聊天面同源，不再把无主默认 agent 供任意用户对话。
-                    if agent is not None and not consoleModule._agentAccessible(consoleModule.defaultAgentId(), user_id, wsRole):
+                    if not consoleModule._agentAccessible(consoleModule.defaultAgentId(), user_id, wsRole):
                         await websocket.send_json(
                             {"type": "error", "message": "无权使用该智能体（仅属主或管理员）"}
                         )
@@ -77,7 +89,7 @@ async def runConsoleWs(websocket, client_id: str, token: str = ""):
                     reply = await agent.chat(
                         message,
                         session_id=ws_session_id,
-                    ) if agent else f"Echo: {message}"
+                    )
                 except Exception as e:
                     # 批 F2：agent 故障必须以 error 帧出去——吞成 Echo 与
                     # HTTP 面 2026-09-07 根治的是同一个病（WS 腿漏网）
