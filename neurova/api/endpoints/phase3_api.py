@@ -2,10 +2,12 @@
 Phase 3 API Endpoints - Intelligence & Realtime Features
 """
 
-from fastapi import APIRouter, HTTPException, Depends, status
+from fastapi import APIRouter, HTTPException, Depends
 from typing import List, Optional, Dict, Any
 
+from neurova.api.agent_access import requireAgentOwner
 from neurova.api.auth import get_current_user
+from neurova.api.deps import require_admin
 from neurova.core.logger import get_logger
 from neurova.collaboration.outbox_handler import (
     OutboxEvent,
@@ -22,8 +24,9 @@ from neurova.collaboration.cost_ledger_integration import (
 logger = get_logger(__name__)
 
 #: 本面是 outbox / 成本告警两类运行态的只读+运维入口。
-#: 但此前该面**零鉴权且零挂载**——挂上去即匿名可改全局态。故先补身份闸口再接线，
-#: 且破坏性动作（reset / 清理旧事件）再收一道管理员闸。
+#: F-38（审计 2026-12-17）：全局运维读写统一 require_admin()（outbox 发布/排空/
+#: 统计/清理/reset）；按 agent_id 作用域的读写（事件查询/成本告警/生命周期钩子）
+#: 统一 requireAgentOwner（admin 全量、非 admin 仅属主、无主仅 admin）。
 #: （小脑路由 SmallBrainRouter 已按教义第 7 条先比后合退役：选模型能力由
 #: `neurova/llm/llm_router.py` 单源承担，原三端点零生产消费方，详见
 #: docs/04-plans/2026-11-22-small-brain-triage-gate-wiring-plan.md D-SB4。）
@@ -32,15 +35,6 @@ router = APIRouter(
     tags=["Phase 3 Intelligence"],
     dependencies=[Depends(get_current_user)],
 )
-
-
-def _requireAdmin(identity: Dict[str, Any]) -> None:
-    """破坏性运维动作的管理员闸口（与 `/computers/admin/all`、`require_admin` 同一口径）。"""
-    if identity.get("role") != "admin":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Insufficient permissions. Required role: admin",
-        )
 
 # ============================================================================
 # Outbox Handler Endpoints
@@ -54,6 +48,7 @@ async def publish_event(
     session_id: Optional[str] = None,
     priority: int = 5,
     expiration_ttl: int = 3600,
+    _admin: Dict[str, Any] = Depends(require_admin()),
 ):
     """
     发布事件到 Outbox
@@ -87,6 +82,7 @@ async def publish_event(
 async def get_agent_events(
     agent_id: str,
     status_filter: Optional[str] = None,
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ):
     """
     获取 agent 的所有事件
@@ -94,6 +90,7 @@ async def get_agent_events(
     - **agent_id**: Agent ID
     - **status_filter**: 状态过滤 (pending/sent/failed/delivered)
     """
+    requireAgentOwner(agent_id, current_user, action="查看智能体 Outbox 事件")
     try:
         outbox = get_outbox_handler()
 
@@ -113,8 +110,10 @@ async def get_agent_events(
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.post("/outbox/process-pending")
-async def process_pending_events():
-    """处理待发送的事件"""
+async def process_pending_events(
+    _admin: Dict[str, Any] = Depends(require_admin()),
+):
+    """处理待发送的事件（管理员）"""
     try:
         outbox = get_outbox_handler()
 
@@ -127,8 +126,10 @@ async def process_pending_events():
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.get("/outbox/stats")
-async def get_outbox_stats():
-    """获取 Outbox 统计信息"""
+async def get_outbox_stats(
+    _admin: Dict[str, Any] = Depends(require_admin()),
+):
+    """获取 Outbox 统计信息（管理员）"""
     try:
         outbox = get_outbox_handler()
 
@@ -148,6 +149,7 @@ async def get_outbox_stats():
 async def set_cost_threshold(
     agent_id: str,
     threshold_usd: float,
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ):
     """
     设置成本阈值
@@ -155,6 +157,7 @@ async def set_cost_threshold(
     - **agent_id**: Agent ID
     - **threshold_usd**: 阈值 (USD)
     """
+    requireAgentOwner(agent_id, current_user, action="设置智能体成本阈值")
     try:
         alert_system = get_cost_alert_system()
 
@@ -174,6 +177,7 @@ async def set_cost_threshold(
 async def check_cost_threshold(
     agent_id: str,
     cost_usd: float,
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ):
     """
     检查是否超过成本阈值
@@ -181,6 +185,7 @@ async def check_cost_threshold(
     - **agent_id**: Agent ID
     - **cost_usd**: 当前成本
     """
+    requireAgentOwner(agent_id, current_user, action="检查智能体成本阈值")
     try:
         alert_system = get_cost_alert_system()
 
@@ -199,12 +204,14 @@ async def check_cost_threshold(
 @router.post("/alerts/reset/{agent_id}")
 async def reset_agent_spend(
     agent_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ):
     """
     重置 agent 的当前支出
 
     - **agent_id**: Agent ID
     """
+    requireAgentOwner(agent_id, current_user, action="重置智能体支出")
     try:
         alert_system = get_cost_alert_system()
 
@@ -227,8 +234,10 @@ async def reset_agent_spend(
 async def on_agent_created(
     agent_id: str,
     company_id: str = "",
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ):
     """触发 Agent 创建事件"""
+    requireAgentOwner(agent_id, current_user, action="触发智能体创建事件")
     try:
         from neurova.collaboration.cost_ledger_integration import on_agent_created as trigger_agent_created
 
@@ -245,8 +254,10 @@ async def on_session_started(
     session_id: str,
     agent_id: str,
     user_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ):
     """触发 Session 启动事件"""
+    requireAgentOwner(agent_id, current_user, action="触发智能体会话事件")
     try:
         from neurova.collaboration.cost_ledger_integration import on_session_started as trigger_session_started
 
@@ -265,8 +276,10 @@ async def on_task_completed(
     success: bool = True,
     duration: float = 0.0,
     cost_usd: float = 0.0,
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ):
     """触发任务完成事件"""
+    requireAgentOwner(agent_id, current_user, action="触发智能体任务事件")
     try:
         from neurova.collaboration.cost_ledger_integration import on_task_completed as trigger_task_completed
 
@@ -285,10 +298,9 @@ async def on_task_completed(
 @router.post("/cleanup-old-events")
 async def cleanup_old_events(
     keep_days: int = 7,
-    current_user: Dict[str, Any] = Depends(get_current_user),
+    _admin: Dict[str, Any] = Depends(require_admin()),
 ):
     """清理旧事件（管理员）"""
-    _requireAdmin(current_user)
     try:
         outbox = get_outbox_handler()
 
@@ -302,10 +314,9 @@ async def cleanup_old_events(
 
 @router.post("/reset")
 async def reset_phase3_state(
-    current_user: Dict[str, Any] = Depends(get_current_user),
+    _admin: Dict[str, Any] = Depends(require_admin()),
 ):
     """重置所有 Phase 3 状态（仅管理员；原为测试后门）"""
-    _requireAdmin(current_user)
     reset_outbox_handler()
     reset_cost_alert_system()
 
