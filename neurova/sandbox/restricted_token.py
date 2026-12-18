@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import shutil
 import tempfile
 import time
 from typing import Any, Dict, List, Optional
@@ -77,6 +78,15 @@ def _decode_console_output(raw: bytes) -> str:
         except (UnicodeDecodeError, UnicodeError):
             continue
     return raw.decode("utf-8", "replace")
+
+
+def _readOutput(path: str) -> str:
+    """with 读取中转输出并解码（不留未关闭文件句柄；文件缺失按空串）。"""
+    try:
+        with open(path, "rb") as handle:
+            return _decode_console_output(handle.read())
+    except FileNotFoundError:
+        return ""
 
 
 class RestrictedTokenSandbox:
@@ -182,14 +192,19 @@ class RestrictedTokenSandbox:
                 "声明的网络/文件系统隔离未强制（SRP 无该语义）"
             )
 
-        out_path = os.path.join(tempfile.gettempdir(), f"neurova_sbx_out_{os.getpid()}_{int(time.time()*1000)}")
-        err_path = out_path.replace("_out_", "_err_")
+        tmp_dir = ""
+        out_path = err_path = ""
         h_token = None
         h_out = None
         h_err = None
         pi = _PROCESS_INFORMATION()
         k32 = ctypes.windll.kernel32
         try:
+            # 每次执行独立临时目录（mkdtemp）：并发同毫秒不会撞名/互相覆盖，
+            # 也不在共享 temp 下使用可预测路径（F-38）。
+            tmp_dir = tempfile.mkdtemp(prefix="neurova_sbx_")
+            out_path = os.path.join(tmp_dir, "stdout.bin")
+            err_path = os.path.join(tmp_dir, "stderr.bin")
             h_token = self._derive_restricted_token()
             h_out = self._make_inheritable(out_path)
             h_err = self._make_inheritable(err_path)
@@ -236,15 +251,15 @@ class RestrictedTokenSandbox:
                 return {
                     **base,
                     "success": False,
-                    "output": _decode_console_output(open(out_path, "rb").read()),
+                    "output": _readOutput(out_path),
                     "error": f"Command timed out after {timeout} seconds",
                     "return_code": -1,
                 }
             code = ctypes.c_uint32(-1)
             k32.GetExitCodeProcess(pi.hProcess, ctypes.byref(code))
 
-            stdout = _decode_console_output(open(out_path, "rb").read())
-            stderr = _decode_console_output(open(err_path, "rb").read())
+            stdout = _readOutput(out_path)
+            stderr = _readOutput(err_path)
             return {
                 **base,
                 "success": code.value == 0,
@@ -272,12 +287,11 @@ class RestrictedTokenSandbox:
                 k32.CloseHandle(pi.hProcess)
             if pi.hThread:
                 k32.CloseHandle(pi.hThread)
-            for p in (out_path, err_path):
+            if tmp_dir:
                 try:
-                    if os.path.exists(p):
-                        os.remove(p)
-                except OSError:
-                    pass
+                    shutil.rmtree(tmp_dir)
+                except OSError as e:
+                    logger.warning("受限令牌临时目录清理失败: %s (%s)", tmp_dir, e)
 
     def verify_restriction_marker(self) -> bool:
         """自证：沙箱内 whoami /groups 含 deny-only 管理员组 SID（真隔离证据）。"""
