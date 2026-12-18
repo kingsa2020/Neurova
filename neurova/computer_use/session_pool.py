@@ -63,6 +63,8 @@ class DesktopSessionPool:
                     s.last_used = time.time()
                     return s
             if len(self._all) >= self._max:
+                self.reap_idle()
+            if len(self._all) >= self._max:
                 raise RuntimeError(f"桌面会话池已满（max={self._max}）")
             s = self._provider.create(user_id)
             s.session_id = s.session_id or uuid.uuid4().hex[:12]
@@ -80,6 +82,22 @@ class DesktopSessionPool:
             s.last_used = time.time()
             if session_id not in self._idle:
                 self._idle.append(session_id)
+
+    def discard(self, session_id: str) -> bool:
+        """立即销毁并移除会话（构造/挂载失败路径用；不留在 idle 占容量）。"""
+        sid = str(session_id or "")
+        with self._lock:
+            session = self._all.pop(sid, None)
+            if sid in self._idle:
+                self._idle.remove(sid)
+            self._busy.pop(sid, None)
+            if session is None:
+                return False
+            try:
+                self._provider.destroy(session)
+            except Exception as e:  # noqa: BLE001
+                logger.warning("会话销毁失败 %s: %s", sid, e)
+            return True
 
     def reap_idle(self, now: Optional[float] = None) -> int:
         """回收超 TTL 的空闲会话，返回回收数。"""

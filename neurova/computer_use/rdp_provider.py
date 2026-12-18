@@ -10,6 +10,7 @@ fail-closed：无授权端点即拒（不凭空连机器）。destroy 是 no-op�
 
 from __future__ import annotations
 
+import uuid
 from typing import Any, Callable, Dict, Optional
 
 from neurova.core.logger import get_logger
@@ -53,7 +54,7 @@ class RdpDirectProvider(SessionProvider):
         token = str(ep.get("token") or "")
         logger.info("RDP 直连会话: %s → %s:%s", user_id, host, port)
         return DesktopSession(
-            session_id=f"rdp-{user_id}-{host}",
+            session_id=f"rdp-{user_id}-{host}-{uuid.uuid4().hex[:8]}",
             base_url=f"http://{host}:{port}",
             token=token,
             user_id=user_id,

@@ -56,6 +56,18 @@ def openSession(user_id: Optional[str]) -> Dict[str, Any]:
         raise RemoteSessionError(
             "desktop_provider_unavailable", f"桌面会话提供方不可用: {exc}"
         ) from exc
+    sid = str(session.session_id)
+    with _lock:
+        existing = _sessions.get(sid)
+    if existing is not None:
+        try:
+            existing["client"].close()
+        except Exception:  # noqa: BLE001
+            logger.debug("旧远程会话 client 关闭失败", exc_info=True)
+        with _lock:
+            _sessions.pop(sid, None)
+        pool.discard(sid)
+        raise RemoteSessionError("session_conflict", f"远程会话 ID 冲突（旧会话已关闭）: {sid}")
     try:
         client = GuestAgentClient(
             session.base_url,
@@ -67,7 +79,7 @@ def openSession(user_id: Optional[str]) -> Dict[str, Any]:
             client, session_id=session.session_id
         )
     except Exception:
-        pool.release(session.session_id)
+        pool.discard(sid)
         raise
     record = {
         "session_id": str(session.session_id),
