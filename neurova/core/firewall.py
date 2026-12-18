@@ -90,6 +90,9 @@ class GlobalRuleSet:
     #: 工具级黑名单（§6-597 拍板：实现真实许可模型）——全局封禁的工具名，
     #: 对所有用户生效（封禁是安全面，不做角色豁免）。
     blocked_tools: List[str] = field(default_factory=list)
+    # F-34：规则集合时间戳为持久事实（原 API 合成规则每次 GET 现取 time.time()）。
+    created_at: float = field(default_factory=time.time)
+    updated_at: float = field(default_factory=time.time)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -107,6 +110,8 @@ class GlobalRuleSet:
             # 工具级黑名单（§6-597 拍板：实现真实许可模型）——全局封禁的工具名，
             # 对所有用户生效（封禁是安全面，不做角色豁免）。
             "blocked_tools": self.blocked_tools,
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
         }
 
 
@@ -236,8 +241,13 @@ class AgentFirewall:
             )
 
         with self._lock:
+            now = time.time()
             for k, v in updates.items():
                 setattr(self._global_rules, k, v)
+            if "updated_at" not in updates:
+                self._global_rules.updated_at = now
+            if "created_at" not in updates and not getattr(self._global_rules, "created_at", 0):
+                self._global_rules.created_at = now
             self._save_global()
             logger.info("Global firewall rules updated")
 

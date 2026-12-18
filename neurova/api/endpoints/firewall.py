@@ -12,7 +12,6 @@ from __future__ import annotations
 """
 
 from neurova.core.logger import get_logger
-import time
 import uuid
 from typing import List, Optional
 
@@ -65,6 +64,29 @@ def _get_request_id(request: Request) -> str:
     return getattr(request.state, "request_id", str(uuid.uuid4()))
 
 
+def _ruleTimestamps(global_rules: dict):
+    """规则集合时间戳单源（持久化在 GlobalRuleSet，不再每次 GET 现取 time.time()）。"""
+    return (
+        float(global_rules.get("created_at") or 0),
+        float(global_rules.get("updated_at") or 0),
+    )
+
+
+def _validateRuleTypeAction(rule_type: str, action: str) -> tuple:
+    """校验规则类型/动作组合；不支持组合显式 400（原静默 no-op 仍回 200）。"""
+    normalizedType = (rule_type or "").strip().lower()
+    normalizedAction = (action or "").strip().lower()
+    if normalizedType not in ("ip", "path", "rate_limit"):
+        raise HTTPException(status_code=400, detail=f"不支持的规则类型: {rule_type!r}")
+    if normalizedType == "ip" and normalizedAction not in ("block", "allow"):
+        raise HTTPException(status_code=400, detail="ip 规则仅支持 block/allow")
+    if normalizedType == "path" and normalizedAction != "block":
+        raise HTTPException(status_code=400, detail="path 规则仅支持 block")
+    if normalizedType == "rate_limit" and normalizedAction != "limit":
+        raise HTTPException(status_code=400, detail="rate_limit 规则仅支持 limit")
+    return normalizedType, normalizedAction
+
+
 @router.get("/rules", response_model=List[FirewallRule])
 async def get_firewall_rules(
     request: Request,
@@ -79,6 +101,7 @@ async def get_firewall_rules(
     try:
         firewall = get_firewall()
         global_rules = firewall.get_global_rules()
+        createdAt, updatedAt = _ruleTimestamps(global_rules)
 
         # 转换为规则列表
         rules = []
@@ -93,8 +116,8 @@ async def get_firewall_rules(
                     action="block",
                     value=ip,
                     enabled=True,
-                    created_at=time.time(),
-                    updated_at=time.time(),
+                    created_at=createdAt,
+                    updated_at=updatedAt,
                 )
             )
 
@@ -108,8 +131,8 @@ async def get_firewall_rules(
                     action="block",
                     value=path,
                     enabled=True,
-                    created_at=time.time(),
-                    updated_at=time.time(),
+                    created_at=createdAt,
+                    updated_at=updatedAt,
                 )
             )
 
@@ -124,8 +147,8 @@ async def get_firewall_rules(
                     action="allow",
                     value=ip,
                     enabled=True,
-                    created_at=time.time(),
-                    updated_at=time.time(),
+                    created_at=createdAt,
+                    updated_at=updatedAt,
                 )
             )
 
@@ -138,8 +161,8 @@ async def get_firewall_rules(
                 action="limit",
                 value=str(global_rules.get("rate_limit_per_minute", 60)),
                 enabled=True,
-                created_at=time.time(),
-                updated_at=time.time(),
+                created_at=createdAt,
+                updated_at=updatedAt,
             )
         )
 
@@ -151,8 +174,8 @@ async def get_firewall_rules(
                 action="limit",
                 value=str(global_rules.get("rate_limit_per_hour", 1000)),
                 enabled=True,
-                created_at=time.time(),
-                updated_at=time.time(),
+                created_at=createdAt,
+                updated_at=updatedAt,
             )
         )
 
@@ -187,33 +210,24 @@ async def create_firewall_rule(
     try:
         if not str(body.value or "").strip():
             raise HTTPException(status_code=400, detail="value 不得为空")
+        ruleType, action = _validateRuleTypeAction(body.rule_type, body.action)
         firewall = get_firewall()
 
         # 根据规则类型更新防火墙配置
-        if body.rule_type == "ip":
-            if body.action == "block":
-                # 添加到IP黑名单
-                global_rules = firewall.get_global_rules()
-                blocked_ips = global_rules.get("blocked_ips", [])
-                if body.value not in blocked_ips:
-                    blocked_ips.append(body.value)
-                    firewall.update_global_rules({"blocked_ips": blocked_ips})
-            elif body.action == "allow":
-                # 添加到IP白名单
-                global_rules = firewall.get_global_rules()
-                allowed_ips = global_rules.get("allowed_ips", [])
-                if body.value not in allowed_ips:
-                    allowed_ips.append(body.value)
-                    firewall.update_global_rules({"allowed_ips": allowed_ips})
-        elif body.rule_type == "path":
-            if body.action == "block":
-                # 添加到路径黑名单
-                global_rules = firewall.get_global_rules()
-                blocked_paths = global_rules.get("blocked_paths", [])
-                if body.value not in blocked_paths:
-                    blocked_paths.append(body.value)
-                    firewall.update_global_rules({"blocked_paths": blocked_paths})
-        elif body.rule_type == "rate_limit":
+        if ruleType == "ip":
+            global_rules = firewall.get_global_rules()
+            key = "blocked_ips" if action == "block" else "allowed_ips"
+            ips = global_rules.get(key, [])
+            if body.value not in ips:
+                ips.append(body.value)
+                firewall.update_global_rules({key: ips})
+        elif ruleType == "path":
+            global_rules = firewall.get_global_rules()
+            blocked_paths = global_rules.get("blocked_paths", [])
+            if body.value not in blocked_paths:
+                blocked_paths.append(body.value)
+                firewall.update_global_rules({"blocked_paths": blocked_paths})
+        elif ruleType == "rate_limit":
             # P3 诚实化：窗口由显式 window 字段指定（缺省回退名称关键字兼容），
             # 无法判定窗口或值非整数 → 400（原静默不写仍返 200）。
             try:
@@ -236,17 +250,16 @@ async def create_firewall_rule(
                     detail="rate_limit 规则须指定窗口：window=minute|hour（或规则名含 minute/hour）",
                 )
 
-        timestamp = time.time()
-
+        createdAt, updatedAt = _ruleTimestamps(firewall.get_global_rules())
         return FirewallRule(
-            rule_id=f"{body.rule_type}_{body.action}_{body.value}",
+            rule_id=f"{ruleType}_{action}_{body.value}",
             name=body.name,
-            rule_type=body.rule_type,
-            action=body.action,
+            rule_type=ruleType,
+            action=action,
             value=body.value,
             enabled=body.enabled,
-            created_at=timestamp,
-            updated_at=timestamp,
+            created_at=createdAt,
+            updated_at=updatedAt,
         )
     except HTTPException:
         raise
@@ -283,7 +296,7 @@ async def update_firewall_rule(
                 else "rate_limit_per_hour"
             )
             firewall.update_global_rules({key: rate_value})
-            timestamp = time.time()
+            createdAt, updatedAt = _ruleTimestamps(firewall.get_global_rules())
             return FirewallRule(
                 rule_id=rule_id,
                 name=body.name or f"Rate limit per {key.split('_')[-1]}",
@@ -291,8 +304,8 @@ async def update_firewall_rule(
                 action="limit",
                 value=str(rate_value),
                 enabled=True,
-                created_at=timestamp,
-                updated_at=timestamp,
+                created_at=createdAt,
+                updated_at=updatedAt,
             )
 
         # 解析规则ID获取规则类型和值
@@ -301,45 +314,39 @@ async def update_firewall_rule(
             raise HTTPException(status_code=400, detail="Invalid rule ID format")
 
         rule_type, action, old_value = parts
+        if rule_type not in ("ip", "path"):
+            raise HTTPException(status_code=400, detail=f"不支持的规则类型: {rule_type!r}")
+        if not str(body.value or "").strip():
+            raise HTTPException(status_code=400, detail="value 不得为空")
+        if rule_type == "ip" and action not in ("block", "allow"):
+            raise HTTPException(status_code=400, detail="ip 规则仅支持 block/allow")
+        if rule_type == "path" and action != "block":
+            raise HTTPException(status_code=400, detail="path 规则仅支持 block")
 
-        # 根据规则类型更新
+        # 根据规则类型更新；未命中原规则显式 404（原 no-op 回 200）
+        global_rules = firewall.get_global_rules()
         if rule_type == "ip":
-            global_rules = firewall.get_global_rules()
-            if action == "block":
-                blocked_ips = global_rules.get("blocked_ips", [])
-                if old_value in blocked_ips:
-                    blocked_ips.remove(old_value)
-                    if body.value not in blocked_ips:
-                        blocked_ips.append(body.value)
-                    firewall.update_global_rules({"blocked_ips": blocked_ips})
-            elif action == "allow":
-                allowed_ips = global_rules.get("allowed_ips", [])
-                if old_value in allowed_ips:
-                    allowed_ips.remove(old_value)
-                    if body.value not in allowed_ips:
-                        allowed_ips.append(body.value)
-                    firewall.update_global_rules({"allowed_ips": allowed_ips})
-        elif rule_type == "path":
-            global_rules = firewall.get_global_rules()
-            if action == "block":
-                blocked_paths = global_rules.get("blocked_paths", [])
-                if old_value in blocked_paths:
-                    blocked_paths.remove(old_value)
-                    if body.value not in blocked_paths:
-                        blocked_paths.append(body.value)
-                    firewall.update_global_rules({"blocked_paths": blocked_paths})
+            key = "blocked_ips" if action == "block" else "allowed_ips"
+        else:
+            key = "blocked_paths"
+        values = global_rules.get(key, [])
+        if old_value not in values:
+            raise HTTPException(status_code=404, detail="Rule not found")
+        values.remove(old_value)
+        if body.value not in values:
+            values.append(body.value)
+        firewall.update_global_rules({key: values})
 
-        timestamp = time.time()
-
+        createdAt, updatedAt = _ruleTimestamps(firewall.get_global_rules())
         return FirewallRule(
             rule_id=rule_id,
             name=body.name,
-            rule_type=body.rule_type,
-            action=body.action,
+            rule_type=rule_type,
+            action=action,
             value=body.value,
             enabled=body.enabled,
-            created_at=timestamp,
-            updated_at=timestamp,
+            created_at=createdAt,
+            updated_at=updatedAt,
         )
     except HTTPException:
         raise
@@ -375,27 +382,24 @@ async def delete_firewall_rule(
             raise HTTPException(status_code=400, detail="Invalid rule ID format")
 
         rule_type, action, value = parts
+        if rule_type not in ("ip", "path"):
+            raise HTTPException(status_code=400, detail=f"不支持的规则类型: {rule_type!r}")
+        if rule_type == "ip" and action not in ("block", "allow"):
+            raise HTTPException(status_code=400, detail="ip 规则仅支持 block/allow")
+        if rule_type == "path" and action != "block":
+            raise HTTPException(status_code=400, detail="path 规则仅支持 block")
 
-        # 根据规则类型删除
+        # 根据规则类型删除；不存在显式 404（原谎报 deleted）
+        global_rules = firewall.get_global_rules()
         if rule_type == "ip":
-            global_rules = firewall.get_global_rules()
-            if action == "block":
-                blocked_ips = global_rules.get("blocked_ips", [])
-                if value in blocked_ips:
-                    blocked_ips.remove(value)
-                    firewall.update_global_rules({"blocked_ips": blocked_ips})
-            elif action == "allow":
-                allowed_ips = global_rules.get("allowed_ips", [])
-                if value in allowed_ips:
-                    allowed_ips.remove(value)
-                    firewall.update_global_rules({"allowed_ips": allowed_ips})
-        elif rule_type == "path":
-            global_rules = firewall.get_global_rules()
-            if action == "block":
-                blocked_paths = global_rules.get("blocked_paths", [])
-                if value in blocked_paths:
-                    blocked_paths.remove(value)
-                    firewall.update_global_rules({"blocked_paths": blocked_paths})
+            key = "blocked_ips" if action == "block" else "allowed_ips"
+        else:
+            key = "blocked_paths"
+        values = global_rules.get(key, [])
+        if value not in values:
+            raise HTTPException(status_code=404, detail="Rule not found")
+        values.remove(value)
+        firewall.update_global_rules({key: values})
 
         return {
             "code": 0,
