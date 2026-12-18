@@ -145,8 +145,9 @@ class HealthChecker:
     # -- 注册 ----------------------------------------------------------------
 
     def register_check(self, health_check: HealthCheck) -> None:
-        """注册一个健康检查定义"""
-        self._checks[health_check.name] = health_check
+        """注册一个健康检查定义（与调度/执行读共用 _resultsLock）"""
+        with self._resultsLock:
+            self._checks[health_check.name] = health_check
 
     def register(
         self,
@@ -175,7 +176,8 @@ class HealthChecker:
 
     def run_check(self, name: str) -> Optional[HealthCheckResult]:
         """执行指定名称的健康检查，返回结果（不存在返回 None）"""
-        health_check = self._checks.get(name)
+        with self._resultsLock:
+            health_check = self._checks.get(name)
         if health_check is None:
             return None
 
@@ -213,7 +215,9 @@ class HealthChecker:
 
     def run_all_checks(self) -> Dict[str, HealthCheckResult]:
         """执行所有已注册的健康检查"""
-        return {name: self.run_check(name) for name in list(self._checks)}
+        with self._resultsLock:
+            names = list(self._checks)
+        return {name: self.run_check(name) for name in names}
 
     def refreshAllChecksIfStale(self, ttlSeconds: float = 10.0) -> bool:
         """全量检查刷新：TTL 内复用缓存；并发调用由锁合并为一次执行。
@@ -255,7 +259,9 @@ class HealthChecker:
 
     def _tickSeconds(self) -> float:
         """调度最小步长：取各检查 interval 的最小值，夹在 [0.05, 5] 秒。"""
-        intervals = [max(float(check.interval), 0.05) for check in list(self._checks.values())]
+        with self._resultsLock:
+            checks = list(self._checks.values())
+        intervals = [max(float(check.interval), 0.05) for check in checks]
         return min(min(intervals), 5.0) if intervals else 5.0
 
     async def _schedulerLoop(self) -> None:
@@ -267,8 +273,11 @@ class HealthChecker:
         try:
             while True:
                 now = time.time()
-                for check in list(self._checks.values()):
-                    dueAt = self._lastRunAt.get(check.name, 0.0) + max(
+                with self._resultsLock:
+                    checks = list(self._checks.values())
+                    lastRunAt = dict(self._lastRunAt)
+                for check in checks:
+                    dueAt = lastRunAt.get(check.name, 0.0) + max(
                         float(check.interval), 0.05
                     )
                     if now < dueAt:
@@ -300,19 +309,25 @@ class HealthChecker:
             self._lastRunAt.clear()
 
     def get_overall_status(self) -> HealthStatus:
-        """根据最近结果聚合整体健康状态"""
-        if not self._results:
+        """根据最近结果聚合整体健康状态（锁内快照，避免迭代期间被调度写入）"""
+        with self._resultsLock:
+            results = list(self._results.values())
+        return self._aggregateStatus(results)
+
+    @staticmethod
+    def _aggregateStatus(results) -> HealthStatus:
+        if not results:
             return HealthStatus.UNKNOWN
-        if any(r.status == HealthStatus.UNHEALTHY for r in self._results.values()):
+        if any(r.status == HealthStatus.UNHEALTHY for r in results):
             return HealthStatus.UNHEALTHY
-        if any(r.status == HealthStatus.DEGRADED for r in self._results.values()):
+        if any(r.status == HealthStatus.DEGRADED for r in results):
             return HealthStatus.DEGRADED
         return HealthStatus.HEALTHY
 
     def get_report(self) -> Dict[str, Any]:
         """生成健康报告（与 API 层 HealthReportResponse 字段对齐）"""
         results = self.get_all_results()
-        status = self.get_overall_status()
+        status = self._aggregateStatus(list(results.values()))
         checks: Dict[str, Any] = {
             name: result.to_dict() for name, result in results.items()
         }
