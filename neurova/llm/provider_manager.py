@@ -458,6 +458,7 @@ class LLMProviderManager(Module):
         self._preset_registry = get_preset_registry()
         self._config = config or {}
         # config_path 显式传入时优先(scope 化配置路径由此派发)
+        self._scope = str(self._config.get("scope") or "admin")
         explicit_path = self._config.get("config_path")
         if explicit_path:
             self._config_path = Path(str(explicit_path))
@@ -484,6 +485,27 @@ class LLMProviderManager(Module):
         同一个锚点两份算法，改一处就漏一处（教义第 6 条）。
         """
         return _default_config_dir() / "providers.json"
+
+    def _routerSyncScope(self) -> str:
+        return str(getattr(self, "_scope", "admin") or "admin")
+
+    def _routerSyncActive(self) -> bool:
+        """只有注册表里的作用域活动单例才驱动全局 LLMRouter。"""
+        scope = self._routerSyncScope()
+        if scope == "admin":
+            return _provider_manager is self
+        return any(mgr is self for mgr in _provider_managers.values())
+
+    def _notifyRouterConfigChanged(self) -> None:
+        """配置提交成功后刷新 LLMRouter（E-08：运行期增删改立即生效）。"""
+        if not self._routerSyncActive():
+            return
+        try:
+            from neurova.llm.llm_router import sync_llm_router
+
+            sync_llm_router(self._routerSyncScope(), manager=self)
+        except Exception as e:  # noqa: BLE001 — 路由同步失败不回滚已提交配置
+            logger.warning("LLMRouter 运行期同步失败（配置已保存）: %s", e)
 
     def _load_config(self) -> None:
         """加载配置"""
@@ -673,6 +695,7 @@ class LLMProviderManager(Module):
             self._providers[provider_id] = provider_config
             self._save_config()
 
+        self._notifyRouterConfigChanged()
         logger.info("Added provider: %s (%s)", name, provider_id)
         return provider_config
 
@@ -782,6 +805,7 @@ class LLMProviderManager(Module):
             if instances is not None:
                 instances.pop(provider_id, None)
 
+        self._notifyRouterConfigChanged()
         logger.info("Updated provider: %s", provider.name)
         return True
 
@@ -934,6 +958,7 @@ class LLMProviderManager(Module):
                 setattr(provider, key, value)
 
         provider.updated_at = datetime.now().isoformat()
+        self._notifyRouterConfigChanged()
         return True
 
     def remove_provider(self, provider_id: str) -> bool:
@@ -954,6 +979,7 @@ class LLMProviderManager(Module):
             del self._providers[provider_id]
             self._save_config()
 
+        self._notifyRouterConfigChanged()
         logger.info("Removed provider: %s", provider.name)
         return True
 
@@ -1001,6 +1027,7 @@ class LLMProviderManager(Module):
         with self._config_lock:
             self._save_config()
 
+        self._notifyRouterConfigChanged()
         logger.info("Default provider set to: %s", self._providers[provider_id].name)
         return True
 
@@ -1160,7 +1187,8 @@ class LLMProviderManager(Module):
             self._default_provider_id = None
             self._load_builtin_providers()
             self._save_config()
-            logger.info("Reset to built-in providers")
+        self._notifyRouterConfigChanged()
+        logger.info("Reset to built-in providers")
 
     def export_config(self, include_encrypted: bool = False) -> str:
         """导出配置"""
@@ -1185,6 +1213,7 @@ class LLMProviderManager(Module):
 
                 self._save_config()
 
+            self._notifyRouterConfigChanged()
             logger.info("Imported %s providers", len(configPayload.get('providers', [])))
             return True
         except Exception as e:
@@ -1221,6 +1250,7 @@ class LLMProviderManager(Module):
         with self._config_lock:
             self._save_config()
 
+        self._notifyRouterConfigChanged()
         logger.info("Activated model %s in provider %s (default provider followed)",
                     model_id, provider.name)
         self.maybe_probe_multimodal(provider_id, model_id)
@@ -1635,6 +1665,7 @@ class LLMProviderManager(Module):
             provider.models_last_synced_at = synced_at
             provider.models_last_sync_error = None
             self._save_config()
+        self._notifyRouterConfigChanged()
 
         return {
             "success": True,
@@ -1692,6 +1723,7 @@ class LLMProviderManager(Module):
                 if model_id not in chosen_set and model_id not in configured
             ]
             self._save_config()
+        self._notifyRouterConfigChanged()
         logger.info(
             "Merged %s discovered models into provider %s",
             len(chosen),
@@ -1742,6 +1774,7 @@ class LLMProviderManager(Module):
         from neurova.llm.model_limits import set_persisted_output_limit
 
         set_persisted_output_limit(provider_id, model_id, parsed)
+        self._notifyRouterConfigChanged()
         return True
 
     def get_model_output_limit(self, provider_id: str, model_id: str) -> Optional[int]:
@@ -1881,6 +1914,7 @@ class LLMProviderManager(Module):
             metadata[model_id] = entry
             provider.model_metadata = metadata
             self._save_config()
+        self._notifyRouterConfigChanged()
         return True
 
     def detect_and_persist_capabilities(
@@ -1955,6 +1989,7 @@ class LLMProviderManager(Module):
                     provider.model_metadata = metadata
             self._save_config()
 
+        self._notifyRouterConfigChanged()
         logger.info("Capability detection persisted for %s models", len(results))
         return {"detected": len(results), "results": results}
 
@@ -2093,6 +2128,7 @@ class LLMProviderManager(Module):
                 get_capability_cache().learn(
                     f"{provider.id}:{model_id}", CAP_SUPPORTS_MULTIMODAL, vision,
                 )
+            self._notifyRouterConfigChanged()
         except Exception as e:  # noqa: BLE001 — 持久化失败不影响探测结果返回
             logger.warning("Persist probe result failed for %s: %s", model_id, e)
 
@@ -2227,6 +2263,7 @@ class LLMProviderManager(Module):
                 metadata[model_id] = entry
                 provider.model_metadata = metadata
                 self._save_config()
+            self._notifyRouterConfigChanged()
         except Exception as e:  # noqa: BLE001 — 持久化失败不影响检查结果返回
             logger.warning("Persist model availability failed for %s: %s", model_id, e)
 
@@ -2549,7 +2586,7 @@ def get_provider_manager(config_path: Optional[str] = None, scope: Optional[str]
             with _provider_manager_lock:
                 if _provider_manager is None:
                     _provider_manager = LLMProviderManager(
-                        config={"config_path": config_path},
+                        config={"config_path": config_path, "scope": scope or "admin"},
                     )
         return _provider_manager
 
@@ -2562,7 +2599,7 @@ def get_provider_manager(config_path: Optional[str] = None, scope: Optional[str]
         with _provider_manager_lock:
             cached = _provider_managers.get(key)
             if cached is None:
-                cached = LLMProviderManager(config={"config_path": config_path})
+                cached = LLMProviderManager(config={"config_path": config_path, "scope": scope or "admin"})
                 _provider_managers[key] = cached
     return cached
 

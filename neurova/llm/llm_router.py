@@ -477,43 +477,96 @@ def register_provider_from_config(
     router.register_provider(provider_id, provider_name, models, scope=scope)
 
 
-def sync_llm_router(scope: Optional[str] = None) -> None:
+def sync_llm_router(scope: Optional[str] = None, manager: Optional[Any] = None) -> bool:
     """Best-effort：将 LLMProviderManager 的 providers 同步到全局 LLMRouter。
 
     P1-15（全库断点审计 2026-11-12）：scope 缺省（None）＝全局 admin 注册表
     （存量行为）；传入 scope_for_owner(owner) 等用户域时按该域注册表同步——
     普通用户 agent 的多模态路由从此看得见自己的 provider。
     P2-10：同步目标键带 scope 前缀，各域同名 provider_id 互不顶掉。
+    E-08：按作用域做全量对齐——新增/修改的 provider 重新注册，管理器中已
+    不存在（或已禁用）的 provider 从路由表摘除；manager 显式传入时直接同步
+    该实例快照（配置提交处调用，不依赖全局单例反查）。
     """
     try:
         from neurova.llm.provider_manager import get_provider_manager
 
-        mgr = get_provider_manager(scope=scope) if scope else get_provider_manager()
-        if mgr is None:
-            return
         target_scope = scope or "admin"
-        if target_scope == "admin":
-            for pid, pconf in mgr._providers.items():
-                register_provider_from_config(pid, pconf.name, pconf.models, pconf.model_metadata, scope=target_scope, priority=getattr(pconf, "priority", 0), weight=getattr(pconf, "weight", 1.0))
-            return
-        from neurova.llm.provider_manager import mergedProvidersForScope
-        try:
-            merged = mergedProvidersForScope(mgr, get_provider_manager(scope="admin"))
-        except Exception:  # noqa: BLE001 — 桩/旧形态管理器回落本域直同步
-            merged = list(mgr.list_providers()) if hasattr(mgr, "list_providers") else list(mgr._providers.values())
-        _seen: set = set()
-        for pconf in merged:
-            pid = getattr(pconf, "id", None) or getattr(pconf, "name", None)
-            if pid in _seen:
-                continue
-            _seen.add(pid)
-            register_provider_from_config(pid, pconf.name, pconf.models, pconf.model_metadata, scope=target_scope, priority=getattr(pconf, "priority", 0), weight=getattr(pconf, "weight", 1.0))
+        with _router_lock:
+            mgr = manager
+            if mgr is None:
+                mgr = get_provider_manager(scope=scope) if scope else get_provider_manager()
+            if mgr is None:
+                return False
+
+            entries: List[Any] = []
+            if target_scope == "admin":
+                lock = getattr(mgr, "_config_lock", None)
+                if lock is not None:
+                    with lock:
+                        raw = list((getattr(mgr, "_providers", None) or {}).items())
+                else:
+                    raw = list((getattr(mgr, "_providers", None) or {}).items())
+                for pid, pconf in raw:
+                    if getattr(pconf, "enabled", True) is False:
+                        continue
+                    entries.append((str(pid), pconf, target_scope))
+            else:
+                from neurova.llm.provider_manager import mergedProvidersForScope
+
+                try:
+                    merged = mergedProvidersForScope(mgr, get_provider_manager(scope="admin"))
+                except Exception:  # noqa: BLE001 — 桩/旧形态管理器回落本域直同步
+                    merged = list(mgr.list_providers()) if hasattr(mgr, "list_providers") else list((getattr(mgr, "_providers", None) or {}).values())
+                for pconf in merged:
+                    if getattr(pconf, "enabled", True) is False:
+                        continue
+                    pid = getattr(pconf, "id", None) or getattr(pconf, "name", None)
+                    if not pid:
+                        continue
+                    entries.append((str(pid), pconf, target_scope))
+
+            router = get_llm_router()
+            liveIds = {p["provider_id"] for p in router.list_providers(scope=target_scope)}
+            seen: set = set()
+            for pid, pconf, entry_scope in entries:
+                if pid in seen:
+                    continue
+                seen.add(pid)
+                register_provider_from_config(
+                    pid,
+                    pconf.name,
+                    pconf.models,
+                    pconf.model_metadata,
+                    scope=entry_scope,
+                    priority=getattr(pconf, "priority", 0),
+                    weight=getattr(pconf, "weight", 1.0),
+                )
+            for stale in sorted(liveIds - seen):
+                router.unregister_provider(stale, scope=target_scope)
+            _synced_scopes.add(target_scope)
+            return True
     except Exception as e:  # noqa: BLE001
         logger.warning("sync_llm_router 失败（多模态路由将惰性回退）: %s", e)
+        return False
 
 
-# 已同步过的 scope（每域只全量同步一次；provider 增删走模型管理页的显式同步）
-_synced_scopes: set = {"admin"}
+# 已同步过的 scope（首次惰性同步后记录；配置提交处显式 sync，或经
+# invalidate_router_scope 标记失效后在下一次选型时重新对齐）
+_synced_scopes: set = set()
+
+
+def invalidate_router_scope(scope: Optional[str] = None) -> None:
+    """使路由作用域缓存失效，下一次选型重新按 ProviderManager 对齐。
+
+    传 None 清空全部作用域；传具体 scope 只清该域。配置提交处通常已直接
+    sync，本入口供外部配置/测试在绕过 manager 变更方法后强制失效。
+    """
+    with _router_lock:
+        if scope is None:
+            _synced_scopes.clear()
+        else:
+            _synced_scopes.discard(scope or "admin")
 
 
 def _sync_scope_once(scope: str) -> None:
@@ -522,8 +575,9 @@ def _sync_scope_once(scope: str) -> None:
     with _router_lock:
         if scope in _synced_scopes:
             return
-        sync_llm_router(scope)
-        _synced_scopes.add(scope)
+        ok = sync_llm_router(scope)
+        if ok is not False:
+            _synced_scopes.add(scope)
 
 
 # 便捷函数
