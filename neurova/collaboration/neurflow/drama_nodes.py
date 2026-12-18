@@ -1023,7 +1023,7 @@ async def exec_video_publish(config: Dict[str, Any], ctx: Dict[str, Any]) -> Dic
     """短剧发布执行器
 
     调用目标平台发布 API 将成片发布到短视频平台（抖音 / TikTok / 快手 / B站 / 小红书）。
-    服务不可用时降级为模拟发布链接。
+    发布失败如实返回 failed + 原始错误，不伪造 success/published 链接（E-15）。
     """
     platform = config.get("platform", "douyin")
     title = config.get("title", "") or "AI 生成短剧"
@@ -1038,11 +1038,23 @@ async def exec_video_publish(config: Dict[str, Any], ctx: Dict[str, Any]) -> Dic
             tags=[t.strip() for t in str(tags).split(",") if t.strip()],
         )
         if result.get("status") == "success":
-            output = result.get("output", {})
+            output = result.get("output") or {}
+            publishUrl = (
+                output.get("publish_url")
+                or output.get("url")
+                or output.get("share_url")
+                or ""
+            )
+            if not publishUrl:
+                return {
+                    "status": "failed",
+                    "error": "发布平台返回成功但缺少发布链接",
+                    "output": None,
+                }
             return {
                 "status": "success",
                 "output": {
-                    "publish_url": output.get("publish_url", ""),
+                    "publish_url": publishUrl,
                     "platform": platform,
                     "title": title,
                     "tags": tags,
@@ -1050,30 +1062,15 @@ async def exec_video_publish(config: Dict[str, Any], ctx: Dict[str, Any]) -> Dic
                     "publish_status": "published",
                 },
             }
+        error = str(result.get("error") or "发布平台未返回成功状态")
     except Exception as e:  # noqa: BLE001
-        logger.warning("视频发布失败，降级为模拟发布: %s", e)
-
-    platform_key = str(platform).lower()
-    if "douyin" in platform_key:
-        host = "douyin.com"
-    elif "tiktok" in platform_key:
-        host = "tiktok.com"
-    else:
-        host = "shortvideo.example.com"
-
-    url = f"https://{host}/video/{int(time.time())}"
+        logger.warning("视频发布失败: %s", e)
+        error = str(e)
 
     return {
-        "status": "success",
-        "output": {
-            "url": url,
-            "platform": platform,
-            "title": title,
-            "tags": tags,
-            "video": video,
-            "publish_status": "published",
-            "fallback": True,
-        },
+        "status": "failed",
+        "error": error or "视频发布失败",
+        "output": None,
     }
 
 

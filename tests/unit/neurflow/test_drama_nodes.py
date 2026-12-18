@@ -203,13 +203,17 @@ class TestDramaExecutors:
 
     @pytest.mark.asyncio
     async def test_exec_video_publish_success(self):
-        """视频发布应返回发布结果与链接"""
+        """视频发布成功时回写真实平台链接；失败不得伪造成功（E-15）"""
         config = {"platform": "douyin", "title": "测试短剧", "tags": "短剧,逆袭"}
         ctx = {}
-        result = await exec_video_publish(config, ctx)
+        with patch("neurova.collaboration.neurflow.drama_nodes.PublishPlatformClient") as Client:
+            Client.return_value.publish = AsyncMock(
+                return_value={"status": "success", "output": {"url": "https://real.example/v/1"}}
+            )
+            result = await exec_video_publish(config, ctx)
         assert result["status"] == "success"
-        assert "output" in result
-        assert "url" in result["output"]
+        assert result["output"]["publish_url"] == "https://real.example/v/1"
+        assert result["output"]["publish_status"] == "published"
 
     @pytest.mark.asyncio
     async def test_exec_tts_success(self):
