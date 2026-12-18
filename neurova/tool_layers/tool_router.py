@@ -11,6 +11,7 @@ Tool Router v1.0.0 — 统一工具路由器
 
 import asyncio
 import datetime
+import threading
 import time
 from neurova.core.logger import get_logger
 from neurova.core.tool_trace import recordToolTrace
@@ -97,6 +98,8 @@ class ToolRouter:
         self._mcp_clients: typing.Dict[str, typing.Any] = {}
         self._mcp_configs: typing.Dict[str, typing.Dict] = {}
         self._tool_metadata: typing.Dict[str, typing.Dict] = {}
+        # 注册/发现跨线程并发的单源锁：写路径与迭代快照共用（F-17）
+        self._registryLock = threading.RLock()
 
     def register_builtin(self, name: str, tool: typing.Any) -> None:
         """
@@ -106,11 +109,12 @@ class ToolRouter:
             name: 工具名称
             tool: 工具实例
         """
-        self._builtin_tools[name] = tool
-        self._tool_metadata[name] = {
-            "source": "builtin",
-            "registered_at": datetime.datetime.now().isoformat(),
-        }
+        with self._registryLock:
+            self._builtin_tools[name] = tool
+            self._tool_metadata[name] = {
+                "source": "builtin",
+                "registered_at": datetime.datetime.now().isoformat(),
+            }
         logger.debug("Registered builtin tool: %s", name)
 
     def _unpack_skill(self, value: typing.Any) -> typing.Any:
@@ -175,8 +179,14 @@ class ToolRouter:
             server_id: MCP 服务器 ID
             client: MCPToolClient 实例（需提供同步 list_tools 与 call_tool/execute_tool）
         """
-        self._mcp_clients[server_id] = client
+        with self._registryLock:
+            self._mcp_clients[server_id] = client
         logger.debug("Registered MCP client for server: %s", server_id)
+
+    def detach_mcp_client(self, server_id: str) -> bool:
+        """公开摘除 MCP 客户端（并发安全；mcp_bootstrap 不再直改私有字典）。"""
+        with self._registryLock:
+            return self._mcp_clients.pop(server_id, None) is not None
 
     def get_or_create_mcp(self, server_id: str, config: typing.Dict[str, typing.Any]) -> typing.Any:
         """
@@ -189,15 +199,16 @@ class ToolRouter:
         Returns:
             MCP 客户端实例
         """
-        if server_id not in self._mcp_clients:
-            from neurova.tool_layers.mcp_client import MCPToolClient
+        with self._registryLock:
+            if server_id not in self._mcp_clients:
+                from neurova.tool_layers.mcp_client import MCPToolClient
 
-            client = MCPToolClient()
-            self._mcp_clients[server_id] = client
-            self._mcp_configs[server_id] = config
-            logger.debug("Created MCP client for server: %s", server_id)
+                client = MCPToolClient()
+                self._mcp_clients[server_id] = client
+                self._mcp_configs[server_id] = config
+                logger.debug("Created MCP client for server: %s", server_id)
 
-        return self._mcp_clients[server_id]
+            return self._mcp_clients[server_id]
 
     def get_all_tools(
         self,
@@ -214,7 +225,8 @@ class ToolRouter:
         Returns:
             工具字典 {name: tool_instance}
         """
-        result = self._builtin_tools.copy()
+        with self._registryLock:
+            result = self._builtin_tools.copy()
 
         # 聚合 Skill 工具
         result.update(self._discover_skill_tools())
@@ -229,6 +241,8 @@ class ToolRouter:
         tools: typing.Dict[str, _SkillToolProxy] = {}
         if not self._skill_manager:
             return tools
+        with self._registryLock:
+            builtinNames = set(self._builtin_tools)
 
         # 尝试从 skill_manager 获取已注册的 skill 列表
         skills = getattr(self._skill_manager, "skills", None)
@@ -245,7 +259,7 @@ class ToolRouter:
             for skill_name, skill in skills.items():
                 # 候选 2: 元组解包收敛到 _unpack_skill helper(原 V2-2 内联逻辑)
                 skill = self._unpack_skill(skill)
-                if skill_name not in self._builtin_tools:
+                if skill_name not in builtinNames:
                     desc = getattr(skill, "description", "") or ""
                     params = getattr(skill, "parameters", {}) or {}
                     tools[skill_name] = _SkillToolProxy(
@@ -261,7 +275,7 @@ class ToolRouter:
             for skill in skills:
                 # SkillInfo 对象有 name 属性
                 skill_name = getattr(skill, "name", None)
-                if not skill_name or skill_name in self._builtin_tools:
+                if not skill_name or skill_name in builtinNames:
                     continue
                 desc = getattr(skill, "description", "") or ""
                 params = getattr(skill, "parameters", {}) or {}
@@ -280,7 +294,10 @@ class ToolRouter:
         裸名仅在与 builtin/Skill/其他 MCP 工具无冲突时注册（不覆盖已有条目）。
         """
         tools: typing.Dict[str, _MCPToolProxy] = {}
-        for server_id, client in self._mcp_clients.items():
+        with self._registryLock:
+            mcpItems = list(self._mcp_clients.items())
+            builtinNames = set(self._builtin_tools)
+        for server_id, client in mcpItems:
             # 尝试从 MCP 客户端获取工具列表
             list_tools_fn = getattr(client, "list_tools", None)
             if callable(list_tools_fn):
@@ -313,7 +330,7 @@ class ToolRouter:
                                 description=desc,
                                 parameters=params,
                             )
-                            if tool_name not in self._builtin_tools and tool_name not in tools:
+                            if tool_name not in builtinNames and tool_name not in tools:
                                 tools[tool_name] = _MCPToolProxy(
                                     name=tool_name,
                                     server_id=server_id,
@@ -379,9 +396,11 @@ class ToolRouter:
         tool = None
         source = None
 
-        # 1. 内置工具
-        if tool_name in self._builtin_tools:
-            tool = self._builtin_tools[tool_name]
+        # 1. 内置工具（锁内快照单条，不迭代共享字典）
+        with self._registryLock:
+            tool = self._builtin_tools.get(tool_name)
+            hasMcp = bool(self._mcp_clients)
+        if tool is not None:
             source = "builtin"
 
         # 2. Skill 工具
@@ -391,7 +410,7 @@ class ToolRouter:
                 source = "skill"
 
         # 3. MCP 工具
-        if tool is None and self._mcp_clients:
+        if tool is None and hasMcp:
             tool = await self._resolve_mcp_tool(tool_name)
             if tool:
                 source = "mcp"
@@ -533,7 +552,9 @@ class ToolRouter:
         Returns:
             MCP 工具代理，未找到返回 None
         """
-        for server_id, client in self._mcp_clients.items():
+        with self._registryLock:
+            mcpItems = list(self._mcp_clients.items())
+        for server_id, client in mcpItems:
             list_tools_fn = getattr(client, "list_tools", None)
             if not callable(list_tools_fn):
                 continue
@@ -626,13 +647,15 @@ class ToolRouter:
         """
         # server_id 仅当为已注册的 str 时才采用，否则回退 source
         # 根因修复: Mock 的自动 server_id 属性是 truthy Mock 对象，旧写法直接采用导致查不到客户端
+        with self._registryLock:
+            clients = dict(self._mcp_clients)
         server_id = getattr(tool, "server_id", None)
-        if not isinstance(server_id, str) or server_id not in self._mcp_clients:
+        if not isinstance(server_id, str) or server_id not in clients:
             server_id = getattr(tool, "source", None)
-        if not server_id or server_id not in self._mcp_clients:
+        if not server_id or server_id not in clients:
             raise ValueError(f"MCP client not found for server: {server_id}")
 
-        client = self._mcp_clients[server_id]
+        client = clients[server_id]
         # 优先 call_tool(server_id, tool_name, params)（MCPToolClient 主执行入口），
         # 旧式客户端仅提供 execute_tool 时回退。
         # P0-3：仅当请求级 user_id 存在且客户端签名接受时才附加该参数——

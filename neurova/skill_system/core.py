@@ -566,15 +566,9 @@ class SkillRegistry:
 
     @property
     def skills(self) -> Dict[str, Skill]:
-        """已注册的 Skill 字典(只读视图)。
-
-        Bug V2-1 修复:orchestrator.py:731 和 base.py:241 都用
-        `skill_registry.skills.items()` 迭代,但原实现只有私有 _skills 字段,
-        访问 .skills 抛 AttributeError,被 except Exception 静默吞掉,
-        导致 Skill 工具永远不进入 LLM tools 列表。
-        暴露此 property 让外部代码能以 .skills 访问。
-        """
-        return self._skills
+        """已注册的 Skill 字典快照（防迭代时被并发注册/注销改字典）。"""
+        with self._registration_lock:
+            return dict(self._skills)
 
     def register_skill(self, manifest, path=None) -> bool:
         """兼容 API:接受 manifest + path 两参数注册 Skill。
@@ -650,10 +644,11 @@ class SkillRegistry:
         归一只做在这里，不在 8 个调用方各写一次 resolve —— 那会长出第 9 处口径，
         而两处口径迟早漂移（本批一路在拆的就是这个）。
         """
-        skill = self._skills.get(key)
-        if skill is not None:
-            return skill
-        return self._identity_index.get(key)
+        with self._registration_lock:
+            skill = self._skills.get(key)
+            if skill is not None:
+                return skill
+            return self._identity_index.get(key)
 
     def set_skill_enabled(self, skill_name: str, enabled: bool) -> bool:
         """启用/禁用技能（2026-09-07 C1 闭环：skill 端点 enable/disable 的真实实现）。
@@ -661,21 +656,23 @@ class SkillRegistry:
         Returns:
             True 表示状态已变更；技能不存在返回 False。
         """
-        skill = self._lookup(skill_name)
-        if skill is None:
-            return False
-        skill.status = SkillStatus.ACTIVE if enabled else SkillStatus.INACTIVE
-        return True
+        with self._registration_lock:
+            skill = self._lookup(skill_name)
+            if skill is None:
+                return False
+            skill.status = SkillStatus.ACTIVE if enabled else SkillStatus.INACTIVE
+            return True
 
     def unregister(self, skill_name: str):
         """注销 Skill（任一历史形态的键都要能注销干净）"""
-        skill = self._lookup(skill_name)
-        if skill is None:
-            return
-        self._skills.pop(getattr(skill, "name", skill_name), None)
-        for identity, target in list(self._identity_index.items()):
-            if target is skill:
-                self._identity_index.pop(identity, None)
+        with self._registration_lock:
+            skill = self._lookup(skill_name)
+            if skill is None:
+                return
+            self._skills.pop(getattr(skill, "name", skill_name), None)
+            for identity, target in list(self._identity_index.items()):
+                if target is skill:
+                    self._identity_index.pop(identity, None)
 
     def get_skill(self, skill_name: str) -> Optional[Skill]:
         """获取 Skill（name / skill_id 皆可）"""
@@ -687,16 +684,20 @@ class SkillRegistry:
 
     def list_skills(self) -> List[SkillInfo]:
         """列出所有 Skill"""
-        return [skill.get_info() for skill in self._skills.values()]
+        with self._registration_lock:
+            skills = list(self._skills.values())
+        return [skill.get_info() for skill in skills]
 
     def get_skill_names(self) -> List[str]:
         """获取所有 Skill 名称"""
-        return list(self._skills.keys())
+        with self._registration_lock:
+            return list(self._skills.keys())
 
     def clear(self) -> None:
         """清空所有已注册技能（主要用于测试与重置）。"""
-        self._skills.clear()
-        self._identity_index.clear()
+        with self._registration_lock:
+            self._skills.clear()
+            self._identity_index.clear()
 
     def _inactiveSkillResult(self, skill_name: str, skill: Skill) -> Optional[SkillResult]:
         status = getattr(skill, "status", None)

@@ -12,6 +12,7 @@ MCP Bootstrap — 启动时按共享配置自动连接 MCP 服务器
 
 import asyncio
 from neurova.core.logger import get_logger
+import threading
 import typing
 
 from neurova.tool_layers.mcp_client import MCPToolClient, peek_mcp_client
@@ -24,6 +25,9 @@ _clients: typing.Dict[str, MCPToolClient] = {}
 _server_owners: typing.Dict[str, str] = {}
 _bootstrapped: bool = False
 _lock = asyncio.Lock()
+# 并发访问 _clients/_server_owners/_bootstrapped 的单源锁（F-17）；
+# 不得跨 await 持有，连接/断开都在锁外执行。
+_registryLock = threading.RLock()
 
 
 async def bootstrap_mcp(config_manager: typing.Optional[typing.Any] = None) -> typing.Dict[str, bool]:
@@ -38,7 +42,9 @@ async def bootstrap_mcp(config_manager: typing.Optional[typing.Any] = None) -> t
     global _bootstrapped
 
     async with _lock:
-        if _bootstrapped:
+        with _registryLock:
+            alreadyBootstrapped = _bootstrapped
+        if alreadyBootstrapped:
             # 活会话只有一份：重复 bootstrap 会为同一 server 再建客户端并顶掉注册表里
             # 的那一条，被顶掉的会话既不重连也不关闭，是一次纯泄漏（且 _bootstrapped
             # 此前只写不读）。返回 {} 与 docstring 口径一致：只含实际尝试连接的服务器。
@@ -65,7 +71,9 @@ async def bootstrap_mcp(config_manager: typing.Optional[typing.Any] = None) -> t
             if not server_id or not server.get("enabled", True):
                 continue
 
-            if server_id in _clients:
+            with _registryLock:
+                duplicate = server_id in _clients
+            if duplicate:
                 # 不回显来源串（与渠道凭据同源的数据不进日志面）。
                 logger.warning("MCP bootstrap: 全局 ID 已注册，跳过重复配置")
                 continue
@@ -84,8 +92,18 @@ async def bootstrap_mcp(config_manager: typing.Optional[typing.Any] = None) -> t
                 logger.warning("MCP bootstrap: %s 连接异常: %s", server_id, e)
                 ok = False
 
-            # 失败也注册：状态与失败原因保持可查询
-            _clients[server_id] = client
+            # 失败也注册：状态与失败原因保持可查询；锁内拒绝覆盖并发运行期注册者
+            with _registryLock:
+                duplicate = server_id in _clients
+                if not duplicate:
+                    _clients[server_id] = client
+            if duplicate:
+                logger.warning("MCP bootstrap: %s 运行期已注册，丢弃重复连接", server_id)
+                try:
+                    await client.disconnect_all()
+                except Exception as e:  # noqa: BLE001 - 清理失败不影响其余服务器
+                    logger.warning("MCP bootstrap: %s 重复连接清理失败: %s", server_id, e)
+                continue
             results[server_id] = ok
             if ok:
                 logger.info("MCP bootstrap: %s 已连接", server_id)
@@ -94,14 +112,16 @@ async def bootstrap_mcp(config_manager: typing.Optional[typing.Any] = None) -> t
                     "MCP bootstrap: %s 连接失败: %s", server_id, client.get_server_status(server_id)["last_error"]
                 )
 
-        _bootstrapped = True
+        with _registryLock:
+            _bootstrapped = True
         logger.info("MCP bootstrap 完成: %s", results)
         return results
 
 
 def get_bootstrapped_clients() -> typing.Dict[str, MCPToolClient]:
     """返回已 bootstrap 的客户端表（只读副本）"""
-    return dict(_clients)
+    with _registryLock:
+        return dict(_clients)
 
 
 def _ownerForRouter(agent_id: str, router: typing.Any,
@@ -123,9 +143,12 @@ def attach_bootstrapped_clients(router: typing.Any,
     owner_id，后续新建 Agent 也经同一过滤，不能绕回“挂到全部 Agent”。
     """
     targetOwner = _ownerForRouter("", router, agent)
+    with _registryLock:
+        snapshot = list(_clients.items())
+        owners = dict(_server_owners)
     count = 0
-    for server_id, client in _clients.items():
-        ownerId = _server_owners.get(server_id, "")
+    for server_id, client in snapshot:
+        ownerId = owners.get(server_id, "")
         if ownerId and ownerId != targetOwner:
             continue
         router.register_mcp_client(server_id, client)
@@ -139,22 +162,25 @@ def register_client(server_id: str, client: typing.Any,
 
     全局 ID 已存在即拒绝，禁止后注册者覆盖当前进程的工具视图。
     """
-    if server_id in _clients:
-        raise ValueError("MCP server ID 已注册: %s" % server_id)
-    _clients[server_id] = client
-    if owner_id:
-        _server_owners[server_id] = str(owner_id)
+    with _registryLock:
+        if server_id in _clients:
+            raise ValueError("MCP server ID 已注册: %s" % server_id)
+        _clients[server_id] = client
+        if owner_id:
+            _server_owners[server_id] = str(owner_id)
 
 
 def get_server_owner(server_id: str) -> str:
     """运行期注册者属主；启动期历史 server 返回空串。"""
-    return _server_owners.get(server_id, "")
+    with _registryLock:
+        return _server_owners.get(server_id, "")
 
 
 def unregister_client(server_id: str) -> None:
     """从注册表摘除（删除 server 时同步，防 zombie 被后续 attach 误挂）。"""
-    _clients.pop(server_id, None)
-    _server_owners.pop(server_id, None)
+    with _registryLock:
+        _clients.pop(server_id, None)
+        _server_owners.pop(server_id, None)
 
 
 def _iter_agent_routers(app_state: typing.Any):
@@ -198,17 +224,19 @@ def detach_server_from_running_agents(server_id: str, app_state: typing.Any = No
     count = 0
     for agent_id, router, _agent in _iter_agent_routers(app_state):
         try:
-            # 钩子优先（测试桩/特殊 router 只暴露 detach_mcp_client），
-            # 真 ToolRouter 走 _mcp_clients 字典摘除
+            # 公开摘除口优先（ToolRouter 现役）。仅当旧测试桩未暴露公开口时，
+            # 才回退 _mcp_clients 字典摘除；不再先调 hook 再二次直改字典。
             hook = getattr(router, "detach_mcp_client", None)
-            clients = getattr(router, "_mcp_clients", None)
-            if not callable(hook) and not isinstance(clients, dict):
-                continue
             if callable(hook):
                 hook(server_id)
+                count += 1
+                continue
+            clients = getattr(router, "_mcp_clients", None)
             if isinstance(clients, dict):
                 clients.pop(server_id, None)
-            count += 1
+                count += 1
+            else:
+                continue
         except Exception as e:  # noqa: BLE001 - 单个 agent 摘除失败不拖垮整体
             logger.debug("MCP detach from agent '%s' skipped: %s", agent_id, e)
     return count
@@ -217,9 +245,10 @@ def detach_server_from_running_agents(server_id: str, app_state: typing.Any = No
 def reset_bootstrap() -> None:
     """清空 bootstrap 状态（测试用）"""
     global _bootstrapped
-    _clients.clear()
-    _server_owners.clear()
-    _bootstrapped = False
+    with _registryLock:
+        _clients.clear()
+        _server_owners.clear()
+        _bootstrapped = False
 
 
 async def shutdown_mcp() -> None:
@@ -232,9 +261,12 @@ async def shutdown_mcp() -> None:
     """
     global _bootstrapped
 
-    for server_id in list(_clients.keys()):
-        client = _clients.pop(server_id, None)
-        _server_owners.pop(server_id, None)
+    while True:
+        with _registryLock:
+            if not _clients:
+                break
+            server_id, client = _clients.popitem()
+            _server_owners.pop(server_id, None)
         if client is None:
             continue
         try:
@@ -242,7 +274,8 @@ async def shutdown_mcp() -> None:
         except Exception as e:  # noqa: BLE001 - 单个会话关停失败不阻断其余关停
             logger.warning("MCP 会话关停失败 %s: %s", server_id, e)
 
-    _bootstrapped = False
+    with _registryLock:
+        _bootstrapped = False
 
     singleton = peek_mcp_client()
     if singleton is not None:
