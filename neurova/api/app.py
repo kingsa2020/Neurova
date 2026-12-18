@@ -41,6 +41,9 @@ from neurova.api.health_checks import (
     _make_database_health_check,  # noqa
     _register_default_health_checks,  # noqa
 )
+# F-20 / F-41：Agent 持久配置重建适配器单源（历史名 `_agent_config_from_saved` 保留）
+from neurova.api.agent_config_adapter import agentConfigFromSaved as _agent_config_from_saved  # noqa
+from neurova.api.agent_config_adapter import loadAgentSavedConfig  # noqa
 from neurova.api.app_registry import (
     _add_health_routes,
     _register_frontend_error_log,
@@ -101,37 +104,6 @@ def _get_default_llm():
     return provider, model
 
 
-def _agent_config_from_saved(cfg: dict, agent_id: str, workspace_path: str):
-    """从 agent_config.json 的 dict 重建 AgentConfig（含归属/描述回填）。
-
-    归属持久化修复：owner_user_id 旧格式缺失 → None（保持历史行为，
-    chat 的 _user_can_access_agent 将拒绝非 admin 访问，属主需重新保存）。
-    description 已字段化（AgentConfig 构造参数），走声明字段而非动态属性。
-    """
-    from neurova.agent_core import AgentConfig
-
-    return AgentConfig(
-        name=cfg.get("name", ""),
-        agent_id=agent_id,
-        workspace_path=workspace_path,
-        llm_model=cfg.get("model", "gpt-4") or "gpt-4",
-        llm_provider=cfg.get("provider", ""),
-        # 温度回读（2026-09-10 断链修复）：落盘值显式覆盖；未落盘（None）走
-        # 记忆设置全局默认 llm.temperature
-        llm_temperature=(
-            float(cfg["temperature"]) if cfg.get("temperature") is not None else None
-        ),
-        # 最大令牌回读（P1-5）：落盘值显式覆盖；未落盘（0）走模型自动适配
-        max_tokens=int(cfg.get("max_tokens") or 0),
-        owner_user_id=cfg.get("owner_user_id") or None,
-        description=cfg.get("description", "") or "",
-        enable_tts=bool(cfg.get("enable_tts", False)),
-        tts_voice=cfg.get("tts_voice", "zh-CN-XiaoxiaoNeural"),
-        tts_speed=float(cfg.get("tts_speed", 1.0) or 1.0),
-        tts_pitch=float(cfg.get("tts_pitch", 1.0) or 1.0),
-    )
-
-
 def _agent_load_workers() -> int:
     """启动期 agent 并行装载线程数（2026-11-24 启动性能批）。
 
@@ -190,8 +162,7 @@ def _construct_saved_agent(agent_id: str) -> tuple[str, Any]:
             logger.warning("自动重建 agent '%s' 配置失败: %s", agent_id, e)
             return agent_id, None
     try:
-        with open(config_path, "r", encoding="utf-8") as f:
-            cfg = _json.load(f)
+        cfg = loadAgentSavedConfig(agent_id)
         name = cfg.get("name", "")
         if not name:
             return agent_id, None
@@ -199,8 +170,8 @@ def _construct_saved_agent(agent_id: str) -> tuple[str, Any]:
         from neurova.agent_core import Agent
 
         workspace = str(get_agent_workspace_dir(agent_id))
-        model = cfg.get("model", "gpt-4")
-        provider = cfg.get("provider", "")
+        model = cfg.get("model") or "gpt-4"
+        provider = cfg.get("provider") or ""
 
         agent_config = _agent_config_from_saved(cfg, agent_id, workspace)
         agent = Agent(config=agent_config)

@@ -74,15 +74,18 @@ def agentOwnerById(agent_id: str) -> Optional[str]:
         state_agent = get_agent_instance(agent_id)
     except Exception as exc:  # noqa: BLE001 - 状态面不可用即按"无实例"走登记回退
         logger.debug("agent 实例查询失败 %s: %s", agent_id, exc)
+    # F-41：运行实例存在但 owner 缺失（旧存盘配置/启动未回填）时也要回退登记面
+    owner = resolve_agent_owner(agent_id, state_agent=state_agent)
+    if owner:
+        return owner
     registered_cfg = None
-    if state_agent is None:
-        try:
-            from neurova.api.endpoints.agent import get_agent_config_manager
+    try:
+        from neurova.api.endpoints.agent import get_agent_config_manager
 
-            registered_cfg = get_agent_config_manager().get_agent(agent_id)
-        except Exception as exc:  # noqa: BLE001 - 登记面不可用即按"无登记"走
-            logger.debug("agent 登记查询失败 %s: %s", agent_id, exc)
-    return resolve_agent_owner(agent_id, state_agent=state_agent, registered_cfg=registered_cfg)
+        registered_cfg = get_agent_config_manager().get_agent(agent_id)
+    except Exception as exc:  # noqa: BLE001 - 登记面不可用即按"无登记"走
+        logger.debug("agent 登记查询失败 %s: %s", agent_id, exc)
+    return resolve_agent_owner(agent_id, registered_cfg=registered_cfg)
 
 
 def agentGroupById(agent_id: str) -> Optional[str]:
@@ -100,17 +103,18 @@ def agentGroupById(agent_id: str) -> Optional[str]:
         gid = getattr(cfg, "group_id", None) if cfg is not None else None
         if gid:
             return str(gid)
-    if state_agent is None:
-        try:
-            from neurova.api.endpoints.agent import get_agent_config_manager
+    # F-41：运行实例存在但 group_id 缺失时同样回退登记面（不再仅 state_agent is None）
+    registered_cfg = None
+    try:
+        from neurova.api.endpoints.agent import get_agent_config_manager
 
-            registered_cfg = get_agent_config_manager().get_agent(agent_id)
-        except Exception as exc:  # noqa: BLE001 - 登记面不可用即按"无登记"走
-            logger.debug("agent 登记查询失败 %s: %s", agent_id, exc)
-        if isinstance(registered_cfg, dict):
-            gid = registered_cfg.get("group_id") or (registered_cfg.get("config") or {}).get("group_id")
-            if gid:
-                return str(gid)
+        registered_cfg = get_agent_config_manager().get_agent(agent_id)
+    except Exception as exc:  # noqa: BLE001 - 登记面不可用即按"无登记"走
+        logger.debug("agent 登记查询失败 %s: %s", agent_id, exc)
+    if isinstance(registered_cfg, dict):
+        gid = registered_cfg.get("group_id") or (registered_cfg.get("config") or {}).get("group_id")
+        if gid:
+            return str(gid)
     return None
 
 

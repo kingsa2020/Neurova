@@ -179,10 +179,7 @@ def _initialize_components(app_state: AppState) -> None:
     # 移除——v3 解析器对未迁移目录的兼容读取替代了它。
 
     # 默认 Agent 工作区（根由 neurova.core.agent_workspaces 单源给出）
-    from neurova.core.agent_workspaces import (
-        get_agent_config_path,
-        get_agent_workspace_dir,
-    )
+    from neurova.core.agent_workspaces import get_agent_workspace_dir
 
     # 默认 agent 的身份字面量单源在 endpoints 包（解析侧与登记侧共用同一个串，
     # 否则"未指名解析"找不到刚登记上去的那一位）
@@ -192,25 +189,19 @@ def _initialize_components(app_state: AppState) -> None:
 
     # 初始化默认 Agent
     try:
-        from neurova.agent_core import Agent, AgentConfig
+        from neurova.agent_core import Agent
+        from neurova.api.agent_config_adapter import (
+            agentConfigFromSaved,
+            loadAgentSavedConfig,
+        )
 
         os.makedirs(default_workspace, exist_ok=True)
 
-        # 优先读 agent 根目录已保存的 agent_config.json（含用户在聊天页切模型的结果
-        # —— 切模型=编辑 agent 默认模型，持久化于顶层 model/provider 键）。
-        # 根因修复 2026-09-07：此前每次启动都用 _get_default_llm()（全局默认
-        # 服务商的 default_model），用户保存的商汤模型被无视，重启后回落到
-        # modelscope 已下架的 Kimi-K2.6 → 对话 400 "has no provider supported"。
-        import json as _json
-
-        _saved_cfg_path = str(get_agent_config_path(DEFAULT_AGENT_ID))
-        _saved_cfg: dict = {}
-        if os.path.exists(_saved_cfg_path):
-            try:
-                with open(_saved_cfg_path, encoding="utf-8") as f:
-                    _saved_cfg = _json.load(f) or {}
-            except Exception as e:
-                logger.warning("读取 default agent 保存配置失败，回退全局默认: %s", e)
+        # F-20/F-41：默认 Agent 启动重建复用与已存盘 Agent 同一配置适配器——
+        # workspace agent_config.json 为主、agents.json 登记补缺，回填 owner/
+        # group/personality/constitution/温度/最大令牌/TTS 全字段（此前只读
+        # name/model/provider/description，重启丢 owner 致非 admin 被拒）。
+        _saved_cfg = loadAgentSavedConfig(DEFAULT_AGENT_ID)
 
         if _saved_cfg.get("model"):
             _default_llm_provider = _saved_cfg.get("provider") or ""
@@ -224,14 +215,13 @@ def _initialize_components(app_state: AppState) -> None:
             from neurova.api.app import _get_default_llm
             _default_llm_provider, _default_llm_model = _get_default_llm()
 
-        config = AgentConfig(
-            name=_saved_cfg.get("name") or "Neurova",
-            agent_id=DEFAULT_AGENT_ID,
-            enable_memory=True,
-            workspace_path=default_workspace,
-            llm_model=_default_llm_model,
-            llm_provider=_default_llm_provider,
-            description=_saved_cfg.get("description") or "",
+        config = agentConfigFromSaved(
+            _saved_cfg,
+            DEFAULT_AGENT_ID,
+            default_workspace,
+            defaultName="Neurova",
+            defaultModel=_default_llm_model,
+            defaultProvider=_default_llm_provider,
         )
         agent = Agent(config=config)
         app_state.add_agent(DEFAULT_AGENT_ID, agent)

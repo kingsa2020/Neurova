@@ -605,7 +605,9 @@ async def create_agent(
                 name=body.name,
                 description=body.description or "",
                 config={"model": body.model or "", "provider": body.provider or "",
-                        "group_id": getattr(config, "group_id", None) or ""},
+                        "group_id": getattr(config, "group_id", None) or "",
+                        "personality": body.personality or "",
+                        "constitution": body.constitution or ""},
                 # Wave H-W0：中枢登记面带 owner（未启动实例的属主可见性依据）
                 owner_user_id=str(current_user.get("user_id") or "") or None,
             )
@@ -776,7 +778,8 @@ async def update_agent(
         if body.description is not None:
             updates["description"] = body.description
         if (body.group_id is not None or body.model is not None
-                or body.provider is not None):
+                or body.provider is not None or body.personality is not None
+                or body.constitution is not None):
             # config 字典合并写：整键替换会丢其他键；model/provider 同批落中枢登记面，
             # 否则重启加载链读回旧模型（2026-12-09 实测：运行时已切换、agents.json 未变）。
             rec = get_agent_config_manager().get_agent(agent_id) or {}
@@ -787,6 +790,10 @@ async def update_agent(
                 merged_cfg["model"] = body.model
             if body.provider is not None:
                 merged_cfg["provider"] = body.provider
+            if body.personality is not None:
+                merged_cfg["personality"] = body.personality
+            if body.constitution is not None:
+                merged_cfg["constitution"] = body.constitution
             updates["config"] = merged_cfg
         get_agent_config_manager().update_agent(agent_id, updates)
     except Exception as e:
