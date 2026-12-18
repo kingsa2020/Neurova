@@ -8,9 +8,12 @@ Neurova 用户组和资源配额模型
 4. 用户组-权限关联
 """
 
+import functools
 import json
 from neurova.core.logger import get_logger
+import os
 import secrets
+import threading
 import time
 from dataclasses import asdict, dataclass
 from enum import Enum
@@ -21,6 +24,16 @@ from neurova.core.data_root import get_data_root
 # core imports
 
 logger = get_logger(__name__)
+
+
+def _synchronizedWrite(method):
+    """写方法串行化（F-42）：RLock 保护 self.groups 与文件读改写。"""
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+
+    return wrapper
 
 
 class Permission(Enum):
@@ -407,6 +420,8 @@ class UserGroupManager:
 
         self.groups_file = self.data_dir / "user_groups.json"
         self.groups: Dict[str, UserGroup] = {}
+        # F-42：写方法串行化锁（RLock：update_group/set_parent_group 嵌套调用可重入）
+        self._lock = threading.RLock()
 
         self._init_system_groups()
         self._load_groups()
@@ -465,18 +480,27 @@ class UserGroupManager:
         except Exception as e:
             logger.error("Failed to back up legacy user_groups.json: %s", e)
 
-    def _save_groups(self):
-        """保存用户组到文件"""
+    @_synchronizedWrite
+    def _save_groups(self) -> bool:
+        """保存用户组到文件（F-42：tmp + fsync + os.replace 原子写，返回是否成功）。"""
+        tmp_path = self.groups_file.with_name(self.groups_file.name + ".tmp")
         try:
             data = {"groups": [group.to_dict() for group in self.groups.values()], "updated_at": time.time()}
-
-            with open(self.groups_file, "w", encoding="utf-8") as f:
+            with open(tmp_path, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2, ensure_ascii=False)
-
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, self.groups_file)
             logger.info("Saved %d user groups to file", len(self.groups))
-
+            return True
         except Exception as e:
             logger.error("Failed to save user groups: %s", e)
+            try:
+                if tmp_path.exists():
+                    tmp_path.unlink()
+            except OSError:
+                pass
+            return False
 
     def _on_init(self):
         """初始化回调"""
@@ -551,6 +575,7 @@ class UserGroupManager:
 
         return groups
 
+    @_synchronizedWrite
     def create_group(
         self,
         name: str,
@@ -610,7 +635,9 @@ class UserGroupManager:
 
             # 保存用户组
             self.groups[group_id] = group
-            self._save_groups()
+            if not self._save_groups():
+                self.groups.pop(group_id, None)
+                raise RuntimeError(f"保存用户组 '{name}' 失败")
 
             logger.info("Created user group: %s (%s)", name, group_id)
             return group
@@ -619,6 +646,7 @@ class UserGroupManager:
             logger.error("Failed to create user group: %s", e)
             raise
 
+    @_synchronizedWrite
     def update_group(self, group_id: str, **kwargs) -> Optional[UserGroup]:
         """
         更新用户组
@@ -639,6 +667,7 @@ class UserGroupManager:
             logger.warning("Cannot update system group: %s", group_id)
             return None
 
+        snapshot = UserGroup.from_dict(group.to_dict())
         try:
             # parent_group_id 走专门校验（存在性/custom 限定/禁环），不随 setattr 盲写
             parent_kw = kwargs.pop("parent_group_id", None)
@@ -652,16 +681,20 @@ class UserGroupManager:
 
             group.updated_at = time.time()
 
-            # 保存用户组
-            self._save_groups()
+            # 保存用户组：失败回滚内存并显式上抛（F-42，不再返回成功假象）
+            if not self._save_groups():
+                raise RuntimeError(f"保存用户组 '{group_id}' 失败")
 
             logger.info("Updated user group: %s", group_id)
             return group
 
         except Exception as e:
+            group.__dict__.clear()
+            group.__dict__.update(snapshot.__dict__)
             logger.error("Failed to update user group: %s", e)
-            return None
+            raise
 
+    @_synchronizedWrite
     def delete_group(self, group_id: str) -> bool:
         """
         删除用户组
@@ -685,15 +718,17 @@ class UserGroupManager:
             # 删除用户组
             del self.groups[group_id]
 
-            # 保存用户组
-            self._save_groups()
+            # 保存用户组：失败恢复内存条目并上抛（F-42）
+            if not self._save_groups():
+                raise RuntimeError(f"保存用户组 '{group_id}' 失败")
 
             logger.info("Deleted user group: %s", group_id)
             return True
 
         except Exception as e:
+            self.groups[group_id] = group
             logger.error("Failed to delete user group: %s", e)
-            return False
+            raise
 
     # ------------------------------------------------------------------
     # 功能模块白名单（allowed_modules）
@@ -720,6 +755,7 @@ class UserGroupManager:
         if self_id is not None and str(parent_group_id) == str(self_id):
             raise ValueError("分组不能以自己为父")
 
+    @_synchronizedWrite
     def set_parent_group(self, group_id: str, parent_group_id: Optional[str]) -> Optional[UserGroup]:
         """设置/解除父部门组（单亲树；沿链查环，禁自指与系统组挂接）。
 
@@ -732,26 +768,37 @@ class UserGroupManager:
             return None
         if group.is_system:
             raise ValueError(f"系统组 '{group.name}' 不参与部门层级")
-        if not parent_group_id:
-            group.parent_group_id = None
+        old_parent = group.parent_group_id
+        old_updated = group.updated_at
+        try:
+            if not parent_group_id:
+                group.parent_group_id = None
+                group.updated_at = time.time()
+                if not self._save_groups():
+                    raise RuntimeError(f"保存用户组 '{group_id}' 失败")
+                return group
+            self._validateParentTarget(parent_group_id, self_id=group_id)
+            # 禁环：从新父沿链上溯，撞到自己即环
+            seen = {str(group_id)}
+            cursor = self.get_group(str(parent_group_id))
+            while cursor is not None:
+                if cursor.group_id in seen:
+                    raise ValueError(f"设置父分组 '{parent_group_id}' 会构成层级环")
+                seen.add(cursor.group_id)
+                cursor = self.get_group(cursor.parent_group_id) if cursor.parent_group_id else None
+            group.parent_group_id = str(parent_group_id)
             group.updated_at = time.time()
-            self._save_groups()
+            if not self._save_groups():
+                raise RuntimeError(f"保存用户组 '{group_id}' 失败")
+            logger.info("Set parent of user group %s -> %s", group_id, parent_group_id)
             return group
-        self._validateParentTarget(parent_group_id, self_id=group_id)
-        # 禁环：从新父沿链上溯，撞到自己即环
-        seen = {str(group_id)}
-        cursor = self.get_group(str(parent_group_id))
-        while cursor is not None:
-            if cursor.group_id in seen:
-                raise ValueError(f"设置父分组 '{parent_group_id}' 会构成层级环")
-            seen.add(cursor.group_id)
-            cursor = self.get_group(cursor.parent_group_id) if cursor.parent_group_id else None
-        group.parent_group_id = str(parent_group_id)
-        group.updated_at = time.time()
-        self._save_groups()
-        logger.info("Set parent of user group %s -> %s", group_id, parent_group_id)
-        return group
+        except Exception as e:
+            group.parent_group_id = old_parent
+            group.updated_at = old_updated
+            logger.error("Failed to set parent of user group %s: %s", group_id, e)
+            raise
 
+    @_synchronizedWrite
     def set_allowed_categories(self, group_id: str, categories: List[str]) -> Optional[UserGroup]:
         """设置分组知识库分类白名单（引用分类注册表 category_id；空 = 不限制）。
 
@@ -761,35 +808,47 @@ class UserGroupManager:
         if group is None:
             logger.warning("User group not found: %s", group_id)
             return None
+        old_categories = list(group.allowed_categories or [])
+        old_updated = group.updated_at
         try:
             group.allowed_categories = self._normalizeCategoryIds(categories)
             group.updated_at = time.time()
-            self._save_groups()
+            if not self._save_groups():
+                raise RuntimeError(f"保存用户组 '{group_id}' 失败")
             logger.info("Set allowed_categories for user group %s: %s", group_id, group.allowed_categories)
             return group
         except Exception as e:
+            group.allowed_categories = old_categories
+            group.updated_at = old_updated
             logger.error("Failed to set allowed_categories for user group %s: %s", group_id, e)
-            return None
+            raise
 
+    @_synchronizedWrite
     def set_default_category(self, group_id: str, category_id: Optional[str]) -> Optional[UserGroup]:
         """设置分组缺省业务分类（导入/构建条目缺省；None = 未配置）。"""
         group = self.get_group(group_id)
         if group is None:
             logger.warning("User group not found: %s", group_id)
             return None
+        old_category = group.default_category
+        old_updated = group.updated_at
         try:
             group.default_category = str(category_id).strip().lower() if category_id else None
             group.updated_at = time.time()
-            self._save_groups()
+            if not self._save_groups():
+                raise RuntimeError(f"保存用户组 '{group_id}' 失败")
             return group
         except Exception as e:
+            group.default_category = old_category
+            group.updated_at = old_updated
             logger.error("Failed to set default_category for user group %s: %s", group_id, e)
-            return None
+            raise
 
     # ------------------------------------------------------------------
     # 功能模块白名单（allowed_modules）
     # ------------------------------------------------------------------
 
+    @_synchronizedWrite
     def set_allowed_modules(self, group_id: str, modules: List[str]) -> Optional[UserGroup]:
         """
         设置用户组可用功能模块（菜单路由 key 列表）。
@@ -804,15 +863,20 @@ class UserGroupManager:
             logger.warning("User group not found: %s", group_id)
             return None
 
+        old_modules = list(group.allowed_modules or [])
+        old_updated = group.updated_at
         try:
             group.allowed_modules = [str(m) for m in (modules or []) if str(m)]
             group.updated_at = time.time()
-            self._save_groups()
+            if not self._save_groups():
+                raise RuntimeError(f"保存用户组 '{group_id}' 失败")
             logger.info("Set allowed_modules for user group %s: %s", group_id, group.allowed_modules)
             return group
         except Exception as e:
+            group.allowed_modules = old_modules
+            group.updated_at = old_updated
             logger.error("Failed to set allowed_modules for user group %s: %s", group_id, e)
-            return None
+            raise
 
     # ------------------------------------------------------------------
     # 成员管理（groups_api 成员端点的底层支撑）
@@ -826,6 +890,7 @@ class UserGroupManager:
             return []
         return list(group.members)
 
+    @_synchronizedWrite
     def add_user_to_group(self, username: str, group_id: str) -> bool:
         """
         添加用户到组（按用户名，去重幂等）。
@@ -854,16 +919,22 @@ class UserGroupManager:
                         f"用户 '{username}' 已属于部门分组 '{other.name}'（单主组：先从原部门移除再加入）"
                     )
 
+        old_members = list(group.members or [])
+        old_updated = group.updated_at
         try:
             if username not in group.members:
                 group.members.append(username)
                 group.updated_at = time.time()
-                self._save_groups()
+                if not self._save_groups():
+                    raise RuntimeError(f"保存用户组 '{group_id}' 失败")
             return True
         except Exception as e:
+            group.members = old_members
+            group.updated_at = old_updated
             logger.error("Failed to add user %s to group %s: %s", username, group_id, e)
-            return False
+            raise
 
+    @_synchronizedWrite
     def remove_user_from_group(self, username: str, group_id: str) -> bool:
         """
         从组移除用户（按用户名）。
@@ -876,16 +947,21 @@ class UserGroupManager:
             logger.warning("User group not found: %s", group_id)
             return False
 
+        old_members = list(group.members or [])
+        old_updated = group.updated_at
         try:
             if username not in group.members:
                 return False
             group.members.remove(username)
             group.updated_at = time.time()
-            self._save_groups()
+            if not self._save_groups():
+                raise RuntimeError(f"保存用户组 '{group_id}' 失败")
             return True
         except Exception as e:
+            group.members = old_members
+            group.updated_at = old_updated
             logger.error("Failed to remove user %s from group %s: %s", username, group_id, e)
-            return False
+            raise
 
     def get_groups_for_user(self, username: str) -> List[UserGroup]:
         """获取用户所属的所有组"""

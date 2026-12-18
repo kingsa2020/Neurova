@@ -173,6 +173,7 @@ class UserModel:
 
     def _init_db(self) -> None:
         """初始化数据库表"""
+        conn = None
         try:
             conn = self._get_conn()
             cursor = conn.cursor()
@@ -235,6 +236,9 @@ class UserModel:
         except Exception as e:
             logger.error("Failed to initialize database: %s", e)
             raise
+        finally:
+            if conn is not None:
+                conn.close()
 
     def create_user(
         self, username: str, password_hash: str, email: str = None, role: str = "user", status: str = "active",
@@ -257,6 +261,7 @@ class UserModel:
         Raises:
             ValueError: 如果用户名已存在
         """
+        conn = None
         try:
             conn = self._get_conn()
             cursor = conn.cursor()
@@ -303,6 +308,9 @@ class UserModel:
         except Exception as e:
             logger.error("Failed to create user: %s", e)
             raise
+        finally:
+            if conn is not None:
+                conn.close()
 
     def createUserWithBootstrapRole(
         self, username: str, password_hash: str, email: str = None,
@@ -378,6 +386,7 @@ class UserModel:
         Returns:
             用户对象，如果不存在则返回None
         """
+        conn = None
         try:
             conn = self._get_conn()
             cursor = conn.cursor()
@@ -416,6 +425,9 @@ class UserModel:
         except Exception as e:
             logger.error("Failed to get user by ID: %s", e)
             return None
+        finally:
+            if conn is not None:
+                conn.close()
 
     def get_user_by_username(self, username: str) -> User:
         """
@@ -427,6 +439,7 @@ class UserModel:
         Returns:
             用户对象，如果不存在则返回None
         """
+        conn = None
         try:
             conn = self._get_conn()
             cursor = conn.cursor()
@@ -465,6 +478,9 @@ class UserModel:
         except Exception as e:
             logger.error("Failed to get user by username: %s", e)
             return None
+        finally:
+            if conn is not None:
+                conn.close()
 
     def get_user_by_email(self, email: str) -> User:
         """
@@ -476,6 +492,7 @@ class UserModel:
         Returns:
             用户对象，如果不存在则返回None
         """
+        conn = None
         try:
             conn = self._get_conn()
             cursor = conn.cursor()
@@ -514,6 +531,9 @@ class UserModel:
         except Exception as e:
             logger.error("Failed to get user by email: %s", e)
             return None
+        finally:
+            if conn is not None:
+                conn.close()
 
     def get_user_by_oidc_sub(self, oidc_sub: str) -> Optional[User]:
         """
@@ -527,6 +547,7 @@ class UserModel:
         """
         if not oidc_sub:
             return None
+        conn = None
         try:
             conn = self._get_conn()
             cursor = conn.cursor()
@@ -565,6 +586,9 @@ class UserModel:
         except Exception as e:
             logger.error("Failed to get user by oidc_sub: %s", e)
             return None
+        finally:
+            if conn is not None:
+                conn.close()
 
     def list_users(self, limit: int = 100, offset: int = 0, role: str = None, status: str = None) -> list:
         """
@@ -579,6 +603,7 @@ class UserModel:
         Returns:
             用户列表
         """
+        conn = None
         try:
             conn = self._get_conn()
             cursor = conn.cursor()
@@ -629,6 +654,9 @@ class UserModel:
         except Exception as e:
             logger.error("Failed to list users: %s", e)
             return []
+        finally:
+            if conn is not None:
+                conn.close()
 
     def count_users(self, role: str = None, status: str = None) -> int:
         """
@@ -641,6 +669,7 @@ class UserModel:
         Returns:
             用户数量
         """
+        conn = None
         try:
             conn = self._get_conn()
             cursor = conn.cursor()
@@ -668,6 +697,9 @@ class UserModel:
         except Exception as e:
             logger.error("Failed to count users: %s", e)
             return 0
+        finally:
+            if conn is not None:
+                conn.close()
 
     @staticmethod
     def _bumpTokenVersion(cursor, userId: str) -> int:
@@ -779,6 +811,9 @@ class UserModel:
                 conn.close()
             logger.error("Failed to update user: %s", e)
             raise
+        finally:
+            if conn is not None:
+                conn.close()
 
     def delete_user(self, user_id: int) -> bool:
         """
@@ -823,6 +858,9 @@ class UserModel:
                 conn.close()
             logger.error("Failed to delete user: %s", e)
             raise
+        finally:
+            if conn is not None:
+                conn.close()
 
     def increment_login_count(self, user_id: int) -> bool:
         """
@@ -834,6 +872,7 @@ class UserModel:
         Returns:
             操作是否成功
         """
+        conn = None
         try:
             conn = self._get_conn()
             cursor = conn.cursor()
@@ -856,6 +895,9 @@ class UserModel:
         except Exception as e:
             logger.error("Failed to increment login count: %s", e)
             return False
+        finally:
+            if conn is not None:
+                conn.close()
 
     def increment_failed_attempts(
         self, user_id: int, max_attempts: int = 5, lock_duration_minutes: int = 15
@@ -874,6 +916,7 @@ class UserModel:
         Returns:
             操作是否成功
         """
+        conn = None
         try:
             conn = self._get_conn()
             cursor = conn.cursor()
@@ -909,6 +952,9 @@ class UserModel:
         except Exception as e:
             logger.error("Failed to increment failed attempts: %s", e)
             return False
+        finally:
+            if conn is not None:
+                conn.close()
 
     def log_login(
         self,
@@ -931,6 +977,7 @@ class UserModel:
         Returns:
             操作是否成功
         """
+        conn = None
         try:
             conn = self._get_conn()
             cursor = conn.cursor()
@@ -958,6 +1005,9 @@ class UserModel:
         except Exception as e:
             logger.error("Failed to log login: %s", e)
             return False
+        finally:
+            if conn is not None:
+                conn.close()
 
     def get_login_logs(self, user_id: Optional[int] = None, limit: int = 50) -> list:
         """
@@ -970,6 +1020,7 @@ class UserModel:
         Returns:
             登录日志列表
         """
+        conn = None
         try:
             conn = self._get_conn()
             cursor = conn.cursor()
@@ -1018,6 +1069,9 @@ class UserModel:
         except Exception as e:
             logger.error("Failed to get login logs: %s", e)
             return []
+        finally:
+            if conn is not None:
+                conn.close()
 
     def authenticate_user(self, username: str, password: str) -> Optional[Dict[str, Any]]:
         """
