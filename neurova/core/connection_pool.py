@@ -144,16 +144,15 @@ class SQLiteConnectionPool:
             # 原实现的阻塞 get(timeout) 会让"空池首次调用"白等一个
             # timeout 才落到下面的创建分支（健康检查曾因此卡 30s）。
             conn = self._pool.get_nowait()
-            # 验证连接是否有效
+            # 验证连接有效并把借用者可能改过的 PRAGMA 复原到池基线（统一在借出时做，
+            # 归还路径不再重复跑 SELECT 1/PRAGMA，避免每轮归还多付一轮 SQL）
             try:
                 conn.execute("SELECT 1")
+                self._restore_pragma_baseline(conn)
                 self._mark_checked_out(conn)
                 return conn
-            except sqlite3.ProgrammingError:
-                # 连接已关闭：注销并计数，随后创建新连接
-                self._discard_connection(conn)
             except Exception:
-                # 坏库等不可用连接：同样注销（句柄先关），不能带着泄漏走人
+                # 失效/坏库连接：注销（句柄先关），随后创建新连接
                 self._discard_connection(conn)
         except Empty:
             pass
@@ -251,10 +250,8 @@ class SQLiteConnectionPool:
                 # 清理残留事务：脏连接不入池（WAL 长事务持锁根因）
                 if conn.in_transaction:
                     conn.rollback()
-                # 验证连接是否有效
-                conn.execute("SELECT 1")
-                self._restore_pragma_baseline(conn)
-                # 尝试放回池中（与 close_all 同锁，杜绝塞进已关闭池的竞态）
+                # 有效性验证与 PRAGMA 基线复原统一在 get_connection 借出时执行，
+                # 归还路径只回滚事务后入队，省掉每轮重复的 SELECT 1/PRAGMA 往返
                 self._pool.put_nowait(conn)
                 return True
             except (sqlite3.ProgrammingError, sqlite3.OperationalError, Full):
