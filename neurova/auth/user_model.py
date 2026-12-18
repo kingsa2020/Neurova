@@ -765,10 +765,12 @@ class UserModel:
                 conn.close()
                 return False
 
-            # 构建更新语句（oidc_sub：S7 SSO 绑定；totp_*：S8 两步验证状态）
+            # 构建更新语句（oidc_sub：S7 SSO 绑定；totp_*：S8 两步验证状态；
+            # failed_attempts/locked_until：恢复口令重置时清锁与失败计数）
             allowed_fields = [
                 "username", "email", "password_hash", "role", "status",
                 "oidc_sub", "totp_secret", "two_factor_enabled", "recovery_codes_hash",
+                "failed_attempts", "locked_until",
             ]
             update_fields = []
             params = []
@@ -1115,7 +1117,8 @@ class UserModel:
                 except Exception as e:
                     logger.warning("清除锁定状态失败: %s", e)
 
-            # 返回用户信息字典（two_factor_enabled：S8 登录链据此决定是否发挑战）
+            # 返回用户信息字典（two_factor_enabled：S8 登录链据此决定是否发挑战；
+            # failed_attempts：认证成功时失败计数已清零，返回当前账本值 0）
             return {
                 "id": user.id,
                 "username": user.username,
@@ -1126,6 +1129,7 @@ class UserModel:
                 "password_hash": user.password_hash,
                 "two_factor_enabled": bool(user.two_factor_enabled),
                 "auth_version": user.auth_version,
+                "failed_attempts": 0,
             }
 
         except Exception as e:

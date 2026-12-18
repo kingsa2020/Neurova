@@ -463,6 +463,7 @@ async def recover_password(request: Request, body: RecoverPasswordRequest):
             user.id,
             password_hash=hash_password(body.new_password),
             failed_attempts=0,
+            locked_until=None,
         )
         if not updated:
             raise HTTPException(status_code=500, detail="密码重置失败，请稍后重试")
