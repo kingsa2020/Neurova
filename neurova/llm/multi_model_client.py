@@ -80,6 +80,15 @@ def _providerRequiresKey(provider) -> bool:
     return str(getattr(provider, "provider", "")).lower() != "ollama"
 
 
+def _providerCanBuildClient(provider) -> bool:
+    """服务商是否具备建客户端/进入候选的凭证条件（与 _providerRequiresKey 同源）。
+
+    需 key 的服务商必须有 api_key；ollama 免 key 放行（懒加载/refresh/failover/
+    兼容候选共用这一判据，避免只修一处漏三处）。
+    """
+    return bool(getattr(provider, "api_key", None)) or not _providerRequiresKey(provider)
+
+
 # 已知模型版本后缀（L-20）：匹配请求模型时剥掉任一方的这类后缀再比较，
 # 使 "qwen-plus" 能命中客户端名 "qwen-plus-latest"，反之亦然。
 _KNOWN_MODEL_VERSION_SUFFIXES = ("-latest", "-preview")
@@ -432,7 +441,7 @@ class MultiModelLLMClient:
         保证降级选择确定性。用于默认服务商无 key 时的兜底。
         """
         for provider in self._provider_manager.list_providers(enabled_only=True):
-            if provider.api_key:
+            if _providerCanBuildClient(provider):
                 return provider
         return None
 
@@ -778,7 +787,7 @@ class MultiModelLLMClient:
             self._dropProviderClients(provider_id)
 
             # 重新初始化
-            if provider.enabled and provider.api_key:
+            if provider.enabled and _providerCanBuildClient(provider):
                 self._initialize_provider_clients(provider)
                 logger.info("Refreshed provider %s", provider_id)
                 return True
@@ -1122,7 +1131,7 @@ class MultiModelLLMClient:
             configured_pairs = sum(
                 max(1, len(p.models or []))
                 for p in self._provider_manager.list_providers(enabled_only=True)
-                if p.api_key
+                if _providerCanBuildClient(p)
             )
         except Exception:  # noqa: BLE001 — 目录不可用退回 _clients 口径
             configured_pairs = 0
@@ -2162,7 +2171,7 @@ class MultiModelLLMClient:
         if not provider.enabled:
             logger.warning("Provider %s is disabled", provider_id)
             return None
-        if not provider.api_key:
+        if not _providerCanBuildClient(provider):
             logger.warning("Provider %s has no API key, cannot create client", provider_id)
             return None
         client = self._create_model_client(provider, model)
@@ -2191,13 +2200,13 @@ class MultiModelLLMClient:
 
         usable = [
             p for p in self._provider_manager.list_providers(enabled_only=True)
-            if p.api_key
+            if _providerCanBuildClient(p)
         ]
 
         rows: List[Any] = []
         if provider_id:
             pinned = self._provider_manager.get_provider(provider_id)
-            if pinned is not None and pinned.enabled and pinned.api_key:
+            if pinned is not None and pinned.enabled and _providerCanBuildClient(pinned):
                 rows = [pinned]
         if not rows and model:
             rows = [p for p in usable if model in (p.models or [])]
