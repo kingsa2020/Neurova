@@ -186,6 +186,7 @@ class MqttWorkerBus:
         self._applySecurity(client)
         client.connect(self._host, self._port, keepalive=30)
         client.loop_start()
+        self._client = client
         self._connected = True
         return client
 
@@ -272,12 +273,15 @@ class MqttWorkerBus:
         client.publish(MEMORY_TOPIC, json.dumps(payload, ensure_ascii=False), qos=self._qos)
 
     def close(self) -> None:
-        if self._client is None:
+        client = self._client
+        if client is None:
             return
         try:
             if not self._clientInjected:
-                self._client.loop_stop()
-                self._client.disconnect()
+                client.loop_stop()
+                client.disconnect()
+                self._client = None
+                self._connected = False
         except Exception:  # noqa: BLE001 - 关闭失败不抛给调用方
             logger.debug("MQTT 客户端关闭失败", exc_info=True)
 
