@@ -21,7 +21,8 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 from typing import Any, Dict, List, Optional
 
-from neurova.api.deps import get_current_user, require_admin
+from neurova.api.auth import get_current_user
+from neurova.api.deps import require_admin
 from neurova.agent.turn_coordinator import yieldWaitPolicy
 from neurova.core.agent_run_ledger import (
     ENTRY_CONSOLE,

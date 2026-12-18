@@ -36,6 +36,7 @@ def _authed_client(app):
 
     user = {"user_id": "test_user", "username": "test_user", "role": "admin"}
     app.dependency_overrides[deps_mod.get_current_user] = lambda: user
+    app.dependency_overrides[deps_mod.get_current_user_allowQuery] = lambda: user
     app.dependency_overrides[auth_mod.get_current_user] = lambda: user
     return TestClient(app)
 
@@ -144,6 +145,9 @@ class TestFileDownload:
 
         quiet = _TC(app, raise_server_exceptions=False)
         quiet.app.dependency_overrides[_deps.get_current_user] = lambda: {
+            "user_id": "test_user", "role": "user",
+        }
+        quiet.app.dependency_overrides[_deps.get_current_user_allowQuery] = lambda: {
             "user_id": "test_user", "role": "user",
         }
         with patch(

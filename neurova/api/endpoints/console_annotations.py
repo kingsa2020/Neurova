@@ -7,7 +7,7 @@ from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
-from neurova.api.deps import get_current_user
+from neurova.api.auth import get_current_user
 
 router = APIRouter()
 

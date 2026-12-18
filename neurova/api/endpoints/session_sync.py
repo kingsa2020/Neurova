@@ -26,7 +26,7 @@ from pydantic import BaseModel, Field
 
 from neurova.api.agent_access import requireAgentOwner
 from neurova.api.auth import verify_access_token
-from neurova.api.deps import get_current_user
+from neurova.api.auth import get_current_user
 from neurova.sync.session_sync_manager import (
     EventType,
     SessionEvent,

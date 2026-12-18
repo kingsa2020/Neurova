@@ -24,7 +24,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from neurova.api.deps import get_current_user
+from neurova.api.auth import get_current_user
 
 logger = get_logger(__name__)
 

@@ -16,7 +16,8 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from neurova.api.deps import get_current_user, require_admin
+from neurova.api.auth import get_current_user
+from neurova.api.deps import require_admin
 
 logger = get_logger(__name__)
 router = APIRouter()

@@ -37,8 +37,9 @@ def client(tmp_path, monkeypatch):
 
     app = FastAPI()
     app.include_router(wf.router, prefix="/api/v1/workspace")
-    # 鉴权依赖 override（单测聚焦文件管理逻辑本身）
+    # 鉴权依赖 override（严格端点 + zip 资源标签 allowQuery 别名）
     app.dependency_overrides[wf._get_current_user] = lambda: {"user_id": "t"}
+    app.dependency_overrides[wf._get_current_user_allowQuery] = lambda: {"user_id": "t"}
     return TestClient(app)
 
 

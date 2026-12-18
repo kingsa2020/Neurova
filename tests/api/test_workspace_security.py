@@ -16,7 +16,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from neurova.api.endpoints import workspace_files as wf
-from neurova.api.deps import get_current_user
+from neurova.api.deps import get_current_user, get_current_user_allowQuery
 
 
 @pytest.fixture()
@@ -24,6 +24,13 @@ def ws_root(tmp_path, monkeypatch):
     root = tmp_path / "agent_workspaces"
     root.mkdir()
     monkeypatch.setenv("NEUROVA_AGENT_WORKSPACES_DIR", str(root))
+
+    def _owner(agent_id):
+        reg = root / "agents" / "agents.json"
+        raw = json.loads(reg.read_text(encoding="utf-8")) if reg.exists() else {}
+        return (raw.get(agent_id) or {}).get("owner_user_id")
+
+    monkeypatch.setattr("neurova.api.agent_access.agentOwnerById", _owner)
     return root
 
 
@@ -48,6 +55,12 @@ def _owned_agent(ws_root, agent_id: str, owner: str):
     config_path.write_text(
         json.dumps({"agent_id": agent_id, "owner_user_id": owner}), encoding="utf-8"
     )
+    # C6 建目录门：agent_exists 以 agents.json 登记册为准，夹具同步登记
+    reg = ws_root / "agents" / "agents.json"
+    reg.parent.mkdir(parents=True, exist_ok=True)
+    raw = json.loads(reg.read_text(encoding="utf-8")) if reg.exists() else {}
+    raw[agent_id] = {"name": agent_id, "owner_user_id": owner}
+    reg.write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
     (d / "note.txt").write_text("hello", encoding="utf-8")
     return d
 
@@ -57,6 +70,7 @@ def test_owned_workspace_denies_other_user(ws_root, client):
     client.headers.clear()
     app = client.app
     app.dependency_overrides[get_current_user] = lambda: _identity("mallory")
+    app.dependency_overrides[get_current_user_allowQuery] = lambda: _identity("mallory")
     assert client.get("/api/v1/workspace/agtb/files").status_code == 403
     assert client.get("/api/v1/workspace/agtb/files/zip").status_code == 403
     assert client.post(
@@ -64,6 +78,7 @@ def test_owned_workspace_denies_other_user(ws_root, client):
     ).status_code == 403
 
     app.dependency_overrides[get_current_user] = lambda: _identity("alice")
+    app.dependency_overrides[get_current_user_allowQuery] = lambda: _identity("alice")
     assert client.get("/api/v1/workspace/agtb/files").status_code == 200
     assert client.get("/api/v1/workspace/agtb/files/zip").status_code == 200
 
@@ -71,26 +86,29 @@ def test_owned_workspace_denies_other_user(ws_root, client):
 def test_owned_workspace_admin_bypass(ws_root, client):
     _owned_agent(ws_root, "agtc", "alice")
     client.app.dependency_overrides[get_current_user] = lambda: _identity("root", role="admin")
+    client.app.dependency_overrides[get_current_user_allowQuery] = lambda: _identity("root", role="admin")
     assert client.get("/api/v1/workspace/agtc/files").status_code == 200
 
 
-def test_ownerless_workspace_shared_access(ws_root, client):
-    """无主工作区（default/共享口径）对已认证用户放行。"""
+def test_ownerless_workspace_admin_only(ws_root, client):
+    """无主工作区（default）按 C6 新口径仅 admin 可访问。"""
     d = ws_root / "default"
     d.mkdir()
     (d / "a.txt").write_text("x", encoding="utf-8")
     client.app.dependency_overrides[get_current_user] = lambda: _identity("anyone")
+    client.app.dependency_overrides[get_current_user_allowQuery] = lambda: _identity("anyone")
+    assert client.get("/api/v1/workspace/default/files").status_code == 403
+    client.app.dependency_overrides[get_current_user] = lambda: _identity("root", role="admin")
+    client.app.dependency_overrides[get_current_user_allowQuery] = lambda: _identity("root", role="admin")
     assert client.get("/api/v1/workspace/default/files").status_code == 200
 
 
 def test_hidden_dir_components_rejected(ws_root, client):
-    from neurova.core.agent_workspaces import get_agent_workspace_dir
-
-    d = get_agent_workspace_dir("agtd")
-    d.mkdir(parents=True)
+    d = _owned_agent(ws_root, "agtd", "alice")
     (d / ".git").mkdir()
     (d / ".git" / "config").write_text("[core]", encoding="utf-8")
     client.app.dependency_overrides[get_current_user] = lambda: _identity("alice")
+    client.app.dependency_overrides[get_current_user_allowQuery] = lambda: _identity("alice")
     assert client.get("/api/v1/workspace/agtd/files", params={"subdir": ".git"}).status_code == 400
     assert client.get(
         "/api/v1/workspace/agtd/files", params={"subdir": "sub/.git"}
@@ -99,15 +117,13 @@ def test_hidden_dir_components_rejected(ws_root, client):
 
 def test_zip_filename_sanitized(ws_root, client):
     """header 注入面：sanitizer 单元断言 + 端到端 Content-Disposition 干净。"""
-    from neurova.core.agent_workspaces import get_agent_workspace_dir
-
     assert wf._ZIP_NAME_RE.sub("_", 'a"b\rc\nd') == "a_b_c_d"
 
-    d = get_agent_workspace_dir("agte")
-    d.mkdir(parents=True)
+    d = _owned_agent(ws_root, "agte", "alice")
     weird = "weird dir"
     (d / weird).mkdir()
     client.app.dependency_overrides[get_current_user] = lambda: _identity("alice")
+    client.app.dependency_overrides[get_current_user_allowQuery] = lambda: _identity("alice")
     resp = client.get("/api/v1/workspace/agte/files/zip", params={"subdir": weird})
     assert resp.status_code == 200
     cd = resp.headers.get("content-disposition", "")
@@ -127,5 +143,6 @@ def test_workspace_root_is_absolute(ws_root):
 def test_unauthenticated_rejected(ws_root, client):
     app = client.app
     app.dependency_overrides.pop(get_current_user, None)
+    app.dependency_overrides.pop(get_current_user_allowQuery, None)
     # 无 override 时走真实 deps（无凭证）→ 401
     assert client.get("/api/v1/workspace/whatever/files").status_code in (401, 403)

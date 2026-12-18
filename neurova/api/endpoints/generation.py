@@ -19,7 +19,8 @@ from typing import TYPE_CHECKING, Any, Dict, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-from neurova.api.deps import get_current_user
+from neurova.api.auth import get_current_user
+from neurova.api.deps import get_current_user_allowQuery
 from neurova.api.endpoints import get_agent_instance, get_app_state
 from neurova.core.logger import get_logger
 # 批次0（三栈收敛）：凭据解析/产物落盘/路径常量单源在 llm.generators.runtime，
@@ -39,7 +40,9 @@ logger = get_logger(__name__)
 
 # P0-2（审计 2026-09-11）：/generation/* 一律需登录——原实现匿名可达且
 # _resolve_generation_creds 会动用服务端已配置的付费凭据（凭据盗刷面）。
-router = APIRouter(dependencies=[Depends(get_current_user)])
+# F-17：路由级不再统一挂 query-token 门；各端点显式挂严格门，仅 /files/{name}
+# 资源标签端点使用显式 allowQuery 别名。
+router = APIRouter()
 
 # P1-8：产物目录以仓库根为基准（runtime 单源常量，不再本地重复计算）
 _GENERATION_OUTPUT_DIR = str(GENERATION_OUTPUT_DIR)
@@ -277,8 +280,13 @@ def _local_url(path: str) -> str:
 
 
 @router.post("/text")
-async def generate_text(request: Request, body: TextGenerationRequest):
+async def generate_text(
+    request: Request,
+    body: TextGenerationRequest,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
     """文本生成（model 缺省/"auto" → LLMRouter 按 CHAT 自动路由）"""
+    _ = current_user
     request_id = _get_request_id(request)
 
     agent = _get_agent()
@@ -445,13 +453,16 @@ async def generate_image(
 
 
 @router.get("/voices")
-async def list_generation_voices(request: Request):
+async def list_generation_voices(
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
     """R2：可用音色列表（前端音频页下拉真实化，替换硬编码 OpenAI 别名假列表）。
 
     VoiceEngine(tts) 底层引擎（TTSManager 等）支持 list_voices 则归一返回；
     引擎不可用/不支持枚举返回空数组——诚实空，不伪造列表。
     """
-    _ = request
+    _ = request, current_user
     voices: list = []
     try:
         state = get_app_state() or {}
@@ -922,7 +933,7 @@ _SAFE_FILE_NAME_RE = re.compile(r"[A-Za-z0-9._-]+")
 async def serve_generation_file(
     request: Request,
     name: str,
-    current_user: Dict[str, Any] = Depends(get_current_user),
+    current_user: Dict[str, Any] = Depends(get_current_user_allowQuery),
 ):
     """批次3：产物文件访问（鉴权路由）。
 

@@ -30,8 +30,9 @@ def files_env(tmp_path, monkeypatch):
     def _user():
         return holder["user"]
 
-    # 端点签名是 Depends(deps.get_current_user)——必须以函数对象为键做 override
+    # 端点签名是 Depends(严格门) / 下载资源端点走显式 allowQuery——两者都要覆盖
     app.dependency_overrides[deps_mod.get_current_user] = _user
+    app.dependency_overrides[deps_mod.get_current_user_allowQuery] = _user
     yield TestClient(app), holder
 
 

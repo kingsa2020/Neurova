@@ -18,8 +18,8 @@ C1 收口记忆面时撞出来的那一格（台账 §6-54）：`deps.require_ro
 
 - 收口：`?access_token=<管理员 token>` 打角色门端点 → **401**（不给特权），
   同一枚 token 走 `Authorization` 头 → 照常 200；
-- 不许过界：资源标签面（`deps.get_current_user` 那份直用）带 `?access_token=` **仍须**
-  放行——把它一起打死就是 `deps.py:22-25` 点名警告过的"把查询凭证推广到 84 个
+- 不许过界：资源标签面（`deps.get_current_user_allowQuery` 显式别名）带 `?access_token=` **仍须**
+  放行——把它一起打死就是 `deps.py` 点名警告过的"把查询凭证推广到 84 个
   严格端点"的反向错误。
 """
 
@@ -70,7 +70,7 @@ def app():
         return {"ok": True}
 
     @app.get("/asset")
-    async def asset(user: typing.Dict[str, typing.Any] = Depends(deps_mod.get_current_user)):
+    async def asset(user: typing.Dict[str, typing.Any] = Depends(deps_mod.get_current_user_allowQuery)):
         return {"ok": True, "as": user.get("user_id")}
 
     return app

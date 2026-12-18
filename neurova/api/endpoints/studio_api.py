@@ -19,7 +19,7 @@ from neurova.aigc_studio.store import (
     get_store, RUN_CANCELLED, RUN_DONE, RUN_FAILED, RUN_TERMINAL_STATUSES,
 )
 from neurova.aigc_studio.video_reconcile import reconcileEpisode
-from neurova.api.deps import get_current_user
+from neurova.api.auth import get_current_user
 from neurova.core.logger import get_logger
 
 logger = get_logger(__name__)

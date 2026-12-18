@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from pydantic import BaseModel, Field
 
-from neurova.api.deps import get_current_user
+from neurova.api.auth import get_current_user
 from neurova.api.agent_access import (
     agentOwnerById,
     can_access_agent,

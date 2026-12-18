@@ -85,10 +85,12 @@ def test_overridesCannotMissTheTargetObject():
 
     这是本缺陷最伤人的地方：它不会红，只会让守卫"看起来没咬住"。
     """
-    assert deps_mod.get_current_user is auth_mod.get_current_userWithQueryToken, (
-        "deps.get_current_user 不是 auth 那份的再导出，override 打错对象依旧会静默失效"
+    assert deps_mod.get_current_user is auth_mod.get_current_user, (
+        "deps.get_current_user 必须与严格门同对象（F-17：不再把 query 变体挂旧名）"
     )
-    assert deps_mod.get_optional_user is auth_mod.get_optional_userWithQueryToken
+    assert deps_mod.get_optional_user is auth_mod.get_optional_user
+    assert deps_mod.get_current_user_allowQuery is auth_mod.get_current_userWithQueryToken
+    assert deps_mod.get_optional_user_allowQuery is auth_mod.get_optional_userWithQueryToken
 
 
 def test_strictGateRejectsQueryToken(token):
@@ -101,27 +103,32 @@ def test_strictGateRejectsQueryToken(token):
 
 def test_queryCapableGateStillAcceptsQueryToken(token):
     """资源标签场景不许在合并中退化（`<img>` 等发不出 Authorization 头）。"""
-    status, body = _status(deps_mod.get_current_user, query=token)
+    status, body = _status(deps_mod.get_current_user_allowQuery, query=token)
     assert status == 200, f"查询回退版不收 ?access_token= 了：{status}"
     assert body == {"user_id": "alice", "neuser_id": "ne-alice"}, body
     # 头优先：两者都在时用头里的凭证，不被查询参数覆盖成别的身份
-    status2, body2 = _status(deps_mod.get_current_user, header=token, query="not-a-token")
+    status2, body2 = _status(deps_mod.get_current_user_allowQuery, header=token, query="not-a-token")
     assert status2 == 200 and body2["user_id"] == "alice", (status2, body2)
 
 
 def test_optionalGateSemanticsPreserved(token):
-    """optional 门：无凭证 None、坏 token 仍 None（合并既不许变严也不许变松）。"""
+    """optional 门：无凭证 None、坏 token 仍 None；严格版拒 query，显式别名吃 query。"""
     status, body = _status(deps_mod.get_optional_user, optional=True)
     assert (status, body) == (200, {"user": None}), (status, body)
-    status, body = _status(deps_mod.get_optional_user, query=token, optional=True)
+    status, body = _status(deps_mod.get_optional_user, header=token, optional=True)
     assert body == {"user": "alice"}, body
-    status, body = _status(deps_mod.get_optional_user, query="garbage", optional=True)
+    status, body = _status(deps_mod.get_optional_user, query=token, optional=True)
+    assert body == {"user": None}, f"严格 optional 门接受了 query token：{body}"
+    status, body = _status(deps_mod.get_optional_user_allowQuery, query=token, optional=True)
+    assert body == {"user": "alice"}, body
+    status, body = _status(deps_mod.get_optional_user_allowQuery, query="garbage", optional=True)
     assert body == {"user": None}, f"坏 token 被当成了已认证：{body}"
 
 
 def test_invalidTokenStillRejectedOnBothEntries(token):
     """两条入口对"有凭证但无效"都必须 401，不许回落 default/None。"""
-    for dep in (auth_mod.get_current_user, deps_mod.get_current_user):
+    for dep in (auth_mod.get_current_user, deps_mod.get_current_user,
+                deps_mod.get_current_user_allowQuery):
         status, _ = _status(dep, header="tampered.token.value")
         assert status == 401, f"{dep.__name__} 对无效 token 返回 {status}"
 

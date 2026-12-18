@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from neurova.api.deps import get_current_user
+from neurova.api.auth import get_current_user
 from neurova.build_mode.build_session import (
     BuildSessionError,
     get_build_session_manager,

@@ -13,29 +13,26 @@ logger = get_logger(__name__)
 
 # 身份推导只有一处实现：`neurova/api/auth.py`。
 #
-# 本模块曾是第二份 `get_current_user` / `get_optional_user` 的所在地（同名不同体，
-# 且凭证来源比 auth 那份多一条 `?access_token=`）。两份并存的真实代价不是重复代码，
-# 而是 `dependency_overrides[auth.get_current_user]` 打在用本模块那份的端点上**静默不生效**
-# ——测试会表现为"守卫没咬住"，比红更危险。现已收口为：auth 里两个**不同名**的入口
-# （严格头 / 可回退查询参数），这里按各自语义再导出，旧名保留以免无谓搅动 21 个消费方。
-#
-# 为什么两种策略不合成一份：`<img>`/`<audio>`/`<a download>` 资源标签发不出 Authorization
-# 头，产物预览与下载只能走查询参数；而 token 进 URL 会落进访问日志与浏览器历史，
-# 所以放行面按端点显式选择，不为"少一个函数"把 `?access_token=` 推广到 84 个严格端点。
-from neurova.api.auth import (  # noqa: F401  （再导出：消费方按旧路径导入）
-    get_current_userWithQueryToken as get_current_user,
-    get_optional_userWithQueryToken as get_optional_user,
+# F-17（审计 2026-12-17）：本模块此前把 `get_current_userWithQueryToken` 以
+# 同名 `get_current_user` 再导出，导致 21 个非资源端点也默认接受 `?access_token=`
+# （token 进入 URL 日志/历史/Referer）。现收口为：
+# - `deps.get_current_user` / `deps.get_optional_user` 与 auth 严格门同对象（仅认头）；
+# - 查询参数回退只经显式命名 `get_current_user_allowQuery` /
+#   `get_optional_user_allowQuery` 导入，且只允许资源标签端点使用
+#   （generation 产物、console 下载、workspace zip——`<img>`/`<audio>`/`<a download>`
+#   发不出 Authorization 头）。
+from neurova.api.auth import (  # noqa: F401  （严格门再导出：旧路径消费方零改动）
+    get_current_user,
+    get_optional_user,
 )
-# 角色门的取源**单列一份**，不走上面那条再导出。
-# 上面那句 `get_current_userWithQueryToken as get_current_user` 是给 19 个端点文件按旧路径
-# 导入用的，其中 `generation`/`console_files`/`workspace_files` 这些**资源标签**端点确实要
-# 吃 `?access_token=`（`<img>`/`<a download>` 发不出 Authorization 头）。
-# 但角色门不是资源标签端点：`require_admin()/require_role()` 全仓 21 个文件在用，
-# 它们内部 `Depends(get_current_user)` 一旦指向"可回退查询参数"那份，
-# **每一个特权端点就都默认接受 URL 里的凭证**。
-# 普通用户的串贴进工单只泄露他自己；管理员的串贴出去泄露的是全站管理权——
-# 而 token 会落进反向代理与 uvicorn 的访问日志、浏览器历史、Referer。
-# 判据 `tests/unit/api/test_roleGateIdentitySourceIsStrict.py`（§6-54）。
+from neurova.api.auth import (  # noqa: F401  （显式 query-token 别名，仅资源标签端点用）
+    get_current_userWithQueryToken as get_current_user_allowQuery,
+    get_optional_userWithQueryToken as get_optional_user_allowQuery,
+)
+# 角色门的取源**单列一份**：`require_admin()/require_role()` 必须用严格门本体，
+# 避免每个特权端点默认接受 URL 里的凭证。
+# 判据 `tests/unit/api/test_roleGateIdentitySourceIsStrict.py`（§6-54）与
+# `tests/unit/security/test_f17_strictIdentityImports.py`。
 from neurova.api.auth import get_current_user as strictIdentityGate
 from neurova.api.endpoints import get_app_state
 

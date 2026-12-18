@@ -85,15 +85,11 @@ def _resolve_inside(root: Path, rel_path: str) -> Path:
         raise HTTPException(status_code=400, detail=f"路径非法（越界/隐藏/软链）: {rel_path}（{e}）")
 
 
-def _current_user_stub() -> Dict[str, Any]:
-    """鉴权依赖占位：全局鉴权中间件已接管时此处仅为 OpenAPI 形参。"""
-    return {"user_id": "anonymous"}
-
-
-try:
-    from neurova.api.deps import get_current_user as _get_current_user
-except Exception:  # noqa: BLE001 — deps 不可用时退化为直通（中间件兜底）
-    _get_current_user = _current_user_stub  # type: ignore[assignment]
+from neurova.api.auth import get_current_user
+from neurova.api.deps import get_current_user_allowQuery
+# 兼容旧测试/调用方 patch 面：严格门别名；资源标签 zip 端走显式 allowQuery（F-17）
+_get_current_user = get_current_user
+_get_current_user_allowQuery = get_current_user_allowQuery
 
 
 class WorkspaceWriteRequest(BaseModel):
@@ -213,7 +209,7 @@ def _zip_directory(target: Path) -> io.BytesIO:
 async def download_workspace_zip(
     agent_id: str,
     subdir: str = "",
-    current_user: Dict[str, Any] = Depends(_get_current_user),
+    current_user: Dict[str, Any] = Depends(_get_current_user_allowQuery),
 ):
     """整目录打包下载（#7151 zip 下载对齐；运行时打包不落盘）。"""
     from fastapi.responses import StreamingResponse

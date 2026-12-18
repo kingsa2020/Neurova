@@ -20,7 +20,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from neurova.api.deps import get_current_user
+from neurova.api.auth import get_current_user
 from neurova.core.logger import get_logger
 
 logger = get_logger(__name__)

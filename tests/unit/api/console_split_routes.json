@@ -172,7 +172,7 @@
     "annotation": "typing.Dict[str, typing.Any]",
     "default": {
      "dependency": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "use_cache": true
@@ -193,7 +193,7 @@
    "children": [
     {
      "call": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "name": "current_user",
@@ -201,7 +201,7 @@
      "children": [
       {
        "call": {
-        "name": "neurova.api.auth.BearerOrQuery",
+        "name": "fastapi.security.http.HTTPBearer",
         "closure": []
        },
        "name": "credentials",
@@ -260,7 +260,7 @@
     "annotation": "typing.Dict[str, typing.Any]",
     "default": {
      "dependency": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "use_cache": true
@@ -275,7 +275,7 @@
    "children": [
     {
      "call": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "name": "current_user",
@@ -283,7 +283,7 @@
      "children": [
       {
        "call": {
-        "name": "neurova.api.auth.BearerOrQuery",
+        "name": "fastapi.security.http.HTTPBearer",
         "closure": []
        },
        "name": "credentials",
@@ -325,7 +325,7 @@
     "annotation": "typing.Dict[str, typing.Any]",
     "default": {
      "dependency": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "use_cache": true
@@ -340,7 +340,7 @@
    "children": [
     {
      "call": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "name": "current_user",
@@ -348,7 +348,7 @@
      "children": [
       {
        "call": {
-        "name": "neurova.api.auth.BearerOrQuery",
+        "name": "fastapi.security.http.HTTPBearer",
         "closure": []
        },
        "name": "credentials",
@@ -390,7 +390,7 @@
     "annotation": "typing.Dict[str, typing.Any]",
     "default": {
      "dependency": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "use_cache": true
@@ -405,7 +405,7 @@
    "children": [
     {
      "call": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "name": "current_user",
@@ -413,7 +413,7 @@
      "children": [
       {
        "call": {
-        "name": "neurova.api.auth.BearerOrQuery",
+        "name": "fastapi.security.http.HTTPBearer",
         "closure": []
        },
        "name": "credentials",
@@ -455,7 +455,7 @@
     "annotation": "typing.Dict[str, typing.Any]",
     "default": {
      "dependency": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "use_cache": true
@@ -470,7 +470,7 @@
    "children": [
     {
      "call": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "name": "current_user",
@@ -478,7 +478,7 @@
      "children": [
       {
        "call": {
-        "name": "neurova.api.auth.BearerOrQuery",
+        "name": "fastapi.security.http.HTTPBearer",
         "closure": []
        },
        "name": "credentials",
@@ -532,7 +532,7 @@
     "annotation": "typing.Dict[str, typing.Any]",
     "default": {
      "dependency": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "use_cache": true
@@ -547,7 +547,7 @@
    "children": [
     {
      "call": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "name": "current_user",
@@ -555,7 +555,7 @@
      "children": [
       {
        "call": {
-        "name": "neurova.api.auth.BearerOrQuery",
+        "name": "fastapi.security.http.HTTPBearer",
         "closure": []
        },
        "name": "credentials",
@@ -609,7 +609,7 @@
     "annotation": "typing.Dict[str, typing.Any]",
     "default": {
      "dependency": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "use_cache": true
@@ -624,7 +624,7 @@
    "children": [
     {
      "call": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "name": "current_user",
@@ -632,7 +632,7 @@
      "children": [
       {
        "call": {
-        "name": "neurova.api.auth.BearerOrQuery",
+        "name": "fastapi.security.http.HTTPBearer",
         "closure": []
        },
        "name": "credentials",
@@ -680,7 +680,7 @@
     "annotation": "typing.Dict[str, typing.Any]",
     "default": {
      "dependency": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "use_cache": true
@@ -695,7 +695,7 @@
    "children": [
     {
      "call": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "name": "current_user",
@@ -703,7 +703,7 @@
      "children": [
       {
        "call": {
-        "name": "neurova.api.auth.BearerOrQuery",
+        "name": "fastapi.security.http.HTTPBearer",
         "closure": []
        },
        "name": "credentials",
@@ -765,7 +765,7 @@
     "annotation": "typing.Dict[str, typing.Any]",
     "default": {
      "dependency": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "use_cache": true
@@ -780,7 +780,7 @@
    "children": [
     {
      "call": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "name": "current_user",
@@ -788,7 +788,7 @@
      "children": [
       {
        "call": {
-        "name": "neurova.api.auth.BearerOrQuery",
+        "name": "fastapi.security.http.HTTPBearer",
         "closure": []
        },
        "name": "credentials",
@@ -842,7 +842,7 @@
     "annotation": "typing.Dict[str, typing.Any]",
     "default": {
      "dependency": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "use_cache": true
@@ -857,7 +857,7 @@
    "children": [
     {
      "call": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "name": "current_user",
@@ -865,7 +865,7 @@
      "children": [
       {
        "call": {
-        "name": "neurova.api.auth.BearerOrQuery",
+        "name": "fastapi.security.http.HTTPBearer",
         "closure": []
        },
        "name": "credentials",
@@ -913,7 +913,7 @@
     "annotation": "typing.Dict[str, typing.Any]",
     "default": {
      "dependency": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "use_cache": true
@@ -928,7 +928,7 @@
    "children": [
     {
      "call": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "name": "current_user",
@@ -936,7 +936,7 @@
      "children": [
       {
        "call": {
-        "name": "neurova.api.auth.BearerOrQuery",
+        "name": "fastapi.security.http.HTTPBearer",
         "closure": []
        },
        "name": "credentials",
@@ -984,7 +984,7 @@
     "annotation": "typing.Dict[str, typing.Any]",
     "default": {
      "dependency": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "use_cache": true
@@ -999,7 +999,7 @@
    "children": [
     {
      "call": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "name": "current_user",
@@ -1007,7 +1007,7 @@
      "children": [
       {
        "call": {
-        "name": "neurova.api.auth.BearerOrQuery",
+        "name": "fastapi.security.http.HTTPBearer",
         "closure": []
        },
        "name": "credentials",
@@ -1049,7 +1049,7 @@
     "annotation": "typing.Dict[str, typing.Any]",
     "default": {
      "dependency": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "use_cache": true
@@ -1064,7 +1064,7 @@
    "children": [
     {
      "call": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "name": "current_user",
@@ -1072,7 +1072,7 @@
      "children": [
       {
        "call": {
-        "name": "neurova.api.auth.BearerOrQuery",
+        "name": "fastapi.security.http.HTTPBearer",
         "closure": []
        },
        "name": "credentials",
@@ -1126,7 +1126,7 @@
     "annotation": "typing.Dict[str, typing.Any]",
     "default": {
      "dependency": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "use_cache": true
@@ -1141,7 +1141,7 @@
    "children": [
     {
      "call": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "name": "current_user",
@@ -1149,7 +1149,7 @@
      "children": [
       {
        "call": {
-        "name": "neurova.api.auth.BearerOrQuery",
+        "name": "fastapi.security.http.HTTPBearer",
         "closure": []
        },
        "name": "credentials",
@@ -1185,7 +1185,7 @@
     "annotation": "typing.Dict[str, typing.Any]",
     "default": {
      "dependency": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "use_cache": true
@@ -1200,7 +1200,7 @@
    "children": [
     {
      "call": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "name": "current_user",
@@ -1208,7 +1208,7 @@
      "children": [
       {
        "call": {
-        "name": "neurova.api.auth.BearerOrQuery",
+        "name": "fastapi.security.http.HTTPBearer",
         "closure": []
        },
        "name": "credentials",
@@ -1250,7 +1250,7 @@
     "annotation": "typing.Dict[str, typing.Any]",
     "default": {
      "dependency": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "use_cache": true
@@ -1265,7 +1265,7 @@
    "children": [
     {
      "call": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "name": "current_user",
@@ -1273,7 +1273,7 @@
      "children": [
       {
        "call": {
-        "name": "neurova.api.auth.BearerOrQuery",
+        "name": "fastapi.security.http.HTTPBearer",
         "closure": []
        },
        "name": "credentials",
@@ -1338,7 +1338,7 @@
     "annotation": "typing.Dict[str, typing.Any]",
     "default": {
      "dependency": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "use_cache": true
@@ -1353,7 +1353,7 @@
    "children": [
     {
      "call": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "name": "current_user",
@@ -1361,7 +1361,7 @@
      "children": [
       {
        "call": {
-        "name": "neurova.api.auth.BearerOrQuery",
+        "name": "fastapi.security.http.HTTPBearer",
         "closure": []
        },
        "name": "credentials",
@@ -1403,7 +1403,7 @@
     "annotation": "typing.Dict[str, typing.Any]",
     "default": {
      "dependency": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "use_cache": true
@@ -1418,7 +1418,7 @@
    "children": [
     {
      "call": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "name": "current_user",
@@ -1426,7 +1426,7 @@
      "children": [
       {
        "call": {
-        "name": "neurova.api.auth.BearerOrQuery",
+        "name": "fastapi.security.http.HTTPBearer",
         "closure": []
        },
        "name": "credentials",
@@ -1468,7 +1468,7 @@
     "annotation": "typing.Dict[str, typing.Any]",
     "default": {
      "dependency": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "use_cache": true
@@ -1483,7 +1483,7 @@
    "children": [
     {
      "call": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "name": "current_user",
@@ -1491,7 +1491,7 @@
      "children": [
       {
        "call": {
-        "name": "neurova.api.auth.BearerOrQuery",
+        "name": "fastapi.security.http.HTTPBearer",
         "closure": []
        },
        "name": "credentials",
@@ -1533,7 +1533,7 @@
     "annotation": "typing.Dict[str, typing.Any]",
     "default": {
      "dependency": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "use_cache": true
@@ -1548,7 +1548,7 @@
    "children": [
     {
      "call": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "name": "current_user",
@@ -1556,7 +1556,7 @@
      "children": [
       {
        "call": {
-        "name": "neurova.api.auth.BearerOrQuery",
+        "name": "fastapi.security.http.HTTPBearer",
         "closure": []
        },
        "name": "credentials",
@@ -1619,7 +1619,7 @@
     "annotation": "typing.Dict[str, typing.Any]",
     "default": {
      "dependency": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "use_cache": true
@@ -1634,7 +1634,7 @@
    "children": [
     {
      "call": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "name": "current_user",
@@ -1642,7 +1642,7 @@
      "children": [
       {
        "call": {
-        "name": "neurova.api.auth.BearerOrQuery",
+        "name": "fastapi.security.http.HTTPBearer",
         "closure": []
        },
        "name": "credentials",
@@ -1684,7 +1684,7 @@
     "annotation": "typing.Dict[str, typing.Any]",
     "default": {
      "dependency": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "use_cache": true
@@ -1699,7 +1699,7 @@
    "children": [
     {
      "call": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "name": "current_user",
@@ -1707,7 +1707,7 @@
      "children": [
       {
        "call": {
-        "name": "neurova.api.auth.BearerOrQuery",
+        "name": "fastapi.security.http.HTTPBearer",
         "closure": []
        },
        "name": "credentials",
@@ -1749,7 +1749,7 @@
     "annotation": "typing.Dict[str, typing.Any]",
     "default": {
      "dependency": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "use_cache": true
@@ -1764,7 +1764,7 @@
    "children": [
     {
      "call": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "name": "current_user",
@@ -1772,7 +1772,7 @@
      "children": [
       {
        "call": {
-        "name": "neurova.api.auth.BearerOrQuery",
+        "name": "fastapi.security.http.HTTPBearer",
         "closure": []
        },
        "name": "credentials",
@@ -1835,7 +1835,7 @@
     "annotation": "typing.Dict[str, typing.Any]",
     "default": {
      "dependency": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "use_cache": true
@@ -1850,7 +1850,7 @@
    "children": [
     {
      "call": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "name": "current_user",
@@ -1858,7 +1858,7 @@
      "children": [
       {
        "call": {
-        "name": "neurova.api.auth.BearerOrQuery",
+        "name": "fastapi.security.http.HTTPBearer",
         "closure": []
        },
        "name": "credentials",
@@ -1906,7 +1906,7 @@
     "annotation": "typing.Dict[str, typing.Any]",
     "default": {
      "dependency": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "use_cache": true
@@ -1921,7 +1921,7 @@
    "children": [
     {
      "call": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "name": "current_user",
@@ -1929,7 +1929,7 @@
      "children": [
       {
        "call": {
-        "name": "neurova.api.auth.BearerOrQuery",
+        "name": "fastapi.security.http.HTTPBearer",
         "closure": []
        },
        "name": "credentials",
@@ -2019,7 +2019,7 @@
     "annotation": "typing.Dict[str, typing.Any]",
     "default": {
      "dependency": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "use_cache": true
@@ -2034,7 +2034,7 @@
    "children": [
     {
      "call": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "name": "current_user",
@@ -2042,7 +2042,7 @@
      "children": [
       {
        "call": {
-        "name": "neurova.api.auth.BearerOrQuery",
+        "name": "fastapi.security.http.HTTPBearer",
         "closure": []
        },
        "name": "credentials",
@@ -2122,7 +2122,7 @@
     "annotation": "typing.Dict[str, typing.Any]",
     "default": {
      "dependency": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "use_cache": true
@@ -2137,7 +2137,7 @@
    "children": [
     {
      "call": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "name": "current_user",
@@ -2145,7 +2145,7 @@
      "children": [
       {
        "call": {
-        "name": "neurova.api.auth.BearerOrQuery",
+        "name": "fastapi.security.http.HTTPBearer",
         "closure": []
        },
        "name": "credentials",
@@ -2212,7 +2212,7 @@
     "annotation": "typing.Dict[str, typing.Any]",
     "default": {
      "dependency": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "use_cache": true
@@ -2227,7 +2227,7 @@
    "children": [
     {
      "call": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "name": "current_user",
@@ -2235,7 +2235,7 @@
      "children": [
       {
        "call": {
-        "name": "neurova.api.auth.BearerOrQuery",
+        "name": "fastapi.security.http.HTTPBearer",
         "closure": []
        },
        "name": "credentials",
@@ -2271,7 +2271,7 @@
     "annotation": "typing.Dict[str, typing.Any]",
     "default": {
      "dependency": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "use_cache": true
@@ -2298,7 +2298,7 @@
    "children": [
     {
      "call": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "name": "current_user",
@@ -2306,7 +2306,7 @@
      "children": [
       {
        "call": {
-        "name": "neurova.api.auth.BearerOrQuery",
+        "name": "fastapi.security.http.HTTPBearer",
         "closure": []
        },
        "name": "credentials",
@@ -2348,7 +2348,7 @@
     "annotation": "typing.Dict[str, typing.Any]",
     "default": {
      "dependency": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "use_cache": true
@@ -2363,7 +2363,7 @@
    "children": [
     {
      "call": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "name": "current_user",
@@ -2371,7 +2371,7 @@
      "children": [
       {
        "call": {
-        "name": "neurova.api.auth.BearerOrQuery",
+        "name": "fastapi.security.http.HTTPBearer",
         "closure": []
        },
        "name": "credentials",
@@ -2407,7 +2407,7 @@
     "annotation": "typing.Dict[str, typing.Any]",
     "default": {
      "dependency": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "use_cache": true
@@ -2422,7 +2422,7 @@
    "children": [
     {
      "call": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "name": "current_user",
@@ -2430,7 +2430,7 @@
      "children": [
       {
        "call": {
-        "name": "neurova.api.auth.BearerOrQuery",
+        "name": "fastapi.security.http.HTTPBearer",
         "closure": []
        },
        "name": "credentials",
@@ -2525,7 +2525,7 @@
     "annotation": "typing.Dict[str, typing.Any]",
     "default": {
      "dependency": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "use_cache": true
@@ -2540,7 +2540,7 @@
    "children": [
     {
      "call": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "name": "current_user",
@@ -2548,7 +2548,7 @@
      "children": [
       {
        "call": {
-        "name": "neurova.api.auth.BearerOrQuery",
+        "name": "fastapi.security.http.HTTPBearer",
         "closure": []
        },
        "name": "credentials",
@@ -2870,7 +2870,7 @@
     "annotation": "typing.Dict[str, typing.Any]",
     "default": {
      "dependency": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "use_cache": true
@@ -2885,7 +2885,7 @@
    "children": [
     {
      "call": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "name": "current_user",
@@ -2893,7 +2893,7 @@
      "children": [
       {
        "call": {
-        "name": "neurova.api.auth.BearerOrQuery",
+        "name": "fastapi.security.http.HTTPBearer",
         "closure": []
        },
        "name": "credentials",
@@ -3008,7 +3008,7 @@
     "annotation": "typing.Dict[str, typing.Any]",
     "default": {
      "dependency": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "use_cache": true
@@ -3023,7 +3023,7 @@
    "children": [
     {
      "call": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "name": "current_user",
@@ -3031,7 +3031,7 @@
      "children": [
       {
        "call": {
-        "name": "neurova.api.auth.BearerOrQuery",
+        "name": "fastapi.security.http.HTTPBearer",
         "closure": []
        },
        "name": "credentials",

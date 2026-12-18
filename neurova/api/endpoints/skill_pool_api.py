@@ -34,7 +34,8 @@ from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, 
 from pydantic import BaseModel, Field
 
 from neurova.api.agent_access import can_access_agent, resolve_agent_owner
-from neurova.api.deps import get_current_user, require_admin
+from neurova.api.auth import get_current_user
+from neurova.api.deps import require_admin
 from neurova.skills.library_service import POOL_AGENT, POOL_PUBLIC, POOL_USER
 from neurova.skills.skill_service import SkillService
 from neurova.api.endpoints.marketplace import (
