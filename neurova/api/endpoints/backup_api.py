@@ -9,6 +9,7 @@
 - restore 的 apply_fn 把 files 写回原前缀目录，带 Zip Slip 防护。
 - FOREIGN（他实例签名/篡改）restore 无条件拒绝；LEGACY 需显式 trust。
 """
+import asyncio
 import json
 import os
 import threading
@@ -41,6 +42,19 @@ def _defaultBackupSources() -> Dict[str, str]:
     }
 
 
+def _resolveBackupSources() -> Dict[str, str]:
+    """当前备份源清单（单源、调用时现算，F-40）。
+
+    - `NEUROVA_BACKUP_SOURCES` 显式覆盖优先（运维自定义目录映射）；
+    - 否则按 v2 布局现算 `discover_agent_ids()`——不再在 orchestrator 单例
+      创建时固化，新建/删除 Agent 在下一次备份/恢复即生效。
+    """
+    override = os.environ.get("NEUROVA_BACKUP_SOURCES")
+    if override:
+        return json.loads(override)
+    return _defaultBackupSources()
+
+
 def get_backup_orchestrator():
     """惰性单例（DCL，对齐仓库 singleton 收敛规约）。"""
     global _orchestrator
@@ -50,19 +64,12 @@ def get_backup_orchestrator():
                 from neurova.backup.orchestrator import BackupOrchestrator
                 from neurova.backup.trust import SigningKey
 
-                override = os.environ.get("NEUROVA_BACKUP_SOURCES")
-                sources = (
-                    json.loads(override)
-                    if override
-                    else _defaultBackupSources()
-                )
                 _orchestrator = BackupOrchestrator(
                     key=SigningKey(
                         os.environ.get("NEUROVA_BACKUP_KEY_PATH") or dataPath("backup_signing.key")
                     ),
                     work_dir=os.environ.get("NEUROVA_BACKUP_WORK_DIR") or dataPath("backups"),
                 )
-                _orchestrator.default_sources = sources  # type: ignore[attr-defined]
     return _orchestrator
 
 
@@ -79,10 +86,14 @@ class RestoreRequest(BaseModel):
 
 
 def _safe_write_back(payload: Dict[str, Any]) -> Dict[str, int]:
-    """apply_fn：按 `<前缀>/<相对路径>` 写回原目录。Zip Slip 防护。"""
+    """apply_fn：按 `<前缀>/<相对路径>` 写回原目录。Zip Slip 防护。
+
+    前缀表与创建面同源：调用时经 `_resolveBackupSources()` 现算（F-40），
+    单例创建后新建的 Agent 恢复时也能命中前缀而非被跳过。
+    """
     written = 0
     skipped = 0
-    sources: Dict[str, str] = getattr(get_backup_orchestrator(), "default_sources", {})
+    sources: Dict[str, str] = _resolveBackupSources()
     prefixes = sorted(sources, key=len, reverse=True)
     for name, content in payload.get("files", {}).items():
         base = ""
@@ -110,8 +121,8 @@ def _safe_write_back(payload: Dict[str, Any]) -> Dict[str, int]:
 @router.post("/create")
 async def create_backup(admin: dict = Depends(require_admin())):
     orch = get_backup_orchestrator()
-    sources = {k: Path(v) for k, v in orch.default_sources.items()}
-    out = orch.create_backup(sources)
+    sources = {k: Path(v) for k, v in _resolveBackupSources().items()}
+    out = await asyncio.to_thread(orch.create_backup, sources)
     return {
         "success": True,
         "data": {"zip_path": str(out), "created_by": admin.get("username")},
@@ -135,7 +146,9 @@ async def restore_backup(body: RestoreRequest):
 
     orch = get_backup_orchestrator()
     try:
-        payload = orch.restore_backup(body.zip_path, _safe_write_back, trust=body.trust)
+        payload = await asyncio.to_thread(
+            orch.restore_backup, body.zip_path, _safe_write_back, trust=body.trust
+        )
     except TrustRequiredError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     except Exception as exc:

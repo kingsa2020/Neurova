@@ -141,9 +141,126 @@ def test_default_sources_follow_injected_workspace_root(tmp_path, monkeypatch):
 
     backup_api._reset_backup_orchestrator()
     try:
-        sources = backup_api.get_backup_orchestrator().default_sources
+        # F-40：源清单改由 _resolveBackupSources() 现算（不再挂在 orchestrator 单例上）
+        sources = backup_api._resolveBackupSources()
     finally:
         backup_api._reset_backup_orchestrator()
 
     assert Path(sources["agents/kai"]) == agent_root
     assert Path(sources["agents/kai"]).is_absolute()
+
+
+# ---------------------------------------------------------------------------
+# F-40：备份源按每次请求现算（不随 orchestrator 单例固化）+ 备份/恢复不阻塞事件循环
+# ---------------------------------------------------------------------------
+
+
+def _agentDir(root: Path, agent_id: str, payload: str = "x") -> Path:
+    d = root / agent_id
+    d.mkdir(parents=True)
+    (d / "agent_config.json").write_text("{}", encoding="utf-8")
+    (d / "note.txt").write_text(payload, encoding="utf-8")
+    return d
+
+
+def _backupClient(monkeypatch, tmp_path: Path):
+    from neurova.api.endpoints import backup_api
+
+    monkeypatch.delenv("NEUROVA_BACKUP_SOURCES", raising=False)
+    monkeypatch.setenv("NEUROVA_AGENT_WORKSPACES_DIR", str(tmp_path / "wsRoot"))
+    monkeypatch.setenv("NEUROVA_BACKUP_KEY_PATH", str(tmp_path / "key.bin"))
+    monkeypatch.setenv("NEUROVA_BACKUP_WORK_DIR", str(tmp_path / "backups"))
+    backup_api._reset_backup_orchestrator()
+    app = FastAPI()
+    app.include_router(backup_api.router, prefix="/v1/backups")
+    overrideIdentity(app, {"username": "admin", "role": "admin"})
+    return TestClient(app)
+
+
+def test_newAgentIsIncludedAfterOrchestratorCreated(tmp_path, monkeypatch):
+    """单例先于新 Agent 建立，后续 create_backup 仍要纳入新 Agent（旧实现固化 sources）。"""
+    from neurova.api.endpoints import backup_api
+
+    wsRoot = tmp_path / "wsRoot"
+    _agentDir(wsRoot, "alpha", "a")
+    client = _backupClient(monkeypatch, tmp_path)
+    try:
+        # 旧实现：此刻单例创建时 snapshot 源清单（只有 alpha）
+        backup_api.get_backup_orchestrator()
+        _agentDir(wsRoot, "beta", "b")
+
+        resp = client.post("/v1/backups/create")
+        assert resp.status_code == 200, resp.text
+        zip_path = Path(resp.json()["data"]["zip_path"])
+        with zipfile.ZipFile(zip_path) as zf:
+            names = zf.namelist()
+        assert "agents/alpha/note.txt" in names
+        assert "agents/beta/note.txt" in names, "新建 Agent 未被纳入备份（备份源仍固化在单例创建时）"
+    finally:
+        backup_api._reset_backup_orchestrator()
+
+
+def test_restoreWritesBackToAgentCreatedAfterOrchestrator(tmp_path, monkeypatch):
+    """restore 回写前缀表也要现算：单例建立后新建的 Agent 目录仍能写回。"""
+    from neurova.api.endpoints import backup_api
+
+    wsRoot = tmp_path / "wsRoot"
+    _agentDir(wsRoot, "alpha", "a")
+    client = _backupClient(monkeypatch, tmp_path)
+    try:
+        orch = backup_api.get_backup_orchestrator()
+        beta = _agentDir(wsRoot, "beta", "b-data")
+        zip_path = orch.create_backup({"agents/beta": beta})
+        (beta / "note.txt").unlink()
+
+        resp = client.post("/v1/backups/restore", json={"zip_path": str(zip_path)})
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["data"]["write_back"]["written"] == 2, "新建 Agent 恢复被当作未知前缀跳过"
+        assert (beta / "note.txt").read_text(encoding="utf-8") == "b-data"
+    finally:
+        backup_api._reset_backup_orchestrator()
+
+
+def test_createBackupOffloadsWorkFromEventLoop(monkeypatch):
+    """create_backup 打包必须走线程池（asyncio.to_thread），不在事件循环线程阻塞。"""
+    import asyncio
+    import threading
+
+    from neurova.api.endpoints import backup_api
+
+    monkeypatch.setenv("NEUROVA_BACKUP_SOURCES", "{}")
+    seen = {}
+    loop_thread = threading.get_ident()
+
+    def slowCreate(sources):
+        seen["thread"] = threading.get_ident()
+        return Path("fake-backup.zip")
+
+    fakeOrch = type("_Orch", (), {"create_backup": staticmethod(slowCreate), "default_sources": {}})()
+    monkeypatch.setattr(backup_api, "get_backup_orchestrator", lambda: fakeOrch)
+
+    result = asyncio.run(backup_api.create_backup(admin={"username": "admin"}))
+    assert result["success"] is True
+    assert seen.get("thread") != loop_thread, "create_backup 仍在事件循环线程同步阻塞"
+
+
+def test_restoreBackupOffloadsWorkFromEventLoop(monkeypatch):
+    """restore 解包 + 写回同样走线程池，不在事件循环线程阻塞。"""
+    import asyncio
+    import threading
+
+    from neurova.api.endpoints import backup_api
+
+    seen = {}
+    loop_thread = threading.get_ident()
+
+    def slowRestore(zip_path, apply_fn, trust=False):
+        seen["thread"] = threading.get_ident()
+        return {"mode": "trusted", "files": {}}
+
+    fakeOrch = type("_Orch", (), {"restore_backup": staticmethod(slowRestore)})()
+    monkeypatch.setattr(backup_api, "get_backup_orchestrator", lambda: fakeOrch)
+
+    result = asyncio.run(backup_api.restore_backup(backup_api.RestoreRequest(zip_path="x.zip")))
+    assert result["success"] is True
+    assert seen.get("thread") != loop_thread, "restore_backup 仍在事件循环线程同步阻塞"
