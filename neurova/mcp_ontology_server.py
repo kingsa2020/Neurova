@@ -652,11 +652,12 @@ async def ontology_decision_precedents(
 async def ontology_simulate(
     ctx: Context,
     scope_json: str = "{}",
-    hypotheses_json: str = "[]",
+    hypotheses_json: str = "{}",
 ) -> dict:
     """克隆世界推演（W5，只读生产）：生产库 backup 副本→假设经同一咽喉注入副本
     →规则/函数推演→diff 报告。生产唯一写＝台账追加一行（先演后决互链）。
-    scope 超行上限显式拒（不静默截断）。"""
+    scope 超行上限显式拒（不静默截断）。`scope_json`/`hypotheses_json` 均须为
+    JSON 对象（hypotheses 形状如 {"facts": [...]}，默认 `{}` 可直接调用）。"""
     import json as _json
 
     from neurova.knowledge.ontology.simulation import ScopeTooLargeError, runSimulation
@@ -664,7 +665,7 @@ async def ontology_simulate(
     user = _currentUserFromContext(ctx)
     try:
         scope = _json.loads(scope_json or "{}")
-        hypotheses = _json.loads(hypotheses_json or "[]")
+        hypotheses = _json.loads(hypotheses_json or "{}")
         if not isinstance(scope, dict) or not isinstance(hypotheses, dict):
             raise ValueError("scope_json/hypotheses_json 须是 JSON 对象")
     except ValueError as exc:
@@ -694,13 +695,14 @@ async def ontology_act(
     action_id: str,
     params_json: str = "{}",
     agent_id: str = "",
-    simulation_id: str = "",
 ) -> dict:
     """动作语义门面（W4，D5 已裁）：①precondition 求值（不满足显式拒，
     **不触工具**）→ ②ToolExecutor.execute 单管道（治理预检/审批/审计/mcp_grants
     全继承，本门面零复制判定）→ ③成功后 state_change 经 admission（W3 迁移约束
-    自动继承）→ ④回执含 impact 声明＋状态读数＋fact_id/溯源。simulation_id 为
-    先演后决互链（W5 落格后接台账，缺省 off）。"""
+    自动继承）→ ④回执含 impact 声明＋状态读数＋fact_id/溯源。
+    先演后决审计互链走 `ontology_decision_record` 的 metadata（simulation_id/
+    action_id，已落 ontology_decisions）；本门面不再接受只回显不落账的
+    simulation_id 参数（F-50）。"""
     import json as _json
 
     from neurova.knowledge.ontology.action_registry import ActionRegistry
@@ -733,8 +735,6 @@ async def ontology_act(
             action, params, resolved["executor"], _store(),
             agentId=agentId, tenantId=tenant,
             machineRegistry=None)
-        if simulation_id:
-            receipt["simulation_id"] = simulation_id
         return receipt
     except ActionPreconditionError as exc:
         return {"rejected": True, "detail": str(exc),
