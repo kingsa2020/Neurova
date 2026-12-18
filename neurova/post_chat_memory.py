@@ -149,6 +149,7 @@ class PostChatMemoryMixin:
             # P-7: 初始化变量,避免仅 conversation_buffer 时 NameError
             user_memory_id = None
             agent_memory_id = None
+            linked_attachments = 0
 
             # 使用对话缓冲区
             if conversation_buffer:
@@ -189,13 +190,22 @@ class PostChatMemoryMixin:
                 # 保存情感信息到记忆
                 self._save_emotion_to_memory(memory_manager, user_input, user_memory_id)
 
+                # 本轮附件 ↔ 当轮落库记忆（users.db `memory_media_links` 单源关系）
+                linked_attachments = self._linkTurnAttachments(
+                    memory_manager, metadata, user_memory_id, agent_memory_id
+                )
+
             self._step_results.append(
                 StepResult(
                     step_name=step_name,
                     status=StepStatus.EXECUTED,
                     message="Memory saved successfully",
                     duration_ms=(time.time() - start_time) * 1000,
-                    data={"user_memory_id": user_memory_id, "agent_memory_id": agent_memory_id},
+                    data={
+                        "user_memory_id": user_memory_id,
+                        "agent_memory_id": agent_memory_id,
+                        "attachment_links": linked_attachments,
+                    },
                 )
             )
         except Exception as e:
@@ -233,6 +243,13 @@ class PostChatMemoryMixin:
                 logger.debug("情感已保存到记忆 %s: %s", memory_id, emotion_state.primary_emotion.value)
         except Exception as e:
             logger.debug("情感保存失败: %s", e)
+
+    @staticmethod
+    def _linkTurnAttachments(memory_manager, metadata, *memory_ids) -> int:
+        """本轮附件 ↔ 当轮记忆（逻辑单源在 `core.memory_media_links.linkTurnAttachments`）。"""
+        from neurova.core.memory_media_links import linkTurnAttachments
+
+        return linkTurnAttachments(memory_manager, metadata, memory_ids)
 
     async def _step_conflict_detection(self, user_input: str, reply: str):
         """Step 9.9: 记忆冲突**纯观测**——只记录，不阻断、不回滚（工单 012 裁决）。

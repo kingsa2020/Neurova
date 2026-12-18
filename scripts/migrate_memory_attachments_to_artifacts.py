@@ -238,6 +238,7 @@ def migrateMemoryAttachments(
                 user_id=owner,
                 shared=shared,
                 db_path=str(targetPath),
+                memory_ids=memoryIds,
             )
             if existing is not None and not info.get("source"):
                 info["source"] = str(existing["source"] or "")

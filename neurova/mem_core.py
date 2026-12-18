@@ -1106,19 +1106,24 @@ class MemCore:
             # 1. 写入 memory_manager（确保 API 端点可查询）
             if self.memory_manager:
                 base_meta = metadata or {}
-                self.memory_manager.remember(
+                user_memory_id = self.memory_manager.remember(
                     content=f"用户: {user_input}",
                     memory_type="episodic",
                     category="conversation",
                     metadata={**base_meta, "sender_type": "user"},
                     origin="owner",
                 )
-                self.memory_manager.remember(
+                agent_memory_id = self.memory_manager.remember(
                     content=f"助手: {agent_response}",
                     memory_type="episodic",
                     category="conversation",
                     metadata={**base_meta, "sender_type": "agent"},
                     origin="agent",
+                )
+                from neurova.core.memory_media_links import linkTurnAttachments
+
+                linkTurnAttachments(
+                    self.memory_manager, base_meta, [user_memory_id, agent_memory_id]
                 )
 
             # 2. 写入对话缓冲区（快速上下文检索）

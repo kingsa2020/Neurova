@@ -174,6 +174,8 @@ class ArtifactInfo(BaseModel):
     agent_id: str = ""
     user_id: str = ""
     created_at: float = 0
+    # 记忆回指（单源：users.db memory_media_links）
+    memory_ids: List[str] = []
 
 
 def _artifact_kind(name: str) -> str:
@@ -221,8 +223,41 @@ def artifactIdForPath(path: str) -> str:
     ).hexdigest()[:16]
 
 
+def _linkMemoryIds(
+    artifactId: str,
+    memoryIds: Optional[Any],
+    *,
+    agent_id: str = "",
+    user_id: str = "",
+    db_path: Optional[str] = None,
+) -> int:
+    """产物 ↔ 记忆关系写入（单源：core.memory_media_links）；幂等、失败留告警。"""
+    if not memoryIds:
+        return 0
+    try:
+        from neurova.core.memory_media_links import linkMemoryAsset
+
+        linked = 0
+        for memoryId in memoryIds:
+            mid = str(memoryId or "").strip()
+            if mid and linkMemoryAsset(
+                mid,
+                "artifact",
+                artifactId,
+                agent_id=str(agent_id or ""),
+                user_id=str(user_id or ""),
+                db_path=db_path,
+            ):
+                linked += 1
+        return linked
+    except Exception as e:  # noqa: BLE001 - 关系旁路失败不阻断产物注册
+        logger.warning("产物记忆关系写入失败 artifact=%s: %s", artifactId, e)
+        return 0
+
+
 def register_artifact(path: str, agent_id: str = "", user_id: str = "",
-                     shared: bool = False, db_path: Optional[str] = None) -> Dict[str, Any]:
+                     shared: bool = False, db_path: Optional[str] = None,
+                     memory_ids: Optional[Any] = None) -> Dict[str, Any]:
     """把一个磁盘文件注册为 artifact（幂等：同路径同 id）。
 
     路径不在白名单根内 / 文件不存在 → ValueError（调用方按需吞掉，
@@ -248,6 +283,14 @@ def register_artifact(path: str, agent_id: str = "", user_id: str = "",
                 existing["user_id"] = user_id
                 existing["shared"] = bool(shared)
             persist_artifact(existing, db_path=db_path)
+        if memory_ids:
+            _linkMemoryIds(
+                artifact_id,
+                memory_ids,
+                agent_id=str(existing.get("agent_id") or agent_id),
+                user_id=str(existing.get("user_id") or user_id),
+                db_path=db_path,
+            )
         return existing
 
     try:
@@ -273,6 +316,14 @@ def register_artifact(path: str, agent_id: str = "", user_id: str = "",
     with _artifacts_store_lock:
         _artifacts_store[artifact_id] = info
     persist_artifact(info, db_path=db_path)
+    if memory_ids:
+        _linkMemoryIds(
+            artifact_id,
+            memory_ids,
+            agent_id=agent_id,
+            user_id=user_id,
+            db_path=db_path,
+        )
     return info
 
 
@@ -295,7 +346,14 @@ def _get_owned_artifact(artifact_id: str, current_user: Dict[str, Any]) -> Dict[
 @router.get("/{artifact_id}", response_model=ArtifactInfo)
 async def get_artifact_meta(artifact_id: str, current_user: Dict[str, Any] = Depends(get_current_user)):
     info = _get_owned_artifact(artifact_id, current_user)
-    return ArtifactInfo(**{k: v for k, v in info.items() if k in ArtifactInfo.model_fields})
+    projection = {k: v for k, v in info.items() if k in ArtifactInfo.model_fields}
+    try:
+        from neurova.core.memory_media_links import listMemoryIdsForAsset
+
+        projection["memory_ids"] = listMemoryIdsForAsset("artifact", artifact_id)
+    except Exception:  # noqa: BLE001 - 关系投影失败降级空表
+        projection["memory_ids"] = []
+    return ArtifactInfo(**projection)
 
 
 @router.get("/{artifact_id}/content")

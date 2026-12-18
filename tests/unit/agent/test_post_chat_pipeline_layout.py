@@ -179,7 +179,10 @@ def testTask5MechanicalMigrationKeepsAst():
         "_round_identity": "27b8bbe22ce3b178f3961ca6a3cb4da939bde2083e4630e49455c41d5712d6ca",
         "_capture_round_document": "e4113f6ec64636f06862d1660a2cbbbb2f8bff0b9d714f87c8cc4da13a9b5b9c",
         "_collect_round_artifacts": "095935cfd59e6d975365ac32a4ae0037b9ab2f3fa9e34cd745af041d4c59c761",
-        "_step_save_memory": "aaa53f3a86806c88549565f2409cf72dae8aae9a7af15a358828077702618824",
+        # 2026-12-19 更新：媒体资产↔记忆回指——_step_save_memory 在两条记忆落库后
+        # 追加 _linkTurnAttachments（把本轮 attachments.file_id 写入 users.db
+        # memory_media_links）并把 attachment_links 计数投影进步骤 data；落库契约不变。
+        "_step_save_memory": "a77ebf0181c3e0e331d20525979dbd9d819c33a687a688fb3c99409acc070c95",
         "_save_emotion_to_memory": "e6230eae1b40814a3b737f9419325a8986423b215db61677ea9828d464279a6f",
         "_step_conflict_detection": "0ad6e382e8df60ac1a11d6bd5fa155c290158008714f0a4bf4ef1c8d3b7b42af",
         "_step_version_snapshot": "2c106875db7f07077b9dc67d6387c2932f7f78001f29b4273e2c16278b2c4f2c",

@@ -150,6 +150,21 @@ def _origin_to_str(origin) -> str:
     return value if isinstance(value, str) and value in ("owner", "agent", "untrusted", "system") else "agent"
 
 
+def _memoryMediaRefs(memory_id: Any, agent_id: Any) -> List[Dict[str, str]]:
+    """记忆 ↔ 媒体资产引用投影（单源：core.memory_media_links）；失败降级为空表。
+
+    返回 `[{"kind": "file"|"media"|"artifact", "asset_id": ...}]`；资产字节仍由
+    `/files/{id}`、`/media/{id}`、`/artifacts/{id}/content` 按既有归属门取。
+    """
+    try:
+        from neurova.core.memory_media_links import listMemoryAssetRefs
+
+        return listMemoryAssetRefs(str(memory_id or ""), agent_id=str(agent_id or ""))
+    except Exception:  # noqa: BLE001 - 关系投影失败不拖垮记忆读面
+        logger.debug("记忆媒体关系投影失败 memory=%s", memory_id, exc_info=True)
+        return []
+
+
 def memory_to_dict(memory, *, owned: bool) -> dict:
     """将 Memory 对象或 recall() 返回的 to_dict() 字典转换为 API 响应字典
 
@@ -185,6 +200,7 @@ def memory_to_dict(memory, *, owned: bool) -> dict:
                 # tags（metadata.tags 提升为顶层）；此前页面重要性列恒 0%。
                 "importance": round(importance / 100.0, 4),
                 "tags": [str(t) for t in (metadata.get("tags") or [])],
+                "media": _memoryMediaRefs(memory.get("id", ""), memory.get("agent_id", "")),
                 "lifecycle_stage": str(memory.get("lifecycle_stage", "")),
                 # P1-9 来源信任级透传（缺失回退 agent，等价旧行为）
                 "origin": _origin_to_str(memory.get("origin")),
@@ -227,6 +243,9 @@ def memory_to_dict(memory, *, owned: bool) -> dict:
             "tags": [
                 str(t) for t in ((getattr(memory, "metadata", None) or {}).get("tags") or [])
             ],
+            "media": _memoryMediaRefs(
+                getattr(memory, "id", ""), getattr(memory, "agent_id", "")
+            ),
             "lifecycle_stage": str(getattr(memory, "lifecycle_stage", "")),
             "origin": _origin_to_str(getattr(memory, "origin", None)),
             "is_important": bool(getattr(memory, "is_important", False)),

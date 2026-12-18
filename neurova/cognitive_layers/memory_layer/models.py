@@ -203,30 +203,6 @@ class Skill:
 
 
 @dataclass
-class Attachment:
-    """附件"""
-
-    id: str = ""
-    filename: str = ""
-    content_type: str = ""
-    size: int = 0
-    path: str = ""
-    memory_id: Optional[str] = None
-    created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
-
-    def to_dict(self) -> Dict[str, Any]:
-        return {
-            "id": self.id,
-            "filename": self.filename,
-            "content_type": self.content_type,
-            "size": self.size,
-            "path": self.path,
-            "memory_id": self.memory_id,
-            "created_at": self.created_at.isoformat(),
-        }
-
-
-@dataclass
 class MemoryRelation:
     """记忆关联"""
 

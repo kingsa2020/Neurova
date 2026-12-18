@@ -73,6 +73,8 @@ class FileInfo(BaseModel):
     path: str = ""
     created_at: float = 0
     updated_at: float = 0
+    # 记忆回指（单源：users.db memory_media_links；老数据为空表）
+    memory_ids: List[str] = []
 
 
 class FileUpdateRequest(BaseModel):
@@ -211,6 +213,22 @@ def _get_owned_file(file_id: str, current_user: Dict[str, Any]) -> Dict[str, Any
     if not info or info.get("user_id") != current_user["user_id"]:
         raise HTTPException(status_code=404, detail="File not found")
     return info
+
+
+def _withMemoryLinks(info: Dict[str, Any], mapping: Optional[Dict[str, List[str]]] = None) -> Dict[str, Any]:
+    """给文件条目补 `memory_ids` 回指（单源：core.memory_media_links）。"""
+    out = dict(info)
+    fileId = str(info.get("file_id") or "")
+    if mapping is not None:
+        out["memory_ids"] = list(mapping.get(fileId) or [])
+    else:
+        try:
+            from neurova.core.memory_media_links import listMemoryIdsForAsset
+
+            out["memory_ids"] = listMemoryIdsForAsset("file", fileId)
+        except Exception:  # noqa: BLE001 - 读面增强失败降级空表
+            out["memory_ids"] = []
+    return out
 
 
 def _determine_file_type(filename: str) -> str:
@@ -480,7 +498,15 @@ async def list_files(
     files = [f for f in _files_store.values() if f.get("user_id") == user_id]
     if file_type:
         files = [f for f in files if f.get("file_type") == file_type]
-    return [FileInfo(**f) for f in files]
+    try:
+        from neurova.core.memory_media_links import listMemoryIdsByAssets
+
+        mapping = listMemoryIdsByAssets(
+            "file", [str(f.get("file_id") or "") for f in files]
+        )
+    except Exception:  # noqa: BLE001
+        mapping = {}
+    return [FileInfo(**_withMemoryLinks(f, mapping)) for f in files]
 
 
 @router.get("/storage/info", response_model=StorageInfo)
@@ -507,7 +533,7 @@ async def get_file_info(
 ):
     """获取文件信息"""
     info = _get_owned_file(file_id, current_user)
-    return FileInfo(**info)
+    return FileInfo(**_withMemoryLinks(info))
 
 
 @router.get("/{file_id}/preview")
@@ -578,7 +604,7 @@ async def update_file(
         info["status"] = body.status
     info["updated_at"] = time.time()
     persist_file(file_id, info)
-    return FileInfo(**info)
+    return FileInfo(**_withMemoryLinks(info))
 
 
 @router.delete("/{file_id}")
@@ -598,6 +624,12 @@ async def delete_file(
     with _files_store_lock:
         _files_store.pop(file_id, None)
     delete_file_record(file_id)
+    try:
+        from neurova.core.memory_media_links import unlinkAsset
+
+        unlinkAsset("file", file_id)
+    except Exception as e:  # noqa: BLE001 - 关系清理失败留告警（文件已删除）
+        logger.warning("文件记忆关系清理失败 file=%s: %s", file_id, e)
     return {"code": 0, "message": "File deleted"}
 
 

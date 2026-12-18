@@ -3,7 +3,7 @@ Neurova Memory Models - 全面单元测试（按当前真实模型重写）
 
 覆盖:
 1. 枚举: MemoryType, MemoryCategory, LifecycleStage, MemoryPerspective, EmotionType
-2. 数据类: UserProfile, Skill, Attachment, Memory, MemoryRelation, MetaTrace
+2. 数据类: UserProfile, Skill, Memory, MemoryRelation, MetaTrace
 """
 
 import pytest
@@ -17,7 +17,6 @@ from neurova.cognitive_layers.memory_layer.models import (
     EmotionType,
     UserProfile,
     Skill,
-    Attachment,
     Memory,
     MemoryRelation,
     MetaTrace,
@@ -123,17 +122,6 @@ class TestSkill:
         d = s.to_dict()
         assert d["skill_id"] == "sk1"
         assert d["name"] == "搜索"
-
-
-class TestAttachment:
-    def test_defaults(self):
-        a = Attachment(id="att1", filename="a.png", content_type="image/png", size=10, path="/tmp/a.png")
-        assert a.memory_id is None or a.memory_id == ""
-        assert a.filename == "a.png"
-
-    def test_link_memory(self):
-        a = Attachment(id="att1", filename="a.png", content_type="image/png", size=10, path="/p", memory_id="mem_1")
-        assert a.memory_id == "mem_1"
 
 
 class TestMemory:

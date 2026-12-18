@@ -690,6 +690,13 @@ class MemoryLifecycleMixin:
                 conduction = getattr(self, "_emotion_conduction", None)
                 if conduction is not None:
                     conduction.remove_memory(memory_id)
+                # 记忆 ↔ 媒体资产关系随硬删清理（软删保留引用，召回排除即可）
+                try:
+                    from neurova.core.memory_media_links import unlinkMemory
+
+                    unlinkMemory(memory_id, agent_id=mem.agent_id)
+                except Exception as e:  # noqa: BLE001 - 关系清理失败留告警，不阻断删除
+                    logger.warning("记忆媒体关系清理失败 memory=%s: %s", memory_id, e)
             self._stats["total_memories"] = len(self._memories)
         # 事件投递在锁外执行，避免持锁调用 handler 导致递归死锁
         self._publishMemoryEvent(

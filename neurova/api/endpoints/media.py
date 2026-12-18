@@ -238,6 +238,12 @@ def _remove_media_entry(media_id: str) -> Optional[Dict[str, Any]]:
     with _INDEX_LOCK:
         del _media_store[media_id]
         _save_index()
+    try:
+        from neurova.core.memory_media_links import unlinkAsset
+
+        unlinkAsset("media", media_id)
+    except Exception as e:  # noqa: BLE001 - 关系清理失败留告警（资产已删除）
+        logger.warning("媒体记忆关系清理失败 media=%s: %s", media_id, e)
     return media
 
 
@@ -264,6 +270,46 @@ def _liveMedia(media_id: str) -> Optional[Dict[str, Any]]:
 def _activeMedia() -> List[Dict[str, Any]]:
     """活条目全集——`/list`、`/stats`、`/memory` 三个列表面从这里取，不再各自 `values()`。"""
     return [m for m in _media_store.values() if not _isTrashed(m)]
+
+
+def _withMemoryLinks(media: Dict[str, Any], mapping: Optional[Dict[str, List[str]]] = None) -> Dict[str, Any]:
+    """给媒体条目补记忆回指（单源：users.db `memory_media_links`）。
+
+    `memory_ids` 为完整反向引用；`memory_id` 保留单值兼容字段（首条 + 旧索引
+    存量行 `memory_id` 只读兼容——旧值仍可读，但新写入不再落到 media_index）。
+    """
+    mediaId = str(media.get("media_id") or "")
+    if mapping is not None:
+        linked = list(mapping.get(mediaId) or [])
+    else:
+        try:
+            from neurova.core.memory_media_links import listMemoryIdsForAsset
+
+            linked = listMemoryIdsForAsset("media", mediaId)
+        except Exception:  # noqa: BLE001 - 读面关系增强失败降级空表
+            linked = []
+    memoryIds: List[str] = []
+    legacy = media.get("memory_id")
+    if legacy:
+        memoryIds.append(str(legacy))
+    for memoryId in linked:
+        if memoryId not in memoryIds:
+            memoryIds.append(memoryId)
+    out = dict(media)
+    out["memory_ids"] = memoryIds
+    out["memory_id"] = memoryIds[0] if memoryIds else legacy
+    return out
+
+
+def _decorateMediaList(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    ids = [str(item.get("media_id") or "") for item in items]
+    try:
+        from neurova.core.memory_media_links import listMemoryIdsByAssets
+
+        mapping = listMemoryIdsByAssets("media", ids)
+    except Exception:  # noqa: BLE001
+        mapping = {}
+    return [_withMemoryLinks(item, mapping) for item in items]
 
 
 def _trashMediaEntry(media_id: str) -> Tuple[Optional[Dict[str, Any]], str]:
@@ -439,6 +485,7 @@ async def save_media(
         raise HTTPException(status_code=400, detail=f"媒体文件写入失败: {e}")
 
     now = time.time()
+    memoryId = str(memory_id or "").strip() or None
     media_info = {
         "media_id": media_id,
         "filename": filename,
@@ -447,7 +494,6 @@ async def save_media(
         "size": size,
         "agent_id": agent_id,
         "user_id": uploaderId,
-        "memory_id": memory_id,
         "storage_path": storage_path,
         "created_at": now,
         "checksum": digest.hexdigest(),
@@ -461,10 +507,25 @@ async def save_media(
         _media_store[media_id] = media_info
         _save_index()
 
+    # 关系单源：media_index 不再存 memory_id；新写入进 users.db memory_media_links
+    if memoryId:
+        try:
+            from neurova.core.memory_media_links import linkMemoryAsset
+
+            linkMemoryAsset(
+                memoryId,
+                "media",
+                media_id,
+                agent_id=agent_id,
+                user_id=uploaderId,
+            )
+        except Exception as e:  # noqa: BLE001 - 关系写入失败留告警（媒体本体已保存）
+            logger.warning("媒体记忆关系写入失败 media=%s memory=%s: %s", media_id, memoryId, e)
+
     return {
         "code": 0,
         "message": f"媒体文件 '{filename}' 保存成功",
-        "data": media_info,
+        "data": _withMemoryLinks(media_info),
     }
 
 
@@ -505,7 +566,7 @@ async def list_media(
     media_list.sort(key=lambda x: x.get("created_at", 0), reverse=True)
 
     total = len(media_list)
-    paginated = media_list[offset : offset + limit]
+    paginated = _decorateMediaList(media_list[offset : offset + limit])
 
     return {
         "code": 0,
@@ -680,6 +741,7 @@ async def get_media_metadata(
         except OSError as e:
             logger.warning("媒体校验读取失败 %s: %s", disk_path, e)
 
+    decorated = _withMemoryLinks(media)
     return {
         "code": 0,
         "data": {
@@ -691,6 +753,8 @@ async def get_media_metadata(
             "created_at": media.get("created_at"),
             # 归属要有读面：写侧填了而元数据回不出来，就又是一次「只写不读」（§6-172）
             "user_id": media.get("user_id"),
+            "memory_id": decorated.get("memory_id"),
+            "memory_ids": decorated.get("memory_ids", []),
             "checksum": stored,
             "checksum_ok": checksum_ok,
             "metadata": media.get("metadata", {}),
@@ -829,23 +893,45 @@ async def get_media_stats(agent_id: str, current_user: Dict[str, Any] = Depends(
 
 @router.get("/memory/{memory_id}")
 async def get_memory_media(
-    memory_id: str, current_user: Dict[str, Any] = Depends(get_current_user)
+    memory_id: str,
+    agent_id: Optional[str] = Query(default=None, description="Agent ID（可选，收窄作用域）"),
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ):
     """获取与指定记忆关联的媒体文件。
 
+    关系单源：users.db `memory_media_links`（新写入）；旧索引里存量
+    `memory_id` 仍作只读兼容一并纳入。返回条目带 `memory_ids` 回指。
     P1-7 列表面收紧：只返回当前登录用户名下条目（admin 全量，无主存量行仅
     admin），口径与 `_ownedMediaOr404` 同一。
     """
-    memory_media = [
-        m for m in _activeMedia()
-        if m.get("memory_id") == memory_id and _mediaVisibleTo(m, current_user)
-    ]
+    linkedIds = set()
+    try:
+        from neurova.core.memory_media_links import listAssetsForMemory
 
+        linkedIds = set(
+            listAssetsForMemory(memory_id, asset_kind="media", agent_id=agent_id)
+        )
+    except Exception as e:  # noqa: BLE001 - 关系读面失败按存量字段降级，不阻断读
+        logger.warning("记忆媒体关系读取失败 memory=%s: %s", memory_id, e)
+
+    memory_media = []
+    for media in _activeMedia():
+        if agent_id and media.get("agent_id") != agent_id:
+            continue
+        if not _mediaVisibleTo(media, current_user):
+            continue
+        if (
+            str(media.get("media_id") or "") in linkedIds
+            or media.get("memory_id") == memory_id
+        ):
+            memory_media.append(media)
+
+    memory_media.sort(key=lambda m: m.get("created_at", 0), reverse=True)
     return {
         "code": 0,
         "data": {
             "memory_id": memory_id,
-            "media": memory_media,
+            "media": _decorateMediaList(memory_media),
             "total": len(memory_media),
         },
     }
