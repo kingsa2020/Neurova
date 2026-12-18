@@ -14,6 +14,7 @@ import pytest
 
 import neurova.agent.swarm as swarmModule
 from neurova.api import app as appModule
+from neurova.api import app_lifecycle as lifecycleModule
 from neurova.recovery.shutdown_guard import ShutdownGuard, reset_shutdown_guard
 
 
@@ -33,9 +34,11 @@ def quietStartup(tmp_path, monkeypatch):
     monkeypatch.setenv("NEUROVA_OUTBOX_DRAIN", "off")
     monkeypatch.setenv("NEUROVA_COST_TRACKING", "off")
     monkeypatch.setenv("NEUROVA_FFMPEG_AUTODOWNLOAD", "0")
-    monkeypatch.setattr(appModule, "_initialize_components", lambda state: None)
-    monkeypatch.setattr(appModule, "_schedule_mcp_bootstrap", lambda state: None)
-    monkeypatch.setattr(appModule, "_schedule_channel_bootstrap", lambda state: None)
+    # 生命周期实现已迁 app_lifecycle（批次 5）：patch 打在真正调用点；app.py 只是
+    # 再导出门面，打 appModule 不会改写 app_lifecycle 的模块级绑定（预存 fixture 漂移）。
+    monkeypatch.setattr(lifecycleModule, "_initialize_components", lambda state: None)
+    monkeypatch.setattr(lifecycleModule, "_schedule_mcp_bootstrap", lambda state: None)
+    monkeypatch.setattr(lifecycleModule, "_schedule_channel_bootstrap", lambda state: None)
     yield
     ars.reset_agent_run_store()
 
