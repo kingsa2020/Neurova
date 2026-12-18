@@ -63,6 +63,10 @@ def media_env(tmp_path, monkeypatch):
         "_media_config",
         {**media_module._media_config, "storage_path": str(tmp_path / "media_storage")},
     )
+    # F-44：save_media 过 Agent 属主门；本档测落盘/上限/清理，给 CALLER 配属主。
+    from neurova.api import agent_access
+
+    monkeypatch.setattr(agent_access, "agentOwnerById", lambda _agent_id: "u1")
     media_module._media_store.clear()
     yield tmp_path
     media_module._media_store.clear()

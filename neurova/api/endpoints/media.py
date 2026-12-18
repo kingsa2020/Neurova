@@ -34,6 +34,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from neurova.api.auth import get_current_user, Depends
 from neurova.api.deps import require_admin
+from neurova.api.agent_access import requireAgentOwner
 from pydantic import BaseModel, Field
 from neurova.core.data_root import dataPath
 
@@ -371,6 +372,9 @@ async def save_media(
     把产物记到别人名下。
     """
     uploaderId = _uploaderOr401(current_user)
+    # F-44：媒体按 agent_id 分目录落盘，写目录必须过 Agent 属主门
+    # （先认证归因再授权；无主/他人 Agent → 403，且在 mkdir/落盘之前拒绝）
+    requireAgentOwner(agent_id, current_user, action="保存媒体")
     # 验证媒体类型
     if media_type not in _media_config.get("allowed_types", []):
         raise HTTPException(
@@ -515,9 +519,11 @@ async def list_media(
 
 
 @router.get("/config")
-async def get_config():
-    """获取媒体存储配置（F-1 路由顺序锚：字面段路由必须注册在
-    GET /{media_id} 之前，否则被参数路由吞掉 404 "Media 'config' not found"）。"""
+async def get_config(_admin: Dict[str, Any] = Depends(require_admin())):
+    """获取媒体存储配置（仅管理员；含 storage_path 等落盘根信息）。
+
+    F-1 路由顺序锚：字面段路由必须注册在 GET /{media_id} 之前，否则被参数路由
+    吞掉 404 "Media 'config' not found"。"""
     return {
         "code": 0,
         "data": _media_config.copy(),

@@ -50,6 +50,10 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(media_module, "_media_store", store)
     monkeypatch.setitem(media_module._media_config, "storage_path", str(root))
     monkeypatch.setitem(media_module._media_config, "max_file_size", 10 * 1024 * 1024)
+    # F-44：save_media 过 Agent 属主门；本档咬回收站生命周期，夹具给 CALLER 配属主。
+    from neurova.api import agent_access
+
+    monkeypatch.setattr(agent_access, "agentOwnerById", lambda _agent_id: CALLER["user_id"])
 
     app = FastAPI()
     app.include_router(media_module.router, prefix="/api/v1/media")
@@ -297,6 +301,9 @@ class TestStorageRootIsNeverCwdRelative:
         monkeypatch.setattr(media_module, "_media_store", store)
         monkeypatch.setattr(media_module, "_media_config",
                             dict(media_module._media_config))  # 默认值原样，只是不污染全局
+        from neurova.api import agent_access
+
+        monkeypatch.setattr(agent_access, "agentOwnerById", lambda _agent_id: CALLER["user_id"])
 
         app = FastAPI()
         app.include_router(media_module.router, prefix="/api/v1/media")

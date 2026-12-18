@@ -140,10 +140,15 @@ def media_face(tmp_path, monkeypatch):
     monkeypatch.setattr(MEDIA, "_INDEX_FILE", str(tmp_path / "media_index.json"))
     monkeypatch.setattr(MEDIA, "_CONFIG_FILE", str(tmp_path / "media_config.json"))
     MEDIA._media_store.clear()
-    MEDIA._media_config["storage_path"] = str(tmp_path / "media_storage")
+    monkeypatch.setitem(MEDIA._media_config, "storage_path", str(tmp_path / "media_storage"))
     app = FastAPI()
     app.include_router(MEDIA.router, prefix="/api/v1/media")
     who = {"v": _ALICE}
+    # F-44：save_media 过 Agent 属主门；本档咬列表上传者过滤，夹具让当前登录者为
+    # 被测 agent 属主（跨 Agent 拒绝由 test_f44 覆盖）。
+    from neurova.api import agent_access
+
+    monkeypatch.setattr(agent_access, "agentOwnerById", lambda _agent_id: str(who["v"]["user_id"]))
     app.dependency_overrides[get_current_user] = lambda: dict(who["v"])
     with TestClient(app, raise_server_exceptions=False) as c:
         yield c, who

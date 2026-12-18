@@ -69,7 +69,8 @@
           <GlassButton variant="ghost" size="sm" @click="openIngress()">
             {{ t('knowledge.ingressBtn') }}
           </GlassButton>
-          <GlassButton variant="secondary" size="sm" @click="annotationOpen = true">
+          <!-- 标注命中表是全局知识配置（F-44 后端已收 admin），入口对非管理员隐藏 -->
+          <GlassButton v-if="isAdmin" variant="secondary" size="sm" @click="annotationOpen = true">
             {{ t('annotation.entry') }}
           </GlassButton>
           <GlassButton variant="primary" size="sm" @click="openCreateModal">

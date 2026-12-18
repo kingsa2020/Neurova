@@ -28,6 +28,8 @@ from pydantic import BaseModel, Field
 from neurova.api import cors_policy
 from neurova.api.auth import get_current_user
 from neurova.api.deps import require_admin
+from neurova.security.emit_masking import isSensitiveParamKey
+from neurova.security.privacy_gate import redactSensitiveValueByKey
 
 logger = get_logger(__name__)
 
@@ -159,6 +161,27 @@ def _merged_settings() -> Dict[str, Any]:
     return _dropRetiredLanguageKeys(settings)
 
 
+def _maskSensitiveSettings(value: Any, *, isAdmin: bool) -> Any:
+    """设置读面敏感键脱敏（F-44）：敏感键判定与打码形状复用 privacy_gate 单源。
+
+    admin 原样返回；非 admin 对键名命中 `isSensitiveParamKey` 的值打码，嵌套
+    section/list 递归处理——整表 GET 与单键 GET 共用同一口径，不各写一份。
+    """
+    if isAdmin:
+        return value
+    if isinstance(value, dict):
+        masked: Dict[str, Any] = {}
+        for key, item in value.items():
+            if isSensitiveParamKey(str(key)):
+                masked[key] = redactSensitiveValueByKey(str(key), item)
+            else:
+                masked[key] = _maskSensitiveSettings(item, isAdmin=False)
+        return masked
+    if isinstance(value, list):
+        return [_maskSensitiveSettings(item, isAdmin=False) for item in value]
+    return value
+
+
 def _validate_quota_section(section: Dict[str, Any]) -> None:
     """quota section 只收**已知配额键 + int ≥ 1**（与 DEFAULT_LIMITS 对齐）。
 
@@ -180,11 +203,16 @@ async def get_settings(
     request: Request,
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    """获取全局设置 — 登录用户可读（结构化 section 持久化 + 平铺 legacy 键）"""
+    """获取全局设置 — 登录用户可读（结构化 section 持久化 + 平铺 legacy 键）
+
+    F-44：非 admin 读面按 `isSensitiveParamKey` 单源对敏感键脱敏（键值打码），
+    其余设置项保持原样（桌面运行档等非敏感读数仍对聊天前端可用）。
+    """
     _get_request_id(request)
 
+    isAdmin = str(current_user.get("role") or "") == "admin"
     return SettingsResponse(
-        settings=_merged_settings(),
+        settings=_maskSensitiveSettings(_merged_settings(), isAdmin=isAdmin),
         updated_at=str(time.time()),
     )
 
@@ -534,9 +562,9 @@ async def clear_cache(
 async def get_setting(
     request: Request,
     key: str = Path(...),
-    current_user: Dict[str, Any] = Depends(get_current_user),
+    _admin: Dict[str, Any] = Depends(require_admin()),
 ):
-    """获取特定设置 — 登录用户可读（读源与整表一致：默认+持久化）"""
+    """获取特定设置（仅管理员；与 PUT 同门，整表读取对非 admin 已做敏感键脱敏）"""
     _get_request_id(request)
 
     settings = _merged_settings()

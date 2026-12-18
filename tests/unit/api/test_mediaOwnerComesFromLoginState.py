@@ -42,10 +42,15 @@ PAYLOAD = b"\x89PNG\x0d\x0a\x1a\x0a" + bytes(range(32))
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
+    # F-44：save_media 增加 Agent 属主门；本档只测媒体归属来自登录态，
+    # 给 ag1 配一个属主 kai 让上传过门（属主门本身由 test_f44 咬合）。
+    from neurova.api import agent_access
+
+    monkeypatch.setattr(agent_access, "agentOwnerById", lambda agent_id: "kai" if agent_id == "ag1" else None)
     monkeypatch.setattr(MEDIA, "_INDEX_FILE", str(tmp_path / "media_index.json"))
     monkeypatch.setattr(MEDIA, "_CONFIG_FILE", str(tmp_path / "media_config.json"))
     MEDIA._media_store.clear()
-    MEDIA._media_config["storage_path"] = str(tmp_path / "media_storage")
+    monkeypatch.setitem(MEDIA._media_config, "storage_path", str(tmp_path / "media_storage"))
     app = FastAPI()
     app.include_router(MEDIA.router, prefix="/api/v1/media")
     app.dependency_overrides[get_current_user] = lambda: dict(OWNER)
@@ -112,7 +117,7 @@ class TestMediaOwnerComesFromLoginState:
         monkeypatch.setattr(MEDIA, "_INDEX_FILE", str(tmp_path / "media_index.json"))
         monkeypatch.setattr(MEDIA, "_CONFIG_FILE", str(tmp_path / "media_config.json"))
         MEDIA._media_store.clear()
-        MEDIA._media_config["storage_path"] = str(tmp_path / "media_storage")
+        monkeypatch.setitem(MEDIA._media_config, "storage_path", str(tmp_path / "media_storage"))
         app = FastAPI()
         app.include_router(MEDIA.router, prefix="/api/v1/media")
         app.dependency_overrides[get_current_user] = lambda: {

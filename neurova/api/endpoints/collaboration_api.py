@@ -169,14 +169,15 @@ async def create_collaboration_template(
 async def get_collaboration_template(
     request: Request,
     template_id: str = Path(..., description="模板ID"),
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    """获取协作模板详情"""
+    """获取协作模板详情（F-44：非成员/无权读取一律 404 同构）"""
     if get_collaboration_manager is None:
         raise HTTPException(status_code=503, detail="Collaboration service not available")
 
     try:
         manager = get_collaboration_manager()
-        project = manager.get_project(template_id)
+        project = _getReadableProject(manager, template_id, current_user)
 
         if project is None:
             raise HTTPException(status_code=404, detail=f"Template '{template_id}' not found")
@@ -362,9 +363,9 @@ async def start_collaboration(
     try:
         manager = get_collaboration_manager()
 
-        # 如果指定了模板，使用模板创建新项目
+        # 如果指定了模板，使用模板创建新项目（F-44：模板读取同样过项目读权限门）
         if body.template_id:
-            template_project = manager.get_project(body.template_id)
+            template_project = _getReadableProject(manager, body.template_id, current_user)
             if template_project is None:
                 raise HTTPException(status_code=404, detail=f"Template '{body.template_id}' not found")
 
@@ -580,6 +581,16 @@ def _canvas_identity(current_user: Dict[str, Any]) -> "tuple[str, bool]":
         str(current_user.get("user_id") or "default"),
         str(current_user.get("role") or "") == "admin",
     )
+
+
+def _getReadableProject(manager: Any, project_id: str, current_user: Dict[str, Any]):
+    """协作项目读权限取数（F-44 单源）：admin 全量，其余走成员/公开可见判定。
+
+    `manager.get_project(project_id, user_id=...)` 是协作域唯一可见性判据；
+    无权访问与不存在同样返回 None，调用方统一落 404 同构，不泄露存在性。
+    """
+    requester_id, is_admin = _canvas_identity(current_user)
+    return manager.get_project(project_id, user_id=None if is_admin else requester_id)
 
 
 def _requester_project_ids(user_id: str) -> set:

@@ -26,6 +26,7 @@ from typing import Any, Dict, Mapping, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from neurova.api.auth import get_current_user, Depends
+from neurova.api.deps import require_admin
 from pydantic import BaseModel, Field
 
 from neurova.channels import identity_binding
@@ -302,7 +303,12 @@ def _wechat_authenticated(adapter) -> bool:
 
 
 @router.get("/{channel_type}/qrcode", summary="生成渠道登录/授权二维码（通用）")
-async def get_channel_qrcode(channel_type: str, request: Request):
+async def get_channel_qrcode(
+    channel_type: str,
+    request: Request,
+    _admin: Dict[str, Any] = Depends(require_admin()),
+):
+    """生成扫码授权二维码（全局渠道配置面：仅 admin，凭据由扫码回填）。"""
     from neurova.channels.qrcode_auth import QRCODE_AUTH_HANDLERS, generate_qrcode_image
 
     qrCodeAuthHandler = QRCODE_AUTH_HANDLERS.get(channel_type)
@@ -318,7 +324,13 @@ async def get_channel_qrcode(channel_type: str, request: Request):
 
 
 @router.get("/{channel_type}/qrcode/status", summary="轮询扫码授权状态（返回可回填凭据）")
-async def get_channel_qrcode_status(channel_type: str, request: Request, token: str = ""):
+async def get_channel_qrcode_status(
+    channel_type: str,
+    request: Request,
+    token: str = "",
+    _admin: Dict[str, Any] = Depends(require_admin()),
+):
+    """轮询扫码结果（全局渠道配置面：仅 admin，响应含可回填凭据）。"""
     from neurova.channels.qrcode_auth import QRCODE_AUTH_HANDLERS
 
     qrCodeAuthHandler = QRCODE_AUTH_HANDLERS.get(channel_type)
@@ -409,10 +421,10 @@ async def bootstrap_channel_adapters(manager=None) -> Dict[str, int]:
 
 
 @router.get("/ingress/stats", summary="入站持久化队列状态（P0-5）")
-async def ingress_stats():
+async def ingress_stats(_admin: Dict[str, Any] = Depends(require_admin())):
     """渠道入站持久化队列统计（pending/processing/dead_letter/processed）。
 
-    供渠道管理页展示"重启不丢消息"的队列健康面。队列不可用时返回
+    全局队列健康面，仅 admin 可读。队列不可用时返回
     enabled=False（fail-open 直发模式）。
     """
     channelRegistry = get_channel_manager()

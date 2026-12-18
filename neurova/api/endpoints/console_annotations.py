@@ -7,7 +7,7 @@ from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
-from neurova.api.auth import get_current_user
+from neurova.api.deps import require_admin
 
 router = APIRouter()
 
@@ -29,7 +29,7 @@ async def list_annotations(
     request: Request,
     q: str = Query(default="", description="按问题/答案子串过滤"),
     limit: int = Query(default=100, ge=1, le=500),
-    current_user: Dict[str, Any] = Depends(get_current_user),
+    _admin: Dict[str, Any] = Depends(require_admin()),
 ):
     """精准回复命中表清单（管理页：按命中次数排序）。"""
     from neurova.core.annotation_store import get_annotation_store
@@ -46,7 +46,7 @@ async def list_annotations(
 async def create_annotation(
     body: AnnotationCreateRequest,
     request: Request,
-    current_user: Dict[str, Any] = Depends(get_current_user),
+    _admin: Dict[str, Any] = Depends(require_admin()),
 ):
     """手工新增精准回复（不限于反馈链路沉淀）。"""
     if not body.question.strip() or not body.answer.strip():
@@ -62,7 +62,7 @@ async def update_annotation(
     annotation_id: str,
     body: AnnotationUpdateRequest,
     request: Request,
-    current_user: Dict[str, Any] = Depends(get_current_user),
+    _admin: Dict[str, Any] = Depends(require_admin()),
 ):
     """更新答案 / 启停用（停用即下线该精准回复）。"""
     from neurova.core.annotation_store import get_annotation_store
@@ -81,7 +81,7 @@ async def update_annotation(
 async def delete_annotation(
     annotation_id: str,
     request: Request,
-    current_user: Dict[str, Any] = Depends(get_current_user),
+    _admin: Dict[str, Any] = Depends(require_admin()),
 ):
     from neurova.core.annotation_store import get_annotation_store
 
@@ -91,7 +91,7 @@ async def delete_annotation(
 
 
 @router.get("/annotations/export")
-async def export_training_set(request: Request, current_user: Dict[str, Any] = Depends(get_current_user)):
+async def export_training_set(request: Request, _admin: Dict[str, Any] = Depends(require_admin())):
     """重训练化集导出：JSONL（input/output 对）——供后续 SFT 微调集。"""
     from neurova.core.annotation_store import get_annotation_store
 

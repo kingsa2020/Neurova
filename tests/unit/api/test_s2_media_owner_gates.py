@@ -38,6 +38,11 @@ def face(tmp_path, monkeypatch):
     app = FastAPI()
     app.include_router(MEDIA.router, prefix="/api/v1/media")
     who = {"v": ALICE}
+    # F-44：save_media 过 Agent 属主门；本档咬媒体记录属主门，夹具把当前登录者
+    # 视为被测 agent 的属主（跨 Agent 拒绝由 test_f44 覆盖）。
+    from neurova.api import agent_access
+
+    monkeypatch.setattr(agent_access, "agentOwnerById", lambda _agent_id: str(who["v"]["user_id"]))
     app.dependency_overrides[get_current_user] = lambda: dict(who["v"])
     with TestClient(app, raise_server_exceptions=False) as c:
         yield c, who

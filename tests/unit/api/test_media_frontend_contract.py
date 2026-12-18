@@ -38,13 +38,17 @@ def media_env(tmp_path, monkeypatch):
 
 @pytest.fixture()
 def client(media_env):
-    """挂载 media 路由的 TestClient，认证依赖覆盖为固定用户。"""
+    """挂载 media 路由的 TestClient。
+
+    F-44 后 GET /media/config 收 admin、save 过 Agent 属主门；本档只咬前端
+    契约形状/路由顺序，统一用 admin 身份（非 admin 门由 test_f44 覆盖）。
+    """
     from neurova.api.auth import get_current_user
 
     app = FastAPI()
     app.include_router(media_module.router, prefix="/v1/media")
     app.dependency_overrides[get_current_user] = lambda: {
-        "user_id": "tester", "username": "tester", "role": "user"}
+        "user_id": "tester", "username": "tester", "role": "admin"}
     with TestClient(app) as c:
         yield c
 

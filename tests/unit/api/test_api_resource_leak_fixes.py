@@ -246,6 +246,10 @@ def media_env(tmp_path, monkeypatch):
         "_media_config",
         {**media_module._media_config, "storage_path": str(tmp_path / "media_storage")},
     )
+    # F-44：save_media 增加 Agent 属主门；本档咬 Content-Disposition 与存储根。
+    from neurova.api import agent_access
+
+    monkeypatch.setattr(agent_access, "agentOwnerById", lambda _agent_id: "u1")
     media_module._media_store.clear()
     yield tmp_path
     media_module._media_store.clear()
