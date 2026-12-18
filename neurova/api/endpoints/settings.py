@@ -217,14 +217,19 @@ async def get_settings(
     )
 
 
-def _hot_apply_output_budget(request: Request) -> int:
+def _hot_apply_output_budget() -> int:
     """把全局默认输出预算热应用到存活 agent（仅补默认/跟进自己应用过的值，
-    用户显式配置永不覆盖）。失败静默——预算在 agent 重建时仍会应用。"""
+    用户显式配置永不覆盖）。失败静默——预算在 agent 重建时仍会应用。
+
+    唯一事实源是 `neurova.api.endpoints.get_app_state()` 注入的 agents 注册表
+    （`request.app.state.agents` 生产恒空）。
+    """
     applied = 0
     try:
-        agents = getattr(getattr(request.app, "state", None), "agents", None) or {}
+        from neurova.api.endpoints import get_app_state
         from neurova.core.app_settings import apply_global_output_budget
 
+        agents = (get_app_state() or {}).get("agents") or {}
         for agent in agents.values():
             config = getattr(getattr(agent, "llm_client", None), "config", None)
             if config is not None and apply_global_output_budget(config):
@@ -268,7 +273,7 @@ async def update_settings(
         _default_settings.update(flat_updates)
 
     if "advanced" in body.settings:
-        applied = _hot_apply_output_budget(request)
+        applied = _hot_apply_output_budget()
         if applied:
             logger.info("全局输出预算已热应用到 %d 个存活 agent", applied)
 
