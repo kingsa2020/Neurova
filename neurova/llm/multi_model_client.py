@@ -1752,8 +1752,8 @@ class MultiModelLLMClient:
                         acquired = False
                     self._recordNativeCost(client, stream_usage)
                 duration = time.time() - start_time  # P2-4 补刀：原为丢弃结果的死语句
-                # R2：空响应（零载荷收流）视作可切换失败——先于成功入账处理；
-                # 无候选可切时如实空收流（旧行为），但台账留 empty 痕。
+                # R2/E-05：空响应（零载荷收流）视作可切换失败——先于成功入账处理；
+                # 无候选可切时不得静默 return：显式 exhausted + 流内错误 + 失败归档。
                 # 判据=内容/推理/工具调用任一实际到达（首块耗时毫秒数会截断为 0，
                 # 不能作「有无载荷」信号）。
                 if not (_stream_state["content_chars"] or _stream_state["reasoning_chars"] or saw_tool_calls):
@@ -1778,6 +1778,23 @@ class MultiModelLLMClient:
                         client = nxt
                         retry_no = 0
                         continue
+                    emptyError = RuntimeError("上游空响应（零内容/零推理/无工具调用）")
+                    yield {"retry_status": dict(
+                        phase="exhausted", fail_count=fail_count,
+                        max_switches=cfg["max_switches"], retries=retry_no,
+                        max_retries=cfg["max_retries"], model=model_key,
+                        reason="empty_response",
+                    )}
+                    self._archiveRequestAttempt(
+                        client=client,
+                        messages=messages,
+                        durationMs=int(duration * 1000),
+                        success=False,
+                        errorKind="empty_response",
+                        errorSummary=str(emptyError),
+                        stream=True,
+                    )
+                    yield _instream_error_dict(emptyError)
                     return
                 ledger.finish(attempt, AttemptOutcome.COMPLETED,
                               duration_ms=int(duration * 1000), first_token_ms=first_token_ms)
