@@ -25,6 +25,39 @@ from neurova.core.logger import get_logger
 logger = get_logger(__name__)
 
 
+def _buildChatMetadata(body, current_user, user_id: str, *, eventEmitter=None) -> Dict[str, Any]:
+    """流式/非流式共用的回合 metadata 构造单源（F-21）。
+
+    含 user_id/tenant_id/build_session_id/thinking_* 与 file_ids→attachments、
+    client_timestamp；仅流式分支附带 event_emitter 与实时事件开关。
+    """
+    from neurova.api.endpoints import console as consoleModule
+
+    metadata: Dict[str, Any] = {
+        "user_id": user_id,
+        "build_session_id": getattr(body, "build_session_id", None),
+        "tenant_id": str((current_user or {}).get("tenant_id") or "default"),
+        "thinking_effort": (getattr(body, "thinking_effort", "") or "").lower(),
+        "thinking_enabled": getattr(body, "thinking_enabled", None),
+        "thinking_budget": getattr(body, "thinking_budget", None),
+    }
+    if eventEmitter is not None:
+        metadata["event_emitter"] = eventEmitter
+        # 开启工具事件实时转发（默认关闭以保持蜂群子 Agent 纯文本流契约）
+        metadata["emit_tool_events"] = True
+        # 429 重试/切换倒计时事件转发（retry_status → SSE retry）
+        metadata["emit_status_events"] = True
+    # R-3 修复: 附件元数据注入（file_ids → attachments，供 pipeline 附件注入）
+    attachments = consoleModule.attach_files(getattr(body, "file_ids", None), user_id)
+    logger.info("[附件注入] file_ids=%s user_id=%s → attachments=%d",
+                getattr(body, "file_ids", None), user_id, len(attachments))
+    if attachments:
+        metadata["attachments"] = attachments
+    if getattr(body, "client_timestamp", None):
+        metadata["client_timestamp"] = body.client_timestamp
+    return metadata
+
+
 async def runConsoleChat(
     body,
     request,
@@ -391,31 +424,9 @@ async def runConsoleChat(
         #   · 断连 164s 后 `GET /console/tasks` 仍是 `chat@164s`（活着），
         #     run 却被周期扫描写成 `failed/process_died`（心跳随生成器一起停了）。
         # 投递与记账就此分家：`_record` 是唯一落地处，渲染只做渲染。
-        metadata = {
-            "user_id": user_id,
-            "build_session_id": getattr(body, "build_session_id", None),
-            "tenant_id": str((current_user or {}).get("tenant_id") or "default"),
-            "thinking_effort": (body.thinking_effort or "").lower(),
-            "thinking_enabled": getattr(body, "thinking_enabled", None),
-            "thinking_budget": getattr(body, "thinking_budget", None),
-            "event_emitter": _emit,
-            # 开启工具事件实时转发（默认关闭以保持蜂群子 Agent 纯文本流契约）
-            "emit_tool_events": True,
-            # 429 重试/切换倒计时事件转发（retry_status → SSE retry）
-            "emit_status_events": True,
-        }
         # 请求级属主已在端点同步段由 `consoleModule._establishRequestOwner(user_id)` 写过一次——
         # 这里不再写第二遍：同一个值两处写就是两条并行口径。
-        # R-3 修复: 附件元数据注入（file_ids → attachments，供 pipeline 附件注入）
-        attachments = consoleModule.attach_files(getattr(body, "file_ids", None), user_id)
-        logger.info("[附件注入] file_ids=%s user_id=%s → attachments=%d",
-                    getattr(body, "file_ids", None), user_id, len(attachments))
-        if attachments:
-            metadata["attachments"] = attachments
-        # 客户端时间戳随 metadata 落盘到该轮两条消息（_json_safe 会剔除
-        # event_emitter 等不可序列化对象，字符串保留），作为轮次定位键
-        if body.client_timestamp:
-            metadata["client_timestamp"] = body.client_timestamp
+        metadata = _buildChatMetadata(body, current_user, user_id, eventEmitter=_emit)
 
         # 让位闸/节律统计的模型归因：客户端显式选择优先，否则读 Agent 配置。
         # 只传 body.model 时，前端"用默认模型"的回合会全落进 unknown 桶。
@@ -643,22 +654,30 @@ async def runConsoleChat(
 
     # 批 F1（specs/2026-10-31-full-repo-defect-sweep-fixplan.md）：非流式腿
     # 此前把 reply="" 一路漏到收尾——agent 在位时 chat 从未被调用，200 假成功。
+    # F-21：与流式共用 metadata 构造单源，传 model/attachments；回 reasoning/
+    # tool_messages；异常显式 5xx，不把错误文本包装成 code=0 成功。
     if agent:
+        metadata = _buildChatMetadata(body, current_user, user_id)
         try:
             result = await agent.chat(
                 body.message, stream=False, session_id=session_id,
+                metadata=metadata, model=getattr(body, "model", None) or None,
             )
             payload = result if isinstance(result, dict) else {"text": str(result)}
             reply = str(payload.get("text") or "")
             reasoning = payload.get("reasoning")
             tool_messages = payload.get("tool_messages") or []
+        except HTTPException:
+            raise
         except Exception as e:
             logger.warning("Console chat error: %s", e, exc_info=True)
-            reply = f"Error: {str(e)}"
+            raise HTTPException(status_code=500, detail=f"Console chat failed: {str(e)}") from e
 
     return {"code": 0, "message": "success", "data": {
         "reply": reply,
         "response": reply,  # 前端 sendConsoleMessage 消费键
+        "reasoning": reasoning,
+        "tool_messages": tool_messages,
         "session_id": session_id,
     }}
 
