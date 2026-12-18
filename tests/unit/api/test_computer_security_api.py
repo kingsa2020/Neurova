@@ -177,7 +177,7 @@ def test_pairSuccessReturnsDaemonCredentialExactlyOnce(computerClient):
         f"{BASE}/{computer.computer_id}/heartbeat",
         params={"token": hashlib.sha256(secret.encode("utf-8")).hexdigest()},
     )
-    assert digestHeartbeat.status_code == 200
+    assert digestHeartbeat.status_code == 401, "存储摘要不得当作 daemon 令牌直通"
     ticketHeartbeat = client.post(
         f"{BASE}/{computer.computer_id}/heartbeat",
         params={"token": ticket},

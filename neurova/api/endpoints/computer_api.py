@@ -175,9 +175,9 @@ async def get_cloud_computer(
 ):
     """获取 Cloud Computer 实例。"""
     try:
-        _requireUserId(current_user)
+        uid = _requireUserId(current_user)
         manager = get_computer_manager_singleton()
-        computer = manager.get_cloud_computer()
+        computer = manager.get_cloud_computer(user_id=uid, company_id=company_id)
         if not computer:
             raise HTTPException(status_code=404, detail="No cloud computer available")
         return _publicComputer(computer)
@@ -355,7 +355,11 @@ async def revoke_computer(
 # ============================================================================
 
 def _verifyDaemonCredential(computer: Computer, presented: Optional[str]) -> None:
-    """校验 daemon 凭据；服务端只存 SHA256 摘要，比较使用常量时间算法。"""
+    """校验 daemon 凭据；服务端只存 SHA256 摘要，仅比对「原文现算摘要 == 存储摘要」。
+
+    不再接受「presented == 存储摘要」分支——否则读取到摘要即可冒充 daemon
+    （pass-the-hash，F-15）。比较使用常量时间算法。
+    """
     stored = computer.daemon_token
     if not stored:
         raise HTTPException(
@@ -368,7 +372,7 @@ def _verifyDaemonCredential(computer: Computer, presented: Optional[str]) -> Non
             detail="daemon credential required（Authorization: Bearer <token> 或 ?token=）",
         )
     digest = hashlib.sha256(presented.encode("utf-8")).hexdigest()
-    if not (hmac.compare_digest(digest, stored) or hmac.compare_digest(presented, stored)):
+    if not hmac.compare_digest(digest, stored):
         raise HTTPException(status_code=401, detail="daemon credential mismatch")
 
 

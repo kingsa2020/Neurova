@@ -259,9 +259,9 @@ class TestAuthCoverageGaps:
         assert resp.status_code == 200
         assert resp.json()["status"] == "ok"
 
-        # 摘要形态同样可过（daemon 直接持 device credential 的形态）
+        # 摘要形态不得直通（存储摘要是校验材料，不是可重放的 Bearer 令牌）
         resp = client.post(url, headers={"Authorization": f"Bearer {_DAEMON_TOKEN_HASH}"})
-        assert resp.status_code == 200
+        assert resp.status_code == 401
 
     def test_heartbeatAnonymousIs401(self, anonClient):
         """匿名无令牌打心跳 → 401（先于 404 语义前先确认不泄露、不放行）。"""

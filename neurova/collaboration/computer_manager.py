@@ -523,12 +523,28 @@ class ComputerManager:
 
             return computers
 
-    def get_cloud_computer(self) -> Optional[Computer]:
-        """获取 Cloud Computer 实例 (每公司一行)"""
+    def get_cloud_computer(
+        self, user_id: Optional[str] = None, company_id: Optional[str] = None
+    ) -> Optional[Computer]:
+        """获取 Cloud Computer 实例（每公司一行；按属主/公司过滤）。
+
+        user_id=None 为内部取数通道（不设属主门）；提供 user_id 时仅属主或管理员
+        可命中，空 user_id 返回 None（fail-closed）；company_id 非空时只匹配该公司。
+        """
         with self._lock:
+            uid = None if user_id is None else str(user_id).strip()
+            if user_id is not None and not uid:
+                return None
+            companyFilter = str(company_id or "").strip()
+            admin = bool(uid and self._is_admin_user(uid))
             for computer in self._computers.values():
-                if computer.kind == ComputerKind.CLOUD and computer.status != ComputerStatus.DELETED:
-                    return computer
+                if computer.kind != ComputerKind.CLOUD or computer.status == ComputerStatus.DELETED:
+                    continue
+                if companyFilter and computer.company_id != companyFilter:
+                    continue
+                if uid is not None and not admin and computer.owner_user_id != uid:
+                    continue
+                return computer
             return None
 
     def cleanup_offline_computers(self, timeout_seconds: int = 90 * 60) -> int:
