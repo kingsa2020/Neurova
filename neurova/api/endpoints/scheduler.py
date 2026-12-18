@@ -76,6 +76,7 @@ class TaskCreate(BaseModel):
     cron_expression: Optional[str] = Field(default=None, description="Cron表达式")
     agent_id: str = Field(default="", description="执行的Agent ID")
     parameters: Dict[str, Any] = Field(default_factory=dict, description="动作参数")
+    max_runs: Optional[int] = Field(default=None, gt=0, description="最大执行次数（None=不限）")
 
 
 class TaskUpdate(BaseModel):
@@ -87,6 +88,7 @@ class TaskUpdate(BaseModel):
     interval_seconds: Optional[int] = None
     cron_expression: Optional[str] = None
     agent_id: Optional[str] = None
+    max_runs: Optional[int] = Field(default=None, gt=0, description="最大执行次数（None=不限）")
 
 
 def _get_request_id(request: Request) -> str:
@@ -232,6 +234,7 @@ async def create_task(
             parameters=body.parameters,
             cron_expression=body.cron_expression,
             owner_user_id=_userId(current_user),
+            max_runs=body.max_runs,
         )
 
         # 设置描述
@@ -333,7 +336,7 @@ async def update_task(
         _requireTaskAccess(task, current_user, action="修改")
 
         updates: Dict[str, Any] = {}
-        for field in ("name", "description", "scheduled_at", "interval_seconds", "cron_expression", "agent_id"):
+        for field in ("name", "description", "scheduled_at", "interval_seconds", "cron_expression", "agent_id", "max_runs"):
             value = getattr(body, field)
             if value is not None:
                 updates[field] = value

@@ -6,6 +6,8 @@ Agent 调度器
 """
 
 from neurova.core.logger import get_logger
+from concurrent.futures import ThreadPoolExecutor
+import os
 import threading
 import time
 from typing import Any, Callable, Dict, List, Optional
@@ -45,8 +47,21 @@ class AgentScheduler:
         # RLock: persist 在持锁路径(add_task/remove_task/_execute_task)内可安全调用
         self._task_lock = threading.RLock()
         self._event_handlers: List[Callable] = []
+        # E-09：handler 在线程池执行，调度线程只派发；带并发上限与单任务超时
+        self._inFlight: set = set()
+        self._executor: Optional[ThreadPoolExecutor] = None
+        self._orphanRecoveryDone = False
+        try:
+            workerEnv = int(os.environ.get("NEUROVA_SCHEDULER_MAX_WORKERS", "") or "4")
+        except ValueError:
+            workerEnv = 4
+        self._maxConcurrentTasks = max(1, min(workerEnv, 16))
+        try:
+            timeoutEnv = float(os.environ.get("NEUROVA_SCHEDULER_TASK_TIMEOUT", "") or "300")
+        except ValueError:
+            timeoutEnv = 300.0
+        self._taskTimeoutSeconds = max(0.0, timeoutEnv)
         # 任务持久化: 重启不丢(内存态是遗留缺陷)
-        import os
         self.storage_path = str(
             storage_path or os.environ.get("NEUROVA_SCHEDULER_STORE") or dataPath("scheduler_tasks.json")
         )
@@ -94,6 +109,39 @@ class AgentScheduler:
                 json.dump(snapshot, f, ensure_ascii=False, indent=2, default=str)
         except Exception as e:  # noqa: BLE001
             logger.warning("persist scheduler storage failed: %s", e)
+
+    def _ensure_executor(self) -> ThreadPoolExecutor:
+        if self._executor is None:
+            self._executor = ThreadPoolExecutor(
+                max_workers=self._maxConcurrentTasks,
+                thread_name_prefix="neurova-sched",
+            )
+        return self._executor
+
+    def recoverOrphanedRunning(self) -> List[str]:
+        """启动激活时恢复上次进程遗留的 running 任务（E-09）。
+
+        构造加载保持纯反序列化（字段往返存储契约不变）；在 start()/get_scheduler()/
+        ensure_scheduler_running() 等激活入口一次性把孤儿 running 归一为 failed，
+        写 last_error 留痕并落盘，避免永久卡死且不静默失联。
+        """
+        if self._orphanRecoveryDone:
+            return []
+        self._orphanRecoveryDone = True
+        recovered: List[str] = []
+        with self._task_lock:
+            for task in self._tasks.values():
+                if task.status == "running":
+                    task.status = "failed"
+                    task.last_error = "interrupted: process restarted while task was running"
+                    task.next_run_at = None
+                    task.updated_at = time.time()
+                    recovered.append(task.task_id)
+            if recovered:
+                self._persist()
+        for taskId in recovered:
+            logger.warning("Recovered orphaned running task as failed after restart: %s", taskId)
+        return recovered
 
     def register_handler(self, action: str, handler: Callable) -> None:
         """注册任务处理器
@@ -212,6 +260,8 @@ class AgentScheduler:
                     new_max_runs = int(raw_max) if raw_max not in (None, "") else None
                 except (TypeError, ValueError):
                     raise ValueError("max_runs 必须是整数")
+                if new_max_runs is not None and new_max_runs <= 0:
+                    raise ValueError("max_runs 必须大于 0")
 
             new_cron = task.cron_expression
             new_interval = task.interval_seconds
@@ -300,6 +350,7 @@ class AgentScheduler:
         parameters: Dict[str, Any] = None,
         cron_expression: str = None,
         owner_user_id: str = "",
+        max_runs: Optional[int] = None,
     ) -> ScheduledTask:
         """创建并添加任务
 
@@ -325,6 +376,7 @@ class AgentScheduler:
             interval_seconds=interval_seconds,
             cron_expression=cron_expression,
             parameters=parameters or {},
+            max_runs=max_runs,
         )
         # 初始排程: interval/cron 预置 next_run_at, 否则首轮 is_due 恒 False 永不触发
         from .models import compute_next_run
@@ -342,7 +394,7 @@ class AgentScheduler:
         if self._running:
             logger.warning("Scheduler is already running")
             return
-
+        self.recoverOrphanedRunning()
         self._running = True
         self._scheduler_thread = threading.Thread(target=self._scheduler_loop, daemon=True)
         self._scheduler_thread.start()
@@ -354,53 +406,134 @@ class AgentScheduler:
         if self._scheduler_thread:
             self._scheduler_thread.join(timeout=5)
             self._scheduler_thread = None
+        executor = self._executor
+        self._executor = None
+        if executor is not None:
+            executor.shutdown(wait=False, cancel_futures=False)
         logger.info("Scheduler stopped")
 
     def _scheduler_loop(self) -> None:
-        """调度器主循环"""
+        """调度器主循环：只做派发，handler 在线程池执行（E-09 不阻塞轮询）"""
         while self._running:
             try:
-                self._check_and_execute_tasks()
+                self._check_and_execute_tasks(wait=False)
                 time.sleep(1)  # 每秒检查一次
             except Exception as e:
                 logger.exception("Error in scheduler loop: %s", e)
                 time.sleep(5)  # 出错后等待更长时间
 
-    def _check_and_execute_tasks(self) -> None:
-        """检查并执行到期任务"""
+    def _check_and_execute_tasks(self, *, wait: bool = True) -> None:
+        """检查并派发到期任务。
+
+        E-09：handler 提交线程池执行，受 `_maxConcurrentTasks` 并发上限约束；
+        调度循环传 wait=False 只做派发；默认 wait=True 保留旧同步调用语义
+        （单测/手工触发等待任务完成）。
+        """
+        claimed: List[ScheduledTask] = []
         with self._task_lock:
             due_tasks = [task for task in self._tasks.values() if task.is_due()]
+            if not due_tasks:
+                return
+            freeSlots = max(0, self._maxConcurrentTasks - len(self._inFlight))
+            for task in due_tasks:
+                if freeSlots <= 0:
+                    break
+                if task.max_runs is not None and task.run_count >= task.max_runs:
+                    task.cancel()
+                    task.next_run_at = None
+                    self._persist()
+                    self._emit_event("task_cancelled", task, {"reason": "max_runs_reached"})
+                    continue
+                task.mark_running()
+                self._inFlight.add(task.task_id)
+                self._persist()
+                claimed.append(task)
+                freeSlots -= 1
+        if not claimed:
+            return
+        executor = self._ensure_executor()
+        futures = []
+        for task in claimed:
+            future = executor.submit(self._execute_task, task, True)
+            future.add_done_callback(
+                lambda _future, tid=task.task_id: self._inFlight.discard(tid)
+            )
+            futures.append(future)
+        if wait:
+            for future in futures:
+                try:
+                    future.result()
+                except Exception as e:  # noqa: BLE001 - 单个任务异常不拖垮其余
+                    logger.exception("Scheduled task worker failed: %s", e)
 
-        for task in due_tasks:
-            self._execute_task(task)
+    def _invokeHandler(self, handler: Callable, task: ScheduledTask, context: FlowContext) -> Any:
+        """在独立守护线程执行 handler 并施加单任务超时（无法强杀时诚实报超时）。"""
+        timeout = float(getattr(self, "_taskTimeoutSeconds", 0.0) or 0.0)
+        if timeout <= 0:
+            return handler(task, context)
+        outcome: Dict[str, Any] = {}
 
-    def _execute_task(self, task: ScheduledTask) -> None:
-        """执行任务"""
+        def _run() -> None:
+            try:
+                outcome["result"] = handler(task, context)
+            except BaseException as exc:  # noqa: BLE001 - 原样回传由调用方定状态
+                outcome["error"] = exc
+
+        worker = threading.Thread(
+            target=_run, daemon=True, name=f"sched-handler-{str(task.task_id)[:8]}",
+        )
+        worker.start()
+        worker.join(timeout)
+        if worker.is_alive():
+            raise TimeoutError(f"task {task.task_id} timed out after {timeout}s")
+        if "error" in outcome:
+            raise outcome["error"]
+        return outcome.get("result")
+
+    def _execute_task(self, task: ScheduledTask, _alreadyRunning: bool = False) -> None:
+        """执行任务（max_runs 守卫 + 超时 + 状态落盘）"""
+        with self._task_lock:
+            reachedMax = task.max_runs is not None and task.run_count >= task.max_runs
+            if reachedMax:
+                task.cancel()
+                task.next_run_at = None
+                self._persist()
+        if reachedMax:
+            self._emit_event("task_cancelled", task, {"reason": "max_runs_reached"})
+            logger.info("Task cancelled (max_runs reached): %s (%s)", task.task_id, task.name)
+            return
+
         handler = self._task_handlers.get(task.action)
         if not handler:
             logger.error("No handler registered for action: %s", task.action)
-            task.mark_failed(f"No handler for action: {task.action}")
+            with self._task_lock:
+                task.mark_failed(f"No handler for action: {task.action}")
+                self._persist()
+            self._emit_event("task_failed", task, {"error": f"No handler for action: {task.action}"})
             return
 
-        task.mark_running()
-        self._persist()
+        if not _alreadyRunning:
+            with self._task_lock:
+                task.mark_running()
+                self._persist()
         self._emit_event("task_started", task)
 
         try:
             # 创建执行上下文
             context = FlowContext()
+            # 执行处理器（独立线程 + 超时）
+            result = self._invokeHandler(handler, task, context)
 
-            # 执行处理器
-            result = handler(task, context)
-
-            task.mark_completed(result)
-            self._persist()
+            with self._task_lock:
+                task.mark_completed(result)
+                self._persist()
             self._emit_event("task_completed", task)
             logger.info("Task completed: %s (%s)", task.task_id, task.name)
 
         except Exception as e:
-            task.mark_failed(str(e))
-            self._persist()
+            with self._task_lock:
+                task.mark_failed(str(e))
+                self._persist()
             self._emit_event("task_failed", task, {"error": str(e)})
             logger.exception("Task failed: %s (%s): %s", task.task_id, task.name, e)
 
@@ -479,6 +612,7 @@ def _on_scheduler_task_event(event_data: Dict[str, Any]) -> None:
 def get_scheduler() -> AgentScheduler:
     """获取全局调度器（创建时注册通知桥；单例创建路径天然幂等，不叠加 handler）"""
     scheduler = AgentScheduler()
+    scheduler.recoverOrphanedRunning()
     scheduler.add_event_handler(_on_scheduler_task_event)
     return scheduler
 
@@ -488,10 +622,12 @@ def ensure_scheduler_running(scheduler: Optional[AgentScheduler] = None) -> bool
 
     - 应用启动：重启后把上个进程留下的 pending 任务接上；
     - 新建任务：REST 与 Agent 工具两条入口都在落库后调用本函数。
+    E-09：激活前先把上次进程遗留的 running 孤儿归一为 failed 并留痕。
     """
     target = scheduler or get_scheduler()
     if target.get_statistics().get("is_running"):
         return True
+    target.recoverOrphanedRunning()
     if not target.list_tasks("pending"):
         return False
     target.start()

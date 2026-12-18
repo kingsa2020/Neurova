@@ -138,6 +138,12 @@ class ScheduledTask:
         self.run_count += 1
         self.updated_at = time.time()
 
+        # E-09：达到 max_runs 上限后不再续排（保留 completed 终态与最近结果）
+        if self.max_runs is not None and self.run_count >= self.max_runs:
+            self.next_run_at = None
+            self.status = "completed"
+            return
+
         # 计算下次运行时间
         if self.interval_seconds:
             self.next_run_at = compute_next_run(interval_seconds=self.interval_seconds)

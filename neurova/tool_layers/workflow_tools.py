@@ -551,6 +551,8 @@ class WorkflowToolsMixin:
                     max_runs = int(max_runs)
                 except (TypeError, ValueError):
                     return {"success": False, "error": "max_runs 必须是整数"}
+                if max_runs <= 0:
+                    return {"success": False, "error": "max_runs 必须大于 0"}
 
             task = ScheduledTask(
                 name=str(params.get("name") or "定时任务").strip() or "定时任务",
