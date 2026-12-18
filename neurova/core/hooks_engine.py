@@ -39,7 +39,12 @@ KNOWN_EVENTS = (
     "PermissionRequest",
     "PostToolUseFailure",
 )
-_DEFAULT_HOOKS_FILE = dataPath("hooks.json")
+#: 测试/特殊部署可注入显式路径；生产留 None -> 调用期 dataPath
+_DEFAULT_HOOKS_FILE: Optional[str] = None
+
+
+def _defaultHooksFile() -> str:
+    return _DEFAULT_HOOKS_FILE or dataPath("hooks.json")
 _DEFAULT_TIMEOUT = 60
 _MAX_TIMEOUT = 600
 _MAX_CONTEXT_CHARS = 4000
@@ -57,8 +62,8 @@ class HookEngine:
 
     def __init__(self, config_file: Optional[str] = None):
         self.config_file = config_file or os.environ.get(
-            "NEUROVA_HOOKS_CONFIG", _DEFAULT_HOOKS_FILE
-        )
+            "NEUROVA_HOOKS_CONFIG"
+        ) or _defaultHooksFile()
         self._lock = threading.RLock()
         self._hooks: Dict[str, List[Dict[str, Any]]] = {}
         self._loaded = False

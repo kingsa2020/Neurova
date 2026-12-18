@@ -20,14 +20,19 @@ from neurova.core.data_root import dataPath
 
 logger = get_logger(__name__)
 
-_DEFAULT_PATH = dataPath("security/mcp_tool_grants.json")
+#: 测试/特殊部署可注入显式路径；生产留 None -> 调用期 dataPath
+_DEFAULT_PATH: Optional[str] = None
+
+
+def _defaultStorePath() -> Path:
+    return Path(_DEFAULT_PATH) if _DEFAULT_PATH else Path(dataPath("security/mcp_tool_grants.json"))
 
 
 class ToolGrantStore:
     """MCP 工具持久授权（server, tool 粒度；原子 JSON 写）。"""
 
     def __init__(self, path: Optional[str] = None):
-        self._path = Path(path or _DEFAULT_PATH)
+        self._path = Path(path) if path else _defaultStorePath()
         self._lock = threading.RLock()
         self._grants: Dict[str, Dict[str, Any]] = {}
         self._loaded = False

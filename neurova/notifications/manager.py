@@ -30,7 +30,8 @@ from neurova.core.data_root import dataPath
 
 logger = get_logger(__name__)
 
-_DEFAULT_STORAGE = dataPath("notifications.json")
+#: 测试/特殊部署可注入显式路径；生产留 None -> 调用期 dataPath
+_DEFAULT_STORAGE: Optional[str] = None
 
 #: 模块级推送事件循环线程（B10）：所有通知推送复用同一个 loop/线程，
 #: 不再每条通知新建 daemon thread + asyncio.new_event_loop()。
@@ -106,7 +107,10 @@ class NotificationManager:
             storage_path: 通知持久化文件路径（默认 NEUROVA_NOTIFICATIONS_PATH 或 data/notifications.json）
         """
         self._storage_path = pathlib.Path(
-            storage_path or os.environ.get("NEUROVA_NOTIFICATIONS_PATH") or _DEFAULT_STORAGE
+            storage_path
+            or os.environ.get("NEUROVA_NOTIFICATIONS_PATH")
+            or _DEFAULT_STORAGE
+            or dataPath("notifications.json")
         )
         self._notifications: Dict[str, Notification] = {}
         self._user_notifications: Dict[str, List[str]] = {}  # user_id -> notification_ids

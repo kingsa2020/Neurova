@@ -22,7 +22,12 @@ from neurova.core.logger import get_logger
 
 logger = get_logger(__name__)
 
-_DB_PATH = dataPath("mobile_push.db")
+#: 测试/特殊部署可注入显式路径；生产留 None -> 调用期 dataPath（不 import 期钉死数据根）
+_DB_PATH: Optional[str] = None
+
+
+def _dbPath() -> Path:
+    return Path(_DB_PATH) if _DB_PATH else Path(dataPath("mobile_push.db"))
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS mobile_push_tokens (
@@ -41,7 +46,7 @@ _LOCK = threading.RLock()
 
 
 def _connect() -> sqlite3.Connection:
-    conn = sqlite3.connect(_DB_PATH)
+    conn = sqlite3.connect(str(_dbPath()))
     conn.row_factory = sqlite3.Row
     apply_migrations(conn, domain="mobile_push")
     return conn
@@ -111,4 +116,4 @@ def list_tokens_for_user(user_id: str) -> List[PushTokenRecord]:
 
 
 def db_path() -> Path:
-    return Path(_DB_PATH)
+    return _dbPath()

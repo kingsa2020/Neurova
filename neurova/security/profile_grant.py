@@ -27,7 +27,12 @@ from neurova.core.data_root import dataPath
 
 logger = get_logger(__name__)
 
-_DEFAULT_PATH = dataPath("security/profile_grants.json")
+#: 测试/特殊部署可注入显式路径；生产留 None -> 调用期 dataPath
+_DEFAULT_PATH: Optional[str] = None
+
+
+def _defaultStorePath() -> Path:
+    return Path(_DEFAULT_PATH) if _DEFAULT_PATH else Path(dataPath("security/profile_grants.json"))
 
 # 作用域 → TTL 秒（long=0 表示不过期）
 _SCOPE_TTL = {"task": 3600, "session": 4 * 3600, "long": 0}
@@ -37,7 +42,7 @@ class ProfileGrantStore:
     """profile 附身授权存储（user_id::profile 粒度；原子 JSON 写）。"""
 
     def __init__(self, path: Optional[str] = None):
-        self._path = Path(path or _DEFAULT_PATH)
+        self._path = Path(path) if path else _defaultStorePath()
         self._lock = threading.RLock()
         self._grants: Dict[str, Dict[str, Any]] = {}
         self._loaded = False

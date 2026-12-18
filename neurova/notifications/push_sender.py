@@ -37,7 +37,12 @@ _FCM_SCOPE = "https://www.googleapis.com/auth/firebase.messaging"
 _HARMONY_TOKEN_URL = "https://oauth-login.cloud.huawei.com/oauth2/v3/token"
 _HARMONY_SEND_URL = "https://push-api.cloud.huawei.com/v1/{app_id}/messages:send"
 
-_CREDENTIAL_FILE = dataPath("push_credentials.json")
+#: 测试/特殊部署可注入显式路径；生产留 None -> 调用期 dataPath
+_CREDENTIAL_FILE: Optional[Any] = None
+
+
+def _credentialFilePath() -> Path:
+    return Path(_CREDENTIAL_FILE) if _CREDENTIAL_FILE else Path(dataPath("push_credentials.json"))
 
 _tokenCache: Dict[str, Any] = {}
 #: 测试注入口：非 None 时替代 httpx 发送（返回 (status, body)）
@@ -46,7 +51,7 @@ _posterOverride = None
 
 def _readCredentialFile() -> Dict[str, str]:
     """读加密凭据文件（值经 secret_store 加密；缺文件/解密失败按未配置处理）。"""
-    path = Path(_CREDENTIAL_FILE)
+    path = _credentialFilePath()
     if not path.is_file():
         return {}
     try:
