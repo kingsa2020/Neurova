@@ -489,19 +489,26 @@ class EnterpriseIngestor:
             truncated = False
             skipped: List[Dict[str, Any]] = []
             requestRows: List[Dict[str, Any]] = []
+            fetchedBatches: List[Tuple[str, List[Dict[str, Any]]]] = []
             fieldNames = [f.name for f in dcFields(AdmissionRequest)]
             fetchLimit = int(fetchLimit or _FETCH_BATCH_LIMIT)
             maxBatches = int(maxBatches or _RUN_ONCE_MAX_BATCHES)
+            shareTo = [str(t).strip() for t in (config.get("share_tenants") or [])
+                       if str(t or "").strip()]
             try:
                 while batches < maxBatches:
                     change = await adapter.fetchBatch(cursor or None, fetchLimit)
                     batches += 1
+                    batchToken = str(cursor.token or "")
+                    batchRows = list(change.rows or [])
                     requests, batchSkipped = self._mapRequests(
-                        descriptor, change.rows, tenant, str(cursor.token or ""))
+                        descriptor, batchRows, tenant, batchToken)
                     skipped.extend(batchSkipped)
                     for request in requests:
                         requestRows.append({name: getattr(request, name)
                                             for name in fieldNames})
+                    if batchRows:
+                        fetchedBatches.append((batchToken, batchRows))
                     if (change.nextCursor is not None
                             and not change.nextCursor.isEmpty()):
                         cursor = change.nextCursor
@@ -511,13 +518,91 @@ class EnterpriseIngestor:
                 else:
                     truncated = True
 
+                def _toRows(reqs: List[Any]) -> List[Dict[str, Any]]:
+                    return [{name: getattr(request, name) for name in fieldNames}
+                            for request in reqs]
+
+                projectedRows: Dict[str, List[Dict[str, Any]]] = {}
+                for targetTenant in shareTo:
+                    rows: List[Dict[str, Any]] = []
+                    for batchToken, batchRows in fetchedBatches:
+                        reqs, _projSkipped = self._mapRequests(
+                            descriptor, batchRows, targetTenant, batchToken,
+                            originTenant=tenant)
+                        rows.extend(_toRows(reqs))
+                    projectedRows[targetTenant] = rows
+
                 def _progress(done: int, total: int) -> None:
                     if onProgress is not None:
                         onProgress(done, total)
 
-                receipt = bulkLoadFacts(self._store, requestRows,
-                                        batchSize=batchSize,
-                                        onProgress=_progress, dryRun=dryRun)
+                def _projectionFail(receipt: Dict[str, Any],
+                                    targetTenant: str) -> Dict[str, Any]:
+                    failed = [{"index": item.get("index"),
+                               "reason": "投影到 %s: %s" % (
+                                   targetTenant, item.get("reason"))}
+                              for item in (receipt.get("failed") or [])]
+                    return dict(receipt, failed=failed, admitted=0)
+
+                projectedCounts: Dict[str, int] = {}
+                if dryRun:
+                    receipt = bulkLoadFacts(self._store, requestRows,
+                                            batchSize=batchSize,
+                                            onProgress=_progress, dryRun=True)
+                    if not receipt.get("failed"):
+                        for targetTenant in shareTo:
+                            projReceipt = bulkLoadFacts(
+                                self._store, projectedRows[targetTenant],
+                                batchSize=batchSize, dryRun=True)
+                            if projReceipt.get("failed"):
+                                receipt = dict(receipt, admitted=0, failed=[
+                                    {"index": item.get("index"),
+                                     "reason": "投影到 %s: %s" % (
+                                         targetTenant, item.get("reason"))}
+                                    for item in projReceipt["failed"]])
+                                break
+                else:
+                    class _BulkAbort(Exception):
+                        def __init__(self, abortReceipt: Dict[str, Any]):
+                            super().__init__("initial bulk aborted")
+                            self.receipt = abortReceipt
+
+                    try:
+                        # 外层 savepoint 覆盖源租户与全部共享目标租户：任一目标
+                        # 预检/落盘失败都整体回滚，保持“要么全进、要么零落盘”。
+                        with self._store.batchScope():
+                            receipt = bulkLoadFacts(
+                                self._store, requestRows, batchSize=batchSize,
+                                onProgress=_progress, dryRun=False)
+                            if receipt.get("failed"):
+                                raise _BulkAbort(receipt)
+                            for targetTenant in shareTo:
+                                projReceipt = bulkLoadFacts(
+                                    self._store, projectedRows[targetTenant],
+                                    batchSize=batchSize, dryRun=False)
+                                if projReceipt.get("failed"):
+                                    raise _BulkAbort(_projectionFail(
+                                        projReceipt, targetTenant))
+                                projectedCounts[targetTenant] = int(
+                                    projReceipt.get("admitted") or 0)
+                    except _BulkAbort as abort:
+                        receipt = dict(abort.receipt)
+                        receipt["admitted"] = 0
+                        self._recordHistorySafe(
+                            tenant, source, "initial_bulk", "error", startedAt,
+                            reason=str(receipt.get("failed") or [])[:2],
+                            batches=batches, admitted=0,
+                            rowsSkipped=len(skipped), truncated=truncated,
+                            cursorBefore=cursorBefore,
+                            cursorAfter=cursorBefore)
+                        receipt.update({
+                            "batches": batches, "truncated": truncated,
+                            "cursor": cursorBefore, "skipped": skipped,
+                            "projected": {},
+                            "entries": {"written": 0, "duplicated": 0, "skipped": 0},
+                        })
+                        return receipt
+
                 if receipt.get("failed"):
                     # 整批零落盘：游标不推进（本轮拉取作废，下轮重拉重放）
                     self._recordHistorySafe(
@@ -527,18 +612,36 @@ class EnterpriseIngestor:
                         truncated=truncated, cursorBefore=cursorBefore,
                         cursorAfter=cursorBefore)
                     receipt.update({"batches": batches, "truncated": truncated,
-                                    "cursor": cursorBefore, "skipped": skipped})
+                                    "cursor": cursorBefore, "skipped": skipped,
+                                    "projected": {},
+                                    "entries": {"written": 0, "duplicated": 0, "skipped": 0}})
                     return receipt
+
+                entries = {"written": 0, "duplicated": 0, "skipped": 0}
                 if not dryRun:
+                    # 正文分档能力钩子（与 runOnceAsync 同契约）：存档聊天源
+                    # 在 facts 之外把文本行写入条目链；dry-run 零写入。
+                    entryWriter = getattr(adapter, "writeArchiveEntries", None)
+                    if entryWriter is not None:
+                        for _batchToken, batchRows in fetchedBatches:
+                            entryOutcome = await entryWriter(
+                                batchRows, tenantId=tenant)
+                            if entryOutcome.get("applied", True):
+                                for key in ("written", "duplicated", "skipped"):
+                                    entries[key] += int(entryOutcome.get(key) or 0)
                     self.saveCursor(tenant, source, str(cursor.token or ""))
                 self._recordHistorySafe(
                     tenant, source, "initial_bulk", "ok", startedAt,
                     batches=batches, admitted=receipt.get("admitted", 0),
-                    rowsSkipped=len(skipped), truncated=truncated,
+                    rowsSkipped=len(skipped),
+                    entriesWritten=entries.get("written", 0),
+                    truncated=truncated,
                     cursorBefore=cursorBefore, cursorAfter=str(cursor.token or ""))
                 receipt.update({"batches": batches, "truncated": truncated,
                                 "cursor": str(cursor.token or ""),
-                                "skipped": skipped})
+                                "skipped": skipped,
+                                "projected": projectedCounts,
+                                "entries": entries})
                 return receipt
             except Exception as exc:
                 self._recordHistorySafe(
