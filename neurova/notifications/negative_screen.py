@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 from neurova.core.logger import get_logger
+import os
 import threading
 import time
 import uuid
@@ -25,6 +26,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
+from neurova.core.atomic_io import atomic_write_text
 from neurova.core.data_root import callerPath
 
 logger = get_logger(__name__)
@@ -86,11 +88,12 @@ class NegativeScreenConfig:
             return self.auth_code + "***"
         return self.auth_code[:4] + "***"
 
-    def to_dict(self) -> Dict[str, Any]:
-        """序列化为字典"""
+    def to_dict(self, *, include_secret: bool = False) -> Dict[str, Any]:
+        """序列化为字典；默认只输出脱敏 auth_code，明文须显式 include_secret=True。"""
         return {
             "user_id": self.user_id,
-            "auth_code": self.auth_code,
+            "auth_code": self.auth_code if include_secret else self.masked_auth_code,
+            "masked_auth_code": self.masked_auth_code,
             "enabled": self.enabled,
             "push_url": self.push_url,
             "timeout": self.timeout,
@@ -99,10 +102,15 @@ class NegativeScreenConfig:
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> NegativeScreenConfig:
-        """从字典反序列化"""
+        """从字典反序列化；带 enc:v1: 前缀的 auth_code 走 secret_store 解密（坏密文抛错）。"""
+        auth_code = data.get("auth_code")
+        if isinstance(auth_code, str) and auth_code.startswith("enc:v1:"):
+            from neurova.security.secret_store import decrypt_secret
+
+            auth_code = decrypt_secret(auth_code)
         return cls(
             user_id=data.get("user_id", ""),
-            auth_code=data.get("auth_code"),
+            auth_code=auth_code,
             enabled=data.get("enabled", False),
             push_url=data.get("push_url", cls.push_url),
             timeout=data.get("timeout", 30),
@@ -150,13 +158,26 @@ class NegativeScreenConfigManager:
         try:
             data = json.loads(legacy.read_text(encoding="utf-8"))
             data["user_id"] = "default"
-            target.write_text(
-                json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
-            )
+            migrated = NegativeScreenConfig.from_dict(data)
+            self._writeConfigFile(target, migrated)
             legacy.unlink()
             logger.info("负一屏配置口径迁移: default_user.json → default.json")
         except Exception as e:
             logger.error("负一屏配置口径迁移失败: %s", e)
+
+    def _writeConfigFile(self, config_path: Path, config: NegativeScreenConfig) -> None:
+        """密文 + 原子写落盘：auth_code 经 secret_store 加密，整文件 tmp+replace。"""
+        payload = config.to_dict(include_secret=True)
+        authCode = payload.get("auth_code")
+        if authCode:
+            from neurova.security.secret_store import encrypt_secret
+
+            payload["auth_code"] = encrypt_secret(str(authCode))
+        atomic_write_text(config_path, json.dumps(payload, ensure_ascii=False, indent=2))
+        try:
+            os.chmod(config_path, 0o600)
+        except OSError:  # Windows 无 POSIX 权限位
+            pass
 
     def _get_config_path(self, user_id: str) -> Path:
         """获取用户配置文件路径"""
@@ -211,9 +232,7 @@ class NegativeScreenConfigManager:
         with self._lock:
             try:
                 config_path = self._get_config_path(config.user_id)
-
-                with open(config_path, "w", encoding="utf-8") as f:
-                    json.dump(config.to_dict(), f, ensure_ascii=False, indent=2)
+                self._writeConfigFile(config_path, config)
 
                 # 更新缓存
                 self._cache[config.user_id] = config
@@ -268,7 +287,8 @@ class NegativeScreenConfigManager:
                         data = json.load(f)
 
                     config = NegativeScreenConfig.from_dict(data)
-                    configs.append(config)
+                    # 读面默认脱敏：list_configs 不向调用方回传明文 auth_code
+                    configs.append(NegativeScreenConfig.from_dict(config.to_dict()))
 
                 except Exception as e:
                     logger.warning("读取配置文件失败: %s, error=%s", config_file, e)

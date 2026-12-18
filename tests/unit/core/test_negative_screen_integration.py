@@ -63,8 +63,9 @@ class TestNegativeScreenConfig:
 
         data = config.to_dict()
         assert data["user_id"] == "user_001"
-        assert data["auth_code"] == "test_auth_code"
+        assert data["auth_code"] == "test***", "to_dict 默认必须脱敏 auth_code"
         assert data["enabled"] is True
+        assert config.to_dict(include_secret=True)["auth_code"] == "test_auth_code"
 
     def test_config_from_dict(self):
         """测试反序列化"""
