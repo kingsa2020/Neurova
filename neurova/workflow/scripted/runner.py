@@ -138,10 +138,8 @@ async def _amain() -> None:
 
     safeBuiltins = {n: getattr(_builtinModule, n) for n in safeNames if hasattr(_builtinModule, n)}
     ctx = _ProxyCtx(_emitLine, safeBuiltins)
-    # 续跑重放：账本里已留痕的调用按序复用结果（不重复执行副作用）
-    for row in replayCalls:
-        ctx._seq += 1
-        ctx.resolveCallResult(ctx._seq, row.get("result"))
+    # 续跑重放由父侧按 callTool 消息匹配并回传历史结果；子进程 seq 从 1 重新计数，
+    # 与 journal 中 callTool.seq 对齐（不再预先推进 _seq，否则首调序号偏移）。
 
     scriptTask = asyncio.create_task(_runScriptTask(script, ctx, safeBuiltins))
     lineTask = asyncio.create_task(bridge.nextLine())

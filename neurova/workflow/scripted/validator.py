@@ -34,6 +34,7 @@ _BANNED_BUILTINS = {
 #   9004 main 入口缺失或签名不符
 #   9005 禁止 dunder 属性访问
 #   9006 禁止危险内建调用
+#   9007 禁止下划线开头属性/标识符（私有逃逸面）
 _CODE_EMPTY = 9001
 _CODE_SYNTAX = 9001
 _CODE_IMPORT = 9002
@@ -41,6 +42,7 @@ _CODE_GLOBAL = 9003
 _CODE_ENTRY = 9004
 _CODE_DUNDER = 9005
 _CODE_BANNED = 9006
+_CODE_PRIVATE = 9007
 
 
 def _walkScript(
@@ -137,6 +139,22 @@ def _walkScript(
                         "line": getattr(node, "lineno", None),
                     }
                 )
+            elif attr.startswith("_"):
+                diagnostics.append(
+                    {
+                        "code": _CODE_PRIVATE,
+                        "message": f"禁止访问下划线开头属性 .{attr}（行 {getattr(node, 'lineno', '?')}）",
+                        "line": getattr(node, "lineno", None),
+                    }
+                )
+        if isinstance(node, ast.Name) and node.id.startswith("_"):
+            diagnostics.append(
+                {
+                    "code": _CODE_PRIVATE,
+                    "message": f"禁止使用下划线开头标识符 {node.id}（行 {getattr(node, 'lineno', '?')}）",
+                    "line": getattr(node, "lineno", None),
+                }
+            )
         if isinstance(node, ast.Call):
             func = node.func
             name = getattr(func, "id", None)

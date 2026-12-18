@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import sys
@@ -40,6 +41,14 @@ SAFE_BUILTINS: Dict[str, Any] = {
 DEFAULT_TIMEOUT = 120.0
 MAX_TIMEOUT = 600.0
 MAX_CALL_RESULT_CHARS = 100_000
+
+
+class _ReplayMismatch(RuntimeError):
+    """journal 记录与当前脚本/调用不匹配：拒绝按序复用历史结果。"""
+
+
+class _ScriptProtocolError(RuntimeError):
+    """子进程帧协议非法（序号倒退/缺布尔 success 等）。"""
 
 
 async def runScriptedWorkflowSubprocess(
@@ -77,6 +86,16 @@ async def runScriptedWorkflowSubprocess(
             "error": "脚本存在结果未定的 callIntent，拒绝自动重放副作用；请核对工具侧审计后人工裁决",
             "unresolved_intents": unresolvedIntents,
         }
+    scriptHash = hashlib.sha256(script.encode("utf-8")).hexdigest()
+    resumeList = list(resumeRows or [])
+    if resumeList:
+        recordedHashes = {str(r.get("scriptHash") or "") for r in resumeList}
+        if recordedHashes != {scriptHash}:
+            return {
+                "success": False, "status": "replay_mismatch",
+                "logs": [], "vars": {}, "calls": [],
+                "error": "续跑脚本与 journal 记录不一致（脚本已变更或缺少哈希），拒绝按序复用历史结果",
+            }
     effectiveTimeout = min(max(float(timeout), 5.0), MAX_TIMEOUT)
     env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
 
@@ -95,11 +114,13 @@ async def runScriptedWorkflowSubprocess(
     def _journalCall(seq: int, name: str, params: Dict, result: Any, replayed: bool) -> None:
         state["calls"].append({"name": name, "params": params, "result": result, "replayed": replayed})
         if journal is not None and not replayed:
-            journal.append({"seq": seq, "kind": "callTool", "name": name, "params": params, "result": result})
+            journal.append({"seq": seq, "kind": "callTool", "name": name, "params": params,
+                            "result": result, "scriptHash": scriptHash})
 
     async def _pump() -> None:
         nonlocal done
         replayIdx = 0
+        lastSeq = 0
         proc.stdin.write(
             (json.dumps({"type": "start", "script": script,
                          "replayCalls": replayCalls,
@@ -119,15 +140,28 @@ async def runScriptedWorkflowSubprocess(
             if mtype == "callTool":
                 name = str(msg.get("name") or "")
                 params = dict(msg.get("params") or {})
-                seq = int(msg.get("seq", 0))
+                rawSeq = msg.get("seq")
+                if not isinstance(rawSeq, int) or isinstance(rawSeq, bool) or rawSeq <= lastSeq:
+                    raise _ScriptProtocolError("脚本调用序号非法或倒退: %r" % (rawSeq,))
+                seq = rawSeq
+                lastSeq = seq
                 if replayIdx < len(replayCalls):
-                    result = replayCalls[replayIdx].get("result")
+                    expected = replayCalls[replayIdx]
+                    expectedParams = dict(expected.get("params") or {})
+                    if (seq != expected.get("seq") or name != str(expected.get("name") or "")
+                            or params != expectedParams):
+                        raise _ReplayMismatch(
+                            "续跑调用与 journal 不匹配：期望 seq=%r name=%r，实际 seq=%r name=%r"
+                            % (expected.get("seq"), expected.get("name"), seq, name)
+                        )
+                    result = expected.get("result")
                     replayIdx += 1
                     _journalCall(seq, name, params, result, replayed=True)
                 else:
                     if journal is not None:
                         journal.append({
                             "seq": seq, "kind": "callIntent", "name": name, "params": params,
+                            "scriptHash": scriptHash,
                         })
                     result = await callTool(name, params)
                     _journalCall(seq, name, params, result, replayed=False)
@@ -140,19 +174,37 @@ async def runScriptedWorkflowSubprocess(
                 message = str(msg.get("message") or "")
                 state["logs"].append(message)
                 if journal is not None:
-                    journal.append({"seq": msg.get("seq"), "kind": "log", "message": message})
+                    journal.append({"seq": msg.get("seq"), "kind": "log", "message": message,
+                                    "scriptHash": scriptHash})
             elif mtype == "setVar":
                 name = str(msg.get("name") or "")
                 state["vars"][name] = msg.get("value")
                 if journal is not None:
                     journal.append({"seq": msg.get("seq"), "kind": "setVar",
-                                    "name": name, "value": msg.get("value")})
+                                    "name": name, "value": msg.get("value"),
+                                    "scriptHash": scriptHash})
             elif mtype == "done":
+                if not isinstance(msg.get("success"), bool):
+                    raise _ScriptProtocolError("脚本 done 帧缺少布尔 success")
                 done = dict(msg)
                 return
 
     try:
         await asyncio.wait_for(_pump(), timeout=effectiveTimeout)
+    except _ReplayMismatch as e:
+        proc.kill()
+        await proc.wait()
+        return {
+            "success": False, "status": "replay_mismatch", "error": str(e),
+            "logs": state["logs"], "vars": state["vars"], "calls": state["calls"][-50:],
+        }
+    except _ScriptProtocolError as e:
+        proc.kill()
+        await proc.wait()
+        return {
+            "success": False, "status": "protocol_error", "error": str(e),
+            "logs": state["logs"], "vars": state["vars"], "calls": state["calls"][-50:],
+        }
     except asyncio.TimeoutError:
         proc.kill()
         await proc.wait()
