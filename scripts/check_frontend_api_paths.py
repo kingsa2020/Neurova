@@ -300,21 +300,34 @@ def missingPaths(frontendPaths, snapshotPaths) -> list:
     return missing
 
 
-def collectMissingPaths(projectRoot, known=None) -> dict:
-    """返回 {缺失路径: [引用文件, ...]}；known 缺省时读仓库真快照。"""
+def scanFrontend(projectRoot, known=None) -> tuple:
+    """单次扫描前端文件：返回 (missingPaths, fileCount, extractedPathCount)。
+
+    main 与 collectMissingPaths 共用此入口，不再各自全量读盘解析一遍。
+    """
     root = Path(projectRoot)
     if known is None:
         snapshotPath = root / "contracts" / "openapi.snapshot.json"
         known = snapshotPathSet(loadSnapshot(snapshotPath))
     missing: dict = {}
-    for file in iterFrontendFiles(root):
+    files = iterFrontendFiles(root)
+    extracted = 0
+    for file in files:
         try:
             text = file.read_text(encoding="utf-8")
         except UnicodeDecodeError:
             text = file.read_text(encoding="utf-8", errors="replace")
-        for path in missingPaths(extractFrontendPaths(text), known):
-            relative = str(file.relative_to(root)).replace("\\", "/")
+        paths = extractFrontendPaths(text)
+        extracted += len(paths)
+        relative = str(file.relative_to(root)).replace("\\", "/")
+        for path in missingPaths(paths, known):
             missing.setdefault(path, []).append(relative)
+    return missing, len(files), extracted
+
+
+def collectMissingPaths(projectRoot, known=None) -> dict:
+    """返回 {缺失路径: [引用文件, ...]}；known 缺省时读仓库真快照。"""
+    missing, _fileCount, _extracted = scanFrontend(projectRoot, known)
     return missing
 
 
@@ -340,19 +353,10 @@ def main(argv=None) -> int:
         print(f"[check_frontend_api_paths] 快照不是合法 JSON：{exc}")
         return 1
 
-    files = iterFrontendFiles(root)
-    extracted = 0
-    for file in files:
-        try:
-            text = file.read_text(encoding="utf-8")
-        except UnicodeDecodeError:
-            text = file.read_text(encoding="utf-8", errors="replace")
-        extracted += len(extractFrontendPaths(text))
-
-    missing = collectMissingPaths(root, known)
+    missing, fileCount, extracted = scanFrontend(root, known)
     if not missing:
         print(
-            f"[check_frontend_api_paths] 前端 {len(files)} 个文件、{extracted} 条请求路径"
+            f"[check_frontend_api_paths] 前端 {fileCount} 个文件、{extracted} 条请求路径"
             f"全部命中契约快照（快照路径 {len(known)} 条）"
         )
         return 0
