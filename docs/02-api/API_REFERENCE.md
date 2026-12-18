@@ -457,7 +457,7 @@
 > 守卫 `tests/unit/api/test_authSurfaceFreshness.py` 逐字比对，漂移即红。
 > 口径：只认**路由依赖图**里的身份/角色门；在 handler 体内自验 token 的那一类**未覆盖**，要确认它只能真打请求。404/405 不算门。
 
-**汇总**：路由 1082 条（含方法展开）——需认证 **1061**、公开 **21**。
+**汇总**：路由 1094 条（含方法展开）——需认证 **1071**、公开 **23**。
 
 | 模块前缀 | 路由 | 需认证 | 公开 |
 |----------|------|--------|------|
@@ -509,7 +509,9 @@
 | `marketplace` | 12 | 12 | 0 |
 | `media` | 15 | 15 | 0 |
 | `memory` | 72 | 72 | 0 |
+| `memory-assets` | 10 | 10 | 0 |
 | `memory-enhancement` | 6 | 6 | 0 |
+| `memory-proxy` | 2 | 0 | 2 |
 | `memory-settings` | 11 | 11 | 0 |
 | `memory-share-groups` | 11 | 11 | 0 |
 | `metacognition` | 10 | 10 | 0 |
@@ -573,6 +575,8 @@
 - `GET /api/v1/health/checks/{name}`
 - `POST /api/v1/health/recover`
 - `GET /api/v1/health/report`
+- `POST /api/v1/memory-proxy/{agent_id}/v1/chat/completions`
+- `POST /api/v1/memory-proxy/{agent_id}/v1/messages`
 <!-- auth-surface:end -->
 
 > **抽样复核（裁定 C，2026-10-22）**：对机器段里 49 条安全的 GET 逐条以无凭证真打（隔离数据根）

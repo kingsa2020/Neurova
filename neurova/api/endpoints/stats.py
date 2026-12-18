@@ -29,7 +29,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from neurova.api.deps import get_current_user, get_optional_user
+from neurova.api.auth import get_current_user
 from neurova.api.endpoints import get_app_state
 from neurova.core.logger import get_logger
 
@@ -401,35 +401,41 @@ async def get_usage_overview(
     request: Request,
     days: int = Query(default=365, ge=7, le=730, description="热力图窗口天数"),
     trend_days: int = Query(default=30, ge=7, le=365, description="趋势图窗口天数"),
-    current_user: Optional[Dict[str, Any]] = Depends(get_optional_user),
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ):
     """使用统计总览（Kimi 式看板数据源，SQLite 持久化历史）。
 
     数据源: neurova.core.usage_history.UsageHistoryStore（multi_model_client
     每次 LLM 调用入账一行，落 data/usage_history.db，重启不归零）。
-    登录用户 → scope=user（隔离该用户）；匿名 → scope=global（全部用户合计）。
+    登录用户 → scope=user（隔离该用户）；admin → scope=global（全站合计）；
+    匿名由严格登录门拦 401，缺身份直调 fail-closed 返回空 user 作用域。
 
     返回 summary（累计/单日峰值/最长会话时长/当前与最长连续天数/活跃天数）
     + heatmap（连续 days 天，无记录=0）+ trends（按天×模型）+ by_model。
     """
     _get_request_id(request)
+    identity = current_user if isinstance(current_user, dict) else {}
+    userId = str(identity.get("user_id") or "").strip()
+    isAdmin = str(identity.get("role") or "").strip().lower() == "admin"
+    if not userId:
+        return _empty_usage_overview(days, "user")
+    scope = "global" if isAdmin else "user"
+    queryUserId: Optional[str] = None if isAdmin else userId
     try:
         from neurova.core.usage_history import compute_streaks, get_usage_history
 
-        user_id = (current_user or {}).get("user_id") or None
-        scope = "user" if user_id else "global"
         history = get_usage_history()
 
-        # 会话摘要（用户口径过滤；仅用于活跃日期/最长会话时长）
+        # 会话摘要（用户口径过滤；admin 为全站口径，仅用于活跃日期/最长会话时长）
         sessions: List[Dict[str, Any]] = []
         try:
             from neurova.session_repository import get_session_repository
 
-            sessions = get_session_repository().list_sessions(user_id=user_id or "")
+            sessions = get_session_repository().list_sessions(user_id=queryUserId or "")
         except Exception:
             sessions = []
 
-        daily = history.daily_totals(user_id=user_id)
+        daily = history.daily_totals(user_id=queryUserId)
         daily_map = {r["usage_date"]: r for r in daily}
 
         today = date.today()
@@ -446,21 +452,21 @@ async def get_usage_overview(
         trend_start = (today - timedelta(days=trend_days - 1)).isoformat()
         trends = [
             {"date": r["usage_date"], "model": r["model"], "tokens": int(r["tokens"] or 0)}
-            for r in history.daily_by_model(user_id=user_id)
+            for r in history.daily_by_model(user_id=queryUserId)
             if r["usage_date"] >= trend_start
         ]
 
         by_model = sorted(
             (
                 {"model": m["model"], "tokens": int(m["tokens"] or 0), "calls": int(m["calls"] or 0)}
-                for m in history.model_totals(user_id=user_id)
+                for m in history.model_totals(user_id=queryUserId)
             ),
             key=lambda m: m["tokens"],
             reverse=True,
         )
 
-        total = history.total(user_id=user_id)
-        peak = history.peak_daily(user_id=user_id)
+        total = history.total(user_id=queryUserId)
+        peak = history.peak_daily(user_id=queryUserId)
 
         # 活跃日期集 = token 日期 ∪ **会话有消息的那些天**。
         # 会话消息时间戳是「这天有没有真的聊过」的唯一事实源；`created_at`
@@ -479,12 +485,12 @@ async def get_usage_overview(
 
         cache_summary: Dict[str, Any] = {}
         try:
-            cache_summary = history.cache_totals(user_id=user_id)
+            cache_summary = history.cache_totals(user_id=queryUserId)
         except Exception:  # noqa: BLE001 — cache 汇总失败不影响主看板
             cache_summary = {}
 
         # D-R2 收尾观测项：服务商真实流量分布（与 by_model 同源同窗）
-        by_provider = _providerTrafficRows(history.provider_totals(user_id=user_id))
+        by_provider = _providerTrafficRows(history.provider_totals(user_id=queryUserId))
 
         return {
             "scope": scope,
@@ -512,12 +518,11 @@ async def get_usage_overview(
             # D-R2 收尾观测项：服务商真实流量分布（按 tokens 降序 + 份额%）
             "by_provider": by_provider,
             # P1-8：按模型延迟 p50/p95/max 报表
-            "latency_stats": history.latency_stats(user_id=user_id),
+            "latency_stats": history.latency_stats(user_id=queryUserId),
         }
     except Exception as e:  # noqa: BLE001 - 诚实回退零态，绝不 500
         logger.error(f"获取使用统计总览失败: {e}", exc_info=True)
-        scope = "user" if (current_user or {}).get("user_id") else "global"
-        return _empty_usage_overview(days, scope)
+        return _empty_usage_overview(days, "global" if isAdmin else "user")
 
 
 @router.get("/provider-usage")

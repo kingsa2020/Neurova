@@ -21,11 +21,12 @@ from neurova.models.cost_rollup import (
 from neurova.models.cost_store import get_llm_cost_store
 
 # P1-1（全库断点审计 2026-11-12）：本 router 曾整面裸挂——匿名可读全部成本账本，
-# /rollup/now 可被匿名强制跑重聚合。读面收登录，两条聚合触发面收 admin。
+# /rollup/now 可被匿名强制跑重聚合。F-18：全局成本账本读面对普通登录用户仍属
+# 跨用户财务数据，整面收 admin（含读面与聚合触发面）。
 router = APIRouter(
     prefix="/cost-rollup",
     tags=["cost-rollup"],
-    dependencies=[Depends(get_current_user)],
+    dependencies=[Depends(get_current_user), Depends(require_admin())],
 )
 
 

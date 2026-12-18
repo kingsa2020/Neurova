@@ -74,7 +74,8 @@ class TestOverviewByProvider:
             lambda: SimpleNamespace(list_sessions=lambda user_id="", agent_id="": []),
         )
         res = await stats_endpoint.get_usage_overview(
-            MagicMock(), days=7, trend_days=7, current_user=None
+            MagicMock(), days=7, trend_days=7,
+            current_user={"user_id": "admin", "role": "admin"},
         )
         assert res["by_provider"] == [
             {"provider": "wa", "calls": 2, "tokens": 200, "share": 80.0},
@@ -105,6 +106,7 @@ class TestOverviewByProvider:
             lambda: SimpleNamespace(list_sessions=lambda user_id="", agent_id="": []),
         )
         res = await stats_endpoint.get_usage_overview(
-            MagicMock(), days=7, trend_days=7, current_user=None
+            MagicMock(), days=7, trend_days=7,
+            current_user={"user_id": "admin", "role": "admin"},
         )
         assert res["by_provider"] == []

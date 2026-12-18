@@ -200,12 +200,12 @@ class TestAdminPasses:
         assert resp.json()["success"] is True
 
 
-# ── 4. 读面保持登录即可：普通用户不被过度收权 ─────────────────────
+# ── 4. 全局成本/预算读面收 admin：普通用户 403，admin 可读 ──────────
 
 
-class TestReadFacesAuthenticated:
-    def test_user_read_budget_alerts_200(self, app):
-        assert _client(app, "user").get("/budgets/alerts").status_code == 200
+class TestReadFacesAdminOnly:
+    def test_user_read_budget_alerts_403(self, app):
+        assert _client(app, "user").get("/budgets/alerts").status_code == 403
 
     def test_budget_status_all_route_not_shadowed(self, app, fake_budget):
         """P1-1 附带发现：/status/all 不得被 /status/{agent_id} 路由序遮蔽。"""
@@ -219,13 +219,18 @@ class TestReadFacesAuthenticated:
         assert "budgets" in body, f"/status/all 被参数段吃掉，实得单 agent 形状: {body}"
         assert body["budgets"][0]["identifier"] == "agent_x"
 
-    def test_user_read_rollup_queries_200(self, app):
-        resp = _client(app, "user").get("/cost-rollup/queries/daily_cost_by_agent")
-        assert resp.status_code == 200
-        assert resp.json()["name"] == "daily_cost_by_agent"
+    def test_user_read_rollup_queries_403(self, app):
+        assert _client(app, "user").get("/cost-rollup/queries/daily_cost_by_agent").status_code == 403
 
-    def test_user_read_rollup_status_200(self, app):
-        assert _client(app, "user").get("/cost-rollup/rollup/status").status_code == 200
+    def test_user_read_rollup_status_403(self, app):
+        assert _client(app, "user").get("/cost-rollup/rollup/status").status_code == 403
+
+    def test_admin_read_cost_surfaces_200(self, app):
+        client = _client(app, "admin")
+        assert client.get("/budgets/alerts").status_code == 200
+        queries = client.get("/cost-rollup/queries/daily_cost_by_agent")
+        assert queries.status_code == 200 and queries.json()["name"] == "daily_cost_by_agent"
+        assert client.get("/cost-rollup/rollup/status").status_code == 200
 
 
 if __name__ == "__main__":

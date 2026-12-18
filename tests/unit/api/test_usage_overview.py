@@ -3,7 +3,7 @@
 
 锁定：GET /api/v1/stats/usage-overview 必须从 usage_history（SQLite 持久化）
 返回 summary/heatmap/trends/by_model 四块契约，登录用户→user 口径、
-匿名/无身份→global 口径，空库零态绝不 500。
+admin→global 口径，缺身份 fail-closed 不暴露全站，空库零态绝不 500。
 """
 
 from datetime import date, timedelta
@@ -48,7 +48,8 @@ class TestEmptyState:
             lambda: SimpleNamespace(list_sessions=lambda user_id="", agent_id="": []),
         )
         res = await stats_endpoint.get_usage_overview(
-            MagicMock(), days=7, trend_days=7, current_user=None
+            MagicMock(), days=7, trend_days=7,
+            current_user={"user_id": "admin", "role": "admin"},
         )
         assert res["scope"] == "global"
         assert res["summary"]["total_tokens"] == 0
@@ -136,7 +137,8 @@ class TestScope:
         )
 
         res = await stats_endpoint.get_usage_overview(
-            MagicMock(), days=7, trend_days=7, current_user=None
+            MagicMock(), days=7, trend_days=7,
+            current_user={"user_id": "admin", "role": "admin"},
         )
         assert res["scope"] == "global"
         assert res["summary"]["total_tokens"] == 877

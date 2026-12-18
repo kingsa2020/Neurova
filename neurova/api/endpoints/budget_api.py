@@ -15,12 +15,12 @@ from neurova.api.deps import require_admin
 from neurova.models.cost_budget import get_budget_service, BudgetService
 
 # P1-1（全库断点审计 2026-11-12）：本 router 曾整面裸挂——15 端点里成本/预算读面
-# 匿名可读、/record 可被匿名伪造成本记录污染预算判定。读面收登录（get_current_user），
-# 伪造写面（/record）与告警配置面收 admin（require_admin），与 audit/backup 同一惯例。
+# 匿名可读、/record 可被匿名伪造成本记录污染预算判定。F-18：全局预算/成本读面
+# 对普通登录用户仍属跨用户财务数据，整面收 admin（含读面与写面）。
 router = APIRouter(
     prefix="/budgets",
     tags=["budgets"],
-    dependencies=[Depends(get_current_user)],
+    dependencies=[Depends(get_current_user), Depends(require_admin())],
 )
 
 
