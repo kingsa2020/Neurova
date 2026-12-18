@@ -25,7 +25,11 @@ logger = get_logger(__name__)
 BOOTSTRAP_ENV = "NEUROVA_BOOTSTRAP_USER"
 
 # 安装包首装向导凭据文件（NSIS 自定义页写入，后端启动消费后删除）
-BOOTSTRAP_ADMIN_FILE = dataPath("bootstrap_admin.ini")
+BOOTSTRAP_ADMIN_FILE = None
+
+
+def bootstrapAdminFile() -> str:
+    return BOOTSTRAP_ADMIN_FILE if BOOTSTRAP_ADMIN_FILE is not None else dataPath("bootstrap_admin.ini")
 
 _user_model_loader = None  # 可注入（测试桩）
 
@@ -78,7 +82,7 @@ def consume_bootstrap_admin_file(
     Returns:
         创建的用户数（0/1）
     """
-    path = ini_path or BOOTSTRAP_ADMIN_FILE
+    path = ini_path or bootstrapAdminFile()
     if not os.path.exists(path):
         return 0
 

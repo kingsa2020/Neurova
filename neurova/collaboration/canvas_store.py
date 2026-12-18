@@ -30,7 +30,13 @@ from neurova.core.lazy_singleton import lazySingleton
 
 logger = logging.getLogger(__name__)
 
-_DEFAULT_BASE_DIR = get_data_root() / "collaboration"
+_DEFAULT_BASE_DIR = None
+
+
+def _defaultCanvasBaseDir() -> Path:
+    if _DEFAULT_BASE_DIR is not None:
+        return Path(_DEFAULT_BASE_DIR)
+    return get_data_root() / "collaboration"
 
 
 class CanvasVersionConflict(Exception):
@@ -49,7 +55,7 @@ class CanvasStore:
     """画布快照的文件持久化存储。"""
 
     def __init__(self, base_dir: Optional[Path] = None):
-        self._base = Path(base_dir) if base_dir else _DEFAULT_BASE_DIR
+        self._base = Path(base_dir) if base_dir else _defaultCanvasBaseDir()
         self._canvas_dir = self._base / "canvases"
         self._lock = threading.RLock()
         self._canvas_dir.mkdir(parents=True, exist_ok=True)

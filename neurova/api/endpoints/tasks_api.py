@@ -169,20 +169,27 @@ class BoardStats(BaseModel):
 # JSON 落盘存储（进程内 dict + 写操作即时落盘）
 # ---------------------------------------------------------------------------
 
-_STORE_FILE = os.environ.get("NEUROVA_TASKS_PATH") or dataPath("tasks_api.json")
+_STORE_FILE = None
+
+
+def _storeFile() -> str:
+    return _STORE_FILE if _STORE_FILE is not None else (
+        os.environ.get("NEUROVA_TASKS_PATH") or dataPath("tasks_api.json")
+    )
+
 
 _boards_store: Dict[str, Dict[str, Any]] = {}
 _tasks_store: Dict[str, Dict[str, Any]] = {}
 
 
 def _load_store() -> None:
-    raw = loadJsonStore(_STORE_FILE, {}, strict=True)
+    raw = loadJsonStore(_storeFile(), {}, strict=True)
     _boards_store.update(raw.get("boards", {}) or {})
     _tasks_store.update(raw.get("tasks", {}) or {})
 
 
 def _save_store() -> None:
-    saveJsonStore(_STORE_FILE, {"boards": _boards_store, "tasks": _tasks_store})
+    saveJsonStore(_storeFile(), {"boards": _boards_store, "tasks": _tasks_store})
 
 
 def _reboot_load() -> None:
@@ -190,7 +197,7 @@ def _reboot_load() -> None:
     _boards_store.clear()
     _tasks_store.clear()
     global _STORE_FILE
-    _STORE_FILE = os.environ.get("NEUROVA_TASKS_PATH") or dataPath("tasks_api.json")
+    _STORE_FILE = None
     _load_store()
 
 
@@ -201,7 +208,7 @@ _load_store()
 # 编程式任务落点（语音纪要链 B4-8 的"办事转任务"消费口）
 # ---------------------------------------------------------------------------
 
-@json_store_mutation(lambda: _STORE_FILE)
+@json_store_mutation(lambda: _storeFile())
 def createTaskFromVoiceMinutes(title: str, description: str,
                                sourceMeta: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """把语音纪要链判定的"办事"落成看板任务（B4-8 的任务终点）。
@@ -216,7 +223,7 @@ def createTaskFromVoiceMinutes(title: str, description: str,
     ownerUserId = str(source.get("user_id") or source.get("owner_user_id") or "").strip()
     tenantId = str(source.get("tenant_id") or "default").strip() or "default"
     boardName = str(source.get("board_name") or "语音纪要")
-    with path_lock(_STORE_FILE):
+    with path_lock(_storeFile()):
         # 只在同一属主的看板里选/建，避免把他人任务写进别人的看板
         ownedBoards = [b for b in _boards_store.values() if _boardOwner(b) == ownerUserId]
         board = next((b for b in ownedBoards if b.get("name") == boardName), None)
@@ -268,7 +275,7 @@ def createTaskFromVoiceMinutes(title: str, description: str,
 
 
 @router.post("/boards", response_model=BoardInfo)
-@json_store_mutation(lambda: _STORE_FILE)
+@json_store_mutation(lambda: _storeFile())
 async def create_board(
     body: BoardCreate,
     current_user: Dict[str, Any] = Depends(get_current_user),
@@ -336,7 +343,7 @@ async def list_board_tasks(
 
 
 @router.post("/boards/{board_id}/tasks", response_model=TaskInfo)
-@json_store_mutation(lambda: _STORE_FILE)
+@json_store_mutation(lambda: _storeFile())
 async def create_task(
     board_id: str,
     body: TaskCreate,
@@ -371,7 +378,7 @@ async def create_task(
 
 
 @router.put("/tasks/{task_id}", response_model=TaskInfo)
-@json_store_mutation(lambda: _STORE_FILE)
+@json_store_mutation(lambda: _storeFile())
 async def update_task(
     task_id: str,
     body: TaskUpdate,
@@ -391,7 +398,7 @@ async def update_task(
 
 
 @router.put("/tasks/{task_id}/move", response_model=TaskInfo)
-@json_store_mutation(lambda: _STORE_FILE)
+@json_store_mutation(lambda: _storeFile())
 async def move_task(
     task_id: str,
     body: TaskMove,

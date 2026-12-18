@@ -386,8 +386,9 @@ class TestTokenBlacklist:
         token = f"persist_token_{_time.time()}"
         auth_mod.blacklist_token(token)
 
-        assert auth_mod._BLACKLIST_DB_PATH.endswith("auth_blacklist.db")
-        conn = sqlite3.connect(auth_mod._BLACKLIST_DB_PATH)
+        blacklistPath = auth_mod._blacklistDbPath()
+        assert blacklistPath.endswith("auth_blacklist.db")
+        conn = sqlite3.connect(blacklistPath)
         try:
             row = conn.execute(
                 "SELECT exp FROM revoked_tokens WHERE token = ?", (token,)
@@ -410,7 +411,7 @@ class TestTokenBlacklist:
         auth_mod.blacklist_token(expired, exp=_time.time() - 10)
         auth_mod.blacklist_token(keep)
 
-        conn = sqlite3.connect(auth_mod._BLACKLIST_DB_PATH)
+        conn = sqlite3.connect(auth_mod._blacklistDbPath())
         try:
             gone = conn.execute(
                 "SELECT 1 FROM revoked_tokens WHERE token = ?", (expired,)

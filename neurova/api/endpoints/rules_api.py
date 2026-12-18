@@ -104,21 +104,28 @@ class RuleLog(BaseModel):
 # JSON 落盘存储
 # ---------------------------------------------------------------------------
 
-_STORE_FILE = os.environ.get("NEUROVA_RULES_PATH") or dataPath("rules_api.json")
+_STORE_FILE = None
+
+
+def _storeFile() -> str:
+    return _STORE_FILE if _STORE_FILE is not None else (
+        os.environ.get("NEUROVA_RULES_PATH") or dataPath("rules_api.json")
+    )
+
 
 _rules_store: Dict[str, Dict[str, Any]] = {}
 _rule_logs: List[Dict[str, Any]] = []
 
 
 def _load_store() -> None:
-    raw = loadJsonStore(_STORE_FILE, {}, strict=True)
+    raw = loadJsonStore(_storeFile(), {}, strict=True)
     _rules_store.update(raw.get("rules", {}) or {})
     logs = raw.get("logs", []) or []
     _rule_logs.extend(logs if isinstance(logs, list) else [])
 
 
 def _save_store() -> None:
-    saveJsonStore(_STORE_FILE, {"rules": _rules_store, "logs": _rule_logs[-1000:]})
+    saveJsonStore(_storeFile(), {"rules": _rules_store, "logs": _rule_logs[-1000:]})
 
 
 def _reboot_load() -> None:
@@ -126,7 +133,7 @@ def _reboot_load() -> None:
     _rules_store.clear()
     _rule_logs.clear()
     global _STORE_FILE
-    _STORE_FILE = os.environ.get("NEUROVA_RULES_PATH") or dataPath("rules_api.json")
+    _STORE_FILE = None
     _load_store()
 
 
@@ -139,7 +146,7 @@ _load_store()
 
 
 @router.post("", response_model=RuleInfo)
-@json_store_mutation(lambda: _STORE_FILE)
+@json_store_mutation(lambda: _storeFile())
 async def create_rule(body: RuleCreate):
     """创建新规则"""
     now = time.time()
@@ -187,7 +194,7 @@ async def get_rule(rule_id: str):
 
 
 @router.put("/{rule_id}", response_model=RuleInfo)
-@json_store_mutation(lambda: _STORE_FILE)
+@json_store_mutation(lambda: _storeFile())
 async def update_rule(rule_id: str, body: RuleUpdate):
     """更新规则"""
     rule = _rules_store.get(rule_id)
@@ -202,7 +209,7 @@ async def update_rule(rule_id: str, body: RuleUpdate):
 
 
 @router.delete("/{rule_id}")
-@json_store_mutation(lambda: _STORE_FILE)
+@json_store_mutation(lambda: _storeFile())
 async def delete_rule(rule_id: str):
     """删除规则"""
     if rule_id not in _rules_store:
@@ -213,7 +220,7 @@ async def delete_rule(rule_id: str):
 
 
 @router.put("/{rule_id}/toggle")
-@json_store_mutation(lambda: _STORE_FILE)
+@json_store_mutation(lambda: _storeFile())
 async def toggle_rule(rule_id: str):
     """切换规则启用状态"""
     rule = _rules_store.get(rule_id)
@@ -231,7 +238,7 @@ async def toggle_rule(rule_id: str):
 
 
 @router.post("/{rule_id}/test", response_model=RuleTestResult)
-@json_store_mutation(lambda: _STORE_FILE)
+@json_store_mutation(lambda: _storeFile())
 async def test_rule(rule_id: str):
     """测试规则（结构校验，结果写入执行日志）
 

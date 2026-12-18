@@ -95,25 +95,32 @@ class LogStats(BaseModel):
 # neurova.projects.work_log 不存在的死桥已删）
 # ---------------------------------------------------------------------------
 
-_STORE_FILE = os.environ.get("NEUROVA_WORKLOGS_PATH") or dataPath("work_logs.json")
+_STORE_FILE = None
+
+
+def _storeFile() -> str:
+    return _STORE_FILE if _STORE_FILE is not None else (
+        os.environ.get("NEUROVA_WORKLOGS_PATH") or dataPath("work_logs.json")
+    )
+
 
 _logs_store: Dict[str, Dict[str, Any]] = {}
 
 
 def _load_store() -> None:
-    raw = loadJsonStore(_STORE_FILE, {}, strict=True)
+    raw = loadJsonStore(_storeFile(), {}, strict=True)
     _logs_store.update(raw.get("logs", {}) or {})
 
 
 def _save_store() -> None:
-    saveJsonStore(_STORE_FILE, {"logs": _logs_store})
+    saveJsonStore(_storeFile(), {"logs": _logs_store})
 
 
 def _reboot_load() -> None:
     """测试钩子：模拟进程重启。"""
     _logs_store.clear()
     global _STORE_FILE
-    _STORE_FILE = os.environ.get("NEUROVA_WORKLOGS_PATH") or dataPath("work_logs.json")
+    _STORE_FILE = None
     _load_store()
 
 
@@ -134,7 +141,7 @@ def _scoped_logs(user: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 @router.post("", response_model=LogEntry)
-@json_store_mutation(lambda: _STORE_FILE)
+@json_store_mutation(lambda: _storeFile())
 async def create_log(body: LogCreate, current_user: Dict[str, Any] = Depends(get_current_user)):
     """记录日志"""
     log_id = str(uuid.uuid4())

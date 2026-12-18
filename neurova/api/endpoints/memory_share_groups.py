@@ -29,13 +29,19 @@ router = APIRouter(dependencies=[Depends(get_current_user), Depends(require_admi
 # P7（2026-09-12）：ShareGroupManager 自带 JSON 持久化，但原端点调用
 # get_share_group_manager() 从不传 storage_path（None → _save_to_file 直接
 # return）→ 持久化能力存在却从未接线，恒内存假保存。现缺省传真实路径。
-_STORE_PATH = dataPath("memory_share_groups.json")
+_STORE_PATH = None
+
+
+def _storePath() -> str:
+    if _STORE_PATH is not None:
+        return _STORE_PATH
+    return dataPath("memory_share_groups.json")
 
 
 def _manager():
     import os
 
-    return get_share_group_manager(os.environ.get("NEUROVA_SHARE_GROUPS_PATH") or _STORE_PATH)
+    return get_share_group_manager(os.environ.get("NEUROVA_SHARE_GROUPS_PATH") or _storePath())
 
 
 # ── 请求/响应模型 ──────────────────────────────────────────────────────────────

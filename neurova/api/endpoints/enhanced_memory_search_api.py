@@ -206,7 +206,11 @@ async def get_retrieval_stats():
 # - 越界/非法枚举 → 422，不再假成功。
 # ---------------------------------------------------------------------------
 
-_UI_FILE = dataPath("memory_search_ui_settings.json")
+_UI_FILE = None
+
+
+def _uiFile() -> str:
+    return _UI_FILE if _UI_FILE is not None else dataPath("memory_search_ui_settings.json")
 
 _UI_DEFAULTS: typing.Dict[str, typing.Any] = {
     "search": {"method": "hybrid", "top_k": 10, "score_threshold": 0.5},
@@ -224,7 +228,7 @@ def _load_ui_settings() -> typing.Dict[str, typing.Any]:
     import copy
     import json
     try:
-        with open(_UI_FILE, "r", encoding="utf-8") as f:
+        with open(_uiFile(), "r", encoding="utf-8") as f:
             saved = json.load(f)
     except (FileNotFoundError, json.JSONDecodeError):
         saved = {}
@@ -239,8 +243,9 @@ def _save_ui_settings(data: typing.Dict[str, typing.Any]) -> None:
     import json
     from pathlib import Path
 
-    Path(_UI_FILE).parent.mkdir(parents=True, exist_ok=True)
-    with open(_UI_FILE, "w", encoding="utf-8") as f:
+    uiFile = _uiFile()
+    Path(uiFile).parent.mkdir(parents=True, exist_ok=True)
+    with open(uiFile, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2, ensure_ascii=False)
 
 

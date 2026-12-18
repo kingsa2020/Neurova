@@ -228,7 +228,7 @@ def _resolve_bootstrap_admin_token() -> str:
 
     import neurova.api.bootstrap_user as _bootstrap_user
 
-    ini_path = _bootstrap_user.BOOTSTRAP_ADMIN_FILE
+    ini_path = _bootstrap_user.bootstrapAdminFile()
     if os.path.exists(ini_path):
         try:
             parser = _bootstrap_user._read_ini_text(ini_path)

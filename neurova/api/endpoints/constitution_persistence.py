@@ -18,12 +18,16 @@ from pydantic import BaseModel, Field
 from neurova.core.data_root import dataPath
 
 
-CONSTITUTION_DIR = dataPath("constitution")
+CONSTITUTION_DIR = None
+
+
+def _constitutionDir() -> str:
+    return CONSTITUTION_DIR if CONSTITUTION_DIR is not None else dataPath("constitution")
 
 
 def constitution_path(agent_id: str) -> pathlib.Path:
     safe = str(agent_id).replace("/", "_").replace("\\", "_")
-    return pathlib.Path(CONSTITUTION_DIR) / f"{safe}.json"
+    return pathlib.Path(_constitutionDir()) / f"{safe}.json"
 
 
 def load_constitution_rules(agent_id: str) -> List[Dict[str, Any]]:

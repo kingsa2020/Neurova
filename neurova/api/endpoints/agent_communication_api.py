@@ -120,13 +120,19 @@ MAX_COMMUNICATION_MESSAGES = 1000
 # JSON 原子落盘（temp+os.replace），消息日志仍属进程内会话态不落盘。
 # 写失败只记日志不阻断请求：内存态仍是本次请求的真相，下次变更会再试。
 
-_EXTERNAL_STATE_FILE = Path(dataPath("external_agents_state.json"))
+_EXTERNAL_STATE_FILE = None
+
+
+def _externalStateFile() -> Path:
+    if _EXTERNAL_STATE_FILE is not None:
+        return Path(_EXTERNAL_STATE_FILE)
+    return Path(dataPath("external_agents_state.json"))
 
 
 def _loadExternalState() -> None:
     """重启恢复握手与注册（损坏/缺失按空态起步，不阻断启动）。"""
     try:
-        raw = json.loads(_EXTERNAL_STATE_FILE.read_text(encoding="utf-8"))
+        raw = json.loads(_externalStateFile().read_text(encoding="utf-8"))
         _handshakes.update(raw.get("handshakes", {}))
         _external_agents.update(raw.get("external_agents", {}))
     except FileNotFoundError:
@@ -142,9 +148,10 @@ def _saveExternalState() -> None:
             {"handshakes": _handshakes, "external_agents": _external_agents},
             ensure_ascii=False, indent=2,
         )
-        tmp = _EXTERNAL_STATE_FILE.with_suffix(".tmp")
+        stateFile = _externalStateFile()
+        tmp = stateFile.with_suffix(".tmp")
         tmp.write_text(payload, encoding="utf-8")
-        os.replace(tmp, _EXTERNAL_STATE_FILE)
+        os.replace(tmp, stateFile)
     except Exception as e:  # noqa: BLE001 - 落盘失败不阻断请求
         logger.warning("外部 Agent 状态落盘失败: %s", e)
 

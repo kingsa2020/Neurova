@@ -307,13 +307,18 @@ class KnowledgeStorage:
 
 _singleton: Optional["KnowledgeStorage"] = None
 _singleton_lock = threading.RLock()
-_DEFAULT_DIR = dataPath("knowledge")
+_DEFAULT_DIR = None
+
+
+def _defaultDir() -> Path:
+    return Path(_DEFAULT_DIR) if _DEFAULT_DIR is not None else Path(dataPath("knowledge"))
 
 
 def get_knowledge_storage() -> KnowledgeStorage:
     global _singleton
     with _singleton_lock:
         if _singleton is None:
-            Path(_DEFAULT_DIR).mkdir(parents=True, exist_ok=True)
-            _singleton = KnowledgeStorage(_DEFAULT_DIR)
+            defaultDir = _defaultDir()
+            defaultDir.mkdir(parents=True, exist_ok=True)
+            _singleton = KnowledgeStorage(str(defaultDir))
     return _singleton

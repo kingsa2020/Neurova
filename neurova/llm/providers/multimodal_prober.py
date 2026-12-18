@@ -283,15 +283,20 @@ class MultimodalProber:
 
 _singleton: Optional[MultimodalProber] = None
 _singleton_lock = threading.RLock()
-_DEFAULT_DIR = dataPath("multimodal_prober")
+_DEFAULT_DIR = None
+
+
+def _defaultDir() -> Path:
+    return Path(_DEFAULT_DIR) if _DEFAULT_DIR is not None else Path(dataPath("multimodal_prober"))
 
 
 def get_multimodal_prober() -> MultimodalProber:
     global _singleton
     with _singleton_lock:
         if _singleton is None:
-            Path(_DEFAULT_DIR).mkdir(parents=True, exist_ok=True)
-            _singleton = MultimodalProber(_DEFAULT_DIR)
+            defaultDir = _defaultDir()
+            defaultDir.mkdir(parents=True, exist_ok=True)
+            _singleton = MultimodalProber(str(defaultDir))
     return _singleton
 
 

@@ -76,21 +76,25 @@ class DeliveryInfo(BaseModel):
 _webhooks: Dict[str, Dict[str, Any]] = {}
 _deliveries: Dict[str, Dict[str, Any]] = {}
 
-_STORE_FILE = dataPath("webhooks.json")
+_STORE_FILE = None
 _MAX_DELIVERIES = 200
+
+
+def _storeFile() -> str:
+    return _STORE_FILE if _STORE_FILE is not None else dataPath("webhooks.json")
 
 
 def _load_store() -> None:
     """启动时从磁盘重载 webhook 与投递记录（进程内 dict 原为易失态）。"""
     _webhooks.clear()
     _deliveries.clear()
-    raw = loadJsonStore(_STORE_FILE, {}, strict=True)
+    raw = loadJsonStore(_storeFile(), {}, strict=True)
     _webhooks.update(raw.get("webhooks", {}) or {})
     _deliveries.update(raw.get("deliveries", {}) or {})
 
 
 def _save_store() -> None:
-    saveJsonStore(_STORE_FILE, {"webhooks": _webhooks, "deliveries": _deliveries})
+    saveJsonStore(_storeFile(), {"webhooks": _webhooks, "deliveries": _deliveries})
 
 
 _load_store()
@@ -132,7 +136,7 @@ async def list_webhooks(current_user: Dict[str, Any] = Depends(get_current_user)
 
 
 @router.post("", response_model=WebhookInfo)
-@json_store_mutation(lambda: _STORE_FILE)
+@json_store_mutation(lambda: _storeFile())
 async def create_webhook(body: WebhookCreate, current_user: Dict[str, Any] = Depends(get_current_user)):
     """创建 Webhook（属主=发起者本人）"""
     _ensurePublicUrl(body.url)
@@ -161,7 +165,7 @@ async def get_webhook(webhook_id: str, current_user: Dict[str, Any] = Depends(ge
 
 
 @router.put("/{webhook_id}", response_model=WebhookInfo)
-@json_store_mutation(lambda: _STORE_FILE)
+@json_store_mutation(lambda: _storeFile())
 async def update_webhook(webhook_id: str, body: WebhookUpdate,
                          current_user: Dict[str, Any] = Depends(get_current_user)):
     """更新 Webhook（属主或 admin）"""
@@ -177,7 +181,7 @@ async def update_webhook(webhook_id: str, body: WebhookUpdate,
 
 
 @router.delete("/{webhook_id}")
-@json_store_mutation(lambda: _STORE_FILE)
+@json_store_mutation(lambda: _storeFile())
 async def delete_webhook(webhook_id: str, current_user: Dict[str, Any] = Depends(get_current_user)):
     """删除 Webhook（属主或 admin）"""
     _ownedWebhookOr404(webhook_id, current_user)
@@ -235,7 +239,7 @@ async def test_webhook(webhook_id: str, body: WebhookTestRequest,
     except Exception as e:  # noqa: BLE001
         delivery["error"] = str(e)[:200]
         logger.warning("Webhook test to %s failed: %s", wh.get("url"), e)
-    with path_lock(_STORE_FILE):
+    with path_lock(_storeFile()):
         _deliveries[delivery_id] = delivery
         if len(_deliveries) > _MAX_DELIVERIES:
             for stale in sorted(_deliveries, key=lambda k: _deliveries[k]["created_at"])[: len(_deliveries) - _MAX_DELIVERIES]:

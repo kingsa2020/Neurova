@@ -78,8 +78,12 @@ _PREFIX_V2 = "enc:v2:"
 _SALT = b"neurova-secret-store-v1"
 _SALT_LEGACY = b"neurova-secret-store-legacy"
 _VERSION_BYTE = 0x01
-_DEFAULT_PATH = dataPath("secrets.json")
+_DEFAULT_PATH = None
 _ITERATIONS = 10000
+
+
+def _defaultSecretsPath() -> str:
+    return _DEFAULT_PATH if _DEFAULT_PATH is not None else dataPath("secrets.json")
 
 # AES-GCM 参数
 _PBKDF2_ITERATIONS = 200000  # NIST 推荐的最小迭代次数
@@ -1094,7 +1098,7 @@ def get_secret_store() -> SecretStore:
     with _singleton_lock:
         if _singleton is None:
             mk = config.get("NEUROVA_MASTER_KEY", "")
-            path = config.get("NEUROVA_SECRETS_PATH", _DEFAULT_PATH)
+            path = config.get("NEUROVA_SECRETS_PATH") or _defaultSecretsPath()
             # P2-22 收尾：首次构建时把旧单文件库一次性迁入 default 桶（幂等、fail-soft）
             path = migrateLegacyFileStore(path, masterKey=mk)
             try:

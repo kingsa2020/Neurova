@@ -437,7 +437,11 @@ def verify_token(token: str, token_type: str = "access") -> Optional[Dict[str, A
 # 整表 clear 会把**未过期**的已撤销 token 一起放行（撤销即失效的承诺被打破）。
 # 现落 SQLite（数据根下 auth_blacklist.db，多 worker 共享同一库文件），容量由
 # "写入时惰性清除已过期行"自然约束——表里只存尚未过期的被撤销 token。
-_BLACKLIST_DB_PATH = dataPath("auth_blacklist.db")
+_BLACKLIST_DB_PATH = None
+
+
+def _blacklistDbPath() -> str:
+    return _BLACKLIST_DB_PATH if _BLACKLIST_DB_PATH is not None else dataPath("auth_blacklist.db")
 
 _BLACKLIST_SCHEMA = """
 CREATE TABLE IF NOT EXISTS revoked_tokens (
@@ -458,7 +462,7 @@ _blacklist_lock = threading.RLock()
 def _blacklist_conn():
     import sqlite3
 
-    conn = sqlite3.connect(_BLACKLIST_DB_PATH)
+    conn = sqlite3.connect(_blacklistDbPath())
     try:
         from neurova.core.db_migration import migrate as apply_migrations
 

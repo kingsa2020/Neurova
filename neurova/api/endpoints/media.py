@@ -77,8 +77,20 @@ class UpdateConfigRequest(BaseModel):
 # AgentMediaPage 列表恒空且孤儿文件不可管；config 保存同样不落盘）
 # ---------------------------------------------------------------------------
 
-_INDEX_FILE = os.environ.get("NEUROVA_MEDIA_INDEX_PATH") or dataPath("media_index.json")
-_CONFIG_FILE = os.environ.get("NEUROVA_MEDIA_CONFIG_PATH") or dataPath("media_config.json")
+_INDEX_FILE = None
+_CONFIG_FILE = None
+
+
+def _indexFile() -> str:
+    return _INDEX_FILE if _INDEX_FILE is not None else (
+        os.environ.get("NEUROVA_MEDIA_INDEX_PATH") or dataPath("media_index.json")
+    )
+
+
+def _configFile() -> str:
+    return _CONFIG_FILE if _CONFIG_FILE is not None else (
+        os.environ.get("NEUROVA_MEDIA_CONFIG_PATH") or dataPath("media_config.json")
+    )
 
 _media_store: Dict[str, Dict[str, Any]] = {}
 # 索引的"改 dict + 整份 dump"必须同属一个临界区：否则两路上传并发时，后写那次 dump
@@ -97,7 +109,7 @@ _media_config: Dict[str, Any] = {
 
 def _load_index() -> None:
     try:
-        with open(_INDEX_FILE, "r", encoding="utf-8") as f:
+        with open(_indexFile(), "r", encoding="utf-8") as f:
             raw = json.load(f)
         if isinstance(raw, dict):
             # 重启后磁盘文件被外部清理的行剔除（files_api hydrate 同口径）
@@ -113,7 +125,7 @@ def _load_index() -> None:
 
 
 def _save_index() -> None:
-    p = Path(_INDEX_FILE)
+    p = Path(_indexFile())
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(p.name + ".tmp")
     tmp.write_text(
@@ -125,7 +137,7 @@ def _save_index() -> None:
 
 def _load_config() -> None:
     try:
-        with open(_CONFIG_FILE, "r", encoding="utf-8") as f:
+        with open(_configFile(), "r", encoding="utf-8") as f:
             saved = json.load(f)
         if isinstance(saved, dict):
             _media_config.update(saved)
@@ -136,7 +148,7 @@ def _load_config() -> None:
 
 
 def _save_config() -> None:
-    p = Path(_CONFIG_FILE)
+    p = Path(_configFile())
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(p.name + ".tmp")
     tmp.write_text(json.dumps(_media_config, ensure_ascii=False, indent=2), encoding="utf-8")

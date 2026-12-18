@@ -541,15 +541,20 @@ class ResourceQuotaManager:
 
 _singleton: Optional[ResourceQuotaManager] = None
 _singleton_lock = threading.Lock()
-_DEFAULT_DIR = dataPath("resource_quota")
+_DEFAULT_DIR = None
+
+
+def _defaultDir() -> Path:
+    return Path(_DEFAULT_DIR) if _DEFAULT_DIR is not None else Path(dataPath("resource_quota"))
 
 
 def get_resource_quota_manager() -> ResourceQuotaManager:
     global _singleton
     with _singleton_lock:
         if _singleton is None:
-            Path(_DEFAULT_DIR).mkdir(parents=True, exist_ok=True)
-            _singleton = ResourceQuotaManager(_DEFAULT_DIR)
+            defaultDir = _defaultDir()
+            defaultDir.mkdir(parents=True, exist_ok=True)
+            _singleton = ResourceQuotaManager(str(defaultDir))
     return _singleton
 
 

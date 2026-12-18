@@ -64,7 +64,11 @@ _DEFAULT_CONFIG: Dict[str, Any] = {
     "updated_at": 0.0,
 }
 
-_STORE_FILE = dataPath("channel_sharing.json")
+_STORE_FILE = None
+
+
+def _storeFile() -> str:
+    return _STORE_FILE if _STORE_FILE is not None else dataPath("channel_sharing.json")
 
 _sharing_config: Dict[str, Any] = {}
 
@@ -75,11 +79,11 @@ def _load_store() -> None:
     now = time.time()
     _sharing_config["created_at"] = now
     _sharing_config["updated_at"] = now
-    _sharing_config.update(loadJsonStore(_STORE_FILE, {}, strict=True))
+    _sharing_config.update(loadJsonStore(_storeFile(), {}, strict=True))
 
 
 def _save_store() -> None:
-    saveJsonStore(_STORE_FILE, _sharing_config)
+    saveJsonStore(_storeFile(), _sharing_config)
 
 
 _load_store()
@@ -201,7 +205,7 @@ async def get_channel_sharing_config():
 
 
 @router.post("/enable")
-@json_store_mutation(lambda: _STORE_FILE)
+@json_store_mutation(lambda: _storeFile())
 async def enable_sharing():
     """启用渠道上下文共享"""
     _sharing_config["enabled"] = True
@@ -218,7 +222,7 @@ async def enable_sharing():
 
 
 @router.post("/disable")
-@json_store_mutation(lambda: _STORE_FILE)
+@json_store_mutation(lambda: _storeFile())
 async def disable_sharing():
     """禁用渠道上下文共享，禁用后每个渠道的上下文将完全隔离"""
     _sharing_config["enabled"] = False
@@ -235,7 +239,7 @@ async def disable_sharing():
 
 
 @router.post("/channels")
-@json_store_mutation(lambda: _STORE_FILE)
+@json_store_mutation(lambda: _storeFile())
 async def set_shared_channels(body: SetChannelsRequest):
     """设置参与上下文共享的渠道列表"""
     # 验证渠道是否有效
