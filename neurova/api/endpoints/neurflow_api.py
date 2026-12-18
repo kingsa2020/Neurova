@@ -139,15 +139,16 @@ def _is_project_member(user_id: str, project_id: str) -> bool:
 def _check_ownership_fields(workflow: "WorkflowDefinition", current_user: Dict[str, Any]) -> None:
     """创建/更新时的归属列校验（B1）。
 
-    - project_id 非空需项目成员（admin/default 放行）；
-    - agent_id 非空需对该 agent 有访问权（防污染他人 agent 资产池）。
+    - project_id 非空需项目成员；
+    - agent_id 非空需对该 agent 有访问权（防污染他人 agent 资产池）——F-46：
+      ""/"default" 用户不再绕过 Agent 归属校验，统一走 chat→agent_access 单源。
     违规 → HTTPException 400。
     """
     user_id = str(current_user.get("user_id") or "")
     is_admin = current_user.get("role") == "admin"
     if workflow.project_id and not is_admin and not _is_project_member(user_id, workflow.project_id):
         raise HTTPException(status_code=400, detail=f"无权将工作流归属到项目: {workflow.project_id}")
-    if workflow.agent_id and not is_admin and user_id not in ("", "default"):
+    if workflow.agent_id and not is_admin:
         from neurova.api.endpoints.chat import _user_can_access_agent
 
         if not _user_can_access_agent(user_id, workflow.agent_id, str(current_user.get("role") or "user")):
@@ -244,24 +245,30 @@ def _owned_workflow_or_404(storage, workflow_id: str, current_user: Dict[str, An
     if workflow is None:
         raise HTTPException(status_code=404, detail="工作流不存在")
     if writable:
-        if requester_id != (workflow.user_id or "default") and not is_admin:
+        # F-46：空 user_id 不再回落 "default" 视为可写（无主仅 admin）
+        owner = str(workflow.user_id or "").strip()
+        if not is_admin and (not owner or owner != requester_id):
             raise HTTPException(status_code=404, detail="工作流不存在")
     return workflow
 
 
-def _ensure_execution_owned(execution, current_user: Dict[str, Any]) -> None:
-    """执行记录属主门（§3.1-P2，2026-11-16 审计）：inputs/outputs/variables 是
-    跨用户可读的敏感面，读/恢复都要先过这道门。
+def _executionVisibleTo(execution, current_user: Dict[str, Any]) -> bool:
+    """执行记录属主谓词单源（F-46）：admin 全量；非 admin 仅 owner 精确匹配。
 
-    口径：owner/admin 通过；无主（空 user_id）或历史 default 行视为共享——与
-    SSE 腿既有口径一致；deny≡404（与工作流面同构，防枚举）。
+    空 user_id / 历史 `"default"` 不再视为共享——空 owner 仅 admin 可见，
+    `"default"` 只在请求者恰为 `"default"` 时匹配（与普通 owner 同口径）。
     """
-    owner = str(getattr(execution, "user_id", "") or "")
-    if not owner or owner == "default":
-        return
-    if current_user.get("role") == "admin":
-        return
-    if owner == str(current_user.get("user_id") or ""):
+    if str((current_user or {}).get("role") or "") == "admin":
+        return True
+    owner = str(getattr(execution, "user_id", "") or "").strip()
+    requester = str((current_user or {}).get("user_id") or "").strip()
+    return bool(owner) and owner == requester
+
+
+def _ensure_execution_owned(execution, current_user: Dict[str, Any]) -> None:
+    """执行记录属主门（§3.1-P2 / F-46）：inputs/outputs/variables 是跨用户可读
+    敏感面，读/恢复/调试/取变量都要先过这道门；deny≡404（防枚举）。"""
+    if _executionVisibleTo(execution, current_user):
         return
     raise HTTPException(status_code=404, detail="执行记录不存在")
 
@@ -641,7 +648,6 @@ async def stream_execution_events(
     """
     recorder = get_execution_event_recorder()
     executor = get_workflow_executor()
-    user_id = str(current_user.get("user_id") or "")
 
     instance = executor._instances.get(execution_id)
     if instance is None:
@@ -651,10 +657,12 @@ async def stream_execution_events(
         raise HTTPException(status_code=404, detail=f"执行不存在: {execution_id}")
 
     def _executionVisible(candidate) -> bool:
-        """属主门（§3.1-P2，入口与心跳重验共用同一份判据）：owner 在而身份
-        不匹配即拒，admin 放行——匿名/默认身份不借短路读到他人执行事件流。"""
-        owner = str(getattr(candidate, "user_id", "") or "") if candidate is not None else ""
-        return not (owner and owner != user_id and current_user.get("role") != "admin")
+        """属主门（§3.1-P2 / F-46）：与执行记录面共用 `_executionVisibleTo` 单源；
+        空 owner / 历史 default 不再共享放行。"""
+        if candidate is None:
+            # 实例已被清理但缓冲仍有帧：让剩余帧（含终态帧）送完再收尾
+            return True
+        return _executionVisibleTo(candidate, current_user)
 
     if not _executionVisible(instance):
         raise HTTPException(status_code=403, detail="无权访问该执行")
@@ -837,7 +845,9 @@ def _custom_node_writable_or_404(service, node_type: str, current_user: Dict[str
         raise HTTPException(status_code=400, detail=f"非自定义节点类型，不可修改: {node_type}")
     requester_id = str(current_user.get("user_id") or "")
     is_admin = current_user.get("role") == "admin"
-    if not is_admin and (existing.created_by or "default") != requester_id:
+    owner = str(existing.created_by or "").strip()
+    # F-46：空 created_by 不再回落 "default" 视为可归属；无主节点仅 admin
+    if not is_admin and (not owner or owner != requester_id):
         raise HTTPException(status_code=404, detail=f"节点不存在: {node_type}")
     return existing
 
