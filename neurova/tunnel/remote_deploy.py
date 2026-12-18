@@ -97,15 +97,19 @@ class _SshSession:
         # （部署是 admin 全局操作，记 default 桶）。
         # 首连未确认 → HostKeyConfirmationNeeded 上抛（任务失败并提示指纹）；
         # 指纹变化 → HostKeyMismatchError fail-closed（审计 HIGH 已在策略内落）。
-        self._client, self._hostKeyPolicy = _buildClient(
-            store=get_ssh_host_store(), agent_id="", host=self._host, port=self._port)
-        kwargs: Dict[str, Any] = {"hostname": self._host, "port": self._port,
-                                  "timeout": 30.0, "username": self._username}
-        if self._key_text:
-            kwargs["pkey"] = _load_pkey(self._key_text)
-        elif self._password:
-            kwargs["password"] = self._password
-        self._client.connect(**kwargs)
+        try:
+            self._client, self._hostKeyPolicy = _buildClient(
+                store=get_ssh_host_store(), agent_id="", host=self._host, port=self._port)
+            kwargs: Dict[str, Any] = {"hostname": self._host, "port": self._port,
+                                      "timeout": 30.0, "username": self._username}
+            if self._key_text:
+                kwargs["pkey"] = _load_pkey(self._key_text)
+            elif self._password:
+                kwargs["password"] = self._password
+            self._client.connect(**kwargs)
+        except BaseException:
+            self.close()
+            raise
 
     def run(self, command: str, timeout: float = 900.0) -> Dict[str, Any]:
         _stdin, stdout, stderr = self._client.exec_command(command, timeout=timeout)
@@ -276,143 +280,156 @@ def _applyOnLoop(loop: Optional[asyncio.AbstractEventLoop]) -> None:
 
 def _executeDeploy(taskId: str, userId: str, params: Dict[str, Any],
                    loop: Optional[asyncio.AbstractEventLoop]) -> None:
-    host = str(params["host"]).strip()
-    relayPort = int(params.get("relay_port") or 8443)
-    domain = str(params.get("domain") or "").strip()
-    tlsCert = str(params.get("tls_cert") or "").strip()
-    tlsKey = str(params.get("tls_key") or "").strip()
-    # B1-b：凭据从桶解密读取（startRemoteDeploy 已落桶）——线程参数只带 host 引用
-    creds = _deployCredentials(userId, host, params,
-                               sshPortOverride=int(params.get("ssh_port") or 22),
-                               usernameOverride=str(params.get("username") or "root"))
-    session = _SshSession(
-        host=host, port=creds["ssh_port"],
-        username=creds["username"],
-        password=creds["password"],
-        key_text=creds["key_text"],
-    )
-
-    def fail(message: str) -> None:
-        _fail(taskId, message)
-        log_audit(AuditEventType.CONFIG_CHANGE, AuditSeverity.HIGH, user_id=userId,
-                  action=f"远程部署失败（{host}）：{message[:120]}")
-
-    def step(name: str, action: Callable[[], str]) -> bool:
-        """跑一步：成功记 True 并返回 True；失败记 False、置任务失败并返回 False。"""
-        try:
-            _record(taskId, name, True, action())
-            return True
-        except Exception as e:  # noqa: BLE001 - 单步失败=整次部署诚实失败
-            _record(taskId, name, False, str(e))
-            fail(str(e))
-            return False
-
-    def checkConnection() -> str:
-        uid = require(session.run("id -u"), "id -u")
-        if uid != "0":
-            raise RuntimeError(f"需要 root 权限部署（当前 uid={uid}）")
-        require(session.run("command -v systemctl"), "systemd 检查")
-        return "root + systemd 就绪"
-
-    def makeUserAndDirs() -> str:
-        require(session.run(f"id -u {REMOTE_SERVICE_USER} >/dev/null 2>&1 || "
-                            f"useradd --system --no-create-home --shell /usr/sbin/nologin "
-                            f"{REMOTE_SERVICE_USER}"), "建账号")
-        require(session.run(f"mkdir -p {REMOTE_LIB_DIR}/lib {REMOTE_VENV_DIR} "
-                            f"{REMOTE_CONFIG_DIR}"), "建目录")
-        return ""
-
-    def uploadFiles() -> str:
-        files = _relayFiles()
-        dirs = sorted({f"{REMOTE_LIB_DIR}/" + str(Path(rel).parent) for rel in files})
-        require(session.run("mkdir -p " + " ".join(dirs)), "建文件目录")
-        for rel in files:
-            payload = base64.b64encode((_repoRoot() / rel).read_bytes()).decode("ascii")
-            require(session.run(f"echo '{payload}' | base64 -d > '{REMOTE_LIB_DIR}/{rel}'"),
-                    f"上传 {rel}")
-        return f"{len(files)} 个文件"
-
-    def installDeps() -> str:
-        return require(session.run(
-            f"python3 -m venv {REMOTE_VENV_DIR} && "
-            f"{REMOTE_VENV_DIR}/bin/pip install --quiet --upgrade pip && "
-            f"{REMOTE_VENV_DIR}/bin/pip install --quiet fastapi 'uvicorn[standard]'",
-            timeout=1200.0), "安装依赖") or "依赖安装完成"
-
-    token = ""
-
-    def writeToken() -> str:
-        nonlocal token
-        existing = require(session.run(
-            f"cat {REMOTE_CONFIG_DIR}/enrollment_token 2>/dev/null || true"), "读令牌")
-        if existing:
-            token = existing
-            return "复用服务器上已有令牌"
-        token = secrets.token_urlsafe(32)
-        session.writeText(f"{REMOTE_CONFIG_DIR}/enrollment_token", token)
-        require(session.run(f"chmod 600 {REMOTE_CONFIG_DIR}/enrollment_token"), "令牌权限")
-        return "新生成"
-
-    def writeConfigAndUnit() -> str:
-        lines = [f"NEUROVA_RELAY_ENROLLMENT_TOKEN={token}",
-                 f"NEUROVA_RELAY_PORT={relayPort}"]
-        if tlsCert and tlsKey:
-            lines += [f"NEUROVA_RELAY_TLS_CERT={tlsCert}", f"NEUROVA_RELAY_TLS_KEY={tlsKey}"]
-        session.writeText(f"{REMOTE_CONFIG_DIR}/config.env", "\n".join(lines) + "\n")
-        session.writeText("/etc/systemd/system/neurova-relay.service", _unitTemplate())
-        return require(session.run(f"systemctl daemon-reload && "
-                                   f"systemctl enable {REMOTE_SERVICE_NAME}"), "装单元")
-
-    def startAndSelfCheck() -> str:
-        out = require(session.run(
-            f"systemctl restart {REMOTE_SERVICE_NAME} && sleep 1 && "
-            f"curl -s -o /dev/null -w '%{{http_code}}' "
-            f"http://127.0.0.1:{relayPort}/healthz"), "启动自检")
-        if out != "200":
-            raise RuntimeError(f"中继自检未通过（/healthz → {out or '无响应'}）")
-        return "自检 200"
-
+    host = str((params or {}).get("host") or "").strip()
+    session: Optional[_SshSession] = None
     try:
-        session.connect()
-    except Exception as e:  # noqa: BLE001
-        fail(f"SSH 连接失败：{e}")
-        return
+        host = str(params["host"]).strip()
+        relayPort = int(params.get("relay_port") or 8443)
+        domain = str(params.get("domain") or "").strip()
+        tlsCert = str(params.get("tls_cert") or "").strip()
+        tlsKey = str(params.get("tls_key") or "").strip()
+        # B1-b：凭据从桶解密读取（startRemoteDeploy 已落桶）——线程参数只带 host 引用
+        creds = _deployCredentials(userId, host, params,
+                                   sshPortOverride=int(params.get("ssh_port") or 22),
+                                   usernameOverride=str(params.get("username") or "root"))
+        session = _SshSession(
+            host=host, port=creds["ssh_port"],
+            username=creds["username"],
+            password=creds["password"],
+            key_text=creds["key_text"],
+        )
 
-    def require(result: Dict[str, Any], stepName: str) -> str:
-        if result["returncode"] != 0:
-            raise RuntimeError(
-                f"{stepName} 失败：{(result['stderr'] or result['stdout'] or '无输出')[:300]}")
-        return result["stdout"].strip()
+        def fail(message: str) -> None:
+            _fail(taskId, message)
+            log_audit(AuditEventType.CONFIG_CHANGE, AuditSeverity.HIGH, user_id=userId,
+                      action=f"远程部署失败（{host}）：{message[:120]}")
 
-    for name, action in (
-        ("SSH 连接与 root 权限检查", checkConnection),
-        ("创建专用账号与目录", makeUserAndDirs),
-        ("上传中继文件集", uploadFiles),
-        ("安装运行依赖", installDeps),
-        ("写入准入令牌", writeToken),
-        ("写配置与 systemd 单元", writeConfigAndUnit),
-        ("启动与自检", startAndSelfCheck),
-    ):
-        if not step(name, action):
-            session.close()
+        def step(name: str, action: Callable[[], str]) -> bool:
+            """跑一步：成功记 True 并返回 True；失败记 False、置任务失败并返回 False。"""
+            try:
+                _record(taskId, name, True, action())
+                return True
+            except Exception as e:  # noqa: BLE001 - 单步失败=整次部署诚实失败
+                _record(taskId, name, False, str(e))
+                fail(str(e))
+                return False
+
+        def checkConnection() -> str:
+            uid = require(session.run("id -u"), "id -u")
+            if uid != "0":
+                raise RuntimeError(f"需要 root 权限部署（当前 uid={uid}）")
+            require(session.run("command -v systemctl"), "systemd 检查")
+            return "root + systemd 就绪"
+
+        def makeUserAndDirs() -> str:
+            require(session.run(f"id -u {REMOTE_SERVICE_USER} >/dev/null 2>&1 || "
+                                f"useradd --system --no-create-home --shell /usr/sbin/nologin "
+                                f"{REMOTE_SERVICE_USER}"), "建账号")
+            require(session.run(f"mkdir -p {REMOTE_LIB_DIR}/lib {REMOTE_VENV_DIR} "
+                                f"{REMOTE_CONFIG_DIR}"), "建目录")
+            return ""
+
+        def uploadFiles() -> str:
+            files = _relayFiles()
+            dirs = sorted({f"{REMOTE_LIB_DIR}/" + str(Path(rel).parent) for rel in files})
+            require(session.run("mkdir -p " + " ".join(dirs)), "建文件目录")
+            for rel in files:
+                payload = base64.b64encode((_repoRoot() / rel).read_bytes()).decode("ascii")
+                require(session.run(f"echo '{payload}' | base64 -d > '{REMOTE_LIB_DIR}/{rel}'"),
+                        f"上传 {rel}")
+            return f"{len(files)} 个文件"
+
+        def installDeps() -> str:
+            return require(session.run(
+                f"python3 -m venv {REMOTE_VENV_DIR} && "
+                f"{REMOTE_VENV_DIR}/bin/pip install --quiet --upgrade pip && "
+                f"{REMOTE_VENV_DIR}/bin/pip install --quiet fastapi 'uvicorn[standard]'",
+                timeout=1200.0), "安装依赖") or "依赖安装完成"
+
+        token = ""
+
+        def writeToken() -> str:
+            nonlocal token
+            existing = require(session.run(
+                f"cat {REMOTE_CONFIG_DIR}/enrollment_token 2>/dev/null || true"), "读令牌")
+            if existing:
+                token = existing
+                return "复用服务器上已有令牌"
+            token = secrets.token_urlsafe(32)
+            session.writeText(f"{REMOTE_CONFIG_DIR}/enrollment_token", token)
+            require(session.run(f"chmod 600 {REMOTE_CONFIG_DIR}/enrollment_token"), "令牌权限")
+            return "新生成"
+
+        def writeConfigAndUnit() -> str:
+            lines = [f"NEUROVA_RELAY_ENROLLMENT_TOKEN={token}",
+                     f"NEUROVA_RELAY_PORT={relayPort}"]
+            if tlsCert and tlsKey:
+                lines += [f"NEUROVA_RELAY_TLS_CERT={tlsCert}", f"NEUROVA_RELAY_TLS_KEY={tlsKey}"]
+            session.writeText(f"{REMOTE_CONFIG_DIR}/config.env", "\n".join(lines) + "\n")
+            session.writeText("/etc/systemd/system/neurova-relay.service", _unitTemplate())
+            return require(session.run(f"systemctl daemon-reload && "
+                                       f"systemctl enable {REMOTE_SERVICE_NAME}"), "装单元")
+
+        def startAndSelfCheck() -> str:
+            out = require(session.run(
+                f"systemctl restart {REMOTE_SERVICE_NAME} && sleep 1 && "
+                f"curl -s -o /dev/null -w '%{{http_code}}' "
+                f"http://127.0.0.1:{relayPort}/healthz"), "启动自检")
+            if out != "200":
+                raise RuntimeError(f"中继自检未通过（/healthz → {out or '无响应'}）")
+            return "自检 200"
+
+        try:
+            session.connect()
+        except Exception as e:  # noqa: BLE001
+            fail(f"SSH 连接失败：{e}")
             return
 
-    scheme = "https" if (tlsCert and tlsKey) else "http"
-    relayUrl = f"{scheme}://{domain or host}:{relayPort}"
-    from neurova.tunnel import connection_config as CC
+        def require(result: Dict[str, Any], stepName: str) -> str:
+            if result["returncode"] != 0:
+                raise RuntimeError(
+                    f"{stepName} 失败：{(result['stderr'] or result['stdout'] or '无输出')[:300]}")
+            return result["stdout"].strip()
 
-    CC.setConnectionConfig(mode="relay", relayUrl=relayUrl, relayEnrollmentToken=token)
-    _applyOnLoop(loop)
-    with _TASKS_LOCK:
-        task = _TASKS.get(taskId)
-        if task is not None:
-            task["state"] = "success"
-            task["relay_url"] = relayUrl
-            task["enrollment_token_masked"] = ("••••" + token[-4:]) if token else ""
-            task["finished_at"] = time.time()
-    log_audit(AuditEventType.CONFIG_CHANGE, AuditSeverity.HIGH, user_id=userId,
-              action=f"远程部署成功（{relayUrl}），连接方式已切到自建中继")
-    session.close()
+        for name, action in (
+            ("SSH 连接与 root 权限检查", checkConnection),
+            ("创建专用账号与目录", makeUserAndDirs),
+            ("上传中继文件集", uploadFiles),
+            ("安装运行依赖", installDeps),
+            ("写入准入令牌", writeToken),
+            ("写配置与 systemd 单元", writeConfigAndUnit),
+            ("启动与自检", startAndSelfCheck),
+        ):
+            if not step(name, action):
+                return
+
+        scheme = "https" if (tlsCert and tlsKey) else "http"
+        relayUrl = f"{scheme}://{domain or host}:{relayPort}"
+        from neurova.tunnel import connection_config as CC
+
+        CC.setConnectionConfig(mode="relay", relayUrl=relayUrl, relayEnrollmentToken=token)
+        _applyOnLoop(loop)
+        with _TASKS_LOCK:
+            task = _TASKS.get(taskId)
+            if task is not None:
+                task["state"] = "success"
+                task["relay_url"] = relayUrl
+                task["enrollment_token_masked"] = ("••••" + token[-4:]) if token else ""
+                task["finished_at"] = time.time()
+        log_audit(AuditEventType.CONFIG_CHANGE, AuditSeverity.HIGH, user_id=userId,
+                  action=f"远程部署成功（{relayUrl}），连接方式已切到自建中继")
+    except Exception as e:  # noqa: BLE001 - 后台线程任何异常都必须诚实落 failed
+        message = str(e) or type(e).__name__
+        _fail(taskId, f"部署执行异常：{message}")
+        try:
+            log_audit(AuditEventType.CONFIG_CHANGE, AuditSeverity.HIGH, user_id=userId,
+                      action=f"远程部署失败（{host}）：{message[:120]}")
+        except Exception:  # noqa: BLE001 - 审计失败不覆盖任务失败态
+            pass
+        logger.exception("Remote deploy thread failed: %s", taskId)
+    finally:
+        if session is not None:
+            session.close()
 
 
 def runRemoteUndeploy(userId: str, params: Dict[str, Any],
@@ -454,30 +471,32 @@ def runRemoteUndeploy(userId: str, params: Dict[str, Any],
         steps.append({"name": name, "ok": ok, "detail": detail})
 
     try:
-        session.connect()
-    except Exception as e:  # noqa: BLE001
-        return {"state": "failed", "steps": [{"name": "SSH 连接", "ok": False,
-                                              "detail": str(e)}], "error": str(e)}
+        try:
+            session.connect()
+        except Exception as e:  # noqa: BLE001
+            return {"state": "failed", "steps": [{"name": "SSH 连接", "ok": False,
+                                                  "detail": str(e)}], "error": str(e)}
 
-    runStep("停止并禁用服务",
-            f"systemctl stop {REMOTE_SERVICE_NAME}; "
-            f"systemctl disable {REMOTE_SERVICE_NAME}")
-    runStep("删除文件与单元",
-            f"rm -rf {REMOTE_VENV_DIR} {REMOTE_LIB_DIR} {REMOTE_CONFIG_DIR} "
-            f"/etc/systemd/system/{REMOTE_SERVICE_NAME}.service && systemctl daemon-reload")
-    runStep("移除专用账号",
-            f"id -u {REMOTE_SERVICE_USER} >/dev/null 2>&1 && userdel {REMOTE_SERVICE_USER}")
-    session.close()
+        runStep("停止并禁用服务",
+                f"systemctl stop {REMOTE_SERVICE_NAME}; "
+                f"systemctl disable {REMOTE_SERVICE_NAME}")
+        runStep("删除文件与单元",
+                f"rm -rf {REMOTE_VENV_DIR} {REMOTE_LIB_DIR} {REMOTE_CONFIG_DIR} "
+                f"/etc/systemd/system/{REMOTE_SERVICE_NAME}.service && systemctl daemon-reload")
+        runStep("移除专用账号",
+                f"id -u {REMOTE_SERVICE_USER} >/dev/null 2>&1 && userdel {REMOTE_SERVICE_USER}")
 
-    failed = [s for s in steps if not s["ok"]]
-    # 连接方式退回 auto（若当前不是 relay 则保持原样）；agent 重建回事件循环
-    from neurova.tunnel import connection_config as CC
+        failed = [s for s in steps if not s["ok"]]
+        # 连接方式退回 auto（若当前不是 relay 则保持原样）；agent 重建回事件循环
+        from neurova.tunnel import connection_config as CC
 
-    if CC.getConnectionConfig()["mode"] == "relay":
-        CC.setConnectionConfig(mode="auto", relayUrl="", relayEnrollmentToken="")
-        if loop is not None and loop.is_running():
-            asyncio.run_coroutine_threadsafe(CC.applyConnectionConfig(), loop)
-    log_audit(AuditEventType.CONFIG_CHANGE, AuditSeverity.HIGH, user_id=userId,
-              action=f"远程中继已卸载（{host}）")
-    return {"state": "failed" if failed else "success", "steps": steps,
-            "error": "; ".join(s["detail"] for s in failed)}
+        if CC.getConnectionConfig()["mode"] == "relay":
+            CC.setConnectionConfig(mode="auto", relayUrl="", relayEnrollmentToken="")
+            if loop is not None and loop.is_running():
+                asyncio.run_coroutine_threadsafe(CC.applyConnectionConfig(), loop)
+        log_audit(AuditEventType.CONFIG_CHANGE, AuditSeverity.HIGH, user_id=userId,
+                  action=f"远程中继已卸载（{host}）")
+        return {"state": "failed" if failed else "success", "steps": steps,
+                "error": "; ".join(s["detail"] for s in failed)}
+    finally:
+        session.close()

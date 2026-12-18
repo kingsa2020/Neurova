@@ -234,6 +234,12 @@ def run_ssh_command(
     except Exception as e:  # noqa: BLE001
         return {"returncode": -1, "stdout": "", "stderr": f"SSH 客户端构建失败: {e}"}
 
+    def _closeClient() -> None:
+        try:
+            client.close()
+        except Exception:  # noqa: BLE001
+            pass
+
     connect_kwargs: Dict[str, Any] = {"hostname": host, "port": port, "timeout": timeout}
     if user:
         connect_kwargs["username"] = user
@@ -245,13 +251,16 @@ def run_ssh_command(
         elif password:
             connect_kwargs["password"] = password
     except Exception as e:  # noqa: BLE001 - 私钥解析失败结构化返回
+        _closeClient()
         return {"returncode": -1, "stdout": "", "stderr": f"私钥解析失败: {e}"}
 
     try:
         client.connect(**connect_kwargs)
     except (HostKeyConfirmationNeeded, HostKeyMismatchError):
+        _closeClient()
         raise  # 主机密钥裁决结果原样上抛（上层弹确认卡 / fail-closed 拒连）
     except Exception as e:  # noqa: BLE001 - 相位化（connect/auth/timeout）
+        _closeClient()
         raise _classifyConnectFailure(e, user, host) from e
 
     outBytes = b""
@@ -269,10 +278,7 @@ def run_ssh_command(
     except Exception as e:  # noqa: BLE001 - 相位化（部分输出=不可盲重试 / 零输出=未执行）
         raise _classifyExecFailure(e, outBytes, errBytes) from e
     finally:
-        try:
-            client.close()
-        except Exception:  # noqa: BLE001
-            pass
+        _closeClient()
 
 
 def resolve_ssh_credentials(user_id: str, host: str) -> Dict[str, Any]:
