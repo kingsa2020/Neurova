@@ -527,14 +527,13 @@ def run_server(
 
     preflightPortAvailable(host, port)
 
-    # 创建应用
-    app = create_app(host=host, port=port, debug=debug)
-
     logger.info("Starting server on %s:%s", host, port)
 
     log_level = "debug" if debug else "info"
     if reload or workers > 1:
-        # 子进程无法继承内存里的 app 实例：交环境感知 factory 恢复配置口径
+        # 子进程无法继承内存里的 app 实例：交环境感知 factory 恢复配置口径。
+        # 父进程此处不预装配 create_app，避免 _register_routes/bootstrap_user/
+        # 插件挂载等副作用在 reload/多 worker 下重复执行（F-19）。
         uvicorn.run(
             "neurova.api.app:_createAppFromEnv",
             host=host,
@@ -546,7 +545,8 @@ def run_server(
             **config.proxyUvicornArgs(),
         )
         return
-    # 单进程：复用已创建的 app 对象，不再按 import string 二次装配
+    # 单进程：创建一次并复用 app 对象，不再按 import string 二次装配
+    app = create_app(host=host, port=port, debug=debug)
     uvicorn.run(
         app,
         host=host,
