@@ -136,7 +136,6 @@ async def create_group(
     admin: dict = Depends(require_admin()),
 ):
     """创建群组 — 仅管理员"""
-    _get_request_id(request)
 
     try:
         manager = _require_manager()
@@ -207,7 +206,6 @@ async def update_group(
     name/description 仅自定义组可改（系统组由 manager 保护）；
     allowed_modules 属运营配置，系统组/自定义组均可设置。
     """
-    _get_request_id(request)
 
     try:
         manager = _require_manager()
@@ -404,7 +402,8 @@ async def remove_group_member(
         return {
             "code": 0,
             "message": f"User '{username}' removed from group '{group_id}'",
-            "data": {"group_id": group_id, "username": username},
+            "data": {"group_id": group_id, "username": username,
+                     "agent_migration": migration},
             "request_id": request_id,
         }
     except HTTPException:
