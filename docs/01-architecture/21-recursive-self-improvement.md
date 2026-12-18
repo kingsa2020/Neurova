@@ -157,7 +157,7 @@ EvolutionOrchestrator (neurova/evolution/closed_loop.py)
 | `PatternMiner` | 模式挖掘 | `neurova/evolution/pattern_miner.py` |
 | `PatternCrystallizer` | 经验结晶 | `neurova/cognitive_layers/memory_layer/pattern_crystallizer.py` |
 | `ToolLifecycleManager` | 工具生命周期 | `neurova/evolution/tool_lifecycle.py` |
-| `EKICognitiveOptimizer` | 认知优化 | `neurova/cognitive_layers/memory_layer/bayesian_eki/cognitive_optimizer.py` |
+| `EKIModule` | EKI 单步更新（ekiUpdate） | `neurova/cognitive_layers/memory_layer/modules/eki_module.py` |
 | `MetaCognition` | 元认知模块 | `neurova/cognitive_layers/memory_layer/meta_cognition.py` |
 
 #### L2: 元元认知 — 改进改进能力的能力

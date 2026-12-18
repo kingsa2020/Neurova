@@ -301,4 +301,4 @@ result = sleep_consolidation.dream_replay()
 | `cognitive_layers/memory_layer/channels/` | 检索通道插件与注册表 |
 | `cognitive_layers/memory_layer/temporal_knowledge_graph.py` | 时序知识图谱 |
 | `cognitive_layers/memory_layer/security.py` | 安全模块 |
-| `cognitive_layers/memory_layer/bayesian_eki/cognitive_optimizer.py` | 贝叶斯认知优化器 |
+| `cognitive_layers/memory_layer/bayesian_eki/inversion.py` | EKI 单步更新（ekiUpdate） |
