@@ -35,6 +35,11 @@ class MemoryType(Enum):
     # EMOTIONAL/WORKING/WORKFLOW_EXPERIENCE；合并为闭集后全成员可往返
     # （审计 2026-12-03 P2-04）。
     TOOL_MEMORY = "tool_memory"
+    # 语音转写 / TTS 使用统计：VoiceMemoryBridge 一直在写这两个值，枚举缺项时
+    # remember() 把行降级成 semantic（原声明只留在 metadata._declared_memory_type），
+    # 语音通道按类型筛选因此永远命中不了。补进闭集后类型区分在写入瞬间保留。
+    ASR_TRANSCRIPTION = "asr_transcription"
+    TTS_USAGE = "tts_usage"
 
 
 class MemoryCategory(Enum):

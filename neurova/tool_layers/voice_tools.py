@@ -128,26 +128,34 @@ class VoiceToolsMixin:
                     logger.warning("MemoryManager 模块不可用")
                     return {"results": [], "query": query, "count": 0}
 
-            # 搜索语音转写记忆（使用 category 过滤）
+            # 搜索语音转写记忆（按规范 memory_type 过滤，不用不存在的 category 标签）
             # 与 memory_search 同一 recall 路径（同步 SQLite/向量 I/O），故同处置：
             # 下沉线程池。本工具已声明可并行，留在事件循环里会在成组批中
             # 连累同批全部兄弟——那比串行更差。
+            from neurova.cognitive_layers.memory_layer.voice_memory_contract import (
+                ASR_TRANSCRIPTION_TYPE,
+                voiceMemoryRecord,
+            )
+
             memories = await asyncio.to_thread(
                 memory_manager.recall,
                 query=query,
-                category="voice_transcription",  # 语音转写类别
+                memory_type=ASR_TRANSCRIPTION_TYPE,
                 limit=limit,
             )
 
-            # 格式化结果
+            # 格式化结果（语音记录字段单源：voice_memory_contract，兼容平铺/嵌套）
             results = []
             for memory in memories:
+                record = voiceMemoryRecord(memory)
                 results.append(
                     {
                         "id": memory.get("id", ""),
                         "content": memory.get("content", ""),
                         "category": memory.get("category", ""),
-                        "transcription": memory.get("metadata", {}).get("transcription", ""),
+                        "transcription": record.get("text", ""),
+                        "confidence": record.get("confidence"),
+                        "engine": record.get("engine", ""),
                         "timestamp": memory.get("created_at", ""),
                     }
                 )

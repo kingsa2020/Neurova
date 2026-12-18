@@ -98,14 +98,9 @@ class UnifiedVoicePipeline:
             disabled.append("VoiceContextModule")
             logger.warning("VoiceContextModule 装配失败（语音上下文注入失能）: %s", e)
 
-        try:
-            from neurova.voice_memory_bridge import VoiceMemoryBridge, VoiceMemoryConfig
-
-            config = VoiceMemoryConfig()
-            self._voice_memory_bridge = VoiceMemoryBridge(config=config)
-        except Exception as e:
-            disabled.append("VoiceMemoryBridge")
-            logger.warning("VoiceMemoryBridge 装配失败（语音→记忆记录失能）: %s", e)
+        # VoiceMemoryBridge 不在此处构造：它的 memory_manager/emotion/evolution 依赖
+        # 属于各个 Agent（隔离边界），由调用方按请求注入（process_asr/process_tts 的
+        # voice_memory_bridge 参数）。自建无依赖桥只会返回 success 却什么都不落库。
 
         try:
             from neurova.asr.manager import ASRManager
@@ -134,6 +129,7 @@ class UnifiedVoicePipeline:
         user_id: Optional[str] = None,
         agent_id: Optional[str] = None,
         context_pool: Optional[Any] = None,
+        voice_memory_bridge: Optional[Any] = None,
         **kwargs,
     ) -> VoicePipelineResult:
         """处理 ASR：识别 + 情感分析 + 上下文注入 + 记忆记录
@@ -143,6 +139,8 @@ class UnifiedVoicePipeline:
             user_id: 用户 ID
             agent_id: Agent ID
             context_pool: ContextPool 实例（可选，自动注入）
+            voice_memory_bridge: 调用方所属 Agent 的 VoiceMemoryBridge 实例
+                （带 memory_manager/emotion/evolution 依赖；无则本步不写记忆）
             **kwargs: 传递给 ASR 的额外参数
 
         Returns:
@@ -152,14 +150,31 @@ class UnifiedVoicePipeline:
         result = VoicePipelineResult()
 
         # 1. ASR 识别
+        measuredConfidence = None
         try:
             if self._asr_manager:
                 asr_result = await self._asr_manager.transcribe(audio_data, **kwargs)
                 result.text = asr_result.get("text", "")
-                result.confidence = asr_result.get("confidence", 0.0)
+                rawConfidence = asr_result.get("confidence")
+                if rawConfidence is not None:
+                    try:
+                        measuredConfidence = float(rawConfidence)
+                    except (TypeError, ValueError):
+                        measuredConfidence = None
+                result.confidence = measuredConfidence if measuredConfidence is not None else 0.0
                 result.language = asr_result.get("language", "zh")
-                result.engine = asr_result.get("engine", "unknown")
-                result.duration_ms = asr_result.get("duration_ms", 0)
+                result.engine = str(
+                    asr_result.get("engine")
+                    or getattr(self._asr_manager, "engine_name", None)
+                    or "unknown"
+                )
+                durationMs = asr_result.get("duration_ms")
+                if durationMs is None and asr_result.get("duration_sec") is not None:
+                    try:
+                        durationMs = int(round(float(asr_result["duration_sec"]) * 1000))
+                    except (TypeError, ValueError):
+                        durationMs = 0
+                result.duration_ms = int(durationMs or 0)
             else:
                 result.error = "ASRManager 不可用"
                 return result
@@ -178,11 +193,13 @@ class UnifiedVoicePipeline:
         # 3. 构建语音上下文并注入
         asr_dict = {
             "text": result.text,
-            "confidence": result.confidence,
             "language": result.language,
             "engine": result.engine,
             "duration_ms": result.duration_ms,
         }
+        # 置信度只在引擎真的给出时入字典：不凭空造 0.0 让下游把它当"低于阈值"
+        if measuredConfidence is not None:
+            asr_dict["confidence"] = measuredConfidence
 
         if self._voice_context_module and context_pool:
             try:
@@ -199,10 +216,11 @@ class UnifiedVoicePipeline:
             except Exception as e:
                 logger.warning("语音上下文注入失败: %s", e)
 
-        # 4. 记录到语音记忆
-        if self._voice_memory_bridge and user_id and agent_id:
+        # 4. 记录到语音记忆（桥接实例由调用方注入；不再使用管线自建的无依赖桥）
+        memory_bridge = voice_memory_bridge if voice_memory_bridge is not None else self._voice_memory_bridge
+        if memory_bridge and user_id and agent_id:
             try:
-                memory_result = await self._voice_memory_bridge.record_asr_result(
+                memory_result = await memory_bridge.record_asr_result(
                     asr_result=asr_dict,
                     user_id=user_id,
                     agent_id=agent_id,
@@ -226,6 +244,7 @@ class UnifiedVoicePipeline:
         agent_id: Optional[str] = None,
         context_pool: Optional[Any] = None,
         voice: Optional[str] = None,
+        voice_memory_bridge: Optional[Any] = None,
         **kwargs,
     ) -> VoicePipelineResult:
         """处理 TTS：合成 + 上下文注入 + 使用记录
@@ -236,6 +255,8 @@ class UnifiedVoicePipeline:
             agent_id: Agent ID
             context_pool: ContextPool 实例（可选，自动注入）
             voice: TTS 音色
+            voice_memory_bridge: 调用方所属 Agent 的 VoiceMemoryBridge 实例
+                （带 memory_manager/emotion/evolution 依赖；无则本步不写记忆）
             **kwargs: 传递给 TTS 的额外参数
 
         Returns:
@@ -298,10 +319,11 @@ class UnifiedVoicePipeline:
             except Exception as e:
                 logger.warning("TTS 上下文注入失败: %s", e)
 
-        # 3. 记录 TTS 使用
-        if self._voice_memory_bridge and user_id and agent_id:
+        # 3. 记录 TTS 使用（桥接实例由调用方注入；不再使用管线自建的无依赖桥）
+        memory_bridge = voice_memory_bridge if voice_memory_bridge is not None else self._voice_memory_bridge
+        if memory_bridge and user_id and agent_id:
             try:
-                memory_result = await self._voice_memory_bridge.record_tts_usage(
+                memory_result = await memory_bridge.record_tts_usage(
                     tts_result=tts_dict,
                     user_id=user_id,
                     agent_id=agent_id,

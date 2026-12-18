@@ -194,10 +194,10 @@ class TestEndToEndVoiceSystemIntegration:
         mock_memory_manager.remember = Mock(return_value="memory_123")
         asr_stub = {"metadata": {"confidence": 0.88, "engine": "funasr", "memory_type": "asr_transcription"}}
         tts_stub = {"metadata": {"success": True, "engine": "edge-tts", "memory_type": "tts_usage"}}
-        def _recall(query, limit=1000):
-            if "asr" in query:
-                return [asr_stub]
-            return [tts_stub]
+        def _recall(query="", limit=1000, memory_type=None, **kwargs):
+            if memory_type == "tts_usage":
+                return [tts_stub]
+            return [asr_stub]
         mock_memory_manager.recall.side_effect = _recall
         bridge = VoiceMemoryBridge(
             memory_manager=mock_memory_manager,

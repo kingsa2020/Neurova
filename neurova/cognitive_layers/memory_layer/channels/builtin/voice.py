@@ -6,6 +6,11 @@ VoiceChannel — 语音通道（语音转写记忆检索）
 
 from typing import List
 
+from ...voice_memory_contract import (
+    ASR_TRANSCRIPTION_TYPE,
+    voiceMemoryKind,
+    voiceMemoryScore,
+)
 from ..base import BaseChannel, ChannelMetadata, ChannelResult
 
 
@@ -31,32 +36,20 @@ class VoiceChannel(BaseChannel):
             voice_memories = []
 
             for mem in all_memories:
-                mem_type = mem.get("memory_type", "")
-                meta = mem.get("metadata", {})
+                if voiceMemoryKind(mem) != ASR_TRANSCRIPTION_TYPE:
+                    continue
                 content = mem.get("content", "")
-
-                # 筛选语音转写记忆
-                if mem_type == "asr_transcription" or meta.get("record"):
-                    if query.lower() in content.lower() or not query.strip():
-                        record_data = meta.get("record", {})
-                        confidence = record_data.get("confidence", 0.5)
-
-                        score = (confidence * 0.7 + 0.3) * weight
-
-                        voice_memories.append(
-                            ChannelResult(
-                                memory_id=mem.get("id", ""),
-                                content=content,
-                                score=score,
-                                channel="voice",
-                                metadata={
-                                    "confidence": confidence,
-                                    "engine": record_data.get("engine", "unknown"),
-                                    "language": record_data.get("language", "unknown"),
-                                    "emotion": record_data.get("emotion_label"),
-                                },
-                            )
+                if query.lower() in content.lower() or not query.strip():
+                    score, fields = voiceMemoryScore(mem)
+                    voice_memories.append(
+                        ChannelResult(
+                            memory_id=mem.get("id", ""),
+                            content=content,
+                            score=score * weight,
+                            channel="voice",
+                            metadata=fields,
                         )
+                    )
 
             voice_memories.sort(key=lambda m: m.score, reverse=True)
             return voice_memories[:limit]

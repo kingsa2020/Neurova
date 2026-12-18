@@ -1937,44 +1937,33 @@ class NeurovaRecallEngine:
             return []
 
         try:
+            from .voice_memory_contract import (
+                ASR_TRANSCRIPTION_TYPE,
+                voiceMemoryKind,
+                voiceMemoryScore,
+            )
+
             # 搜索语音转写记忆
             all_memories = self.memory_manager.get_all_memories(scoped=True)
             voice_memories = []
 
             for mem_dict in all_memories:
-                mem_type = mem_dict.get("memory_type", "")
-                meta = mem_dict.get("metadata", {})
-
-                # 筛选语音转写记忆
-                if mem_type == "asr_transcription" or meta.get("record"):
-                    content = mem_dict.get("content", "")
-                    # 简单关键词匹配
-                    if query.lower() in content.lower() or not query.strip():
-                        # 提取置信度和时间
-                        record_data = meta.get("record", {})
-                        confidence = record_data.get("confidence", 0.5)
-                        # BUG-11 修复: 赋值 timestamp 而非独立表达式 (无副作用)
-                        timestamp_str = mem_dict.get("timestamp", "")
-
-                        # BUG-12 修复: 用真实时间戳计算 recency_score (指数衰减)
-                        # 而非硬编码 1.0
-                        recency_score = self._compute_voice_recency_score(timestamp_str)
-                        score = confidence * 0.7 + recency_score * 0.3
-
-                        voice_memories.append(
-                            RecalledMemory(
-                                memory_id=mem_dict.get("id", ""),
-                                content=content,
-                                score=score,
-                                channel=RecallChannel.VOICE,
-                                metadata={
-                                    "confidence": confidence,
-                                    "engine": record_data.get("engine", "unknown"),
-                                    "language": record_data.get("language", "unknown"),
-                                    "emotion": record_data.get("emotion_label"),
-                                },
-                            )
+                if voiceMemoryKind(mem_dict) != ASR_TRANSCRIPTION_TYPE:
+                    continue
+                content = mem_dict.get("content", "")
+                # 简单关键词匹配
+                if query.lower() in content.lower() or not query.strip():
+                    # 置信度×0.7 + 时间衰减×0.3（single source: voice_memory_contract）
+                    score, fields = voiceMemoryScore(mem_dict, now=self._clock_fn())
+                    voice_memories.append(
+                        RecalledMemory(
+                            memory_id=mem_dict.get("id", ""),
+                            content=content,
+                            score=score,
+                            channel=RecallChannel.VOICE,
+                            metadata=fields,
                         )
+                    )
 
             # 按分数排序
             voice_memories.sort(key=lambda m: m.score, reverse=True)
@@ -1992,38 +1981,13 @@ class NeurovaRecallEngine:
     def _compute_voice_recency_score(self, timestamp_str: str) -> float:
         """根据时间戳计算语音记忆的 recency_score (指数衰减)
 
-        BUG-12 修复: 替代硬编码 1.0, 用真实时间戳计算时间衰减分数。
-        - 无时间戳或解析失败: 回退到 0.5 (中性)
-        - 近期记忆: 接近 1.0
-        - 旧记忆: 指数衰减趋近 0
-
-        Args:
-            timestamp_str: ISO 格式时间戳字符串
-
-        Returns:
-            float: recency_score [0, 1]
+        口径单源在 `voice_memory_contract.voiceMemoryRecency`（24h 半衰期；
+        无/坏时间戳回退 0.5）。本方法保留为引擎内时钟注入适配：pluck
+        `self._clock_fn()` 使冻结时钟可复现。
         """
-        if not timestamp_str:
-            return 0.5  # 无时间戳时中性回退
+        from .voice_memory_contract import voiceMemoryRecency
 
-        try:
-            # 尝试解析 ISO 格式时间戳
-            ts = datetime.datetime.fromisoformat(timestamp_str)
-            # 如果 naive datetime, 假设为 UTC
-            if ts.tzinfo is None:
-                ts = ts.replace(tzinfo=datetime.timezone.utc)
-
-            now = self._clock_fn()
-            age_hours = max(0.0, (now - ts).total_seconds() / 3600.0)
-
-            # 指数衰减: 24h 半衰期 (与 _recency_score 对齐)
-            # exp(-age_hours / 24) → 1天后 ~0.37, 7天后 ~0.05
-            decay_constant = 24.0
-            recency = math.exp(-age_hours / decay_constant)
-            return max(0.0, min(1.0, recency))
-        except (ValueError, TypeError):
-            # 时间戳格式无效, 回退到中性分数
-            return 0.5
+        return voiceMemoryRecency(timestamp_str, now=self._clock_fn())
 
     def _fusion_score(
         self,

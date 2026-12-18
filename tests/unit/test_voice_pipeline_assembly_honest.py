@@ -1,9 +1,13 @@
 # -*- coding: utf-8 -*-
 """语音管线依赖装配失败必须留 WARNING 级线索（审计 3.2-15，2026-11-17）：
 
-四个依赖（VoiceContextModule/VoiceMemoryBridge/ASRManager/TTSManager）装配
+三个管线自有依赖（VoiceContextModule/ASRManager/TTSManager）装配
 失败原实现只 `logger.debug`——语音链路静默失能时启动日志零线索，事后归因
 全靠猜。fail-soft 语义保持（装配失败不阻断主流程），但失能必须可见。
+
+VoiceMemoryBridge 已改为调用方按请求注入（process_asr/process_tts 的
+voice_memory_bridge 参数）：它需要 agent 的 memory_manager/emotion/evolution，
+管线单例自建的那份无依赖、永不落库（2026-12-19 语音链路五处断点根修）。
 """
 
 from __future__ import annotations
@@ -41,8 +45,11 @@ class TestAssemblyFailureHonest:
         warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
         assert warnings, "装配失败必须留下 WARNING 级启动读数（原只有 debug 零线索）"
         joined = " ".join(r.getMessage() for r in warnings)
-        for component in ("VoiceContextModule", "VoiceMemoryBridge", "ASRManager", "TTSManager"):
+        for component in ("VoiceContextModule", "ASRManager", "TTSManager"):
             assert component in joined, f"失能清单必须点名 {component}"
+        assert "VoiceMemoryBridge" not in joined, (
+            "管线不再自建 VoiceMemoryBridge，不应把它报成管线装配失败"
+        )
 
     def test_fail_soft_semantics_kept(self, broken_imports):
         """装配失败不抛——主流程 fail-soft 保持。"""

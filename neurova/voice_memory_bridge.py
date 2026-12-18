@@ -16,19 +16,16 @@ import asyncio
 from neurova.core.logger import get_logger
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from enum import Enum
 from typing import Any, Dict, List, Optional
 
+from neurova.cognitive_layers.memory_layer.voice_memory_contract import (
+    ASR_TRANSCRIPTION_TYPE,
+    TTS_USAGE_TYPE,
+    voiceMemoryKind,
+    voiceMemoryRecord,
+)
+
 logger = get_logger(__name__)
-
-
-class VoiceMemoryType(Enum):
-    """语音记忆类型"""
-
-    ASR_TRANSCRIPTION = "asr_transcription"  # ASR 转写结果
-    TTS_USAGE = "tts_usage"  # TTS 使用统计
-    VOICE_EMOTION = "voice_emotion"  # 语音情感分析
-    VOICE_FEEDBACK = "voice_feedback"  # 语音反馈
 
 
 @dataclass
@@ -49,7 +46,7 @@ class ASRMemoryRecord:
     """ASR 记忆记录"""
 
     text: str
-    confidence: float
+    confidence: Optional[float]
     language: str
     engine: str
     duration_ms: int
@@ -74,7 +71,7 @@ class ASRMemoryRecord:
             "audio_metadata": self.audio_metadata or {},
             "emotion_label": self.emotion_label,
             "emotion_confidence": self.emotion_confidence,
-            "memory_type": VoiceMemoryType.ASR_TRANSCRIPTION.value,
+            "memory_type": ASR_TRANSCRIPTION_TYPE,
         }
 
 
@@ -108,7 +105,7 @@ class TTSUsageStats:
             "agent_id": self.agent_id,
             "error": self.error,
             "audio_metadata": self.audio_metadata or {},
-            "memory_type": VoiceMemoryType.TTS_USAGE.value,
+            "memory_type": TTS_USAGE_TYPE,
         }
 
 
@@ -196,9 +193,16 @@ class VoiceMemoryBridge:
             VoiceMemoryResult: 操作结果
         """
         try:
-            # 1. 验证置信度阈值
-            confidence = asr_result.get("confidence", 0.0)
-            if confidence < self.config.min_confidence_threshold:
+            # 1. 验证置信度阈值：只裁判引擎真的给出的置信度；未给出（None/缺键）不得
+            #    当成 0.0 拒收——真实 ASR 引擎契约只保证 text/language/duration_sec。
+            rawConfidence = asr_result.get("confidence")
+            confidence: Optional[float] = None
+            if rawConfidence is not None:
+                try:
+                    confidence = float(rawConfidence)
+                except (TypeError, ValueError):
+                    confidence = None
+            if confidence is not None and confidence < self.config.min_confidence_threshold:
                 return VoiceMemoryResult(
                     success=False,
                     error=f"Confidence {confidence} below threshold {self.config.min_confidence_threshold}",
@@ -232,7 +236,7 @@ class VoiceMemoryBridge:
             if self.config.enable_asr_memory and self._memory_manager:
                 memory_id = self._memory_manager.remember(
                     content=f"[语音转写] {record.text}",
-                    memory_type="asr_transcription",
+                    memory_type=ASR_TRANSCRIPTION_TYPE,
                     metadata=record.to_dict(),
                 )
                 logger.debug("ASR 结果已存储到记忆系统: %s", memory_id)
@@ -243,7 +247,12 @@ class VoiceMemoryBridge:
                     self._evolution_orchestrator.on_after_tool_execution(
                         tool_name="asr_transcribe",
                         success=True,
-                        context=f"engine={record.engine}, lang={record.language}, conf={record.confidence:.2f}",
+                        context=(
+                        f"engine={record.engine}, lang={record.language}, "
+                        f"conf={record.confidence:.2f}"
+                        if record.confidence is not None
+                        else f"engine={record.engine}, lang={record.language}, conf=unmeasured"
+                    ),
                         latency=record.duration_ms / 1000.0,
                     )
                     logger.debug("ASR 结果已记录到进化系统")
@@ -341,7 +350,7 @@ class VoiceMemoryBridge:
             if self._memory_manager:
                 memory_id = self._memory_manager.remember(
                     content=f"[TTS使用] {stats.engine}/{stats.voice} - {'成功' if stats.success else '失败'}",
-                    memory_type="tts_usage",
+                    memory_type=TTS_USAGE_TYPE,
                     metadata=stats.to_dict(),
                 )
 
@@ -427,41 +436,42 @@ class VoiceMemoryBridge:
             return stats
 
         try:
-            # 查询 ASR 记忆 - 使用 recall 方法搜索包含 asr_transcription 的记忆
-            # recall 返回的是相关记忆列表，我们需要过滤 memory_type
+            # 按规范 memory_type 过滤（query="" 不做语义检索；类型闭集见 MemoryType）
             asr_memories_raw = self._memory_manager.recall(
-                query="asr_transcription",
+                memory_type=ASR_TRANSCRIPTION_TYPE,
                 limit=1000,
-            )
-            # 过滤出 ASR 类型的记忆（通过 metadata 中的 memory_type 字段）
+            ) or []
             asr_memories = [
                 mem
                 for mem in asr_memories_raw
-                if isinstance(mem, dict) and mem.get("metadata", {}).get("memory_type") == "asr_transcription"
+                if isinstance(mem, dict)
+                and voiceMemoryKind(mem) == ASR_TRANSCRIPTION_TYPE
             ]
 
-            # 查询 TTS 记忆
             tts_memories_raw = self._memory_manager.recall(
-                query="tts_usage",
+                memory_type=TTS_USAGE_TYPE,
                 limit=1000,
-            )
-            # 过滤出 TTS 类型的记忆
+            ) or []
             tts_memories = [
                 mem
                 for mem in tts_memories_raw
-                if isinstance(mem, dict) and mem.get("metadata", {}).get("memory_type") == "tts_usage"
+                if isinstance(mem, dict)
+                and voiceMemoryKind(mem) == TTS_USAGE_TYPE
             ]
 
-            # 统计 ASR 数据
+            # 统计 ASR 数据（记录字段单源见 voice_memory_contract，兼容平铺/嵌套形状）
             if asr_memories:
                 stats["asr_count"] = len(asr_memories)
                 confidences = []
                 engines = {}
                 for mem in asr_memories:
-                    metadata = mem.get("metadata", {})
-                    if "confidence" in metadata:
-                        confidences.append(metadata["confidence"])
-                    engine = metadata.get("engine", "unknown")
+                    record = voiceMemoryRecord(mem)
+                    if "confidence" in record:
+                        try:
+                            confidences.append(float(record["confidence"]))
+                        except (TypeError, ValueError):
+                            pass
+                    engine = record.get("engine", "unknown")
                     engines[engine] = engines.get(engine, 0) + 1
 
                 if confidences:
@@ -471,7 +481,9 @@ class VoiceMemoryBridge:
             # 统计 TTS 数据
             if tts_memories:
                 stats["tts_count"] = len(tts_memories)
-                success_count = sum(1 for mem in tts_memories if mem.get("metadata", {}).get("success", False))
+                success_count = sum(
+                    1 for mem in tts_memories if voiceMemoryRecord(mem).get("success", False)
+                )
                 if stats["tts_count"] > 0:
                     stats["tts_success_rate"] = success_count / stats["tts_count"]
 
@@ -480,7 +492,8 @@ class VoiceMemoryBridge:
                 valid_count = sum(
                     1
                     for mem in asr_memories
-                    if mem.get("metadata", {}).get("confidence", 0) >= self.config.min_confidence_threshold
+                    if float(voiceMemoryRecord(mem).get("confidence", 0) or 0)
+                    >= self.config.min_confidence_threshold
                 )
                 stats["asr_success_rate"] = valid_count / stats["asr_count"]
 
@@ -506,13 +519,13 @@ class VoiceMemoryBridge:
         # 目前逐条写入
         for record in self._batch_buffer:
             try:
-                if record.get("memory_type") == VoiceMemoryType.ASR_TRANSCRIPTION.value:
+                if record.get("memory_type") == ASR_TRANSCRIPTION_TYPE:
                     await self.record_asr_result(
                         asr_result=record,
                         user_id=record.get("user_id", ""),
                         agent_id=record.get("agent_id", ""),
                     )
-                elif record.get("memory_type") == VoiceMemoryType.TTS_USAGE.value:
+                elif record.get("memory_type") == TTS_USAGE_TYPE:
                     await self.record_tts_usage(
                         tts_result=record,
                         user_id=record.get("user_id", ""),

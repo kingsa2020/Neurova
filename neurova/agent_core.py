@@ -1184,11 +1184,17 @@ class Agent:
                 try:
                     user_id = getattr(self.config, "user_id", "default")
                     agent_id = getattr(self.config, "agent_id", "default")
+                    passthrough_kwargs = {
+                        k: v
+                        for k, v in (metadata or {}).items()
+                        if k not in ("audio_bytes", "voice_memory_bridge")
+                    }
                     pipeline_result = await self.voice_pipeline.process_asr(
                         audio_data=audio_bytes,
                         user_id=user_id,
                         agent_id=agent_id,
-                        **{k: v for k, v in (metadata or {}).items() if k not in ("audio_bytes",)},
+                        voice_memory_bridge=getattr(self, "voice_memory_bridge", None),
+                        **passthrough_kwargs,
                     )
                     if pipeline_result.text:
                         transcribed_text = pipeline_result.text

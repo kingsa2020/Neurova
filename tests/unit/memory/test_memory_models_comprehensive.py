@@ -34,7 +34,7 @@ class TestMemoryTypeEnum:
         # 被静默降级成 semantic，类型区分在写入瞬间就丢了。
         assert {e.value for e in MemoryType} == {
             "semantic", "episodic", "procedural", "pattern", "emotional", "working",
-            "workflow_experience",
+            "workflow_experience", "tool_memory", "asr_transcription", "tts_usage",
         }
 
     def test_from_string(self):

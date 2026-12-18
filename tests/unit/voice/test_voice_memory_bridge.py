@@ -231,10 +231,10 @@ class TestVoiceMemoryBridge:
         tts_memories = [
             {"metadata": {"success": True, "engine": "edge-tts"}},
         ]
-        def _recall(query, limit=1000):
-            if "asr" in query:
-                return [dict(m, metadata={**m["metadata"], "memory_type": "asr_transcription"}) for m in asr_memories]
-            return [dict(m, metadata={**m["metadata"], "memory_type": "tts_usage"}) for m in tts_memories]
+        def _recall(query="", limit=1000, memory_type=None, **kwargs):
+            if memory_type == "tts_usage" or "tts" in str(memory_type or ""):
+                return [dict(m, metadata={**m["metadata"], "memory_type": "tts_usage"}) for m in tts_memories]
+            return [dict(m, metadata={**m["metadata"], "memory_type": "asr_transcription"}) for m in asr_memories]
         mock_memory_manager.recall.side_effect = _recall
 
         stats = await bridge.get_voice_memory_stats(
