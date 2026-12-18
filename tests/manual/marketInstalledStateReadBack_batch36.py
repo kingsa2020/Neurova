@@ -79,12 +79,38 @@ def main() -> int:
     MI._market_importer = MarketImporter(skills_dir=cache)
 
     app = create_app()
+    # F-51 残余后 /marketplace/installed 以「可访问 Agent 的技能库」为真值源（不再回
+    # 全局 importer 缓存）：本步按新契约给一个真实 Agent 落一只 source=marketplace 条目，
+    # 并以 admin 身份验证跨 Agent 聚合读面仍能读回已装技能。
     app.dependency_overrides[get_current_user] = lambda: {
-        "user_id": "live-b36", "username": "live-b36", "role": "user", "neuser_id": "live-b36"}
+        "user_id": "live-b36", "username": "live-b36", "role": "admin", "neuser_id": "live-b36"}
     with TestClient(app, raise_server_exceptions=False) as client:
+        from neurova.agent_config import get_config_manager
+        from neurova.skills.library_service import agentLibrary
+
+        agentId = "live-b36-agent"
+        get_config_manager().create_agent(agentId, "Live B36 Agent", owner_user_id="live-b36")
+        seedPkg = WORK_ROOT / "http-seed-market-skill"
+        seedPkg.mkdir(parents=True, exist_ok=True)
+        (seedPkg / "manifest.json").write_text(
+            json.dumps(
+                {
+                    "id": SKILL_ID,
+                    "name": SKILL_ID,
+                    "version": "1.2.0",
+                    "description": "market readback seed",
+                    "source": "marketplace",
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        seedRes = agentLibrary(agentId).install_skill(str(seedPkg), skill_id=SKILL_ID)
+        check("[3-pre] 市场来源条目落进 Agent 技能库（新读面真值源）",
+              seedRes.get("success") is True, str(seedRes)[:120])
         resp = client.get(f"{BASE}/installed")
         listed = {row.get("skill_id") for row in (resp.json() or [])} if resp.status_code == 200 else set()
-        check("[3] GET /marketplace/installed 在单例重建后仍列出已装（面板不再失忆）",
+        check("[3] GET /marketplace/installed 按可访问 Agent 技能库读回已装（新契约）",
               resp.status_code == 200 and SKILL_ID in listed,
               f"status={resp.status_code} listed={sorted(listed)[:4]}")
 
