@@ -191,17 +191,29 @@ class UsageLedgerMixin:
         return len(ids)
 
     def _recordEntryTurnAttribution(
-        self, turnId: str, sessionId: str, model: str, attributed: int
+        self, turnId: str, sessionId: str, model: str, attributed: int,
+        promptTokens: int = 0, completionTokens: int = 0,
     ) -> None:
+        prompt = max(0, int(promptTokens or 0))
+        completion = max(0, int(completionTokens or 0))
+        entryAttributed = max(0, int(attributed))
+        total = prompt + completion
+        # 独立 entry 写账（无 fact 行）也必须在轮总量上留下真实 prompt/completion，
+        # 不能落成 0/0 而 entry_attributed_tokens>0（F-04）；已有 fact 行时 IGNORE 保留原值。
         self._conn.execute(
             "INSERT OR IGNORE INTO knowledge_turn_usage"
-            " (turn_id, session_id, model, recorded_at) VALUES (?,?,?,?)",
-            (str(turnId), str(sessionId), str(model), _now()),
+            " (turn_id, session_id, model, prompt_tokens, completion_tokens,"
+            " attributed_tokens, unattributed_tokens, attribution,"
+            " entry_attributed_tokens, recorded_at)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (str(turnId), str(sessionId), str(model), prompt, completion,
+             0, max(0, total - entryAttributed), "even_split",
+             entryAttributed, _now()),
         )
         self._conn.execute(
             "UPDATE knowledge_turn_usage SET entry_attributed_tokens = ?"
             " WHERE turn_id = ?",
-            (max(0, int(attributed)), str(turnId)),
+            (entryAttributed, str(turnId)),
         )
 
     def recordEntryTokenUsageAllocations(
@@ -234,8 +246,14 @@ class UsageLedgerMixin:
                 for entryId, (p, c) in (allocations or {}).items()
                 if str(entryId)
             }
+            attributed = sum(p + c for p, c in valid.values())
+            total = prompt + completion
+            if attributed > total:
+                raise ValueError(
+                    "entry token 分摊超出本轮总量: allocated=%d > total=%d"
+                    % (attributed, total)
+                )
             stamp = _now()
-            attributed = 0
             for entryId, (p, c) in valid.items():
                 self._conn.execute(
                     "INSERT INTO knowledge_entry_usage (usage_id, entry_id, source_turn_id,"
@@ -246,10 +264,9 @@ class UsageLedgerMixin:
                      str(turnId), "generation", p, c, p + c, str(attribution),
                      str(model), int(bool(estimated)), stamp),
                 )
-                attributed += p + c
             if attributed:
                 self._recordEntryTurnAttribution(
-                    turnId, sourceTurnId, model, attributed
+                    turnId, sourceTurnId, model, attributed, prompt, completion
                 )
         return len(valid)
 
@@ -289,8 +306,15 @@ class UsageLedgerMixin:
                 except LookupError:
                     continue
                 valid[str(factId)] = (max(0, int(p or 0)), max(0, int(c or 0)))
+            attributed = sum(p + c for p, c in valid.values())
+            total = prompt + completion
+            extra = max(0, int(additionalAttributed or 0))
+            if attributed + extra > total:
+                raise ValueError(
+                    "fact token 分摊超出本轮总量: allocated=%d+%d > total=%d"
+                    % (attributed, extra, total)
+                )
             stamp = _now()
-            attributed = 0
             for factId, (p, c) in valid.items():
                 self._conn.execute(
                     "INSERT INTO knowledge_fact_usage (usage_id, fact_id, source_turn_id,"
@@ -300,12 +324,10 @@ class UsageLedgerMixin:
                      p, c, p + c, str(attribution), stamp,
                      str(turnId), "generation", str(model), int(bool(estimated))),
                 )
-                attributed += p + c
-            total = prompt + completion
             self._recordTurnUsage(
                 turnId, sourceTurnId, model, prompt, completion,
                 attributed,
-                max(0, total - attributed - max(0, int(additionalAttributed or 0))),
+                max(0, total - attributed - extra),
                 attribution,
             )
         return len(valid)
