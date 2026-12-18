@@ -133,6 +133,82 @@ def questionSignature(question: str) -> str:
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:16]
 
 
+# ── 主题匹配（C3 消费面）：refresh 写的 question 是 `_topicOf` 主题短语，自然问句
+# 不可能逐字相等；read 侧按确定性 bigram 覆盖率找唯一最佳，歧义/低覆盖 fail-safe。
+#: 最小覆盖率（查询有效 bigram 被主题短语覆盖的比例）
+STANDING_MATCH_COVERAGE = 0.5
+#: 一次回退匹配最多取回的同作用域候选行（有界）
+STANDING_MATCH_MAX_ROWS = 200
+
+#: 中文问句噪声短语（按长度降序剥离；只作用于查询侧，不改主题短语）
+_MATCH_QUERY_NOISE = tuple(sorted((
+    "请告诉我", "告诉我", "请问一下", "请问", "我想知道", "想知道",
+    "是什么样子的", "是什么样的", "是怎样的", "是什么", "怎么样", "怎么",
+    "如何", "有哪些", "有没有", "关于", "我的", "我们的", "一下",
+    "吗", "呢", "的", "了", "啊", "吧",
+), key=len, reverse=True))
+
+_EN_MATCH_STOP = re.compile(
+    r"\b(?:what|which|who|whom|whose|when|where|why|how|is|are|was|were|be|been|being|"
+    r"the|a|an|my|our|your|of|for|to|in|on|at|about|please|tell|me|us|do|does|did|"
+    r"can|could|would|should|i|we|you|it|this|that|these|those)\b",
+    re.IGNORECASE,
+)
+
+
+def _normalizeMatchText(text: Any) -> str:
+    """匹配归一：小写后只留字母/数字/汉字（含 CJK），去空白与标点。"""
+    return re.sub(r"[^\w]+", "", str(text or "").lower(), flags=re.UNICODE).replace("_", "")
+
+
+def _stripQueryNoise(text: Any) -> str:
+    raw = str(text or "").lower()
+    raw = _EN_MATCH_STOP.sub(" ", raw)
+    for phrase in _MATCH_QUERY_NOISE:
+        raw = raw.replace(phrase, " ")
+    return raw
+
+
+def _bigramSet(text: str) -> set:
+    if len(text) < 2:
+        return set()
+    return {text[i:i + 2] for i in range(len(text) - 1)}
+
+
+def _standingMatchScore(query: str, storedQuestion: str) -> float:
+    """自然问句 ↔ 常驻答案主题短语的确定性匹配分（0..1）。"""
+    q = _normalizeMatchText(query)
+    s = _normalizeMatchText(storedQuestion)
+    if not q or not s:
+        return 0.0
+    if q == s or s in q or q in s:
+        return 1.0
+    stripped = _normalizeMatchText(_stripQueryNoise(query))
+    if stripped and (stripped == s or stripped in s or s in stripped):
+        return 1.0
+    qb = _bigramSet(stripped or q)
+    sb = _bigramSet(s)
+    if not qb or not sb:
+        return 0.0
+    return len(qb & sb) / len(qb)
+
+
+def _standingRowToAnswer(row: Any) -> Dict[str, Any]:
+    """SQLite 行/dict → 读面返回形状（唯一组装点）。"""
+    def _get(key: str, index: int):
+        try:
+            return row[key]
+        except (KeyError, IndexError, TypeError):
+            return row[index]
+
+    return {
+        "question": _get("question", 0),
+        "answer": _get("answer", 1),
+        "based_on": json.loads(_get("based_on", 2) or "[]"),
+        "refreshed_at": _get("refreshed_at", 3),
+    }
+
+
 def _persist_conn(manager: Any) -> Optional[sqlite3.Connection]:
     return getattr(manager, "_persist_conn", None)
 
@@ -214,45 +290,62 @@ def upsertStandingAnswer(
 def lookupStandingAnswer(
     manager: Any, question: str, *, chat_scope: str = "direct",
 ) -> Optional[Dict[str, Any]]:
-    """按当前作用域读常驻答案（纯 DB read；门 off 直通 None）。"""
+    """按当前作用域读常驻答案（纯 DB read；门 off 直通 None）。
+
+    先走精确签名快路径；未命中时在同一作用域内按确定性主题匹配找唯一最佳
+    （refresh 写入的是主题短语，自然问句需经 `_standingMatchScore` 归一）。
+    覆盖不足或出现同分（歧义）一律返回 None——不猜一个答案注入。
+    """
     if not standingGateEnabled():
         return None
     scope = _scope(manager, chat_scope)
     conn = _persist_conn(manager)
-    if scope is None or conn is None or not (question or "").strip():
+    if (
+        scope is None
+        or not isinstance(conn, sqlite3.Connection)
+        or not (question or "").strip()
+    ):
         return None
+    selectSql = (
+        "SELECT question, answer, based_on, refreshed_at FROM standing_answers"
+        " WHERE agent_id = ? AND neuser_id = ? AND user_id = ? AND chat_scope = ?"
+    )
     with getattr(manager, "_persist_db_lock", None) or _NullLock():
         row = conn.execute(
-            "SELECT question, answer, based_on, refreshed_at FROM standing_answers"
-            " WHERE agent_id = ? AND neuser_id = ? AND user_id = ? AND chat_scope = ?"
-            " AND question_signature = ?",
+            selectSql + " AND question_signature = ?",
             (scope[0], scope[1], scope[2], scope[3], questionSignature(question)),
         ).fetchone()
-    if row is None:
+        if row is not None:
+            return _standingRowToAnswer(row)
+        candidates = conn.execute(
+            selectSql + " ORDER BY updated_at DESC LIMIT ?",
+            (scope[0], scope[1], scope[2], scope[3], STANDING_MATCH_MAX_ROWS),
+        ).fetchall()
+    if not candidates:
         return None
-    return {
-        "question": row["question"],
-        "answer": row["answer"],
-        "based_on": json.loads(row["based_on"] or "[]"),
-        "refreshed_at": row["refreshed_at"],
-    }
+    scored = []
+    for candidate in candidates:
+        storedQuestion = str(
+            candidate[0] if not isinstance(candidate, dict) else candidate.get("question", "")
+        )
+        score = _standingMatchScore(question, storedQuestion)
+        if score > 0.0:
+            scored.append((score, candidate))
+    if not scored:
+        return None
+    scored.sort(key=lambda item: item[0], reverse=True)
+    bestScore, bestRow = scored[0]
+    if bestScore < STANDING_MATCH_COVERAGE:
+        return None
+    if len(scored) > 1 and abs(scored[1][0] - bestScore) < 1e-9:
+        return None  # 同分主题（如泛问「我的偏好」命中多条）→ fail-safe 不猜
+    return _standingRowToAnswer(bestRow)
 
 
-def standingAnswerHealth(
-    manager: Any, question: str, *, chat_scope: str = "direct",
+def _standingHealthForHit(
+    manager: Any, hit: Dict[str, Any], chat_scope: str,
 ) -> Optional[Dict[str, Any]]:
-    """C4：常驻答案 basedOn 引用的健康校验（反撤回诚实形态）。
-
-    逐引用行查现状态：行不在本作用域快照（被物理清理）或 lifecycle=
-    forgotten（软删/世代失效）→ retracted（带原因）；其余 → valid。判定
-    只查当前作用域快照（scopedMemoryObjects 同款仲裁面），不新增跨作用域
-    读取。门 off 时返回 None（与 lookup 同门）。
-    """
-    if not standingGateEnabled():
-        return None
-    hit = lookupStandingAnswer(manager, question, chat_scope=chat_scope)
-    if hit is None:
-        return None
+    """C4：按已命中的读面行校验 basedOn 健康状态（lookup 一次、健康校验复用）。"""
     target_scope = _scope(manager, chat_scope)
     if target_scope is None:
         return None
@@ -278,6 +371,56 @@ def standingAnswerHealth(
             continue
         valid.append(bid)
     return {"question": hit["question"], "valid": valid, "retracted": retracted}
+
+
+def standingAnswerHealth(
+    manager: Any, question: str, *, chat_scope: str = "direct",
+) -> Optional[Dict[str, Any]]:
+    """C4：常驻答案 basedOn 引用的健康校验（反撤回诚实形态）。
+
+    逐引用行查现状态：行不在本作用域快照（被物理清理）或 lifecycle=
+    forgotten（软删/世代失效）→ retracted（带原因）；其余 → valid。判定
+    只查当前作用域快照（scopedMemoryObjects 同款仲裁面），不新增跨作用域
+    读取。门 off 时返回 None（与 lookup 同门）。
+    """
+    if not standingGateEnabled():
+        return None
+    hit = lookupStandingAnswer(manager, question, chat_scope=chat_scope)
+    if hit is None:
+        return None
+    return _standingHealthForHit(manager, hit, chat_scope)
+
+
+def standingAnswerMemories(
+    manager: Any, query: str, *, chat_scope: str = "direct",
+) -> Optional[List[Dict[str, Any]]]:
+    """C3/C4 唯一消费入口：命中返回可直接注入的列表；未命中/门 off 返回 None。
+
+    `UnifiedContextInjector` 与主聊天检索链（`ChatRetrievalMixin`）共用本函数，
+    不再各写一份 lookup + 反撤回拼接（单一事实源）。
+    """
+    hit = lookupStandingAnswer(manager, query, chat_scope=chat_scope)
+    if hit is None:
+        return None
+    content = hit["answer"]
+    health = _standingHealthForHit(manager, hit, chat_scope)
+    if health and health.get("retracted"):
+        content = content + _retractionSuffix(health["retracted"])
+    return [
+        {
+            "id": f"standing:{questionSignature(hit['question'])}",
+            "content": content,
+            "score": 1.0,
+            "memory_type": "standing_answer",
+            "metadata": {
+                "standing_answer": True,
+                "based_on": hit["based_on"],
+                "refreshed_at": hit["refreshed_at"],
+                "question": hit["question"],
+            },
+            "temperature": 100.0,
+        }
+    ]
 
 
 def _retractionSuffix(retracted: List[Dict[str, str]]) -> str:

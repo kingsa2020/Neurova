@@ -420,8 +420,8 @@ def wire_memory_guards(agent) -> None:
 
     - conflict_detector: LegacyConflictDetector 规则模式（use_semantic=False，
       零模型依赖、确定性输出；语义模式的首载成本与不确定性不适合每轮路径）
-    - version_control: get_version_control()（内存态快照，会话内可回滚；
-      跨进程持久化待 storage 接口统一后另接）
+    - version_control: get_version_control(storage=...)（持久库 memory_versions；
+      与记忆正文同库同锁，跨重启可重载/回滚——无 memory_manager 时回落内存态）
     - dependency_graph: get_dependency_graph() 模块单例
     """
     try:
@@ -433,10 +433,28 @@ def wire_memory_guards(agent) -> None:
         logger.warning("conflict_detector 装配失败: %s", e)
 
     try:
-        from neurova.cognitive_layers.memory_layer.version_control import get_version_control
+        from neurova.cognitive_layers.memory_layer.version_control import (
+            SqliteVersionStorage,
+            get_version_control,
+        )
 
         if getattr(agent, "version_control", None) is None:
-            agent.version_control = get_version_control()
+            manager = getattr(agent, "memory_manager", None)
+            conn = getattr(manager, "_persist_conn", None) if manager is not None else None
+            storage = None
+            instanceId = "default"
+            if conn is not None:
+                storage = SqliteVersionStorage(
+                    conn, getattr(manager, "_persist_db_lock", None),
+                )
+                agentId = str(
+                    getattr(getattr(agent, "config", None), "agent_id", "") or "default"
+                )
+                # 按 agent+库路径隔离单例：同一进程多 agent/多临时库不共用一份内存索引
+                instanceId = f"{agentId}:{getattr(manager, 'persistenceDbPath', lambda: '')()}"
+            agent.version_control = get_version_control(
+                storage=storage, instance_id=instanceId,
+            )
     except Exception as e:  # noqa: BLE001
         logger.warning("version_control 装配失败: %s", e)
 

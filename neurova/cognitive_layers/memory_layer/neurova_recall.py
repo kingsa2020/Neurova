@@ -1317,15 +1317,18 @@ class NeurovaRecallEngine:
 
     # RRF 常数（对方同款 k=60）：纯 rank 空间，量纲免疫；加权项保留意图感知
     RRF_K = 60
-    # RRF 参与 rank 融合的通道（R1）：只有「按相关性排序」的通道的 channel
-    # rank 才有融合语义——text/graph 按相关性出序；category 是过滤型通道
-    # （general 全命中、序=装载序）、temperature 按温度排序（非相关序），
-    # 其 rank 是噪声，进 RRF 会主导输出（实测 category rank15 条把 RRF 拖成
-    # 语料插入序）。其余通道的行仍进融合池（rank 通道未命中时 rrf 分为 0
-    # 垫底，不丢行）。
+    # RRF 主秩通道（R1）：只有「按相关性排序」的通道 rank 才有全额融合语义——
+    # text/graph/temporal 按相关性/时间窗出序；category 是过滤型通道（general 全命中、
+    # 序=装载序）、temperature 按温度排序（非相关序），其 rank 直接等权进 RRF 会主导
+    # 输出（实测 category rank15 条把 RRF 拖成语料插入序）。
     RRF_RANK_CHANNELS = frozenset({
         RecallChannel.TEXT, RecallChannel.GRAPH, RecallChannel.TEMPORAL,
     })
+    # 非相关序通道（temperature/emotion/voice/category）以**降权 rank 项**进入
+    # 融合：保留名次+意图权重/反馈语义（D8 门、通道权重不再对排序无效），
+    # 系数有界（0.25）保证不反客为主压过主通道相关性序；仅命中次级通道的行
+    # 得正分并按加权名次定序，不再恒 0 按 id 垫底。
+    RRF_SECONDARY_SCALE = 0.25
 
     def _rrf_fusion(
         self,
@@ -1334,25 +1337,28 @@ class NeurovaRecallEngine:
         channel_weights: Optional[Dict[RecallChannel, float]] = None,
         limit: int = 10,
     ) -> List["RecalledMemory"]:
-        """加权 RRF 融合（R1）：score = Σ_ch∈rank通道 w_ch / (k + rank_ch)。
+        """加权 RRF 融合（R1）：主项=Σ_{相关序通道} w/(k+rank)，次级项=0.25×Σ_{非相关序通道} w/(k+rank)。
 
         rank 空间融合免疫各通道分数量纲差异与巨大同分群（legacy 的
         score×weight×recency 乘积实测 1e28 量级、同分群致 top5 边缘互换）；
         加权项保留意图感知通道权重（本仓特色，与对方纯等权 RRF 的合流）。
-        D8 温度通道相关性门在通道内过滤已生效，此处不动。
+        非相关序通道降权进 rank 空间（见 RRF_SECONDARY_SCALE）：权重/反馈有
+        排序语义但不占据主秩地位。D8 温度通道相关性门在通道内过滤已生效。
         """
         weights = channel_weights if channel_weights else self._channel_weights
         fused: List[RecalledMemory] = []
         for memory in deduplicated:
             rrf_score = 0.0
             for channel, ranks in channel_ranks.items():
-                if channel not in self.RRF_RANK_CHANNELS:
-                    continue
                 rank = ranks.get(memory.memory_id)
                 if rank is None:
                     continue
                 weight = weights.get(channel, 0.1)
-                rrf_score += weight / (self.RRF_K + rank)
+                contribution = weight / (self.RRF_K + rank)
+                if channel in self.RRF_RANK_CHANNELS:
+                    rrf_score += contribution
+                else:
+                    rrf_score += self.RRF_SECONDARY_SCALE * contribution
             memory.score = rrf_score
             fused.append(memory)
         # 次级键 id：同 rrf 分行按 id 定序——as_completed 的通道完成序不影响

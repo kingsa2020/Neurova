@@ -397,6 +397,26 @@ class ChatRetrievalMixin:
             logger.debug("歧义澄清指引生成跳过: %s", exc)
             return None
 
+    def _standingAnswerMemoriesForTurn(
+        self, ctx: ChatContext, chat_scope: str,
+    ) -> Optional[List[Dict[str, Any]]]:
+        """C3/C4 消费面：主聊天轮的常驻答案读取（唯一入口在 standing_answers）。
+
+        返回命中列表；未命中/门 off/无 manager/读失败一律 None（调用方回落检索链）。
+        """
+        try:
+            manager = getattr(self._agent, "memory_manager", None)
+            if manager is None:
+                return None
+            from neurova.cognitive_layers.memory_layer.standing_answers import (
+                standingAnswerMemories,
+            )
+
+            return standingAnswerMemories(manager, ctx.user_input, chat_scope=chat_scope)
+        except Exception as exc:  # noqa: BLE001 - 常驻答案读取失败不阻断聊天检索
+            logger.debug("常驻答案读取跳过（回落检索链）: %s", exc)
+            return None
+
     async def _retrieve_memories(self, ctx: ChatContext, scopeCtx: Dict[str, Any]):
         """统一检索（使用 MemoryRetrievalChain 深度模块）
 
@@ -406,6 +426,25 @@ class ChatRetrievalMixin:
         # Bug C-2 修复：ChatContext 无 user_id 字段，应从 metadata 取值
         # 对比同文件 line 283 正确写法: (ctx.metadata or {}).get("user_id", "anonymous")
         user_id = (ctx.metadata or {}).get("user_id", "anonymous")
+
+        # C3/C4：常驻答案短路——命中时零 MemoryRetrievalChain 检索（DB read 形态）。
+        # 作用域标签与写侧同源（scope_tag_for_turn）；fail-soft：任何异常回落检索链。
+        from neurova.collaboration.memory_scope import scope_tag_for_turn
+
+        standing_rows = self._standingAnswerMemoriesForTurn(
+            ctx, scope_tag_for_turn(**scopeCtx),
+        )
+        if standing_rows is not None:
+            ctx.relevant_memories = standing_rows
+            if isinstance(ctx.metadata, dict):
+                ctx.metadata["retrieval_hits"] = len(standing_rows)
+                ctx.metadata["retrieval_quality"] = 1.0
+                ctx.metadata["retrieval_source"] = "standing_answer"
+            logger.info(
+                "Memory retrieval completed: source=standing_answer, memories=%d",
+                len(standing_rows),
+            )
+            return
 
         # 创建检索上下文
         retrieval_context = RetrievalContext(

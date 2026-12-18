@@ -1064,45 +1064,19 @@ class UnifiedContextInjector(BaseModule):
     def retrieve_memories(self, query: str, limit: int = 10, prioritize_high_temp: bool = True,
                           chat_scope: str = "direct") -> List[Dict]:
         """检索相关记忆"""
-        # C3：常驻答案短路——命中时零检索（DB read 形态直接回，标 metadata
-        # 供下游识别）。fail-soft：门 off/作用域不全/读失败一律退回检索主链。
+        # C3/C4：常驻答案短路——唯一消费入口在 standing_answers（与主聊天检索链共用）。
+        # fail-soft：门 off/作用域不全/读失败一律退回检索主链。
         try:
             from neurova.cognitive_layers.memory_layer.standing_answers import (
-                lookupStandingAnswer,
+                standingAnswerMemories,
             )
 
-            hit = lookupStandingAnswer(self._memory_manager, query, chat_scope=chat_scope)
-            if hit:
+            hit_rows = standingAnswerMemories(
+                self._memory_manager, query, chat_scope=chat_scope,
+            )
+            if hit_rows:
                 self.log_debug("常驻答案命中，跳过实时检索")
-                # C4：basedOn 引用失效时显式标记（反撤回诚实形态，不静默）
-                content = hit["answer"]
-                try:
-                    from neurova.cognitive_layers.memory_layer.standing_answers import (
-                        _retractionSuffix,
-                        standingAnswerHealth,
-                    )
-
-                    health = standingAnswerHealth(
-                        self._memory_manager, query, chat_scope=chat_scope,
-                    )
-                    if health and health.get("retracted"):
-                        content = content + _retractionSuffix(health["retracted"])
-                except Exception as health_error:  # noqa: BLE001 - 健康校验失败不阻断
-                    self.log_debug(f"常驻答案健康校验跳过: {health_error}")
-                return [
-                    {
-                        "id": f"standing:{hash(hit['question']) & 0xFFFF:04x}",
-                        "content": content,
-                        "score": 1.0,
-                        "memory_type": "standing_answer",
-                        "metadata": {
-                            "standing_answer": True,
-                            "based_on": hit["based_on"],
-                            "refreshed_at": hit["refreshed_at"],
-                        },
-                        "temperature": 100.0,
-                    }
-                ]
+                return hit_rows
         except Exception as standing_error:  # noqa: BLE001 — 短路故障退回检索主链
             self.log_debug(f"常驻答案短路跳过: {standing_error}")
         try:

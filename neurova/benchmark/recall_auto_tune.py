@@ -20,7 +20,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from neurova.benchmark.recall_quality import evaluate_state
+from neurova.benchmark.recall_quality import freeze_fixture, replay_fixture
 from neurova.core.logger import get_logger
 
 logger = get_logger(__name__)
@@ -86,22 +86,30 @@ def run_recall_auto_tune(
     cfg = get_memory_settings()
     original_floor = cfg.get("recall.temp_channel_relevance_floor")
 
-    baseline = evaluate_state(str(root / "base.db"), "C", drop_temperature_channel=True)
+    # E1 冻结重放（断点 3）：语料/时间戳/id/hash seed/隔离库全钉死，候选门限经
+    # worker 命令行注入——读数漂移只能来自检索代码本身，不再直调 live evaluate_state。
+    fixture_path = str(root / "recall_fixture.json")
+    freeze_fixture(fixture_path)
+    baseline_metrics = replay_fixture(
+        str(root / "baseline"), fixture_path, runs=1, drop_temperature=True,
+    )[0]
     report: Dict[str, Any] = {
-        "baseline_without_temp": baseline["mrr"],
+        "baseline_without_temp": baseline_metrics["mrr"],
         "candidates": [],
         "best": None,
         "applied": False,
+        "evaluation": "frozen_replay",
     }
     best_floor: Optional[float] = None
     best_mrr = -1.0
     for floor in candidates:
-        cfg.update({"recall.temp_channel_relevance_floor": float(floor)})
-        m = evaluate_state(str(root / f"floor_{floor:.2f}.db"), "C")
-        entry = {"floor": float(floor), "mrr": m["mrr"], "hit5": m["hit5"]}
+        metrics = replay_fixture(
+            str(root / f"floor_{floor:.2f}"), fixture_path, runs=1, floor=floor,
+        )[0]
+        entry = {"floor": float(floor), "mrr": metrics["mrr"], "hit5": metrics["hit5"]}
         report["candidates"].append(entry)
-        if m["mrr"] > best_mrr:
-            best_mrr = m["mrr"]
+        if metrics["mrr"] > best_mrr:
+            best_mrr = metrics["mrr"]
             best_floor = float(floor)
 
     if best_floor is None:

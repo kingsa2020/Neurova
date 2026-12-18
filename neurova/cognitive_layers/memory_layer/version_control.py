@@ -114,6 +114,49 @@ def versionScope(version: MemoryVersion) -> VersionScope:
     return metadataScope(version.metadata)
 
 
+class _NoopLock:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+class SqliteVersionStorage:
+    """把 MemoryManager 的持久库 SQLite 连接适配成版本表需要的存储面。
+
+    `MemoryVersionControl` 只依赖 `execute(sql[, params])` / `fetch_all(sql)`；
+    生产装配（`wire_memory_guards`）把 manager 的 `_persist_conn` 包成本适配器，
+    使 `memory_versions` 与记忆正文同库、同锁、可跨重启重载。写语句立即 commit
+    （原内存态实现无提交概念）；SELECT 不提交。
+    """
+
+    def __init__(self, conn: Any, lock: Any = None):
+        self._conn = conn
+        self._lock = lock or _NoopLock()
+
+    def execute(self, sql: str, params: Any = None):
+        with self._lock:
+            cursor = self._conn.execute(sql, params if params is not None else ())
+            if not str(sql).lstrip().upper().startswith("SELECT"):
+                commit = getattr(self._conn, "commit", None)
+                if callable(commit):
+                    commit()
+            return cursor
+
+    def fetch_all(self, sql: str, params: Any = None) -> List[Any]:
+        with self._lock:
+            cursor = self._conn.execute(sql, params if params is not None else ())
+            rows = cursor.fetchall()
+        converted: List[Any] = []
+        for row in rows:
+            if hasattr(row, "keys"):
+                converted.append(dict(row))
+            else:
+                converted.append(tuple(row))
+        return converted
+
+
 class MemoryVersionControl:
     """记忆版本控制
 
@@ -156,6 +199,16 @@ class MemoryVersionControl:
         self._init_version_table()
 
         logger.info("MemoryVersionControl 初始化完成")
+
+    def attach_storage(self, storage: Any) -> None:
+        """给已有（无存储）实例补挂存储并建表/重载（单例复用时幂等）。"""
+        if storage is None:
+            return
+        with self._lock:
+            if self._storage is not None:
+                return
+            self._storage = storage
+            self._init_version_table()
 
     def _init_version_table(self) -> None:
         """初始化版本表"""
@@ -228,7 +281,16 @@ class MemoryVersionControl:
         """
         try:
             if isinstance(row, dict):
-                return MemoryVersion.from_dict(row)
+                normalized = dict(row)
+                # SQLite TEXT 列存 JSON 字符串：from_dict 要 dict（旧实现假设调用方
+                # 已反序列化，落盘路径首次把真实 DB 行喂进来时必须在此归一）。
+                metadata = normalized.get("metadata")
+                if isinstance(metadata, str):
+                    normalized["metadata"] = json.loads(metadata) if metadata else {}
+                changes = normalized.get("changes")
+                if isinstance(changes, str):
+                    normalized["changes"] = json.loads(changes) if changes else None
+                return MemoryVersion.from_dict(normalized)
             elif isinstance(row, (tuple, list)):
                 # 假设列顺序：version_id, memory_id, version_type, timestamp, content, metadata, parent_version_id, changes, author, description
                 return MemoryVersion(
@@ -358,6 +420,14 @@ class MemoryVersionControl:
             self._versions[targetMemoryId] = remaining
             self._version_index.pop(version.version_id, None)
             self._stats["total_versions"] -= 1
+            if self._storage is not None:
+                try:
+                    self._storage.execute(
+                        "DELETE FROM memory_versions WHERE version_id = ?",
+                        (version.version_id,),
+                    )
+                except Exception as exc:  # noqa: BLE001 - 淘汰落盘失败留痕不阻断快照
+                    logger.warning("淘汰旧版本落盘失败 %s: %s", version.version_id, exc)
 
         scopedVersions = [
             version for version in self._versions.get(memory_id, [])
@@ -641,9 +711,13 @@ def get_version_control(
     global _version_control_instances
 
     with _version_control_lock:
-        if instance_id not in _version_control_instances:
-            _version_control_instances[instance_id] = MemoryVersionControl(storage=storage)
-        return _version_control_instances[instance_id]
+        instance = _version_control_instances.get(instance_id)
+        if instance is None:
+            instance = MemoryVersionControl(storage=storage)
+            _version_control_instances[instance_id] = instance
+        elif storage is not None:
+            instance.attach_storage(storage)
+        return instance
 
 
 def reset_version_control(instance_id: Optional[str] = None) -> None:

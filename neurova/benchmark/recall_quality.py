@@ -569,12 +569,22 @@ def load_fixture(path: str) -> Dict[str, Any]:
     return fixture
 
 
-def replay_fixture(work_dir: str, fixture_path: str, runs: int = 2) -> List[Dict[str, Any]]:
+def replay_fixture(
+    work_dir: str,
+    fixture_path: str,
+    runs: int = 2,
+    *,
+    floor: Optional[float] = None,
+    drop_temperature: bool = False,
+) -> List[Dict[str, Any]]:
     """独立子进程重放 runs 遍，返回各遍 metrics；逐位一致由消费方断言。
 
     每遍：独立解释器进程（PYTHONHASHSEED=0 钉死）→ 读 fixture → 固定时间
     基准+固定 id 播种 → 融合召回 → metrics JSON 打到 stdout 末行。
     进程隔离排除跑序污染（D7 全量红单跑绿的形态）。
+
+    floor / drop_temperature（D8 调参复用）：经 worker 命令行注入本次重放的
+    自变量（只改进程内设置、不写回），保证候选读数与冻结重放同装置。
     """
     import json as _json
     import os
@@ -599,8 +609,13 @@ def replay_fixture(work_dir: str, fixture_path: str, runs: int = 2) -> List[Dict
         env["OMP_NUM_THREADS"] = "1"
         env["OPENBLAS_NUM_THREADS"] = "1"
         env["MKL_NUM_THREADS"] = "1"
+        command = [sys.executable, "-m", "neurova.benchmark.replay_worker", fixture_path, str(db_path)]
+        if floor is not None:
+            command.extend(["--floor", f"{float(floor):.6f}"])
+        if drop_temperature:
+            command.append("--drop-temperature")
         proc = subprocess.run(
-            [sys.executable, "-m", "neurova.benchmark.replay_worker", fixture_path, str(db_path)],
+            command,
             capture_output=True,
             text=True,
             encoding="utf-8",

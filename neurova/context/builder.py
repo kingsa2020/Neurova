@@ -424,17 +424,20 @@ class ContextBuilder:
         return "你是一个友好的AI助手，能够帮助用户解决各种问题。"
 
     def _auto_retrieve_memories(self, user_input: str, user_id: Optional[str] = None) -> List[Dict]:
-        """自动检索相关记忆"""
+        """自动检索相关记忆（委托 injector：含常驻答案短路与通知召回主链）。"""
         if not self._unified_injector or not self._unified_injector._memory_manager:
             return []
 
         try:
-            # 使用记忆管理器检索相关记忆
-            memory_manager = self._unified_injector._memory_manager
-            memories = memory_manager.retrieve_memories(
-                query=user_input,
-                user_id=user_id,
-                limit=10,
+            chat_scope = "direct"
+            try:
+                from neurova.core.turn_context import get_turn_chat_scope
+
+                chat_scope = str(get_turn_chat_scope() or "direct")
+            except Exception:  # noqa: BLE001 - 作用域上下文缺席按 direct（injector 同默认）
+                chat_scope = "direct"
+            memories = self._unified_injector.retrieve_memories(
+                user_input, limit=10, chat_scope=chat_scope,
             )
             return memories or []
         except Exception as e:
