@@ -45,6 +45,22 @@ class FileRowAdapter:
         self._tenantId = str(tenantId or "default")
         self._format = str(descriptor.get("format") or "")
         self._path = Path(str(descriptor.get("path") or ""))
+        self._fpCacheKey: Optional[tuple] = None
+        self._fpCacheValue: Optional[str] = None
+
+    def _fingerprintCached(self) -> str:
+        """按 stat(mtime/size/ctime) 缓存全文件哈希：连续分页不重复 O(file) 读盘。"""
+        try:
+            st = self._path.stat()
+            key: Optional[tuple] = (st.st_mtime_ns, st.st_size, st.st_ctime_ns)
+        except OSError:
+            key = None
+        if key is not None and key == self._fpCacheKey and self._fpCacheValue is not None:
+            return self._fpCacheValue
+        value = _fingerprint(self._path)
+        self._fpCacheKey = key
+        self._fpCacheValue = value
+        return value
 
     # ── Protocol 四动词 ──────────────────────────────────────
 
@@ -57,7 +73,7 @@ class FileRowAdapter:
         )
 
     async def fetchBatch(self, cursor: Optional[SourceCursor], limit: int) -> ChangeBatch:
-        fingerprint = _fingerprint(self._path)
+        fingerprint = self._fingerprintCached()
         offset = 0
         if cursor is not None and not cursor.isEmpty():
             token = str(cursor.token)
@@ -66,9 +82,12 @@ class FileRowAdapter:
                     offset = int(token.rsplit("off=", 1)[1])
                 except (IndexError, ValueError):
                     offset = 0
-        rows, _ = self._readRows(offset, max(1, int(limit)))
+        effectiveLimit = max(1, int(limit))
+        rows, _ = self._readRows(offset, effectiveLimit + 1)
+        hasMore = len(rows) > effectiveLimit
+        if hasMore:
+            rows = rows[:effectiveLimit]
         nextOffset = offset + len(rows)
-        hasMore = nextOffset < self._countRows()
         nextCursor = SourceCursor(_cursorToken(fingerprint, nextOffset)) if rows or hasMore else None
         return ChangeBatch(
             rows=rows,
