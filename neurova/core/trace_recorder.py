@@ -430,8 +430,17 @@ class TrajectoryRecorder:
             logger.error("Failed to save trace %s: %s", trace_id, e)
             return None
 
+    def _read_trace_file(self, trace_file: Path) -> Optional[Trajectory]:
+        try:
+            with open(trace_file, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            return Trajectory.from_dict(data)
+        except Exception as e:
+            logger.error("Failed to load trace %s: %s", trace_file, e)
+            return None
+
     def load_trace(self, trace_id: str, user_id: Optional[str] = None) -> Optional[Trajectory]:
-        """从文件加载轨迹"""
+        """从文件加载轨迹（优先按 _saved_traces 索引定位，索引缺席才扫盘回退）。"""
         # 检查内存缓存
         if trace_id in self._active_traces:
             trace = self._active_traces[trace_id]
@@ -440,7 +449,22 @@ class TrajectoryRecorder:
                 return None
             return trace
 
-        # 从文件加载
+        # 从文件加载：索引里有 file_path 直接定位，避免全树 rglob
+        indexed = [info for info in self._saved_traces
+                   if str(info.get("trace_id") or "") == trace_id]
+        for info in indexed:
+            trace_file = Path(str(info.get("file_path") or ""))
+            if not trace_file.is_file():
+                continue
+            trace = self._read_trace_file(trace_file)
+            if trace is None:
+                return None
+            if user_id and trace.user_id != user_id:
+                logger.warning("Trace %s belongs to user %s, not %s", trace_id, trace.user_id, user_id)
+                return None
+            return trace
+
+        # 索引未登记或索引文件丢失：保留旧的全树兜底（不牺牲存量追溯）
         if not self._storage_dir.exists():
             return None
 
@@ -451,17 +475,13 @@ class TrajectoryRecorder:
                 if subpath.is_dir():
                     trace_file = subpath / f"{trace_id}.json"
                     if trace_file.exists():
-                        try:
-                            with open(trace_file, "r", encoding="utf-8") as f:
-                                data = json.load(f)
-                            trace = Trajectory.from_dict(data)
-                            if user_id and trace.user_id != user_id:
-                                logger.warning("Trace %s belongs to user %s, not %s", trace_id, trace.user_id, user_id)
-                                return None
-                            return trace
-                        except Exception as e:
-                            logger.error("Failed to load trace %s: %s", trace_id, e)
+                        trace = self._read_trace_file(trace_file)
+                        if trace is None:
                             return None
+                        if user_id and trace.user_id != user_id:
+                            logger.warning("Trace %s belongs to user %s, not %s", trace_id, trace.user_id, user_id)
+                            return None
+                        return trace
         return None
 
     def list_traces(
@@ -471,11 +491,49 @@ class TrajectoryRecorder:
         session_id: Optional[str] = None,
         limit: int = 100,
     ) -> List[Dict[str, Any]]:
-        """列出已保存的轨迹"""
+        """列出已保存的轨迹（优先走索引，只读匹配项文件）。"""
         traces = []
         if not self._storage_dir.exists():
             return traces
 
+        if self._saved_traces:
+            for info in self._saved_traces:
+                if user_id and str(info.get("user_id") or "") != user_id:
+                    continue
+                if agent_id and str(info.get("agent_id") or "") != agent_id:
+                    continue
+                if session_id and str(info.get("session_id") or "") != session_id:
+                    continue
+                trace_file = Path(str(info.get("file_path") or ""))
+                if not trace_file.is_file():
+                    continue
+                trace = self._read_trace_file(trace_file)
+                if trace is None:
+                    continue
+                if user_id and trace.user_id != user_id:
+                    continue
+                if agent_id and trace.agent_id != agent_id:
+                    continue
+                if session_id and trace.session_id != session_id:
+                    continue
+                traces.append(
+                    {
+                        "trace_id": trace.trace_id,
+                        "file_path": str(trace_file),
+                        "user_id": trace.user_id,
+                        "agent_id": trace.agent_id,
+                        "session_id": trace.session_id,
+                        "created_at": trace.start_time,
+                        "duration_ms": trace.total_duration_ms,
+                        # 2026-09-12 供 /v1/trace 列表端点派生 status/steps_count
+                        "stats": trace.stats,
+                    }
+                )
+                if len(traces) >= limit:
+                    return traces
+            return traces
+
+        # 索引为空（旧数据目录/index.json 丢失）：全树扫盘兜底
         for dirpath in self._storage_dir.iterdir():
             if not dirpath.is_dir():
                 continue
@@ -484,37 +542,29 @@ class TrajectoryRecorder:
                     for trace_file in subpath.glob("*.json"):
                         if trace_file.name == "index.json":
                             continue
-                        try:
-                            with open(trace_file, "r", encoding="utf-8") as f:
-                                data = json.load(f)
-                            trace = Trajectory.from_dict(data)
-
-                            # 过滤条件
-                            if user_id and trace.user_id != user_id:
-                                continue
-                            if agent_id and trace.agent_id != agent_id:
-                                continue
-                            if session_id and trace.session_id != session_id:
-                                continue
-
-                            traces.append(
-                                {
-                                    "trace_id": trace.trace_id,
-                                    "file_path": str(trace_file),
-                                    "user_id": trace.user_id,
-                                    "agent_id": trace.agent_id,
-                                    "session_id": trace.session_id,
-                                    "created_at": trace.start_time,
-                                    "duration_ms": trace.total_duration_ms,
-                                    # 2026-09-12 供 /v1/trace 列表端点派生 status/steps_count
-                                    "stats": trace.stats,
-                                }
-                            )
-
-                            if len(traces) >= limit:
-                                return traces
-                        except Exception as e:
-                            logger.error("Failed to read trace file %s: %s", trace_file, e)
+                        trace = self._read_trace_file(trace_file)
+                        if trace is None:
+                            continue
+                        if user_id and trace.user_id != user_id:
+                            continue
+                        if agent_id and trace.agent_id != agent_id:
+                            continue
+                        if session_id and trace.session_id != session_id:
+                            continue
+                        traces.append(
+                            {
+                                "trace_id": trace.trace_id,
+                                "file_path": str(trace_file),
+                                "user_id": trace.user_id,
+                                "agent_id": trace.agent_id,
+                                "session_id": trace.session_id,
+                                "created_at": trace.start_time,
+                                "duration_ms": trace.total_duration_ms,
+                                "stats": trace.stats,
+                            }
+                        )
+                        if len(traces) >= limit:
+                            return traces
         return traces
 
     def delete_trace(self, trace_id: str, user_id: Optional[str] = None) -> bool:
