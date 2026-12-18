@@ -15,12 +15,15 @@
 不外溢成销毁与改写权限；变更类调用一律回到归属校验。
 """
 
+import types
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from neurova.api.auth import get_current_user
 from neurova.api.endpoints import memory_enhancement
+from neurova.api.error_handlers import register_error_handlers
 from neurova.cognitive_layers.memory_layer.manager import MemoryManager
 
 BASE = "/v1/memory-enhancement"
@@ -42,6 +45,7 @@ def harness(tmp_path, monkeypatch):
 
     agent = _Agent()
     agent.memory_manager = manager
+    agent.config = types.SimpleNamespace(agent_id="agent-under-test", owner_user_id="alice")
 
     class _State:
         agents = {"agent-under-test": agent}
@@ -55,6 +59,7 @@ def harness(tmp_path, monkeypatch):
 
     holder = {"who": ALICE}
     app = FastAPI()
+    register_error_handlers(app)
     app.include_router(memory_enhancement.router, prefix=BASE)
     app.dependency_overrides[get_current_user] = lambda: holder["who"]
     client = TestClient(app)
@@ -82,7 +87,7 @@ def test_otherUserCannotForgetMyMemory(harness):
     harness.as_user(BOB)
     resp = harness.post(f"{BASE}/{memoryId}/forget", json={"reason": "cross-user"})
 
-    assert resp.status_code == 404, f"他人 forget 竟被接受：{resp.status_code} {resp.text[:140]}"
+    assert resp.status_code == 403, f"非属主 forget 应被 Agent 属主门拒绝：{resp.status_code} {resp.text[:140]}"
     rec = _readAsAlice(harness, memoryId)
     assert rec and rec["lifecycle_stage"] != "forgotten", "alice 的记忆已被他人软删"
 
@@ -93,25 +98,27 @@ def test_otherUserCannotStrengthenMyMemory(harness):
     harness.as_user(BOB)
     resp = harness.post(f"{BASE}/{memoryId}/strengthen", json={"importance_boost": 0.9})
 
-    assert resp.status_code == 404, f"他人 strengthen 竟被接受：{resp.status_code} {resp.text[:140]}"
+    assert resp.status_code == 403, f"非属主 strengthen 应被 Agent 属主门拒绝：{resp.status_code} {resp.text[:140]}"
     assert _readAsAlice(harness, memoryId)["importance"] == pytest.approx(50.0), "alice 的记忆重要性被他人改动"
 
 
 def test_batchCannotMutateOtherUsersMemories(harness):
-    """批量端点同规则：一次调用里也不能夹带别人的 id 就改"""
+    """批量端点同规则：同一 Agent 属主批量操作也不能夹带他人用户作用域的行"""
     mine = _seedAlice(harness, "第一条")
+    manager = harness.manager
+    with manager.request_scope(neuser_id="ne-bob", user_id="bob"):
+        foreign = manager.remember(content="bob 的行", importance=50.0)
 
-    harness.as_user(BOB)
     resp = harness.post(
         f"{BASE}/batch",
-        json={"memory_ids": [mine], "operation": "strengthen", "params": {"importance_boost": 0.8}},
+        json={"memory_ids": [mine, foreign], "operation": "strengthen", "params": {"importance_boost": 0.8}},
     )
 
     assert resp.status_code == 200, resp.text
     data = resp.json()["data"]
-    assert data["results"] == [], f"批量操作把他人记忆改掉了：{data}"
-    assert data["errors"] and data["errors"][0]["memory_id"] == mine, data
-    assert _readAsAlice(harness, mine)["importance"] == pytest.approx(50.0)
+    assert foreign not in [r.get("memory_id") for r in data["results"]], data
+    assert any(e.get("memory_id") == foreign for e in data["errors"]), data
+    assert _readAsAlice(harness, mine)["importance"] > 50.0
 
 
 def test_ownerCanStillManageOwnMemory(harness):

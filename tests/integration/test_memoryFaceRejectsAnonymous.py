@@ -56,7 +56,7 @@ def manager(tmp_path):
 
 @pytest.fixture
 def client(manager, monkeypatch):
-    agent = types.SimpleNamespace(memory_manager=manager)
+    agent = types.SimpleNamespace(memory_manager=manager, config=types.SimpleNamespace(agent_id="agent_a", owner_user_id="alice"))
     state = types.SimpleNamespace(agents={"agent_a": agent}, get_agent=lambda *a, **k: agent)
     monkeypatch.setattr("neurova.api.app.get_app_state", lambda: state)
 
@@ -180,11 +180,9 @@ class TestCredentialledReadersAreScoped:
         bob = client.get("/api/v1/memory", params={"limit": 50}, headers=PLAIN_HDR)
 
         assert alice.status_code == 200, alice.text
-        assert bob.status_code == 200, bob.text
+        assert bob.status_code == 403, bob.text
         assert any(r["id"] == memoryId for r in alice.json()["data"]["memories"])
-        assert all(r["id"] != memoryId for r in bob.json()["data"]["memories"]), (
-            "普通用户列表不得披露他人私有行；跨用户读取只走显式管理通道"
-        )
+        assert memoryId not in bob.text, "非属主不得经错误信封拿到他人记忆 id/正文"
 
     def test_staticEnumerationRouteFollowsTheFaceDeliberately(self, client):
         """`/emotion/types` 只回静态枚举，但**不给它开豁免口**。

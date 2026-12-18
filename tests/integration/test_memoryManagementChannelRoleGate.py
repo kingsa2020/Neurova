@@ -50,7 +50,7 @@ def manager(tmp_path):
 
 @pytest.fixture
 def client(manager, monkeypatch):
-    agent = types.SimpleNamespace(memory_manager=manager)
+    agent = types.SimpleNamespace(memory_manager=manager, config=types.SimpleNamespace(agent_id="agent_a", owner_user_id="alice"))
     state = types.SimpleNamespace(agents={"agent_a": agent}, get_agent=lambda *a, **k: agent)
     monkeypatch.setattr("neurova.api.app.get_app_state", lambda: state)
 
@@ -205,16 +205,24 @@ class TestDisclosureMatchesTheGate:
     def test_foreignRowIsHiddenFromPlainUserButOwnedForAdmin(self, client):
         memoryId = _createAsAlice(client)
 
-        def rowsAs(headers):
-            return client.get(
-                "/api/v1/memory", params={"limit": 50}, headers=headers
+        plainResp = client.get("/api/v1/memory", params={"limit": 50}, headers=PLAIN_HDR)
+        assert plainResp.status_code == 403, (
+            f"非属主/非管理员应被 Agent 属主门拒绝，实得 {plainResp.status_code}"
+        )
+        assert memoryId not in plainResp.text, "普通用户不得看到他人行 id/正文"
+        adminRow = next(
+            r for r in client.get(
+                "/api/v1/memory", params={"limit": 50}, headers=ADMIN_HDR
             ).json()["data"]["memories"]
-
-        plainRows = rowsAs(PLAIN_HDR)
-        assert all(r["id"] != memoryId for r in plainRows), "普通用户列表不得看到他人行"
-        adminRow = next(r for r in rowsAs(ADMIN_HDR) if r["id"] == memoryId)
+            if r["id"] == memoryId
+        )
         assert adminRow["owned"] is True, "管理员经管理通道动得了，却披露 false＝页面白禁用"
-        ownerRow = next(r for r in rowsAs(OWNER_HDR) if r["id"] == memoryId)
+        ownerRow = next(
+            r for r in client.get(
+                "/api/v1/memory", params={"limit": 50}, headers=OWNER_HDR
+            ).json()["data"]["memories"]
+            if r["id"] == memoryId
+        )
         assert ownerRow["owned"] is True
 
 

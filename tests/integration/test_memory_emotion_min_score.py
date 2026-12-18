@@ -41,7 +41,7 @@ def manager(tmp_path):
 
 @pytest.fixture
 def client(manager, monkeypatch):
-    agent = types.SimpleNamespace(memory_manager=manager)
+    agent = types.SimpleNamespace(memory_manager=manager, config=types.SimpleNamespace(agent_id="agent_a", owner_user_id="alice"))
     state = types.SimpleNamespace(agents={"agent_a": agent}, get_agent=lambda *a, **k: agent)
     monkeypatch.setattr("neurova.api.app.get_app_state", lambda: state)
 
@@ -72,7 +72,11 @@ def _attachJoy(manager, memoryId: str, intensity: float):
 
 
 def _idsAt(client, minScore: float) -> typing.Set[str]:
-    r = client.get("/api/v1/memory/emotion/joy", params={"min_score": minScore, "limit": 20})
+    r = client.get(
+        "/api/v1/memory/emotion/joy",
+        params={"min_score": minScore, "limit": 20},
+        headers=ALICE_HDR,
+    )
     assert r.status_code == 200, r.text
     return {m["id"] for m in r.json()["data"]["memories"]}
 

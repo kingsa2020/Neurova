@@ -34,7 +34,7 @@ def manager(tmp_path):
 
 @pytest.fixture
 def client(manager, monkeypatch):
-    agent = types.SimpleNamespace(memory_manager=manager)
+    agent = types.SimpleNamespace(memory_manager=manager, config=types.SimpleNamespace(agent_id="agent_a", owner_user_id="alice"))
     state = types.SimpleNamespace(agents={"agent_a": agent}, get_agent=lambda *a, **k: agent)
     monkeypatch.setattr("neurova.api.app.get_app_state", lambda: state)
 

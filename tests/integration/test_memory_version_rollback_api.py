@@ -47,7 +47,7 @@ def versionControl():
 
 @pytest.fixture
 def client(manager, versionControl, monkeypatch):
-    agent = types.SimpleNamespace(memory_manager=manager, version_control=versionControl)
+    agent = types.SimpleNamespace(memory_manager=manager, version_control=versionControl, config=types.SimpleNamespace(agent_id=AGENT_ID, owner_user_id="alice"))
     state = types.SimpleNamespace(agents={AGENT_ID: agent}, get_agent=lambda *a, **k: agent)
     monkeypatch.setattr("neurova.api.app.get_app_state", lambda: state)
 
@@ -265,7 +265,7 @@ class TestMemoryRollbackEndpoint:
             headers=_bobHeaders(),
         )
 
-        assert r.status_code == 404, f"他人回滚应视同不存在，实得 {r.status_code}: {r.text}"
+        assert r.status_code == 403, f"非属主回滚应被 Agent 属主门拒绝，实得 {r.status_code}: {r.text}"
         detail = client.get(f"/api/v1/memory/{memory_id}", headers=_aliceHeaders())
         assert detail.json()["data"]["content"] == V2_CONTENT, "越权回滚不得改动内容"
 

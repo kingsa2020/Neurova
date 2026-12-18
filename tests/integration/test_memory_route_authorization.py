@@ -47,7 +47,7 @@ def manager(tmp_path):
 
 @pytest.fixture
 def client(manager, monkeypatch):
-    agent = types.SimpleNamespace(memory_manager=manager)
+    agent = types.SimpleNamespace(memory_manager=manager, config=types.SimpleNamespace(agent_id="agent_a", owner_user_id="alice"))
     state = types.SimpleNamespace(agents={"agent_a": agent}, get_agent=lambda *a, **k: agent)
     monkeypatch.setattr("neurova.api.app.get_app_state", lambda: state)
 
@@ -83,7 +83,7 @@ class TestMemoryRouteAuthorization:
         r = client.put(f"/api/v1/memory/{memoryId}", json={"content": "TAMPERED-by-bob"},
                        headers=BOB_HDR)
 
-        assert r.status_code == 404, f"他人 PUT 应视同不存在，实得 {r.status_code}: {r.text}"
+        assert r.status_code == 403, f"非属主访问他人 Agent 记忆应 403，实得 {r.status_code}: {r.text}"
         r = client.get(f"/api/v1/memory/{memoryId}", headers=ALICE_HDR)
         assert r.json()["data"]["content"] == "ALICE-原内容"
 
@@ -106,7 +106,7 @@ class TestMemoryRouteAuthorization:
 
         r = client.delete(f"/api/v1/memory/{memoryId}", headers=BOB_HDR)
 
-        assert r.status_code == 404, f"他人 DELETE 应视同不存在，实得 {r.status_code}: {r.text}"
+        assert r.status_code == 403, f"非属主删除他人 Agent 记忆应 403，实得 {r.status_code}: {r.text}"
         assert client.get(f"/api/v1/memory/{memoryId}", headers=ALICE_HDR).status_code == 200
 
     def test_anonymousCannotDelete(self, client):

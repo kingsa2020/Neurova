@@ -286,23 +286,32 @@ def get_memory_manager(agent_id: Optional[str] = None, user: Optional[Dict[str, 
     获取记忆管理器
 
     参数:
-    agent_id: Agent ID（可选）
-    user: 用户信息字典（包含neuser_id和user_id），如果为None则使用默认值
+    agent_id: Agent ID（可选，缺省解析当前默认 Agent）
+    user: 用户信息字典（包含neuser_id和user_id）
+
+    F-45：无论 agent_id 是否显式，统一解析目标 Agent 并过 agent_access 属主门
+    （admin 全量 / 属主匹配 / 无主仅 admin），不再存在「显式被拒、省略绕过」。
     """
+    from neurova.api.agent_access import agentOwnerById, can_access_agent, resolve_agent_owner
     from neurova.api.app import get_app_state
+    from neurova.api.endpoints import defaultAgentId
 
     _state = get_app_state()
     if not _state:
         raise APIError(ErrorCodes.AGENT_NOT_INITIALIZED, "应用状态未初始化") from None
 
-    if agent_id:
-        agent = _state.agents.get(agent_id)
+    requestedId = str(agent_id or "").strip()
+    if requestedId:
+        agent = _state.agents.get(requestedId)
         if not agent:
-            raise APIError.not_found(f"Agent 不存在: {agent_id}") from None
+            raise APIError.not_found(f"Agent 不存在: {requestedId}") from None
+        resolvedId = requestedId
     else:
         agent = _state.get_agent()
         if not agent:
             raise APIError(ErrorCodes.AGENT_NOT_INITIALIZED, "默认 Agent 未初始化") from None
+        cfg = getattr(agent, "config", None)
+        resolvedId = str(getattr(cfg, "agent_id", "") or "").strip() or defaultAgentId()
 
     if not agent.memory_manager:
         # 「记忆子系统没开」是**状态未就绪**，不是操作失败：原来它穿的是
@@ -311,14 +320,16 @@ def get_memory_manager(agent_id: Optional[str] = None, user: Optional[Dict[str, 
         # 未就绪走 6003（→503），故障留在 7001（→500）。
         raise APIError(ErrorCodes.AGENT_NOT_READY, "记忆系统未启用") from None
 
-    if agent_id and user:
-        from neurova.api.agent_access import can_access_agent, resolve_agent_owner
-
-        if not can_access_agent(
-            str(user.get("user_id") or ""), str(user.get("role") or "user"),
-            resolve_agent_owner(agent_id, state_agent=agent),
-        ):
-            raise APIError(ErrorCodes.PERMISSION_DENIED, "无权访问该 Agent 的记忆")
+    owner = resolve_agent_owner(resolvedId, state_agent=agent)
+    if not owner:
+        owner = agentOwnerById(resolvedId)
+    identity = user if isinstance(user, dict) else {}
+    if not can_access_agent(
+        str(identity.get("user_id") or ""),
+        str(identity.get("role") or "user"),
+        owner,
+    ):
+        raise APIError(ErrorCodes.PERMISSION_DENIED, "无权访问该 Agent 的记忆")
 
     # 审计修复 (P0-1): 原实现对共享单例的只读 property 赋值 —— AttributeError
     # 被 except 静默吞掉, 隔离注入从未生效; 且并发请求互相覆盖上下文。

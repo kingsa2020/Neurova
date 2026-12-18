@@ -49,14 +49,17 @@ def manager(tmp_path):
 
 @pytest.fixture
 def client(manager, monkeypatch):
-    agent = types.SimpleNamespace(memory_manager=manager)
+    agent = types.SimpleNamespace(
+        memory_manager=manager,
+        config=types.SimpleNamespace(agent_id="agent_a", owner_user_id="alice"),
+    )
     state = types.SimpleNamespace(agents={"agent_a": agent}, get_agent=lambda *a, **k: agent)
     monkeypatch.setattr("neurova.api.app.get_app_state", lambda: state)
 
     app = FastAPI()
     register_error_handlers(app)
     app.include_router(memoryRouter, prefix="/api/v1/memory")
-    return TestClient(app, headers=BOB_HDR)
+    return TestClient(app, headers=ALICE_HDR)
 
 
 def _createAsAlice(client) -> str:
@@ -69,13 +72,11 @@ def _createAsAlice(client) -> str:
     return r.json()["data"]["memory_id"]
 
 
-def _createAsBob(client, **extra) -> str:
-    r = client.post(
-        "/api/v1/memory",
-        json={"content": "BOB-的行", "auto_classify": False, **extra},
-    )
-    assert r.status_code == 200, r.text
-    return r.json()["data"]["memory_id"]
+def _seedForeignRow(manager, content: str = "BOB-的行", **kwargs) -> str:
+    """直接以 bob 作用域写库：新 F-45 属主门下非属主不能经 API 写他人 Agent，
+    行级跨用户作用域隔离仍需要一条他人作用域的在场证据。"""
+    with manager.request_scope(neuser_id="bob", user_id="bob"):
+        return manager.remember(content, auto_classify=False, **kwargs)
 
 
 def _rows(client, path: str = "/api/v1/memory", **params) -> typing.Dict[str, dict]:
@@ -86,18 +87,18 @@ def _rows(client, path: str = "/api/v1/memory", **params) -> typing.Dict[str, di
 
 
 class TestMemoryListDisclosesRowOwnership:
-    def test_foreignRowIsNotListedForOrdinaryUser(self, client):
-        """普通用户列表只返回本人作用域；跨用户正文不得借列表披露。"""
-        memoryId = _createAsAlice(client)
+    def test_foreignRowIsNotListedForOrdinaryUser(self, client, manager):
+        """Agent 属主（普通用户）列表只返回本人作用域；他人作用域行不得泄漏。"""
+        _createAsAlice(client)
+        bobId = _seedForeignRow(manager)
 
         rows = _rows(client)
 
-        assert memoryId not in rows, f"普通用户列表泄漏他人行：{rows[memoryId]}"
+        assert bobId not in rows, f"普通用户列表泄漏他人行：{rows[bobId]}"
 
     def test_ownRowIsMarkedOwned(self, client):
         """反向控制：同一次调用里自己的行必须 True，否则 owned 是恒假的装饰字段"""
-        _createAsAlice(client)
-        ownId = _createAsBob(client)
+        ownId = _createAsAlice(client)
 
         rows = _rows(client)
 
@@ -123,31 +124,39 @@ class TestMemoryListDisclosesRowOwnership:
             },
             headers=ALICE_HDR,
         ).json()["data"]["memory_id"]
+        bobHot = _seedForeignRow(manager, "BOB-高温", is_crystallized=True)
+        with manager.request_scope(neuser_id="bob", user_id="bob"):
+            manager.creditRecallHits([bobHot])
+            manager.creditRecallHits([bobHot])
 
         hotRows = _rows(client, "/api/v1/memory/hot", limit=50)
         crystalRows = _rows(client, "/api/v1/memory/crystallized", limit=50)
 
-        assert aliceHot not in hotRows, f"高温腿泄漏他人行：{list(hotRows)}"
-        assert aliceCrystallized not in crystalRows, f"固化腿泄漏他人行：{list(crystalRows)}"
+        assert aliceHot in hotRows and hotRows[aliceHot]["owned"] is True
+        assert aliceCrystallized in crystalRows and crystalRows[aliceCrystallized]["owned"] is True
+        assert bobHot not in hotRows, f"高温腿泄漏他人作用域行：{list(hotRows)}"
+        assert bobHot not in crystalRows, f"固化腿泄漏他人作用域行：{list(crystalRows)}"
 
-    def test_projectionDoesNotLeakOwnerIdentity(self, client):
+    def test_projectionDoesNotLeakOwnerIdentity(self, client, manager):
         """披露的是「能不能动」，不是「这是谁的」：三元组不得上线上。"""
-        memoryId = _createAsAlice(client)
+        _createAsAlice(client)
+        bobId = _seedForeignRow(manager)
 
         body = client.get("/api/v1/memory", params={"limit": 50}).text
 
         assert "neuser_id" not in body, body
-        assert memoryId not in _rows(client)
+        assert bobId not in _rows(client)
 
-    def test_detailRouteStillTreatsForeignRowAsAbsent(self, client):
+    def test_detailRouteStillTreatsForeignRowAsAbsent(self, client, manager):
         """口径不变的反向钉：本批只加披露，不得顺手放宽详情面（P1-6）。"""
-        memoryId = _createAsAlice(client)
+        ownId = _createAsAlice(client)
+        bobId = _seedForeignRow(manager)
 
-        r = client.get(f"/api/v1/memory/{memoryId}")
+        r = client.get(f"/api/v1/memory/{bobId}")
 
-        assert r.status_code == 404, f"他人仍应视同不存在，实得 {r.status_code}: {r.text}"
+        assert r.status_code == 404, f"他人作用域行仍应视同不存在，实得 {r.status_code}: {r.text}"
         assert (
-            client.get(f"/api/v1/memory/{memoryId}", headers=ALICE_HDR).status_code == 200
+            client.get(f"/api/v1/memory/{ownId}", headers=ALICE_HDR).status_code == 200
         ), "归属者读自己的详情不得被本批打断"
 
 
