@@ -68,6 +68,11 @@ class AppState:
         self.wecom_archive_task = None
         # 协作 Outbox 排空循环：与上面两条同一启停纪律（关停时 cancel 并等待）。
         self.outbox_drain_task = None
+        # 知识摄取队列排水循环、飞书 KB 定时同步循环与渠道启动装配任务：
+        # 同一启停纪律（F-30，句柄必须存进 AppState 并在关停 cancel+await）。
+        self.ingress_drain_task = None
+        self.kbsync_task = None
+        self.channel_bootstrap_task = None
         self.start_time: float = time.time()
         self.config: Dict[str, Any] = {}
         self._lock = threading.RLock()
@@ -321,9 +326,12 @@ def _schedule_channel_bootstrap(app_state: AppState):
             logger.warning("渠道启动装配失败（不影响其他服务）: %s", e)
 
     try:
-        asyncio.get_running_loop().create_task(_run())
+        task = asyncio.create_task(_run(), name="channel-bootstrap")
     except RuntimeError as exc:
         logger.debug("无运行中事件循环，跳过渠道启动任务: %s", exc)
+        return None
+    task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
+    return task
 
 
 def _schedule_mcp_bootstrap(app_state: AppState):

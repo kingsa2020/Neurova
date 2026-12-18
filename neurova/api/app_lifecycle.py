@@ -204,8 +204,8 @@ async def _on_startup(app_state: AppState) -> None:
         try:
             from neurova.knowledge.ingest_worker import run_ingress_drain
 
-            _ingress_task = asyncio.create_task(run_ingress_drain())
-            _ingress_task.add_done_callback(
+            app_state.ingress_drain_task = asyncio.create_task(run_ingress_drain())
+            app_state.ingress_drain_task.add_done_callback(
                 lambda t: t.exception() if not t.cancelled() else None  # 收割异常防悬空
             )
             logger.info("知识摄取队列排水循环已启动")
@@ -347,8 +347,8 @@ async def _on_startup(app_state: AppState) -> None:
         try:
             from neurova.knowledge.datasource_sync import run_feishu_sync_loop
 
-            _kbsync_task = asyncio.create_task(run_feishu_sync_loop())
-            _kbsync_task.add_done_callback(
+            app_state.kbsync_task = asyncio.create_task(run_feishu_sync_loop())
+            app_state.kbsync_task.add_done_callback(
                 lambda t: t.exception() if not t.cancelled() else None
             )
             logger.info("飞书 KB 定时同步循环已启动")
@@ -459,7 +459,7 @@ async def _on_startup(app_state: AppState) -> None:
     app_state.mcp_bootstrap_task = _schedule_mcp_bootstrap(app_state)
 
     # 渠道启动装配（2026-09-13 agent 隔离 Phase B）：按持久化配置逐 agent 重建适配器连接
-    _schedule_channel_bootstrap(app_state)
+    app_state.channel_bootstrap_task = _schedule_channel_bootstrap(app_state)
 
     # 更新全局应用状态（TTS/Audio/VoiceEngine 已初始化）
     from neurova.api.endpoints import set_app_state as _update_app_state
@@ -670,6 +670,21 @@ async def _on_startup(app_state: AppState) -> None:
     logger.info("=" * 60)
     logger.info("Neurova API Server started successfully")
     logger.info("=" * 60)
+async def _cancelBackgroundTask(task, label: str) -> None:
+    """取消并等待常驻后台任务（启停成对；异常只记日志不阻断关停）。"""
+    if task is None or task.done():
+        return
+    task.cancel()
+    try:
+        await asyncio.wait_for(task, timeout=AGENT_SHUTDOWN_TIMEOUT)
+    except asyncio.CancelledError:
+        logger.info("%s已取消（进入关停）", label)
+    except asyncio.TimeoutError:
+        logger.warning("%s取消超时（%.1fs），跳过", label, AGENT_SHUTDOWN_TIMEOUT)
+    except Exception as e:  # noqa: BLE001 - 关停路径不互相牵连
+        logger.debug("%s收尾异常: %s", label, e)
+
+
 async def _on_shutdown(app_state: AppState) -> None:
     """
     应用关闭事件 — 优雅关闭流程：
@@ -911,6 +926,21 @@ async def _on_shutdown(app_state: AppState) -> None:
         except Exception as e:  # noqa: BLE001
             logger.debug("会话存档常驻拉取收尾异常: %s", e)
     app_state.wecom_archive_task = None
+
+    # 收敛知识摄取排水循环、飞书 KB 同步循环与渠道 bootstrap 任务（F-30）：
+    # 与上面一批常驻任务同一启停纪律，关停时 cancel 并等待，避免挂在旧事件循环。
+    await _cancelBackgroundTask(
+        getattr(app_state, "ingress_drain_task", None), "知识摄取队列排水循环"
+    )
+    app_state.ingress_drain_task = None
+    await _cancelBackgroundTask(
+        getattr(app_state, "kbsync_task", None), "飞书 KB 定时同步循环"
+    )
+    app_state.kbsync_task = None
+    await _cancelBackgroundTask(
+        getattr(app_state, "channel_bootstrap_task", None), "渠道启动装配任务"
+    )
+    app_state.channel_bootstrap_task = None
 
     # 关停 MCP 会话（stdio 子进程 + AsyncExitStack）。此前生产侧**零调用方**：
     # 会话只能靠 anyio 在 portal 退出时取消，而 stdio reader 阻塞在子进程管道上、
