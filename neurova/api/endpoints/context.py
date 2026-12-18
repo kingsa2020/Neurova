@@ -145,9 +145,7 @@ def _store_built_context(
         _built_contexts.pop(oldest, None)
 
 
-def _get_request_id(request: Request) -> str:
-    """获取请求ID"""
-    return getattr(request.state, "request_id", str(uuid.uuid4()))
+from neurova.api.deps import get_request_id as _get_request_id
 
 
 def _requireContextAgentAccess(agent_id: str, current_user: Dict[str, Any], action: str) -> str:

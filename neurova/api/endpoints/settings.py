@@ -139,9 +139,7 @@ class SshHostKeyConfirmRequest(BaseModel):
     key_type: str = Field("", description="公钥类型（ssh-ed25519/ssh-rsa/...）")
 
 
-def _get_request_id(request: Request) -> str:
-    """安全获取 request_id"""
-    return getattr(request.state, "request_id", str(uuid.uuid4()))
+from neurova.api.deps import get_request_id as _get_request_id
 
 
 def _merged_settings() -> Dict[str, Any]:

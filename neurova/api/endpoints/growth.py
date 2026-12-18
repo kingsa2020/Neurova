@@ -33,7 +33,7 @@ from neurova.core.logger import get_logger
 from pydantic import BaseModel, Field
 
 from neurova.api.endpoints.constitution_router import router as _constitution_router
-from neurova.api.endpoints.growth_common import envelope, get_agent as _get_agent_impl, get_request_id as _get_request_id_impl
+from neurova.api.endpoints.growth_common import envelope, get_agent as _get_agent_impl, get_request_id as _get_request_id
 from neurova.api.endpoints.personality_router import router as _personality_router
 
 logger = get_logger(__name__)
@@ -63,9 +63,6 @@ from neurova.api.endpoints.personality_persistence import (  # noqa: E402,F401
 )
 
 
-def _get_request_id(request: Request) -> str:
-    """获取请求ID（本文件端点局部别名，转发 growth_common）"""
-    return _get_request_id_impl(request)
 
 
 def _get_agent(agent_id: str = ""):

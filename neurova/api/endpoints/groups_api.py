@@ -80,9 +80,7 @@ class GroupMemberAdd(BaseModel):
     username: str = Field(default="", description="用户名")
 
 
-def _get_request_id(request: Request) -> str:
-    """获取请求ID"""
-    return getattr(request.state, "request_id", str(uuid.uuid4()))
+from neurova.api.deps import get_request_id as _get_request_id
 
 
 def _group_to_info(group: UserGroup) -> GroupInfo:

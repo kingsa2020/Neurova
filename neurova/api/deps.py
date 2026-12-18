@@ -6,10 +6,30 @@ API 依赖注入模块
 
 from neurova.core.logger import get_logger
 from typing import Any, Dict, Optional
+import uuid
 
 from fastapi import Depends, HTTPException, Request, status
 
 logger = get_logger(__name__)
+
+_REQUEST_ID_UNSET = object()
+
+
+def get_request_id(request: Optional[Request] = None, default: Any = _REQUEST_ID_UNSET) -> Any:
+    """请求 ID 唯一取法（API F-36）：读 request.state.request_id。
+
+    缺失时：显式 default 原样返回；未给 default 生成新 uuid4 串（存量端点语义）。
+    """
+    if request is None:
+        return None if default is _REQUEST_ID_UNSET else default
+    state = getattr(request, "state", None)
+    if state is not None:
+        value = getattr(state, "request_id", None)
+        if value:
+            return str(value)
+    if default is not _REQUEST_ID_UNSET:
+        return default
+    return str(uuid.uuid4())
 
 # 身份推导只有一处实现：`neurova/api/auth.py`。
 #

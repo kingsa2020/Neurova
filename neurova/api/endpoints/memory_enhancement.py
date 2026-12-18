@@ -132,9 +132,9 @@ def _require_memory_manager(user: Optional[Dict[str, Any]], agent_id: Optional[s
     return manager
 
 
-def _get_request_id(request: Request) -> str:
-    """获取请求ID"""
-    return getattr(request.state, "request_id", "") or ""
+from functools import partial
+from neurova.api.deps import get_request_id
+_get_request_id = partial(get_request_id, default="")
 
 
 def _toApiImportance(raw: Any, default: float) -> float:

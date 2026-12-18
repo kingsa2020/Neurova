@@ -46,9 +46,7 @@ class SearchLogsRequest(BaseModel):
     limit: int = Field(default=100, description="返回数量限制")
 
 
-def _get_request_id(request: Request) -> str:
-    """安全获取 request_id"""
-    return getattr(request.state, "request_id", str(uuid.uuid4()))
+from neurova.api.deps import get_request_id as _get_request_id
 
 
 @router.get("", response_model=List[LogEntry])

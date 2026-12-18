@@ -91,9 +91,7 @@ def _get_pusher() -> NegativeScreenPusher:
     return create_negative_screen_pusher()
 
 
-def _get_request_id(request: Request) -> str:
-    """获取请求ID"""
-    return getattr(request.state, "request_id", str(uuid.uuid4()))
+from neurova.api.deps import get_request_id as _get_request_id
 
 
 # ─── API 端点 ────────────────────────────────────────────────────────────────

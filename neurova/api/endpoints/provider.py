@@ -185,9 +185,7 @@ def _model_to_json(model) -> Dict[str, Any]:
     return data
 
 
-def _get_request_id(request: Request) -> str:
-    """安全获取 request_id"""
-    return getattr(request.state, "request_id", str(uuid.uuid4()))
+from neurova.api.deps import get_request_id as _get_request_id
 
 
 def _assertProviderBaseUrlAllowed(baseUrl: Optional[str]) -> None:

@@ -162,7 +162,8 @@ class KnowledgeReviewRequest(BaseModel):
 
 def get_request_id(request: Request) -> str:
     """获取请求ID（原 knowledge._get_request_id，经聚合器 re-export）"""
-    return getattr(request.state, "request_id", str(uuid.uuid4()))
+    from neurova.api.deps import get_request_id as canonical
+    return canonical(request)
 
 
 def get_memory_manager(agent_id: str = "default"):

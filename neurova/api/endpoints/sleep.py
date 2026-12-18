@@ -193,9 +193,7 @@ class InductionLogItem(BaseModel):
     scope: Optional[List[str]] = None
 
 
-def _get_request_id(request: Request) -> str:
-    """获取请求ID"""
-    return getattr(request.state, "request_id", str(uuid.uuid4()))
+from neurova.api.deps import get_request_id as _get_request_id
 
 
 def _get_agent(agent_id: str = "", user: Optional[dict] = None):

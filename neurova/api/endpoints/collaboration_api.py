@@ -67,9 +67,7 @@ class CollaborationStart(BaseModel):
     context: Dict[str, Any] = Field(default_factory=dict, description="上下文")
 
 
-def _get_request_id(request: Request) -> str:
-    """获取请求ID"""
-    return getattr(request.state, "request_id", str(uuid.uuid4()))
+from neurova.api.deps import get_request_id as _get_request_id
 
 
 @router.get("/templates", response_model=List[CollaborationTemplate])

@@ -91,9 +91,7 @@ class TaskUpdate(BaseModel):
     max_runs: Optional[int] = Field(default=None, gt=0, description="最大执行次数（None=不限）")
 
 
-def _get_request_id(request: Request) -> str:
-    """获取请求ID"""
-    return getattr(request.state, "request_id", str(uuid.uuid4()))
+from neurova.api.deps import get_request_id as _get_request_id
 
 
 def _userId(current_user: Any) -> str:

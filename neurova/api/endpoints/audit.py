@@ -70,9 +70,7 @@ class AuditStats(BaseModel):
     resource_type_counts: Dict[str, int] = {}
 
 
-def _get_request_id(request: Request) -> str:
-    """获取请求ID"""
-    return getattr(request.state, "request_id", str(uuid.uuid4()))
+from neurova.api.deps import get_request_id as _get_request_id
 
 
 def _convert_audit_entry_to_log(entry: AuditLogEntry) -> AuditLog:

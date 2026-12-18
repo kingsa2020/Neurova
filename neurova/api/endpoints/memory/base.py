@@ -36,8 +36,9 @@ router = APIRouter(tags=["记忆管理"], dependencies=[Depends(requireIdentityF
 # ============================================================
 
 
-def _get_request_id(req: Optional[Request]) -> Optional[str]:
-    return getattr(req.state, "request_id", None) if req else None
+from functools import partial
+from neurova.api.deps import get_request_id
+_get_request_id = partial(get_request_id, default=None)
 
 
 # 身份解析只有一个来源：端点参数上的

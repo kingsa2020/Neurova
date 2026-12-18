@@ -126,9 +126,7 @@ def _response_capabilities(model_id: str, raw_caps, display_name: str = "") -> "
         caps = detect_model_capabilities(model_id, display_name=display_name)
     return caps
 
-def _get_request_id(request: Request) -> str:
-    """安全获取 request_id"""
-    return getattr(request.state, "request_id", str(uuid.uuid4()))
+from neurova.api.deps import get_request_id as _get_request_id
 
 
 def _clean_limit(value: Any) -> Optional[int]:

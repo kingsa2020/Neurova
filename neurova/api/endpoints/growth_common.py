@@ -21,7 +21,8 @@ def get_agent(agent_id: str = ""):
 
 def get_request_id(request: Request) -> str:
     """获取请求ID（原 growth._get_request_id，经聚合器 re-export 保持兼容）"""
-    return getattr(request.state, "request_id", str(uuid.uuid4()))
+    from neurova.api.deps import get_request_id as canonical
+    return canonical(request)
 
 
 def envelope(request_id: str, data: Any = None, message: str = "success") -> Dict[str, Any]:

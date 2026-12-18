@@ -105,8 +105,9 @@ _shared_config: dict = {
 }
 
 
-def _get_request_id(request) -> str:
-    return getattr(request.state, "request_id", "unknown")
+from functools import partial
+from neurova.api.deps import get_request_id
+_get_request_id = partial(get_request_id, default="unknown")
 
 
 # ── Config endpoints ───────────────────────────────────

@@ -285,9 +285,7 @@ class DecisionRequest(BaseModel):
     constraints: List[str] = Field(default=[], description="约束条件")
 
 
-def _get_request_id(request: Request) -> str:
-    """安全获取 request_id"""
-    return getattr(request.state, "request_id", str(uuid.uuid4()))
+from neurova.api.deps import get_request_id as _get_request_id
 
 
 def _get_app_state():
