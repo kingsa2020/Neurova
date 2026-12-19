@@ -555,8 +555,57 @@ class LLMProviderManager(Module):
             self._save_config()
         self._sync_persisted_output_limits()
 
+    @staticmethod
+    def _modelOutputCapabilityFromMetadata(meta: Any) -> Optional[int]:
+        """从模型元数据提取输出能力（服务商声明优先，探测值兜底）。
+
+        兼容三种落盘形态：
+        - 外层 ``max_output_tokens``（模型管理探测结果，带 source）；
+        - 服务商原始响应 ``metadata.max_output_tokens`` / ``metadata.max_completion_tokens``
+          / ``metadata.top_provider.max_completion_tokens``（聚合网关如 OpenRouter 家族）；
+        - 外层 ``max_tokens``（发现/预埋目录映射，4096 是 ModelInfo 占位哨兵要跳过）。
+
+        探测被拒（``probed_rejected``）时服务商已给出真实上限，优先采用该值；
+        探测只是「候选被接受」时不能当硬顶，只能作为能力候选之一（与服务商声明取高者）。
+        """
+        if not isinstance(meta, dict):
+            return None
+
+        def _posInt(value: Any) -> Optional[int]:
+            if isinstance(value, bool) or value is None:
+                return None
+            try:
+                parsed = int(value)
+            except (TypeError, ValueError):
+                return None
+            return parsed if parsed > 0 else None
+
+        outerProbed = _posInt(meta.get("max_output_tokens"))
+        source = str(meta.get("max_output_tokens_source") or "").strip().lower()
+        if outerProbed is not None and source.startswith("probed_rejected"):
+            return outerProbed
+
+        declared: list[int] = []
+        nested = meta.get("metadata")
+        if isinstance(nested, dict):
+            for key in ("max_output_tokens", "max_completion_tokens"):
+                value = _posInt(nested.get(key))
+                if value is not None:
+                    declared.append(value)
+            top = nested.get("top_provider")
+            if isinstance(top, dict):
+                value = _posInt(top.get("max_completion_tokens"))
+                if value is not None:
+                    declared.append(value)
+        outerMaxTokens = _posInt(meta.get("max_tokens"))
+        if outerMaxTokens is not None and outerMaxTokens != 4096:
+            declared.append(outerMaxTokens)
+        if declared:
+            return max(declared)
+        return outerProbed
+
     def _sync_persisted_output_limits(self) -> None:
-        """把 providers.json 里的探测上限同步进 model_limits 的进程内镜像。
+        """把 providers.json 里的模型输出能力同步进 model_limits 的进程内镜像。
 
         不 clear：scope 化的 provider manager 可能先后加载同一份配置；逐条覆盖
         足以保持一致，清空会把别的 scope 刚写入的值抹掉。
@@ -565,11 +614,8 @@ class LLMProviderManager(Module):
 
         for provider in self._providers.values():
             for model_id, meta in (provider.model_metadata or {}).items():
-                try:
-                    value = int((meta or {}).get("max_output_tokens") or 0)
-                except (TypeError, ValueError):
-                    value = 0
-                if value > 0:
+                value = self._modelOutputCapabilityFromMetadata(meta)
+                if value is not None and value > 0:
                     set_persisted_output_limit(provider.id, model_id, value)
 
     def _make_backup(self, reason: str = "backup") -> None:
@@ -1430,6 +1476,19 @@ class LLMProviderManager(Module):
         from neurova.llm.providers.types import capability_names
 
         capabilities = capability_names(meta.get("capabilities"))
+        # 输出能力：探测值优先；未探测但服务商原始 metadata 声明了能力时一并透出
+        # （运行期 get_model_max_tokens 读取的也是这份能力，读面与判据同源）。
+        maxOutputTokens = (
+            int(meta["max_output_tokens"])
+            if str(meta.get("max_output_tokens") or "").strip().isdigit()
+            else None
+        )
+        outputSource = str(meta.get("max_output_tokens_source") or "")
+        if maxOutputTokens is None:
+            declared = self._modelOutputCapabilityFromMetadata(meta)
+            if declared is not None:
+                maxOutputTokens = declared
+                outputSource = outputSource or "provider_metadata"
         return PydanticModelInfo(
             id=model_id,
             name=meta.get("name") or model_id,
@@ -1438,13 +1497,8 @@ class LLMProviderManager(Module):
             capabilities=capabilities,
             max_tokens=int(meta.get("max_tokens", 4096) or 4096),
             context_window=int(meta.get("context_window", 4096) or 4096),
-            # 模型管理里一次性探测并持久化的已验证输出上限；未探测为 None
-            max_output_tokens=(
-                int(meta["max_output_tokens"])
-                if str(meta.get("max_output_tokens") or "").strip().isdigit()
-                else None
-            ),
-            max_output_tokens_source=str(meta.get("max_output_tokens_source") or ""),
+            max_output_tokens=maxOutputTokens,
+            max_output_tokens_source=outputSource,
             max_output_tokens_probed_at=str(meta.get("max_output_tokens_probed_at") or ""),
             pricing=dict(meta.get("pricing") or {}),
             # 连通判定随模型透出（聊天模型切换器绿/灰点数据源）：
@@ -1665,6 +1719,7 @@ class LLMProviderManager(Module):
             provider.models_last_synced_at = synced_at
             provider.models_last_sync_error = None
             self._save_config()
+        self._sync_persisted_output_limits()
         self._notifyRouterConfigChanged()
 
         return {
@@ -1771,9 +1826,9 @@ class LLMProviderManager(Module):
             provider.model_metadata = metadata
             self._save_config()
 
-        from neurova.llm.model_limits import set_persisted_output_limit
-
-        set_persisted_output_limit(provider_id, model_id, parsed)
+        # 经统一能力提取同步镜像：探测「候选被接受」只是下界证据，服务商原始
+        # metadata 已声明更大能力时不能被一次低候选探测把上限压小。
+        self._sync_persisted_output_limits()
         self._notifyRouterConfigChanged()
         return True
 

@@ -6,9 +6,9 @@
 
 本模块是设置 API 的真实存储层（governance_settings 同款 JSON 模式）：
 - data/app_settings.json 持久化，按 section 合并
-- advanced.max_output_tokens = 全局默认输出预算：agent 的 llm_config
-  未显式设置 max_tokens（== LLMConfig 数据类默认 131072）时应用；
-  显式配置永不覆盖（增量式：只补默认，不改显式）
+- advanced.max_output_tokens = 全局默认输出预算：只在模型能力未知时兜底，
+  且仅作用于未显式设置 max_tokens（== LLMConfig 数据类默认 0 哨兵）的 agent；
+  模型能力已知时跟随模型 max_output_tokens（2026-12-19 用户拍板）
 """
 
 import json
@@ -27,8 +27,8 @@ _SETTINGS_LOCK = threading.RLock()
 logger = get_logger(__name__)
 
 # LLMConfig 数据类默认值（neurova/llm_client.py LLMConfig.max_tokens）——
-# 该值即"未显式设置"的哨兵
-LLM_DEFAULT_MAX_TOKENS = 131072
+# 0 即“未显式设置 / 跟随所选模型能力”哨兵（不再用 131072 固定上限）
+LLM_DEFAULT_MAX_TOKENS = 0
 
 #: `language` 一格已退役（§6-167，用户裁「先取长补短再退役」）：它是仓内四份
 #: 「某人默认看什么语言」里的第一份，而**生产读者 0 处**——只被 `GET /settings` 回显。
@@ -210,12 +210,26 @@ def apply_global_output_budget(llm_config: Any, path: Optional[Path] = None) -> 
     applied_before = bool(getattr(llm_config, "_global_output_budget_applied", False))
     if current != LLM_DEFAULT_MAX_TOKENS and not applied_before:
         return False
+    # 模型能力已知时跟随模型 max_output_tokens；全局默认只给能力未知的模型兜底。
+    model = str(getattr(llm_config, "model", "") or "")
+    if model:
+        try:
+            from neurova.llm.model_limits import get_model_output_limit
+
+            if get_model_output_limit(model) is not None:
+                if applied_before:
+                    # 之前套过全局兜底值，现在模型能力已知：清回哨兵让请求期跟随模型
+                    llm_config.max_tokens = LLM_DEFAULT_MAX_TOKENS
+                    llm_config._global_output_budget_applied = False
+                return False
+        except Exception:  # noqa: BLE001 - 能力查询失败按未知处理
+            pass
     gmax = get_advanced_settings(path).get("max_output_tokens")
     try:
         gmax_int = int(gmax)
     except (TypeError, ValueError):
         return False
-    if gmax_int <= 0 or gmax_int == LLM_DEFAULT_MAX_TOKENS:
+    if gmax_int <= 0:
         return False
     llm_config.max_tokens = gmax_int
     llm_config._global_output_budget_applied = True

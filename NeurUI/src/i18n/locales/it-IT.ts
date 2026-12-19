@@ -3235,7 +3235,7 @@ conflictTimeReadout: 'Lettura temporale: {basis} (vecchia {old} → nuova {new})
     error: 'Errore',
     enableTelemetry: 'Abilita telemetria',
     maxOutputTokens: 'Token di output max',
-    maxOutputTokensHint: 'Budget di output per risposta (ragionamento incluso); si applica agli agenti senza limite proprio, effettivo al salvataggio. Aumentarlo se un modello di ragionamento esaurisce il budget',
+    maxOutputTokensHint: 'Budget di output per risposta (ragionamento incluso); 0 = segui automaticamente la capacità del modello. Si applica agli agenti senza limite proprio, effettivo al salvataggio. Aumentarlo o impostarlo a 0 se un modello di ragionamento esaurisce il budget',
     graphStudioLimit: 'Limite del sottografo',
     graphStudioLimitHint: 'Numero massimo di nodi caricati per richiesta dal workbench del grafo e dal visualizzatore 3D; ricarica la pagina del grafo dopo il salvataggio (1–2000)',
     desktopRuntimeMode: 'Permesso di esecuzione desktop',

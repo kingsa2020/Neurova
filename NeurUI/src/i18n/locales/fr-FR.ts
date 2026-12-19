@@ -3235,7 +3235,7 @@ conflictTimeReadout: 'Lecture temporelle : {basis} (ancienne {old} → nouvelle 
     error: 'Erreur',
     enableTelemetry: 'Activer la télémétrie',
     maxOutputTokens: 'Tokens de sortie max',
-    maxOutputTokensHint: 'Budget de sortie par réponse (raisonnement inclus) ; vaut pour les agents sans plafond propre, effectif à la sauvegarde. Augmentez-le si un modèle de raisonnement épuise le budget',
+    maxOutputTokensHint: 'Budget de sortie par réponse (raisonnement inclus) ; 0 = suivre automatiquement la capacité du modèle. Vaut pour les agents sans plafond propre, effectif à la sauvegarde. Augmentez-le ou mettez 0 si un modèle de raisonnement épuise le budget',
     graphStudioLimit: 'Limite du sous-graphe',
     graphStudioLimitHint: 'Nombre maximal de nœuds chargés par requête par le workbench du graphe et l’explorateur 3D ; rechargez la page du graphe après sauvegarde (1–2000)',
     desktopRuntimeMode: "Permission d'exécution du bureau",

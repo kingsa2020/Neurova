@@ -85,6 +85,15 @@ def agentConfigFromSaved(
     """从持久化 dict 构造 AgentConfig（F-20/F-41 单源，补齐全部持久字段）。"""
     from neurova.agent_core import AgentConfig
 
+    # 最大令牌：0=跟随模型能力。旧版落盘未区分显式与自动解析值，4096 是当年
+    # DEFAULT_MAX_TOKENS 兜底（非用户选择），按自动哨兵迁移；其余正值保持显式。
+    _savedMaxTokens = int(cfg.get("max_tokens") or 0)
+    _explicitRaw = cfg.get("max_tokens_explicit")
+    if _explicitRaw is None:
+        _maxTokens = 0 if _savedMaxTokens == 4096 else _savedMaxTokens
+    else:
+        _maxTokens = _savedMaxTokens if bool(_explicitRaw) else 0
+
     return AgentConfig(
         name=cfg.get("name") or defaultName,
         agent_id=agent_id,
@@ -95,8 +104,8 @@ def agentConfigFromSaved(
         llm_temperature=(
             float(cfg["temperature"]) if cfg.get("temperature") is not None else None
         ),
-        # 最大令牌：落盘值显式覆盖；未落盘（0）走模型自动适配
-        max_tokens=int(cfg.get("max_tokens") or 0),
+        # 最大令牌：落盘值显式覆盖；0/旧默认兜底走模型自动适配
+        max_tokens=_maxTokens,
         owner_user_id=cfg.get("owner_user_id") or None,
         group_id=cfg.get("group_id") or None,
         description=cfg.get("description") or "",

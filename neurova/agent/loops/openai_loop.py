@@ -155,7 +155,8 @@ def _looks_like_unsupported_tools_error(err_str: str) -> bool:
 def _raised_output_budget(cur: Any) -> int:
     """length 空回复重试时的输出预算放宽（病根在输出侧：思考吃满 max_tokens）。
 
-    规则：翻倍、至少 +4096、绝对下限 8192、上限 65536；无效/缺失值取 8192。
+    规则：翻倍、至少 +4096、绝对下限 8192；不再设 65536 固定上限
+    （2026-12-19 用户拍板：输出预算自适应模型能力，实际请求由模型能力上限约束）。
     """
     try:
         cur_int = int(cur)
@@ -163,7 +164,7 @@ def _raised_output_budget(cur: Any) -> int:
         return 8192
     if cur_int <= 0:
         return 8192
-    return min(65536, max(cur_int * 2, cur_int + 4096, 8192))
+    return max(cur_int * 2, cur_int + 4096, 8192)
 
 
 class OpenAILoop(BaseAgentLoop):
@@ -301,10 +302,32 @@ class OpenAILoop(BaseAgentLoop):
             logger.info("跳过 tools 注入：API 不支持 function calling")
 
         # 添加其他参数
+        _llmConfig = self.agent.llm_client.config
         for key in ["temperature", "max_tokens", "top_p", "frequency_penalty"]:
-            if hasattr(self.agent.llm_client.config, key):
-                value = getattr(self.agent.llm_client.config, key)
-                if value is not None:
+            if hasattr(_llmConfig, key):
+                value = getattr(_llmConfig, key)
+                if key == "max_tokens":
+                    # 0/None = 跟随模型能力：不写进请求参数，让下层按实际选中的
+                    # 模型客户端配置（get_model_max_tokens）解析，换模型自动跟随。
+                    if value is None or int(value) <= 0:
+                        continue
+                    if getattr(_llmConfig, "_global_output_budget_applied", False):
+                        try:
+                            from neurova.llm.model_limits import get_model_output_limit
+
+                            _model = str(getattr(_llmConfig, "model", "") or "")
+                            _provider = str(
+                                getattr(self.agent.llm_client, "provider_id", "")
+                                or getattr(getattr(self.agent, "config", None), "llm_provider", "")
+                                or ""
+                            )
+                            if get_model_output_limit(_model, _provider) is not None:
+                                # 模型能力已知：全局兜底值不得变成硬限
+                                continue
+                        except Exception:  # noqa: BLE001 - 能力查询失败按未知处理
+                            pass
+                    request_params[key] = value
+                elif value is not None:
                     request_params[key] = value
 
         # 思考档位透传（2026-09-08 AMD 推理透传）：前端深度选择器

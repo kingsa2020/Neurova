@@ -240,8 +240,7 @@
             <a-form-item :label="t('settings.maxOutputTokens')" :extra="t('settings.maxOutputTokensHint')">
               <a-input-number
                 v-model:value="advanced.max_output_tokens"
-                :min="1024"
-                :max="200000"
+                :min="0"
                 :step="1024"
                 style="width: 100%"
               />
@@ -632,7 +631,7 @@ const emergencyConfirming = ref(false)
 const emergencyBusy = ref(false)
 const security = ref({ jwt_secret: '', jwt_expiry_hours: 24, min_password_length: 8, require_special: true })
 const storage = ref({ media_path: '/data/media', max_upload_mb: 50, cache_ttl_minutes: 60 })
-const advanced = ref({ debug_mode: false, log_level: 'info', telemetry: false, max_output_tokens: 131072, graph_studio_limit: 200, desktop_runtime_mode: 'full', desktop_provider: '', skill_catalog_enabled: true, skill_schema_budget_enabled: true, evolution_queue_enabled: true, skill_semantic_recall_enabled: true, tool_search_enabled: true, dedup_semantic_enabled: false, swarm_acceptance_enabled: false })
+const advanced = ref({ debug_mode: false, log_level: 'info', telemetry: false, max_output_tokens: 0, graph_studio_limit: 200, desktop_runtime_mode: 'full', desktop_provider: '', skill_catalog_enabled: true, skill_schema_budget_enabled: true, evolution_queue_enabled: true, skill_semantic_recall_enabled: true, tool_search_enabled: true, dedup_semantic_enabled: false, swarm_acceptance_enabled: false })
 // 资源配额（LLM 日配额运营化，2026-11-14）：与后端 app_settings.quota / DEFAULT_LIMITS 对齐
 const quota = ref({ max_llm_calls_per_day: 100, max_llm_tokens_per_day: 100000 })
 const savingRecall = ref(false)

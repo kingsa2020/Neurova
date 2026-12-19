@@ -1,8 +1,9 @@
 """应用设置持久化 + 全局输出预算（真机问题：最大输出 token 无入口）
 
 - app_settings：data/app_settings.json 按 section 持久化（替换内存 stub）
-- apply_global_output_budget：全局默认输出预算只补"未显式设置"的 agent
-  （max_tokens == LLMConfig 数据类默认 131072 视为未设置），显式配置不动
+- apply_global_output_budget：全局默认输出预算只补"未显式设置"且模型能力
+  未知的 agent（max_tokens == LLMConfig 数据类默认 0 哨兵视为未设置）；
+  模型能力已知时跟随模型，显式配置不动
 - settings API：GET/PUT 真实读写该存储（见 test_app_settings_endpoint）
 """
 
@@ -51,7 +52,7 @@ class TestApplyGlobalOutputBudget:
             self.max_tokens = max_tokens
 
     def test_applies_to_default_config(self, settings_file):
-        """数据类默认 131072 视为"未显式设置"→ 应用全局预算"""
+        """数据类默认 0（跟随模型哨兵）视为"未显式设置"→ 应用全局预算"""
         asm.save_app_settings("advanced", {"max_output_tokens": 65536}, settings_file)
         cfg = self.FakeLLMConfig(asm.LLM_DEFAULT_MAX_TOKENS)
         assert asm.apply_global_output_budget(cfg, settings_file) is True
@@ -97,7 +98,7 @@ class TestApplyGlobalOutputBudget:
 
 class TestRealLLMConfigIntegration:
     def test_real_llmconfig_default_is_sentinel(self):
-        """LLMConfig 数据类默认必须仍是哨兵值 131072——若上游改默认，
+        """LLMConfig 数据类默认必须仍是哨兵值 0（跟随模型）——若上游改默认，
         本测试拦截并要求同步 LLM_DEFAULT_MAX_TOKENS"""
         from neurova.llm_client import LLMConfig
 
@@ -107,6 +108,6 @@ class TestRealLLMConfigIntegration:
         from neurova.llm_client import LLMConfig
 
         asm.save_app_settings("advanced", {"max_output_tokens": 49152}, settings_file)
-        cfg = LLMConfig()  # 默认 131072
+        cfg = LLMConfig(model="totally-unknown-model")  # 模型能力未知 → 全局兜底
         assert asm.apply_global_output_budget(cfg, settings_file) is True
         assert cfg.max_tokens == 49152

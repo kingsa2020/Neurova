@@ -3235,7 +3235,7 @@ conflictTimeReadout: '時刻の読み取り: {basis}（旧 {old} → 新 {new}�
     error: 'エラー',
     enableTelemetry: 'テレメトリを有効にする',
     maxOutputTokens: '最大出力トークン',
-    maxOutputTokensHint: '1回の応答の出力予算上限（思考プロセスを含む）。個別設定のないエージェントに適用され、保存後すぐ有効。思考モデルが予算を使い切って空応答になる場合は増やしてください',
+    maxOutputTokensHint: '1回の応答の出力予算上限（思考プロセスを含む）。0 = モデル能力に自動追従。個別設定のないエージェントに適用され、保存後すぐ有効。思考モデルが予算を使い切って空応答になる場合は増やすか 0 に設定してください',
     graphStudioLimit: 'グラフサブグラフ上限',
     graphStudioLimitHint: 'グラフワークベンチと 3D エクスプローラが 1 回に読み込む最大ノード数。保存後グラフページを再読込で反映（1〜2000）',
     desktopRuntimeMode: 'デスクトップ実行権限',

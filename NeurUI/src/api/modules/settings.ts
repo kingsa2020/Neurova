@@ -27,7 +27,7 @@ export interface AdvancedSettings {
   debug_mode: boolean
   log_level: string
   telemetry: boolean
-  /** 全局默认输出预算（单次回复 max_tokens 上限）；131072 = 跟随模型默认 */
+  /** 全局默认输出预算（单次回复）；0 = 跟随模型能力，已知模型能力时优先模型 */
   max_output_tokens: number
   /** 桌面运行权限档：full/sandbox/review/auto */
   desktop_runtime_mode: string

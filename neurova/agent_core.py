@@ -320,11 +320,10 @@ class AgentConfig:
             except Exception:
                 llm_temperature = 0.7
 
-        # max_tokens=0 表示自动适配
-        if not max_tokens:
-            from neurova.llm.model_limits import get_model_max_tokens
-            max_tokens = get_model_max_tokens(llm_model, llm_provider)
-
+        # max_tokens=0 表示自动适配：保留哨兵到请求期按所选模型能力解析
+        # （2026-12-19 用户拍板：输出预算跟随模型能力，不在构造期冻结成固定值）
+        max_tokens = int(max_tokens or 0)
+        self.max_tokens_explicit = max_tokens > 0
         self.llm_config = LLMConfig(
             api_key=llm_api_key,
             base_url=llm_base_url,

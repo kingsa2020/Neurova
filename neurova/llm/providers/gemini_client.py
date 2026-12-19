@@ -31,8 +31,6 @@ __all__ = [
 
 _THINKING_BUDGET_BY_EFFORT = {"standard": 2048, "deep": 8192}
 
-_DEFAULT_MAX_TOKENS = 4096
-
 #: 每条消息的固定开销（与 `LLMClient._PER_MESSAGE_OVERHEAD` 同源口径）。
 _PER_MESSAGE_OVERHEAD = 4
 
@@ -140,9 +138,13 @@ def build_gemini_body(
             if parts:
                 contents.append({"role": gemini_role, "parts": parts})
 
+    from neurova.llm.model_limits import resolve_request_max_tokens
+
     body: dict = {
         "contents": contents or [{"role": "user", "parts": [{"text": "hello"}]}],
-        "generationConfig": {"maxOutputTokens": int(max_tokens or _DEFAULT_MAX_TOKENS)},
+        "generationConfig": {
+            "maxOutputTokens": resolve_request_max_tokens("", "", max_tokens)
+        },
     }
     if system_parts:
         body["systemInstruction"] = {"parts": [{"text": "\n\n".join(system_parts)}]}
@@ -211,9 +213,15 @@ class GeminiNativeClient:
             from neurova.llm.provider_compat import dropUnsupportedToolKeys
 
             dropUnsupportedToolKeys(compat, kwargs, self.logger, where=f"{self.provider_id}._body")
+        from neurova.llm.model_limits import resolve_request_max_tokens
+
         return build_gemini_body(
             messages,
-            max_tokens=kwargs.get("max_tokens", self.config.max_tokens),
+            max_tokens=resolve_request_max_tokens(
+                self.config.model,
+                self.provider_id,
+                kwargs.get("max_tokens", self.config.max_tokens),
+            ),
             thinking_effort=kwargs.get("thinking_effort"),
             tools=kwargs.get("tools"),
             tool_choice=kwargs.get("tool_choice"),

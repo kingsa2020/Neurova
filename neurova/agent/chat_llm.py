@@ -463,7 +463,13 @@ class ChatLlmMixin:
                 return FUTILE_THINKING_RETRY_NOTICE
             try:
                 from neurova.agent.loops.openai_loop import _raised_output_budget
-                cur_budget = getattr(self.llm_client.config, "max_tokens", None)
+                from neurova.llm.model_limits import resolve_config_output_budget
+
+                llm_config = getattr(self.llm_client, "config", None)
+                cur_budget = resolve_config_output_budget(
+                    llm_config,
+                    str(getattr(self.llm_client, "provider_id", "") or ""),
+                )
                 logger.warning("[CTX_RECOVERY] 非流式输出预算耗尽(length)且正文为空，关思考+放宽预算单次重试")
                 retry = await self.loop.predict_step(
                     messages=ctx.context, tools=tools_for_llm, stream=False,

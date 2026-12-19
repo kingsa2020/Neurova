@@ -10,7 +10,7 @@ from neurova.core.logger import get_logger
 import json
 import time
 import typing
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from neurova.llm.providers.base import BaseProvider
 from neurova.llm.providers.types import ConnectionResult, ModelInfo, ProbeResult, ProviderCapability, ProviderType
@@ -197,16 +197,39 @@ class OpenAIProvider(BaseProvider):
                 return models
 
     def _parse_api_model(self, model_data: Dict[str, Any]) -> ModelInfo:
-        """解析 API 返回的模型数据
+        """解析 API 返回的模型数据（服务商声明的输出/窗口能力原样透传）。
 
-        Args:
-            model_data: API 返回的模型数据
-
-        Returns:
-            ModelInfo 实例
+        某些 OpenAI 兼容网关（聚合网关）会在 /models 条目里直接给出
+        ``context_length`` / ``max_output_tokens`` / ``max_completion_tokens``。
+        此前一律忽略、落 4096 占位，导致运行期每轮输出预算被 4096 固定死；
+        这里优先采用服务商声明值，字段缺失才回落目录估算。
         """
         model_id = model_data.get("id", "")
         capabilities = self._detect_capabilities(model_id)
+
+        def _positiveInt(value: Any) -> Optional[int]:
+            if isinstance(value, bool) or value is None:
+                return None
+            try:
+                parsed = int(value)
+            except (TypeError, ValueError):
+                return None
+            return parsed if parsed > 0 else None
+
+        top_provider = model_data.get("top_provider")
+        declared_output = (
+            _positiveInt(model_data.get("max_output_tokens"))
+            or _positiveInt(model_data.get("max_completion_tokens"))
+            or (
+                _positiveInt(top_provider.get("max_completion_tokens"))
+                if isinstance(top_provider, dict)
+                else None
+            )
+        )
+        declared_window = (
+            _positiveInt(model_data.get("context_length"))
+            or _positiveInt(model_data.get("context_window"))
+        )
 
         return ModelInfo(
             id=model_id,
@@ -214,8 +237,8 @@ class OpenAIProvider(BaseProvider):
             provider=self.provider_id,
             provider_type=ProviderType.OPENAI,
             capabilities=capabilities,
-            max_tokens=4096,  # 默认值
-            context_window=self._estimate_context_window(model_id),
+            max_tokens=declared_output or 4096,
+            context_window=declared_window or self._estimate_context_window(model_id),
             metadata=model_data,
         )
 

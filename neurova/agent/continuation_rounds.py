@@ -70,9 +70,28 @@ def _recordOutcome(ctx: Any, finish_reason: Any) -> None:
 
 
 def _totalCharsBudget(pipeline: "ChatPipeline") -> int:
-    """总字数上界。`max_tokens=None` 时也回落默认值（None*10 会直接 TypeError）。"""
+    """总字数上界。`max_tokens=None` 时也回落默认值（None*10 会直接 TypeError）。
+
+    max_tokens=0 是跟随模型能力的自动哨兵：按当前模型能力解析后再乘倍数，
+    不再固定按 8192 兜底（大输出模型可拿到对应预算）。
+    """
     budget = getattr(getattr(pipeline, "llm_client", None), "config", None)
-    max_tokens = getattr(budget, "max_tokens", None) or DEFAULT_MAX_TOKENS
+    raw = getattr(budget, "max_tokens", None)
+    if raw is None:
+        max_tokens = DEFAULT_MAX_TOKENS
+    else:
+        try:
+            from neurova.llm.model_limits import resolve_config_output_budget
+
+            llm_client = getattr(pipeline, "llm_client", None)
+            max_tokens = resolve_config_output_budget(
+                budget,
+                str(getattr(llm_client, "provider_id", "") or ""),
+            )
+            if max_tokens <= 0:
+                max_tokens = DEFAULT_MAX_TOKENS
+        except Exception:  # noqa: BLE001 — 解析失败回落默认
+            max_tokens = int(raw) if int(raw) > 0 else DEFAULT_MAX_TOKENS
     return max_tokens * TOTAL_CHARS_MULTIPLIER
 
 

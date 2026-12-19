@@ -8,7 +8,7 @@
  *    但前端没有设置入口 → 思考模型吃满输出预算导致空回复时用户无从调整。
  * 修复契约：
  * - fetchSettings 用真实后端契约壳（res.settings ?? res.data）回填；
- * - advanced 分区含 max_output_tokens，默认 131072（= 跟随模型默认的哨兵值）；
+ * - advanced 分区含 max_output_tokens，默认 0（= 跟随模型能力的哨兵值）；
  * - saveSection('advanced') 提交体携带 max_output_tokens。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
@@ -134,9 +134,9 @@ describe('SettingPage — 最大输出 Token 设置（max_output_tokens）', () 
     expect(vm.general.app_name).toBe('Neurova')
   })
 
-  it('advanced 默认含 max_output_tokens=131072（跟随模型默认的哨兵值）', () => {
+  it('advanced 默认含 max_output_tokens=0（跟随模型能力的哨兵值）', () => {
     const wrapper = mountPage()
-    expect((wrapper.vm as any).advanced.max_output_tokens).toBe(131072)
+    expect((wrapper.vm as any).advanced.max_output_tokens).toBe(0)
   })
 
   it('saveSection("advanced") 提交体携带 max_output_tokens', async () => {

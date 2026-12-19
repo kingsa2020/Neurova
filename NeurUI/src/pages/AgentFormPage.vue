@@ -101,7 +101,7 @@
             </a-col>
             <a-col :span="12">
               <a-form-item :label="t('agent.maxTokens')">
-                <a-input-number v-model:value="formState.maxTokens" :min="100" :max="128000" :step="100" style="width: 100%" />
+                <a-input-number v-model:value="formState.maxTokens" :min="0" :step="100" style="width: 100%" />
               </a-form-item>
             </a-col>
           </a-row>
@@ -273,7 +273,7 @@ const formState = ref({
   group_id: '',
   execProfile: '',
   temperature: 0.7,
-  maxTokens: 4096,
+  maxTokens: 0,
   personality: '',
   constitution: '',
   ttsEnabled: false,
@@ -364,7 +364,7 @@ const loadAgent = async () => {
         group_id: agent.group_id || '',
         execProfile: agent.exec_profile || '',
         temperature: agent.config?.temperature ?? 0.7,
-        maxTokens: agent.config?.maxTokens ?? 4096,
+        maxTokens: agent.config?.maxTokens ?? 0,
         // P1-5b：性格/宪法真实回填（后端 agent_to_info 顶层字段）
         personality: agent.personality || '',
         constitution: agent.constitution || '',

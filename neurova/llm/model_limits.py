@@ -4,11 +4,17 @@
 每个模型的实际输出 token 上限。用于自动适配 max_tokens 参数，
 避免因超出限制导致 400 错误。
 
-来源: 各服务商官方文档 (2025 Q2)。本机实测的输出上限走 providers.json 的
-`model_metadata[model].max_output_tokens`（模型管理一次性探测写入），不在此表重复。
+来源（优先级从高到低）：
+1. providers.json `model_metadata[model]` 的模型输出能力（外层 max_output_tokens
+   探测值 + 服务商原始 metadata.max_output_tokens / max_completion_tokens）；
+2. 本表静态目录；
+3. 兜底 DEFAULT_MAX_TOKENS。
+
+单次回复预算跟随所选模型能力，**不再设置全局固定上限**（2026-12-19 用户拍板）。
 """
 
 import os
+from typing import Any
 
 from neurova.core.logger import get_logger
 
@@ -64,9 +70,6 @@ DEFAULT_MAX_TOKENS = 4096
 # 全局最小值保护（任何模型不低于此值）
 MIN_MAX_TOKENS = 256
 
-# 全局最大值保护（任何模型不高于此值）
-MAX_MAX_TOKENS = 200000
-
 # ── 多模态输入预算（单源）─────────────────────────────────────────────
 # 多模态输入侧尺寸/数量上限的唯一出处（多模态追平批二卡 M5）。三个消费点
 # 一律从这里取值，禁止再写第二份字面量：
@@ -96,10 +99,10 @@ logger = get_logger(__name__)
 # 已告警过 clamp 的模型（按模型去重，避免每次请求刷 warning，L-18）
 _clamp_warned_models: set[str] = set()
 
-# ── 持久化输出上限（provider:model）──────────────────────────────────
-# 来源是 providers.json 的 model_metadata[model].max_output_tokens（由模型管理的
-# 一次性探测写入）。进程内镜像只为了让请求路径不再读盘；启动时由 provider_manager
-# 同步，探测成功后再同步一次。键带 provider_id：同名模型在不同服务商的上限不同。
+# ── 持久化输出能力（provider:model）──────────────────────────────────
+# 来源是 providers.json 的 model_metadata[model]：探测值 + 服务商原始 metadata 中
+# 声明的输出能力。进程内镜像只为了让请求路径不再读盘；启动/发现/探测后由
+# provider_manager 同步。键带 provider_id：同名模型在不同服务商的能力不同。
 _persisted_output_limits: "dict[tuple[str, str], int]" = {}
 
 
@@ -218,51 +221,97 @@ def get_known_model_max_tokens(model_id: str) -> "int | None":
     return None
 
 
+def get_model_output_limit(model_id: str, provider_id: str = "") -> "int | None":
+    """模型声明的输出能力上限（token）；能力未知返回 None（诚实未知，不编造）。"""
+    persisted = get_persisted_output_limit(provider_id, model_id)
+    if persisted is not None:
+        return persisted
+    return get_known_model_max_tokens(model_id)
+
+
 def get_model_max_tokens(model_id: str, provider_id: str = "") -> int:
     """该模型**本次请求应带**的输出预算（思考与正文共享的就是这一个数）。
 
-    优先级与 `clamp_max_tokens` 同一份事实源：持久化探测值 > 静态目录 > DEFAULT。
-
-    原来只查静态目录，未收录模型一律回落 `DEFAULT_MAX_TOKENS = 4096`。探测值当时候
-    只进了 clamp 的**上限**口径，抬不动请求值——2026-10-22 事故读数即思考连发
-    16384 字符（= 4096 token × 4 字符）吃满整份预算、正文 0 字。目录里那批 4096
-    多为同步来的占位值，不能继续当请求值用。
+    优先级与 `clamp_max_tokens` 同一份事实源：持久化模型能力 > 静态目录 > DEFAULT。
+    能力值不再被固定上限截断（2026-12-19 用户拍板：每轮输出预算自适应模型能力）。
     """
-    persisted = get_persisted_output_limit(provider_id, model_id)
-    if persisted is not None:
-        return min(persisted, MAX_MAX_TOKENS)
-    return get_known_model_max_tokens(model_id) or DEFAULT_MAX_TOKENS
+    limit = get_model_output_limit(model_id, provider_id)
+    return limit if limit is not None else DEFAULT_MAX_TOKENS
+
+
+def resolve_request_max_tokens(
+    model_id: str,
+    provider_id: str = "",
+    requested: "int | None" = None,
+) -> int:
+    """解析单次回复请求的 max_tokens（单源请求组装入口）。
+
+    - ``requested`` 为 None / <=0（未设置 / 自动跟随哨兵）：取模型能力；
+      模型能力未知时回落 DEFAULT_MAX_TOKENS；
+    - ``requested`` >0：视为显式请求，模型能力已知时不超过该能力，
+      未知时不设置任何全局固定上限。
+    """
+    try:
+        value = int(requested) if requested is not None else 0
+    except (TypeError, ValueError):
+        value = 0
+    limit = get_model_output_limit(model_id, provider_id)
+    if value <= 0:
+        return limit if limit is not None else DEFAULT_MAX_TOKENS
+    if limit is not None:
+        value = min(value, limit)
+    return max(MIN_MAX_TOKENS, value)
+
+
+def resolve_config_output_budget(
+    llm_config: Any, provider_id: str = ""
+) -> int:
+    """从 LLMConfig 解析本次请求输出预算（兼容全局兜底标记与自动哨兵）。
+
+    `_global_output_budget_applied` 的全局值只是能力未知模型的兜底：请求期若
+    模型能力已可查（例如 provider manager 晚于 agent 初始化装载），改用模型能力。
+    """
+    model_id = str(getattr(llm_config, "model", "") or "")
+    raw = getattr(llm_config, "max_tokens", None)
+    if (
+        getattr(llm_config, "_global_output_budget_applied", False)
+        and get_model_output_limit(model_id, provider_id) is not None
+    ):
+        raw = 0
+    return resolve_request_max_tokens(model_id, provider_id, raw)
 
 
 def clamp_max_tokens(
     max_tokens: "int | None", model_id: str = "", provider_id: str = ""
 ) -> int:
     """
-    将 max_tokens 限制在合理范围内。
+    将 max_tokens 限制在模型真实能力内（不再有全局固定上限）。
 
-    max_tokens 为 None（未配置）时回落 DEFAULT_MAX_TOKENS，不再抛
-    TypeError（L-18：调用方 llm_client 直接透传 config.max_tokens）。
+    max_tokens 为 None（未配置）时回落 DEFAULT_MAX_TOKENS，不抛 TypeError
+    （L-18：调用方 llm_client 直接透传 config.max_tokens）。
 
-    优先级（2026-10-21 收口）：持久化探测值（模型管理里一次性探测并写入
-    providers.json）> 目录收录上限 > DEFAULT_MAX_TOKENS。未收录且无探测值的
-    模型不拿 DEFAULT_MAX_TOKENS 当上限——它是「没配置时用什么」，不是「未知
-    模型最多能输出多少」；显式值只受全局安全上限 MAX_MAX_TOKENS 约束。
+    优先级：持久化模型能力 > 目录收录上限。模型能力未知时不施加上限（只保
+    MIN_MAX_TOKENS 下限）；已知时显式值不超过该能力。
     """
     persisted = get_persisted_output_limit(provider_id, model_id)
     if max_tokens is None:
-        # 未配置 → 保守默认（不是该模型的上限）；持久化探测值只当上限用
+        # 未配置 → 保守默认（不是该模型的上限）；模型能力只当上限用
         max_tokens = DEFAULT_MAX_TOKENS
+    try:
+        requested = int(max_tokens)
+    except (TypeError, ValueError):
+        requested = DEFAULT_MAX_TOKENS
     known_limit = get_known_model_max_tokens(model_id)
-    # 探测值优先于静态目录：它是本机对服务商的实际验证结果，目录可能是占位值
-    limit = persisted if persisted is not None else (
-        known_limit if known_limit is not None else MAX_MAX_TOKENS
-    )
-    clamped = max(MIN_MAX_TOKENS, min(max_tokens, limit, MAX_MAX_TOKENS))
-    if clamped != max_tokens and model_id not in _clamp_warned_models:
-        # 截断发生时告警（按模型去重，不刷屏）：静默 4096 上限会让长输出配置悄悄失效
+    limit = persisted if persisted is not None else known_limit
+    if limit is not None:
+        clamped = max(MIN_MAX_TOKENS, min(requested, limit))
+    else:
+        clamped = max(MIN_MAX_TOKENS, requested)
+    if clamped != requested and model_id not in _clamp_warned_models:
+        # 截断发生时告警（按模型去重，不刷屏）：静默上限会让长输出配置悄悄失效
         logger.warning(
             "max_tokens %s clamped to %s for model %r (limit %s)",
-            max_tokens,
+            requested,
             clamped,
             model_id,
             limit,

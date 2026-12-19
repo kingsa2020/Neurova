@@ -5,7 +5,7 @@
 用户看到"压缩上下文重试后仍未产出正文"。
 
 验收：
-- length 空回复重试时同步放宽输出预算（max_tokens 翻倍、下限 +4096、上限 65536）
+- length 空回复重试时同步放宽输出预算（max_tokens 翻倍、下限 +4096、无固定上限）
 - 思考档位同步降级（thinking_enabled=False / effort→light / reasoning_effort→low）
 - 输入能折叠仍折叠（原恢复能力保留）
 - 重试仍空 → 兜底提示照旧产出
@@ -26,9 +26,9 @@ def make_loop():
 
 
 class TestRaisedOutputBudget:
-    def test_doubles_and_caps(self):
+    def test_doubles_without_fixed_cap(self):
         assert _raised_output_budget(4096) == 8192
-        assert _raised_output_budget(40000) == 65536, "上限 65536"
+        assert _raised_output_budget(40000) == 80000, "不再被 65536 固定上限截断"
         assert _raised_output_budget(30000) == 60000
 
     def test_floor_bump_for_small_budget(self):

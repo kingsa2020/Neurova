@@ -6,7 +6,9 @@ TypeError（调用方 llm_client.py 直接透传 config.max_tokens=None）；
 截断发生时告警且按模型去重、未截断不告警。
 
 2026-10-21 政策收口：DEFAULT_MAX_TOKENS 是「没配置时用什么」，不是「未知模型
-最多能输出多少」；未知模型的显式值只受全局 MAX_MAX_TOKENS 约束。
+最多能输出多少」。
+2026-12-19 用户拍板：去掉全局固定上限（MAX_MAX_TOKENS）——单次回复输出预算
+自适应模型能力，未知模型显式值不再被全局硬顶截断。
 """
 
 import pytest
@@ -61,14 +63,12 @@ class TestL18NoneTolerant:
 
 
 class TestL18ClampWarning:
-    def test_clamp_logs_warning_once_per_model(self, recorder):
-        # 2026-10-21：DEFAULT_MAX_TOKENS 不再是未知模型的上限；只有超过全局
-        # 安全上限 MAX_MAX_TOKENS 才截断并告警。
+    def test_unknown_model_above_old_cap_is_not_clamped(self, recorder):
+        # 2026-12-19：未知模型显式值不再被全局硬顶（旧 200000）截断，也不告警。
         r1 = ml.clamp_max_tokens(300000, "some-unknown-model-x")
         r2 = ml.clamp_max_tokens(300000, "some-unknown-model-x")
-        assert r1 == r2 == ml.MAX_MAX_TOKENS
-        assert len(recorder.msgs) == 1, "L-18: 截断告警须按模型去重，不刷屏"
-        assert "some-unknown-model-x" in recorder.msgs[0]
+        assert r1 == r2 == 300000
+        assert recorder.msgs == []
 
     def test_known_model_clamp_also_warns(self, recorder):
         """已知模型（gpt-3.5-turbo 上限 4096）截断同样告警。"""
@@ -91,9 +91,9 @@ class TestProbedCapsAndExplicitValues:
         assert ml.clamp_max_tokens(65536, "DeepSeek-V4-Flash-Vision-Exp", "amd") == 65536
 
     def test_unknown_model_explicit_value_not_silently_capped_to_default(self):
-        """未收录模型不能拿 DEFAULT=4096 当上限；显式值只受全局安全上限约束。"""
+        """未收录模型不能拿 DEFAULT=4096 当上限，也不设全局固定上限。"""
         assert ml.clamp_max_tokens(65536, "some-new-model") == 65536
 
-    def test_unknown_model_above_global_max_is_capped_and_warns(self, recorder):
-        assert ml.clamp_max_tokens(300000, "some-new-model") == ml.MAX_MAX_TOKENS
-        assert len(recorder.msgs) == 1, "超过全局安全上限必须留痕"
+    def test_unknown_model_explicit_value_has_no_global_ceiling(self, recorder):
+        assert ml.clamp_max_tokens(300000, "some-new-model") == 300000
+        assert recorder.msgs == []

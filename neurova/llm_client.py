@@ -115,7 +115,8 @@ class LLMConfig:
     base_url: str = "https://api.openai.com/v1"
     model: str = "gpt-4"
     temperature: float = 0.7
-    max_tokens: int = 131072
+    # 0 = 跟随所选模型能力（2026-12-19 用户拍板：每轮输出预算自适应模型能力）
+    max_tokens: int = 0
     top_p: float = 1.0
     frequency_penalty: float = 0.0
     presence_penalty: float = 0.0
@@ -255,16 +256,25 @@ class LLMClient:
         （light→不传 / standard→medium / deep→high）；未声明网关绝不注入，
         防低容忍网关 400（与 include_stream_usage 同一声明式纪律）。
         """
-        from neurova.llm.model_limits import clamp_max_tokens
+        from neurova.llm.model_limits import (
+            resolve_config_output_budget,
+            resolve_request_max_tokens,
+        )
 
+        if "max_tokens" in kwargs:
+            _requestedMaxTokens = kwargs.get("max_tokens")
+        else:
+            _requestedMaxTokens = resolve_config_output_budget(
+                self.config, getattr(self, "provider_id", "")
+            )
         params: Dict[str, Any] = {
             "model": self.config.model,
             "messages": messages,
             "temperature": kwargs.get("temperature", self.config.temperature),
-            "max_tokens": clamp_max_tokens(
-                kwargs.get("max_tokens", self.config.max_tokens),
+            "max_tokens": resolve_request_max_tokens(
                 self.config.model,
-                provider_id=getattr(self, "provider_id", ""),
+                getattr(self, "provider_id", ""),
+                _requestedMaxTokens,
             ),
             "top_p": kwargs.get("top_p", self.config.top_p),
             "frequency_penalty": kwargs.get("frequency_penalty", self.config.frequency_penalty),
@@ -956,17 +966,18 @@ class LLMClient:
         Returns:
             输入预算 token 数，或 None 表示不限
         """
-        from neurova.llm.model_limits import get_model_context_window, clamp_max_tokens
+        from neurova.llm.model_limits import (
+            get_model_context_window,
+            resolve_config_output_budget,
+        )
 
         if self.config.max_input_tokens:
             return self.config.max_input_tokens
         context_window = get_model_context_window(self.config.model or "")
         if not context_window:
             return None
-        output_reserve = clamp_max_tokens(
-            self.config.max_tokens,
-            self.config.model,
-            provider_id=getattr(self, "provider_id", ""),
+        output_reserve = resolve_config_output_budget(
+            self.config, getattr(self, "provider_id", "")
         )
         # 输入预算 = 窗口 - 输出预留，最低保留 4096 输入空间防止预算归零
         return max(context_window - output_reserve, 4096)

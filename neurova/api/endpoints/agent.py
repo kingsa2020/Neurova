@@ -115,9 +115,14 @@ def _save_agent_config(agent) -> None:
             if hasattr(cfg, "llm_config") and getattr(cfg.llm_config, "temperature", None) is not None
             else {}
         ),
-        # 最大令牌落盘（P1-5）：同温度，改后重启不丢
+        # 最大令牌落盘（P1-5）：同温度，改后重启不丢；0=跟随模型能力哨兵
         **(
-            {"max_tokens": int(cfg.llm_config.max_tokens)}
+            {
+                "max_tokens": int(cfg.llm_config.max_tokens),
+                "max_tokens_explicit": bool(
+                    getattr(cfg, "max_tokens_explicit", int(cfg.llm_config.max_tokens) > 0)
+                ),
+            }
             if hasattr(cfg, "llm_config") and getattr(cfg.llm_config, "max_tokens", None) is not None
             else {}
         ),
@@ -204,7 +209,7 @@ def _max_tokens_from_body_config(config: Dict[str, Any]) -> Optional[int]:
     前端"最大令牌"此前被静默丢弃，AgentConfig.max_tokens 恒 0（自动适配）。
 
     仅在键实际出现时返回（update 路径局部更新不覆盖未提及字段）；
-    非法值/<=0 按未提及处理（回落自动适配语义），不做放大。
+    0 是「跟随模型能力」显式哨兵（允许把已有固定值改回自动），负数/非法值按未提及处理。
     """
     if not config or "max_tokens" not in config:
         return None
@@ -212,7 +217,9 @@ def _max_tokens_from_body_config(config: Dict[str, Any]) -> Optional[int]:
         value = int(config["max_tokens"])
     except (TypeError, ValueError):
         return None
-    return value if value > 0 else None
+    if value < 0:
+        return None
+    return value
 
 
 class AgentInfo(BaseModel):
@@ -705,6 +712,8 @@ async def update_agent(
     max_tokens = _max_tokens_from_body_config(body.config)
     if max_tokens is not None and hasattr(agent.config, "llm_config"):
         agent.config.llm_config.max_tokens = max_tokens
+        if hasattr(agent.config, "max_tokens_explicit"):
+            agent.config.max_tokens_explicit = max_tokens > 0
         logger.info("Updated agent max_tokens: %s -> %s", agent_id, max_tokens)
 
     # D2 换代继承挂点一（写入）：provider/model **实际变更** 且该 agent 有进化

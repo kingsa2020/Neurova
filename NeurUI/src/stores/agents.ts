@@ -29,7 +29,7 @@ function mapAgentResponse(raw: Record<string, any>): Agent {
     config: {
       systemPrompt: config.system_prompt ?? config.systemPrompt ?? '',
       temperature: config.temperature ?? 0.7,
-      maxTokens: config.max_tokens ?? config.maxTokens ?? 4096,
+      maxTokens: config.max_tokens ?? config.maxTokens ?? 0,
       topP: config.top_p ?? config.topP ?? 1.0,
       ttsEnabled: config.enable_tts ?? config.tts_enabled ?? config.ttsEnabled ?? false,
       ttsVoice: config.tts_voice ?? config.ttsVoice ?? '',
