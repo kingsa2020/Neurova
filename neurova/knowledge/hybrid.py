@@ -379,15 +379,32 @@ def hybrid_search_knowledge(
     )
 
     rerankConfig = MainPathRerankConfig.fromEnv()
+    if rerankConfig.enabled and not (graphWeight and graphWeight > 0):
+        # 图路关闭/shadow 态（weight=0）不得影响精排顺序：原始图证据仍留在
+        # confidence_breakdown 供展示，但精排权重需把 graph 置 0，否则满足
+        # 「shadow 不改序」契约会被加权精排破坏。
+        from dataclasses import replace as dataclassReplace
+
+        from neurova.knowledge.rerank.weight_rerank_runner import WeightRerankRunner
+
+        rerankWeights = dict(rerankConfig.weights or WeightRerankRunner.DEFAULT_WEIGHTS)
+        rerankWeights["graph"] = 0.0
+        rerankConfig = dataclassReplace(rerankConfig, weights=rerankWeights)
     take = max(1, int(limit)) * (max(rerankConfig.poolFactor, 1) if rerankConfig.enabled else 1)
 
     out: List[Dict[str, Any]] = []
-    for kid, rrf in fused[: take]:
+    # NEW-KNOW-8：先按可见集过滤再截取 take——不可见/已删除命中不得占掉
+    # 结果名额（否则高权重幽灵命中会把合法结果挤出 limit）。
+    visibleFused = [
+        (kid, rrf) for kid, rrf in fused
+        if kid in lexical_map or kid in visible_map
+    ]
+    for kid, rrf in visibleFused[: take]:
         item = lexical_map.get(kid)
         if item is None:
             item = visible_map.get(kid)
         if item is None:
-            continue  # 不可见/已删除条目：任何路的命中都不回灌（隔离兜底）
+            continue
         merged = dict(item)
         merged["score"] = rrf
         merged["rrf_score"] = rrf
