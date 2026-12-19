@@ -213,18 +213,59 @@ class AigcRepositoryTest {
     }
 
     @Test
-    fun resolveMediaUrlAppendsTokenOnlyForSameOriginRelative() {
-        // 同源相对路径 → 补 baseUrl + access_token
-        val relative = resolveMediaUrl("http://10.0.2.2:9527", "/api/v1/generation/files/a.mp4", "jwt-1")
-        assertEquals("http://10.0.2.2:9527/api/v1/generation/files/a.mp4?access_token=jwt-1", relative)
-        // 已带 query 的 url 用 & 追加
-        val withQuery = resolveMediaUrl("http://10.0.2.2:9527/", "/api/v1/generation/files/a.mp4?x=1", "jwt-1")
-        assertEquals("http://10.0.2.2:9527/api/v1/generation/files/a.mp4?x=1&access_token=jwt-1", withQuery)
-        // 远程绝对 url 原样返回——不把本站 JWT 带去第三方 CDN
-        val remote = resolveMediaUrl("http://10.0.2.2:9527", "https://cdn.fal.ai/out.mp3", "jwt-1")
+    fun resolveMediaUrlAppendsTicketNotLoginToken() = runTest {
+        server.enqueue(
+            MockResponse()
+                .setBody("""{"code":0,"message":"success","data":{"ticket":"file-ticket-1","expires_in":60}}""")
+                .setHeader("Content-Type", "application/json"),
+        )
+        val repo = newRepo()
+
+        // 同源相对路径 → 先换 60s 单文件 ticket，再拼 ?ticket=（不再拼登录 JWT）
+        val relative = repo.resolveMediaUrl("http://10.0.2.2:9527", "/api/v1/generation/files/a.mp4")
+        assertEquals("http://10.0.2.2:9527/api/v1/generation/files/a.mp4?ticket=file-ticket-1", relative)
+        assertTrue(
+            "产物 URL 不得携带登录 JWT 或 access_token 查询参数",
+            !relative.contains("jwt-test") && !relative.contains("access_token="),
+        )
+
+        val recorded = server.takeRequest()
+        assertEquals("/api/v1/generation/files/a.mp4/ticket", recorded.path)
+        assertEquals("Bearer jwt-test", recorded.getHeader("Authorization"))
+
+        // 已带 query 的 url 用 & 追加 ticket
+        server.enqueue(
+            MockResponse()
+                .setBody("""{"code":0,"message":"success","data":{"ticket":"file-ticket-2","expires_in":60}}""")
+                .setHeader("Content-Type", "application/json"),
+        )
+        val withQuery = repo.resolveMediaUrl("http://10.0.2.2:9527/", "/api/v1/generation/files/a.mp4?x=1")
+        assertEquals("http://10.0.2.2:9527/api/v1/generation/files/a.mp4?x=1&ticket=file-ticket-2", withQuery)
+    }
+
+    @Test
+    fun resolveMediaUrlPassesRemoteAbsoluteUrlThrough() = runTest {
+        // 远程绝对 url 原样返回——不把本站凭据/票据带去第三方 CDN，也不发取票请求
+        val remote = newRepo().resolveMediaUrl("http://10.0.2.2:9527", "https://cdn.fal.ai/out.mp3")
         assertEquals("https://cdn.fal.ai/out.mp3", remote)
-        // 空 url → 空串
-        assertEquals("", resolveMediaUrl("http://10.0.2.2:9527", "", "jwt-1"))
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun resolveMediaUrlEmptyUrlReturnsEmpty() = runTest {
+        assertEquals("", newRepo().resolveMediaUrl("http://10.0.2.2:9527", ""))
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun resolveMediaUrlBlankTicketThrowsHonestly() {
+        // 取票失败（空 ticket）→ 诚实抛出，不静默降级回登录 JWT
+        server.enqueue(MockResponse().setBody("""{"code":0,"message":"success","data":{"ticket":"","expires_in":60}}""").setHeader("Content-Type", "application/json"))
+        val repo = newRepo()
+        val thrown = assertThrows(GenerationTicketFailed::class.java) {
+            runBlocking { repo.resolveMediaUrl("http://10.0.2.2:9527", "/api/v1/generation/files/a.mp4") }
+        }
+        assertTrue(thrown.message!!.contains("产物访问 ticket 获取失败"))
     }
 
     @Test

@@ -134,7 +134,6 @@ fun AigcScreen(onBack: () -> Unit) {
             return
         }
 
-        val accessToken = runtime.credentials.accessToken()
         val baseUrl = runtime.currentProfile().baseUrl
         busy = true
         resetOutcome()
@@ -157,7 +156,7 @@ fun AigcScreen(onBack: () -> Unit) {
                         val done = repo.pollUntilDone(AigcKind.VIDEO, submitted.taskId, onPoll = {
                             statusText = "视频生成中（${it.status}）…"
                         })
-                        mediaUrl = resolveMediaUrl(baseUrl, done.url, accessToken).ifBlank { null }
+                        mediaUrl = repo.resolveMediaUrl(baseUrl, done.url).ifBlank { null }
                         rawUrl = done.url.ifBlank { null }
                         warnText = done.warning.ifBlank { null }
                         if (mediaUrl == null) warnText = (warnText?.plus("；") ?: "") + "任务完成但未返回产物地址"
@@ -165,7 +164,7 @@ fun AigcScreen(onBack: () -> Unit) {
                     AigcKind.AUDIO -> {
                         statusText = "音频合成中…"
                         val result = repo.submitAudio(content, voice.trim().ifBlank { "default" }, speed ?: 1.0)
-                        mediaUrl = resolveMediaUrl(baseUrl, result.url, accessToken).ifBlank { null }
+                        mediaUrl = repo.resolveMediaUrl(baseUrl, result.url).ifBlank { null }
                         rawUrl = result.url.ifBlank { null }
                         if (mediaUrl == null) warnText = "合成完成但未返回产物地址"
                     }
@@ -176,7 +175,7 @@ fun AigcScreen(onBack: () -> Unit) {
                         val done = repo.pollUntilDone(AigcKind.MUSIC, submitted.taskId, onPoll = {
                             statusText = "音乐生成中（${it.status}）…"
                         })
-                        mediaUrl = resolveMediaUrl(baseUrl, done.url, accessToken).ifBlank { null }
+                        mediaUrl = repo.resolveMediaUrl(baseUrl, done.url).ifBlank { null }
                         rawUrl = done.url.ifBlank { null }
                         warnText = done.warning.ifBlank { null }
                         if (mediaUrl == null) warnText = (warnText?.plus("；") ?: "") + "任务完成但未返回产物地址"
@@ -346,7 +345,7 @@ fun AigcScreen(onBack: () -> Unit) {
             }
             rawUrl?.let { link ->
                 item(key = "link") {
-                    MediaLinkRow(runtime.currentProfile().baseUrl, link, runtime.credentials.accessToken())
+                    MediaLinkRow(repo, runtime.currentProfile().baseUrl, link)
                 }
             }
         }
@@ -501,24 +500,35 @@ private fun AudioPlayerItem(playbackUrl: String) {
     playError?.let { Text(it, fontSize = 11.5.sp, color = palette.danger) }
 }
 
-/** 产物链接：展示原值，绝对地址（同源补 access_token 凭证）经系统浏览器打开/下载 */
+/** 产物链接：展示原值，绝对地址（同源换 60s 单文件 ticket）经系统浏览器打开/下载 */
 @Composable
-private fun MediaLinkRow(baseUrl: String, rawUrl: String, accessToken: String) {
+private fun MediaLinkRow(repo: AigcRepository, baseUrl: String, rawUrl: String) {
     val palette = LocalNeurovaColors.current
     val context = LocalContext.current
     var openError by remember { mutableStateOf<String?>(null) }
-    val absoluteUrl = remember(baseUrl, rawUrl, accessToken) { resolveMediaUrl(baseUrl, rawUrl, accessToken) }
+    var absoluteUrl by remember(rawUrl) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(baseUrl, rawUrl) {
+        if (rawUrl.isBlank()) return@LaunchedEffect
+        runCatching { repo.resolveMediaUrl(baseUrl, rawUrl) }
+            .onSuccess { absoluteUrl = it }
+            .onFailure { openError = "产物链接凭证获取失败：${it.message}" }
+    }
 
     Column {
         Text("产物链接", fontSize = 11.sp, color = palette.textLow)
         Text(rawUrl, fontSize = 10.5.sp, color = palette.textLow, maxLines = 2)
-        TextButton(onClick = {
-            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(absoluteUrl))) }
-                .onFailure { openError = "无法打开链接：${it.message}" }
-        }) {
+        TextButton(
+            enabled = absoluteUrl != null,
+            onClick = {
+                val url = absoluteUrl ?: return@TextButton
+                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                    .onFailure { openError = "无法打开链接：${it.message}" }
+            },
+        ) {
             Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp))
             Spacer(modifier = Modifier.width(4.dp))
-            Text("打开 / 下载", fontSize = 12.sp)
+            Text(if (absoluteUrl == null) "获取链接中…" else "打开 / 下载", fontSize = 12.sp)
         }
         openError?.let { Text(it, fontSize = 11.sp, color = palette.danger) }
     }

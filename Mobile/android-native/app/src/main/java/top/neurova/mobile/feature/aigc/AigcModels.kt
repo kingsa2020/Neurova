@@ -61,3 +61,6 @@ class GenerationTaskFailed(message: String) : RuntimeException(message)
 
 /** 轮询达到上限仍未终态：任务可能仍在后台进行，不伪造失败/成功 */
 class GenerationTaskTimeout(message: String) : RuntimeException(message)
+
+/** 产物短时访问票据获取失败（不静默降级回登录 JWT） */
+class GenerationTicketFailed(message: String) : RuntimeException(message)

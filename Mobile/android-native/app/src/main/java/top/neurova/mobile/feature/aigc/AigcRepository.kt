@@ -1,6 +1,5 @@
 package top.neurova.mobile.feature.aigc
 
-import java.net.URLEncoder
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -12,12 +11,34 @@ import top.neurova.mobile.core.net.HttpChannel
  * AIGC 生成仓库（neurova/api/endpoints/generation.py 事实源，Bearer JWT 走 HttpChannel）：
  *   POST /generation/image|video|audio|music         提交（image/audio 同步回产物；video/music 异步两段式）
  *   GET  /generation/video/status/{id}·music/status  异步任务轮询（submitted/running/succeeded/failed）
- * 产物 url 形如相对路径 /api/v1/generation/files/...；媒体标签播放走 ?access_token=
- * （后端为 <img>/<video>/<audio> 开的凭证通道），同源二进制拉取走 Bearer。
+ * 产物 url 形如相对路径 /api/v1/generation/files/...；媒体标签播放走 ?ticket=
+ * （后端为 <img>/<video>/<audio> 开的 60s 单文件短时票据通道），同源二进制拉取走 Bearer。
  */
 class AigcRepository(private val http: HttpChannel) {
 
     private val json = Json { ignoreUnknownKeys = true }
+
+    /**
+     * 产物 url → 可访问绝对地址（实例方法，链接行/播放器共用）。
+     * 仅同源相对路径先 GET /generation/files/{name}/ticket 换 60s 单文件票据再拼 ?ticket=；
+     * 远程绝对 url 原样返回——不把本站凭据/票据带去第三方 CDN。取票失败显式抛错，不静默降级。
+     */
+    suspend fun resolveMediaUrl(baseUrl: String, url: String): String {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return ""
+        if (!trimmed.startsWith("/")) return trimmed
+        val absolute = baseUrl.trimEnd('/') + trimmed
+        val path = trimmed.substringBefore('?')
+        val name = path.substringAfterLast('/')
+        if (name.isBlank()) return absolute
+        val data = http.unwrapData(
+            http.getJson("/generation/files/${java.net.URLEncoder.encode(name, "UTF-8")}/ticket"),
+        )
+        val ticket = (data as? JsonObject)?.get("ticket")?.let { (it as? JsonPrimitive)?.content.orEmpty() }.orEmpty()
+        if (ticket.isBlank()) throw GenerationTicketFailed("产物访问 ticket 获取失败")
+        val separator = if (absolute.contains('?')) "&" else "?"
+        return absolute + separator + "ticket=" + java.net.URLEncoder.encode(ticket, "UTF-8")
+    }
 
     /** 图像生成（model 缺省由服务端按能力路由；显式 width/height/num_images） */
     suspend fun submitImage(prompt: String, width: Int, height: Int, numImages: Int = 1): ImageGenerationResult {
@@ -138,19 +159,4 @@ class AigcRepository(private val http: HttpChannel) {
         private const val STATUS_SUCCEEDED = "succeeded"
         private const val STATUS_FAILED = "failed"
     }
-}
-
-/**
- * 产物 url → 可访问绝对地址（顶层纯函数，链接行/播放器共用）。
- * 仅同源相对路径追加 access_token（后端媒体标签凭证通道）；
- * 远程绝对 url 原样返回——不把本站 JWT 带去第三方 CDN。
- */
-fun resolveMediaUrl(baseUrl: String, url: String, accessToken: String): String {
-    val trimmed = url.trim()
-    if (trimmed.isEmpty()) return ""
-    if (!trimmed.startsWith("/")) return trimmed
-    val absolute = baseUrl.trimEnd('/') + trimmed
-    if (accessToken.isBlank()) return absolute
-    val separator = if (absolute.contains('?')) "&" else "?"
-    return absolute + separator + "access_token=" + URLEncoder.encode(accessToken, "UTF-8")
 }
