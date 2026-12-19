@@ -1,29 +1,23 @@
 /**
- * useSessionSync 鉴权契约测试（S-03 WS token 契约的前端适配，2026-09-12）
+ * useSessionSync 鉴权契约测试（C8 残余：WS 改用短时签名 ticket）。
  *
- * 后端 /api/v1/sync/ws/{session_id} 强制 ?token=<JWT>（S-03，user_id 从
- * token 主体派生）。此前前端 buildUrl 从不携带 token → 每次连接必被
- * 拒绝；后端曾以"accept 前 close"拒绝握手被浏览器报成 403，根修后为
- * accept → close(4401)。
- *
- * 前端契约：
- * - buildUrl 携带 ?token=<JWT>，与 axios Authorization 同源（secureStorage auth_token）
- * - token 缺失时不带 token 参数（后端 4401，行为可预期）
- * - close 4401 = 鉴权失败（非瞬态）：停止重连，避免无限 4401 循环
- * - 非 4401 关闭（网络抖动等）：保持既有指数退避重连
+ * 此前 buildUrl 把 secureStorage 里的完整登录 JWT 拼进 `?token=`，JWT
+ * 进入浏览器历史、代理日志与面板抓包。现契约：
+ * - 每次建连/重连先向 `/auth/ws-ticket` 换 60s 单用途 ticket，WS URL 只带
+ *   `?ticket=`，不再出现 `?token=` 或登录 JWT；
+ * - ticket 获取失败时不建连，进入既有退避重连；
+ * - close 4401 = 鉴权失败（非瞬态）：停止重连，避免无限 4401 循环；
+ * - 非 4401 关闭（网络抖动等）：保持既有指数退避重连。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises } from '@vue/test-utils'
 import { ref } from 'vue'
 import { useSessionSync } from '@/composables/useSessionSync'
 
-const { secureStorageGet } = vi.hoisted(() => ({ secureStorageGet: vi.fn() }))
+const { wsTicket } = vi.hoisted(() => ({ wsTicket: vi.fn() }))
 
-vi.mock('@/utils/security', () => ({
-  secureStorage: {
-    get: (...args: unknown[]) => secureStorageGet(...args),
-    set: vi.fn(),
-    remove: vi.fn(),
-  },
+vi.mock('@/api/auth', () => ({
+  authAPI: { wsTicket },
 }))
 
 class FakeWebSocket {
@@ -59,7 +53,8 @@ describe('useSessionSync 鉴权契约', () => {
   beforeEach(() => {
     vi.stubGlobal('WebSocket', FakeWebSocket as unknown as typeof WebSocket)
     FakeWebSocket.instances = []
-    secureStorageGet.mockReturnValue('test-jwt-token.abc.def')
+    wsTicket.mockReset()
+    wsTicket.mockResolvedValue({ code: 0, message: 'success', data: { ticket: 'ws-ticket-1', expires_in: 60 } })
   })
 
   afterEach(() => {
@@ -67,39 +62,62 @@ describe('useSessionSync 鉴权契约', () => {
     vi.restoreAllMocks()
   })
 
-  it('buildUrl 携带 token（与 axios 同源凭据）', () => {
+  it('先换短时 ticket 再建连，URL 不再携带登录 JWT', async () => {
     const sid = ref('s1')
-    useSessionSync(() => sid.value, () => {})
+    const handle = useSessionSync(() => sid.value, () => {})
+    await flushPromises()
+    expect(wsTicket).toHaveBeenCalledWith('sync', 's1')
     const url = lastWs().url
     expect(url).toContain('/sync/ws/s1?')
-    expect(url).toContain('token=test-jwt-token.abc.def')
+    expect(url).toContain('ticket=ws-ticket-1')
+    expect(url).not.toContain('token=')
+    expect(url).not.toContain('test-jwt-token')
     expect(url).toMatch(/channel_type=web-chat-/)
+    handle.close()
   })
 
-  it('token 缺失时不带 token 参数', () => {
-    secureStorageGet.mockReturnValue(null)
+  it('ticket 缺失时不带 token 参数', async () => {
+    wsTicket.mockResolvedValue({ code: 0, message: 'success', data: {} })
     const sid = ref('s1')
-    useSessionSync(() => sid.value, () => {})
+    const handle = useSessionSync(() => sid.value, () => {})
+    await flushPromises()
     expect(lastWs().url).not.toContain('token=')
+    expect(lastWs().url).not.toContain('ticket=')
+    handle.close()
   })
 
-  it('close 4401（鉴权失败）停止重连', () => {
+  it('ticket 签发失败时不建连并安排退避重连', async () => {
+    wsTicket.mockRejectedValueOnce(new Error('ticket failed'))
     const st = vi.spyOn(globalThis, 'setTimeout')
     const sid = ref('s1')
-    useSessionSync(() => sid.value, () => {})
+    const handle = useSessionSync(() => sid.value, () => {})
+    await flushPromises()
+    expect(FakeWebSocket.instances.length).toBe(0)
+    expect(st).toHaveBeenCalled()
+    handle.close()
+  })
+
+  it('close 4401（鉴权失败）停止重连', async () => {
+    const st = vi.spyOn(globalThis, 'setTimeout')
+    const sid = ref('s1')
+    const handle = useSessionSync(() => sid.value, () => {})
+    await flushPromises()
     const ws = lastWs()
     ws.open()
     st.mockClear()
     ws.close(4401)
     expect(st).not.toHaveBeenCalled()
     expect(FakeWebSocket.instances.length).toBe(1)
+    handle.close()
   })
 
-  it('非 4401 关闭保持重连（网络抖动语义不变）', () => {
+  it('非 4401 关闭保持重连（网络抖动语义不变）', async () => {
     const st = vi.spyOn(globalThis, 'setTimeout')
     const sid = ref('s1')
-    useSessionSync(() => sid.value, () => {})
+    const handle = useSessionSync(() => sid.value, () => {})
+    await flushPromises()
     lastWs().close(1006)
     expect(st).toHaveBeenCalled()
+    handle.close()
   })
 })

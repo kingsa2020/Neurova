@@ -115,12 +115,23 @@ describe('会话存储键单源', () => {
       '/src/api/modules/notifications.ts',
       '/src/stores/auth.ts',
       '/src/pages/ChatPage.vue',
-      '/src/composables/useSessionSync.ts',
       '/src/utils/audioUrl.ts',
       '/src/utils/genFiles.ts',
     ]) {
       expect(sources[path], `${path} 应当还在`).toBeTruthy()
       expect(sources[path], `${path} 未引会话键单源`).toContain('@/utils/authSession')
+    }
+  })
+
+  it('WS 鉴权改走短时 ticket：不再直读会话令牌或把 ?token= 拼进 URL', () => {
+    for (const path of [
+      '/src/composables/useSessionSync.ts',
+      '/src/composables/useStreamingASR.ts',
+    ]) {
+      expect(sources[path], `${path} 应当还在`).toBeTruthy()
+      expect(sources[path], `${path} 未走 wsTicket 换票`).toContain('authAPI.wsTicket')
+      expect(sources[path], `${path} 仍直读会话令牌`).not.toContain('readAccessToken')
+      expect(sources[path], `${path} 仍把 token 拼进 URL`).not.toContain('token=')
     }
   })
 })

@@ -18,6 +18,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick, ref } from 'vue'
 import { useSessionSync, type SessionSyncEvent } from '@/composables/useSessionSync'
 
+vi.mock('@/api/auth', () => ({
+  authAPI: {
+    wsTicket: async () => ({
+      code: 0,
+      message: 'success',
+      data: { ticket: 'gap-ws-ticket', expires_in: 60 },
+    }),
+  },
+}))
+
+async function flushConnect() {
+  await Promise.resolve()
+  await Promise.resolve()
+}
+
 class FakeWebSocket {
   static instances: FakeWebSocket[] = []
   static OPEN = 1
@@ -65,11 +80,12 @@ describe('useSessionSync gap 检测', () => {
     vi.restoreAllMocks()
   })
 
-  it('连续 seq 正常投递，不触发 gap', () => {
+  it('连续 seq 正常投递，不触发 gap', async () => {
     const seen: number[] = []
     const onGap = vi.fn()
     const sid = ref('s1')
     useSessionSync(() => sid.value, e => seen.push(e.seq as number), { onGap })
+    await flushConnect()
     const ws = lastWs()
     ws.open()
     ws.emit(evt(1))
@@ -79,11 +95,12 @@ describe('useSessionSync gap 检测', () => {
     expect(onGap).not.toHaveBeenCalled()
   })
 
-  it('seq 跳号触发 onGap(missed)，事件本身仍投递', () => {
+  it('seq 跳号触发 onGap(missed)，事件本身仍投递', async () => {
     const seen: number[] = []
     const onGap = vi.fn()
     const sid = ref('s1')
     useSessionSync(() => sid.value, e => seen.push(e.seq as number), { onGap })
+    await flushConnect()
     const ws = lastWs()
     ws.open()
     ws.emit(evt(1))
@@ -94,11 +111,12 @@ describe('useSessionSync gap 检测', () => {
     expect(onGap).toHaveBeenCalledWith(2, 2)
   })
 
-  it('无 seq 控制帧不影响游标', () => {
+  it('无 seq 控制帧不影响游标', async () => {
     const seen: number[] = []
     const onGap = vi.fn()
     const sid = ref('s1')
     useSessionSync(() => sid.value, e => seen.push(e.seq as number), { onGap })
+    await flushConnect()
     const ws = lastWs()
     ws.open()
     ws.emit({ type: 'heartbeat_ack' })
@@ -110,13 +128,14 @@ describe('useSessionSync gap 检测', () => {
     expect(onGap).not.toHaveBeenCalled()
   })
 
-  it('重连保留游标：旧帧去重，新帧补投', () => {
+  it('重连保留游标：旧帧去重，新帧补投', async () => {
     vi.useFakeTimers()
     try {
       const seen: number[] = []
       const onGap = vi.fn()
       const sid = ref('s1')
       useSessionSync(() => sid.value, e => seen.push(e.seq as number), { onGap })
+      await flushConnect()
       const first = lastWs()
       first.open()
       first.emit(evt(48))
@@ -127,6 +146,7 @@ describe('useSessionSync gap 检测', () => {
       // 服务端断开 → 客户端自动重连（退避 1s）
       first.onclose?.({ code: 1006 })
       vi.advanceTimersByTime(10_000) // 退避封顶（retry=1 → 2s，取上限稳健）
+      await flushConnect()
       const second = lastWs()
       expect(second).not.toBe(first)
 
@@ -146,16 +166,18 @@ describe('useSessionSync gap 检测', () => {
     }
   })
 
-  it('重连发 sync_resume{last_seq} 定向补发请求', () => {
+  it('重连发 sync_resume{last_seq} 定向补发请求', async () => {
     vi.useFakeTimers()
     try {
       const sid = ref('s1')
       useSessionSync(() => sid.value, () => {}, { onGap: () => {} })
+      await flushConnect()
       const first = lastWs()
       first.open()
       first.emit(evt(7))
       first.onclose?.({ code: 1006 })
       vi.advanceTimersByTime(10_000) // 退避封顶（retry=1 → 2s，取上限稳健）
+      await flushConnect()
       const second = lastWs()
       second.open()
       const resumes = second.sent
@@ -167,13 +189,14 @@ describe('useSessionSync gap 检测', () => {
     }
   })
 
-  it('sync_hello 纪元更迭（后端重启 seq 归零）→ 重置游标，新帧不被误吞', () => {
+  it('sync_hello 纪元更迭（后端重启 seq 归零）→ 重置游标，新帧不被误吞', async () => {
     vi.useFakeTimers()
     try {
       const seen: number[] = []
       const onGap = vi.fn()
       const sid = ref('s1')
       useSessionSync(() => sid.value, e => seen.push(e.seq as number), { onGap })
+      await flushConnect()
       const first = lastWs()
       first.open()
       first.emit(evt(1))
@@ -183,6 +206,7 @@ describe('useSessionSync gap 检测', () => {
 
       first.onclose?.({ code: 1006 })
       vi.advanceTimersByTime(10_000) // 退避封顶（retry=1 → 2s，取上限稳健）
+      await flushConnect()
       const second = lastWs()
       second.open()
       // 后端已重启：会话重建，next_seq=1（<= 游标 3）→ 纪元更迭
@@ -201,12 +225,14 @@ describe('useSessionSync gap 检测', () => {
     const onGap = vi.fn()
     const sid = ref('s1')
     useSessionSync(() => sid.value, e => seen.push(String(e.payload?.n)), { onGap })
+    await flushConnect()
     lastWs().open()
     lastWs().emit(evt(1))
     lastWs().emit(evt(2))
 
     sid.value = 's2'
     await nextTick() // watch 回调异步 flush
+    await flushConnect()
     const ws2 = lastWs()
     expect(ws2.url).toContain('/sync/ws/s2')
     ws2.open()
@@ -216,9 +242,10 @@ describe('useSessionSync gap 检测', () => {
     expect(onGap).not.toHaveBeenCalled()
   })
 
-  it('未提供 onGap（旧调用方签名）不崩', () => {
+  it('未提供 onGap（旧调用方签名）不崩', async () => {
     const sid = ref('s1')
     useSessionSync(() => sid.value, () => {})
+    await flushConnect()
     const ws = lastWs()
     ws.open()
     ws.emit(evt(1))
@@ -226,13 +253,14 @@ describe('useSessionSync gap 检测', () => {
     expect(FakeWebSocket.instances).toHaveLength(1)
   })
 
-  it('gap 自愈：检测缺口立即重连，缺口起点整段重放回填', () => {
+  it('gap 自愈：检测缺口立即重连，缺口起点整段重放回填', async () => {
     vi.useFakeTimers()
     try {
       const seen: number[] = []
       const onGap = vi.fn()
       const sid = ref('s1')
       useSessionSync(() => sid.value, e => seen.push(e.seq as number), { onGap })
+      await flushConnect()
       const first = lastWs()
       first.open()
       first.emit(evt(1))
@@ -243,6 +271,7 @@ describe('useSessionSync gap 检测', () => {
 
       // gap 触发立即重连（retry 重置，退避后重连）
       vi.advanceTimersByTime(10_000)
+      await flushConnect()
       const second = lastWs()
       expect(second).not.toBe(first)
       // resume 游标 = 最早缺口前一序号 2（非当前游标 5）
@@ -261,18 +290,20 @@ describe('useSessionSync gap 检测', () => {
     }
   })
 
-  it('gap 自愈后区间耗尽，后续旧帧恢复去重', () => {
+  it('gap 自愈后区间耗尽，后续旧帧恢复去重', async () => {
     vi.useFakeTimers()
     try {
       const seen: number[] = []
       const sid = ref('s1')
       useSessionSync(() => sid.value, e => seen.push(e.seq as number), { onGap: () => {} })
+      await flushConnect()
       const first = lastWs()
       first.open()
       first.emit(evt(1))
       first.emit(evt(4)) // 缺口 [2,3]
 
       vi.advanceTimersByTime(10_000)
+      await flushConnect()
       const second = lastWs()
       second.open()
       second.emit(evt(4)) // 已见（游标 4）但落在缺口区间 → 回填语义不适用，去重
@@ -286,18 +317,20 @@ describe('useSessionSync gap 检测', () => {
     }
   })
 
-  it('gap 自愈重连中纪元更迭：区间与游标一并清零（按新流重建）', () => {
+  it('gap 自愈重连中纪元更迭：区间与游标一并清零（按新流重建）', async () => {
     vi.useFakeTimers()
     try {
       const seen: number[] = []
       const sid = ref('s1')
       useSessionSync(() => sid.value, e => seen.push(e.seq as number), { onGap: () => {} })
+      await flushConnect()
       const first = lastWs()
       first.open()
       first.emit(evt(1))
       first.emit(evt(2))
       first.emit(evt(5)) // 缺口 [3,4]，进入自愈重连
       vi.advanceTimersByTime(10_000)
+      await flushConnect()
       const second = lastWs()
       second.open()
       // 后端已重启：hello next_seq=1 <= 游标 5 → 纪元重置
@@ -312,6 +345,7 @@ describe('useSessionSync gap 检测', () => {
       second.emit(evt(3))
       second.onclose?.({ code: 1006 })
       vi.advanceTimersByTime(10_000)
+      await flushConnect()
       const third = lastWs()
       third.open()
       const resume = third.sent.map(s => JSON.parse(s)).find(m => m.type === 'sync_resume')
@@ -327,6 +361,7 @@ describe('useSessionSync gap 检测', () => {
       const seen: number[] = []
       const sid = ref('s1')
       useSessionSync(() => sid.value, e => seen.push(e.seq as number), { onGap: () => {} })
+      await flushConnect()
       const ws1 = lastWs()
       ws1.open()
       ws1.emit(evt(1))
@@ -342,6 +377,7 @@ describe('useSessionSync gap 检测', () => {
       ws2.emit(evt(3)) // 新流推进到 3
       ws2.onclose?.({ code: 1006 })
       vi.advanceTimersByTime(10_000)
+      await flushConnect()
       const ws3 = lastWs()
       ws3.open()
       // 旧 gap 未清则 resume 取 gap[0][0]-1=2；正确语义 = 新流 lastSeq 3

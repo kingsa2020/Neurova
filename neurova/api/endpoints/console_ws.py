@@ -19,13 +19,14 @@ from neurova.core.logger import get_logger
 logger = get_logger(__name__)
 
 
-async def runConsoleWs(websocket, client_id: str, token: str = ""):
+async def runConsoleWs(websocket, client_id: str, token: str = "", ticket: str = ""):
     from neurova.api.endpoints import console as consoleModule
 
     """WebSocket 连接，支持推送消息和双向通信。
 
     根因修复 2026-09-07：原实现直接 accept 无鉴权，未认证者可驱动 agent.chat。
-    现要求 query ?token=<JWT>（或 Authorization: Bearer 头），校验失败关闭 4401。
+    现要求 query ?ticket=<短时 WS ticket>（C8 残余，web 前端走 ticket）或旧客户端
+    兼容的 ?token=<JWT>，校验失败关闭 4401。
 
     BUG AUDIT S-17 残余:
     - 连接键由服务端派生 f"{user}:{uuid4().hex[:8]}" —— 路径参数仅保留路由
@@ -33,9 +34,12 @@ async def runConsoleWs(websocket, client_id: str, token: str = ""):
     - try/finally 收口清理 —— 原仅 except WebSocketDisconnect，其他异常
       （如 receive_json 解析失败）时条目永久滞留 consoleModule._manager。
     """
-    from neurova.api.auth import verify_access_token
+    from neurova.api.auth import verify_access_token, verifyWsTicket
 
-    payload = verify_access_token(token) if token else None
+    if ticket:
+        payload = verifyWsTicket(ticket, "console", client_id)
+    else:
+        payload = verify_access_token(token) if token else None
     if not payload:
         await websocket.close(code=4401)
         return

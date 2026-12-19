@@ -1,9 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { buildAsrStreamUrl, floatToPcm16, resampleToPcm16 } from '../useStreamingASR'
+import { buildAsrStreamUrl, floatToPcm16, openAsrSocket, resampleToPcm16 } from '../useStreamingASR'
+
+const { wsTicket } = vi.hoisted(() => ({ wsTicket: vi.fn() }))
+
+vi.mock('@/api/auth', () => ({
+  authAPI: { wsTicket },
+}))
 
 afterEach(() => {
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
 })
 
 describe('floatToPcm16', () => {
@@ -60,5 +67,46 @@ describe('buildAsrStreamUrl', () => {
     vi.stubEnv('VITE_API_BASE_URL', '/api/v1')
     expect(buildAsrStreamUrl('en')).toBe('/api/v1/audio/asr/stream?language=en')
     expect(buildAsrStreamUrl('zh')).toBe('/api/v1/audio/asr/stream?language=zh')
+  })
+
+  it('携带短时 ticket 且不出现 token 参数', () => {
+    vi.stubEnv('VITE_API_BASE_URL', '/api/v1')
+    const url = buildAsrStreamUrl('en', 'asr-ticket-1')
+    expect(url).toBe('/api/v1/audio/asr/stream?language=en&ticket=asr-ticket-1')
+    expect(url).not.toContain('token=')
+    expect(buildAsrStreamUrl(undefined, 'asr-ticket-2')).toBe(
+      '/api/v1/audio/asr/stream?ticket=asr-ticket-2',
+    )
+  })
+})
+
+describe('openAsrSocket', () => {
+  it('先换短时 ticket 再建 WS，URL 不含登录 JWT', async () => {
+    vi.stubEnv('VITE_API_BASE_URL', '/api/v1')
+    wsTicket.mockResolvedValue({ code: 0, message: 'success', data: { ticket: 'asr-ticket-9', expires_in: 60 } })
+    class FakeWS {
+      url: string
+      constructor(url: string) {
+        this.url = url
+      }
+    }
+    vi.stubGlobal('WebSocket', FakeWS as unknown as typeof WebSocket)
+    const ws = await openAsrSocket('en')
+    expect(wsTicket).toHaveBeenCalledWith('asr')
+    expect(ws.url).toBe('/api/v1/audio/asr/stream?language=en&ticket=asr-ticket-9')
+    expect(ws.url).not.toContain('token=')
+  })
+
+  it('ticket 签发失败则拒绝建连', async () => {
+    vi.stubEnv('VITE_API_BASE_URL', '/api/v1')
+    wsTicket.mockRejectedValueOnce(new Error('ticket failed'))
+    class FakeWS {
+      url: string
+      constructor(url: string) {
+        this.url = url
+      }
+    }
+    vi.stubGlobal('WebSocket', FakeWS as unknown as typeof WebSocket)
+    await expect(openAsrSocket('zh')).rejects.toThrow('ticket failed')
   })
 })

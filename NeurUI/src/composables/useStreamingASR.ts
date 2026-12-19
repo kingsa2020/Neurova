@@ -1,7 +1,7 @@
 /**
  * useStreamingASR - 后端流式 ASR WebSocket 客户端（对照报告 B4-1 落地）。
  *
- * 协议（/api/v1/audio/asr/stream，token 走 query）：
+ * 协议（/api/v1/audio/asr/stream，鉴权走短时 ticket）：
  * - 上行：二进制帧 = PCM16LE 单声道 16kHz 原始字节；
  *   JSON 控制 {"type":"finish"}（终结当前轮）/ {"type":"stop"}（终结并关闭）。
  * - 下行：ready/partial/final/error/pong。
@@ -11,7 +11,7 @@
  * stop 时补发 finish 确保尾轮落 final。
  */
 
-import { readAccessToken } from '@/utils/authSession'
+import { authAPI } from '@/api/auth'
 
 export interface StreamingAsrCallbacks {
   onReady?: (engine: string) => void
@@ -22,14 +22,20 @@ export interface StreamingAsrCallbacks {
 }
 
 /** 由 axios 同源 base 推导 WS 地址（与 useSessionSync 同一换算口径）；language 可选 zh/en */
-export function buildAsrStreamUrl(language?: string): string {
+export function buildAsrStreamUrl(language?: string, ticket?: string): string {
   const base = import.meta.env.VITE_API_BASE_URL || '/api/v1'
   const wsBase = base.replace(/^http/, 'ws')
-  const token = readAccessToken()
   const params: string[] = []
-  if (token) params.push(`token=${encodeURIComponent(token)}`)
   if (language) params.push(`language=${encodeURIComponent(language)}`)
+  if (ticket) params.push(`ticket=${encodeURIComponent(ticket)}`)
   return `${wsBase}/audio/asr/stream${params.length ? `?${params.join('&')}` : ''}`
+}
+
+/** 先换 60s 单用途 WS ticket 再建连（C8 残余：URL 不携带完整登录 JWT） */
+export async function openAsrSocket(language?: string): Promise<WebSocket> {
+  const issued = await authAPI.wsTicket('asr')
+  const ticket = String(issued?.data?.ticket || '')
+  return new WebSocket(buildAsrStreamUrl(language, ticket))
 }
 
 /** Float32 采样 → PCM16LE 字节（限幅） */
@@ -84,10 +90,18 @@ export class StreamingAsrSession {
     await this.openMic()
   }
 
-  private openSocket(): Promise<void> {
+  private async openSocket(): Promise<void> {
+    const ws = await openAsrSocket(this.language)
+    if (this.stopped || this.closedByUser) {
+      try {
+        ws.close()
+      } catch {
+        // 已关闭
+      }
+      throw new Error('流式识别已停止')
+    }
     return new Promise((resolve, reject) => {
       let settled = false
-      const ws = new WebSocket(buildAsrStreamUrl(this.language))
       ws.binaryType = 'arraybuffer'
       this.ws = ws
       ws.onmessage = (ev: MessageEvent) => {

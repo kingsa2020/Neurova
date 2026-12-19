@@ -56,6 +56,16 @@ export const authAPI = {
     api.post<ApiResponse<AuthTokens>>('/auth/refresh', { refresh_token: refreshToken }),
 
   /**
+   * 换发 WebSocket 握手用短时单用途 ticket（C8 残余）：
+   * sync 绑定 session_id、console 绑定 client_id、asr 不绑定目标。
+   */
+  wsTicket: (scope: 'sync' | 'asr' | 'console', target = '') =>
+    api.post<ApiResponse<{ ticket: string; expires_in: number }>>('/auth/ws-ticket', {
+      scope,
+      target,
+    }),
+
+  /**
    * Fetch the currently authenticated user's profile.
    */
   getCurrentUser: () => api.get<ApiResponse<User>>('/auth/me'),

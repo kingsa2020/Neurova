@@ -1,5 +1,5 @@
 import { onBeforeUnmount, watch } from 'vue'
-import { readAccessToken } from '@/utils/authSession'
+import { authAPI } from '@/api/auth'
 
 /**
  * 会话实时事件订阅（WebSocket /api/v1/sync/ws/{session_id}）
@@ -59,14 +59,13 @@ export function useSessionSync(
   // 的前一序号作为 resume 游标；区间内的重放帧回填，区间外去重
   let gapRanges: Array<[number, number]> = []
   let resyncing = false
+  let connectAttempt = 0
 
-  function buildUrl(sessionId: string): string {
+  function buildUrl(sessionId: string, ticket: string): string {
     const base = import.meta.env.VITE_API_BASE_URL || '/api/v1'
     const wsBase = base.replace(/^http/, 'ws')
-    // S-03 鉴权契约：握手必须带 ?token=<JWT>（与 axios Authorization 同源，
-    // 取 secureStorage auth_token；缺失时不带参数，后端将以 4401 关闭）
-    const token = readAccessToken()
-    const auth = token ? `&token=${encodeURIComponent(token)}` : ''
+    // C8 残余：WS URL 只带 60s 单用途 ticket（绑定 session_id），不再拼登录 JWT
+    const auth = ticket ? `&ticket=${encodeURIComponent(ticket)}` : ''
     return `${wsBase}/sync/ws/${encodeURIComponent(sessionId)}?channel_type=${channelType}${auth}`
   }
 
@@ -111,10 +110,25 @@ export function useSessionSync(
     ws.close() // onclose → scheduleReconnect
   }
 
-  function connect(sessionId: string) {
+  async function connect(sessionId: string) {
     if (closed) return
+    const attempt = ++connectAttempt
+    let ticket: string
     try {
-      ws = new WebSocket(buildUrl(sessionId))
+      const issued = await authAPI.wsTicket('sync', sessionId)
+      ticket = String(issued?.data?.ticket || '')
+    } catch {
+      if (closed || attempt !== connectAttempt || currentSession !== sessionId) return
+      scheduleReconnect(sessionId)
+      return
+    }
+    if (closed || attempt !== connectAttempt || currentSession !== sessionId) return
+    openSocket(sessionId, ticket)
+  }
+
+  function openSocket(sessionId: string, ticket: string) {
+    try {
+      ws = new WebSocket(buildUrl(sessionId, ticket))
     } catch {
       scheduleReconnect(sessionId)
       return
@@ -182,6 +196,7 @@ export function useSessionSync(
   }
 
   function disconnect() {
+    connectAttempt += 1
     if (reconnectTimer) {
       clearTimeout(reconnectTimer)
       reconnectTimer = null

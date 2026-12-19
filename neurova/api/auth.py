@@ -743,6 +743,36 @@ async def get_current_userWithQueryToken(
 
 
 FILE_TICKET_TTL_SECONDS = 60
+WS_TICKET_TTL_SECONDS = 60
+WS_TICKET_SCOPES = ("asr", "sync", "console")
+
+
+def _issueScopedTicket(
+    ticketType: str,
+    user: Dict[str, Any],
+    expiresDelta: Optional[datetime.timedelta],
+    ttlSeconds: int,
+    extraClaims: Dict[str, Any],
+) -> str:
+    """签发绑定用户与用途的短时签名 ticket（file / ws 共用同一套声明与密钥）。"""
+    uid = str((user or {}).get("user_id") or "")
+    if not uid:
+        raise ValueError(f"签发 {ticketType} 缺少 user_id")
+    now = datetime.datetime.now(datetime.timezone.utc)
+    expire = now + (expiresDelta or datetime.timedelta(seconds=ttlSeconds))
+    payload = {
+        "type": ticketType,
+        **extraClaims,
+        "sub": uid,
+        "username": str((user or {}).get("username") or ""),
+        "role": str((user or {}).get("role") or "user"),
+        "neuser_id": str((user or {}).get("neuser_id") or uid),
+        "tenant_id": str((user or {}).get("tenant_id") or "default"),
+        "iat": now,
+        "exp": expire,
+        "jti": str(uuid.uuid4()),
+    }
+    return jwt.encode(payload, currentJwtSecretKey(), algorithm=JWT_ALGORITHM)
 
 
 def create_file_ticket(
@@ -756,24 +786,13 @@ def create_file_ticket(
     同密钥签名但 type=file_ticket，不能被当 Bearer 访问普通端点，也不把登录
     JWT 拼进媒体/下载 URL。
     """
-    uid = str((user or {}).get("user_id") or "")
-    if not uid:
-        raise ValueError("签发 file ticket 缺少 user_id")
-    now = datetime.datetime.now(datetime.timezone.utc)
-    expire = now + (expires_delta or datetime.timedelta(seconds=FILE_TICKET_TTL_SECONDS))
-    payload = {
-        "type": "file_ticket",
-        "name": str(name or ""),
-        "sub": uid,
-        "username": str((user or {}).get("username") or ""),
-        "role": str((user or {}).get("role") or "user"),
-        "neuser_id": str((user or {}).get("neuser_id") or uid),
-        "tenant_id": str((user or {}).get("tenant_id") or "default"),
-        "iat": now,
-        "exp": expire,
-        "jti": str(uuid.uuid4()),
-    }
-    return jwt.encode(payload, currentJwtSecretKey(), algorithm=JWT_ALGORITHM)
+    return _issueScopedTicket(
+        "file_ticket",
+        user,
+        expires_delta,
+        FILE_TICKET_TTL_SECONDS,
+        {"name": str(name or "")},
+    )
 
 
 def verify_file_ticket(ticket: str, name: str) -> Optional[Dict[str, Any]]:
@@ -786,6 +805,49 @@ def verify_file_ticket(ticket: str, name: str) -> Optional[Dict[str, Any]]:
     if not str(payload.get("sub") or ""):
         return None
     return _user_identity(payload)
+
+
+def createWsTicket(
+    scope: str,
+    user: Dict[str, Any],
+    target: str = "",
+    expires_delta: Optional[datetime.timedelta] = None,
+) -> str:
+    """签发 WebSocket 握手用短时 ticket（C8 残余）。
+
+    绑定范围与目标：sync 绑定 session_id、console 绑定 client_id、asr 不绑定
+    目标；TTL 默认 60 秒。与登录 JWT 同密钥签名但 type=ws_ticket，不能当
+    Bearer access token 使用，web 前端不再把完整登录 JWT 拼进 WS URL。
+    """
+    scopeText = str(scope or "").strip()
+    if scopeText not in WS_TICKET_SCOPES:
+        raise ValueError("不支持的 ws ticket scope")
+    targetText = str(target or "")
+    if scopeText == "asr":
+        targetText = ""
+    elif not targetText:
+        raise ValueError(f"{scopeText} ws ticket 缺少 target")
+    return _issueScopedTicket(
+        "ws_ticket",
+        user,
+        expires_delta,
+        WS_TICKET_TTL_SECONDS,
+        {"scope": scopeText, "target": targetText},
+    )
+
+
+def verifyWsTicket(ticket: str, scope: str, target: str = "") -> Optional[Dict[str, Any]]:
+    """校验 ws ticket，返回 JWT 声明；过期/类型/scope/target 不匹配返回 None。"""
+    payload = decode_token(ticket)
+    if not payload or payload.get("type") != "ws_ticket":
+        return None
+    if not hmac.compare_digest(str(payload.get("scope") or ""), str(scope or "")):
+        return None
+    if not hmac.compare_digest(str(payload.get("target") or ""), str(target or "")):
+        return None
+    if not str(payload.get("sub") or ""):
+        return None
+    return payload
 
 
 async def get_current_user_fileTicket(

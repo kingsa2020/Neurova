@@ -25,6 +25,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSock
 from pydantic import BaseModel, Field
 
 from neurova.api.agent_access import requireAgentOwner
+from neurova.api.auth import verifyWsTicket
 from neurova.api.auth import verify_access_token
 from neurova.api.auth import get_current_user
 from neurova.sync.session_sync_manager import (
@@ -118,6 +119,7 @@ async def websocket_sync(
     session_id: str,
     channel_type: str = "web",
     token: str = Query(default=""),
+    ticket: str = Query(default=""),
 ):
     """
     WebSocket 实时同步连接
@@ -130,10 +132,14 @@ async def websocket_sync(
     - 接收：SessionEvent JSON
 
     BUG AUDIT S-03: 此前无任何鉴权即 accept，任意访客可订阅/读取/注入
-    任意 session_id 的全部对话事件。现要求 ?token=<JWT>，校验失败关闭 4401；
-    user_id 从 token 主体派生（不再由客户端随意指定，杜绝 IDOR）。
+    任意 session_id 的全部对话事件。现要求 ?token=<JWT> 或 ?ticket=<短时
+    WS ticket>（C8 残余，web 前端走 ticket；旧客户端兼容 token），校验失败关闭
+    4401；user_id 从凭证主体派生（不再由客户端随意指定，杜绝 IDOR）。
     """
-    payload = verify_access_token(token) if token else None
+    if ticket:
+        payload = verifyWsTicket(ticket, "sync", session_id)
+    else:
+        payload = verify_access_token(token) if token else None
     if not payload:
         # 必须先 accept 再 close：uvicorn 对"未 accept 即 close"一律回
         # HTTP 403 握手拒绝，4401 语义到不了客户端（浏览器报"握手 403"，

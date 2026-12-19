@@ -20,7 +20,7 @@ import uuid
 import time
 from typing import Dict, List, Optional, Union
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 logger = get_logger(__name__)
@@ -29,9 +29,12 @@ router = APIRouter()
 
 # 模块级导入（避免重复导入）
 from neurova.api.auth import (
+    WS_TICKET_TTL_SECONDS,
     create_access_token,
     create_refresh_token,
+    createWsTicket,
     decode_token,
+    get_current_user as requireAuthUser,
 )
 from neurova.api.auth import (
     hash_password,
@@ -707,6 +710,30 @@ async def get_current_user(request: Request):
     except Exception as e:
         logger.error(f"Get user error: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to get user")
+
+
+class WsTicketRequest(BaseModel):
+    """WS 短时 ticket 申请：scope 与 target 由服务端按用途绑定。"""
+
+    scope: str = Field(..., description="用途：sync / asr / console")
+    target: str = Field(default="", description="绑定目标：sync=session_id，console=client_id")
+
+
+@router.post("/ws-ticket")
+async def issue_ws_ticket(
+    body: WsTicketRequest,
+    current_user: Dict[str, Any] = Depends(requireAuthUser),
+):
+    """签发 WS 握手短时 ticket（C8 残余：web WS URL 不再携带完整登录 JWT）。"""
+    try:
+        ticket = createWsTicket(body.scope, current_user, target=body.target)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {
+        "code": 0,
+        "message": "success",
+        "data": {"ticket": ticket, "expires_in": WS_TICKET_TTL_SECONDS},
+    }
 
 
 @router.get("/setup-status")

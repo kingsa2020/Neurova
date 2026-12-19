@@ -750,12 +750,18 @@ router.include_router(_debug_router)
 
 
 @router.websocket("/ws/{client_id}")
-async def websocket_console(websocket: WebSocket, client_id: str, token: str = Query(default="")):
+async def websocket_console(
+    websocket: WebSocket,
+    client_id: str,
+    token: str = Query(default=""),
+    ticket: str = Query(default=""),
+):
     """WebSocket 连接，支持推送消息和双向通信（实现已迁 console_ws）。
 
-    鉴权、连接键服务端派生、try/finally 收口清理逐行保留；失败关闭 4401。
+    鉴权（?ticket= 或兼容 ?token=）、连接键服务端派生、try/finally 收口清理逐行
+    保留；失败关闭 4401。
     """
-    return await runConsoleWs(websocket, client_id, token)
+    return await runConsoleWs(websocket, client_id, token, ticket)
 
 
 # ── Push message endpoints ─────────────────────────────
