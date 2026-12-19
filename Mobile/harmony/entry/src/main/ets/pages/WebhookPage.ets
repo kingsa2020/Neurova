@@ -12,12 +12,13 @@
  *     列表项 GlassCard：name、url（截断）、status 徽章、events 徽章、
  *     success/failure 统计、成功率、最后触发时间、操作按钮（测试触发）；
  *     新建 → Stack 内嵌条件渲染弹窗；
- *   - 颜色统一走 StyleManager，路由走 Router，API 暂无 webhook 专用模块 →
- *     aboutToAppear 加载 mock 静态数据 + TODO 注释 M6 阶段补充真实 API。
+ *   - 颜色统一走 StyleManager，路由走 Router，数据走真实 API：
+ *     aboutToAppear 经 api.webhook.list 拉列表，新建调 api.webhook.create，
+ *     测试触发调 api.webhook.testTrigger（/v1/webhooks 端点族）。
  *
  * 依赖：
  *   - ../components/glass：TopNavMenu、GlassCard、GlassButton、GlassInput、GlassPanel
- *   - ../libs/api/ApiFacade：统一 API 门面（仅作为占位，未实际调用）
+ *   - ../libs/api/ApiFacade：统一 API 门面（Webhook 真实端点）
  *   - ../routing/Router：统一路由跳转
  *   - ../libs/style/StyleManager：统一样式 token
  *   - ../libs/logger/Logger：统一日志
@@ -26,10 +27,10 @@
  *
  * 用法：
  *   由 Router.push(RouteNames.WEBHOOK) 跳转进入；
- *   aboutToAppear 加载 mock Webhook 列表（TODO M6 接入 api.webhook.list）；
+ *   aboutToAppear 调 api.webhook.list 加载真实 Webhook 列表；
  *   status 筛选 Tab 切换 → 本地 filterByStatus 过滤；
- *   测试触发 → AlertDialog 二次确认 → TODO M6 接入 API；
- *   新建 → 弹窗输入名称/URL/事件 → 提交 → TODO M6 接入 API。
+ *   测试触发 → AlertDialog 二次确认 → api.webhook.testTrigger；
+ *   新建 → 弹窗输入名称/URL/事件 → 提交 → api.webhook.create。
  *
  * TDD：WebhookViewHelper 各方法按红绿灯垂直切片逐步实现，详见 WebhookPage.test.ets
  */

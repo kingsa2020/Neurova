@@ -10,13 +10,13 @@
  *     主内容列：TopNavMenu(标题"发起协作"+返回) + [表单：类型选择/名称/描述/参与者输入] +
  *     [发起历史列表：展示最近发起的协作及其状态]；
  *     类型选择为胶囊按钮组；参与者通过 GlassInput 输入后回车添加为标签；
- *     提交 → 本地创建 pending 状态记录 → TODO M6 接入 API；
- *   - 颜色统一走 StyleManager，路由走 Router，API 暂无 collaboration 专用模块 →
- *     本地 mock 数据 + TODO 注释 M6 阶段补充真实 API。
+ *     提交 → 调 api.collaboration.startCollaboration → 刷新历史列表；
+ *   - 颜色统一走 StyleManager，路由走 Router，数据走真实 API：
+ *     历史读 api.collaboration.listSessions，发起走 api.collaboration.startCollaboration。
  *
  * 依赖：
  *   - ../components/glass：TopNavMenu、GlassCard、GlassButton、GlassInput、GlassPanel
- *   - ../libs/api/ApiFacade：统一 API 门面（仅作为占位，未实际调用）
+ *   - ../libs/api/ApiFacade：统一 API 门面（协作发起/历史真实端点）
  *   - ../routing/Router：统一路由跳转
  *   - ../libs/style/StyleManager：统一样式 token
  *   - ../libs/logger/Logger：统一日志
@@ -25,8 +25,8 @@
  *
  * 用法：
  *   由 Router.push(RouteNames.COLLABORATION_INITIATE) 跳转进入；
- *   填写表单 → 点击"发起" → 本地创建 pending 记录 → TODO M6 接入真实 API；
- *   发起历史列表展示最近发起的协作及其状态徽章。
+ *   填写表单 → 点击"发起" → 调 api.collaboration.startCollaboration → 刷新历史列表；
+ *   发起历史列表展示 api.collaboration.listSessions 返回的最近协作及其状态徽章。
  *
  * TDD：CollaborationInitiateViewHelper 各方法按红绿灯垂直切片逐步实现，
  *      详见 CollaborationInitiatePage.test.ets

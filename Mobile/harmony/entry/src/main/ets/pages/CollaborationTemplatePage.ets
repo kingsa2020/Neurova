@@ -11,12 +11,13 @@
  *     [category 筛选 Tab（全部/project/team/workflow）] + [加载态/空态/列表]；
  *     列表项 GlassCard：name、category 徽章、描述、步骤数、使用次数、操作按钮；
  *     点击项 → AlertDialog 展示步骤详情；新建 → Stack 内嵌条件渲染弹窗；
- *   - 颜色统一走 StyleManager，路由走 Router，API 暂无 collaboration 专用模块 →
- *     aboutToAppear 加载 mock 静态数据 + TODO 注释 M6 阶段补充真实 API。
+ *   - 颜色统一走 StyleManager，路由走 Router，数据走真实 API：
+ *     aboutToAppear 经 api.collaboration.listTemplates 拉模板，新建调
+ *     api.collaboration.createTemplate（GET/POST /v1/collaboration/templates）。
  *
  * 依赖：
  *   - ../components/glass：TopNavMenu、GlassCard、GlassButton、GlassInput、GlassPanel
- *   - ../libs/api/ApiFacade：统一 API 门面（仅作为占位，未实际调用）
+ *   - ../libs/api/ApiFacade：统一 API 门面（协作模板真实端点）
  *   - ../routing/Router：统一路由跳转
  *   - ../libs/style/StyleManager：统一样式 token
  *   - ../libs/logger/Logger：统一日志
@@ -25,10 +26,10 @@
  *
  * 用法：
  *   由 Router.push(RouteNames.COLLABORATION_TEMPLATE) 跳转进入；
- *   aboutToAppear 加载 mock 模板列表（TODO M6 接入 api.collaboration.templates.list）；
+ *   aboutToAppear 调 api.collaboration.listTemplates(100) 加载真实模板列表；
  *   category 筛选 Tab 切换 → 本地 filterByCategory 过滤；
  *   点击项 → AlertDialog 展示完整步骤列表；
- *   新建 → 弹窗输入名称/描述/分类 → 提交 → TODO M6 接入 API。
+ *   新建 → 弹窗输入名称/描述/分类 → 提交 → api.collaboration.createTemplate。
  *
  * TDD：CollaborationTemplateViewHelper 各方法按红绿灯垂直切片逐步实现，
  *      详见 CollaborationTemplatePage.test.ets

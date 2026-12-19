@@ -68,7 +68,7 @@ export class SystemFirewallViewHelper {
     if (action === 'allow') return 'success';
     if (action === 'deny') return 'error';
     if (action === 'ask') return 'warning';
-    throw new Error(`getActionColor 未实现: ${action}`);
+    return 'text_secondary';
   }
 
   /**
@@ -81,7 +81,7 @@ export class SystemFirewallViewHelper {
     if (action === 'allow') return '✅';
     if (action === 'deny') return '🚫';
     if (action === 'ask') return '❓';
-    throw new Error(`getActionIcon 未实现: ${action}`);
+    return '❔';
   }
 
   /**
@@ -94,7 +94,7 @@ export class SystemFirewallViewHelper {
     if (action === 'allow') return '允许';
     if (action === 'deny') return '拒绝';
     if (action === 'ask') return '询问';
-    throw new Error(`getActionLabel 未实现: ${action}`);
+    return `${action}`;
   }
 }
 

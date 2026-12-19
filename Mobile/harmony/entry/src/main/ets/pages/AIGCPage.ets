@@ -83,7 +83,7 @@ export class AIGCViewHelper {
     if (type === 'audio') return 'warning';
     if (type === 'video') return 'error';
     if (type === 'music') return 'success';
-    throw new Error(`getTypeColor 未实现: ${type}`);
+    return 'text_secondary';
   }
 
   /**
@@ -96,7 +96,7 @@ export class AIGCViewHelper {
     if (type === 'audio') return '🎵';
     if (type === 'video') return '🎬';
     if (type === 'music') return '🎼';
-    throw new Error(`getTypeIcon 未实现: ${type}`);
+    return '📄';
   }
 
   /**
@@ -109,7 +109,7 @@ export class AIGCViewHelper {
     if (type === 'audio') return '音频';
     if (type === 'video') return '视频';
     if (type === 'music') return '音乐';
-    throw new Error(`getTypeLabel 未实现: ${type}`);
+    return `${type}`;
   }
 
   /**
@@ -121,7 +121,7 @@ export class AIGCViewHelper {
     if (status === 'processing') return 'info';
     if (status === 'succeeded') return 'success';
     if (status === 'failed') return 'error';
-    throw new Error(`getStatusColor 未实现: ${status}`);
+    return 'text_secondary';
   }
 
   /**
@@ -133,7 +133,7 @@ export class AIGCViewHelper {
     if (status === 'processing') return '⚡';
     if (status === 'succeeded') return '✅';
     if (status === 'failed') return '❌';
-    throw new Error(`getStatusIcon 未实现: ${status}`);
+    return '❔';
   }
 
   /**
@@ -145,7 +145,7 @@ export class AIGCViewHelper {
     if (status === 'processing') return '处理中';
     if (status === 'succeeded') return '已完成';
     if (status === 'failed') return '失败';
-    throw new Error(`getStatusLabel 未实现: ${status}`);
+    return `${status}`;
   }
 
   /**
