@@ -10,8 +10,8 @@
  * - iv/cipher 两段 base64，缺段/空段一律判 null（诚实拒绝，不猜）。
  */
 
-/** 受管敏感字段（审计 MOB-02 原文：device_secret / refresh_token / wsToken 进加密仓） */
-export const SENSITIVE_FIELDS: string[] = ['device_secret', 'refresh_token', 'ws_token'];
+/** 受管敏感字段（唯一事实源：MOB-02 加密分仓 + H-14 补 pairing_id） */
+export const SENSITIVE_FIELDS: string[] = ['device_secret', 'refresh_token', 'ws_token', 'pairing_id'];
 
 export function isSensitiveField(field: string): boolean {
   return SENSITIVE_FIELDS.includes(field);

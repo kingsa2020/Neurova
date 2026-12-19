@@ -44,7 +44,7 @@ export class RouteNames {
   static readonly KNOWLEDGE: string = 'KnowledgePage';
   static readonly MODEL: string = 'ModelPage';
   static readonly HEALTH: string = 'HealthPage';
-  static readonly SETTINGS: string = 'SettingsPage';
+  static readonly SETTINGS: string = 'SettingPage';
   static readonly AGENT_CHANNEL: string = 'AgentChannelPage';
   // M4 P2 认知层
   static readonly EXPERIENCE_KNOWLEDGE: string = 'ExperienceKnowledgePage';
@@ -149,6 +149,7 @@ const PROTECTED_ROUTES: string[] = [
   RouteNames.AIGC,
   // M4 P2 协作与工作流（全部受保护）
   RouteNames.WORKFLOW,
+  RouteNames.WORKFLOW_EDIT,
   RouteNames.COLLABORATION,
   RouteNames.PROJECT,
   RouteNames.TEAM,
@@ -175,6 +176,7 @@ const PROTECTED_ROUTES: string[] = [
   RouteNames.BENCHMARK,
   RouteNames.SANDBOX,
   RouteNames.FIREWALL,
+  RouteNames.VOICE_MINUTES,
 ];
 
 /** 路由守卫：检查是否允许跳转 */
@@ -255,11 +257,19 @@ export class Router {
     this.logger.info('Router', `backTo → ${routeName}`);
   }
 
-  /** 清空栈并跳转到指定页面 */
-  resetTo(routeName: string): void {
+  /** 清空栈并跳转到指定页面（复用登录守卫；未授权落到登录页并返回 false） */
+  resetTo(routeName: string): boolean {
+    if (!canNavigate(routeName, this.authStore)) {
+      this.logger.warn('Router', `未授权访问 ${routeName}，跳转登录页`);
+      const redirectParam: RedirectParam = { redirect: routeName };
+      this.navStack.clear();
+      this.navStack.replacePath(new NavPathInfo(RouteNames.LOGIN, redirectParam));
+      return false;
+    }
     this.navStack.clear();
-    this.navStack.replacePath({ name: routeName });
+    this.navStack.replacePath(new NavPathInfo(routeName));
     this.logger.info('Router', `resetTo → ${routeName}`);
+    return true;
   }
 
   /** 获取当前页面参数 */

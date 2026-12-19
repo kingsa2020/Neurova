@@ -13,7 +13,7 @@ import { HttpClient } from '../../api/HttpClient';
 import { AuthApi } from '../../api/modules/AuthApi';
 import { StorageAdapter } from '../../adapters/StorageAdapter';
 import { encryptVaultValue, decryptVaultValue } from '../../adapters/SecureVaultCrypto';
-import { isSealedEnvelope, evaluateClearResidue } from '../../adapters/SecureVaultAdapter';
+import { isSealedEnvelope, evaluateClearResidue, isSensitiveField } from '../../adapters/SecureVaultAdapter';
 import { Logger } from '../../logger/Logger';
 import { ServerProfiles, ServerProfile } from '../../config/ServerProfiles';
 import { UnauthorizedRefreshGate } from './AuthSessionPolicy';
@@ -28,12 +28,6 @@ const KEY_PAIRING_ID = 'auth:pairing_id';
 const LEGACY_KEYS: string[] = [
   KEY_ACCESS_TOKEN, KEY_REFRESH_TOKEN, KEY_USER, KEY_WS_TOKEN, KEY_WS_URL, KEY_DEVICE_SECRET, KEY_PAIRING_ID,
 ];
-
-/** MOB-02（审计）：进入 huks 加密分仓的字段——persist 前密封，读后解密封 */
-const VAULT_FIELDS: string[] = ['device_secret', 'refresh_token', 'ws_token', 'pairing_id'];
-function needsVault(field: string): boolean {
-  return VAULT_FIELDS.includes(field);
-}
 
 interface ServerCredentialSnapshot {
   origin: string;
@@ -281,7 +275,7 @@ export class AuthStore {
     for (const key of keys) {
       const field = key.split(':').pop() ?? '';
       // MOB-02：敏感字段进 huks 加密分仓——密封后与明文键合并单次落盘（NEW-MOB-5）
-      sealed[key] = needsVault(field) ? await encryptVaultValue(entries[key]) : entries[key];
+      sealed[key] = isSensitiveField(field) ? await encryptVaultValue(entries[key]) : entries[key];
     }
     // C10 / H-13：登出已递增代次则丢弃迟到密封写入，不得复活凭据
     if (epoch !== this.writeEpoch) return;
