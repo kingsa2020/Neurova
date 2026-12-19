@@ -227,7 +227,7 @@ class TestSidecarSelfHealing:
         assert [s["session_id"] for s in out] == [sid]
 
         data = json.loads(_sidecar_path("sh").read_text(encoding="utf-8"))
-        assert data["schema_version"] == 1
+        assert data["schema_version"] == 2
         assert sid in data["sessions"]
 
     def test_version_mismatch_rebuilt(self, repo):

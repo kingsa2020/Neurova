@@ -24,7 +24,7 @@ from __future__ import annotations
 import asyncio
 import time
 import uuid
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -295,53 +295,6 @@ def _sessionMessages(agent_id: str, session_id: str) -> List[Dict[str, Any]]:
         return []
 
 
-def _messageSpanSeconds(messages: List[Dict[str, Any]]) -> int:
-    """会话内**消息时间戳**的跨度（最后一条 - 第一条），无消息或不足两条 → 0。
-
-    为什么不用 `updated_at - created_at`：会话文件的 `created_at` 是**该会话首次
-    产生消息**的时刻，`updated_at` 是**最后一次活动**的时刻——两者之差是会话的
-    「跨醒时长」（用户挂着页面过夜、整日不关就是这个数），不是「聊天时长」。
-    2026-10-02 截图实证：空库下该口径给出「最长聊天时长 11.1 小时」
-    （09:00 建会 → 20:06 最后一条消息），与「累计 Token 0」自相矛盾。
-
-    时间戳解析失败/缺失的消息直接跳过（诚实统计：不拿 0 冒充极短会话）。
-    """
-    stamps: List[datetime] = []
-    for m in messages or []:
-        if not isinstance(m, dict):
-            continue
-        raw = str(m.get("timestamp") or "").strip()
-        if not raw:
-            continue
-        try:
-            stamps.append(datetime.fromisoformat(raw.replace("Z", "+00:00")))
-        except ValueError:
-            continue
-    if len(stamps) < 2:
-        return 0
-    return max(0, int((max(stamps) - min(stamps)).total_seconds()))
-
-
-def _messageActivityDates(messages: List[Dict[str, Any]]) -> set:
-    """会话内**有消息的那些天**（消息时间戳的日期）。
-
-    为什么不取 `created_at[:10]`：那是「建会日」。用建会日当活跃日，
-    「11 天前建过一个会话」会被算成「连续活跃 11 天」，与 token 是否为 0
-    无关——这正是截图里「累计 Token 0 / 当前连续 11 天」的自相矛盾。
-    """
-    days = set()
-    for m in messages or []:
-        if not isinstance(m, dict):
-            continue
-        raw = str(m.get("timestamp") or "").strip()
-        if len(raw) < 10:
-            continue
-        day = raw[:10]
-        if day[:4].isdigit() and day[4] == "-":
-            days.add(day)
-    return days
-
-
 _SESSION_ACTIVITY_CACHE_TTL_SECONDS = 60.0
 _SESSION_ACTIVITY_CACHE_MAX = 4096
 
@@ -352,12 +305,10 @@ def _cachedSessionActivity(
     summary: Dict[str, Any],
     repo: Any = None,
 ) -> tuple:
-    """单会话活动（活跃日 + 消息跨度）按摘要指纹短 TTL 缓存（B7）。
+    """单会话活动（活跃日 + 消息跨度）按摘要指纹短 TTL 缓存（B7 兜底路径）。
 
-    缓存挂在 SessionRepository 实例上（生产为进程单例）：同一会话摘要
-    （updated_at + total_messages）下 60s 内重复查询直接复用上次聚合，
-    不再逐会话读消息文件；摘要变化即自然换键重读。拿不到可挂载 dict 的
-    替身仓库则退化为直读，不影响正确性。
+    仅用于未提供 list_session_activity 的仓库替身/老实现；生产 SessionManager
+    走 sidecar 索引的 list_session_activity 单点，不再逐会话读消息文件。
     """
     key = (
         str(agent_id or ""),
@@ -382,9 +333,11 @@ def _cachedSessionActivity(
         hit = cache.get(key)
         if hit is not None and now - float(hit[0]) < _SESSION_ACTIVITY_CACHE_TTL_SECONDS:
             return hit[1], hit[2]
-    messages = _sessionMessages(agent_id, session_id)
-    dates = frozenset(_messageActivityDates(messages))
-    span = _messageSpanSeconds(messages)
+    from neurova.session_repository import messageActivitySummary
+
+    activity = messageActivitySummary(_sessionMessages(agent_id, session_id))
+    dates = frozenset(activity["activity_dates"])
+    span = int(activity["message_span_seconds"])
     if cache is not None:
         if len(cache) >= _SESSION_ACTIVITY_CACHE_MAX:
             expired = [
@@ -482,16 +435,28 @@ async def get_usage_overview(
 
         history = get_usage_history()
 
-        # 会话摘要（用户口径过滤；admin 为全站口径，仅用于活跃日期/最长会话时长）
+        # 会话活动（用户口径过滤；admin 为全站口径，仅用于活跃日期/最长会话时长）
+        # B7：优先走 SessionRepository.list_session_activity（生产 SessionManager 从
+        # sidecar 索引返回，冷启动零 get_history）；未提供该方法的替身/老实现才
+        # 回退 list_sessions + 逐会话 get_history。
         sessions: List[Dict[str, Any]] = []
         session_repo: Any = None
+        activity_rows: Optional[List[Dict[str, Any]]] = None
         try:
             from neurova.session_repository import get_session_repository
 
             session_repo = get_session_repository()
-            sessions = session_repo.list_sessions(user_id=queryUserId or "")
         except Exception:
-            sessions = []
+            session_repo = None
+        if session_repo is not None:
+            loader = getattr(session_repo, "list_session_activity", None)
+            if callable(loader):
+                try:
+                    loaded = loader(user_id=queryUserId or "")
+                    if isinstance(loaded, list):
+                        activity_rows = loaded
+                except Exception:
+                    activity_rows = None
 
         daily = history.daily_totals(user_id=queryUserId)
         daily_map = {r["usage_date"]: r for r in daily}
@@ -531,14 +496,32 @@ async def get_usage_overview(
         # 只是建会时刻，拿它当活跃日会把「N 天前建过一个会话」算成「连续 N 天」。
         active_dates = {r["usage_date"] for r in daily}
         longest_session_seconds = 0
-        for s in sessions:
-            agent_id = str(s.get("agent_id") or "")
-            session_id = str(s.get("session_id") or "")
-            dates, span = _cachedSessionActivity(
-                agent_id, session_id, s, repo=session_repo
-            )
-            active_dates |= dates
-            longest_session_seconds = max(longest_session_seconds, span)
+        if activity_rows is not None:
+            for row in activity_rows:
+                if not isinstance(row, dict):
+                    continue
+                raw_dates = row.get("activity_dates")
+                if isinstance(raw_dates, (list, tuple, set, frozenset)):
+                    active_dates |= {str(d) for d in raw_dates if d}
+                try:
+                    span = int(row.get("message_span_seconds") or 0)
+                except (TypeError, ValueError):
+                    span = 0
+                longest_session_seconds = max(longest_session_seconds, max(0, span))
+        else:
+            if session_repo is not None:
+                try:
+                    sessions = session_repo.list_sessions(user_id=queryUserId or "")
+                except Exception:
+                    sessions = []
+            for s in sessions:
+                agent_id = str(s.get("agent_id") or "")
+                session_id = str(s.get("session_id") or "")
+                dates, span = _cachedSessionActivity(
+                    agent_id, session_id, s, repo=session_repo
+                )
+                active_dates |= dates
+                longest_session_seconds = max(longest_session_seconds, span)
         current_streak, longest_streak = compute_streaks(active_dates, today)
 
         cache_summary: Dict[str, Any] = {}

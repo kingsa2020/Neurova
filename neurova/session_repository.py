@@ -15,8 +15,90 @@ SessionRepository 统一接口（Deep Module）
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from datetime import datetime, timezone
 from threading import Lock
 from typing import Any, Dict, List, Optional
+
+
+def _parseMessageTimestamp(rawValue: Any) -> Optional[datetime]:
+    """把消息时间戳归一为 UTC datetime；空值/不可解析返回 None。
+
+    统一带时区后比较，避免 naive 与 aware 时间戳混用时 max-min 抛 TypeError。
+    """
+    raw = str(rawValue or "").strip()
+    if not raw:
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def messageActivitySummary(messages: Optional[List[Dict[str, Any]]]) -> Dict[str, Any]:
+    """从消息列表派生活动口径（B7 单一事实源）。
+
+    - activity_dates：消息时间戳前缀 YYYY-MM-DD 的去重升序日期；
+    - first_message_at / last_message_at：归一 UTC 的最早/最晚消息时刻；
+    - message_span_seconds：最早→最晚跨度秒数（无消息/不足两条为 0）。
+    """
+    dates = set()
+    earliest: Optional[datetime] = None
+    latest: Optional[datetime] = None
+    for m in messages or []:
+        if not isinstance(m, dict):
+            continue
+        raw = str(m.get("timestamp") or "").strip()
+        if not raw:
+            continue
+        if len(raw) >= 10:
+            day = raw[:10]
+            if day[:4].isdigit() and day[4] == "-":
+                dates.add(day)
+        parsed = _parseMessageTimestamp(raw)
+        if parsed is None:
+            continue
+        if earliest is None or parsed < earliest:
+            earliest = parsed
+        if latest is None or parsed > latest:
+            latest = parsed
+    span = int((latest - earliest).total_seconds()) if earliest is not None and latest is not None else 0
+    return {
+        "activity_dates": sorted(dates),
+        "first_message_at": earliest.isoformat() if earliest is not None else "",
+        "last_message_at": latest.isoformat() if latest is not None else "",
+        "message_span_seconds": max(0, span),
+    }
+
+
+def mergeMessageActivitySummaries(*summaries: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """合并多份活动摘要（跨日期文件聚合），输出同 messageActivitySummary 契约。"""
+    dates = set()
+    earliest: Optional[datetime] = None
+    latest: Optional[datetime] = None
+    for item in summaries:
+        if not isinstance(item, dict):
+            continue
+        for day in item.get("activity_dates") or []:
+            if day:
+                dates.add(str(day))
+        for value in (item.get("first_message_at"), item.get("last_message_at")):
+            parsed = _parseMessageTimestamp(value)
+            if parsed is None:
+                continue
+            if earliest is None or parsed < earliest:
+                earliest = parsed
+            if latest is None or parsed > latest:
+                latest = parsed
+    span = int((latest - earliest).total_seconds()) if earliest is not None and latest is not None else 0
+    return {
+        "activity_dates": sorted(dates),
+        "first_message_at": earliest.isoformat() if earliest is not None else "",
+        "last_message_at": latest.isoformat() if latest is not None else "",
+        "message_span_seconds": max(0, span),
+    }
 
 
 def resolveStoredSessionOwner(rawOwner: Any) -> str:
@@ -78,6 +160,31 @@ class SessionRepository(ABC):
     @abstractmethod
     def list_sessions(self, agent_id: str = "", user_id: str = "") -> List[Dict]:
         """列出会话（按 agent_id/user_id 过滤），返回摘要列表。"""
+
+    def list_session_activity(self, agent_id: str = "", user_id: str = "") -> List[Dict[str, Any]]:
+        """列出每会话消息活动摘要（B7）：activity_dates + message_span_seconds。
+
+        默认实现经 list_sessions + get_history 计算（兼容无索引仓库/测试替身）；
+        文件层 SessionManager 覆盖为读 sidecar 索引（零会话文件解析）。
+        """
+        rows: List[Dict[str, Any]] = []
+        for summary in self.list_sessions(agent_id=agent_id, user_id=user_id):
+            aid = str(agent_id or summary.get("agent_id") or "")
+            sid = str(summary.get("session_id") or summary.get("id") or "")
+            if not sid:
+                continue
+            try:
+                messages = list(self.get_history(aid, sid) or [])
+            except Exception:
+                messages = []
+            activity = messageActivitySummary(messages)
+            rows.append({
+                "agent_id": aid,
+                "session_id": sid,
+                "activity_dates": activity["activity_dates"],
+                "message_span_seconds": activity["message_span_seconds"],
+            })
+        return rows
 
     def count_sessions(self, agent_id: str = "", user_id: str = "") -> int:
         """会话总数。默认退回 list_sessions 计数；实现方可提供零解析快路径。"""

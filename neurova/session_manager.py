@@ -8,7 +8,12 @@ import hashlib
 import re
 from collections import OrderedDict, deque
 from neurova.core.logger import get_logger
-from neurova.session_repository import SessionRepository, resolveStoredSessionOwner
+from neurova.session_repository import (
+    SessionRepository,
+    mergeMessageActivitySummaries,
+    messageActivitySummary,
+    resolveStoredSessionOwner,
+)
 import threading
 import uuid
 from dataclasses import asdict, dataclass, field
@@ -201,12 +206,14 @@ class SessionManager(SessionRepository):
     # ── B-9 v2（2026-09-11 拍板）：落盘摘要 sidecar 索引 ──────────────
     # 每 agent 目录一份 _summary_index.json：session_id → 摘要字段 +
     # like/dislike 聚合 + 最近反馈明细 + 指纹 fp（该会话全部日期文件的
-    # st_mtime_ns+st_size 之和）。写路径在既有锁内同步维护；读路径优先
+    # st_mtime_ns+st_size 之和）+ 消息活动派生字段（B7：activity_dates /
+    # message_span_seconds / 起止时刻，跨日期文件聚合，供 usage-overview
+    # 冷启动零消息文件解析取会话类 KPI）。写路径在既有锁内同步维护；读路径优先
     # 读索引（零会话文件解析），索引缺失/损坏/版本不符/指纹失配 → 回退
     # 全量扫描并顺手重建（自愈）。锁序：会话文件锁 → sidecar 文件锁
     # （sidecar 锁为叶子锁，重建扫描不取会话锁，不成环）。
     _SIDECAR_NAME = "_summary_index.json"
-    _SIDECAR_SCHEMA_VERSION = 1
+    _SIDECAR_SCHEMA_VERSION = 2
     _SIDECAR_FEEDBACK_ITEMS_MAX = 20
     _SIDECAR_CACHE_MAX = 64
     _SUMMARY_FIELDS = (
@@ -2269,6 +2276,7 @@ class SessionManager(SessionRepository):
         like = 0
         dislike = 0
         items: List[Dict[str, Any]] = []
+        activity = messageActivitySummary([])
         for fp in self._find_session_files(agent_dir, session_id):
             if quarantine:
                 data = self._read_session_file(fp)
@@ -2285,14 +2293,30 @@ class SessionManager(SessionRepository):
             like += fb["like"]
             dislike += fb["dislike"]
             items.extend(fb["items"])
+            activity = mergeMessageActivitySummaries(
+                activity, messageActivitySummary(data.get("messages") or [])
+            )
         if rep is None:
             return None
         entry = dict(rep)
         entry["like_count"] = like
         entry["dislike_count"] = dislike
         entry["recent_feedback"] = items[-self._SIDECAR_FEEDBACK_ITEMS_MAX:]
+        entry.update(activity)
         entry["fp"] = self._session_fingerprint(agent_dir, session_id)
         return entry
+
+    def _compute_activity_fields(self, agent_dir: Path, session_id: str) -> Dict[str, Any]:
+        """重算会话跨日期文件的消息活动（sidecar 锁内用，quarantine=False 防锁序成环）。"""
+        activity = messageActivitySummary([])
+        for fp in self._find_session_files(agent_dir, session_id):
+            data = self._loadSessionState(fp, quarantine=False)[0]
+            if not data:
+                continue
+            activity = mergeMessageActivitySummaries(
+                activity, messageActivitySummary(data.get("messages") or [])
+            )
+        return activity
 
     def _rebuild_sidecar(self, agent_dir: Path) -> Optional[Dict[str, Any]]:
         """全量扫描重建索引并原子落盘（自愈出口）。
@@ -2385,6 +2409,67 @@ class SessionManager(SessionRepository):
                     seen[sid] = summary
         return self._order_summaries(list(seen.values()))
 
+    def _activity_via_sidecar(
+        self, agent_dirs: List[Path], user_id: str = ""
+    ) -> Optional[List[Dict[str, Any]]]:
+        """B7 读路径：全部目录 sidecar 有效且含活动字段时返回活动摘要，否则 None。"""
+        seen: Dict[str, tuple] = {}
+        for agent_dir in agent_dirs:
+            if not agent_dir.is_dir():
+                continue
+            index = self._load_sidecar(agent_dir)
+            if index is None:
+                return None
+            disk_fps = self._dir_fingerprints(agent_dir)
+            if disk_fps is None:
+                return None
+            sessions = index["sessions"]
+            if set(sessions.keys()) != set(disk_fps.keys()):
+                return None
+            for sid, entry in sessions.items():
+                if not isinstance(entry, dict) or entry.get("fp") != disk_fps[sid]:
+                    return None
+                if "activity_dates" not in entry or "message_span_seconds" not in entry:
+                    return None
+                owner = resolveStoredSessionOwner(entry.get("user_id"))
+                if user_id and owner != user_id:
+                    continue
+                real_id = str(entry.get("session_id") or "") or sid
+                row = {
+                    "agent_id": entry.get("agent_id")
+                    or self._agent_id_for_session_dir(agent_dir),
+                    "session_id": real_id,
+                    "activity_dates": sorted(str(d) for d in (entry.get("activity_dates") or []) if d),
+                    "message_span_seconds": max(0, int(entry.get("message_span_seconds") or 0)),
+                }
+                createdAt = str(entry.get("created_at") or "")
+                prev = seen.get(real_id)
+                if prev is None or createdAt > prev[0]:
+                    seen[real_id] = (createdAt, row)
+        return [item[1] for item in seen.values()]
+
+    def list_session_activity(
+        self, agent_id: str = "", user_id: str = ""
+    ) -> List[Dict[str, Any]]:
+        """B7：从 sidecar 索引返回每会话消息活动（冷启动零 get_history）。
+
+        索引缺失/损坏/版本不符/指纹失配时，先重建对应目录索引再读索引；
+        索引不可写等异常路径退回基类（list_sessions + get_history）保证正确性。
+        """
+        if agent_id:
+            agent_dirs = [self._get_session_dir(agent_id)]
+        else:
+            agent_dirs = self._all_session_dirs()
+        fast = self._activity_via_sidecar(agent_dirs, user_id)
+        if fast is not None:
+            return fast
+        for agent_dir in agent_dirs:
+            self._rebuild_sidecar(agent_dir)
+        fast = self._activity_via_sidecar(agent_dirs, user_id)
+        if fast is not None:
+            return fast
+        return super().list_session_activity(agent_id=agent_id, user_id=user_id)
+
     def _sidecar_mutate(
         self,
         agent_dir: Path,
@@ -2396,6 +2481,7 @@ class SessionManager(SessionRepository):
         dislike_delta: int = 0,
         add_items: Optional[List[Dict[str, Any]]] = None,
         remove_item_timestamps: Optional[List[str]] = None,
+        recompute_activity: bool = False,
     ) -> None:
         """写路径同步更新 sidecar 索引（自身文件锁内读-改-写）。
 
@@ -2405,6 +2491,8 @@ class SessionManager(SessionRepository):
           "同 sid 取 created_at 最新文件"口径一致）。条目缺失时整体重算。
         - like/dislike_delta / add_items / remove_item_timestamps：反馈增量
           （会话级跨日期聚合，与代表文件无关，恒应用）。
+        - recompute_activity=True：消息被删除后重算跨日期文件的消息活动字段
+          （B7；普通追加路径与既有活动字段做并集/起止时刻合并即可）。
 
         索引不存在/损坏时以空索引冷启动并写入本次变更（部分索引由读路径
         文件集/指纹校验自愈补全）；remove 遇缺失索引无事可做直接跳过。
@@ -2444,6 +2532,18 @@ class SessionManager(SessionRepository):
                             summary = self._summary_from_data(summary_data)
                             if str(summary.get("created_at", "")) >= str(entry.get("created_at", "")):
                                 entry.update(summary)
+                        if recompute_activity:
+                            entry.update(self._compute_activity_fields(agent_dir, session_id))
+                        elif summary_data is not None:
+                            if "activity_dates" in entry and "first_message_at" in entry:
+                                entry.update(
+                                    mergeMessageActivitySummaries(
+                                        entry,
+                                        messageActivitySummary(summary_data.get("messages") or []),
+                                    )
+                                )
+                            else:
+                                entry.update(self._compute_activity_fields(agent_dir, session_id))
                         if like_delta or dislike_delta or add_items or remove_item_timestamps:
                             entry["like_count"] = int(entry.get("like_count", 0)) + like_delta
                             entry["dislike_count"] = int(entry.get("dislike_count", 0)) + dislike_delta
@@ -2668,6 +2768,7 @@ class SessionManager(SessionRepository):
                         like_delta=-fb["like"],
                         dislike_delta=-fb["dislike"],
                         remove_item_timestamps=[m.get("timestamp", "") for m in deleted],
+                        recompute_activity=True,
                     )
                     return deleted
                 logger.error(
