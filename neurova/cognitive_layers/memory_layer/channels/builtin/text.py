@@ -4,9 +4,25 @@ TextChannel — 文本通道（语义相似度）
 基于关键词/TF-IDF 的文本匹配检索。
 """
 
-from typing import List
+import re
+from typing import List, Set
 
 from ..base import BaseChannel, ChannelMetadata, ChannelResult
+
+_WORD_RE = re.compile(r"[a-z0-9_]+")
+_CJK_RE = re.compile(r"[\u4e00-\u9fff]+")
+
+
+def _queryTerms(query: str) -> Set[str]:
+    """查询词元：ASCII 词 + 中文二元组（不再整句 split 成一个 token）。"""
+    text = str(query or "").lower()
+    terms = set(_WORD_RE.findall(text))
+    for run in _CJK_RE.findall(text):
+        if len(run) == 1:
+            terms.add(run)
+        else:
+            terms.update(run[i:i + 2] for i in range(len(run) - 1))
+    return terms
 
 
 class TextChannel(BaseChannel):
@@ -28,21 +44,18 @@ class TextChannel(BaseChannel):
 
         try:
             all_memories = memory_manager.get_all_memories(scoped=True)
-            query_lower = query.lower()
-            query_words = set(query_lower.split())
+            query_words = _queryTerms(query)
+            if not query_words:
+                return []
             scored = []
 
             for mem in all_memories:
                 content = mem.get("content", "")
                 content_lower = content.lower()
-
-                # 关键词匹配得分
-                if not query_words:
-                    score = 0.1 * weight
-                else:
-                    matched = sum(1 for w in query_words if w in content_lower)
-                    score = (matched / len(query_words)) * weight
-
+                matched = sum(1 for w in query_words if w in content_lower)
+                if matched <= 0:
+                    continue
+                score = (matched / len(query_words)) * weight
                 scored.append(
                     ChannelResult(
                         memory_id=mem.get("id", ""),

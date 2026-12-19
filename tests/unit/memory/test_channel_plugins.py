@@ -339,9 +339,8 @@ class TestTextChannel:
             "m2": _make_memory("m2", "java cooking recipe"),
         }
         results = await ch.retrieve("python", limit=10, memory_manager=mm)
-        assert len(results) == 2
-        assert results[0].memory_id == "m1"
-        assert results[0].score > results[1].score
+        assert [r.memory_id for r in results] == ["m1"], "0 分候选不得占 RRF 名次"
+        assert results[0].score > 0
 
     @pytest.mark.asyncio
     async def test_empty_without_manager(self):
