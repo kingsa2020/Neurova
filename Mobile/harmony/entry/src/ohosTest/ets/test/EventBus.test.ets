@@ -75,10 +75,15 @@ export default function eventBusTest() {
     // ========== 行为 4: emit 无订阅者时不报错 ==========
 
     it('emit_no_subscribers_does_not_throw', 0, () => {
-      // 无订阅者时 emit 应安全返回
+      // 无订阅者时 emit 应安全返回（显式记录是否抛异常，替代恒真断言）
       const payload: Record<string, Object> = { 'data': 'test' };
-      bus.emit('unsubscribed:event', payload);
-      expect(true).assertTrue();
+      let threw = false;
+      try {
+        bus.emit('unsubscribed:event', payload);
+      } catch (e) {
+        threw = true;
+      }
+      expect(threw).assertFalse();
     });
 
     // ========== 行为 5: clear 清除指定事件的所有订阅 ==========

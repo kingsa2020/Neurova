@@ -13,6 +13,10 @@ import envelopeTest from './Envelope.test';
 import apiRouteGuardTest from './ApiRouteGuard.test';
 import webhookApiTest from './WebhookApi.test';
 import authStoreTest from './AuthStore.test';
+// H-18：补齐未注册的 HttpClient / StateManager / WsReliabilityState 套件
+import httpClientTest from './HttpClient.test';
+import stateManagerTest from './StateManager.test';
+import wsReliabilityStateTest from './WsReliabilityState.test';
 import layoutManagerTest from './LayoutManager.test';
 import interactionManagerTest from './InteractionManager.test';
 import messageManagerTest from './MessageManager.test';
@@ -199,6 +203,10 @@ export default function testsuite() {
   apiRouteGuardTest();
   webhookApiTest();
   authStoreTest();
+  // H-18：此前遗漏注册的三套测试
+  httpClientTest();
+  stateManagerTest();
+  wsReliabilityStateTest();
   // P1-8 演化状态域
   evolutionApiTest();
 }
