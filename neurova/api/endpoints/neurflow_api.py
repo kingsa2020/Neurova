@@ -414,6 +414,12 @@ async def execute_workflow(
     if not workflow:
         raise HTTPException(status_code=404, detail="工作流不存在")
 
+    from neurova.collaboration.neurflow.validation import validateWorkflowInputs
+
+    inputError = validateWorkflowInputs(workflow, inputs or {})
+    if inputError:
+        raise HTTPException(status_code=400, detail=inputError)
+
     # JWT 实名优先；已认证用户不可冒用他人身份
     user_id = str(current_user.get("user_id") or "") or None
 
@@ -1353,7 +1359,13 @@ async def list_templates(
     """列出工作流模板（P0-1：登录用户可读）"""
     storage = _get_storage()
     try:
-        templates = storage.list_templates(category=category)
+        requester = str(current_user.get("user_id") or "")
+        templates = storage.list_templates(
+            category=category,
+            requester_id=requester,
+            is_admin=current_user.get("role") == "admin",
+            project_ids=_requester_project_ids(requester),
+        )
         return {"templates": [t.to_dict() for t in templates], "total": len(templates)}
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"获取模板列表失败: {str(e)}")
@@ -1414,8 +1426,14 @@ async def instantiate_template(
     """从模板创建工作流（P0-1：实例属主=实例化人）"""
     storage = _get_storage()
     try:
-        # 获取模板（登录用户可读——模板对全员开放的计划语义 §1.3）
-        template = storage.get_workflow(template_id)
+        # 获取模板：与工作流同口径属主/public/项目成员可见性门（deny≡404）
+        requester = str(current_user.get("user_id") or "")
+        template = storage.get_workflow(
+            template_id,
+            requester_id=requester,
+            is_admin=current_user.get("role") == "admin",
+            project_ids=_requester_project_ids(requester),
+        )
         if not template or not template.template:
             raise HTTPException(status_code=404, detail="模板不存在")
 

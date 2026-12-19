@@ -183,12 +183,12 @@ class TestInputsSchemaSupport:
         assert props["with_audio"]["type"] == "boolean"
 
     def test_required_validation_honours_inputs_schema(self):
-        from neurova.collaboration.neurflow.workflow_as_tool import _validate_required_inputs
+        from neurova.collaboration.neurflow.validation import validateWorkflowInputs
 
         wf = self._make_wf_inputs_schema()
-        err = _validate_required_inputs(wf, {"style": "x"})
+        err = validateWorkflowInputs(wf, {"style": "x"})
         assert err and "theme" in err
-        assert _validate_required_inputs(wf, {"theme": "龙王归来"}) is None
+        assert validateWorkflowInputs(wf, {"theme": "龙王归来"}) is None
 
     def test_builtin_short_drama_template_schema(self):
         from neurova.collaboration.neurflow.templates.short_drama import get_short_drama_template

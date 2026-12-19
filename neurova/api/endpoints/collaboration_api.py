@@ -1028,6 +1028,12 @@ async def run_canvas_workflow(
     debug = bool(body.get("debug"))
     breakpoints = body.get("breakpoints") or []
 
+    from neurova.collaboration.neurflow.validation import validateWorkflowInputs
+
+    inputError = validateWorkflowInputs(workflow, inputs or {})
+    if inputError:
+        raise HTTPException(status_code=400, detail=inputError)
+
     # 执行前节点配置校验：全图缺失收集 → 400 带字段级清单（前端弹窗），
     # 不进后台任务 = 停止工作流执行
     try:

@@ -453,7 +453,20 @@ BUILTIN_NODES: List[Dict[str, Any]] = [
         "description": "调用另一个已发布的工作流（支持入参映射与嵌套深度/循环守卫）",
         "sub_blocks": [
             {"id": "workflow_id", "title": "目标工作流 ID", "type": "text", "required": True},
+            {
+                "id": "version",
+                "title": "版本号（可选）",
+                "type": "input",
+                "description": "工作流快照版本号（整数）；不填跟随最新已发布定义",
+            },
             {"id": "input_mapping", "title": "入参映射（JSON）", "type": "code", "language": "json"},
+            {
+                "id": "output_mapping",
+                "title": "输出映射（JSON）",
+                "type": "code",
+                "language": "json",
+                "description": '例：{"reply": "$outputs.result.reply"}；不填则保留 {workflow_id, execution_id, outputs} 封装',
+            },
         ],
         "inputs": [{"id": "input", "label": "输入"}],
         "outputs": [{"id": "output", "label": "输出"}],
@@ -3044,11 +3057,15 @@ async def exec_subflow(config: Dict[str, Any], ctx: Dict[str, Any]) -> Dict[str,
         check_subflow_cycle,
         check_subflow_depth,
         resolve_input_mapping,
+        resolveOutputMapping,
+        subflowVersionOf,
         validate_subflow_config,
     )
+    from .validation import validateWorkflowInputs
 
     try:
         workflow_id = validate_subflow_config(config)
+        version = subflowVersionOf(config)
     except ValueError as e:
         return {"status": "error", "output": None, "error": str(e)}
 
@@ -3067,12 +3084,19 @@ async def exec_subflow(config: Dict[str, Any], ctx: Dict[str, Any]) -> Dict[str,
             "error": "SUBFLOW_LOADER_NOT_CONFIGURED",
         }
 
-    workflow = loader(workflow_id)
+    try:
+        workflow = loader(workflow_id) if version is None else loader(workflow_id, version=version)
+    except TypeError:
+        return {
+            "status": "error",
+            "output": None,
+            "error": "SUBFLOW_LOADER_VERSION_UNSUPPORTED",
+        }
     if workflow is None:
         return {
             "status": "error",
             "output": None,
-            "error": "WORKFLOW_NOT_PUBLISHED",
+            "error": "WORKFLOW_VERSION_NOT_PUBLISHED" if version is not None else "WORKFLOW_NOT_PUBLISHED",
         }
 
     mapping_raw = config.get("input_mapping") or {}
@@ -3085,6 +3109,18 @@ async def exec_subflow(config: Dict[str, Any], ctx: Dict[str, Any]) -> Dict[str,
     sub_inputs = resolve_input_mapping(
         mapping_raw, ctx.get("inputs", {}) or {}, ctx.get("node_results", {}) or {}
     )
+    inputError = validateWorkflowInputs(workflow, sub_inputs)
+    if inputError:
+        return {"status": "error", "output": None, "error": inputError}
+
+    output_raw = config.get("output_mapping") or {}
+    if isinstance(output_raw, str):
+        try:
+            output_raw = _json.loads(output_raw) if output_raw.strip() else {}
+        except Exception:
+            return {"status": "error", "output": None, "error": "INVALID_OUTPUT_MAPPING_JSON"}
+    if output_raw and not isinstance(output_raw, dict):
+        return {"status": "error", "output": None, "error": "INVALID_OUTPUT_MAPPING"}
 
     executor = ctx.get("subflow_executor")
     if executor is None:
@@ -3109,13 +3145,18 @@ async def exec_subflow(config: Dict[str, Any], ctx: Dict[str, Any]) -> Dict[str,
 
     status_value = getattr(instance, "status", None)
     ok = getattr(status_value, "value", "") == "completed"
-    return {
-        "status": "success" if ok else "error",
-        "output": {
+    raw_outputs = getattr(instance, "outputs", None)
+    if ok and output_raw:
+        output = resolveOutputMapping(output_raw, raw_outputs or {})
+    else:
+        output = {
             "workflow_id": workflow_id,
             "execution_id": getattr(instance, "id", None),
-            "outputs": getattr(instance, "outputs", None),
-        },
+            "outputs": raw_outputs,
+        }
+    return {
+        "status": "success" if ok else "error",
+        "output": output,
         "error": getattr(instance, "error", None),
     }
 

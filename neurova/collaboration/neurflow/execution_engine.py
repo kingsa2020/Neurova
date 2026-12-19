@@ -25,6 +25,7 @@ from .models import (
 from .node_registry import get_node_registry
 from .safe_eval import safe_eval_condition
 from .variable_resolver import ResolutionContext, get_variable_resolver
+from .validation import validateWorkflowInputs
 from neurova.core.lazy_singleton import lazySingleton
 
 logger = get_logger(__name__)
@@ -348,13 +349,21 @@ class WorkflowExecutor:
         )
 
     def _default_subflow_loader(self):
-        """默认 subflow 加载器：仅返回 PUBLISHED 工作流（惰性建 storage）。"""
+        """默认 subflow 加载器：仅返回 PUBLISHED 工作流（惰性建 storage）。
 
-        def _load(ref):
+        可选第二参 version：按工作流快照版本读取（发布态校验仍按当前状态）。
+        """
+
+        def _load(ref, version=None):
             from .models import WorkflowStatus
             from .storage import NeurflowStorage
 
-            wf = NeurflowStorage().get_workflow(ref)
+            storage = NeurflowStorage()
+            wf = (
+                storage.get_workflow(ref)
+                if version is None
+                else storage.getWorkflowAtVersion(ref, version)
+            )
             if wf is not None and wf.status == WorkflowStatus.PUBLISHED:
                 return wf
             return None
@@ -431,6 +440,18 @@ class WorkflowExecutor:
             instance.finished_at = time.time()
             instance.duration = instance.finished_at - instance.started_at
             self._statuses[execution_id] = ExecutionStatus.FAILED
+            return instance
+
+        # 输入契约（start 节点 schema）在引擎入口统一强制：所有执行入口
+        # （API/workflow_as_tool/subflow/trigger/cron/画布）共享同一判据。
+        inputError = validateWorkflowInputs(workflow, inputs)
+        if inputError:
+            instance.status = WorkflowStatus.FAILED
+            instance.error = inputError
+            instance.finished_at = time.time()
+            instance.duration = instance.finished_at - instance.started_at
+            self._statuses[execution_id] = ExecutionStatus.FAILED
+            self._save_checkpoint(instance, checkpoint_store)
             return instance
 
         # 获取执行路径（使用公共 API）
@@ -698,6 +719,30 @@ class WorkflowExecutor:
 
     # ── 节点执行（单节点，含结果记录与事件） ──────────────────────
 
+    def _resolveNodeConfig(
+        self,
+        node: WorkflowNode,
+        resolution_context: ResolutionContext,
+        preserveKeys: Tuple[str, ...] = (),
+    ) -> Any:
+        """节点配置变量解析：显式保留表达式类键原样，交给 safe_eval 按类型求值。
+
+        condition.expression / loop.break_condition 是受限 DSL 表达式，不是字符串
+        模板：通用 VariableResolver 插值会把 `$input.kind == 'shipped'` 改写为
+        无引号的 `shipped == 'shipped'`（字符串比较恒假），并丢掉原类型。这里
+        只跳过这些键的插值，其余配置照旧解析。
+        """
+        raw = node.config
+        if not isinstance(raw, dict) or not preserveKeys:
+            return self._variable_resolver.resolve_config(raw, resolution_context)
+        kept = {key: raw[key] for key in preserveKeys if key in raw}
+        rest = {key: value for key, value in raw.items() if key not in preserveKeys}
+        resolved = self._variable_resolver.resolve_config(rest, resolution_context)
+        if not isinstance(resolved, dict):
+            resolved = {}
+        resolved.update(kept)
+        return resolved
+
     async def _execute_single_node(
         self,
         node_id: str,
@@ -736,7 +781,11 @@ class WorkflowExecutor:
         )
         started_at = time.time()
         try:
-            resolved_config = self._variable_resolver.resolve_config(node.config, resolution_context)
+            resolved_config = self._resolveNodeConfig(
+                node,
+                resolution_context,
+                preserveKeys=("expression",) if node.type == "builtin:condition" else (),
+            )
 
             # 遗留② — Mock 短路：节点级 mock_output 优先，config.mock_output 兜底
             # （is not None 判定——0/""/False/{} 均为合法 mock 值；命中即不调真实 executor）
@@ -1120,13 +1169,16 @@ class WorkflowExecutor:
             resolution_context.node_results[loop_id] = {"output": final_output}
             return
 
-        resolved_config = self._variable_resolver.resolve_config(node.config, resolution_context)
+        resolved_config = self._resolveNodeConfig(
+            node, resolution_context, preserveKeys=("break_condition",)
+        )
         try:
             max_iterations = int(resolved_config.get("max_iterations", 10))
         except (TypeError, ValueError):
             max_iterations = 10
         max_iterations = max(1, min(max_iterations, 1000))
-        break_condition = resolved_config.get("break_condition", "") or ""
+        raw_config = node.config if isinstance(node.config, dict) else {}
+        break_condition = raw_config.get("break_condition", "") or ""
 
         # 批次4：items_from 数组迭代（分镜 shots[] 逐镜扇出的引擎级挂载点）。
         # 变量引用（如 ${storyboard.output.shots}）经上方 resolve_config 解析为

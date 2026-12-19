@@ -61,3 +61,24 @@ NeurFlow 不是简单的工作流引擎，而是"Agent 的 IDE"。开发者能�
 
 - [工作流调试指南](../03-user-guide/工作流调试指南.md)
 - [触发器配置指南](../03-user-guide/触发器配置指南.md)
+
+## 可复用参数化流程模式（子流模板）
+
+流程模式复用沿用现有模型，不新建表/引擎：
+
+- **模式（TBox 语义的运行期对应物）**：一份已发布 workflow，`start` 节点用
+  `inputs_schema`（或 `fields`）声明参数契约，`end` 节点用 `output_mapping`
+  声明命名输出；内部可含条件、循环、并行/合并等控制流。
+- **业务实例（ABox）**：调用方 workflow 里的 `builtin:subflow` 节点，用
+  `workflow_id` 引用模式、`input_mapping` 绑定场景参数；可选 `output_mapping`
+  以 `$outputs.<路径>` 提取命名输出；可选整数 `version` 固定工作流快照版本
+  （不填则跟随最新已发布定义，改模式一处生效）。
+- **输入契约**：`validation.startInputFields` 是 `fields` / `inputs_schema`
+  的唯一解析源；`validation.validateWorkflowInputs` 在 executor 入口、execute API、
+  `workflow_as_tool` 与 `builtin:subflow` 统一校验必填缺失与基础类型错。
+- **表达式契约**：`builtin:condition.expression` 与 `builtin:loop.break_condition`
+  为受限 DSL（非字符串模板），支持 `$input.x`、`$node.<id>.output.x`、`$var.x`
+  点路径并保持值类型；引擎不再对这两个键做通用变量插值。
+- **模板与可见性**：`/templates` 只返回请求者可见（owner/public/项目成员）的模板；
+  `builtin:subflow` 的默认加载器只认 PUBLISHED 工作流，删除引用守卫识别
+  `builtin:subflow` 与历史短名 `subflow`。

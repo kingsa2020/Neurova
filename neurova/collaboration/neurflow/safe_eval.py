@@ -9,10 +9,11 @@
     and_expr := not_expr ("and" not_expr)*
     not_expr := "not" not_expr | comparison
     比较式   := 操作数 ((== | != | >= | <= | > | < | in | not in) 操作数)?
-    操作数   := 字面量 | $变量 | 标识符 | 函数(操作数) | ( 表达式 )
+    操作数   := 字面量 | $变量(.路径)* | 标识符 | 函数(操作数) | ( 表达式 )
     函数     := len | str | int | float | bool   （白名单）
 
 变量查找顺序：context 字典（含 $iteration/$current/$node/$var/$input 等注入值）。
+`$input.kind` / `$node.n1.output.score` 这类点路径由本求值器直接解析，值保持原类型；
 任何解析/求值错误返回 False（与既有 exec_condition 的失败语义一致）。
 """
 
@@ -21,11 +22,13 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Optional
 
+from .variable_resolver import traversePath
+
 # ── 词法 ─────────────────────────────────────────────────────────
 
 _TOKEN_RE = re.compile(
     r"""\s*(?:
-        (?P<var>\$[A-Za-z_]\w*)
+        (?P<var>\$[A-Za-z_]\w*(?:\.[A-Za-z0-9_]+)*)
       | (?P<number>\d+\.\d+|\d+)
       | (?P<op>==|!=|>=|<=|>|<)
       | (?P<paren>[()])
@@ -167,11 +170,19 @@ class _Parser:
             return -self.parse_operand()
         return self.parse_primary()
 
+    def _resolveVariable(self, token: str) -> Any:
+        """解析 $name 或 $name.a.b 点路径；中间缺失/类型不匹配返回 None。"""
+        head, _, rest = token.partition(".")
+        value = self.context.get(head)
+        return value if not rest else traversePath(value, rest)
+
     def parse_primary(self) -> Any:
         tok = self.next()
         if tok in _CONSTANTS:
             return _CONSTANTS[tok]
-        if tok.startswith("$") or (tok.isidentifier() and tok not in ("and", "or", "not", "in")):
+        if tok.startswith("$"):
+            return self._resolveVariable(tok)
+        if tok.isidentifier() and tok not in ("and", "or", "not", "in"):
             # 函数调用（白名单）
             if self.peek() == "(" and tok in _FUNCS:
                 self.next()
@@ -181,7 +192,7 @@ class _Parser:
                     args.append(self.parse_or())
                 self.expect(")")
                 return _FUNCS[tok](*args)
-            # 变量查找（$name 或裸标识符），未定义视为 None
+            # 裸标识符（含布尔常量以外的语境），未定义视为 None
             return self.context.get(tok)
         if tok.startswith(("'", '"')):
             return tok[1:-1]

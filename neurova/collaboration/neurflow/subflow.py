@@ -5,7 +5,9 @@
 builtin.py 的 exec_subflow 薄壳负责存储/引擎对接；本模块零存储依赖。
 """
 
-from typing import Any, Dict, Set
+from typing import Any, Dict, Optional, Set
+
+from .variable_resolver import traversePath
 
 
 class SubflowDepthExceeded(Exception):
@@ -71,3 +73,42 @@ def check_subflow_cycle(workflow_id: str, ancestor_chain: Set[str]) -> None:
         raise SubflowCycleDetected(
             "subflow cycle detected: workflow appears in its own ancestor chain"
         )
+
+
+def resolveOutputMapping(
+    mapping: Dict[str, Any], outputs: Dict[str, Any]
+) -> Dict[str, Any]:
+    """解析 subflow 节点显式输出映射：``$outputs.<path>`` 取值，其余原样透传。
+
+    目标工作流 end 节点的 output_mapping 产出位于子执行实例的 ``outputs``
+    （如 ``$outputs.result.decision``）；显式映射让父流程只依赖命名输出契约，
+    不暴露子流程内部节点 id。
+    """
+    resolved: Dict[str, Any] = {}
+    payload = outputs if isinstance(outputs, dict) else {}
+    for key, raw in (mapping or {}).items():
+        if isinstance(raw, str) and (raw == "$outputs" or raw.startswith("$outputs.")):
+            path = raw[len("$outputs"):].lstrip(".")
+            if not path:
+                resolved[str(key)] = payload
+                continue
+            resolved[str(key)] = traversePath(payload, path)
+        else:
+            resolved[str(key)] = raw
+    return resolved
+
+
+def subflowVersionOf(config: Dict[str, Any]) -> Optional[int]:
+    """解析可选 version 固定（工作流快照版本号）；未声明返回 None。"""
+    raw = (config or {}).get("version")
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return None
+    if isinstance(raw, bool):
+        raise ValueError("subflow version 必须是正整数")
+    try:
+        version = int(raw)
+    except (TypeError, ValueError):
+        raise ValueError("subflow version 必须是正整数: %r" % (raw,))
+    if version < 1:
+        raise ValueError("subflow version 必须 >= 1: %r" % (raw,))
+    return version

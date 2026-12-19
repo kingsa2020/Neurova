@@ -616,6 +616,54 @@ class NeurflowStorage:
 
             return self._row_to_workflow(row)
 
+    def getWorkflowAtVersion(
+        self,
+        workflowId: str,
+        version: int,
+        requester_id: Optional[str] = None,
+        is_admin: bool = False,
+        project_ids: Optional[set] = None,
+    ) -> Optional[WorkflowDefinition]:
+        """读取指定快照版本（只读，不切换当前定义）；可见性口径同 get_workflow。"""
+        try:
+            versionInt = int(version)
+        except (TypeError, ValueError):
+            return None
+        if versionInt < 1:
+            return None
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM workflows WHERE id = ?", (workflowId,)
+            ).fetchone()
+            if row is None:
+                return None
+            if requester_id is not None:
+                owner = row["user_id"] or "default"
+                inProject = (
+                    row["project_id"] if "project_id" in row.keys() else None
+                ) in (project_ids or set())
+                if requester_id != owner and not is_admin and not row["public"] and not inProject:
+                    return None
+            snap = self._conn.execute(
+                "SELECT snapshot_json FROM workflow_versions"
+                " WHERE workflow_id = ? AND version = ?",
+                (workflowId, versionInt),
+            ).fetchone()
+            if snap is None:
+                return None
+            name, description, nodes_json, edges_json, variables_json = json.loads(
+                snap["snapshot_json"]
+            )
+            data = dict(row)
+            data.update({
+                "name": name,
+                "description": description,
+                "nodes_json": nodes_json,
+                "edges_json": edges_json,
+                "variables_json": variables_json,
+            })
+            return self._row_to_workflow(data)
+
     # ==================== 工作流版本快照（P2-4.4） ====================
 
     _VERSION_CAPACITY = 20
@@ -950,8 +998,8 @@ class NeurflowStorage:
         """B1 删除守卫：反查哪些工作流经 subflow 节点引用 workflow_id。
 
         返回引用方的 workflow id 列表（排除自身）。subflow 节点契约：
-        node.type == "subflow" 且 config.workflow_id == workflow_id
-        （见 neurova/collaboration/neurflow/subflow.py）。
+        node.type == "builtin:subflow"（兼容历史短名 "subflow"）且
+        config.workflow_id == workflow_id（见 neurova/collaboration/neurflow/subflow.py）。
         """
         refs: List[str] = []
         with self._lock:
@@ -964,12 +1012,29 @@ class NeurflowStorage:
             try:
                 for node in json.loads(row["nodes_json"] or "[]"):
                     cfg = node.get("config") or {}
-                    if node.get("type") == "subflow" and cfg.get("workflow_id") == workflow_id:
+                    if node.get("type") in ("builtin:subflow", "subflow") and cfg.get("workflow_id") == workflow_id:
                         refs.append(row["id"])
                         break
             except Exception:  # noqa: BLE001 - 单行损坏不影响反查
                 continue
         return refs
+
+    @staticmethod
+    def _readScopeClause(
+        requester_id: Optional[str],
+        is_admin: bool,
+        project_ids: Optional[set],
+    ):
+        """工作流/模板统一读可见性片段（owner / public / 项目成员；None=系统全量）。"""
+        if requester_id is None or is_admin:
+            return "", []
+        vis = ["user_id = ?", "public = 1"]
+        vis_params: list = [requester_id]
+        if project_ids:
+            ph = ", ".join("?" for _ in project_ids)
+            vis.append(f"project_id IN ({ph})")
+            vis_params.extend(sorted(project_ids))
+        return f" AND ({' OR '.join(vis)})", vis_params
 
     def list_workflows(
         self,
@@ -1006,16 +1071,11 @@ class NeurflowStorage:
         with self._lock:
             query = "SELECT * FROM workflows WHERE 1=1"
             params = []
-
-            if requester_id is not None and not is_admin:
-                vis = ["user_id = ?", "public = 1"]
-                vis_params = [requester_id]
-                if project_ids:
-                    ph = ", ".join("?" for _ in project_ids)
-                    vis.append(f"project_id IN ({ph})")
-                    vis_params.extend(sorted(project_ids))
-                query += f" AND ({' OR '.join(vis)})"
-                params.extend(vis_params)
+            scope, scopeParams = self._readScopeClause(
+                requester_id, is_admin, project_ids
+            )
+            query += scope
+            params.extend(scopeParams)
 
             if view == "personal":
                 query += " AND project_id IS NULL AND agent_id IS NULL"
@@ -1053,15 +1113,24 @@ class NeurflowStorage:
             return [self._row_to_workflow(row) for row in rows]
 
     def list_templates(
-        self, category: Optional[str] = None, limit: int = 100, offset: int = 0
+        self,
+        category: Optional[str] = None,
+        limit: int = 100,
+        offset: int = 0,
+        requester_id: Optional[str] = None,
+        is_admin: bool = False,
+        project_ids: Optional[set] = None,
     ) -> List[WorkflowDefinition]:
         """
-        列出工作流模板
+        列出工作流模板（可见性口径与 list_workflows 同源：owner / public / 项目成员）
 
         Args:
             category: 按分类过滤
             limit: 返回数量限制
             offset: 偏移量
+            requester_id: 请求者；None=系统内部路径（返回全量）
+            is_admin: admin 全量可见
+            project_ids: 请求者参与项目集合
 
         Returns:
             模板列表
@@ -1069,6 +1138,11 @@ class NeurflowStorage:
         with self._lock:
             query = "SELECT * FROM workflows WHERE template = 1"
             params = []
+            scope, scopeParams = self._readScopeClause(
+                requester_id, is_admin, project_ids
+            )
+            query += scope
+            params.extend(scopeParams)
 
             if category:
                 query += " AND category = ?"
@@ -1097,17 +1171,9 @@ class NeurflowStorage:
         """
         with self._lock:
             search_pattern = likePattern(query)
-            scope = ""
-            params: list = []
-            if requester_id is not None and not is_admin:
-                vis = ["user_id = ?", "public = 1"]
-                vis_params = [requester_id]
-                if project_ids:
-                    ph = ", ".join("?" for _ in project_ids)
-                    vis.append(f"project_id IN ({ph})")
-                    vis_params.extend(sorted(project_ids))
-                scope = f" AND ({' OR '.join(vis)})"
-                params.extend(vis_params)
+            scope, params = self._readScopeClause(
+                requester_id, is_admin, project_ids
+            )
             where = likePredicate(("name", "description", "tags_json"))
             cursor = self._conn.execute(
                 f"""

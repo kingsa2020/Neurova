@@ -13,6 +13,24 @@ from neurova.core.lazy_singleton import lazySingleton
 logger = get_logger(__name__)
 
 
+def traversePath(data: Any, path: str) -> Any:
+    """沿点路径遍历 dict / list；缺失或类型不匹配返回 None。"""
+    current = data
+    for part in str(path or "").split("."):
+        if isinstance(current, dict):
+            if part not in current:
+                return None
+            current = current[part]
+        elif isinstance(current, (list, tuple)):
+            try:
+                current = current[int(part)]
+            except (ValueError, IndexError):
+                return None
+        else:
+            return None
+    return current
+
+
 @dataclass
 class ResolutionContext:
     """变量解析上下文
@@ -377,24 +395,8 @@ class VariableResolver:
         return context.crystallizer.retrieve(path)
 
     def _traverse_dict(self, data: Dict[str, Any], path: str) -> Any:
-        """沿路径遍历字典"""
-        parts = path.split(".")
-        current = data
-
-        for part in parts:
-            if isinstance(current, dict):
-                if part not in current:
-                    return None
-                current = current[part]
-            elif isinstance(current, (list, tuple)):
-                try:
-                    current = current[int(part)]
-                except (ValueError, IndexError):
-                    return None
-            else:
-                return None
-
-        return current
+        """沿路径遍历字典（实现单源 traversePath）。"""
+        return traversePath(data, path)
 
 
 # 单例
