@@ -25,13 +25,6 @@ data class ServerProfile(
     enum class EntryMode { DIRECT, RELAY }
 }
 
-/** 登录令牌对（access 60 分钟 / refresh 7 天，JWT HS256，见设计方案 §2.3） */
-@Serializable
-data class TokenPair(
-    val accessToken: String,
-    val refreshToken: String,
-)
-
 /** 当前用户（/auth/me 返回；role 决定管理员域入口渲染） */
 @Serializable
 data class CurrentUser(
@@ -100,20 +93,4 @@ data class PairedDevice(
     @SerialName("device_type") val deviceType: String = "",
     @SerialName("is_online") val isOnline: Boolean = false,
     val state: String? = null,
-)
-
-/** 配对三端点响应（POST /mobile/pairing/resolve | confirm | refresh，§5.3/§8.2） */
-@Serializable
-data class PairingResolved(
-    @SerialName("ws_url") val wsUrl: String,
-    @SerialName("pairing_id") val pairingId: String,
-    @SerialName("expires_in") val expiresIn: Int,
-    val status: String = "",
-)
-
-@Serializable
-data class PairingRefreshed(
-    @SerialName("connect_ticket") val connectTicket: String,
-    @SerialName("pairing_id") val pairingId: String,
-    @SerialName("expires_in") val expiresIn: Int,
 )
