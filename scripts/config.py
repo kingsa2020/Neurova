@@ -27,7 +27,11 @@ BACKEND_PORT = int(os.environ.get("NEUROVA_PORT") or 9527)
 FRONTEND_PORT = int(os.environ.get("NEUROVA_FRONTEND_PORT") or 8100)
 
 # 健康检查配置
-HEALTH_CHECK_TIMEOUT = 90  # 秒（需 > sentence_transformers 模型加载超时 30s + 其他启动时间）
+# 2026-12-19 根因：90s 短于一次实测冷启动（约 119s）。启动器先判超时退出、
+# 留下仍在初始化的孤儿后端；用户重跑启动器后两个后端竞态 bind 端口，后到者
+# 以退出码 3 结束又触发清场误杀先到者——之后模型页「添加模型」等请求全部
+# 打不到后端，界面只剩「操作失败」。超时窗口必须覆盖冷启动并留足余量。
+HEALTH_CHECK_TIMEOUT = 240  # 秒（冷启动实测 ~119s + 余量）
 HEALTH_CHECK_INTERVAL = 1  # 秒（启动慢根修 2026-09-16：轮询是一次毫秒级 HTTP，
                            # 旧值 2s 在 /health 就绪后平均多等约 1s，收紧无副作用）
 

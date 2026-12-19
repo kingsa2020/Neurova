@@ -55,7 +55,8 @@ vi.mock('ant-design-vue', () => ({
 }))
 
 import ModelPage from '../ModelPage.vue'
-import { listProviders, updateProvider } from '@/api/modules/providers'
+import { message } from 'ant-design-vue'
+import { listProviders, createProvider, updateProvider } from '@/api/modules/providers'
 import { listModels } from '@/api/modules/models'
 
 const messages = {
@@ -166,5 +167,28 @@ describe('ModelPage — addNewModel 单次入列（P1-24）', () => {
     const ids = items.map((el) => el.querySelector('.nr-mm-item-id')?.textContent?.trim())
     expect(new Set(ids).size).toBe(ids.length)
     expect(ids).toContain('brand-new-model')
+  })
+
+  it('懒建服务商失败时透出后端真实原因，不再吞成通用"失败"', async () => {
+    // 2026-12-19 根因：ensureProvider 把 createProvider 的异常吞掉后改抛无
+    // response 的包装 Error，extractApiDetail 取不到 detail，界面只剩「操作失败」。
+    vi.mocked(updateProvider).mockRejectedValueOnce({ response: { status: 404 } } as never)
+    vi.mocked(createProvider).mockRejectedValueOnce({
+      response: {
+        status: 400,
+        data: { detail: 'base_url 不允许: 目标地址被禁止（192.168.2.2 位于 192.168.0.0/16）' },
+      },
+    } as never)
+
+    const wrapper = mountPage()
+    await flushPromises()
+
+    await addModelViaUi('should-not-land')
+
+    expect(createProvider).toHaveBeenCalled()
+    expect(message.error).toHaveBeenCalledWith(
+      'base_url 不允许: 目标地址被禁止（192.168.2.2 位于 192.168.0.0/16）',
+    )
+    expect(message.error).not.toHaveBeenCalledWith('失败')
   })
 })

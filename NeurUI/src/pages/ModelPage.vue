@@ -1104,20 +1104,27 @@ async function ensureProvider(p: { id: string; name: string; base_url: string; p
     if (err?.response?.status === 404) {
       // Provider not found — try to create it
       let created: any = null
+      let createErr: unknown = null
       try {
         created = await apiCreateProvider({
           name: p.name,
           provider_type: p.protocol || 'openai',
           base_url: p.base_url || undefined,
         })
-      } catch (createErr: any) {
-        console.warn('[ensureProvider] createProvider failed:', createErr?.response?.status, createErr?.message)
+      } catch (errFromCreate: any) {
+        createErr = errFromCreate
+        console.warn('[ensureProvider] createProvider failed:', errFromCreate?.response?.status, errFromCreate?.message)
       }
       if (created?.provider_id) {
         // Backend created with a different ID — update caller reference
         if (created.provider_id !== p.id) {
           p.id = created.provider_id
         }
+      } else if (createErr) {
+        // 创建失败的真实原因（如 400 base_url 不允许 / 网络错误）必须在调用方
+        // 可见：改抛无 response 的包装 Error 会让 extractApiDetail 取不到 detail，
+        // 界面只剩兜底「操作失败」，用户与运维都无从判断。
+        throw createErr
       } else {
         // Both PUT and POST failed — provider cannot be resolved
         const wrapped = new Error(`Provider "${p.name}" not found and could not be created`)

@@ -105,6 +105,34 @@ def kill_process(pid: int) -> bool:
         return False
 
 
+def terminate_process_tree(pid: int) -> bool:
+    """终止指定进程及其子进程树（启动器回收自己拉起的后端用）。
+
+    Windows 下 `.venv` 的 python 是重定向壳：只杀壳进程会留下真正监听端口的
+    uvicorn 子进程，因此这里连子进程一起收；Unix 走进程组信号语义由调用方
+    terminate/kill 处理，本函数仅保留兼容签名。
+    """
+    try:
+        if sys.platform == "win32":
+            result = subprocess.run(
+                ['taskkill', '/PID', str(pid), '/T', '/F'],
+                capture_output=True,
+                timeout=5,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+            return result.returncode == 0
+        os.kill(pid, signal.SIGTERM)
+        time.sleep(0.5)
+        try:
+            os.kill(pid, 0)
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        return True
+    except Exception:
+        return False
+
+
 def kill_port(port: int) -> bool:
     """
     释放指定端口

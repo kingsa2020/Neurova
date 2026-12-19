@@ -69,7 +69,10 @@ from scripts.config import (
     get_venv_python, get_backend_script, is_venv_available,
     is_frontend_available, frontendInstallArgv,
 )
-from scripts.port_utils import check_port, kill_port, wait_for_port, get_processes_by_port, wait_for_port_free
+from scripts.port_utils import (
+    check_port, kill_port, wait_for_port, get_processes_by_port, wait_for_port_free,
+    terminate_process_tree,
+)
 from scripts.health_check import (
     health_check, wait_for_server, check_all_services, print_services_status,
 )
@@ -78,6 +81,60 @@ from scripts.health_check import (
 # ═══════════════════════════════════════════════════════════════
 # 服务启动
 # ═══════════════════════════════════════════════════════════════
+
+def _terminateProcessTree(proc) -> None:
+    """终止本次启动器拉起的子进程整棵树。
+
+    Windows 下 `.venv` 的 python 是重定向壳：只 terminate 壳进程会留下真正的
+    uvicorn 子进程继续占端口，所以交给 port_utils 的树回收入口连子进程一起收。
+    """
+    if proc.poll() is not None:
+        return
+    pid = getattr(proc, "pid", None)
+    if sys.platform == "win32" and isinstance(pid, int):
+        terminate_process_tree(pid)
+        return
+    proc.terminate()
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+
+
+def _stopSpawnedProcesses(processes) -> None:
+    """启动失败时只回收本次拉起的子进程（含日志句柄），不碰其它监听者。
+
+    旧实现在等待失败后直接 return 1，子进程留在后台成为孤儿；下一次启动又会
+    在端口上撞出第二个后端。清理只作用于自己 spawn 的进程，避免误杀已有实例。
+    """
+    for _name, proc, log_fh in processes:
+        try:
+            if proc.poll() is None:
+                _terminateProcessTree(proc)
+        except Exception:
+            pass
+        finally:
+            if log_fh:
+                try:
+                    log_fh.close()
+                except Exception:
+                    pass
+
+
+def _backendExitServedExternally(name: str, proc, port: int) -> bool:
+    """自己拉起的 Backend 异常退出、但端口上已有健康后端在服务 → 视为可沿用。
+
+    典型场景：旧后端仍在初始化时用户重跑启动器，第二个后端完整装配后 bind 失败
+    以退出码 3 结束；此时端口上是先到的健康实例，清场 kill_port 会把它一起杀掉。
+    判据只认「非零退出 + /health 可达」，正常退出/前端进程一律不采用。
+    """
+    if "Backend" not in name:
+        return False
+    code = proc.poll()
+    if code in (None, 0):
+        return False
+    return bool(health_check(port=port))
+
 
 def _get_backend_python() -> list:
     """获取后端 Python 命令——只允许项目 .venv（AGENTS.md §0）。
@@ -554,6 +611,7 @@ def restart_services(
                 else:
                     print(f"  {c('✗', Colors.RED)} 后端启动超时")
                 print(f"  请检查日志: logs/server.log")
+                _stopSpawnedProcesses([("Backend", backend_proc, log_fh), *processes])
                 return 1
             processes.append(("Backend", backend_proc, log_fh))
         print(f"\n  {c('✓', Colors.GREEN)} 服务已启动")
@@ -617,6 +675,7 @@ def restart_services(
                 print(f"  请检查日志: logs/server.log")
             else:
                 print(f"  {c('✗', Colors.RED)} 后端启动超时，请检查日志: logs/server.log")
+            _stopSpawnedProcesses([("Backend", proc, log_fh)])
             return 1
         print(f"  {c('✓', Colors.GREEN)} 后端已就绪\n")
 
@@ -960,6 +1019,7 @@ def main():
                 processes.append(("Backend", proc, log_fh))
                 if not wait_for_server(port=args.backend_port):
                     print(f"\n  {c('✗', Colors.RED)} 后端启动失败")
+                    _stopSpawnedProcesses(processes)
                     return 1
 
         # 仅前端
@@ -981,6 +1041,7 @@ def main():
                 processes.append(("Backend", proc, log_fh))
                 if not wait_for_server(port=args.backend_port):
                     print(f"\n  {c('✗', Colors.RED)} 后端启动失败")
+                    _stopSpawnedProcesses(processes)
                     return 1
             else:
                 print(f"  {c('✓', Colors.GREEN)} 后端已在运行 (端口 {args.backend_port})")
@@ -1012,6 +1073,7 @@ def main():
             # 等待后端就绪
             if not wait_for_server(port=args.backend_port):
                 print(f"\n  {c('✗', Colors.RED)} 后端启动失败")
+                _stopSpawnedProcesses(processes)
                 return 1
 
             _open_chat_browser(args.frontend_port)
@@ -1043,6 +1105,7 @@ def main():
             # 等待后端就绪
             if not wait_for_server(port=args.backend_port):
                 print(f"\n  {c('✗', Colors.RED)} 后端启动失败")
+                _stopSpawnedProcesses(processes)
                 return 1
 
             if fe_started:
@@ -1071,10 +1134,26 @@ def main():
 
         # 等待进程结束
         while True:
-            for name, proc, log_fh in processes:
-                if proc.poll() is not None:
-                    print(f"\n  {c('!', Colors.YELLOW)} {name} 已停止 (退出码: {proc.returncode})")
-                    raise KeyboardInterrupt
+            for entry in list(processes):
+                name, proc, log_fh = entry
+                if proc.poll() is None:
+                    continue
+                if _backendExitServedExternally(name, proc, args.backend_port):
+                    # 端口上已有健康后端（例如另一个仍在初始化的实例先 bind 成功）；
+                    # 退出的是后到的重复子进程——沿用现有实例，绝不能进清场杀端口。
+                    print(
+                        f"\n  {c('!', Colors.YELLOW)} {name} 子进程退出 (退出码: {proc.returncode})，"
+                        f"但端口 {args.backend_port} 已有健康后端在服务，沿用现有实例"
+                    )
+                    processes.remove(entry)
+                    if log_fh:
+                        try:
+                            log_fh.close()
+                        except Exception:
+                            pass
+                    continue
+                print(f"\n  {c('!', Colors.YELLOW)} {name} 已停止 (退出码: {proc.returncode})")
+                raise KeyboardInterrupt
             time.sleep(1)
 
     except KeyboardInterrupt:
