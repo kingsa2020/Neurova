@@ -838,7 +838,7 @@ class UnifiedVectorStore:
                     results = []
                     for idx in order:
                         score = float(sims[idx])
-                        if score < 0:
+                        if score <= 0:
                             continue
                         mem = self.memory_metadata[int(idx)].copy()
                         mem["score"] = score
@@ -868,7 +868,7 @@ class UnifiedVectorStore:
         # 返回结果
         results = []
         for idx, score in scores[:limit]:
-            if score < 0:
+            if score <= 0:
                 continue
             mem = self.memory_metadata[idx].copy()
             mem["score"] = score

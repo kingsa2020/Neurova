@@ -244,7 +244,8 @@ class MemoryRecallMixin:
             store.index_memories(memory_dicts, incremental=True)
             hits = store.search(query, limit=limit * 2)
             vector_hits = [
-                (rank, h.get("id")) for rank, h in enumerate(hits) if h.get("id")
+                (rank, h.get("id")) for rank, h in enumerate(hits)
+                if h.get("id") and float(h.get("score", 0.0) or 0.0) > 0
             ]
         except Exception as e:
             logger.warning("向量召回失败，降级关键词路径: %s", e)
