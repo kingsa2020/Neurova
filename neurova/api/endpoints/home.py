@@ -179,17 +179,23 @@ def _parse_day(created_at: Any) -> Optional[str]:
         return None
 
 
-def _aggregate_daily(days: int, user_id: str = "") -> Dict[str, list]:
+def _aggregate_daily(
+    days: int,
+    user_id: str = "",
+    sessions: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, list]:
     """会话按天聚合（确定性）。
 
     返回与 days 等长的每日活跃 agent 数 / 会话数 / 消息数。
 
     `user_id` 透传给 `list_sessions`——趋势图同样是用户各自的面板，
-    不带过滤就是跨租户聚合。
+    不带过滤就是跨租户聚合。调用方已持有同作用域会话摘要时可经 `sessions`
+    传入，避免同一请求二次全量扫描（B7）。
     """
-    from neurova.session_repository import get_session_repository
+    if sessions is None:
+        from neurova.session_repository import get_session_repository
 
-    sessions = get_session_repository().list_sessions(user_id=user_id)
+        sessions = get_session_repository().list_sessions(user_id=user_id)
 
     first = datetime.now() - timedelta(days=days - 1)
     labels = [(first + timedelta(days=i)).strftime("%Y-%m-%d") for i in range(days)]

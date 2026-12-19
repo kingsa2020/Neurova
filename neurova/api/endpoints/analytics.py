@@ -16,6 +16,7 @@ from __future__ import annotations
 """
 
 from collections.abc import Mapping
+import time
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -26,6 +27,11 @@ from neurova.core.logger import get_logger
 logger = get_logger(__name__)
 
 router = APIRouter()
+
+# B7：analytics 会话摘要短 TTL 缓存（挂仓库实例，按 global/user 作用域隔离）
+_monotonic = time.monotonic
+_ANALYTICS_SESSIONS_CACHE_TTL_SECONDS = 60.0
+_ANALYTICS_SESSIONS_CACHE_MAX = 16
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Prometheus 聚合辅助（模块级纯函数，测试可 monkeypatch）
@@ -200,20 +206,64 @@ def _scopeUserId(current_user: Any) -> str:
     return str(identity.get("user_id") or "").strip()
 
 
-def _sessions(current_user: Any = None) -> List[Dict[str, Any]]:
-    """按调用者作用域读取会话摘要（admin 全量；非 admin 仅本人；异常时空列表）。"""
+def _cachedSessions(repo: Any, scopeKey: str, loader: Any) -> List[Dict[str, Any]]:
+    """会话摘要按 (仓库实例, 作用域) 短 TTL 缓存（B7）。
+
+    挂在 SessionRepository 实例上：60s 内同作用域重复轮询直接复用上一份摘要，
+    不同作用域（admin global / 各 user）互不共享；摘要对象返回浅拷贝列表，
+    避免调用方改写污染缓存。不可挂载属性的替身仓库退化为直读。
+    """
+    now = _monotonic()
+    cache = None
+    existing = getattr(repo, "_analyticsSessionsCache", None)
+    if isinstance(existing, dict):
+        cache = existing
+    else:
+        try:
+            candidate: Dict[str, Any] = {}
+            setattr(repo, "_analyticsSessionsCache", candidate)
+            cache = candidate
+        except Exception:  # noqa: BLE001 — 不可挂载的替身仓库直接退化
+            cache = None
+    if cache is not None:
+        hit = cache.get(scopeKey)
+        if hit is not None and now - float(hit[0]) < _ANALYTICS_SESSIONS_CACHE_TTL_SECONDS:
+            return list(hit[1])
+    rows = loader() or []
+    if cache is not None:
+        if len(cache) >= _ANALYTICS_SESSIONS_CACHE_MAX and scopeKey not in cache:
+            expired = [
+                k for k, v in cache.items()
+                if now - float(v[0]) >= _ANALYTICS_SESSIONS_CACHE_TTL_SECONDS
+            ]
+            for k in expired:
+                cache.pop(k, None)
+            if len(cache) >= _ANALYTICS_SESSIONS_CACHE_MAX:
+                oldest = min(cache, key=lambda k: float(cache[k][0]))
+                cache.pop(oldest, None)
+        cache[scopeKey] = (now, list(rows))
+    return list(rows)
+
+
+def _sessions_or_none(current_user: Any = None) -> Optional[List[Dict[str, Any]]]:
+    """按调用者作用域读取会话摘要；数据源异常返回 None（与合法空列表区分）。"""
     try:
         from neurova.session_repository import get_session_repository
 
         repo = get_session_repository()
         if _isAdmin(current_user):
-            return repo.list_sessions()
+            return _cachedSessions(repo, "global", lambda: repo.list_sessions())
         uid = _scopeUserId(current_user)
         if not uid:
             return []
-        return repo.list_sessions(user_id=uid)
+        return _cachedSessions(repo, f"user:{uid}", lambda: repo.list_sessions(user_id=uid))
     except Exception:
-        return []
+        return None
+
+
+def _sessions(current_user: Any = None) -> List[Dict[str, Any]]:
+    """按调用者作用域读取会话摘要（admin 全量；非 admin 仅本人；异常时空列表）。"""
+    return _sessions_or_none(current_user) or []
 
 
 def _token_snapshot(current_user: Any = None) -> Dict[str, Any]:
@@ -315,7 +365,8 @@ async def get_usage_stats(
 
         scopeUserId = _scopeUserId(current_user)
         canReadScope = _isAdmin(current_user) or bool(scopeUserId)
-        sessions = _sessions(current_user)
+        sessionsOrNone = _sessions_or_none(current_user)
+        sessions = sessionsOrNone or []
         token = _token_snapshot(current_user)
 
         # 按天聚合（会话+消息；复用 home 的确定性实现，user_id 同源透传）
@@ -323,7 +374,9 @@ async def get_usage_stats(
         try:
             if not canReadScope:
                 raise RuntimeError("anonymous analytics scope")
-            agg = home._aggregate_daily(days=7, user_id=scopeUserId)
+            # sessionsOrNone=None（数据源异常）时不透传空列表，让聚合仍走真实
+            # 数据源并如实降级为空趋势（B7; 与 test_source_failure_degrades_to_empty 咬合）
+            agg = home._aggregate_daily(days=7, user_id=scopeUserId, sessions=sessionsOrNone)
             daily_trend = [
                 {"date": d, "requests": c, "tokens": 0}
                 for d, c in zip(agg["labels"], agg["conv_data"])
