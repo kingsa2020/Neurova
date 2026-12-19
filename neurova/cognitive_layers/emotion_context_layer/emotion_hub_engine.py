@@ -23,42 +23,14 @@ from typing import Any, Dict, List, Optional, Tuple
 logger = get_logger(__name__)
 
 
-class BasicEmotion(str, Enum):
-    """基本情感（原始情感）- 5种"""
-
-    JOY = "joy"  # 喜悦
-    SADNESS = "sadness"  # 悲伤
-    ANGER = "anger"  # 愤怒
-    FEAR = "fear"  # 恐惧
-    SURPRISE = "surprise"  # 惊讶
-
-
-class ComplexEmotion(str, Enum):
-    """复合情感（派生情感）- 4种"""
-
-    DISGUST = "disgust"  # 厌恶
-    CONTEMPT = "contempt"  # 蔑视
-    ANTICIPATION = "anticipation"  # 期待
-    TRUST = "trust"  # 信任
-
-
-class AdvancedEmotion(str, Enum):
-    """高级情感（社会性与道德性情感）- 4种"""
-
-    GUILT = "guilt"  # 内疚
-    SHAME = "shame"  # 羞耻
-    PRIDE = "pride"  # 自豪
-    EMBARRASSMENT = "embarrassment"  # 尴尬
-
-
-class SpecialEmotion(str, Enum):
-    """特殊情感 - 4种"""
-
-    NOSTALGIA = "nostalgia"  # 怀旧
-    AWE = "awe"  # 敬畏
-    COMPASSION = "compassion"  # 同情
-    ENNUI = "ennui"  # 厌倦
-
+from neurova.cognitive_layers.emotion_taxonomy import (
+    AdvancedEmotion,
+    BasicEmotion,
+    ComplexEmotion,
+    HUB_EMOTION_LABELS,
+    SpecialEmotion,
+    emotionKeywordsFor,
+)
 
 # 所有情感类型的并集
 AllEmotion = BasicEmotion | ComplexEmotion | AdvancedEmotion | SpecialEmotion
@@ -105,83 +77,8 @@ class EmotionHubEngine:
     线程安全，每个Agent拥有独立实例。
     """
 
-    # 情感关键词映射表
-    _EMOTION_KEYWORDS: Dict[str, List[str]] = {
-        "joy": [
-            "开心",
-            "快乐",
-            "高兴",
-            "喜悦",
-            "幸福",
-            "愉快",
-            "兴奋",
-            "欣喜",
-            "欢乐",
-            "满足",
-            "happy",
-            "joy",
-            "glad",
-            "excited",
-            "pleased",
-        ],
-        "sadness": [
-            "悲伤",
-            "难过",
-            "伤心",
-            "忧郁",
-            "沮丧",
-            "失落",
-            "痛苦",
-            "哀伤",
-            "sad",
-            "sorrow",
-            "grief",
-            "depressed",
-            "melancholy",
-        ],
-        "anger": [
-            "愤怒",
-            "生气",
-            "恼火",
-            "暴怒",
-            "气愤",
-            "恼怒",
-            "愤慨",
-            "angry",
-            "furious",
-            "rage",
-            "irritated",
-            "annoyed",
-        ],
-        "fear": [
-            "恐惧",
-            "害怕",
-            "担心",
-            "焦虑",
-            "紧张",
-            "不安",
-            "惊恐",
-            "畏惧",
-            "afraid",
-            "fear",
-            "anxious",
-            "worried",
-            "scared",
-        ],
-        "surprise": ["惊讶", "吃惊", "意外", "震惊", "惊奇", "诧异", "surprised", "astonished", "amazed", "shocked"],
-        "disgust": ["厌恶", "恶心", "反感", "讨厌", "嫌弃", "disgusted", "repulsed", "revolted", "nauseated"],
-        "contempt": ["蔑视", "鄙视", "轻蔑", "看不起", "不屑", "contempt", "disdain", "scorn", "despise"],
-        "anticipation": ["期待", "盼望", "期望", "憧憬", "向往", "anticipation", "expectation", "looking forward"],
-        "trust": ["信任", "信赖", "相信", "依赖", "trust", "rely", "believe", "confidence"],
-        "guilt": ["内疚", "愧疚", "自责", "悔恨", "guilt", "remorse", "regret", "contrite"],
-        "shame": ["羞耻", "羞愧", "丢脸", "惭愧", "shame", "embarrassed", "humiliated", "ashamed"],
-        "pride": ["自豪", "骄傲", "得意", "光荣", "proud", "pride", "triumphant", "victorious"],
-        "embarrassment": ["尴尬", "窘迫", "难为情", "不好意思", "embarrassed", "awkward", "self-conscious"],
-        "nostalgia": ["怀旧", "思念", "怀念", "nostalgia", "reminisce", "miss", "longing"],
-        "awe": ["敬畏", "崇敬", "惊叹", "awe", "reverence", "wonder", "admiration"],
-        "compassion": ["同情", "怜悯", "慈悲", "心疼", "compassion", "sympathy", "empathy", "pity"],
-        "ennui": ["厌倦", "无聊", "烦闷", "倦怠", "ennui", "boredom", "tedium", "weariness"],
-    }
+    # 情感关键词映射表（来自 emotion_taxonomy 单一事实源，仅取中枢 17 标签子集）
+    _EMOTION_KEYWORDS: Dict[str, List[str]] = emotionKeywordsFor(HUB_EMOTION_LABELS)
 
     # 情感强度修饰词
     _INTENSITY_MODIFIERS: Dict[str, float] = {

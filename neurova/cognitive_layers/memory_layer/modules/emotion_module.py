@@ -282,11 +282,16 @@ class EmotionModule:
                 res = self._semantic_classifier.analyze(text)
                 if res is not None:
                     primary, intensity = res
+                    from neurova.cognitive_layers.emotion_taxonomy import (
+                        normalizePersistedEmotion,
+                    )
+
+                    canonical = normalizePersistedEmotion(primary)
                     return EmotionState(
-                        primary_emotion=EmotionType(primary),
+                        primary_emotion=EmotionType(canonical),
                         intensity=round(float(intensity), 4),
-                        valence=self._VALENCE_MAP.get(primary, 0.0),
-                        arousal=self._AROUSAL_MAP.get(primary, 0.3),
+                        valence=self._VALENCE_MAP.get(canonical, 0.0),
+                        arousal=self._AROUSAL_MAP.get(canonical, 0.3),
                     )
             except Exception as e:
                 logger.warning("语义情感分类失败，降级规则引擎: %s", e)
@@ -296,15 +301,18 @@ class EmotionModule:
     _VALENCE_MAP = EMOTION_VALENCE
     _AROUSAL_MAP = {
         "joy": 0.6, "sadness": 0.3, "anger": 0.8, "fear": 0.7,
-        "surprise": 0.9, "disgust": 0.8, "neutral": 0.2,
+        "surprise": 0.9, "disgust": 0.8, "trust": 0.4, "anticipation": 0.5,
+        "neutral": 0.2,
     }
 
     def _analyze_text_emotion_rules(self, text: str) -> EmotionState:
-        """规则兜底：多字词词表 + 否定守卫 + ASCII 词边界
+        """规则兜底：核心 6 类词表（单一事实源）+ 否定守卫 + ASCII 词边界
 
         刻意排除单字"好/棒/烦/怕"：关键词命中按整词（\b）扫描，
         "你好"/"检查网页搜索功能"/"麻烦你了"不再产生 joy/anger 误标。
         """
+        from neurova.cognitive_layers.emotion_taxonomy import emotionKeywordsFor
+
         text_lower = text.lower()
 
         # 否定守卫：消极短语直接判负，防 "不好/不开心/不高兴" 被 joy 词表击中
@@ -316,25 +324,14 @@ class EmotionModule:
                 arousal=self._AROUSAL_MAP["sadness"],
             )
 
-        # 多字词为主；ASCII 词走整词匹配
-        _WORD_TABLES = {
-            "joy": (["开心", "高兴", "快乐", "喜悦", "兴奋", "太好了", "真好", "很好",
-                     "优秀", "喜欢", "棒极了", "欢乐", "愉快", "幸福", "幸运", "期待"],
-                    ["happy", "joy", "excited", "great", "glad", "cheerful", "love"]),
-            "sadness": (["难过", "伤心", "悲伤", "沮丧", "忧郁", "失落", "痛苦", "遗憾", "失望", "想哭"],
-                        ["sad", "sorry", "disappointed", "depressed", "unhappy", "sorrow"]),
-            "anger": (["生气", "愤怒", "恼怒", "气愤", "暴怒", "讨厌", "可恶", "火大", "发脾气", "气死"],
-                      ["angry", "hate", "mad", "furious", "annoyed"]),
-            "fear": (["害怕", "恐惧", "担心", "焦虑", "紧张", "惊慌", "吓人", "可怕", "不安"],
-                     ["afraid", "fear", "worry", "anxious", "panic", "scared"]),
-            "surprise": (["惊讶", "震惊", "吃惊", "意外", "没想到", "惊呆了", "惊喜"],
-                         ["surprise", "unexpected", "amazed", "shock", "wow"]),
-            "disgust": (["恶心", "反感", "厌恶", "嫌弃", "呕吐"],
-                        ["disgust", "repulse", "yuck", "gross"]),
-        }
-
+        # 核心规则词表来自 emotion_taxonomy（不再手抄第三份）；中文子串 + ASCII 整词
+        coreLabels = ("joy", "sadness", "anger", "fear", "surprise", "disgust")
+        coreKeywords = emotionKeywordsFor(coreLabels)
         scores = {}
-        for emotion, (cn_words, en_words) in _WORD_TABLES.items():
+        for emotion in coreLabels:
+            keywords = coreKeywords.get(emotion, [])
+            cn_words = [w for w in keywords if not w.isascii()]
+            en_words = [w for w in keywords if w.isascii()]
             score = sum(1 for w in cn_words if w in text_lower)
             score += sum(1 for w in en_words if re.search(r"\b" + re.escape(w) + r"\b", text_lower))
             scores[emotion] = score

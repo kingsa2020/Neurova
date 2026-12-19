@@ -12,90 +12,16 @@ from typing import Any, Dict, List, Optional
 
 logger = get_logger(__name__)
 
-# 四层17种情感分类体系
-_EMOTION_HIERARCHY = {
-    # 第一层：基础情感（Primary Emotions）
-    "joy": {"layer": 1, "category": "positive", "intensity_range": (0.1, 1.0)},
-    "sadness": {"layer": 1, "category": "negative", "intensity_range": (0.1, 1.0)},
-    "anger": {"layer": 1, "category": "negative", "intensity_range": (0.1, 1.0)},
-    "fear": {"layer": 1, "category": "negative", "intensity_range": (0.1, 1.0)},
-    "surprise": {"layer": 1, "category": "neutral", "intensity_range": (0.1, 1.0)},
-    "disgust": {"layer": 1, "category": "negative", "intensity_range": (0.1, 1.0)},
-    # 第二层：次级情感（Secondary Emotions）
-    "trust": {"layer": 2, "category": "positive", "intensity_range": (0.2, 0.8)},
-    "anticipation": {"layer": 2, "category": "positive", "intensity_range": (0.2, 0.8)},
-    "confusion": {"layer": 2, "category": "negative", "intensity_range": (0.2, 0.8)},
-    "frustration": {"layer": 2, "category": "negative", "intensity_range": (0.2, 0.8)},
-    # 第三层：复合情感（Complex Emotions）
-    "love": {"layer": 3, "category": "positive", "intensity_range": (0.3, 1.0)},
-    "gratitude": {"layer": 3, "category": "positive", "intensity_range": (0.3, 0.9)},
-    "nostalgia": {"layer": 3, "category": "mixed", "intensity_range": (0.3, 0.8)},
-    "anxiety": {"layer": 3, "category": "negative", "intensity_range": (0.3, 0.9)},
-    # 第四层：元情感（Meta-Emotions）
-    "pride": {"layer": 4, "category": "positive", "intensity_range": (0.4, 1.0)},
-    "shame": {"layer": 4, "category": "negative", "intensity_range": (0.4, 1.0)},
-    "empathy": {"layer": 4, "category": "positive", "intensity_range": (0.4, 0.9)},
-}
+from neurova.cognitive_layers.emotion_taxonomy import (
+    MEMORY_ANALYZER_LABELS,
+    emotionHierarchyFor,
+    emotionKeywordsFor,
+)
 
-# 情感关键词映射
-_EMOTION_KEYWORDS = {
-    "joy": [
-        "happy",
-        "joyful",
-        "excited",
-        "pleased",
-        "delighted",
-        "cheerful",
-        "glad",
-        "elated",
-        "开心",
-        "快乐",
-        "高兴",
-        "喜悦",
-        "兴奋",
-    ],
-    "sadness": [
-        "sad",
-        "unhappy",
-        "depressed",
-        "melancholy",
-        "gloomy",
-        "sorrowful",
-        "悲伤",
-        "难过",
-        "伤心",
-        "沮丧",
-        "忧郁",
-    ],
-    "anger": ["angry", "furious", "rage", "irritated", "annoyed", "mad", "愤怒", "生气", "恼怒", "暴怒", "气愤"],
-    "fear": [
-        "afraid",
-        "fearful",
-        "scared",
-        "terrified",
-        "anxious",
-        "worried",
-        "nervous",
-        "恐惧",
-        "害怕",
-        "担心",
-        "焦虑",
-        "紧张",
-    ],
-    "surprise": ["surprised", "astonished", "amazed", "shocked", "stunned", "惊讶", "震惊", "吃惊", "意外"],
-    "disgust": ["disgusted", "repulsed", "revolted", "sickened", "厌恶", "恶心", "反感", "嫌弃"],
-    "trust": ["trust", "believe", "confide", "rely", "depend", "信任", "相信", "信赖", "依赖"],
-    "anticipation": ["anticipate", "expect", "look forward", "await", "期待", "盼望", "期望", "等待"],
-    "confusion": ["confused", "puzzled", "perplexed", "bewildered", "lost", "困惑", "迷惑", "迷茫", "不解"],
-    "frustration": ["frustrated", "disappointed", "discouraged", "let down", "挫折", "失望", "沮丧", "挫败"],
-    "love": ["love", "adore", "cherish", "affection", "fond", "爱", "热爱", "喜爱", "钟爱", "喜欢"],
-    "gratitude": ["grateful", "thankful", "appreciate", "obliged", "感激", "感谢", "感恩", "谢意"],
-    "nostalgia": ["nostalgic", "reminiscent", "sentimental", "怀旧", "怀念", "思念", "回忆"],
-    "anxiety": ["anxious", "worried", "uneasy", "apprehensive", "焦虑", "不安", "担忧", "忧虑"],
-    "pride": ["proud", "accomplished", "satisfied", "triumphant", "自豪", "骄傲", "得意", "满足"],
-    "shame": ["ashamed", "embarrassed", "humiliated", "mortified", "羞耻", "尴尬", "羞愧", "惭愧"],
-    "empathy": ["empathize", "understand", "compassion", "sympathize", "共情", "理解", "同情", "体谅"],
-}
+# 四层17种情感分类体系与词表统一来自 emotion_taxonomy 单一事实源；
+# 本分析器只消费自己的 17 标签子集。
+_EMOTION_HIERARCHY = emotionHierarchyFor(MEMORY_ANALYZER_LABELS)
+_EMOTION_KEYWORDS = emotionKeywordsFor(MEMORY_ANALYZER_LABELS)
 
 
 class MemoryEmotionAnalyzer:
@@ -248,9 +174,15 @@ class MemoryEmotionAnalyzer:
             if score > 0.3:
                 tags.append(emotion)
 
-        # 计算总体分数
-        positive_emotions = ["joy", "trust", "anticipation", "love", "gratitude", "pride", "empathy"]
-        negative_emotions = ["sadness", "anger", "fear", "disgust", "confusion", "frustration", "anxiety", "shame"]
+        # 计算总体分数（正负口径取层次表 category 单一事实源）
+        positive_emotions = [
+            emotion for emotion, meta in _EMOTION_HIERARCHY.items()
+            if meta.get("category") == "positive"
+        ]
+        negative_emotions = [
+            emotion for emotion, meta in _EMOTION_HIERARCHY.items()
+            if meta.get("category") == "negative"
+        ]
 
         positive_score = sum(emotion_scores.get(e, 0) for e in positive_emotions)
         negative_score = sum(emotion_scores.get(e, 0) for e in negative_emotions)

@@ -40,26 +40,10 @@ class EmotionAnalyzer:
         "special": [e.value for e in SpecialEmotion],
     }
 
-    # 情感标签映射
-    _EMOTION_TAGS = {
-        "joy": ["积极", "快乐", "愉悦"],
-        "sadness": ["消极", "悲伤", "低落"],
-        "anger": ["消极", "愤怒", "激动"],
-        "fear": ["消极", "恐惧", "紧张"],
-        "surprise": ["中性", "惊讶", "意外"],
-        "disgust": ["消极", "厌恶", "反感"],
-        "contempt": ["消极", "蔑视", "不屑"],
-        "anticipation": ["积极", "期待", "盼望"],
-        "trust": ["积极", "信任", "信赖"],
-        "guilt": ["消极", "内疚", "自责"],
-        "shame": ["消极", "羞耻", "羞愧"],
-        "pride": ["积极", "自豪", "骄傲"],
-        "embarrassment": ["消极", "尴尬", "窘迫"],
-        "nostalgia": ["中性", "怀旧", "思念"],
-        "awe": ["中性", "敬畏", "崇敬"],
-        "compassion": ["积极", "同情", "怜悯"],
-        "ennui": ["消极", "厌倦", "无聊"],
-    }
+    # 情感标签映射（来自 emotion_taxonomy 单一事实源）
+    from neurova.cognitive_layers.emotion_taxonomy import EMOTION_TAGS as _TAXONOMY_TAGS
+
+    _EMOTION_TAGS = {k: list(v) for k, v in _TAXONOMY_TAGS.items()}
 
     def __init__(self, agent_id: str = "default"):
         """初始化情感分析引擎
@@ -130,8 +114,12 @@ class EmotionAnalyzer:
 
         with self._lock:
             try:
-                # 使用情感中枢引擎分析
-                emotion_scores = self._hub_engine.analyze_text(text)
+                # 使用情感中枢引擎分析，并聚合到 9 类持久化口径（提示注入与标注/
+                # 时间线共用同一 enumerator，不再把细粒度标签直接外泄）
+                from neurova.cognitive_layers.emotion_taxonomy import aggregatePersistedScores
+
+                rawScores = self._hub_engine.analyze_text(text)
+                emotion_scores = aggregatePersistedScores(rawScores)
 
                 # 可选：更新情感状态
                 if update_state and emotion_scores:
