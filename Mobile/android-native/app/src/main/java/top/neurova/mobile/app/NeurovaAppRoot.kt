@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.activity.compose.BackHandler
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -78,6 +79,7 @@ private enum class Gate { BOOTSTRAP, LOGIN, PAIRING, MAIN }
 fun NeurovaAppRoot() {
     val runtime = LocalAppRuntime.current
     var gate by remember { mutableStateOf(Gate.BOOTSTRAP) }
+    var showLoginServers by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         runtime.auth.restore()
@@ -98,13 +100,19 @@ fun NeurovaAppRoot() {
 
     when (gate) {
         Gate.BOOTSTRAP -> BootstrapSplash()
-        Gate.LOGIN -> LoginScreen(
-            onLoginSuccess = {
-                gate = if (runtime.pairing.paired) Gate.MAIN else Gate.PAIRING
-            },
-            onOpenPairing = { gate = Gate.PAIRING },
-            onOpenServers = { /* 档案管理页在 P8 接线（F10 服务器与配对） */ },
-        )
+        Gate.LOGIN -> if (showLoginServers) {
+            BackHandler { showLoginServers = false }
+            ServerManageScreen(onBack = { showLoginServers = false })
+        } else {
+            LoginScreen(
+                onLoginSuccess = {
+                    showLoginServers = false
+                    gate = if (runtime.pairing.paired) Gate.MAIN else Gate.PAIRING
+                },
+                onOpenPairing = { gate = Gate.PAIRING },
+                onOpenServers = { showLoginServers = true },
+            )
+        }
         Gate.PAIRING -> PairingScreen(
             onPaired = { gate = Gate.MAIN },
             autoRef = deepLinkRef,
