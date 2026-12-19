@@ -93,14 +93,8 @@ class QClawAdapter(ChannelAdapter):
         # 获取 QClaw 服务
         self.qclaw_service = get_qclaw_service()
 
-        # 验证凭证
-        verify_result = self.qclaw_service.verify_credentials(self.app_id, self.app_secret)
-
-        if not verify_result["valid"]:
-            logger.error("QClaw 认证失败: %s", verify_result['error'])
-            return False
-
-        # 获取 access_token
+        # NEW-E-3：取 access_token 本身即完成凭证校验（网关仅在凭证有效时签发）；
+        # 不再先 verify_credentials 再 get_access_token 串行两次认证请求。
         access_token = self.qclaw_service.get_access_token(self.app_id, self.app_secret)
 
         if not access_token:

@@ -11,6 +11,7 @@ QClaw 服务类
 import hashlib
 import hmac
 import logging
+import threading
 from neurova.core.logger import get_logger
 from neurova.core.lazy_singleton import lazySingleton
 from datetime import datetime, timedelta
@@ -55,6 +56,9 @@ class QClawService:
         """
         self.api_base = api_base or QCLAW_API_BASE
         self.token_cache = {}  # 缓存 accessToken，按 appId 索引
+        # NEW-E-3：token_cache 的读写与首取合并共用同一把锁；并发首取同一
+        # app_id 时只发一次网关请求，后续等待者复用刚写入的缓存。
+        self._tokenLock = threading.RLock()
         # 审计 §3.5-7：不传 encryption_key 时模型内部自动解析默认密钥
         # （NEUROVA_QCLAW_ENCRYPTION_KEY > 数据根 .qclaw_secret_key），
         # app_secret 落库走 Fernet 加密，Base64 只是 cryptography 缺失时的降级。
@@ -120,51 +124,52 @@ class QClawService:
         Returns:
             accessToken 字符串，失败返回None
         """
-        # 检查缓存
-        if not force_refresh and app_id in self.token_cache:
-            cached = self.token_cache[app_id]
-            if datetime.now() < cached["expires_at"]:
-                logger.debug("使用缓存的 accessToken (app_id: %s****)", app_id[:4])
-                return cached["token"]
+        with self._tokenLock:
+            # 检查缓存（锁内复查：并发首取时后到线程直接复用首个线程的结果）
+            if not force_refresh and app_id in self.token_cache:
+                cached = self.token_cache[app_id]
+                if datetime.now() < cached["expires_at"]:
+                    logger.debug("使用缓存的 accessToken (app_id: %s****)", app_id[:4])
+                    return cached["token"]
 
-        if not REQUESTS_AVAILABLE:
-            logger.warning("无法获取 QClaw accessToken: requests 未安装")
-            return None
-
-        try:
-            # 调用 QClaw 网关获取 accessToken（根据实际API调整）
-            response = requests.post(
-                f"{self.api_base}{QCLAW_TOKEN_ENDPOINT}",
-                headers={"Content-Type": "application/json"},
-                json={"app_id": app_id, "app_secret": app_secret, "grant_type": "client_credentials"},
-                timeout=10,
-            )
-
-            if response.status_code == 200:
-                data = response.json()
-                # 根据实际返回格式解析
-                if data.get("common", {}).get("code") == 0:
-                    token = data.get("data", {}).get("access_token")
-                    expires_in = data.get("data", {}).get("expires_in", 7200)  # 默认2小时
-
-                    # 缓存 token
-                    self.token_cache[app_id] = {
-                        "token": token,
-                        "expires_at": datetime.now() + timedelta(seconds=expires_in),
-                    }
-
-                    logger.info("获取 accessToken 成功 (app_id: %s****)", app_id[:4])
-                    return token
-                else:
-                    logger.error("获取 accessToken 失败: %s", data.get('common', {}).get('message', 'unknown'))
-                    return None
-            else:
-                logger.error("获取 accessToken HTTP 错误: %s", response.status_code)
+            if not REQUESTS_AVAILABLE:
+                logger.warning("无法获取 QClaw accessToken: requests 未安装")
                 return None
 
-        except Exception as e:
-            logger.error("获取 accessToken 异常: %s", e)
-            return None
+            try:
+                # 调用 QClaw 网关获取 accessToken（根据实际API调整）
+                response = requests.post(
+                    f"{self.api_base}{QCLAW_TOKEN_ENDPOINT}",
+                    headers={"Content-Type": "application/json"},
+                    json={"app_id": app_id, "app_secret": app_secret, "grant_type": "client_credentials"},
+                    timeout=10,
+                )
+
+                if response.status_code == 200:
+                    data = response.json()
+                    # 根据实际返回格式解析
+                    if data.get("common", {}).get("code") == 0:
+                        token = data.get("data", {}).get("access_token")
+                        expires_in = data.get("data", {}).get("expires_in", 7200)  # 默认2小时
+
+                        # 缓存 token
+                        self.token_cache[app_id] = {
+                            "token": token,
+                            "expires_at": datetime.now() + timedelta(seconds=expires_in),
+                        }
+
+                        logger.info("获取 accessToken 成功 (app_id: %s****)", app_id[:4])
+                        return token
+                    else:
+                        logger.error("获取 accessToken 失败: %s", data.get('common', {}).get('message', 'unknown'))
+                        return None
+                else:
+                    logger.error("获取 accessToken HTTP 错误: %s", response.status_code)
+                    return None
+
+            except Exception as e:
+                logger.error("获取 accessToken 异常: %s", e)
+                return None
 
     def send_message(
         self, app_id: str, app_secret: str, chat_id: str, content: str, content_type: str = "text"
