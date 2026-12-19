@@ -1,5 +1,8 @@
 package top.neurova.mobile.core.capability
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import top.neurova.mobile.feature.servers.PreferencesStore
 
 /**
@@ -11,6 +14,14 @@ import top.neurova.mobile.feature.servers.PreferencesStore
  * - 敏感应用附加名单：在 SensitiveAppGuard 默认名单之上追加。
  */
 class DeviceAuthStore(private val preferences: PreferencesStore) {
+
+    /** 授权配置版本：任意写操作推进，供设备桥服务实时同步通知环等派生状态。 */
+    private val _revision = MutableStateFlow(0L)
+    val revision: StateFlow<Long> = _revision.asStateFlow()
+
+    private fun notifyChanged() {
+        _revision.value = _revision.value + 1
+    }
 
     fun enabledCapabilities(): Set<String> =
         split(preferences.readString(KEY_ENABLED))
@@ -25,12 +36,14 @@ class DeviceAuthStore(private val preferences: PreferencesStore) {
             current.remove(action)
         }
         preferences.writeString(KEY_ENABLED, join(current))
+        notifyChanged()
     }
 
     fun notificationWhitelist(): Set<String> = split(preferences.readString(KEY_WHITELIST))
 
     fun setNotificationWhitelist(packages: Set<String>) {
         preferences.writeString(KEY_WHITELIST, join(packages))
+        notifyChanged()
     }
 
     fun sensitiveExtras(): Set<String> = split(preferences.readString(KEY_SENSITIVE))
@@ -39,6 +52,7 @@ class DeviceAuthStore(private val preferences: PreferencesStore) {
         val current = sensitiveExtras().toMutableSet()
         current.add(packageName)
         preferences.writeString(KEY_SENSITIVE, join(current))
+        notifyChanged()
     }
 
     private fun join(values: Set<String>): String = values.filter { it.isNotBlank() }.sorted().joinToString(",")

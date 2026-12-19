@@ -3,6 +3,8 @@ package top.neurova.mobile.feature.devicebridge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,6 +16,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.Icon
@@ -59,9 +63,27 @@ fun DeviceBridgeScreen(onBack: () -> Unit) {
     val health = remember(refreshTick) { DeviceHealthChecks.all(context) }
     val enabled = remember(refreshTick) { runtime.deviceAuth.enabledCapabilities() }
     val whitelist = remember(refreshTick) { runtime.deviceAuth.notificationWhitelist() }
+    val sensitiveExtras = remember(refreshTick) { runtime.deviceAuth.sensitiveExtras() }
+    val captureAuthorized = remember(refreshTick) { runtime.screenCapture.isAuthorized() }
+    var editingWhitelist by remember { mutableStateOf(false) }
+    var editingSensitive by remember { mutableStateOf(false) }
+    var editorText by remember { mutableStateOf("") }
+    var captureDenied by remember { mutableStateOf(false) }
     var taskId by remember { mutableStateOf("") }
     var pendingTaskId by remember { mutableStateOf("") }
     var taskExpiresAt by remember { mutableStateOf(0L) }
+    val captureLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val data = result.data
+        if (result.resultCode == android.app.Activity.RESULT_OK && data != null) {
+            runtime.screenCapture.start(result.resultCode, data)
+            captureDenied = false
+        } else {
+            captureDenied = true
+        }
+        refreshTick += 1
+    }
 
     LaunchedEffect(runtime.ws) {
         runtime.ws.events.collect { event ->
@@ -181,8 +203,93 @@ fun DeviceBridgeScreen(onBack: () -> Unit) {
             title = if (whitelist.isEmpty()) "全量采集" else "仅 ${whitelist.size} 个应用",
             subtitle = if (whitelist.isEmpty()) "可在授权后按应用收窄" else whitelist.joinToString("、"),
         )
+        TextButton(onClick = {
+            editorText = whitelist.joinToString(",")
+            editingWhitelist = true
+        }, modifier = Modifier.padding(horizontal = 16.dp)) { Text("编辑白名单") }
+
+        SectionTitle("敏感应用附加名单")
+        InfoRow(
+            title = if (sensitiveExtras.isEmpty()) "未附加" else "${sensitiveExtras.size} 个应用",
+            subtitle = if (sensitiveExtras.isEmpty()) "默认敏感名单之外可在读屏时自动隐身"
+            else sensitiveExtras.joinToString("、"),
+        )
+        TextButton(onClick = {
+            editorText = ""
+            editingSensitive = true
+        }, modifier = Modifier.padding(horizontal = 16.dp)) { Text("添加敏感应用") }
+
+        SectionTitle("截屏兜底（MediaProjection）")
+        InfoRow(
+            title = when {
+                captureAuthorized -> "已授权"
+                captureDenied -> "未授权（已取消）"
+                else -> "未授权"
+            },
+            subtitle = if (captureAuthorized) "读屏树不可用时回退全屏截图；授权长期有效"
+            else "读屏树不可用时需系统弹窗授权一次全屏截图",
+        )
+        TextButton(onClick = {
+            runtime.screenCapture.requestPermission(captureLauncher)
+        }, modifier = Modifier.padding(horizontal = 16.dp)) {
+            Text(if (captureAuthorized) "重新授权截屏" else "授权截屏")
+        }
 
         Spacer(modifier = Modifier.padding(bottom = 24.dp))
+    }
+
+    if (editingWhitelist) {
+        AlertDialog(
+            onDismissRequest = { editingWhitelist = false },
+            title = { Text("通知白名单", fontSize = 16.sp) },
+            text = {
+                OutlinedTextField(
+                    value = editorText,
+                    onValueChange = { editorText = it },
+                    label = { Text("应用包名（逗号分隔；留空 = 全量采集）") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val packages = editorText.split(",", "\n")
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                        .toSet()
+                    runtime.deviceAuth.setNotificationWhitelist(packages)
+                    editingWhitelist = false
+                    refreshTick += 1
+                }) { Text("保存") }
+            },
+            dismissButton = { TextButton(onClick = { editingWhitelist = false }) { Text("取消") } },
+        )
+    }
+
+    if (editingSensitive) {
+        AlertDialog(
+            onDismissRequest = { editingSensitive = false },
+            title = { Text("添加敏感应用", fontSize = 16.sp) },
+            text = {
+                OutlinedTextField(
+                    value = editorText,
+                    onValueChange = { editorText = it },
+                    label = { Text("应用包名（如 com.example.bank）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val packageName = editorText.trim()
+                    if (packageName.isNotEmpty()) {
+                        runtime.deviceAuth.addSensitivePackage(packageName)
+                    }
+                    editingSensitive = false
+                    refreshTick += 1
+                }) { Text("添加") }
+            },
+            dismissButton = { TextButton(onClick = { editingSensitive = false }) { Text("取消") } },
+        )
     }
 }
 

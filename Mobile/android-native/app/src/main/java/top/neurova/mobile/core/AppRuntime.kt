@@ -84,6 +84,12 @@ class AppRuntime(context: Context) {
     val deviceAuth = top.neurova.mobile.core.capability.DeviceAuthStore(preferences)
 
     /**
+     * A-05：MediaProjection 截屏兜底采集器（进程级共享）——授权入口在授权页
+     * （Activity Result launcher），实际执行在 DeviceBridgeService，二者必须同一实例。
+     */
+    val screenCapture = top.neurova.mobile.core.capability.MediaProjectionScreenCapture(context.applicationContext)
+
+    /**
      * 设备桥能力快照上报（device:hello）的唯一出口：连接建立（AUTHED）与
      * 授权变更（授权页开关）两个时机都从这里出——hello 目录与服务端登记的
      * 能力子集保持单一事实源，不因开关时机滞后到下次重连。

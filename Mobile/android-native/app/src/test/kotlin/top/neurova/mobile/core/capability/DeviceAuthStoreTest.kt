@@ -59,4 +59,18 @@ class DeviceAuthStoreTest {
         s.addSensitivePackage("com.custom.bank")
         assertTrue(SensitiveAppGuard.isHidden("com.custom.bank", s.sensitiveExtras()))
     }
+
+    @Test
+    fun store_revisionAdvancesOnWrites() {
+        val s = store()
+        val start = s.revision.value
+        s.setEnabled("notification_read", true)
+        assertTrue("能力开关变更必须推进 revision", s.revision.value > start)
+        val afterEnable = s.revision.value
+        s.setNotificationWhitelist(setOf("com.allowed.app"))
+        assertTrue("白名单变更必须推进 revision", s.revision.value > afterEnable)
+        val afterWhitelist = s.revision.value
+        s.addSensitivePackage("com.custom.bank")
+        assertTrue("敏感名单变更必须推进 revision", s.revision.value > afterWhitelist)
+    }
 }

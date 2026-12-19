@@ -92,7 +92,9 @@ class ExecutorAccessibilityService : AccessibilityService() {
 
     /** 读屏投影；应用隐身时返回 hidden 投影（无元素无文本） */
     fun snapshot(): ScreenProjection {
-        if (SensitiveAppGuard.isHidden(currentWindowPackage)) {
+        val sensitiveExtras = top.neurova.mobile.core.AppRuntime.instanceOrNull()
+            ?.deviceAuth?.sensitiveExtras().orEmpty()
+        if (SensitiveAppGuard.isHidden(currentWindowPackage, sensitiveExtras)) {
             return ScreenProjection(nodes = emptyList(), truncated = false,
                 hidden = true, hiddenReason = "sensitive_app")
         }

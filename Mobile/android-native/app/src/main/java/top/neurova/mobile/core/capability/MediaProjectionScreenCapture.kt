@@ -43,6 +43,9 @@ class MediaProjectionScreenCapture(private val context: Context) :
         launcher.launch(manager.createScreenCaptureIntent())
     }
 
+    /** 当前是否已取得 MediaProjection 授权（界面展示用；不代表已有新帧）。 */
+    fun isAuthorized(): Boolean = synchronized(this) { projection != null }
+
     /** onActivityResult 授予后调用；之后 capture() 可用 */
     fun start(resultCode: Int, data: android.content.Intent) {
         val manager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE)

@@ -18,6 +18,7 @@ import top.neurova.mobile.R
 import top.neurova.mobile.core.AppRuntime
 import top.neurova.mobile.core.capability.AppStateTracker
 import top.neurova.mobile.core.capability.AndroidDeviceExecutors
+import top.neurova.mobile.core.capability.DeviceBridgeCapabilitySync
 import top.neurova.mobile.core.capability.DeviceCapabilities
 import top.neurova.mobile.core.capability.DeviceCommandDispatcher
 import top.neurova.mobile.core.capability.MediaProjectionScreenCapture
@@ -72,7 +73,7 @@ class DeviceBridgeService : Service() {
     private fun startBridge(runtime: AppRuntime) {
         if (jobs.isNotEmpty()) return
         val channel = runtime.ws
-        val capture = MediaProjectionScreenCapture(this)
+        val capture = runtime.screenCapture
         screenCapture = capture
         val dispatcher = DeviceCommandDispatcher(
             executors = AndroidDeviceExecutors.all(this, capture),
@@ -92,16 +93,19 @@ class DeviceBridgeService : Service() {
             onTaskActive = { taskId -> ScreenExecutors.onTaskActive(taskId, this) },
             onTaskEnded = { taskId -> ScreenExecutors.onTaskEnded(taskId) },
         )
-        // A5：通知白名单随授权仓同步（空 = 全量采集）
-        // MOB-A：能力开关同步（默认关）：上行采集与下行命令共用同一能力闸
-        NotificationRingHolder.ring.whitelist = runtime.deviceAuth.notificationWhitelist()
-        NotificationRingHolder.ring.notificationReadEnabled =
-            runtime.deviceAuth.isEnabled("notification_read")
+        // A5/MOB-A：通知白名单与上行能力闸随授权仓同步（空 = 全量采集；默认关）
+        DeviceBridgeCapabilitySync.apply(runtime.deviceAuth, NotificationRingHolder.ring)
 
         // 配对就绪即连（幂等入口，2026-11-23 批三根修）：pairing.restore() 在 UI 层
         // 异步完成——冷启动时服务可能先于配对恢复跑到这里，空 wsUrl/空票不得把通道
         // 钉死在 FAILED；等 paired+wsUrl 就绪再发起，重复触发由 connectIfIdle 挡住。
         jobs = listOf(
+            scope.launch {
+                // A-04：授权页切能力/改白名单后即时同步通知环，不等下次服务重启
+                runtime.deviceAuth.revision.collect {
+                    DeviceBridgeCapabilitySync.apply(runtime.deviceAuth, NotificationRingHolder.ring)
+                }
+            },
             scope.launch {
                 channel.events.collect { event ->
                     when (event) {
