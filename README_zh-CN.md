@@ -1435,8 +1435,8 @@ pytest tests/unit/ -v
 pytest tests/unit/core/ -v
 pytest tests/unit/memory/ -v
 
-# 全量套件（unit → integration → e2e）
-python tests/run_all_tests.py
+# 全量 unittest 运行器（需在项目根目录执行）
+python tests/runners/comprehensive_test_runner.py
 
 # 前端测试
 cd NeurUI && npm run test

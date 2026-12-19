@@ -493,7 +493,7 @@ request → JWT auth → role gate (admin/user) → firewall pre-check → param
 
 ```bash
 pytest tests/unit/ -v                 # unit tests
-python tests/run_all_tests.py         # full pyramid (unit → integration → e2e)
+python tests/runners/comprehensive_test_runner.py  # full unittest runner (from repo root)
 cd NeurUI && npm run test             # frontend
 pytest tests/unit/ --cov=neurova --cov-report=html
 ```

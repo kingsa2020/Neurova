@@ -40,8 +40,10 @@
 `run_*.py` 命中 `.gitignore` 的临时脚本规则（`run_*.py`），属**本地产物**、不入库；
 `comprehensive_test_runner.py` 已入库。因此 `runners/` 中部分文件仅存在于本地工作区。
 
-文档化命令的实际路径：`python tests/runners/run_all_tests.py`（本地存在时可用）。
-`run_tests3.py` / `run_integration_tests.py` 用 `cwd=os.getcwd()`，需在项目根目录执行。
+文档化命令的实际入口：标准测试用 `.venv/Scripts/python.exe -m pytest tests/unit -q`
+（CI 同款 `python -m pytest`）；入库的全量 unittest 运行器为
+`python tests/runners/comprehensive_test_runner.py`（需在项目根目录执行）。
+`run_*.py` 属本地临时脚本、不入库，文档不得引用不存在的运行器路径。
 
 ## `archive/` 台账
 
