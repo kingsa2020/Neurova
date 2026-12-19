@@ -323,10 +323,10 @@ class ContextOrchestrator(ContextToolsMixin, ContextBudgetMixin, ContextFoldMixi
 
         实例方法：委托给底层 `_build_tools_for_llm` 实现，保持 `self` 注入，
         使 agent_core / chat_pipeline / context_facade 等调用方通过实例正常访问。
-        管道顺序：聚合 → 生命周期过滤/排序 → 成员白名单收窄（M11）→ 可见性门控
-        （A2）→ Tool Search 压缩（A6）。
+        管道顺序：聚合 → 生命周期 → 成员白名单（M11）→ 电脑模式门控（A2）→ 可见性门控 → Tool Search（A6）。
         """
         tools = self._apply_tool_lifecycle(await _build_tools_for_llm(self))
         tools = self._apply_member_allowlist(tools)
+        tools = self._apply_computer_mode_gate(tools)
         tools = await self._apply_visibility_gate(tools)
         return self._apply_tool_search_compaction(tools)

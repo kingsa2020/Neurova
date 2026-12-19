@@ -37,7 +37,7 @@ from neurova.tool_layers.memory_tools import (
     MemoryToolsMixin,
 )
 from neurova.tool_layers.web_research_tools import WebResearchToolsMixin
-from neurova.tool_layers.file_data_tools import FileDataToolsMixin; from neurova.tool_layers.computer_ocr_tools import ComputerOcrToolsMixin; from neurova.tool_layers.computer_insight_tools import ComputerInsightToolsMixin; from neurova.tool_layers.computer_remote_tools import ComputerRemoteToolsMixin; from neurova.tool_layers.computer_record_tools import ComputerRecordToolsMixin
+from neurova.tool_layers.file_data_tools import FileDataToolsMixin; from neurova.tool_layers.computer_ocr_tools import ComputerOcrToolsMixin; from neurova.tool_layers.computer_insight_tools import ComputerInsightToolsMixin; from neurova.tool_layers.computer_remote_tools import ComputerRemoteToolsMixin; from neurova.tool_layers.computer_record_tools import ComputerRecordToolsMixin; from neurova.tool_layers.computer_fast_tools import ComputerFastToolsMixin
 from neurova.tool_layers.computer_tools import (
     ACTION_REFRESH_DELAY_SECONDS,
     COMPUTER_USE_TOOLS,
@@ -178,7 +178,7 @@ class ToolExecutor(
     MemoryToolsMixin,
     WebResearchToolsMixin,
     FileDataToolsMixin,
-    ComputerToolsMixin, ComputerOcrToolsMixin, ComputerInsightToolsMixin, ComputerRemoteToolsMixin, ComputerRecordToolsMixin,
+    ComputerToolsMixin, ComputerOcrToolsMixin, ComputerInsightToolsMixin, ComputerRemoteToolsMixin, ComputerRecordToolsMixin, ComputerFastToolsMixin,
     BrowserToolsMixin,
     DelegationToolsMixin,
     WorkflowToolsMixin,
@@ -386,6 +386,10 @@ class ToolExecutor(
         "device_env": "_execute_device_env",
         "device_notification_read": "_execute_device_notification_read",
     }
+
+    # A2 manifest 投影：快模入口分派（单一声明源，不手抄第二份名字）
+    from neurova.computer_use.fast_tool_manifest import fastToolDispatch as _fastToolDispatch
+    _builtin_dispatch = {**_builtin_dispatch, **_fastToolDispatch()}
 
 
     # S13 room_post 治理限频（防刷屏消耗他人 token）——滑动窗口参数，具名常量
@@ -1082,6 +1086,13 @@ class ToolExecutor(
                     f"参数非法: {e}",
                     supported=sorted(_COMPUTER_TOOL_PARAM_KEYS.get(tool_name) or ()),
                 )
+        # A2：快模执行权归 mode_resolver 单源（防绕过工具面直调；非 eligible 结构化拒绝）
+        if tool_name == "computer_fast":
+            from neurova.computer_use import mode_exposure
+            _fastRefusal = mode_exposure.fastExecutionRefusal(agent=self._agent)
+            if _fastRefusal is not None:
+                await self._emit_computer_event(tool_name, params, _fastRefusal)
+                return _fastRefusal
         # 桌面运行权限档（full/sandbox/review/auto）：computer_* 变更动作按档决定
         # 本机执行 / 进沙箱 / 先审批；只读与 full 档直接放行（现状零回归）。
         if tool_name.startswith("computer_"):

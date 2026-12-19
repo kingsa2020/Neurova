@@ -19,6 +19,7 @@ from neurova.builtin_tool_schemas import (
     BROWSER_SCHEMAS as _BROWSER_SCHEMAS,
     COMPUTER_SCHEMAS as _COMPUTER_SCHEMAS,
 )
+from neurova.computer_use.fast_tool_manifest import fastToolSchemas as _FAST_TOOL_SCHEMAS
 
 # ═══════════════════════════════════════════════════════════════
 # 内置工具参数 Schema（单一事实源）
@@ -265,6 +266,7 @@ BUILTIN_SCHEMAS: Dict[str, Dict] = {
     },
     **_COMPUTER_SCHEMAS,
     **_BROWSER_SCHEMAS,
+    **_FAST_TOOL_SCHEMAS(),
     "bilibili_search": {
         # 并行能力声明：无副作用远端读（B 站搜索走独立子进程（yt-dlp bilisearch），只取远端结果，不落本地态。）
         "capability": {"readOnly": True, "concurrentSafe": True, "writeScopes": ("none",)},

@@ -190,4 +190,29 @@ class TestComputerDomSnapshotGuidanceCase:
         )(self._snapshotDescription())
         assert passed, f"computer_dom_snapshot 描述缺深度/surface 引导：{details!r}"
 
+class TestComputerFastContractCase:
+    """A2：computer_fast 描述面契约（单锚点 anchor + followups + frame_id）。"""
 
+    def _fastDescription(self) -> str:
+        from neurova.builtin_tools import _BUILTIN_SCHEMAS
+
+        return str(_BUILTIN_SCHEMAS["computer_fast"].get("description") or "")
+
+    def test_caseRegisteredWithReviewSource(self):
+        case = _caseById("computer-fast-anchor-contract-v1")
+        assert case.subject_id == "computer_fast_description"
+        assert case.source["kind"] in ("incident", "review")
+
+    def test_bitesOldDescriptionThenGreenOnNew(self):
+        case = _caseById("computer-fast-anchor-contract-v1")
+        assertCaseRedGreen(
+            case,
+            oldAnswerFn=lambda p: "批量执行桌面动作",
+            newAnswerFn=lambda p: self._fastDescription(),
+        )
+
+    def test_realDescriptionCarriesAnchorContract(self):
+        passed, _, details = markersPresent(("anchor", "followups", "frame_id"))(
+            self._fastDescription()
+        )
+        assert passed, f"computer_fast 描述缺单锚点契约标记：{details!r}"

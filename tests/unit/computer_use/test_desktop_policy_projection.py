@@ -101,6 +101,8 @@ PINNED_DECISIONS = {
     "computer_window_control": ("proceed", "require_sandbox", "require_approval", "require_sandbox"),
     # P2-7：key/paste/drag 是全局输入注入，与 click/type 同档
     "computer_key": ("proceed", "require_sandbox", "require_approval", "require_sandbox"),
+    # A2：快模聚合入口——会改共享桌面（pointer/typing/single），与 click/type 同档
+    "computer_fast": ("proceed", "require_sandbox", "require_approval", "require_sandbox"),
     "computer_paste": ("proceed", "require_sandbox", "require_approval", "require_sandbox"),
     "computer_drag": ("proceed", "require_sandbox", "require_approval", "require_sandbox"),
 }

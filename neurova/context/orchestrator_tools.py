@@ -137,6 +137,13 @@ class ContextToolsMixin:
             logger.info("成员声明面收窄: 按派生白名单隐藏 %s 个工具", len(tools) - len(kept))
         return kept if kept else tools
 
+    def _apply_computer_mode_gate(self, tools):
+        """A2 电脑操控模式门控：薄委托 `computer_use.mode_exposure`；非 fast eligible 时
+        移除 `computer_fast`，慢模工具一项不动。"""
+        from neurova.computer_use.mode_exposure import applyComputerModeGate
+
+        return applyComputerModeGate(tools, agent=getattr(self, "_agent", None))
+
     def _apply_tool_search_compaction(self, tools):
         """A6 Tool Search（P2）：env 门控 + 规模阈值触发目录压缩。
 
@@ -173,6 +180,14 @@ class ContextToolsMixin:
             # 根因与清单单源见 neurova/context/product_capability.py：普通聊天
             # 只看到 10 个直连工具，canvas_* 藏在 20k 目录的边缘，模型遇到
             # 「设计一个工作流」时不会主动检索，产出独立 Python 而不走画布。
+            try:
+                from neurova.computer_use.mode_exposure import modeDirectTools
+
+                for name in modeDirectTools(agent=getattr(self, "_agent", None)):
+                    if name not in direct:
+                        direct.append(name)
+            except Exception as e:  # noqa: BLE001 - 快模直连扩展失败回退旧工具面
+                logger.debug("快模直连扩展跳过: %s", e)
             try:
                 from neurova.context.product_capability import (
                     detectWorkflowIntent,

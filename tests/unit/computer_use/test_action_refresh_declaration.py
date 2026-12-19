@@ -45,6 +45,7 @@ from neurova.builtin_tools import (
     _BUILTIN_SCHEMAS,
     get_registered_tool_names,
 )
+from neurova.computer_use.fast_tool_manifest import fastToolNames as _fastToolNames
 from neurova.tool_executor import (
     COMPUTER_USE_TOOLS,
     computerActionRefreshTools,
@@ -69,6 +70,9 @@ EXPECTED_MEMBERS = LEGACY_MEMBERS | {"computer_click_mark"} | {
 } | {
     # J4：launch（可能抢焦点）/窗口控制（置前/改尺寸）都改变共享桌面画面
     "computer_launch_app", "computer_window_control",
+} | {
+    # A2：快模聚合入口的嵌套步骤执行体会补拍，批末统一刷新一次（manifest 单源投影）
+    *_fastToolNames(),
 }
 
 
@@ -94,7 +98,7 @@ def _actualRefreshCallers() -> set:
 
     callers: set = set()
     toolLayers = Path(__file__).resolve().parents[3] / "neurova" / "tool_layers"
-    for rel in ("computer_tools.py", "computer_ocr_tools.py"):
+    for rel in ("computer_tools.py", "computer_ocr_tools.py", "computer_fast_tools.py"):
         tree = ast_scan.transientTree(toolLayers / rel)
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):

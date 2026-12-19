@@ -128,6 +128,8 @@ DESKTOP_SYSTEM_TOOLS = {
     "computer_wait_surface",
     "computer_wait_text",
     "computer_window_control",
+    # A2：快模聚合入口（manifest 投影进系统面）
+    "computer_fast",
 }
 
 

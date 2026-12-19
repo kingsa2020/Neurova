@@ -132,6 +132,13 @@ _CATEGORY_TOOLS: Dict[str, Set[str]] = {
     },
 }
 
+# A2 manifest 投影：快模入口属本机系统动作面（不手抄名字）
+try:
+    from neurova.computer_use.fast_tool_manifest import fastSystemPermissionTools as _fastSystemTools
+    _CATEGORY_TOOLS["system"] = set(_CATEGORY_TOOLS["system"]) | set(_fastSystemTools())
+except Exception as _fastManifestError:  # 声明面不可用按 fail-closed（不增名，不让未分类放行）
+    logger.warning("fast_tool_manifest 系统面投影失败: %s", _fastManifestError)
+
 # ── 平台只读安全工具白名单 ─────────────────────────────────────────────
 # 纯平台能力（记忆/召回/规划/工具目录/只读协作查询等）不触达六类能力面，
 # 不受技能能力声明约束。这里是**显式收口**的集合：只有列入者才可在

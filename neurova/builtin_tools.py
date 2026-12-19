@@ -248,6 +248,10 @@ _NON_REPRODUCIBLE_TOOLS = frozenset({
     "device_notification_read",
 })
 
+# A2 manifest 投影：快模入口重放会再次执行整批桌面动作，不可重现
+from neurova.computer_use.fast_tool_manifest import fastNonReproducibleTools
+_NON_REPRODUCIBLE_TOOLS = frozenset(_NON_REPRODUCIBLE_TOOLS | set(fastNonReproducibleTools()))
+
 # 成员工具面剔除集（主 agent 专属工具）——**单一事实源**（教义第 6 条）。
 # 消费方两处读同一份声明：swarm.computeSubagentToolAllowlist（白名单派生期剔除）
 # 与 ToolExecutor._execute_single_tool 成员门（执行期结构化拒绝，纵深防御）。

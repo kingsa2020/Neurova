@@ -157,6 +157,10 @@ FOREGROUND_DESKTOP_TOOLS = frozenset(
     }
 )
 
+# A2 manifest 投影：快模入口可含前台输入注入成立，随前台族统一收窄/租约
+from neurova.computer_use.fast_tool_manifest import fastForegroundTools as _fastForegroundTools
+FOREGROUND_DESKTOP_TOOLS = frozenset(FOREGROUND_DESKTOP_TOOLS | set(_fastForegroundTools()))
+
 
 def foregroundDesktopTools() -> frozenset:
     """前台输入注入族（子代理收窄面消费；常量即函数，留函数位便于日后按档投影）。"""

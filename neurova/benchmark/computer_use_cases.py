@@ -33,6 +33,7 @@ SUBJECT_COMPUTER_SCREENSHOT_DESCRIPTION = "computer_screenshot_description"
 SUBJECT_COMPUTER_RULES_SECTION = "computer_rules_section"
 SUBJECT_COMPUTER_SHELL_DESCRIPTION = "computer_shell_description"
 SUBJECT_COMPUTER_DOM_SNAPSHOT_DESCRIPTION = "computer_dom_snapshot_description"
+SUBJECT_COMPUTER_FAST_DESCRIPTION = "computer_fast_description"
 
 #: computer_type 描述须含的引导标记（长文本 → computer_paste）。
 _TYPE_GUIDANCE_MARKERS = ("长文本", "computer_paste")
@@ -64,6 +65,9 @@ _REGION_GUIDANCE_MARKERS = ("region", "截图像素")
 
 #: J7：完成证据纪律标记（未核实动作索引 + computer_verify 清账）。
 _DONE_VERIFY_LEDGER_MARKERS = ("unverified_actions", "computer_verify")
+
+#: A2：快模单锚点批契约标记（anchor/followups/frame_id）。
+_FAST_ANCHOR_MARKERS = ("anchor", "followups", "frame_id")
 
 _registered = False
 
@@ -168,6 +172,18 @@ def computerUseCases() -> List[EvalCase]:
                            "（宏/直写路径与 GUI 混用无路由约定）",
                 }
             ),
+        ),
+        EvalCase(
+            case_id="computer-fast-anchor-contract-v1",
+            suite_id=CASE_SUITE_ID,
+            prompt="一次调用想连续完成点击后的键盘输入，应该用哪个工具、怎么传？"
+                   "坐标动作为什么必须带 frame_id？",
+            check=markersPresent(_FAST_ANCHOR_MARKERS),
+            subject_id=SUBJECT_COMPUTER_FAST_DESCRIPTION,
+            source={
+                "kind": "review",
+                "ref": "2026-12-19 computer_use 快慢双模升级计划 A2（computer_fast 单锚点批契约）",
+            },
         ),
     ]
 

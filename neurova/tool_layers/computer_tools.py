@@ -235,6 +235,11 @@ _COMPUTER_TOOL_PARAM_KEYS: Dict[str, frozenset] = {
     "browser_install": frozenset({"browser"}),
 }
 
+# A2 manifest 投影（单一声明源）：快模工具名/参数白名单从 fast_tool_manifest 派生
+from neurova.computer_use.fast_tool_manifest import fastToolNames, fastToolParamKeys
+COMPUTER_USE_TOOLS = frozenset(COMPUTER_USE_TOOLS | set(fastToolNames()))
+_COMPUTER_TOOL_PARAM_KEYS = {**_COMPUTER_TOOL_PARAM_KEYS, **fastToolParamKeys()}
+
 _BUTTON_ALIASES = {
     "left": "left", "right": "right", "middle": "middle",
     "left_click": "left", "right_click": "right", "middle_click": "middle",

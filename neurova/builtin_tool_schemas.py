@@ -108,7 +108,7 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
         "interactive_desktop": True,
         # 并行能力声明：操作共享宿主桌面（五级递降链的语义点击）——桌面聚焦与快照代次是全局单例。
         "capability": {"readOnly": False, "concurrentSafe": False, "writeScopes": ("shared",)},
-        "description": "【按元素点击】通过快照元素 index 点击桌面控件（来自 computer_dom_snapshot 快照事实）。内部走语义动作→消息直投的递降链，默认不抢用户焦点、不移动真实光标。快照过期（generation 不符）会被拒绝并提示重新快照。",
+        "description": "【按元素点击】按快照 index 点击桌面控件（语义动作→消息直投递降链，默认不抢焦点/不动光标）；generation 过期会被拒绝并提示重新快照。",
         "parameters": {
             "type": "object",
             "properties": {
@@ -127,7 +127,7 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
         "interactive_desktop": True,
         # 并行能力声明：操作共享宿主桌面（UIA ValuePattern 直写控件）——目标控件与快照代次是全局单例。
         "capability": {"readOnly": False, "concurrentSafe": False, "writeScopes": ("shared",)},
-        "description": "【按元素赋值】通过快照元素 index 向桌面输入框/可编辑控件直接写入文本（UIA ValuePattern，比逐键敲入更快更可靠，且不依赖焦点位置）。参数必须来自 computer_dom_snapshot 快照。",
+        "description": "【按元素赋值】按快照 index 向桌面控件直写文本（UIA ValuePattern，更快更稳且不依赖焦点）；参数须来自 computer_dom_snapshot 快照。",
         "parameters": {
             "type": "object",
             "properties": {
@@ -160,7 +160,7 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
         "interactive_desktop": True,
         # 并行能力声明：操作共享宿主桌面，且读本实例最近一次 SOM 快照的编号表——两处都是共享态。
         "capability": {"readOnly": False, "concurrentSafe": False, "writeScopes": ("shared",)},
-        "description": "【按 SOM 编号点击】点击 computer_som_snapshot 返回的某个编号区域中心（内部经 id2xy 解算像素坐标并走 DPI/多屏换算的点击链）。编号来自最近一次 SOM 快照，过期需重新快照。",
+        "description": "【按 SOM 编号点击】点击 computer_som_snapshot 某编号区域中心（id2xy→DPI/多屏坐标链）；编号过期需重新快照。",
         "parameters": {
             "type": "object",
             "properties": {
@@ -378,7 +378,7 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
     "computer_wait_surface": {
         # 并行能力声明：观察类（只读无障碍 surface 清单，不动输入），与快照同判。
         "capability": {"readOnly": True, "concurrentSafe": True, "writeScopes": ("shared",)},
-        "description": "【等待 surface】等待目标应用打开指定 surface（菜单/popover/对话框）再做下一步：UIA 轮询（不是像素差分——后台应用的菜单打开不改变画面）。any=任意非普通窗口的 surface。匹配返回 surface 的 hwnd/kind/title；把 hwnd 传给 computer_dom_snapshot 的 surface_hwnd 即可观察其内容，click_element/set_value 带同一 surface_hwnd 操作。超时如实返回 matched=false 与当前 surface 清单，不自动重试。",
+        "description": "【等待 surface】UIA 轮询等菜单/popover/对话框出现（kind=menu/popover/dialog/any）；返回 hwnd/kind/title，可传给 computer_dom_snapshot 的 surface_hwnd 观察；超时如实 matched=false。",
         "parameters": {
             "type": "object",
             "properties": {
@@ -537,7 +537,7 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
     "computer_status": {
         # 并行能力声明：只读控制态（暂停/租约/在场/授权），不碰桌面。
         "capability": {"readOnly": True, "concurrentSafe": True, "writeScopes": ("none",)},
-        "description": "【桌面控制态】只读返回当前会话的暂停位/暂停发起者、前台租约持有者、用户在场探测（idle 秒数/是否活跃/前台授权剩余）。用于判断“现在能不能抢前台”，不改变任何状态。",
+        "description": "【桌面控制态】只读：暂停位/租约持有者/用户在场与前台授权剩余；不改变状态。",
         "parameters": {"type": "object", "properties": {}, "required": []},
     },
     "computer_action_status": {
@@ -574,17 +574,17 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
     },
     "computer_remote_open": {
         "capability": {"readOnly": True, "concurrentSafe": False, "writeScopes": ("shared",)},
-        "description": "【打开远程桌面】从已配置的桌面会话池领用一台来宾桌面并注册为 session_id，随后自动绑定为当前 CUA 会话（后续 computer_* 工具路由到来宾）。多机编排时反复 open 可拿多台，用 computer_remote_select 切换。未配置会话池时报 desktop_provider_not_configured；提供方拉起失败报 desktop_provider_unavailable。",
+        "description": "【打开远程桌面】从会话池领用来宾桌面并绑定当前 CUA 会话；多机用 computer_remote_select 切换；失败如实报 provider 错误。",
         "parameters": {"type": "object", "properties": {}, "required": []},
     },
     "computer_remote_list": {
         "capability": {"readOnly": True, "concurrentSafe": True, "writeScopes": ("shared",)},
-        "description": "【远程会话清单】列出当前用户已打开的远程桌面会话（session_id/base_url/provider）与当前绑定的 active_session_id。",
+        "description": "【远程会话清单】列出当前用户已打开的远程桌面会话与当前绑定 active_session_id。",
         "parameters": {"type": "object", "properties": {}, "required": []},
     },
     "computer_remote_select": {
         "capability": {"readOnly": True, "concurrentSafe": False, "writeScopes": ("shared",)},
-        "description": "【切换远程会话】把指定 session_id 绑定为当前 CUA 会话（后续 computer_* 工具路由到它）；只允许本用户会话。",
+        "description": "【切换远程会话】把 session_id 绑定为当前 CUA 会话（仅本用户会话）。",
         "parameters": {
             "type": "object",
             "properties": {"session_id": {"type": "string", "description": "computer_remote_open/list 返回的会话 id"}},
@@ -607,7 +607,7 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
     },
     "computer_failure_memory": {
         "capability": {"readOnly": True, "concurrentSafe": True, "writeScopes": ("none",)},
-        "description": "【失败记忆】读当前用户近期 CUA 审计，按 工具+拒绝码+路线 聚合失败模式（次数/最近一次/目标/效果）。用于换路径前先看同一失败是否反复出现；只读既有台账，不新建 SQLite 记忆库。",
+        "description": "【失败记忆】读当前用户近期 CUA 审计，按 工具+拒绝码+路线 聚合失败模式；只读既有台账。",
         "parameters": {
             "type": "object",
             "properties": {
