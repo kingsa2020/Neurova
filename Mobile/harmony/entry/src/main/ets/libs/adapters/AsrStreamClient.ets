@@ -4,7 +4,7 @@
  * 职责：把 AudioCapturer 采到的 16k/mono/16bit PCM 以二进制帧送到
  *      后端 /api/v1/audio/asr/stream，接收 partial/final 转写事件
  * 设计：一次性会话客户端（非单例）：connect → sendPcm* → finish/stop → dispose；
- *      鉴权沿用全仓 WS 口径 ?token=<JWT>（该端点只认 query token，不走 header）
+ *      鉴权走 /auth/ws-ticket 签发的 60s 单用途 ticket（query ?ticket=，不携登录 JWT）
  *
  * 协议（与后端 neurova/api/endpoints/audio.py asr_stream 对齐）：
  *   上行：二进制帧 = PCM16LE 单声道 16kHz；文本帧 = JSON 控制（finish/stop）
@@ -45,13 +45,13 @@ export class AsrStreamClient {
   /**
    * 建立连接并注册事件回调。
    * @param url    形如 ws(s)://host/api/v1/audio/asr/stream
-   * @param token  登录 JWT（query 携带，encodeURIComponent 转义）
+   * @param ticket 短时 WS ticket（/auth/ws-ticket，scope=asr；query 携带）
    */
-  async connect(url: string, token: string, callbacks: AsrStreamCallbacks): Promise<void> {
+  async connect(url: string, ticket: string, callbacks: AsrStreamCallbacks): Promise<void> {
     this.closedByUser = false;
     this.callbacks = callbacks;
     this.ws = webSocket.createWebSocket();
-    const fullUrl = url + (url.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(token);
+    const fullUrl = url + (url.includes('?') ? '&' : '?') + 'ticket=' + encodeURIComponent(ticket);
 
     this.ws.on('open', (value: Object) => {
       // 就绪以服务端下发的 ready 帧为准，此处仅记录传输层连通

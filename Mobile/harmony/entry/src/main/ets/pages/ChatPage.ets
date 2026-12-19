@@ -1309,7 +1309,16 @@ export struct ChatPage {
     const url = base.replace('http', 'ws') + '/audio/asr/stream';
     const client = new AsrStreamClient();
     try {
-      await client.connect(url, token, {
+      // C8 残余：先换 60s 单用途 asr ticket，URL 不再携带登录 JWT
+      const issued = await this.api.auth.wsTicket('asr');
+      const issuedData = issued.data as Record<string, Object> | null;
+      const ticket = issuedData !== null && issuedData['ticket'] !== undefined
+        ? String(issuedData['ticket']) : '';
+      if (issued.code !== 0 || ticket.length === 0) {
+        this.logger.warn(TAG, '后端流式 ASR ticket 换取失败');
+        return false;
+      }
+      await client.connect(url, ticket, {
         onReady: (engine: string) => {
           this.voiceListening = true;
           this.logger.info(TAG, '后端流式 ASR 就绪: ' + engine);

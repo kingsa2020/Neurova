@@ -326,8 +326,19 @@ export struct AIGCPage {
     try {
       const res = await this.api.aigc.listTasks();
       if (res.code === 0 && res.data) {
-        this.tasks = res.data.map((t: AigcGenerationTask) =>
-          aigcTaskFromServer(t, this.api.aigc.fileUrl(t.url)));
+        const mapped: AIGCTask[] = [];
+        for (const t of res.data) {
+          let resolved = '';
+          if (!t.file_missing && t.url) {
+            try {
+              resolved = await this.api.aigc.fileUrl(t.url);
+            } catch (e) {
+              this.logger.warn(TAG, '产物访问 ticket 获取失败', e as Error);
+            }
+          }
+          mapped.push(aigcTaskFromServer(t, resolved));
+        }
+        this.tasks = mapped;
         this.ensurePolling();
       } else {
         this.msg.error(res.message || '加载 AIGC 任务失败');

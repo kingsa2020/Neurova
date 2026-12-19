@@ -46,6 +46,12 @@ export class AuthApi {
     return this.client.post<Object>('/auth/logout', body);
   }
 
+  /** 换发 WebSocket 握手短时 ticket（C8 残余：sync/asr/console 按用途绑定） */
+  async wsTicket(scope: string, target: string = ''): Promise<ApiResponse<Object>> {
+    const body: Record<string, Object> = { 'scope': scope, 'target': target };
+    return this.client.post<Object>('/auth/ws-ticket', body);
+  }
+
   /** 刷新 token：响应同为裸对象，归一 */
   async refresh(refreshToken: string): Promise<ApiResponse<AuthTokens>> {
     const body: RefreshTokenRequest = { refresh_token: refreshToken };

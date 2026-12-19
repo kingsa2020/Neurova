@@ -109,10 +109,10 @@ export class AigcApi {
   /**
    * 产物资源 URL（<img>/<video> src 用）。
    * 服务端 url 为相对路径（/api/v1/generation/files/x.png）且资源标签无法带
-   * Authorization 头 → 统一走 ?access_token= 查询凭证回退（BearerOrQuery 契约）。
+   * Authorization 头 → 换 60s 单文件 ticket 后拼 ?ticket=（不再拼登录 JWT）。
    * 已是绝对 http(s)（远端临时 URL）原样返回。
    */
-  fileUrl(url: string): string {
+  async fileUrl(url: string): Promise<string> {
     if (!url) {
       return '';
     }
@@ -120,11 +120,19 @@ export class AigcApi {
       return url;
     }
     const base = this.client.getBaseUrl();
-    const token = this.client.getAuthToken();
+    const path = url.split('?')[0];
+    const name = path.substring(path.lastIndexOf('/') + 1);
     const joined = `${base}${url}`;
-    if (!token) {
+    if (name.length === 0) {
       return joined;
     }
-    return `${joined}${joined.includes('?') ? '&' : '?'}access_token=${encodeURIComponent(token)}`;
+    const res = await this.client.get<Object>(`${BASE}/files/${encodeURIComponent(name)}/ticket`);
+    const payload = res.data as Record<string, Object> | null;
+    const ticket = payload !== null && payload['ticket'] !== undefined
+      ? String(payload['ticket']) : '';
+    if (res.code !== 0 || ticket.length === 0) {
+      throw new Error('产物访问 ticket 获取失败');
+    }
+    return `${joined}${joined.includes('?') ? '&' : '?'}ticket=${encodeURIComponent(ticket)}`;
   }
 }
