@@ -41,6 +41,9 @@ def _buildChatMetadata(body, current_user, user_id: str, *, eventEmitter=None) -
         "thinking_enabled": getattr(body, "thinking_enabled", None),
         "thinking_budget": getattr(body, "thinking_budget", None),
     }
+    permissionMode = getattr(body, "permission_mode", None)
+    if permissionMode:
+        metadata["permission_mode"] = str(permissionMode).strip().lower()
     if eventEmitter is not None:
         metadata["event_emitter"] = eventEmitter
         # 开启工具事件实时转发（默认关闭以保持蜂群子 Agent 纯文本流契约）
@@ -71,6 +74,7 @@ async def runConsoleChat(
     `resume_run_id` 只由 `/chat/resume` 端点在服务端填入（不是请求体字段，客户端
     无从伪造）：它让续跑复用台账里的原行，并以**原回合属主**的身份执行。
     """
+    consoleModule._validatedPermissionMode(getattr(body, "permission_mode", None))
     # R-3: 附件归属用 JWT 用户身份（与 /files/upload 一致）。
     # consoleModule._get_user_id(request, current_user) 读 request.state.user_id——中间件从未注入，
     # 恒为 "anonymous"，导致 consoleModule.attach_files 找不到属主文件。

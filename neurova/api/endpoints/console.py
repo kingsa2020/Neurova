@@ -303,6 +303,18 @@ class ChatRequest(BaseModel):
     replay_from: typing.Optional[int] = None
     # 构建会话：本回合由 BuildSession 发起时携带；工具门禁据此做就绪检查
     build_session_id: typing.Optional[str] = None
+    # 本轮权限模式（plan/build/edit/yolo/guarded/auto）；缺省读 Agent 配置/治理设置
+    permission_mode: typing.Optional[str] = None
+
+
+def _validatedPermissionMode(raw: Optional[str]) -> Optional[str]:
+    """校验请求级权限模式（与 /v1/chat 同源归一；非法值 422）。"""
+    from neurova.security.permission_mode import normalizeRequestPermissionMode
+
+    try:
+        return normalizeRequestPermissionMode(raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
 
 
 # 真流式：发射器队列的结束哨兵
@@ -354,6 +366,7 @@ _TURN_PAYLOAD_FIELDS = (
     "thinking_budget",
     "file_ids",
     "client_timestamp",
+    "permission_mode",
 )
 
 

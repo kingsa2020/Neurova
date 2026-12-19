@@ -209,6 +209,11 @@ class BudgetManager:
             key = f"{scope.value}:{identifier}"
             return self._usage_cache.get(key, Decimal("0.00"))
             
+    def get_budget_config(self, scope: BudgetScope, identifier: str) -> Optional[BudgetConfig]:
+        """按作用域+标识取预算配置（不存在返回 None；读面补 amount/is_active 用）。"""
+        with self._lock:
+            return self._budgets.get(f"{scope.value}:{identifier}")
+
     def get_remaining(self, scope: BudgetScope, identifier: str) -> Decimal:
         """Get remaining budget amount"""
         with self._lock:
@@ -455,10 +460,13 @@ class BudgetService:
         hourly_usage = self.manager.get_usage(BudgetScope.HOURLY, agent_id)
         hourly_remaining = self.manager.get_remaining(BudgetScope.HOURLY, agent_id)
         hourly_percentage = self.manager.get_usage_percentage(BudgetScope.HOURLY, agent_id)
+        hourlyBudget = self.manager.get_budget_config(BudgetScope.HOURLY, agent_id)
         
         return {
             "agent_id": agent_id,
             "hourly": {
+                "amount": float(hourlyBudget.amount) if hourlyBudget else 0.0,
+                "is_active": bool(hourlyBudget.is_active()) if hourlyBudget else False,
                 "usage": float(hourly_usage),
                 "remaining": float(hourly_remaining),
                 "percentage": float(hourly_percentage),
@@ -473,10 +481,13 @@ class BudgetService:
         for key in self.manager._usage_cache.keys():
             scope_str, identifier = key.split(":", 1)
             scope = BudgetScope(scope_str)
+            budget = self.manager.get_budget_config(scope, identifier)
             
             statuses[key] = {
                 "scope": scope.value,
                 "identifier": identifier,
+                "amount": float(budget.amount) if budget else 0.0,
+                "is_active": bool(budget.is_active()) if budget else False,
                 "usage": float(self.manager.get_usage(scope, identifier)),
                 "remaining": float(self.manager.get_remaining(scope, identifier)),
                 "percentage": float(self.manager.get_usage_percentage(scope, identifier)),

@@ -164,7 +164,9 @@ def _tts_fields_from_body_config(config: Dict[str, Any]) -> Dict[str, Any]:
     if not config:
         return {}
     out: Dict[str, Any] = {}
-    if "tts_enabled" in config:
+    if "enable_tts" in config:
+        out["enable_tts"] = bool(config["enable_tts"])
+    elif "tts_enabled" in config:
         out["enable_tts"] = bool(config["tts_enabled"])
     if "tts_voice" in config and str(config["tts_voice"] or "").strip():
         out["tts_voice"] = str(config["tts_voice"]).strip()

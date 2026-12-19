@@ -12,8 +12,21 @@ export interface ScreenshotResult {
 }
 
 export interface ShellResult {
-  output?: string
-  result?: string
+  stdout?: string
+  stderr?: string
+  returncode?: number
+}
+
+/** 按后端 shell 契约（stdout/stderr/returncode）格式化输出；非 0 退出码显式展示。 */
+export function formatShellResult(result: Partial<ShellResult> | null | undefined): string {
+  const data = result || {}
+  const parts: string[] = []
+  if (data.stdout) parts.push(String(data.stdout).replace(/\n+$/, ''))
+  if (data.stderr) parts.push(String(data.stderr).replace(/\n+$/, ''))
+  if (typeof data.returncode === 'number' && data.returncode !== 0) {
+    parts.push(`[exit ${data.returncode}]`)
+  }
+  return parts.join('\n')
 }
 
 // ---------------------------------------------------------------------------
@@ -37,9 +50,17 @@ export function type(agentId: string, text: string) {
   return api.post<ApiResponse<{ success: boolean }>>(`${BASE}/type`, { agent_id: agentId, text })
 }
 
-/** Scroll on the agent's desktop. */
+/** Scroll on the agent's desktop. 前端方向/步数转换为后端 dx/dy（y 正=上，x 正=右）。 */
 export function scroll(agentId: string, direction: string, amount: number) {
-  return api.post<ApiResponse<{ success: boolean }>>(`${BASE}/scroll`, { agent_id: agentId, direction, amount })
+  const clicks = Math.abs(Math.trunc(Number(amount) || 0))
+  let dx = 0
+  let dy = 0
+  if (direction === 'up') dy = clicks
+  else if (direction === 'left') dx = -clicks
+  else if (direction === 'right') dx = clicks
+  else dy = -clicks
+  return api.post<ApiResponse<{ success: boolean; dx: number; dy: number }>>(
+    `${BASE}/scroll`, { agent_id: agentId, dx, dy })
 }
 
 /** Navigate the agent's browser to a URL. */

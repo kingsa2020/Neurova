@@ -106,6 +106,7 @@ import {
   smartClick as smartClickApi,
   smartType as smartTypeApi,
   shell,
+  formatShellResult,
 } from '@/api/modules/computer'
 import { useAgentPage } from '@/composables/useAgentPage'
 import GlassCard from '@/components/GlassCard.vue'
@@ -238,7 +239,8 @@ const executeShell = async () => {
   try {
     const res: any = await shell(agentId.value, shellCommand.value)
     const data = res?.data ?? res ?? {}
-    shellOutput.value = data.output ?? data.result ?? JSON.stringify(data, null, 2)
+    const formatted = formatShellResult(data)
+    shellOutput.value = formatted || JSON.stringify(data, null, 2)
     shellCommand.value = ''
   } catch (e: any) {
     shellOutput.value = e.message || t('common.error')

@@ -33,6 +33,20 @@ class PermissionMode(str, enum.Enum):
 
 
 VALID_MODE_VALUES = frozenset(m.value for m in PermissionMode)
+#: 稳定展示/校验顺序（错误提示与 CLI 提示共用，源于枚举成员顺序）
+PERMISSION_MODE_VALUES = tuple(m.value for m in PermissionMode)
+
+
+def normalizeRequestPermissionMode(raw: Any) -> Optional[str]:
+    """校验并归一请求级权限模式；None 透传，非法值抛 ValueError（调用方转 422）。"""
+    if raw is None:
+        return None
+    mode = str(raw).strip().lower()
+    if mode not in VALID_MODE_VALUES:
+        raise ValueError(
+            f"permission_mode 非法：{raw}（须为 {'/'.join(PERMISSION_MODE_VALUES)}）"
+        )
+    return mode
 
 #: 限制强度序（大=更严）：限制型父模式据此把子代理的宽模式压回来
 _STRICTNESS = {

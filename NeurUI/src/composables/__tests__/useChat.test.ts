@@ -90,6 +90,21 @@ describe('useChat', () => {
       })
     })
 
+    it('prefers updated_at over created_at for session timestamps', async () => {
+      vi.mocked(api.get).mockResolvedValueOnce({
+        data: {
+          sessions: [
+            { session_id: 's-upd', title: 'Updated', created_at: '2026-01-01', updated_at: '2026-03-01' },
+          ],
+        },
+      } as any)
+
+      const { loadSessions, store } = useChat()
+      await loadSessions('agent-1')
+
+      expect(store.sessions[0].updatedAt).toBe('2026-03-01')
+    })
+
     it('auto-selects the first session when none is active', async () => {
       vi.mocked(api.get).mockResolvedValueOnce({
         data: { sessions: [{ session_id: 's1', title: 'A' }] },
@@ -1085,6 +1100,21 @@ describe('useChat', () => {
 
         expect(api.get).toHaveBeenCalledWith('/console/chat/sessions/archived', { params: { agent_id: 'agent-1' } })
         expect(store.archivedSessions).toEqual([{ id: 'a1', title: 'Archived', updatedAt: '2026-01-01' }])
+      })
+
+      it('prefers updated_at in archived list too', async () => {
+        vi.mocked(api.get).mockResolvedValueOnce({
+          data: {
+            sessions: [
+              { session_id: 'a-upd', title: 'Archived', created_at: '2026-01-01', updated_at: '2026-04-01' },
+            ],
+          },
+        } as any)
+
+        const { loadArchivedSessions, store } = useChat()
+        await loadArchivedSessions('agent-1')
+
+        expect(store.archivedSessions[0].updatedAt).toBe('2026-04-01')
       })
 
       it('requests without agent param when agentId is empty', async () => {

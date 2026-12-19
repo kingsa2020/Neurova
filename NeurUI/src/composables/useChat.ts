@@ -161,7 +161,7 @@ export function useChat(options: UseChatOptions = {}) {
         (s: any) => ({
           id: s.session_id || s.id,
           title: s.title || s.name || i18n.global.t('ui.newConversation'),
-          updatedAt: s.created_at || s.updated_at,
+          updatedAt: s.updated_at || s.created_at,
           pinned: !!s.pinned,
           sourceChannel: s.source_channel || '',
           channelName: s.channel_name || '',
@@ -496,7 +496,7 @@ export function useChat(options: UseChatOptions = {}) {
         (s: any) => ({
           id: s.session_id || s.id,
           title: s.title || s.name || i18n.global.t('ui.newConversation'),
-          updatedAt: s.created_at || s.updated_at,
+          updatedAt: s.updated_at || s.created_at,
         }),
       )
       store.setArchivedSessions(mapped)

@@ -106,20 +106,20 @@ class ChatStreamRequest(BaseModel):
     metadata: Dict[str, Any] = Field(default_factory=dict, description="附加元数据")
 
 
-_PERMISSION_MODE_VALUES = ("plan", "build", "edit", "yolo", "guarded", "auto")
+from neurova.security.permission_mode import (
+    PERMISSION_MODE_VALUES,
+    normalizeRequestPermissionMode,
+)
+
+_PERMISSION_MODE_VALUES = PERMISSION_MODE_VALUES
 
 
 def _validatedPermissionMode(raw: Optional[str]) -> Optional[str]:
     """校验请求级权限模式；非法值 422（诚实拒收，不静默回落）。"""
-    if raw is None:
-        return None
-    mode = str(raw).strip().lower()
-    if mode not in _PERMISSION_MODE_VALUES:
-        raise HTTPException(
-            status_code=422,
-            detail=f"permission_mode 非法：{raw}（须为 {'/'.join(_PERMISSION_MODE_VALUES)}）",
-        )
-    return mode
+    try:
+        return normalizeRequestPermissionMode(raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
 
 
 class AttachmentRequest(BaseModel):
