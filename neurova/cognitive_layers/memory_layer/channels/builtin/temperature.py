@@ -27,7 +27,13 @@ class TemperatureChannel(BaseChannel):
             return []
 
         try:
-            all_memories = memory_manager.get_all_memories(scoped=True)
+            top_reader = getattr(memory_manager, "get_top_memories_by_temperature", None)
+            if callable(top_reader):
+                all_memories = top_reader(limit) or []
+            else:
+                all_memories = kwargs.get("memory_snapshot")
+                if all_memories is None:
+                    all_memories = memory_manager.get_all_memories(scoped=True)
             scored = []
 
             for mem in all_memories:

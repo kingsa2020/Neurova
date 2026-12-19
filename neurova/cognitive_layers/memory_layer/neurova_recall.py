@@ -941,17 +941,30 @@ class NeurovaRecallEngine:
         # 不带窗——fail-open），单一咽喉接线让全部调用方受益。
         channels, time_window = self._resolveTimeWindow(query, channels, time_window)
 
+        # B1：插件模式同一轮召回只取一次作用域快照，Phase 1 通道与 Phase 2
+        # 钻取共享（避免每通道/每阶段重复 get_all_memories 全量深拷贝）。
+        memory_snapshot = None
+        if self.use_plugins and self._registry is not None and self.memory_manager is not None:
+            try:
+                memory_snapshot = self.memory_manager.get_all_memories(scoped=True)
+            except Exception as e:  # noqa: BLE001 — 快照失败交回各通道独立降级
+                logger.debug("插件通道共享记忆快照失败（各通道独立降级）: %s", e)
+
         # Phase 1: 多维融合召回（使用意图感知的权重）
         phase1_start = time.time()
         phase1_results = self._phase1_multichannel_recall(
             query, channels, effective_limit * 2, channel_weights=channel_weights,
             time_window=time_window, graph_scope=graph_scope,
+            memory_snapshot=memory_snapshot,
         )
         phase1_duration = (time.time() - phase1_start) * 1000
 
         # Phase 2: 意图驱动钻取
         phase2_start = time.time()
-        phase2_results = self._phase2_drill(query, intent, phase1_results, effective_limit)
+        phase2_results = self._phase2_drill(
+            query, intent, phase1_results, effective_limit,
+            memory_snapshot=memory_snapshot,
+        )
         phase2_duration = (time.time() - phase2_start) * 1000
 
         total_duration = (time.time() - start_time) * 1000
@@ -1127,6 +1140,7 @@ class NeurovaRecallEngine:
         channel_weights: Optional[Dict[RecallChannel, float]] = None,
         time_window: Optional[Tuple["datetime.datetime", "datetime.datetime"]] = None,
         graph_scope=None,
+        memory_snapshot=None,
     ) -> List[RecalledMemory]:
         """
         Phase 1: 多维融合召回
@@ -1146,6 +1160,7 @@ class NeurovaRecallEngine:
             return self._phase1_plugin_recall(
                 query, channels, limit, channel_weights,
                 time_window=time_window, graph_scope=graph_scope,
+                memory_snapshot=memory_snapshot,
             )
 
         # 传统模式：直接调用硬编码通道
@@ -1432,6 +1447,7 @@ class NeurovaRecallEngine:
         channel_weights: Optional[Dict[RecallChannel, float]] = None,
         time_window: Optional[Tuple["datetime.datetime", "datetime.datetime"]] = None,
         graph_scope=None,
+        memory_snapshot=None,
     ) -> List[RecalledMemory]:
         """插件模式：通过 ChannelRegistry 执行通道检索"""
         from .channels.base import ChannelResult
@@ -1468,6 +1484,14 @@ class NeurovaRecallEngine:
             if ch.metadata.name in enabled_names and ch.metadata.name != RecallChannel.TEMPORAL.value
         ]
 
+        # B1：同一轮召回只取一次作用域快照，供所有插件通道共享，避免每通道
+        # 各做一次 get_all_memories(scoped=True) 全量深拷贝。
+        if memory_snapshot is None and self.memory_manager is not None:
+            try:
+                memory_snapshot = self.memory_manager.get_all_memories(scoped=True)
+            except Exception as e:  # noqa: BLE001 — 快照失败交回各通道独立降级
+                logger.debug("插件通道共享记忆快照失败（各通道独立降级）: %s", e)
+
         # BUG-5 修复: 不再用废弃的 asyncio.get_event_loop(), 且确保 loop 关闭。
         # 在独立线程中用 asyncio.run() 运行协程 — 避开 "event loop already running" 问题。
         async def _run_all():
@@ -1481,6 +1505,7 @@ class NeurovaRecallEngine:
                         weight=ch_weight,
                         memory_manager=self.memory_manager,
                         graph_scope=graph_scope,
+                        memory_snapshot=memory_snapshot,
                     )
                 )
             # M-13 修复: gather 无超时 — 单个插件通道挂起即永久阻塞召回。
@@ -2162,6 +2187,7 @@ class NeurovaRecallEngine:
         intent: DrillIntent,
         seed_memories: List[RecalledMemory],
         limit: int,
+        memory_snapshot=None,
     ) -> List[RecalledMemory]:
         """
         Phase 2: 意图驱动钻取
@@ -2183,15 +2209,15 @@ class NeurovaRecallEngine:
 
         # 根据意图选择钻取策略
         if inferred_intent == DrillIntent.EXPLORE:
-            return self._drill_explore(query, seed_memories, limit)
+            return self._drill_explore(query, seed_memories, limit, memory_snapshot=memory_snapshot)
         elif inferred_intent == DrillIntent.DEEPEN:
-            return self._drill_deepen(query, seed_memories, limit)
+            return self._drill_deepen(query, seed_memories, limit, memory_snapshot=memory_snapshot)
         elif inferred_intent == DrillIntent.CONNECT:
-            return self._drill_connect(query, seed_memories, limit)
+            return self._drill_connect(query, seed_memories, limit, memory_snapshot=memory_snapshot)
         elif inferred_intent == DrillIntent.CONTRAST:
-            return self._drill_contrast(query, seed_memories, limit)
+            return self._drill_contrast(query, seed_memories, limit, memory_snapshot=memory_snapshot)
         elif inferred_intent == DrillIntent.VALIDATE:
-            return self._drill_validate(query, seed_memories, limit)
+            return self._drill_validate(query, seed_memories, limit, memory_snapshot=memory_snapshot)
 
         # 默认返回种子记忆
         return seed_memories[:limit]
@@ -2247,7 +2273,7 @@ class NeurovaRecallEngine:
             merged.append(mem)
         return merged[:limit]
 
-    def _drill_explore(self, query: str, seed_memories: List[RecalledMemory], limit: int) -> List[RecalledMemory]:
+    def _drill_explore(self, query: str, seed_memories: List[RecalledMemory], limit: int, memory_snapshot=None) -> List[RecalledMemory]:
         """探索钻取 - 查找与种子记忆相关但不同类别的记忆"""
         results = []
         
@@ -2263,7 +2289,7 @@ class NeurovaRecallEngine:
                     seed_categories.add(category)
             
             # 查找不同类别的记忆
-            all_memories = self.memory_manager.get_all_memories(scoped=True)
+            all_memories = memory_snapshot if memory_snapshot is not None else self.memory_manager.get_all_memories(scoped=True)
             for mem in all_memories:
                 mem_category = mem.get("category", "")
                 mem_id = mem.get("id", "")
@@ -2290,7 +2316,7 @@ class NeurovaRecallEngine:
         
         return self._merge_drill_results(seed_memories, results, limit)
 
-    def _drill_deepen(self, query: str, seed_memories: List[RecalledMemory], limit: int) -> List[RecalledMemory]:
+    def _drill_deepen(self, query: str, seed_memories: List[RecalledMemory], limit: int, memory_snapshot=None) -> List[RecalledMemory]:
         """深化钻取 - 查找与种子记忆更深层相关的记忆"""
         results = []
         
@@ -2302,7 +2328,7 @@ class NeurovaRecallEngine:
             seed_ids = {m.memory_id for m in seed_memories}
             
             # 查找与种子记忆有共同关键词的记忆
-            all_memories = self.memory_manager.get_all_memories(scoped=True)
+            all_memories = memory_snapshot if memory_snapshot is not None else self.memory_manager.get_all_memories(scoped=True)
             
             for mem in all_memories:
                 mem_id = mem.get("id", "")
@@ -2337,7 +2363,7 @@ class NeurovaRecallEngine:
         
         return self._merge_drill_results(seed_memories, results, limit)
 
-    def _drill_connect(self, query: str, seed_memories: List[RecalledMemory], limit: int) -> List[RecalledMemory]:
+    def _drill_connect(self, query: str, seed_memories: List[RecalledMemory], limit: int, memory_snapshot=None) -> List[RecalledMemory]:
         """连接钻取 - 查找连接两个种子记忆的中间记忆"""
         results = []
         
@@ -2353,7 +2379,7 @@ class NeurovaRecallEngine:
             seed1_words = set(seed1.content.split())
             seed2_words = set(seed2.content.split())
             
-            all_memories = self.memory_manager.get_all_memories(scoped=True)
+            all_memories = memory_snapshot if memory_snapshot is not None else self.memory_manager.get_all_memories(scoped=True)
             seed_ids = {m.memory_id for m in seed_memories}
             
             for mem in all_memories:
@@ -2385,7 +2411,7 @@ class NeurovaRecallEngine:
         
         return self._merge_drill_results(seed_memories, results, limit)
 
-    def _drill_contrast(self, query: str, seed_memories: List[RecalledMemory], limit: int) -> List[RecalledMemory]:
+    def _drill_contrast(self, query: str, seed_memories: List[RecalledMemory], limit: int, memory_snapshot=None) -> List[RecalledMemory]:
         """对比钻取 - 查找与种子记忆矛盾或对比的记忆"""
         results = []
         
@@ -2396,7 +2422,7 @@ class NeurovaRecallEngine:
             # 查找包含否定词或对比词的记忆
             contrast_keywords = ["不", "没有", "但是", "然而", "相反", "对比", "差异"]
             
-            all_memories = self.memory_manager.get_all_memories(scoped=True)
+            all_memories = memory_snapshot if memory_snapshot is not None else self.memory_manager.get_all_memories(scoped=True)
             seed_ids = {m.memory_id for m in seed_memories}
             
             for mem in all_memories:
@@ -2426,7 +2452,7 @@ class NeurovaRecallEngine:
         
         return self._merge_drill_results(seed_memories, results, limit)
 
-    def _drill_validate(self, query: str, seed_memories: List[RecalledMemory], limit: int) -> List[RecalledMemory]:
+    def _drill_validate(self, query: str, seed_memories: List[RecalledMemory], limit: int, memory_snapshot=None) -> List[RecalledMemory]:
         """验证钻取 - 查找验证种子记忆正确性的记忆"""
         results = []
         
@@ -2437,7 +2463,7 @@ class NeurovaRecallEngine:
             # 查找包含验证关键词的记忆
             validate_keywords = ["验证", "确认", "测试", "检查", "证明", "证据"]
             
-            all_memories = self.memory_manager.get_all_memories(scoped=True)
+            all_memories = memory_snapshot if memory_snapshot is not None else self.memory_manager.get_all_memories(scoped=True)
             seed_ids = {m.memory_id for m in seed_memories}
             
             for mem in all_memories:

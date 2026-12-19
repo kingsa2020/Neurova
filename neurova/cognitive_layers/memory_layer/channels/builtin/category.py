@@ -27,7 +27,9 @@ class CategoryChannel(BaseChannel):
             return []
 
         try:
-            all_memories = memory_manager.get_all_memories(scoped=True)
+            all_memories = kwargs.get("memory_snapshot")
+            if all_memories is None:
+                all_memories = memory_manager.get_all_memories(scoped=True)
             scored = []
 
             for mem in all_memories:

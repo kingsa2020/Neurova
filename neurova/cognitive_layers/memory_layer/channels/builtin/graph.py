@@ -50,17 +50,10 @@ class GraphChannel(BaseChannel):
             weight: 权重
             **kwargs: 额外参数（memory_manager等）
         """
-        memory_manager = kwargs.get("memory_manager")
-        
-        # 优先使用KnowledgeGraphManager
-        if self._knowledge_graph:
-            return self._retrieve_from_knowledge_graph(query, limit, weight)
-        
-        # 降级到简单的内存图谱
-        if memory_manager:
-            return self._retrieve_from_memory_relations(query, limit, weight, memory_manager)
-        
-        return []
+        # B1：无知识图谱直接弃权，不再用关系数量扫描伪造图召回/NRF 名次。
+        if not self._knowledge_graph:
+            return []
+        return self._retrieve_from_knowledge_graph(query, limit, weight)
 
     def _retrieve_from_knowledge_graph(
         self, 
@@ -119,43 +112,6 @@ class GraphChannel(BaseChannel):
             logger.warning("知识图谱检索失败: %s", e)
         
         return results[:limit]
-
-    def _retrieve_from_memory_relations(
-        self, 
-        query: str, 
-        limit: int, 
-        weight: float,
-        memory_manager,
-    ) -> List[ChannelResult]:
-        """从记忆关系中检索（降级方案）"""
-        try:
-            all_memories = memory_manager.get_all_memories(scoped=True)
-            scored = []
-
-            for mem in all_memories:
-                relations = mem.get("metadata", {}).get("relations", [])
-                content = mem.get("content", "")
-                
-                # 关系数量作为分数
-                rel_count = len(relations) if isinstance(relations, list) else 0
-                score = min(1.0, rel_count * 0.1) * weight
-
-                scored.append(
-                    ChannelResult(
-                        memory_id=mem.get("id", ""),
-                        content=content,
-                        score=score,
-                        channel="graph",
-                        metadata={"relation_count": rel_count},
-                    )
-                )
-
-            scored.sort(key=lambda m: m.score, reverse=True)
-            return scored[:limit]
-
-        except Exception as e:
-            logger.debug("图通道检索失败: %s", e)
-            return []
 
     def _extract_entities(self, text: str) -> List[str]:
         """从文本中提取实体"""

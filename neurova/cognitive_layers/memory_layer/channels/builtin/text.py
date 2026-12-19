@@ -43,7 +43,9 @@ class TextChannel(BaseChannel):
             return []
 
         try:
-            all_memories = memory_manager.get_all_memories(scoped=True)
+            all_memories = kwargs.get("memory_snapshot")
+            if all_memories is None:
+                all_memories = memory_manager.get_all_memories(scoped=True)
             query_words = _queryTerms(query)
             if not query_words:
                 return []

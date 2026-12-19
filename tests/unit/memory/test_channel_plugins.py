@@ -383,7 +383,8 @@ class TestGraphChannel:
     """图通道测试"""
 
     @pytest.mark.asyncio
-    async def test_more_relations_higher_score(self):
+    async def test_abstains_without_knowledge_graph(self):
+        # B1：无 KnowledgeGraphManager 时弃权，不再按关系数量扫描全量记忆伪造召回
         ch = GraphChannel()
         mm = MockMemoryManager()
         mm._memories = {
@@ -391,7 +392,7 @@ class TestGraphChannel:
             "m2": _make_memory("m2", "c2", metadata={"relations": []}),
         }
         results = await ch.retrieve("q", limit=10, memory_manager=mm)
-        assert results[0].score > results[1].score
+        assert results == []
 
     @pytest.mark.asyncio
     async def test_empty_without_manager(self):

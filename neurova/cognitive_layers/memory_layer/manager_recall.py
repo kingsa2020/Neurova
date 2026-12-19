@@ -234,14 +234,22 @@ class MemoryRecallMixin:
         if not memories:
             return []
 
-        memory_dicts = [m.to_dict() for m in memories]
         id_to_memory = {m.id: m for m in memories}
 
-        # 1) 向量路径：增量索引（O(新增)）+ 向量搜索
+        # 1) 向量路径：仅对新增 id 增量索引（无新增不调用/不复制全量记忆）
         vector_hits: List[tuple] = []  # [(memory_id, rank)]
         try:
             store = self._get_vector_store()
-            store.index_memories(memory_dicts, incremental=True)
+            indexed_ids = getattr(store, "memory_ids", None)
+            if isinstance(indexed_ids, (list, tuple, set)):
+                known = set(indexed_ids)
+                new_memories = [m for m in memories if m.id not in known]
+                if new_memories or not known:
+                    store.index_memories(
+                        [m.to_dict() for m in new_memories], incremental=True
+                    )
+            else:
+                store.index_memories([m.to_dict() for m in memories], incremental=True)
             hits = store.search(query, limit=limit * 2)
             vector_hits = [
                 (rank, h.get("id")) for rank, h in enumerate(hits)
@@ -260,7 +268,9 @@ class MemoryRecallMixin:
             # 审计 P1-D6：不再每查询 clear+全量重建（O(N)@锁内）。首次建
             # 全量；此后增量由 remember/delete 钩子 upsert/remove 维护。
             if not search._keyword_index:
-                search.build_keyword_index(memory_dicts, self.associationCueTexts())
+                search.build_keyword_index(
+                    [m.to_dict() for m in memories], self.associationCueTexts()
+                )
             # search_by_keywords 返回 List[str]（memory id 列表），非元组
             _kw_ids = search.search_by_keywords(query, limit=limit * 2)
             keyword_hits = list(enumerate(_kw_ids))  # (rank, memory_id)
