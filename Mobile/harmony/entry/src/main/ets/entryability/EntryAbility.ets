@@ -1,7 +1,7 @@
 import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
-import { HttpAdapter } from '../libs/adapters';
+import { HttpAdapter, StorageAdapter } from '../libs/adapters';
 import { EventBus } from '../libs/bus/EventBus';
 import { PendingDeepLink } from '../routing/PendingDeepLink';
 import { Router, RouteNames } from '../routing/Router';
@@ -21,8 +21,18 @@ export default class EntryAbility extends UIAbility {
     // 抛「HttpBackend 未设置」（此前该调用全仓缺失，网络层从未装配）
     HttpAdapter.getInstance().install();
     // 设备桥（2026-11-23 计划 H1/H3）：应用级装配——命令执行、hello 上报、
-    // 与聊天页解耦的常驻连接消费方
-    DeviceBridgeService.getInstance().init(this.context);
+    // 与聊天页解耦的常驻连接消费方。NEW-MOB-7/C10：先等存储桥初始化完成再装配，
+    // 避免 CapabilityAuthStore 在 StorageAdapter 就绪前恢复能力（恒空 + 未处理拒绝）。
+    StorageAdapter.getInstance().init(this.context)
+      .then(() => DeviceBridgeService.getInstance().init(this.context))
+      .catch((e: Error) => {
+        hilog.error(
+          EntryAbility.DOMAIN,
+          EntryAbility.TAG,
+          '设备桥装配失败: %{public}s',
+          e.message
+        );
+      });
     // C7：扫码配对深链（neurova://pair?ref=…&host=…）——冷启动先暂存，
     // Index 在档案/认证就绪完成分发后再消费（路由栈就绪时序）
     const coldUri = want?.uri ?? '';

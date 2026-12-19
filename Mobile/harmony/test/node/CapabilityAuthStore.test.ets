@@ -55,4 +55,21 @@ check('重启恢复：宣称集正确',
 // 场景六：宣称集全集封闭（与派发器 BACKGROUND_UNSAFE 对齐的截屏动作在列）
 check('宣称集含截屏上报', CLAIMED_CAPABILITIES.indexOf('screen_capture') >= 0);
 
+// 场景七：异步 load（StorageAdapter.get 返回 Promise）——ensureLoaded 恢复（NEW-MOB-7/C10）
+const asyncPersisted: Map<string, string> = new Map();
+asyncPersisted.set('device_bridge.capabilities', 'open_url,screen_capture');
+const asyncStore = new CapabilityAuthStore(
+  (key: string, value: string) => { asyncPersisted.set(key, value); },
+  (key: string): Promise<string> => {
+    return Promise.resolve(asyncPersisted.has(key) ? asyncPersisted.get(key) ?? '' : '');
+  },
+);
+check('异步恢复：构造后未落定前为空', !asyncStore.isEnabled('open_url'));
+await asyncStore.ensureLoaded();
+check('异步恢复：ensureLoaded 后 open_url 已授权', asyncStore.isEnabled('open_url'));
+check('异步恢复：ensureLoaded 后截屏已授权', asyncStore.isEnabled('screen_capture'));
+check('异步恢复：宣称集正确',
+  asyncStore.claimedCapabilities().length === 2 &&
+  asyncStore.claimedCapabilities().indexOf('open_url') >= 0);
+
 console.log('MOB-03 授权仓判据执行完毕');

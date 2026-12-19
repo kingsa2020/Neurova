@@ -35,6 +35,7 @@ export class DeviceBridgeService {
   private ws: WebSocketAdapter = WebSocketAdapter.getInstance();
   private dispatcher?: DeviceBridgeDispatcher;
   private authStore?: CapabilityAuthStore;
+  private initPromise?: Promise<void>;
   private executeHandler?: (data: Object) => void;
   private connectedHandler?: (data: Object) => void;
   private foregroundHandler?: (data: Object) => void;
@@ -50,50 +51,69 @@ export class DeviceBridgeService {
     return DeviceBridgeService.instance;
   }
 
-  /** EntryAbility 启动时装配一次（传入 UIAbility 上下文供 startAbility 用） */
-  init(context: common.UIAbilityContext): void {
+  /** EntryAbility/Index 启动时装配一次（异步等待存储初始化与能力恢复，NEW-MOB-7/C10） */
+  init(context: common.UIAbilityContext): Promise<void> {
     if (this.dispatcher !== undefined) {
-      return;
+      return Promise.resolve();
     }
-    const storage = StorageAdapter.getInstance();
-    // MOB-C：能力授权仓（preferences 持久化，默认全关）
-    this.authStore = new CapabilityAuthStore(
-      (key: string, value: string) => { storage.set(key, value); },
-      (key: string) => { return storage.get(key, ''); },
-    );
-    const executors: DeviceActionExecutor[] = [
-      new OpenUrlExecutor(context),
-      new ClipboardReadExecutor(),
-      new ClipboardWriteExecutor(),
-      new DeviceEnvExecutor(),
-      // §8.4：截屏感知（截屏执行器在能力未授权时由派发器闸拒绝）
-      new ScreenCaptureExecutor(context),
-    ];
-    this.dispatcher = new DeviceBridgeDispatcher(
-      executors,
-      (): string => this.appState(),
-      128,
-      (action: string): boolean => this.authStore !== undefined && this.authStore.isEnabled(action),
-    );
+    if (this.initPromise !== undefined) {
+      return this.initPromise;
+    }
+    this.initPromise = this.bootstrap(context);
+    return this.initPromise;
+  }
 
-    this.connectedHandler = (_data: Object) => {
-      this.sendHello();
-    };
-    this.executeHandler = (data: Object) => {
-      this.handleFrame(data as Record<string, Object>);
-    };
-    // MOB-C：hello 恒报 foreground 的修复——app_state 跟随真实前后台
-    this.foregroundHandler = (_data: Object) => {
-      this.appIsForeground = true;
-    };
-    this.backgroundHandler = (_data: Object) => {
-      this.appIsForeground = false;
-    };
-    this.bus.on('ws:connected', this.connectedHandler);
-    this.bus.on('device:execute', this.executeHandler);
-    this.bus.on('app:foreground', this.foregroundHandler);
-    this.bus.on('app:background', this.backgroundHandler);
-    this.logger.info(TAG, '设备桥服务已装配（MOB-C 能力闸 + 截屏上报）');
+  private async bootstrap(context: common.UIAbilityContext): Promise<void> {
+    try {
+      const storage = StorageAdapter.getInstance();
+      // MOB-C：能力授权仓（preferences 持久化，默认全关）；StorageAdapter.get 返回
+      // Promise，必须 await ensureLoaded，否则恢复恒空
+      const authStore = new CapabilityAuthStore(
+        (key: string, value: string) => {
+          storage.set(key, value).catch((e: Error) => {
+            this.logger.error(TAG, `能力授权持久化失败: ${key}`, e);
+          });
+        },
+        (key: string) => { return storage.get<string>(key, ''); },
+      );
+      await authStore.ensureLoaded();
+      this.authStore = authStore;
+      const executors: DeviceActionExecutor[] = [
+        new OpenUrlExecutor(context),
+        new ClipboardReadExecutor(),
+        new ClipboardWriteExecutor(),
+        new DeviceEnvExecutor(),
+        // §8.4：截屏感知（截屏执行器在能力未授权时由派发器闸拒绝）
+        new ScreenCaptureExecutor(context),
+      ];
+      this.dispatcher = new DeviceBridgeDispatcher(
+        executors,
+        (): string => this.appState(),
+        128,
+        (action: string): boolean => this.authStore !== undefined && this.authStore.isEnabled(action),
+      );
+
+      this.connectedHandler = (_data: Object) => {
+        this.sendHello();
+      };
+      this.executeHandler = (data: Object) => {
+        this.handleFrame(data as Record<string, Object>);
+      };
+      // MOB-C：hello 恒报 foreground 的修复——app_state 跟随真实前后台
+      this.foregroundHandler = (_data: Object) => {
+        this.appIsForeground = true;
+      };
+      this.backgroundHandler = (_data: Object) => {
+        this.appIsForeground = false;
+      };
+      this.bus.on('ws:connected', this.connectedHandler);
+      this.bus.on('device:execute', this.executeHandler);
+      this.bus.on('app:foreground', this.foregroundHandler);
+      this.bus.on('app:background', this.backgroundHandler);
+      this.logger.info(TAG, '设备桥服务已装配（MOB-C 能力闸 + 截屏上报）');
+    } finally {
+      this.initPromise = undefined;
+    }
   }
 
   /** app_state 真实状态（MOB-C 审计修复） */

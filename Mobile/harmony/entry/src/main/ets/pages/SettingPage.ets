@@ -59,6 +59,7 @@ import { WebSocketAdapter } from '../libs/adapters/WebSocketAdapter';
 import { Logger } from '../libs/logger/Logger';
 import { MessageManager } from '../libs/message/MessageManager';
 import { SettingGroup, SettingItem } from '../libs/types';
+import { SettingSavePlanner } from '../libs/settings/SettingSavePlanner';
 
 /** 日志标签 */
 const TAG = 'SettingPage';
@@ -105,38 +106,7 @@ export class SettingViewHelper {
    * 原数组保持不变；其他字段保持原样
    */
   static updateItemValue(groups: SettingGroup[], key: string, newValue: Object): SettingGroup[] {
-    return groups.map((group): SettingGroup => {
-      const hasKey = group.items.some((it) => it.key === key);
-      if (!hasKey) {
-        return group;
-      }
-      const nextItems: SettingItem[] = group.items.map((it): SettingItem => {
-        if (it.key === key) {
-          // ArkTS 禁止对象展开，逐键拷贝（可选字段显式带回 undefined 亦合法）
-          return {
-            key: it.key,
-            label: it.label,
-            description: it.description,
-            type: it.type,
-            value: newValue,
-            defaultValue: it.defaultValue,
-            options: it.options,
-            min: it.min,
-            max: it.max,
-            step: it.step,
-            group: it.group,
-            requiresRestart: it.requiresRestart,
-          };
-        }
-        return it;
-      });
-      return {
-        key: group.key,
-        title: group.title,
-        icon: group.icon,
-        items: nextItems,
-      };
-    });
+    return SettingSavePlanner.applySaved(groups, [{ key, value: newValue }]);
   }
 
   /**
@@ -442,9 +412,10 @@ export struct SettingPage {
     if (key === 'language') {
       this.appStore.setLanguage(newValue as string);
     }
-    // 实时持久化
+    // 实时持久化；成功后同步原始快照，避免 saveAll 重复 PUT（NEW-MOB-3）
     try {
       await this.api.settings.update(key, newValue);
+      this.originalGroups = SettingSavePlanner.applySaved(this.originalGroups, [{ key, value: newValue }]);
     } catch (e) {
       this.logger.error(TAG, `更新设置失败: ${key}`, e as Error);
       this.msg.error('保存设置失败');
@@ -503,22 +474,18 @@ export struct SettingPage {
    * 由顶部"保存"按钮触发
    */
   private async saveAll(): Promise<void> {
+    const updates = SettingSavePlanner.collectDirty(this.originalGroups, this.groups);
     let saved = 0;
-    for (const group of this.groups) {
-      for (const item of group.items) {
-        const orig = SettingViewHelper.findItem(this.originalGroups, item.key);
-        if (orig && SettingViewHelper.isItemDirty(orig, item)) {
-          try {
-            await this.api.settings.update(item.key, item.value);
-            saved++;
-          } catch (e) {
-            this.logger.error(TAG, `批量保存失败: ${item.key}`, e as Error);
-          }
-        }
+    for (const update of updates) {
+      try {
+        await this.api.settings.update(update.key, update.value);
+        // 仅成功项回写快照；失败项保持脏态供下次重试
+        this.originalGroups = SettingSavePlanner.applySaved(this.originalGroups, [update]);
+        saved++;
+      } catch (e) {
+        this.logger.error(TAG, `批量保存失败: ${update.key}`, e as Error);
       }
     }
-    // 更新原始快照
-    this.originalGroups = this.cloneGroups(this.groups);
     if (saved > 0) {
       this.msg.success(`已保存 ${saved} 项`);
     } else {

@@ -12,9 +12,14 @@ export async function resolve(specifier, context, nextResolve) {
   try {
     return await nextResolve(specifier, context);
   } catch (e) {
-    // 仓内 .ets 互导惯例不带扩展名（ohosTest 同款）：相对引用补 .ets 再试
+    // 仓内 .ets 互导惯例不带扩展名（ohosTest 同款）：相对引用先补 .ets，
+    // 再按目录 index.ets 解析（libs/types 等 barrel 目录）。
     if (specifier.startsWith('.') || specifier.startsWith('/')) {
-      return await nextResolve(specifier + '.ets', context);
+      try {
+        return await nextResolve(specifier + '.ets', context);
+      } catch (e2) {
+        return await nextResolve(specifier + '/index.ets', context);
+      }
     }
     throw e;
   }

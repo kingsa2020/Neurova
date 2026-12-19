@@ -33,6 +33,7 @@ export class StorageAdapter {
   private static instance: StorageAdapter;
   /** preferences 实例，init 后赋值；未初始化时为 null */
   private prefs: preferences.Preferences | null = null;
+  private initPromise: Promise<void> | null = null;
   private logger: Logger = Logger.getInstance();
   private errors: ErrorManager = ErrorManager.getInstance();
   /** 存储名称：所有键值对落在同名 preferences 文件中 */
@@ -53,6 +54,21 @@ export class StorageAdapter {
    * 获取 preferences 实例并缓存到 this.prefs
    */
   async init(context: common.Context): Promise<void> {
+    if (this.prefs !== null) {
+      return;
+    }
+    if (this.initPromise !== null) {
+      return this.initPromise;
+    }
+    this.initPromise = this.initialize(context);
+    try {
+      await this.initPromise;
+    } finally {
+      this.initPromise = null;
+    }
+  }
+
+  private async initialize(context: common.Context): Promise<void> {
     try {
       this.prefs = await preferences.getPreferences(context, { name: this.STORE_NAME });
       this.logger.info(TAG, `初始化成功 store=${this.STORE_NAME}`);

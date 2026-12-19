@@ -15,22 +15,39 @@ export const CLAIMED_CAPABILITIES: string[] =
 export class CapabilityAuthStore {
   private granted: Map<string, boolean> = new Map();
   private persist: (key: string, value: string) => void;
-  private load: (key: string) => string;
+  private load: (key: string) => string | Promise<string>;
+  private pendingLoad: Promise<void> = Promise.resolve();
 
   constructor(
     persist: (key: string, value: string) => void,
-    load: (key: string) => string,
+    load: (key: string) => string | Promise<string>,
   ) {
     this.persist = persist;
     this.load = load;
-    // 启动恢复（MOB-C：能力开关不随进程死亡消失）
-    const raw = load(STORE_KEY);
-    if (raw.length > 0) {
-      const fields = raw.split(',');
-      for (const field of fields) {
-        if (field.length > 0) {
-          this.granted.set(field, true);
-        }
+    // 启动恢复（MOB-C：能力开关不随进程死亡消失）；StorageAdapter.get 返回
+    // Promise 时必须等待落定，否则 capability 恢复恒空（NEW-MOB-7/C10）。
+    const raw: string | Promise<string> = load(STORE_KEY);
+    if (typeof raw === 'string') {
+      this.applyRaw(raw);
+    } else {
+      this.pendingLoad = raw
+        .then((text: string) => { this.applyRaw(text); })
+        .catch(() => {});
+    }
+  }
+
+  /** 等待异步持久化恢复完成（同步 load 时立即 resolve）。 */
+  async ensureLoaded(): Promise<void> {
+    await this.pendingLoad;
+  }
+
+  private applyRaw(raw: string): void {
+    if (raw.length === 0) return;
+    this.granted.clear();
+    const fields = raw.split(',');
+    for (const field of fields) {
+      if (field.length > 0) {
+        this.granted.set(field, true);
       }
     }
   }
