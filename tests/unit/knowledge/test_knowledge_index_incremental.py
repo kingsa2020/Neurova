@@ -37,8 +37,8 @@ def _seed(repo, title, content, owner="1", **kw):
 
 
 def _built(repo):
-    """触发一次全量重建，把索引置于"已建立、干净"状态。"""
-    repo._rebuild_vector_index_for_agent("default")
+    """触发一次维护全量重建（含存量分块迁移），把索引置于"已建立、干净"状态。"""
+    repo.maintainIndexes(force=True)
     assert repo._index_dirty is False
 
 

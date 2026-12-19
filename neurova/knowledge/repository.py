@@ -396,27 +396,17 @@ class KnowledgeRepository:
         无关，故全量重建必须遍历全库。agent_id 参数仅保留签名兼容。
 
         P0-2 分块粒度与 P0#1 增量共用 _item_index_docs 单源：
-        - 存量条目无 chunks → 就地惰性分块（split_with_meta 回写，一次性成本）
+        - 存量条目无 chunks 时按整篇模式索引，读路径不写库；一次性分块迁移
+          由维护入口 `maintainIndexes` 显式执行（B4）。
         """
         grouped: Dict[str, List[Dict[str, Any]]] = {}
-        migrated = False
         for items in self._items.values():
             for it in items:
-                if it.get("chunks") is None and it.get("content"):
-                    try:
-                        from neurova.knowledge.splitter import split_with_meta
-
-                        it["chunks"] = split_with_meta(it["content"])
-                        migrated = True
-                    except Exception as e:  # noqa: BLE001
-                        logger.warning("知识条目分块失败（按整篇索引）: %s", e)
                 scope = self._get_shard_scope(it)
                 if scope == "private":
                     grouped.setdefault(f"user:{it.get('owner_user_id', 'default')}", []).append(it)
                 else:
                     grouped.setdefault(scope, []).append(it)
-        if migrated:
-            self._save()
 
         # 重建全部分片（每个分片小、non-incremental 重建成本可控）
         for key, shard_items in grouped.items():
@@ -558,8 +548,11 @@ class KnowledgeRepository:
         return self._ensureFts().health()
 
     def maintainIndexes(self, force: bool = False) -> Dict[str, Any]:
-        """周期维护：增量应用 pending；force=True 时全量重建全部分片。"""
+        """周期维护：一次性分块迁移 + 增量应用 pending；force=True 时全量重建分片。"""
         with self._lock:
+            migrated = self._migrateMissingChunksLocked()
+            if migrated:
+                self._index_dirty = True
             if force:
                 self._rebuild_indexes("")
             else:
@@ -569,7 +562,30 @@ class KnowledgeRepository:
                 "dirty": bool(self._index_dirty),
                 "pending_ops": len(self._pending_ops),
                 "indexes": sum(1 for store in self._indexes.values() if store is not None),
+                "migrated_chunks": migrated,
             }
+
+    def _migrateMissingChunksLocked(self) -> int:
+        """一次性存量分块迁移（调用方持锁；仅在维护/后台路径调用，B4）。
+
+        读路径不再调用：检索只读现有条目/索引，无 chunks 的存量条目按整篇模式
+        检索，等维护任务一次性回填并触发索引重建，避免读请求变全表写。
+        """
+        migrated = 0
+        for items in self._items.values():
+            for it in items:
+                if it.get("chunks") is None and it.get("content"):
+                    try:
+                        from neurova.knowledge.splitter import split_with_meta
+
+                        it["chunks"] = split_with_meta(it["content"])
+                    except Exception as e:  # noqa: BLE001
+                        logger.warning("知识条目分块失败（按整篇索引）: %s", e)
+                        continue
+                    migrated += 1
+        if migrated:
+            self._save()
+        return migrated
 
     def _ensure_indexes(self, agent_id: str) -> None:
         """检索前维护索引（幂等）：dirty→全量重建；有增量操作→按序应用；

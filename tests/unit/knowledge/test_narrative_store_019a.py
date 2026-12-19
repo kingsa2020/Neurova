@@ -54,7 +54,7 @@ def _seedJsonRepo(storageDir, monkeypatch) -> KnowledgeRepository:
     first["graph_node_ids"] = ["n-a", "n-b"]
     first["submission"] = {"state": "pending", "by": "u1", "at": 1700000000.5}
     first["revisions"] = [{"title": "旧标题", "content": "旧正文", "at": 1690000000.0}]
-    repo._rebuild_indexes()
+    repo.maintainIndexes(force=False)
     second = repo.create_knowledge(
         "kai", "公共看板说明", "全员可见，走审批", visibility="public",
         owner_user_id="u2", category="general", detect_conflict=False,
