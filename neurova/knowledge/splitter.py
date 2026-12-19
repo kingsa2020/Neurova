@@ -94,6 +94,42 @@ def build_index_content(
     return "\n".join(parts)
 
 
+def build_entry_index_docs(item: Dict[str, object]) -> List[Dict[str, str]]:
+    """条目 → 索引文档列表（chunk 级 doc_id/content 拼接的唯一单源）。
+
+    分块条目按块输出（块正文为空时按偏移从整篇复原），整篇条目输出一条；
+    全部经 build_index_content 组装，rebuild/增量/embedding/FTS 共用同源文本。
+    """
+    kid = item.get("knowledge_id")
+    if not kid:
+        return []
+    title = str(item.get("title") or "")
+    full = str(item.get("content") or "")
+    summary = str(item.get("event_summary") or "")
+    chunks = item.get("chunks")
+    docs: List[Dict[str, str]] = []
+    if chunks:
+        for ch in chunks:  # type: ignore[union-attr]
+            content = str(ch.get("content") or "")
+            if not content and full:
+                content = full[ch.get("char_start", 0):ch.get("char_end", 0)]
+            docs.append({
+                "id": "%s#%s" % (kid, ch.get("index", 0)),
+                "content": build_index_content(
+                    title, content, str(ch.get("context_header") or ""),
+                    event_summary=summary),
+            })
+    else:
+        docs.append({"id": str(kid), "content": build_index_content(
+            title, full, event_summary=summary)})
+    return docs
+
+
+def build_entry_index_text(item: Dict[str, object]) -> str:
+    """条目完整索引文本（FTS 等整条粒度消费方）：分块条目按块合并。"""
+    return "\n".join(doc["content"] for doc in build_entry_index_docs(item))
+
+
 def _protected_spans(text: str) -> List[Tuple[int, int]]:
     """代码围栏保护区间 [(start, end)]，去重叠并排序。"""
     spans: List[Tuple[int, int]] = []

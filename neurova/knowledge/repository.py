@@ -383,41 +383,10 @@ class KnowledgeRepository:
         return self._indexes[key]
 
     def _item_index_docs(self, item: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """条目 → 索引文档载荷（doc_id 形态与拼接的唯一单源，rebuild/增量共用）。
+        """条目 → 索引文档载荷（doc_id 形态与拼接的唯一单源，rebuild/增量共用）。"""
+        from neurova.knowledge.splitter import build_entry_index_docs
 
-        - 分块条目：doc id = f"{knowledge_id}#{chunk_index}"，content 空时按
-          偏移从正文切片复原（存储不存正文副本的旧契约兼容）。
-        - 整篇模式：doc id = knowledge_id。
-        两种形态都经 build_index_content（标题+context_header+正文）组装，
- preview/重索引/embedding 可字节级复现索引输入。
-        """
-        from neurova.knowledge.splitter import build_index_content
-
-        kid = item.get("knowledge_id")
-        if not kid:
-            return []
-        title = item.get("title", "")
-        full = item.get("content", "")
-        docs: List[Dict[str, Any]] = []
-        chunks = item.get("chunks")
-        if chunks:
-            for ch in chunks:
-                content = ch.get("content") or ""
-                if not content and full:
-                    content = full[ch.get("char_start", 0) : ch.get("char_end", 0)]
-                docs.append(
-                    {
-                        "id": f"{kid}#{ch.get('index', 0)}",
-                        "content": build_index_content(
-                            title, content, ch.get("context_header", ""),
-                            event_summary=str(item.get("event_summary") or ""),
-                        ),
-                    }
-                )
-        else:
-            docs.append({"id": str(kid), "content": build_index_content(
-                title, full, event_summary=str(item.get("event_summary") or ""))})
-        return docs
+        return build_entry_index_docs(item)
 
     def _rebuild_indexes(self, agent_id: str = "") -> None:
         """全量重建全部分片（覆盖**所有** agent 分组）。
@@ -2580,7 +2549,7 @@ class KnowledgeRepository:
         text = str(content or "").strip()
         if not text:
             raise ValueError("块内容不得为空")
-        with self._lock:
+        with self._lock, self._foundationWrite():
             found = self.find_item(knowledge_id)
             if found is None:
                 raise LookupError("知识条目不存在: %s" % knowledge_id)
@@ -2619,6 +2588,8 @@ class KnowledgeRepository:
             ch["index_status"] = "pending" if self._index_dirty else "ready"
             item_meta = stored
             item_meta["updated_at"] = datetime.datetime.now(datetime.timezone.utc).timestamp()
+            # 同批治理投影 + 叙述/底座一次事务：任一步失败整体回滚并重读库内真值
+            self._syncEntryGovernance()
             self._save()
             self._record_index_op("reindex", knowledge_id)
             return ch["revision"]

@@ -23,7 +23,7 @@ from neurova.core.tenant_scope import resolve_tenant, tenant_sql_where
 from neurova.knowledge.lifecycle import isRetrievable
 from neurova.knowledge.search import tokenize
 from neurova.knowledge.share_segment import tenantSegment
-from neurova.knowledge.splitter import build_index_content
+from neurova.knowledge.splitter import build_entry_index_text
 from neurova.core.time_utils import nowIso as _nowIso
 
 logger = get_logger(__name__)
@@ -135,10 +135,7 @@ class KnowledgeFtsIndex:
             self._deleteDoc(kid)
             return False
         values = self._rowValues(agentId, item)
-        tokens = _tokens(build_index_content(
-            str(item.get("title") or ""), str(item.get("content") or ""),
-            event_summary=str(item.get("event_summary") or ""),
-        ))
+        tokens = _tokens(build_entry_index_text(item))
         fingerprint = self._fingerprint(agentId, item, tokens)
         row = self._conn.execute(
             "SELECT rowid, fingerprint FROM knowledge_fts_docs WHERE doc_id = ?", (kid,)
