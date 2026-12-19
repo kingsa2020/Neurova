@@ -10,7 +10,8 @@
  *     GET /stats → data={projects,templates,sessions,workflows}
  *   tasks_api.py @ /v1/tasks：
  *     GET/POST /boards、GET /boards/{id}、GET/POST /boards/{id}/tasks、
- *     PUT /tasks/{id}、PUT /tasks/{id}/move、GET /boards/{id}/stats（全部裸形状，边界归一）
+ *     PUT /tasks/tasks/{id}、PUT /tasks/tasks/{id}/move、GET /boards/{id}/stats
+ *     （tasks_api 端点自带 /tasks 前缀，客户端相对 /api/v1 路径为 /tasks/tasks/{id}；全部裸形状，边界归一）
  *   projects_api.py @ /v1/projects：GET/POST ""、GET/PUT/DELETE /{id}（P1-35 接线）
  *   teams_api.py @ /v1/teams：GET/POST ""、GET/PUT/DELETE /{id}（P1-35 接线）
  *   neurflow_api.py @ /v1/neurflow/workflows：GET/POST ""、GET/PUT/DELETE /{id}
@@ -470,15 +471,15 @@ export class CollaborationApi {
     } as ApiResponse<Task>;
   }
 
-  /** 更新任务（PUT /tasks/{id}，TaskInfo 裸对象边界归一，body 直传后端契约字段） */
+  /** 更新任务（PUT /tasks/tasks/{id}，TaskInfo 裸对象边界归一，body 直传后端契约字段） */
   async updateTask(taskId: string, body: Record<string, Object>): Promise<ApiResponse<Task>> {
-    const res = await this.client.put<Task>(`/tasks/${taskId}`, body);
+    const res = await this.client.put<Task>(`/tasks/tasks/${taskId}`, body);
     return asEnvelope<Task>(res, ['id', 'title']);
   }
 
-  /** 移动任务（看板内拖拽/状态流转，PUT /tasks/{id}/move，TaskInfo 裸对象边界归一） */
+  /** 移动任务（看板内拖拽/状态流转，PUT /tasks/tasks/{id}/move，TaskInfo 裸对象边界归一） */
   async moveTask(taskId: string, body: Record<string, Object>): Promise<ApiResponse<Task>> {
-    const res = await this.client.put<Task>(`/tasks/${taskId}/move`, body);
+    const res = await this.client.put<Task>(`/tasks/tasks/${taskId}/move`, body);
     return asEnvelope<Task>(res, ['id', 'title']);
   }
 

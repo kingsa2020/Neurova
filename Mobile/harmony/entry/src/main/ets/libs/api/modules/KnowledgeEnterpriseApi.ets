@@ -41,10 +41,9 @@ export class KnowledgeEnterpriseApi {
     return this.client.get<EnterpriseSourceList>('/knowledge/enterprise/sources');
   }
 
-  /** 连接健康探测（仅管理员，非管理员 403） */
+  /** 连接健康探测（GET /knowledge/enterprise/sources/{id}/health；仅管理员，非管理员 403） */
   async health(sourceId: string): Promise<ApiResponse<Object>> {
-    const body: Record<string, Object> = {};
-    return this.client.post<Object>(`/knowledge/enterprise/sources/${sourceId}/health`, body);
+    return this.client.get<Object>(`/knowledge/enterprise/sources/${sourceId}/health`);
   }
 
   /** 提交数据源（POST /enterprise/sources，{source_id, descriptor}；仅管理员，403 如实透出） */

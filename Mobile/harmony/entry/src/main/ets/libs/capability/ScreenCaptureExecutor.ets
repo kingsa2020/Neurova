@@ -2,14 +2,14 @@
  * 截屏上报执行器（2026-12-01 MOB-C + §8.4，框架胶水真机档）。
  *
  * 截屏感知（无障碍读屏在鸿蒙是系统接口-only，见实施方案 §8）：
- * - screenshot.capture（@kit.ArkUIKit，API 14+，CUSTOM_SCREEN_CAPTURE
+ * - screenshot.capture（@kit.ArkUI，API 14+，CUSTOM_SCREEN_CAPTURE
  *   normal 级用户弹窗授权一次）可截当前屏 → base64 回执 → 后端多模态
  *   模型读图（端上不建 OCR 解析体系，接 §8 唯一可行增量）；
  * - 采集失败/未授权诚实结构化拒绝（capture_unavailable），不冒充有图；
  * - 截屏内容是全屏敏感信息：后端落敏感值打码口径（复用安卓 M3 凭据
  *   防线的后端侧既有链路），端上只负责采集与回传。
  */
-import { screenshot } from '@kit.ArkUIKit';
+import { screenshot } from '@kit.ArkUI';
 import { image } from '@kit.ImageKit';
 import { util } from '@kit.ArkTS';
 import { common } from '@kit.AbilityKit';
