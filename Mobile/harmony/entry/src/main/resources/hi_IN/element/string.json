@@ -70,6 +70,8 @@
     { "name": "swarm_load_failed", "value": "स्वार्म टोपोलॉजी लोड करने में विफल" },
     { "name": "swarm_members_unit", "value": "सदस्य" },
     { "name": "swarm_edges_unit", "value": "लिंक" },
-    { "name": "swarm_revision_label", "value": "संस्करण" }
+    { "name": "swarm_revision_label", "value": "संस्करण" },
+    { "name": "agent_extension_desc", "value": "एजेंट एक्सटेंशन: सिस्टम एंट्री पॉइंट और Xiaoyi ऑर्केस्ट्रेशन हेतु (प्रश्नोत्तर और मेमोरी एक्सेस)" },
+    { "name": "reason_screen_capture", "value": "डिवाइस ब्रिज स्क्रीन कैप्चर: जब रिमोट कार्य को स्क्रीन देखने की आवश्यकता हो तो अधिकृत कैप्चर (केवल चयनित बैकएंड को भेजा जाता है)" }
   ]
 }

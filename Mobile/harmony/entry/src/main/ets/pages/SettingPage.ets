@@ -58,7 +58,7 @@ import { PlatformAdapter } from '../libs/adapters/PlatformAdapter';
 import { WebSocketAdapter } from '../libs/adapters/WebSocketAdapter';
 import { Logger } from '../libs/logger/Logger';
 import { MessageManager } from '../libs/message/MessageManager';
-import { SettingGroup, SettingItem } from '../libs/types';
+import { SettingGroup, SettingItem, SettingOption } from '../libs/types';
 import { SettingSavePlanner } from '../libs/settings/SettingSavePlanner';
 
 /** 日志标签 */
@@ -109,6 +109,61 @@ export class SettingViewHelper {
     return SettingSavePlanner.applySaved(groups, [{ key, value: newValue }]);
   }
 
+  /** 支持语言选项（与 I18nManager.SUPPORTED_LOCALES 11 语对齐，单一选项表） */
+  static languageOptions(): SettingOption[] {
+    return [
+      { label: '简体中文', value: 'zh-CN' },
+      { label: 'English', value: 'en-US' },
+      { label: '日本語', value: 'ja-JP' },
+      { label: '한국어', value: 'ko-KR' },
+      { label: 'Français', value: 'fr-FR' },
+      { label: 'Deutsch', value: 'de-DE' },
+      { label: 'Español', value: 'es-ES' },
+      { label: 'Русский', value: 'ru-RU' },
+      { label: 'العربية', value: 'ar-SA' },
+      { label: 'हिन्दी', value: 'hi-IN' },
+      { label: 'Italiano', value: 'it-IT' },
+    ];
+  }
+
+  /**
+   * 语言是本地偏好（后端 language 键已退役）：后端分组无 language 行时补进
+   * general 组；已有则把当前记忆语言回填为选中值。
+   */
+  static ensureLanguageItem(groups: SettingGroup[], currentLocale: string): SettingGroup[] {
+    if (SettingViewHelper.findItem(groups, 'language') !== undefined) {
+      return SettingViewHelper.updateItemValue(groups, 'language', currentLocale);
+    }
+    const languageItem: SettingItem = {
+      key: 'language',
+      label: '语言',
+      description: '应用界面语言',
+      type: 'select',
+      value: currentLocale,
+      defaultValue: currentLocale,
+      group: 'general',
+      options: SettingViewHelper.languageOptions(),
+    };
+    const next: SettingGroup[] = [];
+    let merged = false;
+    for (const group of groups) {
+      if (group.key === 'general') {
+        const items: SettingItem[] = [languageItem];
+        for (const item of group.items) {
+          items.push(item);
+        }
+        next.push({ key: group.key, title: group.title, icon: group.icon, items: items });
+        merged = true;
+      } else {
+        next.push(group);
+      }
+    }
+    if (!merged) {
+      next.unshift({ key: 'general', title: '通用', icon: '⚙️', items: [languageItem] });
+    }
+    return next;
+  }
+
   /**
    * 按 group key 列表过滤分组，只返回 keys 中包含的分组（保持原顺序）
    */
@@ -145,10 +200,7 @@ export class SettingViewHelper {
           {
             key: 'language', label: '语言', description: '应用界面语言',
             type: 'select', value: 'zh-CN', defaultValue: 'zh-CN', group: 'general',
-            options: [
-              { label: '简体中文', value: 'zh-CN' },
-              { label: 'English', value: 'en-US' },
-            ],
+            options: SettingViewHelper.languageOptions(),
           },
           {
             key: 'clear_cache', label: '清除缓存', description: '清理本地临时数据',
@@ -345,6 +397,8 @@ export struct SettingPage {
       this.logger.error(TAG, '加载设置失败，使用默认分组', e as Error);
       this.groups = SettingViewHelper.buildDefaultGroups();
     } finally {
+      // 语言为本地偏好：后端不返回 language 行时补一条并同步当前记忆语言
+      this.groups = SettingViewHelper.ensureLanguageItem(this.groups, this.appStore.language);
       if (this.singleGroupKey !== '') {
         // 单组模式：只保留导航菜单点入的目标分组
         this.groups = this.groups.filter((g: SettingGroup) => g.key === this.singleGroupKey);
@@ -408,9 +462,11 @@ export struct SettingPage {
     if (key === 'theme') {
       this.applyTheme(newValue as string);
     }
-    // 语言切换：同步 AppStore
+    // 语言切换：本地偏好（后端 language 键已退役），不写 settings 接口
     if (key === 'language') {
       this.appStore.setLanguage(newValue as string);
+      this.originalGroups = SettingSavePlanner.applySaved(this.originalGroups, [{ key, value: newValue }]);
+      return;
     }
     // 实时持久化；成功后同步原始快照，避免 saveAll 重复 PUT（NEW-MOB-3）
     try {

@@ -70,6 +70,8 @@
     { "name": "swarm_load_failed", "value": "Error al cargar la topología del enjambre" },
     { "name": "swarm_members_unit", "value": "miembros" },
     { "name": "swarm_edges_unit", "value": "enlaces" },
-    { "name": "swarm_revision_label", "value": "revisión" }
+    { "name": "swarm_revision_label", "value": "revisión" },
+    { "name": "agent_extension_desc", "value": "Extensión de agente: para entradas del sistema y orquestación de Xiaoyi (preguntas y acceso a memoria)" },
+    { "name": "reason_screen_capture", "value": "Captura de pantalla del puente de dispositivo: captura autorizada cuando una tarea remota necesita ver la pantalla (solo se envía al backend seleccionado)" }
   ]
 }

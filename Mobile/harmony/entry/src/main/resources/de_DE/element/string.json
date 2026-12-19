@@ -70,6 +70,8 @@
     { "name": "swarm_load_failed", "value": "Schwarm-Topologie konnte nicht geladen werden" },
     { "name": "swarm_members_unit", "value": "Mitglieder" },
     { "name": "swarm_edges_unit", "value": "Verbindungen" },
-    { "name": "swarm_revision_label", "value": "Integrationsversion" }
+    { "name": "swarm_revision_label", "value": "Integrationsversion" },
+    { "name": "agent_extension_desc", "value": "Agent-Erweiterung: für Systemeinstiegspunkte und Xiaoyi-Orchestrierung (Fragen/Antworten und Speicherzugriff)" },
+    { "name": "reason_screen_capture", "value": "Bildschirmaufnahme der Gerätebrücke: autorisierte Aufnahme, wenn eine Remote-Aufgabe den Bildschirm sehen muss (nur an das gewählte Backend gesendet)" }
   ]
 }

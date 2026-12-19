@@ -70,6 +70,8 @@
     { "name": "swarm_load_failed", "value": "فشل تحميل طوبولوجيا السرب" },
     { "name": "swarm_members_unit", "value": "أعضاء" },
     { "name": "swarm_edges_unit", "value": "روابط" },
-    { "name": "swarm_revision_label", "value": "إصدار التكامل" }
+    { "name": "swarm_revision_label", "value": "إصدار التكامل" },
+    { "name": "agent_extension_desc", "value": "ملحق الوكيل: لنقاط دخول النظام وتنسيق Xiaoyi (الأسئلة والأجوبة والوصول إلى الذاكرة)" },
+    { "name": "reason_screen_capture", "value": "التقاط شاشة جسر الجهاز: التقاط مصرح به عندما تحتاج مهمة بعيدة إلى رؤية الشاشة (يُرسل فقط إلى الخادم المختار)" }
   ]
 }

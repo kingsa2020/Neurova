@@ -70,6 +70,8 @@
     { "name": "swarm_load_failed", "value": "협업 그래프 로드 실패" },
     { "name": "swarm_members_unit", "value": "멤버" },
     { "name": "swarm_edges_unit", "value": "연결" },
-    { "name": "swarm_revision_label", "value": "통합 리비전" }
+    { "name": "swarm_revision_label", "value": "통합 리비전" },
+    { "name": "agent_extension_desc", "value": "에이전트 확장: 시스템 진입점과 샤오이 오케스트레이션의 질의응답/메모리 접근용" },
+    { "name": "reason_screen_capture", "value": "디바이스 브리지 화면 캡처: 원격 작업이 화면 내용을 확인할 때 승인된 캡처(선택한 백엔드로만 전송)" }
   ]
 }

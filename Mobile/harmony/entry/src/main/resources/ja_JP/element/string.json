@@ -70,6 +70,8 @@
     { "name": "swarm_load_failed", "value": "協作図の読み込みに失敗しました" },
     { "name": "swarm_members_unit", "value": "メンバー" },
     { "name": "swarm_edges_unit", "value": "リンク" },
-    { "name": "swarm_revision_label", "value": "統合リビジョン" }
+    { "name": "swarm_revision_label", "value": "統合リビジョン" },
+    { "name": "agent_extension_desc", "value": "エージェント拡張：システム入口と小芸オーケストレーションからの質問応答/メモリ取得用" },
+    { "name": "reason_screen_capture", "value": "デバイスブリッジ画面キャプチャ：リモートタスクが画面内容を確認する際に許可を得て取得（選択したバックエンドにのみ送信）" }
   ]
 }

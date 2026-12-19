@@ -70,6 +70,8 @@
     { "name": "swarm_load_failed", "value": "Caricamento della topologia dello sciame non riuscito" },
     { "name": "swarm_members_unit", "value": "membri" },
     { "name": "swarm_edges_unit", "value": "collegamenti" },
-    { "name": "swarm_revision_label", "value": "revisione" }
+    { "name": "swarm_revision_label", "value": "revisione" },
+    { "name": "agent_extension_desc", "value": "Estensione agente: per ingressi di sistema e orchestrazione Xiaoyi (domande/risposte e accesso memoria)" },
+    { "name": "reason_screen_capture", "value": "Cattura schermo del ponte dispositivo: cattura autorizzata quando un'attività remota deve vedere lo schermo (inviata solo al backend selezionato)" }
   ]
 }

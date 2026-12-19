@@ -70,6 +70,8 @@
     { "name": "swarm_load_failed", "value": "Échec du chargement de la topologie" },
     { "name": "swarm_members_unit", "value": "membres" },
     { "name": "swarm_edges_unit", "value": "liens" },
-    { "name": "swarm_revision_label", "value": "révision" }
+    { "name": "swarm_revision_label", "value": "révision" },
+    { "name": "agent_extension_desc", "value": "Extension d'agent : pour les points d'entrée système et l'orchestration Xiaoyi (questions-réponses et accès mémoire)" },
+    { "name": "reason_screen_capture", "value": "Capture d'écran du pont d'appareil : capture autorisée lorsqu'une tâche distante doit voir l'écran (envoyée uniquement au backend choisi)" }
   ]
 }

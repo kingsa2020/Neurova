@@ -70,6 +70,8 @@
     { "name": "swarm_load_failed", "value": "Не удалось загрузить топологию роя" },
     { "name": "swarm_members_unit", "value": "участников" },
     { "name": "swarm_edges_unit", "value": "связей" },
-    { "name": "swarm_revision_label", "value": "версия интеграции" }
+    { "name": "swarm_revision_label", "value": "версия интеграции" },
+    { "name": "agent_extension_desc", "value": "Расширение агента: для системных точек входа и оркестрации Xiaoyi (вопросы-ответы и доступ к памяти)" },
+    { "name": "reason_screen_capture", "value": "Захват экрана моста устройства: авторизованный захват, когда удалённой задаче нужно увидеть экран (отправляется только выбранному бэкенду)" }
   ]
 }

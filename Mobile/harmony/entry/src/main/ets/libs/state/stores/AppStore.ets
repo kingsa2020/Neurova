@@ -5,6 +5,7 @@
  */
 import { StateManager } from '../StateManager';
 import { EventBus } from '../../bus/EventBus';
+import { I18nManager, Locale } from '../../i18n/I18nManager';
 
 const KEY_THEME = 'app:theme';        // 'light' | 'dark'
 const KEY_LANGUAGE = 'app:language';  // 'zh-CN' | 'en-US' | ...
@@ -38,8 +39,8 @@ export class AppStore {
   }
 
   setLanguage(lang: string): void {
-    this.state.set(KEY_LANGUAGE, lang);
-    this.bus.emit('language:changed', lang);
+    // 单一事实源：I18nManager 持久化同一 StateManager 键并广播 language:changed
+    I18nManager.getInstance().setLocale(lang as Locale);
   }
 
   get sidebarCollapsed(): boolean {

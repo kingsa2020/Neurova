@@ -13,6 +13,7 @@
 import { HttpClient } from '../HttpClient';
 import { asEnvelope } from '../envelope';
 import { ApiResponse, SettingItem, SettingGroup, SettingType } from '../../types';
+import { buildSettingsUpdate } from '../../settings/SettingsUpdatePlanner';
 
 /** 设置更新请求体 */
 export interface SettingUpdateBody {
@@ -186,10 +187,27 @@ export class SettingsApi {
     return { code: ok.code, message: ok.message, data: toSettingItem(dto.key, dto.value) } as ApiResponse<SettingItem>;
   }
 
-  /** 更新设置项（PUT /settings/{key}，body {value}；值类型由前端按 SettingType 决定） */
+  /**
+   * 更新设置项：
+   * - 平铺键（theme 等）→ PUT /settings/{key} body {value}；
+   * - 嵌套键（general.app_name 等）→ PUT /settings 整表提交结构化 section（H-06，
+   *   单键 PUT 会落成 flat 键 "general.app_name" 导致重载重复组/修改不生效）。
+   */
   async update(key: string, value: Object): Promise<ApiResponse<SettingItem>> {
-    const body: SettingUpdateBody = { value: value };
-    const res = await this.client.put<SettingKeyValueDto>(`/settings/${key}`, body);
+    const plan = buildSettingsUpdate(key, value);
+    if (plan.wholeTable) {
+      const res = await this.client.put<SettingsResponseDto>(plan.path, plan.body);
+      const ok = asEnvelope<SettingsResponseDto>(res, ['settings']);
+      if (ok.code !== 0 || !ok.data) {
+        throw new Error(ok.message && ok.message.length > 0 ? ok.message : '设置保存失败');
+      }
+      return {
+        code: ok.code,
+        message: ok.message,
+        data: toSettingItem(key, value),
+      } as ApiResponse<SettingItem>;
+    }
+    const res = await this.client.put<SettingKeyValueDto>(plan.path, plan.body);
     const ok = asEnvelope<SettingKeyValueDto>(res, ['key', 'value']);
     if (ok.code !== 0 || !ok.data) {
       throw new Error(ok.message && ok.message.length > 0 ? ok.message : '设置保存失败');

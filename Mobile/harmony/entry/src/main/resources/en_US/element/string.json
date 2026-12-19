@@ -70,6 +70,8 @@
     { "name": "swarm_load_failed", "value": "Failed to load collaboration graph" },
     { "name": "swarm_members_unit", "value": "members" },
     { "name": "swarm_edges_unit", "value": "links" },
-    { "name": "swarm_revision_label", "value": "revision" }
+    { "name": "swarm_revision_label", "value": "revision" },
+    { "name": "agent_extension_desc", "value": "Agent extension: provides Q&A and memory access for system entry points and Xiaoyi orchestration" },
+    { "name": "reason_screen_capture", "value": "Device bridge screen capture: authorized capture when a remote task needs to view screen content (sent only to your selected backend)" }
   ]
 }

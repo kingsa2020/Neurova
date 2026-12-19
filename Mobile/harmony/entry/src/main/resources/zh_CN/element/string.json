@@ -70,6 +70,8 @@
     { "name": "swarm_load_failed", "value": "协作图加载失败" },
     { "name": "swarm_members_unit", "value": "个成员" },
     { "name": "swarm_edges_unit", "value": "条关系" },
-    { "name": "swarm_revision_label", "value": "集成版本" }
+    { "name": "swarm_revision_label", "value": "集成版本" },
+    { "name": "reason_screen_capture", "value": "设备桥截屏感知：远程任务需要查看屏幕内容时经授权截取（内容仅发送至用户所选的后端服务）" },
+    { "name": "agent_extension_desc", "value": "智星智能体扩展：供系统入口与小艺编排调用（问答/记忆存取）" }
   ]
 }
