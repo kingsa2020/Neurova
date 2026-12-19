@@ -342,6 +342,64 @@ def _messageActivityDates(messages: List[Dict[str, Any]]) -> set:
     return days
 
 
+_SESSION_ACTIVITY_CACHE_TTL_SECONDS = 60.0
+_SESSION_ACTIVITY_CACHE_MAX = 4096
+
+
+def _cachedSessionActivity(
+    agent_id: str,
+    session_id: str,
+    summary: Dict[str, Any],
+    repo: Any = None,
+) -> tuple:
+    """单会话活动（活跃日 + 消息跨度）按摘要指纹短 TTL 缓存（B7）。
+
+    缓存挂在 SessionRepository 实例上（生产为进程单例）：同一会话摘要
+    （updated_at + total_messages）下 60s 内重复查询直接复用上次聚合，
+    不再逐会话读消息文件；摘要变化即自然换键重读。拿不到可挂载 dict 的
+    替身仓库则退化为直读，不影响正确性。
+    """
+    key = (
+        str(agent_id or ""),
+        str(session_id or ""),
+        str(summary.get("updated_at") or ""),
+        int(summary.get("total_messages") or 0),
+    )
+    cache = None
+    if repo is not None:
+        existing = getattr(repo, "_usageActivityCache", None)
+        if isinstance(existing, dict):
+            cache = existing
+        else:
+            try:
+                candidate: Dict[Any, Any] = {}
+                setattr(repo, "_usageActivityCache", candidate)
+                cache = candidate
+            except Exception:  # noqa: BLE001 — 不可挂载的替身仓库直接退化
+                cache = None
+    now = time.monotonic()
+    if cache is not None:
+        hit = cache.get(key)
+        if hit is not None and now - float(hit[0]) < _SESSION_ACTIVITY_CACHE_TTL_SECONDS:
+            return hit[1], hit[2]
+    messages = _sessionMessages(agent_id, session_id)
+    dates = frozenset(_messageActivityDates(messages))
+    span = _messageSpanSeconds(messages)
+    if cache is not None:
+        if len(cache) >= _SESSION_ACTIVITY_CACHE_MAX:
+            expired = [
+                k for k, v in cache.items()
+                if now - float(v[0]) >= _SESSION_ACTIVITY_CACHE_TTL_SECONDS
+            ]
+            for k in expired:
+                cache.pop(k, None)
+            if len(cache) >= _SESSION_ACTIVITY_CACHE_MAX:
+                oldest = min(cache, key=lambda k: float(cache[k][0]))
+                cache.pop(oldest, None)
+        cache[key] = (now, dates, span)
+    return dates, span
+
+
 def _empty_usage_overview(days: int, scope: str) -> Dict[str, Any]:
     """空库零态（契约完整，绝不 500）：summary 全 0、heatmap 连续窗口全 0。"""
     today = date.today()
@@ -426,10 +484,12 @@ async def get_usage_overview(
 
         # 会话摘要（用户口径过滤；admin 为全站口径，仅用于活跃日期/最长会话时长）
         sessions: List[Dict[str, Any]] = []
+        session_repo: Any = None
         try:
             from neurova.session_repository import get_session_repository
 
-            sessions = get_session_repository().list_sessions(user_id=queryUserId or "")
+            session_repo = get_session_repository()
+            sessions = session_repo.list_sessions(user_id=queryUserId or "")
         except Exception:
             sessions = []
 
@@ -474,11 +534,11 @@ async def get_usage_overview(
         for s in sessions:
             agent_id = str(s.get("agent_id") or "")
             session_id = str(s.get("session_id") or "")
-            messages = _sessionMessages(agent_id, session_id)
-            active_dates |= _messageActivityDates(messages)
-            longest_session_seconds = max(
-                longest_session_seconds, _messageSpanSeconds(messages)
+            dates, span = _cachedSessionActivity(
+                agent_id, session_id, s, repo=session_repo
             )
+            active_dates |= dates
+            longest_session_seconds = max(longest_session_seconds, span)
         current_streak, longest_streak = compute_streaks(active_dates, today)
 
         cache_summary: Dict[str, Any] = {}
