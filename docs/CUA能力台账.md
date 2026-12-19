@@ -234,6 +234,35 @@ refused 结果由 `REFUSAL_RETRY_ADVICE`（`action_result.py`，单一事实源�
   （该目录为 gitignore，关键读数已并入本台账）。自动断路器阈值保持单源默认，回归即自动降 slow 且
   `NEUROVA_CU_MODE=off` 可一键回退。
 
+## 能力驱动流式观察 / 语音 / 覆盖层（B5）
+
+- 能力门 `stream_lane.resolveStreamLane`：仅当 `model_facts` 能力事实 `realtime=True`
+  （只认 provider/模型显式实时协议标志，`audio`/`video` 理解位不等价）且系统权限可用
+  （`capability_state` 截图+输入 available，或调用方显式 permissionGranted=True）且
+  `NEUROVA_CU_STREAM` 未关时返回 `available=true/mode=realtime_stream/reason=realtime_protocol_ready`；
+  否则返回 `available=false/fallback=fast_slow`（无实时能力不启动任何采集、不伪装流式）。
+- 流式帧源 `StreamFrameLane`：只接受 `SessionScope`（跨租户隔离）；`emitIfChanged()`
+  按需抓帧（`frame_cache.captureFrame` 内存 LRU，不落盘/无后台线程/无常驻录屏），
+  `max_fps` 硬上限 1.0；首帧为基线、后续复用 `frame_cache.frameDiff`（`framesDiffer`）
+  只下行变化帧；裁剪/降采样 `prepareStreamFrame`；交付前经 `TurnVisionBudget.requestTurnVision
+  (b64, "stream")` 同源封顶并取走计数；返回仅元数据（无 base64），像素只经
+  `onFrame(payload, info)` 回调给实时提供方；`stop()`/取消令牌（Stop/Esc）/`desktop_pause`
+  即停不再抓帧。
+- 语音 `voice_lane`：`processVoiceTurn` 复用既有 `UnifiedVoicePipeline.process_asr`
+  （与 `/audio/transcribe` 同源），`isCompleteUtterance` 半句闸（未 final/结尾连接词或
+  逗号/未闭合引号括号不执行）；完整文本与文字同入口 `handleVoiceText`：回合进行中
+  自动 `submitSteer` 中途插话、否则先走 B1 白名单本地命令（零模型），未命中原 chat
+  入口；原始音频不进返回体/不落盘；TTS 仅可选复用 `process_tts`；`NEUROVA_CU_VOICE=off`
+  禁用回退。
+- 覆盖层 `overlay`：`point/box/circle/arrow` 四形状标记校验 + `overlaySummary`
+  文本/坐标退化说明（无前端渲染也可读）；`computer_point_at` 命中后自动附
+  `overlay`（marks+summary），`_emit_computer_event` 将其转发到既有
+  `computer_action` 事件 `payload.overlay`（不新增事件类型/无像素/无前端硬依赖）。
+- `computer_status` 增只读 `realtime_lane` 块（同一能力门判定；无能力显示
+  `available=false/fallback=fast_slow`）。
+- 回滚：`NEUROVA_CU_STREAM=off` / `NEUROVA_CU_VOICE=off` 自动回 fast/slow；无实时能力永不启用。
+- 测试：`tests/unit/computer_use/test_stream_lane.py`。
+
 ## 已证明矩阵（delivered = 测试断言过状态变化）
 
 | 后端 | 动作 | 路线 | 证据 | 证明 |
@@ -263,3 +292,4 @@ refused 结果由 `REFUSAL_RETRY_ADVICE`（`action_result.py`，单一事实源�
 | desktop: 本地零模型命令（B1） | 输入边界 `scroll down` → FastPlan 共享链（零模型） | global_input | 单测：中英白名单/负例/注入/输出过 `validateFastPlan`、schema 无 `command`、聊天边界命中不调模型与未命中原路径、REST 鉴权/租约 409/暂停 409/租户隔离/授权 digest/审计；真机 live-verify：真 `ChatPreflightMixin._check_local_computer_command` 「scroll down」→ `model_facts.resolveActiveModel` 调用 0 次、`command_dispatched=true`、anchor `action_result`（route=global_input/effect=suspected_noop/retry=reobserve）、`EventType.COMPUTER_ACTION` 面板事件 computer_scroll + computer_fast、审计表 `tool_name=computer_fast session_id=b1-live-session`；普通任务 miss 不拦截（reply None/audit 不变） | tests/unit/computer_use/test_fast_commands.py / tests/unit/api/test_computer_command_api.py；2026-12-19 live-verify（Notepad 长文档，session=b1-live-session） |
 | desktop: 轮级轻量护栏（B2） | computer_fast result.state + TurnComputerState + fast_decider | global_input | 单测：SessionScope 必填/轮首换新/跨会话隔离/子任务共享/阈值文案/ledger-retry-stall 同源/快判定器超时与无模型 fail-soft/预算封顶/不覆盖 action_result；真会话 live-verify：预绑定 scope(default,b2-live-session)，连续 2 次 wait 快批 `remaining_fast_calls` 8→7→6、`remaining_steps` 32→31→30，`computer_status.computer_state` active=true/fast_calls=2；两次失败（不同参）`repeated_failure` 1→2 且 `next_hint` 带「同一动作已重复失败…不要重放」+ 判定器建议；同参第 3 次被既有 retry 门 `TOOL_RETRY_SUPPRESSED` 拦下；新轮 `reset_turn_tool_messages` 后 active=false/fast_calls=0；快判定器可用态 source=model、不可用 source=fallback（RuntimeError 回落规则） | tests/unit/computer_use/test_turn_computer_state.py；2026-12-20 live-verify（真 ToolExecutor + 真 wait/click_element 拒绝链，session=b2-live-session） |
 | desktop: 只读探针（B3） | computer_probe（只读聚合能力/窗口/前台/匹配） | not_applicable | 单测：假 manager/窗口/能力四态、无副作用（无 target_text 不截图）、include 封闭枚举、具名 blockers（无 infeasible）、env off 拒绝+工具面隐藏、参数白名单/只读声明/三面一致/EvalCase；真机 Notepad live-verify：`success=true`、7 轴（screenshot/input/uia/aria/vision/som available、camofox not-configured）、blockers 仅 `camofox_not_configured`、窗口子集 1 条 `b3_live.txt - Notepad`、foreground matched；`model_facts.resolveActiveModel` 调用 0、lease=None、unverified=0、审计新增仅 `computer_probe`；`computer_status` 同租户/session/paused/lease/unverified 读数一致 | tests/unit/computer_use/test_computer_probe.py；2026-12-20 live-verify（真 Notepad + 真 capability_state/list_windows） |
+| desktop: 能力驱动流式/语音/覆盖层（B5） | StreamFrameLane + voice_lane + overlay + realtime_lane | not_applicable | 单测：无实时能力（含仅 audio/video 理解位）自动回退 fast_slow 且零采集、stream/voice=off 与权限拒绝回退、变化门控 ≤1fps/裁剪降采样/TurnVisionBudget(stream) 封顶/Stop-Esc-取消-暂停止流/元数据无 base64 不落盘、语音半句不执行、本地命令同入口/未命中回 chat/中途自动 steer/TTS 可选/原始音频不进结果、overlay 四形状与 point_at 载荷无像素；live-verify：fake 实时流 `changed→throttled→unchanged→budget_exhausted`（budget_limit=1、callback frames=1、stop=esc）、语音 'scroll down'→真本地命令授权执行（route=global_input/effect=unverifiable/mode_reason=local_command/raw_audio_in_result=false）、半句 '打开然后' 不执行、overlay 四形状 summary 输出、`computer_status.realtime_lane` 无能力回退 fast_slow | tests/unit/computer_use/test_stream_lane.py；2026-12-20 live-verify（fake 流 + 真 Notepad/ToolExecutor） |

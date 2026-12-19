@@ -161,6 +161,18 @@ class ComputerInsightToolsMixin:
             stateBlock = _task_state.stateSummary(tenant, session)
         except Exception as exc:  # noqa: BLE001 - 状态读数失败不拖垮状态面
             stateBlock = {"enabled": False, "error": f"task_state_error: {exc}"}
+        # B5：能力驱动的实时流/语音 lane 读数（无实时能力自动回退 fast/slow）
+        try:
+            from neurova.computer_use import stream_lane as _stream_lane
+
+            laneBlock = _stream_lane.resolveStreamLane(
+                agent=getattr(self, "_agent", None)
+            )
+        except Exception as exc:  # noqa: BLE001 - 能力门失败按不可用回退
+            laneBlock = {
+                "available": False, "mode": "fallback", "reason": f"lane_error: {exc}",
+                "fallback": "fast_slow",
+            }
         return {
             "success": True,
             "tenant_id": tenant,
@@ -175,6 +187,7 @@ class ComputerInsightToolsMixin:
             ),
             "computer_use_mode": modeBlock,
             "computer_state": stateBlock,
+            "realtime_lane": laneBlock,
         }
 
     async def _execute_computer_probe(self, params: Dict) -> Dict:

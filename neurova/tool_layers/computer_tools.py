@@ -1196,6 +1196,20 @@ class ComputerToolsMixin:
             uiaLookup=_uiaLookup,
             vlmFn=_vlmFn if llm_client is not None else None,
         )
+        # B5：带坐标的覆盖层标记（复用既有 computer_action 通道；无前端渲染时
+        # 用 summary 文本/坐标退化）
+        if res.get("state") == "measured":
+            try:
+                from neurova.computer_use import overlay as _overlay
+
+                mark = _overlay.normalizeOverlayMark(
+                    "point", {"x": res.get("x"), "y": res.get("y")}, label=target
+                )
+                overlayPayload = _overlay.buildOverlayPayload(mark)
+                if overlayPayload:
+                    res["overlay"] = overlayPayload
+            except Exception:  # noqa: BLE001 - 覆盖层增强失败不影响定位结果
+                logger.debug("overlay 构建失败（忽略）", exc_info=True)
         try:
             await self._emit_computer_event("computer_point_at", params, res)
         except Exception:  # noqa: BLE001 - 事件广播失败不影响结果
@@ -2177,6 +2191,11 @@ class ComputerToolsMixin:
             action_result = result.get("action_result") if isinstance(result, dict) else None
             if isinstance(action_result, dict):
                 payload["action_result"] = action_result
+            # B5：覆盖层带坐标标记（point/box/circle/arrow，无像素；无前端 overlay 时
+            # payload.overlay.summary 即文本/坐标退化说明）
+            overlayPayload = result.get("overlay") if isinstance(result, dict) else None
+            if isinstance(overlayPayload, dict):
+                payload["overlay"] = overlayPayload
             # 增强③：窗口清单进载荷（computer_list_windows 的前端表格数据源）；
             # 按需出现——其它工具的广播不带 windows 键。
             windows = result.get("windows") if isinstance(result, dict) else None
