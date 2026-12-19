@@ -16,6 +16,8 @@ import { Router, RouteNames } from '../routing/Router';
 import { PendingDeepLink } from '../routing/PendingDeepLink';
 import { AuthStore } from '../libs/state/stores/AuthStore';
 import { StorageAdapter } from '../libs/adapters/StorageAdapter';
+import { PlatformAdapter, NetworkState } from '../libs/adapters/PlatformAdapter';
+import { AppStore } from '../libs/state/stores/AppStore';
 import { Logger } from '../libs/logger/Logger';
 import { ServerProfiles } from '../libs/config/ServerProfiles';
 import { ConfigManager } from '../libs/config/ConfigManager';
@@ -31,6 +33,9 @@ import { KeyboardAvoidMode } from '@kit.ArkUI';
 struct Index {
   private router = Router.getInstance();
   private authStore = new AuthStore();
+  private appStore = new AppStore();
+  private platform = PlatformAdapter.getInstance();
+  private offNetworkListener?: () => void;
   private logger = Logger.getInstance();
   // 系统栏避让高度（EntryAbility 按设备实况写入 px；不同分辨率/挖孔/导航栏形态自适应）
   @StorageProp('appTopInsetPx') private topInsetPx: number = 0;
@@ -62,7 +67,12 @@ struct Index {
   }
 
   async aboutToAppear() {
-    // 键盘避让改 RESIZE：默认 OFFSET 会把整页上移（聊天页键盘弹起时头部/消息被顶出
+    // H-12：网络状态装配——首读 hasDefaultNetSync 并订阅系统网络变化写入 AppStore
+    this.appStore.setOnline(this.platform.getNetworkState().isConnected);
+    this.offNetworkListener = this.platform.onNetworkChange((state: NetworkState) => {
+      this.appStore.setOnline(state.isConnected);
+    });
+    // 键盘避让改 RESIZE：默认 OFFSET 会把整页上移，聊天页键盘弹起时头部/消息被顶出
     // 屏幕外）；RESIZE 让页面收缩、输入条上浮，头部与消息保持可见
     this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);
     // 冷启动先恢复终端档案并把地址落到 HTTP 装配点（设计方案 §4.5，S0 接线）
@@ -108,6 +118,13 @@ struct Index {
   @Builder
   destBuilder(name: string) {
     pageMap(name)
+  }
+
+  aboutToDisappear() {
+    if (this.offNetworkListener !== undefined) {
+      this.offNetworkListener();
+      this.offNetworkListener = undefined;
+    }
   }
 
   build() {

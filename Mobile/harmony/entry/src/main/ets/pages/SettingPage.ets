@@ -54,7 +54,6 @@ import { Router, RouteNames } from '../routing/Router';
 import { StyleManager, ThemeMode } from '../libs/style/StyleManager';
 import { ConfigManager } from '../libs/config/ConfigManager';
 import { ServerProfiles } from '../libs/config/ServerProfiles';
-import { PlatformAdapter } from '../libs/adapters/PlatformAdapter';
 import { WebSocketAdapter } from '../libs/adapters/WebSocketAdapter';
 import { Logger } from '../libs/logger/Logger';
 import { MessageManager } from '../libs/message/MessageManager';
@@ -324,7 +323,6 @@ export struct SettingPage {
   private router = Router.getInstance();
   private sm = StyleManager.getInstance();
   private cm = ConfigManager.getInstance();
-  private platform = PlatformAdapter.getInstance();
   private logger = Logger.getInstance();
   private msg = MessageManager.getInstance();
 
@@ -620,15 +618,8 @@ export struct SettingPage {
   /** 执行退出登录：清除认证状态 → 重置路由到登录页 */
   private async logout(): Promise<void> {
     try {
-      // 推送令牌注销（fire-and-forget；失败不影响登出）。
-      // deviceId 与登录上报同走 PlatformAdapter.getDeviceId() 单源（后端按 device_id
-      // 索引注册表，两端口径不一致时注销永远打不中登记项——审计 3.8-5）；
-      // 仅在真实推送令牌存在时发起，从未上报过的设备不发无主请求
-      if (this.cm.get<string>('push_token', '').length > 0) {
-        this.api.push.remove(this.platform.getDeviceId()).catch((e: Object) => {
-          this.logger.warn(TAG, '推送令牌注销失败（不影响登出）', e as Error);
-        });
-      }
+      // H-11：Push Kit 未集成（无真实推送令牌，登录也未上报），登出不对后端
+      // 发无主注销请求；真实集成后在此按 PushApi.remove 契约注销同一设备 ID。
       // H-05：等后端登出 + 本地清理完成后再跳登录页
       await this.authStore.logout();
       this.msg.success('已退出登录');

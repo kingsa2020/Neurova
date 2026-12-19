@@ -28,7 +28,6 @@ import { StyleManager, ThemeMode } from '../libs/style/StyleManager';
 import { Logger } from '../libs/logger/Logger';
 import { MessageManager } from '../libs/message/MessageManager';
 import { ConfigManager } from '../libs/config/ConfigManager';
-import { PlatformAdapter } from '../libs/adapters/PlatformAdapter';
 import { ServerProfiles } from '../libs/config/ServerProfiles';
 import { http } from '@kit.NetworkKit';
 
@@ -57,7 +56,6 @@ export struct LoginPage {
   // 统一库单例
   private api = ApiFacade.getInstance();
   private cm = ConfigManager.getInstance();
-  private platform = PlatformAdapter.getInstance();
   private authStore = new AuthStore();
   private router = Router.getInstance();
   private sm = StyleManager.getInstance();
@@ -87,19 +85,8 @@ export struct LoginPage {
         if (meRes.code === 0 && meRes.data) {
           this.authStore.setUser(meRes.data);
         }
-        // 登录成功后上报推送令牌（fail-soft；设计方案 §8.4 S-3）。
-        // 只上报真实令牌：本应用尚未集成 Push Kit，config 里不会有真值——
-        // 此前伪造 local- 随机串上报只会污染后端推送注册表（审计 3.8-5），
-        // 真实集成落地后由集成方写入 push_token，这里才会上报。
-        // deviceId 走 PlatformAdapter.getDeviceId() 单源，与登出注销同口径。
-        try {
-          const pushToken = this.cm.get<string>('push_token', '');
-          if (pushToken.length > 0) {
-            await this.api.push.upsert('harmony', pushToken, this.platform.getDeviceId());
-          }
-        } catch (pushErr) {
-          this.logger.warn('LoginPage', '推送令牌上报失败（不影响登录）', pushErr as Error);
-        }
+        // H-11：本应用尚未集成 Push Kit（无真实推送令牌），不在登录后空转上报；
+        // 真实集成落地后在此按 PushApi.upsert 契约上报并统一使用持久化设备 ID。
         this.msg.success('登录成功');
         // 清空栈并跳转到 Dashboard
         this.router.resetTo(RouteNames.SHELL);

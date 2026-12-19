@@ -1,7 +1,7 @@
 import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
-import { HttpAdapter, StorageAdapter } from '../libs/adapters';
+import { HttpAdapter, PlatformAdapter, StorageAdapter } from '../libs/adapters';
 import { EventBus } from '../libs/bus/EventBus';
 import { PendingDeepLink } from '../routing/PendingDeepLink';
 import { Router, RouteNames } from '../routing/Router';
@@ -90,6 +90,12 @@ export default class EntryAbility extends UIAbility {
       // 三个设置都是异步 Promise：拒绝不进同步 catch，统一走 setupWindow 的 catch 记日志。
       const setupWindow = async (): Promise<void> => {
         const mainWindow = windowStage.getMainWindowSync();
+        // H-12：窗口就绪后注入屏幕尺寸（vp），配对上报 deviceInfo 不再恒 0x0
+        const windowRect = mainWindow.getWindowProperties().windowRect;
+        PlatformAdapter.getInstance().setScreenSize(
+          px2vp(windowRect.width),
+          px2vp(windowRect.height),
+        );
         // 边到边：窗口铺满全屏（含状态栏/导航栏带），星野上下连贯不留白带；
         // 系统栏透明显出应用背景，栏内容色按主题亮/暗
         mainWindow.setWindowBackgroundColor('#0a0e1d');
