@@ -12,7 +12,11 @@
   suspected_noop/异常立即停步且**绝不自动重试**；不经 `ToolExecutor.execute`
   重入（避免嵌套 journal/审批）；
 - 返回信封不含 base64；`success` 只表示本次调用执行完成（不代表任务完成），
-  `completion/batch_effect` 取各步最弱档（A5 起接 `effect_check` 语义佐证）。
+  `completion/batch_effect` 取各步最弱档；
+- A5：像素动作逐步前后抓帧（`frame_cache.captureFrame`，受 `NEUROVA_CU_FAST_FRAMES`
+  与 `NEUROVA_CU_EFFECT_CHECK` 双门控）并过 `effect_check.checkStepEffect`，自动尝试
+  UIA 控件值/窗口标题/OCR 语义佐证；每步写一条最终档到 `verification_ledger`
+  （稳定 action_id=`<plan.digest[:12]>-<step.index>`），批内步骤事件不再重复记账。
 """
 from __future__ import annotations
 
@@ -20,10 +24,12 @@ import asyncio
 import os
 import time
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from neurova.computer_use import action_result as ar
+from neurova.computer_use import effect_check
 from neurova.computer_use import fast_batch as _fast_batch
+from neurova.computer_use import frame_cache
 from neurova.computer_use.fast_batch import FAST_ACTIONS, FastPlan, FastStep
 
 __all__ = [
@@ -62,16 +68,8 @@ class StepReceipt:
 
 
 def _routeForTool(toolName: str) -> Tuple[str, str]:
-    """回退收据路线（仅当既有执行体未附 action_result 时用于封闭契约）。"""
-    if toolName in ("computer_click_element", "computer_set_value"):
-        return "uia", "background"
-    if toolName == "computer_wait":
-        return "uia", "background"
-    if toolName in ("computer_click", "computer_type", "computer_key",
-                    "computer_paste", "computer_drag", "computer_scroll",
-                    "computer_click_mark", "computer_click_text"):
-        return "global_input", "foreground"
-    return "global_input", "foreground"
+    """回退收据路线（单源在 `effect_check.routeForTool`）。"""
+    return effect_check.routeForTool(toolName)
 
 
 def _isStepSuccess(result: Any) -> bool:
@@ -196,6 +194,8 @@ def _authorizationRefusal(decision: Any) -> Dict[str, Any]:
 def _nextHint(stopReason: str, needsObservation: bool) -> str:
     if stopReason in ("cancelled", "paused", "user_control", "authorization_missing"):
         return "已停止剩余步骤；待恢复/重新授权后再继续，不要重放已执行步骤"
+    if stopReason == "suspected_noop":
+        return effect_check.NO_CHANGE_HINT + "；已停止剩余步骤"
     if stopReason:
         return (
             "已停止剩余步骤；先重新观察（computer_screenshot / computer_dom_snapshot）"
@@ -206,9 +206,96 @@ def _nextHint(stopReason: str, needsObservation: bool) -> str:
     return ""
 
 
+async def _captureStepFrame(scope: Any, manager: Any, source: str) -> Any:
+    """按需抓一帧步骤像素帧（无 scope/失败如实返回 None，不伪造）。"""
+    if scope is None:
+        return None
+    from neurova.computer_use import frame_cache
+
+    try:
+        return await asyncio.to_thread(
+            frame_cache.captureFrame, scope, manager, source=source, issue=False
+        )
+    except Exception:  # noqa: BLE001 - 抓帧失败按无帧（effect_check 保持 unverifiable）
+        return None
+
+
+def _ledgerSessionKey(executor: Any, fallback: str) -> str:
+    """账本会话键与既有 `_emit_computer_event`/`computer_status`/`computer_verify` 对齐。
+
+    真实执行器直接读 `agent.current_session_id`（无会话即空，镜像既有接缝早退）；
+    无 `_agent` 的测试/替身执行器沿用调用方 sessionKey。
+    """
+    if hasattr(executor, "_agent"):
+        try:
+            return str(getattr(executor._agent, "current_session_id", "") or "")
+        except Exception:  # noqa: BLE001
+            return ""
+    return str(fallback or "")
+
+
+def _recordStepLedger(
+    tenantId: str,
+    sessionKey: str,
+    plan: FastPlan,
+    step: FastStep,
+    actionResult: Dict[str, Any],
+) -> None:
+    """每步最终档写入既有未核实账本（只记 unverifiable/suspected_noop/outcome_unknown）。"""
+    if not sessionKey:
+        return
+    try:
+        from neurova.computer_use import verification_ledger
+
+        target = ""
+        try:
+            from neurova.tool_layers.computer_tools import describe_computer_action
+
+            target = describe_computer_action(step.tool, step.params)
+        except Exception:  # noqa: BLE001 - 摘要失败不影响账本条目
+            target = ""
+        verification_ledger.record(
+            tenantId,
+            sessionKey,
+            tool=step.tool,
+            actionResult=actionResult,
+            actionId=f"{plan.digest[:12]}-{step.index}",
+            target=target,
+        )
+    except Exception:  # noqa: BLE001 - 账本写入失败不改变执行结果
+        pass
+
+
 def _fastFramesEnabled() -> bool:
     raw = str(os.environ.get("NEUROVA_CU_FAST_FRAMES", "") or "").strip().lower()
     return raw not in ("0", "false", "no", "off")
+
+
+def _buildSemanticProbe(
+    beforeBytes: Optional[bytes],
+    afterBytes: Optional[bytes],
+    beforeEditable: Optional[str],
+    beforeTitle: Optional[str],
+    user_activity: Any,
+) -> Callable[[FastStep, Dict[str, Any]], List[str]]:
+    """自动语义佐证闭包：UIA 控件读回 / 前台窗口标题变化 / OCR 文本回读（均 fail-soft）。"""
+
+    def probe(step: FastStep, _base: Dict[str, Any]) -> List[str]:
+        evidence: List[str] = []
+        if step.action in ("type", "paste"):
+            evidence.extend(effect_check.probeEditableReadback(step, beforeEditable))
+        if not evidence and beforeTitle is not None:
+            try:
+                afterTitle = user_activity.foregroundWindowTitle()
+            except Exception:  # noqa: BLE001 - 标题读不到按无变化证据
+                afterTitle = None
+            if afterTitle is not None and afterTitle != beforeTitle:
+                evidence.append("window_change")
+        if not evidence and step.action in ("type", "paste"):
+            evidence.extend(effect_check.probeOcrReadback(step, afterBytes, beforeBytes))
+        return evidence
+
+    return probe
 
 
 async def _offerFreshFrame(
@@ -326,6 +413,26 @@ async def runFastPlan(
     stoppedAt: Optional[int] = None
     executed = 0
     effects: List[str] = []
+    ledgerSessionKey = _ledgerSessionKey(executor, sessionKey)
+
+    checkEnabled = effect_check.effectCheckEnabled()
+    framesEnabled = _fastFramesEnabled()
+    frameScope = None
+    frameManager = None
+    if checkEnabled and framesEnabled:
+        from neurova.computer_use.scoped_state import SessionScope
+
+        try:
+            frameScope = SessionScope(tenantId, sessionKey)
+        except Exception:  # noqa: BLE001 - 缺合法作用域不落默认桶、不抓帧
+            frameScope = None
+        if frameScope is not None:
+            try:
+                from neurova.computer_use import get_computer_use_manager
+
+                frameManager = get_computer_use_manager()
+            except Exception:  # noqa: BLE001 - 管理器不可用由 captureFrame 如实返回 None
+                frameManager = None
 
     with _fast_batch.fastBatchScope():
         for step in plan.steps():
@@ -335,6 +442,24 @@ async def runFastPlan(
                 stopReason = preStop
                 stoppedAt = (step.index - 1) if step.index > 0 else None
                 break
+            isPixel = step.action in effect_check.PIXEL_ACTIONS
+            useFrames = bool(checkEnabled and isPixel and frameScope is not None)
+            beforeBytes: Optional[bytes] = None
+            beforeEditable: Optional[str] = None
+            beforeTitle: Optional[str] = None
+            if checkEnabled and isPixel:
+                try:
+                    beforeTitle = user_activity.foregroundWindowTitle()
+                except Exception:  # noqa: BLE001 - 标题读不到按无参证
+                    beforeTitle = None
+                if step.action in ("type", "paste"):
+                    beforeEditable = effect_check.readFocusedEditableValue()
+                if useFrames:
+                    beforeFrame = await _captureStepFrame(
+                        frameScope, frameManager, "fast_step_before"
+                    )
+                    if beforeFrame is not None:
+                        beforeBytes = beforeFrame.pngBytes
             stepStarted = time.perf_counter()
             exceptionHit = False
             try:
@@ -348,7 +473,30 @@ async def runFastPlan(
                 }
             elapsedMs = round((time.perf_counter() - stepStarted) * 1000.0, 2)
             executed += 1
+            afterBytes: Optional[bytes] = None
+            if useFrames:
+                try:
+                    await asyncio.sleep(frame_cache.settleSeconds())
+                except Exception:  # noqa: BLE001 - settle 等待失败不阻断核验
+                    pass
+                afterFrame = await _captureStepFrame(
+                    frameScope, frameManager, "fast_step_after"
+                )
+                if afterFrame is not None:
+                    afterBytes = afterFrame.pngBytes
             actionResult = _extractActionResult(step, result)
+            if checkEnabled and isPixel:
+                actionResult = effect_check.checkStepEffect(
+                    step,
+                    beforeBytes,
+                    afterBytes,
+                    actionResult,
+                    effect_check.targetRegionForStep(step),
+                    semanticProbe=_buildSemanticProbe(
+                        beforeBytes, afterBytes, beforeEditable, beforeTitle, user_activity
+                    ),
+                )
+            _recordStepLedger(tenantId, ledgerSessionKey, plan, step, actionResult)
             effect = str(actionResult.get("effect") or "")
             effects.append(effect)
             record: Dict[str, Any] = {

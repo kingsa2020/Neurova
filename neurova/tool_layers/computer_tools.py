@@ -2097,20 +2097,25 @@ class ComputerToolsMixin:
         if isinstance(result, dict):
             actionResult = result.get("action_result")
             if isinstance(actionResult, dict):
-                try:
-                    from neurova.auth.user_group_model import currentUserTenantId
-                    from neurova.computer_use import verification_ledger
+                from neurova.computer_use.fast_batch import inFastBatch
 
-                    verification_ledger.record(
-                        str(currentUserTenantId() or ""),
-                        str(session_id),
-                        tool=tool_name,
-                        actionResult=actionResult,
-                        actionId=str(result.get("action_id") or ""),
-                        target=describe_computer_action(tool_name, params),
-                    )
-                except Exception:  # noqa: BLE001 - 索引失败不改变工具结果
-                    logger.debug("未核实动作索引写入失败（忽略）", exc_info=True)
+                # 快批内步骤不逐条记账：由 step_executor 按每步最终档写一条
+                # （带稳定 action_id），避免旧 unverifiable 提前入账/重复条目。
+                if not inFastBatch():
+                    try:
+                        from neurova.auth.user_group_model import currentUserTenantId
+                        from neurova.computer_use import verification_ledger
+
+                        verification_ledger.record(
+                            str(currentUserTenantId() or ""),
+                            str(session_id),
+                            tool=tool_name,
+                            actionResult=actionResult,
+                            actionId=str(result.get("action_id") or ""),
+                            target=describe_computer_action(tool_name, params),
+                        )
+                    except Exception:  # noqa: BLE001 - 索引失败不改变工具结果
+                        logger.debug("未核实动作索引写入失败（忽略）", exc_info=True)
         try:
             from neurova.sync.session_sync_manager import (
                 EventType,

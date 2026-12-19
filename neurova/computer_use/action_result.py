@@ -5,7 +5,8 @@
 (delivery)/效果确认档位(effect)/证据(evidence)/精确拒绝码(refusal_code)。
 
 不变式（build 构造器强制，越界即抛 ActionResultError）：
-- confirmed ⇒ evidence ≥ 1 且无 refusal_code
+- confirmed ⇒ evidence ≥ 1 且至少一条**语义证据**（`SEMANTIC_EVIDENCE_KINDS`；
+  仅 `screenshot_diff` 不构成 confirmed），且无 refusal_code
 - refused ⇒ 无 evidence，delivery=not_applicable，refusal_code 必填
 - suspected_noop ⇒ 无 evidence（"已投递但无验证手段"的诚实档）
 - outcome_unknown ⇒ 无 evidence（"可能已投递、结果不可判定"的诚实档）
@@ -58,8 +59,13 @@ EVIDENCE_KINDS = frozenset(
         "window_change",     # 窗口/控件状态变化验证
         "locator_ack",       # 定位器等待并确认交付（Playwright actionability 等）
         "delivery_ack",      # 后端返回的投递确认（如 camofox click 200）
-        "screenshot_diff",   # 动作前后截图差异（观察变化证据；不单独升 confirmed，见 A5）
+        "screenshot_diff",   # 动作前后截图差异（观察变化证据；最多 partial，不单独升 confirmed）
     }
+)
+#: 语义证据（能证明动作产生了目标语义效果）；confirmed 必须至少含一条。
+#: `screenshot_diff` 不在其中——它只证明画面变了，不证明语义完成。
+SEMANTIC_EVIDENCE_KINDS = frozenset(
+    {"value_readback", "window_change", "locator_ack", "delivery_ack"}
 )
 REFUSAL_CODES = frozenset(
     {
@@ -186,17 +192,22 @@ def build(
 
     if refusal_code:
         raise ActionResultError(f"effect={effect} 不得携带 refusal_code")
+    if evidence:
+        for kind in evidence:
+            if kind not in EVIDENCE_KINDS:
+                raise ActionResultError(f"evidence 词越界: {kind!r}")
     if effect == "confirmed":
         if not evidence:
             raise ActionResultError("confirmed 必须携带 ≥1 条 evidence")
+        if not any(kind in SEMANTIC_EVIDENCE_KINDS for kind in evidence):
+            raise ActionResultError(
+                "confirmed 必须包含至少一条语义证据（screenshot_diff 仅为观察变化证据）"
+            )
     elif effect == "suspected_noop" and evidence:
         raise ActionResultError("suspected_noop 不得携带 evidence（无验证手段）")
     elif effect == "outcome_unknown" and evidence:
         raise ActionResultError("outcome_unknown 不得携带 evidence（结果不可判定）")
     if evidence:
-        for kind in evidence:
-            if kind not in EVIDENCE_KINDS:
-                raise ActionResultError(f"evidence 词越界: {kind!r}")
         result["evidence"] = list(evidence)
     if escalation is not None:
         result["escalation"] = escalation

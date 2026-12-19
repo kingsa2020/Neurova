@@ -162,6 +162,9 @@ class TestFastBatchFreshFrameOffer:
         from neurova.computer_use import frame_cache as fc
         from neurova.tool_executor import ToolExecutor
 
+        # 本组用例只钉 A4 感知图预算/批末单次申请；A5 逐步效果核验由 test_effect_check 覆盖
+        monkeypatch.setenv("NEUROVA_CU_EFFECT_CHECK", "off")
+
         decision = mr.ComputerUseModeDecision(
             mode="fast", eligible=True, reason="fast_vision_ready", requested="auto",
             profile=decisionProfile if decisionProfile is not None else {"model": "m-vision", "vision": True},

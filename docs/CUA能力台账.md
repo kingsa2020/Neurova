@@ -103,6 +103,46 @@ refused 结果由 `REFUSAL_RETRY_ADVICE`（`action_result.py`，单一事实源�
 | `task_window_expired` | `never` |
 | `task_window_mismatch` | `never` |
 
+## 效果证据与诚实反馈契约（A5）
+
+| 档位 | 含义 | evidence 约束 |
+|---|---|---|
+| `confirmed` | 语义目标已确认（UIA 控件值/窗口变化/定位器/后端投递回执） | 至少一条**语义证据**（`value_readback` / `window_change` / `locator_ack` / `delivery_ack`）；仅 `screenshot_diff` 由构造器拒收（`ActionResultError`） |
+| `partial` | 画面/区域已变化，但未证明语义完成 | 可带 `screenshot_diff`；`retry=reobserve` |
+| `unverifiable` | 已尝试投递，无可用验证手段或前后帧不可比（缺帧/坏帧/尺寸不可比） | 无 evidence；None 不当作 False |
+| `suspected_noop` | 前后帧目标区域差分无变化（疑似空操作） | 禁止 evidence；`retry=reobserve`；`next_hint` 附 `NO_CHANGE_HINT`（未见变化/勿重放/先重新观察或语义核验） |
+| `outcome_unknown` | 可能已投递、结果不可判定 | 禁止 evidence |
+
+- 单步核验唯一入口：`effect_check.checkStepEffect(step, beforeBytes, afterBytes, baseResult, targetRegion, semanticProbe=...)`；
+  像素动作（click/drag/scroll/type/paste/key/click_mark/click_text）原 `unverifiable` 且有前后帧时按
+  「目标区域（坐标点 300×300 或显式 region）差分」升级；非像素动作保持现有证据；已有语义 `confirmed`、
+  `refused`、`outcome_unknown` 原样保留。
+- 自动语义佐证（fail-soft，读不到即无证据）：焦点可编辑控件 UIA/AX/AT-SPI 读回（type/paste 值变化且含目标文本）、
+  前台窗口标题变化（`window_change`）、OCR 文本回读（目标文本动作后出现且动作前不在场）。
+- 快批每步最终档写入既有未核实账本 `verification_ledger`（唯一账本，不新建），
+  `action_id = "<plan.digest[:12]>-<step.index>"`；批内步骤事件不重复记账；`computer_verify(resolves=[...])` 清账。
+- 回滚：`NEUROVA_CU_EFFECT_CHECK=off` 退回 A3 原样收据（不抓逐步帧、不做核验）；契约加固不可回退。
+- 测试：`tests/unit/computer_use/test_effect_check.py`、`tests/unit/computer_use/test_action_result.py`。
+
+## 快慢双模（A1–A4）
+
+- 模式判定单源 `mode_resolver.resolveComputerUseMode`：默认 `auto`（`app_settings.ADVANCED_DEFAULTS.computer_use_mode`），
+  `NEUROVA_CU_MODE` 显式覆盖；模型能力画像单源 `llm/model_facts.py`；上下文自适应 `max_followups`/总步数/文本上限；
+  `(tenant, model)` 自动断路器；感知图每轮预算单源 `TurnVisionBudget`（`requestTurnVision(base64, source)`，source 封闭枚举
+  `gap/fast_batch/stream`，上下文自适应上限硬顶 3，已有待取图拒绝覆盖）。
+- 快模工具 `computer_fast`：单锚点 `anchor` + 同焦点键盘 `followups`（12 类动作）；形状/参数白名单/拒绝码单源
+  `fast_batch.validateFastPlan`，非法整批零执行；`fast_tool_manifest` 投影 schema/分派/前台族/系统面/权限面。
+- 授权单源 `desktop_authorizer`：`authorizeSingle`（慢模既有门等价委托）与 `authorizePlan`（最严 runtime + 风险门
+  五类显式信号 send/delete/pay/credential/destructive_key；低风险直行、高风险不可逆有隔离自动沙箱、无隔离单次问询；
+  单次消费凭证防重放，fail-closed）；批内逐步查取消令牌/暂停位/目标窗口感知在场，拒绝/失败/未知/`suspected_noop` 立即停步且不自动重试。
+- 帧缓存 `frame_cache` 只接受 `SessionScope(tenantId, sessionKey)`（有界 LRU 3 帧/会话、32 会话，租户隔离）；
+  差分复用 `evidence_frames.framesDiffer`；批末仅 vision 模型单次申请新鲜帧并回报 `fresh_frame_offered/omitted` 原因。
+- 回滚开关：`NEUROVA_CU_MODE=off`、`NEUROVA_CU_FAST_RISK_GATE=off`、`NEUROVA_CU_FAST_FRAMES=off`、
+  `NEUROVA_CU_USER_PRESENCE=off`、`NEUROVA_CU_EFFECT_CHECK=off`。
+- 测试：`tests/unit/computer_use/test_mode_resolver.py`、`test_computer_fast_contract.py`、`test_mode_exposure.py`、
+  `test_fast_batch.py`、`test_fast_risk_gate.py`、`test_desktop_authorizer.py`、`test_frame_cache.py`、
+  `tests/unit/agent/test_turn_vision_budget.py`、`test_effect_check.py`。
+
 ## 已证明矩阵（delivered = 测试断言过状态变化）
 
 | 后端 | 动作 | 路线 | 证据 | 证明 |
@@ -128,3 +168,4 @@ refused 结果由 `REFUSAL_RETRY_ADVICE`（`action_result.py`，单一事实源�
 | desktop: 收据查询（J1） | computer_action_status（按 action_id/journal_id 读 tool_call_journal） | not_applicable | 真 ToolExecutor + 真 SQLite journal：TimeoutError→journal unknown；同参重试被 U11 闸拦下并回带 action_id=call-live-1 + outcome_unknown/global_input/foreground；computer_action_status 查到 effect=outcome_unknown、status=unknown；单测跨用户查不到 | 2026-12-04 live-verify（工具后端用 TimeoutError 注入，收据链真实） |
 | desktop: 远程会话（P1-2） | remote_open/list/select/clear/close | remote | 单测：真 DesktopSessionPool claim/release + ContextVar 绑定切换 + 属主拒绝（tests/unit/computer_use/test_remote_sessions.py）；真机 open 因本机无沙箱/RDP 提供方报 desktop_provider_unavailable，list/select 按契约返回空表/session_not_found | 本机无来宾 fixture，真机多机 live-verify 待环境 |
 | desktop: 录制（P2） | computer_record_workflow（start/status/stop/cancel） | not_applicable | 真机：start→click+type 录 2 步（screenshot 只读未录）→stop 落 neurflow 草稿（start/agent/end，任务书含步骤与“重新观察”），读回后清理；open 录制无提供方时如实 backend_error | 2026-12-02 live-verify（ToolExecutor + neurflow storage） |
+| desktop: 快模效果核验（A5） | computer_fast 单锚点 click + 前后帧差分 + ledger | global_input | 单测：有变化→partial+`screenshot_diff`、无变化→`suspected_noop` 无 evidence 且 ledger 可按 `action_id` 清账、缺帧/坏帧→`unverifiable`、confirmed 仅 `screenshot_diff` 抛 `ActionResultError`、语义探针组合 confirmed；真机 Notepad live-verify：点「编辑」菜单→`partial`/`["screenshot_diff"]`/`completion=partial`；点空白 (700,600)→`suspected_noop` 无 evidence/`retry=reobserve`/`next_hint` 含「未见变化，勿重放」；`computer_status.unverified_actions=1`→`computer_verify(resolves)` 清账→0 | tests/unit/computer_use/test_effect_check.py / test_action_result.py；2026-12-19 live-verify（真 ToolExecutor + Notepad，tenant=default session=a5-live-session） |

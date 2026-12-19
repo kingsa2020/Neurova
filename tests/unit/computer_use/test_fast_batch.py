@@ -55,7 +55,12 @@ def _ok(effect="unverifiable", route="global_input", delivery="foreground", evid
 
 @pytest.fixture()
 def fastEnv(monkeypatch):
-    """把模式/授权/审计/事件/时间等外围替换为可控替身；执行体末端动作由各用例定义。"""
+    """把模式/授权/审计/事件/时间等外围替换为可控替身；执行体末端动作由各用例定义。
+
+    A3/A4 用例断言的是 effect_check 之前的收据形状（unverifiable 等）；A5 效果核验
+    由 test_effect_check.py 在默认开启下覆盖，这里按回滚开关固定旧档。
+    """
+    monkeypatch.setenv("NEUROVA_CU_EFFECT_CHECK", "off")
     monkeypatch.setattr(mr, "resolveComputerUseMode", lambda **kw: _fastDecision())
     monkeypatch.setattr("neurova.auth.user_group_model.currentUserTenantId", lambda: "t1")
     monkeypatch.setattr("neurova.computer_use.runtime_policy.get_runtime_mode", lambda: "full")

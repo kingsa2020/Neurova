@@ -1,7 +1,7 @@
 """R1-2 ActionResult 封闭契约
 
 契约（构造器强制不变式）：
-- confirmed ⇒ evidence ≥ 1 且无 refusal_code
+- confirmed ⇒ evidence ≥ 1 且**至少一条语义证据**（仅 screenshot_diff 不构成 confirmed）且无 refusal_code
 - refused ⇒ 无 evidence，delivery 必须为 not_applicable，refusal_code 必填
 - suspected_noop ⇒ 不得带 evidence（"执行了但无验证手段"的诚实档）
 - 词表封闭：route/delivery/effect/evidence/refusal_code 越界即拒
@@ -48,6 +48,34 @@ class TestBuildInvariants:
         ):
             with pytest.raises(ActionResultError):
                 ar.build(**kwargs)
+
+
+class TestSemanticEvidenceInvariant:
+    """A5：confirmed 必须有语义证据；screenshot_diff 只是观察变化证据（最多 partial）。"""
+
+    def test_semanticEvidenceKindsVocabulary(self):
+        assert ar.SEMANTIC_EVIDENCE_KINDS == frozenset({
+            "value_readback", "window_change", "locator_ack", "delivery_ack",
+        })
+        assert len(ar.EVIDENCE_KINDS) == 5
+        assert "screenshot_diff" in ar.EVIDENCE_KINDS
+        assert "screenshot_diff" not in ar.SEMANTIC_EVIDENCE_KINDS
+
+    def test_confirmedWithOnlyScreenshotDiffRaises(self):
+        with pytest.raises(ActionResultError, match="语义证据"):
+            ar.build("global_input", "confirmed", delivery="foreground",
+                     evidence=["screenshot_diff"])
+
+    def test_confirmedWithDiffAndSemanticAllowed(self):
+        r = ar.build("global_input", "confirmed", delivery="foreground",
+                     evidence=["screenshot_diff", "value_readback"])
+        assert r["effect"] == "confirmed"
+        assert r["evidence"] == ["screenshot_diff", "value_readback"]
+
+    def test_partialAllowsScreenshotDiff(self):
+        r = ar.build("global_input", "partial", delivery="foreground",
+                     evidence=["screenshot_diff"], retry="reobserve")
+        assert r["effect"] == "partial" and r["evidence"] == ["screenshot_diff"]
 
 
 class TestConvenienceConstructors:
@@ -98,7 +126,7 @@ class TestNonIntrusiveVocabulary:
             assert r["route"] == route
 
     def test_isolated_plane_delivery_buildable(self):
-        r = ar.confirmed("remote", "isolated_plane", ["screenshot_diff"])
+        r = ar.build("remote", "partial", delivery="isolated_plane", evidence=["screenshot_diff"])
         assert r["delivery"] == "isolated_plane"
 
     def test_expanding_vocabulary_does_not_loosen_invariant(self):
