@@ -40,6 +40,7 @@ helm install neurova ./helm/neurova --namespace neurova --create-namespace
 | `database.persistence.size` | 存储大小 | `10Gi` |
 | `auth.jwtSecret` | JWT 签名密钥（生产必须显式提供） | `""` |
 | `auth.requireJwtSecret` | 多副本时强制要求 jwtSecret（渲染期 fail-fast） | `false` |
+| `auth.globalAuth` | 全局鉴权总闸：off/shadow/enforce（生产模板默认 enforce） | `enforce` |
 | `logging.json` | 结构化 JSON 日志 | `true` |
 | `cors.origins` | 跨域来源列表（留空走应用内默认） | `[]` |
 | `llm.apiKeySecret` | LLM API 密钥 Secret 名称 | `neurova-llm-secret` |
@@ -50,8 +51,9 @@ helm install neurova ./helm/neurova --namespace neurova --create-namespace
 
 #### 全局鉴权总闸
 
-`NEUROVA_GLOBAL_AUTH` 默认 `off`，由 `GlobalAuthMiddleware` 兜底放行历史匿名面。
-把部署收口到 `enforce` 前必须完成两件前置条件：补全 `PUBLIC_EXACT_PATHS` 精确白名单
+`NEUROVA_GLOBAL_AUTH` 在 Helm/Compose 生产模板默认 `enforce`（C1/NEW-X-1），
+由 `GlobalAuthMiddleware` 对白名单外路径强制登录态；需要临时观察或回退时显式设
+`auth.globalAuth=shadow/off`。把部署收口到 `enforce` 前必须完成两件前置条件：补全 `PUBLIC_EXACT_PATHS` 精确白名单
 （健康/指标/登录等公开路径，不做前缀扩散），并完成前端调用凭证审计（所有前端请求带
 Bearer，SSE 走 fetch 请求头而非 EventSource）。M-07 已把负一屏/店铺/通知/图谱读/统计
 的裸端点收紧为严格登录或属主门，但其它历史面仍依赖该开关，`enforce` 是唯一的最终总闸。

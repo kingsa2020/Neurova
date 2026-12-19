@@ -24,6 +24,8 @@ services:
       - NEUROVA_PORT=9527
       - NEUROVA_HOST=0.0.0.0
       - NEUROVA_ENV=production
+      # 生产模板默认开启全局鉴权总闸（C1/NEW-X-1）；显式设 off/shadow 才退回历史匿名面
+      - NEUROVA_GLOBAL_AUTH=enforce
       - PYTHONUNBUFFERED=1
       # 日志：三个键都是应用真读的（NEUROVA_LOG_LEVEL → start_server.py，
       # NEUROVA_LOG_JSON → neurova/core/logger.py，NEUROVA_LOG_FILE → console_system.py）

@@ -127,6 +127,7 @@ _CORE_SPECS: Tuple[EnvSpec, ...] = (
         sensitive=True, consumers=("api.endpoints.mobile_pairing_tokens",),
     ),
     EnvSpec("NEUROVA_ENV", "str", "production", "安全配置", "运行环境标识", consumers=("api.auth",)),
+    EnvSpec("NEUROVA_GLOBAL_AUTH", "str", "off", "安全配置", "全局鉴权总闸：off/shadow/enforce；生产 compose/Helm 模板默认 enforce", consumers=("api.global_auth",)),
     EnvSpec("NEUROVA_MASTER_RECOVERY_PASSWORD", "str", "", "安全配置", "最高权重恢复口令；未注入时恢复端点禁用", sensitive=True, consumers=("api.endpoints.auth",)),
     EnvSpec("OPENAI_API_KEY", "str", "", "LLM 配置", "OpenAI 兼容服务密钥", sensitive=True, dynamic=True, consumers=("provider templates", "remote whisper")),
     EnvSpec("ANTHROPIC_API_KEY", "str", "", "LLM 配置", "Anthropic 服务密钥", sensitive=True, dynamic=True, consumers=("provider templates",)),

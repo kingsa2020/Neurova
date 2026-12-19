@@ -9,6 +9,8 @@ data:
   NEUROVA_PORT: {{ .Values.backend.service.port | quote }}
   NEUROVA_HOST: "0.0.0.0"
   NEUROVA_ENV: "production"
+  # 全局鉴权总闸（C1/NEW-X-1）：Helm 模板默认 enforce，可通过 auth.globalAuth 显式覆盖
+  NEUROVA_GLOBAL_AUTH: {{ .Values.auth.globalAuth | quote }}
   PYTHONUNBUFFERED: "1"
 
   # 日志配置
