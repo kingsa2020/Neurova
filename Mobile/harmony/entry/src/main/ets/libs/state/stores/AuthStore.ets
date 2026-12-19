@@ -16,6 +16,7 @@ import { encryptVaultValue, decryptVaultValue } from '../../adapters/SecureVault
 import { isSealedEnvelope, evaluateClearResidue } from '../../adapters/SecureVaultAdapter';
 import { Logger } from '../../logger/Logger';
 import { ServerProfiles, ServerProfile } from '../../config/ServerProfiles';
+import { UnauthorizedRefreshGate } from './AuthSessionPolicy';
 
 const KEY_ACCESS_TOKEN = 'auth:access_token';
 const KEY_REFRESH_TOKEN = 'auth:refresh_token';
@@ -87,15 +88,20 @@ function scopedKey(serverId: string, field: string): string {
 
 export class AuthStore {
   private static guardedClient: HttpClient | null = null;
+  private static unauthorizedHandlerInstalled: boolean = false;
   private state: StateManager = StateManager.getInstance();
   private bus: EventBus = EventBus.getInstance();
   private storage: StorageAdapter = StorageAdapter.getInstance();
   private logger: Logger = Logger.getInstance();
   private activeServerId: string = '';
   private activeOrigin: string = '';
+  private refreshGate: UnauthorizedRefreshGate = new UnauthorizedRefreshGate();
+  private writeEpoch: number = 0;
+  private pendingWrites: Set<Promise<void>> = new Set();
 
   constructor() {
     this.installHttpGuard();
+    this.installUnauthorizedHandler();
   }
 
   private installHttpGuard(): void {
@@ -105,6 +111,47 @@ export class AuthStore {
       before: (headers: Record<string, string>) => { this.applyOriginGuard(headers); },
     });
     AuthStore.guardedClient = client;
+  }
+
+  /** C10 / H-04：统一消费 401——单飞刷新一次，失败则本地登出（不递归 refresh 自身 401）。 */
+  private installUnauthorizedHandler(): void {
+    if (AuthStore.unauthorizedHandlerInstalled) return;
+    AuthStore.unauthorizedHandlerInstalled = true;
+    const handler = (data: Object): void => {
+      const payload = data as Record<string, Object>;
+      const url = String(payload['url'] ?? '');
+      if (!this.refreshGate.tryStart(url)) return;
+      this.handleUnauthorized().then(
+        () => { this.refreshGate.finish(); },
+        (e: Error) => {
+          this.refreshGate.finish();
+          this.logger.error('AuthStore', '401 自动刷新异常', e);
+        },
+      );
+    };
+    this.bus.on('auth:unauthorized', handler);
+  }
+
+  private async handleUnauthorized(): Promise<void> {
+    const serverId = this.resolveServerId();
+    const origin = this.activeOrigin;
+    const refresh = this.refreshToken;
+    if (serverId.length === 0 || origin.length === 0 || refresh.length === 0) {
+      await this.logout(false);
+      return;
+    }
+    try {
+      const api = new AuthApi(HttpClient.getInstance());
+      const refreshed = await api.refresh(refresh);
+      if (this.activeServerId !== serverId || this.activeOrigin !== origin) return;
+      if (refreshed.code === 0 && refreshed.data) {
+        this.setTokens(refreshed.data, serverId, origin);
+        return;
+      }
+    } catch (e) {
+      this.logger.warn('AuthStore', '401 自动刷新失败，转本地登出', e as Error);
+    }
+    await this.logout(false);
   }
 
   /** 在每次请求头装配前复核当前档案与 HTTP baseUrl；失配立即摘除 bearer。 */
@@ -212,12 +259,22 @@ export class AuthStore {
   }
 
   private persistBatch(entries: Record<string, string>): void {
-    this.persistBatchAsync(entries).catch((e: Error) => {
-      this.logger.error('AuthStore', `批量持久化失败`, e);
-    });
+    const epoch = this.writeEpoch;
+    this.trackWrite(this.persistBatchAsync(entries, epoch));
   }
 
-  private async persistBatchAsync(entries: Record<string, string>): Promise<void> {
+  private trackWrite(task: Promise<void>): void {
+    this.pendingWrites.add(task);
+    task.then(
+      () => { this.pendingWrites.delete(task); },
+      (e: Error) => {
+        this.pendingWrites.delete(task);
+        this.logger.error('AuthStore', '持久化任务失败', e);
+      },
+    );
+  }
+
+  private async persistBatchAsync(entries: Record<string, string>, epoch: number): Promise<void> {
     const keys = Object.keys(entries);
     if (keys.length === 0) return;
     const sealed: Record<string, string> = {};
@@ -226,7 +283,22 @@ export class AuthStore {
       // MOB-02：敏感字段进 huks 加密分仓——密封后与明文键合并单次落盘（NEW-MOB-5）
       sealed[key] = needsVault(field) ? await encryptVaultValue(entries[key]) : entries[key];
     }
+    // C10 / H-13：登出已递增代次则丢弃迟到密封写入，不得复活凭据
+    if (epoch !== this.writeEpoch) return;
     await this.storage.setMany(sealed);
+  }
+
+  private async drainPendingWrites(): Promise<void> {
+    const pending: Promise<void>[] = [];
+    this.pendingWrites.forEach((task: Promise<void>) => {
+      pending.push(task.catch(() => {}));
+    });
+    await Promise.all(pending);
+  }
+
+  private async removeKeys(keys: string[]): Promise<void> {
+    if (keys.length === 0) return;
+    await this.storage.removeMany(keys);
   }
 
   /** MOB-02：敏感字段读密封值；旧明文走 migrate-on-read（密文回写即完成迁移） */
@@ -244,23 +316,21 @@ export class AuthStore {
 
   private unpersistBatch(keys: string[]): void {
     if (keys.length === 0) return;
-    this.storage.removeMany(keys).catch((e: Error) => {
-      this.logger.error('AuthStore', `批量清除失败`, e);
-    });
+    this.trackWrite(this.removeKeys(keys));
   }
 
   /** 旧全局凭证无法证明属于哪台服务器，切换/恢复时淘汰，不做迁移。 */
-  private clearLegacyCredentials(): void {
+  private async clearLegacyCredentials(): Promise<void> {
     LEGACY_KEYS.forEach((key: string) => {
       this.state.remove(key);
     });
-    this.unpersistBatch(LEGACY_KEYS);
+    await this.removeKeys(LEGACY_KEYS);
   }
 
   /** 切换前同步摘 token；随后只恢复目标 serverId 且 origin 相符的持久化凭证。 */
   async activateServer(serverId: string, baseUrl: string): Promise<void> {
     HttpClient.getInstance().setToken('');
-    this.clearLegacyCredentials();
+    await this.clearLegacyCredentials();
     if (serverId.length === 0) {
       this.activeServerId = '';
       this.activeOrigin = '';
@@ -287,7 +357,7 @@ export class AuthStore {
     };
     if (this.activeServerId !== serverId || this.activeOrigin !== origin) return;
     if (snapshot.origin.length === 0 || snapshot.origin !== origin) {
-      if (snapshot.origin.length > 0) this.clearServerCredentials(serverId, true);
+      if (snapshot.origin.length > 0) await this.clearServerCredentials(serverId, true);
       return;
     }
     this.setOrRemove(scopedKey(serverId, 'refresh_token'), snapshot.refreshToken);
@@ -363,7 +433,7 @@ export class AuthStore {
   async restore(): Promise<void> {
     const serverId = this.resolveServerId();
     HttpClient.getInstance().setToken('');
-    this.clearLegacyCredentials();
+    await this.clearLegacyCredentials();
     if (serverId.length === 0) return;
     const origin = this.activeOrigin;
     await this.loadServerCredentials(serverId, origin);
@@ -376,7 +446,7 @@ export class AuthStore {
       const refreshed = await api.refresh(refreshToken);
       if (this.activeServerId !== serverId || this.activeOrigin !== origin) return;
       if (refreshed.code !== 0 || !refreshed.data) {
-        this.clearServerCredentials(serverId, false);
+        await this.clearServerCredentials(serverId, false);
         return;
       }
       this.setTokens(refreshed.data, serverId, origin);
@@ -384,11 +454,11 @@ export class AuthStore {
       if (this.activeServerId === serverId && me.code === 0 && me.data) this.setUser(me.data);
     } catch (e) {
       this.logger.error('AuthStore', '冷启动续签失败，清除本地凭证', e as Error);
-      this.clearServerCredentials(serverId, false);
+      await this.clearServerCredentials(serverId, false);
     }
   }
 
-  private clearServerCredentials(serverId: string, includePairing: boolean): void {
+  private async clearServerCredentials(serverId: string, includePairing: boolean): Promise<void> {
     const fields: string[] = ['access_token', 'refresh_token', 'user'];
     if (includePairing) fields.push('ws_token', 'ws_url', 'pairing_id', 'device_secret', 'origin');
     const keys: string[] = [];
@@ -397,26 +467,41 @@ export class AuthStore {
       this.state.remove(key);
       keys.push(key);
     });
-    this.unpersistBatch(keys);
+    await this.removeKeys(keys);
     if (serverId === this.activeServerId) this.syncHttpToken();
   }
 
   /** 删除档案时调用：清掉该 serverId 的内存与持久化凭证。 */
   forgetServer(serverId: string): void {
-    this.clearServerCredentials(serverId, true);
+    this.clearServerCredentials(serverId, true).catch((e: Error) => {
+      this.logger.error('AuthStore', '清除档案凭证失败', e);
+    });
   }
 
-  /** 登出保持既有全终端、同步内存清理与 fail-soft 持久化语义。 */
-  logout(): void {
+  /** 登出保持全终端清理语义；H-05 先调后端 /auth/logout，H-13 排空旧写入后再清。 */
+  async logout(notifyBackend: boolean = true): Promise<void> {
+    const refreshToken = this.refreshToken;
+    this.writeEpoch++;
+    await this.drainPendingWrites();
+    if (notifyBackend) {
+      try {
+        const api = new AuthApi(HttpClient.getInstance());
+        await api.logout(refreshToken);
+      } catch (e) {
+        this.logger.warn('AuthStore', '后端登出失败（继续本地清理）', e as Error);
+      }
+    }
     const ids: Set<string> = new Set<string>();
     const activeId = this.resolveServerId();
     if (activeId.length > 0) ids.add(activeId);
     ServerProfiles.getInstance().getList().forEach((p: ServerProfile) => { ids.add(p.id); });
     HttpClient.getInstance().setToken('');
-    this.clearLegacyCredentials();
-    for (const id of ids) this.clearServerCredentials(id, true);
+    await this.clearLegacyCredentials();
+    for (const id of ids) {
+      await this.clearServerCredentials(id, true);
+    }
     // 审核整改（MOB-02 欠账）：清除后逐仓验证，残留重清一次，仍残留显式上报
-    this.verifyLogoutCleanup(ids);
+    await this.verifyLogoutCleanup(ids);
     this.bus.emit('user:logout', new Object());
   }
 
@@ -440,7 +525,11 @@ export class AuthStore {
           this.state.remove(key);
           retryKeys.push(key);
         });
-        this.unpersistBatch(retryKeys);
+        try {
+          await this.removeKeys(retryKeys);
+        } catch (e) {
+          this.logger.error('AuthStore', '残留重清失败', e as Error);
+        }
         residue = await evaluateClearResidue(fields, readBack);
       }
       if (residue.length > 0) {

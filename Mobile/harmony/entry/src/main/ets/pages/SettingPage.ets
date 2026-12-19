@@ -562,7 +562,7 @@ export struct SettingPage {
   }
 
   /** 执行退出登录：清除认证状态 → 重置路由到登录页 */
-  private logout(): void {
+  private async logout(): Promise<void> {
     try {
       // 推送令牌注销（fire-and-forget；失败不影响登出）。
       // deviceId 与登录上报同走 PlatformAdapter.getDeviceId() 单源（后端按 device_id
@@ -573,7 +573,8 @@ export struct SettingPage {
           this.logger.warn(TAG, '推送令牌注销失败（不影响登出）', e as Error);
         });
       }
-      this.authStore.logout();
+      // H-05：等后端登出 + 本地清理完成后再跳登录页
+      await this.authStore.logout();
       this.msg.success('已退出登录');
       this.router.resetTo(RouteNames.LOGIN);
     } catch (e) {

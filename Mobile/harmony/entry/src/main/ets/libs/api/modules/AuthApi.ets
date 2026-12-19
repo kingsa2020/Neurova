@@ -37,9 +37,12 @@ export class AuthApi {
     return asEnvelope<AuthTokens>(res, ['access_token']);
   }
 
-  /** 登出 */
-  async logout(): Promise<ApiResponse<Object>> {
+  /** 登出（带 refresh_token 时后端连带撤销 refresh 家族） */
+  async logout(refreshToken: string = ''): Promise<ApiResponse<Object>> {
     const body: Record<string, Object> = {};
+    if (refreshToken.length > 0) {
+      body['refresh_token'] = refreshToken;
+    }
     return this.client.post<Object>('/auth/logout', body);
   }
 
