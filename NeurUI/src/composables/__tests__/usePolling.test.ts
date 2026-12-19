@@ -63,6 +63,24 @@ describe('usePolling', () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(fetcher).toHaveBeenCalledTimes(1)
   })
+
+  it('slow fetcher never overlaps: next poll scheduled after completion', async () => {
+    let finish!: (v: string) => void
+    const fetcher = vi.fn(() => new Promise<string>((res) => { finish = res }))
+    const { start } = usePolling(fetcher, 1000)
+
+    start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+
+    finish('first')
+    await Promise.resolve()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(fetcher).toHaveBeenCalledTimes(2)
+  })
 })
 
 describe('useDebouncedSearch', () => {

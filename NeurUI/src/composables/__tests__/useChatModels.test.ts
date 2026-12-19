@@ -108,4 +108,16 @@ describe('useChatModels — 动作函数脱离组件上下文可调用', () => {
     // 扁平选项首位恒为自动路由
     expect(m.chatModelOptions.value[0]).toMatchObject({ value: '', provider_id: '' })
   })
+
+  it('loadChatModels caches results and dedupes concurrent calls', async () => {
+    const modelsMod = await import('@/api/modules/models')
+    const listModelsMock = vi.mocked(modelsMod.listModels)
+    const m = useChatModels()
+    await m.loadChatModels(true) // force refresh to seed cache
+    listModelsMock.mockClear()
+
+    await Promise.all([m.loadChatModels(), m.loadChatModels()])
+    await m.loadChatModels()
+    expect(listModelsMock).toHaveBeenCalledTimes(0)
+  })
 })

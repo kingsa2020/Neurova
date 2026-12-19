@@ -1,6 +1,7 @@
 import api from '@/api'
 import config from '@/config'
 import { readAccessToken } from '@/utils/authSession'
+import { consumeSseChunk } from '@/utils/sse'
 import type { ApiResponse } from '@/types/response'
 
 /** SSE 订阅取 token 的键名（与 notifications.ts 同源） */
@@ -347,17 +348,14 @@ export function subscribeExecutionEvents(
       for (;;) {
         const { done, value } = await reader.read()
         if (done) break
-        buf += decoder.decode(value, { stream: true })
-        const lines = buf.split('\n')
-        buf = lines.pop() ?? ''
-        for (const line of lines) {
-          if (!line.startsWith('data:')) continue
+        buf = consumeSseChunk(buf, decoder.decode(value, { stream: true }), (line) => {
+          if (!line.startsWith('data:')) return
           try {
             onEvent(JSON.parse(line.slice(5).trim()) as ExecutionEventFrame)
           } catch {
             // 非 JSON 行（keep-alive 注释等）忽略
           }
-        }
+        })
       }
     } catch (e) {
       if ((e as Error).name !== 'AbortError') {

@@ -21,9 +21,12 @@ export function usePolling<T>(
   const error = ref<string | null>(null)
   const active = ref(false)
 
-  let timer: ReturnType<typeof setInterval> | null = null
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let inFlight = false
 
   async function poll() {
+    if (inFlight) return
+    inFlight = true
     loading.value = true
     error.value = null
     try {
@@ -32,20 +35,25 @@ export function usePolling<T>(
       error.value = e?.message || 'Polling error'
     } finally {
       loading.value = false
+      inFlight = false
+    }
+    // 下一次轮询在本次完成后调度：慢请求不再叠加并发，也不会用旧响应
+    // 覆盖新结果（旧 setInterval 在请求未返回时会持续叠加调用）。
+    if (active.value) {
+      timer = setTimeout(poll, intervalMs)
     }
   }
 
   function start() {
     if (active.value) return
     active.value = true
-    poll() // immediate first call
-    timer = setInterval(poll, intervalMs)
+    void poll() // immediate first call
   }
 
   function stop() {
     active.value = false
     if (timer) {
-      clearInterval(timer)
+      clearTimeout(timer)
       timer = null
     }
   }

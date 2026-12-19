@@ -90,65 +90,81 @@ function installMenuWatch() {
   })
 }
 
-async function loadChatModels() {
-  const t = i18n.global.t
-  chatModelLoading.value = true
-  try {
-    const [modelsRes, providersRes] = await Promise.all([listModels(), listProviders().catch(() => [])])
-    const rawModels = Array.isArray(modelsRes) ? modelsRes : modelsRes?.models ?? []
-    const normalized = rawModels.map((m) => normalizeModel(m))
-    const providers = Array.isArray(providersRes) ? providersRes : (providersRes as any)?.data ?? []
+const CHAT_MODEL_CACHE_TTL_MS = 60_000
+let chatModelsCacheAt = 0
+let chatModelsLoadPromise: Promise<void> | null = null
 
-    // 服务商元数据索引：id -> {name, is_active, api_key_configured, status, provider_type}
-    const providerMeta = new Map<string, any>()
-    for (const p of providers) {
-      if (p?.provider_id) providerMeta.set(p.provider_id, p)
-    }
+async function loadChatModels(force = false): Promise<void> {
+  if (!force && chatModelsCacheAt > 0 && Date.now() - chatModelsCacheAt < CHAT_MODEL_CACHE_TTL_MS) {
+    return
+  }
+  if (chatModelsLoadPromise) return chatModelsLoadPromise
+  chatModelsLoadPromise = (async () => {
+    const t = i18n.global.t
+    chatModelLoading.value = true
+    try {
+      const [modelsRes, providersRes] = await Promise.all([listModels(), listProviders().catch(() => [])])
+      const rawModels = Array.isArray(modelsRes) ? modelsRes : modelsRes?.models ?? []
+      const normalized = rawModels.map((m) => normalizeModel(m))
+      const providers = Array.isArray(providersRes) ? providersRes : (providersRes as any)?.data ?? []
 
-    // 全量展示（可联通=绿点 / 不可联通=灰点），不再硬过滤——
-    // 连通判定以后端 metadata.connectable 为单一事实源（服务商级）
-    // 按服务商分组（保持服务商在 /providers 的返回顺序，组内按模型名）
-    const groupMap = new Map<string, ChatModelGroup>()
-    for (const m of normalized) {
-      if (m.enabled === false) continue
-      const pid = m.provider_id || ''
-      if (!groupMap.has(pid)) {
-        groupMap.set(pid, {
+      // 服务商元数据索引：id -> {name, is_active, api_key_configured, status, provider_type}
+      const providerMeta = new Map<string, any>()
+      for (const p of providers) {
+        if (p?.provider_id) providerMeta.set(p.provider_id, p)
+      }
+
+      // 全量展示（可联通=绿点 / 不可联通=灰点），不再硬过滤——
+      // 连通判定以后端 metadata.connectable 为单一事实源（服务商级）
+      // 按服务商分组（保持服务商在 /providers 的返回顺序，组内按模型名）
+      const groupMap = new Map<string, ChatModelGroup>()
+      for (const m of normalized) {
+        if (m.enabled === false) continue
+        const pid = m.provider_id || ''
+        if (!groupMap.has(pid)) {
+          groupMap.set(pid, {
+            provider_id: pid,
+            provider_name: providerMeta.get(pid)?.name || pid,
+            models: [],
+          })
+        }
+        groupMap.get(pid)!.models.push({
+          label: m.name || m.id,
+          value: m.id || m.name,
           provider_id: pid,
-          provider_name: providerMeta.get(pid)?.name || pid,
-          models: [],
+          context_window: m.context_window ?? null,
+          connectable: m.connectable ?? false,
         })
       }
-      groupMap.get(pid)!.models.push({
-        label: m.name || m.id,
-        value: m.id || m.name,
-        provider_id: pid,
-        context_window: m.context_window ?? null,
-        connectable: m.connectable ?? false,
-      })
-    }
-    const groups = [...groupMap.values()]
-    for (const g of groups) g.models.sort((a, b) => a.label.localeCompare(b.label))
-    // 可联通的组在前，灰点组垫底
-    groups.sort((a, b) => Number(b.models.some((m) => m.connectable)) - Number(a.models.some((m) => m.connectable)))
-    chatModelGroups.value = groups
+      const groups = [...groupMap.values()]
+      for (const g of groups) g.models.sort((a, b) => a.label.localeCompare(b.label))
+      // 可联通的组在前，灰点组垫底
+      groups.sort((a, b) => Number(b.models.some((m) => m.connectable)) - Number(a.models.some((m) => m.connectable)))
+      chatModelGroups.value = groups
 
-    // 扁平选项（429 候选 / 标签查找 / 上下文限额查询复用）
-    const AUTO_ROUTE_LABEL = t('ui.autoRoute')
-    const options: ChatModelOption[] = [
-      { label: AUTO_ROUTE_LABEL, value: '', provider_id: '', context_window: null },
-      ...groups.flatMap((g) => g.models),
-    ]
-    chatModelOptions.value = options
-    // 补课 A2：零可联通模型 → 自动路由无候选可派，提示去模型管理页配置
-    noModelsHint.value = !groups.some((g) => g.models.some((m) => m.connectable))
-  } catch (e) {
-    // 加载失败不阻塞聊天，保留"自动路由"选项即可
-    console.warn('[useChatModels] failed to load model list:', e)
-    chatModelOptions.value = []
-    chatModelGroups.value = []
+      // 扁平选项（429 候选 / 标签查找 / 上下文限额查询复用）
+      const AUTO_ROUTE_LABEL = t('ui.autoRoute')
+      const options: ChatModelOption[] = [
+        { label: AUTO_ROUTE_LABEL, value: '', provider_id: '', context_window: null },
+        ...groups.flatMap((g) => g.models),
+      ]
+      chatModelOptions.value = options
+      // 补课 A2：零可联通模型 → 自动路由无候选可派，提示去模型管理页配置
+      noModelsHint.value = !groups.some((g) => g.models.some((m) => m.connectable))
+      chatModelsCacheAt = Date.now()
+    } catch (e) {
+      // 加载失败不阻塞聊天，保留"自动路由"选项即可
+      console.warn('[useChatModels] failed to load model list:', e)
+      chatModelOptions.value = []
+      chatModelGroups.value = []
+    } finally {
+      chatModelLoading.value = false
+    }
+  })()
+  try {
+    await chatModelsLoadPromise
   } finally {
-    chatModelLoading.value = false
+    chatModelsLoadPromise = null
   }
 }
 

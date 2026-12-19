@@ -561,6 +561,7 @@ import type { BuildInteraction } from '@/api/modules/build'
 import CrossSessionSearch from '@/components/chat/CrossSessionSearch.vue'
 import { useComputerPanel, isComputerTool, } from '@/composables/useComputerPanel'
 import { parseParkedEnvelope, pollParkedResult } from '@/utils/toolPark'
+import { consumeSseChunk } from '@/utils/sse'
 import { useRightDockStore } from '@/stores/rightDock'
 import { useSessionOps } from '@/composables/useSessionOps'
 import { registerRateLimitSwitchHook, useChatModels } from '@/composables/useChatModels'
@@ -1122,19 +1123,18 @@ async function* sseJsonEvents(response: Response): AsyncGenerator<Record<string,
   while (true) {
     const { done, value } = await reader.read()
     if (done) break
-    buffer += decoder.decode(value, { stream: true })
-    const lines = buffer.split('\n')
-    buffer = lines.pop() || ''
-    for (const line of lines) {
-      if (!line.startsWith('data: ')) continue
+    const events: Record<string, any>[] = []
+    buffer = consumeSseChunk(buffer, decoder.decode(value, { stream: true }), (line) => {
+      if (!line.startsWith('data: ')) return
       const data = line.slice(6).trim()
-      if (!data || data === '[DONE]') continue
+      if (!data || data === '[DONE]') return
       try {
-        yield JSON.parse(data)
+        events.push(JSON.parse(data))
       } catch {
         // Non-JSON line, skip
       }
-    }
+    })
+    for (const event of events) yield event
   }
 }
 
