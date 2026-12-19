@@ -17,6 +17,7 @@ import { preferences } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
 import { Logger } from '../logger/Logger';
 import { ErrorManager, ErrorCategory } from '../error/ErrorManager';
+import { applyStorageBatch, StorageBatchBackend, StorageMutation } from './StorageBatch';
 
 /** 存储错误上报明细（各操作按需带字段） */
 interface StorageErrorDetails {
@@ -145,6 +146,77 @@ export class StorageAdapter {
       );
       throw new Error(`[StorageAdapter] set ${key} 失败: ${err.message}`);
     }
+  }
+
+  /**
+   * 批量写入多键并仅 flush 一次（登录令牌/配对身份等复合持久化）。
+   */
+  async setMany(entries: Record<string, string>): Promise<void> {
+    this.ensureReady();
+    const keys = Object.keys(entries);
+    if (keys.length === 0) return;
+    const mutations: StorageMutation[] = [];
+    for (const key of keys) {
+      mutations.push({ key, value: entries[key] });
+    }
+    try {
+      await applyStorageBatch(this.preferenceBackend(), mutations);
+    } catch (e) {
+      const err = e as Error;
+      this.logger.error(TAG, `setMany 失败`, err);
+      const details: StorageErrorDetails = { op: 'setMany' };
+      this.errors.reportError(
+        'storage_set_failed',
+        `批量写入失败: ${err.message}`,
+        ErrorCategory.STORAGE,
+        details
+      );
+      throw new Error(`[StorageAdapter] setMany 失败: ${err.message}`);
+    }
+  }
+
+  /**
+   * 批量删除多键并仅 flush 一次（登出/切换档案清理）。
+   */
+  async removeMany(keys: string[]): Promise<void> {
+    this.ensureReady();
+    if (keys.length === 0) return;
+    const mutations: StorageMutation[] = [];
+    for (const key of keys) {
+      mutations.push({ key, remove: true });
+    }
+    try {
+      await applyStorageBatch(this.preferenceBackend(), mutations);
+    } catch (e) {
+      const err = e as Error;
+      this.logger.error(TAG, `removeMany 失败`, err);
+      const details: StorageErrorDetails = { op: 'removeMany' };
+      this.errors.reportError(
+        'storage_remove_failed',
+        `批量删除失败: ${err.message}`,
+        ErrorCategory.STORAGE,
+        details
+      );
+      throw new Error(`[StorageAdapter] removeMany 失败: ${err.message}`);
+    }
+  }
+
+  private preferenceBackend(): StorageBatchBackend {
+    const prefs = this.prefs;
+    if (prefs === null) {
+      throw new Error('StorageAdapter 未初始化，请先调用 init(context)');
+    }
+    return {
+      put: (key: string, value: Object): Promise<void> => {
+        return prefs.put(key, value as preferences.ValueType);
+      },
+      remove: (key: string): Promise<void> => {
+        return prefs.delete(key);
+      },
+      flush: (): Promise<void> => {
+        return prefs.flush();
+      },
+    };
   }
 
   /**

@@ -211,24 +211,22 @@ export class AuthStore {
     return this.currentCredential('pairing_id');
   }
 
-  private persist(key: string, value: string): void {
-    const field = key.split(':').pop() ?? '';
-    if (needsVault(field)) {
-      // MOB-02（审计）：敏感字段进 huks 加密分仓——密封后再落盘
-      encryptVaultValue(value)
-        .then((sealed: string) => {
-          this.storage.set<string>(key, sealed).catch((e: Error) => {
-            this.logger.error('AuthStore', `密封凭证持久化 ${key} 失败`, e);
-          });
-        })
-        .catch((e: Error) => {
-          this.logger.error('AuthStore', `密封 ${key} 失败`, e);
-        });
-      return;
-    }
-    this.storage.set<string>(key, value).catch((e: Error) => {
-      this.logger.error('AuthStore', `持久化 ${key} 失败`, e);
+  private persistBatch(entries: Record<string, string>): void {
+    this.persistBatchAsync(entries).catch((e: Error) => {
+      this.logger.error('AuthStore', `批量持久化失败`, e);
     });
+  }
+
+  private async persistBatchAsync(entries: Record<string, string>): Promise<void> {
+    const keys = Object.keys(entries);
+    if (keys.length === 0) return;
+    const sealed: Record<string, string> = {};
+    for (const key of keys) {
+      const field = key.split(':').pop() ?? '';
+      // MOB-02：敏感字段进 huks 加密分仓——密封后与明文键合并单次落盘（NEW-MOB-5）
+      sealed[key] = needsVault(field) ? await encryptVaultValue(entries[key]) : entries[key];
+    }
+    await this.storage.setMany(sealed);
   }
 
   /** MOB-02：敏感字段读密封值；旧明文走 migrate-on-read（密文回写即完成迁移） */
@@ -244,9 +242,10 @@ export class AuthStore {
     return decryptVaultValue(raw);
   }
 
-  private unpersist(key: string): void {
-    this.storage.remove(key).catch((e: Error) => {
-      this.logger.error('AuthStore', `清除 ${key} 失败`, e);
+  private unpersistBatch(keys: string[]): void {
+    if (keys.length === 0) return;
+    this.storage.removeMany(keys).catch((e: Error) => {
+      this.logger.error('AuthStore', `批量清除失败`, e);
     });
   }
 
@@ -254,8 +253,8 @@ export class AuthStore {
   private clearLegacyCredentials(): void {
     LEGACY_KEYS.forEach((key: string) => {
       this.state.remove(key);
-      this.unpersist(key);
     });
+    this.unpersistBatch(LEGACY_KEYS);
   }
 
   /** 切换前同步摘 token；随后只恢复目标 serverId 且 origin 相符的持久化凭证。 */
@@ -307,11 +306,15 @@ export class AuthStore {
 
   setTokens(tokens: AuthTokens, serverId: string = '', origin: string = ''): void {
     const target = this.targetBinding(serverId, origin);
+    const originKey = scopedKey(target.serverId, 'origin');
+    const refreshKey = scopedKey(target.serverId, 'refresh_token');
     this.state.set(scopedKey(target.serverId, 'access_token'), tokens.access_token);
-    this.state.set(scopedKey(target.serverId, 'refresh_token'), tokens.refresh_token);
-    this.state.set(scopedKey(target.serverId, 'origin'), target.origin);
-    this.persist(scopedKey(target.serverId, 'origin'), target.origin);
-    this.persist(scopedKey(target.serverId, 'refresh_token'), tokens.refresh_token);
+    this.state.set(refreshKey, tokens.refresh_token);
+    this.state.set(originKey, target.origin);
+    const entries: Record<string, string> = {};
+    entries[originKey] = target.origin;
+    entries[refreshKey] = tokens.refresh_token;
+    this.persistBatch(entries);
     if (target.serverId === this.activeServerId) this.syncHttpToken();
   }
 
@@ -324,12 +327,17 @@ export class AuthStore {
 
   setWsPairing(wsToken: string, wsUrl: string, serverId: string = '', origin: string = ''): void {
     const target = this.targetBinding(serverId, origin);
-    this.state.set(scopedKey(target.serverId, 'ws_token'), wsToken);
-    this.state.set(scopedKey(target.serverId, 'ws_url'), wsUrl);
-    this.state.set(scopedKey(target.serverId, 'origin'), target.origin);
-    this.persist(scopedKey(target.serverId, 'origin'), target.origin);
-    this.persist(scopedKey(target.serverId, 'ws_token'), wsToken);
-    this.persist(scopedKey(target.serverId, 'ws_url'), wsUrl);
+    const originKey = scopedKey(target.serverId, 'origin');
+    const wsTokenKey = scopedKey(target.serverId, 'ws_token');
+    const wsUrlKey = scopedKey(target.serverId, 'ws_url');
+    this.state.set(wsTokenKey, wsToken);
+    this.state.set(wsUrlKey, wsUrl);
+    this.state.set(originKey, target.origin);
+    const entries: Record<string, string> = {};
+    entries[originKey] = target.origin;
+    entries[wsTokenKey] = wsToken;
+    entries[wsUrlKey] = wsUrl;
+    this.persistBatch(entries);
     if (target.serverId === this.activeServerId) {
       const payload: PairingSuccessPayload = { wsToken, wsUrl };
       this.bus.emit('pairing:success', payload);
@@ -338,12 +346,17 @@ export class AuthStore {
 
   setDeviceIdentity(pairingId: string, deviceSecret: string, serverId: string = '', origin: string = ''): void {
     const target = this.targetBinding(serverId, origin);
-    this.state.set(scopedKey(target.serverId, 'pairing_id'), pairingId);
-    this.state.set(scopedKey(target.serverId, 'device_secret'), deviceSecret);
-    this.state.set(scopedKey(target.serverId, 'origin'), target.origin);
-    this.persist(scopedKey(target.serverId, 'origin'), target.origin);
-    this.persist(scopedKey(target.serverId, 'pairing_id'), pairingId);
-    this.persist(scopedKey(target.serverId, 'device_secret'), deviceSecret);
+    const originKey = scopedKey(target.serverId, 'origin');
+    const pairingKey = scopedKey(target.serverId, 'pairing_id');
+    const secretKey = scopedKey(target.serverId, 'device_secret');
+    this.state.set(pairingKey, pairingId);
+    this.state.set(secretKey, deviceSecret);
+    this.state.set(originKey, target.origin);
+    const entries: Record<string, string> = {};
+    entries[originKey] = target.origin;
+    entries[pairingKey] = pairingId;
+    entries[secretKey] = deviceSecret;
+    this.persistBatch(entries);
   }
 
   /** 冷启动只恢复当前档案；持久化 origin 与档案不一致时清除该仓，不拿旧 token 续签。 */
@@ -378,11 +391,13 @@ export class AuthStore {
   private clearServerCredentials(serverId: string, includePairing: boolean): void {
     const fields: string[] = ['access_token', 'refresh_token', 'user'];
     if (includePairing) fields.push('ws_token', 'ws_url', 'pairing_id', 'device_secret', 'origin');
+    const keys: string[] = [];
     fields.forEach((field: string) => {
       const key = scopedKey(serverId, field);
       this.state.remove(key);
-      this.unpersist(key);
+      keys.push(key);
     });
+    this.unpersistBatch(keys);
     if (serverId === this.activeServerId) this.syncHttpToken();
   }
 
@@ -419,10 +434,13 @@ export class AuthStore {
       let residue = await evaluateClearResidue(fields, readBack);
       if (residue.length > 0) {
         // 重清一次（重试语义）
+        const retryKeys: string[] = [];
         residue.forEach((field: string) => {
-          this.state.remove(scopedKey(id, field));
-          this.unpersist(scopedKey(id, field));
+          const key = scopedKey(id, field);
+          this.state.remove(key);
+          retryKeys.push(key);
         });
+        this.unpersistBatch(retryKeys);
         residue = await evaluateClearResidue(fields, readBack);
       }
       if (residue.length > 0) {

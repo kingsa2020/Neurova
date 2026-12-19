@@ -71,22 +71,35 @@ export class ScreenCaptureExecutor implements DeviceActionExecutor {
   }
 }
 
-/** PixelMap → JPEG base64（经临时文件通道，鸿蒙无内存直编 API） */
+/** PixelMap → JPEG base64（经临时文件通道，鸿蒙无内存直编 API；全链路异步不阻塞事件循环） */
 async function encodeToBase64Jpeg(map: image.PixelMap, path: string): Promise<string> {
-  let file: fileIo.File;
+  let file: fileIo.File | undefined = undefined;
+  let packer: image.ImagePacker | undefined = undefined;
   try {
-    file = fileIo.openSync(path, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE);
-    const packer = image.createImagePacker();
+    file = await fileIo.open(path, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE);
+    packer = image.createImagePacker();
     const opts: image.PackingOption = { format: 'image/jpeg', quality: 85 };
     await packer.packToFile(map, file, opts);
-    packer.release();
-    const buf = fileIo.readSync(file.fd);
+    const stat = await fileIo.stat(file.fd);
+    const buffer = new ArrayBuffer(stat.size);
+    await fileIo.read(file.fd, buffer);
     const helper = new util.Base64Helper();
-    return helper.encodeToStringSync(new Uint8Array(buf));
+    return await helper.encodeToString(new Uint8Array(buffer));
   } finally {
+    if (packer !== undefined) {
+      packer.release();
+    }
     if (file !== undefined) {
-      fileIo.closeSync(file);
-      fileIo.unlinkSync(path);
+      try {
+        await fileIo.close(file);
+      } catch (e) {
+        // 关闭失败不掩盖主链结果
+      }
+      try {
+        await fileIo.unlink(path);
+      } catch (e) {
+        // 临时文件清理失败不掩盖主链结果
+      }
     }
   }
 }
