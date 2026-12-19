@@ -230,7 +230,12 @@ SENSITIVE_RULES: Tuple[SensitiveRule, ...] = (
     ),
     SensitiveRule(
         # 收口前 memory 表把这条以 bank_card／credit_card 登记了两次——同一条正则只留一个名字。
-        name="bank_card", pattern=re.compile(r"\b(?:\d{4}[- ]?){3}\d{4}\b"),
+        # 16 位（信用卡）与 19 位（国内借记卡）两种长度都认；只认 16 位会让
+        # 19 位借记卡整卡号原样漏过（高风险 PII 判待审的前提是先识别得出来）。
+        name="bank_card",
+        pattern=re.compile(
+            r"\b(?:(?:\d{4}[- ]?){3}\d{4}|(?:\d{4}[- ]?){4}\d{3})\b"
+        ),
         severity=SensitivityLevel.CRITICAL, description="银行／信用卡卡号",
         maskStrategy=_MASK_KEEP_EDGES, keepLeading=0, keepTrailing=4, matchesValueShapeOnly=True,
     ),

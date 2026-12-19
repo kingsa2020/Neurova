@@ -6,8 +6,9 @@
 deep_sleep/hibernate 触发点），不新增后台链路。
 
 纪律（方案文档总原则）：
-- **门控默认关**：``NEUROVA_SLEEP_INDUCTION`` 未开时本相位整体直通，
-  行为与现状逐字节一致；
+- **门控默认开**：治理设置 ``sleep_induction_enabled`` 默认 True；env
+  ``NEUROVA_SLEEP_INDUCTION`` 显式 ``0`` 可关，``1`` 强制开。关闭时本相位
+  整体直通，行为与旧默认关一致；LLM 客户端缺席时直接短路（不选材、不扫质心）；
 - **产物必带证据回指**：每个 schema 节点的 metadata.evidence 落源记忆 id；
 - **按隔离三元组分桶**：聚类绝不跨 (agent, neuser, user) 作用域——
   alice 的事实归纳不出 bob 的 schema；
@@ -32,7 +33,7 @@ from neurova.core.vector_math import cosineSimilarity
 
 logger = get_logger(__name__)
 
-#: 门控环境变量（默认 off；运维/测试经环境变量显式开启）
+#: 门控环境变量（默认开；显式 "0" 关闭，"1" 强制开）
 INDUCTION_ENV = "NEUROVA_SLEEP_INDUCTION"
 
 #: 簇内最少事实数（低于此数不成簇——单条事实没有"规律"可归纳）
@@ -96,7 +97,7 @@ def sleepInductionEnabled() -> bool:
     """门控读取——治理开关单一优先级口径（resolve_flag）：
 
     env ``NEUROVA_SLEEP_INDUCTION`` 显式 "0"/"1" 强制覆盖 > 治理设置页
-    ``sleep_induction_enabled`` > 默认关。治理页开关即本键（前端
+    ``sleep_induction_enabled`` > 默认开。治理页开关即本键（前端
     /governance/settings 读写），环境变量保留作运维强制通道。
     """
     from neurova.security.governance_settings import resolve_flag
@@ -284,6 +285,7 @@ def runSleepInduction(
     """
     stats: Dict[str, Any] = {
         "enabled": sleepInductionEnabled(),
+        "skipped_no_llm": False,
         "candidates": 0,
         "clusters": 0,
         "schemas": 0,
@@ -296,6 +298,12 @@ def runSleepInduction(
         "entities": [],
     }
     if not stats["enabled"] or manager is None:
+        return stats
+    if llm_fn is None:
+        # LLM 缺席时逐簇归纳必全失败——选材/聚类/嵌入扫描都是白跑。
+        # 如实短路并留计数，不把"没有 LLM"伪装成 failed。
+        stats["skipped_no_llm"] = True
+        logger.info("睡眠归纳：LLM 客户端缺席，本周期跳过选材与归纳")
         return stats
     if graph is None:
         graph = get_dependency_graph_safe()
@@ -589,6 +597,7 @@ def runCrossDomainSweep(
     """
     stats: Dict[str, Any] = {
         "enabled": sleepInductionEnabled(),
+        "skipped_no_llm": False,
         "schemas_scanned": 0,
         "collisions": 0,
         "core_schemas": 0,
@@ -597,6 +606,11 @@ def runCrossDomainSweep(
         "entities": [],
     }
     if not stats["enabled"] or graph is None or not callable(embed_fn):
+        return stats
+    if llm_fn is None:
+        # 没有 LLM 时碰撞对无法归纳成 core schema；先扫质心再逐簇失败是纯浪费。
+        stats["skipped_no_llm"] = True
+        logger.info("跨域碰撞扫描：LLM 客户端缺席，本周期跳过扫描")
         return stats
 
     by_scope = _schemaEntitiesByScope(graph)
@@ -617,6 +631,21 @@ def runCrossDomainSweep(
             except Exception:  # noqa: BLE001 - 单点嵌入失败按零向量（不可判）处理
                 behavior_emb[entity.id] = []
 
+    centroidCache: Dict[str, Optional[List[float]]] = {}
+
+    def _cachedCentroid(entity) -> Optional[List[float]]:
+        """按 schema 实体缓存证据质心：一次扫描内每个 schema 只读一遍证据行。
+
+        旧实现按 pair 现算——3 个 schema 全互碰时同一质心算 6 次，证据行读取
+        是 O(pairs × evidence)。缓存按 entity.id 生效，不跨扫描保留（证据集会变，
+        持久缓存会把陈旧质心当事实）。
+        """
+        if entity.id not in centroidCache:
+            centroidCache[entity.id] = _evidenceCentroid(
+                manager, (entity.metadata or {}).get("evidence") or []
+            )
+        return centroidCache[entity.id]
+
     collisions: List[Tuple[str, str]] = []
     for scope, entities in by_scope.items():
         for i in range(len(entities)):
@@ -625,8 +654,8 @@ def runCrossDomainSweep(
                 beh = _safeCosine(behavior_emb.get(a.id), behavior_emb.get(b.id))
                 if beh is None or beh <= behavior_threshold:
                     continue  # 行为不像（或不可判）→ 不碰
-                ca = _evidenceCentroid(manager, (a.metadata or {}).get("evidence") or [])
-                cb = _evidenceCentroid(manager, (b.metadata or {}).get("evidence") or [])
+                ca = _cachedCentroid(a)
+                cb = _cachedCentroid(b)
                 sem = _safeCosine(ca, cb)
                 if sem is None or sem >= semantic_threshold:
                     continue  # 话题不远（或质心不可得）→ 不碰（含平凡冗余对）

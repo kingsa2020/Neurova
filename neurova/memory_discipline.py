@@ -23,8 +23,16 @@
 报错，绝不静默放行），显式放行经 :func:`memoryAdmissionRelease` 作用域令牌
 过 S7 准入闸，放行人/规则/依据审计留痕。
 
-门控：``NEUROVA_MEMORY_DISCIPLINE``（默认 off）。关闭时包装器单布尔检查后
-直通——行为与现状完全一致。
+门控：``NEUROVA_MEMORY_DISCIPLINE``（默认 on；显式 ``0/off/false/no`` 关闭）。
+关闭时包装器单布尔检查后直通——行为与关闭态现状完全一致。
+
+召回消费（默认开启后新增）：``promoted`` 行在召回融合/排序获有界正权重
+（:data:`PROMOTED_RECALL_BOOST`），``contested`` 行获有界降权
+（:data:`CONTESTED_RECALL_PENALTY`）——状态不再只是 metadata 里的只写标记。
+
+已转正事实的保护：单次聊天任务里的矛盾观测只把旧行标为 ``contested``
+（保留可召回、附争议任务键）；同一矛盾跨 :data:`CONTESTED_SUPERSEDE_MIN_TASKS`
+个独立任务仍成立，或人工无任务直写时，才把旧行 ``forgotten`` + ``superseded``。
 """
 
 from __future__ import annotations
@@ -54,9 +62,20 @@ SUPERSESSION_SCAN_LIMIT = 200
 #: 候选/世代状态的 metadata 键（唯一落点）
 DISCIPLINE_META_KEY = "memoryDiscipline"
 
+#: 召回结果里的紧凑状态键（只带状态词，不把 taskKeys 等簿记搬进每条召回行）
+DISCIPLINE_RECALL_META_KEY = "_disciplineStatus"
+
 STATUS_CANDIDATE = "candidate"
 STATUS_PROMOTED = "promoted"
+STATUS_CONTESTED = "contested"
 STATUS_SUPERSEDED = "superseded"
+
+#: 召回有界权重：promoted 是跨任务确认的稳定事实；contested 正在争议中
+PROMOTED_RECALL_BOOST = 1.15
+CONTESTED_RECALL_PENALTY = 0.5
+
+#: 已转正/争议中的旧事实被新矛盾观测推翻前，需跨多少个独立任务（单次聊天不推翻稳定事实）
+CONTESTED_SUPERSEDE_MIN_TASKS = 2
 
 #: 任务键取值优先级（具名单一口径）：task_id > run_id > session_id
 TASK_KEY_FIELDS = ("task_id", "run_id", "session_id")
@@ -69,19 +88,30 @@ AUDIT_PROPOSED_ACTION = "memory_pending.sensitive_proposed"
 AUDIT_RELEASED_ACTION = "memory_pending.sensitive_released"
 AUDIT_REJECTED_ACTION = "memory_pending.sensitive_rejected"
 
-_TRUTHY = ("1", "true", "on", "yes")
+_FALSY = ("0", "false", "off", "no", "disabled")
 
 # ──────────────────────────────────────────────────────────────
 # 门控状态与计数
 # ──────────────────────────────────────────────────────────────
 
-_enabled = str(os.environ.get(DISCIPLINE_ENV, "")).strip().lower() in _TRUTHY
+
+def disciplineDefaultEnabled() -> bool:
+    """默认姿态（本模块 import 期与 reset 共用的唯一判定）。
+
+    默认开启；env 只有显式写成 ``0/false/off/no/disabled`` 才算关闭——
+    拼错/空串不旁路默认（与治理开关 ``resolve_flag`` 的"别的值不算显式设置"同形）。
+    """
+    return str(os.environ.get(DISCIPLINE_ENV, "")).strip().lower() not in _FALSY
+
+
+_enabled = disciplineDefaultEnabled()
 _enabledLock = threading.Lock()
 
 _counters: Dict[str, int] = {
     "candidateMarked": 0,
     "observationRecorded": 0,
     "promoted": 0,
+    "contested": 0,
     "superseded": 0,
     "pendingSensitiveProposed": 0,
     "pendingSensitiveReleased": 0,
@@ -104,8 +134,49 @@ def setMemoryDisciplineEnabled(enabled: bool) -> bool:
     return _enabled
 
 
+def resetMemoryDiscipline() -> bool:
+    """把运行期开关复位到当前 env/默认姿态（测试与进程重载共用）。"""
+    global _enabled
+    with _enabledLock:
+        _enabled = disciplineDefaultEnabled()
+        return _enabled
+
+
+def disciplineStatusOf(metadata: Any) -> str:
+    """从行 metadata 或召回紧凑 metadata 取纪律状态词（取不到返回空串）。"""
+    if not isinstance(metadata, dict):
+        return ""
+    compact = str(metadata.get(DISCIPLINE_RECALL_META_KEY) or "")
+    if compact:
+        return compact
+    disc = metadata.get(DISCIPLINE_META_KEY)
+    if isinstance(disc, dict):
+        return str(disc.get("status") or "")
+    return ""
+
+
+def disciplineRecallMultiplier(metadata: Any) -> float:
+    """召回有界权重：promoted 提权、contested 降权，其余中性。
+
+    乘法而非硬过滤：候选/普通行不被隐藏（D1 不砍量），但稳定事实与争议事实
+    的排序差异真实生效；所有乘数有界，不改变各通道原有的量纲关系。
+    """
+    status = disciplineStatusOf(metadata)
+    if status == STATUS_PROMOTED:
+        return PROMOTED_RECALL_BOOST
+    if status == STATUS_CONTESTED:
+        return CONTESTED_RECALL_PENALTY
+    return 1.0
+
+
+def disciplineRecallTag(metadata: Any) -> dict:
+    """召回结果携带的紧凑状态标签（无状态返回空 dict，不塞空键）。"""
+    status = disciplineStatusOf(metadata)
+    return {DISCIPLINE_RECALL_META_KEY: status} if status else {}
+
+
 def disciplineCounters() -> dict:
-    """进程内纪律计数快照（候选/观测/转正/失效/敏感审阅）。"""
+    """进程内纪律计数快照（候选/观测/转正/争议/失效/敏感审阅）。"""
     with _countersLock:
         return dict(_counters)
 
@@ -216,12 +287,20 @@ def _recordObservation(manager: Any, row: Dict[str, Any], taskKey: str) -> None:
     manager.update_memory(str(row.get("id")), metadata={DISCIPLINE_META_KEY: updated_disc})
 
 
-def _supersedeContradictions(manager: Any, newId: str, content: str, metadata: Any) -> None:
-    """世代失效：新事实与窗口内活跃记忆判出矛盾 → 旧代标记 superseded（可追溯，不物理删）。
+def _supersedeContradictions(
+    manager: Any, newId: str, content: str, metadata: Any, taskKey: Optional[str] = None,
+) -> None:
+    """世代失效：新事实与窗口内活跃记忆判出矛盾 → 旧代标记（可追溯，不物理删）。
 
     扫描窗口 = get_memories(created_at DESC, SUPERSESSION_SCAN_LIMIT)（排除已
     遗忘/已失效行）；判据复用 judgeClauseConflict 单源（教义第 6 条）。
+
+    已转正/争议中的旧事实受保护：单次任务观测只把它标 ``contested``（保留可召回，
+    附争议任务键）；跨 ``CONTESTED_SUPERSEDE_MIN_TASKS`` 个独立任务的同一矛盾，
+    或人工无任务直写，才真正 ``forgotten`` + ``superseded``。候选项与历史行
+    仍按单次矛盾立即失效（它们本就未被跨任务确认）。
     """
+    newTaskKey = taskKey if taskKey is not None else resolveTaskKey(metadata)
     try:
         from neurova.cognitive_layers.memory_layer.conflict import judgeClauseConflict
         from neurova.collaboration.memory_scope import memory_scope, scope_from_metadata
@@ -252,8 +331,37 @@ def _supersedeContradictions(manager: Any, newId: str, content: str, metadata: A
             continue
         if hit is None:
             continue
-        _bumpCounter("superseded")
         oldDisc = (row.get("metadata") or {}).get(DISCIPLINE_META_KEY)
+        oldStatus = str((oldDisc or {}).get("status") or "") if isinstance(oldDisc, dict) else ""
+        if oldStatus in (STATUS_PROMOTED, STATUS_CONTESTED) and newTaskKey:
+            contestedKeys = [
+                key for key in (oldDisc.get("contestedTaskKeys") or [])
+                if isinstance(key, str) and key
+            ]
+            if newTaskKey not in contestedKeys:
+                contestedKeys.append(newTaskKey)
+            if len(contestedKeys) < CONTESTED_SUPERSEDE_MIN_TASKS:
+                merged = dict(oldDisc)
+                merged.update(
+                    {
+                        "status": STATUS_CONTESTED,
+                        "contestedBy": newId,
+                        "contestedAt": _nowIso(),
+                        "contestedBasis": str(hit[3]),
+                        "contestedTaskKeys": contestedKeys,
+                    }
+                )
+                ok = manager.update_memory(
+                    rowId, metadata={DISCIPLINE_META_KEY: merged}
+                )
+                _bumpCounter("contested")
+                logger.info(
+                    "记忆重纪律：已转正事实进入争议 mem=%s contestedBy=%s task=%s "
+                    "跨任务数=%s ok=%s",
+                    rowId, newId, newTaskKey, len(contestedKeys), ok,
+                )
+                continue
+        _bumpCounter("superseded")
         merged = dict(oldDisc) if isinstance(oldDisc, dict) else {}
         merged.update(
             {
@@ -294,9 +402,16 @@ def observeWrite(
         if fresh:
             if taskKey:
                 _markCandidate(manager, str(memId), taskKey)
-            _supersedeContradictions(manager, str(memId), str(content or ""), metadata)
+            _supersedeContradictions(
+                manager, str(memId), str(content or ""), metadata, taskKey=taskKey,
+            )
         elif taskKey:
             _recordObservation(manager, row, taskKey)
+            # 同一矛盾事实在第二个独立任务里再次观测：也要推进争议计数，
+            # 否则已转正事实永远等不到跨任务确认（候选转正与世代失效同一次写入簿记）。
+            _supersedeContradictions(
+                manager, str(memId), str(content or ""), metadata, taskKey=taskKey,
+            )
     except Exception as exc:  # noqa: BLE001 - 纪律故障绝不阻断写入
         logger.warning("记忆重纪律簿记失败（写入不受影响）: %s", exc, exc_info=True)
 

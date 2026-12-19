@@ -231,15 +231,25 @@ class VoiceMemoryBridge:
                     record.emotion_confidence = emotion_state.get("confidence", 0.0)
                     emotion_label = record.emotion_label
 
-            # 4. 存储到记忆系统
+            # 4. 存储到记忆系统（高危 PII 可转人工待审：如实回报，不把待审当失败）
             memory_id = None
+            pending_id = None
             if self.config.enable_asr_memory and self._memory_manager:
-                memory_id = self._memory_manager.remember(
-                    content=f"[语音转写] {record.text}",
-                    memory_type=ASR_TRANSCRIPTION_TYPE,
-                    metadata=record.to_dict(),
-                )
-                logger.debug("ASR 结果已存储到记忆系统: %s", memory_id)
+                from neurova.memory_admission import MemoryAdmissionPending
+
+                try:
+                    memory_id = self._memory_manager.remember(
+                        content=f"[语音转写] {record.text}",
+                        memory_type=ASR_TRANSCRIPTION_TYPE,
+                        metadata=record.to_dict(),
+                    )
+                    logger.debug("ASR 结果已存储到记忆系统: %s", memory_id)
+                except MemoryAdmissionPending as pending:
+                    pending_id = pending.pending_id
+                    logger.info(
+                        "语音转写转人工待审（规则 %s，pending_id=%s）",
+                        pending.rule_name, pending_id,
+                    )
 
             # 5. 记录到进化系统（P0 修复：ASR → 进化）
             if self._evolution_orchestrator:
@@ -276,7 +286,10 @@ class VoiceMemoryBridge:
                 success=True,
                 memory_id=memory_id,
                 emotion_label=emotion_label,
-                metadata={"record": record.to_dict()},
+                metadata={
+                    "record": record.to_dict(),
+                    **({"pending_review_id": pending_id} if pending_id else {}),
+                },
             )
 
         except Exception as e:
@@ -345,21 +358,34 @@ class VoiceMemoryBridge:
                 except Exception as e:
                     logger.warning("记录 TTS 使用统计到进化系统失败: %s", e)
 
-            # 3. 存储到记忆系统（可选，用于历史查询）
+            # 3. 存储到记忆系统（可选，用于历史查询；待审不阻断统计回报）
             memory_id = None
+            pending_id = None
             if self._memory_manager:
-                memory_id = self._memory_manager.remember(
-                    content=f"[TTS使用] {stats.engine}/{stats.voice} - {'成功' if stats.success else '失败'}",
-                    memory_type=TTS_USAGE_TYPE,
-                    metadata=stats.to_dict(),
-                )
+                from neurova.memory_admission import MemoryAdmissionPending
+
+                try:
+                    memory_id = self._memory_manager.remember(
+                        content=f"[TTS使用] {stats.engine}/{stats.voice} - {'成功' if stats.success else '失败'}",
+                        memory_type=TTS_USAGE_TYPE,
+                        metadata=stats.to_dict(),
+                    )
+                except MemoryAdmissionPending as pending:
+                    pending_id = pending.pending_id
+                    logger.info(
+                        "TTS 用量记忆转人工待审（规则 %s，pending_id=%s）",
+                        pending.rule_name, pending_id,
+                    )
 
             return VoiceMemoryResult(
                 success=True,
                 memory_id=memory_id,
                 stats_recorded=stats_recorded,
                 success_flag=stats.success,
-                metadata={"stats": stats.to_dict()},
+                metadata={
+                    "stats": stats.to_dict(),
+                    **({"pending_review_id": pending_id} if pending_id else {}),
+                },
             )
 
         except Exception as e:

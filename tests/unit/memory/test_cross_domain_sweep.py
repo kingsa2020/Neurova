@@ -139,7 +139,10 @@ def test_trivial_redundancy_does_not_collide(monkeypatch):
     ])
     embed = _synonymEmbedder(["回滚", "退回"], ["切菜", "备菜"])
 
-    stats = runCrossDomainSweep(manager, graph, embed_fn=embed, llm_fn=None)
+    stats = runCrossDomainSweep(
+        manager, graph, embed_fn=embed,
+        llm_fn=lambda p: '{"name": "x", "pattern": "y"}',
+    )
     assert stats["collisions"] == 0
     assert stats["core_schemas"] == 0
 
@@ -155,7 +158,10 @@ def test_behavior_differs_no_collision(monkeypatch):
     ])
     embed = _synonymEmbedder(["回滚", "退回"], ["切菜", "备菜"])
 
-    stats = runCrossDomainSweep(manager, graph, embed_fn=embed, llm_fn=None)
+    stats = runCrossDomainSweep(
+        manager, graph, embed_fn=embed,
+        llm_fn=lambda p: '{"name": "x", "pattern": "y"}',
+    )
     assert stats["collisions"] == 0
     assert stats["core_schemas"] == 0
 
@@ -174,7 +180,10 @@ def test_cross_scope_never_collides(monkeypatch):
     ])
     embed = _synonymEmbedder(["回滚", "退回"])
 
-    stats = runCrossDomainSweep(manager, graph, embed_fn=embed, llm_fn=None)
+    stats = runCrossDomainSweep(
+        manager, graph, embed_fn=embed,
+        llm_fn=lambda p: '{"name": "x", "pattern": "y"}',
+    )
     assert stats["collisions"] == 0
     assert stats["core_schemas"] == 0
 
@@ -203,7 +212,8 @@ def test_llm_failure_is_fail_soft(monkeypatch):
     assert stats["failed"] == 1
 
 
-def test_gate_off_is_noop():
+def test_gate_off_is_noop(monkeypatch):
+    monkeypatch.setenv("NEUROVA_SLEEP_INDUCTION", "0")
     stats = runCrossDomainSweep(_FakeManager([]), DependencyGraph(),
                                 embed_fn=_synonymEmbedder(["x"]), llm_fn=None)
     assert stats["enabled"] is False
@@ -231,6 +241,63 @@ def test_three_way_collision_unions_into_one_core(monkeypatch):
     assert len(stats["entities"]) == 1
     assert set(stats["entities"][0].metadata["member_schemas"]) == {
         "schema:s1", "schema:s2", "schema:s3"}
+
+
+def test_no_llm_skips_sweep_without_centroid_reads(monkeypatch):
+    """LLM 缺席时跨域扫描直接短路，不得先逐 schema 取质心再逐簇失败。"""
+    monkeypatch.setenv("NEUROVA_SLEEP_INDUCTION", "1")
+    graph = DependencyGraph()
+    _schema(graph, "schema:s1", "回滚纪律", "遇到失败先回滚到上一版本", ["m1"])
+    _schema(graph, "schema:s2", "重来纪律", "做砸了就退回上一个可用版本", ["m2"])
+
+    class _NoReadManager(_FakeManager):
+        def __init__(self):
+            super().__init__([])
+            self.reads = 0
+
+        def get_memory(self, memory_id, agent_wide=False):
+            self.reads += 1
+            raise AssertionError("无 LLM 时不得读取证据质心")
+
+    manager = _NoReadManager()
+    stats = runCrossDomainSweep(
+        manager, graph, embed_fn=_synonymEmbedder(["回滚", "退回"]), llm_fn=None,
+    )
+    assert stats["enabled"] is True
+    assert stats["skipped_no_llm"] is True
+    assert manager.reads == 0
+
+
+def test_centroid_is_cached_per_schema(monkeypatch):
+    """同一 schema 的证据质心在一次扫描内只算一次（3 对碰撞不得算 6 次）。"""
+    monkeypatch.setenv("NEUROVA_SLEEP_INDUCTION", "1")
+    graph = DependencyGraph()
+    _schema(graph, "schema:s1", "回滚纪律", "遇到失败先回滚", ["m1"])
+    _schema(graph, "schema:s2", "重来纪律", "做砸了退回上一版重来", ["m2"])
+    _schema(graph, "schema:s3", "复原纪律", "搞砸了恢复到上个能用的状态", ["m3"])
+
+    class _CountingManager(_FakeManager):
+        def __init__(self, rows):
+            super().__init__(rows)
+            self.reads = 0
+
+        def get_memory(self, memory_id, agent_wide=False):
+            self.reads += 1
+            return super().get_memory(memory_id, agent_wide=agent_wide)
+
+    manager = _CountingManager([
+        _row("m1", "部署回滚", [1.0, 0.0, 0.0]),
+        _row("m2", "炒菜加水", [0.0, 1.0, 0.0]),
+        _row("m3", "代码回退", [0.0, 0.0, 1.0]),
+    ])
+    embed = _synonymEmbedder(["回滚", "退回", "重来", "恢复"], ["炒菜"], ["回退"])
+
+    stats = runCrossDomainSweep(
+        manager, graph, embed_fn=embed,
+        llm_fn=lambda p: '{"name": "止损重来", "pattern": "受挫后退回上一可用状态"}',
+    )
+    assert stats["collisions"] == 3
+    assert manager.reads == 3, f"质心未缓存：读取 {manager.reads} 次（期望 3）"
 
 
 def test_build_sync_llm_fn_returns_none_for_clientless():

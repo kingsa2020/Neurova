@@ -120,6 +120,13 @@ class AuditAction(Enum):
 
 
 
+#: remember 咽喉的默认写入处置（唯一默认源：SecurityConfig 与 _storageAction 共用）。
+#: redact＝凭据命中即脱敏后落库（PEM 私钥仍拒收）、PII 交准入闸分级处置；
+#: 旧默认 log_only 只记证据不改内容，凭据会原样进记忆库。
+DEFAULT_STORAGE_ACTION = "redact"
+VALID_STORAGE_ACTIONS = ("log_only", "mask", "encrypt", "redact")
+
+
 @dataclass
 class SecurityConfig:
     """安全配置"""
@@ -132,10 +139,11 @@ class SecurityConfig:
     encryption_key: Optional[str] = None
     salt: Optional[str] = None
     # 审计 3.3-5 拍板：remember 咽喉的敏感内容处置。
-    # log_only（默认）＝零内容漂移只记证据（与认知安全门 observe 同姿态）；
-    # mask＝敏感段掩码后落库；encrypt＝整条 Fernet 加密（检索面按密文建
-    # 索引，运维显式开启）。非法值一律回落 log_only（宁观察勿改写）。
-    sensitive_write_action: str = "log_only"
+    # redact（默认）＝凭据命中替换为 [REDACTED:<rule>] 后落库、PII 由准入闸
+    # 分级（低风险脱敏/高风险待审）；mask＝敏感段掩码后落库；encrypt＝整条
+    # Fernet 加密（检索面按密文建索引）；log_only＝只记证据不改内容。
+    # 非法值回落 DEFAULT_STORAGE_ACTION（默认 redact 是隐私保守方向）。
+    sensitive_write_action: str = DEFAULT_STORAGE_ACTION
 
 
 @dataclass
@@ -495,7 +503,7 @@ class MemorySecurity:
 
     def _storageAction(self) -> str:
         action = str(getattr(self._config, "sensitive_write_action", "") or "").strip().lower()
-        return action if action in ("log_only", "mask", "encrypt", "redact") else "log_only"
+        return action if action in VALID_STORAGE_ACTIONS else DEFAULT_STORAGE_ACTION
 
     def forget_memory(
         self, memory_id: str, permanent: bool = False, *, manager: Any,
@@ -767,8 +775,8 @@ def get_memory_security(config: Optional[SecurityConfig] = None) -> MemorySecuri
     """获取记忆安全实例（单例）
 
     env ``NEUROVA_MEMORY_SECURITY_WRITE_ACTION``（log_only/mask/encrypt/redact）是
-    remember 咽喉处置的运维逃生门（显式值最优先，非法值回落 log_only），
-    形态与认知安全门的 NEUROVA_COGNITIVE_SECURITY 一致。
+    remember 咽喉处置的运维逃生门（显式值最优先；空值走默认 redact，非法值由
+    `_storageAction` 回落同一默认），形态与认知安全门的 NEUROVA_COGNITIVE_SECURITY 一致。
     """
     global _security_instance
 
@@ -778,7 +786,9 @@ def get_memory_security(config: Optional[SecurityConfig] = None) -> MemorySecuri
                 effective = config
                 if effective is None:
                     env = (os.environ.get("NEUROVA_MEMORY_SECURITY_WRITE_ACTION") or "").strip().lower()
-                    effective = SecurityConfig(sensitive_write_action=env)
+                    effective = SecurityConfig(
+                        sensitive_write_action=env or DEFAULT_STORAGE_ACTION
+                    )
                 _security_instance = MemorySecurity(effective)
 
     return _security_instance

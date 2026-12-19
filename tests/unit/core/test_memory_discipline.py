@@ -318,7 +318,10 @@ class TestPendingManualReview:
         assert disciplineCounters()["pendingSensitiveRejected"] == 1
 
     def test_screening_off_when_gate_disabled(self, tmp_path):
-        """门控关闭：propose 不做敏感筛查（行为与现状完全一致）。"""
+        """门控关闭：propose 不做敏感筛查（行为与关闭态现状一致）。"""
+        from neurova.memory_discipline import setMemoryDisciplineEnabled
+
+        setMemoryDisciplineEnabled(False)
         store = self._store(tmp_path)
 
         rec = store.propose(content=SENSITIVE_CONTENT, proposed_by="user-1")
@@ -333,12 +336,15 @@ class TestPendingManualReview:
 
 
 class TestGateOffBehaviorUnchanged:
-    def test_gate_defaults_off(self):
-        from neurova.memory_discipline import memoryDisciplineEnabled
+    def test_gate_defaults_on(self):
+        from neurova.memory_discipline import disciplineDefaultEnabled
 
-        assert memoryDisciplineEnabled() is False
+        assert disciplineDefaultEnabled() is True
 
     def test_gate_off_remember_leaves_no_discipline_metadata(self, tmp_path):
+        from neurova.memory_discipline import setMemoryDisciplineEnabled
+
+        setMemoryDisciplineEnabled(False)
         manager = make_manager(tmp_path)
         make_gated_core(manager)
         content = "用户的项目代号是启明"
@@ -351,6 +357,9 @@ class TestGateOffBehaviorUnchanged:
         assert DISCIPLINE_KEY not in (manager.get_memory(id3).get("metadata") or {})
 
     def test_gate_off_contradiction_does_not_supersede(self, tmp_path):
+        from neurova.memory_discipline import setMemoryDisciplineEnabled
+
+        setMemoryDisciplineEnabled(False)
         manager = make_manager(tmp_path)
         make_gated_core(manager)
 
@@ -367,8 +376,80 @@ class TestGateOffBehaviorUnchanged:
 # ============================================================
 
 
+class TestDefaultOnAndRecallConsumption:
+    """默认开启 + promoted/contested 状态被召回排序真正消费。"""
+
+    def test_default_gate_is_on(self, monkeypatch):
+        monkeypatch.delenv("NEUROVA_MEMORY_DISCIPLINE", raising=False)
+        from neurova.memory_discipline import disciplineDefaultEnabled
+
+        assert disciplineDefaultEnabled() is True
+
+    def test_promoted_memory_ranks_above_plain_peer(self, tmp_path):
+        """同温度下 promoted 行排在同作用域普通行之前（召回消费状态）。"""
+        from neurova.memory_discipline import (
+            disciplineRecallMultiplier,
+            setMemoryDisciplineEnabled,
+        )
+
+        setMemoryDisciplineEnabled(True)
+        manager = make_manager(tmp_path)
+        make_gated_core(manager)
+
+        plain_id = manager.remember(content="用户喜欢深色主题")
+        promoted_id = None
+        for task in ("task-a", "task-b", "task-c"):
+            promoted_id = manager.remember(
+                content="用户的项目代号是启明",
+                metadata={"session_id": task},
+            )
+
+        assert disc_meta(manager.get_memory(promoted_id))["status"] == "promoted"
+        assert disciplineRecallMultiplier({"memoryDiscipline": {"status": "promoted"}}) > 1.0
+        recalled = manager.recall("", limit=10, use_semantic=False)
+        ids = [row["id"] for row in recalled]
+        assert ids.index(promoted_id) < ids.index(plain_id), (
+            f"promoted 未被召回消费：{ids}"
+        )
+
+    def test_promoted_fact_needs_two_tasks_before_supersede(self, tmp_path):
+        """已转正事实：单次任务矛盾只标 contested，跨两个任务才失效。"""
+        from neurova.memory_discipline import setMemoryDisciplineEnabled
+
+        setMemoryDisciplineEnabled(True)
+        manager = make_manager(tmp_path)
+        make_gated_core(manager)
+        old_content = "用户住在上海"
+        for task in ("task-a", "task-b", "task-c"):
+            old_id = manager.remember(
+                content=old_content, metadata={"session_id": task},
+            )
+        assert disc_meta(manager.get_memory(old_id))["status"] == "promoted"
+
+        manager.remember(content="用户不住在上海", metadata={"session_id": "fix-1"})
+        row = manager.get_memory(old_id)
+        assert row["lifecycle_stage"] == "active", "单次任务矛盾不得直接推翻已转正事实"
+        assert disc_meta(row)["status"] == "contested"
+        assert disc_meta(row)["contestedTaskKeys"] == ["fix-1"]
+
+        manager.remember(content="用户不住在上海", metadata={"session_id": "fix-2"})
+        row = manager.get_memory(old_id)
+        assert row["lifecycle_stage"] == "forgotten"
+        assert disc_meta(row)["status"] == "superseded"
+
+
 class TestAdmissionReleaseToken:
-    def test_enforce_rejects_sensitive_by_default(self):
+    @pytest.fixture(autouse=True)
+    def _blockSensitiveInLogOnlyMode(self, monkeypatch):
+        """拒收用例显式拨回 log_only：S1 默认已改为 redact（脱敏后照常写）。"""
+        monkeypatch.setenv("NEUROVA_MEMORY_SECURITY_WRITE_ACTION", "log_only")
+        from neurova.cognitive_layers.memory_layer.security import reset_memory_security
+
+        reset_memory_security()
+        yield
+        reset_memory_security()
+
+    def test_enforce_rejects_sensitive_in_log_only_mode(self):
         from neurova.memory_admission import (
             MemoryAdmissionRejected,
             enforceMemoryAdmission,

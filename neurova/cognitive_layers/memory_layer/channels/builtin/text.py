@@ -8,6 +8,7 @@ import re
 from typing import List, Set
 
 from ..base import BaseChannel, ChannelMetadata, ChannelResult
+from neurova.memory_discipline import disciplineRecallTag
 
 _WORD_RE = re.compile(r"[a-z0-9_]+")
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]+")
@@ -64,7 +65,10 @@ class TextChannel(BaseChannel):
                         content=content,
                         score=score,
                         channel="text",
-                        metadata={"match_type": "keyword"},
+                        metadata={
+                            "match_type": "keyword",
+                            **disciplineRecallTag(mem.get("metadata") or {}),
+                        },
                     )
                 )
 

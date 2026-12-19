@@ -12,6 +12,7 @@ from ...voice_memory_contract import (
     voiceMemoryScore,
 )
 from ..base import BaseChannel, ChannelMetadata, ChannelResult
+from neurova.memory_discipline import disciplineRecallTag
 
 
 class VoiceChannel(BaseChannel):
@@ -49,7 +50,10 @@ class VoiceChannel(BaseChannel):
                             content=content,
                             score=score * weight,
                             channel="voice",
-                            metadata=fields,
+                            metadata={
+                                **(fields or {}),
+                                **disciplineRecallTag(mem.get("metadata") or {}),
+                            },
                         )
                     )
 

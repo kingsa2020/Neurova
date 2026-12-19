@@ -53,9 +53,19 @@ FAKE_KEY_CONTENT = "我的 API key 是 sk-test-fake-1234567890，帮我存一下
 
 
 @pytest.fixture(autouse=True)
-def restoreAdmissionPolicy():
-    """每个用例后恢复默认 enforce 策略，避免放行通道测试污染后续用例。"""
+def restoreAdmissionPolicy(monkeypatch):
+    """每个用例后恢复默认 enforce 策略，避免放行通道测试污染后续用例。
+
+    本文件钉的是"凭据命中必须拒收/留痕"这一阻断面；S1 默认姿态已改为
+    redact（低风险脱敏、高风险待审），故这些拒收用例显式把写入处置拨回
+    log_only。默认 redact 的行为由 ``test_piiRiskGrading.py`` 钉住。
+    """
+    monkeypatch.setenv("NEUROVA_MEMORY_SECURITY_WRITE_ACTION", "log_only")
+    from neurova.cognitive_layers.memory_layer.security import reset_memory_security
+
+    reset_memory_security()
     yield
+    reset_memory_security()
     from neurova.memory_admission import POLICY_ENFORCE, setMemoryAdmissionPolicy
 
     setMemoryAdmissionPolicy(POLICY_ENFORCE)
@@ -273,3 +283,24 @@ class TestReleaseChannel:
 
         with pytest.raises(ValueError):
             setMemoryAdmissionPolicy("whatever")
+
+
+# ============================================================
+# S1 默认姿态：redact（拒收用例上面已显式拨回 log_only）
+# ============================================================
+
+class TestDefaultRedactPosture:
+    def test_default_redacts_secret_through_chat_write(self, monkeypatch):
+        monkeypatch.delenv("NEUROVA_MEMORY_SECURITY_WRITE_ACTION", raising=False)
+        from neurova.cognitive_layers.memory_layer.security import reset_memory_security
+
+        reset_memory_security()
+        mc, recording = make_gated_memcore()
+        secret = "sk-test-1234567890abcdef"
+
+        mc.save_conversation_memory(f"部署凭据 {secret}", "好的")
+
+        assert len(recording.remembered) == 2, "默认 redact 应脱敏后照常写入"
+        user_content = recording.remembered[0][0]
+        assert secret not in user_content
+        assert "[REDACTED:openaiStyleKey]" in user_content

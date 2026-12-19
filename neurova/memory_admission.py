@@ -233,14 +233,57 @@ def memoryWriteAction() -> str:
     return memory_write_action()
 
 
-def _piiHit(content: str) -> Optional[SensitiveHit]:
+def _piiFindings(content: str) -> list:
+    """全部 PII 命中（规则/位置/已打码证据）；识别引擎与规则表均来自单源。"""
     from neurova.security.sensitive_info import PII_RULES, detectSensitive
 
-    findings = detectSensitive(content, rules=PII_RULES)
+    return detectSensitive(content, rules=PII_RULES)
+
+
+def _piiHit(findings: list) -> Optional[SensitiveHit]:
+    """取最高风险的 PII 命中（同一文本多条时按 severityRank 取最高）。"""
     if not findings:
         return None
-    finding = findings[0]
-    return SensitiveHit(finding.rule.name, finding.evidence)
+    from neurova.security.sensitive_info import severityRank
+
+    top = max(findings, key=lambda finding: severityRank(finding.severity))
+    return SensitiveHit(top.rule.name, top.evidence)
+
+
+def _piiNeedsPending(findings: list) -> bool:
+    """高风险（HIGH/CRITICAL）PII 转待审；LOW/MEDIUM 就地脱敏。"""
+    if not findings:
+        return False
+    from neurova.security.sensitive_info import SensitivityLevel, severityRank
+
+    highest = max(severityRank(finding.severity) for finding in findings)
+    return highest >= severityRank(SensitivityLevel.HIGH)
+
+
+def _redactPiiFindings(content: str, findings: list) -> str:
+    """按命中区间就地打码（右到左替换，重叠区间只取先处理的那条）。
+
+    打码形状取规则自身 ``maskText``（邮箱整段、手机号保留首末位），与
+    脱敏单源同形；不新增第二套 PII 正则。
+    """
+    if not findings:
+        return content
+    out = content
+    covered: list = []
+    for finding in sorted(findings, key=lambda item: item.start, reverse=True):
+        if any(
+            not (finding.end <= start or finding.start >= end)
+            for start, end in covered
+        ):
+            continue
+        original = content[finding.start : finding.end]
+        out = (
+            out[: finding.start]
+            + finding.rule.maskText(original)
+            + out[finding.end :]
+        )
+        covered.append((finding.start, finding.end))
+    return out
 
 
 class MemoryWriteDecision(NamedTuple):
@@ -270,11 +313,17 @@ def decideMemoryWrite(content: Any, *, origin: str = "") -> MemoryWriteDecision:
         if hit.ruleName == "privateKeyPem":
             return MemoryWriteDecision(WRITE_BLOCK, content, hit)
         return MemoryWriteDecision(WRITE_REDACT, redactMemorySecrets(text), hit)
-    pii = _piiHit(text)
-    if pii is not None:
+    piiFindings = _piiFindings(text)
+    if piiFindings:
+        pii = _piiHit(piiFindings)
         if _releaseTokenActive():
             return MemoryWriteDecision(WRITE_ALLOW, content, pii)
-        return MemoryWriteDecision(WRITE_PENDING, content, pii)
+        if _piiNeedsPending(piiFindings):
+            return MemoryWriteDecision(WRITE_PENDING, content, pii)
+        # 低风险 PII：就地脱敏后照常落库（不把邮箱/IP 这类常见资料全送人工待审）
+        return MemoryWriteDecision(
+            WRITE_REDACT, _redactPiiFindings(text, piiFindings), pii
+        )
     return MemoryWriteDecision(WRITE_ALLOW, content)
 
 
@@ -501,6 +550,23 @@ def enforceMemoryAdmission(
         decision.hit.ruleName, origin, currentAdmissionPolicy(), decision.hit.redactedExcerpt,
     )
     raise MemoryAdmissionRejected(decision.hit)
+
+
+def rememberToleratingPending(memoryManager: Any, **kwargs):
+    """写一条记忆；高风险 PII 转人工待审时返回 (None, pending_id)。
+
+    待审不是故障：内容已进 pending_memories 等人工裁决，调用方只需如实
+    降级并继续写同一轮其余内容——不得把一条待审升级成整批失败。
+    单源供 chat 主路、MemCore.save_conversation_memory、缓冲落库与技能面共用。
+    """
+    try:
+        return memoryManager.remember(**kwargs), None
+    except MemoryAdmissionPending as exc:
+        logger.info(
+            "记忆转人工待审（规则 %s，pending_id=%s），继续写其余内容",
+            exc.rule_name, exc.pending_id,
+        )
+        return None, exc.pending_id
 
 
 # ──────────────────────────────────────────────────────────────

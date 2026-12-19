@@ -92,11 +92,11 @@ class TestCrystallizeClosure(TestTabContractFixBase):
 
     def test_get_crystallized_returns_crystallized(self):
         """读取端不再是死列表：remember(is_crystallized=True) 后 get_crystallized 命中。"""
-        self.mgr.remember("密码是 123456", is_crystallized=True)
+        self.mgr.remember("编号是 123456", is_crystallized=True)
         self.mgr.remember("今天天气不错")
         result = self.mgr.get_crystallized(limit=10, agent_wide=True)
         self.assertEqual(len(result), 1)
-        self.assertEqual(result[0]["content"], "密码是 123456")
+        self.assertEqual(result[0]["content"], "编号是 123456")
 
     def test_metadata_backward_compat_migration_on_load(self):
         """存量迁移：库中 metadata.is_crystallized=True 但 stage=active 的旧行，

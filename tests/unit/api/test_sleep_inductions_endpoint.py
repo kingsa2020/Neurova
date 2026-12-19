@@ -4,6 +4,7 @@ GET /api/v1/sleep/{agent_id}/inductions 返回归纳相位的如实计数记录
 （最新在前）；门控关闭的周期不入账（无相位运行不假装跑过）。
 """
 
+import os
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -82,8 +83,20 @@ class SleepInductionsEndpointTest(unittest.TestCase):
 
     def test_gate_off_cycle_records_nothing(self):
         """门控关闭时 run_induction_cycle 直通：不记日志（没跑过不假装跑过）。"""
-        self.sc.run_induction_cycle()
+        with patch.dict(os.environ, {"NEUROVA_SLEEP_INDUCTION": "0"}):
+            self.sc.run_induction_cycle()
         self.assertEqual(self.sc.get_induction_logs(), [])
+
+    def test_default_on_without_llm_records_skip_reason(self):
+        """默认开启但 LLM 缺席：如实记 skipped_no_llm，不假装跑过归纳。"""
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("NEUROVA_SLEEP_INDUCTION", None)
+            self.sc.run_induction_cycle()
+        logs = self.sc.get_induction_logs()
+        self.assertEqual(len(logs), 1)
+        self.assertTrue(logs[0]["enabled"])
+        self.assertTrue(logs[0]["skipped_no_llm"])
+        self.assertEqual(logs[0]["schemas"], 0)
 
 
 if __name__ == "__main__":

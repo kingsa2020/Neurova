@@ -274,6 +274,23 @@ class MemorySkillExecutor(BaseSkillExecutor):
                 },
             )
         except Exception as exc:
+            from neurova.memory_admission import MemoryAdmissionPending
+
+            if isinstance(exc, MemoryAdmissionPending):
+                # 高危 PII 已转人工待审：内容没丢，回执如实报"待审"而不是泛化失败。
+                return SkillResult(
+                    success=True,
+                    output={
+                        "stored": False,
+                        "pending": True,
+                        "review_id": exc.pending_id,
+                        "rule": exc.rule_name,
+                    },
+                    metadata={
+                        "action": "store",
+                        "execution_time": time.time() - start_time,
+                    },
+                )
             return SkillResult(
                 success=False,
                 error=f"记忆存储失败: {exc}",

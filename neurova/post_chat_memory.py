@@ -5,6 +5,7 @@ import time
 from typing import Any, Dict, List, Optional
 
 from neurova.core.logger import get_logger
+from neurova.memory_admission import rememberToleratingPending as _rememberToleratingPending
 from neurova.post_chat_contracts import StepResult, StepStatus
 
 logger = get_logger(__name__)
@@ -149,6 +150,7 @@ class PostChatMemoryMixin:
             # P-7: 初始化变量,避免仅 conversation_buffer 时 NameError
             user_memory_id = None
             agent_memory_id = None
+            pending_review_ids: List[str] = []
             linked_attachments = 0
 
             # 使用对话缓冲区
@@ -171,20 +173,26 @@ class PostChatMemoryMixin:
                 # 三处各推一遍会裂脑——记忆打了 chgrp: 而池 chunk 仍打 direct，群内容反而
                 # 比改前更不可见，且没有任何判据会红（工单 §6-127 批 3）。
                 _scope = scope_tag_for_turn(**turnScopeContext(metadata, session_id))
-                # 保存用户消息记忆
-                user_memory_id = memory_manager.remember(
+                # 保存用户消息记忆（高风险 PII 可转待审；不阻断助手侧写入）
+                user_memory_id, user_pending = _rememberToleratingPending(
+                    memory_manager,
                     content=f"用户: {user_input}",
                     memory_type="episodic",
                     metadata={"sender_type": "user", "session_id": session_id or "default", "chat_scope": _scope},
                     origin="owner",
                 )
+                if user_pending:
+                    pending_review_ids.append(user_pending)
                 # 保存助手回复记忆
-                agent_memory_id = memory_manager.remember(
+                agent_memory_id, agent_pending = _rememberToleratingPending(
+                    memory_manager,
                     content=f"助手: {reply}",
                     memory_type="episodic",
                     metadata={"sender_type": "agent", "session_id": session_id or "default", "chat_scope": _scope},
                     origin="agent",
                 )
+                if agent_pending:
+                    pending_review_ids.append(agent_pending)
                 logger.debug("对话已直接写入记忆数据库")
 
                 # 保存情感信息到记忆
@@ -198,12 +206,19 @@ class PostChatMemoryMixin:
             self._step_results.append(
                 StepResult(
                     step_name=step_name,
-                    status=StepStatus.EXECUTED,
-                    message="Memory saved successfully",
+                    status=(
+                        StepStatus.DEGRADED if pending_review_ids
+                        else StepStatus.EXECUTED
+                    ),
+                    message=(
+                        f"部分记忆转人工待审：{len(pending_review_ids)} 条"
+                        if pending_review_ids else "Memory saved successfully"
+                    ),
                     duration_ms=(time.time() - start_time) * 1000,
                     data={
                         "user_memory_id": user_memory_id,
                         "agent_memory_id": agent_memory_id,
+                        "pending_review_ids": pending_review_ids,
                         "attachment_links": linked_attachments,
                     },
                 )

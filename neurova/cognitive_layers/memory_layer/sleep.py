@@ -1336,9 +1336,9 @@ class SleepConsolidation(StateValuesStore):
                 str(get_turn_chat_scope() or "direct"),
             )
         stats: Dict[str, Any] = {
-            "enabled": False, "candidates": 0, "clusters": 0, "schemas": 0,
-            "collisions": 0, "core_schemas": 0, "failed": 0, "identity_tagged": 0,
-            "intentions": 0,
+            "enabled": False, "skipped_no_llm": False, "candidates": 0,
+            "clusters": 0, "schemas": 0, "collisions": 0, "core_schemas": 0,
+            "failed": 0, "identity_tagged": 0, "intentions": 0,
         }
         try:
             from neurova.cognitive_layers.memory_layer.sleep_induction import (
@@ -1351,9 +1351,16 @@ class SleepConsolidation(StateValuesStore):
                 return stats
             provider = self._induction_llm_provider
             client = provider() if callable(provider) else None
-            combined = runInductionPhase(
-                self.memory_manager, buildSyncLlmFn(client), scope=scope,
-            )
+            llmFn = buildSyncLlmFn(client)
+            if llmFn is None:
+                # 无 LLM 客户端：直接短路（不选材、不扫质心），如实记 skipped。
+                stats["enabled"] = True
+                stats["skipped_no_llm"] = True
+                logger.info("睡眠归纳跳过：LLM 客户端缺席（本周期零扫描）")
+                self._record_induction_log(stats, scope=scope)
+                self.persist_logs()
+                return stats
+            combined = runInductionPhase(self.memory_manager, llmFn, scope=scope)
             induction = combined.get("induction", {})
             sweep = combined.get("sweep", {})
             stats.update({
@@ -1385,6 +1392,7 @@ class SleepConsolidation(StateValuesStore):
             "timestamp": time.time(),
             "scope": list(scope) if scope else None,
             "enabled": stats.get("enabled", False),
+            "skipped_no_llm": stats.get("skipped_no_llm", False),
             "candidates": stats.get("candidates", 0),
             "clusters": stats.get("clusters", 0),
             "schemas": stats.get("schemas", 0),

@@ -1105,21 +1105,33 @@ class MemCore:
         try:
             # 1. 写入 memory_manager（确保 API 端点可查询）
             if self.memory_manager:
+                from neurova.memory_admission import rememberToleratingPending
+
                 base_meta = metadata or {}
-                user_memory_id = self.memory_manager.remember(
+                # 高风险 PII 可转人工待审：单条待审不得吞掉同轮另一条
+                user_memory_id, user_pending = rememberToleratingPending(
+                    self.memory_manager,
                     content=f"用户: {user_input}",
                     memory_type="episodic",
                     category="conversation",
                     metadata={**base_meta, "sender_type": "user"},
                     origin="owner",
                 )
-                agent_memory_id = self.memory_manager.remember(
+                agent_memory_id, agent_pending = rememberToleratingPending(
+                    self.memory_manager,
                     content=f"助手: {agent_response}",
                     memory_type="episodic",
                     category="conversation",
                     metadata={**base_meta, "sender_type": "agent"},
                     origin="agent",
                 )
+                pending_ids = [
+                    pending for pending in (user_pending, agent_pending) if pending
+                ]
+                if pending_ids:
+                    logger.info(
+                        "对话记忆部分转人工待审: %s（pending_review_ids）", pending_ids
+                    )
                 from neurova.core.memory_media_links import linkTurnAttachments
 
                 linkTurnAttachments(

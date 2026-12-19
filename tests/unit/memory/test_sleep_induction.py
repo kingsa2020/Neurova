@@ -72,8 +72,24 @@ def _clean_graph_and_env(monkeypatch):
 # ────────────────────────────────────────────────────────────
 
 
-def test_default_is_off():
-    assert sleepInductionEnabled() is False
+def test_default_is_on(monkeypatch):
+    """默认开启（治理设置默认值），env 显式 0 才关。"""
+    monkeypatch.delenv("NEUROVA_SLEEP_INDUCTION", raising=False)
+    assert sleepInductionEnabled() is True
+
+
+def test_no_llm_skips_candidate_scan(monkeypatch):
+    """LLM 缺席时不得先全量选材再逐簇失败——直接如实短路。"""
+    monkeypatch.setenv("NEUROVA_SLEEP_INDUCTION", "1")
+
+    class _NoScanManager:
+        def get_all_memories(self, scoped=False):
+            raise AssertionError("无 LLM 时不得执行选材扫描")
+
+    stats = runSleepInduction(_NoScanManager(), None, graph=DependencyGraph())
+    assert stats["enabled"] is True
+    assert stats["skipped_no_llm"] is True
+    assert stats["candidates"] == 0
 
 
 def test_env_turns_it_on(monkeypatch):
@@ -81,7 +97,8 @@ def test_env_turns_it_on(monkeypatch):
     assert sleepInductionEnabled() is True
 
 
-def test_disabled_run_is_a_noop():
+def test_disabled_run_is_a_noop(monkeypatch):
+    monkeypatch.setenv("NEUROVA_SLEEP_INDUCTION", "0")
     manager = _FakeManager([
         _row("m1", "事实一", [1.0, 0.0]),
         _row("m2", "事实二", [1.0, 0.01]),

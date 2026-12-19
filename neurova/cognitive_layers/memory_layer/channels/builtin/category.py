@@ -7,6 +7,7 @@ CategoryChannel — 分类通道（同类别记忆）
 from typing import List
 
 from ..base import BaseChannel, ChannelMetadata, ChannelResult
+from neurova.memory_discipline import disciplineRecallTag
 
 
 class CategoryChannel(BaseChannel):
@@ -44,7 +45,10 @@ class CategoryChannel(BaseChannel):
                         content=content,
                         score=score,
                         channel="category",
-                        metadata={"category": category},
+                        metadata={
+                            "category": category,
+                            **disciplineRecallTag(mem.get("metadata") or {}),
+                        },
                     )
                 )
 

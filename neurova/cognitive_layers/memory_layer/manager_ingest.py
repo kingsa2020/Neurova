@@ -398,8 +398,8 @@ class MemoryIngestMixin:
             logger.debug("记忆安全门检查失败（放行原文）", exc_info=True)
         # 记忆安全面接线（审计 3.3-5 拍板）：MemorySecurity 的敏感检测/加密进
         # 写入咽喉。证据必记（metadata._security），处置按
-        # SecurityConfig.sensitive_write_action（默认 log_only 零内容漂移；
-        # mask/encrypt 为显式开启态）。fail-open 与认知安全门同姿态。
+        # SecurityConfig.sensitive_write_action（默认 redact：凭据脱敏后落库；
+        # log_only/mask/encrypt 可显式切换）。fail-open 与认知安全门同姿态。
         try:
             from neurova.cognitive_layers.memory_layer.security import get_memory_security
 

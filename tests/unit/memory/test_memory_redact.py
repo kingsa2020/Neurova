@@ -34,16 +34,26 @@ def test_redact_mode_rewrites_secret_before_storage_and_recall(redactManager):
     assert all(secret not in str(item.get("content") or "") for item in recalled)
 
 
-def test_redact_mode_sends_pii_to_scoped_pending(redactManager, tmp_path, monkeypatch):
+def test_redact_mode_redacts_low_risk_pii_in_place(redactManager):
+    """邮箱/IP 属低风险 PII：就地脱敏后照常落库，不进待审。"""
+    memory_id = redactManager.remember("联系人邮箱是 alice@example.com，IP 10.0.0.8")
+    stored = redactManager.get_memory(memory_id)
+    assert "alice@example.com" not in stored["content"]
+    assert "10.0.0.8" not in stored["content"]
+    assert redactManager.get_stats()["total_memories"] == 1
+
+
+def test_redact_mode_sends_high_risk_pii_to_scoped_pending(redactManager, tmp_path, monkeypatch):
+    """手机号属高风险 PII：主库不写，进四元作用域待审队列。"""
     store = PendingMemoryStore(str(tmp_path / "pending.db"))
     monkeypatch.setattr("neurova.memory.pending_memory.get_pending_memory_store", lambda: store)
     try:
         with pytest.raises(admission.MemoryAdmissionPending) as raised:
-            redactManager.remember("联系人邮箱是 alice@example.com")
+            redactManager.remember("用户手机号 13800138000")
         rows = store.list_pending(scope=("agent-a", "tenant-a", "user-a", "direct"))
         assert len(rows) == 1
         assert rows[0]["id"] == raised.value.pending_id
-        assert rows[0]["sensitive_rule"] == "email"
+        assert rows[0]["sensitive_rule"] == "phone"
         assert redactManager.get_stats()["total_memories"] == 0
         with pytest.raises(ValueError, match="allow_sensitive"):
             store.confirm(
@@ -92,7 +102,7 @@ def test_remember_sanitizes_metadata_values_and_keys(redactManager):
 
 def test_remember_rejects_pii_in_metadata_without_writing_row(redactManager):
     with pytest.raises(admission.MemoryAdmissionRejected):
-        redactManager.remember("普通记忆", metadata={"contact": "alice@example.com"})
+        redactManager.remember("普通记忆", metadata={"contact": "13800138000"})
     assert redactManager.get_stats()["total_memories"] == 0
 
 
@@ -116,7 +126,7 @@ async def test_add_api_maps_metadata_rejection_to_validation(redactManager, monk
     monkeypatch.setattr(crud, "get_memory_manager", lambda *_: redactManager)
     with pytest.raises(APIError) as raised:
         await crud.add_memory(
-            AddMemoryRequest(content="普通记忆", metadata={"contact": "alice@example.com"}),
+            AddMemoryRequest(content="普通记忆", metadata={"contact": "13800138000"}),
             user={"id": "user-a", "role": "admin"},
         )
     assert raised.value.code == ErrorCodes.VALIDATION_ERROR
@@ -131,7 +141,7 @@ async def test_update_api_maps_metadata_rejection_to_validation(redactManager):
     memory_id = redactManager.remember("普通记忆")
     with pytest.raises(APIError) as raised:
         await crud._updateEntry(
-            redactManager, memory_id, {"metadata": {"contact": "alice@example.com"}}, True,
+            redactManager, memory_id, {"metadata": {"contact": "13800138000"}}, True,
         )
     assert raised.value.code == ErrorCodes.VALIDATION_ERROR
     assert redactManager.get_memory(memory_id)["metadata"].get("contact") is None
@@ -143,7 +153,7 @@ def test_room_sensitive_write_queues_candidate_in_room_scope(redactManager, tmp_
     try:
         with pytest.raises(admission.MemoryAdmissionPending):
             redactManager.remember(
-                "联系人邮箱是 alice@example.com", metadata={"chat_scope": "room:r"},
+                "用户手机号 13800138000", metadata={"chat_scope": "room:r"},
             )
         rows = store.list_pending(scope=("agent-a", "tenant-a", "user-a", "room:r"))
         assert len(rows) == 1
@@ -189,6 +199,7 @@ def test_import_job_payload_is_sanitized_before_enqueue(redactManager, tmp_path,
             [
                 {"content": f"部署凭据 {secret}"},
                 {"content": "联系人邮箱是 alice@example.com"},
+                {"content": "用户手机号 13800138000"},
                 {"content": "普通记忆"},
             ],
             ("agent-a", "tenant-a", "user-a", "direct"),
@@ -196,6 +207,7 @@ def test_import_job_payload_is_sanitized_before_enqueue(redactManager, tmp_path,
         payload = json.dumps(prepared, ensure_ascii=False)
         assert secret not in payload
         assert "alice@example.com" not in payload
+        assert "13800138000" not in payload
         assert "[REDACTED:openaiStyleKey]" in payload
         assert prepared[-1]["content"] == "普通记忆"
         assert len(errors) == 1 and "pending_id=" in errors[0]
@@ -226,12 +238,12 @@ def test_import_metadata_pii_is_rejected_before_enqueue(redactManager):
     from neurova.api.endpoints.memory_enhancement import _prepareMemoryImport
 
     prepared, errors = _prepareMemoryImport(
-        [{"content": "普通记忆", "metadata": {"contact": "alice@example.com"}}],
+        [{"content": "普通记忆", "metadata": {"contact": "13800138000"}}],
         ("agent-a", "tenant-a", "user-a", "direct"),
     )
     assert prepared == []
     assert len(errors) == 1
-    assert "alice@example.com" not in json.dumps(errors, ensure_ascii=False)
+    assert "13800138000" not in json.dumps(errors, ensure_ascii=False)
 
 
 def test_import_and_update_use_the_same_redact_gate(redactManager):

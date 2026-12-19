@@ -306,6 +306,8 @@ class MemoryWriteQueue:
 
         written = 0
         errors = 0
+        pending_review = 0
+        from neurova.memory_admission import MemoryAdmissionPending
         # 断点 M-2 修复: 用 RLock 保护"复制+清空"原子操作
         # 避免复制后清空前其他线程 enqueue 导致新数据丢失
         # BUG-10 修复: 原空队列检查在锁外 (TOCTOU race),
@@ -387,6 +389,14 @@ class MemoryWriteQueue:
                         raise RuntimeError("记忆写入后读回失败: %s" % memoryId)
                     written += 1
 
+            except MemoryAdmissionPending as pending:
+                # 待审不是可重试故障：内容已在 pending_memories 等人工裁决，
+                # 重新入队会让同一条高危内容每轮重试、永不消化。
+                pending_review += 1
+                logger.info(
+                    "缓冲记忆转人工待审（规则 %s，pending_id=%s），不再重试",
+                    pending.rule_name, pending.pending_id,
+                )
             except Exception as e:
                 errors += 1
                 # BUG AUDIT M-11: 此前队列在写入前已整体清空（line 317），且单条失败仅
@@ -399,6 +409,8 @@ class MemoryWriteQueue:
                 except Exception as re_e:
                     logger.error("失败记忆重新入队也失败，数据可能丢失: %s", re_e)
 
+        if pending_review:
+            logger.info("缓冲落库：%s 条转人工待审（未重试）", pending_review)
         if written > 0:
             # Bug C-1 修复：原代码括号位置错误导致 str + tuple → TypeError
             # 错误写法: logger.info("...%s..." + (f"...%s..." if errors else "", written, errors))

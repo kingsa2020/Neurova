@@ -272,18 +272,21 @@ def test_rerankerReordersWhenHealthy(tmp_path):
 
 
 def test_configuredRerankerUsesSharedRunner(monkeypatch):
-    """生产配置经唯一 runner 装配口接入记忆候选，关闸时零重排。"""
+    """生产配置经唯一 runner 装配口接入记忆候选：默认本地混合，off 零重排。"""
     from neurova.cognitive_layers.memory_layer.neurova_recall import buildMemoryReranker
     from types import SimpleNamespace
 
     monkeypatch.delenv("NEUROVA_MEMORY_RERANK", raising=False)
-    assert buildMemoryReranker() is None
-    monkeypatch.setenv("NEUROVA_MEMORY_RERANK", "weight")
+    monkeypatch.delenv("NEUROVA_MEMORY_RERANK_PROVIDER", raising=False)
     reranker = buildMemoryReranker()
-    assert callable(reranker)
-    mem = SimpleNamespace(memory_id="m1", content="用户偏好先给结论")
+    assert callable(reranker), "默认姿态应启用本地混合重排"
+    mem = SimpleNamespace(
+        memory_id="m1", content="用户偏好先给结论", score=1.0, metadata={}
+    )
     assert reranker("用户偏好什么", [mem]) == ["m1"]
-    assert reranker.lastTrace["method"] == "weight"
+    assert reranker.lastTrace["method"] == "local_rank"
+    monkeypatch.setenv("NEUROVA_MEMORY_RERANK", "off")
+    assert buildMemoryReranker() is None
 
 
 def test_legacyTiesUseMemoryIdRegardlessOfCompletionOrder(tmp_path, monkeypatch):
@@ -332,6 +335,62 @@ def test_pluginRecallUsesRrfRerankerAndTracer():
     assert engine.last_trace["channel_counts"] == {"text": 2}
     assert engine.last_trace["reranker"] == {"method": "probe"}
     assert engine.last_trace["final_top"] == ["m1", "m2"]
+
+
+def test_defaultRerankerDoesNotRegressBaselineMrr(tmp_path):
+    """默认本地 rank 重排必须先保证不劣化：E1 语料逐 query 同序（MRR 不降）。"""
+    from neurova.cognitive_layers.memory_layer.neurova_recall import buildMemoryReranker
+
+    manager, role_to_id, queries = build_seeded_manager(
+        str(tmp_path / "rerank-default.db"), "C", fixed_ids=True,
+    )
+    manager._hit_writeback = False
+    from neurova.cognitive_layers.memory_layer.neurova_recall import NeurovaRecallEngine
+
+    base_engine = NeurovaRecallEngine(
+        memory_manager=manager, use_plugins=False, clock=PROBE_CLOCK, fusion_mode="rrf",
+    )
+    rerank_engine = NeurovaRecallEngine(
+        memory_manager=manager, use_plugins=False, clock=PROBE_CLOCK, fusion_mode="rrf",
+        reranker_fn=buildMemoryReranker(),
+    )
+    warmup_engine(base_engine, queries, role_to_id)
+    warmup_engine(rerank_engine, queries, role_to_id)
+    base_metrics = run_recall_queries(
+        base_engine, queries, role_to_id, decoy_map=DECOY_MAP,
+    )[0]
+    rerank_metrics = run_recall_queries(
+        rerank_engine, queries, role_to_id, decoy_map=DECOY_MAP,
+    )[0]
+    assert rerank_metrics["mrr"] >= base_metrics["mrr"] - 1e-9, (
+        f"默认重排 MRR 劣化：{rerank_metrics['mrr']:.4f} < {base_metrics['mrr']:.4f}"
+    )
+
+
+def test_promotedDisciplineStatusBoostsFusionRank():
+    """S16 默认开启后 promoted 状态必须被 RRF 融合消费（同分同秩才可判）。"""
+    from neurova.memory_discipline import setMemoryDisciplineEnabled
+
+    setMemoryDisciplineEnabled(True)
+    try:
+        from neurova.cognitive_layers.memory_layer.channels.base import ChannelResult
+        from neurova.cognitive_layers.memory_layer.neurova_recall import RecallChannel
+
+        channel = _ProbeChannel("text", [
+            ChannelResult("m_plain", "普通事实", 1.0, "text", metadata={}),
+            ChannelResult(
+                "m_promoted", "跨任务确认的事实", 1.0, "text",
+                metadata={"memoryDiscipline": {"status": "promoted"}},
+            ),
+        ])
+        engine = _pluginEngine(None, [channel])
+        rows = engine._phase1_multichannel_recall("探针", [RecallChannel.TEXT], 5)
+
+        assert [row.memory_id for row in rows] == ["m_promoted", "m_plain"], (
+            "promoted 未被融合层消费：同分同秩时应由纪律状态决胜"
+        )
+    finally:
+        setMemoryDisciplineEnabled(False)
 
 
 def test_pluginTemporalUsesEventTimeWindow():

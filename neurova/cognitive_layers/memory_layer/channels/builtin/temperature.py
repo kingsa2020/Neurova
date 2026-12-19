@@ -7,6 +7,7 @@ TemperatureChannel — 温度通道（热记忆优先）
 from typing import List
 
 from ..base import BaseChannel, ChannelMetadata, ChannelResult
+from neurova.memory_discipline import disciplineRecallTag
 
 
 class TemperatureChannel(BaseChannel):
@@ -47,7 +48,10 @@ class TemperatureChannel(BaseChannel):
                         content=content,
                         score=score,
                         channel="temperature",
-                        metadata={"temperature": temp},
+                        metadata={
+                            "temperature": temp,
+                            **disciplineRecallTag(mem.get("metadata") or {}),
+                        },
                     )
                 )
 

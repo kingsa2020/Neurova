@@ -18,6 +18,13 @@ import os
 import threading
 import time
 from neurova.core.logger import get_logger
+from neurova.memory_discipline import (
+    DISCIPLINE_RECALL_META_KEY,
+    disciplineRecallMultiplier,
+    disciplineRecallTag,
+    disciplineStatusOf,
+    memoryDisciplineEnabled,
+)
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError, as_completed
 from dataclasses import dataclass, field
 from enum import Enum
@@ -681,31 +688,193 @@ def _temp_channel_floor() -> float:
     return TEMP_CHANNEL_RELEVANCE_FLOOR
 
 
+#: 记忆重排的本地 rank 权重：融合先验 + 各召回通道**名次**（rank 空间）。
+#: 默认姿态必须先保证不劣化：E1 三态实测 fusion 0.80 时逐 query 同序（0 回归），
+#: 真正的增量留给模型 provider（env 在场自动切 model）。
+MEMORY_RERANK_WEIGHTS: Dict[str, float] = {
+    "fusion": 0.80,
+    "text": 0.10,
+    "graph": 0.05,
+    "temporal": 0.03,
+    "temperature": 0.01,
+    "category": 0.005,
+    "emotion": 0.005,
+    "voice": 0.0,
+}
+
+#: 显式 ``weight`` 模式的原始分权重（min-max 归一后加权）——量纲异质，
+#: 仅在运维明确要"通道原始分重排"时使用；模型 provider 的 fallback 也取这份。
+MEMORY_RERANK_RAW_WEIGHTS: Dict[str, float] = {
+    "fusion": 0.30,
+    "text": 0.35,
+    "graph": 0.12,
+    "temporal": 0.07,
+    "temperature": 0.06,
+    "category": 0.04,
+    "emotion": 0.03,
+    "voice": 0.03,
+}
+
+
+#: 本地 rank 混合重排常数（与 RRF 同款 k=60；rank 空间免疫通道量纲）
+LOCAL_RERANK_K = 60
+
+
+def _buildLocalRankReranker():
+    """默认本地混合重排：通道 rank + 融合先验再加权（零外部依赖）。
+
+    与 ``weight`` 模式的区别：weight 吃的是通道原始分（量纲异质，min-max
+    归一后仍可能被 category 这类常数分带偏）；本模式吃的是各通道**名次**，
+    与生产 RRF 同一 rank 空间——默认姿态必须先保证不劣化，再谈提升。
+    E1 三态实测与无重排基线逐 query 同序（0 回归）；真正的增量留给
+    模型 provider（env 在场自动切 model）。
+    """
+    def rerank(query, memories):
+        channels: Dict[str, List[Tuple[float, str]]] = {}
+        for mem in memories:
+            for channel, value in ((mem.metadata or {}).get("channel_scores") or {}).items():
+                try:
+                    channels.setdefault(str(channel), []).append(
+                        (float(value), str(mem.memory_id))
+                    )
+                except (TypeError, ValueError):
+                    continue
+        channels["fusion"] = [
+            (float(getattr(mem, "score", 0.0) or 0.0), str(mem.memory_id))
+            for mem in memories
+        ]
+        ranks: Dict[str, Dict[str, int]] = {}
+        for channel, pairs in channels.items():
+            pairs.sort(key=lambda item: (-item[0], item[1]))
+            ranks[channel] = {mid: index + 1 for index, (_, mid) in enumerate(pairs)}
+        scored: List[Tuple[float, str]] = []
+        for mem in memories:
+            memoryId = str(mem.memory_id)
+            score = 0.0
+            for channel, weight in MEMORY_RERANK_WEIGHTS.items():
+                rank = ranks.get(channel, {}).get(memoryId)
+                if rank:
+                    score += weight / (LOCAL_RERANK_K + rank)
+            scored.append((score, memoryId))
+        scored.sort(key=lambda item: (-item[0], item[1]))
+        rerank.lastTrace = {
+            "method": "local_rank",
+            "note": None,
+            "channels": sorted(channels),
+        }
+        return [memoryId for _, memoryId in scored]
+
+    rerank.lastTrace = {"method": "local_rank", "note": None}
+    return rerank
+
+
 def memoryRerankMode() -> str:
+    """重排模式解析：未设=auto（本地 rank 混合；有 provider 自动切模型）。
+
+    - 空/auto：本地 rank 混合重排；若配置了 ``NEUROVA_MEMORY_RERANK_PROVIDER``
+      则自动用 model（provider 不可用由 buildRunner 诚实退化并带 note）；
+    - 0/false/off/no/disabled：关闭；
+    - local/local_rank/hybrid：本地 rank 混合；weight：通道原始分加权
+      （修掉旧版 docs 无通道分的空转）；model/llm/http 显式模型。
+    """
     method = str(os.environ.get("NEUROVA_MEMORY_RERANK") or "").strip().lower()
-    return "off" if method in ("", "0", "false", "off", "no") else method
+    if method in ("", "auto"):
+        return "auto"
+    if method in ("0", "false", "off", "no", "disabled"):
+        return "off"
+    return method
+
+
+def _normalizedRerankDocs(memories: List["RecalledMemory"]) -> List[Dict[str, Any]]:
+    """把召回候选转成重排 docs：通道分按列 min-max 归一 + 融合分先验。
+
+    归一化在本次候选池内做，消除通道量纲差（温度 0-100、文本相似度 0-1、
+    图通道常数分等）。某通道全池同值时记 0（不因"出现即加分"制造虚假区分）。
+    """
+    channelValues: Dict[str, List[float]] = {}
+    for mem in memories:
+        scores = (mem.metadata or {}).get("channel_scores") or {}
+        for channel, value in scores.items():
+            try:
+                channelValues.setdefault(str(channel), []).append(float(value))
+            except (TypeError, ValueError):
+                continue
+    ranges: Dict[str, Tuple[float, float]] = {}
+    for channel, values in channelValues.items():
+        low, high = min(values), max(values)
+        ranges[channel] = (low, high)
+    fusionValues = [float(getattr(mem, "score", 0.0) or 0.0) for mem in memories]
+    fusionLow = min(fusionValues) if fusionValues else 0.0
+    fusionHigh = max(fusionValues) if fusionValues else 0.0
+    docs: List[Dict[str, Any]] = []
+    for index, mem in enumerate(memories):
+        doc: Dict[str, Any] = {
+            "index": index,
+            "id": str(mem.memory_id),
+            "content": str(getattr(mem, "content", "") or ""),
+            "fusion": _normalizeValue(
+                float(getattr(mem, "score", 0.0) or 0.0), fusionLow, fusionHigh
+            ),
+        }
+        for channel, value in ((mem.metadata or {}).get("channel_scores") or {}).items():
+            try:
+                number = float(value)
+            except (TypeError, ValueError):
+                continue
+            low, high = ranges.get(str(channel), (number, number))
+            doc[str(channel)] = _normalizeValue(number, low, high)
+        docs.append(doc)
+    return docs
+
+
+def _normalizeValue(value: float, low: float, high: float) -> float:
+    """列内 min-max 归一；全列同值返回 0（候选间无差异，不制造伪区分）。"""
+    if high <= low:
+        return 0.0
+    return (value - low) / (high - low)
 
 
 def buildMemoryReranker():
-    """按环境开关装配记忆重排器，复用知识检索的唯一 runner 工厂。"""
+    """按配置装配记忆重排器（默认本地混合，provider 在场自动切模型）。"""
     method = memoryRerankMode()
     if method == "off":
         return None
+    providerName = str(os.environ.get("NEUROVA_MEMORY_RERANK_PROVIDER") or "").strip()
+    providerKind = str(
+        os.environ.get("NEUROVA_MEMORY_RERANK_PROVIDER_KIND") or "http"
+    ).strip().lower()
+    if method == "auto":
+        if providerName:
+            method = "model"
+        else:
+            return _buildLocalRankReranker()
+    elif method in ("local", "local_rank", "hybrid"):
+        return _buildLocalRankReranker()
+    elif method in ("local_bge", "local-lexical"):
+        method, providerKind = "weight", "local_bge"
+    elif method == "llm":
+        method, providerKind = "model", "llm"
+
     from neurova.knowledge.rerank.rerank_factory import buildRunner
 
     runner, actualMethod, note = buildRunner({
         "method": method,
-        "rerank_provider": str(os.environ.get("NEUROVA_MEMORY_RERANK_PROVIDER") or ""),
-        "rerank_provider_kind": str(os.environ.get("NEUROVA_MEMORY_RERANK_PROVIDER_KIND") or "http"),
+        "weights": MEMORY_RERANK_RAW_WEIGHTS,
+        "rerank_provider": providerName,
+        "rerank_provider_kind": providerKind,
     })
 
     def rerank(query, memories):
-        docs = [
-            {"index": index, "id": str(mem.memory_id), "content": str(getattr(mem, "content", "") or "")}
-            for index, mem in enumerate(memories)
-        ]
+        docs = _normalizedRerankDocs(memories)
         scored = runner.rerank(query, docs)
-        rerank.lastTrace = {"method": actualMethod, "note": note}
+        rerank.lastTrace = {
+            "method": actualMethod,
+            "note": note,
+            "channels": sorted({
+                key for doc in docs for key in doc
+                if key not in ("index", "id", "content")
+            }),
+        }
         return [docs[int(row["index"])]["id"] for row in scored]
 
     rerank.lastTrace = {"method": actualMethod, "note": note}
@@ -1249,10 +1418,17 @@ class NeurovaRecallEngine:
             weights = channel_weights if channel_weights else self._channel_weights
             for memory in deduplicated:
                 memory.score = self._fusion_score(memory, query, channel_weights=weights)
+                memory.score *= self._disciplinePrior(memory)
             deduplicated.sort(key=lambda m: (-m.score, m.memory_id))
             deduplicated = deduplicated[:limit]
 
         deduplicated = self._apply_reranker(query, deduplicated)
+        statuses = [disciplineStatusOf(m.metadata) for m in deduplicated]
+        self.last_trace["discipline"] = {
+            "enabled": memoryDisciplineEnabled(),
+            "promoted": statuses.count("promoted"),
+            "contested": statuses.count("contested"),
+        }
         self.last_trace["final_top"] = [m.memory_id for m in deduplicated[:limit]]
         return deduplicated
 
@@ -1374,12 +1550,18 @@ class NeurovaRecallEngine:
                     rrf_score += contribution
                 else:
                     rrf_score += self.RRF_SECONDARY_SCALE * contribution
-            memory.score = rrf_score
+            memory.score = rrf_score * self._disciplinePrior(memory)
             fused.append(memory)
         # 次级键 id：同 rrf 分行按 id 定序——as_completed 的通道完成序不影响
         # 最终序（同分群彻底消除，跨引擎/跨进程可复现）
         fused.sort(key=lambda m: (-m.score, m.memory_id))
         return fused[:limit]
+
+    def _disciplinePrior(self, memory: "RecalledMemory") -> float:
+        """S16：promoted/contested 状态的有界乘性权重（门控关闭时恒 1.0）。"""
+        if not memoryDisciplineEnabled():
+            return 1.0
+        return disciplineRecallMultiplier(memory.metadata)
 
     def _apply_reranker(
         self, query: str, memories: List["RecalledMemory"]
@@ -1629,7 +1811,10 @@ class NeurovaRecallEngine:
                     content=mem.get("content", ""),
                     score=score,
                     channel=RecallChannel.TEMPERATURE,
-                    metadata={"temperature": mem.get("temperature", 50)},
+                    metadata={
+                        "temperature": mem.get("temperature", 50),
+                        **disciplineRecallTag(mem.get("metadata") or {}),
+                    },
                 ))
             
             logger.debug("温度通道检索: %s, 返回 %d 条", query, len(results))
@@ -1684,7 +1869,10 @@ class NeurovaRecallEngine:
                         content=mem_content,
                         score=score,
                         channel=RecallChannel.TEXT,
-                        metadata={"match_type": "semantic" if search._use_embedding else "keyword"},
+                        metadata={
+                            "match_type": "semantic" if search._use_embedding else "keyword",
+                            **disciplineRecallTag(mem.get("metadata") or {}),
+                        },
                     ))
             
             # D7 评测暴露：词法候选为空时的稠密相似度兜底。关键词倒排用
@@ -1704,7 +1892,10 @@ class NeurovaRecallEngine:
                             content=mem_content,
                             score=score,
                             channel=RecallChannel.TEXT,
-                            metadata={"match_type": "dense_fallback"},
+                            metadata={
+                                "match_type": "dense_fallback",
+                                **disciplineRecallTag(mem.get("metadata") or {}),
+                            },
                         ))
                 scored.sort(key=lambda m: m.score, reverse=True)
                 results.extend(scored[:limit])
@@ -1742,7 +1933,10 @@ class NeurovaRecallEngine:
                         content=mem.get("content", ""),
                         score=0.7,
                         channel=RecallChannel.CATEGORY,
-                        metadata={"category": category},
+                        metadata={
+                            "category": category,
+                            **disciplineRecallTag(mem.get("metadata") or {}),
+                        },
                     ))
             
             # 限制结果数量
@@ -1940,6 +2134,7 @@ class NeurovaRecallEngine:
                                 "emotion": emotion_state.primary_emotion.value,
                                 # BUG-14 修复: 用记忆自身的情感强度 (mem_emotion) 而非查询强度 (emotion_state)
                                 "intensity": mem_emotion.intensity if mem_emotion else 0.5,
+                                **disciplineRecallTag(mem_dict.get("metadata") or {}),
                             },
                         )
                     )
@@ -1992,7 +2187,10 @@ class NeurovaRecallEngine:
                             content=content,
                             score=score,
                             channel=RecallChannel.VOICE,
-                            metadata=fields,
+                            metadata={
+                                **(fields or {}),
+                                **disciplineRecallTag(mem_dict.get("metadata") or {}),
+                            },
                         )
                     )
 
@@ -2070,6 +2268,11 @@ class NeurovaRecallEngine:
         Returns:
             体渲染后的 RecalledMemory 列表
         """
+        # S16：纪律状态先乘进各通道贡献分——体渲染的分是贡献加权，
+        # 在渲染前乘与在结果上乘同语义，且不会漏掉边界候选。
+        for mem in memories:
+            mem.score *= self._disciplinePrior(mem)
+
         # 按 memory_id 分组（同一条记忆可能出现在多个通道）
         memory_groups: Dict[str, List[RecalledMemory]] = {}
         for mem in memories:
@@ -2168,16 +2371,57 @@ class NeurovaRecallEngine:
         return max(0.1, score)  # 最低0.1分
 
     def _deduplicate_results(self, results: List[RecalledMemory]) -> List[RecalledMemory]:
-        """去重结果"""
+        """去重结果，并合并同一条记忆的多通道证据。
+
+        旧实现只保留分数最高的那一条命中，其余通道分与元数据直接丢弃——
+        重排层（WeightRerankRunner）拿到的 docs 因此没有通道分可加权，
+        所谓 weight 重排恒按原序返回（假重排）。现在同一 memory_id 的
+        ``channel_scores`` 按通道取最大值合并，纪律状态等元数据也一并保留，
+        供融合/重排/前端可视化共同消费。
+        """
         seen: Dict[str, RecalledMemory] = {}
 
         for memory in results:
-            if memory.memory_id in seen:
-                # 保留分数更高的
-                if memory.score > seen[memory.memory_id].score:
-                    seen[memory.memory_id] = memory
-            else:
+            channelKey = (
+                memory.channel.value
+                if hasattr(memory.channel, "value") else str(memory.channel)
+            )
+            incomingScore = float(memory.score or 0.0)
+            if memory.memory_id not in seen:
+                meta = dict(memory.metadata or {})
+                scores = dict(meta.get("channel_scores") or {})
+                previous = scores.get(channelKey)
+                scores[channelKey] = (
+                    max(float(previous), incomingScore)
+                    if previous is not None else incomingScore
+                )
+                meta["channel_scores"] = scores
+                memory.metadata = meta
                 seen[memory.memory_id] = memory
+                continue
+
+            existing = seen[memory.memory_id]
+            meta = dict(existing.metadata or {})
+            for key, value in (memory.metadata or {}).items():
+                if key == "channel_scores":
+                    continue
+                if key == DISCIPLINE_RECALL_META_KEY:
+                    if not meta.get(key) and value:
+                        meta[key] = value
+                    continue
+                meta.setdefault(key, value)
+            scores = dict(meta.get("channel_scores") or {})
+            previous = scores.get(channelKey)
+            scores[channelKey] = (
+                max(float(previous), incomingScore)
+                if previous is not None else incomingScore
+            )
+            meta["channel_scores"] = scores
+            if memory.score > existing.score:
+                memory.metadata = meta
+                seen[memory.memory_id] = memory
+            else:
+                existing.metadata = meta
 
         return list(seen.values())
 

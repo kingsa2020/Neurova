@@ -135,9 +135,22 @@ class MemoryRecallMixin:
                     query_lower = query.lower()
                     results = [m for m in results if query_lower in m.content.lower()]
 
-            # 按温度排序（如果没有语义分数）
+            # 按温度排序（如果没有语义分数）。S16：promoted/contested 纪律状态
+            # 以有界乘性权重进入排序（默认开启后不再是只写不读的 metadata）。
             if not use_semantic or not query:
-                results.sort(key=lambda m: m.temperature, reverse=True)
+                from neurova.memory_discipline import (
+                    disciplineRecallMultiplier,
+                    memoryDisciplineEnabled,
+                )
+
+                if memoryDisciplineEnabled():
+                    results.sort(
+                        key=lambda m: m.temperature
+                        * disciplineRecallMultiplier(m.metadata),
+                        reverse=True,
+                    )
+                else:
+                    results.sort(key=lambda m: m.temperature, reverse=True)
 
             # 审计 P1-D2：touch 后的温度/访问计数更新批量落盘（单事务
             # executemany），替代逐条 connect+commit（top-10 即 10 次 fsync）
@@ -313,10 +326,17 @@ class MemoryRecallMixin:
             except Exception as e:  # noqa: BLE001 - 通道点火失败退化为原有两路，不吞主链路
                 logger.debug("联想线索通道点火失败（退化为原有两路）: %s", e)
 
+        from neurova.memory_discipline import (
+            disciplineRecallMultiplier,
+            memoryDisciplineEnabled,
+        )
+
         for mid in fused:
             mem_obj = id_to_memory.get(mid)
             if mem_obj is not None:
                 fused[mid] *= origin_weights.get(mem_obj.origin, 1.0)
+                if memoryDisciplineEnabled():
+                    fused[mid] *= disciplineRecallMultiplier(mem_obj.metadata)
 
         ordered_ids = [mid for mid, _ in sorted(fused.items(), key=lambda kv: -kv[1])]
         return [id_to_memory[mid] for mid in ordered_ids if mid in id_to_memory][:limit]

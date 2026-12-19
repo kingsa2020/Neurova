@@ -182,6 +182,7 @@ class InductionLogItem(BaseModel):
 
     timestamp: float
     enabled: bool = False
+    skipped_no_llm: bool = False
     candidates: int = 0
     clusters: int = 0
     schemas: int = 0
