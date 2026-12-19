@@ -140,37 +140,27 @@ class AgentLLMClient:
     def _resolve_call_model(self, kwargs: dict) -> tuple:
         """解析本次调用的 (model, provider_id)。
 
-        优先级：调用方显式 kwargs["model"] > 视觉轮请求级覆盖
-        （ContextVar，随请求自动失效）> 实例冻结模型。
-        覆盖时不携带实例 provider_id：钉死提供方会禁用 auto-failover，
+        优先级与模型能力事实单源（`llm/model_facts.py::resolveActiveModel`）同源：
+        调用方显式 kwargs["model"] > 视觉轮请求级覆盖（ContextVar，随请求自动失效）>
+        `auto` 走既有能力选型 > 实例冻结模型。
+        覆盖/auto 选型时不携带实例 provider_id：钉死提供方会禁用 auto-failover，
         候选服务商 key 失效时整轮 401 硬失败（2026-09-09 live 实测）；
         只传模型名让 MultiModelLLMClient 跨服务商解析并保留切换链。
         """
         explicit = kwargs.pop("model", None)
-        if explicit:
-            return explicit, self.provider_id or None
+        from neurova.llm.model_facts import resolveActiveModel
 
-        from neurova.llm.llm_routing_overlay import get_vision_model_override
-
-        override = get_vision_model_override()
-        if override:
-            return override[1], None
-
-        if self.model == "auto":
-            # R3（参照系 ad 追平）：auto 请求走能力驱动选型（带工具→要求
-            # TOOL_USE）。选不出可满足候选时返回 None，落回既有兜底链；
-            # 命中时只传模型名、不携带 provider_id（与视觉轮覆盖同理由：
-            # 钉死 provider 会禁用 auto-failover，保留跨服务商切换链）。
-            from neurova.llm.routing.auto_selector import resolveAutoChatModel
-
-            picked = resolveAutoChatModel(
-                scope=self._scope,
-                needs_tools=bool(kwargs.get("tools")),
-            )
-            if picked:
-                return picked[1], None
-
-        return (self.model if self.model != "auto" else None), self.provider_id or None
+        ref = resolveActiveModel(
+            self,
+            scope=getattr(self, "_scope", None),
+            explicitModel=explicit,
+            needsTools=bool(kwargs.get("tools")),
+        )
+        if ref is None:
+            return (None, self.provider_id or None)
+        if not ref.attach_provider:
+            return ref.model, None
+        return ref.model, (ref.provider_id or self.provider_id or None)
 
     def requestCompatCandidates(self, model=None, provider_id=None) -> list:
         """本轮请求会打到的 provider 声明链——门面不持声明，只把"本轮是谁"传下去。"""

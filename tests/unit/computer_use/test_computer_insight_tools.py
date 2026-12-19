@@ -94,6 +94,45 @@ class TestFailureMemory:
         assert {p["refusal_code"] for p in out["patterns"]} == {"stale_generation"}
 
 
+class TestStatusModeBlock:
+    @pytest.mark.asyncio
+    async def test_statusCarriesModeBlockAndKeepsExistingKeys(self, insight, monkeypatch):
+        """A1：computer_status 增只读 computer_use_mode 块，原键不变。"""
+        from neurova.computer_use import mode_resolver
+
+        inst, _store = insight
+        decision = mode_resolver.ComputerUseModeDecision(
+            mode="fast", eligible=True, reason="fast_vision_ready", requested="auto",
+            profile={"model": "vision-model", "vision": True, "tool_use": True},
+            fast_actions=("click", "type"), max_followups=7, allow_coords=True,
+        )
+        monkeypatch.setattr(
+            mode_resolver, "statusBlock",
+            lambda **kw: {
+                "mode": decision.mode, "eligible": decision.eligible,
+                "reason": decision.reason, "requested": decision.requested,
+                "profile": decision.profile,
+                "fast_action_set": list(decision.fast_actions),
+                "max_followups": decision.max_followups,
+                "allow_coords": decision.allow_coords,
+                "circuit_breaker": {"state": "closed"},
+            },
+        )
+        monkeypatch.setattr(
+            "neurova.auth.user_group_model.currentUserTenantId", lambda: "t1"
+        )
+        out = await inst._execute_computer_status({})
+        assert out["success"] is True
+        for key in ("paused", "paused_detail", "foreground_lease_owner", "presence",
+                    "unverified_actions", "unverified_recent", "tenant_id", "session_id"):
+            assert key in out, key
+        block = out["computer_use_mode"]
+        assert block["mode"] == "fast"
+        assert block["reason"]
+        assert block["max_followups"] == 7
+        assert block["circuit_breaker"]["state"] == "closed"
+
+
 class TestRegistration:
     def test_registered_everywhere(self):
         from neurova.builtin_tool_schemas import COMPUTER_SCHEMAS

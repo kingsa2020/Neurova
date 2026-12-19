@@ -970,7 +970,7 @@ async def smart_type(body: SmartTypeRequest):
 
 
 @router.get("/status")
-async def get_status(refresh: bool = False):
+async def get_status(refresh: bool = False, current_user: Dict[str, Any] = Depends(get_current_user)):
     """查询 Computer Use 服务状态（T-07：能力面升成三态读数，旧布尔改为派生值）。
 
     旧形态的病：`vision_available` 是常量 `False`（全仓无消费方，纯谎报），
@@ -978,8 +978,9 @@ async def get_status(refresh: bool = False):
     现在六条轴（截图/输入/UIA/aria/camofox/视觉）各给 `state`+`owner`+`reason`，
     旧键仍在，但由同一份读数派生，不再各自探一遍。
     `refresh=true` 绕过 TTL 强探；默认读缓存，免得前端轮询反复付网络与系统调用的钱。
+    A1：附只读 `computer_use_mode` 块（与工具执行同一 `mode_resolver` 单源，不发起动作）。
     """
-    from neurova.computer_use import capability_state
+    from neurova.computer_use import capability_state, mode_resolver
 
     # 桌面三轴走本端点自己的装配点：判据替身"外部世界"，不绕过装配点
     try:
@@ -999,6 +1000,12 @@ async def get_status(refresh: bool = False):
         browser_backends = list(get_browser_manager().get_status().get("available_backends", []))
     except Exception as e:
         logger.warning("探测浏览器后端失败: %s", e)
+    try:
+        tenantId = str((current_user or {}).get("tenant_id") or "default")
+        computer_use_mode = mode_resolver.statusBlock(tenantId=tenantId)
+    except Exception as e:  # noqa: BLE001 - 模式读数失败不拖垮状态面，如实点名
+        logger.warning("快慢模式读数失败: %s", e)
+        computer_use_mode = {"mode": "unknown", "reason": f"mode_resolver_error: {e}"}
 
     return {
         "code": 0,
@@ -1014,6 +1021,7 @@ async def get_status(refresh: bool = False):
             "vision_available": usable("vision"),
             "capabilities": capabilities,
             "actions_logged": len(_action_log),
+            "computer_use_mode": computer_use_mode,
             # browser_url 不再回全局值：状态面无用户上下文，回任何一个用户的
             # 当前 URL 都是跨用户串读（审计 §3.1-16）；前端 URL 展示吃的是
             # 动作流 payload.url，不依赖该字段。

@@ -130,9 +130,13 @@ def _require_target(args: argparse.Namespace) -> None:
 
 
 def _cmd_status(args: argparse.Namespace) -> Dict[str, Any]:
-    from neurova.computer_use import platform as cu_platform
+    from neurova.computer_use import mode_resolver, platform as cu_platform
     from neurova.computer_use.desktop_uia import availabilityDetail
 
+    try:
+        modeBlock = mode_resolver.statusBlock()
+    except Exception as exc:  # noqa: BLE001 - 模式读数失败如实点名，不拖垮状态面
+        modeBlock = {"mode": "unknown", "reason": f"mode_resolver_error: {exc}"}
     return {
         # 兼容旧键：uia = Windows UIA 位；backend = 当前平台实际后端
         "uia": availabilityDetail(),
@@ -140,6 +144,7 @@ def _cmd_status(args: argparse.Namespace) -> Dict[str, Any]:
         "platforms": cu_platform.desktopBackendAvailability(),
         "platform": sys.platform,
         "global_input_env": "NEUROVA_ALLOW_GLOBAL_INPUT",
+        "computer_use_mode": modeBlock,
     }
 
 

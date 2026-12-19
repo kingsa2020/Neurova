@@ -73,19 +73,10 @@ def _get_provider_manager():
 
 
 def _model_has_capability(provider, model_id: str, capability: str) -> bool:
-    """模型能力判定：显式元数据优先，名称/目录推断兜底（与探测回写同源）。"""
-    meta = (getattr(provider, "model_metadata", None) or {}).get(model_id, {}) or {}
-    from neurova.llm.providers.types import capability_names
+    """模型能力判定：委托 `llm/model_facts.py` 单源（元数据优先、推断兜底）。"""
+    from neurova.llm.model_facts import modelHasCapability
 
-    caps = capability_names(meta.get("capabilities"))
-    if not caps:
-        try:
-            from neurova.llm.capability_detector import infer_capabilities
-
-            caps = infer_capabilities(model_id)
-        except Exception:  # noqa: BLE001 — 推断失败按无能力处理
-            caps = []
-    return capability in caps
+    return modelHasCapability(provider, model_id, capability)
 
 
 def resolve_vision_capable_model(

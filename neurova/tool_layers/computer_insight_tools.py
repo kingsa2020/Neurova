@@ -127,12 +127,13 @@ class ComputerInsightToolsMixin:
         }
 
     async def _execute_computer_status(self, params: Dict) -> Dict:
-        """桌面控制态只读读面（J3）：暂停/租约/用户在场/前台授权。"""
+        """桌面控制态只读读面（J3）：暂停/租约/用户在场/前台授权/快慢模式读数。"""
         from neurova.auth.user_group_model import currentUserTenantId
         from neurova.computer_use import (
             delivery_policy,
             desktop_pause,
             foreground_lease,
+            mode_resolver,
             verification_ledger,
         )
 
@@ -144,6 +145,14 @@ class ComputerInsightToolsMixin:
         session = str(
             getattr(getattr(self, "_agent", None), "current_session_id", "") or ""
         )
+        # A1：只读模式块（与 A2 可见性/A3 执行校验同一判定单源，不发起任何动作）
+        try:
+            modeBlock = mode_resolver.statusBlock(
+                agent=getattr(self, "_agent", None),
+                tenantId=tenant,
+            )
+        except Exception as exc:  # noqa: BLE001 - 模式读数失败不拖垮状态面，如实点名
+            modeBlock = {"mode": "unknown", "reason": f"mode_resolver_error: {exc}"}
         return {
             "success": True,
             "tenant_id": tenant,
@@ -156,6 +165,7 @@ class ComputerInsightToolsMixin:
             "unverified_recent": verification_ledger.listEntries(
                 tenant, session, limit=5
             ),
+            "computer_use_mode": modeBlock,
         }
 
     async def _execute_computer_action_status(self, params: Dict) -> Dict:
