@@ -1026,10 +1026,11 @@ class ToolGovernanceMixin:
         return out
 
 
-    def _sandbox_scope(self, tool_name: str, skip_governance: bool):
+    def _sandbox_scope(self, tool_name: str, skip_governance: bool, params: Optional[Dict] = None):
         """沙箱运行/自动档的会话领用上下文：变更动作需进隔离桌面且当前无活动会话、
         且已配置会话池时，返回 use_remote_session（本动作执行期绑定来宾，退出归还）。
-        其余情形返回 nullcontext——无池时由 _desktop_runtime_gate fail-closed 拒绝。"""
+        其余情形返回 nullcontext——无池时由共享授权器 fail-closed 拒绝。
+        A3：computer_fast 的风险路由需要隔离时也在此提前领用（同池同绑定）。"""
         from contextlib import nullcontext
 
         if skip_governance or not tool_name.startswith("computer_"):
@@ -1041,7 +1042,15 @@ class ToolGovernanceMixin:
 
             if rp.is_gate_bypassed() or get_active_remote_desktop() is not None:
                 return nullcontext()
-            if rp.decide_desktop(rp.get_runtime_mode(), tool_name)["action"] != rp.DesktopAction.REQUIRE_SANDBOX.value:
+            needSandbox = (
+                rp.decide_desktop(rp.get_runtime_mode(), tool_name)["action"]
+                == rp.DesktopAction.REQUIRE_SANDBOX.value
+            )
+            if not needSandbox and tool_name == "computer_fast":
+                from neurova.computer_use.desktop_authorizer import fastPlanNeedsSandbox
+
+                needSandbox = bool(fastPlanNeedsSandbox(self, params if params is not None else {}))
+            if not needSandbox:
                 return nullcontext()
             pool = get_default_desktop_pool()
             if pool is None:
@@ -1055,75 +1064,10 @@ class ToolGovernanceMixin:
 
 
     def _desktop_runtime_gate(self, tool_name: str, params: Dict) -> Optional[Dict]:
-        """桌面运行权限档门（full/sandbox/review/auto）。返回 None=放行；dict=拒绝/待批。
+        """桌面运行权限档门（A3 起委托共享授权器 `authorizeSingle`，慢/快同一入口）。"""
+        from neurova.computer_use.desktop_authorizer import authorizeSingle
 
-        - PROCEED（含 full 档、只读动作、审批重放旁路）→ 放行
-        - REQUIRE_SANDBOX → 已绑定远程会话则放行（正在沙箱内），否则拒（无会话）
-        - REQUIRE_APPROVAL → 经 ApprovalManager 铸审批（批准后重放执行本动作），返回待批
-        """
-        from neurova.computer_use.runtime_policy import (
-            DesktopAction,
-            decide_desktop,
-            get_runtime_mode,
-            is_gate_bypassed,
-        )
-
-        if is_gate_bypassed():
-            return None
-        decision = decide_desktop(get_runtime_mode(), tool_name)
-        action = decision["action"]
-        if action == DesktopAction.PROCEED.value:
-            return None
-        mode = get_runtime_mode()
-        if action == DesktopAction.REQUIRE_SANDBOX.value:
-            from neurova.computer_use import get_active_remote_desktop
-
-            if get_active_remote_desktop() is not None:
-                return None  # 已在隔离桌面会话中执行
-            return self._gate_refusal(
-                tool_name,
-                "sandbox_session_required",
-                "桌面运行档要求隔离沙箱会话，但当前无活动会话（未领用/未配置会话池）",
-                desktop_runtime={"mode": mode, "action": action, "reason": decision["reason"]},
-            )
-        # REQUIRE_APPROVAL：铸审批请求，批准后由 approve 端点重放执行（metadata 带 tool_name/params）
-        try:
-            from neurova.security.approval_manager import get_approval_manager
-
-            user_id, agent_id = self._agent_identity()
-            req = get_approval_manager().create_approval_request(
-                agent_id=agent_id or "",
-                user_id=user_id,
-                command=f"desktop::{tool_name}",
-                description=f"审核模式：agent 请求执行 {tool_name}",
-                danger_reason="桌面运行权限=审核模式",
-                metadata={
-                    "kind": "desktop_review",
-                    "tool_name": tool_name,
-                    "params": params,
-                    **self._approvalRoutingAddress(),
-                },
-            )
-            rid = getattr(req, "request_id", None)
-            # 顶层 pending_approval/approval_id 契约：console._extract_approval_payload
-            # 据此发 approval_required SSE 事件，对话页交互面板弹出审批；
-            # 批准后 approve 端点按 metadata 重放（skip_governance 旁路本门）。
-            return self._gate_refusal(
-                tool_name,
-                "permission_required",
-                f"审核模式：{tool_name} 待用户批准（审批请求 {rid}）",
-                pending_approval=True,
-                approval_id=rid,
-                params=params,
-                desktop_runtime={"mode": mode, "action": action, "request_id": rid},
-            )
-        except Exception as e:  # noqa: BLE001 — 审批子系统不可用仍 fail-closed
-            return self._gate_refusal(
-                tool_name,
-                "permission_required",
-                f"审核模式：无法发起审批（{e}），已拒绝",
-                desktop_runtime={"mode": mode, "action": action},
-            )
+        return authorizeSingle(self, tool_name, params)
 
 
     def _profile_grant_gate(self, tool_name: str) -> Optional[Dict]:

@@ -24,7 +24,7 @@ def _fastTenantId() -> str:
 class ComputerFastToolsMixin:
     async def _execute_computer_fast(self, params: Dict) -> Dict:
         """快模入口：模式门 → 整批校验 → 授权 → 逐步执行（细节见 fast_batch/step_executor）。"""
-        from neurova.computer_use import action_result as _ar, fast_batch, mode_exposure, mode_resolver
+        from neurova.computer_use import action_result as _ar, mode_exposure, mode_resolver
         from neurova.computer_use.fast_batch import FastPlanError, validateFastPlan
 
         tenantId = _fastTenantId()
@@ -58,20 +58,12 @@ class ComputerFastToolsMixin:
             await self._emit_computer_event("computer_fast", params, result)
             return result
 
-        runner = getattr(fast_batch, "executeFastPlan", None)
-        if runner is None:
-            result = {
-                "success": False,
-                "error": "快模执行核心尚未装配（A3）",
-                "code": "not_initialized",
-                "mode": decision.mode,
-                "mode_reason": decision.reason,
-            }
-            _ar.attach(result, _ar.refused("global_input", "not_initialized"))
-            await self._emit_computer_event("computer_fast", params, result)
-            return result
-        result = await runner(self, plan, decision=decision, tenantId=tenantId,
-                              sessionKey=sessionKey)
+        from neurova.computer_use import step_executor
+
+        result = await step_executor.runFastPlan(
+            self, plan, decision=decision, tenantId=tenantId, sessionKey=sessionKey
+        )
+        await self._emit_computer_event("computer_fast", params, result)
         if isinstance(result, dict) and result.get("success"):
             await self._emit_action_refreshed_screenshot("computer_fast", params, result)
         return result

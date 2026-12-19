@@ -847,7 +847,7 @@ class ToolExecutor(
 
             _bypass_tok = set_gate_bypass(skip_governance)
             try:
-                with self._sandbox_scope(tool_name, skip_governance):
+                with self._sandbox_scope(tool_name, skip_governance, params):
                     if tool_name in TOOL_PARK_TOOLS and tool_park.toolParkEnabled():
                         # U8：ssh/exec 类长命令走 park 面——超软阈值转后台继续，
                         # 返回 park 信封；结果经 park_id REST 轮询幂等取回。
@@ -1086,16 +1086,19 @@ class ToolExecutor(
                     f"参数非法: {e}",
                     supported=sorted(_COMPUTER_TOOL_PARAM_KEYS.get(tool_name) or ()),
                 )
-        # A2：快模执行权归 mode_resolver 单源（防绕过工具面直调；非 eligible 结构化拒绝）
+        # A2/A3：computer_fast 走共享授权器 gateFastPlan（模式门+整批校验+最严策略+风险路由，
+        # 同一门位不先走通用单工具门）；通过与其它 computer_* 统一在分发前绑定请求级授权槽。
+        _fastAuth = None
         if tool_name == "computer_fast":
-            from neurova.computer_use import mode_exposure
-            _fastRefusal = mode_exposure.fastExecutionRefusal(agent=self._agent)
-            if _fastRefusal is not None:
-                await self._emit_computer_event(tool_name, params, _fastRefusal)
-                return _fastRefusal
+            from neurova.computer_use import desktop_authorizer
+
+            _fastAuth, _rt = desktop_authorizer.gateFastPlan(self, tool_name, params)
+            if _rt is not None:
+                await self._emit_computer_event(tool_name, params, _rt)
+                return _rt
         # 桌面运行权限档（full/sandbox/review/auto）：computer_* 变更动作按档决定
         # 本机执行 / 进沙箱 / 先审批；只读与 full 档直接放行（现状零回归）。
-        if tool_name.startswith("computer_"):
+        elif tool_name.startswith("computer_"):
             _rt = self._desktop_runtime_gate(tool_name, params)
             if _rt is not None:
                 # 增强②：门控拒绝也广播 computer_action——面板看得见"为什么没动"
@@ -1124,6 +1127,11 @@ class ToolExecutor(
                         await self._emit_computer_event(tool_name, params, busy_refusal)
                         return busy_refusal
             _t0 = _t.time()
+            _fastAuthTok = None
+            if _fastAuth is not None:
+                from neurova.computer_use import desktop_authorizer as _da
+
+                _fastAuthTok = _da.bindPlanAuthorization(_fastAuth)
             try:
                 result = await getattr(self, method_name)(params)
             except Exception:
@@ -1131,6 +1139,8 @@ class ToolExecutor(
                 raise
             finally:
                 self._releaseForegroundLease(lease_token)
+                if _fastAuthTok is not None:
+                    _da.resetPlanAuthorization(_fastAuthTok)
             self._record_desktop_audit(tool_name, params, result, (_t.time() - _t0) * 1000)
             return result
         # 设备桥治理咽喉（2026-11-23 计划卡 B4/B5）：熔断 → 风险分级 → 审批扣住；

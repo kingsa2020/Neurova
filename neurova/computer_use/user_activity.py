@@ -13,6 +13,8 @@ from typing import Any, Callable, Optional
 
 __all__ = [
     "lastInputAgeSeconds",
+    "foregroundWindowTitle",
+    "setForegroundTitleForTest",
     "setForTest",
     "resetForTest",
 ]
@@ -20,6 +22,7 @@ __all__ = [
 _LOCK = threading.RLock()
 _NO_OVERRIDE = object()
 _OVERRIDE: Any = _NO_OVERRIDE
+_FG_OVERRIDE: Any = _NO_OVERRIDE
 
 
 def lastInputAgeSeconds(
@@ -60,6 +63,38 @@ def lastInputAgeSeconds(
         return None
 
 
+def foregroundWindowTitle() -> Optional[str]:
+    """当前前台窗口标题；非 Windows / 取不到返回 None（未知，不臆造）。"""
+    with _LOCK:
+        override = _FG_OVERRIDE
+    if override is not _NO_OVERRIDE:
+        return override
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+
+        user32 = ctypes.windll.user32
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd:
+            return None
+        length = int(user32.GetWindowTextLengthW(hwnd))
+        if length <= 0:
+            return None
+        buf = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, buf, length + 1)
+        return buf.value or None
+    except Exception:  # noqa: BLE001 - 探测失败按未知（不臆造窗口归属）
+        return None
+
+
+def setForegroundTitleForTest(value: Optional[str]) -> None:
+    """测试隔离：固定前台窗口标题（None=未知）。"""
+    global _FG_OVERRIDE
+    with _LOCK:
+        _FG_OVERRIDE = value
+
+
 def setForTest(value: Optional[float]) -> None:
     """测试隔离：固定探测值（None=未知）。"""
     global _OVERRIDE
@@ -68,6 +103,7 @@ def setForTest(value: Optional[float]) -> None:
 
 
 def resetForTest() -> None:
-    global _OVERRIDE
+    global _OVERRIDE, _FG_OVERRIDE
     with _LOCK:
         _OVERRIDE = _NO_OVERRIDE
+        _FG_OVERRIDE = _NO_OVERRIDE

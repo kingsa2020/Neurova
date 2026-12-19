@@ -31,6 +31,8 @@ __all__ = [
     "revokeForeground",
     "foregroundGrantRemaining",
     "checkForeground",
+    "fastTargetPresenceEnabled",
+    "checkForegroundForTarget",
     "status",
     "resetForTest",
 ]
@@ -104,6 +106,70 @@ def foregroundGrantRemaining(tenantId: str, sessionKey: str) -> float:
             _GRANTS.pop(key, None)
             return 0.0
         return round(remaining, 3)
+
+
+def fastTargetPresenceEnabled() -> bool:
+    """快模目标窗口感知在场让位：默认开，显式 NEUROVA_CU_USER_PRESENCE=off 回退。"""
+    raw = os.environ.get(PRESENCE_ENV, "").strip().lower()
+    return raw not in ("0", "false", "no", "off")
+
+
+_UNSET = object()
+
+
+def checkForegroundForTarget(
+    tenantId: str,
+    sessionKey: str,
+    *,
+    targetWindowTitle: Optional[str] = None,
+    idleSeconds: Optional[float] = None,
+    foregroundTitle: Any = _UNSET,
+) -> Dict[str, Any]:
+    """目标窗口感知的自动在场判定（快模逐步检查用；慢模默认行为不变）。
+
+    仅当用户输入发生在**目标窗口/目标前台**时让位（user_control）；
+    后台其他应用的活动不打断（user_active_background）；空闲/离开目标窗口后
+    下一步自动恢复；目标/前台未知时不暂停（不臆造让位，靠 Stop/cancel/租约兜底）。
+    """
+    if not fastTargetPresenceEnabled():
+        return {"allowed": True, "reason": "presence_disabled", "code": ""}
+    remaining = foregroundGrantRemaining(tenantId, sessionKey)
+    if remaining > 0:
+        return {"allowed": True, "reason": "grant", "code": "",
+                "grant_remaining_seconds": remaining}
+    age = (
+        user_activity.lastInputAgeSeconds()
+        if idleSeconds is None
+        else float(idleSeconds)
+    )
+    timeout = idleTimeoutSeconds()
+    if age is None:
+        return {"allowed": True, "reason": "unknown_activity", "code": "",
+                "idle_seconds": None}
+    if float(age) >= timeout:
+        return {"allowed": True, "reason": "idle", "code": "",
+                "idle_seconds": float(age), "idle_timeout_seconds": timeout}
+    fg = (
+        user_activity.foregroundWindowTitle()
+        if foregroundTitle is _UNSET
+        else foregroundTitle
+    )
+    target = str(targetWindowTitle or "").strip().lower()
+    fgText = str(fg or "").strip().lower()
+    if not target or not fgText:
+        return {"allowed": True, "reason": "unknown_target", "code": "",
+                "idle_seconds": float(age)}
+    if target in fgText or fgText in target:
+        return {
+            "allowed": False,
+            "code": "user_control",
+            "reason": "用户正在操作目标窗口（自动让位；离开/空闲后自动恢复）",
+            "idle_seconds": float(age),
+            "target_window": str(targetWindowTitle or ""),
+            "foreground_title": str(fg or ""),
+        }
+    return {"allowed": True, "reason": "user_active_background", "code": "",
+            "idle_seconds": float(age), "foreground_title": str(fg or "")}
 
 
 def checkForeground(
