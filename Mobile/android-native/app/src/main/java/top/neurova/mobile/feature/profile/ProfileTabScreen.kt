@@ -38,7 +38,7 @@ import top.neurova.mobile.ui.theme.LocalNeurovaColors
  * F10 我的（个人与设备 · 服务器 · 管理入口）：
  * - 账号卡：/auth/me 的 username/role（admin 徽标）/email；
  * - 服务器：当前档案（ServersStore 单源）；设备：GET /mobile/pairing/list 在册数；
- * - 管理员域页面（用户/组/市场/设置）随 P8 批次接线，本批先亮身份与入口占位。
+ * - 管理员域入口当前接入：用户管理、用户组、演化状态（市场/设置无对应 Screen，不在本页占位）。
  */
 @Composable
 fun ProfileTabScreen(

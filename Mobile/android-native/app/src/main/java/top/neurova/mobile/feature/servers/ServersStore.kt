@@ -92,13 +92,16 @@ class ServersStore(private val persistence: PreferencesStore) {
         return profile.id
     }
 
-    /** 删除档案；删到当前档案时回退到剩余第一个（列表至少保留一个由 UI 层兜底） */
-    fun remove(id: String) {
+    /** 删除档案；至少保留一个档案（删最后一个返回 false），删到当前档案时回退到剩余第一个 */
+    fun remove(id: String): Boolean {
+        if (profiles.size <= 1) return false
+        if (profiles.none { it.id == id }) return false
         val removedActive = activeId == id
         profiles.removeAll { it.id == id }
         onServerRemoved?.invoke(id)
         if (removedActive) setActive(profiles.firstOrNull()?.id)
         persist()
+        return true
     }
 
     fun markConnected(account: String) {

@@ -189,6 +189,7 @@ fun DeviceBridgeScreen(onBack: () -> Unit) {
                     val action = when (item.key) {
                         "accessibility" -> DeviceHealthChecks.ACTION_ACCESSIBILITY_SETTINGS
                         "notification_listener" -> DeviceHealthChecks.ACTION_NOTIFICATION_LISTENER_SETTINGS
+                        "battery" -> DeviceHealthChecks.ACTION_BATTERY_OPTIMIZATION_SETTINGS
                         else -> null
                     }
                     action?.let {

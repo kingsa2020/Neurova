@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import top.neurova.mobile.core.model.PairedDevice
+import top.neurova.mobile.core.model.ServerProfile
 import top.neurova.mobile.ui.components.LocalAppRuntime
 import top.neurova.mobile.ui.theme.LocalNeurovaColors
 
@@ -57,6 +58,7 @@ fun ServerManageScreen(onBack: () -> Unit) {
     var newUrl by remember { mutableStateOf("") }
     var devices by remember { mutableStateOf<List<PairedDevice>>(emptyList()) }
     var revoking by remember { mutableStateOf<PairedDevice?>(null) }
+    var pendingDelete by remember { mutableStateOf<ServerProfile?>(null) }
     var reloadTick by remember { mutableStateOf(false) }
 
     LaunchedEffect(reloadTick) {
@@ -107,7 +109,10 @@ fun ServerManageScreen(onBack: () -> Unit) {
                     if (isActive) {
                         Text("当前", fontSize = 10.5.sp, color = palette.accent)
                     }
-                    IconButton(onClick = { runtime.servers.remove(profile.id) }) {
+                    IconButton(
+                        onClick = { pendingDelete = profile },
+                        enabled = runtime.servers.profiles.size > 1,
+                    ) {
                         Icon(Icons.Filled.Delete, contentDescription = "删除档案", tint = palette.textLow)
                     }
                 }
@@ -176,6 +181,21 @@ fun ServerManageScreen(onBack: () -> Unit) {
                 }) { Text("保存") }
             },
             dismissButton = { TextButton(onClick = { adding = false }) { Text("取消") } },
+        )
+    }
+    pendingDelete?.let { profile ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("删除服务器档案", fontSize = 16.sp) },
+            text = { Text("删除「${profile.name}」及其本机保存的登录凭据？该操作不可撤销。", fontSize = 13.sp) },
+            confirmButton = {
+                TextButton(onClick = {
+                    val targetId = profile.id
+                    pendingDelete = null
+                    runtime.servers.remove(targetId)
+                }) { Text("删除", color = palette.danger) }
+            },
+            dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("取消") } },
         )
     }
     revoking?.let { device ->

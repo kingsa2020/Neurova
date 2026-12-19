@@ -1,7 +1,8 @@
 package top.neurova.mobile.feature.servers
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.neurova.mobile.core.model.ServerProfile
 
@@ -58,16 +59,27 @@ class ServersStoreCredentialScopeTest {
     }
 
     @Test
-    fun deletingLastServerUnbindsCredentials() {
+    fun removingLastServerIsRefusedKeepingInvariant() {
         val store = ServersStore(MemoryPreferences()).apply { load() }
         val id = store.activeId!!
         var binding: ServerProfile? = store.active
+        val removed = mutableListOf<String>()
         store.onActiveServerChanged = { binding = it }
+        store.onServerRemoved = { removed.add(it) }
 
-        store.remove(id)
+        assertFalse("最后一个服务器档案不得被删除", store.remove(id))
 
-        assertNull(store.active)
-        assertNull(binding)
+        assertEquals(1, store.profiles.size)
+        assertEquals(id, store.activeId)
+        assertEquals(id, binding?.id)
+        assertTrue(removed.isEmpty())
+    }
+
+    @Test
+    fun removingMissingServerReturnsFalse() {
+        val store = ServersStore(MemoryPreferences()).apply { load() }
+        assertFalse(store.remove("missing"))
+        assertEquals(1, store.profiles.size)
     }
 
     private class MemoryPreferences : PreferencesStore {
