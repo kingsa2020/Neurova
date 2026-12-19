@@ -27,7 +27,11 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from neurova.core.logger import get_logger
 from neurova.knowledge.retrieval_metrics import get_retrieval_metrics
-from neurova.knowledge.search import full_text_search
+from neurova.knowledge.search import (
+    LexicalCorpus,
+    full_text_search,
+    prepareLexicalCorpus,
+)
 from neurova.knowledge.splitter import build_index_content
 
 logger = get_logger(__name__)
@@ -71,9 +75,13 @@ def bm25_rank(
     top_k: int = 10,
     k1: float = 1.5,
     b: float = 0.75,
+    prepared: Optional[LexicalCorpus] = None,
 ) -> List[Tuple[str, float]]:
     """Okapi BM25（自 semantic_search_api 原样平移——分词走 knowledge.search.
-    tokenize(jieba)，分数按最大原始分归一 [0,1]，不过滤零分文档）。"""
+    tokenize(jieba)，分数按最大原始分归一 [0,1]，不过滤零分文档）。
+
+    ``prepared`` 为同 corpus 的共享分词快照（B3），缺省就地构建。
+    """
     from neurova.knowledge.search import tokenize as _tokenize
 
     if not corpus or not query:
@@ -81,17 +89,12 @@ def bm25_rank(
     query_terms = _tokenize(query)
     if not query_terms:
         return []
+    prep = prepared if prepared is not None else prepareLexicalCorpus(corpus)
     N = len(corpus)
-    doc_lens: List[int] = []
-    df: Dict[str, int] = {}
-    doc_tokens: List[List[str]] = []
-    for doc in corpus:
-        tokens = _tokenize(str(doc.get("content", "")))
-        doc_tokens.append(tokens)
-        doc_lens.append(len(tokens))
-        for t in set(tokens):
-            df[t] = df.get(t, 0) + 1
-    avgdl = (sum(doc_lens) / N) if N > 0 else 0.0
+    doc_lens = prep.lens
+    df = prep.df
+    doc_tokens = prep.tokens
+    avgdl = prep.avgdl
     raw_scores: List[Tuple[str, float]] = []
     for i, tokens in enumerate(doc_tokens):
         score = 0.0
@@ -239,14 +242,18 @@ def hybrid_search_knowledge(
         }
 
     # ── 可见语料（辅助路；构建失败该路置空，不影响主路）─────────────
+    # B3：同一次检索已经拿到完整可见快照，主路 search_visible_items 复用
+    # 这一份，不再在仓库内部重复做一次 O(N) visible_items 扫描。
     visible_map: Dict[str, Dict[str, Any]] = {}
     corpus: List[Dict[str, str]] = []
+    visible_snapshot: Optional[List[Dict[str, Any]]] = None
     try:
-        for it in repo.visible_items(
+        visible_snapshot = list(repo.visible_items(
             user, scope=scope, category=category, agent_id=agent_id,
             tags=tags, source=source, updated_after=updated_after,
             geo_radius=geo_radius, geo_bbox=geo_bbox,
-        ):
+        ) or [])
+        for it in visible_snapshot:
             kid = str(it.get("knowledge_id", ""))
             if not kid or not isinstance(it, dict):
                 continue
@@ -261,6 +268,7 @@ def hybrid_search_knowledge(
                 }
             )
     except Exception as e:  # noqa: BLE001
+        visible_snapshot = None
         logger.debug("知识 hybrid：可见语料构建失败（bm25/fts 路降级）: %s", e)
 
     # ── 主路：tfidf 分片索引（异常上抛，全链故障必须暴露）────────────
@@ -274,12 +282,15 @@ def hybrid_search_knowledge(
     lexical_limit = max(limit * 2, 10)
     if large_corpus:
         lexical_limit = min(len(corpus), aux_cap)
-    lexical_all = repo.search_visible_items(
+    lexical_kwargs: Dict[str, Any] = dict(
         user=user, query=query, scope=scope, agent_id=agent_id,
         limit=lexical_limit, category=category, tags=tags,
         source=source, updated_after=updated_after,
         geo_radius=geo_radius, geo_bbox=geo_bbox,
     )
+    if visible_snapshot is not None:
+        lexical_kwargs["visible"] = visible_snapshot
+    lexical_all = repo.search_visible_items(**lexical_kwargs)
     if lexical_all is None:
         lexical_all = []
     lexical = lexical_all[: max(limit * 2, 10)]
@@ -323,15 +334,21 @@ def hybrid_search_knowledge(
 
     if corpus and not used_fts:
         # 融合路只收正分命中：bm25_rank/full_text_search 保留零分文档是
-        # API 对比视图的契约，但 RRF 按秩计分——零分"命中"给秩权重是纯噪声
+        # API 对比视图的契约，但 RRF 按秩计分——零分"命中"给秩权重是纯噪声。
+        # B3：同一批语料只分词/统计一次，两路共享 LexicalCorpus 快照。
+        preparedLexical = prepareLexicalCorpus(corpus)
         try:
-            for doc_id, s in bm25_rank(query, corpus, top_k=max(limit * 2, 10)):
+            for doc_id, s in bm25_rank(
+                query, corpus, top_k=max(limit * 2, 10), prepared=preparedLexical
+            ):
                 if s > 0:
                     route_scores["bm25"][str(doc_id)] = float(s)
         except Exception as e:  # noqa: BLE001
             logger.debug("知识 hybrid：bm25 路失败（置空降级）: %s", e)
         try:
-            for doc_id, s in full_text_search(query, corpus, top_k=max(limit * 2, 10)):
+            for doc_id, s in full_text_search(
+                query, corpus, top_k=max(limit * 2, 10), prepared=preparedLexical
+            ):
                 if s > 0:
                     route_scores["fts"][str(doc_id)] = float(s)
         except Exception as e:  # noqa: BLE001

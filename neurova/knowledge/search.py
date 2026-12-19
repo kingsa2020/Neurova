@@ -18,8 +18,9 @@ import logging
 import math
 import re
 import threading
+from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from neurova.core.logger import get_logger
 
@@ -179,10 +180,57 @@ def tokenize(text: str) -> List[str]:
     return _ngram_tokenize(text)
 
 
+@dataclass
+class LexicalCorpus:
+    """一次分词后的词法语料快照（BM25 / FTS 共用，B3）。
+
+    两路此前各自对同一 corpus 全量 ``tokenize`` + 统计 df；hybrid 对同一
+    批候选同时跑两路，语料分词是主要成本。这里把文档 token、词集、长度、
+    df / dfFts 与 avgdl 算一次，由 ``bm25_rank`` / ``full_text_search`` 复用。
+    """
+
+    ids: List[str]
+    tokens: List[List[str]]
+    tokenSets: List[set]
+    lens: List[int]
+    df: Dict[str, int]
+    dfFts: Dict[str, int]
+    avgdl: float
+
+
+def prepareLexicalCorpus(corpus: List[Dict[str, Any]]) -> LexicalCorpus:
+    """对语料做一次分词并汇总两路需要的 df/长度统计。"""
+    ids: List[str] = []
+    tokensList: List[List[str]] = []
+    tokenSets: List[set] = []
+    lens: List[int] = []
+    df: Dict[str, int] = {}
+    dfFts: Dict[str, int] = {}
+    for doc in corpus or []:
+        doc_id = str(doc.get("id", ""))
+        tokens = tokenize(str(doc.get("content", "")))
+        tokenSet = set(tokens)
+        ids.append(doc_id)
+        tokensList.append(tokens)
+        tokenSets.append(tokenSet)
+        lens.append(len(tokens))
+        for t in tokenSet:
+            df[t] = df.get(t, 0) + 1
+        if doc_id and tokens:
+            for t in tokenSet:
+                dfFts[t] = dfFts.get(t, 0) + 1
+    avgdl = (sum(lens) / len(lens)) if lens else 0.0
+    return LexicalCorpus(
+        ids=ids, tokens=tokensList, tokenSets=tokenSets, lens=lens,
+        df=df, dfFts=dfFts, avgdl=avgdl,
+    )
+
+
 def full_text_search(
     query: str,
     corpus: List[Dict[str, Any]],
     top_k: int = 10,
+    prepared: Optional[LexicalCorpus] = None,
 ) -> List[Tuple[str, float]]:
     """FTS 路：IDF 加权词覆盖评分。
 
@@ -192,6 +240,7 @@ def full_text_search(
     覆盖式评分与 BM25（词频饱和）互补；只返回 score>0 的文档
     （未命中不进 fts 路，融合层 breakdown 缺席即 0）。
     corpus 元素：{"id": str, "content": str, "title"?: str}
+    ``prepared`` 为同 corpus 的共享分词快照（B3），缺省就地构建。
     """
     if not query or not corpus:
         return []
@@ -199,21 +248,17 @@ def full_text_search(
     if not query_terms:
         return []
 
-    docs: List[Tuple[str, set]] = []
-    df: Dict[str, int] = {}
-    for doc in corpus:
-        doc_id = str(doc.get("id", ""))
-        tokens = set(tokenize(str(doc.get("content", ""))))
-        if not doc_id or not tokens:
-            continue
-        docs.append((doc_id, tokens))
-        for t in tokens:
-            df[t] = df.get(t, 0) + 1
+    prep = prepared if prepared is not None else prepareLexicalCorpus(corpus)
+    docs: List[Tuple[str, set]] = [
+        (prep.ids[i], prep.tokenSets[i])
+        for i in range(len(prep.ids))
+        if prep.ids[i] and prep.tokens[i]
+    ]
     if not docs:
         return []
 
     n = len(docs)
-    idf = {t: math.log(1 + n / (1 + df.get(t, 0))) for t in query_terms}
+    idf = {t: math.log(1 + n / (1 + prep.dfFts.get(t, 0))) for t in query_terms}
     denom = sum(idf.values())
     if denom <= 0:
         return []

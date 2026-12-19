@@ -27,11 +27,11 @@ def test_hybrid_prefilters_corpus_before_bm25_and_fts(tmp_path, monkeypatch):
     repo = _repo(tmp_path)
     seen = []
 
-    def fake_bm25(query, corpus, top_k=10):
+    def fake_bm25(query, corpus, top_k=10, **kwargs):
         seen.append(("bm25", len(corpus)))
         return []
 
-    def fake_fts(query, corpus, top_k=10):
+    def fake_fts(query, corpus, top_k=10, **kwargs):
         seen.append(("fts", len(corpus)))
         return []
 
@@ -73,11 +73,11 @@ def test_aux_scan_limit_bounds_large_corpus(tmp_path, monkeypatch):
     monkeypatch.setenv("NEUROVA_KB_FTS_INDEX", "off")
     seen = []
 
-    def fake_bm25(query, corpus, top_k=10):
+    def fake_bm25(query, corpus, top_k=10, **kwargs):
         seen.append(len(corpus))
         return []
 
-    def fake_fts(query, corpus, top_k=10):
+    def fake_fts(query, corpus, top_k=10, **kwargs):
         seen.append(len(corpus))
         return []
 
@@ -103,11 +103,11 @@ def test_prefilter_scales_with_category_partition(tmp_path, monkeypatch):
         )
     seen = []
 
-    def fake_bm25(query, corpus, top_k=10):
+    def fake_bm25(query, corpus, top_k=10, **kwargs):
         seen.append(len(corpus))
         return []
 
-    def fake_fts(query, corpus, top_k=10):
+    def fake_fts(query, corpus, top_k=10, **kwargs):
         seen.append(len(corpus))
         return []
 

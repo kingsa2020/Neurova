@@ -1775,23 +1775,27 @@ class KnowledgeRepository:
         page_min: Optional[int] = None,
         geo_radius: Optional[Dict[str, Any]] = None,
         geo_bbox: Optional[Dict[str, Any]] = None,
+        visible: Optional[List[Dict[str, Any]]] = None,
     ) -> List[Dict[str, Any]]:
         """在当前用户可见视图内检索知识。
 
         优先走 TF-IDF 索引（按相关性 score 降序 top-k）；索引不可用/覆盖不足时
         回退标题+内容包含匹配（不区分大小写）。可见性过滤先于索引检索（隔离优先）。
+        ``visible`` 可由已构建同一可见快照的调用方透传（B3），避免重复 O(N) 扫描；
+        未传时才在此处调用 ``visible_items``。
         """
         q = (query or "").lower()
 
         # 可见性过滤（隔离优先，索引只做相似度排序）；元数据同一时点过滤
-        visible = self.visible_items(
-            user, scope=scope, category=category, agent_id=agent_id, tags=tags,
-            source=source, updated_after=updated_after,
-            source_modified_after=source_modified_after,
-            source_modified_before=source_modified_before,
-            author=author, source_type=source_type, ocr_used=ocr_used,
-            page_min=page_min, geo_radius=geo_radius, geo_bbox=geo_bbox,
-        )
+        if visible is None:
+            visible = self.visible_items(
+                user, scope=scope, category=category, agent_id=agent_id, tags=tags,
+                source=source, updated_after=updated_after,
+                source_modified_after=source_modified_after,
+                source_modified_before=source_modified_before,
+                author=author, source_type=source_type, ocr_used=ocr_used,
+                page_min=page_min, geo_radius=geo_radius, geo_bbox=geo_bbox,
+            )
         if not visible:
             return []
 
