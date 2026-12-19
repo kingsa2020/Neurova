@@ -1372,8 +1372,8 @@ class KnowledgeRepository:
         return found
 
     def _set_entry(self, agent_id: str, item: Dict[str, Any]) -> Dict[str, Any]:
-        """把修改后的条目副本写回存储并持久化。"""
-        with self._lock:
+        """把修改后的条目副本写回存储并持久化（A3：治理投影与叙述同事务）。"""
+        with self._lock, self._foundationWrite():
             items = self._items.get(agent_id, [])
             for idx, stored in enumerate(items):
                 if stored.get("knowledge_id") == item["knowledge_id"]:
@@ -1382,6 +1382,7 @@ class KnowledgeRepository:
                     moved = self._get_shard_scope(stored) != self._get_shard_scope(item)
                     item["updated_at"] = datetime.datetime.now(datetime.timezone.utc).timestamp()
                     items[idx] = item
+                    self._syncEntryGovernance()
                     self._save()
                     if moved:
                         self._record_index_op("reindex", str(item["knowledge_id"]))
@@ -1503,15 +1504,16 @@ class KnowledgeRepository:
             raise PermissionError("仅目标租户管理员可审批该发布副本请求")
         if request.get("status") != "pending":
             raise ValueError("该发布副本请求已审批过")
-        request["status"] = "approved" if approve else "rejected"
-        request["decided_by"] = self._user_id(user)
-        request["decided_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
-        request["note"] = str(note or "")
-        copyId = None
-        if approve:
-            copyId = self._copyItemForTenant(agent_id, item, target, self._user_id(user))
-            request["copy_knowledge_id"] = copyId
-        self._set_entry(agent_id, item)
+        with self._lock, self._foundationWrite():
+            request["status"] = "approved" if approve else "rejected"
+            request["decided_by"] = self._user_id(user)
+            request["decided_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            request["note"] = str(note or "")
+            copyId = None
+            if approve:
+                copyId = self._copyItemForTenant(agent_id, item, target, self._user_id(user))
+                request["copy_knowledge_id"] = copyId
+            self._set_entry(agent_id, item)
         return {"request_id": request_id, "status": request["status"],
                 "copy_knowledge_id": copyId, "target_tenant": target}
 
@@ -1566,8 +1568,9 @@ class KnowledgeRepository:
         copy.pop("copy_requests", None)
         copy["created_at"] = now
         copy["updated_at"] = now
-        with self._lock:
+        with self._lock, self._foundationWrite():
             self._items.setdefault(agent_id, []).append(copy)
+            self._syncEntryGovernance()
             self._save()
             self._record_index_op("reindex", copyId)
         return copyId
@@ -2461,7 +2464,7 @@ class KnowledgeRepository:
         content 回滚时同步刷新 content_fingerprint（内容去重口径不漂移）。
         条目或序号非法返回 None。
         """
-        with self._lock:
+        with self._lock, self._foundationWrite():
             for _agent_id, items in self._items.items():
                 for item in items:
                     if item.get("knowledge_id") != knowledge_id:
@@ -2507,9 +2510,27 @@ class KnowledgeRepository:
                         item["content_fingerprint"] = _contentFingerprint(
                             resolve_tenant(item),
                             str(item.get("content") or ""))
+                        # 分块条目回滚正文需与 update_knowledge 同口径重切；
+                        # 若 revision 本身恢复了 chunks（文档再解析）则不重切
+                        if "chunks" not in changed and item.get("chunks") is not None:
+                            try:
+                                new_content = str(item.get("content") or "")
+                                if item.get("parents") is not None:
+                                    from neurova.knowledge.splitter import build_entry_chunks
+
+                                    item["chunks"], item["parents"] = build_entry_chunks(new_content)
+                                else:
+                                    from neurova.knowledge.splitter import split_with_meta
+
+                                    item["chunks"] = split_with_meta(new_content)
+                            except Exception as e:  # noqa: BLE001
+                                logger.warning("回滚内容重切分块失败（保留旧块）: %s", e)
                     item["updated_at"] = datetime.datetime.now(
                         datetime.timezone.utc).timestamp()
+                    self._syncEntryGovernance()
                     self._save()
+                    if any(k in changed for k in ("title", "content", "event_summary", "chunks")):
+                        self._record_index_op("reindex", knowledge_id)
                     return dict(item)
         return None
 
