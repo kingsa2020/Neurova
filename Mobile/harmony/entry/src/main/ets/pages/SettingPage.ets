@@ -59,6 +59,7 @@ import { Logger } from '../libs/logger/Logger';
 import { MessageManager } from '../libs/message/MessageManager';
 import { SettingGroup, SettingItem, SettingOption } from '../libs/types';
 import { SettingSavePlanner } from '../libs/settings/SettingSavePlanner';
+import { DeviceBridgeService } from '../libs/capability/DeviceBridgeService';
 
 /** 日志标签 */
 const TAG = 'SettingPage';
@@ -159,6 +160,59 @@ export class SettingViewHelper {
     }
     if (!merged) {
       next.unshift({ key: 'general', title: '通用', icon: '⚙️', items: [languageItem] });
+    }
+    return next;
+  }
+
+  /**
+   * H-02：设备桥能力授权分组——把 CLAIMED_CAPABILITIES 渲染为 toggle 行
+   * （默认全关），开关变更写 CapabilityAuthStore 并重报 hello。
+   */
+  static ensureDeviceBridgeGroup(groups: SettingGroup[]): SettingGroup[] {
+    const service = DeviceBridgeService.getInstance();
+    const authorized = service.getAuthorizedCapabilities();
+    const claimed = service.allClaimedCapabilities();
+    const capabilityItems: SettingItem[] = [];
+    for (const action of claimed) {
+      capabilityItems.push({
+        key: `device_cap.${action}`,
+        label: action,
+        description: '设备桥端上能力授权（默认关）',
+        type: 'toggle',
+        value: authorized.indexOf(action) >= 0,
+        defaultValue: false,
+        group: 'device_bridge',
+      });
+    }
+    const next: SettingGroup[] = [];
+    let merged = false;
+    for (const group of groups) {
+      if (group.key === 'device_bridge') {
+        const items: SettingItem[] = [];
+        for (const item of group.items) {
+          if (item.key.indexOf('device_cap.') !== 0) {
+            items.push(item);
+          }
+        }
+        for (const item of capabilityItems) {
+          items.push(item);
+        }
+        next.push({ key: group.key, title: group.title, icon: group.icon, items: items });
+        merged = true;
+      } else {
+        next.push(group);
+      }
+    }
+    if (!merged) {
+      const items: SettingItem[] = [{
+        key: 'device_bridge_status', label: '设备桥状态',
+        description: '执行端连接 · 已授权能力快照',
+        type: 'action', value: '', defaultValue: '', group: 'device_bridge',
+      }];
+      for (const item of capabilityItems) {
+        items.push(item);
+      }
+      next.push({ key: 'device_bridge', title: '设备桥', icon: '🔌', items: items });
     }
     return next;
   }
@@ -397,6 +451,8 @@ export struct SettingPage {
     } finally {
       // 语言为本地偏好：后端不返回 language 行时补一条并同步当前记忆语言
       this.groups = SettingViewHelper.ensureLanguageItem(this.groups, this.appStore.language);
+      // H-02：设备桥能力授权开关（写 CapabilityAuthStore 并重报 hello）
+      this.groups = SettingViewHelper.ensureDeviceBridgeGroup(this.groups);
       if (this.singleGroupKey !== '') {
         // 单组模式：只保留导航菜单点入的目标分组
         this.groups = this.groups.filter((g: SettingGroup) => g.key === this.singleGroupKey);
@@ -463,6 +519,13 @@ export struct SettingPage {
     // 语言切换：本地偏好（后端 language 键已退役），不写 settings 接口
     if (key === 'language') {
       this.appStore.setLanguage(newValue as string);
+      this.originalGroups = SettingSavePlanner.applySaved(this.originalGroups, [{ key, value: newValue }]);
+      return;
+    }
+    // H-02：设备桥能力授权（本地 CapabilityAuthStore + 重报 hello），不写 settings 接口
+    if (key.indexOf('device_cap.') === 0) {
+      const action = key.substring('device_cap.'.length);
+      DeviceBridgeService.getInstance().setCapabilityEnabled(action, newValue === true);
       this.originalGroups = SettingSavePlanner.applySaved(this.originalGroups, [{ key, value: newValue }]);
       return;
     }
@@ -562,10 +625,11 @@ export struct SettingPage {
       // 录音纪要（B4-8）：录音 → 纪要 → 问题/办事判定 → 办事落任务看板
       this.router.push(RouteNames.VOICE_MINUTES);
     } else if (key === 'device_bridge_status') {
-      // 设备桥（H5）：连接状态与能力子集如实呈现（不做假能力宣称）
+      // 设备桥（H5/H-02）：连接状态与已授权能力补集如实呈现（不做假能力宣称）
       const connected = WebSocketAdapter.getInstance().isConnected();
+      const authorized = DeviceBridgeService.getInstance().getAuthorizedCapabilities();
       this.msg.info(connected
-        ? '设备桥已连接（能力：open_url/clipboard/device_env）'
+        ? `设备桥已连接（已授权能力：${authorized.length > 0 ? authorized.join('/') : '无，请在下方开启'}）`
         : '设备桥未连接（完成配对并进入对话页后建立）');
     } else {
       this.msg.info('功能开发中');

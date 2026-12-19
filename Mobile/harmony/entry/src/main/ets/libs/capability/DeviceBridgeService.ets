@@ -24,7 +24,7 @@ import {
   OpenUrlExecutor,
 } from './DeviceCapabilityExecutors';
 import { ScreenCaptureExecutor } from './ScreenCaptureExecutor';
-import { CapabilityAuthStore } from './CapabilityAuthStore';
+import { CapabilityAuthStore, CLAIMED_CAPABILITIES } from './CapabilityAuthStore';
 
 const TAG = 'DeviceBridgeService';
 
@@ -127,6 +127,29 @@ export class DeviceBridgeService {
     if (this.authStore !== undefined) {
       this.sendHello();
     }
+  }
+
+  /** H-02：当前已授权能力（默认全关，与 hello 快照同一事实源） */
+  getAuthorizedCapabilities(): string[] {
+    return this.authStore !== undefined ? this.authStore.claimedCapabilities() : [];
+  }
+
+  /** H-02：端上可宣称能力全集（设置页渲染授权开关用） */
+  allClaimedCapabilities(): string[] {
+    return CLAIMED_CAPABILITIES.slice();
+  }
+
+  isCapabilityEnabled(action: string): boolean {
+    return this.authStore !== undefined && this.authStore.isEnabled(action);
+  }
+
+  /** H-02：设置页切换能力授权 → 写 CapabilityAuthStore → 重报 hello */
+  setCapabilityEnabled(action: string, enabled: boolean): void {
+    if (this.authStore === undefined) {
+      return;
+    }
+    this.authStore.setEnabled(action, enabled);
+    this.reportCapabilitiesChanged();
   }
 
   private handleFrame(frame: Record<string, Object>): void {
