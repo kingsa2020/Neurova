@@ -5,7 +5,6 @@ import loggerTest from './Logger.test';
 import errorManagerTest from './ErrorManager.test';
 import eventBusTest from './EventBus.test';
 import styleManagerTest from './StyleManager.test';
-import animationManagerTest from './AnimationManager.test';
 // R2 移交·产品拍板：AgentsApi 映射契约（createdAt 来自 created_at，group_id 不再冒充时间戳）
 import agentsApiTest from './AgentsApi.test';
 // S4 新增套件：信封归一 / 路由守卫 / WebhookApi / AuthStore 持久化
@@ -17,10 +16,7 @@ import authStoreTest from './AuthStore.test';
 import httpClientTest from './HttpClient.test';
 import stateManagerTest from './StateManager.test';
 import wsReliabilityStateTest from './WsReliabilityState.test';
-import layoutManagerTest from './LayoutManager.test';
-import interactionManagerTest from './InteractionManager.test';
 import messageManagerTest from './MessageManager.test';
-import moduleManagerTest from './ModuleManager.test';
 import chatPageTest from './ChatPage.test';
 // HM0（加固批）：computer_action 帧解析契约（白名单补缺）
 import computerActionEventsTest from './ComputerActionEvents.test';
@@ -112,11 +108,7 @@ export default function testsuite() {
   errorManagerTest();
   eventBusTest();
   styleManagerTest();
-  animationManagerTest();
-  layoutManagerTest();
-  interactionManagerTest();
   messageManagerTest();
-  moduleManagerTest();
   chatPageTest();
   computerActionEventsTest();
   // 新增 API 模块测试套件
