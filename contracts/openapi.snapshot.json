@@ -1429,6 +1429,14 @@
               "title": "Kind",
               "type": "string"
             },
+            "memory_ids": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Memory Ids",
+              "type": "array"
+            },
             "mime_type": {
               "default": "",
               "title": "Mime Type",
@@ -6223,6 +6231,14 @@
             "filename": {
               "title": "Filename",
               "type": "string"
+            },
+            "memory_ids": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Memory Ids",
+              "type": "array"
             },
             "mime_type": {
               "default": "",
@@ -19759,6 +19775,17 @@
               ],
               "title": "Model"
             },
+            "permission_mode": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Permission Mode"
+            },
             "replay_from": {
               "anyOf": [
                 {
@@ -20157,6 +20184,19 @@
               "description": "重复间隔（秒）",
               "title": "Interval Seconds"
             },
+            "max_runs": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0.0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "最大执行次数（None=不限）",
+              "title": "Max Runs"
+            },
             "name": {
               "description": "任务名称",
               "title": "Name",
@@ -20234,6 +20274,19 @@
                 }
               ],
               "title": "Interval Seconds"
+            },
+            "max_runs": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0.0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "最大执行次数（None=不限）",
+              "title": "Max Runs"
             },
             "name": {
               "anyOf": [
@@ -20603,7 +20656,7 @@
     "paths": {
       "/api/acp/agents": {
         "get": {
-          "description": "列出已注册到 ACP 的 Agent",
+          "description": "列出当前用户可访问的已注册 ACP Agent",
           "operationId": "list_acp_agents_agents_get",
           "responses": {
             "200": {
@@ -20628,7 +20681,7 @@
       },
       "/api/acp/agents/register": {
         "post": {
-          "description": "把运行时 Agent 注册到 ACP 消息中枢",
+          "description": "把运行时 Agent 注册到 ACP 消息中枢（非 admin 仅能注册自己的 Agent）",
           "operationId": "register_acp_agents_agents_register_post",
           "requestBody": {
             "content": {
@@ -20763,7 +20816,7 @@
       },
       "/api/acp/supervisor/dispatch": {
         "post": {
-          "description": "Supervisor 扇出到已注册 Worker，失败隔离 + 重试 + RRF 聚合。\n\nWorker 需先通过 /agents/register 注册；请求里给了 workers 时会先补注册\n运行时 Agent。任务相互独立，单个失败只落该任务的 error。",
+          "description": "Supervisor 扇出到已注册 Worker，失败隔离 + 重试 + RRF 聚合。\n\nWorker 需先通过 /agents/register 注册；请求里给了 workers 时会先补注册\n运行时 Agent。任务相互独立，单个失败只落该任务的 error。\n非 admin 只能调度自己名下的 Worker（显式 workers 与任务 worker_id 都要过门）。",
           "operationId": "supervisor_dispatch_supervisor_dispatch_post",
           "requestBody": {
             "content": {
@@ -20808,7 +20861,7 @@
       },
       "/api/acp/teams/orchestrate": {
         "post": {
-          "description": "AgentTeam 多角色步骤编排\n\nsteps 每步: {\"role\": \"author|reviewer|coordinator|...\", \"action\": \"chat\",\n             \"params\": {\"task\": \"该步骤的任务描述\"}}\n角色需已通过 /agents/register 注册（角色→成员映射由 AgentTeam 管理）。",
+          "description": "AgentTeam 多角色步骤编排\n\nsteps 每步: {\"role\": \"author|reviewer|coordinator|...\", \"action\": \"chat\",\n             \"params\": {\"task\": \"该步骤的任务描述\"}}\n角色需已通过 /agents/register 注册（角色→成员映射由 AgentTeam 管理）。\n非 admin 仅能编排自己名下的 Agent。",
           "operationId": "acp_team_orchestrate_teams_orchestrate_post",
           "requestBody": {
             "content": {
@@ -24247,7 +24300,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Behavior Stats",
@@ -24258,7 +24311,7 @@
       },
       "/api/v1/analytics/cost-readout": {
         "get": {
-          "description": "R8/R9 成本读数出街（2026-11-13）：进程级记账 + 按用户/模型的历史成本估算。\n\n- `process`：当前进程记账器快照（含 Prompt Cache 命中）与定价目录估算成本；\n- `by_user`：持久化历史（usage_history）按用户×模型聚合的 token 与成本\n  估算（同一张定价目录、同一个口径——`estimate_cost_for` 单点；未知模型\n  计 0，不伪造）。\n成本均为**定价目录估算值**，非账单（provider 折扣/长上下文乘数不可得，\n与外部 pricing 口径同限，如实声明）。",
+          "description": "R8/R9 成本读数出街（2026-11-13）：进程级记账 + 按用户/模型的历史成本估算。\n\n- `process`：admin 取当前进程记账器快照；非 admin 取本人持久化历史汇总；\n- `by_user`：持久化历史（usage_history）按用户×模型聚合的 token 与成本\n  估算（同一张定价目录、同一个口径——`estimate_cost_for` 单点；未知模型\n  计 0，不伪造）。非 admin 仅返回本人一条。\n成本均为**定价目录估算值**，非账单（provider 折扣/长上下文乘数不可得，\n与外部 pricing 口径同限，如实声明）。",
           "operationId": "get_cost_readout_cost_readout_get",
           "parameters": [
             {
@@ -24294,7 +24347,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Cost Readout",
@@ -24305,7 +24358,7 @@
       },
       "/api/v1/analytics/errors": {
         "get": {
-          "description": "错误统计：LLM 失败计数（prometheus），按 provider 聚合；无明细源恒空。",
+          "description": "错误统计：LLM 失败计数（prometheus），按 provider 聚合；无明细源恒空。\n\n进程级 prometheus 指标无用户标签，非管理员如实返回零态（不泄露全站调用数）。",
           "operationId": "get_error_stats_errors_get",
           "parameters": [
             {
@@ -24343,7 +24396,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Error Stats",
@@ -24354,7 +24407,7 @@
       },
       "/api/v1/analytics/performance": {
         "get": {
-          "description": "性能统计：LLM 延迟分布/错误率/吞吐（prometheus 真实埋点）。",
+          "description": "性能统计：LLM 延迟分布/错误率/吞吐（prometheus 真实埋点）。\n\n进程级 prometheus 指标没有用户标签，无法按用户归集；非管理员如实返回零态，\n不把全站延迟/吞吐当成个人面板。",
           "operationId": "get_performance_stats_performance_get",
           "parameters": [
             {
@@ -24392,7 +24445,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Performance Stats",
@@ -24441,7 +24494,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Usage Stats",
@@ -27393,7 +27446,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Start Build Session",
@@ -27438,7 +27491,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Build Session",
@@ -27493,7 +27546,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Submit Build Answers",
@@ -27548,7 +27601,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Approve Build Session",
@@ -27593,7 +27646,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Cancel Build Session",
@@ -27657,7 +27710,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Answer Build Interaction",
@@ -27668,18 +27721,8 @@
       },
       "/api/v1/builder/agents": {
         "get": {
-          "description": "列出用户创建的 Agent",
+          "description": "列出当前用户创建的 Agent（按登记面 owner_user_id 隔离，重启可读）。",
           "operationId": "list_built_agents_agents_get",
-          "parameters": [
-            {
-              "in": "query",
-              "name": "request",
-              "required": true,
-              "schema": {
-                "title": "Request"
-              }
-            }
-          ],
           "responses": {
             "200": {
               "content": {
@@ -27688,16 +27731,6 @@
                 }
               },
               "description": "Successful Response"
-            },
-            "422": {
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/HTTPValidationError"
-                  }
-                }
-              },
-              "description": "Validation Error"
             }
           },
           "security": [
@@ -27713,18 +27746,8 @@
       },
       "/api/v1/builder/build": {
         "post": {
-          "description": "创建 Agent 实例",
+          "description": "创建真实 Agent 实例（复用 /v1/agents create_agent 单源；属主=current_user）。",
           "operationId": "build_agent_build_post",
-          "parameters": [
-            {
-              "in": "query",
-              "name": "request",
-              "required": true,
-              "schema": {
-                "title": "Request"
-              }
-            }
-          ],
           "requestBody": {
             "content": {
               "application/json": {
@@ -27898,7 +27921,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "列出所有渠道状态",
@@ -27924,7 +27947,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "机器人身份冲突检测",
@@ -27950,7 +27973,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "渠道健康检查",
@@ -28000,7 +28023,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "入站旁路直发读数（批 D）",
@@ -28059,7 +28082,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "获取指定渠道状态",
@@ -28118,7 +28141,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "清空渠道待处理队列",
@@ -28187,7 +28210,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "连接指定渠道",
@@ -28246,7 +28269,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "断开指定渠道",
@@ -28305,7 +28328,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "重启指定渠道",
@@ -28374,7 +28397,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "发送消息",
@@ -28445,7 +28468,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "删除渠道 Webhook（Telegram deleteWebhook）",
@@ -28544,7 +28567,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "查询渠道 Webhook 状态（Telegram getWebhookInfo）",
@@ -28613,7 +28636,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "设置渠道 Webhook（Telegram setWebhook）",
@@ -29149,7 +29172,7 @@
       },
       "/api/v1/channel-configs/ingress/stats": {
         "get": {
-          "description": "渠道入站持久化队列统计（pending/processing/dead_letter/processed）。\n\n供渠道管理页展示\"重启不丢消息\"的队列健康面。队列不可用时返回\nenabled=False（fail-open 直发模式）。",
+          "description": "渠道入站持久化队列统计（pending/processing/dead_letter/processed）。\n\n全局队列健康面，仅 admin 可读。队列不可用时返回\nenabled=False（fail-open 直发模式）。",
           "operationId": "ingress_stats_channel_configs_ingress_stats_get",
           "responses": {
             "200": {
@@ -29493,6 +29516,7 @@
       },
       "/api/v1/channel-configs/{channel_type}/qrcode": {
         "get": {
+          "description": "生成扫码授权二维码（全局渠道配置面：仅 admin，凭据由扫码回填）。",
           "operationId": "get_channel_qrcode_channel_configs__channel_type__qrcode_get",
           "parameters": [
             {
@@ -29539,6 +29563,7 @@
       },
       "/api/v1/channel-configs/{channel_type}/qrcode/status": {
         "get": {
+          "description": "轮询扫码结果（全局渠道配置面：仅 admin，响应含可回填凭据）。",
           "operationId": "get_channel_qrcode_status_channel_configs__channel_type__qrcode_status_get",
           "parameters": [
             {
@@ -31634,7 +31659,7 @@
           ]
         },
         "get": {
-          "description": "获取协作模板详情",
+          "description": "获取协作模板详情（F-44：非成员/无权读取一律 404 同构）",
           "operationId": "get_collaboration_template_templates__template_id__get",
           "parameters": [
             {
@@ -33891,7 +33916,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Post Console Chat",
@@ -33936,7 +33961,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Set Chat Checkpoint",
@@ -33981,7 +34006,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Post Chat Feedback",
@@ -34040,7 +34065,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Feedback Stats",
@@ -34086,7 +34111,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Chat History",
@@ -34111,7 +34136,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Post Console Chat New",
@@ -34157,7 +34182,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Post Console Chat Resume",
@@ -34202,7 +34227,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Post Console Chat Review",
@@ -34257,7 +34282,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Delete Chat Round",
@@ -34326,7 +34351,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Console Chat Runs",
@@ -34384,7 +34409,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Console Run Candidates",
@@ -34442,7 +34467,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Console Run Graph",
@@ -34489,7 +34514,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Chat Sessions",
@@ -34536,7 +34561,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Archived Chat Sessions",
@@ -34581,7 +34606,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Reorder Chat Sessions",
@@ -34627,7 +34652,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Delete Chat Session",
@@ -34681,7 +34706,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Rename Chat Session",
@@ -34727,7 +34752,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Archive Chat Session",
@@ -34773,7 +34798,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Auto Title Chat Session",
@@ -34829,7 +34854,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Fork Chat Session",
@@ -34885,7 +34910,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Pin Chat Session",
@@ -34954,7 +34979,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Console Session Timeline",
@@ -35000,7 +35025,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Unarchive Chat Session",
@@ -35047,7 +35072,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Post Console Chat Steer",
@@ -35093,7 +35118,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Post Console Chat Stop",
@@ -35155,7 +35180,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Console Subagent Events",
@@ -35222,7 +35247,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Console Swarm Lineage Audit",
@@ -35267,7 +35292,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Delete Swarm Lineage Audit",
@@ -35333,7 +35358,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Console Tool Result",
@@ -35544,7 +35569,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Push Messages",
@@ -35569,7 +35594,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "List Console Running Tasks",
@@ -35614,7 +35639,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Post Console Upload",
@@ -35639,7 +35664,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "List Console Uploads",
@@ -35685,7 +35710,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Delete Console Upload",
@@ -35694,7 +35719,7 @@
           ]
         },
         "get": {
-          "description": "下载文件（仅本人域内）",
+          "description": "下载文件（仅本人域内；资源标签面显式允许 ?access_token=）",
           "operationId": "get_console_upload_uploads__filename__get",
           "parameters": [
             {
@@ -36949,7 +36974,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Memory Activation",
@@ -36996,7 +37021,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Analyze Query",
@@ -37043,7 +37068,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Channel Weights",
@@ -37068,7 +37093,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Decay Activations",
@@ -37093,7 +37118,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Nerf Settings",
@@ -37138,9 +37163,6 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
-            },
-            {
               "HTTPBearer": []
             }
           ],
@@ -37165,9 +37187,6 @@
             }
           },
           "security": [
-            {
-              "BearerOrQuery": []
-            },
             {
               "HTTPBearer": []
             }
@@ -37214,7 +37233,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Enhanced Memory Search",
@@ -37239,7 +37258,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Memory Search Settings",
@@ -37284,9 +37303,6 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
-            },
-            {
               "HTTPBearer": []
             }
           ],
@@ -37312,7 +37328,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Retrieval Stats",
@@ -37657,7 +37673,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Evolution Settings",
@@ -37700,9 +37716,6 @@
           "security": [
             {
               "HTTPBearer": []
-            },
-            {
-              "BearerOrQuery": []
             }
           ],
           "summary": "Update Evolution Settings",
@@ -37759,9 +37772,6 @@
           "security": [
             {
               "HTTPBearer": []
-            },
-            {
-              "BearerOrQuery": []
             }
           ],
           "summary": "Ab Compare Texts",
@@ -37824,7 +37834,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "List Artifacts",
@@ -37879,7 +37889,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Artifact Detail",
@@ -37935,9 +37945,6 @@
           "security": [
             {
               "HTTPBearer": []
-            },
-            {
-              "BearerOrQuery": []
             }
           ],
           "summary": "Rollback Artifact",
@@ -38003,9 +38010,6 @@
           "security": [
             {
               "HTTPBearer": []
-            },
-            {
-              "BearerOrQuery": []
             }
           ],
           "summary": "Adopt Domain Harness",
@@ -38084,9 +38088,6 @@
           "security": [
             {
               "HTTPBearer": []
-            },
-            {
-              "BearerOrQuery": []
             }
           ],
           "summary": "List Execution Evidence",
@@ -38143,9 +38144,6 @@
           "security": [
             {
               "HTTPBearer": []
-            },
-            {
-              "BearerOrQuery": []
             }
           ],
           "summary": "Evolve Skill",
@@ -38202,9 +38200,6 @@
           "security": [
             {
               "HTTPBearer": []
-            },
-            {
-              "BearerOrQuery": []
             }
           ],
           "summary": "Evolve Skill Recursive",
@@ -38265,7 +38260,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "List Evolution Proposals",
@@ -38320,7 +38315,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Evolution Proposal Detail",
@@ -38386,9 +38381,6 @@
           "security": [
             {
               "HTTPBearer": []
-            },
-            {
-              "BearerOrQuery": []
             }
           ],
           "summary": "Adopt Pareto Variant",
@@ -38444,9 +38436,6 @@
           "security": [
             {
               "HTTPBearer": []
-            },
-            {
-              "BearerOrQuery": []
             }
           ],
           "summary": "Approve Evolution Proposal",
@@ -38502,9 +38491,6 @@
           "security": [
             {
               "HTTPBearer": []
-            },
-            {
-              "BearerOrQuery": []
             }
           ],
           "summary": "Get Proposal Pareto",
@@ -38559,9 +38545,6 @@
           "security": [
             {
               "HTTPBearer": []
-            },
-            {
-              "BearerOrQuery": []
             }
           ],
           "summary": "Reject Evolution Proposal",
@@ -38608,9 +38591,6 @@
           "security": [
             {
               "HTTPBearer": []
-            },
-            {
-              "BearerOrQuery": []
             }
           ],
           "summary": "Run Lifecycle Sweep",
@@ -38656,7 +38636,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Lifecycle Usage",
@@ -38722,9 +38702,6 @@
           "security": [
             {
               "HTTPBearer": []
-            },
-            {
-              "BearerOrQuery": []
             }
           ],
           "summary": "Pin Or Unpin Skill",
@@ -40241,7 +40218,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Generate Audio",
@@ -40332,7 +40309,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Generate Image",
@@ -40377,7 +40354,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Generate Music",
@@ -40423,7 +40400,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Generation Music Status",
@@ -40490,7 +40467,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Resolve Generation Protocol For Model",
@@ -40559,7 +40536,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "List Generation Tasks",
@@ -40604,7 +40581,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Generate Text",
@@ -40653,7 +40630,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Generation Usage",
@@ -40698,7 +40675,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Generate Video",
@@ -40744,7 +40721,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Generation Video Status",
@@ -40769,7 +40746,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "List Generation Voices",
@@ -43119,7 +43096,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Groups",
@@ -43260,7 +43237,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Group",
@@ -43366,7 +43343,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Group Members",
@@ -47329,7 +47306,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "List Annotations",
@@ -47372,7 +47349,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Create Annotation",
@@ -47397,7 +47374,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Export Training Set",
@@ -47442,7 +47419,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Delete Annotation",
@@ -47496,7 +47473,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Update Annotation",
@@ -47994,7 +47971,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "List Categories",
@@ -59794,7 +59771,7 @@
       },
       "/api/v1/marketplace/installed": {
         "get": {
-          "description": "获取已安装技能 — 登录用户可读",
+          "description": "获取已安装技能 — 仅返回当前用户可访问 Agent 上的市场安装（admin 全量）",
           "operationId": "get_installed_skills_installed_get",
           "parameters": [
             {
@@ -59840,7 +59817,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Installed Skills",
@@ -60075,7 +60052,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Marketplace Skills",
@@ -60163,7 +60140,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Submit Market Skill",
@@ -60259,7 +60236,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Marketplace Skill",
@@ -60375,7 +60352,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Uninstall Skill",
@@ -60433,7 +60410,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Install Skill",
@@ -60563,7 +60540,7 @@
       },
       "/api/v1/media/config": {
         "get": {
-          "description": "获取媒体存储配置（F-1 路由顺序锚：字面段路由必须注册在\nGET /{media_id} 之前，否则被参数路由吞掉 404 \"Media 'config' not found\"）。",
+          "description": "获取媒体存储配置（仅管理员；含 storage_path 等落盘根信息）。\n\nF-1 路由顺序锚：字面段路由必须注册在 GET /{media_id} 之前，否则被参数路由\n吞掉 404 \"Media 'config' not found\"。",
           "operationId": "get_config_config_get",
           "responses": {
             "200": {
@@ -60783,7 +60760,7 @@
       },
       "/api/v1/media/memory/{memory_id}": {
         "get": {
-          "description": "获取与指定记忆关联的媒体文件。\n\nP1-7 列表面收紧：只返回当前登录用户名下条目（admin 全量，无主存量行仅\nadmin），口径与 `_ownedMediaOr404` 同一。",
+          "description": "获取与指定记忆关联的媒体文件。\n\n关系单源：users.db `memory_media_links`（新写入）；旧索引里存量\n`memory_id` 仍作只读兼容一并纳入。返回条目带 `memory_ids` 回指。\nP1-7 列表面收紧：只返回当前登录用户名下条目（admin 全量，无主存量行仅\nadmin），口径与 `_ownedMediaOr404` 同一。",
           "operationId": "get_memory_media_memory__memory_id__get",
           "parameters": [
             {
@@ -60793,6 +60770,24 @@
               "schema": {
                 "title": "Memory Id",
                 "type": "string"
+              }
+            },
+            {
+              "description": "Agent ID（可选，收窄作用域）",
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Agent ID（可选，收窄作用域）",
+                "title": "Agent Id"
               }
             }
           ],
@@ -62530,7 +62525,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Memory Settings",
@@ -62666,7 +62661,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Export Memory Settings",
@@ -62781,7 +62776,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Settings Schema",
@@ -62899,7 +62894,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Settings Section",
@@ -71720,7 +71715,7 @@
       },
       "/api/v1/neurflow/otel/status": {
         "get": {
-          "description": "P0-5 OTel 桥状态（可选依赖探测 + 投影账目）。",
+          "description": "P0-5 OTel 桥状态（可选依赖探测 + 投影账目）。\n\n状态读取失败如实 5xx 并点名原因——不把故障折成 `code=0` 成功壳\n（审计 F-51：原 `except Exception` 返回 code=0 + error 字段，HTTP 仍 200）。",
           "operationId": "otel_status_otel_status_get",
           "responses": {
             "200": {
@@ -74956,7 +74951,7 @@
       },
       "/api/v1/phase3/outbox/process-pending": {
         "post": {
-          "description": "处理待发送的事件",
+          "description": "处理待发送的事件（管理员）",
           "operationId": "process_pending_events_phase3_outbox_process_pending_post",
           "responses": {
             "200": {
@@ -75086,7 +75081,7 @@
       },
       "/api/v1/phase3/outbox/stats": {
         "get": {
-          "description": "获取 Outbox 统计信息",
+          "description": "获取 Outbox 统计信息（管理员）",
           "operationId": "get_outbox_stats_phase3_outbox_stats_get",
           "responses": {
             "200": {
@@ -76635,7 +76630,7 @@
           ]
         },
         "post": {
-          "description": "创建新项目（持久化到 collaboration/projects 目录）",
+          "description": "创建新项目（持久化到 collaboration/projects 目录，属主=请求者）",
           "operationId": "create_project_post",
           "requestBody": {
             "content": {
@@ -78970,7 +78965,7 @@
       },
       "/api/v1/sandbox": {
         "get": {
-          "description": "列出所有沙箱",
+          "description": "列出当前用户可访问的沙箱（admin 全量）",
           "operationId": "list_all_sandboxes_get",
           "parameters": [
             {
@@ -79023,7 +79018,7 @@
       },
       "/api/v1/sandbox/agent/{agent_id}": {
         "get": {
-          "description": "列出某 Agent 的所有沙箱",
+          "description": "列出某 Agent 的所有沙箱（需该 Agent 属主或管理员）",
           "operationId": "list_sandboxes_agent__agent_id__get",
           "parameters": [
             {
@@ -79411,7 +79406,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Scheduler Status",
@@ -79504,7 +79499,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Tasks",
@@ -79549,7 +79544,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Create Task",
@@ -79597,7 +79592,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Delete Task",
@@ -79645,7 +79640,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Task",
@@ -79703,7 +79698,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Update Task",
@@ -79751,7 +79746,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Pause Scheduled Task",
@@ -79799,7 +79794,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Resume Scheduled Task",
@@ -79847,7 +79842,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Run Task Now",
@@ -80083,7 +80078,7 @@
       },
       "/api/v1/settings": {
         "get": {
-          "description": "获取全局设置 — 登录用户可读（结构化 section 持久化 + 平铺 legacy 键）",
+          "description": "获取全局设置 — 登录用户可读（结构化 section 持久化 + 平铺 legacy 键）\n\nF-44：非 admin 读面按 `isSensitiveParamKey` 单源对敏感键脱敏（键值打码），\n其余设置项保持原样（桌面运行档等非敏感读数仍对聊天前端可用）。",
           "operationId": "get_settings_v1_settings_get",
           "responses": {
             "200": {
@@ -80099,7 +80094,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Settings",
@@ -80169,7 +80164,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Clear Cache",
@@ -80196,7 +80191,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Cors Config",
@@ -80266,7 +80261,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Delete Rdp Credential",
@@ -80289,7 +80284,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Rdp Credential",
@@ -80332,7 +80327,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Upsert Rdp Credential",
@@ -80357,7 +80352,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "List Ssh Credentials",
@@ -80400,7 +80395,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Upsert Ssh Credential",
@@ -80445,7 +80440,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Confirmsshhostkey",
@@ -80491,7 +80486,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Delete Ssh Credential",
@@ -80502,7 +80497,7 @@
       },
       "/api/v1/settings/{key}": {
         "get": {
-          "description": "获取特定设置 — 登录用户可读（读源与整表一致：默认+持久化）",
+          "description": "获取特定设置（仅管理员；与 PUT 同门，整表读取对非 admin 已做敏感键脱敏）",
           "operationId": "get_setting_v1_settings__key__get",
           "parameters": [
             {
@@ -80537,7 +80532,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Setting",
@@ -81201,7 +81196,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "List Consolidation Plans",
@@ -81256,7 +81251,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Approve Consolidation",
@@ -81311,7 +81306,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Reject Consolidation",
@@ -81393,7 +81388,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Agent Domain Harnesses",
@@ -81438,7 +81433,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "List Pending Experiences",
@@ -81492,7 +81487,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Approve Pending Experience",
@@ -81546,7 +81541,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Reject Pending Experience",
@@ -81591,7 +81586,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "List Pending Skills",
@@ -81645,7 +81640,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Approve Pending Skill",
@@ -81699,7 +81694,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Reject Pending Skill",
@@ -81751,7 +81746,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Agent Skills",
@@ -81776,7 +81771,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Install From Url",
@@ -81821,7 +81816,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Install From Zip",
@@ -81852,7 +81847,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "List My Skills",
@@ -81897,7 +81892,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Create My Skill",
@@ -81943,7 +81938,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Delete My Skill",
@@ -81999,7 +81994,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Update My Skill",
@@ -82045,7 +82040,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Install Public Skill To Mine",
@@ -82098,7 +82093,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "List Private Skills",
@@ -82155,7 +82150,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Create Private Skill",
@@ -82211,7 +82206,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Delete Private Skill",
@@ -82277,7 +82272,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Update Private Skill",
@@ -82334,7 +82329,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Execute Private Skill",
@@ -82390,7 +82385,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Unpush Skill From Agent",
@@ -82454,7 +82449,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Push Skill To Agent",
@@ -82522,7 +82517,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Share Private Skill",
@@ -82581,7 +82576,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "List Public Skills",
@@ -82629,7 +82624,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Public Skill",
@@ -82685,7 +82680,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Install Public Skill",
@@ -82733,9 +82728,6 @@
             }
           },
           "security": [
-            {
-              "BearerOrQuery": []
-            },
             {
               "HTTPBearer": []
             }
@@ -82793,9 +82785,6 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
-            },
-            {
               "HTTPBearer": []
             }
           ],
@@ -82841,7 +82830,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Submit Skill For Review",
@@ -82888,7 +82877,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "List Skill Transfers",
@@ -82931,7 +82920,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Create Skill Transfer",
@@ -82994,7 +82983,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Accept Skill Transfer",
@@ -83057,7 +83046,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Reject Skill Transfer",
@@ -83113,7 +83102,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Install Public Skill",
@@ -85090,7 +85079,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get System Stats",
@@ -85115,7 +85104,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Agents Stats",
@@ -85140,7 +85129,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Export Stats",
@@ -85165,7 +85154,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Performance Stats",
@@ -85190,7 +85179,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Provider Usage",
@@ -85215,7 +85204,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get System Info",
@@ -85240,7 +85229,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Token Usage",
@@ -85265,7 +85254,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Usage Stats",
@@ -85276,7 +85265,7 @@
       },
       "/api/v1/stats/usage-overview": {
         "get": {
-          "description": "使用统计总览（Kimi 式看板数据源，SQLite 持久化历史）。\n\n数据源: neurova.core.usage_history.UsageHistoryStore（multi_model_client\n每次 LLM 调用入账一行，落 data/usage_history.db，重启不归零）。\n登录用户 → scope=user（隔离该用户）；匿名 → scope=global（全部用户合计）。\n\n返回 summary（累计/单日峰值/最长会话时长/当前与最长连续天数/活跃天数）\n+ heatmap（连续 days 天，无记录=0）+ trends（按天×模型）+ by_model。",
+          "description": "使用统计总览（Kimi 式看板数据源，SQLite 持久化历史）。\n\n数据源: neurova.core.usage_history.UsageHistoryStore（multi_model_client\n每次 LLM 调用入账一行，落 data/usage_history.db，重启不归零）。\n登录用户 → scope=user（隔离该用户）；admin → scope=global（全站合计）；\n匿名由严格登录门拦 401，缺身份直调 fail-closed 返回空 user 作用域。\n\n返回 summary（累计/单日峰值/最长会话时长/当前与最长连续天数/活跃天数）\n+ heatmap（连续 days 天，无记录=0）+ trends（按天×模型）+ by_model。",
           "operationId": "get_usage_overview_usage_overview_get",
           "parameters": [
             {
@@ -85330,7 +85319,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Usage Overview",
@@ -85413,7 +85402,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Update Asset",
@@ -85458,7 +85447,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Episode",
@@ -85513,7 +85502,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Update Episode",
@@ -85558,7 +85547,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Extract Assets",
@@ -85621,7 +85610,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Generate Images",
@@ -85684,7 +85673,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Generate Videos",
@@ -85748,7 +85737,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Merge",
@@ -85811,7 +85800,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Narration",
@@ -85874,7 +85863,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Break Storyboards",
@@ -85932,7 +85921,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Add Storyboard Manual",
@@ -85977,7 +85966,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Merge",
@@ -86001,7 +85990,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "List Projects",
@@ -86045,7 +86034,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Create Project",
@@ -86090,7 +86079,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Delete Project",
@@ -86133,7 +86122,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Project",
@@ -86188,7 +86177,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Update Project",
@@ -86251,7 +86240,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Asset Images",
@@ -86308,7 +86297,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Split Script",
@@ -86354,7 +86343,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Cancel Run",
@@ -86411,7 +86400,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Update Storyboard",
@@ -86475,7 +86464,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Retry Storyboard",
@@ -86880,7 +86869,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Connections",
@@ -86949,7 +86938,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "List Sessions",
@@ -86994,7 +86983,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Create Session",
@@ -87040,7 +87029,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "End Session",
@@ -87086,7 +87075,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Session",
@@ -87142,7 +87131,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Session History",
@@ -87198,7 +87187,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Send Message",
@@ -87244,7 +87233,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Pause Session",
@@ -87290,7 +87279,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Resume Session",
@@ -87315,7 +87304,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Statistics",
@@ -87396,7 +87385,7 @@
           ]
         },
         "post": {
-          "description": "添加同义词",
+          "description": "添加同义词（仅管理员）",
           "operationId": "add_synonyms_post",
           "requestBody": {
             "content": {
@@ -87441,7 +87430,7 @@
           ]
         },
         "put": {
-          "description": "设置同义词列表（覆盖）",
+          "description": "设置同义词列表（覆盖，仅管理员）",
           "operationId": "set_synonyms_put",
           "requestBody": {
             "content": {
@@ -87511,7 +87500,7 @@
           ]
         },
         "put": {
-          "description": "设置LLM配置",
+          "description": "设置LLM配置（仅管理员）",
           "operationId": "set_llm_config_config_llm_put",
           "requestBody": {
             "content": {
@@ -87556,7 +87545,7 @@
       },
       "/api/v1/synonyms/load": {
         "post": {
-          "description": "从文件加载同义词库",
+          "description": "从文件加载同义词库（仅管理员）",
           "operationId": "load_from_file_load_post",
           "parameters": [
             {
@@ -87604,7 +87593,7 @@
       },
       "/api/v1/synonyms/save": {
         "post": {
-          "description": "保存同义词库到文件",
+          "description": "保存同义词库到文件（仅管理员）",
           "operationId": "save_to_file_save_post",
           "parameters": [
             {
@@ -87722,7 +87711,7 @@
       },
       "/api/v1/synonyms/{word}": {
         "delete": {
-          "description": "删除整个词语",
+          "description": "删除整个词语（仅管理员）",
           "operationId": "delete_word__word__delete",
           "parameters": [
             {
@@ -87814,7 +87803,7 @@
       },
       "/api/v1/synonyms/{word}/synonyms/{synonym}": {
         "delete": {
-          "description": "移除单个同义词",
+          "description": "移除单个同义词（仅管理员）",
           "operationId": "remove_synonym__word__synonyms__synonym__delete",
           "parameters": [
             {
@@ -87869,7 +87858,7 @@
       },
       "/api/v1/tasks/boards": {
         "get": {
-          "description": "列出看板",
+          "description": "列出当前用户可访问的看板（admin 全量）",
           "operationId": "list_boards_boards_get",
           "parameters": [
             {
@@ -89639,7 +89628,7 @@
       },
       "/api/v1/trace": {
         "get": {
-          "description": "获取轨迹列表（真实数据源：TrajectoryRecorder 落盘轨迹）",
+          "description": "获取轨迹列表（真实数据源：TrajectoryRecorder 落盘轨迹；按属主过滤）",
           "operationId": "get_traces_get",
           "parameters": [
             {
@@ -89697,7 +89686,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Traces",
@@ -89708,7 +89697,7 @@
       },
       "/api/v1/trace/stats": {
         "get": {
-          "description": "获取轨迹统计（聚合真实轨迹）",
+          "description": "获取轨迹统计（聚合真实轨迹；按属主过滤）",
           "operationId": "get_trace_stats_stats_get",
           "parameters": [
             {
@@ -89748,7 +89737,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Trace Stats",
@@ -89796,7 +89785,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Trace",
@@ -89844,7 +89833,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Trace Events",
@@ -89892,7 +89881,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Export Trace",
@@ -90290,7 +90279,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "List Workspace Files",
@@ -90346,7 +90335,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Copy Workspace Entry",
@@ -90402,7 +90391,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Mkdir Workspace",
@@ -90458,7 +90447,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Move Workspace Entry",
@@ -90571,50 +90560,6 @@
             }
           },
           "summary": "Get Metrics"
-        }
-      },
-      "/v1/mcp/agent-tools": {
-        "delete": {
-          "operationId": "_agentToolsMcpSlashRedirect_v1_mcp_agent_tools_delete+get+post",
-          "responses": {
-            "200": {
-              "content": {
-                "application/json": {
-                  "schema": {}
-                }
-              },
-              "description": "Successful Response"
-            }
-          },
-          "summary": " Agenttoolsmcpslashredirect"
-        },
-        "get": {
-          "operationId": "_agentToolsMcpSlashRedirect_v1_mcp_agent_tools_delete+get+post",
-          "responses": {
-            "200": {
-              "content": {
-                "application/json": {
-                  "schema": {}
-                }
-              },
-              "description": "Successful Response"
-            }
-          },
-          "summary": " Agenttoolsmcpslashredirect"
-        },
-        "post": {
-          "operationId": "_agentToolsMcpSlashRedirect_v1_mcp_agent_tools_delete+get+post",
-          "responses": {
-            "200": {
-              "content": {
-                "application/json": {
-                  "schema": {}
-                }
-              },
-              "description": "Successful Response"
-            }
-          },
-          "summary": " Agenttoolsmcpslashredirect"
         }
       }
     }

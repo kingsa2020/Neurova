@@ -355,7 +355,10 @@ def create_app(
             # 注意：处理函数**不写返回注解**——RedirectResponse 是函数内局部导入，
             # 写成注解会让 FastAPI 的 openapi 生成期解析到不可解析的 ForwardRef，
             # 整个 app.openapi() 当场炸（test_openapiNoLongerAdvertisesUnhonouredParameters 实测）。
-            @app.api_route("/v1/mcp/agent-tools", methods=["GET", "POST", "DELETE"])
+            # NEW-API-5：该 307 归一与下方 Mount 同路径，不进入 OpenAPI schema（否则
+            # 自动生成重复 Operation ID；MCP 挂载面本身由 MCP 协议而非 OpenAPI 描述）。
+            @app.api_route("/v1/mcp/agent-tools", methods=["GET", "POST", "DELETE"],
+                           include_in_schema=False)
             async def _agentToolsMcpSlashRedirect():
                 return RedirectResponse(url="/v1/mcp/agent-tools/", status_code=307)
 
