@@ -5573,6 +5573,12 @@
               "title": "Chat Scope",
               "type": "string"
             },
+            "include_context": {
+              "default": false,
+              "description": "可选：展开记忆的邻接上下文（context_before/after，封顶 300 字符）",
+              "title": "Include Context",
+              "type": "boolean"
+            },
             "include_metadata": {
               "default": true,
               "title": "Include Metadata",
@@ -5588,6 +5594,20 @@
             "query": {
               "title": "Query",
               "type": "string"
+            },
+            "token_budget": {
+              "anyOf": [
+                {
+                  "maximum": 200000.0,
+                  "minimum": 1.0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "可选：按 token 预算装包（top1 必回，装不下跳过继续）",
+              "title": "Token Budget"
             },
             "top_k": {
               "default": 10,

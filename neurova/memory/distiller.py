@@ -404,6 +404,8 @@ def _agentScope(agent: Any, metadata: Optional[Dict[str, Any]] = None, session_i
 async def _distillWindow(
     agent: Any, window: str, *, source_sentence: str, scope: tuple, session_id: str = "",
     memory_type: str = "episodic",
+    context_before: str = "",
+    context_after: str = "",
 ) -> Dict[str, Any]:
     agent_id = _agentId(agent)
     if _breakerOpen(agent_id):
@@ -481,6 +483,12 @@ async def _distillWindow(
         meta["distill_provenance"] = prov
         if candidate.get("subtype"):
             meta["work_subtype"] = candidate["subtype"]
+        # HS-02：文档块邻接上下文随候选 metadata 落库（confirm 后随 metadata 进主库，
+        # 供检索 includeContext 展开；无上下文（对话窗口）不写键）
+        if context_before:
+            meta.setdefault("context_before", str(context_before))
+        if context_after:
+            meta.setdefault("context_after", str(context_after))
         candidate["distill_metadata"] = meta
 
     def usageValue(key):
@@ -693,6 +701,8 @@ async def distillDocumentMemory(
             agent, str(chunk.get("extraction_text") or chunk.get("content") or ""),
             source_sentence=str(chunk.get("content") or ""),
             scope=scope, session_id=source_id or str(document.doc_id),
+            context_before=str(chunk.get("context_before") or ""),
+            context_after=str(chunk.get("context_after") or ""),
         )
         for key in totals:
             totals[key] += int(result.get(key) or 0)

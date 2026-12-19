@@ -64,6 +64,15 @@ class EnhancedSearchRequest(BaseModel):
     min_score: float = Field(default=0.0, ge=0, le=1)
     include_metadata: bool = True
     chat_scope: str = Field(default="direct", description="direct / room:<id> / run:<id> / chgrp:<channel>:<id>")
+    # HS-02：可选 token 预算装包与邻接上下文展开（缺省 None/False = 行为逐字段不变）
+    token_budget: typing.Optional[int] = Field(
+        default=None, ge=1, le=200000,
+        description="可选：按 token 预算装包（top1 必回，装不下跳过继续）",
+    )
+    include_context: bool = Field(
+        default=False,
+        description="可选：展开记忆的邻接上下文（context_before/after，封顶 300 字符）",
+    )
 
 
 # NeRF 融合模式全局配置
@@ -127,9 +136,15 @@ async def enhanced_memory_search(
             previousScope = get_turn_chat_scope()
             set_turn_chat_scope(body.chat_scope)
             try:
+                recallKwargs: typing.Dict[str, Any] = {}
+                if body.token_budget is not None:
+                    recallKwargs["tokenBudget"] = body.token_budget
+                if body.include_context:
+                    recallKwargs["includeContext"] = True
                 recalled_memories = engine.recall_flat(
                     query=body.query,
                     limit=body.top_k,
+                    **recallKwargs,
                 )
             finally:
                 set_turn_chat_scope(previousScope)
@@ -148,24 +163,30 @@ async def enhanced_memory_search(
 
             results.append(result_dict)
 
+        trace = dict(getattr(engine, "last_trace", {}) or {})
+        responseData: typing.Dict[str, Any] = {
+            "query": body.query,
+            "results": results,
+            "total": len(results),
+            "fusion_mode": engine.fusion_mode,
+            "trace": trace,
+            "scoring": {
+                "method": (
+                    "nerf_volume_rendering" if engine.fusion_mode == "nerf"
+                    else "rrf_rank_fusion" if engine.fusion_mode == "rrf"
+                    else "legacy_weighted_sum"
+                ),
+                "layers": ["text", "temperature", "category", "graph", "emotion", "voice"],
+            },
+        }
+        if body.token_budget is not None:
+            responseData["budget"] = trace.get("budget")
+        if body.include_context:
+            responseData["include_context"] = True
         return {
             "code": 0,
             "message": "success",
-            "data": {
-                "query": body.query,
-                "results": results,
-                "total": len(results),
-                "fusion_mode": engine.fusion_mode,
-                "trace": dict(getattr(engine, "last_trace", {}) or {}),
-                "scoring": {
-                    "method": (
-                        "nerf_volume_rendering" if engine.fusion_mode == "nerf"
-                        else "rrf_rank_fusion" if engine.fusion_mode == "rrf"
-                        else "legacy_weighted_sum"
-                    ),
-                    "layers": ["text", "temperature", "category", "graph", "emotion", "voice"],
-                },
-            },
+            "data": responseData,
         }
     except Exception as e:
         logger.error("增强记忆检索失败: %s", e)

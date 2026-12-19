@@ -612,6 +612,9 @@ class RecalledMemory:
     # BUG-2 修复: 记忆的原始创建时间（用于时间衰减计算），从原始 memory 的 created_at/timestamp 提取
     # 默认回退到 recalled_at，保持向后兼容
     created_at: Optional[datetime.datetime] = None
+    # HS-02：includeContext 开启时从源行 metadata 展开的邻接上下文（缺省为空，序列化不加键）
+    context_before: str = ""
+    context_after: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典格式
@@ -631,6 +634,11 @@ class RecalledMemory:
         if self.metadata and "channel_scores" in self.metadata:
             result["channel_scores"] = self.metadata["channel_scores"]
             result["nerf_rendered"] = self.metadata.get("nerf_rendered", False)
+        # HS-02：仅在实际展开出邻接上下文时才加键（缺省输出逐字段不变）
+        if self.context_before:
+            result["context_before"] = self.context_before
+        if self.context_after:
+            result["context_after"] = self.context_after
         return result
 
 
@@ -658,6 +666,110 @@ class RecallResult:
             "total_duration_ms": self.total_duration_ms,
             "metadata": self.metadata,
         }
+
+
+#: includeContext 展开时单侧邻接上下文（context_before/after）的字符封顶
+#: （与入库邻接上下文 addChunkContext 默认 300 对齐，单源常量）
+MEMORY_CONTEXT_CHAR_CAP = 300
+
+
+class TokenBudgetError(ValueError):
+    """检索 token 预算参数非法（<=0 / 非整数）——显式拒绝，不静默忽略。"""
+
+
+def _memoryTokenText(memory: Any) -> str:
+    """预算核算文本：正文 + 已展开的前后邻接上下文（未展开时仅正文）。"""
+    content = str(getattr(memory, "content", "") or "")
+    before = str(getattr(memory, "context_before", "") or "")
+    after = str(getattr(memory, "context_after", "") or "")
+    parts = [content]
+    if before:
+        parts.append(before)
+    if after:
+        parts.append(after)
+    return "\n".join(parts)
+
+
+def defaultMemoryTokenCounter(text: str) -> int:
+    """默认 token 计数：复用全仓唯一尺子 token_estimator，不另造第二份估算。"""
+    from neurova.context.token_estimator import estimate_tokens
+
+    return int(estimate_tokens(text))
+
+
+def packMemoriesByTokenBudget(
+    memories: List["RecalledMemory"],
+    budgetTokens: int,
+    tokenCounter: Optional[Callable[[str], int]] = None,
+) -> Dict[str, Any]:
+    """按顺序装入 token 预算：top1 必回；装不下跳过继续；恰好等于预算可装。
+
+    返回 ``{"packed": [...], "skipped": [...], "usedTokens": n, "budgetTokens": b}``。
+    非法预算（<=0、bool、非整数）显式抛 ``TokenBudgetError``（ValueError 子类）。
+    """
+    if isinstance(budgetTokens, bool) or not isinstance(budgetTokens, int) or budgetTokens <= 0:
+        raise TokenBudgetError(f"token budget 必须为正整数: {budgetTokens!r}")
+    counter = tokenCounter or defaultMemoryTokenCounter
+    items = list(memories or [])
+    packed: List[RecalledMemory] = []
+    skipped: List[RecalledMemory] = []
+    usedTokens = 0
+    for index, memory in enumerate(items):
+        try:
+            tokens: Optional[int] = max(0, int(counter(_memoryTokenText(memory))))
+        except Exception as e:  # noqa: BLE001 - 计数失败如实跳过（留告警，不静默吞）
+            logger.warning("token 计数失败（该条按跳过处理）: %s", e)
+            tokens = None
+        if index == 0:
+            # top1 必回：即便自身超预算也保留（高相关首条不得因预算被饿死）
+            packed.append(memory)
+            usedTokens += int(tokens or 0)
+            continue
+        if tokens is None or usedTokens + tokens > budgetTokens:
+            skipped.append(memory)
+            continue
+        packed.append(memory)
+        usedTokens += tokens
+    return {
+        "packed": packed,
+        "skipped": skipped,
+        "usedTokens": usedTokens,
+        "budgetTokens": budgetTokens,
+    }
+
+
+def expandRecallContext(
+    memories: List["RecalledMemory"],
+    manager: Any,
+    *,
+    charCap: int = MEMORY_CONTEXT_CHAR_CAP,
+) -> List["RecalledMemory"]:
+    """从当前作用域行的 metadata 展开邻接上下文（context_before/context_after），封顶 charCap。
+
+    作用域门沿用 ``manager.get_memory`` 的归属判据（isOwnedByRequestScope）：别的
+    作用域读不到（返回 None）即不展开，绝不跨作用域拼上下文；行内无字段时不加键。
+    """
+    if manager is None or not memories:
+        return memories
+    for memory in memories:
+        memoryId = str(getattr(memory, "memory_id", "") or "")
+        if not memoryId:
+            continue
+        try:
+            row = manager.get_memory(memoryId)
+        except Exception as e:  # noqa: BLE001 - 单条拉取失败按无上下文处理
+            logger.debug("includeContext 读取失败(%s): %s", memoryId, e)
+            row = None
+        meta = row.get("metadata") if isinstance(row, dict) else None
+        if not isinstance(meta, dict):
+            continue
+        before = str(meta.get("context_before") or "")
+        after = str(meta.get("context_after") or "")
+        if before:
+            memory.context_before = before[:charCap]
+        if after:
+            memory.context_after = after[:charCap]
+    return memories
 
 
 # ────── Main Engine ──────
@@ -1072,6 +1184,8 @@ class NeurovaRecallEngine:
         query_intent: Optional[QueryIntent] = None,
         session_id: Optional[str] = None,
         time_window: Optional[Tuple["datetime.datetime", "datetime.datetime"]] = None,
+        tokenBudget: Optional[int] = None,
+        includeContext: bool = False,
     ) -> RecallResult:
         """
         检索记忆（两阶段 + 意图感知）
@@ -1085,6 +1199,8 @@ class NeurovaRecallEngine:
             time_window: 事件时间窗（T2，(start, end)）——非 None 时启用
                 temporal 通道按 occurred_at 窗过滤；None 时行为不变（T3
                 解析失败/不带窗退化现有路径）
+            tokenBudget: 可选 token 预算（HS-02：top1 必回、装不下跳过继续）
+            includeContext: 是否展开源行邻接上下文（HS-02：metadata.context_before/after）
 
         Returns:
             检索结果（metadata 包含 query_intent 和 intent_confidence）
@@ -1138,10 +1254,41 @@ class NeurovaRecallEngine:
 
         total_duration = (time.time() - start_time) * 1000
 
+        # HS-02：includeContext 展开（先于预算核算，上下文 token 计入预算）
+        if includeContext:
+            expandRecallContext(phase2_results, self.memory_manager)
+            self.last_trace["context_expanded"] = sum(
+                1 for m in phase2_results if m.context_before or m.context_after
+            )
+        budgetSummary: Optional[Dict[str, Any]] = None
+        if tokenBudget is not None:
+            packed = packMemoriesByTokenBudget(phase2_results, tokenBudget)
+            phase2_results = packed["packed"]
+            budgetSummary = {
+                "budgetTokens": packed["budgetTokens"],
+                "usedTokens": packed["usedTokens"],
+                "packed": [m.memory_id for m in packed["packed"]],
+                "skipped": [m.memory_id for m in packed["skipped"]],
+            }
+            self.last_trace["budget"] = budgetSummary
+
         # 计算总分
         total_score = sum(m.score for m in phase2_results)
         self._recordRecallAttribution(session_id, query_intent, phase2_results)
         self._creditRecalledMemories(phase2_results)
+
+        resultMeta: Dict[str, Any] = {
+            "channels_used": [c.value for c in channels],
+            "limit": effective_limit,
+            "query_intent": query_intent.value,
+            "intent_confidence": intent_confidence,
+            "retrieval_params": retrieval_params,
+            "trace": dict(self.last_trace),
+        }
+        if includeContext:
+            resultMeta["include_context"] = True
+        if budgetSummary is not None:
+            resultMeta["budget"] = budgetSummary
 
         return RecallResult(
             query=query,
@@ -1151,14 +1298,7 @@ class NeurovaRecallEngine:
             phase1_duration_ms=phase1_duration,
             phase2_duration_ms=phase2_duration,
             total_duration_ms=total_duration,
-            metadata={
-                "channels_used": [c.value for c in channels],
-                "limit": effective_limit,
-                "query_intent": query_intent.value,
-                "intent_confidence": intent_confidence,
-                "retrieval_params": retrieval_params,
-                "trace": dict(self.last_trace),
-            },
+            metadata=resultMeta,
         )
 
     def recall_flat(
@@ -1169,6 +1309,8 @@ class NeurovaRecallEngine:
         query_intent: Optional[QueryIntent] = None,
         session_id: Optional[str] = None,
         time_window: Optional[Tuple["datetime.datetime", "datetime.datetime"]] = None,
+        tokenBudget: Optional[int] = None,
+        includeContext: bool = False,
     ) -> List[RecalledMemory]:
         """
         平坦检索（不进行意图钻取）
@@ -1200,6 +1342,20 @@ class NeurovaRecallEngine:
         # 按分数排序
         results.sort(key=lambda m: m.score, reverse=True)
         selected = results[:effective_limit]
+        if includeContext:
+            expandRecallContext(selected, self.memory_manager)
+            self.last_trace["context_expanded"] = sum(
+                1 for m in selected if m.context_before or m.context_after
+            )
+        if tokenBudget is not None:
+            packed = packMemoriesByTokenBudget(selected, tokenBudget)
+            selected = packed["packed"]
+            self.last_trace["budget"] = {
+                "budgetTokens": packed["budgetTokens"],
+                "usedTokens": packed["usedTokens"],
+                "packed": [m.memory_id for m in packed["packed"]],
+                "skipped": [m.memory_id for m in packed["skipped"]],
+            }
         self._recordRecallAttribution(session_id, query_intent, selected)
         self._creditRecalledMemories(selected)
         return selected
