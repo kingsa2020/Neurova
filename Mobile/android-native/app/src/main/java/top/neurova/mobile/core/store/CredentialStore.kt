@@ -39,19 +39,22 @@ interface CredentialStore {
      */
     fun clearPairing()
 
-    fun accessToken(serverId: String, origin: String): String = accessToken()
-    fun refreshToken(serverId: String, origin: String): String = refreshToken()
-    fun deviceSecret(serverId: String, origin: String): String = deviceSecret()
-    fun pairedIdentity(serverId: String, origin: String): Pair<String, String>? = pairedIdentity()
-    fun pairedWsUrl(serverId: String, origin: String): String = pairedWsUrl()
-    fun saveTokens(serverId: String, origin: String, access: String, refresh: String) = saveTokens(access, refresh)
-    fun savePairedIdentity(serverId: String, origin: String, pairingId: String, deviceSecret: String) =
-        savePairedIdentity(pairingId, deviceSecret)
-    fun savePairedWsUrl(serverId: String, origin: String, url: String) = savePairedWsUrl(url)
-    fun clearAuth(serverId: String) = clearAuth()
-    fun bindServer(serverId: String, baseUrl: String) = Unit
-    fun clearServerBinding() = Unit
-    fun clearServer(serverId: String) = clearAuth(serverId)
+    /**
+     * NEW-MOB-6：以下 scoped 方法必须是抽象契约——禁止提供回退到无参方法的默认实现
+     * （默认降级会静默绕过 serverId+origin 校验）。所有实现必须显式提供隔离语义。
+     */
+    fun accessToken(serverId: String, origin: String): String
+    fun refreshToken(serverId: String, origin: String): String
+    fun deviceSecret(serverId: String, origin: String): String
+    fun pairedIdentity(serverId: String, origin: String): Pair<String, String>?
+    fun pairedWsUrl(serverId: String, origin: String): String
+    fun saveTokens(serverId: String, origin: String, access: String, refresh: String)
+    fun savePairedIdentity(serverId: String, origin: String, pairingId: String, deviceSecret: String)
+    fun savePairedWsUrl(serverId: String, origin: String, url: String)
+    fun clearAuth(serverId: String)
+    fun bindServer(serverId: String, baseUrl: String)
+    fun clearServerBinding()
+    fun clearServer(serverId: String)
 }
 
 private const val KEY_ACCESS = "neurova.auth.access_token"

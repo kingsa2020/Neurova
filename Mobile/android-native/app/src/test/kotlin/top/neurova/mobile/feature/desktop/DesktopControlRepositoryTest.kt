@@ -100,4 +100,16 @@ private class FakeCredentials : CredentialStore {
     override fun savePairedWsUrl(url: String) = Unit
     override fun clearAuth() = Unit
     override fun clearPairing() = Unit
+    override fun accessToken(serverId: String, origin: String): String = accessToken()
+    override fun refreshToken(serverId: String, origin: String): String = ""
+    override fun deviceSecret(serverId: String, origin: String): String = ""
+    override fun pairedIdentity(serverId: String, origin: String): Pair<String, String>? = null
+    override fun pairedWsUrl(serverId: String, origin: String): String = ""
+    override fun saveTokens(serverId: String, origin: String, access: String, refresh: String) = Unit
+    override fun savePairedIdentity(serverId: String, origin: String, pairingId: String, deviceSecret: String) = Unit
+    override fun savePairedWsUrl(serverId: String, origin: String, url: String) = Unit
+    override fun clearAuth(serverId: String) = Unit
+    override fun bindServer(serverId: String, baseUrl: String) = Unit
+    override fun clearServerBinding() = Unit
+    override fun clearServer(serverId: String) = Unit
 }

@@ -23,7 +23,10 @@ import java.util.Locale
  */
 object AndroidDeviceExecutors {
 
-    fun all(context: Context): List<DeviceActionExecutor> = listOf(
+    fun all(
+        context: Context,
+        capture: ScreenExecutors.ScreenCaptureProvider = MediaProjectionScreenCapture(context),
+    ): List<DeviceActionExecutor> = listOf(
         OpenUrlExecutor(context),
         OpenAppExecutor(context),
         ClipboardReadExecutor(context),
@@ -31,7 +34,7 @@ object AndroidDeviceExecutors {
         AppListExecutor(context),
         DeviceEnvExecutor(context),
         // V2：读屏不够用时截图兜底（MediaProjection 授权前 capture 返回 null）
-        ScreenExecutors.ScreenObserveExecutor(MediaProjectionScreenCapture(context)),
+        ScreenExecutors.ScreenObserveExecutor(capture),
         ScreenExecutors.ScreenGestureExecutor(),
         top.neurova.mobile.core.notification.NotificationReadExecutor(),
     )

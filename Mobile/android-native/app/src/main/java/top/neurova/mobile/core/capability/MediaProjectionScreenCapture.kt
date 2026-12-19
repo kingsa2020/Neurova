@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
 import android.media.Image
 import android.media.ImageReader
 import android.media.projection.MediaProjection
@@ -27,6 +28,11 @@ class MediaProjectionScreenCapture(private val context: Context) :
     @Volatile
     private var projection: MediaProjection? = null
 
+    private val lease = ScreenCaptureLease<VirtualDisplay, ImageReader>(
+        releaseDisplay = { it.release() },
+        releaseReader = { it.close() },
+    )
+
     /**
      * 用户弹窗授权入口：Activity 侧注册 launcher 后调用；
      * 授权一次后 MediaProjection 长期有效，直到 release()。
@@ -41,46 +47,55 @@ class MediaProjectionScreenCapture(private val context: Context) :
     fun start(resultCode: Int, data: android.content.Intent) {
         val manager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE)
             as? MediaProjectionManager ?: return
-        projection = manager.getMediaProjection(resultCode, data)
+        synchronized(this) {
+            lease.release()
+            projection?.stop()
+            projection = manager.getMediaProjection(resultCode, data)
+        }
     }
 
-    override fun capture(): ByteArray? {
+    override fun capture(): ByteArray? = synchronized(this) {
         val projection = projection ?: return null
         val metrics = context.resources.displayMetrics
-        val reader = ImageReader.newInstance(
-            metrics.widthPixels.coerceAtLeast(1),
-            metrics.heightPixels.coerceAtLeast(1),
-            PixelFormat.RGBA_8888,
-            2,
-        )
-        try {
-            val display = projection.createVirtualDisplay(
-                "NeurovaScreenCapture",
-                metrics.widthPixels,
-                metrics.heightPixels,
-                metrics.densityDpi,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                reader.surface,
-                null,  // callback
-                null,  // handler
-            )
-            display
-            val image = reader.acquireLatestImage() ?: return null
-            try {
-                return image.toJpegBytes()
-            } finally {
-                image.close()
+        val width = metrics.widthPixels.coerceAtLeast(1)
+        val height = metrics.heightPixels.coerceAtLeast(1)
+        var reader = lease.currentReader()
+        if (reader == null) {
+            val createdReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+            val createdDisplay = try {
+                projection.createVirtualDisplay(
+                    "NeurovaScreenCapture",
+                    width,
+                    height,
+                    metrics.densityDpi,
+                    DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                    createdReader.surface,
+                    null,  // callback
+                    null,  // handler
+                )
+            } catch (e: Exception) {
+                runCatching { createdReader.close() }
+                return null
             }
+            lease.install(createdDisplay, createdReader)
+            reader = createdReader
+        }
+        val image = reader.acquireLatestImage() ?: return null
+        try {
+            return image.toJpegBytes()
         } catch (e: Exception) {
             return null
         } finally {
-            reader.close()
+            image.close()
         }
     }
 
     fun release() {
-        projection?.stop()
-        projection = null
+        synchronized(this) {
+            lease.release()
+            projection?.stop()
+            projection = null
+        }
     }
 
     private fun Image.toJpegBytes(): ByteArray {

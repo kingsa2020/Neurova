@@ -38,6 +38,20 @@ class PairingStoreClearTest {
             clearPairingCalls++
             map.remove("pairing_id"); map.remove("device_secret"); map.remove("ws_url")
         }
+        override fun accessToken(serverId: String, origin: String): String = accessToken()
+        override fun refreshToken(serverId: String, origin: String): String = refreshToken()
+        override fun deviceSecret(serverId: String, origin: String): String = deviceSecret()
+        override fun pairedIdentity(serverId: String, origin: String): Pair<String, String>? = pairedIdentity()
+        override fun pairedWsUrl(serverId: String, origin: String): String = pairedWsUrl()
+        override fun saveTokens(serverId: String, origin: String, access: String, refresh: String) =
+            saveTokens(access, refresh)
+        override fun savePairedIdentity(serverId: String, origin: String, pairingId: String, deviceSecret: String) =
+            savePairedIdentity(pairingId, deviceSecret)
+        override fun savePairedWsUrl(serverId: String, origin: String, url: String) = savePairedWsUrl(url)
+        override fun clearAuth(serverId: String) = clearAuth()
+        override fun bindServer(serverId: String, baseUrl: String) = Unit
+        override fun clearServerBinding() = Unit
+        override fun clearServer(serverId: String) = clearAuth(serverId)
     }
 
     private fun httpWith(credentials: CredentialStore): HttpChannel = HttpChannel(

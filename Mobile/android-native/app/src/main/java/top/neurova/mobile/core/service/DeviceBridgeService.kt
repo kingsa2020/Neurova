@@ -20,6 +20,7 @@ import top.neurova.mobile.core.capability.AppStateTracker
 import top.neurova.mobile.core.capability.AndroidDeviceExecutors
 import top.neurova.mobile.core.capability.DeviceCapabilities
 import top.neurova.mobile.core.capability.DeviceCommandDispatcher
+import top.neurova.mobile.core.capability.MediaProjectionScreenCapture
 import top.neurova.mobile.core.capability.ScreenExecutors
 import top.neurova.mobile.core.net.MobileWsChannel
 import top.neurova.mobile.core.notification.NotificationEvents
@@ -42,6 +43,7 @@ class DeviceBridgeService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var jobs: List<Job> = emptyList()
     private var executedSteps = 0
+    private var screenCapture: MediaProjectionScreenCapture? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -59,6 +61,8 @@ class DeviceBridgeService : Service() {
 
     override fun onDestroy() {
         ScreenExecutors.gate.disarm()
+        screenCapture?.release()
+        screenCapture = null
         jobs.forEach { it.cancel() }
         jobs = emptyList()
         scope.cancel()
@@ -68,8 +72,10 @@ class DeviceBridgeService : Service() {
     private fun startBridge(runtime: AppRuntime) {
         if (jobs.isNotEmpty()) return
         val channel = runtime.ws
+        val capture = MediaProjectionScreenCapture(this)
+        screenCapture = capture
         val dispatcher = DeviceCommandDispatcher(
-            executors = AndroidDeviceExecutors.all(this),
+            executors = AndroidDeviceExecutors.all(this, capture),
             appStateProvider = { AppStateTracker.current },
             gate = ScreenExecutors.gate,
         )

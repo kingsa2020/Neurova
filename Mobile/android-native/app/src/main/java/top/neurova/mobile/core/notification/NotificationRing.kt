@@ -29,6 +29,46 @@ object NotificationWhitelist {
         whitelist.isEmpty() || packageName in whitelist
 }
 
+class NotificationBatcher(
+    private val maxBatch: Int = 20,
+    private val maxPending: Int = 100,
+) {
+    private val pending = ArrayDeque<NotificationItem>()
+
+    init {
+        require(maxBatch > 0) { "maxBatch 必须为正数" }
+        require(maxPending >= maxBatch) { "maxPending 不得小于 maxBatch" }
+    }
+
+    /** 入批；达到 maxBatch 时返回 true 供监听器立即触发 flush。 */
+    @Synchronized
+    fun enqueue(item: NotificationItem): Boolean {
+        pending.addLast(item)
+        while (pending.size > maxPending) pending.removeFirst()
+        return pending.size >= maxBatch
+    }
+
+    /** 按入队顺序取最多 limit 条；幂等（空集返回空）。 */
+    @Synchronized
+    fun drain(limit: Int = maxBatch): List<NotificationItem> {
+        if (pending.isEmpty()) return emptyList()
+        val count = limit.coerceAtLeast(1).coerceAtMost(pending.size)
+        val out = ArrayList<NotificationItem>(count)
+        repeat(count) { out.add(pending.removeFirst()) }
+        return out
+    }
+
+    /** 发送失败回填到队首（保持原顺序），超上限丢弃最旧尾部。 */
+    @Synchronized
+    fun requeue(items: List<NotificationItem>) {
+        for (item in items.asReversed()) pending.addFirst(item)
+        while (pending.size > maxPending) pending.removeLast()
+    }
+
+    @Synchronized
+    fun pendingSize(): Int = pending.size
+}
+
 class NotificationRing(private val capacity: Int = 100) {
 
     private val items = ArrayDeque<NotificationItem>()

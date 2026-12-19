@@ -195,5 +195,15 @@ class HttpChannelServerCredentialTest {
         override fun saveTokens(serverId: String, origin: String, access: String, refresh: String) =
             delegate.saveTokens(serverId, origin, access, refresh)
         override fun clearAuth(serverId: String) = delegate.clearAuth(serverId)
+        override fun deviceSecret(serverId: String, origin: String) = delegate.deviceSecret(serverId, origin)
+        override fun pairedIdentity(serverId: String, origin: String) = delegate.pairedIdentity(serverId, origin)
+        override fun pairedWsUrl(serverId: String, origin: String) = delegate.pairedWsUrl(serverId, origin)
+        override fun savePairedIdentity(serverId: String, origin: String, pairingId: String, deviceSecret: String) =
+            delegate.savePairedIdentity(serverId, origin, pairingId, deviceSecret)
+        override fun savePairedWsUrl(serverId: String, origin: String, url: String) =
+            delegate.savePairedWsUrl(serverId, origin, url)
+        override fun bindServer(serverId: String, baseUrl: String) = delegate.bindServer(serverId, baseUrl)
+        override fun clearServerBinding() = delegate.clearServerBinding()
+        override fun clearServer(serverId: String) = delegate.clearServer(serverId)
     }
 }

@@ -28,6 +28,18 @@ class AuthStoreLogoutCleanupTest {
         override fun savePairedWsUrl(url: String) = Unit
         override fun clearAuth() { authCleared = true }
         override fun clearPairing() { pairingCleared = true }
+        override fun accessToken(serverId: String, origin: String): String = accessToken()
+        override fun refreshToken(serverId: String, origin: String): String = refreshToken()
+        override fun deviceSecret(serverId: String, origin: String): String = ""
+        override fun pairedIdentity(serverId: String, origin: String): Pair<String, String>? = pairedIdentity()
+        override fun pairedWsUrl(serverId: String, origin: String): String = pairedWsUrl()
+        override fun saveTokens(serverId: String, origin: String, access: String, refresh: String) = Unit
+        override fun savePairedIdentity(serverId: String, origin: String, pairingId: String, deviceSecret: String) = Unit
+        override fun savePairedWsUrl(serverId: String, origin: String, url: String) = Unit
+        override fun clearAuth(serverId: String) { authCleared = true }
+        override fun bindServer(serverId: String, baseUrl: String) = Unit
+        override fun clearServerBinding() = Unit
+        override fun clearServer(serverId: String) = Unit
     }
 
     @Test
