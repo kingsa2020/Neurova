@@ -4,7 +4,10 @@ import { resolve } from 'path'
 
 // node_modules 包名 → 分块名的显式归组（Vite 8 / rolldown 的 manualChunks 只收函数，
 // 不再接受 `{ name: [pkg...] }` 对象；这里按包名单点，并把原对象形态会随依赖
-// 一并带入的内部包（vue 的 @vue/* 运行时、echarts 的 zrender）显式列出，语义对齐）。
+// 一并带入的内部包（vue 的 @vue/* 运行时）显式列出，语义对齐）。
+// 图表运行时（echarts/vue-echarts/zrender）不在此手动归组（B12）：它只在
+// AsyncVChart 动态导入时加载，交回 rolldown 自动成懒加载 chunk，避免与
+// vendor-vue 互相吞并 @vue 运行时导致首屏仍被静态预加载。
 const VENDOR_VUE = new Set([
   'vue',
   'vue-router',
@@ -15,7 +18,6 @@ const VENDOR_VUE = new Set([
   '@vue/reactivity',
   '@vue/shared',
 ])
-const VENDOR_CHARTS = new Set(['echarts', 'vue-echarts', 'zrender'])
 
 function vendorChunkOf(id: string): string | undefined {
   const marker = id.lastIndexOf('node_modules/')
@@ -23,7 +25,6 @@ function vendorChunkOf(id: string): string | undefined {
   const rest = id.slice(marker + 'node_modules/'.length)
   const pkg = rest.startsWith('@') ? rest.split('/').slice(0, 2).join('/') : rest.split('/')[0]
   if (VENDOR_VUE.has(pkg)) return 'vendor-vue'
-  if (VENDOR_CHARTS.has(pkg)) return 'vendor-charts'
   if (pkg.startsWith('@vue-flow/')) return 'vendor-flow'
   return undefined
 }

@@ -2,34 +2,16 @@ import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import Antd from 'ant-design-vue'
 import 'ant-design-vue/dist/reset.css'
-import { use } from 'echarts/core'
-import { CanvasRenderer } from 'echarts/renderers'
-import { LineChart, BarChart, PieChart, HeatmapChart } from 'echarts/charts'
-import {
-  GridComponent,
-  TooltipComponent,
-  LegendComponent,
-} from 'echarts/components'
-import VChart from 'vue-echarts'
 import App from './App.vue'
+import AsyncVChart from './components/AsyncVChart'
 import { captureAppError } from '@/utils/errorReporter'
 import router from './router'
 import i18n from './i18n'
 import 'katex/dist/katex.min.css'
 import './styles/global.css'
 
-// echarts 按需注册（Dashboard 等页面的图表区使用；vendor-charts 已在 vite
-// manualChunks 中分组，按需 chunk 化不影响首屏）
-use([
-  CanvasRenderer,
-  LineChart,
-  BarChart,
-  PieChart,
-  HeatmapChart,
-  GridComponent,
-  TooltipComponent,
-  LegendComponent,
-])
+// VChart 走异步组件（B12）：ECharts 与 vue-echarts 只在渲染图表的页面按需
+// 加载，首屏入口不再携带 vendor-charts 体积。
 
 const app = createApp(App)
 const pinia = createPinia()
@@ -38,7 +20,7 @@ app.use(pinia)
 app.use(router)
 app.use(i18n)
 app.use(Antd)
-app.component('VChart', VChart)
+app.component('VChart', AsyncVChart)
 
 // Vue 组件渲染错误 → 错误日志上报链路（官网收报端点）
 app.config.errorHandler = (err: unknown, _instance, info) => {
