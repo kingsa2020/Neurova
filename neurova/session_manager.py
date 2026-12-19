@@ -14,6 +14,7 @@ import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 import os
+import struct
 from pathlib import Path
 from threading import Lock, RLock
 from typing import Any, Dict, List, Optional, Tuple
@@ -402,8 +403,45 @@ class SessionManager(SessionRepository):
         return (self._get_session_dir(agent_id, create=create) / "_timeline"
                 / f"{normalize_store_key(session_id)}.jsonl")
 
+    #: 尾部行偏移索引固定记录：<QQ> = (data offset, byte length)
+    _TIMELINE_INDEX_RECORD = struct.Struct("<QQ")
+
+    @staticmethod
+    def _timelineIndexPath(path: Path) -> Path:
+        return path.with_name(path.name + ".idx")
+
+    def _appendTimelineIndex(self, dataPath: Path, indexPath: Path,
+                             offset: int, length: int) -> None:
+        """在数据文件已追加后维护固定宽度偏移索引（同一文件锁内调用）。
+
+        若索引与当前数据尾部不一致（外部写入/旧文件），不追加错位记录——
+        移除索引让读路径回退流式扫描。
+        """
+        canAppend = offset == 0
+        if indexPath.exists():
+            try:
+                size = indexPath.stat().st_size
+                if size > 0 and size % self._TIMELINE_INDEX_RECORD.size == 0:
+                    with open(indexPath, "rb") as f:
+                        f.seek(size - self._TIMELINE_INDEX_RECORD.size)
+                        lastOff, lastLen = self._TIMELINE_INDEX_RECORD.unpack(
+                            f.read(self._TIMELINE_INDEX_RECORD.size))
+                    canAppend = lastOff + lastLen == offset
+                else:
+                    canAppend = False
+            except OSError:
+                canAppend = False
+        if not canAppend:
+            try:
+                indexPath.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return
+        with open(indexPath, "ab") as f:
+            f.write(self._TIMELINE_INDEX_RECORD.pack(offset, length))
+
     def append_timeline_event(self, agent_id: str, session_id: str, event: Dict[str, Any]) -> bool:
-        """追加一条事件到会话时间线（append-only，逐行 JSON）。
+        """追加一条事件到会话时间线（append-only，逐行 JSON + 偏移索引）。
 
         fail-open：写失败只记日志返回 False，绝不影响对话主链路
         （未知 agent 的 UnknownAgentError 也在此被吞成 False——时间线是增强面）。
@@ -413,12 +451,65 @@ class SessionManager(SessionRepository):
             file_lock = self._get_file_lock(path)
             with file_lock:
                 path.parent.mkdir(parents=True, exist_ok=True)
-                with open(path, "a", encoding="utf-8") as f:
-                    f.write(json.dumps(_json_safe(event), ensure_ascii=False, default=str) + "\n")
+                line = (json.dumps(_json_safe(event), ensure_ascii=False, default=str)
+                        + "\n").encode("utf-8")
+                with open(path, "ab") as f:
+                    offset = f.tell()
+                    f.write(line)
+                try:
+                    self._appendTimelineIndex(
+                        path, self._timelineIndexPath(path), offset, len(line))
+                except OSError:
+                    logger.debug("时间线索引写入失败（忽略，读路径将回退扫描）: %s", path,
+                                 exc_info=True)
             return True
         except Exception as e:  # noqa: BLE001 - 时间线是增强面，不阻断主链路
             logger.warning("时间线追加失败(忽略): agent=%s sid=%s: %s", agent_id, session_id, e)
             return False
+
+    def _readTimelineIndexed(self, path: Path, indexPath: Path,
+                             offsetVal: int, pageSize: int) -> Optional[Dict[str, Any]]:
+        """索引有效时只读分页窗口并解析对应行；索引缺失/陈旧返回 None 交回退。"""
+        recordSize = self._TIMELINE_INDEX_RECORD.size
+        try:
+            dataSize = path.stat().st_size
+            idxSize = indexPath.stat().st_size
+        except OSError:
+            return None
+        if idxSize <= 0 or idxSize % recordSize != 0:
+            return None
+        total = idxSize // recordSize
+        try:
+            with open(indexPath, "rb") as idxFile:
+                idxFile.seek(idxSize - recordSize)
+                lastOff, lastLen = self._TIMELINE_INDEX_RECORD.unpack(idxFile.read(recordSize))
+                if lastOff + lastLen != dataSize:
+                    return None
+                start = max(offsetVal, 0)
+                if pageSize > 0:
+                    start = max(start, total - pageSize)
+                if start >= total:
+                    return {"events": [], "total": total}
+                count = total - start
+                idxFile.seek(start * recordSize)
+                raw = idxFile.read(count * recordSize)
+            if len(raw) != count * recordSize:
+                return None
+            events: List[Dict[str, Any]] = []
+            with open(path, "rb") as dataFile:
+                for index in range(count):
+                    off, length = self._TIMELINE_INDEX_RECORD.unpack_from(raw, index * recordSize)
+                    dataFile.seek(off)
+                    chunk = dataFile.read(length)
+                    if len(chunk) != length:
+                        return None
+                    parsed = json.loads(chunk.decode("utf-8", errors="replace"))
+                    if not isinstance(parsed, dict):
+                        return None
+                    events.append(parsed)
+            return {"events": events, "total": total}
+        except Exception:  # noqa: BLE001 - 索引损坏/陈旧一律回退全量扫描
+            return None
 
     def readTimelinePage(
         self, agent_id: str, session_id: str, limit: int = 0, offset: int = 0
@@ -437,6 +528,11 @@ class SessionManager(SessionRepository):
         total = 0
         file_lock = self._get_file_lock(path)
         with file_lock:
+            indexPath = self._timelineIndexPath(path)
+            if indexPath.exists():
+                indexed = self._readTimelineIndexed(path, indexPath, offsetVal, pageSize)
+                if indexed is not None:
+                    return indexed
             try:
                 with path.open("r", encoding="utf-8", errors="replace") as handle:
                     for rawLine in handle:
@@ -470,11 +566,12 @@ class SessionManager(SessionRepository):
         return page["events"]
 
     def _delete_timeline(self, agent_id: str, session_id: str) -> None:
-        """删除会话时间线文件（best-effort，不留孤儿）。"""
+        """删除会话时间线文件及其偏移索引（best-effort，不留孤儿）。"""
         try:
             path = self._get_timeline_file(agent_id, session_id)
             if path.exists():
                 path.unlink()
+            self._timelineIndexPath(path).unlink(missing_ok=True)
         except OSError:
             logger.debug("时间线清理失败(忽略): agent=%s sid=%s", agent_id, session_id, exc_info=True)
 
