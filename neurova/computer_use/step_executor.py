@@ -552,6 +552,20 @@ async def runFastPlan(
     # A4：批末只申请一次新鲜帧（成功或停步；不按步申请、不覆盖已有待取图）
     envelope.update(await _offerFreshFrame(decision, tenantId, sessionKey))
     envelope["next_hint"] = _nextHint(stopReason, needsObservation)
+    # B2：轮级轻量护栏状态（阈值/快判定器只补 next_hint，不覆盖 action_result）
+    try:
+        from neurova.computer_use import task_state
+
+        envelope = await task_state.attachTaskState(
+            executor=executor,
+            result=envelope,
+            plan=plan,
+            tenantId=tenantId,
+            sessionKey=sessionKey,
+            ledgerSessionKey=ledgerSessionKey,
+        )
+    except Exception:  # noqa: BLE001 - 状态护栏失败不阻断执行结果
+        pass
 
     # 自动断路器：按 (tenant, model) 滚动统计 fast 失败/未核实率（A1 单源）
     try:

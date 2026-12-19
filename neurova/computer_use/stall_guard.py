@@ -61,6 +61,8 @@ class StallGuard:
         self._lastFrameBytes: Optional[bytes] = None
         self.streak: int = 0
         self._actionsSinceLastFrame: int = 0
+        #: 最近一次发出的 stall 信号（供 B2 状态面只读消费；reset 清空）。
+        self.lastSignal: Optional[Dict[str, Any]] = None
 
     def markAction(self) -> None:
         """前台注入动作完成时打点（声明"两帧之间发生过操作"）。"""
@@ -94,15 +96,27 @@ class StallGuard:
                 "[stall_guard] 连续 %d 次操作后画面无变化，注入换策略提醒",
                 self._window,
             )
-            return {
+            signal = {
                 "stall": True,
                 "stall_count": self._window,
                 "hint": STALL_HINT,
             }
+            self.lastSignal = signal
+            return signal
         return None
+
+    def snapshot(self) -> Dict[str, Any]:
+        """只读状态快照（B2 state 消费）：不触发观测、不改计数。"""
+        return {
+            "enabled": bool(self.enabled),
+            "streak": int(self.streak),
+            "signal": bool(self.lastSignal),
+            "last": dict(self.lastSignal) if self.lastSignal else None,
+        }
 
     def reset(self) -> None:
         """清账（新任务/新会话起点）。"""
         self._lastFrameBytes = None
         self.streak = 0
         self._actionsSinceLastFrame = 0
+        self.lastSignal = None

@@ -420,6 +420,118 @@ def resetTurnPerceptionImage() -> None:
     _perception_image_var.set(TurnVisionBudget())
 
 
+# ── 轮级电脑任务状态（B2 长程任务轻量护栏）──────────────────────
+# 与 PerceptionImageSlot 同纪律：轮首换新对象引用、轮内共享引用就地累加
+# （父轮次绑定后，子任务同一 context 副本看到同一对象）；无持久化、不跨轮残留。
+# 构造绑定 SessionScope（A4 类型，tenant+session 必填），查询/日志带同一 scope。
+_computer_state_var: ContextVar = ContextVar("neurova_turn_computer_state", default=None)
+
+
+class TurnComputerState:
+    """一轮内的电脑操控进度状态（仅当轮有 computer 动作时使用，不落盘）。"""
+
+    def __init__(self, scope: Any) -> None:
+        from neurova.computer_use.scoped_state import SessionScope
+
+        if not isinstance(scope, SessionScope):
+            raise TypeError("TurnComputerState 需要 SessionScope(tenantId, sessionKey)")
+        self.scope: SessionScope = scope
+        self.fastCalls: int = 0
+        self.fastSteps: int = 0
+        self.lastEffect: str = ""
+        self.consecutiveLookOnly: int = 0
+        self.noticesEmitted: int = 0
+        self.deciderCalls: int = 0
+        self._pendingNotice: str = ""
+
+    def recordFastCall(self, *, steps: int, effect: str, lookOnly: bool = False) -> None:
+        self.fastCalls += 1
+        try:
+            stepCount = max(0, int(steps or 0))
+        except (TypeError, ValueError):
+            stepCount = 0
+        self.fastSteps += stepCount
+        if effect:
+            self.lastEffect = str(effect)
+        if lookOnly:
+            self.recordLookOnly()
+        else:
+            self.consecutiveLookOnly = 0
+
+    def recordLookOnly(self) -> None:
+        """记一次只看不做（只读观察工具或仅 wait 的快批）；达阈值留确定性提示。"""
+        self.consecutiveLookOnly += 1
+        from neurova.computer_use.fast_batch import (
+            LOOK_ONLY_NOTICE,
+            LOOK_ONLY_NOTICE_THRESHOLD,
+        )
+
+        if self.consecutiveLookOnly >= LOOK_ONLY_NOTICE_THRESHOLD:
+            self._pendingNotice = LOOK_ONLY_NOTICE
+
+    def recordAction(self) -> None:
+        self.consecutiveLookOnly = 0
+
+    def consumePendingNotice(self) -> str:
+        """取走待发提示（一次性）；发出时累计 noticesEmitted。"""
+        notice = self._pendingNotice
+        self._pendingNotice = ""
+        if notice:
+            self.noticesEmitted += 1
+        return notice
+
+    def takeDeciderBudget(self, maxCalls: Optional[int] = None) -> bool:
+        """快判定器本轮调用预算（单源上限在 fast_batch）；超限返回 False。"""
+        from neurova.computer_use.fast_batch import FAST_DECIDER_MAX_CALLS_PER_TURN
+
+        limit = (
+            FAST_DECIDER_MAX_CALLS_PER_TURN if maxCalls is None else max(0, int(maxCalls))
+        )
+        if self.deciderCalls >= limit:
+            return False
+        self.deciderCalls += 1
+        return True
+
+    def snapshot(self) -> Dict[str, Any]:
+        return {
+            "scope": {
+                "tenant_id": self.scope.tenantId,
+                "session_key": self.scope.sessionKey,
+            },
+            "fast_calls": self.fastCalls,
+            "fast_steps": self.fastSteps,
+            "last_effect": self.lastEffect,
+            "consecutive_look_only": self.consecutiveLookOnly,
+            "notices_emitted": self.noticesEmitted,
+            "decider_calls": self.deciderCalls,
+        }
+
+
+def resetTurnComputerState() -> None:
+    """轮首换新（与 resetTurnPerceptionImage 同纪律；旧对象不再被本轮引用）。"""
+    _computer_state_var.set(None)
+
+
+def getTurnComputerState() -> Optional[TurnComputerState]:
+    """当前任务上下文绑定的轮级电脑状态（未建返回 None，不新建）。"""
+    state = _computer_state_var.get()
+    return state if isinstance(state, TurnComputerState) else None
+
+
+def currentTurnComputerState(scope: Any) -> TurnComputerState:
+    """取/建本轮状态：scope 必须与已绑定一致；否则新建并绑定（不跨会话复用）。"""
+    from neurova.computer_use.scoped_state import SessionScope
+
+    if not isinstance(scope, SessionScope):
+        raise TypeError("TurnComputerState 需要 SessionScope(tenantId, sessionKey)")
+    state = _computer_state_var.get()
+    if isinstance(state, TurnComputerState) and state.scope == scope:
+        return state
+    state = TurnComputerState(scope)
+    _computer_state_var.set(state)
+    return state
+
+
 def _begin_skill_funnel_turn() -> List[Dict[str, Any]]:
     """轮首开局：换绑本轮漏斗账本对象，并把它作为"当前轮账本"。
 
@@ -605,6 +717,7 @@ def reset_turn_tool_messages() -> None:
     _begin_skill_funnel_turn()
     reset_turn_tool_elapsed()
     resetTurnPerceptionImage()
+    resetTurnComputerState()
     # 取消令牌同款**换新对象**：复位已置位的令牌会让本轮首个进程注册的杀灭
     # 回调被上一轮的取消理由立即兑现——新任务被上一轮的取消杀掉。
     from neurova.core.cancel_token import resetTurnCancelToken
@@ -816,6 +929,7 @@ def clear_turn_state() -> None:
     _goal_continuations_var.set(0)
     reset_turn_tool_elapsed()
     resetTurnPerceptionImage()
+    resetTurnComputerState()
     _begin_skill_funnel_turn()
     with _turn_count_lock:
         _session_turn_counts.clear()
@@ -862,6 +976,10 @@ __all__ = [
     "turnVisionPendingSource",
     "canClaimTurnVision",
     "resetTurnPerceptionImage",
+    "TurnComputerState",
+    "resetTurnComputerState",
+    "getTurnComputerState",
+    "currentTurnComputerState",
     "MAX_PERCEPTION_IMAGES_PER_TURN",
     "set_turn_injected_reflections",
     "get_turn_injected_reflections",

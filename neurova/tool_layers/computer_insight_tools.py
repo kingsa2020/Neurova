@@ -153,6 +153,13 @@ class ComputerInsightToolsMixin:
             )
         except Exception as exc:  # noqa: BLE001 - 模式读数失败不拖垮状态面，如实点名
             modeBlock = {"mode": "unknown", "reason": f"mode_resolver_error: {exc}"}
+        # B2：轮级电脑任务状态只读块（与 computer_fast.result.state 同一 TurnComputerState）
+        try:
+            from neurova.computer_use import task_state as _task_state
+
+            stateBlock = _task_state.stateSummary(tenant, session)
+        except Exception as exc:  # noqa: BLE001 - 状态读数失败不拖垮状态面
+            stateBlock = {"enabled": False, "error": f"task_state_error: {exc}"}
         return {
             "success": True,
             "tenant_id": tenant,
@@ -166,6 +173,7 @@ class ComputerInsightToolsMixin:
                 tenant, session, limit=5
             ),
             "computer_use_mode": modeBlock,
+            "computer_state": stateBlock,
         }
 
     async def _execute_computer_action_status(self, params: Dict) -> Dict:

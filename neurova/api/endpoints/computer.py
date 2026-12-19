@@ -596,6 +596,12 @@ async def command(
                 detail={"code": "desktop_paused",
                         "message": "用户已暂停 Agent 桌面操作；恢复后再试"},
             )
+        try:
+            from neurova.computer_use import task_state as _task_state
+
+            _task_state.bindTurnComputerState()
+        except Exception:  # noqa: BLE001 - 状态绑定失败不阻断命令
+            pass
         executor = _commandExecutor(current_user, sessionId)
         result = await fast_commands.executeLocalCommand(
             executor, text, tenantId=tenant, sessionKey=sessionId, source="rest",

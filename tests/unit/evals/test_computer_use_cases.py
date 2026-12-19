@@ -216,3 +216,31 @@ class TestComputerFastContractCase:
             self._fastDescription()
         )
         assert passed, f"computer_fast 描述缺单锚点契约标记：{details!r}"
+
+
+class TestComputerFastStateNoticesCase:
+    """B2：长程轻量护栏 next_hint 确定性文案（只看不做 / 重复失败勿重放）。"""
+
+    def _noticesText(self) -> str:
+        from neurova.computer_use import fast_batch as fb
+
+        return f"{fb.LOOK_ONLY_NOTICE}\n{fb.REPEATED_FAILURE_NOTICE}"
+
+    def test_caseRegisteredWithReviewSource(self):
+        case = _caseById("computer-fast-state-notices-v1")
+        assert case.subject_id == "computer_fast_state_notices"
+        assert case.source["kind"] == "review"
+
+    def test_bitesOldHintThenGreenOnNew(self):
+        case = _caseById("computer-fast-state-notices-v1")
+        assertCaseRedGreen(
+            case,
+            oldAnswerFn=lambda p: "已停止剩余步骤；先重新观察再决定下一步",
+            newAnswerFn=lambda p: self._noticesText(),
+        )
+
+    def test_realNoticesCarryMarkers(self):
+        passed, _, details = markersPresent(
+            ("仅观察", "重复失败", "不要重放", "computer_verify")
+        )(self._noticesText())
+        assert passed, f"B2 护栏文案缺标记：{details!r}"

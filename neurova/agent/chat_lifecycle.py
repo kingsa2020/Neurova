@@ -148,6 +148,13 @@ class ChatLifecycleMixin:
             user_input=ctx.user_input,
             session_id=ctx.session_id,
         )
+        # B2：轮首在父上下文预绑定 TurnComputerState（子任务工具执行共享同一对象）
+        try:
+            from neurova.computer_use import task_state as _task_state
+
+            _task_state.bindTurnComputerState()
+        except Exception:  # noqa: BLE001 - 状态绑定失败不阻断对话
+            pass
         # G2 目标写入面 ①：会话声明的目标（`metadata["goal"]`，与 thinking_effort
         # 同一注入面）。归一由 turn_context 单点负责；未声明即清槽——否则上一轮的
         # 目标会跨请求残留，把普通对话也拖进验收链。

@@ -2089,6 +2089,14 @@ class ComputerToolsMixin:
 
         if tool_name not in COMPUTER_USE_TOOLS:
             return
+        # B2：轮级只看不做连击（只读观察 +1 / 动作清零；补拍事件不重复计）
+        try:
+            if not (isinstance(result, dict) and result.get("refreshed")):
+                from neurova.computer_use import task_state
+
+                task_state.noteComputerTool(tool_name)
+        except Exception:  # noqa: BLE001 - 状态记账失败忽略
+            logger.debug("轮级电脑状态记账失败（忽略）", exc_info=True)
         session_id = getattr(self._agent, "current_session_id", None)
         if not session_id:
             return

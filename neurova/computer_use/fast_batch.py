@@ -42,6 +42,14 @@ __all__ = [
     "MAX_FOLLOWUPS_CAP",
     "MAX_TOTAL_ACTIONS",
     "MAX_BATCH_TEXT_CHARS",
+    "MAX_FAST_CALLS_PER_TURN",
+    "MAX_FAST_STEPS_PER_TURN",
+    "LOOK_ONLY_NOTICE_THRESHOLD",
+    "REPEATED_FAILURE_NOTICE_THRESHOLD",
+    "FAST_DECIDER_TIMEOUT_S",
+    "FAST_DECIDER_MAX_CALLS_PER_TURN",
+    "LOOK_ONLY_NOTICE",
+    "REPEATED_FAILURE_NOTICE",
     "FastPlanError",
     "FastStep",
     "FastPlan",
@@ -49,6 +57,22 @@ __all__ = [
     "inFastBatch",
     "fastBatchScope",
 ]
+
+#: B2 长程任务轻量护栏阈值（单源；不新增配置系统，回滚走 NEUROVA_CU_TASK_STATE=off）
+MAX_FAST_CALLS_PER_TURN = 8
+MAX_FAST_STEPS_PER_TURN = 32
+LOOK_ONLY_NOTICE_THRESHOLD = 3
+REPEATED_FAILURE_NOTICE_THRESHOLD = 2
+FAST_DECIDER_TIMEOUT_S = 2.0
+FAST_DECIDER_MAX_CALLS_PER_TURN = 2
+LOOK_ONLY_NOTICE = (
+    "连续多次仅观察未执行动作：请基于当前观察执行具体动作或完成核验，"
+    "避免继续空转；需要更多事实时先说明目标再观察"
+)
+REPEATED_FAILURE_NOTICE = (
+    "同一动作已重复失败：不要重放，先重新观察并换策略或换工具；"
+    "完成前用 computer_verify 清账"
+)
 
 #: 快批执行期标记（ContextVar）：嵌套步骤执行体在批内不各自补拍刷新，
 #: 由外层 computer_fast 批末统一刷新一次（避免逐步 0.5s 叠加与重复截图）。

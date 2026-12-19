@@ -165,6 +165,35 @@ refused 结果由 `REFUSAL_RETRY_ADVICE`（`action_result.py`，单一事实源�
 - 测试：`tests/unit/computer_use/test_fast_commands.py`、
   `tests/unit/api/test_computer_command_api.py`。
 
+## 长程任务轻量护栏（B2）
+
+- `core/turn_context.py` `TurnComputerState`：构造强制 `SessionScope(tenantId, sessionKey)`；
+  轮首在父上下文预绑定（`task_state.bindTurnComputerState`，经 `ChatLifecycle._init_agent_state`
+  与 REST `/command`；与耗时累加器同纪律——子任务工具执行共享同一对象引用），轮首换新、
+  跨会话隔离、无持久化。字段：`fastCalls`、`fastSteps`、`lastEffect`、
+  `consecutiveLookOnly`、`noticesEmitted`、`deciderCalls`。
+- `computer_fast` 结果顶层紧凑 `state`：
+  `{remaining_fast_calls, remaining_steps, unverified_actions, stall, last_effect, repeated_failure}`；
+  阈值常量/文案单源在 `fast_batch.py`：`MAX_FAST_CALLS_PER_TURN=8`、
+  `MAX_FAST_STEPS_PER_TURN=32`、`LOOK_ONLY_NOTICE_THRESHOLD=3`、
+  `REPEATED_FAILURE_NOTICE_THRESHOLD=2`、`FAST_DECIDER_TIMEOUT_S=2.0`、
+  `FAST_DECIDER_MAX_CALLS_PER_TURN=2`、`LOOK_ONLY_NOTICE`、`REPEATED_FAILURE_NOTICE`。
+  - `unverified_actions` 读既有 `verification_ledger`；`stall` 读既有 `stall_guard` 只读快照
+    （新增 `StallGuard.lastSignal/snapshot`，不触发观测/不二次截图）；`repeated_failure`
+    读既有 retry 门抑制登记或最近 `tool_call_journal` 失败终态（并计入本次失败），
+    达阈值在 `next_hint` 追加确定性文案；只读观察工具经 `task_state.noteComputerTool`
+    累加只看不做连击（快批内步骤不重复计，只读元信息工具如 `computer_status` 不计）。
+- `computer_use/fast_decider.py`（D8）：有界问题 `step_done`/`needs_replan`/`risk`，答案词表封闭；
+  自动复用既有 `llm_router.select_model_for_request` + `MultiModelLLMClient.chat`（无可用模型/
+  失败/超时 fail-soft 到确定性 `ruleDecide`），预算/超时按轮封顶；仅在阈值触发时调用，
+  只补 `next_hint`，**不覆盖 `action_result` 封闭契约**；无新增第三方依赖/本地权重。
+- `computer_status` 增只读 `computer_state` 块（同一 `TurnComputerState` 计数；
+  `NEUROVA_CU_TASK_STATE=off` 返回 `{"enabled": false, "active": false}`）。
+- 回滚：`NEUROVA_CU_TASK_STATE=off`（不附 `state`/不产生阈值文案/不建状态）。
+- 模型可见文案 `EvalCase`：`computer-fast-state-notices-v1`（`benchmark/computer_use_cases.py`）。
+- 测试：`tests/unit/computer_use/test_turn_computer_state.py`、
+  `tests/unit/evals/test_computer_use_cases.py::TestComputerFastStateNoticesCase`。
+
 ## 已证明矩阵（delivered = 测试断言过状态变化）
 
 | 后端 | 动作 | 路线 | 证据 | 证明 |
@@ -192,3 +221,4 @@ refused 结果由 `REFUSAL_RETRY_ADVICE`（`action_result.py`，单一事实源�
 | desktop: 录制（P2） | computer_record_workflow（start/status/stop/cancel） | not_applicable | 真机：start→click+type 录 2 步（screenshot 只读未录）→stop 落 neurflow 草稿（start/agent/end，任务书含步骤与“重新观察”），读回后清理；open 录制无提供方时如实 backend_error | 2026-12-02 live-verify（ToolExecutor + neurflow storage） |
 | desktop: 快模效果核验（A5） | computer_fast 单锚点 click + 前后帧差分 + ledger | global_input | 单测：有变化→partial+`screenshot_diff`、无变化→`suspected_noop` 无 evidence 且 ledger 可按 `action_id` 清账、缺帧/坏帧→`unverifiable`、confirmed 仅 `screenshot_diff` 抛 `ActionResultError`、语义探针组合 confirmed；真机 Notepad live-verify：点「编辑」菜单→`partial`/`["screenshot_diff"]`/`completion=partial`；点空白 (700,600)→`suspected_noop` 无 evidence/`retry=reobserve`/`next_hint` 含「未见变化，勿重放」；`computer_status.unverified_actions=1`→`computer_verify(resolves)` 清账→0 | tests/unit/computer_use/test_effect_check.py / test_action_result.py；2026-12-19 live-verify（真 ToolExecutor + Notepad，tenant=default session=a5-live-session） |
 | desktop: 本地零模型命令（B1） | 输入边界 `scroll down` → FastPlan 共享链（零模型） | global_input | 单测：中英白名单/负例/注入/输出过 `validateFastPlan`、schema 无 `command`、聊天边界命中不调模型与未命中原路径、REST 鉴权/租约 409/暂停 409/租户隔离/授权 digest/审计；真机 live-verify：真 `ChatPreflightMixin._check_local_computer_command` 「scroll down」→ `model_facts.resolveActiveModel` 调用 0 次、`command_dispatched=true`、anchor `action_result`（route=global_input/effect=suspected_noop/retry=reobserve）、`EventType.COMPUTER_ACTION` 面板事件 computer_scroll + computer_fast、审计表 `tool_name=computer_fast session_id=b1-live-session`；普通任务 miss 不拦截（reply None/audit 不变） | tests/unit/computer_use/test_fast_commands.py / tests/unit/api/test_computer_command_api.py；2026-12-19 live-verify（Notepad 长文档，session=b1-live-session） |
+| desktop: 轮级轻量护栏（B2） | computer_fast result.state + TurnComputerState + fast_decider | global_input | 单测：SessionScope 必填/轮首换新/跨会话隔离/子任务共享/阈值文案/ledger-retry-stall 同源/快判定器超时与无模型 fail-soft/预算封顶/不覆盖 action_result；真会话 live-verify：预绑定 scope(default,b2-live-session)，连续 2 次 wait 快批 `remaining_fast_calls` 8→7→6、`remaining_steps` 32→31→30，`computer_status.computer_state` active=true/fast_calls=2；两次失败（不同参）`repeated_failure` 1→2 且 `next_hint` 带「同一动作已重复失败…不要重放」+ 判定器建议；同参第 3 次被既有 retry 门 `TOOL_RETRY_SUPPRESSED` 拦下；新轮 `reset_turn_tool_messages` 后 active=false/fast_calls=0；快判定器可用态 source=model、不可用 source=fallback（RuntimeError 回落规则） | tests/unit/computer_use/test_turn_computer_state.py；2026-12-20 live-verify（真 ToolExecutor + 真 wait/click_element 拒绝链，session=b2-live-session） |

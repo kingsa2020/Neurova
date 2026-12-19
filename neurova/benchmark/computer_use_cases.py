@@ -34,6 +34,7 @@ SUBJECT_COMPUTER_RULES_SECTION = "computer_rules_section"
 SUBJECT_COMPUTER_SHELL_DESCRIPTION = "computer_shell_description"
 SUBJECT_COMPUTER_DOM_SNAPSHOT_DESCRIPTION = "computer_dom_snapshot_description"
 SUBJECT_COMPUTER_FAST_DESCRIPTION = "computer_fast_description"
+SUBJECT_COMPUTER_FAST_NOTICES = "computer_fast_state_notices"
 
 #: computer_type 描述须含的引导标记（长文本 → computer_paste）。
 _TYPE_GUIDANCE_MARKERS = ("长文本", "computer_paste")
@@ -68,6 +69,9 @@ _DONE_VERIFY_LEDGER_MARKERS = ("unverified_actions", "computer_verify")
 
 #: A2：快模单锚点批契约标记（anchor/followups/frame_id）。
 _FAST_ANCHOR_MARKERS = ("anchor", "followups", "frame_id")
+
+#: B2：长程轻量护栏确定性文案标记（只看不做 / 重复失败勿重放）。
+_FAST_STATE_NOTICE_MARKERS = ("仅观察", "重复失败", "不要重放", "computer_verify")
 
 _registered = False
 
@@ -183,6 +187,18 @@ def computerUseCases() -> List[EvalCase]:
             source={
                 "kind": "review",
                 "ref": "2026-12-19 computer_use 快慢双模升级计划 A2（computer_fast 单锚点批契约）",
+            },
+        ),
+        EvalCase(
+            case_id="computer-fast-state-notices-v1",
+            suite_id=CASE_SUITE_ID,
+            prompt="连续多次只看不做或同一动作重复失败时，computer_fast 结果会给出什么提示？"
+                   "完成前如何清账？",
+            check=markersPresent(_FAST_STATE_NOTICE_MARKERS),
+            subject_id=SUBJECT_COMPUTER_FAST_NOTICES,
+            source={
+                "kind": "review",
+                "ref": "2026-12-19 computer_use 快慢双模升级计划 B2（轮级轻量护栏确定性文案）",
             },
         ),
     ]
