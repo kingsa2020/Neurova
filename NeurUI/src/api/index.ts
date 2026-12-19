@@ -7,7 +7,6 @@ import {
   readAccessToken,
 } from '@/utils/authSession'
 import { LOGIN_PATH, loginHref } from '@/utils/authRedirect'
-import bus from '@/bus'
 import logger from '@/utils/logger'
 import config from '@/config'
 
@@ -178,8 +177,6 @@ request.interceptors.response.use(
         ? `Rate limit exceeded. Retry after ${retryAfter}s.`
         : 'Rate limit exceeded. Please slow down.'
       logger.warn(`[API] 429 Rate Limited [${requestId}]: ${msg}`)
-      // 通过统一事件总线通知（替代 window.dispatchEvent）
-      bus.emit('api:rate-limited', { requestId, retryAfter, message: msg })
     }
 
     // Caller-declared expected failures (e.g. "404 = no snapshot yet") log at

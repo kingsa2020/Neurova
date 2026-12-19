@@ -6,7 +6,6 @@
  * 特性：
  * - 统一配置（duration: 3s, top: 60px, maxCount: 3）
  * - 去重功能（相同内容 1 秒内只显示一次）
- * - 与事件总线集成（success/error/warning/info 触发 notification:show 事件）
  *
  * 用法：
  *   import { uiMessage } from '@/utils/message'
@@ -14,7 +13,6 @@
  *   uiMessage.error('出错了')
  */
 import { message } from 'ant-design-vue'
-import bus from '@/bus'
 
 // ────── 统一配置 ──────
 
@@ -59,7 +57,6 @@ export const uiMessage = {
   success(content: string, duration?: number): boolean {
     if (!dedupe(content)) return false
     message.success(content, duration)
-    bus.emit('notification:show', { type: 'success', message: content })
     return true
   },
 
@@ -70,7 +67,6 @@ export const uiMessage = {
   error(content: string, duration?: number): boolean {
     if (!dedupe(content)) return false
     message.error(content, duration)
-    bus.emit('notification:show', { type: 'error', message: content })
     return true
   },
 
@@ -81,7 +77,6 @@ export const uiMessage = {
   warning(content: string, duration?: number): boolean {
     if (!dedupe(content)) return false
     message.warning(content, duration)
-    bus.emit('notification:show', { type: 'warning', message: content })
     return true
   },
 
@@ -92,18 +87,16 @@ export const uiMessage = {
   info(content: string, duration?: number): boolean {
     if (!dedupe(content)) return false
     message.info(content, duration)
-    bus.emit('notification:show', { type: 'info', message: content })
     return true
   },
 
   /**
-   * 加载提示（不触发 notification:show 事件）
+   * 加载提示
    * @returns true=已显示, false=被去重
    */
   loading(content: string, duration?: number): boolean {
     if (!dedupe(content)) return false
     message.loading(content, duration)
-    // loading 不触发 notification:show 事件
     return true
   },
 }

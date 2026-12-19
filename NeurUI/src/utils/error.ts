@@ -5,7 +5,7 @@
  *
  * 特性：
  * - AppError 统一错误类型（message/code/severity/context）
- * - handleError 将任意异常归一为 AppError，并联动 logger + bus
+ * - handleError 将任意异常归一为 AppError，并联动 logger
  * - withErrorBoundary 包装函数，自动捕获异常并处理
  *
  * 用法：
@@ -14,7 +14,6 @@
  *   handleError(err)
  *   const safe = withErrorBoundary(riskyFn, 'Module.action')
  */
-import bus from '@/bus'
 import logger from './logger'
 
 export type ErrorSeverity = 'low' | 'medium' | 'high'
@@ -59,7 +58,7 @@ export function extractApiDetail(error: unknown): string {
  * - Error 实例：包装为 UNEXPECTED
  * - 其他类型：String() 转换后包装
  *
- * 同时联动 logger.error 记录日志，并触发 bus notification:show 事件。
+ * 同时联动 logger.error 记录日志。
  *
  * @param error 任意异常
  * @param context 可选的调用上下文标识（如 "UserService.login"）
@@ -80,7 +79,6 @@ export function handleError(error: unknown, context?: string): AppError {
     context,
     stack: appError.stack,
   })
-  bus.emit('notification:show', { type: 'error', message: appError.message })
   return appError
 }
 

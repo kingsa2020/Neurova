@@ -24,24 +24,6 @@ vi.mock('@/api/modules/console', () => ({
   getConsoleSessionTimeline: vi.fn(),
 }))
 
-vi.mock('@/bus', () => {
-  const handlers: Record<string, Array<(payload: unknown) => void>> = {}
-  return {
-    default: {
-      on: vi.fn((type: string, handler: (p: unknown) => void) => {
-        ;(handlers[type] ||= []).push(handler)
-      }),
-      off: vi.fn(),
-      emit: vi.fn((type: string, payload: unknown) => {
-        ;(handlers[type] || []).forEach((h) => h(payload))
-      }),
-      clear: vi.fn(() => {
-        for (const k of Object.keys(handlers)) delete handlers[k]
-      }),
-    },
-  }
-})
-
 import api from '@/api'
 import { getConsoleSessionTimeline } from '@/api/modules/console'
 import { useChat } from '@/composables/useChat'

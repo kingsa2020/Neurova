@@ -5,7 +5,6 @@
  * 1. uiMessage.success/error/warning/info/loading 方法存在
  * 2. 统一配置（duration、top、maxCount）
  * 3. 去重功能（相同内容 1 秒内只显示一次，返回 false 表示被去重）
- * 4. 与 bus 集成（调用 success 时触发 bus.emit('notification:show', ...))
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
@@ -25,7 +24,6 @@ vi.mock('ant-design-vue', () => ({
 
 // 在导入 uiMessage 之前先 mock，确保模块加载时调用 config 能被捕获
 import { uiMessage, clearDedupeCache } from '../message'
-import bus from '@/bus'
 
 describe('uiMessage - 方法存在性', () => {
   it('应暴露 success 方法', () => {
@@ -138,71 +136,6 @@ describe('uiMessage - 去重功能', () => {
     const result = uiMessage.loading('加载中')
     expect(result).toBe(false)
     expect(messageMock.loading).toHaveBeenCalledTimes(1)
-  })
-})
-
-describe('uiMessage - bus 集成', () => {
-  beforeEach(() => {
-    clearDedupeCache()
-    messageMock.success.mockClear()
-    messageMock.error.mockClear()
-    messageMock.warning.mockClear()
-    messageMock.info.mockClear()
-    messageMock.loading.mockClear()
-    vi.useFakeTimers()
-  })
-
-  afterEach(() => {
-    vi.useRealTimers()
-  })
-
-  it('调用 success 应触发 bus notification:show 事件 (type=success)', () => {
-    const handler = vi.fn()
-    bus.on('notification:show', handler)
-    uiMessage.success('操作成功')
-    expect(handler).toHaveBeenCalledWith({ type: 'success', message: '操作成功' })
-    bus.off('notification:show', handler)
-  })
-
-  it('调用 error 应触发 bus notification:show 事件 (type=error)', () => {
-    const handler = vi.fn()
-    bus.on('notification:show', handler)
-    uiMessage.error('出错了')
-    expect(handler).toHaveBeenCalledWith({ type: 'error', message: '出错了' })
-    bus.off('notification:show', handler)
-  })
-
-  it('调用 warning 应触发 bus notification:show 事件 (type=warning)', () => {
-    const handler = vi.fn()
-    bus.on('notification:show', handler)
-    uiMessage.warning('警告')
-    expect(handler).toHaveBeenCalledWith({ type: 'warning', message: '警告' })
-    bus.off('notification:show', handler)
-  })
-
-  it('调用 info 应触发 bus notification:show 事件 (type=info)', () => {
-    const handler = vi.fn()
-    bus.on('notification:show', handler)
-    uiMessage.info('提示')
-    expect(handler).toHaveBeenCalledWith({ type: 'info', message: '提示' })
-    bus.off('notification:show', handler)
-  })
-
-  it('调用 loading 不应触发 bus notification:show 事件', () => {
-    const handler = vi.fn()
-    bus.on('notification:show', handler)
-    uiMessage.loading('加载中')
-    expect(handler).not.toHaveBeenCalled()
-    bus.off('notification:show', handler)
-  })
-
-  it('被去重的消息不应触发 bus 事件', () => {
-    const handler = vi.fn()
-    bus.on('notification:show', handler)
-    uiMessage.success('操作成功')
-    uiMessage.success('操作成功') // 被去重
-    expect(handler).toHaveBeenCalledTimes(1)
-    bus.off('notification:show', handler)
   })
 })
 

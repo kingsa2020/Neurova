@@ -17,10 +17,6 @@ vi.mock('@/api/modules/console', async () => ({
   getConsoleSessionTimeline: vi.fn(),
 }))
 
-vi.mock('@/bus', () => ({
-  default: { on: vi.fn(), off: vi.fn(), emit: vi.fn(), clear: vi.fn() },
-}))
-
 import api from '@/api'
 import { getConsoleSessionTimeline } from '@/api/modules/console'
 import { useChat } from '@/composables/useChat'

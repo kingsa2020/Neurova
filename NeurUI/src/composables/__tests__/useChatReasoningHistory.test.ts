@@ -27,10 +27,6 @@ vi.mock('@/api/modules/console', async () => ({
   unarchiveConsoleSession: vi.fn(),
 }))
 
-vi.mock('@/bus', () => ({
-  default: { on: vi.fn(), off: vi.fn(), emit: vi.fn(), clear: vi.fn() },
-}))
-
 import api from '@/api'
 import { useChat } from '@/composables/useChat'
 import { useChatStore } from '@/stores/chat'

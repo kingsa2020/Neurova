@@ -21,7 +21,6 @@ import type { ChatMessage, Session } from '@/types/chat'
 import { buildStepsFromHistory } from '@/utils/chatSteps'
 import { replayTimelineInto } from '@/utils/timelineEvents'
 import { artifactFromEvent, artifactsFromToolResult, mergeMessageArtifacts, type ArtifactEventPayload } from '@/utils/artifacts'
-import bus from '@/bus'
 import i18n from '@/i18n'
 
 
@@ -35,12 +34,6 @@ import i18n from '@/i18n'
  * Scope (current): session management (load/create/switch/delete/rename).
  * Out of scope (future composables): SSE streaming (useChatStreaming),
  * ASR (useASR), TTS (useTTS), file upload (useFileUpload).
- *
- * Events emitted on the unified bus:
- *   - chat:session-created   { sessionId, agentId }
- *   - chat:session-deleted   { sessionId }
- *   - chat:session-renamed   { sessionId, title }
- *   - chat:session-switched  { sessionId }
  */
 
 /**
@@ -221,7 +214,6 @@ export function useChat(options: UseChatOptions = {}) {
       // createSession 静默消费 (不调 notifySwitchFailure), 因为创建已成功,
       // 历史加载失败不应掩盖创建结果.
       await switchSession(newId)
-      bus.emit('chat:session-created', { sessionId: newId, agentId })
       return newId
     } catch (err) {
       console.error('[Chat] Create session failed:', err)
@@ -355,7 +347,6 @@ export function useChat(options: UseChatOptions = {}) {
       await replaySessionTimeline(sessionId, { continueTail: true })
       // 切换真成功了才记：失败/过期响应走不到这一行，不会把"没打开成"记成上次会话
       writeLastSession(sessionId)
-      bus.emit('chat:session-switched', { sessionId })
       return { ok: true }
     } catch (err) {
       const status = (err as any)?.response?.status
@@ -448,7 +439,6 @@ export function useChat(options: UseChatOptions = {}) {
         // BUG FIX (delete-404-ghost): 幽灵循环自愈见 _switchToFirstAvailable.
         await _switchToFirstAvailable()
       }
-      bus.emit('chat:session-deleted', { sessionId })
       return { ok: true }
     } catch (err) {
       console.error('[Chat] Delete session failed:', err)
@@ -475,7 +465,6 @@ export function useChat(options: UseChatOptions = {}) {
         // 副作用调用: 存档后自动切换, 失败静默消费 (同 deleteSession).
         await _switchToFirstAvailable()
       }
-      bus.emit('chat:session-archived', { sessionId })
       return { ok: true }
     } catch (err) {
       console.error('[Chat] Archive session failed:', err)
@@ -521,7 +510,6 @@ export function useChat(options: UseChatOptions = {}) {
       if (restored) {
         store.addSession(restored)
       }
-      bus.emit('chat:session-restored', { sessionId })
       return { ok: true }
     } catch (err) {
       console.error('[Chat] Restore session failed:', err)
@@ -588,7 +576,6 @@ export function useChat(options: UseChatOptions = {}) {
     try {
       await renameConsoleSession(sessionId, trimmed)
       store.renameSessionTitle(sessionId, trimmed)
-      bus.emit('chat:session-renamed', { sessionId, title: trimmed })
       return true
     } catch (err) {
       console.error('[Chat] Rename failed:', err)

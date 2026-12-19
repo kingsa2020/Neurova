@@ -22,27 +22,8 @@ vi.mock('@/api/modules/console', async () => ({
   unarchiveConsoleSession: vi.fn(),
 }))
 
-vi.mock('@/bus', () => {
-  const handlers: Record<string, Array<(payload: unknown) => void>> = {}
-  return {
-    default: {
-      on: vi.fn((type: string, handler: (p: unknown) => void) => {
-        ;(handlers[type] ||= []).push(handler)
-      }),
-      off: vi.fn(),
-      emit: vi.fn((type: string, payload: unknown) => {
-        ;(handlers[type] || []).forEach((h) => h(payload))
-      }),
-      clear: vi.fn(() => {
-        for (const k of Object.keys(handlers)) delete handlers[k]
-      }),
-    },
-  }
-})
-
 import api from '@/api'
 import { deleteConsoleSession, archiveConsoleSession, unarchiveConsoleSession } from '@/api/modules/console'
-import bus from '@/bus'
 import { useChat } from '@/composables/useChat'
 import { useChatStore } from '@/stores/chat'
 
@@ -204,21 +185,6 @@ describe('useChat', () => {
       expect(store.sessions).toHaveLength(1)
       expect(store.sessions[0].id).toBe('new-1')
       expect(store.currentSessionId).toBe('new-1')
-    })
-
-    it('emits chat:session-created event on the bus', async () => {
-      vi.mocked(api.post).mockResolvedValueOnce({
-        data: { session_id: 'new-1' },
-      } as any)
-      vi.mocked(api.get).mockResolvedValueOnce({ data: [] } as any)
-
-      const { createSession } = useChat()
-      await createSession('agent-1')
-
-      expect(bus.emit).toHaveBeenCalledWith('chat:session-created', {
-        sessionId: 'new-1',
-        agentId: 'agent-1',
-      })
     })
 
     it('returns null and calls onError on API failure', async () => {
@@ -432,17 +398,6 @@ describe('useChat', () => {
       expect(arts![0]).toMatchObject({ name: 'a.md', kind: 'markdown', path: 'notes/a.md' })
     })
 
-    it('emits chat:session-switched event', async () => {
-      vi.mocked(api.get).mockResolvedValueOnce({ data: [] } as any)
-
-      const { switchSession } = useChat()
-      await switchSession('s1')
-
-      expect(bus.emit).toHaveBeenCalledWith('chat:session-switched', {
-        sessionId: 's1',
-      })
-    })
-
     // ── SwitchResult 契约 (架构深化: silent boolean → result 类型) ──────
     // switchSession 不再内部弹 toast, 错误策略由调用方 own:
     //   - loadSessions/createSession/deleteSession (副作用调用): 静默
@@ -640,15 +595,6 @@ describe('useChat', () => {
       expect(store.sessions[0].id).toBe('s2')
     })
 
-    it('emits chat:session-deleted event', async () => {
-      vi.mocked(deleteConsoleSession).mockResolvedValueOnce({} as any)
-      const { deleteSession } = useChat()
-      await deleteSession('s1')
-      expect(bus.emit).toHaveBeenCalledWith('chat:session-deleted', {
-        sessionId: 's1',
-      })
-    })
-
     it('when deleting the active session, switches to the first remaining', async () => {
       vi.mocked(deleteConsoleSession).mockResolvedValueOnce({} as any)
       // switchSession will trigger a history load
@@ -827,16 +773,6 @@ describe('useChat', () => {
       })
       expect(result).toBe(true)
       expect(store.sessions[0].title).toBe('New Title')
-    })
-
-    it('emits chat:session-renamed event', async () => {
-      vi.mocked(api.put).mockResolvedValueOnce({} as any)
-      const { renameSession } = useChat()
-      await renameSession('s1', 'New')
-      expect(bus.emit).toHaveBeenCalledWith('chat:session-renamed', {
-        sessionId: 's1',
-        title: 'New',
-      })
     })
 
     it('trims whitespace from the title', async () => {
@@ -1066,13 +1002,6 @@ describe('useChat', () => {
         expect(archiveConsoleSession).toHaveBeenCalledWith('s1')
         expect(store.sessions.map((s) => s.id)).toEqual(['s2'])
         expect(result.ok).toBe(true)
-      })
-
-      it('emits chat:session-archived event', async () => {
-        vi.mocked(archiveConsoleSession).mockResolvedValueOnce({} as any)
-        const { archiveSession } = useChat()
-        await archiveSession('s1')
-        expect(bus.emit).toHaveBeenCalledWith('chat:session-archived', { sessionId: 's1' })
       })
 
       it('keeps the session in the list and returns ok:false on failure', async () => {

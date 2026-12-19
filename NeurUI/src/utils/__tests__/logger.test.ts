@@ -6,12 +6,10 @@
  * 2. 日志级别过滤（level=info 时，debug 不输出）
  * 3. 日志收集（getLogs() 返回已记录的日志数组）
  * 4. 日志清空（clear() 清空日志）
- * 5. 与 bus 集成（error 级别触发 bus.emit('notification:show', ...))
- * 6. 保留最近 100 条日志
+ * 5. 保留最近 100 条日志
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import logger from '../logger'
-import bus from '@/bus'
 
 describe('logger - 方法存在性', () => {
   it('应暴露 debug 方法', () => {
@@ -180,53 +178,6 @@ describe('logger - clear 清空日志', () => {
     expect(logger.getLogs()).toHaveLength(2)
     logger.clear()
     expect(logger.getLogs()).toEqual([])
-  })
-})
-
-describe('logger - bus 集成', () => {
-  beforeEach(() => {
-    logger.clear()
-    logger.setLevel('debug')
-    vi.spyOn(console, 'error').mockImplementation(() => {})
-    vi.spyOn(console, 'info').mockImplementation(() => {})
-    vi.spyOn(console, 'warn').mockImplementation(() => {})
-    vi.spyOn(console, 'debug').mockImplementation(() => {})
-  })
-
-  afterEach(() => {
-    vi.restoreAllMocks()
-  })
-
-  it('调用 error 应触发 bus notification:show 事件 (type=error)', () => {
-    const handler = vi.fn()
-    bus.on('notification:show', handler)
-    logger.error('出错了')
-    expect(handler).toHaveBeenCalledWith({ type: 'error', message: '出错了' })
-    bus.off('notification:show', handler)
-  })
-
-  it('调用 info 不应触发 bus notification:show 事件', () => {
-    const handler = vi.fn()
-    bus.on('notification:show', handler)
-    logger.info('信息')
-    expect(handler).not.toHaveBeenCalled()
-    bus.off('notification:show', handler)
-  })
-
-  it('调用 debug 不应触发 bus notification:show 事件', () => {
-    const handler = vi.fn()
-    bus.on('notification:show', handler)
-    logger.debug('调试')
-    expect(handler).not.toHaveBeenCalled()
-    bus.off('notification:show', handler)
-  })
-
-  it('调用 warn 不应触发 bus notification:show 事件', () => {
-    const handler = vi.fn()
-    bus.on('notification:show', handler)
-    logger.warn('警告')
-    expect(handler).not.toHaveBeenCalled()
-    bus.off('notification:show', handler)
   })
 })
 

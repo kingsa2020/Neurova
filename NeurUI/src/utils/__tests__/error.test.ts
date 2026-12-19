@@ -5,13 +5,12 @@
  * 1. AppError 类可实例化，包含 message/code/severity/context 属性
  * 2. handleError(error) 将普通 Error 转为 AppError
  * 3. handleError(appError) 保留原有 AppError
- * 4. handleError 调用 logger.error 并触发 bus.emit
+ * 4. handleError 调用 logger.error
  * 5. withErrorBoundary(fn) 包装函数，捕获异常并处理
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { AppError, extractApiDetail, handleError, withErrorBoundary } from '../error'
 import logger from '../logger'
-import bus from '@/bus'
 
 describe('AppError - 实例化', () => {
   it('应可使用 message 实例化', () => {
@@ -110,7 +109,7 @@ describe('handleError - 保留 AppError', () => {
   })
 })
 
-describe('handleError - logger 与 bus 集成', () => {
+describe('handleError - logger 集成', () => {
   beforeEach(() => {
     logger.clear()
     logger.setLevel('debug')
@@ -125,20 +124,6 @@ describe('handleError - logger 与 bus 集成', () => {
     handleError(new Error('测试错误'))
     const logs = logger.getLogs()
     expect(logs.some((l) => l.level === 'error')).toBe(true)
-  })
-
-  it('handleError 应触发 bus notification:show 事件', () => {
-    const handler = vi.fn()
-    bus.on('notification:show', handler)
-    handleError(new Error('通知错误'))
-    expect(handler).toHaveBeenCalled()
-    // 至少有一次携带 type=error 和 message
-    const calls = handler.mock.calls
-    const hasErrorCall = calls.some(
-      (call) => call[0]?.type === 'error' && call[0]?.message === '通知错误',
-    )
-    expect(hasErrorCall).toBe(true)
-    bus.off('notification:show', handler)
   })
 
   it('handleError 应返回 AppError 实例', () => {
@@ -165,16 +150,13 @@ describe('withErrorBoundary - 函数包装', () => {
   })
 
   it('包装的函数抛出异常时应被捕获并处理', () => {
-    const handler = vi.fn()
-    bus.on('notification:show', handler)
     const fn = () => {
       throw new Error('函数错误')
     }
     const wrapped = withErrorBoundary(fn)
     expect(() => wrapped()).toThrow('函数错误')
-    // 应触发 bus 事件
-    expect(handler).toHaveBeenCalled()
-    bus.off('notification:show', handler)
+    const logs = logger.getLogs()
+    expect(logs.some((l) => l.level === 'error')).toBe(true)
   })
 
   it('应透传参数给原函数', () => {

@@ -7,7 +7,6 @@
  * - 四级日志：debug/info/warn/error
  * - 级别过滤（setLevel 控制输出阈值）
  * - 内存收集最近 100 条日志（getLogs 返回副本）
- * - 与事件总线集成（error 级别触发 notification:show 事件）
  *
  * 用法：
  *   import logger from '@/utils/logger'
@@ -15,8 +14,6 @@
  *   logger.error('出错了', { code: 500 })
  *   const logs = logger.getLogs()
  */
-import bus from '@/bus'
-
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error'
 
 const LOG_LEVELS: Record<LogLevel, number> = {
@@ -59,8 +56,6 @@ class FrontendLogger {
 
   error(message: string, ...args: unknown[]): void {
     this.log('error', message, args)
-    // error 级别同步触发通知事件，便于 UI 层统一提示
-    bus.emit('notification:show', { type: 'error', message })
   }
 
   private log(level: LogLevel, message: string, args: unknown[]): void {
