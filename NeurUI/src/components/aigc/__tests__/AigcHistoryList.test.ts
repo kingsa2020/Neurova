@@ -14,7 +14,7 @@ vi.mock('@/api/modules/generation', () => ({
   listGenerationTasks: (params: any) => listTasksMock(params),
 }))
 vi.mock('@/api', () => ({
-  default: { post: vi.fn(), get: vi.fn() },
+  default: { post: vi.fn(), get: vi.fn(async () => ({ code: 0, data: { ticket: 'ft-tok' } })) },
   request: { post: vi.fn(), get: vi.fn().mockResolvedValue({ data: {} }) },
 }))
 vi.mock('ant-design-vue', () => ({
@@ -63,7 +63,7 @@ describe('AigcHistoryList', () => {
     expect(vm.tasks.length).toBe(3)
     expect(wrapper.text()).toContain('一只柴犬')
     expect(wrapper.text()).toContain('TTS 引擎未就绪')
-    expect(wrapper.html()).toContain('access_token=tok') // 图像缩略图/下载带凭证
+    expect(wrapper.html()).toContain('ticket=ft-tok') // 图像缩略图/下载带凭证
     expect(wrapper.text()).toContain('生成中')
     expect(wrapper.text()).toContain('channel') // 非 rest 来源徽标（工作流/渠道可追溯）
   })
@@ -104,7 +104,7 @@ describe('AigcHistoryList', () => {
     expect(wrapper.text()).toContain('轻快钢琴曲')
     const audio = wrapper.find('audio.aigc-history-audio')
     expect(audio.exists()).toBe(true) // 产物渲染按 music 适配：音频播放器形态
-    expect(audio.attributes('src')).toContain('access_token=tok') // 与图像同源凭证
+    expect(audio.attributes('src')).toContain('ticket=ft-tok') // 与图像同源凭证
     expect(wrapper.html()).toContain('♪') // 缩略位图标形态
   })
 

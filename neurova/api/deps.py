@@ -49,6 +49,7 @@ from neurova.api.auth import (  # noqa: F401  （显式 query-token 别名，仅
     get_current_userWithQueryToken as get_current_user_allowQuery,
     get_optional_userWithQueryToken as get_optional_user_allowQuery,
 )
+from neurova.api.auth import get_current_user_fileTicket  # noqa: F401  （资源标签短时 ticket 门，NEW-UI-1）
 # 角色门的取源**单列一份**：`require_admin()/require_role()` 必须用严格门本体，
 # 避免每个特权端点默认接受 URL 里的凭证。
 # 判据 `tests/unit/api/test_roleGateIdentitySourceIsStrict.py`（§6-54）与

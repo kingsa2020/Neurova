@@ -10,6 +10,10 @@ import { createI18n } from 'vue-i18n'
 vi.mock('@/utils/security', () => ({
   secureStorage: { get: () => 'tok', set: vi.fn(), remove: vi.fn() },
 }))
+vi.mock('@/api', () => ({
+  default: { post: vi.fn(), get: vi.fn(async () => ({ code: 0, data: { ticket: 'ft-tok' } })) },
+  request: { post: vi.fn(), get: vi.fn() },
+}))
 
 import SlideshowPlayer from '@/components/aigc/SlideshowPlayer.vue'
 
@@ -32,10 +36,12 @@ const mountPlayer = (items = ITEMS) =>
 
 describe('SlideshowPlayer', () => {
   beforeEach(() => vi.useFakeTimers())
-  it('首镜渲染：图片带访问凭证 + 字幕文案', () => {
+  it('首镜渲染：图片带访问凭证 + 字幕文案', async () => {
     const wrapper = mountPlayer()
+    await flushPromises()
+    await flushPromises()
     const html = wrapper.html()
-    expect(html).toContain('access_token=tok')
+    expect(html).toContain('ticket=ft-tok')
     expect(wrapper.text()).toContain('镜一描述')
     expect(wrapper.text()).toContain('旁白一')
   })

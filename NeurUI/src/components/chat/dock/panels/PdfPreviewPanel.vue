@@ -21,12 +21,12 @@
  * 所以下载按钮不是可选项而是这条取舍的补偿。
  *
  * 所有权口径同图片面板（台账 #11/#12）：只释放面板自建的 object URL；
- * 服务端直链经 withFileToken 追加凭证（资源标签带不了 Authorization 头）。
+ * 服务端直链经短时单文件 file ticket 鉴权（NEW-UI-1，URL 不携带登录 JWT）。
  */
 import { ref, watch, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { artifactContentObjectUrl, fileContentObjectUrl } from '@/utils/artifacts'
-import { withFileToken } from '@/utils/genFiles'
+import { resolveFileUrl } from '@/utils/genFiles'
 import UiIcon from '@/components/UiIcon.vue'
 import type { DockTab } from '@/stores/rightDock'
 
@@ -50,7 +50,7 @@ async function loadSrc(): Promise<void> {
   error.value = ''
   try {
     if (props.tab.data.url) {
-      const url = withFileToken(props.tab.data.url)
+      const url = await resolveFileUrl(props.tab.data.url)
       src.value = props.tab.data.createdBy === 'panel' ? (ownedUrl = url) : url
     } else if (props.tab.data.artifactId) {
       src.value = ownedUrl = await artifactContentObjectUrl(props.tab.data.artifactId)

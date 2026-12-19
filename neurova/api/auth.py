@@ -11,6 +11,7 @@ Neurova JWT 认证模块
 """
 
 import datetime
+import hmac
 from neurova.auth import password_hasher as _passwordHasherModule
 from neurova.core import config
 from neurova.core.data_root import dataPath
@@ -738,6 +739,75 @@ async def get_current_userWithQueryToken(
     Raises:
         HTTPException: 认证失败
     """
+    return _identityFromCredentialsOr401(credentials)
+
+
+FILE_TICKET_TTL_SECONDS = 60
+
+
+def create_file_ticket(
+    name: str,
+    user: Dict[str, Any],
+    expires_delta: Optional[datetime.timedelta] = None,
+) -> str:
+    """签发资源标签用短时 file ticket（NEW-UI-1）。
+
+    只绑定单个产物文件名与用户身份/角色，TTL 默认 60 秒；与登录 access token
+    同密钥签名但 type=file_ticket，不能被当 Bearer 访问普通端点，也不把登录
+    JWT 拼进媒体/下载 URL。
+    """
+    uid = str((user or {}).get("user_id") or "")
+    if not uid:
+        raise ValueError("签发 file ticket 缺少 user_id")
+    now = datetime.datetime.now(datetime.timezone.utc)
+    expire = now + (expires_delta or datetime.timedelta(seconds=FILE_TICKET_TTL_SECONDS))
+    payload = {
+        "type": "file_ticket",
+        "name": str(name or ""),
+        "sub": uid,
+        "username": str((user or {}).get("username") or ""),
+        "role": str((user or {}).get("role") or "user"),
+        "neuser_id": str((user or {}).get("neuser_id") or uid),
+        "tenant_id": str((user or {}).get("tenant_id") or "default"),
+        "iat": now,
+        "exp": expire,
+        "jti": str(uuid.uuid4()),
+    }
+    return jwt.encode(payload, currentJwtSecretKey(), algorithm=JWT_ALGORITHM)
+
+
+def verify_file_ticket(ticket: str, name: str) -> Optional[Dict[str, Any]]:
+    """校验 file ticket 并返回身份字典；过期/类型不符/文件名不匹配返回 None。"""
+    payload = decode_token(ticket)
+    if not payload or payload.get("type") != "file_ticket":
+        return None
+    if not hmac.compare_digest(str(payload.get("name") or ""), str(name or "")):
+        return None
+    if not str(payload.get("sub") or ""):
+        return None
+    return _user_identity(payload)
+
+
+async def get_current_user_fileTicket(
+    name: str,
+    request: Request,
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(securityWithQuery),
+) -> Dict[str, Any]:
+    """资源标签端点凭证门：优先校验 `?ticket=`（NEW-UI-1），否则沿用头/query 回退。
+
+    旧客户端仍可走 `?access_token=`（C8 残余待移动端迁移）；前端 web 改用短时
+    ticket 后 URL/下载历史/代理日志不再出现完整登录 JWT。
+    """
+    ticket = request.query_params.get("ticket")
+    if ticket:
+        identity = verify_file_ticket(ticket, name)
+        if identity is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid or expired file ticket",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        return identity
     return _identityFromCredentialsOr401(credentials)
 
 

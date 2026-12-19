@@ -19,8 +19,12 @@ from typing import TYPE_CHECKING, Any, Dict, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-from neurova.api.auth import get_current_user
-from neurova.api.deps import get_current_user_allowQuery
+from neurova.api.auth import (
+    FILE_TICKET_TTL_SECONDS,
+    create_file_ticket,
+    get_current_user,
+)
+from neurova.api.deps import get_current_user_fileTicket
 from neurova.api.endpoints import get_agent_instance, get_app_state
 from neurova.core.logger import get_logger
 # 批次0（三栈收敛）：凭据解析/产物落盘/路径常量单源在 llm.generators.runtime，
@@ -927,26 +931,10 @@ async def list_generation_tasks(
 _SAFE_FILE_NAME_RE = re.compile(r"[A-Za-z0-9._-]+")
 
 
-@router.get("/files/{name}")
-async def serve_generation_file(
-    request: Request,
-    name: str,
-    current_user: Dict[str, Any] = Depends(get_current_user_allowQuery),
-):
-    """批次3：产物文件访问（鉴权路由）。
-
-    根因：原 app.py 以匿名 StaticFiles 挂载 data/generations，与路由级鉴权
-    不同源——任何知道文件名的人都能匿名读取他人产物。此处收口：
-    文件名白名单 + 账本属主反查（无主存量登录即可读，向后兼容）+ 防穿越。
-    访问凭证支持 ?access_token=（<img>/<audio> 资源标签无法带 Bearer 头）。
-    """
-    import mimetypes
-
-    from fastapi.responses import FileResponse
-
+def _resolve_generation_file(name: str, current_user: Dict[str, Any]) -> Path:
+    """产物文件名白名单 + 防穿越 + 账本属主校验（serve/ticket 共用单源）。"""
     from neurova.llm.generators.task_ledger import get_generation_task_ledger
 
-    _ = request
     if not name or not _SAFE_FILE_NAME_RE.fullmatch(name) or name in (".", ".."):
         raise HTTPException(status_code=400, detail="非法文件名")
     root = Path(_GENERATION_OUTPUT_DIR).resolve()
@@ -957,5 +945,42 @@ async def serve_generation_file(
     uid = str(current_user.get("user_id") or "")
     if owner and owner != uid and current_user.get("role") != "admin":
         raise HTTPException(status_code=403, detail="无权访问该产物")
+    return path
+
+
+@router.get("/files/{name}/ticket")
+async def issue_generation_file_ticket(
+    name: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """签发单文件短时访问 ticket（NEW-UI-1：web 媒体/下载 URL 不再携带登录 JWT）。"""
+    _resolve_generation_file(name, current_user)
+    ticket = create_file_ticket(name, current_user)
+    return {
+        "code": 0,
+        "message": "success",
+        "data": {"ticket": ticket, "expires_in": FILE_TICKET_TTL_SECONDS},
+    }
+
+
+@router.get("/files/{name}")
+async def serve_generation_file(
+    request: Request,
+    name: str,
+    current_user: Dict[str, Any] = Depends(get_current_user_fileTicket),
+):
+    """批次3：产物文件访问（鉴权路由）。
+
+    根因：原 app.py 以匿名 StaticFiles 挂载 data/generations，与路由级鉴权
+    不同源——任何知道文件名的人都能匿名读取他人产物。此处收口：
+    文件名白名单 + 账本属主反查（无主存量登录即可读，向后兼容）+ 防穿越。
+    访问凭证优先 `?ticket=`（短时单文件），兼容旧客户端 `?access_token=`。
+    """
+    import mimetypes
+
+    from fastapi.responses import FileResponse
+
+    _ = request
+    path = _resolve_generation_file(name, current_user)
     mime, _ = mimetypes.guess_type(name)
     return FileResponse(path, media_type=mime or "application/octet-stream")

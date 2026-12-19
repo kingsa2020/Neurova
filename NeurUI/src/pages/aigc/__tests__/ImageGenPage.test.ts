@@ -28,7 +28,7 @@ vi.mock('@/api/modules/generation', () => ({
 const uploadFileMock = vi.fn()
 vi.mock('@/api/modules/files', () => ({ uploadFile: (fd: any) => uploadFileMock(fd) }))
 vi.mock('@/api', () => ({
-  default: { post: vi.fn(), get: vi.fn() },
+  default: { post: vi.fn(), get: vi.fn(async () => ({ code: 0, data: { ticket: 'ft-tok' } })) },
   request: { post: vi.fn(), get: vi.fn().mockResolvedValue({ data: {} }) },
 }))
 vi.mock('ant-design-vue', () => ({
@@ -71,7 +71,7 @@ describe('ImageGenPage', () => {
     expect(payload.model).toBeUndefined()
     expect(payload.prompt).toBe('一只柴犬')
     expect('style' in payload).toBe(false)
-    expect(wrapper.html()).toContain('access_token=tok')
+    expect(wrapper.html()).toContain('ticket=ft-tok')
   })
 
   it('anime 模板注入风格提示词', async () => {

@@ -6,7 +6,7 @@
  *
  * 两条既有纪律在本面板的延伸：
  * - object URL 所有权（台账 #11/#12）：面板只 revoke 自己创建的；
- * - 资源标签带不了 Authorization 头 → 直链必须经 withFileToken 追加 ?access_token=。
+ * - 资源标签带不了 Authorization 头 → 直链经短时单文件 file ticket 鉴权。
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
@@ -14,6 +14,11 @@ import { createI18n } from 'vue-i18n'
 import PdfPreviewPanel from '@/components/chat/dock/panels/PdfPreviewPanel.vue'
 import { kindForFilename } from '@/utils/artifacts'
 import type { DockTab } from '@/stores/rightDock'
+
+vi.mock('@/api', () => ({
+  default: { post: vi.fn(), get: vi.fn(async () => ({ code: 0, data: { ticket: 'ft-tok' } })) },
+  request: { post: vi.fn(), get: vi.fn() },
+}))
 
 vi.mock('@/utils/artifacts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/utils/artifacts')>()
@@ -53,7 +58,7 @@ describe('dock PDF 面板', () => {
     await flushPromises()
     const embed = wrapper.find('embed')
     expect(embed.exists()).toBe(true)
-    expect(embed.attributes('src')).toContain('access_token=TOK123')
+    expect(embed.attributes('src')).toContain('ticket=ft-tok')
   })
 
   it('直链不是面板创建的，卸载时不得 revoke', async () => {

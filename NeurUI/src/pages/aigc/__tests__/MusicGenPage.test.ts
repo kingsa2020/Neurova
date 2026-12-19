@@ -25,7 +25,7 @@ vi.mock('@/api/modules/generation', () => ({
   listGenerationTasks: vi.fn().mockResolvedValue({ code: 0, data: { tasks: [] } }),
 }))
 vi.mock('@/api', () => ({
-  default: { post: vi.fn(), get: vi.fn() },
+  default: { post: vi.fn(), get: vi.fn(async () => ({ code: 0, data: { ticket: 'ft-tok' } })) },
   request: { post: vi.fn(), get: vi.fn().mockResolvedValue({ data: {} }) },
 }))
 const messageError = vi.fn()
@@ -112,7 +112,7 @@ describe('MusicGenPage', () => {
     expect(vm.status.progress).toBe(100)
     expect(messageSuccess).toHaveBeenCalled()
     expect(wrapper.find('.aigc-music-player audio').exists()).toBe(true)
-    expect(wrapper.find('.aigc-music-player audio').attributes('src')).toContain('access_token=tok')
+    expect(wrapper.find('.aigc-music-player audio').attributes('src')).toContain('ticket=ft-tok')
     expect(wrapper.find('.aigc-music-player a.aigc-download').exists()).toBe(true)
     wrapper.unmount()
   })

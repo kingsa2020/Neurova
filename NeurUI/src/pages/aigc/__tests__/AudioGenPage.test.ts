@@ -19,7 +19,7 @@ vi.mock('@/api/modules/generation', () => ({
   listGenerationTasks: vi.fn().mockResolvedValue({ code: 0, data: { tasks: [] } }),
 }))
 vi.mock('@/api', () => ({
-  default: { post: vi.fn(), get: vi.fn() },
+  default: { post: vi.fn(), get: vi.fn(async () => ({ code: 0, data: { ticket: 'ft-tok' } })) },
   request: { post: vi.fn(), get: vi.fn().mockResolvedValue({ data: {} }) },
 }))
 const messageError = vi.fn()
@@ -52,7 +52,7 @@ describe('AudioGenPage', () => {
     await flushPromises()
     expect(vm.audioUrl).toBe('/api/v1/generation/files/t_0.wav')
     expect(messageSuccess).toHaveBeenCalled()
-    expect(wrapper.html()).toContain('access_token=tok')
+    expect(wrapper.html()).toContain('ticket=ft-tok')
   })
 
   it('code=-1 显示真实错误且不报成功', async () => {

@@ -19,6 +19,10 @@ vi.mock('@/utils/security', () => ({
   secureStorage: { get: () => 'tok', set: vi.fn(), remove: vi.fn() },
 }))
 vi.mock('@/api/modules/models', () => ({ listModels: vi.fn().mockResolvedValue([]) }))
+vi.mock('@/api', () => ({
+  default: { post: vi.fn(), get: vi.fn(async () => ({ code: 0, data: { ticket: 'ft-tok' } })) },
+  request: { post: vi.fn(), get: vi.fn() },
+}))
 vi.mock('@/api/modules/files', () => ({ uploadFile: vi.fn() }))
 vi.mock('@/composables/useStudioRun', async (importOriginal) => {
   // 只替掉轮询本体，`describeRunOutcome` 必须用真件：这条测的就是"页面有没有把读数交给
@@ -337,7 +341,9 @@ describe('StudioProjectPage', () => {
     await flushPromises()
     expect(updateSbMock).toHaveBeenCalledWith('s1', { end_frame_path: 'data/generations/tail.png' })
     // fileUrlOf：Windows 反斜杠路径取文件名 + 鉴权 token
-    expect(vm.fileUrlOf('data\\generations\\tail.png')).toBe('/api/v1/generation/files/tail.png?access_token=tok')
+    vm.fileUrlOf('data\\generations\\tail.png')
+    await flushPromises()
+    expect(vm.fileUrlOf('data\\generations\\tail.png')).toBe('/api/v1/generation/files/tail.png?ticket=ft-tok')
     expect(vm.fileUrlOf('')).toBe('')
   })
 
@@ -398,7 +404,8 @@ describe('StudioProjectPage', () => {
     expect(waitStudioRun).toHaveBeenCalledWith('p1', 'run_m')
     expect(getMergeMock).toHaveBeenCalledWith('m1')
     expect(vm.composedUrl).toBe('/api/v1/generation/files/m1.mp4')
-    expect(wrapper.html()).toContain('access_token=tok')
+    await flushPromises()
+    expect(wrapper.html()).toContain('ticket=ft-tok')
     expect(wrapper.find('.studio-merge-warn').text()).toContain('中文字体')
 
     // 连播清单形态：降级由 run 行说话，明细来自 merges 行
