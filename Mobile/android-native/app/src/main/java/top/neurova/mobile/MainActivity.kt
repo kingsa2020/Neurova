@@ -1,11 +1,15 @@
 package top.neurova.mobile
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import top.neurova.mobile.app.NeurovaAppRoot
 import top.neurova.mobile.core.AppRuntime
@@ -35,6 +39,7 @@ class MainActivity : ComponentActivity() {
         bindCredentialScope()
         // 设备桥（2026-11-23 计划卡 A1）：前台服务承载应用级 WS 常连
         ContextCompat.startForegroundService(this, Intent(this, DeviceBridgeService::class.java))
+        requestNotificationPermissionIfNeeded()
         handlePairingDeepLink(intent)
         setContent {
             CompositionLocalProvider(LocalAppRuntime provides runtime) {
@@ -66,6 +71,27 @@ class MainActivity : ComponentActivity() {
         val profile = runtime.servers.active
         if (profile == null) runtime.credentials.clearServerBinding()
         else runtime.credentials.bindServer(profile.id, profile.baseUrl)
+    }
+
+    /** Android 13+ 通知为运行时权限：设备桥常驻通知/通知采集需显式申请（C10/A-06）。 */
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        ActivityCompat.requestPermissions(
+            this,
+            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+            NOTIFICATION_PERMISSION_REQUEST,
+        )
+    }
+
+    companion object {
+        private const val NOTIFICATION_PERMISSION_REQUEST = 1001
     }
 
     override fun onResume() {
