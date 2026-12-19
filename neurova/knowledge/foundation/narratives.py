@@ -239,22 +239,49 @@ class NarrativeStore:
     # ── 写 ────────────────────────────────────────────────────
 
     def replaceAll(self, itemsByAgent: Dict[str, List[Dict[str, Any]]]) -> int:
-        """全量替换。叙述层整体即 `_items` 的投影，不做逐行 diff——
-        分块等子结构会被整篇改写，逐行 diff 反而会漏字段。
+        """按差异同步到 `_items` 投影（变更行 UPDATE / 新增 INSERT / 消失 DELETE）。
 
+        旧实现每次保存全表 DELETE + 全量 INSERT，单条编辑写放大 O(N) 且撑大 WAL；
+        现先读现存行做逐字段比较，只写差异集（payload 仍整篇比较，分块子结构不会漏）。
         失败必须抛出而不是记一条日志：吞掉写失败会让内存与库永久分叉，
         而下一次成功写入会把分叉期间的编辑抹平。
         """
         rows = _projectRows(itemsByAgent)
         stamp = _now()
+        newById = {row[0]: row for row in rows}
+        if len(newById) != len(rows):
+            raise ValueError("叙述层投影存在重复 knowledge_id，拒绝写入")
         with self._conn() as conn:
-            conn.execute("DELETE FROM knowledge_narratives")
-            conn.executemany(
-                "INSERT INTO knowledge_narratives (knowledge_id, agent_id, owner_user_id,"
-                " visibility, shared_with_json, category, title, payload_json, updated_at)"
-                " VALUES (?,?,?,?,?,?,?,?,?)",
-                [r + (stamp,) for r in rows],
-            )
+            existingRows = conn.execute(
+                "SELECT knowledge_id, agent_id, owner_user_id, visibility, shared_with_json,"
+                " category, title, payload_json FROM knowledge_narratives"
+            ).fetchall()
+            existing = {str(r[0]): tuple(r) for r in existingRows}
+            deleted = [kid for kid in existing if kid not in newById]
+            changed = [
+                row for row in rows
+                if row[0] in existing and existing[row[0]] != row
+            ]
+            inserted = [row for row in rows if row[0] not in existing]
+            if deleted:
+                conn.executemany(
+                    "DELETE FROM knowledge_narratives WHERE knowledge_id = ?",
+                    [(kid,) for kid in deleted],
+                )
+            if changed:
+                conn.executemany(
+                    "UPDATE knowledge_narratives SET agent_id=?, owner_user_id=?,"
+                    " visibility=?, shared_with_json=?, category=?, title=?,"
+                    " payload_json=?, updated_at=? WHERE knowledge_id=?",
+                    [row[1:] + (stamp, row[0]) for row in changed],
+                )
+            if inserted:
+                conn.executemany(
+                    "INSERT INTO knowledge_narratives (knowledge_id, agent_id, owner_user_id,"
+                    " visibility, shared_with_json, category, title, payload_json, updated_at)"
+                    " VALUES (?,?,?,?,?,?,?,?,?)",
+                    [r + (stamp,) for r in inserted],
+                )
         return len(rows)
 
     def importFromJson(self, jsonPath: str) -> Dict[str, Any]:
