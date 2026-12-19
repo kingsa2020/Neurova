@@ -3609,33 +3609,6 @@
           "title": "ComfyUIExecuteRequest",
           "type": "object"
         },
-        "CommandRequest": {
-          "properties": {
-            "args": {
-              "anyOf": [
-                {
-                  "items": {
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Args"
-            },
-            "command": {
-              "title": "Command",
-              "type": "string"
-            }
-          },
-          "required": [
-            "command"
-          ],
-          "title": "CommandRequest",
-          "type": "object"
-        },
         "CompareRequest": {
           "properties": {
             "query": {
@@ -7912,6 +7885,11 @@
                 }
               ],
               "title": "Scope"
+            },
+            "skipped_no_llm": {
+              "default": false,
+              "title": "Skipped No Llm",
+              "type": "boolean"
             },
             "timestamp": {
               "title": "Timestamp",
@@ -19425,6 +19403,27 @@
           "title": "WorkspaceWriteRequest",
           "type": "object"
         },
+        "WsTicketRequest": {
+          "description": "WS 短时 ticket 申请：scope 与 target 由服务端按用途绑定。",
+          "properties": {
+            "scope": {
+              "description": "用途：sync / asr / console",
+              "title": "Scope",
+              "type": "string"
+            },
+            "target": {
+              "default": "",
+              "description": "绑定目标：sync=session_id，console=client_id",
+              "title": "Target",
+              "type": "string"
+            }
+          },
+          "required": [
+            "scope"
+          ],
+          "title": "WsTicketRequest",
+          "type": "object"
+        },
         "neurova__api__endpoints__agent_checkpoints_api__RestoreRequest": {
           "description": "恢复请求体：confirm=true 才执行（敏感操作显式确认）。",
           "properties": {
@@ -19711,6 +19710,31 @@
           "title": "ChatRequest",
           "type": "object"
         },
+        "neurova__api__endpoints__computer__CommandRequest": {
+          "description": "B1 本地零模型命令（受控 REST 面；不进模型工具 schema）。",
+          "properties": {
+            "session_id": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Session Id"
+            },
+            "text": {
+              "title": "Text",
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "title": "CommandRequest",
+          "type": "object"
+        },
         "neurova__api__endpoints__console__ChatRequest": {
           "properties": {
             "agent_id": {
@@ -19852,6 +19876,33 @@
             "message"
           ],
           "title": "ChatRequest",
+          "type": "object"
+        },
+        "neurova__api__endpoints__console__CommandRequest": {
+          "properties": {
+            "args": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Args"
+            },
+            "command": {
+              "title": "Command",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command"
+          ],
+          "title": "CommandRequest",
           "type": "object"
         },
         "neurova__api__endpoints__image__BuildRequest": {
@@ -26045,6 +26096,51 @@
             }
           },
           "summary": "Setup Status",
+          "tags": [
+            "Auth API"
+          ]
+        }
+      },
+      "/api/v1/auth/ws-ticket": {
+        "post": {
+          "description": "签发 WS 握手短时 ticket（C8 残余：web WS URL 不再携带完整登录 JWT）。",
+          "operationId": "issue_ws_ticket_ws_ticket_post",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WsTicketRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Issue Ws Ticket",
           "tags": [
             "Auth API"
           ]
@@ -32457,6 +32553,51 @@
           ]
         }
       },
+      "/api/v1/computer/command": {
+        "post": {
+          "description": "B1：本地零模型电脑命令（受控 REST 面）。\n\n复用 `/v1/computer/*` 鉴权（router 级 get_current_user）、前台租约/暂停位（同一\n`foreground_lease`/`desktop_pause` 单源）与共享 FastPlan 链（`validateFastPlan`\n→`DesktopAuthorizer`→`SharedStepExecutor`→`action_result`）。只接受白名单命令，\n不接受任意 shell/脚本；模型工具 schema 不含此入口。",
+          "operationId": "command_command_post",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/neurova__api__endpoints__computer__CommandRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Command",
+          "tags": [
+            "Computer API"
+          ]
+        }
+      },
       "/api/v1/computer/desktop/emergency-resume": {
         "post": {
           "description": "解除租户全域紧急停止（admin）。",
@@ -33131,7 +33272,7 @@
       },
       "/api/v1/computer/status": {
         "get": {
-          "description": "查询 Computer Use 服务状态（T-07：能力面升成三态读数，旧布尔改为派生值）。\n\n旧形态的病：`vision_available` 是常量 `False`（全仓无消费方，纯谎报），\n而 camofox 那一类只看环境变量——配置指向的服务连不上也报\"已启用\"。\n现在六条轴（截图/输入/UIA/aria/camofox/视觉）各给 `state`+`owner`+`reason`，\n旧键仍在，但由同一份读数派生，不再各自探一遍。\n`refresh=true` 绕过 TTL 强探；默认读缓存，免得前端轮询反复付网络与系统调用的钱。",
+          "description": "查询 Computer Use 服务状态（T-07：能力面升成三态读数，旧布尔改为派生值）。\n\n旧形态的病：`vision_available` 是常量 `False`（全仓无消费方，纯谎报），\n而 camofox 那一类只看环境变量——配置指向的服务连不上也报\"已启用\"。\n现在六条轴（截图/输入/UIA/aria/camofox/视觉）各给 `state`+`owner`+`reason`，\n旧键仍在，但由同一份读数派生，不再各自探一遍。\n`refresh=true` 绕过 TTL 强探；默认读缓存，免得前端轮询反复付网络与系统调用的钱。\nA1：附只读 `computer_use_mode` 块（与工具执行同一 `mode_resolver` 单源，不发起动作）。",
           "operationId": "get_status_status_get",
           "parameters": [
             {
@@ -35375,7 +35516,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CommandRequest"
+                  "$ref": "#/components/schemas/neurova__api__endpoints__console__CommandRequest"
                 }
               }
             },
@@ -40229,7 +40370,7 @@
       },
       "/api/v1/generation/files/{name}": {
         "get": {
-          "description": "批次3：产物文件访问（鉴权路由）。\n\n根因：原 app.py 以匿名 StaticFiles 挂载 data/generations，与路由级鉴权\n不同源——任何知道文件名的人都能匿名读取他人产物。此处收口：\n文件名白名单 + 账本属主反查（无主存量登录即可读，向后兼容）+ 防穿越。\n访问凭证支持 ?access_token=（<img>/<audio> 资源标签无法带 Bearer 头）。",
+          "description": "批次3：产物文件访问（鉴权路由）。\n\n根因：原 app.py 以匿名 StaticFiles 挂载 data/generations，与路由级鉴权\n不同源——任何知道文件名的人都能匿名读取他人产物。此处收口：\n文件名白名单 + 账本属主反查（无主存量登录即可读，向后兼容）+ 防穿越。\n访问凭证优先 `?ticket=`（短时单文件），兼容旧客户端 `?access_token=`。",
           "operationId": "serve_generation_file_files__name__get",
           "parameters": [
             {
@@ -40268,6 +40409,52 @@
             }
           ],
           "summary": "Serve Generation File",
+          "tags": [
+            "Generation API"
+          ]
+        }
+      },
+      "/api/v1/generation/files/{name}/ticket": {
+        "get": {
+          "description": "签发单文件短时访问 ticket（NEW-UI-1：web 媒体/下载 URL 不再携带登录 JWT）。",
+          "operationId": "issue_generation_file_ticket_files__name__ticket_get",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "name",
+              "required": true,
+              "schema": {
+                "title": "Name",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Issue Generation File Ticket",
           "tags": [
             "Generation API"
           ]
@@ -68017,6 +68204,97 @@
             }
           ],
           "summary": "记忆版本列表",
+          "tags": [
+            "Memory API",
+            "记忆管理"
+          ]
+        }
+      },
+      "/api/v1/memory/{observation_id}/observation": {
+        "get": {
+          "description": "读取观察态（归纳/合并产物）的契约字段与版本历史。",
+          "operationId": "get_memory_observation__observation_id__observation_get",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "observation_id",
+              "required": true,
+              "schema": {
+                "title": "Observation Id",
+                "type": "string"
+              }
+            },
+            {
+              "description": "Agent ID",
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Agent ID",
+                "title": "Agent Id"
+              }
+            },
+            {
+              "description": "聊天作用域",
+              "in": "query",
+              "name": "chat_scope",
+              "required": false,
+              "schema": {
+                "default": "direct",
+                "description": "聊天作用域",
+                "title": "Chat Scope",
+                "type": "string"
+              }
+            },
+            {
+              "description": "版本历史条数上限",
+              "in": "query",
+              "name": "limit",
+              "required": false,
+              "schema": {
+                "default": 50,
+                "description": "版本历史条数上限",
+                "maximum": 200,
+                "minimum": 1,
+                "title": "Limit",
+                "type": "integer"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "读取观察态契约视图与版本历史",
           "tags": [
             "Memory API",
             "记忆管理"

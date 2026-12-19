@@ -30,6 +30,11 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from neurova.core.logger import get_logger
 from neurova.core.vector_math import cosineSimilarity
+from neurova.cognitive_layers.memory_layer.observation_contract import (
+    ObservationContractError,
+    contractObservationMetadata,
+    recordConsolidatedObservation,
+)
 
 logger = get_logger(__name__)
 
@@ -339,15 +344,26 @@ def runSleepInduction(
                 continue
             agent_id, neuser_id, user_id = scope[:3]
             entity_id = f"schema:{agent_id}:{uuid.uuid4().hex[:12]}"
-            if not graph.add_entity(
-                _makeSchemaEntity(entity_id, parsed, cluster, scope)
-            ):
+            try:
+                entityNode = _makeSchemaEntity(entity_id, parsed, cluster, scope)
+            except ObservationContractError as e:
+                logger.warning("睡眠归纳：schema 契约校验失败（跳过该簇）: %s", e)
+                stats["failed"] += 1
+                continue
+            if not graph.add_entity(entityNode):
                 stats["failed"] += 1
                 continue
             stored = graph.get_entity(entity_id, scope=scope)
             if stored is None:  # add_entity 报成功但取不到——按失败处理，不装作写入了
                 stats["failed"] += 1
                 continue
+            try:
+                recordConsolidatedObservation(
+                    stored, manager=manager, description="sleep_induction:schema",
+                    author="sleep_induction",
+                )
+            except Exception as e:  # noqa: BLE001 - 版本快照/契约盖章失败不阻断归纳
+                logger.warning("睡眠归纳：观察态记录失败（不阻断）: %s", e)
             existing_patterns.setdefault(scope, set()).add(normalized)
             stats["entities"].append(stored)
             written += 1
@@ -385,20 +401,21 @@ def _makeSchemaEntity(entity_id, parsed, cluster, scope):
 
     scope = _clusterScope(cluster, scope)
     agent_id, neuser_id, user_id, chat_scope = scope
+    metadata = {
+        "pattern": parsed["pattern"],
+        "kind": parsed.get("kind") or "behavior",
+        "evidence": [str(row.get("id") or "") for row in cluster],
+        "scope": list(scope) if chat_scope != "direct" else [agent_id, neuser_id, user_id],
+        "induced_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "source": "sleep_induction",
+        "cluster_size": len(cluster),
+    }
     return EntityNode(
         id=entity_id,
         name=parsed["name"],
         entity_type=SCHEMA_ENTITY_TYPE,
         agent_id=agent_id, neuser_id=neuser_id, user_id=user_id, chat_scope=chat_scope,
-        metadata={
-            "pattern": parsed["pattern"],
-            "kind": parsed.get("kind") or "behavior",
-            "evidence": [str(row.get("id") or "") for row in cluster],
-            "scope": list(scope) if chat_scope != "direct" else [agent_id, neuser_id, user_id],
-            "induced_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "source": "sleep_induction",
-            "cluster_size": len(cluster),
-        },
+        metadata=contractObservationMetadata(metadata, scope=scope),
     )
 
 
@@ -700,6 +717,7 @@ def runCrossDomainSweep(
             parsed=parsed,
             evidence=evidence,
             member_ids=[m.id for m in members],
+            manager=manager,
         )
         if core is None:
             stats["failed"] += 1
@@ -732,6 +750,7 @@ def _upsertCoreSchema(
     parsed: Dict[str, Any],
     evidence: List[str],
     member_ids: Optional[List[str]] = None,
+    manager: Any = None,
 ) -> Optional[Any]:
     from neurova.cognitive_layers.memory_layer.dependency_graph import EntityNode  # 局部 import 同既有段
 
@@ -788,35 +807,47 @@ def _upsertCoreSchema(
                 if mid not in merged_members:
                     merged_members.append(mid)
             meta["member_schemas"] = merged_members[:CORE_EVIDENCE_CAP]
+        meta.update(contractObservationMetadata(meta, scope=normalized_scope))
         if not graph.add_entity(entity):
             return None
+        if manager is not None:
+            recordConsolidatedObservation(
+                entity, manager=manager, description="sleep_induction:core",
+                author="sleep_induction",
+            )
         return entity
     # 无既有节点：新建
     core_id = (
         f"{CORE_SCHEMA_ENTITY_TYPE}:{scope[0] if scope else 'default'}:"
         f"{uuid.uuid4().hex[:12]}"
     )
+    coreMetadata = contractObservationMetadata({
+        "pattern": str(parsed.get("pattern") or ""),
+        "evidence": unique_evidence[:CORE_EVIDENCE_CAP],
+        "proofCount": len(unique_evidence),
+        "member_schemas": list(member_ids or []),
+        "scope": scope_list,
+        "induced_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "source": "sleep_induction_cross_sweep",
+        "name": name,
+    }, scope=normalized_scope)
     if not graph.add_entity(EntityNode(
         id=core_id,
         name=name,
         entity_type=CORE_SCHEMA_ENTITY_TYPE,
         agent_id=normalized_scope[0], neuser_id=normalized_scope[1],
         user_id=normalized_scope[2], chat_scope=normalized_scope[3],
-        metadata={
-            "pattern": str(parsed.get("pattern") or ""),
-            "evidence": unique_evidence[:CORE_EVIDENCE_CAP],
-            "proofCount": len(unique_evidence),
-            "member_schemas": list(member_ids or []),
-            "scope": scope_list,
-            "induced_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "source": "sleep_induction_cross_sweep",
-            "name": name,
-        },
+        metadata=coreMetadata,
     )):
         return None
     core = graph.get_entity(core_id, scope=normalized_scope)
     if core is None:
         return None
+    if manager is not None:
+        recordConsolidatedObservation(
+            core, manager=manager, description="sleep_induction:core",
+            author="sleep_induction",
+        )
     return core
 
 

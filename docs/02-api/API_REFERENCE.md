@@ -457,7 +457,7 @@
 > 守卫 `tests/unit/api/test_authSurfaceFreshness.py` 逐字比对，漂移即红。
 > 口径：只认**路由依赖图**里的身份/角色门；在 handler 体内自验 token 的那一类**未覆盖**，要确认它只能真打请求。404/405 不算门。
 
-**汇总**：路由 1094 条（含方法展开）——需认证 **1071**、公开 **23**。
+**汇总**：路由 1098 条（含方法展开）——需认证 **1075**、公开 **23**。
 
 | 模块前缀 | 路由 | 需认证 | 公开 |
 |----------|------|--------|------|
@@ -469,7 +469,7 @@
 | `artifacts` | 2 | 2 | 0 |
 | `audio` | 9 | 9 | 0 |
 | `audit` | 7 | 7 | 0 |
-| `auth` | 17 | 3 | 14 |
+| `auth` | 18 | 4 | 14 |
 | `backups` | 3 | 3 | 0 |
 | `benchmark` | 18 | 18 | 0 |
 | `budgets` | 8 | 8 | 0 |
@@ -480,7 +480,7 @@
 | `channel-sharing` | 7 | 7 | 0 |
 | `chat` | 6 | 6 | 0 |
 | `collaboration` | 28 | 28 | 0 |
-| `computer` | 33 | 33 | 0 |
+| `computer` | 34 | 34 | 0 |
 | `computers` | 12 | 11 | 1 |
 | `console` | 25 | 25 | 0 |
 | `context` | 13 | 13 | 0 |
@@ -493,7 +493,7 @@
 | `external-agents` | 5 | 5 | 0 |
 | `files` | 12 | 12 | 0 |
 | `firewall` | 6 | 6 | 0 |
-| `generation` | 12 | 12 | 0 |
+| `generation` | 13 | 13 | 0 |
 | `governance` | 47 | 47 | 0 |
 | `groups` | 8 | 8 | 0 |
 | `growth` | 13 | 13 | 0 |
@@ -508,7 +508,7 @@
 | `logs-api` | 6 | 6 | 0 |
 | `marketplace` | 12 | 12 | 0 |
 | `media` | 15 | 15 | 0 |
-| `memory` | 72 | 72 | 0 |
+| `memory` | 73 | 73 | 0 |
 | `memory-assets` | 10 | 10 | 0 |
 | `memory-enhancement` | 6 | 6 | 0 |
 | `memory-proxy` | 2 | 0 | 2 |
@@ -596,7 +596,7 @@
 ### 项目统计
 
 <!-- API-FACTS:BEGIN -->
-> **API 读数（生成物）**：端点模块 103 个；OpenAPI 路径 1198 条；HTTP 操作 1400 个（DELETE 85 / GET 641 / PATCH 2 / POST 571 / PUT 101）。
+> **API 读数（生成物）**：端点模块 103 个；OpenAPI 路径 1201 条；HTTP 操作 1401 个（DELETE 84 / GET 642 / PATCH 2 / POST 572 / PUT 101）。
 > 事实源：`neurova.api.app.create_app().openapi()`；生成命令：`python scripts/generate_api_inventory.py --write`。
 <!-- API-FACTS:END -->
 

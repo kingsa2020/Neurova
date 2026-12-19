@@ -2,9 +2,9 @@
 
 <!-- API-INVENTORY:BEGIN -->
 > **生成命令**：`python scripts/generate_api_inventory.py --write`
-> **快照日期**：2026-12-17
+> **快照日期**：2026-12-20
 > **事实源**：前端模块 `NeurUI/src/api/modules/`；后端端点 `neurova/api/endpoints/`与真实 `create_app().openapi()`。
-> **真实 API 读数**：端点模块 103 个；OpenAPI 路径 1198 条；HTTP 操作 1400 个（DELETE 85 / GET 641 / PATCH 2 / POST 571 / PUT 101）。
+> **真实 API 读数**：端点模块 103 个；OpenAPI 路径 1201 条；HTTP 操作 1401 个（DELETE 84 / GET 642 / PATCH 2 / POST 572 / PUT 101）。
 > 本表**由脚本产出，不要手改**；接口报文与字段以 [API_REFERENCE.md](../02-api/API_REFERENCE.md) 为准。
 
 过期判据不是日历而是**双向差集**：代码树增删一个模块，本表与代码树的差集即非空，守卫 `tests/unit/test_api_inventory_freshness_guard.py` 立刻报红并给出差集两侧的名单。
@@ -245,7 +245,7 @@
 | `/swarm-queue` |
 | `/workspace` |
 
-## 六、OpenAPI 端点清单（1198 条路径）
+## 六、OpenAPI 端点清单（1201 条路径）
 
 | 路径 | HTTP 方法 |
 |------|------------|
@@ -355,6 +355,7 @@
 | `/api/v1/auth/register/send-code` | POST |
 | `/api/v1/auth/register/verify-code` | POST |
 | `/api/v1/auth/setup-status` | GET |
+| `/api/v1/auth/ws-ticket` | POST |
 | `/api/v1/backups` | GET |
 | `/api/v1/backups/create` | POST |
 | `/api/v1/backups/restore` | POST |
@@ -469,6 +470,7 @@
 | `/api/v1/computer/browser/snapshot` | POST |
 | `/api/v1/computer/browser/type` | POST |
 | `/api/v1/computer/click` | POST |
+| `/api/v1/computer/command` | POST |
 | `/api/v1/computer/desktop/emergency-resume` | POST |
 | `/api/v1/computer/desktop/emergency-stop` | POST |
 | `/api/v1/computer/desktop/foreground-grant` | POST |
@@ -615,6 +617,7 @@
 | `/api/v1/frontend/errors` | POST |
 | `/api/v1/generation/audio` | POST |
 | `/api/v1/generation/files/{name}` | GET |
+| `/api/v1/generation/files/{name}/ticket` | GET |
 | `/api/v1/generation/image` | POST |
 | `/api/v1/generation/music` | POST |
 | `/api/v1/generation/music/status/{task_id}` | GET |
@@ -1060,6 +1063,7 @@
 | `/api/v1/memory/{memory_id}/lineage` | GET |
 | `/api/v1/memory/{memory_id}/rollback` | POST |
 | `/api/v1/memory/{memory_id}/versions` | GET |
+| `/api/v1/memory/{observation_id}/observation` | GET |
 | `/api/v1/metacognition/{agent_id}/metacognition` | GET, POST |
 | `/api/v1/metacognition/{agent_id}/metacognition/history` | GET |
 | `/api/v1/metacognition/{agent_id}/metacognition/lessons` | GET |
@@ -1446,7 +1450,6 @@
 | `/health` | GET |
 | `/health/detailed` | GET |
 | `/metrics` | GET |
-| `/v1/mcp/agent-tools` | DELETE, GET, POST |
 <!-- API-INVENTORY:END -->
 
 ## 口径说明

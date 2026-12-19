@@ -709,6 +709,33 @@ def get_version_control(
         return instance
 
 
+def get_version_control_for_manager(
+    manager: Any,
+    agent_id: Optional[str] = None,
+) -> MemoryVersionControl:
+    """按 MemoryManager 解析版本控制单例（HS-05 单源）。
+
+    agent_core 装配与观察态版本快照共用同一口径：
+    - 有持久库连接（``_persist_conn``）：``SqliteVersionStorage`` 绑管理器连接与锁，
+      instance_id = ``"{agent_id}:{db_path}"``（同进程多 agent/多临时库不共用内存索引）；
+    - 无连接：内存态默认实例（instance_id="default"）。
+    """
+    storage = None
+    instanceId = "default"
+    conn = getattr(manager, "_persist_conn", None) if manager is not None else None
+    if conn is not None:
+        storage = SqliteVersionStorage(conn, getattr(manager, "_persist_db_lock", None))
+        aid = str(agent_id or getattr(manager, "_agent_id", "") or "default")
+        db_path = ""
+        if hasattr(manager, "persistenceDbPath"):
+            try:
+                db_path = str(manager.persistenceDbPath() or "")
+            except Exception:  # noqa: BLE001 - 路径读数失败按空串（与旧装配口径一致）
+                db_path = ""
+        instanceId = f"{aid}:{db_path}"
+    return get_version_control(storage=storage, instance_id=instanceId)
+
+
 def reset_version_control(instance_id: Optional[str] = None) -> None:
     """重置版本控制单例
 

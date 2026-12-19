@@ -423,26 +423,18 @@ def wire_memory_guards(agent) -> None:
 
     try:
         from neurova.cognitive_layers.memory_layer.version_control import (
-            SqliteVersionStorage,
-            get_version_control,
+            get_version_control_for_manager,
         )
 
         if getattr(agent, "version_control", None) is None:
             manager = getattr(agent, "memory_manager", None)
-            conn = getattr(manager, "_persist_conn", None) if manager is not None else None
-            storage = None
-            instanceId = "default"
-            if conn is not None:
-                storage = SqliteVersionStorage(
-                    conn, getattr(manager, "_persist_db_lock", None),
-                )
-                agentId = str(
-                    getattr(getattr(agent, "config", None), "agent_id", "") or "default"
-                )
-                # 按 agent+库路径隔离单例：同一进程多 agent/多临时库不共用一份内存索引
-                instanceId = f"{agentId}:{getattr(manager, 'persistenceDbPath', lambda: '')()}"
-            agent.version_control = get_version_control(
-                storage=storage, instance_id=instanceId,
+            agentId = str(
+                getattr(getattr(agent, "config", None), "agent_id", "") or "default"
+            )
+            # 按 agent+库路径隔离单例：同一进程多 agent/多临时库不共用一份内存索引
+            # （解析口径单源在 version_control.get_version_control_for_manager）
+            agent.version_control = get_version_control_for_manager(
+                manager, agent_id=agentId,
             )
     except Exception as e:  # noqa: BLE001
         logger.warning("version_control 装配失败: %s", e)

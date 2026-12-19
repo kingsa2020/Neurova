@@ -23,6 +23,7 @@ from . import pending  # noqa: F401  # P1-2 待确认队列（字面路由，先
 from . import visibility  # noqa: F401  # F-05 跨进程可见性（字面路由 /reload，先于 crud）
 from . import lineage  # noqa: F401  # T1 记忆世代链（字面路由 /{id}/lineage，先于 crud）
 from . import versions  # noqa: F401  # K3 版本列表/回滚（/{id}/versions、/{id}/rollback，先于 crud）
+from . import observation  # noqa: F401  # HS-05 观察态契约视图（/{id}/observation，先于 crud）
 from . import crud  # noqa: F401
 
 # 对外只供给 `router` 一个符号（4 个集成测试写 `from neurova.api.endpoints.memory import router`）；
