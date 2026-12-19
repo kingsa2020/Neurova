@@ -990,7 +990,7 @@ class KnowledgeRepository:
         # A13-02：去重只在同属主内生效——跨属主同内容必须新立条目，不得把
         # 他人私有条目当作自己的重复命中、回他人 id/owner 或追加来源证据。
         if dedupe:
-            with self._lock:
+            with self._lock, self._foundationWrite():
                 for existing in self._items.get(agent_id, []):
                     if (
                         resolve_tenant(existing) == tenant
@@ -1004,6 +1004,7 @@ class KnowledgeRepository:
                         sources = existing.setdefault("sources", [])
                         if evidence.get("source") and evidence not in sources:
                             sources.append(evidence)
+                            self._syncEntryGovernance()
                             self._save()
                         # A13-02：重复回执收敛为最小凭据，不把既有条目正文/属主/
                         # 共享清单整份回给调用方冒充当次创建结果。
@@ -1024,7 +1025,7 @@ class KnowledgeRepository:
         ):
             newSourceT = _parseSourceDate(source_modified_at)
             if newSourceT is not None:
-                with self._lock:
+                with self._lock, self._foundationWrite():
                     for existing in self._items.get(agent_id, []):
                         if (
                             resolve_tenant(existing) != tenant
@@ -1066,6 +1067,7 @@ class KnowledgeRepository:
                         sources = existing.setdefault("sources", [])
                         if evidence.get("source") and evidence not in sources:
                             sources.append(evidence)
+                        self._syncEntryGovernance()
                         self._save()
                         # P1-4（审计 2026-11-04）：TB 覆盖同样是内容变更点，
                         # 必须登记分片级重排——缺了它向量索引仍持旧代分片，
