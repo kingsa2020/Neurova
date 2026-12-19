@@ -184,8 +184,12 @@ def perceptionImageBudgetForContext(contextWindow: Optional[int]) -> int:
         from neurova.context.image_trim_policy import (
             LONG_CONTEXT_IMAGE_KEEP_WINDOW,
             LONG_CONTEXT_WINDOW_TOKENS,
+            ULTRA_LONG_CONTEXT_IMAGE_KEEP_WINDOW,
+            ULTRA_LONG_CONTEXT_WINDOW_TOKENS,
         )
 
+        if window >= ULTRA_LONG_CONTEXT_WINDOW_TOKENS:
+            return min(MAX_PERCEPTION_IMAGES_HARD_CAP, max(1, int(ULTRA_LONG_CONTEXT_IMAGE_KEEP_WINDOW) // 4))
         if window >= LONG_CONTEXT_WINDOW_TOKENS:
             # 长上下文放宽至少一张（仍受硬上限封顶）
             return min(MAX_PERCEPTION_IMAGES_HARD_CAP, max(1, int(LONG_CONTEXT_IMAGE_KEEP_WINDOW) // 4))

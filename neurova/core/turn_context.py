@@ -220,48 +220,152 @@ _perception_image_var: ContextVar = ContextVar("neurova_turn_perception_image", 
 
 MAX_PERCEPTION_IMAGES_PER_TURN = 1
 
+#: 感知图来源封闭枚举（D5）：缺口兜底 / 快批批末 / 流式观察。唯一公共写入口
+#: `requestTurnVision` 只收这三类；未知来源抛 ValueError（不静默落桶）。
+VISION_SOURCES = frozenset({"gap", "fast_batch", "stream"})
 
-class PerceptionImageSlot:
-    """一轮内的截图暂存 + 感知缺口 + 已发张数（三者同生死，才拼得出该不该给图）。"""
 
-    __slots__ = ("payload", "gapTools", "given")
+def _resolveVisionBudgetLimit() -> int:
+    """本轮感知图预算上限：上下文窗口与 image_trim_policy 同源自动计算（默认 1、
+    长上下文放宽、硬上限 3）；无人工预算开关。测试可 monkeypatch 本函数。"""
+    window = None
+    try:
+        from neurova.llm import model_facts
+
+        ref = model_facts.resolveActiveModel()
+        if ref is not None:
+            window = model_facts.modelCapabilityFacts(ref).context_window
+    except Exception:  # noqa: BLE001 - 事实不可读按基础档（保守 1）
+        window = None
+    from neurova.computer_use.mode_resolver import perceptionImageBudgetForContext
+
+    return perceptionImageBudgetForContext(window)
+
+
+class TurnVisionBudget:
+    """一轮内的截图预算：待取载荷 + 感知缺口 + 已发张数 + 自适应上限（同一对象）。
+
+    唯一公共写入口是 `requestTurnVision(base64, source)`：已有待取图时**拒绝**
+    第二次请求（不覆盖）、已发张数达上限时拒绝；载荷字段私有（无 setter），
+    外部代码不能直接赋值（AST/导入守卫钉住）。取走即清并计数（一次性消费）。
+    """
+
+    __slots__ = ("_payload", "_gapTools", "_given", "_limit")
 
     def __init__(self) -> None:
-        self.payload: Optional[Dict[str, Any]] = None
+        self._payload: Optional[Dict[str, Any]] = None
         #: 哪些感知工具在本轮报过**具名**缺口（顺序保留，最后一个才是当轮真正卡住的那条）
-        self.gapTools: List[str] = []
-        #: 已随请求发出的张数——成本闸门读它，"一轮至多一张"因此是可验证的事实而非文案
-        self.given = 0
+        self._gapTools: List[str] = []
+        #: 已随请求发出的张数——成本闸门读它，"一轮至多预算张"因此是可验证的事实
+        self._given = 0
+        self._limit: Optional[int] = None
 
-    def offer(self, base64Image: str, toolName: str, mime: str = "image/png") -> None:
+    @property
+    def limit(self) -> int:
+        if self._limit is None:
+            try:
+                self._limit = max(1, int(_resolveVisionBudgetLimit()))
+            except Exception:  # noqa: BLE001 - 解析失败按基础档单源
+                self._limit = MAX_PERCEPTION_IMAGES_PER_TURN
+        return self._limit
+
+    @property
+    def given(self) -> int:
+        return self._given
+
+    @property
+    def payload(self) -> Optional[Dict[str, Any]]:
+        """只读窥视（无 setter，外部不得直接改写）。"""
+        return self._payload
+
+    @property
+    def pendingSource(self) -> str:
+        return str((self._payload or {}).get("source") or "")
+
+    def request(
+        self,
+        base64Image: str,
+        source: str,
+        *,
+        mime: str = "image/png",
+        toolName: str = "",
+        frameId: str = "",
+    ) -> bool:
+        if source not in VISION_SOURCES:
+            raise ValueError(f"未知感知图来源: {source!r}（允许 {sorted(VISION_SOURCES)}）")
         if not base64Image:
-            return
-        # 后产的图覆盖先产的：模型该看到的是"现在"这屏，不是本轮第一屏
-        self.payload = {"base64": base64Image, "toolName": toolName, "mime": mime}
+            return False
+        if self._given >= self.limit:
+            return False
+        if self._payload is not None:
+            return False  # 已有待取图：拒绝第二次请求，不覆盖
+        self._payload = {
+            "base64": base64Image,
+            "toolName": str(toolName or ""),
+            "mime": str(mime or "image/png"),
+            "source": source,
+            "frameId": str(frameId or ""),
+        }
+        return True
 
     def markGap(self, toolName: str) -> None:
-        if toolName and toolName not in self.gapTools:
-            self.gapTools.append(toolName)
+        if toolName and toolName not in self._gapTools:
+            self._gapTools.append(toolName)
 
     def take(self) -> Optional[Dict[str, Any]]:
         """取走即清并计数：没取走就不该计数，取走两次就该拿到 None。"""
-        payload, self.payload = self.payload, None
+        payload, self._payload = self._payload, None
         if payload is not None:
-            self.given += 1
+            self._given += 1
         return payload
 
+    def peek(self) -> Optional[Dict[str, Any]]:
+        return self._payload
 
-def _perception_slot() -> PerceptionImageSlot:
+    def gapTools(self) -> List[str]:
+        return list(self._gapTools)
+
+    def canClaim(self) -> bool:
+        """是否可被装配闸门领取：未超预算 + 有待取图 + gap 来源必须已有具名缺口。"""
+        if self._given >= self.limit:
+            return False
+        payload = self._payload
+        if payload is None:
+            return False
+        if payload.get("source") == "gap" and not self._gapTools:
+            return False
+        return True
+
+
+#: 兼容旧名（既有导入/类型判断）；新代码一律用 TurnVisionBudget。
+PerceptionImageSlot = TurnVisionBudget
+
+
+def _perception_slot() -> TurnVisionBudget:
     slot = _perception_image_var.get()
-    if not isinstance(slot, PerceptionImageSlot):
-        slot = PerceptionImageSlot()
+    if not isinstance(slot, TurnVisionBudget):
+        slot = TurnVisionBudget()
         _perception_image_var.set(slot)
     return slot
 
 
+def requestTurnVision(
+    base64Image: str,
+    source: str,
+    *,
+    toolName: str = "",
+    mime: str = "image/png",
+    frameId: str = "",
+) -> bool:
+    """唯一公共写入口（source ∈ {gap, fast_batch, stream}）；返回是否接收。"""
+    return _perception_slot().request(
+        base64Image, source, mime=mime, toolName=toolName, frameId=frameId
+    )
+
+
 def offerTurnPerceptionImage(base64Image: str, toolName: str, mime: str = "image/png") -> None:
-    """生产者侧唯一写入口（`ToolExecutor._emit_computer_event` 的截图分支）。"""
-    _perception_slot().offer(base64Image, toolName, mime)
+    """生产者兼容入口（截图分支）：以 source="gap" 走 requestTurnVision。"""
+    _perception_slot().request(base64Image, "gap", mime=mime, toolName=toolName)
 
 
 def markTurnPerceptionGap(toolName: str) -> None:
@@ -281,24 +385,39 @@ def peekTurnPerceptionImage() -> Optional[Dict[str, Any]]:
     反而没图可给（闸门自己把资源饿死）。
     """
     slot = _perception_image_var.get()
-    return slot.payload if isinstance(slot, PerceptionImageSlot) else None
+    return slot.peek() if isinstance(slot, TurnVisionBudget) else None
 
 
 def turnPerceptionGivenCount() -> int:
     slot = _perception_image_var.get()
-    return slot.given if isinstance(slot, PerceptionImageSlot) else 0
+    return slot.given if isinstance(slot, TurnVisionBudget) else 0
 
 
 def turnPerceptionGapTools() -> List[str]:
     slot = _perception_image_var.get()
-    return list(slot.gapTools) if isinstance(slot, PerceptionImageSlot) else []
+    return slot.gapTools() if isinstance(slot, TurnVisionBudget) else []
+
+
+def turnVisionBudgetLimit() -> int:
+    return _perception_slot().limit
+
+
+def turnVisionPendingSource() -> str:
+    slot = _perception_image_var.get()
+    return slot.pendingSource if isinstance(slot, TurnVisionBudget) else ""
+
+
+def canClaimTurnVision() -> bool:
+    """装配闸门可领取性（预算对象单源）：未超预算 + 待取图存在 + gap 来源有缺口。"""
+    slot = _perception_image_var.get()
+    return slot.canClaim() if isinstance(slot, TurnVisionBudget) else False
 
 
 def resetTurnPerceptionImage() -> None:
     """轮首**换绑新对象**（不清零旧对象）：并行轮的子任务在轮首之后才创建，
     沿用旧对象会把上一轮的图与缺口续进本轮——和耗时累加器同款纪律。
     """
-    _perception_image_var.set(PerceptionImageSlot())
+    _perception_image_var.set(TurnVisionBudget())
 
 
 def _begin_skill_funnel_turn() -> List[Dict[str, Any]]:
@@ -730,12 +849,18 @@ __all__ = [
     "get_turn_tool_elapsed_measurement",
     "reset_turn_tool_elapsed",
     "PerceptionImageSlot",
+    "TurnVisionBudget",
+    "VISION_SOURCES",
+    "requestTurnVision",
     "offerTurnPerceptionImage",
     "markTurnPerceptionGap",
     "takeTurnPerceptionImage",
     "peekTurnPerceptionImage",
     "turnPerceptionGivenCount",
     "turnPerceptionGapTools",
+    "turnVisionBudgetLimit",
+    "turnVisionPendingSource",
+    "canClaimTurnVision",
     "resetTurnPerceptionImage",
     "MAX_PERCEPTION_IMAGES_PER_TURN",
     "set_turn_injected_reflections",

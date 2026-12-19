@@ -32,13 +32,10 @@ PERCEPTION_ATTACH_REASON = "快照类感知具名失败，且本轮尚未附过�
 
 
 def claimTurnPerception() -> typing.Optional[typing.Dict[str, typing.Any]]:
-    """三闸全开且图片归一化成功时给出载荷，否则 None（**不消费槽**）。"""
+    """预算对象可领取 + 视觉可用 + 归一化成功时给出载荷，否则 None（**不消费槽**）。"""
     from neurova.core import turn_context as _tc
 
-    if _tc.turnPerceptionGivenCount() >= _tc.MAX_PERCEPTION_IMAGES_PER_TURN:
-        return None
-    gapTools = _tc.turnPerceptionGapTools()
-    if not gapTools:
+    if not _tc.canClaimTurnVision():
         return None
 
     from neurova.computer_use.capability_state import CAP_AVAILABLE, reading
@@ -53,11 +50,15 @@ def claimTurnPerception() -> typing.Optional[typing.Dict[str, typing.Any]]:
     if normalized is None:
         return None
     data, mime = normalized
+    gapTools = _tc.turnPerceptionGapTools()
+    source = str(image.get("source") or "gap")
     return {
-        "gapTool": gapTools[-1],
+        "gapTool": gapTools[-1] if gapTools else source,
         "imageTool": image.get("toolName") or "",
         "bytes": data,
         "mime": mime,
+        "source": source,
+        "frameId": image.get("frameId") or "",
     }
 
 
@@ -73,6 +74,7 @@ def commitTurnPerception(agent: typing.Any, offer: typing.Dict[str, typing.Any])
         "type": "perception_image",
         "gapTool": offer.get("gapTool", ""),
         "imageTool": (taken or {}).get("toolName") or offer.get("imageTool", ""),
+        "source": offer.get("source", "gap"),
         "reason": PERCEPTION_ATTACH_REASON,
     })
 

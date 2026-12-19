@@ -58,7 +58,7 @@ EVIDENCE_KINDS = frozenset(
         "window_change",     # 窗口/控件状态变化验证
         "locator_ack",       # 定位器等待并确认交付（Playwright actionability 等）
         "delivery_ack",      # 后端返回的投递确认（如 camofox click 200）
-        "screenshot_diff",   # 动作前后截图差异（预留）
+        "screenshot_diff",   # 动作前后截图差异（观察变化证据；不单独升 confirmed，见 A5）
     }
 )
 REFUSAL_CODES = frozenset(

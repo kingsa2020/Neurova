@@ -16,11 +16,14 @@
 """
 from __future__ import annotations
 
+import asyncio
+import os
 import time
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
 from neurova.computer_use import action_result as ar
+from neurova.computer_use import fast_batch as _fast_batch
 from neurova.computer_use.fast_batch import FAST_ACTIONS, FastPlan, FastStep
 
 __all__ = [
@@ -203,6 +206,75 @@ def _nextHint(stopReason: str, needsObservation: bool) -> str:
     return ""
 
 
+def _fastFramesEnabled() -> bool:
+    raw = str(os.environ.get("NEUROVA_CU_FAST_FRAMES", "") or "").strip().lower()
+    return raw not in ("0", "false", "no", "off")
+
+
+async def _offerFreshFrame(
+    decision: Any, tenantId: str, sessionKey: str
+) -> Dict[str, Any]:
+    """批末申请一次新鲜帧（仅 vision 模型 / fast 模式；预算已占或被禁则如实回报）。"""
+    if not _fastFramesEnabled():
+        return {"fresh_frame_offered": False, "fresh_frame_omitted": "frames_disabled",
+                "fresh_frame_id": ""}
+    profile = getattr(decision, "profile", None) or {}
+    if not bool(profile.get("vision")):
+        return {"fresh_frame_offered": False,
+                "fresh_frame_omitted": "vision_unavailable", "fresh_frame_id": ""}
+    from neurova.computer_use.scoped_state import SessionScope
+
+    try:
+        scope = SessionScope(tenantId, sessionKey)
+    except Exception:  # noqa: BLE001 - 缺少合法作用域不落默认桶
+        return {"fresh_frame_offered": False, "fresh_frame_omitted": "scope_unavailable",
+                "fresh_frame_id": ""}
+    from neurova.computer_use import frame_cache
+
+    await asyncio.sleep(frame_cache.settleSeconds())
+    try:
+        from neurova.computer_use import get_computer_use_manager
+
+        manager = get_computer_use_manager()
+        frame = await asyncio.to_thread(
+            frame_cache.captureFrame, scope, manager,
+            source="fast_batch", issue=True,
+        )
+    except Exception:  # noqa: BLE001 - 抓帧失败如实回报，不伪造
+        frame = None
+    if frame is None:
+        return {"fresh_frame_offered": False, "fresh_frame_omitted": "capture_failed",
+                "fresh_frame_id": ""}
+    from neurova.core import turn_context as _tc
+
+    accepted = False
+    try:
+        accepted = bool(_tc.requestTurnVision(
+            frame_cache.encodePngBase64(frame.pngBytes),
+            "fast_batch",
+            toolName="computer_fast",
+            mime="image/png",
+            frameId=frame.frame_id,
+        ))
+    except Exception:  # noqa: BLE001 - 预算写入失败按未给出
+        accepted = False
+    if accepted:
+        return {"fresh_frame_offered": True, "fresh_frame_omitted": "",
+                "fresh_frame_id": frame.frame_id}
+    try:
+        budgetUsed = (
+            _tc.peekTurnPerceptionImage() is not None
+            or _tc.turnPerceptionGivenCount() >= _tc.turnVisionBudgetLimit()
+        )
+    except Exception:  # noqa: BLE001
+        budgetUsed = False
+    return {
+        "fresh_frame_offered": False,
+        "fresh_frame_omitted": "turn_budget_used" if budgetUsed else "budget_rejected",
+        "fresh_frame_id": "",
+    }
+
+
 async def runFastPlan(
     executor: Any,
     plan: FastPlan,
@@ -255,47 +327,48 @@ async def runFastPlan(
     executed = 0
     effects: List[str] = []
 
-    for step in plan.steps():
-        preStop = _preStepStop(tenantId, sessionKey, targetWindowTitle)
-        if preStop:
-            stopped = True
-            stopReason = preStop
-            stoppedAt = (step.index - 1) if step.index > 0 else None
-            break
-        stepStarted = time.perf_counter()
-        exceptionHit = False
-        try:
-            result = await runStep(executor, step, receipt)
-        except Exception as exc:  # noqa: BLE001 - 步骤异常不重试、如实成拒
-            exceptionHit = True
-            result = {
-                "success": False,
-                "error": f"步骤执行异常: {type(exc).__name__}: {exc}",
-                "code": "backend_error",
+    with _fast_batch.fastBatchScope():
+        for step in plan.steps():
+            preStop = _preStepStop(tenantId, sessionKey, targetWindowTitle)
+            if preStop:
+                stopped = True
+                stopReason = preStop
+                stoppedAt = (step.index - 1) if step.index > 0 else None
+                break
+            stepStarted = time.perf_counter()
+            exceptionHit = False
+            try:
+                result = await runStep(executor, step, receipt)
+            except Exception as exc:  # noqa: BLE001 - 步骤异常不重试、如实成拒
+                exceptionHit = True
+                result = {
+                    "success": False,
+                    "error": f"步骤执行异常: {type(exc).__name__}: {exc}",
+                    "code": "backend_error",
+                }
+            elapsedMs = round((time.perf_counter() - stepStarted) * 1000.0, 2)
+            executed += 1
+            actionResult = _extractActionResult(step, result)
+            effect = str(actionResult.get("effect") or "")
+            effects.append(effect)
+            record: Dict[str, Any] = {
+                "action": step.action,
+                "tool": step.tool,
+                "success": _isStepSuccess(result),
+                "action_result": actionResult,
+                "elapsed_ms": elapsedMs,
             }
-        elapsedMs = round((time.perf_counter() - stepStarted) * 1000.0, 2)
-        executed += 1
-        actionResult = _extractActionResult(step, result)
-        effect = str(actionResult.get("effect") or "")
-        effects.append(effect)
-        record: Dict[str, Any] = {
-            "action": step.action,
-            "tool": step.tool,
-            "success": _isStepSuccess(result),
-            "action_result": actionResult,
-            "elapsed_ms": elapsedMs,
-        }
-        if step.role == "anchor":
-            anchorRecord = record
-        else:
-            followupRecords.append({"index": step.index, **record})
+            if step.role == "anchor":
+                anchorRecord = record
+            else:
+                followupRecords.append({"index": step.index, **record})
 
-        stop = "step_exception" if exceptionHit else _stepStopReason(result, actionResult)
-        if stop:
-            stopped = True
-            stopReason = stop
-            stoppedAt = step.index
-            break
+            stop = "step_exception" if exceptionHit else _stepStopReason(result, actionResult)
+            if stop:
+                stopped = True
+                stopReason = stop
+                stoppedAt = step.index
+                break
 
     if not effects:
         batchEffect = "refused"
@@ -324,8 +397,13 @@ async def runFastPlan(
         "total_steps": plan.total_steps(),
         "frame_id": plan.frame_id,
         "fresh_frame_offered": False,
+        "fresh_frame_omitted": "",
+        "fresh_frame_id": "",
         "next_hint": _nextHint(stopReason, needsObservation),
     }
+    # A4：批末只申请一次新鲜帧（成功或停步；不按步申请、不覆盖已有待取图）
+    envelope.update(await _offerFreshFrame(decision, tenantId, sessionKey))
+    envelope["next_hint"] = _nextHint(stopReason, needsObservation)
 
     # 自动断路器：按 (tenant, model) 滚动统计 fast 失败/未核实率（A1 单源）
     try:

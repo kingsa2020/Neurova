@@ -2229,6 +2229,13 @@ class ComputerToolsMixin:
         if tool_name not in computerActionRefreshTools():
             return
         try:
+            from neurova.computer_use.fast_batch import inFastBatch
+
+            if inFastBatch():
+                return  # 快批步骤不各自补拍，由 computer_fast 批末统一刷新一次
+        except Exception:  # noqa: BLE001 - 标记不可读按原行为刷新
+            pass
+        try:
             await asyncio.sleep(ACTION_REFRESH_DELAY_SECONDS)
             from neurova.computer_use import get_computer_use_manager
 

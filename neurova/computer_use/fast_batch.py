@@ -23,6 +23,8 @@
 """
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import hashlib
 import json
 from dataclasses import dataclass
@@ -44,7 +46,28 @@ __all__ = [
     "FastStep",
     "FastPlan",
     "validateFastPlan",
+    "inFastBatch",
+    "fastBatchScope",
 ]
+
+#: 快批执行期标记（ContextVar）：嵌套步骤执行体在批内不各自补拍刷新，
+#: 由外层 computer_fast 批末统一刷新一次（避免逐步 0.5s 叠加与重复截图）。
+_IN_FAST_BATCH: contextvars.ContextVar = contextvars.ContextVar(
+    "neurova_cu_in_fast_batch", default=False
+)
+
+
+def inFastBatch() -> bool:
+    return bool(_IN_FAST_BATCH.get())
+
+
+@contextlib.contextmanager
+def fastBatchScope():
+    token = _IN_FAST_BATCH.set(True)
+    try:
+        yield
+    finally:
+        _IN_FAST_BATCH.reset(token)
 
 #: 快模 12 类安全动作的唯一映射表（action → 既有工具 + 分类 + 白名单参数）。
 #: `requires_frame`：坐标/SOM 锚点必须携带 fresh frame_id（scroll 仅带 x/y 时要求）。
