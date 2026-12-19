@@ -34,6 +34,7 @@ __all__ = [
     "foregroundDesktopTools",
     "get_active_remote_desktop",
     "get_computer_use_manager",
+    "normalizeKeyChord",
     "reset_computer_use_manager",
     "screen_point_to_screenshot_px",
     "screenshot_px_to_screen_point",
@@ -134,6 +135,33 @@ def normalizeKeyName(part: str) -> str:
     """单键名归一（小写+别名表）；空串原样返回由调用方拒绝。"""
     raw = str(part or "").strip().lower()
     return KEY_ALIASES.get(raw, raw)
+
+
+def normalizeKeyChord(key: typing.Any) -> typing.Optional[typing.List[str]]:
+    """按键/组合键归一与键表校验（单源）：空串/越界键返回 None。
+
+    每段先经 KEY_ALIASES 归一，再以 pyautogui.KEYBOARD_KEYS 校验；
+    依赖不可导入/键表为空时 fail-closed 返回 None（不盲发）。
+    """
+    try:
+        import pyautogui
+    except Exception:  # noqa: BLE001 - 可选依赖缺失按不可用
+        return None
+    names: typing.List[str] = []
+    for part in str(key or "").split("+"):
+        normalized = normalizeKeyName(part)
+        if not normalized:
+            return None
+        names.append(normalized)
+    if not names:
+        return None
+    valid = set(getattr(pyautogui, "KEYBOARD_KEYS", []) or [])
+    if not valid:
+        return None
+    for name in names:
+        if name not in valid:
+            return None
+    return names
 
 
 # P2-4（电脑操控对照评测）：前台输入注入族——会动用户真实鼠标/键盘的
@@ -555,23 +583,13 @@ class ComputerUseManager:
     def press_key(self, key: str, repeat: int = 1, interval: float = 0.05) -> bool:
         """按键/组合键（P2-7）：'+' 组合键走 hotkey，单键走 press；别名归一后以
         pyautogui 键表校验，表外键名拒绝（不盲发）。"""
+        names = normalizeKeyChord(key)
+        if not names:
+            logger.warning("按键参数为空或不在 pyautogui 键表: %r（合法示例 enter/ctrl+s）", key)
+            return False
         try:
             import pyautogui
 
-            names = []
-            for part in str(key or "").split("+"):
-                normalized = normalizeKeyName(part)
-                if not normalized:
-                    logger.warning("按键参数为空: %r", part)
-                    return False
-                names.append(normalized)
-            if not names:
-                return False
-            valid = set(getattr(pyautogui, "KEYBOARD_KEYS", []) or [])
-            for name in names:
-                if name not in valid:
-                    logger.warning("按键不在 pyautogui 键表: %r（合法示例 enter/ctrl+s）", name)
-                    return False
             repeat = max(1, int(repeat or 1))
             interval = max(0.0, float(interval or 0.0))
             for i in range(repeat):

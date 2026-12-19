@@ -143,6 +143,28 @@ refused 结果由 `REFUSAL_RETRY_ADVICE`（`action_result.py`，单一事实源�
   `test_fast_batch.py`、`test_fast_risk_gate.py`、`test_desktop_authorizer.py`、`test_frame_cache.py`、
   `tests/unit/agent/test_turn_vision_budget.py`、`test_effect_check.py`。
 
+## 本地零模型命令（B1）
+
+- 解析单源 `computer_use/fast_commands.parseFastCommand(text)`：只产出 `{"anchor": {...}, "followups": []}`
+  单锚点形态，白名单（中/英）：`scroll up|down [N|a bit|a little]` / `向上滚动|向下滚动 [N|一点|一下]`
+  （N 1..20，缺省 3；向上正/向下负）、`next tab` / `previous tab`、`zoom in|out|reset`、
+  方向/翻页键（up/down/left/right/page up/page down/home/end 与中文键名）、
+  `press <chord>` / `按 <chord>`（每段经 `KEY_ALIASES` + pyautogui 键表单源 `normalizeKeyChord` 校验）、
+  `type <literal>` / `输入 <literal>` / `键入 <literal>`、`wait` / `等待`（`condition=stable`）。
+  不含 open/click/坐标动作、不接 shell/ssh/任意脚本；未命中/歧义/越界严格 `None`。
+- 输入边界自动拦截：`ChatPreflightMixin._check_local_computer_command`（所有经 `agent.chat` 的
+  API/渠道/控制台/移动端/语音文本共用同一前置预检）命中即经
+  `validateFastPlan` → `DesktopAuthorizer` → `step_executor.runFastPlan` → `action_result`
+  执行（`mode_resolver.localCommandScope()`，**零模型**，`command_dispatched` 短路 LLM）；
+  未命中不改原路径；`NEUROVA_CU_LOCAL_COMMANDS=off` 或 `NEUROVA_CU_MODE=off` 不拦截。
+- 受控 REST：`POST /api/v1/computer/command`（`CommandRequest{text, session_id?}`）复用
+  `/v1/computer/*` 登录鉴权、前台租约（`controller_busy` 409）、暂停位（`desktop_paused` 409）、
+  同租户/会话授权摘要与桌面审计；未命中 400 `missing_params`；通道关闭/Mode off 403；
+  `computer_fast` 模型工具 schema 不含 `command` 字段（攻击面隔离），不扩 CLI 命令。
+  环境变量：`NEUROVA_CU_LOCAL_COMMANDS=off`（自动拦截关闭、REST 403）。
+- 测试：`tests/unit/computer_use/test_fast_commands.py`、
+  `tests/unit/api/test_computer_command_api.py`。
+
 ## 已证明矩阵（delivered = 测试断言过状态变化）
 
 | 后端 | 动作 | 路线 | 证据 | 证明 |
@@ -169,3 +191,4 @@ refused 结果由 `REFUSAL_RETRY_ADVICE`（`action_result.py`，单一事实源�
 | desktop: 远程会话（P1-2） | remote_open/list/select/clear/close | remote | 单测：真 DesktopSessionPool claim/release + ContextVar 绑定切换 + 属主拒绝（tests/unit/computer_use/test_remote_sessions.py）；真机 open 因本机无沙箱/RDP 提供方报 desktop_provider_unavailable，list/select 按契约返回空表/session_not_found | 本机无来宾 fixture，真机多机 live-verify 待环境 |
 | desktop: 录制（P2） | computer_record_workflow（start/status/stop/cancel） | not_applicable | 真机：start→click+type 录 2 步（screenshot 只读未录）→stop 落 neurflow 草稿（start/agent/end，任务书含步骤与“重新观察”），读回后清理；open 录制无提供方时如实 backend_error | 2026-12-02 live-verify（ToolExecutor + neurflow storage） |
 | desktop: 快模效果核验（A5） | computer_fast 单锚点 click + 前后帧差分 + ledger | global_input | 单测：有变化→partial+`screenshot_diff`、无变化→`suspected_noop` 无 evidence 且 ledger 可按 `action_id` 清账、缺帧/坏帧→`unverifiable`、confirmed 仅 `screenshot_diff` 抛 `ActionResultError`、语义探针组合 confirmed；真机 Notepad live-verify：点「编辑」菜单→`partial`/`["screenshot_diff"]`/`completion=partial`；点空白 (700,600)→`suspected_noop` 无 evidence/`retry=reobserve`/`next_hint` 含「未见变化，勿重放」；`computer_status.unverified_actions=1`→`computer_verify(resolves)` 清账→0 | tests/unit/computer_use/test_effect_check.py / test_action_result.py；2026-12-19 live-verify（真 ToolExecutor + Notepad，tenant=default session=a5-live-session） |
+| desktop: 本地零模型命令（B1） | 输入边界 `scroll down` → FastPlan 共享链（零模型） | global_input | 单测：中英白名单/负例/注入/输出过 `validateFastPlan`、schema 无 `command`、聊天边界命中不调模型与未命中原路径、REST 鉴权/租约 409/暂停 409/租户隔离/授权 digest/审计；真机 live-verify：真 `ChatPreflightMixin._check_local_computer_command` 「scroll down」→ `model_facts.resolveActiveModel` 调用 0 次、`command_dispatched=true`、anchor `action_result`（route=global_input/effect=suspected_noop/retry=reobserve）、`EventType.COMPUTER_ACTION` 面板事件 computer_scroll + computer_fast、审计表 `tool_name=computer_fast session_id=b1-live-session`；普通任务 miss 不拦截（reply None/audit 不变） | tests/unit/computer_use/test_fast_commands.py / tests/unit/api/test_computer_command_api.py；2026-12-19 live-verify（Notepad 长文档，session=b1-live-session） |

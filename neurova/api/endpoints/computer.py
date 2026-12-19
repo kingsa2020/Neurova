@@ -88,6 +88,13 @@ class ShellRequest(BaseModel):
     timeout: int = 30
 
 
+class CommandRequest(BaseModel):
+    """B1 本地零模型命令（受控 REST 面；不进模型工具 schema）。"""
+
+    text: str
+    session_id: typing.Optional[str] = None
+
+
 class FileReadRequest(BaseModel):
     path: str
     encoding: str = "utf-8"
@@ -506,6 +513,129 @@ async def scroll(body: ScrollRequest):
             "horizontal_clicks": horizontal,
         },
     }
+
+
+def _commandExecutor(currentUser: Dict[str, Any], sessionId: str):
+    """REST /command 的最小执行器（同一 ToolExecutor 管道/授权/租约/审计）。"""
+    from types import SimpleNamespace
+
+    from neurova.tool_executor import ToolExecutor
+
+    userId = str((currentUser or {}).get("user_id") or "")
+    agent = SimpleNamespace(
+        _current_user_id=userId,
+        current_user_id=userId,
+        config=SimpleNamespace(agent_id="rest-computer", user_id=userId),
+        current_session_id=sessionId,
+        _current_user_input="",
+    )
+    return ToolExecutor(agent)
+
+
+@router.post("/command")
+async def command(
+    body: CommandRequest,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """B1：本地零模型电脑命令（受控 REST 面）。
+
+    复用 `/v1/computer/*` 鉴权（router 级 get_current_user）、前台租约/暂停位（同一
+    `foreground_lease`/`desktop_pause` 单源）与共享 FastPlan 链（`validateFastPlan`
+    →`DesktopAuthorizer`→`SharedStepExecutor`→`action_result`）。只接受白名单命令，
+    不接受任意 shell/脚本；模型工具 schema 不含此入口。
+    """
+    from neurova.computer_use import fast_commands, mode_resolver
+
+    text = str(body.text or "")
+    _log_action("command", {"text_len": len(text)})
+    if not fast_commands.localCommandsEnabled():
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "unsupported_method",
+                    "message": "本地电脑命令通道已关闭（NEUROVA_CU_LOCAL_COMMANDS=off）"},
+        )
+    parsed = fast_commands.parseFastCommand(text)
+    if parsed is None:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "missing_params",
+                    "message": "未命中本地命令白名单（仅支持 scroll/zoom/tab/按键/type/wait）"},
+        )
+    userId = str((current_user or {}).get("user_id") or "").strip()
+    if not userId:
+        raise HTTPException(
+            status_code=401,
+            detail={"code": "permission_required", "message": "缺少用户身份"},
+        )
+    if mode_resolver.requestedMode() == "off":
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "unsupported_method",
+                    "message": "电脑操控已被 NEUROVA_CU_MODE=off 关闭"},
+        )
+    sessionId = str(body.session_id or "rest-command").strip() or "rest-command"
+    from neurova.auth.user_group_model import currentUserTenantId
+    from neurova.computer_use import desktop_pause
+    from neurova.core import turn_context as _tc
+    from neurova.core.identity_context import (
+        clear_request_user_id,
+        get_request_user_id,
+        set_request_user_id,
+    )
+
+    prevUser = get_request_user_id()
+    prevSession = _tc.get_turn_session_id()
+    prevInput = _tc.get_turn_user_input()
+    set_request_user_id(userId)
+    _tc.set_turn_identity(text, sessionId)
+    try:
+        tenant = str(currentUserTenantId() or "default")
+        if desktop_pause.checkPaused(tenant, sessionId):
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "desktop_paused",
+                        "message": "用户已暂停 Agent 桌面操作；恢复后再试"},
+            )
+        executor = _commandExecutor(current_user, sessionId)
+        result = await fast_commands.executeLocalCommand(
+            executor, text, tenantId=tenant, sessionKey=sessionId, source="rest",
+        )
+    finally:
+        if prevUser:
+            set_request_user_id(prevUser)
+        else:
+            clear_request_user_id()
+        _tc.set_turn_identity(prevInput or "", prevSession)
+
+    if result is None:
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "unsupported_method", "message": "本地命令通道关闭或模式被禁用"},
+        )
+    anchor = result.get("anchor") if isinstance(result.get("anchor"), dict) else {}
+    anchorAr = anchor.get("action_result") if isinstance(anchor, dict) else {}
+    topAr = result.get("action_result") if isinstance(result.get("action_result"), dict) else {}
+    refusalCode = str(
+        (anchorAr or {}).get("refusal_code")
+        or (topAr or {}).get("refusal_code")
+        or result.get("code")
+        or ""
+    )
+    if refusalCode in ("controller_busy", "desktop_paused"):
+        raise HTTPException(
+            status_code=409,
+            detail={"code": refusalCode,
+                    "message": str(result.get("error") or refusalCode),
+                    "result": result},
+        )
+    if refusalCode in ("permission_required", "unsupported_method", "sandbox_session_required"):
+        raise HTTPException(
+            status_code=403,
+            detail={"code": refusalCode,
+                    "message": str(result.get("error") or refusalCode),
+                    "result": result},
+        )
+    return {"code": 0, "message": "command executed", "data": result}
 
 
 

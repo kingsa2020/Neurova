@@ -28,6 +28,7 @@ class ChatPreflightMixin:
         await self._check_compact_command(ctx)
         await self._check_review_command(ctx)
         await self._check_command_dispatch(ctx)
+        await self._check_local_computer_command(ctx)
         await self._check_tool_memory(ctx)
         await self._check_skill_acquisition(ctx)
         await self._check_nl_synthesis(ctx)
@@ -371,3 +372,68 @@ class ChatPreflightMixin:
             ctx.metadata["command_dispatched"] = True
         except Exception as e:
             logger.warning("命令分发失败（回落 LLM 流程）: %s", e)
+
+    async def _check_local_computer_command(self, ctx: ChatContext):
+        """B1：本地零模型电脑命令（输入边界自动拦截）。
+
+        命中白名单（scroll/zoom/tab/按键/type/wait，见 `fast_commands.parseFastCommand`）
+        → 经同一 `validateFastPlan`/`DesktopAuthorizer`/`SharedStepExecutor` 执行并
+        `command_dispatched` 短路 LLM；未命中原样进入模型路径。`NEUROVA_CU_LOCAL_COMMANDS=off`
+        回退不拦截；无 executor 时不误伤，命中后的执行异常如实回执不静默吞掉。
+        """
+        if isinstance(ctx.metadata, dict) and (
+            ctx.metadata.get("command_dispatched") or ctx.metadata.get("user_prompt_blocked")
+        ):
+            return
+        try:
+            from neurova.computer_use import fast_commands
+
+            if not fast_commands.localCommandsEnabled():
+                return
+            executor = getattr(self._agent, "tool_executor", None)
+            if executor is None:
+                executor = getattr(self, "tool_executor", None)
+            if executor is None:
+                return
+            try:
+                from neurova.auth.user_group_model import currentUserTenantId
+
+                tenant = str(currentUserTenantId() or "")
+            except Exception:  # noqa: BLE001 - 租户读不到按空租户（授权器仍按当前身份）
+                tenant = ""
+            meta = ctx.metadata if isinstance(ctx.metadata, dict) else {}
+            result = await fast_commands.executeLocalCommand(
+                executor,
+                ctx.user_input or "",
+                tenantId=tenant,
+                sessionKey=str(ctx.session_id or ""),
+                source=str(meta.get("source_channel") or meta.get("channel") or "chat"),
+            )
+            if result is None:
+                return  # 未命中：原路径不动
+            if ctx.event_emitter is None and callable(meta.get("event_emitter")):
+                ctx.event_emitter = meta.get("event_emitter")
+            ctx.reply = fast_commands.formatLocalCommandReply(result, ctx.user_input or "")
+            ctx.metadata = dict(meta)
+            ctx.metadata["command_dispatched"] = True
+            anchor = result.get("anchor") if isinstance(result.get("anchor"), dict) else {}
+            ctx.metadata["local_computer_command"] = {
+                "text": str(ctx.user_input or "").strip(),
+                "success": bool(result.get("success")),
+                "batch_effect": result.get("batch_effect"),
+                "completion": result.get("completion"),
+                "stop_reason": result.get("stop_reason") or "",
+                "action_result": (anchor or {}).get("action_result"),
+                "source": meta.get("source_channel") or "chat",
+            }
+            if callable(getattr(ctx, "event_emitter", None)):
+                try:
+                    ctx.event_emitter("content", ctx.reply)
+                except Exception:  # noqa: BLE001 - 发射失败不影响落盘
+                    logger.debug("本地命令回复发射失败", exc_info=True)
+            logger.info(
+                "本地零模型电脑命令已执行: session=%s input=%r completion=%s",
+                ctx.session_id, str(ctx.user_input or "").strip()[:40], result.get("completion"),
+            )
+        except Exception as e:  # noqa: BLE001 - 命令层异常不崩轮，回落模型路径
+            logger.warning("本地零模型电脑命令失败（回落 LLM 流程）: %s", e)

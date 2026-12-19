@@ -23,6 +23,8 @@ slow(environment_capability_missing)；否则 fast(fast_vision_ready / fast_sema
 """
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import os
 import threading
 from collections import deque
@@ -60,6 +62,9 @@ __all__ = [
     "resolveComputerUseMode",
     "statusBlock",
     "resetCircuitForTest",
+    "LOCAL_COMMAND_REASON",
+    "inLocalCommandScope",
+    "localCommandScope",
 ]
 
 MODE_ENV = "NEUROVA_CU_MODE"
@@ -67,6 +72,26 @@ MODE_FAST = "fast"
 MODE_SLOW = "slow"
 MODE_AUTO = "auto"
 VALID_REQUESTED = frozenset({"auto", "off", "force_slow", "force_fast", "shadow"})
+LOCAL_COMMAND_REASON = "local_command"
+#: 本地零模型命令（B1）执行作用域：用户显式命令不经模型选型，仍走同一
+#: FastPlan 校验/授权/执行链；`NEUROVA_CU_MODE=off` kill switch 仍优先阻断。
+_LOCAL_COMMAND_SCOPE: contextvars.ContextVar = contextvars.ContextVar(
+    "neurova_cu_local_command", default=False
+)
+_LOCAL_COMMAND_ACTIONS: Tuple[str, ...] = ("scroll", "type", "paste", "key", "wait")
+
+
+def inLocalCommandScope() -> bool:
+    return bool(_LOCAL_COMMAND_SCOPE.get())
+
+
+@contextlib.contextmanager
+def localCommandScope():
+    token = _LOCAL_COMMAND_SCOPE.set(True)
+    try:
+        yield
+    finally:
+        _LOCAL_COMMAND_SCOPE.reset(token)
 
 #: 上下文窗口分档（token）：< COORDS_MIN 或未知=仅单锚点；< SHORT=短（2）；其余常规（7）
 COORDS_MIN_CONTEXT_TOKENS = 8_192
@@ -466,6 +491,16 @@ def resolveComputerUseMode(
 ) -> ComputerUseModeDecision:
     """本次请求的电脑操控模式判定（纯函数为主，外部事实均可注入替身）。"""
     requested = requestedMode(settings=settings, env=env)
+    if inLocalCommandScope():
+        if requested == "off":
+            return ComputerUseModeDecision(
+                mode=MODE_SLOW, eligible=False, reason="config_off", requested=requested,
+            )
+        return ComputerUseModeDecision(
+            mode=MODE_FAST, eligible=True, reason=LOCAL_COMMAND_REASON,
+            requested="local", profile={}, fast_actions=_LOCAL_COMMAND_ACTIONS,
+            max_followups=0, allow_coords=False,
+        )
     profile = _profileOf(facts)
 
     if requested in ("off", "force_slow"):
