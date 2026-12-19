@@ -706,7 +706,19 @@ class UnifiedVectorStore:
                 m.get("content", "") for m in memories if m.get("id", "") not in existing_ids
             ]
             if new_docs:
+                prevDim = max(len(self._tfidf_vocabulary), 100)
                 self._extend_idf(new_docs)
+                newDim = max(len(self._tfidf_vocabulary), 100)
+                if (newDim > prevDim and self.memory_vectors
+                        and all(len(v) == prevDim for v in self.memory_vectors)):
+                    # 词表扩张使 dim 增大：标准 TF-IDF 向量末尾补零保持维度一致
+                    #（新词不属于旧文档，零权重语义正确），避免旧向量与新查询
+                    # 长度不等被 cosine 判 0 而静默失联。
+                    pad = newDim - prevDim
+                    self.memory_vectors = [
+                        list(v) + [0.0] * pad for v in self.memory_vectors
+                    ]
+                    self._np_matrix = None
         else:
             self._update_idf([m.get("content", "") for m in memories])
             self.memory_vectors = []
