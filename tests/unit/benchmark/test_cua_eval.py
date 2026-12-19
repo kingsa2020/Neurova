@@ -399,3 +399,63 @@ class TestDoneWithoutVerify:
         report = runCuaTasksRepeated([_task("t1", passed=False)], episode, repeats=2)
         assert report["done_without_verify_tasks"] == 2, "跨轮累计"
         assert report["per_task"][0]["done_without_verify"] is True
+
+
+class TestModeMetricsFields:
+    """B4：评测行记录 mode/mode_reason/steps/stopped_at/unverified_count，不改评分口径。"""
+
+    def test_explicitFieldsAreRecorded(self):
+        def episode(task):
+            return {
+                "mode": "fast", "mode_reason": "fast_vision_ready",
+                "steps": 2, "stopped_at": 1, "unverified_count": 1,
+            }
+
+        report = runCuaTasks([_task("t1", passed=True)], episode)
+        row = report["per_task"][0]
+        assert row["mode"] == "fast"
+        assert row["mode_reason"] == "fast_vision_ready"
+        assert row["steps"] == 2
+        assert row["stopped_at"] == 1
+        assert row["unverified_count"] == 1
+        assert report["unverified_total"] == 1
+        assert row["passed"] is True and row["score"] == 1.0
+
+    def test_derivedFromFastEnvelopeAndSlowActionResult(self):
+        def fastEpisode(task):
+            return {"action_results": [{"tool": "computer_fast", "result": {
+                "success": False, "mode": "fast", "mode_reason": "fast_vision_ready",
+                "executed_steps": 1, "batch_effect": "suspected_noop",
+                "stopped_at": 0, "needs_observation": True,
+            }}]}
+
+        report = runCuaTasks([_task("t1", passed=False)], fastEpisode)
+        row = report["per_task"][0]
+        assert row["mode"] == "fast" and row["mode_reason"] == "fast_vision_ready"
+        assert row["steps"] == 1 and row["unverified_count"] == 1
+        assert row["passed"] is False
+
+        def slowEpisode(task):
+            return {
+                "mode": "slow", "mode_reason": "model_without_tool_use",
+                "action_results": [
+                    {"tool": "computer_type", "result": {
+                        "success": True,
+                        "action_result": {"route": "uia", "effect": "confirmed",
+                                          "delivery": "background",
+                                          "evidence": ["value_readback"]},
+                    }},
+                    {"tool": "computer_key", "result": {
+                        "success": True,
+                        "action_result": {"route": "global_input",
+                                          "effect": "unverifiable",
+                                          "delivery": "foreground"},
+                    }},
+                ],
+            }
+
+        out = runCuaTasks([_task("t1", passed=True)], slowEpisode)
+        r = out["per_task"][0]
+        assert r["mode"] == "slow" and r["mode_reason"] == "model_without_tool_use"
+        assert r["steps"] == 2 and r["unverified_count"] == 1
+        assert r["stopped_at"] is None

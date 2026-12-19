@@ -214,6 +214,26 @@ refused 结果由 `REFUSAL_RETRY_ADVICE`（`action_result.py`，单一事实源�
   EvalCase `computer-probe-readonly-v1`；测试 `tests/unit/computer_use/test_computer_probe.py`。
 - 回滚：`NEUROVA_CU_PROBE=off`（工具面隐藏 + 执行拒绝）。
 
+## 模式评测矩阵与收口（B4）
+
+- 离线四画像矩阵（`tests/unit/computer_use/test_mode_matrix_eval.py`）：vision+tool_use→
+  `fast/fast_vision_ready`（坐标可用/followups 7/工具面含 fast/单锚点批 confirmed）；
+  无 vision+tool_use→`fast/fast_semantic_ready`（无坐标/followups 7/语义子集成功）；
+  无 tool_use→`slow/model_without_tool_use`（fast 隐藏+执行拒绝 `unsupported_method`）；
+  context 未知→`fast/fast_semantic_ready`（无坐标/followups 0/带 followup 被拒）；
+  默认 auto / `off` / `force_slow` / `shadow`（仅诊断 `candidate_mode`）/ `force_fast` 与自动断路器
+  （5 样例失败/未核实 open→slow `auto_circuit_open`；300s 冷却 half_open 成功恢复 closed）。
+- cua_sim 同任务三路（`tests/e2e/cua_sim/test_mode_three_way.py`）：slow（3 步/4 调用/1 未核实）、
+  fast（2 步/2 调用/0 未核实）、fast-失败回退 slow（4 步/5 调用/2 未核实），三路得分均 1.0。
+- `cua_eval` 记录字段（不改评分口径）：per-task `mode/mode_reason/steps/stopped_at/
+  unverified_count` + `unverified_total`；显式字段优先，缺省从 fast 信封/慢模 action_result 保守推导。
+- 真机 Notepad fixture（固定 gpt-4o 画像，3 次/路径）：自动模式 `fast/fast_vision_ready`
+  fast 批 3/3 confirmed（平均 2860.9ms；单步含前后帧/核验开销）、slow 3/3 confirmed（平均 1107.3ms）；
+  `force_slow` 读数 `slow/config_off`、fast 调用被拒（首条 `unsupported_method`，同参复调被 retry 门抑制）、
+  慢模 3/3 confirmed（平均 ~1104ms）。完整读数报告见本地 `docs/05-reports/computer-use-mode-ab-eval-2026-12-20.md`
+  （该目录为 gitignore，关键读数已并入本台账）。自动断路器阈值保持单源默认，回归即自动降 slow 且
+  `NEUROVA_CU_MODE=off` 可一键回退。
+
 ## 已证明矩阵（delivered = 测试断言过状态变化）
 
 | 后端 | 动作 | 路线 | 证据 | 证明 |

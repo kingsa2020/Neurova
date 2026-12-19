@@ -407,6 +407,89 @@ class CodeExecEpisodeAdapter:
         }
 
 
+def _recordEffect(result: Any) -> str:
+    """从单条动作结果抽效果档（action_result / fast 批 batch_effect / anchor 收据）。"""
+    if not isinstance(result, dict):
+        return ""
+    actionResult = result.get("action_result")
+    if isinstance(actionResult, dict) and actionResult.get("effect"):
+        return str(actionResult.get("effect"))
+    if result.get("batch_effect"):
+        return str(result.get("batch_effect"))
+    anchor = result.get("anchor")
+    if isinstance(anchor, dict):
+        anchorResult = anchor.get("action_result")
+        if isinstance(anchorResult, dict) and anchorResult.get("effect"):
+            return str(anchorResult.get("effect"))
+    return ""
+
+
+def _evidenceMetrics(evidence: Dict[str, Any]) -> Dict[str, Any]:
+    """B4 评测记录字段（不改评分口径）：mode/mode_reason/steps/stopped_at/unverified_count。
+
+    优先读 episode 显式字段；缺省从动作结果保守推导（fast 信封带 mode/
+    executed_steps/batch_effect；慢模动作带 action_result.effect）。未知一律
+    如实留空/0，不臆造。
+    """
+    results = [
+        entry.get("result")
+        for entry in (evidence.get("action_results") or [])
+        if isinstance(entry, dict) and not entry.get("invalid")
+    ]
+    mode = str(evidence.get("mode") or "")
+    modeReason = str(evidence.get("mode_reason") or "")
+    for result in reversed(results):
+        if not isinstance(result, dict):
+            continue
+        if not mode and result.get("mode"):
+            mode = str(result.get("mode"))
+        if not modeReason and result.get("mode_reason"):
+            modeReason = str(result.get("mode_reason"))
+        if mode and modeReason:
+            break
+    steps = evidence.get("steps")
+    if steps is None:
+        steps = evidence.get("executed_steps")
+    if steps is None:
+        steps = 0
+        for result in results:
+            if isinstance(result, dict) and result.get("executed_steps") is not None:
+                try:
+                    steps += max(0, int(result.get("executed_steps") or 0))
+                except (TypeError, ValueError):
+                    pass
+            else:
+                steps += 1
+    unverified = evidence.get("unverified_count")
+    if unverified is None:
+        unverified = 0
+        for result in results:
+            effect = _recordEffect(result)
+            if effect in ("unverifiable", "suspected_noop", "outcome_unknown"):
+                unverified += 1
+            elif (
+                isinstance(result, dict)
+                and result.get("needs_observation") is True
+                and effect != "confirmed"
+            ):
+                unverified += 1
+    try:
+        stepCount = max(0, int(steps or 0))
+    except (TypeError, ValueError):
+        stepCount = 0
+    try:
+        unverifiedCount = max(0, int(unverified or 0))
+    except (TypeError, ValueError):
+        unverifiedCount = 0
+    return {
+        "mode": mode,
+        "mode_reason": modeReason,
+        "steps": stepCount,
+        "stopped_at": evidence.get("stopped_at", None),
+        "unverified_count": unverifiedCount,
+    }
+
+
 def runCuaTasks(
     tasks: List[CuaTask],
     episodeFn: EpisodeFn,
@@ -454,6 +537,7 @@ def runCuaTasks(
         doneWithoutVerify = bool(evidence.get("claimed_done")) and (
             lastTool != "" and lastTool not in _CUA_OBSERVATION_TOOLS
         )
+        metrics = _evidenceMetrics(evidence)
 
         perTask.append(
             {
@@ -464,6 +548,11 @@ def runCuaTasks(
                 "error": error,
                 "details": details,
                 "latency_ms": round(elapsedMs, 2),
+                "mode": metrics["mode"],
+                "mode_reason": metrics["mode_reason"],
+                "steps": metrics["steps"],
+                "stopped_at": metrics["stopped_at"],
+                "unverified_count": metrics["unverified_count"],
                 "action_invalid": int(evidence.get("action_invalid") or 0),
                 "replanned": bool(evidence.get("replanned")),
                 "done_without_verify": doneWithoutVerify,
@@ -482,6 +571,7 @@ def runCuaTasks(
         "tasks_failed": sum(1 for row in judgedRows if not row["passed"]),
         "tasks_infra_failed": tasksTotal - len(judgedRows),
         "action_invalid_total": sum(row["action_invalid"] for row in perTask),
+        "unverified_total": sum(row["unverified_count"] for row in perTask),
         "done_without_verify_tasks": sum(
             1 for row in perTask if row["done_without_verify"]
         ),
