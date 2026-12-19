@@ -184,15 +184,28 @@ export class SettingViewHelper {
         group: 'device_bridge',
       });
     }
+    const taskItems: SettingItem[] = [{
+      key: 'device_bridge_start_task', label: '开始任务窗口',
+      description: '向服务端申请显式任务窗口（前台）',
+      type: 'action', value: '', defaultValue: '', group: 'device_bridge',
+    }, {
+      key: 'device_bridge_end_task', label: '结束任务窗口',
+      description: '结束当前显式任务窗口并解除本地武装',
+      type: 'action', value: '', defaultValue: '', group: 'device_bridge',
+    }];
     const next: SettingGroup[] = [];
     let merged = false;
     for (const group of groups) {
       if (group.key === 'device_bridge') {
         const items: SettingItem[] = [];
         for (const item of group.items) {
-          if (item.key.indexOf('device_cap.') !== 0) {
+          if (item.key.indexOf('device_cap.') !== 0 &&
+            item.key !== 'device_bridge_start_task' && item.key !== 'device_bridge_end_task') {
             items.push(item);
           }
+        }
+        for (const item of taskItems) {
+          items.push(item);
         }
         for (const item of capabilityItems) {
           items.push(item);
@@ -209,6 +222,9 @@ export class SettingViewHelper {
         description: '执行端连接 · 已授权能力快照',
         type: 'action', value: '', defaultValue: '', group: 'device_bridge',
       }];
+      for (const item of taskItems) {
+        items.push(item);
+      }
       for (const item of capabilityItems) {
         items.push(item);
       }
@@ -631,6 +647,13 @@ export struct SettingPage {
       this.msg.info(connected
         ? `设备桥已连接（已授权能力：${authorized.length > 0 ? authorized.join('/') : '无，请在下方开启'}）`
         : '设备桥未连接（完成配对并进入对话页后建立）');
+    } else if (key === 'device_bridge_start_task') {
+      // H-03：显式任务窗口——向服务端发 device:task start，本地 armed 以 active 回执为准
+      const taskId = DeviceBridgeService.getInstance().startTaskWindow();
+      this.msg.info(`已申请任务窗口 ${taskId}（等待服务端确认）`);
+    } else if (key === 'device_bridge_end_task') {
+      DeviceBridgeService.getInstance().endTaskWindow();
+      this.msg.info('已请求结束任务窗口');
     } else {
       this.msg.info('功能开发中');
     }

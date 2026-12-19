@@ -25,6 +25,7 @@ import {
 } from './DeviceCapabilityExecutors';
 import { ScreenCaptureExecutor } from './ScreenCaptureExecutor';
 import { CapabilityAuthStore, CLAIMED_CAPABILITIES } from './CapabilityAuthStore';
+import { DeviceTaskWindowGate } from './DeviceTaskWindowGate';
 
 const TAG = 'DeviceBridgeService';
 
@@ -40,6 +41,11 @@ export class DeviceBridgeService {
   private connectedHandler?: (data: Object) => void;
   private foregroundHandler?: (data: Object) => void;
   private backgroundHandler?: (data: Object) => void;
+  private taskHandler?: (data: Object) => void;
+  private cancelHandler?: (data: Object) => void;
+  private taskGate?: DeviceTaskWindowGate;
+  private cancelledCommands: Set<string> = new Set();
+  private pendingTaskId: string = '';
 
   private constructor() {
   }
@@ -86,11 +92,14 @@ export class DeviceBridgeService {
         // §8.4：截屏感知（截屏执行器在能力未授权时由派发器闸拒绝）
         new ScreenCaptureExecutor(context),
       ];
+      const taskGate = new DeviceTaskWindowGate();
+      this.taskGate = taskGate;
       this.dispatcher = new DeviceBridgeDispatcher(
         executors,
         (): string => this.appState(),
         128,
         (action: string): boolean => this.authStore !== undefined && this.authStore.isEnabled(action),
+        taskGate,
       );
 
       this.connectedHandler = (_data: Object) => {
@@ -106,11 +115,19 @@ export class DeviceBridgeService {
       this.backgroundHandler = (_data: Object) => {
         this.appIsForeground = false;
       };
+      this.taskHandler = (data: Object) => {
+        this.handleTaskFrame(data as Record<string, Object>);
+      };
+      this.cancelHandler = (data: Object) => {
+        this.handleCancelFrame(data as Record<string, Object>);
+      };
       this.bus.on('ws:connected', this.connectedHandler);
       this.bus.on('device:execute', this.executeHandler);
+      this.bus.on('device:task', this.taskHandler);
+      this.bus.on('device:cancel', this.cancelHandler);
       this.bus.on('app:foreground', this.foregroundHandler);
       this.bus.on('app:background', this.backgroundHandler);
-      this.logger.info(TAG, '设备桥服务已装配（MOB-C 能力闸 + 截屏上报）');
+      this.logger.info(TAG, '设备桥服务已装配（MOB-C 能力闸 + H-03 任务窗口门 + 截屏上报）');
     } finally {
       this.initPromise = undefined;
     }
@@ -152,6 +169,73 @@ export class DeviceBridgeService {
     this.reportCapabilitiesChanged();
   }
 
+  /** H-03：向服务端申请显式任务窗口（start 帧；armed 以服务端 active 回执为准） */
+  startTaskWindow(): string {
+    const taskId = `harmony-${Date.now()}-${Math.floor(Math.random() * 100000)}`;
+    this.pendingTaskId = taskId;
+    const frame: Record<string, Object> = {
+      'type': 'device:task',
+      'action': 'start',
+      'task_id': taskId,
+      'app_state': this.appState(),
+    };
+    this.ws.send(JSON.stringify(frame));
+    return taskId;
+  }
+
+  /** H-03：结束当前任务窗口（end 帧；本地 armed 以服务端 ended 回执解除） */
+  endTaskWindow(): void {
+    const armedId = this.taskGate !== undefined ? this.taskGate.currentTaskId() : '';
+    const taskId = armedId.length > 0 ? armedId : this.pendingTaskId;
+    if (taskId.length === 0) {
+      return;
+    }
+    const frame: Record<string, Object> = {
+      'type': 'device:task',
+      'action': 'end',
+      'task_id': taskId,
+      'app_state': this.appState(),
+    };
+    this.ws.send(JSON.stringify(frame));
+    this.pendingTaskId = '';
+  }
+
+  /** H-03：消费 device:task（active 武装 / ended·error 解除；expires_at 秒或毫秒） */
+  private handleTaskFrame(frame: Record<string, Object>): void {
+    const gate = this.taskGate;
+    if (gate === undefined) {
+      return;
+    }
+    const taskId = String(frame['task_id'] ?? '');
+    if (taskId.length === 0) {
+      return;
+    }
+    const status = String(frame['status'] ?? '');
+    const action = String(frame['action'] ?? '');
+    if (status === 'active' && (action === 'start' || action === 'renew' || action.length === 0)) {
+      const raw = frame['expires_at'] !== undefined ? frame['expires_at'] : frame['window_expires_at'];
+      const value = Number(raw ?? 0);
+      const expiresMs = value > 0 && value < 100_000_000_000 ? value * 1000 : value;
+      gate.arm(taskId, expiresMs);
+      return;
+    }
+    if (status === 'ended' || status === 'error' || action === 'end' || action === 'cancel') {
+      gate.disarm(taskId);
+    }
+  }
+
+  /** H-03：消费 device:cancel（标记在途命令取消 + 解除匹配任务窗口） */
+  private handleCancelFrame(frame: Record<string, Object>): void {
+    const commandId = String(frame['command_id'] ?? '');
+    const taskId = String(frame['task_id'] ?? '');
+    if (commandId.length > 0) {
+      this.cancelledCommands.add(commandId);
+    }
+    if (taskId.length > 0 && this.taskGate !== undefined) {
+      this.taskGate.disarm(taskId);
+    }
+  }
+
   private handleFrame(frame: Record<string, Object>): void {
     const dispatcher = this.dispatcher;
     if (dispatcher === undefined) {
@@ -159,6 +243,19 @@ export class DeviceBridgeService {
     }
     dispatcher.handleFrame(frame).then((result) => {
       if (result !== null) {
+        const commandId = String(result['command_id'] ?? '');
+        if (commandId.length > 0 && this.cancelledCommands.has(commandId)) {
+          this.cancelledCommands.delete(commandId);
+          const cancelled: Record<string, Object> = {
+            'type': 'device:result',
+            'command_id': commandId,
+            'status': 'error',
+            'data': {},
+            'error': { 'code': 'cancelled', 'message': '命令已取消' },
+          };
+          this.ws.send(JSON.stringify(cancelled));
+          return;
+        }
         this.ws.send(JSON.stringify(result));
       }
     }).catch((e: Error) => {

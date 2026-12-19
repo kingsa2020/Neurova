@@ -8,6 +8,7 @@
  *   进有界缓存，重放原样回执并附 replayed=true；
  * - 纯逻辑无 Kit 依赖：可在 Node 直跑 harness 里红绿自检。
  */
+import { DeviceTaskWindowGate } from './DeviceTaskWindowGate';
 
 export interface DeviceExecuteOutcome {
   status: string;                       // 'ok' | 'error'
@@ -51,6 +52,7 @@ export class DeviceBridgeDispatcher {
   private executors: Map<string, DeviceActionExecutor> = new Map();
   private appStateProvider: () => string;
   private isCapabilityEnabled: (action: string) => boolean;
+  private taskGate: DeviceTaskWindowGate | null;
   private settled: Map<string, Record<string, Object>> = new Map();
   private readonly dedupCapacity: number;
 
@@ -58,10 +60,13 @@ export class DeviceBridgeDispatcher {
               appStateProvider: () => string = (): string => 'foreground',
               dedupCapacity: number = 128,
               /** MOB-C（审计）：逐能力授权闸——未授权动作 capability_disabled 拒绝 */
-              isCapabilityEnabled: (action: string) => boolean = (): boolean => true) {
+              isCapabilityEnabled: (action: string) => boolean = (): boolean => true,
+              /** H-03：本地任务窗口 armed 门（null 仅用于无窗口场景的旧调用/测试） */
+              taskGate: DeviceTaskWindowGate | null = null) {
     this.appStateProvider = appStateProvider;
     this.dedupCapacity = dedupCapacity;
     this.isCapabilityEnabled = isCapabilityEnabled;
+    this.taskGate = taskGate;
     for (const executor of executors) {
       this.executors.set(executor.action, executor);
     }
@@ -87,11 +92,18 @@ export class DeviceBridgeDispatcher {
       (rawPayload !== null && rawPayload !== undefined && typeof rawPayload === 'object')
         ? rawPayload as Record<string, Object> : {};
     const intent = String(frame['intent'] ?? '');
-    return this.handleExecute(commandId, action, payload, intent);
+    const taskId = String(frame['task_id'] ?? '');
+    const rawExpires = frame['window_expires_at'] !== undefined
+      ? frame['window_expires_at'] : frame['expires_at'];
+    const expiresNum = Number(rawExpires ?? 0);
+    const windowExpiresAtMs = expiresNum > 0 && expiresNum < 100_000_000_000
+      ? expiresNum * 1000 : expiresNum;
+    return this.handleExecute(commandId, action, payload, intent, taskId, windowExpiresAtMs);
   }
 
   async handleExecute(commandId: string, action: string,
-                      payload: Record<string, Object>, intent: string = ''):
+                      payload: Record<string, Object>, intent: string = '',
+                      taskId: string = '', windowExpiresAtMs: number = 0):
     Promise<Record<string, Object>> {
     // 重放防线：同 command_id 已收敛 → 原样回执 + replayed 标记，不重复执行
     const previous = this.settled.get(commandId);
@@ -105,13 +117,14 @@ export class DeviceBridgeDispatcher {
       return replayed;
     }
 
-    const result = await this.executeNow(commandId, action, payload);
+    const result = await this.executeNow(commandId, action, payload, taskId, windowExpiresAtMs);
     this.remember(commandId, result);
     return result;
   }
 
   private async executeNow(commandId: string, action: string,
-                           payload: Record<string, Object>):
+                           payload: Record<string, Object>,
+                           taskId: string = '', windowExpiresAtMs: number = 0):
     Promise<Record<string, Object>> {
     const appState = this.appStateProvider().length > 0 ? this.appStateProvider() : 'foreground';
     if (appState !== 'foreground' && BACKGROUND_UNSAFE_ACTIONS.indexOf(action) >= 0) {
@@ -122,6 +135,14 @@ export class DeviceBridgeDispatcher {
     if (!this.isCapabilityEnabled(action)) {
       return this.buildResult(commandId, 'error', {},
         'capability_disabled', '该能力未在手机端授权');
+    }
+    // H-03：本地任务窗口 armed 门（与 Android ExecutorGate 对等）
+    if (this.taskGate !== null) {
+      if (taskId.length === 0 || !this.taskGate.acceptsCommand(taskId, windowExpiresAtMs)) {
+        return this.buildResult(commandId, 'error', {},
+          'task_window_required', '显式任务窗口无效或已到期');
+      }
+      this.taskGate.onActivity(taskId);
     }
     const executor = this.executors.get(action);
     if (executor === undefined) {
