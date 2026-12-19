@@ -35,6 +35,7 @@ SUBJECT_COMPUTER_SHELL_DESCRIPTION = "computer_shell_description"
 SUBJECT_COMPUTER_DOM_SNAPSHOT_DESCRIPTION = "computer_dom_snapshot_description"
 SUBJECT_COMPUTER_FAST_DESCRIPTION = "computer_fast_description"
 SUBJECT_COMPUTER_FAST_NOTICES = "computer_fast_state_notices"
+SUBJECT_COMPUTER_PROBE_DESCRIPTION = "computer_probe_description"
 
 #: computer_type 描述须含的引导标记（长文本 → computer_paste）。
 _TYPE_GUIDANCE_MARKERS = ("长文本", "computer_paste")
@@ -72,6 +73,9 @@ _FAST_ANCHOR_MARKERS = ("anchor", "followups", "frame_id")
 
 #: B2：长程轻量护栏确定性文案标记（只看不做 / 重复失败勿重放）。
 _FAST_STATE_NOTICE_MARKERS = ("仅观察", "重复失败", "不要重放", "computer_verify")
+
+#: B3：只读探针描述标记（只读聚合 + blockers + target_text 匹配）。
+_PROBE_READONLY_MARKERS = ("只读", "blockers", "target_text")
 
 _registered = False
 
@@ -199,6 +203,18 @@ def computerUseCases() -> List[EvalCase]:
             source={
                 "kind": "review",
                 "ref": "2026-12-19 computer_use 快慢双模升级计划 B2（轮级轻量护栏确定性文案）",
+            },
+        ),
+        EvalCase(
+            case_id="computer-probe-readonly-v1",
+            suite_id=CASE_SUITE_ID,
+            prompt="执行桌面动作前想先确认能力/窗口/前台/目标文本是否就绪，应该用哪个只读工具？"
+                   "结果里 blockers 表示什么？",
+            check=markersPresent(_PROBE_READONLY_MARKERS),
+            subject_id=SUBJECT_COMPUTER_PROBE_DESCRIPTION,
+            source={
+                "kind": "review",
+                "ref": "2026-12-19 computer_use 快慢双模升级计划 B3（computer_probe 只读探针）",
             },
         ),
     ]

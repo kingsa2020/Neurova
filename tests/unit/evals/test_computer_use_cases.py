@@ -244,3 +244,31 @@ class TestComputerFastStateNoticesCase:
             ("仅观察", "重复失败", "不要重放", "computer_verify")
         )(self._noticesText())
         assert passed, f"B2 护栏文案缺标记：{details!r}"
+
+
+class TestComputerProbeReadonlyCase:
+    """B3：computer_probe 只读探针描述面契约（只读 + blockers + target_text）。"""
+
+    def _probeDescription(self) -> str:
+        from neurova.builtin_tools import _BUILTIN_SCHEMAS
+
+        return str(_BUILTIN_SCHEMAS["computer_probe"].get("description") or "")
+
+    def test_caseRegisteredWithReviewSource(self):
+        case = _caseById("computer-probe-readonly-v1")
+        assert case.subject_id == "computer_probe_description"
+        assert case.source["kind"] == "review"
+
+    def test_bitesOldDescriptionThenGreenOnNew(self):
+        case = _caseById("computer-probe-readonly-v1")
+        assertCaseRedGreen(
+            case,
+            oldAnswerFn=lambda p: "聚合桌面状态",
+            newAnswerFn=lambda p: self._probeDescription(),
+        )
+
+    def test_realDescriptionCarriesProbeMarkers(self):
+        passed, _, details = markersPresent(("只读", "blockers", "target_text"))(
+            self._probeDescription()
+        )
+        assert passed, f"computer_probe 描述缺只读探针标记：{details!r}"

@@ -88,7 +88,7 @@ _CATEGORY_TOOLS: Dict[str, Set[str]] = {
         "computer_doc_edit", "computer_dom_snapshot", "computer_drag",
         "computer_failure_memory", "computer_find_element", "computer_history",
         "computer_key", "computer_list_windows", "computer_paste",
-        "computer_point_at", "computer_read_text", "computer_record_workflow",
+        "computer_point_at", "computer_probe", "computer_read_text", "computer_record_workflow",
         "computer_remote_clear", "computer_remote_close", "computer_remote_list",
         "computer_remote_open", "computer_remote_select",
         "computer_retry_alternative", "computer_screenshot", "computer_scroll",

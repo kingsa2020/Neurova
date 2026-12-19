@@ -8,6 +8,7 @@ QuickDesk 的 device profile/failure memory 在本仓映射为 **既有 desktop_
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from typing import Any, Dict, List
@@ -175,6 +176,171 @@ class ComputerInsightToolsMixin:
             "computer_use_mode": modeBlock,
             "computer_state": stateBlock,
         }
+
+    async def _execute_computer_probe(self, params: Dict) -> Dict:
+        """B3：执行前只读探针（聚合能力四态/窗口/前台/可选目标匹配与具名 blockers）。
+
+        只读、无副作用、不返回不可行结论；`include` 为封闭枚举子集选择输出段；
+        `NEUROVA_CU_PROBE=off` 执行拒绝（工具面同时由 mode_exposure 隐藏）。
+        """
+        from neurova.computer_use import capability_state
+        from neurova.computer_use import probe as _probe
+        from neurova.computer_use import user_activity
+
+        if not _probe.probeEnabled():
+            from neurova.computer_use import action_result as _ar
+
+            result = {
+                "success": False,
+                "error": "computer_probe 已关闭（NEUROVA_CU_PROBE=off）",
+                "code": "unsupported_method",
+            }
+            _ar.attach(result, _ar.refused("global_input", "unsupported_method"))
+            await self._emit_computer_event("computer_probe", params, result)
+            return result
+        app = str(params.get("app") or "").strip()
+        windowTitle = str(params.get("window_title") or "").strip()
+        targetText = str(params.get("target_text") or "").strip()
+        includeList, includeErr = _probe.validateInclude(params.get("include"))
+        if includeErr:
+            result = {"success": False, "error": includeErr, "code": "missing_params"}
+            await self._emit_computer_event("computer_probe", params, result)
+            return result
+        includeSet = set(includeList) if includeList is not None else (
+            {"capabilities", "windows", "foreground"} | ({"matches"} if targetText else set())
+        )
+
+        manager = None
+        try:
+            from neurova.computer_use import get_computer_use_manager
+
+            manager = get_computer_use_manager()
+        except Exception:  # noqa: BLE001 - 能力轴探测自身会报 manager 不可用
+            manager = None
+        try:
+            capabilities = await asyncio.to_thread(
+                capability_state.probeAll, manager=manager
+            )
+        except Exception as exc:  # noqa: BLE001 - 探测抛错如实落四态，不崩工具
+            capabilities = {
+                axis: {
+                    "state": capability_state.CAP_CONFIGURED_UNREACHABLE,
+                    "owner": capability_state.OWNER_HOST,
+                    "reason": f"probeAll 失败: {type(exc).__name__}: {exc}",
+                }
+                for axis in capability_state.CAPABILITY_NAMES
+            }
+        if not isinstance(capabilities, dict):
+            capabilities = {}
+
+        windowsAll: list = []
+        windowsOk = False
+        windowsError = ""
+        try:
+            winResult = await asyncio.to_thread(self._desktop_uia().list_windows, 100)
+            if isinstance(winResult, dict) and winResult.get("success", False):
+                windowsOk = True
+                windowsAll = list(winResult.get("windows") or [])
+            else:
+                windowsError = str((winResult or {}).get("error") or "窗口枚举失败")
+        except Exception as exc:  # noqa: BLE001 - 窗口枚举失败按具名 blocker 暴露
+            windowsError = f"{type(exc).__name__}: {exc}"
+        filtered = (
+            _probe.compactWindows(windowsAll, app=app, windowTitle=windowTitle)
+            if windowsOk else []
+        )
+        try:
+            foregroundTitle = str(user_activity.foregroundWindowTitle() or "")
+        except Exception:  # noqa: BLE001 - 前台标题不可读如实空
+            foregroundTitle = ""
+        foreground = _probe.foregroundFromWindows(windowsAll, foregroundTitle)
+
+        targetMatches = None
+        if targetText and "matches" in includeSet:
+            methods: Dict[str, Any] = {}
+            try:
+                snapshot = await asyncio.to_thread(
+                    self._desktop_uia().snapshot,
+                    window_title=windowTitle or None,
+                    max_nodes=300,
+                    max_depth=20,
+                )
+                if isinstance(snapshot, dict) and snapshot.get("success"):
+                    needle = targetText.casefold()
+                    elements = snapshot.get("elements") or []
+                    count = sum(
+                        1 for element in elements
+                        if needle in str((element or {}).get("name") or "").casefold()
+                    )
+                    methods["uia"] = {"ok": True, "count": count, "error": ""}
+                else:
+                    methods["uia"] = {
+                        "ok": False,
+                        "count": None,
+                        "error": str((snapshot or {}).get("error") or "snapshot_failed"),
+                    }
+            except Exception as exc:  # noqa: BLE001 - 匹配方法失败如实标注
+                methods["uia"] = {
+                    "ok": False,
+                    "count": None,
+                    "error": f"{type(exc).__name__}: {exc}",
+                }
+            try:
+                if manager is None:
+                    raise RuntimeError("manager_unavailable")
+                png = await asyncio.to_thread(manager.screenshot)
+                if not png:
+                    raise RuntimeError("screenshot_failed")
+                from neurova.computer_use import screen_ocr
+
+                frame = await asyncio.to_thread(screen_ocr.recognizeScreen, png)
+                matches = screen_ocr.findText(
+                    list(frame.get("blocks") or []), targetText, limit=50
+                )
+                methods["ocr"] = {"ok": True, "count": len(matches), "error": ""}
+            except Exception as exc:  # noqa: BLE001 - OCR 不可用如实标注
+                code = str(getattr(exc, "code", "") or type(exc).__name__)
+                methods["ocr"] = {
+                    "ok": False,
+                    "count": None,
+                    "error": f"{code}: {exc}",
+                }
+            targetMatches = {
+                "text": targetText,
+                "methods": methods,
+                "count": sum(
+                    int(info.get("count") or 0)
+                    for info in methods.values()
+                    if isinstance(info, dict) and info.get("ok") is True
+                ),
+            }
+
+        blockers = _probe.deriveBlockers(
+            capabilities,
+            windowsOk=windowsOk,
+            windowsError=windowsError,
+            windows=filtered,
+            app=app,
+            windowTitle=windowTitle,
+            targetMatches=targetMatches,
+        )
+        result = {"success": True, "blockers": blockers}
+        if "capabilities" in includeSet:
+            result["capabilities"] = capabilities
+        if "windows" in includeSet:
+            result["windows"] = filtered
+        if "foreground" in includeSet:
+            result["foreground"] = foreground
+        if targetMatches is not None:
+            result["targetMatches"] = targetMatches
+        result["scope"] = {
+            "app": app,
+            "window_title": windowTitle,
+            "target_text": targetText,
+            "include": sorted(includeSet),
+        }
+        await self._emit_computer_event("computer_probe", params, result)
+        return result
 
     async def _execute_computer_action_status(self, params: Dict) -> Dict:
         """按 action_id / journal_id 查询持久工具账本的一条收据（只读）。

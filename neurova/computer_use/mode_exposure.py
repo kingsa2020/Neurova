@@ -60,14 +60,23 @@ def applyComputerModeGate(
     if not tools:
         return tools
     resolved = _resolveDecision(decision=decision, agent=agent, tenantId=tenantId)
-    if isFastEligible(resolved):
-        return tools
-    return [
+    result = tools if isFastEligible(resolved) else [
         tool
         for tool in tools
         if ((tool.get("function") or {}).get("name") if isinstance(tool, dict) else None)
         != FAST_TOOL_NAME
     ]
+    # B3：computer_probe 回滚开关——关闭时从模型工具面隐藏（执行体同时拒绝）
+    from neurova.computer_use.probe import PROBE_TOOL_NAME, probeEnabled
+
+    if not probeEnabled():
+        result = [
+            tool
+            for tool in result
+            if ((tool.get("function") or {}).get("name") if isinstance(tool, dict) else None)
+            != PROBE_TOOL_NAME
+        ]
+    return result
 
 
 def modeDirectTools(

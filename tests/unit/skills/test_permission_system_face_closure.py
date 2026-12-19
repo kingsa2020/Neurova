@@ -108,6 +108,7 @@ DESKTOP_SYSTEM_TOOLS = {
     "computer_list_windows",
     "computer_paste",
     "computer_point_at",
+    "computer_probe",
     "computer_read_text",
     "computer_record_workflow",
     "computer_remote_clear",

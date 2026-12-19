@@ -194,6 +194,26 @@ refused 结果由 `REFUSAL_RETRY_ADVICE`（`action_result.py`，单一事实源�
 - 测试：`tests/unit/computer_use/test_turn_computer_state.py`、
   `tests/unit/evals/test_computer_use_cases.py::TestComputerFastStateNoticesCase`。
 
+## 执行前只读探针（B3 · computer_probe）
+
+- 工具声明：`capability.readOnly=True`、`concurrentSafe=False`、`writeScopes=("shared",)`；
+  无 `interactive_desktop`（不补拍、不属重放不可重现集）；四档运行档均 `proceed`；
+  权限面归 `system`；模型工具面占位，`NEUROVA_CU_PROBE=off` 时由
+  `mode_exposure.applyComputerModeGate` 隐藏且执行体返回 `unsupported_method` 拒绝。
+- 参数白名单：`app?`（按标题/类名过滤窗口）、`window_title?`（标题包含匹配；缺失记
+  `window_not_found` blocker）、`target_text?`（UIA 控件名 + OCR 文本匹配计数）、
+  `include?`（封闭枚举 `capabilities/windows/foreground/matches`，缺省 core + 带
+  `target_text` 自动加 `matches`）；未知键/越界 include 拒绝（`missing_params`）。
+- 返回：`{capabilities(7 轴四态 probeAll), windows(子集), foreground, targetMatches?, blockers, scope}`；
+  `blockers` 仅具名可核实事实：`<axis>_<state>`（如 `camofox_not_configured`）、
+  `window_enumeration_failed`、`app_window_not_found`、`window_not_found`、
+  `target_not_found`（有可用证据且零匹配）——**不返回 infeasible 结论**；
+  `targetMatches` 逐方法标注 `ok/count/error`（OCR 不可用如实标注）。
+- 实现：`computer_use/probe.py`（纯聚合/过滤/blockers 推导）+ `computer_insight_tools._execute_computer_probe`
+  （薄 I/O：probeAll/list_windows/可选 snapshot+screenshot OCR；只读无输入注入）；
+  EvalCase `computer-probe-readonly-v1`；测试 `tests/unit/computer_use/test_computer_probe.py`。
+- 回滚：`NEUROVA_CU_PROBE=off`（工具面隐藏 + 执行拒绝）。
+
 ## 已证明矩阵（delivered = 测试断言过状态变化）
 
 | 后端 | 动作 | 路线 | 证据 | 证明 |
@@ -222,3 +242,4 @@ refused 结果由 `REFUSAL_RETRY_ADVICE`（`action_result.py`，单一事实源�
 | desktop: 快模效果核验（A5） | computer_fast 单锚点 click + 前后帧差分 + ledger | global_input | 单测：有变化→partial+`screenshot_diff`、无变化→`suspected_noop` 无 evidence 且 ledger 可按 `action_id` 清账、缺帧/坏帧→`unverifiable`、confirmed 仅 `screenshot_diff` 抛 `ActionResultError`、语义探针组合 confirmed；真机 Notepad live-verify：点「编辑」菜单→`partial`/`["screenshot_diff"]`/`completion=partial`；点空白 (700,600)→`suspected_noop` 无 evidence/`retry=reobserve`/`next_hint` 含「未见变化，勿重放」；`computer_status.unverified_actions=1`→`computer_verify(resolves)` 清账→0 | tests/unit/computer_use/test_effect_check.py / test_action_result.py；2026-12-19 live-verify（真 ToolExecutor + Notepad，tenant=default session=a5-live-session） |
 | desktop: 本地零模型命令（B1） | 输入边界 `scroll down` → FastPlan 共享链（零模型） | global_input | 单测：中英白名单/负例/注入/输出过 `validateFastPlan`、schema 无 `command`、聊天边界命中不调模型与未命中原路径、REST 鉴权/租约 409/暂停 409/租户隔离/授权 digest/审计；真机 live-verify：真 `ChatPreflightMixin._check_local_computer_command` 「scroll down」→ `model_facts.resolveActiveModel` 调用 0 次、`command_dispatched=true`、anchor `action_result`（route=global_input/effect=suspected_noop/retry=reobserve）、`EventType.COMPUTER_ACTION` 面板事件 computer_scroll + computer_fast、审计表 `tool_name=computer_fast session_id=b1-live-session`；普通任务 miss 不拦截（reply None/audit 不变） | tests/unit/computer_use/test_fast_commands.py / tests/unit/api/test_computer_command_api.py；2026-12-19 live-verify（Notepad 长文档，session=b1-live-session） |
 | desktop: 轮级轻量护栏（B2） | computer_fast result.state + TurnComputerState + fast_decider | global_input | 单测：SessionScope 必填/轮首换新/跨会话隔离/子任务共享/阈值文案/ledger-retry-stall 同源/快判定器超时与无模型 fail-soft/预算封顶/不覆盖 action_result；真会话 live-verify：预绑定 scope(default,b2-live-session)，连续 2 次 wait 快批 `remaining_fast_calls` 8→7→6、`remaining_steps` 32→31→30，`computer_status.computer_state` active=true/fast_calls=2；两次失败（不同参）`repeated_failure` 1→2 且 `next_hint` 带「同一动作已重复失败…不要重放」+ 判定器建议；同参第 3 次被既有 retry 门 `TOOL_RETRY_SUPPRESSED` 拦下；新轮 `reset_turn_tool_messages` 后 active=false/fast_calls=0；快判定器可用态 source=model、不可用 source=fallback（RuntimeError 回落规则） | tests/unit/computer_use/test_turn_computer_state.py；2026-12-20 live-verify（真 ToolExecutor + 真 wait/click_element 拒绝链，session=b2-live-session） |
+| desktop: 只读探针（B3） | computer_probe（只读聚合能力/窗口/前台/匹配） | not_applicable | 单测：假 manager/窗口/能力四态、无副作用（无 target_text 不截图）、include 封闭枚举、具名 blockers（无 infeasible）、env off 拒绝+工具面隐藏、参数白名单/只读声明/三面一致/EvalCase；真机 Notepad live-verify：`success=true`、7 轴（screenshot/input/uia/aria/vision/som available、camofox not-configured）、blockers 仅 `camofox_not_configured`、窗口子集 1 条 `b3_live.txt - Notepad`、foreground matched；`model_facts.resolveActiveModel` 调用 0、lease=None、unverified=0、审计新增仅 `computer_probe`；`computer_status` 同租户/session/paused/lease/unverified 读数一致 | tests/unit/computer_use/test_computer_probe.py；2026-12-20 live-verify（真 Notepad + 真 capability_state/list_windows） |

@@ -174,10 +174,32 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
     "computer_list_windows": {
         # 并行能力声明：只读（窗口清单枚举，读共享桌面的瞬时状态）。
         "capability": {"readOnly": True, "concurrentSafe": True, "writeScopes": ("shared",)},
-        "description": "【窗口清单】枚举桌面顶层窗口（标题/类名/PID/矩形/是否前台）。用于定位目标窗口（配合 computer_dom_snapshot 的 window_title 参数）或确认某应用是否在跑。只读动作，无副作用。",
+        "description": "【窗口清单】枚举顶层窗口（标题/类名/PID/矩形/前台）。用于定位目标窗口或确认应用在跑。",
         "parameters": {
             "type": "object",
             "properties": {},
+            "required": [],
+        },
+    },
+    "computer_probe": {
+        # 并行能力声明：只读聚合探针读共享桌面瞬时状态（四态/窗口/前台/匹配），不落变更。
+        "capability": {"readOnly": True, "concurrentSafe": False, "writeScopes": ("shared",)},
+        "description": "【只读探针】聚合能力四态/窗口/前台/target_text 匹配与 blockers；只读无副作用，不判定不可行。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "app": {"type": "string", "description": "可选：按窗口标题/类名包含过滤（不区分大小写）"},
+                "window_title": {"type": "string", "description": "可选：目标窗口标题包含匹配；枚举缺失记为 window_not_found blocker"},
+                "target_text": {"type": "string", "description": "可选：目标文本；统计 UIA 控件名与 OCR 文本匹配数"},
+                "include": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": ["capabilities", "windows", "foreground", "matches"],
+                    },
+                    "description": "可选：输出段子集（缺省 capabilities/windows/foreground，带 target_text 时加 matches）",
+                },
+            },
             "required": [],
         },
     },
