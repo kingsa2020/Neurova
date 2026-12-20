@@ -74,7 +74,7 @@ huggingface_hub>=0.20.0
 sentencepiece>=0.2.3
 
 # Edge TTS (online fallback)
-edge-tts>=6.1.0
+edge-tts>=7.4.2
 
 # FunASR ASR (local batch + streaming inference; neurova/asr/funasr_engine.py、
 # neurova/asr/streaming.py)。funasr 无 torchaudio 时需 kaldi-native-fbank 作
