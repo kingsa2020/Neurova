@@ -10,7 +10,7 @@ import typing
 from typing import Dict, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from neurova.api.auth import get_current_user
 from neurova.api.deps import require_admin
@@ -58,6 +58,16 @@ def _get_all_recall_engines(
     return engines
 
 
+class RecallFilterRequest(BaseModel):
+    """HS-04：召回过滤参数（tag 归一由引擎单源处理；未知键显式 422）。"""
+
+    model_config = ConfigDict(extra="forbid")
+    tags_any: typing.List[str] = Field(default_factory=list, description="任选其一标签（OR）")
+    tags_all: typing.List[str] = Field(default_factory=list, description="必须全部具备（AND）")
+    tags_exclude: typing.List[str] = Field(default_factory=list, description="命中任一即排除（NOT）")
+    min_score: typing.Optional[float] = Field(default=None, ge=0.0, strict=True, description="融合分下限")
+
+
 class EnhancedSearchRequest(BaseModel):
     query: str
     top_k: int = Field(default=10, ge=1, le=50)
@@ -72,6 +82,11 @@ class EnhancedSearchRequest(BaseModel):
     include_context: bool = Field(
         default=False,
         description="可选：展开记忆的邻接上下文（context_before/after，封顶 300 字符）",
+    )
+    # HS-04：可选召回过滤（tagsAny/tagsAll/tagsExclude/minScore）
+    filters: typing.Optional[RecallFilterRequest] = Field(
+        default=None,
+        description="可选：召回过滤（tags_any/tags_all/tags_exclude/min_score）",
     )
 
 
@@ -141,6 +156,15 @@ async def enhanced_memory_search(
                     recallKwargs["tokenBudget"] = body.token_budget
                 if body.include_context:
                     recallKwargs["includeContext"] = True
+                if body.filters is not None:
+                    filtersPayload: typing.Dict[str, Any] = {
+                        "tagsAny": list(body.filters.tags_any or []),
+                        "tagsAll": list(body.filters.tags_all or []),
+                        "tagsExclude": list(body.filters.tags_exclude or []),
+                    }
+                    if body.filters.min_score is not None:
+                        filtersPayload["minScore"] = body.filters.min_score
+                    recallKwargs["filters"] = filtersPayload
                 recalled_memories = engine.recall_flat(
                     query=body.query,
                     limit=body.top_k,

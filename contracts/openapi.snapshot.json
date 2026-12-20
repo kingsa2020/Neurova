@@ -5584,6 +5584,17 @@
               "title": "Chat Scope",
               "type": "string"
             },
+            "filters": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/RecallFilterRequest"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "可选：召回过滤（tags_any/tags_all/tags_exclude/min_score）"
+            },
             "include_context": {
               "default": false,
               "description": "可选：展开记忆的邻接上下文（context_before/after，封顶 300 字符）",
@@ -12508,6 +12519,51 @@
             "copy_knowledge_id"
           ],
           "title": "RecallCopyRequest",
+          "type": "object"
+        },
+        "RecallFilterRequest": {
+          "additionalProperties": false,
+          "description": "HS-04：召回过滤参数（tag 归一由引擎单源处理；未知键显式 422）。",
+          "properties": {
+            "min_score": {
+              "anyOf": [
+                {
+                  "minimum": 0.0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "融合分下限",
+              "title": "Min Score"
+            },
+            "tags_all": {
+              "description": "必须全部具备（AND）",
+              "items": {
+                "type": "string"
+              },
+              "title": "Tags All",
+              "type": "array"
+            },
+            "tags_any": {
+              "description": "任选其一标签（OR）",
+              "items": {
+                "type": "string"
+              },
+              "title": "Tags Any",
+              "type": "array"
+            },
+            "tags_exclude": {
+              "description": "命中任一即排除（NOT）",
+              "items": {
+                "type": "string"
+              },
+              "title": "Tags Exclude",
+              "type": "array"
+            }
+          },
+          "title": "RecallFilterRequest",
           "type": "object"
         },
         "RecordMetricRequest": {

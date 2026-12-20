@@ -772,6 +772,67 @@ def expandRecallContext(
     return memories
 
 
+class RecallFilterError(ValueError):
+    """召回过滤参数非法（未知键/类型错误/负 minScore）——显式拒绝，不静默忽略。"""
+
+
+_RECALL_FILTER_KEYS = ("tagsAny", "tagsAll", "tagsExclude", "minScore")
+
+
+def normalizeTagSet(tags: Any) -> List[str]:
+    """标签归一单源：trim + casefold + 去空 + 去重保序（tag 来源=metadata.tags）。"""
+    if tags is None:
+        return []
+    if isinstance(tags, str):
+        tags = [tags]
+    if not isinstance(tags, (list, tuple, set)):
+        raise RecallFilterError(f"tags 必须为字符串列表: {tags!r}")
+    out: List[str] = []
+    for tag in tags:
+        if not isinstance(tag, str):
+            raise RecallFilterError(f"tag 必须为字符串: {tag!r}")
+        norm = tag.strip().casefold()
+        if norm and norm not in out:
+            out.append(norm)
+    return out
+
+
+def normalizeRecallFilters(filters: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """规范化召回过滤参数（tagsAny/tagsAll/tagsExclude/minScore）。
+
+    None 或空过滤 → None（调用方保持逐字段不变行为）；未知键/类型错误/负
+    minScore 抛 RecallFilterError（显式拒绝，不静默忽略）。
+    """
+    if filters is None:
+        return None
+    if not isinstance(filters, dict):
+        raise RecallFilterError("filters 必须为字典")
+    unknown = [key for key in filters if key not in _RECALL_FILTER_KEYS]
+    if unknown:
+        raise RecallFilterError(f"未知过滤键: {unknown}")
+    normalized: Dict[str, Any] = {}
+    for key in ("tagsAny", "tagsAll", "tagsExclude"):
+        value = filters.get(key)
+        if value is None:
+            normalized[key] = []
+            continue
+        if not isinstance(value, (list, tuple)):
+            raise RecallFilterError(f"{key} 必须为字符串列表: {value!r}")
+        normalized[key] = normalizeTagSet(value)
+    minScore = filters.get("minScore")
+    if minScore is not None:
+        if isinstance(minScore, bool) or not isinstance(minScore, (int, float)):
+            raise RecallFilterError(f"minScore 必须为数字: {minScore!r}")
+        if not math.isfinite(float(minScore)) or float(minScore) < 0:
+            raise RecallFilterError(f"minScore 必须为非负有限数: {minScore!r}")
+        normalized["minScore"] = float(minScore)
+    else:
+        normalized["minScore"] = None
+    if not any(normalized[k] for k in ("tagsAny", "tagsAll", "tagsExclude")) and normalized["minScore"] is None:
+        return None
+    return normalized
+
+
 # ────── Main Engine ──────
 
 
@@ -1186,6 +1247,7 @@ class NeurovaRecallEngine:
         time_window: Optional[Tuple["datetime.datetime", "datetime.datetime"]] = None,
         tokenBudget: Optional[int] = None,
         includeContext: bool = False,
+        filters: Optional[Dict[str, Any]] = None,
     ) -> RecallResult:
         """
         检索记忆（两阶段 + 意图感知）
@@ -1201,10 +1263,12 @@ class NeurovaRecallEngine:
                 解析失败/不带窗退化现有路径）
             tokenBudget: 可选 token 预算（HS-02：top1 必回、装不下跳过继续）
             includeContext: 是否展开源行邻接上下文（HS-02：metadata.context_before/after）
+            filters: 可选召回过滤（HS-04：tagsAny/tagsAll/tagsExclude/minScore）
 
         Returns:
             检索结果（metadata 包含 query_intent 和 intent_confidence）
         """
+        normalizedFilters = normalizeRecallFilters(filters) if filters is not None else None
         start_time = time.time()
         graph_scope = self._requestGraphScope(session_id)
 
@@ -1240,7 +1304,7 @@ class NeurovaRecallEngine:
         phase1_results = self._phase1_multichannel_recall(
             query, channels, effective_limit * 2, channel_weights=channel_weights,
             time_window=time_window, graph_scope=graph_scope,
-            memory_snapshot=memory_snapshot,
+            memory_snapshot=memory_snapshot, filters=normalizedFilters,
         )
         phase1_duration = (time.time() - phase1_start) * 1000
 
@@ -1253,6 +1317,19 @@ class NeurovaRecallEngine:
         phase2_duration = (time.time() - phase2_start) * 1000
 
         total_duration = (time.time() - start_time) * 1000
+
+        # HS-04：钻取可能带回新记忆——对最终结果再套一次 tag 过滤，确保过滤语义闭合
+        if normalizedFilters and any(
+            normalizedFilters.get(key) for key in ("tagsAny", "tagsAll", "tagsExclude")
+        ):
+            phase2_results = self._applyTagFilters(phase2_results, normalizedFilters)
+        if normalizedFilters and normalizedFilters.get("minScore") is not None:
+            beforeCount = len(phase2_results)
+            threshold = float(normalizedFilters["minScore"])
+            phase2_results = [m for m in phase2_results if float(m.score or 0.0) >= threshold]
+            self.last_trace["min_score_filter"] = {
+                "minScore": threshold, "before": beforeCount, "after": len(phase2_results),
+            }
 
         # HS-02：includeContext 展开（先于预算核算，上下文 token 计入预算）
         if includeContext:
@@ -1289,6 +1366,8 @@ class NeurovaRecallEngine:
             resultMeta["include_context"] = True
         if budgetSummary is not None:
             resultMeta["budget"] = budgetSummary
+        if normalizedFilters is not None:
+            resultMeta["filters"] = normalizedFilters
 
         return RecallResult(
             query=query,
@@ -1311,6 +1390,7 @@ class NeurovaRecallEngine:
         time_window: Optional[Tuple["datetime.datetime", "datetime.datetime"]] = None,
         tokenBudget: Optional[int] = None,
         includeContext: bool = False,
+        filters: Optional[Dict[str, Any]] = None,
     ) -> List[RecalledMemory]:
         """
         平坦检索（不进行意图钻取）
@@ -1320,10 +1400,12 @@ class NeurovaRecallEngine:
             limit: 返回数量限制
             channels: 启用的通道
             query_intent: 查询意图，None 时自动检测
+            filters: 可选召回过滤（HS-04：tagsAny/tagsAll/tagsExclude/minScore）
 
         Returns:
             召回的记忆列表
         """
+        normalizedFilters = normalizeRecallFilters(filters) if filters is not None else None
         channels, time_window = self._resolveTimeWindow(query, channels, time_window)
 
         # 意图检测
@@ -1337,10 +1419,18 @@ class NeurovaRecallEngine:
         results = self._phase1_multichannel_recall(
             query, channels, effective_limit, channel_weights=channel_weights,
             time_window=time_window, graph_scope=self._requestGraphScope(session_id),
+            filters=normalizedFilters,
         )
 
         # 按分数排序
         results.sort(key=lambda m: m.score, reverse=True)
+        if normalizedFilters and normalizedFilters.get("minScore") is not None:
+            beforeCount = len(results)
+            threshold = float(normalizedFilters["minScore"])
+            results = [m for m in results if float(m.score or 0.0) >= threshold]
+            self.last_trace["min_score_filter"] = {
+                "minScore": threshold, "before": beforeCount, "after": len(results),
+            }
         selected = results[:effective_limit]
         if includeContext:
             expandRecallContext(selected, self.memory_manager)
@@ -1466,6 +1556,7 @@ class NeurovaRecallEngine:
         time_window: Optional[Tuple["datetime.datetime", "datetime.datetime"]] = None,
         graph_scope=None,
         memory_snapshot=None,
+        filters: Optional[Dict[str, Any]] = None,
     ) -> List[RecalledMemory]:
         """
         Phase 1: 多维融合召回
@@ -1485,7 +1576,7 @@ class NeurovaRecallEngine:
             return self._phase1_plugin_recall(
                 query, channels, limit, channel_weights,
                 time_window=time_window, graph_scope=graph_scope,
-                memory_snapshot=memory_snapshot,
+                memory_snapshot=memory_snapshot, filters=filters,
             )
 
         # 传统模式：直接调用硬编码通道
@@ -1542,7 +1633,44 @@ class NeurovaRecallEngine:
         deduplicated = self._deduplicate_results(all_results)
         return self._fuseResults(
             query, deduplicated, channel_ranks, channel_weights, limit,
+            filters=filters,
         )
+
+    def _memoryTags(self, memoryId: str) -> List[str]:
+        """当前请求作用域下该记忆的归一标签集（manager.get_memory 归属门）。"""
+        manager = getattr(self, "memory_manager", None)
+        if manager is None or not memoryId:
+            return []
+        try:
+            row = manager.get_memory(memoryId)
+        except Exception as e:  # noqa: BLE001 - 单条标签读取失败按无标签处理
+            logger.debug("召回过滤读取标签失败(%s): %s", memoryId, e)
+            row = None
+        meta = row.get("metadata") if isinstance(row, dict) else None
+        tags = meta.get("tags") if isinstance(meta, dict) else None
+        try:
+            return normalizeTagSet(tags)
+        except RecallFilterError:
+            return []
+
+    def _applyTagFilters(self, memories: List[RecalledMemory], filters: Dict[str, Any]) -> List[RecalledMemory]:
+        """HS-04：tagsAny（交集非空）/tagsAll（全含）/tagsExclude（任一命中剔除）。"""
+        tagsAny = set(filters.get("tagsAny") or [])
+        tagsAll = set(filters.get("tagsAll") or [])
+        tagsExclude = set(filters.get("tagsExclude") or [])
+        if not (tagsAny or tagsAll or tagsExclude):
+            return memories
+        kept: List[RecalledMemory] = []
+        for memory in memories:
+            tags = set(self._memoryTags(str(getattr(memory, "memory_id", "") or "")))
+            if tagsAny and not (tags & tagsAny):
+                continue
+            if tagsAll and not tagsAll.issubset(tags):
+                continue
+            if tagsExclude and (tags & tagsExclude):
+                continue
+            kept.append(memory)
+        return kept
 
     def _fuseResults(
         self,
@@ -1551,6 +1679,7 @@ class NeurovaRecallEngine:
         channel_ranks: Dict[RecallChannel, Dict[str, int]],
         channel_weights: Optional[Dict[RecallChannel, float]],
         limit: int,
+        filters: Optional[Dict[str, Any]] = None,
     ) -> List[RecalledMemory]:
         channel_counts = {
             channel.value if hasattr(channel, "value") else str(channel): len(ranks or {})
@@ -1563,6 +1692,19 @@ class NeurovaRecallEngine:
             "reranker_failed": False,
             "final_top": [],
         }
+
+        if filters and any(filters.get(key) for key in ("tagsAny", "tagsAll", "tagsExclude")):
+            beforeCount = len(deduplicated)
+            deduplicated = self._applyTagFilters(deduplicated, filters)
+            self.last_trace["tag_filter"] = {
+                "before": beforeCount,
+                "after": len(deduplicated),
+                "criteria": {
+                    key: filters.get(key)
+                    for key in ("tagsAny", "tagsAll", "tagsExclude")
+                    if filters.get(key)
+                },
+            }
 
         if self.fusion_mode == "nerf" and self._volume_renderer is not None:
             deduplicated = self._nerf_fusion(deduplicated, channel_weights, limit)
@@ -1786,6 +1928,7 @@ class NeurovaRecallEngine:
         time_window: Optional[Tuple["datetime.datetime", "datetime.datetime"]] = None,
         graph_scope=None,
         memory_snapshot=None,
+        filters: Optional[Dict[str, Any]] = None,
     ) -> List[RecalledMemory]:
         """插件模式：通过 ChannelRegistry 执行通道检索"""
         from .channels.base import ChannelResult
@@ -1906,6 +2049,7 @@ class NeurovaRecallEngine:
         deduplicated = self._deduplicate_results(all_results)
         return self._fuseResults(
             query, deduplicated, channel_ranks, channel_weights, limit,
+            filters=filters,
         )
 
     def _channel_temperature(self, query: str, limit: int) -> List[RecalledMemory]:
