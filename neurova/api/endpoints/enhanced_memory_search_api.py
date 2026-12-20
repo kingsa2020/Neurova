@@ -207,6 +207,9 @@ async def enhanced_memory_search(
             responseData["budget"] = trace.get("budget")
         if body.include_context:
             responseData["include_context"] = True
+        # HS-03：引擎落 trace 时回填 trace_id（读面 /api/v1/memory/recall-traces/{id}）
+        if trace.get("trace_id"):
+            responseData["trace_id"] = trace["trace_id"]
         return {
             "code": 0,
             "message": "success",

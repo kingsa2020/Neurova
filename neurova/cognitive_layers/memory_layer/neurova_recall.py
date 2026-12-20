@@ -1354,6 +1354,7 @@ class NeurovaRecallEngine:
         self._recordRecallAttribution(session_id, query_intent, phase2_results)
         self._creditRecalledMemories(phase2_results)
 
+        traceId = self._persistRecallTrace(query, phase2_results)
         resultMeta: Dict[str, Any] = {
             "channels_used": [c.value for c in channels],
             "limit": effective_limit,
@@ -1368,6 +1369,8 @@ class NeurovaRecallEngine:
             resultMeta["budget"] = budgetSummary
         if normalizedFilters is not None:
             resultMeta["filters"] = normalizedFilters
+        if traceId:
+            resultMeta["trace_id"] = traceId
 
         return RecallResult(
             query=query,
@@ -1446,9 +1449,67 @@ class NeurovaRecallEngine:
                 "packed": [m.memory_id for m in packed["packed"]],
                 "skipped": [m.memory_id for m in packed["skipped"]],
             }
+        self._persistRecallTrace(query, selected)
         self._recordRecallAttribution(session_id, query_intent, selected)
         self._creditRecalledMemories(selected)
         return selected
+
+    def _persistRecallTrace(self, query: str, memories: List[RecalledMemory]) -> Optional[str]:
+        """HS-03：本轮 trace（metadata-only）落库并写 trace_id；失败不阻断召回。"""
+        from neurova.cognitive_layers.memory_layer.recall_trace_store import (
+            getRecallTraceStore,
+            queryFingerprint,
+            recallTracePersistEnabled,
+        )
+
+        if not recallTracePersistEnabled():
+            return None
+        try:
+            from neurova.core.turn_context import get_turn_chat_scope
+
+            manager = getattr(self, "memory_manager", None)
+            agentId = (
+                str(getattr(manager, "_agent_id", "") or getattr(manager, "agent_id", "") or "default")
+                if manager is not None else "default"
+            )
+            neuserId, userId = "default", "default"
+            if manager is not None and hasattr(manager, "memoryScope"):
+                try:
+                    scopePair = manager.memoryScope()
+                    neuserId = str(scopePair[0] or "default")
+                    userId = str(scopePair[1] or "default")
+                except Exception:  # noqa: BLE001 - 作用域读数失败按 default（不阻断）
+                    neuserId, userId = "default", "default"
+            try:
+                chatScope = str(get_turn_chat_scope() or "direct")
+            except Exception:  # noqa: BLE001
+                chatScope = "direct"
+            # metadata-only：剥离查询原文与最终列表（query 以短哈希出现；不存记忆正文）
+            traceView = {
+                key: value
+                for key, value in dict(self.last_trace or {}).items()
+                if key not in ("query", "final_top", "trace_id")
+            }
+            payload = {
+                "query_hash": queryFingerprint(query),
+                "fusion_mode": self.fusion_mode,
+                "trace": traceView,
+                "final_top": [
+                    {
+                        "memory_id": getattr(m, "memory_id", ""),
+                        "score": float(getattr(m, "score", 0.0) or 0.0),
+                    }
+                    for m in (memories or [])[:20]
+                ],
+            }
+            traceId = getRecallTraceStore().record(
+                scope=(agentId, neuserId, userId, chatScope), payload=payload,
+            )
+            self.last_trace["trace_id"] = traceId
+            return traceId
+        except Exception as e:  # noqa: BLE001 - trace 落库失败不阻断召回（留告警）
+            logger.warning("召回 trace 持久化失败（不阻断召回）: %s", e)
+            return None
 
     def _creditRecalledMemories(self, results: List[Any]) -> None:
         """D5-R7：召回命中统一记账——真回给调用方的记忆按比例回温。
