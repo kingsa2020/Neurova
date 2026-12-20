@@ -21,6 +21,15 @@ from neurova.cognitive_layers.memory_layer.neurova_recall import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _isolateSemanticSearch():
+    from neurova.cognitive_layers.memory_layer import semantic_search as ssModule
+
+    ssModule._reset_semantic_search()
+    yield
+    ssModule._reset_semantic_search()
+
+
 def _make_memory(mid, content, temperature=50.0, category="general",
                  memory_type="text", metadata=None):
     return {
@@ -38,8 +47,15 @@ class MockMemoryManager:
         self._memories = {}
         self.emotion_module = None
 
-    def get_all_memories(self):
+    def get_all_memories(self, scoped: bool = False):
         return list(self._memories.values())
+
+    def get_top_memories_by_temperature(self, limit: int = 10):
+        rows = sorted(
+            self._memories.values(),
+            key=lambda mem: (-float(mem.get("temperature", 50)), str(mem.get("id", ""))),
+        )
+        return rows[:limit]
 
 
 @pytest.fixture

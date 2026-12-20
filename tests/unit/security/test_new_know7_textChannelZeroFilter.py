@@ -7,6 +7,15 @@ from unittest.mock import MagicMock
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _isolateSemanticSearch():
+    from neurova.cognitive_layers.memory_layer import semantic_search as ssModule
+
+    ssModule._reset_semantic_search()
+    yield
+    ssModule._reset_semantic_search()
+
+
 @pytest.mark.asyncio
 async def testTextChannelDropsZeroScoreAndMatchesChineseTerms():
     from neurova.cognitive_layers.memory_layer.channels.builtin.text import TextChannel

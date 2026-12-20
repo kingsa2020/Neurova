@@ -12,7 +12,6 @@ from neurova.core import vector_math
 import hashlib
 from collections import OrderedDict
 from neurova.core.logger import get_logger
-import re
 import threading
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -106,44 +105,26 @@ class SemanticSearch:
         return 0.6 * jaccard + 0.4 * weighted_score
     
     def _extract_keywords(self, text: str) -> List[str]:
-        """提取关键词（支持中英文）"""
-        # 移除标点符号
-        text = re.sub(r'[^\w\u4e00-\u9fa5\s]', ' ', text.lower())
-        
-        keywords = []
-        
-        # 英文分词（按空格）
-        english_words = text.split()
-        keywords.extend([w for w in english_words if len(w) > 1 and w.isascii()])
-        
-        # 中文分词（多策略）
-        # 策略1: 按常见分隔符分割
-        cn_segments = re.split(r'[,，。！？\s]+', text)
-        for seg in cn_segments:
-            # 提取2-4个汉字的词
-            cn_words = re.findall(r'[\u4e00-\u9fa5]{2,4}', seg)
-            keywords.extend(cn_words)
-        
-        # 策略2: 提取所有中文词（2-4个汉字）
-        all_cn_words = re.findall(r'[\u4e00-\u9fa5]{2,4}', text)
-        keywords.extend(all_cn_words)
+        """提取关键词：复用知识库唯一分词入口（A1/R6 单源）。
 
-        # 策略3: 尝试按常见后缀分割（挂了、故障、错误等）
-        suffixes = ['挂了', '故障', '错误', '失败', '成功', '超时', '慢了', '满了']
-        for suffix in suffixes:
-            pattern = r'([\u4e00-\u9fa5]{2,4})' + re.escape(suffix)
-            matches = re.findall(pattern, text)
-            for match in matches:
-                keywords.append(match)
-                keywords.append(suffix)
-        
-        # 去重
-        keywords = list(set(keywords))
-        
-        # 过滤停用词和过短的词
-        stop_words = {'的', '了', '在', '是', '我', '有', '和', '就', '不', '人', '都', '一', '上', '也', '很', '到', '说', '要', '去', '你', '会', '着', '没有', '看', '好', '自己', '这', '那', '吗', '呢', '啊', '哦'}
-        keywords = [w for w in keywords if w not in stop_words and len(w) >= 2]
-        
+        `knowledge.search.tokenize` 优先 jieba 词级切分、缺席回退 n-gram；
+        本方法只保留停用词过滤与去重，不再自行维护第二套中文切词规则。
+        """
+        if not text:
+            return []
+        from neurova.knowledge.search import tokenize
+
+        stop_words = {
+            '的', '了', '在', '是', '我', '有', '和', '就', '不', '人', '都', '一',
+            '上', '也', '很', '到', '说', '要', '去', '你', '会', '着', '没有', '看',
+            '好', '自己', '这', '那', '吗', '呢', '啊', '哦',
+        }
+        keywords: List[str] = []
+        for token in tokenize(str(text)):
+            word = str(token or "").strip().lower()
+            if len(word) < 2 or word in stop_words or word in keywords:
+                continue
+            keywords.append(word)
         return keywords
     
     def _compute_weighted_similarity(self, text1: str, text2: str, keywords1: List[str], keywords2: List[str]) -> float:
@@ -204,9 +185,10 @@ class SemanticSearch:
         # 创建一个简单的256维向量
         embedding = [0.0] * 256
         
-        for i, kw in enumerate(keywords[:256]):
-            # 使用关键词的哈希值作为向量维度
-            hash_val = hash(kw) % 256
+        for kw in keywords[:256]:
+            # 稳定哈希维度（A1）：Python 内置 hash() 受 PYTHONHASHSEED 随机化，
+            # 跨进程同文本向量不同；改用 sha256 保证可复现。
+            hash_val = int(hashlib.sha256(kw.encode("utf-8")).hexdigest(), 16) % 256
             embedding[hash_val] = 1.0
         
         # 归一化：零模长那支原样返回（与 core/vector_math 的口径同一条）

@@ -1,14 +1,11 @@
 # -*- coding: utf-8 -*-
-"""D7 评测暴露的文本通道缺陷与修复：词法候选空时的稠密相似度兜底。
+"""D7/ A1 文本通道：中文分词统一（knowledge.search.tokenize）+ 稠密兜底。
 
-红灯依据：关键词倒排用**不重叠 2~4 字窗口**——查询"仓库的温湿度传感器
-是什么型号"与正文"仓库温湿度传感器型号是 SHT31"仅一个"的"字之差，
-窗口整体错位、零交集，search_by_keywords 返回空 → 文本通道恒 0 条 →
-温度通道噪声独占融合结果（D7 三态基准 MRR≈0.03 的根因之一）。
-
-修复取舍：关键词倒排保持精确（不动——放宽会让联想线索通道的
-"只加分不减分"契约失守，净 HEAD 实测）；文本通道在词法候选为空时
-按真实相似度（嵌入余弦）对全量快照兜底打分，≥0.5 才入选。
+历史红灯：旧实现用不重叠 2~4 字窗口切词，查询"仓库的温湿度传感器是什么
+型号"与正文"仓库温湿度传感器型号是 SHT31"差一个"的"字便窗口错位、零
+交集；A1 已把切词收口到 knowledge.search.tokenize（jieba 词级切分），
+"仓库/温湿度/传感器/型号"可正确命中，词法候选不再依赖粒子位置。
+仍保留"词法候选为空 → 稠密相似度兜底 ≥0.5"路径，防止其它错位查询丢召回。
 """
 from __future__ import annotations
 
@@ -37,15 +34,16 @@ def engine_with_corpus(tmp_path):
     clearTurnCancelToken()
 
 
-def test_keyword_lane_stays_precise_on_particle_shift(engine_with_corpus):
-    """倒排本身保持精确：错位查询在词法候选里就是 0（不放宽）。"""
+def test_keyword_lane_matches_particle_shift_and_stays_precise(engine_with_corpus):
+    """词法倒排走统一中文分词：粒子错位仍命中目标，无关查询保持 0。"""
     manager, engine, mem_id = engine_with_corpus
     from neurova.cognitive_layers.memory_layer.semantic_search import (
         get_semantic_search,
     )
 
     search = get_semantic_search()
-    assert search.search_by_keywords(QUERY, limit=5) == []
+    assert search.search_by_keywords(QUERY, limit=5) == [mem_id]
+    assert search.search_by_keywords("完全无关的外星飞船燃料", limit=5) == []
 
 
 def test_text_channel_dense_fallback_finds_target(engine_with_corpus):

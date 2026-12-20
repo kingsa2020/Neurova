@@ -77,3 +77,43 @@ class BaseChannel(ABC):
 
     def update_config(self, config: Dict[str, Any]) -> None:
         self._config.update(config)
+
+
+def resolveRecallEngine(kwargs: Optional[Dict[str, Any]]) -> Any:
+    """解析内置通道委托的规范召回引擎。
+
+    Phase 1 插件路径注入所属引擎（``recall_engine``）；独立调用只传
+    ``memory_manager`` 时构造 legacy 模式引擎，仍走同一份 ``_channel_*``
+    实现，不保留第二套通道逻辑。
+    """
+    engine = (kwargs or {}).get("recall_engine")
+    if engine is not None:
+        return engine
+    memory_manager = (kwargs or {}).get("memory_manager")
+    if memory_manager is None:
+        return None
+    from ..neurova_recall import NeurovaRecallEngine
+
+    return NeurovaRecallEngine(memory_manager=memory_manager, use_plugins=False)
+
+
+def recalledToChannelResults(
+    memories: List[Any],
+    channelName: str,
+    weight: float = 1.0,
+    limit: Optional[int] = None,
+) -> List[ChannelResult]:
+    """把规范通道的 RecalledMemory 转为 ChannelResult（仅做契约适配）。"""
+    results = [
+        ChannelResult(
+            memory_id=str(getattr(memory, "memory_id", "") or ""),
+            content=str(getattr(memory, "content", "") or ""),
+            score=float(getattr(memory, "score", 0.0) or 0.0) * float(weight),
+            channel=channelName,
+            metadata=dict(getattr(memory, "metadata", None) or {}),
+        )
+        for memory in (memories or [])
+    ]
+    if limit is not None:
+        return results[:limit]
+    return results

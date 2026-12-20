@@ -11,6 +11,7 @@ Neurova 统一记忆检索引擎 — 多维融合 + 意图钻取
 """
 
 import asyncio
+import contextvars
 import datetime
 import json
 import math
@@ -1188,6 +1189,46 @@ def buildMemoryReranker():
     return rerank
 
 
+_RECALL_RERANKER_UNSET = object()
+
+
+def buildRecallEngine(
+    memory_manager: Any = None,
+    *,
+    clock: Optional[Callable[[], "datetime.datetime"]] = None,
+    max_workers: int = 4,
+    timeout_seconds: float = 10.0,
+    intent_detector: Optional[QueryIntentDetector] = None,
+    intent_strategy: Optional[IntentAwareRecallStrategy] = None,
+    use_plugins: bool = True,
+    registry: Any = None,
+    fusion_mode: str = "rrf",
+    density_scale: float = 1.0,
+    reranker_fn: Any = _RECALL_RERANKER_UNSET,
+) -> "NeurovaRecallEngine":
+    """生产与评测台架共用的唯一召回装配入口（A1/F-02、R6/R7）。
+
+    默认姿态即生产姿态：插件通道（薄适配统一到 legacy ``_channel_*``）、
+    RRF 融合、默认重排层（``buildMemoryReranker``，env 可显式关闭）。
+    显式传 ``reranker_fn=None`` 可关闭重排（冻结重放/对照实验用）。
+    """
+    if reranker_fn is _RECALL_RERANKER_UNSET:
+        reranker_fn = buildMemoryReranker()
+    return NeurovaRecallEngine(
+        memory_manager=memory_manager,
+        max_workers=max_workers,
+        timeout_seconds=timeout_seconds,
+        intent_detector=intent_detector,
+        intent_strategy=intent_strategy,
+        use_plugins=use_plugins,
+        registry=registry,
+        fusion_mode=fusion_mode,
+        density_scale=density_scale,
+        clock=clock,
+        reranker_fn=reranker_fn,
+    )
+
+
 class NeurovaRecallEngine:
     """
     Neurova 统一记忆检索引擎
@@ -1784,22 +1825,30 @@ class NeurovaRecallEngine:
         executor = get_thread_pool()
         futures = {}
 
+        def _submitChannel(fn: Callable, *args) -> Any:
+            # 线程池不继承调用方 ContextVar：memory 请求作用域/轮次 chat_scope/
+            # 用户身份都在 ContextVar 里，裸 submit 会让 legacy 通道在工作线程
+            # 读到 default 作用域（与插件路径预取快照的行为分叉）。逐任务拷贝
+            # 上下文再提交，保证 scoped 请求下两条路径同源。
+            ctx = contextvars.copy_context()
+            return executor.submit(ctx.run, fn, *args)
+
         for channel in channels:
             if channel == RecallChannel.TEMPERATURE:
-                futures[executor.submit(self._channel_temperature, query, limit)] = channel
+                futures[_submitChannel(self._channel_temperature, query, limit)] = channel
             elif channel == RecallChannel.TEXT:
-                futures[executor.submit(self._channel_text, query, limit)] = channel
+                futures[_submitChannel(self._channel_text, query, limit)] = channel
             elif channel == RecallChannel.CATEGORY:
-                futures[executor.submit(self._channel_category, query, limit)] = channel
+                futures[_submitChannel(self._channel_category, query, limit)] = channel
             elif channel == RecallChannel.GRAPH:
-                futures[executor.submit(self._channel_graph, query, limit, graph_scope)] = channel
+                futures[_submitChannel(self._channel_graph, query, limit, graph_scope)] = channel
             elif channel == RecallChannel.EMOTION:
-                futures[executor.submit(self._channel_emotion, query, limit)] = channel
+                futures[_submitChannel(self._channel_emotion, query, limit)] = channel
             elif channel == RecallChannel.VOICE:
-                futures[executor.submit(self._channel_voice, query, limit)] = channel
+                futures[_submitChannel(self._channel_voice, query, limit)] = channel
             elif channel == RecallChannel.TEMPORAL:
                 # T2：temporal 通道只在带时间窗时参战（无窗弃权返回空）
-                futures[executor.submit(self._channel_temporal, query, limit, time_window)] = channel
+                futures[_submitChannel(self._channel_temporal, query, limit, time_window)] = channel
 
         # BUG-8 修复: as_completed 添加 timeout, 防止某通道永不返回时永久挂起
         try:
@@ -2231,6 +2280,7 @@ class NeurovaRecallEngine:
                         memory_manager=self.memory_manager,
                         graph_scope=graph_scope,
                         memory_snapshot=memory_snapshot,
+                        recall_engine=self,
                     )
                 )
             # M-13 修复: gather 无超时 — 单个插件通道挂起即永久阻塞召回。
@@ -2316,6 +2366,7 @@ class NeurovaRecallEngine:
             # 审计 P1-D7：SQL ORDER BY temperature DESC LIMIT n（索引直取），
             # 替代全量 get_all_memories 深拷贝 + O(N log N) 排序。直调管理器
             # 公有 API——缺方法属编程错误，交由 BUG-7 re-raise 契约上抛
+            limit = int(limit)
             top_memories = (
                 self.memory_manager.get_top_memories_by_temperature(limit) or []
             )
@@ -2326,25 +2377,40 @@ class NeurovaRecallEngine:
             # 相似度（越热越相关越高，且有界不越文本通道量级）。门失效时
             # 退回不过滤（旧行为）。
             floor = _temp_channel_floor()
-            kept: List[tuple] = []
-            if query and top_memories:
+
+            def _gate(rows: List[Dict[str, Any]]) -> List[tuple]:
+                if not query or not rows:
+                    return [(mem, None) for mem in rows]
                 try:
                     from neurova.cognitive_layers.memory_layer.semantic_search import (
                         get_semantic_search,
                     )
 
-                    _search = get_semantic_search()
-                    for mem in top_memories:
-                        sim = _search.compute_similarity(
-                            query, mem.get("content", "")
-                        )
+                    search = get_semantic_search()
+                    gated: List[tuple] = []
+                    for mem in rows:
+                        sim = search.compute_similarity(query, mem.get("content", ""))
                         if sim >= floor:
-                            kept.append((mem, sim))
+                            gated.append((mem, sim))
+                    return gated
                 except Exception as e:
                     logger.warning("温度通道相关性门失效，退回不过滤: %s", e)
-                    kept = [(mem, None) for mem in top_memories]
-            else:
-                kept = [(mem, None) for mem in top_memories]
+                    return [(mem, None) for mem in rows]
+
+            kept = _gate(top_memories)
+            # 审计 A1/D8：候选池按 SQL 热度序截断时，冷门但强相关的记忆在
+            # 塑形温度态下会被热门无关记忆挤出池子（均温 A 态却按 id 进池，
+            # 造成态间不对称）。首池被 D8 门全过滤且确实发生截断时，扩大
+            # 候选池重筛一次（仍受 SQL 热度序约束；常见命中路径零额外开销）。
+            if query and not kept and len(top_memories) >= limit:
+                expandedPool = max(limit * 4, 96)
+                if expandedPool > limit:
+                    expanded = (
+                        self.memory_manager.get_top_memories_by_temperature(expandedPool)
+                        or []
+                    )
+                    if len(expanded) > len(top_memories):
+                        kept = _gate(expanded)
 
             # 转换为RecalledMemory（温度分 × 相关相似度；无相似度时退回纯温度分）
             for mem, sim in kept:
@@ -2357,6 +2423,7 @@ class NeurovaRecallEngine:
                     channel=RecallChannel.TEMPERATURE,
                     metadata={
                         "temperature": mem.get("temperature", 50),
+                        "category": mem.get("category", ""),
                         **disciplineRecallTag(mem.get("metadata") or {}),
                     },
                 ))
@@ -2372,7 +2439,9 @@ class NeurovaRecallEngine:
         
         return results
 
-    def _channel_text(self, query: str, limit: int) -> List[RecalledMemory]:
+    def _channel_text(
+        self, query: str, limit: int, memory_snapshot=None,
+    ) -> List[RecalledMemory]:
         """文本通道（语义相似度）"""
         results = []
         
@@ -2384,7 +2453,10 @@ class NeurovaRecallEngine:
             from neurova.cognitive_layers.memory_layer.semantic_search import get_semantic_search
             
             search = get_semantic_search()
-            all_memories = self.memory_manager.get_all_memories(scoped=True)
+            all_memories = (
+                memory_snapshot if memory_snapshot is not None
+                else self.memory_manager.get_all_memories(scoped=True)
+            )
             
             # 构建关键词索引
             memory_dicts = [m.to_dict() if hasattr(m, 'to_dict') else m for m in all_memories]
@@ -2415,6 +2487,7 @@ class NeurovaRecallEngine:
                         channel=RecallChannel.TEXT,
                         metadata={
                             "match_type": "semantic" if search._use_embedding else "keyword",
+                            "category": mem.get("category", ""),
                             **disciplineRecallTag(mem.get("metadata") or {}),
                         },
                     ))
@@ -2438,11 +2511,15 @@ class NeurovaRecallEngine:
                             channel=RecallChannel.TEXT,
                             metadata={
                                 "match_type": "dense_fallback",
+                                "category": mem.get("category", ""),
                                 **disciplineRecallTag(mem.get("metadata") or {}),
                             },
                         ))
-                scored.sort(key=lambda m: m.score, reverse=True)
+                scored.sort(key=lambda m: (-m.score, m.memory_id))
                 results.extend(scored[:limit])
+            elif results:
+                results.sort(key=lambda m: (-m.score, m.memory_id))
+                results = results[:limit]
 
             logger.debug("文本通道检索: %s, 返回 %d 条", query, len(results))
 
@@ -2455,7 +2532,9 @@ class NeurovaRecallEngine:
         
         return results
 
-    def _channel_category(self, query: str, limit: int) -> List[RecalledMemory]:
+    def _channel_category(
+        self, query: str, limit: int, memory_snapshot=None,
+    ) -> List[RecalledMemory]:
         """分类通道（同类别记忆）"""
         results = []
         
@@ -2467,23 +2546,34 @@ class NeurovaRecallEngine:
             category = self._infer_category(query)
             
             # 获取同类别记忆
-            all_memories = self.memory_manager.get_all_memories(scoped=True)
+            all_memories = (
+                memory_snapshot if memory_snapshot is not None
+                else self.memory_manager.get_all_memories(scoped=True)
+            )
             
-            for mem in all_memories:
-                mem_category = mem.get("category", "")
-                if mem_category == category:
-                    results.append(RecalledMemory(
-                        memory_id=mem.get("id", ""),
-                        content=mem.get("content", ""),
-                        score=0.7,
-                        channel=RecallChannel.CATEGORY,
-                        metadata={
-                            "category": category,
-                            **disciplineRecallTag(mem.get("metadata") or {}),
-                        },
-                    ))
-            
-            # 限制结果数量
+            # 筛选型通道：同类命中分数恒等，按重要性降序 + id 定序（不得
+            # 继承快照装载序——温度态会改装载序，造成同库同查询漂移）。
+            matches = [
+                mem for mem in all_memories
+                if mem.get("category", "") == category
+            ]
+            matches.sort(
+                key=lambda mem: (
+                    -float(mem.get("importance", 0.0) or 0.0),
+                    str(mem.get("id", "")),
+                )
+            )
+            for mem in matches:
+                results.append(RecalledMemory(
+                    memory_id=mem.get("id", ""),
+                    content=mem.get("content", ""),
+                    score=0.7,
+                    channel=RecallChannel.CATEGORY,
+                    metadata={
+                        "category": category,
+                        **disciplineRecallTag(mem.get("metadata") or {}),
+                    },
+                ))
             results = results[:limit]
             
             logger.debug("分类通道检索: %s (category=%s), 返回 %d 条", query, category, len(results))
@@ -2680,6 +2770,7 @@ class NeurovaRecallEngine:
                                 "emotion": emotion_state.primary_emotion.value,
                                 # BUG-14 修复: 用记忆自身的情感强度 (mem_emotion) 而非查询强度 (emotion_state)
                                 "intensity": mem_emotion.intensity if mem_emotion else 0.5,
+                                "category": mem_dict.get("category", ""),
                                 **disciplineRecallTag(mem_dict.get("metadata") or {}),
                             },
                         )
@@ -2695,7 +2786,9 @@ class NeurovaRecallEngine:
             logger.debug("情感通道检索失败: %s", e)
             return []
 
-    def _channel_voice(self, query: str, limit: int) -> List[RecalledMemory]:
+    def _channel_voice(
+        self, query: str, limit: int, memory_snapshot=None,
+    ) -> List[RecalledMemory]:
         """语音通道（语音转写记忆检索）
 
         检索语音转写记忆（用户通过语音说过的内容）：
@@ -2716,7 +2809,10 @@ class NeurovaRecallEngine:
             )
 
             # 搜索语音转写记忆
-            all_memories = self.memory_manager.get_all_memories(scoped=True)
+            all_memories = (
+                memory_snapshot if memory_snapshot is not None
+                else self.memory_manager.get_all_memories(scoped=True)
+            )
             voice_memories = []
 
             for mem_dict in all_memories:
@@ -2735,6 +2831,7 @@ class NeurovaRecallEngine:
                             channel=RecallChannel.VOICE,
                             metadata={
                                 **(fields or {}),
+                                "category": mem_dict.get("category", ""),
                                 **disciplineRecallTag(mem_dict.get("metadata") or {}),
                             },
                         )
@@ -3056,7 +3153,12 @@ class NeurovaRecallEngine:
         """
         merged: List[RecalledMemory] = []
         seen: set = set()
-        for mem in list(seed_memories) + list(expansions):
+        # 扩芒按分数降序 + id 定序：避免扩芒顺序继承快照装载序（温度态会
+        # 改装载序），否则同库同查询的 phase2 结果随温度分布漂移。
+        ordered_expansions = sorted(
+            expansions, key=lambda m: (-float(m.score or 0.0), str(m.memory_id)),
+        )
+        for mem in list(seed_memories) + list(ordered_expansions):
             if mem.memory_id in seen:
                 continue
             seen.add(mem.memory_id)

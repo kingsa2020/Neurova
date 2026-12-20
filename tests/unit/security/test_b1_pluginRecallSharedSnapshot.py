@@ -23,6 +23,13 @@ class _CountingManager:
         self.get_all_calls += 1
         return [dict(v) for v in self._memories.values()]
 
+    def get_top_memories_by_temperature(self, limit: int = 10):
+        rows = sorted(
+            self._memories.values(),
+            key=lambda mem: (-float(mem.get("temperature", 50)), str(mem.get("id", ""))),
+        )
+        return [dict(row) for row in rows[:limit]]
+
 
 class _FakeRegistry:
     def __init__(self, channels):
@@ -85,18 +92,26 @@ class TestPluginRecallSharedSnapshot:
                 raise AssertionError("有 SQL Top-N API 时不得全量 get_all_memories")
 
         mgr = _Mgr()
-        results = await TemperatureChannel().retrieve("q", limit=3, memory_manager=mgr)
+        results = await TemperatureChannel().retrieve("hot", limit=3, memory_manager=mgr)
         assert [r.memory_id for r in results] == ["hot"]
         assert mgr.top_calls == [3]
 
     @pytest.mark.asyncio
-    async def testGraphChannelAbstainsWithoutKnowledgeGraph(self):
+    async def testGraphChannelDelegatesToCanonicalNeuronChannel(self):
         from neurova.cognitive_layers.memory_layer.channels.builtin.graph import GraphChannel
 
-        mgr = _CountingManager()
-        mgr._memories["m1"]["metadata"] = {"relations": ["r1", "r2"]}
-        results = await GraphChannel().retrieve("alpha", limit=5, memory_manager=mgr)
-        assert results == [], "无知识图谱时图通道应弃权，不得用关系计数伪造召回"
+        calls = []
+
+        class _Engine:
+            def _channel_graph(self, query, limit, scope=None):
+                calls.append((query, limit, scope))
+                return []
+
+        results = await GraphChannel().retrieve(
+            "alpha", limit=5, recall_engine=_Engine(),
+        )
+        assert results == []
+        assert calls == [("alpha", 5, None)]
 
 
 class TestSemanticRecallSkipsUnchangedReindex:

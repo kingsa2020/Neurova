@@ -1,13 +1,18 @@
 """
 CategoryChannel — 分类通道（同类别记忆）
 
-检索与查询推断类别相同的记忆。
+薄适配：委托规范引擎 ``_channel_category``（按查询推断类别过滤）。
 """
 
 from typing import List
 
-from ..base import BaseChannel, ChannelMetadata, ChannelResult
-from neurova.memory_discipline import disciplineRecallTag
+from ..base import (
+    BaseChannel,
+    ChannelMetadata,
+    ChannelResult,
+    recalledToChannelResults,
+    resolveRecallEngine,
+)
 
 
 class CategoryChannel(BaseChannel):
@@ -23,38 +28,10 @@ class CategoryChannel(BaseChannel):
         )
 
     async def retrieve(self, query: str, limit: int = 10, weight: float = 1.0, **kwargs) -> List[ChannelResult]:
-        memory_manager = kwargs.get("memory_manager")
-        if not memory_manager:
+        engine = resolveRecallEngine(kwargs)
+        if engine is None:
             return []
-
-        try:
-            all_memories = kwargs.get("memory_snapshot")
-            if all_memories is None:
-                all_memories = memory_manager.get_all_memories(scoped=True)
-            scored = []
-
-            for mem in all_memories:
-                category = mem.get("category", "general")
-                content = mem.get("content", "")
-                # 类别匹配得分
-                score = 0.5 * weight if category != "general" else 0.2 * weight
-
-                scored.append(
-                    ChannelResult(
-                        memory_id=mem.get("id", ""),
-                        content=content,
-                        score=score,
-                        channel="category",
-                        metadata={
-                            "category": category,
-                            **disciplineRecallTag(mem.get("metadata") or {}),
-                        },
-                    )
-                )
-
-            scored.sort(key=lambda m: m.score, reverse=True)
-            return scored[:limit]
-
-        except Exception as e:
-            self._logger.debug("分类通道检索失败: %s", e)
-            return []
+        memories = engine._channel_category(
+            query, limit, memory_snapshot=kwargs.get("memory_snapshot"),
+        )
+        return recalledToChannelResults(memories, "category", weight, limit)

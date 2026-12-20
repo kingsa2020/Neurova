@@ -1,12 +1,18 @@
 """
 EmotionChannel — 情感通道（情感相似度）
 
-检索与查询文本情感相似的记忆。
+薄适配：委托规范引擎 ``_channel_emotion``。
 """
 
 from typing import List
 
-from ..base import BaseChannel, ChannelMetadata, ChannelResult
+from ..base import (
+    BaseChannel,
+    ChannelMetadata,
+    ChannelResult,
+    recalledToChannelResults,
+    resolveRecallEngine,
+)
 
 
 class EmotionChannel(BaseChannel):
@@ -22,57 +28,8 @@ class EmotionChannel(BaseChannel):
         )
 
     async def retrieve(self, query: str, limit: int = 10, weight: float = 1.0, **kwargs) -> List[ChannelResult]:
-        memory_manager = kwargs.get("memory_manager")
-        if not memory_manager:
+        engine = resolveRecallEngine(kwargs)
+        if engine is None:
             return []
-
-        try:
-            # 分析查询情感
-            emotion_module = getattr(memory_manager, "emotion_module", None)
-            if not emotion_module:
-                return []
-
-            emotion_state = emotion_module.analyze_text_emotion(query)
-            if not emotion_state or getattr(emotion_state, "primary_emotion", None) is None:
-                return []
-
-            primary = emotion_state.primary_emotion
-            if hasattr(primary, "value") and primary.value == "neutral":
-                return []
-
-            # 获取同情感类型的记忆
-            memory_ids = emotion_module.get_emotional_memories(
-                emotion_type=primary,
-                min_intensity=0.3,
-                limit=None,
-            )
-
-            results = []
-            for mid in memory_ids:
-                mem_obj = memory_manager._memories.get(mid)
-                if not mem_obj or not memory_manager.isOwnedByRequestScope(mem_obj):
-                    continue
-
-                mem_emotion = emotion_module.get_emotion(mid)
-                intensity = getattr(mem_emotion, "intensity", 0.5) if mem_emotion else 0.5
-
-                results.append(
-                    ChannelResult(
-                        memory_id=mid,
-                        content=mem_obj.content,
-                        score=intensity * weight,
-                        channel="emotion",
-                        metadata={
-                            "emotion": getattr(primary, "value", str(primary)),
-                            "intensity": intensity,
-                        },
-                    )
-                )
-                if len(results) >= limit:
-                    break
-
-            return results
-
-        except Exception as e:
-            self._logger.debug("情感通道检索失败: %s", e)
-            return []
+        memories = engine._channel_emotion(query, limit)
+        return recalledToChannelResults(memories, "emotion", weight, limit)

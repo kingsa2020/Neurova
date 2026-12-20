@@ -15,6 +15,16 @@ from neurova.cognitive_layers.memory_layer.channels.registry import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _isolateSemanticSearch():
+    """隔离全局 SemanticSearch 倒排索引，避免 mock manager 继承其他测试语料。"""
+    from neurova.cognitive_layers.memory_layer import semantic_search as ssModule
+
+    ssModule._reset_semantic_search()
+    yield
+    ssModule._reset_semantic_search()
+
+
 # ────── Mock Channel ──────
 
 class MockChannel(BaseChannel):
@@ -263,6 +273,13 @@ class MockMemoryManager:
         # 本 mock 只服务通道排序/过滤行为测试，隔离判据在 test_recall_scope_isolation。
         return list(self._memories.values())
 
+    def get_top_memories_by_temperature(self, limit: int = 10):
+        rows = sorted(
+            self._memories.values(),
+            key=lambda mem: (-float(mem.get("temperature", 50)), str(mem.get("id", ""))),
+        )
+        return rows[:limit]
+
 
 def _make_memory(mid, content, temperature=50.0, category="general",
                  memory_type="text", metadata=None):
@@ -280,8 +297,18 @@ def _make_memory(mid, content, temperature=50.0, category="general",
 class TestTemperatureChannel:
     """温度通道测试"""
 
+    def _patchRelevance(self, monkeypatch):
+        from neurova.cognitive_layers.memory_layer import semantic_search as ssModule
+
+        monkeypatch.setattr(
+            ssModule.SemanticSearch,
+            "compute_similarity",
+            lambda self, text1, text2: 0.9,
+        )
+
     @pytest.mark.asyncio
-    async def test_returns_hot_memories_first(self):
+    async def test_returns_hot_memories_first(self, monkeypatch):
+        self._patchRelevance(monkeypatch)
         ch = TemperatureChannel()
         mm = MockMemoryManager()
         mm._memories = {
@@ -302,7 +329,8 @@ class TestTemperatureChannel:
         assert results == []
 
     @pytest.mark.asyncio
-    async def test_weight_affects_score(self):
+    async def test_weight_affects_score(self, monkeypatch):
+        self._patchRelevance(monkeypatch)
         ch = TemperatureChannel()
         mm = MockMemoryManager()
         mm._memories = {"m1": _make_memory("m1", "content", temperature=80)}
@@ -311,7 +339,8 @@ class TestTemperatureChannel:
         assert r2[0].score < r1[0].score
 
     @pytest.mark.asyncio
-    async def test_limit_respected(self):
+    async def test_limit_respected(self, monkeypatch):
+        self._patchRelevance(monkeypatch)
         ch = TemperatureChannel()
         mm = MockMemoryManager()
         for i in range(20):
@@ -358,15 +387,15 @@ class TestCategoryChannel:
     """分类通道测试"""
 
     @pytest.mark.asyncio
-    async def test_non_general_higher_score(self):
+    async def test_matches_inferred_query_category_only(self):
         ch = CategoryChannel()
         mm = MockMemoryManager()
         mm._memories = {
-            "m1": _make_memory("m1", "c1", category="knowledge"),
+            "m1": _make_memory("m1", "c1", category="technical"),
             "m2": _make_memory("m2", "c2", category="general"),
         }
-        results = await ch.retrieve("q", limit=10, memory_manager=mm)
-        assert results[0].score > results[1].score
+        results = await ch.retrieve("代码", limit=10, memory_manager=mm)
+        assert [r.memory_id for r in results] == ["m1"]
 
     @pytest.mark.asyncio
     async def test_empty_without_manager(self):

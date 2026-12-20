@@ -619,17 +619,14 @@ class MemCore:
             # 所有依赖通过 memory_manager 间接访问，无需重复注入。
             if self.storage:
                 from neurova.cognitive_layers.memory_layer.neurova_recall import (
-                    NeurovaRecallEngine,
-                    buildMemoryReranker,
+                    buildRecallEngine,
                 )
-                self.recall_engine = NeurovaRecallEngine(
+                # 生产/评测共用唯一装配入口（A1/F-02）：插件通道与 legacy
+                # 已收敛为同一批 _channel_* 实现，默认 RRF + 默认重排层。
+                self.recall_engine = buildRecallEngine(
                     memory_manager=self.memory_manager,
                     max_workers=4,
                     timeout_seconds=10.0,
-                    use_plugins=True,
-                    # S7：旧链级 D-11 开关退役；内层 `_rrf_fusion` 保留并固定启用。
-                    fusion_mode="rrf",
-                    reranker_fn=buildMemoryReranker(),
                 )
                 logger.info("Agent %s: NeurovaRecallEngine（多维融合+钻取）已启用", self.config.name)
             else:

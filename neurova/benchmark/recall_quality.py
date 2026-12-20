@@ -301,18 +301,15 @@ def evaluate_deterministic(
 
 
 def make_engine(manager: MemoryManager, clock=None):
-    """构造生产同款融合召回引擎（传统通道，确定性打分）。
+    """构造与生产同源的融合召回引擎（唯一装配入口 buildRecallEngine）。
 
     clock（E1）：注入冻结打分时钟——recency 分每查询现算 now，真实时钟下
     两次跑的秒级差会让新鲜记忆衰减分微变、同分附近翻序（recent_hot 类漂移
     的最终根因，neurova_recall._recency_score）。不传保持真实时钟。
     """
-    from neurova.cognitive_layers.memory_layer.neurova_recall import NeurovaRecallEngine
+    from neurova.cognitive_layers.memory_layer.neurova_recall import buildRecallEngine
 
-    kwargs: Dict[str, Any] = {"memory_manager": manager, "use_plugins": False}
-    if clock is not None:
-        kwargs["clock"] = clock
-    return NeurovaRecallEngine(**kwargs)
+    return buildRecallEngine(manager, clock=clock)
 
 
 def run_recall_queries(
