@@ -575,23 +575,18 @@ def _retractionStateForBasedOn(
     scoped_memories: Dict[str, Any], basedOn: List[str],
 ) -> Dict[str, Any]:
     """按作用域快照校验 basedOn 健康状态（valid/retracted；lookup 与刷新共用）。"""
+    from neurova.cognitive_layers.memory_layer.freshness import retractionStatusOf
+
     scoped_ids = set(scoped_memories)
-    lifecycle_of = {
-        memory_id: str(getattr(mem, "lifecycle_stage", "")).lower()
-        for memory_id, mem in scoped_memories.items()
-    }
     valid: List[str] = []
     retracted: List[Dict[str, str]] = []
     for bid in basedOn or []:
         if bid not in scoped_ids:
             retracted.append({"id": bid, "reason": "source row no longer in scope"})
             continue
-        lifecycle = lifecycle_of.get(bid, "")
-        if "forgotten" in lifecycle:
-            metadata = getattr(scoped_memories[bid], "metadata", {}) or {}
-            discipline = metadata.get("memoryDiscipline")
-            status = discipline.get("status") if isinstance(discipline, dict) else None
-            reason = "superseded" if status == "superseded" else "forgotten"
+        status = retractionStatusOf(scoped_memories[bid])
+        if status["retracted"]:
+            reason = "superseded" if status["reason"] == "superseded" else "forgotten"
             retracted.append({"id": bid, "reason": reason})
             continue
         valid.append(bid)

@@ -77,6 +77,16 @@ class ContextAssemblyMixin:
         else:
             conversation_context = list(({'role': m['role'], 'content': m['content']} for m in self.conversation_history or []))
         from neurova.context.reflection_view import authoredTexts
+        from neurova.cognitive_layers.memory_layer.freshness import applyRetractionToMemories
+
+        relevant_memories, retraction_trace = applyRetractionToMemories(relevant_memories or [])
+        try:
+            slot = self._contextHealthSlot("retraction_markers")
+            slot.clear()
+            slot.update(retraction_trace)
+            slot["last_error"] = None
+        except Exception as exc:  # noqa: BLE001 - trace 写入失败不阻断装配
+            logger.debug("反撤回 trace 写入跳过: %s", exc)
         # A12-01：本轮 authored/反思候选走局部变量（不再写共享属性）
         authored = authoredTexts(user_input, conversation_context)
         logger.info('[CTX_TRACE] conversation_context=%d msgs, session_context_provided=%s', len(conversation_context), bool(session_context))
@@ -200,10 +210,14 @@ class ContextAssemblyMixin:
             for memory in relevant_memories or []:
                 if isinstance(memory, dict):
                     content = memory.get('content', str(memory))
+                    mem_meta = dict(memory.get('metadata') or {}) if isinstance(memory.get('metadata'), dict) else {}
+                    if memory.get('lifecycle_stage') and 'lifecycle_stage' not in mem_meta:
+                        mem_meta['lifecycle_stage'] = memory.get('lifecycle_stage')
                 else:
                     content = str(memory)
+                    mem_meta = {}
                 self.context_pool.add_context(
-                    ContextInput(source=ContextSource.MEMORY, content=content),
+                    ContextInput(source=ContextSource.MEMORY, content=content, metadata=mem_meta),
                     session_id=turn_session, scope=turn_scope,
                 )
             for tag, content, prio in dedupe_experience_sources(experience_items, crystallized_patterns):
@@ -276,14 +290,18 @@ class ContextAssemblyMixin:
         if folded_hashes is None:
             folded_hashes = getattr(self, '_last_folded_hashes', set()) or set()
         injected_hashes |= set(folded_hashes or ())
+        from neurova.cognitive_layers.memory_layer.freshness import applyRetractionMarkerToLine
         for memory in relevant_memories or []:
             content = memory.get('content', str(memory)) if isinstance(memory, dict) else str(memory)
             injected_hashes.add(ContextInput.compute_hash(ContextSource.MEMORY, content))
             try:
                 from neurova.memory.citation import render_memory_line
-                blocks['memories'].append(render_memory_line(memory, registry=citation_registry))
+                rendered = render_memory_line(memory, registry=citation_registry)
             except Exception:
-                blocks['memories'].append(f'[记忆] {content}')
+                rendered = f'[记忆] {content}'
+            rendered, _ = applyRetractionMarkerToLine(rendered, memory)
+            if rendered:
+                blocks['memories'].append(rendered)
         for block in loadout_blocks or []:
             text = str(block or '').strip()
             if not text:
@@ -329,14 +347,27 @@ class ContextAssemblyMixin:
                 drawn_contexts = applyLostInMiddleMitigation(drawn_contexts)
         except Exception:
             logger.debug('位置缓解跳过（按原序装配）', exc_info=True)
-        for ctx in drawn_contexts:
-            if ctx.hash and ctx.hash in injected_hashes:
-                continue
-            blocks['history'].append(f'[历史回忆] {self._historyRowBody(ctx)}')
-        for ctx in recent_contexts:
-            if ctx.hash and ctx.hash in injected_hashes:
-                continue
-            blocks['history'].append(f'[近轮相关] {self._historyRowBody(ctx)}')
+        from neurova.cognitive_layers.memory_layer.freshness import (
+            _mergeRetractionCounts,
+            applyRetractionMarkerToLine,
+            retractionStatusOf,
+        )
+        from neurova.context_pool import ContextSource
+        slot = self._contextHealthSlot("retraction_markers")
+        for channelPrefix, channelRows in (('[历史回忆]', drawn_contexts), ('[近轮相关]', recent_contexts)):
+            for ctx in channelRows:
+                if ctx.hash and ctx.hash in injected_hashes:
+                    continue
+                line = f'{channelPrefix} {self._historyRowBody(ctx)}'
+                if getattr(ctx, 'source', None) == ContextSource.MEMORY:
+                    probe = {'content': ctx.content, 'metadata': getattr(ctx, 'metadata', None) or {}}
+                    status = retractionStatusOf(probe)
+                    if status['status'] != 'active':
+                        _mergeRetractionCounts(slot, status, dropped=False)
+                    line, _ = applyRetractionMarkerToLine(line, probe)
+                    if not line:
+                        continue
+                blocks['history'].append(line)
         self._last_view_hashes = {c.hash for c in list(drawn_contexts) + list(recent_contexts) if getattr(c, 'hash', None)}
 
     def _appendPoolEnvelope(self, context, blocks, user_input, voice_context, pinned_view, tool_memory_result, auto_execute_result, tool_memory_context, agent_emotion, retrieval_guidance, window_budget, window_msgs):

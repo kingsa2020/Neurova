@@ -440,6 +440,9 @@ class UnifiedContextInjector(BaseModule):
         # 不新开第二套读数体系（教义第 6 条）。
         self._lastEconomicsReadout = {**self._lastEconomicsReadout, **discard_report}
         result.stats["compression_economics"] = self._lastEconomicsReadout
+        result.stats["retraction_markers"] = dict(
+            getattr(self, "_lastRetractionTrace", None) or {}
+        )
 
         self.log_info(
             "上下文构建完成 "
@@ -556,7 +559,18 @@ class UnifiedContextInjector(BaseModule):
         3. 按需注入，不过度填充
         """
         if not memories:
+            from neurova.cognitive_layers.memory_layer.freshness import emptyRetractionTrace
+
+            self._lastRetractionTrace = emptyRetractionTrace()
             return ""
+
+        from neurova.cognitive_layers.memory_layer.freshness import (
+            _mergeRetractionCounts,
+            applyRetractionMarkerToLine,
+            emptyRetractionTrace,
+        )
+
+        retraction_trace = emptyRetractionTrace()
 
         # 计算话题关键词
         topic_keywords = self._extract_keywords(user_input) if user_input else []
@@ -611,10 +625,16 @@ class UnifiedContextInjector(BaseModule):
                 # 尝试压缩这条记忆
                 if len(lines) == 0:
                     # 第一条记忆就超预算，整行裁进预算（含前缀与标记，见 _foldMemoryLineToBudget）
-                    folded = self._foldMemoryLineToBudget(content, budget)
-                    if folded:
-                        lines.append(folded)
-                        total_tokens += self._count_tokens(folded)
+                    candidate, status = applyRetractionMarkerToLine(f"- {content}", mem)
+                    if status is None:
+                        retraction_trace["checked"] += 1
+                    else:
+                        _mergeRetractionCounts(retraction_trace, status, dropped=(candidate == ""))
+                    if candidate:
+                        folded = self._foldMemoryLineToBudget(candidate, budget)
+                        if folded:
+                            lines.append(folded)
+                            total_tokens += self._count_tokens(folded)
                 break
 
             # 构建记忆行
@@ -660,9 +680,19 @@ class UnifiedContextInjector(BaseModule):
                 category_emoji = self._get_category_emoji(category)
                 line = f"{category_emoji} {line}"
 
+            # HS-29：通用反撤回/过时状态显式标记（或 drop 剔除）
+            line, status = applyRetractionMarkerToLine(line, mem)
+            if status is None:
+                retraction_trace["checked"] += 1
+            else:
+                _mergeRetractionCounts(retraction_trace, status, dropped=(line == ""))
+            if not line:
+                continue
+
             lines.append(line)
             total_tokens += mem_tokens
 
+        self._lastRetractionTrace = retraction_trace
         return "\n".join(lines)
 
     def _extract_keywords(self, text: str, top_k: int = 5) -> List[str]:

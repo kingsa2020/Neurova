@@ -38,6 +38,21 @@ logger = get_logger(__name__)
 #: 新鲜度总开关（默认 on；无 stale 标记时行为逐位同旧）
 FRESHNESS_ENV = "NEUROVA_MEMORY_FRESHNESS"
 
+#: HS-29 召回/注入读面通用失效与反撤回标记总开关（默认 on；0/false/off 回退旧行为）
+RETRACTION_MARK_ENV = "NEUROVA_MEMORY_RETRACTION_MARK"
+
+#: HS-29 处置模式（默认 mark 附显式受控提示；drop 按配置剔除已撤回/失效条目）
+RETRACTION_ACTION_ENV = "NEUROVA_MEMORY_RETRACTION_ACTION"
+
+#: HS-29 受控固定白名单提示（绝不拼接源记忆正文/自由文本，防源内容泄露）
+RETRACTION_HINT_FORGOTTEN = "[状态提示：该记忆已遗忘或软删除，引用已失效，请勿作为当前有效事实]"
+RETRACTION_HINT_SUPERSEDED = "[状态提示：该记忆已被新事实取代，引用已失效，请勿作为当前有效事实]"
+RETRACTION_HINT_DELETED = "[状态提示：该记忆引用已失效，请勿作为当前有效事实]"
+RETRACTION_HINT_INVALID = "[状态提示：该记忆状态已失效，待重新核验]"
+RETRACTION_HINT_STALE_NEW_EVIDENCE = "[状态提示：该记忆可能已过时（存在同主题新证据），待核验]"
+RETRACTION_HINT_STALE = "[状态提示：该记忆可能已过时（部分依据已失效），待核验]"
+RETRACTION_HINT_CONTESTED = "[状态提示：该记忆存在未裁决冲突，请谨慎参考]"
+
 #: 同主题判定：新写入 token 被产物文本覆盖的比例阈值与最小 token 数
 FRESHNESS_OVERLAP_THRESHOLD = 0.5
 FRESHNESS_MIN_TOKENS = 2
@@ -252,14 +267,9 @@ def _recordScope(record: Any) -> Optional[Tuple[str, str, str, str]]:
 def _recordIsLive(record: Any) -> bool:
     stage = _recordField(record, "lifecycle_stage", "active")
     stageValue = str(getattr(stage, "value", stage) or "active").lower()
-    if stageValue in ("forgotten", "archived"):
+    if stageValue == "archived":
         return False
-    meta = _recordField(record, "metadata", None)
-    if isinstance(meta, dict):
-        discipline = meta.get("memoryDiscipline")
-        if isinstance(discipline, dict) and str(discipline.get("status") or "") == "superseded":
-            return False
-    return True
+    return not retractionStatusOf(record)["retracted"]
 
 
 def activeMemoryIdsInScope(manager: Any, scope: Iterable[Any]) -> set:
@@ -663,3 +673,225 @@ def _markStandingInvalidForRemovedSource(
                 body["needsRecompute"] = True
             updates.append((json.dumps(body, ensure_ascii=False), str(row[0])))
         return _writeStandingBodies(conn, scope, updates)
+
+
+# ── HS-29 通用召回/注入读面失效与反撤回单源判定 ────────────────────────────────
+
+
+def retractionMarkEnabled() -> bool:
+    """HS-29 总开关：默认 on，显式假值（0/false/off/no/disabled）回退旧行为。"""
+    raw = os.environ.get(RETRACTION_MARK_ENV)
+    if raw is None:
+        return True
+    return str(raw).strip().lower() not in _FALSY_VALUES
+
+
+def retractionAction() -> str:
+    """HS-29 处置模式：默认 mark（附受控提示）；显式 drop 时剔除已撤回/失效行。"""
+    raw = str(os.environ.get(RETRACTION_ACTION_ENV, "mark") or "mark").strip().lower()
+    return "drop" if raw == "drop" else "mark"
+
+
+def emptyRetractionTrace(
+    *,
+    enabled: Optional[bool] = None,
+    action: Optional[str] = None,
+) -> Dict[str, Any]:
+    """反撤回/失效读面 trace 空形状（编排器/注入器/检索链单源同构）。"""
+    return {
+        "checked": 0,
+        "hits": 0,
+        "retracted": 0,
+        "invalid": 0,
+        "stale": 0,
+        "contested": 0,
+        "dropped": 0,
+        "enabled": retractionMarkEnabled() if enabled is None else bool(enabled),
+        "action": retractionAction() if action is None else str(action),
+    }
+
+
+def _mergeRetractionCounts(target: Dict[str, Any], status: Dict[str, Any], *, dropped: bool = False) -> None:
+    target["checked"] += 1
+    if status.get("status") == "active":
+        return
+    target["hits"] += 1
+    if status.get("retracted"):
+        target["retracted"] += 1
+    if status.get("invalid"):
+        target["invalid"] += 1
+    if status.get("stale"):
+        target["stale"] += 1
+    if status.get("contested"):
+        target["contested"] += 1
+    if dropped:
+        target["dropped"] += 1
+
+
+def retractionStatusOf(memory: Any) -> Dict[str, Any]:
+    """单源只读判定一条记忆的撤回/取代/失效/过时状态（常驻答案与通用读面共用）。
+
+    优先级：retracted（superseded/forgotten/deleted） > invalid > stale > contested > active。
+    marker 严格取受控固定白名单文案，绝不回显源记忆正文或任意自由 metadata 字段。
+    """
+    meta = _recordField(memory, "metadata", None)
+    metaDict = meta if isinstance(meta, dict) else {}
+    topDict = memory if isinstance(memory, dict) else {}
+
+    stageRaw = _recordField(memory, "lifecycle_stage", "") or metaDict.get("lifecycle_stage", "")
+    stageValue = str(getattr(stageRaw, "value", stageRaw) or "").strip().lower()
+
+    discipline = metaDict.get("memoryDiscipline")
+    disciplineStatus = (
+        str(discipline.get("status") or "").strip().lower()
+        if isinstance(discipline, dict)
+        else ""
+    )
+    recallDisciplineStatus = str(
+        metaDict.get("_disciplineStatus") or topDict.get("_disciplineStatus") or ""
+    ).strip().lower()
+    effectiveDiscipline = disciplineStatus or recallDisciplineStatus
+
+    retracted = False
+    reason = ""
+    if (
+        effectiveDiscipline == "superseded"
+        or metaDict.get("superseded_by_ingest")
+        or metaDict.get("superseded_by")
+        or metaDict.get("retracted") is True
+    ):
+        retracted = True
+        reason = "superseded"
+    elif "forgotten" in stageValue:
+        retracted = True
+        reason = "forgotten"
+    elif (
+        metaDict.get("deleted") is True
+        or metaDict.get("soft_deleted") is True
+        or str(metaDict.get("status") or "").lower() == "deleted"
+    ):
+        retracted = True
+        reason = "deleted"
+
+    freshnessSource: Dict[str, Any] = {}
+    if isinstance(metaDict.get("freshness"), dict):
+        freshnessSource.update(metaDict["freshness"])
+    for src in (metaDict, topDict):
+        for key in ("stale", "invalid", "staleReason", "invalidReason"):
+            if key in src and key not in freshnessSource:
+                freshnessSource[key] = src[key]
+    freshness = freshnessInfo(freshnessSource) or {}
+    invalid = bool(freshness.get("invalid"))
+    stale = bool(freshness.get("stale"))
+    staleReason = str(freshness.get("staleReason") or "")
+    contested = (not retracted) and effectiveDiscipline == "contested"
+
+    if retracted:
+        status = "retracted"
+        rawMarker = (
+            RETRACTION_HINT_SUPERSEDED
+            if reason == "superseded"
+            else RETRACTION_HINT_FORGOTTEN
+            if reason == "forgotten"
+            else RETRACTION_HINT_DELETED
+        )
+    elif invalid:
+        status = "invalid"
+        reason = "invalid"
+        rawMarker = RETRACTION_HINT_INVALID
+    elif stale:
+        status = "stale"
+        reason = "stale_new_evidence" if staleReason == "newEvidence" else "stale"
+        rawMarker = (
+            RETRACTION_HINT_STALE_NEW_EVIDENCE
+            if staleReason == "newEvidence"
+            else RETRACTION_HINT_STALE
+        )
+    elif contested:
+        status = "contested"
+        reason = "contested"
+        rawMarker = RETRACTION_HINT_CONTESTED
+    else:
+        status = "active"
+        reason = ""
+        rawMarker = ""
+
+    return {
+        "status": status,
+        "retracted": retracted,
+        "invalid": invalid,
+        "stale": stale,
+        "contested": contested,
+        "reason": reason,
+        "marker": rawMarker if (rawMarker and retractionMarkEnabled()) else "",
+    }
+
+
+def applyRetractionMarkerToLine(
+    line: str,
+    memory: Any,
+    *,
+    action: Optional[str] = None,
+) -> Tuple[str, Optional[Dict[str, Any]]]:
+    """向单条已渲染记忆行附加受控状态提示或按 drop 剔除；活跃行逐字节零变更。"""
+    status = retractionStatusOf(memory)
+    if status["status"] == "active":
+        return line, None
+    if not retractionMarkEnabled():
+        return line, None
+    effectiveAction = retractionAction() if action is None else str(action)
+    if effectiveAction == "drop" and (status["retracted"] or status["invalid"]):
+        return "", status
+    marker = status["marker"]
+    if not marker:
+        return line, status
+    # 幂等去重：常驻答案已自带改写/新鲜度提示或已含受控提示时不重复追加
+    if marker in line or (status["status"] == "retracted" and "[引用已失效：" in line):
+        return line, status
+    citIdx = line.rfind(" <memory_citation ")
+    if citIdx != -1:
+        return f"{line[:citIdx]} {marker}{line[citIdx:]}", status
+    return f"{line} {marker}", status
+
+
+def applyRetractionToMemories(
+    memories: Iterable[Any],
+    *,
+    action: Optional[str] = None,
+) -> Tuple[List[Any], Dict[str, Any]]:
+    """对召回/注入记忆列表执行只读反撤回标注或剔除，返回 (新列表, trace)。
+
+    无失效/撤回或总开关关闭时原样保留全部条目且 hits=0；不原地脏改调用方字典。
+    """
+    enabled = retractionMarkEnabled()
+    effectiveAction = retractionAction() if action is None else str(action)
+    trace = emptyRetractionTrace(enabled=enabled, action=effectiveAction)
+    if not memories:
+        return [], trace
+    out: List[Any] = []
+    for mem in memories:
+        if not enabled:
+            trace["checked"] += 1
+            out.append(mem)
+            continue
+        status = retractionStatusOf(mem)
+        if status["status"] == "active":
+            _mergeRetractionCounts(trace, status, dropped=False)
+            out.append(mem)
+            continue
+        if effectiveAction == "drop" and (status["retracted"] or status["invalid"]):
+            _mergeRetractionCounts(trace, status, dropped=True)
+            continue
+        _mergeRetractionCounts(trace, status, dropped=False)
+        if isinstance(mem, dict):
+            cloned = dict(mem)
+            clonedMeta = dict(cloned.get("metadata") or {}) if isinstance(cloned.get("metadata"), dict) else {}
+            clonedMeta["retraction_status"] = status["status"]
+            clonedMeta["retraction_reason"] = status["reason"]
+            clonedMeta["retraction_marker"] = status["marker"]
+            cloned["metadata"] = clonedMeta
+            out.append(cloned)
+        else:
+            out.append(mem)
+    return out, trace
+

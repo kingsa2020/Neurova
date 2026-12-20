@@ -435,11 +435,17 @@ class ChatRetrievalMixin:
             ctx, scope_tag_for_turn(**scopeCtx),
         )
         if standing_rows is not None:
+            from neurova.cognitive_layers.memory_layer.freshness import (
+                applyRetractionToMemories,
+            )
+
+            standing_rows, retraction_trace = applyRetractionToMemories(standing_rows)
             ctx.relevant_memories = standing_rows
             if isinstance(ctx.metadata, dict):
                 ctx.metadata["retrieval_hits"] = len(standing_rows)
                 ctx.metadata["retrieval_quality"] = 1.0
                 ctx.metadata["retrieval_source"] = "standing_answer"
+                ctx.metadata["retraction_trace"] = retraction_trace
             logger.info(
                 "Memory retrieval completed: source=standing_answer, memories=%d",
                 len(standing_rows),
@@ -476,11 +482,16 @@ class ChatRetrievalMixin:
 
         # 提取记忆内容（按会话作用域隔离：单聊只见 direct；群聊见 direct + 本群，群群互不可见）
         from neurova.collaboration.memory_scope import filter_memories_by_scope
+        from neurova.cognitive_layers.memory_layer.freshness import (
+            applyRetractionToMemories,
+        )
 
-        ctx.relevant_memories = filter_memories_by_scope(result.memories, **scopeCtx)
+        scoped_memories = filter_memories_by_scope(result.memories, **scopeCtx)
+        ctx.relevant_memories, retraction_trace = applyRetractionToMemories(scoped_memories)
         if isinstance(ctx.metadata, dict):
             ctx.metadata["retrieval_hits"] = len(ctx.relevant_memories)
             ctx.metadata["retrieval_quality"] = float(result.quality or 0.0)
+            ctx.metadata["retraction_trace"] = retraction_trace
             # W4 歧义载荷随检索结果上抛一层，供本步之后的上下文组装取用（shadow 只落读数）
             ambiguityPayload = (getattr(result, "metadata", None) or {}).get("ambiguity")
             if ambiguityPayload:

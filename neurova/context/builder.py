@@ -115,6 +115,8 @@ class ContextBuilder:
         sorted_pool = sorted(candidate_pool, key=lambda x: getattr(x, "priority", 50), reverse=True)
 
         # 分离 system 内容和 history
+        from neurova.cognitive_layers.memory_layer.freshness import applyRetractionMarkerToLine
+
         system_parts: list[str] = []
         history_items: list[str] = []
 
@@ -129,8 +131,16 @@ class ContextBuilder:
                 ContextSource.TOOL_CALL,
                 ContextSource.MULTIMODAL,
             ):
+                item_text = item.content
+                if item.source == ContextSource.MEMORY:
+                    item_text, _ = applyRetractionMarkerToLine(
+                        item_text,
+                        {"content": item.content, "metadata": getattr(item, "metadata", None) or {}},
+                    )
+                    if not item_text:
+                        continue
                 section_name = self._source_to_section_name(item.source)
-                system_parts.append(f"\n## {section_name}\n{item.content}")
+                system_parts.append(f"\n## {section_name}\n{item_text}")
             elif item.source == ContextSource.CONVERSATION:
                 history_items.append(item.content)
 
@@ -159,21 +169,22 @@ class ContextBuilder:
         return "\n\n".join(parts)
 
     def _extract_memory_dicts_from_pool(self, pool: list) -> List[Dict]:
-        """从候选池中提取记忆条目，还原为 dict 格式"""
+        """从候选池中提取记忆条目，还原为 dict 格式（保留 lifecycle/freshness 等元数据）"""
         from neurova.context_pool import ContextSource
 
         memories = []
         for item in pool:
             if item.source == ContextSource.MEMORY:
-                memories.append(
-                    {
-                        "content": item.content,
-                        "temperature": item.metadata.get("temperature", 50),
-                        "is_crystallized": item.metadata.get("is_crystallized", False),
-                        "is_important": item.metadata.get("is_important", False),
-                        "category": item.metadata.get("category", ""),
-                    }
-                )
+                meta = dict(getattr(item, "metadata", None) or {})
+                entry = {
+                    **meta,
+                    "content": item.content,
+                    "temperature": meta.get("temperature", 50),
+                    "is_crystallized": meta.get("is_crystallized", False),
+                    "is_important": meta.get("is_important", False),
+                    "category": meta.get("category", ""),
+                }
+                memories.append(entry)
         return memories
 
     def _extract_emotion_from_pool(self, pool: list) -> Optional[Dict]:

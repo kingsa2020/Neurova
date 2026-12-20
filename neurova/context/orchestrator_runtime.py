@@ -241,6 +241,19 @@ class ContextRuntimeMixin:
                 "declared_mismatch": 0,
                 "last_error": None,
             },
+            # HS-29：召回/注入读面通用失效与反撤回标记计数（单源字段同 freshness.emptyRetractionTrace）。
+            "retraction_markers": {
+                "checked": 0,
+                "hits": 0,
+                "retracted": 0,
+                "invalid": 0,
+                "stale": 0,
+                "contested": 0,
+                "dropped": 0,
+                "enabled": True,
+                "action": "mark",
+                "last_error": None,
+            },
         }
 
 
