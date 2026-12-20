@@ -52,6 +52,8 @@ class BuildContextResponse(BaseModel):
     token_count: int
     sources: List[str]
     build_time: float
+    # HS-28：降级分支检索失败等显式原因（正常路径为 None，不吞故障）
+    degraded_reason: Optional[str] = None
 
 
 class ContextCompressionSettings(BaseModel):
@@ -240,6 +242,114 @@ def _count_tokens(text: str) -> int:
     return estimate_tokens(text)
 
 
+def _resolveAgentInjector(agent: Any):
+    """HS-28：从真装配单源定位 UnifiedContextInjector。
+
+    真实 Agent 的注入器挂在 ``agent.context_builder._unified_injector``
+    （``orchestrator_runtime.init_context_system`` 装配），历史/假体还可能给
+    ``agent.unified_injector`` 或 ``agent.context_orchestrator._unifiedInjector``。
+    只认 ``UnifiedContextInjector`` 实例——MagicMock 假体的任意属性不得被当成注入器。
+    """
+    from neurova.context.injector import UnifiedContextInjector
+
+    candidates: List[Any] = []
+    builder = getattr(agent, "context_builder", None)
+    if builder is not None:
+        candidates.append(getattr(builder, "_unified_injector", None))
+    candidates.append(getattr(agent, "unified_injector", None))
+    orchestrator = getattr(agent, "context_orchestrator", None)
+    if orchestrator is not None:
+        candidates.append(getattr(orchestrator, "_unifiedInjector", None))
+    for candidate in candidates:
+        if isinstance(candidate, UnifiedContextInjector):
+            return candidate
+    return None
+
+
+def _retrieveDegradedMemories(injector: Any, userInput: str, currentUser: Dict[str, Any]):
+    """HS-28：降级分支按请求身份作用域取记忆（含常驻答案短路）。
+
+    返回 ``(memories, degraded_reason)``：检索失败显式返回原因，不静默当 []。
+    """
+    from contextlib import nullcontext
+
+    from neurova.core.turn_context import get_turn_chat_scope
+
+    manager = getattr(injector, "_memory_manager", None)
+    identity = currentUser if isinstance(currentUser, dict) else {}
+    userId = str(identity.get("user_id") or identity.get("id") or "default")
+    neuserId = str(identity.get("neuser_id") or identity.get("tenant_id") or userId)
+    try:
+        chatScope = str(get_turn_chat_scope() or "direct")
+    except Exception:  # noqa: BLE001 - 作用域上下文缺席按 direct（injector 同默认）
+        chatScope = "direct"
+    scope = (
+        manager.request_scope(neuser_id=neuserId, user_id=userId)
+        if manager is not None and hasattr(manager, "request_scope")
+        else nullcontext()
+    )
+    try:
+        with scope:
+            memories = injector.retrieve_memories(
+                userInput, limit=10, chat_scope=chatScope, raise_on_error=True,
+            )
+        return list(memories or []), None
+    except Exception as e:  # noqa: BLE001 - 诚实降级：显式返回原因
+        logger.warning("降级分支记忆检索失败（显式降级）: %s", e)
+        return [], f"memory_retrieval_failed: {type(e).__name__}: {e}"
+
+
+def _formatInjectorResult(result: Any) -> str:
+    if isinstance(result, list):
+        messages = result
+    elif isinstance(result, dict):
+        messages = result.get("context") or []
+        if not messages and isinstance(result.get("content"), str):
+            return result["content"]
+    else:
+        messages = getattr(result, "context", None) or []
+    return "\n".join(
+        f"{m.get('role', 'unknown')}: {m.get('content', '')}" for m in (messages or [])
+    )
+
+
+async def _buildDegradedContext(agent: Any, body: BuildContextRequest, current_user: Dict[str, Any], fallbackContent: str):
+    """HS-28：降级分支统一走真装配单源（injector 含常驻答案）/ 旧 fake build_context。
+
+    返回 ``(context_content, sources, degraded_reason)``。
+    """
+    injector = _resolveAgentInjector(agent)
+    if injector is not None:
+        memories: List[Dict[str, Any]] = []
+        degradedReason: Optional[str] = None
+        if body.include_memories:
+            memories, degradedReason = _retrieveDegradedMemories(injector, body.user_input, current_user)
+        result = injector.build_context(
+            system_prompt=getattr(agent, "soul", "") or "",
+            memories=memories,
+            conversation_history=[],
+            user_input=body.user_input,
+            max_tokens=body.max_tokens,
+            include_reflection_log=body.include_reflection,
+        )
+        sources = ["unified_injector"]
+        if memories:
+            sources.append("memories")
+        return _formatInjectorResult(result), sources, degradedReason
+    if hasattr(agent, "build_context"):
+        result = await agent.build_context(user_input=body.user_input)
+        if isinstance(result, list):
+            return (
+                "\n".join(f"{m.get('role', 'unknown')}: {m.get('content', '')}" for m in result),
+                ["agent_build_context"],
+                None,
+            )
+        if isinstance(result, dict):
+            return result.get("content", ""), result.get("sources", []), None
+        return str(result), ["agent_build_context"], None
+    return fallbackContent, ["user_input"], None
+
+
 @router.post("/build", response_model=BuildContextResponse)
 async def build_context(
     request: Request,
@@ -287,34 +397,17 @@ async def build_context(
                 # 降级到原有逻辑
                 context_builder = None
 
+        degraded_reason: Optional[str] = None
         if not context_builder:
             # 降级：使用原有的 Agent 构建器
             agent = _get_agent(agent_id)
             if not agent:
                 raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
 
-            context_content = ""
-            sources = []
-
-            if hasattr(agent, "build_context"):
-                # 审计⑮：按 ContextOrchestrator.build_context 真实签名调用——
-                # 旧代码传 session_id/include_memories 等不存在的 kwargs →
-                # TypeError 500
-                result = await agent.build_context(user_input=body.user_input)
-                if isinstance(result, list):
-                    context_content = "\n".join(
-                        f"{m.get('role', 'unknown')}: {m.get('content', '')}" for m in result
-                    )
-                    sources = ["agent_build_context"]
-                elif isinstance(result, dict):
-                    context_content = result.get("content", "")
-                    sources = result.get("sources", [])
-                else:
-                    context_content = str(result)
-            else:
-                # 降级：构建基础上下文
-                context_content = f"User: {body.user_input}\n\nSystem: Processing request..."
-                sources = ["user_input"]
+            context_content, sources, degraded_reason = await _buildDegradedContext(
+                agent, body, current_user,
+                fallbackContent=f"User: {body.user_input}\n\nSystem: Processing request...",
+            )
 
         token_count = _count_tokens(context_content)
         # P2-1：构建产物按 id 落册——preview/compress 由此有物可查
@@ -329,6 +422,7 @@ async def build_context(
             token_count=token_count,
             sources=sources,
             build_time=time.time() - start_time,
+            degraded_reason=degraded_reason,
         )
     except HTTPException:
         raise
@@ -383,52 +477,17 @@ async def build_context_v2(
                 # 降级到原有逻辑
                 context_builder = None
 
+        degraded_reason: Optional[str] = None
         if not context_builder:
             # 降级：使用原有的 Agent 构建器
             agent = _get_agent(agent_id)
             if not agent:
                 raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
 
-            # 使用 UnifiedContextInjector
-            context_content = ""
-            sources = []
-
-            if hasattr(agent, "unified_injector") and agent.unified_injector:
-                # 审计⑮：按 UnifiedContextInjector.build_context 真实签名调用
-                result = agent.unified_injector.build_context(
-                    system_prompt=getattr(agent, "soul", "") or "",
-                    memories=[],
-                    conversation_history=[],
-                    user_input=body.user_input,
-                    max_tokens=body.max_tokens,
-                    include_reflection_log=body.include_reflection,
-                )
-                if isinstance(result, list):
-                    context_content = "\n".join(
-                        f"{m.get('role', 'unknown')}: {m.get('content', '')}" for m in result
-                    )
-                    sources = ["unified_injector"]
-                else:
-                    context = getattr(result, "context", None) or result.get("context", [])
-                    context_content = "\n".join(
-                        f"{m.get('role', 'unknown')}: {m.get('content', '')}" for m in context
-                    )
-                    sources = ["unified_injector"]
-            elif hasattr(agent, "build_context"):
-                result = await agent.build_context(user_input=body.user_input)
-                if isinstance(result, list):
-                    context_content = "\n".join(
-                        f"{m.get('role', 'unknown')}: {m.get('content', '')}" for m in result
-                    )
-                    sources = ["agent_build_context"]
-                elif isinstance(result, dict):
-                    context_content = result.get("content", "")
-                    sources = result.get("sources", [])
-                else:
-                    context_content = str(result)
-            else:
-                context_content = f"User: {body.user_input}"
-                sources = ["user_input"]
+            context_content, sources, degraded_reason = await _buildDegradedContext(
+                agent, body, current_user,
+                fallbackContent=f"User: {body.user_input}",
+            )
 
         token_count = _count_tokens(context_content)
         # P2-1：同 /build，构建产物按 id 落册
@@ -441,6 +500,7 @@ async def build_context_v2(
             token_count=token_count,
             sources=sources,
             build_time=time.time() - start_time,
+            degraded_reason=degraded_reason,
         )
     except HTTPException:
         raise

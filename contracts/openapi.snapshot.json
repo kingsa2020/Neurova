@@ -2805,6 +2805,17 @@
               "title": "Context Id",
               "type": "string"
             },
+            "degraded_reason": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Degraded Reason"
+            },
             "sources": {
               "items": {
                 "type": "string"
@@ -20708,10 +20719,6 @@
         }
       },
       "securitySchemes": {
-        "BearerOrQuery": {
-          "scheme": "bearer",
-          "type": "http"
-        },
         "HTTPBearer": {
           "scheme": "bearer",
           "type": "http"
@@ -35880,7 +35887,7 @@
           ]
         },
         "get": {
-          "description": "下载文件（仅本人域内；资源标签面显式允许 ?access_token=）",
+          "description": "下载文件（仅本人域内；只认 Authorization 头，URL 不携带登录 JWT）。",
           "operationId": "get_console_upload_uploads__filename__get",
           "parameters": [
             {
@@ -35915,7 +35922,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Get Console Upload",
@@ -40390,7 +40397,7 @@
       },
       "/api/v1/generation/files/{name}": {
         "get": {
-          "description": "批次3：产物文件访问（鉴权路由）。\n\n根因：原 app.py 以匿名 StaticFiles 挂载 data/generations，与路由级鉴权\n不同源——任何知道文件名的人都能匿名读取他人产物。此处收口：\n文件名白名单 + 账本属主反查（无主存量登录即可读，向后兼容）+ 防穿越。\n访问凭证优先 `?ticket=`（短时单文件），兼容旧客户端 `?access_token=`。",
+          "description": "批次3：产物文件访问（鉴权路由）。\n\n根因：原 app.py 以匿名 StaticFiles 挂载 data/generations，与路由级鉴权\n不同源——任何知道文件名的人都能匿名读取他人产物。此处收口：\n文件名白名单 + 账本属主反查（无主存量登录即可读，向后兼容）+ 防穿越。\n访问凭证为 `?ticket=`（60s 单文件签名票据）或 Authorization 头；\nC8 根修后 `?access_token=` 登录 JWT 兼容面已退役。",
           "operationId": "serve_generation_file_files__name__get",
           "parameters": [
             {
@@ -40425,7 +40432,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Serve Generation File",
@@ -90756,7 +90763,7 @@
       },
       "/api/v1/workspace/{agent_id}/files/zip": {
         "get": {
-          "description": "整目录打包下载（#7151 zip 下载对齐；运行时打包不落盘）。",
+          "description": "整目录打包下载（#7151 zip 下载对齐；运行时打包不落盘；只认 Authorization 头）。",
           "operationId": "download_workspace_zip__agent_id__files_zip_get",
           "parameters": [
             {
@@ -90801,7 +90808,7 @@
           },
           "security": [
             {
-              "BearerOrQuery": []
+              "HTTPBearer": []
             }
           ],
           "summary": "Download Workspace Zip",

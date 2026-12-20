@@ -424,25 +424,23 @@ class ContextBuilder:
         return "你是一个友好的AI助手，能够帮助用户解决各种问题。"
 
     def _auto_retrieve_memories(self, user_input: str, user_id: Optional[str] = None) -> List[Dict]:
-        """自动检索相关记忆（委托 injector：含常驻答案短路与通知召回主链）。"""
+        """自动检索相关记忆（委托 injector：含常驻答案短路与通知召回主链）。
+
+        HS-28：检索失败不再吞成 []（旧病）；经 ``raise_on_error`` 向上抛给调用方
+        显式处置（端点降级分支据因填 degraded_reason，不再静默当无记忆）。
+        """
         if not self._unified_injector or not self._unified_injector._memory_manager:
             return []
-
+        chat_scope = "direct"
         try:
-            chat_scope = "direct"
-            try:
-                from neurova.core.turn_context import get_turn_chat_scope
+            from neurova.core.turn_context import get_turn_chat_scope
 
-                chat_scope = str(get_turn_chat_scope() or "direct")
-            except Exception:  # noqa: BLE001 - 作用域上下文缺席按 direct（injector 同默认）
-                chat_scope = "direct"
-            memories = self._unified_injector.retrieve_memories(
-                user_input, limit=10, chat_scope=chat_scope,
-            )
-            return memories or []
-        except Exception as e:
-            logger.warning("自动记忆检索失败: %s", e)
-            return []
+            chat_scope = str(get_turn_chat_scope() or "direct")
+        except Exception:  # noqa: BLE001 - 作用域上下文缺席按 direct（injector 同默认）
+            chat_scope = "direct"
+        return self._unified_injector.retrieve_memories(
+            user_input, limit=10, chat_scope=chat_scope, raise_on_error=True,
+        ) or []
 
     def _analyze_emotion(self, user_input: str, metadata: Dict) -> Optional[Dict]:
         """分析用户情感（多字词表，无单字"好/棒/烦"误标）"""

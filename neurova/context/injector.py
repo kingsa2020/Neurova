@@ -1062,8 +1062,12 @@ class UnifiedContextInjector(BaseModule):
         return estimate_text_tokens(text)
 
     def retrieve_memories(self, query: str, limit: int = 10, prioritize_high_temp: bool = True,
-                          chat_scope: str = "direct") -> List[Dict]:
-        """检索相关记忆"""
+                          chat_scope: str = "direct", *, raise_on_error: bool = False) -> List[Dict]:
+        """检索相关记忆
+
+        HS-28：``raise_on_error=True`` 时检索异常向上抛（调用方显式降级/报因），
+        默认 False 保持旧 fail-soft 返回 [] 的既有调用方语义。
+        """
         # C3/C4：常驻答案短路——唯一消费入口在 standing_answers（与主聊天检索链共用）。
         # fail-soft：门 off/作用域不全/读失败一律退回检索主链。
         try:
@@ -1125,6 +1129,8 @@ class UnifiedContextInjector(BaseModule):
 
         except Exception as e:
             self.log_error(f"检索记忆失败: {e}")
+            if raise_on_error:
+                raise
             return []
 
     def _proactiveEmotionProvider(self):
