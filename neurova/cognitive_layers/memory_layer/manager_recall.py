@@ -119,6 +119,18 @@ class MemoryRecallMixin:
 
             # 检索模式
             use_semantic = kwargs.get("use_semantic", True)
+            # HS-12：解析可选 query_date 与查询时间窗（单源 temporal_query_parser）
+            from neurova.cognitive_layers.memory_layer.temporal_query_parser import (
+                dateBoostEnabled,
+                parse_relative_time_window,
+                parseQueryDate,
+            )
+
+            parsed_query_date = parseQueryDate(kwargs.get("query_date"))
+            parsed_window = (
+                parse_relative_time_window(query, now=parsed_query_date)
+                if query else None
+            )
 
             if query:
                 if use_semantic:
@@ -128,12 +140,27 @@ class MemoryRecallMixin:
                     # 收窄，否则登录用户（'1','1'）搜不到 default 三元组存量
                     # 记忆（列表可见、搜索不可见的割裂根因）。
                     results = self._semantic_recall(
-                        query, results, limit, agent_wide=agent_wide
+                        query, results, limit, agent_wide=agent_wide,
+                        time_window=parsed_window, query_date=parsed_query_date,
                     )
                 else:
                     # 兼容旧版：简单关键词匹配
                     query_lower = query.lower()
                     results = [m for m in results if query_lower in m.content.lower()]
+                    if results and (parsed_window is not None or parsed_query_date is not None) and dateBoostEnabled():
+                        from neurova.cognitive_layers.memory_layer.temporal_query_parser import (
+                            computeDateBoostMultiplier,
+                        )
+
+                        results.sort(
+                            key=lambda m: (
+                                m.temperature
+                                * computeDateBoostMultiplier(
+                                    m, time_window=parsed_window, query_date=parsed_query_date,
+                                )[0]
+                            ),
+                            reverse=True,
+                        )
 
             # 按温度排序（如果没有语义分数）。S16：promoted/contested 纪律状态
             # 以有界乘性权重进入排序（默认开启后不再是只写不读的 metadata）。
@@ -223,7 +250,13 @@ class MemoryRecallMixin:
             logger.warning("运行期向量库同步失败: %s", e)
 
     def _semantic_recall(
-        self, query: str, memories: list, limit: int, agent_wide: bool = False
+        self,
+        query: str,
+        memories: list,
+        limit: int,
+        agent_wide: bool = False,
+        time_window=None,
+        query_date=None,
     ) -> list:
         """语义搜索检索（P2-1 真向量混合召回）。
 
@@ -330,6 +363,23 @@ class MemoryRecallMixin:
             disciplineRecallMultiplier,
             memoryDisciplineEnabled,
         )
+        from neurova.cognitive_layers.memory_layer.temporal_query_parser import (
+            computeDateBoostMultiplier,
+            dateBoostEnabled,
+        )
+
+        # HS-12：若调用方传入 query_date 但 query 本身带相对时间词，则在同源解析一次时间窗
+        effective_window = time_window
+        if effective_window is None and query_date is not None:
+            from neurova.cognitive_layers.memory_layer.temporal_query_parser import (
+                parse_relative_time_window,
+            )
+
+            effective_window = parse_relative_time_window(query, now=query_date)
+        apply_date_boost = (
+            (effective_window is not None or query_date is not None)
+            and dateBoostEnabled()
+        )
 
         for mid in fused:
             mem_obj = id_to_memory.get(mid)
@@ -337,6 +387,10 @@ class MemoryRecallMixin:
                 fused[mid] *= origin_weights.get(mem_obj.origin, 1.0)
                 if memoryDisciplineEnabled():
                     fused[mid] *= disciplineRecallMultiplier(mem_obj.metadata)
+                if apply_date_boost:
+                    fused[mid] *= computeDateBoostMultiplier(
+                        mem_obj, time_window=effective_window, query_date=query_date,
+                    )[0]
 
         ordered_ids = [mid for mid, _ in sorted(fused.items(), key=lambda kv: -kv[1])]
         return [id_to_memory[mid] for mid in ordered_ids if mid in id_to_memory][:limit]

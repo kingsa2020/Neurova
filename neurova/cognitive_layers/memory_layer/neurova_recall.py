@@ -1398,18 +1398,73 @@ class NeurovaRecallEngine:
             {"session_id": session_id or "", "chat_scope": get_turn_chat_scope() or ""},
         )
 
-    def _resolveTimeWindow(self, query, channels, time_window):
+    def _resolveTimeWindow(self, query, channels, time_window, query_date=None):
         from neurova.cognitive_layers.memory_layer.temporal_query_parser import (
             parse_relative_time_window,
+            parseQueryDate,
         )
 
+        parsed_query_date = parseQueryDate(query_date)
         if time_window is None:
-            time_window = parse_relative_time_window(query)
+            time_window = parse_relative_time_window(query, now=parsed_query_date)
         if channels is None:
             channels = list(RecallChannel)
         if time_window is not None and RecallChannel.TEMPORAL not in channels:
             channels = list(channels) + [RecallChannel.TEMPORAL]
-        return channels, time_window
+        return channels, time_window, parsed_query_date
+
+    def _applyDateBoost(
+        self,
+        results: List[RecalledMemory],
+        *,
+        time_window: Optional[Tuple["datetime.datetime", "datetime.datetime"]] = None,
+        query_date: Optional["datetime.datetime"] = None,
+    ) -> List[RecalledMemory]:
+        """HS-12：在融合/钻取后有界乘性日期 boost（不进 RRF rank），写 temporal_query trace。"""
+        from neurova.cognitive_layers.memory_layer.temporal_query_parser import (
+            buildTemporalTrace,
+            computeDateBoostMultiplier,
+            dateBoostEnabled,
+        )
+
+        if time_window is None and query_date is None:
+            self.last_trace["temporal_query"] = buildTemporalTrace()
+            return results
+        if not dateBoostEnabled():
+            self.last_trace["temporal_query"] = buildTemporalTrace(
+                time_window=time_window, query_date=query_date,
+            )
+            return results
+
+        mem_pool = getattr(self.memory_manager, "_memories", None) if self.memory_manager is not None else None
+        factors: list = []
+        reordered = False
+        for item in results:
+            probe: Any = item
+            if isinstance(mem_pool, dict) and item.memory_id in mem_pool:
+                probe = mem_pool[item.memory_id]
+            elif isinstance(item.metadata, dict) and (
+                "occurred_at" in item.metadata or item.created_at is not None
+            ):
+                probe = {
+                    "occurred_at": item.metadata.get("occurred_at"),
+                    "created_at": item.created_at,
+                }
+            factor, reason = computeDateBoostMultiplier(
+                probe, time_window=time_window, query_date=query_date,
+            )
+            factors.append(factor)
+            if factor != 1.0:
+                item.score = float(item.score or 0.0) * factor
+                if isinstance(item.metadata, dict):
+                    item.metadata["date_boost"] = {"factor": round(factor, 6), "reason": reason}
+                reordered = True
+        if reordered and len(results) > 1:
+            results = sorted(results, key=lambda m: (-float(m.score or 0.0), m.memory_id))
+        self.last_trace["temporal_query"] = buildTemporalTrace(
+            time_window=time_window, query_date=query_date, factors=factors,
+        )
+        return results
 
     def recall(
         self,
@@ -1423,6 +1478,7 @@ class NeurovaRecallEngine:
         tokenBudget: Optional[int] = None,
         includeContext: bool = False,
         filters: Optional[Dict[str, Any]] = None,
+        query_date: Optional[Any] = None,
     ) -> RecallResult:
         """
         检索记忆（两阶段 + 意图感知）
@@ -1460,10 +1516,11 @@ class NeurovaRecallEngine:
         # 意图覆盖的 limit
         effective_limit = retrieval_params.get("limit", limit)
 
-        # 确定启用的通道；带时间窗时 temporal 通道参战（T2）。T3：调用方未
-        # 显式给窗时自动解析查询时间表述（规则式零模型调用，解析失败退化
-        # 不带窗——fail-open），单一咽喉接线让全部调用方受益。
-        channels, time_window = self._resolveTimeWindow(query, channels, time_window)
+        # 确定启用的通道；带时间窗时 temporal 通道参战（T2）。T3/HS-12：调用方未
+        # 显式给窗时自动解析查询时间表述（支持 queryDate 基准时钟；fail-open）。
+        channels, time_window, parsed_query_date = self._resolveTimeWindow(
+            query, channels, time_window, query_date=query_date,
+        )
 
         # B1：插件模式同一轮召回只取一次作用域快照，Phase 1 通道与 Phase 2
         # 钻取共享（避免每通道/每阶段重复 get_all_memories 全量深拷贝）。
@@ -1492,6 +1549,11 @@ class NeurovaRecallEngine:
         phase2_duration = (time.time() - phase2_start) * 1000
 
         total_duration = (time.time() - start_time) * 1000
+
+        # HS-12：有界乘性日期 boost（在融合/钻取后叠加，不进 RRF rank；无日期查询零变动）
+        phase2_results = self._applyDateBoost(
+            phase2_results, time_window=time_window, query_date=parsed_query_date,
+        )
 
         # HS-04：钻取可能带回新记忆——对最终结果再套一次 tag 过滤，确保过滤语义闭合
         if normalizedFilters and any(
@@ -1569,6 +1631,7 @@ class NeurovaRecallEngine:
         tokenBudget: Optional[int] = None,
         includeContext: bool = False,
         filters: Optional[Dict[str, Any]] = None,
+        query_date: Optional[Any] = None,
     ) -> List[RecalledMemory]:
         """
         平坦检索（不进行意图钻取）
@@ -1579,12 +1642,15 @@ class NeurovaRecallEngine:
             channels: 启用的通道
             query_intent: 查询意图，None 时自动检测
             filters: 可选召回过滤（HS-04：tagsAny/tagsAll/tagsExclude/minScore）
+            query_date: 可选参考日期（HS-12：相对时间基准与有界近因 boost）
 
         Returns:
             召回的记忆列表
         """
         normalizedFilters = normalizeRecallFilters(filters) if filters is not None else None
-        channels, time_window = self._resolveTimeWindow(query, channels, time_window)
+        channels, time_window, parsed_query_date = self._resolveTimeWindow(
+            query, channels, time_window, query_date=query_date,
+        )
 
         # 意图检测
         if query_intent is None:
@@ -1598,6 +1664,11 @@ class NeurovaRecallEngine:
             query, channels, effective_limit, channel_weights=channel_weights,
             time_window=time_window, graph_scope=self._requestGraphScope(session_id),
             filters=normalizedFilters,
+        )
+
+        # HS-12：有界乘性日期 boost（不进 RRF rank；无日期查询零变动）
+        results = self._applyDateBoost(
+            results, time_window=time_window, query_date=parsed_query_date,
         )
 
         # 按分数排序
@@ -2882,10 +2953,25 @@ class NeurovaRecallEngine:
 
         # 通道权重（意图感知或默认）
         weights = channel_weights if channel_weights else self._channel_weights
-        channel_weight = weights.get(memory.channel, 0.1)
 
         # 时间衰减（越新越好）— BUG-2 修复: 用 created_at 而非 recalled_at
         time_decay = self._recency_score(memory)
+
+        # HS-12 / T2 根修：temporal 通道窗内资格分恒为 1.0，去重时若覆盖 text/graph
+        # 等相关性通道分，会让窗内所有记忆打平（丢掉相关性序）。多通道含 temporal
+        # 时按各通道分×通道权重求和，使「窗内 + 词面更相关」自然胜出。
+        channel_scores = (memory.metadata or {}).get("channel_scores") or {}
+        if "temporal" in channel_scores and len(channel_scores) > 1:
+            total = 0.0
+            for ch_name, ch_score in channel_scores.items():
+                try:
+                    ch_enum = RecallChannel(ch_name)
+                except ValueError:
+                    ch_enum = memory.channel
+                total += float(ch_score or 0.0) * float(weights.get(ch_enum, 0.1))
+            return total * time_decay
+
+        channel_weight = weights.get(memory.channel, 0.1)
 
         # 融合分数
         fusion_score = base_score * channel_weight * time_decay

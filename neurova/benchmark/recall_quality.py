@@ -686,6 +686,182 @@ def replay_verdicts(work_dir: str, fixture_path: str, runs: int = 2) -> List[Lis
     return verdicts_list
 
 
+# ── HS-12 D7/E1 Temporal Cases（≥4，独立可复用集，不改动主 D7 30 条冻结集分母） ──
+
+_TEMPORAL_BASE_NOW = datetime(2026, 11, 30, 8, 0, 0, tzinfo=timezone.utc)
+
+TEMPORAL_CASES = [
+    {
+        "id": "temporal_in_window",
+        "kind": "in_window",
+        "description": "窗内命中：带相对时间词时命中 occurred_at 落入窗内的记忆",
+        "query": "上个月的部署评审方案",
+        "query_date": "2026-11-30",
+        "expected_top": "tw_in_oct",
+    },
+    {
+        "id": "temporal_out_of_window",
+        "kind": "out_of_window",
+        "description": "窗外不命中：窗内目标存在时窗外同词面记忆不得压过窗内，无窗内记忆时 temporal 通道返回空",
+        "query": "去年 3 月的机房迁移记录",
+        "query_date": "2026-11-30",
+        "window_probe_only": True,
+    },
+    {
+        "id": "temporal_date_ranking",
+        "kind": "date_ranking",
+        "description": "日期影响排序：同词面两行，带时间词「上周」时窗内排第 1；去掉时间词排序差异可测",
+        "timed_query": "上周的线上发布审批意见",
+        "plain_query": "线上发布审批意见",
+        "query_date": "2026-11-30",
+        "in_window_id": "tw_rank_last_week",
+        "out_window_id": "tw_rank_old",
+    },
+    {
+        "id": "temporal_date_ranking_query_date",
+        "kind": "query_date_ranking",
+        "description": "queryDate 影响排序：仅切换 queryDate 使靠近参考日期的记忆排第 1",
+        "query": "项目里程碑回顾结论",
+        "query_date_a": "2026-11-29",
+        "expected_a": "tw_qd_nov",
+        "query_date_b": "2026-07-06",
+        "expected_b": "tw_qd_jul",
+    },
+    {
+        "id": "temporal_no_invention",
+        "kind": "no_invention",
+        "description": "无日期不造日期：普通查询不产出解析窗且 boosted_count == 0",
+        "query": "报销审批流程是什么",
+        "query_date": None,
+    },
+]
+
+
+def build_temporal_corpus_specs() -> List[Tuple[str, str, Optional[datetime], float]]:
+    """构造 HS-12 D7 temporal 评测语料：(role_id, content, occurred_at, temperature)。"""
+    return [
+        ("tw_in_oct", "上个月部署评审方案：确定采用蓝绿发布", datetime(2026, 10, 15, 10, 0, tzinfo=timezone.utc), 50.0),
+        ("tw_out_aug", "部署评审采用滚动发布方案（旧）", datetime(2026, 8, 12, 10, 0, tzinfo=timezone.utc), 55.0),
+        ("tw_mig_2025", "去年 3 月机房迁移记录：完成核心交换机割接", datetime(2025, 3, 18, 9, 0, tzinfo=timezone.utc), 50.0),
+        ("tw_mig_2026", "机房秋季演练预备清单与值班表", datetime(2026, 10, 20, 9, 0, tzinfo=timezone.utc), 50.0),
+        ("tw_rank_last_week", "线上发布审批意见：确定张三终审，并补充复核流程说明", datetime(2026, 11, 25, 10, 0, tzinfo=timezone.utc), 48.0),
+        ("tw_rank_old", "线上发布审批意见：李四终审（旧）", datetime(2026, 6, 5, 10, 0, tzinfo=timezone.utc), 62.0),
+        ("tw_qd_nov", "项目里程碑回顾结论：灰度放量至两成并复核回滚阈值（十一月终版）", datetime(2026, 11, 28, 10, 0, tzinfo=timezone.utc), 50.0),
+        ("tw_qd_jul", "项目里程碑回顾结论：灰度放量至两成并复核回滚阈值（七月旧版）", datetime(2026, 7, 5, 10, 0, tzinfo=timezone.utc), 50.0),
+        ("tw_plain_fin", "报销审批流程是什么：直属上级与财务双签", None, 60.0),
+    ]
+
+
+def evaluate_temporal_cases(work_dir: str) -> Dict[str, Any]:
+    """执行 HS-12 D7 temporal cases 确定性评测，返回逐条结果与通过率。"""
+    from pathlib import Path
+    from neurova.cognitive_layers.memory_layer.neurova_recall import (
+        NeurovaRecallEngine,
+        RecallChannel,
+    )
+
+    root = Path(work_dir)
+    root.mkdir(parents=True, exist_ok=True)
+    manager = MemoryManager(db_path=str(root / "d7_temporal.db"), agent_id="dq-temp", enable_buffer=False)
+    manager._hit_writeback = False
+
+    role_to_id: Dict[str, str] = {}
+    with manager.request_scope(neuser_id="tenant-d7", user_id="user-d7"):
+        for rid, content, occurred_at, temp in build_temporal_corpus_specs():
+            mid = manager.remember(content, category="general")
+            mem = manager._memories[mid]
+            mem.occurred_at = occurred_at
+            mem.temperature = temp
+            manager._persist_memory(mem)
+            role_to_id[rid] = mid
+
+    id_to_role = {v: k for k, v in role_to_id.items()}
+    engine = NeurovaRecallEngine(memory_manager=manager, use_plugins=False)
+    case_results: List[Dict[str, Any]] = []
+
+    with manager.request_scope(neuser_id="tenant-d7", user_id="user-d7"):
+        for spec in TEMPORAL_CASES:
+            kind = spec["kind"]
+            passed = False
+            detail: Dict[str, Any] = {}
+
+            if kind == "in_window":
+                res = engine.recall(
+                    spec["query"], limit=5,
+                    channels=[RecallChannel.TEXT, RecallChannel.TEMPORAL],
+                    query_date=spec["query_date"],
+                )
+                top_role = id_to_role.get(res.recalled_memories[0].memory_id) if res.recalled_memories else None
+                passed = top_role == spec["expected_top"]
+                detail = {"top": top_role, "expected": spec["expected_top"]}
+
+            elif kind == "out_of_window":
+                # 仅 temporal 通道查去年 3 月：应命中 2025-03 行，绝不混入 2026-10 窗外行
+                flat = engine.recall_flat(
+                    spec["query"], limit=5,
+                    channels=[RecallChannel.TEMPORAL],
+                    query_date=spec["query_date"],
+                )
+                roles = [id_to_role.get(m.memory_id) for m in flat]
+                passed = roles == ["tw_mig_2025"]
+                detail = {"temporal_roles": roles}
+
+            elif kind == "date_ranking":
+                timed = engine.recall(
+                    spec["timed_query"], limit=5,
+                    channels=[RecallChannel.TEXT, RecallChannel.TEMPORAL],
+                    query_date=spec["query_date"],
+                )
+                plain = engine.recall(
+                    spec["plain_query"], limit=5,
+                    channels=[RecallChannel.TEXT],
+                )
+                timed_top = id_to_role.get(timed.recalled_memories[0].memory_id) if timed.recalled_memories else None
+                plain_top = id_to_role.get(plain.recalled_memories[0].memory_id) if plain.recalled_memories else None
+                passed = (
+                    timed_top == spec["in_window_id"]
+                    and plain_top == spec["out_window_id"]
+                    and timed_top != plain_top
+                )
+                detail = {"timed_top": timed_top, "plain_top": plain_top}
+
+            elif kind == "query_date_ranking":
+                res_a = engine.recall(spec["query"], limit=5, query_date=spec["query_date_a"])
+                res_b = engine.recall(spec["query"], limit=5, query_date=spec["query_date_b"])
+                top_a = id_to_role.get(res_a.recalled_memories[0].memory_id) if res_a.recalled_memories else None
+                top_b = id_to_role.get(res_b.recalled_memories[0].memory_id) if res_b.recalled_memories else None
+                passed = top_a == spec["expected_a"] and top_b == spec["expected_b"]
+                detail = {"top_a": top_a, "top_b": top_b}
+
+            elif kind == "no_invention":
+                res = engine.recall(spec["query"], limit=5)
+                tq = (res.metadata.get("trace") or {}).get("temporal_query") or {}
+                passed = (
+                    tq.get("window_start") is None
+                    and tq.get("window_end") is None
+                    and tq.get("boosted_count") == 0
+                    and bool(res.recalled_memories)
+                    and id_to_role.get(res.recalled_memories[0].memory_id) == "tw_plain_fin"
+                )
+                detail = {"temporal_query": tq}
+
+            case_results.append({
+                "id": spec["id"],
+                "kind": kind,
+                "passed": passed,
+                "detail": detail,
+            })
+
+    passed_count = sum(1 for item in case_results if item["passed"])
+    return {
+        "total": len(case_results),
+        "passed": passed_count,
+        "pass_rate": passed_count / len(case_results) if case_results else 0.0,
+        "cases": case_results,
+    }
+
+
+
 def evaluate_state(
     db_path: str,
     state: str,

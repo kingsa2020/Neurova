@@ -61661,6 +61661,24 @@
                 "description": "Agent ID",
                 "title": "Agent Id"
               }
+            },
+            {
+              "description": "HS-12 参考日期 (YYYY-MM-DD 或 ISO 8601)，驱动相对时间窗与有界日期 boost",
+              "in": "query",
+              "name": "query_date",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "HS-12 参考日期 (YYYY-MM-DD 或 ISO 8601)，驱动相对时间窗与有界日期 boost",
+                "title": "Query Date"
+              }
             }
           ],
           "responses": {

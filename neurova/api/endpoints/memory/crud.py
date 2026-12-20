@@ -37,6 +37,7 @@ async def search_memories(
     memory_type: Optional[str] = Query(default=None, description="按记忆类型过滤，逗号分隔多值 (semantic/episodic/procedural/pattern/emotional/working/workflow_experience)"),
     limit: int = Query(default=10, ge=1, le=100, description="返回条数"),
     agent_id: Optional[str] = Query(default=None, description="Agent ID"),
+    query_date: Optional[str] = Query(default=None, description="HS-12 参考日期 (YYYY-MM-DD 或 ISO 8601)，驱动相对时间窗与有界日期 boost"),
     user: Dict[str, Any] = Depends(get_current_user_or_default),
 ):
     """搜索记忆 - query 为空时返回全部"""
@@ -49,11 +50,18 @@ async def search_memories(
             _token = _token.strip()
             if _token and _token not in _valid_types:
                 raise HTTPException(status_code=422, detail=f"非法 memory_type: {_token}")
+    if query_date is not None:
+        from neurova.cognitive_layers.memory_layer.temporal_query_parser import parseQueryDate
+
+        try:
+            parseQueryDate(query_date)
+        except ValueError as e:
+            raise HTTPException(status_code=422, detail=str(e))
     try:
         manager = get_memory_manager(agent_id, user)
         memories = manager.recall(
             query=query, category=category, limit=limit, agent_wide=agentWidePrivilege(user),
-            memory_type=memory_type or None,
+            memory_type=memory_type or None, query_date=query_date,
         )
 
         return success_response(
