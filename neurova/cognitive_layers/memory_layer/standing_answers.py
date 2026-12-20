@@ -954,7 +954,15 @@ def refreshStandingAnswers(
     now = now or datetime.now(timezone.utc)
     memories = list(_memoriesInScope(manager, scope).values())
     by_topic = _groupRefreshTopics(memories)
-    synthesize = standingSynthesisEnabled() and llmFn is not None
+    # HS-24：刷新 gate 走统一类型化微判决（默认 deterministic 与既有门控逐值一致）
+    from neurova.cognitive_layers.memory_layer.decision_engine import askBool
+
+    synthesisGate = standingSynthesisEnabled() and llmFn is not None
+    gateDecision = askBool(
+        "是否启用常驻答案 LLM 合成", scope=scope, default=synthesisGate,
+        deterministic=lambda: synthesisGate, llmFn=llmFn, useCache=False,
+    )
+    synthesize = bool(gateDecision.get("value"))
     synthGroups = 0
     written: List[str] = []
     for topic, members in by_topic.items():

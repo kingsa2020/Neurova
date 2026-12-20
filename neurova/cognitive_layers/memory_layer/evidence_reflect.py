@@ -373,7 +373,15 @@ def synthesizeReflectAnswer(
         e for e in (evidence or [])
         if isinstance(e, dict) and str(e.get("id") or "") in allowedIds and str(e.get("content") or "").strip()
     ]
-    if not evidenceList:
+    # HS-24：证据充分性走统一类型化微判决（默认 deterministic 与 bool(evidenceList) 一致）
+    from neurova.cognitive_layers.memory_layer.decision_engine import askBool
+
+    hasEvidence = bool(evidenceList)
+    sufficiency = askBool(
+        "检索证据是否足以回答", scope=scope, default=hasEvidence,
+        deterministic=lambda: hasEvidence, llmFn=llm_fn, useCache=False,
+    )
+    if not evidenceList or not bool(sufficiency.get("value")):
         return _abstained(REASON_INSUFFICIENT, trace=trace)
 
     traceOut = dict(trace or {})

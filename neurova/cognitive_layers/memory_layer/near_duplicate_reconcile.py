@@ -175,26 +175,30 @@ def _pickWinner(left: Any, right: Any) -> Tuple[Any, Any]:
     return right, left
 
 
-def _llmConfirmSame(leftPattern: str, rightPattern: str, llm_fn: Callable[[str], str]) -> Optional[bool]:
-    """可选 LLM 全文确认：仅当返回严格 JSON {"same": bool} 时采纳，否则 None。"""
+def _llmConfirmSame(
+    leftPattern: str, rightPattern: str, llm_fn: Callable[[str], str],
+    *, scope: Any = None,
+) -> Optional[bool]:
+    """可选 LLM 全文确认：走 HS-24 askBool（仅严格 {"same": bool} 采纳，否则 None）。"""
+    from neurova.cognitive_layers.memory_layer.decision_engine import askBool
+
     prompt = (
         "下面两条巩固产物是否表达同一事实（仅措辞或格式不同）？"
         '只输出严格 JSON：{"same": true} 或 {"same": false}\n'
         f"A: {leftPattern}\nB: {rightPattern}"
     )
-    try:
-        response = llm_fn(prompt)
-        match = _JSON_RE.search(str(response or ""))
-        if not match:
-            return None
-        data = json.loads(match.group(0))
-        if not isinstance(data, dict):
-            return None
-        value = data.get("same")
-        return value if isinstance(value, bool) else None
-    except Exception as exc:  # noqa: BLE001 - 确认失败按拒绝处理（不自动合并）
-        logger.warning("近重复 LLM 确认失败（按拒绝处理）: %s", exc)
+    outcome = askBool(
+        "两条巩固产物是否表达同一事实？", scope=scope, default=False,
+        adapterMode="llm", llmFn=llm_fn, promptOverride=prompt,
+        responseKey="same", model="reconcile_llm_confirm", useCache=False,
+    )
+    if outcome.get("fallback"):
+        logger.warning(
+            "近重复 LLM 确认失败（按拒绝处理）: %s", outcome.get("reason")
+        )
         return None
+    value = outcome.get("value")
+    return value if isinstance(value, bool) else None
 
 
 def _mergePair(
@@ -381,7 +385,9 @@ def reconcileNearDuplicateObservations(
                 }
                 counts["candidates"] += 1
                 if memoryReconcileLlmEnabled() and callable(llm_fn):
-                    confirmed = _llmConfirmSame(currentPattern, otherPattern, llm_fn)
+                    confirmed = _llmConfirmSame(
+                        currentPattern, otherPattern, llm_fn, scope=normalizedScope,
+                    )
                     conflictInfo["llmDecision"] = (
                         "confirm" if confirmed is True else "reject"
                     )
