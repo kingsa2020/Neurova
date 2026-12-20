@@ -203,6 +203,22 @@ class MemoryRecallMixin:
                         {"memory_id": m.id, "temperature": m.temperature},
                     )
 
+            resultDicts = [m.to_dict() for m in results[:limit]]
+            # HS-21：注入特征检测——命中标 injectionRisk 并降权/拒答（无命中零变化）
+            from neurova.cognitive_layers.memory_layer.injection_guard import (
+                injectionGuardEnabled,
+                applyInjectionGuardToDictResults,
+            )
+
+            injectionTrace = None
+            if injectionGuardEnabled():
+                resultDicts, injectionTrace = applyInjectionGuardToDictResults(
+                    resultDicts, source="manager_recall",
+                    scope=(
+                        getattr(self, "_agent_id", "default"),
+                        self._eff_neuser_id(), self._eff_user_id(), self._eff_chat_scope(),
+                    ),
+                )
             if getattr(self, "_hit_writeback", True):
                 from neurova.cognitive_layers.memory_layer.memory_operation_log import (
                     OPERATION_RECALL,
@@ -211,14 +227,22 @@ class MemoryRecallMixin:
                 )
 
                 recordMemoryOperation(
-                    OPERATION_RECALL, OUTCOME_OK, reason=f"results={len(results[:limit])}",
+                    OPERATION_RECALL, OUTCOME_OK, reason=f"results={len(resultDicts)}",
                     durationMs=(_time.perf_counter() - _opStart) * 1000.0,
                     scope=(
                         getattr(self, "_agent_id", "default"),
                         self._eff_neuser_id(), self._eff_user_id(), self._eff_chat_scope(),
                     ),
                 )
-            return [m.to_dict() for m in results[:limit]]
+            if injectionTrace is not None and injectionTrace.get("flagged"):
+                for item in resultDicts:
+                    if item.get("injectionRisk"):
+                        meta = item.get("metadata")
+                        if not isinstance(meta, dict):
+                            meta = {}
+                            item["metadata"] = meta
+                        meta["injectionGuardTrace"] = injectionTrace
+            return resultDicts
 
     def _get_vector_store(self):
         """P2-1 真向量召回：按隔离键缓存的 UnifiedVectorStore（faiss/fastembed/ONNX/TF-IDF 链）。

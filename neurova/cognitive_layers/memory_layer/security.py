@@ -126,6 +126,20 @@ class AuditAction(Enum):
 DEFAULT_STORAGE_ACTION = "redact"
 VALID_STORAGE_ACTIONS = ("log_only", "mask", "encrypt", "redact")
 
+#: HS-21：MemorySecurity 失败策略。默认 fail-open（兼容旧行为）；显式 1/true/yes/on
+#: 时加密/脱敏/安检面失败必须显式拒绝（MemorySecurityFailure + 审计），不静默放行原文。
+MEMORY_SECURITY_FAIL_CLOSED_ENV = "NEUROVA_MEMORY_SECURITY_FAIL_CLOSED"
+_FAIL_CLOSED_ON = ("1", "true", "yes", "on")
+
+
+class MemorySecurityFailure(RuntimeError):
+    """记忆安全面失败且 fail-closed 已开启（拒绝写入/处理，附原因）。"""
+
+
+def memorySecurityFailClosed() -> bool:
+    raw = str(os.environ.get(MEMORY_SECURITY_FAIL_CLOSED_ENV, "") or "").strip().lower()
+    return raw in _FAIL_CLOSED_ON
+
 
 @dataclass
 class SecurityConfig:

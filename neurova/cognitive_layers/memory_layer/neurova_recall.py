@@ -1576,6 +1576,27 @@ class NeurovaRecallEngine:
             phase2_results, time_window=time_window, query_date=parsed_query_date,
         )
 
+        # HS-21：注入特征检测——命中标 injectionRisk 并有界降权/可配 reject 剔除
+        from neurova.cognitive_layers.memory_layer.injection_guard import (
+            applyInjectionGuardToRecalled,
+            injectionGuardEnabled,
+        )
+
+        if injectionGuardEnabled():
+            manager = getattr(self, "memory_manager", None)
+            scope = None
+            if manager is not None:
+                scope = (
+                    str(getattr(manager, "_agent_id", "default") or "default"),
+                    str(manager._eff_neuser_id() if hasattr(manager, "_eff_neuser_id") else "default"),
+                    str(manager._eff_user_id() if hasattr(manager, "_eff_user_id") else "default"),
+                    str(manager._eff_chat_scope() if hasattr(manager, "_eff_chat_scope") else "direct"),
+                )
+            phase2_results, injectionTrace = applyInjectionGuardToRecalled(
+                phase2_results, source="neurova_recall", scope=scope,
+            )
+            self.last_trace["injection_guard"] = dict(injectionTrace)
+
         # HS-04：钻取可能带回新记忆——对最终结果再套一次 tag 过滤，确保过滤语义闭合
         if normalizedFilters and any(
             normalizedFilters.get(key) for key in ("tagsAny", "tagsAll", "tagsExclude")
@@ -1691,6 +1712,28 @@ class NeurovaRecallEngine:
         results = self._applyDateBoost(
             results, time_window=time_window, query_date=parsed_query_date,
         )
+
+        # HS-21：注入特征检测——命中标 injectionRisk 并有界降权/可配 reject 剔除
+        from neurova.cognitive_layers.memory_layer.injection_guard import (
+            applyInjectionGuardToRecalled,
+            injectionGuardEnabled,
+        )
+
+        injectionTrace = None
+        if injectionGuardEnabled():
+            manager = getattr(self, "memory_manager", None)
+            scope = None
+            if manager is not None:
+                scope = (
+                    str(getattr(manager, "_agent_id", "default") or "default"),
+                    str(manager._eff_neuser_id() if hasattr(manager, "_eff_neuser_id") else "default"),
+                    str(manager._eff_user_id() if hasattr(manager, "_eff_user_id") else "default"),
+                    str(manager._eff_chat_scope() if hasattr(manager, "_eff_chat_scope") else "direct"),
+                )
+            results, injectionTrace = applyInjectionGuardToRecalled(
+                results, source="neurova_recall", scope=scope,
+            )
+            self.last_trace["injection_guard"] = dict(injectionTrace)
 
         # 按分数排序
         results.sort(key=lambda m: m.score, reverse=True)

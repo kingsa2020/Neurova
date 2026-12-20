@@ -443,6 +443,9 @@ class UnifiedContextInjector(BaseModule):
         result.stats["retraction_markers"] = dict(
             getattr(self, "_lastRetractionTrace", None) or {}
         )
+        result.stats["injection_guard"] = dict(
+            getattr(self, "_lastInjectionTrace", None) or {}
+        )
 
         self.log_info(
             "上下文构建完成 "
@@ -560,8 +563,10 @@ class UnifiedContextInjector(BaseModule):
         """
         if not memories:
             from neurova.cognitive_layers.memory_layer.freshness import emptyRetractionTrace
+            from neurova.cognitive_layers.memory_layer.injection_guard import injectionGuardTrace
 
             self._lastRetractionTrace = emptyRetractionTrace()
+            self._lastInjectionTrace = injectionGuardTrace()
             return ""
 
         from neurova.cognitive_layers.memory_layer.freshness import (
@@ -569,8 +574,23 @@ class UnifiedContextInjector(BaseModule):
             applyRetractionMarkerToLine,
             emptyRetractionTrace,
         )
+        from neurova.cognitive_layers.memory_layer.injection_guard import (
+            INJECTION_MARKER,
+            INJECTION_RISK_PENALTY,
+            MODE_REJECT,
+            auditInjectionFlag,
+            injectionGuardEnabled,
+            injectionGuardMode,
+            injectionGuardTrace,
+            injectionRulesOf,
+        )
 
         retraction_trace = emptyRetractionTrace()
+        guardEnabled = injectionGuardEnabled()
+        guardMode = injectionGuardMode()
+        flaggedInjectionIds = []
+        rejectedInjectionIds = []
+        injectionRules = []
 
         # 计算话题关键词
         topic_keywords = self._extract_keywords(user_input) if user_input else []
@@ -598,6 +618,8 @@ class UnifiedContextInjector(BaseModule):
             category_priority = self._get_category_priority(mem.get("category", ""))
 
             total_score = base_score + relevance_score + category_priority
+            if guardEnabled and injectionRulesOf(mem.get("content", "")):
+                total_score *= INJECTION_RISK_PENALTY
             scored_memories.append((total_score, mem))
 
         # 排序
@@ -618,6 +640,14 @@ class UnifiedContextInjector(BaseModule):
 
         for score, mem in scored_memories:
             content = mem.get("content", "")
+            memId = str(mem.get("id") or "")
+            riskRules = injectionRulesOf(content) if guardEnabled else ()
+            if riskRules:
+                injectionRules.extend(riskRules)
+                flaggedInjectionIds.append(memId)
+                if guardMode == MODE_REJECT:
+                    rejectedInjectionIds.append(memId)
+                    continue
             mem_tokens = self._count_tokens(content)
 
             # 检查是否超过预算
@@ -688,11 +718,33 @@ class UnifiedContextInjector(BaseModule):
                 _mergeRetractionCounts(retraction_trace, status, dropped=(line == ""))
             if not line:
                 continue
+            if riskRules:
+                line = f"{line} {INJECTION_MARKER}"
 
             lines.append(line)
             total_tokens += mem_tokens
 
         self._lastRetractionTrace = retraction_trace
+        if flaggedInjectionIds:
+            scope = None
+            manager = getattr(self, "memory_manager", None)
+            if manager is not None:
+                try:
+                    neuser, user = manager.memoryScope()
+                    scope = (
+                        str(getattr(manager, "_agent_id", "default") or "default"),
+                        str(neuser or "default"), str(user or "default"), "direct",
+                    )
+                except Exception as scopeExc:  # noqa: BLE001 - 作用域读数失败仍留审计
+                    self.log_debug(f"注入审计作用域读数失败（继续无作用域留痕）: {scopeExc}")
+                    scope = None
+            auditInjectionFlag(
+                "injector", flaggedIds=flaggedInjectionIds, rules=injectionRules,
+                scope=scope, mode=guardMode,
+            )
+        self._lastInjectionTrace = injectionGuardTrace(
+            flaggedInjectionIds, rejected=rejectedInjectionIds, rules=injectionRules,
+        ) if guardEnabled else injectionGuardTrace()
         return "\n".join(lines)
 
     def _extract_keywords(self, text: str, top_k: int = 5) -> List[str]:

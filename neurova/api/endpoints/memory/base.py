@@ -233,6 +233,13 @@ def memory_to_dict(memory, *, owned: bool) -> dict:
                 # share_group_ids＝读者组交集可见，由唯一仲裁器裁决）
                 "shared": bool(memory.get("shared", False)),
                 "share_group_ids": [str(g) for g in (memory.get("share_group_ids") or [])],
+                # HS-21：注入特征标记透出（召回/注入读面可复核；不落原文）
+                "injectionRisk": bool(
+                    memory.get("injectionRisk") or metadata.get("injectionRisk")
+                ),
+                "injectionRules": [
+                    str(rule) for rule in (metadata.get("injectionRules") or [])
+                ],
             }
         return {
             "id": getattr(memory, "id", ""),
@@ -265,6 +272,14 @@ def memory_to_dict(memory, *, owned: bool) -> dict:
             "shared": bool(getattr(memory, "shared", False)),
             "share_group_ids": [
                 str(g) for g in (getattr(memory, "share_group_ids", None) or [])
+            ],
+            "injectionRisk": bool(
+                getattr(memory, "injectionRisk", False)
+                or ((getattr(memory, "metadata", None) or {}).get("injectionRisk"))
+            ),
+            "injectionRules": [
+                str(rule)
+                for rule in ((getattr(memory, "metadata", None) or {}).get("injectionRules") or [])
             ],
         }
     except Exception:

@@ -451,7 +451,37 @@ class MemoryIngestMixin:
                     _security_meta.get("sensitivity"),
                     [p["name"] for p in _security_meta.get("patterns", [])],
                 )
-        except Exception:  # noqa: BLE001 - 安全面故障不阻断记忆写入
+        except Exception as exc:  # noqa: BLE001 - 默认 fail-open 兼容；fail-closed 显式拒绝
+            from neurova.cognitive_layers.memory_layer.security import (
+                MemorySecurityFailure,
+                memorySecurityFailClosed,
+            )
+
+            if memorySecurityFailClosed():
+                try:
+                    from neurova.security.audit_logger import (
+                        AuditEventType,
+                        AuditSeverity,
+                        log_audit,
+                    )
+
+                    log_audit(
+                        AuditEventType.SECURITY_EVENT,
+                        AuditSeverity.HIGH,
+                        user_id=str(writeScope[2] if len(writeScope) > 2 else ""),
+                        action="memory_security.fail_closed",
+                        details={
+                            "operation": "screenForStorage",
+                            "error": f"{type(exc).__name__}: {str(exc)[:200]}",
+                            "scope": list(writeScope),
+                        },
+                        resource_type="memory",
+                    )
+                except Exception as auditExc:  # noqa: BLE001 - 审计失败不掩盖显式拒绝
+                    logger.error("记忆安全 fail-closed 审计异常: %s", auditExc)
+                raise MemorySecurityFailure(
+                    f"记忆安全面 screenForStorage 失败（fail-closed，拒绝写入）: {exc}"
+                ) from exc
             logger.debug("记忆安全面检查失败（放行原文）", exc_info=True)
         # 配置化默认值（memory-settings 配置页）: manager.new_memory_temperature /
         # new_memory_importance。默认 65（温度死锁修复：原 100 ≥ 高温不衰减
