@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import re
 import shutil
@@ -43,6 +44,354 @@ from neurova.core.time_utils import nowIso as _now
 logger = get_logger(__name__)
 
 OCR_MODES = ("auto", "on", "off")
+
+# ── HS-25 scan 任务感知切块（默认 off；仅对话文本启用）──────────
+SCAN_CHUNKING_ENV = "NEUROVA_KB_SCAN_CHUNKING"
+SCAN_CHUNK_MIN_TURNS = 3
+SCAN_CHUNK_MAX_CHARS = 40000
+SCAN_OUTLINE_TURN_PREVIEW_CHARS = 300
+SCAN_OUTLINE_MAX_CHARS = 12000
+_SCAN_TRUTHY = ("1", "true", "on", "yes", "scan")
+_TURN_PREFIX_RE = re.compile(
+    r"^(?:\*\*)?(用户|助手|系统|客服|user|assistant|system|human|ai)(?:\*\*)?\s*[:：]\s*",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def scanChunkingEnabled() -> bool:
+    """scan 任务感知切块开关：默认 off，仅显式真值启用（实验模式）。"""
+    raw = str(os.environ.get(SCAN_CHUNKING_ENV, "") or "").strip().lower()
+    return raw in _SCAN_TRUTHY
+
+
+def _normalizeSpeaker(raw: str) -> str:
+    speaker = str(raw or "").strip()
+    return speaker.lower() if speaker.isascii() else speaker
+
+
+def splitConversationTurns(text: str) -> List[Dict[str, Any]]:
+    """把对话文本切成连续轮次（char 范围覆盖全文、无缺口/无重叠）。
+
+    非对话文本（不足 2 个说话人标记或不足 2 个不同说话人）返回 []，调用方回退固定切块。
+    """
+    raw = str(text or "")
+    matches = list(_TURN_PREFIX_RE.finditer(raw))
+    if len(matches) < 2:
+        return []
+    speakers = {_normalizeSpeaker(m.group(1)) for m in matches}
+    if len(speakers) < 2:
+        return []
+    turns: List[Dict[str, Any]] = []
+    if matches[0].start() > 0:
+        preamble = raw[:matches[0].start()]
+        if preamble:
+            turns.append({
+                "index": 0, "speaker": "system", "text": preamble,
+                "char_start": 0, "char_end": len(preamble), "prefixed": False,
+            })
+    for pos, match in enumerate(matches):
+        start = match.start()
+        end = matches[pos + 1].start() if pos + 1 < len(matches) else len(raw)
+        if end <= start:
+            continue
+        turns.append({
+            "index": len(turns),
+            "speaker": _normalizeSpeaker(match.group(1)),
+            "text": raw[start:end],
+            "char_start": start,
+            "char_end": end,
+            "prefixed": True,
+        })
+    return turns
+
+
+def isConversationText(text: str) -> bool:
+    """是否具备可任务切分的对话形态（至少两轮、两个说话人）。"""
+    return len(splitConversationTurns(text)) >= 2
+
+
+def _oneLine(text: str, limit: int) -> str:
+    line = " ".join(str(text or "").split())
+    return line[:limit]
+
+
+def defaultScanOutline(turns: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """无 LLM 时的确定性 outline：每轮首行摘要 + 每 minTurns 轮一个切分边界。"""
+    out = []
+    for pos, turn in enumerate(turns):
+        summary = _oneLine(turn.get("text") or "", 120) or f"第{pos + 1}轮"
+        boundary = ((pos + 1) % SCAN_CHUNK_MIN_TURNS == 0) or pos == len(turns) - 1
+        out.append({"turn": turn.get("index", pos), "summary": summary, "boundary": boundary})
+    return out
+
+
+def buildScanOutlinePrompt(
+    turns: List[Dict[str, Any]],
+    *,
+    previewChars: int = SCAN_OUTLINE_TURN_PREVIEW_CHARS,
+    maxChars: int = SCAN_OUTLINE_MAX_CHARS,
+) -> str:
+    """构造 outline 提示词：逐轮 1 行摘要 + 是否任务边界的 JSON 数组。"""
+    header = (
+        "你是长会话任务扫描器。逐轮阅读下面的对话轮次，为每一轮写一行摘要，"
+        "并判断该轮是否结束一个独立任务。\n"
+        '只输出 JSON 数组，每项形如 {"turn": 0, "summary": "一句话摘要", "boundary": false}；'
+        "boundary=true 表示这一轮结束一个可切分的独立任务。\n"
+        "禁止引入对话之外的信息或使用外部知识；只依据下列对话轮次判断；不得遗漏任何轮次。\n\n"
+    )
+    lines: List[str] = []
+    used = 0
+    truncated = False
+    limit = max(200, int(maxChars))
+    for pos, turn in enumerate(turns or []):
+        preview = _oneLine(turn.get("text") or "", max(20, int(previewChars)))
+        line = f"[第{pos + 1}轮 turn={turn.get('index', pos)}] {turn.get('speaker', '')}: {preview}\n"
+        if used + len(line) > limit:
+            truncated = True
+            break
+        lines.append(line)
+        used += len(line)
+    if truncated:
+        lines.append("[其余轮次省略]\n")
+    return header + "".join(lines)
+
+
+def _outlineBoundary(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    raw = str(value or "").strip().lower()
+    return raw in ("1", "true", "yes", "on", "boundary")
+
+
+def _normalizeOutline(
+    outline: Any, turns: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """把已解析 outline 补齐到每轮一条；非法条目回落确定性 outline。"""
+    defaults = defaultScanOutline(turns)
+    if outline is None:
+        return defaults
+    rows = outline
+    if isinstance(rows, str):
+        rows = parseScanOutlineResponse(rows, turns)
+    if isinstance(rows, dict):
+        rows = rows.get("turns")
+    if not isinstance(rows, list):
+        return defaults
+    out = [dict(item) for item in defaults]
+    for pos, item in enumerate(rows):
+        if not isinstance(item, dict):
+            continue
+        rawIndex = item.get("turn", pos)
+        try:
+            index = int(rawIndex)
+        except (TypeError, ValueError):
+            continue
+        if index < 0 or index >= len(turns):
+            continue
+        summary = _oneLine(item.get("summary") or "", 160) or out[index]["summary"]
+        out[index] = {
+            "turn": index,
+            "summary": summary,
+            "boundary": _outlineBoundary(item.get("boundary")),
+        }
+    return out
+
+
+def parseScanOutlineResponse(raw: Any, turns: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """解析 outline JSON（容忍围栏文本）；畸形输入显式抛 ValueError。"""
+    if not turns:
+        raise ValueError("scan_outline_no_turns")
+    text = str(raw or "").strip()
+    fence = re.search(r"```(?:json)?\s*(.*?)\s*```", text, re.S)
+    if fence:
+        text = fence.group(1).strip()
+    start = text.find("[")
+    end = text.rfind("]")
+    if start != -1 and end > start:
+        payloadText = text[start:end + 1]
+    else:
+        start = text.find("{")
+        end = text.rfind("}")
+        if start != -1 and end > start:
+            payloadText = text[start:end + 1]
+        else:
+            raise ValueError("scan_outline_invalid_json")
+    try:
+        payload = json.loads(payloadText)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("scan_outline_invalid_json") from exc
+    rows = payload.get("turns") if isinstance(payload, dict) else payload
+    if not isinstance(rows, list):
+        raise ValueError("scan_outline_not_array")
+    valid = [item for item in rows if isinstance(item, dict)]
+    if not valid:
+        raise ValueError("scan_outline_no_items")
+    return _normalizeOutline(valid, turns)
+
+
+def _pieceRecord(
+    content: str, turns: List[Dict[str, Any]], outline: List[Dict[str, Any]],
+    *,
+    firstPos: int, lastPos: int, charStart: int, charEnd: int,
+    turnCount: int, oversized: bool = False,
+) -> Dict[str, Any]:
+    summaries = [
+        outline[turns[pos]["index"]].get("summary") or ""
+        for pos in range(firstPos, min(lastPos + 1, len(turns)))
+    ]
+    summary = _oneLine("；".join(s for s in summaries if s), 240)
+    return {
+        "content": content[charStart:charEnd],
+        "char_start": charStart,
+        "char_end": charEnd,
+        "turn_start": turns[firstPos]["index"],
+        "turn_end": turns[lastPos]["index"],
+        "turn_count": turnCount,
+        "summary": summary,
+        "speaker_start": turns[firstPos].get("speaker", ""),
+        "speaker_end": turns[lastPos].get("speaker", ""),
+        "oversized": bool(oversized),
+    }
+
+
+def buildScanPieces(
+    content: str,
+    outline: Any = None,
+    *,
+    turns: Optional[List[Dict[str, Any]]] = None,
+    maxChars: int = SCAN_CHUNK_MAX_CHARS,
+    minTurns: int = SCAN_CHUNK_MIN_TURNS,
+) -> List[Dict[str, Any]]:
+    """按 outline 边界把对话轮次装成连续 piece：≥minTurns 轮、≤maxChars 字符、无重叠/无缺口。"""
+    raw = str(content or "")
+    turnList = turns if turns is not None else splitConversationTurns(raw)
+    if not turnList:
+        return []
+    if (
+        turnList[0].get("char_start") != 0
+        or turnList[-1].get("char_end") != len(raw)
+        or any(
+            turnList[i].get("char_end") != turnList[i + 1].get("char_start")
+            for i in range(len(turnList) - 1)
+        )
+    ):
+        return []
+    normalized = _normalizeOutline(outline, turnList)
+    cap = max(1, int(maxChars))
+    floorTurns = max(1, int(minTurns))
+
+    pieces: List[Dict[str, Any]] = []
+    current: List[int] = []
+    currentLen = 0
+
+    def _flush() -> None:
+        nonlocal currentLen
+        if not current:
+            return
+        first = turnList[current[0]]
+        last = turnList[current[-1]]
+        piece = _pieceRecord(
+            raw, turnList, normalized,
+            firstPos=current[0], lastPos=current[-1],
+            charStart=first["char_start"], charEnd=last["char_end"],
+            turnCount=len(current),
+        )
+        pieces.append(piece)
+        current.clear()
+        currentLen = 0
+
+    for pos, turn in enumerate(turnList):
+        turnText = str(turn.get("text") or "")
+        if len(turnText) > cap:
+            _flush()
+            offset = turn["char_start"]
+            while offset < turn["char_end"]:
+                segEnd = min(turn["char_end"], offset + cap)
+                piece = _pieceRecord(
+                    raw, turnList, normalized,
+                    firstPos=pos, lastPos=pos,
+                    charStart=offset, charEnd=segEnd,
+                    turnCount=1, oversized=True,
+                )
+                pieces.append(piece)
+                offset = segEnd
+            continue
+        if current and currentLen + len(turnText) > cap:
+            _flush()
+        current.append(pos)
+        currentLen += len(turnText)
+        remaining = len(turnList) - pos - 1
+        if (
+            remaining >= floorTurns
+            and len(current) >= floorTurns
+            and normalized[turn.get("index", pos)].get("boundary")
+        ):
+            _flush()
+    _flush()
+
+    # 短尾合并：非超长切片的 <minTurns 尾片尽量并回前片（不超 maxChars，不产生缺口）
+    merged: List[Dict[str, Any]] = []
+    for piece in pieces:
+        if (
+            merged
+            and not piece.get("oversized")
+            and not merged[-1].get("oversized")
+            and piece.get("turn_count", 0) < floorTurns
+            and merged[-1]["char_end"] == piece["char_start"]
+            and piece["char_end"] - merged[-1]["char_start"] <= cap
+        ):
+            prev = merged.pop()
+            firstPos = next(
+                (i for i, t in enumerate(turnList) if t["index"] == prev["turn_start"]), 0,
+            )
+            lastPos = next(
+                (i for i, t in enumerate(turnList) if t["index"] == piece["turn_end"]),
+                len(turnList) - 1,
+            )
+            merged.append(_pieceRecord(
+                raw, turnList, normalized,
+                firstPos=firstPos, lastPos=lastPos,
+                charStart=prev["char_start"], charEnd=piece["char_end"],
+                turnCount=lastPos - firstPos + 1,
+            ))
+        else:
+            merged.append(piece)
+
+    for index, piece in enumerate(merged):
+        piece["index"] = index
+    # 最终完整性校验：首尾覆盖全文且相邻零缺口/零重叠
+    if not merged:
+        return []
+    if merged[0]["char_start"] != 0 or merged[-1]["char_end"] != len(raw):
+        return []
+    for index, piece in enumerate(merged):
+        if piece["content"] != raw[piece["char_start"]:piece["char_end"]]:
+            return []
+        if index and merged[index - 1]["char_end"] != piece["char_start"]:
+            return []
+    return merged
+
+
+def _scanChunksFromPieces(pieces: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    children: List[Dict[str, Any]] = []
+    for index, piece in enumerate(pieces):
+        children.append({
+            "content": piece["content"],
+            "index": index,
+            "char_start": piece["char_start"],
+            "char_end": piece["char_end"],
+            "context_header": "",
+            "page": 1,
+            "heading_path": [],
+            "scan_mode": "scan",
+            "turn_start": piece["turn_start"],
+            "turn_end": piece["turn_end"],
+            "turn_count": piece["turn_count"],
+            "task_summary": piece["summary"],
+        })
+    return children
 LEGACY_EXTENSIONS = {".doc": "docx", ".ppt": "pptx", ".xls": "xlsx"}
 _IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp"}
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
@@ -392,6 +741,8 @@ def parse_document(
     ocr_mode: str = "auto",
     ocr_engine: Any = None,
     engine_mode: str = "structured",
+    chunk_mode: str = "",
+    scan_outline: Any = None,
 ) -> ParsedDocument:
     """结构化解析单个文档；失败抛 DocumentParseError(reason)。
 
@@ -410,6 +761,12 @@ def parse_document(
     if str(engine_mode or "").strip().lower() == "legacy":
         return _parseLegacy(data, filename, source_path=source_path,
                             source_type=source_type)
+    requestedChunkMode = str(chunk_mode or "").strip().lower()
+    if requestedChunkMode and requestedChunkMode not in ("fixed", "scan"):
+        raise DocumentParseError("invalid_chunk_mode", requestedChunkMode)
+    useScanChunking = requestedChunkMode == "scan" or (
+        not requestedChunkMode and scanChunkingEnabled()
+    )
     mode = str(ocr_mode or "auto").lower()
     if mode not in OCR_MODES:
         mode = "auto"
@@ -555,7 +912,21 @@ def parse_document(
              for index, text in enumerate(pagesClean, start=1)]
     if not headingSpans:
         headingSpans = _markdownHeadingSpans(content)
-    children, parents = _chunkDocument(pages, headingSpans, pageHeading)
+    scanUsed = False
+    children: List[Dict[str, Any]] = []
+    parents: List[Dict[str, Any]] = []
+    if useScanChunking and isConversationText(content):
+        outlineData = scan_outline
+        if outlineData is None:
+            outlineData = defaultScanOutline(splitConversationTurns(content))
+        scanTurns = splitConversationTurns(content)
+        pieces = buildScanPieces(content, outlineData, turns=scanTurns)
+        if pieces:
+            children = _scanChunksFromPieces(pieces)
+            parents = []
+            scanUsed = True
+    if not scanUsed:
+        children, parents = _chunkDocument(pages, headingSpans, pageHeading)
     scores = ocrMeta.pop("_scores", [])
     core = _documentMetadata(data, ext)
     metadata = {
@@ -573,6 +944,10 @@ def parse_document(
         "source_filename": filename,
         "warnings": list(warnings),
     }
+    if scanUsed:
+        metadata["chunk_mode"] = "scan"
+        metadata["scan_piece_count"] = len(children)
+        metadata["scan_turn_count"] = len(scanTurns)
     # Kreuzberg 影子对比（A7）：只挂读数，不改主路任何产出；影子失败不波及解析。
     if parser_shadow.shadowEnabled():
         try:

@@ -24,7 +24,7 @@ import re
 import threading
 import time
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from neurova.memory.conflict_merge import (
     MERGE_PROMPT_VERSION,
@@ -62,6 +62,15 @@ _BREAKER_LIMIT = 3
 _BREAKER_COOLDOWN_S = 300.0
 #: full 档单候选重写的输出上限
 _REWRITE_MAX_TOKENS = 200
+
+# ── HS-25 scan 任务感知切块 / mini-batch / 嵌入合并（默认 off 实验模式）──
+SCAN_MINI_BATCH_PIECES = 3
+SCAN_DOC_TOKEN_BUDGET = 60000
+SCAN_DOC_TOKEN_BUDGET_ENV = "NEUROVA_DISTILL_SCAN_TOKEN_BUDGET"
+SCAN_OUTLINE_MAX_TOKENS = 1200
+SCAN_EMBEDDING_COALESCE_THRESHOLD = 0.97
+SCAN_EMBEDDING_BATCH_SIZE = 64
+_ENGINE_UNSET = object()
 
 #: 指代/指示词（自包含检查；第三人称代词排除"其他/其它"）
 _DEICTIC_TERMS = (
@@ -117,6 +126,355 @@ def distillMode() -> str:
 def distillEnabled() -> bool:
     """灰度开关（向后兼容读数）：任何非 off 档视为启用。"""
     return distillMode() != "off"
+
+
+def distillScanEnabled() -> bool:
+    """HS-25 scan 切块开关（与 document_pipeline 同一事实源，默认 off）。"""
+    from neurova.knowledge.document_pipeline import scanChunkingEnabled
+
+    return scanChunkingEnabled()
+
+
+def _scanDocTokenBudget() -> int:
+    import os
+
+    raw = str(os.environ.get(SCAN_DOC_TOKEN_BUDGET_ENV, "") or "").strip()
+    if raw:
+        try:
+            value = int(raw)
+            if value > 0:
+                return value
+        except ValueError:
+            logger.warning("非法 %s=%r，回落默认 %d", SCAN_DOC_TOKEN_BUDGET_ENV, raw, SCAN_DOC_TOKEN_BUDGET)
+    return SCAN_DOC_TOKEN_BUDGET
+
+
+def _estimateTokens(text: Any) -> int:
+    try:
+        from neurova.context.token_estimator import estimate_tokens
+
+        return max(1, int(estimate_tokens(str(text or ""))))
+    except Exception as exc:  # noqa: BLE001 - 估算器缺席时按字符近似
+        logger.debug("scan token 估算回退字符近似: %s", exc)
+        return max(1, len(str(text or "")) // 4)
+
+
+def _extractLlmPayload(response: Any) -> Tuple[str, Any]:
+    """从 LLM 响应形态提取 (文本, usage)，与 _distillWindow 口径一致。"""
+    payload = response.get("response") if isinstance(response, dict) else response
+    if isinstance(payload, dict):
+        return str(payload.get("content") or ""), payload.get("usage") or {}
+    if isinstance(payload, str):
+        usage = response.get("usage") if isinstance(response, dict) else {}
+        return payload, usage or {}
+    return str(getattr(payload, "content", "") or ""), getattr(payload, "usage", None) or {}
+
+
+class EmbeddingCandidateCoalescer:
+    """文档候选嵌入合并器：唯一文本一次批量编码 + 近重复候选合并（默认仅在 scan 模式）。
+
+    - 复用既有 embedding 引擎（get_embedding_engine，支持 ONNX/远程通道，不新增依赖）；
+    - 同一文档内跨 mini-batch 缓存文本向量，重复文本不重复编码；
+    - 向量余弦 ≥ SCAN_EMBEDDING_COALESCE_THRESHOLD 或归一化文本相同 → 合并候选（实体并集）；
+    - 引擎不可用/编码失败诚实记 stats（status=unavailable/failed）并原样放行候选，不阻断抽取。
+    """
+
+    def __init__(
+        self,
+        engine: Any = _ENGINE_UNSET,
+        *,
+        threshold: float = SCAN_EMBEDDING_COALESCE_THRESHOLD,
+        batchSize: int = SCAN_EMBEDDING_BATCH_SIZE,
+    ) -> None:
+        self._engine = engine
+        self._threshold = float(threshold)
+        self._batchSize = max(1, int(batchSize))
+        self._cache: Dict[str, Optional[List[float]]] = {}
+        self._stats: Dict[str, Any] = {
+            "status": "not_run",
+            "runs": 0,
+            "encodeCalls": 0,
+            "uniqueTexts": 0,
+            "coalesced": 0,
+            "errors": [],
+        }
+
+    def stats(self) -> Dict[str, Any]:
+        return {
+            **self._stats,
+            "errors": list(self._stats.get("errors") or []),
+        }
+
+    def _resolveEngine(self) -> Any:
+        if self._engine is not _ENGINE_UNSET:
+            return self._engine
+        try:
+            from neurova.embedding import get_embedding_engine
+
+            self._engine = get_embedding_engine()
+        except Exception as exc:  # noqa: BLE001 - 引擎工厂失败按不可用暴露
+            self._engine = None
+            self._stats["errors"].append(f"engine:{type(exc).__name__}")
+            logger.warning("scan 嵌入合并：embedding 引擎不可用: %s", exc)
+        return self._engine
+
+    def _encodeNew(self, texts: List[str]) -> None:
+        pending = [text for text in texts if text not in self._cache]
+        if not pending:
+            return
+        engine = self._resolveEngine()
+        if engine is None:
+            return
+        uniqueNew = list(dict.fromkeys(pending))
+        try:
+            vectors: List[Any] = []
+            for start in range(0, len(uniqueNew), self._batchSize):
+                batchTexts = uniqueNew[start:start + self._batchSize]
+                self._stats["encodeCalls"] += 1
+                if hasattr(engine, "encode_batch"):
+                    batch = engine.encode_batch(batchTexts)
+                    rows = getattr(batch, "vectors", batch)
+                    if not isinstance(rows, list):
+                        rows = [engine.encode(t) for t in batchTexts]
+                else:
+                    rows = [engine.encode(t) for t in batchTexts]
+                if len(rows) != len(batchTexts):
+                    raise ValueError(
+                        f"embedding 条数不齐: {len(rows)} != {len(batchTexts)}"
+                    )
+                vectors.extend(rows)
+            for text, vector in zip(uniqueNew, vectors):
+                self._cache[text] = list(vector) if vector is not None else None
+                self._stats["uniqueTexts"] += 1
+            self._stats["status"] = "ok"
+        except Exception as exc:  # noqa: BLE001 - 嵌入失败不阻断抽取，如实入 stats
+            self._stats["status"] = "failed"
+            self._stats["errors"].append(f"encode:{type(exc).__name__}:{str(exc)[:120]}")
+            logger.warning("scan 嵌入合并编码失败（候选原样放行）: %s", exc)
+            for text in uniqueNew:
+                self._cache.setdefault(text, None)
+
+    def coalesce(self, candidates: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        self._stats["runs"] += 1
+        if not candidates:
+            return candidates
+        texts = [str(candidate.get("content") or "") for candidate in candidates]
+        self._encodeNew(texts)
+        engine = self._resolveEngine()
+        if engine is None:
+            self._stats["status"] = "unavailable"
+            return candidates
+
+        from neurova.core.content_identity import normalized_key
+        from neurova.core.vector_math import cosineSimilarity, isZeroVector
+
+        kept: List[Dict[str, Any]] = []
+        keptVectors: List[Optional[List[float]]] = []
+        keptKeys: List[str] = []
+        for candidate, text in zip(candidates, texts):
+            vector = self._cache.get(text)
+            if vector is not None and isZeroVector(vector):
+                vector = None
+            key = normalized_key(text)
+            merged = False
+            for index, existingKey in enumerate(keptKeys):
+                if key and key == existingKey:
+                    merged = True
+                else:
+                    existingVector = keptVectors[index]
+                    if (
+                        vector is not None and existingVector is not None
+                        and cosineSimilarity(vector, existingVector) >= self._threshold
+                    ):
+                        merged = True
+                if merged:
+                    target = kept[index]
+                    existingEntities = list(target.get("entities") or [])
+                    for entity in candidate.get("entities") or []:
+                        name = str(entity or "").strip()
+                        if name and name not in existingEntities:
+                            existingEntities.append(name[:200])
+                    target["entities"] = existingEntities
+                    self._stats["coalesced"] += 1
+                    break
+            if merged:
+                continue
+            kept.append(candidate)
+            keptVectors.append(vector)
+            keptKeys.append(key)
+        return kept
+
+
+async def _runScanOutline(
+    agent: Any, llm: Any, turns: List[Dict[str, Any]], scope: tuple, budget: Dict[str, int],
+) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """HS-25 outline 阶段：一次 LLM 读每轮摘要定任务边界；预算不足/失败诚实回落确定性。"""
+    from neurova.knowledge.document_pipeline import (
+        buildScanOutlinePrompt,
+        defaultScanOutline,
+        parseScanOutlineResponse,
+    )
+    from neurova.cognitive_layers.memory_layer.llm_request_ledger import (
+        PURPOSE_DISTILL,
+        STATUS_FAILED,
+        STATUS_OK,
+        classifyLlmError,
+        recordLlmRequest,
+    )
+
+    prompt = buildScanOutlinePrompt(turns)
+    estimate = _estimateTokens(prompt)
+    if estimate > budget.get("remaining", 0):
+        return defaultScanOutline(turns), {
+            "source": "budget_skipped",
+            "calls": 0,
+            "estimated_tokens": 0,
+            "reason": "budget_exhausted",
+        }
+    budget["remaining"] = budget.get("remaining", 0) - estimate
+    budget["used"] = budget.get("used", 0) + estimate
+    modelLabel = _llmModelLabel(llm)
+    t0 = time.monotonic()
+    try:
+        response = await asyncio.wait_for(
+            llm.chat(
+                [{"role": "user", "content": prompt}],
+                temperature=0.0, max_tokens=SCAN_OUTLINE_MAX_TOKENS,
+            ),
+            timeout=_LLM_TIMEOUT_S,
+        )
+        if isinstance(response, dict) and not response.get("success", True):
+            raise RuntimeError(str(response.get("error") or "outline llm error envelope"))
+        text, usage = _extractLlmPayload(response)
+        if text.startswith("[LLM Error]"):
+            raise RuntimeError(text[:200])
+    except Exception as exc:  # noqa: BLE001 - outline 失败回落确定性切块，统计如实暴露
+        recordLlmRequest(
+            purpose=PURPOSE_DISTILL, model=modelLabel,
+            tokens_in=estimate, latency_ms=(time.monotonic() - t0) * 1000.0,
+            status=STATUS_FAILED, error_kind=classifyLlmError(exc),
+            prompt=prompt, scope=scope,
+        )
+        logger.warning("scan outline 失败（回落确定性切块）: %s", exc)
+        return defaultScanOutline(turns), {
+            "source": "deterministic_fallback",
+            "calls": 1,
+            "estimated_tokens": estimate,
+            "reason": f"{type(exc).__name__}",
+        }
+    latencyMs = (time.monotonic() - t0) * 1000.0
+    tin, tout = _usageTokenPair(usage)
+    recordLlmRequest(
+        purpose=PURPOSE_DISTILL, model=modelLabel,
+        tokens_in=tin or estimate, tokens_out=tout, latency_ms=latencyMs,
+        status=STATUS_OK, prompt=prompt, reply=text, scope=scope,
+    )
+    try:
+        outline = parseScanOutlineResponse(text, turns)
+    except ValueError as exc:
+        logger.warning("scan outline 输出畸形（回落确定性切块）: %s", exc)
+        return defaultScanOutline(turns), {
+            "source": "deterministic_fallback",
+            "calls": 1,
+            "estimated_tokens": estimate,
+            "reason": "invalid_outline",
+        }
+    return outline, {
+        "source": "llm",
+        "calls": 1,
+        "estimated_tokens": estimate,
+        "reason": "",
+    }
+
+
+async def _distillScanDocument(
+    agent: Any, document: Any, *, scope: tuple, source_id: str = "",
+) -> Optional[Dict[str, Any]]:
+    """HS-25 文档 scan 抽取：outline → mini-batch 逐批抽取 → 候选嵌入合并。
+
+    仅在 scan 开关打开且输入是对话文本时接管；否则返回 None 走旧固定切块路径。
+    """
+    if not distillScanEnabled():
+        return None
+    from neurova.knowledge import document_pipeline as _dp
+
+    content = str(getattr(document, "content", "") or "")
+    if not content or not _dp.isConversationText(content):
+        return None
+    turns = _dp.splitConversationTurns(content)
+    llm = getattr(agent, "llm_client", None)
+    if llm is None or not hasattr(llm, "chat"):
+        return None
+    agent_id = _agentId(agent)
+    if _breakerOpen(agent_id):
+        return None
+    budgetLimit = _scanDocTokenBudget()
+    budget = {"limit": budgetLimit, "remaining": budgetLimit, "used": 0}
+    outline, outlineInfo = await _runScanOutline(agent, llm, turns, scope, budget)
+    pieces = _dp.buildScanPieces(content, outline, turns=turns)
+    if not pieces:
+        return None
+
+    coalescer = EmbeddingCandidateCoalescer()
+    totals: Dict[str, Any] = {
+        "candidates": 0, "submitted": 0, "skipped_sensitive": 0, "duplicates": 0,
+    }
+    llmCalls = 0
+    batches = 0
+    estimatedTokens = int(outlineInfo.get("estimated_tokens") or 0)
+    budgetExhausted = False
+    skippedBudgetPieces = 0
+    _bump("turns")
+    _recordMetric("turn")
+    for start in range(0, len(pieces), SCAN_MINI_BATCH_PIECES):
+        batch = pieces[start:start + SCAN_MINI_BATCH_PIECES]
+        window = "\n\n".join(str(piece.get("content") or "") for piece in batch)
+        promptEstimate = _estimateTokens(_buildPrompt(window))
+        if promptEstimate > budget["remaining"]:
+            budgetExhausted = True
+            skippedBudgetPieces += len(batch)
+            break
+        budget["remaining"] -= promptEstimate
+        budget["used"] += promptEstimate
+        estimatedTokens += promptEstimate
+        previous = pieces[start - 1] if start > 0 else None
+        followingIndex = start + len(batch)
+        following = pieces[followingIndex] if followingIndex < len(pieces) else None
+        batchSummary = "；".join(
+            str(piece.get("summary") or "").strip() for piece in batch
+        )[:200]
+        result = await _distillWindow(
+            agent, window,
+            source_sentence=batchSummary,
+            scope=scope,
+            session_id=source_id or str(getattr(document, "doc_id", "") or ""),
+            context_before=str(previous.get("content") or "")[-300:] if previous else "",
+            context_after=str(following.get("content") or "")[:300] if following else "",
+            windowTokenBudget=_estimateTokens(window),
+            candidateCoalescer=coalescer.coalesce,
+        )
+        batches += 1
+        if "usage" in result or "candidates" in result:
+            llmCalls += 1
+        for key in totals:
+            totals[key] += int(result.get(key) or 0)
+    totals["agent_id"] = agent_id
+    totals.update({
+        "scan": True,
+        "chunk_mode": "scan",
+        "turns": len(turns),
+        "pieces": len(pieces),
+        "batches": batches,
+        "outline_source": str(outlineInfo.get("source") or "deterministic_fallback"),
+        "outline_calls": int(outlineInfo.get("calls") or 0),
+        "llm_calls": llmCalls,
+        "estimated_tokens": estimatedTokens,
+        "doc_token_budget": budgetLimit,
+        "budget_exhausted": budgetExhausted,
+        "skipped_budget_pieces": skippedBudgetPieces,
+        "embedding": coalescer.stats(),
+    })
+    return totals
 
 
 def _windowTokens() -> int:
@@ -220,10 +578,10 @@ def _buildWindow(user_input: str, reply: str) -> str:
     return "\n".join(parts).strip()
 
 
-def _fitWindowTokens(window: str) -> str:
+def _fitWindowTokens(window: str, budgetTokens: Optional[int] = None) -> str:
     from neurova.context.token_estimator import estimate_tokens
 
-    budget = _windowTokens()
+    budget = _windowTokens() if budgetTokens is None else max(1, int(budgetTokens))
     if estimate_tokens(window) <= budget:
         return window
     low, high = 0, len(window)
@@ -484,6 +842,8 @@ async def _distillWindow(
     memory_type: str = "episodic",
     context_before: str = "",
     context_after: str = "",
+    windowTokenBudget: Optional[int] = None,
+    candidateCoalescer: Optional[Callable[[List[Dict[str, Any]]], List[Dict[str, Any]]]] = None,
 ) -> Dict[str, Any]:
     agent_id = _agentId(agent)
     if _breakerOpen(agent_id):
@@ -491,7 +851,7 @@ async def _distillWindow(
     mode = distillMode()
     if mode == "sparse" and str(memory_type or "episodic").lower() != "episodic":
         return {"skipped": "non_episodic", "agent_id": agent_id, "mode": mode}
-    window = _fitWindowTokens(window)
+    window = _fitWindowTokens(window, budgetTokens=windowTokenBudget)
     if len(window) < _MIN_WINDOW_CHARS:
         return {"skipped": "window_too_short", "agent_id": agent_id, "mode": mode}
     llm = getattr(agent, "llm_client", None)
@@ -618,6 +978,13 @@ async def _distillWindow(
 
     # M1：写入侧自包含/实体显化（sparse 只标记；full 每候选一次有界重写）
     candidates = await _applySelfContainment(llm, candidates, mode, scope=scope)
+
+    # HS-25：scan 文档抽取的候选嵌入合并（近重复合并；失败/不可用原样放行）
+    coalesced = 0
+    if callable(candidateCoalescer) and candidates:
+        beforeCoalesce = len(candidates)
+        candidates = list(candidateCoalescer(candidates))
+        coalesced = max(0, beforeCoalesce - len(candidates))
 
     # P0-3：跨会话冲突合并裁决（批量一次；旧件保护/降级在 conflict_merge 确定性执行）
     mergeAttempted = False
@@ -763,7 +1130,7 @@ async def _distillWindow(
         qualityDropped, qualityDowngraded, eventTimeApplied, eventTimeRejected,
         skipped_sensitive, duplicates,
     )
-    return {
+    result = {
         "candidates": len(candidates), "submitted": submitted,
         "merged": merged, "merge_skipped": mergeSkipped,
         "quality_dropped": qualityDropped,
@@ -774,6 +1141,9 @@ async def _distillWindow(
         "usage": usageReading,
         "agent_id": agent_id,
     }
+    if callable(candidateCoalescer):
+        result["coalesced"] = coalesced
+    return result
 
 
 async def distillTurnMemory(
@@ -888,6 +1258,11 @@ async def distillDocumentMemory(
         return {"skipped": "disabled"}
     if not isinstance(scope, tuple) or len(scope) != 4:
         raise ValueError("文档蒸馏作用域必须为 agent/neuser/user/chat_scope 四元组")
+    scanResult = await _distillScanDocument(
+        agent, document, scope=scope, source_id=source_id,
+    )
+    if scanResult is not None:
+        return scanResult
     from neurova.knowledge.document_pipeline import addChunkContext
 
     addChunkContext(document)
