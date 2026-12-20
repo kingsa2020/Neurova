@@ -313,6 +313,38 @@ def _formatInjectorResult(result: Any) -> str:
     )
 
 
+async def _injectMemoriesIntoPool(
+    pool: Any,
+    agent_id: str,
+    body: BuildContextRequest,
+    current_user: Dict[str, Any],
+):
+    """HS-28/HS-30：ContextPool 正常分支按请求作用域注入记忆（与降级分支共用单源检索）。
+
+    返回 ``(extra_sources, degraded_reason)``：无记忆/无注入器时零变动。
+    """
+    if not body.include_memories:
+        return [], None
+    agent = _get_agent(agent_id)
+    injector = _resolveAgentInjector(agent) if agent is not None else None
+    if injector is None:
+        return [], None
+    memories, degradedReason = _retrieveDegradedMemories(injector, body.user_input, current_user)
+    extraSources: List[str] = []
+    if memories:
+        for mem in memories:
+            content = str(mem.get("content") if isinstance(mem, dict) else mem or "").strip()
+            if not content:
+                continue
+            rawMeta = mem.get("metadata") if isinstance(mem, dict) else None
+            meta = dict(rawMeta) if isinstance(rawMeta, dict) else {}
+            pool.add_context(ContextInput(source=ContextSource.MEMORY, content=content, metadata=meta))
+        extraSources.append("memories")
+        if any(isinstance(m, dict) and (m.get("metadata") or {}).get("standing_answer") for m in memories):
+            extraSources.append("standing_answer")
+    return extraSources, degradedReason
+
+
 async def _buildDegradedContext(agent: Any, body: BuildContextRequest, current_user: Dict[str, Any], fallbackContent: str):
     """HS-28：降级分支统一走真装配单源（injector 含常驻答案）/ 旧 fake build_context。
 
@@ -369,6 +401,8 @@ async def build_context(
 
         # 使用隔离的上下文构建器
         context_builder = _get_context_builder(user_id=user_id, agent_id=agent_id, session_id=session_id)
+        poolSources: List[str] = []
+        poolDegradedReason: Optional[str] = None
 
         if context_builder:
             # 使用 ContextPool 构建上下文
@@ -382,6 +416,9 @@ async def build_context(
                     source=ContextSource.USER_INPUT,
                 )
                 context_builder.add_context(user_context)
+                poolSources, poolDegradedReason = await _injectMemoriesIntoPool(
+                    context_builder, agent_id, body, current_user,
+                )
 
                 # 构建上下文（使用默认模型名称）
                 context_messages = context_builder.build_context_for_model("default")
@@ -391,13 +428,16 @@ async def build_context(
                     f"{msg.get('role', 'unknown')}: {msg.get('content', '')}" for msg in context_messages
                 )
                 sources = [msg.get("source", "context_pool") for msg in context_messages]
+                for extraSource in poolSources:
+                    if extraSource not in sources:
+                        sources.append(extraSource)
 
             except Exception as e:
                 logger.warning("ContextPool failed, falling back: %s", e)
                 # 降级到原有逻辑
                 context_builder = None
 
-        degraded_reason: Optional[str] = None
+        degraded_reason: Optional[str] = poolDegradedReason
         if not context_builder:
             # 降级：使用原有的 Agent 构建器
             agent = _get_agent(agent_id)
@@ -450,6 +490,8 @@ async def build_context_v2(
 
         # 使用隔离的上下文构建器
         context_builder = _get_context_builder(user_id=user_id, agent_id=agent_id, session_id=session_id)
+        poolSources: List[str] = []
+        poolDegradedReason: Optional[str] = None
 
         if context_builder:
             # 使用 ContextPool 构建上下文
@@ -462,6 +504,9 @@ async def build_context_v2(
                     source=ContextSource.USER_INPUT,
                 )
                 context_builder.add_context(user_context)
+                poolSources, poolDegradedReason = await _injectMemoriesIntoPool(
+                    context_builder, agent_id, body, current_user,
+                )
 
                 # 构建上下文（使用默认模型名称）
                 context_messages = context_builder.build_context_for_model("default")
@@ -471,13 +516,16 @@ async def build_context_v2(
                     f"{msg.get('role', 'unknown')}: {msg.get('content', '')}" for msg in context_messages
                 )
                 sources = [msg.get("source", "context_pool") for msg in context_messages]
+                for extraSource in poolSources:
+                    if extraSource not in sources:
+                        sources.append(extraSource)
 
             except Exception as e:
                 logger.warning("ContextPool failed, falling back: %s", e)
                 # 降级到原有逻辑
                 context_builder = None
 
-        degraded_reason: Optional[str] = None
+        degraded_reason: Optional[str] = poolDegradedReason
         if not context_builder:
             # 降级：使用原有的 Agent 构建器
             agent = _get_agent(agent_id)

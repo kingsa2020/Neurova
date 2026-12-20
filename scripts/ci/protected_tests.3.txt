@@ -1508,3 +1508,5 @@ tests/integration/test_evolution_unified.py
 tests/integration/test_opt08_atomic_contracts.py
 tests/integration/test_opt08_json_store_mutations.py
 tests/integration/test_opt08_r5_residuals.py
+# HS-30：C3/C4 活聊天端到端集成测试（常驻答案短路/自然问句匹配/引用失效反撤回/端点记忆/跨用户负例）
+tests/unit/memory/test_liveChatC3C4Integration.py

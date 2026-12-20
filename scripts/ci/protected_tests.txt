@@ -4209,3 +4209,5 @@ tests/unit/knowledge/test_vectorShardStore.py
 tests/unit/knowledge/ontology/test_bulkLoad.py
 tests/unit/knowledge/test_ontologyValidateEndpoint.py
 tests/unit/api/test_ontologyUpgradeRoutes.py
+# HS-30：C3/C4 活聊天端到端集成测试（常驻答案短路/自然问句匹配/引用失效反撤回/端点记忆/跨用户负例）
+tests/unit/memory/test_liveChatC3C4Integration.py
