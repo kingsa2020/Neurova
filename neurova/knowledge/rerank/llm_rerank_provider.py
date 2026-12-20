@@ -6,7 +6,7 @@ prompt、JSON 契约与失败分类；输出长度/索引不符一律 RerankBack
 from __future__ import annotations
 
 import json
-from typing import Callable, List
+from typing import Any, Callable, List
 
 _PROMPT = """你是检索重排器。按与查询的相关性给候选打分（0-1）。
 只输出 JSON：{{"scores":[{{"index":0,"score":0.9}}, ...]}}，必须覆盖全部候选。
@@ -18,7 +18,9 @@ _PROMPT = """你是检索重排器。按与查询的相关性给候选打分（0
 
 
 def buildLlmRerankProvider(
-    llmCall: Callable[[str], str]
+    llmCall: Callable[[str], str],
+    *,
+    scope: Any = None,
 ) -> Callable[[str, List[str]], List[float]]:
     from neurova.llm.rerank_client import RerankBackendError, RerankConfigError
 
@@ -26,20 +28,50 @@ def buildLlmRerankProvider(
         raise RerankConfigError("LLM 精排缺少可调用的 llmCall", reason="llm_call_missing")
 
     def provider(query: str, docTexts: List[str]) -> List[float]:
+        import time as _time
+
+        from neurova.cognitive_layers.memory_layer.llm_request_ledger import (
+            PURPOSE_RERANK,
+            STATUS_FAILED,
+            STATUS_OK,
+            classifyLlmError,
+            recordLlmRequest,
+        )
+
         docs = "\n".join(
             "%d. %s" % (index, str(text or "")[:500])
             for index, text in enumerate(docTexts)
         )
+        prompt = _PROMPT.format(query=query, docs=docs)
+        t0 = _time.monotonic()
         try:
-            raw = llmCall(_PROMPT.format(query=query, docs=docs))
+            raw = llmCall(prompt)
         except Exception as exc:  # noqa: BLE001 - 调用面故障如实分类
+            recordLlmRequest(
+                purpose=PURPOSE_RERANK, model="llm_call",
+                latency_ms=(_time.monotonic() - t0) * 1000.0,
+                status=STATUS_FAILED, error_kind=classifyLlmError(exc),
+                prompt=prompt, scope=scope,
+            )
             raise RerankBackendError("LLM 精排调用失败: %s" % exc, kind="network") from exc
         try:
             payload = json.loads(str(raw or ""))
             items = payload.get("scores")
         except (ValueError, AttributeError) as exc:
+            recordLlmRequest(
+                purpose=PURPOSE_RERANK, model="llm_call",
+                latency_ms=(_time.monotonic() - t0) * 1000.0,
+                status=STATUS_FAILED, error_kind=classifyLlmError(exc),
+                prompt=prompt, reply=str(raw or ""), scope=scope,
+            )
             raise RerankBackendError("LLM 精排输出不是合法 JSON 契约", kind="contract") from exc
         if not isinstance(items, list):
+            recordLlmRequest(
+                purpose=PURPOSE_RERANK, model="llm_call",
+                latency_ms=(_time.monotonic() - t0) * 1000.0,
+                status=STATUS_FAILED, error_kind="parse",
+                prompt=prompt, reply=str(raw or ""), scope=scope,
+            )
             raise RerankBackendError("LLM 精排 scores 字段缺失或非列表", kind="contract")
         scores: List[float] = [None] * len(docTexts)
         for item in items:
@@ -57,6 +89,11 @@ def buildLlmRerankProvider(
                 % (sum(1 for score in scores if score is not None), len(docTexts)),
                 kind="contract",
             )
+        recordLlmRequest(
+            purpose=PURPOSE_RERANK, model="llm_call",
+            latency_ms=(_time.monotonic() - t0) * 1000.0,
+            status=STATUS_OK, prompt=prompt, reply=str(raw or ""), scope=scope,
+        )
         return [float(score) for score in scores]
 
     return provider

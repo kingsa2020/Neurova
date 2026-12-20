@@ -350,8 +350,39 @@ def _isSelfContained(content: str, entities, event_time: str = "") -> bool:
     return True
 
 
-async def _rewriteSelfContained(llm: Any, candidate: Dict[str, Any]) -> str:
+def _llmModelLabel(llm: Any) -> str:
+    for attr in ("model", "model_name"):
+        val = getattr(llm, attr, None)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    cfg = getattr(llm, "config", None)
+    if cfg is not None:
+        val = getattr(cfg, "model", None) or getattr(cfg, "llm_model", None)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return type(llm).__name__
+
+
+def _usageTokenPair(usage: Any) -> tuple:
+    if not isinstance(usage, dict):
+        return 0, 0
+    tin = int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0)
+    tout = int(usage.get("completion_tokens") or usage.get("output_tokens") or 0)
+    return tin, tout
+
+
+async def _rewriteSelfContained(llm: Any, candidate: Dict[str, Any], *, scope: Any = None) -> str:
     """full 档：一次有界重写；不能改写返回空串（调用方保留原文）。"""
+    import time as _time
+
+    from neurova.cognitive_layers.memory_layer.llm_request_ledger import (
+        STATUS_FAILED,
+        STATUS_OK,
+        PURPOSE_DISTILL_REWRITE,
+        classifyLlmError,
+        recordLlmRequest,
+    )
+
     entities = candidate.get("entities") or []
     entityText = "、".join(str(item) for item in entities) or "（无）"
     prompt = (
@@ -360,6 +391,7 @@ async def _rewriteSelfContained(llm: Any, candidate: Dict[str, Any]) -> str:
         "空串。只输出改写后的句子，不要解释。\n"
         f"实体：{entityText}\n原句：{candidate.get('content', '')}"
     )
+    t0 = _time.monotonic()
     try:
         response = await asyncio.wait_for(
             llm.chat(
@@ -369,13 +401,32 @@ async def _rewriteSelfContained(llm: Any, candidate: Dict[str, Any]) -> str:
             ),
             timeout=_LLM_TIMEOUT_S,
         )
-    except Exception:  # noqa: BLE001 - 重写失败保留原文
+    except Exception as exc:  # noqa: BLE001 - 重写失败保留原文
+        recordLlmRequest(
+            purpose=PURPOSE_DISTILL_REWRITE,
+            model=_llmModelLabel(llm),
+            latency_ms=(_time.monotonic() - t0) * 1000.0,
+            status=STATUS_FAILED,
+            error_kind=classifyLlmError(exc),
+            prompt=prompt,
+            scope=scope,
+        )
         return ""
-    return _responseText(response).strip().strip('"').strip("'").strip()
+    replyText = _responseText(response).strip().strip('"').strip("'").strip()
+    recordLlmRequest(
+        purpose=PURPOSE_DISTILL_REWRITE,
+        model=_llmModelLabel(llm),
+        latency_ms=(_time.monotonic() - t0) * 1000.0,
+        status=STATUS_OK,
+        prompt=prompt,
+        reply=replyText,
+        scope=scope,
+    )
+    return replyText
 
 
 async def _applySelfContainment(
-    llm: Any, candidates: List[Dict[str, str]], mode: str,
+    llm: Any, candidates: List[Dict[str, str]], mode: str, *, scope: Any = None,
 ) -> List[Dict[str, str]]:
     """M1：sparse 只标记；full 对失败候选做一次有界重写。
 
@@ -394,7 +445,7 @@ async def _applySelfContainment(
         if mode != "full" or screenMemoryContent(content) is not None:
             out.append(candidate)
             continue
-        rewritten = await _rewriteSelfContained(llm, candidate)
+        rewritten = await _rewriteSelfContained(llm, candidate, scope=scope)
         if rewritten and _isSelfContained(rewritten, entities, eventTime):
             candidate = {**candidate, "content": rewritten}
             _bump("rewritten")
@@ -449,10 +500,22 @@ async def _distillWindow(
 
     from neurova.context.token_estimator import estimate_tokens
 
+    import time as _time
+
+    from neurova.cognitive_layers.memory_layer.llm_request_ledger import (
+        PURPOSE_DISTILL,
+        STATUS_FAILED,
+        STATUS_OK,
+        classifyLlmError,
+        recordLlmRequest,
+    )
+
     inputTokens = estimate_tokens(window)
     _bump("turns")
     _recordMetric("turn")
     extractPrompt = _buildPrompt(window)
+    modelLabel = _llmModelLabel(llm)
+    t0 = _time.monotonic()
     try:
         response = await asyncio.wait_for(
             llm.chat(
@@ -462,8 +525,21 @@ async def _distillWindow(
             timeout=_LLM_TIMEOUT_S,
         )
     except Exception as exc:  # noqa: BLE001 - 超时/网络/客户端异常统一 fail-soft
+        recordLlmRequest(
+            purpose=PURPOSE_DISTILL, model=modelLabel,
+            tokens_in=inputTokens, latency_ms=(_time.monotonic() - t0) * 1000.0,
+            status=STATUS_FAILED, error_kind=classifyLlmError(exc),
+            prompt=extractPrompt, scope=scope,
+        )
         return _noteFailure(agent_id, f"llm timeout/error: {exc}")
+    latencyMs = (_time.monotonic() - t0) * 1000.0
     if isinstance(response, dict) and not response.get("success", True):
+        recordLlmRequest(
+            purpose=PURPOSE_DISTILL, model=modelLabel,
+            tokens_in=inputTokens, latency_ms=latencyMs,
+            status=STATUS_FAILED, error_kind="provider",
+            prompt=extractPrompt, scope=scope,
+        )
         return _noteFailure(agent_id, f"llm error envelope: {str(response.get('error') or '')[:200]}")
     payload = response.get("response") if isinstance(response, dict) else response
     if isinstance(payload, dict):
@@ -475,12 +551,30 @@ async def _distillWindow(
     else:
         text = str(getattr(payload, "content", "") or "")
         usage = getattr(payload, "usage", None) or {}
+    tin, tout = _usageTokenPair(usage)
     if text.startswith("[LLM Error]"):
+        recordLlmRequest(
+            purpose=PURPOSE_DISTILL, model=modelLabel,
+            tokens_in=tin or inputTokens, tokens_out=tout, latency_ms=latencyMs,
+            status=STATUS_FAILED, error_kind="provider",
+            prompt=extractPrompt, reply=text, scope=scope,
+        )
         return _noteFailure(agent_id, f"llm error envelope: {text[:200]}")
     try:
         candidates = _parseCandidates(text)
     except Exception as exc:  # noqa: BLE001 - 坏输出按失败计
+        recordLlmRequest(
+            purpose=PURPOSE_DISTILL, model=modelLabel,
+            tokens_in=tin or inputTokens, tokens_out=tout, latency_ms=latencyMs,
+            status=STATUS_FAILED, error_kind=classifyLlmError(exc),
+            prompt=extractPrompt, reply=text, scope=scope,
+        )
         return _noteFailure(agent_id, f"parse: {exc}")
+    recordLlmRequest(
+        purpose=PURPOSE_DISTILL, model=modelLabel,
+        tokens_in=tin or inputTokens, tokens_out=tout, latency_ms=latencyMs,
+        status=STATUS_OK, prompt=extractPrompt, reply=text, scope=scope,
+    )
 
     # HS-10：写入质量六维校验与结构化事件时间门控（先于冲突合并，低质直接丢弃不污染池）
     referenceNow = datetime.now(timezone.utc)
@@ -523,7 +617,7 @@ async def _distillWindow(
     candidates = qualifiedCandidates
 
     # M1：写入侧自包含/实体显化（sparse 只标记；full 每候选一次有界重写）
-    candidates = await _applySelfContainment(llm, candidates, mode)
+    candidates = await _applySelfContainment(llm, candidates, mode, scope=scope)
 
     # P0-3：跨会话冲突合并裁决（批量一次；旧件保护/降级在 conflict_merge 确定性执行）
     mergeAttempted = False

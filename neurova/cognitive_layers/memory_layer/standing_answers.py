@@ -825,12 +825,24 @@ def synthesizeStandingAnswer(
     topic: str,
     evidence: List[Any],
     llmFn: Callable[[str], str],
+    *,
+    scope: Any = None,
 ) -> Optional[Tuple[str, List[str]]]:
     """用同作用域证据合成一条常驻答案；失败返回 None（调用方保留基线）。
 
     证据约束：answer 只允许来自 evidence；used_ids 必须是 evidence id 的
     子集；答案不得含指代词、长度有界。任何一条不满足都拒绝。
     """
+    import time as _time
+
+    from neurova.cognitive_layers.memory_layer.llm_request_ledger import (
+        PURPOSE_STANDING_SYNTHESIS,
+        STATUS_FAILED,
+        STATUS_OK,
+        classifyLlmError,
+        recordLlmRequest,
+    )
+
     evidenceIds = [
         str(getattr(mem, "id", "") or "")
         for mem in evidence
@@ -850,12 +862,24 @@ def synthesizeStandingAnswer(
         '只输出 JSON：{"answer": "……", "used_ids": ["证据 id", "……"]}。\n'
         f"主题：{topic}\n证据：\n{lines}"
     )
+    t0 = _time.monotonic()
     try:
         raw = llmFn(prompt)
     except Exception as exc:  # noqa: BLE001 - 合成失败不阻断睡眠
+        recordLlmRequest(
+            purpose=PURPOSE_STANDING_SYNTHESIS, model="llm_fn",
+            latency_ms=(_time.monotonic() - t0) * 1000.0,
+            status=STATUS_FAILED, error_kind=classifyLlmError(exc),
+            prompt=prompt, scope=scope,
+        )
         _SYNTH_COUNTERS["failed"] += 1
         logger.warning("常驻答案合成失败（保留基线）: %s", exc)
         return None
+    recordLlmRequest(
+        purpose=PURPOSE_STANDING_SYNTHESIS, model="llm_fn",
+        latency_ms=(_time.monotonic() - t0) * 1000.0,
+        status=STATUS_OK, prompt=prompt, reply=raw, scope=scope,
+    )
     parsed = _parseSynthesisJson(raw)
     if not parsed:
         _SYNTH_COUNTERS["rejected"] += 1
@@ -955,7 +979,7 @@ def refreshStandingAnswers(
             and synthGroups < SYNTH_MAX_GROUPS_PER_CYCLE
         ):
             synthGroups += 1
-            synthesized = synthesizeStandingAnswer(topic, members, llmFn)
+            synthesized = synthesizeStandingAnswer(topic, members, llmFn, scope=scope)
             if synthesized is not None:
                 answer, evidence_ids = synthesized
                 _SYNTH_COUNTERS["written"] += 1

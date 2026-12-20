@@ -484,6 +484,18 @@ def _migrateMergeReviewQueue(conn) -> None:
 register_migration(15, _migrateMergeReviewQueue, domain=MEMORY_BODY_DOMAIN)
 
 
+def _migrateLlmRequestLedger(conn) -> None:
+    """memory 域 v16：统一 LLM 调用账本表（HS-16）。"""
+    from neurova.cognitive_layers.memory_layer.llm_request_ledger import (
+        ensureLlmRequestLedgerSchema,
+    )
+
+    ensureLlmRequestLedgerSchema(conn)
+
+
+register_migration(16, _migrateLlmRequestLedger, domain=MEMORY_BODY_DOMAIN)
+
+
 class MemoryStorageMixin:
 
     # M-25: id 为全表主键, 原 INSERT OR REPLACE 按 id 覆盖 —— A 作用域自定义 id

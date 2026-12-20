@@ -65259,6 +65259,278 @@
           ]
         }
       },
+      "/api/v1/memory/llm-ledger": {
+        "get": {
+          "description": "按当前身份作用域聚合 LLM 调用账本（metadata-only 默认口径）。",
+          "operationId": "aggregate_llm_ledger_llm_ledger_get",
+          "parameters": [
+            {
+              "description": "Agent ID",
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Agent ID",
+                "title": "Agent Id"
+              }
+            },
+            {
+              "description": "聊天作用域",
+              "in": "query",
+              "name": "chat_scope",
+              "required": false,
+              "schema": {
+                "default": "direct",
+                "description": "聊天作用域",
+                "title": "Chat Scope",
+                "type": "string"
+              }
+            },
+            {
+              "description": "聚合维度: model | purpose | day",
+              "in": "query",
+              "name": "group_by",
+              "required": false,
+              "schema": {
+                "default": "model",
+                "description": "聚合维度: model | purpose | day",
+                "title": "Group By",
+                "type": "string"
+              }
+            },
+            {
+              "description": "按 purpose 过滤",
+              "in": "query",
+              "name": "purpose",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "按 purpose 过滤",
+                "title": "Purpose"
+              }
+            },
+            {
+              "description": "按 model 过滤",
+              "in": "query",
+              "name": "model",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "按 model 过滤",
+                "title": "Model"
+              }
+            },
+            {
+              "description": "仅统计最近 N 天",
+              "in": "query",
+              "name": "days",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "仅统计最近 N 天",
+                "title": "Days"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "按当前作用域聚合 LLM 调用账本（model/purpose/day）",
+          "tags": [
+            "Memory API",
+            "记忆管理"
+          ]
+        }
+      },
+      "/api/v1/memory/llm-ledger/entries": {
+        "get": {
+          "description": "按当前身份作用域列出 LLM 调用账本明细（默认不返回 prompt/reply 原文）。",
+          "operationId": "list_llm_ledger_entries_llm_ledger_entries_get",
+          "parameters": [
+            {
+              "description": "Agent ID",
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Agent ID",
+                "title": "Agent Id"
+              }
+            },
+            {
+              "description": "聊天作用域",
+              "in": "query",
+              "name": "chat_scope",
+              "required": false,
+              "schema": {
+                "default": "direct",
+                "description": "聊天作用域",
+                "title": "Chat Scope",
+                "type": "string"
+              }
+            },
+            {
+              "description": "按 purpose 过滤",
+              "in": "query",
+              "name": "purpose",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "按 purpose 过滤",
+                "title": "Purpose"
+              }
+            },
+            {
+              "description": "按 model 过滤",
+              "in": "query",
+              "name": "model",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "按 model 过滤",
+                "title": "Model"
+              }
+            },
+            {
+              "description": "仅统计最近 N 天",
+              "in": "query",
+              "name": "days",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "仅统计最近 N 天",
+                "title": "Days"
+              }
+            },
+            {
+              "description": "返回条数",
+              "in": "query",
+              "name": "limit",
+              "required": false,
+              "schema": {
+                "default": 20,
+                "description": "返回条数",
+                "maximum": 200,
+                "minimum": 1,
+                "title": "Limit",
+                "type": "integer"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "列出当前作用域的 LLM 调用账本明细",
+          "tags": [
+            "Memory API",
+            "记忆管理"
+          ]
+        }
+      },
       "/api/v1/memory/management/{memory_id}": {
         "delete": {
           "description": "管理员删他人用户域的记忆——与常规 DELETE 同一份实现，只多一道 role 门。",

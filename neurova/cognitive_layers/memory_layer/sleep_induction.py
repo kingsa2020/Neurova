@@ -398,17 +398,40 @@ def induceSchemaForCluster(
     llm_fn: Callable[[str], str],
     *,
     mission: str = "",
+    scope: Any = None,
 ) -> Optional[Dict[str, str]]:
     """对一簇事实做一次 LLM 归纳；任何失败返回 None（调用方跳过该簇）。"""
+    import time as _time
+
+    from neurova.cognitive_layers.memory_layer.llm_request_ledger import (
+        PURPOSE_SLEEP_INDUCTION,
+        STATUS_FAILED,
+        STATUS_OK,
+        classifyLlmError,
+        recordLlmRequest,
+    )
+
     if llm_fn is None:
         return None
     prompt = _buildInductionPrompt(cluster, mission=mission)
+    t0 = _time.monotonic()
     try:
         response = llm_fn(prompt)
-        return _parseSchemaResponse(response)
     except Exception as e:  # noqa: BLE001 - 单簇归纳失败不阻断睡眠链
+        recordLlmRequest(
+            purpose=PURPOSE_SLEEP_INDUCTION, model="llm_fn",
+            latency_ms=(_time.monotonic() - t0) * 1000.0,
+            status=STATUS_FAILED, error_kind=classifyLlmError(e),
+            prompt=prompt, scope=scope,
+        )
         logger.warning("睡眠归纳：单簇 LLM 调用失败（跳过该簇）: %s", e)
         return None
+    recordLlmRequest(
+        purpose=PURPOSE_SLEEP_INDUCTION, model="llm_fn",
+        latency_ms=(_time.monotonic() - t0) * 1000.0,
+        status=STATUS_OK, prompt=prompt, reply=response, scope=scope,
+    )
+    return _parseSchemaResponse(response)
 
 
 def runSleepInduction(
@@ -524,7 +547,7 @@ def runSleepInduction(
                 stats["token_deferred"] += 1
                 continue
             tokenUsedByScope[scope] = usedTokens + promptTokens
-            parsed = induceSchemaForCluster(cluster, llm_fn, mission=mission)
+            parsed = induceSchemaForCluster(cluster, llm_fn, mission=mission, scope=scope)
             if parsed is None:
                 stats["failed"] += 1
                 continue
