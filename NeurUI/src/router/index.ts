@@ -590,8 +590,12 @@ const router = createRouter({
 // ---------------------------------------------------------------------------
 // Navigation guard
 // ---------------------------------------------------------------------------
-router.beforeEach((to, _from) => {
+router.beforeEach(async (to) => {
   const authStore = useAuthStore()
+  // 首跳/刷新后 access token 只在内存为空：先凭 HttpOnly Cookie 恢复会话再判门
+  if (!authStore.isAuthenticated && (to.meta.requiresAuth || to.meta.guest)) {
+    await authStore.ensureSessionRestored()
+  }
 
   if (to.meta.requiresAuth && !authStore.isAuthenticated) {
     // Redirect unauthenticated users to login, preserving the intended destination

@@ -22,6 +22,7 @@
     "Authorization",
     "Content-Type",
     "Accept",
-    "X-Request-ID"
+    "X-Request-ID",
+    "X-Neurova-Client"
   ]
 }

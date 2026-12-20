@@ -8,13 +8,12 @@ import { describe, expect, it } from 'vitest'
 // 与 loginRedirectKeepsDestination.test.ts 同手法：vite ?raw 原样导入源码文本
 import source from '../index.ts?raw'
 
-const guardBody = source.match(/router\.beforeEach\(\([^)]*\)\s*=>\s*\{([\s\S]*?)\n\}\)/)
-  ? source.match(/router\.beforeEach\(\([^)]*\)\s*=>\s*\{([\s\S]*?)\n\}\)/)![1]
-  : ''
+const guardMatch = source.match(/router\.beforeEach\(\s*(?:async\s*)?\([^)]*\)\s*=>\s*\{([\s\S]*?)\n\}\)/)
+const guardBody = guardMatch ? guardMatch[1] : ''
 
 describe('navigation guard return style (VUE_ROUTER_R0025)', () => {
   it('beforeEach 守卫不再声明 next 回调参数', () => {
-    expect(source).not.toMatch(/router\.beforeEach\(\s*\(\s*[^)]*\bnext\b/)
+    expect(source).not.toMatch(/router\.beforeEach\(\s*(?:async\s*)?\(\s*[^)]*\bnext\b/)
   })
 
   it('守卫体内不再调用 next()', () => {

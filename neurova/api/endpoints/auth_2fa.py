@@ -24,7 +24,7 @@ import threading
 import time
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from neurova.api.auth import (
@@ -215,7 +215,7 @@ async def disableTwoFactor(request: Request, body: TwoFactorCodeRequest,
 
 
 @router.post("/verify")
-async def verifyTwoFactor(request: Request, body: TwoFactorVerifyRequest):
+async def verifyTwoFactor(request: Request, body: TwoFactorVerifyRequest, response: Response):
     """挑战验证（公开端点，白名单）：challenge_token + TOTP/恢复码 → 正式 token 对。
 
     - challenge_token 必须 type=2fa_challenge 且未过期（普通 token 一律 401）
@@ -264,6 +264,11 @@ async def verifyTwoFactor(request: Request, body: TwoFactorVerifyRequest):
     _clearVerifyAttempts(jti)
 
     tokens = _issueTokenPair(user)
+    from neurova.api.browser_session import isBrowserRequest, setBrowserRefreshCookie
+
+    if isBrowserRequest(request):
+        setBrowserRefreshCookie(response, request, tokens["refresh_token"])
+        tokens = {**tokens, "refresh_token": ""}
     try:
         model.log_login(
             user_id=user.id,

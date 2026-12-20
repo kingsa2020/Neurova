@@ -40,20 +40,10 @@ export const authAPI = {
   /**
    * Log out the current user (server-side token invalidation).
    *
-   * 带上 refresh_token 时后端连带撤销 refresh 家族（API-03 根修）；
-   * 不传则只撤 access（兼容旧调用）。
+   * 浏览器由 HttpOnly Cookie 承载 refresh，登出无需 body；后端同时撤销
+   * Authorization 头里的 access 与 Cookie 中的 refresh 并清除 Cookie。
    */
-  logout: (refreshToken?: string) =>
-    api.post<ApiResponse<null>>(
-      '/auth/logout',
-      refreshToken ? { refresh_token: refreshToken } : undefined,
-    ),
-
-  /**
-   * Refresh an expired access token using a refresh token.
-   */
-  refreshToken: (refreshToken: string) =>
-    api.post<ApiResponse<AuthTokens>>('/auth/refresh', { refresh_token: refreshToken }),
+  logout: () => api.post<ApiResponse<null>>('/auth/logout'),
 
   /**
    * 换发 WebSocket 握手用短时单用途 ticket（C8 残余）：

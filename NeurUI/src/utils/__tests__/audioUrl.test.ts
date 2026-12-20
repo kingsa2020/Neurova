@@ -5,7 +5,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { resolveAudioUrl } from '@/utils/audioUrl'
-import { secureStorage } from '@/utils/security'
+import { clearAccessToken, storeAccessToken } from '@/utils/authSession'
 
 const createMock = vi.fn(() => 'blob:audio-test')
 ;(URL as unknown as Record<string, unknown>).createObjectURL = createMock
@@ -19,6 +19,7 @@ function okResp(body: string) {
 
 beforeEach(() => {
   createMock.mockClear()
+  clearAccessToken()
   vi.restoreAllMocks()
 })
 
@@ -32,7 +33,7 @@ describe('resolveAudioUrl', () => {
   })
 
   it('/api/ URL：带 Bearer 取流 → objectURL', async () => {
-    vi.spyOn(secureStorage, 'get').mockReturnValue('tok-abc')
+    storeAccessToken('tok-abc')
     const fetchSpy = vi.fn(async () => okResp('aaa'))
 
     const url = await resolveAudioUrl('/api/v1/chat/tts-audio/a1/tts_s1_1.wav', fetchSpy)
@@ -45,7 +46,7 @@ describe('resolveAudioUrl', () => {
   })
 
   it('无 token：不带 Authorization 头仍可取流', async () => {
-    vi.spyOn(secureStorage, 'get').mockReturnValue('')
+    clearAccessToken()
     const fetchSpy = vi.fn(
       async (_u: string, _init?: { headers?: Record<string, string> }) => okResp('bbb'),
     )

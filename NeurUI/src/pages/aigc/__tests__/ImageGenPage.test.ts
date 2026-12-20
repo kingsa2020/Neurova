@@ -37,12 +37,14 @@ vi.mock('ant-design-vue', () => ({
 
 import ImageGenPage from '@/pages/aigc/ImageGenPage.vue'
 import { makeAigcI18n, AIGC_STUBS, optionValues } from './testUtils'
+import { storeAccessToken } from '@/utils/authSession'
 
 const mountPage = () =>
   mount(ImageGenPage, { global: { plugins: [makeAigcI18n()], stubs: AIGC_STUBS } })
 
 describe('ImageGenPage', () => {
   beforeEach(() => {
+    storeAccessToken('tok')
     generateImageMock.mockReset()
     generateImageMock.mockResolvedValue({ data: { images: [{ url: '/api/v1/generation/files/a_0.png', path: 'a' }] } })
     uploadFileMock.mockReset()

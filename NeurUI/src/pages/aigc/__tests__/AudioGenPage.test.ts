@@ -30,12 +30,14 @@ vi.mock('ant-design-vue', () => ({
 
 import AudioGenPage from '@/pages/aigc/AudioGenPage.vue'
 import { makeAigcI18n, AIGC_STUBS } from './testUtils'
+import { storeAccessToken } from '@/utils/authSession'
 
 const mountPage = () =>
   mount(AudioGenPage, { global: { plugins: [makeAigcI18n()], stubs: AIGC_STUBS } })
 
 describe('AudioGenPage', () => {
   beforeEach(() => {
+    storeAccessToken('tok')
     generateAudioMock.mockReset()
     listVoicesMock.mockResolvedValue({ code: 0, data: { voices: [] } })
     messageError.mockClear()

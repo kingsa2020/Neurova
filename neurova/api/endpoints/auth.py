@@ -20,7 +20,7 @@ import uuid
 import time
 from typing import Dict, List, Optional, Union
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 logger = get_logger(__name__)
@@ -38,6 +38,12 @@ from neurova.api.auth import (
 )
 from neurova.api.auth import (
     hash_password,
+)
+from neurova.api.browser_session import (
+    clearBrowserRefreshCookie,
+    isBrowserRequest,
+    readBrowserRefreshCookie,
+    setBrowserRefreshCookie,
 )
 from neurova.auth.invitation_code import InvitationCodeModel
 from neurova.auth.user_model import UserModel
@@ -166,9 +172,13 @@ class RecoverPasswordRequest(BaseModel):
 
 
 class RefreshRequest(BaseModel):
-    """刷新 Token 请求"""
+    """刷新 Token 请求
 
-    refresh_token: str = Field(..., description="刷新令牌")
+    浏览器走 HttpOnly Cookie（body 可为空对象）；移动端客户端仍可显式传
+    refresh_token。空值由端点统一判 401（不再直接 422）。
+    """
+
+    refresh_token: str = Field(default="", description="刷新令牌")
 
 
 from neurova.api.deps import get_request_id as _get_request_id
@@ -287,7 +297,7 @@ def _get_token_manager():
 
 
 @router.post("/login", response_model=Union[TokenResponse, TwoFactorChallengeResponse])
-async def login(request: Request, body: LoginRequest):
+async def login(request: Request, body: LoginRequest, response: Response):
     """用户登录"""
     _get_request_id(request)
 
@@ -361,9 +371,12 @@ async def login(request: Request, body: LoginRequest):
         # S1 认证审计接线：成功登录落 AUTH_LOGIN
         _auditAuthLogin(str(user["id"]), request, success=True)
 
+        browserRequest = isBrowserRequest(request)
+        if browserRequest:
+            setBrowserRefreshCookie(response, request, refresh_token)
         return TokenResponse(
             access_token=access_token,
-            refresh_token=refresh_token,
+            refresh_token="" if browserRequest else refresh_token,
             expires_in=3600,
         )
 
@@ -536,15 +549,27 @@ def is_token_blacklisted(token: str) -> bool:
 
 
 @router.post("/refresh", response_model=TokenResponse)
-async def refresh_token(request: Request, body: RefreshRequest):
-    """刷新 Token"""
+async def refresh_token(request: Request, body: RefreshRequest, response: Response):
+    """刷新 Token
+
+    浏览器客户端凭 HttpOnly Cookie 续签（响应体不回传 refresh_token）；
+    非浏览器客户端仍走 body.refresh_token。两条路径共享同一轮换与黑名单。
+    """
     _get_request_id(request)
 
     try:
+        browserRequest = isBrowserRequest(request)
+        refreshValue = (body.refresh_token or "").strip()
+        if browserRequest and not refreshValue:
+            refreshValue = readBrowserRefreshCookie(request)
+        if not refreshValue:
+            _auditAuthLogin(None, request, success=False)
+            raise HTTPException(status_code=401, detail="Invalid refresh token")
+
         # 检查 token 是否在黑名单中
-        if is_token_blacklisted(body.refresh_token):
+        if is_token_blacklisted(refreshValue):
             # S1 认证审计接线：已撤销令牌通常仍可解码，尽力归因
-            revoked = decode_token(body.refresh_token) or {}
+            revoked = decode_token(refreshValue) or {}
             _auditAuthLogin(
                 str(revoked["sub"]) if revoked.get("sub") else None,
                 request,
@@ -554,7 +579,7 @@ async def refresh_token(request: Request, body: RefreshRequest):
             raise HTTPException(status_code=401, detail="Token has been revoked")
 
         # 解码 refresh token
-        payload = decode_token(body.refresh_token)
+        payload = decode_token(refreshValue)
         if not payload:
             # S1 认证审计接线：令牌不可解，user_id 留空不臆造
             _auditAuthLogin(None, request, success=False)
@@ -604,7 +629,7 @@ async def refresh_token(request: Request, body: RefreshRequest):
         from neurova.api.auth import claim_refresh_token
 
         try:
-            claimed = claim_refresh_token(body.refresh_token)
+            claimed = claim_refresh_token(refreshValue)
         except Exception as e:  # noqa: BLE001 - 撤销失败不得假称轮换成功
             logger.error(f"Refresh rotation failed to revoke old refresh token: {e}")
             raise HTTPException(
@@ -627,9 +652,11 @@ async def refresh_token(request: Request, body: RefreshRequest):
         # S1 认证审计接线：刷新成功落 AUTH_LOGIN
         _auditAuthLogin(str(user.id), request, success=True, attempted_username=str(user.username))
 
+        if browserRequest:
+            setBrowserRefreshCookie(response, request, refresh_token)
         return TokenResponse(
             access_token=access_token,
-            refresh_token=refresh_token,
+            refresh_token="" if browserRequest else refresh_token,
             expires_in=3600,
         )
 
@@ -752,7 +779,7 @@ async def setup_status():
 
 
 @router.post("/register")
-async def register(request: Request, body: RegisterRequest):
+async def register(request: Request, body: RegisterRequest, response: Response):
     """用户注册"""
     _get_request_id(request)
 
@@ -860,6 +887,9 @@ async def register(request: Request, body: RegisterRequest):
         # 记录成功的注册尝试
         verification_model.record_register_attempt(ip_address, success=True)
 
+        browserRequest = isBrowserRequest(request)
+        if browserRequest:
+            setBrowserRefreshCookie(response, request, refresh_token)
         return {
             "code": 0,
             "message": "Registration successful",
@@ -867,7 +897,7 @@ async def register(request: Request, body: RegisterRequest):
                 "user_id": user.id,
                 "username": user.username,
                 "access_token": access_token,
-                "refresh_token": refresh_token,
+                "refresh_token": "" if browserRequest else refresh_token,
             },
         }
 
@@ -985,7 +1015,7 @@ class LogoutRequest(BaseModel):
 
 
 @router.post("/logout")
-async def logout(request: Request, body: Optional[LogoutRequest] = None):
+async def logout(request: Request, response: Response, body: Optional[LogoutRequest] = None):
     """用户登出
 
     撤销失败**不得**回 200：token 若没进黑名单就仍然有效，客户端却会据此清掉本地凭据，
@@ -1029,7 +1059,12 @@ async def logout(request: Request, body: Optional[LogoutRequest] = None):
             _auditLogout(logoutUserId, request)
 
     # API-03：logout 同撤 refresh——只撤 access 时，refresh 仍是可续签的活凭据。
+    # 浏览器 Cookie 承载 refresh 时，body 可省略：从 Cookie 取值并同批撤销/清 Cookie。
+    browserRequest = isBrowserRequest(request)
+    cookieRefresh = readBrowserRefreshCookie(request)
     refreshToken = (body.refresh_token or "").strip() if body is not None else ""
+    if not refreshToken:
+        refreshToken = cookieRefresh
     if refreshToken:
         try:
             blacklistToken(refreshToken)
@@ -1045,6 +1080,9 @@ async def logout(request: Request, body: Optional[LogoutRequest] = None):
         from neurova.api.auth import revokeUserTokens
 
         revokeUserTokens(logoutUserId)
+
+    if browserRequest or cookieRefresh:
+        clearBrowserRefreshCookie(response, request)
 
     return {
         "code": 0,

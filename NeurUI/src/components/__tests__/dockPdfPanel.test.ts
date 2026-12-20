@@ -14,6 +14,7 @@ import { createI18n } from 'vue-i18n'
 import PdfPreviewPanel from '@/components/chat/dock/panels/PdfPreviewPanel.vue'
 import { kindForFilename } from '@/utils/artifacts'
 import type { DockTab } from '@/stores/rightDock'
+import { storeAccessToken } from '@/utils/authSession'
 
 vi.mock('@/api', () => ({
   default: { post: vi.fn(), get: vi.fn(async () => ({ code: 0, data: { ticket: 'ft-tok' } })) },
@@ -46,7 +47,7 @@ describe('dock PDF 面板', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     localStorage.clear()
-    localStorage.setItem('auth_token', 'TOK123')
+    storeAccessToken('TOK123')
   })
 
   it('.pdf 文件名分派到 pdf kind 而非退化成 text', () => {

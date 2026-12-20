@@ -1,8 +1,14 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { authAPI } from '@/api/auth'
-import { secureStorage, validateUsername, validateEmail, validatePasswordStrength } from '@/utils/security'
-import { AUTH_REFRESH_TOKEN_KEY, AUTH_TOKEN_KEY, AUTH_USER_KEY } from '@/utils/authSession'
+import { restoreSession } from '@/api/index'
+import { validateUsername, validateEmail, validatePasswordStrength } from '@/utils/security'
+import {
+  clearAccessToken,
+  clearLegacyAuthStorage,
+  readAccessToken,
+  storeAccessToken,
+} from '@/utils/authSession'
 import type { User, LoginForm, RegisterForm, AuthTokens } from '@/types/auth'
 
 
@@ -10,9 +16,9 @@ export const useAuthStore = defineStore('auth', () => {
   // ---------------------------------------------------------------------------
   // State
   // ---------------------------------------------------------------------------
-  const token = ref<string | null>(secureStorage.get(AUTH_TOKEN_KEY))
-  const refreshToken = ref<string | null>(secureStorage.get(AUTH_REFRESH_TOKEN_KEY))
-  const user = ref<User | null>(secureStorage.getObject<User | null>(AUTH_USER_KEY, null))
+  // access token 只驻内存；页面刷新由 ensureSessionRestored() 经 HttpOnly Cookie 续签
+  const token = ref<string | null>(readAccessToken() || null)
+  const user = ref<User | null>(null)
   const loading = ref<boolean>(false)
   const error = ref<string | null>(null)
   // 最近一次失败是否属于网络层（无 HTTP 响应）：登录页据此决定是否做
@@ -20,6 +26,7 @@ export const useAuthStore = defineStore('auth', () => {
   const lastNetworkFailed = ref<boolean>(false)
   // S8 两步验证：登录返回挑战令牌时暂存于此（非空 = 页面进入 6 位码验证态）
   const pending2faChallenge = ref<string | null>(null)
+  let restoreInFlight: Promise<boolean> | null = null
 
   // ---------------------------------------------------------------------------
   // Computed
@@ -31,26 +38,21 @@ export const useAuthStore = defineStore('auth', () => {
   // Internal helpers
   // ---------------------------------------------------------------------------
 
-  function persistTokens(tokens: AuthTokens): void {
+  function persistTokens(tokens: Pick<AuthTokens, 'access_token'> & Partial<Pick<AuthTokens, 'refresh_token'>>): void {
     token.value = tokens.access_token
-    refreshToken.value = tokens.refresh_token
-    secureStorage.set(AUTH_TOKEN_KEY, tokens.access_token)
-    secureStorage.set(AUTH_REFRESH_TOKEN_KEY, tokens.refresh_token)
+    storeAccessToken(tokens.access_token)
   }
 
   function clearAuth(): void {
     token.value = null
-    refreshToken.value = null
     user.value = null
     error.value = null
-    secureStorage.remove(AUTH_TOKEN_KEY)
-    secureStorage.remove(AUTH_REFRESH_TOKEN_KEY)
-    secureStorage.remove(AUTH_USER_KEY)
+    clearAccessToken()
+    clearLegacyAuthStorage()
   }
 
   function persistUser(u: User): void {
     user.value = u
-    secureStorage.setObject(AUTH_USER_KEY, u)
   }
 
   // ---------------------------------------------------------------------------
@@ -220,8 +222,10 @@ export const useAuthStore = defineStore('auth', () => {
    * Persist tokens obtained directly from a registration response
    * (first-install wizard: register returns tokens, skipping a second login call).
    */
-  function setTokensFromRegistration(tokens: Pick<AuthTokens, 'access_token' | 'refresh_token'>): void {
-    persistTokens(tokens as AuthTokens)
+  function setTokensFromRegistration(
+    tokens: Pick<AuthTokens, 'access_token'> & Partial<Pick<AuthTokens, 'refresh_token'>>,
+  ): void {
+    persistTokens(tokens)
   }
 
   /**
@@ -229,9 +233,8 @@ export const useAuthStore = defineStore('auth', () => {
    */
   async function logout(): Promise<void> {
     try {
-      // 带上 refresh_token：后端只在收到它时连带撤销 refresh 家族（API-03 根修）；
-      // 空则保持旧行为（可选 body，向后兼容）。
-      await authAPI.logout(refreshToken.value ?? undefined)
+      // 浏览器凭 HttpOnly Cookie 撤销 refresh；后端同时撤销 Authorization 头 access
+      await authAPI.logout()
     } catch {
       // Ignore errors during logout - clear local state regardless
     } finally {
@@ -273,24 +276,33 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   /**
-   * Restore user from persisted storage (called on app init).
+   * 启动恢复（路由守卫首跳前 await）：
+   * 旧 localStorage refresh 迁移一次，否则凭 HttpOnly Cookie 换新 access token，
+   * 再拉取当前用户。并发调用共享同一 Promise。
    */
-  function restoreUser(): void {
-    const savedToken = secureStorage.get(AUTH_TOKEN_KEY)
-    const savedRefresh = secureStorage.get(AUTH_REFRESH_TOKEN_KEY)
-    const savedUser = secureStorage.getObject<User | null>(AUTH_USER_KEY, null)
-
-    if (savedToken) {
-      token.value = savedToken
-      refreshToken.value = savedRefresh
-      user.value = savedUser
+  async function ensureSessionRestored(): Promise<boolean> {
+    if (token.value) return true
+    if (!restoreInFlight) {
+      restoreInFlight = (async () => {
+        const restored = await restoreSession()
+        if (!restored) {
+          token.value = null
+          user.value = null
+          return false
+        }
+        token.value = restored
+        await fetchCurrentUser()
+        return true
+      })().finally(() => {
+        restoreInFlight = null
+      })
     }
+    return restoreInFlight
   }
 
   return {
     // state
     token,
-    refreshToken,
     user,
     loading,
     error,
@@ -307,7 +319,7 @@ export const useAuthStore = defineStore('auth', () => {
     setTokensFromRegistration,
     logout,
     fetchCurrentUser,
-    restoreUser,
+    ensureSessionRestored,
     clearAuth,
   }
 })

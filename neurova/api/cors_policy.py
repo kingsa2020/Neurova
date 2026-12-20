@@ -42,7 +42,7 @@ DEFAULT_ORIGINS = (
 
 #: 允许的 HTTP 方法与请求头（此前散在 6 处字面量里，收口后只此一处）
 ALLOW_METHODS = ("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS")
-ALLOW_HEADERS = ("Authorization", "Content-Type", "Accept", "X-Request-ID")
+ALLOW_HEADERS = ("Authorization", "Content-Type", "Accept", "X-Request-ID", "X-Neurova-Client")
 
 #: 覆盖式白名单的环境变量名（逗号分隔）
 ORIGINS_ENV_KEY = "NEUROVA_CORS_ORIGINS"

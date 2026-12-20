@@ -1,8 +1,6 @@
 /**
- * API-03 前端接线判据：登出请求必须把 refresh_token 带给后端。
- *
- * 后端登出只在收到 refresh_token 时连带撤销 refresh 家族；前端若只发空 body，
- * 登出后旧 refresh 仍可续签——API-03 的后端修复在网页端等同未生效。
+ * C8-B 前端登出契约：refresh 由 HttpOnly Cookie 承载，前端不再把 refresh_token 放进 body。
+ * 后端 logout 同时撤销 Authorization 头里的 access 与 Cookie 中的 refresh 并清除 Cookie。
  */
 import { describe, expect, it, vi } from 'vitest'
 
@@ -17,14 +15,8 @@ vi.mock('@/api/index', () => ({
 
 import { authAPI } from '../auth'
 
-describe('authAPI.logout carries refresh_token', () => {
-  it('posts refresh_token when provided', async () => {
-    await authAPI.logout('rt-1')
-    expect(post).toHaveBeenCalledWith('/auth/logout', { refresh_token: 'rt-1' })
-  })
-
-  it('posts no body when no refresh token is available', async () => {
-    post.mockClear()
+describe('authAPI.logout uses cookie session', () => {
+  it('posts /auth/logout without refresh_token body', async () => {
     await authAPI.logout()
     expect(post).toHaveBeenCalledWith('/auth/logout', undefined)
   })

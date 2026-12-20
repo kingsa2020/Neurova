@@ -16,6 +16,7 @@ vi.mock('@/api', () => ({
 }))
 
 import SlideshowPlayer from '@/components/aigc/SlideshowPlayer.vue'
+import { storeAccessToken } from '@/utils/authSession'
 
 const ITEMS = [
   { shot: 1, url: '/api/v1/generation/files/a_0.png', path: '/p/a.png', prompt: 'p1', description: '镜一描述', narration: '旁白一', audio: '/api/v1/generation/files/v_0.wav' },
@@ -35,7 +36,10 @@ const mountPlayer = (items = ITEMS) =>
   })
 
 describe('SlideshowPlayer', () => {
-  beforeEach(() => vi.useFakeTimers())
+  beforeEach(() => {
+    storeAccessToken('tok')
+    vi.useFakeTimers()
+  })
   it('首镜渲染：图片带访问凭证 + 字幕文案', async () => {
     const wrapper = mountPlayer()
     await flushPromises()

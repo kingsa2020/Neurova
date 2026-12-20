@@ -15,6 +15,7 @@ import pytest
 
 os.environ.setdefault("NEUROVA_JWT_SECRET_KEY", "test_secret_key_jwt_claims_0123456789")
 
+from fastapi import Response
 from fastapi.security import HTTPAuthorizationCredentials
 
 from neurova.api import deps
@@ -41,7 +42,9 @@ def _fake_request():
 class TestLoginWritesIdentityClaims:
     def test_login_token_contains_neuser_and_user_claims(self, user_model):
         resp = asyncio.run(
-            auth_endpoint.login(_fake_request(), LoginRequest(username="bob", password="pw"))
+            auth_endpoint.login(
+                _fake_request(), LoginRequest(username="bob", password="pw"), Response()
+            )
         )
         payload = decode_token(resp.access_token)
         userId = str(user_model.get_user_by_username("bob").id)
@@ -55,7 +58,9 @@ class TestLoginWritesIdentityClaims:
             {"sub": userId, "username": "bob", "neuser_id": userId, "user_id": userId}
         )
         resp = asyncio.run(
-            auth_endpoint.refresh_token(_fake_request(), RefreshRequest(refresh_token=refresh))
+            auth_endpoint.refresh_token(
+                _fake_request(), RefreshRequest(refresh_token=refresh), Response()
+            )
         )
         payload = decode_token(resp.access_token)
         assert payload["neuser_id"] == userId

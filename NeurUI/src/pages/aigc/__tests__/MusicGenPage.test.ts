@@ -37,12 +37,14 @@ vi.mock('ant-design-vue', () => ({
 import MusicGenPage from '@/pages/aigc/MusicGenPage.vue'
 import { listModels } from '@/api/modules/models'
 import { makeAigcI18n, AIGC_STUBS, optionValues } from './testUtils'
+import { storeAccessToken } from '@/utils/authSession'
 
 const mountPage = () =>
   mount(MusicGenPage, { global: { plugins: [makeAigcI18n()], stubs: AIGC_STUBS } })
 
 describe('MusicGenPage', () => {
   beforeEach(() => {
+    storeAccessToken('tok')
     submitMusicMock.mockReset()
     submitMusicMock.mockResolvedValue({ code: 0, data: { task_id: 'tk1', status: 'submitted', protocol: 'fal' } })
     musicStatusMock.mockReset()

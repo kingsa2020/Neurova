@@ -1,10 +1,10 @@
 import axios, { type AxiosInstance, type AxiosRequestConfig, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios'
-import { secureStorage } from '@/utils/security'
 import {
-  AUTH_REFRESH_TOKEN_KEY,
-  AUTH_TOKEN_KEY,
-  AUTH_USER_KEY,
+  clearAccessToken,
+  clearLegacyAuthStorage,
   readAccessToken,
+  storeAccessToken,
+  takeLegacyRefreshToken,
 } from '@/utils/authSession'
 import { LOGIN_PATH, loginHref } from '@/utils/authRedirect'
 import logger from '@/utils/logger'
@@ -14,6 +14,7 @@ import config from '@/config'
 declare module 'axios' {
   export interface AxiosRequestConfig {
     __expectedStatus?: number | number[]
+    __skipAuthFailureRedirect?: boolean
   }
 }
 
@@ -31,17 +32,21 @@ export function resetAuthRedirectForTest(): void {
   authRedirectInFlight = false
 }
 
-/** 刷新 access token 并持久化（后端轮换 refresh_token，一并落盘）；返回新 access token。 */
-function refreshAccessToken(refreshToken: string): Promise<string> {
+/** 刷新 access token 并存入内存（Cookie 续签或旧 localStorage refresh 迁移）；返回新 access token。 */
+export function refreshAccessToken(legacyRefreshToken?: string | null): Promise<string> {
   refreshInFlight ??= (async () => {
     // 直接走底层 request（响应拦截器统一解包 data）；/auth/refresh 自身的
     // 401 会被拦截器排除在刷新之外，不会递归。
-    const res: any = await request.post('/auth/refresh', { refresh_token: refreshToken })
+    const legacy = legacyRefreshToken === undefined ? takeLegacyRefreshToken() : legacyRefreshToken
+    const body = legacy ? { refresh_token: legacy } : {}
+    const res: any = await request.post('/auth/refresh', body, {
+      __skipAuthFailureRedirect: true,
+    } as AxiosRequestConfig)
     const data = res?.data ?? res
     const accessToken = data?.access_token
     if (!accessToken) throw new Error('Refresh response missing access_token')
-    secureStorage.set(AUTH_TOKEN_KEY, accessToken)
-    if (data.refresh_token) secureStorage.set(AUTH_REFRESH_TOKEN_KEY, data.refresh_token)
+    storeAccessToken(accessToken)
+    clearLegacyAuthStorage()
     return accessToken as string
   })().finally(() => {
     refreshInFlight = null
@@ -49,10 +54,21 @@ function refreshAccessToken(refreshToken: string): Promise<string> {
   return refreshInFlight
 }
 
-/** 登录/注册/刷新接口自身的 401 不触发刷新（避免循环）。 */
+/** 启动恢复：优先用旧 localStorage refresh 迁移，否则凭 HttpOnly Cookie 续签。 */
+export async function restoreSession(): Promise<string | null> {
+  try {
+    return await refreshAccessToken()
+  } catch {
+    clearAccessToken()
+    clearLegacyAuthStorage()
+    return null
+  }
+}
+
+/** 登录/注册/刷新/2FA/登出接口自身的 401 不触发刷新（避免循环）。 */
 function isAuthEndpoint(url: unknown): boolean {
   const u = String(url || '')
-  return ['/auth/login', '/auth/register', '/auth/refresh'].some((p) => u.includes(p))
+  return ['/auth/login', '/auth/register', '/auth/refresh', '/auth/2fa/verify', '/auth/logout'].some((p) => u.includes(p))
 }
 
 /**
@@ -79,8 +95,10 @@ function generateRequestId(): string {
 export const request: AxiosInstance = axios.create({
   baseURL: config.apiBaseUrl,
   timeout: config.apiTimeout,
+  withCredentials: true,
   headers: {
     'Content-Type': 'application/json',
+    'X-Neurova-Client': 'web',
   },
 })
 
@@ -141,10 +159,9 @@ request.interceptors.response.use(
     if (status === 401) {
       const cfg = error.config ?? {}
       const alreadyReplayed = (cfg as any).__replayedAfterRefresh === true
-      const refreshTokenValue = secureStorage.get(AUTH_REFRESH_TOKEN_KEY)
-      if (!isAuthEndpoint(cfg.url) && !alreadyReplayed && refreshTokenValue) {
+      if (!isAuthEndpoint(cfg.url) && !alreadyReplayed) {
         try {
-          const newToken = await refreshAccessToken(refreshTokenValue)
+          const newToken = await refreshAccessToken()
           // 重放原请求一次：请求拦截器会重新生成 Request-ID 并附着新 token
           logger.info(`[API] 401 → token refreshed, replaying ${String(cfg.method || 'get').toUpperCase()} ${cfg.url}  [${requestId}]`)
           ;(cfg as any).__replayedAfterRefresh = true
@@ -155,21 +172,23 @@ request.interceptors.response.use(
           logger.warn(`[API] 401 token refresh failed [${requestId}]: ${refreshErr instanceof Error ? refreshErr.message : String(refreshErr)}`)
         }
       }
-      // P2-7：清库+跳转单飞——硬刷新会丢 SPA 状态，路由守卫支持
+      // P2-7：清凭证+跳转单飞——硬刷新会丢 SPA 状态，路由守卫支持
       // query.redirect 深链，多次整页跳转只会放大状态丢失
       if (!authRedirectInFlight) {
-        authRedirectInFlight = true
-        secureStorage.remove(AUTH_TOKEN_KEY)
-        secureStorage.remove(AUTH_REFRESH_TOKEN_KEY)
-        secureStorage.remove(AUTH_USER_KEY)
-        // 跳转要保住目的地。此前这里写死裸 '/login'，把路由守卫已经带上的 ?redirect=
-        // 整条覆盖掉——登录前那发 401 越是早发生（boot 期的 agents 列表就是），深链丢得
-        // 越彻底，用户登完落在总览而不是原来那一页。口径与守卫共用 loginHref() 一处。
-        if (window.location.pathname !== LOGIN_PATH) {
-          window.location.href = loginHref(`${window.location.pathname}${window.location.search}`)
+        clearAccessToken()
+        clearLegacyAuthStorage()
+        const suppressRedirect = (cfg as any).__skipAuthFailureRedirect === true
+        if (!suppressRedirect) {
+          authRedirectInFlight = true
+          // 跳转要保住目的地。此前这里写死裸 '/login'，把路由守卫已经带上的 ?redirect=
+          // 整条覆盖掉——登录前那发 401 越是早发生（boot 期的 agents 列表就是），深链丢得
+          // 越彻底，用户登完落在总览而不是原来那一页。口径与守卫共用 loginHref() 一处。
+          if (window.location.pathname !== LOGIN_PATH) {
+            window.location.href = loginHref(`${window.location.pathname}${window.location.search}`)
+          }
+          // Don't treat expired/missing token as a real error — it's expected on page load
+          logger.warn(`[API] 401 Auth required [${requestId}] → redirecting to login`)
         }
-        // Don't treat expired/missing token as a real error — it's expected on page load
-        logger.warn(`[API] 401 Auth required [${requestId}] → redirecting to login`)
       }
     } else if (status === 429) {
       const retryAfter = error.response?.headers?.['retry-after']

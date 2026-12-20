@@ -15,6 +15,7 @@ vi.mock('@/utils/security', () => ({
 }))
 
 import { subscribeExecutionEvents, type ExecutionEventFrame } from '../collaboration'
+import { storeAccessToken } from '@/utils/authSession'
 
 // ---------------------------------------------------------------------------
 // fetch+ReadableStream SSE 测试基建：可编程的响应体
@@ -40,6 +41,7 @@ describe('subscribeExecutionEvents', () => {
   const fetchSpy = vi.fn()
 
   beforeEach(() => {
+    storeAccessToken('test-token')
     vi.stubGlobal('fetch', fetchSpy)
   })
 

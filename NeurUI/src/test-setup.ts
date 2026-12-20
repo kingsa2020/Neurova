@@ -1,10 +1,12 @@
 import { config } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, vi } from 'vitest'
+import { resetAccessTokenForTest } from './utils/authSession'
 
 // Setup Pinia for all tests
 beforeEach(() => {
   setActivePinia(createPinia())
+  resetAccessTokenForTest()
 })
 
 // Mock localStorage

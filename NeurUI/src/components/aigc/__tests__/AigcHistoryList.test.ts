@@ -23,6 +23,7 @@ vi.mock('ant-design-vue', () => ({
 
 import AigcHistoryList from '@/components/aigc/AigcHistoryList.vue'
 import { makeAigcI18n, AIGC_STUBS } from '@/pages/aigc/__tests__/testUtils'
+import { storeAccessToken } from '@/utils/authSession'
 
 const TASKS = [
   {
@@ -51,6 +52,7 @@ const mountList = (kind?: any) =>
 
 describe('AigcHistoryList', () => {
   beforeEach(() => {
+    storeAccessToken('tok')
     listTasksMock.mockReset()
     listTasksMock.mockResolvedValue({ code: 0, data: { tasks: TASKS } })
   })

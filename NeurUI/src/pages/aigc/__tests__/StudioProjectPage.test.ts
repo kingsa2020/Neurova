@@ -6,6 +6,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import zhCN from '@/i18n/locales/zh-CN'
+import { storeAccessToken } from '@/utils/authSession'
 
 vi.mock('vue-router', async (importOriginal) => {
   const actual = await importOriginal<typeof import('vue-router')>()
@@ -127,6 +128,7 @@ describe('StudioProjectPage', () => {
   const getMergeMock = getMerge as unknown as ReturnType<typeof vi.fn>
 
   beforeEach(() => {
+    storeAccessToken('tok')
     vi.clearAllMocks()
     getProjectMock.mockResolvedValue({ code: 0, data: DETAIL })
     getEpisodeMock.mockResolvedValue({ code: 0, data: { episode: DETAIL.episodes[0], storyboards: [SHOT] } })
@@ -452,6 +454,7 @@ describe('Phase03 视频刷新定时器（H2-4 · F 条）', () => {
   const RUNNING_SHOT = { ...SHOT, video_status: 'running' }
 
   beforeEach(() => {
+    storeAccessToken('tok')
     vi.useFakeTimers()
     vi.clearAllMocks()
     getProjectMock.mockResolvedValue({ code: 0, data: DETAIL })
