@@ -80245,6 +80245,186 @@
           ]
         }
       },
+      "/api/v1/runtime/evolution-queue/dlq": {
+        "get": {
+          "description": "返回 poison 进 DLQ 的作业列表（含原因/尝试次数/时间）。",
+          "operationId": "list_evolution_queue_dlq_evolution_queue_dlq_get",
+          "parameters": [
+            {
+              "description": "可选：按作用域过滤",
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "可选：按作用域过滤",
+                "title": "Agent Id"
+              }
+            },
+            {
+              "description": "聊天作用域",
+              "in": "query",
+              "name": "chat_scope",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": "direct",
+                "description": "聊天作用域",
+                "title": "Chat Scope"
+              }
+            },
+            {
+              "description": "可选：按 kind 过滤",
+              "in": "query",
+              "name": "kind",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "可选：按 kind 过滤",
+                "title": "Kind"
+              }
+            },
+            {
+              "description": "返回条数上限",
+              "in": "query",
+              "name": "limit",
+              "required": false,
+              "schema": {
+                "default": 50,
+                "description": "返回条数上限",
+                "maximum": 500,
+                "minimum": 1,
+                "title": "Limit",
+                "type": "integer"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Q1 进化/记忆作业队列 DLQ 明细（HS-18）",
+          "tags": [
+            "Runtime API"
+          ]
+        }
+      },
+      "/api/v1/runtime/evolution-queue/stats": {
+        "get": {
+          "description": "返回队列深度、重试数、DLQ 数与按 kind 分桶统计。",
+          "operationId": "get_evolution_queue_stats_evolution_queue_stats_get",
+          "parameters": [
+            {
+              "description": "可选：按作用域过滤",
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "可选：按作用域过滤",
+                "title": "Agent Id"
+              }
+            },
+            {
+              "description": "聊天作用域",
+              "in": "query",
+              "name": "chat_scope",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": "direct",
+                "description": "聊天作用域",
+                "title": "Chat Scope"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Q1 进化/记忆作业队列运行态指标（HS-18）",
+          "tags": [
+            "Runtime API"
+          ]
+        }
+      },
       "/api/v1/runtime/gc": {
         "post": {
           "description": "执行垃圾回收",

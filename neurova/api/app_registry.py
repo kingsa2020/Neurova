@@ -270,6 +270,8 @@ def _register_metrics_endpoint(app: FastAPI, app_state: AppState) -> None:
         # 在生产代码里**零读者**（只在测试与 manual 脚本里被读）——"写了但没人读"
         # 正是协作红线点名的断点形态，此处接上既有观测面（不新开端点）。
         _prom.observe_context_health(app_state)
+        # HS-18：Q1 进化/记忆作业队列指标（深度/重试/DLQ）
+        _prom.observe_evolution_queue()
 
         headers = {k: v for k, v in request.headers.items()}
         allowed, reason = check_metrics_access(

@@ -13,9 +13,10 @@ from __future__ import annotations
 from neurova.core.logger import get_logger
 import time
 import uuid
+from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Request
-from neurova.api.auth import get_current_user, Depends
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from neurova.api.auth import get_current_user
 from pydantic import BaseModel
 
 from neurova.api.endpoints import get_app_state
@@ -213,3 +214,72 @@ async def trigger_garbage_collection(request: Request):
         },
         "request_id": request_id,
     }
+
+
+def _evolutionQueueScope(
+    agent_id: Optional[str],
+    chat_scope: Optional[str],
+    user: Dict[str, Any],
+) -> Optional[tuple]:
+    """HS-18：提供 agent_id 时按当前身份 + chat_scope 构造四元作用域（缺省全局统计）。"""
+    if not agent_id:
+        return None
+    from neurova.collaboration.memory_scope import isExplicitScope
+
+    scopeTag = str(chat_scope or "direct")
+    if not isExplicitScope(scopeTag):
+        from fastapi import HTTPException
+
+        raise HTTPException(status_code=422, detail=f"非法 chat_scope: {scopeTag}")
+    identity = user if isinstance(user, dict) else {}
+    return (
+        str(agent_id),
+        str(identity.get("neuser_id") or identity.get("user_id") or "default"),
+        str(identity.get("user_id") or identity.get("neuser_id") or "default"),
+        scopeTag,
+    )
+
+
+@router.get("/evolution-queue/stats", summary="Q1 进化/记忆作业队列运行态指标（HS-18）")
+async def get_evolution_queue_stats(
+    agent_id: Optional[str] = Query(default=None, description="可选：按作用域过滤"),
+    chat_scope: Optional[str] = Query(default="direct", description="聊天作用域"),
+    user: Dict[str, Any] = Depends(get_current_user),
+):
+    """返回队列深度、重试数、DLQ 数与按 kind 分桶统计。"""
+    from fastapi import HTTPException
+
+    from neurova.evolution.job_queue import get_evolution_job_queue
+
+    try:
+        scope = _evolutionQueueScope(agent_id, chat_scope, user)
+        return get_evolution_job_queue().stats(scope=scope)
+    except HTTPException:
+        raise
+    except Exception as e:  # noqa: BLE001 - 诚实暴露 503
+        logger.warning("读取进化队列统计失败: %s", e)
+        raise HTTPException(status_code=503, detail=f"读取进化队列统计失败: {e}")
+
+
+@router.get("/evolution-queue/dlq", summary="Q1 进化/记忆作业队列 DLQ 明细（HS-18）")
+async def list_evolution_queue_dlq(
+    agent_id: Optional[str] = Query(default=None, description="可选：按作用域过滤"),
+    chat_scope: Optional[str] = Query(default="direct", description="聊天作用域"),
+    kind: Optional[str] = Query(default=None, description="可选：按 kind 过滤"),
+    limit: int = Query(default=50, ge=1, le=500, description="返回条数上限"),
+    user: Dict[str, Any] = Depends(get_current_user),
+):
+    """返回 poison 进 DLQ 的作业列表（含原因/尝试次数/时间）。"""
+    from fastapi import HTTPException
+
+    from neurova.evolution.job_queue import get_evolution_job_queue
+
+    try:
+        scope = _evolutionQueueScope(agent_id, chat_scope, user)
+        items = get_evolution_job_queue().list_dlq(scope=scope, kind=kind, limit=limit)
+        return {"count": len(items), "items": items}
+    except HTTPException:
+        raise
+    except Exception as e:  # noqa: BLE001 - 诚实暴露 503
+        logger.warning("读取进化队列 DLQ 失败: %s", e)
+        raise HTTPException(status_code=503, detail=f"读取进化队列 DLQ 失败: {e}")

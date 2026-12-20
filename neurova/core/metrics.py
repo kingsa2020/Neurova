@@ -64,6 +64,22 @@ class _Metrics:
         self.channels_total = Gauge(
             "neurova_channels_total", "Total number of registered channels"
         )
+        # HS-18：Q1 进化/记忆作业队列指标（队列深度/重试数/DLQ 数，按 kind 分桶；kind=__all__ 为全局合计）
+        self.evolution_queue_depth = Gauge(
+            "neurova_evolution_queue_depth",
+            "Evolution/memory job queue depth (pending + failed_retryable)",
+            ["kind"],
+        )
+        self.evolution_queue_retries = Gauge(
+            "neurova_evolution_queue_retries",
+            "Evolution/memory job queue cumulative retry count",
+            ["kind"],
+        )
+        self.evolution_queue_dlq = Gauge(
+            "neurova_evolution_queue_dlq",
+            "Evolution/memory job queue poison dead-letter count",
+            ["kind"],
+        )
 
         # ── 连接池（P0-2：池此前零指标，"连接创建/销毁频率""并发连接数"不可测）──
         self.db_pool_connections = Gauge(
@@ -551,6 +567,29 @@ class _Metrics:
             while self._credentialFailureTimes and self._credentialFailureTimes[0] < cutoff:
                 self._credentialFailureTimes.popleft()
             return sum(1 for ts in self._credentialFailureTimes if ts >= cutoff)
+
+    def observe_evolution_queue(self) -> None:
+        """HS-18：Q1 队列运行态指标快照（/metrics 抓取时调用；只读已创建单例，不懒建）。"""
+        try:
+            from neurova.evolution import job_queue as _jq
+
+            queue = getattr(_jq, "_queue_singleton", None)
+            if queue is None:
+                return
+            stats = queue.stats()
+        except Exception:  # noqa: BLE001 - 读数失败不影响其他指标
+            logger.debug("evolution queue gauges update failed", exc_info=True)
+            return
+        try:
+            self.evolution_queue_depth.labels(kind="__all__").set(float(stats.get("depth", 0)))
+            self.evolution_queue_retries.labels(kind="__all__").set(float(stats.get("retries", 0)))
+            self.evolution_queue_dlq.labels(kind="__all__").set(float(stats.get("dlq", 0)))
+            for kind, bucket in (stats.get("by_kind") or {}).items():
+                self.evolution_queue_depth.labels(kind=str(kind)).set(float(bucket.get("depth", 0)))
+                self.evolution_queue_retries.labels(kind=str(kind)).set(float(bucket.get("retries", 0)))
+                self.evolution_queue_dlq.labels(kind=str(kind)).set(float(bucket.get("dlq", 0)))
+        except Exception:  # noqa: BLE001
+            logger.debug("evolution queue gauge set failed", exc_info=True)
 
     def observe_context_health(self, state: Any = None) -> None:
         """上下文域健康读数快照（/metrics 抓取时调用）。
