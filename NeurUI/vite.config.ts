@@ -1,6 +1,23 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { resolve } from 'path'
+import { injectAntdImports, rewriteAntdImports } from './src/utils/antdOnDemand.ts'
+
+// B12：按 SFC 模板实际用到的 <a-*> 标签注入组件级 ES 导入，并把根入口具名导入
+// 改写到 ES 子模块，替代 main.ts 的全量 app.use(Antd)。
+const ANTD_SOURCE_EXTENSIONS = ['.vue', '.ts', '.tsx', '.js', '.jsx']
+const antdOnDemandPlugin = {
+  name: 'neurova:antd-on-demand',
+  enforce: 'pre' as const,
+  transform(code: string, id: string) {
+    if (id.includes('node_modules')) return null
+    const cleanId = id.split('?')[0]
+    if (!ANTD_SOURCE_EXTENSIONS.some((ext) => cleanId.endsWith(ext))) return null
+    const injected = id === cleanId && cleanId.endsWith('.vue') ? injectAntdImports(code) : code
+    const rewritten = rewriteAntdImports(injected)
+    return rewritten === code ? null : { code: rewritten, map: null }
+  },
+}
 
 // node_modules 包名 → 分块名的显式归组（Vite 8 / rolldown 的 manualChunks 只收函数，
 // 不再接受 `{ name: [pkg...] }` 对象；这里按包名单点，并把原对象形态会随依赖
@@ -31,11 +48,11 @@ function vendorChunkOf(id: string): string | undefined {
 
 export default defineConfig({
   plugins: [
+    antdOnDemandPlugin,
     vue(),
   ],
   resolve: {
     alias: [
-      { find: /^ant-design-vue$/, replacement: resolve(import.meta.dirname, 'src/antd.ts') },
       { find: /^@ant-design\/icons-vue$/, replacement: resolve(import.meta.dirname, 'src/icons.ts') },
       { find: /^ant-design-vue\/locale\/(.+)$/, replacement: 'ant-design-vue/es/locale/$1' },
       { find: /^three\/webgpu$/, replacement: resolve(import.meta.dirname, 'src/threeWebgpu.ts') },

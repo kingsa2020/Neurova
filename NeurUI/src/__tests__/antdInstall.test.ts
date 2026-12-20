@@ -1,25 +1,17 @@
 import { createApp, defineComponent } from 'vue'
-import { describe, expect, it, vi } from 'vitest'
-import Antd from '@/antd'
+import { describe, expect, it } from 'vitest'
+import { installAntdCore } from '@/antd'
 
-describe('Ant Design 按需装配', () => {
-  it('注册 Modal 且只安装带 install 的组件', () => {
+describe('Ant Design 按需装配（B12）', () => {
+  it('核心插件只注入程序式提示面，不再全局注册整套组件', () => {
     const app = createApp(defineComponent({ render: () => null }))
-    const useSpy = vi.spyOn(app, 'use')
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
 
-    app.use(Antd)
+    app.use(installAntdCore)
 
-    expect(app.component('AModal')).toBeDefined()
-    for (const [plugin] of useSpy.mock.calls) {
-      expect(
-        typeof plugin === 'function'
-        || (typeof plugin === 'object' && plugin !== null && typeof plugin.install === 'function'),
-      ).toBe(true)
-    }
-    expect(warnSpy).not.toHaveBeenCalled()
-
-    warnSpy.mockRestore()
-    useSpy.mockRestore()
+    expect(app.config.globalProperties.$message).toBeDefined()
+    expect(app.config.globalProperties.$confirm).toBeDefined()
+    // 组件由 Vite 构建期按模板标签注入局部导入，不再落全局注册表
+    expect(app.component('AModal')).toBeUndefined()
+    expect(app.component('AButton')).toBeUndefined()
   })
 })
