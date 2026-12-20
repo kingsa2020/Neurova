@@ -23,6 +23,7 @@ import logging
 import re
 import threading
 import time
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from neurova.memory.conflict_merge import (
@@ -31,6 +32,11 @@ from neurova.memory.conflict_merge import (
     mergeEnabled,
     normalizeWorkType,
 )
+from neurova.memory.event_time import (
+    DISTILL_OUTPUT_FIELDS,
+    EVENT_TIME_FIELDS,
+    evaluateDistillQuality,
+)
 from neurova.memory.pending_memory import PENDING_SCOPE_KEYS, get_pending_memory_store
 from neurova.memory_admission import currentAdmissionPolicy, screenMemoryContent
 
@@ -38,7 +44,7 @@ logger = logging.getLogger(__name__)
 
 #: 灰度开关：默认 sparse（仅 episodic 轮；显式 off 关闭）
 DISTILL_ENV = "NEUROVA_MEMORY_DISTILL"
-DISTILL_PROMPT_VERSION = "distill-v2"
+DISTILL_PROMPT_VERSION = "distill-v3"
 
 #: 单次归纳的 LLM 超时（秒）
 _LLM_TIMEOUT_S = 30.0
@@ -89,6 +95,10 @@ _counters: Dict[str, int] = {
     "merged": 0,
     "mergeSkipped": 0,
     "mergeCalls": 0,
+    "qualityDropped": 0,
+    "qualityDowngraded": 0,
+    "eventTimeApplied": 0,
+    "eventTimeRejected": 0,
 }
 
 
@@ -232,12 +242,24 @@ def _buildPrompt(window: str) -> str:
         "（用户偏好、约束、项目背景、明确结论）。\n"
         "只输出 JSON 数组，每项形如 "
         '{"content": "事实一句话", "category": "preference|constraint|project|fact", '
-        '"memory_type": "semantic", "subtype": "", "event_time": "YYYY-MM-DD 或空串", '
-        '"entities": ["实体名称"]}。'
+        '"memory_type": "semantic", "subtype": "", '
+        '"speaker": "user|assistant|third_party", "confidence": 0.9, '
+        '"eventTime": {"occurredAt": "", "start": "", "end": "", "confidence": 0.0}, '
+        '"event_time": "", "entities": ["实体名称"]}。'
         "subtype 可选：遇到工作协作记忆时填 work_fact/work_task/work_method/work_artifact"
         "（分别表示项目事实/任务/方法/资产），普通对话留空串；"
-        "后端会把 work_* 归一到现有 memory_type/category 闭集。"
-        "event_time 只在对话里出现明确事件日期时填写，没有就给空串——不要编造。"
+        "后端会把 work_* 归一到现有 memory_type/category 闭集。\n"
+        "写入质量六维硬规则：\n"
+        "1. 必然性：只提炼有长期记忆价值的事实/偏好/约束/明确结论，寒暄客套与一次性废话不要提炼；\n"
+        "2. 选择性：对话里没有值得长期记住的内容时必须输出 []，不得硬凑低价值条目；\n"
+        "3. 归属说话人：每条用 speaker 标明事实归属（user=用户自述、assistant=助手建议或回复、"
+        "third_party=第三方）；不得把助手的建议或推测归成用户偏好；\n"
+        "4. 不要编造日期：eventTime 只在对话出现明确日期/时间锚点时填写"
+        "（occurredAt/start/end 为 ISO-8601，confidence∈[0,1]），"
+        "无日期或仅模糊词（如最近/改天/前几天）时 occurredAt/start/end 留空串且 confidence 填 0.0；"
+        "旧字段 event_time 仅在 occurredAt 高置信时同步填写，否则留空串；\n"
+        "5. 原语言：content 必须保持与源对话一致的原语言，不得擅自翻译成其他语言；\n"
+        "6. 置信度：每条用 confidence∈[0,1] 诚实标注事实置信度，猜测/含糊内容给低分。\n"
         "entities 只列事实中明确出现的人物、组织、地点或项目，没有就给 []。"
         "content 必须是自包含事实句：不得使用代词/指示词（他/她/它/这个/那个/"
         "上述/前者/后者等），主体实体名必须出现在 content 中，脱离这段对话也能"
@@ -248,7 +270,7 @@ def _buildPrompt(window: str) -> str:
     )
 
 
-def _parseCandidates(text: str) -> List[Dict[str, str]]:
+def _parseCandidates(text: str) -> List[Dict[str, Any]]:
     """从 LLM 输出解析候选数组（取首个 '[' 到末个 ']'，容错围栏文本）。"""
     start = text.find("[")
     end = text.rfind("]")
@@ -257,7 +279,7 @@ def _parseCandidates(text: str) -> List[Dict[str, str]]:
     data = json.loads(text[start:end + 1])
     if not isinstance(data, list):
         raise ValueError("蒸馏输出不是 JSON 数组")
-    out: List[Dict[str, str]] = []
+    out: List[Dict[str, Any]] = []
     for item in data[:_maxCandidates()]:
         if not isinstance(item, dict):
             continue
@@ -273,16 +295,21 @@ def _parseCandidates(text: str) -> List[Dict[str, str]]:
                 name = str(entity or "").strip()
                 if name and name not in entities:
                     entities.append(name[:200])
-        out.append({
+        rawEventTime = item.get("eventTime")
+        eventTimeDict = dict(rawEventTime) if isinstance(rawEventTime, dict) else None
+        parsedItem: Dict[str, Any] = {
             "content": content,
             "category": str(item.get("category") or "").strip() or "fact",
             "memory_type": str(item.get("memory_type") or "").strip() or "semantic",
             "subtype": str(item.get("subtype") or "").strip().lower(),
-            # W1：事件时间维度（T1 occurred_at 的抽取上游）；缺省空串=诚实
-            # 「没提」，不编造日期
+            # W1/HS-10：结构化事件时间与旧 event_time 兼容；缺省空串=诚实「没提」
             "event_time": str(item.get("event_time") or "").strip(),
+            "eventTime": eventTimeDict,
+            "speaker": str(item.get("speaker") or "").strip().lower(),
+            "confidence": item.get("confidence"),
             "entities": entities[:16],
-        })
+        }
+        out.append(parsedItem)
     # P0-3：work_* 类型映射回既有 memory_type/category 闭集（原类型保留在 subtype）
     for candidate in out:
         baseType, baseCategory, subtype = normalizeWorkType(
@@ -455,6 +482,46 @@ async def _distillWindow(
     except Exception as exc:  # noqa: BLE001 - 坏输出按失败计
         return _noteFailure(agent_id, f"parse: {exc}")
 
+    # HS-10：写入质量六维校验与结构化事件时间门控（先于冲突合并，低质直接丢弃不污染池）
+    referenceNow = datetime.now(timezone.utc)
+    qualityByIndex: List[Dict[str, Any]] = []
+    qualifiedCandidates: List[Dict[str, Any]] = []
+    qualityDropped = 0
+    qualityDowngraded = 0
+    eventTimeApplied = 0
+    eventTimeRejected = 0
+    for candidate in candidates:
+        quality = evaluateDistillQuality(
+            candidate, sourceText=window, referenceTime=referenceNow,
+        )
+        if quality["disposition"] == "drop":
+            qualityDropped += 1
+            _bump("qualityDropped")
+            _recordMetric("quality_dropped")
+            continue
+        eventTime = quality["eventTime"]
+        if eventTime["applied"] and eventTime["occurredAt"]:
+            candidate["event_time"] = (
+                str(candidate.get("event_time") or "").strip()
+                if eventTime.get("source") == "llm_legacy" and str(candidate.get("event_time") or "").strip()
+                else eventTime["occurredAt"]
+            )
+            eventTimeApplied += 1
+            _bump("eventTimeApplied")
+        else:
+            if eventTime["reason"] != "no_date":
+                eventTimeRejected += 1
+                _bump("eventTimeRejected")
+            candidate["event_time"] = ""
+        if quality["disposition"] == "pending_review":
+            qualityDowngraded += 1
+            _bump("qualityDowngraded")
+            _recordMetric("quality_downgraded")
+        candidate["_writeQuality"] = quality
+        qualityByIndex.append(quality)
+        qualifiedCandidates.append(candidate)
+    candidates = qualifiedCandidates
+
     # M1：写入侧自包含/实体显化（sparse 只标记；full 每候选一次有界重写）
     candidates = await _applySelfContainment(llm, candidates, mode)
 
@@ -489,6 +556,35 @@ async def _distillWindow(
             meta.setdefault("context_before", str(context_before))
         if context_after:
             meta.setdefault("context_after", str(context_after))
+        # HS-10：质量六维校验与结构化事件时间元数据（在冲突合并之后合入，防止被覆盖）
+        quality = candidate.get("_writeQuality")
+        if isinstance(quality, dict):
+            meta["speaker"] = quality["speaker"]
+            meta["confidence"] = quality["confidence"]
+            meta["writeQuality"] = {
+                "disposition": quality["disposition"],
+                "issues": list(quality["issues"]),
+                "dimensions": dict(quality["dimensions"]),
+                "promptVersion": DISTILL_PROMPT_VERSION,
+                "outputFields": list(DISTILL_OUTPUT_FIELDS),
+                "eventTimeFields": list(EVENT_TIME_FIELDS),
+            }
+            if quality["disposition"] == "pending_review":
+                meta["needsReview"] = True
+                meta["qualityIssues"] = list(quality["issues"])
+            eventTime = quality["eventTime"]
+            if eventTime["applied"] and eventTime["occurredAt"]:
+                candidate["event_time"] = (
+                    str(candidate.get("event_time") or "").strip()
+                    if eventTime.get("source") == "llm_legacy" and str(candidate.get("event_time") or "").strip()
+                    else eventTime["occurredAt"]
+                )
+                meta["eventTimeConfidence"] = eventTime["confidence"]
+                meta["eventTime"] = eventTime
+            elif eventTime["reason"] != "no_date":
+                candidate["event_time"] = ""
+                meta["eventTimeConfidence"] = eventTime["confidence"]
+                meta["eventTime"] = eventTime
         candidate["distill_metadata"] = meta
 
     def usageValue(key):
@@ -567,13 +663,19 @@ async def _distillWindow(
 
     _noteSuccess(agent_id)
     logger.info(
-        "记忆蒸馏完成（%s/%s）：候选 %d，入候选队列 %d，合并/更新 %d，合并跳过 %d，敏感跳过 %d，重复 %d",
+        "记忆蒸馏完成（%s/%s）：候选 %d，入候选队列 %d，合并/更新 %d，合并跳过 %d，"
+        "质量丢弃 %d，质量降级 %d，事件时间落库 %d/拒写 %d，敏感跳过 %d，重复 %d",
         agent_id, session_id or "-", len(candidates), submitted, merged, mergeSkipped,
+        qualityDropped, qualityDowngraded, eventTimeApplied, eventTimeRejected,
         skipped_sensitive, duplicates,
     )
     return {
         "candidates": len(candidates), "submitted": submitted,
         "merged": merged, "merge_skipped": mergeSkipped,
+        "quality_dropped": qualityDropped,
+        "quality_downgraded": qualityDowngraded,
+        "event_time_applied": eventTimeApplied,
+        "event_time_rejected": eventTimeRejected,
         "skipped_sensitive": skipped_sensitive, "duplicates": duplicates,
         "usage": usageReading,
         "agent_id": agent_id,

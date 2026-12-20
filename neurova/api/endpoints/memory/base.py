@@ -83,13 +83,17 @@ class AddMemoryRequest(BaseModel):
     # manager.remember 的 _coerce_validity_moment 解析（naive 视作 UTC）。
     valid_from: Optional[str] = Field(default=None, description="有效期起（ISO 8601 串，缺省=立即生效）")
     valid_until: Optional[str] = Field(default=None, description="有效期止（ISO 8601 串，缺省=永不过期）")
+    # HS-10：双时间戳与结构化事件时间写入面——显式传参优先；未传时主写单源高置信抽取，
+    # 低置信/模糊/无日期退化回 mentioned_at，eventTimeConfidence 落 metadata。
+    occurred_at: Optional[str] = Field(default=None, description="事件发生时间（ISO 8601 串；缺省高置信自动抽取）")
+    mentioned_at: Optional[str] = Field(default=None, description="记录/提及时间（ISO 8601 串，缺省=写入时刻）")
+    event_time: Optional[dict] = Field(default=None, description="结构化事件时间 {occurredAt?, start?, end?, confidence}")
 
-    @field_validator("valid_from", "valid_until")
+    @field_validator("valid_from", "valid_until", "occurred_at", "mentioned_at")
     @classmethod
     def _validateValidityWindow(cls, value):
-        """有效期串在请求边界校验（不可解析 422），不许把写错的窗口吞成
-        "永远有效"（_coerce_validity_moment 对不可解析串是显式报错，这里同口径
-        提前到契约面）。空串归一为 None＝不设界。"""
+        """时间戳串在请求边界校验（不可解析 422），不许把写错的时间吞成默认值。
+        空串归一为 None。"""
         if value is None:
             return None
         text = str(value).strip()
@@ -99,7 +103,7 @@ class AddMemoryRequest(BaseModel):
             datetime.fromisoformat(text)
         except ValueError as e:
             raise ValueError(
-                "有效期须为 ISO 8601 串（如 2026-11-14T10:00:00）: %r" % value) from e
+                "时间须为 ISO 8601 串（如 2026-11-14T10:00:00）: %r" % value) from e
         return text
 
 

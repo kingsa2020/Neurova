@@ -585,6 +585,26 @@ class MemoryIngestMixin:
                     self._persist_memory(self._memories[hit])
                     return hit
 
+            # T1/HS-10：mentioned_at 缺省=写入时刻（永不被事件时间覆盖）；
+            # 显式 occurred_at 优先，未传时由单源事件时间抽取器高置信抽取，
+            # 低置信/模糊/无日期安全退化回 mentioned_at。
+            from neurova.memory.event_time import resolvePrimaryWriteEventTime
+
+            write_now = datetime.datetime.now(datetime.timezone.utc)
+            resolved_mentioned_at = (
+                _coerce_event_moment(mentioned_at) or write_now
+            )
+            explicit_occurred_at = _coerce_event_moment(occurred_at)
+            resolved_occurred_at, event_time_meta = resolvePrimaryWriteEventTime(
+                content=content,
+                explicitOccurredAt=explicit_occurred_at,
+                mentionedAt=resolved_mentioned_at,
+                metadata=final_metadata,
+            )
+            if event_time_meta is not None:
+                final_metadata["eventTimeConfidence"] = event_time_meta["confidence"]
+                final_metadata["eventTime"] = event_time_meta
+
             mem = Memory(
                 id=mem_id,
                 content=content,
@@ -602,15 +622,13 @@ class MemoryIngestMixin:
                 user_id=self._eff_user_id(),
                 shared=shared,
                 share_group_ids=list(share_group_ids or []),
+                created_at=write_now,
+                updated_at=write_now,
                 embedding=self._embeddingForNewRow(content),
                 valid_from=resolveManagerSymbol(globals(), "_coerce_validity_moment")(valid_from),
                 valid_until=resolveManagerSymbol(globals(), "_coerce_validity_moment")(valid_until),
-                # T1：mentioned_at 缺省=写入时刻；occurred_at 缺省退化=mentioned_at
-                occurred_at=_coerce_event_moment(occurred_at)
-                or _coerce_event_moment(mentioned_at)
-                or datetime.datetime.now(datetime.timezone.utc),
-                mentioned_at=_coerce_event_moment(mentioned_at)
-                or datetime.datetime.now(datetime.timezone.utc),
+                occurred_at=resolved_occurred_at,
+                mentioned_at=resolved_mentioned_at,
             )
             if final_metadata.get("type") == "question_queue":
                 self._persist_memory(mem)

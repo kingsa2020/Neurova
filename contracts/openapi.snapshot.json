@@ -340,6 +340,19 @@
               "title": "Emotion Score",
               "type": "number"
             },
+            "event_time": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "结构化事件时间 {occurredAt?, start?, end?, confidence}",
+              "title": "Event Time"
+            },
             "importance": {
               "anyOf": [
                 {
@@ -390,6 +403,18 @@
               "description": "记忆类型 (semantic/episodic/procedural/pattern/emotional/working/workflow_experience，未声明且 auto_classify 时由分类引擎推断，否则 semantic)",
               "title": "Memory Type"
             },
+            "mentioned_at": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "记录/提及时间（ISO 8601 串，缺省=写入时刻）",
+              "title": "Mentioned At"
+            },
             "metadata": {
               "anyOf": [
                 {
@@ -402,6 +427,18 @@
               ],
               "description": "额外元数据",
               "title": "Metadata"
+            },
+            "occurred_at": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "事件发生时间（ISO 8601 串；缺省高置信自动抽取）",
+              "title": "Occurred At"
             },
             "perspective": {
               "anyOf": [

@@ -95,6 +95,8 @@ async def add_memory(
         merged_metadata = dict(request.metadata or {})
         if request.tags:
             merged_metadata["tags"] = list(request.tags)
+        if request.event_time is not None:
+            merged_metadata["eventTime"] = dict(request.event_time)
 
         memory_id = manager.remember(
             content=request.content,
@@ -116,6 +118,9 @@ async def add_memory(
             # 解析；None＝不设界）。此前写入面零透传，检索侧 isVisibleAt 恒真。
             valid_from=request.valid_from,
             valid_until=request.valid_until,
+            # HS-10：双时间戳透传（未传时由 manager.remember 走单源高置信事件时间抽取）
+            occurred_at=request.occurred_at,
+            mentioned_at=request.mentioned_at,
         )
 
         return success_response(
