@@ -127,7 +127,8 @@ def testTask4MechanicalMigrationKeepsAst():
         "_background_task_done": "8ca7e05cdcb0074eb0a61a20593dd06744044d72ffca9d71087d544155d66ee5",
         "_background_failures": "42de6f89159f15f7511a4642a61438b68a068d22cfba0b58c9984a28bbcb448b",
         "drain_background": "51b0ef98fb47d6a827641d5e24b94359c5221fc3d7fa6ce99a01404c8ec4bb7f",
-        "process": "50f6a4c715dc50799795a43341da1fe407a006f9e16c2cc729323c1ed3ea37fc",
+        # 2026-12-20 更新：HS-26 写后自动巩固批窗后台步骤条件注册（默认 off 零步，行为不变）
+        "process": "c25860decb4a2e7975883236c0379bcc1d66af2a21bfe47c3d45830100440b37",
         "_latest_rsi_summary": "b0b61d79d2188baad18313b38efe985d9116b46bfbbf89059341d207a2b88668",
         "_format_slowest_steps": "2bc40ae2405c7a1dbbf1c77ec6b1b46efbb6b58da6d96dc5023ed535e47add86",
         # 2026-12-19 更新：语音链路五处断开根修——_step_generate_tts 把 agent 的

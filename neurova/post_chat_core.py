@@ -406,6 +406,22 @@ class PostChatCoreMixin:
         except Exception:  # noqa: BLE001 - 蒸馏装配失败不影响既有管线
             logger.debug("memory_distill 步骤装配跳过", exc_info=True)
 
+        # HS-26 写后自动巩固批窗（默认 off）：开关开且本轮允许落记忆才注册——
+        # 关时零步（行为与旧路逐位一致）；失败不影响既有后处理链。
+        try:
+            from neurova.cognitive_layers.memory_layer.write_after_consolidation import (
+                writeAfterConsolidationEnabled,
+            )
+
+            if save_memory and writeAfterConsolidationEnabled():
+                _background_steps.append((
+                    "write_after_consolidation",
+                    lambda: self._step_write_after_consolidation(metadata, actual_session_id),
+                    None,
+                ))
+        except Exception:  # noqa: BLE001 - 装配失败不影响既有管线
+            logger.debug("write_after_consolidation 步骤装配跳过", exc_info=True)
+
         if self.background_enabled():
             _spawned: Dict[str, Any] = {}
             for _name, _factory, _after_name in _background_steps:

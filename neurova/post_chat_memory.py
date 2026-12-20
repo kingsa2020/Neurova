@@ -539,3 +539,90 @@ class PostChatMemoryMixin:
         )
         if job:
             await drainMemoryJobsAsync(handleMemoryJob, scope=job["scope"], maxJobs=1)
+
+    async def _step_write_after_consolidation(
+        self, metadata: Optional[Dict[str, Any]] = None, session_id: str = "",
+    ) -> Optional[Dict[str, Any]]:
+        """HS-26 写后自动巩固批窗步骤（默认 off；开关关时零步/零行为变化）。"""
+        step_name = "write_after_consolidation"
+        start_time = time.time()
+        from contextlib import nullcontext
+
+        from neurova.cognitive_layers.memory_layer.write_after_consolidation import (
+            noteWriteAfterTurn,
+            writeAfterConsolidationEnabled,
+        )
+
+        if not writeAfterConsolidationEnabled():
+            self._step_results.append(
+                StepResult(
+                    step_name=step_name,
+                    status=StepStatus.SKIPPED,
+                    message="write_after_consolidation disabled",
+                    duration_ms=(time.time() - start_time) * 1000,
+                )
+            )
+            return None
+        memory_manager = self._get_dependency("memory_manager")
+        if memory_manager is None:
+            self._step_results.append(
+                StepResult(
+                    step_name=step_name,
+                    status=StepStatus.SKIPPED,
+                    message="no memory_manager for write_after_consolidation",
+                    duration_ms=(time.time() - start_time) * 1000,
+                )
+            )
+            return None
+        try:
+            neuserId, userId = memory_manager.memoryScope()
+            from neurova.collaboration.memory_scope import scope_tag_for_turn, turnScopeContext
+
+            chatScope = scope_tag_for_turn(**turnScopeContext(metadata or {}, session_id))
+            scope = (
+                str(getattr(memory_manager, "_agent_id", "") or "default"),
+                str(neuserId or "default"),
+                str(userId or "default"),
+                str(chatScope or "direct"),
+            )
+            requestScope = getattr(memory_manager, "request_scope", None)
+            ctx = (
+                requestScope(neuser_id=scope[1], user_id=scope[2])
+                if callable(requestScope) else nullcontext()
+            )
+            with ctx:
+                result = noteWriteAfterTurn(memory_manager, scope)
+            status = (
+                StepStatus.DEGRADED
+                if result.get("triggered") and result.get("failed")
+                else StepStatus.EXECUTED
+            )
+            self._step_results.append(
+                StepResult(
+                    step_name=step_name,
+                    status=status,
+                    message=(
+                        f"triggered={bool(result.get('triggered'))} "
+                        f"turns={result.get('turns', 0)}"
+                    ),
+                    duration_ms=(time.time() - start_time) * 1000,
+                    data={
+                        "turns": result.get("turns"),
+                        "triggered": bool(result.get("triggered")),
+                        "skipped": result.get("skipped", ""),
+                        "stats": result.get("stats"),
+                    },
+                )
+            )
+            return result
+        except Exception as e:
+            logger.warning("写后自动巩固步骤失败: %s", e)
+            self._step_results.append(
+                StepResult(
+                    step_name=step_name,
+                    status=StepStatus.FAILED,
+                    message=str(e),
+                    duration_ms=(time.time() - start_time) * 1000,
+                )
+            )
+            return None
