@@ -98,8 +98,7 @@ export struct DashboardPage {
     {
       title: '渠道与同步', entries: [
         { label: '渠道集成', route: RouteNames.CHANNEL_INTEGRATION },
-        { label: '会话同步', route: RouteNames.SESSION_SYNC },
-        { label: 'Webhook', route: RouteNames.WEBHOOK }
+        { label: '会话同步', route: RouteNames.SESSION_SYNC }
       ]
     }
   ];

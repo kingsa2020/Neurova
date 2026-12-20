@@ -51,7 +51,6 @@ export struct AgentDetailPage {
     { label: '睡眠', route: RouteNames.SLEEP_STATUS },
     { label: '文件', route: RouteNames.AGENT_FILE },
     { label: '渠道', route: RouteNames.AGENT_CHANNEL },
-    { label: '规则', route: RouteNames.AGENT_RULE },
     { label: '媒体', route: RouteNames.AGENT_MEDIA },
     { label: '调度', route: RouteNames.AGENT_SCHEDULER },
     { label: '上下文', route: RouteNames.CONTEXT_CHANNEL },

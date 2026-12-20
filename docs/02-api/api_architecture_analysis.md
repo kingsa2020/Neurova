@@ -61,8 +61,8 @@
 36. `/v1/projects` - 项目API
 
 ### 工具与技能模块 (7个)
-37. `/v1/rules` - 规则API
-38. `/v1/webhooks` - Webhooks API
+37. `/v1/rules` - 已移除（F-28 退役）
+38. `/v1/webhooks` - 已移除（F-28 退役）
 39. `/v1/enhanced-users` - 增强用户API
 40. `/v1/user-groups` - 用户组API
 41. `/v1/files` - 文件API
@@ -137,7 +137,6 @@
 | `sleep.ts` | `/v1/sleep` | ✅ 完整 |
 | `knowledge_api.ts` | `/v1/knowledge` | ✅ 完整 |
 | `emotion.ts` | `/v1/metacognition` | ✅ 完整 |
-| `webhooks.ts` | `/v1/webhooks` | ✅ 完整 |
 | `enhanced-users.ts` | `/v1/enhanced-users` | ✅ 完整 |
 | `mobile-pairing.ts` | `/v1/mobile` | ✅ 完整 |
 | `synonym.ts` | `/v1/synonyms` | ✅ 完整 |
@@ -163,7 +162,6 @@
 | `groups.ts` | `/v1/groups` | ✅ 新增 |
 | `teams.ts` | `/v1/teams` | ✅ 新增 |
 | `projects.ts` | `/v1/projects` | ✅ 新增 |
-| `rules.ts` | `/v1/rules` | ✅ 新增 |
 | `user-groups.ts` | `/v1/user-groups` | ✅ 新增 |
 | `file-flows.ts` | `/v1/file-flows` | ✅ 新增 |
 | `tools.ts` | `/v1/tools` | ✅ 新增 |
@@ -227,7 +225,6 @@
 |----------|----------|------|
 | `WorkflowPage.vue` | `workflows.ts` | ✅ 完整对接 |
 | `GroupPage.vue` | `groups.ts` | ✅ 已对接 |
-| `AgentRulePage.vue` | `rules.ts` | ⚠️ 混合模式 |
 | `AgentPersonalityPage.vue` | 系统API | ⚠️ 混合模式 |
 
 ### 仍使用硬编码数据的页面

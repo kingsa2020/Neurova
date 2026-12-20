@@ -42,7 +42,6 @@ import { MetacognitionPage } from '../pages/MetacognitionPage';
 import { ReflectionPage } from '../pages/ReflectionPage';
 import { GrowthPage } from '../pages/GrowthPage';
 // M4 P2 能力层
-import { AgentRulePage } from '../pages/AgentRulePage';
 import { AgentFilePage } from '../pages/AgentFilePage';
 import { AgentMediaPage } from '../pages/AgentMediaPage';
 // M4 P2 运行时层
@@ -71,7 +70,6 @@ import { CollaborationHistoryPage } from '../pages/CollaborationHistoryPage';
 import { CollaborationInitiatePage } from '../pages/CollaborationInitiatePage';
 // M13 对等：协作房间页
 import { CollaborationRoomPage } from '../pages/CollaborationRoomPage';
-import { WebhookPage } from '../pages/WebhookPage';
 // M4.6 渠道系统
 import { ChannelIntegrationPage } from '../pages/ChannelIntegrationPage';
 import { SessionSyncPage } from '../pages/SessionSyncPage';
@@ -151,8 +149,6 @@ export function pageMap(name: string) {
     NavDestination() { ReflectionPage() }.hideTitleBar(true)
   } else if (name === RouteNames.GROWTH) {
     NavDestination() { GrowthPage() }.hideTitleBar(true)
-  } else if (name === RouteNames.AGENT_RULE) {
-    NavDestination() { AgentRulePage() }.hideTitleBar(true)
   } else if (name === RouteNames.AGENT_FILE) {
     NavDestination() { AgentFilePage() }.hideTitleBar(true)
   } else if (name === RouteNames.AGENT_MEDIA) {
@@ -199,8 +195,6 @@ export function pageMap(name: string) {
     NavDestination() { CollaborationInitiatePage() }.hideTitleBar(true)
   } else if (name === RouteNames.COLLABORATION_ROOM) {
     NavDestination() { CollaborationRoomPage() }.hideTitleBar(true)
-  } else if (name === RouteNames.WEBHOOK) {
-    NavDestination() { WebhookPage() }.hideTitleBar(true)
   } else if (name === RouteNames.CHANNEL_INTEGRATION) {
     NavDestination() { ChannelIntegrationPage() }.hideTitleBar(true)
   } else if (name === RouteNames.SESSION_SYNC) {

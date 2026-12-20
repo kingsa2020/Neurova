@@ -168,12 +168,6 @@ const routes: RouteRecordRaw[] = [
         props: true,
       },
       {
-        path: 'agent/:agentId/rules',
-        name: 'AgentRules',
-        component: () => import('@/pages/AgentRulePage.vue'),
-        props: true,
-      },
-      {
         path: 'agent/:agentId/emotion',
         redirect: (to) => ({ path: to.path.replace(/\/emotion$/, '/personality'), query: to.query }),
       },
@@ -308,11 +302,6 @@ const routes: RouteRecordRaw[] = [
         path: 'collaboration/tasks',
         name: 'CollaborationTasks',
         component: () => import('@/pages/TaskPage.vue'),
-      },
-      {
-        path: 'collaboration/webhooks',
-        name: 'CollaborationWebhooks',
-        component: () => import('@/pages/WebhookPage.vue'),
       },
       {
         path: 'collaboration/session-sync',
@@ -457,10 +446,6 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'session-sync',
         redirect: '/collaboration/session-sync',
-      },
-      {
-        path: 'webhooks',
-        redirect: '/collaboration/webhooks',
       },
 
       // ----- System -----

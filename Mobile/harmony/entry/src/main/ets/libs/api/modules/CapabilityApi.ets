@@ -2,13 +2,11 @@
  * CapabilityApi - 能力层 API 模块（端点经后端源码核对 2026-11-16）
  *
  * 后端事实源（挂载见 endpoints/__init__.py）：
- *   rules_api.py @ /v1/rules：GET ""（裸数组 RuleInfo，project_id 过滤）、
- *     POST ""、GET|PUT|DELETE /{rule_id}（无分页信封）
  *   files_api.py @ /v1/files：GET ""（裸数组 FileInfo，按当前用户）、
  *     GET|PUT|DELETE /{file_id}、POST /upload（multipart，移动端通道待接入）
  *   media.py @ /v1/media：GET /list（信封 {code,data:{media,total,offset,limit}}）、
  *     GET|DELETE /{media_id}（写入走 /save multipart，移动端通道待接入）
- * 旧 /capability/* 路径后端不存在，全部退役。
+ * 旧 /capability/* 路径后端不存在，全部退役；rules_api 已按 F-28 退役。
  */
 import { HttpClient } from '../HttpClient';
 import { asEnvelope, asEnvelopeList } from '../envelope';
@@ -16,27 +14,9 @@ import {
   ApiResponse,
   PageParams,
   PageResult,
-  Rule,
   AgentFile,
   MediaAsset,
 } from '../../types';
-
-/** 规则（rules_api.py RuleInfo 投影） */
-interface RuleInfoDto {
-  id: string;
-  name: string;
-  description: string;
-  rule_type: string;
-  condition: string;
-  action: string;
-  priority: string;
-  active: boolean;
-  project_id: string | null;
-  execution_count: number;
-  last_executed: number | null;
-  created_at: number;
-  updated_at: number;
-}
 
 /** 文件（files_api.py FileInfo 投影） */
 interface FileInfoDto {
@@ -97,131 +77,12 @@ export class CapabilityApi {
     this.client = client;
   }
 
-  // ==================== Rule 规则（/v1/rules） ====================
-
-  /** RuleInfo → Rule（单源映射；type/priority/status 归一化到前端词汇） */
-  private static toRule(dto: RuleInfoDto): Rule {
-    let type: 'permission' | 'restriction' | 'behavior' | 'workflow' = 'behavior';
-    if (dto.rule_type === 'permission' || dto.rule_type === 'restriction' || dto.rule_type === 'workflow') {
-      type = dto.rule_type;
-    }
-    let priority = 2;
-    if (dto.priority === 'high') priority = 1;
-    if (dto.priority === 'low') priority = 3;
-    const rule: Rule = {
-      id: dto.id,
-      agentId: dto.project_id !== null ? dto.project_id : '',
-      name: dto.name,
-      type: type,
-      status: dto.active ? 'active' : 'inactive',
-      priority: priority,
-      condition: dto.condition,
-      action: dto.action,
-      description: dto.description,
-      createdAt: tsToIso(dto.created_at),
-      updatedAt: tsToIso(dto.updated_at),
-    };
-    return rule;
-  }
-
-  /** 后端 priority 词汇 → 前端数值 */
-  private static priorityToBackend(priority: number | undefined): string {
-    if (priority !== undefined && priority <= 1) return 'high';
-    if (priority !== undefined && priority >= 3) return 'low';
-    return 'medium';
-  }
-
   /** 单条响应解包：data 缺失即抛错（不返回半空信封） */
   private static unwrapOne<T>(res: ApiResponse<T>, what: string): ApiResponse<T> {
     if (res.code !== 0 || !res.data) {
       throw new Error(res.message && res.message.length > 0 ? res.message : `${what}失败`);
     }
     return res;
-  }
-
-  /** 规则单条契约探针（rules_api.py RuleInfo 裸对象归一用） */
-  private static readonly RULE_PROBES: string[] = ['id', 'name', 'rule_type'];
-
-  /** 列出规则（project_id 后端过滤；后端裸数组，边界归一后本地分页） */
-  async listRules(
-    agentId: string,
-    params?: PageParams,
-  ): Promise<ApiResponse<PageResult<Rule>>> {
-    const query: Record<string, Object> = {};
-    if (agentId.length > 0) {
-      query['project_id'] = agentId;
-    }
-    const res = asEnvelopeList<RuleInfoDto>(await this.client.get<RuleInfoDto[]>('/rules', query));
-    const arr = res.data as Object as RuleInfoDto[];
-    const rules: Rule[] = [];
-    for (const dto of arr) {
-      rules.push(CapabilityApi.toRule(dto));
-    }
-    const mapped: ApiResponse<PageResult<Rule>> = {
-      code: res.code,
-      message: res.message,
-      data: pageOf(rules, params),
-    };
-    return mapped;
-  }
-
-  /** 获取单条规则 */
-  async getRule(ruleId: string): Promise<ApiResponse<Rule>> {
-    const res = asEnvelope<RuleInfoDto>(await this.client.get<RuleInfoDto>(`/rules/${ruleId}`), CapabilityApi.RULE_PROBES);
-    const ok = CapabilityApi.unwrapOne(res, '规则获取');
-    const mapped: ApiResponse<Rule> = {
-      code: ok.code,
-      message: ok.message,
-      data: CapabilityApi.toRule(ok.data as Object as RuleInfoDto),
-    };
-    return mapped;
-  }
-
-  /** 创建规则（RuleCreate 契约：name 必填；project_id 承载 agent 维度） */
-  async createRule(data: Partial<Rule>): Promise<ApiResponse<Rule>> {
-    const body: Record<string, Object> = {
-      'name': data.name !== undefined ? data.name : '未命名规则',
-      'description': data.description !== undefined ? data.description : '',
-      'rule_type': data.type !== undefined ? data.type : 'custom',
-      'condition': data.condition !== undefined ? data.condition : '',
-      'action': data.action !== undefined ? data.action : '',
-      'priority': CapabilityApi.priorityToBackend(data.priority),
-    };
-    if (data.agentId !== undefined && data.agentId.length > 0) {
-      body['project_id'] = data.agentId;
-    }
-    const res = asEnvelope<RuleInfoDto>(await this.client.post<RuleInfoDto>('/rules', body), CapabilityApi.RULE_PROBES);
-    const ok = CapabilityApi.unwrapOne(res, '规则创建');
-    const mapped: ApiResponse<Rule> = {
-      code: ok.code,
-      message: ok.message,
-      data: CapabilityApi.toRule(ok.data as Object as RuleInfoDto),
-    };
-    return mapped;
-  }
-
-  /** 更新规则（RuleUpdate 为可选字段全量提交） */
-  async updateRule(ruleId: string, data: Partial<Rule>): Promise<ApiResponse<Rule>> {
-    const body: Record<string, Object> = {};
-    if (data.name !== undefined) body['name'] = data.name;
-    if (data.description !== undefined) body['description'] = data.description;
-    if (data.type !== undefined) body['rule_type'] = data.type;
-    if (data.condition !== undefined) body['condition'] = data.condition;
-    if (data.action !== undefined) body['action'] = data.action;
-    if (data.priority !== undefined) body['priority'] = CapabilityApi.priorityToBackend(data.priority);
-    const res = asEnvelope<RuleInfoDto>(await this.client.put<RuleInfoDto>(`/rules/${ruleId}`, body), CapabilityApi.RULE_PROBES);
-    const ok = CapabilityApi.unwrapOne(res, '规则更新');
-    const mapped: ApiResponse<Rule> = {
-      code: ok.code,
-      message: ok.message,
-      data: CapabilityApi.toRule(ok.data as Object as RuleInfoDto),
-    };
-    return mapped;
-  }
-
-  /** 删除规则 */
-  async removeRule(ruleId: string): Promise<ApiResponse<Object>> {
-    return this.client.delete<Object>(`/rules/${ruleId}`);
   }
 
   // ==================== AgentFile 智能体文件（/v1/files） ====================

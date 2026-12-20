@@ -4,12 +4,12 @@
 > **生成命令**：`python scripts/generate_api_inventory.py --write`
 > **快照日期**：2026-12-20
 > **事实源**：前端模块 `NeurUI/src/api/modules/`；后端端点 `neurova/api/endpoints/`与真实 `create_app().openapi()`。
-> **真实 API 读数**：端点模块 103 个；OpenAPI 路径 1204 条；HTTP 操作 1406 个（DELETE 85 / GET 645 / PATCH 2 / POST 572 / PUT 102）。
+> **真实 API 读数**：端点模块 101 个；OpenAPI 路径 1205 条；HTTP 操作 1404 个（DELETE 84 / GET 646 / PATCH 2 / POST 571 / PUT 101）。
 > 本表**由脚本产出，不要手改**；接口报文与字段以 [API_REFERENCE.md](../02-api/API_REFERENCE.md) 为准。
 
 过期判据不是日历而是**双向差集**：代码树增删一个模块，本表与代码树的差集即非空，守卫 `tests/unit/test_api_inventory_freshness_guard.py` 立刻报红并给出差集两侧的名单。
 
-## 一、前端 API 模块（74 个）
+## 一、前端 API 模块（72 个）
 
 | 模块文件 | 消费的后端前缀 | barrel 导出 | 仓内引用处 |
 |------|------|------|------|
@@ -67,7 +67,6 @@
 | `NeurUI/src/api/modules/providers.ts` | `/providers` | 是 | 14 |
 | `NeurUI/src/api/modules/quality.ts` | `/quality` | **否** | 5 |
 | `NeurUI/src/api/modules/rsiGovernance.ts` | `/governance` | **否** | 2 |
-| `NeurUI/src/api/modules/rules.ts` | `/rules` | 是 | 1 |
 | `NeurUI/src/api/modules/runtime.ts` | `/runtime` | 是 | 1 |
 | `NeurUI/src/api/modules/sandbox.ts` | `/sandbox` | 是 | 0 |
 | `NeurUI/src/api/modules/scheduler.ts` | `/scheduler` | 是 | 3 |
@@ -86,11 +85,10 @@
 | `NeurUI/src/api/modules/tool-layers.ts` | `/tool-layers` | 是 | 2 |
 | `NeurUI/src/api/modules/tools.ts` | `/tools` | **否** | 1 |
 | `NeurUI/src/api/modules/trace.ts` | `/trace` | 是 | 4 |
-| `NeurUI/src/api/modules/webhooks.ts` | `/webhooks` | 是 | 1 |
 
 > `NeurUI/src/api/index.ts` 是 axios 实例与鉴权拦截器，`NeurUI/src/api/auth.ts` / `NeurUI/src/api/neuron.ts` 是模块目录之外的单文件客户端，三者不属本表模块口径。
 
-## 二、后端挂载前缀（105 条）
+## 二、后端挂载前缀（103 条）
 
 | 端点模块 | 挂载前缀 |
 |------|------|
@@ -173,7 +171,6 @@
 | `neurova/api/endpoints/projects_api.py` | `/api/v1/projects` |
 | `neurova/api/endpoints/provider.py` | `/api/v1/providers` |
 | `neurova/api/endpoints/quality.py` | `/api/v1/quality` |
-| `neurova/api/endpoints/rules_api.py` | `/api/v1/rules` |
 | `neurova/api/endpoints/runtime.py` | `/api/v1/runtime` |
 | `neurova/api/endpoints/sandbox.py` | `/api/v1/sandbox` |
 | `neurova/api/endpoints/scheduler.py` | `/api/v1/scheduler` |
@@ -195,7 +192,6 @@
 | `neurova/api/endpoints/tool_park.py` | `/api/v1/tools` |
 | `neurova/api/endpoints/tool_schema.py` | `/api/v1/tools` |
 | `neurova/api/endpoints/trace.py` | `/api/v1/trace` |
-| `neurova/api/endpoints/webhooks.py` | `/api/v1/webhooks` |
 | `neurova/api/endpoints/workspace_files.py` | `/api/v1/workspace` |
 | `builtins.py` | `/v1/mcp` |
 | `builtins.py` | `/v1/mcp/agent-tools` |
@@ -245,7 +241,7 @@
 | `/swarm-queue` |
 | `/workspace` |
 
-## 六、OpenAPI 端点清单（1204 条路径）
+## 六、OpenAPI 端点清单（1205 条路径）
 
 | 路径 | HTTP 方法 |
 |------|------------|
@@ -1000,12 +996,14 @@
 | `/api/v1/memory-share-groups/{group_id}` | DELETE, GET, PUT |
 | `/api/v1/memory-share-groups/{group_id}/agents` | GET, POST |
 | `/api/v1/memory-share-groups/{group_id}/agents/{agent_id}` | DELETE |
+| `/api/v1/memory/admission/dry-run` | POST |
 | `/api/v1/memory/classify` | POST |
 | `/api/v1/memory/classify-and-remember` | POST |
 | `/api/v1/memory/compress` | POST |
 | `/api/v1/memory/consolidation-policy` | DELETE, GET, PUT |
 | `/api/v1/memory/crystallized` | GET |
 | `/api/v1/memory/decay` | POST |
+| `/api/v1/memory/directives` | GET, PUT |
 | `/api/v1/memory/eki/batch-update` | POST |
 | `/api/v1/memory/eki/config` | PUT |
 | `/api/v1/memory/eki/decay/{memory_id}` | GET |
@@ -1021,6 +1019,8 @@
 | `/api/v1/memory/emotion/types` | GET |
 | `/api/v1/memory/emotion/{emotion_type}` | GET |
 | `/api/v1/memory/hot` | GET |
+| `/api/v1/memory/llm-ledger` | GET |
+| `/api/v1/memory/llm-ledger/entries` | GET |
 | `/api/v1/memory/management/{memory_id}` | DELETE, GET, PUT |
 | `/api/v1/memory/management/{memory_id}/lineage` | GET |
 | `/api/v1/memory/markdown` | GET, POST |
@@ -1037,15 +1037,19 @@
 | `/api/v1/memory/meta/skills` | GET |
 | `/api/v1/memory/meta/skills/match` | POST |
 | `/api/v1/memory/meta/skills/stats` | GET |
+| `/api/v1/memory/operations` | GET |
 | `/api/v1/memory/pending` | GET |
 | `/api/v1/memory/pending/decisions` | GET |
 | `/api/v1/memory/pending/{pending_id}/confirm` | POST |
 | `/api/v1/memory/pending/{pending_id}/reject` | POST |
 | `/api/v1/memory/recall-traces` | GET |
 | `/api/v1/memory/recall-traces/{trace_id}` | GET |
+| `/api/v1/memory/reflect` | POST |
+| `/api/v1/memory/refresh/dry-run` | POST |
 | `/api/v1/memory/relations/{memory_id}/traverse` | GET |
 | `/api/v1/memory/reload` | POST |
 | `/api/v1/memory/self-model` | GET, PUT |
+| `/api/v1/memory/sensitive-policy` | DELETE, GET, PUT |
 | `/api/v1/memory/stats` | GET |
 | `/api/v1/memory/tkg/facts` | POST |
 | `/api/v1/memory/tkg/history/{entity}/{relation}` | GET |
@@ -1251,11 +1255,8 @@
 | `/api/v1/quality/outcomes` | POST |
 | `/api/v1/quality/sessions/{session_id}/takeover` | GET |
 | `/api/v1/quality/turn-outcomes` | POST |
-| `/api/v1/rules` | GET, POST |
-| `/api/v1/rules/{rule_id}` | DELETE, GET, PUT |
-| `/api/v1/rules/{rule_id}/logs` | GET |
-| `/api/v1/rules/{rule_id}/test` | POST |
-| `/api/v1/rules/{rule_id}/toggle` | PUT |
+| `/api/v1/runtime/evolution-queue/dlq` | GET |
+| `/api/v1/runtime/evolution-queue/stats` | GET |
 | `/api/v1/runtime/gc` | POST |
 | `/api/v1/runtime/performance` | GET |
 | `/api/v1/runtime/resources` | GET |
@@ -1441,10 +1442,6 @@
 | `/api/v1/trace/{trace_id}` | GET |
 | `/api/v1/trace/{trace_id}/events` | GET |
 | `/api/v1/trace/{trace_id}/export` | GET |
-| `/api/v1/webhooks` | GET, POST |
-| `/api/v1/webhooks/{webhook_id}` | DELETE, GET, PUT |
-| `/api/v1/webhooks/{webhook_id}/deliveries` | GET |
-| `/api/v1/webhooks/{webhook_id}/test` | POST |
 | `/api/v1/workspace/{agent_id}/files` | GET |
 | `/api/v1/workspace/{agent_id}/files/copy` | POST |
 | `/api/v1/workspace/{agent_id}/files/mkdir` | POST |

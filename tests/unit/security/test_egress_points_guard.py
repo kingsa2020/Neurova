@@ -20,8 +20,6 @@
   常在私网/127.0.0.1）与 Bing/wttr.in（固定公网端点，用户内容仅进 query 参数）。
 - neurova/api/endpoints/knowledge_ingestion.py：/import-url 入口先校验，
   _fetch_url 再经 safe_fetch 逐跳固定 DNS。
-- neurova/api/endpoints/webhooks.py：create/update/test 共用 URL 闸，test 投递
-  经 safe_fetch 固定 DNS。
 - neurova/knowledge/adapters.py：远程 URL 判定已收口 url_guard，IMA 默认
   JSON-RPC 传输把解析计划交给 http_fetch.request_once。
 - neurova/knowledge/ingest_bridge.py、neurova/web_reach/**、

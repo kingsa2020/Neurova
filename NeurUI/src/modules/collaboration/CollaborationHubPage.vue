@@ -72,7 +72,7 @@
  *
  * 不承载业务逻辑，仅作为协作域所有子模块的导航中心：
  * - 概览统计（会话/项目/任务/工作流数量，来自 store.stats 真实数据）
- * - 功能模块导航网格（11 个子模块入口）
+ * - 功能模块导航网格（10 个子模块入口）
  * - 最近活动会话预览（来自 store.history 共享状态）
  */
 import { computed, onMounted, type Component } from 'vue'
@@ -80,7 +80,7 @@ import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
   TeamOutlined, NodeIndexOutlined, HistoryOutlined, ProjectOutlined,
-  ClockCircleOutlined, BranchesOutlined, ApiOutlined, RocketOutlined,
+  ClockCircleOutlined, ApiOutlined, RocketOutlined,
   BgColorsOutlined, ApartmentOutlined, FileTextOutlined,
 } from '@ant-design/icons-vue'
 import GlassCard from '@/components/GlassCard.vue'
@@ -110,7 +110,7 @@ const statCards = computed(() => {
   ]
 })
 
-// 11 个功能模块导航
+// 10 个功能模块导航
 const modules: { route: string; labelKey: string; descKey: string; icon: Component }[] = [
   { route: '/collaboration/sessions', labelKey: 'collab.sessions', descKey: 'collab.sessionsDesc', icon: TeamOutlined },
   { route: '/collaboration/templates', labelKey: 'collab.templates', descKey: 'collab.templatesDesc', icon: NodeIndexOutlined },
@@ -120,7 +120,6 @@ const modules: { route: string; labelKey: string; descKey: string; icon: Compone
   { route: '/collaboration/projects', labelKey: 'collab.projects', descKey: 'collab.projectsDesc', icon: ProjectOutlined },
   { route: '/collaboration/teams', labelKey: 'collab.teams', descKey: 'collab.teamsDesc', icon: ApartmentOutlined },
   { route: '/collaboration/tasks', labelKey: 'collab.tasks', descKey: 'collab.tasksDesc', icon: ClockCircleOutlined },
-  { route: '/collaboration/webhooks', labelKey: 'collab.webhooks', descKey: 'collab.webhooksDesc', icon: BranchesOutlined },
   { route: '/collaboration/session-sync', labelKey: 'collab.sessionsync', descKey: 'collab.sessionsyncDesc', icon: ApiOutlined },
   { route: '/collaboration/neuron', labelKey: 'collab.neuron', descKey: 'collab.neuronDesc', icon: FileTextOutlined },
 ]

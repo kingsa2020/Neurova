@@ -1771,7 +1771,6 @@ Agent 星星可以连接到你使用的各种平台：
 | 市场系统 | `/api/v1/marketplace` | 技能市场管理 |
 | 睡眠系统 | `/api/v1/sleep` | 记忆整理和梦境 |
 | 调度器 | `/api/v1/scheduler` | 任务调度管理 |
-| Webhook | `/api/v1/webhooks` | Webhook 管理 |
 | 渠道管理 | `/api/v1/channels` | 多渠道接入管理 |
 | 移动设备 | `/api/v1/mobile` | QR 码配对和 WebSocket |
 | 通知系统 | `/api/v1/notifications` | 消息通知管理 |

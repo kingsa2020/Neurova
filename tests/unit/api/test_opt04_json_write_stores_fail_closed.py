@@ -9,10 +9,8 @@ import pytest
 MODULES = [
     "neurova.api.endpoints.channel_sharing",
     "neurova.api.endpoints.logs_api",
-    "neurova.api.endpoints.rules_api",
     "neurova.api.endpoints.tasks_api",
     "neurova.api.endpoints.teams_api",
-    "neurova.api.endpoints.webhooks",
 ]
 
 

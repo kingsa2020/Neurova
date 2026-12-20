@@ -7,10 +7,9 @@ import eventBusTest from './EventBus.test';
 import styleManagerTest from './StyleManager.test';
 // R2 移交·产品拍板：AgentsApi 映射契约（createdAt 来自 created_at，group_id 不再冒充时间戳）
 import agentsApiTest from './AgentsApi.test';
-// S4 新增套件：信封归一 / 路由守卫 / WebhookApi / AuthStore 持久化
+// S4 新增套件：信封归一 / 路由守卫 / AuthStore 持久化
 import envelopeTest from './Envelope.test';
 import apiRouteGuardTest from './ApiRouteGuard.test';
-import webhookApiTest from './WebhookApi.test';
 import authStoreTest from './AuthStore.test';
 // H-18：补齐未注册的 HttpClient / StateManager / WsReliabilityState 套件
 import httpClientTest from './HttpClient.test';
@@ -50,7 +49,6 @@ import metacognitionPageTest from './MetacognitionPage.test';
 import reflectionPageTest from './ReflectionPage.test';
 import growthPageTest from './GrowthPage.test';
 // M4 P2 能力 + 个性页面测试套件
-import agentRulePageTest from './AgentRulePage.test';
 import agentFilePageTest from './AgentFilePage.test';
 import agentMediaPageTest from './AgentMediaPage.test';
 // M4 P2 运行时层页面测试套件
@@ -86,7 +84,6 @@ import neuronPageTest from './NeuronPage.test';
 import collaborationTemplatePageTest from './CollaborationTemplatePage.test';
 import collaborationHistoryPageTest from './CollaborationHistoryPage.test';
 import collaborationInitiatePageTest from './CollaborationInitiatePage.test';
-import webhookPageTest from './WebhookPage.test';
 import marketplacePageTest from './MarketplacePage.test';
 // M5 P3 系统监控扩展页面测试套件
 import auditPageTest from './AuditPage.test';
@@ -141,7 +138,6 @@ export default function testsuite() {
   reflectionPageTest();
   growthPageTest();
   // M4 P2 能力 + 个性页面测试套件
-  agentRulePageTest();
   agentFilePageTest();
   agentMediaPageTest();
   // M4 P2 运行时层页面测试套件
@@ -177,7 +173,6 @@ export default function testsuite() {
   collaborationTemplatePageTest();
   collaborationHistoryPageTest();
   collaborationInitiatePageTest();
-  webhookPageTest();
   marketplacePageTest();
   // M5 P3 系统监控扩展页面测试套件
   auditPageTest();
@@ -188,10 +183,9 @@ export default function testsuite() {
   // M5.2 性能优化测试套件
   chunkBatcherTest();
   simpleDataSourceTest();
-  // S4 新增套件：信封归一 / 路由守卫 / WebhookApi / AuthStore 持久化
+  // S4 新增套件：信封归一 / 路由守卫 / AuthStore 持久化
   envelopeTest();
   apiRouteGuardTest();
-  webhookApiTest();
   authStoreTest();
   // H-18：此前遗漏注册的三套测试
   httpClientTest();

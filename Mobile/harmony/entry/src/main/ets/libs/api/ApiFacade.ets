@@ -36,7 +36,6 @@ import { SessionSyncApi } from './modules/SessionSyncApi';
 import { AdminApi } from './modules/AdminApi';
 import { EvolutionApi } from './modules/EvolutionApi';
 import { HomeApi } from './modules/HomeApi';
-import { WebhookApi } from './modules/WebhookApi';
 import { SkillsApi } from './modules/SkillsApi';
 import { AuditApi } from './modules/AuditApi';
 import { BenchmarkApi } from './modules/BenchmarkApi';
@@ -80,8 +79,6 @@ export class ApiFacade {
   public sessionSync: SessionSyncApi;
   // 业务模块（M5a 新增 1 个 - AIGC 生成域，对齐 Web generation.ts 契约）
   public aigc: AigcApi;
-  // 业务模块（P1-34 新增 - Webhook 管理域，对齐 /v1/webhooks 契约）
-  public webhook: WebhookApi;
   // 业务模块（R6 新增 - 技能/审计/基准/市场/沙盒五域，P1-33 移交接线）
   public skills: SkillsApi;
   public audit: AuditApi;
@@ -128,8 +125,6 @@ export class ApiFacade {
     this.sessionSync = new SessionSyncApi(this.client);
     // M5a 新增模块（AIGC 生成域）
     this.aigc = new AigcApi(this.client);
-    // P1-34 新增模块（Webhook 管理域）
-    this.webhook = new WebhookApi(this.client);
     // R6 新增模块（技能/审计/基准/市场/沙盒五域）
     this.skills = new SkillsApi(this.client);
     this.audit = new AuditApi(this.client);

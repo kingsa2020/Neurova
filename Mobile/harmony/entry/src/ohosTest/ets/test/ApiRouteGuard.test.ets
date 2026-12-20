@@ -18,7 +18,6 @@ import { MonitorApi } from '../../../main/ets/libs/api/modules/MonitorApi';
 import { CapabilityApi } from '../../../main/ets/libs/api/modules/CapabilityApi';
 import { RuntimeApi } from '../../../main/ets/libs/api/modules/RuntimeApi';
 import { CollaborationApi } from '../../../main/ets/libs/api/modules/CollaborationApi';
-import { WebhookApi } from '../../../main/ets/libs/api/modules/WebhookApi';
 
 /** 录制的请求 */
 interface RecordedRequest {
@@ -77,7 +76,6 @@ export default function apiRouteGuardTest() {
       const capability = new CapabilityApi(client);
       const runtime = new RuntimeApi(client);
       const collaboration = new CollaborationApi(client);
-      const webhook = new WebhookApi(client);
 
       await probe(() => push.upsert('harmony', 'token-x', 'device-1'));
       await probe(() => push.remove('device-1'));
@@ -105,7 +103,6 @@ export default function apiRouteGuardTest() {
       await probe(() => monitor.listNeurons());
       await probe(() => monitor.getNeuronStats());
       await probe(() => monitor.getNeuronHealth());
-      await probe(() => capability.listRules(''));
       await probe(() => capability.listFiles(''));
       await probe(() => capability.listMedia(''));
       await probe(() => runtime.listScheduleTasks('a1'));
@@ -120,7 +117,6 @@ export default function apiRouteGuardTest() {
       await probe(() => collaboration.listProjects());
       await probe(() => collaboration.listTeams());
       await probe(() => collaboration.listWorkflows());
-      await probe(() => webhook.list());
 
       // 每条请求都必须可归位：普通端点以 baseUrl（…/api/v1）开头且 base 后不再有 /v1；
       // neuron 端点挂在 /api/neuron（无 /v1），以 源点/api/neuron/ 开头

@@ -72,7 +72,6 @@ const AGENT_MODULES: ModuleItem[] = [
   { key: '/agent/:id/growth', labelKey: 'growth' },
   { key: '/agent/:id/personality', labelKey: 'persona' },
   { key: '/agent/:id/skills', labelKey: 'skills' },
-  { key: '/agent/:id/rules', labelKey: 'rules' },
   { key: '/agent/:id/media', labelKey: 'media' },
   { key: '/agent/:id/scheduler', labelKey: 'scheduler' },
   { key: '/agent/:id/channel', labelKey: 'channels' },

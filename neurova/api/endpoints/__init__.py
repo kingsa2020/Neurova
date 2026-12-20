@@ -193,8 +193,6 @@ ENDPOINT_MODULES = [
     ("neurova.api.endpoints.teams_api", "/v1/teams", "Teams API"),
     ("neurova.api.endpoints.tasks_api", "/v1/tasks", "Tasks API"),
     ("neurova.api.endpoints.projects_api", "/v1/projects", "Projects API"),
-    ("neurova.api.endpoints.rules_api", "/v1/rules", "Rules API"),
-    ("neurova.api.endpoints.webhooks", "/v1/webhooks", "Webhooks API"),
     ("neurova.api.endpoints.enhanced_users_api", "/v1/enhanced-users", "Enhanced Users API"),
     ("neurova.api.endpoints.files_api", "/v1/files", "Files API"),
     ("neurova.api.endpoints.artifacts_api", "/v1/artifacts", "Artifacts API"),

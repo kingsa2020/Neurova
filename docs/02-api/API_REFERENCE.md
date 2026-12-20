@@ -263,11 +263,11 @@
 
 ## 五、工具与技能 (12模块)
 
-### 38. `/api/v1/rules` — `rules_api.py` | 需认证（路由级）
-- `POST/GET` | `GET/PUT/DELETE /{rule_id}` | `PUT /{rule_id}/toggle` 启停 | `POST /{rule_id}/test` 测试 | `GET /{rule_id}/logs` 执行日志
+### 38. `/api/v1/rules` — 已移除
+- 该模块无规则执行消费者，已按 F-28（R7/§2）退役删除（无 `rules_api.py`，`ENDPOINT_MODULES` 无此注册项）。
 
-### 39. `/api/v1/webhooks` — `webhooks.py` | 需认证（路由级）
-- `GET/POST` | `GET/PUT/DELETE /{webhook_id}` | `POST /{webhook_id}/test` 测试 | `GET /{webhook_id}/deliveries` 投递记录
+### 39. `/api/v1/webhooks` — 已移除
+- 该模块无事件分发消费者，已按 F-28（R7/§2）退役删除（无 `webhooks.py`，`ENDPOINT_MODULES` 无此注册项）。
 
 ### 40. `/api/v1/enhanced-users` — `enhanced_users_api.py` | 需管理员（路由级 `require_admin`）
 - `GET` 列表 | `POST` 创建 | `PUT /{user_id}` 更新 | `PUT /{user_id}/password` 改密 | `DELETE /{user_id}` 删除 | `GET /backup` 备份
@@ -457,7 +457,7 @@
 > 守卫 `tests/unit/api/test_authSurfaceFreshness.py` 逐字比对，漂移即红。
 > 口径：只认**路由依赖图**里的身份/角色门；在 handler 体内自验 token 的那一类**未覆盖**，要确认它只能真打请求。404/405 不算门。
 
-**汇总**：路由 1103 条（含方法展开）——需认证 **1080**、公开 **23**。
+**汇总**：路由 1101 条（含方法展开）——需认证 **1078**、公开 **23**。
 
 | 模块前缀 | 路由 | 需认证 | 公开 |
 |----------|------|--------|------|
@@ -508,7 +508,7 @@
 | `logs-api` | 6 | 6 | 0 |
 | `marketplace` | 12 | 12 | 0 |
 | `media` | 15 | 15 | 0 |
-| `memory` | 78 | 78 | 0 |
+| `memory` | 89 | 89 | 0 |
 | `memory-assets` | 10 | 10 | 0 |
 | `memory-enhancement` | 6 | 6 | 0 |
 | `memory-proxy` | 2 | 0 | 2 |
@@ -528,8 +528,7 @@
 | `projects` | 16 | 16 | 0 |
 | `providers` | 18 | 18 | 0 |
 | `quality` | 4 | 4 | 0 |
-| `rules` | 8 | 8 | 0 |
-| `runtime` | 4 | 4 | 0 |
+| `runtime` | 6 | 6 | 0 |
 | `sandbox` | 8 | 8 | 0 |
 | `scheduler` | 9 | 9 | 0 |
 | `semantic-search` | 5 | 5 | 0 |
@@ -549,7 +548,6 @@
 | `tool-layers` | 11 | 11 | 0 |
 | `tools` | 8 | 8 | 0 |
 | `trace` | 5 | 5 | 0 |
-| `webhooks` | 7 | 7 | 0 |
 | `workspace` | 5 | 5 | 0 |
 
 **依赖图里未见身份门的路由（候选集，不等于「无凭证可打」）**：
@@ -596,7 +594,7 @@
 ### 项目统计
 
 <!-- API-FACTS:BEGIN -->
-> **API 读数（生成物）**：端点模块 103 个；OpenAPI 路径 1204 条；HTTP 操作 1406 个（DELETE 85 / GET 645 / PATCH 2 / POST 572 / PUT 102）。
+> **API 读数（生成物）**：端点模块 101 个；OpenAPI 路径 1205 条；HTTP 操作 1404 个（DELETE 84 / GET 646 / PATCH 2 / POST 571 / PUT 101）。
 > 事实源：`neurova.api.app.create_app().openapi()`；生成命令：`python scripts/generate_api_inventory.py --write`。
 <!-- API-FACTS:END -->
 

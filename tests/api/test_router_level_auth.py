@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """P0-5（审计 2026-09-11）：router 级鉴权回归——零鉴权模块封口。
 
-代表抽样：projects_api（写操作面）、webhooks（CRUD 面）、
+代表抽样：projects_api（写操作面）、
 knowledge_integration（get_current_user_or_service 机器兼容面）。
 无凭证一律 401；override 注入身份后放行。
 """
@@ -12,7 +12,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from neurova.api.auth import get_current_user, get_current_user_or_service
-from neurova.api.endpoints import knowledge_integration, projects_api, webhooks
+from neurova.api.endpoints import knowledge_integration, projects_api
 
 _ID = {"user_id": "tuser", "username": "tuser", "role": "user", "neuser_id": "tuser"}
 
@@ -26,7 +26,6 @@ def _client(router) -> TestClient:
 @pytest.mark.parametrize("router,path,method", [
     (projects_api.router, "/t", "get"),
     (projects_api.router, "/t", "post"),
-    (webhooks.router, "/t", "get"),
 ])
 def test_router_requires_auth_without_credentials(router, path, method):
     client = _client(router)

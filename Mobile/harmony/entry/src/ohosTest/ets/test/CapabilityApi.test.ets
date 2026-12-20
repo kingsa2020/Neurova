@@ -1,6 +1,6 @@
 // CapabilityApi 单元测试 - 真实契约版
 // 通过 HttpBackend 接口注入 mock，验证 CapabilityApi 调用契约（method/url/body/返回值）
-// 端点词汇与后端挂载同源：/v1/rules、/v1/files、/v1/media；
+// 端点词汇与后端挂载同源：/v1/files、/v1/media；
 // 文件/媒体上传后端为 multipart——createFile/createMedia 显式失败不发请求。
 import { describe, it, expect, beforeEach } from '@ohos/hypium';
 import { HttpClient, HttpBackend, HttpBackendResponse } from '../../../main/ets/libs/api/HttpClient';
@@ -55,46 +55,6 @@ export default function capabilityApiTest() {
       client = HttpClient.getInstanceWithBackend(backend);
       client.setBaseUrl('https://api.example.com');
       api = new CapabilityApi(client);
-    });
-
-    // ========== Rules：列表/创建/更新/删除 ==========
-
-    it('listRules_calls_get_rules_with_project_filter', 0, () => {
-      backend.response = { code: 0, message: 'ok', data: [] };
-      api.listRules('agent-1', { page: 1, size: 20 });
-      expect(backend.requests[0].method).assertEqual('GET');
-      const url = backend.requests[0].url;
-      expect(url.includes('/rules')).assertTrue();
-      expect(url.includes('project_id=agent-1')).assertTrue();
-    });
-
-    it('createRule_posts_rulecreate_contract', 0, () => {
-      const ruleData: Record<string, Object> = { 'id': 'r1' };
-      backend.response = apiResponse(ruleData);
-      api.createRule({ agentId: 'agent-1', name: '禁用外链', condition: 'url', action: 'block', priority: 1 });
-      expect(backend.requests[0].method).assertEqual('POST');
-      expect(backend.requests[0].url).assertEqual('https://api.example.com/rules');
-      const body = backend.requests[0].body as Record<string, Object>;
-      expect(body['name']).assertEqual('禁用外链');
-      expect(body['priority']).assertEqual('high');
-      expect(body['project_id']).assertEqual('agent-1');
-    });
-
-    it('updateRule_puts_optional_fields', 0, () => {
-      const ruleData: Record<string, Object> = { 'id': 'r1' };
-      backend.response = apiResponse(ruleData);
-      api.updateRule('r1', { name: '新名字' });
-      expect(backend.requests[0].method).assertEqual('PUT');
-      expect(backend.requests[0].url).assertEqual('https://api.example.com/rules/r1');
-      const body = backend.requests[0].body as Record<string, Object>;
-      expect(body['name']).assertEqual('新名字');
-    });
-
-    it('removeRule_calls_delete', 0, () => {
-      backend.response = apiResponse(emptyRecord());
-      api.removeRule('r1');
-      expect(backend.requests[0].method).assertEqual('DELETE');
-      expect(backend.requests[0].url).assertEqual('https://api.example.com/rules/r1');
     });
 
     // ========== Files：列表/更新/删除；create 显式失败 ==========

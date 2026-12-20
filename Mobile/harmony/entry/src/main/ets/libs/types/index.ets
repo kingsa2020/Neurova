@@ -680,27 +680,6 @@ export interface SystemHealth {
 // 16. 能力（P2）
 // ===========================================================================
 
-/** 规则类型 */
-export type RuleType = 'permission' | 'restriction' | 'behavior' | 'workflow';
-
-/** 规则状态 */
-export type RuleStatus = 'active' | 'inactive' | 'archived';
-
-/** 智能体规则 */
-export interface Rule {
-  id: string;
-  agentId: string;
-  name: string;
-  type: RuleType;
-  status: RuleStatus;
-  priority: number;          // 越小优先级越高
-  condition: string;
-  action: string;
-  description?: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
 /** 智能体文件 */
 export interface AgentFile {
   id: string;
@@ -1131,24 +1110,6 @@ export interface CollaborationInitiate {
   status: 'pending' | 'initiated' | 'failed';
   initiatedAt?: string;
   createdAt: string;
-}
-
-/** Webhook 配置 */
-export type WebhookEvent = 'message.received' | 'agent.created' | 'task.completed' | 'memory.created';
-export type WebhookStatus = 'active' | 'paused' | 'error';
-
-export interface Webhook {
-  id: string;
-  name: string;
-  url: string;
-  events: WebhookEvent[];
-  status: WebhookStatus;
-  secret?: string;             // 签名密钥
-  lastTriggeredAt?: string;
-  successCount: number;
-  failureCount: number;
-  createdAt: string;
-  updatedAt: string;
 }
 
 /** 市场商品 */

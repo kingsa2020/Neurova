@@ -54,19 +54,16 @@
 
         <!-- Agent: 能力（低频折叠） -->
         <GlassNavGroup
-          v-if="canAgent('skills') || canAgent('rules')"
+          v-if="canAgent('skills')"
           :label-key="'nav.agentCapabilities'"
           storage-key="agent-capabilities"
           :collapsed="appStore.sidebarCollapsed"
           :first-item-to="`/agent/${agentStore.currentAgentId}/skills`"
-          :count="2"
+          :count="1"
         >
           <template #icon><ThunderboltOutlined /></template>
           <GlassNavItem :to="`/agent/${agentStore.currentAgentId}/skills`" :label="t('nav.skills')" :collapsed="appStore.sidebarCollapsed" v-if="canAgent('skills')">
             <template #icon><ThunderboltOutlined /></template>
-          </GlassNavItem>
-          <GlassNavItem :to="`/agent/${agentStore.currentAgentId}/rules`" :label="t('nav.rules')" :collapsed="appStore.sidebarCollapsed" v-if="canAgent('rules')">
-            <template #icon><SafetyOutlined /></template>
           </GlassNavItem>
         </GlassNavGroup>
 
@@ -159,9 +156,6 @@
         </GlassNavItem>
         <GlassNavItem to="/collaboration/tasks" :label="t('nav.tasks')" :collapsed="appStore.sidebarCollapsed" v-if="can('/collaboration')">
           <template #icon><ClockCircleOutlined /></template>
-        </GlassNavItem>
-        <GlassNavItem to="/collaboration/webhooks" :label="t('nav.webhooks')" :collapsed="appStore.sidebarCollapsed" v-if="can('/collaboration')">
-          <template #icon><BranchesOutlined /></template>
         </GlassNavItem>
         <GlassNavItem to="/collaboration/session-sync" :label="t('nav.sessionsync')" :collapsed="appStore.sidebarCollapsed" v-if="can('/collaboration')">
           <template #icon><ApiOutlined /></template>

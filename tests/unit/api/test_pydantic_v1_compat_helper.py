@@ -89,14 +89,12 @@ def test_safe_model_dump_v2_compatible():
     [
         "neurova.api.endpoints.channel_config",
         "neurova.api.endpoints.enhanced_users_api",
-        "neurova.api.endpoints.rules_api",
         "neurova.api.endpoints.shared_config",
         # skill_market 已按 ADR 0013 删除（Issue #68 处置台账），不再是本契约的被检面。
         "neurova.api.endpoints.skill_pool_api",
         "neurova.api.endpoints.skill_version_api",
         "neurova.api.endpoints.tasks_api",
-        # user_group_api 已按 specs/2026-11-07 批 A 退役删除（死端点零消费方），不再是本契约的被检面。
-        "neurova.api.endpoints.webhooks",
+        # rules_api/webhooks 已按 F-28 退役删除（无事件/规则执行消费者），不再是本契约的被检面。
     ],
 )
 def test_endpoint_module_does_not_call_model_dump_directly(endpoint_module):

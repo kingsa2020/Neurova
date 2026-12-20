@@ -53,7 +53,6 @@ export class RouteNames {
   static readonly REFLECTION: string = 'ReflectionPage';
   static readonly GROWTH: string = 'GrowthPage';
   // M4 P2 能力层
-  static readonly AGENT_RULE: string = 'AgentRulePage';
   static readonly AGENT_FILE: string = 'AgentFilePage';
   static readonly AGENT_MEDIA: string = 'AgentMediaPage';
   // M4 P2 运行时层
@@ -91,7 +90,6 @@ export class RouteNames {
   static readonly COLLABORATION_INITIATE: string = 'CollaborationInitiatePage';
   // M13 对等：协作房间页（蜂群卡片 + 裁决/升级处置）
   static readonly COLLABORATION_ROOM: string = 'CollaborationRoomPage';
-  static readonly WEBHOOK: string = 'WebhookPage';
   static readonly MARKETPLACE: string = 'MarketplacePage';
   // M5 P3 系统监控扩展
   static readonly AUDIT: string = 'AuditPage';
@@ -132,7 +130,6 @@ const PROTECTED_ROUTES: string[] = [
   RouteNames.REFLECTION,
   RouteNames.GROWTH,
   // M4 P2 能力层（全部受保护）
-  RouteNames.AGENT_RULE,
   RouteNames.AGENT_FILE,
   RouteNames.AGENT_MEDIA,
   // M4 P2 运行时层（全部受保护）
@@ -169,7 +166,6 @@ const PROTECTED_ROUTES: string[] = [
   RouteNames.COLLABORATION_HISTORY,
   RouteNames.COLLABORATION_INITIATE,
   RouteNames.COLLABORATION_ROOM,
-  RouteNames.WEBHOOK,
   RouteNames.MARKETPLACE,
   // M5 P3 系统监控扩展（全部受保护）
   RouteNames.AUDIT,

@@ -7,7 +7,6 @@ from pathlib import Path
 
 
 _ENV_KEYS = (
-    "NEUROVA_RULES_PATH",
     "NEUROVA_WORKLOGS_PATH",
     "NEUROVA_TASKS_PATH",
     "NEUROVA_TEAMS_PATH",
@@ -37,10 +36,8 @@ def testResidualSitesFollowDataRootAfterImport(tmp_path, monkeypatch):
         "logs": importlib.import_module("neurova.api.endpoints.logs_api"),
         "media": importlib.import_module("neurova.api.endpoints.media"),
         "shareGroups": importlib.import_module("neurova.api.endpoints.memory_share_groups"),
-        "rules": importlib.import_module("neurova.api.endpoints.rules_api"),
         "tasks": importlib.import_module("neurova.api.endpoints.tasks_api"),
         "teams": importlib.import_module("neurova.api.endpoints.teams_api"),
-        "webhooks": importlib.import_module("neurova.api.endpoints.webhooks"),
         "knowledgeStorage": importlib.import_module("neurova.knowledge.storage"),
         "prober": importlib.import_module("neurova.llm.providers.multimodal_prober"),
         "secretStore": importlib.import_module("neurova.llm.providers.secret_store_clean"),
@@ -63,10 +60,8 @@ def testResidualSitesFollowDataRootAfterImport(tmp_path, monkeypatch):
     assert underSecond(modules["media"]._indexFile())
     assert underSecond(modules["media"]._configFile())
     assert underSecond(modules["shareGroups"]._storePath())
-    assert underSecond(modules["rules"]._storeFile())
     assert underSecond(modules["tasks"]._storeFile())
     assert underSecond(modules["teams"]._storeFile())
-    assert underSecond(modules["webhooks"]._storeFile())
     assert underSecond(modules["knowledgeStorage"]._defaultDir())
     assert underSecond(modules["prober"]._defaultDir())
     assert underSecond(modules["secretStore"]._defaultSecretsPath())

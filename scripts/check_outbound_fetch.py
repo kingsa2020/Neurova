@@ -50,7 +50,6 @@ ALLOW_REGISTRY: dict[str, str] = {
     "neurova/security/safe_fetch.py": "safe_fetch 使能层自身（判定委托 url_guard 单源）",
     "neurova/http_fetch.py": "引擎层：curl_cffi 优先、urllib 兜底（禁自动跟随），经 safe_fetch/validator 契约暴露",
     # ── 已接 url_guard 单源、带等效逐跳/白名单防护的点位 ──
-    "neurova/api/endpoints/webhooks.py": "webhook 投递前已过 url_guard 单源复检（U2 卡明确不在本卡范围）",
     "neurova/collaboration/neurflow/builtin.py": "流程节点出站唯一通道 _safe_request 已带等效 SSRF 防护（_validate_outbound_url + 禁跟随 opener）；收口单源属另一张卡",
     "neurova/knowledge/adapters.py": "各远程知识库适配器调用前过 _validate_remote_url（等效 SSRF 校验；收口单源属另一张卡）",
     "neurova/plugins/plugin_sources.py": "仅允许已注册插件源 host 白名单，且重定向后复查最终 host（强于单源判定的等效防护）",
