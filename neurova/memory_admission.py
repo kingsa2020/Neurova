@@ -688,7 +688,9 @@ def installMemoryAdmission(memoryManager: Any) -> Any:
 
     def gatedRemember(*args, **kwargs):
         from neurova.collaboration.memory_scope import scope_from_metadata
+        import time as _time
 
+        _opStart = _time.perf_counter()
         neuser_id, user_id = "default", "default"
         if hasattr(memoryManager, "memoryScope"):
             neuser_id, user_id = memoryManager.memoryScope()
@@ -697,10 +699,31 @@ def installMemoryAdmission(memoryManager: Any) -> Any:
             str(neuser_id or "default"), str(user_id or "default"),
             scope_from_metadata(_extractRememberMetadata(args, kwargs)),
         )
-        content = enforceMemoryAdmission(
-            _extractRememberContent(args, kwargs),
-            origin="memory_manager.remember", scope=scope,
-        )
+        try:
+            content = enforceMemoryAdmission(
+                _extractRememberContent(args, kwargs),
+                origin="memory_manager.remember", scope=scope,
+            )
+        except Exception as exc:
+            try:
+                from neurova.cognitive_layers.memory_layer.memory_operation_log import (
+                    OPERATION_WRITE,
+                    OUTCOME_FAILED,
+                    OUTCOME_SKIPPED,
+                    recordMemoryOperation,
+                )
+
+                if getattr(memoryManager, "_hit_writeback", True):
+                    recordMemoryOperation(
+                        OPERATION_WRITE,
+                        OUTCOME_SKIPPED if isinstance(exc, MemoryAdmissionPending) else OUTCOME_FAILED,
+                        reason=type(exc).__name__,
+                        durationMs=(_time.perf_counter() - _opStart) * 1000.0,
+                        scope=scope,
+                    )
+            except Exception as logExc:  # noqa: BLE001 - 操作记录失败不掩盖原异常
+                logger.warning("记忆写入操作记录失败（保留原异常）: %s", logExc)
+            raise
         if "content" in kwargs:
             kwargs["content"] = content
         else:

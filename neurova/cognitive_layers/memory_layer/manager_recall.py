@@ -71,6 +71,9 @@ class MemoryRecallMixin:
         memory_type: 按记忆类型过滤（semantic/episodic/procedural/pattern/
         emotional/working，管理页类型页签契约，2026-09-08）；非法值静默不匹配。
         """
+        import time as _time
+
+        _opStart = _time.perf_counter()
         with self._lock:
             # M-06: 基集构造必须在锁内完成——_scoped_memories/_agent_memories 迭代
             # self._memories.values()，锁外调用会与 remember/forget 的字典增删竞态，
@@ -200,6 +203,21 @@ class MemoryRecallMixin:
                         {"memory_id": m.id, "temperature": m.temperature},
                     )
 
+            if getattr(self, "_hit_writeback", True):
+                from neurova.cognitive_layers.memory_layer.memory_operation_log import (
+                    OPERATION_RECALL,
+                    OUTCOME_OK,
+                    recordMemoryOperation,
+                )
+
+                recordMemoryOperation(
+                    OPERATION_RECALL, OUTCOME_OK, reason=f"results={len(results[:limit])}",
+                    durationMs=(_time.perf_counter() - _opStart) * 1000.0,
+                    scope=(
+                        getattr(self, "_agent_id", "default"),
+                        self._eff_neuser_id(), self._eff_user_id(), self._eff_chat_scope(),
+                    ),
+                )
             return [m.to_dict() for m in results[:limit]]
 
     def _get_vector_store(self):

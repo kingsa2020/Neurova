@@ -903,6 +903,22 @@ def synthesizeStandingAnswer(
     return answer, usedIds
 
 
+def _groupRefreshTopics(memories: List[Any]) -> Dict[str, List[Any]]:
+    """按确定性主题词把可进常驻答案的记忆归组（刷新与 dry-run 预览共用）。"""
+    by_topic: Dict[str, List[Any]] = {}
+    for mem in memories:
+        metadata = getattr(mem, "metadata", {}) or {}
+        if (metadata.get("_triage") or {}).get("kind") not in (None, "change_or_new"):
+            continue  # chatter/restates 不进常驻答案（与归纳同一准入口径）
+        content = (getattr(mem, "content", "") or "").strip()
+        if len(content) < 6:
+            continue
+        topic = _topicOf(content)
+        if topic:
+            by_topic.setdefault(topic, []).append(mem)
+    return by_topic
+
+
 def refreshStandingAnswers(
     manager: Any,
     now: Optional[datetime] = None,
@@ -918,24 +934,26 @@ def refreshStandingAnswers(
     且注入 llmFn，每组先尝试带证据约束的合成；合成失败/被拒保留确定性基线。
     返回写下的主题列表。
     """
+    from neurova.cognitive_layers.memory_layer.memory_operation_log import (
+        OPERATION_REFRESH,
+        OUTCOME_OK,
+        OUTCOME_SKIPPED,
+        recordMemoryOperation,
+    )
+    import time as _time
+
+    _opStart = _time.perf_counter()
     scope = _scope(manager, chat_scope)
     conn = _persist_conn(manager)
     if scope is None or conn is None:
+        recordMemoryOperation(
+            OPERATION_REFRESH, OUTCOME_SKIPPED, reason="invalid_scope",
+            durationMs=(_time.perf_counter() - _opStart) * 1000.0, scope=scope,
+        )
         return 0
     now = now or datetime.now(timezone.utc)
     memories = list(_memoriesInScope(manager, scope).values())
-    by_topic: Dict[str, List[Any]] = {}
-    for mem in memories:
-        metadata = getattr(mem, "metadata", {}) or {}
-        if (metadata.get("_triage") or {}).get("kind") not in (None, "change_or_new"):
-            continue  # chatter/restates 不进常驻答案（与归纳同一准入口径）
-        content = (getattr(mem, "content", "") or "").strip()
-        if len(content) < 6:
-            continue
-        # 主题词：偏好/流程/约定/口径 类内容的首个关键词（确定性提取）
-        topic = _topicOf(content)
-        if topic:
-            by_topic.setdefault(topic, []).append(mem)
+    by_topic = _groupRefreshTopics(memories)
     synthesize = standingSynthesisEnabled() and llmFn is not None
     synthGroups = 0
     written: List[str] = []
@@ -1005,6 +1023,11 @@ def refreshStandingAnswers(
             break
     if written:
         logger.info("常驻答案刷新: scope=%s 写入 %d 条", scope, len(written))
+    recordMemoryOperation(
+        OPERATION_REFRESH, OUTCOME_OK if written else OUTCOME_SKIPPED,
+        reason="refreshed" if written else "no_changes",
+        durationMs=(_time.perf_counter() - _opStart) * 1000.0, scope=scope,
+    )
     return written
 
 

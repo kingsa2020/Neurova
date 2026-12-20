@@ -1719,6 +1719,32 @@ class NeurovaRecallEngine:
         self._persistRecallTrace(query, selected)
         self._recordRecallAttribution(session_id, query_intent, selected)
         self._creditRecalledMemories(selected)
+        try:
+            manager = getattr(self, "memory_manager", None)
+            if manager is not None and getattr(manager, "_hit_writeback", True):
+                from neurova.cognitive_layers.memory_layer.memory_operation_log import (
+                    OPERATION_RECALL,
+                    OUTCOME_FALLBACK,
+                    OUTCOME_OK,
+                    recordMemoryOperation,
+                )
+
+                fallback = bool((self.last_trace or {}).get("reranker_failed"))
+                scope = (
+                    str(getattr(manager, "_agent_id", "default") or "default"),
+                    str(manager._eff_neuser_id() if hasattr(manager, "_eff_neuser_id") else "default"),
+                    str(manager._eff_user_id() if hasattr(manager, "_eff_user_id") else "default"),
+                    str(manager._eff_chat_scope() if hasattr(manager, "_eff_chat_scope") else "direct"),
+                )
+                recordMemoryOperation(
+                    OPERATION_RECALL,
+                    OUTCOME_FALLBACK if fallback else OUTCOME_OK,
+                    reason="reranker_failed" if fallback else f"results={len(selected)}",
+                    durationMs=(time.time() - start_time) * 1000.0,
+                    scope=scope,
+                )
+        except Exception as exc:  # noqa: BLE001 - 操作记录失败不阻断召回（留告警）
+            logger.warning("召回操作记录失败（不阻断召回）: %s", exc)
         return selected
 
     def _persistRecallTrace(self, query: str, memories: List[RecalledMemory]) -> Optional[str]:

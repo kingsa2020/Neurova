@@ -767,6 +767,16 @@ class SleepConsolidation(StateValuesStore):
                 整合后的记忆列表, 合并记录列表
         """
         logger.info("开始睡眠整合: %s 条记忆", len(memories))
+        import time as _time
+        from neurova.cognitive_layers.memory_layer.memory_operation_log import (
+            OPERATION_CONSOLIDATE,
+            OUTCOME_FALLBACK,
+            OUTCOME_OK,
+            OUTCOME_SKIPPED,
+            recordMemoryOperation,
+        )
+
+        _opStart = _time.perf_counter()
 
         # 1. 聚类 —— 只吃未退役的记录。soft forget 与归档都不删行，退役只写在
         # `lifecycle_stage` 上；此前这里从不看状态，于是**上一轮刚被合并并 forget 掉的源**
@@ -878,7 +888,27 @@ class SleepConsolidation(StateValuesStore):
         self._temperature_sum += sum(m.temperature for m in merged_memories)
         # M-18: 分母与分子同口径 —— 按参与求和的记忆条数累计
         self._temperature_count += len(merged_memories)
+        if memories:
+            first = memories[0]
+            from neurova.collaboration.memory_scope import scope_from_metadata
 
+            opScope = (
+                isolation_context.agent_id if isolation_context else getattr(first, "agent_id", "default"),
+                isolation_context.neuser_id if isolation_context else getattr(first, "neuser_id", "default"),
+                isolation_context.user_id if isolation_context else getattr(first, "user_id", "default"),
+                scope_from_metadata(getattr(first, "metadata", {}) or {}),
+            )
+            anyBlocked = any(bool(getattr(item, "blocked", False)) for item in merge_results)
+            if not merge_results:
+                opOutcome, opReason = OUTCOME_SKIPPED, "no_merge_candidates"
+            elif anyBlocked:
+                opOutcome, opReason = OUTCOME_FALLBACK, "merge_review_blocked"
+            else:
+                opOutcome, opReason = OUTCOME_OK, f"merged={len(merge_results)}"
+            recordMemoryOperation(
+                OPERATION_CONSOLIDATE, opOutcome, reason=opReason,
+                durationMs=(_time.perf_counter() - _opStart) * 1000.0, scope=opScope,
+            )
         return merged_memories, merge_results
 
     def get_feedback(self) -> Dict[str, Any]:

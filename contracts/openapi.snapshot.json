@@ -686,6 +686,35 @@
           "title": "AddTurnRequest",
           "type": "object"
         },
+        "AdmissionDryRunRequest": {
+          "properties": {
+            "content": {
+              "description": "待预览的写入内容",
+              "maxLength": 50000,
+              "minLength": 1,
+              "title": "Content",
+              "type": "string"
+            },
+            "metadata": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "可选 metadata（不落库）",
+              "title": "Metadata"
+            }
+          },
+          "required": [
+            "content"
+          ],
+          "title": "AdmissionDryRunRequest",
+          "type": "object"
+        },
         "AdoptDomainHarnessRequest": {
           "properties": {
             "target_skill_id": {
@@ -63853,6 +63882,84 @@
           ]
         }
       },
+      "/api/v1/memory/admission/dry-run": {
+        "post": {
+          "description": "预览写入将发生的动作（allow/redact/pending/block）；不写库/不排队/不存原文。",
+          "operationId": "admission_dry_run_admission_dry_run_post",
+          "parameters": [
+            {
+              "description": "Agent ID（缺省 default）",
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Agent ID（缺省 default）",
+                "title": "Agent Id"
+              }
+            },
+            {
+              "description": "聊天作用域",
+              "in": "query",
+              "name": "chat_scope",
+              "required": false,
+              "schema": {
+                "default": "direct",
+                "description": "聊天作用域",
+                "title": "Chat Scope",
+                "type": "string"
+              }
+            }
+          ],
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdmissionDryRunRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "写入准入 dry-run 预览（只读、不落状态）",
+          "tags": [
+            "Memory API",
+            "记忆管理"
+          ]
+        }
+      },
       "/api/v1/memory/classify": {
         "post": {
           "description": "对记忆内容进行分类推断\n\n返回分类结果但不会创建记忆。\n\nIssue #68 根因：本端点曾以 `classify_memory(content, context)` 两参调用\n`manager.classify_memory(content)`（一参签名）⇒ TypeError；随后又按\n`result[\"category\"][0]` 取值（把返回值当成 `(枚举, 置信度)` 元组），而真实\n返回是 `{\"memory_id\",\"categories\",\"tags\"}` ⇒ KeyError。两处叠加使本端点\n**恒 500**，且因为测试从未覆盖它，坏了一年没人发现。\n\n现在 `MemoryManager.classify_memory(content, context)` 的返回契约与\n`ClassifyMemoryResponse` 逐字段对齐（分类值 = 字符串，置信度单列），本端点\n只做透传 + 补多标签 `categories`/`tags`。契约由\ntests/unit/cognitive_layers/memory_layer/test_classification_closed_loop.py\n与 tests/unit/api/test_memory_classify_endpoint.py 双侧锁定。",
@@ -66911,6 +67018,124 @@
           ]
         }
       },
+      "/api/v1/memory/operations": {
+        "get": {
+          "description": "按当前作用域读操作记录明细与聚合（不返回原文）。",
+          "operationId": "list_memory_operations_operations_get",
+          "parameters": [
+            {
+              "description": "Agent ID",
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Agent ID",
+                "title": "Agent Id"
+              }
+            },
+            {
+              "description": "聊天作用域",
+              "in": "query",
+              "name": "chat_scope",
+              "required": false,
+              "schema": {
+                "default": "direct",
+                "description": "聊天作用域",
+                "title": "Chat Scope",
+                "type": "string"
+              }
+            },
+            {
+              "description": "按 operation 过滤",
+              "in": "query",
+              "name": "operation",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "按 operation 过滤",
+                "title": "Operation"
+              }
+            },
+            {
+              "description": "按 outcome 过滤",
+              "in": "query",
+              "name": "outcome",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "按 outcome 过滤",
+                "title": "Outcome"
+              }
+            },
+            {
+              "description": "返回条数上限",
+              "in": "query",
+              "name": "limit",
+              "required": false,
+              "schema": {
+                "default": 50,
+                "description": "返回条数上限",
+                "maximum": 200,
+                "minimum": 1,
+                "title": "Limit",
+                "type": "integer"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "列出当前作用域的记忆操作账本（HS-17）",
+          "tags": [
+            "Memory API",
+            "记忆管理"
+          ]
+        }
+      },
       "/api/v1/memory/pending": {
         "get": {
           "description": "登录用户看自己的提议；admin 看全部（字面路由，注册在 /{memory_id} 前）。",
@@ -67462,6 +67687,74 @@
             }
           ],
           "summary": "证据式反思问答（必先检索、引用校验、证据不足 abstain）",
+          "tags": [
+            "Memory API",
+            "记忆管理"
+          ]
+        }
+      },
+      "/api/v1/memory/refresh/dry-run": {
+        "post": {
+          "description": "预览常驻答案刷新计划；不写 standing_answers / 版本表 / 操作账本。",
+          "operationId": "refresh_dry_run_refresh_dry_run_post",
+          "parameters": [
+            {
+              "description": "Agent ID",
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Agent ID",
+                "title": "Agent Id"
+              }
+            },
+            {
+              "description": "聊天作用域",
+              "in": "query",
+              "name": "chat_scope",
+              "required": false,
+              "schema": {
+                "default": "direct",
+                "description": "聊天作用域",
+                "title": "Chat Scope",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "常驻答案刷新 dry-run 预览（只读、不落状态）",
           "tags": [
             "Memory API",
             "记忆管理"

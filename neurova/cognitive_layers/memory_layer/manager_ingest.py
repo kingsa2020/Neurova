@@ -387,8 +387,21 @@ class MemoryIngestMixin:
         默认 False：既有调用方（管线/睡眠写回等，自己标好类型）行为不变，
         API 侧 `AddMemoryRequest.auto_classify` 默认 True 显式传入。
         """
-        from neurova.memory_admission import sanitizeMemoryMetadata
+        from neurova.memory_admission import (
+            MemoryAdmissionPending,
+            MemoryAdmissionRejected,
+            sanitizeMemoryMetadata,
+        )
+        from neurova.cognitive_layers.memory_layer.memory_operation_log import (
+            OPERATION_WRITE,
+            OUTCOME_FAILED,
+            OUTCOME_OK,
+            OUTCOME_SKIPPED,
+            recordMemoryOperation,
+        )
+        import time as _time
 
+        _opStart = _time.perf_counter()
         writeScope = self._writeScope(metadata)
         metadata = sanitizeMemoryMetadata(
             metadata, origin="memory_manager.metadata", scope=writeScope,
@@ -397,9 +410,22 @@ class MemoryIngestMixin:
         # 全部生产方一轮覆盖。观察态记读数不改内容；enforce 态 sanitize 后落库；
         # 门故障放行原文（fail-open，绝不因安全面异常丢记忆）。
         if not getattr(self, "_memoryAdmissionGated", False):
-            content = self._screenWriteContent(
-                content, origin="memory_manager.remember", metadata=metadata,
-            )
+            try:
+                content = self._screenWriteContent(
+                    content, origin="memory_manager.remember", metadata=metadata,
+                )
+            except Exception as exc:
+                if getattr(self, "_hit_writeback", True):
+                    outcome = (
+                        OUTCOME_SKIPPED if isinstance(exc, MemoryAdmissionPending)
+                        else OUTCOME_FAILED
+                    )
+                    recordMemoryOperation(
+                        OPERATION_WRITE, outcome, reason=type(exc).__name__,
+                        durationMs=(_time.perf_counter() - _opStart) * 1000.0,
+                        scope=writeScope,
+                    )
+                raise
         try:
             from neurova.security.cognitive_security_gate import runMemoryWriteGuard
 
@@ -715,6 +741,13 @@ class MemoryIngestMixin:
             except Exception:  # noqa: BLE001 - 新鲜度标记失败不阻断写入
                 logger.debug("记忆新鲜度标记失败（写入不阻断）: %s", mem_id)
 
+            # HS-17：写入操作记录（typed outcome；评测只读播种不写）
+            if getattr(self, "_hit_writeback", True):
+                recordMemoryOperation(
+                    OPERATION_WRITE, OUTCOME_OK, reason="stored",
+                    durationMs=(_time.perf_counter() - _opStart) * 1000.0,
+                    scope=writeScope,
+                )
             return mem_id
 
     #: M3：后续记忆里出现“预测时间 + 冲突信号”才记一次 hit；没有信号不猜 miss。
