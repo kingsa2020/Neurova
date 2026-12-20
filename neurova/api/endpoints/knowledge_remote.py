@@ -130,12 +130,14 @@ async def delete_kb_config(request: Request, config_id: str = Path(...), current
 async def sync_kb_config(
     request: Request,
     config_id: str = Path(...),
+    force: bool = Query(False, description="显式放行大批量删除（跳过 fail-safe）"),
     current_user: Dict[str, Any] = Depends(get_current_user_or_service),
 ):
     """触发一次远程数据源增量同步落库（P1#9，当前支持飞书知识空间）。
 
     属主校验 → 装配适配器 → run_feishu_sync（游标持久化在 settings._sync）。
- 并发互斥：同配置已有同步在跑 → 409。
+并发互斥：同配置已有同步在跑 → 409。大批量删除触发 fail-safe 时默认拒绝，
+?force=true 显式放行。
     """
     from neurova.knowledge.datasource_sync import SyncBusyError, run_feishu_sync
 
@@ -164,6 +166,7 @@ async def sync_kb_config(
         stats = await run_feishu_sync(
             adapter, repo, storage, config_id=config_id, user_id=user_id,
             agent_id=str(request.query_params.get("agent_id") or "default"),
+            force=force,
         )
     except SyncBusyError as exc:
         raise HTTPException(status_code=409, detail=str(exc))

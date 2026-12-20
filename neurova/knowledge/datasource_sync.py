@@ -11,10 +11,19 @@
 2. **拉取失败不推进游标**：单文档正文获取失败时保留旧 sig（新文档则本轮
    不写入游标）→ 下轮必然重试，不会因瞬时故障把节点永久跳过；
 3. **清单残缺抑制删除检测**：list_space_nodes 返回 partial=True 时绝不
-   执行"游标有、清单无 → 删"的收敛（防把没列全误判成已删除）；
+   执行"游标有、清单无 → 删"的收敛（防把没列全误判成已删除），且未被
+   本轮清单覆盖的游标项原样保留（残缺清单不得清游标）；
 4. 并发互斥（#10）：同一 config 的同步一次只允许一路（非阻塞锁，第二路
    立即 SyncBusyError）——对齐 HasRunningSync；Neurova 单进程用 threading
- 即可
+ 即可；
+5. **大批量删除 fail-safe**：完整清单下，若本轮将删除的既有 key 同时
+   超过 10 条与 75%，拒绝删除（failed_safe=true，游标保留待删项）；
+   force=True 显式放行；
+6. **内容指纹幂等**：标题+正文 canonical JSON 的 SHA-256 未变且本地
+   正文一致时记 unchanged，不重写条目（避免 sig 抖动制造 revision）；
+7. **stale 防回写**：源时间（飞书 obj_edit_time 数值串，秒/毫秒均可）
+   早于已存源时间时不覆盖本地条目，只把旧 sig 记为已见，后续更新 sig
+   才覆盖。
 
 错误方向纪律：同步失败/残缺只影响"这一轮没同步完"，绝不静默破坏
 已有本地数据（不删、不清游标、不落半截）。
@@ -23,6 +32,8 @@
 from __future__ import annotations
 
 import datetime
+import hashlib
+import json
 import threading
 import time
 import asyncio
@@ -37,6 +48,11 @@ logger = get_logger(__name__)
 # 也不进游标——下轮仍按新对象处理，接入表格解析后自然收敛）
 SUPPORTED_DOC_TYPES = {"docx", "doc"}
 
+# UO-1 删除阈值闸：完整清单下删除量同时越过绝对下限与占比上限才拒绝；
+# force=True 显式放行。口径单源在本文件，不在调度/端点各写一份。
+FAIL_SAFE_MIN_DROP = 10
+FAIL_SAFE_DROP_SHARE = 0.75
+
 # config_id → 同步互斥锁
 _ACTIVE_LOCKS: Dict[str, threading.Lock] = {}
 _LOCKS_GUARD = threading.Lock()
@@ -44,6 +60,53 @@ _LOCKS_GUARD = threading.Lock()
 
 class SyncBusyError(RuntimeError):
     """同一数据源已有同步在执行（并发互斥，立即失败不排队）。"""
+
+
+def deletionRefused(drop: int, known: int, force: bool = False) -> bool:
+    """删除阈值闸（纯函数）：drop/known 都是既有同步 key 计数。
+
+    force 显式放行；否则必须**同时**满足 drop > 10 且 drop > 75% * known
+    才拒绝（与参照机制的保守线同构：比例高但量小、或量大但比例低都不拦）。
+    """
+    if force:
+        return False
+    return int(drop) > FAIL_SAFE_MIN_DROP and int(drop) > FAIL_SAFE_DROP_SHARE * int(known)
+
+
+def contentDigest(title: Any, content: Any) -> str:
+    """同步内容指纹：标题+正文 canonical JSON 的 SHA-256（幂等判定用）。"""
+    payload = json.dumps(
+        {"title": str(title or ""), "content": str(content or "")},
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def sourceTimeSeconds(value: Any) -> Optional[float]:
+    """飞书 obj_edit_time 形态的源时间 → 可比 epoch 秒。
+
+    飞书节点时间可能是秒或毫秒的数值/数值串（>1e12 视作毫秒归一）；不可考
+    一律 None（调用方不据此做 stale 判定，不猜）。
+    """
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        number = float(value)
+    else:
+        text = str(value).strip()
+        if not text:
+            return None
+        try:
+            number = float(text)
+        except ValueError:
+            return None
+    if number <= 0:
+        return None
+    if number > 1e12:
+        number = number / 1000.0
+    return number
 
 
 @contextmanager
@@ -94,8 +157,12 @@ async def run_feishu_sync(
     user_id: str,
     agent_id: str = "default",
     space_id: Optional[str] = None,
+    force: bool = False,
 ) -> Dict[str, Any]:
-    """一轮飞书空间增量同步。返回统计 {upserted, skipped, skipped_type, failed, deleted, partial}。
+    """一轮飞书空间增量同步。
+
+    返回统计 {upserted, unchanged, stale, skipped, skipped_type, failed, deleted,
+    partial, failed_safe, planned_deletions, forced}。
 
     adapter 需具备 list_space_nodes/fetch_doc_content（FeishuKBAdapter）；
     storage 需 get_config_by_id/update_config（KnowledgeStorage）。
@@ -107,7 +174,15 @@ async def run_feishu_sync(
         if not sid:
             raise ValueError("飞书同步需要 space_id（配置 settings.space_id）")
 
-        cursor: Dict[str, str] = dict((settings.get("_sync") or {}).get("cursor") or {})
+        sync_state = dict(settings.get("_sync") or {})
+        cursor: Dict[str, str] = dict(sync_state.get("cursor") or {})
+        content_hashes: Dict[str, str] = dict(sync_state.get("content_hashes") or {})
+        source_times: Dict[str, float] = {}
+        for key, value in (sync_state.get("source_times") or {}).items():
+            parsed = sourceTimeSeconds(value)
+            if parsed is not None:
+                source_times[str(key)] = parsed
+
         listing = await adapter.list_space_nodes(sid)
         nodes = listing.get("nodes") or []
         partial = bool(listing.get("partial"))
@@ -115,14 +190,43 @@ async def run_feishu_sync(
         listed_docs, skipped_sig, new_cursor, unsupported = _plan_upserts(nodes, cursor)
         stats = {
             "upserted": 0,
+            "unchanged": 0,
+            "stale": 0,
             "skipped": len(skipped_sig),
             "skipped_type": len(unsupported),
             "failed": 0,
             "deleted": 0,
             "partial": partial,
+            "planned_deletions": 0,
+            "failed_safe": False,
+            "forced": bool(force),
         }
 
         for nid, node in listed_docs.items():
+            kid = "feishu_%s" % nid
+            title = str(node.get("title") or nid)
+            sig = str(node.get("sig") or "")
+            incoming_time = sourceTimeSeconds(sig)
+            found = repo.find_item(kid)
+            if found is not None:
+                prior_time = source_times.get(nid)
+                if prior_time is None:
+                    prior_time = sourceTimeSeconds(cursor.get(nid))
+                if (
+                    incoming_time is not None
+                    and prior_time is not None
+                    and incoming_time < prior_time
+                ):
+                    # stale 防回写：旧于已存源时间的版本不覆盖本地；旧 sig 记为
+                    # 已见，避免同 sig 反复拉取，后续更新 sig 才放行。
+                    stats["stale"] += 1
+                    new_cursor[nid] = sig
+                    source_times[nid] = prior_time
+                    logger.info(
+                        "飞书同步跳过旧于已存版本的源时间: %s %s < %s",
+                        nid, sig, prior_time,
+                    )
+                    continue
             try:
                 content = await adapter.fetch_doc_content(nid)
             except Exception as e:  # noqa: BLE001
@@ -134,12 +238,25 @@ async def run_feishu_sync(
                     new_cursor[nid] = cursor[nid]
                 stats["failed"] += 1
                 continue
-            kid = "feishu_%s" % nid
-            found = repo.find_item(kid)
+            digest = contentDigest(title, content)
+            if (
+                found is not None
+                and content_hashes.get(nid) == digest
+                and str(found[1].get("content") or "") == content
+                and str(found[1].get("title") or "") == title
+            ):
+                # sig 变了但内容/标题没变：幂等跳过写入，只推进游标与源时间。
+                stats["unchanged"] += 1
+                new_cursor[nid] = sig
+                if incoming_time is not None:
+                    source_times[nid] = max(
+                        source_times.get(nid, incoming_time), incoming_time
+                    )
+                continue
             if found is None:
                 repo.create_knowledge(
                     agent_id=agent_id,
-                    title=str(node.get("title") or nid),
+                    title=title,
                     content=content,
                     category="feishu",
                     source="feishu",
@@ -150,26 +267,73 @@ async def run_feishu_sync(
                 )
             else:
                 repo.update_knowledge(
-                    found[0], kid, {"title": str(node.get("title") or nid), "content": content}
+                    found[0], kid, {"title": title, "content": content}
                 )
-            new_cursor[nid] = str(node.get("sig") or "")
+            new_cursor[nid] = sig
+            content_hashes[nid] = digest
+            if incoming_time is not None:
+                source_times[nid] = max(
+                    source_times.get(nid, incoming_time), incoming_time
+                )
             stats["upserted"] += 1
 
-        if not partial:
-            for gone in [k for k in cursor if k not in listed_docs and k not in skipped_sig]:
-                kid = "feishu_%s" % gone
-                found = repo.find_item(kid)
-                if found is not None:
-                    repo.delete_knowledge(found[0], kid, deleted_by="feishu_sync")
-                stats["deleted"] += 1
-        elif cursor and listed_docs is not None:
-            logger.info("飞书同步清单残缺（partial），本轮跳过删除检测: config=%s", config_id)
+        # 本轮清单实际出现的文档 id（含不支持类型）——用于判断"消失"。
+        seen_doc_ids = set(listed_docs) | set(skipped_sig) | set(unsupported)
+        gone = [k for k in cursor if k not in seen_doc_ids]
+        failed_safe = False
+
+        if not partial and gone:
+            known = len(cursor)
+            planned = len(gone)
+            stats["planned_deletions"] = planned
+            if deletionRefused(drop=planned, known=known, force=bool(force)):
+                # fail-safe：拒绝删除，游标保留待删项（下轮仍可见；force 才放行）。
+                failed_safe = True
+                stats["failed_safe"] = True
+                for gone_id in gone:
+                    new_cursor[gone_id] = cursor[gone_id]
+                logger.warning(
+                    "飞书同步删除触发 fail-safe（拒绝删除）: config=%s "
+                    "drop=%d keys=%d（确需删除请显式 force）",
+                    config_id, planned, known,
+                )
+            else:
+                if force:
+                    logger.warning(
+                        "飞书同步按 force 执行大批量删除: config=%s drop=%d keys=%d",
+                        config_id, planned, known,
+                    )
+                for gone_id in gone:
+                    kid = "feishu_%s" % gone_id
+                    found = repo.find_item(kid)
+                    if found is not None:
+                        repo.delete_knowledge(found[0], kid, deleted_by="feishu_sync")
+                        stats["deleted"] += 1
+                    content_hashes.pop(gone_id, None)
+                    source_times.pop(gone_id, None)
+        elif partial:
+            # 残缺清单：不仅不删，未被本轮清单覆盖的游标项也必须原样保留，
+            # 否则残缺一次就把未列出的文档从游标里抹掉（下轮永不收敛）。
+            for kept_id, kept_sig in cursor.items():
+                if kept_id not in seen_doc_ids:
+                    new_cursor[kept_id] = kept_sig
+            if cursor:
+                logger.info("飞书同步清单残缺（partial），本轮跳过删除检测: config=%s", config_id)
+
+        # 元数据与游标同寿命：只保留仍在游标里的 key，避免无界增长。
+        keep_ids = set(new_cursor)
+        content_hashes = {k: v for k, v in content_hashes.items() if k in keep_ids}
+        source_times = {k: v for k, v in source_times.items() if k in keep_ids}
 
         settings["_sync"] = {
             "cursor": new_cursor,
+            "content_hashes": content_hashes,
+            "source_times": source_times,
             "last_sync": datetime.datetime.now(datetime.timezone.utc).isoformat(),
             "last_sync_ts": time.time(),
             "last_partial": partial,
+            "last_failed_safe": failed_safe,
+            "last_planned_deletions": int(stats["planned_deletions"]),
         }
         storage.update_config(config_id, settings=settings)
         logger.info("飞书同步完成: config=%s %s", config_id, stats)

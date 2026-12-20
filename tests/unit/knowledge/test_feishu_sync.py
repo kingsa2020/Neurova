@@ -127,11 +127,14 @@ class TestAdapterMethods:
 
 
 class TestFeishuSync:
-    def _sync(self, adapter, repo, storage):
+    def _sync(self, adapter, repo, storage, **kwargs):
         import asyncio
 
         return asyncio.run(
-            run_feishu_sync(adapter, repo, storage, config_id="kbc1", user_id="1", agent_id="default")
+            run_feishu_sync(
+                adapter, repo, storage, config_id="kbc1", user_id="1",
+                agent_id="default", **kwargs,
+            )
         )
 
     def test_first_sync_lands_body_not_titles(self, env):
@@ -236,6 +239,157 @@ class TestFeishuSync:
         finally:
             lk.release()
             datasource_sync._ACTIVE_LOCKS.pop("kbc1", None)
+
+
+def _bulk_docs(count):
+    nodes = []
+    docs = {}
+    for i in range(1, count + 1):
+        tok = "T%d" % i
+        nodes.append({
+            "node_token": "n%d" % i, "obj_token": tok, "obj_type": "docx",
+            "title": "文档%d" % i, "obj_edit_time": str(1000 + i),
+        })
+        docs[tok] = (200, {"data": {"content": "正文%d" % i}})
+    return nodes, docs
+
+
+class TestSyncFailSafeAndStaleness:
+    """UO-1：删除阈值闸 + 内容指纹幂等 + stale 防回写 + partial 保游标。"""
+
+    def _sync(self, adapter, repo, storage, **kwargs):
+        import asyncio
+
+        return asyncio.run(
+            run_feishu_sync(
+                adapter, repo, storage, config_id="kbc1", user_id="1",
+                agent_id="default", **kwargs,
+            )
+        )
+
+    def test_mass_deletion_refused_fail_safe(self, env):
+        repo, storage = env
+        nodes, docs = _bulk_docs(12)
+        self._sync(_adapter(_script([_nodes(nodes, False)], docs=docs)), repo, storage)
+        stats = self._sync(_adapter(_script([_nodes([nodes[0]], False)])), repo, storage)
+        assert stats["deleted"] == 0
+        assert stats["failed_safe"] is True
+        assert stats["planned_deletions"] == 11
+        assert stats["upserted"] == 0
+        assert storage.cfgs["kbc1"]["settings"]["_sync"]["last_failed_safe"] is True
+        cur = storage.cfgs["kbc1"]["settings"]["_sync"]["cursor"]
+        assert len(cur) == 12
+        for i in range(1, 13):
+            assert repo.find_item("feishu_T%d" % i) is not None
+
+    def test_force_overrides_fail_safe(self, env):
+        repo, storage = env
+        nodes, docs = _bulk_docs(12)
+        self._sync(_adapter(_script([_nodes(nodes, False)], docs=docs)), repo, storage)
+        stats = self._sync(
+            _adapter(_script([_nodes([nodes[0]], False)])), repo, storage, force=True
+        )
+        assert stats["deleted"] == 11
+        assert stats["failed_safe"] is False
+        assert stats["forced"] is True
+        assert repo.find_item("feishu_T1") is not None
+        for i in range(2, 13):
+            assert repo.find_item("feishu_T%d" % i) is None
+        assert storage.cfgs["kbc1"]["settings"]["_sync"]["cursor"] == {"T1": "1001"}
+
+    def test_ten_drop_boundary_is_allowed(self, env):
+        repo, storage = env
+        nodes, docs = _bulk_docs(10)
+        self._sync(_adapter(_script([_nodes(nodes, False)], docs=docs)), repo, storage)
+        stats = self._sync(_adapter(_script([_nodes([], False)])), repo, storage)
+        assert stats["deleted"] == 10
+        assert stats["failed_safe"] is False
+
+    def test_partial_preserves_unseen_cursor(self, env):
+        repo, storage = env
+        self._sync(_adapter(_script(
+            [_nodes([DOC1, DOC2], False)],
+            docs={"D1": (200, {"data": {"content": "正文一"}}),
+                  "D2": (200, {"data": {"content": "正文二"}})},
+        )), repo, storage)
+        stats = self._sync(_adapter(_script(
+            [_nodes([DOC2], True, "p2"), _nodes([DOC2], False)], fail_after_pages=1
+        )), repo, storage)
+        assert stats["partial"] is True
+        cur = storage.cfgs["kbc1"]["settings"]["_sync"]["cursor"]
+        assert cur.get("D1") == "111" and cur.get("D2") == "222"
+        assert repo.find_item("feishu_D1") is not None
+
+    def test_same_content_new_sig_is_unchanged(self, env):
+        repo, storage = env
+        self._sync(_adapter(_script(
+            [_nodes([DOC1], False)],
+            docs={"D1": (200, {"data": {"content": "正文一"}})},
+        )), repo, storage)
+        before = repo.find_item("feishu_D1")[1]
+        edited = dict(DOC1, obj_edit_time="222")
+        stats = self._sync(_adapter(_script(
+            [_nodes([edited], False)],
+            docs={"D1": (200, {"data": {"content": "正文一"}})},
+        )), repo, storage)
+        assert stats["unchanged"] == 1
+        assert stats["upserted"] == 0
+        after = repo.find_item("feishu_D1")[1]
+        assert after["content"] == "正文一"
+        assert after["updated_at"] == before["updated_at"]
+        assert not after.get("revisions")
+        assert storage.cfgs["kbc1"]["settings"]["_sync"]["cursor"]["D1"] == "222"
+
+    def test_stale_source_time_does_not_overwrite(self, env):
+        repo, storage = env
+        self._sync(_adapter(_script(
+            [_nodes([DOC1], False)],
+            docs={"D1": (200, {"data": {"content": "正文一"}})},
+        )), repo, storage)
+        older = dict(DOC1, obj_edit_time="100")
+        stats = self._sync(_adapter(_script(
+            [_nodes([older], False)],
+            docs={"D1": (200, {"data": {"content": "旧版本"}})},
+        )), repo, storage)
+        assert stats["stale"] == 1
+        assert stats["upserted"] == 0
+        assert repo.find_item("feishu_D1")[1]["content"] == "正文一"
+        # 旧 sig 标为已见，后续同 sig 不再反复拉取；出现更新 sig 才覆盖
+        assert storage.cfgs["kbc1"]["settings"]["_sync"]["cursor"]["D1"] == "100"
+        newer = dict(DOC1, obj_edit_time="120")
+        stats2 = self._sync(_adapter(_script(
+            [_nodes([newer], False)],
+            docs={"D1": (200, {"data": {"content": "新版本"}})},
+        )), repo, storage)
+        assert stats2["upserted"] == 1
+        assert repo.find_item("feishu_D1")[1]["content"] == "新版本"
+
+    def test_source_time_normalizes_seconds_and_milliseconds(self):
+        from neurova.knowledge.datasource_sync import sourceTimeSeconds
+
+        assert sourceTimeSeconds("1001") == 1001.0
+        assert sourceTimeSeconds(1001) == 1001.0
+        assert sourceTimeSeconds("1700000000000") == 1700000000.0
+        assert sourceTimeSeconds("") is None
+        assert sourceTimeSeconds("not-a-time") is None
+        assert sourceTimeSeconds(None) is None
+
+    def test_content_digest_is_stable_and_title_sensitive(self):
+        from neurova.knowledge.datasource_sync import contentDigest
+
+        assert contentDigest("标题", "正文") == contentDigest("标题", "正文")
+        assert contentDigest("标题一", "正文") != contentDigest("标题二", "正文")
+        assert contentDigest("标题", "正文一") != contentDigest("标题", "正文二")
+
+    def test_deletion_threshold_boundaries(self):
+        from neurova.knowledge.datasource_sync import deletionRefused
+
+        assert deletionRefused(drop=0, known=0, force=False) is False
+        assert deletionRefused(drop=10, known=10, force=False) is False
+        assert deletionRefused(drop=11, known=15, force=False) is False
+        assert deletionRefused(drop=11, known=14, force=False) is True
+        assert deletionRefused(drop=11, known=14, force=True) is False
+        assert deletionRefused(drop=12, known=12, force=False) is True
 
 
 class TestSyncSchedulerDue:

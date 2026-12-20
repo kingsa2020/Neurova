@@ -48396,7 +48396,7 @@
       },
       "/api/v1/knowledge/configs/{config_id}/sync": {
         "post": {
-          "description": "触发一次远程数据源增量同步落库（P1#9，当前支持飞书知识空间）。\n\n   属主校验 → 装配适配器 → run_feishu_sync（游标持久化在 settings._sync）。\n并发互斥：同配置已有同步在跑 → 409。",
+          "description": "触发一次远程数据源增量同步落库（P1#9，当前支持飞书知识空间）。\n\n    属主校验 → 装配适配器 → run_feishu_sync（游标持久化在 settings._sync）。\n并发互斥：同配置已有同步在跑 → 409。大批量删除触发 fail-safe 时默认拒绝，\n?force=true 显式放行。",
           "operationId": "sync_kb_config_configs__config_id__sync_post",
           "parameters": [
             {
@@ -48406,6 +48406,18 @@
               "schema": {
                 "title": "Config Id",
                 "type": "string"
+              }
+            },
+            {
+              "description": "显式放行大批量删除（跳过 fail-safe）",
+              "in": "query",
+              "name": "force",
+              "required": false,
+              "schema": {
+                "default": false,
+                "description": "显式放行大批量删除（跳过 fail-safe）",
+                "title": "Force",
+                "type": "boolean"
               }
             }
           ],
