@@ -434,6 +434,44 @@ def _migrateBodyMemoryVersions(conn) -> None:
 register_migration(13, _migrateBodyMemoryVersions, domain=MEMORY_BODY_DOMAIN)
 
 
+def _migrateStandingStructured(conn) -> None:
+    """memory 域 v14：常驻答案结构化正文 + 版本历史（HS-06）。
+
+    - ``standing_answers`` 增 ``structured_body``（JSON：sections/blocks 稳定 id）
+      与 ``answer_version``（每次写入+1）；旧行两列默认空/1，读面虚拟构建兼容；
+    - 新表 ``standing_answer_versions``：五元作用域 + question_signature + version
+      主键的历史快照（answer/structured_body/based_on/created_at；≤50 环裁剪）。
+    """
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(standing_answers)")}
+    if "structured_body" not in columns:
+        conn.execute(
+            "ALTER TABLE standing_answers ADD COLUMN structured_body TEXT NOT NULL DEFAULT ''"
+        )
+    if "answer_version" not in columns:
+        conn.execute(
+            "ALTER TABLE standing_answers ADD COLUMN answer_version INTEGER NOT NULL DEFAULT 1"
+        )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS standing_answer_versions (
+            agent_id TEXT NOT NULL,
+            neuser_id TEXT NOT NULL,
+            user_id TEXT NOT NULL,
+            chat_scope TEXT NOT NULL,
+            question_signature TEXT NOT NULL,
+            version INTEGER NOT NULL,
+            question TEXT NOT NULL DEFAULT '',
+            answer TEXT NOT NULL DEFAULT '',
+            structured_body TEXT NOT NULL DEFAULT '',
+            based_on TEXT NOT NULL DEFAULT '[]',
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (agent_id, neuser_id, user_id, chat_scope, question_signature, version)
+        )"""
+    )
+
+
+register_migration(14, _migrateStandingStructured, domain=MEMORY_BODY_DOMAIN)
+
+
 class MemoryStorageMixin:
 
     # M-25: id 为全表主键, 原 INSERT OR REPLACE 按 id 覆盖 —— A 作用域自定义 id

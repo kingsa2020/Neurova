@@ -11,7 +11,10 @@ from types import SimpleNamespace
 import pytest
 
 from neurova.cognitive_layers.memory_layer import standing_answers as sa
-from neurova.cognitive_layers.memory_layer.manager_storage import _migrateStandingAnswers
+from neurova.cognitive_layers.memory_layer.manager_storage import (
+    _migrateStandingAnswers,
+    _migrateStandingStructured,
+)
 
 TOPIC = sa._topicOf("偏好：用户喜欢深色主题")
 
@@ -40,6 +43,7 @@ class _FakeManager:
         self._persist_conn = sqlite3.connect(":memory:")
         self._persist_conn.row_factory = sqlite3.Row
         _migrateStandingAnswers(self._persist_conn)
+        _migrateStandingStructured(self._persist_conn)
         self._persist_db_lock = threading.RLock()
 
 

@@ -37,6 +37,9 @@ STANDING_GATE_ENV = "NEUROVA_STANDING_ANSWERS"
 #: 刷新的候选行数上限（有界）
 REFRESH_MAX_MEMORIES = 200
 
+#: HS-06：每主题版本历史保留上限（环状裁剪，只留最近 N 版）
+STANDING_HISTORY_LIMIT = 50
+
 #: M3 合成门控（默认 off；与读门控分离，先观察再翻默认）
 SYNTH_GATE_ENV = "NEUROVA_STANDING_ANSWER_SYNTH"
 
@@ -193,19 +196,160 @@ def _standingMatchScore(query: str, storedQuestion: str) -> float:
     return len(qb & sb) / len(qb)
 
 
+def standingBlockId(question: str) -> str:
+    """稳定块 id：同一问题签名永远映射到同一 blockId（跨刷新不变）。"""
+    return f"block:{questionSignature(question)[:12]}:main"
+
+
+def _structuredBodyFromParts(
+    question: str, answer: str, basedOn: List[str], updatedAt: Any,
+) -> Dict[str, Any]:
+    return {
+        "version": 1,
+        "sections": [
+            {
+                "id": "main",
+                "blocks": [
+                    {
+                        "blockId": standingBlockId(question),
+                        "text": str(answer or ""),
+                        "sourceIds": [str(item) for item in (basedOn or [])],
+                        "updatedAt": str(updatedAt or ""),
+                        "retracted": False,
+                        "retractedReason": "",
+                    }
+                ],
+            }
+        ],
+    }
+
+
+def _parseStructuredBody(raw: Any) -> Optional[Dict[str, Any]]:
+    if isinstance(raw, dict):
+        return raw if isinstance(raw.get("sections"), list) else None
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        parsed = json.loads(raw)
+    except (ValueError, TypeError):
+        return None
+    if isinstance(parsed, dict) and isinstance(parsed.get("sections"), list):
+        return parsed
+    return None
+
+
+def _structuredText(body: Dict[str, Any]) -> str:
+    parts: List[str] = []
+    for section in (body or {}).get("sections") or []:
+        if not isinstance(section, dict):
+            continue
+        for block in section.get("blocks") or []:
+            if isinstance(block, dict):
+                text = str(block.get("text") or "").strip()
+                if text:
+                    parts.append(text)
+    return "\n".join(parts)
+
+
+def _mergeStructuredBody(
+    question: str,
+    answer: str,
+    basedOn: List[str],
+    updatedAt: Any,
+    previous: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """沿用既有块 id 更新 main 块（块 id 稳定），并保留其它块与历史字段。"""
+    if previous and isinstance(previous.get("sections"), list):
+        body = json.loads(json.dumps(previous))
+        sections = body.get("sections") or []
+        for section in sections:
+            if not isinstance(section, dict):
+                continue
+            for block in section.get("blocks") or []:
+                if isinstance(block, dict) and block.get("blockId") == standingBlockId(question):
+                    block["text"] = str(answer or "")
+                    block["sourceIds"] = [str(item) for item in (basedOn or [])]
+                    block["updatedAt"] = str(updatedAt or "")
+                    return body
+        mainBlock = {
+            "blockId": standingBlockId(question),
+            "text": str(answer or ""),
+            "sourceIds": [str(item) for item in (basedOn or [])],
+            "updatedAt": str(updatedAt or ""),
+            "retracted": False,
+            "retractedReason": "",
+        }
+        if sections and isinstance(sections[0], dict):
+            sections[0].setdefault("blocks", []).append(mainBlock)
+        else:
+            sections.append({"id": "main", "blocks": [mainBlock]})
+        return body
+    return _structuredBodyFromParts(question, answer, basedOn, updatedAt)
+
+
+def _applyRetractionToBody(body: Dict[str, Any], retracted: List[Dict[str, str]]) -> bool:
+    """把失效引用写进对应块 text（显式段落+保留原答案）并标 retracted；有变化返回 True。"""
+    if not retracted:
+        return False
+    retractedReasons = {
+        str(item.get("id") or ""): str(item.get("reason") or "") for item in retracted
+    }
+    changed = False
+    for section in (body or {}).get("sections") or []:
+        if not isinstance(section, dict):
+            continue
+        for block in section.get("blocks") or []:
+            if not isinstance(block, dict):
+                continue
+            sourceIds = [str(s) for s in (block.get("sourceIds") or [])]
+            hits = [sid for sid in sourceIds if sid in retractedReasons]
+            if not hits:
+                continue
+            markerParts = "；".join(f"{sid}（{retractedReasons[sid]}）" for sid in hits)
+            marker = "\n[引用已失效：该块部分依据记忆已被取代或遗忘——" + markerParts + "]"
+            text = str(block.get("text") or "")
+            if marker not in text:
+                block["text"] = (text + marker).strip()
+                changed = True
+            if not block.get("retracted"):
+                block["retracted"] = True
+                changed = True
+            if block.get("retractedReason") != markerParts:
+                block["retractedReason"] = markerParts
+                changed = True
+    return changed
+
+
 def _standingRowToAnswer(row: Any) -> Dict[str, Any]:
     """SQLite 行/dict → 读面返回形状（唯一组装点）。"""
-    def _get(key: str, index: int):
+    def _get(key: str, index: int, default=None):
         try:
             return row[key]
         except (KeyError, IndexError, TypeError):
-            return row[index]
+            try:
+                return row[index]
+            except (KeyError, IndexError, TypeError):
+                return default
 
+    question = _get("question", 0)
+    answer = _get("answer", 1)
+    basedOn = json.loads(_get("based_on", 2) or "[]")
+    refreshedAt = _get("refreshed_at", 3)
+    rawBody = _get("structured_body", 4, "")
+    body = _parseStructuredBody(rawBody) or _structuredBodyFromParts(
+        str(question or ""), str(answer or ""), basedOn, refreshedAt or "",
+    )
+    try:
+        version = int(_get("answer_version", 5, 1) or 1)
+    except (TypeError, ValueError):
+        version = 1
     return {
-        "question": _get("question", 0),
-        "answer": _get("answer", 1),
-        "based_on": json.loads(_get("based_on", 2) or "[]"),
-        "refreshed_at": _get("refreshed_at", 3),
+        "question": question,
+        "answer": answer,
+        "based_on": basedOn,
+        "refreshed_at": refreshedAt,
+        "structured_body": body,
+        "answer_version": version,
     }
 
 
@@ -250,11 +394,13 @@ def upsertStandingAnswer(
     now: Optional[datetime] = None,
     *,
     chat_scope: str = "direct",
+    structured_body: Optional[Dict[str, Any]] = None,
+    delta_ops: Optional[List[Dict[str, Any]]] = None,
 ) -> bool:
-    """写入/覆盖一条常驻答案（同签名不新增行）。
+    """写入/覆盖一条常驻答案（同签名不新增行；结构化正文+版本历史，HS-06）。
 
-    作用域三元组不全时不落行（fail-closed，返回 False）——不存在「缺作用
-    域的常驻答案」这种形态。
+    作用域三元组不全时不落行（fail-closed，返回 False）。写入原子：主表 + 历史
+    快照同事务，任一失败回滚（不留半写状态）；块 id 沿用既有 main 块（稳定）。
     """
     scope = _scope(manager, chat_scope)
     conn = _persist_conn(manager)
@@ -266,24 +412,72 @@ def upsertStandingAnswer(
             return False
     now = now or datetime.now(timezone.utc)
     iso = now.isoformat(timespec="seconds")
+    basedOn = [str(item) for item in (based_on or [])]
+    sig = questionSignature(question)
     with getattr(manager, "_persist_db_lock", None) or _NullLock():
-        conn.execute(
-            """INSERT INTO standing_answers
-               (agent_id, neuser_id, user_id, chat_scope, question_signature, question,
-                answer, based_on, refreshed_at, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-               ON CONFLICT(agent_id, neuser_id, user_id, chat_scope, question_signature) DO UPDATE SET
-                 question=excluded.question, answer=excluded.answer,
-                 based_on=excluded.based_on, refreshed_at=excluded.refreshed_at,
-                 updated_at=excluded.updated_at""",
-            (
-                scope[0], scope[1], scope[2], scope[3], questionSignature(question),
-                question, answer,
-                json.dumps(list(based_on or []), ensure_ascii=False),
-                iso, iso, iso,
-            ),
-        )
-        conn.commit()
+        existing = None
+        try:
+            existingRow = conn.execute(
+                "SELECT question, answer, based_on, refreshed_at, structured_body,"
+                " answer_version FROM standing_answers WHERE agent_id=? AND neuser_id=?"
+                " AND user_id=? AND chat_scope=? AND question_signature=?",
+                (*scope, sig),
+            ).fetchone()
+            if existingRow is not None:
+                existing = _standingRowToAnswer(existingRow)
+        except sqlite3.Error:
+            existing = None
+        if structured_body is not None:
+            body = json.loads(json.dumps(structured_body))
+        else:
+            body = _mergeStructuredBody(
+                question, answer, basedOn, iso,
+                existing.get("structured_body") if existing else None,
+            )
+        if delta_ops is not None:
+            body["lastDelta"] = delta_ops
+        version = int(existing.get("answer_version") or 0) + 1 if existing else 1
+        bodyJson = json.dumps(body, ensure_ascii=False)
+        basedOnJson = json.dumps(basedOn, ensure_ascii=False)
+        try:
+            conn.execute(
+                """INSERT INTO standing_answers
+                   (agent_id, neuser_id, user_id, chat_scope, question_signature, question,
+                    answer, based_on, refreshed_at, created_at, updated_at,
+                    structured_body, answer_version)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(agent_id, neuser_id, user_id, chat_scope, question_signature) DO UPDATE SET
+                     question=excluded.question, answer=excluded.answer,
+                     based_on=excluded.based_on, refreshed_at=excluded.refreshed_at,
+                     updated_at=excluded.updated_at,
+                     structured_body=excluded.structured_body,
+                     answer_version=excluded.answer_version""",
+                (
+                    scope[0], scope[1], scope[2], scope[3], sig,
+                    question, answer, basedOnJson, iso, iso, iso,
+                    bodyJson, version,
+                ),
+            )
+            conn.execute(
+                """INSERT OR REPLACE INTO standing_answer_versions
+                   (agent_id, neuser_id, user_id, chat_scope, question_signature, version,
+                    question, answer, structured_body, based_on, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (*scope, sig, version, question, answer, bodyJson, basedOnJson, iso),
+            )
+            conn.execute(
+                "DELETE FROM standing_answer_versions WHERE agent_id=? AND neuser_id=?"
+                " AND user_id=? AND chat_scope=? AND question_signature=? AND version <= ?",
+                (*scope, sig, version - STANDING_HISTORY_LIMIT),
+            )
+            conn.commit()
+        except Exception as e:  # noqa: BLE001 - 写失败回滚（主表/历史零变更）
+            try:
+                conn.rollback()
+            except Exception:  # noqa: BLE001
+                pass
+            logger.warning("常驻答案写入失败（已回滚）: %s", e)
+            return False
     return True
 
 
@@ -307,7 +501,8 @@ def lookupStandingAnswer(
     ):
         return None
     selectSql = (
-        "SELECT question, answer, based_on, refreshed_at FROM standing_answers"
+        "SELECT question, answer, based_on, refreshed_at, structured_body, answer_version"
+        " FROM standing_answers"
         " WHERE agent_id = ? AND neuser_id = ? AND user_id = ? AND chat_scope = ?"
     )
     with getattr(manager, "_persist_db_lock", None) or _NullLock():
@@ -342,14 +537,10 @@ def lookupStandingAnswer(
     return _standingRowToAnswer(bestRow)
 
 
-def _standingHealthForHit(
-    manager: Any, hit: Dict[str, Any], chat_scope: str,
-) -> Optional[Dict[str, Any]]:
-    """C4：按已命中的读面行校验 basedOn 健康状态（lookup 一次、健康校验复用）。"""
-    target_scope = _scope(manager, chat_scope)
-    if target_scope is None:
-        return None
-    scoped_memories = _memoriesInScope(manager, target_scope)
+def _retractionStateForBasedOn(
+    scoped_memories: Dict[str, Any], basedOn: List[str],
+) -> Dict[str, Any]:
+    """按作用域快照校验 basedOn 健康状态（valid/retracted；lookup 与刷新共用）。"""
     scoped_ids = set(scoped_memories)
     lifecycle_of = {
         memory_id: str(getattr(mem, "lifecycle_stage", "")).lower()
@@ -357,7 +548,7 @@ def _standingHealthForHit(
     }
     valid: List[str] = []
     retracted: List[Dict[str, str]] = []
-    for bid in hit["based_on"]:
+    for bid in basedOn or []:
         if bid not in scoped_ids:
             retracted.append({"id": bid, "reason": "source row no longer in scope"})
             continue
@@ -370,7 +561,20 @@ def _standingHealthForHit(
             retracted.append({"id": bid, "reason": reason})
             continue
         valid.append(bid)
-    return {"question": hit["question"], "valid": valid, "retracted": retracted}
+    return {"valid": valid, "retracted": retracted}
+
+
+def _standingHealthForHit(
+    manager: Any, hit: Dict[str, Any], chat_scope: str,
+) -> Optional[Dict[str, Any]]:
+    """C4：按已命中的读面行校验 basedOn 健康状态（lookup 一次、健康校验复用）。"""
+    target_scope = _scope(manager, chat_scope)
+    if target_scope is None:
+        return None
+    state = _retractionStateForBasedOn(
+        _memoriesInScope(manager, target_scope), hit["based_on"],
+    )
+    return {"question": hit["question"], **state}
 
 
 def standingAnswerHealth(
@@ -402,10 +606,20 @@ def standingAnswerMemories(
     hit = lookupStandingAnswer(manager, query, chat_scope=chat_scope)
     if hit is None:
         return None
-    content = hit["answer"]
+    body = json.loads(json.dumps(
+        hit.get("structured_body")
+        or _structuredBodyFromParts(
+            str(hit.get("question") or ""), str(hit.get("answer") or ""),
+            hit.get("based_on") or [], hit.get("refreshed_at") or "",
+        )
+    ))
+    content = _structuredText(body) or str(hit.get("answer") or "")
     health = _standingHealthForHit(manager, hit, chat_scope)
     if health and health.get("retracted"):
-        content = content + _retractionSuffix(health["retracted"])
+        if _applyRetractionToBody(body, health["retracted"]):
+            # HS-06：反撤回改写块并写回（原答案保留 + 显式失效说明），失败不阻断注入
+            _persistStructuredRewrite(manager, hit, body, chat_scope)
+        content = _structuredText(body) or content
     return [
         {
             "id": f"standing:{questionSignature(hit['question'])}",
@@ -417,6 +631,7 @@ def standingAnswerMemories(
                 "based_on": hit["based_on"],
                 "refreshed_at": hit["refreshed_at"],
                 "question": hit["question"],
+                "answer_version": hit.get("answer_version"),
             },
             "temperature": 100.0,
         }
@@ -433,6 +648,116 @@ def _retractionSuffix(retracted: List[Dict[str, str]]) -> str:
     return (
         "\n[引用已失效：该答案的部分依据记忆已被取代或遗忘——" + parts + "]"
     )
+
+
+def _getStandingRow(
+    conn: sqlite3.Connection, scope: Tuple[str, str, str, str], question: str,
+) -> Optional[Dict[str, Any]]:
+    row = conn.execute(
+        "SELECT question, answer, based_on, refreshed_at, structured_body, answer_version"
+        " FROM standing_answers WHERE agent_id=? AND neuser_id=? AND user_id=?"
+        " AND chat_scope=? AND question_signature=?",
+        (*scope, questionSignature(question)),
+    ).fetchone()
+    if row is None:
+        return None
+    return _standingRowToAnswer(row)
+
+
+def _persistStructuredRewrite(
+    manager: Any, hit: Dict[str, Any], body: Dict[str, Any], chat_scope: str,
+) -> bool:
+    """HS-06：反撤回改写后的结构化正文写回主表并追加历史版本（原子，失败告警）。"""
+    scope = _scope(manager, chat_scope)
+    conn = _persist_conn(manager)
+    if scope is None or conn is None:
+        return False
+    question = str(hit.get("question") or "")
+    if not question:
+        return False
+    text = _structuredText(body)
+    version = int(hit.get("answer_version") or 1) + 1
+    nowIso = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    sig = questionSignature(question)
+    basedOn = [str(item) for item in (hit.get("based_on") or [])]
+    bodyJson = json.dumps(body, ensure_ascii=False)
+    basedOnJson = json.dumps(basedOn, ensure_ascii=False)
+    with getattr(manager, "_persist_db_lock", None) or _NullLock():
+        try:
+            conn.execute(
+                "UPDATE standing_answers SET answer=?, structured_body=?, answer_version=?,"
+                " updated_at=? WHERE agent_id=? AND neuser_id=? AND user_id=?"
+                " AND chat_scope=? AND question_signature=?",
+                (text, bodyJson, version, nowIso, *scope, sig),
+            )
+            conn.execute(
+                """INSERT OR REPLACE INTO standing_answer_versions
+                   (agent_id, neuser_id, user_id, chat_scope, question_signature, version,
+                    question, answer, structured_body, based_on, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (*scope, sig, version, question, text, bodyJson, basedOnJson, nowIso),
+            )
+            conn.execute(
+                "DELETE FROM standing_answer_versions WHERE agent_id=? AND neuser_id=?"
+                " AND user_id=? AND chat_scope=? AND question_signature=? AND version <= ?",
+                (*scope, sig, version - STANDING_HISTORY_LIMIT),
+            )
+            conn.commit()
+        except Exception as e:  # noqa: BLE001 - 改写落库失败不阻断注入（留告警）
+            try:
+                conn.rollback()
+            except Exception:  # noqa: BLE001
+                pass
+            logger.warning("常驻答案反撤回改写落库失败（不阻断注入）: %s", e)
+            return False
+    hit["answer"] = text
+    hit["structured_body"] = body
+    hit["answer_version"] = version
+    return True
+
+
+def getStandingAnswerHistory(
+    manager: Any, question: str, *, chat_scope: str = "direct",
+    limit: int = STANDING_HISTORY_LIMIT,
+) -> List[Dict[str, Any]]:
+    """HS-06：按作用域读常驻答案版本历史（最新在前；上限 STANDING_HISTORY_LIMIT）。"""
+    scope = _scope(manager, chat_scope)
+    conn = _persist_conn(manager)
+    if scope is None or conn is None or not (question or "").strip():
+        return []
+    sig = questionSignature(question)
+    with getattr(manager, "_persist_db_lock", None) or _NullLock():
+        rows = conn.execute(
+            "SELECT version, question, answer, structured_body, based_on, created_at"
+            " FROM standing_answer_versions WHERE agent_id=? AND neuser_id=? AND user_id=?"
+            " AND chat_scope=? AND question_signature=? ORDER BY version DESC LIMIT ?",
+            (*scope, sig, max(1, min(int(limit or STANDING_HISTORY_LIMIT), STANDING_HISTORY_LIMIT))),
+        ).fetchall()
+
+    def _v(row: Any, key: str, index: int):
+        try:
+            return row[key]
+        except (KeyError, IndexError, TypeError):
+            try:
+                return row[index]
+            except (KeyError, IndexError, TypeError):
+                return None
+
+    out: List[Dict[str, Any]] = []
+    for row in rows:
+        try:
+            basedOn = json.loads(_v(row, "based_on", 4) or "[]")
+        except (ValueError, TypeError):
+            basedOn = []
+        out.append({
+            "version": int(_v(row, "version", 0) or 0),
+            "question": _v(row, "question", 1),
+            "answer": _v(row, "answer", 2),
+            "structured_body": _parseStructuredBody(_v(row, "structured_body", 3)),
+            "based_on": basedOn,
+            "created_at": _v(row, "created_at", 5),
+        })
+    return out
 
 
 def _parseSynthesisJson(text: str) -> Optional[Dict[str, Any]]:
@@ -550,7 +875,36 @@ def refreshStandingAnswers(
     synthGroups = 0
     written: List[str] = []
     for topic, members in by_topic.items():
-        evidence_ids = [getattr(m, "id", "") for m in members[:8]]
+        evidence_ids = [str(getattr(m, "id", "") or "") for m in members[:8]]
+        existing = None
+        try:
+            existing = _getStandingRow(conn, scope, topic)
+        except sqlite3.Error:
+            existing = None
+        if existing is not None and existing.get("answer"):
+            oldIds = [str(item) for item in (existing.get("based_on") or [])]
+            if oldIds == evidence_ids:
+                # HS-06：证据未变 → 零 LLM、零写入、整行逐字节不变；仅失效引用做改写
+                health = _retractionStateForBasedOn(
+                    _memoriesInScope(manager, scope), oldIds,
+                )
+                if health.get("retracted"):
+                    body = json.loads(json.dumps(
+                        existing.get("structured_body")
+                        or _structuredBodyFromParts(
+                            topic, str(existing.get("answer") or ""), oldIds,
+                            existing.get("refreshed_at") or "",
+                        )
+                    ))
+                    if _applyRetractionToBody(body, health["retracted"]):
+                        body["lastDelta"] = [{
+                            "op": "mark_retracted",
+                            "blockId": standingBlockId(topic),
+                            "sources": [item["id"] for item in health["retracted"]],
+                        }]
+                        if _persistStructuredRewrite(manager, existing, body, chat_scope):
+                            written.append(topic)
+                continue
         answer = "；".join(
             (getattr(m, "content", "") or "").strip() for m in members[:4]
         )
@@ -566,8 +920,20 @@ def refreshStandingAnswers(
                 _SYNTH_COUNTERS["written"] += 1
             else:
                 _SYNTH_COUNTERS["fallback"] += 1
+        changed = (
+            existing is None
+            or str(existing.get("answer") or "") != answer
+            or [str(item) for item in (existing.get("based_on") or [])] != [
+                str(x) for x in evidence_ids
+            ]
+        )
+        delta_ops = [{
+            "op": "upsert_block" if changed else "noop",
+            "blockId": standingBlockId(topic),
+        }]
         if upsertStandingAnswer(
             manager, topic, answer, evidence_ids, now=now, chat_scope=chat_scope,
+            delta_ops=delta_ops,
         ):
             written.append(topic)
         if len(written) >= REFRESH_MAX_MEMORIES:
