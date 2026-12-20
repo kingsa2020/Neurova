@@ -25,7 +25,12 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from neurova.cognitive_layers.memory_layer.entity_normalization import (
     DEFAULT_SCOPE,
+    NON_FUZZY_ENTITY_TYPES,
+    attachCreateAudit,
     chooseCanonical,
+    entityScoringEnabled,
+    evaluateNormalizationDecision,
+    evidenceKeys,
     hasAliasShape,
     mergedMetadata,
     normalizeName,
@@ -219,6 +224,7 @@ class DependencyGraph:
         self._downstream_cache: Dict[str, Tuple[List[str], float]] = {}
         self._upstream_cache: Dict[str, Tuple[List[str], float]] = {}
         self._cache_ttl: float = 300  # 5 分钟
+        self._last_normalization_trace: Optional[Dict[str, Any]] = None
 
         # 持久化
         if db_path:
@@ -344,6 +350,12 @@ class DependencyGraph:
                 if existing.scope != entity.scope:
                     logger.warning("拒绝跨作用域复用实体 ID: %s", entity.id)
                     return False
+                if existing.entity_type != entity.entity_type:
+                    logger.warning(
+                        "拒绝同 ID 覆写实体类型: %s (%s -> %s)",
+                        entity.id, existing.entity_type, entity.entity_type,
+                    )
+                    return False
                 existingKey = str(existing.subject_key or "").strip()
                 if incomingKey and existingKey and incomingKey != existingKey:
                     logger.warning(
@@ -375,8 +387,12 @@ class DependencyGraph:
                     incomingKey, conflicting[0].subject_key,
                 )
                 return False
-            canonical = chooseCanonical(entity, candidates)
+            neighborMap = self._neighborMapForScope(scope)
+            decision = evaluateNormalizationDecision(entity, candidates, neighborMap=neighborMap)
+            self._last_normalization_trace = decision
+            canonical = chooseCanonical(entity, candidates, neighborMap=neighborMap)
             if canonical is None:
+                attachCreateAudit(entity, decision)
                 self.entities[entity.id] = entity
                 self._save_entity_to_db(entity)
                 self._invalidate_cache()
@@ -384,8 +400,13 @@ class DependencyGraph:
 
             if incomingKey and not str(canonical.subject_key or "").strip():
                 canonical.subject_key = incomingKey
-            canonical.metadata = mergedMetadata(canonical, entity)
+            canonical.metadata = mergedMetadata(canonical, entity, decision=decision)
             canonical.updated_at = time.time()
+            logger.info(
+                "实体归一合并: %s(%s) -> %s(%s) score=%.4f signal=%s",
+                entity.id, entity.name, canonical.id, canonical.name,
+                decision["score"], decision["signals"]["signalType"],
+            )
             self._save_entity_to_db(canonical)
             self.entities.pop(entity.id, None)
             if self._db_path:
@@ -405,6 +426,23 @@ class DependencyGraph:
                     conn.close()
             self._invalidate_cache()
             return True
+
+    def lastNormalizationTrace(self) -> Optional[Dict[str, Any]]:
+        """HS-11 读面：返回最近一次实体归一决策 trace（含信号分解与阈值）。"""
+        with self._lock:
+            if self._last_normalization_trace is None:
+                return None
+            return dict(self._last_normalization_trace)
+
+    def _neighborMapForScope(self, scope: Tuple[str, str, str, str]) -> Dict[str, set]:
+        """构建同作用域实体邻接表（仅含本作用域边，绝不跨作用域串共现）。"""
+        neighbors: Dict[str, set] = defaultdict(set)
+        for edge in self.edges:
+            if edge.scope != scope:
+                continue
+            neighbors[edge.source_id].add(edge.target_id)
+            neighbors[edge.target_id].add(edge.source_id)
+        return neighbors
 
     def _normalizationCandidates(self, entity: EntityNode) -> List[EntityNode]:
         candidate_ids = set()
@@ -429,15 +467,31 @@ class DependencyGraph:
                 conn.close()
         incoming_name = normalizeName(entity.name)
         incoming_person_id = str(entity.metadata.get("person_id") or "")
-        candidate_ids.update(
-            candidate.id for candidate in self.entitiesInScope(entity.scope)
-            if (incoming_person_id and str(candidate.metadata.get("person_id") or "") == incoming_person_id)
-            or any(
+        incoming_evidence = evidenceKeys(entity.metadata or {})
+        scoped_nodes = self.entitiesInScope(entity.scope)
+        use_composite = entityScoringEnabled() and entity.entity_type not in NON_FUZZY_ENTITY_TYPES
+        for candidate in scoped_nodes:
+            if incoming_person_id and str(candidate.metadata.get("person_id") or "") == incoming_person_id:
+                candidate_ids.add(candidate.id)
+                continue
+            if any(
                 name.startswith(incoming_name) or incoming_name.startswith(name)
                 or hasAliasShape(incoming_name, name)
                 for name in _entityNames(candidate)
-            )
-        )
+            ):
+                candidate_ids.add(candidate.id)
+                continue
+            # HS-11：同作用域同类型非模糊实体，开放字符 bigram / 共享证据候选召回
+            if use_composite and candidate.entity_type == entity.entity_type:
+                if incoming_evidence and (incoming_evidence & evidenceKeys(candidate.metadata or {})):
+                    candidate_ids.add(candidate.id)
+                    continue
+                cand_norm = normalizeName(candidate.name)
+                if len(incoming_name) >= 2 and len(cand_norm) >= 2:
+                    in_bigrams = {incoming_name[i:i + 2] for i in range(len(incoming_name) - 1)}
+                    ex_bigrams = {cand_norm[i:i + 2] for i in range(len(cand_norm) - 1)}
+                    if in_bigrams & ex_bigrams:
+                        candidate_ids.add(candidate.id)
         return [self.entities[entity_id] for entity_id in candidate_ids if entity_id in self.entities]
 
     def entitiesInScope(self, scope) -> List[EntityNode]:
@@ -448,12 +502,17 @@ class DependencyGraph:
         normalized = normalizeScope(scope)
         return [edge for edge in self.edges if edge.scope == normalized]
 
-    def find_entities(self, name: str, scope) -> List[EntityNode]:
+    def find_entities(
+        self, name: str, scope, *, entity_type: Optional[str] = None,
+    ) -> List[EntityNode]:
         normalizedName = normalizeName(name)
         return [
             entity for entity in self.entitiesInScope(scope)
-            if entity.id == name or name in (entity.metadata.get("merged_from") or [])
-            or normalizedName in _entityNames(entity)
+            if (entity_type is None or entity.entity_type == entity_type)
+            and (
+                entity.id == name or name in (entity.metadata.get("merged_from") or [])
+                or normalizedName in _entityNames(entity)
+            )
         ]
 
     def get_entity(self, entity_id: str, scope=None) -> Optional[EntityNode]:

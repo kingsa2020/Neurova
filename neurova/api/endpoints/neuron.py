@@ -146,7 +146,9 @@ async def create_entity(
         graph = get_shared_graph()
         scope = _request_scope(current_user, agent_id, chat_scope)
         entity = EntityNode(
-            id="entity_" + hashlib.sha256(f"{scope}\0{request.name}".encode()).hexdigest()[:16],
+            id="entity_" + hashlib.sha256(
+                f"{scope}\0{request.entity_type}\0{request.name}".encode()
+            ).hexdigest()[:16],
             name=request.name,
             entity_type=request.entity_type,
             metadata=request.metadata,
@@ -155,7 +157,10 @@ async def create_entity(
         )
         if not graph.add_entity(entity):
             raise HTTPException(status_code=409, detail="实体 ID 或作用域冲突")
-        canonical = next(iter(graph.find_entities(request.name, scope)), entity)
+        canonical = next(
+            iter(graph.find_entities(request.name, scope, entity_type=request.entity_type)),
+            entity,
+        )
         return {
             "success": True,
             "data": canonical.__dict__,
