@@ -21,12 +21,14 @@ def test_mergeReviewQueueReadAndResolve():
     app.include_router(sleep_api.router, prefix="/api/v1/sleep")
     client = TestClient(app)
     consolidation = SleepConsolidation(memory_manager=None, storage=None)
-    consolidation._merge_review_queue = [{
-        "review_id": "review-1", "merge_id": "merged-1", "status": "pending",
-        "agent_id": "default", "neuser_id": "tester", "user_id": "tester",
-        "chat_scope": "direct", "timestamp": 1.0, "source_total": 2,
-        "merge_stats": {"temperatureVar": 900.0},
-    }]
+    consolidation._merge_review_store.enqueue(
+        {
+            "review_id": "review-1", "merge_id": "merged-1", "status": "pending",
+            "timestamp": 1.0, "source_total": 2,
+            "merge_stats": {"temperatureVar": 900.0},
+        },
+        scope=("default", "tester", "tester", "direct"),
+    )
     agent = SimpleNamespace(
         sleep_consolidation=consolidation,
         config=SimpleNamespace(owner_user_id="tester"),

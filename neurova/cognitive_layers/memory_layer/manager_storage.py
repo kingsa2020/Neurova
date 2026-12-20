@@ -472,6 +472,18 @@ def _migrateStandingStructured(conn) -> None:
 register_migration(14, _migrateStandingStructured, domain=MEMORY_BODY_DOMAIN)
 
 
+def _migrateMergeReviewQueue(conn) -> None:
+    """memory 域 v15：合并复核队列持久化与四元作用域表（HS-13）。"""
+    from neurova.cognitive_layers.memory_layer.merge_review_queue import (
+        ensureMergeReviewQueueSchema,
+    )
+
+    ensureMergeReviewQueueSchema(conn)
+
+
+register_migration(15, _migrateMergeReviewQueue, domain=MEMORY_BODY_DOMAIN)
+
+
 class MemoryStorageMixin:
 
     # M-25: id 为全表主键, 原 INSERT OR REPLACE 按 id 覆盖 —— A 作用域自定义 id

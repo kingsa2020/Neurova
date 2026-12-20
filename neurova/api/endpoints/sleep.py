@@ -505,16 +505,28 @@ async def get_memory_merge(
     return _findHistory(agent, user, "get_memory_merges", "merge_id", merge_id)
 
 
+def _mergeReviewScope(agent_id: str, user: dict, chat_scope: str) -> tuple:
+    from neurova.collaboration.memory_scope import isExplicitScope
+
+    if not isExplicitScope(chat_scope):
+        raise HTTPException(status_code=422, detail=f"非法 chat_scope: {chat_scope}")
+    neuser_id = str(user.get("neuser_id") or user.get("tenant_id") or user.get("sub") or "default")
+    user_id = str(user.get("user_id") or user.get("sub") or "default")
+    return (str(agent_id or "default"), neuser_id, user_id, str(chat_scope or "direct"))
+
+
 @router.get("/{agent_id}/merge-reviews")
 async def get_merge_reviews(
     request: Request,
     agent_id: str = Path(..., description="Agent ID"),
     user: dict = Depends(get_current_user),
     status: str = Query(default="pending", description="pending/resolved/空"),
+    chat_scope: str = Query(default="direct", description="聊天作用域（direct / room:<id>）"),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
 ) -> List[Dict[str, Any]]:
-    """M4 高方差合并复核队列（只读；未决产物不自动归档）。"""
+    """M4/HS-13 高方差合并复核队列（作用域持久化 DB 读面；未决产物不自动归档）。"""
+    scope = _mergeReviewScope(agent_id, user, chat_scope)
     manager = _get_sleep_manager(agent_id, user)
     reader = getattr(manager, "getMergeReviewQueue", None)
     if not callable(reader):
@@ -522,6 +534,7 @@ async def get_merge_reviews(
     return reader(
         limit=limit, offset=offset,
         status=status if status in ("pending", "resolved") else None,
+        scope=scope,
     )
 
 
@@ -531,17 +544,25 @@ async def resolve_merge_review(
     agent_id: str = Path(..., description="Agent ID"),
     review_id: str = Path(..., description="复核ID"),
     user: dict = Depends(get_current_user),
+    chat_scope: str = Query(default="direct", description="聊天作用域（direct / room:<id>）"),
     body: Optional[ResolveMergeReviewRequest] = None,
 ) -> Dict[str, Any]:
-    """M4 人工复核裁决：resolved 后产物才回常规归档/巩固判据。"""
+    """M4/HS-13 人工复核裁决（作用域门+幂等；resolved 后产物才回常规归档/巩固判据）。"""
+    scope = _mergeReviewScope(agent_id, user, chat_scope)
     manager = _get_sleep_manager(agent_id, user)
     resolver = getattr(manager, "resolveMergeReview", None)
     if not callable(resolver):
         raise HTTPException(status_code=404, detail="合并复核队列不可用")
-    entry = resolver(
-        review_id,
-        resolution=str((body or ResolveMergeReviewRequest()).resolution),
-    )
+    decided_by = str(user.get("user_id") or user.get("username") or user.get("sub") or "")
+    try:
+        entry = resolver(
+            review_id,
+            resolution=str((body or ResolveMergeReviewRequest()).resolution),
+            decided_by=decided_by,
+            scope=scope,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     if entry is None:
         raise HTTPException(status_code=404, detail="复核项不存在")
     return entry

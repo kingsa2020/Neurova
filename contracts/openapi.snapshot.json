@@ -85265,7 +85265,7 @@
       },
       "/api/v1/sleep/{agent_id}/merge-reviews": {
         "get": {
-          "description": "M4 高方差合并复核队列（只读；未决产物不自动归档）。",
+          "description": "M4/HS-13 高方差合并复核队列（作用域持久化 DB 读面；未决产物不自动归档）。",
           "operationId": "get_merge_reviews__agent_id__merge_reviews_get",
           "parameters": [
             {
@@ -85288,6 +85288,18 @@
                 "default": "pending",
                 "description": "pending/resolved/空",
                 "title": "Status",
+                "type": "string"
+              }
+            },
+            {
+              "description": "聊天作用域（direct / room:<id>）",
+              "in": "query",
+              "name": "chat_scope",
+              "required": false,
+              "schema": {
+                "default": "direct",
+                "description": "聊天作用域（direct / room:<id>）",
+                "title": "Chat Scope",
                 "type": "string"
               }
             },
@@ -85355,7 +85367,7 @@
       },
       "/api/v1/sleep/{agent_id}/merge-reviews/{review_id}/resolve": {
         "post": {
-          "description": "M4 人工复核裁决：resolved 后产物才回常规归档/巩固判据。",
+          "description": "M4/HS-13 人工复核裁决（作用域门+幂等；resolved 后产物才回常规归档/巩固判据）。",
           "operationId": "resolve_merge_review__agent_id__merge_reviews__review_id__resolve_post",
           "parameters": [
             {
@@ -85377,6 +85389,18 @@
               "schema": {
                 "description": "复核ID",
                 "title": "Review Id",
+                "type": "string"
+              }
+            },
+            {
+              "description": "聊天作用域（direct / room:<id>）",
+              "in": "query",
+              "name": "chat_scope",
+              "required": false,
+              "schema": {
+                "default": "direct",
+                "description": "聊天作用域（direct / room:<id>）",
+                "title": "Chat Scope",
                 "type": "string"
               }
             }
