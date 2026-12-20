@@ -892,16 +892,53 @@ MEMORY_RERANK_RAW_WEIGHTS: Dict[str, float] = {
 #: 本地 rank 混合重排常数（与 RRF 同款 k=60；rank 空间免疫通道量纲）
 LOCAL_RERANK_K = 60
 
+#: HS-01：本地词法增益特征权重 + 默认姿态（E1 冻结重放门控结论；False=显式档）
+MEMORY_RERANK_LEXICAL_WEIGHT = 0.15
+LOCAL_RERANK_LEXICAL_DEFAULT = False
 
-def _buildLocalRankReranker():
+
+def memoryRerankLexicalEnabled() -> bool:
+    """本地重排词法特征开关：显式 env 优先，未设取 E1 门控结论常量。"""
+    raw = str(os.environ.get("NEUROVA_MEMORY_RERANK_LEXICAL") or "").strip().lower()
+    if not raw:
+        return bool(LOCAL_RERANK_LEXICAL_DEFAULT)
+    return raw not in ("0", "false", "off", "no", "disabled")
+
+
+def _memoryLexicalTokens(text: str) -> set:
+    """查询/正文词法 token：英文数字词（>=2）+ 中文 2-gram。"""
+    import re
+
+    lowered = str(text or "").lower()
+    tokens = {word for word in re.findall(r"[a-z0-9]{2,}", lowered)}
+    cjk = "".join(re.findall(r"[\u4e00-\u9fff]", lowered))
+    for idx in range(len(cjk) - 1):
+        tokens.add(cjk[idx:idx + 2])
+    return tokens
+
+
+def _memoryLexicalOverlap(query: str, content: str) -> float:
+    """查询侧 token 被候选正文覆盖的比例（0..1）。"""
+    queryTokens = _memoryLexicalTokens(query)
+    if not queryTokens:
+        return 0.0
+    contentTokens = _memoryLexicalTokens(content)
+    if not contentTokens:
+        return 0.0
+    return len(queryTokens & contentTokens) / float(len(queryTokens))
+
+
+def _buildLocalRankReranker(lexical: Optional[bool] = None):
     """默认本地混合重排：通道 rank + 融合先验再加权（零外部依赖）。
 
     与 ``weight`` 模式的区别：weight 吃的是通道原始分（量纲异质，min-max
     归一后仍可能被 category 这类常数分带偏）；本模式吃的是各通道**名次**，
     与生产 RRF 同一 rank 空间——默认姿态必须先保证不劣化，再谈提升。
-    E1 三态实测与无重排基线逐 query 同序（0 回归）；真正的增量留给
-    模型 provider（env 在场自动切 model）。
+    HS-01：``lexical`` 开时追加查询-正文词法重叠秩通道（仅重叠>0 的候选入秩，
+    权重 ``MEMORY_RERANK_LEXICAL_WEIGHT``）；默认姿态由 E1 门控常量决定。
     """
+    lexicalEnabled = memoryRerankLexicalEnabled() if lexical is None else bool(lexical)
+
     def rerank(query, memories):
         channels: Dict[str, List[Tuple[float, str]]] = {}
         for mem in memories:
@@ -916,6 +953,18 @@ def _buildLocalRankReranker():
             (float(getattr(mem, "score", 0.0) or 0.0), str(mem.memory_id))
             for mem in memories
         ]
+        weights = dict(MEMORY_RERANK_WEIGHTS)
+        if lexicalEnabled:
+            lexicalPairs: List[Tuple[float, str]] = []
+            for mem in memories:
+                overlap = _memoryLexicalOverlap(
+                    query, str(getattr(mem, "content", "") or "")
+                )
+                if overlap > 0:
+                    lexicalPairs.append((overlap, str(mem.memory_id)))
+            if lexicalPairs:
+                channels["lexical"] = lexicalPairs
+                weights["lexical"] = MEMORY_RERANK_LEXICAL_WEIGHT
         ranks: Dict[str, Dict[str, int]] = {}
         for channel, pairs in channels.items():
             pairs.sort(key=lambda item: (-item[0], item[1]))
@@ -924,7 +973,7 @@ def _buildLocalRankReranker():
         for mem in memories:
             memoryId = str(mem.memory_id)
             score = 0.0
-            for channel, weight in MEMORY_RERANK_WEIGHTS.items():
+            for channel, weight in weights.items():
                 rank = ranks.get(channel, {}).get(memoryId)
                 if rank:
                     score += weight / (LOCAL_RERANK_K + rank)
@@ -934,10 +983,11 @@ def _buildLocalRankReranker():
             "method": "local_rank",
             "note": None,
             "channels": sorted(channels),
+            "lexical": lexicalEnabled,
         }
         return [memoryId for _, memoryId in scored]
 
-    rerank.lastTrace = {"method": "local_rank", "note": None}
+    rerank.lastTrace = {"method": "local_rank", "note": None, "lexical": lexicalEnabled}
     return rerank
 
 
@@ -1028,8 +1078,69 @@ def buildMemoryReranker():
     elif method == "llm":
         method, providerKind = "model", "llm"
 
-    from neurova.knowledge.rerank.rerank_factory import buildRunner
+    from neurova.knowledge.rerank.rerank_factory import MemberChainRerankRunner, buildRunner
 
+    fallbackRaw = str(os.environ.get("NEUROVA_MEMORY_RERANK_FALLBACK_PROVIDERS") or "").strip()
+    memberSpecs = [(providerName, providerKind)]
+    memberSpecs.extend(
+        (name.strip(), providerKind) for name in fallbackRaw.split(",") if name.strip()
+    )
+    members = []
+    constructionNotes = []
+    for memberName, memberKind in memberSpecs:
+        memberRunner, actualMemberMethod, memberNote = buildRunner({
+            "method": "model",
+            "weights": MEMORY_RERANK_RAW_WEIGHTS,
+            "fallback_weights": None,  # HS-01：成员失败必须抛给链，不得成员内静默退化
+            "rerank_provider": memberName,
+            "rerank_provider_kind": memberKind,
+        })
+        if actualMemberMethod == "model":
+            members.append({"name": memberName or "(default)", "runner": memberRunner})
+        else:
+            constructionNotes.append({
+                "member": memberName or "(default)", "note": memberNote,
+            })
+
+    if members:
+        try:
+            cooldownSeconds = float(
+                os.environ.get("NEUROVA_MEMORY_RERANK_COOLDOWN_SECONDS") or 30.0
+            )
+        except (TypeError, ValueError):
+            cooldownSeconds = 30.0
+        chain = MemberChainRerankRunner(members, cooldownSeconds=cooldownSeconds)
+
+        def rerank(query, memories):
+            docs = _normalizedRerankDocs(memories)
+            scored = chain.rerank(query, docs)
+            chainTrace = dict(getattr(chain, "lastTrace", {}) or {})
+            rerank.lastTrace = {
+                "method": chainTrace.get("method", "model"),
+                "note": chainTrace.get("note"),
+                "degraded": bool(chainTrace.get("degraded", False)),
+                "member": chainTrace.get("member"),
+                "failedMembers": list(chainTrace.get("failedMembers") or []),
+                "cooldownRemaining": dict(chainTrace.get("cooldownRemaining") or {}),
+                "errors": list(chainTrace.get("errors") or []),
+                "members": [m["name"] for m in members],
+                "constructionNotes": constructionNotes,
+                "channels": sorted({
+                    key for doc in docs for key in doc
+                    if key not in ("index", "id", "content")
+                }),
+            }
+            return [docs[int(row["index"])]["id"] for row in scored]
+
+        rerank.lastTrace = {
+            "method": "model", "note": None, "degraded": False,
+            "member": None, "failedMembers": [], "cooldownRemaining": {},
+            "members": [m["name"] for m in members],
+            "constructionNotes": constructionNotes,
+        }
+        return rerank
+
+    # 无可用成员：沿用旧单 runner 装配（诚实退化 weight + note）
     runner, actualMethod, note = buildRunner({
         "method": method,
         "weights": MEMORY_RERANK_RAW_WEIGHTS,

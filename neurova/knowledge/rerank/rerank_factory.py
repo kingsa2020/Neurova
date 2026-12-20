@@ -41,6 +41,8 @@ def buildRunner(config: dict, providerResolver=None):
 
     method = (config.get("method") or "weight").strip().lower()
     weights = config.get("weights") or None
+    # HS-01：成员链要求失败上抛给链做切换——显式 fallback_weights=None 时不得在成员内静默退化
+    fallbackWeights = config.get("fallback_weights", weights)
     providerKind = str(config.get("rerank_provider_kind") or "http").strip().lower()
     if method not in ("weight", "model"):
         raise ValueError(f"未知 rerank method: {method!r}（有效值: weight / model）")
@@ -63,7 +65,7 @@ def buildRunner(config: dict, providerResolver=None):
             except rc.RerankConfigError as e:
                 return WeightRerankRunner(weights), "weight", {
                     "requested": "model", "provider_kind": "local_bge", "reason": e.reason}
-            return ModelRerankRunner(provider, fallback_weights=weights), "model", None
+            return ModelRerankRunner(provider, fallback_weights=fallbackWeights), "model", None
 
         if providerKind == "llm":
             from .llm_rerank_provider import buildLlmRerankProvider
@@ -73,7 +75,7 @@ def buildRunner(config: dict, providerResolver=None):
             except rc.RerankConfigError as e:
                 return WeightRerankRunner(weights), "weight", {
                     "requested": "model", "provider_kind": "llm", "reason": e.reason}
-            return ModelRerankRunner(provider, fallback_weights=weights), "model", None
+            return ModelRerankRunner(provider, fallback_weights=fallbackWeights), "model", None
 
         provider_name = str(config.get("rerank_provider") or "").strip()
         if providerResolver is None:
@@ -88,5 +90,81 @@ def buildRunner(config: dict, providerResolver=None):
         if provider is None:
             return WeightRerankRunner(weights), "weight", {
                 "requested": "model", "reason": "provider_unavailable:%s" % (provider_name or "(default)")}
-        return ModelRerankRunner(provider, fallback_weights=weights), "model", None
+        return ModelRerankRunner(provider, fallback_weights=fallbackWeights), "model", None
     return WeightRerankRunner(weights), "weight", None
+
+
+class MemberChainRerankRunner:
+    """重排成员链（HS-01）：按序尝试成员，失败记冷却并换下一个；全挂退化为输入序。
+
+    members: ``[{"name": str, "runner": <obj with rerank(query, docs)>}, ...]``
+    - 成员抛错 → 该成员进入冷却（``cooldownSeconds``，``clock`` 可注入便于测试）；
+    - 冷却中的成员跳过（原因记入 errors）；成功成员返回其 scored 列表；
+    - 全挂：按输入顺序返回 scored（等价不重排＝融合序），``lastTrace.method="degraded"``、
+      ``note="all_members_failed"``，并带 ``failedMembers``/``cooldownRemaining``/``errors``。
+    """
+
+    def __init__(self, members, *, cooldownSeconds: float = 30.0, clock=None):
+        import time as _time
+
+        self._members = list(members or [])
+        self._cooldownSeconds = max(0.0, float(cooldownSeconds))
+        self._clock = clock or _time.monotonic
+        self._cooldownUntil = {}
+        self.lastTrace = {
+            "method": "model", "note": None, "degraded": False,
+            "member": None, "failedMembers": [], "cooldownRemaining": {}, "errors": [],
+        }
+
+    def _cooldownRemaining(self, name: str, now: float) -> float:
+        until = self._cooldownUntil.get(name)
+        return max(0.0, until - now) if until else 0.0
+
+    def _snapshotCooldown(self, now: float):
+        out = {}
+        for member in self._members:
+            name = str(member.get("name") or "")
+            remaining = self._cooldownRemaining(name, now)
+            if remaining > 0:
+                out[name] = round(remaining, 1)
+        return out
+
+    def rerank(self, query, docs):
+        if not docs:
+            return []
+        now = self._clock()
+        errors = []
+        for member in self._members:
+            name = str(member.get("name") or "")
+            remaining = self._cooldownRemaining(name, now)
+            if remaining > 0:
+                errors.append({"member": name, "error": f"cooldown:{remaining:.1f}s"})
+                continue
+            try:
+                scored = member["runner"].rerank(query, docs)
+            except Exception as e:  # noqa: BLE001 - 成员失败换下一个成员（冷却后不再重打）
+                self._cooldownUntil[name] = now + self._cooldownSeconds
+                errors.append({"member": name, "error": f"{type(e).__name__}: {e}"})
+                continue
+            self._cooldownUntil.pop(name, None)
+            self.lastTrace = {
+                "method": "model", "note": None, "degraded": False, "member": name,
+                "failedMembers": [
+                    e["member"] for e in errors
+                    if not str(e.get("error") or "").startswith("cooldown:")
+                ],
+                "cooldownRemaining": self._snapshotCooldown(self._clock()),
+                "errors": errors,
+            }
+            return scored
+        self.lastTrace = {
+            "method": "degraded", "note": "all_members_failed", "degraded": True,
+            "member": None,
+            "failedMembers": [str(m.get("name") or "") for m in self._members],
+            "cooldownRemaining": self._snapshotCooldown(self._clock()),
+            "errors": errors,
+        }
+        return [
+            {"index": int(doc.get("index", pos)), "score": 0.0, "doc": doc}
+            for pos, doc in enumerate(docs)
+        ]
