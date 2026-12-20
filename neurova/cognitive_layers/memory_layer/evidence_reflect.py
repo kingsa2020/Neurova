@@ -18,6 +18,7 @@
 """
 from __future__ import annotations
 
+import inspect
 import json
 import re
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
@@ -102,6 +103,10 @@ def resolveReflectLlmFn(agent: Any) -> Optional[Callable[[str], str]]:
                 temperature=0.0,
                 max_tokens=REFLECT_MAX_OUTPUT_TOKENS,
             )
+            if inspect.isawaitable(response):
+                from neurova.mem_core import run_async_safely
+
+                response = run_async_safely(response)
             return responseText(response)
 
         _sync.__name__ = f"reflect_llm:{type(client).__name__}"
@@ -442,12 +447,16 @@ def synthesizeReflectAnswer(
                 "reason": f"{REASON_LLM_FAILED}: {type(exc).__name__}",
                 "answer": "", "based_on": [], "confidence": 0.0, "trace": traceOut,
             }
+        parsed = parseReflectResponse(rawText)
+        if parsed is None:
+            _recordReflectLlm(
+                scope=scope, llmFn=llm_fn, prompt=prompt, reply=str(rawText or ""),
+                status="failed", error_kind="parse",
+            )
+            return _rejected(REASON_INVALID_SCHEMA, trace=traceOut)
         _recordReflectLlm(
             scope=scope, llmFn=llm_fn, prompt=prompt, reply=str(rawText or ""), status="ok",
         )
-        parsed = parseReflectResponse(rawText)
-        if parsed is None:
-            return _rejected(REASON_INVALID_SCHEMA, trace=traceOut)
         if parsed["abstain"]:
             return _abstained(parsed.get("reason") or "model_abstained", trace=traceOut)
         invalid = [bid for bid in parsed["based_on"] if bid not in allowedIds]

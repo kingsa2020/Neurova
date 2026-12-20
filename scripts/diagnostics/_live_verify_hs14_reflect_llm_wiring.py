@@ -137,7 +137,7 @@ CALLS: list = []
 
 
 class FakeReflectClient:
-    def chat(self, messages, **kwargs):
+    async def chat(self, messages, **kwargs):
         prompt = messages[-1]["content"]
         CALLS.append(prompt)
         ids = re.findall(r"^- \[([^\]]+)\]", prompt, re.M)

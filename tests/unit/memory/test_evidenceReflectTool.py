@@ -364,7 +364,7 @@ def test_productionEndpointAndToolWireAgentLlm(tmp_path, monkeypatch):
     calls = []
 
     class FakeClient:
-        def chat(self, messages, **kwargs):
+        async def chat(self, messages, **kwargs):
             calls.append(messages[-1]["content"])
             return SimpleNamespace(content=json.dumps({
                 "answer": "LLM 证据答案：报销需要直属上级与财务双签",
@@ -419,3 +419,31 @@ def test_productionEndpointAndToolWireAgentLlm(tmp_path, monkeypatch):
     assert toolRes.get("success") is True, toolRes
     assert "LLM 证据答案" in str(toolRes.get("answer") or ""), toolRes
     assert len(calls) == 2, "memory_reflect 工具有 agent llm_client 时必须走 LLM 反思路径"
+
+def test_reflectMalformedLlmOutputRecordsFailedLedger(tmp_path, monkeypatch):
+    """LLM 输出畸形时账本如实记 failed/parse（不伪装 ok）。"""
+    from neurova.cognitive_layers.memory_layer.evidence_reflect import runEvidenceReflect
+    from neurova.cognitive_layers.memory_layer.llm_request_ledger import (
+        LlmRequestLedgerStore,
+        resetLlmRequestLedgerStore,
+        setLlmRequestLedgerStoreForTest,
+    )
+
+    monkeypatch.delenv("NEUROVA_MEMORY_REFLECT", raising=False)
+    manager = _makeManager(tmp_path)
+    with manager.request_scope(neuser_id="tenant-1", user_id="alice"):
+        manager.remember("报销审批需要直属上级与财务双签", memory_type="episodic")
+    ledger = LlmRequestLedgerStore(db_path=str(tmp_path / "reflect-ledger.db"))
+    resetLlmRequestLedgerStore()
+    setLlmRequestLedgerStoreForTest(ledger)
+    try:
+        result = runEvidenceReflect(
+            manager, "报销审批流程是什么", scope=SCOPE_ALICE,
+            llm_fn=lambda prompt: "not-a-json-answer",
+        )
+        assert result["status"] == "rejected"
+        assert result["reason"] == "invalid_response_schema"
+        rows = ledger.listEntries(scope=SCOPE_ALICE, limit=10, purpose="reflect")
+        assert rows and rows[0]["status"] == "failed" and rows[0]["error_kind"] == "parse"
+    finally:
+        setLlmRequestLedgerStoreForTest(None)
