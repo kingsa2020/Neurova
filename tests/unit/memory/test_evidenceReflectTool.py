@@ -348,3 +348,74 @@ def test_httpReflectEndpointAndToolRegistered(tmp_path, monkeypatch):
     from neurova.tool_layers.tool_executor_impl import ToolExecutor
 
     assert ToolExecutor._builtin_dispatch.get("memory_reflect") == "_execute_memory_reflect"
+
+def test_productionEndpointAndToolWireAgentLlm(tmp_path, monkeypatch):
+    """HS-14 生产入口闭环：HTTP 与 memory_reflect 工具在 agent 有 llm_client 时走 LLM 反思路径。"""
+    import asyncio
+
+    monkeypatch.setenv("NEUROVA_JWT_SECRET_KEY", "hs14_llm_wire_test_secret_0123456789")
+    monkeypatch.delenv("NEUROVA_MEMORY_REFLECT", raising=False)
+    from neurova.api.endpoints.memory import reflect as apiMod
+
+    manager = _makeManager(tmp_path, agent_id="default")
+    with manager.request_scope(neuser_id="tenant-1", user_id="alice"):
+        aliceId = manager.remember("报销审批需要直属上级与财务双签", memory_type="episodic")
+
+    calls = []
+
+    class FakeClient:
+        def chat(self, messages, **kwargs):
+            calls.append(messages[-1]["content"])
+            return SimpleNamespace(content=json.dumps({
+                "answer": "LLM 证据答案：报销需要直属上级与财务双签",
+                "based_on": [aliceId],
+                "abstain": False,
+                "confidence": 0.9,
+                "reason": "",
+            }, ensure_ascii=False))
+
+    agent = SimpleNamespace(
+        agent_id="default", llm_client=FakeClient(), memory_manager=manager,
+    )
+    monkeypatch.setattr(apiMod, "_get_memory_manager", lambda agent_id, user: manager)
+    import neurova.api.endpoints as endpointsModule
+
+    monkeypatch.setattr(endpointsModule, "get_agent_instance", lambda agent_id="": agent)
+    app = FastAPI()
+    app.include_router(apiMod.router, prefix="/api/v1/memory")
+    client = TestClient(app)
+    resp = client.post(
+        "/api/v1/memory/reflect?agent_id=default&chat_scope=direct",
+        json={"question": "报销审批流程是什么"},
+        headers=_authHeaders("alice", "tenant-1"),
+    )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()["data"]
+    assert data["status"] == "answered", data
+    assert "LLM 证据答案" in data["answer"], data
+    assert len(calls) == 1, "HTTP 有 agent llm_client 时必须走 LLM 反思路径"
+
+    from neurova.core.identity_context import clear_request_user_id, set_request_user_id
+    from neurova.core.turn_context import get_turn_chat_scope, set_turn_chat_scope
+    from neurova.tool_layers.memory_tools import MemoryToolsMixin
+
+    class _Tools(MemoryToolsMixin):
+        pass
+
+    tools = _Tools()
+    tools._agent = agent
+    prevChatScope = get_turn_chat_scope()
+    clear_request_user_id()
+    set_request_user_id("alice")
+    set_turn_chat_scope("direct")
+    try:
+        with manager.request_scope(neuser_id="tenant-1", user_id="alice"):
+            toolRes = asyncio.run(tools._execute_memory_reflect({
+                "question": "报销审批流程是什么",
+            }))
+    finally:
+        clear_request_user_id()
+        set_turn_chat_scope(prevChatScope)
+    assert toolRes.get("success") is True, toolRes
+    assert "LLM 证据答案" in str(toolRes.get("answer") or ""), toolRes
+    assert len(calls) == 2, "memory_reflect 工具有 agent llm_client 时必须走 LLM 反思路径"

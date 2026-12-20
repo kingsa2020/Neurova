@@ -81,6 +81,38 @@ REFLECT_PROMPT = (
 )
 
 
+REFLECT_MAX_OUTPUT_TOKENS = 800
+
+
+def resolveReflectLlmFn(agent: Any) -> Optional[Callable[[str], str]]:
+    """从 agent 解析同步 LLM 回调（chat 优先，generate 走既有 buildSyncLlmFn 单源）。
+
+    无客户端/无可用接口返回 None（调用方维持确定性证据拼接，不阻断）。
+    """
+    client = getattr(agent, "llm_client", None)
+    if client is None:
+        return None
+    chat = getattr(client, "chat", None)
+    if callable(chat):
+        def _sync(prompt: str) -> str:
+            from neurova.llm.response_text import responseText
+
+            response = chat(
+                [{"role": "user", "content": str(prompt or "")}],
+                temperature=0.0,
+                max_tokens=REFLECT_MAX_OUTPUT_TOKENS,
+            )
+            return responseText(response)
+
+        _sync.__name__ = f"reflect_llm:{type(client).__name__}"
+        return _sync
+    if hasattr(client, "generate"):
+        from neurova.cognitive_layers.memory_layer.sleep_induction import buildSyncLlmFn
+
+        return buildSyncLlmFn(client)
+    return None
+
+
 def reflectEnabled() -> bool:
     """HS-14 总开关：默认 on，显式假值关闭。"""
     import os

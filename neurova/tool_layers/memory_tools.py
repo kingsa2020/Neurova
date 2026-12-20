@@ -448,6 +448,7 @@ class MemoryToolsMixin:
                 return {"error": "缺少 memory_manager"}
             from neurova.cognitive_layers.memory_layer.entity_normalization import normalizeScope
             from neurova.cognitive_layers.memory_layer.evidence_reflect import (
+                resolveReflectLlmFn,
                 runEvidenceReflect,
             )
 
@@ -485,7 +486,7 @@ class MemoryToolsMixin:
                 memory_manager,
                 question,
                 scope=scope,
-                llm_fn=None,
+                llm_fn=resolveReflectLlmFn(self._agent),
                 cited_ids=citedIds,
             )
             return {"success": result.get("status") == "answered", **result}

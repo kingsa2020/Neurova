@@ -6,6 +6,7 @@
 ``NEUROVA_MEMORY_REFLECT=off`` 时返回 503；本端点是显式调用，不接 proactive_recall。
 """
 
+import asyncio
 from typing import Any, Dict, List, Optional
 
 from fastapi import Body, Depends, HTTPException, Query, Request
@@ -54,6 +55,7 @@ async def reflect_memory(
         REASON_DISABLED,
         STATUS_REJECTED,
         reflectEnabled,
+        resolveReflectLlmFn,
         runEvidenceReflect,
     )
 
@@ -64,11 +66,20 @@ async def reflect_memory(
     try:
         manager = _get_memory_manager(agent_id, user)
         scope = _reflectScope(agent_id, chat_scope, user)
-        result = runEvidenceReflect(
+        llm_fn = None
+        try:
+            from neurova.api.endpoints import get_agent_instance
+
+            agent = get_agent_instance(agent_id or "")
+            llm_fn = resolveReflectLlmFn(agent) if agent is not None else None
+        except Exception as exc:  # noqa: BLE001 - agent 缺席/解析失败回落确定性证据拼接
+            logger.debug("反思 LLM 回调解析跳过（走确定性证据拼接）: %s", exc)
+        result = await asyncio.to_thread(
+            runEvidenceReflect,
             manager,
             request.question,
             scope=scope,
-            llm_fn=None,
+            llm_fn=llm_fn,
             cited_ids=request.based_on,
             tags=request.tags,
         )
