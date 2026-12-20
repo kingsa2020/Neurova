@@ -303,6 +303,42 @@ class TestOperationWiringAndHttp:
         finally:
             manager.close()
 
+    def testRecallFlatRecordsRecallOperationWithoutStartTimeWarning(self, tmp_path, caplog):
+        """HS-17 回归：NeurovaRecallEngine.recall_flat 也必须写 recall/ok 操作记录（无 start_time 未定义告警）。"""
+        import logging
+
+        from neurova.cognitive_layers.memory_layer.manager import MemoryManager
+        from neurova.cognitive_layers.memory_layer.memory_operation_log import (
+            getMemoryOperationLogStore,
+            OPERATION_RECALL,
+            OUTCOME_OK,
+        )
+        from neurova.cognitive_layers.memory_layer.neurova_recall import NeurovaRecallEngine
+
+        manager = MemoryManager(
+            db_path=str(tmp_path / "mem-flat.db"), agent_id="agent-a",
+            neuser_id="tenant-a", user_id="alice", enable_buffer=False,
+        )
+        try:
+            manager.remember("用户偏好：报表在周五上午发送", metadata={"chat_scope": "direct"})
+            engine = NeurovaRecallEngine(memory_manager=manager, use_plugins=False)
+            store = getMemoryOperationLogStore()
+            before = len(store.listEntries(scope=SCOPE_A, operation=OPERATION_RECALL, limit=50))
+            with caplog.at_level(
+                logging.WARNING,
+                logger="neurova.cognitive_layers.memory_layer.neurova_recall",
+            ):
+                results = engine.recall_flat("用户偏好报表", limit=5)
+            entries = store.listEntries(
+                scope=SCOPE_A, operation=OPERATION_RECALL, outcome=OUTCOME_OK, limit=50,
+            )
+            assert results
+            assert len(entries) == before + 1
+            assert entries[0]["reason"].startswith("results=")
+            assert "start_time" not in caplog.text
+        finally:
+            manager.close()
+
     def testHttpDryRunAndOperationsScopeGate(self, tmp_path, monkeypatch):
         from fastapi import FastAPI
         from fastapi.testclient import TestClient

@@ -1690,6 +1690,7 @@ class NeurovaRecallEngine:
             召回的记忆列表
         """
         normalizedFilters = normalizeRecallFilters(filters) if filters is not None else None
+        start_time = time.time()
         channels, time_window, parsed_query_date = self._resolveTimeWindow(
             query, channels, time_window, query_date=query_date,
         )
