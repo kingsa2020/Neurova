@@ -12,8 +12,7 @@ import { PushApi } from '../../../main/ets/libs/api/modules/PushApi';
 import { HealthApi } from '../../../main/ets/libs/api/modules/HealthApi';
 import { SettingsApi } from '../../../main/ets/libs/api/modules/SettingsApi';
 import { SessionsApi } from '../../../main/ets/libs/api/modules/SessionsApi';
-import { AgentChannelsApi, emptyExtra } from '../../../main/ets/libs/api/modules/AgentChannelsApi';
-import { ChannelIntegrationApi } from '../../../main/ets/libs/api/modules/ChannelIntegrationApi';
+import { ChannelIntegrationApi, emptyExtra } from '../../../main/ets/libs/api/modules/ChannelIntegrationApi';
 import { SessionSyncApi } from '../../../main/ets/libs/api/modules/SessionSyncApi';
 import { MonitorApi } from '../../../main/ets/libs/api/modules/MonitorApi';
 import { CapabilityApi } from '../../../main/ets/libs/api/modules/CapabilityApi';
@@ -72,7 +71,6 @@ export default function apiRouteGuardTest() {
       const health = new HealthApi(client);
       const settings = new SettingsApi(client);
       const sessions = new SessionsApi(client);
-      const agentChannels = new AgentChannelsApi(client);
       const channelIntegration = new ChannelIntegrationApi(client);
       const sessionSync = new SessionSyncApi(client);
       const monitor = new MonitorApi(client);
@@ -90,13 +88,12 @@ export default function apiRouteGuardTest() {
       await probe(() => settings.update('theme', 'dark'));
       await probe(() => sessions.listAll(''));
       await probe(() => sessions.pin('s1', true));
-      await probe(() => agentChannels.list('a1'));
-      await probe(() => agentChannels.create('a1', {
+      await probe(() => channelIntegration.list('a1'));
+      await probe(() => channelIntegration.saveConfig('a1', {
         channel_type: 'feishu', enabled: true, app_id: '', app_secret: '',
         use_stream: true, webhook_url: '', webhook_token: '', encrypt_key: '',
         verification_token: '', extra: emptyExtra(),
       }));
-      await probe(() => channelIntegration.list());
       await probe(() => channelIntegration.getConfig('a1', 'feishu'));
       await probe(() => sessionSync.list());
       await probe(() => monitor.getSystemStatus());
@@ -105,7 +102,6 @@ export default function apiRouteGuardTest() {
       await probe(() => monitor.listAlerts());
       await probe(() => monitor.listLogs());
       await probe(() => monitor.clearLogs());
-      await probe(() => monitor.listFiles());
       await probe(() => monitor.listNeurons());
       await probe(() => monitor.getNeuronStats());
       await probe(() => monitor.getNeuronHealth());

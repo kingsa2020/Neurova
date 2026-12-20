@@ -106,6 +106,31 @@ export default function capabilityApiTest() {
       expect(backend.requests[0].url).assertEqual('https://api.example.com/files');
     });
 
+    it('listFiles_normalizes_bare_array_and_maps_dto', 0, async () => {
+      // 后端裸数组 FileInfo——归一后按 agent 过滤并映射为 AgentFile 领域模型
+      const ownFile: Record<string, Object> = {
+        'file_id': 'f1', 'filename': 'a.txt', 'file_type': 'file', 'mime_type': 'text/plain',
+        'size': 12, 'version': '1', 'status': 'ready', 'user_id': 'u1', 'agent_id': 'agent-1',
+        'path': '/a.txt', 'created_at': 1700000000, 'updated_at': 1700000000,
+      };
+      const otherFile: Record<string, Object> = {
+        'file_id': 'f2', 'filename': 'b.txt', 'file_type': 'file', 'mime_type': 'text/plain',
+        'size': 8, 'version': '1', 'status': 'ready', 'user_id': 'u1', 'agent_id': 'agent-2',
+        'path': '/b.txt', 'created_at': 1700000000, 'updated_at': 1700000000,
+      };
+      const bare: Object[] = [ownFile, otherFile];
+      backend.response = bare as Object as ApiResponse<Object>;
+      const res = await api.listFiles('agent-1', { page: 1, size: 20 });
+      expect(res.code).assertEqual(0);
+      expect(res.data!.total).assertEqual(1);
+      expect(res.data!.items.length).assertEqual(1);
+      expect(res.data!.items[0].id).assertEqual('f1');
+      expect(res.data!.items[0].name).assertEqual('a.txt');
+      expect(res.data!.items[0].agentId).assertEqual('agent-1');
+      expect(res.data!.items[0].mimeType).assertEqual('text/plain');
+      expect(res.data!.items[0].uploadedAt.length > 0).assertTrue();
+    });
+
     it('createFile_throws_without_request', 0, async () => {
       let threw = false;
       try {

@@ -4,13 +4,33 @@
 import { describe, it, expect, beforeEach } from '@ohos/hypium';
 import { HttpClient, HttpBackend, HttpBackendResponse } from '../../../main/ets/libs/api/HttpClient';
 import { ApiResponse } from '../../../main/ets/libs/types';
-import { ChannelIntegrationApi, ChannelConfigUpsertBody, emptyExtra } from '../../../main/ets/libs/api/modules/ChannelIntegrationApi';
+import { ChannelIntegrationApi, ChannelConfigDto, ChannelConfigUpsertBody, emptyExtra } from '../../../main/ets/libs/api/modules/ChannelIntegrationApi';
 
 /** MockBackend 录制的请求（显式接口，替代内联对象字面量类型） */
 interface RecordedRequest {
   method: string;
   url: string;
   body: Object | null;
+}
+
+/** 构造空 Record（ArkTS 禁非空字面量直接落 Record，集中此处） */
+function emptyRecord(): Record<string, Object> {
+  const r: Record<string, Object> = {};
+  return r;
+}
+
+/** 构造一条渠道配置 DTO（channel_config.py ChannelConfigResponse） */
+function sampleConfig(): ChannelConfigDto {
+  const dto: ChannelConfigDto = {
+    channel_type: 'feishu',
+    agent_id: 'a1',
+    enabled: true,
+    app_id_masked: 'cli-x***',
+    use_stream: true,
+    connected: false,
+    extra: emptyRecord(),
+  };
+  return dto;
 }
 
 class MockBackend implements HttpBackend {
@@ -52,6 +72,16 @@ export default function channelIntegrationApiTest() {
       expect(url.includes('agent_id=default')).assertTrue();
     });
 
+    it('list_normalizes_bare_array_body', 0, async () => {
+      // 后端裸数组直返（无 {code,data} 信封）——模块边界归一为 PageResult，不得静默空
+      const bare: ChannelConfigDto[] = [sampleConfig()];
+      backend.responseBody = bare as Object;
+      const res = await api.list('a1');
+      expect(res.code).assertEqual(0);
+      expect(res.data!.items.length).assertEqual(1);
+      expect(res.data!.items[0].channel_type).assertEqual('feishu');
+    });
+
     it('getConfig_gets_by_channel_type_with_agent', 0, () => {
       api.getConfig('default', 'feishu');
       const url = backend.requests[0].url;
@@ -71,6 +101,26 @@ export default function channelIntegrationApiTest() {
       expect(backend.requests[0].body).assertEqual(body);
     });
 
+    it('saveConfig_normalizes_success_dict', 0, async () => {
+      // 后端写操作返回裸 {success,...} dict——归一后 data.success/needs_scan 可读
+      const dict: Record<string, Object> = {
+        'success': true, 'channel_type': 'feishu', 'agent_id': 'a1',
+        'message': 'saved', 'needs_scan': true,
+      };
+      backend.responseBody = dict as Object;
+      const body: ChannelConfigUpsertBody = {
+        channel_type: 'feishu', enabled: true, app_id: 'cli-x', app_secret: 's',
+        use_stream: true, webhook_url: '', webhook_token: '', encrypt_key: '',
+        verification_token: '', extra: emptyExtra(),
+      };
+      const res = await api.saveConfig('a1', body);
+      expect(res.code).assertEqual(0);
+      expect(res.data!.success).assertEqual(true);
+      expect(res.data!.channel_type).assertEqual('feishu');
+      expect(res.data!.agent_id).assertEqual('a1');
+      expect(res.data!.needs_scan).assertEqual(true);
+    });
+
     it('removeConfig_deletes_by_channel_type_with_agent_query', 0, () => {
       api.removeConfig('default', 'feishu');
       expect(backend.requests[0].method).assertEqual('DELETE');
@@ -86,6 +136,24 @@ export default function channelIntegrationApiTest() {
       api.testConfig('default', 'feishu', body);
       expect(backend.requests[0].method).assertEqual('POST');
       expect(backend.requests[0].url).assertEqual('https://api.example.com/channel-configs/feishu/test?agent_id=default');
+    });
+
+    it('testConfig_normalizes_bare_result', 0, async () => {
+      // ChannelTestResult 裸对象——归一后 success/message/needs_scan/details 可读
+      const dict: Record<string, Object> = {
+        'success': true, 'message': 'ok', 'needs_scan': false, 'details': emptyRecord(),
+      };
+      backend.responseBody = dict as Object;
+      const body: ChannelConfigUpsertBody = {
+        channel_type: 'feishu', enabled: true, app_id: '', app_secret: '',
+        use_stream: true, webhook_url: '', webhook_token: '', encrypt_key: '',
+        verification_token: '', extra: emptyExtra(),
+      };
+      const res = await api.testConfig('a1', 'feishu', body);
+      expect(res.code).assertEqual(0);
+      expect(res.data!.success).assertEqual(true);
+      expect(res.data!.message).assertEqual('ok');
+      expect(res.data!.needs_scan).assertEqual(false);
     });
 
     it('listAdapters_gets_adapter_health_view', 0, () => {

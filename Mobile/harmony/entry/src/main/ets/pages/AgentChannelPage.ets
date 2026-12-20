@@ -9,7 +9,7 @@
  *   - 列表项为 GlassCard，包含渠道类型图标+名称、状态徽章、配置摘要、
  *     连接时间、最后事件时间、错误信息（error 时）、操作按钮（测试/启停/删除）；
  *   - 删除操作需二次确认（AlertDialog）；新建走 CustomDialog 选择类型+填配置；
- *   - 颜色统一走 StyleManager，路由走 Router，API 走 ApiFacade.agentChannels，
+ *   - 颜色统一走 StyleManager，路由走 Router，API 走 ApiFacade.channelIntegration，
  *     状态走 AgentsStore，消息走 MessageManager。
  *
  * 视图模型层（ChannelViewHelper）：
@@ -21,7 +21,7 @@
  *
  * 依赖：
  *   - ../components/glass：TopNavMenu、GlassCard、GlassButton、GlassInput、GlassPanel
- *   - ../libs/api/ApiFacade：统一 API 门面（agentChannels 模块：list/create/remove/testConnection/toggle）
+ *   - ../libs/api/ApiFacade：统一 API 门面（channelIntegration 模块：list/saveConfig/removeConfig/testConfig）
  *   - ../libs/state/stores/AgentsStore：Agent 状态管理（currentAgentId、currentAgent）
  *   - ../routing/Router：统一路由跳转 + RouteNames（含 AGENT_CHANNEL）
  *   - ../libs/style/StyleManager：统一样式 token
@@ -31,11 +31,10 @@
  *
  * 用法：
  *   由 Router.push(RouteNames.AGENT_CHANNEL) 跳转进入；
- *   aboutToAppear 从 AgentsStore 取 currentAgentId，调用 api.agentChannels.list(agentId) 加载；
- *   测试连接：调用 api.agentChannels.testConnection(agentId, channelId) → 显示结果；
- *   启用/禁用：调用 api.agentChannels.toggle(agentId, channelId, enabled) → 刷新列表；
- *   删除：AlertDialog 二次确认 → api.agentChannels.remove(agentId, channelId) → 刷新；
- *   新建：CustomDialog 选择类型 + 填写配置 → api.agentChannels.create(agentId, data) → 刷新。
+ *   aboutToAppear 从 AgentsStore 取 currentAgentId，调用 api.channelIntegration.list(agentId) 加载；
+ *   测试连接：调用 api.channelIntegration.testConfig(agentId, channelType, body) → 显示结果；
+ *   删除：AlertDialog 二次确认 → api.channelIntegration.removeConfig(agentId, channelType) → 刷新；
+ *   新建：CustomDialog 选择类型 + 填写配置 → api.channelIntegration.saveConfig(agentId, body) → 刷新。
  */
 
 import { TopNavMenu, GlassCard, GlassButton, GlassInput, GlassPanel } from '../components/glass';
@@ -46,7 +45,7 @@ import { StyleManager } from '../libs/style/StyleManager';
 import { Logger } from '../libs/logger/Logger';
 import { MessageManager } from '../libs/message/MessageManager';
 import { ChannelType } from '../libs/types';
-import { ChannelConfigDto, ChannelConfigUpsertBody, emptyExtra } from '../libs/api/modules/AgentChannelsApi';
+import { ChannelConfigDto, ChannelConfigUpsertBody, emptyExtra } from '../libs/api/modules/ChannelIntegrationApi';
 
 /** 日志标签 */
 const TAG = 'AgentChannelPage';
@@ -238,9 +237,9 @@ export struct AgentChannelPage {
     }
     this.loading = true;
     try {
-      const res = await this.api.agentChannels.list(agentId);
+      const res = await this.api.channelIntegration.list(agentId);
       if (res.code === 0 && res.data) {
-        this.channels = res.data;
+        this.channels = res.data.items;
       } else {
         this.msg.error(res.message || '加载失败');
       }
@@ -261,7 +260,19 @@ export struct AgentChannelPage {
     const agentId = this.agentsStore.currentAgentId;
     if (!agentId) return;
     try {
-      const res = await this.api.agentChannels.testConnection(agentId, channel.channel_type);
+      const body: ChannelConfigUpsertBody = {
+        channel_type: channel.channel_type,
+        enabled: true,
+        app_id: '',
+        app_secret: '',
+        use_stream: channel.use_stream,
+        webhook_url: '',
+        webhook_token: '',
+        encrypt_key: '',
+        verification_token: '',
+        extra: emptyExtra(),
+      };
+      const res = await this.api.channelIntegration.testConfig(agentId, channel.channel_type, body);
       if (res.code === 0 && res.data) {
         if (res.data.success) {
           this.msg.success('连接成功');
@@ -308,9 +319,13 @@ export struct AgentChannelPage {
     const agentId = this.agentsStore.currentAgentId;
     if (!agentId) return;
     try {
-      await this.api.agentChannels.remove(agentId, channel.channel_type);
-      this.msg.success('删除成功');
-      this.loadChannels();
+      const res = await this.api.channelIntegration.removeConfig(agentId, channel.channel_type);
+      if (res.code === 0) {
+        this.msg.success('删除成功');
+        this.loadChannels();
+      } else {
+        this.msg.error(res.message || '删除失败');
+      }
     } catch (e) {
       this.logger.error(TAG, '删除渠道失败', e as Error);
       this.msg.error((e as Error).message.length > 0 ? (e as Error).message : '删除渠道失败');
@@ -355,10 +370,14 @@ export struct AgentChannelPage {
         verification_token: '',
         extra: emptyExtra(),
       };
-      await this.api.agentChannels.create(agentId, body);
-      this.msg.success('创建成功');
-      this.showCreateDialog = false;
-      this.loadChannels();
+      const res = await this.api.channelIntegration.saveConfig(agentId, body);
+      if (res.code === 0 && res.data && res.data.success) {
+        this.msg.success(res.data.needs_scan ? '创建成功，需扫码确认后生效' : '创建成功');
+        this.showCreateDialog = false;
+        this.loadChannels();
+      } else {
+        this.msg.error((res.data && res.data.message) || res.message || '创建失败');
+      }
     } catch (e) {
       this.logger.error(TAG, '创建渠道失败', e as Error);
       this.msg.error((e as Error).message.length > 0 ? (e as Error).message : '创建渠道失败');

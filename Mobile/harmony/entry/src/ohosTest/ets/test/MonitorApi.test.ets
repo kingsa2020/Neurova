@@ -1,6 +1,6 @@
 // MonitorApi 单元测试 - 真实契约版（M9.2 监控域迁移）
 // 后端事实源：/v1/monitor（status/resources/connections/alerts，admin 门控）、
-// /v1/neuron、/v1/notifications、/v1/files。
+// /v1/neuron、/v1/notifications；文件域已合并到 CapabilityApi（H-15）。
 // 旧 /monitor/stats|metrics|logs|neurons 与 fire 端点后端不存在：
 // 对应方法必须 throw 点名，且**不发任何网络请求**（本文件钉住这一行为）。
 import { describe, it, expect, beforeEach } from '@ohos/hypium';
@@ -122,7 +122,7 @@ export default function monitorApiTest() {
       expect(backend.requests[0].url).assertEqual('https://api.example.com/api/neuron/stats');
     });
 
-    // ========== 通知 / 文件（真实端点）==========
+    // ========== 通知（真实端点）==========
 
     it('listNotifications_unread_only_maps_to_read_false', 0, () => {
       api.listNotifications(true);
@@ -136,12 +136,6 @@ export default function monitorApiTest() {
       api.markAllNotificationsRead();
       expect(backend.requests[0].method).assertEqual('POST');
       expect(backend.requests[0].url).assertEqual('https://api.example.com/notifications/mark-all-read');
-    });
-
-    it('listFiles_gets_bare_array_from_files', 0, () => {
-      api.listFiles(undefined, undefined);
-      expect(backend.requests[0].method).assertEqual('GET');
-      expect(backend.requests[0].url).assertEqual('https://api.example.com/files');
     });
 
     // ========== 退役端点 vs 已接线端点（P1-35）==========

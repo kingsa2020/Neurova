@@ -25,7 +25,6 @@ import { KnowledgeEnterpriseApi } from './modules/KnowledgeEnterpriseApi';
 import { HealthApi } from './modules/HealthApi';
 import { DesktopApi } from './modules/DesktopApi';
 import { SettingsApi } from './modules/SettingsApi';
-import { AgentChannelsApi } from './modules/AgentChannelsApi';
 import { CognitionApi } from './modules/CognitionApi';
 import { CapabilityApi } from './modules/CapabilityApi';
 import { RuntimeApi } from './modules/RuntimeApi';
@@ -69,7 +68,6 @@ export class ApiFacade {
   public health: HealthApi;
   public settings: SettingsApi;
   public desktop: DesktopApi;
-  public agentChannels: AgentChannelsApi;
 
   // 业务模块（M4 新增 6 个）
   public cognition: CognitionApi;
@@ -119,7 +117,6 @@ export class ApiFacade {
     this.health = new HealthApi(this.client);
     this.settings = new SettingsApi(this.client);
     this.desktop = new DesktopApi(this.client);
-    this.agentChannels = new AgentChannelsApi(this.client);
     // M4 新增模块
     this.cognition = new CognitionApi(this.client);
     this.capability = new CapabilityApi(this.client);

@@ -1,5 +1,5 @@
 /**
- * MonitorApi - 监控域 + NEURON + 通知 + 文件 API 模块（端点经后端源码核对 2026-11-16）
+ * MonitorApi - 监控域 + NEURON + 通知 API 模块（端点经后端源码核对 2026-11-16）
  *
  * 后端事实源（挂载见 endpoints/__init__.py）：
  *   monitor.py @ /v1/monitor（admin 门控）：
@@ -18,7 +18,7 @@
  *     GET  /health → {success,status,components}
  *   notifications.py @ /v1/notifications：GET ""（data={items,total}）、POST /{id}/read、
  *     POST /mark-all-read、DELETE /{id}、GET /unread-count
- *   files_api.py @ /v1/files：GET ""（裸数组）、GET/PUT/DELETE /{file_id}
+ * 文件域由 CapabilityApi 单源承载（H-15 合并），本模块不再重复封装 /v1/files。
  * 后端无 /monitor/metrics、/monitor/logs/{id} 等：对应方法一律 throw 点名
  * （页面 catch 透出原因），不发往不存在的路由。
  */
@@ -28,7 +28,6 @@ import { asEnvelope, asEnvelopeList, asEnvelopeSuccessData } from '../envelope';
 import {
   ApiResponse,
   NotificationItem,
-  FileItem,
   PageResult,
   PageParams,
   Stat,
@@ -305,38 +304,6 @@ export class MonitorApi {
   /** @deprecated 后端无 GET /notifications/{id} */
   async getNotification(id: string): Promise<ApiResponse<NotificationItem>> {
     throw new Error('后端无此端点：GET /v1/notifications/{id}（列表即全量）');
-  }
-
-  // ========== FileItem（文件，真实端点）==========
-
-  /** 列出文件（GET /files 后端裸数组边界归一包成 PageResult；后端暂无目录层级，parentId 仅保留签名） */
-  async listFiles(
-    parentId?: string,
-    params?: PageParams,
-  ): Promise<ApiResponse<PageResult<FileItem>>> {
-    const res = asEnvelopeList<FileItem>(await this.client.get<FileItem[]>('/files'));
-    const arr = (res.data ?? []) as FileItem[];
-    return {
-      code: 0, message: 'ok',
-      data: { items: arr, total: arr.length, page: 1, size: arr.length },
-    } as ApiResponse<PageResult<FileItem>>;
-  }
-
-  /** 获取单条文件项（FileInfo 裸对象边界归一） */
-  async getFile(id: string): Promise<ApiResponse<FileItem>> {
-    const res = await this.client.get<FileItem>(`/files/${id}`);
-    return asEnvelope<FileItem>(res, ['file_id', 'filename']);
-  }
-
-  /** 更新文件项（FileInfo 裸对象边界归一） */
-  async updateFile(id: string, data: Object): Promise<ApiResponse<FileItem>> {
-    const res = await this.client.put<FileItem>(`/files/${id}`, data);
-    return asEnvelope<FileItem>(res, ['file_id', 'filename']);
-  }
-
-  /** 删除文件项（后端返 {code,message} 信封） */
-  async removeFile(id: string): Promise<ApiResponse<Object>> {
-    return this.client.delete<Object>(`/files/${id}`);
   }
 
   // ========== NEURON 实体（真实端点；neuron 自述前缀挂 /api/neuron，无 /v1——P1-30）==========

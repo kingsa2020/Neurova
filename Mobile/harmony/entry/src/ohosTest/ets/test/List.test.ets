@@ -25,7 +25,6 @@ import memoryApiTest from './MemoryApi.test';
 import knowledgeApiTest from './KnowledgeApi.test';
 import healthApiTest from './HealthApi.test';
 import settingsApiTest from './SettingsApi.test';
-import agentChannelsApiTest from './AgentChannelsApi.test';
 // M3 P1 页面测试套件
 import registerPageTest from './RegisterPage.test';
 import agentFormPageTest from './AgentFormPage.test';
@@ -116,7 +115,6 @@ export default function testsuite() {
   knowledgeApiTest();
   healthApiTest();
   settingsApiTest();
-  agentChannelsApiTest();
   agentsApiTest();
   // M3 P1 页面测试套件
   registerPageTest();

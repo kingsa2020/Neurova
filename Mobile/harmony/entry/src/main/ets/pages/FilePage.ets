@@ -16,24 +16,24 @@
  *     删除走 AlertDialog 二次确认；列表/删除接真端点 /v1/files（上传待文件选择器批）;
  *     弹窗内嵌 Stack 条件渲染；
  *   - 颜色统一走 StyleManager（返回 token 名），路由走 Router，
- *     API 走 ApiFacade.monitor，消息走 MessageManager
+ *     API 走 ApiFacade.capability，消息走 MessageManager
  *
  * 依赖：
  *   - ../components/glass：TopNavMenu、GlassCard、GlassButton、GlassInput、GlassPanel
- *   - ../libs/api/ApiFacade：统一 API 门面（monitor.listFiles/removeFile；createFolder/uploadFile 已随后端能力收敛退役）
+ *   - ../libs/api/ApiFacade：统一 API 门面（capability.listFiles/removeFile；createFolder/uploadFile 已随后端能力收敛退役）
  *   - ../routing/Router：统一路由跳转
  *   - ../libs/style/StyleManager：统一样式 token
  *   - ../libs/logger/Logger：统一日志
  *   - ../libs/message/MessageManager：统一消息提示
- *   - ../libs/types：FileItem、FileItemType
+ *   - ../libs/types：AgentFile、FileItem、FileItemType
  *
  * 用法：
  *   由 Router.push 跳转进入；
- *   aboutToAppear 调用 api.monitor.listFiles(undefined) 加载根目录；
+ *   aboutToAppear 调用 api.capability.listFiles('') 加载根目录（AgentFile 映射为 FileItem）；
  *   type 筛选 Tab 切换 → 本地 filterByType 过滤；
  *   点击文件夹 → 更新 currentParentId → 重新加载该目录；
  *   面包屑点击 → 跳回对应层级；
- *   删除按钮 → AlertDialog 二次确认 → 调用 api.monitor.removeFile → 刷新列表
+ *   删除按钮 → AlertDialog 二次确认 → 调用 api.capability.removeFile → 刷新列表
  *
  * TDD：FileViewHelper 各方法按红绿灯垂直切片逐步实现，详见 FilePage.test.ets
  */
@@ -220,16 +220,28 @@ export struct FilePage {
 
   /**
    * 加载当前目录文件列表
-   * 流程：调用 api.monitor.listFiles(parentId) → 写入 files
+   * 流程：调用 api.capability.listFiles('') → 将 AgentFile 映射为 FileItem → 写入 files
    * 异常：记录日志并提示用户；无论成败 finally 关闭 loading
    */
   private async loadFiles(): Promise<void> {
     this.loading = true;
     try {
-      const parentId = this.currentParentId.length > 0 ? this.currentParentId : undefined;
-      const res = await this.api.monitor.listFiles(parentId, { page: 1, size: 200 });
+      const res = await this.api.capability.listFiles('', { page: 1, size: 200 });
       if (res.code === 0 && res.data) {
-        this.files = res.data.items;
+        const mapped: FileItem[] = [];
+        for (const agentFile of res.data.items) {
+          const item: FileItem = {
+            id: agentFile.id,
+            name: agentFile.name,
+            type: 'file' as FileItemType,
+            path: agentFile.path,
+            size: agentFile.size,
+            mimeType: agentFile.mimeType,
+            modifiedAt: agentFile.uploadedAt,
+          };
+          mapped.push(item);
+        }
+        this.files = mapped;
       }
     } catch (e) {
       this.logger.error(TAG, '加载文件失败', e as Error);
@@ -308,12 +320,12 @@ export struct FilePage {
 
   /**
    * 执行删除
-   * 流程：调用 api.monitor.removeFile → 成功后刷新列表
+   * 流程：调用 api.capability.removeFile → 成功后刷新列表
    * 异常：记录日志并提示用户
    */
   private async deleteFile(fileId: string): Promise<void> {
     try {
-      const res = await this.api.monitor.removeFile(fileId);
+      const res = await this.api.capability.removeFile(fileId);
       if (res.code === 0) {
         this.msg.success('删除成功');
         this.loadFiles();
