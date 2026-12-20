@@ -35,10 +35,10 @@ def _authed_client(app):
 
 
 
-def _make_ws_token():
-    from neurova.api.auth import create_access_token
+def _make_ws_ticket(client_id: str = "tc") -> str:
+    from tests.auth_headers import wsTicket
 
-    return create_access_token({"user_id": "test_user", "sub": "test_user", "role": "user"})
+    return wsTicket("console", client_id, sub="test_user")
 
 
 def _quiet_client(app):
@@ -211,7 +211,7 @@ class TestWebSocketErrors:
         # with 退出处上抛（连接收口，不产生 error 帧）。残留处理 2026-09-13。
         with pytest.raises(Exception) as ei:
             with client.websocket_connect(
-                f"/api/v1/console/ws/tc?token={_make_ws_token()}"
+                f"/api/v1/console/ws/tc?ticket={_make_ws_ticket()}"
             ) as websocket:
                 websocket.send_text("invalid json{{{")
                 try:
@@ -224,7 +224,7 @@ class TestWebSocketErrors:
     
     def test_websocket_ping(self, client):
         """测试ping消息"""
-        with client.websocket_connect(f"/api/v1/console/ws/tc?token={_make_ws_token()}") as websocket:
+        with client.websocket_connect(f"/api/v1/console/ws/tc?ticket={_make_ws_ticket()}") as websocket:
             websocket.send_text(json.dumps({
                 "type": "ping",
                 "timestamp": datetime.now(timezone.utc).isoformat(),

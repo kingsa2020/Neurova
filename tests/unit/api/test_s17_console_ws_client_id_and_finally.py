@@ -21,7 +21,7 @@ from starlette.websockets import WebSocketDisconnect
 
 os.environ.setdefault("NEUROVA_JWT_SECRET_KEY", "test_secret_key_for_s17_0123456789abc")
 
-from neurova.api.auth import create_access_token
+from tests.auth_headers import wsTicket
 from neurova.api.endpoints import console as console_module
 
 
@@ -32,23 +32,23 @@ def client():
     return TestClient(app)
 
 
-@pytest.fixture()
-def user_token():
-    return create_access_token({"sub": "ws-user-1", "username": "wsu", "role": "user"})
+def _ticket_for(client_id: str) -> str:
+    return wsTicket("console", client_id, sub="ws-user-1", role="user")
 
 
 class TestTokenGate:
     def test_invalid_token_rejected_4401(self, client):
         with pytest.raises(WebSocketDisconnect) as exc:
-            with client.websocket_connect("/api/v1/console/ws/any-id?token=forged-token"):
+            with client.websocket_connect("/api/v1/console/ws/any-id?ticket=forged-token"):
                 pass
         assert exc.value.code == 4401
 
 
 class TestServerDerivedClientId:
-    def test_connection_key_is_server_derived(self, client, user_token):
+    def test_connection_key_is_server_derived(self, client):
         """连接键必须是服务端派生的 f"{user}:...", 不采纳客户端路径参数"""
-        with client.websocket_connect(f"/api/v1/console/ws/attacker-chosen-id?token={user_token}") as ws:
+        ticket = _ticket_for("attacker-chosen-id")
+        with client.websocket_connect(f"/api/v1/console/ws/attacker-chosen-id?ticket={ticket}") as ws:
             ws.send_json({"type": "ping"})
             assert ws.receive_json()["type"] == "pong"
             keys = list(console_module._manager._connections.keys())
@@ -56,27 +56,33 @@ class TestServerDerivedClientId:
             assert keys[0] != "attacker-chosen-id", "客户端路径参数被用作连接键（可冒用他人条目）"
             assert keys[0].startswith("ws-user-1:"), f"连接键未按用户派生: {keys[0]!r}"
 
-    def test_distinct_connections_get_distinct_keys(self, client, user_token):
+    def test_distinct_connections_get_distinct_keys(self, client):
         """同一用户两条连接 → 两个独立连接键, 不互相覆盖"""
-        with client.websocket_connect(f"/api/v1/console/ws/x?token={user_token}") as ws1:
-            with client.websocket_connect(f"/api/v1/console/ws/y?token={user_token}") as ws2:
+        with client.websocket_connect(
+            f"/api/v1/console/ws/x?ticket={_ticket_for('x')}"
+        ) as ws1:
+            with client.websocket_connect(
+                f"/api/v1/console/ws/y?ticket={_ticket_for('y')}"
+            ) as ws2:
                 keys = set(console_module._manager._connections.keys())
                 assert len(keys) == 2, f"两条连接被合并: {keys}"
 
 
 class TestFinallyCleanup:
-    def test_unexpected_exception_cleans_connection(self, client, user_token):
+    def test_unexpected_exception_cleans_connection(self, client):
         """非 WebSocketDisconnect 异常（无效 JSON）也必须清理 _manager 条目"""
+        ticket = _ticket_for("some-id")
         with pytest.raises(Exception):
-            with client.websocket_connect(f"/api/v1/console/ws/some-id?token={user_token}") as ws:
+            with client.websocket_connect(f"/api/v1/console/ws/some-id?ticket={ticket}") as ws:
                 ws.send_text("{not-valid-json")
                 ws.receive_json()
         assert console_module._manager._connections == {}, (
             "异常退出后连接条目滞留 _manager（缺少 finally 收口）"
         )
 
-    def test_normal_disconnect_cleans_connection(self, client, user_token):
-        with client.websocket_connect(f"/api/v1/console/ws/some-id?token={user_token}") as ws:
+    def test_normal_disconnect_cleans_connection(self, client):
+        ticket = _ticket_for("some-id")
+        with client.websocket_connect(f"/api/v1/console/ws/some-id?ticket={ticket}") as ws:
             ws.send_json({"type": "ping"})
             ws.receive_json()
         assert console_module._manager._connections == {}

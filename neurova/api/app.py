@@ -477,8 +477,8 @@ def create_app(
         logger.info("FastAPI application created")
 
         # 批次3：产物文件访问从匿名 StaticFiles 挂载收口为 generation 路由内的
-        # 鉴权端点 GET /api/v1/generation/files/{name}（Bearer 或 ?access_token=，
-        # 账本属主校验）。此处仅预创建目录，不再 mount。
+        # 鉴权端点 GET /api/v1/generation/files/{name}（?ticket= 或 Bearer，
+        # 账本属主校验；C8 后 ?access_token= 兼容面退役）。此处仅预创建目录，不再 mount。
         try:
             from neurova.api.endpoints.generation import GENERATION_OUTPUT_DIR as _gen_dir
 

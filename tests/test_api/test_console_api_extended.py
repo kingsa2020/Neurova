@@ -36,17 +36,16 @@ def _authed_client(app):
 
     user = {"user_id": "test_user", "username": "test_user", "role": "admin"}
     app.dependency_overrides[deps_mod.get_current_user] = lambda: user
-    app.dependency_overrides[deps_mod.get_current_user_allowQuery] = lambda: user
     app.dependency_overrides[auth_mod.get_current_user] = lambda: user
     return TestClient(app)
 
 
 
 
-def _make_ws_token():
-    from neurova.api.auth import create_access_token
+def _make_ws_ticket(client_id: str = "test-client") -> str:
+    from tests.auth_headers import wsTicket
 
-    return create_access_token({"user_id": "test_user", "sub": "test_user", "role": "user"})
+    return wsTicket("console", client_id, sub="test_user")
 
 
 # ============================================================
@@ -142,9 +141,6 @@ class TestFileDownload:
 
         quiet = _TC(app, raise_server_exceptions=False)
         quiet.app.dependency_overrides[_deps.get_current_user] = lambda: {
-            "user_id": "test_user", "role": "user",
-        }
-        quiet.app.dependency_overrides[_deps.get_current_user_allowQuery] = lambda: {
             "user_id": "test_user", "role": "user",
         }
         with patch(
@@ -440,7 +436,7 @@ class TestWebSocketExtended:
         # 已防 _manager 条目滞留（console.py:1802）。残留处理 2026-09-13。
         with pytest.raises(Exception) as excinfo:
             with client.websocket_connect(
-                f"/api/v1/console/ws/test-client?token={_make_ws_token()}"
+                f"/api/v1/console/ws/test-client?ticket={_make_ws_ticket()}"
             ) as websocket:
                 websocket.send_text("invalid json")
                 try:
@@ -455,7 +451,7 @@ class TestWebSocketExtended:
         """多帧交互：现行协议无 subscribe 面，未知类型逐帧回 ack
         （type 键协议）。残留处理 2026-09-13。"""
         with client.websocket_connect(
-            f"/api/v1/console/ws/test-client?token={_make_ws_token()}"
+            f"/api/v1/console/ws/test-client?ticket={_make_ws_ticket()}"
         ) as websocket:
             for i in range(3):
                 websocket.send_text(json.dumps({"type": "subscribe", "task_id": f"t{i}"}))

@@ -254,8 +254,12 @@ class TestAuthCoverageGaps:
         resp = client.post(url, params={"token": "wrong-token"})
         assert resp.status_code == 401
 
-        # 对令牌（原文，服务端现算摘要比对）→ 200
+        # C8 根修后正确令牌也不得走 query（URL 不承载 daemon 凭证）→ 401
         resp = client.post(url, params={"token": _DAEMON_PAIR_TOKEN})
+        assert resp.status_code == 401
+
+        # 对令牌（原文，服务端现算摘要比对）走 Authorization 头 → 200
+        resp = client.post(url, headers={"Authorization": f"Bearer {_DAEMON_PAIR_TOKEN}"})
         assert resp.status_code == 200
         assert resp.json()["status"] == "ok"
 

@@ -182,7 +182,7 @@ def main() -> int:
     # 不落盘（`session_manager=None`）：网页那条路的落盘发生在真管线的
     # `_step_save_session` 里，替身跑不到那一步。这里审的是**边界有没有建立请求级属主**——
     # 读数取在 `agent.chat` 被调的那一刻，也就是管线随后读它的那一刻。
-    from neurova.api.auth import create_access_token
+    from neurova.api.auth import createWsTicket
     from neurova.api.deps import get_current_user as depsUser
     from neurova.api.endpoints import console as console_ep
 
@@ -202,8 +202,11 @@ def main() -> int:
               resp.status_code == 200 and got6.get("request_channel") == "u-alice",
               f"{resp.status_code} {got6}")
 
-        token = create_access_token({"sub": "u-alice", "username": "alice", "role": "user"})
-        with cclient.websocket_connect(f"/api/v1/console/ws/c1?token={token}") as ws:
+        ticket = createWsTicket(
+            "console", {"user_id": "u-alice", "username": "alice", "role": "user"},
+            target="c1",
+        )
+        with cclient.websocket_connect(f"/api/v1/console/ws/c1?ticket={ticket}") as ws:
             ws.send_json({"type": "chat", "message": "ws 一枪", "session_id": "ws-live-1"})
             replyEvent = ws.receive_json()
         got6b = consoleAgent.seen[-1] if consoleAgent.seen else {}
@@ -213,7 +216,7 @@ def main() -> int:
 
         seenBeforeBad = len(consoleAgent.seen)
         try:
-            with cclient.websocket_connect("/api/v1/console/ws/c2?token=not-a-jwt") as ws:
+            with cclient.websocket_connect("/api/v1/console/ws/c2?ticket=not-a-jwt") as ws:
                 ws.send_json({"type": "chat", "message": "冒充"})
                 ws.receive_json()
             refused = False

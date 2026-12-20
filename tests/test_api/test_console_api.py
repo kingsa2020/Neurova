@@ -26,9 +26,9 @@ from starlette.testclient import WebSocketTestSession
 from neurova.core.task_tracker import get_task_tracker
 
 
-def _make_ws_token():
-    from neurova.api.auth import create_access_token
-    return create_access_token({'user_id': 'test_user', 'sub': 'test_user', 'role': 'user'})
+def _make_ws_ticket(client_id: str = "test-client") -> str:
+    from tests.auth_headers import wsTicket
+    return wsTicket("console", client_id, sub="test_user")
 
 from neurova.api.app import create_app
 from tests.auth_headers import overrideIdentity
@@ -45,7 +45,6 @@ def _authed_client(app):
 
     user = {"user_id": "test_user", "username": "test_user", "role": "admin"}
     app.dependency_overrides[deps_mod.get_current_user] = lambda: user
-    app.dependency_overrides[deps_mod.get_current_user_allowQuery] = lambda: user
     app.dependency_overrides[auth_mod.get_current_user] = lambda: user
     return TestClient(app)
 
@@ -239,7 +238,7 @@ class TestConsoleAPI:
     
     def test_websocket_endpoint(self, client):
         """测试 WebSocket 接口"""
-        with client.websocket_connect(f"/api/v1/console/ws/test-client?token={_make_ws_token()}") as websocket:
+        with client.websocket_connect(f"/api/v1/console/ws/test-client?ticket={_make_ws_ticket()}") as websocket:
             # 发送 ping
             websocket.send_text(json.dumps({
                 "type": "ping",

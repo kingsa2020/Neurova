@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""F-17：deps 身份别名收口为严格门；仅资源标签端点显式使用 allowQuery 别名。"""
+"""F-17 + C8：deps 身份别名收口为严格门；query token 门与资源标签例外全部退役。"""
 
 from __future__ import annotations
 
@@ -61,14 +61,14 @@ class TestDepsIdentityAliases:
         from neurova.api import deps as depsMod
 
         assert depsMod.get_current_user is authMod.get_current_user, (
-            "deps.get_current_user 必须与严格门同对象，不能再是 query-token 变体")
+            "deps.get_current_user 必须与严格门同对象")
         assert depsMod.get_optional_user is authMod.get_optional_user
-        assert depsMod.get_current_user_allowQuery is authMod.get_current_userWithQueryToken
-        assert depsMod.get_optional_user_allowQuery is authMod.get_optional_userWithQueryToken
+        assert not hasattr(authMod, "get_current_userWithQueryToken")
+        assert not hasattr(depsMod, "get_current_user_allowQuery")
 
     def testNoEndpointImportsAmbiguousDepsIdentity(self):
         offenders = []
-        allowQueryModules = set()
+        retired = []
         for path in sorted(_ENDPOINTS_DIR.rglob("*.py")):
             tree = ast.parse(path.read_text(encoding="utf-8"))
             for node in ast.walk(tree):
@@ -77,16 +77,15 @@ class TestDepsIdentityAliases:
                 for alias in node.names:
                     if alias.name in (
                         "get_current_user", "get_optional_user",
-                        "get_current_userWithQueryToken", "get_optional_userWithQueryToken",
                     ):
                         offenders.append(f"{path.name}: {alias.name}")
                     elif alias.name in (
+                        "get_current_userWithQueryToken", "get_optional_userWithQueryToken",
                         "get_current_user_allowQuery", "get_optional_user_allowQuery",
                     ):
-                        allowQueryModules.add(path.name)
-        assert offenders == [], "端点仍从 deps 导入模糊身份名（会吃 query token）：\n" + "\n".join(offenders)
-        assert allowQueryModules <= {"generation.py", "console_files.py", "workspace_files.py"}, (
-            f"allowQuery 别名只能用于资源标签端点，实得：{sorted(allowQueryModules)}")
+                        retired.append(f"{path.name}: {alias.name}")
+        assert offenders == [], "端点仍从 deps 导入模糊身份名：\n" + "\n".join(offenders)
+        assert retired == [], "端点仍引用已退役 query token 别名：\n" + "\n".join(retired)
 
 
 class TestStrictEndpointRejectsQueryToken:
@@ -117,8 +116,8 @@ class TestStrictEndpointRejectsQueryToken:
         assert resp.status_code != 401, f"正常 Authorization 头被误伤：{resp.status_code}"
 
 
-class TestResourceTagEndpointKeepsQueryToken:
-    def testGenerationFileConsoleDownloadAndWorkspaceZipAcceptQueryToken(self, monkeypatch, tmp_path):
+class TestResourceTagEndpointRejectsQueryToken:
+    def testGenerationFileConsoleDownloadAndWorkspaceZipRejectQueryToken(self, monkeypatch, tmp_path):
         from neurova.api.endpoints import console as consoleMod
         from neurova.api.endpoints import console_files, generation, workspace_files
 
@@ -133,5 +132,5 @@ class TestResourceTagEndpointKeepsQueryToken:
             app = FastAPI()
             app.include_router(router, prefix=mount)
             resp = TestClient(app).get(mount + path, params={"access_token": token})
-            assert resp.status_code not in (401, 403), (
-                f"资源标签端点 {mount}{path} 把 query token 打死了：{resp.status_code} {resp.text[:120]}")
+            assert resp.status_code == 401, (
+                f"资源标签端点 {mount}{path} 仍接受 ?access_token=（实得 {resp.status_code}）")

@@ -149,6 +149,18 @@
         ],
         "default": null,
         "title": "Build Session Id"
+       },
+       "permission_mode": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Permission Mode"
        }
       },
       "required": [
@@ -2466,7 +2478,7 @@
     "annotation": "typing.Dict[str, typing.Any]",
     "default": {
      "dependency": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "use_cache": true
@@ -2481,7 +2493,7 @@
    "children": [
     {
      "call": {
-      "name": "neurova.api.auth.get_current_userWithQueryToken",
+      "name": "neurova.api.auth.get_current_user",
       "closure": []
      },
      "name": "current_user",
@@ -2489,7 +2501,7 @@
      "children": [
       {
        "call": {
-        "name": "neurova.api.auth.BearerOrQuery",
+        "name": "fastapi.security.http.HTTPBearer",
         "closure": []
        },
        "name": "credentials",
@@ -2826,10 +2838,10 @@
     "default": "<empty>"
    },
    {
-    "name": "token",
+    "name": "ticket",
     "kind": "POSITIONAL_OR_KEYWORD",
     "annotation": "builtins.str",
-    "default": "annotation=str required=False default='' alias='token'"
+    "default": "annotation=str required=False default='' alias='ticket'"
    }
   ],
   "return": "<empty>",

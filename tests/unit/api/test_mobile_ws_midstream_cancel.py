@@ -13,7 +13,7 @@
 - 连接断开 → 在流 task 收尸（引用集清空、生成器关闭）；
 - 取消标记随流终态回收（资源修复 #3 语义不回退）。
 
-隔离纪律：fake WS + monkeypatch _verify_ws_token/get_agent_instance，
+隔离纪律：fake WS + monkeypatch _consumeConnectTicket/get_agent_instance，
 无真实网络；脚本化 receive_text 用 Event 精确控制时序。
 """
 
@@ -39,11 +39,9 @@ class FakeWS:
     """假 WebSocket：脚本化 receive_text，记录 send_json。"""
 
     def __init__(self, script: List[Any]):
-        self.query_params = {"token": "tok"}
-        # S1b 起凭证优先走 header（§4.2：URL 会进中继日志）。这格审的是消息循环，
-        # 替身就得把握手面补齐，不然本批的改动会以 AttributeError 的形式"挂在这格上"，
-        # 看着像行为坏了，其实只是替身缺了一件东西。
-        self.headers = {}
+        # C8 后握手只认 header／子协议 ticket；fake WS 直接带 Authorization 头
+        self.query_params = {}
+        self.headers = {"authorization": "Bearer ticket-1"}
         self._script = list(script)
         self.sent: List[dict] = []
 
@@ -152,14 +150,14 @@ def _clean_mp_state():
 
 
 def _install_auth(monkeypatch):
-    """桩掉凭证校验，但**保持真 `_verify_ws_token` 的返回形状**（含 `token_epoch`）。
+    """桩掉一次性 ticket 校验，但**保持真返回形状**（含 `token_epoch`）。
 
     形状漂了，被测函数就会在自己读不到的键上炸——然后整档以"等待超时"的形态红，
     看不出红的是桩而不是行为（本卷形态 386 同族：门控替身调不存在的工厂）。
     放行还要求设备在册（§4.8），所以这里同步把它登记进 tmp 库。
     """
     monkeypatch.setattr(
-        mp, "_verify_ws_token",
+        mp, "_consumeConnectTicket",
         lambda token: {"user_id": "u1", "pairing_id": "p1", "token_epoch": "0"},
     )
     registry = mp.getDeviceRegistry()

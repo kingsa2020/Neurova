@@ -369,7 +369,7 @@ def _verifyDaemonCredential(computer: Computer, presented: Optional[str]) -> Non
     if not presented:
         raise HTTPException(
             status_code=401,
-            detail="daemon credential required（Authorization: Bearer <token> 或 ?token=）",
+            detail="daemon credential required（Authorization: Bearer <token>）",
         )
     digest = hashlib.sha256(presented.encode("utf-8")).hexdigest()
     if not hmac.compare_digest(digest, stored):
@@ -393,8 +393,6 @@ async def heartbeat(
         presented = None
         if auth_header.lower().startswith("bearer "):
             presented = auth_header[7:].strip()
-        if not presented:
-            presented = request.query_params.get("token")
         _verifyDaemonCredential(computer, presented)
 
         result = manager.heartbeat(computer_id, version=version)

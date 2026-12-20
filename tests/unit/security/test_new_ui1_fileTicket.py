@@ -82,7 +82,12 @@ class TestFileTicket:
         resp = client.get(f"/api/v1/generation/files/art.png?ticket={expired}")
         assert resp.status_code == 401
 
-    def testLegacyAccessTokenFallbackStillWorks(self, ticket_client):
+    def testLegacyAccessTokenQueryRejected(self, ticket_client):
         client, _, _ = ticket_client
         resp = client.get("/api/v1/generation/files/art.png?access_token=good")
-        assert resp.status_code == 200
+        assert resp.status_code == 401
+        byHeader = client.get(
+            "/api/v1/generation/files/art.png",
+            headers={"Authorization": "Bearer good"},
+        )
+        assert byHeader.status_code == 200

@@ -224,7 +224,7 @@ def _make_ws_client(monkeypatch, factory=None):
     """构造只挂 audio 路由的测试应用。
 
     factory：_create_streaming_session 的替身（None=引擎不可用）。
-    鉴权：token == "tok" 通过，其余拒绝。
+    鉴权：只认短时 ws ticket（scope=asr）；C8 后 ?token= 兼容面退役。
     """
     from neurova.api.endpoints import audio as audio_mod
 
@@ -241,6 +241,12 @@ def _make_ws_client(monkeypatch, factory=None):
     return TestClient(app)
 
 
+def _asr_ticket() -> str:
+    from tests.auth_headers import wsTicket
+
+    return wsTicket("asr", sub="tuser")
+
+
 class TestAsrStreamEndpoint:
     def test_missing_token_rejected_4401(self, monkeypatch):
         client = _make_ws_client(monkeypatch)
@@ -252,7 +258,7 @@ class TestAsrStreamEndpoint:
     def test_bad_token_rejected_4401(self, monkeypatch):
         client = _make_ws_client(monkeypatch)
         with pytest.raises(WebSocketDisconnect) as ei:
-            with client.websocket_connect("/audio/asr/stream?token=wrong") as ws:
+            with client.websocket_connect("/audio/asr/stream?ticket=wrong") as ws:
                 ws.receive_json()
         assert ei.value.code == 4401
 
@@ -264,7 +270,7 @@ class TestAsrStreamEndpoint:
             return (FakeTurnSession(), "fake")
 
         client = _make_ws_client(monkeypatch, factory)
-        with client.websocket_connect("/audio/asr/stream?token=tok&language=en") as ws:
+        with client.websocket_connect(f"/audio/asr/stream?ticket={_asr_ticket()}&language=en") as ws:
             assert ws.receive_json()["type"] == "ready"
         assert seen["language"] == "en"
 
@@ -276,13 +282,13 @@ class TestAsrStreamEndpoint:
             return (FakeTurnSession(), "fake")
 
         client = _make_ws_client(monkeypatch, factory)
-        with client.websocket_connect("/audio/asr/stream?token=tok") as ws:
+        with client.websocket_connect(f"/audio/asr/stream?ticket={_asr_ticket()}") as ws:
             assert ws.receive_json()["type"] == "ready"
         assert seen["language"] == "zh"
 
     def test_engine_unavailable_sends_error_frame(self, monkeypatch):
         client = _make_ws_client(monkeypatch, factory=None)
-        with client.websocket_connect("/audio/asr/stream?token=tok") as ws:
+        with client.websocket_connect(f"/audio/asr/stream?ticket={_asr_ticket()}") as ws:
             frame = ws.receive_json()
             assert frame["type"] == "error"
             assert frame["code"] == "asr_unavailable"
@@ -299,7 +305,7 @@ class TestAsrStreamEndpoint:
             return (s, "fake")
 
         client = _make_ws_client(monkeypatch, factory)
-        with client.websocket_connect("/audio/asr/stream?token=tok") as ws:
+        with client.websocket_connect(f"/audio/asr/stream?ticket={_asr_ticket()}") as ws:
             ready = ws.receive_json()
             assert ready["type"] == "ready" and ready["engine"] == "fake"
 
@@ -335,7 +341,7 @@ class TestAsrStreamEndpoint:
             return (s, "fake")
 
         client = _make_ws_client(monkeypatch, factory)
-        with client.websocket_connect("/audio/asr/stream?token=tok") as ws:
+        with client.websocket_connect(f"/audio/asr/stream?ticket={_asr_ticket()}") as ws:
             assert ws.receive_json()["type"] == "ready"
 
             # 一帧里：500ms 语音 + 800ms 静默 → 服务端自动切轮

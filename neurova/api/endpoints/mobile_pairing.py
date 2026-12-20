@@ -11,7 +11,7 @@
 - GET  /mobile/pairing/status/{code} — 轮询配对状态（只给登录本人读）
 - GET  /mobile/pairing/list       — 列出在册设备（读持久注册表）
 - DELETE /mobile/pairing/{pairing_id} — 解除配对（递增 epoch ⇒ 旧凭证立即失效）
-- WS   /mobile/ws                 — 凭证走 header／子协议；`?token=` 只兼容一版
+- WS   /mobile/ws                 — 凭证只走 header／子协议（`?token=` 已退役）
 
 设计事实源：`docs/04-plans/2026-10-24-移动端扫码经中继连接无固定IP服务端设计方案.md`
 （凭据与地址分离、四条状态机、S0/S1a/S1b 的分期与判据都在那里）。
@@ -107,7 +107,7 @@ def resetDeviceRegistry() -> None:
 
 # HMAC 密钥（用于生成 WS Token）
 # 审计 §3.1-14：不再保留源码内硬编码开发密钥——读过源码的任何人都能在
-# 未配置 NEUROVA_WS_SECRET 的部署伪造 legacy ?token= 凭证。开发环境改用
+# 未配置 NEUROVA_WS_SECRET 的部署伪造旧凭证。开发环境改用
 # **每进程随机**密钥（接入票据本就进程内单次消费，跨进程失效是既有语义）；
 # 生产环境未配置仍然拒绝启动。
 
@@ -394,9 +394,9 @@ def listDevicesForUser(userId: str) -> List[Dict[str, Any]]:
 
 
 def _ticketFromHandshake(websocket: WebSocket) -> Optional[str]:
-    """从握手取接入凭证：**header 优先**，`?token=` 只作旧客户端的兼容通道。
+    """从握手取接入凭证：只认 header 或子协议，不从 URL query 取凭证。
 
-    为什么不能继续把凭证放在 URL：这条 URL 会原样进中继的访问日志，而日志的保留期
+    为什么不能把凭证放在 URL：这条 URL 会原样进中继的访问日志，而日志的保留期
     和可见面都不在我们手里（§4.2）。Harmony 侧早就在发 `Authorization` 头
     （`WebSocketAdapter.ets:123-127`），浏览器侧走子协议名，两条都够用了。
     """
@@ -414,7 +414,7 @@ def _ticketFromHandshake(websocket: WebSocket) -> Optional[str]:
 async def mobile_websocket(websocket: WebSocket):
     """移动设备 WebSocket 连接（实现已迁 mobile_pairing_ws.runMobileWs）。
 
-    三条通道按可信度排序：一次性接入凭证（header／子协议）→ 旧 `?token=`（兼容
-    一版）→ 配对码（仅首次接入，过期/已用/撤销均拒绝，成功后立即消费）。
+    两条通道按可信度排序：一次性接入凭证（header／子协议）→ 配对码（仅首次接入，
+    过期/已用/撤销均拒绝，成功后立即消费）。旧 `?token=` 兼容通道已退役。
     """
     return await runMobileWs(websocket)

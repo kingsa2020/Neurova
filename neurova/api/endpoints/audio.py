@@ -684,16 +684,14 @@ def _create_streaming_session(language: str) -> Tuple[Any, str]:
 @router.websocket("/asr/stream")
 async def asr_stream(
     websocket: WebSocket,
-    token: str = Query(default=""),
     ticket: str = Query(default=""),
     language: str = Query(default="zh"),
 ):
     """实时听写 WebSocket。
 
-    鉴权与收尾对齐 session_sync/console 的 WS 惯例：?ticket=<短时 WS ticket>
-    （C8 残余，web 前端走 ticket）或旧客户端兼容的 ?token=<JWT>，失败
-    accept 后 close 4401——未 accept 直接 close 会被 uvicorn 以握手 403
-    拒绝，客户端无法区分鉴权失败与网络故障。
+    鉴权与收尾对齐 session_sync/console 的 WS 惯例：只认 ?ticket=<短时 WS ticket>
+    （C8 根修后 ?token= 兼容面退役），失败 accept 后 close 4401——未 accept 直接
+    close 会被 uvicorn 以握手 403 拒绝，客户端无法区分鉴权失败与网络故障。
     ?language=zh|en 选择识别语言（缺省 zh；非法值回落 zh）。
 
     协议：
@@ -706,12 +704,9 @@ async def asr_stream(
       {"type":"error","code":...,"message":...}、{"type":"pong"}。
     - 服务端 turn 终结：说话 ≥300ms 后静默 ≥700ms 自动切轮；单轮 ≥60s 强切。
     """
-    from neurova.api.auth import verify_access_token, verifyWsTicket
+    from neurova.api.auth import verifyWsTicket
 
-    if ticket:
-        payload = verifyWsTicket(ticket, "asr", "")
-    else:
-        payload = verify_access_token(token) if token else None
+    payload = verifyWsTicket(ticket, "asr", "") if ticket else None
     if not payload:
         await websocket.accept()
         await websocket.close(code=4401, reason="unauthorized")

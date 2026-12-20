@@ -5,8 +5,7 @@
 - `POST /api/v1/auth/ws-ticket` 需登录，签发 60s ticket，绑定 scope 与 target；
 - session_sync / audio ASR / console WS 接受 `?ticket=`，ticket 跨 scope 或跨
   target 使用一律 4401；
-- 旧 `?token=` 兼容通道保留（移动端/旧客户端尚未迁移），但新 ticket 不能当
-  Bearer access token 使用。
+- 旧 `?token=` 兼容通道已随 C8 根修退役；新 ticket 仍不能当 Bearer access token 使用。
 """
 from __future__ import annotations
 

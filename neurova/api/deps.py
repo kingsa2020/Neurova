@@ -35,25 +35,20 @@ def get_request_id(request: Optional[Request] = None, default: Any = _REQUEST_ID
 #
 # F-17（审计 2026-12-17）：本模块此前把 `get_current_userWithQueryToken` 以
 # 同名 `get_current_user` 再导出，导致 21 个非资源端点也默认接受 `?access_token=`
-# （token 进入 URL 日志/历史/Referer）。现收口为：
+# （token 进入 URL 日志/历史/Referer）。F-17 先收口为严格门；C8 根修再退役
+# 资源标签的 query token 兼容面（web/Android/Harmony 均已迁移到短时 file ticket）：
 # - `deps.get_current_user` / `deps.get_optional_user` 与 auth 严格门同对象（仅认头）；
-# - 查询参数回退只经显式命名 `get_current_user_allowQuery` /
-#   `get_optional_user_allowQuery` 导入，且只允许资源标签端点使用
-#   （generation 产物、console 下载、workspace zip——`<img>`/`<audio>`/`<a download>`
-#   发不出 Authorization 头）。
+# - 不再提供任何 `?access_token=` / `?token=` 回退别名；资源标签端点走
+#   `get_current_user_fileTicket`（`?ticket=` 或 Authorization 头）。
 from neurova.api.auth import (  # noqa: F401  （严格门再导出：旧路径消费方零改动）
     get_current_user,
     get_optional_user,
 )
-from neurova.api.auth import (  # noqa: F401  （显式 query-token 别名，仅资源标签端点用）
-    get_current_userWithQueryToken as get_current_user_allowQuery,
-    get_optional_userWithQueryToken as get_optional_user_allowQuery,
-)
 from neurova.api.auth import get_current_user_fileTicket  # noqa: F401  （资源标签短时 ticket 门，NEW-UI-1）
 # 角色门的取源**单列一份**：`require_admin()/require_role()` 必须用严格门本体，
 # 避免每个特权端点默认接受 URL 里的凭证。
-# 判据 `tests/unit/api/test_roleGateIdentitySourceIsStrict.py`（§6-54）与
-# `tests/unit/security/test_f17_strictIdentityImports.py`。
+# 判据 `tests/unit/api/test_roleGateIdentitySourceIsStrict.py` 与
+# `tests/unit/security/test_c8_queryTokenRetired.py`。
 from neurova.api.auth import get_current_user as strictIdentityGate
 from neurova.api.endpoints import get_app_state
 

@@ -11,12 +11,13 @@
 用法：`TestClient(app, headers=bearerHeaders("u1"))`——挂在 client 上，
 该夹具内所有请求自动带证；要模拟"匿名"就别传。
 
-`overrideIdentity()` 是本文件第二件事，专治上面那句"只能替换端点实际依赖的那个函数"：
-仓内身份入口有**两条策略**（严格头 / 可回退 `?access_token=`），两条都活着是刻意的
-（资源标签端点发不出 Authorization 头），但于是每个夹具都得知道自己钉的是哪一个——
-钉错了不报错，只是**静默不生效**，表现为"守卫没咬住"（比红更危险，见 `deps.py:16-24`）。
+`overrideIdentity()` 是本文件第二件事，专治上面那句"只能替换端点实际依赖的那个函数"。
+C8 根修后仓内只剩一条身份门（严格 Authorization 头；资源标签走 `?ticket=` 短时票据），
+但历史同名双实现与 query 回退的教训仍在：每个夹具都必须钉端点实际依赖的函数对象。
 2026-10-08 §6-54 把角色门的取源改成严格门本体后，25 个只钉 `deps` 那份的文件同时露出，
-就是这笔账。收口形态：一处 helper 把所有入口一起打上。
+就是这笔账。收口形态：一处 helper 把所有身份入口一起打上。
+
+`wsTicket()` 给 WebSocket 端点判据签发短时 ticket（不复用登录 JWT 拼 URL）。
 """
 
 from __future__ import annotations
@@ -46,6 +47,15 @@ def bearerHeaders(sub: str = "probe-user", **claims: Any) -> Dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
+def wsTicket(scope: str, target: str = "", sub: str = "ws-user-1", **claims: Any) -> str:
+    """签发 WebSocket 握手短时 ticket（生产 createWsTicket 同源，不把登录 JWT 拼进 URL）。"""
+    from neurova.api import auth as auth_mod
+
+    pinJwtSecret()
+    user = {"user_id": sub, "username": sub, **claims}
+    return auth_mod.createWsTicket(scope, user, target=target)
+
+
 def _identityEntryPoints() -> typing.List[Callable[..., Any]]:
     """当前仓内**全部**身份入口函数对象。取"运行时现值"而不是抄一份名单——
     入口再加一条时这里自动跟上，不需要哪个夹具记得改自己。"""
@@ -54,9 +64,7 @@ def _identityEntryPoints() -> typing.List[Callable[..., Any]]:
 
     names = []
     for mod in (auth_mod, deps_mod):
-        for attr in ("get_current_user", "get_current_userWithQueryToken",
-                     "get_current_user_or_default", "get_optional_user",
-                     "get_optional_userWithQueryToken"):
+        for attr in ("get_current_user", "get_current_user_or_default", "get_optional_user"):
             fn = getattr(mod, attr, None)
             if callable(fn):
                 names.append(fn)
@@ -167,8 +175,8 @@ _TEST_SECRET = "test_secret_key_shared_by_the_identity_gates_0123456789"
 
 #: 身份门名册：`auth` 与 `deps` 两侧的同名对象都要打（`deps` 那份是再导出，
 #: 同一对象只打一次 —— 但名字表要保持宽，将来多一条入口时这里自动跟上）。
-_GATE_NAMES = ("strictIdentityGate", "get_current_user", "get_current_userWithQueryToken",
-               "get_optional_user", "get_optional_userWithQueryToken",
+_GATE_NAMES = ("strictIdentityGate", "get_current_user",
+               "get_optional_user",
                "get_current_user_or_default", "verify_access_token")
 
 

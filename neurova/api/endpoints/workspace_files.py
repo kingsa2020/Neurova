@@ -86,10 +86,8 @@ def _resolve_inside(root: Path, rel_path: str) -> Path:
 
 
 from neurova.api.auth import get_current_user
-from neurova.api.deps import get_current_user_allowQuery
-# 兼容旧测试/调用方 patch 面：严格门别名；资源标签 zip 端走显式 allowQuery（F-17）
+# 兼容旧测试/调用方 patch 面：严格门别名（C8 后 zip 端同样只认头/短时凭证）
 _get_current_user = get_current_user
-_get_current_user_allowQuery = get_current_user_allowQuery
 
 
 class WorkspaceWriteRequest(BaseModel):
@@ -209,9 +207,9 @@ def _zip_directory(target: Path) -> io.BytesIO:
 async def download_workspace_zip(
     agent_id: str,
     subdir: str = "",
-    current_user: Dict[str, Any] = Depends(_get_current_user_allowQuery),
+    current_user: Dict[str, Any] = Depends(_get_current_user),
 ):
-    """整目录打包下载（#7151 zip 下载对齐；运行时打包不落盘）。"""
+    """整目录打包下载（#7151 zip 下载对齐；运行时打包不落盘；只认 Authorization 头）。"""
     from fastapi.responses import StreamingResponse
 
     _ = current_user

@@ -8,9 +8,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from neurova.api.auth import create_access_token
 from neurova.api.endpoints import console as consoleModule
-from tests.auth_headers import pinJwtSecret
+from tests.auth_headers import wsTicket
 
 
 @pytest.fixture()
@@ -20,18 +19,18 @@ def client():
     return TestClient(app)
 
 
-@pytest.fixture()
-def user_token():
-    pinJwtSecret()
-    return create_access_token({"sub": "ws-user-1", "username": "wsu", "role": "user"})
+def _ticket_for(client_id: str) -> str:
+    return wsTicket("console", client_id, sub="ws-user-1", role="user")
 
 
-def testWsChatWithoutAgentReturnsErrorNotEcho(client, user_token, monkeypatch):
+def testWsChatWithoutAgentReturnsErrorNotEcho(client, monkeypatch):
     monkeypatch.setattr(consoleModule, "get_agent_instance", lambda *a, **k: None)
     monkeypatch.setattr(consoleModule, "defaultAgentId", lambda: "default")
     monkeypatch.setattr(consoleModule, "_agentAccessible", lambda *a, **k: True)
 
-    with client.websocket_connect(f"/api/v1/console/ws/c1?token={user_token}") as ws:
+    with client.websocket_connect(
+        f"/api/v1/console/ws/c1?ticket={_ticket_for('c1')}"
+    ) as ws:
         ws.send_json({"type": "chat", "message": "你好", "session_id": "s-new"})
         frame = ws.receive_json()
 
@@ -39,7 +38,7 @@ def testWsChatWithoutAgentReturnsErrorNotEcho(client, user_token, monkeypatch):
     assert "Echo:" not in str(frame)
 
 
-def testWsChatRejectsForeignSessionOwner(client, user_token, monkeypatch):
+def testWsChatRejectsForeignSessionOwner(client, monkeypatch):
     calls = []
 
     class FakeAgent:
@@ -55,7 +54,9 @@ def testWsChatRejectsForeignSessionOwner(client, user_token, monkeypatch):
         lambda: SimpleNamespace(find_session=lambda sid: {"session_id": sid, "user_id": "other-user"}),
     )
 
-    with client.websocket_connect(f"/api/v1/console/ws/c2?token={user_token}") as ws:
+    with client.websocket_connect(
+        f"/api/v1/console/ws/c2?ticket={_ticket_for('c2')}"
+    ) as ws:
         ws.send_json({"type": "chat", "message": "hi", "session_id": "s-foreign"})
         frame = ws.receive_json()
 

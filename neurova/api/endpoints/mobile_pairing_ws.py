@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """mobile WS 主循环（批次 5 Phase 10：`mobile_websocket` 路由体迁出）。
 
-迁出 `/ws` 的三通道鉴权（ticket / legacy token / 配对码）、在册判定、连接
+迁出 `/ws` 的双通道鉴权（一次性 ticket / 配对码）、在册判定、连接
 登记、帧账本/设备桥注册、receive 循环（chat:send/cancel、设备域、代理/会话
 分发、scope 订阅、sync_resume）与 finally 收尸。路由装饰器仍在
 `mobile_pairing.py`（薄包装），门面再导出保持直接调用；所有门面级状态
@@ -30,11 +30,11 @@ async def runMobileWs(websocket: WebSocket):
 
     """移动设备 WebSocket 连接
 
-    三条通道，按可信度排序：一次性接入凭证（header／子协议）→ 旧 `?token=`（兼容一版）
-    → 配对码（仅首次接入，过期/已用/撤销均拒绝，成功后立即消费）。
+    两条通道，按可信度排序：一次性接入凭证（header／子协议）→ 配对码
+    （仅首次接入，过期/已用/撤销均拒绝，成功后立即消费）。旧 `?token=`
+    兼容通道已于 C8 根修退役。
     """
     code = websocket.query_params.get("code")
-    legacyToken = websocket.query_params.get("token")
     ticket = mobileModule._ticketFromHandshake(websocket)
 
     user_id = None
@@ -46,14 +46,6 @@ async def runMobileWs(websocket: WebSocket):
         if not info:
             # "签名对但已用过"与"签名错"回同一个 4001：不给枚举者区分"这张票存在过"的机会
             await websocket.close(code=4001, reason="Invalid, expired or already-used ticket")
-            return
-        user_id = info["user_id"]
-        pairing_id = info["pairing_id"]
-        epoch = info["token_epoch"]
-    elif legacyToken:
-        info = mobileModule._verify_ws_token(legacyToken)
-        if not info:
-            await websocket.close(code=4001, reason="Invalid or expired token")
             return
         user_id = info["user_id"]
         pairing_id = info["pairing_id"]

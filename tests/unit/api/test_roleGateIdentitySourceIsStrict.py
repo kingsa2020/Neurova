@@ -13,14 +13,8 @@ C1 收口记忆面时撞出来的那一格（台账 §6-54）：`deps.require_ro
 `generation`/`console_files`/`workspace_files` 这些**资源标签**端点上是成立的，
 但角色门从来不是资源标签端点——它落在 `api/index.ts` 的统一 Authorization 头上。
 
-两种凭证策略**不并成一份**（那是 §6-54 里 A/B 两个处置的分别），本批只做一件事：
-把角色门那一侧的取源改成严格门本体。因此判据必须同时钉住"收口"与"不许过界"：
-
-- 收口：`?access_token=<管理员 token>` 打角色门端点 → **401**（不给特权），
-  同一枚 token 走 `Authorization` 头 → 照常 200；
-- 不许过界：资源标签面（`deps.get_current_user_allowQuery` 显式别名）带 `?access_token=` **仍须**
-  放行——把它一起打死就是 `deps.py` 点名警告过的"把查询凭证推广到 84 个
-  严格端点"的反向错误。
+两种凭证策略在 C8 根修后已统一：角色门与资源标签面都拒绝 `?access_token=`；
+资源标签面的媒体预览/下载改走 60 秒单文件 `?ticket=`，不再把登录 JWT 放进 URL。
 """
 
 import typing
@@ -70,7 +64,7 @@ def app():
         return {"ok": True}
 
     @app.get("/asset")
-    async def asset(user: typing.Dict[str, typing.Any] = Depends(deps_mod.get_current_user_allowQuery)):
+    async def asset(user: typing.Dict[str, typing.Any] = Depends(deps_mod.get_current_user)):
         return {"ok": True, "as": user.get("user_id")}
 
     return app
@@ -108,17 +102,12 @@ class TestRoleGateTakesIdentityFromStrictSource:
         assert resp.status_code == 401, f"匿名应 401，实得 {resp.status_code}"
 
 
-class TestResourceTagSurfaceUntouched:
-    def testAssetEndpointStillAcceptsQueryToken(self, client):
-        """反向钉：资源标签面**必须**继续吃 `?access_token=`。
-
-        `<img>`/`<a download>` 发不出 Authorization 头，产物预览与下载只能走查询参数
-        （`NeurUI/src/utils/genFiles.ts:6-8` 记的就是这个契约）。把这条一起收紧，
-        就是 `deps.py:22-25` 点名警告的反向错误——所以要单独钉住，不许"顺手统一"。
-        """
+class TestResourceTagSurfaceRejectsQueryToken:
+    def testAssetEndpointRejectsQueryToken(self, client):
+        """C8 根修：资源标签管理面同样拒绝 `?access_token=`，只认头或短时 ticket。"""
         resp = client.get("/asset", params={"access_token": _token(_USER)})
-        assert resp.status_code == 200, (
-            f"资源标签面被一起打死：{resp.status_code} {resp.text[:120]}"
+        assert resp.status_code == 401, (
+            f"资源标签面仍接受 query token：{resp.status_code} {resp.text[:120]}"
         )
 
     def testAssetEndpointHeaderPathWorksToo(self, client):
@@ -152,7 +141,7 @@ class TestSingleSourceOfIdentityDerivation:
         assert calls[0] is auth_mod.get_current_user, (
             "角色门的身份源不是严格门本体——"
             f"实为 {calls[0].__module__}.{calls[0].__name__}；"
-            "若那是 WithQueryToken，则每个角色门都默认接受 URL 凭证"
+            "若那是 query-token 门，则每个角色门都默认接受 URL 凭证"
         )
 
     def testRoleGatePredicateStillHasOneImplementation(self):

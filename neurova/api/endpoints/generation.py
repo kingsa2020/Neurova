@@ -45,7 +45,7 @@ logger = get_logger(__name__)
 # P0-2（审计 2026-09-11）：/generation/* 一律需登录——原实现匿名可达且
 # _resolve_generation_creds 会动用服务端已配置的付费凭据（凭据盗刷面）。
 # F-17：路由级不再统一挂 query-token 门；各端点显式挂严格门，仅 /files/{name}
-# 资源标签端点使用显式 allowQuery 别名。
+# 使用短时 file ticket 门（C8 根修后 `?access_token=` 兼容面已退役）。
 router = APIRouter()
 
 # P1-8：产物目录以仓库根为基准（runtime 单源常量，不再本地重复计算）
@@ -974,7 +974,8 @@ async def serve_generation_file(
     根因：原 app.py 以匿名 StaticFiles 挂载 data/generations，与路由级鉴权
     不同源——任何知道文件名的人都能匿名读取他人产物。此处收口：
     文件名白名单 + 账本属主反查（无主存量登录即可读，向后兼容）+ 防穿越。
-    访问凭证优先 `?ticket=`（短时单文件），兼容旧客户端 `?access_token=`。
+    访问凭证为 `?ticket=`（60s 单文件签名票据）或 Authorization 头；
+    C8 根修后 `?access_token=` 登录 JWT 兼容面已退役。
     """
     import mimetypes
 

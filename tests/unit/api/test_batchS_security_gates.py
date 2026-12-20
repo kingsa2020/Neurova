@@ -30,9 +30,8 @@ def files_env(tmp_path, monkeypatch):
     def _user():
         return holder["user"]
 
-    # 端点签名是 Depends(严格门) / 下载资源端点走显式 allowQuery——两者都要覆盖
+    # 端点签名全部走严格门（C8 后下载不再有 allowQuery 例外）
     app.dependency_overrides[deps_mod.get_current_user] = _user
-    app.dependency_overrides[deps_mod.get_current_user_allowQuery] = _user
     yield TestClient(app), holder
 
 

@@ -10,7 +10,6 @@ from typing import Any, Dict
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from neurova.api.auth import get_current_user
-from neurova.api.deps import get_current_user_allowQuery
 from neurova.api.upload_limits import UploadTooLargeError, streamUploadToFile
 
 router = APIRouter()
@@ -89,9 +88,9 @@ async def list_console_uploads(
 @router.get("/uploads/{filename}")
 async def get_console_upload(
     filename: str,
-    current_user: Dict[str, Any] = Depends(get_current_user_allowQuery),
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    """下载文件（仅本人域内；资源标签面显式允许 ?access_token=）"""
+    """下载文件（仅本人域内；只认 Authorization 头，URL 不携带登录 JWT）。"""
     from . import console as api
     scope = _user_scope(current_user)
     safe = api._safe_filename(filename)

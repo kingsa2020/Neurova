@@ -143,7 +143,8 @@ class TestRevocationStopsReconnect:
 
         sample = textwrap.dedent('''
             async def openWebsocket(websocket):
-                token = websocket.query_params.get("token")
+                auth = websocket.headers.get("authorization", "")
+                token = auth[7:].strip() if auth.startswith("Bearer ") else ""
                 if not _verify_ws_token(token):
                     await websocket.close(code=4001)
                     return

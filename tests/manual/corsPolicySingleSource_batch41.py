@@ -79,7 +79,6 @@ def buildClient():
     APPMOD._app_instance = None
     app = APPMOD.create_app()
     app.dependency_overrides[AUTH.get_current_user] = lambda: dict(ADMIN)
-    app.dependency_overrides[AUTH.get_current_userWithQueryToken] = lambda: dict(ADMIN)
     return TestClient(app, raise_server_exceptions=False)
 
 

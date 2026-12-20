@@ -16,7 +16,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from neurova.api.endpoints import workspace_files as wf
-from neurova.api.deps import get_current_user, get_current_user_allowQuery
+from neurova.api.deps import get_current_user
 
 
 @pytest.fixture()
@@ -70,7 +70,6 @@ def test_owned_workspace_denies_other_user(ws_root, client):
     client.headers.clear()
     app = client.app
     app.dependency_overrides[get_current_user] = lambda: _identity("mallory")
-    app.dependency_overrides[get_current_user_allowQuery] = lambda: _identity("mallory")
     assert client.get("/api/v1/workspace/agtb/files").status_code == 403
     assert client.get("/api/v1/workspace/agtb/files/zip").status_code == 403
     assert client.post(
@@ -78,7 +77,6 @@ def test_owned_workspace_denies_other_user(ws_root, client):
     ).status_code == 403
 
     app.dependency_overrides[get_current_user] = lambda: _identity("alice")
-    app.dependency_overrides[get_current_user_allowQuery] = lambda: _identity("alice")
     assert client.get("/api/v1/workspace/agtb/files").status_code == 200
     assert client.get("/api/v1/workspace/agtb/files/zip").status_code == 200
 
@@ -86,7 +84,6 @@ def test_owned_workspace_denies_other_user(ws_root, client):
 def test_owned_workspace_admin_bypass(ws_root, client):
     _owned_agent(ws_root, "agtc", "alice")
     client.app.dependency_overrides[get_current_user] = lambda: _identity("root", role="admin")
-    client.app.dependency_overrides[get_current_user_allowQuery] = lambda: _identity("root", role="admin")
     assert client.get("/api/v1/workspace/agtc/files").status_code == 200
 
 
@@ -96,10 +93,8 @@ def test_ownerless_workspace_admin_only(ws_root, client):
     d.mkdir()
     (d / "a.txt").write_text("x", encoding="utf-8")
     client.app.dependency_overrides[get_current_user] = lambda: _identity("anyone")
-    client.app.dependency_overrides[get_current_user_allowQuery] = lambda: _identity("anyone")
     assert client.get("/api/v1/workspace/default/files").status_code == 403
     client.app.dependency_overrides[get_current_user] = lambda: _identity("root", role="admin")
-    client.app.dependency_overrides[get_current_user_allowQuery] = lambda: _identity("root", role="admin")
     assert client.get("/api/v1/workspace/default/files").status_code == 200
 
 
@@ -108,7 +103,6 @@ def test_hidden_dir_components_rejected(ws_root, client):
     (d / ".git").mkdir()
     (d / ".git" / "config").write_text("[core]", encoding="utf-8")
     client.app.dependency_overrides[get_current_user] = lambda: _identity("alice")
-    client.app.dependency_overrides[get_current_user_allowQuery] = lambda: _identity("alice")
     assert client.get("/api/v1/workspace/agtd/files", params={"subdir": ".git"}).status_code == 400
     assert client.get(
         "/api/v1/workspace/agtd/files", params={"subdir": "sub/.git"}
@@ -123,7 +117,6 @@ def test_zip_filename_sanitized(ws_root, client):
     weird = "weird dir"
     (d / weird).mkdir()
     client.app.dependency_overrides[get_current_user] = lambda: _identity("alice")
-    client.app.dependency_overrides[get_current_user_allowQuery] = lambda: _identity("alice")
     resp = client.get("/api/v1/workspace/agte/files/zip", params={"subdir": weird})
     assert resp.status_code == 200
     cd = resp.headers.get("content-disposition", "")
@@ -143,6 +136,5 @@ def test_workspace_root_is_absolute(ws_root):
 def test_unauthenticated_rejected(ws_root, client):
     app = client.app
     app.dependency_overrides.pop(get_current_user, None)
-    app.dependency_overrides.pop(get_current_user_allowQuery, None)
-    # 无 override 时走真实 deps（无凭证）→ 401
+    # 无 override 时走真实严格门（无凭证）→ 401/403
     assert client.get("/api/v1/workspace/whatever/files").status_code in (401, 403)

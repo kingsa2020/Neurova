@@ -61,16 +61,16 @@ def test_f2_ws_chat_error_sends_error_frame(monkeypatch):
     app = FastAPI()
     app.include_router(console_mod.router)
     monkeypatch.setattr(console_mod, "get_agent_instance", lambda: _BoomAgent())
-    # WS 握手要求 ?token=<JWT>（2026-09-07 根因修复）——按 auth_headers 教义签真令牌
-    from tests.auth_headers import bearerHeaders
+    # WS 握手使用短时 ws ticket（C8 后 ?token= 兼容面退役）
+    from tests.auth_headers import wsTicket
 
     # P1-1 WS 属主门：默认 agent 无主仅 admin——本格测 error 帧诚实化，
-    # 按 admin 令牌过门，让故障帧真正来自 agent.chat 的 "llm down"。
-    token = bearerHeaders("u1", role="admin")["Authorization"].removeprefix("Bearer ")
+    # 按 admin 身份换 ticket，让故障帧真正来自 agent.chat 的 "llm down"。
+    ticket = wsTicket("console", "ledger-ws", sub="u1", role="admin")
     client = TestClient(app)
     from starlette.websockets import WebSocketDisconnect
 
-    with client.websocket_connect(f"/ws/ledger-ws?token={token}") as ws:
+    with client.websocket_connect(f"/ws/ledger-ws?ticket={ticket}") as ws:
         ws.send_json({"type": "chat", "message": "hi", "session_id": "ws-1"})
         frame = ws.receive_json()
         assert frame.get("type") == "error", (

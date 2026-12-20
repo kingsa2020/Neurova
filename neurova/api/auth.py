@@ -38,26 +38,6 @@ REFRESH_TOKEN_EXPIRE_DAYS = 7
 security = HTTPBearer(auto_error=False)
 
 
-class BearerOrQuery(HTTPBearer):
-    """头凭证优先，无头时回退 `?access_token=`（批次 3：AIGC 产物资源标签场景）。
-
-    原先住在 `api/deps.py`。它与 `get_current_user` 的两份并存实现一起收口到本模块，
-    因为"凭证从哪儿来"与"身份怎么推导"必须同处一地才看得清放行面。
-    """
-
-    async def __call__(self, request: Request) -> Optional[HTTPAuthorizationCredentials]:  # type: ignore[override]
-        creds = await super().__call__(request)
-        if creds:
-            return creds
-        token = request.query_params.get("access_token")
-        if token:
-            return HTTPAuthorizationCredentials(scheme="Bearer", credentials=token)
-        return None
-
-
-securityWithQuery = BearerOrQuery(auto_error=False)
-
-
 class AuthError(Exception):
     """认证错误"""
 
@@ -722,26 +702,6 @@ async def get_current_user(
     return _identityFromCredentialsOr401(credentials)
 
 
-async def get_current_userWithQueryToken(
-    credentials: Optional[HTTPAuthorizationCredentials] = Depends(securityWithQuery),
-) -> Dict[str, Any]:
-    """同上，但凭证来源多一条：无头时回退 `?access_token=`。
-
-    为什么不把它并成一份：`<img>`/`<audio>`/`<a download>` 等资源标签发不出
-    Authorization 头，产物预览与下载只能走查询参数；但 token 进 URL 会落进访问日志
-    与浏览器历史，所以放行面要**按端点显式选择**，不能因为"少写一个函数"就把它
-    推广到全部 84 个用严格版的端点（那是放宽安全面）。
-    名字必须与严格版不同——本仓曾有两份**同名不同体**的 get_current_user
-    （auth 与 deps），结果 `dependency_overrides` 打到另一个对象上会静默失效，
-    守卫"看起来没咬住"其实是替换没生效。判据见
-    `tests/unit/api/test_identity_gate_single_source.py`。
-
-    Raises:
-        HTTPException: 认证失败
-    """
-    return _identityFromCredentialsOr401(credentials)
-
-
 FILE_TICKET_TTL_SECONDS = 60
 WS_TICKET_TTL_SECONDS = 60
 WS_TICKET_SCOPES = ("asr", "sync", "console")
@@ -853,12 +813,12 @@ def verifyWsTicket(ticket: str, scope: str, target: str = "") -> Optional[Dict[s
 async def get_current_user_fileTicket(
     name: str,
     request: Request,
-    credentials: Optional[HTTPAuthorizationCredentials] = Depends(securityWithQuery),
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
 ) -> Dict[str, Any]:
-    """资源标签端点凭证门：优先校验 `?ticket=`（NEW-UI-1），否则沿用头/query 回退。
+    """资源标签端点凭证门：校验 `?ticket=`（NEW-UI-1），否则只认 Authorization 头。
 
-    旧客户端仍可走 `?access_token=`（C8 残余待移动端迁移）；前端 web 改用短时
-    ticket 后 URL/下载历史/代理日志不再出现完整登录 JWT。
+    C8 根修后 URL 不再接受登录 JWT（`?access_token=` 兼容面退役）；ticket 为
+    60 秒单文件签名票据，媒体预览/下载与普通请求都只携带短时凭证或请求头。
     """
     ticket = request.query_params.get("ticket")
     if ticket:
@@ -1024,13 +984,6 @@ async def get_optional_user(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
 ) -> Optional[Dict[str, Any]]:
     """FastAPI 依赖：获取可选的认证用户（只认头）；未认证或凭证无效返回 None。"""
-    return _identityFromCredentialsOrNone(credentials)
-
-
-async def get_optional_userWithQueryToken(
-    credentials: Optional[HTTPAuthorizationCredentials] = Depends(securityWithQuery),
-) -> Optional[Dict[str, Any]]:
-    """同 `get_optional_user`，但无头时回退 `?access_token=`（资源标签场景）。"""
     return _identityFromCredentialsOrNone(credentials)
 
 

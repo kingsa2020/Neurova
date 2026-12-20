@@ -6,8 +6,9 @@
    作参考图，前端上传→引用闭环）；
 2. protocols._openai_image_generate 带参考图时走 images/edits multipart
    （文件头注释承诺过、代码从未实现——OPENAI_COMPAT i2i 静默丢参考图的根因）；
-3. /generation/files/{name} 不再是匿名 StaticFiles：无凭证 401、?access_token=
-   可访问（<img> 无法带 Bearer header）、账本属主 403、未知文件 404、防穿越。
+3. /generation/files/{name} 不再是匿名 StaticFiles：无凭证 401、Authorization 头
+   可访问、ticket 可访问（<img> 无法带 Bearer header）、账本属主 403、未知文件 404、
+   防穿越；C8 后 `?access_token=` 登录 JWT 兼容面退役（query 一律 401）。
 """
 from __future__ import annotations
 
@@ -132,15 +133,27 @@ class TestGenerationFileAuth:
         resp = client.get("/api/v1/generation/files/art.png")
         assert resp.status_code == 401
 
-    def test_query_token_serves_owned_file(self, auth_client):
+    def test_owned_file_serves_via_header(self, auth_client):
+        client, led, tmp = auth_client
+        art = tmp / "art.png"
+        art.write_bytes(b"PNG")
+        led.add(TaskRecord(kind="image", status="succeeded", local_path=str(art),
+                           owner_user_id="u1"))
+        resp = client.get(
+            "/api/v1/generation/files/art.png",
+            headers={"Authorization": "Bearer good"},
+        )
+        assert resp.status_code == 200
+        assert resp.content == b"PNG"
+
+    def test_legacy_query_access_token_rejected(self, auth_client):
         client, led, tmp = auth_client
         art = tmp / "art.png"
         art.write_bytes(b"PNG")
         led.add(TaskRecord(kind="image", status="succeeded", local_path=str(art),
                            owner_user_id="u1"))
         resp = client.get("/api/v1/generation/files/art.png?access_token=good")
-        assert resp.status_code == 200
-        assert resp.content == b"PNG"
+        assert resp.status_code == 401
 
     def test_other_users_task_forbidden(self, auth_client, monkeypatch):
         client, led, tmp = auth_client
@@ -148,22 +161,34 @@ class TestGenerationFileAuth:
         art.write_bytes(b"X")
         led.add(TaskRecord(kind="image", status="succeeded", local_path=str(art),
                            owner_user_id="someone-else"))
-        resp = client.get("/api/v1/generation/files/priv.png?access_token=good")
+        resp = client.get(
+            "/api/v1/generation/files/priv.png",
+            headers={"Authorization": "Bearer good"},
+        )
         assert resp.status_code == 403
 
     def test_unknown_file_404_not_leak(self, auth_client):
         client, _, _ = auth_client
-        resp = client.get("/api/v1/generation/files/nope.png?access_token=good")
+        resp = client.get(
+            "/api/v1/generation/files/nope.png",
+            headers={"Authorization": "Bearer good"},
+        )
         assert resp.status_code == 404
 
     def test_path_traversal_rejected(self, auth_client):
         client, _, _ = auth_client
-        resp = client.get("/api/v1/generation/files/..%2F..%2Fetc%2Fpasswd?access_token=good")
+        resp = client.get(
+            "/api/v1/generation/files/..%2F..%2Fetc%2Fpasswd",
+            headers={"Authorization": "Bearer good"},
+        )
         assert resp.status_code in (400, 404)
 
     def test_bad_token_401(self, auth_client):
         client, _, _ = auth_client
-        resp = client.get("/api/v1/generation/files/art.png?access_token=bad")
+        resp = client.get(
+            "/api/v1/generation/files/art.png",
+            headers={"Authorization": "Bearer bad"},
+        )
         assert resp.status_code == 401
 
 

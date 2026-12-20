@@ -35,12 +35,13 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from neurova.api.auth import create_access_token, get_current_user as authStrict
+from neurova.api.auth import get_current_user as authStrict
 from neurova.api.deps import get_current_user as depsUser
 from neurova.api.endpoints import chat as chat_ep
 from neurova.api.endpoints import console as console_ep
 from neurova.session_manager import SessionManager
 from tests.ast_scan import parseSource
+from tests.auth_headers import wsTicket
 
 _REPO = Path(__file__).resolve().parents[3]
 AGENT_ID = "stream-owner-agent"
@@ -314,9 +315,9 @@ class TestConsoleTurnEstablishesTheRequestOwner:
     def test_consoleWsTurnCarriesTheAuthenticatedOwner(self, consoleClient):
         """/ws 这条更早的缺口：验了 token 却只把 `sub` 拼进连接键，从不建立属主。"""
         client, agent = consoleClient
-        token = create_access_token({"sub": ALICE, "username": ALICE, "role": "user"})
+        ticket = wsTicket("console", "c1", sub=ALICE, role="user")
 
-        with client.websocket_connect(f"/api/v1/console/ws/c1?token={token}") as ws:
+        with client.websocket_connect(f"/api/v1/console/ws/c1?ticket={ticket}") as ws:
             ws.send_json({"type": "chat", "message": "hi", "session_id": "ws-1"})
             got = ws.receive_json()
 
@@ -337,7 +338,7 @@ class TestConsoleTurnEstablishesTheRequestOwner:
         from starlette.websockets import WebSocketDisconnect
 
         with pytest.raises(WebSocketDisconnect) as raised:
-            with client.websocket_connect("/api/v1/console/ws/c2?token=not-a-jwt") as ws:
+            with client.websocket_connect("/api/v1/console/ws/c2?ticket=not-a-jwt") as ws:
                 ws.send_json({"type": "chat", "message": "hi"})
                 ws.receive_json()
         assert getattr(raised.value, "code", None) == 4401, (

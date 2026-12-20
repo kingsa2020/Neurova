@@ -631,8 +631,14 @@ def runHttpScenarios(
             if "console_ws" in scenarios:
                 from websockets.sync.client import connect
 
+                issuedStatus, issuedPayload = client.request(
+                    "/api/v1/auth/ws-ticket", {"scope": "console", "target": "pipeline-split"}
+                )
+                wsTicket = ((issuedPayload.get("data") or {}).get("ticket") or "") if issuedStatus == 200 else ""
+                if not wsTicket:
+                    failures.append(f"console_ws ticket 签发失败: {issuedStatus} {issuedPayload}")
                 with connect(
-                    f"ws://127.0.0.1:{port}/api/v1/console/ws/pipeline-split?token={token}",
+                    f"ws://127.0.0.1:{port}/api/v1/console/ws/pipeline-split?ticket={wsTicket}",
                     open_timeout=15,
                     close_timeout=5,
                 ) as websocket:

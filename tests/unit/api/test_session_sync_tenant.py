@@ -9,16 +9,19 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 
-from neurova.api.auth import create_access_token
+from neurova.api.auth import createWsTicket
 from neurova.api.endpoints.session_sync import router as session_sync_router
 from neurova.sync.session_sync_manager import get_session_sync_manager
+from tests.auth_headers import pinJwtSecret
 
 
-def tokenFor(uid, role="user"):
-    return create_access_token({
-        "sub": uid, "username": uid, "role": role, "neuser_id": uid,
-        "tenant_id": "default",
-    })
+def ticketFor(session_id, uid, role="user"):
+    pinJwtSecret()
+    return createWsTicket(
+        "sync",
+        {"user_id": uid, "username": uid, "role": role, "neuser_id": uid, "tenant_id": "default"},
+        target=session_id,
+    )
 
 
 @pytest.fixture
@@ -33,14 +36,18 @@ def client():
 
 def test_crossUserSubscribeRejected(client):
     with pytest.raises(Exception) as exc:
-        with client.websocket_connect(f"/ws/sess-u1?token={tokenFor('u2')}") as ws:
+        with client.websocket_connect(
+            f"/ws/sess-u1?ticket={ticketFor('sess-u1', 'u2')}"
+        ) as ws:
             ws.receive_json()
     code = getattr(exc.value, "code", None)
     assert code == 4403 or "4403" in str(exc.value) or "403" in str(exc.value)
 
 
 def test_ownerSubscribeAllowed(client):
-    with client.websocket_connect(f"/ws/sess-u1?token={tokenFor('u1')}") as ws:
+    with client.websocket_connect(
+        f"/ws/sess-u1?ticket={ticketFor('sess-u1', 'u1')}"
+    ) as ws:
         hello = ws.receive_json()
         assert hello.get("type") == "sync_hello"
 
@@ -53,11 +60,15 @@ def test_ownerlessSessionRequiresPrimaryAdmin(client, monkeypatch):
     monkeypatch.setattr(post_chat_pipeline, "_adminOwnerId", lambda: "u2")
 
     with pytest.raises(Exception) as exc:
-        with client.websocket_connect(f"/ws/sess-ownerless?token={tokenFor('u3')}") as ws:
+        with client.websocket_connect(
+            f"/ws/sess-ownerless?ticket={ticketFor('sess-ownerless', 'u3')}"
+        ) as ws:
             ws.receive_json()
     code = getattr(exc.value, "code", None)
     assert code == 4403 or "4403" in str(exc.value) or "403" in str(exc.value)
 
-    with client.websocket_connect(f"/ws/sess-ownerless?token={tokenFor('u2')}") as ws:
+    with client.websocket_connect(
+        f"/ws/sess-ownerless?ticket={ticketFor('sess-ownerless', 'u2')}"
+    ) as ws:
         hello = ws.receive_json()
         assert hello.get("type") == "sync_hello"
