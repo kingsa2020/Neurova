@@ -18206,6 +18206,32 @@
           "title": "UpdateCredentialRequest",
           "type": "object"
         },
+        "UpdateDirectivesRequest": {
+          "description": "更新指令/使命请求（全量覆盖当前作用域配置；传空即清配置回退）。",
+          "properties": {
+            "directives": {
+              "description": "硬规则列表（字符串或 {text,tags,priority,enabled}）",
+              "items": {},
+              "title": "Directives",
+              "type": "array"
+            },
+            "mission": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": "",
+              "description": "使命描述（空串清空）",
+              "title": "Mission"
+            }
+          },
+          "title": "UpdateDirectivesRequest",
+          "type": "object"
+        },
         "UpdateMemoryRequest": {
           "description": "更新记忆请求（只改传入的字段，未传的保持原值）。\n\n字段面取管理器 `update_memory(memory_id, **kwargs)` 实际受理的维度，\n与 `AddMemoryRequest` 的差异是**故意**的：更新不重跑分类推断\n（`auto_classify` 是写入期行为，不是改一改内容就该重推断的）。",
           "properties": {
@@ -64322,6 +64348,168 @@
             }
           ],
           "summary": "执行温度衰减",
+          "tags": [
+            "Memory API",
+            "记忆管理"
+          ]
+        }
+      },
+      "/api/v1/memory/directives": {
+        "get": {
+          "description": "读取当前身份作用域生效的 directives/mission 与冲突报告。",
+          "operationId": "get_directives_directives_get",
+          "parameters": [
+            {
+              "description": "Agent ID",
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Agent ID",
+                "title": "Agent Id"
+              }
+            },
+            {
+              "description": "聊天作用域",
+              "in": "query",
+              "name": "chat_scope",
+              "required": false,
+              "schema": {
+                "default": "direct",
+                "description": "聊天作用域",
+                "title": "Chat Scope",
+                "type": "string"
+              }
+            },
+            {
+              "description": "按逗号分隔的请求 tags 过滤生效规则",
+              "in": "query",
+              "name": "tags",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "按逗号分隔的请求 tags 过滤生效规则",
+                "title": "Tags"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "读取当前作用域生效的硬性指令与使命",
+          "tags": [
+            "Memory API",
+            "记忆管理"
+          ]
+        },
+        "put": {
+          "description": "全量覆盖当前身份作用域的 directives 与 mission（写审计脱敏；空配置即回退）。",
+          "operationId": "put_directives_directives_put",
+          "parameters": [
+            {
+              "description": "Agent ID",
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Agent ID",
+                "title": "Agent Id"
+              }
+            },
+            {
+              "description": "聊天作用域",
+              "in": "query",
+              "name": "chat_scope",
+              "required": false,
+              "schema": {
+                "default": "direct",
+                "description": "聊天作用域",
+                "title": "Chat Scope",
+                "type": "string"
+              }
+            }
+          ],
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateDirectivesRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "全量更新当前作用域的硬性指令与使命",
           "tags": [
             "Memory API",
             "记忆管理"

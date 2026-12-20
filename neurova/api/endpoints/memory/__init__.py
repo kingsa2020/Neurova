@@ -26,6 +26,7 @@ from . import versions  # noqa: F401  # K3 版本列表/回滚（/{id}/versions�
 from . import observation  # noqa: F401  # HS-05 观察态契约视图（/{id}/observation，先于 crud）
 from . import recall_trace  # noqa: F401  # HS-03 检索 trace 读面（/recall-traces*，字面路由先于 crud）
 from . import llm_ledger  # noqa: F401  # HS-16 统一 LLM 调用账本读面（/llm-ledger*，字面路由先于 crud）
+from . import directives  # noqa: F401  # HS-15 指令/使命硬规则读写面（/directives，字面路由先于 crud）
 from . import consolidation_policy  # noqa: F401  # HS-08 巩固策略配置面（/consolidation-policy，字面路由先于 crud）
 from . import crud  # noqa: F401
 

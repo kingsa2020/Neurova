@@ -308,6 +308,44 @@ class ContextPromptMixin:
         return ""
 
 
+    def _directivesMissionSection(self) -> str:
+        """HS-15：当前作用域生效的硬性指令与使命段（单源渲染，未配置返回空串）。
+
+        - 作用域由 agent_id + manager.memoryScope() + turn chat_scope 推出；
+        - 无 manager / 无持久连接 / 无配置时返回空串（上下文逐字节同旧）；
+        - 硬规则由 directives_mission 单源检测与软性格/底设的冲突并显式报告。
+        """
+        try:
+            manager = getattr(getattr(self, "_agent", None), "memory_manager", None)
+            if manager is None or getattr(manager, "_persist_conn", None) is None:
+                return ""
+            agentId = str(getattr(manager, "_agent_id", "") or "")
+            scopePair = manager.memoryScope() if callable(getattr(manager, "memoryScope", None)) else ("", "")
+            neuserId, userId = str(scopePair[0] or ""), str(scopePair[1] or "")
+            try:
+                from neurova.core.turn_context import get_turn_chat_scope
+
+                chatScope = str(get_turn_chat_scope() or "direct")
+            except Exception:  # noqa: BLE001
+                chatScope = "direct"
+            if not agentId or not neuserId or not userId:
+                return ""
+            from neurova.cognitive_layers.memory_layer.directives_mission import (
+                resolveDirectivesForTurn,
+            )
+
+            resolved = resolveDirectivesForTurn(
+                manager,
+                scope=(agentId, neuserId, userId, chatScope),
+                tags=None,
+                personality=str(getattr(self, "personality", "") or ""),
+                soul=str(getattr(self, "soul", "") or ""),
+            )
+            return str(resolved.get("section") or "")
+        except Exception as exc:  # noqa: BLE001 - 读取失败不阻断系统提示
+            logger.debug("硬规则段读取跳过: %s", exc)
+            return ""
+
     def build_system_prompt(self, tools_desc: str = "") -> str:
         """构建系统提示（Phase 6.5: 统一行为规则配置）。
 
@@ -318,6 +356,11 @@ class ContextPromptMixin:
         批次 C：与 build_context 主链同步追加恒定规则段（双路径一致）。
         """
         parts = [self.soul]
+
+        # HS-15：硬规则与使命段位于软性格段之前（硬规则优先于软性格；未配置零注入）
+        directivesSection = self._directivesMissionSection()
+        if directivesSection:
+            parts.append("\n\n" + directivesSection)
 
         if self.personality:
             parts.append("\n\n## 性格特征\n" + self.personality)

@@ -496,6 +496,18 @@ def _migrateLlmRequestLedger(conn) -> None:
 register_migration(16, _migrateLlmRequestLedger, domain=MEMORY_BODY_DOMAIN)
 
 
+def _migrateAgentDirectives(conn) -> None:
+    """memory 域 v17：指令/使命硬规则表（HS-15）。"""
+    from neurova.cognitive_layers.memory_layer.directives_mission import (
+        ensureAgentDirectivesSchema,
+    )
+
+    ensureAgentDirectivesSchema(conn)
+
+
+register_migration(17, _migrateAgentDirectives, domain=MEMORY_BODY_DOMAIN)
+
+
 class MemoryStorageMixin:
 
     # M-25: id 为全表主键, 原 INSERT OR REPLACE 按 id 覆盖 —— A 作用域自定义 id

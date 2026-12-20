@@ -213,6 +213,20 @@ def _buildSkillCatalogSection(orch: Any, context: Dict[str, Any]) -> Dict[str, s
     return {"skill_catalog": orch._skill_catalog_section() or ""}
 
 
+def _buildDirectivesMissionSection(orch: Any, context: Dict[str, Any]) -> Dict[str, str]:
+    """HS-15：硬性指令与使命段（未配置/测试桩缺席返回空串，零注入）。
+
+    单源调用编排器 `_directivesMissionSection`（与 `build_system_prompt` 双路径一致）。
+    """
+    builder = getattr(orch, "_directivesMissionSection", None)
+    if not callable(builder):
+        return {"directives_mission": ""}
+    section = builder()
+    if not isinstance(section, str):
+        return {"directives_mission": ""}
+    return {"directives_mission": section.strip()}
+
+
 def _buildSelfModelSection(orch: Any, context: Dict[str, Any]) -> Dict[str, str]:
     """自我模型读取面：实测能力画像 + 声明能力 + 知识领域 + 最近任务自评。
 
@@ -241,6 +255,9 @@ def defaultSystemPipeline() -> SystemInstructionPipeline:
     """
     pipeline = SystemInstructionPipeline()
     pipeline.register(SystemSectionSpec(name="identity", stage=1.0, build=_buildIdentitySections))
+    pipeline.register(
+        SystemSectionSpec(name="directives_mission", stage=1.5, build=_buildDirectivesMissionSection)
+    )
     pipeline.register(SystemSectionSpec(name="time", stage=2.0, build=_buildTimeSection))
     pipeline.register(SystemSectionSpec(name="rules", stage=3.0, build=_buildRulesSection))
     pipeline.register(

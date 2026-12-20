@@ -160,6 +160,7 @@ class TestDefaultPipelineByteIdentity:
             "personality_traits",
             "constitution",
             "constitution_rules",
+            "directives_mission",
             "time",
             "rules",
             "workspace_docs",
