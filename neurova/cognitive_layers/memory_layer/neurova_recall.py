@@ -599,6 +599,29 @@ class IntentAwareRecallStrategy:
 # ────── Data Models ──────
 
 
+def _graphFreshnessMetadata(entity_node: Any) -> Dict[str, Any]:
+    """HS-07：图实体上的 stale/invalid 标记 → 召回 metadata（无标记返回空 dict）。"""
+    try:
+        from neurova.cognitive_layers.memory_layer.freshness import (
+            freshnessInfo,
+            memoryFreshnessEnabled,
+        )
+
+        if not memoryFreshnessEnabled():
+            return {}
+        info = freshnessInfo(getattr(entity_node, "metadata", None))
+        if not info:
+            return {}
+        return {
+            "freshness": info,
+            "stale": info["stale"],
+            "invalid": info["invalid"],
+            "freshness_hint": info["hint"],
+        }
+    except Exception:  # noqa: BLE001 - 读面附加失败不影响图通道
+        return {}
+
+
 @dataclass
 class RecalledMemory:
     """召回的记忆"""
@@ -1864,6 +1887,8 @@ class NeurovaRecallEngine:
             "reranker_failed": False,
             "final_top": [],
         }
+        # HS-07：读面消费 stale/invalid 标记（显式提示 + trace；无标记零变化）
+        self._applyFreshnessSurface(deduplicated)
 
         if filters and any(filters.get(key) for key in ("tagsAny", "tagsAll", "tagsExclude")):
             beforeCount = len(deduplicated)
@@ -2032,6 +2057,53 @@ class NeurovaRecallEngine:
         if not memoryDisciplineEnabled():
             return 1.0
         return disciplineRecallMultiplier(memory.metadata)
+
+    def _applyFreshnessSurface(self, memories: List["RecalledMemory"]) -> None:
+        """HS-07：把 stale/invalid 标记显式带进召回元数据/内容与 trace。
+
+        只在确有标记时改写：无标记时内容与 trace 逐字段保持旧形态。
+        """
+        if not memories:
+            return
+        try:
+            from neurova.cognitive_layers.memory_layer.freshness import (
+                freshnessInfo,
+                memoryFreshnessEnabled,
+            )
+        except Exception:  # noqa: BLE001
+            return
+        if not memoryFreshnessEnabled():
+            return
+        staleIds: List[str] = []
+        invalidIds: List[str] = []
+        hintCount = 0
+        for memory in memories:
+            info = freshnessInfo(getattr(memory, "metadata", None))
+            if not info:
+                continue
+            if not isinstance(getattr(memory, "metadata", None), dict):
+                memory.metadata = {}
+            memory.metadata["freshness"] = info
+            memory.metadata["stale"] = info["stale"]
+            memory.metadata["invalid"] = info["invalid"]
+            hint = str(info.get("hint") or "")
+            if hint:
+                memory.metadata["freshness_hint"] = hint
+                content = str(getattr(memory, "content", "") or "")
+                if hint not in content:
+                    memory.content = (content + "\n" + hint).strip()
+                hintCount += 1
+            memoryId = str(getattr(memory, "memory_id", "") or "")
+            if info["invalid"]:
+                invalidIds.append(memoryId)
+            else:
+                staleIds.append(memoryId)
+        if staleIds or invalidIds or hintCount:
+            self.last_trace["freshness"] = {
+                "stale": staleIds,
+                "invalid": invalidIds,
+                "hint_count": hintCount,
+            }
 
     def _apply_reranker(
         self, query: str, memories: List["RecalledMemory"]
@@ -2524,6 +2596,7 @@ class NeurovaRecallEngine:
                                 content=entity_node.name,
                                 score=graph_score,
                                 channel=RecallChannel.GRAPH,
+                                metadata=_graphFreshnessMetadata(entity_node),
                             ))
 
             if entities:
@@ -2540,6 +2613,7 @@ class NeurovaRecallEngine:
                                 content=entity_node.name,
                                 score=effect.confidence,
                                 channel=RecallChannel.GRAPH,
+                                metadata=_graphFreshnessMetadata(entity_node),
                             ))
         except (TypeError, AttributeError, NameError, ImportError) as e:
             # BUG-7 修复: 编程错误必须 re-raise

@@ -381,6 +381,20 @@ def _supersedeContradictions(
             str(hit[3]),
             ok,
         )
+        if ok:
+            try:
+                from neurova.cognitive_layers.memory_layer.freshness import (
+                    freshnessScopeOfMemory,
+                    markFreshnessForRemovedSource,
+                )
+
+                markFreshnessForRemovedSource(
+                    manager, rowId,
+                    scope=freshnessScopeOfMemory(manager, row),
+                    reason="superseded",
+                )
+            except Exception as exc:  # noqa: BLE001 - 级联失败不阻断世代失效
+                logger.debug("记忆新鲜度级联失败（世代失效）mem=%s: %s", rowId, exc)
 
 
 def observeWrite(

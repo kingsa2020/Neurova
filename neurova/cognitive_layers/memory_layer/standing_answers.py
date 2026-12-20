@@ -343,7 +343,7 @@ def _standingRowToAnswer(row: Any) -> Dict[str, Any]:
         version = int(_get("answer_version", 5, 1) or 1)
     except (TypeError, ValueError):
         version = 1
-    return {
+    result = {
         "question": question,
         "answer": answer,
         "based_on": basedOn,
@@ -351,6 +351,33 @@ def _standingRowToAnswer(row: Any) -> Dict[str, Any]:
         "structured_body": body,
         "answer_version": version,
     }
+    # HS-07：无 stale/invalid 标记时键集与旧读面逐位一致；有标记则显式带出。
+    info = _bodyFreshness(body)
+    if info:
+        result["stale"] = info["stale"]
+        result["invalid"] = info["invalid"]
+        result["freshnessHint"] = info["hint"]
+        for key in ("staleSince", "staleReason", "invalidSince", "invalidReason"):
+            if info.get(key):
+                result[key] = info[key]
+    return result
+
+
+def _bodyFreshness(body: Any) -> Optional[Dict[str, Any]]:
+    """HS-07：常驻答案正文新鲜度读面（门控关闭时一律不提示）。"""
+    if not isinstance(body, dict):
+        return None
+    try:
+        from neurova.cognitive_layers.memory_layer.freshness import (
+            freshnessInfo,
+            memoryFreshnessEnabled,
+        )
+
+        if not memoryFreshnessEnabled():
+            return None
+        return freshnessInfo(body)
+    except Exception:  # noqa: BLE001 - 新鲜度读面失败不阻断答案读取
+        return None
 
 
 def _persist_conn(manager: Any) -> Optional[sqlite3.Connection]:
@@ -436,6 +463,13 @@ def upsertStandingAnswer(
             )
         if delta_ops is not None:
             body["lastDelta"] = delta_ops
+        # HS-07：重算/覆写产生新答案 → 上次的新鲜度标记失效，随新版本清除。
+        try:
+            from neurova.cognitive_layers.memory_layer.freshness import clearFreshnessFields
+
+            clearFreshnessFields(body)
+        except Exception:  # noqa: BLE001 - 字段清理失败不影响写入
+            pass
         version = int(existing.get("answer_version") or 0) + 1 if existing else 1
         bodyJson = json.dumps(body, ensure_ascii=False)
         basedOnJson = json.dumps(basedOn, ensure_ascii=False)
@@ -620,19 +654,31 @@ def standingAnswerMemories(
             # HS-06：反撤回改写块并写回（原答案保留 + 显式失效说明），失败不阻断注入
             _persistStructuredRewrite(manager, hit, body, chat_scope)
         content = _structuredText(body) or content
+    # HS-07：stale/invalid 标记在注入内容与 metadata 上显式带出，不静默忽略。
+    freshness = _bodyFreshness(body)
+    freshnessHint = freshness["hint"] if freshness else ""
+    if freshnessHint and freshnessHint not in content:
+        content = (content + "\n" + freshnessHint).strip()
+    metadata = {
+        "standing_answer": True,
+        "based_on": hit["based_on"],
+        "refreshed_at": hit["refreshed_at"],
+        "question": hit["question"],
+        "answer_version": hit.get("answer_version"),
+    }
+    if freshness:
+        metadata["stale"] = freshness["stale"]
+        metadata["invalid"] = freshness["invalid"]
+        metadata["freshness_hint"] = freshnessHint
+        if freshness.get("staleReason"):
+            metadata["stale_reason"] = freshness["staleReason"]
     return [
         {
             "id": f"standing:{questionSignature(hit['question'])}",
             "content": content,
             "score": 1.0,
             "memory_type": "standing_answer",
-            "metadata": {
-                "standing_answer": True,
-                "based_on": hit["based_on"],
-                "refreshed_at": hit["refreshed_at"],
-                "question": hit["question"],
-                "answer_version": hit.get("answer_version"),
-            },
+            "metadata": metadata,
             "temperature": 100.0,
         }
     ]

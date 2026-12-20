@@ -179,7 +179,7 @@ def observationView(entity: Any) -> Optional[Dict[str, Any]]:
         contractVersion = int(rawVersion) if rawVersion is not None else 0
     except (TypeError, ValueError):
         contractVersion = 0
-    return {
+    view = {
         "id": str(_field(entity, "id") or ""),
         "name": str(_field(entity, "name") or meta.get("name") or ""),
         "entityType": entityType,
@@ -194,6 +194,14 @@ def observationView(entity: Any) -> Optional[Dict[str, Any]]:
         "supersedes": meta.get("supersedes"),
         "history": list(meta.get("history") or []),
     }
+    # HS-07：新鲜度读面（stale/invalid 标记 + 显式提示）；字段单源在 freshness。
+    try:
+        from neurova.cognitive_layers.memory_layer.freshness import freshnessViewFields
+
+        view.update(freshnessViewFields(meta))
+    except Exception:  # noqa: BLE001 - 读面附加失败不阻断契约视图
+        pass
+    return view
 
 
 def recordConsolidatedObservation(

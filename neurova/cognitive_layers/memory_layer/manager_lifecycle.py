@@ -703,6 +703,20 @@ class MemoryLifecycleMixin:
             MemoryEventName.MEMORY_DELETED,
             {"memory_id": memory_id, "soft": soft},
         )
+        # HS-07：删除/软删源记忆 → 同作用域依赖产物新鲜度级联（只标不物理删）
+        try:
+            from neurova.cognitive_layers.memory_layer.freshness import (
+                freshnessScopeOfMemory,
+                markFreshnessForRemovedSource,
+            )
+
+            markFreshnessForRemovedSource(
+                self, memory_id,
+                scope=freshnessScopeOfMemory(self, mem),
+                reason="sourceRemoved",
+            )
+        except Exception:  # noqa: BLE001 - 新鲜度级联失败不阻断删除
+            logger.warning("记忆新鲜度级联失败（删除不阻断）: %s", memory_id, exc_info=True)
         return True
 
     def close(self) -> None:

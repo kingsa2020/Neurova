@@ -422,6 +422,19 @@ def supersedeMergedTargets(
             )
             if ok:
                 done.append(tid)
+                try:
+                    from neurova.cognitive_layers.memory_layer.freshness import (
+                        freshnessScopeOfMemory,
+                        markFreshnessForRemovedSource,
+                    )
+
+                    markFreshnessForRemovedSource(
+                        manager, tid,
+                        scope=freshnessScopeOfMemory(manager, row),
+                        reason="superseded",
+                    )
+                except Exception as freshExc:  # noqa: BLE001 - 级联失败不阻断合并
+                    logger.debug("合并新鲜度级联失败 target=%s: %s", tid, freshExc)
             else:
                 logger.warning("合并目标失效更新失败: target=%s", tid)
         except Exception as exc:  # noqa: BLE001 - 单个目标失败留痕并继续

@@ -297,6 +297,7 @@ def runSleepInduction(
         "deferred": 0,
         "dedup_skipped": 0,
         "failed": 0,
+        "source_lost": 0,
         "identity_tagged": 0,
         "intentions": 0,
         "max_schemas": int(max_schemas),
@@ -334,6 +335,11 @@ def runSleepInduction(
             if written >= max_schemas:
                 stats["deferred"] += 1
                 continue
+            evidence_ids = [str(row.get("id") or "") for row in cluster]
+            # HS-07 源存活校验（批次开始前）：证据源已失效（删/软删/取代）→ 中止该批
+            if _freshnessEnabled() and not _sourcesAlive(manager, scope, evidence_ids):
+                stats["source_lost"] += 1
+                continue
             parsed = induceSchemaForCluster(cluster, llm_fn)
             if parsed is None:
                 stats["failed"] += 1
@@ -344,26 +350,31 @@ def runSleepInduction(
                 continue
             agent_id, neuser_id, user_id = scope[:3]
             entity_id = f"schema:{agent_id}:{uuid.uuid4().hex[:12]}"
-            try:
-                entityNode = _makeSchemaEntity(entity_id, parsed, cluster, scope)
-            except ObservationContractError as e:
-                logger.warning("睡眠归纳：schema 契约校验失败（跳过该簇）: %s", e)
-                stats["failed"] += 1
-                continue
-            if not graph.add_entity(entityNode):
-                stats["failed"] += 1
-                continue
-            stored = graph.get_entity(entity_id, scope=scope)
-            if stored is None:  # add_entity 报成功但取不到——按失败处理，不装作写入了
-                stats["failed"] += 1
-                continue
-            try:
-                recordConsolidatedObservation(
-                    stored, manager=manager, description="sleep_induction:schema",
-                    author="sleep_induction",
-                )
-            except Exception as e:  # noqa: BLE001 - 版本快照/契约盖章失败不阻断归纳
-                logger.warning("睡眠归纳：观察态记录失败（不阻断）: %s", e)
+            with _scopeWriteLock(scope):
+                # HS-07 源存活校验（提交前，持作用域写集锁）：LLM 期间源失效 → 不写图
+                if _freshnessEnabled() and not _sourcesAlive(manager, scope, evidence_ids):
+                    stats["source_lost"] += 1
+                    continue
+                try:
+                    entityNode = _makeSchemaEntity(entity_id, parsed, cluster, scope)
+                except ObservationContractError as e:
+                    logger.warning("睡眠归纳：schema 契约校验失败（跳过该簇）: %s", e)
+                    stats["failed"] += 1
+                    continue
+                if not graph.add_entity(entityNode):
+                    stats["failed"] += 1
+                    continue
+                stored = graph.get_entity(entity_id, scope=scope)
+                if stored is None:  # add_entity 报成功但取不到——按失败处理，不装作写入了
+                    stats["failed"] += 1
+                    continue
+                try:
+                    recordConsolidatedObservation(
+                        stored, manager=manager, description="sleep_induction:schema",
+                        author="sleep_induction",
+                    )
+                except Exception as e:  # noqa: BLE001 - 版本快照/契约盖章失败不阻断归纳
+                    logger.warning("睡眠归纳：观察态记录失败（不阻断）: %s", e)
             existing_patterns.setdefault(scope, set()).add(normalized)
             stats["entities"].append(stored)
             written += 1
@@ -393,6 +404,32 @@ def _clusterScope(cluster, scope):
     from .entity_normalization import normalizeScope
 
     return normalizeScope(scope)
+
+
+def _freshnessEnabled() -> bool:
+    """HS-07 门控（不可用按关闭处理，保持旧行为）。"""
+    try:
+        from neurova.cognitive_layers.memory_layer.freshness import memoryFreshnessEnabled
+
+        return memoryFreshnessEnabled()
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _sourcesAlive(manager: Any, scope, evidence_ids: List[str]) -> bool:
+    """HS-07 证据源存活校验（源仍在同作用域且未失效）。"""
+    try:
+        from neurova.cognitive_layers.memory_layer.freshness import observationSourcesAlive
+
+        return observationSourcesAlive(manager, scope, evidence_ids)
+    except Exception:  # noqa: BLE001 - 校验故障按不可判放行（不误杀旧链）
+        return True
+
+
+def _scopeWriteLock(scope):
+    from neurova.cognitive_layers.memory_layer.freshness import scopeWriteLock
+
+    return scopeWriteLock(scope)
 
 
 def _makeSchemaEntity(entity_id, parsed, cluster, scope):
@@ -619,6 +656,7 @@ def runCrossDomainSweep(
         "collisions": 0,
         "core_schemas": 0,
         "failed": 0,
+        "source_lost": 0,
         "max_cores": int(max_cores),
         "entities": [],
     }
@@ -711,27 +749,37 @@ def runCrossDomainSweep(
                 eid = str(eid)
                 if eid and eid not in evidence:
                     evidence.append(eid)
-        core = _upsertCoreSchema(
-            graph,
-            scope=scope,
-            parsed=parsed,
-            evidence=evidence,
-            member_ids=[m.id for m in members],
-            manager=manager,
-        )
-        if core is None:
-            stats["failed"] += 1
+        entity_scope = getattr(members[0], "scope", None) or scope
+        # HS-07 源存活校验（合并批次开始前）：证据源失效 → 中止该批
+        if _freshnessEnabled() and not _sourcesAlive(manager, entity_scope, evidence):
+            stats["source_lost"] += 1
             continue
-        for m in members:
-            graph.add_dependency(DependencyEdge(
-                id=f"edge:{uuid.uuid4().hex[:12]}",
-                source_id=core.id,
-                target_id=m.id,
-                dep_type=_hierarchicalType(),
-                metadata={"source": "sleep_induction_cross_sweep"},
-                agent_id=core.agent_id, neuser_id=core.neuser_id,
-                user_id=core.user_id, chat_scope=core.chat_scope,
-            ))
+        with _scopeWriteLock(entity_scope):
+            # HS-07 提交前复核（持作用域写集锁）：并发删源/取代 → 不写 core/边
+            if _freshnessEnabled() and not _sourcesAlive(manager, entity_scope, evidence):
+                stats["source_lost"] += 1
+                continue
+            core = _upsertCoreSchema(
+                graph,
+                scope=scope,
+                parsed=parsed,
+                evidence=evidence,
+                member_ids=[m.id for m in members],
+                manager=manager,
+            )
+            if core is None:
+                stats["failed"] += 1
+                continue
+            for m in members:
+                graph.add_dependency(DependencyEdge(
+                    id=f"edge:{uuid.uuid4().hex[:12]}",
+                    source_id=core.id,
+                    target_id=m.id,
+                    dep_type=_hierarchicalType(),
+                    metadata={"source": "sleep_induction_cross_sweep"},
+                    agent_id=core.agent_id, neuser_id=core.neuser_id,
+                    user_id=core.user_id, chat_scope=core.chat_scope,
+                ))
         stats["entities"].append(core)
         written += 1
         stats["core_schemas"] = written
@@ -807,6 +855,13 @@ def _upsertCoreSchema(
                 if mid not in merged_members:
                     merged_members.append(mid)
             meta["member_schemas"] = merged_members[:CORE_EVIDENCE_CAP]
+        # HS-07：重算/合并产生新证据 → 清除旧的新鲜度标记（stale/invalid/待重算）
+        for freshKey in (
+            "stale", "staleSince", "staleReason", "staleSource",
+            "invalid", "invalidSince", "invalidReason", "invalidSource",
+            "needsRecompute",
+        ):
+            meta.pop(freshKey, None)
         meta.update(contractObservationMetadata(meta, scope=normalized_scope))
         if not graph.add_entity(entity):
             return None

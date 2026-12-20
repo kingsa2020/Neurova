@@ -674,6 +674,17 @@ class MemoryIngestMixin:
             except Exception:  # noqa: BLE001 - 定级失败不阻断写入
                 logger.debug("增量巩固 triage 失败（写入不阻断）: %s", mem_id)
 
+            # HS-07：写入钩子——同作用域内同主题观察态产物/常驻答案标 stale
+            # （只标不删、零 LLM）；fail-soft：标记失败不阻断写入主链。
+            try:
+                from neurova.cognitive_layers.memory_layer.freshness import (
+                    markFreshnessForNewMemory,
+                )
+
+                markFreshnessForNewMemory(self, mem)
+            except Exception:  # noqa: BLE001 - 新鲜度标记失败不阻断写入
+                logger.debug("记忆新鲜度标记失败（写入不阻断）: %s", mem_id)
+
             return mem_id
 
     #: M3：后续记忆里出现“预测时间 + 冲突信号”才记一次 hit；没有信号不猜 miss。
@@ -1212,6 +1223,20 @@ class MemoryIngestMixin:
             mem.metadata = dict(mem.metadata or {})
             mem.metadata["superseded_by_ingest"] = keepId
             self._persist_memory(mem)
+            # HS-07：导入取代软遗忘 → 同作用域产物新鲜度级联
+            try:
+                from neurova.cognitive_layers.memory_layer.freshness import (
+                    freshnessScopeOfMemory,
+                    markFreshnessForRemovedSource,
+                )
+
+                markFreshnessForRemovedSource(
+                    self, mem.id,
+                    scope=freshnessScopeOfMemory(self, mem),
+                    reason="superseded",
+                )
+            except Exception:  # noqa: BLE001 - 级联失败不阻断导入
+                logger.debug("导入取代新鲜度级联失败 mem=%s", mem.id, exc_info=True)
         return retired
 
     def _restoreSuperseded(self, imported: List[Memory]) -> None:
