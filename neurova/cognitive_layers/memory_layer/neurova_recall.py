@@ -920,6 +920,9 @@ LOCAL_RERANK_K = 60
 MEMORY_RERANK_LEXICAL_WEIGHT = 0.15
 LOCAL_RERANK_LEXICAL_DEFAULT = False
 
+#: A7：重排调用超时秒数（超时 fail-open 回退融合序并留痕，不阻塞召回主链）
+MEMORY_RERANK_TIMEOUT_SECONDS: float = 5.0
+
 
 def memoryRerankLexicalEnabled() -> bool:
     """本地重排词法特征开关：显式 env 优先，未设取 E1 门控结论常量。"""
@@ -927,6 +930,24 @@ def memoryRerankLexicalEnabled() -> bool:
     if not raw:
         return bool(LOCAL_RERANK_LEXICAL_DEFAULT)
     return raw not in ("0", "false", "off", "no", "disabled")
+
+
+def memoryRerankTimeoutSeconds() -> float:
+    """重排超时解析：env 优先，缺省/非法/非正回退默认常量。"""
+    raw = str(os.environ.get("NEUROVA_MEMORY_RERANK_TIMEOUT_SECONDS") or "").strip()
+    if not raw:
+        return MEMORY_RERANK_TIMEOUT_SECONDS
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        logger.warning("NEUROVA_MEMORY_RERANK_TIMEOUT_SECONDS 非法(%r)，回退 %.1fs",
+                       raw, MEMORY_RERANK_TIMEOUT_SECONDS)
+        return MEMORY_RERANK_TIMEOUT_SECONDS
+    if not math.isfinite(value) or value <= 0:
+        logger.warning("NEUROVA_MEMORY_RERANK_TIMEOUT_SECONDS 必须为正有限数(%r)，回退 %.1fs",
+                       raw, MEMORY_RERANK_TIMEOUT_SECONDS)
+        return MEMORY_RERANK_TIMEOUT_SECONDS
+    return value
 
 
 def _memoryLexicalTokens(text: str) -> set:
@@ -2228,17 +2249,37 @@ class NeurovaRecallEngine:
     def _apply_reranker(
         self, query: str, memories: List["RecalledMemory"]
     ) -> List["RecalledMemory"]:
-        """可插拔重排层（R1）：reranker_fn 注入，失败 fail-open 降级融合序。
+        """可插拔重排层（R1）：reranker_fn 注入，失败/超时 fail-open 降级融合序。
 
         契约：reranker_fn(query, memories) 返回重排后的 memory_id 列表；
-        未注入（None）直通；抛错降级原融合序并在 tracer 留痕（不吞——
-        fail-open 只降级排序，不伪装成功）。重排生效后按新序回写 score
-        （降序序数）——调用方随后的 score 排序幂等保持重排序，不被覆盖。
+        未注入（None）直通；抛错或超过 ``memoryRerankTimeoutSeconds()`` 时
+        降级原融合序并在 tracer 留痕（override 不吞异常——fail-open 只降级
+        排序，不伪装成功）。重排生效后按新序回写原融合分的有序分布（保留
+        分差语义），调用方随后的 score 排序幂等保持重排序，不被覆盖。
         """
         if not memories or self._reranker_fn is None:
             return memories
+        timeout = memoryRerankTimeoutSeconds()
         try:
-            ordered_ids = self._reranker_fn(query, memories)
+            from neurova.core.thread_pool import get_thread_pool
+
+            # 具名池隔离：挂起的模型重排不占用召回通道共享池工作线程
+            future = get_thread_pool(2, name="memory-rerank").submit(
+                self._reranker_fn, query, memories,
+            )
+            try:
+                ordered_ids = future.result(timeout=timeout)
+            except FuturesTimeoutError:
+                future.cancel()
+                logger.warning(
+                    "重排层超时（%.3fs），降级融合序（fail-open）", timeout,
+                )
+                self.last_trace["reranker_failed"] = True
+                self.last_trace["reranker_timeout"] = True
+                self.last_trace["reranker"] = {
+                    "method": "timeout", "timeout_seconds": timeout,
+                }
+                return memories
             self.last_trace["reranker"] = dict(getattr(self._reranker_fn, "lastTrace", {}) or {})
             id_set = {m.memory_id for m in memories}
             if ordered_ids is None:
@@ -2252,10 +2293,17 @@ class NeurovaRecallEngine:
             seen = set(ordered_ids)
             tail = [m for m in memories if m.memory_id not in seen]
             reordered.extend(tail)
-            # 重排序回写分数：新序成为权威排序（N-1 … 0 递减，单调可重复）
-            total = len(reordered)
+            # 重排序回写分数：按新序分配原融合分的有序分布（不再压成
+            # N-1…0 等距序数——等距压缩会让后置有界日期 boost（0.85/1.25）
+            # 翻转原本相差数倍的相关性命中；同分用极小递减保严格序）。
+            originalScores = sorted(
+                (max(float(getattr(mem, "score", 0.0) or 0.0), 0.0) for mem in memories),
+                reverse=True,
+            )
+            floor = max(originalScores[0] if originalScores else 1.0, 1.0) * 1e-6
             for rank_idx, mem in enumerate(reordered):
-                mem.score = float(total - 1 - rank_idx)
+                baseScore = originalScores[rank_idx] if rank_idx < len(originalScores) else floor
+                mem.score = max(baseScore, floor) * (1.0 - rank_idx * 1e-9)
             return reordered
         except Exception as e:
             logger.warning("重排层失败，降级融合序（fail-open）: %s", e)
