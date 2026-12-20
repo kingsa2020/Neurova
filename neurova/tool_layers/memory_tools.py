@@ -431,6 +431,68 @@ class MemoryToolsMixin:
             logger.error("记忆搜索执行失败: %s", e)
             return {"error": f"记忆搜索执行失败: {str(e)}"}
 
+    async def _execute_memory_reflect(self, params: Dict) -> Dict:
+        """HS-14：证据式反思问答（显式工具调用，只读当前作用域；不接 proactive_recall）。
+
+        与 REST 端点 POST /api/v1/memory/reflect 共用 evidence_reflect 单源；
+        based_on 若显式传入，逐条校验必须在本轮检索集内（编造/跨作用域 id 拒绝）。
+        """
+        try:
+            question = str(params.get("question") or "").strip()
+            if not question:
+                return {"error": "缺少 question"}
+            memory_manager = getattr(self._agent, "memory_manager", None)
+            if memory_manager is None:
+                memory_manager = self._get_fallback_memory_manager()
+            if memory_manager is None:
+                return {"error": "缺少 memory_manager"}
+            from neurova.cognitive_layers.memory_layer.entity_normalization import normalizeScope
+            from neurova.cognitive_layers.memory_layer.evidence_reflect import (
+                runEvidenceReflect,
+            )
+
+            agent_id = str(
+                getattr(self._agent, "agent_id", "")
+                or getattr(getattr(self._agent, "config", None), "agent_id", "")
+                or "default"
+            )
+            scopePair = (
+                memory_manager.memoryScope()
+                if callable(getattr(memory_manager, "memoryScope", None))
+                else ("default", "default")
+            )
+            try:
+                from neurova.core.identity_context import get_request_user_id
+
+                requestUser = str(get_request_user_id() or "")
+            except Exception:  # noqa: BLE001
+                requestUser = ""
+            try:
+                from neurova.core.turn_context import get_turn_chat_scope
+
+                chatScope = str(get_turn_chat_scope() or "direct")
+            except Exception:  # noqa: BLE001
+                chatScope = "direct"
+            userId = requestUser or str(scopePair[1] or "default")
+            neuserId = str(scopePair[0] or "default")
+            scope = normalizeScope((agent_id, neuserId, userId, chatScope))
+            rawBasedOn = params.get("based_on")
+            if isinstance(rawBasedOn, str):
+                rawBasedOn = [rawBasedOn]
+            citedIds = list(rawBasedOn) if isinstance(rawBasedOn, list) else None
+            result = await asyncio.to_thread(
+                runEvidenceReflect,
+                memory_manager,
+                question,
+                scope=scope,
+                llm_fn=None,
+                cited_ids=citedIds,
+            )
+            return {"success": result.get("status") == "answered", **result}
+        except Exception as e:
+            logger.error("证据式反思问答执行失败: %s", e)
+            return {"error": f"证据式反思问答执行失败: {str(e)}"}
+
     async def _execute_memory_probe(self, params: Dict) -> Dict:
         """M4：tool-first 多轮召回探针（只读，复用既有检索链单源）。
 

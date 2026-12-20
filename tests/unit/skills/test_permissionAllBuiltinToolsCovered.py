@@ -40,8 +40,8 @@ def _platformWhitelist() -> set:
 
 class TestAllBuiltinToolsCovered:
     def test_builtinSchemaCountIsPinned(self):
-        """实测基线 177（A2 computer_fast + B3 computer_probe）；工具面变更后需同步复核分类表。"""
-        assert len(BUILTIN_SCHEMAS) == 177, (
+        """实测基线 178（A2 computer_fast + B3 computer_probe + HS-14 memory_reflect）；工具面变更后需同步复核分类表。"""
+        assert len(BUILTIN_SCHEMAS) == 178, (
             f"内置工具面已变为 {len(BUILTIN_SCHEMAS)} 个，分类覆盖测试需同步复核"
         )
 

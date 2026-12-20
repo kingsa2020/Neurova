@@ -148,7 +148,7 @@ except Exception as _fastManifestError:  # 声明面不可用按 fail-closed（�
 # 约束，故显式列入并在覆盖测试中标注例外。
 _PLATFORM_READ_ONLY_TOOLS = frozenset({
     # 记忆/图谱/上下文召回与盘点（只读）
-    "memory_search", "memory_probe", "voice_memory_search", "graph_search",
+    "memory_search", "memory_probe", "memory_reflect", "voice_memory_search", "graph_search",
     "pool_search", "recall_history", "recall_context_span", "recall_query",
     "context_status",
     # 规划与纯计算/时间/文本分析

@@ -12710,6 +12710,52 @@
           "title": "RecoverPasswordRequest",
           "type": "object"
         },
+        "ReflectRequest": {
+          "description": "证据式反思问答请求。",
+          "properties": {
+            "based_on": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "显式引用声明；必须全部在本轮检索集内",
+              "title": "Based On"
+            },
+            "question": {
+              "description": "要基于证据回答的问题",
+              "minLength": 1,
+              "title": "Question",
+              "type": "string"
+            },
+            "tags": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "可选标签过滤",
+              "title": "Tags"
+            }
+          },
+          "required": [
+            "question"
+          ],
+          "title": "ReflectRequest",
+          "type": "object"
+        },
         "ReflectionLogCreate": {
           "description": "创建反思日志请求",
           "properties": {
@@ -67338,6 +67384,84 @@
             }
           ],
           "summary": "读取单条检索 trace",
+          "tags": [
+            "Memory API",
+            "记忆管理"
+          ]
+        }
+      },
+      "/api/v1/memory/reflect": {
+        "post": {
+          "description": "显式调用证据式反思问答；引用编造/未检索 id 一律 422 拒绝。",
+          "operationId": "reflect_memory_reflect_post",
+          "parameters": [
+            {
+              "description": "Agent ID",
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Agent ID",
+                "title": "Agent Id"
+              }
+            },
+            {
+              "description": "聊天作用域",
+              "in": "query",
+              "name": "chat_scope",
+              "required": false,
+              "schema": {
+                "default": "direct",
+                "description": "聊天作用域",
+                "title": "Chat Scope",
+                "type": "string"
+              }
+            }
+          ],
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReflectRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "证据式反思问答（必先检索、引用校验、证据不足 abstain）",
           "tags": [
             "Memory API",
             "记忆管理"

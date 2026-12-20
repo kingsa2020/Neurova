@@ -138,6 +138,23 @@ BUILTIN_SCHEMAS: Dict[str, Dict] = {
             "required": ["question"],
         },
     },
+    "memory_reflect": {
+        # 并行能力声明：只读证据式反思问答（显式调用，不接 proactive_recall，无写作用域）。
+        "capability": {"readOnly": True, "concurrentSafe": True, "writeScopes": ("none",)},
+        "description": "【证据式反思问答】显式调用：先按层级检索当前作用域证据（常驻答案→归纳观察态→原始记忆），再输出带引用校验的结构化答案；证据不足时诚实 abstain，编造/未检索 id 会被拒绝。仅显式调用，不做主动打扰。【何时不用】简单检索用 memory_search；多跳探针用 memory_probe。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "question": {"type": "string", "description": "要基于证据回答的问题"},
+                "based_on": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "可选显式引用声明；每条必须在本轮检索集内",
+                },
+            },
+            "required": ["question"],
+        },
+    },
     "graph_search": {
         # 并行能力声明：知识图谱只读走查（递归 CTE 只读，无写作用域）。
         "capability": {"readOnly": True, "concurrentSafe": True, "writeScopes": ("none",)},

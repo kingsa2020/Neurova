@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "source": "neurova.builtin_tools._BUILTIN_SCHEMAS",
-  "tool_count": 150,
+  "tool_count": 178,
   "tools": [
     {
       "agent_scope": "all",
@@ -1531,6 +1531,84 @@
       "agent_scope": "all",
       "args_schema": {
         "properties": {
+          "action_id": {
+            "description": "可选。工具结果回带的请求级 call ID",
+            "type": "string"
+          },
+          "journal_id": {
+            "description": "可选。工具结果回带的账目主键；与 action_id 二选一",
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "description": "【动作收据查询】按 action_id（工具结果回带的请求级 call ID）或 journal_id 查询持久工具账本的一条收据：status/effect/error_class/replay_count/结果预览。用于结果未知后先核对上一单，再决定重新观察或换路径；禁止换 action_id 盲目重放。未找到不代表未执行（只读工具不记账/跨用户/已清理）。",
+      "external_write": false,
+      "min_role": null,
+      "name": "computer_action_status",
+      "read_only": true
+    },
+    {
+      "agent_scope": "all",
+      "args_schema": {
+        "properties": {
+          "exact": {
+            "description": "可选。true=完全相等；缺省包含匹配",
+            "type": "boolean"
+          },
+          "ignore_case": {
+            "description": "可选。true=忽略大小写",
+            "type": "boolean"
+          },
+          "region": {
+            "description": "可选。截图像素区域（相对虚拟屏左上角，与 computer_click 同一坐标空间）；越界/零面积会被拒绝。省略=全虚拟屏。",
+            "properties": {
+              "height": {
+                "description": "区域高（像素，必须为正）",
+                "type": "integer"
+              },
+              "width": {
+                "description": "区域宽（像素，必须为正）",
+                "type": "integer"
+              },
+              "x": {
+                "description": "区域左上角 x（截图像素）",
+                "type": "integer"
+              },
+              "y": {
+                "description": "区域左上角 y（截图像素）",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "width",
+              "height"
+            ],
+            "type": "object"
+          },
+          "text": {
+            "description": "要断言的可见文本",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
+      "description": "【断言文本】立即 OCR 检查文本是否在屏幕上，返回 present=true/false 与首个匹配；不轮询、不点击。作为下一步动作前的条件检查（如确认删除弹窗已出现）。",
+      "external_write": false,
+      "min_role": null,
+      "name": "computer_assert_text_present",
+      "read_only": true
+    },
+    {
+      "agent_scope": "all",
+      "args_schema": {
+        "properties": {
           "button": {
             "default": "left",
             "description": "鼠标按钮",
@@ -1538,6 +1616,10 @@
           },
           "frame_id": {
             "description": "可选。最近一次 computer_screenshot/computer_som_snapshot 返回的帧 id；携带时校验帧新鲜度，画面已变则拒绝（stale_frame）并要求重新观察",
+            "type": "string"
+          },
+          "operation_id": {
+            "description": "【幂等】可选操作 ID（如 op-<uuid>）：同一 ID+同参数重入返回缓存结果（cached=true，不再执行）；同 ID 不同参数将被拒绝（operation_conflict）。上次结果不确定（中断/失败）后重发同一操作时必须携带",
             "type": "string"
           },
           "x": {
@@ -1582,6 +1664,10 @@
             "description": "可选。UIA runtime id（跨快照更稳，优先于 index）",
             "type": "string"
           },
+          "surface_hwnd": {
+            "description": "可选。目标 surface 的 hwnd（来自快照 surfaces 段）；与 computer_dom_snapshot 的 surface_hwnd 配套，缺省在普通窗口快照上操作",
+            "type": "integer"
+          },
           "window_title": {
             "description": "可选。目标窗口标题；缺省为最近快照的前台窗口",
             "type": "string"
@@ -1590,7 +1676,7 @@
         "required": [],
         "type": "object"
       },
-      "description": "【按元素点击】通过快照元素 index 点击桌面控件（来自 computer_dom_snapshot 快照事实）。内部走语义动作→消息直投的递降链，默认不抢用户焦点、不移动真实光标。快照过期（generation 不符）会被拒绝并提示重新快照。",
+      "description": "【按元素点击】按快照 index 点击桌面控件（语义动作→消息直投递降链，默认不抢焦点/不动光标）；generation 过期会被拒绝并提示重新快照。",
       "external_write": true,
       "min_role": null,
       "name": "computer_click_element",
@@ -1619,10 +1705,86 @@
         ],
         "type": "object"
       },
-      "description": "【按 SOM 编号点击】点击 computer_som_snapshot 返回的某个编号区域中心（内部经 id2xy 解算像素坐标并走 DPI/多屏换算的点击链）。编号来自最近一次 SOM 快照，过期需重新快照。",
+      "description": "【按 SOM 编号点击】点击 computer_som_snapshot 某编号区域中心（id2xy→DPI/多屏坐标链）；编号过期需重新快照。",
       "external_write": true,
       "min_role": null,
       "name": "computer_click_mark",
+      "read_only": false
+    },
+    {
+      "agent_scope": "all",
+      "args_schema": {
+        "properties": {
+          "button": {
+            "default": "left",
+            "description": "鼠标按钮 left/right/middle",
+            "type": "string"
+          },
+          "exact": {
+            "description": "可选。true=完全相等；缺省包含匹配",
+            "type": "boolean"
+          },
+          "ignore_case": {
+            "description": "可选。true=忽略大小写",
+            "type": "boolean"
+          },
+          "match_index": {
+            "description": "可选。命中多个时选第几个（默认 0）",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "text": {
+            "description": "要点击的可见文本",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
+      "description": "【按文本点击】OCR 找屏幕上的可见文本，点其中心（坐标链与 computer_click 同源，会移动真实光标）。文本可能 OCR 误识，找不到时换 text 或先用 computer_find_element/computer_read_text 核对；也可用 computer_retry_alternative 提供备选。",
+      "external_write": true,
+      "min_role": null,
+      "name": "computer_click_text",
+      "read_only": false
+    },
+    {
+      "agent_scope": "all",
+      "args_schema": {
+        "properties": {
+          "max_chars": {
+            "description": "可选。返回文本上限（默认 4096，上限 65536）；超出截断并标记 truncated",
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "description": "【剪贴板读取】读系统剪贴板文本（CF_UNICODETEXT）。用于核对 computer_paste/computer_clipboard_set 写入的内容、或读取用户复制的文本；可能含敏感内容，仅用于当前任务勿回显隐私。非文本内容（文件/图片）返回空串。",
+      "external_write": false,
+      "min_role": null,
+      "name": "computer_clipboard_get",
+      "read_only": true
+    },
+    {
+      "agent_scope": "all",
+      "args_schema": {
+        "properties": {
+          "text": {
+            "description": "要写入的文本（空串=清空剪贴板）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
+      "description": "【剪贴板写入】写系统剪贴板文本并读回校验（一致→confirmed，被覆盖→suspected_noop）。用于先备内容再 computer_paste、或给用户/其他应用备文本；写剪贴板会覆盖用户当前内容，谨慎使用。",
+      "external_write": true,
+      "min_role": null,
+      "name": "computer_clipboard_set",
       "read_only": false
     },
     {
@@ -1681,6 +1843,10 @@
             "description": "可选。骨架概览模式：折叠无名且不可交互的容器/文本（返回 omitted_count），保留结构根/有名/可交互元素；配合 root_index 下钻使用",
             "type": "boolean"
           },
+          "surface_hwnd": {
+            "description": "可选。目标 surface 的窗口句柄（来自快照 surfaces 段的 hwnd）：快照菜单/popover/对话框自身的控件树；后续 click_element/set_value 带同一 surface_hwnd 寻址",
+            "type": "integer"
+          },
           "window_title": {
             "description": "可选。目标窗口标题（包含匹配，不区分大小写）；缺省为当前前台窗口",
             "type": "string"
@@ -1689,7 +1855,7 @@
         "required": [],
         "type": "object"
       },
-      "description": "【桌面可访问性快照】枚举前台（或指定标题）窗口控件树（index/角色/名称/矩形/可交互/层级）。桌面交互前必先调用，按快照 index 用 computer_click_element/computer_set_value 语义操作，勿盲猜坐标；窗口变化后 generation 递增需重快照。truncated=true 表示节点数或深度任一不完整；出现 depth_truncated 时树被深度剪枝（observed_max_depth=实际走到的深度，被切元素带 subtree_truncated 标记）——勿把残树当全貌，可对 subtree_truncated 元素用 root_index/root_runtime_id 下钻其子树（新元素 index 续接进缓存），或提高 max_depth/max_nodes 重新观察。skeleton=true 为骨架概览：折叠无名且不可交互的容器（omitted_count 计数），适合密集树先看骨架再下钻。",
+      "description": "【桌面可访问性快照】枚举前台（或指定标题）窗口控件树（index/角色/名称/矩形/可交互/层级）。桌面交互前必先调用，按快照 index 用 computer_click_element/computer_set_value 语义操作，勿盲猜坐标；窗口变化后 generation 递增需重快照。truncated=true 表示节点数或深度不完整；出现 depth_truncated 时树被深度剪枝（observed_max_depth=实际走到的深度，被切元素带 subtree_truncated 标记）——勿把残树当全貌，可对 subtree_truncated 元素用 root_index/root_runtime_id 下钻其子树（新元素 index 续接进缓存），或提高 max_depth/max_nodes 重新观察。skeleton=true 为骨架概览：折叠无名且不可交互的容器（omitted_count 计数），适合密集树先看骨架再下钻。同进程存在菜单/popover/对话框时结果带 surfaces 段（hwnd/kind/title）；该 surface 出现/消失可用 computer_wait_surface 等待，用 surface_hwnd 观察其内容（后续 click_element/set_value 带同一 surface_hwnd 寻址）。",
       "external_write": false,
       "min_role": null,
       "name": "computer_dom_snapshot",
@@ -1715,6 +1881,10 @@
           "end_y": {
             "description": "终点 Y（截图像素坐标）",
             "type": "number"
+          },
+          "operation_id": {
+            "description": "【幂等】可选操作 ID（如 op-<uuid>）：同一 ID+同参数重入返回缓存结果（cached=true，不再执行）；同 ID 不同参数将被拒绝（operation_conflict）。上次结果不确定（中断/失败）后重发同一操作时必须携带",
+            "type": "string"
           },
           "start_x": {
             "description": "起点 X（截图像素坐标）",
@@ -1743,12 +1913,432 @@
       "agent_scope": "all",
       "args_schema": {
         "properties": {
+          "agent_id": {
+            "description": "可选。按 agent 过滤",
+            "type": "string"
+          },
+          "limit": {
+            "description": "返回的失败模式数（默认 20，上限 100）",
+            "type": "integer"
+          },
+          "scan_limit": {
+            "description": "扫描的最近失败条数（默认 1000，上限 5000）",
+            "type": "integer"
+          },
+          "session_id": {
+            "description": "可选。按会话过滤",
+            "type": "string"
+          },
+          "since_seconds": {
+            "description": "可选。最近多少秒内（缺省不限）",
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "description": "【失败记忆】读当前用户近期 CUA 审计，按 工具+拒绝码+路线 聚合失败模式；只读既有台账。",
+      "external_write": false,
+      "min_role": null,
+      "name": "computer_failure_memory",
+      "read_only": true
+    },
+    {
+      "agent_scope": "all",
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "anchor": {
+            "additionalProperties": false,
+            "description": "单个动作对象：action 指定动作名，其余为对应动作参数",
+            "properties": {
+              "action": {
+                "description": "动作名（对应既有 computer_* 动作）",
+                "enum": [
+                  "click",
+                  "click_element",
+                  "click_mark",
+                  "click_text",
+                  "scroll",
+                  "drag",
+                  "type",
+                  "paste",
+                  "key",
+                  "set_value",
+                  "wait",
+                  "open"
+                ],
+                "type": "string"
+              },
+              "args": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "button": {
+                "type": "string"
+              },
+              "condition": {
+                "type": "string"
+              },
+              "cwd": {
+                "type": "string"
+              },
+              "duration": {
+                "type": "number"
+              },
+              "end_x": {
+                "type": "number"
+              },
+              "end_y": {
+                "type": "number"
+              },
+              "exact": {
+                "type": "boolean"
+              },
+              "executable": {
+                "type": "string"
+              },
+              "generation": {
+                "type": "integer"
+              },
+              "ignore_case": {
+                "type": "boolean"
+              },
+              "index": {
+                "type": "integer"
+              },
+              "interval": {
+                "type": "number"
+              },
+              "key": {
+                "type": "string"
+              },
+              "match_index": {
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              },
+              "poll_interval_ms": {
+                "type": "integer"
+              },
+              "region": {
+                "type": "object"
+              },
+              "repeat": {
+                "type": "integer"
+              },
+              "runtime_id": {
+                "type": "string"
+              },
+              "scroll_x": {
+                "type": "integer"
+              },
+              "scroll_y": {
+                "type": "integer"
+              },
+              "stable_ms": {
+                "type": "integer"
+              },
+              "start_x": {
+                "type": "number"
+              },
+              "start_y": {
+                "type": "number"
+              },
+              "surface_hwnd": {
+                "type": "integer"
+              },
+              "text": {
+                "type": "string"
+              },
+              "timeout_ms": {
+                "type": "integer"
+              },
+              "value": {
+                "type": "string"
+              },
+              "window_title": {
+                "type": "string"
+              },
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "action"
+            ],
+            "type": "object"
+          },
+          "followups": {
+            "description": "同一焦点键盘尾链：仅 type/key/paste/wait；上限按上下文自动缩放",
+            "items": {
+              "additionalProperties": false,
+              "description": "单个动作对象：action 指定动作名，其余为对应动作参数",
+              "properties": {
+                "action": {
+                  "description": "动作名（对应既有 computer_* 动作）",
+                  "enum": [
+                    "click",
+                    "click_element",
+                    "click_mark",
+                    "click_text",
+                    "scroll",
+                    "drag",
+                    "type",
+                    "paste",
+                    "key",
+                    "set_value",
+                    "wait",
+                    "open"
+                  ],
+                  "type": "string"
+                },
+                "args": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "button": {
+                  "type": "string"
+                },
+                "condition": {
+                  "type": "string"
+                },
+                "cwd": {
+                  "type": "string"
+                },
+                "duration": {
+                  "type": "number"
+                },
+                "end_x": {
+                  "type": "number"
+                },
+                "end_y": {
+                  "type": "number"
+                },
+                "exact": {
+                  "type": "boolean"
+                },
+                "executable": {
+                  "type": "string"
+                },
+                "generation": {
+                  "type": "integer"
+                },
+                "ignore_case": {
+                  "type": "boolean"
+                },
+                "index": {
+                  "type": "integer"
+                },
+                "interval": {
+                  "type": "number"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "match_index": {
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "poll_interval_ms": {
+                  "type": "integer"
+                },
+                "region": {
+                  "type": "object"
+                },
+                "repeat": {
+                  "type": "integer"
+                },
+                "runtime_id": {
+                  "type": "string"
+                },
+                "scroll_x": {
+                  "type": "integer"
+                },
+                "scroll_y": {
+                  "type": "integer"
+                },
+                "stable_ms": {
+                  "type": "integer"
+                },
+                "start_x": {
+                  "type": "number"
+                },
+                "start_y": {
+                  "type": "number"
+                },
+                "surface_hwnd": {
+                  "type": "integer"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "timeout_ms": {
+                  "type": "integer"
+                },
+                "value": {
+                  "type": "string"
+                },
+                "window_title": {
+                  "type": "string"
+                },
+                "x": {
+                  "type": "number"
+                },
+                "y": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "action"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "frame_id": {
+            "description": "坐标锚点必填：最近一次 computer_screenshot / computer_som_snapshot 返回的帧 id（新鲜度校验）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "anchor"
+        ],
+        "type": "object"
+      },
+      "description": "快模批量：单锚点 anchor + 键盘尾链 followups；坐标锚点带 frame_id，整批先校验，失败即停不重试；复杂/多窗口用 computer_* 工具。",
+      "external_write": true,
+      "min_role": null,
+      "name": "computer_fast",
+      "read_only": false
+    },
+    {
+      "agent_scope": "all",
+      "args_schema": {
+        "properties": {
+          "exact": {
+            "description": "可选。true=完全相等；缺省包含匹配",
+            "type": "boolean"
+          },
+          "ignore_case": {
+            "description": "可选。true=忽略大小写",
+            "type": "boolean"
+          },
+          "limit": {
+            "description": "可选。最多返回匹配数（默认 5）",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "region": {
+            "description": "可选。截图像素区域（相对虚拟屏左上角，与 computer_click 同一坐标空间）；越界/零面积会被拒绝。省略=全虚拟屏。",
+            "properties": {
+              "height": {
+                "description": "区域高（像素，必须为正）",
+                "type": "integer"
+              },
+              "width": {
+                "description": "区域宽（像素，必须为正）",
+                "type": "integer"
+              },
+              "x": {
+                "description": "区域左上角 x（截图像素）",
+                "type": "integer"
+              },
+              "y": {
+                "description": "区域左上角 y（截图像素）",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "width",
+              "height"
+            ],
+            "type": "object"
+          },
+          "text": {
+            "description": "要查找的可见文本",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
+      "description": "【按文本找元素】OCR 找屏幕上包含指定文本的块，返回 matches（bbox/center/confidence），不点击。exact=true 为完全相等，否则包含匹配；ignore_case 控制大小写。用 computer_click_text 直接点击。",
+      "external_write": false,
+      "min_role": null,
+      "name": "computer_find_element",
+      "read_only": true
+    },
+    {
+      "agent_scope": "all",
+      "args_schema": {
+        "properties": {
+          "agent_id": {
+            "description": "可选。按 agent 过滤",
+            "type": "string"
+          },
+          "limit": {
+            "description": "最多返回条数（默认 50，上限 200）",
+            "type": "integer"
+          },
+          "needs_human": {
+            "description": "可选。只看需要人工介入",
+            "type": "boolean"
+          },
+          "session_id": {
+            "description": "可选。按会话过滤",
+            "type": "string"
+          },
+          "since_seconds": {
+            "description": "可选。最近多少秒内（缺省不限）",
+            "type": "integer"
+          },
+          "success": {
+            "description": "可选。只看成功/失败",
+            "type": "boolean"
+          },
+          "tool": {
+            "description": "可选。按工具名过滤（如 computer_click_element）",
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "description": "【桌面动作历史】读当前用户近期的 CUA 审计台账（tool/session/agent/成功与否过滤），返回时间、路线、效果、拒绝码、目标等。用于复盘上一轮操作、定位失败前一步；只读，不新建记忆库。",
+      "external_write": false,
+      "min_role": null,
+      "name": "computer_history",
+      "read_only": true
+    },
+    {
+      "agent_scope": "all",
+      "args_schema": {
+        "properties": {
           "interval": {
             "description": "重复间隔秒（默认 0.05）",
             "type": "number"
           },
           "key": {
             "description": "按键名或 + 组合键，如 enter / ctrl+s / alt+f4",
+            "type": "string"
+          },
+          "operation_id": {
+            "description": "【幂等】可选操作 ID（如 op-<uuid>）：同一 ID+同参数重入返回缓存结果（cached=true，不再执行）；同 ID 不同参数将被拒绝（operation_conflict）。上次结果不确定（中断/失败）后重发同一操作时必须携带",
             "type": "string"
           },
           "repeat": {
@@ -1771,11 +2361,44 @@
     {
       "agent_scope": "all",
       "args_schema": {
+        "properties": {
+          "args": {
+            "description": "可选。executable 模式的 argv（不含可执行文件本身）",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "cwd": {
+            "description": "可选。executable 模式的工作目录",
+            "type": "string"
+          },
+          "executable": {
+            "description": "可执行文件严格路径；与 name 二选一",
+            "type": "string"
+          },
+          "name": {
+            "description": "Start Menu 显示名（如“记事本”）；与 executable 二选一",
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "description": "【启动应用】name=Start Menu 本地化显示名（.lnk 扫描，模糊匹配唯一才启动）；executable=严格路径+args+cwd（argv 分离、无 shell）。多候选/未找到如实拒绝，不猜。启动后窗口是否出现用 computer_list_windows / computer_verify 复核；launch 只证明已提交，不证明窗口已就绪。",
+      "external_write": true,
+      "min_role": null,
+      "name": "computer_launch_app",
+      "read_only": false
+    },
+    {
+      "agent_scope": "all",
+      "args_schema": {
         "properties": {},
         "required": [],
         "type": "object"
       },
-      "description": "【窗口清单】枚举桌面顶层窗口（标题/类名/PID/矩形/是否前台）。用于定位目标窗口（配合 computer_dom_snapshot 的 window_title 参数）或确认某应用是否在跑。只读动作，无副作用。",
+      "description": "【窗口清单】枚举顶层窗口（标题/类名/PID/矩形/前台）。用于定位目标窗口或确认应用在跑。",
       "external_write": false,
       "min_role": null,
       "name": "computer_list_windows",
@@ -1785,6 +2408,10 @@
       "agent_scope": "all",
       "args_schema": {
         "properties": {
+          "operation_id": {
+            "description": "【幂等】可选操作 ID（如 op-<uuid>）：同一 ID+同参数重入返回缓存结果（cached=true，不再执行）；同 ID 不同参数将被拒绝（operation_conflict）。上次结果不确定（中断/失败）后重发同一操作时必须携带",
+            "type": "string"
+          },
           "text": {
             "description": "要粘贴的文本",
             "type": "string"
@@ -1828,11 +2455,286 @@
     {
       "agent_scope": "all",
       "args_schema": {
+        "properties": {
+          "app": {
+            "description": "可选：按窗口标题/类名包含过滤（不区分大小写）",
+            "type": "string"
+          },
+          "include": {
+            "description": "可选：输出段子集（缺省 capabilities/windows/foreground，带 target_text 时加 matches）",
+            "items": {
+              "enum": [
+                "capabilities",
+                "windows",
+                "foreground",
+                "matches"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "target_text": {
+            "description": "可选：目标文本；统计 UIA 控件名与 OCR 文本匹配数",
+            "type": "string"
+          },
+          "window_title": {
+            "description": "可选：目标窗口标题包含匹配；枚举缺失记为 window_not_found blocker",
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "description": "【只读探针】聚合能力四态/窗口/前台/target_text 匹配与 blockers；只读无副作用，不判定不可行。",
+      "external_write": false,
+      "min_role": null,
+      "name": "computer_probe",
+      "read_only": true
+    },
+    {
+      "agent_scope": "all",
+      "args_schema": {
+        "properties": {
+          "region": {
+            "description": "可选。截图像素区域（相对虚拟屏左上角，与 computer_click 同一坐标空间）；越界/零面积会被拒绝。省略=全虚拟屏。",
+            "properties": {
+              "height": {
+                "description": "区域高（像素，必须为正）",
+                "type": "integer"
+              },
+              "width": {
+                "description": "区域宽（像素，必须为正）",
+                "type": "integer"
+              },
+              "x": {
+                "description": "区域左上角 x（截图像素）",
+                "type": "integer"
+              },
+              "y": {
+                "description": "区域左上角 y（截图像素）",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "width",
+              "height"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "description": "【屏幕文本读取】对当前桌面截图做 OCR，返回文本块（text/bbox/confidence，按阅读顺序）与整屏文本。适合无 UIA 树/自绘界面/远程来宾画面；bbox 是截图像素坐标（可直接给 computer_click 或 computer_click_text 用）；region 可只识别指定截图像素区域，bbox 仍回加为截图像素绝对坐标。【何时不用】有控件树时优先 computer_dom_snapshot（语义更准、token 更省）。",
+      "external_write": false,
+      "min_role": null,
+      "name": "computer_read_text",
+      "read_only": true
+    },
+    {
+      "agent_scope": "all",
+      "args_schema": {
+        "properties": {
+          "action": {
+            "description": "start 开始/重置；status 查看；stop 生成工作流草稿；cancel 丢弃",
+            "enum": [
+              "start",
+              "status",
+              "stop",
+              "cancel"
+            ],
+            "type": "string"
+          },
+          "limit": {
+            "description": "最多录制动作数（1-500，默认 500）",
+            "type": "integer"
+          },
+          "name": {
+            "description": "工作流名称（stop 时使用，缺省按时间生成）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
+      "description": "【录制桌面工作流】start 开始录制后续成功的桌面/浏览器变更动作（只读观察不录）；stop 把步骤写成 neurflow 工作流草稿——回放走既有 workflow_execute 的 builtin:agent 节点，每步重新观察界面后执行，不另造录制/回放引擎；status 查看已录动作数；cancel 丢弃。草稿属主私有、含录制时的输入文本，发布前请审阅。",
+      "external_write": false,
+      "min_role": null,
+      "name": "computer_record_workflow",
+      "read_only": true
+    },
+    {
+      "agent_scope": "all",
+      "args_schema": {
         "properties": {},
         "required": [],
         "type": "object"
       },
-      "description": "截取屏幕截图。结果回带 screen 元数据（宽高/DPI scale/虚拟屏原点）与引导信息；UI 元素事实（按钮/输入框/菜单）不要靠反复截图观察，用 computer_dom_snapshot 获取。",
+      "description": "【回到本机】解除当前远程会话绑定，后续 CUA 工具回到本机桌面；不关闭已打开的远程会话。",
+      "external_write": false,
+      "min_role": null,
+      "name": "computer_remote_clear",
+      "read_only": true
+    },
+    {
+      "agent_scope": "all",
+      "args_schema": {
+        "properties": {
+          "session_id": {
+            "description": "要关闭的会话 id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "type": "object"
+      },
+      "description": "【关闭远程会话】关闭并归还指定 session_id（若它是当前绑定则先解绑）。",
+      "external_write": false,
+      "min_role": null,
+      "name": "computer_remote_close",
+      "read_only": true
+    },
+    {
+      "agent_scope": "all",
+      "args_schema": {
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "description": "【远程会话清单】列出当前用户已打开的远程桌面会话与当前绑定 active_session_id。",
+      "external_write": false,
+      "min_role": null,
+      "name": "computer_remote_list",
+      "read_only": true
+    },
+    {
+      "agent_scope": "all",
+      "args_schema": {
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "description": "【打开远程桌面】从会话池领用来宾桌面并绑定当前 CUA 会话；多机用 computer_remote_select 切换；失败如实报 provider 错误。",
+      "external_write": false,
+      "min_role": null,
+      "name": "computer_remote_open",
+      "read_only": true
+    },
+    {
+      "agent_scope": "all",
+      "args_schema": {
+        "properties": {
+          "session_id": {
+            "description": "computer_remote_open/list 返回的会话 id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "type": "object"
+      },
+      "description": "【切换远程会话】把 session_id 绑定为当前 CUA 会话（仅本用户会话）。",
+      "external_write": false,
+      "min_role": null,
+      "name": "computer_remote_select",
+      "read_only": true
+    },
+    {
+      "agent_scope": "all",
+      "args_schema": {
+        "properties": {
+          "attempts": {
+            "description": "备选动作数组（最多 8 个）",
+            "items": {
+              "properties": {
+                "params": {
+                  "description": "该动作的参数（与被调工具同 schema）",
+                  "type": "object"
+                },
+                "tool": {
+                  "enum": [
+                    "computer_click_text",
+                    "computer_click",
+                    "computer_click_element"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "tool",
+                "params"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "success_conditions": {
+            "description": "每次尝试后的验证条件（同 computer_verify 的 conditions）；缺省=动作成功即通过",
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "verify_timeout_ms": {
+            "description": "每次验证的毫秒上限（默认 2000）",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "attempts"
+        ],
+        "type": "object"
+      },
+      "description": "【备选动作重试】按顺序执行备选点击（tool 仅限 computer_click_text/computer_click/computer_click_element），每次用 success_conditions 验证，首个通过即返回。用于 OCR 误识或元素不稳定时提供多条路径；不开放任意工具递归，审批/权限类拒绝立即停止。",
+      "external_write": true,
+      "min_role": null,
+      "name": "computer_retry_alternative",
+      "read_only": false
+    },
+    {
+      "agent_scope": "all",
+      "args_schema": {
+        "properties": {
+          "region": {
+            "description": "可选。截图像素区域（相对虚拟屏左上角，与 computer_click 同一坐标空间）；越界/零面积会被拒绝。省略=全虚拟屏。",
+            "properties": {
+              "height": {
+                "description": "区域高（像素，必须为正）",
+                "type": "integer"
+              },
+              "width": {
+                "description": "区域宽（像素，必须为正）",
+                "type": "integer"
+              },
+              "x": {
+                "description": "区域左上角 x（截图像素）",
+                "type": "integer"
+              },
+              "y": {
+                "description": "区域左上角 y（截图像素）",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "width",
+              "height"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "description": "截取屏幕截图。结果回带 screen 元数据（宽高/DPI scale/虚拟屏原点）与引导信息；region 可按截图像素裁剪（省 token/只看关键区域），返回的 region 为同一坐标空间；UI 元素事实（按钮/输入框/菜单）不要靠反复截图观察，用 computer_dom_snapshot 获取。",
       "external_write": false,
       "min_role": null,
       "name": "computer_screenshot",
@@ -1842,6 +2744,10 @@
       "agent_scope": "all",
       "args_schema": {
         "properties": {
+          "operation_id": {
+            "description": "【幂等】可选操作 ID（如 op-<uuid>）：同一 ID+同参数重入返回缓存结果（cached=true，不再执行）；同 ID 不同参数将被拒绝（operation_conflict）。上次结果不确定（中断/失败）后重发同一操作时必须携带",
+            "type": "string"
+          },
           "scroll_x": {
             "default": 0,
             "description": "水平滚动量",
@@ -1886,6 +2792,10 @@
             "description": "可选。UIA runtime id",
             "type": "string"
           },
+          "surface_hwnd": {
+            "description": "可选。目标 surface 的 hwnd（来自快照 surfaces 段），与对应快照的 surface_hwnd 一致",
+            "type": "integer"
+          },
           "value": {
             "description": "要写入的文本",
             "type": "string"
@@ -1900,7 +2810,7 @@
         ],
         "type": "object"
       },
-      "description": "【按元素赋值】通过快照元素 index 向桌面输入框/可编辑控件直接写入文本（UIA ValuePattern，比逐键敲入更快更可靠，且不依赖焦点位置）。参数必须来自 computer_dom_snapshot 快照。",
+      "description": "【按元素赋值】按快照 index 向桌面控件直写文本（UIA ValuePattern，更快更稳且不依赖焦点）；参数须来自 computer_dom_snapshot 快照。",
       "external_write": true,
       "min_role": null,
       "name": "computer_set_value",
@@ -1913,6 +2823,22 @@
           "command": {
             "description": "shell 命令（Windows 下为 cmd.exe 语法，字符串参数用双引号包裹）",
             "type": "string"
+          },
+          "operation_id": {
+            "description": "【幂等】可选操作 ID（如 op-<uuid>）：同一 ID+同参数重入返回缓存结果（cached=true，不再执行）；同 ID 不同参数将被拒绝（operation_conflict）。上次结果不确定（中断/失败）后重发同一操作时必须携带",
+            "type": "string"
+          },
+          "timeout": {
+            "default": 30,
+            "description": "可选。执行超时秒数（1..600），默认 30；超时后进程树被杀并显式报 timed_out。长任务/持续交互改用 exec_command",
+            "maximum": 600,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "workdir": {
+            "description": "工作目录（相对路径锚定 agent 工作区；缺省为工作区根）",
+            "format": "path",
+            "type": "string"
           }
         },
         "required": [
@@ -1920,7 +2846,7 @@
         ],
         "type": "object"
       },
-      "description": "【Shell 命令】在用户计算机执行 shell 命令（Windows 经 cmd.exe /c）：进程/服务、环境变量、批量文件整理、装依赖。cmd 不认单引号，含空格/特殊字符的路径参数必须双引号；【何时不用】数据处理/计算用 run_code（数值禁止心算），抓网页用 web_fetch。",
+      "description": "【Shell 命令】在用户计算机执行 shell 命令（Windows 经 cmd.exe /c）：进程/服务、环境变量、批量文件整理、装依赖。cmd 不认单引号，含空格/特殊字符的路径参数必须双引号。默认超时 30 秒，长任务用 timeout 参数（1..600 秒）；超过 600 秒或需要持续交互的用 exec_command。默认工作目录=agent 工作区（相对 workdir 锚定工作区）；PATH 前置项目 .venv（python/pip 用项目环境；项目脚本/计算仍用 run_code）。打开本地文件/网页预览用 browser_tab_open（file://）或 start/explorer（已转系统打开，不按退出码判成败）。【何时不用】数据处理/计算用 run_code（数值禁止心算），抓网页用 web_fetch。",
       "external_write": true,
       "min_role": null,
       "name": "computer_shell",
@@ -1951,6 +2877,10 @@
             "description": "目标主机（IP 或域名）",
             "type": "string"
           },
+          "operation_id": {
+            "description": "【幂等】可选操作 ID（如 op-<uuid>）：同一 ID+同参数重入返回缓存结果（cached=true，不再执行）；同 ID 不同参数将被拒绝（operation_conflict）。上次结果不确定（中断/失败）后重发同一操作时必须携带",
+            "type": "string"
+          },
           "port": {
             "description": "可选。SSH 端口，默认 22",
             "type": "integer"
@@ -1979,10 +2909,27 @@
     {
       "agent_scope": "all",
       "args_schema": {
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "description": "【桌面控制态】只读：暂停位/租约持有者/用户在场与前台授权剩余；不改变状态。",
+      "external_write": false,
+      "min_role": null,
+      "name": "computer_status",
+      "read_only": true
+    },
+    {
+      "agent_scope": "all",
+      "args_schema": {
         "properties": {
           "interval": {
             "description": "每字符输入间隔秒数（仅像素兜底路径生效，默认 0.05）",
             "type": "number"
+          },
+          "operation_id": {
+            "description": "【幂等】可选操作 ID（如 op-<uuid>）：同一 ID+同参数重入返回缓存结果（cached=true，不再执行）；同 ID 不同参数将被拒绝（operation_conflict）。上次结果不确定（中断/失败）后重发同一操作时必须携带",
+            "type": "string"
           },
           "text": {
             "description": "输入文本",
@@ -1998,6 +2945,342 @@
       "external_write": true,
       "min_role": null,
       "name": "computer_type",
+      "read_only": false
+    },
+    {
+      "agent_scope": "all",
+      "args_schema": {
+        "properties": {
+          "conditions": {
+            "description": "条件数组；type 支持 text_present/text_absent/text_present_exact/window_title_contains/window_title_equals/element_present",
+            "items": {
+              "properties": {
+                "exact": {
+                  "description": "element_present：名字完全相等",
+                  "type": "boolean"
+                },
+                "ignore_case": {
+                  "description": "文本条件忽略大小写",
+                  "type": "boolean"
+                },
+                "name": {
+                  "description": "element_present：控件名（包含匹配）",
+                  "type": "string"
+                },
+                "role": {
+                  "description": "element_present：控件角色（如 button）",
+                  "type": "string"
+                },
+                "type": {
+                  "enum": [
+                    "text_present",
+                    "text_absent",
+                    "text_present_exact",
+                    "window_title_contains",
+                    "window_title_equals",
+                    "element_present"
+                  ],
+                  "type": "string"
+                },
+                "value": {
+                  "description": "文本/窗口标题条件的目标值",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "poll_interval_ms": {
+            "description": "轮询间隔毫秒（默认 300，下限 100）",
+            "type": "integer"
+          },
+          "resolves": {
+            "description": "可选。allPassed=true 时要清除的未核实动作标识（action_id 或 computer_status.unverified_recent[].key）",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "timeout_ms": {
+            "description": "最长验证毫秒（默认 3000，上限 25000）",
+            "type": "integer"
+          },
+          "window_title": {
+            "description": "可选。element_present 的快照窗口标题；缺省前台窗口",
+            "type": "string"
+          }
+        },
+        "required": [
+          "conditions"
+        ],
+        "type": "object"
+      },
+      "description": "【动作后验证】按条件轮询到超时：OCR 文本出现/消失/完全匹配、窗口标题包含/相等、语义控件存在。返回 allPassed 与逐条件结果；allPassed=false 时按 detail 决定下一步。allPassed=true 且传 resolves 时清除这些 action_id 的未核实记录（完成前清账）。文本条件依赖 OCR，OCR 不可用时如实报 ocr_unavailable，不假装通过。",
+      "external_write": false,
+      "min_role": null,
+      "name": "computer_verify",
+      "read_only": true
+    },
+    {
+      "agent_scope": "all",
+      "args_schema": {
+        "properties": {
+          "condition": {
+            "description": "等待条件：changed=画面出现变化；stable=画面连续 stable_ms 无变化",
+            "enum": [
+              "changed",
+              "stable"
+            ],
+            "type": "string"
+          },
+          "poll_interval_ms": {
+            "description": "采样间隔（毫秒，默认 250）",
+            "type": "integer"
+          },
+          "region": {
+            "description": "可选监测区域 {x,y,width,height}（截图像素坐标）；只监测该区域，区域外变化不触发",
+            "type": "object"
+          },
+          "stable_ms": {
+            "description": "stable 条件的稳定时长（毫秒，默认 500）",
+            "type": "integer"
+          },
+          "timeout_ms": {
+            "description": "最长等待（毫秒，默认 5000，上限 25000）；超时如实返回 matched=false 与当前画面，不会自动重试",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "condition"
+        ],
+        "type": "object"
+      },
+      "description": "【等待画面】等待桌面画面满足条件再继续：condition=changed（画面出现变化，如弹窗出现/应用启动）或 stable（连续 stable_ms 无变化，如加载完成）。返回时附最新一帧（含 frame_id，可直接对它下坐标，不必再截一次屏）。注意：视觉匹配不是动作生效的因果确认，控件事实请用 computer_dom_snapshot 复核；【何时不用】浏览器页面内的等待用 browser_wait（DOM 条件更精确）。",
+      "external_write": false,
+      "min_role": null,
+      "name": "computer_wait",
+      "read_only": true
+    },
+    {
+      "agent_scope": "all",
+      "args_schema": {
+        "properties": {
+          "exact": {
+            "description": "可选。name 完全相等（缺省包含匹配）",
+            "type": "boolean"
+          },
+          "expect": {
+            "description": "present=等出现（默认）；absent=等消失",
+            "enum": [
+              "present",
+              "absent"
+            ],
+            "type": "string"
+          },
+          "ignore_case": {
+            "description": "可选。true=忽略大小写",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "控件名；缺省不按名过滤",
+            "type": "string"
+          },
+          "poll_interval_ms": {
+            "description": "快照轮询间隔毫秒（默认 250，下限 100）",
+            "type": "integer"
+          },
+          "role": {
+            "description": "控件角色（如 button/edit/menuitem）",
+            "type": "string"
+          },
+          "timeout_ms": {
+            "description": "最长等待毫秒（默认 5000，上限 25000）",
+            "type": "integer"
+          },
+          "window_title": {
+            "description": "可选。目标窗口标题；缺省前台窗口",
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "description": "【等待控件】轮询语义控件树（UIA/AX/AT-SPI）直到指定角色/名称的元素出现（expect=present）或消失（expect=absent）。用于等弹窗/按钮/输入框出现，比反复快照省 token；超时如实返回 matched=false 与最后错误。窗口标题可选（缺省前台窗口）。",
+      "external_write": false,
+      "min_role": null,
+      "name": "computer_wait_element",
+      "read_only": true
+    },
+    {
+      "agent_scope": "all",
+      "args_schema": {
+        "properties": {
+          "kind": {
+            "description": "要等待的 surface 种类：menu=菜单；popover=浮层/工具窗；dialog=对话框；any=任意非普通窗口",
+            "enum": [
+              "menu",
+              "popover",
+              "dialog",
+              "any"
+            ],
+            "type": "string"
+          },
+          "pid": {
+            "description": "可选。目标进程 PID（优先于 window_title）",
+            "type": "integer"
+          },
+          "timeout_ms": {
+            "description": "最长等待（毫秒，默认 5000，上限 25000）",
+            "type": "integer"
+          },
+          "window_title": {
+            "description": "可选。目标窗口标题（包含匹配）；缺省取前台窗口所属进程",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "description": "【等待 surface】UIA 轮询等菜单/popover/对话框出现（kind=menu/popover/dialog/any）；返回 hwnd/kind/title，可传给 computer_dom_snapshot 的 surface_hwnd 观察；超时如实 matched=false。",
+      "external_write": false,
+      "min_role": null,
+      "name": "computer_wait_surface",
+      "read_only": true
+    },
+    {
+      "agent_scope": "all",
+      "args_schema": {
+        "properties": {
+          "exact": {
+            "description": "可选。true=完全相等；缺省包含匹配",
+            "type": "boolean"
+          },
+          "expect": {
+            "description": "present=等出现（默认）；absent=等消失",
+            "enum": [
+              "present",
+              "absent"
+            ],
+            "type": "string"
+          },
+          "ignore_case": {
+            "description": "可选。true=忽略大小写",
+            "type": "boolean"
+          },
+          "poll_interval_ms": {
+            "description": "OCR 轮询间隔毫秒（默认 300，下限 100）",
+            "type": "integer"
+          },
+          "region": {
+            "description": "可选。截图像素区域（相对虚拟屏左上角，与 computer_click 同一坐标空间）；越界/零面积会被拒绝。省略=全虚拟屏。",
+            "properties": {
+              "height": {
+                "description": "区域高（像素，必须为正）",
+                "type": "integer"
+              },
+              "width": {
+                "description": "区域宽（像素，必须为正）",
+                "type": "integer"
+              },
+              "x": {
+                "description": "区域左上角 x（截图像素）",
+                "type": "integer"
+              },
+              "y": {
+                "description": "区域左上角 y（截图像素）",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "width",
+              "height"
+            ],
+            "type": "object"
+          },
+          "text": {
+            "description": "等待的可见文本",
+            "type": "string"
+          },
+          "timeout_ms": {
+            "description": "最长等待毫秒（默认 5000，上限 25000）",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
+      "description": "【等待文本】轮询 OCR 直到指定文本出现（expect=present）或消失（expect=absent），超时如实返回 matched=false 与最后命中。用于等弹窗/加载完成/提示消失，比反复截图循环省 token；不是像素差分，也不做因果确认。",
+      "external_write": false,
+      "min_role": null,
+      "name": "computer_wait_text",
+      "read_only": true
+    },
+    {
+      "agent_scope": "all",
+      "args_schema": {
+        "properties": {
+          "action": {
+            "description": "activate=置前；resize=改尺寸/位置",
+            "enum": [
+              "activate",
+              "resize"
+            ],
+            "type": "string"
+          },
+          "hwnd": {
+            "description": "可选。窗口句柄（优先于标题）",
+            "type": "integer"
+          },
+          "rect": {
+            "description": "resize 必填：{x,y,width,height}（屏幕坐标，x/y 可为负）",
+            "properties": {
+              "height": {
+                "description": "必须为正",
+                "type": "integer"
+              },
+              "width": {
+                "description": "必须为正",
+                "type": "integer"
+              },
+              "x": {
+                "type": "integer"
+              },
+              "y": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "width",
+              "height"
+            ],
+            "type": "object"
+          },
+          "window_title": {
+            "description": "可选。窗口标题包含匹配（与 hwnd 二选一）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
+      "description": "【窗口控制】activate=恢复并置前窗口（读回前台句柄，未生效如实 suspected_noop）；resize=改窗口矩形（读回 GetWindowRect，不一致 partial）。目标按 hwnd 或窗口标题包含匹配唯一解析；多匹配拒绝（ambiguous_ref）。",
+      "external_write": true,
+      "min_role": null,
+      "name": "computer_window_control",
       "read_only": false
     },
     {
@@ -3001,6 +4284,60 @@
       "external_write": false,
       "min_role": null,
       "name": "list_teams",
+      "read_only": true
+    },
+    {
+      "agent_scope": "all",
+      "args_schema": {
+        "properties": {
+          "max_rounds": {
+            "default": 2,
+            "description": "探针轮次上限（1-2，默认 2；超出钳位）",
+            "maximum": 2,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "question": {
+            "description": "要回答的完整问题（保留实体与时间限定）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question"
+        ],
+        "type": "object"
+      },
+      "description": "【多跳召回探针】对复杂/跨条目问题做一次结构化探针：拆子问题 → 钉住唯一实体 → 围绕实体再检索，返回紧凑片段与记忆 id；命中多个实体候选时如实返回候选清单（不替你选），无结果时返回 memory_gap。【何时用】一个问题要合并多处记忆、或 memory_search 一次问不全时。【何时不用】单点事实用 memory_search；知识库条目用 knowledge_search；外部信息 web_search。",
+      "external_write": false,
+      "min_role": null,
+      "name": "memory_probe",
+      "read_only": true
+    },
+    {
+      "agent_scope": "all",
+      "args_schema": {
+        "properties": {
+          "based_on": {
+            "description": "可选显式引用声明；每条必须在本轮检索集内",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "question": {
+            "description": "要基于证据回答的问题",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question"
+        ],
+        "type": "object"
+      },
+      "description": "【证据式反思问答】显式调用：先按层级检索当前作用域证据（常驻答案→归纳观察态→原始记忆），再输出带引用校验的结构化答案；证据不足时诚实 abstain，编造/未检索 id 会被拒绝。仅显式调用，不做主动打扰。【何时不用】简单检索用 memory_search；多跳探针用 memory_probe。",
+      "external_write": false,
+      "min_role": null,
+      "name": "memory_reflect",
       "read_only": true
     },
     {
