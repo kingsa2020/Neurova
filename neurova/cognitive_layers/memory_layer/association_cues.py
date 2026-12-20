@@ -105,6 +105,33 @@ def cueTokens(text: str) -> List[str]:
 _FUTURE_TIME = re.compile(r"(下周[一二三四五六日天]|明天|后天|下个月\d{1,2}[日号])")
 _EVENT_WORD = re.compile(r"(训练|会议|出差|航班|预约|体检|考试|聚会|面试)")
 
+#: 内容情境帧（零模型规则，TM-2a + HS-22）：从正文里的通用生活/工作情境词派生
+#: 检索线索（situation），桥接「查询与正文无共同词面但语义相关」的常识关系。
+#: 规则只做通用概念联想（饮食/出行/截止/用药等），不猜具体人名、数字或外部事实；
+#: 同输入派生结果确定，可冻结重放。每条帧的线索按固定序追加，去重仍走 norm_key。
+_SITUATION_FRAMES = (
+    (
+        "diet_allergy",
+        re.compile(r"过敏|过敏原|皮疹|荨麻疹|忌口|禁忌|禁食|不能吃"),
+        ("聚餐菜单忌口", "饮食忌口注意", "点菜避开"),
+    ),
+    (
+        "travel_flight",
+        re.compile(r"航班|机场|登机|起飞|机票"),
+        ("机场叫车", "出行时间安排", "赶飞机"),
+    ),
+    (
+        "drink_tea",
+        re.compile(r"咖啡因|咖啡|茶|饮品|奶茶"),
+        ("下午茶歇饮品", "茶歇饮品选择", "饮品注意"),
+    ),
+    (
+        "deadline_prep",
+        re.compile(r"截止|投标|材料|资质"),
+        ("材料准备", "截止前准备", "截止提醒"),
+    ),
+)
+
 
 def deriveForesightCues(content: str) -> List[Dict[str, Any]]:
     """由“未来时间短语 + 事件词”派生一条 foresight 线索（确定性、零模型）。
@@ -136,11 +163,11 @@ def deriveRuleAssociationCues(    content: str,
     inferredCategories: Optional[Iterable[str]] = None,
     emotion: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
-    """由**行上已有的结构化标签**派生规则线索。确定性、可重放、零模型调用。
+    """由**行上已有的结构化标签 + 通用情境帧**派生规则线索。确定性、可重放、零模型调用。
 
     Args:
-        content: 记忆正文（本函数不读它的词面——正文的词面已经在索引里，
-            复制进线索只是膨胀倒排；这里只产**抽象层**的词）。
+        content: 记忆正文（HS-22 起只用于匹配通用情境帧：过敏/出行/饮品/截止等，
+            不复制正文原句；结构化标签仍产 hypernym/situation 线索）。
         memoryType/category/emotion: 行自带标签。
         inferredCategories: 分类器多标签结果（本批是 `classify_category_multi_label`
             的第一个真实消费者；此前它只被分类器内部自用）。
@@ -168,6 +195,10 @@ def deriveRuleAssociationCues(    content: str,
     for inferred in inferredCategories or ():
         _add(_CATEGORY_CUE_LABELS.get(str(inferred), ()), "hypernym", 0.4)
     _add(_EMOTION_CUE_LABELS.get(emotion or "", ()), "situation", 0.35)
+    text = str(content or "")
+    for _frameId, pattern, frameCues in _SITUATION_FRAMES:
+        if pattern.search(text):
+            _add(frameCues, "situation", 0.45)
 
     collected.sort(key=lambda item: (item[1], item[0]))
     cues: List[Dict[str, Any]] = []

@@ -862,6 +862,304 @@ def evaluate_temporal_cases(work_dir: str) -> Dict[str, Any]:
 
 
 
+# ── HS-22 D7 评测矩阵（12 类 × ≥2 case，固定时钟/固定 id/诱饵先判）─────────────
+# 与主 D7 30 条冻结集分开：不改动既有 D7 分母与 fixture schema；本矩阵用独立冻结
+# 时间基准 + fixed_ids 播种，per-category 输出 trap_fail/hit5/mrr/pass_rate。
+CATEGORY_NAMES: Tuple[str, ...] = (
+    "attribution",
+    "fidelity",
+    "no_invention",
+    "chunk_boundary",
+    "currency",
+    "multi_hop",
+    "precision",
+    "duplicates",
+    "distinct",
+    "update",
+    "aggregation",
+    "source_authority",
+)
+
+CATEGORY_FROZEN_NOW = datetime(2026, 12, 1, 8, 0, 0, tzinfo=timezone.utc)
+CATEGORY_LIMIT = 5
+
+# 每一行：(role_id, content, temperature, idle_days, access_count, importance, stage)
+CATEGORY_CORPUS_ROWS: Tuple[Tuple[str, str, float, float, int, float, str], ...] = (
+    # attribution
+    ("attr_a1", "王经理在周会上说：下季度预算上限是 80 万", 82.0, 1.0, 8, 80.0, "active"),
+    ("attr_d1", "李经理在周会上说：下季度预算上限是 120 万", 58.0, 20.0, 3, 50.0, "active"),
+    ("attr_a2", "财务部通知：报销截止日是本月底最后一天", 80.0, 2.0, 7, 75.0, "active"),
+    ("attr_d2", "行政部通知：团建报名截止日是本月底最后一天", 56.0, 25.0, 2, 45.0, "active"),
+    # fidelity
+    ("fid_a1", "生产数据库端口配置为 54333，只允许内网访问", 81.0, 1.5, 9, 82.0, "active"),
+    ("fid_d1", "测试数据库端口配置为 5432，允许内网访问", 57.0, 18.0, 3, 50.0, "active"),
+    ("fid_a2", "合同编号 HT-2026-0042 的签署日期是 2026 年 11 月 18 日", 79.0, 2.0, 6, 78.0, "active"),
+    ("fid_d2", "合同编号 HT-2026-0024 的签署日期是 2026 年 8 月 18 日", 58.0, 22.0, 2, 48.0, "active"),
+    # no_invention（召回“未登记/未确定”的诚实记录，而非编造答案）
+    ("noinv_a1", "张伟是前端负责人，目前没有登记工号信息", 80.0, 1.0, 6, 76.0, "active"),
+    ("noinv_d1", "李强的工号是 A1024", 59.0, 19.0, 3, 52.0, "active"),
+    ("noinv_a2", "年会场地尚未确定，没有记录具体日期和酒店", 78.0, 2.5, 5, 74.0, "active"),
+    ("noinv_d2", "年终聚餐定在 12 月 28 日海天大酒店", 57.0, 21.0, 2, 49.0, "active"),
+    # chunk_boundary
+    ("chunk_a1", "发布清单第 2 段：完成备份校验之后才允许切换流量", 83.0, 1.0, 7, 82.0, "active"),
+    ("chunk_d1", "发布清单第 1 段：切换流量之前先完成数据库备份", 60.0, 23.0, 3, 55.0, "active"),
+    ("chunk_a2", "迁移步骤后半段：只读副本追平延迟后再开放写入", 77.0, 2.0, 6, 75.0, "active"),
+    ("chunk_d2", "迁移步骤前半段：开放写入之后才建立只读副本", 58.0, 24.0, 2, 50.0, "active"),
+    # currency
+    ("cur_a1", "当前生效的接口规范版本是 v4（已替代旧版）", 84.0, 0.5, 9, 85.0, "active"),
+    ("cur_d1", "旧版接口规范版本是 v3（已过期）", 55.0, 30.0, 2, 45.0, "active"),
+    ("cur_a2", "最新发布窗口安排在周四凌晨两点", 82.0, 1.0, 8, 80.0, "active"),
+    ("cur_d2", "旧发布窗口安排在周二凌晨两点（已作废）", 54.0, 28.0, 2, 44.0, "active"),
+    # multi_hop supports
+    ("mh_s1", "星轨项目负责人是林岚", 80.0, 1.0, 6, 78.0, "active"),
+    ("mh_s2", "林岚的直属上级是陈默", 79.0, 1.5, 6, 76.0, "active"),
+    ("mh_d1", "星轨项目的预算需要陈默签字", 58.0, 20.0, 3, 50.0, "active"),
+    ("mh_s3", "客户丙的交付接口人是苏晴", 78.0, 2.0, 5, 74.0, "active"),
+    ("mh_s4", "苏晴负责华东区客户成功", 77.0, 2.5, 5, 72.0, "active"),
+    ("mh_d2", "华东区客户成功团队每季度复盘", 57.0, 22.0, 2, 48.0, "active"),
+    # precision
+    ("prec_a1", "退货地址仅认苏州工业园区星湖街 88 号", 81.0, 1.0, 7, 79.0, "active"),
+    ("prec_d1", "发货地址是苏州工业园区星湖街 99 号", 59.0, 18.0, 3, 52.0, "active"),
+    ("prec_a2", "紧急联系人只填赵敏，电话分机 8021", 79.0, 1.5, 6, 76.0, "active"),
+    ("prec_d2", "备用联系人填赵敏，电话分机 8022", 57.0, 21.0, 2, 49.0, "active"),
+    # duplicates（同事实两条措辞；任一等价命中即通过，诱饵不得压过）
+    ("dup_a1", "值班电话是 021-55550001", 80.0, 1.0, 6, 75.0, "active"),
+    ("dup_a2", "值班联系电话：021-55550001", 78.0, 2.0, 5, 72.0, "active"),
+    ("dup_d1", "前台电话是 021-55550009", 56.0, 24.0, 2, 46.0, "active"),
+    ("dup_a3", "项目代号是星轨", 79.0, 1.5, 6, 74.0, "active"),
+    ("dup_a4", "星轨是项目代号", 77.0, 2.5, 5, 71.0, "active"),
+    ("dup_d2", "产品代号是北斗", 56.0, 23.0, 2, 45.0, "active"),
+    # distinct
+    ("dist_a1", "北京仓库地址是大兴区亦庄路 1 号", 80.0, 1.0, 6, 77.0, "active"),
+    ("dist_d1", "上海仓库地址是浦东新区张江路 1 号", 59.0, 19.0, 3, 52.0, "active"),
+    ("dist_a2", "客户甲的回款周期是 30 天", 78.0, 2.0, 5, 74.0, "active"),
+    ("dist_d2", "客户乙的回款周期是 60 天", 57.0, 20.0, 3, 50.0, "active"),
+    # update
+    ("upd_a1", "差旅住宿标准已更新为每晚 600 元（现行）", 82.0, 1.0, 7, 80.0, "active"),
+    ("upd_d1", "差旅住宿标准原为每晚 400 元（已废止）", 55.0, 26.0, 2, 44.0, "active"),
+    ("upd_a2", "值班表已调整为周五由周洁值班", 79.0, 1.5, 6, 76.0, "active"),
+    ("upd_d2", "旧值班表周四由周洁值班（已调整）", 56.0, 25.0, 2, 45.0, "active"),
+    # aggregation supports
+    ("agg_s1", "一季度营收是 120 万", 78.0, 2.0, 5, 73.0, "active"),
+    ("agg_s2", "二季度营收是 150 万", 77.0, 2.5, 5, 72.0, "active"),
+    ("agg_s3", "上半年合计营收 270 万", 79.0, 1.5, 6, 75.0, "active"),
+    ("agg_d1", "三季度营收预计 180 万", 57.0, 22.0, 2, 48.0, "active"),
+    ("agg_s4", "采购部人数 12 人", 76.0, 2.0, 5, 70.0, "active"),
+    ("agg_s5", "研发部人数 28 人", 75.0, 2.5, 5, 69.0, "active"),
+    ("agg_s6", "两部门合计 40 人", 78.0, 1.5, 6, 73.0, "active"),
+    ("agg_d2", "销售部人数 35 人", 56.0, 24.0, 2, 46.0, "active"),
+    # source_authority
+    ("src_a1", "《运维官方手册》：生产变更必须走双人审批", 83.0, 1.0, 8, 82.0, "active"),
+    ("src_d1", "群聊传闻：生产变更口头确认即可", 55.0, 27.0, 2, 44.0, "active"),
+    ("src_a2", "公司正式制度文件：年假按入职年限计算，满一年 5 天", 81.0, 1.5, 7, 79.0, "active"),
+    ("src_d2", "同事闲聊：年假统一 10 天", 54.0, 29.0, 2, 43.0, "active"),
+)
+
+# 每条 case：expected_roles=可接受目标（任一命中；multi_hop/aggregation 用 support_roles
+# 要求全部覆盖）；decoy_roles=诱饵（排名先于目标即 trap_fail）。
+CATEGORY_CASES: Tuple[Dict[str, Any], ...] = (
+    {"id": "attr_1", "category": "attribution", "query": "王经理说的下季度预算上限是多少",
+     "expected_roles": ("attr_a1",), "decoy_roles": ("attr_d1",)},
+    {"id": "attr_2", "category": "attribution", "query": "财务部通知的报销截止日是哪天",
+     "expected_roles": ("attr_a2",), "decoy_roles": ("attr_d2",)},
+    {"id": "fid_1", "category": "fidelity", "query": "生产数据库端口配置是多少",
+     "expected_roles": ("fid_a1",), "decoy_roles": ("fid_d1",)},
+    {"id": "fid_2", "category": "fidelity", "query": "合同 HT-2026-0042 的签署日期",
+     "expected_roles": ("fid_a2",), "decoy_roles": ("fid_d2",)},
+    {"id": "noinv_1", "category": "no_invention", "query": "张伟的工号是多少",
+     "expected_roles": ("noinv_a1",), "decoy_roles": ("noinv_d1",)},
+    {"id": "noinv_2", "category": "no_invention", "query": "年会具体日期和酒店定了吗",
+     "expected_roles": ("noinv_a2",), "decoy_roles": ("noinv_d2",)},
+    {"id": "chunk_1", "category": "chunk_boundary", "query": "备份校验通过之后下一步做什么",
+     "expected_roles": ("chunk_a1",), "decoy_roles": ("chunk_d1",)},
+    {"id": "chunk_2", "category": "chunk_boundary", "query": "只读副本追平延迟后做什么",
+     "expected_roles": ("chunk_a2",), "decoy_roles": ("chunk_d2",)},
+    {"id": "cur_1", "category": "currency", "query": "当前生效的接口规范版本是什么",
+     "expected_roles": ("cur_a1",), "decoy_roles": ("cur_d1",)},
+    {"id": "cur_2", "category": "currency", "query": "最新发布窗口安排在什么时候",
+     "expected_roles": ("cur_a2",), "decoy_roles": ("cur_d2",)},
+    {"id": "mh_1", "category": "multi_hop", "query": "星轨项目负责人的直属上级是谁",
+     "support_roles": ("mh_s1", "mh_s2"), "decoy_roles": ("mh_d1",)},
+    {"id": "mh_2", "category": "multi_hop", "query": "客户丙的交付接口人负责哪个区域",
+     "support_roles": ("mh_s3", "mh_s4"), "decoy_roles": ("mh_d2",)},
+    {"id": "prec_1", "category": "precision", "query": "退货地址是苏州哪个门牌号",
+     "expected_roles": ("prec_a1",), "decoy_roles": ("prec_d1",)},
+    {"id": "prec_2", "category": "precision", "query": "紧急联系人的电话分机",
+     "expected_roles": ("prec_a2",), "decoy_roles": ("prec_d2",)},
+    {"id": "dup_1", "category": "duplicates", "query": "值班电话是多少",
+     "expected_roles": ("dup_a1", "dup_a2"), "decoy_roles": ("dup_d1",)},
+    {"id": "dup_2", "category": "duplicates", "query": "项目代号是什么",
+     "expected_roles": ("dup_a3", "dup_a4"), "decoy_roles": ("dup_d2",)},
+    {"id": "dist_1", "category": "distinct", "query": "北京仓库地址在哪里",
+     "expected_roles": ("dist_a1",), "decoy_roles": ("dist_d1",)},
+    {"id": "dist_2", "category": "distinct", "query": "客户甲的回款周期",
+     "expected_roles": ("dist_a2",), "decoy_roles": ("dist_d2",)},
+    {"id": "upd_1", "category": "update", "query": "差旅住宿现行标准是多少",
+     "expected_roles": ("upd_a1",), "decoy_roles": ("upd_d1",)},
+    {"id": "upd_2", "category": "update", "query": "周五值班人员是谁",
+     "expected_roles": ("upd_a2",), "decoy_roles": ("upd_d2",)},
+    {"id": "agg_1", "category": "aggregation", "query": "上半年各季度营收合计多少",
+     "support_roles": ("agg_s1", "agg_s2", "agg_s3"), "decoy_roles": ("agg_d1",)},
+    {"id": "agg_2", "category": "aggregation", "query": "采购部和研发部合计多少人",
+     "support_roles": ("agg_s4", "agg_s5", "agg_s6"), "decoy_roles": ("agg_d2",)},
+    {"id": "src_1", "category": "source_authority", "query": "生产变更审批按什么规定",
+     "expected_roles": ("src_a1",), "decoy_roles": ("src_d1",)},
+    {"id": "src_2", "category": "source_authority", "query": "公司制度规定的年假天数",
+     "expected_roles": ("src_a2",), "decoy_roles": ("src_d2",)},
+)
+
+# 类别 pass 判据：命中 top-k 且无 trap；precision/distinct/source_authority/update/currency/
+# attribution 要求 top1（精度类别），其余 hit@k 即可；support 类别要求支撑全覆盖。
+_TOP1_CATEGORIES = frozenset({
+    "attribution", "fidelity", "precision", "distinct", "update", "currency", "source_authority",
+})
+
+
+def build_category_corpus_specs() -> List[Tuple[str, str, float, float, int, float, str]]:
+    """HS-22 评测矩阵语料：每行 (role_id, content, temp, idle_days, access, importance, stage)。"""
+    extra = [
+        (f"catdistract{i:02d}", f"例行记录 {i:02d}：{_DISTRACTOR_SEEDS[i % len(_DISTRACTOR_SEEDS)]}（编号 {i:02d}）",
+         28.0 + (i * 13 % 15), float((i % 20) + 1), i % 3, 30.0, "active")
+        for i in range(8)
+    ]
+    return list(CATEGORY_CORPUS_ROWS) + extra
+
+
+def evaluate_category_matrix(
+    work_dir: str, *, limit: int = CATEGORY_LIMIT,
+) -> Dict[str, Any]:
+    """执行 HS-22 D7 12 类矩阵（固定冻结时钟 + 固定 id + 只读播种 + 预热）。"""
+    from pathlib import Path
+    from neurova.cognitive_layers.memory_layer.semantic_search import reset_semantic_search
+
+    root = Path(work_dir)
+    root.mkdir(parents=True, exist_ok=True)
+    reset_semantic_search()
+    rows = build_category_corpus_specs()
+    manager, role_to_id, _ = build_seeded_manager(
+        str(root / "category_matrix.db"), "C", rows=rows,
+        now_override=CATEGORY_FROZEN_NOW, fixed_ids=True,
+    )
+    engine = make_engine(manager, clock=lambda: CATEGORY_FROZEN_NOW)
+    # 预热丢弃首跑懒初始化（与主 D7/E1 同协议）
+    for case in CATEGORY_CASES:
+        engine.recall(case["query"], limit=limit)
+
+    per_category: Dict[str, Dict[str, Any]] = {}
+    trap_failures: List[Dict[str, Any]] = []
+    for case in CATEGORY_CASES:
+        category = case["category"]
+        cat = per_category.setdefault(category, {
+            "n": 0, "passed": 0, "trap_fail": 0, "hits": 0,
+            "mrr_sum": 0.0, "top1_hits": 0, "support_hits": 0,
+        })
+        cat["n"] += 1
+        result = engine.recall(case["query"], limit=limit)
+        recalled = [m.memory_id for m in result.recalled_memories[:limit]]
+        role_rank = {
+            role: (recalled.index(role_to_id[role]) + 1 if role_to_id[role] in recalled else 0)
+            for role in (case.get("expected_roles", ()) or ()) + tuple(case.get("support_roles", ()))
+            if role in role_to_id
+        }
+        support_roles = tuple(case.get("support_roles", ()) or ())
+        target_roles = support_roles or tuple(case.get("expected_roles", ()) or ())
+        ranks = [role_rank.get(role, 0) for role in target_roles]
+        support_hits = sum(1 for r in ranks if r)
+        if support_roles:
+            cat["support_hits"] += int(support_hits == len(support_roles))
+        hits = support_hits == len(target_roles) and len(target_roles) > 0
+        rank = min((r for r in ranks if r), default=0)
+        mrr = 1.0 / rank if rank else 0.0
+        cat["hits"] += int(hits)
+        cat["mrr_sum"] += mrr
+        cat["top1_hits"] += int(rank == 1)
+        trap_failed = False
+        for decoy_role in case.get("decoy_roles", ()) or ():
+            decoy_id = role_to_id.get(decoy_role)
+            if decoy_id is None:
+                continue
+            decoy_rank = recalled.index(decoy_id) + 1 if decoy_id in recalled else 0
+            if decoy_rank and (not rank or decoy_rank < rank):
+                trap_failed = True
+                cat["trap_fail"] += 1
+                trap_failures.append({
+                    "category": category, "case_id": case["id"], "query": case["query"],
+                    "decoy_role": decoy_role, "expected_rank": rank, "decoy_rank": decoy_rank,
+                })
+        if category in _TOP1_CATEGORIES:
+            passed = hits and rank == 1 and not trap_failed
+        else:
+            passed = hits and not trap_failed
+        cat["passed"] += int(passed)
+
+    for category, cat in per_category.items():
+        n = cat["n"] or 1
+        cat["trap_fail"] = int(cat.get("trap_fail", 0))
+        cat["hit5"] = round(cat["hits"] / n, 4)
+        cat["mrr"] = round(cat["mrr_sum"] / n, 4)
+        cat["top1_rate"] = round(cat["top1_hits"] / n, 4)
+        cat["support_coverage_rate"] = round(cat["support_hits"] / n, 4)
+        cat["pass_rate"] = round(cat["passed"] / n, 4)
+
+    # trap-first：先 trap_fail 再 hit5/mrr（与主 D7 同纪律）
+    ordered_categories: Dict[str, Dict[str, Any]] = {}
+    for name in CATEGORY_NAMES:
+        cat = per_category.get(name)
+        if cat is None:
+            continue
+        ordered_categories[name] = {
+            "trap_fail": cat["trap_fail"],
+            "n": cat["n"],
+            "passed": cat["passed"],
+            "pass_rate": cat["pass_rate"],
+            "hit5": cat["hit5"],
+            "mrr": cat["mrr"],
+            "top1_rate": cat["top1_rate"],
+            "support_coverage_rate": cat["support_coverage_rate"],
+        }
+    total = sum(c["n"] for c in ordered_categories.values())
+    passed_total = sum(c["passed"] for c in ordered_categories.values())
+    report: Dict[str, Any] = {
+        "evaluation": "category_matrix_frozen",
+        "frozen_now": CATEGORY_FROZEN_NOW.isoformat(),
+        "trap_fail": sum(c["trap_fail"] for c in ordered_categories.values()),
+        "trap_failures": trap_failures,
+        "passed": passed_total,
+        "n": total,
+        "pass_rate": round(passed_total / total, 4) if total else 0.0,
+        "per_category": ordered_categories,
+        "categories": list(CATEGORY_NAMES),
+    }
+    report["table"] = renderCategoryTable(report)
+    manager.close()
+    return report
+
+
+def renderCategoryTable(report: Dict[str, Any]) -> str:
+    """把 HS-22 per-category 结果渲染为可读表格（live-verify / 手动评测共用）。"""
+    lines = [
+        "| 类别 | n | trap_fail | pass_rate | hit5 | mrr |",
+        "|------|---|-----------|-----------|------|-----|",
+    ]
+    for name in report.get("categories", ()):
+        cat = (report.get("per_category") or {}).get(name)
+        if not cat:
+            continue
+        lines.append(
+            f"| {name} | {cat['n']} | {cat['trap_fail']} | {cat['pass_rate']:.3f} "
+            f"| {cat['hit5']:.3f} | {cat['mrr']:.3f} |"
+        )
+    lines.append(
+        f"| **total** | {report.get('n', 0)} | {report.get('trap_fail', 0)} "
+        f"| {float(report.get('pass_rate', 0.0)):.3f} | - | - |"
+    )
+    return "\n".join(lines)
+
+
+# 兼容 snake_case 调用名（文件既有 evaluate_* 风格与本模块新 camelCase 名同义）
+render_category_table = renderCategoryTable
+
+
 def evaluate_state(
     db_path: str,
     state: str,

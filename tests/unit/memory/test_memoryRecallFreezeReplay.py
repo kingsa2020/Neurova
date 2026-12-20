@@ -89,14 +89,14 @@ def test_fixtureReplayBitIdenticalAcrossRuns(tmp_path):
 
 
 def test_decoyTrapMetricsTrackKnownResidual(tmp_path):
-    """诱饵哨兵：明细在位、受控域完整，并钉住 RRF 已清偿的 1 条残余。
+    """诱饵哨兵：HS-22 起 E1 常识关系诱饵已清零（trap_fail == 0），不减诱饵、不降判据。
 
-    无嵌入通道仍无法建立 4 条常识关系（菜单→过敏原、机场叫车→航班、
-    茶歇→咖啡因、准备材料→投标截止）；不删诱饵、不宣称零 trap。
-    本测试保证诱饵明细与基本盘不退，并把残余上界钉在 legacy 的 5 条之下。
+    HS-22 以内容情境帧规则线索（零模型、可重放）清偿原 4 条常识关系诱饵
+    （菜单→过敏原、机场叫车→航班、茶歇→咖啡因、准备材料→投标截止）：
+    明细、聚合与诱饵不得压过目标的基本盘全部保持，且 trap 上界从 <=4 收紧为 0。
     """
     manager, role_to_id, queries = build_seeded_manager(
-        str(tmp_path / "decoy.db"), "C", now_override=None, fixed_ids=True,
+        str(tmp_path / "decoy.db"), "C", now_override=PROBE_CLOCK(), fixed_ids=True,
     )
     from neurova.cognitive_layers.memory_layer.neurova_recall import NeurovaRecallEngine
 
@@ -125,9 +125,9 @@ def test_decoyTrapMetricsTrackKnownResidual(tmp_path):
     base_med = _median_metric()
     assert decoy_med["hit5"] == base_med["hit5"]
     assert decoy_med["mrr"] == base_med["mrr"]
-    assert metrics["trap_fail"] <= 4, metrics["trap_failures"]
-    # 实测检索弱点登记（根因卡 R1）：recent_hot 词面诱饵残余如实固化，
-    # 超过 legacy 基线即为回归信号；不得删诱饵凑绿。
+    # 细化诱饵检测：HS-22 起 trap_fail == 0（原 4 条常识关系诱饵已清偿）
+    assert metrics["trap_fail"] == 0, metrics["trap_failures"]
+    assert metrics["trap_failures"] == []
     hot_traps = sum(1 for f in metrics["trap_failures"] if f["category"] == "recent_hot")
     print(f"\n[E1 哨兵读数] trap_fail={metrics['trap_fail']} recent_hot={hot_traps}")
 
