@@ -7,9 +7,12 @@ P2-2 车道D 增只读问数，2026-11-21）。
 
 - team_list：当前凭据可见团队——**转交 teams 单源** `teams_api.list_teams`
   （与 GET /v1/teams 同一租户过滤口径，本壳不复制租户比较式）；
-- knowledge_search：知识检索——转交知识仓库单源
-  `KnowledgeRepository.search_visible_items`（租户/可见性/部门白名单过滤
-  全在单源内完成）；
+- knowledge_search：统一知识上下文检索——默认只搜知识条目（转交知识仓库单源
+  `KnowledgeRepository.search_visible_items`，租户/可见性/部门白名单过滤全在单源
+  内完成），可选 `layers=terms,facts` 叠加本体术语与底座事实（分别转交
+  `OntologyTermRegistry.findTermsBySurface` 与 `FactSurface.search` 单源）；跨层按
+  layers 顺序轮询合并、不把不同量纲分数硬比；空结果给 hint、截断/不可用层给
+  partial+layer_status；条目层消费既有 `rerankByAdoption` 采纳先验；
 - memory_search：记忆检索——转交运行 agent 注册表里各 agent 的
   NeurovaRecallEngine.recall_flat（与 /v1/enhanced-memory-search 同一取数链），
   逐 agent 过平台唯一属主门 `can_access_agent`（admin 全量 / 属主本人 / 其余拒）；
@@ -35,7 +38,7 @@ from __future__ import annotations
 import asyncio
 import json
 from contextlib import nullcontext
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
@@ -44,7 +47,13 @@ from starlette.responses import JSONResponse
 
 from neurova.core.identity_context import set_request_user_id
 from neurova.core.logger import get_logger
-from neurova.mcp_ontology_server import _currentUserFromContext, _resolveIdentity
+from neurova.mcp_ontology_server import (
+    AgentAccessDeniedError,
+    _agentIdOf,
+    _currentUserFromContext,
+    _resolveIdentity,
+    _tenantOf,
+)
 
 logger = get_logger(__name__)
 
@@ -152,37 +161,213 @@ async def teamList(ctx: Context, limit: int = MAX_RESULTS_PER_TOOL) -> dict:
 
 # ── knowledge_search（只读）──────────────────────────────────────────────────
 
+SEARCH_LAYERS = ("items", "terms", "facts")
+
+
+def _parseLayers(raw: Any) -> Tuple[Tuple[str, ...], Optional[str]]:
+    """解析 layers 入参（逗号分隔字符串或列表）：默认 items，去重保序，未知项拒绝。"""
+    if isinstance(raw, (list, tuple)):
+        parts = [str(item).strip().lower() for item in raw]
+    else:
+        text = "items" if raw is None else str(raw)
+        parts = [part.strip().lower() for part in text.split(",")]
+    parts = [part for part in parts if part]
+    if not parts:
+        parts = ["items"]
+    unknown = [part for part in parts if part not in SEARCH_LAYERS]
+    if unknown:
+        return (), "layers 仅支持 %s，收到未知项：%s" % (
+            "/".join(SEARCH_LAYERS), ", ".join(unknown))
+    ordered: List[str] = []
+    for part in parts:
+        if part not in ordered:
+            ordered.append(part)
+    return tuple(ordered), None
+
+
+def _factStore() -> Any:
+    """本体术语与底座事实共用的存储单源（懒导入，测试可替换取数口）。"""
+    from neurova.knowledge.foundation.knowledge_facts import get_knowledge_fact_store
+
+    return get_knowledge_fact_store()
+
+
 def _knowledgeView(item: Dict[str, Any]) -> Dict[str, Any]:
     """条目 → 有界投影：不带 revisions/chunks 等大件，检索明细只留 chunk_hits。"""
     keys = ("knowledge_id", "title", "content", "category", "tags", "source",
             "confidence", "created_at", "updated_at", "visibility",
-            "owner_user_id", "tenant_id", "lifecycle_status", "chunk_hits")
+            "owner_user_id", "tenant_id", "lifecycle_status", "chunk_hits",
+            "score", "adoption_outcome", "adoption_prior")
     view = {k: item.get(k) for k in keys if k in item}
     view["chunk_count"] = len(item.get("chunks") or [])
     return view
 
 
+def _itemView(item: Dict[str, Any]) -> Dict[str, Any]:
+    view = _knowledgeView(item)
+    view["layer"] = "item"
+    view["id"] = str(item.get("knowledge_id") or "")
+    if view.get("lifecycle_status") is not None:
+        view["state"] = view.get("lifecycle_status")
+    return view
+
+
+def _termView(match: Dict[str, Any], term: Dict[str, Any]) -> Dict[str, Any]:
+    termId = str(match.get("term_id") or term.get("term_id") or "")
+    label = str(term.get("label") or match.get("label") or termId)
+    definition = str(term.get("definition") or "")
+    return {
+        "layer": "term",
+        "id": termId,
+        "term_id": termId,
+        "kind": str(term.get("kind") or match.get("kind") or ""),
+        "title": label,
+        "label": label,
+        "content": definition,
+        "definition": definition,
+        "namespace": str(term.get("namespace") or ""),
+        "aliases": list(term.get("aliases") or []),
+        "parent_term_id": str(term.get("parent_term_id") or ""),
+        "state": "deprecated" if term.get("deprecated") else "active",
+        "source": "ontology_registry",
+        "score": match.get("score"),
+        "matched_field": str(match.get("matched_field") or ""),
+        "matched_lang": str(match.get("matched_lang") or ""),
+    }
+
+
+def _factView(item: Dict[str, Any]) -> Dict[str, Any]:
+    keys = ("knowledge_id", "title", "content", "category", "tags", "source",
+            "confidence", "visibility", "evidence_state", "valid_until",
+            "recorded_at", "lineage_id", "subject_key", "subject_label",
+            "record_kind", "fact_score", "freshness_term", "confidence_term",
+            "derivation", "adoption_outcome")
+    view = {k: item.get(k) for k in keys if k in item}
+    view["layer"] = "fact"
+    view["id"] = str(item.get("knowledge_id") or "")
+    if "fact_score" in view:
+        view["score"] = view.get("fact_score")
+    return view
+
+
+def _searchTermLayer(needle: str, tenant: str, limit: int) -> List[Dict[str, Any]]:
+    from neurova.knowledge.ontology.term_registry import OntologyTermRegistry
+
+    registry = OntologyTermRegistry(_factStore())
+    matches = registry.findTermsBySurface(needle, tenantId=tenant, limit=limit)
+    rows: List[Dict[str, Any]] = []
+    for match in matches:
+        term = registry.term(match.get("term_id"), tenantId=tenant) or {}
+        rows.append(_termView(match, term))
+    return rows
+
+
+def _searchFactLayer(user: Dict[str, Any], needle: str, limit: int,
+                     agent_id: str) -> Tuple[List[Dict[str, Any]], str, Optional[str]]:
+    from neurova.knowledge.foundation.read_surface import FactSurface
+
+    surface = FactSurface(_factStore())
+    if not surface.enabled:
+        return [], "disabled", "NEUROVA_KB_FACT_SURFACE 未开启，facts 层不可用"
+    try:
+        target = _agentIdOf(user, agent_id or None)
+    except AgentAccessDeniedError as exc:
+        return [], "denied", str(exc)
+    tenant = _tenantOf(user)
+    hits = surface.search(needle, limit=limit, agentId=target, tenantId=tenant)
+    return [_factView(hit) for hit in hits], "ok", None
+
+
 @_SERVER.tool(
     name="knowledge_search",
-    description="在当前凭据可见范围内检索知识库（只读；标题/内容/分片相关性"
-                "检索，租户与可见性过滤走知识仓库单源）。",
+    description="在当前凭据可见范围内检索统一知识上下文（只读）。默认 layers=items "
+                "仅搜知识条目（标题/内容/分片相关性，租户与可见性过滤走知识仓库单源）；"
+                "可选 layers=items,terms,facts（逗号分隔）：terms 查本体术语定义（租户内"
+                "term_id/标签/多语言/别名），facts 查底座事实（按 agent_id 走属主门，"
+                "默认取调用身份 agent_id/default；受 NEUROVA_KB_FACT_SURFACE 总闸控制）。"
+                "跨层按 layers 顺序轮询合并（不混比不同分数量纲）；结果每行带 layer/id，"
+                "顶层带 layers/layer_counts/partial，请求的层不可用或拒绝时带 layer_status/"
+                "layer_errors；无结果带 hint。条目层消费既有采纳反馈重排。",
     annotations=_READ_ONLY,
 )
 async def knowledgeSearch(ctx: Context, query: str, limit: int = 10,
-                          category: str = "", agent_id: str = "") -> dict:
+                          category: str = "", agent_id: str = "",
+                          layers: str = "items") -> dict:
+    from neurova.knowledge.feedback_prior import rerankByAdoption
     from neurova.knowledge.repository import get_knowledge_repository
 
     rejection = _queryRejection(query)
     if rejection is not None:
         return rejection
+    layerNames, layerError = _parseLayers(layers)
+    if layerError is not None:
+        return {"rejected": True, "detail": layerError}
     user = _currentUserFromContext(ctx)
     needle = str(query).strip()
-    items = get_knowledge_repository().search_visible_items(
-        user, needle, limit=_clampLimit(limit),
-        category=str(category or "").strip() or None,
-        agent_id=str(agent_id or "").strip() or None)
-    rows = [_clipTexts(_knowledgeView(dict(item))) for item in items]
-    return _boundedPayload({"query": needle, "results": rows, "count": len(rows)})
+    maxResults = _clampLimit(limit)
+    statuses: Dict[str, str] = {name: "ok" for name in layerNames}
+    errors: Dict[str, str] = {}
+    collected: Dict[str, List[Dict[str, Any]]] = {name: [] for name in layerNames}
+
+    if "items" in layerNames:
+        items = get_knowledge_repository().search_visible_items(
+            user, needle, limit=maxResults,
+            category=str(category or "").strip() or None,
+            agent_id=str(agent_id or "").strip() or None)
+        items = rerankByAdoption(items)
+        collected["items"] = [_clipTexts(_itemView(dict(item))) for item in items]
+    if "terms" in layerNames:
+        try:
+            collected["terms"] = [
+                _clipTexts(row)
+                for row in _searchTermLayer(needle, _tenantOf(user), maxResults)
+            ]
+        except Exception as exc:  # noqa: BLE001 - 单层故障不拖垮其余层，如实留痕
+            statuses["terms"] = "error"
+            errors["terms"] = "%s: %s" % (type(exc).__name__, exc)
+    if "facts" in layerNames:
+        try:
+            rows, status, detail = _searchFactLayer(
+                user, needle, maxResults, str(agent_id or "").strip() or "")
+            collected["facts"] = [_clipTexts(row) for row in rows]
+            statuses["facts"] = status
+            if detail:
+                errors["facts"] = detail
+        except Exception as exc:  # noqa: BLE001 - 单层故障不拖垮其余层，如实留痕
+            statuses["facts"] = "error"
+            errors["facts"] = "%s: %s" % (type(exc).__name__, exc)
+
+    merged: List[Dict[str, Any]] = []
+    width = max((len(bucket) for bucket in collected.values()), default=0)
+    for index in range(width):
+        for name in layerNames:
+            bucket = collected[name]
+            if index < len(bucket):
+                merged.append(bucket[index])
+                if len(merged) >= maxResults:
+                    break
+        if len(merged) >= maxResults:
+            break
+
+    totalCollected = sum(len(bucket) for bucket in collected.values())
+    partial = totalCollected > len(merged) or any(
+        status != "ok" for status in statuses.values())
+    payload: Dict[str, Any] = {
+        "query": needle,
+        "layers": list(layerNames),
+        "results": merged,
+        "count": len(merged),
+        "partial": partial,
+        "layer_counts": {name: len(collected[name]) for name in layerNames},
+    }
+    badStatus = {name: status for name, status in statuses.items() if status != "ok"}
+    if badStatus:
+        payload["layer_status"] = badStatus
+    if errors:
+        payload["layer_errors"] = errors
+    if not merged:
+        payload["hint"] = "未命中：可减少关键词或改用更宽泛的词重试。"
+    return _boundedPayload(payload)
 
 
 # ── memory_search（只读）─────────────────────────────────────────────────────

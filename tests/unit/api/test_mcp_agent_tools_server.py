@@ -526,3 +526,187 @@ class TestApiKeyTenantIdentity:
         ident = _resolveIdentityFromHeaders({_API_KEY_HEADER.lower(): "RAW9"})
         assert ident is not None
         assert ident["tenant_id"] == "dept_z", "API-key 身份租户必须取自密钥本体"
+
+
+@pytest.fixture()
+def seededOntology(monkeypatch, tmp_path):
+    """UO-2：真知识底座（临时库）里放术语 + 事实（含他租户对照）。"""
+    from neurova.knowledge.foundation.knowledge_facts import KnowledgeFactStore
+    from neurova.knowledge.ontology.term_registry import OntologyTermRegistry
+
+    store = KnowledgeFactStore(str(tmp_path / "ontology_facts.db"))
+    registry = OntologyTermRegistry(store)
+    registry.register(
+        "churn_rate", "property", label="流失率",
+        definition="统计周期内流失客户占比", aliases=["churn"],
+        tenantId="default",
+    )
+    registry.register(
+        "deployment", "concept", label="部署手册",
+        definition="服务部署步骤说明", aliases=["deploy"],
+        tenantId="default",
+    )
+    registry.register(
+        "churn_rate", "property", label="流失率",
+        definition="其他租户定义", tenantId="other-tenant",
+    )
+    subjectA = store.upsertSubject("agent-a", "Acme 客户")
+    store.upsertFact(
+        "agent-a", subjectA, "churn_rate", "高",
+        "流失率 高：近 90 天无活跃订单", confidence=0.9, tenantId="default",
+    )
+    subjectDeploy = store.upsertSubject("agent-a", "部署指南")
+    store.upsertFact(
+        "agent-a", subjectDeploy, "deployment", "手册",
+        "部署手册：先装依赖再起服务", confidence=0.8, tenantId="default",
+    )
+    subjectOther = store.upsertSubject("agent-a", "别的租户客户", tenantId="other-tenant")
+    store.upsertFact(
+        "agent-a", subjectOther, "churn_rate", "高",
+        "流失率 高：其他租户事实", confidence=0.9, tenantId="other-tenant",
+    )
+    monkeypatch.setenv("NEUROVA_KB_FACT_SURFACE", "1")
+    monkeypatch.setattr(
+        "neurova.knowledge.foundation.knowledge_facts.get_knowledge_fact_store",
+        lambda: store,
+    )
+    yield store
+    store.close()
+
+
+class TestKnowledgeSearchLayers:
+    """UO-2：knowledge_search 统一知识上下文入口（items/terms/facts 三层）。"""
+
+    @pytest.mark.asyncio
+    async def test_defaultLayersAreItemsOnlyAndShapeStable(self, asgi_app):
+        headers = {"X-Service-Token": _SERVICE_TOKEN}
+        async with _session(asgi_app, headers) as (session, _):
+            payload = await _callTool(session, "knowledge_search", {"query": "部署手册"})
+        assert payload["layers"] == ["items"]
+        assert payload["partial"] is False
+        assert payload["results"]
+        assert all(r["layer"] == "item" and r["id"] == r["knowledge_id"]
+                   for r in payload["results"])
+
+    @pytest.mark.asyncio
+    async def test_termsLayerReturnsTenantScopedRegisteredTerms(
+        self, asgi_app, seededOntology
+    ):
+        headers = {"X-Service-Token": _SERVICE_TOKEN}
+        async with _session(asgi_app, headers) as (session, _):
+            payload = await _callTool(session, "knowledge_search",
+                                      {"query": "流失率", "layers": "terms"})
+        assert payload["layers"] == ["terms"]
+        terms = [r for r in payload["results"] if r["layer"] == "term"]
+        assert terms and terms[0]["term_id"] == "churn_rate"
+        assert terms[0]["id"] == "churn_rate"
+        assert terms[0]["title"] == "流失率"
+        assert terms[0]["definition"] == "统计周期内流失客户占比"
+        assert terms[0]["state"] == "active"
+        assert payload["layer_counts"]["terms"] == len(terms)
+
+    @pytest.mark.asyncio
+    async def test_factsLayerReturnsTenantScopedFacts(self, asgi_app, seededOntology):
+        headers = {"X-Service-Token": _SERVICE_TOKEN}
+        async with _session(asgi_app, headers) as (session, _):
+            payload = await _callTool(session, "knowledge_search", {
+                "query": "流失率", "layers": "facts", "agent_id": "agent-a",
+            })
+        facts = [r for r in payload["results"] if r["layer"] == "fact"]
+        assert facts
+        assert any("近 90 天无活跃订单" in (f.get("content") or "") for f in facts)
+        assert all("其他租户" not in (f.get("content") or "") for f in facts)
+        assert facts[0]["id"] == facts[0]["knowledge_id"]
+        assert facts[0]["evidence_state"]
+        assert facts[0]["source"]
+
+    @pytest.mark.asyncio
+    async def test_factsLayerEnforcesAgentOwnerGate(self, asgi_app, seededOntology, monkeypatch):
+        headers = _jwtHeaders(monkeypatch, _USER_U1_IDENTITY)
+        async with _session(asgi_app, headers) as (session, _):
+            allowed = await _callTool(session, "knowledge_search", {
+                "query": "流失率", "layers": "facts", "agent_id": "agent-a",
+            })
+            denied = await _callTool(session, "knowledge_search", {
+                "query": "流失率", "layers": "facts", "agent_id": "agent-b",
+            })
+        assert any(r["layer"] == "fact" for r in allowed["results"])
+        assert denied["results"] == []
+        assert denied["layer_status"]["facts"] == "denied"
+        assert denied["partial"] is True
+        assert denied["layer_errors"]["facts"]
+
+    @pytest.mark.asyncio
+    async def test_factsLayerDisabledIsHonest(self, asgi_app, seededOntology, monkeypatch):
+        monkeypatch.delenv("NEUROVA_KB_FACT_SURFACE", raising=False)
+        headers = {"X-Service-Token": _SERVICE_TOKEN}
+        async with _session(asgi_app, headers) as (session, _):
+            payload = await _callTool(session, "knowledge_search",
+                                      {"query": "流失率", "layers": "facts"})
+        assert payload["results"] == []
+        assert payload["layer_status"]["facts"] == "disabled"
+        assert payload["partial"] is True
+        assert payload.get("hint")
+
+    @pytest.mark.asyncio
+    async def test_multiLayerMergeAndLimitPartial(self, asgi_app, seededOntology):
+        headers = {"X-Service-Token": _SERVICE_TOKEN}
+        async with _session(asgi_app, headers) as (session, _):
+            full = await _callTool(session, "knowledge_search", {
+                "query": "部署手册", "layers": "items,terms,facts",
+                "agent_id": "agent-a",
+            })
+            capped = await _callTool(session, "knowledge_search", {
+                "query": "部署手册", "layers": "items,terms,facts",
+                "agent_id": "agent-a", "limit": 2,
+            })
+        assert full["layers"] == ["items", "terms", "facts"]
+        assert {r["layer"] for r in full["results"]} == {"item", "term", "fact"}
+        assert full["partial"] is False
+        assert capped["count"] == 2
+        assert [r["layer"] for r in capped["results"]] == ["item", "term"]
+        assert capped["partial"] is True
+
+    @pytest.mark.asyncio
+    async def test_emptyResultCarriesHintAndInvalidLayerRejected(self, asgi_app, seededOntology):
+        headers = {"X-Service-Token": _SERVICE_TOKEN}
+        async with _session(asgi_app, headers) as (session, _):
+            empty = await _callTool(session, "knowledge_search", {
+                "query": "绝对不存在的关键词zzz", "layers": "items,terms",
+            })
+            bad = await _callTool(session, "knowledge_search", {
+                "query": "部署手册", "layers": "items,bogus",
+            })
+        assert empty["results"] == []
+        assert empty["partial"] is False
+        assert empty.get("hint")
+        assert bad.get("rejected") is True
+        assert "layers" in bad.get("detail", "")
+
+    @pytest.mark.asyncio
+    async def test_adoptionPriorConsumedWhenReranking(self, asgi_app, seededKnowledge):
+        from neurova.knowledge.repository import get_knowledge_repository
+
+        repo = get_knowledge_repository()
+        repo.create_knowledge(
+            "agent-a", "采纳排序词", "采纳排序词 内容", visibility="public",
+            owner_user_id="u1", tenant_id="default", detect_conflict=False,
+        )
+        repo.create_knowledge(
+            "agent-a", "采纳排序词", "采纳排序词 内容", visibility="public",
+            owner_user_id="u1", tenant_id="default", detect_conflict=False,
+        )
+        baseline = repo.search_visible_items(_SERVICE_IDENTITY, "采纳排序词", limit=10)
+        ids = [i["knowledge_id"] for i in baseline if i.get("title") == "采纳排序词"]
+        assert len(ids) >= 2
+        first, second = ids[0], ids[1]
+        repo.recordEntryAdoption("agent-a", first, "failure")
+        repo.recordEntryAdoption("agent-a", second, "success")
+        headers = {"X-Service-Token": _SERVICE_TOKEN}
+        async with _session(asgi_app, headers) as (session, _):
+            payload = await _callTool(session, "knowledge_search",
+                                      {"query": "采纳排序词", "limit": 10})
+        hits = [r["knowledge_id"] for r in payload["results"]
+                if r["knowledge_id"] in (first, second)]
+        assert hits[:2] == [second, first]
+
