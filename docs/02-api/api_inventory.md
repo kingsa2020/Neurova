@@ -4,7 +4,7 @@
 > **生成命令**：`python scripts/generate_api_inventory.py --write`
 > **快照日期**：2026-12-20
 > **事实源**：前端模块 `NeurUI/src/api/modules/`；后端端点 `neurova/api/endpoints/`与真实 `create_app().openapi()`。
-> **真实 API 读数**：端点模块 103 个；OpenAPI 路径 1203 条；HTTP 操作 1403 个（DELETE 84 / GET 644 / PATCH 2 / POST 572 / PUT 101）。
+> **真实 API 读数**：端点模块 103 个；OpenAPI 路径 1204 条；HTTP 操作 1406 个（DELETE 85 / GET 645 / PATCH 2 / POST 572 / PUT 102）。
 > 本表**由脚本产出，不要手改**；接口报文与字段以 [API_REFERENCE.md](../02-api/API_REFERENCE.md) 为准。
 
 过期判据不是日历而是**双向差集**：代码树增删一个模块，本表与代码树的差集即非空，守卫 `tests/unit/test_api_inventory_freshness_guard.py` 立刻报红并给出差集两侧的名单。
@@ -152,7 +152,7 @@
 | `neurova/api/endpoints/marketplace.py` | `/api/v1/marketplace` |
 | `neurova/api/endpoints/mcp_server_api.py` | `/api/v1/mcp` |
 | `neurova/api/endpoints/media.py` | `/api/v1/media` |
-| `neurova/api/endpoints/memory/crud.py` | `/api/v1/memory` |
+| `neurova/api/endpoints/memory/consolidation_policy.py` | `/api/v1/memory` |
 | `neurova/api/endpoints/memory_assets_api.py` | `/api/v1/memory-assets` |
 | `neurova/api/endpoints/memory_enhancement.py` | `/api/v1/memory-enhancement` |
 | `neurova/api/endpoints/memory_proxy_api.py` | `/api/v1/memory-proxy` |
@@ -245,7 +245,7 @@
 | `/swarm-queue` |
 | `/workspace` |
 
-## 六、OpenAPI 端点清单（1203 条路径）
+## 六、OpenAPI 端点清单（1204 条路径）
 
 | 路径 | HTTP 方法 |
 |------|------------|
@@ -1003,6 +1003,7 @@
 | `/api/v1/memory/classify` | POST |
 | `/api/v1/memory/classify-and-remember` | POST |
 | `/api/v1/memory/compress` | POST |
+| `/api/v1/memory/consolidation-policy` | DELETE, GET, PUT |
 | `/api/v1/memory/crystallized` | GET |
 | `/api/v1/memory/decay` | POST |
 | `/api/v1/memory/eki/batch-update` | POST |

@@ -59,6 +59,10 @@ DEFAULTS: Dict[str, Any] = {
     # permission_mode.resolvePermissionModeFor）；未命中读默认 build。
     # 子代理继承的「只收窄不升级」判据在 permission_mode.inheritPermissionMode。
     "permission_mode_overrides": {},
+    # HS-08 巩固策略按作用域覆写：{scopeKey: {mission?, maxSchemasPerCycle?,
+    # maxCandidates?, tokenBudget?}}；四元作用域 canonical key（见
+    # consolidation_policy.scopePolicyKey），缺省/清空回退 sleep_induction 具名常量。
+    "consolidation_policies": {},
     # 整合全自动 commit gate（2026-10-07 规则修订：用户指令"全自动替代人工审批"）。
     # gate 为确定性多检 fail-closed（召回预检+结构身份门槛，任一检不过仍留人工），
     # 动作=归档可逆+账本迁移+留痕；关=回退人工审批面。规则修订登记：
@@ -137,6 +141,11 @@ def load_governance_settings(path: Optional[Path] = None) -> Dict[str, Any]:
     # 嵌套映射浅拷贝：dict(DEFAULTS) 只复制顶层，覆写表若与 DEFAULTS 共享对象，
     # 调用方的就地修改会腐蚀内置默认——每次 load 给一份独立副本。
     merged["rsi_phase_overrides"] = dict(DEFAULTS.get("rsi_phase_overrides") or {})
+    merged["consolidation_policies"] = {
+        str(key): dict(value)
+        for key, value in (DEFAULTS.get("consolidation_policies") or {}).items()
+        if isinstance(value, dict)
+    }
     try:
         if p.exists():
             data = json.loads(p.read_text(encoding="utf-8"))
@@ -145,6 +154,12 @@ def load_governance_settings(path: Optional[Path] = None) -> Dict[str, Any]:
                     if key in data:
                         merged[key] = data[key]
                 merged["rsi_phase_overrides"] = dict(merged.get("rsi_phase_overrides") or {})
+                rawPolicies = merged.get("consolidation_policies")
+                merged["consolidation_policies"] = {
+                    str(key): dict(value)
+                    for key, value in (rawPolicies or {}).items()
+                    if isinstance(value, dict)
+                } if isinstance(rawPolicies, dict) else {}
     except Exception as e:  # noqa: BLE001 - 读取失败回退默认，不阻断
         logger.warning("治理设置加载失败，使用默认: %s", e)
     return merged

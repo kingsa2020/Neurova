@@ -7910,6 +7910,18 @@
               "title": "Intentions",
               "type": "integer"
             },
+            "policies": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Policies"
+            },
             "schemas": {
               "default": 0,
               "title": "Schemas",
@@ -7937,6 +7949,11 @@
             "timestamp": {
               "title": "Timestamp",
               "type": "number"
+            },
+            "token_deferred": {
+              "default": 0,
+              "title": "Token Deferred",
+              "type": "integer"
             }
           },
           "required": [
@@ -63913,6 +63930,219 @@
             }
           ],
           "summary": "压缩低重要性记忆",
+          "tags": [
+            "Memory API",
+            "记忆管理"
+          ]
+        }
+      },
+      "/api/v1/memory/consolidation-policy": {
+        "delete": {
+          "description": "清空当前身份作用域策略覆写（回退默认上限与无 mission）。",
+          "operationId": "delete_scope_consolidation_policy_consolidation_policy_delete",
+          "parameters": [
+            {
+              "description": "Agent ID",
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Agent ID",
+                "title": "Agent Id"
+              }
+            },
+            {
+              "description": "聊天作用域",
+              "in": "query",
+              "name": "chat_scope",
+              "required": false,
+              "schema": {
+                "default": "direct",
+                "description": "聊天作用域",
+                "title": "Chat Scope",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "清空作用域巩固策略",
+          "tags": [
+            "Memory API",
+            "记忆管理"
+          ]
+        },
+        "get": {
+          "description": "读取当前身份作用域的巩固策略（生效值 + 覆写 + 默认值）。",
+          "operationId": "get_scope_consolidation_policy_consolidation_policy_get",
+          "parameters": [
+            {
+              "description": "Agent ID",
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Agent ID",
+                "title": "Agent Id"
+              }
+            },
+            {
+              "description": "聊天作用域",
+              "in": "query",
+              "name": "chat_scope",
+              "required": false,
+              "schema": {
+                "default": "direct",
+                "description": "聊天作用域",
+                "title": "Chat Scope",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "读取作用域巩固策略",
+          "tags": [
+            "Memory API",
+            "记忆管理"
+          ]
+        },
+        "put": {
+          "description": "写入/替换当前身份作用域策略；空对象清空覆写回退默认；非法配置 400。",
+          "operationId": "put_scope_consolidation_policy_consolidation_policy_put",
+          "parameters": [
+            {
+              "description": "Agent ID",
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Agent ID",
+                "title": "Agent Id"
+              }
+            },
+            {
+              "description": "聊天作用域",
+              "in": "query",
+              "name": "chat_scope",
+              "required": false,
+              "schema": {
+                "default": "direct",
+                "description": "聊天作用域",
+                "title": "Chat Scope",
+                "type": "string"
+              }
+            }
+          ],
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "description": "consolidationPolicy（mission/maxSchemasPerCycle/maxCandidates/tokenBudget）",
+                  "title": "Payload",
+                  "type": "object"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "写入作用域巩固策略",
           "tags": [
             "Memory API",
             "记忆管理"

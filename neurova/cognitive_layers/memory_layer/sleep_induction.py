@@ -200,12 +200,75 @@ def selectInductionCandidates(
         if str(row.get("id") or "") in covered:
             continue  # 已被既有 schema 引用
         buckets[_scopeKey(row)].append(row)
-    # 温度优先取舍（与联想线索冷启动同一取舍观：先保最"热"的）
+    # 温度优先取舍（与联想线索冷启动同一取舍观：先保最"热"的）；
+    # HS-08：按作用域策略 maxCandidates 截断（缺省回退具名常量）。
     for scope, bucket in buckets.items():
         bucket.sort(key=lambda r: float(r.get("temperature") or 0.0), reverse=True)
-        if len(bucket) > INDUCTION_MAX_CANDIDATES:
-            del bucket[INDUCTION_MAX_CANDIDATES:]
+        policy = _effectiveConsolidationPolicy(scope)
+        cap = int(policy.get("maxCandidates") or INDUCTION_MAX_CANDIDATES)
+        if len(bucket) > cap:
+            del bucket[cap:]
     return dict(buckets)
+
+
+def _effectiveConsolidationPolicy(scope) -> Dict[str, Any]:
+    """HS-08：读作用域巩固策略（失败回退现有具名常量，不阻断旧链）。"""
+    try:
+        from neurova.cognitive_layers.memory_layer.consolidation_policy import (
+            effectiveConsolidationPolicy,
+        )
+
+        return effectiveConsolidationPolicy(scope)
+    except Exception as e:  # noqa: BLE001
+        logger.debug("巩固策略读取失败（回退默认）: %s", e)
+        return {
+            "mission": None,
+            "maxSchemasPerCycle": INDUCTION_MAX_SCHEMAS_PER_CYCLE,
+            "maxCandidates": INDUCTION_MAX_CANDIDATES,
+            "tokenBudget": None,
+            "overridden": False,
+        }
+
+
+def _scopePolicyKey(scope) -> str:
+    try:
+        from neurova.cognitive_layers.memory_layer.consolidation_policy import (
+            scopePolicyKey,
+        )
+
+        return scopePolicyKey(scope)
+    except Exception:  # noqa: BLE001
+        from .entity_normalization import normalizeScope
+
+        return json.dumps(list(normalizeScope(scope)), ensure_ascii=False, separators=(",", ":"))
+
+
+def _consolidationPolicyStats(scope) -> Dict[str, Any]:
+    try:
+        from neurova.cognitive_layers.memory_layer.consolidation_policy import (
+            consolidationPolicyStats,
+        )
+
+        return consolidationPolicyStats(scope)
+    except Exception:  # noqa: BLE001
+        policy = _effectiveConsolidationPolicy(scope)
+        return {
+            "maxSchemasPerCycle": int(policy["maxSchemasPerCycle"]),
+            "maxCandidates": int(policy["maxCandidates"]),
+            "tokenBudget": policy.get("tokenBudget"),
+            "missionSet": bool(policy.get("mission")),
+            "source": "override" if policy.get("overridden") else "default",
+        }
+
+
+def _estimatePromptTokens(text: str) -> int:
+    """HS-08：提示词 token 估算走统一估算单源。"""
+    try:
+        from neurova.context.token_estimator import estimate_tokens
+
+        return max(1, int(estimate_tokens(str(text or ""))))
+    except Exception:  # noqa: BLE001 - 估算器缺席时保守按字长近似
+        return max(1, len(str(text or "")) // 4)
 
 
 def clusterRecords(rows: List[Dict[str, Any]]) -> List[List[Dict[str, Any]]]:
@@ -256,18 +319,31 @@ def _parseSchemaResponse(text: str) -> Optional[Dict[str, str]]:
     return {"name": name, "pattern": pattern, "kind": kind, "intention": intention}
 
 
-def induceSchemaForCluster(
-    cluster: List[Dict[str, Any]], llm_fn: Callable[[str], str]
-) -> Optional[Dict[str, str]]:
-    """对一簇事实做一次 LLM 归纳；任何失败返回 None（调用方跳过该簇）。"""
-    if llm_fn is None:
-        return None
+def _buildInductionPrompt(cluster: List[Dict[str, Any]], *, mission: str = "") -> str:
+    """构造单簇归纳提示词（HS-08：mission 只进本作用域提示词，与事实同块）。"""
     listing = "\n".join(
         f"- {row.get('id')}: {str(row.get('content') or '')[:200]}"
         for row in cluster
     )
+    missionText = str(mission or "").strip()
+    missionBlock = (
+        f"本次巩固目标（仅当前作用域）：{missionText}\n" if missionText else ""
+    )
+    return missionBlock + INDUCTION_PROMPT + listing
+
+
+def induceSchemaForCluster(
+    cluster: List[Dict[str, Any]],
+    llm_fn: Callable[[str], str],
+    *,
+    mission: str = "",
+) -> Optional[Dict[str, str]]:
+    """对一簇事实做一次 LLM 归纳；任何失败返回 None（调用方跳过该簇）。"""
+    if llm_fn is None:
+        return None
+    prompt = _buildInductionPrompt(cluster, mission=mission)
     try:
-        response = llm_fn(INDUCTION_PROMPT + listing)
+        response = llm_fn(prompt)
         return _parseSchemaResponse(response)
     except Exception as e:  # noqa: BLE001 - 单簇归纳失败不阻断睡眠链
         logger.warning("睡眠归纳：单簇 LLM 调用失败（跳过该簇）: %s", e)
@@ -279,7 +355,7 @@ def runSleepInduction(
     llm_fn: Optional[Callable[[str], str]],
     graph: Any = None,
     *,
-    max_schemas: int = INDUCTION_MAX_SCHEMAS_PER_CYCLE,
+    max_schemas: Optional[int] = None,
     scope: Optional[Tuple[str, str, str, str]] = None,
 ) -> Dict[str, Any]:
     """执行一次睡眠归纳相位（深睡/休眠触发点调用；门控关闭时直通）。
@@ -300,7 +376,10 @@ def runSleepInduction(
         "source_lost": 0,
         "identity_tagged": 0,
         "intentions": 0,
-        "max_schemas": int(max_schemas),
+        "token_deferred": 0,
+        "token_used": {},
+        "policies": {},
+        "max_schemas": int(max_schemas) if max_schemas is not None else INDUCTION_MAX_SCHEMAS_PER_CYCLE,
         "entities": [],
     }
     if not stats["enabled"] or manager is None:
@@ -325,14 +404,44 @@ def runSleepInduction(
         buckets = {key: rows for key, rows in buckets.items() if key == selectedScope}
     existing_patterns = _existingPatterns(graph)
     written = 0
+    policiesByScope: Dict[Any, Dict[str, Any]] = {}
+    statsPolicies: Dict[str, Dict[str, Any]] = {}
+    for scopeKey in buckets.keys():
+        policiesByScope[scopeKey] = _effectiveConsolidationPolicy(scopeKey)
+        statsPolicies[_scopePolicyKey(scopeKey)] = _consolidationPolicyStats(scopeKey)
+    stats["policies"] = statsPolicies
+    baseGlobalCap = (
+        int(max_schemas) if max_schemas is not None else INDUCTION_MAX_SCHEMAS_PER_CYCLE
+    )
+    globalCap = baseGlobalCap
+    if max_schemas is None and policiesByScope:
+        globalCap = max(
+            baseGlobalCap,
+            max(int(item["maxSchemasPerCycle"]) for item in policiesByScope.values()),
+        )
+        stats["max_schemas"] = max(
+            min(globalCap, int(item["maxSchemasPerCycle"]))
+            for item in policiesByScope.values()
+        )
+    else:
+        stats["max_schemas"] = baseGlobalCap
+    writtenByScope: Dict[Any, int] = defaultdict(int)
+    tokenUsedByScope: Dict[Any, int] = {}
 
     for scope, rows in sorted(buckets.items()):
+        policy = policiesByScope.get(scope) or _effectiveConsolidationPolicy(scope)
+        mission = str(policy.get("mission") or "")
+        tokenBudget = policy.get("tokenBudget")
+        scopeCap = min(
+            globalCap,
+            int(policy.get("maxSchemasPerCycle") or INDUCTION_MAX_SCHEMAS_PER_CYCLE),
+        )
         clusters = [
             c for c in clusterRecords(rows) if len(c) >= INDUCTION_MIN_CLUSTER
         ]
         stats["clusters"] += len(clusters)
         for cluster in clusters:
-            if written >= max_schemas:
+            if written >= globalCap or writtenByScope[scope] >= scopeCap:
                 stats["deferred"] += 1
                 continue
             evidence_ids = [str(row.get("id") or "") for row in cluster]
@@ -340,7 +449,15 @@ def runSleepInduction(
             if _freshnessEnabled() and not _sourcesAlive(manager, scope, evidence_ids):
                 stats["source_lost"] += 1
                 continue
-            parsed = induceSchemaForCluster(cluster, llm_fn)
+            promptTokens = _estimatePromptTokens(
+                _buildInductionPrompt(cluster, mission=mission)
+            )
+            usedTokens = tokenUsedByScope.get(scope, 0)
+            if tokenBudget is not None and usedTokens + promptTokens > int(tokenBudget):
+                stats["token_deferred"] += 1
+                continue
+            tokenUsedByScope[scope] = usedTokens + promptTokens
+            parsed = induceSchemaForCluster(cluster, llm_fn, mission=mission)
             if parsed is None:
                 stats["failed"] += 1
                 continue
@@ -378,6 +495,7 @@ def runSleepInduction(
             existing_patterns.setdefault(scope, set()).add(normalized)
             stats["entities"].append(stored)
             written += 1
+            writtenByScope[scope] += 1
             stats["schemas"] = written
             # T5：identity 簇的证据行打标（晋升门的身份硬信号来源）
             if stored.metadata.get("kind") == "identity":
@@ -390,6 +508,10 @@ def runSleepInduction(
                     stats["intentions"] += 1
 
     stats["candidates"] = sum(len(rows) for rows in buckets.values())
+    stats["token_used"] = {
+        _scopePolicyKey(scopeKey): int(used)
+        for scopeKey, used in tokenUsedByScope.items()
+    }
     logger.info(
         "睡眠归纳完成: 候选 %s / 簇 %s / 新 schema %s（上限 %s，顺延 %s，"
         "去重跳过 %s，失败 %s）",

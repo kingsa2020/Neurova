@@ -1373,6 +1373,9 @@ class SleepConsolidation(StateValuesStore):
                 "failed": induction.get("failed", 0) + sweep.get("failed", 0),
                 "identity_tagged": induction.get("identity_tagged", 0),
                 "intentions": induction.get("intentions", 0),
+                "policies": induction.get("policies", {}),
+                "token_deferred": induction.get("token_deferred", 0),
+                "token_used": induction.get("token_used", {}),
             })
             if stats["clusters"] or stats["collisions"]:
                 logger.info(
@@ -1401,6 +1404,8 @@ class SleepConsolidation(StateValuesStore):
             "failed": stats.get("failed", 0),
             "identity_tagged": stats.get("identity_tagged", 0),
             "intentions": stats.get("intentions", 0),
+            "policies": stats.get("policies") or {},
+            "token_deferred": stats.get("token_deferred", 0),
         })
         if len(self._induction_logs) > self._MAX_INDUCTION_LOGS:
             self._induction_logs = self._induction_logs[: self._MAX_INDUCTION_LOGS]

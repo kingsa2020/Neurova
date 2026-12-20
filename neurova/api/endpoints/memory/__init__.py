@@ -25,6 +25,7 @@ from . import lineage  # noqa: F401  # T1 记忆世代链（字面路由 /{id}/l
 from . import versions  # noqa: F401  # K3 版本列表/回滚（/{id}/versions、/{id}/rollback，先于 crud）
 from . import observation  # noqa: F401  # HS-05 观察态契约视图（/{id}/observation，先于 crud）
 from . import recall_trace  # noqa: F401  # HS-03 检索 trace 读面（/recall-traces*，字面路由先于 crud）
+from . import consolidation_policy  # noqa: F401  # HS-08 巩固策略配置面（/consolidation-policy，字面路由先于 crud）
 from . import crud  # noqa: F401
 
 # 对外只供给 `router` 一个符号（4 个集成测试写 `from neurova.api.endpoints.memory import router`）；

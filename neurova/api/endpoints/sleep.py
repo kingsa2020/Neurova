@@ -191,6 +191,8 @@ class InductionLogItem(BaseModel):
     failed: int = 0
     identity_tagged: int = 0
     intentions: int = 0
+    policies: Optional[dict] = None
+    token_deferred: int = 0
     scope: Optional[List[str]] = None
 
 

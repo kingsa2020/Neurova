@@ -457,7 +457,7 @@
 > 守卫 `tests/unit/api/test_authSurfaceFreshness.py` 逐字比对，漂移即红。
 > 口径：只认**路由依赖图**里的身份/角色门；在 handler 体内自验 token 的那一类**未覆盖**，要确认它只能真打请求。404/405 不算门。
 
-**汇总**：路由 1100 条（含方法展开）——需认证 **1077**、公开 **23**。
+**汇总**：路由 1103 条（含方法展开）——需认证 **1080**、公开 **23**。
 
 | 模块前缀 | 路由 | 需认证 | 公开 |
 |----------|------|--------|------|
@@ -508,7 +508,7 @@
 | `logs-api` | 6 | 6 | 0 |
 | `marketplace` | 12 | 12 | 0 |
 | `media` | 15 | 15 | 0 |
-| `memory` | 75 | 75 | 0 |
+| `memory` | 78 | 78 | 0 |
 | `memory-assets` | 10 | 10 | 0 |
 | `memory-enhancement` | 6 | 6 | 0 |
 | `memory-proxy` | 2 | 0 | 2 |
@@ -596,7 +596,7 @@
 ### 项目统计
 
 <!-- API-FACTS:BEGIN -->
-> **API 读数（生成物）**：端点模块 103 个；OpenAPI 路径 1203 条；HTTP 操作 1403 个（DELETE 84 / GET 644 / PATCH 2 / POST 572 / PUT 101）。
+> **API 读数（生成物）**：端点模块 103 个；OpenAPI 路径 1204 条；HTTP 操作 1406 个（DELETE 85 / GET 645 / PATCH 2 / POST 572 / PUT 102）。
 > 事实源：`neurova.api.app.create_app().openapi()`；生成命令：`python scripts/generate_api_inventory.py --write`。
 <!-- API-FACTS:END -->
 
