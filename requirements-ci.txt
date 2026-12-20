@@ -136,7 +136,7 @@ Pillow>=13.0.0
 # 刻意不拉 transformers/sentence-transformers/torch：CI 只要"向量可用"，不要本地模型。
 numpy>=1.24.0
 jieba>=0.42.1
-onnxruntime>=1.16.0
+onnxruntime>=1.24.3
 tokenizers>=0.13.0
 
 # EKI 反演数学面（bayesian_eki/gp_surrogate.py 的 scipy.optimize 超参优化、

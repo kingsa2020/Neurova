@@ -68,7 +68,7 @@ sqlglot>=25.0  # query_database 的 SQL AST 复核与表名审计（纯 Python �
 hnswlib>=0.8.0
 
 # MOSS TTS/Audio (local inference)
-onnxruntime>=1.16.0
+onnxruntime>=1.24.3
 soundfile>=0.12.0
 huggingface_hub>=0.20.0
 sentencepiece>=0.2.3
