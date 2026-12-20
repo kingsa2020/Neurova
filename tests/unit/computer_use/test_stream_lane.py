@@ -533,3 +533,22 @@ class TestOverlayContract:
         payload = getattr(event, "payload", event)
         assert payload["overlay"]["summary"] == out["overlay"]["summary"]
         assert "base64" not in json.dumps(payload, ensure_ascii=False)
+        assert payload["summary"] == out["overlay"]["summary"]
+
+    def test_describeActionCoversFastProbeAndPointAt(self):
+        from neurova.tool_layers.computer_tools import describe_computer_action
+
+        point = describe_computer_action(
+            "computer_point_at", {"target_description": "确定按钮"}
+        )
+        assert "定位屏幕目标" in point and "确定按钮" in point
+        probe = describe_computer_action("computer_probe", {"app": "notepad"})
+        assert "只读探针" in probe and "notepad" in probe
+        fast = describe_computer_action(
+            "computer_fast",
+            {
+                "anchor": {"action": "type", "text": "hello"},
+                "followups": [{"action": "key", "key": "enter"}],
+            },
+        )
+        assert "快速执行" in fast and "键入文本" in fast and "按下按键" in fast

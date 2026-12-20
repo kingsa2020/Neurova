@@ -241,27 +241,61 @@ refused 结果由 `REFUSAL_RETRY_ADVICE`（`action_result.py`，单一事实源�
   （`capability_state` 截图+输入 available，或调用方显式 permissionGranted=True）且
   `NEUROVA_CU_STREAM` 未关时返回 `available=true/mode=realtime_stream/reason=realtime_protocol_ready`；
   否则返回 `available=false/fallback=fast_slow`（无实时能力不启动任何采集、不伪装流式）。
+  **生产接线现状（收口口径）**：`resolveStreamLane` 的生产消费者只有
+  `computer_status.realtime_lane` 只读读数；仓内当前无 provider 声明 `realtime` 协议，
+  实际运行固定走 `fast_slow` 回退，不得对外表述为“已启用常驻流式”。
 - 流式帧源 `StreamFrameLane`：只接受 `SessionScope`（跨租户隔离）；`emitIfChanged()`
   按需抓帧（`frame_cache.captureFrame` 内存 LRU，不落盘/无后台线程/无常驻录屏），
   `max_fps` 硬上限 1.0；首帧为基线、后续复用 `frame_cache.frameDiff`（`framesDiffer`）
   只下行变化帧；裁剪/降采样 `prepareStreamFrame`；交付前经 `TurnVisionBudget.requestTurnVision
   (b64, "stream")` 同源封顶并取走计数；返回仅元数据（无 base64），像素只经
   `onFrame(payload, info)` 回调给实时提供方；`stop()`/取消令牌（Stop/Esc）/`desktop_pause`
-  即停不再抓帧。
+  即停不再抓帧。**生产接线现状**：当前无生产入口调用该类（仅单测/fake 流验证），
+  属能力骨架；待真实时 provider/transport 接入时再由该入口驱动。
 - 语音 `voice_lane`：`processVoiceTurn` 复用既有 `UnifiedVoicePipeline.process_asr`
   （与 `/audio/transcribe` 同源），`isCompleteUtterance` 半句闸（未 final/结尾连接词或
   逗号/未闭合引号括号不执行）；完整文本与文字同入口 `handleVoiceText`：回合进行中
   自动 `submitSteer` 中途插话、否则先走 B1 白名单本地命令（零模型），未命中原 chat
   入口；原始音频不进返回体/不落盘；TTS 仅可选复用 `process_tts`；`NEUROVA_CU_VOICE=off`
-  禁用回退。
+  禁用回退。**生产接线现状**：现有语音仍由前端 ASR（`/audio/asr/stream` 或
+  `/audio/transcribe`）回填输入框后走 `/chat`，转写文本进入聊天边界后受 B1 本地命令
+  拦截；`voice_lane` 尚未被上述端点调用，属未来语音 turn 入口的装配模块。
 - 覆盖层 `overlay`：`point/box/circle/arrow` 四形状标记校验 + `overlaySummary`
-  文本/坐标退化说明（无前端渲染也可读）；`computer_point_at` 命中后自动附
-  `overlay`（marks+summary），`_emit_computer_event` 将其转发到既有
-  `computer_action` 事件 `payload.overlay`（不新增事件类型/无像素/无前端硬依赖）。
+  文本/坐标退化说明；`computer_point_at` 命中后自动附 `overlay`（marks+summary），
+  `_emit_computer_event` 将其转发到既有 `computer_action` 事件 `payload.overlay`，
+  并把 `overlay.summary` 同步为事件 `summary`（前端无渲染也有文本/坐标退化）；
+  前端 `useComputerPanel.parseOverlayPayload` 消费 `payload.overlay` 并在
+  `ComputerUsePanel.vue` 按截图自然尺寸用 SVG 渲染四形状（无像素/无新事件类型）；
+  `computer_fast`/`computer_probe`/`computer_point_at` 摘要由后端
+  `describe_computer_action` 单源产出（不再显示原始工具名）。
 - `computer_status` 增只读 `realtime_lane` 块（同一能力门判定；无能力显示
   `available=false/fallback=fast_slow`）。
 - 回滚：`NEUROVA_CU_STREAM=off` / `NEUROVA_CU_VOICE=off` 自动回 fast/slow；无实时能力永不启用。
-- 测试：`tests/unit/computer_use/test_stream_lane.py`。
+- 测试：`tests/unit/computer_use/test_stream_lane.py`、
+  `NeurUI/src/composables/__tests__/useComputerPanel.test.ts`、
+  `NeurUI/src/components/chat/__tests__/ComputerUsePanel.overlay.test.ts`。
+
+## 收口记录（2026-12-20）
+
+- 前端覆盖层：`NeurUI/src/composables/useComputerPanel.ts` 新增 `parseOverlayPayload`
+  与 `latestOverlay`（非法标记丢弃、摘要保留），`NeurUI/src/components/chat/ComputerUsePanel.vue`
+  按截图自然尺寸 SVG 渲染 `point/box/circle/arrow` 并显示 `overlay.summary` 文本退化。
+- 后端摘要：`computer_tools._emit_computer_event` 在存在 `overlay.summary` 时将其同步为
+  事件 `summary`；`describe_computer_action` 新增 `computer_fast`（按 anchor/followups
+  复用各动作文案）、`computer_probe`、`computer_point_at`、`computer_wait`、`computer_key`、
+  `computer_paste`、`computer_drag`、`computer_launch_app` 摘要，不再回退原始工具名。
+- 真 HTTP 活体（隔离数据根 + 临时端口 9677 + bootstrap admin）：`POST /api/v1/auth/login`
+  200；`GET /api/v1/computer/status` 200，`code=0`、`desktop_available=true`、
+  `computer_use_mode={mode:"slow", requested:"auto", reason:"model_unresolved", circuit_breaker.state:"closed"}`、
+  能力轴 7 项（aria/camofox/input/screenshot/som/uia/vision）。
+- 回归：`tests/unit/computer_use` 全量 1569 passed / 3 pre-existing failed / 2 skipped
+  （新增失败 0；存量失败：`test_browser_context_isolation.py::TestArtifactOwnership::test_downloadStemCarriesOwnerAndUniqueSuffix`
+  的 FakeRequest 缺 `max_redirects`、`test_operation_cache.py::TestExecutorIntegration` 两例
+  `computer_shell` 执行返回 success=false，均与本次收口无关）；前端全量 vitest 3081 passed /
+  1 skipped / 16 todo，`npm run lint:check`、`vue-tsc --noEmit`、`npm run build` 通过。
+- 仍为后续输入（非本轮新增）：同模型付费模型采样 A/B；存量 3 例无关测试失败的处理；
+  B5 `StreamFrameLane`/`voice_lane` 的真实时 provider 与语音 turn 生产入口接线（当前按
+  能力骨架+状态可读口径收口，生产固定走 `fast_slow` 回退/既有 ASR→chat 入口）。
 
 ## 已证明矩阵（delivered = 测试断言过状态变化）
 
@@ -292,4 +326,4 @@ refused 结果由 `REFUSAL_RETRY_ADVICE`（`action_result.py`，单一事实源�
 | desktop: 本地零模型命令（B1） | 输入边界 `scroll down` → FastPlan 共享链（零模型） | global_input | 单测：中英白名单/负例/注入/输出过 `validateFastPlan`、schema 无 `command`、聊天边界命中不调模型与未命中原路径、REST 鉴权/租约 409/暂停 409/租户隔离/授权 digest/审计；真机 live-verify：真 `ChatPreflightMixin._check_local_computer_command` 「scroll down」→ `model_facts.resolveActiveModel` 调用 0 次、`command_dispatched=true`、anchor `action_result`（route=global_input/effect=suspected_noop/retry=reobserve）、`EventType.COMPUTER_ACTION` 面板事件 computer_scroll + computer_fast、审计表 `tool_name=computer_fast session_id=b1-live-session`；普通任务 miss 不拦截（reply None/audit 不变） | tests/unit/computer_use/test_fast_commands.py / tests/unit/api/test_computer_command_api.py；2026-12-19 live-verify（Notepad 长文档，session=b1-live-session） |
 | desktop: 轮级轻量护栏（B2） | computer_fast result.state + TurnComputerState + fast_decider | global_input | 单测：SessionScope 必填/轮首换新/跨会话隔离/子任务共享/阈值文案/ledger-retry-stall 同源/快判定器超时与无模型 fail-soft/预算封顶/不覆盖 action_result；真会话 live-verify：预绑定 scope(default,b2-live-session)，连续 2 次 wait 快批 `remaining_fast_calls` 8→7→6、`remaining_steps` 32→31→30，`computer_status.computer_state` active=true/fast_calls=2；两次失败（不同参）`repeated_failure` 1→2 且 `next_hint` 带「同一动作已重复失败…不要重放」+ 判定器建议；同参第 3 次被既有 retry 门 `TOOL_RETRY_SUPPRESSED` 拦下；新轮 `reset_turn_tool_messages` 后 active=false/fast_calls=0；快判定器可用态 source=model、不可用 source=fallback（RuntimeError 回落规则） | tests/unit/computer_use/test_turn_computer_state.py；2026-12-20 live-verify（真 ToolExecutor + 真 wait/click_element 拒绝链，session=b2-live-session） |
 | desktop: 只读探针（B3） | computer_probe（只读聚合能力/窗口/前台/匹配） | not_applicable | 单测：假 manager/窗口/能力四态、无副作用（无 target_text 不截图）、include 封闭枚举、具名 blockers（无 infeasible）、env off 拒绝+工具面隐藏、参数白名单/只读声明/三面一致/EvalCase；真机 Notepad live-verify：`success=true`、7 轴（screenshot/input/uia/aria/vision/som available、camofox not-configured）、blockers 仅 `camofox_not_configured`、窗口子集 1 条 `b3_live.txt - Notepad`、foreground matched；`model_facts.resolveActiveModel` 调用 0、lease=None、unverified=0、审计新增仅 `computer_probe`；`computer_status` 同租户/session/paused/lease/unverified 读数一致 | tests/unit/computer_use/test_computer_probe.py；2026-12-20 live-verify（真 Notepad + 真 capability_state/list_windows） |
-| desktop: 能力驱动流式/语音/覆盖层（B5） | StreamFrameLane + voice_lane + overlay + realtime_lane | not_applicable | 单测：无实时能力（含仅 audio/video 理解位）自动回退 fast_slow 且零采集、stream/voice=off 与权限拒绝回退、变化门控 ≤1fps/裁剪降采样/TurnVisionBudget(stream) 封顶/Stop-Esc-取消-暂停止流/元数据无 base64 不落盘、语音半句不执行、本地命令同入口/未命中回 chat/中途自动 steer/TTS 可选/原始音频不进结果、overlay 四形状与 point_at 载荷无像素；live-verify：fake 实时流 `changed→throttled→unchanged→budget_exhausted`（budget_limit=1、callback frames=1、stop=esc）、语音 'scroll down'→真本地命令授权执行（route=global_input/effect=unverifiable/mode_reason=local_command/raw_audio_in_result=false）、半句 '打开然后' 不执行、overlay 四形状 summary 输出、`computer_status.realtime_lane` 无能力回退 fast_slow | tests/unit/computer_use/test_stream_lane.py；2026-12-20 live-verify（fake 流 + 真 Notepad/ToolExecutor） |
+| desktop: 能力驱动流式/语音/覆盖层（B5） | StreamFrameLane + voice_lane + overlay + realtime_lane | not_applicable | 单测：无实时能力（含仅 audio/video 理解位）自动回退 fast_slow 且零采集、stream/voice=off 与权限拒绝回退、变化门控 ≤1fps/裁剪降采样/TurnVisionBudget(stream) 封顶/Stop-Esc-取消-暂停止流/元数据无 base64 不落盘、语音半句不执行、本地命令同入口/未命中回 chat/中途自动 steer/TTS 可选/原始音频不进结果、overlay 四形状与 point_at 载荷无像素；收口：前端 `useComputerPanel.parseOverlayPayload` + `ComputerUsePanel` SVG 渲染四形状与 summary 退化（组件测试 2 passed），后端 `_emit_computer_event` 以 `overlay.summary` 作事件 summary 且 `describe_computer_action` 覆盖 `computer_fast`/`computer_probe`/`computer_point_at`；live-verify：fake 实时流 `changed→throttled→unchanged→budget_exhausted`（budget_limit=1、callback frames=1、stop=esc）、语音 'scroll down'→真本地命令授权执行（route=global_input/effect=unverifiable/mode_reason=local_command/raw_audio_in_result=false）、半句 '打开然后' 不执行、overlay 四形状 summary 输出、`computer_status.realtime_lane` 无能力回退 fast_slow；**生产接线现状**：StreamFrameLane/voice_lane 为能力骨架（生产无调用方），当前无 realtime provider，生产走 fast_slow 回退 | tests/unit/computer_use/test_stream_lane.py、NeurUI/src/composables/__tests__/useComputerPanel.test.ts、NeurUI/src/components/chat/__tests__/ComputerUsePanel.overlay.test.ts；2026-12-20 live-verify（fake 流 + 真 Notepad/ToolExecutor） |

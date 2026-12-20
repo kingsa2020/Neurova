@@ -58,6 +58,23 @@ const manualCommand = ref('')
 const manualLoading = ref(false)
 const lastClickCoords = ref<{ x: number; y: number } | null>(null)
 const shotImgEl = ref<HTMLImageElement | null>(null)
+/** B5：截图自然尺寸（overlay 标记与截图同像素空间；图片加载后才渲染 SVG） */
+const shotNatural = ref<{ w: number; h: number }>({ w: 0, h: 0 })
+
+function onShotLoad(e: Event): void {
+  const img = e.target as HTMLImageElement
+  shotNatural.value = { w: img.naturalWidth || 0, h: img.naturalHeight || 0 }
+}
+
+const overlayMarks = computed(() => state.latestOverlay?.marks ?? [])
+const overlayViewBox = computed(() =>
+  shotNatural.value.w > 0 && shotNatural.value.h > 0
+    ? `0 0 ${shotNatural.value.w} ${shotNatural.value.h}`
+    : '',
+)
+const overlayPointRadius = computed(() =>
+  Math.max(8, Math.min(shotNatural.value.w || 0, shotNatural.value.h || 0) * 0.012),
+)
 
 /** R2-5 agent 点击标记：截图像素坐标 → 图片容器百分比（跟随 object-fit 缩放） */
 const markerStyle = computed(() => {
@@ -220,14 +237,73 @@ async function doRunCommand() {
             :alt="t('computerPanel.title')"
             class="cu-shot"
             :title="t('computerPanel.clickHint')"
+            @load="onShotLoad"
             @click="onScreenshotClick"
           />
           <!-- R2-5 agent 点击位置标记（脉冲两次后淡出） -->
           <span v-if="markerStyle" class="cu-marker" :style="markerStyle" />
+          <!-- B5 覆盖层四形状（point/box/circle/arrow；坐标与截图同像素空间） -->
+          <svg
+            v-if="overlayViewBox && overlayMarks.length"
+            class="cu-overlay-svg"
+            :viewBox="overlayViewBox"
+            preserveAspectRatio="none"
+          >
+            <defs>
+              <marker
+                id="cu-overlay-arrow-head"
+                viewBox="0 0 10 10"
+                refX="9"
+                refY="5"
+                markerWidth="6"
+                markerHeight="6"
+                orient="auto-start-reverse"
+              >
+                <path d="M 0 0 L 10 5 L 0 10 z" class="cu-overlay-arrow-head" />
+              </marker>
+            </defs>
+            <template v-for="(m, idx) in overlayMarks" :key="idx">
+              <circle
+                v-if="m.shape === 'point'"
+                :cx="m.x ?? 0"
+                :cy="m.y ?? 0"
+                :r="overlayPointRadius"
+                class="cu-overlay-shape cu-overlay-point"
+              />
+              <rect
+                v-else-if="m.shape === 'box'"
+                :x="m.x ?? 0"
+                :y="m.y ?? 0"
+                :width="m.width ?? 0"
+                :height="m.height ?? 0"
+                class="cu-overlay-shape"
+              />
+              <circle
+                v-else-if="m.shape === 'circle'"
+                :cx="m.x ?? 0"
+                :cy="m.y ?? 0"
+                :r="m.radius ?? 0"
+                class="cu-overlay-shape"
+              />
+              <line
+                v-else-if="m.shape === 'arrow'"
+                :x1="m.from_x ?? 0"
+                :y1="m.from_y ?? 0"
+                :x2="m.to_x ?? 0"
+                :y2="m.to_y ?? 0"
+                class="cu-overlay-shape"
+                marker-end="url(#cu-overlay-arrow-head)"
+              />
+            </template>
+          </svg>
         </div>
         <div v-else class="cu-shot-empty">
           <span><UiIcon name="monitor" :size="13" /></span>
           <p>{{ t('computerPanel.empty') }}</p>
+        </div>
+        <!-- B5：无前端 overlay 渲染场景也有文本/坐标退化说明 -->
+        <div v-if="state.latestOverlay?.summary" class="cu-overlay-note">
+          {{ state.latestOverlay.summary }}
         </div>
         <div v-if="lastClickCoords" class="cu-coords">
           {{ t('computer.click') }}: ({{ lastClickCoords.x }}, {{ lastClickCoords.y }})
@@ -434,6 +510,43 @@ async function doRunCommand() {
   display: inline-flex;
   max-width: 100%;
   max-height: 100%;
+}
+/* B5 覆盖层：坐标与截图同像素空间，随截图缩放 */
+.cu-overlay-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.cu-overlay-shape {
+  fill: none;
+  stroke: var(--nr-warning);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+.cu-overlay-point {
+  fill: var(--nr-warning);
+}
+.cu-overlay-arrow-head {
+  fill: var(--nr-warning);
+}
+.cu-overlay-note {
+  position: absolute;
+  left: 8px;
+  top: 6px;
+  max-width: calc(100% - 16px);
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--nr-warning);
+  background: var(--nr-bg-overlay);
+  color: var(--nr-text-primary);
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
 }
 /* R2-5：agent 点击位置标记（脉冲动画） */
 .cu-marker {

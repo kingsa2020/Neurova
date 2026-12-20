@@ -33,6 +33,28 @@ export interface ComputerSnapshotMeta {
   subtreeTruncatedCount: number
 }
 
+export type ComputerOverlayShape = 'point' | 'box' | 'circle' | 'arrow'
+
+/** B5 覆盖层标记（后端 payload.overlay.marks 的形状；坐标与截图同像素空间） */
+export interface ComputerOverlayMark {
+  shape: ComputerOverlayShape
+  x?: number
+  y?: number
+  width?: number
+  height?: number
+  radius?: number
+  from_x?: number
+  from_y?: number
+  to_x?: number
+  to_y?: number
+  label?: string
+}
+
+export interface ComputerOverlayState {
+  marks: ComputerOverlayMark[]
+  summary: string
+}
+
 export interface ComputerActionEntry {
   id: string
   /** 工具名，如 computer_click / browser_navigate */
@@ -71,6 +93,8 @@ export interface ComputerActionEntry {
   terminal?: { command: string; stdout: string; stderr: string; host?: string; exit?: number }
   /** AD 批：dom_snapshot 快照质量（深度剪枝/骨架折叠/下钻来源），按需出现 */
   snapshotMeta?: ComputerSnapshotMeta
+  /** B5：带坐标的覆盖层标记与文本/坐标退化摘要（无像素） */
+  overlay?: ComputerOverlayState
 }
 
 export interface ComputerPanelState {
@@ -93,6 +117,8 @@ export interface ComputerPanelState {
   terminalTranscript: string
   /** 增强③：最近一次窗口清单（computer_list_windows），面板渲染表格 */
   latestWindows?: ComputerWindowRow[]
+  /** B5：最近一次带坐标覆盖层（point/box/circle/arrow）与文本退化摘要 */
+  latestOverlay?: ComputerOverlayState
 }
 
 const COMPUTER_TOOL_PREFIXES = ['computer_', 'browser_']
@@ -459,6 +485,54 @@ export function actionBadgeText(
   return entry.evidence && entry.evidence.length > 0 ? `${text} ✓` : text
 }
 
+function finiteNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+}
+
+/** B5：解析后端 payload.overlay（四形状 + 摘要）；非法标记丢弃，摘要保留作退化文本。 */
+export function parseOverlayPayload(raw: unknown): ComputerOverlayState | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const payload = raw as Record<string, unknown>
+  const rawMarks = Array.isArray(payload.marks) ? payload.marks.slice(0, 32) : []
+  const marks: ComputerOverlayMark[] = []
+  for (const item of rawMarks) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+    const m = item as Record<string, unknown>
+    const shape = String(m.shape || '')
+    const label = typeof m.label === 'string' && m.label ? m.label.slice(0, 120) : undefined
+    if (shape === 'point') {
+      const x = finiteNumber(m.x)
+      const y = finiteNumber(m.y)
+      if (x === undefined || y === undefined) continue
+      marks.push({ shape, x, y, ...(label ? { label } : {}) })
+    } else if (shape === 'box') {
+      const x = finiteNumber(m.x)
+      const y = finiteNumber(m.y)
+      const width = finiteNumber(m.width)
+      const height = finiteNumber(m.height)
+      if (x === undefined || y === undefined || width === undefined || height === undefined) continue
+      if (width <= 0 || height <= 0) continue
+      marks.push({ shape, x, y, width, height, ...(label ? { label } : {}) })
+    } else if (shape === 'circle') {
+      const x = finiteNumber(m.x)
+      const y = finiteNumber(m.y)
+      const radius = finiteNumber(m.radius)
+      if (x === undefined || y === undefined || radius === undefined || radius <= 0) continue
+      marks.push({ shape, x, y, radius, ...(label ? { label } : {}) })
+    } else if (shape === 'arrow') {
+      const from_x = finiteNumber(m.from_x)
+      const from_y = finiteNumber(m.from_y)
+      const to_x = finiteNumber(m.to_x)
+      const to_y = finiteNumber(m.to_y)
+      if (from_x === undefined || from_y === undefined || to_x === undefined || to_y === undefined) continue
+      marks.push({ shape, from_x, from_y, to_x, to_y, ...(label ? { label } : {}) })
+    }
+  }
+  const summary = typeof payload.summary === 'string' ? payload.summary.slice(0, 300) : ''
+  if (!marks.length && !summary) return undefined
+  return { marks, summary }
+}
+
 /** F5（加固批）：面板截图内存预算——最近 N 条保留 data URL，更早的释放引用 */
 const SCREENSHOT_BUDGET = 3
 
@@ -491,6 +565,7 @@ export function createComputerPanel(maxActions = 50): ComputerPanelApi {
     >
     const actionResult = extractActionResult(payload)
     const snapshotMeta = extractSnapshotMeta(payload)
+    const overlay = parseOverlayPayload(payload.overlay)
     // 增强③：窗口清单（computer_list_windows 载荷）吸收进条目与面板状态
     const windows = Array.isArray(payload.windows)
       ? (payload.windows as ComputerWindowRow[]).filter((w) => w && typeof w === 'object')
@@ -507,6 +582,7 @@ export function createComputerPanel(maxActions = 50): ComputerPanelApi {
         const dataUrl = `data:image/png;base64,${b64}`
         if (last) last.screenshot = dataUrl
         state.latestScreenshot = dataUrl
+        state.latestOverlay = undefined
       }
       state.busy = false
       return
@@ -528,6 +604,7 @@ export function createComputerPanel(maxActions = 50): ComputerPanelApi {
         : undefined,
       ...(windows && windows.length ? { windows } : {}),
       ...(snapshotMeta ? { snapshotMeta } : {}),
+      ...(overlay ? { overlay } : {}),
       ...(actionResult ?? {}),
       // A1/A2（加固批）：SSH 相位化载荷顶层新键（不在 action_result 内）——
       // side_effect_possible 声明了就带值（false 也是"确认无副作用"的事实），
@@ -551,7 +628,11 @@ export function createComputerPanel(maxActions = 50): ComputerPanelApi {
         if (state.actions[i].screenshot) state.actions[i].screenshot = undefined
       }
     }
-    if (entry.screenshot) state.latestScreenshot = entry.screenshot
+    if (entry.screenshot) {
+      state.latestScreenshot = entry.screenshot
+      if (!overlay) state.latestOverlay = undefined
+    }
+    if (overlay) state.latestOverlay = overlay
     if (entry.url) state.browserUrl = entry.url
     // 增强③：窗口清单刷新面板状态（表格视图数据源）
     if (entry.windows && entry.windows.length) state.latestWindows = entry.windows
@@ -675,6 +756,7 @@ export function createComputerPanel(maxActions = 50): ComputerPanelApi {
     state.terminalTranscript = ''
     state.view = 'desktop'
     state.latestWindows = undefined
+    state.latestOverlay = undefined
   }
 
   return (_sharedPanel = {

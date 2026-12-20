@@ -45,6 +45,95 @@ describe('describeComputerAction', () => {
   })
 })
 
+describe('B5 覆盖层前端消费', () => {
+  const overlayPayload = {
+    marks: [
+      { shape: 'point', x: 10, y: 20, label: '保存' },
+      { shape: 'box', x: 1, y: 2, width: 30, height: 40, label: '区域' },
+      { shape: 'circle', x: 5, y: 6, radius: 12 },
+      { shape: 'arrow', from_x: 1, from_y: 2, to_x: 30, to_y: 40, label: '拖动' },
+    ],
+    summary: '指向点 (10.0, 20.0)「保存」',
+  }
+
+  it('解析四形状 overlay 并挂到条目与面板最新状态', () => {
+    const panel = createComputerPanel()
+    panel.handleComputerAction({
+      tool: 'computer_point_at',
+      params: { target_description: '保存' },
+      success: true,
+      summary: overlayPayload.summary,
+      overlay: overlayPayload,
+    })
+    expect(panel.state.latestOverlay?.summary).toBe(overlayPayload.summary)
+    expect(panel.state.latestOverlay?.marks).toHaveLength(4)
+    expect(panel.state.latestOverlay?.marks[0]).toEqual({ shape: 'point', x: 10, y: 20, label: '保存' })
+    expect(panel.state.actions[0].overlay?.summary).toBe(overlayPayload.summary)
+  })
+
+  it('过滤非法标记但保留摘要文本退化', () => {
+    const panel = createComputerPanel()
+    panel.handleComputerAction({
+      tool: 'computer_point_at',
+      params: {},
+      success: true,
+      overlay: {
+        marks: [
+          { shape: 'point', x: 'bad', y: 2 },
+          { shape: 'box', x: 1, y: 2, width: 0, height: 5 },
+          { shape: 'circle', x: 1, y: 2, radius: -1 },
+          { shape: 'bogus', x: 1, y: 2 },
+          { shape: 'point', x: 8, y: 9 },
+        ],
+        summary: '退化坐标说明 (8, 9)',
+      },
+    })
+    expect(panel.state.latestOverlay?.marks).toEqual([{ shape: 'point', x: 8, y: 9 }])
+    expect(panel.state.latestOverlay?.summary).toBe('退化坐标说明 (8, 9)')
+  })
+
+  it('只有摘要没有 marks 时仍可退化展示', () => {
+    const panel = createComputerPanel()
+    panel.handleComputerAction({
+      tool: 'computer_point_at',
+      params: {},
+      success: true,
+      overlay: { marks: [], summary: '框选区域 (1, 2, 3, 4)' },
+    })
+    expect(panel.state.latestOverlay).toEqual({
+      marks: [],
+      summary: '框选区域 (1, 2, 3, 4)',
+    })
+  })
+
+  it('新截图到来或 clear 时清除旧覆盖层', () => {
+    const panel = createComputerPanel()
+    panel.handleComputerAction({
+      tool: 'computer_point_at',
+      params: {},
+      success: true,
+      overlay: overlayPayload,
+    })
+    expect(panel.state.latestOverlay).toBeDefined()
+    panel.handleComputerAction({
+      tool: 'computer_screenshot',
+      params: {},
+      success: true,
+      screenshot: 'QUJD',
+    })
+    expect(panel.state.latestOverlay).toBeUndefined()
+
+    panel.handleComputerAction({
+      tool: 'computer_point_at',
+      params: {},
+      success: true,
+      overlay: overlayPayload,
+    })
+    panel.clear()
+    expect(panel.state.latestOverlay).toBeUndefined()
+  })
+})
+
 describe('F3 加固批：暂停/接管状态面', () => {
   it('desktop_control 帧驱动 paused/controller 状态', () => {
     const panel = createComputerPanel()

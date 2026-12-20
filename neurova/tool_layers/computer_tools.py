@@ -353,6 +353,50 @@ def describe_computer_action(tool_name: str, params: Dict) -> str:
     if tool_name == "computer_ssh_exec":
         cmd = str(params.get("command", ""))
         return f"SSH {params.get('user', '')}@{params.get('host', '?')}: {cmd[:60]}{'…' if len(cmd) > 60 else ''}"
+    if tool_name == "computer_wait":
+        condition = params.get("condition")
+        if isinstance(condition, dict):
+            condition = condition.get("type") or condition.get("kind") or "条件"
+        return f"等待 {condition or '条件'}"
+    if tool_name == "computer_key":
+        return f"按下按键 {params.get('key', '?')}"
+    if tool_name == "computer_paste":
+        text = str(params.get("text", ""))
+        return f"粘贴文本「{text[:30]}{'…' if len(text) > 30 else ''}」"
+    if tool_name == "computer_drag":
+        return (
+            f"拖拽 ({params.get('start_x', '?')}, {params.get('start_y', '?')}) → "
+            f"({params.get('end_x', '?')}, {params.get('end_y', '?')})"
+        )
+    if tool_name == "computer_launch_app":
+        return f"打开应用 {params.get('name') or params.get('executable') or '?'}"
+    if tool_name == "computer_probe":
+        app = str(params.get("app") or "").strip()
+        return f"检查 {app} 能力（只读探针）" if app else "检查桌面能力（只读探针）"
+    if tool_name == "computer_point_at":
+        target = str(params.get("target_description") or "").strip()
+        if not target:
+            return "定位屏幕目标"
+        return f"定位屏幕目标「{target[:30]}{'…' if len(target) > 30 else ''}」"
+    if tool_name == "computer_fast":
+        from neurova.computer_use.fast_batch import FAST_ACTIONS
+
+        steps = []
+        anchor = params.get("anchor")
+        if isinstance(anchor, dict):
+            steps.append(anchor)
+        followups = params.get("followups")
+        if isinstance(followups, list):
+            steps.extend(item for item in followups[:8] if isinstance(item, dict))
+        labels = []
+        for step in steps:
+            action = str(step.get("action") or "").strip()
+            spec = FAST_ACTIONS.get(action)
+            if not isinstance(spec, dict):
+                continue
+            stepParams = {k: v for k, v in step.items() if k != "action"}
+            labels.append(describe_computer_action(str(spec.get("tool") or ""), stepParams))
+        return "快速执行：" + " → ".join(labels) if labels else "快速执行"
     if tool_name == "browser_navigate":
         return f"打开网页 {params.get('url', '')}"
     if tool_name == "browser_click":
@@ -2154,11 +2198,15 @@ class ComputerToolsMixin:
             # 拷贝，后续按需键不因打码丢失（打码不删键）。
             from neurova.security.emit_masking import maskSensitiveParams, maskSensitiveText
 
+            overlayPayload = result.get("overlay") if isinstance(result, dict) else None
+            summaryText = describe_computer_action(tool_name, params)
+            if isinstance(overlayPayload, dict) and overlayPayload.get("summary"):
+                summaryText = str(overlayPayload["summary"])
             payload: Dict[str, Any] = {
                 "tool": tool_name,
                 "params": maskSensitiveParams(params),
                 "success": bool(result.get("success")) if isinstance(result, dict) else False,
-                "summary": maskSensitiveText(describe_computer_action(tool_name, params)),
+                "summary": maskSensitiveText(summaryText),
                 "timestamp": datetime.now().isoformat(),
             }
             error = result.get("error") if isinstance(result, dict) else None
@@ -2192,8 +2240,7 @@ class ComputerToolsMixin:
             if isinstance(action_result, dict):
                 payload["action_result"] = action_result
             # B5：覆盖层带坐标标记（point/box/circle/arrow，无像素；无前端 overlay 时
-            # payload.overlay.summary 即文本/坐标退化说明）
-            overlayPayload = result.get("overlay") if isinstance(result, dict) else None
+            # payload.overlay.summary 即文本/坐标退化说明，同时已作为 summary 下行）
             if isinstance(overlayPayload, dict):
                 payload["overlay"] = overlayPayload
             # 增强③：窗口清单进载荷（computer_list_windows 的前端表格数据源）；
