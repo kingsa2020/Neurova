@@ -189,23 +189,36 @@ async def get_last_tuning_report(
     return {"code": 0, "message": "success", "data": load_last_report() or {}}
 
 
-@router.get("/settings/{section}")
-async def get_settings_section(
-    section: str,
-    current_user: Dict[str, Any] = Depends(get_current_user),
-):
-    """获取某个分组的参数，如 /settings/temperature"""
+def _retiredSectionOr404(section: str, valid_sections: set) -> None:
     from neurova.cognitive_layers.memory_layer.settings_config import (
-        get_memory_settings as _get,
-        PARAM_SCHEMAS,
+        DEPRECATED_SETTING_SECTIONS,
     )
-    # 校验 section 存在
-    valid_sections = set(s.key.split(".")[0] for s in PARAM_SCHEMAS)
+
+    if section in DEPRECATED_SETTING_SECTIONS:
+        raise HTTPException(
+            status_code=410,
+            detail=f"配置分组已退役（无运行时消费方，HS-19 拒绝读写）: {section}",
+        )
     if section not in valid_sections:
         raise HTTPException(
             status_code=404,
             detail=f"Unknown section: {section}. Valid: {sorted(valid_sections)}"
         )
+
+
+@router.get("/settings/{section}")
+async def get_settings_section(
+    section: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """获取某个分组的参数，如 /settings/temperature；退役分组显式 410。"""
+    from neurova.cognitive_layers.memory_layer.settings_config import (
+        get_memory_settings as _get,
+        PARAM_SCHEMAS,
+    )
+    # 校验 section 存在（退役分组优先判 410，不与未知分组 404 混同）
+    valid_sections = set(s.key.split(".")[0] for s in PARAM_SCHEMAS)
+    _retiredSectionOr404(section, valid_sections)
     cfg = _get()
     return {
         "code": 0,
@@ -220,9 +233,15 @@ async def update_memory_settings(
     admin: Dict[str, Any] = Depends(require_admin()),
 ):
     """批量更新参数并持久化 — 仅管理员（全局配置）"""
-    from neurova.cognitive_layers.memory_layer.settings_config import get_memory_settings as _get
+    from neurova.cognitive_layers.memory_layer.settings_config import (
+        DeprecatedSettingError,
+        get_memory_settings as _get,
+    )
     cfg = _get()
-    updated = cfg.update_and_save(body.settings)
+    try:
+        updated = cfg.update_and_save(body.settings)
+    except DeprecatedSettingError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not updated:
         return {
             "code": 1,
@@ -242,9 +261,15 @@ async def reset_memory_settings(
     admin: Dict[str, Any] = Depends(require_admin()),
 ):
     """重置参数（全部或指定 key）— 仅管理员（全局配置）"""
-    from neurova.cognitive_layers.memory_layer.settings_config import get_memory_settings as _get
+    from neurova.cognitive_layers.memory_layer.settings_config import (
+        DeprecatedSettingError,
+        get_memory_settings as _get,
+    )
     cfg = _get()
-    cfg.reset_and_save(body.keys)
+    try:
+        cfg.reset_and_save(body.keys)
+    except DeprecatedSettingError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {
         "code": 0,
         "message": "Settings reset to defaults",
@@ -258,9 +283,15 @@ async def import_memory_settings(
     admin: Dict[str, Any] = Depends(require_admin()),
 ):
     """导入配置 — 仅管理员（全局配置）"""
-    from neurova.cognitive_layers.memory_layer.settings_config import get_memory_settings as _get
+    from neurova.cognitive_layers.memory_layer.settings_config import (
+        DeprecatedSettingError,
+        get_memory_settings as _get,
+    )
     cfg = _get()
-    updated = cfg.update_and_save(body.settings)
+    try:
+        updated = cfg.update_and_save(body.settings)
+    except DeprecatedSettingError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {
         "code": 0,
         "message": f"Imported {len(updated)} setting(s)",

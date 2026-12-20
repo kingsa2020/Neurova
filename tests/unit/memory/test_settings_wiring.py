@@ -202,14 +202,14 @@ class TestTemperatureRuntimeParams:
         assert mem.temperature >= 30.0
 
 
-class TestSchemaReservedParams:
-    """仍未接入主链路的引擎参数必须在 schema 描述中标注【预留】，
-    避免用户在配置页修改后误以为已生效。"""
+class TestSchemaRetiredNoOpParams:
+    """HS-19（R7/R8）：无运行时消费方的【预留】键已退役。
 
-    # 2026-08-29 接入后剩余孤岛：activation 组（EnhancedMemoryRetriever 未接）、
-    # auto_context 组（周期任务自动删改数据，不默认启用）、graph.time_decay
-    # （引擎内按查询意图分型预设，不单配）、vector_search 的 sklearn 词表参数
-    RESERVED_KEYS = {
+    退役键不再出现在 schema/读面，读取与写入显式抛 DeprecatedSettingError，
+    API 读 410/写 400——详细判据在 `test_settingsReservedKeysRetired.py`。
+    """
+
+    RETIRED_KEYS = {
         "auto_context.update_interval",
         "auto_context.compression_threshold_days",
         "auto_context.temperature_decay_rate",
@@ -226,26 +226,29 @@ class TestSchemaReservedParams:
         "vector_search.max_df",
     }
 
-    def test_orphan_groups_marked_reserved(self):
+    def test_retired_keys_are_absent_from_schema_and_registered(self):
         from neurova.cognitive_layers.memory_layer.settings_config import (
+            DEPRECATED_SETTING_KEYS,
             PARAM_SCHEMAS,
         )
 
-        unmarked = [
-            s.key
-            for s in PARAM_SCHEMAS
-            if s.key in self.RESERVED_KEYS and "预留" not in s.description
-        ]
-        assert not unmarked, f"孤岛引擎参数未标注预留: {unmarked}"
+        schema_keys = {s.key for s in PARAM_SCHEMAS}
+        assert schema_keys.isdisjoint(self.RETIRED_KEYS), (
+            f"退役键仍在 schema：{sorted(schema_keys & self.RETIRED_KEYS)}"
+        )
+        assert self.RETIRED_KEYS <= set(DEPRECATED_SETTING_KEYS)
+        assert not [s.key for s in PARAM_SCHEMAS if "预留" in s.description], (
+            "schema 中仍残留【预留】无消费方参数"
+        )
 
-    def test_active_groups_not_marked_reserved(self):
+    def test_active_groups_are_not_deprecated(self):
         from neurova.cognitive_layers.memory_layer.settings_config import (
+            DEPRECATED_SETTING_KEYS,
             PARAM_SCHEMAS,
         )
 
         wired_keys = {
             "temperature.decay_rate",
-            "temperature.access_boost",
             "temperature.min",
             "temperature.max",
             "manager.new_memory_temperature",
@@ -261,10 +264,10 @@ class TestSchemaReservedParams:
             "graph.beam_width",
             "vector_search.cache_max_size",
             "vector_search.moe_index_limit",
+            "recall.hit_gain",
+            "recall.temp_channel_relevance_floor",
+            "recall.hot_limit",
         }
-        wrongly_marked = [
-            s.key
-            for s in PARAM_SCHEMAS
-            if s.key in wired_keys and "预留" in s.description
-        ]
-        assert not wrongly_marked, f"已接线参数被误标预留: {wrongly_marked}"
+        schema_keys = {s.key for s in PARAM_SCHEMAS}
+        assert wired_keys <= schema_keys, f"活跃键缺失: {sorted(wired_keys - schema_keys)}"
+        assert wired_keys.isdisjoint(set(DEPRECATED_SETTING_KEYS))

@@ -12,9 +12,10 @@
   half_life_days,min_score}, enhancement:{enabled,boost_factor,recency_weight,
   frequency_weight}}，API 边界单位 = 前端滑杆单位（百分制/天数/1-10），
   rate/min_score/score_threshold 存储时换算为 0-1；
-- decay.rate→temperature.decay_rate、decay.half_life_days→auto_context.compression_threshold_days、
-  decay.min_score→threshold.default（真实消费键，mem_core 激活阈值/衰减曲线）；
-  其余 search/enhancement/enabled 落 data/memory_search_ui_settings.json（预留位，重启可回读）；
+- decay.rate/min_score→temperature.decay_rate / threshold.default（真实消费键，
+  mem_core 激活阈值/衰减曲线）；HS-19 退役 auto_context.* 后 decay.half_life_days
+  只作 UI 偏好落 data/memory_search_ui_settings.json 回读，不再写无消费方配置键；
+  其余 search/enhancement/enabled 同为 UI 偏好（重启可回读）；
 - 越界/非法枚举 → 422（不再"Updated 0"假成功）。
 """
 import os
@@ -88,13 +89,19 @@ class TestSaveRoundTrip:
         }
 
     def test_decay_lands_in_real_consumer_keys(self, client):
+        from neurova.cognitive_layers.memory_layer.settings_config import DeprecatedSettingError
+
         client.put("/api/v1/enhanced-memory-search/settings", json={
             "decay": {"rate": 25, "half_life_days": 45, "min_score": 15},
         })
         cfg = MemorySettingsConfig.get_instance()
         assert cfg.get("temperature.decay_rate") == pytest.approx(0.25)
-        assert cfg.get("auto_context.compression_threshold_days") == 45
         assert cfg.get("threshold.default") == pytest.approx(0.15)
+        with pytest.raises(DeprecatedSettingError):
+            cfg.get("auto_context.compression_threshold_days")
+        # half_life_days 作为 UI 偏好回读，不再写入已退役 auto_context 键
+        d = client.get("/api/v1/enhanced-memory-search/settings").json()["data"]
+        assert d["decay"]["half_life_days"] == 45
 
     def test_survives_restart(self, client):
         client.put("/api/v1/enhanced-memory-search/settings", json={

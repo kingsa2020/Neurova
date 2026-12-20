@@ -63272,7 +63272,7 @@
       },
       "/api/v1/memory-settings/settings/{section}": {
         "get": {
-          "description": "获取某个分组的参数，如 /settings/temperature",
+          "description": "获取某个分组的参数，如 /settings/temperature；退役分组显式 410。",
           "operationId": "get_settings_section_settings__section__get",
           "parameters": [
             {

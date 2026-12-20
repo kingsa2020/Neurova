@@ -248,9 +248,11 @@ async def get_retrieval_stats():
 # PUT 按 0-1 校验前端 0-100 滑杆值 → settings_config.update() 范围校验
 # 静默跳过、端点谎报 "Updated 0"。现约定：
 # - API 边界单位 = 前端滑杆单位（rate/score_threshold/min_score 百分制）；
-# - decay.rate/half_life_days/min_score 落 memory-settings 真实消费键
-#   （0-1/天数 存储单位换算），search/enhancement/decay.enabled 暂无运行时
-#   消费者，落 data/memory_search_ui_settings.json 预留位，重启可回读；
+# - decay.rate/min_score 落 memory-settings 真实消费键（temperature.decay_rate /
+#   threshold.default，0-1 存储单位换算）；HS-19 起 auto_context.* 已退役，
+#   decay.half_life_days 仅作 UI 偏好落 data/memory_search_ui_settings.json 回读，
+#   不再写入无消费方的 settings_config 键；search/enhancement/decay.enabled 同为
+#   UI 偏好（无运行时消费方），重启可回读；
 # - 越界/非法枚举 → 422，不再假成功。
 # ---------------------------------------------------------------------------
 
@@ -262,7 +264,7 @@ def _uiFile() -> str:
 
 _UI_DEFAULTS: typing.Dict[str, typing.Any] = {
     "search": {"method": "hybrid", "top_k": 10, "score_threshold": 0.5},
-    "decay": {"enabled": True},
+    "decay": {"enabled": True, "half_life_days": 30},
     "enhancement": {
         "enabled": True, "boost_factor": 2.0,
         "recency_weight": 0.6, "frequency_weight": 0.4,
@@ -322,7 +324,7 @@ async def get_memory_search_settings(current_user: dict = Depends(get_current_us
             "decay": {
                 "enabled": ui["decay"]["enabled"],
                 "rate": round(cfg.get("temperature.decay_rate") * 100, 6),
-                "half_life_days": cfg.get("auto_context.compression_threshold_days"),
+                "half_life_days": ui["decay"].get("half_life_days", 30),
                 "min_score": round(cfg.get("threshold.default") * 100, 6),
             },
             "enhancement": {
@@ -369,7 +371,7 @@ async def update_memory_search_settings(body: dict, admin: dict = Depends(requir
         touched.append("decay.rate")
     if "half_life_days" in decay:
         _check_range(decay["half_life_days"], 1, 365, "decay.half_life_days")
-        updates["auto_context.compression_threshold_days"] = int(decay["half_life_days"])
+        ui["decay"]["half_life_days"] = int(decay["half_life_days"])
         touched.append("decay.half_life_days")
     if "min_score" in decay:
         _check_range(decay["min_score"], 0, 100, "decay.min_score")

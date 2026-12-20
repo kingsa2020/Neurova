@@ -11,10 +11,41 @@ import os
 import threading
 from copy import deepcopy
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from neurova.core.data_root import callerPath
 
 logger = get_logger(__name__)
+
+# HS-19（R7/R8 退役）：以下配置键历史上只写不读（无任何运行时消费方），
+# 保留在 schema 里会让配置页"保存成功但行为不变"。现显式登记为退役键：
+# schema/读面不再产出、读取与写入均抛 DeprecatedSettingError、API 显式报错。
+DEPRECATED_SETTING_KEYS: Tuple[str, ...] = (
+    "auto_context.update_interval",
+    "auto_context.compression_threshold_days",
+    "auto_context.temperature_decay_rate",
+    "activation.decay_rate",
+    "activation.weight_context",
+    "activation.weight_semantic",
+    "activation.weight_emotional",
+    "activation.weight_temporal",
+    "activation.weight_frequency",
+    "activation.weight_spread",
+    "graph.time_decay",
+    "vector_search.max_features",
+    "vector_search.min_df",
+    "vector_search.max_df",
+)
+
+#: 整组退役的分组（GET /settings/{section} 显式 410，而非"未知分组 404"）
+DEPRECATED_SETTING_SECTIONS: Tuple[str, ...] = ("auto_context", "activation")
+
+_DEPRECATED_KEY_SET = frozenset(DEPRECATED_SETTING_KEYS)
+_DEPRECATED_SECTION_SET = frozenset(DEPRECATED_SETTING_SECTIONS)
+DEPRECATED_SETTING_REASON = "已退役：无运行时消费方（HS-19 R7/R8），读取与写入均显式拒绝"
+
+
+class DeprecatedSettingError(ValueError):
+    """访问已退役的记忆配置键/分组（显式拒绝，不静默回退默认值）。"""
 
 # ---------------------------------------------------------------------------
 # 参数 Schema：定义所有可调参数的元信息
@@ -47,17 +78,6 @@ PARAM_SCHEMAS: List[ParamSchema] = [
                 "记忆温度上限（检索提升/衰减夹取上界）",
                 desc_key="memorySettings.paramtemperatureMax"),
 
-    # ---- auto_context: 自动上下文维护 ----
-    ParamSchema("auto_context.update_interval", 3600, "int", 60, 86400,
-                "【预留】自动更新循环间隔（秒）。引擎未接入主链路，修改暂不生效",
-                desc_key="memorySettings.paramautoContextUpdateInterval"),
-    ParamSchema("auto_context.compression_threshold_days", 30, "int", 1, 365,
-                "【预留】触发压缩的天数阈值。引擎未接入主链路，修改暂不生效",
-                desc_key="memorySettings.paramautoContextCompressionThresholdDays"),
-    ParamSchema("auto_context.temperature_decay_rate", 1.0, "float", 0.0, 10.0,
-                "【预留】自动温度衰减率。引擎未接入主链路，修改暂不生效",
-                desc_key="memorySettings.paramautoContextTemperatureDecayRate"),
-
     # ---- compression: 记忆压缩 ----
     ParamSchema("compression.similarity_threshold", 0.7, "float", 0.0, 1.0,
                 "语义压缩相似度阈值（compress_low_value_memories 语义合并）",
@@ -75,29 +95,6 @@ PARAM_SCHEMAS: List[ParamSchema] = [
                 "是否启用 LLM 辅助压缩（需配置 LLM 后生效，否则用规则合并）",
                 desc_key="memorySettings.paramcompressionEnableLlmCompression"),
 
-    # ---- activation: 增强检索激活 ----
-    ParamSchema("activation.decay_rate", 0.1, "float", 0.0, 1.0,
-                "【预留】激活状态衰减速率（每小时）。增强检索引擎未接入主链路，修改暂不生效",
-                desc_key="memorySettings.paramactivationDecayRate"),
-    ParamSchema("activation.weight_context", 1.0, "float", 0.0, 5.0,
-                "【预留】上下文激活类型权重。增强检索引擎未接入主链路，修改暂不生效",
-                desc_key="memorySettings.paramactivationWeightContext"),
-    ParamSchema("activation.weight_semantic", 0.9, "float", 0.0, 5.0,
-                "【预留】语义激活类型权重。增强检索引擎未接入主链路，修改暂不生效",
-                desc_key="memorySettings.paramactivationWeightSemantic"),
-    ParamSchema("activation.weight_emotional", 0.8, "float", 0.0, 5.0,
-                "【预留】情感激活类型权重。增强检索引擎未接入主链路，修改暂不生效",
-                desc_key="memorySettings.paramactivationWeightEmotional"),
-    ParamSchema("activation.weight_temporal", 0.7, "float", 0.0, 5.0,
-                "【预留】时间激活类型权重。增强检索引擎未接入主链路，修改暂不生效",
-                desc_key="memorySettings.paramactivationWeightTemporal"),
-    ParamSchema("activation.weight_frequency", 0.6, "float", 0.0, 5.0,
-                "【预留】频率激活类型权重。增强检索引擎未接入主链路，修改暂不生效",
-                desc_key="memorySettings.paramactivationWeightFrequency"),
-    ParamSchema("activation.weight_spread", 0.5, "float", 0.0, 5.0,
-                "【预留】扩散激活类型权重。增强检索引擎未接入主链路，修改暂不生效",
-                desc_key="memorySettings.paramactivationWeightSpread"),
-
     # ---- threshold: 多通道激活阈值 ----
     ParamSchema("threshold.default", 0.3, "float", 0.0, 1.0,
                 "通道激活默认阈值（MoE 记忆路由 activation_threshold）",
@@ -110,9 +107,6 @@ PARAM_SCHEMAS: List[ParamSchema] = [
     ParamSchema("graph.beam_width", 3, "int", 1, 20,
                 "beam search 宽度（traverse_relations method=beam 时使用）",
                 desc_key="memorySettings.paramgraphBeamWidth"),
-    ParamSchema("graph.time_decay", 0.8, "float", 0.0, 1.0,
-                "【预留】图遍历时间衰减因子。GraphTraversal 未接入主链路，修改暂不生效",
-                desc_key="memorySettings.paramgraphTimeDecay"),
 
     # ---- vector_search: 向量搜索 ----
     ParamSchema("vector_search.cache_max_size", 1000, "int", 10, 100000,
@@ -122,15 +116,6 @@ PARAM_SCHEMAS: List[ParamSchema] = [
                 "MoE 语义向量索引覆盖上限（条）。后台线程按温度优先渐进索引全库，"
                 "每条约 9ms 耗时、~0.2MB 内存，上调前请评估资源",
                 desc_key="memorySettings.paramvectorSearchMoeIndexLimit"),
-    ParamSchema("vector_search.max_features", 10000, "int", 100, 1000000,
-                "【预留】TF-IDF 最大特征数。向量搜索引擎未接入主链路，修改暂不生效",
-                desc_key="memorySettings.paramvectorSearchMaxFeatures"),
-    ParamSchema("vector_search.min_df", 2, "int", 1, 100,
-                "【预留】最小文档频率。向量搜索引擎未接入主链路，修改暂不生效",
-                desc_key="memorySettings.paramvectorSearchMinDf"),
-    ParamSchema("vector_search.max_df", 0.95, "float", 0.5, 1.0,
-                "【预留】最大文档频率比例。向量搜索引擎未接入主链路，修改暂不生效",
-                desc_key="memorySettings.paramvectorSearchMaxDf"),
 
     # ---- manager: 记忆管理器默认值 ----
     # 默认 65（2026-09-08 温度死锁修复）：原默认 100 ≥ 高温不衰减阈值 80，
@@ -236,7 +221,11 @@ class MemorySettingsConfig:
     # -- 公开 API --
 
     def get(self, key: str, default: Any = None) -> Any:
-        """读取单个参数值"""
+        """读取单个参数值（退役键显式报错，不再静默回默认）。"""
+        if key in _DEPRECATED_KEY_SET:
+            raise DeprecatedSettingError(
+                f"配置键 {key} {DEPRECATED_SETTING_REASON}"
+            )
         if key in self._values:
             return self._values[key]
         # 回退到 schema 默认值
@@ -253,7 +242,14 @@ class MemorySettingsConfig:
         return result
 
     def get_section(self, section: str) -> Dict[str, Any]:
-        """读取某个分组的所有参数，如 get_section("temperature")"""
+        """读取某个分组的所有参数，如 get_section("temperature")。
+
+        整组退役的分组显式报错（不返回空 dict 假成功）。
+        """
+        if section in _DEPRECATED_SECTION_SET:
+            raise DeprecatedSettingError(
+                f"配置分组 {section} {DEPRECATED_SETTING_REASON}"
+            )
         prefix = section + "."
         result = {}
         for s in PARAM_SCHEMAS:
@@ -281,7 +277,13 @@ class MemorySettingsConfig:
         """
         批量更新参数。返回成功更新的 key 列表。
         校验类型、范围；无效值跳过并记录 warning。
+        含退役键时整批显式拒绝（DeprecatedSettingError，不部分落值）。
         """
+        retired = sorted(key for key in updates if key in _DEPRECATED_KEY_SET)
+        if retired:
+            raise DeprecatedSettingError(
+                f"拒绝写入已退役配置键 {retired}：{DEPRECATED_SETTING_REASON}"
+            )
         schema_map = {s.key: s for s in PARAM_SCHEMAS}
         updated = []
         for key, value in updates.items():
@@ -323,11 +325,16 @@ class MemorySettingsConfig:
 
     def reset(self, keys: Optional[List[str]] = None) -> None:
         """
-        重置参数。keys=None 重置全部，否则只重置指定 key。
+        重置参数。keys=None 重置全部，否则只重置指定 key；退役键显式拒绝。
         """
         if keys is None:
             self._values.clear()
         else:
+            retired = sorted(key for key in keys if key in _DEPRECATED_KEY_SET)
+            if retired:
+                raise DeprecatedSettingError(
+                    f"拒绝重置已退役配置键 {retired}：{DEPRECATED_SETTING_REASON}"
+                )
             for k in keys:
                 self._values.pop(k, None)
 
@@ -346,11 +353,23 @@ class MemorySettingsConfig:
     # -- 内部 --
 
     def _load(self) -> None:
-        """从 JSON 文件加载"""
+        """从 JSON 文件加载（存量退役键告警并丢弃，不参与读写面）。"""
         if self._file_path.exists():
             try:
                 with open(self._file_path, "r", encoding="utf-8") as f:
-                    self._values = json.load(f)
+                    loaded = json.load(f)
+                if not isinstance(loaded, dict):
+                    raise ValueError("memory_settings.json 顶层必须为对象")
+                retired = sorted(key for key in loaded if key in _DEPRECATED_KEY_SET)
+                if retired:
+                    logger.warning(
+                        "memory_settings 含已退役键（无运行时消费方，忽略并在下次保存清除）: %s",
+                        retired,
+                    )
+                self._values = {
+                    key: value for key, value in loaded.items()
+                    if key not in _DEPRECATED_KEY_SET
+                }
                 logger.info("Memory settings loaded from %s (%d overrides)",
                             self._file_path, len(self._values))
             except Exception as e:
