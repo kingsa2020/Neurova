@@ -271,6 +271,67 @@ def _estimatePromptTokens(text: str) -> int:
         return max(1, len(str(text or "")) // 4)
 
 
+def _emptyReconcileSummary() -> Dict[str, Any]:
+    return {
+        "enabled": False,
+        "merged": 0,
+        "conflicts": 0,
+        "llm_confirmed": 0,
+        "llm_rejected": 0,
+    }
+
+
+def _reconcilePhase(
+    graph: Any,
+    manager: Any,
+    scope: Optional[Tuple[str, str, str, str]] = None,
+    llm_fn: Optional[Callable[[str], str]] = None,
+) -> Dict[str, Any]:
+    """HS-09：近重复对账相位（同作用域；确定性零 LLM；失败不阻断归纳）。"""
+    try:
+        from neurova.cognitive_layers.memory_layer.near_duplicate_reconcile import (
+            memoryReconcileEnabled,
+            reconcileAllObservationScopes,
+            reconcileNearDuplicateObservations,
+        )
+
+        if not memoryReconcileEnabled():
+            return {"enabled": False, "merged": 0, "mergedPairs": [], "conflicts": [],
+                    "llm_confirmed": 0, "llm_rejected": 0}
+        if scope is not None:
+            return reconcileNearDuplicateObservations(
+                graph, scope, manager=manager, llm_fn=llm_fn,
+            )
+        return reconcileAllObservationScopes(graph, manager=manager, llm_fn=llm_fn)
+    except Exception as e:  # noqa: BLE001 - 对账故障不阻断归纳主链
+        logger.warning("近重复对账失败（不阻断归纳）: %s", e)
+        return {"enabled": False, "merged": 0, "mergedPairs": [], "conflicts": [],
+                "llm_confirmed": 0, "llm_rejected": 0}
+
+
+def _reconcileSummary(result: Dict[str, Any]) -> Dict[str, Any]:
+    if not isinstance(result, dict):
+        return _emptyReconcileSummary()
+    conflicts = result.get("conflicts")
+    return {
+        "enabled": bool(result.get("enabled")),
+        "merged": int(result.get("merged") or 0),
+        "conflicts": len(conflicts) if isinstance(conflicts, list) else int(conflicts or 0),
+        "llm_confirmed": int(result.get("llm_confirmed") or 0),
+        "llm_rejected": int(result.get("llm_rejected") or 0),
+    }
+
+
+def _mergeReconcileStats(base: Dict[str, Any], extra: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "enabled": bool(base.get("enabled")) or bool(extra.get("enabled")),
+        "merged": int(base.get("merged", 0)) + int(extra.get("merged", 0)),
+        "conflicts": int(base.get("conflicts", 0)) + int(extra.get("conflicts", 0)),
+        "llm_confirmed": int(base.get("llm_confirmed", 0)) + int(extra.get("llm_confirmed", 0)),
+        "llm_rejected": int(base.get("llm_rejected", 0)) + int(extra.get("llm_rejected", 0)),
+    }
+
+
 def clusterRecords(rows: List[Dict[str, Any]]) -> List[List[Dict[str, Any]]]:
     """贪心语义聚类：与簇代表余弦达阈值即入簇，否则自立新簇。"""
     clusters: List[List[Dict[str, Any]]] = []
@@ -379,6 +440,7 @@ def runSleepInduction(
         "token_deferred": 0,
         "token_used": {},
         "policies": {},
+        "reconciled": _emptyReconcileSummary(),
         "max_schemas": int(max_schemas) if max_schemas is not None else INDUCTION_MAX_SCHEMAS_PER_CYCLE,
         "entities": [],
     }
@@ -397,11 +459,16 @@ def runSleepInduction(
         return stats
 
     buckets = selectInductionCandidates(manager, graph)
+    requestedScope = scope
     if scope is not None:
         selectedScope = tuple(str(value or "") for value in scope)
         if len(selectedScope) != 4 or not all(selectedScope):
             raise ValueError("睡眠归纳作用域必须为四元组")
         buckets = {key: rows for key, rows in buckets.items() if key == selectedScope}
+    # HS-09：批次开始前对账既有近重复产物（确定性零 LLM；scope=None 扫全部作用域）
+    stats["reconciled"] = _reconcileSummary(
+        _reconcilePhase(graph, manager, requestedScope, llm_fn)
+    )
     existing_patterns = _existingPatterns(graph)
     written = 0
     policiesByScope: Dict[Any, Dict[str, Any]] = {}
@@ -512,6 +579,12 @@ def runSleepInduction(
         _scopePolicyKey(scopeKey): int(used)
         for scopeKey, used in tokenUsedByScope.items()
     }
+    # HS-09：本批写出新产物后收尾对账，把新产物与既有近重复产物并入同一条
+    if written > 0:
+        stats["reconciled"] = _mergeReconcileStats(
+            stats["reconciled"],
+            _reconcileSummary(_reconcilePhase(graph, manager, requestedScope, llm_fn)),
+        )
     logger.info(
         "睡眠归纳完成: 候选 %s / 簇 %s / 新 schema %s（上限 %s，顺延 %s，"
         "去重跳过 %s，失败 %s）",
@@ -779,6 +852,7 @@ def runCrossDomainSweep(
         "core_schemas": 0,
         "failed": 0,
         "source_lost": 0,
+        "reconciled": _emptyReconcileSummary(),
         "max_cores": int(max_cores),
         "entities": [],
     }
@@ -906,6 +980,12 @@ def runCrossDomainSweep(
         written += 1
         stats["core_schemas"] = written
 
+    # HS-09：本批写出新 core 产物后收尾对账（同作用域近重复并证据）
+    if written > 0:
+        stats["reconciled"] = _mergeReconcileStats(
+            stats["reconciled"],
+            _reconcileSummary(_reconcilePhase(graph, manager, None, llm_fn)),
+        )
     logger.info(
         "跨域碰撞扫描完成: schema %s / 碰撞对 %s / 新 core %s（失败 %s）",
         stats["schemas_scanned"], stats["collisions"], stats["core_schemas"],

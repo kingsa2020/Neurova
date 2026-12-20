@@ -192,6 +192,9 @@ def observationView(entity: Any) -> Optional[Dict[str, Any]]:
         "basedOn": basedOn,
         "refinedAt": refinedAt,
         "supersedes": meta.get("supersedes"),
+        "mergedFrom": list(meta.get("merged_from") or []),
+        "mergedInto": meta.get("mergedInto"),
+        "supersededBy": meta.get("supersededBy"),
         "history": list(meta.get("history") or []),
     }
     # HS-07：新鲜度读面（stale/invalid 标记 + 显式提示）；字段单源在 freshness。
