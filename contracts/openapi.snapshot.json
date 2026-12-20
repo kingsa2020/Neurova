@@ -67758,6 +67758,219 @@
           ]
         }
       },
+      "/api/v1/memory/sensitive-policy": {
+        "delete": {
+          "description": "清空当前身份作用域策略覆写（回退全局开关与全量规则表）。",
+          "operationId": "delete_scope_sensitive_policy_sensitive_policy_delete",
+          "parameters": [
+            {
+              "description": "Agent ID",
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Agent ID",
+                "title": "Agent Id"
+              }
+            },
+            {
+              "description": "聊天作用域",
+              "in": "query",
+              "name": "chat_scope",
+              "required": false,
+              "schema": {
+                "default": "direct",
+                "description": "聊天作用域",
+                "title": "Chat Scope",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "清空作用域敏感写入策略",
+          "tags": [
+            "Memory API",
+            "记忆管理"
+          ]
+        },
+        "get": {
+          "description": "读取当前身份作用域的敏感写入策略（生效值 + 覆写 + 默认值 + 可用标签）。",
+          "operationId": "get_scope_sensitive_policy_sensitive_policy_get",
+          "parameters": [
+            {
+              "description": "Agent ID",
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Agent ID",
+                "title": "Agent Id"
+              }
+            },
+            {
+              "description": "聊天作用域",
+              "in": "query",
+              "name": "chat_scope",
+              "required": false,
+              "schema": {
+                "default": "direct",
+                "description": "聊天作用域",
+                "title": "Chat Scope",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "读取作用域敏感写入策略",
+          "tags": [
+            "Memory API",
+            "记忆管理"
+          ]
+        },
+        "put": {
+          "description": "写入/替换当前身份作用域策略；空对象清空覆写回退全局；非法配置 400。",
+          "operationId": "put_scope_sensitive_policy_sensitive_policy_put",
+          "parameters": [
+            {
+              "description": "Agent ID",
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Agent ID",
+                "title": "Agent Id"
+              }
+            },
+            {
+              "description": "聊天作用域",
+              "in": "query",
+              "name": "chat_scope",
+              "required": false,
+              "schema": {
+                "default": "direct",
+                "description": "聊天作用域",
+                "title": "Chat Scope",
+                "type": "string"
+              }
+            }
+          ],
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "description": "sensitivePolicy（writeAction/excludedTags）",
+                  "title": "Payload",
+                  "type": "object"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "写入作用域敏感写入策略",
+          "tags": [
+            "Memory API",
+            "记忆管理"
+          ]
+        }
+      },
       "/api/v1/memory/stats": {
         "get": {
           "operationId": "get_memory_stats_stats_get",

@@ -64,7 +64,8 @@ def test_high_risk_pii_goes_to_pending():
     for text in (
         "用户手机号 13800138000",
         "身份证号 110101199003071234",
-        "银行卡 6222021234567890123",
+        # HS-20：bank_card 命中加 Luhn 校验，19 位示例卡号换为 Luhn 合法号
+        "银行卡 6222021234567890128",
     ):
         decision = decideMemoryWrite(text)
         assert decision.action == WRITE_PENDING, f"高风险 PII 未转待审：{text}"

@@ -442,7 +442,7 @@ class PendingMemoryStore:
         if action != "forget":
             from neurova.memory_discipline import screenPendingProposal
 
-            sensitiveHit = screenPendingProposal(content)
+            sensitiveHit = screenPendingProposal(content, scope=scope)
         sensitiveRule = str(sensitive_rule or "") or (
             getattr(sensitiveHit, "ruleName", "") if sensitiveHit else ""
         )

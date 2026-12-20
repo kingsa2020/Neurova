@@ -303,21 +303,28 @@ class MemoryIngestMixin:
         # 在这一步就分开，本行不再凭全零反推——反推要在这里重写一遍同一份判据。
         return engine.encodeOrNone(content)
 
+    def _writeScope(
+        self, metadata: Optional[Dict[str, Any]] = None, owner_user_id: str = "",
+    ) -> tuple:
+        """当前写入的四元作用域（HS-20：敏感策略与准入闸共用同一份）。"""
+        from neurova.collaboration.memory_scope import scope_from_metadata
+
+        neuser_id, user_id = self.memoryScope()
+        scopedOwner = str(owner_user_id or "").strip()
+        return (
+            self._agent_id, scopedOwner or neuser_id, scopedOwner or user_id,
+            scope_from_metadata(metadata),
+        )
+
     def _screenWriteContent(
         self, content: str, *, origin: str, owner_user_id: str = "",
         metadata: Optional[Dict[str, Any]] = None,
     ):
-        from neurova.collaboration.memory_scope import scope_from_metadata
         from neurova.memory_admission import enforceMemoryAdmission
 
-        neuser_id, user_id = self.memoryScope()
-        scopedOwner = str(owner_user_id or "").strip()
         return enforceMemoryAdmission(
             content, origin=origin,
-            scope=(
-                self._agent_id, scopedOwner or neuser_id, scopedOwner or user_id,
-                scope_from_metadata(metadata),
-            ),
+            scope=self._writeScope(metadata, owner_user_id),
         )
 
     def remember(
@@ -382,7 +389,10 @@ class MemoryIngestMixin:
         """
         from neurova.memory_admission import sanitizeMemoryMetadata
 
-        metadata = sanitizeMemoryMetadata(metadata, origin="memory_manager.metadata")
+        writeScope = self._writeScope(metadata)
+        metadata = sanitizeMemoryMetadata(
+            metadata, origin="memory_manager.metadata", scope=writeScope,
+        )
         # 认知安全门（C1 接线）：记忆写入咽喉单点——remember_with_trace 委托到此，
         # 全部生产方一轮覆盖。观察态记读数不改内容；enforce 态 sanitize 后落库；
         # 门故障放行原文（fail-open，绝不因安全面异常丢记忆）。
@@ -403,7 +413,9 @@ class MemoryIngestMixin:
         try:
             from neurova.cognitive_layers.memory_layer.security import get_memory_security
 
-            content, _security_meta = get_memory_security().screenForStorage(content)
+            content, _security_meta = get_memory_security().screenForStorage(
+                content, scope=writeScope,
+            )
             if _security_meta.get("patterns"):
                 metadata = dict(metadata or {})
                 metadata["_security"] = _security_meta

@@ -21,10 +21,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Iterable, List, Optional, Pattern, Tuple
+from typing import Any, Callable, Iterable, List, Optional, Pattern, Tuple
 
 __all__ = [
     "SensitivityLevel",
@@ -46,6 +47,10 @@ __all__ = [
     "SUMMARY_RULES",
     "PII_RULES",
     "ERROR_TEXT_RULES",
+    "passesLuhn",
+    "sensitiveFingerprint",
+    "valueSpanOfMatch",
+    "allRuleTags",
 ]
 
 
@@ -61,6 +66,58 @@ class SensitivityLevel(Enum):
 _MASK_KEY_VALUE = "keyValue"    # 只打码值，键名与分隔符保留（`API_KEY=***`）
 _MASK_KEEP_EDGES = "keepEdges"   # 保留首若干位与末若干位（手机号、卡号、证件号）
 _MASK_WHOLE = "whole"            # 整段替换（值形状：`sk-…`、`Bearer …`）
+
+#: 规则标签（唯一枚举；作用域策略的排除标签按这份标签表校验，消费方不得另造一套）。
+RULE_TAG_CREDENTIAL = "credential"
+RULE_TAG_SECRET = "secret"
+RULE_TAG_PII = "pii"
+RULE_TAG_LOW_RISK_PII = "low-risk-pii"
+RULE_TAG_HIGH_RISK_PII = "high-risk-pii"
+RULE_TAG_CHINESE_PII = "chinese-pii"
+RULE_TAG_CLOUD = "cloud"
+RULE_TAG_CI = "ci"
+RULE_TAG_MESSAGING = "messaging"
+RULE_TAG_DB_URL = "db-url"
+RULE_TAG_KEY_VALUE = "key-value"
+RULE_TAG_TOKEN = "token"
+RULE_TAG_PRIVATE_KEY = "private-key"
+RULE_TAG_HEADER = "header"
+
+
+def passesLuhn(cardNumber: str) -> bool:
+    """银行卡号 Luhn 校验（单源）。只接受 16/19 位数字段，分隔符忽略。
+
+    16 位（信用卡）与 19 位（国内借记卡）仍是卡号形状；校验不过的纯数字串在
+    检测与脱敏两侧都不命中（防误报，且两侧共用同一个过滤器故不会分叉）。
+    """
+    digits = [ch for ch in str(cardNumber or "") if ch.isdigit()]
+    if len(digits) not in (16, 19):
+        return False
+    total = 0
+    for index, ch in enumerate(reversed(digits)):
+        value = ord(ch) - 48
+        if index % 2 == 1:
+            value *= 2
+            if value > 9:
+                value -= 9
+        total += value
+    return total % 10 == 0
+
+
+def sensitiveFingerprint(value: str) -> str:
+    """敏感值的单向指纹（审计复核用；不保留原文、不可从指纹还原原文）。"""
+    digest = hashlib.sha256(str(value or "").encode("utf-8")).hexdigest()
+    return "sha256:" + digest[:16]
+
+
+def valueSpanOfMatch(match: "re.Match") -> str:
+    """一次命中里"值"那一段：键值式取 `value` 组并剥掉两侧引号，值形状取整段。"""
+    raw = match.groupdict().get("value")
+    if raw is None:
+        return match.group(0)
+    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in ("\"", "'"):
+        return raw[1:-1]
+    return raw
 
 
 @dataclass(frozen=True)
@@ -90,6 +147,15 @@ class SensitiveRule:
     #: 派生自同一张表，不在调用方再抄一份键名表（§6-415 批 P-5：证据写入口拿的是 dict，
     #: 内容形状的正则看不见"键在结构里、值在另一个字符串里"这一形）。
     keyPattern: Optional[str] = None
+    #: 命中后的值形状校验（如 bank_card 的 Luhn）；不通过视作未命中，检测与脱敏共用。
+    validator: Optional[Callable[[str], bool]] = None
+    #: 规则标签（作用域策略的排除标签按这份标签表过滤；空元组＝不可排除）
+    tags: Tuple[str, ...] = ()
+
+    def _accepts(self, match: "re.Match") -> bool:
+        if self.validator is None:
+            return True
+        return bool(self.validator(valueSpanOfMatch(match)))
 
     def maskText(self, text: str, token: str = "***") -> str:
         if not self.enabled:
@@ -99,7 +165,10 @@ class SensitiveRule:
     def findMatches(self, text: str) -> List[re.Match]:
         if not self.enabled:
             return []
-        return list(self.pattern.finditer(text))
+        matches = list(self.pattern.finditer(text))
+        if self.validator is None:
+            return matches
+        return [match for match in matches if self._accepts(match)]
 
     def _maskText(self, text: str, token: str = "***") -> str:
         """按本规则的形状打码一段文本（打码实现只在这里一份）。
@@ -111,24 +180,38 @@ class SensitiveRule:
         `keepEdges` 那一档不吃 token：它靠"留首末几位＋中间补星"保长度，换成文字就废了。
         """
         if self.literalReplacement is not None:
-            return self.pattern.sub(self.literalReplacement.replace("***", token), text)
+            replacement = self.literalReplacement.replace("***", token)
+            if self.validator is None:
+                return self.pattern.sub(replacement, text)
+            return self.pattern.sub(
+                lambda match: replacement if self._accepts(match) else match.group(0),
+                text,
+            )
         if self.maskStrategy == _MASK_KEY_VALUE:
             def _sub(match: re.Match) -> str:
+                if not self._accepts(match):
+                    return match.group(0)
                 return "%s%s%s" % (match.group(self.keyGroup), match.group("sep"), token)
             return self.pattern.sub(_sub, text)
         if self.maskStrategy == _MASK_KEEP_EDGES:
             def _edge(match: re.Match) -> str:
+                if not self._accepts(match):
+                    return match.group(0)
                 value = match.group(0)
                 head = value[:self.keepLeading]
                 tail = value[-self.keepTrailing:] if self.keepTrailing else ""
                 middle = "*" * max(1, len(value) - len(head) - len(tail))
                 return head + middle + tail
             return self.pattern.sub(_edge, text)
-        return self.pattern.sub(token, text)
+        if self.validator is None:
+            return self.pattern.sub(token, text)
+        return self.pattern.sub(
+            lambda match: token if self._accepts(match) else match.group(0), text
+        )
 
 
 def _kv(name: str, key: str, severity: SensitivityLevel,
-        description: str) -> SensitiveRule:
+        description: str, *, tags: Tuple[str, ...] = ()) -> SensitiveRule:
     r"""键名＋**赋值符**＋值 一形（`=`／`:`／全角冒号，两侧可有空白，键名右引号可选）。
 
     为什么赋值符是必需的：原记忆侧那份允许"空白也算分隔符"，于是
@@ -151,14 +234,18 @@ def _kv(name: str, key: str, severity: SensitivityLevel,
         description=description,
         maskStrategy=_MASK_KEY_VALUE,
         keyPattern=key,
+        tags=tags,
     )
 
 
-def _shape(name: str, pattern: str, severity: SensitivityLevel, description: str) -> SensitiveRule:
+def _shape(name: str, pattern: str, severity: SensitivityLevel, description: str,
+           *, tags: Tuple[str, ...] = (),
+           validator: Optional[Callable[[str], bool]] = None) -> SensitiveRule:
     """值形状一形：没有键名也能认出凭据长什么样（原 firewall 表独有的那块能力）。"""
     return SensitiveRule(
         name=name, pattern=re.compile(pattern), severity=severity, description=description,
         maskStrategy=_MASK_WHOLE, matchesValueShapeOnly=True,
+        validator=validator, tags=tags,
     )
 
 
@@ -168,97 +255,203 @@ def _shape(name: str, pattern: str, severity: SensitivityLevel, description: str
 #: 再也看不到那个前缀——这条漏形在在役的摘要出口上实测存在（§6-415 本格第一段读数），
 #: 而它正是进化护栏那张表注释里写明的"Bearer 先行"理由；合表时把顺序丢了，漏点就回来了。
 #: 分级取三份里**较高**的一档（隐私保守方向；往下调等于把既有保护改弱）。
+#: 值形状边界统一用 ASCII 邻接环视（`(?<![A-Za-z0-9_])` 一类）而非 `\b`：CJK 字符也算 `\w`，
+#: `\b` 会在"令牌ghp_…"这类无空格中文邻接处失效，也会把 `task-…` 内嵌片段误判成 `sk-…`。
 SENSITIVE_RULES: Tuple[SensitiveRule, ...] = (
-    # 值形状先行（Bearer 必须早于键值，理由见上）；`github_token`／`neurova_key_literal`
-    # 两条来自在役的另两处脱敏点（`context/summarizing_compressor.py` 与
-    # `llm/providers/error_mapping.py` 的自带表），收进表里就是为了让那两处不必再留小抄。
     _shape("bearer_literal", r"Bearer\s+\S+", SensitivityLevel.HIGH,
-           "Bearer 凭据字面量"),   # 值类与在役侧（error_mapping / evolution guard）对齐：
-                                   # 收窄成字符类会漏掉 `Bearer ab$` 这种值——脱敏面宁可宽
-    _shape("secret_literal", r"sk-[A-Za-z0-9_\-]{8,}", SensitivityLevel.CRITICAL,
-           "OpenAI 式密钥字面量"),
-    _shape("github_token", r"gh[pousr]_[A-Za-z0-9]{16,}", SensitivityLevel.CRITICAL,
-           "GitHub access token"),
-    _shape("neurova_key_literal", r"nvk_[A-Za-z0-9_\-]{8,}", SensitivityLevel.CRITICAL,
-           "Neurova 式密钥字面量"),
-    # 以下六条来自第八张表（`evolution/eval/miner.py:SECRET_PATTERNS`，§6-416 批 P-5 第三格
-    # 按教义第 7 条取长补短并进来）。同一张表里的 `sk-ant-api…`／`sk-or-v1-…`／`ghp_…`／
-    # `Bearer \S{20,}` **没有**并进来：实测由上面三条泛化档覆盖（判据
-    # `test_minerSecretDropPolicySharesOneTable.py::testGenericShapesStillCoverTheRedundantNarrowOnes`
-    # 钉住这条覆盖关系）——把窄档再抄一遍就是给同一件事写第二把尺度。
-    _shape("slack_bot_token", r"xox[baprs]-[A-Za-z0-9\-]{10,}", SensitivityLevel.CRITICAL,
-           "Slack token"),
-    _shape("slack_app_token", r"xapp-[A-Za-z0-9\-]{10,}", SensitivityLevel.CRITICAL,
-           "Slack app token"),
-    _shape("notion_token", r"ntn_[A-Za-z0-9]{10,}", SensitivityLevel.CRITICAL,
-           "Notion integration token"),
-    _shape("aws_access_key_id", r"AKIA[0-9A-Z]{16}", SensitivityLevel.CRITICAL,
-           "AWS access key id"),
+           "Bearer 凭据字面量",
+           tags=(RULE_TAG_CREDENTIAL, RULE_TAG_SECRET, RULE_TAG_HEADER)),
+    _shape("secret_literal", r"(?<![A-Za-z0-9_\-])sk-[A-Za-z0-9_\-]{8,}(?![A-Za-z0-9_\-])",
+           SensitivityLevel.CRITICAL, "OpenAI 式密钥字面量",
+           tags=(RULE_TAG_CREDENTIAL, RULE_TAG_SECRET, RULE_TAG_CLOUD)),
+    _shape("github_token", r"(?<![A-Za-z0-9_])gh[pousr]_[A-Za-z0-9]{16,}(?![A-Za-z0-9])",
+           SensitivityLevel.CRITICAL, "GitHub access token",
+           tags=(RULE_TAG_CREDENTIAL, RULE_TAG_SECRET, RULE_TAG_CI)),
+    _shape("github_fine_grained_pat",
+           r"(?<![A-Za-z0-9_\-])github_pat_[A-Za-z0-9_]{20,}(?![A-Za-z0-9_])",
+           SensitivityLevel.CRITICAL, "GitHub fine-grained token",
+           tags=(RULE_TAG_CREDENTIAL, RULE_TAG_SECRET, RULE_TAG_CI)),
+    _shape("neurova_key_literal", r"(?<![A-Za-z0-9_\-])nvk_[A-Za-z0-9_\-]{8,}(?![A-Za-z0-9_\-])",
+           SensitivityLevel.CRITICAL, "Neurova 式密钥字面量",
+           tags=(RULE_TAG_CREDENTIAL, RULE_TAG_SECRET)),
+    _shape("slack_bot_token", r"(?<![A-Za-z0-9_\-])xox[baprs]-[A-Za-z0-9\-]{10,}(?![A-Za-z0-9\-])",
+           SensitivityLevel.CRITICAL, "Slack token",
+           tags=(RULE_TAG_CREDENTIAL, RULE_TAG_SECRET, RULE_TAG_MESSAGING)),
+    _shape("slack_app_token", r"(?<![A-Za-z0-9_\-])xapp-[A-Za-z0-9\-]{10,}(?![A-Za-z0-9\-])",
+           SensitivityLevel.CRITICAL, "Slack app token",
+           tags=(RULE_TAG_CREDENTIAL, RULE_TAG_SECRET, RULE_TAG_MESSAGING)),
+    _shape("notion_token", r"(?<![A-Za-z0-9_])ntn_[A-Za-z0-9]{10,}(?![A-Za-z0-9])",
+           SensitivityLevel.CRITICAL, "Notion integration token",
+           tags=(RULE_TAG_CREDENTIAL, RULE_TAG_SECRET)),
+    _shape("telegram_bot_token", r"(?<!\d)\d{8,10}:[A-Za-z0-9_\-]{30,}(?![A-Za-z0-9_\-])",
+           SensitivityLevel.CRITICAL, "Telegram bot token",
+           tags=(RULE_TAG_CREDENTIAL, RULE_TAG_SECRET, RULE_TAG_MESSAGING)),
+    _shape("gitlab_token", r"(?<![A-Za-z0-9_\-])glpat-[A-Za-z0-9_\-]{20,}(?![A-Za-z0-9_\-])",
+           SensitivityLevel.CRITICAL, "GitLab token",
+           tags=(RULE_TAG_CREDENTIAL, RULE_TAG_SECRET, RULE_TAG_CI)),
+    _shape("google_oauth_token", r"(?<![A-Za-z0-9_\-])ya29\.[A-Za-z0-9_\-]{20,}(?![A-Za-z0-9_\-])",
+           SensitivityLevel.CRITICAL, "Google OAuth token",
+           tags=(RULE_TAG_CREDENTIAL, RULE_TAG_SECRET, RULE_TAG_CLOUD, RULE_TAG_TOKEN)),
+    _shape("google_api_key", r"(?<![A-Za-z0-9_\-])AIza[0-9A-Za-z_\-]{35,}(?![A-Za-z0-9_\-])",
+           SensitivityLevel.CRITICAL, "Google API key",
+           tags=(RULE_TAG_CREDENTIAL, RULE_TAG_SECRET, RULE_TAG_CLOUD)),
+    _shape("stripe_key",
+           r"(?<![A-Za-z0-9_\-])(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}(?![A-Za-z0-9])",
+           SensitivityLevel.CRITICAL, "Stripe API key",
+           tags=(RULE_TAG_CREDENTIAL, RULE_TAG_SECRET, RULE_TAG_CLOUD)),
+    _shape("sendgrid_key",
+           r"(?<![A-Za-z0-9_\-])SG\.[A-Za-z0-9_\-]{16,}\.[A-Za-z0-9_\-]{16,}(?![A-Za-z0-9_\-])",
+           SensitivityLevel.CRITICAL, "SendGrid API key",
+           tags=(RULE_TAG_CREDENTIAL, RULE_TAG_SECRET, RULE_TAG_CLOUD, RULE_TAG_MESSAGING)),
+    _shape("hf_token", r"(?<![A-Za-z0-9_\-])hf_[A-Za-z0-9]{20,}(?![A-Za-z0-9])",
+           SensitivityLevel.CRITICAL, "Hugging Face token",
+           tags=(RULE_TAG_CREDENTIAL, RULE_TAG_SECRET, RULE_TAG_CLOUD)),
+    _shape("npm_token", r"(?<![A-Za-z0-9_\-])npm_[A-Za-z0-9]{20,}(?![A-Za-z0-9])",
+           SensitivityLevel.CRITICAL, "npm access token",
+           tags=(RULE_TAG_CREDENTIAL, RULE_TAG_SECRET, RULE_TAG_CI)),
+    _shape("pypi_token", r"(?<![A-Za-z0-9_\-])pypi-[A-Za-z0-9_\-]{20,}(?![A-Za-z0-9_\-])",
+           SensitivityLevel.CRITICAL, "PyPI API token",
+           tags=(RULE_TAG_CREDENTIAL, RULE_TAG_SECRET, RULE_TAG_CI)),
+    _shape("digitalocean_token", r"(?<![A-Za-z0-9_\-])dop_v1_[a-f0-9]{64}(?![A-Za-z0-9])",
+           SensitivityLevel.CRITICAL, "DigitalOcean token",
+           tags=(RULE_TAG_CREDENTIAL, RULE_TAG_SECRET, RULE_TAG_CLOUD)),
+    _shape("alibaba_access_key_id", r"(?<![A-Za-z0-9_])LTAI[A-Za-z0-9]{12,24}(?![A-Za-z0-9])",
+           SensitivityLevel.CRITICAL, "Alibaba Cloud access key id",
+           tags=(RULE_TAG_CREDENTIAL, RULE_TAG_SECRET, RULE_TAG_CLOUD)),
+    _shape("tencent_cloud_secret_id", r"(?<![A-Za-z0-9_])AKID[A-Za-z0-9]{13,}(?![A-Za-z0-9])",
+           SensitivityLevel.CRITICAL, "Tencent Cloud secret id",
+           tags=(RULE_TAG_CREDENTIAL, RULE_TAG_SECRET, RULE_TAG_CLOUD)),
+    _shape("docker_pat", r"(?<![A-Za-z0-9_\-])dckr_pat_[A-Za-z0-9_\-]{20,}(?![A-Za-z0-9_\-])",
+           SensitivityLevel.CRITICAL, "Docker personal access token",
+           tags=(RULE_TAG_CREDENTIAL, RULE_TAG_SECRET, RULE_TAG_CI)),
+    _shape("linear_api_key", r"(?<![A-Za-z0-9_\-])lin_api_[A-Za-z0-9]{20,}(?![A-Za-z0-9])",
+           SensitivityLevel.CRITICAL, "Linear API key",
+           tags=(RULE_TAG_CREDENTIAL, RULE_TAG_SECRET)),
+    _shape("sonar_token", r"(?<![A-Za-z0-9_])sqp_[A-Za-z0-9]{40}(?![A-Za-z0-9])",
+           SensitivityLevel.CRITICAL, "SonarQube token",
+           tags=(RULE_TAG_CREDENTIAL, RULE_TAG_SECRET, RULE_TAG_CI)),
+    _shape("mailchimp_key", r"(?<![A-Za-z0-9])[0-9a-f]{32}-us\d{1,2}(?![A-Za-z0-9])",
+           SensitivityLevel.CRITICAL, "Mailchimp API key",
+           tags=(RULE_TAG_CREDENTIAL, RULE_TAG_SECRET, RULE_TAG_CLOUD)),
+    _shape("aws_access_key_id", r"(?<![A-Za-z0-9_])AKIA[0-9A-Z]{16}(?![A-Za-z0-9])",
+           SensitivityLevel.CRITICAL, "AWS access key id",
+           tags=(RULE_TAG_CREDENTIAL, RULE_TAG_SECRET, RULE_TAG_CLOUD)),
     _shape("private_key_pem", r"-----BEGIN [A-Z ]*PRIVATE KEY-----", SensitivityLevel.CRITICAL,
-           "PEM 私钥头"),
-    _shape("connection_string", r"\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis)://[^\s<>\"']+",
-           SensitivityLevel.CRITICAL, "数据库连接串"),
-    _shape("jwt_credential", r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\b",
-           SensitivityLevel.CRITICAL, "JWT 凭据"),
+           "PEM 私钥头",
+           tags=(RULE_TAG_CREDENTIAL, RULE_TAG_SECRET, RULE_TAG_PRIVATE_KEY)),
+    _shape("connection_string",
+           r"(?<![A-Za-z0-9_])(?:jdbc:)?(?:postgres(?:ql)?|mysql|mariadb|"
+           r"mongodb(?:\+srv)?|rediss?|mssql|sqlserver|oracle|clickhouse|amqp|amqps|"
+           r"kafka|rabbitmq)(?:\+[A-Za-z0-9_]+)?://[^\s<>\"']+",
+           SensitivityLevel.CRITICAL, "数据库连接串",
+           tags=(RULE_TAG_CREDENTIAL, RULE_TAG_SECRET, RULE_TAG_DB_URL)),
+    _shape("jwt_credential",
+           r"(?<![A-Za-z0-9_\-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}"
+           r"(?![A-Za-z0-9_\-])",
+           SensitivityLevel.CRITICAL, "JWT 凭据",
+           tags=(RULE_TAG_CREDENTIAL, RULE_TAG_SECRET, RULE_TAG_TOKEN)),
     # 键值档：键表并进化护栏那张表之长（`authorization`/`cookie`/`credential` 与裸 `secret`
     # 此前只在那一侧有，摘要出口整条放过——§6-415 实测三形均"一个字都不脱"）
-    _kv("password", r"(?:password|passwd|pwd|密码|口令)", SensitivityLevel.CRITICAL, "密码字段"),
-    _kv("api_key", r"(?:api[_\s-]?key|apikey|secret[_\s-]?key|access[_\s-]?key|secret"
+    _kv("aws_secret_access_key",
+        r"(?:aws[_\s-]?secret[_\s-]?(?:access[_\s-]?)?key|awssecretkey)",
+        SensitivityLevel.CRITICAL, "AWS secret access key",
+        tags=(RULE_TAG_CREDENTIAL, RULE_TAG_SECRET, RULE_TAG_CLOUD, RULE_TAG_KEY_VALUE)),
+    _kv("password",
+        r"(?:(?<![A-Za-z])(?:password|passwd|passphrase|passcode|pwd|pass)(?![A-Za-z])"
+        r"|登录密码|支付密码|密码|口令)",
+        SensitivityLevel.CRITICAL, "密码字段",
+        tags=(RULE_TAG_CREDENTIAL, RULE_TAG_SECRET, RULE_TAG_KEY_VALUE)),
+    _kv("api_key", r"(?:api[_\s-]?key|apikey|storage[_\s-]?account[_\s-]?key"
+                   r"|account[_\s-]?key|shared[_\s-]?access[_\s-]?key"
+                   r"|secret(?:[_\s-]?access)?[_\s-]?key|access[_\s-]?key|secret"
                    r"|client[_\s-]?secret|private[_\s-]?key)",
-        SensitivityLevel.CRITICAL, "API 密钥"),
-    _kv("token", r"(?:token|access[_\s-]?token|auth[_\s-]?token|refresh[_\s-]?token"
-                 r"|bearer|authorization|credential|cookie)",
-        SensitivityLevel.HIGH, "令牌／会话凭据"),
+        SensitivityLevel.CRITICAL, "API 密钥",
+        tags=(RULE_TAG_CREDENTIAL, RULE_TAG_SECRET, RULE_TAG_KEY_VALUE)),
+    _kv("token", r"(?:access[_\s-]?token|auth[_\s-]?token|refresh[_\s-]?token"
+                 r"|session[_\s-]?token|oauth[_\s-]?token|token|bearer"
+                 r"|authorization|credential|cookie)",
+        SensitivityLevel.HIGH, "令牌／会话凭据",
+        tags=(RULE_TAG_CREDENTIAL, RULE_TAG_SECRET, RULE_TAG_TOKEN, RULE_TAG_KEY_VALUE)),
     SensitiveRule(
         name="credential_assignment_cn",
-        pattern=re.compile(r"(?:密码|口令|密钥|秘钥|访问令牌)\s*[:：是]\s*[^\s]{3,}"),
+        pattern=re.compile(
+            r"(?:密码|口令|密钥|秘钥|私钥|访问令牌|令牌|凭据|凭证|授权码)\s*[:：是]\s*[^\s]{3,}"
+        ),
         severity=SensitivityLevel.CRITICAL,
         description="中文凭据标签",
         maskStrategy=_MASK_WHOLE,
+        tags=(RULE_TAG_CREDENTIAL, RULE_TAG_SECRET, RULE_TAG_KEY_VALUE),
     ),
     SensitiveRule(
-        name="phone", pattern=re.compile(r"1[3-9]\d{9}"), severity=SensitivityLevel.HIGH,
+        name="phone", pattern=re.compile(r"(?<!\d)1[3-9]\d{9}(?!\d)"),
+        severity=SensitivityLevel.HIGH,
         description="中国大陆手机号", maskStrategy=_MASK_KEEP_EDGES,
         keepLeading=3, keepTrailing=4, matchesValueShapeOnly=True,
+        tags=(RULE_TAG_PII, RULE_TAG_CHINESE_PII, RULE_TAG_HIGH_RISK_PII),
     ),
     SensitiveRule(
         name="id_card",
-        pattern=re.compile(r"[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])"
-                           r"(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx]"),
+        pattern=re.compile(r"(?<!\d)[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])"
+                           r"(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx](?!\d)"),
         severity=SensitivityLevel.CRITICAL, description="中国大陆身份证号",
-        maskStrategy=_MASK_KEEP_EDGES, keepLeading=3, keepTrailing=4, matchesValueShapeOnly=True,
+        maskStrategy=_MASK_KEEP_EDGES, keepLeading=3, keepTrailing=4,
+        matchesValueShapeOnly=True,
+        tags=(RULE_TAG_PII, RULE_TAG_CHINESE_PII, RULE_TAG_HIGH_RISK_PII),
     ),
     SensitiveRule(
         # 收口前 memory 表把这条以 bank_card／credit_card 登记了两次——同一条正则只留一个名字。
         # 16 位（信用卡）与 19 位（国内借记卡）两种长度都认；只认 16 位会让
         # 19 位借记卡整卡号原样漏过（高风险 PII 判待审的前提是先识别得出来）。
+        # HS-20：命中值再过 Luhn 校验（检测与脱敏共用 validator，非法卡号不误报/不误脱）。
         name="bank_card",
         pattern=re.compile(
-            r"\b(?:(?:\d{4}[- ]?){3}\d{4}|(?:\d{4}[- ]?){4}\d{3})\b"
+            r"(?<!\d)(?:(?:\d{4}[- ]?){3}\d{4}|(?:\d{4}[- ]?){4}\d{3})(?!\d)"
         ),
         severity=SensitivityLevel.CRITICAL, description="银行／信用卡卡号",
-        maskStrategy=_MASK_KEEP_EDGES, keepLeading=0, keepTrailing=4, matchesValueShapeOnly=True,
+        maskStrategy=_MASK_KEEP_EDGES, keepLeading=0, keepTrailing=4,
+        matchesValueShapeOnly=True, validator=passesLuhn,
+        tags=(RULE_TAG_PII, RULE_TAG_CHINESE_PII, RULE_TAG_HIGH_RISK_PII),
     ),
     SensitiveRule(
         name="email", pattern=re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}"),
         severity=SensitivityLevel.MEDIUM, description="电子邮箱地址",
         maskStrategy=_MASK_WHOLE, matchesValueShapeOnly=True,
+        tags=(RULE_TAG_PII, RULE_TAG_LOW_RISK_PII),
     ),
     SensitiveRule(
-        name="ip_address", pattern=re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b"),
+        name="ip_address",
+        pattern=re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])"),
         severity=SensitivityLevel.LOW, description="IP 地址",
         maskStrategy=_MASK_WHOLE, matchesValueShapeOnly=True,
+        tags=(RULE_TAG_PII, RULE_TAG_LOW_RISK_PII),
     ),
 )
+
+
+def allRuleTags() -> Tuple[str, ...]:
+    """全表用到的规则标签枚举（作用域策略排除标签的校验单源）。"""
+    seen: List[str] = []
+    for rule in SENSITIVE_RULES:
+        for tag in rule.tags:
+            if tag not in seen:
+                seen.append(tag)
+    return tuple(sorted(seen))
 
 #: 具名投影：在役出口各取一类，**名单在这里声明**，不在调用方另存小抄（§6-413 批 P-5）。
 #: 为什么允许投影而不算第二份表：规则本体（正则／分级／形状）只有一份，投影只挑"这条链上
 #: 该看的类别"；新增一条规则只改 `SENSITIVE_RULES`，投影按名字引用。
 #: 投影**沿用表序**（`_pick` 按表过滤），所以"Bearer 先于键值"这条次序约束自动带进每一扇 door。
-_SECRET_SHAPES = ("secret_literal", "neurova_key_literal", "github_token", "bearer_literal",
-                  "slack_bot_token", "slack_app_token", "notion_token",
-                  "aws_access_key_id", "private_key_pem", "connection_string", "jwt_credential")
-_CREDENTIAL_KV = ("password", "api_key", "token", "credential_assignment_cn")
+_SECRET_SHAPES = (
+    "secret_literal", "neurova_key_literal", "github_token", "github_fine_grained_pat",
+    "gitlab_token", "google_oauth_token", "google_api_key", "stripe_key",
+    "sendgrid_key", "telegram_bot_token", "hf_token", "npm_token", "pypi_token",
+    "digitalocean_token", "alibaba_access_key_id", "tencent_cloud_secret_id",
+    "docker_pat", "linear_api_key", "sonar_token", "mailchimp_key",
+    "bearer_literal", "slack_bot_token", "slack_app_token", "notion_token",
+    "aws_access_key_id", "private_key_pem", "connection_string", "jwt_credential",
+)
+_CREDENTIAL_KV = ("aws_secret_access_key", "password", "api_key", "token",
+                  "credential_assignment_cn")
 
 #: **剔除**用的词汇表（唯一一处，§6-416 从 `miner.py` 那张表里摘出来）。
 #: 它是"文本里**提到**这些凭据环境变量名 ⇒ 整条消息不得进评测集"的筛除策略，
@@ -310,6 +503,8 @@ class Detection:
     evidence: str
     start: int
     end: int
+    #: 命中值的单向指纹（审计复核用；不保留原文、不可还原）
+    fingerprint: str = ""
 
     @property
     def severity(self) -> SensitivityLevel:
@@ -337,12 +532,7 @@ MIN_SECRET_VALUE_LEN = 6
 
 def _valueSpan(rule: SensitiveRule, match: "re.Match") -> str:
     """一次命中里"值"那一段：键值式取 `value` 组并剥掉两侧引号，值形状取整段。"""
-    if "value" in rule.pattern.groupindex:
-        raw = match.group("value") or ""
-        if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in ("\"", "'"):
-            return raw[1:-1]
-        return raw
-    return match.group(0)
+    return valueSpanOfMatch(match)
 
 
 def detectSensitive(text: str, rules: Optional[Iterable[SensitiveRule]] = None,
@@ -357,13 +547,15 @@ def detectSensitive(text: str, rules: Optional[Iterable[SensitiveRule]] = None,
         return []
     out: List[Detection] = []
     for rule in (rules if rules is not None else SENSITIVE_RULES):
-        for match in rule.findMatches(text):  # findMatches 内部已跳过停用规则
-            if len(_valueSpan(rule, match)) < minValueLen:
+        for match in rule.findMatches(text):  # findMatches 内部已跳过停用规则与 validator 未过项
+            span = _valueSpan(rule, match)
+            if len(span) < minValueLen:
                 continue
             evidence = match.group(0)
             masked = rule.maskText(evidence)
             out.append(Detection(rule=rule, evidence=masked,
-                                 start=match.start(), end=match.end()))
+                                 start=match.start(), end=match.end(),
+                                 fingerprint=sensitiveFingerprint(span)))
     return out
 
 
@@ -447,5 +639,13 @@ def maskPreservingFormat(text: str, rules: Optional[Iterable[SensitiveRule]] = N
 
     out = text
     for rule in (rules if rules is not None else SENSITIVE_RULES):
-        out = rule.pattern.sub(_preserve, out)
+        if not rule.enabled:
+            continue
+        if rule.validator is None:
+            out = rule.pattern.sub(_preserve, out)
+        else:
+            out = rule.pattern.sub(
+                lambda match: _preserve(match) if rule._accepts(match) else match.group(0),
+                out,
+            )
     return out

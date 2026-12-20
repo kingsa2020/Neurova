@@ -425,7 +425,7 @@ def _prepareMemoryImport(
         if not content or not isinstance(content, str):
             errors.append(f"[{index}] 缺少 content，已拒绝")
             continue
-        decision = decideMemoryWrite(content, origin="memory_import")
+        decision = decideMemoryWrite(content, origin="memory_import", scope=scope)
         safeContent = content
         if decision.action != WRITE_ALLOW:
             try:
@@ -437,7 +437,9 @@ def _prepareMemoryImport(
                 continue
         item = dict(memoryData)
         item["content"] = safeContent
-        safe, item = sanitizeMemoryPayload(item, origin="memory_import.payload")
+        safe, item = sanitizeMemoryPayload(
+            item, origin="memory_import.payload", scope=scope,
+        )
         if not safe:
             errors.append(f"[{index}] 载荷含待审或拒收敏感信息，已拒绝")
             continue

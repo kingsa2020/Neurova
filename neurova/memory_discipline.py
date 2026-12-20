@@ -435,7 +435,7 @@ def observeWrite(
 # ──────────────────────────────────────────────────────────────
 
 
-def screenPendingProposal(content: str):
+def screenPendingProposal(content: str, *, scope=None):
     """propose 点筛查：门控开启时过敏感模式族，命中返回 SensitiveHit，否则 None。
 
     关闭态恒 None（行为与现状完全一致）。
@@ -444,7 +444,7 @@ def screenPendingProposal(content: str):
         return None
     from neurova.memory_admission import screenMemoryContent
 
-    return screenMemoryContent(content)
+    return screenMemoryContent(content, scope=scope)
 
 
 def auditPendingSensitiveProposed(record: Dict[str, Any], hit) -> None:
@@ -456,6 +456,7 @@ def auditPendingSensitiveProposed(record: Dict[str, Any], hit) -> None:
             "pendingId": str(record.get("id") or ""),
             "rule": getattr(hit, "ruleName", ""),
             "excerpt": getattr(hit, "redactedExcerpt", ""),
+            "fingerprint": getattr(hit, "fingerprint", ""),
             "proposedBy": str(record.get("proposed_by") or ""),
         },
     )
@@ -470,6 +471,7 @@ def auditPendingSensitiveReleased(record: Dict[str, Any], hit, decidedBy: str) -
             "pendingId": str(record.get("id") or ""),
             "rule": getattr(hit, "ruleName", "") or str(record.get("sensitive_rule") or ""),
             "excerpt": getattr(hit, "redactedExcerpt", ""),
+            "fingerprint": getattr(hit, "fingerprint", ""),
             "decidedBy": str(decidedBy or ""),
             "memoryId": str(record.get("memory_id") or ""),
         },

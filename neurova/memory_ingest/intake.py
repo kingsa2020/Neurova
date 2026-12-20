@@ -160,9 +160,19 @@ def plan_bundle(
     from dataclasses import replace
     from neurova.memory_admission import WRITE_REDACT, decideMemoryWrite
 
+    if manager is not None and hasattr(manager, "ingestContentHashes"):
+        scopeUser = owner_user_id or manager._eff_user_id()
+        scopeNeuser = neuser_id or owner_user_id or manager._eff_neuser_id()
+    else:
+        scopeUser = owner_user_id or "default"
+        scopeNeuser = neuser_id or owner_user_id or "default"
+    planScope = (
+        agent_id or "default", scopeNeuser or "default", scopeUser or "default",
+        chat_scope or "direct",
+    )
     plannedMemories = []
     for record in memories:
-        decision = decideMemoryWrite(record.content)
+        decision = decideMemoryWrite(record.content, scope=planScope)
         plannedMemories.append(
             replace(record, content=decision.content)
             if decision.action == WRITE_REDACT else record
@@ -171,11 +181,7 @@ def plan_bundle(
     messages = sum(len(to_turn_messages(records)) for _, records in _group(transcripts))
     if manager is not None and hasattr(manager, "ingestContentHashes"):
         existing = manager.ingestContentHashes(owner_user_id)
-        scopeUser = owner_user_id or manager._eff_user_id()
-        scopeNeuser = neuser_id or owner_user_id or manager._eff_neuser_id()
     else:
-        scopeUser = owner_user_id or "default"
-        scopeNeuser = neuser_id or owner_user_id or "default"
         if not db_path:
             from neurova.core.agent_workspaces import get_agent_memory_db_path
             db_path = str(get_agent_memory_db_path(agent_id))

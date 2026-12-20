@@ -63,6 +63,10 @@ DEFAULTS: Dict[str, Any] = {
     # maxCandidates?, tokenBudget?}}；四元作用域 canonical key（见
     # consolidation_policy.scopePolicyKey），缺省/清空回退 sleep_induction 具名常量。
     "consolidation_policies": {},
+    # HS-20 敏感写入策略按作用域覆写：{scopeKey: {writeAction?, excludedTags?}}；
+    # 四元作用域 canonical key 与巩固策略同一作用域配置通道，缺省/清空回退
+    # NEUROVA_MEMORY_SECURITY_WRITE_ACTION / 默认 redact 与全量规则表。
+    "sensitive_policies": {},
     # 整合全自动 commit gate（2026-10-07 规则修订：用户指令"全自动替代人工审批"）。
     # gate 为确定性多检 fail-closed（召回预检+结构身份门槛，任一检不过仍留人工），
     # 动作=归档可逆+账本迁移+留痕；关=回退人工审批面。规则修订登记：
@@ -146,6 +150,11 @@ def load_governance_settings(path: Optional[Path] = None) -> Dict[str, Any]:
         for key, value in (DEFAULTS.get("consolidation_policies") or {}).items()
         if isinstance(value, dict)
     }
+    merged["sensitive_policies"] = {
+        str(key): dict(value)
+        for key, value in (DEFAULTS.get("sensitive_policies") or {}).items()
+        if isinstance(value, dict)
+    }
     try:
         if p.exists():
             data = json.loads(p.read_text(encoding="utf-8"))
@@ -160,6 +169,12 @@ def load_governance_settings(path: Optional[Path] = None) -> Dict[str, Any]:
                     for key, value in (rawPolicies or {}).items()
                     if isinstance(value, dict)
                 } if isinstance(rawPolicies, dict) else {}
+                rawSensitive = merged.get("sensitive_policies")
+                merged["sensitive_policies"] = {
+                    str(key): dict(value)
+                    for key, value in (rawSensitive or {}).items()
+                    if isinstance(value, dict)
+                } if isinstance(rawSensitive, dict) else {}
     except Exception as e:  # noqa: BLE001 - 读取失败回退默认，不阻断
         logger.warning("治理设置加载失败，使用默认: %s", e)
     return merged

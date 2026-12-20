@@ -330,7 +330,9 @@ class MemorySecurity:
                     return True
             return False
 
-    def detect_sensitive_info(self, content: str) -> List[Dict[str, Any]]:
+    def detect_sensitive_info(
+        self, content: str, rules: Optional[List[SensitivePattern]] = None,
+    ) -> List[Dict[str, Any]]:
         """
         检测敏感信息
 
@@ -340,8 +342,9 @@ class MemorySecurity:
         if not content:
             return []
 
+        activeRules = rules if rules is not None else self._patterns
         with self._lock:
-            hits = detectSensitive(content, rules=self._patterns)
+            hits = detectSensitive(content, rules=activeRules)
 
         grouped: Dict[str, Dict[str, Any]] = {}
         for hit in hits:
@@ -358,15 +361,21 @@ class MemorySecurity:
                 entry["samples"].append(hit.evidence)
         return list(grouped.values())
 
-    def get_sensitivity_level(self, content: str) -> SensitivityLevel:
+    def get_sensitivity_level(
+        self, content: str, rules: Optional[List[SensitivePattern]] = None,
+    ) -> SensitivityLevel:
         """获取内容的敏感度级别"""
+        activeRules = rules if rules is not None else self._patterns
         with self._lock:
-            top = highestSeverity(detectSensitive(content, rules=self._patterns))
+            top = highestSeverity(detectSensitive(content, rules=activeRules))
         # 没命中才落 LOW；序由共享尺度给（本函数原先是 `max(levels, key=lambda x: x.value)`——
         # 按字符串比大小，"medium" 会赢过 "critical"，"最高敏感度"其实是个错读数）
         return top or SensitivityLevel.LOW
 
-    def encrypt_sensitive_content(self, content: str, method: Optional[EncryptionMethod] = None) -> Tuple[str, str]:
+    def encrypt_sensitive_content(
+        self, content: str, method: Optional[EncryptionMethod] = None,
+        rules: Optional[List[SensitivePattern]] = None,
+    ) -> Tuple[str, str]:
         """
         加密敏感内容
 
@@ -392,7 +401,7 @@ class MemorySecurity:
 
         if use_method == EncryptionMethod.MASK:
             # 掩码处理
-            masked = self._mask_content(content)
+            masked = self._mask_content(content, rules=rules)
             return (masked, EncryptionMethod.MASK.value)
 
         # Fernet 加密（失败即抛出，见 _FernetCipher）
@@ -443,10 +452,13 @@ class MemorySecurity:
             "Fernet 解密被要求但加密器不可用（default_encryption 配置与密钥状态不一致）"
         )
 
-    def _mask_content(self, content: str) -> str:
+    def _mask_content(
+        self, content: str, rules: Optional[List[SensitivePattern]] = None,
+    ) -> str:
         """掩码处理内容"""
+        activeRules = rules if rules is not None else self._patterns
         with self._lock:
-            return sanitizeSensitive(content, rules=self._patterns)
+            return sanitizeSensitive(content, rules=activeRules)
 
     def anonymize_content(self, content: str, preserve_format: bool = True) -> str:
         """
@@ -469,7 +481,12 @@ class MemorySecurity:
             return sanitizeSensitive(content, rules=self._patterns)
         # 两个分支都在锁内 return，这里是不可达的旧尾巴（曾带一句读 `result` 的死返回）
 
-    def screenForStorage(self, content: str) -> Tuple[str, Dict[str, Any]]:
+    def _scopeRules(self, scope) -> List[SensitivePattern]:
+        from neurova.cognitive_layers.memory_layer.sensitive_policy import rulesForScope
+
+        return list(rulesForScope(scope, base=self._patterns))
+
+    def screenForStorage(self, content: str, scope=None) -> Tuple[str, Dict[str, Any]]:
         """remember 写入咽喉的安检面（审计 3.3-5 接线）。
 
         返回 ``(落库内容, security 元数据)``：
@@ -477,33 +494,44 @@ class MemorySecurity:
         - 有命中：元数据落 sensitivity/patterns 证据；处置按
           `SecurityConfig.sensitive_write_action`——log_only 原样、mask 掩码
           敏感段、encrypt 整条加密（方法名进元数据，读侧可解）。
+        - HS-20：传入四元作用域时按该作用域策略覆盖处置动作并排除配置标签的规则。
         """
-        meta: Dict[str, Any] = {"action": self._storageAction()}
-        findings = self.detect_sensitive_info(content)
+        rules = self._patterns if scope is None else self._scopeRules(scope)
+        action = self._storageAction(scope)
+        meta: Dict[str, Any] = {"action": action}
+        findings = self.detect_sensitive_info(content, rules=rules)
         if not findings:
             return content, meta
-        meta["sensitivity"] = self.get_sensitivity_level(content).value
+        meta["sensitivity"] = self.get_sensitivity_level(content, rules=rules).value
         meta["patterns"] = [{"name": f["pattern_name"], "count": f["count"]} for f in findings]
 
-        action = self._storageAction()
         if action == "redact":
             from neurova.memory_admission import redactMemorySecrets
 
             meta["redacted"] = True
-            return redactMemorySecrets(content), meta
+            return redactMemorySecrets(content, scope=scope), meta
         if action == "mask":
-            masked, method = self.encrypt_sensitive_content(content, EncryptionMethod.MASK)
+            masked, method = self.encrypt_sensitive_content(
+                content, EncryptionMethod.MASK, rules=rules,
+            )
             meta["encrypted"] = method
             return masked, meta
         if action == "encrypt":
-            encrypted, method = self.encrypt_sensitive_content(content)
+            encrypted, method = self.encrypt_sensitive_content(content, rules=rules)
             meta["encrypted"] = method
             return encrypted, meta
         return content, meta
 
-    def _storageAction(self) -> str:
+    def _storageAction(self, scope=None) -> str:
         action = str(getattr(self._config, "sensitive_write_action", "") or "").strip().lower()
-        return action if action in VALID_STORAGE_ACTIONS else DEFAULT_STORAGE_ACTION
+        base = action if action in VALID_STORAGE_ACTIONS else DEFAULT_STORAGE_ACTION
+        if scope is None:
+            return base
+        from neurova.cognitive_layers.memory_layer.sensitive_policy import (
+            resolveSensitiveWriteAction,
+        )
+
+        return resolveSensitiveWriteAction(scope, fallback=base)
 
     def forget_memory(
         self, memory_id: str, permanent: bool = False, *, manager: Any,

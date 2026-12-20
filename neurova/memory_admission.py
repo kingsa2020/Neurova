@@ -32,7 +32,12 @@ from typing import Any, Dict, NamedTuple, Optional, Tuple
 from neurova.core.identity_context import get_request_user_id
 from neurova.core.logger import get_logger
 from neurova.security.audit_logger import AuditEventType, AuditSeverity, log_audit
-from neurova.security.sensitive_info import SENSITIVE_RULES, SUMMARY_RULES
+from neurova.security.sensitive_info import (
+    SENSITIVE_RULES,
+    SUMMARY_RULES,
+    sensitiveFingerprint,
+    valueSpanOfMatch,
+)
 
 logger = get_logger(__name__)
 
@@ -83,21 +88,44 @@ ADMISSION_MARKER_ATTR = "_memoryAdmissionGated"
 
 
 class SensitivePattern(NamedTuple):
-    """一条敏感信息规则：ruleName 用于审计与误杀复核，regex 为匹配式。"""
+    """一条敏感信息规则：ruleName 用于审计与误杀复核，regex 为匹配式。
+
+    `canonicalName` 指向单源规则表里的原名（作用域排除标签按原名过滤）；`ruleName`
+    保留既有审计/降级契约的旧名。缺省空串仅兼容旧构造方，默认表里每条都会填。
+    """
 
     ruleName: str
     regex: "re.Pattern[str]"
+    canonicalName: str = ""
 
 
 _LEGACY_RULE_NAMES = {
     "bearer_literal": "bearerToken",
     "secret_literal": "openaiStyleKey",
     "github_token": "githubToken",
+    "github_fine_grained_pat": "githubFineGrainedPat",
+    "gitlab_token": "gitlabToken",
+    "google_oauth_token": "googleOAuthToken",
+    "google_api_key": "googleApiKey",
+    "stripe_key": "stripeKey",
+    "sendgrid_key": "sendgridKey",
+    "telegram_bot_token": "telegramBotToken",
+    "hf_token": "hfToken",
+    "npm_token": "npmToken",
+    "pypi_token": "pypiToken",
+    "digitalocean_token": "digitalOceanToken",
+    "alibaba_access_key_id": "alibabaAccessKeyId",
+    "tencent_cloud_secret_id": "tencentCloudSecretId",
+    "docker_pat": "dockerPat",
+    "linear_api_key": "linearApiKey",
+    "sonar_token": "sonarToken",
+    "mailchimp_key": "mailchimpKey",
     "neurova_key_literal": "neurovaKeyLiteral",
     "slack_bot_token": "slackToken",
     "slack_app_token": "slackAppToken",
     "notion_token": "notionToken",
     "aws_access_key_id": "awsAccessKeyId",
+    "aws_secret_access_key": "awsSecretAccessKey",
     "private_key_pem": "privateKeyPem",
     "connection_string": "connectionString",
     "jwt_credential": "jwtCredential",
@@ -113,6 +141,7 @@ SENSITIVE_KEY_PATTERNS: Tuple[SensitivePattern, ...] = tuple(
     SensitivePattern(
         ruleName=_LEGACY_RULE_NAMES.get(rule.name, rule.name),
         regex=rule.pattern,
+        canonicalName=rule.name,
     )
     for rule in SENSITIVE_RULES
     if rule.name in _secretRuleNames
@@ -147,10 +176,11 @@ def admissionChecklistPrompt() -> str:
 
 
 class SensitiveHit(NamedTuple):
-    """一次敏感命中：规则名 + 脱敏后的原文摘要（供人工复核误杀）。"""
+    """一次敏感命中：规则名 + 脱敏后的原文摘要（供人工复核误杀）+ 单向指纹。"""
 
     ruleName: str
     redactedExcerpt: str
+    fingerprint: str = ""
 
 
 def redactSecret(secretText: str) -> str:
@@ -162,56 +192,92 @@ def redactSecret(secretText: str) -> str:
     return secretText[:keepHead] + REDACT_MASK + secretText[-keepTail:]
 
 
-def buildRedactedExcerpt(content: str, match: "re.Match[str]") -> str:
-    """以命中点为中心取一小段原文，密钥本体脱敏后返回。"""
-    start = max(0, match.start() - EXCERPT_CONTEXT_CHARS)
-    end = min(len(content), match.end() + EXCERPT_CONTEXT_CHARS)
-    head = EXCERPT_ELLIPSIS if start > 0 else ""
-    tail = EXCERPT_ELLIPSIS if end < len(content) else ""
+def buildRedactedExcerptSpan(content: str, start: int, end: int) -> str:
+    """以命中区间为中心取一小段上下文，命中本体与上下文一并脱敏后返回。
+
+    上下文也走单源 `sanitizeSensitive`：同一行里若还并排写着另一条凭据，
+    只脱命中本体会让审计摘录把邻居凭据原文带出去——审计证据不得含任何原文。
+    """
+    from neurova.security.sensitive_info import sanitizeSensitive
+
+    start = max(0, min(int(start), len(content)))
+    end = max(start, min(int(end), len(content)))
+    windowStart = max(0, start - EXCERPT_CONTEXT_CHARS)
+    windowEnd = min(len(content), end + EXCERPT_CONTEXT_CHARS)
+    head = EXCERPT_ELLIPSIS if windowStart > 0 else ""
+    tail = EXCERPT_ELLIPSIS if windowEnd < len(content) else ""
     body = (
-        content[start : match.start()]
-        + redactSecret(match.group(0))
-        + content[match.end() : end]
+        sanitizeSensitive(content[windowStart:start])
+        + redactSecret(content[start:end])
+        + sanitizeSensitive(content[end:windowEnd])
     )
     return head + body + tail
 
 
-def screenMemoryContent(content: str) -> Optional[SensitiveHit]:
+def buildRedactedExcerpt(content: str, match: "re.Match[str]") -> str:
+    """以命中点为中心取一小段原文，密钥本体脱敏后返回。"""
+    return buildRedactedExcerptSpan(content, match.start(), match.end())
+
+
+def _excludedRuleNames(scope: Optional[tuple]) -> frozenset:
+    if not scope:
+        return frozenset()
+    from neurova.cognitive_layers.memory_layer.sensitive_policy import (
+        excludedRuleNamesForScope,
+    )
+
+    return excludedRuleNamesForScope(scope)
+
+
+def screenMemoryContent(content: str, *, scope: Optional[tuple] = None) -> Optional[SensitiveHit]:
     """写入前筛查：命中敏感模式族返回 SensitiveHit，否则 None。"""
     if not content or not isinstance(content, str):
         return None
+    excluded = _excludedRuleNames(scope)
     for pattern in SENSITIVE_KEY_PATTERNS:
+        if pattern.canonicalName in excluded:
+            continue
         matched = pattern.regex.search(content)
         if matched:
             return SensitiveHit(
                 ruleName=pattern.ruleName,
                 redactedExcerpt=buildRedactedExcerpt(content, matched),
+                fingerprint=sensitiveFingerprint(valueSpanOfMatch(matched)),
             )
     return None
 
 
-def redactMemorySecrets(content: str) -> str:
+def redactMemorySecrets(content: str, *, scope: Optional[tuple] = None) -> str:
     """按唯一 S7 规则表改写凭据；PII 不在此列，交人工审阅。"""
     text = str(content or "")
+    excluded = _excludedRuleNames(scope)
     for pattern in SENSITIVE_KEY_PATTERNS:
+        if pattern.canonicalName in excluded:
+            continue
         text = pattern.regex.sub(f"[REDACTED:{pattern.ruleName}]", text)
     return text
 
 
-def sanitizeMemoryPayload(value: Any, *, origin: str = "") -> Tuple[bool, Any]:
+def sanitizeMemoryPayload(
+    value: Any, *, origin: str = "", scope: Optional[tuple] = None,
+) -> Tuple[bool, Any]:
     """递归净化待落盘载荷；pending/block 任一字符串即整包拒绝。"""
     if isinstance(value, str):
-        decision = decideMemoryWrite(value, origin=origin)
+        decision = decideMemoryWrite(value, origin=origin, scope=scope)
         if decision.action not in (WRITE_ALLOW, WRITE_REDACT):
             return False, None
         return True, decision.content
     if isinstance(value, dict):
         out = {}
         for key, item in value.items():
-            safeKey, sanitizedKey = sanitizeMemoryPayload(key, origin=origin)
+            safeKey, sanitizedKey = sanitizeMemoryPayload(
+                key, origin=origin, scope=scope,
+            )
             if not safeKey:
                 return False, None
-            safe, sanitized = sanitizeMemoryPayload(item, origin=origin)
+            safe, sanitized = sanitizeMemoryPayload(
+                item, origin=origin, scope=scope,
+            )
             if not safe:
                 return False, None
             out[sanitizedKey] = sanitized
@@ -219,7 +285,9 @@ def sanitizeMemoryPayload(value: Any, *, origin: str = "") -> Tuple[bool, Any]:
     if isinstance(value, (list, tuple)):
         out = []
         for item in value:
-            safe, sanitized = sanitizeMemoryPayload(item, origin=origin)
+            safe, sanitized = sanitizeMemoryPayload(
+                item, origin=origin, scope=scope,
+            )
             if not safe:
                 return False, None
             out.append(sanitized)
@@ -227,27 +295,37 @@ def sanitizeMemoryPayload(value: Any, *, origin: str = "") -> Tuple[bool, Any]:
     return True, value
 
 
-def memoryWriteAction() -> str:
-    from neurova.cognitive_layers.memory_layer.security import memory_write_action
+def memoryWriteAction(scope: Optional[tuple] = None) -> str:
+    from neurova.cognitive_layers.memory_layer.sensitive_policy import (
+        resolveSensitiveWriteAction,
+    )
 
-    return memory_write_action()
+    return resolveSensitiveWriteAction(scope)
 
 
-def _piiFindings(content: str) -> list:
+def _piiFindings(content: str, *, scope: Optional[tuple] = None) -> list:
     """全部 PII 命中（规则/位置/已打码证据）；识别引擎与规则表均来自单源。"""
     from neurova.security.sensitive_info import PII_RULES, detectSensitive
 
-    return detectSensitive(content, rules=PII_RULES)
+    rules = PII_RULES
+    excluded = _excludedRuleNames(scope)
+    if excluded:
+        rules = tuple(rule for rule in PII_RULES if rule.name not in excluded)
+    return detectSensitive(content, rules=rules)
 
 
-def _piiHit(findings: list) -> Optional[SensitiveHit]:
+def _piiHit(findings: list, content: str) -> Optional[SensitiveHit]:
     """取最高风险的 PII 命中（同一文本多条时按 severityRank 取最高）。"""
     if not findings:
         return None
     from neurova.security.sensitive_info import severityRank
 
     top = max(findings, key=lambda finding: severityRank(finding.severity))
-    return SensitiveHit(top.rule.name, top.evidence)
+    return SensitiveHit(
+        top.rule.name,
+        buildRedactedExcerptSpan(content, top.start, top.end),
+        top.fingerprint,
+    )
 
 
 def _piiNeedsPending(findings: list) -> bool:
@@ -292,30 +370,32 @@ class MemoryWriteDecision(NamedTuple):
     hit: Optional[SensitiveHit] = None
 
 
-def decideMemoryWrite(content: Any, *, origin: str = "") -> MemoryWriteDecision:
+def decideMemoryWrite(
+    content: Any, *, origin: str = "", scope: Optional[tuple] = None,
+) -> MemoryWriteDecision:
     """四态决策单源：allow/pending/block/redact；不产生副作用。"""
     text = content if isinstance(content, str) else ("" if content is None else str(content))
     policy = currentAdmissionPolicy()
     if policy == POLICY_DISABLED:
         return MemoryWriteDecision(WRITE_ALLOW, content)
-    if memoryWriteAction() != "redact":
-        hit = screenMemoryContent(text)
+    if memoryWriteAction(scope) != "redact":
+        hit = screenMemoryContent(text, scope=scope)
         if hit is None:
             return MemoryWriteDecision(WRITE_ALLOW, content)
         if _releaseTokenActive() or policy == POLICY_AUDIT_ONLY:
             return MemoryWriteDecision(WRITE_ALLOW, content, hit)
         return MemoryWriteDecision(WRITE_BLOCK, content, hit)
 
-    hit = screenMemoryContent(text)
+    hit = screenMemoryContent(text, scope=scope)
     if hit is not None:
         if _releaseTokenActive():
             return MemoryWriteDecision(WRITE_ALLOW, content, hit)
         if hit.ruleName == "privateKeyPem":
             return MemoryWriteDecision(WRITE_BLOCK, content, hit)
-        return MemoryWriteDecision(WRITE_REDACT, redactMemorySecrets(text), hit)
-    piiFindings = _piiFindings(text)
+        return MemoryWriteDecision(WRITE_REDACT, redactMemorySecrets(text, scope=scope), hit)
+    piiFindings = _piiFindings(text, scope=scope)
     if piiFindings:
-        pii = _piiHit(piiFindings)
+        pii = _piiHit(piiFindings, text)
         if _releaseTokenActive():
             return MemoryWriteDecision(WRITE_ALLOW, content, pii)
         if _piiNeedsPending(piiFindings):
@@ -399,6 +479,7 @@ def _recordRejectionAudit(
     details = {
         "rule": hit.ruleName,
         "excerpt": hit.redactedExcerpt,
+        "fingerprint": getattr(hit, "fingerprint", ""),
         "contentLength": contentLength,
         "origin": origin,
         "policy": policy,
@@ -480,11 +561,13 @@ class MemoryAdmissionPending(RuntimeError):
         super().__init__(f"记忆准入待审（规则 {rule_name}）：pending_id={pending_id}")
 
 
-def sanitizeMemoryMetadata(metadata: Any, *, origin: str = "") -> Optional[Dict[str, Any]]:
+def sanitizeMemoryMetadata(
+    metadata: Any, *, origin: str = "", scope: Optional[tuple] = None,
+) -> Optional[Dict[str, Any]]:
     """净化记忆 metadata；含待审或拒收信息时整条写入显式拒绝。"""
     if metadata is None:
         return None
-    safe, sanitized = sanitizeMemoryPayload(metadata, origin=origin)
+    safe, sanitized = sanitizeMemoryPayload(metadata, origin=origin, scope=scope)
     if not safe:
         raise MemoryAdmissionRejected(SensitiveHit(
             "metadataPayload", "记忆 metadata 含待审或拒收敏感信息",
@@ -513,7 +596,7 @@ def enforceMemoryAdmission(
 ) -> Any:
     """写入前强制闸：按四态决策改写、拒收或转人工审阅。"""
     text = content if isinstance(content, str) else ("" if content is None else str(content))
-    decision = decideMemoryWrite(content, origin=origin)
+    decision = decideMemoryWrite(content, origin=origin, scope=scope)
     if decision.action == WRITE_ALLOW:
         if decision.hit is not None:
             _bumpCounter("sensitiveHits")

@@ -29,6 +29,7 @@ from . import llm_ledger  # noqa: F401  # HS-16 统一 LLM 调用账本读面（
 from . import directives  # noqa: F401  # HS-15 指令/使命硬规则读写面（/directives，字面路由先于 crud）
 from . import reflect  # noqa: F401  # HS-14 证据式反思问答（/reflect，字面路由先于 crud）
 from . import consolidation_policy  # noqa: F401  # HS-08 巩固策略配置面（/consolidation-policy，字面路由先于 crud）
+from . import sensitive_policy  # noqa: F401  # HS-20 敏感写入策略配置面（/sensitive-policy，字面路由先于 crud）
 from . import crud  # noqa: F401
 
 # 对外只供给 `router` 一个符号（4 个集成测试写 `from neurova.api.endpoints.memory import router`）；

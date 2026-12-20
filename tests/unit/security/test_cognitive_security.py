@@ -131,7 +131,9 @@ class TestSensitiveInfoDetector:
         detector = SensitiveInfoDetector()
         findings = detector.detect("身份证号: 110101199001011234")
         assert len(findings) > 0
-        assert any(f.severity == SafetyLevel.HIGH for f in findings)
+        # 分级取单源规则表（id_card=CRITICAL）；改前此格靠手机号规则误命中
+        # 身份证内部 11 位数字拿到 HIGH，HS-20 给手机号加数字边界后误命中消失。
+        assert any(f.severity == SafetyLevel.CRITICAL for f in findings)
 
     def test_detect_api_key(self):
         detector = SensitiveInfoDetector()
