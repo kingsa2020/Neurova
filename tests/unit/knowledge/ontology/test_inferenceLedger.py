@@ -19,7 +19,7 @@ def kb(tmp_path):
 
 
 def testMigrationV65CreatesLedgerTable(kb):
-    assert int(kb._conn.execute("PRAGMA user_version").fetchone()[0]) == 68
+    assert int(kb._conn.execute("PRAGMA user_version").fetchone()[0]) == 69
     names = {row[0] for row in kb._conn.execute(
         "SELECT name FROM sqlite_master WHERE type='table'")}
     assert "inference_ledger" in names

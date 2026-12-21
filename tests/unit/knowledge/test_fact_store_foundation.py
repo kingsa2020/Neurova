@@ -221,11 +221,12 @@ class TestMigrationVersions:
         # v66：多源外部身份坐标（OC-1）——knowledge_subject_source_ids。
         # v67：事实侧低置信身份人工评审队列（OC-2）——knowledge_identity_reviews。
         # v68：本体运营读数（UO-4）——ontology_answerability_misses 事件表。
+        # v69：业务域 curator（UO-5）——knowledge_category_reviewers 分类审核员映射。
         # 快照断言随每版迁移同步（只增不减）：这条数的就是"链应用到了最新版"。
-        assert int(store._conn.execute('PRAGMA user_version').fetchone()[0]) == 68
+        assert int(store._conn.execute('PRAGMA user_version').fetchone()[0]) == 69
         assert {'knowledge_mcp_sources', 'knowledge_alias_candidates',
                 'knowledge_subject_source_ids', 'knowledge_identity_reviews',
-                'ontology_answerability_misses',
+                'ontology_answerability_misses', 'knowledge_category_reviewers',
                 'ontology_relation_candidates', 'ontology_shapes',
                 'ontology_change_log', 'enterprise_source_configs',
                 'knowledge_fts_docs', 'knowledge_fts', 'knowledge_categories',

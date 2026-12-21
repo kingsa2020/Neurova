@@ -18,13 +18,13 @@ from pydantic import BaseModel, Field
 
 from neurova.api.auth import get_current_user_or_service
 from neurova.core.logger import get_logger
+from neurova.core.tenant_scope import tenant_matches
 from neurova.api.endpoints.knowledge_common import (
     KnowledgeItem,
     KnowledgeReviewRequest,
     KnowledgeShareRequest,
     ensureTenantExists as _ensureTenantExists,
     entry_or_403,
-    entry_or_404,
     get_repository,
     get_request_id,
     guard,
@@ -127,10 +127,12 @@ async def list_public_submissions(
     request: Request,
     current_user: Dict[str, Any] = Depends(get_current_user_or_service),
 ):
-    """待审批的公共库提交清单（仅管理员）"""
-    if current_user.get("role") != "admin":
-        raise HTTPException(status_code=403, detail="仅管理员可查看公共库审批队列")
+    """待审批的公共库提交清单（管理员看本租户全部；分类审核员只看所审分类）"""
     repo = get_repository()
+    if current_user.get("role") != "admin":
+        if not repo.reviewedCategories(current_user):
+            raise HTTPException(status_code=403, detail="仅管理员或分类审核员可查看公共库审批队列")
+        return [item_response(i) for i in repo.pending_submissions(user=current_user)]
     tenant = str(current_user.get("tenant_id") or "default")
     return [item_response(i) for i in repo.pending_submissions(tenantId=tenant)]
 
@@ -486,26 +488,39 @@ async def submit_knowledge_to_public(
     except (PermissionError, LookupError, ValueError) as exc:
         raise guard(exc)
 
-    # 通知管理员审核（异常只记日志，不阻断提交）
+    # 通知管理员 + 该分类审核员（异常只记日志，不阻断提交）
     try:
-        from neurova.api.endpoints.notifications import notify_admins
+        from neurova.api.endpoints.notifications import notify_admins, notify_user
 
         submission = item.get("submission") or {}
         submitter_id = str(submission.get("submitted_by") or current_user.get("user_id") or "")
         submitter_name = str(current_user.get("username") or submitter_id)
+        payload = {
+            "knowledge_id": knowledge_id,
+            "title": item.get("title", ""),
+            "category": item.get("category", ""),
+            "submitter": submitter_id,
+            "submitter_name": submitter_name,
+        }
         notify_admins(
             title="知识库提交待审核",
             message=f"用户 {submitter_name} 提交「{item.get('title', '')}」到公共库，等待审核",
             notification_type="kb_review",
-            data={
-                "knowledge_id": knowledge_id,
-                "title": item.get("title", ""),
-                "submitter": submitter_id,
-                "submitter_name": submitter_name,
-            },
+            data=payload,
         )
+        for reviewerId in repo.categoryReviewers(item.get("category")):
+            if not reviewerId or reviewerId == submitter_id:
+                continue
+            notify_user(
+                reviewerId,
+                title="知识库提交待审核",
+                message=(f"用户 {submitter_name} 提交「{item.get('title', '')}」到公共库"
+                         f"（{item.get('category', '')} 分类），等待分类审核"),
+                notification_type="kb_review",
+                data=payload,
+            )
     except Exception:  # noqa: BLE001
-        logger.exception("submit-public 通知管理员失败")
+        logger.exception("submit-public 通知审核人失败")
     return item_response(item)
 
 
@@ -516,11 +531,15 @@ async def review_knowledge_public(
     knowledge_id: str = Path(...),
     current_user: Dict[str, Any] = Depends(get_current_user_or_service),
 ):
-    """审批公共库提交（仅管理员）：通过→public，拒绝→维持 private；结果回执提交者"""
+    """审批公共库提交（同租户管理员或该分类审核员）：通过→public，拒绝→维持 private；结果回执提交者"""
     repo = get_repository()
-    if current_user.get("role") != "admin":
-        raise HTTPException(status_code=403, detail="仅管理员可审批公共库提交")
-    entry_or_404(repo, knowledge_id, current_user)
+    if current_user.get("role") != "admin" and not repo.reviewedCategories(current_user):
+        raise HTTPException(status_code=403, detail="仅管理员或分类审核员可审批公共库提交")
+    found = repo.find_item(knowledge_id)
+    if found is None or not tenant_matches(current_user, found[1]):
+        raise HTTPException(status_code=404, detail="Knowledge '%s' not found" % knowledge_id)
+    if not repo.canReview(current_user, found[1]):
+        raise HTTPException(status_code=403, detail="仅管理员或该分类审核员可审批公共库提交")
     try:
         item = repo.review_public_submission(
             current_user,

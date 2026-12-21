@@ -3011,6 +3011,21 @@
               "description": "分类名称",
               "title": "Name",
               "type": "string"
+            },
+            "reviewer_ids": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "UO-5 分类审核员 user_id 列表（分类级 curator）",
+              "title": "Reviewer Ids"
             }
           },
           "required": [
@@ -3055,6 +3070,21 @@
                 }
               ],
               "title": "Name"
+            },
+            "reviewer_ids": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "UO-5 分类审核员 user_id 列表（缺省=不动，空列表=清空）",
+              "title": "Reviewer Ids"
             }
           },
           "title": "CategoryUpdate",
@@ -8263,6 +8293,14 @@
               "title": "Lifecycle Status",
               "type": "string"
             },
+            "linked_term_ids": {
+              "description": "UO-5 可选本体术语链接（term_id 列表，写入时按租户校验）",
+              "items": {
+                "type": "string"
+              },
+              "title": "Linked Term Ids",
+              "type": "array"
+            },
             "source": {
               "default": "",
               "description": "来源",
@@ -8432,6 +8470,14 @@
               "default": "active",
               "title": "Lifecycle Status",
               "type": "string"
+            },
+            "linked_term_ids": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Linked Term Ids",
+              "type": "array"
             },
             "metadata": {
               "additionalProperties": true,
@@ -8854,6 +8900,21 @@
                 }
               ],
               "title": "Lifecycle Status"
+            },
+            "linked_term_ids": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "UO-5 本体术语链接（term_id 列表；缺省=不动，空列表=清空）",
+              "title": "Linked Term Ids"
             },
             "tags": {
               "anyOf": [
@@ -57772,7 +57833,7 @@
       },
       "/api/v1/knowledge/public-submissions": {
         "get": {
-          "description": "待审批的公共库提交清单（仅管理员）",
+          "description": "待审批的公共库提交清单（管理员看本租户全部；分类审核员只看所审分类）",
           "operationId": "list_public_submissions_public_submissions_get",
           "responses": {
             "200": {
@@ -58430,6 +58491,54 @@
           ]
         }
       },
+      "/api/v1/knowledge/{knowledge_id}/page": {
+        "get": {
+          "description": "知识页面视图（UO-5）：条目 + 业务域（category）+ 解析术语链接 + 派生页面状态。\n\n域审核员可读本分类待审页面（pending 状态），其余不可见一律 404 不泄露存在性。",
+          "operationId": "get_knowledge_page__knowledge_id__page_get",
+          "parameters": [
+            {
+              "description": "知识ID",
+              "in": "path",
+              "name": "knowledge_id",
+              "required": true,
+              "schema": {
+                "description": "知识ID",
+                "title": "Knowledge Id",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Get Knowledge Page",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
       "/api/v1/knowledge/{knowledge_id}/publish-copy": {
         "post": {
           "description": "发起跨租户发布副本（仅源租户管理员；目标租户 admin 审批通过才落库，§8-E2）",
@@ -58592,7 +58701,7 @@
       },
       "/api/v1/knowledge/{knowledge_id}/review-public": {
         "post": {
-          "description": "审批公共库提交（仅管理员）：通过→public，拒绝→维持 private；结果回执提交者",
+          "description": "审批公共库提交（同租户管理员或该分类审核员）：通过→public，拒绝→维持 private；结果回执提交者",
           "operationId": "review_knowledge_public__knowledge_id__review_public_post",
           "parameters": [
             {

@@ -4,7 +4,7 @@
 > **生成命令**：`python scripts/generate_api_inventory.py --write`
 > **快照日期**：2026-12-21
 > **事实源**：前端模块 `NeurUI/src/api/modules/`；后端端点 `neurova/api/endpoints/`与真实 `create_app().openapi()`。
-> **真实 API 读数**：端点模块 101 个；OpenAPI 路径 1206 条；HTTP 操作 1405 个（DELETE 84 / GET 647 / PATCH 2 / POST 571 / PUT 101）。
+> **真实 API 读数**：端点模块 101 个；OpenAPI 路径 1207 条；HTTP 操作 1406 个（DELETE 84 / GET 648 / PATCH 2 / POST 571 / PUT 101）。
 > 本表**由脚本产出，不要手改**；接口报文与字段以 [API_REFERENCE.md](../02-api/API_REFERENCE.md) 为准。
 
 过期判据不是日历而是**双向差集**：代码树增删一个模块，本表与代码树的差集即非空，守卫 `tests/unit/test_api_inventory_freshness_guard.py` 立刻报红并给出差集两侧的名单。
@@ -241,7 +241,7 @@
 | `/swarm-queue` |
 | `/workspace` |
 
-## 六、OpenAPI 端点清单（1206 条路径）
+## 六、OpenAPI 端点清单（1207 条路径）
 
 | 路径 | HTTP 方法 |
 |------|------------|
@@ -923,6 +923,7 @@
 | `/api/v1/knowledge/{knowledge_id}/chunks/{index}` | PUT |
 | `/api/v1/knowledge/{knowledge_id}/chunks/{index}/revisions` | GET |
 | `/api/v1/knowledge/{knowledge_id}/copies` | GET |
+| `/api/v1/knowledge/{knowledge_id}/page` | GET |
 | `/api/v1/knowledge/{knowledge_id}/publish-copy` | POST |
 | `/api/v1/knowledge/{knowledge_id}/recall-copy` | POST |
 | `/api/v1/knowledge/{knowledge_id}/restore` | POST |

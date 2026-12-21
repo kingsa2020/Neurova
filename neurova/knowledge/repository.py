@@ -49,6 +49,11 @@ from neurova.knowledge.lifecycle import (
     isRetrievable,
     normalizeLifecycleStatus,
 )
+from neurova.knowledge.page_contract import (
+    buildPageView,
+    normalizeLinkedTermIds,
+    validateLinkedTermIds,
+)
 
 logger = get_logger(__name__)
 
@@ -71,7 +76,7 @@ _SUBMISSION_REJECTED = "rejected"
 # graph_node_ids 等引擎簿记字段不在列——graph_bridge 回写不该刷屏账本。
 _REVISION_FIELDS = (
     "title", "content", "category", "tags", "confidence", "source",
-    "valid_until", "lifecycle_status",
+    "valid_until", "lifecycle_status", "linked_term_ids",
 )
 
 # 增量操作数达到该阈值退回全量重建——删除不回退 df/词表，
@@ -807,6 +812,16 @@ class KnowledgeRepository:
             item["ocr_used"] = False
         if not isinstance(item.get("geo"), dict) or _geoOf(item.get("geo")) is None:
             item["geo"] = None
+        # UO-5 页面术语链接：存量条目补空列表；非字符串/空值如实剔除（不猜）
+        rawLinks = item.get("linked_term_ids")
+        if not isinstance(rawLinks, list):
+            item["linked_term_ids"] = []
+        else:
+            cleaned: List[str] = []
+            for value in rawLinks:
+                if isinstance(value, str) and value.strip() and value.strip() not in cleaned:
+                    cleaned.append(value.strip())
+            item["linked_term_ids"] = cleaned
         return item
 
     def _assertNotWritingProductionUnderPytest(self) -> None:
@@ -900,6 +915,18 @@ class KnowledgeRepository:
         finally:
             store.close()
 
+    @contextlib.contextmanager
+    def _foundationReader(self) -> Iterator[KnowledgeFactStore]:
+        """短命只读底座句柄（UO-5）：术语/分类/审核员查表与仓库同库同规则。"""
+        if self._txFacts is not None:
+            yield self._txFacts
+            return
+        store = KnowledgeFactStore(self._narrative_db_path)
+        try:
+            yield store
+        finally:
+            store.close()
+
     def _syncEntryGovernance(self) -> None:
         """把当前 `_items` 投影到治理层，并把聚合出的置信度回写到条目上。
 
@@ -961,6 +988,7 @@ class KnowledgeRepository:
         source_created_at: str = "",
         source_modified_at: str = "",
         source_modified_estimated: bool = False,
+        linked_term_ids: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         status = normalizeLifecycleStatus(lifecycle_status)
         now = datetime.datetime.now(datetime.timezone.utc).timestamp()
@@ -984,6 +1012,13 @@ class KnowledgeRepository:
             tenant = "default"
         ownerKey = str(owner_user_id or "default")
         fingerprint = _contentFingerprint(tenant, content)
+        # UO-5 页面术语链接：写时按条目租户校验（未知/坏形状在入库前拒，不落非法状态）
+        normalizedLinks: List[str] = []
+        if linked_term_ids is not None:
+            normalizedLinks = normalizeLinkedTermIds(linked_term_ids)
+            if normalizedLinks:
+                with self._foundationReader() as reader:
+                    normalizedLinks = validateLinkedTermIds(reader, tenant, normalizedLinks)
         # P2-5：指纹去重先于 TB 覆盖。同一份内容再次导入不是"更新"——即使
         # 源修改时间更晚（回退钟/同名文件尤其如此），也不该追加一条 old==new
         # 的 source_update_reingest 修订、刷新入库时间。
@@ -1126,6 +1161,8 @@ class KnowledgeRepository:
             # P1#6 父子分块：chunks 存子块（进索引），parents 存父块（LLM 上下文）；
             # None=扁平模式（存量条目与 create 默认，行为不变）
             "parents": parents if parents else None,
+            # UO-5 页面术语链接（term_id 列表，写时校验；页面视图现解析）
+            "linked_term_ids": normalizedLinks,
         }
         with self._lock, self._foundationWrite():
             self._items.setdefault(agent_id, []).append(item)
@@ -1225,6 +1262,72 @@ class KnowledgeRepository:
         if item.get("visibility") == VISIBILITY_PUBLIC:
             return self.can_modify(user, item)
         return self.can_view(user, item)
+
+    # ── 业务域 curator（UO-5）：域＝既有 category，审核员映射在 categories_registry ──
+
+    def _reviewerCategories(self, userId: str) -> set:
+        uid = str(userId or "").strip()
+        if not uid:
+            return set()
+        from .categories_registry import CategoryRegistry
+
+        with self._foundationReader() as reader:
+            return set(CategoryRegistry(reader).categoriesReviewedBy(uid))
+
+    def reviewedCategories(self, user: Optional[Dict[str, Any]]) -> List[str]:
+        """该用户担任审核员的业务域（分类）清单（排序；无则空列表）。"""
+        uid = self._user_id(user)
+        if not uid:
+            return []
+        return sorted(self._reviewerCategories(uid))
+
+    def categoryReviewers(self, categoryId: Any) -> List[str]:
+        """某业务域（分类）配置的审核员 user_id 清单。"""
+        from .categories_registry import CategoryRegistry, normalizeCategoryId
+
+        cid = normalizeCategoryId(str(categoryId or ""))
+        if not cid:
+            return []
+        with self._foundationReader() as reader:
+            return CategoryRegistry(reader).reviewers(cid)
+
+    def canReview(self, user: Optional[Dict[str, Any]], item: Dict[str, Any]) -> bool:
+        """域审核权限：同租户 admin，或同租户且被指派为该分类审核员。
+
+        部门分类白名单仍先于授权（隔离先于归属）：白名单外分类审核员也拒绝。
+        """
+        if not tenant_matches(user, item):
+            return False
+        if self._is_admin(user):
+            return True
+        uid = self._user_id(user)
+        if not uid:
+            return False
+        from .categories_registry import normalizeCategoryId
+
+        category = normalizeCategoryId(str(item.get("category") or ""))
+        if not category:
+            return False
+        deptScope = self._departmentScope(user)
+        if deptScope is not None and category not in deptScope["allowed_categories"]:
+            return False
+        return category in self._reviewerCategories(uid)
+
+    def _canViewPage(self, user: Optional[Dict[str, Any]], item: Dict[str, Any]) -> bool:
+        """页面可见：常规可见，或本分类审核员读待审提交（只限 pending，决策后收回）。"""
+        if self.can_view(user, item):
+            return True
+        submission = item.get("submission") or {}
+        return (submission.get("status") == _SUBMISSION_PENDING
+                and self.canReview(user, item))
+
+    def pageView(self, user: Optional[Dict[str, Any]], knowledge_id: str) -> Dict[str, Any]:
+        """知识页面视图：条目 + 域 + 术语链接 + 派生页面状态；不可见按 PermissionError。"""
+        _agent_id, item = self._find_or_raise(knowledge_id)
+        if not self._canViewPage(user, item):
+            raise PermissionError("知识页面不存在或不可见: %s" % knowledge_id)
+        with self._foundationReader() as reader:
+            return buildPageView(item, reader)
 
     def visible_items(
         self,
@@ -1689,10 +1792,10 @@ class KnowledgeRepository:
         reviewed_by: str = "",
         note: str = "",
     ) -> Dict[str, Any]:
-        """管理员审批公共库提交：approve 置 public，reject 维持 private。"""
-        if not self._is_admin(user):
-            raise PermissionError("仅管理员可审批公共库提交")
+        """审批公共库提交：同租户管理员或该分类审核员可审；approve 置 public，reject 维持 private。"""
         agent_id, item = self._find_or_raise(knowledge_id)
+        if not self.canReview(user, item):
+            raise PermissionError("仅管理员或该分类审核员可审批公共库提交")
         submission = item.get("submission") or {}
         if submission.get("status") != _SUBMISSION_PENDING:
             raise ValueError("该条目没有待审批的公共库提交")
@@ -1710,16 +1813,32 @@ class KnowledgeRepository:
             item["visibility"] = VISIBILITY_PUBLIC
         return self._set_entry(agent_id, item)
 
-    def pending_submissions(self, tenantId: Optional[str] = None) -> List[Dict[str, Any]]:
-        """待审批提交清单（仅 admin 消费，API 层把关）；可按租户过滤。"""
+    def pending_submissions(self, tenantId: Optional[str] = None,
+                            user: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+        """待审批提交清单（API 层限管理员/域审核员消费）；可按租户与审核员作用域过滤。
+
+        `user` 给出时：同租户先筛，非 admin 只回其任审核员的分类；缺省保持
+        既有「该租户全部待审」口径（管理面与旧调用方零漂移）。
+        """
         with self._lock:
             snapshot = [dict(i) for items in self._items.values() for i in items]
         tenant = None if tenantId is None else str(tenantId or "default")
-        return [
+        rows = [
             i for i in snapshot
             if (i.get("submission") or {}).get("status") == _SUBMISSION_PENDING
             and (tenant is None or resolve_tenant(i) == tenant)
         ]
+        if user is not None:
+            rows = [i for i in rows if tenant_matches(user, i)]
+            if not self._is_admin(user):
+                from .categories_registry import normalizeCategoryId
+
+                reviewed = self._reviewerCategories(self._user_id(user))
+                rows = [
+                    i for i in rows
+                    if normalizeCategoryId(str(i.get("category") or "")) in reviewed
+                ]
+        return rows
 
     def listAgents(self) -> List[str]:
         with self._lock:
@@ -1922,6 +2041,17 @@ class KnowledgeRepository:
         if lifecycle_change:
             fields = dict(fields)
             fields["lifecycle_status"] = normalizeLifecycleStatus(fields["lifecycle_status"])
+        if "linked_term_ids" in fields:
+            found = self.find_item(knowledge_id)
+            if found is None:
+                return False
+            tenant = resolve_tenant(found[1])
+            normalizedLinks = normalizeLinkedTermIds(fields["linked_term_ids"])
+            if normalizedLinks:
+                with self._foundationReader() as reader:
+                    normalizedLinks = validateLinkedTermIds(reader, tenant, normalizedLinks)
+            fields = dict(fields)
+            fields["linked_term_ids"] = normalizedLinks
         with self._lock, self._foundationWrite():
             for item in self._items.get(agent_id, []):
                 if item.get("knowledge_id") == knowledge_id:
@@ -1947,7 +2077,7 @@ class KnowledgeRepository:
                         if k in (
                             "title", "content", "category", "tags", "confidence",
                             "source", "graph_node_ids", "valid_until", "lifecycle_status",
-                            "event_summary",
+                            "event_summary", "linked_term_ids",
                         ):
                             item[k] = v
                     # P0#1：content 变更时同步重切 chunks——旧块正文/偏移会同时

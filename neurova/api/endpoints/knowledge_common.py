@@ -60,6 +60,8 @@ class KnowledgeItem(BaseModel):
     # §8-E2 跨租户发布副本的血缘（本租户原生条目两者皆空）
     origin_tenant_id: Optional[str] = None
     origin_knowledge_id: Optional[str] = None
+    # UO-5 页面术语链接（term_id 列表；页面视图现解析为 linked_terms）
+    linked_term_ids: List[str] = []
 
 
 class KnowledgeDuplicateReceipt(BaseModel):
@@ -83,6 +85,8 @@ class KnowledgeCreate(BaseModel):
     lifecycle_status: Literal["active", "archived"] = Field(default="active", description="生命周期状态")
     author: str = Field(default="", description="作者（文档元数据过滤维度）")
     geo: Optional[Dict[str, float]] = Field(default=None, description="坐标 {lat, lon}，坏形状入库归 None")
+    linked_term_ids: List[str] = Field(
+        default_factory=list, description="UO-5 可选本体术语链接（term_id 列表，写入时按租户校验）")
 
 
 class KnowledgeUpdate(BaseModel):
@@ -95,6 +99,8 @@ class KnowledgeUpdate(BaseModel):
     confidence: Optional[float] = None
     valid_until: Optional[str] = None
     lifecycle_status: Optional[Literal["active", "archived"]] = None
+    linked_term_ids: Optional[List[str]] = Field(
+        default=None, description="UO-5 本体术语链接（term_id 列表；缺省=不动，空列表=清空）")
 
 
 class KnowledgeSearchRequest(BaseModel):
@@ -221,6 +227,7 @@ def item_response(item: Dict[str, Any]) -> KnowledgeItem:
         duplicate=item.get("duplicate"),
         origin_tenant_id=item.get("origin_tenant_id"),
         origin_knowledge_id=item.get("origin_knowledge_id"),
+        linked_term_ids=item.get("linked_term_ids") or [],
     )
 
 

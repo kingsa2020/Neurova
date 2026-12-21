@@ -39,7 +39,7 @@ from .knowledge_facts import (
     _SCHEMA_V55_ASSERTION_SPAN,
 )
 from .digest_chain import _SCHEMA_V11
-from ..categories_registry import _SCHEMA_V38_CATEGORIES
+from ..categories_registry import _SCHEMA_V38_CATEGORIES, _SCHEMA_V69_CATEGORY_REVIEWERS
 from ..enterprise.schema_mapping import SCHEMA_V34 as _SCHEMA_V34_ENTERPRISE
 from ..fts_index import _SCHEMA_V37_FTS
 from ..ontology.action_registry import _SCHEMA_V42_ACTIONS, _SCHEMA_V45_ACTION_SEMANTICS
@@ -293,6 +293,9 @@ _STEPS: List[tuple] = [
     (67, _SCHEMA_V67_IDENTITY_REVIEWS),
     # v68：本体运营读数（UO-4）——answerability 未命中事件表（默认关捕获）。
     (68, _SCHEMA_V68_OPERATIONS_MISSES),
+    # v69：业务域 curator（UO-5）——knowledge_category_reviewers 分类审核员映射
+    #      （域复用既有 knowledge_categories，不造第二套域体系）。
+    (69, _SCHEMA_V69_CATEGORY_REVIEWERS),
 ]
 
 _registered = False

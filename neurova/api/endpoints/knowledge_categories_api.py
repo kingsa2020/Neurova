@@ -65,6 +65,8 @@ class CategoryCreate(BaseModel):
     category_id: str = Field(..., description="分类标识（规范化为小写后落库）")
     name: str = Field(..., description="分类名称")
     description: str = Field(default="", description="描述")
+    reviewer_ids: Optional[List[str]] = Field(
+        default=None, description="UO-5 分类审核员 user_id 列表（分类级 curator）")
 
 
 class CategoryUpdate(BaseModel):
@@ -73,6 +75,8 @@ class CategoryUpdate(BaseModel):
     name: Optional[str] = None
     description: Optional[str] = None
     is_active: Optional[bool] = None
+    reviewer_ids: Optional[List[str]] = Field(
+        default=None, description="UO-5 分类审核员 user_id 列表（缺省=不动，空列表=清空）")
 
 
 @router.get("")
@@ -99,7 +103,8 @@ async def create_category(
     """注册分类 — 仅管理员"""
     try:
         item = _registry().create(
-            categoryId=body.category_id, name=body.name, description=body.description, actor=_actor(admin)
+            categoryId=body.category_id, name=body.name, description=body.description,
+            reviewerIds=body.reviewer_ids, actor=_actor(admin)
         )
         return {"code": 0, "data": item, "request_id": getattr(request.state, "request_id", "")}
     except ValueError as e:
@@ -120,6 +125,7 @@ async def update_category(
             name=body.name,
             description=body.description,
             is_active=body.is_active,
+            reviewerIds=body.reviewer_ids,
             actor=_actor(admin),
         )
         return {"code": 0, "data": item, "request_id": getattr(request.state, "request_id", "")}

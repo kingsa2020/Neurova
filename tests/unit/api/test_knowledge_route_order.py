@@ -231,6 +231,7 @@ _KB_ROUTES = [
     ('/{knowledge_id}/chunks/{index}', 'PUT'),
     ('/{knowledge_id}/chunks/{index}/revisions', 'GET'),
     ('/{knowledge_id}/copies', 'GET'),
+    ('/{knowledge_id}/page', 'GET'),
     ('/{knowledge_id}/publish-copy', 'POST'),
     ('/{knowledge_id}/recall-copy', 'POST'),
     ('/{knowledge_id}/restore', 'POST'),

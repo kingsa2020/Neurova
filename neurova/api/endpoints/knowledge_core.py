@@ -532,23 +532,27 @@ async def create_knowledge(
         raise HTTPException(status_code=403, detail="仅管理员可直接创建公开知识")
 
     repo = get_repository()
-    item = repo.create_knowledge(
-        agent_id=agent_id,
-        title=body.title,
-        content=body.content,
-        category=body.category,
-        tags=body.tags,
-        source=body.source,
-        confidence=body.confidence,
-        visibility=visibility,
-        owner_user_id=str(current_user.get("user_id", "")),
-        tenant_id=str(current_user.get("tenant_id") or "default"),
-        valid_until=body.valid_until,
-        lifecycle_status=body.lifecycle_status,
-        author=body.author,
-        geo=body.geo,
-        dedupe=True,
-    )
+    try:
+        item = repo.create_knowledge(
+            agent_id=agent_id,
+            title=body.title,
+            content=body.content,
+            category=body.category,
+            tags=body.tags,
+            source=body.source,
+            confidence=body.confidence,
+            visibility=visibility,
+            owner_user_id=str(current_user.get("user_id", "")),
+            tenant_id=str(current_user.get("tenant_id") or "default"),
+            valid_until=body.valid_until,
+            lifecycle_status=body.lifecycle_status,
+            author=body.author,
+            geo=body.geo,
+            dedupe=True,
+            linked_term_ids=body.linked_term_ids,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     if item.get("duplicate"):
         return {
             "knowledge_id": item.get("knowledge_id"),
@@ -1373,6 +1377,23 @@ async def list_knowledge_versions(
     entry_or_404(repo, knowledge_id, current_user)
     return {"code": 0, "message": "ok", "data": repo.list_versions(knowledge_id)}
 
+
+@router.get("/{knowledge_id}/page")
+async def get_knowledge_page(
+    request: Request,
+    knowledge_id: str = Path(..., description="知识ID"),
+    current_user: Dict[str, Any] = Depends(get_current_user_or_service),
+):
+    """知识页面视图（UO-5）：条目 + 业务域（category）+ 解析术语链接 + 派生页面状态。
+
+    域审核员可读本分类待审页面（pending 状态），其余不可见一律 404 不泄露存在性。
+    """
+    repo = get_repository()
+    try:
+        return repo.pageView(current_user, knowledge_id)
+    except (LookupError, PermissionError):
+        raise HTTPException(status_code=404, detail="Knowledge '%s' not found" % knowledge_id)
+
 @router.post("/{knowledge_id}/revisions/{revision_index}/rollback")
 async def rollback_knowledge_revision(
     request: Request,
@@ -1507,7 +1528,11 @@ async def update_knowledge(
     repo = get_repository()
     updatedBody = body.dict(exclude_unset=True)
     agent_id, _item = entry_for_update(repo, knowledge_id, current_user, updatedBody)
-    if not repo.update_knowledge(agent_id, knowledge_id, updatedBody):
+    try:
+        updated = repo.update_knowledge(agent_id, knowledge_id, updatedBody)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if not updated:
         raise HTTPException(status_code=404, detail="Knowledge '%s' not found" % knowledge_id)
 
     # C2（对比候选）：正文变更后触发 facts 重抽——旧 facts 与新正文漂移
