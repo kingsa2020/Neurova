@@ -11,6 +11,8 @@ export interface KnowledgeCategory {
   name: string
   description?: string
   is_active?: boolean
+  /** UO-5：分类级审核员 user_id 列表（业务域 curator） */
+  reviewer_ids?: string[]
   created_by?: string
   created_at?: string
   updated_by?: string
@@ -30,6 +32,8 @@ export interface KnowledgeNode {
   metadata?: Record<string, unknown>
   created_at: number
   updated_at?: number
+  /** UO-5：页面型知识对象可选挂接的本体术语（term_id 列表） */
+  linked_term_ids?: string[]
   // 隔离与共享（批次 1）
   visibility?: 'public' | 'private'
   owner_user_id?: string
@@ -75,6 +79,18 @@ export interface KnowledgeCreatePayload {
   metadata?: Record<string, unknown>
   author?: string
   geo?: { lat: number; lon: number }
+  linked_term_ids?: string[]
+}
+
+/** UO-5 页面视图：条目 + 业务域（分类元数据/审核员）+ 解析术语链接 + 派生页面状态。 */
+export interface KnowledgePageView {
+  knowledge_id: string
+  title?: string
+  page_state?: string
+  domain?: { category_id?: string; name?: string; reviewer_ids?: string[]; is_active?: boolean } | null
+  linked_terms?: Array<{ term_id: string; label?: string; kind?: string }>
+  revision_count?: number
+  [key: string]: unknown
 }
 
 // ---------------------------------------------------------------------------
@@ -697,15 +713,25 @@ export function removeSubjectSourceId(subjectKey: string, sourceScope: string, s
 /** 手动触发一次远程数据源同步落库（当前仅飞书知识空间）。 */
 export interface KbSyncStats {
   upserted: number
+  unchanged?: number
+  stale?: number
   skipped: number
   skipped_type: number
   failed: number
   deleted: number
   partial: boolean
+  failed_safe?: boolean
+  planned_deletions?: number
+  forced?: boolean
 }
 
-export function syncKbConfig(id: string) {
-  return api.post<ApiResponse<KbSyncStats>>(`${BASE}/configs/${id}/sync`)
+/** UO-1：force=true 显式放行 fail-safe 大批量删除（调用方必须经用户确认）。 */
+export function syncKbConfig(id: string, force = false) {
+  return api.post<ApiResponse<KbSyncStats>>(
+    `${BASE}/configs/${id}/sync`,
+    undefined,
+    force ? { params: { force: true } } : undefined,
+  )
 }
 
 /** 条目块清单（含 revision/parent_index，块编辑弹窗消费）。 */
@@ -824,11 +850,19 @@ export function listKnowledgeCategories(includeInactive = false) {
   })
 }
 
+/** UO-5：知识页面视图（域审核员可读本分类待审页面；不可见/越权统一 404）。 */
+export function getKnowledgePage(knowledgeId: string) {
+  return api.get<ApiResponse<KnowledgePageView>>(
+    `${BASE}/${encodeURIComponent(knowledgeId)}/page`,
+  )
+}
+
 /** 注册分类（仅管理员）。 */
 export function createKnowledgeCategory(data: {
   category_id: string
   name: string
   description?: string
+  reviewer_ids?: string[]
 }) {
   return api.post<ApiResponse<KnowledgeCategory>>(`${BASE}/categories`, data)
 }
@@ -836,7 +870,7 @@ export function createKnowledgeCategory(data: {
 /** 更新/停用/复用分类（仅管理员；字段缺省 = 不动）。 */
 export function updateKnowledgeCategory(
   categoryId: string,
-  data: { name?: string; description?: string; is_active?: boolean },
+  data: { name?: string; description?: string; is_active?: boolean; reviewer_ids?: string[] },
 ) {
   return api.put<ApiResponse<KnowledgeCategory>>(`${BASE}/categories/${encodeURIComponent(categoryId)}`, data)
 }
@@ -936,4 +970,46 @@ export function createGraphInstance(data: Record<string, unknown>) {
 /** Query knowledge entries with geo coordinates（可选 lat/lon/radius_km 过滤）。 */
 export function getKnowledgeGeo(params: Record<string, unknown>) {
   return api.get<ApiResponse<{ items: unknown[] }>>(`${BASE}/geo`, { params })
+}
+
+// ---------------------------------------------------------------------------
+// UO-6 逐结果反馈（写入既有采纳三态，不造第二套存储）
+// ---------------------------------------------------------------------------
+
+export interface KnowledgeFeedbackResultPayload {
+  /** fact / item / term；缺省由后端按 fact 优先、item 兜底推断 */
+  layer?: string
+  id: string
+  outcome?: 'success' | 'failure' | 'unevidenced'
+  rank?: number
+  reason?: string
+}
+
+export interface KnowledgeFeedbackPayload {
+  results?: KnowledgeFeedbackResultPayload[]
+  citations?: string[]
+  feedback?: 'like' | 'dislike'
+  outcome?: 'success' | 'failure' | 'unevidenced'
+  corrected_answer?: string
+  note?: string
+}
+
+export interface KnowledgeFeedbackReceipt {
+  layer: string
+  id: string
+  outcome: string
+  recorded: boolean
+  error?: string
+}
+
+export interface KnowledgeFeedbackResponse {
+  recorded: number
+  results: KnowledgeFeedbackReceipt[]
+  count: number
+  note?: string
+}
+
+/** 逐结果反馈写面：results/citations → 既有采纳三态，返回逐条回执（含 not_found_or_forbidden）。 */
+export function submitKnowledgeFeedback(data: KnowledgeFeedbackPayload) {
+  return api.post<ApiResponse<KnowledgeFeedbackResponse>>(`${BASE}/feedback`, data)
 }

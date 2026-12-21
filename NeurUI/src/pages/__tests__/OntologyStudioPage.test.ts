@@ -48,6 +48,7 @@ vi.mock('ant-design-vue', () => ({
 
 vi.mock('@/api/modules/ontology', () => ({
   getOntologySchema: vi.fn(),
+  getOntologyOperations: vi.fn().mockResolvedValue({ data: { usage: {}, by_term: [], gap_queue: [], suggestions: [] } }),
   listOntologyNamespaces: vi.fn().mockResolvedValue({ data: {} }),
   listDomainPacks: vi.fn().mockResolvedValue({ data: [] }),
   importDomainPack: vi.fn(),

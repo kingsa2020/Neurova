@@ -21,7 +21,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import KnowledgePage from '@/pages/KnowledgePage.vue'
-import { message } from 'ant-design-vue'
+import { message, Modal } from 'ant-design-vue'
 
 vi.mock('@/api/modules/knowledge', () => ({
   getKnowledgeNodes: vi.fn().mockResolvedValue({ data: { items: [], total: 0 } }),
@@ -77,7 +77,7 @@ vi.mock('ant-design-vue', () => ({
   Modal: { confirm: vi.fn() },
 }))
 
-import { createKbConfig, getKnowledgeNodes, searchKnowledge, importKnowledgeFile } from '@/api/modules/knowledge'
+import { createKbConfig, getKnowledgeNodes, searchKnowledge, importKnowledgeFile, listKbConfigs, syncKbConfig } from '@/api/modules/knowledge'
 
 /** P0-2 分块样例：长文被切成 4 块，检索命中第 3 块 */
 const CHUNKED_ITEM = {
@@ -106,6 +106,13 @@ const messages = {
     configCopyId: '复制 ID',
     configDelete: '删除',
     configCreate: '添加配置',
+    configSyncNow: '立即同步',
+    syncDone: '同步完成：新增/更新 {upserted}，删除 {deleted}，失败 {failed}',
+    syncFailedSafe: '检测到大批量删除（计划删除 {planned} 条），已拒绝执行（fail-safe），未删除任何条目',
+    syncForceTitle: '确认强制删除？',
+    syncForceContent: '上游本轮清单将删除 {planned} 条本地知识',
+    syncForceConfirm: '强制同步',
+    syncForcedDone: '已按 force 同步：删除 {deleted} 条，更新 {upserted} 条',
     configNamePlaceholder: '配置名称',
     configApiKey: 'API Key',
     configApiKeyPlaceholder: 'API Key（加密存储）',
@@ -185,6 +192,7 @@ const stubs = {
   'a-switch': { props: ['checked'], emits: ['update:checked'], template: '<button class="ant-switch" @click="$emit(\'update:checked\', !checked)"></button>' },
   'a-form': { template: '<form><slot/></form>' },
   'a-form-item': { props: ['label'], template: '<div class="form-item" :data-label="label"><slot/></div>' },
+  'a-button': { props: ['type', 'size', 'loading', 'danger'], emits: ['click'], template: '<button @click="$emit(\'click\')"><slot/></button>' },
 }
 
 function mountPage() {
@@ -541,6 +549,67 @@ describe('KnowledgePage 后端错误 detail 回显（批 0）', () => {
     await flushPromises()
 
     expect(message.error).toHaveBeenCalledWith('测试原话')
+    wrapper.unmount()
+  })
+})
+
+// ══════════════════════════════════════════════════════════════
+// UO-1：飞书同步 fail-safe 回执 —— 不按成功提示，确认后显式 force
+// ══════════════════════════════════════════════════════════════
+describe('KnowledgePage 飞书同步 fail-safe 回执（UO-1）', () => {
+  it('failed_safe 走警告 + 确认框，确认后带 force 重试', async () => {
+    vi.mocked(listKbConfigs).mockResolvedValue({
+      data: { configs: [{ id: 'kbc_feishu', name: '飞书知识库', source_type: 'feishu' }] },
+    } as any)
+    vi.mocked(syncKbConfig)
+      .mockResolvedValueOnce({
+        data: { upserted: 1, deleted: 0, failed: 0, failed_safe: true, planned_deletions: 12 },
+      } as any)
+      .mockResolvedValueOnce({
+        data: { upserted: 1, deleted: 12, failed: 0, failed_safe: false, forced: true },
+      } as any)
+
+    const wrapper = mountPage()
+    await flushPromises()
+    await openConfigModal(wrapper)
+    const syncBtn = wrapper.findAll('button').find((b) => b.text() === '立即同步')
+    expect(syncBtn, '飞书配置行应有立即同步按钮').toBeTruthy()
+    await syncBtn!.trigger('click')
+    await flushPromises()
+
+    expect(syncKbConfig).toHaveBeenCalledWith('kbc_feishu', false)
+    expect(message.warning).toHaveBeenCalledWith(expect.stringContaining('12'))
+    expect(message.info).not.toHaveBeenCalledWith(expect.stringContaining('同步完成'))
+    expect(Modal.confirm).toHaveBeenCalledTimes(1)
+    const confirmArg = vi.mocked(Modal.confirm).mock.calls.at(-1)![0] as any
+    expect(confirmArg.content).toContain('12')
+
+    await confirmArg.onOk()
+    await flushPromises()
+    expect(syncKbConfig).toHaveBeenLastCalledWith('kbc_feishu', true)
+    expect(message.info).toHaveBeenCalledWith(expect.stringContaining('force'))
+    expect(message.info).toHaveBeenCalledWith(expect.stringContaining('12'))
+    wrapper.unmount()
+  })
+
+  it('普通成功结果仍按 syncDone 提示，不弹强制确认框', async () => {
+    vi.mocked(listKbConfigs).mockResolvedValue({
+      data: { configs: [{ id: 'kbc_feishu', name: '飞书知识库', source_type: 'feishu' }] },
+    } as any)
+    vi.mocked(syncKbConfig).mockResolvedValueOnce({
+      data: { upserted: 2, deleted: 1, failed: 0, failed_safe: false },
+    } as any)
+
+    const wrapper = mountPage()
+    await flushPromises()
+    await openConfigModal(wrapper)
+    const syncBtn = wrapper.findAll('button').find((b) => b.text() === '立即同步')
+    await syncBtn!.trigger('click')
+    await flushPromises()
+
+    expect(message.info).toHaveBeenCalledWith(expect.stringContaining('同步完成'))
+    expect(message.warning).not.toHaveBeenCalled()
+    expect(Modal.confirm).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 })

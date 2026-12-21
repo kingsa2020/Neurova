@@ -48,6 +48,9 @@
           <template v-else-if="column.key === 'type'">
             <a-tag color="geekblue" data-testid="ent-type-tag">{{ typeLabel(record) }}</a-tag>
             <a-tag v-if="vendorLabel(record)" color="blue">{{ vendorLabel(record) }}</a-tag>
+            <a-tag v-if="record.descriptor?.category" color="purple" data-testid="ent-category-tag">
+              {{ record.descriptor.category }}
+            </a-tag>
           </template>
           <template v-else-if="column.key === 'created_at'">
             <span class="mono">{{ formatTime(record.created_at) }}</span>
@@ -541,6 +544,11 @@
               <a-input v-model:value="wizardForm.path" />
             </a-form-item>
           </template>
+          <a-form-item :label="t('ontology.entCategory')">
+            <a-input v-model:value="wizardForm.category" data-testid="ent-category"
+                     :placeholder="t('ontology.entCategoryPh')" />
+            <p class="field-hint">{{ t('ontology.entCategoryHint') }}</p>
+          </a-form-item>
         </a-form>
       </div>
 
@@ -1097,6 +1105,7 @@ const wizardTestResult = ref<{ status: string; reason: string } | null>(null)
 const emptyForm = () => ({
   source_id: '',
   kind: '' as ConnectKind | '',
+  category: '',
   driver: 'postgresql',
   cursorColumn: '',
   base_url: '',
@@ -1343,6 +1352,7 @@ const buildDescriptor = (): EnterpriseDescriptor => {
     validFrom: wizardForm.validFrom || undefined,
     validUntil: wizardForm.validUntil || undefined,
   }
+  if (wizardForm.category.trim()) d.category = wizardForm.category.trim()
   if (wizardForm.objectKind === 'column') d.object.column = wizardForm.objectValue
   else if (wizardForm.objectKind === 'template') d.object.template = wizardForm.objectValue
   else if (wizardForm.objectKind === 'term') d.object.termId = wizardForm.objectValue
@@ -1467,6 +1477,7 @@ const openEdit = (row: EnterpriseSourceConfig) => {
   Object.assign(wizardForm, emptyForm(), {
     source_id: row.source_id,
     kind,
+    category: d.category || '',
     driver: d.driver || 'postgresql',
     cursorColumn: d.cursorColumn || '',
     host: d.host || '',

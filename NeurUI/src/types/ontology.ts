@@ -199,6 +199,55 @@ export interface OntologySchemaData {
   tenant_scoped: boolean
 }
 
+/** UO-4 管理员只读运营读数（GET /ontology/operations）。 */
+export interface OntologyOperationsReadout {
+  tenant_id?: string
+  agent_id?: string
+  generated_at?: string
+  usage: Record<string, any>
+  by_term: Array<Record<string, any>>
+  by_category: Array<Record<string, any>>
+  by_source_type: Array<Record<string, any>>
+  top_facts: Array<Record<string, any>>
+  gap_queue: Array<Record<string, any>>
+  suggestions: Array<Record<string, any>>
+  quality_metrics?: Record<string, any> | null
+  quality_error?: string
+}
+
+/** UO-8：公开词汇表/契约与 OKF bundle 互操作。 */
+export interface OntologyContractDescriptor {
+  format?: string
+  contractVersion?: string
+  vocabulary?: Record<string, any>
+  api?: Record<string, any>
+  mcp?: Record<string, any>
+  exportFormats?: string[]
+  importFormats?: string[]
+  standards?: Record<string, any>
+  [key: string]: unknown
+}
+
+export interface OkfBundleExport {
+  bundle_format?: string
+  okf_version?: string
+  files: Record<string, string>
+}
+
+export interface OkfImportResult {
+  accepted?: boolean
+  dry_run?: boolean
+  documentKind?: string
+  okfVersion?: string
+  terms?: number
+  rules?: number
+  skipped?: number
+  preflight?: Array<Record<string, any>>
+  note?: string
+  baselineId?: string
+  [key: string]: unknown
+}
+
 // ---------------------------------------------------------------------------
 // 关系候选（B8，只人工批准）
 // ---------------------------------------------------------------------------
@@ -511,6 +560,8 @@ export interface OntologyStateMachineRow {
 
 export interface EnterpriseDescriptor {
   sourceType: 'sql' | 'erp_api' | 'event_stream' | 'file' | 'http_pull' | 'chat' | string
+  /** UO-3：来源业务分类（写入派生事实，供部门分类白名单继承） */
+  category?: string
   columns: string[]
   subject: { template?: string; column?: string }
   predicate: { termId: string }

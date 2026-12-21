@@ -269,6 +269,12 @@
               @open="openMessageArtifact"
             />
 
+            <!-- UO-6 逐引用结果反馈：仅回答带知识引用 id 时出现，与整轮赞踩分开写 -->
+            <MessageCitationFeedback
+              v-if="msg.role === 'assistant' && msg.citationIds && msg.citationIds.length > 0"
+              :citation-ids="msg.citationIds"
+            />
+
             <!-- Message footer: 时间 + 操作条（复制 / 点赞点踩 / 编辑 / 删除轮次） -->
             <div v-if="!msg.streaming && !isEditingMessage(absIdx(idx))" class="nr-msg-footer">
               <span v-if="displayTime(msg)" class="nr-msg-time">{{ displayTime(msg) }}</span>
@@ -540,6 +546,7 @@ import { renderMarkdown } from '@/utils/markdown'
 import { revokeMessageBlobUrls } from '@/utils/blobUrls'
 import { openArtifactTab, openCodeBlockTab, openFileTab, openImageTab, openToolResultArtifacts, artifactFromEvent, artifactsFromToolResult, mergeMessageArtifacts, openMessageArtifact, type ArtifactEventPayload, type MessageArtifact } from '@/utils/artifacts'
 import ArtifactCard from '@/components/chat/ArtifactCard.vue'
+import MessageCitationFeedback from '@/components/chat/MessageCitationFeedback.vue'
 import MessageContent from '@/components/chat/MessageContent.vue'
 import MessageSteps from '@/components/chat/MessageSteps.vue'
 import { uiMessage } from '@/utils/message'

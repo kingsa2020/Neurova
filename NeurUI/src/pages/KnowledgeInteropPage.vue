@@ -31,12 +31,36 @@
       </div>
     </GlassPanel>
 
+    <!-- UO-8：公开词汇表与契约版本（登录可读；不冒充导出格式卡） -->
+    <GlassPanel class="panel" data-testid="vocab-contract-panel">
+      <div class="panel-head">
+        <span class="panel-title" data-testid="vocab-contract-title">{{ t('ontology.vocabContractTitle') }}</span>
+      </div>
+      <p class="honest-note">{{ t('ontology.vocabContractNote') }}</p>
+      <div class="format-grid">
+        <div class="format-card format-card--live" data-testid="vocabulary-card">
+          <div class="format-name">{{ t('ontology.vocabularyName') }}</div>
+          <p class="format-desc">{{ t('ontology.vocabularyDesc') }}</p>
+          <GlassButton size="sm" :loading="vocabLoading" data-testid="download-vocabulary-btn"
+                       @click="downloadVocabulary">{{ t('ontology.exportDownload') }}</GlassButton>
+        </div>
+        <div class="format-card format-card--live" data-testid="contract-card">
+          <div class="format-name">{{ t('ontology.contractName') }}</div>
+          <p class="format-desc">{{ t('ontology.contractDesc') }}</p>
+          <GlassButton size="sm" :loading="contractLoading" data-testid="download-contract-btn"
+                       @click="downloadContract">{{ t('ontology.exportDownload') }}</GlassButton>
+        </div>
+      </div>
+      <p v-if="contractSummary" class="honest-note mono" data-testid="contract-summary">{{ contractSummary }}</p>
+    </GlassPanel>
+
     <!-- P2-4：Ossie 风格语义模型导入（admin；缺省 dry-run 预检，apply 才成版） -->
     <GlassPanel class="panel">
       <div class="panel-head">
         <span class="panel-title" data-testid="ossie-import-title">{{ t('ontology.ossieImportTitle') }}</span>
         <span class="admin-note">{{ t('ontology.exportAdminOnly') }}</span>
       </div>
+      <p class="honest-note" data-testid="ossie-import-note">{{ t('ontology.ossieImportNote') }}</p>
       <a-textarea
         v-model:value="ossieDocument"
         :rows="6"
@@ -70,6 +94,55 @@
             <span class="mono">{{ finding.term_id }}</span> — {{ finding.finding }}
           </li>
         </ul>
+      </div>
+    </GlassPanel>
+
+    <!-- UO-8：OKF v0.2 bundle 导入导出（导出登录可读；导入仅 admin，缺省 dry-run） -->
+    <GlassPanel class="panel" data-testid="okf-panel">
+      <div class="panel-head">
+        <span class="panel-title" data-testid="okf-title">{{ t('ontology.okfTitle') }}</span>
+        <span class="admin-note">{{ t('ontology.exportAdminOnly') }}</span>
+      </div>
+      <p class="honest-note">{{ t('ontology.okfExportNote') }}</p>
+      <div class="ossie-actions">
+        <GlassButton size="sm" :loading="okfExporting" data-testid="okf-export-btn"
+                     @click="downloadOkfBundle">{{ t('ontology.okfExportBtn') }}</GlassButton>
+      </div>
+      <a-textarea
+        v-model:value="okfDocument"
+        :rows="5"
+        class="ossie-textarea"
+        data-testid="okf-import-input"
+        :placeholder="t('ontology.okfImportPlaceholder')"
+      />
+      <div class="ossie-actions">
+        <a-checkbox v-model:checked="okfDryRun" data-testid="okf-dryrun-switch">
+          {{ t('ontology.ossieDryRun') }}
+        </a-checkbox>
+        <GlassButton
+          size="sm"
+          variant="primary"
+          :loading="okfImporting"
+          :disabled="!isAdmin || !okfDocument.trim()"
+          data-testid="okf-import-btn"
+          @click="doOkfImport"
+        >{{ t('ontology.ossieImportBtn') }}</GlassButton>
+      </div>
+      <div v-if="okfResult" class="ossie-result" data-testid="okf-import-result">
+        <a-alert
+          :type="okfResult.accepted ? 'success' : (okfDryRunPassed ? 'info' : 'warning')"
+          show-icon
+          :message="okfResult.accepted ? t('ontology.ossieImportAccepted') : (okfDryRunPassed ? t('ontology.okfDryRunPassed') : t('ontology.ossieImportRejected'))"
+        />
+        <p v-if="okfResult.baselineId" class="ossie-line mono">baseline: {{ okfResult.baselineId }}</p>
+        <p class="ossie-line" data-testid="okf-import-stats">
+          {{ t('ontology.okfImportStats', {
+            terms: okfResult.terms ?? 0,
+            rules: okfResult.rules ?? 0,
+            skipped: okfResult.skipped ?? 0,
+          }) }}
+        </p>
+        <p v-if="okfResult.note" class="ossie-line">{{ okfResult.note }}</p>
       </div>
     </GlassPanel>
 
@@ -226,8 +299,12 @@ import {
   uploadOntologyRdfXml,
   previewOntologyRdfImport,
   resolveOntologyIri,
+  getOntologyVocabulary,
+  getOntologyContract,
+  exportOkfBundle,
+  importOkfBundle,
 } from '@/api/modules/ontology'
-import type { IriResolution, OssieImportResult, RdfImportPreview } from '@/types/ontology'
+import type { IriResolution, OkfImportResult, OssieImportResult, RdfImportPreview } from '@/types/ontology'
 import { jsonOrDash } from '@/utils/ontologyFormat'
 
 const authStore = useAuthStore()
@@ -254,6 +331,7 @@ const FORMATS: ExportFormat[] = [
   { key: 'cypher', name: 'Cypher', desc: 'CREATE statements dump', filename: 'ontology-export.cypher', mime: 'text/plain', run: () => exportOntologyCypher() },
   { key: 'csv', name: 'CSV', desc: 'nodes / edges dual file', filename: 'ontology-export.csv', mime: 'text/csv', run: () => exportOntologyCsv() },
   { key: 'ossie', name: 'Ossie YAML', desc: t('ontology.ossieExportBtn'), filename: 'ontology-export.ossie.yaml', mime: 'application/yaml', run: () => exportOssieYaml() },
+  { key: 'ossie-official', name: 'Apache Ossie ontology', desc: t('ontology.ossieOfficialDesc'), filename: 'ontology-export.ossie-official.yaml', mime: 'application/yaml', run: () => exportOssieYaml('ossie') },
 ]
 
 const exportingFormat = ref('')
@@ -267,6 +345,105 @@ const ossieDocument = ref('')
 const ossieDryRun = ref(true)
 const ossieImporting = ref(false)
 const ossieResult = ref<OssieImportResult | null>(null)
+
+// UO-8：公开词汇表/契约与 OKF bundle（读面登录可用；OKF 导入仅 admin + dry-run）
+const vocabLoading = ref(false)
+const contractLoading = ref(false)
+const contractSummary = ref('')
+const okfExporting = ref(false)
+const okfImporting = ref(false)
+const okfDryRun = ref(true)
+const okfDocument = ref('')
+const okfResult = ref<OkfImportResult | null>(null)
+// dry-run 成功时后端 accepted 恒 false（未落库不等于被拒）；无 preflight finding 才算预检通过
+const okfDryRunPassed = computed(() => Boolean(okfResult.value?.dry_run && !(okfResult.value?.preflight?.length)))
+
+function downloadText(filename: string, text: string, mime: string) {
+  const url = URL.createObjectURL(new Blob([text], { type: mime }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
+async function downloadVocabulary() {
+  if (vocabLoading.value) return
+  vocabLoading.value = true
+  try {
+    const text = await getOntologyVocabulary('turtle')
+    downloadText('ontology-vocabulary.ttl', text, 'text/turtle')
+  } catch {
+    message.error(t('common.error'))
+  } finally {
+    vocabLoading.value = false
+  }
+}
+
+async function downloadContract() {
+  if (contractLoading.value) return
+  contractLoading.value = true
+  try {
+    const res: any = await getOntologyContract()
+    const data = res?.data ?? res ?? {}
+    contractSummary.value = [
+      data.contractVersion ? `contract ${data.contractVersion}` : '',
+      data.vocabulary?.version ? `vocabulary ${data.vocabulary.version}` : '',
+      data.standards?.ossie?.specVersion ? `ossie ${data.standards.ossie.specVersion}` : '',
+      data.standards?.okf?.version ? `okf ${data.standards.okf.version}` : '',
+    ].filter(Boolean).join(' · ')
+    downloadText('ontology-contract.json', JSON.stringify(data, null, 2), 'application/json')
+  } catch {
+    message.error(t('common.error'))
+  } finally {
+    contractLoading.value = false
+  }
+}
+
+async function downloadOkfBundle() {
+  if (okfExporting.value) return
+  okfExporting.value = true
+  try {
+    const res: any = await exportOkfBundle()
+    const data = res?.data ?? res ?? {}
+    downloadText(
+      'ontology-export.okf.json',
+      JSON.stringify({ okf_version: data.okf_version || '0.2', files: data.files || {} }, null, 2),
+      'application/json',
+    )
+  } catch {
+    message.error(t('common.error'))
+  } finally {
+    okfExporting.value = false
+  }
+}
+
+async function doOkfImport() {
+  const text = okfDocument.value.trim()
+  if (!text) return
+  let parsed: any
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    message.error(t('ontology.okfInvalidJson'))
+    return
+  }
+  const bundle = parsed?.files && typeof parsed.files === 'object' ? parsed.files : parsed
+  if (!bundle || typeof bundle !== 'object' || Array.isArray(bundle)) {
+    message.error(t('ontology.okfInvalidJson'))
+    return
+  }
+  okfImporting.value = true
+  try {
+    const res: any = await importOkfBundle(bundle, !okfDryRun.value)
+    okfResult.value = (res?.data ?? res ?? null) as OkfImportResult | null
+  } catch (e: any) {
+    const detail = e?.response?.data?.detail
+    message.error(typeof detail === 'string' ? detail : t('ontology.okfLoadFailed'))
+  } finally {
+    okfImporting.value = false
+  }
+}
 
 // OC-5：RDF/XML inert 导入预览（上传留档后读摘要；或直接按 sha 查询）
 const rdfFile = ref<File | null>(null)
@@ -374,12 +551,7 @@ async function downloadFormat(format: ExportFormat) {
   exportingFormat.value = format.key
   try {
     const text = await format.run()
-    const url = URL.createObjectURL(new Blob([text], { type: format.mime }))
-    const link = document.createElement('a')
-    link.href = url
-    link.download = format.filename
-    link.click()
-    URL.revokeObjectURL(url)
+    downloadText(format.filename, text, format.mime)
   } catch {
     // 403（非管理员）等失败由拦截器记录；这里显式报错不吞
     message.error(t('common.error'))

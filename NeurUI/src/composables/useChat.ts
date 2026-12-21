@@ -86,6 +86,17 @@ export interface UseChatOptions {
 /** 会话切换请求序号（BUG-3 守卫） */
 let switchSessionSeq = 0
 
+/** UO-6：合并回答 metadata 里的事实引用与条目引用 id（去重保序）。 */
+function mergeCitationIds(metadata: Record<string, unknown> | undefined): string[] | undefined {
+  if (!metadata) return undefined
+  const raw = [
+    ...(Array.isArray(metadata.knowledge_citation_ids) ? metadata.knowledge_citation_ids : []),
+    ...(Array.isArray(metadata.knowledge_entry_citation_ids) ? metadata.knowledge_entry_citation_ids : []),
+  ]
+  const ids = [...new Set(raw.map((id) => String(id || '').trim()).filter(Boolean))]
+  return ids.length > 0 ? ids : undefined
+}
+
 export function useChat(options: UseChatOptions = {}) {
   const store = useChatStore()
 
@@ -333,6 +344,8 @@ export function useChat(options: UseChatOptions = {}) {
           // 旧记录缺 timestamp 时回退 metadata.client_timestamp（chat 请求携带）
           timestamp: m.timestamp || m.metadata?.client_timestamp || undefined,
           feedback: m.metadata?.feedback,
+          // UO-6：把回答落盘的引用结果暴露给消息面（事实 id 优先、条目 id 兜底）
+          citationIds: mergeCitationIds(m.metadata),
           // 钩子/检查点
           checkpoint: Boolean(m.metadata?.checkpoint),
           // P1（loop 对照 #2）：轮内注入来源（历史回放据此渲染弱化注记）

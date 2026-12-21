@@ -32,8 +32,12 @@ import type {
   Nl2SqlHistoryRow,
   OntologyActionRow,
   OntologyComputeResult,
+  OntologyContractDescriptor,
   OntologyDecisionChainNode,
   OntologyDecisionRow,
+  OntologyOperationsReadout,
+  OkfBundleExport,
+  OkfImportResult,
   OntologySimulationReport,
   OntologySimulationRow,
   OntologyEnvelope,
@@ -80,6 +84,25 @@ export function listOntologyTerms(params?: { limit?: number; cursor?: string; fi
 
 export function getOntologySchema() {
   return api.get<ApiResponse<OntologySchemaData>>(`${BASE}/ontology/schema`)
+}
+
+/** UO-4：管理员只读运营读数（使用榜 / 缺口队列 / 带影响面建议）。 */
+export function getOntologyOperations(params?: { agent_id?: string; limit?: number }) {
+  return api.get<ApiResponse<OntologyOperationsReadout>>(`${BASE}/ontology/operations`, {
+    params: { agent_id: params?.agent_id, limit: params?.limit },
+  })
+}
+
+/** UO-8：公开词汇表（登录可读；default turtle；json 返回 JSON 文本）。 */
+export function getOntologyVocabulary(format: 'turtle' | 'json' = 'turtle') {
+  return api.get<string>(`${BASE}/ontology/vocabulary`, {
+    responseType: 'text', params: { format },
+  })
+}
+
+/** UO-8：本体契约描述符（词汇表/API/MCP/标准兼容层版本，登录可读）。 */
+export function getOntologyContract() {
+  return api.get<ApiResponse<OntologyContractDescriptor>>(`${BASE}/ontology/contract`)
 }
 
 /** G5：可用领域包清单（概要：packId/namespace/basedOn/note/termCount）。
@@ -812,14 +835,30 @@ export function detectSchemaFamilies(sourceId: string) {
 }
 
 /** P2-4：导出语义模型文档（YAML 文本）。 */
-export function exportOssieYaml() {
-  return api.get<string>(`${BASE}/ontology/export.ossie.yaml`, { responseType: 'text' })
+export function exportOssieYaml(profile: 'native' | 'ossie' = 'native') {
+  return api.get<string>(`${BASE}/ontology/export.ossie.yaml`, {
+    responseType: 'text',
+    params: profile === 'ossie' ? { profile } : {},
+  })
 }
 
 /** P2-4：导入语义模型文档（admin；缺省 dry-run 预检，apply 才成版）。 */
 export function importOssieYaml(document: string, apply: boolean, reason = '') {
   return api.post<ApiResponse<OssieImportResult>>(
     `${BASE}/ontology/import-ossie`, { document, apply, reason })
+}
+
+/** UO-8：导出 OKF v0.2 bundle（登录可读；files = {相对路径: 文本}）。 */
+export function exportOkfBundle() {
+  return api.get<ApiResponse<OkfBundleExport>>(`${BASE}/ontology/export.okf`)
+}
+
+/** UO-8：导入 OKF bundle（admin；缺省 dry-run 预检，apply 才成版）。 */
+export function importOkfBundle(
+  bundle: Record<string, string>, apply: boolean, reason = '',
+) {
+  return api.post<ApiResponse<OkfImportResult>>(
+    `${BASE}/ontology/import-okf`, { bundle, apply, reason })
 }
 
 /** OC-5：上传 RDF/XML（admin；inert 留档，不注册规则/形状）。 */

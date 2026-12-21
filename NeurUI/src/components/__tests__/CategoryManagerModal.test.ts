@@ -47,6 +47,10 @@ const messages = {
     catMgmtEnable: '启用',
     catMgmtDisable: '停用',
     catMgmtInactiveTag: '已停用',
+    catMgmtReviewers: '分类审核员',
+    catMgmtReviewersPh: 'user_id，逗号分隔',
+    catMgmtReviewersHint: '被指派的审核员可审批本分类公共库提交',
+    catMgmtReviewersLabel: '审核员',
   },
 }
 
@@ -119,6 +123,7 @@ describe('CategoryManagerModal 分类管理弹窗', () => {
       category_id: 'engineering',
       name: '工程规范',
       description: '基建文档',
+      reviewer_ids: [],
     })
     expect(listKnowledgeCategories).toHaveBeenCalledTimes(2)
     expect(wrapper.emitted('changed')).toBeTruthy()
@@ -135,8 +140,33 @@ describe('CategoryManagerModal 分类管理弹窗', () => {
     await inputs[1].setValue('产品手册（修订）')
     await wrapper.findAll('.glass-btn').find(b => b.text() === '保存')!.trigger('click')
     await flushPromises()
-    expect(updateKnowledgeCategory).toHaveBeenCalledWith('product', { name: '产品手册（修订）', description: '产品文档' })
+    expect(updateKnowledgeCategory).toHaveBeenCalledWith('product', {
+      name: '产品手册（修订）',
+      description: '产品文档',
+      reviewer_ids: [],
+    })
     expect(createKnowledgeCategory).not.toHaveBeenCalled()
+  })
+
+  it('编辑回填分类审核员并按列表提交 reviewer_ids（UO-5）', async () => {
+    listKnowledgeCategories.mockResolvedValue({
+      code: 0,
+      data: [{ category_id: 'finance', name: '财务', description: '', is_active: true,
+        reviewer_ids: ['u-rev1', 'u-rev2'] }],
+    })
+    const wrapper = mountModal()
+    await flushPromises()
+    const row = wrapper.findAll('.cat-row')[0]
+    expect(row.text()).toContain('u-rev1')
+    await row.findAll('.glass-btn').find(b => b.text() === '编辑')!.trigger('click')
+    const inputs = wrapper.findAll('input.ant-input')
+    expect((inputs[3].element as HTMLInputElement).value).toBe('u-rev1, u-rev2')
+    await inputs[3].setValue('u-rev2, u-rev3 u-rev2')
+    await wrapper.findAll('.glass-btn').find(b => b.text() === '保存')!.trigger('click')
+    await flushPromises()
+    expect(updateKnowledgeCategory).toHaveBeenCalledWith('finance', {
+      name: '财务', description: '', reviewer_ids: ['u-rev2', 'u-rev3'],
+    })
   })
 
   it('停用切换 is_active=true（复用走 update）', async () => {

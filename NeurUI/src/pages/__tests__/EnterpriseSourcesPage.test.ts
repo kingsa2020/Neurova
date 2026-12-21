@@ -323,6 +323,43 @@ describe('EnterpriseSourcesPage（新增向导）', () => {
     expect(body.descriptor.object).toEqual({ kind: 'column', column: 'status' })
   })
 
+  it('向导步 1 承载来源分类 category（UO-3）并随 descriptor 提交，列表回显', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+    await wrapper.find('[data-testid="ent-add-btn"]').trigger('click')
+    await wrapper.findAll('.kind-card')[0].trigger('click')
+    await wrapper.find('[data-testid="ent-wizard-next"]').trigger('click')
+    const inputs = wrapper.find('.stub-modal').findAll('.stub-input')
+    await inputs[0].setValue('finance_src')
+    await inputs[1].setValue('updated_at')
+    await inputs[2].setValue('db-host')
+    await inputs[3].setValue('5432')
+    await inputs[4].setValue('shop')
+    await inputs[5].setValue('orders')
+    const categoryInput = wrapper.find('[data-testid="ent-category"]')
+    expect(categoryInput.exists()).toBe(true)
+    await categoryInput.setValue(' finance ')
+    await wrapper.find('[data-testid="ent-wizard-next"]').trigger('click')
+    const step2Inputs = wrapper.find('.stub-modal').findAll('.stub-input')
+    await step2Inputs[0].setValue('order_id')
+    await step2Inputs[1].setValue('order_id')
+    await step2Inputs[2].setValue('has_status')
+    await step2Inputs[3].setValue('paid')
+    await wrapper.find('[data-testid="ent-wizard-next"]').trigger('click')
+    await wrapper.find('[data-testid="ent-wizard-save"]').trigger('click')
+    await flushPromises()
+    const body = submitMock.mock.calls[0][0]
+    expect(body.descriptor.category).toBe('finance')
+
+    listMock.mockResolvedValue({
+      code: 0,
+      data: { items: [sourceRow({ descriptor: { sourceType: 'sql', category: 'finance', columns: [] } })], total: 1 },
+    })
+    const listWrapper = mountPage()
+    await flushPromises()
+    expect(listWrapper.find('[data-testid="ent-category-tag"]').text()).toContain('finance')
+  })
+
   it('向导步 1 类型卡映射：企微卡 → descriptor.sourceType=chat 且 vendor=wecom', async () => {
     const wrapper = mountPage()
     await flushPromises()

@@ -124,6 +124,10 @@
               </template>
               <span v-else class="kb-src-empty">{{ t('knowledge.sourcesEmpty') }}</span>
             </div>
+            <div v-if="(record.linked_term_ids || []).length" class="kb-meta-line" data-testid="kb-linked-terms-row">
+              <span class="kb-meta-name">{{ t('knowledge.linkedTerms') }}</span>
+              <a-tag v-for="tid in record.linked_term_ids" :key="tid">{{ tid }}</a-tag>
+            </div>
           </div>
         </template>
         <template #bodyCell="{ column, record }">
@@ -205,6 +209,9 @@
                 @click="openCopiesModal(record)"
               >
                 {{ t('knowledge.copiesBtn') }}
+              </GlassButton>
+              <GlassButton variant="ghost" size="sm" data-testid="kb-page-btn" @click="openPageView(record)">
+                {{ t('knowledge.pageViewBtn') }}
               </GlassButton>
               <GlassButton variant="ghost" size="sm" @click="editItem(record)">
                 {{ t('common.edit') }}
@@ -318,8 +325,8 @@
       </a-list>
     </GlassPanel>
 
-    <!-- Admin: Public Submissions Review -->
-    <GlassPanel v-if="isAdmin" class="kb-review">
+    <!-- Admin: Public Submissions Review (admin 或分类审核员可见) -->
+    <GlassPanel v-if="canReviewPublic" class="kb-review">
       <div class="kb-review-header">
         <h3 class="kb-review-title">{{ t('knowledge.adminReview') }}</h3>
       </div>
@@ -612,6 +619,16 @@
             :placeholder="t('knowledge.categoryPlaceholder')"
           />
         </a-form-item>
+        <a-form-item :label="t('knowledge.linkedTerms')">
+          <a-select
+            v-model:value="form.linked_term_ids"
+            mode="multiple"
+            :options="ontologyTermOptions"
+            allow-clear
+            :placeholder="t('knowledge.linkedTermsPlaceholder')"
+            data-testid="knowledge-linked-terms"
+          />
+        </a-form-item>
         <a-form-item :label="t('knowledge.itemContent')">
           <a-textarea v-model:value="form.content" :rows="10" :placeholder="t('knowledge.contentPlaceholder')" />
           <!-- P1#7 切分 live-preview：与生产单源（split_with_meta/build_entry_chunks） -->
@@ -671,6 +688,33 @@
           </div>
         </a-form-item>
       </a-form>
+    </a-modal>
+
+    <!-- UO-5 页面视图：条目 + 业务域（分类/审核员）+ 术语链接 + 派生页面状态 -->
+    <a-modal
+      v-model:open="pageViewVisible"
+      :title="t('knowledge.pageViewTitle')"
+      :footer="null"
+      width="560px"
+    >
+      <div v-if="pageView" data-testid="knowledge-page-view">
+        <p><strong>{{ t('knowledge.pageState') }}:</strong> {{ pageView.page_state || '-' }}</p>
+        <p>
+          <strong>{{ t('knowledge.pageDomain') }}:</strong>
+          {{ pageView.domain?.name || pageView.domain?.category_id || '-' }}
+          <template v-if="(pageView.domain?.reviewer_ids ?? []).length">
+            · {{ t('knowledge.catMgmtReviewers') }}: {{ (pageView.domain?.reviewer_ids ?? []).join(', ') }}
+          </template>
+        </p>
+        <p><strong>{{ t('knowledge.pageRevisions') }}:</strong> {{ pageView.revision_count ?? 0 }}</p>
+        <div>
+          <strong>{{ t('knowledge.linkedTerms') }}:</strong>
+          <a-tag v-for="term in pageView.linked_terms ?? []" :key="term.term_id">
+            {{ term.label || term.term_id }} ({{ term.kind || '-' }})
+          </a-tag>
+          <span v-if="!(pageView.linked_terms ?? []).length">-</span>
+        </div>
+      </div>
     </a-modal>
 
     <!-- Import Modal -->
@@ -1107,8 +1151,10 @@ import {
   listIdentityReviews,
   resolveIdentityReview,
   scanIdentityReviews,
+  getKnowledgePage,
+  type KnowledgePageView,
 } from '@/api/modules/knowledge'
-import type { KbConfig, KbCollection, KnowledgeNode, KnowledgeScope, KnowledgeConflict, ConflictTimeContext, DeletedKnowledge, GraphResolutionReview, IdentityReviewItem, KnowledgeChunkRow, IngressTask, IngressSpan } from '@/api/modules/knowledge'
+import type { KbConfig, KbCollection, KnowledgeNode, KnowledgeScope, KnowledgeConflict, ConflictTimeContext, DeletedKnowledge, GraphResolutionReview, IdentityReviewItem, KnowledgeChunkRow, IngressTask, IngressSpan, KnowledgeCategory } from '@/api/modules/knowledge'
 import { listKnowledgeCategories } from '@/api/modules/knowledge'
 import {
   listMcpSources,
@@ -1120,7 +1166,7 @@ import {
   importKnowledgeFile,
   importKnowledgeFromUrl,
 } from '@/api/modules/knowledge'
-import { listChunkStrategies, searchCommunityGraph, getOntologyBlockingStats, getOntologyConflictPolicy } from '@/api/modules/ontology'
+import { listChunkStrategies, searchCommunityGraph, getOntologyBlockingStats, getOntologyConflictPolicy, listOntologyTerms } from '@/api/modules/ontology'
 import { useAuthStore } from '@/stores/auth'
 import GlassPanel from '@/components/GlassPanel.vue'
 import KnowledgeSubjectSourceIdsPanel from '@/pages/KnowledgeSubjectSourceIdsPanel.vue'
@@ -1151,6 +1197,8 @@ interface KnowledgeItem {
   // P0-2 分块契约：块数 + 检索命中的块级溯源
   chunk_count?: number
   chunk_hits?: { chunk_index: number; content: string; score?: number }[]
+  // UO-5 页面术语链接（term_id 列表）
+  linked_term_ids?: string[]
 }
 
 const { t, te } = useI18n()
@@ -1180,6 +1228,11 @@ const annotationOpen = ref(false)
 const authStore = useAuthStore()
 const isAdmin = computed(() => authStore.user?.role === 'admin')
 const currentUserId = computed(() => String(authStore.user?.id ?? ''))
+const categoriesRaw = ref<KnowledgeCategory[]>([])
+// UO-5：分类审核员（业务域 curator）也可看/审公共库待审队列
+const canReviewPublic = computed(() =>
+  isAdmin.value
+  || categoriesRaw.value.some((c) => (c.reviewer_ids ?? []).includes(currentUserId.value)))
 
 // 共享 / 提交 / 审批
 const shareVisible = ref(false)
@@ -1252,6 +1305,23 @@ function onScopeChange() {
 }
 
 const categoryOptions = ref<{ label: string; value: string }[]>([])
+const ontologyTermOptions = ref<{ label: string; value: string }[]>([])
+
+async function fetchOntologyTermOptions() {
+  try {
+    const res: any = await listOntologyTerms({ limit: 500 })
+    const payload = res?.data ?? res ?? {}
+    const items: any[] = Array.isArray(payload) ? payload : (payload.items ?? [])
+    ontologyTermOptions.value = items
+      .filter((term) => term?.term_id)
+      .map((term) => ({
+        label: `${term.label || term.term_id} (${term.term_id})`,
+        value: String(term.term_id),
+      }))
+  } catch {
+    ontologyTermOptions.value = []
+  }
+}
 
 // 分类注册表（specs/2026-11-07 批 F2）：分类下拉的单源；服务端已按请求身份过滤
 const importCategory = ref('')
@@ -1260,10 +1330,12 @@ async function fetchCategories() {
   try {
     const res: any = await listKnowledgeCategories()
     const items: any[] = res?.data ?? res ?? []
+    categoriesRaw.value = items as KnowledgeCategory[]
     categoryOptions.value = items
       .filter((c) => c.is_active !== false)
       .map((c) => ({ label: c.name, value: c.category_id }))
   } catch {
+    categoriesRaw.value = []
     categoryOptions.value = []
   }
 }
@@ -1272,7 +1344,9 @@ async function fetchCategories() {
 const modalVisible = ref(false)
 const saving = ref(false)
 const editingItem = ref<KnowledgeItem | null>(null)
-const form = ref({ title: '', category: '', content: '', tags: [] as string[], author: '', geoLat: undefined as number | undefined, geoLon: undefined as number | undefined })
+const pageViewVisible = ref(false)
+const pageView = ref<KnowledgePageView | null>(null)
+const form = ref({ title: '', category: '', content: '', tags: [] as string[], author: '', geoLat: undefined as number | undefined, geoLon: undefined as number | undefined, linked_term_ids: [] as string[] })
 
 // A3 元数据过滤（后端 visible/search 已支持；这里只做入口与透传，判权在服务端）。
 const filterOpen = ref(false)
@@ -1702,11 +1776,31 @@ async function handlePreviewChunking() {
   }
 }
 
-async function handleSyncConfig(record: KbConfig) {
+async function handleSyncConfig(record: KbConfig, force = false) {
   syncingConfigId.value = record.id
   try {
-    const res: any = await syncKbConfig(record.id)
+    const res: any = await syncKbConfig(record.id, force)
     const st = res?.data || {}
+    if (st.failed_safe && !force) {
+      const planned = Number(st.planned_deletions ?? 0)
+      message.warning(t('knowledge.syncFailedSafe', { planned }))
+      Modal.confirm({
+        title: t('knowledge.syncForceTitle'),
+        content: t('knowledge.syncForceContent', { planned }),
+        okText: t('knowledge.syncForceConfirm'),
+        cancelText: t('common.cancel'),
+        okButtonProps: { danger: true },
+        onOk: () => handleSyncConfig(record, true),
+      })
+      return
+    }
+    if (st.forced) {
+      message.info(t('knowledge.syncForcedDone', {
+        deleted: st.deleted ?? 0,
+        upserted: st.upserted ?? 0,
+      }))
+      return
+    }
     message.info(
       t('knowledge.syncDone', {
         upserted: st.upserted ?? 0,
@@ -1930,8 +2024,19 @@ async function semanticSearchFn() {
 
 function openCreateModal() {
   editingItem.value = null
-  form.value = { title: '', category: '', content: '', tags: [], author: '', geoLat: undefined, geoLon: undefined }
+  form.value = { title: '', category: '', content: '', tags: [], author: '', geoLat: undefined, geoLon: undefined, linked_term_ids: [] }
+  void fetchOntologyTermOptions()
   modalVisible.value = true
+}
+
+async function openPageView(record: KnowledgeItem) {
+  try {
+    const res: any = await getKnowledgePage(record.id)
+    pageView.value = (res?.data ?? res ?? null) as KnowledgePageView | null
+    pageViewVisible.value = true
+  } catch (err: any) {
+    message.error(extractApiDetail(err) || t('knowledge.pageViewError'))
+  }
 }
 
 // ── 共享 / 提交公共库 / 管理员审批 ──────────────────────────
@@ -2059,7 +2164,7 @@ function handleSubmitPublic(record: KnowledgeItem) {
 }
 
 async function fetchSubmissions() {
-  if (!isAdmin.value) return
+  if (!canReviewPublic.value) return
   try {
     const res: any = await listPublicSubmissions()
     const data = res?.data ?? res
@@ -2408,8 +2513,10 @@ function editItem(item: KnowledgeItem) {
     tags: item.tags ?? [],
     author: (item as any).author ?? '',
     geoLat: (item as any).geo?.lat,
-    geoLon: (item as any).geo?.lon,
+    geoLon: (item as any)?.geo?.lon,
+    linked_term_ids: [...(item.linked_term_ids ?? [])],
   }
+  void fetchOntologyTermOptions()
   modalVisible.value = true
 }
 
@@ -2426,6 +2533,9 @@ async function saveItem() {
       if (form.value.content !== before.content) changed.content = form.value.content
       if (JSON.stringify(form.value.tags ?? []) !== JSON.stringify(before.tags ?? [])) {
         changed.tags = form.value.tags
+      }
+      if (JSON.stringify(form.value.linked_term_ids ?? []) !== JSON.stringify(before.linked_term_ids ?? [])) {
+        changed.linked_term_ids = form.value.linked_term_ids
       }
       if (!Object.keys(changed).length) {
         modalVisible.value = false
@@ -2688,10 +2798,9 @@ async function handleDeleteCollection(record: KbCollection) {
 
 onMounted(() => {
   fetchKnowledge()
-  fetchCategories()
+  void fetchCategories().then(() => fetchSubmissions())
   fetchKbConfigs()
   fetchKbCollections()
-  fetchSubmissions()
   fetchConflicts()
   fetchTombstones()
   fetchResolutionReviews()

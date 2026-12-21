@@ -23,6 +23,12 @@
         <span class="cat-field-label">{{ t('common.description') }}</span>
         <a-input v-model:value="description" />
       </div>
+      <div class="cat-field">
+        <span class="cat-field-label">{{ t('knowledge.catMgmtReviewers') }}</span>
+        <a-input v-model:value="reviewerIdsText" data-testid="cat-reviewers-input"
+                 :placeholder="t('knowledge.catMgmtReviewersPh')" />
+        <span class="cat-field-hint">{{ t('knowledge.catMgmtReviewersHint') }}</span>
+      </div>
       <div class="cat-form-actions">
         <GlassButton variant="ghost" size="sm" v-if="editingId" @click="resetForm">{{ t('common.cancel') }}</GlassButton>
         <GlassButton variant="primary" size="sm" @click="submit">{{ editingId ? t('common.save') : t('knowledge.catMgmtNew') }}</GlassButton>
@@ -37,7 +43,12 @@
             <span class="cat-name">{{ cat.name }}</span>
             <a-tag v-if="cat.is_active === false" class="cat-inactive-tag">{{ t('knowledge.catMgmtInactiveTag') }}</a-tag>
           </div>
-          <div class="cat-meta">{{ cat.category_id }}<template v-if="cat.description"> · {{ cat.description }}</template></div>
+          <div class="cat-meta">
+            {{ cat.category_id }}<template v-if="cat.description"> · {{ cat.description }}</template>
+            <template v-if="(cat.reviewer_ids ?? []).length">
+              · {{ t('knowledge.catMgmtReviewersLabel') }}: {{ (cat.reviewer_ids ?? []).join(', ') }}
+            </template>
+          </div>
           <div class="cat-ops">
             <GlassButton variant="ghost" size="sm" @click="startEdit(cat)">{{ t('common.edit') }}</GlassButton>
             <GlassButton variant="ghost" size="sm" @click="toggleActive(cat)">
@@ -86,6 +97,11 @@ const editingId = ref('')
 const categoryId = ref('')
 const name = ref('')
 const description = ref('')
+const reviewerIdsText = ref('')
+
+const parseReviewerIds = () => Array.from(new Set(
+  reviewerIdsText.value.split(/[,，;；\s]+/).map((s) => s.trim()).filter(Boolean),
+))
 
 /** 全量清单（include_inactive=true 仅 admin——本组件只挂 admin 入口） */
 const fetchCategories = async () => {
@@ -105,6 +121,7 @@ const resetForm = () => {
   categoryId.value = ''
   name.value = ''
   description.value = ''
+  reviewerIdsText.value = ''
 }
 
 const close = () => {
@@ -128,7 +145,11 @@ const submit = async () => {
       return
     }
     try {
-      await updateKnowledgeCategory(editingId.value, { name: name.value.trim(), description: description.value })
+      await updateKnowledgeCategory(editingId.value, {
+        name: name.value.trim(),
+        description: description.value,
+        reviewer_ids: parseReviewerIds(),
+      })
       message.success(t('knowledge.catMgmtUpdated'))
       resetForm()
       await fetchCategories()
@@ -144,7 +165,12 @@ const submit = async () => {
     return
   }
   try {
-    await createKnowledgeCategory({ category_id: trimmedId, name: name.value.trim(), description: description.value })
+    await createKnowledgeCategory({
+      category_id: trimmedId,
+      name: name.value.trim(),
+      description: description.value,
+      reviewer_ids: parseReviewerIds(),
+    })
     message.success(t('knowledge.catMgmtCreated'))
     resetForm()
     await fetchCategories()
@@ -159,6 +185,7 @@ const startEdit = (cat: KnowledgeCategory) => {
   categoryId.value = cat.category_id
   name.value = cat.name
   description.value = cat.description || ''
+  reviewerIdsText.value = (cat.reviewer_ids ?? []).join(', ')
 }
 
 const toggleActive = async (cat: KnowledgeCategory) => {

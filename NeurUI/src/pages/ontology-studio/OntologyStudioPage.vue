@@ -58,7 +58,7 @@
       <GlassCard class="sections-card">
         <div class="sections-nav" role="tablist">
           <button
-            v-for="sec in SECTIONS"
+            v-for="sec in visibleSections"
             :key="sec.key"
             type="button"
             role="tab"
@@ -87,6 +87,7 @@
           <StudioReasoningSection v-else-if="activeSection === 'reasoning'" :schema="schema" />
           <StudioReleaseSection v-else-if="activeSection === 'release'" :is-admin="isAdmin" />
           <StudioRuntimeSection v-else-if="activeSection === 'runtime'" />
+          <StudioOperationsSection v-else-if="activeSection === 'operations'" :agent-id="agentId" />
           <StudioViewsSection v-else-if="activeSection === 'views'" />
           <StudioSettingsSection v-else-if="activeSection === 'settings'" />
         </div>
@@ -114,10 +115,11 @@ import StudioShapesSection from './StudioShapesSection.vue'
 import StudioReasoningSection from './StudioReasoningSection.vue'
 import StudioReleaseSection from './StudioReleaseSection.vue'
 import StudioRuntimeSection from './StudioRuntimeSection.vue'
+import StudioOperationsSection from './StudioOperationsSection.vue'
 import StudioViewsSection from './StudioViewsSection.vue'
 import StudioSettingsSection from './StudioSettingsSection.vue'
 
-type SectionKey = 'overview' | 'cq' | 'terms' | 'relations' | 'suggestions' | 'shapes' | 'reasoning' | 'release' | 'runtime' | 'views' | 'settings'
+type SectionKey = 'overview' | 'cq' | 'terms' | 'relations' | 'suggestions' | 'shapes' | 'reasoning' | 'release' | 'runtime' | 'operations' | 'views' | 'settings'
 
 const SECTIONS: Array<{ key: SectionKey; labelKey: string }> = [
   { key: 'overview', labelKey: 'navOverview' },
@@ -129,6 +131,7 @@ const SECTIONS: Array<{ key: SectionKey; labelKey: string }> = [
   { key: 'reasoning', labelKey: 'navReasoning' },
   { key: 'release', labelKey: 'navRelease' },
   { key: 'runtime', labelKey: 'navRuntime' },
+  { key: 'operations', labelKey: 'navOperations' },
   { key: 'views', labelKey: 'navViews' },
   { key: 'settings', labelKey: 'navSettings' },
 ]
@@ -141,6 +144,9 @@ const isAdmin = computed(() => {
   const user = authStore.user as { role?: string } | null | undefined
   return user?.role === 'admin'
 })
+// UO-4：运营读数仅管理员可见（后端 /ontology/operations 同有 admin 门）
+const visibleSections = computed(() =>
+  SECTIONS.filter((sec) => sec.key !== 'operations' || isAdmin.value))
 
 const loading = ref(false)
 const loadError = ref(false)
