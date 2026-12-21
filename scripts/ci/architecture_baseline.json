@@ -21,6 +21,8 @@
     "neurova/collaboration/neurflow/builtin.py": 3302,
     "neurova/computer_use/browser_manager.py": 1303,
     "neurova/context/orchestrator.py": 4639,
+    "neurova/knowledge/foundation/knowledge_facts.py": 3227,
+    "neurova/knowledge/repository.py": 3052,
     "neurova/post_chat_pipeline.py": 3960,
     "neurova/tool_executor.py": 9457
   }
