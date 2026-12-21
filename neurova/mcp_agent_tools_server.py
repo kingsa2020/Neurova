@@ -47,6 +47,10 @@ from starlette.responses import JSONResponse
 
 from neurova.core.identity_context import set_request_user_id
 from neurova.core.logger import get_logger
+from neurova.knowledge.ontology.contract import (
+    MCP_AGENT_TOOLS_SERVER_NAME,
+    ONTOLOGY_MCP_CONTRACT_VERSION,
+)
 from neurova.mcp_ontology_server import (
     AgentAccessDeniedError,
     _agentIdOf,
@@ -64,8 +68,8 @@ _MCP_INSTRUCTIONS = (
     "全部工具只读无副作用；数据范围按调用凭据的租户/属主隔离。"
 )
 
-_SERVER = MCPServer(name="neurova-agent-tools", instructions=_MCP_INSTRUCTIONS,
-                    version="1.0.0")
+_SERVER = MCPServer(name=MCP_AGENT_TOOLS_SERVER_NAME, instructions=_MCP_INSTRUCTIONS,
+                    version=ONTOLOGY_MCP_CONTRACT_VERSION)
 
 # 输出有界三层：单文本字段 / 单工具结果条数 / 整体 JSON 体。超限一律留痕
 # （truncated 标记或截断后缀），不静默丢字。

@@ -75,7 +75,7 @@ DOMAINS = (
              "knowledge_ontology_graph_io", "knowledge_ontology_pipeline",
              "knowledge_ontology_reasoning", "knowledge_ontology_registry",
              "knowledge_ontology_write", "knowledge_ontology_read",
-             "knowledge_ontology_state_plan"),
+             "knowledge_ontology_state_plan", "knowledge_ontology_contract"),
             (
                 "knowledge_core",
                 "knowledge_sharing",
@@ -89,6 +89,7 @@ DOMAINS = (
                 "knowledge_schema_suggester",  # 对照研究 P1-2：schema 术语/关系建议面
                 "knowledge_nl2sql",            # 对照研究 P1-4：问数面（env 默认关）
                 "knowledge_ossie",             # 对照研究 P2-4：语义模型 YAML 互操作
+                "knowledge_okf",               # UO-8：OKF v0.2 bundle 互操作
             ),
         ),
         delegated_prefixes=None,

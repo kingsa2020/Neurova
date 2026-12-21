@@ -31,6 +31,9 @@ logger = get_logger(__name__)
 router = APIRouter()
 from neurova.api.endpoints.knowledge_ontology_iri import router as _iriRouter
 router.include_router(_iriRouter)
+# UO-8：公开词汇表与契约版本读面（登录可读，字面路径）
+from neurova.api.endpoints.knowledge_ontology_contract import router as _contractRouter
+router.include_router(_contractRouter)
 
 from neurova.api.endpoints.knowledge_ontology_common import (
     _actorOf,

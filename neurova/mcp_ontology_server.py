@@ -30,6 +30,10 @@ from starlette.routing import Route
 
 from neurova.core.logger import get_logger
 from neurova.core.tenant_scope import resolve_tenant
+from neurova.knowledge.ontology.contract import (
+    MCP_ONTOLOGY_SERVER_NAME,
+    ONTOLOGY_MCP_CONTRACT_VERSION,
+)
 
 logger = get_logger(__name__)
 
@@ -39,8 +43,8 @@ _MCP_INSTRUCTIONS = (
     "经逐字可核闸与候选/冲突异步人审兜底）。所有读写按调用凭据的租户隔离。"
 )
 
-_SERVER = MCPServer(name="neurova-ontology", instructions=_MCP_INSTRUCTIONS,
-                    version="1.0.0")
+_SERVER = MCPServer(name=MCP_ONTOLOGY_SERVER_NAME, instructions=_MCP_INSTRUCTIONS,
+                    version=ONTOLOGY_MCP_CONTRACT_VERSION)
 
 
 # ── M0 鉴权（双支持拍板：服务令牌/API key/JWT；全不成立 fail-closed 401）──────

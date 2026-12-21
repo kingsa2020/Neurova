@@ -4,7 +4,7 @@
 > **生成命令**：`python scripts/generate_api_inventory.py --write`
 > **快照日期**：2026-12-21
 > **事实源**：前端模块 `NeurUI/src/api/modules/`；后端端点 `neurova/api/endpoints/`与真实 `create_app().openapi()`。
-> **真实 API 读数**：端点模块 101 个；OpenAPI 路径 1208 条；HTTP 操作 1407 个（DELETE 84 / GET 648 / PATCH 2 / POST 572 / PUT 101）。
+> **真实 API 读数**：端点模块 101 个；OpenAPI 路径 1212 条；HTTP 操作 1411 个（DELETE 84 / GET 651 / PATCH 2 / POST 573 / PUT 101）。
 > 本表**由脚本产出，不要手改**；接口报文与字段以 [API_REFERENCE.md](../02-api/API_REFERENCE.md) 为准。
 
 过期判据不是日历而是**双向差集**：代码树增删一个模块，本表与代码树的差集即非空，守卫 `tests/unit/test_api_inventory_freshness_guard.py` 立刻报红并给出差集两侧的名单。
@@ -241,7 +241,7 @@
 | `/swarm-queue` |
 | `/workspace` |
 
-## 六、OpenAPI 端点清单（1208 条路径）
+## 六、OpenAPI 端点清单（1212 条路径）
 
 | 路径 | HTTP 方法 |
 |------|------------|
@@ -812,6 +812,7 @@
 | `/api/v1/knowledge/ontology/community-search` | POST |
 | `/api/v1/knowledge/ontology/conflict-advice` | GET |
 | `/api/v1/knowledge/ontology/conflict-policy/{term_id}` | GET |
+| `/api/v1/knowledge/ontology/contract` | GET |
 | `/api/v1/knowledge/ontology/cq-extension/propose` | POST |
 | `/api/v1/knowledge/ontology/cq-extension/retrieve` | POST |
 | `/api/v1/knowledge/ontology/cq-matrix` | GET |
@@ -832,6 +833,7 @@
 | `/api/v1/knowledge/ontology/export.gexf` | GET |
 | `/api/v1/knowledge/ontology/export.graphml` | GET |
 | `/api/v1/knowledge/ontology/export.jsonld` | GET |
+| `/api/v1/knowledge/ontology/export.okf` | GET |
 | `/api/v1/knowledge/ontology/export.ossie.yaml` | GET |
 | `/api/v1/knowledge/ontology/export.owl` | GET |
 | `/api/v1/knowledge/ontology/export.prov` | GET |
@@ -848,6 +850,7 @@
 | `/api/v1/knowledge/ontology/graph/path` | GET |
 | `/api/v1/knowledge/ontology/impact` | GET |
 | `/api/v1/knowledge/ontology/import-artifact/latest` | GET |
+| `/api/v1/knowledge/ontology/import-okf` | POST |
 | `/api/v1/knowledge/ontology/import-ossie` | POST |
 | `/api/v1/knowledge/ontology/import-rdf` | POST |
 | `/api/v1/knowledge/ontology/imports/{sha256}/preview` | GET |
@@ -905,6 +908,7 @@
 | `/api/v1/knowledge/ontology/terms/{term_id}/derived` | GET |
 | `/api/v1/knowledge/ontology/validate` | POST |
 | `/api/v1/knowledge/ontology/validate/shacl` | POST |
+| `/api/v1/knowledge/ontology/vocabulary` | GET |
 | `/api/v1/knowledge/ontology/webhook/config` | GET |
 | `/api/v1/knowledge/ontology/webhook/dedup-stats` | GET |
 | `/api/v1/knowledge/ontology/webhook/receive` | POST |

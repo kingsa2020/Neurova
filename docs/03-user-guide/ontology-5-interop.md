@@ -13,6 +13,16 @@
   与原始字节保留，但**不执行** OWL/SHACL 公理（不注册规则、不挂 shapes、
   不改判定逻辑）。
 
+UO-8 起同域另有四个收口面（均复用既有读写通路，不新造第二体系）：
+
+- **公开词汇表与契约版本**：`vocabulary.py` / `contract.py`，REST 读面
+  `GET /v1/knowledge/ontology/vocabulary`、`GET /v1/knowledge/ontology/contract`；
+- **Apache Ossie ontology 兼容层**：`ossie_official.py`，与原生 Ossie 风格文档共存
+  （`export.ossie.yaml?profile=ossie`）；
+- **OKF v0.2 兼容层**：`okf.py`，bundle 导出/校验/导入（`export.okf` / `import-okf`）；
+- **CLI 本体即代码流程**：`neurova-ontology validate --file / diff / approve / export /
+  vocabulary`（`code_flow.py`）。
+
 ## 2. 九格式导出
 
 ```python
@@ -151,7 +161,90 @@ print(result.unsupported)      # owl#/shacl# 谓词的三元组进这里（不�
 - 预览只读：不注册术语/规则/形状、不改任何业务表；跨租户/不存在统一 404；
   外部公理仍保持 inert，执行决策留给显式审批流。
 
-## 5. 常见错误
+## 5. 公开词汇表与契约版本（UO-8）
+
+- **公开词汇表**：`vocabulary.py` 把导出面实际发射的 `kbg:` 谓词闭集
+  （`turtle.PROJECTION_PREDICATES`）与核心类层级（`Term` / `Concept` / `Relation` /
+  `Property` / `Rule` / `Fact` / `Qualifier`）、默认命名空间与扩展前缀登记表
+   渲成确定性 Turtle / JSON 文档，并给出规范化 JSON 的 SHA-256 摘要；
+  - `GET /api/v1/knowledge/ontology/vocabulary?format=turtle|json`（登录可读，
+    响应头 `X-Vocabulary-Version` / `X-Vocabulary-Digest`）；
+  - CLI：`neurova-ontology vocabulary --format turtle|json [--out <path>]`。
+- **契约版本**：`contract.py` 是本体域对外契约版本单源：
+  - `GET /api/v1/knowledge/ontology/contract`（登录可读）：词汇表版本/摘要与 IRI
+    策略、OpenAPI 形状版本（`3.1.0` + 契约版本 + 快照路径）、MCP server 名册与
+    版本（`neurova-ontology` / `neurova-agent-tools` 两个 server 的
+    `serverInfo.version` 都从本模块取号，不再各自硬编码）、导出九格式闭集与
+    导入格式（`rdf_xml` / `ossie` / `ossie_ontology` / `okf`）、标准兼容层版本。
+- **稳定公共 IRI**：术语 IRI 缺省 `kbg:<termId>`，`namespace` 非空时
+  `<namespace>:<termId>`（基座取 `NAMESPACE_REGISTRY`）；版本化导出 IRI 形状
+  `<iriBase>/<version>/<termId>`（`term_registry.versionedIri`）。词汇表头声明的
+  `owl:versionIRI` 与摘要随 `VOCABULARY_VERSION` 冻结推进。
+
+## 6. Apache Ossie ontology 兼容层（UO-8）
+
+`ossie_official.py` 按 Apache Ossie (incubating) Ontology 开发版规范
+`0.3.0.dev0` 的文档形状做双向转换与结构校验（不声称通过官方合规套件）：
+
+- **文档形状**：顶层 `version` / `name` / `concepts`（必填）；概念
+  `type` 为 `EntityType` / `ValueType`；关系必填 `name` 与 `verbalizes`，
+  `roles[].concept` 引用已声明概念或内建概念，`multiplicity` 取
+  `ManyToOne` / `OneToOne`；`annotations` 是规范允许的开放集合。
+- **映射**：`concept` → `EntityType`；`property` → `ValueType`（`extends` 按
+  `datatype` 映射内建值类型：boolean→Boolean、date→Date、number→Decimal、
+  text/url→String）；`relation` → 挂在首个定义域概念下的 relationship（值域进
+  `roles`，`cardinality=1` → `ManyToOne`，同时 `symmetric` → `OneToOne`）；
+  本仓全部声明字段进 `annotations.neurova`，导入时无损还原；规则随顶层
+  `annotations.neurova.rules` 携带并还原。
+- **REST**：`GET /ontology/export.ossie.yaml?profile=ossie` 输出规范文档；
+  `profile=native`（缺省）保持原 `neurova-ontology-ossie/1` 文档。
+  `POST /ontology/import-ossie` 自动识别两种文档（顶层 `concepts` → 官方
+  ontology 文档；`semantic_layer` → 原生风格文档），缺省 dry-run、`apply=true`
+  经既有本体流水线整批成版。
+- **校验与边界**：`validateOssieOntologyDocument` 做必填/闭集/未知字段/角色引用
+  校验，失败显式点名；`extends` 指向未登记父类进导入预检 finding（不静默），
+  `shape` 只随文档导出不导入（inert）；规范处于开发版，版本号变更须同步常量并
+  重跑往返契约测试。
+
+## 7. OKF v0.2 兼容层（UO-8）
+
+`okf.py` 对 Open Knowledge Format v0.2 做 bundle 级双向兼容：
+
+- **bundle 形状**：目录树中每个概念一个 Markdown 文件（路径去 `.md` 即概念 id），
+  文件以 YAML frontmatter 开头并含非空 `type`；根 `index.md` 的 frontmatter 仅
+  可声明 `okf_version`；`log.md` 的日期标题用 `YYYY-MM-DD`。
+- **导出**：术语 → `terms/<id>.md`，规则 → `rules/<id>.md`，根 `index.md` 声明
+  `okf_version: "0.2"`；标准推荐字段 `type` / `title` / `description` /
+  `resource` / `tags`，本仓全字段进 `neurova` 扩展窗；body 用 Markdown 标题与
+  相对链接（父类/定义域/值域/逆关系/不相交）；无时间戳/随机量，逐字确定。
+- **合规校验**：`validateOkfBundle` 按规范 §11 判据实现（frontmatter 可解析且
+  `type` 非空、保留文件结构检查；未知 `type`/额外键/缺可选族不判失败）。
+- **REST**：`GET /ontology/export.okf`（登录可读，返回
+  `{okf_version, files: {路径: 文本}}`）；`POST /ontology/import-okf`（仅管理员，
+  缺省 dry-run，`apply=true` 经既有流水线成版）。非本仓来源的 OKF 概念（无
+  `neurova` 负载）导入时如实跳过并计入 `skipped`，不臆造术语。
+
+## 8. CLI 本体即代码流程（UO-8）
+
+```bash
+# 1) 只读校验并产出计划摘要（支持原生 Ossie 风格与 Apache Ossie ontology 文档）
+neurova-ontology validate --file ontology.yaml --db knowledge_facts.db
+# 2) 查看基线与当前实况差异（或两基线之间）
+neurova-ontology diff --from kb_<id> [--to kb_<id>]
+# 3) 以摘要绑定审批：摘要不匹配/预检失败一律拒且零落盘
+neurova-ontology approve --file ontology.yaml --plan <64位摘要> \
+  --reason "评审通过" --actor alice
+# 4) 导出/公开词汇表
+neurova-ontology export --format turtle --out onto.ttl
+neurova-ontology vocabulary --format turtle --out vocabulary.ttl
+```
+
+- 计划摘要 = `sha256(canonicalJson({源 specs, 租户, 当前实况}))`：文档改动或本体
+  实况任一变动都会让旧摘要失效（防「validate 之后状态已变仍按旧计划落盘」）；
+- `approve` 只转交 `OntologyPipeline.run`——版本推进、变更账、基线快照与回滚点
+  全走既有通路，不新增写路径。
+
+## 9. 常见错误
 
 - **concept 目标漏填 `path.predicate`**：concept 形状必须说明校验哪个关系路径
   （`path: {"predicate": "hasStatus"}`）；缺 path 登记即拒。存量脏行在求值时
@@ -167,7 +260,7 @@ print(result.unsupported)      # owl#/shacl# 谓词的三元组进这里（不�
 - **直接信 `conforms=True`**：`off` 档返回的报告带 `skipped=True`；
   pyshacl 缺席时 `supported=False`。先看这两个标志再解读 `conforms`。
 
-## 6. 边界与诚实声明
+## 10. 边界与诚实声明
 
 - **不做 OWL DL 一致性校验**：`exportOwlAxioms` 导出的是术语表上可静态
   表达的公理（层级/互逆/函数属性/不相交/单值 domain·range 等），不运行 OWL
@@ -179,3 +272,8 @@ print(result.unsupported)      # owl#/shacl# 谓词的三元组进这里（不�
 - **RDF 1.2 只观察**：生产基线是 RDF 1.1；新特性不进导出承诺。
 - **inert 是刻意的**：导入外部公理直接执行，等于让外部文件改写本仓判定
   逻辑；本仓选择「留档 + 不执行 + 清单可见」，执行决策留给显式审批流。
+- **标准兼容层不是官方认证**：Ossie ontology 文档规范处于 `0.3.0.dev0` 开发版，
+  OKF 规范为 v0.2；本仓实现的是文档形状兼容、校验与往返契约测试，不声称通过
+  官方合规套件；规范升级时须同步版本常量并重跑测试。
+- **契约版本推进**：公开词汇表摘要随 `VOCABULARY_VERSION` 变化；旧快照可凭
+  `X-Vocabulary-Digest` / `GET /ontology/contract` 核对，不静默漂移。

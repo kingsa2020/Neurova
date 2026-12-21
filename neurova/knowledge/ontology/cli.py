@@ -41,6 +41,7 @@ from rich.table import Table
 from rich.text import Text
 
 from neurova.core.logger import get_logger
+from neurova.knowledge.ontology.contract import EXPORT_FORMATS
 from neurova.knowledge.ontology.shacl_runtime import _VALID_MODES as SHACL_MODES
 
 logger = get_logger(__name__)
@@ -49,8 +50,7 @@ console = Console()
 errConsole = Console(stderr=True)
 
 #: 导出格式闭集——每个格式一个转交目标（_dispatchExport），与 export/ 实际函数一一对应
-EXPORT_FORMATS = ("turtle", "jsonld", "owl", "shacl", "prov",
-                  "graphml", "gexf", "cypher", "csv")
+#  （单源在 contract.EXPORT_FORMATS；本模块只做再导出，历史导入路径不破）
 
 
 # ── 装配（与既有脚本同源，不另造路径口径）────────────────────────────
@@ -176,6 +176,21 @@ def _printTermDetail(term: dict) -> None:
     console.print(table)
 
 
+def _cmdVocabulary(args: argparse.Namespace) -> int:
+    """UO-8：公开词汇表输出（稳定公共 IRI；薄壳转交 vocabulary 单源）。"""
+    from neurova.knowledge.ontology import vocabulary
+
+    text = (vocabulary.renderVocabularyJson() if args.format == "json"
+            else vocabulary.renderVocabularyTurtle())
+    if args.out:
+        Path(args.out).write_text(text, encoding="utf-8")
+        console.print("[green]✓[/green] 已输出词汇表（%s，v%s）→ %s（%d 字符）"
+                      % (args.format, vocabulary.VOCABULARY_VERSION, args.out, len(text)))
+    else:
+        print(text)
+    return 0
+
+
 # ── 命令：export ────────────────────────────────────────────────────
 
 
@@ -244,6 +259,8 @@ def _printSparqlResult(result: dict) -> None:
 def _cmdValidate(args: argparse.Namespace) -> int:
     from neurova.knowledge.ontology.shacl_runtime import validateShapesRuntime
 
+    if getattr(args, "file", None):
+        return _cmdValidateSource(args)
     store, owned = openStore(args.db)
     try:
         report = validateShapesRuntime(
@@ -258,6 +275,115 @@ def _cmdValidate(args: argparse.Namespace) -> int:
                               style="bold red"))
         return 1
     _printValidateReport(report)
+    return 0
+
+
+def _cmdValidateSource(args: argparse.Namespace) -> int:
+    """UO-8：本体即代码计划校验（只读）：源文档 → 预检/变更/影响/计划摘要。"""
+    from neurova.knowledge.ontology.code_flow import (
+        buildOntologyPlan,
+        loadSourceDocument,
+    )
+
+    store, owned = openStore(args.db)
+    try:
+        document = loadSourceDocument(args.file)
+        plan = buildOntologyPlan(store, document, tenantId=args.tenant,
+                                 agentId=args.agent)
+    except (OSError, ValueError) as exc:
+        errConsole.print(Text("✕ 源文档校验失败: %s" % exc, style="bold red"))
+        return 1
+    finally:
+        if owned:
+            store.close()
+    console.print("本体计划校验（format=%s）：术语 %d 条，规则 %d 条，valid=%s"
+                  % (plan["format"], plan["terms"], plan["rules"],
+                     "True" if plan["valid"] else "False"))
+    console.print("计划摘要：%s" % plan["digest"])
+    termChanges = plan["changes"]["terms"]
+    ruleChanges = plan["changes"]["rules"]
+    console.print("计划变更：术语新增 %s / 变更 %s；规则新增 %s / 变更 %s"
+                  % (", ".join(termChanges["added"]) or "-",
+                     ", ".join(item["id"] for item in termChanges["changed"]) or "-",
+                     ", ".join(ruleChanges["added"]) or "-",
+                     ", ".join(item["id"] for item in ruleChanges["changed"]) or "-"))
+    impactSummary = (plan.get("impact") or {}).get("summary") or {}
+    if any(impactSummary.values()):
+        console.print("影响预标注：%s" % json.dumps(impactSummary, ensure_ascii=False))
+    for finding in plan["preflight"]:
+        errConsole.print(Text(
+            "✕ 预检 finding：%s — %s"
+            % (finding.get("term_id", "-"), finding.get("finding", "-")),
+            style="bold red"))
+    if not plan["valid"]:
+        return 1
+    console.print("[green]✓[/green] 计划可应用：approve --plan %s" % plan["digest"])
+    return 0
+
+
+# ── 命令：diff / approve（UO-8 本体即代码流程）───────────────────────
+
+
+def _cmdDiff(args: argparse.Namespace) -> int:
+    from neurova.knowledge.ontology.pipeline import OntologyPipeline
+
+    store, owned = openStore(args.db)
+    try:
+        report = OntologyPipeline(store).diff(
+            fromBaselineId=args.fromBaseline,
+            toBaselineId=(args.toBaseline or "").strip() or None)
+    except (LookupError, ValueError) as exc:
+        errConsole.print(Text("✕ 基线差异读取失败: %s" % exc, style="bold red"))
+        return 1
+    finally:
+        if owned:
+            store.close()
+    terms = report["terms"]
+    rules = report["rules"]
+    if not any(terms.values()) and not any(rules.values()):
+        console.print("基线 %s 与%s无差异"
+                      % (report["fromBaselineId"], "目标基线" if report["toBaselineId"]
+                         else "当前实况"))
+    else:
+        console.print("基线差异：%s → %s"
+                      % (report["fromBaselineId"],
+                         report["toBaselineId"] or "当前实况"))
+        console.print(Text("术语：新增 %s；删除 %s；变更 %s"
+                           % (", ".join(terms["added"]) or "-",
+                              ", ".join(terms["removed"]) or "-",
+                              ", ".join(item["id"] for item in terms["changed"]) or "-")))
+        console.print(Text("规则：新增 %s；删除 %s；变更 %s"
+                           % (", ".join(rules["added"]) or "-",
+                              ", ".join(rules["removed"]) or "-",
+                              ", ".join(item["id"] for item in rules["changed"]) or "-")))
+    impactSummary = (report.get("impact") or {}).get("summary") or {}
+    if any(impactSummary.values()):
+        console.print("影响预标注：%s" % json.dumps(impactSummary, ensure_ascii=False))
+    return 0
+
+
+def _cmdApprove(args: argparse.Namespace) -> int:
+    from neurova.knowledge.ontology.code_flow import (
+        applyOntologySource,
+        loadSourceDocument,
+    )
+
+    store, owned = openStore(args.db)
+    try:
+        document = loadSourceDocument(args.file)
+        result = applyOntologySource(
+            store, document, approveDigest=args.plan, tenantId=args.tenant,
+            agentId=args.agent, actor=args.actor, reason=args.reason)
+    except (OSError, ValueError) as exc:
+        errConsole.print(Text("✕ 审批失败: %s" % exc, style="bold red"))
+        return 1
+    finally:
+        if owned:
+            store.close()
+    applied = result.get("applied") or {}
+    console.print("[green]✓[/green] 已应用本体变更：基线 %s，术语 %d 条，规则 %d 条，摘要 %s"
+                  % (result.get("baselineId", "-"), applied.get("terms", 0),
+                     applied.get("rules", 0), result.get("digest", "-")[:16]))
     return 0
 
 
@@ -298,6 +424,9 @@ def _dispatch(args: argparse.Namespace) -> int:
         "export": _cmdExport,
         "sparql": _cmdSparql,
         "validate": _cmdValidate,
+        "diff": _cmdDiff,
+        "approve": _cmdApprove,
+        "vocabulary": _cmdVocabulary,
     }[args.command](args)
 
 
@@ -328,6 +457,13 @@ def buildParser() -> argparse.ArgumentParser:
     pExport.add_argument("--out", default=None,
                          help="输出文件路径（缺省打印到 stdout）")
 
+    pVocab = sub.add_parser("vocabulary", parents=[common],
+                            help="公开词汇表输出（稳定公共 IRI，Turtle/JSON）")
+    pVocab.add_argument("--format", default="turtle", choices=("turtle", "json"),
+                        help="输出格式（默认 turtle）")
+    pVocab.add_argument("--out", default=None,
+                        help="输出文件路径（缺省打印到 stdout）")
+
     pSparql = sub.add_parser("sparql", parents=[common],
                              help="SPARQL 只读查询（写形不支持）")
     pSparql.add_argument("query", help="SELECT/ASK 查询文本（kbg: 前缀自动补齐）")
@@ -336,11 +472,28 @@ def buildParser() -> argparse.ArgumentParser:
                          help="投影事实元数据 reification（有效期/置信度/qualifier）")
 
     pValidate = sub.add_parser("validate", parents=[common],
-                               help="SHACL 运行时校验 dry-run（只读）")
+                               help="SHACL 运行时校验 dry-run（只读）；带 --file 时做本体计划校验")
+    pValidate.add_argument("--file", default=None,
+                           help="本体源文档（Ossie 原生/Ossie ontology），给出时走本体计划校验")
     pValidate.add_argument("--subject", default=None,
                            help="主体 key（缺省全库投影）")
     pValidate.add_argument("--mode", default="shadow", choices=SHACL_MODES,
                            help="运行档位（显式传参，不走环境档；默认 shadow）")
+
+    pDiff = sub.add_parser("diff", parents=[common],
+                           help="本体会话基线差异（基线↔基线或基线↔当前实况，只读）")
+    pDiff.add_argument("--from", dest="fromBaseline", required=True,
+                       help="起始基线 id（ontology_pipeline 范围）")
+    pDiff.add_argument("--to", dest="toBaseline", default="",
+                       help="目标基线 id（缺省对比当前实况）")
+
+    pApprove = sub.add_parser("approve", parents=[common],
+                              help="按 validate 计划摘要审批并应用本体源文档（绑定摘要）")
+    pApprove.add_argument("--file", required=True, help="本体源文档路径")
+    pApprove.add_argument("--plan", required=True,
+                          help="validate 输出的 64 位计划摘要（实况变化即失效）")
+    pApprove.add_argument("--reason", required=True, help="审批/变更原因（入变更账）")
+    pApprove.add_argument("--actor", default="cli", help="审批人标识（入变更账）")
 
     parser.set_defaults(func=_dispatch)
     return parser

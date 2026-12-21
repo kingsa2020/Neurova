@@ -10895,6 +10895,25 @@
           "title": "Nl2SqlAskRequest",
           "type": "object"
         },
+        "OkfImportRequest": {
+          "properties": {
+            "apply": {
+              "default": false,
+              "title": "Apply",
+              "type": "boolean"
+            },
+            "bundle": {
+              "title": "Bundle"
+            },
+            "reason": {
+              "default": "",
+              "title": "Reason",
+              "type": "string"
+            }
+          },
+          "title": "OkfImportRequest",
+          "type": "object"
+        },
         "OntologyRecommendRequest": {
           "description": "反馈文本 → 偏好约束 → 产品推荐（B-L-F F-1/F-2 的只读消费口）。",
           "properties": {
@@ -52584,6 +52603,31 @@
           ]
         }
       },
+      "/api/v1/knowledge/ontology/contract": {
+        "get": {
+          "description": "本体域契约描述符（登录可读）：词汇表 / API / MCP 版本与互操作格式。",
+          "operationId": "get_ontology_contract_ontology_contract_get",
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Get Ontology Contract",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
       "/api/v1/knowledge/ontology/cq-extension/propose": {
         "post": {
           "description": "CQ/问题 → 片段 → LLM 严格 JSON 候选 → 入既有建议审批流（默认关，管理员）。",
@@ -53599,10 +53643,10 @@
           ]
         }
       },
-      "/api/v1/knowledge/ontology/export.ossie.yaml": {
+      "/api/v1/knowledge/ontology/export.okf": {
         "get": {
-          "description": "导出语义模型文档（登录可读）：术语/规则/形状一份 YAML。",
-          "operationId": "exportOssieYaml_ontology_export_ossie_yaml_get",
+          "description": "导出 OKF v0.2 bundle（登录可读）：`{okf_version, files: {路径: 文本}}`。",
+          "operationId": "exportOkf_ontology_export_okf_get",
           "responses": {
             "200": {
               "content": {
@@ -53611,6 +53655,59 @@
                 }
               },
               "description": "Successful Response"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Exportokf",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
+      "/api/v1/knowledge/ontology/export.ossie.yaml": {
+        "get": {
+          "description": "导出语义模型文档（登录可读）。\n\n- `profile=native`（缺省）：术语/规则/形状一份 YAML（neurova-ontology-ossie/1）；\n- `profile=ossie`：Apache Ossie ontology 规范文档（0.3.0.dev0 形状，扩展进\n  annotations.neurova）。",
+          "operationId": "exportOssieYaml_ontology_export_ossie_yaml_get",
+          "parameters": [
+            {
+              "description": "native=本仓风格语义模型；ossie=Apache Ossie ontology 规范文档",
+              "in": "query",
+              "name": "profile",
+              "required": false,
+              "schema": {
+                "default": "native",
+                "description": "native=本仓风格语义模型；ossie=Apache Ossie ontology 规范文档",
+                "enum": [
+                  "native",
+                  "ossie"
+                ],
+                "title": "Profile",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
             }
           },
           "security": [
@@ -54462,9 +54559,54 @@
           ]
         }
       },
+      "/api/v1/knowledge/ontology/import-okf": {
+        "post": {
+          "description": "导入 OKF bundle（仅管理员）：缺省 dry-run 零落库，apply=true 整批成版。",
+          "operationId": "importOkf_ontology_import_okf_post",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkfImportRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Importokf",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
       "/api/v1/knowledge/ontology/import-ossie": {
         "post": {
-          "description": "导入语义模型文档（仅管理员）：缺省 dry-run，apply=true 整批成版。",
+          "description": "导入语义模型文档（仅管理员）：缺省 dry-run，apply=true 整批成版。\n\n自动识别两种文档：`semantic_layer` 原生风格，或顶层 `concepts` 的 Apache Ossie\nontology 规范文档；错误显式 400。",
           "operationId": "importOssieYaml_ontology_import_ossie_post",
           "requestBody": {
             "content": {
@@ -57600,6 +57742,57 @@
             }
           ],
           "summary": "Validate Ontology Shacl",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
+      "/api/v1/knowledge/ontology/vocabulary": {
+        "get": {
+          "description": "公开词汇表（登录可读）：Turtle（默认）或 JSON；响应头带版本与摘要。",
+          "operationId": "get_ontology_vocabulary_ontology_vocabulary_get",
+          "parameters": [
+            {
+              "in": "query",
+              "name": "format",
+              "required": false,
+              "schema": {
+                "default": "turtle",
+                "enum": [
+                  "turtle",
+                  "json"
+                ],
+                "title": "Format",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Get Ontology Vocabulary",
           "tags": [
             "Knowledge API"
           ]

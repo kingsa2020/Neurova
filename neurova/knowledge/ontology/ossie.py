@@ -40,7 +40,9 @@ def exportOssie(store: Any, tenantId: str = "default") -> Dict[str, Any]:
             "id": str(term.get("term_id") or ""),
             "kind": str(term.get("kind") or ""),
             "name": str(term.get("label") or ""),
-            "description": str(term.get("description") or ""),
+            # 根修：注册表读面的字段名是 definition（旧写法读 description 恒空，
+            # 定义在原生 Ossie 风格导出里丢失；description 仍是文档字段名）
+            "description": str(term.get("definition") or term.get("description") or ""),
             "synonyms": list(term.get("aliases") or []),
             "parent": str(term.get("parent_term_id") or "") or None,
             "domain": list(term.get("domain_terms") or []),
@@ -106,6 +108,15 @@ def _termSpecFromOssie(entry: Dict[str, Any]) -> Dict[str, Any]:
         "module": entry.get("module"),
         "namespace": entry.get("namespace"),
         "version": entry.get("version"),
+        "datatype": entry.get("datatype"),
+        "deprecated": entry.get("deprecated"),
+        "replacedBy": entry.get("replaced_by"),
+        "labels": entry.get("labels"),
+        "altLabels": entry.get("alt_labels"),
+        "externalIris": entry.get("external_iris"),
+        "identityKeys": entry.get("identity_keys"),
+        "qualifierSchema": entry.get("qualifier_schema"),
+        "conflictPolicy": entry.get("conflict_policy"),
     }
     for key, value in mapping.items():
         if value not in (None, ""):
@@ -113,15 +124,10 @@ def _termSpecFromOssie(entry: Dict[str, Any]) -> Dict[str, Any]:
     return spec
 
 
-def importOssie(store: Any, document: Dict[str, Any], tenantId: str = "default",
-                apply: bool = False, createdBy: str = "",
-                reason: str = "") -> Dict[str, Any]:
-    """Ossie 风格文档 → 本体流水线批。缺省 dry-run（零落库），apply 才成版。"""
+def ossieDocumentSpecs(document: Any, tenantId: str = "default") -> Dict[str, Any]:
+    """原生 Ossie 风格文档 → 流水线 spec（纯转换；importOssie 与 code flow 共用）。"""
     import yaml
-
-    from .pipeline import OntologyPipeline
-    from .rule_engine import ForwardChainingEngine
-    from .term_registry import OntologyTermRegistry
+    from .interop_common import orderSpecsForApply
 
     if isinstance(document, str):
         document = yaml.safe_load(document) or {}
@@ -130,7 +136,6 @@ def importOssie(store: Any, document: Dict[str, Any], tenantId: str = "default",
     fmt = str(document.get("format") or "")
     if fmt and not fmt.startswith("neurova-ontology-ossie"):
         raise ValueError("format %r 不是本仓语义模型文档（%s）" % (fmt, OSSIE_FORMAT))
-    tenant = str(tenantId or "default")
     semantic = document.get("semantic_layer") or {}
     entries = list(semantic.get("terms") or [])
     if not entries and not (semantic.get("rules") or []):
@@ -142,7 +147,6 @@ def importOssie(store: Any, document: Dict[str, Any], tenantId: str = "default",
             raise ValueError("术语条目缺 id")
         if spec["kind"] not in ("concept", "relation", "property"):
             raise ValueError("术语 %s kind %r 不在闭集" % (spec["termId"], spec["kind"]))
-
     ruleSpecs = []
     for rule in (semantic.get("rules") or []):
         ruleSpecs.append({
@@ -153,29 +157,36 @@ def importOssie(store: Any, document: Dict[str, Any], tenantId: str = "default",
             "body": list(rule.get("body") or []),
             "materialization": str(rule.get("materialization") or "observe"),
         })
+    return {
+        "format": "ossie_native",
+        "termSpecs": orderSpecsForApply(termSpecs),
+        "ruleSpecs": ruleSpecs,
+        "shapeCount": len(semantic.get("shapes") or []),
+    }
 
-    # dry-run 预检（只读）：父类在场（含同批引入）、逆关系在场、已登记时 kind 不翻
+
+def importOssie(store: Any, document: Dict[str, Any], tenantId: str = "default",
+                apply: bool = False, createdBy: str = "",
+                reason: str = "") -> Dict[str, Any]:
+    """Ossie 风格文档 → 本体流水线批。缺省 dry-run（零落库），apply 才成版。"""
+    from .interop_common import preflightSpecs
+    from .pipeline import OntologyPipeline
+    from .rule_engine import ForwardChainingEngine
+    from .term_registry import OntologyTermRegistry
+
+    converted = ossieDocumentSpecs(document, tenantId=tenantId)
+    terms = converted["termSpecs"]
+    rules = converted["ruleSpecs"]
+    tenant = str(tenantId or "default")
     registry = OntologyTermRegistry(store)
-    preflight: List[Dict[str, Any]] = []
-    known = {str(t.get("term_id")) for t in registry.terms(tenantId=tenant)}
-    known |= {spec["termId"] for spec in termSpecs}
-    for spec in termSpecs:
-        termId = spec["termId"]
-        existing = registry.term(termId, tenantId=tenant)
-        if existing is not None and str(existing.get("kind")) != spec["kind"]:
-            preflight.append({"term_id": termId,
-                              "finding": "kind 翻转（%s→%s）不允许，跳过该条"
-                                         % (existing.get("kind"), spec["kind"])})
-        parent = spec.get("parentTermId")
-        if parent and parent not in known and registry.term(parent, tenantId=tenant) is None:
-            preflight.append({"term_id": termId,
-                              "finding": "父类 %s 未登记" % parent})
+    # dry-run 预检（只读）：父类在场（含同批引入）、已登记时 kind 不翻转
+    preflight = preflightSpecs(store, tenant, terms)
     if not apply:
-        return {"accepted": False, "dry_run": True, "terms": len(termSpecs),
-                "rules": len(ruleSpecs), "preflight": preflight,
+        return {"accepted": False, "dry_run": True, "terms": len(terms),
+                "rules": len(rules), "preflight": preflight,
                 "note": "dry-run 未落库；apply=true 经本体流水线整批成版"}
     if preflight:
-        return {"accepted": False, "terms": len(termSpecs), "rules": len(ruleSpecs),
+        return {"accepted": False, "terms": len(terms), "rules": len(rules),
                 "preflight": preflight,
                 "note": "预检有 finding，拒绝成版（零落盘）"}
 
@@ -183,7 +194,7 @@ def importOssie(store: Any, document: Dict[str, Any], tenantId: str = "default",
     pipeline = OntologyPipeline(store, registry=registry, engine=engine)
     result = pipeline.run(
         agentId="default", tenantId=tenant,
-        termUpserts=termSpecs, ruleRegistrations=ruleSpecs, factCandidates=[],
+        termUpserts=terms, ruleRegistrations=rules, factCandidates=[],
         createdBy=createdBy, reason=reason or "Ossie 文档导入",
     )
     result["imported_id"] = "ossie_%s" % uuid.uuid4().hex[:8]

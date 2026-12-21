@@ -141,6 +141,13 @@ from neurova.api.endpoints.knowledge_ossie import (  # noqa: E402
 
 router.include_router(_ossie_router)
 
+# UO-8：OKF v0.2 bundle 互操作（`/ontology/export.okf`、`/ontology/import-okf`）。
+from neurova.api.endpoints.knowledge_okf import (  # noqa: E402
+    router as _okf_router,
+)
+
+router.include_router(_okf_router)
+
 # 精准回复命中表（`/annotations*`）：此前挂在 `/v1/console` 下，而它的唯一消费者
 # 是知识域的 `KnowledgePage` → `AnnotationDrawer`，前端按 `/v1/knowledge/annotations`
 # 请求，实测恒 404。标注是知识资产（重训练化集的语料来源），其归属就是知识域；
