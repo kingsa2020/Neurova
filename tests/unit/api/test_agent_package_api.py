@@ -4,7 +4,7 @@
 一清单 = 多 agent 面（配置/技能/调度任务/MCP 引用）+ provenance。
 语义约定：
 - 导出：GET /v1/agents/{id}/export-package → manifest v1 JSON
-  * skills/cron 实时读取真实子系统（SkillService / AgentScheduler）
+  * skills/cron 实时读取真实子系统（SkillService / TaskScheduler）
   * MCP 只出"引用"（server id/name/transport），env/headers/凭据脱敏
   * provenance：导出时间/来源系统/包版本，不含秘密
 - 导入：POST /v1/agents/import-package → 重建 agent + 登记技能 + 导入 cron
@@ -241,7 +241,7 @@ def test_export_reads_skills_from_skillservice(client, env, monkeypatch):
 
 
 def test_export_reads_cron_from_scheduler(client, env, monkeypatch):
-    """cron 实时读 AgentScheduler.list_tasks() 并只收该 agent 的任务。"""
+    """cron 实时读 TaskScheduler.list_tasks() 并只收该 agent 的任务。"""
 
     import neurova.api.endpoints.agent_package as ap
 

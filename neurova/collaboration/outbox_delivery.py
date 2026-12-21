@@ -6,7 +6,7 @@ Outbox 的退避／死信／清理／重启不重投四件早在 R5 批修好并
 落进 `dead-letter/`。本模块补的就是缺的这两段——读侧消费者与排空调度。
 
 落点不是新造的产品语义：`task_completed` 在生产里已经走 `notify_admins` 做站内镜像
-（`collaborate/workflow/scheduler.py` 的 `_on_scheduler_task_event`，接收人=管理员、
+（`agent/scheduler.py` 的 `_on_task_scheduler_event`，接收人=管理员、
 无注册管理员兜底 `default`）。这里把**同一个入口**接给 Outbox 的三个生命周期事件类型，
 事件类型名单与判据共用本模块那张表，别处不再各写一份字面量。
 

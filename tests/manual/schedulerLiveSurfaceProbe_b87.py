@@ -4,13 +4,13 @@
 跑法（仓根，PYTHONIOENCODING 必带，见形态集 269）：
     PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe tests/manual/schedulerLiveSurfaceProbe_b87.py
 
-为什么还要这一档：常驻判据 `test_schedulerLiveSurfaceIsPinned.py` 的静态格认的是三个文件，
-其中端点那两档是**按 AST 读源码**判的——源码里没读 `context` 不等于真端点跑起来后那条路还通。
+为什么还要这一档：常驻判据 `test_schedulerLiveSurfaceIsPinned.py` 覆盖单一内核静态面，
+其中端点面是按 AST/契约读的——源码里没读 `context` 不等于真端点跑起来后那条路还通。
 本探针把四件事在真装配上复证一遍：
 ① 数据根与 agent 工作区根都落在仓外（`isolatedDataRoot()` 单点，§6-310）；
 ② 经真端点创建/列出的任务，其字段面与判据钉的那一份一致；
 ③ 立即运行走真 handler 派发路（未注册/解析不到 agent ⇒ failed 且错误文本出得来）；
-④ 调度器 store 落在隔离根内、仓内 `data/` 一字节未动（指纹比对，不是文件清单）。
+④ 统一调度器 store 落在隔离根内、仓内 `data/` 一字节未动（指纹比对，不是文件清单）。
 """
 
 from __future__ import annotations
@@ -62,12 +62,15 @@ def main() -> int:
 
     from neurova.api.app import create_app
     from neurova.api.auth import create_access_token
-    from neurova.collaborate.workflow.scheduler import AgentScheduler
-    from neurova.collaborate.workflow.models import FlowContext
+    import importlib.util
 
-    store = WORK_ROOT / "scheduler_tasks.json"
-    os.environ["NEUROVA_SCHEDULER_STORE"] = str(store)
-    AgentScheduler._instance = None
+    import neurova.agent.scheduler as sched_mod
+    from neurova.agent.scheduler import TaskScheduler
+
+    store = WORK_ROOT / "agent_scheduler_tasks.json"
+    os.environ["NEUROVA_SCHEDULER_LEDGER"] = str(store)
+    TaskScheduler._instance = None
+    sched_mod._scheduler_instance = None
     dataBefore = digest(DATA_DIR)
     app = create_app()
     token = create_access_token({"sub": "b87-user", "user_id": "b87-user", "role": "admin"})
@@ -111,21 +114,24 @@ def main() -> int:
           ran.status_code == 200 and payload.get("status") == "failed",
           f"run={ran.status_code} status={payload.get('status')}")
 
-    store = pathlib.Path(os.environ["NEUROVA_SCHEDULER_STORE"])
-    onDisk = json.loads(store.read_text(encoding="utf-8")) if store.exists() else []
-    check("⑦ 落盘发生在隔离根内且带满字段", bool(onDisk) and pinned <= set(onDisk[0]),
-          f"store keys={sorted(set(onDisk[0]))[:6] if onDisk else '空'}")
+    store = pathlib.Path(os.environ["NEUROVA_SCHEDULER_LEDGER"])
+    onDisk = json.loads(store.read_text(encoding="utf-8")) if store.exists() else {}
+    tasksOnDisk = onDisk.get("tasks", {}) if isinstance(onDisk, dict) else {}
+    storedRow = tasksOnDisk.get(taskId, {})
+    check("⑦ 落盘发生在隔离根内且带满字段",
+          bool(storedRow) and {"id", "name", "schedule", "request", "status", "next_run_at"} <= set(storedRow),
+          f"store keys={sorted(storedRow)[:8] if storedRow else '空'}")
     check("⑧ store 不在仓内：路径以隔离根为前缀",
           str(store).startswith(str(WORK_ROOT)), f"store={store}")
 
-    ctx = FlowContext()
-    check("⑨ 交付面：无参构造即得一个未被触碰的上下文（与判据同一形状）",
-          all(getattr(ctx, k, None) == getattr(FlowContext(), k, None)
-              for k in ("template_id", "current_step_id", "error_message"))
-          and ctx.completed_steps == [] and ctx.shared_data == {}
-          and not any(hasattr(ctx, gone) for gone in ("current_phase", "event_history")),
-          f"字段面={sorted(vars(ctx))}")
-    AgentScheduler._instance = None
+    try:
+        legacySpec = importlib.util.find_spec("neurova.collaborate.workflow.scheduler")
+    except ModuleNotFoundError:
+        legacySpec = None
+    check("⑨ 旧双轨调度器模块不可导入（单一内核）", legacySpec is None,
+          f"legacySpec={legacySpec!r}")
+    TaskScheduler._instance = None
+    sched_mod._scheduler_instance = None
     return finish(dataBefore)
 
 

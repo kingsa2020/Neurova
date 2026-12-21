@@ -5,7 +5,7 @@ from neurova.skills.library_service import agentLibrary
 Agent 应用包端点。
 
 一清单（manifest v1）= agent 配置 + 技能清单 + 调度任务 + MCP 引用 +
-provenance。导出读真实子系统（SkillService / AgentScheduler / shared_config），
+provenance。导出读真实子系统（SkillService / TaskScheduler / shared_config），
 导入重建 agent 并按开关登记各面；agent_id 冲突 409、manifest 非法 422、
 中途失败回滚不留半成品。MCP 只出"引用面"（id/name/transport），凭据
 （env/headers/command/args/url）永不离开宿主。
@@ -68,7 +68,7 @@ def _list_mcp_servers() -> List[Dict[str, Any]]:
 
 def _list_scheduler_tasks() -> List[Any]:
     try:
-        from neurova.collaborate.workflow.scheduler import get_scheduler
+        from neurova.agent.scheduler import get_scheduler
 
         return get_scheduler().list_tasks()
     except Exception as e:  # noqa: BLE001 - cron 面故障不阻断导出
@@ -110,7 +110,7 @@ def _import_skills(agent_id: str, skills: List[Dict[str, Any]]) -> List[str]:
 
 
 def _schedule_cron_task(**kw):
-    from neurova.collaborate.workflow.scheduler import get_scheduler
+    from neurova.agent.scheduler import get_scheduler
 
     return get_scheduler().schedule_task(**kw)
 

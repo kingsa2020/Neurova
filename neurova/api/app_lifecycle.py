@@ -560,21 +560,21 @@ async def _on_startup(app_state: AppState) -> None:
         except Exception as e:
             logger.warning("Channel manager start failed: %s", e)
 
-    # 定时任务调度器：重启后接上 pending 任务；无任务不起 1s 轮询线程。
-    # 新建任务的入口（REST / Agent 的 schedule_task）落库后也会调用 ensure。
+    # 统一调度器（唯一 APScheduler 内核）：重启接回持久化任务；空载不占线程。
+    # Agent cron / 工具 / 打包 / 项目任务与系统 job 全部在这一个实例上。
     try:
-        from neurova.collaborate.workflow.scheduler import (
+        from neurova.agent.scheduler import (
             ensure_scheduler_running,
             get_scheduler,
-            register_action_handlers,
+            init_scheduler,
         )
 
         _sched = await asyncio.to_thread(get_scheduler)
-        register_action_handlers(_sched)
+        await asyncio.to_thread(init_scheduler)
         if await asyncio.to_thread(ensure_scheduler_running, _sched):
-            logger.info("Agent scheduler started with pending tasks")
+            logger.info("TaskScheduler running with persisted tasks")
     except Exception as e:
-        logger.warning("Agent scheduler bootstrap skipped: %s", e)
+        logger.warning("TaskScheduler bootstrap skipped: %s", e)
 
     # 批次2：生成任务重启恢复轮询——账本 unfinished() 收口
     try:
@@ -812,13 +812,13 @@ async def _on_shutdown(app_state: AppState) -> None:
     except Exception as e:  # noqa: BLE001 - 落盘失败不阻断关停
         logger.warning("进化状态关停落盘失败: %s", e)
 
-    # 停掉定时任务调度线程（daemon，但显式收口更干净）
+    # 停掉统一调度器（唯一 APScheduler 内核，关停收口与启动成对）
     try:
-        from neurova.collaborate.workflow.scheduler import get_scheduler
+        from neurova.agent.scheduler import get_scheduler
 
         await asyncio.to_thread(lambda: get_scheduler().stop())
     except Exception as e:  # noqa: BLE001 - 关停失败不阻断
-        logger.warning("定时任务调度器停止失败: %s", e)
+        logger.warning("统一调度器停止失败: %s", e)
 
     # 停止启动管理器
     if app_state.startup_manager:

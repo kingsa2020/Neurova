@@ -472,20 +472,11 @@ class WorkflowToolsMixin:
         """
         action = str(params.get("action") or "").strip().lower()
         try:
-            from neurova.collaborate.workflow.models import ScheduledTask, compute_next_run
-            from neurova.collaborate.workflow.scheduler import (
-                ensure_scheduler_running,
-                get_scheduler,
-                register_action_handlers,
-            )
+            from neurova.agent.scheduler import ensure_scheduler_running, get_scheduler
         except Exception as e:  # noqa: BLE001 - 调度器不可用要如实报错
             return {"success": False, "error": f"调度器不可用: {e}"}
 
         scheduler = get_scheduler()
-        try:
-            register_action_handlers(scheduler)
-        except Exception as e:  # noqa: BLE001 - 注册失败不得让工具看起来可用
-            return {"success": False, "error": f"调度处理器注册失败: {e}"}
 
         user_id, agent_id = self._agent_identity()
         current_agent = str(agent_id or "default")
@@ -554,36 +545,28 @@ class WorkflowToolsMixin:
                 if max_runs <= 0:
                     return {"success": False, "error": "max_runs 必须大于 0"}
 
-            task = ScheduledTask(
-                name=str(params.get("name") or "定时任务").strip() or "定时任务",
-                description=str(params.get("description") or ""),
-                interval_seconds=interval,
-                cron_expression=cron or None,
-                agent_id=current_agent,
-                action=targetAction,
-                parameters=taskParams,
-                max_runs=max_runs if max_runs not in (None, "") else None,
-            )
-            if cron:
-                task.next_run_at = compute_next_run(cron_expression=cron)
-                if task.next_run_at is None:
-                    return {
-                        "success": False,
-                        "error": f"cron 表达式无法解析（需要 5 段：分 时 日 月 周）: {cron!r}",
-                    }
-            else:
-                task.next_run_at = compute_next_run(interval_seconds=interval)
-            if not scheduler.add_task(task):
-                return {"success": False, "error": "任务添加失败（ID 冲突）"}
+            try:
+                task = scheduler.schedule_task(
+                    name=str(params.get("name") or "定时任务").strip() or "定时任务",
+                    description=str(params.get("description") or ""),
+                    action=targetAction,
+                    agent_id=current_agent,
+                    interval_seconds=interval,
+                    cron_expression=cron or None,
+                    parameters=taskParams,
+                    max_runs=max_runs if max_runs not in (None, "") else None,
+                )
+            except ValueError as e:
+                return {"success": False, "error": str(e)}
             ensure_scheduler_running(scheduler)
             logger.info(
                 "schedule_task created: %s (%s, %s)", task.task_id, task.name, targetAction
             )
-            return {"success": True, "task": task.to_dict()}
+            return {"success": True, "task": task.to_api_dict()}
 
         if action == "list":
             tasks = [
-                task.to_dict()
+                task.to_api_dict()
                 for task in scheduler.list_tasks()
                 if (task.agent_id or current_agent) == current_agent
             ]
@@ -600,12 +583,12 @@ class WorkflowToolsMixin:
                 return {
                     "success": False,
                     "error": "只能取消自己 Agent 的定时任务",
-                    "task": task.to_dict(),
+                    "task": task.to_api_dict(),
                 }
             cancelled = scheduler.cancel_task(task_id)
             if cancelled is None:
                 return {"success": False, "error": f"任务取消失败: {task_id}"}
-            return {"success": True, "task": cancelled.to_dict()}
+            return {"success": True, "task": cancelled.to_api_dict()}
 
         # P3-14 对照补齐：定时任务全生命周期（改/删/暂停/恢复）
         if action in ("pause", "resume"):
@@ -619,7 +602,7 @@ class WorkflowToolsMixin:
                 return {
                     "success": False,
                     "error": "只能操作自己 Agent 的定时任务",
-                    "task": task.to_dict(),
+                    "task": task.to_api_dict(),
                 }
             paused = (
                 scheduler.pause_task(task_id)
@@ -628,7 +611,7 @@ class WorkflowToolsMixin:
             )
             if paused is None:
                 return {"success": False, "error": f"任务{action}失败（状态不允许）: {task_id}"}
-            return {"success": True, "task": paused.to_dict()}
+            return {"success": True, "task": paused.to_api_dict()}
 
         if action == "update":
             task_id = str(params.get("task_id") or "").strip()
@@ -641,7 +624,7 @@ class WorkflowToolsMixin:
                 return {
                     "success": False,
                     "error": "只能更新自己 Agent 的定时任务",
-                    "task": task.to_dict(),
+                    "task": task.to_api_dict(),
                 }
             updates = {
                 key: params.get(key)
@@ -654,7 +637,7 @@ class WorkflowToolsMixin:
                 return {"success": False, "error": str(e)}
             if updated is None:
                 return {"success": False, "error": f"任务更新失败: {task_id}"}
-            return {"success": True, "task": updated.to_dict()}
+            return {"success": True, "task": updated.to_api_dict()}
 
         if action == "delete":
             task_id = str(params.get("task_id") or "").strip()
@@ -667,7 +650,7 @@ class WorkflowToolsMixin:
                 return {
                     "success": False,
                     "error": "只能删除自己 Agent 的定时任务",
-                    "task": task.to_dict(),
+                    "task": task.to_api_dict(),
                 }
             if not scheduler.remove_task(task_id):
                 return {"success": False, "error": f"任务删除失败: {task_id}"}

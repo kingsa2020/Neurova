@@ -30,9 +30,8 @@ logger = get_logger(__name__)
 
 router = APIRouter()
 
-# 导入调度器服务
-from neurova.collaborate.workflow.models import ScheduledTask
-from neurova.collaborate.workflow.scheduler import AgentScheduler, get_scheduler
+# 导入统一调度器服务（唯一调度内核：neurova/agent/scheduler.py::TaskScheduler）
+from neurova.agent.scheduler import ensure_scheduler_running, get_scheduler
 
 
 class SchedulerStatus(BaseModel):
@@ -63,6 +62,33 @@ class ScheduledTaskResponse(BaseModel):
     next_run_at: Optional[float] = None
     run_count: int = 0
     max_runs: Optional[int] = None
+
+
+def _toTaskResponse(task: Any) -> ScheduledTaskResponse:
+    """统一任务对象 → `/v1/scheduler` 响应（旧字段名与 epoch 秒兼容）。"""
+    if hasattr(task, "to_api_dict"):
+        payload = task.to_api_dict()
+    else:
+        payload = {
+            "task_id": getattr(task, "task_id", getattr(task, "id", "")),
+            "name": getattr(task, "name", ""),
+            "description": getattr(task, "description", "") or "",
+            "scheduled_at": getattr(task, "scheduled_at", None),
+            "interval_seconds": getattr(task, "interval_seconds", None),
+            "cron_expression": getattr(task, "cron_expression", None),
+            "agent_id": getattr(task, "agent_id", "") or "",
+            "action": getattr(task, "action", "") or "",
+            "status": getattr(task, "status", "pending") or "pending",
+            "created_at": getattr(task, "created_at", 0) or 0,
+            "updated_at": getattr(task, "updated_at", 0) or 0,
+            "last_run_at": getattr(task, "last_run_at", None),
+            "next_run_at": getattr(task, "next_run_at", None),
+            "run_count": getattr(task, "run_count", 0) or 0,
+            "max_runs": getattr(task, "max_runs", None),
+        }
+    return ScheduledTaskResponse(
+        **{key: payload.get(key) for key in ScheduledTaskResponse.model_fields}
+    )
 
 
 class TaskCreate(BaseModel):
@@ -173,29 +199,7 @@ async def get_tasks(
         tasks = tasks[:limit]
 
         # 转换为API响应格式
-        result = []
-        for task in tasks:
-            result.append(
-                ScheduledTaskResponse(
-                    task_id=task.task_id,
-                    name=task.name,
-                    description=task.description or "",
-                    scheduled_at=task.scheduled_at,
-                    interval_seconds=task.interval_seconds,
-                    cron_expression=task.cron_expression,
-                    agent_id=task.agent_id,
-                    action=task.action,
-                    status=task.status,
-                    created_at=task.created_at,
-                    updated_at=task.updated_at,
-                    last_run_at=task.last_run_at,
-                    next_run_at=task.next_run_at,
-                    run_count=task.run_count,
-                    max_runs=task.max_runs,
-                )
-            )
-
-        return result
+        return [_toTaskResponse(task) for task in tasks]
     except Exception as e:
         logger.exception("Error getting tasks: %s", e)
         raise HTTPException(status_code=500, detail=f"Failed to get tasks: {str(e)}")
@@ -222,7 +226,7 @@ async def create_task(
     try:
         scheduler = get_scheduler()
 
-        # 创建任务
+        # 创建任务（统一调度内核：旧 action/cron 语义映射到 AutomationTask）
         task = scheduler.schedule_task(
             name=body.name,
             action=body.action,
@@ -233,34 +237,15 @@ async def create_task(
             cron_expression=body.cron_expression,
             owner_user_id=_userId(current_user),
             max_runs=body.max_runs,
+            description=body.description,
         )
 
-        # 设置描述
-        task.description = body.description
-
-        # 新任务落库后立即拉起调度线程（空载不占轮询；此前只落库不 start，
-        # 定时任务永远等不到自己的 next_run_at）
-        from neurova.collaborate.workflow.scheduler import ensure_scheduler_running
-
+        # 新任务落库后按需拉起调度器（空载不占 APScheduler 线程）
         ensure_scheduler_running(scheduler)
 
-        return ScheduledTaskResponse(
-            task_id=task.task_id,
-            name=task.name,
-            description=task.description,
-            scheduled_at=task.scheduled_at,
-            interval_seconds=task.interval_seconds,
-            cron_expression=task.cron_expression,
-            agent_id=task.agent_id,
-            action=task.action,
-            status=task.status,
-            created_at=task.created_at,
-            updated_at=task.updated_at,
-            last_run_at=task.last_run_at,
-            next_run_at=task.next_run_at,
-            run_count=task.run_count,
-            max_runs=task.max_runs,
-        )
+        return _toTaskResponse(task)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.exception("Error creating task: %s", e)
         raise HTTPException(status_code=500, detail=f"Failed to create task: {str(e)}")
@@ -284,23 +269,7 @@ async def get_task(
             raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
         _requireTaskAccess(task, current_user, action="查看")
 
-        return ScheduledTaskResponse(
-            task_id=task.task_id,
-            name=task.name,
-            description=task.description or "",
-            scheduled_at=task.scheduled_at,
-            interval_seconds=task.interval_seconds,
-            cron_expression=task.cron_expression,
-            agent_id=task.agent_id,
-            action=task.action,
-            status=task.status,
-            created_at=task.created_at,
-            updated_at=task.updated_at,
-            last_run_at=task.last_run_at,
-            next_run_at=task.next_run_at,
-            run_count=task.run_count,
-            max_runs=task.max_runs,
-        )
+        return _toTaskResponse(task)
     except HTTPException:
         raise
     except Exception as e:
@@ -338,7 +307,7 @@ async def update_task(
             value = getattr(body, field)
             if value is not None:
                 updates[field] = value
-        # 统一走 AgentScheduler.update_task：加锁、校验 cron/interval、重算排程并落盘
+        # 统一走 TaskScheduler.update_task：加锁、校验 cron/interval、重算排程并落盘
         try:
             updated = scheduler.update_task(task_id, updates)
         except ValueError as exc:
@@ -347,23 +316,7 @@ async def update_task(
             raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
         task = updated
 
-        return ScheduledTaskResponse(
-            task_id=task.task_id,
-            name=task.name,
-            description=task.description or "",
-            scheduled_at=task.scheduled_at,
-            interval_seconds=task.interval_seconds,
-            cron_expression=task.cron_expression,
-            agent_id=task.agent_id,
-            action=task.action,
-            status=task.status,
-            created_at=task.created_at,
-            updated_at=task.updated_at,
-            last_run_at=task.last_run_at,
-            next_run_at=task.next_run_at,
-            run_count=task.run_count,
-            max_runs=task.max_runs,
-        )
+        return _toTaskResponse(task)
     except HTTPException:
         raise
     except Exception as e:
@@ -411,12 +364,12 @@ async def delete_task(
 
 
 @router.post("/tasks/{task_id}/run")
-def run_task_now(
+async def run_task_now(
     request: Request,
     task_id: str = Path(..., description="任务ID"),
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    """立即执行任务（同步 def → FastAPI 线程池, 不阻塞事件循环）"""
+    """立即执行任务（统一走 TaskScheduler.execute_task，不阻塞事件循环）"""
     _get_request_id(request)
 
     if get_scheduler is None:
@@ -429,18 +382,19 @@ def run_task_now(
     _requireTaskAccess(task, current_user, action="运行")
 
     # 重跑: pending/failed 任务直接执行; completed 任务重置为 pending 后可重复触发
-    if task.status == "completed":
+    if getattr(task, "status", "") == "completed":
         task.status = "pending"
         task.next_run_at = None
 
-    scheduler._execute_task(task)
+    await scheduler.execute_task(task_id, triggered_by="manual")
+    task = scheduler.get_task(task_id) or task
     return {
         "code": 0,
         "message": f"Task '{task_id}' executed",
         "data": {
-            "task_id": task.task_id,
-            "status": task.status,
-            "run_count": task.run_count,
+            "task_id": getattr(task, "task_id", getattr(task, "id", task_id)),
+            "status": getattr(task, "status", "unknown"),
+            "run_count": getattr(task, "run_count", 0),
             "result": getattr(task, "last_result", None),
         },
         "request_id": _get_request_id(request),
@@ -475,7 +429,7 @@ def pause_scheduled_task(
         return {
             "code": 0,
             "message": f"Task '{task_id}' paused",
-            "data": {"task": paused.to_dict()},
+            "data": {"task": paused.to_api_dict() if hasattr(paused, "to_api_dict") else paused.to_dict()},
             "request_id": _get_request_id(request),
         }
     except HTTPException:
@@ -513,7 +467,7 @@ def resume_scheduled_task(
         return {
             "code": 0,
             "message": f"Task '{task_id}' resumed",
-            "data": {"task": resumed.to_dict()},
+            "data": {"task": resumed.to_api_dict() if hasattr(resumed, "to_api_dict") else resumed.to_dict()},
             "request_id": _get_request_id(request),
         }
     except HTTPException:
@@ -521,15 +475,3 @@ def resume_scheduled_task(
     except Exception as e:
         logger.exception("Error resuming task %s: %s", task_id, e)
         raise HTTPException(status_code=500, detail=f"Failed to resume task: {str(e)}")
-
-
-# 注册调度动作处理器(断点修复): AgentScheduler 此前全仓零注册,
-# 任务触发恒 "No handler registered" 失败。模块导入即绑定
-# send_message / execute_skill / run_workflow(agent 运行时惰性解析)。
-if get_scheduler is not None:
-    try:
-        from neurova.collaborate.workflow.scheduler import register_action_handlers
-
-        register_action_handlers(get_scheduler())
-    except Exception as e:  # noqa: BLE001
-        logger.warning("register scheduler action handlers failed: %s", e)

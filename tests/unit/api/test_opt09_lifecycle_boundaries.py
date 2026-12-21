@@ -62,7 +62,7 @@ class _SlowManager:
 
 @pytest.mark.asyncio
 async def testShutdownDiskWritesDoNotBlockEventLoop(monkeypatch):
-    from neurova.collaborate.workflow import scheduler as scheduler_module
+    from neurova.agent import scheduler as scheduler_module
     from neurova.evolution import closed_loop as closed_loop_module
     import neurova.quality as quality_module
 

@@ -19,6 +19,7 @@ from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from enum import Enum
+import zoneinfo
 from threading import RLock
 from typing import Any, Callable, Dict, List, Optional, Set
 
@@ -28,11 +29,33 @@ from apscheduler.jobstores.memory import MemoryJobStore
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.date import DateTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 from neurova.core.data_root import callerPath
 from neurova.core.lazy_singleton import lazySingleton
 
 logger = get_logger(__name__)
+
+# ============================================================
+# 统一调度器：单一台账路径与旧台账收养
+# ============================================================
+# 旧 AgentScheduler 的 JSON 列表文件；只在首次缺失统一台账时一次性收养，
+# 迁移完成后文件即改名为 .migrated，生产侧不再有第二份在役存储。
+_SCHEDULER_TIMEZONE = "Asia/Shanghai"
+_LEGACY_SCHEDULER_LEDGER_NAME = "scheduler_tasks.json"
+_LEGACY_ACTION_TYPES = {
+    "send_message": "agent",
+    "execute_skill": "skill",
+    "run_workflow": "workflow",
+    "run_canvas": "canvas",
+}
+_DEFAULT_TYPE_ACTIONS = {
+    "agent": "send_message",
+    "skill": "execute_skill",
+    "workflow": "run_workflow",
+    "canvas": "run_canvas",
+    "webhook": "webhook",
+}
 
 # ============================================================
 # B-7 方案 B：调度域常驻重试事件循环 + 特性开关（2026-09-11 立项 v2 §8）
@@ -117,8 +140,11 @@ class TaskType(str, Enum):
 
     AGENT = "agent"
     WORKFLOW = "workflow"
+    SKILL = "skill"
+    CANVAS = "canvas"
     SCRIPT = "script"
     WEBHOOK = "webhook"
+    CUSTOM = "custom"
 
 
 class TriggerType(str, Enum):
@@ -281,6 +307,69 @@ class NotificationConfig:
         return cls(**data) if data else cls()
 
 
+def computeNextRun(
+    cron_expression: Optional[str] = None,
+    interval_seconds: Optional[int] = None,
+    after: Optional[float] = None,
+) -> Optional[float]:
+    """计算下一次触发时间戳（统一调度器与旧 cron 语义共用的唯一算法）。
+
+    - interval_seconds > 0 优先：after + interval_seconds（0/None 不吞掉 cron 分支）；
+    - cron 5 段（分 时 日 月 周）：APScheduler 语义（day_of_week 0=周一），时区 Asia/Shanghai；
+    - 两者皆无或表达式不可解析 → None（不抛异常，由调用方决定是否拒绝创建）。
+    """
+    try:
+        if interval_seconds is not None and int(interval_seconds) > 0:
+            base = after if after is not None else _time.time()
+            return base + int(interval_seconds)
+        if cron_expression:
+            parts = str(cron_expression).split()
+            if len(parts) < 5:
+                return None
+            tz = zoneinfo.ZoneInfo(_SCHEDULER_TIMEZONE)
+            base = after if after is not None else _time.time()
+            trigger = CronTrigger(
+                minute=parts[0], hour=parts[1], day=parts[2],
+                month=parts[3], day_of_week=parts[4], timezone=tz,
+            )
+            nxt = trigger.get_next_fire_time(None, datetime.fromtimestamp(base, tz=tz))
+            return nxt.timestamp() if nxt is not None else None
+    except Exception as exc:  # noqa: BLE001 - 不可解析表达式按无下次时间处理
+        logger.debug("computeNextRun 忽略不可解析的调度表达式: %s", exc)
+        return None
+    return None
+
+
+def _epochOrNone(value: Any) -> Optional[float]:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.timestamp()
+    try:
+        return float(value)
+    except (TypeError, ValueError) as exc:
+        logger.debug("时间戳字段非法（按 None 处理）: %r (%s)", value, exc)
+        return None
+
+
+def _datetimeFromEpoch(epoch: float) -> datetime:
+    """epoch 秒 → 调度时区的 aware datetime（单源 `_SCHEDULER_TIMEZONE`）。"""
+    return datetime.fromtimestamp(epoch, tz=zoneinfo.ZoneInfo(_SCHEDULER_TIMEZONE))
+
+
+def _parseDatetime(value: Any, default: Optional[datetime] = None) -> Optional[datetime]:
+    if value is None or value == "":
+        return default
+    if isinstance(value, datetime):
+        return value
+    if isinstance(value, (int, float)):
+        return datetime.fromtimestamp(value)
+    try:
+        return datetime.fromisoformat(str(value))
+    except ValueError:
+        return default
+
+
 @dataclass
 class AutomationTask:
     """自动化任务"""
@@ -306,6 +395,14 @@ class AutomationTask:
     run_count: int = 0
     success_count: int = 0
     failure_count: int = 0
+    # 统一承载 Agent cron 面（Action 名称 / 属主 / 次数上限 / 公开状态 / 结果摘要）
+    action: Optional[str] = None
+    owner_user_id: Optional[str] = None
+    max_runs: Optional[int] = None
+    status: str = "pending"
+    scheduled_at: Optional[float] = None
+    last_result: Optional[Any] = None
+    last_error: Optional[str] = None
 
     def __post_init__(self) -> None:
         """M-09 硬闸：SCRIPT 任务禁止创建（受限 exec 可经类内省逃逸）。
@@ -322,6 +419,91 @@ class AutomationTask:
                 "SCRIPT 定时任务已被禁用：受限 exec 存在类内省逃逸面，"
                 "禁止通过任务体系创建脚本任务（需先改子进程沙箱）"
             )
+        typeValue = self.type.value if isinstance(self.type, Enum) else str(self.type)
+        if not self.action:
+            self.action = _DEFAULT_TYPE_ACTIONS.get(typeValue, typeValue)
+        if not self.enabled and self.status == "pending":
+            self.status = "paused"
+
+    # ── 统一外部面属性（从 schedule/request 单源派生，不另存第二份） ──
+    @property
+    def task_id(self) -> str:
+        return self.id
+
+    @property
+    def agent_id(self) -> str:
+        return str(self.request.agent_id or "") if self.request is not None else ""
+
+    @agent_id.setter
+    def agent_id(self, value: str) -> None:
+        if self.request is None:
+            self.request = TaskRequest(type=self.type, agent_id=value)
+        else:
+            self.request.agent_id = value
+
+    @property
+    def cron_expression(self) -> Optional[str]:
+        if self.schedule is not None and self.schedule.type == TriggerType.CRON:
+            return self.schedule.cron
+        return None
+
+    @cron_expression.setter
+    def cron_expression(self, value: Optional[str]) -> None:
+        if self.schedule is None:
+            self.schedule = ScheduleConfig(type=TriggerType.CRON, cron=value)
+        else:
+            self.schedule.type = TriggerType.CRON
+            self.schedule.cron = value
+            self.schedule.interval_seconds = None
+
+    @property
+    def interval_seconds(self) -> Optional[int]:
+        if self.schedule is not None:
+            return self.schedule.interval_seconds
+        return None
+
+    @interval_seconds.setter
+    def interval_seconds(self, value: Optional[int]) -> None:
+        if self.schedule is None:
+            self.schedule = ScheduleConfig(type=TriggerType.INTERVAL, interval_seconds=value)
+        else:
+            self.schedule.type = TriggerType.INTERVAL
+            self.schedule.interval_seconds = value
+            self.schedule.cron = None
+
+    @property
+    def parameters(self) -> Dict[str, Any]:
+        return dict(self.request.input or {}) if self.request is not None else {}
+
+    @parameters.setter
+    def parameters(self, value: Dict[str, Any]) -> None:
+        if self.request is None:
+            self.request = TaskRequest(type=self.type, input=dict(value or {}))
+        else:
+            self.request.input = dict(value or {})
+
+    def to_api_dict(self) -> Dict[str, Any]:
+        """`/v1/scheduler` 兼容读取面（时间戳以 epoch 秒暴露，非第二份存储）。"""
+        return {
+            "task_id": self.id,
+            "name": self.name,
+            "description": self.description or "",
+            "scheduled_at": self.scheduled_at,
+            "interval_seconds": self.interval_seconds,
+            "cron_expression": self.cron_expression,
+            "agent_id": self.agent_id,
+            "action": self.action or _DEFAULT_TYPE_ACTIONS.get(
+                self.type.value if isinstance(self.type, Enum) else str(self.type), ""
+            ),
+            "parameters": self.parameters,
+            "status": self.status,
+            "created_at": _epochOrNone(self.created_at) or 0.0,
+            "updated_at": _epochOrNone(self.updated_at) or 0.0,
+            "last_run_at": _epochOrNone(self.last_run_at),
+            "next_run_at": _epochOrNone(self.next_run_at),
+            "run_count": self.run_count,
+            "max_runs": self.max_runs,
+        }
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -346,6 +528,13 @@ class AutomationTask:
             "run_count": self.run_count,
             "success_count": self.success_count,
             "failure_count": self.failure_count,
+            "action": self.action,
+            "owner_user_id": self.owner_user_id,
+            "max_runs": self.max_runs,
+            "status": self.status,
+            "scheduled_at": self.scheduled_at,
+            "last_result": self.last_result,
+            "last_error": self.last_error,
         }
 
     @classmethod
@@ -371,13 +560,20 @@ class AutomationTask:
             max_execution_time=data.get("max_execution_time", 3600),
             tags=data.get("tags", []),
             created_by=data.get("created_by"),
-            created_at=datetime.fromisoformat(data["created_at"]) if data.get("created_at") else datetime.now(),
-            updated_at=datetime.fromisoformat(data["updated_at"]) if data.get("updated_at") else datetime.now(),
-            last_run_at=datetime.fromisoformat(data["last_run_at"]) if data.get("last_run_at") else None,
-            next_run_at=datetime.fromisoformat(data["next_run_at"]) if data.get("next_run_at") else None,
+            created_at=_parseDatetime(data.get("created_at"), datetime.now()),
+            updated_at=_parseDatetime(data.get("updated_at"), datetime.now()),
+            last_run_at=_parseDatetime(data.get("last_run_at")),
+            next_run_at=_parseDatetime(data.get("next_run_at")),
             run_count=data.get("run_count", 0),
             success_count=data.get("success_count", 0),
             failure_count=data.get("failure_count", 0),
+            action=data.get("action"),
+            owner_user_id=data.get("owner_user_id"),
+            max_runs=data.get("max_runs"),
+            status=data.get("status", "pending"),
+            scheduled_at=data.get("scheduled_at"),
+            last_result=data.get("last_result"),
+            last_error=data.get("last_error"),
         )
 
 
@@ -449,6 +645,51 @@ class TaskExecutor(ABC):
         """验证任务配置是否有效"""
 
 
+def _resolveTaskAgent(task: AutomationTask):
+    """从实装的应用状态解析任务目标 Agent（指定 id 优先，缺省回退 default）。
+
+    统一调度器同时承接平台任务与旧 agent cron 面：`neurova.api.app._app_state`
+    是运行时装配面，`endpoints.get_app_state()` 是初始化后回写面；两处任一处
+    装了就取，不强制要求后者存在（测试与早启动期只装前者）。
+    """
+    app_state = None
+    try:
+        from neurova.api.app import get_app_state
+
+        app_state = get_app_state()
+    except Exception:  # noqa: BLE001 - 装配面缺席按无 Agent 如实失败
+        app_state = None
+
+    agents: Dict[str, Any] = {}
+    default_agent = None
+    if isinstance(app_state, dict):
+        agents = app_state.get("agents") or {}
+    elif app_state is not None:
+        agents = getattr(app_state, "agents", {}) or {}
+        default_agent = getattr(app_state, "default_agent", None)
+    requested = str(task.agent_id or "")
+    agent = agents.get(requested) if requested else None
+    if agent is None:
+        try:
+            from neurova.api.endpoints import get_app_state as get_endpoint_state
+
+            state = get_endpoint_state() or {}
+            if isinstance(state, dict):
+                endpoint_agents = state.get("agents") or {}
+                if endpoint_agents:
+                    agents = agents or endpoint_agents
+                    agent = agents.get(requested) if requested else None
+                    if agent is None:
+                        agent = endpoint_agents.get(requested) if requested else None
+                        if agent is None:
+                            agent = default_agent or endpoint_agents.get("default")
+        except Exception:  # noqa: BLE001 - 回退读取失败不影响结论
+            pass
+    if agent is None:
+        agent = default_agent or agents.get("default")
+    return agent, requested
+
+
 class AgentTaskExecutor(TaskExecutor):
     """Agent 任务执行器"""
 
@@ -458,25 +699,10 @@ class AgentTaskExecutor(TaskExecutor):
     async def execute(self, task: AutomationTask, execution: TaskExecution) -> Dict[str, Any]:
         """通过 Agent 执行任务"""
         try:
-            # P1 修复: 原 `from neurova.api.app import app_state` 导入不存在的名称，
-            # 每次执行都 ImportError；改用模块提供的 get_app_state() 访问器。
-            from neurova.api.app import get_app_state
-
-            app_state = get_app_state()
-            if app_state is None:
-                return {"success": False, "error": "App state not initialized"}
-
-            agent_id = task.request.agent_id if task.request else None
-            if not agent_id and hasattr(app_state, "default_agent"):
-                agent = app_state.default_agent
-                agent_id = getattr(agent.config, "agent_id", None)
-            elif agent_id and hasattr(app_state, "agents"):
-                agent = app_state.agents.get(agent_id)
-            else:
-                return {"success": False, "error": "Agent not found"}
-
+            agent, requested = _resolveTaskAgent(task)
             if not agent:
-                return {"success": False, "error": f"Agent {agent_id} not found"}
+                detail = f"Agent {requested} not found" if requested else "Agent not found"
+                return {"success": False, "error": detail}
 
             input_data = task.request.input if task.request else {}
             message = input_data.get("message", "")
@@ -491,16 +717,99 @@ class AgentTaskExecutor(TaskExecutor):
             return {
                 "success": True,
                 "result": result,
-                "agent_id": agent_id,
+                "agent_id": requested or getattr(getattr(agent, "config", None), "agent_id", None),
             }
         except Exception as e:
             logger.exception("Agent task execution failed: %s", e)
             return {"success": False, "error": str(e)}
 
     async def validate(self, task: AutomationTask) -> tuple[bool, Optional[str]]:
-        """验证 Agent 任务"""
-        if not task.request or not task.request.agent_id:
-            return False, "Agent ID is required"
+        """验证 Agent 任务（agent_id 留空时执行期回退 default，不在此拒掉）"""
+        if not task.request:
+            return False, "Task request is required"
+        return True, None
+
+
+class SkillTaskExecutor(TaskExecutor):
+    """技能定时执行器（旧 execute_skill 动作并入统一内核）"""
+
+    async def execute(self, task: AutomationTask, execution: TaskExecution) -> Dict[str, Any]:
+        agent, requested = _resolveTaskAgent(task)
+        if not agent:
+            detail = f"Agent {requested} not found" if requested else "Agent not found"
+            return {"success": False, "error": detail}
+        input_data = task.request.input if task.request else {}
+        skill_id = str(input_data.get("skill_id") or "").strip()
+        if not skill_id:
+            return {"success": False, "error": "execute_skill requires parameters.skill_id"}
+        executor = getattr(agent, "tool_executor", None)
+        if executor is None:
+            return {"success": False, "error": "agent tool executor not available"}
+        try:
+            result = await executor.execute_skill_tool(skill_id, dict(input_data))
+            if not isinstance(result, dict):
+                return {"success": True, "result": result}
+            if "success" not in result:
+                result = dict(result)
+                result["success"] = not bool(result.get("error"))
+            return result
+        except Exception as e:
+            logger.exception("Skill task execution failed: %s", e)
+            return {"success": False, "error": str(e)}
+
+    async def validate(self, task: AutomationTask) -> tuple[bool, Optional[str]]:
+        if not task.request:
+            return False, "Task request is required"
+        if not str((task.request.input or {}).get("skill_id") or "").strip():
+            return False, "Skill ID is required"
+        return True, None
+
+
+class CanvasTaskExecutor(TaskExecutor):
+    """画布定时执行器（旧 run_canvas 动作并入统一内核）"""
+
+    async def execute(self, task: AutomationTask, execution: TaskExecution) -> Dict[str, Any]:
+        try:
+            input_data = dict((task.request.input if task.request else {}) or {})
+            canvas_id = str(input_data.get("canvas_id") or "").strip()
+            if not canvas_id:
+                return {"success": False, "error": "run_canvas requires parameters.canvas_id"}
+            from neurova.collaboration.canvas_bridge import canvas_to_workflow
+            from neurova.collaboration.canvas_store import get_canvas_store
+            from neurova.collaboration.neurflow.execution_engine import get_workflow_executor
+
+            user_id = input_data.get("user_id") or None
+            record = get_canvas_store().get(canvas_id, requester_id=None)
+            if record is None:
+                return {"success": False, "error": f"canvas not found: {canvas_id}"}
+            workflow = canvas_to_workflow(record, name=record.get("name") or canvas_id)
+            inputs = input_data.get("inputs") or {}
+            executor = get_workflow_executor()
+            instance = executor.create_instance(
+                workflow, inputs=inputs, user_id=user_id or "default"
+            )
+            instance = await executor.execute(
+                workflow=workflow,
+                inputs=inputs,
+                user_id=user_id or "default",
+                instance=instance,
+            )
+            status = getattr(instance.status, "value", instance.status)
+            return {
+                "success": str(status) in ("completed", "succeeded", "success"),
+                "status": str(status),
+                "outputs": getattr(instance, "outputs", None) or {},
+                "error": getattr(instance, "error", None),
+            }
+        except Exception as e:
+            logger.exception("Canvas task execution failed: %s", e)
+            return {"success": False, "error": str(e)}
+
+    async def validate(self, task: AutomationTask) -> tuple[bool, Optional[str]]:
+        if not task.request:
+            return False, "Task request is required"
+        if not str((task.request.input or {}).get("canvas_id") or "").strip():
+            return False, "Canvas ID is required"
         return True, None
 
 
@@ -567,6 +876,8 @@ class WorkflowTaskExecutor(TaskExecutor):
                 return {"success": False, "error": "Workflow ID is required"}
 
             input_data = getattr(request, "input", None) or {}
+            if isinstance(input_data, dict) and "workflow_id" in input_data and "inputs" in input_data:
+                input_data = dict(input_data.get("inputs") or {})
             return await self.dispatch_neurflow(ref, input_data)
         except Exception:
             logger.exception("Workflow task execution failed")
@@ -685,6 +996,66 @@ class ScriptTaskExecutor(TaskExecutor):
 # ============================================================
 
 
+def _taskFromLegacyScheduledRecord(raw: Dict[str, Any]) -> AutomationTask:
+    """旧 `scheduler_tasks.json`（list-of-dict）单行 → 统一 AutomationTask。"""
+    action = str(raw.get("action") or "")
+    parameters = dict(raw.get("parameters") or {})
+    agent_id = str(raw.get("agent_id") or "")
+    type_value = _LEGACY_ACTION_TYPES.get(action, "custom" if action else "agent")
+    task_type = TaskType(type_value)
+    workflow_id = None
+    input_data = parameters
+    if task_type == TaskType.WORKFLOW:
+        workflow_id = str(parameters.get("workflow_id") or "") or None
+    request = TaskRequest(
+        type=task_type,
+        agent_id=agent_id or None,
+        workflow_id=workflow_id,
+        input=input_data,
+    )
+
+    cron_expression = raw.get("cron_expression")
+    interval_seconds = raw.get("interval_seconds")
+    schedule = None
+    try:
+        interval_value = int(interval_seconds) if interval_seconds is not None else 0
+    except (TypeError, ValueError):
+        interval_value = 0
+    if interval_value > 0:
+        schedule = ScheduleConfig(type=TriggerType.INTERVAL, interval_seconds=interval_value)
+    elif cron_expression:
+        schedule = ScheduleConfig(type=TriggerType.CRON, cron=str(cron_expression))
+
+    status = str(raw.get("status") or "pending")
+    enabled = status in ("pending", "running") or (
+        status == "completed" and raw.get("next_run_at") is not None
+    )
+    if status in ("paused", "cancelled", "failed"):
+        enabled = False
+
+    return AutomationTask(
+        id=str(raw.get("task_id") or raw.get("id") or uuid.uuid4()),
+        name=str(raw.get("name") or ""),
+        description=raw.get("description"),
+        type=task_type,
+        enabled=enabled,
+        schedule=schedule,
+        request=request,
+        action=action or None,
+        owner_user_id=raw.get("owner_user_id") or None,
+        max_runs=raw.get("max_runs"),
+        status=status,
+        scheduled_at=raw.get("scheduled_at"),
+        created_at=_parseDatetime(raw.get("created_at"), datetime.now()),
+        updated_at=_parseDatetime(raw.get("updated_at"), datetime.now()),
+        last_run_at=_parseDatetime(raw.get("last_run_at")),
+        next_run_at=_parseDatetime(raw.get("next_run_at")),
+        run_count=int(raw.get("run_count") or 0),
+        last_result=raw.get("last_result"),
+        last_error=raw.get("last_error"),
+    )
+
+
 class TaskScheduler:
     """
     任务调度器核心类
@@ -747,10 +1118,46 @@ class TaskScheduler:
 
         return callerPath(os.environ.get("NEUROVA_SCHEDULER_LEDGER"), "agent_scheduler_tasks.json")
 
+    def _legacy_ledger_path(self):
+        return callerPath(None, _LEGACY_SCHEDULER_LEDGER_NAME)
+
     def _load_tasks_ledger(self) -> None:
         path = self._ledger_path()
         if not path.exists():
+            # 升级收养：旧 AgentScheduler 的 list-of-dict 台账只在统一台账缺席时
+            # 一次性迁入，迁移成功后旧文件改名 .migrated，此后只有统一台账在役。
+            legacy = self._legacy_ledger_path()
+            if legacy.exists() and legacy.resolve() != path.resolve():
+                try:
+                    raw_legacy = json.loads(legacy.read_text(encoding="utf-8"))
+                except (json.JSONDecodeError, OSError) as e:
+                    logger.error("旧调度台账读取失败（保留原文件，统一台账空载）: %s", e)
+                    raw_legacy = None
+                if isinstance(raw_legacy, list):
+                    for item in raw_legacy:
+                        if not isinstance(item, dict):
+                            continue
+                        try:
+                            task = _taskFromLegacyScheduledRecord(item)
+                            self._tasks[task.id] = task
+                        except Exception as e:  # noqa: BLE001 - 单条坏行不拖垮整批迁移
+                            logger.error("跳过损坏的旧调度任务行 %s: %s", str(item)[:80], e)
+                    if self._tasks:
+                        self._save_tasks_ledger()
+                        backup = legacy.with_name(f"{legacy.name}.migrated-{int(_time.time())}")
+                        try:
+                            legacy.replace(backup)
+                        except OSError as e:
+                            logger.warning("旧调度台账已迁移但改名失败（%s）: %s", legacy, e)
+                        logger.info(
+                            "旧调度台账已迁入统一台账：%d 任务（源 %s）",
+                            len(self._tasks), legacy,
+                        )
+                elif raw_legacy is not None:
+                    logger.warning("旧调度台账格式非列表，未迁移: %s", legacy)
+            self.recoverOrphanedRunning()
             return
+
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
             raw_tasks = data.get("tasks", {}) if isinstance(data, dict) else {}
@@ -770,6 +1177,24 @@ class TaskScheduler:
                 logger.error("跳过损坏的调度任务台账行 %s: %s", tid, e)
         if self._tasks:
             logger.info("调度台账恢复完成: %d 任务", len(self._tasks))
+        self.recoverOrphanedRunning()
+
+    def recoverOrphanedRunning(self) -> List[str]:
+        """启动恢复：上次进程遗留的 running 任务归一为 failed 并留痕。"""
+        recovered: List[str] = []
+        for task in self._tasks.values():
+            if task.status != "running":
+                continue
+            task.status = "failed"
+            task.last_error = "interrupted: process restarted while task was running"
+            task.next_run_at = None
+            task.updated_at = datetime.now()
+            recovered.append(task.id)
+        if recovered:
+            self._save_tasks_ledger()
+        for task_id in recovered:
+            logger.warning("Recovered orphaned running task as failed after restart: %s", task_id)
+        return recovered
 
     def _save_tasks_ledger(self) -> None:
         """原子落盘（temp+os.replace）。自持 _task_lock（RLock，与写路径重入安全）。"""
@@ -782,17 +1207,40 @@ class TaskScheduler:
                     "tasks": {tid: t.to_dict() for tid, t in self._tasks.items()},
                 }
             tmp = path.with_name(path.name + ".tmp")
-            tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            tmp.write_text(
+                json.dumps(payload, ensure_ascii=False, indent=2, default=str),
+                encoding="utf-8",
+            )
             os.replace(tmp, path)
         except Exception as e:  # noqa: BLE001 - 台账写失败不炸调度器本体
             logger.error("调度台账落盘失败: %s", e)
 
     def _register_default_executors(self):
-        """注册默认任务执行器"""
+        """注册默认任务执行器（agent cron 与平台自动化共用同一套执行器）"""
         self._executors[TaskType.AGENT] = AgentTaskExecutor()
-        self._executors[TaskType.WORKFLOW] = WorkflowTaskExecutor()
+        self._executors[TaskType.WORKFLOW] = self._buildDefaultWorkflowExecutor()
+        self._executors[TaskType.SKILL] = SkillTaskExecutor()
+        self._executors[TaskType.CANVAS] = CanvasTaskExecutor()
         self._executors[TaskType.WEBHOOK] = WebhookTaskExecutor()
         self._executors[TaskType.SCRIPT] = ScriptTaskExecutor()
+
+    @staticmethod
+    def _buildDefaultWorkflowExecutor() -> WorkflowTaskExecutor:
+        """默认工作流执行器：惰性绑定 Neurflow 全局依赖，避免装配期循环导入。"""
+        def workflow_loader(ref: str):
+            from neurova.api.endpoints.neurflow_api import get_workflow_agent_deps
+
+            return get_workflow_agent_deps()["load_published_workflow"](ref)
+
+        async def workflow_runner(workflow, inputs):
+            from neurova.api.endpoints.neurflow_api import get_workflow_agent_deps
+
+            return await get_workflow_agent_deps()["run_workflow"](workflow, inputs)
+
+        return WorkflowTaskExecutor(
+            workflow_loader=workflow_loader,
+            workflow_runner_callable=workflow_runner,
+        )
 
     def register_executor(self, task_type: TaskType, executor: TaskExecutor):
         """注册自定义执行器"""
@@ -834,25 +1282,58 @@ class TaskScheduler:
             except Exception:
                 pass  # job 本就不在 = 已摘除，幂等返回
 
+    def _removeScheduledJob(self, task_id: str) -> None:
+        if not self._apscheduler:
+            return
+        try:
+            job = self._apscheduler.get_job(task_id)
+        except Exception as e:  # noqa: BLE001 - 查询失败按无 job 处理但留痕
+            logger.warning("查询调度 job 失败 %s: %s", task_id, e)
+            return
+        if job is None:
+            return
+        try:
+            self._apscheduler.remove_job(task_id)
+        except Exception as e:  # noqa: BLE001 - 已摘除/并发摘除按幂等
+            logger.warning("移除调度 job 失败 %s: %s", task_id, e)
+
+    def _computeTaskNextRun(self, task: AutomationTask) -> Optional[datetime]:
+        if task.cron_expression:
+            epoch = computeNextRun(cron_expression=task.cron_expression)
+        elif task.interval_seconds:
+            epoch = computeNextRun(interval_seconds=task.interval_seconds)
+        else:
+            epoch = None
+        if epoch is not None:
+            return _datetimeFromEpoch(epoch)
+        if task.scheduled_at is not None:
+            return _datetimeFromEpoch(task.scheduled_at)
+        return None
+
+    def _isRecurringTask(self, task: AutomationTask) -> bool:
+        return bool(task.cron_expression or task.interval_seconds)
+
+    def _maxRunsReached(self, task: AutomationTask) -> bool:
+        return task.max_runs is not None and task.run_count >= task.max_runs
+
     def add_task(self, task: AutomationTask) -> bool:
         """添加任务"""
         with self._task_lock:
             try:
-                # 验证任务
                 if not self._validate_task(task):
                     return False
+                if not task.status:
+                    task.status = "pending" if task.enabled else "paused"
 
                 self._tasks[task.id] = task
                 self._executions[task.id] = []
                 self._dependency_graph[task.id] = set()
 
-                # 添加依赖关系
                 for dep in task.dependencies:
                     if dep.task_id in self._dependency_graph:
                         self._dependency_graph[dep.task_id].add(task.id)
 
-                # 如果调度器已启动且任务启用,添加到调度器
-                if task.enabled and self._apscheduler and task.schedule:
+                if task.enabled and self._apscheduler and (task.schedule or task.scheduled_at):
                     self._add_to_scheduler(task)
 
                 logger.info("Task added: %s (%s)", task.id, task.name)
@@ -864,36 +1345,163 @@ class TaskScheduler:
                 return False
 
     def update_task(self, task_id: str, updates: Dict[str, Any]) -> Optional[AutomationTask]:
-        """更新任务"""
+        """更新任务（平台字段与旧 agent cron 字段共用同一写入路径）。
+
+        所有校验先于字段写入；非法 cron/interval/max_runs 抛 ValueError（API/工具
+        层转 4xx/错误信封），不留下半截修改。
+        """
         with self._task_lock:
-            if task_id not in self._tasks:
+            task = self._tasks.get(task_id)
+            if task is None:
                 return None
 
             try:
-                old_task = self._tasks[task_id]
+                pending_updates = dict(updates or {})
+                new_name = task.name
+                if "name" in pending_updates and pending_updates["name"] is not None:
+                    candidate = str(pending_updates["name"]).strip()
+                    if candidate:
+                        new_name = candidate
 
-                # 移除旧的调度器任务
-                # P1 修复: get_jobs() 返回 Job 对象列表，`task_id in ...` 恒 False；
-                # 用 get_job(id) 按 id 精确查询。
-                if self._apscheduler and self._apscheduler.get_job(task_id) is not None:
-                    self._apscheduler.remove_job(task_id)
+                new_description = task.description
+                if "description" in pending_updates:
+                    new_description = str(pending_updates["description"] or "")
 
-                # 更新任务
-                updated_data = old_task.to_dict()
-                updated_data.update(updates)
-                new_task = AutomationTask.from_dict(updated_data)
-                new_task.updated_at = datetime.now()
+                new_max_runs = task.max_runs
+                if "max_runs" in pending_updates:
+                    raw_max = pending_updates["max_runs"]
+                    if raw_max in (None, ""):
+                        new_max_runs = None
+                    else:
+                        try:
+                            new_max_runs = int(raw_max)
+                        except (TypeError, ValueError):
+                            raise ValueError("max_runs 必须是整数") from None
+                        if new_max_runs <= 0:
+                            raise ValueError("max_runs 必须大于 0")
 
-                self._tasks[task_id] = new_task
+                new_cron = task.cron_expression
+                new_interval = task.interval_seconds
+                schedule_changed = False
+                if "cron_expression" in pending_updates:
+                    raw_cron = pending_updates["cron_expression"]
+                    cron = str(raw_cron or "").strip() or None
+                    if cron:
+                        if len(cron.split()) != 5 or computeNextRun(cron_expression=cron) is None:
+                            raise ValueError(
+                                f"cron 表达式无法解析（需要 5 段：分 时 日 月 周）: {cron!r}"
+                            )
+                    if cron != task.cron_expression:
+                        new_cron = cron
+                        new_interval = None
+                        schedule_changed = True
 
-                # 如果启用且有调度配置,重新添加
-                if new_task.enabled and new_task.schedule:
-                    self._add_to_scheduler(new_task)
+                if "interval_seconds" in pending_updates:
+                    raw_interval = pending_updates["interval_seconds"]
+                    if raw_interval in (None, ""):
+                        interval = None
+                    else:
+                        try:
+                            interval = int(raw_interval)
+                        except (TypeError, ValueError):
+                            raise ValueError("interval_seconds 必须是整数") from None
+                        if interval <= 0:
+                            raise ValueError("interval_seconds 必须大于 0")
+                    if interval != task.interval_seconds:
+                        new_interval = interval
+                        new_cron = None
+                        schedule_changed = True
+
+                new_scheduled_at = task.scheduled_at
+                scheduled_changed = False
+                if "scheduled_at" in pending_updates:
+                    raw_scheduled = pending_updates["scheduled_at"]
+                    try:
+                        new_scheduled_at = (
+                            None if raw_scheduled in (None, "") else float(raw_scheduled)
+                        )
+                    except (TypeError, ValueError):
+                        raise ValueError("scheduled_at 必须是时间戳数字") from None
+                    scheduled_changed = new_scheduled_at != task.scheduled_at
+
+                new_agent_id = task.agent_id
+                agent_changed = False
+                if "agent_id" in pending_updates:
+                    new_agent_id = str(pending_updates["agent_id"] or "")
+                    agent_changed = new_agent_id != task.agent_id
+
+                new_parameters = task.parameters
+                params_changed = False
+                if "parameters" in pending_updates:
+                    if not isinstance(pending_updates["parameters"], dict):
+                        raise ValueError("parameters 必须是对象")
+                    new_parameters = dict(pending_updates["parameters"])
+                    params_changed = new_parameters != task.parameters
+
+                new_action = task.action
+                if "action" in pending_updates:
+                    candidate_action = str(pending_updates["action"] or "").strip()
+                    if candidate_action:
+                        new_action = candidate_action
+
+                # 全量校验通过后写入
+                task.name = new_name
+                task.description = new_description
+                task.max_runs = new_max_runs
+                if schedule_changed:
+                    old_schedule = task.schedule
+                    tz = old_schedule.timezone if old_schedule else _SCHEDULER_TIMEZONE
+                    start_date = old_schedule.start_date if old_schedule else None
+                    end_date = old_schedule.end_date if old_schedule else None
+                    if new_cron:
+                        task.schedule = ScheduleConfig(
+                            type=TriggerType.CRON, cron=new_cron, timezone=tz,
+                            start_date=start_date, end_date=end_date,
+                        )
+                    elif new_interval:
+                        task.schedule = ScheduleConfig(
+                            type=TriggerType.INTERVAL, interval_seconds=new_interval,
+                            timezone=tz, start_date=start_date, end_date=end_date,
+                        )
+                    else:
+                        task.schedule = None
+                task.scheduled_at = new_scheduled_at
+                if agent_changed or params_changed:
+                    if task.request is None:
+                        task.request = TaskRequest(
+                            type=task.type, agent_id=new_agent_id or None,
+                            input=dict(new_parameters),
+                        )
+                    else:
+                        if agent_changed:
+                            task.request.agent_id = new_agent_id or None
+                        if params_changed:
+                            task.request.input = dict(new_parameters)
+                if "action" in pending_updates and new_action:
+                    task.action = new_action
+                if "enabled" in pending_updates:
+                    task.enabled = bool(pending_updates["enabled"])
+                    if not task.enabled:
+                        task.status = "paused"
+                    elif task.status == "paused":
+                        task.status = "pending"
+                task.updated_at = datetime.now()
+
+                if schedule_changed or (scheduled_changed and task.schedule is None):
+                    task.next_run_at = self._computeTaskNextRun(task)
+                elif scheduled_changed and task.scheduled_at is not None and task.schedule is None:
+                    task.next_run_at = datetime.fromtimestamp(task.scheduled_at)
+
+                self._removeScheduledJob(task_id)
+                if task.enabled and (task.schedule or task.scheduled_at) and self._apscheduler:
+                    self._add_to_scheduler(task)
 
                 logger.info("Task updated: %s", task_id)
                 self._save_tasks_ledger()
-                self._emit_event("task_updated", new_task)
-                return new_task
+                self._emit_event("task_updated", task)
+                return task
+            except ValueError:
+                raise
             except Exception as e:
                 logger.exception("Failed to update task: %s", e)
                 return None
@@ -905,17 +1513,13 @@ class TaskScheduler:
                 return False
 
             try:
-                # 移除调度器任务（P1 修复: 用 get_job(id) 精确查询，见 update_task）
-                if self._apscheduler and self._apscheduler.get_job(task_id) is not None:
-                    self._apscheduler.remove_job(task_id)
+                self._removeScheduledJob(task_id)
 
-                # 移除依赖关系
                 for other_id in self._dependency_graph:
                     self._dependency_graph[other_id].discard(task_id)
 
                 self._dependency_graph.pop(task_id, None)
                 del self._tasks[task_id]
-                # P1 修复: 执行记录可能不存在，del 会 KeyError 中断删除流程
                 self._executions.pop(task_id, None)
 
                 logger.info("Task deleted: %s", task_id)
@@ -926,19 +1530,162 @@ class TaskScheduler:
                 logger.exception("Failed to delete task: %s", e)
                 return False
 
+    def remove_task(self, task_id: str) -> bool:
+        """旧 API 名：删除任务（与 delete_task 同一实现）。"""
+        return self.delete_task(task_id)
+
+    def cancel_task(self, task_id: str) -> Optional[AutomationTask]:
+        """取消任务但保留记录（审计与状态可回溯）。"""
+        with self._task_lock:
+            task = self._tasks.get(task_id)
+            if task is None:
+                return None
+            self._removeScheduledJob(task_id)
+            task.status = "cancelled"
+            task.enabled = False
+            task.next_run_at = None
+            task.updated_at = datetime.now()
+            self._save_tasks_ledger()
+            self._emit_event("task_cancelled", task)
+            return task
+
+    def pause_task(self, task_id: str) -> Optional[AutomationTask]:
+        """暂停任务（仅 pending/running 允许；重复暂停返回 None→409）。"""
+        with self._task_lock:
+            task = self._tasks.get(task_id)
+            if task is None or task.status not in ("pending", "running"):
+                return None
+            self._removeScheduledJob(task_id)
+            task.status = "paused"
+            task.enabled = False
+            task.updated_at = datetime.now()
+            self._save_tasks_ledger()
+            self._emit_event("task_paused", task)
+            return task
+
+    def resume_task(self, task_id: str) -> Optional[AutomationTask]:
+        """恢复暂停任务（next_run_at 自现在重算，不补跑停摆窗口）。"""
+        with self._task_lock:
+            task = self._tasks.get(task_id)
+            if task is None or task.status != "paused":
+                return None
+            task.status = "pending"
+            task.enabled = True
+            task.updated_at = datetime.now()
+            task.next_run_at = self._computeTaskNextRun(task)
+            if self._apscheduler and (task.schedule or task.scheduled_at):
+                self._add_to_scheduler(task)
+            self._save_tasks_ledger()
+            self._emit_event("task_resumed", task)
+            return task
+
+    def schedule_task(
+        self,
+        name: str,
+        action: str,
+        agent_id: str = "",
+        scheduled_at: Optional[float] = None,
+        interval_seconds: Optional[int] = None,
+        parameters: Optional[Dict[str, Any]] = None,
+        cron_expression: Optional[str] = None,
+        owner_user_id: str = "",
+        max_runs: Optional[int] = None,
+        description: str = "",
+    ) -> AutomationTask:
+        """创建 Agent cron 风格任务（统一落 AutomationTask，供 REST/工具/打包用）。"""
+        action_value = str(action or "").strip()
+        if not action_value:
+            raise ValueError("action 不能为空")
+        params = dict(parameters or {})
+        if cron_expression:
+            cron_value = str(cron_expression).strip()
+            if len(cron_value.split()) != 5 or computeNextRun(cron_expression=cron_value) is None:
+                raise ValueError(
+                    f"cron 表达式无法解析（需要 5 段：分 时 日 月 周）: {cron_value!r}"
+                )
+        else:
+            cron_value = None
+        interval_value = None
+        if interval_seconds is not None:
+            try:
+                interval_value = int(interval_seconds)
+            except (TypeError, ValueError):
+                raise ValueError("interval_seconds 必须是整数") from None
+            if interval_value <= 0:
+                raise ValueError("interval_seconds 必须大于 0")
+        scheduled_value = None
+        if scheduled_at is not None:
+            try:
+                scheduled_value = float(scheduled_at)
+            except (TypeError, ValueError):
+                raise ValueError("scheduled_at 必须是时间戳数字") from None
+        if max_runs is not None:
+            try:
+                max_runs = int(max_runs)
+            except (TypeError, ValueError):
+                raise ValueError("max_runs 必须是整数") from None
+            if max_runs <= 0:
+                raise ValueError("max_runs 必须大于 0")
+
+        type_value = _LEGACY_ACTION_TYPES.get(action_value, "custom")
+        task_type = TaskType(type_value)
+        workflow_id = None
+        input_data = params
+        if task_type == TaskType.WORKFLOW:
+            workflow_id = str(params.get("workflow_id") or "") or None
+        request = TaskRequest(
+            type=task_type,
+            agent_id=str(agent_id or ""),
+            workflow_id=workflow_id,
+            input=input_data,
+        )
+        schedule = None
+        if interval_value:
+            schedule = ScheduleConfig(type=TriggerType.INTERVAL, interval_seconds=interval_value)
+        elif cron_value:
+            schedule = ScheduleConfig(type=TriggerType.CRON, cron=cron_value)
+
+        task = AutomationTask(
+            id=str(uuid.uuid4()),
+            name=str(name or "").strip() or "定时任务",
+            description=description or None,
+            type=task_type,
+            enabled=True,
+            schedule=schedule,
+            request=request,
+            action=action_value,
+            owner_user_id=str(owner_user_id or "") or None,
+            max_runs=max_runs,
+            status="pending",
+            scheduled_at=scheduled_value,
+        )
+        task.next_run_at = self._computeTaskNextRun(task)
+        if not self.add_task(task):
+            raise ValueError("任务添加失败")
+        return task
+
     def get_task(self, task_id: str) -> Optional[AutomationTask]:
         """获取任务"""
         return self._tasks.get(task_id)
 
-    def list_tasks(self, filters: Optional[Dict[str, Any]] = None) -> List[AutomationTask]:
-        """列出任务"""
+    def list_tasks(
+        self, filters: Optional[Dict[str, Any]] = None, status: Optional[str] = None
+    ) -> List[AutomationTask]:
+        """列出任务（兼容旧 status 关键字与平台 filters 字典）"""
+        if isinstance(filters, str):
+            status = filters
+            filters = None
         tasks = list(self._tasks.values())
+        if status:
+            tasks = [t for t in tasks if t.status == status]
 
         if filters:
             if "enabled" in filters:
                 tasks = [t for t in tasks if t.enabled == filters["enabled"]]
             if "type" in filters:
                 tasks = [t for t in tasks if t.type.value == filters["type"] or t.type == filters["type"]]
+            if "status" in filters:
+                tasks = [t for t in tasks if t.status == filters["status"]]
             if "search" in filters:
                 search = filters["search"].lower()
                 tasks = [t for t in tasks if search in t.name.lower() or search in (t.description or "").lower()]
@@ -957,12 +1704,10 @@ class TaskScheduler:
             if task_id not in self._tasks:
                 return None
 
-            # 移除调度器任务（P1 修复: 用 get_job(id) 精确查询，见 update_task）
-            if self._apscheduler and self._apscheduler.get_job(task_id) is not None:
-                self._apscheduler.remove_job(task_id)
-
+            self._removeScheduledJob(task_id)
             task = self._tasks[task_id]
             task.enabled = False
+            task.status = "paused"
             task.updated_at = datetime.now()
 
             self._save_tasks_ledger()
@@ -992,9 +1737,13 @@ class TaskScheduler:
             self._apscheduler.add_listener(self._on_job_executed, EVENT_JOB_EXECUTED)
             self._apscheduler.add_listener(self._on_job_error, EVENT_JOB_ERROR)
 
-            # 添加所有启用的任务
+            # 添加所有启用的任务（cron/interval 与一次性 scheduled_at 都挂）
             for task in self._tasks.values():
-                if task.enabled and task.schedule:
+                if (
+                    task.enabled
+                    and task.status not in ("paused", "cancelled")
+                    and (task.schedule or task.scheduled_at)
+                ):
                     self._add_to_scheduler(task)
 
             self._apscheduler.start()
@@ -1024,39 +1773,47 @@ class TaskScheduler:
         logger.info("TaskScheduler stopped")
 
     def _add_to_scheduler(self, task: AutomationTask):
-        """添加任务到 APScheduler"""
-        if not task.schedule or not self._apscheduler:
+        """添加任务到 APScheduler（cron / interval / 一次性 DateTrigger）"""
+        if not self._apscheduler or not task.enabled:
+            return
+        if task.status in ("paused", "cancelled"):
+            return
+        if not task.schedule and task.scheduled_at is None:
             return
 
         try:
-            schedule = task.schedule
-
-            if schedule.type == TriggerType.CRON and schedule.cron:
-                # Cron 触发器
-                parts = schedule.cron.split()
-                if len(parts) >= 5:
-                    trigger = CronTrigger(
-                        minute=parts[0],
-                        hour=parts[1],
-                        day=parts[2],
-                        month=parts[3],
-                        day_of_week=parts[4],
-                        timezone=schedule.timezone,
+            trigger = None
+            if task.schedule:
+                schedule = task.schedule
+                if schedule.type == TriggerType.CRON and schedule.cron:
+                    parts = schedule.cron.split()
+                    if len(parts) >= 5:
+                        trigger = CronTrigger(
+                            minute=parts[0],
+                            hour=parts[1],
+                            day=parts[2],
+                            month=parts[3],
+                            day_of_week=parts[4],
+                            timezone=schedule.timezone,
+                            start_date=schedule.start_date,
+                            end_date=schedule.end_date,
+                        )
+                    else:
+                        logger.warning("Invalid cron expression: %s", schedule.cron)
+                        return
+                elif schedule.type == TriggerType.INTERVAL and schedule.interval_seconds:
+                    trigger = IntervalTrigger(
+                        seconds=schedule.interval_seconds,
                         start_date=schedule.start_date,
                         end_date=schedule.end_date,
                     )
                 else:
-                    logger.warning("Invalid cron expression: %s", schedule.cron)
+                    logger.warning("Unsupported schedule type: %s", schedule.type)
                     return
-            elif schedule.type == TriggerType.INTERVAL and schedule.interval_seconds:
-                # 间隔触发器
-                trigger = IntervalTrigger(
-                    seconds=schedule.interval_seconds,
-                    start_date=schedule.start_date,
-                    end_date=schedule.end_date,
-                )
-            else:
-                logger.warning("Unsupported schedule type: %s", schedule.type)
+            elif task.scheduled_at is not None:
+                trigger = DateTrigger(run_date=_datetimeFromEpoch(task.scheduled_at))
+
+            if trigger is None:
                 return
 
             self._apscheduler.add_job(
@@ -1068,8 +1825,8 @@ class TaskScheduler:
                 misfire_grace_time=60,
             )
 
-            # 计算下次执行时间
-            next_run_time = self._apscheduler.get_job(task.id).next_run_time
+            job = self._apscheduler.get_job(task.id)
+            next_run_time = getattr(job, "next_run_time", None) if job is not None else None
             if next_run_time:
                 task.next_run_at = next_run_time
 
@@ -1099,6 +1856,17 @@ class TaskScheduler:
             logger.error("Task not found: %s", task_id)
             return None
 
+        if self._maxRunsReached(task):
+            with self._task_lock:
+                task.status = "completed"
+                task.enabled = False
+                task.next_run_at = None
+                task.updated_at = datetime.now()
+                self._removeScheduledJob(task_id)
+                self._save_tasks_ledger()
+            logger.info("Task %s reached max_runs=%s, skip execution", task_id, task.max_runs)
+            return None
+
         # 检查依赖
         if not self._check_dependencies(task_id):
             logger.warning("Task %s dependencies not satisfied", task_id)
@@ -1116,6 +1884,8 @@ class TaskScheduler:
         self._running_executions[execution.id] = execution
         task.run_count += 1
         task.last_run_at = datetime.now()
+        task.status = "running"
+        task.updated_at = datetime.now()
         # 台账持久化：执行计数/最近运行时刻落盘（P2 #11）
         self._save_tasks_ledger()
 
@@ -1144,10 +1914,27 @@ class TaskScheduler:
             else:
                 original_input = None
 
+            timeout = None
+            if task.request is not None:
+                try:
+                    timeout = float(task.request.timeout) if task.request.timeout else None
+                except (TypeError, ValueError):
+                    timeout = None
+            if not timeout or timeout <= 0:
+                try:
+                    timeout = float(task.max_execution_time) if task.max_execution_time else None
+                except (TypeError, ValueError):
+                    timeout = None
+
             try:
-                # 执行任务
+                # 执行任务（单任务超时沿用旧 agent cron 语义，防长任务卡死槽位）
                 execution.status = TaskStatus.RUNNING
-                result = await executor.execute(task, execution)
+                if timeout and timeout > 0:
+                    result = await asyncio.wait_for(
+                        executor.execute(task, execution), timeout=timeout
+                    )
+                else:
+                    result = await executor.execute(task, execution)
             finally:
                 if original_input is not None:
                     with self._task_lock:
@@ -1158,23 +1945,48 @@ class TaskScheduler:
                 execution.status = TaskStatus.SUCCESS
                 execution.result = result
                 task.success_count += 1
+                task.status = "pending" if self._isRecurringTask(task) else "completed"
+                task.last_result = result
+                task.last_error = None
             else:
                 execution.status = TaskStatus.FAILED
                 execution.error = result.get("error", "Unknown error")
                 task.failure_count += 1
+                task.status = "failed"
+                task.last_result = result
+                task.last_error = execution.error
 
                 # 重试逻辑
                 if task.retry_policy and task.retry_policy.enabled:
                     await self._handle_retry(task, execution, _retry_count)
 
+            if self._maxRunsReached(task):
+                task.enabled = False
+                task.next_run_at = None
+                self._removeScheduledJob(task_id)
+                if execution.status == TaskStatus.SUCCESS:
+                    task.status = "completed"
+
         except asyncio.TimeoutError:
             execution.status = TaskStatus.TIMEOUT
             execution.error = "Task execution timed out"
             task.failure_count += 1
+            task.status = "failed"
+            task.last_error = execution.error
+            if self._maxRunsReached(task):
+                task.enabled = False
+                task.next_run_at = None
+                self._removeScheduledJob(task_id)
         except Exception as e:
             execution.status = TaskStatus.FAILED
             execution.error = str(e)
             task.failure_count += 1
+            task.status = "failed"
+            task.last_error = execution.error
+            if self._maxRunsReached(task):
+                task.enabled = False
+                task.next_run_at = None
+                self._removeScheduledJob(task_id)
             logger.exception("Task execution failed: %s", e)
 
         finally:
@@ -1194,6 +2006,8 @@ class TaskScheduler:
             if execution.id in self._running_executions:
                 del self._running_executions[execution.id]
 
+            task.updated_at = datetime.now()
+            self._save_tasks_ledger()
             self._emit_event("execution_completed", execution)
 
         return execution
@@ -1454,13 +2268,20 @@ class TaskScheduler:
             return False
 
         if task.schedule and task.schedule.type not in [TriggerType.MANUAL, TriggerType.CONDITION, TriggerType.EVENT]:
-            if task.schedule.type == TriggerType.CRON and not task.schedule.cron:
-                logger.error("Cron expression is required for CRON trigger")
-                return False
-            if task.schedule.type == TriggerType.INTERVAL and not task.schedule.interval_seconds:
-                logger.error("Interval seconds is required for INTERVAL trigger")
-                return False
-
+            if task.schedule.type == TriggerType.CRON:
+                if not task.schedule.cron:
+                    logger.error("Cron expression is required for CRON trigger")
+                    return False
+                if computeNextRun(cron_expression=task.schedule.cron) is None:
+                    logger.error("Invalid cron expression: %s", task.schedule.cron)
+                    return False
+            if task.schedule.type == TriggerType.INTERVAL:
+                if not task.schedule.interval_seconds or task.schedule.interval_seconds <= 0:
+                    logger.error("Interval seconds is required for INTERVAL trigger")
+                    return False
+        if task.max_runs is not None and task.max_runs <= 0:
+            logger.error("max_runs must be positive")
+            return False
         return True
 
     # ============================================================
@@ -1509,6 +2330,22 @@ class TaskScheduler:
             "today_runs": today_total,
             "today_success": today_success,
             "today_success_rate": today_success / today_total if today_total > 0 else 0,
+        }
+
+    def get_statistics(self) -> Dict[str, Any]:
+        """调度器状态读数（`/v1/scheduler/status` 与守护消费方共用同一口径）。"""
+        with self._task_lock:
+            tasks = list(self._tasks.values())
+            running = len(self._running_executions)
+            is_running = bool(self._apscheduler and getattr(self._apscheduler, "running", False))
+        return {
+            "total_tasks": len(tasks),
+            "pending_tasks": sum(1 for t in tasks if t.status == "pending"),
+            "running_tasks": running,
+            "completed_tasks": sum(1 for t in tasks if t.status == "completed"),
+            "failed_tasks": sum(1 for t in tasks if t.status == "failed"),
+            "cancelled_tasks": sum(1 for t in tasks if t.status == "cancelled"),
+            "is_running": is_running,
         }
 
     def get_overview_stats(self) -> Dict[str, Any]:
@@ -1604,3 +2441,19 @@ def init_scheduler() -> TaskScheduler:
     scheduler = get_scheduler()
     scheduler.start()
     return scheduler
+
+
+def ensure_scheduler_running(scheduler: Optional[TaskScheduler] = None) -> bool:
+    """有可跑任务才启动调度器（空载与测试环境不占 APScheduler 线程）。"""
+    target = scheduler or get_scheduler()
+    stats = target.get_statistics()
+    if stats.get("is_running"):
+        return True
+    pending = [
+        task for task in target.list_tasks()
+        if task.enabled and task.status == "pending" and (task.schedule or task.scheduled_at)
+    ]
+    if not pending:
+        return False
+    target.start()
+    return True

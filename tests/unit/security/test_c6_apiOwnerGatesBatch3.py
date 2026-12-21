@@ -33,27 +33,24 @@ def schedEnv(tmp_path, monkeypatch):
 
     from neurova.api.deps import get_current_user
     from neurova.api.endpoints import scheduler as schedulerEp
-    from neurova.collaborate.workflow import scheduler as schedMod
+    from neurova.agent import scheduler as schedMod
 
     monkeypatch.setenv("NEUROVA_DATA_DIR", str(tmp_path / "data"))
-    storePath = tmp_path / "sched.json"
-    monkeypatch.setenv("NEUROVA_SCHEDULER_STORE", str(storePath))
-    monkeypatch.setattr(
-        "neurova.collaborate.workflow.scheduler.ensure_scheduler_running",
-        lambda scheduler: None,
-    )
+    storePath = tmp_path / "agent_scheduler_tasks.json"
+    monkeypatch.setenv("NEUROVA_SCHEDULER_LEDGER", str(storePath))
+    monkeypatch.setattr(schedulerEp, "ensure_scheduler_running", lambda scheduler: None)
     owners = {"mine": "u1", "theirs": "u2"}
     monkeypatch.setattr("neurova.api.agent_access.agentOwnerById", lambda aid: owners.get(aid))
-    schedMod.AgentScheduler._instance = None
-    schedMod._global_scheduler = None
+    schedMod.TaskScheduler._instance = None
+    schedMod._scheduler_instance = None
     app = FastAPI()
     app.include_router(schedulerEp.router, prefix="/api/v1/scheduler")
     identity = {"current": _user("u1")}
     app.dependency_overrides[get_current_user] = lambda: identity["current"]
     client = TestClient(app)
     yield client, identity, storePath
-    schedMod.AgentScheduler._instance = None
-    schedMod._global_scheduler = None
+    schedMod.TaskScheduler._instance = None
+    schedMod._scheduler_instance = None
 
 
 def _createMineTask(client, name="mine-task"):
@@ -119,9 +116,9 @@ class TestSchedulerTaskOwnerGate:
         assert body["scheduled_at"] == 1700000000.0
 
         raw = json.loads(storePath.read_text(encoding="utf-8"))
-        stored = next(t for t in raw if t["task_id"] == taskId)
-        assert stored["description"] == "updated-desc", "更新未落盘：未走 AgentScheduler.update_task"
-        assert stored["cron_expression"] == "*/5 * * * *"
+        stored = raw["tasks"][taskId]
+        assert stored["description"] == "updated-desc", "更新未落盘：未走 TaskScheduler.update_task"
+        assert stored["schedule"]["cron"] == "*/5 * * * *"
 
 
 # ─────────────────────────────────────────────────────────────────────────────

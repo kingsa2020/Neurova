@@ -1,107 +1,121 @@
 # -*- coding: utf-8 -*-
-"""E-09：定时任务 max_runs 生效、崩溃遗留 running 恢复、handler 线程池派发与超时。"""
+"""E-09（统一内核版）：max_runs 生效、崩溃遗留 running 恢复、执行超时诚实失败。"""
 from __future__ import annotations
 
+import asyncio
 import json
-import threading
 import time
 
 import pytest
 
-from neurova.collaborate.workflow.scheduler import AgentScheduler, ensure_scheduler_running
+from neurova.agent.scheduler import (
+    AutomationTask,
+    ScheduleConfig,
+    TaskRequest,
+    TaskScheduler,
+    TaskType,
+    TriggerType,
+    ensure_scheduler_running,
+)
 
 
 @pytest.fixture
-def scheduler(tmp_path, monkeypatch):
-    monkeypatch.setenv("NEUROVA_SCHEDULER_STORE", str(tmp_path / "sched.json"))
-    AgentScheduler._instance = None
-    s = AgentScheduler()
-    yield s
-    try:
-        s._running = False
-        s.stop()
-    except Exception:
-        pass
-    AgentScheduler._instance = None
+def ledger(tmp_path, monkeypatch):
+    import neurova.agent.scheduler as sched_mod
+
+    path = tmp_path / "agent_scheduler_tasks.json"
+    monkeypatch.setenv("NEUROVA_SCHEDULER_LEDGER", str(path))
+    TaskScheduler._instance = None
+    monkeypatch.setattr(sched_mod, "_scheduler_instance", None)
+    yield path
+    TaskScheduler._instance = None
+    monkeypatch.setattr(sched_mod, "_scheduler_instance", None)
 
 
-def testMaxRunsStopsRecurringTask(scheduler):
-    calls = []
-    scheduler.register_handler("noop", lambda task, ctx: calls.append(1))
-    task = scheduler.schedule_task(
-        name="limited", action="noop", interval_seconds=60, max_runs=1,
+class _OkExecutor:
+    async def validate(self, task):
+        return True, None
+
+    async def execute(self, task, execution):
+        return {"success": True, "result": "ok"}
+
+
+class _SlowExecutor:
+    async def validate(self, task):
+        return True, None
+
+    async def execute(self, task, execution):
+        await asyncio.sleep(2.0)
+        return {"success": True}
+
+
+@pytest.mark.asyncio
+async def testMaxRunsStopsRecurringTask(ledger):
+    scheduler = TaskScheduler()
+    scheduler._executors[TaskType.AGENT] = _OkExecutor()
+    task = AutomationTask(
+        id="limited", name="limited", type=TaskType.AGENT,
+        schedule=ScheduleConfig(type=TriggerType.INTERVAL, interval_seconds=60),
+        request=TaskRequest(type=TaskType.AGENT, agent_id="agent-x", input={"message": "hi"}),
+        max_runs=1,
     )
-    assert task.max_runs == 1
-    task.next_run_at = time.time() - 1
-    scheduler._execute_task(task)
-    assert calls == [1], "max_runs=1 首次应正常执行"
-    assert task.status in ("completed", "cancelled"), "达到 max_runs 不得再续排为 pending"
+    assert scheduler.add_task(task) is True
+
+    first = await scheduler.execute_task("limited")
+    assert first is not None and first.status.value == "success"
+    assert task.run_count == 1
+    assert task.status == "completed"
     assert task.next_run_at is None
+    assert task.enabled is False
 
-    task.status = "pending"
-    task.next_run_at = time.time() - 1
-    scheduler._check_and_execute_tasks()
-    assert calls == [1], "达到 max_runs 后再次到期不得执行"
-    assert task.status == "cancelled"
-
-
-def testOrphanedRunningRecoveredAtActivation(tmp_path, monkeypatch):
-    store = tmp_path / "orphan.json"
-    monkeypatch.setenv("NEUROVA_SCHEDULER_STORE", str(store))
-    AgentScheduler._instance = None
-    s1 = AgentScheduler()
-    task = s1.schedule_task(name="running-at-crash", action="noop", interval_seconds=60)
-    task.status = "running"
-    s1._persist()
-    AgentScheduler._instance = None
-    try:
-        s2 = AgentScheduler()
-        assert ensure_scheduler_running(s2) is False
-        recovered = s2.get_task(task.task_id)
-        assert recovered.status == "failed", "崩溃遗留 running 任务启动后必须归一"
-        assert recovered.last_error and ("restart" in recovered.last_error.lower()
-                                         or "interrupt" in recovered.last_error.lower())
-        persisted = json.loads(store.read_text(encoding="utf-8"))
-        assert persisted[0]["status"] == "failed"
-    finally:
-        AgentScheduler._instance = None
+    second = await scheduler.execute_task("limited")
+    assert second is None, "达到 max_runs 后再次执行必须被拒"
+    assert task.run_count == 1
+    assert task.status == "completed"
 
 
-def testBlockingHandlerDoesNotBlockSchedulerLoop(scheduler):
-    gate = threading.Event()
-    release = threading.Event()
-    fast_done = threading.Event()
-
-    def slow(task, ctx):
-        gate.set()
-        release.wait(3.0)
-        return "slow"
-
-    def fast(task, ctx):
-        fast_done.set()
-        return "fast"
-
-    scheduler.register_handler("slow", slow)
-    scheduler.register_handler("fast", fast)
-    slow_task = scheduler.schedule_task(name="slow", action="slow")
-    slow_task.scheduled_at = time.time() - 1
-    fast_task = scheduler.schedule_task(name="fast", action="fast")
-    fast_task.scheduled_at = time.time() - 1
-
-    scheduler._running = True
-    scheduler._scheduler_thread = threading.Thread(
-        target=scheduler._scheduler_loop, daemon=True,
+def testOrphanedRunningRecoveredAtActivation(ledger):
+    s1 = TaskScheduler()
+    task = AutomationTask(
+        id="orphan", name="running-at-crash", type=TaskType.AGENT,
+        schedule=ScheduleConfig(type=TriggerType.INTERVAL, interval_seconds=60),
+        request=TaskRequest(type=TaskType.AGENT, agent_id="agent-x", input={"message": "hi"}),
     )
-    scheduler._scheduler_thread.start()
-    try:
-        assert gate.wait(2.0), "慢任务未启动"
-        assert fast_done.wait(1.5), "慢 handler 阻塞了调度线程，后续到期任务无法派发"
-    finally:
-        release.set()
-        scheduler._running = False
-        if scheduler._scheduler_thread is not None:
-            scheduler._scheduler_thread.join(timeout=3.0)
-            scheduler._scheduler_thread = None
+    assert s1.add_task(task) is True
+    task.status = "running"
+    s1._save_tasks_ledger()
+
+    TaskScheduler._instance = None
+    s2 = TaskScheduler()
+    recovered = s2.get_task("orphan")
+    assert recovered is not None
+    assert recovered.status == "failed", "崩溃遗留 running 任务启动后必须归一"
+    assert recovered.last_error and ("restart" in recovered.last_error.lower()
+                                     or "interrupt" in recovered.last_error.lower())
+    persisted = json.loads(ledger.read_text(encoding="utf-8"))
+    assert persisted["tasks"]["orphan"]["status"] == "failed"
+    assert ensure_scheduler_running(s2) is False
+
+
+@pytest.mark.asyncio
+async def testHandlerTimeoutMarksFailed(ledger):
+    scheduler = TaskScheduler()
+    scheduler._executors[TaskType.AGENT] = _SlowExecutor()
+    task = AutomationTask(
+        id="hang", name="hang", type=TaskType.AGENT,
+        request=TaskRequest(
+            type=TaskType.AGENT, agent_id="agent-x", input={"message": "hi"}, timeout=0.2
+        ),
+    )
+    assert scheduler.add_task(task) is True
+    started = time.monotonic()
+    execution = await asyncio.wait_for(scheduler.execute_task("hang"), timeout=2.0)
+    elapsed = time.monotonic() - started
+
+    assert execution is not None and execution.status.value == "timeout"
+    assert task.status == "failed"
+    assert task.last_error and "timed out" in task.last_error.lower()
+    assert elapsed < 1.5, f"超时未生效，阻塞了 {elapsed:.2f}s"
 
 
 def testScheduleApiModelsCarryMaxRuns():
@@ -114,20 +128,3 @@ def testScheduleApiModelsCarryMaxRuns():
     assert TaskUpdate(max_runs=3).max_runs == 3
     with pytest.raises(ValidationError):
         TaskCreate(name="n", action="send_message", max_runs=0)
-
-
-def testHandlerTimeoutMarksFailed(scheduler):
-    scheduler._taskTimeoutSeconds = 0.2
-    release = threading.Event()
-    scheduler.register_handler("hang", lambda task, ctx: release.wait(2.0))
-    task = scheduler.schedule_task(name="hang", action="hang")
-    task.scheduled_at = time.time() - 1
-    started = time.monotonic()
-    try:
-        scheduler._execute_task(task)
-    finally:
-        release.set()
-    elapsed = time.monotonic() - started
-    assert task.status == "failed", "超时任务必须诚实失败"
-    assert task.last_error and "timed out" in task.last_error.lower()
-    assert elapsed < 1.5, f"超时未生效，阻塞了 {elapsed:.2f}s"

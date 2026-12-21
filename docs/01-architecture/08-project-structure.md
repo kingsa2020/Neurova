@@ -92,7 +92,6 @@ Neurova/
 ├── neurova/execution_layers/         # 执行运行时（本地/Docker）
 ├── neurova/image_pipeline/           # 镜像管道管理器
 ├── neurova/tool_layers/              # 工具层模块
-├── neurova/collaborate/              # 协作模块
 ├── neurova/knowledge/                # 知识管理
 ├── neurova/analytics/                # 分析模块
 ├── neurova/security/                 # 安全模块

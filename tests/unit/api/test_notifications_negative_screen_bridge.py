@@ -3,16 +3,15 @@
 根因两处：
 1. 生产 get_notification_manager() 从不传 negative_screen_config_manager
    → _schedule_negative_screen_push 永不触发（推送链路整体休眠）；
-2. task_completed 通知类型全仓无生产者——AgentScheduler._emit_event
-   ("task_completed") 只走 _event_handlers，而 add_event_handler 无调用方，
-   任务完成从不镜像为站内通知。
+2. task_completed 通知类型全仓无生产者——统一调度器执行事件只走
+   _event_handlers，而事件桥未注册时任务完成从不镜像为站内通知。
 
 修复契约：
 1. 单例缺省注入 create_negative_screen_config_manager()（与负一屏设置页
    同源目录 data/negative_screen，用户配置即时生效）；
-2. get_scheduler() 创建时注册通知桥：task_completed → task_completed 通知
-   （触发负一屏推送判定）；task_failed → task_failed 通知（普通站内，不推送）；
-   接收人=notify_admins（无注册管理员兜底 default，与门面语义一致）；
+2. get_scheduler() 创建时注册通知桥：execution_completed(success) → task_completed 通知
+   （触发负一屏推送判定）；execution_completed(failed/timeout) → task_failed 通知
+   （普通站内，不推送）；接收人=notify_admins（无注册管理员兜底 default）；
 3. 桥注册幂等（重复 get_scheduler 不叠加 handler）。
 """
 import os
@@ -21,8 +20,8 @@ import pytest
 
 os.environ.setdefault("NEUROVA_JWT_SECRET_KEY", "test_secret_key_for_nsg_bridge_012345")
 
-import neurova.collaborate.workflow.scheduler as sched_mod
-from neurova.collaborate.workflow.models import ScheduledTask
+import neurova.agent.scheduler as sched_mod
+from neurova.agent.scheduler import TaskExecution, TaskStatus
 from neurova.api.endpoints import notifications as api_ep
 from neurova.notifications import manager as mem
 
@@ -30,21 +29,21 @@ from neurova.notifications import manager as mem
 @pytest.fixture()
 def isolated(tmp_path, monkeypatch):
     monkeypatch.setenv("NEUROVA_NOTIFICATIONS_PATH", str(tmp_path / "notifications.json"))
-    monkeypatch.setenv("NEUROVA_SCHEDULER_STORE", str(tmp_path / "scheduler_tasks.json"))
+    monkeypatch.setenv("NEUROVA_SCHEDULER_LEDGER", str(tmp_path / "agent_scheduler_tasks.json"))
     # 这些用例断言"无注册管理员时兜底 default"，前提是账号宇宙为空；不隔离就会读到
     # 仓内 data/users.db（里面有真 admin），通知发给真人而不是 default。
     from tests.unit.api._realAccountFixture import isolateNoAccounts
 
     isolateNoAccounts(monkeypatch, tmp_path)
     mem.reset_notification_manager()
-    # 重置调度器单例（类级 __new__ 单例 + 模块级 _global_scheduler）
-    saved_inst = sched_mod.AgentScheduler._instance
-    saved_global = sched_mod._global_scheduler
-    sched_mod.AgentScheduler._instance = None
-    sched_mod._global_scheduler = None
+    # 重置调度器单例（类级 __new__ 单例 + 模块级 _scheduler_instance）
+    saved_inst = sched_mod.TaskScheduler._instance
+    saved_global = sched_mod._scheduler_instance
+    sched_mod.TaskScheduler._instance = None
+    sched_mod._scheduler_instance = None
     yield tmp_path
-    sched_mod.AgentScheduler._instance = saved_inst
-    sched_mod._global_scheduler = saved_global
+    sched_mod.TaskScheduler._instance = saved_inst
+    sched_mod._scheduler_instance = saved_global
     mem.reset_notification_manager()
 
 
@@ -60,11 +59,17 @@ class TestConfigManagerInjection:
 
 
 class TestSchedulerNotificationBridge:
-    def _emit(self, event_type, task_name="每日摘要", error=None):
+    def _emit(self, status=None, task_name="每日摘要", error=None):
         sched = sched_mod.get_scheduler()
-        task = ScheduledTask(name=task_name, agent_id="a1")
-        data = {"error": error} if error else None
-        sched._emit_event(event_type, task, data)
+        data = TaskExecution(
+            id="exec-bridge",
+            task_id="task-bridge",
+            task_name=task_name,
+            status=status or TaskStatus.SUCCESS,
+            error=error,
+            duration_ms=1,
+        )
+        sched._emit_event("execution_completed", data)
 
     def test_task_completed_mirrors_notification_and_push_decision(self, isolated):
         nm = mem.get_notification_manager()
@@ -72,7 +77,7 @@ class TestSchedulerNotificationBridge:
         nm._schedule_negative_screen_push = (
             lambda user_id, notification: calls.append(user_id)
         )
-        self._emit("task_completed")
+        self._emit(TaskStatus.SUCCESS)
         items = nm.get_user_notifications("default", limit=50)
         assert any(n.notification_type == "task_completed" for n in items), (
             "调度任务完成未镜像为站内通知"
@@ -85,7 +90,7 @@ class TestSchedulerNotificationBridge:
         nm._schedule_negative_screen_push = (
             lambda user_id, notification: calls.append(user_id)
         )
-        self._emit("task_failed", error="boom")
+        self._emit(TaskStatus.FAILED, error="boom")
         items = nm.get_user_notifications("default", limit=50)
         failed = [n for n in items if n.notification_type == "task_failed"]
         assert failed, "任务失败未镜像为站内通知"
@@ -97,14 +102,14 @@ class TestSchedulerNotificationBridge:
         sched = sched_mod.get_scheduler()  # 第二次不得叠加桥
         before = len(sched._event_handlers)
         nm = mem.get_notification_manager()
-        self._emit("task_completed", task_name="once")
+        self._emit(TaskStatus.SUCCESS, task_name="once")
         items = nm.get_user_notifications("default", limit=50)
         mine = [n for n in items if n.notification_type == "task_completed"]
         assert len(mine) == 1, f"桥重复注册：{len(mine)} 条"
         assert len(sched._event_handlers) == before
 
     def test_bridge_notification_persisted(self, isolated):
-        self._emit("task_completed")
+        self._emit(TaskStatus.SUCCESS)
         mem.reset_notification_manager()
         nm = mem.get_notification_manager()
         assert any(

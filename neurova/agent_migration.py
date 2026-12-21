@@ -478,7 +478,7 @@ def prepare_import(
 
             old_cron: List[Any] = []
             try:
-                from neurova.collaborate.workflow.scheduler import get_scheduler
+                from neurova.agent.scheduler import get_scheduler
 
                 old_cron = [t for t in get_scheduler().list_tasks() if getattr(t, "agent_id", "") == target_id]
             except Exception as e:  # noqa: BLE001 - cron 面故障不阻断文件导入
@@ -679,7 +679,7 @@ def apply_import(prepared: PreparedImport, old_agent_config: Any = None) -> Dict
 
             # 旧 cron 在覆盖场景下先移除；新任务由清单面登记，回滚时一并处理。
             if prepared.old_cron_tasks:
-                from neurova.collaborate.workflow.scheduler import get_scheduler
+                from neurova.agent.scheduler import get_scheduler
 
                 scheduler = get_scheduler()
                 for task in prepared.old_cron_tasks:
@@ -757,7 +757,7 @@ def apply_import(prepared: PreparedImport, old_agent_config: Any = None) -> Dict
                     f"恢复失败原因：{restore_err}"
                 ) from e
             try:
-                from neurova.collaborate.workflow.scheduler import get_scheduler
+                from neurova.agent.scheduler import get_scheduler
 
                 scheduler = get_scheduler()
                 for task in prepared.created_cron_tasks:

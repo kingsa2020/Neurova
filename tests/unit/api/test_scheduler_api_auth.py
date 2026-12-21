@@ -18,18 +18,23 @@ os.environ.setdefault("NEUROVA_JWT_SECRET_KEY", "test_secret_key_for_p0_fixes_01
 from neurova.api import endpoints as ep
 from neurova.api.endpoints import scheduler as scheduler_ep
 from neurova.api.deps import get_current_user
-from neurova.collaborate.workflow.scheduler import AgentScheduler
+from neurova.agent.scheduler import TaskScheduler
 
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    monkeypatch.setenv("NEUROVA_SCHEDULER_STORE", str(tmp_path / "sched.json"))
-    AgentScheduler._instance = None
+    import neurova.agent.scheduler as sched_mod
+
+    monkeypatch.setenv("NEUROVA_SCHEDULER_LEDGER", str(tmp_path / "sched.json"))
+    TaskScheduler._instance = None
+    monkeypatch.setattr(sched_mod, "_scheduler_instance", None)
+    monkeypatch.setattr(TaskScheduler, "start", lambda self: None)
     app = FastAPI()
     app.include_router(scheduler_ep.router, prefix="/api/v1/scheduler")
     with TestClient(app, raise_server_exceptions=False) as c:
         yield app, c
-    AgentScheduler._instance = None
+    TaskScheduler._instance = None
+    monkeypatch.setattr(sched_mod, "_scheduler_instance", None)
 
 
 def _auth(c):
@@ -120,10 +125,11 @@ class TestPauseResume:
         assert r.status_code == 200, r.text[:160]
         assert r.json()["data"]["task"]["status"] == "paused"
 
-        # paused 任务不再触发：is_due 恒 False（直接核验调度器状态）
-        from neurova.collaborate.workflow.scheduler import get_scheduler
+        # paused 任务不再触发：状态 paused 且 enabled=False
+        from neurova.agent.scheduler import get_scheduler
 
-        assert get_scheduler().get_task(task_id).is_due() is False
+        paused_task = get_scheduler().get_task(task_id)
+        assert paused_task.status == "paused" and paused_task.enabled is False
 
         r = c.post(f"/api/v1/scheduler/tasks/{task_id}/resume")
         assert r.status_code == 200, r.text[:160]

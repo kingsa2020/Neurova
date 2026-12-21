@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from neurova.collaborate.workflow.scheduler import AgentScheduler
+from neurova.agent.scheduler import TaskScheduler
 from neurova.tool_executor import ToolExecutor
 
 
@@ -26,11 +26,15 @@ def _agent(agent_id="agent-x", user_id="u1"):
 
 @pytest.fixture
 def executor(tmp_path, monkeypatch):
-    monkeypatch.setenv("NEUROVA_SCHEDULER_STORE", str(tmp_path / "sched.json"))
-    AgentScheduler._instance = None
-    monkeypatch.setattr(AgentScheduler, "start", lambda self: None)
+    import neurova.agent.scheduler as sched_mod
+
+    monkeypatch.setenv("NEUROVA_SCHEDULER_LEDGER", str(tmp_path / "sched.json"))
+    TaskScheduler._instance = None
+    monkeypatch.setattr(sched_mod, "_scheduler_instance", None)
+    monkeypatch.setattr(TaskScheduler, "start", lambda self: None)
     yield ToolExecutor(_agent())
-    AgentScheduler._instance = None
+    TaskScheduler._instance = None
+    monkeypatch.setattr(sched_mod, "_scheduler_instance", None)
 
 
 class TestScheduleTaskRegistration:
@@ -165,7 +169,7 @@ class TestScheduleTaskCreate:
 class TestScheduleTaskListAndCancel:
     @pytest.mark.asyncio
     async def test_listOnlyOwnTasks(self, executor):
-        from neurova.collaborate.workflow.scheduler import get_scheduler
+        from neurova.agent.scheduler import get_scheduler
 
         await executor._execute_schedule_task(
             {"action": "create", "name": "mine", "interval_seconds": 60, "message": "hi"}
@@ -199,7 +203,7 @@ class TestScheduleTaskListAndCancel:
 
     @pytest.mark.asyncio
     async def test_cancelForeignTaskRefused(self, executor):
-        from neurova.collaborate.workflow.scheduler import get_scheduler
+        from neurova.agent.scheduler import get_scheduler
 
         foreign = get_scheduler().schedule_task(
             name="foreign", action="send_message", agent_id="other-agent",
@@ -216,13 +220,15 @@ class TestScheduleTaskListAndCancel:
 
 class TestSchedulerBootstrap:
     def test_ensureStartsOnlyWhenPendingTasksExist(self, tmp_path, monkeypatch):
-        from neurova.collaborate.workflow.scheduler import ensure_scheduler_running
+        import neurova.agent.scheduler as sched_mod
+        from neurova.agent.scheduler import ensure_scheduler_running
 
-        monkeypatch.setenv("NEUROVA_SCHEDULER_STORE", str(tmp_path / "ensure.json"))
-        AgentScheduler._instance = None
-        scheduler = AgentScheduler()
+        monkeypatch.setenv("NEUROVA_SCHEDULER_LEDGER", str(tmp_path / "ensure.json"))
+        TaskScheduler._instance = None
+        monkeypatch.setattr(sched_mod, "_scheduler_instance", None)
+        scheduler = TaskScheduler()
         started = []
-        monkeypatch.setattr(AgentScheduler, "start", lambda self: started.append(True))
+        monkeypatch.setattr(TaskScheduler, "start", lambda self: started.append(True))
 
         assert ensure_scheduler_running(scheduler) is False
         assert started == []
@@ -230,14 +236,18 @@ class TestSchedulerBootstrap:
         scheduler.schedule_task(name="pending", action="send_message", interval_seconds=60)
         assert ensure_scheduler_running(scheduler) is True
         assert started == [True]
-        AgentScheduler._instance = None
+        TaskScheduler._instance = None
+        monkeypatch.setattr(sched_mod, "_scheduler_instance", None)
 
     def test_runCanvasHandlerCompilesAndExecutes(self, tmp_path, monkeypatch):
         """run_canvas 动作：按 id 取画布快照 → 编译工作流 → 执行引擎。"""
-        from neurova.collaborate.workflow.scheduler import AgentScheduler, register_action_handlers
+        import asyncio
 
-        monkeypatch.setenv("NEUROVA_SCHEDULER_STORE", str(tmp_path / "canvas.json"))
-        AgentScheduler._instance = None
+        import neurova.agent.scheduler as sched_mod
+
+        monkeypatch.setenv("NEUROVA_SCHEDULER_LEDGER", str(tmp_path / "canvas.json"))
+        TaskScheduler._instance = None
+        monkeypatch.setattr(sched_mod, "_scheduler_instance", None)
         snapshot = {
             "id": "canvas_test",
             "name": "广告调优画布",
@@ -275,19 +285,20 @@ class TestSchedulerBootstrap:
             lambda: FakeExecutor(),
         )
 
-        scheduler = AgentScheduler()
-        register_action_handlers(scheduler)
+        scheduler = TaskScheduler()
         task = scheduler.schedule_task(
             name="canvas-run",
             action="run_canvas",
             parameters={"canvas_id": "canvas_test", "user_id": "u1"},
         )
 
-        scheduler._execute_task(task)
+        asyncio.run(scheduler.execute_task(task.task_id))
+        task = scheduler.get_task(task.task_id)
 
         assert task.status == "completed"
         assert task.last_result["success"] is True
-        AgentScheduler._instance = None
+        TaskScheduler._instance = None
+        monkeypatch.setattr(sched_mod, "_scheduler_instance", None)
 
 
 class TestScheduleTaskLifecycle:
@@ -334,7 +345,7 @@ class TestScheduleTaskLifecycle:
 
     @pytest.mark.asyncio
     async def test_updateOtherAgentsTaskRejected(self, executor):
-        from neurova.collaborate.workflow.scheduler import get_scheduler
+        from neurova.agent.scheduler import get_scheduler
 
         task = await self._create(executor)
         get_scheduler().get_task(task["task_id"]).agent_id = "someone-else"
@@ -346,7 +357,7 @@ class TestScheduleTaskLifecycle:
 
     @pytest.mark.asyncio
     async def test_pauseAndResumeCycle(self, executor):
-        from neurova.collaborate.workflow.scheduler import get_scheduler
+        from neurova.agent.scheduler import get_scheduler
 
         task = await self._create(executor, interval_seconds=3600)
         tid = task["task_id"]
@@ -355,7 +366,7 @@ class TestScheduleTaskLifecycle:
         assert paused["success"] is True
         assert paused["task"]["status"] == "paused"
         schedTask = get_scheduler().get_task(tid)
-        assert schedTask.is_due() is False, "paused 任务不得触发"
+        assert schedTask.status == "paused" and schedTask.enabled is False, "paused 任务不得触发"
 
         resumed = await executor._execute_schedule_task({"action": "resume", "task_id": tid})
         assert resumed["success"] is True
@@ -372,7 +383,7 @@ class TestScheduleTaskLifecycle:
 
     @pytest.mark.asyncio
     async def test_deleteRemovesTask(self, executor):
-        from neurova.collaborate.workflow.scheduler import get_scheduler
+        from neurova.agent.scheduler import get_scheduler
 
         task = await self._create(executor)
         result = await executor._execute_schedule_task(
@@ -385,7 +396,7 @@ class TestScheduleTaskLifecycle:
 
     @pytest.mark.asyncio
     async def test_deleteOtherAgentsTaskRejected(self, executor):
-        from neurova.collaborate.workflow.scheduler import get_scheduler
+        from neurova.agent.scheduler import get_scheduler
 
         task = await self._create(executor)
         get_scheduler().get_task(task["task_id"]).agent_id = "someone-else"

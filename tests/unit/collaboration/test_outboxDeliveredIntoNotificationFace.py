@@ -12,7 +12,7 @@
   而 `docs/specs/2026-10-31-remaining-11-fixes.md:113` 声称消费方是 `skill_transfers.py`／`notifications.py`
   ——grep 两处都没有 outbox 引用，**那句影响面是错的**，本批按实测重定。
 - 落点不是我新造的产品语义：`task_completed` 在生产里**已经**经 `notify_admins` 统一入口做站内镜像
-  （`collaborate/workflow/scheduler.py:313-330`，接收人=管理员、无注册管理员兜底 `default`）。
+  （`agent/scheduler.py::_on_task_scheduler_event`，接收人=管理员、无注册管理员兜底 `default`）。
   本批把同一个入口接给 outbox 的三个事件类型，并给排空接上调度。
 """
 

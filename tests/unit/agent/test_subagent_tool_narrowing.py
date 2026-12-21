@@ -31,7 +31,7 @@ MEMBER_SESSION = "member-s2"
 
 @pytest.fixture
 def swarm(monkeypatch, tmp_path):
-    monkeypatch.setenv("NEUROVA_SCHEDULER_STORE", str(tmp_path / "sched.json"))
+    monkeypatch.setenv("NEUROVA_SCHEDULER_LEDGER", str(tmp_path / "sched.json"))
     reset_swarm_manager()
     yield get_swarm_manager()
     reset_swarm_manager()
