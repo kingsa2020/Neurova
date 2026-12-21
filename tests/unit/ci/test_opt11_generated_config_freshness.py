@@ -256,6 +256,34 @@ class TestCiGenerationGate:
         assert "git --no-pager diff --exit-code -- docs/" in cnb
         assert "git diff --exit-code -- docs/" in workflow
         assert "python scripts/generate_api_inventory.py --write" in workflow
+    def test_both_ci_surfaces_fail_on_tool_catalog_drift(self):
+        """工具目录快照门必须双侧 CI 同跑；只写单测不进 CI = 漂移仍可合并。"""
+        cnb = (PROJECT_ROOT / ".cnb.yml").read_text(encoding="utf-8")
+        workflow = (PROJECT_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        assert "python scripts/check_tool_catalog.py" in cnb, ".cnb.yml 未接工具目录快照门"
+        assert "python scripts/check_tool_catalog.py" in workflow, "GitHub CI 未接工具目录快照门"
+
+    def test_tool_catalog_snapshot_is_canonical_and_fresh(self):
+        """工具目录快照 freshness：落盘必须与 wire 单源推导逐字节一致。"""
+        from neurova.contracts.wire import toolCatalogSnapshot
+        from neurova.tools.catalog import dump_snapshot
+
+        snapshot = toolCatalogSnapshot()
+        path = PROJECT_ROOT / "contracts" / "tool_catalog.json"
+        assert snapshot["tool_count"] == len(snapshot["tools"])
+        assert path.read_text(encoding="utf-8") == dump_snapshot(snapshot), (
+            "contracts/tool_catalog.json 与当前工具目录推导漂移；"
+            "修法：python scripts/check_tool_catalog.py --update"
+        )
+
+    def test_tool_catalog_gate_is_in_protected_subset(self):
+        """守卫文件必须真的进入 CI 受保护子集（否则跑不跑取决于有没有人记得）。"""
+        from neurova.core.ast_scan import protectedSubsetEntries
+
+        entries = protectedSubsetEntries(PROJECT_ROOT, "protected_tests.txt")
+        assert "tests/unit/tools/test_tool_catalog.py" in entries, (
+            "tests/unit/tools/test_tool_catalog.py 不在 scripts/ci/protected_tests.txt"
+        )
 
 
 class TestDocumentLinksStayReachable:

@@ -147,6 +147,7 @@ jobs:
           python scripts/generate_api_auth_surface.py --write
           python scripts/ci/cognitive_component_table.py --write
           python scripts/check_openapi_snapshot.py
+          python scripts/check_tool_catalog.py
           git diff --exit-code -- docs/
 
       - name: Run audit regression tests

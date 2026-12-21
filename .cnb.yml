@@ -256,6 +256,7 @@ main:
               $gen
             done
             python scripts/check_openapi_snapshot.py
+            python scripts/check_tool_catalog.py
             git --no-pager diff --exit-code -- docs/
           timeout: 10m
         # 故各片只攒数据（`--cov-report=` 不出报告），阈值与合并口径收在
