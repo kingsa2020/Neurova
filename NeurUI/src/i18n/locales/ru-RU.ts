@@ -954,6 +954,8 @@ export default {
     mcpToolsFound: 'Найдено инструментов: {count}',
     mcpUpdated: 'Источник обновлён',
     workbenchShowIsolated: 'Показать изолированные',
+    workbenchOntologyView: 'Вид онтологии',
+    workbenchHiddenLinks: 'Скрытые связи {count}',
     workbenchFilterTypes: 'Фильтр по типу',
     workbenchFullGraph: 'Весь граф',
     workbenchLinkAnalysis: 'Анализ связей',

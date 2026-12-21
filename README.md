@@ -477,7 +477,7 @@ request → JWT auth → role gate (admin/user) → firewall pre-check → param
 
 **Bitemporal facts**: every triple carries `valid_from / valid_until / recorded_at / retracted_at` — ask both "what is true now" and "what was true then". The authoritative graph is the fact store (recursive-CTE walks); JSON projection graphs are visualization-only.
 
-**Surfaces**: 22 curated MCP tools at `/v1/mcp` (Service Token / API Key / JWT, fail-closed) and 78 REST endpoints under `/api/v1/knowledge/ontology` + the governance four verbs `/access/{query,analyze,validate,use}`; exports to Turtle / JSON-LD / OWL 2 RL / SHACL / PROV / GraphML / GEXF / Cypher / CSV. Frontend: **Ontology Studio** and **Graph Workbench**.
+**Surfaces**: 22 curated MCP tools at `/v1/mcp` (Service Token / API Key / JWT, fail-closed) and 78 REST endpoints under `/api/v1/knowledge/ontology` + the governance four verbs `/access/{query,analyze,validate,use}`; exports to Turtle / JSON-LD / OWL 2 RL / SHACL / PROV / GraphML / GEXF / Cypher / CSV. Frontend: **Ontology Studio** and **Graph Workbench** (including an ontology relation view that renders schema relations as directed domain→range edges with hidden-link counts on cards).
 
 **Write governance**: every fact write passes a single admission chokepoint (literal-verifiable gate + unknown-predicate candidate approval + async three-state conflict voting).
 

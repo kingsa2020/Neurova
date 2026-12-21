@@ -954,6 +954,8 @@ export default {
     mcpToolsFound: 'تم العثور على {count} أداة',
     mcpUpdated: 'تم تحديث المصدر',
     workbenchShowIsolated: 'إظهار المعزولة',
+    workbenchOntologyView: 'عرض الأنطولوجيا',
+    workbenchHiddenLinks: 'روابط مخفية {count}',
     workbenchFilterTypes: 'تصفية حسب النوع',
     workbenchFullGraph: 'الرسم الكامل',
     workbenchLinkAnalysis: 'تحليل الروابط',

@@ -87,11 +87,15 @@
             >
               {{ t('knowledge.workbenchFullGraph') }}
             </GlassButton>
-            <a-checkbox v-model:checked="fullGraph" class="isolated-toggle">
+            <a-checkbox v-if="!ontologyView" v-model:checked="fullGraph" class="isolated-toggle">
               {{ t('knowledge.workbenchFullGraph') }}
             </a-checkbox>
-            <a-checkbox v-model:checked="showIsolated" class="isolated-toggle">
+            <a-checkbox v-if="!ontologyView" v-model:checked="showIsolated" class="isolated-toggle">
               {{ t('knowledge.workbenchShowIsolated') }}
+            </a-checkbox>
+            <a-checkbox v-model:checked="ontologyView" class="isolated-toggle"
+                        data-testid="workbench-ontology-view">
+              {{ t('knowledge.workbenchOntologyView') }}
             </a-checkbox>
             <GlassButton
               v-if="viewMode === '2d'"
@@ -135,6 +139,8 @@
               :focus-id="selectedNodeId || undefined"
               :communities="communities"
               :community-overlay-on="communityOverlayOn"
+              :ontology-mode="ontologyView"
+              :ontology-terms="schemaOntologyTerms"
               @select="onNodeSelected"
               @clear="selectedNodeId = ''"
             />
@@ -162,6 +168,19 @@
                      :style="{ borderColor: nodeProps.data.color }"
                      :title="nodeProps.data.summary || nodeProps.data.label">
                   {{ nodeProps.data.label }}
+                </div>
+                <Handle type="target" :position="Position.Left" />
+                <Handle type="source" :position="Position.Right" />
+              </template>
+              <template #node-ontology="nodeProps">
+                <div class="wb-ontology-node" :title="nodeProps.data.termId">
+                  <span class="wb-ontology-node-label">{{ nodeProps.data.label }}</span>
+                  <span class="wb-ontology-node-kind">{{ nodeProps.data.type }}</span>
+                  <span v-if="nodeProps.data.hiddenLinks > 0"
+                        class="wb-ontology-hidden-links"
+                        data-testid="ontology-hidden-links">
+                    {{ t('knowledge.workbenchHiddenLinks', { count: nodeProps.data.hiddenLinks }) }}
+                  </span>
                 </div>
                 <Handle type="target" :position="Position.Left" />
                 <Handle type="source" :position="Position.Right" />
@@ -333,6 +352,7 @@ import { extractApiDetail } from '@/utils/error'
 import { getKnowledgeGraphStudio, searchKnowledgeGraphNodes, getKnowledgeGraphSubgraph } from '@/api/modules/knowledge-graph'
 import { createGraphInstance } from '@/api/modules/knowledge'
 import { forceLayoutFull, LAYOUT_NODE_BUDGET } from '@/pages/graph-workbench/forceLayout'
+import { buildOntologyGraphView, type OntologyViewTerm } from '@/pages/graph-workbench/ontologyGraphView'
 import { NODE_BUDGET, withinNodeBudget } from '@/pages/graph-workbench/perfBudget'
 import { detectOntologyCommunities, listOntologyCommunities, createOntologyRule, updateOntologyRule, deleteOntologyRule } from '@/api/modules/ontology'
 import FlowEdge from '@/pages/graph-workbench/FlowEdge.vue'
@@ -368,9 +388,15 @@ const { agentId, currentAgent } = useAgentPage({
 })
 const authStore = useAuthStore()
 
-interface StudioNode { id: string; label: string; type: string }
+interface StudioNode {
+  id: string
+  label: string
+  type: string
+  hiddenLinks?: number
+  termId?: string
+}
 interface StudioEdge { source: string; target: string; relation: string }
-interface OntologyTerm { term_id: string; kind: string; label: string; version: string }
+interface OntologyTerm extends OntologyViewTerm { version?: string }
 interface OntologyRule {
   rule_id: string
   head_predicate: string
@@ -417,6 +443,12 @@ const searchBusy = ref(false)
 let searchTimer: ReturnType<typeof setTimeout> | null = null
 const localRender = ref<StudioData | null>(null)
 const displayData = computed(() => localRender.value ?? studio.value)
+// UO-9：本体关系视图（现有画布的视图选项，不另造图）——把 schema 关系页化成
+// 定义域 → 值域有向边，并在节点卡片上给出不可见（未绘制）链接计数。
+const ontologyView = ref(false)
+const schemaOntologyTerms = computed<OntologyViewTerm[]>(() =>
+  ((studio.value?.schema?.terms ?? []) as OntologyViewTerm[]))
+const ontologyGraph = computed(() => buildOntologyGraphView(schemaOntologyTerms.value))
 const edgeSaving = ref(false)
 const ruleFormVisible = ref(false)
 const ruleSaving = ref(false)
@@ -441,13 +473,18 @@ const flowNodes = computed(() => {
   // 力导向布局：以选中节点为根（聚焦后硬锚定原点重收敛），无选中取度数
   // 枢纽——collide 硬防重叠、弹簧边短而匀，交叉局部最小化（放射只对树边
   // 承诺零交叉，多父稠密图的非树边大量交错）。用户拖拽/已保存布局优先。
+  const layoutEdges = ontologyView.value
+    ? ontologyGraph.value.edges.map((e) => ({ source: e.source, target: e.target }))
+    : (displayData.value?.edges ?? [])
   const layoutResult = forceLayoutFull(
-    nodes, (displayData.value?.edges ?? []) as never, selectedNodeId.value || focusNodeId.value || undefined)
+    nodes, layoutEdges as never, selectedNodeId.value || focusNodeId.value || undefined)
   const layoutPositions = layoutResult.positions
   const resolved = nodes.map((n) => ({
     id: n.id,
     label: n.label,
     type: n.type,
+    hiddenLinks: n.hiddenLinks ?? 0,
+    termId: n.termId ?? '',
     position: dragOverrides.value[n.id] ?? savedLayout.value[n.id] ?? layoutPositions.get(n.id) ?? { x: 0, y: 0 },
   }))
   // 自算包围盒（视口居中的唯一依据）：按解析后的真实位置算，保存的布局才能居中。
@@ -463,6 +500,21 @@ const flowNodes = computed(() => {
   const communityIndexOf = communityIndexByLabel.value
   return resolved.map((n) => {
     const nodeClass = n.id === selectedNodeId.value ? 'wb-node-selected' : ''
+    if (ontologyView.value) {
+      return {
+        id: n.id,
+        label: n.label,
+        position: n.position,
+        data: {
+          label: n.label,
+          type: n.type,
+          termId: n.termId,
+          hiddenLinks: n.hiddenLinks,
+        },
+        type: 'ontology',
+        class: nodeClass,
+      }
+    }
     const cIndex = communityOverlayOn.value ? communityIndexOf.get(n.label) : undefined
     if (cIndex === undefined) {
       return {
@@ -514,7 +566,12 @@ const flowEdges = computed(() => {
   // 后续加入不回扫（全图态勾选/刷新后关系线缺、切 3D 回 2D 才全的真身）。
   // 数据契约自洽后任何挂载时序下都不存在会被丢的边。
   const nodeIds = new Set(filteredNodes.value.map((n) => n.id))
-  return (displayData.value?.edges ?? [])
+  const sourceEdges = ontologyView.value
+    ? ontologyGraph.value.edges.map((e) => ({
+      source: e.source, target: e.target, relation: e.relation,
+    }))
+    : (displayData.value?.edges ?? [])
+  return sourceEdges
     .filter((e) => nodeIds.has(e.source) && nodeIds.has(e.target))
     .map((e, index) => ({
       id: `e-${index}`,
@@ -525,6 +582,14 @@ const flowEdges = computed(() => {
       // 默认边只有一条 path，animated 虚线会整体覆盖底色做不出双层。
       type: 'flow',
     }))
+})
+
+watch(ontologyView, () => {
+  selectedNodeId.value = ''
+  focusNodeId.value = ''
+  void flowNodes.value
+  computeInitialViewport()
+  dataVersion.value++
 })
 
 const relationTerms = computed(() =>
@@ -583,6 +648,15 @@ const connectedIds = computed(() => {
   return ids
 })
 const filteredNodes = computed(() => {
+  if (ontologyView.value) {
+    return ontologyGraph.value.nodes.map((n) => ({
+      id: n.id,
+      label: n.label,
+      type: n.type,
+      hiddenLinks: n.hiddenLinks,
+      termId: n.termId,
+    }))
+  }
   // nodeFilter 只作检索输入（后端全图索引 + 命中下拉），不参与画布过滤——
   // 它曾被命中回填的 label 污染，把焦点邻域掐得只剩一个节点。
   const all = displayData.value?.nodes ?? []
@@ -947,6 +1021,26 @@ onBeforeUnmount(() => {
   background: var(--nr-bg-elevated);
   color: var(--nr-text-primary);
   cursor: help;
+}
+.wb-ontology-node {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 84px;
+  border: 1px solid var(--nr-border);
+  border-radius: 6px;
+  padding: 4px 8px;
+  background: var(--nr-bg-elevated);
+  color: var(--nr-text-primary);
+  font-size: 11px;
+}
+.wb-ontology-node-kind {
+  font-size: 10px;
+  color: var(--nr-text-tertiary);
+}
+.wb-ontology-hidden-links {
+  font-size: 10px;
+  color: var(--nr-warning);
 }
 .panel-head {
   display: flex;

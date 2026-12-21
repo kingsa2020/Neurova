@@ -954,6 +954,8 @@ export default {
     mcpToolsFound: '{count} टूल मिले',
     mcpUpdated: 'स्रोत अपडेट हुआ',
     workbenchShowIsolated: 'अलग-थलग दिखाएँ',
+    workbenchOntologyView: 'ऑन्टोलॉजी दृश्य',
+    workbenchHiddenLinks: 'छिपे लिंक {count}',
     workbenchFilterTypes: 'प्रकार फ़िल्टर',
     workbenchFullGraph: 'पूर्ण ग्राफ़',
     workbenchLinkAnalysis: 'लिंक विश्लेषण',

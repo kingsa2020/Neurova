@@ -57,6 +57,10 @@
           <span>{{ t('knowledge.workbenchInLinks') }} {{ selectionPanel.inCount }}</span>
           <span>{{ t('knowledge.workbenchMutualLinks') }} {{ selectionPanel.mutualCount }}</span>
         </div>
+        <div v-if="selectionPanel.hiddenLinks > 0" class="analysis-stats"
+             data-testid="explorer3d-hidden-links">
+          <span>{{ t('knowledge.workbenchHiddenLinks', { count: selectionPanel.hiddenLinks }) }}</span>
+        </div>
         <div v-if="selectionPanel.neighbors.length" class="analysis-neighbors">
           <div class="analysis-subtitle">{{ t('knowledge.workbenchNeighbors') }}</div>
           <button
@@ -95,12 +99,15 @@ import { useI18n } from 'vue-i18n'
 import { message } from 'ant-design-vue'
 import GlassButton from '@/components/GlassButton.vue'
 import { request } from '@/api'
+import { buildOntologyGraphView, type OntologyViewTerm } from './ontologyGraphView'
 
 const props = defineProps<{
   agentId: string
   focusId?: string
   communities?: Array<{ community_id: string; member_labels: string[]; summary_text: string }>
   communityOverlayOn?: boolean
+  ontologyMode?: boolean
+  ontologyTerms?: OntologyViewTerm[]
 }>()
 const emit = defineEmits<{
   (e: 'select', nodeId: string, label: string): void
@@ -120,7 +127,7 @@ const truncated = ref(false)
 const totalNodes = ref(0)
 // 类型过滤器（渲染降噪）：只影响显示集，不改服务端数据；空=全部显示。
 const visibleTypes = ref<string[]>([])
-let rawNodes: Array<{ id: string; name: string; type: string }> = []
+let rawNodes: Array<{ id: string; name: string; type: string; hiddenLinks?: number }> = []
 let rawLinks: Array<{ source: string; target: string; relation: string }> = []
 let nodeById = new Map<string, any>()
 let systemOfNode = new Map<string, number>()
@@ -250,6 +257,7 @@ const selectionPanel = ref<{
   outCount: number
   inCount: number
   mutualCount: number
+  hiddenLinks: number
   neighbors: Array<{ id: string; name: string; relation: string; direction: string }>
 } | null>(null)
 
@@ -304,6 +312,7 @@ const refreshSelectionInfo = () => {
     outCount: outLinks.length,
     inCount: inLinks.length,
     mutualCount,
+    hiddenLinks: Number(node.hiddenLinks ?? 0),
     neighbors,
   }
 }
@@ -1073,6 +1082,22 @@ const refetch = async (opts?: { forceFull?: boolean }) => {
   if (!containerRef.value) return
   loading.value = true
   try {
+    if (props.ontologyMode) {
+      // UO-9：本体关系视图复用同一 3D 画布——关系页→有向边、未绘制链接进卡片计数；
+      // 数据来自父级 /studio 的 schema 投影，不再发 /subgraph 请求。
+      const view = buildOntologyGraphView(props.ontologyTerms ?? [])
+      truncated.value = false
+      totalNodes.value = view.nodes.length
+      rawNodes = view.nodes.map((n) => ({
+        id: n.id, name: n.label, type: n.type, hiddenLinks: n.hiddenLinks,
+      }))
+      rawLinks = view.edges.map((e) => ({
+        source: e.source, target: e.target, relation: e.relation,
+      }))
+      applyRender()
+      if (!currentNodeId.value) currentNodeId.value = ''
+      return
+    }
     // limit 不在客户端定值：缺省跟全局设置 advanced.graph_studio_limit（高级设置卡），
     // 服务端单点解析（显式参数 > 设置 > 200）；这里带 limit 会造出第二份口径。
     const params: Record<string, unknown> = { hops: hops.value }
@@ -1371,6 +1396,13 @@ watch(() => props.focusId, (next) => {
 watch(hops, () => {
   void refetch()
 })
+
+watch([() => props.ontologyMode, () => props.ontologyTerms], () => {
+  visibleTypes.value = []
+  currentNodeId.value = ''
+  focusSystemId.value = ''
+  void refetch()
+}, { deep: true })
 
 const resetToFull = () => {
   // 焦点三处状态一起清：内部焦点、手动输入、父组件选中态——

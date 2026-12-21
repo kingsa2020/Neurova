@@ -954,6 +954,8 @@ export default {
     mcpToolsFound: '{count} Tools gefunden',
     mcpUpdated: 'Quelle aktualisiert',
     workbenchShowIsolated: 'Isolierte anzeigen',
+    workbenchOntologyView: 'Ontologie-Ansicht',
+    workbenchHiddenLinks: 'Verborgene Links {count}',
     workbenchFilterTypes: 'Nach Typ filtern',
     workbenchFullGraph: 'Gesamtgraph',
     workbenchLinkAnalysis: 'Linkanalyse',

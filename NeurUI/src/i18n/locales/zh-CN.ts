@@ -962,6 +962,8 @@ export default {
     mcpToolsFound: '发现 {count} 个工具',
     mcpUpdated: '信息源已更新',
     workbenchShowIsolated: '显示无关节点',
+    workbenchOntologyView: '本体关系视图',
+    workbenchHiddenLinks: '不可见链接 {count}',
     workbenchFilterTypes: '只看类型',
     workbenchFullGraph: '回到全图',
     workbenchLinkAnalysis: '链路分析',

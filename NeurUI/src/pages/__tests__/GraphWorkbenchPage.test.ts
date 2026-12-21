@@ -96,6 +96,8 @@ const i18n = createI18n({
         workbenchLayoutReset: '布局已重置',
         workbenchTenantScoped: '租户隔离',
         workbenchEdgeDeferred: '已写入未来计划（fact {fact}），当前值未被取代',
+        workbenchOntologyView: '本体关系视图',
+        workbenchHiddenLinks: '不可见链接 {count}',
       },
       canvas: {
         fullscreenEnter: '画布全屏',
@@ -116,7 +118,7 @@ const antStubs = Object.fromEntries(
 
 const LAYOUT_KEY = 'nr-graph-layout:agent-1'
 
-async function mountPage(fixture = studioFixture) {
+async function mountPage(fixture: any = studioFixture) {
   requestGet.mockResolvedValue(fixture)
   const wrapper = mount(GraphWorkbenchPage, {
     global: {
@@ -135,12 +137,22 @@ async function mountPage(fixture = studioFixture) {
 
 function flowNodesOf(wrapper: ReturnType<typeof mount>) {
   const flow = wrapper.findComponent(VueFlow)
-  return (flow.props('nodes') ?? []) as Array<{ id: string; position: { x: number; y: number } }>
+  return (flow.props('nodes') ?? []) as Array<{
+    id: string
+    position: { x: number; y: number }
+    type?: string
+    data?: any
+  }>
 }
 
 function flowEdgesOf(wrapper: ReturnType<typeof mount>) {
   const flow = wrapper.findComponent(VueFlow)
-  return (flow.props('edges') ?? []) as Array<{ id: string; source: string; target: string }>
+  return (flow.props('edges') ?? []) as Array<{
+    id: string
+    source: string
+    target: string
+    label?: string
+  }>
 }
 
 describe('GraphWorkbenchPage 全屏模式', () => {
@@ -309,5 +321,57 @@ describe('GraphWorkbenchPage 2D 建边回执（AH-11 defer）', () => {
     await vm.createInstance()
     expect(message.success).not.toHaveBeenCalled()
     expect(message.info).toHaveBeenCalledWith(expect.stringContaining('f_defer'))
+  })
+})
+
+describe('GraphWorkbenchPage 本体关系视图（UO-9）', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    vi.clearAllMocks()
+  })
+
+  const schemaFixture = {
+    ...studioFixture,
+    schema: {
+      terms: [
+        { term_id: 'Order', kind: 'concept', label: '订单', domain_terms: [], range_terms: [], version: 'v1' },
+        { term_id: 'OrderLine', kind: 'concept', label: '订单明细', domain_terms: [], range_terms: [], version: 'v1' },
+        {
+          term_id: 'hasItem', kind: 'relation', label: '有明细',
+          domain_terms: ['Order'], range_terms: ['OrderLine'], version: 'v1', cardinality: 1,
+        },
+        {
+          term_id: 'dangling', kind: 'relation', label: '悬空',
+          domain_terms: ['Order'], range_terms: ['Ghost'], version: 'v1',
+        },
+      ],
+      rules: [], schema_version: 1, tenant_scoped: true,
+    },
+  }
+
+  it('工具栏开关切到本体关系视图：关系页成有向边，卡片带不可见链接计数，关掉恢复实例图', async () => {
+    const wrapper = await mountPage(schemaFixture)
+    expect(wrapper.find('[data-testid="workbench-ontology-view"]').exists()).toBe(true)
+
+    const vm = wrapper.vm as any
+    vm.ontologyView = true
+    await nextTick()
+    await flushPromises()
+
+    const nodes = flowNodesOf(wrapper)
+    const edges = flowEdgesOf(wrapper)
+    expect(nodes.map((n) => n.id).sort()).toEqual(['term:Order', 'term:OrderLine'])
+    expect(nodes.some((n) => n.id === 'n1'), '本体关系视图不混入实例图节点').toBe(false)
+    const edge = edges.find((e) => e.source === 'term:Order' && e.target === 'term:OrderLine')
+    expect(edge?.label).toBe('有明细')
+    const order = nodes.find((n) => n.id === 'term:Order')!
+    expect(order.type).toBe('ontology')
+    expect(order.data.hiddenLinks).toBe(1)
+    expect(nodes.find((n) => n.id === 'term:OrderLine')!.data.hiddenLinks).toBe(0)
+
+    vm.ontologyView = false
+    await nextTick()
+    await flushPromises()
+    expect(flowNodesOf(wrapper).some((n) => n.id === 'n1')).toBe(true)
   })
 })

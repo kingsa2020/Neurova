@@ -954,6 +954,8 @@ export default {
     mcpToolsFound: '{count} 個のツールを検出',
     mcpUpdated: '情報源を更新しました',
     workbenchShowIsolated: '孤立ノードを表示',
+    workbenchOntologyView: 'オントロジー関係ビュー',
+    workbenchHiddenLinks: '不可視リンク {count}',
     workbenchFilterTypes: '種別で絞り込み',
     workbenchFullGraph: '全グラフへ戻る',
     workbenchLinkAnalysis: 'リンク分析',

@@ -954,6 +954,8 @@ export default {
     mcpToolsFound: '{count}개 도구 발견',
     mcpUpdated: '정보원이 업데이트되었습니다',
     workbenchShowIsolated: '고립 노드 표시',
+    workbenchOntologyView: '온톨로지 관계 보기',
+    workbenchHiddenLinks: '보이지 않는 링크 {count}',
     workbenchFilterTypes: '유형 필터',
     workbenchFullGraph: '전체 그래프로',
     workbenchLinkAnalysis: '링크 분석',

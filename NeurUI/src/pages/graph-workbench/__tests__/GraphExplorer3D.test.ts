@@ -225,6 +225,7 @@ const i18n = createI18n({
         workbenchLinkAnalysis: '链路分析', workbenchOutLinks: '出链',
         workbenchInLinks: '入链', workbenchMutualLinks: '互链',
         workbenchNeighbors: '邻居',
+        workbenchHiddenLinks: '不可见链接 {count}',
       },
       common: { refresh: '刷新', error: '操作失败', noData: '暂无数据' },
     },
@@ -746,5 +747,39 @@ describe('GraphExplorer3D 画布空白点击', () => {
       requestGet,
       '取消高亮不是换数据：清选中不得触发 refetch',
     ).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('GraphExplorer3D 本体关系视图（UO-9）', () => {
+  beforeEach(() => {
+    graphState.instances.length = 0
+    vi.clearAllMocks()
+  })
+
+  it('ontologyMode 用 schema 关系构图、不发 /subgraph 请求，选中面板带不可见链接计数', async () => {
+    const terms = [
+      { term_id: 'Order', kind: 'concept', label: '订单' },
+      { term_id: 'OrderLine', kind: 'concept', label: '订单明细' },
+      { term_id: 'hasItem', kind: 'relation', label: '有明细', domain_terms: ['Order'], range_terms: ['OrderLine'] },
+      { term_id: 'dangling', kind: 'relation', label: '悬空', domain_terms: ['Order'], range_terms: ['Ghost'] },
+    ]
+    const wrapper = await mountExplorer(subgraphFixture, {
+      ontologyMode: true,
+      ontologyTerms: terms,
+    })
+    expect(requestGet, '本体关系视图直接吃 studio schema，不拉实例子图').not.toHaveBeenCalled()
+    const g = lastGraph()
+    const data = g.calls.graphData.at(-1)
+    expect(data.nodes.map((n: any) => n.id).sort()).toEqual(['term:Order', 'term:OrderLine'])
+    expect(data.links).toEqual(expect.arrayContaining([
+      expect.objectContaining({ source: 'term:Order', target: 'term:OrderLine', relation: '有明细' }),
+    ]))
+    const order = data.nodes.find((n: any) => n.id === 'term:Order')
+    g._onNodeClickCb?.(order)
+    await flushPromises()
+    const panel = wrapper.find('[data-testid="explorer3d-analysis"]')
+    expect(panel.exists()).toBe(true)
+    expect(panel.text()).toContain('不可见链接 1')
+    wrapper.unmount()
   })
 })

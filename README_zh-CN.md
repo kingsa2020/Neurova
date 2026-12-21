@@ -1359,7 +1359,7 @@ GET /api/v1/context/inject/hot
 #### 前端
 
 - **Ontology Studio**（`/agent/:id/ontology-studio`）：术语 / 关系 / 形状 / 运行时 / 推理 / CQ / 发布 / 设置分区；
-- **Graph Workbench**（`/agent/:id/graph-workbench`）：子图浏览与实例编辑。
+- **Graph Workbench**（`/agent/:id/graph-workbench`）：子图浏览与实例编辑；「本体关系视图」开关把 schema 关系页画成定义域 → 值域有向边，并在节点卡片显示不可见链接计数。
 
 #### 边界（诚实声明）
 
