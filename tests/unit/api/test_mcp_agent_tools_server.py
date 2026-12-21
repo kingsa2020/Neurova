@@ -736,3 +736,50 @@ class TestKnowledgeSearchLayers:
                 if r["knowledge_id"] in (first, second)]
         assert hits[:2] == [second, first]
 
+
+class TestKnowledgeSearchRankAuthority:
+    """UO-6：per-result rank/理由 + 权威度先验（items/facts 两层）。"""
+
+    @pytest.mark.asyncio
+    async def test_itemsResultsCarryRankReasonAuthority(self, asgi_app, seededKnowledge):
+        headers = {"X-Service-Token": _SERVICE_TOKEN}
+        async with _session(asgi_app, headers) as (session, _):
+            payload = await _callTool(session, "knowledge_search",
+                                      {"query": "部署手册", "limit": 5})
+        results = payload["results"]
+        assert results
+        for index, row in enumerate(results, 1):
+            assert row["rank"] == index
+            assert isinstance(row["rank_reason"], str) and row["rank_reason"]
+            assert isinstance(row["authority_prior"], float)
+
+    @pytest.mark.asyncio
+    async def test_factsLayerCarriesRankReasonAndAdoptionPrior(
+        self, asgi_app, seededOntology
+    ):
+        store = seededOntology
+        rows = store.searchableFacts(agentId="agent-a", tenantId="default")
+        targetFact = next(
+            f for f in rows if "部署手册" in (f.get("content") or "")
+        )
+        fid = targetFact["fact_id"]
+        store.setEvidenceState(fid, "evidenced")
+        store.setConfidence(fid, 0.8)
+        store.recordAdoption(fid, "success")
+        headers = {"X-Service-Token": _SERVICE_TOKEN}
+        async with _session(asgi_app, headers) as (session, _):
+            payload = await _callTool(session, "knowledge_search", {
+                "query": "部署手册", "layers": "facts", "agent_id": "agent-a",
+            })
+        facts = [r for r in payload["results"] if r["layer"] == "fact"]
+        assert facts
+        assert all(
+            isinstance(r.get("rank"), int) and r.get("rank_reason")
+            and isinstance(r.get("authority_prior"), float)
+            for r in facts
+        )
+        target = next(r for r in facts if r["id"] == fid)
+        assert target["adoption_outcome"] == "success"
+        assert target["rank_reason"]
+        assert target["authority_prior"] > 1.0
+

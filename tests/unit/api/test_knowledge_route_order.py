@@ -91,6 +91,7 @@ _KB_ROUTES = [
     ('/foundation/expiry', 'POST'),
     ('/foundation/integrity', 'GET'),
     ('/foundation/usage', 'GET'),
+    ('/feedback', 'POST'),
     ('/geo', 'GET'),
     ('/graph/instances', 'POST'),
     ('/import', 'POST'),

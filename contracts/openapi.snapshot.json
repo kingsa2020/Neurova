@@ -8377,6 +8377,136 @@
           "title": "KnowledgeExpiryRequest",
           "type": "object"
         },
+        "KnowledgeFeedbackRequest": {
+          "description": "逐结果反馈请求（UO-6）：citations/feedback/outcome 统一写进既有采纳三态。",
+          "properties": {
+            "citations": {
+              "description": "被回答引用的结果 id；按 fact 优先、item 兜底推断层",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 100,
+              "title": "Citations",
+              "type": "array"
+            },
+            "corrected_answer": {
+              "default": "",
+              "description": "修正答案（非空时无显式 outcome 则记 failure）",
+              "maxLength": 4000,
+              "title": "Corrected Answer",
+              "type": "string"
+            },
+            "feedback": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "like",
+                    "dislike"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "整体点赞/点踩（映射 success/failure）",
+              "title": "Feedback"
+            },
+            "note": {
+              "default": "",
+              "description": "反馈备注（审计留痕）",
+              "maxLength": 1000,
+              "title": "Note",
+              "type": "string"
+            },
+            "outcome": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "success",
+                    "failure",
+                    "unevidenced"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "显式采纳三态（优先于 feedback 映射）",
+              "title": "Outcome"
+            },
+            "results": {
+              "items": {
+                "$ref": "#/components/schemas/KnowledgeFeedbackResult"
+              },
+              "maxItems": 100,
+              "title": "Results",
+              "type": "array"
+            }
+          },
+          "title": "KnowledgeFeedbackRequest",
+          "type": "object"
+        },
+        "KnowledgeFeedbackResult": {
+          "description": "逐结果反馈条目（UO-6）：layer 可省略时由 citations 推断或显式 fact/item/term。",
+          "properties": {
+            "id": {
+              "description": "结果 id（fact_id 或 knowledge_id）",
+              "minLength": 1,
+              "title": "Id",
+              "type": "string"
+            },
+            "layer": {
+              "default": "",
+              "description": "fact / item / term（也接受复数）",
+              "title": "Layer",
+              "type": "string"
+            },
+            "outcome": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "success",
+                    "failure",
+                    "unevidenced"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "该结果自己的采纳三态（缺省继承顶层口径）",
+              "title": "Outcome"
+            },
+            "rank": {
+              "anyOf": [
+                {
+                  "minimum": 1.0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "可选：结果在检索中的名次",
+              "title": "Rank"
+            },
+            "reason": {
+              "default": "",
+              "description": "可选：反馈理由（随回执回显）",
+              "maxLength": 500,
+              "title": "Reason",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "title": "KnowledgeFeedbackResult",
+          "type": "object"
+        },
         "KnowledgeItem": {
           "description": "知识条目",
           "properties": {
@@ -50238,6 +50368,51 @@
             }
           ],
           "summary": "Get Fact Turtle",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
+      "/api/v1/knowledge/feedback": {
+        "post": {
+          "description": "逐结果反馈写面（UO-6）：results/citations + feedback/outcome → 既有采纳三态。\n\n只写 fact 的 recordAdoption / 条目的 recordEntryAdoption（不造第二套存储）；\n不可见或越权目标不落库且统一回 not_found_or_forbidden（不泄露存在性）。",
+          "operationId": "submit_knowledge_feedback_feedback_post",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeFeedbackRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Submit Knowledge Feedback",
           "tags": [
             "Knowledge API"
           ]

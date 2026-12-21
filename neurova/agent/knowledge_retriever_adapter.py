@@ -751,6 +751,10 @@ class KnowledgeRetrieverAdapter:
             "fact_id": item.get("lineage_id"),
             "adoption_outcome": item.get("adoption_outcome"),
             "adoption_prior": float(item.get("adoption_prior", 1.0) or 1.0),
+            # UO-6：组合权威度乘数与 per-result 排序理由（无则中性）
+            "authority_prior": float(
+                item.get("authority_prior", item.get("adoption_prior", 1.0)) or 1.0),
+            "rank_reason": str(item.get("rank_reason") or ""),
             # C-2：时间戳透传（LLM 时间线推理 + recency 排序的数据源）
             "recorded_at": item.get("recorded_at"),
             "valid_from": item.get("valid_from"),

@@ -65,6 +65,33 @@ class FactAdoptionRequest(BaseModel):
     outcome: OutcomeLiteral
 
 
+class KnowledgeFeedbackResult(BaseModel):
+    """逐结果反馈条目（UO-6）：layer 可省略时由 citations 推断或显式 fact/item/term。"""
+
+    layer: str = Field(default="", description="fact / item / term（也接受复数）")
+    id: str = Field(..., min_length=1, description="结果 id（fact_id 或 knowledge_id）")
+    outcome: Optional[OutcomeLiteral] = Field(
+        default=None, description="该结果自己的采纳三态（缺省继承顶层口径）")
+    rank: Optional[int] = Field(default=None, ge=1, description="可选：结果在检索中的名次")
+    reason: str = Field(default="", max_length=500, description="可选：反馈理由（随回执回显）")
+
+
+class KnowledgeFeedbackRequest(BaseModel):
+    """逐结果反馈请求（UO-6）：citations/feedback/outcome 统一写进既有采纳三态。"""
+
+    results: List[KnowledgeFeedbackResult] = Field(default_factory=list, max_length=100)
+    citations: List[str] = Field(
+        default_factory=list, max_length=100,
+        description="被回答引用的结果 id；按 fact 优先、item 兜底推断层")
+    feedback: Optional[Literal["like", "dislike"]] = Field(
+        default=None, description="整体点赞/点踩（映射 success/failure）")
+    outcome: Optional[OutcomeLiteral] = Field(
+        default=None, description="显式采纳三态（优先于 feedback 映射）")
+    corrected_answer: str = Field(
+        default="", max_length=4000, description="修正答案（非空时无显式 outcome 则记 failure）")
+    note: str = Field(default="", max_length=1000, description="反馈备注（审计留痕）")
+
+
 class FactRollbackRequest(BaseModel):
     """回滚事实到指定版本；操作人与依据由服务端身份与请求体共同留痕。"""
 
@@ -669,6 +696,34 @@ async def record_fact_adoption(
         "message": "ok",
         "data": {"fact_id": fact_id, "outcome": body.outcome},
     }
+
+
+@router.post("/feedback")
+async def submit_knowledge_feedback(
+    request: Request,
+    body: KnowledgeFeedbackRequest,
+    current_user: Dict[str, Any] = Depends(get_current_user_or_service),
+):
+    """逐结果反馈写面（UO-6）：results/citations + feedback/outcome → 既有采纳三态。
+
+    只写 fact 的 recordAdoption / 条目的 recordEntryAdoption（不造第二套存储）；
+    不可见或越权目标不落库且统一回 not_found_or_forbidden（不泄露存在性）。
+    """
+    from neurova.knowledge.result_feedback import applyResultFeedback
+
+    try:
+        data = applyResultFeedback(
+            current_user,
+            results=[row.model_dump() for row in body.results],
+            citations=list(body.citations),
+            outcome=body.outcome,
+            feedback=body.feedback,
+            correctedAnswer=body.corrected_answer,
+            note=body.note,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"code": 0, "message": "ok", "data": data}
 
 
 @router.get("/conflicts/{conflict_id}")

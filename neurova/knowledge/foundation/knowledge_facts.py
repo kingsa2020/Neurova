@@ -2344,13 +2344,15 @@ class KnowledgeFactStore(UsageLedgerMixin):
             "outcome_failure": int(row["bad"] or 0),
             "outcome_unevidenced": int(row["blind"] or 0),
             # 一条回执都没有时，读数必须自带成因，不能只留一个 0。
-            # 写入面现已接两条：/chat/feedback（服务端 lineage）与
-            # /knowledge/facts/{id}/adoption（显式管理端）。因此 0 的含义是
+            # 写入面现已接三条：/chat/feedback（服务端 lineage）、
+            # /knowledge/facts/{id}/adoption（显式管理端）与 /knowledge/feedback
+            # （UO-6 逐结果反馈，写进既有三态）。因此 0 的含义是
             # “尚未发生回写”，不是“写面未接线”，更不是“没人采纳”。
             **({
                 "missing_reason": (
                     "outcome_written=0：全库没有一条采纳回执。写入面已接"
-                    "（/chat/feedback 按服务端 lineage、/knowledge/facts/{id}/adoption 显式）；"
+                    "（/chat/feedback 按服务端 lineage、/knowledge/facts/{id}/adoption 显式、"
+                    "/knowledge/feedback 逐结果反馈）；"
                     "这个 0 表示尚未发生回写，不等于「没人采纳」。"
                 )
             } if int(row["never_written"] or 0) == total else {}),

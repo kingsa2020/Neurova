@@ -197,7 +197,8 @@ def _knowledgeView(item: Dict[str, Any]) -> Dict[str, Any]:
     keys = ("knowledge_id", "title", "content", "category", "tags", "source",
             "confidence", "created_at", "updated_at", "visibility",
             "owner_user_id", "tenant_id", "lifecycle_status", "chunk_hits",
-            "score", "adoption_outcome", "adoption_prior")
+            "score", "adoption_outcome", "adoption_prior", "authority_prior",
+            "injected_count", "evidence_state", "rank", "rank_reason")
     view = {k: item.get(k) for k in keys if k in item}
     view["chunk_count"] = len(item.get("chunks") or [])
     return view
@@ -241,7 +242,8 @@ def _factView(item: Dict[str, Any]) -> Dict[str, Any]:
             "confidence", "visibility", "evidence_state", "valid_until",
             "recorded_at", "lineage_id", "subject_key", "subject_label",
             "record_kind", "fact_score", "freshness_term", "confidence_term",
-            "derivation", "adoption_outcome")
+            "derivation", "adoption_outcome", "adoption_prior", "authority_prior",
+            "injected_count", "source_profile", "rank", "rank_reason")
     view = {k: item.get(k) for k in keys if k in item}
     view["layer"] = "fact"
     view["id"] = str(item.get("knowledge_id") or "")
@@ -280,7 +282,12 @@ def _searchFactLayer(user: Dict[str, Any], needle: str, limit: int,
         needle, limit=limit, agentId=target, tenantId=tenant,
         allowedCategories=allowedCategories(user),
     )
-    return [_factView(hit) for hit in hits], "ok", None
+    from neurova.knowledge.feedback_prior import rerankByAdoption
+
+    ordered = rerankByAdoption([_factView(hit) for hit in hits])
+    for row in ordered:
+        row.pop("authority", None)
+    return ordered, "ok", None
 
 
 @_SERVER.tool(
@@ -357,6 +364,12 @@ async def knowledgeSearch(ctx: Context, query: str, limit: int = 10,
     totalCollected = sum(len(bucket) for bucket in collected.values())
     partial = totalCollected > len(merged) or any(
         status != "ok" for status in statuses.values())
+    # UO-6：per-result rank 按最终合并序（1 起）；层内原始秩保留在 layer_rank
+    for index, row in enumerate(merged, 1):
+        if isinstance(row, dict):
+            if "rank" in row:
+                row["layer_rank"] = row.get("rank")
+            row["rank"] = index
     payload: Dict[str, Any] = {
         "query": needle,
         "layers": list(layerNames),

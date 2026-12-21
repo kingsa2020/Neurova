@@ -50,11 +50,19 @@ def factSurfaceMode() -> str:
     return "on" if FactSurfaceConfig.fromEnv().enabled else "off"
 
 
+def _sourceProfileOf(fact: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    qualifier = fact.get("qualifier")
+    profile = (qualifier.get("_source_profile")
+               if isinstance(qualifier, dict) else None)
+    return dict(profile) if isinstance(profile, dict) and profile else None
+
+
 def factToItem(fact: Dict[str, Any], canonicalLabel: str) -> Dict[str, Any]:
     """事实 → 检索条目形状（同一形状的 id 才能与叙述命中一起排序）。
 
     `subject_key`/`subject_label` 供图走查种子锚点使用（N3 接线）：
     命中事实行的主体即「这条查询在问谁」的兜底候选。
+    UO-6：携带采纳三态/注入数/源画像，供组合权威度信号（feedback_prior）排序。
     """
     return {
         "knowledge_id": fact["fact_id"],
@@ -73,6 +81,11 @@ def factToItem(fact: Dict[str, Any], canonicalLabel: str) -> Dict[str, Any]:
         "evidence_state": fact.get("evidence_state"),
         "valid_until": fact.get("valid_until"),
         "recorded_at": fact.get("recorded_at"),
+        "adoption_outcome": (
+            fact.get("latest_adoption_outcome") or fact.get("adoption_outcome")
+        ),
+        "injected_count": int(fact.get("injected_count") or 0),
+        "source_profile": _sourceProfileOf(fact),
     }
 
 
@@ -209,6 +222,12 @@ def attachGovernance(store: KnowledgeFactStore,
         row["adoption_outcome"] = (
             fact.get("latest_adoption_outcome") or fact.get("adoption_outcome")
         )
+        # UO-6：源画像/注入数是权威度信号的组成读数（随命中透传）
+        profile = _sourceProfileOf(fact)
+        if profile is not None:
+            row.setdefault("source_profile", profile)
+        if fact.get("injected_count") is not None:
+            row.setdefault("injected_count", int(fact.get("injected_count") or 0))
         if enrich:
             row["evidence_state"] = fact.get("evidence_state")
             # 派生值取代条目里那个数（G11）：查不到治理行时才保留原值，不编造

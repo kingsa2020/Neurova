@@ -11,6 +11,10 @@ import os
 from typing import Any, Dict, List, Mapping, Optional
 
 from neurova.core.logger import get_logger
+from neurova.knowledge.feedback_prior import (
+    AUTHORITY_CONFLICT_MARGIN,
+    authoritySignal,
+)
 
 from .admission import NARRATIVE_RECORD_KIND
 from .source_profile import SourceProfile, inferTrustBySource, selectSourcePolicy
@@ -235,8 +239,39 @@ class KnowledgeConflictJudge:
                                 ", ".join("%s(rowid=%s)" % (m["fact_id"], m.get("_rowid"))
                                           for m in ordered[:-1]))}
 
+        # UO-6：权威度信号（evidence/confidence/source_profile/采纳三态组合）作为
+        # 最后一级裁决信号——前面已过证据门（全员 evidenced 才走到这里）；差不足
+        # 阈值仍留人工，不把细微信号冒充确定依据。
+        signals = {}
+        for member in members:
+            factId = str(member.get("fact_id") or "")
+            profile = profiles.get(factId) if profiles else None
+            trust = float(profile.trust) if profile is not None else None
+            signals[factId] = authoritySignal(member, sourceTrust=trust)
+        if len(members) >= 2:
+            rankedAuthority = sorted(
+                members,
+                key=lambda m: (signals[str(m.get("fact_id") or "")]["prior"],
+                               str(m.get("fact_id") or "")),
+                reverse=True,
+            )
+            topId = str(rankedAuthority[0].get("fact_id") or "")
+            runnerId = str(rankedAuthority[1].get("fact_id") or "")
+            topSignal = signals[topId]
+            runnerSignal = signals[runnerId]
+            margin = float(topSignal["prior"]) - float(runnerSignal["prior"])
+            if margin >= AUTHORITY_CONFLICT_MARGIN:
+                return {
+                    "policy": "credibility_weighted",
+                    "winner": topId,
+                    "basis": "按权威度信号裁决：%s 权威度 %.2f 高于 %s %.2f（%s）"
+                             % (topId, topSignal["prior"], runnerId,
+                                runnerSignal["prior"],
+                                "；".join(topSignal["reasons"])),
+                }
+
         return {"policy": "manual", "winner": None,
-                "basis": "新近、置信、断言支持三项均无差异，无区分依据可依"}
+                "basis": "新近、置信、断言支持与权威度信号均无区分依据"}
 
     def _auditSkip(self, subjectLabel: str, predicateTermId: str, tenantId: str,
                    reason: str, memberIds: List[str],

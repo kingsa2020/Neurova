@@ -165,23 +165,25 @@ def _adoptionCallSites(root):
 
 
 class TestAdoptionWriteSurfaceIsWired:
-    """采纳回执写面：只允许两条已声明喉——聊天反馈与服务端血缘、显式管理端。
+    """采纳回执写面：只允许已声明的喉——聊天反馈/服务端血缘、显式管理端、逐结果反馈。
 
-    2026-10-23 新能力落地，原先的"零调用点"前提结束；这里改成正向判据，
-    防止随手长出的第三条写路绕过"服务端血缘"或"显式 fact_id"的语义。
+    2026-10-23 新能力落地，原先的"零调用点"前提结束；UO-6 增逐结果反馈写面
+    （knowledge/result_feedback.py，写进既有三态、不造第二套存储）。其余随手
+    长出的写路仍红。
     """
 
-    def testProductionCallersAreTheTwoDocumentedThroats(self):
+    def testProductionCallersAreTheDocumentedThroats(self):
         from pathlib import Path
 
         repoRoot = Path(__file__).resolve().parents[3]
         sites = _adoptionCallSites(repoRoot / 'neurova')
         files = {site.split(':', 1)[0] for site in sites}
         # console 侧反馈写面随批次 5 Phase 12 拆分迁到 console_feedback.py（原 console.py
-        # 的路由体迁出），写面仍是同两处：控制台反馈 + 知识核心读面回写。
+        # 的路由体迁出）；UO-6 逐结果反馈写面落在 knowledge/result_feedback.py。
         assert files == {
             'api/endpoints/console_feedback.py',
             'api/endpoints/knowledge_core.py',
+            'knowledge/result_feedback.py',
         }, '采纳写面出现未声明的调用点: %s' % sites
 
     def testDetectorReallyCountsCallSites(self):

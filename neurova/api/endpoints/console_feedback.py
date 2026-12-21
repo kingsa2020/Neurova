@@ -11,6 +11,7 @@ from __future__ import annotations
 import typing
 
 from neurova.core.logger import get_logger
+from neurova.knowledge.feedback_prior import outcomeFromFeedback
 
 logger = get_logger(__name__)
 
@@ -34,9 +35,7 @@ def _apply_feedback_to_facts(
     ids = [str(x) for x in (lineage_ids or []) if x]
     if not ids or not feedback:
         return {"recorded": 0, "errors": [], "outcome": None}
-    outcome = "success" if feedback == "like" else "failure"
-    if (corrected_answer or "").strip():
-        outcome = "failure"
+    outcome = outcomeFromFeedback(feedback, corrected_answer)
     from neurova.knowledge.foundation import get_knowledge_fact_store
 
     store = get_knowledge_fact_store()
@@ -61,9 +60,7 @@ def _apply_feedback_to_entries(
     ids = [str(x) for x in (entry_ids or []) if x]
     if not ids or not feedback:
         return {"recorded": 0, "errors": [], "outcome": None}
-    outcome = "success" if feedback == "like" else "failure"
-    if (corrected_answer or "").strip():
-        outcome = "failure"
+    outcome = outcomeFromFeedback(feedback, corrected_answer)
     recorded = 0
     errors = []
     writer = getattr(repo, "recordEntryAdoption", None)
