@@ -2,7 +2,7 @@
  * SettingPage - 应用设置页
  *
  * 职责：按分组展示设置项，支持 toggle/select/input/slider/action 五种类型，
- *       修改后即时保存或批量保存；支持退出登录、清缓存、重置等操作
+ *       修改后即时保存或批量保存；支持退出登录、清缓存等操作
  * 设计：
  *   - Column [TopNavMenu(标题+返回+保存)] + [分组列表] + [底部版本号]；
  *   - 每个 SettingGroup 一个区块（分组标题 + GlassCard 列表）；
@@ -22,7 +22,7 @@
  *
  * 依赖：
  *   - ../components/glass：TopNavMenu、GlassCard、GlassButton、GlassInput、GlassPanel
- *   - ../libs/api/ApiFacade：统一 API 门面（settings 模块：list/update/reset）
+ *   - ../libs/api/ApiFacade：统一 API 门面（settings 模块：list/update）
  *   - ../libs/state/stores/AppStore：应用状态（theme/language）
  *   - ../libs/state/stores/AuthStore：认证状态（logout 用于"退出登录"）
  *   - ../routing/Router：统一路由跳转 + RouteNames（SETTINGS/LOGIN）
@@ -375,7 +375,7 @@ export class SettingViewHelper {
  *   - 主题切换：同步 styleManager.setThemeMode + appStore.setTheme + api.settings.update
  *   - 退出登录：AlertDialog 二次确认 → authStore.logout → router.resetTo(LOGIN)
  *   - 清缓存：调用 ConfigManager.clear + MessageManager.success
- *   - 重置：调用 api.settings.reset(group) → 重新加载
+ *   - 能力边界（H-19）：后端无 /settings/reset 端点，不提供分组重置动作
  */
 @Component
 export struct SettingPage {
@@ -655,7 +655,7 @@ export struct SettingPage {
       DeviceBridgeService.getInstance().endTaskWindow();
       this.msg.info('已请求结束任务窗口');
     } else {
-      this.msg.info('功能开发中');
+      this.msg.info('能力边界：该设置项暂不支持在此操作');
     }
   }
 
@@ -714,21 +714,6 @@ export struct SettingPage {
     } catch (e) {
       this.logger.error(TAG, '退出登录失败', e as Error);
       this.msg.error('退出登录失败');
-    }
-  }
-
-  /**
-   * 重置指定分组为默认值
-   * 流程：调用 api.settings.reset(group) → 重新加载分组
-   */
-  private async resetGroup(groupKey: string): Promise<void> {
-    try {
-      await this.api.settings.reset(groupKey);
-      this.msg.success('已重置');
-      await this.loadSettings();
-    } catch (e) {
-      this.logger.error(TAG, `重置分组失败: ${groupKey}`, e as Error);
-      this.msg.error('重置失败');
     }
   }
 

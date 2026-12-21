@@ -4,7 +4,7 @@
  * 职责：展示用户所有智能体，支持进入对话、编辑、删除操作
  * 设计：Column [TopNavMenu(标题+创建按钮)] + [加载态/空态/列表]；
  *       列表项为 GlassCard，包含头像、名称、描述、状态、最后活跃时间、操作按钮；
- *       删除操作需二次确认（AlertDialog）；创建/编辑 M3 实现，当前提示"功能开发中"；
+ *       删除操作需二次确认（AlertDialog）；创建/编辑跳转真实 AgentFormPage；
  *       颜色统一走 StyleManager，路由走 Router，API 走 ApiFacade，状态走 AgentsStore
  *
  * 依赖：
@@ -20,7 +20,7 @@
  * 用法：
  *   由 Router.push(RouteNames.AGENT_LIST) 跳转进入；
  *   点击"对话"切换当前 Agent 并 replace 到 ChatPage；
- *   点击"创建"/"编辑"提示"功能开发中"（M3 实现）；
+ *   点击"创建"/"编辑"跳转 AgentFormPage 表单；
  *   点击"删除"弹出 AlertDialog 二次确认后调用 API 删除并刷新列表
  */
 

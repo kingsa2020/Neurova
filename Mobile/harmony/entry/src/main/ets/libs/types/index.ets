@@ -731,29 +731,6 @@ export interface ScheduleTask {
 /** 上下文消息角色 */
 export type ContextRole = 'system' | 'user' | 'assistant' | 'tool';
 
-/** 上下文消息 */
-export interface ContextMessage {
-  id: string;
-  sessionId: string;
-  role: ContextRole;
-  content: string;
-  tokens: number;
-  createdAt: string;
-  metadata?: Metadata;
-}
-
-/** 计算机任务（Computer Use） */
-export interface ComputerTask {
-  id: string;
-  agentId: string;
-  action: string;            // click/type/scroll/screenshot
-  status: ScheduleTaskStatus;
-  target?: string;
-  result?: string;
-  startedAt: string;
-  finishedAt?: string;
-}
-
 /** 追踪条目级别 */
 export type TraceLevel = 'debug' | 'info' | 'warn' | 'error';
 
@@ -767,18 +744,6 @@ export interface TraceEntry {
   payload?: Metadata;
   timestamp: string;
   durationMs?: number;
-}
-
-/** 轨迹点 */
-export interface TrajectoryPoint {
-  id: string;
-  agentId: string;
-  sessionId: string;
-  step: number;
-  action: string;
-  observation: string;
-  reward?: number;
-  timestamp: string;
 }
 
 /** 休眠状态 */
@@ -988,15 +953,6 @@ export interface Stat {
   trend?: number;            // 与上一周期对比，百分比
   period: 'day' | 'week' | 'month' | 'year';
   recordedAt: string;
-}
-
-/** 监控指标 */
-export interface MonitorMetric {
-  name: string;
-  value: number;
-  unit: string;
-  timestamp: string;
-  tags?: Metadata;
 }
 
 /** 日志级别 */

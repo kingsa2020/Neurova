@@ -1,7 +1,7 @@
 /**
  * ProjectPage - 项目页
  *
- * 职责：展示项目列表，按 status 筛选，支持新建/编辑/删除
+ * 职责：展示项目列表，按 status 筛选，支持新建/删除
  * 设计：
  *   - ProjectViewHelper（导出）：纯视图模型，封装状态颜色映射、状态图标映射、状态标签映射、
  *     成员数格式化、日期格式化、描述截断，无 UI 运行时依赖，可独立单元测试；
@@ -9,17 +9,18 @@
  *     + [status 筛选 Tab（全部/planning/active/paused/completed/archived）]
  *     + [加载态/空态/列表] + [新建弹窗]]；
  *     列表项 GlassCard 含 name、description 摘要、status 徽章、owner、members 数、
- *     startDate、endDate、操作按钮（编辑/删除）；
+ *     startDate、endDate、操作按钮（删除）；
  *     删除走 AlertDialog 二次确认；新建走 CustomDialog
  *     （name 输入 + description 文本域 + startDate 日期 + endDate 日期）；
  *     新建弹窗内嵌 Stack 条件渲染；
+ *   - 能力边界（H-19）：编辑表单未实现，列表不提供编辑入口；
  *   - 颜色统一走 StyleManager（返回 token 名），路由走 Router，
  *     API 走 ApiFacade.collaboration，消息走 MessageManager
  *
  * 依赖：
  *   - ../components/glass：TopNavMenu、GlassCard、GlassButton、GlassInput、GlassPanel
- *   - ../libs/api/ApiFacade：统一 API 门面（collaboration.listProjects/getProject/
- *     createProject/updateProject/removeProject）
+ *   - ../libs/api/ApiFacade：统一 API 门面（collaboration.listProjects/createProject/
+ *     removeProject）
  *   - ../routing/Router：统一路由跳转
  *   - ../libs/style/StyleManager：统一样式 token
  *   - ../libs/logger/Logger：统一日志
@@ -31,7 +32,6 @@
  *   aboutToAppear 调用 api.collaboration.listProjects 加载列表；
  *   status 筛选 Tab 切换 → 本地 filterByStatus 过滤；
  *   新建按钮 → 打开 CustomDialog → 调用 api.collaboration.createProject → 刷新列表；
- *   编辑按钮 → 提示"功能开发中"（占位）；
  *   删除按钮 → AlertDialog 二次确认 → 调用 api.collaboration.removeProject → 刷新列表
  *
  * TDD：ProjectViewHelper 各方法按红绿灯垂直切片逐步实现，详见 ProjectPage.test.ets
@@ -275,11 +275,6 @@ export struct ProjectPage {
     }
   }
 
-  /** 编辑项目（占位，提示开发中） */
-  private handleEdit(project: Project): void {
-    this.msg.info('功能开发中');
-  }
-
   /**
    * 删除前二次确认（AlertDialog）
    */
@@ -488,21 +483,14 @@ export struct ProjectPage {
         .margin({ top: 8 })
         .alignItems(VerticalAlign.Center)
 
-        // 操作按钮：编辑/删除（右对齐）
+        // 操作按钮：删除（右对齐；编辑表单未实现，H-19 隐藏入口）
         Row() {
-          GlassButton({
-            text: '编辑',
-            type: 'default',
-            btnSize: 'small',
-            onTap: () => { this.handleEdit(project); }
-          })
           GlassButton({
             text: '删除',
             type: 'danger',
             btnSize: 'small',
             onTap: () => { this.confirmDelete(project); }
           })
-            .margin({ left: this.sm.getSpacing('sm') })
         }
         .width('100%')
         .justifyContent(FlexAlign.End)

@@ -2,7 +2,7 @@
 // 后端事实源：settings.py @ /v1/settings（baseUrl 已含 /api/v1，路径不重复写 /v1）：
 //   GET /settings → SettingsResponse{settings: Dict, updated_at}（裸对象，边界归一）；
 //   GET/PUT /settings/{key} → {key,value} 载荷；
-//   后端无 /settings/reset：reset 诚实 throw 且不发任何请求。
+//   后端无 /settings/reset，占位方法已按 H-19 退役。
 import { describe, it, expect, beforeEach } from '@ohos/hypium';
 import { HttpClient, HttpBackend, HttpBackendResponse } from '../../../main/ets/libs/api/HttpClient';
 import { ApiResponse } from '../../../main/ets/libs/types';
@@ -92,29 +92,6 @@ export default function settingsApiTest() {
       expect(backend.requests[0].url).assertEqual('https://api.example.com/settings/theme');
       const body = backend.requests[0].body as Record<string, Object>;
       expect(body['value']).assertEqual('dark');
-    });
-
-    // ========== reset（后端无此端点：诚实 throw，不发任何请求）==========
-    it('reset_throws_and_fires_no_request', 0, async () => {
-      let thrown = '';
-      try {
-        await api.reset();
-      } catch (e) {
-        thrown = (e as Error).message;
-      }
-      expect(thrown.includes('/v1/settings/reset')).assertTrue();
-      expect(backend.requests.length).assertEqual(0);
-    });
-
-    it('reset_with_group_throws_and_fires_no_request', 0, async () => {
-      let thrown = '';
-      try {
-        await api.reset('appearance');
-      } catch (e) {
-        thrown = (e as Error).message;
-      }
-      expect(thrown.length > 0).assertTrue();
-      expect(backend.requests.length).assertEqual(0);
     });
   });
 }

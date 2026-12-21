@@ -1,7 +1,7 @@
 // CollaborationApi 单元测试 - 真实契约版（M9.2 协作域迁移 + P1-28/29 信封归一）
 // 后端事实源：/v1/collaboration（templates/start/history/sessions/stats）+ /v1/tasks（看板任务）。
 // P1-35 后 projects/teams/workflows 已接线到 /v1/projects、/v1/teams、/v1/neurflow/workflows；
-// 任务删除后端无路由——退役面仅剩 removeTask，必须 throw 点名且**不发任何网络请求**。
+// 任务删除后端无路由（tasks_api 仅提供增查改），占位方法已按 H-19 退役。
 import { describe, it, expect, beforeEach } from '@ohos/hypium';
 import { HttpClient, HttpBackend, HttpBackendResponse } from '../../../main/ets/libs/api/HttpClient';
 import { ApiResponse, Task } from '../../../main/ets/libs/types';
@@ -138,21 +138,6 @@ export default function collaborationApiTest() {
       api.moveTask('task-1', body);
       expect(backend.requests[0].method).assertEqual('PUT');
       expect(backend.requests[0].url).assertEqual('https://api.example.com/tasks/task-1/move');
-    });
-
-    // ========== 退役端点：必须 throw 且不发任何请求 ==========
-    // P1-35 后 projects/teams/workflows 已接线（/v1/projects、/v1/teams、/v1/neurflow/workflows），
-    // 不再退役；任务删除后端无路由（tasks_api 仅提供增查改）——退役面仅剩 removeTask。
-
-    it('retiredTaskDelete_throws_and_fires_no_request', 0, async () => {
-      let thrown = '';
-      try {
-        await api.removeTask('task-1');
-      } catch (e) {
-        thrown = (e as Error).message;
-      }
-      expect(thrown.length > 0).assertTrue();
-      expect(backend.requests.length).assertEqual(0);
     });
   });
 }

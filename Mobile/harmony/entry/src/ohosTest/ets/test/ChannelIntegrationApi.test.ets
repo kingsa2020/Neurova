@@ -166,14 +166,5 @@ export default function channelIntegrationApiTest() {
       api.sharingStatus();
       expect(backend.requests[0].url).assertEqual('https://api.example.com/channel-sharing/status');
     });
-
-    it('retiredIntegrationEndpoints_fire_no_request', 0, () => {
-      api.get('ci-1');
-      api.create(new Object());
-      api.update('ci-1', new Object());
-      api.remove('ci-1');
-      api.testConnection('ci-1');
-      expect(backend.requests.length).assertEqual(0);
-    });
   });
 }

@@ -3,9 +3,9 @@
  *
  * 后端事实源（挂载见 endpoints/__init__.py）：
  *   files_api.py @ /v1/files：GET ""（裸数组 FileInfo，按当前用户）、
- *     GET|PUT|DELETE /{file_id}、POST /upload（multipart，移动端通道待接入）
+ *     GET|PUT|DELETE /{file_id}（上传为 multipart，移动端不提供）
  *   media.py @ /v1/media：GET /list（信封 {code,data:{media,total,offset,limit}}）、
- *     GET|DELETE /{media_id}（写入走 /save multipart，移动端通道待接入）
+ *     GET|DELETE /{media_id}（上传/更新移动端不提供）
  * 旧 /capability/* 路径后端不存在，全部退役；rules_api 已按 F-28 退役。
  */
 import { HttpClient } from '../HttpClient';
@@ -136,11 +136,6 @@ export class CapabilityApi {
     return mapped;
   }
 
-  /** 创建文件记录：后端 /files/upload 为 multipart 实体上传，移动端通道待接入（显式失败） */
-  async createFile(data: Partial<AgentFile>): Promise<ApiResponse<AgentFile>> {
-    throw new Error('移动端文件上传通道待接入（后端 /files/upload 需 multipart 实体）');
-  }
-
   /** 更新文件元数据（FileUpdateRequest：filename/status） */
   async updateFile(fileId: string, data: Partial<AgentFile>): Promise<ApiResponse<AgentFile>> {
     const body: Record<string, Object> = {};
@@ -220,16 +215,6 @@ export class CapabilityApi {
       data: CapabilityApi.toMediaAsset(ok.data as Object as MediaItemDto),
     };
     return mapped;
-  }
-
-  /** 创建媒体记录：后端 /media/save 为 multipart 实体上传，移动端通道待接入（显式失败） */
-  async createMedia(data: Partial<MediaAsset>): Promise<ApiResponse<MediaAsset>> {
-    throw new Error('移动端媒体上传通道待接入（后端 /media/save 需 multipart 实体）');
-  }
-
-  /** 更新媒体记录（后端无 PUT 端点，显式失败） */
-  async updateMedia(mediaId: string, data: Partial<MediaAsset>): Promise<ApiResponse<MediaAsset>> {
-    throw new Error('后端暂未提供媒体更新端点');
   }
 
   /** 删除媒体资产 */

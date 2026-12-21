@@ -1,7 +1,7 @@
 // RuntimeApi 单元测试 - 真实契约版
 // 通过 HttpBackend 接口注入 mock，验证 RuntimeApi 调用契约（method/url/body/返回值）
 // 端点词汇与后端挂载同源：/v1/scheduler、/v1/trace、/v1/sleep、/v1/firewall；
-// 上下文消息/计算机任务/轨迹点后端无对应端点——断言不发请求且返回诚实空态/显式失败。
+// 上下文消息/计算机任务/轨迹点后端无对应端点，移动端页面以能力边界说明呈现（H-19）。
 import { describe, it, expect, beforeEach } from '@ohos/hypium';
 import { HttpClient, HttpBackend, HttpBackendResponse } from '../../../main/ets/libs/api/HttpClient';
 import { ApiResponse } from '../../../main/ets/libs/types';
@@ -116,7 +116,7 @@ export default function runtimeApiTest() {
       expect(backend.requests[0].url).assertEqual('https://api.example.com/scheduler/tasks/t1');
     });
 
-    // ========== Trace：列表/删除（后端无 DELETE） ==========
+    // ========== Trace：列表（只读；后端无 DELETE 端点） ==========
 
     it('listTraces_calls_get_trace_with_agent_and_limit', 0, () => {
       backend.response = { code: 0, message: 'ok', data: [] };
@@ -126,63 +126,6 @@ export default function runtimeApiTest() {
       expect(url.includes('/trace')).assertTrue();
       expect(url.includes('agent_id=agent-1')).assertTrue();
       expect(url.includes('limit=100')).assertTrue();
-    });
-
-    it('removeTrace_throws_without_request', 0, async () => {
-      let threw = false;
-      try {
-        await api.removeTrace('tr1');
-      } catch (e) {
-        threw = true;
-      }
-      expect(threw).assertTrue();
-      expect(backend.requests.length).assertEqual(0);
-    });
-
-    // ========== 无真实数据源的端点：显式抛错点名，不发请求 ==========
-
-    it('listContextMessages_throws_without_request', 0, async () => {
-      let threw = false;
-      try {
-        await api.listContextMessages('s1');
-      } catch (e) {
-        threw = true;
-      }
-      expect(threw).assertTrue();
-      expect(backend.requests.length).assertEqual(0);
-    });
-
-    it('listComputerTasks_throws_without_request', 0, async () => {
-      let threw = false;
-      try {
-        await api.listComputerTasks('agent-1');
-      } catch (e) {
-        threw = true;
-      }
-      expect(threw).assertTrue();
-      expect(backend.requests.length).assertEqual(0);
-    });
-
-    it('createComputerTask_throws_without_request', 0, async () => {
-      let threw = false;
-      try {
-        await api.createComputerTask({ agentId: 'agent-1', action: 'click' });
-      } catch (e) {
-        threw = true;
-      }
-      expect(threw).assertTrue();
-      expect(backend.requests.length).assertEqual(0);
-    });
-
-    it('listTrajectory_throws_without_request', 0, async () => {
-      let threw = false;
-      try {
-        await api.listTrajectory('agent-1');
-      } catch (e) {
-        threw = true;
-      }
-      expect(threw).assertTrue();
-      expect(backend.requests.length).assertEqual(0);
     });
 
     // ========== Sleep：状态/设置/唤醒 ==========

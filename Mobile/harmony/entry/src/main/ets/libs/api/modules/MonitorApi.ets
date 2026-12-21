@@ -19,8 +19,8 @@
  *   notifications.py @ /v1/notifications：GET ""（data={items,total}）、POST /{id}/read、
  *     POST /mark-all-read、DELETE /{id}、GET /unread-count
  * 文件域由 CapabilityApi 单源承载（H-15 合并），本模块不再重复封装 /v1/files。
- * 后端无 /monitor/metrics、/monitor/logs/{id} 等：对应方法一律 throw 点名
- * （页面 catch 透出原因），不发往不存在的路由。
+ * 能力边界（H-19）：后端无 /monitor/metrics、/logs/{id}、/stats/{key}、
+ *   /monitor/neurons/{id} 等端点——本模块不再保留占位抛错方法。
  */
 
 import { HttpClient } from '../HttpClient';
@@ -31,10 +31,8 @@ import {
   PageResult,
   PageParams,
   Stat,
-  MonitorMetric,
   LogEntry,
   LogLevel,
-  Neuron,
 } from '../../types';
 
 /** 系统状态（monitor.get_system_status） */
@@ -98,7 +96,7 @@ export interface NeuronStatsDto {
   dependency_types: number;
 }
 
-/** 清理日志 body（before 为可选截止时间点；后端无此端点，仅存类型） */
+/** 清理日志 body（before 为可选截止时间点；后端不支持按时间截断） */
 interface ClearLogsBody {
   before?: string;
 }
@@ -198,16 +196,6 @@ export class MonitorApi {
     return { code: res.code, message: res.message, data: result } as ApiResponse<PageResult<LogEntry>>;
   }
 
-  /** @deprecated 后端无 GET /v1/logs/{id}（日志只有列表与搜索面） */
-  async getLog(id: string): Promise<ApiResponse<LogEntry>> {
-    throw new Error('后端无此端点：GET /v1/logs/{id}（日志面只有 GET /v1/logs 列表与 POST /v1/logs/search）');
-  }
-
-  /** @deprecated 后端无 DELETE /v1/logs/{id}（清空是整批 DELETE /v1/logs） */
-  async removeLog(id: string): Promise<ApiResponse<Object>> {
-    throw new Error('后端无此端点：DELETE /v1/logs/{id}（清空日志走 clearLogs → DELETE /v1/logs）');
-  }
-
   /** 清空日志（P1-35 接线：DELETE /v1/logs 整批清空；后端不支持按时间点 before 截断） */
   async clearLogs(before?: string): Promise<ApiResponse<Object>> {
     return this.client.delete<Object>('/logs');
@@ -253,21 +241,6 @@ export class MonitorApi {
     return { code: 0, message: res.message, data: stats } as ApiResponse<Stat[]>;
   }
 
-  /** @deprecated 后端无 GET /v1/stats/{key}（统计只有 /v1/stats 整表与 /v1/stats/system 等子面） */
-  async getStat(key: string): Promise<ApiResponse<Stat>> {
-    throw new Error('后端无此端点：GET /v1/stats/{key}（统计面为 GET /v1/stats 整表）');
-  }
-
-  /** @deprecated 后端无时序指标端点（资源类真值走 GET /v1/monitor/resources） */
-  async listMetrics(name?: string, params?: PageParams): Promise<ApiResponse<PageResult<MonitorMetric>>> {
-    throw new Error('后端无此端点：GET /v1/monitor/metrics（资源真值走 GET /v1/monitor/resources）');
-  }
-
-  /** @deprecated 后端无时序指标写入端点 */
-  async pushMetric(data: Partial<MonitorMetric>): Promise<ApiResponse<MonitorMetric>> {
-    throw new Error('后端无此端点：POST /v1/monitor/metrics');
-  }
-
   // ========== NotificationItem（通知，真实端点）==========
 
   /** 列出通知（后端信封 data={items,total}，这里拆包回数组） */
@@ -299,11 +272,6 @@ export class MonitorApi {
   /** 删除单条通知 */
   async removeNotification(id: string): Promise<ApiResponse<Object>> {
     return this.client.delete<Object>(`/notifications/${id}`);
-  }
-
-  /** @deprecated 后端无 GET /notifications/{id} */
-  async getNotification(id: string): Promise<ApiResponse<NotificationItem>> {
-    throw new Error('后端无此端点：GET /v1/notifications/{id}（列表即全量）');
   }
 
   // ========== NEURON 实体（真实端点；neuron 自述前缀挂 /api/neuron，无 /v1——P1-30）==========
@@ -356,18 +324,4 @@ export class MonitorApi {
     return asEnvelope<Object>(res, ['success', 'status', 'components']) as ApiResponse<Object>;
   }
 
-  /** @deprecated 后端无 GET /monitor/neurons/{id}（实体详情只有列表面） */
-  async getNeuron(id: string): Promise<ApiResponse<Neuron>> {
-    throw new Error('后端无此端点：GET /v1/monitor/neurons/{id}（NEURON 实际为 /v1/neuron/entities 列表）');
-  }
-
-  /** @deprecated 后端无 PUT /monitor/neurons/{id} */
-  async updateNeuron(id: string, data: Partial<Neuron>): Promise<ApiResponse<Neuron>> {
-    throw new Error('后端无此端点：PUT /v1/monitor/neurons/{id}');
-  }
-
-  /** @deprecated 后端无 POST /monitor/neurons/{id}/fire（NEURON 实际提供 cascade/would-affect 等推理端点） */
-  async fireNeuron(id: string): Promise<ApiResponse<Neuron>> {
-    throw new Error('后端无此端点：POST /v1/monitor/neurons/{id}/fire');
-  }
 }

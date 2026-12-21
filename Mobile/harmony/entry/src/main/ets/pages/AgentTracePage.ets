@@ -1,7 +1,7 @@
 /**
  * AgentTracePage - 追踪条目页
  *
- * 职责：展示 Trace 追踪日志列表，按 level 和 source（event 字段）筛选，支持删除
+ * 职责：展示 Trace 追踪日志列表，按 level 和 source（event 字段）筛选（只读）
  * 设计：
  *   - AgentTraceViewHelper（导出）：纯视图模型，封装 level 颜色映射、level 图标映射、
  *     level 中文标签、payload 格式化、duration 格式化、timestamp 格式化；
@@ -10,14 +10,14 @@
  *     + [level 筛选 Tab（全部/debug/info/warn/error）]
  *     + [source 筛选 Tab（全部 + 动态从已加载列表的 distinct event 生成）]
  *     + [加载态/空态/列表]；列表项 GlassCard 含 level 徽章、event、timestamp、
- *     durationMs、payload 摘要、操作（删除）；
- *     删除走 AlertDialog 二次确认；
+ *     durationMs、payload 摘要；
+ *   - 能力边界（H-19）：后端 /v1/trace 无 DELETE 端点，列表不提供删除入口；
  *   - 颜色统一走 StyleManager，路由走 Router，API 走 ApiFacade.runtime，
  *     状态走 AgentsStore（currentAgentId 过滤），日志走 Logger，提示走 MessageManager。
  *
  * 依赖：
- *   - ../components/glass：TopNavMenu、GlassCard、GlassButton、GlassPanel
- *   - ../libs/api/ApiFacade：统一 API 门面（runtime.listTraces/getTrace/removeTrace）
+ *   - ../components/glass：TopNavMenu、GlassCard、GlassPanel
+ *   - ../libs/api/ApiFacade：统一 API 门面（runtime.listTraces/getTrace）
  *   - ../libs/state/stores/AgentsStore：Agent 状态（currentAgentId 过滤）
  *   - ../routing/Router：统一路由跳转
  *   - ../libs/style/StyleManager：统一样式 token
@@ -29,14 +29,13 @@
  *   由 Router.push 跳转进入；
  *   aboutToAppear 调用 api.runtime.listTraces 加载列表；
  *   level 筛选 Tab 切换 → 本地 filterByLevel 过滤；
- *   source 筛选 Tab 切换 → 本地 filterBySource 过滤（源 = event 字段值）；
- *   删除 → AlertDialog 二次确认 → api.runtime.removeTrace → 刷新列表
+ *   source 筛选 Tab 切换 → 本地 filterBySource 过滤（源 = event 字段值）
  *
  * TDD：AgentTraceViewHelper 各方法按红绿灯垂直切片逐步实现，
  *      详见 AgentTracePage.test.ets
  */
 
-import { TopNavMenu, GlassCard, GlassButton, GlassPanel } from '../components/glass';
+import { TopNavMenu, GlassCard, GlassPanel } from '../components/glass';
 import { ApiFacade } from '../libs/api/ApiFacade';
 import { AgentsStore } from '../libs/state/stores/AgentsStore';
 import { Router } from '../routing/Router';
@@ -268,46 +267,6 @@ export struct AgentTracePage {
     return list;
   }
 
-  /**
-   * 删除前二次确认（AlertDialog）
-   */
-  private confirmDelete(trace: TraceEntry): void {
-    AlertDialog.show({
-      title: '确认删除',
-      message: `确定要删除追踪条目"${trace.event}"吗？此操作不可撤销。`,
-      autoCancel: true,
-      alignment: DialogAlignment.Center,
-      primaryButton: {
-        value: '取消',
-        action: () => {}
-      },
-      secondaryButton: {
-        value: '删除',
-        fontColor: this.sm.getColor('error'),
-        action: () => { this.deleteTrace(trace.id); }
-      }
-    });
-  }
-
-  /**
-   * 执行删除
-   * 流程：调用 api.runtime.removeTrace → 成功后重新加载列表
-   */
-  private async deleteTrace(traceId: string): Promise<void> {
-    try {
-      const res = await this.api.runtime.removeTrace(traceId);
-      if (res.code === 0) {
-        this.msg.success('删除成功');
-        this.loadTraces();
-      } else {
-        this.msg.error(res.message || '删除失败');
-      }
-    } catch (e) {
-      this.logger.error(TAG, '删除追踪条目失败', e as Error);
-      this.msg.error((e as Error).message || '删除失败');
-    }
-  }
-
   build() {
     Stack({ alignContent: Alignment.Center }) {
       Column() {
@@ -427,7 +386,7 @@ export struct AgentTracePage {
   // 追踪条目卡片构建器
   // ===========================================================================
 
-  /** 单条追踪条目卡片：level 徽章 + event + timestamp + duration + payload 摘要 + 删除 */
+  /** 单条追踪条目卡片：level 徽章 + event + timestamp + duration + payload 摘要 */
   @Builder
   buildTraceCard(trace: TraceEntry) {
     Column() {
@@ -458,14 +417,6 @@ export struct AgentTracePage {
             .layoutWeight(1)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-
-          // 删除按钮（卡片内直接操作）
-          GlassButton({
-            text: '删除',
-            type: 'danger',
-            btnSize: 'small',
-            onTap: () => { this.confirmDelete(trace); }
-          })
         }
         .width('100%')
         .alignItems(VerticalAlign.Center)

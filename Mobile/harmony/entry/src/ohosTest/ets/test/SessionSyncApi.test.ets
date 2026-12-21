@@ -1,6 +1,6 @@
 // SessionSyncApi 单元测试 - 真实契约版（M9.2 同步域迁移）
 // 后端事实源：session_sync.py @ /v1/sync（旧 /session-syncs 端点不存在，已退役）。
-// 无 PUT 更新、无手动 trigger 端点——对应方法必须 throw 点名且不发任何网络请求。
+// 无 PUT 更新、无手动 trigger 端点，占位方法已按 H-19 退役。
 import { describe, it, expect, beforeEach } from '@ohos/hypium';
 import { HttpClient, HttpBackend, HttpBackendResponse } from '../../../main/ets/libs/api/HttpClient';
 import { ApiResponse } from '../../../main/ets/libs/types';
@@ -99,12 +99,6 @@ export default function sessionSyncApiTest() {
       expect(backend.requests[0].url).assertEqual('https://api.example.com/sync/statistics');
       api.connections();
       expect(backend.requests[1].url).assertEqual('https://api.example.com/sync/connections');
-    });
-
-    it('retiredUpdateTrigger_fire_no_request', 0, () => {
-      api.update('s1', new Object());
-      api.trigger('s1');
-      expect(backend.requests.length).assertEqual(0);
     });
   });
 }

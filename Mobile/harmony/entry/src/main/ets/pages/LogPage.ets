@@ -18,7 +18,7 @@
  *
  * 依赖：
  *   - ../components/glass：TopNavMenu、GlassCard、GlassButton、GlassInput、GlassPanel
- *   - ../libs/api/ApiFacade：统一 API 门面（monitor.listLogs/getLog/clearLogs）
+ *   - ../libs/api/ApiFacade：统一 API 门面（monitor.listLogs/clearLogs）
  *   - ../routing/Router：统一路由跳转
  *   - ../libs/style/StyleManager：统一样式 token
  *   - ../libs/logger/Logger：统一日志

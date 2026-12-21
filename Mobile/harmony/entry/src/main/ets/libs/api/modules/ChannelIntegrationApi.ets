@@ -156,28 +156,4 @@ export class ChannelIntegrationApi {
     return this.client.get<Object>('/channel-sharing/available-channels');
   }
 
-  /** @deprecated 后端无 GET /channel-integrations/{id}（渠道面实际为 /channel-configs 与 /channel-adapters） */
-  async get(integrationId: string): Promise<ApiResponse<Object>> {
-    throw new Error('后端无此端点：GET /v1/channel-integrations/{id}（渠道域实际为 /v1/channel-configs）');
-  }
-
-  /** @deprecated 后端无 POST /channel-integrations */
-  async create(data: Object): Promise<ApiResponse<Object>> {
-    throw new Error('后端无此端点：POST /v1/channel-integrations（保存渠道配置走 saveConfig → POST /v1/channel-configs）');
-  }
-
-  /** @deprecated 后端无 PUT /channel-integrations/{id} */
-  async update(integrationId: string, data: Object): Promise<ApiResponse<Object>> {
-    throw new Error('后端无此端点：PUT /v1/channel-integrations/{id}（更新渠道配置走 saveConfig → POST /v1/channel-configs）');
-  }
-
-  /** @deprecated 后端无 DELETE /channel-integrations/{id} */
-  async remove(integrationId: string): Promise<ApiResponse<Object>> {
-    throw new Error('后端无此端点：DELETE /v1/channel-integrations/{id}（删除渠道配置走 removeConfig → DELETE /v1/channel-configs/{type}）');
-  }
-
-  /** @deprecated 后端无 POST /channel-integrations/{id}/test */
-  async testConnection(integrationId: string): Promise<ApiResponse<Object>> {
-    throw new Error('后端无此端点：POST /v1/channel-integrations/{id}/test（测试走 testConfig → POST /v1/channel-configs/{type}/test）');
-  }
 }

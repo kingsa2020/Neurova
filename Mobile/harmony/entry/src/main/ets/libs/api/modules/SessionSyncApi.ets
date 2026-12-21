@@ -10,7 +10,7 @@
  *   POST   /sessions/{id}/messages {content,channel_type,metadata} → {success,event_id,sent_to_channels}
  *   GET    /statistics、GET /connections
  * 实时同步走 WS /sync/ws/{session_id}（本模块只封装 REST 面）；
- * 无 PUT 更新、无手动 trigger 端点——对应方法 throw 点名。
+ * 无 PUT 更新、无手动 trigger 端点——移动端不提供对应动作（H-19 能力边界）。
  */
 
 import { HttpClient } from '../HttpClient';
@@ -118,13 +118,4 @@ export class SessionSyncApi {
     return asEnvelope<Object>(res, ['total', 'connections']) as ApiResponse<Object>;
   }
 
-  /** @deprecated 后端无 PUT /sync/sessions/{id}（会话状态由服务端流转） */
-  async update(sessionId: string, data: Object): Promise<ApiResponse<Object>> {
-    throw new Error('后端无此端点：PUT /v1/sync/sessions/{id}（会话状态由服务端流转，无更新口）');
-  }
-
-  /** @deprecated 后端无手动触发同步端点（实时同步走 WS /v1/sync/ws/{session_id}） */
-  async trigger(sessionId: string): Promise<ApiResponse<Object>> {
-    throw new Error('后端无此端点：POST /v1/session-syncs/{id}/trigger（实时同步走 WS /v1/sync/ws/{session_id}）');
-  }
 }

@@ -1,7 +1,7 @@
 /**
  * TaskPage - 任务页
  *
- * 职责：展示任务列表，按 status 和 priority 双重筛选，支持新建/编辑/删除
+ * 职责：展示任务列表，按 status 和 priority 双重筛选，支持新建
  * 设计：
  *   - TaskViewHelper（导出）：纯视图模型，封装任务状态颜色/图标/标签映射、
  *     优先级颜色/图标/标签映射、标签格式化、日期格式化，无 UI 运行时依赖，可独立单元测试；
@@ -10,18 +10,18 @@
  *     + [priority 筛选 Tab（全部/low/medium/high/urgent）]
  *     + [加载态/空态/列表] + [新建弹窗]]；
  *     列表项 GlassCard 含 title、description 摘要、status 徽章、priority 徽章、
- *     assignee、dueDate、tags、操作按钮（编辑/删除）；
- *     删除走 AlertDialog 二次确认；新建走 CustomDialog
- *     （title 输入 + projectId 选择 + description 文本域 + priority 选择 +
- *     assignee 输入 + dueDate 日期 + tags 多行）；
+ *     assignee、dueDate、tags；
+ *     新建走 CustomDialog（title 输入 + projectId 选择 + description 文本域 +
+ *     priority 选择 + assignee 输入 + dueDate 日期 + tags 多行）；
  *     弹窗内嵌 Stack 条件渲染；
+ *   - 能力边界（H-19）：后端 tasks_api 无 DELETE 路由、编辑表单未实现，列表不提供
+ *     编辑/删除按钮；
  *   - 颜色统一走 StyleManager（返回 token 名），路由走 Router，
  *     API 走 ApiFacade.collaboration，消息走 MessageManager
  *
  * 依赖：
  *   - ../components/glass：TopNavMenu、GlassCard、GlassButton、GlassInput、GlassPanel
- *   - ../libs/api/ApiFacade：统一 API 门面（collaboration.listTasks/getTask/
- *     createTask/updateTask/removeTask）
+ *   - ../libs/api/ApiFacade：统一 API 门面（collaboration.listTasks/createTask）
  *   - ../routing/Router：统一路由跳转
  *   - ../libs/style/StyleManager：统一样式 token
  *   - ../libs/logger/Logger：统一日志
@@ -32,9 +32,7 @@
  *   由 Router.push 跳转进入；
  *   aboutToAppear 调用 api.collaboration.listTasks 加载列表；
  *   status/priority 双重筛选 Tab 切换 → 本地 filterTasks 过滤；
- *   新建按钮 → 打开 CustomDialog → 调用 api.collaboration.createTask → 刷新列表；
- *   编辑按钮 → 提示"功能开发中"（占位）；
- *   删除按钮 → AlertDialog 二次确认 → 调用 api.collaboration.removeTask → 刷新列表
+ *   新建按钮 → 打开 CustomDialog → 调用 api.collaboration.createTask → 刷新列表
  *
  * TDD：TaskViewHelper 各方法按红绿灯垂直切片逐步实现，详见 TaskPage.test.ets
  */
@@ -380,52 +378,6 @@ export struct TaskPage {
     }
   }
 
-  /** 编辑任务（占位，提示开发中） */
-  private handleEdit(task: Task): void {
-    this.msg.info('功能开发中');
-  }
-
-  /**
-   * 删除前二次确认（AlertDialog）
-   */
-  private confirmDelete(task: Task): void {
-    AlertDialog.show({
-      title: '确认删除',
-      message: `确定要删除任务"${task.title}"吗？此操作不可撤销。`,
-      autoCancel: true,
-      alignment: DialogAlignment.Center,
-      primaryButton: {
-        value: '取消',
-        action: () => {}
-      },
-      secondaryButton: {
-        value: '删除',
-        fontColor: this.sm.getColor('error'),
-        action: () => { this.deleteTask(task.id); }
-      }
-    });
-  }
-
-  /**
-   * 执行删除
-   * 流程：调用 api.collaboration.removeTask → 成功后刷新列表
-   * 异常：记录日志并提示用户
-   */
-  private async deleteTask(taskId: string): Promise<void> {
-    try {
-      const res = await this.api.collaboration.removeTask(taskId);
-      if (res.code === 0) {
-        this.msg.success('删除成功');
-        this.loadTasks();
-      } else {
-        this.msg.error(res.message || '删除失败');
-      }
-    } catch (e) {
-      this.logger.error(TAG, '删除任务失败', e as Error);
-      this.msg.error('删除任务失败');
-    }
-  }
-
   build() {
     Stack({ alignContent: Alignment.Center }) {
       Column() {
@@ -633,26 +585,6 @@ export struct TaskPage {
         .width('100%')
         .margin({ top: 8 })
         .alignItems(VerticalAlign.Center)
-
-        // 操作按钮：编辑/删除（右对齐）
-        Row() {
-          GlassButton({
-            text: '编辑',
-            type: 'default',
-            btnSize: 'small',
-            onTap: () => { this.handleEdit(task); }
-          })
-          GlassButton({
-            text: '删除',
-            type: 'danger',
-            btnSize: 'small',
-            onTap: () => { this.confirmDelete(task); }
-          })
-            .margin({ left: this.sm.getSpacing('sm') })
-        }
-        .width('100%')
-        .justifyContent(FlexAlign.End)
-        .margin({ top: this.sm.getSpacing('md') })
       }
       .width('100%')
       .alignItems(HorizontalAlign.Start)

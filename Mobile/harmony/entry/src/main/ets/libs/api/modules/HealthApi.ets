@@ -7,7 +7,7 @@
  *   GET /health/checks/{name} → CheckResultResponse
  *   GET /health/report   → HealthReportResponse{status,checks,total_checks,...}
  * 旧 /health/services/*、/health/metrics 后端不存在：getService 改指 /health/checks/{name}，
- * getMetrics 诚实 throw 点名真实面。
+ * /health/metrics 占位方法已按 H-19 退役。
  */
 import { HttpClient } from '../HttpClient';
 import { asEnvelope, asEnvelopeList } from '../envelope';
@@ -103,8 +103,4 @@ export class HealthApi {
     return { code: ok.code, message: ok.message, data: toServiceHealth(ok.data as Object as CheckResultDto) } as ApiResponse<ServiceHealth>;
   }
 
-  /** @deprecated 后端无 /health/metrics（系统资源真值走 GET /v1/stats/system 与 /v1/monitor/resources） */
-  async getMetrics(): Promise<ApiResponse<Record<string, number>>> {
-    throw new Error('后端无此端点：GET /v1/health/metrics（资源指标走 GET /v1/stats/system 或 /v1/monitor/resources）');
-  }
 }

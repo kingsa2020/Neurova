@@ -1,15 +1,16 @@
 /**
  * AgentFilePage - 智能体文件管理页
  *
- * 职责：展示当前 Agent 的文件列表，支持按 mimeType 筛选、上传、下载、删除
+ * 职责：展示当前 Agent 的文件列表，支持按 mimeType 筛选、删除
  * 设计：
  *   - AgentFileViewHelper（导出）：纯视图模型，封装 mimeType 图标映射、mimeType 标签映射、
  *     文件大小格式化、时间格式化；无 UI 运行时依赖，可独立单元测试；
- *   - AgentFilePage（@Component）：Column [TopNavMenu(标题"文件管理"+返回+上传)]
+ *   - AgentFilePage（@Component）：Column [TopNavMenu(标题"文件管理"+返回)]
  *     + [mimeType 筛选 Tab（全部/图片/视频/音频/文档/其他）]
  *     + [加载态/空态/列表]；列表项 GlassCard 含文件名、mimeType 图标、大小（格式化）、
- *     上传时间、上传人、操作（下载/删除）；
- *     删除走 AlertDialog 二次确认；上传走内嵌 Stack 条件渲染的弹窗；
+ *     上传时间、上传人、操作（删除）；
+ *     删除走 AlertDialog 二次确认；
+ *   - 能力边界（H-19）：移动端无 multipart 上传通道、无下载链接 API，上传/下载入口已隐藏；
  *   - 颜色统一走 StyleManager，路由走 Router，API 走 ApiFacade.capability，
  *     状态走 AgentsStore，消息走 MessageManager。
  *
@@ -21,8 +22,8 @@
  *   - formatTime 格式化为 YYYY-MM-DD HH:mm，无值回退 "未知"。
  *
  * 依赖：
- *   - ../components/glass：TopNavMenu、GlassCard、GlassButton、GlassInput、GlassPanel
- *   - ../libs/api/ApiFacade：统一 API 门面（capability 模块：listFiles/getFile/createFile/updateFile/removeFile）
+ *   - ../components/glass：TopNavMenu、GlassCard、GlassButton
+ *   - ../libs/api/ApiFacade：统一 API 门面（capability 模块：listFiles/getFile/updateFile/removeFile）
  *   - ../libs/state/stores/AgentsStore：Agent 状态（currentAgentId 过滤）
  *   - ../routing/Router：统一路由跳转
  *   - ../libs/style/StyleManager：统一样式 token
@@ -34,14 +35,12 @@
  *   由 Router.push 跳转进入；
  *   aboutToAppear 调用 api.capability.listFiles(agentId) 加载列表；
  *   mimeType 筛选 Tab 切换 → 本地过滤；
- *   上传按钮 → 打开弹窗 → 填写 name/path/mimeType → api.capability.createFile → 刷新列表；
- *   下载按钮 → 提示"功能开发中"（M4 接入实际下载流）；
  *   删除按钮 → AlertDialog 二次确认 → api.capability.removeFile → 刷新列表。
  *
  * TDD：AgentFileViewHelper 各方法按红绿灯垂直切片逐步实现，详见 AgentFilePage.test.ets
  */
 
-import { TopNavMenu, GlassCard, GlassButton, GlassInput, GlassPanel } from '../components/glass';
+import { TopNavMenu, GlassCard, GlassButton } from '../components/glass';
 import { ApiFacade } from '../libs/api/ApiFacade';
 import { AgentsStore } from '../libs/state/stores/AgentsStore';
 import { Router } from '../routing/Router';
@@ -188,34 +187,6 @@ function matchMimeTypeCategory(file: AgentFile, category: string): boolean {
   }
 }
 
-// ===========================================================================
-// 表单数据
-// ===========================================================================
-
-/** 上传表单数据 */
-interface FileFormData {
-  name: string;
-  path: string;
-  mimeType: string;
-}
-
-/** 常用 mimeType 选项（用于表单选择） */
-const MIME_TYPE_OPTIONS: string[] = [
-  'image/png',
-  'image/jpeg',
-  'video/mp4',
-  'audio/mpeg',
-  'application/pdf',
-  'text/plain',
-  'application/zip',
-  'application/octet-stream',
-];
-
-/** 表单默认值 */
-function createEmptyForm(): FileFormData {
-  return { name: '', path: '', mimeType: 'application/octet-stream' };
-}
-
 @Component
 export struct AgentFilePage {
   // 文件列表（由 API 加载，驱动列表渲染）
@@ -224,11 +195,6 @@ export struct AgentFilePage {
   @State loading: boolean = true;
   // 当前激活的 mimeType 筛选值
   @State activeMimeCategory: string = 'all';
-
-  // 弹窗显示状态
-  @State showDialog: boolean = false;
-  // 上传表单数据（嵌套对象，变更必须整体重新赋值）
-  @State formData: FileFormData = createEmptyForm();
 
   // 统一库单例
   private api = ApiFacade.getInstance();
@@ -286,68 +252,6 @@ export struct AgentFilePage {
   }
 
   /**
-   * 打开上传弹窗
-   * 重置表单为默认值
-   */
-  private openUploadDialog(): void {
-    this.formData = createEmptyForm();
-    this.showDialog = true;
-  }
-
-  /** 关闭弹窗 */
-  private closeDialog(): void {
-    this.showDialog = false;
-  }
-
-  /**
-   * 提交上传（创建文件记录）
-   * 流程：表单校验 → api.capability.createFile → 刷新列表
-   * 异常：记录日志并提示用户
-   */
-  private async submitUpload(): Promise<void> {
-    const agentId = this.agentsStore.currentAgentId;
-    if (!agentId) {
-      this.msg.warning('请先选择智能体');
-      return;
-    }
-    if (!this.formData.name) {
-      this.msg.warning('请填写文件名称');
-      return;
-    }
-    if (!this.formData.path) {
-      this.msg.warning('请填写文件路径');
-      return;
-    }
-    try {
-      const data: Partial<AgentFile> = {
-        agentId,
-        name: this.formData.name,
-        path: this.formData.path,
-        mimeType: this.formData.mimeType || 'application/octet-stream',
-        size: 0,
-      };
-      const res = await this.api.capability.createFile(data);
-      if (res.code === 0) {
-        this.msg.success('上传成功');
-        this.showDialog = false;
-        this.loadFiles();
-      } else {
-        this.msg.error(res.message || '上传失败');
-      }
-    } catch (e) {
-      this.logger.error(TAG, '上传文件失败', e as Error);
-      this.msg.error((e as Error).message || '上传文件失败');
-    }
-  }
-
-  /**
-   * 下载文件（M4 接入实际下载流，当前提示"功能开发中"）
-   */
-  private downloadFile(file: AgentFile): void {
-    this.msg.info(`下载 ${file.name}：功能开发中`);
-  }
-
-  /**
    * 删除前二次确认（AlertDialog）
    */
   private confirmDelete(file: AgentFile): void {
@@ -391,20 +295,13 @@ export struct AgentFilePage {
   build() {
     Stack({ alignContent: Alignment.Center }) {
       Column() {
-        // 顶部导航栏：标题"文件管理" + 返回 + 上传按钮
+        // 顶部导航栏：标题"文件管理" + 返回（H-19 上传通道未接入，隐藏上传入口）
         TopNavMenu({
           title: '文件管理',
           showBack: true,
           showMenu: false,
           onBack: () => { this.router.back(); }
-        }) {
-          GlassButton({
-            text: '上传',
-            type: 'primary',
-            btnSize: 'small',
-            onTap: () => { this.openUploadDialog(); }
-          })
-        }
+        })
 
         // mimeType 筛选 Tab：横向滚动胶囊
         Scroll() {
@@ -446,13 +343,6 @@ export struct AgentFilePage {
             Text('暂无文件')
               .fontSize(this.sm.getFontSize('subtitle'))
               .fontColor(this.sm.getColor('text_secondary'))
-              .margin({ bottom: this.sm.getSpacing('md') })
-            GlassButton({
-              text: '上传文件',
-              type: 'primary',
-              btnSize: 'medium',
-              onTap: () => { this.openUploadDialog(); }
-            })
           }
           .width('100%')
           .layoutWeight(1)
@@ -480,11 +370,6 @@ export struct AgentFilePage {
       .width('100%')
       .height('100%')
       .backgroundColor(this.sm.getColor('background'))
-
-      // 上传弹窗：内嵌 Stack 条件渲染
-      if (this.showDialog) {
-        this.buildUploadDialog()
-      }
     }
     .width('100%')
     .height('100%')
@@ -556,21 +441,14 @@ export struct AgentFilePage {
         .margin({ top: 4 })
         .alignItems(VerticalAlign.Center)
 
-        // 操作按钮：下载 / 删除（右对齐）
+        // 操作按钮：删除（右对齐；H-19 下载入口隐藏）
         Row() {
-          GlassButton({
-            text: '下载',
-            type: 'default',
-            btnSize: 'small',
-            onTap: () => { this.downloadFile(file); }
-          })
           GlassButton({
             text: '删除',
             type: 'danger',
             btnSize: 'small',
             onTap: () => { this.confirmDelete(file); }
           })
-            .margin({ left: this.sm.getSpacing('sm') })
         }
         .width('100%')
         .justifyContent(FlexAlign.End)
@@ -581,110 +459,5 @@ export struct AgentFilePage {
     }
     }
     .width('100%')
-  }
-
-  // ===========================================================================
-  // 上传弹窗构建器（内嵌 Stack 条件渲染）
-  // ===========================================================================
-
-  @Builder
-  buildUploadDialog() {
-    Stack({ alignContent: Alignment.Center }) {
-      // 背景遮罩层
-      Column()
-        .width('100%')
-        .height('100%')
-        .backgroundColor(this.sm.getColor('overlay_mask'))
-        .onClick(() => { this.closeDialog(); })
-
-      // 面板层
-      Column() {
-      GlassPanel({ variant: 'elevated', innerPadding: 20 }) {
-        Column() {
-          Text('上传文件')
-            .fontSize(this.sm.getFontSize('subtitle'))
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.sm.getColor('text_primary'))
-            .margin({ bottom: this.sm.getSpacing('md') })
-            .width('100%')
-
-          // 文件名称
-          Text('文件名称')
-            .fontSize(this.sm.getFontSize('caption'))
-            .fontColor(this.sm.getColor('text_secondary'))
-            .width('100%')
-          GlassInput({
-            placeholder: '请输入文件名称',
-            value: this.formData.name,
-            type: 'text',
-            onChange: (v: string) => { this.formData = { name: v, path: this.formData.path, mimeType: this.formData.mimeType }; }
-          })
-            .margin({ top: 4, bottom: this.sm.getSpacing('sm') })
-
-          // 文件路径
-          Text('文件路径')
-            .fontSize(this.sm.getFontSize('caption'))
-            .fontColor(this.sm.getColor('text_secondary'))
-            .width('100%')
-          GlassInput({
-            placeholder: '请输入文件路径（如 /data/file.png）',
-            value: this.formData.path,
-            type: 'text',
-            onChange: (v: string) => { this.formData = { name: this.formData.name, path: v, mimeType: this.formData.mimeType }; }
-          })
-            .margin({ top: 4, bottom: this.sm.getSpacing('sm') })
-
-          // mimeType 选择
-          Text('MIME 类型')
-            .fontSize(this.sm.getFontSize('caption'))
-            .fontColor(this.sm.getColor('text_secondary'))
-            .width('100%')
-          Scroll() {
-            Row({ space: 8 }) {
-              ForEach(MIME_TYPE_OPTIONS, (mt: string) => {
-                GlassButton({
-                  text: mt,
-                  type: this.formData.mimeType === mt ? 'primary' : 'default',
-                  btnSize: 'small',
-                  onTap: () => {
-                    this.formData = { name: this.formData.name, path: this.formData.path, mimeType: mt };
-                  }
-                })
-              }, (mt: string) => mt)
-            }
-            .padding({ top: 4, bottom: 4 })
-          }
-          .scrollable(ScrollDirection.Horizontal)
-          .scrollBar(BarState.Off)
-          .width('100%')
-          .margin({ top: 4, bottom: this.sm.getSpacing('md') })
-
-          // 操作按钮
-          Row() {
-            GlassButton({
-              text: '取消',
-              type: 'default',
-              btnSize: 'medium',
-              onTap: () => { this.closeDialog(); }
-            })
-            GlassButton({
-              text: '上传',
-              type: 'primary',
-              btnSize: 'medium',
-              onTap: () => { this.submitUpload(); }
-            })
-              .margin({ left: this.sm.getSpacing('sm') })
-          }
-          .width('100%')
-          .justifyContent(FlexAlign.End)
-        }
-        .width('100%')
-        .alignItems(HorizontalAlign.Start)
-      }
-      }
-      .width('90%')
-    }
-    .width('100%')
-    .height('100%')
   }
 }

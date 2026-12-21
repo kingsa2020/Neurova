@@ -7,7 +7,7 @@
  *   PUT /v1/settings/{key}  ← {value}（仅管理员；section 键拒收，走 PUT /v1/settings 整表）
  *   PUT /v1/settings        ← {settings: Dict}（整表，仅管理员）
  *   POST /v1/settings/clear-cache
- * 后端**无** /v1/settings/reset：reset 诚实 throw 点名。
+ * 后端**无** /v1/settings/reset：移动端不提供重置分组动作（H-19 能力边界）。
  * baseUrl 已含 /api/v1——路径一律不重复写 /v1（P1-30 模块守卫盯防）。
  */
 import { HttpClient } from '../HttpClient';
@@ -242,8 +242,4 @@ export class SettingsApi {
     return this.client.post<Object>('/settings/ssh-credentials/host-key/confirm', body);
   }
 
-  /** @deprecated 后端无 POST /v1/settings/reset（最近真面是 POST /v1/settings/clear-cache，语义不同不冒充） */
-  async reset(group?: string): Promise<ApiResponse<Object>> {
-    throw new Error('后端无此端点：POST /v1/settings/reset（后端仅提供 PUT /v1/settings 整表更新与 POST /v1/settings/clear-cache）');
-  }
 }

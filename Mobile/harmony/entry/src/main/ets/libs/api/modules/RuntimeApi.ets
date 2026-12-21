@@ -8,8 +8,8 @@
  *   sleep.py @ /v1/sleep：GET /{agent_id}/status、POST /{agent_id}/wake、
  *     PUT /{agent_id}/settings（SleepSettingsRequest.sleep_mode）
  *   firewall.py @ /v1/firewall：GET|POST /rules、PUT|DELETE /rules/{id}（裸数组）
- * 诚实边界：后端**无**上下文消息 CRUD、计算机任务登记、独立轨迹点、轨迹删除
- *   端点——对应方法直接抛错点名原因（不造假数据、不静默吞掉）。
+ * 能力边界（H-19）：后端**无**上下文消息 CRUD、计算机任务登记、独立轨迹点、
+ *   轨迹删除端点——移动端对应页面以能力边界说明呈现，本模块不再保留占位抛错方法。
  * 旧 /runtime/* 路径后端不存在，全部退役。
  */
 import { HttpClient } from '../HttpClient';
@@ -19,10 +19,7 @@ import {
   PageParams,
   PageResult,
   ScheduleTask,
-  ContextMessage,
-  ComputerTask,
   TraceEntry,
-  TrajectoryPoint,
   SleepStatus,
   FirewallRule,
 } from '../../types';
@@ -263,56 +260,6 @@ export class RuntimeApi {
     return this.client.delete<Object>(`/scheduler/tasks/${taskId}`);
   }
 
-  // ==================== ContextMessage 上下文消息（后端无 CRUD 端点） ====================
-  //
-  // 后端 /v1/context 只提供构建/统计/注入，无消息列表 CRUD。相关操作直接抛错点名。
-
-  /** 列出上下文消息（后端无对应端点，显式失败） */
-  async listContextMessages(
-    sessionId: string,
-    params?: PageParams,
-  ): Promise<ApiResponse<PageResult<ContextMessage>>> {
-    throw new Error('后端暂未提供上下文消息列表端点');
-  }
-
-  /** 获取单条上下文消息（后端无对应端点，显式失败） */
-  async getContextMessage(messageId: string): Promise<ApiResponse<ContextMessage>> {
-    throw new Error('后端暂未提供上下文消息端点');
-  }
-
-  /** 删除上下文消息（后端无对应端点，显式失败） */
-  async removeContextMessage(messageId: string): Promise<ApiResponse<Object>> {
-    throw new Error('后端暂未提供上下文消息删除端点');
-  }
-
-  // ==================== ComputerTask 计算机任务（后端无登记端点） ====================
-  //
-  // 后端 /v1/computer 只提供即时操作（screenshot/click/type/shell 等）与 /status、/doctor，
-  // 无任务列表 CRUD。相关操作直接抛错点名。
-
-  /** 列出计算机任务（后端无对应端点，显式失败） */
-  async listComputerTasks(
-    agentId: string,
-    params?: PageParams,
-  ): Promise<ApiResponse<PageResult<ComputerTask>>> {
-    throw new Error('后端暂未提供计算机任务列表端点');
-  }
-
-  /** 获取单条计算机任务（后端无对应端点，显式失败） */
-  async getComputerTask(taskId: string): Promise<ApiResponse<ComputerTask>> {
-    throw new Error('后端暂未提供计算机任务端点');
-  }
-
-  /** 创建计算机任务（后端无对应端点，显式失败） */
-  async createComputerTask(data: Partial<ComputerTask>): Promise<ApiResponse<ComputerTask>> {
-    throw new Error('后端暂未提供计算机任务登记端点');
-  }
-
-  /** 删除计算机任务（后端无对应端点，显式失败） */
-  async removeComputerTask(taskId: string): Promise<ApiResponse<Object>> {
-    throw new Error('后端暂未提供计算机任务删除端点');
-  }
-
   // ==================== TraceEntry 追踪（/v1/trace） ====================
 
   /** TraceListItem → TraceEntry（单源映射；level 后端无词汇，统一 info） */
@@ -378,28 +325,6 @@ export class RuntimeApi {
       data: RuntimeApi.toTraceEntry(item, ''),
     };
     return mapped;
-  }
-
-  /** 删除追踪条目（后端无 DELETE 端点，显式失败） */
-  async removeTrace(traceId: string): Promise<ApiResponse<Object>> {
-    throw new Error('后端暂未提供轨迹删除端点');
-  }
-
-  // ==================== TrajectoryPoint 轨迹点（后端无独立端点） ====================
-  //
-  // 后端轨迹数据在 /v1/trace/{id}/events 内，无独立轨迹点列表。直接抛错点名。
-
-  /** 列出轨迹点（后端无对应端点，显式失败） */
-  async listTrajectory(
-    agentId: string,
-    params?: PageParams,
-  ): Promise<ApiResponse<PageResult<TrajectoryPoint>>> {
-    throw new Error('后端暂未提供轨迹点列表端点');
-  }
-
-  /** 获取单条轨迹点（后端无对应端点，显式失败） */
-  async getTrajectoryPoint(pointId: string): Promise<ApiResponse<TrajectoryPoint>> {
-    throw new Error('后端暂未提供轨迹点端点');
   }
 
   // ==================== SleepStatus 休眠（/v1/sleep） ====================

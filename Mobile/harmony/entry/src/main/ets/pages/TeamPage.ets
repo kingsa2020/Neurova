@@ -30,7 +30,7 @@
  *   aboutToAppear 调用 api.collaboration.listTeams 加载列表；
  *   查看成员按钮 → 弹出详情 CustomDialog 展示成员列表；
  *   新建按钮 → 打开 CustomDialog → 调用 api.collaboration.createTeam → 刷新列表；
- *   编辑按钮 → 提示"功能开发中"（占位）；
+ *   编辑按钮 → 打开编辑弹窗 → 调用 api.collaboration.updateTeam → 刷新列表；
  *   删除按钮 → AlertDialog 二次确认 → 调用 api.collaboration.removeTeam → 刷新列表
  *
  * TDD：TeamViewHelper 各方法按红绿灯垂直切片逐步实现，详见 TeamPage.test.ets

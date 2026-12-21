@@ -1,8 +1,7 @@
 // MonitorApi 单元测试 - 真实契约版（M9.2 监控域迁移）
 // 后端事实源：/v1/monitor（status/resources/connections/alerts，admin 门控）、
 // /v1/neuron、/v1/notifications；文件域已合并到 CapabilityApi（H-15）。
-// 旧 /monitor/stats|metrics|logs|neurons 与 fire 端点后端不存在：
-// 对应方法必须 throw 点名，且**不发任何网络请求**（本文件钉住这一行为）。
+// 旧 /monitor/stats|metrics|logs|neurons 与 fire 端点的占位方法已按 H-19 退役。
 import { describe, it, expect, beforeEach } from '@ohos/hypium';
 import { HttpClient, HttpBackend, HttpBackendResponse } from '../../../main/ets/libs/api/HttpClient';
 import { ApiResponse } from '../../../main/ets/libs/types';
@@ -150,22 +149,6 @@ export default function monitorApiTest() {
       expect(backend.requests[0].url).assertEqual('https://api.example.com/stats');
       expect(backend.requests[1].url).assertEqual('https://api.example.com/logs');
       expect(backend.requests[2].method).assertEqual('DELETE');
-    });
-
-    it('retired_endpoints_throw_without_request', 0, async () => {
-      const before: number = backend.requests.length;
-      let threw = 0;
-      try { await api.getStat('k'); } catch (e) { threw += 1; }
-      try { await api.listMetrics(undefined, undefined); } catch (e) { threw += 1; }
-      try { await api.pushMetric({ name: 'x', value: 1, unit: '', timestamp: '' }); } catch (e) { threw += 1; }
-      try { await api.getLog('l1'); } catch (e) { threw += 1; }
-      try { await api.removeLog('l1'); } catch (e) { threw += 1; }
-      try { await api.getNeuron('n1'); } catch (e) { threw += 1; }
-      try { await api.updateNeuron('n1', {}); } catch (e) { threw += 1; }
-      try { await api.fireNeuron('n1'); } catch (e) { threw += 1; }
-      try { await api.getNotification('n1'); } catch (e) { threw += 1; }
-      expect(threw).assertEqual(9);
-      expect(backend.requests.length).assertEqual(before);
     });
   });
 }

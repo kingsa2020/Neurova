@@ -5,12 +5,13 @@
  * 设计：
  *   - AgentMediaViewHelper（导出）：纯视图模型，封装类型颜色映射、类型图标映射、类型标签映射、
  *     文件大小格式化、时长格式化；无 UI 运行时依赖，可独立单元测试；
- *   - AgentMediaPage（@Component）：Column [TopNavMenu(标题"媒体资产"+返回+上传)]
+ *   - AgentMediaPage（@Component）：Column [TopNavMenu(标题"媒体资产"+返回)]
  *     + [type 筛选 Tab（全部/图片/音频/视频/文档）]
  *     + [加载态/空态/网格列表]；列表采用 Grid 布局（每行 2 项），
  *     每项含缩略图（图片显示 thumbnailUrl，其他显示 type 图标）、名称、type 徽章、大小、
  *     时长（音视频适用）、操作（预览/删除）；
  *     删除走 AlertDialog 二次确认；预览走内嵌 Stack 条件渲染弹窗（图片显示大图，其他显示信息）；
+ *   - 能力边界（H-19）：移动端无 multipart 上传/更新通道，上传入口已隐藏；
  *   - 颜色统一走 StyleManager，路由走 Router，API 走 ApiFacade.capability，
  *     状态走 AgentsStore，消息走 MessageManager。
  *
@@ -22,7 +23,7 @@
  *
  * 依赖：
  *   - ../components/glass：TopNavMenu、GlassCard、GlassButton、GlassPanel
- *   - ../libs/api/ApiFacade：统一 API 门面（capability 模块：listMedia/getMedia/createMedia/updateMedia/removeMedia）
+ *   - ../libs/api/ApiFacade：统一 API 门面（capability 模块：listMedia/getMedia/removeMedia）
  *   - ../libs/state/stores/AgentsStore：Agent 状态（currentAgentId 过滤）
  *   - ../routing/Router：统一路由跳转
  *   - ../libs/style/StyleManager：统一样式 token
@@ -300,20 +301,13 @@ export struct AgentMediaPage {
   build() {
     Stack({ alignContent: Alignment.Center }) {
       Column() {
-        // 顶部导航栏：标题"媒体资产" + 返回 + 上传按钮
+        // 顶部导航栏：标题"媒体资产" + 返回（H-19 上传通道未接入，隐藏上传入口）
         TopNavMenu({
           title: '媒体资产',
           showBack: true,
           showMenu: false,
           onBack: () => { this.router.back(); }
-        }) {
-          GlassButton({
-            text: '上传',
-            type: 'primary',
-            btnSize: 'small',
-            onTap: () => { this.msg.info('上传功能开发中'); }
-          })
-        }
+        })
 
         // type 筛选 Tab：横向滚动胶囊
         Scroll() {

@@ -2,7 +2,7 @@
 // 后端事实源：health.py @ /v1/health，全部裸形状，模块边界归一：
 //   check() = GET /health（总览）+ GET /health/checks（各项）→ 映射为 FE SystemHealth；
 //   getService(name) = GET /health/checks/{name} → 映射为 ServiceHealth（duration→latency）；
-//   旧 /health/services/*、/health/metrics 后端不存在：getMetrics 诚实 throw 且不发任何请求。
+//   旧 /health/services/*、/health/metrics 后端不存在，占位方法已按 H-19 退役。
 import { describe, it, expect, beforeEach } from '@ohos/hypium';
 import { HttpClient, HttpBackend, HttpBackendResponse } from '../../../main/ets/libs/api/HttpClient';
 import { ApiResponse } from '../../../main/ets/libs/types';
@@ -127,29 +127,6 @@ export default function healthApiTest() {
       expect(res.data.name).assertEqual('redis');
       expect(res.data.status).assertEqual('healthy');
       expect(res.data.latency).assertEqual(2);
-    });
-
-    // ========== getMetrics（后端无 /health/metrics：诚实 throw，不发任何请求）==========
-    it('getMetrics_throws_and_fires_no_request', 0, async () => {
-      let thrown = '';
-      try {
-        await api.getMetrics();
-      } catch (e) {
-        thrown = (e as Error).message;
-      }
-      expect(thrown.length > 0).assertTrue();
-      expect(backend.requests.length).assertEqual(0);
-    });
-
-    it('getMetrics_error_names_real_resource_surface', 0, async () => {
-      let thrown = '';
-      try {
-        await api.getMetrics();
-      } catch (e) {
-        thrown = (e as Error).message;
-      }
-      expect(thrown.includes('/v1/health/metrics')).assertTrue();
-      expect(thrown.includes('stats/system')).assertTrue();
     });
   });
 }

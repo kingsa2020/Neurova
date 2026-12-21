@@ -489,11 +489,6 @@ export class CollaborationApi {
     return asEnvelope<Object>(res, ['board_id', 'total_tasks']) as ApiResponse<Object>;
   }
 
-  /** 删除任务：后端 /v1/tasks 无 DELETE 路由（tasks_api.py 仅 boards/tasks 的增查改）——诚实失败点名 */
-  async removeTask(id: string): Promise<ApiResponse<Object>> {
-    throw new Error('后端无此端点：DELETE /v1/tasks/...（tasks_api 未提供任务删除路由，任务只能改状态不能删）');
-  }
-
   // ========== Project / Team / Workflow（P1-35 接线：projects→/v1/projects、
   // teams→/v1/teams、workflows→/v1/neurflow/workflows，均后端真实存在）==========
 

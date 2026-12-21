@@ -1,14 +1,15 @@
 /**
  * SessionSyncPage - 会话同步页
  *
- * 职责：展示会话同步记录列表，按 sessionId 或 agentId 筛选，支持立即同步、新建
+ * 职责：展示会话同步记录列表，按 sessionId 或 agentId 筛选，支持新建/删除
  * 设计：
  *   - SessionSyncViewHelper（导出）：纯视图模型，封装状态颜色映射、状态图标映射、
  *     状态标签映射、消息数格式化、相对时间格式化，无 UI 运行时依赖，可独立单元测试；
  *   - SessionSyncPage（@Component）：Stack[Column[TopNavMenu(标题"会话同步"+返回+新建)]
  *     + [加载态/空态/列表] + [新建弹窗]]；
- *     列表项 GlassCard 含状态徽章、源/目标渠道、消息数、最后同步时间、操作按钮（立即同步/删除）；
+ *     列表项 GlassCard 含状态徽章、源/目标渠道、消息数、最后同步时间、操作按钮（删除）；
  *     新建弹窗内嵌 Stack 条件渲染；
+ *   - 能力边界（H-19）：后端无手动触发同步端点（实时同步走 WS），不提供立即同步按钮；
  *   - 颜色统一走 StyleManager（返回 token 名），路由走 Router，
  *     API 走 ApiFacade.sessionSync，消息走 MessageManager。
  *
@@ -25,7 +26,6 @@
  *   由 Router.push 跳转进入；
  *   aboutToAppear 调用 api.sessionSync.list 加载列表；
  *   新建按钮 → 打开弹窗 → 调用 api.sessionSync.create → 刷新列表；
- *   立即同步按钮 → 调用 api.sessionSync.trigger → 提示结果并刷新列表；
  *   删除按钮 → AlertDialog 二次确认 → 调用 api.sessionSync.remove → 刷新列表
  *
  * TDD：SessionSyncViewHelper 各方法按红绿灯垂直切片逐步实现，
@@ -233,21 +233,6 @@ export struct SessionSyncPage {
     }
   }
 
-  /**
-   * 立即同步（后端无手动触发端点——实时同步走 WS /v1/sync/ws/{session_id}，
-   * api.sessionSync.trigger 会 throw 点名，这里 catch 透出原因）
-   */
-  private async triggerSync(item: SyncSessionDto): Promise<void> {
-    try {
-      await this.api.sessionSync.trigger(item.session_id);
-      this.msg.success('同步成功');
-      this.loadSyncs();
-    } catch (e) {
-      this.logger.error(TAG, '触发同步失败', e as Error);
-      this.msg.error((e as Error).message.length > 0 ? (e as Error).message : '触发同步失败');
-    }
-  }
-
   /** 删除前二次确认（AlertDialog） */
   private confirmDelete(item: SyncSessionDto): void {
     AlertDialog.show({
@@ -423,21 +408,14 @@ export struct SessionSyncPage {
             .margin({ top: 4 })
         }
 
-        // 操作按钮：立即同步/删除（右对齐）
+        // 操作按钮：删除（右对齐；H-19 无手动触发同步端点，立即同步入口隐藏）
         Row() {
-          GlassButton({
-            text: '立即同步',
-            type: 'primary',
-            btnSize: 'small',
-            onTap: () => { this.triggerSync(item); }
-          })
           GlassButton({
             text: '删除',
             type: 'danger',
             btnSize: 'small',
             onTap: () => { this.confirmDelete(item); }
           })
-            .margin({ left: this.sm.getSpacing('sm') })
         }
         .width('100%')
         .justifyContent(FlexAlign.End)

@@ -1,7 +1,6 @@
 // CapabilityApi 单元测试 - 真实契约版
 // 通过 HttpBackend 接口注入 mock，验证 CapabilityApi 调用契约（method/url/body/返回值）
-// 端点词汇与后端挂载同源：/v1/files、/v1/media；
-// 文件/媒体上传后端为 multipart——createFile/createMedia 显式失败不发请求。
+// 端点词汇与后端挂载同源：/v1/files、/v1/media；上传/更新占位方法已按 H-19 退役。
 import { describe, it, expect, beforeEach } from '@ohos/hypium';
 import { HttpClient, HttpBackend, HttpBackendResponse } from '../../../main/ets/libs/api/HttpClient';
 import { ApiResponse } from '../../../main/ets/libs/types';
@@ -57,7 +56,7 @@ export default function capabilityApiTest() {
       api = new CapabilityApi(client);
     });
 
-    // ========== Files：列表/更新/删除；create 显式失败 ==========
+    // ========== Files：列表/更新/删除 ==========
 
     it('listFiles_calls_get_files_without_capability_path', 0, () => {
       backend.response = { code: 0, message: 'ok', data: [] };
@@ -91,17 +90,6 @@ export default function capabilityApiTest() {
       expect(res.data!.items[0].uploadedAt.length > 0).assertTrue();
     });
 
-    it('createFile_throws_without_request', 0, async () => {
-      let threw = false;
-      try {
-        await api.createFile({ agentId: 'agent-1', name: 'a.txt' });
-      } catch (e) {
-        threw = true;
-      }
-      expect(threw).assertTrue();
-      expect(backend.requests.length).assertEqual(0);
-    });
-
     it('updateFile_puts_filename', 0, () => {
       const fileData: Record<string, Object> = { 'file_id': 'f1' };
       backend.response = apiResponse(fileData);
@@ -119,7 +107,7 @@ export default function capabilityApiTest() {
       expect(backend.requests[0].url).assertEqual('https://api.example.com/files/f1');
     });
 
-    // ========== Media：列表/删除；create/update 显式失败 ==========
+    // ========== Media：列表/删除 ==========
 
     it('listMedia_calls_get_media_list_with_agent', 0, () => {
       const mediaData: Record<string, Object> = { 'media': [], 'total': 0, 'offset': 0, 'limit': 100 };
@@ -130,28 +118,6 @@ export default function capabilityApiTest() {
       expect(url.includes('/media/list')).assertTrue();
       expect(url.includes('agent_id=agent-1')).assertTrue();
       expect(url.includes('limit=100')).assertTrue();
-    });
-
-    it('createMedia_throws_without_request', 0, async () => {
-      let threw = false;
-      try {
-        await api.createMedia({ agentId: 'agent-1', name: 'pic.png' });
-      } catch (e) {
-        threw = true;
-      }
-      expect(threw).assertTrue();
-      expect(backend.requests.length).assertEqual(0);
-    });
-
-    it('updateMedia_throws_without_request', 0, async () => {
-      let threw = false;
-      try {
-        await api.updateMedia('m1', { name: 'x' });
-      } catch (e) {
-        threw = true;
-      }
-      expect(threw).assertTrue();
-      expect(backend.requests.length).assertEqual(0);
     });
 
     it('removeMedia_calls_delete', 0, () => {
