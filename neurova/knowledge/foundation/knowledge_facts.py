@@ -2298,8 +2298,23 @@ class KnowledgeFactStore(UsageLedgerMixin):
             )
 
 
-    def usageMetrics(self) -> Dict[str, Any]:
-        """零使用占比 / 回写盲区 / 三态分布——治理面的读数，不是排序依据。"""
+    def usageMetrics(self, tenantId: Optional[str] = None,
+                     agentId: Optional[str] = None) -> Dict[str, Any]:
+        """零使用占比 / 回写盲区 / 三态分布——治理面的读数，不是排序依据。
+
+        UO-4：tenantId/agentId 可选——缺省仍为全库口径（既有调用零漂移）；
+        读面（/foundation/usage、/ontology/operations）必须传入作用域。
+        """
+        where: List[str] = []
+        params: List[Any] = []
+        if str(tenantId or "").strip():
+            tenantClause, tenantParams = tenant_sql_where(str(tenantId))
+            where.append(tenantClause)
+            params.extend(tenantParams)
+        if str(agentId or "").strip():
+            where.append("agent_id = ?")
+            params.append(str(agentId))
+        whereSql = (" WHERE " + " AND ".join(where)) if where else ""
         with self._lock:
             row = self._conn.execute(
                 "SELECT COUNT(*) AS total,"
@@ -2308,7 +2323,7 @@ class KnowledgeFactStore(UsageLedgerMixin):
                 " SUM(CASE WHEN adoption_outcome = 'success' THEN 1 ELSE 0 END) AS ok,"
                 " SUM(CASE WHEN adoption_outcome = 'failure' THEN 1 ELSE 0 END) AS bad,"
                 " SUM(CASE WHEN adoption_outcome = 'unevidenced' THEN 1 ELSE 0 END) AS blind"
-                " FROM knowledge_facts"
+                " FROM knowledge_facts" + whereSql, tuple(params)
             ).fetchone()
         total = int(row["total"] or 0)
         if not total:

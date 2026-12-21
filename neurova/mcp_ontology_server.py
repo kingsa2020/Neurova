@@ -903,18 +903,27 @@ async def ontology_answerability(
 
     抽问题实体 → 对本体术语/事实主体做覆盖匹配 → 命中占比 coverage。
     coverage 低于 threshold 时请先向用户澄清或换问法，不要硬生成答案。
-    词面匹配口径（向量召回属后续升级），结果含逐实体命中明细。"""
+    词面匹配口径（向量召回属后续升级），结果含逐实体命中明细。
+    UO-4：开启既有 D-03 NEUROVA_KB_MISS_CAPTURE（默认关）时未命中问题
+    落运营缺口事件表（不写事实/本体），miss_recorded 如实标注。"""
     from neurova.knowledge.ontology.answerability import assessAnswerability
+    from neurova.knowledge.ontology.operations import recordAnswerabilityMiss
 
     user = _currentUserFromContext(ctx)
     try:
         clamped = max(0.0, min(1.0, float(threshold)))
     except (TypeError, ValueError):
         clamped = 0.5
-    return assessAnswerability(_store(), str(question or ""),
-                               tenantId=_tenantOf(user),
-                               agentId=_agentIdOf(user, agent_id),
-                               threshold=clamped)
+    tenant = _tenantOf(user)
+    agent = _agentIdOf(user, agent_id)
+    result = assessAnswerability(_store(), str(question or ""),
+                                 tenantId=tenant, agentId=agent,
+                                 threshold=clamped)
+    missId = recordAnswerabilityMiss(
+        _store(), str(question or ""), result,
+        tenantId=tenant, agentId=agent)
+    result["miss_recorded"] = bool(missId)
+    return result
 
 
 @_agentScopedTool()

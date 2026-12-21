@@ -55,6 +55,7 @@ from ..ontology.schema_suggester import _SCHEMA_V54_SUGGESTION_EVIDENCE
 from ..ontology.artifact_store import _SCHEMA_V50_ARTIFACTS
 from ..ontology.schema_suggester import _SCHEMA_V52_SUGGESTIONS
 from ..ontology.inference_ledger import _SCHEMA_V65_INFERENCES
+from ..ontology.operations import _SCHEMA_V68_OPERATIONS_MISSES
 from ..ontology.decision_ledger import _SCHEMA_V47_DECISIONS
 from ..ontology.simulation import _SCHEMA_V46_SIMULATIONS
 from ..ontology.state_machine_registry import _SCHEMA_V44_STATE_MACHINES
@@ -290,6 +291,8 @@ _STEPS: List[tuple] = [
     (66, _SCHEMA_V66_SUBJECT_SOURCE_IDS),
     # v67：事实侧低置信身份人工评审队列（OC-2）——knowledge_identity_reviews。
     (67, _SCHEMA_V67_IDENTITY_REVIEWS),
+    # v68：本体运营读数（UO-4）——answerability 未命中事件表（默认关捕获）。
+    (68, _SCHEMA_V68_OPERATIONS_MISSES),
 ]
 
 _registered = False

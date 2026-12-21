@@ -593,6 +593,33 @@ async def getOntologyAudit(
     return {"code": 0, "message": "success", "data": out}
 
 
+@router.get("/ontology/operations")
+async def getOntologyOperations(
+    current_user: Dict[str, Any] = Depends(get_current_user_or_service),
+    agent_id: str = Query("default"),
+    limit: int = Query(20, ge=1, le=100),
+):
+    """本体运营读数（UO-4，只读，admin）：使用榜/采纳率/缺口队列/带影响面建议。
+
+    按登录租户 + agent 作用域聚合；缺口队列合并检索脱靶候选与 answerability
+    未命中事件；建议只从已观测计数派生（频次/注入数/质量 findings），不自动
+    写事实/本体，不把使用热度当排序分。
+    """
+    _requireAdmin(current_user)
+    from neurova.knowledge.foundation import get_knowledge_fact_store
+    from neurova.knowledge.ontology.operations import operationsReadout
+
+    store = get_knowledge_fact_store()
+    return {
+        "code": 0,
+        "message": "success",
+        "data": operationsReadout(
+            store, tenantId=_tenantOf(current_user),
+            agentId=str(agent_id or "default"), limit=int(limit),
+        ),
+    }
+
+
 class AnswerabilityRequest(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
     threshold: float = Field(default=0.5, ge=0.0, le=1.0)
@@ -610,10 +637,13 @@ async def checkOntologyAnswerability(
 
     只读探针：抽实体（use_llm 可选，缺省确定性分词）→ 对术语/事实主体做
     词面覆盖匹配 → 命中占比。判据单一出处
-    `neurova/knowledge/ontology/answerability.py`。
+    `neurova/knowledge/ontology/answerability.py`。UO-4：开启既有 D-03
+    `NEUROVA_KB_MISS_CAPTURE`（默认关）时，未命中实体的问题落运营缺口
+    事件表（不写事实/本体），`miss_recorded` 如实标注；关闭时零写入。
     """
     from neurova.knowledge.foundation import get_knowledge_fact_store
     from neurova.knowledge.ontology.answerability import assessAnswerability
+    from neurova.knowledge.ontology.operations import recordAnswerabilityMiss
 
     store = get_knowledge_fact_store()
     tenant = _tenantOf(current_user)
@@ -644,4 +674,8 @@ async def checkOntologyAnswerability(
     result = assessAnswerability(store, body.question, tenantId=tenant,
                                  agentId=body.agent_id or "default",
                                  llmCall=llmCall, threshold=body.threshold)
+    missId = recordAnswerabilityMiss(
+        store, body.question, result,
+        tenantId=tenant, agentId=body.agent_id or "default")
+    result["miss_recorded"] = bool(missId)
     return {"code": 0, "message": "success", "data": result}

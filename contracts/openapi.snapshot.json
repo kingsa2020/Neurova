@@ -50234,8 +50234,20 @@
       },
       "/api/v1/knowledge/foundation/usage": {
         "get": {
-          "description": "底座使用与采纳回流度量（只读）。空库回 unevidenced，不回 0% 无视。",
+          "description": "底座使用与采纳回流度量（只读，admin；按登录租户 + 可选 agent 作用域）。\n\n空库回 unevidenced，不回 0% 无视；UO-4 起收紧为管理员运营读面，\n不再把全库跨租户汇总暴露给任意登录用户。",
           "operationId": "get_foundation_usage_foundation_usage_get",
+          "parameters": [
+            {
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "default": "",
+                "title": "Agent Id",
+                "type": "string"
+              }
+            }
+          ],
           "responses": {
             "200": {
               "content": {
@@ -50244,6 +50256,16 @@
                 }
               },
               "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
             }
           },
           "security": [
@@ -51600,7 +51622,7 @@
       },
       "/api/v1/knowledge/ontology/answerability": {
         "post": {
-          "description": "实体覆盖预检（P1-3，登录可读）：coverage 低就反问澄清，别硬答。\n\n只读探针：抽实体（use_llm 可选，缺省确定性分词）→ 对术语/事实主体做\n词面覆盖匹配 → 命中占比。判据单一出处\n`neurova/knowledge/ontology/answerability.py`。",
+          "description": "实体覆盖预检（P1-3，登录可读）：coverage 低就反问澄清，别硬答。\n\n只读探针：抽实体（use_llm 可选，缺省确定性分词）→ 对术语/事实主体做\n词面覆盖匹配 → 命中占比。判据单一出处\n`neurova/knowledge/ontology/answerability.py`。UO-4：开启既有 D-03\n`NEUROVA_KB_MISS_CAPTURE`（默认关）时，未命中实体的问题落运营缺口\n事件表（不写事实/本体），`miss_recorded` 如实标注；关闭时零写入。",
           "operationId": "checkOntologyAnswerability_ontology_answerability_post",
           "requestBody": {
             "content": {
@@ -54795,6 +54817,65 @@
             }
           ],
           "summary": "List Ontology Namespaces",
+          "tags": [
+            "Knowledge API"
+          ]
+        }
+      },
+      "/api/v1/knowledge/ontology/operations": {
+        "get": {
+          "description": "本体运营读数（UO-4，只读，admin）：使用榜/采纳率/缺口队列/带影响面建议。\n\n按登录租户 + agent 作用域聚合；缺口队列合并检索脱靶候选与 answerability\n未命中事件；建议只从已观测计数派生（频次/注入数/质量 findings），不自动\n写事实/本体，不把使用热度当排序分。",
+          "operationId": "getOntologyOperations_ontology_operations_get",
+          "parameters": [
+            {
+              "in": "query",
+              "name": "agent_id",
+              "required": false,
+              "schema": {
+                "default": "default",
+                "title": "Agent Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "query",
+              "name": "limit",
+              "required": false,
+              "schema": {
+                "default": 20,
+                "maximum": 100,
+                "minimum": 1,
+                "title": "Limit",
+                "type": "integer"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Getontologyoperations",
           "tags": [
             "Knowledge API"
           ]

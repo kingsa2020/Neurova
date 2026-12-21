@@ -600,12 +600,23 @@ async def get_evaluation_baseline(
 @router.get("/foundation/usage")
 async def get_foundation_usage(
     request: Request,
+    agent_id: str = Query(""),
     current_user: Dict[str, Any] = Depends(get_current_user_or_service),
 ):
-    """底座使用与采纳回流度量（只读）。空库回 unevidenced，不回 0% 无视。"""
+    """底座使用与采纳回流度量（只读，admin；按登录租户 + 可选 agent 作用域）。
+
+    空库回 unevidenced，不回 0% 无视；UO-4 起收紧为管理员运营读面，
+    不再把全库跨租户汇总暴露给任意登录用户。
+    """
+    if str(current_user.get("role") or "") != "admin":
+        raise HTTPException(status_code=403, detail="使用度量子是管理员运营读面")
+    from neurova.core.tenant_scope import resolve_tenant
     from neurova.knowledge.foundation import get_knowledge_fact_store
 
-    return get_knowledge_fact_store().usageMetrics()
+    return get_knowledge_fact_store().usageMetrics(
+        tenantId=resolve_tenant(current_user),
+        agentId=str(agent_id or "").strip() or None,
+    )
 
 
 @router.get("/audit/redundancy")

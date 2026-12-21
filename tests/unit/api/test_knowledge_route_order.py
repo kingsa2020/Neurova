@@ -177,6 +177,7 @@ _KB_ROUTES = [
     ('/ontology/import-rdf', 'POST'),
     ('/ontology/iri/{iri:path}', 'GET'),
     ('/ontology/namespaces', 'GET'),
+    ('/ontology/operations', 'GET'),
     ('/ontology/pipeline/diff', 'GET'),
     ('/ontology/pipeline/rollback', 'POST'),
     ('/ontology/pipeline/run', 'POST'),
