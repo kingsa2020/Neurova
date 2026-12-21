@@ -13,6 +13,7 @@ import typing
 from typing import Any, Dict, Optional
 
 from neurova.llm.providers.base import BaseProvider
+from neurova.llm.providers.streaming_required import isStreamingRequiredError
 from neurova.llm.providers.types import ConnectionResult, ModelInfo, ProbeResult, ProviderCapability, ProviderType
 
 try:
@@ -434,6 +435,8 @@ class OpenAIProvider(BaseProvider):
         return any(hint in lower for hint in cls._NON_CHAT_HINTS)
 
     _MAX_PROBE_STREAM_BYTES = 64 * 1024
+    # 非流式路由单独过载时，流式路由可能仍可用（openference 实测 529 后 stream:true 成功）。
+    _STREAM_FALLBACK_STATUSES = frozenset({529})
 
     async def _readProbeResponseText(self, response: typing.Any) -> str:
         chunks = []
@@ -491,7 +494,10 @@ class OpenAIProvider(BaseProvider):
                     if unsupported_token_limit:
                         attempts.append((stream, "max_completion_tokens"))
                         continue
-                    if not stream and response.status == 400 and "streaming is required" in detail_lower:
+                    if not stream and response.status in self._STREAM_FALLBACK_STATUSES:
+                        attempts.append((True, token_key))
+                        continue
+                    if not stream and response.status == 400 and isStreamingRequiredError(detail):
                         attempts.append((True, "max_tokens"))
                         continue
                     exc = RuntimeError(f"HTTP {response.status}: {detail or 'probe rejected'}")

@@ -300,6 +300,24 @@ class TestOpenAIModelConnectionReal:
         assert stream_response.closed is True
 
     @pytest.mark.asyncio
+    async def test_streaming_required_marker_variants_retry_with_streaming(self, monkeypatch):
+        """不同网关的流式必需文案都应命中同一条回退判据。"""
+        _patch_aiohttp_sequence(
+            monkeypatch,
+            _FakeResponse(status=400, payload={"error": {"message": "Stream is required for this endpoint."}}),
+            _FakeResponse(
+                status=200,
+                payload='data: {"choices": [{"delta": {"content": "pong"}}]}\n\ndata: [DONE]\n\n',
+            ),
+        )
+        provider = _make_openai_provider()
+
+        result = await provider.check_model_connection("openference-model")
+
+        assert result.success is True
+        assert [call["json"]["stream"] for call in _FakeSession.post_calls] == [False, True]
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         "stream_body",
         [
@@ -322,6 +340,44 @@ class TestOpenAIModelConnectionReal:
 
         assert result.success is False
         assert result.verification == "live"
+
+    @pytest.mark.asyncio
+    async def test_nonstream_overload_retries_with_streaming(self, monkeypatch):
+        """非流式路由 529 不代表流式路由不可用，须再探一次流式。"""
+        overload = {"error": {"message": "The service is busy right now.", "code": "overloaded"}}
+        _patch_aiohttp_sequence(
+            monkeypatch,
+            _FakeResponse(status=529, payload=overload),
+            _FakeResponse(
+                status=200,
+                payload='data: {"choices": [{"delta": {"content": "pong"}, "finish_reason": "stop"}]}\n\ndata: [DONE]\n\n',
+            ),
+        )
+        provider = _make_openai_provider()
+
+        result = await provider.check_model_connection("openference-model")
+
+        assert result.success is True
+        assert result.verification == "live"
+        assert [call["json"]["stream"] for call in _FakeSession.post_calls] == [False, True]
+
+    @pytest.mark.asyncio
+    async def test_nonstream_overload_with_streaming_failure_preserves_529(self, monkeypatch):
+        """流式回退也失败时必须如实返回 529，不能把上游故障抹成成功。"""
+        overload = {"error": {"message": "The service is busy right now.", "code": "overloaded"}}
+        _patch_aiohttp_sequence(
+            monkeypatch,
+            _FakeResponse(status=529, payload=overload),
+            _FakeResponse(status=529, payload=overload),
+        )
+        provider = _make_openai_provider()
+
+        result = await provider.check_model_connection("openference-model")
+
+        assert result.success is False
+        assert result.http_status == 529
+        assert result.error_category == "service_unavailable"
+        assert len(_FakeSession.post_calls) == 2
 
     @pytest.mark.asyncio
     async def test_oversized_stream_is_rejected(self, monkeypatch):

@@ -51,6 +51,7 @@ from neurova.llm.providers.rate_limiter import (
     CircuitBreakerOpen,
     with_retry_and_circuit_breaker,
 )
+from neurova.llm.providers.streaming_required import isStreamingRequiredError
 
 logger = get_logger(__name__)
 
@@ -110,21 +111,6 @@ def _model_matches(client_model: str, requested: str) -> bool:
     return _strip_model_version_suffix(client_model) == _strip_model_version_suffix(requested)
 
 
-#: 流式专用网关的拒绝标记（OpenAI 兼容网关 400 streaming_required）。
-#: 只有命中这些标记才降级为流式聚合；其它 4xx/5xx 原样抛出，不掩盖。
-_STREAMING_REQUIRED_MARKERS = (
-    "streaming is required",
-    "stream is required",
-    "set 'stream': true",
-    'set "stream": true',
-)
-
-
-def _isStreamingRequiredError(error: BaseException) -> bool:
-    message = str(error or "").lower()
-    return any(marker in message for marker in _STREAMING_REQUIRED_MARKERS)
-
-
 async def _invokeChat(rawClient: Any, messages: List[Dict[str, str]], **kwargs) -> Any:
     """调用底层聊天方法（同步/异步两种客户端形态的单源入口）。
 
@@ -177,7 +163,7 @@ class ModelClient:
         try:
             return await _invokeChat(self.client, messages, **kwargs)
         except Exception as error:
-            if not _isStreamingRequiredError(error):
+            if not isStreamingRequiredError(error):
                 raise
             logger.info(
                 "网关要求流式，降级收集流式响应: provider=%s model=%s",
