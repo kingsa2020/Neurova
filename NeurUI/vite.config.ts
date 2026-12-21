@@ -1,7 +1,7 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { resolve } from 'path'
-import { injectAntdImports, rewriteAntdImports } from './src/utils/antdOnDemand.ts'
+import { injectAntdImports, rewriteAntdImports, rewriteAntdImportsForScan } from './src/utils/antdOnDemand.ts'
 
 // B12：按 SFC 模板实际用到的 <a-*> 标签注入组件级 ES 导入，并把根入口具名导入
 // 改写到 ES 子模块，替代 main.ts 的全量 app.use(Antd)。
@@ -16,6 +16,20 @@ const antdOnDemandPlugin = {
     const injected = id === cleanId && cleanId.endsWith('.vue') ? injectAntdImports(code) : code
     const rewritten = rewriteAntdImports(injected)
     return rewritten === code ? null : { code: rewritten, map: null }
+  },
+}
+
+// Vite 8 开发期依赖扫描不复用常规 transform：它直接抽取 SFC `<script>` 原文，
+// 且对 TS 脚本额外追加 `import "ant-design-vue"` 之类的副作用导入以保住被擦除的
+// 具名导入。这些根入口副作用导入会把 `es/index.js`（全量组件与 qrcode）拖进
+// 开发期预构建，触发图标白名单缺 ReloadOutlined 并让 dev server 退出。
+// 扫描阶段复用同一份根入口改写，并剥掉扫描器注入的 antd 根入口副作用导入。
+const antdOnDemandScanPlugin = {
+  name: 'neurova:antd-on-demand-scan',
+  transform(code: string, id: string) {
+    if (id.includes('node_modules') || !code.includes('ant-design-vue')) return null
+    const rewritten = rewriteAntdImportsForScan(code)
+    return rewritten === code ? null : rewritten
   },
 }
 
@@ -61,6 +75,13 @@ export default defineConfig({
   },
   css: {
     preprocessorOptions: {},
+  },
+  optimizeDeps: {
+    // 默认 `**/*.html` 会把 src-tauri/target 下 Tauri 构建产物也扫进来；开发入口只有 index.html。
+    entries: ['index.html'],
+    rolldownOptions: {
+      plugins: [antdOnDemandScanPlugin],
+    },
   },
   server: {
     port: 8100,

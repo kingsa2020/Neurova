@@ -1,7 +1,12 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { ANTD_TAG_IMPORTS, injectAntdImports, rewriteAntdImports } from '@/utils/antdOnDemand'
+import {
+  ANTD_TAG_IMPORTS,
+  injectAntdImports,
+  rewriteAntdImports,
+  rewriteAntdImportsForScan,
+} from '@/utils/antdOnDemand'
 
 const SRC_ROOT = join(process.cwd(), 'src')
 
@@ -113,6 +118,24 @@ const later = () => import('ant-design-vue').then(({ Modal }) => Modal)`
     expect(out).toContain("import type { UploadFile } from 'ant-design-vue/es/upload'")
     expect(out).toContain("import('@/antd')")
     expect(out).not.toContain("import('ant-design-vue')")
+  })
+
+  it('开发依赖扫描剥离根入口副作用导入，只扫 index.html', () => {
+    // 依赖扫描读取 SFC 原始 `import { message } from 'ant-design-vue'` 并追加
+    // `import "ant-design-vue"`（不走常规 transform）：必须把根入口改写到 ES 子模块
+    // 并剥掉副作用导入，避免 `es/index.js` 把 qrcode 等全量组件拖进开发期预构建。
+    const code = rewriteAntdImportsForScan(`import { message } from 'ant-design-vue'
+import "ant-design-vue"
+const later = () => import('ant-design-vue')`)
+    expect(code).toContain("import message from 'ant-design-vue/es/message'")
+    expect(code).toContain("import('@/antd')")
+    expect(code).not.toMatch(/from ['"]ant-design-vue['"]/)
+    expect(code).not.toMatch(/import\s+['"]ant-design-vue['"]/)
+
+    const config = readFileSync(join(process.cwd(), 'vite.config.ts'), 'utf-8')
+    expect(config).toContain("entries: ['index.html']")
+    expect(config).toContain('neurova:antd-on-demand-scan')
+    expect(config).toContain('rewriteAntdImportsForScan')
   })
 
   it('生产入口不再全量 app.use(Antd)，antd.ts 不再静态引入全量组件', () => {

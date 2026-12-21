@@ -183,6 +183,17 @@ export function rewriteAntdImports(code: string): string {
   })
 }
 
+/**
+ * Vite 8 依赖扫描专用改写：除根入口具名/动态导入外，扫描器还会给 TS 脚本追加
+ * `import "ant-design-vue"` 副作用导入以保住被擦除的具名导入；把根入口副作用导入
+ * 一并剥掉，避免预构建把 `es/index.js`（全量组件与 qrcode）拖回依赖图。
+ */
+const ANTD_ROOT_SIDE_EFFECT_IMPORT = /(^|\n)\s*import\s*(['"])ant-design-vue\2\s*;?[ \t]*(?=\n|$)/g
+
+export function rewriteAntdImportsForScan(code: string): string {
+  return rewriteAntdImports(code).replace(ANTD_ROOT_SIDE_EFFECT_IMPORT, '$1')
+}
+
 /** `a-form-item` → `AFormItem`（Vue `<script setup>` 模板绑定解析名） */
 function localComponentName(tag: string): string {
   const pascal = tag
