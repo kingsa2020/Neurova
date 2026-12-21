@@ -360,21 +360,33 @@ async def search_knowledge(
     if body.as_of or body.known_at:
         from datetime import datetime
 
+        from neurova.knowledge.access_scope import (
+            allowedCategories,
+            categoryAllowed,
+            resolveReadAgent,
+        )
         from neurova.knowledge.foundation import get_knowledge_fact_store
 
         store = get_knowledge_fact_store()
         tenant = str(current_user.get("tenant_id") or "default")
         try:
+            targetAgent = resolveReadAgent(current_user, agent_id or None)
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc))
+        try:
             facts = store.factsBitemporal(
-                agent_id or "default", tenantId=tenant,
+                targetAgent, tenantId=tenant,
                 asOf=body.as_of or "", knownAt=body.known_at or "")
         except ValueError as exc:
             # W0-1：不可解析时间显式 4xx（判据单源在存储层 parseBitemporalStamp），
             # 不静默当空轴。
             raise HTTPException(status_code=400, detail=str(exc))
         needle = str(body.query or "").strip().lower()
+        allowed = allowedCategories(current_user)
         items: List[Dict[str, Any]] = []
         for fact in facts:
+            if not categoryAllowed(fact.get("category"), allowed):
+                continue
             content = str(fact.get("content") or "")
             haystack = " ".join([
                 content, str(fact.get("subject_key") or ""),

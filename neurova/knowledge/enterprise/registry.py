@@ -358,6 +358,7 @@ class EnterpriseIngestor:
         """
         sourceId = str(descriptor.get("sourceId") or "")
         from neurova.knowledge.foundation.admission import AdmissionRequest
+        from neurova.knowledge.access_scope import sourceCategory
 
         requests: List[AdmissionRequest] = []
         skipped: List[Dict[str, Any]] = []
@@ -413,6 +414,7 @@ class EnterpriseIngestor:
                 objectTerm=mapped["objectTerm"],
                 content=statement,
                 qualifier=qualifier,
+                category=sourceCategory(descriptor),
                 validFrom=mapped["validFrom"],
                 validUntil=mapped["validUntil"],
                 sourceCreatedAt=mapped.get("sourceCreatedAt"),

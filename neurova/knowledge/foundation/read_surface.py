@@ -86,11 +86,21 @@ class FactSurface:
         return self._cfg.enabled
 
     def search(self, query: str, limit: int = 10, agentId: Optional[str] = None,
-               tenantId: str = "default") -> List[Dict[str, Any]]:
-        """关闸即返回空池——开关只在这里判一次，不交给调用方各自自觉。"""
+               tenantId: str = "default",
+               allowedCategories: Optional[List[str]] = None) -> List[Dict[str, Any]]:
+        """关闸即返回空池——开关只在这里判一次，不交给调用方各自自觉。
+
+        UO-3：allowedCategories 为来源分类/部门白名单（None=不受限；空列表=全不可见），
+        在 BM25 排序**前**裁剪语料，避免白名单外事实挤占 top-k 名额后留下空窗。
+        """
         if not self._cfg.enabled:
             return []
         corpus = self._store.searchableFacts(agentId=agentId, tenantId=tenantId)
+        if allowedCategories is not None:
+            from ..access_scope import categoryAllowed
+
+            corpus = [f for f in corpus
+                      if categoryAllowed(f.get("category"), allowedCategories)]
         if not corpus:
             return []
         items = [factToItem(f, f["canonical_label"]) for f in corpus]

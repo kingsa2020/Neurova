@@ -263,3 +263,39 @@ def test_simulationRejectsConflictingClientIdentity():
             hypotheses={},
             trustedIdentity={"agentId": "agent_alice", "tenantId": "tenant_alice"},
         )
+
+
+@pytest.mark.asyncio
+async def test_ontologyQueryBitemporalHonorsCategoryWhitelist(
+    asgiApp, mcpStore, aliceIdentity, monkeypatch
+):
+    """UO-3：事实读面按说话人部门分类白名单裁剪（来源 category 继承）。"""
+    from neurova.api import agent_access
+
+    monkeypatch.setattr(agent_access, "agentOwnerById", lambda agentId: "u_alice")
+    monkeypatch.setattr(
+        "neurova.auth.user_group_model.resolveUserDepartment",
+        lambda username: {"restricted": True, "allowed_categories": ["finance"]},
+    )
+    subjectFinance = mcpStore.upsertSubject("default", "财务订单", tenantId="tenant_alice")
+    mcpStore.upsertFact(
+        "default", subjectFinance, "is_a", "Order", "财务订单 订单事实",
+        tenantId="tenant_alice", category="finance",
+        validFrom="2026-01-01T00:00:00+00:00",
+        validUntil="2026-12-31T23:59:59+00:00",
+    )
+    subjectHr = mcpStore.upsertSubject("default", "人事订单", tenantId="tenant_alice")
+    mcpStore.upsertFact(
+        "default", subjectHr, "is_a", "Order", "人事订单 订单事实",
+        tenantId="tenant_alice", category="hr",
+        validFrom="2026-01-01T00:00:00+00:00",
+        validUntil="2026-12-31T23:59:59+00:00",
+    )
+    async with asgiApp["lifespan"](asgiApp["asgi"]), _session(asgiApp) as session:
+        payload = await _call(session, "ontology_query", {
+            "query": "订单", "as_of": "2026-06-01", "known_at": "2026-12-31",
+        })
+    contents = {row.get("content") for row in payload.get("facts") or []}
+    assert "财务订单 订单事实" in contents
+    assert "人事订单 订单事实" not in contents
+

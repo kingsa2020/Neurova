@@ -159,7 +159,8 @@ class GraphFactWalker:
 
                 legacySeed = seedRecallMode() != "on"
             if legacySeed:
-                anchors = self._seedAnchors(query or "", tenantId)
+                anchors = self._seedAnchors(
+                    query or "", tenantId, allowedCategories=allowedCategories)
                 seeded = bool(anchors)
         if not anchors:
             return []
@@ -301,7 +302,8 @@ class GraphFactWalker:
             _collect(sql, params)
         return keys[:_EXPANSION_ANCHOR_CAP]
 
-    def _seedAnchors(self, query: str, tenantId: Optional[str]) -> List[str]:
+    def _seedAnchors(self, query: str, tenantId: Optional[str],
+                     allowedCategories: Optional[List[str]] = None) -> List[str]:
         """零子串锚点时的 BM25 事实种子兜底（对比批 N3 接线，2026-11-05）。
 
         subjectsMentionedIn 是「这条查询在问谁」的强判据（时效读面与走查共用，
@@ -323,7 +325,7 @@ class GraphFactWalker:
             started = time.monotonic()
             hits = surface.search(
                 query, limit=SEED_ANCHOR_CAP, agentId=self._agentId,
-                tenantId=tenantId,
+                tenantId=tenantId, allowedCategories=allowedCategories,
             )
             elapsedMs = (time.monotonic() - started) * 1000.0
         except Exception:  # noqa: BLE001 - 种子失败让路，走查空手而归（旧行为）

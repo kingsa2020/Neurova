@@ -155,18 +155,12 @@ def _agentIdOf(user: Dict[str, Any], agentId: Optional[str]) -> str:
     """解析 Agent 域并执行全仓唯一属主 ACL。
 
     Agent id 只是请求参数，不是授权事实；属主仍由
-    ``api.agent_access.agentOwnerById`` 单源解析。
+    ``api.agent_access.agentOwnerById`` 单源解析。UO-3 起判据统一委托
+    `neurova.knowledge.access_scope.resolveReadAgent`（REST 读面同源）。
     """
-    from neurova.api.agent_access import agentOwnerById, can_access_agent
+    from neurova.knowledge.access_scope import resolveReadAgent
 
-    target = str(agentId or (user or {}).get("agent_id") or "default").strip() or "default"
-    userId = str((user or {}).get("user_id") or "")
-    role = str((user or {}).get("role") or "user")
-    if not can_access_agent(userId, role, agentOwnerById(target)):
-        raise AgentAccessDeniedError(
-            f"无权访问 Agent『{target}』（仅属主或管理员可操作）"
-        )
-    return target
+    return resolveReadAgent(user, agentId, deniedError=AgentAccessDeniedError)
 
 
 def _agentScopedTool(description: Optional[str] = None):
@@ -238,7 +232,12 @@ async def ontology_query(
         except ValueError as exc:
             return {"rejected": True, "detail": str(exc)}
         rows = []
+        from neurova.knowledge.access_scope import allowedCategories, categoryAllowed
+
+        allowed = allowedCategories(user)
         for fact in facts:
+            if not categoryAllowed(fact.get("category"), allowed):
+                continue
             haystack = " ".join([
                 str(fact.get("content") or ""), str(fact.get("subject_key") or ""),
                 str(fact.get("predicate_term_id") or ""),
@@ -549,8 +548,11 @@ async def graph_search(
             config=GraphWalkConfig(enabled=True, maxHops=maxHops, limit=limit,
                                    includeSubtypes=bool(include_subtypes)),
         )
+        from neurova.knowledge.access_scope import allowedCategories
+
         results = walker.walkFromQuery(query, maxHops=maxHops, limit=limit,
                                        tenantId=tenant,
+                                       allowedCategories=allowedCategories(user),
                                        includeSubtypes=bool(include_subtypes))
     elif mode == "global":
         from neurova.knowledge.community_graph import communityGlobalSearch

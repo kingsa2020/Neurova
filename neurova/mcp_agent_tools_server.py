@@ -274,7 +274,12 @@ def _searchFactLayer(user: Dict[str, Any], needle: str, limit: int,
     except AgentAccessDeniedError as exc:
         return [], "denied", str(exc)
     tenant = _tenantOf(user)
-    hits = surface.search(needle, limit=limit, agentId=target, tenantId=tenant)
+    from neurova.knowledge.access_scope import allowedCategories
+
+    hits = surface.search(
+        needle, limit=limit, agentId=target, tenantId=tenant,
+        allowedCategories=allowedCategories(user),
+    )
     return [_factView(hit) for hit in hits], "ok", None
 
 

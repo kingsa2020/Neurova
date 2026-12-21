@@ -554,11 +554,19 @@ def seededOntology(monkeypatch, tmp_path):
     store.upsertFact(
         "agent-a", subjectA, "churn_rate", "高",
         "流失率 高：近 90 天无活跃订单", confidence=0.9, tenantId="default",
+        category="finance",
+    )
+    subjectHr = store.upsertSubject("agent-a", "HR 客户")
+    store.upsertFact(
+        "agent-a", subjectHr, "churn_rate", "低",
+        "流失率 低：HR 部门口径", confidence=0.9, tenantId="default",
+        category="hr",
     )
     subjectDeploy = store.upsertSubject("agent-a", "部署指南")
     store.upsertFact(
         "agent-a", subjectDeploy, "deployment", "手册",
         "部署手册：先装依赖再起服务", confidence=0.8, tenantId="default",
+        category="ops",
     )
     subjectOther = store.upsertSubject("agent-a", "别的租户客户", tenantId="other-tenant")
     store.upsertFact(
@@ -635,6 +643,24 @@ class TestKnowledgeSearchLayers:
         assert denied["layer_status"]["facts"] == "denied"
         assert denied["partial"] is True
         assert denied["layer_errors"]["facts"]
+
+    @pytest.mark.asyncio
+    async def test_factsLayerHonorsDepartmentCategoryWhitelist(
+        self, asgi_app, seededOntology, monkeypatch
+    ):
+        monkeypatch.setattr(
+            "neurova.auth.user_group_model.resolveUserDepartment",
+            lambda username: {"restricted": True, "allowed_categories": ["finance"]},
+        )
+        headers = _jwtHeaders(monkeypatch, _USER_U1_IDENTITY)
+        async with _session(asgi_app, headers) as (session, _):
+            payload = await _callTool(session, "knowledge_search", {
+                "query": "流失率", "layers": "facts", "agent_id": "agent-a",
+            })
+        facts = [r for r in payload["results"] if r["layer"] == "fact"]
+        assert facts
+        assert any("近 90 天无活跃订单" in (f.get("content") or "") for f in facts)
+        assert all("HR 部门口径" not in (f.get("content") or "") for f in facts)
 
     @pytest.mark.asyncio
     async def test_factsLayerDisabledIsHonest(self, asgi_app, seededOntology, monkeypatch):

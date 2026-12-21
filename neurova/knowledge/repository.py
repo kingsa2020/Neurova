@@ -1179,23 +1179,10 @@ class KnowledgeRepository:
         return str((user or {}).get("role") or "") == "admin"
 
     def _departmentScope(self, user: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-        """部门分类作用域（specs/2026-11-07 批 C）。
+        """部门分类作用域（specs/2026-11-07 批 C）——判据单源在 access_scope。"""
+        from .access_scope import departmentScope
 
-        返回 restricted 部门作用域（含 allowed_categories 白名单），None = 不受限。
-        触发条件三方齐：user 带 username（手搓 dict/内部调用不触发）、解析出部门、
-        路径上确有组配置了白名单（restricted=True）。解析失败回落不受限——
-        与今天行为一致（设计 §2.3 fail-closed 到缺省语义，不猜部门）。
-        """
-        username = str((user or {}).get("username") or "")
-        if not username:
-            return None
-        try:
-            from neurova.auth.user_group_model import resolveUserDepartment
-
-            dept = resolveUserDepartment(username)
-        except Exception:  # noqa: BLE001 - 依赖面不可用即按不受限（不猜部门）
-            return None
-        return dept if dept.get("restricted") else None
+        return departmentScope(user)
 
     def can_view(self, user: Optional[Dict[str, Any]], item: Dict[str, Any]) -> bool:
         # 租户先于角色：管理员只在自己租户内全可见，不是跨租户穿透。
