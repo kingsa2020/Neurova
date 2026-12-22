@@ -224,7 +224,7 @@ neurova/
 ## 10. 回滚与风险
 
 - 每阶段只改一个领域；回滚单位为该阶段新增 mixin、façade diff、测试和消费方 diff。
-- A/B runner 在 `artifacts/pipeline-split/<phase>-before/` 与 `<phase>-current/` 留存精确字节和 SHA-256；`in_progress` 未清除时拒绝覆盖，回滚只恢复该 phase 点名文件。
+- A/B runner 在本地忽略目录 `artifacts/pipeline-split/<phase>-before/` 与 `<phase>-current/` 留存精确字节和 SHA-256（产物不入库，历史入库快照已于 2026-12-22 退役）；`in_progress` 未清除时拒绝覆盖，回滚只恢复该 phase 点名文件。
 - 共享文件 A/B 只替换本阶段点名文件，`finally` 恢复当前内容，比较 `FAILED tests/` 集合。
 - 不删除旧实现直到新 owner 被所有生产消费方接通且回归通过。
 - 发现循环导入时优先恢复懒 import；不得靠吞异常掩盖。

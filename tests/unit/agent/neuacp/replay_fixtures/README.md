@@ -1,7 +1,7 @@
 # neuacp 真实 transcript 回放 fixtures（G2）
 
 本目录存放**真实 CLI 子进程的一手 transcript**（JSON fixture），由
-[`scripts/neuacp_record_fixture.py`](../../../../scripts/neuacp_record_fixture.py)
+[`scripts/neuacp_record_fixture.py`](../../../../../scripts/neuacp_record_fixture.py)
 录制：用真 `NeuacpClient` 拉起真 CLI、按共享场景脚本执行，双向帧经真
 frame_log 账本（写盘前内嵌脱敏）留痕后落盘。契约测试
 [`../test_replay_contract.py`](../test_replay_contract.py) 对每份 fixture

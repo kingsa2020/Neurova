@@ -10,9 +10,9 @@ Neurova 是一个功能完整的 AI Agent 框架，核心特点是为每个 Agen
 |------|-----|
 | 后端语言 | Python 3.10+ |
 | 前端框架 | Vue 3 + TypeScript + Vite + Pinia + Ant Design Vue |
-| Python 文件数 | 1188（`neurova/` 下 `*.py` 实测） |
-| 测试文件数 | 2817（`tests/` 下 `test_*.py` 实测） |
-| 前端页面组件 | 90（`NeurUI/src/pages/` 下 `*.vue` 实测） |
+| Python 文件数 | 以仓库根 `find neurova -name '*.py'` 实测为准 |
+| 测试文件数 | 以仓库根 `find tests -name 'test_*.py'` 实测为准 |
+| 前端页面组件 | 以 `NeurUI/src/pages/` 下 `*.vue` 当次盘点为准 |
 | API 端点模块 | 由真实 `create_app().openapi()` 生成，见下方读数 |
 | 通信渠道 | 14 种 |
 | 版本 | 1.0.0（`neurova/__init__.py` 的 `__version__`；代码内架构自称 CogArch 1.0.0） |
@@ -22,7 +22,7 @@ Neurova 是一个功能完整的 AI Agent 框架，核心特点是为每个 Agen
 > 事实源：`neurova.api.app.create_app().openapi()`；生成命令：`python scripts/generate_api_inventory.py --write`。
 <!-- API-FACTS:END -->
 
-> 表中数字核对基准 2026-11-19。
+> 表中规模项以仓库根实测命令为准，不在文档中手抄易漂移计数。
 
 ## 核心架构
 
@@ -198,7 +198,7 @@ Agent (2044 行文件, 类 1079 行/55 方法，拆分中)
 
 ### 前端 (`NeurUI/`)
 
-Vue 3 + TypeScript + Vite + Pinia + Ant Design Vue，90 个页面组件（`NeurUI/src/pages/` 实测，核对基准 2026-11-19）：
+Vue 3 + TypeScript + Vite + Pinia + Ant Design Vue（页面组件数以 `NeurUI/src/pages/` 实测为准）：
 
 - **核心**: ChatPage (约 142KB), DashboardPage, SettingPage, WorkflowPage（约 29KB，位于 `NeurUI/src/workflow/`）
 - **Agent 管理**: 15 个页面 (Form/List/Skill/Sleep/Channel/...)

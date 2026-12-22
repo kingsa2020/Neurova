@@ -58,8 +58,8 @@ class SessionRepository(ABC):
 
 ### 落地范围（本 ADR）
 
-1. **新建** [neurova/session_repository.py](file:///e:/项目/Neurova/neurova/session_repository.py)：定义 ABC + `get_session_repository()` / `reset_session_repository()` 工厂
-2. **改造** [neurova/session_manager.py](file:///e:/项目/Neurova/neurova/session_manager.py)：
+1. **新建** [neurova/session_repository.py](../../../neurova/session_repository.py)：定义 ABC + `get_session_repository()` / `reset_session_repository()` 工厂
+2. **改造** [neurova/session_manager.py](../../../neurova/session_manager.py)：
    - `SessionManager` 继承 `SessionRepository`
    - `SessionRecord` dataclass 添加 `title` / `user_id` 字段
    - `create_session(agent_id, user_id='', title='')` 改造：从仅返回 uuid 升级为**落盘空 session 文件**（修复 `list_sessions` 找不到的问题）
@@ -110,5 +110,5 @@ class SessionRepository(ABC):
 ## References
 
 - 改造报告：[) §7 架构观察
-- 测试文件：[tests/unit/test_session_repository.py](file:///e:/项目/Neurova/tests/unit/test_session_repository.py)
+- 测试文件：[tests/unit/test_session_repository.py](../../../tests/unit/test_session_repository.py)
 - 上游 ADR：[ADR 0003](./0003-memory-system-architecture.md) 分层架构 + 深度模块模式

@@ -49,5 +49,5 @@ MCP 是 Neurova 的"第三只手"——连接外部工具生态。安全加固�
 
 ## 相关文档
 
-- [工具层实现总结](../05-reports/tool_layers_implementation_summary.md)
+- 工具层实现总结（本地资料，未随仓库跟踪：`docs/05-reports/tool_layers_implementation_summary.md`）
 - [ADRs 复用](../01-architecture/adr/README.md)

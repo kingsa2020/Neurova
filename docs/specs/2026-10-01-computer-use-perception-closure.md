@@ -1,6 +1,6 @@
 # T-09 / T-12 收尾方案 —— 电脑操控感知面仅剩的两项未合验收
 
-> 上游事实源：[`docs/04-plans/2026-09-30-computer-use-repair-tickets.md`](../04-plans/2026-09-30-computer-use-repair-tickets.md)
+> 上游事实源：`docs/04-plans/2026-09-30-computer-use-repair-tickets.md`（本地资料，未随仓库跟踪：`docs/04-plans/2026-09-30-computer-use-repair-tickets.md`）
 > §26.6（T-01…T-16 **无待施工项**，只剩这两项验收未合，各卡一个外部条件）、
 > §23/§24（T-09 接缝地图与落地记录）、§13.3（T-12 五态读数与契约桩取证）。
 > 本文不重开施工面，只把"还差什么、在哪儿能证、证不出来怎么收口"写清。

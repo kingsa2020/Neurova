@@ -42,7 +42,6 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 APP_PROBE_WALL_S = 180
 
 INVENTORY = PROJECT_ROOT / "docs" / "02-api" / "api_inventory.md"
-LEDGER = PROJECT_ROOT / "docs" / "06-bugfix" / "历史悬空引用登记台账_2026-09-21.md"
 GENERATOR_NAME = "scripts.generate_api_inventory"
 DATE_PATTERN = re.compile(r"\d{4}-\d{2}-\d{2}")
 
@@ -55,11 +54,6 @@ def _generator():
 def _inventory_text() -> str:
     assert INVENTORY.is_file(), f"清单不存在: {INVENTORY.relative_to(PROJECT_ROOT)}"
     return io.open(INVENTORY, encoding="utf-8").read()
-
-
-def _ledger_text() -> str:
-    assert LEDGER.is_file(), f"台账不存在: {LEDGER.relative_to(PROJECT_ROOT)}"
-    return io.open(LEDGER, encoding="utf-8").read()
 
 
 _APP_PROBE = (
@@ -390,43 +384,3 @@ class TestGeneratedBlockIsWritableAndIdempotent:
         )
         assert restored == original, "生成器写回后的正文与真值不一致"
 
-
-LEGACY_LAYOUT = PROJECT_ROOT / "docs" / "09-dev-progress" / "api_inventory.md"
-pytestmark = pytest.mark.skipif(
-    not LEGACY_LAYOUT.exists(),
-    reason="docs 本地资料已退出跟踪，旧布局文档守卫不适用",
-)
-
-class TestScreeningAccountIsSettled:
-    """销账闭环：清单不再把人指错 → 指路条目入筛数归零，棘轮同步下调。"""
-
-    def test_pointer_entries_drop_to_zero(self):
-        scanner = importlib.import_module("scripts.scan_docs_refs")
-        rows = [row for row in scanner.navigationImpactRefs()
-                if row["form"] == scanner.IMPACT_FORM_POINTER]
-        assert not rows, (
-            f"重生成后仍有 {len(rows)} 条指路条目入筛——清单里还有不可解析的路径引用，"
-            "读者会顺着它走错路。"
-        )
-
-    def test_pointer_ratchet_is_lowered(self):
-        scanner = importlib.import_module("scripts.scan_docs_refs")
-        limit = int(io.open(scanner.POINTER_ENTRY_BASELINE, encoding="utf-8").read().strip())
-        assert limit == 0, (
-            f"棘轮基线仍为 {limit}：销账必须同批下调到 0（Issue #112 验收）。"
-        )
-
-    def test_ledger_records_regeneration_and_snapshot_date(self):
-        text = _ledger_text()
-        section = text.split("### 8.5")[-1].split("## 九")[0]
-        assert "已重生成" in section and DATE_PATTERN.search(section), (
-            "台账第八节未把该行改记为「已重生成 + 快照日期」——销账没落账。"
-        )
-
-    def test_navigation_placement_is_decided_and_recorded(self):
-        """导航归属必须做出决定并写下来：留作现行清单，或降级为历史快照。"""
-        text = _ledger_text()
-        section = text.split("### 8.5")[-1].split("## 九")[0]
-        assert "0-index/README.md" in section, (
-            "未记录导航归属的裁定（是否仍留在 `docs/0-index/README.md` 的领域入口表里）。"
-        )

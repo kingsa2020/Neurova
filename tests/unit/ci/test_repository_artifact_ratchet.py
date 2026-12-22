@@ -89,6 +89,7 @@ def test_generated_report_and_screenshot_paths_are_ignored() -> None:
         "audit-reports/repair-ledger-2026-11-16/S1-x.md",
         "audit-reports/arbitrary-report.txt",
         "gui-test-screenshots/new-run/dashboard.png",
+        "artifacts/pipeline-split/P1-current/neurova/context/orchestrator.py",
     )
     completed = subprocess.run(
         ["git", "-C", str(REPO_ROOT), "check-ignore", "--no-index", *paths],

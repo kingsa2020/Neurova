@@ -6,7 +6,7 @@
 
 ## Context
 
-`MemoryStorage`（[storage.py](file:///e:/项目/Neurova/neurova/cognitive_layers/memory_layer/storage.py)）是单层 JSON 持久化，对所有记忆一视同仁。但记忆有明显的访问热度梯度：
+`MemoryStorage`（[storage.py](../../../neurova/cognitive_layers/memory_layer/storage.py)）是单层 JSON 持久化，对所有记忆一视同仁。但记忆有明显的访问热度梯度：
 
 - 秒级访问：当前对话上下文
 - 分钟级访问：近期对话引用
@@ -21,7 +21,7 @@
 
 ## Decision
 
-引入 `CognitiveStorageEngine`（[cognitive_storage_engine.py:219](file:///e:/项目/Neurova/neurova/cognitive_layers/memory_layer/cognitive_storage_engine.py#L219)），实现 **LSM-Tree 风格的五层架构**：
+引入 `CognitiveStorageEngine`（[cognitive_storage_engine.py:219](../../../neurova/cognitive_layers/memory_layer/cognitive_storage_engine.py#L219)），实现 **LSM-Tree 风格的五层架构**：
 
 | 层级 | 枚举值 | 介质 | 时间窗口 | 用途 |
 |------|--------|------|----------|------|
@@ -32,8 +32,8 @@
 | L4_CRYSTAL | 4 | 永久 | 永久 | 结晶经验，consolidation 产物 |
 
 **关键设计**：
-1. `UnifiedMemoryNode`（[cognitive_storage_engine.py:54](file:///e:/项目/Neurova/neurova/cognitive_layers/memory_layer/cognitive_storage_engine.py#L54)）携带 `layer: StorageLayer` 字段，标识所属层级
-2. FTS5 全文索引仅在 L1_HOT 层（[cognitive_storage_engine.py:134-157](file:///e:/项目/Neurova/neurova/cognitive_layers/memory_layer/cognitive_storage_engine.py#L134)），含 `cse_au` UPDATE trigger（Tier 2 修复 Bug 2）
+1. `UnifiedMemoryNode`（[cognitive_storage_engine.py:54](../../../neurova/cognitive_layers/memory_layer/cognitive_storage_engine.py#L54)）携带 `layer: StorageLayer` 字段，标识所属层级
+2. FTS5 全文索引仅在 L1_HOT 层（[cognitive_storage_engine.py:134-157](../../../neurova/cognitive_layers/memory_layer/cognitive_storage_engine.py#L134)），含 `cse_au` UPDATE trigger（Tier 2 修复 Bug 2）
 3. `MemoryType` 枚举独立于 `models.MemoryType`（同名同值，按 value 互转，详见 [ADR 0005](./0005-neurova-recall-engine-signature.md) 转换方法）
 4. 与 `MemoryStorage` 并存：`MemoryStorage` 负责简单 CRUD，`CognitiveStorageEngine` 负责跨层热度管理
 

@@ -4219,3 +4219,5 @@ tests/unit/skills/test_skillSingleSource.py
 tests/unit/api/test_skill_tenant_pool.py
 # §4.5 不可达模块/零引用符号退役守卫（workflow_evaluator、零引用顶层符号、close_db_conn 关停接线；逐文件单跑全绿）
 tests/unit/security/test_section45_deadCodeRetired.py
+# §4.6 仓库卫生守卫（artifacts 快照退役、死脚本、文档链接、LFS checkout、私钥忽略、freshness 守卫激活）
+tests/unit/ci/test_section46_repo_hygiene.py

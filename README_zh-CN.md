@@ -35,7 +35,7 @@
 | **技术栈** | Python + FastAPI + SQLite（FTS5，无需外部数据库）· Vue 3 |
 | **怎么跑** | `docker compose up -d` → API 在 `127.0.0.1:9527`（Web UI 见[快速开始](#快速开始)） |
 | **协议** | MIT |
-| **当前状态** | v1.0.0 · 后端 846 个测试文件 · 前端 614 个用例 · CI 覆盖率门禁 |
+| **当前状态** | v1.0.0 · 后端测试见 `tests/README.md` · 前端测试见 `NeurUI` · CI 覆盖率门禁 |
 | **诚实的短板** | 文档以中文为先 · 多个子系统默认关闭 · Docker 镜像**只含后端** |
 
 <!-- DEMO:GIF
@@ -1421,9 +1421,9 @@ Neurova 采用完整的测试金字塔覆盖（后端 pytest + 前端 Vitest）�
 
 | 模块 | 规模 | 状态 |
 |------|------------|------|
-| 后端测试 | 846 个测试文件（unit 703 / integration 54，另有 e2e、performance） | 核心模块全覆盖 |
-| 前端测试 | 42 个 Vitest 测试文件，614 条用例全绿 | 组件和 API 测试 |
-| CI 门禁 | GitHub Actions 六 job + coverage 60% 门禁 + vue-tsc + CodeQL | 已启用 |
+| 后端测试 | 以 `tests/README.md` 的实测命令为准（unit / integration / e2e / performance） | 核心模块全覆盖 |
+| 前端测试 | 以 `cd NeurUI && npm run test` 当次输出为准 | 组件和 API 测试 |
+| CI 门禁 | GitHub Actions 多 job + coverage 60% 门禁 + vue-tsc + CodeQL | 已启用 |
 
 ### 快速运行测试
 
@@ -1448,7 +1448,7 @@ pytest tests/unit/ --cov=neurova --cov-report=html
 ### 测试目录结构
 
 ```
-tests/                          # 后端测试（846 个测试文件）
+tests/                          # 后端测试（以 tests/README.md 口径为准）
 ├── unit/                       # 单元测试（703 个文件，按模块分目录）
 │   ├── core/                   # 核心模块测试
 │   ├── memory/                 # 记忆系统测试
@@ -1459,12 +1459,12 @@ tests/                          # 后端测试（846 个测试文件）
 │   ├── neurflow/               # NeurFlow 工作流引擎测试
 │   ├── context/                # 上下文管线测试
 │   └── ...                     # 其他模块
-├── integration/                # 集成测试（54 个文件）
+├── integration/                # 集成测试
 ├── e2e/                        # 端到端测试
 ├── performance/                # 性能测试
 └── conftest.py                 # 共享 fixtures（mock_logger、mock_agent 等）
 
-NeurUI/src/                     # 前端测试（42 个 Vitest 文件）
+NeurUI/src/                     # 前端测试（以 npm run test 当次输出为准）
 └── **/*.test.ts / *.spec.ts    # 组件、Store、API 模块测试
 ```
 
@@ -1938,7 +1938,7 @@ pip install -r requirements-full.lock
 # 启动后端服务（端口 9527）
 python start.py --backend
 # 或者直接使用 uvicorn
-python -m uvicorn neurova.api.app:app --reload --host 0.0.0.0 --port 9527
+python -m uvicorn neurova.api.app:create_app --factory --reload --host 0.0.0.0 --port 9527
 ```
 
 ### 前端启动（NeurUI）
@@ -2032,7 +2032,7 @@ Neurova/
 │   │   └── workflow/            # 工作流页面与组件（WorkflowPage.vue）
 │   └── dist/                    # 构建产物
 │
-├── tests/                       # 后端测试（846 个 pytest 文件）
+├── tests/                       # 后端测试
 │   ├── unit/                    # 单元测试（按模块分目录）
 │   ├── integration/             # 集成测试
 │   ├── e2e/                     # 端到端测试

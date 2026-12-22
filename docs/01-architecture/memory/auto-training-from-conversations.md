@@ -6,7 +6,7 @@
 
 > **历史设计（2026-06-12）**：本文是通用记忆栈/自动训练设计，**不是**
 > `arXiv:2605.15156` 的方法拆解；论文机制（EM/MEM、反思 QA、多轮协议）见
-> [`2026-12-09-memory-compilation-and-multihop-eval-plan.md`](../../04-plans/2026-12-09-memory-compilation-and-multihop-eval-plan.md) §1。
+> `2026-12-09-memory-compilation-and-multihop-eval-plan.md`（本地资料，未随仓库跟踪：`docs/04-plans/2026-12-09-memory-compilation-and-multihop-eval-plan.md`） §1。
 > 外部研究仅作背景，不可作事实源。
 
 ## 1. 问题分析

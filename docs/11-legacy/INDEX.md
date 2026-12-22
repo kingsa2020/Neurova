@@ -1,7 +1,8 @@
-# Neurova 文档单一事实源（Documentation Single Source of Truth）
+# Neurova 历史文档索引（归档快照）
 
-> 本文件是 Neurova 文档体系的**唯一权威入口**。所有文档的阅读顺序、归属领域、权威版本都以此为准。
-> 新增或移动任何文档前，必须先更新本索引。
+> **历史归档**：本文件保留旧文档布局盘点，不再维护，也**不是**现行导航入口。
+> 现行文档入口见 [`docs/INDEX.md`](../INDEX.md)，领域索引见 [`docs/0-index/README.md`](../0-index/README.md)。
+> 下文旧路径仅作历史留档，不保证仍可达；新增或移动文档请改现行索引。
 
 ## 0. 阅读顺序（新人必读）
 
@@ -130,7 +131,7 @@
 `code-review-report.md`、`navigation-audit-report.md`、`navigation-fix-summary.md`、
 `audit-skeleton-and-spec-compliance.md`、`external_cli_integration_report.md`、
 `voice_system_cross_validation_report.md`、`voice_system_validation_summary.md`、
-`voice-engine-integration-summary.md`、`test-results-2026-06-11.md`、
+`voice-engine-integration-summary.md`、
 `协作模块完整性检查报告.md`、`cache-cleanup-report.md`、`skeleton_files_implementation_progress.md`
 
 ### 2.6 产品 / 品牌 / 鸿蒙端

@@ -9,7 +9,7 @@
 > MemoryRetriever/FusionNetwork 的神经检索栈，**不是** `arXiv:2605.15156`
 > 的方法拆解；这些类在 `neurova/` 无实现。现役架构以
 > [retrieval-spine.md](retrieval-spine.md) 为准；论文机制见
-> [记忆编译计划](../../04-plans/2026-12-09-memory-compilation-and-multihop-eval-plan.md) §1。
+> 记忆编译计划（本地资料，未随仓库跟踪：`docs/04-plans/2026-12-09-memory-compilation-and-multihop-eval-plan.md`） §1。
 > 外部研究仅作背景，不可作事实源。
 
 ## 1. 系统架构

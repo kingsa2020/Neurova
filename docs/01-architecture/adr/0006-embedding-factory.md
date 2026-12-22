@@ -6,14 +6,14 @@
 
 ## Context
 
-`SemanticSearch`（[semantic_search.py](file:///e:/项目/Neurova/neurova/cognitive_layers/memory_layer/semantic_search.py)）支持两种模式：
+`SemanticSearch`（[semantic_search.py](../../../neurova/cognitive_layers/memory_layer/semantic_search.py)）支持两种模式：
 - **embedding 模式**：用 ONNX 向量计算语义相似度（精确）
 - **关键词模式**：用 TF-IDF + 关键词计数（降级）
 
 **Bug 12**（3C 修复）：`get_semantic_search(embedding_model=None)` 是全局单例，首次创建后忽略所有 `embedding_model` 参数。若首次创建时 ONNX 模型未安装，后续即使模型可用也无法注入，引擎永久降级为关键词模式。
 
 **根因**：
-1. [embedding/__init__.py](file:///e:/项目/Neurova/neurova/embedding/__init__.py) 仅导出 `ONNXEmbeddingEngine` 类，无工厂函数
+1. [embedding/__init__.py](../../../neurova/embedding/__init__.py) 仅导出 `ONNXEmbeddingEngine` 类，无工厂函数
 2. `get_semantic_search()` 不尝试懒加载全局 embedding 引擎
 3. 单例无重置机制，测试无法隔离
 
@@ -21,7 +21,7 @@
 
 **三层单例工厂 + 懒加载 + 测试重置**：
 
-### 1. embedding 工厂（[embedding/__init__.py:25-51](file:///e:/项目/Neurova/neurova/embedding/__init__.py#L25)）
+### 1. embedding 工厂（[embedding/__init__.py:25-51](../../../neurova/embedding/__init__.py#L25)）
 
 ```python
 _embedding_engine = None
@@ -52,7 +52,7 @@ def _reset_embedding_engine():
     _embedding_engine = None
 ```
 
-### 2. SemanticSearch 单例修正（[semantic_search.py:239-275](file:///e:/项目/Neurova/neurova/cognitive_layers/memory_layer/semantic_search.py#L239)）
+### 2. SemanticSearch 单例修正（[semantic_search.py:239-275](../../../neurova/cognitive_layers/memory_layer/semantic_search.py#L239)）
 
 ```python
 def get_semantic_search(embedding_model=None, use_embedding=True):

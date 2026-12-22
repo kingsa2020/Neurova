@@ -1,5 +1,5 @@
 
-# Neutesting - Neurova 测试框架
+# Neurova 测试框架说明（tests/）
 
 ## 🎯 关于 Neutesting
 
@@ -12,21 +12,12 @@
 
 本目录包含 Neutesting 的完整实现，专为 Neurova 项目设计。
 
-## 📊 测试规模读数（核对基准 2026-11-19）
+## 📊 测试规模读数
 
-> 口径：测试文件数按 `find tests -name 'test_*.py' | wc -l` 计；测试函数数按
-> `grep -rE '^\s*(async )?def test_' tests --include='*.py' | wc -l` 计。
-> 不再维护"逐模块通过数"快照——那是会过期的读数，实时结果以当次 `pytest` 输出为准。
-
-| 测试层 | 测试文件数 | 测试函数数 |
-|--------|-----------|-----------|
-| unit（单元测试） | 2684 | 23546 |
-| integration（集成测试） | 58 | 568 |
-| e2e（端到端测试） | 5 | 26 |
-| performance（性能测试） | 10 | 72 |
-| fixtures（共享测试数据） | 1 | 6 |
-| 其他历史目录（api/core/llm/test_api/test_memory/test_channels 等） | 59 | 589 |
-| **总计** | **2817** | **24807** |
+> 不维护手抄数字（会随增删漂移）；需要读数时在仓库根执行：
+> `find tests -name 'test_*.py' | wc -l`（测试文件数）与
+> `grep -rE '^\s*(async )?def test_' tests --include='*.py' | wc -l`（测试函数数）。
+> 分层目录见下方「目录结构」，实时结果以当次 `pytest` 输出为准。
 
 ## 🐛 已修复的 Bug
 
@@ -72,25 +63,25 @@ tests/                          # Neutesting 根目录（pytest 配置在仓库�
 │   └── comprehensive_test_runner.py
 ├── fixtures/                # 共享测试数据（知识库评测语料等 JSON）
 │
-├── unit/                    # Neutesting 单元测试层（2684 个测试文件 / 23546 个测试函数）
+├── unit/                    # Neutesting 单元测试层（按模块分目录）
 │   ├── agent/  api/  knowledge/  evolution/  core/  context/  memory/
 │   ├── skills/  llm/  channels/  tools/  security/  neurflow/  cognitive_layers/
 │   └── ...                  # 共 59 个模块子目录，不逐一罗列
 │
-├── integration/            # Neutesting 集成测试层（58 个测试文件）
+├── integration/            # Neutesting 集成测试层
 │   ├── conftest.py         # 集成测试配置和fixtures
 │   ├── test_agent_loop.py
 │   ├── test_chat_closed_loop.py
 │   ├── test_memory_system.py
 │   └── ...
 │
-├── e2e/                   # Neutesting 端到端测试层（5 个测试文件）
+├── e2e/                   # Neutesting 端到端测试层
 │   ├── conftest.py         # E2E测试配置和fixtures
 │   ├── test_backend_boot.py
 │   ├── test_mock_chat_e2e.py
 │   └── test_phase4_integration.py
 │
-└── performance/           # Neutesting 性能测试层（10 个测试文件）
+└── performance/           # Neutesting 性能测试层
     ├── knowledge/test_admissionThroughput.py
     ├── memory/test_memoryRecallBenchmark.py
     ├── memory/test_associativeRecallGate.py
@@ -101,7 +92,7 @@ tests/                          # Neutesting 根目录（pytest 配置在仓库�
 ```
 
 > 注：`tests/` 下另有 `api/`、`core/`、`llm/`、`test_api/`、`test_memory/`、
-> `test_channels/`、`archive/`、`manual/` 等历史目录（合计 59 个测试文件），
+> `test_channels/`、`archive/`、`manual/` 等历史目录，
 > 按 `AGENTS.md` 的测试目录纪律逐步归位到上述标准层。
 
 ## 🚀 快速开始

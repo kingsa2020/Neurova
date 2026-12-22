@@ -46,7 +46,7 @@
 | 文档 | 内容 | 必读 |
 |------|------|------|
 | [../CONTEXT.md](../CONTEXT.md) | 项目上下文、架构概览、技术栈 | ✅ 开发者必读 |
-| [DOCS_ALIGNMENT_PLAN.md](../04-plans/DOCS_ALIGNMENT_PLAN.md) | 文档对齐计划、更新策略 | 开发者参考 |
+| DOCS_ALIGNMENT_PLAN.md（本地资料，未随仓库跟踪：`docs/04-plans/DOCS_ALIGNMENT_PLAN.md`） | 文档对齐计划、更新策略 | 开发者参考 |
 
 ## 🎯 按角色推荐阅读
 

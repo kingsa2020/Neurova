@@ -1,8 +1,9 @@
 {
-  "max_tracked_bytes": 73365830,
+  "max_tracked_bytes": 3198132,
   "scope": [
     "audit-reports/",
-    "gui-test-screenshots/"
+    "gui-test-screenshots/",
+    "artifacts/"
   ],
-  "note": "2026-11-28 当前 Git 索引实测基线；只降不升，历史清理需另行显式授权"
+  "note": "2026-12-22 按清理 artifacts/pipeline-split 后的 Git 索引实测定基线；只降不升，历史清理需另行显式授权"
 }

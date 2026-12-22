@@ -48,6 +48,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          lfs: true
           # pyflakes 增量门需要 merge-base 与 origin/main；depth=1 取不到基线。
           fetch-depth: 0
 
@@ -92,6 +93,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          lfs: true
 
       - uses: actions/setup-python@v5
         with:
@@ -108,6 +111,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          lfs: true
 
       - uses: actions/setup-python@v5
         with:
@@ -126,6 +131,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          lfs: true
 
       - uses: actions/setup-python@v5
         with:
@@ -159,6 +166,8 @@ jobs:
       shards: ${{ steps.matrix.outputs.shards }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          lfs: true
       - id: matrix
         run: python scripts/ci/protected_shard_matrix.py --github-output >> "$GITHUB_OUTPUT"
 
@@ -190,6 +199,7 @@ jobs:
       #   失败点名的是一屏无关条目。由 tests/unit/ci/…registration_history.py 反锁。
       - uses: actions/checkout@v4
         with:
+          lfs: true
           fetch-depth: 0
 
       - uses: actions/setup-python@v5
@@ -245,6 +255,8 @@ jobs:
     needs: unit-tests
     steps:
       - uses: actions/checkout@v4
+        with:
+          lfs: true
 
       - uses: actions/setup-python@v5
         with:
@@ -279,6 +291,8 @@ jobs:
     needs: static-gate
     steps:
       - uses: actions/checkout@v4
+        with:
+          lfs: true
 
       - uses: actions/setup-python@v5
         with:
@@ -309,6 +323,8 @@ jobs:
         working-directory: NeurUI
     steps:
       - uses: actions/checkout@v4
+        with:
+          lfs: true
 
       - uses: actions/setup-node@v4
         with:
@@ -347,6 +363,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          lfs: true
 
       - uses: actions/setup-python@v5
         with:
@@ -365,6 +383,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          lfs: true
 
       - uses: actions/setup-python@v5
         with:
@@ -439,6 +459,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          lfs: true
 
       - uses: actions/setup-python@v5
         with:

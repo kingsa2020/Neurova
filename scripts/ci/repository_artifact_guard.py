@@ -14,7 +14,7 @@ from typing import List, Sequence, Tuple
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_BASELINE = REPO_ROOT / "scripts" / "ci" / "repository_artifact_baseline.json"
 MODEL_LFS_MIN_BYTES = 5 * 1024 * 1024
-ARTIFACT_PREFIXES = ("audit-reports/", "gui-test-screenshots/")
+ARTIFACT_PREFIXES = ("audit-reports/", "gui-test-screenshots/", "artifacts/")
 
 
 def _trackedBlobs(repoRoot: Path) -> List[Tuple[str, int]]:

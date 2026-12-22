@@ -9,8 +9,8 @@
 `semantic_search_api.py` 4 个端点（`/hybrid` / `/bm25` / `/vector` / `/compare`）原为空壳，返回空 `results: []`（Bug 11）。需实现真实检索逻辑，但项目内无统一检索后端：
 
 **探索发现**：
-- 无真实 BM25 实现（仅 `TFIDFBackend` 在 [vector_search_advanced.py:266](file:///e:/项目/Neurova/neurova/cognitive_layers/memory_layer/vector_search_advanced.py#L266)）
-- FTS5 仅在 `CognitiveStorageEngine` 孤立模块（[cognitive_storage_engine.py:134](file:///e:/项目/Neurova/neurova/cognitive_layers/memory_layer/cognitive_storage_engine.py#L134)），`MemoryStorage` 无文本搜索方法
+- 无真实 BM25 实现（仅 `TFIDFBackend` 在 `vector_search_advanced.py:266`（历史实现，已退役））
+- FTS5 仅在 `CognitiveStorageEngine` 孤立模块（[cognitive_storage_engine.py:134](../../../neurova/cognitive_layers/memory_layer/cognitive_storage_engine.py#L134)），`MemoryStorage` 无文本搜索方法
 - `vector_search_advanced` 函数不存在，实际是 `AdvancedVectorSearch` 类 + `create_vector_search` 工厂
 - `SemanticSearch.search_by_keywords()` 返回 `List[str]`（仅 id，无分数）
 - `SemanticSearch.compute_similarity(text1, text2)` 返回 0.0-1.0
@@ -20,7 +20,7 @@
 
 **纯 Python 实现 Okapi BM25 + RRF 三路融合**，接入现有 `MemoryManager` + `SemanticSearch`。
 
-### 1. BM25 实现（[semantic_search_api.py:102-151](file:///e:/项目/Neurova/neurova/api/endpoints/semantic_search_api.py#L102)）
+### 1. BM25 实现（[semantic_search_api.py:102-151](../../../neurova/api/endpoints/semantic_search_api.py#L102)）
 
 Okapi BM25 参数：`k1=1.5`, `b=0.75`
 - 中英文分词：`_tokenize()` 复用 `semantic_search._extract_keywords` 简化版（英文按空格 + 中文 2-4 字片段）
@@ -28,7 +28,7 @@ Okapi BM25 参数：`k1=1.5`, `b=0.75`
 - 分数归一化到 [0,1]（除以最大原始分数）
 - 不过滤零分文档（调用方可能需对比 relevant vs irrelevant）
 
-### 2. RRF 融合（[semantic_search_api.py:153-175](file:///e:/项目/Neurova/neurova/api/endpoints/semantic_search_api.py#L153)）
+### 2. RRF 融合（[semantic_search_api.py:153-175](../../../neurova/api/endpoints/semantic_search_api.py#L153)）
 
 Reciprocal Rank Fusion：`RRF(d) = Σ w_i / (k + r_i(d))`
 - `k=60`（业界默认）

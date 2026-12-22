@@ -51,4 +51,4 @@ LLM 不是"一个 API 密钥"，而是"一个生态"。元数据化让系统自�
 ## 相关文档
 
 - [API 供应商端点](../02-api/API_REFERENCE.md)
-- [LLM 配置模块设计](../09-dev-progress/module_designs/llm_config.md)
+- LLM 配置模块设计（本地资料，未随仓库跟踪：`docs/09-dev-progress/module_designs/llm_config.md`）

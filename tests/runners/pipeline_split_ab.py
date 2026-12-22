@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""三大管线拆分的可恢复 A/B 证据 runner。"""
+"""三大管线拆分的可恢复 A/B 证据 runner（快照写本地忽略目录 artifacts/pipeline-split/，不入库）。"""
 from __future__ import annotations
 
 import argparse

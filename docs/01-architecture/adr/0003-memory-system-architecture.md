@@ -7,14 +7,14 @@
 ## Context
 
 > **口径更正（2026-09-21）**：本节把「17 维分类体系」当既定事实陈述，实测该数字在代码中
-> 无对应枚举（详见 [architecture-findings.md u1](../../architecture-model/architecture-findings.md)）。
+> 无对应枚举（详见 architecture-findings.md u1（本地资料，未随仓库跟踪：`docs/architecture-model/architecture-findings.md`））。
 > 分类值域的唯一事实源为 `memory_layer/models.py`（7 类型 + 7 分类 + 4 视角），
 > 裁决见 [ADR 0018](./0018-memory-classification-vocabulary.md)。
 
 Neurova 记忆系统历经多轮演进，存在以下架构问题（Tier 1-4 重构前）：
 
 1. **17 维分类体系散落**：`memory_layer/` 下 7 个核心模块（manager / storage / models / neurova_recall / semantic_search / cognitive_storage_engine / temperature）职责边界模糊
-2. **持久化层缺失关键方法**：`MemoryStorage` 仅有 `delete`（[storage.py:321](file:///e:/项目/Neurova/neurova/cognitive_layers/memory_layer/storage.py#L321)），缺 `get_recent_memories` / `delete_memory`，调用方被迫绕路
+2. **持久化层缺失关键方法**：`MemoryStorage` 仅有 `delete`（[storage.py:321](../../../neurova/cognitive_layers/memory_layer/storage.py#L321)），缺 `get_recent_memories` / `delete_memory`，调用方被迫绕路
 3. **检索引擎构造签名错误**：`NeurovaRecallEngine` 真实签名为 `memory_manager=` 唯一注入点，但 `memory_layer.py:170` 用了 6 个不存在的 kwarg（`storage=` / `temperature_engine=` / `config=` 等），运行时必抛 TypeError
 4. **API 端点空壳**：4 个语义搜索端点（`/hybrid` / `/bm25` / `/vector` / `/compare`）返回空 `results: []`
 5. **4 套 dataclass 量纲冲突**：详见 [ADR 0001](./0001-unify-memory-dataclass.md)

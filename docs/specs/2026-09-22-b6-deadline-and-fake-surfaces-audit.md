@@ -81,7 +81,7 @@ D5 的裁决是「反思改'进视图才记账'并配降档兜底」。main 现�
 `register_negative_feedback`（只降不删，跌破 0.3 转 rejected），连续
 `VIEW_MISS_LIMIT = 3` 轮未进视图触发。读数
 `get_context_health()["reflection_injection"]`（生产读者 = /metrics 既有抓取面）。
-详见[台账 §28](../05-reports/上下文三链路修复台账_2026-09-21.md)。
+详见台账 §28（本地资料，未随仓库跟踪：`docs/05-reports/上下文三链路修复台账_2026-09-21.md`）。
 
 ## 3. 工单拆分（垂直切片）
 

@@ -6,9 +6,9 @@
 
 ## Context
 
-`NeurovaRecallEngine`（[neurova_recall.py:504](file:///e:/项目/Neurova/neurova/cognitive_layers/memory_layer/neurova_recall.py#L504)）是记忆检索的核心深模块，5 通道并行 + 意图钻取。但其构造签名在两处调用点与真实定义不匹配，导致运行时 TypeError：
+`NeurovaRecallEngine`（[neurova_recall.py:504](../../../neurova/cognitive_layers/memory_layer/neurova_recall.py#L504)）是记忆检索的核心深模块，5 通道并行 + 意图钻取。但其构造签名在两处调用点与真实定义不匹配，导致运行时 TypeError：
 
-**真实签名**（[neurova_recall.py:515-526](file:///e:/项目/Neurova/neurova/cognitive_layers/memory_layer/neurova_recall.py#L515)）：
+**真实签名**（[neurova_recall.py:515-526](../../../neurova/cognitive_layers/memory_layer/neurova_recall.py#L515)）：
 ```python
 def __init__(
     self,
@@ -24,7 +24,7 @@ def __init__(
 ):
 ```
 
-**Bug 9（4B.3 修复）** — [mem_core.py:381](file:///e:/项目/Neurova/neurova/mem_core.py#L381)：
+**Bug 9（4B.3 修复）** — [mem_core.py:381](../../../neurova/mem_core.py#L381)：
 ```python
 # 错误：用了 storage= / temperature_engine= / config= 等 6 个不存在的 kwarg
 NeurovaRecallEngine(storage=..., temperature_engine=..., config=..., ...)
@@ -32,7 +32,7 @@ NeurovaRecallEngine(storage=..., temperature_engine=..., config=..., ...)
 NeurovaRecallEngine(memory_manager=self.memory_manager, ...)
 ```
 
-**Bug 14（3D.4 修复）** — [memory_layer.py:170](file:///e:/项目/Neurova/neurova/cognitive_layers/memory_layer/memory_layer.py#L170)：
+**Bug 14（3D.4 修复）** — `memory_layer.py:170`（历史路径，模块拆分后退役）：
 ```python
 # 错误：同样用了 6 个不存在的 kwarg
 NeurovaRecallEngine(storage=, temperature_engine=, emotion_analyzer=, tkg=, vector_search=, config=)
@@ -78,6 +78,6 @@ NeurovaRecallEngine(memory_manager=self._memory_manager, max_workers=4, timeout_
 ## References
 
 - [ADR 0003: 记忆系统架构](./0003-memory-system-architecture.md)
-- Bug 9 修复：[mem_core.py:381](file:///e:/项目/Neurova/neurova/mem_core.py#L381)（4B.3）
-- Bug 14 修复：[memory_layer.py:170](file:///e:/项目/Neurova/neurova/cognitive_layers/memory_layer/memory_layer.py#L170)（3D.4）
+- Bug 9 修复：[mem_core.py:381](../../../neurova/mem_core.py#L381)（4B.3）
+- Bug 14 修复：`memory_layer.py:170`（历史路径，模块拆分后退役）（3D.4）
 - 实现位置：`neurova/cognitive_layers/memory_layer/neurova_recall.py:504-540`

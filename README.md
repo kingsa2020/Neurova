@@ -28,7 +28,7 @@ English | [简体中文](README_zh-CN.md)
 - **Embeddings**: local ONNX (bge-small-zh-v1.5), auto-degrading to TF-IDF / fastembed / FAISS by environment
 - **Frontend**: Vue 3 + TypeScript + Vite + Pinia (11 UI languages)
 - **LLMs**: 35+ providers with metadata-driven auto-discovery and per-request-type routing
-- **Quality**: 846 backend pytest files, 614 frontend Vitest cases, CI with CodeQL and a coverage gate
+- **Quality**: pytest backend suite + Vitest frontend suite (see `tests/README.md` and `NeurUI` for live commands), CI with CodeQL and a coverage gate
 
 > **Why "memory-first"?** Most agent frameworks treat memory as "dump chat history into a vector store". Neurova treats it as a physical system: memories carry temperature, cool down over time, get consolidated while the agent sleeps, and are retrieved through a mixture-of-experts routing with volume-rendering-style fusion. When nothing matches, it says so instead of hallucinating.
 
@@ -41,7 +41,7 @@ English | [简体中文](README_zh-CN.md)
 | **Stack** | Python + FastAPI + SQLite (FTS5, no external DB) · Vue 3 |
 | **Run** | `docker compose up -d` → API on `127.0.0.1:9527` (Web UI: see [Quick start](#quick-start)) |
 | **License** | MIT |
-| **Status** | v1.0.0 · 846 backend test files · 614 frontend cases · CI coverage gate |
+| **Status** | v1.0.0 · backend/frontend test counts read from live test runs · CI coverage gate |
 | **Honest gaps** | Docs are Chinese-first · several subsystems are off by default · the Docker image ships the **backend only** |
 
 <!-- DEMO:GIF
@@ -157,7 +157,7 @@ w_i = query-intent weight
 
 Unlike a plain weighted sum, channels attenuate each other through transmittance — the fusion is smoother and more coherent.
 
-![NeurovaRecallEngine six-channel retrieval](docs/architecture/assets/neurova-recall-engine.png)
+（图：NeurovaRecallEngine six-channel retrieval，本地资料未随仓库跟踪：`docs/architecture/assets/neurova-recall-engine.png`）
 
 | Channel | Role | Density |
 |------|------|------|
@@ -230,7 +230,7 @@ Design doc: `docs/01-architecture/15-emotion-resonance-engine.md`.
 
 Full loop: `input → observe → recall → reason → decide → orchestrate → execute → reflect → consolidate → evolve`.
 
-![Shared Core architecture](docs/architecture/assets/shared-core.png)
+（图：Shared Core architecture，本地资料未随仓库跟踪：`docs/architecture/assets/shared-core.png`）
 
 > Each agent has its own **brain** (database) and **office** (working directory); all agents share one **cerebellum** (orchestration), **brainstem** (execution) and **spinal cord** (infrastructure).
 
@@ -487,9 +487,9 @@ request → JWT auth → role gate (admin/user) → firewall pre-check → param
 
 | Suite | Scale | Status |
 |------|------------|------|
-| Backend (pytest) | 846 test files (unit 703 / integration 54 / e2e / performance) | core modules covered |
-| Frontend (Vitest) | 42 test files, 614 cases green | components & API tests |
-| CI | GitHub Actions 6 jobs + 60% coverage gate + vue-tsc + CodeQL | enabled |
+| Backend (pytest) | live counts from `tests/README.md` commands (unit / integration / e2e / performance) | core modules covered |
+| Frontend (Vitest) | live counts from `cd NeurUI && npm run test` | components & API tests |
+| CI | GitHub Actions jobs + 60% coverage gate + vue-tsc + CodeQL | enabled |
 
 ```bash
 pytest tests/unit/ -v                 # unit tests
@@ -548,7 +548,7 @@ Requirements: Python ≥ 3.10, Node.js 22+.
 # backend (port 9527)
 pip install -r requirements-full.lock
 python start.py --backend
-# or: python -m uvicorn neurova.api.app:app --reload --host 0.0.0.0 --port 9527
+# or: python -m uvicorn neurova.api.app:create_app --factory --reload --host 0.0.0.0 --port 9527
 
 # frontend NeurUI (port 8100, /api and /ws proxy to 9527)
 cd NeurUI && npm install && npm run dev
@@ -579,8 +579,8 @@ Neurova/
 │   ├── context/                 # living context pool
 │   ├── channels/                # 14 messaging channels
 │   └── ...                      # auth, security, skills, tts/asr, media…
-├── NeurUI/                      # frontend (Vue 3 + TS, 60 pages, 11 locales)
-├── tests/                       # backend tests (846 files)
+├── NeurUI/                      # frontend (Vue 3 + TS, 11 locales)
+├── tests/                       # backend tests
 ├── docs/                        # documentation (single source of truth index)
 ├── Mobile/                      # harmony / android-native clients
 └── start.py / cli.py            # launcher / REPL chat client
@@ -593,8 +593,8 @@ Neurova/
 
 ## Where this is
 
-Solo-built since 2026-05, first stable release (v1.0.0, 2026-12-01). 846 backend test files and
-614 frontend cases pass in CI, but this is one person's project, not a funded
+Solo-built since 2026-05, first stable release (v1.0.0, 2026-12-01). Backend pytest and
+frontend Vitest suites run in CI, but this is one person's project, not a funded
 product — expect sharp edges and fast movement.
 
 If the idea of "agents that remember you, and are allowed to forget" resonates,
