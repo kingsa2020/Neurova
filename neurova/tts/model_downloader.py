@@ -494,44 +494,6 @@ def _resolve_engines(source: str, registry: dict) -> list:
     return engines
 
 
-def _with_progress_polling(model_dir: Path, download_fn) -> None:
-    """下载执行 + 目录体积轮询推送进度（各引擎共用的进度壳）。
-
-    下载函数异常时停止轮询后原样抛出；进度失败绝不影响下载本身。
-    """
-    import threading
-    import time
-
-    stop_event = threading.Event()
-
-    def _poll_progress():
-        while not stop_event.is_set():
-            try:
-                current_size = _dir_size(model_dir)
-                if download_fn.progress_callback:
-                    download_fn.progress_callback(
-                        DownloadProgress(
-                            model_name=download_fn.model_name,
-                            total_size=max(current_size, 1),
-                            downloaded_size=current_size,
-                            percentage=0.0,  # 体积未知时恒 0（MS 镜像无 size_hint）
-                            speed=0.0,
-                            eta=0.0,
-                        )
-                    )
-            except Exception:
-                pass
-            stop_event.wait(0.5)
-
-    poll_thread = threading.Thread(target=_poll_progress, daemon=True)
-    poll_thread.start()
-    try:
-        download_fn()
-    finally:
-        stop_event.set()
-        poll_thread.join(timeout=1.0)
-
-
 def _download_via_modelscope(registry: dict, model_dir: Path, progress_cb=None) -> None:
     """ModelScope 源（国内直连硬可靠；仅 registry.ms_repo_id 存在时启用）。"""
     from modelscope import snapshot_download as ms_snapshot
@@ -610,37 +572,6 @@ def _download_via_huggingface(registry: dict, model_dir: Path, progress_cb=None)
         resume_download=True,
         tqdm_class=None,
     )
-
-
-def _parse_size_hint(size_hint: str) -> int:
-    """解析形如 '~130MB' / '~8GB' 的体积字符串为字节数。
-
-    Returns:
-        字节数；解析失败返回 0。
-    """
-    try:
-        s = size_hint.strip().lower().lstrip("~")
-        # 数字部分
-        num = ""
-        unit = ""
-        for ch in s:
-            if ch.isdigit() or ch == ".":
-                num += ch
-            else:
-                unit += ch
-        num_f = float(num) if num else 0.0
-        unit = unit.strip()
-        if unit in ("gb", "g"):
-            return int(num_f * 1024**3)
-        if unit in ("mb", "m"):
-            return int(num_f * 1024**2)
-        if unit in ("kb", "k"):
-            return int(num_f * 1024)
-        if unit in ("b", ""):
-            return int(num_f)
-        return int(num_f * 1024**2)  # 默认按 MB 处理
-    except Exception:
-        return 0
 
 
 def _dir_size(path: Path) -> int:

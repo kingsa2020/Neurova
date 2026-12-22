@@ -307,7 +307,3 @@ def get_voice_context_module() -> VoiceContextModule:
     return VoiceContextModule()
 
 
-def reset_voice_context_module():
-    """重置 VoiceContextModule 单例"""
-    global _voice_context_module_instance
-    _voice_context_module_instance = None

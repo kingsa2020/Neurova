@@ -59,22 +59,6 @@ class TestVoiceMemoryBridgeAsyncio:
         except NameError as e:
             pytest.fail(f"shutdown() 抛出 NameError: {e}")
 
-    def test_reset_calls_shutdown(self):
-        """验证 reset_voice_memory_bridge 调用 shutdown"""
-        from neurova.voice_memory_bridge import (
-            init_voice_memory_bridge,
-            reset_voice_memory_bridge,
-            get_voice_memory_bridge,
-        )
-
-        # 初始化
-        bridge = init_voice_memory_bridge()
-        assert get_voice_memory_bridge() is not None
-
-        # 重置
-        reset_voice_memory_bridge()
-        assert get_voice_memory_bridge() is None
-
 
 # ============================================================
 # Fix 2+3: Agent.shutdown() 资源清理

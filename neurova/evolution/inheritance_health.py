@@ -190,18 +190,6 @@ def getInheritanceHealthStore() -> InheritanceHealthStore:
     return _STORE
 
 
-def markInheritanceIfEvolved(tenantId: str, agentId: str, fromModel: str,
-                             toModel: str) -> None:
-    """D2 挂点一门面：实际变更 + 有进化产物才打标记（同名重发不打）。"""
-    if not str(fromModel or "").strip() or not str(toModel or "").strip():
-        return
-    if str(fromModel) == str(toModel):
-        return
-    if not hasEvolutionEvidence(agentId):
-        return
-    markInheritancePending(tenantId, agentId, fromModel, toModel)
-
-
 def markInheritancePending(tenantId: str, agentId: str, fromModel: str,
                            toModel: str) -> None:
     """模块级门面：打换代继承标记（参数序与 store 方法一致：租户段在前）。"""

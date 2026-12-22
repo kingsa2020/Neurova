@@ -389,10 +389,6 @@ def isPairingRefShape(value: str) -> bool:
         ch in _REF_ALPHABET for ch in value)
 
 
-def isShortCodeShape(value: str) -> bool:
-    return len(value) == SHORT_CODE_DIGITS and value.isdigit()
-
-
 def pairingQrPayload(ref: str, host: str = "") -> str:
     """二维码文本：一次性 `ref` ＋ 服务器对外地址 `host`（扫码即完成服务器配置）。
 

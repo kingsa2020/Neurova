@@ -14,7 +14,6 @@
     "neurova/agent/loops/anthropic_loop.py": 1,
     "neurova/agent/loops/base.py": 1,
     "neurova/agent/loops/openai_loop.py": 2,
-    "neurova/agent/mail_outbox.py": 1,
     "neurova/agent/neuacp/acp_client.py": 6,
     "neurova/agent/neuacp/acp_executor.py": 7,
     "neurova/agent/neuacp/plugin_executor.py": 4,
@@ -256,12 +255,12 @@
     "neurova/tool_layers/tool_runtime.py": 1,
     "neurova/tool_layers/web_research_tools.py": 1,
     "neurova/tts/manager.py": 2,
-    "neurova/tts/model_downloader.py": 4,
+    "neurova/tts/model_downloader.py": 3,
     "neurova/tts/sapi5_tts.py": 1,
     "neurova/tunnel/agent.py": 3,
     "neurova/tunnel/remote_deploy.py": 3,
     "neurova/voice_memory_bridge.py": 1,
     "neurova/workflow/scripted/engine.py": 1
   },
-  "total": 467
+  "total": 465
 }

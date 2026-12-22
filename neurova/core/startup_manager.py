@@ -187,10 +187,3 @@ def get_startup_manager() -> StartupManager:
     return _global_startup_manager
 
 
-def reset_startup_manager() -> None:
-    """重置全局启动管理器（主要用于测试）"""
-    global _global_startup_manager
-    with _manager_lock:
-        if _global_startup_manager is not None:
-            _global_startup_manager.stop()
-        _global_startup_manager = None

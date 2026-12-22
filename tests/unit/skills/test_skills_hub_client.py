@@ -11,7 +11,6 @@ from neurova.skills.models import SkillSource
 from neurova.skills.hub_client import (
     RemoteSkill,
     SkillHubClient,
-    _github_cache_ttl,
     _http_timeout,
     _http_retries,
 )
@@ -223,11 +222,6 @@ class TestSkillHubClient:
 class TestHelperFunctions:
     """Test cases for helper functions."""
     
-    def test_github_cache_ttl(self):
-        """Test GitHub cache TTL function."""
-        ttl = _github_cache_ttl()
-        assert isinstance(ttl, int)
-        assert ttl > 0
     
     def test_http_timeout(self):
         """Test HTTP timeout function."""

@@ -593,78 +593,7 @@ class VoiceMemoryBridge:
 
 
 # 工厂函数
-def create_voice_memory_bridge(
-    config: Optional[VoiceMemoryConfig] = None,
-    memory_manager: Optional[Any] = None,
-    emotion_module: Optional[Any] = None,
-    evolution_orchestrator: Optional[Any] = None,
-) -> VoiceMemoryBridge:
-    """
-    创建语音记忆桥接器实例
-
-    Args:
-        config: 语音记忆配置
-        memory_manager: 记忆管理器实例
-        emotion_module: 情感分析模块实例
-        evolution_orchestrator: 进化编排器实例
-
-    Returns:
-        VoiceMemoryBridge 实例
-    """
-    return VoiceMemoryBridge(
-        config=config,
-        memory_manager=memory_manager,
-        emotion_module=emotion_module,
-        evolution_orchestrator=evolution_orchestrator,
-    )
 
 
-# 默认单例
-_default_bridge: Optional[VoiceMemoryBridge] = None
 
 
-def get_voice_memory_bridge() -> Optional[VoiceMemoryBridge]:
-    """获取默认语音记忆桥接器实例"""
-    return _default_bridge
-
-
-def init_voice_memory_bridge(
-    config: Optional[VoiceMemoryConfig] = None,
-    memory_manager: Optional[Any] = None,
-    emotion_module: Optional[Any] = None,
-    evolution_orchestrator: Optional[Any] = None,
-) -> VoiceMemoryBridge:
-    """
-    初始化默认语音记忆桥接器
-
-    Args:
-        config: 语音记忆配置
-        memory_manager: 记忆管理器实例
-        emotion_module: 情感分析模块实例
-        evolution_orchestrator: 进化编排器实例
-
-    Returns:
-        VoiceMemoryBridge 实例
-    """
-    global _default_bridge
-
-    _default_bridge = create_voice_memory_bridge(
-        config=config,
-        memory_manager=memory_manager,
-        emotion_module=emotion_module,
-        evolution_orchestrator=evolution_orchestrator,
-    )
-
-    logger.info("默认 VoiceMemoryBridge 已初始化")
-    return _default_bridge
-
-
-def reset_voice_memory_bridge():
-    """重置默认语音记忆桥接器"""
-    global _default_bridge
-
-    if _default_bridge:
-        _default_bridge.shutdown()
-
-    _default_bridge = None
-    logger.info("默认 VoiceMemoryBridge 已重置")

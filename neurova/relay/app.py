@@ -153,14 +153,6 @@ class RelayState:
     def touch(self, routeId: str) -> None:
         self.lastSeenByRoute[routeId] = time.time()
 
-    def evictStale(self, afterSeconds: float) -> List[str]:
-        now = time.time()
-        stale = [routeId for routeId, seen in self.lastSeenByRoute.items()
-                 if now - seen > afterSeconds]
-        for routeId in stale:
-            self.controlByRoute.pop(routeId, None)
-            self.lastSeenByRoute.pop(routeId, None)
-        return stale
 
     def snapshot(self) -> Dict[str, Any]:
         return {

@@ -709,59 +709,6 @@ def mock_agent():
     return agent
 
 
-# ============================================================
-# AutoVoiceEngine 共享 fixtures
-# ============================================================
-
-@pytest.fixture
-def available_engine():
-    """可用的模拟引擎（用于 AutoVoiceEngine 测试）"""
-    engine = MagicMock()
-    engine.is_initialized = True
-    engine.synthesize = AsyncMock(return_value=b"audio data")
-    engine.transcribe = AsyncMock(return_value={"text": "识别结果"})
-    return engine
-
-
-@pytest.fixture
-def failing_engine():
-    """会失败的模拟引擎（用于 AutoVoiceEngine 测试）"""
-    engine = MagicMock()
-    engine.is_initialized = True
-    engine.synthesize = AsyncMock(return_value=b"")
-    engine.transcribe = AsyncMock(return_value={"text": "", "error": "引擎故障"})
-    return engine
-
-
-@pytest.fixture
-def unavailable_engine():
-    """不可用的模拟引擎（用于 AutoVoiceEngine 测试）"""
-    engine = MagicMock()
-    engine.is_initialized = False
-    return engine
-
-
-@pytest.fixture
-def mock_auto_tts_engine(available_engine):
-    """模拟自动 TTS 引擎（AutoVoiceEngine）"""
-    from neurova.voice_engine import AutoVoiceEngine, VoiceEngineType
-    return AutoVoiceEngine(
-        engine_type=VoiceEngineType.TTS,
-        engines=[available_engine],
-    )
-
-
-@pytest.fixture
-def mock_auto_asr_engine(available_engine):
-    """模拟自动 ASR 引擎（AutoVoiceEngine）"""
-    from neurova.voice_engine import AutoVoiceEngine, VoiceEngineType
-    return AutoVoiceEngine(
-        engine_type=VoiceEngineType.ASR,
-        engines=[available_engine],
-    )
-
-
-
 # ---------------------------------------------------------------------------
 # 仓库文件防污染隔离
 # ---------------------------------------------------------------------------
@@ -1138,8 +1085,6 @@ def _isolateArtifactAnchors(monkeypatch):
 
     monkeypatch.setattr(artifact_digest, "anchorPath",
                         lambda: ANCHOR_SESSION_DIR / "artifact_anchors.json")
-
-
 
 
 # ── 工具调用账本按用例隔离（对照报告 B4-2 / 实施计划项 2）────────────────

@@ -283,22 +283,6 @@ def messages_from_sessions(
     return out
 
 
-def load_golden(path: Path) -> list[EvalExample]:
-    """加载手写 golden JSONL。"""
-    path = Path(path)
-    if not path.exists():
-        return []
-    examples: list[EvalExample] = []
-    with open(path, encoding="utf-8") as f:
-        for line in f:
-            if line.strip():
-                try:
-                    examples.append(EvalExample.from_dict(json.loads(line)))
-                except (json.JSONDecodeError, TypeError):
-                    continue
-    return examples
-
-
 async def build_dataset(
     *,
     skill_name: str,

@@ -446,33 +446,6 @@ def bootstrap_index_observability(paths: Optional[Sequence[str]] = None) -> Dict
     return summary
 
 
-def list_indexes(db_path: str = "") -> list:
-    """列出数据库中的所有索引（运维诊断用；采集器对外只读接口）。
-
-    缺省（空串）时取数据根下的默认库——原默认值 `"neurova_memory.db"` 是裸文件名，
-    诊断脚本换个目录跑就找不到库、静默回一份空清单。
-    """
-    if not db_path:
-        from neurova.core.database import defaultDbPath
-
-        db_path = defaultDbPath()
-    if not Path(db_path).exists():
-        return []
-
-    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=3.0)
-    try:
-        cursor = conn.cursor()
-        cursor.execute("""
-            SELECT name, tbl_name, sql
-            FROM sqlite_master
-            WHERE type='index'
-            ORDER BY tbl_name, name
-        """)
-        return cursor.fetchall()
-    finally:
-        conn.close()
-
-
 if __name__ == "__main__":
     import json
     import sys

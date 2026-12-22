@@ -124,50 +124,6 @@ class Language(str, Enum):
 
 
 @dataclass
-class TranslationKey:
-    """翻译键"""
-
-    key: str
-    namespace: str = "default"
-    description: str = ""
-    created_at: float = field(default_factory=time.time)
-    updated_at: float = field(default_factory=time.time)
-    tags: List[str] = field(default_factory=list)
-    metadata: Dict[str, Any] = field(default_factory=dict)
-
-    def to_dict(self) -> Dict[str, Any]:
-        """转换为字典"""
-        return {
-            "key": self.key,
-            "namespace": self.namespace,
-            "description": self.description,
-            "created_at": self.created_at,
-            "updated_at": self.updated_at,
-            "tags": self.tags,
-            "metadata": self.metadata,
-        }
-
-    @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "TranslationKey":
-        """从字典创建"""
-        return cls(
-            key=data["key"],
-            namespace=data.get("namespace", "default"),
-            description=data.get("description", ""),
-            created_at=data.get("created_at", time.time()),
-            updated_at=data.get("updated_at", time.time()),
-            tags=data.get("tags", []),
-            metadata=data.get("metadata", {}),
-        )
-
-    def get_full_key(self) -> str:
-        """获取完整键名"""
-        if self.namespace == "default":
-            return self.key
-        return f"{self.namespace}.{self.key}"
-
-
-@dataclass
 class Translation:
     """翻译"""
 

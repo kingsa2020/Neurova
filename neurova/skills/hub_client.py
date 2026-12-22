@@ -121,25 +121,8 @@ class RemoteSkill:
 
 
 # 缓存和配置函数
-def _github_cache_ttl() -> int:
-    """获取GitHub缓存TTL（秒）"""
-    return config.get_int("GITHUB_CACHE_TTL", 3600)
 
 
-def _github_cache_get(key: str) -> Optional[Any]:
-    """从缓存获取数据"""
-    # 这里应该实现实际的缓存逻辑
-    # 暂时返回 None
-    return None
-
-
-def _github_cached(key: str) -> bool:
-    """检查缓存是否命中"""
-    return _github_cache_get(key) is not None
-
-
-def _github_cache_set(key: str, value: Any, ttl: int = None) -> None:
-    """设置缓存"""
     # 这里应该实现实际的缓存逻辑
 
 

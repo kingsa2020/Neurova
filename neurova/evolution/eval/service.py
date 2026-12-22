@@ -87,10 +87,6 @@ def _judgeSealedColumns(result: Any) -> dict:
     }
 
 
-def judgeSealedReadout() -> dict:
-    """B4 读数：judge×密封逐轮曲线＋suspect 轮次（审批面消费）。"""
-    return getJudgeSealedMonitor().readout()
-
 # 状态字面量收口到提案生命周期契约（§6-2 阶段①，单一事实源）。
 # 历史行的 "approved"（批准即生效）在读路径归一为规范值 "applied"；
 # STATUS_APPROVED 随死状态退役——批准是原子决定，终态即 applied。

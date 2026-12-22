@@ -15,7 +15,7 @@
 
 还有第 24 项要一并钉住：该模块把最近一次上下文**自持在进程级单例字段**上
 （`_current_context`，`@lazySingleton` 的 `get_voice_context_module()`），读口 `get_voice_context()` 与
-清理口 `clear_voice_context()`、`reset_voice_context_module()` 全仓零调用——无会话/用户键、无生命周期
+清理口 `clear_voice_context()` 全仓零调用——无会话/用户键、无生命周期
 终点。这种状态一旦被接上就是跨会话串台，所以它的正确处置是退役，不是找读者。
 
 判据口径沿用 §6-173 那条：本层不做 `inspect.signature().bind` 型契约格（签名带 `**kwargs` 收口时

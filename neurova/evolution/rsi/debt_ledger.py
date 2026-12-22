@@ -92,12 +92,6 @@ def ledger_kind(record: Dict[str, Any]) -> str:
     return LEDGER_KIND_LEGACY_UNPRICED
 
 
-def debt_fields_declared() -> tuple:
-    """回执行声明的负债两列（供 004 的入表前置条件单源读取）。"""
-    return ("cost" if "cost" in RECEIPT_FIELDS else None,
-            "repayment" if "repayment" in RECEIPT_FIELDS else None)
-
-
 @dataclass(frozen=True)
 class DebtVerdict:
     """反向闸的结论：放不放行 + 原因 + 未清余额。"""

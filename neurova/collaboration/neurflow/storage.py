@@ -1564,29 +1564,6 @@ class NeurflowStorage:
 
             return [self._row_to_node_definition(row) for row in rows]
 
-    def search_node_definitions(self, query: str) -> List[NodeDefinition]:
-        """
-        搜索节点定义
-
-        Args:
-            query: 搜索关键词
-
-        Returns:
-            匹配的节点定义列表
-        """
-        with self._lock:
-            search_pattern = likePattern(query)
-            cursor = self._conn.execute(
-                """
-                SELECT * FROM node_definitions
-                WHERE (""" + likePredicate(("label", "description", "tags_json")) + """)
-                ORDER BY type
-            """,
-                (search_pattern, search_pattern, search_pattern),
-            )
-
-            rows = cursor.fetchall()
-            return [self._row_to_node_definition(row) for row in rows]
 
     def _row_to_node_definition(self, row: sqlite3.Row) -> NodeDefinition:
         """将数据库行转换为 NodeDefinition"""
@@ -2202,22 +2179,6 @@ class NeurflowStorage:
             stats["agents"] = cursor.fetchone()[0]
 
             return stats
-
-    def cleanup_old_executions(self, days: int = 30) -> int:
-        """
-        清理旧的执行记录
-
-        Args:
-            days: 保留天数
-
-        Returns:
-            删除的记录数
-        """
-        with self._lock:
-            cutoff_time = time.time() - (days * 86400)
-            cursor = self._conn.execute("DELETE FROM executions WHERE started_at < ?", (cutoff_time,))
-            self._conn.commit()
-            return cursor.rowcount
 
 
 # 便捷导出

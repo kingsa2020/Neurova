@@ -146,24 +146,6 @@ class TestVoiceEngineAPIIntegration:
 class TestVoiceEngineAutoSelection:
     """测试语音引擎自动选择和故障转移"""
     
-    def test_voice_engine_factory_creates_correct_type(self):
-        """VoiceEngineFactory 应创建正确类型的引擎"""
-        from neurova.voice_engine import VoiceEngineFactory
-        
-        # 模拟引擎类
-        class MockEngine:
-            def __init__(self, **kwargs):
-                pass
-            async def initialize(self):
-                return True
-        
-        # 创建 TTS 引擎
-        tts_engine = VoiceEngineFactory.create_tts_engine(MockEngine)
-        assert tts_engine.engine_type == VoiceEngineType.TTS
-        
-        # 创建 ASR 引擎
-        asr_engine = VoiceEngineFactory.create_asr_engine(MockEngine)
-        assert asr_engine.engine_type == VoiceEngineType.ASR
     
     @pytest.mark.asyncio
     async def test_voice_engine_process_dispatches_correctly(self):

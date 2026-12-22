@@ -126,26 +126,3 @@ class LLMAbstractProvider(ABC):
         self._last_error = None
 
 
-class ChatProvider(LLMAbstractProvider):
-    """Chat-based provider interface"""
-    
-    async def chat(
-        self,
-        messages: List[Message],
-        **kwargs,
-    ) -> CallResult:
-        """Convenience method for chat completions"""
-        return await self.call(messages, **kwargs)
-
-
-class CompletionProvider(LLMAbstractProvider):
-    """Text completion provider interface"""
-    
-    @abstractmethod
-    async def complete(
-        self,
-        prompt: str,
-        **kwargs,
-    ) -> CallResult:
-        """Text completion"""
-        pass

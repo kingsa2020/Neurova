@@ -382,24 +382,6 @@ def get_agent_trajectory_dir(agent_id: str = "", user_id: str = "") -> Path:
     return get_agent_trajectories_dir(agent_id) / _safe_path_segment(user_id)
 
 
-def ensure_agent_root_dir(agent_id: str = "") -> Path:
-    target = get_agent_root_dir(agent_id)
-    target.mkdir(parents=True, exist_ok=True)
-    return target
-
-
-def ensure_agent_workspace_dir(agent_id: str = "") -> Path:
-    target = get_agent_workspace_dir(agent_id)
-    target.mkdir(parents=True, exist_ok=True)
-    return target
-
-
-def ensure_agent_memory_dir(agent_id: str = "") -> Path:
-    target = get_agent_memory_dir(agent_id)
-    target.mkdir(parents=True, exist_ok=True)
-    return target
-
-
 def agentMemoryDirUnder(agentRoot) -> Path:
     """agent 根目录下"记忆落点"那一段的唯一拼法（`<agentRoot>/memory`）。
 
@@ -469,7 +451,3 @@ def discover_agent_ids() -> List[str]:
     return sorted(found)
 
 
-def iter_agent_roots(agent_ids: Iterable[str] | None = None) -> Iterable[Path]:
-    ids = list(agent_ids) if agent_ids is not None else discover_agent_ids()
-    for agent_id in ids:
-        yield get_agent_root_dir(agent_id)

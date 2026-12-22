@@ -197,17 +197,3 @@ def _extract_json(text: str) -> Optional[dict]:
     return None
 
 
-def quick_proxy_score(expected_behavior: str, output: str) -> float:
-    """优化期快速代理分:关键词重叠率。
-
-    只在训练集迭代期使用(省钱);留出集对比永远用真 judge。
-    """
-    if not (output or "").strip():
-        return 0.0
-    expected_words = set(re.split(r"\s+", (expected_behavior or "").lower()))
-    output_words = set(re.split(r"\s+", output.lower()))
-    expected_words.discard("")
-    if not expected_words:
-        return _NEUTRAL
-    overlap = len(expected_words & output_words) / len(expected_words)
-    return min(1.0, 0.3 + 0.7 * overlap)

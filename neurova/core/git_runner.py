@@ -65,36 +65,3 @@ def commit_message(subject: str, body: str = "") -> str:
     return f"{subject}\n\n{body.lstrip(chr(10))}"
 
 
-class GitRunner:
-    """面向 bare 仓 plumbing 的薄封装。
-
-    只统一 transport 与消息规范；错误语义由调用方定义（审计链失败可
-    降级、检查点失败上抛），本类不吞错。
-    """
-
-    def __init__(self, git_dir, *, timeout: int = 30):
-        self.git_dir = str(git_dir)
-        self.timeout = timeout
-
-    def run(self, *args, stdin: Optional[Stdin] = None, check: bool = False):
-        proc = run_git(*args, git_dir=self.git_dir, stdin=stdin, timeout=self.timeout)
-        if check and proc.returncode != 0:
-            raise RuntimeError(f"git {args[0]} 失败: {proc.stderr[:300]}")
-        return proc
-
-    def ensure_bare(self) -> bool:
-        """按需初始化 bare 仓（幂等）；返回是否已存在。"""
-        existed = (Path(self.git_dir) / "HEAD").exists()
-        if not existed:
-            self.run("init", "--bare", "--quiet", self.git_dir, check=True)
-        return existed
-
-    def commit_tree(self, tree_sha: str, message: str,
-                    parent: Optional[str] = None) -> str:
-        """坑 2 防线：message 走 stdin（不经 '-m' 命令行参数）。message
-        若已按 commit_message 组装则坑 3 同时被规避。"""
-        args = ["commit-tree", tree_sha]
-        if parent:
-            args += ["-p", parent]
-        proc = self.run(*args, stdin=message, check=True)
-        return proc.stdout.strip()

@@ -33,7 +33,7 @@ _CHOICE_TO_SOURCE = {
 
 
 class ModelDownloadService:
-    """全模型下载状态机（单例语义由 get_download_service 保证）。"""
+    """全模型下载状态机（API 端点以 lazySingleton 持有实例）。"""
 
     def __init__(self, downloader: Optional[ModelDownloader] = None):
         self._downloader = downloader or get_model_downloader()
@@ -106,19 +106,5 @@ class ModelDownloadService:
             return [dict(st) for st in self._states.values()]
 
 
-_service: Optional[ModelDownloadService] = None
-_service_lock = threading.RLock()
 
 
-def get_download_service() -> ModelDownloadService:
-    global _service
-    with _service_lock:
-        if _service is None:
-            _service = ModelDownloadService()
-        return _service
-
-
-def reset_download_service() -> None:
-    global _service
-    with _service_lock:
-        _service = None

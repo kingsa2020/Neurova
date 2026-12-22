@@ -980,5 +980,13 @@ async def _on_shutdown(app_state: AppState) -> None:
     except Exception as e:  # noqa: BLE001 - 关闭失败不阻断关停，但要点名
         logger.warning("会话质量事件账关闭失败: %s", e)
 
+    # 关闭数据库连接池（F-18：close_db_conn 此前零调用，WAL/句柄随进程退出才释放）
+    try:
+        from neurova.core.database import close_db_conn
+
+        await asyncio.to_thread(close_db_conn)
+    except Exception as e:  # noqa: BLE001 - 连接池关闭失败不阻断关停，但要点名
+        logger.warning("数据库连接池关闭失败: %s", e)
+
     logger.info("Neurova API Server shut down complete")
 

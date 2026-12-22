@@ -113,11 +113,6 @@ def fusionModeForContext(context: Any) -> str:
     )
 
 
-def shadowFusionEnabled() -> bool:
-    """S1 shadow 是否开启（`shadow`/`on` 均开；默认关）。"""
-    return fusionMode() in ("shadow", "on")
-
-
 class FusionWindow:
     """S4 滚动窗口：3×100 次融合的错误率 + p95 延迟熔断判据。
 

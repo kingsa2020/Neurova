@@ -272,13 +272,3 @@ def getMailOutbox() -> MailOutbox:
     return _OUTBOX
 
 
-def resetMailOutbox() -> None:
-    """测试用：关闭并清空进程级单例（下一个 getMailOutbox 重建）。"""
-    global _OUTBOX
-    with _OUTBOX_LOCK:
-        if _OUTBOX is not None:
-            try:
-                _OUTBOX.close()
-            except Exception:  # noqa: BLE001 - 测试清场不因连接已关闭而失败
-                pass
-        _OUTBOX = None

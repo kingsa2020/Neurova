@@ -333,22 +333,6 @@ class TestNeurflowStorage:
         assert len(builtin_nodes) == 1
         assert builtin_nodes[0].type == "builtin:condition"
 
-    def test_search_node_definitions(self, storage, sample_node_definition):
-        """测试搜索节点定义"""
-        storage.save_node_definition(sample_node_definition)
-
-        # 按标签搜索
-        results = storage.search_node_definitions("search")
-        assert len(results) == 1
-        assert results[0].type == "tool:web_search"
-
-        # 按描述搜索
-        results = storage.search_node_definitions("搜索网页")
-        assert len(results) == 1
-
-        # 无结果搜索
-        results = storage.search_node_definitions("不存在")
-        assert len(results) == 0
 
     # ==================== 执行实例 CRUD ====================
 
@@ -626,40 +610,6 @@ class TestNeurflowStorage:
         assert stats["executions"] == 1
         assert stats["agents"] == 1
 
-    def test_cleanup_old_executions(self, storage, sample_workflow):
-        """测试清理旧执行记录"""
-        import time
-        
-        # 先创建工作流（满足外键约束）
-        storage.save_workflow(sample_workflow)
-        
-        # 创建新旧执行记录
-        now = time.time()
-        old_execution = ExecutionInstance(
-            id="exec_old",
-            workflow_id="wf_test_001",
-            status=WorkflowStatus.COMPLETED,
-            inputs={},
-            started_at=now - 86400 * 31  # 31天前（确保超过30天）
-        )
-        storage.save_execution(old_execution)
-
-        new_execution = ExecutionInstance(
-            id="exec_new",
-            workflow_id="wf_test_001",
-            status=WorkflowStatus.COMPLETED,
-            inputs={},
-            started_at=now  # 现在
-        )
-        storage.save_execution(new_execution)
-
-        # 清理30天前的记录
-        deleted_count = storage.cleanup_old_executions(days=30)
-        assert deleted_count == 1
-
-        # 验证
-        assert storage.get_execution("exec_old") is None
-        assert storage.get_execution("exec_new") is not None
 
     # ==================== 错误处理 ====================
 
@@ -742,8 +692,8 @@ if __name__ == "__main__":
 class TestSearchTreatsInputAsSubstring:
     """搜索入口把用户输入当**子串**，不是 LIKE 通配模式。
 
-    根因（004 的同契约命中点）：`search_workflows` / `search_node_definitions` /
-    `find_subflow_references` 三处各自拼 `f"%{query}%"`，而 `%` 与 `_` 是 LIKE
+    根因（004 的同契约命中点）：`search_workflows` / `find_subflow_references`
+    两处各自拼 `f"%{query}%"`，而 `%` 与 `_` 是 LIKE
     通配符——用户输入 `%` 会把整表拉回。转义判据只此一份（`core.sql_like`）。
     """
 
@@ -781,22 +731,3 @@ class TestSearchTreatsInputAsSubstring:
 
         assert [w.id for w in hits] == ["wf_pct"], "`%` 被当成通配模式（整表拉回）"
 
-    def test_nodeSearchDoesNotTreatUnderscoreAsWildcard(self, storage):
-        storage.save_node_definition(
-            NodeDefinition(
-                type="tool:probe", label="带下划线 a_b 的节点", description="",
-                icon="", sub_blocks=[], inputs=[], outputs=[],
-                category="tools", version="1.0.0",
-            )
-        )
-        storage.save_node_definition(
-            NodeDefinition(
-                type="tool:plain", label="普通节点", description="",
-                icon="", sub_blocks=[], inputs=[], outputs=[],
-                category="tools", version="1.0.0",
-            )
-        )
-
-        hits = storage.search_node_definitions("_")
-
-        assert [n.type for n in hits] == ["tool:probe"], "`_` 被当成通配模式（整表拉回）"

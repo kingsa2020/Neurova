@@ -46,14 +46,6 @@ def guardMode() -> str:
 
 
 @dataclass
-class FactClaim:
-    sentence: str
-    claim: str
-    evidenceStatus: str  # supported | contradicted | unverified
-    subjectKey: str = ""
-
-
-@dataclass
 class GuardReport:
     checked: int = 0
     supported: int = 0

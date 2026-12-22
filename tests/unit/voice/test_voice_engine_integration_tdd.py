@@ -9,7 +9,7 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 from pathlib import Path
 
-from neurova.voice_engine import VoiceEngine, VoiceEngineType, VoiceEngineFactory, VoiceResult
+from neurova.voice_engine import VoiceEngine, VoiceEngineType, VoiceResult
 
 
 @pytest.fixture
@@ -106,23 +106,6 @@ class TestVoiceEngineIntegration:
         assert isinstance(result, VoiceResult)
         assert result.audio_data == b"audio bytes"
     
-    @pytest.mark.asyncio
-    async def test_voice_engine_factory_with_managers(self, asr_manager, tts_manager):
-        """应能通过工厂创建 VoiceEngine"""
-        # 创建 ASR VoiceEngine
-        asr_engine = VoiceEngineFactory.create_asr_engine(
-            MagicMock,  # 使用 MagicMock 替代实际类
-            config=MagicMock()
-        )
-        
-        # 创建 TTS VoiceEngine
-        tts_engine = VoiceEngineFactory.create_tts_engine(
-            MagicMock,  # 使用 MagicMock 替代实际类
-            config=MagicMock()
-        )
-        
-        assert asr_engine.engine_type == VoiceEngineType.ASR
-        assert tts_engine.engine_type == VoiceEngineType.TTS
     
     @pytest.mark.asyncio
     async def test_voice_engine_unified_interface(self, asr_manager, tts_manager):

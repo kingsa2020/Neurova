@@ -339,6 +339,3 @@ def adoptHomeLandingGlob(targetDir: Path, *homeParts: str, pattern: str) -> int:
     )
 
 
-def nameConflictOnceFor(target: Path, legacy: Path) -> None:
-    """按落点对点名两侧冲突（供成对落点的第二半复用同一去重口径）。"""
-    nameConflictOnce(str(legacy), str(target))

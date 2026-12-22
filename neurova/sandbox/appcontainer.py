@@ -134,13 +134,6 @@ class _DLL:
             return False
 
 
-def _sid_to_string(psid: int) -> Optional[str]:
-    s = ctypes.c_wchar_p()
-    if not _DLL.advapi32.ConvertSidToStringSidW(psid, ctypes.byref(s)):
-        return None
-    return s.value
-
-
 def _decode_console_output(raw: bytes) -> str:
     for enc in ("utf-8", "gbk", "utf-16-le"):
         try:
@@ -477,7 +470,3 @@ class AppContainerSandbox:
         return "S-1-16-4096" in result["output"]
 
 
-def get_appcontainer_sandbox() -> AppContainerSandbox:
-    from neurova.sandbox.exec_sandbox import SandboxSeverity
-
-    return AppContainerSandbox(SandboxSeverity.NETWORK_OFF)
