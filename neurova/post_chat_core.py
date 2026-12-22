@@ -262,7 +262,6 @@ class PostChatCoreMixin:
             "audio_data": Optional[bytes],
             "cognitive_score": Optional[float],
             "proactive_question": Optional[str],
-            "rsi_result": Optional[Dict],   # 后台化后恒为 None（原始迭代快照不进响应）
             "rsi": Optional[Dict],          # RSI 摘要（最近一次已完成迭代；见下）
             "duration_ms": float,           # 响应路径耗时（可观测）
         }
@@ -460,15 +459,14 @@ class PostChatCoreMixin:
             self.background_enabled(),
         )
 
-        # rsi_result 恒为 None：RSI 已后台化，原始迭代快照不进响应（旧字段保留兼容）；
-        # 观测面走 "rsi" 摘要（字段名对齐 run_iteration，取最近一次已完成迭代）。
+        # 观测面走 "rsi" 摘要（字段名对齐 run_iteration，取最近一次已完成迭代）；
+        # 恒 None 的 rsi_result 旧字段已按 F-19 退役。
         return {
             "actual_session_id": actual_session_id,
             "audio_path": audio_path,
             "audio_data": audio_data,
             "cognitive_score": cognitive_score,
             "proactive_question": proactive_question,
-            "rsi_result": None,
             "rsi": self._latest_rsi_summary(),
             "duration_ms": duration_s * 1000.0,
         }

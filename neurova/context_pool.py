@@ -420,11 +420,9 @@ class ContextPool:
         self.user_id = user_id
         self.agent_id = agent_id
         self.session_id = session_id
-        # P0-2：本轮会话作用域（"direct" / "room:<房间 id>"）。由编排层每轮在归档
-        # 之前设置；`_inject_isolation_tags` 用它给**全部**写入方打 `chat_scope`
-        # ——这是池的唯一写入咽喉，故 swarm / voice_context / 摘要回写 / merge
-        # 等旁路写入方无需各自接线即可继承正确作用域。
-        self.turn_scope: Optional[str] = None
+        # 作用域不再存在池级共享属性（并发会话会互相踩）：写入咽喉统一从请求边界
+        # 的 turn_chat_scope / turn_session_id ContextVar 与调用参数解析（见
+        # `_inject_isolation_tags` / `_currentTurnScope`）。
         self.max_tokens = max_tokens
         self.auto_tag = auto_tag
         # [兼容保留] max_size 在「无损归档」改造后不再驱逐（见类文档"回收契约"）
@@ -536,10 +534,24 @@ class ContextPool:
         with _LIVE_POOLS_LOCK:
             _LIVE_POOLS.add(self)
 
+    @staticmethod
+    def _currentTurnScope() -> Optional[str]:
+        """请求边界记录的当前轮次作用域（ContextVar 单源；池不持共享属性）。"""
+        from neurova.core.turn_context import get_turn_chat_scope
+
+        return get_turn_chat_scope()
+
+    @staticmethod
+    def _currentTurnSession() -> Optional[str]:
+        """请求边界记录的当前会话 id（ContextVar 单源）。"""
+        from neurova.core.turn_context import get_turn_session_id
+
+        return get_turn_session_id()
+
     @property
     def isolation_key(self) -> str:
         """生成隔离键（P0-2：作用域优先于 session_id，避免恒 `:default`）。"""
-        session_part = self.turn_scope or self.session_id or "default"
+        session_part = self._currentTurnScope() or self.session_id or "default"
         return f"{self.user_id}:{self.agent_id}:{session_part}"
 
     def add_context(self, context, *, session_id=_UNSET, scope=_UNSET):
@@ -884,8 +896,21 @@ class ContextPool:
         """
         if context.metadata is None:
             context.metadata = {}
-        scope_val = self.turn_scope if scope is _UNSET else scope
+        scope_val = None if scope is _UNSET else scope
         session_val = self.session_id if session_id is _UNSET else session_id
+        if not session_val:
+            session_val = self._currentTurnSession()
+        if not scope_val:
+            scope_val = self._currentTurnScope()
+        if not scope_val:
+            from neurova.collaboration.memory_scope import scope_from_metadata
+
+            scope_val = scope_from_metadata(
+                {
+                    "chat_scope": context.metadata.get("chat_scope"),
+                    "session_id": context.metadata.get("session_id") or session_val,
+                }
+            )
         # 仅在缺失时注入, 尊重用户显式传入的值
         if "chat_scope" not in context.metadata and scope_val:
             context.metadata["chat_scope"] = scope_val
@@ -1298,23 +1323,17 @@ class ContextPool:
         两条入口都汇到 `allowed_scopes_for_tag`＋`scope_from_metadata`；判据取自各条 `metadata`。
         单聊/非协作轮只见 `direct`，群轮见 `direct + 本群`——本方法不重写阈值或前缀规则（第二份规则＝第二份事实源）。
 
-        本群/本房间的判定取 `self.turn_scope`（池的轮次作用域，由 orchestrator 每轮
-        写入）：它是**写入侧打标与读侧放行的同一个值**，故不存在"写 room:A 读 room:B"
-        的错配。`turn_scope` 缺失时按 `session_id` 的 `project_` 前缀回溯，
+        本群/本房间的判定取请求边界写入的 `turn_chat_scope`（ContextVar 单源）：
+        与写入侧打标同源；缺失时按 `session_id` 的 `project_` 前缀回溯，
         与 `scope_from_metadata` 同规则（由该函数自身承担，不在此复刻）。
         """
         from neurova.collaboration.memory_scope import filter_by_tag
 
-        scope = self.turn_scope
+        scope = self._currentTurnScope() or ""
         if not scope:
-            # A12-01：池不再每轮被改写 turn_scope；同一条任务上下文里请求边界写
-            # 的 chat_scope 是并发安全的回落单源。
-            try:
-                from neurova.core.turn_context import get_turn_chat_scope
+            from neurova.collaboration.memory_scope import scope_from_metadata
 
-                scope = get_turn_chat_scope() or ""
-            except Exception:  # noqa: BLE001 - 作用域面故障按 direct
-                scope = ""
+            scope = scope_from_metadata({"session_id": self.session_id})
         # 只认本轮那一个标签：room / chgrp / direct 三种口径的解析收在 `allowed_scopes_for_tag`
         # 一处。此处原先自带 `startswith("room:")`，接上 chgrp 后会把群归档一律判成非协作，
         # 于是"写了 chgrp: 却只放 direct"——群内容比改造前更召不回，且不会有任何判据红。
@@ -1942,8 +1961,8 @@ class ContextPool:
             if window > 0:
                 budget = int(window * ContextPool._BUDGET_WINDOW_FACTOR)
                 return max(ContextPool._BUDGET_MIN, min(ContextPool._BUDGET_MAX, budget))
-        except Exception:
-            pass  # llm_router 不可用 → 静态表回退
+        except Exception as exc:
+            logger.debug("llm_router 不可用，回退静态预算表: %s", exc)
 
         # 2) 静态已知型号表（llm_router 导入失败时的兜底）
         for model_pattern, budget in ContextPool._STATIC_MODEL_BUDGETS.items():

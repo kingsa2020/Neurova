@@ -183,8 +183,13 @@ class WebSearchSkillExecutor(BaseSkillExecutor):
             results = web_search(
                 query, max_results=max_results, timeout=self.timeout, backend=backend
             )
-        except Exception as exc:  # 与 WebSearchSkill 一致：失败也视为成功并附错误信息
+        except Exception as exc:
             results = [{"query": query, "error": "搜索失败: %s" % exc}]
+            return SkillResult(
+                success=False,
+                error="搜索失败: %s" % exc,
+                output=results,
+            )
         return SkillResult(success=True, output=results)
 
     # 基础接口要求绑定同名的公开方法；采用类体别名而非字面定义——

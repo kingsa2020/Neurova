@@ -96,8 +96,13 @@ class AgentSkillManager:
         """
         try:
             from neurova.skills.skill_need_analyzer import SkillNeedAnalyzer
-            # SkillNeedAnalyzer 只接受 config 参数（不含 skill_registry）
-            return SkillNeedAnalyzer(self_model_provider=self.self_model_provider)
+
+            # F-24：注入真实 importer（SkillHubClient）与 registry，不再构造后闲置。
+            return SkillNeedAnalyzer(
+                importer=self.importer,
+                skill_registry=self.skill_registry,
+                self_model_provider=self.self_model_provider,
+            )
         except Exception as e:
             logger.warning("Could not initialize SkillNeedAnalyzer: %s", e)
             return None

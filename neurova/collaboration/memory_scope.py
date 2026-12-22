@@ -100,7 +100,7 @@ def allowed_scopes_for_turn(*, collab: bool = False, room_id: str = "",
 def allowed_scopes_for_tag(turn_scope_tag: str) -> Set[str]:
     """从**一个标签**推出允许召回集——写侧打的标与读侧放的行因此不可能互相矛盾。
 
-    池的读侧只拿得到 `turn_scope` 这一个字符串（`context_pool._allowedRecallItems`），
+    池的读侧只拿得到本轮 `turn_chat_scope` 这一个字符串（`context_pool._allowedRecallItems`），
     若那里另写一套 room/chgrp 判断，就会出现"写 chgrp: 读 {direct}"= 群归档永远召不回。
     渠道群只召回本群（不含 direct）的保守口径也在此唯一表达。
     `run:<id>`（S9 蜂群共享黑板）与 `room:` 同构：direct 基线 + 本 run，群群隔离。

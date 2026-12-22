@@ -41,6 +41,7 @@ __all__ = [
     "resolve_library_dir",
     "from_dir_token",
     "get_library",
+    "libraryForSkillsDir",
     "agentLibrary",
     "tenantLibrary",
     "reset_libraries_for_tests",
@@ -135,38 +136,65 @@ def resolve_library_dir(pool: str, owner_key: str = "") -> Path:
     return get_agent_skills_dir(token)
 
 
+def _buildSkillService(agent_id: str, directory: Path):
+    """全仓唯一 SkillService 构造点（库路由与自定义目录共用这一个构造口）。"""
+    from neurova.skills import skill_service as _ss_mod
+
+    return _ss_mod.SkillService(agent_id=agent_id, skills_dir=str(directory))
+
+
+def _libraryAtDirectory(pool: str, agent_id: str, directory: Path):
+    """进程内唯一缓存单例入口（同目录同实例，缓存按 pool+目录）。"""
+    cache_key = (pool, str(directory))
+    with _libraries_lock:
+        cached = _libraries.get(cache_key)
+        if cached is not None and str(getattr(cached[1], "skills_dir", "")) == str(directory):
+            return cached[1]
+        service = _buildSkillService(agent_id, directory)
+        _libraries[cache_key] = (str(directory), service)
+        return service
+
+
+def libraryForSkillsDir(agent_id: str, skills_dir: str):
+    """按显式技能目录取 SkillService（库层唯一构造口）。
+
+    - 目录等于该 agent 的标准库目录：返回与 `agentLibrary(agent_id)` 同一缓存实例；
+    - 显式自定义目录（如测试/外部落点）：每次从盘重新装载的新实例（与旧
+      skill_encapsulation 显式传 skills_dir 的落点语义一致，不跨实例共享过期内存态）。
+    """
+    token = str(agent_id or "").strip() or "default"
+    directory = Path(skills_dir).expanduser().resolve()
+    try:
+        standard = resolve_library_dir(POOL_AGENT, token).resolve()
+    except Exception:  # noqa: BLE001 - 非法目录按显式自定义落点
+        standard = None
+    if standard is not None and directory == standard:
+        return _libraryAtDirectory(POOL_AGENT, token, directory)
+    return _buildSkillService(token, directory)
+
+
 def get_library(pool: str, owner_key: str = ""):
     """获取库的 SkillService 实例（同进程单例，目录感知缓存）。
 
     缓存键 (pool, dir_token)；条目记录构造时的目录——_BASE_DIR 被测试
     切换后旧实例自动失效重建（防跨测试单例污染）。
     """
-    from neurova.skills import skill_service as _ss_mod
-
     directory = resolve_library_dir(pool, owner_key)
     # 非 agent 池（tenant/user/public）不是登记册中的 agent，SkillService 的
     # 「未知 agent 不长目录」门不会替它们建目录；库路由必须在这里建好落盘根，
     # 否则生产数据根下首次写入会因 .creation.sqlite3 父目录缺席而失败。
     if pool != POOL_AGENT:
         directory.mkdir(parents=True, exist_ok=True)
-    cache_key = (pool, str(directory))
-    with _libraries_lock:
-        cached = _libraries.get(cache_key)
-        if cached is not None and str(getattr(cached[1], "skills_dir", "")) == str(directory):
-            return cached[1]
-        kwargs: Dict[str, object] = {"skills_dir": str(directory)}
-        if pool == POOL_AGENT:
-            kwargs = {"agent_id": owner_key, "skills_dir": str(directory)}
-        elif pool == POOL_TENANT:
-            key = normalizeTenantKey(owner_key) or ""
-            kwargs = {"agent_id": f"tlib:{_dir_token(key)}", "skills_dir": str(directory)}
-        elif pool == POOL_USER:
-            kwargs = {"agent_id": f"ulib:{_dir_token(owner_key)}", "skills_dir": str(directory)}
-        else:
-            kwargs = {"agent_id": "public", "skills_dir": str(directory)}
-        service = _ss_mod.SkillService(**kwargs)
-        _libraries[cache_key] = (str(directory), service)
-        return service
+    if pool == POOL_AGENT:
+        token = owner_key
+    elif pool == POOL_TENANT:
+        key = normalizeTenantKey(owner_key) or ""
+        token = f"tlib:{_dir_token(key)}"
+    elif pool == POOL_USER:
+        token = f"ulib:{_dir_token(owner_key)}"
+    else:
+        token = "public"
+    return _libraryAtDirectory(pool, token, directory)
 
 
 def agentLibrary(agent_id: str):

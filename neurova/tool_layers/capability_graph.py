@@ -116,12 +116,6 @@ def readRewardGuardSkips() -> typing.Dict[str, int]:
         return dict(_REWARD_GUARD_SKIPS)
 
 
-def resetRewardGuardSkips() -> None:
-    """清空计数（仅测试与进程重置使用）。"""
-    with _REWARD_GUARD_LOCK:
-        _REWARD_GUARD_SKIPS.clear()
-
-
 class ToolCapabilityGraph:
     """
     工具能力关系图

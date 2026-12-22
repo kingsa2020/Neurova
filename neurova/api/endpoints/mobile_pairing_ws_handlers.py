@@ -182,11 +182,13 @@ async def _handle_agent_switch(ws, data: dict, user_id: str = ""):
     if agent_id and not await _requireAgentAccess(ws, agent_id, user_id, action="切换智能体"):
         return
 
+    from neurova.agent.agent_identity import resolveAgentId
+
     await ws.send_json({
         "type": "agent:switched",
         "agent_id": agent_id,
         "config": {
-            "agent_id": getattr(agent, "agent_id", agent_id),
+            "agent_id": resolveAgentId(agent, agent_id),
             "name": getattr(agent, "name", agent_id),
         },
     })

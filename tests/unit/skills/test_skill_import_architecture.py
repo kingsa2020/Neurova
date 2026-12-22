@@ -426,7 +426,7 @@ class TestActivatedModulesThreadSafety:
         from neurova.skills.hub_client import SkillHubClient
 
         used_count = 0
-        for method_name in ("register_source", "search_skills", "install_skill"):
+        for method_name in ("_download_and_extract_skill", "install_skill"):
             method = getattr(SkillHubClient, method_name, None)
             if method and callable(method):
                 try:

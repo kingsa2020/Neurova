@@ -91,25 +91,20 @@ class ReflectionSourceNoTruncationTest(unittest.TestCase):
 
 
 class ReflectionPromptInjectionBudgetTest(unittest.TestCase):
-    def test_render_reflection_line_clips_long_lesson(self):
-        """[反思] 行渲染封顶（信封/注入层单源，见 models）"""
-        from neurova.context.models import render_reflection_line
+    def test_clip_reflection_lesson_clips_long_lesson(self):
+        """注入侧正文封顶（单源 clip_reflection_lesson；render_reflection_line 已按 F-18 退役）"""
+        from neurova.context.models import clip_reflection_lesson
 
         long_lesson = "工" * 2000
-        line = render_reflection_line({"lesson": long_lesson, "status": "pending"})
-        self.assertTrue(line.startswith("[反思]"))
-        self.assertLessEqual(
-            len(line),
-            500,
-            "注入行应被封顶在预算内（约 400 字 + 前缀/省略号）",
-        )
+        clipped = clip_reflection_lesson(long_lesson)
+        self.assertLessEqual(len(clipped), 401, "注入正文应被封顶在预算内（约 400 字 + 省略号）")
+        self.assertTrue(clipped.endswith("…"))
 
-    def test_render_reflection_line_keeps_short_lesson_intact(self):
-        from neurova.context.models import render_reflection_line
+    def test_clip_reflection_lesson_keeps_short_lesson_intact(self):
+        from neurova.context.models import clip_reflection_lesson
 
         lesson = "工具执行失败后应降低自动执行置信度"
-        line = render_reflection_line({"lesson": lesson, "status": "pending"})
-        self.assertEqual(line, f"[反思] {lesson}")
+        self.assertEqual(clip_reflection_lesson(lesson), lesson)
 
 
 class ReflectionStorageRoundtripTest(unittest.TestCase):

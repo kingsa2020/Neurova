@@ -67,12 +67,22 @@ async def archiveGenerationToPool(
             "agent_id": agent_id or "",
             "tenant_id": tenant_id or "",
         }
+        from neurova.collaboration.memory_scope import scope_from_metadata
+        from neurova.core.turn_context import get_turn_chat_scope, get_turn_session_id
+
+        effectiveSession = session_id or get_turn_session_id() or ""
+        if effectiveSession:
+            payload["session_id"] = effectiveSession
+        scope = get_turn_chat_scope() or scope_from_metadata(payload)
+        add_kwargs: Dict[str, Any] = {"scope": scope}
+        if effectiveSession:
+            add_kwargs["session_id"] = effectiveSession
         pool.add_context(ContextInput(
             source=ContextSource.GENERATION,
             content=f"[生成产物:{kind}] {prompt} 产物: {shown}",
             metadata=payload,
             tags=["generation", str(kind or "media")],
-        ))
+        ), **add_kwargs)
         return True
     except Exception as e:  # noqa: BLE001 — 入池失败不阻断生成主流程，但必须可见
         logger.warning("生成产物入池失败: task=%s kind=%s err=%s", task_id, kind, e)

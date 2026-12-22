@@ -114,7 +114,9 @@ class ChatLlmMixin:
                     explicit,
                     VALID_PROFILES,
                 )
-            agent_id = str(getattr(self._agent, "agent_id", "") or "")
+            from neurova.agent.agent_identity import resolveAgentId
+
+            agent_id = resolveAgentId(self._agent)
             if agent_id:
                 from neurova.security.agent_profile_settings import get_agent_profile
 

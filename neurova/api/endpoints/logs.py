@@ -14,7 +14,7 @@ from neurova.core.logger import get_logger
 import uuid
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from neurova.api.auth import get_current_user, Depends
 from neurova.api.deps import require_admin
 from pydantic import BaseModel, Field
@@ -49,6 +49,13 @@ class SearchLogsRequest(BaseModel):
 from neurova.api.deps import get_request_id as _get_request_id
 
 
+def _entryLevel(entry: Dict[str, Any]) -> str:
+    """事件优先级归一为字符串级别（Priority 枚举与裸字符串两种来源）。"""
+    priority = entry.get("priority", "INFO")
+    name = getattr(priority, "name", None)
+    return str(name if name is not None else priority or "INFO").upper()
+
+
 @router.get("", response_model=List[LogEntry])
 async def list_logs(
     request: Request,
@@ -60,28 +67,24 @@ async def list_logs(
     """获取日志列表"""
     _get_request_id(request)
 
-    # TODO: 从日志存储获取日志
-    # 这里返回内存中的日志缓冲区内容
-    logs = []
-
-    # 获取最近的日志记录
+    logs: List[LogEntry] = []
     try:
         from neurova.core.event_bus import get_event_bus
 
         event_bus = get_event_bus()
-        event_log = event_bus.get_event_log(limit=limit)
+        # 先取过滤+偏移所需的窗口，再统一过滤后切片（原来忽略 source/offset）
+        event_log = event_bus.get_event_log(limit=limit + offset)
 
         for entry in event_log:
-            if level and entry.get("priority", "").name.lower() != level.lower():
+            entryLevel = _entryLevel(entry)
+            if level and entryLevel != str(level).upper():
+                continue
+            if source and entry.get("source", "") != source:
                 continue
             logs.append(
                 LogEntry(
                     log_id=str(uuid.uuid4())[:8],
-                    level=(
-                        entry.get("priority", "INFO").name
-                        if hasattr(entry.get("priority", ""), "name")
-                        else str(entry.get("priority", "INFO"))
-                    ),
+                    level=entryLevel,
                     message=f"Event: {entry.get('event', 'unknown')}",
                     source=entry.get("source", ""),
                     timestamp=entry.get("timestamp", 0),
@@ -90,7 +93,7 @@ async def list_logs(
     except Exception as e:
         logger.warning("Get logs error: %s", e)
 
-    return logs
+    return logs[offset : offset + limit]
 
 
 @router.post("/search", response_model=List[LogEntry])
@@ -161,7 +164,8 @@ async def clear_logs(request: Request):
         event_bus = get_event_bus()
         event_bus.clear_event_log()
     except Exception as e:
-        logger.warning("Clear logs error: %s", e)
+        logger.error("Clear logs error: %s", e)
+        raise HTTPException(status_code=500, detail=f"清空日志失败: {e}") from e
 
     return {"code": 0, "message": "Logs cleared"}
 

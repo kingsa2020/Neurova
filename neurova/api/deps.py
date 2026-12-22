@@ -113,96 +113,35 @@ def get_memory_manager(
     agent_id: Optional[str] = None,
     user: Optional[Dict[str, Any]] = None,
 ):
+    """FastAPI 依赖：获取记忆管理器（兼容别名）。
+
+    唯一实现收口在 `neurova.api.endpoints.memory.base.get_memory_manager`：
+    agent 解析（含 `default_agent_id`）、属主门与请求作用域注入全部同源；
+    本函数只转调，不再保留第二份解析/权限/作用域逻辑（F-06）。
     """
-    FastAPI 依赖：获取记忆管理器
+    from neurova.api.endpoints.memory.base import get_memory_manager as _canonical
 
-    Args:
-        agent_id: Agent ID（可选）
-        user: 用户信息字典（包含 neuser_id 和 user_id）
-
-    Returns:
-        记忆管理器实例
-
-    Raises:
-        HTTPException: Agent 或记忆系统不存在
-    """
-    try:
-        app_state = get_app_state()
-
-        if agent_id:
-            agents = app_state.get("agents", {}) if app_state else {}
-            agent = agents.get(agent_id)
-        else:
-            agent = app_state.get("default_agent") if app_state else None
-
-        if not agent:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Agent not found: {agent_id or 'default'}",
-            )
-
-        if not agent.memory_manager:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Memory system not enabled",
-            )
-
-        # 审计修复 (P0-1): 原实现对共享单例的只读 property 赋值 —— 直接抛
-        # AttributeError → 500, 且并发请求互相覆盖隔离上下文。现通过
-        # ContextVar 请求作用域注入, 不修改单例状态。
-        if user:
-            neuser = user.get("neuser_id") or "default"
-            uid = user.get("user_id") or "default"
-        else:
-            neuser = "default"
-            uid = "default"
-        if hasattr(agent.memory_manager, "set_request_scope"):
-            from neurova.core.tenant_scope import resolve_tenant
-
-            agent.memory_manager.set_request_scope(
-                neuser_id=neuser, user_id=uid, tenantId=resolve_tenant(user))
-        # P1-10 残留实装：共享组可见性的读者组解析器接线（组员关系源在
-        # auth 域——组员名单是用户名清单，闭包捕获请求身份的 username）
-        if hasattr(agent.memory_manager, "set_shared_group_resolver"):
-            agent.memory_manager.set_shared_group_resolver(
-                _sharedGroupResolverFor((user or {}).get("username") or "")
-            )
-
-        return agent.memory_manager
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error("Failed to get memory manager: %s", e)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to get memory manager",
-        ) from e
+    return _canonical(agent_id, user)
 
 
 def get_provider_manager():
     """
     FastAPI 依赖：获取 LLM Provider 管理器
 
-    Returns:
-        Provider 管理器实例
-
-    Raises:
-        HTTPException: Provider 管理器不存在
+    委托唯一单例 `llm.provider_manager.get_provider_manager`（admin scope，
+    与端点层 `get_provider_manager_for_user` 共享同一实例表），不再读
+    app_state 里的第二份镜像快照；装配失败按 503 诚实暴露。
     """
     try:
-        app_state = get_app_state()
-        if app_state:
-            provider_manager = app_state.get("provider_manager")
-            if provider_manager:
-                return provider_manager
-    except Exception as e:
-        logger.warning("Failed to get provider manager: %s", e)
+        from neurova.llm.provider_manager import get_provider_manager as _canonical
 
-    raise HTTPException(
-        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-        detail="Provider manager not available",
-    )
+        return _canonical()
+    except Exception as e:
+        logger.error("Failed to get provider manager: %s", e)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Provider manager not available",
+        ) from e
 
 
 def get_channel_manager():

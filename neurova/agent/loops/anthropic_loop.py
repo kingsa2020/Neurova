@@ -488,8 +488,8 @@ class AnthropicLoop(BaseAgentLoop):
 
         try:
             await computer_handler.get_environment()
-        except Exception:
-            pass
+        except Exception as env_error:
+            logger.debug("computer_handler.get_environment 失败（忽略）: %s", env_error)
 
         return {
             "type": "computer",

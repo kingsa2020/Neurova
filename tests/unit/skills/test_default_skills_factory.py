@@ -26,14 +26,16 @@ def _clear_registry():
 # ================================================================
 
 class TestCreateDefaultSkills:
-    def test_returns_registry_with_5_skills(self):
-        """工厂产出 5 技能（4 executor 桥接 + github_push 注册断链修复后接入）"""
+    def test_returns_registry_with_4_skills(self):
+        """工厂产出 4 技能（仅 executor 桥接；github_push 已按 F-03 移出默认集）"""
         from neurova.skills import create_default_skills
 
         registry = create_default_skills()
         assert isinstance(registry, SkillRegistry)
-        assert len(registry.get_skill_names()) == 5
-        assert "github_push" in registry.get_skill_names()
+        assert set(registry.get_skill_names()) == {
+            "memory", "web_search", "file_operation", "kb_builder",
+        }
+        assert "github_push" not in registry.get_skill_names()
 
     def test_contains_memory_skill(self):
         from neurova.skills import create_default_skills

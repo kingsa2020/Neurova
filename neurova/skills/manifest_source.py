@@ -1,9 +1,11 @@
 """
 Manifest 来源
 
-定义 ManifestSource 抽象基类，并提供两个具体来源：
+定义 ManifestSource 抽象基类与来源实现：
 - LocalBuiltinSource：扫描 neurova/skills/builtin/ 目录列出内置 skill
-- RemoteHubSource：从远程 hub 拉取（懒加载 client，失败时降级为空列表）
+
+F-13：RemoteHubSource 依赖 hub_client 的重复搜索/列清单实现且无生产调用，
+已随 hub_client 市场读面退休；市场检索统一走 market_adapters。
 """
 
 from __future__ import annotations
@@ -77,47 +79,3 @@ class LocalBuiltinSource(ManifestSource):
         return SkillManifestEntry(
             id=skill_id, name=name, version=version, source="local"
         )
-
-
-class RemoteHubSource(ManifestSource):
-    """远程 hub 来源（懒加载 client，失败时降级为空列表）"""
-
-    def __init__(self, client: Any = None) -> None:
-        self._client = client
-
-    @property
-    def name(self) -> str:
-        return "remote_hub"
-
-    def list_manifests(self) -> List[SkillManifestEntry]:
-        client = self._client or _get_default_client()
-        if client is None:
-            return []
-        try:
-            remote_skills = client.list_remote_skills()
-        except Exception:
-            return []
-        entries: List[SkillManifestEntry] = []
-        for s in remote_skills:
-            entries.append(
-                SkillManifestEntry(
-                    id=getattr(s, "name", ""),
-                    name=getattr(s, "name", ""),
-                    version=getattr(s, "version", "1.0.0"),
-                    source="remote",
-                    description=getattr(s, "description", ""),
-                    author=getattr(s, "author", ""),
-                    tags=getattr(s, "tags", []),
-                )
-            )
-        return entries
-
-
-def _get_default_client() -> Any:
-    """懒加载默认 SkillHubClient，导入失败则返回 None"""
-    try:
-        from neurova.skills.hub_client import SkillHubClient
-
-        return SkillHubClient()
-    except Exception:
-        return None

@@ -928,7 +928,9 @@ def beginToolPrediction(
         return ""
     agent = getattr(executor, "_agent", None) if executor is not None else None
     sessionId = str(getattr(agent, "current_session_id", "") or "")
-    agentId = str(getattr(agent, "agent_id", "") or "default")
+    from neurova.agent.agent_identity import resolveAgentId
+
+    agentId = resolveAgentId(agent, "default")
     target = path if path is not None else ledgerPath()
     journalHistory = _journalHistory(toolName)
     heads = {

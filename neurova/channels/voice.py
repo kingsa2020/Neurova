@@ -17,7 +17,7 @@ from neurova.channels.base import (
     ChannelEventType,
     ChannelMessage,
 )
-from neurova.voice_context_module import DTMF_DIGITS_KEY, VOICE_CONTEXT_KEY
+from neurova.voice_context_module import DTMF_DIGITS_KEY, attachVoiceContext
 
 logger = get_logger(__name__)
 
@@ -149,12 +149,15 @@ class VoiceAdapter(ChannelAdapter):
         message_id = call_sid or ""
         content = speech_text
         if digits:
-            metadata[VOICE_CONTEXT_KEY] = {
-                "text": speech_text,
-                DTMF_DIGITS_KEY: digits,
-                "engine": "twilio-gather",
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-            }
+            attachVoiceContext(
+                metadata,
+                {
+                    "text": speech_text,
+                    DTMF_DIGITS_KEY: digits,
+                    "engine": "twilio-gather",
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                },
+            )
             if not speech_text:
                 # 纯按键回合：按键序列作正文（过路由非空闸）、独立消息类型，
                 # 与 SIP 按键回合同形；同通话多轮 Gather 各自成回合。

@@ -261,8 +261,8 @@ class TestMainSystemClosedLoop:
         agent.memory_agent.update_history.assert_called()
 
     @pytest.mark.asyncio
-    async def test_evolution_triggered_flag(self):
-        """evolution_triggered 标志正确设置"""
+    async def test_evolution_triggered_flag_retired(self):
+        """F-19：恒 False 的 evolution_triggered 死字段已退役。"""
         from neurova.agent.chat_pipeline import ChatPipeline
 
         agent = self._make_agent_with_evolution()
@@ -272,9 +272,7 @@ class TestMainSystemClosedLoop:
         ctx = ChatContext(user_input="Hello")
         result = await pipeline.execute(ctx)
 
-        # evolution_triggered 目前为 False（需要改进）
-        # 这是一个已知的gap
-        assert "evolution_triggered" in result
+        assert "evolution_triggered" not in result
 
 
 class TestFullRealMuscleMemoryLoop(TestMainSystemClosedLoop):

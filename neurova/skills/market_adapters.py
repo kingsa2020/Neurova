@@ -492,11 +492,9 @@ class LobeHubAdapter(SkillMarketAdapter):
             return None
 
 
-# 为了兼容性别名
-GitHubMarketAdapter = SkillsShAdapter
+# 真实适配器别名：原 github/modelscope/skillhub_cn 三别名指向 SkillsShAdapter，
+# 导致一次聚合搜索重复查 skills.sh 4 次并把结果错标成三个市场（F-13），已移除。
 LobeHubMarketAdapter = LobeHubAdapter
-ModelScopeAdapter = SkillsShAdapter  # ModelScope 使用类似的接口
-SkillHubCnAdapter = SkillsShAdapter  # SkillHub.cn 使用类似的接口
 
 
 class SkillMarketRegistry:
@@ -520,10 +518,6 @@ class SkillMarketRegistry:
         self.register_adapter("skillsmp", SkillsMPAdapter())
         self.register_adapter("lobehub", LobeHubAdapter())
 
-        # 注册别名
-        self.register_adapter("github", GitHubMarketAdapter())
-        self.register_adapter("modelscope", ModelScopeAdapter())
-        self.register_adapter("skillhub_cn", SkillHubCnAdapter())
 
     def register_adapter(self, market_name: str, adapter: SkillMarketAdapter):
         """
@@ -563,12 +557,6 @@ class SkillMarketRegistry:
         Returns:
             Optional[Dict[str, Any]]: 解析结果，包含市场名称和其他信息
         """
-        # GitHub URL 模式
-        github_pattern = r"https?://github\.com/([^/]+)/([^/]+)"
-        match = re.match(github_pattern, url)
-        if match:
-            return {"market": "github", "owner": match.group(1), "repo": match.group(2), "url": url}
-
         # LobeHub URL 模式
         lobehub_pattern = r"https?://lobehub\.com/skills/([^/]+)"
         match = re.match(lobehub_pattern, url)

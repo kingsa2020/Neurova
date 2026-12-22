@@ -1191,8 +1191,8 @@ class UnifiedContextInjector(BaseModule):
                     m for m in all_memories if not m.get("is_crystallized", False) and m.get("temperature", 50) > 70
                 ][:3]
                 crystallized = [m for m in all_memories if m.get("is_crystallized", False)][:5]
-            except Exception:
-                pass
+            except Exception as hot_error:  # noqa: BLE001 - 增强项失败留痕，不静默吞掉
+                self.log_debug(f"高温/结晶记忆读取跳过: {hot_error}")
 
             seen_ids = set()
             all_memories = []

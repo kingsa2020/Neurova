@@ -15,11 +15,11 @@
 现役实现归属（退役时逐条验过实质，不是"存在即替代"）：
 - 消息格式／优先级／死信 ＝ 本包 `message_protocol.py`、`dead_letter_queue.py`（`acp_runtime.py` 在用）。
 - Agent 间投递与处理器注册 ＝ 本包 `acp_runtime.py`（`api/endpoints/acp_api.py` 在用）。
-- 协作模板／角色／步骤 schema ＝ `neurova/agent/templates/collaboration_template.py`（`agent/team.py` 在用）。
+- 协作角色枚举 ＝ `neurova/agent/templates/collaboration_template.py`（`agent/team.py` 在用；模板子系统已按 F-11 退役）。
 
 使用方式:
     from neurova.agent.protocols import AgentMessage, MessagePriority
-    from neurova.agent.templates import CollaborationTemplate, TemplateManager
+    from neurova.agent.templates import AgentRole
 """
 from .dead_letter_queue import DeadLetterQueue, DLQConfig
 from .message_protocol import (

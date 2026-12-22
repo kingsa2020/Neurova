@@ -42,7 +42,6 @@ MARKETPLACE_SRC = REPO / "neurova" / "api" / "endpoints" / "marketplace.py"
 #: 新增 offender 即红，把 offender 修好了不摘表也红（形态集 233/234 那条口径）。
 _ALLOWED_SELF_BUILT = {
     "neurova/skills/library_service.py": 1,           # 工厂自己那一处，全仓只此一处
-    "neurova/evolution/skill_encapsulation.py": 1,   # ②：显式 skills_dir，落点根本就不同
 }
 
 
@@ -358,10 +357,10 @@ class TestWritePathsTakeServiceFromFactory:
             f"自建 SkillService 的实状与登记表不一致：实状={actual} 表={_ALLOWED_SELF_BUILT}——"
             "多出来的是新断点，少了的是该摘表却没摘（两种都是漂移）")
 
-    def test_ledgeredExceptionIsTheExplicitSkillsDirOne(self):
-        """登记表里那唯一一处必须真的带着自定义落点，否则它就该收进单例。"""
+    def test_skillsDirSiteRoutedThroughLibraryFactory(self):
+        """skill_encapsulation 的自定义目录也经库层唯一构造口（F-09）。"""
         from neurova.evolution import skill_encapsulation as se
 
         src = io.open(se.__file__, encoding="utf-8").read()
-        assert "skills_dir=" in src, (
-            "skill_encapsulation 不再显式传 skills_dir 了——它就该走 get_library，请把表清掉")
+        assert "libraryForSkillsDir(" in src, "skill_encapsulation 仍绕过库层单例自建 SkillService"
+        assert "SkillService(" not in src

@@ -67,10 +67,10 @@ def get_health_checker():
 
 
 def get_provider_manager():
-    """获取 LLM Provider 管理器"""
-    if _app_state:
-        return _app_state.get("provider_manager")
-    return None
+    """获取 LLM Provider 管理器（唯一单例在 llm.provider_manager，不再读 app_state 镜像）。"""
+    from neurova.llm.provider_manager import get_provider_manager as _canonical
+
+    return _canonical()
 
 
 def get_agent_instance(agent_id: str = ""):

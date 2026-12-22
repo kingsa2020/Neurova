@@ -10,6 +10,7 @@ import time
 import uuid
 from typing import Any, Callable, Dict, List, Optional
 
+from neurova.agent.agent_identity import resolveAgentId
 from neurova.agent.swarm_support import SubAgentRun
 from neurova.agent.swarm_runtime import (
     EVENT_ERROR_SUMMARY_CHARS,
@@ -125,7 +126,7 @@ class SwarmCandidatesMixin:
                 "self_improvement_proposer", None,
             )
             proposalId = submitExternalPatch(
-                agentId=str(getattr(initiator_agent, "agent_id", "") or ""),
+                agentId=resolveAgentId(initiator_agent),
                 targetFile=targetFile,
                 patchContent=candidate.content,
                 description=run.task[:EVENT_TASK_SUMMARY_CHARS],

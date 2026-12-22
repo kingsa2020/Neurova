@@ -257,16 +257,19 @@ class TestChokePointCoversBypassWriters:
 
     def test_every_pool_writer_inherits_turn_scope(self):
         from neurova.context_pool import ContextInput, ContextPool, ContextSource
+        from neurova.core.turn_context import set_turn_chat_scope
 
         pool = ContextPool(user_id="u1", agent_id="a1", session_id=None)
-        pool.turn_scope = "room:project_roomB"
-
-        # 模拟各旁路写入方的调用形状（均不自行传 chat_scope）
-        pool.add_context(ContextInput(source=ContextSource.EXPERIENCE, content="swarm 子报告"))
-        pool.add_context(ContextInput(source=ContextSource.MULTIMODAL, content="语音上下文"))
-        pool.add_context(ContextInput(source=ContextSource.EMOTION, content="语音情感"))
-        # 摘要回写（rollup_overflow_digest 的内部落点，同形同步调用）
-        pool.archive_summary("被动链摘要", source_summary="overflow")
+        set_turn_chat_scope("room:project_roomB")
+        try:
+            # 模拟各旁路写入方的调用形状（均不自行传 chat_scope）
+            pool.add_context(ContextInput(source=ContextSource.EXPERIENCE, content="swarm 子报告"))
+            pool.add_context(ContextInput(source=ContextSource.MULTIMODAL, content="语音上下文"))
+            pool.add_context(ContextInput(source=ContextSource.EMOTION, content="语音情感"))
+            # 摘要回写（rollup_overflow_digest 的内部落点，同形同步调用）
+            pool.archive_summary("被动链摘要", source_summary="overflow")
+        finally:
+            set_turn_chat_scope(None)
 
         scoped = {
             c.content: (c.metadata or {}).get("chat_scope") for c in pool.get_contexts()
@@ -277,23 +280,31 @@ class TestChokePointCoversBypassWriters:
 
     def test_explicit_scope_wins_over_pool_scope(self):
         from neurova.context_pool import ContextInput, ContextPool, ContextSource
+        from neurova.core.turn_context import set_turn_chat_scope
 
         pool = ContextPool(user_id="u1", agent_id="a1", session_id=None)
-        pool.turn_scope = "room:project_roomB"
-        pool.add_context(
-            ContextInput(
-                source=ContextSource.CONVERSATION,
-                content="显式 direct 的内容",
-                metadata={"chat_scope": "direct"},
+        set_turn_chat_scope("room:project_roomB")
+        try:
+            pool.add_context(
+                ContextInput(
+                    source=ContextSource.CONVERSATION,
+                    content="显式 direct 的内容",
+                    metadata={"chat_scope": "direct"},
+                )
             )
-        )
+        finally:
+            set_turn_chat_scope(None)
         chunk = [c for c in pool.get_contexts() if "显式 direct" in c.content][0]
         assert chunk.metadata["chat_scope"] == "direct", "显式作用域被覆盖"
 
     def test_isolation_key_not_default_when_scoped(self):
         from neurova.context_pool import ContextPool
+        from neurova.core.turn_context import set_turn_chat_scope
 
         pool = ContextPool(user_id="u1", agent_id="a1", session_id=None)
         assert pool.isolation_key.endswith(":default")
-        pool.turn_scope = "room:project_roomB"
-        assert pool.isolation_key.endswith(":room:project_roomB")
+        set_turn_chat_scope("room:project_roomB")
+        try:
+            assert pool.isolation_key.endswith(":room:project_roomB")
+        finally:
+            set_turn_chat_scope(None)

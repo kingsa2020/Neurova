@@ -146,6 +146,8 @@ class ChatFinalizationMixin:
         except Exception as e:  # noqa: BLE001 - 判定写回失败不影响主流程
             logger.debug("目标判定写回推理链失败: %s", e)
 
+        from neurova.agent.agent_identity import resolveAgentId as _resolveAgentId
+
         # 推理链记录
         if ctx.reasoning_trace_id and self.trace_manager:
             try:
@@ -159,8 +161,8 @@ class ChatFinalizationMixin:
                     last = get_usage_accounting().last_call()
                     if last and last.get("total_tokens"):
                         total_tokens = last["total_tokens"]
-                except Exception:
-                    pass
+                except Exception as usage_err:
+                    logger.debug("usage 快照读取失败，回退字符估算: %s", usage_err)
                 self.trace_manager.finish_trace(ctx.reasoning_trace_id, ctx.reply or "", total_tokens=total_tokens)
             except Exception as e:
                 logger.warning("推理链记录失败: %s", e)
@@ -181,7 +183,6 @@ class ChatFinalizationMixin:
             "audio_path": post_result.get("audio_path"),
             "audio_data": post_result.get("audio_data"),
             "cognitive_score": post_result.get("cognitive_score"),
-            "evolution_triggered": False,
             "experience_used": len(ctx.experience_items) > 0,
             "experience_count": len(ctx.experience_items),
             "session_id": post_result.get("actual_session_id"),
@@ -218,7 +219,7 @@ class ChatFinalizationMixin:
                 {
                     "event": "Stop",
                     "session_id": ctx.session_id,
-                    "agent_id": getattr(self._agent, "agent_id", "") or "",
+                    "agent_id": _resolveAgentId(self._agent),
                     "user_input": str(ctx.user_input or "")[:2000],
                     "reply": str(ctx.reply or "")[:2000],
                 },

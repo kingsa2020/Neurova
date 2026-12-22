@@ -229,8 +229,9 @@ class TestResponsePathShrink:
 
         # 响应路径步骤在 await 返回时已收口（否则结果拿不到 session_id）
         assert {"save_session", "cognitive_analysis", "proactive_question"} <= response_step_names
-        # rsi_result 不再阻塞在响应里
-        assert result["rsi_result"] is None
+        # 恒 None 的 rsi_result 旧字段已退役，RSI 摘要走 "rsi"
+        assert "rsi_result" not in result
+        assert "rsi" in result
         assert "duration_ms" in result, "整轮响应耗时可观测"
 
     def test_every_step_reachable_in_either_layer(self):

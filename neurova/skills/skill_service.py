@@ -886,6 +886,7 @@ class SkillService:
                         "enabled": True,
                         "installed_at": datetime.datetime.now().isoformat(),
                         "path": str(hub_client._installed_dir / name),  # SkillHubClient 实际安装目录
+                        "managed_root": str(hub_client._installed_dir.resolve()),
                         "manifest": {"source": "remote", "url": url},
                         "install_findings": hub_findings,
                     }
@@ -914,6 +915,28 @@ class SkillService:
             self._logger.exception("Failed to install skill from URL %s: %s", url, e)
             return {"success": False, "error": str(e)}
 
+    def _managedSkillRoots(self, info: Dict[str, Any]) -> list:
+        """允许清理/归档的技能目录父根（skills_dir + hub 安装目录）。"""
+        roots = []
+        try:
+            roots.append(self.skills_dir.resolve())
+        except OSError as exc:
+            self._logger.debug("技能库根解析失败（跳过 skills_dir）: %s", exc)
+        managed = str(info.get("managed_root") or "").strip()
+        if managed:
+            try:
+                roots.append(Path(managed).expanduser().resolve())
+            except OSError as exc:
+                self._logger.debug("managed_root 解析失败（跳过）: %s", exc)
+        else:
+            try:
+                from neurova.core.data_root import dataLanding
+
+                roots.append((dataLanding("skills_hub", legacy=()) / "installed").resolve())
+            except Exception as exc:  # noqa: BLE001 - 数据根不可解析时只保留 skills_dir
+                self._logger.debug("默认 hub 安装根解析失败（仅保留 skills_dir）: %s", exc)
+        return roots
+
     def uninstall_skill(self, skill_id: str) -> Dict[str, Any]:
         """
         卸载技能
@@ -939,18 +962,19 @@ class SkillService:
                 raw_path = str(skill_info.get("path") or "")
                 if raw_path:
                     skill_path = Path(raw_path)
-                    try:
-                        within = skill_path.is_dir() and (
-                            skill_path.parent.resolve() == self.skills_dir.resolve()
-                        )
-                    except OSError:
-                        within = False
-                    if within:
+                    if skill_path.is_dir():
+                        try:
+                            resolved = skill_path.resolve()
+                        except OSError:
+                            resolved = None
+                        roots = self._managedSkillRoots(skill_info)
+                        within = bool(resolved and any(resolved.parent == r for r in roots))
+                        if not within:
+                            return {
+                                "success": False,
+                                "error": f"拒绝删除技能目录子树外的路径: {skill_path}",
+                            }
                         shutil.rmtree(skill_path)
-                    elif skill_path.is_dir():
-                        self._logger.warning(
-                            "uninstall_skill: 拒绝删除技能目录子树外的路径 %s", skill_path
-                        )
 
                 # 从清单中移除
                 del self._skills[skill_id]
@@ -1328,18 +1352,30 @@ class SkillService:
                 usage = info.setdefault("usage", {})
                 usage["state"] = "archived"
 
-                skill_path = Path(str(info.get("path") or ""))
+                raw_path = str(info.get("path") or "")
                 moved = False
-                if skill_path.is_dir() and skill_path.parent.resolve() == self.skills_dir.resolve():
-                    archive_dir = self.skills_dir / ".archive"
-                    archive_dir.mkdir(exist_ok=True)
-                    target = archive_dir / skill_path.name
-                    if target.exists():  # 重名归档：加时间戳后缀,不覆盖
-                        target = archive_dir / f"{skill_path.name}_{int(datetime.datetime.now().timestamp())}"
-                    shutil.move(str(skill_path), str(target))
-                    info["path"] = str(target)
-                    info["archived_from"] = str(skill_path)
-                    moved = True
+                if raw_path:
+                    skill_path = Path(raw_path)
+                    if skill_path.is_dir():
+                        try:
+                            resolved = skill_path.resolve()
+                        except OSError:
+                            resolved = None
+                        roots = self._managedSkillRoots(info)
+                        if not (resolved and any(resolved.parent == r for r in roots)):
+                            return {
+                                "success": False,
+                                "error": f"拒绝归档技能目录子树外的路径: {skill_path}",
+                            }
+                        archive_dir = self.skills_dir / ".archive"
+                        archive_dir.mkdir(exist_ok=True)
+                        target = archive_dir / skill_path.name
+                        if target.exists():  # 重名归档：加时间戳后缀,不覆盖
+                            target = archive_dir / f"{skill_path.name}_{int(datetime.datetime.now().timestamp())}"
+                        shutil.move(str(skill_path), str(target))
+                        info["path"] = str(target)
+                        info["archived_from"] = str(skill_path)
+                        moved = True
                 self._save_manifest()
             self._logger.info("Archived skill %s (moved=%s)", skill_id, moved)
             return {"success": True, "moved": moved}

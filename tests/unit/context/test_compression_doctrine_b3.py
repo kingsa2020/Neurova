@@ -17,9 +17,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..",
 from neurova.context.compression_doctrine import (
     DOCTRINE_SECTIONS,
     DOCTRINE_VERSION,
-    defaultDoctrine,
     renderDoctrine,
-    resolveDoctrine,
 )
 from neurova.context.pool_models import ContextInput, ContextSource
 from neurova.context.summarizing_compressor import SummarizingCompressor, _DEFAULT_PROMPT_TEMPLATE
@@ -28,24 +26,13 @@ from neurova.context.summarizing_compressor import SummarizingCompressor, _DEFAU
 class TestDoctrineModule:
     def test_version_and_closed_sections(self):
         assert DOCTRINE_VERSION
-        assert set(DOCTRINE_SECTIONS) == set(defaultDoctrine().keys())
+        assert DOCTRINE_SECTIONS == ("philosophy", "keep", "drop", "priority", "output")
 
     def test_render_joins_in_section_order(self):
         text = renderDoctrine()
-        pos = [text.index(section[:12]) for section in defaultDoctrine().values()]
+        markers = ("压缩哲学", "必须逐字保留", "应当丢弃", "优先级（", "输出形态")
+        pos = [text.index(marker) for marker in markers]
         assert pos == sorted(pos), "段序必须按 DOCTRINE_SECTIONS 固定"
-
-    def test_override_requires_acknowledge_risk(self):
-        with pytest.raises(ValueError):
-            resolveDoctrine({"keep": "自定义保留规则"})
-        merged = resolveDoctrine({"keep": "自定义保留规则"}, acknowledge_risk=True)
-        assert merged["keep"] == "自定义保留规则"
-        assert merged["drop"] == defaultDoctrine()["drop"], "未覆盖段不受影响"
-
-    def test_bad_overrides_dropped_silently(self):
-        merged = resolveDoctrine({"keep": 123, "unknown": "x"}, acknowledge_risk=True)
-        assert merged["keep"] == defaultDoctrine()["keep"]
-        assert "unknown" not in merged
 
 
 class TestDoctrineContent:

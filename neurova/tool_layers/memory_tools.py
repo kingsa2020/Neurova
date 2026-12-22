@@ -10,6 +10,13 @@ from neurova.core.logger import get_logger
 
 logger = get_logger(__name__)
 
+
+def _resolveAgentId(agent: Any, default: str = "default") -> str:
+    """延迟 import 的身份访问器（避免 tool_executor import 期包循环）。"""
+    from neurova.agent.agent_identity import resolveAgentId
+
+    return resolveAgentId(agent, default)
+
 # ════════════════════════════════════════════════════════════════════
 # SC-3 折叠时机判读块（context_status 回执）——长度纪律：判读块有界，
 # 文本字段截断与整块上限均具名；只走模型主动查询面，不进上下文信封恒定注入。
@@ -452,11 +459,7 @@ class MemoryToolsMixin:
                 runEvidenceReflect,
             )
 
-            agent_id = str(
-                getattr(self._agent, "agent_id", "")
-                or getattr(getattr(self._agent, "config", None), "agent_id", "")
-                or "default"
-            )
+            agent_id = _resolveAgentId(self._agent, "default")
             scopePair = (
                 memory_manager.memoryScope()
                 if callable(getattr(memory_manager, "memoryScope", None))
@@ -526,9 +529,7 @@ class MemoryToolsMixin:
                             user_id=str(getattr(self._agent, "current_user_id", "") or ""),
                             session_id=None,
                             metadata={
-                                "agent_id": str(
-                                    getattr(self._agent, "agent_id", "") or "default"
-                                )
+                                "agent_id": _resolveAgentId(self._agent, "default")
                             },
                         )
                     )

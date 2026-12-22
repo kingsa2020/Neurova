@@ -214,9 +214,9 @@ class PostChatRsiMixin:
                 maybe_auto_commit,
                 plan_from_service,
             )
-            from neurova.skills.skill_service import SkillService as _CSvc
-
-            _c_svc = _CSvc(agent_id=str(getattr(self._agt.config, "agent_id", "default") or "default"))
+            _c_svc = _agentLibrary(
+                str(getattr(self._agt.config, "agent_id", "default") or "default")
+            )
             _c_plans = plan_from_service(_c_svc)
             _claimed = {m for p in _c_plans for m in ([p.umbrella] + list(p.absorbed))}
             if _c_plans:
@@ -251,12 +251,11 @@ class PostChatRsiMixin:
         try:
             from neurova.evolution.evolution_settings import load_settings
             from neurova.evolution.skill_lifecycle import run_sweep_if_due
-            from neurova.skills.skill_service import SkillService as _Svc
 
             _evo_settings = load_settings()
             if _evo_settings.lifecycle_sweep:
                 agent_id = getattr(self._agt.config, "agent_id", "default")
-                _svc = _Svc(agent_id=agent_id)
+                _svc = _agentLibrary(agent_id)
                 run_sweep_if_due(
                     _svc, _svc.skills_dir,
                     interval_hours=_evo_settings.lifecycle_interval_hours,
@@ -275,12 +274,11 @@ class PostChatRsiMixin:
             from neurova.evolution.eval.service import SkillEvolutionService as _PruneEvoSvc
             from neurova.evolution.skill_consolidator import ConsolidationPlanStore
             from neurova.evolution.skill_experience import get_skill_experience_store
-            from neurova.skills.skill_service import SkillService as _PruneSvc
 
             _prune_settings = _load_prune_settings()
             if _prune_settings.lifecycle_sweep:
                 _prune_agent_id = getattr(self._agt.config, "agent_id", "default")
-                _prune_svc = _PruneSvc(agent_id=_prune_agent_id)
+                _prune_svc = _agentLibrary(_prune_agent_id)
                 _prune_exp = get_skill_experience_store()
 
                 def _prune_usage(skill_id: str) -> dict:

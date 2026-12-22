@@ -51,7 +51,7 @@ from neurova.asr.streaming import TurnEndpointDetector
 from neurova.channels import ChannelAdapter, ChannelConfig, ContentType, MessageChannel, UnifiedMessage
 from neurova.channels.base import ChannelEventType, ChannelMessage
 from neurova.channels.voice_ingress import getAsrTranscriber
-from neurova.voice_context_module import DTMF_DIGITS_KEY, VOICE_CONTEXT_KEY
+from neurova.voice_context_module import DTMF_DIGITS_KEY, attachVoiceContext
 
 #: DTMF 收号去抖：最后一个数字事件后静默多久，就把整串收号冲成一个按键回合。
 DTMF_FLUSH_INTERVAL_SEC = 1.2
@@ -635,7 +635,7 @@ class SIPAdapter(ChannelAdapter):
             chat_id=self._currentCallId(call),
             message_type="dtmf",
             raw_event={"transport": "sip", "dtmf": digits},
-            metadata={VOICE_CONTEXT_KEY: voice_context},
+            metadata=attachVoiceContext({}, voice_context),
         )
         logging.info("SIP 按键回合冲出: digits=%s", digits)
         self._emitInbound(message)
@@ -722,11 +722,13 @@ class SIPAdapter(ChannelAdapter):
                 "transport": "sip",
                 "voiced_ms": voicedMs,
             },
-            metadata={
-                "voice_transcribed": True,
-                "voice_transcript": text,
-                VOICE_CONTEXT_KEY: result,
-            },
+            metadata=attachVoiceContext(
+                {
+                    "voice_transcribed": True,
+                    "voice_transcript": text,
+                },
+                result,
+            ),
         )
         logging.info("SIP 通话转写进回合: len=%s", len(text))
         return message

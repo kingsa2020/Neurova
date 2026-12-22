@@ -127,8 +127,8 @@ def testTask4MechanicalMigrationKeepsAst():
         "_background_task_done": "8ca7e05cdcb0074eb0a61a20593dd06744044d72ffca9d71087d544155d66ee5",
         "_background_failures": "42de6f89159f15f7511a4642a61438b68a068d22cfba0b58c9984a28bbcb448b",
         "drain_background": "51b0ef98fb47d6a827641d5e24b94359c5221fc3d7fa6ce99a01404c8ec4bb7f",
-        # 2026-12-20 更新：HS-26 写后自动巩固批窗后台步骤条件注册（默认 off 零步，行为不变）
-        "process": "c25860decb4a2e7975883236c0379bcc1d66af2a21bfe47c3d45830100440b37",
+        # 2026-12-23 更新：F-19 退役恒 None 的 rsi_result 旧字段（返回值少一个键，语句骨架不变）
+        "process": "9d3a1452bf807e693eaeab4ec24e7d5e30a8a0f0f5d96a29045cdc8a9cfa89c1",
         "_latest_rsi_summary": "b0b61d79d2188baad18313b38efe985d9116b46bfbbf89059341d207a2b88668",
         "_format_slowest_steps": "2bc40ae2405c7a1dbbf1c77ec6b1b46efbb6b58da6d96dc5023ed535e47add86",
         # 2026-12-19 更新：语音链路五处断开根修——_step_generate_tts 把 agent 的
@@ -412,10 +412,10 @@ def _normalizedRsiBodies():
 
 def testRsiSplitKeepsOriginalStatementAst():
     expected = {
-        # 2026-12-08 更新：同上的 stdlib 局部导入清理改写（import 行移除），
-        # 服务态回写与 seam 归一未变；反向锁 testRsiAstDigestDetectsRemovedServiceStateWrite 仍咬合。
+        # 2026-12-23 更新：F-09 SkillService 全部经 _agentLibrary 取库（去直构三处），
+        # seam 归一后语句骨架变化；反向锁仍咬合。
         "_runSkillEvolution": "038c59ab9fbed52ff2c1eab5159fd742e8307e4c96b4f9ecd0eee95138adf67a",
-        "_runSkillMaintenance": "16bb96dd5a34df5f22a81ef5b038e17d32df439e5baf119015a3922d74311d99",
+        "_runSkillMaintenance": "c8c3589cd2fca2c67a82c6e3658b0ac0897f10e834fc4fdbfc5bbc3daf838a89",
         "_runCrystallization": "edc7618e864be3fb098df8d4b05708fd5b4fb9247c1e5465068d4b0019490af4",
         "_runMetaCognition": "8c30cb942544e68b6f4733e266ffbbb190f80cad7c15ce7abf38b57a1a99062a",
         "_runRsiIteration": "74a4f246eae07822e2532a9841b744895713289c5a226f24628ed56a5cf4350d",

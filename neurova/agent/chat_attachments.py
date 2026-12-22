@@ -9,7 +9,7 @@ from neurova.agent.attachment_turn_injection import (
 )
 from neurova.agent.chat_context import ChatContext
 from neurova.core.logger import get_logger
-from neurova.voice_context_module import VOICE_CONTEXT_KEY
+from neurova.voice_context_module import VOICE_CONTEXT_KEY, attachVoiceContext
 
 logger = get_logger(__name__)
 
@@ -112,7 +112,7 @@ class ChatAttachmentMixin:
         # 渠道预检写的就是这个键、就是这个 ASR 原产物形态。这里再拼一份注入文本就是第二条通道。
         for transcript, _reason in transcripts.values():
             if transcript:
-                ctx.metadata[VOICE_CONTEXT_KEY] = transcript
+                attachVoiceContext(ctx.metadata, transcript)
                 break
 
         logger.info(

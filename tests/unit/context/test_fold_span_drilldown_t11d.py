@@ -289,7 +289,6 @@ class TestDrilldownByRef:
         )
 
         # 换成单聊轮：同一引用不得再吐出房间内容
-        pool.turn_scope = None
         pool.session_id = "sess-t11d"
         set_turn_chat_scope(None)
         directTurn = pool.drilldown(line)

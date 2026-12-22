@@ -79,10 +79,14 @@ class TestRecallScopeGate:
         """群轮见 direct + 本群；本群自己的归档必须仍可召回。"""
         db_path = tmp_path / "gate_room.db"
         _seed(db_path)
-        pool = _pool(db_path, session_id="project_roomB")
-        pool.turn_scope = "room:project_roomB"
+        from neurova.core.turn_context import set_turn_chat_scope
 
-        recalled = pool.recall_evicted(limit=10)
+        pool = _pool(db_path, session_id="project_roomB")
+        set_turn_chat_scope("room:project_roomB")
+        try:
+            recalled = pool.recall_evicted(limit=10)
+        finally:
+            set_turn_chat_scope(None)
 
         assert ROOM_CONTENT in _contents(recalled), "本群归档被挡掉了（修过头）"
         assert DIRECT_CONTENT in _contents(recalled), "群轮应可见 direct 归档"
@@ -91,10 +95,14 @@ class TestRecallScopeGate:
         """跨房间互不可见。"""
         db_path = tmp_path / "gate_other.db"
         _seed(db_path)
-        pool = _pool(db_path, session_id="project_roomA")
-        pool.turn_scope = "room:project_roomA"
+        from neurova.core.turn_context import set_turn_chat_scope
 
-        recalled = pool.recall_evicted(limit=10)
+        pool = _pool(db_path, session_id="project_roomA")
+        set_turn_chat_scope("room:project_roomA")
+        try:
+            recalled = pool.recall_evicted(limit=10)
+        finally:
+            set_turn_chat_scope(None)
 
         assert ROOM_CONTENT not in _contents(recalled), (
             f"他群内容在 roomA 轮可见：{_contents(recalled)}"

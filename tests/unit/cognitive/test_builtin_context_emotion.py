@@ -74,6 +74,7 @@ def _make_memory_manager():
         {"content": "记忆2", "importance": 0.5},
     ]
     manager.remember.return_value = "mem_new_001"
+    manager.memoryScope.return_value = ("default", "default")
     return manager
 
 

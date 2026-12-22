@@ -219,7 +219,6 @@ class FunASREngine(ASRBase):
         已带标点）。language 参数 Paraformer-zh 不消费（模型固定中文+
         英文混合），保留入参供多语种模型切换。
         """
-        loop = asyncio.new_event_loop()
         try:
             # generate 是同步阻塞调用，audio 已是 16kHz float32 numpy
             res = self._model.generate(

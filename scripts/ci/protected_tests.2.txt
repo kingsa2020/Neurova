@@ -7,9 +7,8 @@
 tests/unit/ci/test_clock_caliber_ledger.py
 # Issue #68 收口：协作域路由可达性（影子导入/FastAPI 注册期断言/漏 await 三形态）
 tests/unit/api/test_coordination_router_reachability.py
-# ⚠ HEAD 自带常驻红（§6-286 现场登记，非任何一批引入）：agent_core_lines 实测 2106 > 基线 2103、
-# agent_class_lines 同形。要收它得动拆分（−3 行以上），不是把基线改大——批 60 只保证自己没往上加
-# （该文件本次一字未增：新增的 agentLibrary 调用按 AGENTS.md 走函数内懒加载，行数与 HEAD 全等）。
+# 2026-12-23 复算：agent_core_lines=2039 ≤ 基线 2103、agent_class_lines=1052 ≤ 1117、
+# 属性访问器 17（=基线）、非属性方法 38（≤40）——旧「HEAD 2106 > 2103」常驻红说明已过期，棘轮当前全绿。
 tests/unit/agent/test_agent_core_size_ratchet.py
 tests/unit/api/test_tool_layers_auth.py
 tests/unit/api/test_shared_config_mcp_convergence.py

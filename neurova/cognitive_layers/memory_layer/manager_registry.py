@@ -51,6 +51,20 @@ def get_memory_manager(
     if isinstance(user_id, dict):
         neuser_id = user_id.get("neuser_id") or neuser_id
         user_id = user_id.get("user_id") or user_id.get("id") or "default"
+    if not db_path and user_id == "default" and neuser_id == "default":
+        # 运行时已有该 Agent 时复用其 MemoryManager 同一实例（避免同库双实例、
+        # 两套缓存各自写）；无运行时/离线场景才落到下方作用域工厂。
+        try:
+            from neurova.api.endpoints import get_agent_instance
+
+            runtimeAgent = get_agent_instance(str(agent_id or ""))
+            runtimeManager = getattr(runtimeAgent, "memory_manager", None) if runtimeAgent else None
+            if runtimeManager is not None:
+                return runtimeManager
+        except Exception as exc:  # noqa: BLE001 - API 装配面不可用时落离线工厂
+            import logging
+
+            logging.getLogger(__name__).debug("运行时 MemoryManager 复用查询跳过: %s", exc)
     if not db_path:
         db_path = resolveManagerSymbol(globals(), "_default_db_path_for")(agent_id)
 

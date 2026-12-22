@@ -73,6 +73,18 @@ EXTERNAL_DATA_NOTE = (
 )
 
 
+def attachVoiceContext(metadata: Dict[str, Any], voice_context: Dict[str, Any]) -> Dict[str, Any]:
+    """把语音上下文写进回合 metadata 的唯一写口（唯一键 + 结构归一）。
+
+    渠道/附件/预检三处不再各自拼键写字面量；值一律归一为 dict 副本，
+    缺失或非映射的输入降级为空 dict 并由读侧 voiceContextLines 如实判空。
+    """
+    target = metadata if isinstance(metadata, dict) else {}
+    payload = dict(voice_context) if isinstance(voice_context, dict) else {}
+    target[VOICE_CONTEXT_KEY] = payload
+    return target
+
+
 def voiceContextLines(voice_context: Dict[str, Any]) -> list:
     """把一份语音上下文转成给人读的行——**全仓唯一一份这个词汇**。
 
@@ -233,15 +245,26 @@ class VoiceContextModule:
         self,
         context_pool: Any,
         voice_context: Dict[str, Any],
+        *,
+        session_id: Optional[str] = None,
+        scope: Optional[str] = None,
     ):
         """注入语音元数据到上下文池
 
         Args:
             context_pool: ContextPool 实例
             voice_context: 语音上下文字典
+            session_id: 本轮会话 id（显式传递，避免落默认 direct/无会话）
+            scope: 本轮作用域标签（room/chgrp/direct）
         """
         try:
             from neurova.context_pool import ContextInput, ContextSource
+
+            scope_kwargs: Dict[str, Any] = {}
+            if session_id:
+                scope_kwargs["session_id"] = session_id
+            if scope:
+                scope_kwargs["scope"] = scope
 
             # 行的词汇只此一处定义（模块级 voiceContextLines）；这里只消费，不再重拼一份。
             content_parts = voiceContextLines(voice_context)
@@ -260,7 +283,8 @@ class VoiceContextModule:
                             "language": voice_context.get("language", ""),
                             "engine": voice_context.get("engine", ""),
                         },
-                    )
+                    ),
+                    **scope_kwargs,
                 )
 
                 logger.debug("语音上下文已注入: %s 项信息", len(content_parts))
@@ -289,7 +313,8 @@ class VoiceContextModule:
                             "valence": emotion.get("valence", 0),
                             "arousal": emotion.get("arousal", 0),
                         },
-                    )
+                    ),
+                    **scope_kwargs,
                 )
                 logger.debug("语音情感已注入 EMOTION 上下文: %s", emotion['primary_emotion'])
 

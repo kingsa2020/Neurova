@@ -251,15 +251,11 @@ async def learn_from_conversation(
             # 测试契约锁定）；失败再退 remember
             memory_manager = getattr(agent, "memory_manager", None) if agent else None
             if memory_manager is None:
-                # 测试契约：经 deps.get_memory_manager（patch 点）
-                try:
-                    from neurova.api.deps import get_memory_manager as _gmm
+                # 测试契约：经 deps.get_memory_manager（patch 点）；生产走唯一访问器
+                # （含默认 Agent 解析与属主门），不再回退不存在的 mem_core 符号。
+                from neurova.api.deps import get_memory_manager as _gmm
 
-                    memory_manager = _gmm()
-                except Exception:  # noqa: BLE001
-                    from neurova.mem_core import get_memory_manager as _gmm2
-
-                    memory_manager = _gmm2()
+                memory_manager = _gmm(None, current_user)
             msgs = body.messages or []
             user_input = next(
                 (str(m.get("content", "")) for m in msgs if m.get("role") == "user"),

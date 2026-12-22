@@ -123,12 +123,11 @@ class TestDoctrineKeepFace:
     """KEEP 面新增：活跃教训证据原文的保护条款。"""
 
     def test_keep_rule_contains_active_lesson_clause(self):
-        from neurova.context.compression_doctrine import defaultDoctrine, renderDoctrine
+        from neurova.context.compression_doctrine import renderDoctrine
 
         text = renderDoctrine()
         assert "活跃教训" in text, "KEEP 面应有活跃教训保护条款"
-        assert "活跃教训" in defaultDoctrine()["keep"]
-        assert "证据原文" in defaultDoctrine()["keep"]
+        assert "证据原文" in text
 
     def test_doctrine_version_bumped(self):
         from neurova.context.compression_doctrine import DOCTRINE_VERSION

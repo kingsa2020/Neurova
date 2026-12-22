@@ -137,7 +137,7 @@ class TestHubClientDeclarationGate:
         assert hub._gate_check_and_rollback(skill_dir, "sk_bad") is False
         assert not skill_dir.exists(), "非法声明须回滚删除"
 
-    def test_valid_permissions_persisted_to_skill_json(self, tmp_path):
+    def test_valid_permissions_accepted_without_dead_skill_json_write(self, tmp_path):
         hub = self._make_hub(tmp_path)
         skill_dir = tmp_path / "sk_ok"
         skill_dir.mkdir()
@@ -147,8 +147,8 @@ class TestHubClientDeclarationGate:
         )
         # 内容扫描在无脚本文件时通过（quick 模式）
         assert hub._gate_check_and_rollback(skill_dir, "sk_ok") is True
-        meta = json.loads((skill_dir / "skill.json").read_text(encoding="utf-8"))
-        assert meta["permissions"]["network"] is True
+        assert not (skill_dir / "skill.json").exists(), (
+            "F-20：合法声明不再写全仓零读者的 skill.json；留底改由账本/门结论承担")
 
     def test_no_permissions_still_installs(self, tmp_path):
         """无声明（存量市场技能）安装链路不受影响"""

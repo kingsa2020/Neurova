@@ -36,8 +36,17 @@ class SwarmDeliveryMixin:
                 "[子Agent报告] "
                 + json.dumps(self._uplinkEnvelope(run), ensure_ascii=False)
             )
+            from neurova.collaboration.memory_scope import scope_from_metadata
+            from neurova.core.turn_context import get_turn_chat_scope, get_turn_session_id
+
+            session_id = run.session_id or get_turn_session_id()
+            scope = get_turn_chat_scope() or scope_from_metadata({"session_id": session_id})
+            add_kwargs: Dict[str, Any] = {"scope": scope}
+            if session_id:
+                add_kwargs["session_id"] = session_id
             pool.add_context(
-                ContextInput(source=ContextSource.EXPERIENCE, content=content)
+                ContextInput(source=ContextSource.EXPERIENCE, content=content),
+                **add_kwargs,
             )
             logger.info("Swarm: 子 Agent 终态信封已归档进发起者上下文池 (%s)", run.subagent_id)
         except Exception as e:  # noqa: BLE001 - 归档失败不影响返回

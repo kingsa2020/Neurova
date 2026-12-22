@@ -853,7 +853,7 @@ class SubSystemContainer:
         try:
             from neurova.computer_use import get_computer_use_manager
 
-            computer_use = get_computer_use_manager()
+            get_computer_use_manager()  # 显式预热（不再赋未使用的局部变量）
             a._builtin_tools = BuiltinToolRegistry()
             logger.info("Agent %s: BuiltinToolRegistry 初始化成功", a.config.name)
         except Exception as e:
@@ -1296,13 +1296,9 @@ class Agent:
         provider = getattr(self, "_skill_manifest_provider", None)
         if provider is None:
             from neurova.skills.manifest_provider import SkillManifestProvider
-            from neurova.skills.manifest_source import (
-                LocalBuiltinSource,
-                RemoteHubSource,
-            )
-            provider = SkillManifestProvider(
-                sources=[LocalBuiltinSource(), RemoteHubSource()]
-            )
+            from neurova.skills.manifest_source import LocalBuiltinSource
+
+            provider = SkillManifestProvider(sources=[LocalBuiltinSource()])
             self._skill_manifest_provider = provider
         return self._skill_manifest_provider
 

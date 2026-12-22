@@ -145,27 +145,32 @@ async def test_historical_pattern_mining_never_feeds_success():
     miner.mine.assert_called_once()
 
 
-def test_agent_router_initialization_restores_pending(monkeypatch):
+def test_agent_router_initialization_restores_pending(tmp_path, monkeypatch):
     from neurova.agent_core import Agent
-    from neurova.skills.skill_service import SkillService
     from neurova.evolution.skill_encapsulation import AutoSkillBuilder
+    from neurova.skills import library_service
     monkeypatch.setenv("NEUROVA_SKILL_REVIEW_GATE", "1")
-    service = SkillService(agent_id="restart-agent")
-    seed(service)
-    builder = AutoSkillBuilder(evidence_store=service.creation_evidence)
-    builder.observe(STEPS, context="report", metadata={"source_key": "task-2"})
-    builder.register_to_skill_registry(Mock(), service)
-    expected, = builder.list_pending_templates()
-    agent = SimpleNamespace(
-        config=SimpleNamespace(agent_id="restart-agent", name="restart-agent",
-                               enable_active_skill_acquisition=False, enable_skill_packer=True),
-        _skill_registry=Mock(), memory_manager=None, tool_memory=None,
-        # init_router 经 wire_skill_evolution_recording 注册采集回调（工单 013），
-        # 替身必须满足该接口；本用例断言的是待审模板恢复，与此无关。
-        _on_skill_post_execute=lambda *a, **k: None)
-    monkeypatch.setattr("neurova.router.create_default_router", Mock())
-    Agent.init_router(agent)
-    assert agent.skill_packer.list_pending_templates() == [expected]
+    monkeypatch.setenv("NEUROVA_AGENT_WORKSPACES_DIR", str(tmp_path / "agents"))
+    library_service.reset_libraries_for_tests()
+    try:
+        service = library_service.agentLibrary("restart-agent")
+        seed(service)
+        builder = AutoSkillBuilder(evidence_store=service.creation_evidence)
+        builder.observe(STEPS, context="report", metadata={"source_key": "task-2"})
+        builder.register_to_skill_registry(Mock(), service)
+        expected, = builder.list_pending_templates()
+        agent = SimpleNamespace(
+            config=SimpleNamespace(agent_id="restart-agent", name="restart-agent",
+                                   enable_active_skill_acquisition=False, enable_skill_packer=True),
+            _skill_registry=Mock(), memory_manager=None, tool_memory=None,
+            # init_router 经 wire_skill_evolution_recording 注册采集回调（工单 013），
+            # 替身必须满足该接口；本用例断言的是待审模板恢复，与此无关。
+            _on_skill_post_execute=lambda *a, **k: None)
+        monkeypatch.setattr("neurova.router.create_default_router", Mock())
+        Agent.init_router(agent)
+        assert agent.skill_packer.list_pending_templates() == [expected]
+    finally:
+        library_service.reset_libraries_for_tests()
 
 
 def test_rejected_template_stays_rejected_after_restart(tmp_path, monkeypatch):

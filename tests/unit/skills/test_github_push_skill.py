@@ -132,13 +132,15 @@ class TestGitHubPushSkillIntegration:
 
     @pytest.mark.asyncio
     async def test_skill_registration(self):
-        """测试技能注册"""
-        from neurova.skills.runtime import create_default_skills
+        """F-03：默认集不含 github_push；显式注册仍可用。"""
+        from neurova.skills.runtime import SkillRegistry, create_default_skills
 
-        registry = create_default_skills()
-        assert registry.has_skill("github_push")
+        default_registry = create_default_skills()
+        assert not default_registry.has_skill("github_push")
 
-        skill = registry.get_skill("github_push")
+        explicit = SkillRegistry()
+        explicit.register(create_github_push_skill())
+        skill = explicit.get_skill("github_push")
         assert skill is not None
         assert skill.name == "github_push"
 

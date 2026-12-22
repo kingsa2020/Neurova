@@ -385,14 +385,42 @@ class SkillNeedAnalyzer:
 
     # ── 安装 ──
 
+    def _remoteSkillFromInfo(self, skill_name: str, skill_info: Dict[str, Any]):
+        """统一 installer 契约：安装请求一律转成 RemoteSkill（F-24）。"""
+        from neurova.skills.hub_client import RemoteSkill
+        from neurova.skills.models import SkillSource
+
+        url = str(skill_info.get("source_url") or skill_info.get("url") or "")
+        sourceRaw = str(skill_info.get("source") or skill_info.get("market") or "").lower()
+        lowerUrl = url.lower()
+        if "clawhub" in lowerUrl or sourceRaw == "clawhub":
+            source = SkillSource.CLAWHUB
+        elif "lobehub" in lowerUrl or sourceRaw == "lobehub":
+            source = SkillSource.LOBEHUB
+        elif "modelscope" in lowerUrl or sourceRaw == "modelscope":
+            source = SkillSource.MODELSCOPE
+        else:
+            source = SkillSource.GITHUB
+        return RemoteSkill(
+            name=str(skill_info.get("id") or skill_info.get("name") or skill_name),
+            source=source,
+            description=str(skill_info.get("description") or ""),
+            version=str(skill_info.get("version") or "0.0.0"),
+            url=url,
+            download_url=str(skill_info.get("download_url") or url),
+        )
+
     def _install_skill(self, skill_name: str, skill_info: Dict[str, Any]) -> Dict[str, Any]:
-        """安装技能 — DI importer 优先，兜底 SkillService（真实 zip 解压 + importlib 加载）"""
+        """安装技能 — DI importer 优先（统一 RemoteSkill 契约），兜底 SkillService"""
         source_url = skill_info.get("source_url") or skill_info.get("url", "")
         skill_id = skill_info.get("id") or skill_info.get("name") or skill_name
 
         if self.importer is not None:
             try:
-                result = self.importer.install_skill(skill_info)
+                target = self._remoteSkillFromInfo(skill_name, skill_info)
+                result = self.importer.install_skill(target)
+                if isinstance(result, bool):
+                    result = {"success": result, "skill_id": skill_id}
                 if isinstance(result, dict):
                     with self._lock:
                         self._installed_cache[skill_id] = bool(result.get("success", False))

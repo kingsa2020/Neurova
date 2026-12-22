@@ -120,6 +120,7 @@ class EvalCostLedger:
         return {
             "state": "measured" if measured else "no_usage_events",
             "pass_score": self._pass_score,
+            "total_tokens": total_tokens,
             "arms": summaries,
             "tasks_total": len(self._records),
             "tasks": [

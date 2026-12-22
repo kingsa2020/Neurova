@@ -39,11 +39,6 @@ def clip_reflection_lesson(lesson: Any, limit: int = REFLECTION_LESSON_PROMPT_LI
     return text if len(text) <= limit else text[:limit] + "…"
 
 
-def render_reflection_line(log: Dict[str, Any]) -> str:
-    """渲染恒定注入的 [反思] system 行（注入侧封顶，单源见上）"""
-    return f"[反思] {clip_reflection_lesson(log.get('lesson', str(log)))}"
-
-
 @dataclass
 class TokenBudget:
     """Token 预算配置 - 增强版"""

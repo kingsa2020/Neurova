@@ -229,10 +229,10 @@ class TestProcessExposesSummary:
         assert "rsi" in result, "响应必须带 RSI 摘要出口（真接线）"
         assert result["rsi"] is None, "从未跑过 RSI 时不得编造摘要"
 
-    def test_rsi_result_legacy_field_kept(self):
-        """旧字段保留（恒 None）——真接线不是破坏性变更。"""
+    def test_rsi_result_legacy_field_retired(self):
+        """F-19：恒 None 的 rsi_result 旧字段已退役，只留真实 rsi 摘要。"""
         result = _process(_stub_pipeline())
-        assert result["rsi_result"] is None
+        assert "rsi_result" not in result
 
     def test_summary_returned_after_completed_iteration(self):
         pipe = _stub_pipeline()

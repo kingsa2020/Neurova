@@ -210,7 +210,14 @@ class UnifiedVoicePipeline:
                 if result.emotion:
                     voice_context["emotion"] = result.emotion
 
-                self._voice_context_module.inject_metadata(context_pool, voice_context)
+                from neurova.core.turn_context import get_turn_chat_scope, get_turn_session_id
+
+                self._voice_context_module.inject_metadata(
+                    context_pool,
+                    voice_context,
+                    session_id=get_turn_session_id(),
+                    scope=get_turn_chat_scope(),
+                )
                 result.context_injected = True
                 logger.debug("语音上下文已注入 ContextPool")
             except Exception as e:
@@ -313,7 +320,14 @@ class UnifiedVoicePipeline:
                 voice_context = self._voice_context_module.build_voice_context(
                     tts_result=tts_dict,
                 )
-                self._voice_context_module.inject_metadata(context_pool, voice_context)
+                from neurova.core.turn_context import get_turn_chat_scope, get_turn_session_id
+
+                self._voice_context_module.inject_metadata(
+                    context_pool,
+                    voice_context,
+                    session_id=get_turn_session_id(),
+                    scope=get_turn_chat_scope(),
+                )
                 result.context_injected = True
                 logger.debug("TTS 上下文已注入 ContextPool")
             except Exception as e:

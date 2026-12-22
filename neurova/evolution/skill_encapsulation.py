@@ -186,10 +186,11 @@ class AutoSkillBuilder:
         self._max_observations = 10000
         self._skill_service = None
         if evidence_store is not None:
-            from neurova.skills.skill_service import SkillService
+            from neurova.skills.library_service import libraryForSkillsDir
 
-            self._skill_service = SkillService(agent_id=evidence_store.agent_id,
-                                              skills_dir=str(evidence_store.directory))
+            self._skill_service = libraryForSkillsDir(
+                evidence_store.agent_id, str(evidence_store.directory)
+            )
             for entry in self._skill_service.list_skills():
                 detail = self._skill_service.get_skill_info(entry["id"])
                 config = (detail.get("manifest") or {}).get("config") or {}

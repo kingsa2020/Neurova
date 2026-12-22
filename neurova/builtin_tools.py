@@ -79,15 +79,6 @@ def get_builtin_tool_runtime(tool_name: str) -> Optional[Dict[str, Any]]:
     return dict(runtime) if isinstance(runtime, dict) else None
 
 
-def listRuntimeDeclaredTools() -> List[str]:
-    """枚举声明了 runtime 的内置工具名（一致性判据的取数口）。"""
-    return [
-        name
-        for name, schema in _BUILTIN_SCHEMAS.items()
-        if isinstance(schema, dict) and isinstance(schema.get(_RUNTIME_KEY), dict)
-    ]
-
-
 def clampRuntimeTimeoutMs(value: Any) -> int:
     """把声明超时钳进 RUNTIME_TIMEOUT_CLAMP_MS（执行体单源钳制）。
 
@@ -97,13 +88,6 @@ def clampRuntimeTimeoutMs(value: Any) -> int:
     lo, hi = RUNTIME_TIMEOUT_CLAMP_MS
     converted = int(value)
     return max(lo, min(hi, converted))
-
-
-# ═══════════════════════════════════════════════════════════════
-# 内置工具执行映射（占位，实际执行逻辑在 ToolExecutor）
-# ═══════════════════════════════════════════════════════════════
-
-_BUILTIN_EXEC_MAP: Dict[str, Callable] = {}
 
 
 def get_builtin_tool_params(tool_name: str) -> Optional[Dict]:
@@ -521,17 +505,6 @@ def listBuiltinToolsWithFlag(flagKey: str) -> List[str]:
     ]
 
 
-def register_builtin_exec(tool_name: str, exec_func: Callable):
-    """
-    注册内置工具的执行函数
-
-    Args:
-        tool_name: 工具名称
-        exec_func: 执行函数
-    """
-    _BUILTIN_EXEC_MAP[tool_name] = exec_func
-
-
 @dataclass
 class BuiltinTool:
     """内置工具数据结构"""
@@ -621,23 +594,6 @@ class BuiltinToolRegistry:
     def has_tool(self, tool_name: str) -> bool:
         """检查工具是否存在"""
         return tool_name in self._tools
-
-    def execute_tool(self, tool_name: str, params: Dict) -> Any:
-        """
-        执行工具
-
-        Args:
-            tool_name: 工具名称
-            params: 工具参数
-
-        Returns:
-            执行结果
-        """
-        if tool_name not in _BUILTIN_EXEC_MAP:
-            raise ValueError(f"工具 {tool_name} 没有注册执行函数")
-
-        exec_func = _BUILTIN_EXEC_MAP[tool_name]
-        return exec_func(params)
 
     def register_tool(self, tool: BuiltinTool):
         """注册新工具。

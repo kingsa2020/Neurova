@@ -256,8 +256,8 @@ class WebSearchSkill(Skill):
                     "snippet": text or f"搜索 '{query}' 完成，但未能提取摘要。",
                 }
             ]
-        except Exception as e:  # noqa: BLE001 - 回退搜索失败以条目返回
-            return [{"query": query, "error": f"搜索失败: {e}"}]
+        except Exception as e:  # noqa: BLE001 - 失败交 execute 诚实返回
+            raise RuntimeError(f"搜索失败: {e}") from e
 
 
 class FileOperationSkill(Skill):

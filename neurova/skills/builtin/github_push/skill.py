@@ -14,6 +14,7 @@ GitHub Push Skill - Neurova GitHub 推送技能
 """
 
 import asyncio
+import re
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -25,10 +26,37 @@ from neurova.skills.models import Skill, SkillResult
 class GitHubPushSkill(Skill):
     """GitHub 推送技能"""
 
-    def __init__(self):
+    _SAFE_BRANCH_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
+
+    def __init__(self, allowed_root: Optional[str] = None):
         super().__init__("github_push", "GitHub 推送技能 - 封装完整的 Git 操作流程")
         self.logger = get_logger(__name__)
-        self.repo_path = Path(".")  # 默认当前目录
+        # 配置态的仓库允许根（不再在 execute 里被并发改写；单次调用的目标仓库经
+        # params.repo_path 传入并校验必须落在该根内）。
+        self.repo_path = (
+            Path(allowed_root).expanduser().resolve() if allowed_root else Path(".").resolve()
+        )
+        # 声明式权限（显式注册/治理预检读取）：git 推写涉及文件、网络与子进程。
+        self.permissions = {"file": True, "network": True, "system": True}
+        self.config = {"permissions": dict(self.permissions)}
+
+    def _resolveRepoPath(self, params: Optional[Dict[str, Any]] = None) -> Path:
+        """解析本次调用的仓库路径并强制落在配置的仓库根内（禁止越界推写）。"""
+        root = Path(self.repo_path).expanduser().resolve()
+        requested = (params or {}).get("repo_path")
+        target = Path(requested).expanduser().resolve() if requested else root
+        try:
+            target.relative_to(root)
+        except ValueError:
+            raise ValueError(f"仓库路径超出允许的仓库根范围: {target}（允许根: {root}）") from None
+        if not target.is_dir():
+            raise ValueError(f"仓库路径不存在或不是目录: {target}")
+        return target
+
+    @classmethod
+    def _isSafeBranch(cls, branch: Any) -> bool:
+        text = str(branch or "")
+        return bool(cls._SAFE_BRANCH_RE.fullmatch(text)) and ".." not in text
 
     async def execute(self, params: Dict[str, Any], context: Optional[Dict] = None) -> SkillResult:
         """
@@ -44,26 +72,34 @@ class GitHubPushSkill(Skill):
         start_time = time.time()
 
         try:
-            action = params.get("action", "full_push")
+            action = params.get("action", "status")
             message = params.get("message", "Update from Neurova GitHub Push Skill")
             files = params.get("files", None)
-            push_to_main = params.get("push_to_main", True)
+            push_to_main = bool(params.get("push_to_main", False))
             branch = params.get("branch", None)
-
-            # 更新仓库路径
-            if "repo_path" in params:
-                self.repo_path = Path(params["repo_path"])
+            try:
+                repo_path = self._resolveRepoPath(params)
+            except ValueError as exc:
+                return SkillResult(
+                    success=False, error=str(exc), execution_time=time.time() - start_time
+                )
+            if branch is not None and not self._isSafeBranch(branch):
+                return SkillResult(
+                    success=False,
+                    error=f"非法分支名: {branch!r}",
+                    execution_time=time.time() - start_time,
+                )
 
             if action == "status":
-                result = await self._get_status()
+                result = await self._get_status(repo_path)
             elif action == "add":
-                result = await self._add_files(files)
+                result = await self._add_files(files, repo_path)
             elif action == "commit":
-                result = await self._commit_changes(message)
+                result = await self._commit_changes(message, repo_path)
             elif action == "push":
-                result = await self._push_changes(push_to_main, branch)
+                result = await self._push_changes(push_to_main, branch, repo_path)
             elif action == "full_push":
-                result = await self._full_push_workflow(message, push_to_main, branch)
+                result = await self._full_push_workflow(message, push_to_main, branch, repo_path)
             else:
                 return SkillResult(
                     success=False,
@@ -83,7 +119,8 @@ class GitHubPushSkill(Skill):
             )
 
     async def _run_git_command(self, command: List[str], check_output: bool = True,
-                               stdin_text: Optional[str] = None) -> Dict[str, Any]:
+                               stdin_text: Optional[str] = None,
+                               repo_path: Optional[Path] = None) -> Dict[str, Any]:
         """执行 Git 命令"""
         try:
             self.logger.info("执行 Git 命令: %s", ' '.join(command))
@@ -96,7 +133,7 @@ class GitHubPushSkill(Skill):
                 *command,
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
                 stdin=asyncio.subprocess.PIPE if stdin_text is not None else None,
-                cwd=str(self.repo_path)
+                cwd=str(repo_path or self.repo_path)
             )
 
             stdout, stderr = await process.communicate(
@@ -126,9 +163,9 @@ class GitHubPushSkill(Skill):
                 "success": False,
             }
 
-    async def _get_status(self) -> SkillResult:
+    async def _get_status(self, repo_path: Optional[Path] = None) -> SkillResult:
         """获取 Git 状态"""
-        result = await self._run_git_command(["git", "status", "--porcelain"])
+        result = await self._run_git_command(["git", "status", "--porcelain"], repo_path=repo_path)
 
         if result["success"]:
             # 解析状态输出
@@ -158,20 +195,31 @@ class GitHubPushSkill(Skill):
                 execution_time=0.0,
             )
 
-    async def _add_files(self, files: Optional[List[str]] = None) -> SkillResult:
+    async def _add_files(self, files: Optional[List[str]] = None,
+                         repo_path: Optional[Path] = None) -> SkillResult:
         """添加文件到暂存区"""
         if files is None:
             # 添加所有文件
-            command = ["git", "add", "."]
+            command = ["git", "add", "--", "."]
         else:
-            # 添加指定文件
-            command = ["git", "add"] + files
+            if not isinstance(files, list) or any(
+                not isinstance(f, str) or not f.strip() or f.startswith("-") for f in files
+            ):
+                return SkillResult(
+                    success=False,
+                    error="files 参数必须是字符串列表且不得以 - 开头",
+                    execution_time=0.0,
+                )
+            # 添加指定文件（-- 终止选项解析，防注入 git 选项）
+            command = ["git", "add", "--"] + files
 
-        result = await self._run_git_command(command)
+        result = await self._run_git_command(command, repo_path=repo_path)
 
         if result["success"]:
             # 检查暂存区状态
-            status_result = await self._run_git_command(["git", "diff", "--cached", "--name-only"])
+            status_result = await self._run_git_command(
+                ["git", "diff", "--cached", "--name-only"], repo_path=repo_path
+            )
             staged_files = status_result["stdout"].split("\n") if status_result["stdout"] else []
             staged_files = [f for f in staged_files if f.strip()]
 
@@ -191,10 +239,13 @@ class GitHubPushSkill(Skill):
                 execution_time=0.0,
             )
 
-    async def _commit_changes(self, message: str) -> SkillResult:
+    async def _commit_changes(self, message: str,
+                              repo_path: Optional[Path] = None) -> SkillResult:
         """提交更改"""
         # 检查是否有暂存的更改
-        status_result = await self._run_git_command(["git", "diff", "--cached", "--name-only"])
+        status_result = await self._run_git_command(
+            ["git", "diff", "--cached", "--name-only"], repo_path=repo_path
+        )
         staged_files = status_result["stdout"].split("\n") if status_result["stdout"] else []
         staged_files = [f for f in staged_files if f.strip()]
 
@@ -208,11 +259,12 @@ class GitHubPushSkill(Skill):
         # 执行提交：message 走 stdin（'-F -'）——'-m' 内嵌换行在 Windows
         # 命令行传参时被空格化，多行提交信息会合并成一行
         result = await self._run_git_command(["git", "commit", "-F", "-"],
-                                             stdin_text=message)
+                                             stdin_text=message, repo_path=repo_path)
 
         if result["success"]:
             # 获取提交哈希
-            hash_result = await self._run_git_command(["git", "rev-parse", "HEAD"])
+            hash_result = await self._run_git_command(["git", "rev-parse", "HEAD"],
+                                                      repo_path=repo_path)
             commit_hash = hash_result["stdout"] if hash_result["success"] else "unknown"
 
             return SkillResult(
@@ -233,17 +285,27 @@ class GitHubPushSkill(Skill):
                 execution_time=0.0,
             )
 
-    async def _push_changes(self, push_to_main: bool = True, branch: Optional[str] = None) -> SkillResult:
+    async def _push_changes(self, push_to_main: bool = False, branch: Optional[str] = None,
+                            repo_path: Optional[Path] = None) -> SkillResult:
         """推送更改到远程仓库"""
         # 首先获取当前分支
-        branch_result = await self._run_git_command(["git", "branch", "--show-current"])
+        branch_result = await self._run_git_command(
+            ["git", "branch", "--show-current"], repo_path=repo_path
+        )
         current_branch = branch_result["stdout"] if branch_result["success"] else "main"
 
         if branch:
             current_branch = branch
 
+        if not self._isSafeBranch(current_branch):
+            return SkillResult(
+                success=False,
+                error=f"非法分支名: {current_branch!r}",
+                execution_time=0.0,
+            )
+
         # 检查远程仓库配置
-        remote_result = await self._run_git_command(["git", "remote", "-v"])
+        remote_result = await self._run_git_command(["git", "remote", "-v"], repo_path=repo_path)
         if not remote_result["success"] or not remote_result["stdout"]:
             return SkillResult(
                 success=False,
@@ -259,7 +321,7 @@ class GitHubPushSkill(Skill):
             # 推送到当前分支
             push_command = ["git", "push", "origin", current_branch]
 
-        result = await self._run_git_command(push_command)
+        result = await self._run_git_command(push_command, repo_path=repo_path)
 
         if result["success"]:
             return SkillResult(
@@ -280,7 +342,8 @@ class GitHubPushSkill(Skill):
             )
 
     async def _full_push_workflow(
-        self, message: str, push_to_main: bool = True, branch: Optional[str] = None
+        self, message: str, push_to_main: bool = False, branch: Optional[str] = None,
+        repo_path: Optional[Path] = None,
     ) -> SkillResult:
         """完整推送工作流：状态 → 添加 → 提交 → 推送"""
         workflow_steps = []
@@ -289,7 +352,7 @@ class GitHubPushSkill(Skill):
         try:
             # 步骤1: 获取状态
             self.logger.info("步骤1: 获取 Git 状态")
-            status_result = await self._get_status()
+            status_result = await self._get_status(repo_path)
             workflow_steps.append(
                 {
                     "step": "status",
@@ -318,7 +381,7 @@ class GitHubPushSkill(Skill):
 
             # 步骤2: 添加文件
             self.logger.info("步骤2: 添加文件到暂存区")
-            add_result = await self._add_files()
+            add_result = await self._add_files(repo_path=repo_path)
             workflow_steps.append(
                 {
                     "step": "add",
@@ -338,7 +401,7 @@ class GitHubPushSkill(Skill):
 
             # 步骤3: 提交更改
             self.logger.info("步骤3: 提交更改")
-            commit_result = await self._commit_changes(message)
+            commit_result = await self._commit_changes(message, repo_path=repo_path)
             workflow_steps.append(
                 {
                     "step": "commit",
@@ -358,7 +421,7 @@ class GitHubPushSkill(Skill):
 
             # 步骤4: 推送更改
             self.logger.info("步骤4: 推送到远程仓库")
-            push_result = await self._push_changes(push_to_main, branch)
+            push_result = await self._push_changes(push_to_main, branch, repo_path=repo_path)
             workflow_steps.append(
                 {
                     "step": "push",
@@ -412,7 +475,7 @@ class GitHubPushSkill(Skill):
                 "type": "string",
                 "description": "操作类型：status, add, commit, push, full_push",
                 "required": False,
-                "default": "full_push",
+                "default": "status",
             },
             {
                 "name": "message",
@@ -430,9 +493,9 @@ class GitHubPushSkill(Skill):
             {
                 "name": "push_to_main",
                 "type": "boolean",
-                "description": "是否直接推送到 main 分支",
+                "description": "是否直接推送到 main 分支（默认 false，需显式开启）",
                 "required": False,
-                "default": True,
+                "default": False,
             },
             {
                 "name": "branch",
@@ -443,7 +506,7 @@ class GitHubPushSkill(Skill):
             {
                 "name": "repo_path",
                 "type": "string",
-                "description": "仓库路径（默认为当前目录）",
+                "description": "仓库路径（必须位于技能配置的仓库允许根内）",
                 "required": False,
             },
         ]
@@ -451,14 +514,14 @@ class GitHubPushSkill(Skill):
         return info
 
 
-def create_github_push_skill() -> GitHubPushSkill:
-    """创建 GitHub 推送技能实例"""
-    return GitHubPushSkill()
+def create_github_push_skill(allowed_root: Optional[str] = None) -> GitHubPushSkill:
+    """创建 GitHub 推送技能实例（allowed_root 限定可操作的仓库根）。"""
+    return GitHubPushSkill(allowed_root=allowed_root)
 
 
 # 便捷函数：一键推送
 async def push_to_github(
-    message: str = "Update from Neurova", push_to_main: bool = True, repo_path: str = "."
+    message: str = "Update from Neurova", push_to_main: bool = False, repo_path: str = "."
 ) -> SkillResult:
     """
     便捷函数：一键推送到 GitHub
@@ -471,8 +534,8 @@ async def push_to_github(
     Returns:
         SkillResult: 执行结果
     """
-    skill = create_github_push_skill()
-    params = {"action": "full_push", "message": message, "push_to_main": push_to_main, "repo_path": repo_path}
+    skill = create_github_push_skill(allowed_root=repo_path)
+    params = {"action": "full_push", "message": message, "push_to_main": push_to_main}
     return await skill.execute(params)
 
 

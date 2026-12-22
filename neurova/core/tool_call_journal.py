@@ -578,7 +578,9 @@ async def _runJournaledCallCore(executor: Any, tool_name: str, params: Dict[str,
     try:
         key = computeKey(tool_name, params, scope, callId)
         agent = getattr(executor, "_agent", None)
-        agentId = str(getattr(agent, "agent_id", "") or "")
+        from neurova.agent.agent_identity import resolveAgentId
+
+        agentId = resolveAgentId(agent)
         try:
             from neurova.auth.user_group_model import currentUserTenantId
 

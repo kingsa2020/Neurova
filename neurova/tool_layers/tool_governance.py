@@ -89,7 +89,9 @@ class ToolGovernanceMixin:
             or getattr(config, "user_id", None)
             or "default"
         )
-        agent_id = getattr(agent, "agent_id", None) or getattr(config, "agent_id", None)
+        from neurova.agent.agent_identity import resolveAgentId
+
+        agent_id = resolveAgentId(agent, "") or None
         return user_id, agent_id
 
 

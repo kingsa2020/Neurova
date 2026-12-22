@@ -101,7 +101,7 @@ class TestSkillMarketSearcher:
         
         assert isinstance(markets, list)
         assert len(markets) > 0
-        assert "github" in markets
+        assert "skills_sh" in markets
     
     def test_search_all_markets(self):
         """测试搜索所有市场"""
@@ -110,7 +110,7 @@ class TestSkillMarketSearcher:
         searcher = SkillMarketSearcher()
 
         # v2: 搜索委托 registry 适配器，mock 适配器的 sync search
-        with patch.object(searcher.registry.get_adapter("github"), "search", return_value=[]):
+        with patch.object(searcher.registry.get_adapter("skills_sh"), "search", return_value=[]):
             results = searcher.search_all_markets("test query")
 
             assert isinstance(results, list)
@@ -122,8 +122,8 @@ class TestSkillMarketSearcher:
         searcher = SkillMarketSearcher()
 
         # v2: mock 适配器的 sync search
-        with patch.object(searcher.registry.get_adapter("github"), "search", return_value=[]):
-            results = searcher.search_market("github", "test query")
+        with patch.object(searcher.registry.get_adapter("skills_sh"), "search", return_value=[]):
+            results = searcher.search_market("skills_sh", "test query")
 
             assert isinstance(results, list)
     
@@ -182,14 +182,14 @@ class TestSkillMarketAdapter:
         # SkillMarketAdapter 是基类，应该有基本接口
         assert hasattr(SkillMarketAdapter, '__init__')
     
-    def test_github_adapter(self):
-        """测试 GitHub 适配器"""
-        from neurova.skills.market_adapters import GitHubMarketAdapter
-        
-        adapter = GitHubMarketAdapter()
+    def test_skillsSh_adapter(self):
+        """测试 skills.sh 适配器（伪 GitHub 别名已按 F-13 退役）"""
+        from neurova.skills.market_adapters import SkillsShAdapter
+
+        adapter = SkillsShAdapter()
         assert adapter is not None
-        assert hasattr(adapter, 'search')
-        assert hasattr(adapter, 'install')
+        assert hasattr(adapter, "search")
+        assert hasattr(adapter, "install")
     
     def test_lobehub_adapter(self):
         """测试 LobeHub 适配器"""
@@ -213,23 +213,23 @@ class TestSkillMarketRegistry:
     
     def test_register_adapter(self):
         """测试注册适配器"""
-        from neurova.skills.market_adapters import SkillMarketRegistry, GitHubMarketAdapter
-        
+        from neurova.skills.market_adapters import SkillMarketRegistry, SkillsShAdapter
+
         registry = SkillMarketRegistry()
-        adapter = GitHubMarketAdapter()
-        
-        registry.register_adapter("github", adapter)
-        assert registry.get_adapter("github") is adapter
+        adapter = SkillsShAdapter()
+
+        registry.register_adapter("skills_sh", adapter)
+        assert registry.get_adapter("skills_sh") is adapter
     
     def test_get_adapter(self):
         """测试获取适配器"""
-        from neurova.skills.market_adapters import SkillMarketRegistry, GitHubMarketAdapter
-        
+        from neurova.skills.market_adapters import SkillMarketRegistry, SkillsShAdapter
+
         registry = SkillMarketRegistry()
-        adapter = GitHubMarketAdapter()
-        
-        registry.register_adapter("github", adapter)
-        retrieved = registry.get_adapter("github")
+        adapter = SkillsShAdapter()
+
+        registry.register_adapter("skills_sh", adapter)
+        retrieved = registry.get_adapter("skills_sh")
         assert retrieved is adapter
     
     def test_get_nonexistent_adapter(self):
@@ -242,28 +242,28 @@ class TestSkillMarketRegistry:
             registry.get_adapter("nonexistent")
     
     def test_parse_url(self):
-        """测试解析 URL"""
+        """测试解析 URL（只认已注册市场；伪 github 市场名已退役）"""
         from neurova.skills.market_adapters import SkillMarketRegistry
-        
+
         registry = SkillMarketRegistry()
-        
-        # 测试 GitHub URL
-        result = registry.parse_url("https://github.com/user/repo")
+
+        result = registry.parse_url("https://lobehub.com/skills/demo")
         assert result is not None
-        assert result["market"] == "github"
+        assert result["market"] == "lobehub"
+        assert registry.parse_url("https://github.com/user/repo") is None
     
     def test_list_markets(self):
         """测试列出已注册的市场"""
-        from neurova.skills.market_adapters import SkillMarketRegistry, GitHubMarketAdapter
-        
+        from neurova.skills.market_adapters import SkillMarketRegistry, SkillsShAdapter
+
         registry = SkillMarketRegistry()
-        adapter = GitHubMarketAdapter()
-        
-        registry.register_adapter("github", adapter)
+        adapter = SkillsShAdapter()
+
+        registry.register_adapter("skills_sh", adapter)
         markets = registry.list_markets()
-        
+
         assert isinstance(markets, list)
-        assert "github" in markets
+        assert "skills_sh" in markets
 
 
 class TestSubTask:

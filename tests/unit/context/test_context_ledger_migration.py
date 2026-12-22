@@ -363,24 +363,32 @@ class TestRecallExposesArchivedFacts:
         )
 
     def test_recall_returns_scope_and_created_at(self, tmp_path):
+        from neurova.core.turn_context import set_turn_chat_scope
+
         db_path = tmp_path / "recall.db"
         pool = self._pool(db_path)
-        pool.turn_scope = "room:project_roomB"
-        pool.add_context(
-            ContextInput(
-                source=ContextSource.CONVERSATION,
-                content="群聊归档：代号 ZEPHYR-9",
-                metadata={"turn_id": "turn_0"},
+        set_turn_chat_scope("room:project_roomB")
+        try:
+            pool.add_context(
+                ContextInput(
+                    source=ContextSource.CONVERSATION,
+                    content="群聊归档：代号 ZEPHYR-9",
+                    metadata={"turn_id": "turn_0"},
+                )
             )
-        )
+        finally:
+            set_turn_chat_scope(None)
         archivedAt = pool.get_contexts()[0].created_at
         del pool
 
         # B4/008：召回是第二条读路径，过作用域闸口（A8）。本用例要验的是
         # "归档事实读得回来"，故让召回发生在**同一房间轮次**（本群可见本群）。
         reader = self._pool(db_path)
-        reader.turn_scope = "room:project_roomB"
-        recalled = reader.recall_evicted(query="ZEPHYR", limit=10)
+        set_turn_chat_scope("room:project_roomB")
+        try:
+            recalled = reader.recall_evicted(query="ZEPHYR", limit=10)
+        finally:
+            set_turn_chat_scope(None)
         assert len(recalled) == 1
         assert recalled[0].metadata.get("chat_scope") == "room:project_roomB", (
             "召回路径丢掉了归档作用域——工单 008 的闸口无据可判"
@@ -420,8 +428,13 @@ class TestRecallExposesArchivedFacts:
             ),
         )
         # B4/008：同一房间轮次内召回（闸口见 A8；本用例只验旧行兜底解出的作用域）。
-        pool.turn_scope = "room:project_roomD"
-        recalled = pool.recall_evicted(query="ATLAS", limit=10)
+        from neurova.core.turn_context import set_turn_chat_scope
+
+        set_turn_chat_scope("room:project_roomD")
+        try:
+            recalled = pool.recall_evicted(query="ATLAS", limit=10)
+        finally:
+            set_turn_chat_scope(None)
         assert len(recalled) == 1
         assert recalled[0].metadata.get("chat_scope") == "room:project_roomD"
 

@@ -216,7 +216,6 @@ async def test_chat_returns_expected_fields(agent):
         "audio_path",
         "audio_data",
         "cognitive_score",
-        "evolution_triggered",
         "experience_used",
         "experience_count",
         "session_id",

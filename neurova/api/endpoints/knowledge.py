@@ -178,7 +178,6 @@ from neurova.api.endpoints.knowledge_common import (  # noqa: E402,F401
     entry_or_403 as _entry_or_403,
     entry_or_404 as _entry_or_404,
     get_agent as _get_agent,
-    get_memory_manager as _get_memory_manager,
     get_repository as _get_repository,
     get_request_id as _get_request_id,
     guard as _guard,

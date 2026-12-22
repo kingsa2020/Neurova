@@ -172,16 +172,6 @@ def get_request_id(request: Request) -> str:
     return canonical(request)
 
 
-def get_memory_manager(agent_id: str = "default"):
-    """获取记忆管理器（原 knowledge._get_memory_manager）"""
-    from neurova.api.endpoints.knowledge_common import get_agent
-
-    agent = get_agent(agent_id)
-    if not agent:
-        return None
-    return getattr(agent, "memory_manager", None)
-
-
 def get_agent(agent_id: str = ""):
     """获取 Agent 实例（原 knowledge._get_agent）"""
     from neurova.api.endpoints import get_agent_instance

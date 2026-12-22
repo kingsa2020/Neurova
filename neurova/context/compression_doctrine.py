@@ -67,37 +67,7 @@ _DEFAULT_DOCTRINE: Dict[str, str] = {
 DOCTRINE_SECTIONS = ("philosophy", "keep", "drop", "priority", "output")
 
 
-def defaultDoctrine() -> Dict[str, str]:
-    """规范教义文本（副本；调用方改动不影响单源）。"""
-    return dict(_DEFAULT_DOCTRINE)
-
-
 def renderDoctrine(sections: Optional[Mapping[str, str]] = None) -> str:
     """按段拼装教义文本（段序固定 = DOCTRINE_SECTIONS）。"""
     parts = sections or _DEFAULT_DOCTRINE
     return "\n\n".join(str(parts[key]) for key in DOCTRINE_SECTIONS if parts.get(key))
-
-
-def resolveDoctrine(
-    overrides: Optional[Mapping[str, str]] = None,
-    *,
-    acknowledge_risk: bool = False,
-) -> Dict[str, str]:
-    """合并覆盖项；任何覆盖都必须 `acknowledge_risk=True`，否则拒绝。
-
-    教义各段都是承重件：改措辞可能让摘要丢路径/签名/决策理由，直接劣化
-    事后检索与下钻。门禁与 `prompts` 治理同形制：要改，就显式认下风险。
-    非字符串值的覆盖一律丢弃（坏部分不污染好默认）。
-    """
-    clean = {}
-    for key, value in dict(overrides or {}).items():
-        if key in _DEFAULT_DOCTRINE and isinstance(value, str) and value.strip():
-            clean[key] = value
-    if clean and not acknowledge_risk:
-        raise ValueError(
-            "覆盖压缩教义必须 acknowledge_risk=True；"
-            f"涉及段：{sorted(clean)}。教义是质量承重件，改措辞会静默劣化摘要质量。"
-        )
-    merged = dict(_DEFAULT_DOCTRINE)
-    merged.update(clean)
-    return merged

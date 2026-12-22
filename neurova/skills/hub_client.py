@@ -1,20 +1,18 @@
 from __future__ import annotations
 
 """
-Skill Hub客户端 - 集成多源Skill安装
+Skill Hub 客户端 - 远程 Skill 下载/安装
 
-支持从GitHub、ClawHub、LobeHub等远程源搜索、安装和更新Skill。
-Neurova Skill系统2.0架构。
-
-主要功能:
-- 从多个远程源搜索Skill
-- 安装远程Skill到本地
-- 更新已安装的Skill
-- 列出远程可用的Skill
+F-13（审计 2026-12-17）：搜索/列清单/更新这些市场读面统一收口到
+`market_adapters`（`SkillMarketSearcher` 的唯一适配器注册表）；本模块只保留
+远程包下载、解压、安装安全门与 URL 安装链，不再维护第二套 ClawHub/LobeHub
+搜索/列清单 HTTP 实现。
 """
 
 import io
 import json
+import shutil
+import uuid
 from neurova.core import config
 from neurova.security.safe_archive import safe_extract_tar, safe_extract_zip
 from neurova.core.logger import get_logger
@@ -36,7 +34,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote
 from urllib.request import Request
 
 logger = get_logger(__name__)
@@ -226,38 +223,6 @@ def _http_fetch(
     raise last_error
 
 
-def _http_get(url: str, headers: Dict[str, str] = None, timeout: float = None) -> str:
-    """
-    执行HTTP GET请求，返回文本
-
-    Args:
-        url: 请求 URL
-        headers: 请求头
-        timeout: 超时时间
-
-    Returns:
-        响应文本
-    """
-    content = _http_fetch(url, headers, timeout)
-    return content.decode("utf-8")
-
-
-def _http_json_get(url: str, headers: Dict[str, str] = None, timeout: float = None) -> Any:
-    """
-    执行HTTP GET请求，返回解析后的JSON
-
-    Args:
-        url: 请求 URL
-        headers: 请求头
-        timeout: 超时时间
-
-    Returns:
-        解析后的 JSON 对象
-    """
-    text = _http_get(url, headers, timeout)
-    return json.loads(text)
-
-
 class SkillHubClient:
     """
     Skill Hub 客户端
@@ -284,16 +249,7 @@ class SkillHubClient:
             adoptHomeLanding(self._base_dir / "installed", "skills", "installed")
         self._config = config or {}
 
-        # 技能源
-        self._sources: Dict[str, Dict[str, Any]] = {}
-
-        # 缓存
-        self._cache: Dict[str, Any] = {}
-        self._cache_ttl: Dict[str, float] = {}
-
-        # AGENTS.md 规定：threading.RLock 用于共享状态
-        # 保护 _cache / _cache_ttl / _sources 在并发搜索/安装下的原子性
-        # 对照：pool_service.py:70, market_importer.py:100
+        # AGENTS.md 规定：threading.RLock 用于共享状态（安装目录原子替换互斥）
         self._lock = threading.RLock()
         # 最近一次安装门结论（含成功路径的非阻断 findings），供调用方返回/落账
         self._last_gate_verdict: Dict[str, Any] = {}
@@ -302,220 +258,14 @@ class SkillHubClient:
         self._installed_dir = self._base_dir / "installed"
         self._installed_dir.mkdir(parents=True, exist_ok=True)
 
-        # 注册默认源
-        self._register_default_sources()
-
-    def _register_default_sources(self) -> None:
-        """注册默认技能源"""
-        # GitHub 源
-        self.register_source(
-            name="github",
-            source_type=SkillSource.GITHUB,
-            config={
-                "api_url": "https://api.github.com",
-                "search_endpoint": "/search/repositories",
-                "topics": ["neurova-skill", "neurova-plugin"],
-            },
-        )
-
-        # ClawHub 源
-        self.register_source(
-            name="clawhub",
-            source_type=SkillSource.CLAWHUB,
-            config={
-                "api_url": "https://clawhub.com/api",
-                "search_endpoint": "/skills/search",
-            },
-        )
-
-        # LobeHub 源
-        self.register_source(
-            name="lobehub",
-            source_type=SkillSource.LOBEHUB,
-            config={
-                "api_url": "https://lobehub.com/api",
-                "search_endpoint": "/plugins/search",
-            },
-        )
-
-        logger.debug("Registered default skill sources")
-
-    def register_source(self, name: str, source_type: SkillSource, config: Dict[str, Any]) -> None:
-        """
-        注册技能源
-
-        Args:
-            name: 源名称
-            source_type: 源类型
-            config: 源配置
-        """
-        with self._lock:
-            self._sources[name] = {
-                "type": source_type,
-                "config": config,
-                "enabled": True,
-            }
-            logger.debug("Registered skill source: %s", name)
-
-    def search_skills(self, query: str, sources: List[str] = None, limit: int = 20) -> List[RemoteSkill]:
-        """
-        搜索技能
-
-        Args:
-            query: 搜索查询
-            sources: 搜索源列表（None 表示所有源）
-            limit: 返回结果数量限制
-
-        Returns:
-            远程技能列表
-        """
-        if sources is None:
-            with self._lock:
-                sources = list(self._sources.keys())
-
-        all_results = []
-
-        for source_name in sources:
-            with self._lock:
-                if source_name not in self._sources:
-                    logger.warning("Unknown source: %s", source_name)
-                    continue
-
-            try:
-                if source_name == "github":
-                    results = self._search_github(query, limit)
-                elif source_name == "clawhub":
-                    results = self._search_clawhub(query, limit)
-                elif source_name == "lobehub":
-                    results = self._search_lobehub(query, limit)
-                else:
-                    logger.warning("Unsupported source: %s", source_name)
-                    continue
-
-                all_results.extend(results)
-
-            except Exception as e:
-                logger.error("Failed to search %s: %s", source_name, e)
-
-        # 按相关性排序并限制结果数量
-        all_results.sort(key=lambda x: x.stars, reverse=True)
-        return all_results[:limit]
-
-    def _search_github(self, query: str, limit: int = 20) -> List[RemoteSkill]:
-        """搜索 GitHub"""
-        try:
-            # 构建搜索查询
-            topics = self._sources["github"]["config"].get("topics", [])
-            topic_query = " ".join([f"topic:{t}" for t in topics])
-            search_query = f"{query} {topic_query}".strip()
-
-            # 构建 URL
-            api_url = self._sources["github"]["config"]["api_url"]
-            endpoint = self._sources["github"]["config"]["search_endpoint"]
-            url = f"{api_url}{endpoint}?q={quote(search_query)}&sort=stars&order=desc&per_page={limit}"
-
-            # 添加 GitHub Token（如果有）
-            headers = {}
-            github_token = config.get("GITHUB_TOKEN")
-            if github_token:
-                headers["Authorization"] = f"token {github_token}"
-
-            # 执行搜索
-            data = _http_json_get(url, headers)
-
-            # 解析结果
-            results = []
-            for item in data.get("items", []):
-                skill = RemoteSkill(
-                    name=item.get("name", ""),
-                    source=SkillSource.GITHUB,
-                    description=item.get("description", ""),
-                    version="latest",
-                    author=item.get("owner", {}).get("login", ""),
-                    url=item.get("html_url", ""),
-                    download_url=item.get("html_url", "") + "/archive/main.zip",
-                    tags=item.get("topics", []),
-                    stars=item.get("stargazers_count", 0),
-                    created_at=item.get("created_at", ""),
-                    updated_at=item.get("updated_at", ""),
-                )
-                results.append(skill)
-
-            return results
-
-        except Exception as e:
-            logger.error("GitHub search failed: %s", e)
-            return []
-
-    def _search_clawhub(self, query: str, limit: int = 20) -> List[RemoteSkill]:
-        """搜索 ClawHub"""
-        try:
-            api_url = self._sources["clawhub"]["config"]["api_url"]
-            endpoint = self._sources["clawhub"]["config"]["search_endpoint"]
-            url = f"{api_url}{endpoint}?q={quote(query)}&limit={limit}"
-
-            data = _http_json_get(url)
-
-            results = []
-            for item in data.get("skills", []):
-                skill = RemoteSkill(
-                    name=item.get("name", ""),
-                    source=SkillSource.CLAWHUB,
-                    description=item.get("description", ""),
-                    version=item.get("version", "0.0.0"),
-                    author=item.get("author", ""),
-                    url=item.get("url", ""),
-                    download_url=item.get("download_url", ""),
-                    tags=item.get("tags", []),
-                    downloads=item.get("downloads", 0),
-                )
-                results.append(skill)
-
-            return results
-
-        except Exception as e:
-            logger.error("ClawHub search failed: %s", e)
-            return []
-
-    def _search_lobehub(self, query: str, limit: int = 20) -> List[RemoteSkill]:
-        """搜索 LobeHub"""
-        try:
-            api_url = self._sources["lobehub"]["config"]["api_url"]
-            endpoint = self._sources["lobehub"]["config"]["search_endpoint"]
-            url = f"{api_url}{endpoint}?q={quote(query)}&limit={limit}"
-
-            data = _http_json_get(url)
-
-            results = []
-            for item in data.get("plugins", []):
-                skill = RemoteSkill(
-                    name=item.get("name", ""),
-                    source=SkillSource.LOBEHUB,
-                    description=item.get("description", ""),
-                    version=item.get("version", "0.0.0"),
-                    author=item.get("author", ""),
-                    url=item.get("homepage", ""),
-                    download_url=item.get("download_url", ""),
-                    tags=item.get("tags", []),
-                    downloads=item.get("downloads", 0),
-                )
-                results.append(skill)
-
-            return results
-
-        except Exception as e:
-            logger.error("LobeHub search failed: %s", e)
-            return []
-
     def _gate_check_and_rollback(self, skill_dir: Path, skill_name: str) -> bool:
         """P1-6 安装安全门：落盘后扫描，不通过则回滚删除并拒绝。
 
         fail-closed：门自身异常视为不通过（安全默认值优先于可用性）。
         P0-4：SKILL.md/manifest 携带的 permissions 声明一并过门——非法
-        声明（未知能力键/白名单引用未知工具等）拒绝安装并回滚；合法
-        声明归一化留底进 skill.json（**只是留底，全仓零读者**——运行时裁决读
-        技能账本条目，§6-177 复算）。声明缺省放行
+        声明（未知能力键/白名单引用未知工具等）拒绝安装并回滚；声明缺省放行
         （向后兼容；Claude 式 allowed-tools 模式语法不映射，避免误拒）。
+        合法声明不再写进全仓零读者的 skill.json（F-20：只写不读记录退役）。
         """
         import shutil
 
@@ -549,9 +299,6 @@ class SkillHubClient:
                     "; ".join(perm_verdict.get("errors", [])),
                 )
                 return False
-            if perm_raw is not None:
-                self._persist_declared_permissions(skill_dir, perm_raw)
-
             verdict = scan_skill_for_install(skill_name, str(skill_dir))
             self._last_gate_verdict = dict(verdict or {})
         except Exception as e:
@@ -578,27 +325,6 @@ class SkillHubClient:
                 skill_name, [f.get("rule_id") for f in findings],
             )
         return True
-
-    @staticmethod
-    def _persist_declared_permissions(skill_dir: Path, perm_raw: dict) -> None:
-        """把通过校验的权限声明归一化写进 skill.json（可观测留底；无运行时读者）。"""
-        try:
-            from neurova.skills.permissions import SkillPermissions
-
-            normalized = SkillPermissions.from_dict(perm_raw).to_dict()
-            meta_path = skill_dir / "skill.json"
-            meta: dict = {}
-            if meta_path.exists():
-                try:
-                    meta = json.loads(meta_path.read_text(encoding="utf-8"))
-                except Exception:  # noqa: BLE001 — 损坏元数据不阻断安装
-                    meta = {}
-            meta["permissions"] = normalized
-            meta_path.write_text(
-                json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8"
-            )
-        except Exception as e:  # noqa: BLE001 — 声明持久化失败不回滚安装
-            logger.warning("persist skill permissions failed for %s: %s", skill_dir, e)
 
     def install_skill(self, skill: RemoteSkill) -> bool:
         """
@@ -713,25 +439,38 @@ class SkillHubClient:
         Returns:
             技能目录路径
         """
+        from urllib.parse import urlparse
+
+        suffixPath = urlparse(url).path.lower()
+        if suffixPath.endswith(".zip"):
+            archiveKind = "zip"
+        elif suffixPath.endswith(".tar.gz") or suffixPath.endswith(".tgz"):
+            archiveKind = "tar"
+        else:
+            raise ValueError(f"不支持的技能包 URL 后缀（仅 .zip/.tar.gz/.tgz）: {url}")
+
         # 下载文件
         content = _http_fetch(url, max_bytes=MAX_SKILL_ZIP_BYTES)
 
-        # 创建技能目录
+        # 先解压到临时 staging，再整体替换目标目录：旧文件不残留、失败不破坏旧版
         skill_dir = self._installed_dir / skill_name
-        skill_dir.mkdir(parents=True, exist_ok=True)
-
-        # 判断文件类型并解压
-        # 安全审计 L3: 原 extractall 无成员校验，远程 skill 包可 Zip/Tar Slip 越界写文件
-        if url.endswith(".zip"):
-            # ZIP 文件
-            safe_extract_zip(content, skill_dir)
-        elif url.endswith(".tar.gz") or url.endswith(".tgz"):
-            # TAR.GZ 文件
-            safe_extract_tar(io.BytesIO(content), skill_dir)
-        else:
-            # 直接保存
-            with open(skill_dir / "skill.py", "wb") as f:
-                f.write(content)
+        staging = self._installed_dir / f".staging_{skill_name}_{uuid.uuid4().hex[:8]}"
+        if staging.exists():
+            shutil.rmtree(staging, ignore_errors=True)
+        staging.mkdir(parents=True, exist_ok=False)
+        try:
+            # 安全审计 L3: 原 extractall 无成员校验，远程 skill 包可 Zip/Tar Slip 越界写文件
+            if archiveKind == "zip":
+                safe_extract_zip(content, staging)
+            else:
+                safe_extract_tar(io.BytesIO(content), staging)
+            with self._lock:
+                if skill_dir.exists():
+                    shutil.rmtree(skill_dir)
+                staging.replace(skill_dir)
+        except Exception:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
 
         return skill_dir
 
@@ -785,220 +524,3 @@ class SkillHubClient:
                 logger.debug("解析 skill YAML front matter 失败", exc_info=True)
 
         return config
-
-    def get_skill_latest_version(self, skill: RemoteSkill) -> str:
-        """
-        获取技能最新版本
-
-        Args:
-            skill: 远程技能
-
-        Returns:
-            最新版本号
-        """
-        try:
-            if skill.source == SkillSource.GITHUB:
-                return self._get_github_skill_version(skill)
-            elif skill.source == SkillSource.CLAWHUB:
-                return self._get_clawhub_skill_version(skill)
-            elif skill.source == SkillSource.LOBEHUB:
-                return self._get_lobehub_skill_version(skill)
-            else:
-                logger.error("Unsupported source for version check: %s", skill.source)
-                return skill.version
-
-        except Exception as e:
-            logger.error("Failed to get latest version: %s", e)
-            return skill.version
-
-    def _get_github_skill_version(self, skill: RemoteSkill) -> str:
-        """获取 GitHub 技能版本"""
-        try:
-            # 获取最新 release
-            url = f"https://api.github.com/repos/{skill.author}/{skill.name}/releases/latest"
-            headers = {}
-            github_token = config.get("GITHUB_TOKEN")
-            if github_token:
-                headers["Authorization"] = f"token {github_token}"
-
-            data = _http_json_get(url, headers)
-            return data.get("tag_name", skill.version)
-
-        except Exception as e:
-            logger.warning("Failed to get GitHub version: %s", e)
-            return skill.version
-
-    def _get_clawhub_skill_version(self, skill: RemoteSkill) -> str:
-        """获取 ClawHub 技能版本"""
-        try:
-            url = f"{self._sources['clawhub']['config']['api_url']}/skills/{skill.name}/version"
-            data = _http_json_get(url)
-            return data.get("version", skill.version)
-        except Exception as e:
-            logger.warning("Failed to get ClawHub version: %s", e)
-            return skill.version
-
-    def _get_lobehub_skill_version(self, skill: RemoteSkill) -> str:
-        """获取 LobeHub 技能版本"""
-        try:
-            url = f"{self._sources['lobehub']['config']['api_url']}/plugins/{skill.name}/version"
-            data = _http_json_get(url)
-            return data.get("version", skill.version)
-        except Exception as e:
-            logger.warning("Failed to get LobeHub version: %s", e)
-            return skill.version
-
-    def update_skill(self, skill: RemoteSkill) -> bool:
-        """
-        更新技能
-
-        Args:
-            skill: 远程技能
-
-        Returns:
-            是否更新成功
-        """
-        try:
-            # 检查是否有新版本
-            latest_version = self.get_skill_latest_version(skill)
-            if latest_version == skill.version:
-                logger.info("Skill %s is already up to date", skill.name)
-                return True
-
-            # 重新安装
-            return self.install_skill(skill)
-
-        except Exception as e:
-            logger.error("Failed to update skill %s: %s", skill.name, e)
-            return False
-
-    def list_remote_skills(self, source: str = None, limit: int = 50) -> List[RemoteSkill]:
-        """
-        列出远程技能
-
-        Args:
-            source: 技能源（None 表示所有源）
-            limit: 返回数量限制
-
-        Returns:
-            远程技能列表
-        """
-        if source:
-            sources = [source]
-        else:
-            sources = list(self._sources.keys())
-
-        all_skills = []
-
-        for source_name in sources:
-            try:
-                if source_name == "github":
-                    skills = self._list_github_skills(limit)
-                elif source_name == "clawhub":
-                    skills = self._list_clawhub_skills(limit)
-                elif source_name == "lobehub":
-                    skills = self._list_lobehub_skills(limit)
-                else:
-                    continue
-
-                all_skills.extend(skills)
-
-            except Exception as e:
-                logger.error("Failed to list skills from %s: %s", source_name, e)
-
-        return all_skills[:limit]
-
-    def _list_github_skills(self, limit: int = 50) -> List[RemoteSkill]:
-        """列出 GitHub 技能"""
-        try:
-            topics = self._sources["github"]["config"].get("topics", [])
-            topic_query = " ".join([f"topic:{t}" for t in topics])
-
-            api_url = self._sources["github"]["config"]["api_url"]
-            endpoint = self._sources["github"]["config"]["search_endpoint"]
-            url = f"{api_url}{endpoint}?q={quote(topic_query)}&sort=stars&order=desc&per_page={limit}"
-
-            headers = {}
-            github_token = config.get("GITHUB_TOKEN")
-            if github_token:
-                headers["Authorization"] = f"token {github_token}"
-
-            data = _http_json_get(url, headers)
-
-            skills = []
-            for item in data.get("items", []):
-                skill = RemoteSkill(
-                    name=item.get("name", ""),
-                    source=SkillSource.GITHUB,
-                    description=item.get("description", ""),
-                    version="latest",
-                    author=item.get("owner", {}).get("login", ""),
-                    url=item.get("html_url", ""),
-                    tags=item.get("topics", []),
-                    stars=item.get("stargazers_count", 0),
-                    created_at=item.get("created_at", ""),
-                    updated_at=item.get("updated_at", ""),
-                )
-                skills.append(skill)
-
-            return skills
-
-        except Exception as e:
-            logger.error("Failed to list GitHub skills: %s", e)
-            return []
-
-    def _list_clawhub_skills(self, limit: int = 50) -> List[RemoteSkill]:
-        """列出 ClawHub 技能"""
-        try:
-            api_url = self._sources["clawhub"]["config"]["api_url"]
-            url = f"{api_url}/skills?limit={limit}"
-
-            data = _http_json_get(url)
-
-            skills = []
-            for item in data.get("skills", []):
-                skill = RemoteSkill(
-                    name=item.get("name", ""),
-                    source=SkillSource.CLAWHUB,
-                    description=item.get("description", ""),
-                    version=item.get("version", "0.0.0"),
-                    author=item.get("author", ""),
-                    url=item.get("url", ""),
-                    tags=item.get("tags", []),
-                    downloads=item.get("downloads", 0),
-                )
-                skills.append(skill)
-
-            return skills
-
-        except Exception as e:
-            logger.error("Failed to list ClawHub skills: %s", e)
-            return []
-
-    def _list_lobehub_skills(self, limit: int = 50) -> List[RemoteSkill]:
-        """列出 LobeHub 技能"""
-        try:
-            api_url = self._sources["lobehub"]["config"]["api_url"]
-            url = f"{api_url}/plugins?limit={limit}"
-
-            data = _http_json_get(url)
-
-            skills = []
-            for item in data.get("plugins", []):
-                skill = RemoteSkill(
-                    name=item.get("name", ""),
-                    source=SkillSource.LOBEHUB,
-                    description=item.get("description", ""),
-                    version=item.get("version", "0.0.0"),
-                    author=item.get("author", ""),
-                    url=item.get("homepage", ""),
-                    tags=item.get("tags", []),
-                    downloads=item.get("downloads", 0),
-                )
-                skills.append(skill)
-
-            return skills
-
-        except Exception as e:
-            logger.error("Failed to list LobeHub skills: %s", e)
-            return []
