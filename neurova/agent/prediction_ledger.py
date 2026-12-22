@@ -60,8 +60,7 @@ def ledgerPath() -> Path:
     return Path(dataPath("phl", "predictions.jsonl"))
 
 
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+from neurova.core.time_utils import nowIso as _now
 
 
 def _betaProbability(successes: int, failures: int) -> Optional[float]:

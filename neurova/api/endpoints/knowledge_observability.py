@@ -172,7 +172,7 @@ async def getCqMatrix(
     `with_accuracy=true` 时对规则可推导子集跑独立 oracle；默认关，避免每次
     页面加载都读全局事实库。
     """
-    tenant = str((current_user or {}).get("tenant_id") or "default")
+    tenant = resolve_tenant(current_user)
     return {
         "code": 0,
         "message": "success",
@@ -190,9 +190,11 @@ def _prototypeQueuePath() -> str:
     return dataPath("ontology", "prototype_candidates.jsonl")
 
 
-def _requireAdmin(current_user: Dict[str, Any]) -> None:
-    if str(current_user.get("role") or "") != "admin":
-        raise HTTPException(status_code=403, detail="候选审批是本体写面，仅管理员")
+from functools import partial as _partial
+
+from neurova.api.auth import ensureAdminRole as _ensureAdminRole
+
+_requireAdmin = _partial(_ensureAdminRole, detail='候选审批是本体写面，仅管理员')
 
 
 @router.get("/ontology/prototype-candidates")

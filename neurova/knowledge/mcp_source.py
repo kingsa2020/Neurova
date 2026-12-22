@@ -26,10 +26,7 @@ from neurova.security.mcp_transport import pinnedMcpTransport, resolveMcpEndpoin
 logger = get_logger(__name__)
 
 
-def _now() -> str:
-    import datetime
-
-    return datetime.datetime.now(datetime.timezone.utc).isoformat()
+from neurova.core.time_utils import nowIso as _now
 
 
 class McpSourceStore:

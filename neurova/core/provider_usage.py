@@ -28,13 +28,13 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from neurova.core.logger import get_logger
-from neurova.core.data_root import get_data_root
+from neurova.core.data_root import dataPath
 
 logger = get_logger(__name__)
 
 def defaultDbPath() -> Path:
     """默认库落点：数据根下的绝对路径（原值 `Path("data")` 随 CWD 漂移）。"""
-    return get_data_root() / "provider_usage.db"
+    return Path(dataPath("provider_usage.db"))
 
 _CREATE_TABLE = """
 CREATE TABLE IF NOT EXISTS provider_usage (

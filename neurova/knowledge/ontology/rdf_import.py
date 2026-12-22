@@ -187,9 +187,4 @@ def summarizeRdfImport(result: RdfImportResult, limit: int = 200) -> Dict[str, A
     }
 
 
-def _rdflibAvailable() -> bool:
-    try:
-        import rdflib  # noqa: F401
-        return True
-    except ImportError:
-        return False
+from neurova.knowledge.ontology.rdflib_runtime import rdflibAvailable as _rdflibAvailable

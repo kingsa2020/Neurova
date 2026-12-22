@@ -131,8 +131,7 @@ class MemoryAssetError(ValueError):
     """记忆资产本域业务错误（参数/权限/状态），诚实上抛由 API 翻 4xx。"""
 
 
-def _nowIso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+from neurova.core.time_utils import nowIso as _nowIso
 
 
 def _cleanText(value: Any, limit: int, field: str) -> str:

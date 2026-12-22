@@ -47,6 +47,12 @@ class AuthError(Exception):
         super().__init__(message)
 
 
+def ensureAdminRole(current_user: Dict[str, Any], detail: str = "仅管理员可执行") -> None:
+    """命令式管理员门：非 admin 抛 403（knowledge 域等 _requireAdmin 单源实现）。"""
+    if str((current_user or {}).get("role") or "") != "admin":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
+
+
 class TokenBlacklistUnavailableError(RuntimeError):
     """令牌撤销名单（黑名单）持久层不可用。
 

@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from neurova.core.logger import get_logger
-from neurova.core.data_root import resolveDataPath
+from neurova.core.settings_store import readSettingsFile, saveSettingsFile, settingsFilePath
 
 logger = get_logger(__name__)
 
@@ -222,47 +222,30 @@ def get_limit_domains() -> Dict[str, Dict[str, Any]]:
 
 def settings_path() -> Path:
     """设置文件路径（NEUROVA_AGENT_LIMITS_SETTINGS 可覆盖）"""
-    custom = os.environ.get("NEUROVA_AGENT_LIMITS_SETTINGS")
-    if custom:
-        return Path(custom)
-    return resolveDataPath("agent_limits_settings.json")
+    return settingsFilePath("NEUROVA_AGENT_LIMITS_SETTINGS", "agent_limits_settings.json")
 
 
 def load_agent_limits(path: Optional[Path] = None) -> Dict[str, Any]:
     """加载设置（文件不存在/损坏 → 内置默认）"""
     p = Path(path) if path else settings_path()
     merged = dict(DEFAULTS)
-    try:
-        if p.exists():
-            data = json.loads(p.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                for key in DEFAULTS:
-                    if key in data and data[key] is not None:
-                        merged[key] = data[key]
-    except Exception as e:  # noqa: BLE001
-        logger.warning("加载 agent limits 设置失败，使用默认: %s", e)
+    data = readSettingsFile(p)
+    if data:
+        for key in DEFAULTS:
+            if key in data and data[key] is not None:
+                merged[key] = data[key]
     return merged
 
 
 def save_agent_limits(data: Dict[str, Any], path: Optional[Path] = None) -> bool:
     """合并保存（原子写：tmp+os.replace）"""
     p = Path(path) if path else settings_path()
-    try:
-        with _LOCK:
-            current = load_agent_limits(p)
-            for key, value in data.items():
-                if key in DEFAULTS and value is not None:
-                    current[key] = value
-            p.parent.mkdir(parents=True, exist_ok=True)
-            tmp = p.with_suffix(".json.tmp")
-            tmp.write_text(
-                json.dumps(current, ensure_ascii=False, indent=2), encoding="utf-8"
-            )
-            os.replace(tmp, p)
-            return True
-    except Exception as e:  # noqa: BLE001
-        logger.error("保存 agent limits 设置失败: %s", e)
-        return False
+    with _LOCK:
+        current = load_agent_limits(p)
+        for key, value in data.items():
+            if key in DEFAULTS and value is not None:
+                current[key] = value
+        return saveSettingsFile(p, current)
 
 
 def get_effective_limits() -> Dict[str, Any]:

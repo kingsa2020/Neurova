@@ -24,7 +24,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from typing import Any, Dict, Iterable, List, Optional, Tuple
-from neurova.core.data_root import get_data_root
+from neurova.core.data_root import dataPath
 from neurova.core.db_migration import migrate as apply_migrations, register_migration
 from neurova.core.logger import get_logger
 
@@ -32,7 +32,7 @@ logger = get_logger(__name__)
 
 def defaultDbPath() -> Path:
     """默认库落点：数据根下的绝对路径（原值 `Path("data")` 随 CWD 漂移）。"""
-    return get_data_root() / "usage_history.db"
+    return Path(dataPath("usage_history.db"))
 
 _CREATE_TABLE = """
 CREATE TABLE IF NOT EXISTS llm_usage (

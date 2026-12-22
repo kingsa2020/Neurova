@@ -41,10 +41,11 @@ def get_repository() -> Any:
     return get_knowledge_repository()
 
 
-def _requireAdmin(current_user: Dict[str, Any]) -> None:
-    if str(current_user.get("role") or "") != "admin":
-        raise HTTPException(
-            status_code=403, detail="MCP 信息源是治理动作，仅管理员可管理")
+from functools import partial as _partial
+
+from neurova.api.auth import ensureAdminRole as _ensureAdminRole
+
+_requireAdmin = _partial(_ensureAdminRole, detail='MCP 信息源是治理动作，仅管理员可管理')
 
 
 def _tenantOf(current_user: Dict[str, Any]) -> str:

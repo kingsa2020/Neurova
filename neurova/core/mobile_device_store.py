@@ -26,7 +26,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from neurova.core.data_root import get_data_root
+from neurova.core.data_root import dataPath, get_data_root
 from neurova.core.db_migration import migrate as applyMigrations, register_migration
 from neurova.core.logger import get_logger
 from neurova.tunnel import protocol
@@ -95,7 +95,7 @@ register_migration(3, _migrateToV3, domain=DOMAIN)
 
 def defaultDbPath() -> Path:
     """默认库落点：数据根下的绝对路径（相对路径随 CWD 漂移，本仓已收口过一轮）。"""
-    return get_data_root() / "mobile_devices.db"
+    return Path(dataPath("mobile_devices.db"))
 
 
 def dbPathForNewStore() -> str:

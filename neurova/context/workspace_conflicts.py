@@ -17,8 +17,7 @@ from typing import Any, Dict, List, Mapping, Sequence
 _LEDGER_PARTS = ("context", "workspace_conflicts.jsonl")
 
 
-def _nowIso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+from neurova.core.time_utils import nowIso as _nowIso
 
 
 def _defaultPath() -> str:

@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from neurova.core.logger import get_logger
-from neurova.core.data_root import resolveDataPath
+from neurova.core.settings_store import readSettingsFile, saveSettingsFile, settingsFilePath
 
 logger = get_logger(__name__)
 
@@ -28,10 +28,7 @@ MAX_CORESET_K = 200
 
 
 def settings_path() -> Path:
-    custom = os.environ.get("NEUROVA_EVAL_CORESET_SETTINGS")
-    if custom:
-        return Path(custom)
-    return resolveDataPath("eval_coreset_settings.json")
+    return settingsFilePath("NEUROVA_EVAL_CORESET_SETTINGS", "eval_coreset_settings.json")
 
 
 def _clamp(v: Any) -> int:
@@ -46,13 +43,9 @@ def load_settings(path: Optional[Path] = None) -> Dict[str, Any]:
     """env 显式设置 > 设置文件 > 内置默认 0；损坏文件回落默认。"""
     merged = dict(DEFAULTS)
     p = Path(path) if path else settings_path()
-    try:
-        if p.exists():
-            data = json.loads(p.read_text(encoding="utf-8"))
-            if isinstance(data, dict) and data.get("coreset_k") is not None:
-                merged["coreset_k"] = _clamp(data["coreset_k"])
-    except Exception as e:  # noqa: BLE001
-        logger.warning("加载核选设置失败，使用默认: %s", e)
+    data = readSettingsFile(p)
+    if data and data.get("coreset_k") is not None:
+        merged["coreset_k"] = _clamp(data["coreset_k"])
     env = os.environ.get("NEUROVA_EVAL_CORESET_K", "").strip()
     if env:
         merged["coreset_k"] = _clamp(env)
@@ -63,18 +56,7 @@ def save_settings(coreset_k: int, path: Optional[Path] = None) -> bool:
     """原子写（tmp+os.replace）；越界钳位到合法域。"""
     p = Path(path) if path else settings_path()
     with _LOCK:
-        try:
-            p.parent.mkdir(parents=True, exist_ok=True)
-            tmp = p.with_suffix(".json.tmp")
-            tmp.write_text(
-                json.dumps({"coreset_k": _clamp(coreset_k)}, ensure_ascii=False, indent=2),
-                encoding="utf-8",
-            )
-            os.replace(tmp, p)
-            return True
-        except Exception as e:  # noqa: BLE001
-            logger.error("保存核选设置失败: %s", e)
-            return False
+        return saveSettingsFile(p, {"coreset_k": _clamp(coreset_k)})
 
 
 def coreset_k() -> int:

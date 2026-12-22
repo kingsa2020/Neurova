@@ -42,14 +42,13 @@ _LEDGERS: Dict[str, "ExecutorCapabilityLedger"] = {}
 _LEDGERS_LOCK = threading.RLock()
 
 
-def _utcNowIso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+from neurova.core.time_utils import nowIso as _utcNowIso
 
 
 def _defaultPath() -> Path:
-    from neurova.core.data_root import get_data_root
+    from neurova.core.data_root import dataPath
 
-    return get_data_root() / "evolution" / "executor_capability.json"
+    return Path(dataPath("evolution", "executor_capability.json"))
 
 
 @dataclass

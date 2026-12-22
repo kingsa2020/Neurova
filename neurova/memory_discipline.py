@@ -230,8 +230,7 @@ def resolveTaskKey(metadata: Any) -> Optional[str]:
     return None
 
 
-def _nowIso() -> str:
-    return datetime.now(UTC).isoformat()
+from neurova.core.time_utils import nowIso as _nowIso
 
 
 def _createdAfter(createdIso: Any, t0: datetime) -> bool:

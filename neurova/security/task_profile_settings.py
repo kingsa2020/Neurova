@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from neurova.core.logger import get_logger
-from neurova.core.data_root import resolveDataPath
+from neurova.core.settings_store import readSettingsFile, saveSettingsFile, settingsFilePath
 
 logger = get_logger(__name__)
 
@@ -23,10 +23,7 @@ DEFAULTS: Dict[str, Any] = {"classification_enabled": False}
 
 
 def settings_path() -> Path:
-    custom = os.environ.get("NEUROVA_TASK_PROFILE_SETTINGS")
-    if custom:
-        return Path(custom)
-    return resolveDataPath("task_profile_settings.json")
+    return settingsFilePath("NEUROVA_TASK_PROFILE_SETTINGS", "task_profile_settings.json")
 
 
 def _envEnabled() -> Optional[bool]:
@@ -43,13 +40,9 @@ def load_settings(path: Optional[Path] = None) -> Dict[str, Any]:
     """env 显式设置 > 设置文件 > 内置默认关；损坏文件回落默认。"""
     merged = dict(DEFAULTS)
     p = Path(path) if path else settings_path()
-    try:
-        if p.exists():
-            data = json.loads(p.read_text(encoding="utf-8"))
-            if isinstance(data, dict) and data.get("classification_enabled") is not None:
-                merged["classification_enabled"] = bool(data["classification_enabled"])
-    except Exception as e:  # noqa: BLE001
-        logger.warning("加载任务级档位设置失败，使用默认: %s", e)
+    data = readSettingsFile(p)
+    if data and data.get("classification_enabled") is not None:
+        merged["classification_enabled"] = bool(data["classification_enabled"])
     env = _envEnabled()
     if env is not None:
         merged["classification_enabled"] = env
@@ -60,19 +53,7 @@ def save_settings(classification_enabled: bool, path: Optional[Path] = None) -> 
     """原子写（tmp+os.replace）；布尔值直存。"""
     p = Path(path) if path else settings_path()
     with _LOCK:
-        try:
-            p.parent.mkdir(parents=True, exist_ok=True)
-            tmp = p.with_suffix(".json.tmp")
-            tmp.write_text(
-                json.dumps({"classification_enabled": bool(classification_enabled)},
-                           ensure_ascii=False, indent=2),
-                encoding="utf-8",
-            )
-            os.replace(tmp, p)
-            return True
-        except Exception as e:  # noqa: BLE001
-            logger.error("保存任务级档位设置失败: %s", e)
-            return False
+        return saveSettingsFile(p, {"classification_enabled": bool(classification_enabled)})
 
 
 def classification_enabled() -> bool:

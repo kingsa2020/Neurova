@@ -16,6 +16,7 @@ import threading
 from typing import Any, Dict, List, Optional, Tuple
 
 from neurova.core.tenant_scope import tenant_sql_where
+from neurova.core.time_utils import nowIso
 from .protocols import ChangeBatch, EnterpriseSourceAdapter, SourceCursor, SOURCE_TYPES
 from .schema_mapping import (
     MappingError,
@@ -994,11 +995,7 @@ class EnterpriseIngestor:
         finally:
             loop.close()
 
-    @staticmethod
-    def _now() -> str:
-        import datetime
-
-        return datetime.datetime.now(datetime.timezone.utc).isoformat()
+    _now = staticmethod(nowIso)
 
     def ingestIfEnabled(self, tenantId: str, sourceId: str,
                         rows: List[Dict[str, Any]], cursorToken: str = "") -> Dict[str, Any]:

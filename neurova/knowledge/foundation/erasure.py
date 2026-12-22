@@ -53,8 +53,11 @@ _ENVELOPE_KEEP_KEYS = ("agent_id", "source_turn_id", "knowledge_id", "predicate_
 _CLAIM_PREFIXES = ("entry:", "legacy:", "import:")
 
 
-def _now() -> str:
-    return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+from functools import partial as _partial
+
+from neurova.core.time_utils import nowIso
+
+_now = _partial(nowIso, timespec="seconds")
 
 
 def _face(state: str, count: int = 0, **extra: Any) -> Dict[str, Any]:

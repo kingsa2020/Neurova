@@ -41,8 +41,7 @@ def _landingPath() -> Path:
     return dataLanding(_MARKER_FILE)
 
 
-def _nowIso() -> str:
-    return datetime.now(UTC).isoformat()
+from neurova.core.time_utils import nowIso as _nowIso
 
 
 class InheritanceHealthStore:

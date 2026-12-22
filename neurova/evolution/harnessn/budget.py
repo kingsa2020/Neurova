@@ -55,9 +55,9 @@ def _today() -> str:
 
 
 def _defaultPath() -> Path:
-    from neurova.core.data_root import get_data_root
+    from neurova.core.data_root import dataPath
 
-    return get_data_root() / "evolution" / "budget.json"
+    return Path(dataPath("evolution", "budget.json"))
 
 
 @dataclass

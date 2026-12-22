@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 from neurova.api.auth import get_current_user_or_service
 from neurova.api.deps import require_admin
 from neurova.core.logger import get_logger
-from neurova.core.tenant_scope import tenant_sql_where
+from neurova.core.tenant_scope import resolve_tenant, tenant_sql_where
 
 logger = get_logger(__name__)
 router = APIRouter()
@@ -608,7 +608,7 @@ async def create_graph_instance(
     # 那是抽取宽容；人工治理面没有这个宽容——类型系统外的边进底座就是
     # 读不出来源的无义事实，先登记谓词再建边。
     store = get_knowledge_fact_store()
-    instanceTenant = str(current_user.get("tenant_id") or "default")
+    instanceTenant = resolve_tenant(current_user)
     if not OntologyTermRegistry(store).term(predicate, tenantId=instanceTenant):
         raise HTTPException(
             status_code=400,

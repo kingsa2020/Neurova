@@ -53,8 +53,7 @@ def _samplesPath() -> Path:
     return get_data_root() / SKIP_SAMPLES_FILENAME
 
 
-def _nowIso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+from neurova.core.time_utils import nowIso as _nowIso
 
 
 def _compactWindow(events: Optional[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:

@@ -10,8 +10,17 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from typing import Any
 
 
-def nowIso() -> str:
-    """当前 UTC 时间的 ISO-8601 字符串（与历史 ``_now``/``_now_iso`` 同语义）。"""
-    return datetime.now(timezone.utc).isoformat()
+def nowIso(moment: Any = None, *, timespec: str = "auto") -> str:
+    """UTC ISO-8601 时间戳唯一实现（与历史 ``_now``/``_now_iso`` 同语义）。
+
+    - 无参或非 datetime 入参：取当前 UTC 时间（保留 ``isoformat()`` 默认行为）；
+    - datetime 入参：naive 视为 UTC、aware 转 UTC 后输出；
+    - ``timespec="seconds"`` 供只到秒级的账本调用。
+    """
+    if isinstance(moment, datetime):
+        value = moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc).isoformat(timespec=timespec)
+    return datetime.now(timezone.utc).isoformat(timespec=timespec)

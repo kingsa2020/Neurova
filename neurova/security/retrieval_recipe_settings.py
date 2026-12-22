@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from neurova.core.logger import get_logger
-from neurova.core.data_root import resolveDataPath
+from neurova.core.settings_store import readSettingsFile, saveSettingsFile, settingsFilePath
 
 logger = get_logger(__name__)
 
@@ -23,24 +23,17 @@ DEFAULTS: Dict[str, Any] = {"active_recipe": "default"}
 
 
 def settings_path() -> Path:
-    custom = os.environ.get("NEUROVA_RETRIEVAL_RECIPE_SETTINGS")
-    if custom:
-        return Path(custom)
-    return resolveDataPath("retrieval_recipe_settings.json")
+    return settingsFilePath("NEUROVA_RETRIEVAL_RECIPE_SETTINGS", "retrieval_recipe_settings.json")
 
 
 def load_settings(path: Optional[Path] = None) -> Dict[str, Any]:
     """读当前配方名与来源。非法名一律回落 default（不炸、不伪造来源）。"""
     merged: Dict[str, Any] = {"active_recipe": "default", "source": "default"}
     p = Path(path) if path else settings_path()
-    try:
-        if p.exists():
-            data = json.loads(p.read_text(encoding="utf-8"))
-            if isinstance(data, dict) and data.get("active_recipe"):
-                merged["active_recipe"] = str(data["active_recipe"])
-                merged["source"] = "file"
-    except Exception as e:  # noqa: BLE001
-        logger.warning("加载检索配方设置失败，使用默认: %s", e)
+    data = readSettingsFile(p)
+    if data and data.get("active_recipe"):
+        merged["active_recipe"] = str(data["active_recipe"])
+        merged["source"] = "file"
     env_recipe = os.environ.get("NEUROVA_RETRIEVAL_RECIPE", "").strip()
     if env_recipe:
         merged["active_recipe"] = env_recipe
@@ -64,14 +57,4 @@ def save_settings(data: Dict[str, Any], path: Optional[Path] = None) -> bool:
         raise ValueError("未知检索配方: %r（可选 %s）" % (name, "/".join(RECIPE_NAMES)))
     p = Path(path) if path else settings_path()
     with _LOCK:
-        try:
-            p.parent.mkdir(parents=True, exist_ok=True)
-            tmp = p.with_suffix(".json.tmp")
-            tmp.write_text(json.dumps({"active_recipe": name},
-                                      ensure_ascii=False, indent=2),
-                           encoding="utf-8")
-            os.replace(tmp, p)
-            return True
-        except Exception as e:  # noqa: BLE001
-            logger.error("保存检索配方设置失败: %s", e)
-            return False
+        return saveSettingsFile(p, {"active_recipe": name})

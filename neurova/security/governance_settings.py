@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from neurova.core.logger import get_logger
-from neurova.core.data_root import resolveDataPath
+from neurova.core.settings_store import readSettingsFile, saveSettingsFile, settingsFilePath
 
 logger = get_logger(__name__)
 
@@ -132,10 +132,7 @@ CANARY_THRESHOLD_BOUNDS = (0.0, 1.0)
 
 def settings_path() -> Path:
     """治理设置文件路径（NEUROVA_GOVERNANCE_SETTINGS 可覆盖）"""
-    custom = os.environ.get("NEUROVA_GOVERNANCE_SETTINGS")
-    if custom:
-        return Path(custom)
-    return resolveDataPath("governance_settings.json")
+    return settingsFilePath("NEUROVA_GOVERNANCE_SETTINGS", "governance_settings.json")
 
 
 def load_governance_settings(path: Optional[Path] = None) -> Dict[str, Any]:
@@ -155,28 +152,24 @@ def load_governance_settings(path: Optional[Path] = None) -> Dict[str, Any]:
         for key, value in (DEFAULTS.get("sensitive_policies") or {}).items()
         if isinstance(value, dict)
     }
-    try:
-        if p.exists():
-            data = json.loads(p.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                for key in DEFAULTS:
-                    if key in data:
-                        merged[key] = data[key]
-                merged["rsi_phase_overrides"] = dict(merged.get("rsi_phase_overrides") or {})
-                rawPolicies = merged.get("consolidation_policies")
-                merged["consolidation_policies"] = {
-                    str(key): dict(value)
-                    for key, value in (rawPolicies or {}).items()
-                    if isinstance(value, dict)
-                } if isinstance(rawPolicies, dict) else {}
-                rawSensitive = merged.get("sensitive_policies")
-                merged["sensitive_policies"] = {
-                    str(key): dict(value)
-                    for key, value in (rawSensitive or {}).items()
-                    if isinstance(value, dict)
-                } if isinstance(rawSensitive, dict) else {}
-    except Exception as e:  # noqa: BLE001 - 读取失败回退默认，不阻断
-        logger.warning("治理设置加载失败，使用默认: %s", e)
+    data = readSettingsFile(p)
+    if data:
+        for key in DEFAULTS:
+            if key in data:
+                merged[key] = data[key]
+        merged["rsi_phase_overrides"] = dict(merged.get("rsi_phase_overrides") or {})
+        rawPolicies = merged.get("consolidation_policies")
+        merged["consolidation_policies"] = {
+            str(key): dict(value)
+            for key, value in (rawPolicies or {}).items()
+            if isinstance(value, dict)
+        } if isinstance(rawPolicies, dict) else {}
+        rawSensitive = merged.get("sensitive_policies")
+        merged["sensitive_policies"] = {
+            str(key): dict(value)
+            for key, value in (rawSensitive or {}).items()
+            if isinstance(value, dict)
+        } if isinstance(rawSensitive, dict) else {}
     return merged
 
 
@@ -184,20 +177,14 @@ def save_governance_settings(data: Dict[str, Any], path: Optional[Path] = None) 
     """保存治理设置（merge 进现有值后落盘）"""
     p = Path(path) if path else settings_path()
     with _LOCK:
-        try:
-            current = load_governance_settings(p)
-            for key in DEFAULTS:
-                if key in data:
-                    current[key] = data[key]
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(
-                json.dumps(current, ensure_ascii=False, indent=2), encoding="utf-8"
-            )
+        current = load_governance_settings(p)
+        for key in DEFAULTS:
+            if key in data:
+                current[key] = data[key]
+        ok = saveSettingsFile(p, current)
+        if ok:
             logger.info("治理设置已保存: %s", p)
-            return True
-        except Exception as e:  # noqa: BLE001
-            logger.error("治理设置保存失败: %s", e)
-            return False
+        return ok
 
 
 def _coercePhase(raw: Any) -> Optional[int]:

@@ -14,14 +14,14 @@ import time
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
-from neurova.core.data_root import get_data_root
+from neurova.core.data_root import dataPath
 from neurova.core.logger import get_logger
 
 logger = get_logger(__name__)
 
 def defaultDbPath() -> Path:
     """默认库落点：数据根下的 `aigc_studio.db`（原值按 PROJECT_ROOT 拼，是第二份根）。"""
-    return get_data_root() / "aigc_studio.db"
+    return Path(dataPath("aigc_studio.db"))
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS projects(

@@ -74,9 +74,9 @@ register_migration(
 
 def _defaultDbPath() -> str:
     """默认落点：数据根 users.db（与 files/artifacts 同一物理库，调用时解析）。"""
-    from neurova.core.data_root import get_data_root
+    from neurova.core.data_root import dataPath
 
-    return str(get_data_root() / "users.db")
+    return dataPath("users.db")
 
 
 def _resolveDbPath(db_path: Optional[str]) -> str:

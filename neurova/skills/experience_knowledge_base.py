@@ -31,7 +31,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from neurova.core.content_identity import normalized_payload_key
 from neurova.core.logger import get_logger
 from neurova.skills.models import ExperienceRecord
-from neurova.core.data_root import get_data_root
+from neurova.core.data_root import dataPath
 
 logger = get_logger(__name__)
 
@@ -80,7 +80,7 @@ _RECORDS_MIGRATION_COLUMNS: Tuple[Tuple[str, str], ...] = (
 # 默认数据库路径（相对项目根目录的 data 目录）
 def defaultDbPath() -> str:
     """默认库落点：数据根下的绝对路径（原值按 __file__ 反推，是第二份根）。"""
-    return str(get_data_root() / "experience_knowledge.db")
+    return dataPath("experience_knowledge.db")
 
 
 def _resolve_default_db_path() -> str:

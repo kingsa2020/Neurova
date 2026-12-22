@@ -35,10 +35,11 @@ def _tenantOf(current_user: Dict[str, Any]) -> str:
     return resolve_tenant(current_user)
 
 
-def _requireAdmin(current_user: Dict[str, Any]) -> None:
-    if str(current_user.get("role") or "") != "admin":
-        raise HTTPException(status_code=403,
-                            detail="schema 建议是治理动作，仅管理员可执行")
+from functools import partial as _partial
+
+from neurova.api.auth import ensureAdminRole as _ensureAdminRole
+
+_requireAdmin = _partial(_ensureAdminRole, detail='schema 建议是治理动作，仅管理员可执行')
 
 
 def _suggester():

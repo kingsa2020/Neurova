@@ -125,10 +125,6 @@ RESOLVE_HELPER_WHITELIST = {
     "api/endpoints/knowledge_graph_api.py": (
         '"tenant_id": str(current_user.get("tenant_id") or "default"),',
     ),
-    "api/endpoints/knowledge_ontology.py": (
-        'tenantId=str(actor.get("tenant_id") or "default"),',
-        'instanceTenant = str(current_user.get("tenant_id") or "default")',
-    ),
     "api/endpoints/teams_api.py": (
         'tenant_id=str(team.get("tenant_id") or "default"),',
         '"tenant_id": str(current_user.get("tenant_id") or "default"),',

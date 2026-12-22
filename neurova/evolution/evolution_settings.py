@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 from neurova.core.data_root import callerPath, repoRoot
+from neurova.core.settings_store import readSettingsFile, saveSettingsFile
 from neurova.core.logger import get_logger
 
 logger = get_logger(__name__)
@@ -180,15 +181,11 @@ def _defaults() -> Dict[str, Any]:
 def load_settings() -> EvolutionSettings:
     """读设置文件;缺文件/坏 JSON 一律回默认(不因配置损坏而崩进化链路)。"""
     raw = dict(_defaults())
-    try:
-        if _settings_path().exists():
-            data = json.loads(_settings_path().read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                for k in raw:
-                    if k in data:
-                        raw[k] = data[k]
-    except (OSError, json.JSONDecodeError) as e:
-        logger.warning("进化设置读取失败, 使用默认: %s", e)
+    data = readSettingsFile(_settings_path())
+    if data:
+        for k in raw:
+            if k in data:
+                raw[k] = data[k]
     _coerce_rsi_knobs(raw, _defaults())
     _coerceArmKnobs(raw, _defaults())
     try:
@@ -200,17 +197,8 @@ def load_settings() -> EvolutionSettings:
 
 def save_settings(settings: EvolutionSettings) -> bool:
     """原子写(tmp + rename),损坏配置不能污染原文件。"""
-    try:
-        with _lock:
-            path = _settings_path()
-            path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_suffix(".json.tmp")
-            tmp.write_text(json.dumps(asdict(settings), ensure_ascii=False, indent=2), encoding="utf-8")
-            os.replace(tmp, path)
-        return True
-    except OSError as e:
-        logger.error("进化设置写入失败: %s", e)
-        return False
+    with _lock:
+        return saveSettingsFile(_settings_path(), asdict(settings))
 
 
 def update_settings(**patch: Any) -> EvolutionSettings:
@@ -218,11 +206,10 @@ def update_settings(**patch: Any) -> EvolutionSettings:
     with _lock:
         data = _defaults()
         try:
-            if _settings_path().exists():
-                existing = json.loads(_settings_path().read_text(encoding="utf-8"))
-                if isinstance(existing, dict):
-                    data.update({k: v for k, v in existing.items() if k in data})
-        except (OSError, json.JSONDecodeError):
+            existing = readSettingsFile(_settings_path())
+            if existing:
+                data.update({k: v for k, v in existing.items() if k in data})
+        except Exception:
             pass
         for k, v in patch.items():
             if k in data:

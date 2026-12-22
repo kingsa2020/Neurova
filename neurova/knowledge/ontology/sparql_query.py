@@ -37,14 +37,7 @@ class SparqlNotSupported(RuntimeError):
     """rdflib 未安装——显式 not_supported（501 形态），不静默降级。"""
 
 
-def _rdflibAvailable() -> bool:
-    try:
-        import rdflib  # noqa: F401
-        import rdflib.plugins.sparql  # noqa: F401
-
-        return True
-    except ImportError:
-        return False
+from neurova.knowledge.ontology.rdflib_runtime import rdflibAvailable as _rdflibAvailable
 
 
 _CACHE_ATTACH_LOCK = threading.Lock()

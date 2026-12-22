@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from neurova.core.logger import get_logger
-from neurova.core.data_root import resolveDataPath
+from neurova.core.settings_store import readSettingsFile, saveSettingsFile, settingsFilePath
 
 logger = get_logger(__name__)
 
@@ -36,10 +36,7 @@ MAX_REPAIR_ROUNDS = 5
 
 
 def settings_path() -> Path:
-    custom = os.environ.get("NEUROVA_EVAL_EXPERIMENT_SETTINGS")
-    if custom:
-        return Path(custom)
-    return resolveDataPath("eval_experiment_settings.json")
+    return settingsFilePath("NEUROVA_EVAL_EXPERIMENT_SETTINGS", "eval_experiment_settings.json")
 
 
 def _clampRollouts(v: Any) -> int:
@@ -62,24 +59,20 @@ def load_settings(path: Optional[Path] = None) -> Dict[str, Any]:
     """env 显式设置 > 设置文件 > 内置默认（全关/1 次采样）。"""
     merged = dict(DEFAULTS)
     p = Path(path) if path else settings_path()
-    try:
-        if p.exists():
-            data = json.loads(p.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                if data.get("profile_variants_enabled") is not None:
-                    merged["profile_variants_enabled"] = bool(
-                        data["profile_variants_enabled"])
-                if data.get("lineage_pareto_enabled") is not None:
-                    merged["lineage_pareto_enabled"] = bool(
-                        data["lineage_pareto_enabled"])
-                if data.get("diagnosis_rollouts") is not None:
-                    merged["diagnosis_rollouts"] = _clampRollouts(
-                        data["diagnosis_rollouts"])
-                if data.get("repair_rounds") is not None:
-                    merged["repair_rounds"] = _clampRepairRounds(
-                        data["repair_rounds"])
-    except Exception as e:  # noqa: BLE001
-        logger.warning("加载实验性评测设置失败，使用默认: %s", e)
+    data = readSettingsFile(p)
+    if data:
+        if data.get("profile_variants_enabled") is not None:
+            merged["profile_variants_enabled"] = bool(
+                data["profile_variants_enabled"])
+        if data.get("lineage_pareto_enabled") is not None:
+            merged["lineage_pareto_enabled"] = bool(
+                data["lineage_pareto_enabled"])
+        if data.get("diagnosis_rollouts") is not None:
+            merged["diagnosis_rollouts"] = _clampRollouts(
+                data["diagnosis_rollouts"])
+        if data.get("repair_rounds") is not None:
+            merged["repair_rounds"] = _clampRepairRounds(
+                data["repair_rounds"])
     env_variants = os.environ.get("NEUROVA_PROFILE_VARIANTS", "").strip()
     if env_variants:
         merged["profile_variants_enabled"] = env_variants == "1"
@@ -99,29 +92,20 @@ def save_settings(data: Dict[str, Any], path: Optional[Path] = None) -> bool:
     """合并保存（原子写）；diagnosis_rollouts 越界钳位到 1–5。"""
     p = Path(path) if path else settings_path()
     with _LOCK:
-        try:
-            current = load_settings(p)
-            if "profile_variants_enabled" in data:
-                current["profile_variants_enabled"] = bool(
-                    data["profile_variants_enabled"])
-            if "lineage_pareto_enabled" in data:
-                current["lineage_pareto_enabled"] = bool(
-                    data["lineage_pareto_enabled"])
-            if "diagnosis_rollouts" in data:
-                current["diagnosis_rollouts"] = _clampRollouts(
-                    data["diagnosis_rollouts"])
-            if "repair_rounds" in data:
-                current["repair_rounds"] = _clampRepairRounds(
-                    data["repair_rounds"])
-            p.parent.mkdir(parents=True, exist_ok=True)
-            tmp = p.with_suffix(".json.tmp")
-            tmp.write_text(json.dumps(current, ensure_ascii=False, indent=2),
-                           encoding="utf-8")
-            os.replace(tmp, p)
-            return True
-        except Exception as e:  # noqa: BLE001
-            logger.error("保存实验性评测设置失败: %s", e)
-            return False
+        current = load_settings(p)
+        if "profile_variants_enabled" in data:
+            current["profile_variants_enabled"] = bool(
+                data["profile_variants_enabled"])
+        if "lineage_pareto_enabled" in data:
+            current["lineage_pareto_enabled"] = bool(
+                data["lineage_pareto_enabled"])
+        if "diagnosis_rollouts" in data:
+            current["diagnosis_rollouts"] = _clampRollouts(
+                data["diagnosis_rollouts"])
+        if "repair_rounds" in data:
+            current["repair_rounds"] = _clampRepairRounds(
+                data["repair_rounds"])
+        return saveSettingsFile(p, current)
 
 
 def profile_variants_enabled() -> bool:

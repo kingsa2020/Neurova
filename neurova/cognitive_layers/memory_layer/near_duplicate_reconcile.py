@@ -63,11 +63,11 @@ def memoryReconcileLlmEnabled() -> bool:
     return str(raw).strip().lower() in _TRUTHY_VALUES
 
 
-def _nowIso(now: Any = None) -> str:
-    if isinstance(now, datetime):
-        moment = now if now.tzinfo else now.replace(tzinfo=timezone.utc)
-        return moment.astimezone(timezone.utc).isoformat(timespec="seconds")
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+from functools import partial as _partial
+
+from neurova.core.time_utils import nowIso
+
+_nowIso = _partial(nowIso, timespec="seconds")
 
 
 def _uniqueStrings(values: Iterable[Any]) -> List[str]:

@@ -258,8 +258,7 @@ def _importLegacyGenerations(
     )
 
 
-def _utcNowIso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+from neurova.core.time_utils import nowIso as _utcNowIso
 
 
 class GenerationStatus(str, Enum):

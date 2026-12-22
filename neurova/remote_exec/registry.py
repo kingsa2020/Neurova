@@ -76,8 +76,7 @@ def deriveEndpointId(tenantId: str, ownerId: str, kind: str, name: str) -> str:
     return hashlib.sha256(naturalKey.encode("utf-8")).hexdigest()[:16]
 
 
-def _utcNowIso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+from neurova.core.time_utils import nowIso as _utcNowIso
 
 
 def _rowToEndpoint(row) -> RemoteEndpoint:

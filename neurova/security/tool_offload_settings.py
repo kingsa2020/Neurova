@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from neurova.core.logger import get_logger
-from neurova.core.data_root import resolveDataPath
+from neurova.core.settings_store import readSettingsFile, saveSettingsFile, settingsFilePath
 
 logger = get_logger(__name__)
 
@@ -56,10 +56,7 @@ def _profileMultiplier() -> float:
 
 
 def settings_path() -> Path:
-    custom = os.environ.get("NEUROVA_TOOL_OFFLOAD_SETTINGS")
-    if custom:
-        return Path(custom)
-    return resolveDataPath("tool_offload_settings.json")
+    return settingsFilePath("NEUROVA_TOOL_OFFLOAD_SETTINGS", "tool_offload_settings.json")
 
 
 def _clamp(v: Any) -> int:
@@ -78,13 +75,9 @@ def load_settings(path: Optional[Path] = None) -> Dict[str, Any]:
     """
     p = Path(path) if path else settings_path()
     explicit: Optional[int] = None
-    try:
-        if p.exists():
-            data = json.loads(p.read_text(encoding="utf-8"))
-            if isinstance(data, dict) and data.get("threshold_kb") is not None:
-                explicit = _clamp(data["threshold_kb"])
-    except Exception as e:  # noqa: BLE001
-        logger.warning("加载 tool_offload 设置失败，使用默认: %s", e)
+    data = readSettingsFile(p)
+    if data and data.get("threshold_kb") is not None:
+        explicit = _clamp(data["threshold_kb"])
     env = os.environ.get("NEUROVA_TOOL_OFFLOAD_THRESHOLD_KB")
     if env:
         explicit = _clamp(env)
@@ -104,14 +97,6 @@ def save_settings(data: Dict[str, Any], path: Optional[Path] = None) -> bool:
         return False
     p = Path(path) if path else settings_path()
     with _LOCK:
-        try:
-            p.parent.mkdir(parents=True, exist_ok=True)
-            merged = load_settings(p)
-            merged["threshold_kb"] = _clamp(data["threshold_kb"])
-            tmp = p.with_name(p.name + ".tmp")
-            tmp.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
-            os.replace(tmp, p)
-            return True
-        except Exception as e:  # noqa: BLE001
-            logger.error("保存 tool_offload 设置失败: %s", e)
-            return False
+        merged = load_settings(p)
+        merged["threshold_kb"] = _clamp(data["threshold_kb"])
+        return saveSettingsFile(p, merged)

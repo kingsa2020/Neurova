@@ -23,10 +23,11 @@ def _actorOf(current_user: Dict[str, Any]) -> str:
     return str(current_user.get("username") or current_user.get("user_id") or "")
 
 
-def _requireAdmin(current_user: Dict[str, Any]) -> None:
-    if str(current_user.get("role") or "") != "admin":
-        raise HTTPException(
-            status_code=403, detail="本体写面是治理动作，仅管理员可执行")
+from functools import partial as _partial
+
+from neurova.api.auth import ensureAdminRole as _ensureAdminRole
+
+_requireAdmin = _partial(_ensureAdminRole, detail='本体写面是治理动作，仅管理员可执行')
 
 
 def _ontologyParts():
@@ -59,5 +60,5 @@ def _landActivity(store: Any, kind: str, actor: Dict[str, Any], action: str,
             **target,
         },
         basis=str(basis or ""),
-        tenantId=str(actor.get("tenant_id") or "default"),
+        tenantId=resolve_tenant(actor),
     )

@@ -165,8 +165,7 @@ async def executeWithReceiptAsync(
     return result, False
 
 
-def _nowIso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+from neurova.core.time_utils import nowIso as _nowIso
 
 
 def _reserveReceipt(conn, command_id: str, command_type: str, thread_id: str) -> bool:

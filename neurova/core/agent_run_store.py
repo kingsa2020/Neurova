@@ -40,7 +40,7 @@ from typing import Any, Dict, List, Optional
 from neurova.core.db_migration import migrate as apply_migrations, register_migration
 from neurova.core.tenant_scope import tenant_sql_where
 from neurova.core.logger import get_logger
-from neurova.core.data_root import get_data_root
+from neurova.core.data_root import dataPath
 
 logger = get_logger(__name__)
 
@@ -210,7 +210,7 @@ OWNER_IDENTITY = f"p{os.getpid()}-{uuid.uuid4().hex[:8]}"
 
 def defaultDbPath() -> Path:
     """默认库落点：数据根下的绝对路径（原值 `Path("data")` 随 CWD 漂移）。"""
-    return get_data_root() / "agent_runs.db"
+    return Path(dataPath("agent_runs.db"))
 
 
 def _default_db_path() -> str:

@@ -39,10 +39,11 @@ def _tenantOf(current_user: Dict[str, Any]) -> str:
     return resolve_tenant(current_user)
 
 
-def _requireAdmin(current_user: Dict[str, Any]) -> None:
-    if str(current_user.get("role") or "") != "admin":
-        raise HTTPException(status_code=403,
-                            detail="问数是数据访问面，仅管理员可执行（批一门控）")
+from functools import partial as _partial
+
+from neurova.api.auth import ensureAdminRole as _ensureAdminRole
+
+_requireAdmin = _partial(_ensureAdminRole, detail='问数是数据访问面，仅管理员可执行（批一门控）')
 
 
 def nl2sqlGateOpen() -> bool:

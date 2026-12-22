@@ -388,8 +388,7 @@ class ArchiveMediaUnavailable(ArchiveSdkError):
     不许把「有引用」报成「附件可检索」）。"""
 
 
-def _nowIso() -> str:
-    return _dt.datetime.now(_dt.timezone.utc).isoformat()
+from neurova.core.time_utils import nowIso as _nowIso
 
 
 def _requireExports(lib: ctypes.CDLL, names: Sequence[str]) -> None:

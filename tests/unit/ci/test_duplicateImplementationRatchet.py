@@ -370,3 +370,145 @@ def test_detectorSeparatesExactFromForked(tmp_path):
                                         autojunk=False).ratio()
     assert 0.6 <= nearRatio < RATIO_FLOOR, (
         f"对照组落在了不该去的地方（ratio={nearRatio}）——这格什么都没分辨，先把取值改对")
+
+
+class TestSmallHelperFamiliesSingleSource:
+    """§4.3 重复实现家族：小函数归并后的常驻判据。
+
+    大函数由扫描器比率判；这里钉住已收口的小 helper 家族不再出现第二份实现，
+    同时保留两处**语义明确不同**的本地时间例外（不得被顺手「归一」破坏语义）。
+    """
+
+    _ISO_MIGRATED = (
+        "neurova/agent/prediction_ledger.py",
+        "neurova/memory_discipline.py",
+        "neurova/channels/wecom_archive.py",
+        "neurova/collaboration/triage_feedback.py",
+        "neurova/context/workspace_conflicts.py",
+        "neurova/core/command_receipt.py",
+        "neurova/core/memory_asset_store.py",
+        "neurova/evolution/inheritance_health.py",
+        "neurova/cognitive_layers/memory_layer/near_duplicate_reconcile.py",
+        "neurova/knowledge/ontology/accountability.py",
+        "neurova/evolution/harnessn/capability.py",
+        "neurova/evolution/rsi/generation_ledger.py",
+        "neurova/remote_exec/registry.py",
+        "neurova/knowledge/enterprise/registry.py",
+        "neurova/knowledge/mcp_source.py",
+        "neurova/knowledge/foundation/erasure.py",
+    )
+    _ISO_LOCAL_TIME_EXCEPTIONS = frozenset({
+        "neurova/context/compaction_lifecycle.py",  # 本地 naive ISO 与时间线落盘同口径
+        "neurova/security/ssh_host_store.py",       # 本地 naive 秒级（主机指纹账本）
+    })
+    _SETTINGS_MODULES = (
+        "neurova/security/agent_limits_settings.py",
+        "neurova/security/eval_coreset_settings.py",
+        "neurova/security/eval_experiment_settings.py",
+        "neurova/security/llm_retry_settings.py",
+        "neurova/security/retrieval_recipe_settings.py",
+        "neurova/security/task_profile_settings.py",
+        "neurova/security/tool_offload_settings.py",
+        "neurova/security/governance_settings.py",
+        "neurova/evolution/evolution_settings.py",
+    )
+    _ADMIN_MODULES = (
+        "neurova/api/endpoints/knowledge_mcp_source.py",
+        "neurova/api/endpoints/knowledge_nl2sql.py",
+        "neurova/api/endpoints/knowledge_observability.py",
+        "neurova/api/endpoints/knowledge_okf.py",
+        "neurova/api/endpoints/knowledge_ontology_common.py",
+        "neurova/api/endpoints/knowledge_ossie.py",
+        "neurova/api/endpoints/knowledge_schema_suggester.py",
+    )
+    _DATA_PATH_MODULES = (
+        "neurova/aigc_studio/store.py",
+        "neurova/core/aigc_usage.py",
+        "neurova/core/agent_run_store.py",
+        "neurova/core/database.py",
+        "neurova/core/memory_media_links.py",
+        "neurova/core/mobile_device_store.py",
+        "neurova/core/provider_usage.py",
+        "neurova/core/usage_history.py",
+        "neurova/models/cost_store.py",
+        "neurova/skills/experience_knowledge_base.py",
+        "neurova/cognitive_layers/meta_cognition_layer/ledger.py",
+        "neurova/context/workspace_conflicts.py",
+        "neurova/evolution/harnessn/budget.py",
+        "neurova/evolution/harnessn/capability.py",
+    )
+
+    def test_isoTimestampHelpersUseCoreTimeUtils(self):
+        for rel in self._ISO_MIGRATED:
+            text = (REPO_ROOT / rel).read_text(encoding="utf-8")
+            assert "core.time_utils" in text, f"{rel} 未改用 core.time_utils 单源"
+        offenders = []
+        for path in PRODUCTION_ROOT.rglob("*.py"):
+            if "__pycache__" in path.parts:
+                continue
+            rel = path.relative_to(REPO_ROOT).as_posix()
+            tree = parseSource(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in tree.body:
+                if (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                        and node.name in ("_nowIso", "_utcNowIso")
+                        and rel not in self._ISO_LOCAL_TIME_EXCEPTIONS):
+                    offenders.append(f"{rel}:{node.lineno}:{node.name}")
+        assert not offenders, "ISO 时间戳辅助出现第二份定义：" + "；".join(offenders)
+
+    def test_settingsModulesUseCoreSettingsStore(self):
+        for rel in self._SETTINGS_MODULES:
+            text = (REPO_ROOT / rel).read_text(encoding="utf-8")
+            assert "core.settings_store" in text, f"{rel} 未改用 core/settings_store 单源"
+            assert "tmp.write_text(" not in text, f"{rel} 仍自写设置文件原子落盘"
+            assert "os.replace(tmp" not in text, f"{rel} 仍自做 os.replace 落盘"
+            if rel != "neurova/evolution/evolution_settings.py":
+                assert "return settingsFilePath(" in text, f"{rel} 的 settings_path 未委托单源"
+        core_store = REPO_ROOT / "neurova/core/settings_store.py"
+        assert core_store.is_file()
+
+    def test_knowledgeAdminGuardsUseEnsureAdminRole(self):
+        for rel in self._ADMIN_MODULES:
+            text = (REPO_ROOT / rel).read_text(encoding="utf-8")
+            assert "ensureAdminRole" in text, f"{rel} 的 _requireAdmin 未委托 ensureAdminRole"
+            tree = parseSource(text, filename=str(REPO_ROOT / rel))
+            assert not any(
+                isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == "_requireAdmin"
+                for n in ast.walk(tree)
+            ), f"{rel} 仍保留本地 _requireAdmin 实现"
+
+        from fastapi import HTTPException
+
+        from neurova.api.auth import ensureAdminRole
+
+        try:
+            ensureAdminRole({"role": "user"}, "测试拒因")
+        except HTTPException as exc:
+            assert exc.status_code == 403 and exc.detail == "测试拒因"
+        else:
+            raise AssertionError("非管理员未被 403 拒绝")
+        ensureAdminRole({"role": "admin"}, "测试放行")
+
+    def test_rdflibAvailabilityHasSingleSource(self):
+        for rel in ("neurova/knowledge/ontology/rdf_import.py",
+                    "neurova/knowledge/ontology/sparql_query.py"):
+            text = (REPO_ROOT / rel).read_text(encoding="utf-8")
+            assert "rdflib_runtime" in text, f"{rel} 未接 rdflibAvailable 单源"
+            assert "def _rdflibAvailable" not in text, f"{rel} 仍保留本地探测实现"
+        assert (REPO_ROOT / "neurova/knowledge/ontology/rdflib_runtime.py").is_file()
+
+    def test_dataPathHelpersUseDataRootSingleSource(self):
+        targetNames = {"defaultDbPath", "_defaultDbPath", "_defaultPath"}
+        for rel in self._DATA_PATH_MODULES:
+            path = REPO_ROOT / rel
+            tree = parseSource(path.read_text(encoding="utf-8"), filename=str(path))
+            helpers = [
+                node for node in ast.walk(tree)
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and node.name in targetNames
+            ]
+            assert helpers, f"{rel} 未找到数据路径辅助（清单与实装漂移）"
+            for node in helpers:
+                body = ast.get_source_segment(path.read_text(encoding="utf-8"), node) or ""
+                assert "dataPath(" in body or "dataLanding(" in body, (
+                    f"{rel}:{node.lineno} {node.name} 未走 core.data_root 单源：{body[:120]}"
+                )

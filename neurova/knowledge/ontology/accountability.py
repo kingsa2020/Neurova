@@ -221,10 +221,7 @@ def _labelOf(store: Any, subjectKey: str) -> str:
         return subjectKey
 
 
-def _nowIso() -> str:
-    import datetime
-
-    return datetime.datetime.now(datetime.timezone.utc).isoformat()
+from neurova.core.time_utils import nowIso as _nowIso
 
 
 def _jsonSafe(obj: Any) -> Any:
