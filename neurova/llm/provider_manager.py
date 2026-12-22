@@ -845,11 +845,9 @@ class LLMProviderManager(Module):
             self._save_config()
 
         # L-05: 失效该 provider 的实例缓存，否则改了 api_key/base_url 仍用旧实例(401)
-        # 惰性访问：__new__ 绕过 __init__ 的构造路径（测试/序列化重建）无该字典
-        with LLMProviderManager._PROVIDER_INSTANCES_LOCK:
-            instances = getattr(self, "_provider_instances", None)
-            if instances is not None:
-                instances.pop(provider_id, None)
+        # 凭据池的缓存键为 provider_id:credential_id，必须连同 provider_id 一并清扫；
+        # 只 pop(provider_id) 会留下 provider_id:key-1 的旧凭据实例（改 key 后仍 401）。
+        self._invalidateCredentialInstance(provider_id, None)
 
         self._notifyRouterConfigChanged()
         logger.info("Updated provider: %s", provider.name)
@@ -1003,6 +1001,8 @@ class LLMProviderManager(Module):
             if hasattr(provider, key):
                 setattr(provider, key, value)
 
+        # 元数据兜底写可能落到 api_key/base_url 等实例构造字段，同源清扫缓存。
+        self._invalidateCredentialInstance(provider_id, None)
         provider.updated_at = datetime.now().isoformat()
         self._notifyRouterConfigChanged()
         return True
@@ -1025,6 +1025,7 @@ class LLMProviderManager(Module):
             del self._providers[provider_id]
             self._save_config()
 
+        self._invalidateCredentialInstance(provider_id, None)
         self._notifyRouterConfigChanged()
         logger.info("Removed provider: %s", provider.name)
         return True
