@@ -2142,6 +2142,7 @@ async function waitForRunCompletion(canvasId: string, runId: string, runSource?:
     }
   }
 
+  // §4.7 F-13：流断开/正常结束都要立刻 out of wait loop 转轮询（onClose）
   const unsubscribe = subscribeExecutionEvents(runId, frame => {
     switch (frame.type) {
       case 'node_started':
@@ -2168,7 +2169,7 @@ async function waitForRunCompletion(canvasId: string, runId: string, runSource?:
         break
     }
     if (sawTerminal) streamEnded = true
-  })
+  }, { onClose: () => { streamEnded = true } })
   // F-06：句柄提升到组件作用域，卸载时可兜底取消订阅
   activeExecutionUnsubscribe = unsubscribe
 
@@ -2205,7 +2206,9 @@ async function waitForRunCompletion(canvasId: string, runId: string, runSource?:
     if (isDisposed.value) return
     try {
       const statusRes = await getCanvasRun(canvasId, runId, runSource)
-      const data = statusRes as unknown as CanvasRunStatus
+      // §4.7 F-13：getCanvasRun 返回 ApiResponse 信封，必须先解 data
+      const data = ((statusRes as unknown as { data?: CanvasRunStatus })?.data
+        ?? statusRes) as CanvasRunStatus
       if (!data) continue
       runStatus.value = data.node_results ?? {}
       if (data.status === 'completed') {

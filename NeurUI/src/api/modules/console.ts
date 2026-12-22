@@ -24,13 +24,6 @@ export interface ConsoleTimelineResult {
   total: number
 }
 
-export interface UploadResult {
-  filename: string
-  path: string
-  size: number
-  mime_type: string
-}
-
 // ---------------------------------------------------------------------------
 // API
 // ---------------------------------------------------------------------------
@@ -90,41 +83,6 @@ export function archiveConsoleSession(sessionId: string) {
 /** Restore an archived console session back to the normal list. */
 export function unarchiveConsoleSession(sessionId: string) {
   return api.post<ApiResponse<null>>(`${BASE}/chat/sessions/${sessionId}/unarchive`)
-}
-
-/** Send a chat message via REST (non-streaming). Returns the assistant response. */
-export function sendConsoleMessage(agentId: string, message: string, sessionId?: string) {
-  return api.post<ApiResponse<{ response: string; session_id: string; tool_calls?: any[] }>>(`${BASE}/chat`, {
-    agent_id: agentId,
-    message,
-    session_id: sessionId,
-  })
-}
-
-// 流式入口不在 console 域：真实 SSE 端点在 chat 域
-//（`neurova/api/endpoints/chat.py` 的流式对话路由）。此前的
-// getConsoleChatSSEUrl 拼的是本域不存在的流式路径，自身也零调用
-//（审计 2026-11-04 P1-8），已退役。
-
-/** Upload a file to the console context. */
-export function uploadConsoleFile(file: File, agentId?: string) {
-  const formData = new FormData()
-  formData.append('file', file)
-  if (agentId) formData.append('agent_id', agentId)
-  return api.upload<ApiResponse<UploadResult>>(`${BASE}/upload`, file, 'file', agentId ? { agent_id: agentId } : undefined)
-}
-
-/**
- * Get WebSocket URL for real-time console.
- *
- * 后端契约（neurova/api/endpoints/console.py）：`@router.websocket("/ws/{client_id}")`，
- * 挂载于 `/api/v1/console` —— client_id 是必填路径段，缺失时升级握手 404。
- * 由契约快照门（scripts/check_frontend_api_paths.py）钉住，勿再漂移。
- */
-export function getConsoleWSUrl(agentId: string, clientId: string) {
-  const base = import.meta.env.VITE_API_BASE_URL || '/api/v1'
-  const wsBase = base.replace(/^http/, 'ws')
-  return `${wsBase}${BASE}/ws/${clientId}?agent_id=${agentId}`
 }
 
 // ---------------------------------------------------------------------------

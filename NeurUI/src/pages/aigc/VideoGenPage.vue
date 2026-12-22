@@ -9,6 +9,7 @@ import { useI18n } from 'vue-i18n'
 import { message } from 'ant-design-vue'
 import { generateImage, submitVideo, getVideoTaskStatus, resolveGeneration, type VideoGenerationPayload } from '@/api/modules/generation'
 import { uploadFile } from '@/api/modules/files'
+import { extractUploadedFilePath } from '@/utils/fileUpload'
 import { useAigcModels } from '@/composables/useAigcModels'
 import { withFileToken } from '@/utils/genFiles'
 import GlassPanel from '@/components/GlassPanel.vue'
@@ -56,8 +57,8 @@ async function onRefUpload(file: File) {
   try {
     const fd = new FormData()
     fd.append('file', file, (file as any).name || 'frame.png')
-    const res: any = await uploadFile(fd)
-    const path = res?.data?.path || res?.path
+    const res = await uploadFile(fd)
+    const path = extractUploadedFilePath(res)
     if (path) refImages.value.push(path)
     else message.error(t('aigc.generateError'))
   } catch {

@@ -90,30 +90,6 @@ export function forceRollupNow() {
   return api.post<{ success: boolean; affected_rows: number }>(`${ROLLUP_BASE}/rollup/now`)
 }
 
-/** 近 N 天每日成本历史。 */
-export function getDailyHistory(days = 30) {
-  return api.get<{ days: number; history: DailyCostPoint[] }>(
-    `${ROLLUP_BASE}/history/daily`,
-    { params: { days } },
-  )
-}
-
-/** 近 N 小时成本趋势。 */
-export function getHourlyHistory(hours = 24) {
-  return api.get<{ hours: number; trend: HourlyTrendPoint[] }>(
-    `${ROLLUP_BASE}/history/hourly`,
-    { params: { hours } },
-  )
-}
-
-/** 指定 agent 在时间窗内的成本汇总。 */
-export function getAgentCost(agentId: string, params?: { start?: string; end?: string }) {
-  return api.get<AgentCostSummary>(
-    `${ROLLUP_BASE}/agent/${encodeURIComponent(agentId)}/cost`,
-    { params },
-  )
-}
-
 // ---------------------------------------------------------------------------
 // Budget API（挂在 /api/v1/budgets 下，见后端注册表）
 // ---------------------------------------------------------------------------
@@ -123,14 +99,4 @@ const BUDGET_BASE = '/budgets'
 /** 所有预算状态总览（看板用）。 */
 export function getAllBudgetStatuses() {
   return api.get<{ budgets: BudgetStatus[] }>(`${BUDGET_BASE}/status/all`)
-}
-
-/** 指定 agent 的预算状态。 */
-export function getAgentBudgetStatus(agentId: string) {
-  return api.get<BudgetStatus>(`${BUDGET_BASE}/status/${encodeURIComponent(agentId)}`)
-}
-
-/** 预算系统健康检查。 */
-export function getBudgetHealth() {
-  return api.get<Record<string, any>>(`${BUDGET_BASE}/health`)
 }

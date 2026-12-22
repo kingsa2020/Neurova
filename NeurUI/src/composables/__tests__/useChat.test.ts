@@ -1085,3 +1085,25 @@ describe('useChat', () => {
     })
   })
 })
+
+describe('useChat.loadSessions 归属守卫（§4.7 F-16）', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+  })
+
+  it('过期响应不写 store（切换 Agent 后旧请求晚到）', async () => {
+    let resolveRequest: (value: any) => void = () => {}
+    vi.mocked(api.get).mockReturnValueOnce(
+      new Promise((resolve) => { resolveRequest = resolve }) as any,
+    )
+    const { loadSessions, store } = useChat()
+    store.setSessions([{ id: 'old', title: 'Old' } as any])
+    let current = true
+    const pending = loadSessions('agent-old', () => current)
+    current = false
+    resolveRequest({ data: { sessions: [{ session_id: 'stale', title: 'Stale' }] } })
+    await pending
+    expect(store.sessions.map((s) => s.id)).toEqual(['old'])
+  })
+})

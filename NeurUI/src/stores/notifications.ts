@@ -12,7 +12,7 @@ export const useNotificationStore = defineStore('notifications', () => {
   // State
   // ---------------------------------------------------------------------------
   const notifications = ref<Notification[]>([])
-  const unreadCounts = ref<UnreadCount>({ total: 0, info: 0, warning: 0, error: 0, success: 0 })
+  const unreadCounts = ref<UnreadCount>({ total: 0, unread_count: 0 })
   const loading = ref(false)
   const total = ref(0)
   const page = ref(1)
@@ -51,7 +51,10 @@ export const useNotificationStore = defineStore('notifications', () => {
   async function fetchUnreadCount() {
     try {
       const res = await getUnreadCount()
-      unreadCounts.value = res.data
+      const data = res.data
+      const total = typeof data?.total === 'number' ? data.total : 0
+      const unread = typeof data?.unread_count === 'number' ? data.unread_count : total
+      unreadCounts.value = { total, unread_count: unread }
     } catch {
       // Silent fail for badge — not critical
     }
@@ -59,40 +62,46 @@ export const useNotificationStore = defineStore('notifications', () => {
 
   /** SSE 推送的未读数直写（只更新 total，分类数留给下次全量拉取） */
   function setUnreadTotal(total: number) {
-    unreadCounts.value = { ...unreadCounts.value, total }
+    unreadCounts.value = { total, unread_count: total }
   }
 
-  /** Mark a single notification as read. */
-  async function markAsRead(id: string) {
+  /** Mark a single notification as read. 返回是否成功（失败不静默）。 */
+  async function markAsRead(id: string): Promise<boolean> {
     try {
       await markRead(id)
       const n = notifications.value.find((n) => n.id === id)
       if (n) n.read = true
       await fetchUnreadCount()
+      return true
     } catch (e) {
       console.error('[NotificationStore] markRead failed', e)
+      return false
     }
   }
 
-  /** Mark all as read. */
-  async function markAllAsRead() {
+  /** Mark all as read. 返回是否成功。 */
+  async function markAllAsRead(): Promise<boolean> {
     try {
       await markAllRead()
       notifications.value.forEach((n) => (n.read = true))
-      unreadCounts.value.total = 0
+      unreadCounts.value = { total: 0, unread_count: 0 }
+      return true
     } catch (e) {
       console.error('[NotificationStore] markAllRead failed', e)
+      return false
     }
   }
 
-  /** Delete a notification. */
-  async function remove(id: string) {
+  /** Delete a notification. 返回是否成功。 */
+  async function remove(id: string): Promise<boolean> {
     try {
       await deleteNotification(id)
       notifications.value = notifications.value.filter((n) => n.id !== id)
       await fetchUnreadCount()
+      return true
     } catch (e) {
       console.error('[NotificationStore] delete failed', e)
+      return false
     }
   }
 

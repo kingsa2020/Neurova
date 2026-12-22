@@ -53,3 +53,22 @@ export function formatFileSize(bytes: number): string {
   if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB'
   return (bytes / (1024 * 1024)).toFixed(1) + ' MB'
 }
+
+/**
+ * 文件类型 → emoji 图标（§4.7 F-32：AgentFilePage/FilePage 两份分叉实现收口）。
+ * 入参可为 mime type 或文件名（扩展名兜底），空值回退通用文件图标。
+ */
+export function getFileEmoji(input?: string): string {
+  const value = (input || '').toLowerCase()
+  if (!value) return '📄'
+  if (value.startsWith('image') || /\.(png|jpe?g|gif|svg|webp)$/.test(value)) return '🖼️'
+  if (value.startsWith('video') || /\.(mp4|webm|mov|mkv)$/.test(value)) return '🎬'
+  if (value.startsWith('audio') || /\.(mp3|wav|ogg|m4a|flac)$/.test(value)) return '🎵'
+  if (value.includes('pdf') || /\.pdf$/.test(value)) return '📕'
+  if (value.includes('spreadsheet') || value.includes('csv') || /\.(xls|xlsx|csv)$/.test(value)) return '📊'
+  if (value.includes('presentation') || value.includes('powerpoint') || /\.(ppt|pptx)$/.test(value)) return '📽️'
+  if (value.includes('document') || value.includes('word') || /\.(doc|docx)$/.test(value)) return '📝'
+  if (value.includes('zip') || value.includes('rar') || value.includes('tar') || /\.(zip|tar|gz|rar)$/.test(value)) return '📦'
+  if (value.includes('text') || value.includes('json') || value.includes('xml') || /\.(txt|md)$/.test(value)) return '📝'
+  return '📄'
+}

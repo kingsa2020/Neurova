@@ -23,10 +23,11 @@
  * 所有权口径同图片面板（台账 #11/#12）：只释放面板自建的 object URL；
  * 服务端直链经短时单文件 file ticket 鉴权（NEW-UI-1，URL 不携带登录 JWT）。
  */
-import { ref, watch, onBeforeUnmount } from 'vue'
+import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { artifactContentObjectUrl, fileContentObjectUrl } from '@/utils/artifacts'
 import { resolveFileUrl } from '@/utils/genFiles'
+import { useOwnedPreviewSrc } from '@/composables/useOwnedPreviewSrc'
 import UiIcon from '@/components/UiIcon.vue'
 import type { DockTab } from '@/stores/rightDock'
 
@@ -34,16 +35,7 @@ const props = defineProps<{ tab: DockTab }>()
 const { t } = useI18n()
 
 const error = ref('')
-const src = ref('')
-let ownedUrl = ''
-
-function releaseSrc(): void {
-  if (ownedUrl) {
-    URL.revokeObjectURL(ownedUrl)
-    ownedUrl = ''
-  }
-  src.value = ''
-}
+const { src, release: releaseSrc, setBorrowed, setOwned } = useOwnedPreviewSrc()
 
 async function loadSrc(): Promise<void> {
   releaseSrc()
@@ -51,11 +43,12 @@ async function loadSrc(): Promise<void> {
   try {
     if (props.tab.data.url) {
       const url = await resolveFileUrl(props.tab.data.url)
-      src.value = props.tab.data.createdBy === 'panel' ? (ownedUrl = url) : url
+      if (props.tab.data.createdBy === 'panel') setOwned(url)
+      else setBorrowed(url)
     } else if (props.tab.data.artifactId) {
-      src.value = ownedUrl = await artifactContentObjectUrl(props.tab.data.artifactId)
+      setOwned(await artifactContentObjectUrl(props.tab.data.artifactId))
     } else if (props.tab.data.fileId) {
-      src.value = ownedUrl = await fileContentObjectUrl(props.tab.data.fileId)
+      setOwned(await fileContentObjectUrl(props.tab.data.fileId))
     }
   } catch {
     error.value = 'load'
@@ -88,7 +81,6 @@ watch(
   { immediate: true },
 )
 
-onBeforeUnmount(releaseSrc)
 </script>
 
 <style scoped>

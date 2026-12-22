@@ -214,7 +214,7 @@
  * 刻意**不**在这里挑"这台设备算哪个账号"：归属只从登录态出（后端 `Depends(_get_current_user_id)`），
  * 与渠道身份面板同一口径——能点面板的人不该同时能决定归属。
  */
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { identityFailureOf } from '@/utils/authIdentity'
 import GlassButton from '@/components/GlassButton.vue'
@@ -686,11 +686,14 @@ async function runRemoteUndeploy() {
   }
 }
 
-// 先问通道再列设备：面板打开的第一拍就得知道"现在能不能发码"
-loadConnConfig()
-loadTunnel()
-loadDevices()
-startPanelPolling(IDLE_POLL_MS)
+// §4.7 F-34：副作用移入 onMounted（组件未挂载/挂载取消时不发请求、不起定时器）
+onMounted(() => {
+  // 先问通道再列设备：面板打开的第一拍就得知道"现在能不能发码"
+  loadConnConfig()
+  loadTunnel()
+  loadDevices()
+  startPanelPolling(IDLE_POLL_MS)
+})
 
 onBeforeUnmount(() => {
   stopPairingPolling()

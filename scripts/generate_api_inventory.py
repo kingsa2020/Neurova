@@ -1113,7 +1113,7 @@ def unconsumedBackendPrefixLines() -> list:
 
 
 #: 前端面文件：模块目录 + 模块目录之外自持 baseURL 的单文件客户端
-FRONTEND_CLIENT_FILES = ("NeurUI/src/api/auth.ts", "NeurUI/src/api/computer.ts",
+FRONTEND_CLIENT_FILES = ("NeurUI/src/api/auth.ts",
                          "NeurUI/src/api/index.ts", "NeurUI/src/api/neuron.ts")
 
 

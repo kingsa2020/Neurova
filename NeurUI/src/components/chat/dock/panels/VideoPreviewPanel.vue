@@ -15,42 +15,32 @@
  * 与 AudioPreviewPanel 同模式：产物端点带 JWT 鉴权 → 直链或 Bearer 转 object URL；
  * 仅释放面板自建的 URL，外来直链不 revoke。
  */
-import { ref, watch, onBeforeUnmount } from 'vue'
+import { watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { artifactContentObjectUrl } from '@/utils/artifacts'
+import { useOwnedPreviewSrc } from '@/composables/useOwnedPreviewSrc'
 import type { DockTab } from '@/stores/rightDock'
 
 const props = defineProps<{ tab: DockTab }>()
 const { t } = useI18n()
 
-const src = ref('')
-let ownedUrl = ''
-
-function releaseSrc(): void {
-  if (ownedUrl) {
-    URL.revokeObjectURL(ownedUrl)
-    ownedUrl = ''
-  }
-  src.value = ''
-}
+const { src, release: releaseSrc, setBorrowed, setOwned } = useOwnedPreviewSrc()
 
 async function loadSrc(): Promise<void> {
   releaseSrc()
   try {
     if (props.tab.data.url) {
-      src.value = props.tab.data.url
-      if (props.tab.data.createdBy === 'panel') ownedUrl = src.value
+      if (props.tab.data.createdBy === 'panel') setOwned(props.tab.data.url)
+      else setBorrowed(props.tab.data.url)
     } else if (props.tab.data.artifactId) {
-      src.value = ownedUrl = await artifactContentObjectUrl(props.tab.data.artifactId)
+      setOwned(await artifactContentObjectUrl(props.tab.data.artifactId))
     }
   } catch {
-    src.value = ''
+    releaseSrc()
   }
 }
 
 watch(() => [props.tab.data.url, props.tab.data.artifactId], loadSrc, { immediate: true })
-
-onBeforeUnmount(releaseSrc)
 </script>
 
 <style scoped>

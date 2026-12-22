@@ -91,8 +91,10 @@ describe('跨文件同名函数盘点', () => {
     // 同名异体组里，至少这几组是"同名同意图、口径不同"的高危项，必须保留差异。
     // （formatDate 已于 2026-11-04 合法消亡：三页错误体被正确命名的单源
     //   formatEpochSecondDate 替代，仅剩 MetacognitionPage 的 ISO 语义体——
-    //   不再构成同名异体组；若未来同名多体重现，把它加回本清单。）
-    const hazardous = ['getFileIcon', 'formatTime', 'formatSize']
+    //   不再构成同名异体组；若未来同名多体重现，把它加回本清单。
+    //   getFileIcon 已于 2026-12-22 §4.7 F-32 合法消亡：AgentFilePage/FilePage
+    //   两份 emoji 实现收口到 utils/fileKind.getFileEmoji，仅剩 Icon 名版本。）
+    const hazardous = ['formatTime', 'formatSize']
     for (const name of hazardous) {
       const groups = tiers.C.filter((group) => group.name === name)
       expect(groups.length, `${name} 应作为同名异体登记在 C 类`).toBe(1)

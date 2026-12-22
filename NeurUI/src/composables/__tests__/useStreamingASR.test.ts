@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { buildAsrStreamUrl, floatToPcm16, openAsrSocket, resampleToPcm16 } from '../useStreamingASR'
+import { StreamingAsrSession, buildAsrStreamUrl, floatToPcm16, openAsrSocket, resampleToPcm16 } from '../useStreamingASR'
 
 const { wsTicket } = vi.hoisted(() => ({ wsTicket: vi.fn() }))
 
@@ -108,5 +108,31 @@ describe('openAsrSocket', () => {
     }
     vi.stubGlobal('WebSocket', FakeWS as unknown as typeof WebSocket)
     await expect(openAsrSocket('zh')).rejects.toThrow('ticket failed')
+  })
+})
+
+describe('StreamingAsrSession 握手关闭（§4.7 F-21）', () => {
+  it('ready 前 onclose 让 start() 拒绝而不是永久挂起', async () => {
+    vi.stubEnv('VITE_API_BASE_URL', '/api/v1')
+    wsTicket.mockResolvedValue({ code: 0, message: 'success', data: { ticket: 't-1', expires_in: 60 } })
+    const instances: any[] = []
+    class FakeWS {
+      url: string
+      onmessage: ((ev: any) => void) | null = null
+      onerror: (() => void) | null = null
+      onclose: (() => void) | null = null
+      constructor(url: string) {
+        this.url = url
+        instances.push(this)
+      }
+      close() {}
+      send() {}
+    }
+    vi.stubGlobal('WebSocket', FakeWS as unknown as typeof WebSocket)
+    const session = new StreamingAsrSession({})
+    const started = session.start()
+    await vi.waitFor(() => expect(instances.length).toBe(1))
+    instances[0].onclose?.()
+    await expect(started).rejects.toThrow('流式 ASR 连接已关闭')
   })
 })

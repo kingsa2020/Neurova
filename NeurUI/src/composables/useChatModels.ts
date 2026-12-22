@@ -177,16 +177,24 @@ async function pickModel(value: string, providerId?: string): Promise<void> {
   const t = i18n.global.t
   // 事件处理器上下文无组件实例：agentId 取 store（useAgentPage 挂载时已同步）
   const agentId = useAgentStore().currentAgentId || ''
+  const previousModel = selectedModel.value
   selectedModel.value = value
   modelMenuOpen.value = false
   if (!agentId) return
-  const result = await useAgentStore().updateAgent(agentId, {
-    model: value || 'auto',
-    provider: providerId || '',
-  })
+  let result: unknown
+  try {
+    result = await useAgentStore().updateAgent(agentId, {
+      model: value || 'auto',
+      provider: providerId || '',
+    })
+  } catch {
+    result = null
+  }
   if (result) {
     uiMessage.success(t('chat.modelSavedToAgent'))
   } else {
+    // §4.7 F-34：保存失败回滚选中态，避免 UI 与 Agent 实际配置不一致
+    selectedModel.value = previousModel
     uiMessage.error(t('chat.modelSaveFailed'))
   }
 }

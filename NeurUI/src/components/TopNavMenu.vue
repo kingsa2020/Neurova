@@ -6,7 +6,7 @@
       :key="quick.to"
       :to="quick.to"
       class="nr-topnav-quick"
-      :class="{ 'is-active': isActiveRoute(quick.to) }"
+      :class="{ 'is-active': isActiveRoutePath(route.path, quick.to) }"
     >
       <component :is="quick.icon" />
       <span class="nr-topnav-quick-label">{{ t(quick.labelKey) }}</span>
@@ -43,7 +43,7 @@
                   :key="child.to"
                   :to="child.to!"
                   class="nr-glass-dropdown-item"
-                  :class="{ 'is-active': isActiveRoute(child.to) }"
+                  :class="{ 'is-active': isActiveRoutePath(route.path, child.to) }"
                 >
                   <component :is="child.icon" />
                   <span>{{ t(child.labelKey) }}</span>
@@ -55,7 +55,7 @@
               v-else
               :to="item.to!"
               class="nr-glass-dropdown-item"
-              :class="{ 'is-active': isActiveRoute(item.to) }"
+              :class="{ 'is-active': isActiveRoutePath(route.path, item.to) }"
             >
               <component :is="item.icon" />
               <span>{{ t(item.labelKey) }}</span>
@@ -69,6 +69,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { isActiveRoutePath } from '@/utils/routeActive'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { DownOutlined, RightOutlined, DashboardOutlined } from '@ant-design/icons-vue'
@@ -112,15 +113,10 @@ const categories = computed<FilteredCategory[]>(() =>
 )
 
 // ── 路由状态判定 ──
-function isActiveRoute(to?: string): boolean {
-  if (!to) return false
-  return route.path === to || route.path.startsWith(to + '/')
-}
-
 // 二级菜单组：任一子项命中即高亮组头
 function isItemActive(item: TopNavItem): boolean {
-  if (item.children) return item.children.some(c => isActiveRoute(c.to))
-  return isActiveRoute(item.to)
+  if (item.children) return item.children.some(c => isActiveRoutePath(route.path, c.to))
+  return isActiveRoutePath(route.path, item.to)
 }
 
 function isCategoryActive(cat: FilteredCategory): boolean {

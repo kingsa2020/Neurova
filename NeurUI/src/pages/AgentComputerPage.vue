@@ -57,6 +57,10 @@
               <GlassButton variant="secondary" size="sm" @click="browserNavigate">{{ t('computer.navigate') }}</GlassButton>
             </div>
             <div class="action-grid-row">
+              <a-input v-model:value="browserSelector" :placeholder="t('computer.browserSelector')" size="small" />
+              <a-input v-model:value="browserText" :placeholder="t('computer.browserText')" size="small" />
+            </div>
+            <div class="action-grid-row">
               <GlassButton variant="ghost" size="sm" @click="browserScreenshot">{{ t('computer.screenshot') }}</GlassButton>
               <GlassButton variant="ghost" size="sm" @click="browserClick">{{ t('computer.click') }}</GlassButton>
               <GlassButton variant="ghost" size="sm" @click="browserType">{{ t('computer.type') }}</GlassButton>
@@ -103,6 +107,9 @@ import {
   scroll,
   navigate,
   extractPage,
+  browserScreenshot as browserScreenshotApi,
+  browserClick as browserClickApi,
+  browserType as browserTypeApi,
   smartClick as smartClickApi,
   smartType as smartTypeApi,
   shell,
@@ -130,6 +137,8 @@ const typeText = ref('')
 const scrollDir = ref('down')
 const scrollAmount = ref(3)
 const browserUrl = ref('')
+const browserSelector = ref('')
+const browserText = ref('')
 const shellCommand = ref('')
 const semanticTarget = ref('')
 const semanticText = ref('')
@@ -197,11 +206,35 @@ const browserNavigate = async () => {
   } catch (e) { failWith(e) }
 }
 
-const browserScreenshot = async () => { await takeScreenshot() }
+// §4.7 F-05：浏览器卡片按钮必须走 /computer/browser/*（此前误调桌面 click/type/screenshot）
+const browserScreenshot = async () => {
+  try {
+    const res: any = await browserScreenshotApi()
+    const data = res?.data ?? res ?? {}
+    screenshotUrl.value = data.url || (data.base64 ? `data:image/png;base64,${data.base64}` : '')
+    message.success(t('common.success'))
+  } catch (e) { failWith(e) }
+}
 
-const browserClick = async () => { await doClick() }
+const browserClick = async () => {
+  const selector = browserSelector.value.trim()
+  const text = browserText.value.trim()
+  if (!selector && !text) return
+  try {
+    await browserClickApi({ selector: selector || undefined, text: text || undefined })
+    message.success(t('common.success'))
+  } catch (e) { failWith(e) }
+}
 
-const browserType = async () => { await doType() }
+const browserType = async () => {
+  const selector = browserSelector.value.trim()
+  const text = browserText.value.trim()
+  if (!selector || !text) return
+  try {
+    await browserTypeApi(selector, text)
+    message.success(t('common.success'))
+  } catch (e) { failWith(e) }
+}
 
 const browserExtract = async () => {
   try {

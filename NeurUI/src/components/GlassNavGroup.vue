@@ -5,7 +5,7 @@
       v-if="firstItemTo"
       :to="firstItemTo"
       class="nr-nav-group-collapsed-link"
-      :class="{ 'is-active': isActiveRoute(firstItemTo) }"
+      :class="{ 'is-active': isActiveRoutePath(route.path, firstItemTo) }"
       :title="t(labelKey)"
     >
       <slot name="icon" />
@@ -34,6 +34,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { isActiveRoutePath } from '@/utils/routeActive'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { secureStorage } from '@/utils/security'
@@ -76,14 +77,9 @@ function toggle() {
   secureStorage.setObject(STORAGE_PREFIX + props.storageKey, open.value)
 }
 
-function isActiveRoute(to: string): boolean {
-  if (!to) return false
-  return route.path === to || route.path.startsWith(to + '/')
-}
-
 const anyChildActive = computed(
   () => (!!props.activePathPrefix && route.path.startsWith(props.activePathPrefix))
-    || isActiveRoute(props.firstItemTo),
+    || isActiveRoutePath(route.path, props.firstItemTo),
 )
 
 // 深链进入任一子路由 → 自动展开分组（避免折叠态下子项不可见、分组头不高亮）

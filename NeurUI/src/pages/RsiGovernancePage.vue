@@ -51,7 +51,10 @@ const evidence = ref<Record<string, { skillId: string; hit: boolean }>>({})
 /** manifest 缺 tool_sequence 时由批准人补交（逗号分隔） */
 const sequenceDraft = ref<Record<string, string>>({})
 
-const approver = computed(() => auth.user?.username || 'admin')
+const isAdmin = computed(() => auth.user?.role === 'admin')
+
+/** §4.7 F-33：审批人取真实身份，不再用 'admin' 兜底（空用户不得伪装 admin）。 */
+const approver = computed(() => auth.user?.username || '')
 
 /** 状态筛选的显示名 —— 键保持 `section.key` 两层结构（语言包一致性守卫的约定） */
 const STATE_KEYS: Record<ProposalStateFilter, string> = {
@@ -522,6 +525,7 @@ async function toggleGenDetail(gen: RsiGenerationSummary) {
 }
 
 onMounted(() => {
+  if (!isAdmin.value) return
   load()
   loadParams()
   loadGenerations()
@@ -530,6 +534,10 @@ onMounted(() => {
 
 <template>
   <div class="rsi-governance-page">
+    <GlassCard v-if="!isAdmin" :title="t('rsiGovernance.title')">
+      <p class="rsi-hint">{{ t('common.adminOnlyHint') }}</p>
+    </GlassCard>
+    <template v-else>
     <GlassCard :title="t('rsiGovernance.title')">
       <p class="rsi-hint">{{ t('rsiGovernance.hint') }}</p>
 
@@ -1033,6 +1041,7 @@ onMounted(() => {
         </tbody>
       </table>
     </GlassCard>
+    </template>
   </div>
 </template>
 

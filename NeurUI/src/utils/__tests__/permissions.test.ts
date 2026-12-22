@@ -38,6 +38,18 @@ describe('canAccessModule', () => {
   it('allowed_modules 缺省（undefined，旧缓存用户）= 不限制', () => {
     expect(canAccessModule('/chat', { role: 'user', allowed_modules: undefined })).toBe(true)
   })
+
+  it('旧 /agent/:id/knowledge-graph 路由与 graph-workbench 权限互认（§4.7 F-10）', () => {
+    expect(canAccessModule('/agent/a1/knowledge-graph', {
+      role: 'user', allowed_modules: ['/agent/:id/graph-workbench'],
+    })).toBe(true)
+    expect(canAccessModule('/agent/a1/graph-workbench', {
+      role: 'user', allowed_modules: ['/agent/:id/knowledge-graph'],
+    })).toBe(true)
+    expect(canAccessModule('/agent/a1/knowledge-graph', {
+      role: 'user', allowed_modules: ['/chat'],
+    })).toBe(false)
+  })
 })
 
 describe('filterModules', () => {

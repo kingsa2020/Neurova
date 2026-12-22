@@ -24,18 +24,10 @@ export interface Notification {
 }
 
 export interface UnreadCount {
+  /** 未读总数 */
   total: number
-  info: number
-  warning: number
-  error: number
-  success: number
-}
-
-export interface PushStats {
-  total_sent: number
-  total_delivered: number
-  total_failed: number
-  channels: { name: string; count: number }[]
+  /** 与 total 同值（后端 /notifications/unread-count 原样字段） */
+  unread_count: number
 }
 
 // ---------------------------------------------------------------------------
@@ -68,11 +60,6 @@ export function markAllRead() {
 /** Delete a notification. */
 export function deleteNotification(id: string) {
   return api.delete<ApiResponse<null>>(`${BASE}/${id}`)
-}
-
-/** Get push statistics. */
-export function getPushStats() {
-  return api.get<ApiResponse<PushStats>>(`${BASE}/push-statistics`)
 }
 
 // ---------------------------------------------------------------------------

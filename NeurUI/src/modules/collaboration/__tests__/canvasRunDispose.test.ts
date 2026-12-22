@@ -57,3 +57,14 @@ describe('F-06 画布执行事件流的卸载收束', () => {
     expect(unmount).toContain('activeExecutionUnsubscribe?.()')
   })
 })
+
+describe('§4.7 F-13 SSE 断流与轮询信封', () => {
+  it('订阅传入 onClose 回落 streamEnded', () => {
+    expect(source).toContain('{ onClose: () => { streamEnded = true } }')
+  })
+
+  it('轮询结果先解 ApiResponse.data 信封', () => {
+    expect(source).toContain('?.data')
+    expect(source).toContain('?? statusRes')
+  })
+})

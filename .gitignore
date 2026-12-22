@@ -564,3 +564,8 @@ docs/architecture-model/
 docs/dashboard-screenshots/
 docs/external/
 docs/security/
+
+# WPF 安装器构建产物（由 build.cmd 现场生成，不入库；§4.7 F-35）
+NeurUI/src-tauri/installer-wpf/bin/Neurova-kernel-setup.exe
+NeurUI/src-tauri/installer-wpf/bin/version.txt
+NeurUI/src-tauri/installer-wpf/single-file

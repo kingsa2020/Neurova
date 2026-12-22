@@ -146,6 +146,11 @@ export class StreamingAsrSession {
       }
       ws.onclose = () => {
         this.cleanupAudio()
+        // §4.7 F-21：握手期（ready 前）关闭必须 reject，否则 start() 永久挂起、不回落 Web Speech
+        if (!settled) {
+          settled = true
+          reject(new Error('流式 ASR 连接已关闭'))
+        }
         this.callbacks.onClose?.()
       }
     })

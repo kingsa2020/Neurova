@@ -6,7 +6,7 @@
  *   skinTokens.ios.{dark,light}    — Apple iOS Liquid Glass 风格
  */
 import { describe, it, expect } from 'vitest'
-import { skinTokens } from '../tokens'
+import { skinTokens } from './tokensFixture'
 
 describe('Design Tokens (JS 侧设计令牌)', () => {
   it('双皮肤 × 双明暗四套令牌齐全', () => {
@@ -57,7 +57,7 @@ describe('Design Tokens (JS 侧设计令牌)', () => {
 
   describe('只读结构', () => {
     it('在完整结构下提供默认导出（iOS 深色，兼容旧消费方）', async () => {
-      const { default: dft, tokens } = await import('../tokens')
+      const { default: dft, tokens } = await import('./tokensFixture')
       expect(dft).toBeDefined()
       expect(tokens).toBeDefined()
       expect(tokens.colors.primary).toBeDefined()

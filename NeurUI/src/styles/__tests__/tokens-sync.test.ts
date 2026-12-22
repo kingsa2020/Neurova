@@ -11,7 +11,7 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { skinTokens } from '../tokens'
+import { skinTokens } from './tokensFixture'
 
 const css = readFileSync(resolve(process.cwd(), 'src/styles/variables.css'), 'utf-8')
 const norm = (s: string): string => s.replace(/\s+/g, '').replace(/'/g, '"')

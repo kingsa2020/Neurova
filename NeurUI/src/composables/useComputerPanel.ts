@@ -748,6 +748,7 @@ export function createComputerPanel(maxActions = 50): ComputerPanelApi {
     state.minimized = !state.minimized
   }
 
+  /** §4.7 F-23：切会话/切 Agent 整面回收（控制态也不得跨会话残留）。 */
   function clear(): void {
     state.actions.splice(0)
     state.latestScreenshot = undefined
@@ -757,6 +758,11 @@ export function createComputerPanel(maxActions = 50): ComputerPanelApi {
     state.view = 'desktop'
     state.latestWindows = undefined
     state.latestOverlay = undefined
+    state.paused = false
+    state.controller = ''
+    state.busy = false
+    state.minimized = false
+    state.open = false
   }
 
   return (_sharedPanel = {

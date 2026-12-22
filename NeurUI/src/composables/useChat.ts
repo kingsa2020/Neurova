@@ -154,7 +154,8 @@ export function useChat(options: UseChatOptions = {}) {
    * 现按声明契约带上单次拉取上限；后端今日仍全量返回，实际有界面是
    * 侧栏渲染窗口（ChatSessionSidebar 的 useRenderWindow）。
    */
-  async function loadSessions(agentId: string): Promise<void> {
+  async function loadSessions(agentId: string, isCurrent?: () => boolean): Promise<void> {
+    const stillCurrent = () => (isCurrent ? isCurrent() : true)
     loadingSessions.value = true
     try {
       const params = { ...(agentId ? { agent_id: agentId } : {}), limit: CONSOLE_SESSION_LIST_LIMIT }
@@ -171,6 +172,8 @@ export function useChat(options: UseChatOptions = {}) {
           channelName: s.channel_name || '',
         }),
       )
+      // §4.7 F-16：过期响应不得在 await 之后写入 store（守卫须在每次写前）
+      if (!stillCurrent()) return
       store.setSessions(mapped)
       if (store.sessions.length > 0 && !store.currentSessionId) {
         // 副作用调用: 自动选一个 session. switchSession 返回失败结果但
@@ -186,12 +189,12 @@ export function useChat(options: UseChatOptions = {}) {
           remembered && store.sessions.some((s) => s.id === remembered)
             ? remembered
             : store.sessions[0].id
-        await switchSession(target)
+        if (stillCurrent()) await switchSession(target)
       }
     } catch {
-      store.setSessions([])
+      if (stillCurrent()) store.setSessions([])
     } finally {
-      loadingSessions.value = false
+      if (stillCurrent()) loadingSessions.value = false
     }
   }
 

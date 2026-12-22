@@ -1,4 +1,10 @@
 /**
+ * tokensFixture — variables.css 的测试侧镜像（§4.7）。
+ *
+ * 生产代码只消费 CSS 变量；本文件仅由 tokens-sync.test.ts 用于断言
+ * variables.css 未被误改，不属于运行期模块。
+ */
+/**
  * 设计令牌（JS 侧）— 双皮肤 × 双明暗
  *
  * 从 variables.css 提取的设计令牌，供 JS/TS 代码使用。

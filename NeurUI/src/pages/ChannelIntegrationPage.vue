@@ -81,7 +81,7 @@
                   </span>
                   <span class="nr-ci-prefix">
                     {{ t('channel.botPrefixLabel') }}:
-                    <b :class="{ unset: !botPrefixOf(ch) }">{{ botPrefixOf(ch) || t('channel.notSet') }}</b>
+                    <b :class="{ unset: !botPrefixOf(savedExtras, ch.backendType) }">{{ botPrefixOf(savedExtras, ch.backendType) || t('channel.notSet') }}</b>
                   </span>
                 </div>
                 <div class="nr-ci-status">
@@ -320,6 +320,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, reactive, watch } from 'vue'
+import { botPrefixOf } from '@/utils/channelPrefix'
 import { useI18n } from 'vue-i18n'
 import { message } from 'ant-design-vue'
 import { listChannelConfigs, createChannelConfig, testChannelConfig, getIngressStats, restartChannelAdapter, clearChannelQueue, checkChannelConflicts, listPluginChannelSchemas, type ChannelIngressStats } from '@/api/modules/channel-configs'
@@ -756,11 +757,6 @@ const filteredChannels = computed(() => {
 // 列表布局：已激活大卡面板 / 未激活紧凑小卡面板
 const enabledChannels = computed(() => filteredChannels.value.filter((ch) => ch.enabled))
 const disabledChannels = computed(() => filteredChannels.value.filter((ch) => !ch.enabled))
-function botPrefixOf(ch: ChannelItem): string {
-  const extra = savedExtras.value[ch.backendType] || {}
-  return typeof extra.bot_prefix === 'string' ? extra.bot_prefix : ''
-}
-
 const tabs = computed(() => [
   { key: 'all' as const, label: t('channel.all') },
   { key: 'builtin' as const, label: t('channel.builtin') },

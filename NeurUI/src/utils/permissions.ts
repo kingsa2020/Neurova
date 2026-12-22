@@ -33,13 +33,21 @@ function matchModule(moduleKey: string, path: string): boolean {
 /**
  * 判定当前用户是否可访问某功能模块（路由 path 粒度）
  */
+/** 旧路由兼容（S5 书签保留）：/agent/:id/knowledge-graph 与 graph-workbench 是同一页 */
+function normalizeModulePath(path: string): string {
+  return path.replace(/^\/agent\/[^/]+\/knowledge-graph(?=\/|$)/, (m) =>
+    m.replace('/knowledge-graph', '/graph-workbench'),
+  )
+}
+
 export function canAccessModule(moduleKey: string, ctx: ModuleAccessContext): boolean {
   if (ctx?.role === 'admin') return true
   const allowed = ctx?.allowed_modules
   // 空数组/缺省 = 不限制（向后兼容：存量用户与未配置组全可见）
   if (!allowed || allowed.length === 0) return true
-  if (ALWAYS_VISIBLE_PREFIXES.some(p => matchModule(p, moduleKey))) return true
-  return allowed.some(key => matchModule(key, moduleKey))
+  const requested = normalizeModulePath(moduleKey)
+  if (ALWAYS_VISIBLE_PREFIXES.some(p => matchModule(p, requested))) return true
+  return allowed.some(key => matchModule(normalizeModulePath(key), requested))
 }
 
 /**

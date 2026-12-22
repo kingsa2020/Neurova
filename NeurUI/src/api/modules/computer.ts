@@ -73,6 +73,21 @@ export function extractPage(agentId: string) {
   return api.post<ApiResponse<unknown>>(`${BASE}/browser/extract`, { agent_id: agentId })
 }
 
+/** Browser screenshot（真实浏览器后端；区别于桌面 screenshot）。 */
+export function browserScreenshot(fullPage = false) {
+  return api.post<ApiResponse<ScreenshotResult>>(`${BASE}/browser/screenshot`, { full_page: fullPage })
+}
+
+/** Browser click by selector or visible text（区别于桌面坐标 click）。 */
+export function browserClick(params: { selector?: string; text?: string }) {
+  return api.post<ApiResponse<{ success?: boolean }>>(`${BASE}/browser/click`, params)
+}
+
+/** Browser type into selector（区别于桌面键盘 type）。 */
+export function browserType(selector: string, text: string) {
+  return api.post<ApiResponse<{ success?: boolean }>>(`${BASE}/browser/type`, { selector, text })
+}
+
 /** Semantic click: resolve the target against current snapshot facts on the server.
  *  `ref` is the second addressing entry: after a 409 the response lists the ambiguous
  *  candidates with their snapshot-bound ids (e1/e2...), and resending with one of them

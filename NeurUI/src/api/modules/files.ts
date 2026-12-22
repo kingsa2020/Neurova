@@ -83,11 +83,23 @@ export async function listFiles(params?: FileListParams): Promise<FileItem[]> {
   return normalizeFileInfoList(res)
 }
 
+/** 后端上传返回的裸 FileInfo（无信封；字段名 file_id/filename/path）。 */
+export interface UploadedFileInfo {
+  file_id?: string
+  filename?: string
+  file_type?: string
+  size?: number
+  path?: string
+  created_at?: number
+  [key: string]: unknown
+}
+
 /** Upload a file (multipart). */
-export function uploadFile(formData: FormData) {
-  return request.post(`${BASE}/upload`, formData, {
+export function uploadFile(formData: FormData): Promise<UploadedFileInfo> {
+  // axios 响应拦截器已返回 response.data（裸 FileInfo）；AxiosInstance 泛型仍标 AxiosResponse。
+  return request.post<UploadedFileInfo>(`${BASE}/upload`, formData, {
     headers: { 'Content-Type': 'multipart/form-data' },
-  }) as unknown as Promise<ApiResponse<FileItem>>
+  }) as unknown as Promise<UploadedFileInfo>
 }
 
 /** Get file content as text. */

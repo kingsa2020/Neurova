@@ -10,9 +10,10 @@
 
 use std::borrow::Cow;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
 // ---- 运行时布局 ----
 
@@ -28,6 +29,14 @@ struct RuntimeLayout {
 struct ManagedChildren {
     python: Mutex<Option<Child>>,
     node: Mutex<Option<Child>>,
+}
+
+/// §4.7 F-14：后端启动单次闸。setup 就绪路径与 boot 页 trigger 共用，
+/// 先到先得，后到者直接 return（避免双 spawn / 端口冲突 / 孤儿进程）。
+static BACKEND_START_CLAIMED: AtomicBool = AtomicBool::new(false);
+
+fn claimBackendStart(flag: &AtomicBool) -> bool {
+    flag.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_ok()
 }
 
 // ---- 下载状态文件 ----
@@ -383,7 +392,6 @@ fn download_python_runtime(layout: &RuntimeLayout, app: &tauri::AppHandle) -> Re
         message: "正在下载 Python 运行环境...".into(),
         error: None,
     });
-    let _ = app.emit("runtime-status", "python:downloading");
 
     download_with_fallback(&urls, &dest, &expected_sha256, |p| {
         let _ = write_download_status(&layout.root, &DownloadStatus {
@@ -462,7 +470,6 @@ fn download_node_runtime(layout: &RuntimeLayout, app: &tauri::AppHandle) -> Resu
         message: "正在下载 Node.js...".into(),
         error: None,
     });
-    let _ = app.emit("runtime-status", "node:downloading");
 
     download_with_fallback(&urls, &dest, &expected_sha256, |p| {
         let _ = write_download_status(&layout.root, &DownloadStatus {
@@ -632,7 +639,6 @@ fn install_python_dependencies(layout: &RuntimeLayout, app: &tauri::AppHandle) -
         message: "正在安装 Python 依赖…".into(),
         error: None,
     });
-    let _ = app.emit("runtime-status", "deps:installing");
     let _guard = InstallingGuard::new();
 
     let mut failures: Vec<String> = Vec::new();
@@ -707,7 +713,6 @@ fn download_models(layout: &RuntimeLayout, app: &tauri::AppHandle) -> Result<(),
         message: format!("正在检查 {} 个模型...", manifest.models.len()),
         error: None,
     });
-    let _ = app.emit("runtime-status", "models:checking");
 
     // 清单声明的是仓库级来源（repo_id / model_size），单次 download_file 拿不下
     // 一个仓库，也不再伪造 <id>.bin 单文件产物——缺席的按名点名交出。
@@ -980,6 +985,10 @@ fn check_runtime_ready(app: tauri::AppHandle) -> serde_json::Value {
 /// 触发后端启动（boot 页在运行时就绪后调用）。
 #[tauri::command]
 fn trigger_backend_start(app: tauri::AppHandle) -> Result<(), String> {
+    if !claimBackendStart(&BACKEND_START_CLAIMED) {
+        log::info!("backend start already claimed; skip duplicate trigger");
+        return Ok(());
+    }
     let layout = resolve_layout(&app);
     std::thread::spawn(move || {
         let log_path = layout.root.join("logs").join(format!("backend-{}.log", day_stamp()));
@@ -997,10 +1006,6 @@ fn trigger_backend_start(app: tauri::AppHandle) -> Result<(), String> {
                 });
                 let ready = wait_backend_ready(app.state::<ManagedChildren>().inner(), Duration::from_secs(120));
                 log::info!("backend pid={pid} ready={ready} root={}", layout.root.display());
-                let _ = app.emit(
-                    "backend-status",
-                    if ready { "ready" } else { "timeout" },
-                );
                 if ready {
                     finish_boot(&app, true, "启动完成，即将进入…");
                 } else {
@@ -1009,7 +1014,7 @@ fn trigger_backend_start(app: tauri::AppHandle) -> Result<(), String> {
             }
             Err(e) => {
                 log::error!("backend spawn failed: {e}");
-                let _ = app.emit("backend-status", format!("error: {e}"));
+                BACKEND_START_CLAIMED.store(false, Ordering::SeqCst);
                 finish_boot(&app, false, &format!("后端启动失败：{e}"));
             }
         }
@@ -1031,9 +1036,7 @@ fn start_download(app: tauri::AppHandle, what: String) -> Result<(), String> {
         };
         
         if result.is_ok() {
-            let _ = app.emit("runtime-status", format!("{}:complete", what));
         } else {
-            let _ = app.emit("runtime-status", format!("{}:error", what));
         }
         
         // 写完成标记（含错误也标记，避免无限重试）
@@ -1095,15 +1098,15 @@ pub fn run() {
                 if !is_runtime_ready(&layout) {
                     // 通知 boot 页显示下载界面
                     let missing = get_missing(&layout);
-                    let _ = handle.emit("runtime-status", serde_json::json!({
-                        "phase": "download",
-                        "missing": missing,
-                    }));
                     // 等待 boot 页完成下载（前端通过 trigger_backend_start 接手）
                     return;
                 }
 
-                // 运行时已就绪，直接启动
+                // 运行时已就绪，直接启动（先抢启动闸；boot 页 trigger 可能同时到达）
+                if !claimBackendStart(&BACKEND_START_CLAIMED) {
+                    log::info!("backend start already claimed; skip setup spawn");
+                    return;
+                }
                 let log_path = layout.root.join("logs").join(format!("backend-{}.log", day_stamp()));
                 let _node_child = spawn_node(&layout);
                 match spawn_backend(&layout) {
@@ -1116,10 +1119,6 @@ pub fn run() {
                         });
                         let ready = wait_backend_ready(handle.state::<ManagedChildren>().inner(), Duration::from_secs(120));
                         log::info!("backend pid={pid} ready={ready} root={}", layout.root.display());
-                        let _ = handle.emit(
-                            "backend-status",
-                            if ready { "ready" } else { "timeout" },
-                        );
                         if ready {
                             finish_boot(&handle, true, "启动完成，即将进入…");
                         } else {
@@ -1128,7 +1127,7 @@ pub fn run() {
                     }
                     Err(e) => {
                         log::error!("backend spawn failed: {e}");
-                        let _ = handle.emit("backend-status", format!("error: {e}"));
+                        BACKEND_START_CLAIMED.store(false, Ordering::SeqCst);
                         finish_boot(&handle, false, &format!("后端启动失败：{e}"));
                     }
                 }
@@ -1166,6 +1165,16 @@ pub fn run() {
 #[cfg(test)]
 mod runtime_extract_tests {
     use super::*;
+
+    /// §4.7 F-14：启动闸只能有一个赢家；失败复位后允许重试。
+    #[test]
+    fn backend_start_claim_allows_single_winner() {
+        let flag = AtomicBool::new(false);
+        assert!(claimBackendStart(&flag), "首调用应抢到启动闸");
+        assert!(!claimBackendStart(&flag), "并发第二路必须被挡下");
+        flag.store(false, Ordering::SeqCst);
+        assert!(claimBackendStart(&flag), "复位后允许重试启动");
+    }
 
     /// 用例独占临时目录（进程内唯一）。E 盘 TEMP 有被残留填满的前科，
     /// 用例结束时必须自己收干净。

@@ -503,6 +503,8 @@ const routes: RouteRecordRaw[] = [
         path: 'rsi-governance',
         name: 'RsiGovernance',
         component: () => import('@/pages/RsiGovernancePage.vue'),
+        // §4.7 F-33：RSI 治理面仅管理员可达（页面内仍保留同口径兜底态）
+        meta: { requiresAdmin: true },
       },
       {
         path: 'my-credentials',
@@ -588,6 +590,9 @@ router.beforeEach(async (to) => {
     return loginHref(to.fullPath)
   } else if (to.meta.guest && authStore.isAuthenticated) {
     // Redirect already-authenticated users away from guest-only pages
+    return { name: 'Dashboard' }
+  } else if (to.meta.requiresAdmin && authStore.user?.role !== 'admin') {
+    // §4.7 F-33：admin-only 路由显式拦截（此前直接输入 URL 可进入）
     return { name: 'Dashboard' }
   } else if (
     to.name !== 'Dashboard' &&

@@ -78,6 +78,10 @@ const AGENT_MODULES: ModuleItem[] = [
   { key: '/agent/:id/sleep', labelKey: 'sleep' },
   { key: '/agent/:id/computer', labelKey: 'computer' },
   { key: '/agent/:id/trace', labelKey: 'debug' },
+  // §4.7 F-10/F-33：真实入口路由补进权限目录（此前缺 key，受限用户点到即被重定向）
+  { key: '/agent/:id/firewall', labelKey: 'firewall' },
+  { key: '/agent/:id/trajectory', labelKey: 'trajectory' },
+  { key: '/agent/:id/channel-sharing', labelKey: 'channelSharing' },
 ]
 
 /** 侧栏用户区（协作组内为该组的一级模块，覆盖其子路由） */
@@ -111,6 +115,8 @@ const USER_MODULES: ModuleItem[] = [
   // 实际沦为 admin-only（六页整合盘点发现的真缺口，本次补登记）。
   { key: '/cost', labelKey: 'cost' },
   { key: '/memory/search-settings', labelKey: 'searchSettings' },
+  { key: '/projects/:id', labelKey: 'projects' },
+  { key: '/rsi-governance', labelKey: 'rsiGovernance' },
 ]
 
 export const MODULE_SECTIONS: ModuleSection[] = [

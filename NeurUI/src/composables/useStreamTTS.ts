@@ -225,6 +225,8 @@ export class StreamTTSRunner {
   private chain: Promise<void> = Promise.resolve()
   private controller: AbortController | null = null
   private finished = false
+  /** 是否已通过 onDone 把 urls 所有权交给消息（已交接不得在 abort 时 revoke） */
+  private transferred = false
 
   constructor(private readonly hooks: StreamTTSHooks) {}
 
@@ -238,6 +240,7 @@ export class StreamTTSRunner {
     this.buffer = ''
     this.urls.value = []
     this.finished = false
+    this.transferred = false
     this.controller = new AbortController()
     this.chain = Promise.resolve()
   }
@@ -272,15 +275,23 @@ export class StreamTTSRunner {
     }
     this.finished = true
     void this.chain.then(() => {
+      if (this.controller?.signal.aborted) return
+      this.transferred = true
       this.hooks.onDone([...this.urls.value])
     })
   }
 
-  /** 中止：断掉在途请求与合成链（已合成的 url 保留可回放）。 */
+  /** 中止：断掉在途请求与合成链；尚未交接给消息的 blob URL 必须回收（§4.7 F-20）。 */
   abort(): void {
     this.finished = true
     this.controller?.abort()
     this.controller = null
+    if (!this.transferred) {
+      for (const url of this.urls.value) {
+        if (typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(url)
+      }
+      this.urls.value = []
+    }
   }
 
   private enqueue(text: string): void {

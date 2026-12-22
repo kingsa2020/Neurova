@@ -193,3 +193,24 @@ describe('useSubAgentWindows — F5 谱系归因', () => {
     expect(subAgentWindows.value.a11?.agentPath).toBeUndefined()
   })
 })
+
+describe('§4.7 F-22 clear 后旧定时器不得误删新窗口', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    clearSubAgentWindows()
+  })
+  afterEach(() => {
+    clearSubAgentWindows()
+    vi.useRealTimers()
+  })
+
+  it('clear 后同 id 新窗口存活超过旧 TTL', () => {
+    handleSubAgentSyncEvent(evt('subagent_started', { subagent_id: 'dup' }))
+    handleSubAgentSyncEvent(evt('subagent_completed', { subagent_id: 'dup', status: 'completed' }))
+    clearSubAgentWindows()
+    handleSubAgentSyncEvent(evt('subagent_started', { subagent_id: 'dup', task: 'new' }))
+    vi.advanceTimersByTime(120_001)
+    expect(subAgentWindows.value.dup).toBeDefined()
+    expect(subAgentWindows.value.dup.status).toBe('running')
+  })
+})

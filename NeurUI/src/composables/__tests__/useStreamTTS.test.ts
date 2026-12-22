@@ -255,3 +255,39 @@ describe('createSpeechAnnouncer object URL 回收（N6）', () => {
     expect(revokeMock).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('§4.7 F-20 abort 回收未交接 blob URL', () => {
+  it('未 onDone 前 abort 会 revoke 已合成 url；onDone 交接后 abort 不再 revoke', async () => {
+    const revoke = vi.fn()
+    const originalRevoke = URL.revokeObjectURL
+    ;(URL as unknown as Record<string, unknown>).revokeObjectURL = revoke
+    try {
+      const signals: string[] = []
+      const hooks = {
+        synthesize: vi.fn(async (text: string) => {
+          signals.push(text)
+          return 'blob:' + signals.length
+        }),
+        onChunkReady: vi.fn(),
+        onDone: vi.fn(),
+      }
+      const runner = new StreamTTSRunner(hooks)
+      runner.begin()
+      runner.feed('第一句话足够长可以送去合成了。')
+      await vi.waitFor(() => expect(runner.urls.value.length).toBe(1))
+      runner.abort()
+      expect(revoke).toHaveBeenCalledWith('blob:1')
+
+      const runner2 = new StreamTTSRunner(hooks)
+      runner2.begin()
+      runner2.feed('第二句话足够长可以送去合成了。')
+      runner2.end()
+      await vi.waitFor(() => expect(hooks.onDone).toHaveBeenCalled())
+      revoke.mockClear()
+      runner2.abort()
+      expect(revoke).not.toHaveBeenCalled()
+    } finally {
+      ;(URL as unknown as Record<string, unknown>).revokeObjectURL = originalRevoke
+    }
+  })
+})

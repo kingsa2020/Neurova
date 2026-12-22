@@ -732,11 +732,6 @@ export function getMetaSkillStats(agentId: string) {
   return api.get<ApiResponse<Record<string, unknown>>>(`${META_BASE}/skills/stats`, { params: { agent_id: agentId } })
 }
 
-/** Match skills to query. */
-export function matchMetaSkills(agentId: string, query: string, topK = 5) {
-  return api.post<ApiResponse<Record<string, unknown>[]>>(`${META_BASE}/skills/match`, { query, top_k: topK }, { params: { agent_id: agentId } })
-}
-
 // ---------------------------------------------------------------------------
 // Self Model & User Profile  (prefix: /memory)
 // ---------------------------------------------------------------------------

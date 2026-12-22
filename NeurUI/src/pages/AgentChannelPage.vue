@@ -61,7 +61,7 @@
                   </span>
                   <span class="nr-ac-prefix">
                     {{ t('channel.botPrefixLabel') }}:
-                    <b :class="{ unset: !botPrefixOf(ch) }">{{ botPrefixOf(ch) || t('channel.notSet') }}</b>
+                    <b :class="{ unset: !botPrefixOf(savedExtras, ch.backendType) }">{{ botPrefixOf(savedExtras, ch.backendType) || t('channel.notSet') }}</b>
                   </span>
                 </div>
               </div>
@@ -154,6 +154,7 @@
  * 管理页共享 config/channelFields.ts 单一来源。
  */
 import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { botPrefixOf } from '@/utils/channelPrefix'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { message, Modal } from 'ant-design-vue'
@@ -213,11 +214,6 @@ const disabledChannels = computed(() => channels.value.filter((c) => !c.enabled)
 const configuredChannelTypes = computed<string[]>(() =>
   Array.from(new Set(channels.value.filter((c) => c.configured).map((c) => c.backendType))),
 )
-function botPrefixOf(ch: AgentChannel): string {
-  const extra = savedExtras.value[ch.backendType] || {}
-  return typeof extra.bot_prefix === 'string' ? extra.bot_prefix : ''
-}
-
 const allFields = computed<FieldSchema[]>(() => {
   if (!current.value) return []
   return [...commonFields.value, ...(channelFieldsMap.value[current.value.channelKey] || [])]

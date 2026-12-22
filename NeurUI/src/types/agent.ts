@@ -179,20 +179,6 @@ export interface TeamMemberAddBody {
   executor?: NeuacpExecutorSpec
 }
 
-export interface ApiResponse<T = unknown> {
-  code: number
-  success: boolean
-  message: string
-  data: T
-}
-
-export interface PaginatedResponse<T> {
-  items: T[]
-  total: number
-  page: number
-  pageSize: number
-}
-
 /** 团队信息（teams.ts Team 基础上补 A5 新增字段；teams.ts 本卡不改，扩展类型收口在本文件） */
 export interface TeamWithDetail extends Team {
   /** 名册成员明细（后端 A5 起返回；缺省时回退 members 字符串数组渲染） */

@@ -110,6 +110,8 @@ function closeSubAgentWindow(subagentId: string): void {
 
 /** 会话/Agent 切换：整栈回收（含待回收定时器与仍在运行的窗口） */
 function clearSubAgentWindows(): void {
+  // §4.7 F-22：只 clear() Map 不 clearTimeout 会让旧回调在 TTL 后误删新窗口
+  for (const t of recycleTimers.values()) clearTimeout(t)
   recycleTimers.clear()
   subAgentWindows.value = {}
 }

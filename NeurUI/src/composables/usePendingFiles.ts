@@ -78,6 +78,17 @@ function takePendingForSend(): {
   return { attachments, files }
 }
 
+/** 丢弃待发送附件（卸载/切会话/切 Agent）：收回全部预览 URL 并清空列表。 */
+function discardPendingFiles(): void {
+  for (const pf of pendingFiles.value) {
+    if (pf.preview) URL.revokeObjectURL(pf.preview)
+  }
+  pendingFiles.value = []
+}
+
 export function usePendingFiles() {
-  return { pendingFiles, addFiles, removePendingFile, handleFileSelect, handlePaste, takePendingForSend }
+  return {
+    pendingFiles, addFiles, removePendingFile, handleFileSelect, handlePaste,
+    takePendingForSend, discardPendingFiles,
+  }
 }

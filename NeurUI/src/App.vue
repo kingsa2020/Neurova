@@ -58,7 +58,7 @@ const antdLocale = computed<ConfigProviderProps['locale']>(() => {
 })
 
 /** Ant Design 主题联动：双皮肤（cosmic 原版 / ios Liquid Glass）× 深浅色。
- *  与 variables.css 四组令牌 + tokens.ts 保持一致。 */
+ *  与 variables.css 四组令牌保持一致（测试侧镜像见 styles/__tests__/tokensFixture.ts）。 */
 const COSMIC_FONT =
   "'DM Sans', 'Noto Sans SC', 'Noto Sans JP', system-ui, sans-serif"
 const IOS_FONT =

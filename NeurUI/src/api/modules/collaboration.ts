@@ -325,7 +325,7 @@ export interface ExecutionEventFrame {
 export function subscribeExecutionEvents(
   executionId: string,
   onEvent: (frame: ExecutionEventFrame) => void,
-  options?: { after?: number },
+  options?: { after?: number; onClose?: (reason: 'closed' | 'error' | 'aborted') => void },
 ): () => void {
   const controller = new AbortController()
   const token = readAccessToken()
@@ -334,6 +334,12 @@ export function subscribeExecutionEvents(
   if (options?.after != null) params.set('after', String(options.after))
   const qs = params.toString()
   const url = `${base}/neurflow/executions/${executionId}/events${qs ? `?${qs}` : ''}`
+  let closeNotified = false
+  const notifyClose = (reason: 'closed' | 'error' | 'aborted') => {
+    if (closeNotified) return
+    closeNotified = true
+    options?.onClose?.(reason)
+  }
 
   ;(async () => {
     try {
@@ -341,7 +347,10 @@ export function subscribeExecutionEvents(
         headers: token ? { Authorization: `Bearer ${token}` } : {},
         signal: controller.signal,
       })
-      if (!resp.ok || !resp.body) return
+      if (!resp.ok || !resp.body) {
+        notifyClose('error')
+        return
+      }
       const reader = resp.body.getReader()
       const decoder = new TextDecoder()
       let buf = ''
@@ -357,14 +366,22 @@ export function subscribeExecutionEvents(
           }
         })
       }
+      // §4.7 F-13：SSE 正常结束（非终态帧也可能断流）必须通知调用方立刻转轮询
+      notifyClose('closed')
     } catch (e) {
-      if ((e as Error).name !== 'AbortError') {
+      if ((e as Error).name === 'AbortError') {
+        notifyClose('aborted')
+      } else {
         // 断流静默——调用方以轮询兜底
+        notifyClose('error')
       }
     }
   })()
 
-  return () => controller.abort()
+  return () => {
+    controller.abort()
+    notifyClose('aborted')
+  }
 }
 
 /** Get a canvas workflow by id. source='definition' 时读取的是 NeurFlow 定义编译的画布快照（B2）。 */

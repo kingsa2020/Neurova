@@ -124,14 +124,16 @@ const fetchNotifications = async () => {
 }
 
 const markRead = async (id: string) => {
-  await notificationStore.markAsRead(id)
+  const ok = await notificationStore.markAsRead(id)
+  if (!ok) message.error(t('common.error'))
 }
 
 const markAllRead = async () => {
   markingAll.value = true
   try {
-    await notificationStore.markAllAsRead()
-    message.success(t('common.success'))
+    const ok = await notificationStore.markAllAsRead()
+    if (ok) message.success(t('common.success'))
+    else message.error(t('common.error'))
   } catch {
     message.error(t('common.error'))
   } finally {
@@ -140,8 +142,9 @@ const markAllRead = async () => {
 }
 
 const deleteNotif = async (id: string) => {
-  await notificationStore.remove(id)
-  message.success(t('common.success'))
+  const ok = await notificationStore.remove(id)
+  if (ok) message.success(t('common.success'))
+  else message.error(t('common.error'))
 }
 
 const typeColor = (type: string) => {

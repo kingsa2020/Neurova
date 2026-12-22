@@ -375,36 +375,20 @@ class TestRegistrationFailuresAreVisibleAtStartup:
         assert records > 0
 
 
-class TestFrameworkClientsUseTheSharedInstance:
-    """`NeurUI/src/api/computer.ts` 必须走唯一 axios 实例（鉴权/信封解包只在那一处）。
+class TestRetiredComputerClient:
+    """§4.7 F-07：零生产消费的前端 `api/computer.ts` 已随 §4.7 退役。
 
-    根因（把报错恢复原状就会复现）：该客户端 `import axios from 'axios'` 自建裸调用
-    并硬编码 `const API_BASE = '/api'`。于是它拿不到 Bearer token、不做响应解包、
-    指向未挂载的 `/api/computers`——**「无 token + 无信封 + 必 404」**三件事叠在
-    一个文件里，而它恰恰是清单第四节 17 条「路径未注册」的来源。
+    该客户端原先只被自身测试引用，且 pair/heartbeat 契约与后端不符；
+    后端 `/api/v1/computers/*` 作为平台/SDK API 面保留（见 api_inventory.md），
+    前端不再保留第二份死客户端制造「已接线」假象。
     """
 
     CLIENT = "NeurUI/src/api/computer.ts"
 
-    def test_client_does_not_bare_import_axios(self):
-        text = (PROJECT_ROOT / self.CLIENT).read_text(encoding="utf-8")
-        assert "from 'axios'" not in text, (
-            "该客户端仍直接 import axios——绕开唯一实例即绕开鉴权拦截器与信封解包。"
-        )
-
-    def test_client_uses_the_shared_api_entry(self):
-        text = (PROJECT_ROOT / self.CLIENT).read_text(encoding="utf-8")
-        assert "@/api'" in text, (
-            "该客户端未使用 `@/api` 的共享实例——全库唯一 axios 实例在 `src/api/index.ts`。"
-        )
-
-    def test_client_calls_resolve_against_registered_routes(self):
-        generator = _generator()
-        rows = [row for row in generator.unmatchedFrontCallRows()
-                if row["module"] == "computer"]
-        assert not rows, (
-            "`computer.ts` 的调用仍未命中后端注册表：\n  "
-            + "\n  ".join(f"{row['method']} {row['path']}（{row['verdict']}）" for row in rows)
+    def test_retired_client_is_absent(self):
+        assert not (PROJECT_ROOT / self.CLIENT).exists(), (
+            "`api/computer.ts` 已被 §4.7 F-07 退役；重新接入计算节点管理"
+            "必须先补真实页面与契约测试，不得复活测试专用客户端。"
         )
 
 

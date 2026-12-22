@@ -53,7 +53,7 @@ describe('useNotificationStore', () => {
 
   it('fetchUnreadCount updates badge', async () => {
     vi.mocked(getUnreadCount).mockResolvedValue({
-      data: { total: 5, info: 2, warning: 1, error: 1, success: 1 },
+      data: { total: 5, unread_count: 5 },
     } as any)
 
     const store = useNotificationStore()
@@ -66,7 +66,7 @@ describe('useNotificationStore', () => {
   it('markAsRead updates notification and badge', async () => {
     vi.mocked(markRead).mockResolvedValue({} as any)
     vi.mocked(getUnreadCount).mockResolvedValue({
-      data: { total: 4, info: 1, warning: 1, error: 1, success: 1 },
+      data: { total: 4, unread_count: 4 },
     } as any)
 
     const store = useNotificationStore()
@@ -95,7 +95,7 @@ describe('useNotificationStore', () => {
   it('remove deletes notification', async () => {
     vi.mocked(deleteNotification).mockResolvedValue({} as any)
     vi.mocked(getUnreadCount).mockResolvedValue({
-      data: { total: 0, info: 0, warning: 0, error: 0, success: 0 },
+      data: { total: 0, unread_count: 0 },
     } as any)
 
     const store = useNotificationStore()
@@ -108,5 +108,30 @@ describe('useNotificationStore', () => {
 
     expect(store.notifications).toHaveLength(1)
     expect(store.notifications[0].id).toBe('2')
+  })
+})
+
+describe('useNotificationStore 失败诚实面（§4.7 F-26）', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+  })
+
+  it('markAllAsRead 失败返回 false 且不改本地已读态', async () => {
+    vi.mocked(markAllRead).mockRejectedValueOnce(new Error('500'))
+    const store = useNotificationStore()
+    store.notifications = [{ id: '1', title: 'A', read: false }] as any
+    const ok = await store.markAllAsRead()
+    expect(ok).toBe(false)
+    expect(store.notifications[0].read).toBe(false)
+  })
+
+  it('remove 失败返回 false 且不删本地项', async () => {
+    vi.mocked(deleteNotification).mockRejectedValueOnce(new Error('500'))
+    const store = useNotificationStore()
+    store.notifications = [{ id: '1', title: 'A', read: false }] as any
+    const ok = await store.remove('1')
+    expect(ok).toBe(false)
+    expect(store.notifications).toHaveLength(1)
   })
 })

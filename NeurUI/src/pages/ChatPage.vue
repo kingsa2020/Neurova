@@ -543,7 +543,6 @@ import { extractUploadedFileId } from '@/api/modules/files'
 import { useGovernanceApproval } from '@/composables/useGovernanceApproval'
 import { readAccessToken } from '@/utils/authSession'
 import { renderMarkdown } from '@/utils/markdown'
-import { revokeMessageBlobUrls } from '@/utils/blobUrls'
 import { openArtifactTab, openCodeBlockTab, openFileTab, openImageTab, openToolResultArtifacts, artifactFromEvent, artifactsFromToolResult, mergeMessageArtifacts, openMessageArtifact, type ArtifactEventPayload, type MessageArtifact } from '@/utils/artifacts'
 import ArtifactCard from '@/components/chat/ArtifactCard.vue'
 import MessageCitationFeedback from '@/components/chat/MessageCitationFeedback.vue'
@@ -939,7 +938,7 @@ const {
   loadChatModels,
   noModelsHint,
 } = useChatModels()
-const { pendingFiles, addFiles } = usePendingFiles()
+const { pendingFiles, addFiles, discardPendingFiles } = usePendingFiles()
 
 // ── 会话操作共享层（侧栏与 dock 历史/存档 tab 共用）─────────────
 const {
@@ -1458,11 +1457,14 @@ async function toggleCheckpoint(msg: ChatMessage): Promise<void> {
  *  快速切 agent 时旧响应后到会覆盖新 agent 的会话列表。 */
 async function loadSessions(): Promise<void> {
   const requestedAgent = agentId.value
-  await _loadSessions(requestedAgent)
-  if (agentId.value !== requestedAgent) return
+  // §4.7 F-16：把归属守卫传进 composable，在每次写 store 之前校验
+  await _loadSessions(requestedAgent, () => agentId.value === requestedAgent)
 }
 
 async function switchSession(sessionId: string): Promise<void> {
+  // §4.7 F-18/F-23：切会话回收待发送附件与电脑面板跨会话状态
+  discardPendingFiles()
+  computerPanel.clear()
   // BUG-2 修复：流式中切走先中止旧流并复位 streaming 态，
   // 否则 usage 记账/队列 drain 会污染刚打开的新会话。
   // 中止走 registry（switchedSession 是显式用户意图，与"离开页面"不同）
@@ -1620,6 +1622,57 @@ async function sendMessage() {
   // 补课 C：发送即记录输入历史（↑↓ 回溯用）
   recordInputHistory(text)
 
+  // §4.7 F-17/F-36：发送前快照会话/Agent 与附件；上传窗口切会话/Agent 或
+  // 上传失败均不得把消息发进新会话或静默丢附件（上传成功前不落消息气泡）。
+  const sendSessionId = currentSessionId.value
+  const sendAgentId = agentId.value
+  const pendingSnapshot = pendingFiles.value.map((f) => ({
+    name: f.name,
+    type: f.type,
+    preview: f.preview,
+    size: f.file.size,
+  }))
+  const filesToUpload = [...pendingFiles.value]
+  pendingFiles.value = []
+  chatStore.setStreaming(true)
+
+  // Upload files first if any
+  const fileIds: string[] = []
+  let uploadFailed = false
+  let prepAborted = false
+  for (const pf of filesToUpload) {
+    if (!isStreaming.value || agentId.value !== sendAgentId || currentSessionId.value !== sendSessionId) {
+      prepAborted = true
+      break
+    }
+    try {
+      const uploadRes: any = await api.upload('/files/upload', pf.file, 'file', {
+        agent_id: sendAgentId,
+      })
+      // 后端 FileInfo 契约字段是 file_id（无 id、无信封）；提取失败不得静默——
+      // 缺 file_ids 会导致该轮附件整轮丢失（agent 收不到图片）
+      const fid = extractUploadedFileId(uploadRes)
+      if (fid) fileIds.push(fid)
+      else {
+        console.error('[Chat] File upload response missing file_id:', uploadRes)
+        uploadFailed = true
+      }
+    } catch (err) {
+      console.error('[Chat] File upload failed:', err)
+      uploadFailed = true
+    }
+  }
+  if (!prepAborted && (!isStreaming.value || agentId.value !== sendAgentId || currentSessionId.value !== sendSessionId)) {
+    prepAborted = true
+  }
+  if (prepAborted || uploadFailed) {
+    // 上传期间切换/停止：放弃本轮并归还附件；上传失败：阻断发送并提示，允许重试
+    pendingFiles.value = [...filesToUpload, ...pendingFiles.value]
+    if (!prepAborted) uiMessage.error(t('chat.uploadFailed'))
+    chatStore.setStreaming(false)
+    return false
+  }
+
   // Build user message
   // timestamp 同时是轮次定位键：随 client_timestamp 发给后端持久化到
   // 该轮消息 metadata（服务端 add_message 用自己的 now 落盘，客户端
@@ -1629,15 +1682,10 @@ async function sendMessage() {
     role: 'user',
     content: text,
     timestamp: roundTimestamp,
-    attachments: pendingFiles.value.map((f) => ({
-      name: f.name,
-      type: f.type,
-      preview: f.preview,
-      size: f.file.size,
-    })),
+    attachments: pendingSnapshot,
   }
   // 捕获流所属会话（流式中用户切走时，usage/drain 仍归属发起会话）
-  activeStreamSessionId = currentSessionId.value
+  activeStreamSessionId = sendSessionId
   lastSentMessageText = text
   chatStore.addMessage(userMsg)
 
@@ -1660,29 +1708,9 @@ async function sendMessage() {
   const streamingMsg = chatStore.addMessage(assistantMsg)
 
   chatStore.setInputText('')
-  const filesToUpload = [...pendingFiles.value]
-  pendingFiles.value = []
-  chatStore.setStreaming(true)
   // 补课：自动语音开启 → 本轮流式 TTS 会话开始（句级实时播）
   beginStreamTTS(streamingMsg)
   scrollToBottom()
-
-  // Upload files first if any
-  const fileIds: string[] = []
-  for (const pf of filesToUpload) {
-    try {
-      const uploadRes: any = await api.upload('/files/upload', pf.file, 'file', {
-        agent_id: agentId.value,
-      })
-      // 后端 FileInfo 契约字段是 file_id（无 id、无信封）；提取失败不得静默——
-      // 缺 file_ids 会导致该轮附件整轮丢失（agent 收不到图片）
-      const fid = extractUploadedFileId(uploadRes)
-      if (fid) fileIds.push(fid)
-      else console.error('[Chat] File upload response missing file_id:', uploadRes)
-    } catch (err) {
-      console.error('[Chat] File upload failed:', err)
-    }
-  }
 
   // Initiate SSE streaming request
   // F-10：控制器由 readStream 独自创建/持有（重连重试会再建新控制器），
@@ -1693,7 +1721,9 @@ async function sendMessage() {
   // 时自动带 replay_from=<已消费事件数> 重连一次——服务端快进重放缓冲尾段，
   // 只补发未确认增量，不重放已渲染内容。
   const buildBody = (replayFrom?: number) => ({
-    agent_id: agentId.value,
+    agent_id: sendAgentId,
+    // 新会话首轮由服务端分配 id 后 adoptStreamedSession 写回 currentSessionId，
+    // 重连复用已认领会话；上传期切会话已在前面拦截，不会发到新会话。
     session_id: currentSessionId.value,
     message: text,
     file_ids: fileIds.length > 0 ? fileIds : undefined,
@@ -2185,17 +2215,21 @@ function processSSEEvent(event: any, msg: ChatMessage) {
   }
 }
 
-function stopStreaming() {
-  // P0-2：真停止——除 abort SSE 外，请求后端取消该会话运行中的任务
-  //（旧实现仅断流，后端照常跑完整轮并消耗 token）
+async function stopStreaming(): Promise<void> {
+  // P0-2 / §4.7 F-36：本地先断流，但必须等后端 stop 结果——失败要诚实提示，
+  // 不把“本地断流”冒充成“后端已停止”（否则后端仍会继续消耗 token）。
   const sid = activeStreamSessionId || currentSessionId.value
-  if (sid) {
-    void stopConsoleChat(sid).catch(() => {})
-  }
   if (sid) abortChatStream(sid, 'userStopped')
   else abortController?.abort()
   stopStreamTTS()
   chatStore.setStreaming(false)
+  if (!sid) return
+  try {
+    await stopConsoleChat(sid)
+  } catch (err) {
+    console.error('[Chat] stop failed:', err)
+    uiMessage.error(t('chat.stopFailed'))
+  }
 }
 
 /** 本会话里"已挂起、等人工续跑"的回合（会话级，不绑定任何一条气泡）。 */
@@ -2265,7 +2299,7 @@ async function loadRunningTurn(sid: string): Promise<void> {
 async function stopRunningTurn(): Promise<void> {
   const sid = currentSessionId.value
   if (!sid) return
-  stopStreaming()  // 复用现成的一条：POST /console/chat/stop 真取消 + abort 本地流
+  await stopStreaming()  // 复用现成的一条：POST /console/chat/stop 真取消 + abort 本地流
   runningTurn.value = null
   // 停完重取一次：那一轮的已生成部分随取消路径落盘，不重取就欠着一条永远转着的提示
   await switchSession(sid)
@@ -2934,6 +2968,9 @@ watch(agentId, (newId, oldId) => {
     if (prevSession) chatDraft.save(prevSession, inputText.value)
     chatStore.clearMessages()
     chatStore.setCurrentSession(null)
+    // §4.7 F-18/F-23：切 Agent 同样不得保留旧待发送附件/电脑面板状态
+    discardPendingFiles()
+    computerPanel.clear()
     // P2-15（审计 2026-09-11）：切 Agent 整栈回收子 Agent 浮窗
     // （旧 Agent 流已在上面的 abort 分支中止，运行窗也不会再有事件）
     clearSubAgentWindows()
@@ -2994,6 +3031,7 @@ onBeforeUnmount(() => {
   historyAnchorObserver = null
   // 429 切换钩子随页面卸载解除（composable 为模块级单例，防跨页残留）
   registerRateLimitSwitchHook(null)
+  stopRetryTicker()
   stopStreamTTS()
   // P2-10：清理复制按钮复位定时器
   for (const t of copyResetTimers) window.clearTimeout(t)
@@ -3007,12 +3045,11 @@ onBeforeUnmount(() => {
   // 中止权收口在 chatStreamRegistry，只认 userStopped/switchedSession/switchedAgent。
   detachChatStreamView(activeStreamSessionId || currentSessionId.value || '')
   stopRecording()
-  for (const pf of pendingFiles.value) {
-    if (pf.preview) URL.revokeObjectURL(pf.preview)
-  }
-  // P1-10（审计 2026-09-11）：统一经 revokeMessageBlobUrls 回收消息 blob URL。
-  // 覆盖 audioUrl/ttsUrls（原 BUG-23 补课逻辑）+ attachments[].preview（原实现漏撤）。
-  for (const msg of messages.value) revokeMessageBlobUrls(msg)
+  // §4.7 F-18：待发送附件随页面卸载回收并清空（原实现只 revoke 不清空）
+  discardPendingFiles()
+  // §4.7 F-19：不要 revoke 仍由 Pinia store 持有的消息 blob URL——
+  // 离开页面只解绑视图；消息在 clearMessages/setMessages/removeRoundFrom
+  // （stores/chat.ts）丢弃时才统一释放，否则返回聊天页出现破图/音频。
 })
 </script>
 

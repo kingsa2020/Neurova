@@ -45,7 +45,7 @@
         <template #bodyCell="{ column, record }">
           <template v-if="column.key === 'name'">
             <div class="file-name-cell">
-              <span class="file-icon">{{ getFileIcon(record.type) }}</span>
+              <span class="file-icon">{{ getFileEmoji(record.type) }}</span>
               <span v-if="record._renaming">
                 <a-input
                   v-model:value="record._renameValue"
@@ -120,6 +120,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { formatEpochSecondDate } from '@/utils/displayText'
+import { getFileEmoji } from '@/utils/fileKind'
 import { useI18n } from 'vue-i18n'
 import { message, Modal } from 'ant-design-vue'
 import { listFiles, uploadFile as uploadFileApi, getFileContent, updateFile, deleteFile, downloadFile as downloadFileBlob } from '@/api/modules/files'
@@ -184,17 +185,6 @@ function formatSize(bytes?: number) {
 }
 
 
-
-function getFileIcon(type?: string) {
-  if (!type) return '📄'
-  if (type.startsWith('image')) return '🖼️'
-  if (type.startsWith('video')) return '🎬'
-  if (type.startsWith('audio')) return '🎵'
-  if (type.includes('pdf')) return '📕'
-  if (type.includes('text') || type.includes('json') || type.includes('xml')) return '📝'
-  if (type.includes('zip') || type.includes('rar') || type.includes('tar')) return '📦'
-  return '📄'
-}
 
 function isImage(f: FileItem) { return f.type?.startsWith('image') }
 function isText(f: FileItem) {

@@ -253,5 +253,4 @@ export const api = {
   },
 }
 
-export { generateRequestId }
 export default api

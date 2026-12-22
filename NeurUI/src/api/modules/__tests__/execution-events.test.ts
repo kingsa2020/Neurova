@@ -113,3 +113,30 @@ describe('subscribeExecutionEvents', () => {
     await new Promise(r => setTimeout(r, 20))
   })
 })
+
+describe('subscribeExecutionEvents onClose（§4.7 F-13）', () => {
+  const fetchSpy = vi.fn()
+  beforeEach(() => {
+    storeAccessToken('test-token')
+    vi.stubGlobal('fetch', fetchSpy)
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('SSE 正常结束（无终态帧）触发 onClose(closed)', async () => {
+    fetchSpy.mockResolvedValue(sseResponse(['data: ' + JSON.stringify({ seq: 1, type: 'node_started', workflow_id: 'w', execution_id: 'e', node_id: 'n', data: {}, timestamp: 1 }) + '\n\n']))
+    const reasons: string[] = []
+    const close = subscribeExecutionEvents('e-close', () => {}, { onClose: (r) => reasons.push(r) })
+    await vi.waitFor(() => expect(reasons).toContain('closed'))
+    expect(reasons).toEqual(['closed'])
+    close()
+  })
+
+  it('非 200 响应触发 onClose(error)', async () => {
+    fetchSpy.mockResolvedValue(new Response('forbidden', { status: 403 }))
+    const reasons: string[] = []
+    const close = subscribeExecutionEvents('e-err', () => {}, { onClose: (r) => reasons.push(r) })
+    await vi.waitFor(() => expect(reasons).toContain('error'))
+    expect(reasons).toEqual(['error'])
+    close()
+  })
+})

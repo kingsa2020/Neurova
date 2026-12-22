@@ -39,7 +39,7 @@
         <template #bodyCell="{ column, record }">
           <template v-if="column.key === 'name'">
             <div class="file-cell">
-              <span class="file-icon">{{ getFileIcon(record.name || record.type) }}</span>
+              <span class="file-icon">{{ getFileEmoji(record.name || record.type) }}</span>
               <span class="file-name">{{ record.name }}</span>
             </div>
           </template>
@@ -99,6 +99,7 @@ import GlassButton from '@/components/GlassButton.vue'
 import { message, Modal } from 'ant-design-vue'
 import type { UploadFile } from 'ant-design-vue'
 import { formatEpochSecondText } from '@/utils/displayText'
+import { getFileEmoji } from '@/utils/fileKind'
 
 const { t } = useI18n()
 
@@ -137,14 +138,6 @@ const formatBytes = (bytes: number) => {
   return `${(bytes / Math.pow(k, i)).toFixed(1)} ${sizes[i]}`
 }
 
-
-const getFileIcon = (name: string) => {
-  if (/\.(png|jpg|jpeg|gif|svg|webp)$/i.test(name)) return '🖼️'
-  if (/\.(pdf)$/i.test(name)) return '📄'
-  if (/\.(doc|docx)$/i.test(name)) return '📝'
-  if (/\.(zip|tar|gz)$/i.test(name)) return '📦'
-  return '📁'
-}
 
 const fetchFiles = async () => {
   loading.value = true

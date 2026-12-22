@@ -40,6 +40,8 @@ export function useChannelQrcode(cfg: ChannelQrcodeConfig) {
   let confirmed = false
   let pollCount = 0
   let startTime = 0
+  /** §4.7 F-34：每次 reset/fetch 递增；旧在途轮询回调命中旧代次必须退场 */
+  let generation = 0
 
   const stopPoll = () => {
     if (pollTimer) {
@@ -49,6 +51,7 @@ export function useChannelQrcode(cfg: ChannelQrcodeConfig) {
   }
 
   const reset = () => {
+    generation++
     stopPoll()
     qrcodeImg.value = ''
     confirmed = false
@@ -58,9 +61,11 @@ export function useChannelQrcode(cfg: ChannelQrcodeConfig) {
 
   const fetchQrcode = async () => {
     reset()
+    const myGeneration = generation
     loading.value = true
     try {
       const raw = unwrap(await getChannelQrcode(cfg.channel, cfg.params))
+      if (myGeneration !== generation) return
       if (!raw?.qrcode_img) {
         cfg.onError('fetch')
         return
@@ -70,7 +75,9 @@ export function useChannelQrcode(cfg: ChannelQrcodeConfig) {
       startTime = Date.now()
 
       const schedulePoll = () => {
+        if (myGeneration !== generation) return
         pollTimer = setTimeout(async () => {
+          if (myGeneration !== generation) return
           if (cfg.pollTimeout && Date.now() - startTime >= cfg.pollTimeout) {
             qrcodeImg.value = ''
             cfg.onError('expired')
@@ -84,6 +91,7 @@ export function useChannelQrcode(cfg: ChannelQrcodeConfig) {
           pollCount++
           try {
             const result = unwrap(await getChannelQrcodeStatus(cfg.channel, raw.poll_token, cfg.params))
+            if (myGeneration !== generation) return
             if (result?.status === cfg.successStatus && result?.credentials?.[cfg.successCredentialKey]) {
               if (confirmed) return
               confirmed = true
@@ -107,13 +115,16 @@ export function useChannelQrcode(cfg: ChannelQrcodeConfig) {
       }
       schedulePoll()
     } catch {
-      cfg.onError('fetch')
+      if (myGeneration === generation) cfg.onError('fetch')
     } finally {
-      loading.value = false
+      if (myGeneration === generation) loading.value = false
     }
   }
 
-  onUnmounted(stopPoll)
+  onUnmounted(() => {
+    generation++
+    stopPoll()
+  })
 
   return { qrcodeImg, loading, fetchQrcode, stopPoll, reset }
 }

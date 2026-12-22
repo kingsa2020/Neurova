@@ -121,3 +121,16 @@ describe('useChatModels — 动作函数脱离组件上下文可调用', () => {
     expect(listModelsMock).toHaveBeenCalledTimes(0)
   })
 })
+
+describe('§4.7 F-34 pickModel 失败回滚', () => {
+  it('updateAgent 失败时 selectedModel 回到原值', async () => {
+    setActivePinia(createPinia())
+    const store = useAgentStore()
+    store.setCurrentAgent('agent-x')
+    apiPut.mockRejectedValueOnce(new Error('save failed'))
+    const m = useChatModels()
+    m.selectedModel.value = ''
+    await m.pickModel('m1', 'prov1')
+    expect(m.selectedModel.value).toBe('')
+  })
+})

@@ -1520,3 +1520,5 @@ tests/unit/api/test_skill_tenant_pool.py
 tests/unit/security/test_section45_deadCodeRetired.py
 # §4.6 仓库卫生守卫（artifacts 快照退役、死脚本、文档链接、LFS checkout、私钥忽略、freshness 守卫激活）
 tests/unit/ci/test_section46_repo_hygiene.py
+# §4.7 前端与 API 契约/死模块守卫（死客户端退役、路由权限、生命周期与 Tauri 单启动）
+tests/unit/ci/test_section47_frontendContractAndHygiene.py

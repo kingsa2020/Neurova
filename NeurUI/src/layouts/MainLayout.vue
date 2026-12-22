@@ -166,7 +166,7 @@
            原散在「用户区平铺 4 项 ＋ Agent 区 2 项」，同一批能力两套入口、找齐要跨两个区。
            组内 Agent 级页面按 currentAgentId 生成链接，权限仍逐模块判定（key 未变）。 -->
       <GlassNavGroup
-        v-if="can('/data-hub') || can('/knowledge') || canAgent('ontology-studio') || canAgent('graph-workbench') || canAgent('facts') || can('/knowledge/interop') || can('/knowledge/enterprise-sources') || can('/knowledge-eval')"
+        v-if="can('/data-hub') || can('/knowledge') || canCurrentAgent('ontology-studio') || canCurrentAgent('graph-workbench') || canCurrentAgent('facts') || can('/knowledge/interop') || can('/knowledge/enterprise-sources') || can('/knowledge-eval')"
         :label-key="'nav.dataPlatform'"
         storage-key="data-platform"
         :collapsed="appStore.sidebarCollapsed"
@@ -180,14 +180,14 @@
         <GlassNavItem to="/knowledge" :label="t('nav.knowledge')" :collapsed="appStore.sidebarCollapsed" v-if="can('/knowledge')">
           <template #icon><BookOutlined /></template>
         </GlassNavItem>
-        <GlassNavItem :to="`/agent/${agentStore.currentAgentId}/ontology-studio`" :label="t('nav.knowledgeGraph')" :collapsed="appStore.sidebarCollapsed" v-if="canAgent('ontology-studio')">
+        <GlassNavItem :to="`/agent/${agentStore.currentAgentId}/ontology-studio`" :label="t('nav.knowledgeGraph')" :collapsed="appStore.sidebarCollapsed" v-if="canCurrentAgent('ontology-studio')">
           <template #icon><ShareAltOutlined /></template>
         </GlassNavItem>
         <!-- 图谱工作台（2D/3D 画布＋地理图层）：一级入口，旧 /knowledge-graph URL 继续可用 -->
-        <GlassNavItem :to="`/agent/${agentStore.currentAgentId}/graph-workbench`" :label="t('nav.graphWorkbench')" :collapsed="appStore.sidebarCollapsed" v-if="canAgent('graph-workbench')">
+        <GlassNavItem :to="`/agent/${agentStore.currentAgentId}/graph-workbench`" :label="t('nav.graphWorkbench')" :collapsed="appStore.sidebarCollapsed" v-if="canCurrentAgent('graph-workbench')">
           <template #icon><DeploymentUnitOutlined /></template>
         </GlassNavItem>
-        <GlassNavItem :to="`/agent/${agentStore.currentAgentId}/facts`" :label="t('nav.factExplorer')" :collapsed="appStore.sidebarCollapsed" v-if="canAgent('facts')">
+        <GlassNavItem :to="`/agent/${agentStore.currentAgentId}/facts`" :label="t('nav.factExplorer')" :collapsed="appStore.sidebarCollapsed" v-if="canCurrentAgent('facts')">
           <template #icon><NodeIndexOutlined /></template>
         </GlassNavItem>
         <GlassNavItem to="/knowledge/interop" :label="t('nav.knowledgeInterop')" :collapsed="appStore.sidebarCollapsed" v-if="can('/knowledge/interop')">
@@ -355,6 +355,7 @@ import ThemeToggle from '@/components/ThemeToggle.vue'
 import SkinSwitcher from '@/components/SkinSwitcher.vue'
 import BrandLogo from '@/components/BrandLogo.vue'
 import { canAccessModule } from '@/utils/permissions'
+import { resolveBreadcrumbPath } from '@/utils/routePath'
 import {
   DashboardOutlined, RobotOutlined, MessageOutlined, DatabaseOutlined,
   ShareAltOutlined, ExperimentOutlined, BulbOutlined, RiseOutlined,
@@ -480,7 +481,11 @@ const breadcrumbs = computed(() => {
         `nav.${name}`,
       ]
       const hit = candidates.find(k => te(k))
-      crumbs.push({ path: r.path, label: hit ? t(hit) : name })
+      crumbs.push({
+        // §4.7 F-11：r.path 是路由模式（含 :agentId），必须用当前 params 替换
+        path: resolveBreadcrumbPath(r.path, route.params as Record<string, unknown>),
+        label: hit ? t(hit) : name,
+      })
     }
   }
   return crumbs
@@ -493,6 +498,10 @@ const can = (moduleKey: string) =>
 
 const canAgent = (name: string) =>
   can(`/agent/:id/${name}`)
+
+/** §4.7 F-12：未选 Agent 时不得生成 /agent/null/... 死链 */
+const canCurrentAgent = (name: string) =>
+  !!agentStore.currentAgentId && canAgent(name)
 </script>
 
 <style scoped>
