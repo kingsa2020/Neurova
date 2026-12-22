@@ -7,7 +7,6 @@
     "core->cognitive_layers": 1,
     "core->security": 2,
     "core->tunnel": 1,
-    "interfaces->api": 1,
     "security->agent": 1,
     "shared_config->tool_layers": 1
   },
@@ -16,14 +15,16 @@
     "neurova/security/tool_circuit_breaker.py"
   ],
   "sizeBaselines": {
-    "neurova/agent/chat_pipeline.py": 3868,
-    "neurova/cognitive_layers/memory_layer/manager.py": 5517,
-    "neurova/collaboration/neurflow/builtin.py": 3302,
+    "neurova/agent/chat_pipeline.py": 348,
+    "neurova/cognitive_layers/memory_layer/manager.py": 300,
+    "neurova/cognitive_layers/memory_layer/neurova_recall.py": 3590,
+    "neurova/collaboration/neurflow/builtin.py": 3284,
     "neurova/computer_use/browser_manager.py": 1303,
-    "neurova/context/orchestrator.py": 4639,
+    "neurova/context/orchestrator.py": 332,
+    "neurova/evolution/rsi/orchestrator.py": 3017,
     "neurova/knowledge/foundation/knowledge_facts.py": 3227,
     "neurova/knowledge/repository.py": 3052,
-    "neurova/post_chat_pipeline.py": 3960,
-    "neurova/tool_executor.py": 9457
+    "neurova/post_chat_pipeline.py": 422,
+    "neurova/tool_executor.py": 18
   }
 }

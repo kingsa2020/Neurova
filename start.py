@@ -219,6 +219,10 @@ def _ensureProjectInterpreter() -> None:
 def _rotate_log_file(path: Path, max_bytes: int = 20 * 1024 * 1024, backups: int = 3) -> None:
     """资源修复: 日志单文件只增不减, 长跑后磁盘无界增长。
     启动时若超出阈值则轮转: server.log → .1 → .2 → .3, 最旧丢弃。"""
+    _rotateLogFile(path, max_bytes, backups, logFailure=True)
+
+
+def _rotateLogFile(path: Path, max_bytes: int, backups: int, *, logFailure: bool) -> None:
     try:
         if not path.exists() or path.stat().st_size < max_bytes:
             return
@@ -230,8 +234,10 @@ def _rotate_log_file(path: Path, max_bytes: int = 20 * 1024 * 1024, backups: int
                 os.replace(src, path.with_name(f"{path.name}.{i + 1}"))
         os.replace(path, path.with_name(f"{path.name}.1"))
     except Exception as exc:
-        # 轮转失败不阻塞启动，但必须留痕（A01-03：静默吞掉会让 20MB 上限悄悄失效）
-        _appendLauncherLog(f"[launcher] 日志轮转失败: {type(exc).__name__}: {exc}")
+        # 轮转失败不阻塞启动，但必须留痕（A01-03：静默吞掉会让 20MB 上限悄悄失效）。
+        # 错误路径禁止再触发 launcher.log 轮转：那会在轮转再次失败时递归到栈溢出。
+        if logFailure:
+            _appendLauncherLog(f"[launcher] 日志轮转失败: {type(exc).__name__}: {exc}")
 
 
 def _appendLauncherLog(message: str) -> None:
@@ -245,7 +251,7 @@ def _appendLauncherLog(message: str) -> None:
         log_dir = ROOT_DIR / "logs"
         log_dir.mkdir(exist_ok=True)
         path = log_dir / "launcher.log"
-        _rotate_log_file(path)
+        _rotateLogFile(path, 20 * 1024 * 1024, 3, logFailure=False)
         with open(path, "a", encoding="utf-8", errors="replace") as fh:
             fh.write(message.rstrip("\n") + "\n")
     except OSError:
