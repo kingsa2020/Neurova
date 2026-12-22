@@ -289,11 +289,12 @@
 - 目录与工具: `GET /mcp-catalog` 目录 | `POST /mcp-catalog/{entry_id}/install` 安装目录项 | `GET /tools` 工具列表 | `POST /tools/execute` 执行 | `GET /tools/public` 公开工具
 
 ### 46. `/api/v1/skill-pool` — `skill_pool_api.py` | 需认证（路由级）
-- 公共库: `GET /public` | `GET /public/{skill_id}` | `POST /public/{skill_id}/install`
+- 公共库: `GET /public` | `GET /public/{skill_id}` | `POST /public/{skill_id}/install` | 管理员维护 `POST /public`、`PUT/DELETE /public/{skill_id}`
 - 私有库: `GET/POST /private` | `PUT/DELETE /private/{skill_id}` | `POST /private/{skill_id}/share` 分享 | `POST/DELETE /private/{skill_id}/push` 推送 | `POST /private/{skill_id}/execute` 执行
 - 我的技能: `GET/POST /me/skills` | `PUT/DELETE /me/skills/{skill_id}` | `POST /me/skills/{skill_id}/from-public` 从公共库导入
-- Agent 侧: `GET /agent/{agent_id}/pending-skills`、`POST /agent/{agent_id}/pending-skills/{template_id}/approve|reject` | `GET /agent/{agent_id}/pending-experiences`、`POST /agent/{agent_id}/pending-experiences/{record_id}/approve|reject` | `GET /agent/{agent_id}/consolidation/plans`、`POST /agent/{agent_id}/consolidation/{umbrella}/approve|reject` | `GET /agent/{agent_id}/skills` | `GET /agent/{agent_id}/domain-harnesses`
-- 安装与审核: `POST /install-from-url` | `POST /install-from-zip` | `POST /skills/submit` 提交 | `GET /skill-submissions` | `POST /skill-submissions/{submission_id}/review` 审核
+- 租户技能池: `GET/POST /tenant/skills` | `PUT/DELETE /tenant/skills/{skill_id}` | `POST /tenant/skills/{skill_id}/from-public` 从公共库安装 | `POST /tenant/skills/{skill_id}/submit-public` 提交公共库审核
+- Agent 侧: `GET /agent/{agent_id}/pending-skills`、`POST /agent/{agent_id}/pending-skills/{template_id}/approve|reject` | `GET /agent/{agent_id}/pending-experiences`、`POST /agent/{agent_id}/pending-experiences/{record_id}/approve|reject` | `GET /agent/{agent_id}/consolidation/plans`、`POST /agent/{agent_id}/consolidation/{umbrella}/approve|reject` | `GET /agent/{agent_id}/skills` | `POST /agent/{agent_id}/skills/{skill_id}/share-to-tenant` 同租户共享 | `GET /agent/{agent_id}/domain-harnesses`
+- 安装与审核: `POST /install-from-url` | `POST /install-from-zip` | `POST /skills/submit` 提交（`source_pool=user/tenant`） | `GET /skill-submissions` | `POST /skill-submissions/{submission_id}/review` 审核
 - 转移: `POST/GET /transfers` | `POST /transfers/{transfer_id}/accept|reject`
 
 ### 47. `/api/v1/marketplace` — `marketplace.py`（技能市场面，与 §23 同模块） | 需认证
@@ -457,7 +458,7 @@
 > 守卫 `tests/unit/api/test_authSurfaceFreshness.py` 逐字比对，漂移即红。
 > 口径：只认**路由依赖图**里的身份/角色门；在 handler 体内自验 token 的那一类**未覆盖**，要确认它只能真打请求。404/405 不算门。
 
-**汇总**：路由 1101 条（含方法展开）——需认证 **1078**、公开 **23**。
+**汇总**：路由 1111 条（含方法展开）——需认证 **1088**、公开 **23**。
 
 | 模块前缀 | 路由 | 需认证 | 公开 |
 |----------|------|--------|------|
@@ -534,7 +535,7 @@
 | `semantic-search` | 5 | 5 | 0 |
 | `settings` | 14 | 14 | 0 |
 | `shared-config` | 14 | 14 | 0 |
-| `skill-pool` | 37 | 37 | 0 |
+| `skill-pool` | 47 | 47 | 0 |
 | `skill-versions` | 8 | 8 | 0 |
 | `skills` | 8 | 8 | 0 |
 | `sleep` | 17 | 17 | 0 |
@@ -594,7 +595,7 @@
 ### 项目统计
 
 <!-- API-FACTS:BEGIN -->
-> **API 读数（生成物）**：端点模块 101 个；OpenAPI 路径 1212 条；HTTP 操作 1411 个（DELETE 84 / GET 651 / PATCH 2 / POST 573 / PUT 101）。
+> **API 读数（生成物）**：端点模块 101 个；OpenAPI 路径 1217 条；HTTP 操作 1421 个（DELETE 86 / GET 652 / PATCH 2 / POST 578 / PUT 103）。
 > 事实源：`neurova.api.app.create_app().openapi()`；生成命令：`python scripts/generate_api_inventory.py --write`。
 <!-- API-FACTS:END -->
 

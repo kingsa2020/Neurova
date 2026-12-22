@@ -1,19 +1,20 @@
 # -*- coding: utf-8 -*-
-"""三库路由（Wave H-W1，三层技能库存储地基）
+"""技能库路由（四层隔离：agent / tenant / user / public）
 
-词汇沿用退役孤岛 SkillPoolType（吸收清单见 docs §7.5）：
 - ``agent``：agent 私库 = ``data/{agent_id}/skills``；
+- ``tenant``：租户共享库 = ``data/tenants/{t%3Atenant_id}/skills``；
 - ``user``：用户私库 = ``data/users/{ukey}/skills``；
-- ``public``：公共库 = ``data/public/skills``。
+- ``public``：公共库 = ``data/public/skills``（管理员审核/上架目录，其他租户需安装到租户库）。
 
 存储引擎**单源 SkillService**（原子写/RLock/漏斗/trust/修订链全复用），
 本模块只做路由 + 同进程单例化。单例化是并发正确性设计：SkillService 锁是
-实例级，多 agent 并发 flush 同一 user/public 库时跨实例 last-writer-wins
-丢更新——同键同实例后实例锁即足够（桌面单进程部署成立；多进程 worker
-场景需文件锁升级，已在台账 §7.2 备注）。
+实例级，多 agent 并发 flush 同一库时跨实例 last-writer-wins 丢更新——
+同键同实例后实例锁即足够（桌面单进程部署成立；多进程 worker 场景需文件锁
+升级，已在台账 §7.2 备注）。
 
 用户键命名空间（防孤岛教训：user_id 裸拼目录的路径注入面）：
 ``u:{jwt_sub}`` 内部账号、``ch:{channel}:{sender_id}`` 渠道外部身份；
+租户键命名空间 ``t:{tenant_id}``（部门根 group_id 或 default）；
 严格白名单校验，非法即抛 ValueError。
 """
 from __future__ import annotations
@@ -32,20 +33,24 @@ logger = get_logger(__name__)
 
 __all__ = [
     "POOL_AGENT",
+    "POOL_TENANT",
     "POOL_USER",
     "POOL_PUBLIC",
     "normalize_user_key",
+    "normalizeTenantKey",
     "resolve_library_dir",
     "from_dir_token",
     "get_library",
     "agentLibrary",
+    "tenantLibrary",
     "reset_libraries_for_tests",
 ]
 
 POOL_AGENT = "agent"
+POOL_TENANT = "tenant"
 POOL_USER = "user"
 POOL_PUBLIC = "public"
-_VALID_POOLS = (POOL_AGENT, POOL_USER, POOL_PUBLIC)
+_VALID_POOLS = (POOL_AGENT, POOL_TENANT, POOL_USER, POOL_PUBLIC)
 
 # 测试注入点：monkeypatch 此值即整体切换库根；None -> 调用期数据根
 _BASE_DIR: Optional[Path] = None
@@ -57,9 +62,25 @@ def libraryBaseDir() -> Path:
 # 键白名单：u:<alnum_-+ .> / ch:<alnum_-+ .>:<alnum_-+ .>
 # 禁 "/" ".." 空格 冒号嵌套——目录名安全 = 路径注入第一道闸
 _KEY_RE = re.compile(r"^(?:u:[A-Za-z0-9_.\-]+|ch:[A-Za-z0-9_.\-]+:[A-Za-z0-9_.\-]+)$")
+_TENANT_KEY_RE = re.compile(r"^t:[A-Za-z0-9_.\-]+$")
 
 _libraries: Dict[Tuple[str, str], Tuple[str, object]] = {}
 _libraries_lock = threading.RLock()
+
+
+def normalizeTenantKey(value: Optional[str]) -> Optional[str]:
+    """租户库键校验/归一：接受裸 tenant_id 或 ``t:{id}``；None/空→None，非法抛 ValueError。"""
+    if value is None:
+        return None
+    s = str(value).strip()
+    if not s:
+        return None
+    key = s if s.startswith("t:") else f"t:{s}"
+    if not _TENANT_KEY_RE.match(key):
+        raise ValueError(f"非法租户库键: {value!r}（需 t:… 且不含路径字符）")
+    if not re.search(r"[A-Za-z0-9]", key.split(":", 1)[1]):
+        raise ValueError(f"非法租户库键段: {value!r}")
+    return key
 
 
 def normalize_user_key(key: Optional[str]) -> Optional[str]:
@@ -91,11 +112,16 @@ def from_dir_token(token: str) -> str:
 
 
 def resolve_library_dir(pool: str, owner_key: str = "") -> Path:
-    """三库目录布局的唯一权威。agent 的 owner_key=agent_id。"""
+    """库目录布局的唯一权威。agent 的 owner_key=agent_id；tenant 的 owner_key=t:tenant_id。"""
     if pool not in _VALID_POOLS:
         raise ValueError(f"未知技能库类型: {pool!r}")
     if pool == POOL_PUBLIC:
         return libraryBaseDir() / "public" / "skills"
+    if pool == POOL_TENANT:
+        key = normalizeTenantKey(owner_key)
+        if not key:
+            raise ValueError("tenant 库必须携带合法 owner_key")
+        return libraryBaseDir() / "tenants" / _dir_token(key) / "skills"
     if pool == POOL_USER:
         key = normalize_user_key(owner_key)
         if not key:
@@ -118,6 +144,11 @@ def get_library(pool: str, owner_key: str = ""):
     from neurova.skills import skill_service as _ss_mod
 
     directory = resolve_library_dir(pool, owner_key)
+    # 非 agent 池（tenant/user/public）不是登记册中的 agent，SkillService 的
+    # 「未知 agent 不长目录」门不会替它们建目录；库路由必须在这里建好落盘根，
+    # 否则生产数据根下首次写入会因 .creation.sqlite3 父目录缺席而失败。
+    if pool != POOL_AGENT:
+        directory.mkdir(parents=True, exist_ok=True)
     cache_key = (pool, str(directory))
     with _libraries_lock:
         cached = _libraries.get(cache_key)
@@ -126,6 +157,9 @@ def get_library(pool: str, owner_key: str = ""):
         kwargs: Dict[str, object] = {"skills_dir": str(directory)}
         if pool == POOL_AGENT:
             kwargs = {"agent_id": owner_key, "skills_dir": str(directory)}
+        elif pool == POOL_TENANT:
+            key = normalizeTenantKey(owner_key) or ""
+            kwargs = {"agent_id": f"tlib:{_dir_token(key)}", "skills_dir": str(directory)}
         elif pool == POOL_USER:
             kwargs = {"agent_id": f"ulib:{_dir_token(owner_key)}", "skills_dir": str(directory)}
         else:
@@ -148,6 +182,14 @@ def agentLibrary(agent_id: str):
     与它一致是合流，不是新增拒绝。
     """
     return get_library(POOL_AGENT, agent_id)
+
+
+def tenantLibrary(tenant_id: str):
+    """租户共享库的唯一取法：接受裸 tenant_id 或 t:tenant_id，非法当场 ValueError。"""
+    key = normalizeTenantKey(tenant_id)
+    if not key:
+        raise ValueError("租户库必须携带合法 tenant_id")
+    return get_library(POOL_TENANT, key)
 
 
 def reset_libraries_for_tests() -> None:

@@ -155,6 +155,39 @@ export function installPublicToMine(skillId: string) {
   return api.post<ApiResponse<{ applied: string }>>(`${BASE}/me/skills/${skillId}/from-public`)
 }
 
+/** 当前租户共享技能池（pool=tenant，按登录身份所属租户隔离）。 */
+export function listTenantSkills(): Promise<LibrarySkillRow[]> {
+  return api.get<unknown>(`${BASE}/tenant/skills`)
+    .then((res) => toSkillRows<LibrarySkill>(res))
+}
+
+/** 租户共享池创建技能。 */
+export function createTenantSkill(data: SkillCreatePayload) {
+  return api.post<ApiResponse<LibrarySkill>>(`${BASE}/tenant/skills`, data)
+}
+
+/** 租户共享池更新。 */
+export function updateTenantSkill(skillId: string, data: SkillUpdatePayload & { enabled?: boolean }) {
+  return api.put<ApiResponse<LibrarySkill>>(`${BASE}/tenant/skills/${skillId}`, data)
+}
+
+/** 租户共享池删除。 */
+export function deleteTenantSkill(skillId: string) {
+  return api.delete<ApiResponse<null>>(`${BASE}/tenant/skills/${skillId}`)
+}
+
+/** 公共库→当前租户共享池安装（副本+血缘；其他租户须经此显式安装）。 */
+export function installPublicToTenant(skillId: string) {
+  return api.post<ApiResponse<{ applied: string; owner_id: string }>>(
+    `${BASE}/tenant/skills/${skillId}/from-public`)
+}
+
+/** 租户共享池→公共库上架申请（管理员审批通过后上架）。 */
+export function submitTenantSkillToPublic(skillId: string) {
+  return api.post<ApiResponse<SkillSubmission>>(
+    `${BASE}/tenant/skills/${skillId}/submit-public`)
+}
+
 /** Install a marketplace skill (canonical /marketplace/skills/{id}/install；
  *  原 /skill-pool/{id}/install 路由不存在恒 404，ADR 0013 写侧迁移漏项）。
  *  回体带的是 wire 原词 skill_id，不是归一后的 id——别在此处读 .id。 */
@@ -196,6 +229,8 @@ export interface SkillSubmitPayload {
   author?: string
   /** 发布来源=本人用户私库条目（服务端快照 tool_sequence 载荷，V 轮） */
   pool_skill_id?: string
+  /** 来源技能池：默认 user；租户共享池上架需显式传 tenant */
+  source_pool?: 'user' | 'tenant'
 }
 
 /** Submit a skill for marketplace review (pending until admin approves). */
@@ -256,6 +291,12 @@ export function uninstallSkill(skillId: string, agentId: string) {
 export function getAgentSkills(agentId: string): Promise<Skill[]> {
   return api.get<unknown>(`${BASE}/agent/${agentId}/skills`)
     .then((res) => toSkillRows<Omit<Skill, 'id'>>(res))
+}
+
+/** 将 agent 私库技能共享到其所属租户的共享池（属主/admin+同租户门）。 */
+export function shareAgentSkillToTenant(agentId: string, skillId: string) {
+  return api.post<ApiResponse<{ scope: string; owner_id: string; applied: string }>>(
+    `${BASE}/agent/${agentId}/skills/${skillId}/share-to-tenant`)
 }
 
 /** 已采纳 harness 的跨域/域内检索（只读；复用既有技能库）。 */

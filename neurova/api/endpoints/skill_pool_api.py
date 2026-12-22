@@ -18,7 +18,16 @@
 - PUT    /v1/skill-pool/me/skills/{skill_id}     用户私库更新
 - DELETE /v1/skill-pool/me/skills/{skill_id}     用户私库删除
 - POST   /v1/skill-pool/me/skills/{id}/from-public 公共库自助安装到私库
-- POST   /v1/skill-pool/transfers                发起 agent→user 流转提案
+- GET    /v1/skill-pool/tenant/skills            当前租户共享库列表
+- POST   /v1/skill-pool/tenant/skills            租户共享库创建
+- PUT    /v1/skill-pool/tenant/skills/{skill_id} 租户共享库更新
+- DELETE /v1/skill-pool/tenant/skills/{skill_id} 租户共享库删除
+- POST   /v1/skill-pool/tenant/skills/{id}/from-public 公共库安装到租户共享库
+- POST   /v1/skill-pool/agent/{agent_id}/skills/{skill_id}/share-to-tenant Agent→同租户共享库
+- POST   /v1/skill-pool/public                   管理员创建公共池技能
+- PUT    /v1/skill-pool/public/{skill_id}        管理员更新公共池技能
+- DELETE /v1/skill-pool/public/{skill_id}        管理员删除公共池技能
+- POST   /v1/skill-pool/transfers                发起 agent→user/tenant 流转
 - GET    /v1/skill-pool/transfers                确认队列
 - POST   /v1/skill-pool/transfers/{id}/accept    确认流转
 - POST   /v1/skill-pool/transfers/{id}/reject    拒绝流转
@@ -36,7 +45,8 @@ from pydantic import BaseModel, Field
 from neurova.api.agent_access import can_access_agent, resolve_agent_owner
 from neurova.api.auth import get_current_user
 from neurova.api.deps import require_admin
-from neurova.skills.library_service import POOL_AGENT, POOL_PUBLIC, POOL_USER
+from neurova.core.tenant_scope import resolve_tenant
+from neurova.skills.library_service import POOL_AGENT, POOL_PUBLIC, POOL_TENANT, POOL_USER
 from neurova.skills.skill_service import SkillService
 from neurova.api.endpoints.marketplace import (
     MarketplaceSkillSubmit,
@@ -84,6 +94,12 @@ class SkillCreate(BaseModel):
     description: str = Field(default="", description="描述")
     category: str = Field(default="general", description="分类")
     config: Dict[str, Any] = Field(default_factory=dict, description="技能配置")
+
+
+class PublicSkillCreate(SkillCreate):
+    """管理员创建公共池技能请求（可选指定 skill_id）。"""
+
+    skill_id: str = Field(default="", description="可选技能 ID（缺省服务端生成）")
 
 
 class SkillUpdate(BaseModel):
@@ -163,6 +179,43 @@ def _pool_service(agent_id: str) -> SkillService:
     return _lib.get_library(POOL_AGENT, agent_id)
 
 
+def _tenant_key(current_user: Dict[str, Any]) -> str:
+    """当前请求租户库键（t:tenant_id）；租户只从服务端身份派生，不采信客户端自报。"""
+    from neurova.skills.library_service import normalizeTenantKey
+
+    try:
+        key = normalizeTenantKey(resolve_tenant(current_user))
+    except ValueError as bad:
+        raise HTTPException(status_code=400, detail=str(bad)) from bad
+    if not key:
+        raise HTTPException(status_code=400, detail="租户身份缺失")
+    return key
+
+
+def _tenant_service(current_user: Dict[str, Any]):
+    from neurova.skills import library_service as _lib
+
+    key = _tenant_key(current_user)
+    return _lib.get_library(POOL_TENANT, key), key
+
+
+def _agent_tenant_key(agent_id: str) -> str:
+    """Agent 所属租户（属主部门根单源；解析失败 fail-closed）。"""
+    from neurova.api.agent_access import agentOwnerDeptRootById
+    from neurova.skills.library_service import normalizeTenantKey
+
+    raw = agentOwnerDeptRootById(agent_id)
+    if not raw:
+        raise HTTPException(status_code=409, detail=f"无法解析智能体『{agent_id}』所属租户")
+    try:
+        key = normalizeTenantKey(raw)
+    except ValueError as bad:
+        raise HTTPException(status_code=400, detail=str(bad)) from bad
+    if not key:
+        raise HTTPException(status_code=409, detail=f"无法解析智能体『{agent_id}』所属租户")
+    return key
+
+
 # s5: 已删除 _get_spm() (死代码, 零调用方)。SkillPoolManager 孤岛本体亦于
 # 2026-09-15 整模块退役（三层技能库设计吸收其 pool_type/owner 词汇，
 #）；private 链唯一事实源=SkillService。
@@ -230,6 +283,106 @@ async def get_public_skill(skill_id: str):
         enabled=bool(info.get("enabled", True)),
         usage=info.get("usage") or {},
     )
+
+
+@router.post("/public", response_model=SkillInfo)
+async def create_public_skill(
+    body: PublicSkillCreate,
+    admin: Dict[str, Any] = Depends(require_admin()),
+):
+    """管理员直接创建公共池技能（公共池唯一写口之一；其他写口为审批物化）。"""
+    from neurova.skills import library_service as _lib
+
+    sid = (body.skill_id or "").strip() or str(uuid.uuid4())[:8]
+    now = time.time()
+    svc = _lib.get_library(POOL_PUBLIC)
+    if svc.get_skill_info(sid) is not None or not svc.register_auto_skill(
+        sid,
+        name=body.name,
+        description=body.description,
+        config={**(body.config or {}), "category": body.category},
+        manifest_source="user",
+        pool_type=POOL_PUBLIC,
+        owner_user_id="",
+    ):
+        raise HTTPException(status_code=409, detail="技能创建失败（ID 已存在或存储故障）")
+    return SkillInfo(
+        skill_id=sid,
+        name=body.name,
+        description=body.description,
+        category=body.category,
+        scope="public",
+        owner_id="",
+        enabled=True,
+        created_at=now,
+        updated_at=now,
+    )
+
+
+@router.put("/public/{skill_id}", response_model=SkillInfo)
+async def update_public_skill(
+    skill_id: str,
+    body: SkillUpdate,
+    admin: Dict[str, Any] = Depends(require_admin()),
+):
+    """管理员更新公共池技能（元数据/配置/行级启停）。"""
+    from neurova.skills import library_service as _lib
+
+    svc = _lib.get_library(POOL_PUBLIC)
+    info = svc.get_skill_info(skill_id)
+    if info is None:
+        raise HTTPException(status_code=404, detail="Skill not found")
+    patch = safe_model_dump(body, exclude_none=True)
+    enabled = patch.pop("enabled", None)
+    merged_cfg = dict((info.get("manifest") or {}).get("config") or {})
+    if "category" in patch:
+        merged_cfg["category"] = patch.pop("category")
+    if "config" in patch:
+        merged_cfg.update(patch.pop("config") or {})
+    ok = svc.update_auto_skill(
+        skill_id,
+        version=None,
+        config=merged_cfg or None,
+        name=patch.get("name"),
+        description=patch.get("description"),
+        enforce_quality=False,
+    )
+    if not ok:
+        raise HTTPException(status_code=500, detail="更新落盘失败")
+    if enabled is not None:
+        (svc.enable_skill if enabled else svc.disable_skill)(skill_id)
+    fresh = svc.get_skill_info(skill_id) or info
+    cfg = (fresh.get("manifest") or {}).get("config") or {}
+    return SkillInfo(
+        skill_id=skill_id,
+        name=str(fresh.get("name") or skill_id),
+        description=str(fresh.get("description") or ""),
+        version=str(fresh.get("version") or "1.0.0"),
+        category=str(cfg.get("category") or "general"),
+        scope="public",
+        owner_id="",
+        enabled=bool(fresh.get("enabled", True)),
+        available=bool((fresh.get("available", True))),
+        unavailable_reason=str(fresh.get("unavailableReason") or ""),
+        usage=fresh.get("usage") or {},
+    )
+
+
+@router.delete("/public/{skill_id}")
+async def delete_public_skill(
+    skill_id: str,
+    admin: Dict[str, Any] = Depends(require_admin()),
+):
+    """管理员删除公共池技能（仅管理员可下架公共池条目）。"""
+    from neurova.skills import library_service as _lib
+
+    svc = _lib.get_library(POOL_PUBLIC)
+    if svc.get_skill_info(skill_id) is None:
+        raise HTTPException(status_code=404, detail="Skill not found")
+    result = svc.uninstall_skill(skill_id)
+    if not result.get("success"):
+        raise HTTPException(status_code=500, detail=result.get("error", "删除失败"))
+    return {"code": 0, "message": "Skill deleted"}
 
 
 @router.post("/public/{skill_id}/install")
@@ -660,6 +813,202 @@ async def install_public_skill_to_mine(skill_id: str, current_user: Dict[str, An
     return {"code": 0, "message": "installed", "data": {"applied": r.get("action")}}
 
 
+# ── 租户共享库（tenant 隔离；agent→tenant 共享 / public→tenant 安装）────
+
+
+@router.get("/tenant/skills", response_model=List[SkillInfo])
+async def list_tenant_skills(current_user: Dict[str, Any] = Depends(get_current_user)):
+    """当前登录用户所属租户的技能池列表（跨租户 404/隔离）。"""
+    from neurova.skills import library_service as _lib
+
+    try:
+        library, tenant_key = _tenant_service(current_user)
+    except HTTPException:
+        raise
+    except ValueError as bad:
+        raise HTTPException(status_code=400, detail=str(bad)) from bad
+    rows: List[SkillInfo] = []
+    for sid, info in library.iter_skills():
+        manifest = info.get("manifest") or {}
+        cfg = manifest.get("config") or {}
+        availability = library.availabilityFor(sid)
+        rows.append(
+            SkillInfo(
+                skill_id=sid,
+                name=str(info.get("name") or sid),
+                description=str(info.get("description") or ""),
+                version=str(info.get("version") or "1.0.0"),
+                category=str(cfg.get("category") or "general"),
+                scope="tenant",
+                owner_id=tenant_key,
+                enabled=bool(info.get("enabled", True)),
+                available=bool(availability["available"]),
+                unavailable_reason=str(availability["unavailableReason"] or ""),
+                shared=bool(cfg.get("shared")),
+                usage=info.get("usage") or {},
+            )
+        )
+    return rows
+
+
+@router.post("/tenant/skills", response_model=SkillInfo)
+async def create_tenant_skill(body: SkillCreate, current_user: Dict[str, Any] = Depends(get_current_user)):
+    """在当前租户共享库创建技能（写口按租户身份隔离）。"""
+    library, tenant_key = _tenant_service(current_user)
+    sid = str(uuid.uuid4())[:8]
+    now = time.time()
+    ok = library.register_auto_skill(
+        sid,
+        name=body.name,
+        description=body.description,
+        config={**(body.config or {}), "category": body.category},
+        manifest_source="user",
+        pool_type=POOL_TENANT,
+        owner_user_id=tenant_key,
+    )
+    if not ok:
+        raise HTTPException(status_code=409, detail="技能创建失败（同名或存储故障）")
+    return SkillInfo(
+        skill_id=sid,
+        name=body.name,
+        description=body.description,
+        category=body.category,
+        scope="tenant",
+        owner_id=tenant_key,
+        enabled=True,
+        created_at=now,
+        updated_at=now,
+    )
+
+
+@router.put("/tenant/skills/{skill_id}", response_model=SkillInfo)
+async def update_tenant_skill(
+    skill_id: str,
+    body: SkillUpdate,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """更新当前租户共享库技能（跨租户视图查无 → 404）。"""
+    library, tenant_key = _tenant_service(current_user)
+    info = library.get_skill_info(skill_id)
+    if info is None:
+        raise HTTPException(status_code=404, detail="Skill not found")
+    patch = safe_model_dump(body, exclude_none=True)
+    enabled = patch.pop("enabled", None)
+    merged_cfg = dict((info.get("manifest") or {}).get("config") or {})
+    if "category" in patch:
+        merged_cfg["category"] = patch.pop("category")
+    if "config" in patch:
+        merged_cfg.update(patch.pop("config") or {})
+    ok = library.update_auto_skill(
+        skill_id,
+        version=None,
+        config=merged_cfg or None,
+        name=patch.get("name"),
+        description=patch.get("description"),
+    )
+    if not ok:
+        raise HTTPException(status_code=500, detail="更新落盘失败")
+    if enabled is not None:
+        (library.enable_skill if enabled else library.disable_skill)(skill_id)
+    fresh = library.get_skill_info(skill_id) or info
+    cfg = (fresh.get("manifest") or {}).get("config") or {}
+    return SkillInfo(
+        skill_id=skill_id,
+        name=str(fresh.get("name") or skill_id),
+        description=str(fresh.get("description") or ""),
+        version=str(fresh.get("version") or "1.0.0"),
+        enabled=bool(fresh.get("enabled", True)),
+        scope="tenant",
+        owner_id=tenant_key,
+        category=str(cfg.get("category") or "general"),
+        shared=bool(cfg.get("shared")),
+        usage=fresh.get("usage") or {},
+    )
+
+
+@router.delete("/tenant/skills/{skill_id}")
+async def delete_tenant_skill(skill_id: str, current_user: Dict[str, Any] = Depends(get_current_user)):
+    """删除当前租户共享库技能。"""
+    library, _tenant_key_value = _tenant_service(current_user)
+    if library.get_skill_info(skill_id) is None:
+        raise HTTPException(status_code=404, detail="Skill not found")
+    result = library.uninstall_skill(skill_id)
+    if not result.get("success"):
+        raise HTTPException(status_code=500, detail=result.get("error", "删除失败"))
+    return {"code": 0, "message": "Skill deleted"}
+
+
+@router.post("/tenant/skills/{skill_id}/from-public")
+async def install_public_skill_to_tenant(skill_id: str, current_user: Dict[str, Any] = Depends(get_current_user)):
+    """公共池→当前租户库安装（副本+血缘；其他租户需显式安装后进入执行视图）。"""
+    from neurova.skills import library_service as _lib
+
+    _, tenant_key = _tenant_service(current_user)
+    pub = _lib.get_library(POOL_PUBLIC)
+    if pub.get_skill_info(skill_id) is None:
+        raise HTTPException(status_code=404, detail="公共库无此技能")
+    r = _lib.apply_transfer(POOL_TENANT, tenant_key, POOL_PUBLIC, "", skill_id, actor=tenant_key)
+    if not r.get("ok"):
+        raise HTTPException(status_code=409, detail=r.get("error") or "安装失败")
+    return {"code": 0, "message": "installed", "data": {"applied": r.get("action"), "owner_id": tenant_key}}
+
+
+@router.post("/tenant/skills/{skill_id}/submit-public")
+async def submit_tenant_skill_to_public(
+    skill_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """租户共享库技能提交公共池上架申请（进入管理员审核队列，未审不上架）。"""
+    from neurova.api.endpoints.marketplace import MarketplaceSkillSubmit, submit_market_skill
+
+    library, _tenant_key_value = _tenant_service(current_user)
+    info = library.get_skill_info(skill_id)
+    if info is None:
+        raise HTTPException(status_code=404, detail="租户技能池无此技能")
+    cfg = (info.get("manifest") or {}).get("config") or {}
+    body = MarketplaceSkillSubmit(
+        skill_id=skill_id,
+        name=str(info.get("name") or skill_id),
+        description=str(info.get("description") or ""),
+        version=str(info.get("version") or "1.0.0"),
+        category=str(cfg.get("category") or "general"),
+        author=str(current_user.get("username") or ""),
+        source_pool=POOL_TENANT,
+        pool_skill_id=skill_id,
+    )
+    return await submit_market_skill(body, current_user)
+
+
+@router.post("/agent/{agent_id}/skills/{skill_id}/share-to-tenant")
+async def share_agent_skill_to_tenant(
+    agent_id: str,
+    skill_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """把 agent 私库技能共享给其所属租户的共享库（仅属主/admin，目标租户=agent 属主租户）。"""
+    from neurova.skills import library_service as _lib
+
+    _require_agent_access(agent_id, current_user, "共享到租户技能池")
+    target_tenant = _agent_tenant_key(agent_id)
+    caller_tenant = _tenant_key(current_user)
+    if str(current_user.get("role") or "") != "admin" and caller_tenant != target_tenant:
+        raise HTTPException(status_code=403, detail="只能共享到同一租户的技能池")
+    src = _pool_service(agent_id)
+    if src.get_skill_info(skill_id) is None:
+        raise HTTPException(status_code=404, detail=f"源技能不存在: {skill_id}")
+    r = _lib.apply_transfer(
+        POOL_TENANT, target_tenant, POOL_AGENT, agent_id, skill_id,
+        actor=str(current_user.get("user_id") or ""),
+    )
+    if not r.get("ok"):
+        raise HTTPException(status_code=409, detail=r.get("error") or "共享失败")
+    return {
+        "code": 0,
+        "message": "shared to tenant",
+        "data": {"scope": "tenant", "owner_id": target_tenant, "applied": r.get("action")},
+    }
+
+
 @router.get("/agent/{agent_id}/pending-skills")
 async def list_pending_skills(
     agent_id: str, current_user: Dict[str, Any] = Depends(get_current_user),
@@ -1043,6 +1392,9 @@ def _install_target(target, current_user: Dict[str, Any]):
 
         acct = _account_key(current_user)
         return _lib.get_library(POOL_USER, acct), POOL_USER, acct
+    if str(target or "").lower() == "tenant":
+        svc, tenant_key = _tenant_service(current_user)
+        return svc, POOL_TENANT, tenant_key
     _require_agent_access("default", current_user, "安装技能到")
     return _pool_service("default"), POOL_AGENT, "default"
 
@@ -1153,19 +1505,43 @@ class SkillTransferDecision(BaseModel):
 async def create_skill_transfer(
     body: SkillTransferCreate, current_user: Dict[str, Any] = Depends(get_current_user)
 ):
-    """发起跨库流转提案（当前仅 agent→user；落 pending + 通知确认人）。"""
+    """发起跨库流转提案：agent→user（确认制）或 agent→同租户 tenant（属主/admin 直连共享）。"""
     from neurova.skills import library_service as _lib
     from neurova.skills.skill_transfers import (
+        TT_AGENT_TO_TENANT,
         TT_AGENT_TO_USER,
         get_skill_transfer_store,
     )
 
+    if body.transfer_type == TT_AGENT_TO_TENANT:
+        if body.src_pool != POOL_AGENT:
+            raise HTTPException(status_code=400, detail="agent_to_tenant 的 src_pool 必须为 agent")
+        _require_agent_access(body.src_owner, current_user, "共享到租户技能池")
+        target_tenant = _agent_tenant_key(body.src_owner)
+        caller_tenant = _tenant_key(current_user)
+        if str(current_user.get("role") or "") != "admin" and caller_tenant != target_tenant:
+            raise HTTPException(status_code=403, detail="只能共享到同一租户的技能池")
+        src_entry = _lib.get_library(POOL_AGENT, body.src_owner).get_skill_info(body.skill_id)
+        if src_entry is None:
+            raise HTTPException(status_code=404, detail=f"源技能不存在: {body.skill_id}")
+        result = _lib.apply_transfer(
+            POOL_TENANT, target_tenant, POOL_AGENT, body.src_owner, body.skill_id,
+            actor=str(current_user.get("user_id") or ""),
+        )
+        if not result.get("ok"):
+            raise HTTPException(status_code=409, detail=result.get("error") or "共享失败")
+        return {
+            "code": 0,
+            "message": "shared to tenant",
+            "data": {"scope": "tenant", "owner_id": target_tenant, "applied": result.get("action")},
+        }
     if body.transfer_type != TT_AGENT_TO_USER:
         raise HTTPException(
             status_code=400,
             detail=(
-                "该方向请走对应通道：user→public 用 /skill-pool/skills/submit"
-                "（管理员审批）；public→私库升级由系统广播确认卡"
+                "该方向请走对应通道：agent→同租户用 agent_to_tenant；"
+                "tenant/user→public 用 /skill-pool/skills/submit（管理员审批）；"
+                "public→私库升级由系统广播确认卡"
             ),
         )
     # PLUG-04：src_owner 由请求体自带，必须校验归属——否则任何人可把他人

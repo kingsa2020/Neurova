@@ -2,9 +2,9 @@
 
 <!-- API-INVENTORY:BEGIN -->
 > **生成命令**：`python scripts/generate_api_inventory.py --write`
-> **快照日期**：2026-12-21
+> **快照日期**：2026-12-22
 > **事实源**：前端模块 `NeurUI/src/api/modules/`；后端端点 `neurova/api/endpoints/`与真实 `create_app().openapi()`。
-> **真实 API 读数**：端点模块 101 个；OpenAPI 路径 1212 条；HTTP 操作 1411 个（DELETE 84 / GET 651 / PATCH 2 / POST 573 / PUT 101）。
+> **真实 API 读数**：端点模块 101 个；OpenAPI 路径 1217 条；HTTP 操作 1421 个（DELETE 86 / GET 652 / PATCH 2 / POST 578 / PUT 103）。
 > 本表**由脚本产出，不要手改**；接口报文与字段以 [API_REFERENCE.md](../02-api/API_REFERENCE.md) 为准。
 
 过期判据不是日历而是**双向差集**：代码树增删一个模块，本表与代码树的差集即非空，守卫 `tests/unit/test_api_inventory_freshness_guard.py` 立刻报红并给出差集两侧的名单。
@@ -44,7 +44,7 @@
 | `NeurUI/src/api/modules/home.ts` | `/home` | 是 | 3 |
 | `NeurUI/src/api/modules/image.ts` | `/image` | 是 | 1 |
 | `NeurUI/src/api/modules/knowledge-graph.ts` | `/knowledge-graph` | 是 | 2 |
-| `NeurUI/src/api/modules/knowledge.ts` | `/knowledge`, `/knowledge-graph`, `/semantic-search` | 是 | 20 |
+| `NeurUI/src/api/modules/knowledge.ts` | `/knowledge`, `/knowledge-graph`, `/semantic-search` | 是 | 21 |
 | `NeurUI/src/api/modules/knowledgeEval.ts` | `/knowledge` | 是 | 4 |
 | `NeurUI/src/api/modules/language.ts` | `/language` | 是 | 4 |
 | `NeurUI/src/api/modules/logs-api.ts` | `/logs-api` | 是 | 1 |
@@ -60,7 +60,7 @@
 | `NeurUI/src/api/modules/neuacp.ts` | `/external-agents`, `/teams` | 是 | 7 |
 | `NeurUI/src/api/modules/neurflow.ts` | `/neurflow` | 是 | 7 |
 | `NeurUI/src/api/modules/notifications.ts` | `/notifications` | 是 | 5 |
-| `NeurUI/src/api/modules/ontology.ts` | `/knowledge` | **否** | 46 |
+| `NeurUI/src/api/modules/ontology.ts` | `/knowledge` | **否** | 47 |
 | `NeurUI/src/api/modules/plans.ts` | `/plans` | 是 | 3 |
 | `NeurUI/src/api/modules/plugins.ts` | `/plugins` | 是 | 0 |
 | `NeurUI/src/api/modules/projects.ts` | `/projects` | 是 | 5 |
@@ -241,7 +241,7 @@
 | `/swarm-queue` |
 | `/workspace` |
 
-## 六、OpenAPI 端点清单（1212 条路径）
+## 六、OpenAPI 端点清单（1217 条路径）
 
 | 路径 | HTTP 方法 |
 |------|------------|
@@ -1312,6 +1312,7 @@
 | `/api/v1/skill-pool/agent/{agent_id}/pending-skills/{template_id}/approve` | POST |
 | `/api/v1/skill-pool/agent/{agent_id}/pending-skills/{template_id}/reject` | POST |
 | `/api/v1/skill-pool/agent/{agent_id}/skills` | GET |
+| `/api/v1/skill-pool/agent/{agent_id}/skills/{skill_id}/share-to-tenant` | POST |
 | `/api/v1/skill-pool/install-from-url` | POST |
 | `/api/v1/skill-pool/install-from-zip` | POST |
 | `/api/v1/skill-pool/me/skills` | GET, POST |
@@ -1322,12 +1323,16 @@
 | `/api/v1/skill-pool/private/{skill_id}/execute` | POST |
 | `/api/v1/skill-pool/private/{skill_id}/push` | DELETE, POST |
 | `/api/v1/skill-pool/private/{skill_id}/share` | POST |
-| `/api/v1/skill-pool/public` | GET |
-| `/api/v1/skill-pool/public/{skill_id}` | GET |
+| `/api/v1/skill-pool/public` | GET, POST |
+| `/api/v1/skill-pool/public/{skill_id}` | DELETE, GET, PUT |
 | `/api/v1/skill-pool/public/{skill_id}/install` | POST |
 | `/api/v1/skill-pool/skill-submissions` | GET |
 | `/api/v1/skill-pool/skill-submissions/{submission_id}/review` | POST |
 | `/api/v1/skill-pool/skills/submit` | POST |
+| `/api/v1/skill-pool/tenant/skills` | GET, POST |
+| `/api/v1/skill-pool/tenant/skills/{skill_id}` | DELETE, PUT |
+| `/api/v1/skill-pool/tenant/skills/{skill_id}/from-public` | POST |
+| `/api/v1/skill-pool/tenant/skills/{skill_id}/submit-public` | POST |
 | `/api/v1/skill-pool/transfers` | GET, POST |
 | `/api/v1/skill-pool/transfers/{transfer_id}/accept` | POST |
 | `/api/v1/skill-pool/transfers/{transfer_id}/reject` | POST |

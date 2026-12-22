@@ -162,6 +162,42 @@ describe('skill-pool API — 新增函数', () => {
     await skillPool.installPublicToMine('p1')
     expect(mockPost).toHaveBeenCalledWith('/skill-pool/me/skills/p1/from-public')
   })
+
+  // --- 租户共享池与同租户共享 ---
+  it('listTenantSkills calls GET /skill-pool/tenant/skills', async () => {
+    await skillPool.listTenantSkills()
+    expect(mockGet).toHaveBeenCalledWith('/skill-pool/tenant/skills')
+  })
+
+  it('createTenantSkill calls POST /skill-pool/tenant/skills', async () => {
+    await skillPool.createTenantSkill({ name: 'n', description: 'd' })
+    expect(mockPost).toHaveBeenCalledWith('/skill-pool/tenant/skills', { name: 'n', description: 'd' })
+  })
+
+  it('updateTenantSkill calls PUT /skill-pool/tenant/skills/{id}', async () => {
+    await skillPool.updateTenantSkill('t1', { name: 'n2' })
+    expect(mockPut).toHaveBeenCalledWith('/skill-pool/tenant/skills/t1', { name: 'n2' })
+  })
+
+  it('deleteTenantSkill calls DELETE /skill-pool/tenant/skills/{id}', async () => {
+    await skillPool.deleteTenantSkill('t1')
+    expect(mockDelete).toHaveBeenCalledWith('/skill-pool/tenant/skills/t1')
+  })
+
+  it('installPublicToTenant calls POST /skill-pool/tenant/skills/{id}/from-public', async () => {
+    await skillPool.installPublicToTenant('p1')
+    expect(mockPost).toHaveBeenCalledWith('/skill-pool/tenant/skills/p1/from-public')
+  })
+
+  it('submitTenantSkillToPublic calls POST /skill-pool/tenant/skills/{id}/submit-public', async () => {
+    await skillPool.submitTenantSkillToPublic('t1')
+    expect(mockPost).toHaveBeenCalledWith('/skill-pool/tenant/skills/t1/submit-public')
+  })
+
+  it('shareAgentSkillToTenant calls POST /skill-pool/agent/{id}/skills/{sid}/share-to-tenant', async () => {
+    await skillPool.shareAgentSkillToTenant('a1', 's1')
+    expect(mockPost).toHaveBeenCalledWith('/skill-pool/agent/a1/skills/s1/share-to-tenant')
+  })
 })
 
 // ===========================================================================

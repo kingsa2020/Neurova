@@ -44,14 +44,24 @@
                   <span class="meta-text">📥 {{ skill.install_count ?? 0 }}</span>
                   <span class="meta-text">👤 {{ skill.author ?? '—' }}</span>
                 </div>
-                <GlassButton
-                  variant="primary"
-                  size="sm"
-                  :loading="skill._installing"
-                  @click="installPublic(skill)"
-                >
-                  {{ t('skillPool.install') }}
-                </GlassButton>
+                <div class="skill-actions">
+                  <GlassButton
+                    variant="primary"
+                    size="sm"
+                    :loading="skill._installing"
+                    @click="installPublic(skill)"
+                  >
+                    {{ t('skillPool.install') }}
+                  </GlassButton>
+                  <GlassButton
+                    variant="secondary"
+                    size="sm"
+                    :loading="skill._tenantInstalling"
+                    @click="installSkillToTenant(skill)"
+                  >
+                    {{ t('skillPool.installToTenant') }}
+                  </GlassButton>
+                </div>
               </div>
             </GlassCard>
           </div>
@@ -99,6 +109,51 @@
           </div>
           <a-pagination v-if="filteredPrivate.length > pageSize" v-model:current="privatePage" :pageSize="pageSize" :total="filteredPrivate.length" size="small" style="margin-top: 16px; text-align: center" />
           <a-empty v-else :description="t('skillPool.noPrivate')" />
+        </a-spin>
+      </a-tab-pane>
+
+      <!-- Tenant Skills Tab -->
+      <a-tab-pane key="tenant" :tab="t('skillPool.tenantSkills')">
+        <div class="tab-toolbar" style="display: flex; gap: 8px; align-items: center">
+          <a-input-search
+            v-model:value="tenantSearch"
+            :placeholder="t('skillPool.searchTenant')"
+            allow-clear
+            style="max-width: 300px"
+          />
+          <GlassButton variant="primary" size="sm" @click="openCreateTenantModal">
+            {{ t('skillPool.createTenantSkill') }}
+          </GlassButton>
+        </div>
+        <a-spin :spinning="tenantLoading">
+          <div v-if="filteredTenant.length" class="skills-grid">
+            <GlassCard
+              v-for="skill in pagedTenant"
+              :key="skill.id"
+              :title="skill.name"
+              :subtitle="skill.description"
+            >
+              <div class="skill-body">
+                <div class="skill-meta">
+                  <a-tag color="purple">{{ t('skillPool.tenant') }}</a-tag>
+                  <span class="meta-text">v{{ skill.version ?? '1.0' }}</span>
+                </div>
+                <div class="skill-actions">
+                  <GlassButton variant="ghost" size="sm" @click="editTenantSkill(skill)">
+                    {{ t('common.edit') }}
+                  </GlassButton>
+                  <GlassButton variant="secondary" size="sm" @click="publishTenantToPublic(skill)">
+                    {{ t('skillPool.publishToPublic') }}
+                  </GlassButton>
+                  <GlassButton variant="danger" size="sm" @click="removeTenantSkill(skill)">
+                    {{ t('common.delete') }}
+                  </GlassButton>
+                </div>
+              </div>
+            </GlassCard>
+          </div>
+          <a-pagination v-if="filteredTenant.length > pageSize" v-model:current="tenantPage" :pageSize="pageSize" :total="filteredTenant.length" size="small" style="margin-top: 16px; text-align: center" />
+          <a-empty v-else :description="t('skillPool.noTenant')" />
         </a-spin>
       </a-tab-pane>
 
@@ -189,7 +244,7 @@
     <!-- Create / Edit Modal -->
     <a-modal
       v-model:open="modalVisible"
-      :title="editingSkill ? t('skillPool.editSkill') : t('skillPool.createSkill')"
+      :title="modalTitle"
       :confirm-loading="saving"
       @ok="saveSkill"
       @cancel="modalVisible = false"
@@ -253,11 +308,12 @@ interface PoolSkill extends skillPoolApi.LibrarySkillRow {
   install_count?: number
   author?: string
   _installing?: boolean
+  _tenantInstalling?: boolean
 }
 
 const { t } = useI18n()
 
-const activeTab = ref<'public' | 'private' | 'pending' | 'transfers'>('public')
+const activeTab = ref<'public' | 'private' | 'tenant' | 'pending' | 'transfers'>('public')
 
 // Wave H-W5 流转确认队列（三层库：agent→user 推送 / 公共库升级卡）
 const transfers = ref<skillPoolApi.SkillTransfer[]>([])
@@ -366,21 +422,35 @@ async function handleRejectSkill(templateId: string) {
   }
 }
 
-watch(activeTab, (tab) => { if (tab === 'pending') fetchPending() })
+watch(activeTab, (tab) => {
+  if (tab === 'pending') fetchPending()
+  if (tab === 'tenant') fetchTenant()
+})
 const publicSkills = ref<PoolSkill[]>([])
 const privateSkills = ref<PoolSkill[]>([])
+const tenantSkills = ref<PoolSkill[]>([])
 const publicLoading = ref(false)
 const privateLoading = ref(false)
+const tenantLoading = ref(false)
 const publicSearch = ref('')
 const privateSearch = ref('')
+const tenantSearch = ref('')
 const publicPage = ref(1)
 const privatePage = ref(1)
+const tenantPage = ref(1)
 const pageSize = ref(12)
 
 // Modal state
 const modalVisible = ref(false)
 const saving = ref(false)
 const editingSkill = ref<PoolSkill | null>(null)
+const formScope = ref<'me' | 'tenant'>('me')
+const modalTitle = computed(() => {
+  if (formScope.value === 'tenant') {
+    return editingSkill.value ? t('skillPool.editTenantSkill') : t('skillPool.createTenantSkill')
+  }
+  return editingSkill.value ? t('skillPool.editSkill') : t('skillPool.createSkill')
+})
 // code 不收：后端 SkillCreate/SkillUpdate 契约无 code 字段（技能执行体走映射表/
 // 落盘入口 .py 两条腿，都不吃表单文本），收集即丢弃属假成功面——3.6-1 退役，
 // 后端支持 code 落盘后再恢复输入框。
@@ -450,6 +520,14 @@ const filteredPrivate = computed(() => {
   )
 })
 
+const filteredTenant = computed(() => {
+  const q = tenantSearch.value.toLowerCase()
+  if (!q) return tenantSkills.value
+  return tenantSkills.value.filter(
+    (s) => s.name.toLowerCase().includes(q) || s.description.toLowerCase().includes(q),
+  )
+})
+
 const pagedPublic = computed(() =>
   filteredPublic.value.slice((publicPage.value - 1) * pageSize.value, publicPage.value * pageSize.value),
 )
@@ -458,13 +536,37 @@ const pagedPrivate = computed(() =>
   filteredPrivate.value.slice((privatePage.value - 1) * pageSize.value, privatePage.value * pageSize.value),
 )
 
+const pagedTenant = computed(() =>
+  filteredTenant.value.slice((tenantPage.value - 1) * pageSize.value, tenantPage.value * pageSize.value),
+)
+
 function openCreateModal() {
+  formScope.value = 'me'
+  editingSkill.value = null
+  form.value = { name: '', description: '', category: '' }
+  modalVisible.value = true
+}
+
+function openCreateTenantModal() {
+  formScope.value = 'tenant'
   editingSkill.value = null
   form.value = { name: '', description: '', category: '' }
   modalVisible.value = true
 }
 
 function editSkill(skill: PoolSkill) {
+  formScope.value = 'me'
+  editingSkill.value = skill
+  form.value = {
+    name: skill.name,
+    description: skill.description,
+    category: skill.category ?? '',
+  }
+  modalVisible.value = true
+}
+
+function editTenantSkill(skill: PoolSkill) {
+  formScope.value = 'tenant'
   editingSkill.value = skill
   form.value = {
     name: skill.name,
@@ -501,9 +603,33 @@ async function fetchPrivate() {
   }
 }
 
+async function fetchTenant() {
+  tenantLoading.value = true
+  try {
+    tenantSkills.value = await skillPoolApi.listTenantSkills()
+  } catch (err: any) {
+    const msg = err?.response?.data?.error || err?.message || t('skillPool.loadError')
+    message.error(msg)
+  } finally {
+    tenantLoading.value = false
+  }
+}
+
 async function saveSkill() {
   saving.value = true
   try {
+    if (formScope.value === 'tenant') {
+      if (editingSkill.value) {
+        await skillPoolApi.updateTenantSkill(editingSkill.value.id, { name: form.value.name, description: form.value.description, category: form.value.category })
+        message.success(t('skillPool.updateSuccess'))
+      } else {
+        await skillPoolApi.createTenantSkill({ name: form.value.name, description: form.value.description, category: form.value.category })
+        message.success(t('skillPool.createSuccess'))
+      }
+      modalVisible.value = false
+      fetchTenant()
+      return
+    }
     if (editingSkill.value) {
       await skillPoolApi.updateMySkill(editingSkill.value.id, { name: form.value.name, description: form.value.description, category: form.value.category })
       message.success(t('skillPool.updateSuccess'))
@@ -537,6 +663,21 @@ async function installPublic(skill: PoolSkill) {
   }
 }
 
+async function installSkillToTenant(skill: PoolSkill) {
+  skill._tenantInstalling = true
+  try {
+    // 公共库→当前租户池显式安装：副本+血缘，其他租户安装后才进入执行视图
+    await skillPoolApi.installPublicToTenant(skill.id)
+    message.success(t('skillPool.installSuccess'))
+    fetchTenant()
+  } catch (err: any) {
+    const msg = err?.response?.data?.detail || err?.response?.data?.error || err?.message || t('skillPool.installError')
+    message.error(msg)
+  } finally {
+    skill._tenantInstalling = false
+  }
+}
+
 /** 发布到公共库（需求 3：用户私库技能→公共库，须管理员审批）——
  *  复用既有 submissions 审批流；旧 share/push 双按钮（断链路由）退役。 */
 async function publishToPublic(skill: PoolSkill) {
@@ -550,6 +691,16 @@ async function publishToPublic(skill: PoolSkill) {
       // 服务端从本人用户私库快照 tool_sequence 载荷（公共副本保持可执行）
       pool_skill_id: skill.id,
     })
+    message.success(t('skillPool.publishSubmitted'))
+  } catch (err: any) {
+    const msg = err?.response?.data?.detail || err?.response?.data?.error || err?.message || t('skillPool.publishError')
+    message.error(msg)
+  }
+}
+
+async function publishTenantToPublic(skill: PoolSkill) {
+  try {
+    await skillPoolApi.submitTenantSkillToPublic(skill.id)
     message.success(t('skillPool.publishSubmitted'))
   } catch (err: any) {
     const msg = err?.response?.data?.detail || err?.response?.data?.error || err?.message || t('skillPool.publishError')
@@ -576,9 +727,29 @@ function deleteSkill(skill: PoolSkill) {
   })
 }
 
+function removeTenantSkill(skill: PoolSkill) {
+  Modal.confirm({
+    title: t('skillPool.confirmDelete'),
+    content: skill.name,
+    okText: t('common.confirm'),
+    cancelText: t('common.cancel'),
+    onOk: async () => {
+      try {
+        await skillPoolApi.deleteTenantSkill(skill.id)
+        tenantSkills.value = tenantSkills.value.filter((s) => s.id !== skill.id)
+        message.success(t('skillPool.deleteSuccess'))
+      } catch (err: any) {
+        const msg = err?.response?.data?.detail || err?.response?.data?.error || err?.message || t('skillPool.deleteError')
+        message.error(msg)
+      }
+    },
+  })
+}
+
 onMounted(() => {
   fetchPublic()
   fetchPrivate()
+  fetchTenant()
   fetchTransfers()
 })
 </script>

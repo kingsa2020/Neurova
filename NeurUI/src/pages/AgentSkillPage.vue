@@ -164,6 +164,14 @@
                 >
                   {{ t('skill.pushToMine') }}
                 </GlassButton>
+                <GlassButton
+                  variant="secondary"
+                  size="sm"
+                  :loading="skill._sharingTenant"
+                  @click="shareToTenant(skill)"
+                >
+                  {{ t('skillPool.shareToTenant') }}
+                </GlassButton>
               </div>
             </div>
           </div>
@@ -710,6 +718,7 @@ interface Skill extends Omit<skillPoolApi.Skill, 'usage'> {
   _toggling?: boolean
   _pinning?: boolean
   _pushing?: boolean
+  _sharingTenant?: boolean
 }
 
 interface MarketSkill extends Omit<skillPoolApi.Skill, 'usage'> {
@@ -864,6 +873,20 @@ async function pushToMyLibrary(skill: Skill) {
     message.error(msg)
   } finally {
     skill._pushing = false
+  }
+}
+
+/** 同租户共享：agent 私库技能→所属租户共享池（副本+血缘，属主/admin+同租户门）。 */
+async function shareToTenant(skill: Skill) {
+  skill._sharingTenant = true
+  try {
+    await skillPoolApi.shareAgentSkillToTenant(props.agentId, skill.id)
+    message.success(t('skillPool.shareToTenantSuccess'))
+  } catch (err: any) {
+    const msg = err?.response?.data?.detail || err?.response?.data?.error || err?.message || t('skillPool.shareToTenantError')
+    message.error(msg)
+  } finally {
+    skill._sharingTenant = false
   }
 }
 

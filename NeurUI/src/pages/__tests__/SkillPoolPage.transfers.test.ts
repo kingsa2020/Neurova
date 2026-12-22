@@ -16,6 +16,13 @@ const { apiMock } = vi.hoisted(() => {
   const apiMock: Record<string, any> = {
     listPublicLibrarySkills: vi.fn().mockResolvedValue([]),
     listMySkills: vi.fn().mockResolvedValue([]),
+    listTenantSkills: vi.fn().mockResolvedValue([]),
+    createTenantSkill: vi.fn().mockResolvedValue({ skill_id: 't1' }),
+    updateTenantSkill: vi.fn().mockResolvedValue({}),
+    deleteTenantSkill: vi.fn().mockResolvedValue({ code: 0 }),
+    installPublicToTenant: vi.fn().mockResolvedValue({ data: { applied: 'created' } }),
+    submitTenantSkillToPublic: vi.fn().mockResolvedValue({ code: 0 }),
+    shareAgentSkillToTenant: vi.fn().mockResolvedValue({ code: 0 }),
     listSkillTransfers: vi.fn().mockResolvedValue({ data: { items: [], total: 0 } }),
     acceptSkillTransfer: vi.fn().mockResolvedValue({ code: 0 }),
     rejectSkillTransfer: vi.fn().mockResolvedValue({ code: 0 }),
@@ -70,6 +77,10 @@ const messages: Record<string, any> = {
       urlInputTitle: 'u', pendingTab: '待审', pendingHint: 'h', approve: 'a', reject: 'r',
       pendingSkillsTitle: 'ps', pendingExperiencesTitle: 'pe', noPending: 'np',
       importFromUrl: 'iu', importFromZip: 'iz',
+      tenantSkills: '租户技能池', searchTenant: '搜索租户技能', noTenant: '暂无租户技能',
+      createTenantSkill: '创建租户技能', editTenantSkill: '编辑租户技能', tenant: '租户',
+      installToTenant: '安装到租户池', shareToTenant: '共享到租户',
+      shareToTenantSuccess: '已共享', shareToTenantError: '共享失败',
     },
   },
 }
@@ -103,6 +114,7 @@ describe('SkillPoolPage — 流转确认队列（Wave H-W5）', () => {
     vi.clearAllMocks()
     apiMock.listPublicLibrarySkills.mockResolvedValue([])
     apiMock.listMySkills.mockResolvedValue([])
+    apiMock.listTenantSkills.mockResolvedValue([])
     apiMock.listSkillTransfers.mockResolvedValue({ data: { items: [], total: 0 } })
   })
 
@@ -188,5 +200,20 @@ describe('SkillPoolPage — 流转确认队列（Wave H-W5）', () => {
     const vm = wrapper.vm as any
     await vm.doRejectTransfer({ transfer_id: 't5' })
     expect(apiMock.rejectSkillTransfer).toHaveBeenCalledWith('t5')
+  })
+
+  it('租户技能池 tab 渲染并可安装公共库/提交公共库审核', async () => {
+    apiMock.listTenantSkills.mockResolvedValue([
+      { id: 't1', skill_id: 't1', name: '租户技能', description: 'd', version: '1.0.0', category: 'c' },
+    ])
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(apiMock.listTenantSkills).toHaveBeenCalled()
+    expect(wrapper.text()).toContain('租户技能')
+    const vm = wrapper.vm as any
+    await vm.installSkillToTenant({ id: 'p1', name: '公共技能', description: 'd' })
+    expect(apiMock.installPublicToTenant).toHaveBeenCalledWith('p1')
+    await vm.publishTenantToPublic({ id: 't1', name: '租户技能', description: 'd' })
+    expect(apiMock.submitTenantSkillToPublic).toHaveBeenCalledWith('t1')
   })
 })

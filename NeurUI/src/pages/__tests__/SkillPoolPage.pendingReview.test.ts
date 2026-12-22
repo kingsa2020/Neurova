@@ -16,6 +16,12 @@ const { apiMock } = vi.hoisted(() => {
   const apiMock: Record<string, any> = {
     listPublicLibrarySkills: vi.fn().mockResolvedValue([]),
     listMySkills: vi.fn().mockResolvedValue([]),
+    listTenantSkills: vi.fn().mockResolvedValue([]),
+    createTenantSkill: vi.fn().mockResolvedValue({ skill_id: 't1' }),
+    updateTenantSkill: vi.fn().mockResolvedValue({}),
+    deleteTenantSkill: vi.fn().mockResolvedValue({ code: 0 }),
+    installPublicToTenant: vi.fn().mockResolvedValue({ data: { applied: 'created' } }),
+    submitTenantSkillToPublic: vi.fn().mockResolvedValue({ code: 0 }),
     listSkillTransfers: vi.fn().mockResolvedValue({ data: { items: [], total: 0 } }),
     acceptSkillTransfer: vi.fn().mockResolvedValue({ code: 0 }),
     rejectSkillTransfer: vi.fn().mockResolvedValue({ code: 0 }),
@@ -65,6 +71,9 @@ const messages: Record<string, any> = {
       private: '私有',
       urlInputTitle: 'u', urlInputDesc: 'ud', urlInputPlaceholder: 'up',
       installFromUrl: 'iu', importZip: 'iz',
+      tenantSkills: '租户技能池', searchTenant: 'q', noTenant: 'n', createTenantSkill: 'c',
+      editTenantSkill: 'e', tenant: 't', installToTenant: 'it2', shareToTenant: 'st',
+      shareToTenantSuccess: 's', shareToTenantError: 'e',
     },
   },
 }
@@ -103,6 +112,7 @@ describe('SkillPoolPage — 3.6-1 待审产物审批面接线', () => {
     vi.clearAllMocks()
     apiMock.listPublicLibrarySkills.mockResolvedValue([])
     apiMock.listMySkills.mockResolvedValue([])
+    apiMock.listTenantSkills.mockResolvedValue([])
     apiMock.listSkillTransfers.mockResolvedValue({ data: { items: [], total: 0 } })
     apiMock.listPendingSkills.mockResolvedValue({ data: [] })
     apiMock.listPendingExperiences.mockResolvedValue({ data: [] })

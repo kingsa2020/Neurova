@@ -33,6 +33,7 @@ STATUS_REJECTED = "rejected"
 
 # transfer_type 常量（三链路收敛为两类确认型 + 直连型）
 TT_AGENT_TO_USER = "agent_to_user"        # 需求 3/4：agent 私库 → 用户私库（用户确认）
+TT_AGENT_TO_TENANT = "agent_to_tenant"    # 同租户共享：agent 私库 → 租户共享库（属主/admin 直连）
 TT_PUBLIC_TO_USER = "public_to_user"      # 需求 5：公共库升级 → 用户私库副本（用户确认）
 TT_PUBLIC_TO_AGENT = "public_to_agent"    # 需求 5：公共库升级 → agent 私库副本（用户确认，owner 代管）
 

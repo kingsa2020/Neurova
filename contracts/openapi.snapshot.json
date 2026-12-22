@@ -9878,13 +9878,19 @@
             },
             "pool_skill_id": {
               "default": "",
-              "description": "来源用户私库技能 ID（可空）",
+              "description": "来源技能池条目 ID（可空）",
               "title": "Pool Skill Id",
               "type": "string"
             },
             "skill_id": {
               "description": "市场技能 ID",
               "title": "Skill Id",
+              "type": "string"
+            },
+            "source_pool": {
+              "default": "user",
+              "description": "来源技能池：user（默认）/ tenant",
+              "title": "Source Pool",
               "type": "string"
             },
             "tags": {
@@ -12355,6 +12361,45 @@
             "name"
           ],
           "title": "ProviderInfo",
+          "type": "object"
+        },
+        "PublicSkillCreate": {
+          "description": "管理员创建公共池技能请求（可选指定 skill_id）。",
+          "properties": {
+            "category": {
+              "default": "general",
+              "description": "分类",
+              "title": "Category",
+              "type": "string"
+            },
+            "config": {
+              "additionalProperties": true,
+              "description": "技能配置",
+              "title": "Config",
+              "type": "object"
+            },
+            "description": {
+              "default": "",
+              "description": "描述",
+              "title": "Description",
+              "type": "string"
+            },
+            "name": {
+              "description": "技能名称",
+              "title": "Name",
+              "type": "string"
+            },
+            "skill_id": {
+              "default": "",
+              "description": "可选技能 ID（缺省服务端生成）",
+              "title": "Skill Id",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "title": "PublicSkillCreate",
           "type": "object"
         },
         "PublishCopyDecideRequest": {
@@ -81542,7 +81587,7 @@
       },
       "/api/v1/scheduler/tasks/{task_id}/run": {
         "post": {
-          "description": "立即执行任务（同步 def → FastAPI 线程池, 不阻塞事件循环）",
+          "description": "立即执行任务（统一走 TaskScheduler.execute_task，不阻塞事件循环）",
           "operationId": "run_task_now_tasks__task_id__run_post",
           "parameters": [
             {
@@ -83492,6 +83537,61 @@
           ]
         }
       },
+      "/api/v1/skill-pool/agent/{agent_id}/skills/{skill_id}/share-to-tenant": {
+        "post": {
+          "description": "把 agent 私库技能共享给其所属租户的共享库（仅属主/admin，目标租户=agent 属主租户）。",
+          "operationId": "share_agent_skill_to_tenant_agent__agent_id__skills__skill_id__share_to_tenant_post",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "agent_id",
+              "required": true,
+              "schema": {
+                "title": "Agent Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "path",
+              "name": "skill_id",
+              "required": true,
+              "schema": {
+                "title": "Skill Id",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Share Agent Skill To Tenant",
+          "tags": [
+            "Skill Pool API"
+          ]
+        }
+      },
       "/api/v1/skill-pool/install-from-url": {
         "post": {
           "description": "从 URL 安装技能。V 轮落库路由：target=agent（默认，现状 default 库）/\nme（当前账号用户私库——与技能库页「从 URL 导入」的\"我的库\"语义对齐）。",
@@ -84320,9 +84420,98 @@
           "tags": [
             "Skill Pool API"
           ]
+        },
+        "post": {
+          "description": "管理员直接创建公共池技能（公共池唯一写口之一；其他写口为审批物化）。",
+          "operationId": "create_public_skill_public_post",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicSkillCreate"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/neurova__api__endpoints__skill_pool_api__SkillInfo"
+                  }
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Create Public Skill",
+          "tags": [
+            "Skill Pool API"
+          ]
         }
       },
       "/api/v1/skill-pool/public/{skill_id}": {
+        "delete": {
+          "description": "管理员删除公共池技能（仅管理员可下架公共池条目）。",
+          "operationId": "delete_public_skill_public__skill_id__delete",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "skill_id",
+              "required": true,
+              "schema": {
+                "title": "Skill Id",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Delete Public Skill",
+          "tags": [
+            "Skill Pool API"
+          ]
+        },
         "get": {
           "description": "获取公共技能详情（公共库 manifest 单源）",
           "operationId": "get_public_skill_public__skill_id__get",
@@ -84365,6 +84554,62 @@
             }
           ],
           "summary": "Get Public Skill",
+          "tags": [
+            "Skill Pool API"
+          ]
+        },
+        "put": {
+          "description": "管理员更新公共池技能（元数据/配置/行级启停）。",
+          "operationId": "update_public_skill_public__skill_id__put",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "skill_id",
+              "required": true,
+              "schema": {
+                "title": "Skill Id",
+                "type": "string"
+              }
+            }
+          ],
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillUpdate"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/neurova__api__endpoints__skill_pool_api__SkillInfo"
+                  }
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Update Public Skill",
           "tags": [
             "Skill Pool API"
           ]
@@ -84576,6 +84821,276 @@
           ]
         }
       },
+      "/api/v1/skill-pool/tenant/skills": {
+        "get": {
+          "description": "当前登录用户所属租户的技能池列表（跨租户 404/隔离）。",
+          "operationId": "list_tenant_skills_tenant_skills_get",
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "items": {
+                      "$ref": "#/components/schemas/neurova__api__endpoints__skill_pool_api__SkillInfo"
+                    },
+                    "title": "Response List Tenant Skills Api V1 Skill Pool Tenant Skills Get",
+                    "type": "array"
+                  }
+                }
+              },
+              "description": "Successful Response"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "List Tenant Skills",
+          "tags": [
+            "Skill Pool API"
+          ]
+        },
+        "post": {
+          "description": "在当前租户共享库创建技能（写口按租户身份隔离）。",
+          "operationId": "create_tenant_skill_tenant_skills_post",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillCreate"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/neurova__api__endpoints__skill_pool_api__SkillInfo"
+                  }
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Create Tenant Skill",
+          "tags": [
+            "Skill Pool API"
+          ]
+        }
+      },
+      "/api/v1/skill-pool/tenant/skills/{skill_id}": {
+        "delete": {
+          "description": "删除当前租户共享库技能。",
+          "operationId": "delete_tenant_skill_tenant_skills__skill_id__delete",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "skill_id",
+              "required": true,
+              "schema": {
+                "title": "Skill Id",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Delete Tenant Skill",
+          "tags": [
+            "Skill Pool API"
+          ]
+        },
+        "put": {
+          "description": "更新当前租户共享库技能（跨租户视图查无 → 404）。",
+          "operationId": "update_tenant_skill_tenant_skills__skill_id__put",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "skill_id",
+              "required": true,
+              "schema": {
+                "title": "Skill Id",
+                "type": "string"
+              }
+            }
+          ],
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillUpdate"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/neurova__api__endpoints__skill_pool_api__SkillInfo"
+                  }
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Update Tenant Skill",
+          "tags": [
+            "Skill Pool API"
+          ]
+        }
+      },
+      "/api/v1/skill-pool/tenant/skills/{skill_id}/from-public": {
+        "post": {
+          "description": "公共池→当前租户库安装（副本+血缘；其他租户需显式安装后进入执行视图）。",
+          "operationId": "install_public_skill_to_tenant_tenant_skills__skill_id__from_public_post",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "skill_id",
+              "required": true,
+              "schema": {
+                "title": "Skill Id",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Install Public Skill To Tenant",
+          "tags": [
+            "Skill Pool API"
+          ]
+        }
+      },
+      "/api/v1/skill-pool/tenant/skills/{skill_id}/submit-public": {
+        "post": {
+          "description": "租户共享库技能提交公共池上架申请（进入管理员审核队列，未审不上架）。",
+          "operationId": "submit_tenant_skill_to_public_tenant_skills__skill_id__submit_public_post",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "skill_id",
+              "required": true,
+              "schema": {
+                "title": "Skill Id",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {}
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "HTTPBearer": []
+            }
+          ],
+          "summary": "Submit Tenant Skill To Public",
+          "tags": [
+            "Skill Pool API"
+          ]
+        }
+      },
       "/api/v1/skill-pool/transfers": {
         "get": {
           "description": "确认队列：本人归属的卡片；admin 全量。",
@@ -84623,7 +85138,7 @@
           ]
         },
         "post": {
-          "description": "发起跨库流转提案（当前仅 agent→user；落 pending + 通知确认人）。",
+          "description": "发起跨库流转提案：agent→user（确认制）或 agent→同租户 tenant（属主/admin 直连共享）。",
           "operationId": "create_skill_transfer_transfers_post",
           "requestBody": {
             "content": {

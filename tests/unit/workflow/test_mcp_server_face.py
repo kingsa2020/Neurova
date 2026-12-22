@@ -392,8 +392,8 @@ class TestTurnViewAssembledBeforeTheThroat:
         seen = {"viewInThroat": [], "throatCalls": []}
         built = object()
 
-        def _build(agent_id, user_key, registry_skills=None):
-            seen["buildArgs"] = (agent_id, user_key, registry_skills)
+        def _build(agent_id, user_key, registry_skills=None, tenant_key=None):
+            seen["buildArgs"] = (agent_id, user_key, registry_skills, tenant_key)
             if boom:
                 raise RuntimeError("库目录读不动")
             return built
@@ -401,6 +401,10 @@ class TestTurnViewAssembledBeforeTheThroat:
         def _resolve(user_id=None, **kw):
             seen["uid"] = user_id
             return None if user_id is None else f"u:{user_id}"
+
+        def _resolveTenant(tenant_id=None, user_id=None):
+            seen["tenantUid"] = user_id
+            return "t:default" if user_id else None
 
         async def _fakeThroat(self_, skill_name, params, context=None):
             seen["viewInThroat"].append(tc.get_turn_skill_view())
@@ -411,6 +415,7 @@ class TestTurnViewAssembledBeforeTheThroat:
 
         monkeypatch.setattr(sv, "build_turn_view", _build)
         monkeypatch.setattr(sv, "resolve_user_key", _resolve)
+        monkeypatch.setattr(sv, "resolveTenantKey", _resolveTenant)
         monkeypatch.setattr("neurova.tool_executor.ToolExecutor.execute_skill_tool", _fakeThroat)
         return _OwnerSession(NeurovaMCPServer(agent_ref=_agentWith(skills))), seen, built
 
@@ -432,9 +437,10 @@ class TestTurnViewAssembledBeforeTheThroat:
         core, seen, _built = self._wire(monkeypatch, skills)
         set_request_user_id("alice")
         await core.call_tool("skill:greet", {})
-        agentId, userKey, registrySkills = seen["buildArgs"]
+        agentId, userKey, registrySkills, tenantKey = seen["buildArgs"]
         assert agentId == "b62agent", agentId
         assert seen["uid"] == "alice" and userKey == "u:alice", (seen.get("uid"), userKey)
+        assert seen["tenantUid"] == "alice" and tenantKey == "t:default", tenantKey
         assert set(registrySkills) == set(skills), registrySkills
 
     async def testViewIsResetAfterTheCall(self, monkeypatch):

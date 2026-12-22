@@ -161,18 +161,27 @@ class ChatLifecycleMixin:
         from neurova.core.turn_context import set_turn_goal
 
         set_turn_goal((ctx.metadata or {}).get("goal"))
-        # Wave H-W2 三层技能库：装配轮级可见视图（agent 私库 + 当前会话用户
-        # 私库 + 公共库，就近优先）。视图缺席（构建失败）时各消费点回退
-        # 现状 agent 视图——装配失败绝不放大为对话失败。
+        # 技能池隔离视图：装配轮级可见视图（tenant 共享库 + 当前会话用户
+        # 私库 + agent 私库，就近优先）。public 是上架/安装源，不自动进视图；
+        # 视图缺席（构建失败）时各消费点回退现状 agent 视图——装配失败绝不
+        # 放大为对话失败。
         try:
             from neurova.core import turn_context as _tc
-            from neurova.skills.skill_visibility import build_turn_view, resolve_user_key
+            from neurova.skills.skill_visibility import (
+                build_turn_view,
+                resolve_user_key,
+                resolveTenantKey,
+            )
 
             _md = ctx.metadata or {}
             _user_key = resolve_user_key(
                 user_id=_md.get("user_id"),
                 channel_user_id=_md.get("channel_user_id"),
                 channel=_md.get("channel"),
+            )
+            _tenant_key = resolveTenantKey(
+                tenant_id=_md.get("tenant_id"),
+                user_id=_md.get("user_id"),
             )
             _view = build_turn_view(
                 str(getattr(self._agent.config, "agent_id", "") or ""),
@@ -182,6 +191,7 @@ class ChatLifecycleMixin:
                     if getattr(self._agent, "_skill_registry", None) is not None
                     else None
                 ),
+                tenant_key=_tenant_key,
             )
             _tc.set_turn_skill_view(_view)
             # 需求 2 执行面闭环：视图在场但 registry 缺席的用户库/公共库副本

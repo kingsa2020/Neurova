@@ -1,17 +1,19 @@
 # -*- coding: utf-8 -*-
-"""轮级技能可见视图（Wave H-W2，三层技能库的装配内核）
+"""轮级技能可见视图（技能库隔离与共享装配内核）
 
-需求模型（用户拍板）：
-- 技能库三层：agent 私库 / 用户私库 / 公共库（所有用户可见）；
-- agent 对话可见集 = 自己私库 + **当前会话用户**私库 + 公共库；别的 agent、
-  别的用户的私库不可见不可调；
-- 同名就近优先：agent > user > public（越私有越具体
-  多源发现"首见者胜"相反方向——我们按层覆盖，agent 层最后写入即遮蔽）。
+需求模型：
+- 技能库隔离：agent 私库 / 租户共享库（tenant）/ 个人用户库（user，兼容保持）/ 公共库（public）；
+- agent 对话可见集 = 自己私库 + 当前租户共享库 + 当前会话用户私库；
+  别的 agent、别的租户、别的用户的库不可见不可调；
+- public 是管理员审核后的上架/安装源，**不自动进入执行视图**——其他租户必须显式安装
+  到自己的 tenant 库（副本+血缘），因此公共技能不会绕过租户安装直接可调；
+- 同名就近优先：tenant → user → agent（越私有越具体，后写覆盖前写）。
 
 纪律：
 - 视图缺席（后台任务/评测/旧调用链）→ 一切行为与现状一致（增量红线）；
-- 用户键规范 `u:{jwt_sub}` / `ch:{channel}:{sender_id}`（library_service 白名单
-  校验，防孤岛教训的路径注入）；系统身份（default/system/空）不建用户库视图；
+- 用户键规范 `u:{jwt_sub}` / `ch:{channel}:{sender_id}`，租户键规范 `t:{tenant_id}`
+  （library_service 白名单校验，防孤岛教训的路径注入）；系统身份（default/system/空）
+  不建用户库视图；
 - 账本 provenance 由视图供给：执行采集点记录命中副本的 (pool, owner_key)，
   flush 按库回写（W1 路由已就位）。
 """
@@ -26,7 +28,13 @@ from neurova.skills.skill_injection import QualityInfo
 
 logger = get_logger(__name__)
 
-__all__ = ["VisibleSkill", "SkillView", "resolve_user_key", "build_turn_view"]
+__all__ = [
+    "VisibleSkill",
+    "SkillView",
+    "resolve_user_key",
+    "resolveTenantKey",
+    "build_turn_view",
+]
 
 _SYSTEM_IDENTITIES = frozenset({"", "default", "system", "anonymous", "unknown"})
 
@@ -147,8 +155,8 @@ def resolve_user_key(
     channel: Optional[str] = None,
 ) -> Optional[str]:
     """请求身份 → 用户库键。渠道外部身份优先（ch: 命名空间），内部账号 u:；
-    系统/匿名身份 → None（无用户库视图，agent+public）。非法字符由
-    library_service 白名单兜底（抛错按 None 处理，不炸装配）。"""
+    系统/匿名身份 → None（无用户库视图）。非法字符由 library_service 白名单兜底
+    （抛错按 None 处理，不炸装配）。"""
     cu = str(channel_user_id or "").strip()
     ch = str(channel or "").strip()
     if cu and ch:
@@ -167,6 +175,31 @@ def resolve_user_key(
         return None
 
 
+def resolveTenantKey(
+    tenant_id: Optional[str] = None,
+    user_id: Optional[str] = None,
+) -> Optional[str]:
+    """从请求身份解析租户库键（t:tenant_id）：显式 tenant_id 优先，
+    缺失时按 user_id 走部门解析单源；无法解析/非法返回 None（不臆造租户）。"""
+    raw = str(tenant_id or "").strip()
+    if not raw and user_id:
+        try:
+            from neurova.auth.user_group_model import resolveDepartmentByUserId
+
+            dept = resolveDepartmentByUserId(user_id) or {}
+            raw = str(dept.get("tenant_id") or "").strip()
+        except Exception as exc:  # noqa: BLE001 - 解析失败按无租户视图（不炸装配）
+            logger.debug("租户解析失败（user_id=%s）：%s", user_id, exc)
+            raw = ""
+    if not raw:
+        return None
+    try:
+        return lib.normalizeTenantKey(raw)
+    except ValueError as exc:
+        logger.warning("租户库键非法（tenant_id=%r），忽略租户层：%s", raw, exc)
+        return None
+
+
 def _runtime_status(skill: Any) -> str:
     """registry 运行时状态 → 视图判据用的字符串（枚举取 `value`）。
 
@@ -180,16 +213,22 @@ def _runtime_status(skill: Any) -> str:
     return str(getattr(status, "value", status) or "")
 
 
-def build_turn_view(agent_id: str, user_key: Optional[str], registry_skills: Optional[dict] = None) -> SkillView:
-    """三库合并视图（public → user → agent 逐层写入，同名后层遮蔽前层）。
+def build_turn_view(
+    agent_id: str,
+    user_key: Optional[str],
+    registry_skills: Optional[dict] = None,
+    tenant_key: Optional[str] = None,
+) -> SkillView:
+    """隔离库合并视图（tenant → user → agent 逐层写入，同名后层遮蔽前层）。
 
     内置技能（create_default_skills 产物）**不落 manifest**——视图必须并入
     registry 运行时技能名，否则按视图过滤会把内置面误伤成不可见（装配
     红线）。registry 来源条目以 agent 层入表，同名 manifest 条目后写覆盖
     （账本/描述以 manifest 为准）。
 
-    manifest 条目 enabled=False / 无 skill 键的脏行不进视图；公共库目录不存
-    在时 get_library 首建空清单（首次装配可容忍一次 mkdir）。
+    public 库是管理员审核后的上架/安装源，不自动进本视图；租户须经
+    ``from-public`` 安装到 tenant 库后才进入可见集。
+    manifest 条目 enabled=False / 无 skill 键的脏行不进视图。
     """
     view = SkillView(agent_id=agent_id)
     registry_entries: Dict[str, dict] = {}
@@ -209,8 +248,16 @@ def build_turn_view(agent_id: str, user_key: Optional[str], registry_skills: Opt
             name=key, skill_id=key, pool=lib.POOL_AGENT,
             owner_key=agent_id, entry=entry,
         )
-    # ② 三库 manifest（agent 库最后写入，同名覆盖 registry 底座条目）
-    layers = [(lib.POOL_PUBLIC, "")]
+    # ② 隔离库 manifest（tenant → user → agent，agent 库最后写入覆盖）
+    layers = []
+    if tenant_key:
+        try:
+            normalized_tenant = lib.normalizeTenantKey(tenant_key)
+        except ValueError as bad_tenant:
+            logger.warning("租户库键非法（tenant_key=%r）：%s", tenant_key, bad_tenant)
+            normalized_tenant = None
+        if normalized_tenant:
+            layers.append((lib.POOL_TENANT, normalized_tenant))
     if user_key:
         layers.append((lib.POOL_USER, user_key))
     if agent_id:

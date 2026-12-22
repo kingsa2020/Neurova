@@ -345,15 +345,22 @@ class NeurovaMCPServer:
         等于把刚补上的门再拆一次。拒执行是可算的代价，放行不是。
         """
         from neurova.core import turn_context
-        from neurova.skills.skill_visibility import build_turn_view, resolve_user_key
+        from neurova.skills.skill_visibility import (
+            build_turn_view,
+            resolve_user_key,
+            resolveTenantKey,
+        )
 
         pool = self._skillPool()
-        userKey = resolve_user_key(user_id=self._current_user_id())
+        userId = self._current_user_id()
+        userKey = resolve_user_key(user_id=userId)
+        tenantKey = resolveTenantKey(user_id=userId)
         try:
             view = build_turn_view(
                 str(getattr(getattr(agent, "config", None), "agent_id", "") or ""),
                 userKey,
                 registry_skills=dict(pool.skills) if pool is not None else None,
+                tenant_key=tenantKey,
             )
         except Exception as e:  # noqa: BLE001 — 授权装配失败不许退成"没有授权"
             logger.warning("MCP 技能腿可见集装配失败，按 fail-closed 拒执行: %s", e)

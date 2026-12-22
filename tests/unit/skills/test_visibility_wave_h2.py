@@ -1,12 +1,13 @@
-"""Wave H-W2 可见装配：轮级 SkillView（agent私+用户私+公共，就近优先遮蔽）
+"""技能池隔离视图：轮级 SkillView（agent私 + tenant共享 + user私，就近优先遮蔽）
 
-规则（需求 2 落地）：
-- 装配 = 三库 manifest 合并：public → user → agent 逐层写入，同名后写遮蔽
-  前写（agent > user > public，越私有越具体）；
-- 无用户身份（default/system/匿名/后台任务）→ view = agent + public，与现状
-  等价（agent 库不变 + 公共库只增可见）；
-- 执行链校验：view 在场即"不可见即不可调"（含点名 $mention 与跨用户派发）；
-  view 缺席（脚本/评测/旧链路）保持现行为零变化。
+规则：
+- 执行可见层 = tenant → user → agent 逐层写入，同名后写遮蔽（agent 最高，
+  租户共享库对同租户所有 agent 可见，用户私库保持兼容）；
+- public 是管理员上架/安装源，不自动进入执行视图；其他租户须先安装到
+  tenant 库（副本+血缘）才可调用；
+- 跨租户/跨用户/跨 agent 的库互不进入视图；
+- 执行链校验：view 在场即"不可见即不可调"；view 缺席（脚本/评测/旧链路）
+  保持现行为零变化。
 """
 
 import types
@@ -64,24 +65,33 @@ def test_resolve_user_key_channel_namespace():
 # ── 合并与遮蔽 ─────────────────────────────────────────────
 
 
-def test_view_merges_three_libraries():
+def test_view_merges_agent_tenant_user_and_excludes_public():
     _seed("agent", "a1", "own_skill")
+    _seed("tenant", "t:t1", "team_skill")
     _seed("user", "u:9", "my_skill")
     _seed("public", "", "pub_skill")
-    view = build_turn_view("a1", "u:9")
-    assert set(view.skills) == {"own_skill", "my_skill", "pub_skill"}
+    view = build_turn_view("a1", "u:9", tenant_key="t:t1")
+    assert set(view.skills) == {"own_skill", "team_skill", "my_skill"}
     assert view.skills["own_skill"].pool == "agent"
+    assert view.skills["team_skill"].pool == "tenant"
     assert view.skills["my_skill"].pool == "user"
-    assert view.skills["pub_skill"].pool == "public"
+    assert "pub_skill" not in view.skills, "public 只作安装源，不得自动进执行视图"
 
 
 def test_nearest_wins_shadow():
     _seed("agent", "a1", "deploy", description="agent 版")
+    _seed("tenant", "t:t1", "deploy", description="租户版")
     _seed("user", "u:9", "deploy", description="用户版")
     _seed("public", "", "deploy", description="公共版")
-    view = build_turn_view("a1", "u:9")
+    view = build_turn_view("a1", "u:9", tenant_key="t:t1")
     assert len(view.skills) == 1
     assert view.skills["deploy"].pool == "agent"
+
+
+def test_other_tenant_absent():
+    _seed("tenant", "t:t1", "tenant_a_skill")
+    view = build_turn_view("a1", None, tenant_key="t:t2")
+    assert "tenant_a_skill" not in view.skills
 
 
 def test_user_absent_excludes_other_users_skills():
@@ -105,10 +115,10 @@ def test_other_agent_absent():
 def test_quality_readings_scoped_per_library():
     from neurova.skills.skill_injection import QualityInfo
 
-    svc = _seed("public", "", "pub")
-    svc.record_skill_funnel("pub", selections=5, applications=4, completions=1, fallbacks=3)
-    view = build_turn_view("a1", None)
-    q = view.quality_for("pub")
+    svc = _seed("tenant", "t:t1", "team")
+    svc.record_skill_funnel("team", selections=5, applications=4, completions=1, fallbacks=3)
+    view = build_turn_view("a1", None, tenant_key="t:t1")
+    q = view.quality_for("team")
     assert isinstance(q, QualityInfo) and q.applications == 4
     assert view.quality_for("not_exist") is None
 
@@ -263,22 +273,24 @@ async def test_build_tools_section_filters_by_view():
 # ── V 轮执行桥（需求 2：可见且可调用，修复"可见但不可执行"断点）────
 
 
-def test_restore_library_skills_for_turn_bridges_user_and_public(lib_base):
+def test_restore_library_skills_for_turn_bridges_tenant_and_user(lib_base):
     from neurova.skills.runtime import SkillRegistry
 
     from neurova.skills.market_registry import restore_library_skills_for_turn
 
     _seed("user", "u:7", "csv_report")
-    _seed("public", "", "shared_tool")
+    _seed("tenant", "t:t1", "shared_tool")
+    _seed("public", "", "raw_public")
     _seed("agent", "a1", "own_tool")  # agent 层归启动恢复管，桥不越权
     lib.get_library("user", "u:7").register_auto_skill(
         "meta_only", name="元目", config={}, manifest_source="user"
     )
     reg = SkillRegistry()
-    view = build_turn_view("a1", "u:7", registry_skills=dict(reg.skills))
+    view = build_turn_view("a1", "u:7", registry_skills=dict(reg.skills), tenant_key="t:t1")
     n = restore_library_skills_for_turn(reg, view)
-    assert n == 2, "仅用户库/公共库的 tool_sequence 条目物化"
+    assert n == 2, "仅租户库/用户库的 tool_sequence 条目物化"
     assert "csv_report" in reg.skills and "shared_tool" in reg.skills
+    assert "raw_public" not in reg.skills, "公共库未安装到租户库，不得物化进执行池"
     assert "meta_only" not in reg.skills, "元目类条目不物化成空壳"
     assert "own_tool" not in reg.skills, "agent 层条目不进桥"
     assert restore_library_skills_for_turn(reg, view) == 0, "幂等：二次调用零副作用"

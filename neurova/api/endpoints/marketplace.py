@@ -111,7 +111,9 @@ class MarketplaceSkillSubmit(BaseModel):
     # 闭环核验轮 V：用户私库技能发布公共库时携带源库条目 ID——materialize
     # 从该条目快照 tool_sequence/permissions 载荷进公共库（否则需求 3 的
     # "用户库→公共库"会丢失可执行体，公共副本退化为元目目录条目）。
-    pool_skill_id: str = Field(default="", description="来源用户私库技能 ID（可空）")
+    pool_skill_id: str = Field(default="", description="来源技能池条目 ID（可空）")
+    # 租户共享池→公共池上架时显式声明来源池；默认 user 保持旧请求兼容。
+    source_pool: str = Field(default="user", description="来源技能池：user（默认）/ tenant")
 
 
 class SkillSubmissionReview(BaseModel):
@@ -951,23 +953,50 @@ async def submit_market_skill(
                 detail=f"Skill '{body.skill_id}' already exists in marketplace",
             )
 
-        # V 轮：来源=本人用户私库条目 → 服务端快照可执行载荷（白名单键，
-        # 不信任前端回传；materialize 落公共库时透传，需求 3 全链保可执行）。
+        # V 轮：来源=本人用户私库/当前租户共享库条目 → 服务端快照可执行载荷
+        # （白名单键，不信任前端回传；materialize 落公共库时透传，全链保可执行）。
         # 必须在证据门**之前**：名称/描述以库内条目为权威覆写，门扫最终文本。
         snapshot_cfg: Dict[str, Any] = {}
+        from neurova.skills.library_service import POOL_TENANT as _POOL_TENANT
+        from neurova.skills.library_service import POOL_USER as _POOL_USER
+
+        source_pool = str(getattr(body, "source_pool", _POOL_USER) or _POOL_USER).strip().lower()
+        if source_pool not in (_POOL_USER, _POOL_TENANT):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"未知来源技能池 source_pool={source_pool!r}（支持 user/tenant）",
+            )
         pool_sid = str(getattr(body, "pool_skill_id", "") or "").strip()
+        if source_pool == _POOL_TENANT and not pool_sid:
+            pool_sid = str(body.skill_id or "").strip()
+        source_owner = ""
         if pool_sid:
+            from neurova.core.tenant_scope import resolve_tenant
             from neurova.skills import library_service as _lib
 
-            acct = f"u:{current_user.get('user_id') or ''}"
+            if source_pool == _POOL_TENANT:
+                try:
+                    tenant_key = _lib.normalizeTenantKey(resolve_tenant(current_user))
+                except ValueError as bad:
+                    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(bad)) from bad
+                if not tenant_key:
+                    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="租户身份缺失")
+                source_owner = tenant_key
+                src_library = _lib.get_library(_lib.POOL_TENANT, tenant_key)
+                missing_detail = f"租户技能池无此技能: {pool_sid}"
+            else:
+                acct = f"u:{current_user.get('user_id') or ''}"
+                source_owner = acct
+                src_library = _lib.get_library(_lib.POOL_USER, acct)
+                missing_detail = f"用户私库无此技能: {pool_sid}"
             try:
-                src = _lib.get_library(_lib.POOL_USER, acct).get_skill_info(pool_sid)
+                src = src_library.get_skill_info(pool_sid)
             except ValueError as bad:
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(bad))
             if src is None:
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND,
-                    detail=f"用户私库无此技能: {pool_sid}",
+                    detail=missing_detail,
                 )
             _src_cfg = (src.get("manifest") or {}).get("config") or {}
             snapshot_cfg = {
@@ -1032,6 +1061,9 @@ async def submit_market_skill(
                 "submitted_by_name": str(current_user.get("username", "")),
                 # Wave H-W3：升级提交单型随单存档（review 分流依据）
                 "kind": kind,
+                # 来源池与来源归属随单存档（user / tenant；便于审计与升级回流）
+                "source_pool": source_pool,
+                "source_owner": source_owner,
                 # V 轮：可执行载荷快照（无则空 dict，物化侧按键透传）
                 "config": snapshot_cfg,
             }

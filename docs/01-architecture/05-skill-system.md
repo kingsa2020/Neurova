@@ -7,6 +7,33 @@
 > 工具序列在 `runtime.py`，schema 转换在 `tool_schema.py`；旧 `neurova/skill_system/`
 > 与记忆层影子 `Skill` 已退役。下文旧示例中的 `SkillInfo`/`skill_system` 路径仅作历史参考。
 
+## 0. 技能池隔离与共享模型（现行，2026-12-22）
+
+技能按归属分为四类存储池，全部经 `neurova/skills/library_service.py` 路由与单例化：
+
+| 池 | 路由/键 | 目录 | 隔离与写权 |
+|---|---|---|---|
+| agent | `get_library("agent", agent_id)` | `<数据根>/agents/<agent_id>/skills` | 按 `agent_id` 隔离；属主/admin 管理 |
+| tenant | `get_library("tenant", "t:<tenant_id>")` | `<数据根>/tenants/t%3A<tenant_id>/skills` | 按租户隔离；租户身份只从服务端 `resolve_tenant(current_user)` 派生，不接受客户端自报 |
+| public | `get_library("public")` | `<数据根>/public/skills` | 公共目录/上架面；仅管理员可 CRUD，其余写口是提交-审核物化 |
+| user | `get_library("user", "u:<id>" / "ch:<channel>:<sender>")` | `<数据根>/users/<key>/skills` | 兼容保留的个人私库 |
+
+**执行可见视图**（`skill_visibility.build_turn_view`）只合并 `tenant → user → agent` 三层，
+同名就近覆盖（agent 最高）；**public 不自动进入执行视图**——其他租户必须显式安装到自己的
+tenant 池（`POST /api/v1/skill-pool/tenant/skills/{id}/from-public`，副本+`transferred_from`
+血缘），因此公共技能不会绕过租户安装直接可调。
+
+**共享/上架流转**：
+- agent → 同租户 tenant：`POST /agent/{agent_id}/skills/{skill_id}/share-to-tenant` 或
+  `POST /transfers`（`transfer_type=agent_to_tenant`）；需 agent 属主/admin，且调用者租户与
+  agent 属主租户一致，落副本与血缘；
+- tenant → public：`POST /tenant/skills/{skill_id}/submit-public` 或
+  `POST /skills/submit`（`source_pool=tenant`）；进入现有 submissions 队列，**管理员审核通过**
+  后才物化进公共库/市场目录，未审不上架；
+- public → tenant：其他租户自助安装 `POST /tenant/skills/{skill_id}/from-public` 后进入其
+  tenant 池与执行视图。
+
+公共池管理端：`POST/PUT/DELETE /api/v1/skill-pool/public[/{skill_id}]`（`require_admin()`）。
 
 ## 1. 概述
 
