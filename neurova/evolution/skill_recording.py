@@ -19,7 +19,7 @@ handler 末段本就有 `if not self.tool_memory: return` 自行分流，外层�
 
 from neurova.core.logger import get_logger
 from neurova.evolution.skill_evidence import recordExecutionEvidence, summarizeSkillIO
-from neurova.skill_system import SkillEvent
+from neurova.skills.events import SkillEvent
 
 logger = get_logger(__name__)
 

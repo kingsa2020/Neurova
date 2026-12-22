@@ -1,9 +1,8 @@
 """
 TDD 测试:工具调用断点 V2-7 和 V2-8 修复
 
-V2-7 (MID): tool_router.py _resolve_skill_tool 对类 B 的
-  Dict[str, Tuple[Skill, Path]] 元组未解包,导致 proxy.description/parameters
-  为空。LLM 幻觉调用未在 tools 列表的 skill 名时触发。
+V2-7 (MID): tool_router.py _resolve_skill_tool 消费统一 Skill 模型；
+  旧 class B 的 (Skill, Path) tuple 已随 §4.4 单源收口退役。
 
 V2-8 (LOW): base.py _build_tools_from_skills 是死代码(无调用点),
   与 V2-1 同根 .skills bug,但已通过 V2-1 修复(property 已加)。
@@ -21,37 +20,25 @@ from tests.repo_paths import repo_path
 
 # 规范实现载体在包内 `skill_system/core.py`（顶层同名文件被同名包遮蔽期间的
 # 按路径反射加载，已随搬家一并退役）
-from neurova.skill_system.core import Skill
+from neurova.skills.models import Skill
 
 
 # ──────────────────────────────────────────────────────────────────
-# 切片 1 — V2-7: _resolve_skill_tool 必须解包类 B 的元组
+# 切片 1 — V2-7: _resolve_skill_tool 直接消费统一 Skill 模型
 # ──────────────────────────────────────────────────────────────────
 
-class TestResolveSkillToolUnpacksTuple:
-    """V2-7: _resolve_skill_tool 在 skills 字典值是元组时必须解包取 Skill。
+class TestResolveSkillToolUsesUnifiedSkill:
+    """§4.4 收口：class B 的 (Skill, Path) tuple 已随 skill_system 退役。"""
 
-    旧类 B（neurova.skills.registry.SkillRegistry，已随 2026-12-03 审计 D-04
-    退役）的 .skills 返回
-    Dict[str, Tuple[Skill, Path]]。原代码 `skill = skills[tool_name]`
-    直接拿到元组,后续 getattr(元组, "description", "") 返回空字符串。
-
-    修复:_resolve_skill_tool 在取到 skill 后,若是元组则解包取 [0]。
-    """
-
-    def test_resolve_skill_tool_unpacks_tuple_from_class_b(self):
-        """类 B 的 skills 字典值是 (Skill, Path) 元组时,proxy.description 非空。"""
+    def test_resolve_skill_tool_reads_unified_skill(self):
+        """registry.skills 的值就是统一 Skill 模型，proxy.description 直接可得。"""
         from neurova.tool_layers.tool_router import ToolRouter
 
-        # 构造类 B 风格的 skill_manager:has_skill 返回 True,
-        # skills 返回 Dict[str, Tuple[Skill, Path]]
         test_skill = Skill(name="weather", description="查询天气工具")
-        test_path = "/fake/path/to/skill.py"
 
         sm = MagicMock()
         sm.has_skill = MagicMock(return_value=True)
-        # 类 B 的 skills 是 Dict[str, Tuple[Skill, Path]]
-        sm.skills = {"weather": (test_skill, test_path)}
+        sm.skills = {"weather": test_skill}
 
         tr = ToolRouter.__new__(ToolRouter)
         tr._skill_manager = sm
@@ -61,17 +48,16 @@ class TestResolveSkillToolUnpacksTuple:
 
         assert proxy is not None, "应返回 proxy,而非 None"
         assert proxy.description == "查询天气工具", (
-            f"类 B 元组未解包,description 应为 '查询天气工具',实际:'{proxy.description}'"
+            f"description 应为 '查询天气工具',实际:'{proxy.description}'"
         )
 
-    def test_resolve_skill_tool_handles_class_a_dict(self):
-        """类 A 的 skills 字典值是 Skill 对象(非元组),应正常工作。"""
+    def test_resolve_skill_tool_handles_plain_skill_dict(self):
+        """skills 字典值是 Skill 对象时，应正常工作。"""
         from neurova.tool_layers.tool_router import ToolRouter
 
         test_skill = Skill(name="search", description="搜索工具")
         sm = MagicMock()
         sm.has_skill = MagicMock(return_value=True)
-        # 类 A 的 skills 是 Dict[str, Skill]
         sm.skills = {"search": test_skill}
 
         tr = ToolRouter.__new__(ToolRouter)

@@ -1,118 +1,29 @@
-"""
-Skill System - Skill 执行系统
-管理 Agent 可用的技能/工具，支持动态注册、执行和权限控制
+# -*- coding: utf-8 -*-
+"""技能运行时注册表与可执行技能（§4.4 单源收口）。
 
-D1 任务重构版本：
-- 增强事件触发能力（预留事件总线接口）
-- Skill 执行前后触发事件通知
-- 保持 SkillRegistry 向后兼容
+原 ``neurova/skill_system`` 包中的运行时能力（``SkillRegistry`` / 事件分发 /
+``ToolSequenceSkill`` / 内置回退技能 / 全局单例工厂）整体并入 ``neurova.skills``：
+- 领域模型唯一在 ``neurova.skills.models``（``Skill`` / ``SkillStatus`` / ``SkillResult``）；
+- 事件唯一在 ``neurova.skills.events``（``SkillEvent``）；
+- 本模块只保留运行时注册、执行、事件分发与内置工厂。
 """
 
-from neurova.core.logger import get_logger
-from neurova.core.tool_trace import beginToolTrace, endToolTrace
+from __future__ import annotations
+
 import asyncio
 import inspect
+import re
+import threading
 import time
-from dataclasses import dataclass, field
-from datetime import datetime
-from enum import Enum
 from typing import Any, Callable, Dict, List, Optional, Protocol, runtime_checkable
+
 from neurova.core.lazy_singleton import lazySingleton
+from neurova.core.logger import get_logger
+from neurova.core.tool_trace import beginToolTrace, endToolTrace
+from neurova.skills.events import SkillEvent
+from neurova.skills.models import Skill, SkillResult, SkillSource, SkillStatus
 
 logger = get_logger(__name__)
-
-
-class SkillStatus(str, Enum):
-    """Skill 状态（单一事实源）。
-
-    继承 str 是取长：`status == "active"` 的既有读法与枚举读法同时成立——
-    桥接层历史上直接写裸串 `"active"`，收口后不能反过来打断读方。
-    成员只留被消费的 ACTIVE/INACTIVE；LOADING/ERROR/DEPRECATED/BETA/EXPERIMENTAL
-    在仓内零读取点，按断点删除。
-    """
-
-    ACTIVE = "active"
-    INACTIVE = "inactive"
-
-
-@dataclass
-class SkillResult:
-    """Skill 执行结果"""
-
-    success: bool = True
-    data: Any = None
-    error: Optional[str] = None
-    metadata: Dict[str, Any] = field(default_factory=dict)
-    execution_time: float = 0.0
-
-
-@dataclass
-class SkillInfo:
-    """Skill 信息"""
-
-    name: str
-    description: str
-    version: str = "1.0.0"
-    author: str = ""
-    tags: List[str] = field(default_factory=list)
-    parameters: Dict[str, Any] = field(default_factory=dict)
-    required_params: List[str] = field(default_factory=list)
-    status: SkillStatus = SkillStatus.ACTIVE
-    created_at: datetime = field(default_factory=datetime.now)
-    updated_at: datetime = field(default_factory=datetime.now)
-
-
-class SkillEvent:
-    """Skill 事件"""
-
-    # 事件类型常量（与 _emit_event 传入的字符串一致，供按类型注册回调使用）
-    PRE_EXECUTE = "before_execute"
-    POST_EXECUTE = "after_execute"
-    ERROR = "error"
-
-    def __init__(self, event_type: str, skill_name: str, data: Any = None):
-        self.event_type = event_type
-        self.skill_name = skill_name
-        self.data = data
-        self.timestamp = datetime.now()
-
-    def to_dict(self) -> Dict[str, Any]:
-        return {
-            "event_type": self.event_type,
-            "skill_name": self.skill_name,
-            "data": self.data,
-            "timestamp": self.timestamp.isoformat(),
-        }
-
-
-class Skill:
-    """Skill 基类"""
-
-    def __init__(self, name: str, description: str = ""):
-        self.name = name
-        self.description = description
-        self.status = SkillStatus.ACTIVE
-
-    async def execute(self, params: Dict[str, Any], context: Optional[Dict] = None) -> SkillResult:
-        """
-        执行 Skill
-
-        Args:
-            params: 参数
-            context: 上下文
-
-        Returns:
-            执行结果
-        """
-        raise NotImplementedError("子类必须实现 execute 方法")
-
-    def get_info(self) -> SkillInfo:
-        """获取 Skill 信息"""
-        return SkillInfo(
-            name=self.name,
-            description=self.description,
-            status=self.status,
-        )
 
 
 class ToolSequenceSkill(Skill):
@@ -211,7 +122,7 @@ class ToolSequenceSkill(Skill):
                     ok = result is not None and bool(getattr(result, "success", False))
                     step_error = getattr(result, "error", None)
                     step_output = getattr(result, "result", None)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 单步异常转诚实失败结果
                 return SkillResult(
                     success=False,
                     error=f"第 {idx} 步工具 {tool_name} 异常: {exc}",
@@ -229,8 +140,6 @@ class ToolSequenceSkill(Skill):
         params: Dict[str, Any], step_outputs: Dict[int, Any]
     ) -> Dict[str, Any]:
         """把 `{step_<idx>.<field>}` 占位符替换为前序步骤输出。"""
-        import re
-
         pattern = re.compile(r"\{step_(\d+)(?:\.([\w\.]+))?\}")
 
         def lookup(match):
@@ -258,43 +167,32 @@ class ToolSequenceSkill(Skill):
 
 
 class MemorySkill(Skill):
-    """记忆 Skill"""
+    """记忆 Skill（内置 executor 不可用时的回退实现）"""
 
     def __init__(self, memory_manager=None):
-        super().__init__("memory", "记忆管理 Skill")
+        super().__init__(name="memory", description="记忆管理 Skill")
         self.memory_manager = memory_manager
 
-    async def execute(self, params: Dict[str, Any], context: Optional[Dict] = None) -> SkillResult:
-        """执行记忆操作"""
+    async def execute(
+        self, params: Dict[str, Any], context: Optional[Dict[str, Any]] = None
+    ) -> SkillResult:
         start_time = time.time()
-
         try:
             action = params.get("action", "search")
-
             if action == "search":
                 query = params.get("query", "")
                 results = await self._search_memory(query, params)
-                return SkillResult(
-                    success=True,
-                    data=results,
-                    execution_time=time.time() - start_time,
-                )
-            elif action == "store":
+                return SkillResult(success=True, data=results, execution_time=time.time() - start_time)
+            if action == "store":
                 content = params.get("content", "")
                 result = await self._store_memory(content, params)
-                return SkillResult(
-                    success=True,
-                    data=result,
-                    execution_time=time.time() - start_time,
-                )
-            else:
-                return SkillResult(
-                    success=False,
-                    error=f"未知操作: {action}",
-                    execution_time=time.time() - start_time,
-                )
-
-        except Exception as e:
+                return SkillResult(success=True, data=result, execution_time=time.time() - start_time)
+            return SkillResult(
+                success=False,
+                error=f"未知操作: {action}",
+                execution_time=time.time() - start_time,
+            )
+        except Exception as e:  # noqa: BLE001 - 技能执行失败以结果返回
             return SkillResult(
                 success=False,
                 error=str(e),
@@ -302,15 +200,14 @@ class MemorySkill(Skill):
             )
 
     async def _search_memory(self, query: str, params: Dict) -> List[Dict]:
-        """搜索记忆（P2-15 实装：走注入的记忆管理器 recall——原恒空 stub 让
-        回退分支的失败形态变成"查无记忆"而非报错）"""
+        """搜索记忆（走注入的记忆管理器 recall）"""
         if self.memory_manager is None:
             return []
         limit = int(params.get("limit", 5) or 5)
         return self.memory_manager.recall(query, limit=limit)
 
     async def _store_memory(self, content: str, params: Dict) -> Dict:
-        """存储记忆（P2-15 实装：走注入的记忆管理器 remember）"""
+        """存储记忆（走注入的记忆管理器 remember）"""
         if self.memory_manager is None:
             return {"stored": False, "error": "memory_manager 未注入"}
         memory_id = self.memory_manager.remember(content, auto_classify=False)
@@ -318,24 +215,20 @@ class MemorySkill(Skill):
 
 
 class WebSearchSkill(Skill):
-    """网络搜索 Skill"""
+    """网络搜索 Skill（内置 executor 不可用时的回退实现）"""
 
     def __init__(self):
-        super().__init__("web_search", "网络搜索 Skill")
+        super().__init__(name="web_search", description="网络搜索 Skill")
 
-    async def execute(self, params: Dict[str, Any], context: Optional[Dict] = None) -> SkillResult:
-        """执行网络搜索"""
+    async def execute(
+        self, params: Dict[str, Any], context: Optional[Dict[str, Any]] = None
+    ) -> SkillResult:
         start_time = time.time()
-
         try:
             query = params.get("query", "")
             results = await self._search_web(query, params)
-            return SkillResult(
-                success=True,
-                data=results,
-                execution_time=time.time() - start_time,
-            )
-        except Exception as e:
+            return SkillResult(success=True, data=results, execution_time=time.time() - start_time)
+        except Exception as e:  # noqa: BLE001 - 技能执行失败以结果返回
             return SkillResult(
                 success=False,
                 error=str(e),
@@ -343,18 +236,12 @@ class WebSearchSkill(Skill):
             )
 
     async def _search_web(self, query: str, params: Dict) -> List[Dict]:
-        """搜索网络
-
-        Bug W-4 修复: 原为 `return []` 空实现（stub），导致 Skill 路径即使被调用也返回空。
-        现使用 urllib 直接发起搜索请求，与 tool_executor._execute_web_search 逻辑对齐，
-        保证 WebSearchSkill 路径独立可用（不依赖 ToolExecutor / agent_ref）。
-        """
+        """搜索网络（urllib 直接发起请求，与防 SSRF 的 executor 路径解耦）"""
         if not query:
             return []
         try:
-            import urllib.request
             import urllib.parse
-            import re
+            import urllib.request
 
             url = f"https://www.google.com/search?q={urllib.parse.quote(query)}&hl=zh-CN"
             req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
@@ -369,48 +256,36 @@ class WebSearchSkill(Skill):
                     "snippet": text or f"搜索 '{query}' 完成，但未能提取摘要。",
                 }
             ]
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 回退搜索失败以条目返回
             return [{"query": query, "error": f"搜索失败: {e}"}]
 
 
 class FileOperationSkill(Skill):
-    """文件操作 Skill"""
+    """文件操作 Skill（内置 executor 不可用时的回退实现）"""
 
     def __init__(self):
-        super().__init__("file_operation", "文件操作 Skill")
+        super().__init__(name="file_operation", description="文件操作 Skill")
 
-    async def execute(self, params: Dict[str, Any], context: Optional[Dict] = None) -> SkillResult:
-        """执行文件操作"""
+    async def execute(
+        self, params: Dict[str, Any], context: Optional[Dict[str, Any]] = None
+    ) -> SkillResult:
         start_time = time.time()
-
         try:
             operation = params.get("operation", "read")
-
             if operation == "read":
-                file_path = params.get("file_path", "")
-                result = await self._read_file(file_path, params)
-                return SkillResult(
-                    success=True,
-                    data=result,
-                    execution_time=time.time() - start_time,
+                result = await self._read_file(params.get("file_path", ""), params)
+                return SkillResult(success=True, data=result, execution_time=time.time() - start_time)
+            if operation == "write":
+                result = await self._write_file(
+                    params.get("file_path", ""), params.get("content", ""), params
                 )
-            elif operation == "write":
-                file_path = params.get("file_path", "")
-                content = params.get("content", "")
-                result = await self._write_file(file_path, content, params)
-                return SkillResult(
-                    success=True,
-                    data=result,
-                    execution_time=time.time() - start_time,
-                )
-            else:
-                return SkillResult(
-                    success=False,
-                    error=f"未知操作: {operation}",
-                    execution_time=time.time() - start_time,
-                )
-
-        except Exception as e:
+                return SkillResult(success=True, data=result, execution_time=time.time() - start_time)
+            return SkillResult(
+                success=False,
+                error=f"未知操作: {operation}",
+                execution_time=time.time() - start_time,
+            )
+        except Exception as e:  # noqa: BLE001 - 技能执行失败以结果返回
             return SkillResult(
                 success=False,
                 error=str(e),
@@ -418,58 +293,41 @@ class FileOperationSkill(Skill):
             )
 
     async def _read_file(self, file_path: str, params: Dict) -> Dict:
-        """读取文件"""
         try:
             with open(file_path, "r", encoding="utf-8") as f:
-                content = f.read()
-                return {"content": content, "file_path": file_path}
-        except Exception as e:
+                return {"content": f.read(), "file_path": file_path}
+        except Exception as e:  # noqa: BLE001 - 文件读取失败以错误字典返回
             return {"error": str(e)}
 
     async def _write_file(self, file_path: str, content: str, params: Dict) -> Dict:
-        """写入文件"""
         try:
             with open(file_path, "w", encoding="utf-8") as f:
                 f.write(content)
-                return {"success": True, "file_path": file_path}
-        except Exception as e:
+            return {"success": True, "file_path": file_path}
+        except Exception as e:  # noqa: BLE001 - 文件写入失败以错误字典返回
             return {"error": str(e)}
 
 
 @runtime_checkable
 class SkillRegistryProtocol(Protocol):
-    """SkillRegistry 统一接口协议(架构深化候选 1)。
-
-    根因: 类 A (neurova/skill_system.py SkillRegistry) 和类 B
-    (neurova/skills/registry.py SkillRegistry) API 完全不兼容,导致
-    V2-1/V2-2/V2-5/V2-7 四处静默失败。此 Protocol 显式声明统一 seam,
-    两个实现都应满足此接口。调用方应依赖 Protocol 而非具体类。
-
-    Deletion test: 删除此 Protocol 后,API 不匹配的 complexity 重新散布到
-    orchestrator/tool_router/chat_pipeline 三个调用方,因此 Protocol earns its keep。
+    """SkillRegistry 统一接口协议（唯一运行时实现）。
 
     Interface(seam):
-        - skills: Dict[str, Skill] — 已注册 Skill 字典(类 B 实现需解包元组)
+        - skills: Dict[str, Skill] — 已注册 Skill 字典
         - get_skill(name) -> Skill | None — 定位单个 Skill 的唯一取键口
         - register(skill: Skill) -> None — 注册单个 Skill
-        - register_skill(manifest, path=None) -> bool — 兼容 API,接受 manifest
-        - list_skills() -> List[Any] — 列出所有 Skill 信息
-        - execute_skill(name, args, context=None) -> Any — 异步执行 Skill
+        - register_skill(manifest, path=None) -> bool — manifest 兼容入口
+        - list_skills() -> List[Skill] — 列出所有 Skill 信息快照
+        - execute_skill(name, args, context=None) -> SkillResult — 异步执行 Skill
     """
 
     @property
     def skills(self) -> Dict[str, "Skill"]:
-        """已注册的 Skill 字典。"""
+        """已注册的 Skill 字典快照。"""
         ...
 
     def get_skill(self, skill_name: str) -> Optional["Skill"]:
-        """定位单个 Skill——name 与身份域两个形态都归一到同一个对象。
-
-        工单 014 把它补进协议面：此前协议没有"定位"这一口，调用方只能
-        `skills.get(name)` 字典直取，那是只认 name 的第二套键域，与进化侧
-        身份域（skill_id）在 id != name 时分叉。类 B 已退役（ADR 0011），
-        "get_skill 可能是协程"的歧义不复存在。
-        """
+        """定位单个 Skill——name 与身份域两个形态都归一到同一个对象。"""
         ...
 
     def register(self, skill: "Skill") -> None:
@@ -480,7 +338,7 @@ class SkillRegistryProtocol(Protocol):
         """兼容 API:接受 manifest 对象注册 Skill。"""
         ...
 
-    def list_skills(self) -> List[Any]:
+    def list_skills(self) -> List["Skill"]:
         """列出所有 Skill 信息。"""
         ...
 
@@ -496,14 +354,13 @@ class SkillRegistry:
 
     def __init__(self):
         self._skills: Dict[str, Skill] = {}
-        # 身份域索引（工单 014）：skill_id/id → 同一个 Skill 对象。
+        # 身份域索引：skill_id/id → 同一个 Skill 对象。
         # 主字典按 skill.name 建键（name 是执行与展示域：工具清单、LLM 调用都用它），
         # 而进化侧取键拿的是 resolve_skill_identity()（skill_id 优先）—— 两者在
-        # id != name 时不是同一个串，于是改进/启停/执行全在静默取空。
+        # id != name 时不是同一个串，统一在这里建档，避免消费方各写一套取键。
         self._identity_index: Dict[str, Skill] = {}
         self._event_handlers: List[Callable] = []
         self._event_callbacks: Dict[str, List[Callable]] = {}
-        import threading
         self._registration_lock = threading.RLock()
         # 同名覆盖计数（工单 006 的可观测读数，供运维复算存量库的冲突规模）
         self._name_collision_count = 0
@@ -516,30 +373,26 @@ class SkillRegistry:
         self.tool_router = tool_router
 
     def register(self, skill: Skill):
-        """注册 Skill。
-
-        Wave G-2 注册边界单源化：入口处 canonicalize——无显式 skill_id 的
-        运行时对象补写身份（fallback=注册键名），此后所有消费方（漏斗/记账/
-        schema/API）对注册对象的取值恒单跳命中 skill_id；已有身份永不覆写
-        （工具名与账本 id 可以合法不同，覆写撕裂血缘）。
-        """
+        """注册 Skill（注册边界 canonicalize 身份 + 指纹去重 + 同名覆盖计数）。"""
+        from neurova.skills.creation_governance import manifest_fingerprint
         from neurova.skills.skill_contract import canonicalize_skill_identity
 
-        from neurova.skills.creation_governance import manifest_fingerprint
-
         with self._registration_lock:
-            key = manifest_fingerprint({"config": getattr(skill, "config", {}),
-                                        "description": skill.description})
+            key = manifest_fingerprint(
+                {"config": getattr(skill, "config", {}),
+                 "description": getattr(skill, "description", "")}
+            )
             for existing in self._skills.values():
-                if key and manifest_fingerprint({"config": getattr(existing, "config", {}),
-                                                  "description": existing.description}) == key:
+                if key and manifest_fingerprint(
+                    {"config": getattr(existing, "config", {}),
+                     "description": getattr(existing, "description", "")}
+                ) == key:
                     return existing
             # canonicalize 已经算出最终身份，直接用它登记，不再二次解析
             identity = canonicalize_skill_identity(skill, fallback=getattr(skill, "name", "") or "")
-            # 同名覆盖告警（工单 006 / 审计 L-06b）：注册表按 `skill.name` 建键，
-            # 而身份是 `skill_id`——`name ≠ skill_id` 的自动技能（历史生成器遗留）
-            # 会**静默**顶掉先到的同名条目，工具面永远看不到少了一个。此处只出声
-            # 不硬拒（存量库当场硬拒会让装配失败），迁移方案另票。
+            # 同名覆盖告警：注册表按 `skill.name` 建键，而身份是 `skill_id`——
+            # `name ≠ skill_id` 的自动技能会静默顶掉先到的同名条目；此处只出声不硬拒
+            # （存量库当场硬拒会让装配失败），计数可观测。
             self._warn_on_name_collision(skill)
             self._skills[skill.name] = skill
             if identity:
@@ -570,80 +423,94 @@ class SkillRegistry:
         with self._registration_lock:
             return dict(self._skills)
 
+    @staticmethod
+    def _applyManifestFields(target: Skill, manifest: Any, config_dict: Dict[str, Any]) -> None:
+        """把 manifest 身份/元数据复制到运行时 Skill（同一模型，不丢失字段）。"""
+        target.id = str(getattr(manifest, "id", "") or getattr(manifest, "skill_id", "") or "")
+        target.version = str(getattr(manifest, "version", "1.0.0") or "1.0.0")
+        target.author = str(getattr(manifest, "author", "") or "")
+        target.source = getattr(manifest, "source", SkillSource.LOCAL)
+        target.enabled = bool(getattr(manifest, "enabled", True))
+        target.metadata = getattr(manifest, "metadata", None)
+        target.config = config_dict
+        target.created_at = str(getattr(manifest, "created_at", "") or "")
+        target.updated_at = str(getattr(manifest, "updated_at", "") or "")
+        target.permissions = getattr(manifest, "permissions", None)
+        target.status = getattr(manifest, "status", SkillStatus.ACTIVE)
+        target.tags = list(getattr(manifest, "tags", []) or [])
+        target.parameters = getattr(manifest, "parameters", {}) or {}
+        target.required_params = list(getattr(manifest, "required_params", []) or [])
+        target.category = str(getattr(manifest, "category", "general") or "general")
+        target.usage_count = int(getattr(manifest, "usage_count", 0) or 0)
+        target.success_rate = float(getattr(manifest, "success_rate", 0.0) or 0.0)
+
     def register_skill(self, manifest, path=None) -> bool:
-        """兼容 API:接受 manifest + path 两参数注册 Skill。
+        """接受 manifest + path 两参数注册 Skill（模型统一后的唯一 manifest 入口）。
 
-        Bug V2-5 修复:chat_pipeline.py:647 调用
-        `skill_registry.register_skill(manifest, sentinel_path)`,
-        但类 A SkillRegistry 只有 `register(skill)`(单参数),
-        调用抛 AttributeError,被 except 吞掉,合成工具永远无法注册。
-
-        此方法接受 manifest 对象,从中提取 name/description 构造 Skill 后
-        委托到 register()。如果 manifest 已是 Skill 实例,直接注册。
-
-        当 manifest.config 含 tool_sequence（来自模式挖掘 / NL 合成 / AutoSkillBuilder
-        的自动技能 manifest）时，自动构造可执行的 ToolSequenceSkill，
-        让"能看见不能调"的空壳变回真正可运行的技能。
+        - 已是可执行子类（ExecutorBackedSkill / ToolSequenceSkill / 用户子类）：直接注册；
+        - manifest 含 tool_sequence：构造 ToolSequenceSkill 并保留 manifest 全部字段；
+        - 其余 manifest：构造运行时 Skill 对象（配置/权限/身份不丢失）。
         """
         try:
-            if isinstance(manifest, Skill):
+            if isinstance(manifest, Skill) and type(manifest) is not Skill:
                 self.register(manifest)
                 return True
-            name = getattr(manifest, "name", None) or getattr(manifest, "id", None) or str(manifest)
-            description = getattr(manifest, "description", "") or ""
+
+            if isinstance(manifest, Skill):
+                name = manifest.name or manifest.id or str(manifest)
+                description = manifest.description or ""
+            else:
+                name = getattr(manifest, "name", None) or getattr(manifest, "id", None) or str(manifest)
+                description = getattr(manifest, "description", "") or ""
             _config = getattr(manifest, "config", None)
-            config_dict = _config if isinstance(_config, dict) else {}
+            config_dict = dict(_config) if isinstance(_config, dict) else {}
 
             # P0-4：manifest 携带的权限声明并入 config（运行时按声明裁决）
             _perm_raw = getattr(manifest, "permissions", None)
             if _perm_raw is not None and "permissions" not in config_dict:
-                _perm_dict = (
-                    _perm_raw.to_dict() if hasattr(_perm_raw, "to_dict") else _perm_raw
-                )
+                _perm_dict = _perm_raw.to_dict() if hasattr(_perm_raw, "to_dict") else _perm_raw
                 if isinstance(_perm_dict, dict):
                     config_dict = {**config_dict, "permissions": _perm_dict}
 
             # 自动技能：含 tool_sequence 时构造可执行子类
             if isinstance(config_dict.get("tool_sequence"), list) and config_dict["tool_sequence"]:
                 tool_router = getattr(self, "tool_router", None)
-                skill = ToolSequenceSkill(
+                skill: Skill = ToolSequenceSkill(
                     name=name,
                     description=description,
                     tool_sequence=config_dict["tool_sequence"],
                     tool_router=tool_router,
                 )
-                skill.config = config_dict  # 保留原 manifest 的所有元数据
+                self._applyManifestFields(skill, manifest, config_dict)
                 self._carry_manifest_identity(skill, manifest)
                 self.register(skill)
                 return True
 
             skill = Skill(name=name, description=description)
-            skill.config = config_dict
+            self._applyManifestFields(skill, manifest, config_dict)
             self._carry_manifest_identity(skill, manifest)
             self.register(skill)
             return True
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - 兼容入口返回布尔，故障出声
+            logger.warning("技能 manifest 注册失败（%s）: %s", manifest, exc)
             return False
 
     @staticmethod
     def _carry_manifest_identity(skill, manifest) -> None:
-        """register_skill 兼容 API 边界：manifest 上的账本身份（id/skill_id）
-        传递给运行时对象——注册键=name 不得冒充身份（Wave G-2 单源化）。"""
+        """register_skill 兼容 API 边界：manifest 账本身份（id/skill_id）传给运行时对象。"""
         from neurova.skills.skill_contract import resolve_skill_identity
 
         ident = resolve_skill_identity(manifest)
+        if not ident:
+            return
         try:
-            if ident and not (getattr(skill, "skill_id", "") or "").strip():
+            if not (getattr(skill, "skill_id", "") or "").strip():
                 skill.skill_id = ident
-        except Exception:  # noqa: BLE001 - 只读对象降级，register() 仍按 name 归一
-            pass
+        except Exception as exc:  # noqa: BLE001 - 只读对象降级，register() 仍按 name 归一
+            logger.debug("技能 %s 身份字段写入失败，回退注册键名: %s", ident, exc)
 
     def _lookup(self, key: str) -> Optional[Skill]:
-        """注册表唯一的取键口：name 与身份域都归一到同一个对象（工单 014）。
-
-        归一只做在这里，不在 8 个调用方各写一次 resolve —— 那会长出第 9 处口径，
-        而两处口径迟早漂移（本批一路在拆的就是这个）。
-        """
+        """注册表唯一的取键口：name 与身份域都归一到同一个对象。"""
         with self._registration_lock:
             skill = self._skills.get(key)
             if skill is not None:
@@ -651,11 +518,7 @@ class SkillRegistry:
             return self._identity_index.get(key)
 
     def set_skill_enabled(self, skill_name: str, enabled: bool) -> bool:
-        """启用/禁用技能（2026-09-07 C1 闭环：skill 端点 enable/disable 的真实实现）。
-
-        Returns:
-            True 表示状态已变更；技能不存在返回 False。
-        """
+        """启用/禁用技能。Returns: True 表示状态已变更；技能不存在返回 False。"""
         with self._registration_lock:
             skill = self._lookup(skill_name)
             if skill is None:
@@ -682,8 +545,8 @@ class SkillRegistry:
         """检查 Skill 是否存在（与 get_skill 同一口径，不许两套判定）"""
         return self._lookup(skill_name) is not None
 
-    def list_skills(self) -> List[SkillInfo]:
-        """列出所有 Skill"""
+    def list_skills(self) -> List[Skill]:
+        """列出所有 Skill 信息快照（返回统一 Skill 模型，不再有独立 SkillInfo 类）。"""
         with self._registration_lock:
             skills = list(self._skills.values())
         return [skill.get_info() for skill in skills]
@@ -733,8 +596,7 @@ class SkillRegistry:
             )
 
             return result
-        except Exception as e:
-            # 触发错误事件
+        except Exception as e:  # noqa: BLE001 - 执行异常转为失败结果并触发错误事件
             self._emit_event(
                 "error", skill_name, {"error": str(e)}, params=params, context=context,
                 trace=trace,
@@ -750,9 +612,8 @@ class SkillRegistry:
     def register_event_callback(self, event_type: str, handler: Callable):
         """按事件类型注册回调。
 
-        与 add_event_handler(handler) 不同：此回调按 event_type 触发，
         handler 收到 (skill, data) 两个参数（skill 为 None 表示未注册的 skill）。
-        供 agent_core._init_router 按 SkillEvent.POST_EXECUTE 等事件类型注册回调。
+        供 agent_core 按 SkillEvent.POST_EXECUTE 等事件类型注册回调。
         """
         self._event_callbacks.setdefault(event_type, []).append(handler)
 
@@ -768,8 +629,8 @@ class SkillRegistry:
         for handler in self._event_handlers:
             try:
                 handler(event)
-            except Exception as e:
-                get_logger(__name__).error(f"事件处理失败: {e}")
+            except Exception as e:  # noqa: BLE001 - 回调异常不得打断执行
+                logger.error(f"事件处理失败: {e}")
         # 按事件类型分发给 register_event_callback 注册的回调（传 skill + data）
         skill = self._lookup(skill_name)
         for handler in self._event_callbacks.get(event_type, []):
@@ -778,8 +639,8 @@ class SkillRegistry:
                     handler(skill, data, **meta)
                 else:
                     handler(skill, data)
-            except Exception as e:
-                get_logger(__name__).error(f"事件回调处理失败: {e}")
+            except Exception as e:  # noqa: BLE001 - 回调异常不得打断执行
+                logger.error(f"事件回调处理失败: {e}")
 
 
 def _accepts_event_meta(handler: Callable) -> bool:
@@ -792,26 +653,19 @@ def _accepts_event_meta(handler: Callable) -> bool:
 
 
 def create_default_skills(memory_manager=None) -> SkillRegistry:
-    """
-    创建默认 Skill 注册表
+    """创建默认 Skill 注册表。
 
-    Args:
-        memory_manager: 记忆管理器
-
-    Returns:
-        Skill 注册表
+    优先使用内置 executor（功能更完整，且文件操作带沙箱路径防护），通过
+    ExecutorBackedSkill 桥接为异步 Skill；注册失败才回退到内置 Skill 子类。
     """
     registry = SkillRegistry()
 
-    # 优先使用内置 executor（功能更完整，且文件操作带沙箱路径防护）。
-    # 通过 ExecutorBackedSkill 把同步 executor 桥接为异步 Skill，
-    # 使 execute_skill() 真正调用到这些 executor 的实现。
     try:
         from neurova.skills.builtin import create_builtin_skills
 
         for skill in create_builtin_skills(memory_manager):
             registry.register(skill)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 内置 executor 初始化失败时回退
         logger.warning("内置 executor 注册失败，回退到内置 Skill 子类: %s", exc)
         registry.register(MemorySkill(memory_manager))
         registry.register(WebSearchSkill())
@@ -830,18 +684,29 @@ _skill_registry_singleton = None
 def registered_collision_count() -> int:
     """已创建的注册表上的同名覆盖累计次数（未创建时为 0）。
 
-    观测面读数（工单 006）：跨模块直接读模块私有量会绕过包代理，故在此开一个
-    只读取数口。**抓指标绝不懒建注册表**——没有注册表就是 0，不为读数造对象。
+    观测面读数图标：**抓指标绝不懒建注册表**——没有注册表就是 0，不为读数造对象。
     """
     return int(getattr(_skill_registry_singleton, "_name_collision_count", 0) or 0)
 
 
 @lazySingleton("_skill_registry_singleton")
 def get_skill_registry(memory_manager=None) -> "SkillRegistry":
-    """获取全局 SkillRegistry 单例。
-
-    生产代码（如 neurflow/node_registry.py、adapters.py）通过
-    `from neurova.skill_system import get_skill_registry` 获取默认注册表。
-    首次调用时惰性创建；后续调用（无论是否传 memory_manager）返回同一实例。
-    """
+    """获取全局 SkillRegistry 单例（首次调用惰性创建，后续返回同一实例）。"""
     return create_default_skills(memory_manager)
+
+
+__all__ = [
+    "SkillRegistry",
+    "SkillRegistryProtocol",
+    "ToolSequenceSkill",
+    "MemorySkill",
+    "WebSearchSkill",
+    "FileOperationSkill",
+    "create_default_skills",
+    "get_skill_registry",
+    "registered_collision_count",
+    "Skill",
+    "SkillResult",
+    "SkillStatus",
+    "SkillEvent",
+]

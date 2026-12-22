@@ -107,100 +107,42 @@ class TestSilentExceptReplacedWithLoggerException:
 
 
 # ──────────────────────────────────────────────────────────────────
-# 候选 2: _unpack_skill helper 提取
+# 候选 2: tuple 解包适配退役 → 统一 Skill 模型直通
 # ──────────────────────────────────────────────────────────────────
 
-# 规范实现载体就在包内 `skill_system/core.py`——直接导入即可（此前顶层同名文件
-# 被包遮蔽，只能按路径反射加载）
-from neurova.skill_system.core import Skill
+from neurova.skills.models import Skill
 
 
-class TestUnpackSkillHelper:
-    """候选 2: ToolRouter 提取 _unpack_skill(value) -> Skill 私有 helper。
+class TestUnpackAdapterRetired:
+    """§4.4 收口：class B 的 tuple 包装随 skill_system 退役，不再需要解包 helper。"""
 
-    根因: V2-2 和 V2-7 都在 tool_router.py 内重复实现
-    "如果是元组/列表则取 [0]" 的解包逻辑,分散在两个方法中。
-
-    修复: 提取 _unpack_skill 私有方法,两处调用点共用。
-    收益: Locality↑(单点维护)、Testability↑(helper 可独立单测)。
-    """
-
-    def test_unpack_skill_method_exists(self):
-        """ToolRouter 应有 _unpack_skill 私有方法。"""
+    def test_unpack_skill_adapter_is_gone(self):
         from neurova.tool_layers.tool_router import ToolRouter
-        assert hasattr(ToolRouter, "_unpack_skill"), (
-            "ToolRouter 应提取 _unpack_skill(value) -> Skill 私有 helper,"
-            "收敛 V2-2 和 V2-7 的元组解包重复逻辑。"
+
+        assert not hasattr(ToolRouter, "_unpack_skill"), (
+            "旧 tuple 解包 helper 仍在——技能模型统一后直接消费 Skill 对象"
         )
 
-    def test_unpack_skill_returns_skill_from_tuple(self):
-        """_unpack_skill 对 (Skill, Path) 元组返回 Skill。"""
+    def test_compat_namespace_is_not_importable(self):
+        import importlib
+
+        import pytest
+
+        with pytest.raises(ModuleNotFoundError):
+            importlib.import_module("neurova.skill_system.compat")
+
+    def test_tool_router_reads_unified_skill_directly(self):
+        from neurova.skills.runtime import SkillRegistry
         from neurova.tool_layers.tool_router import ToolRouter
-        test_skill = Skill(name="weather", description="天气")
-        test_path = "/fake/path.py"
-        tr = ToolRouter.__new__(ToolRouter)
-        result = tr._unpack_skill((test_skill, test_path))
-        assert result is test_skill, (
-            f"元组 (Skill, Path) 应解包返回 Skill,实际:{type(result)}"
-        )
 
-    def test_unpack_skill_returns_skill_from_list(self):
-        """_unpack_skill 对 [Skill, Path] 列表返回 Skill。"""
-        from neurova.tool_layers.tool_router import ToolRouter
-        test_skill = Skill(name="search", description="搜索")
-        tr = ToolRouter.__new__(ToolRouter)
-        result = tr._unpack_skill([test_skill, "/path"])
-        assert result is test_skill
-
-    def test_unpack_skill_passes_through_plain_skill(self):
-        """_unpack_skill 对裸 Skill 对象直接返回。"""
-        from neurova.tool_layers.tool_router import ToolRouter
-        test_skill = Skill(name="plain", description="裸 Skill")
-        tr = ToolRouter.__new__(ToolRouter)
-        result = tr._unpack_skill(test_skill)
-        assert result is test_skill, (
-            "裸 Skill 对象应直接返回,不应包装或复制。"
-        )
-
-    def test_unpack_skill_used_in_discover_skill_tools(self):
-        """_discover_skill_tools 应调用 _unpack_skill(消除重复逻辑)。"""
-        src = open(
-            repo_str("neurova/tool_layers/tool_router.py"),
-            encoding="utf-8",
-        ).read()
-        src_no_comments = re.sub(r'#.*', '', src)
-        # 查找 _discover_skill_tools 内是否调用 self._unpack_skill
-        # 提取 _discover_skill_tools 方法体
-        match = re.search(
-            r'def\s+_discover_skill_tools\s*\([^)]*\)[^:]*:.*?(?=\n    def\s|\n    async def\s|\nclass\s|\Z)',
-            src_no_comments,
-            re.DOTALL
-        )
-        assert match, "未找到 _discover_skill_tools 方法"
-        method_body = match.group(0)
-        assert "self._unpack_skill" in method_body, (
-            "_discover_skill_tools 应调用 self._unpack_skill,"
-            "而非内联 isinstance(skill, (tuple, list)) + skill[0] 逻辑。"
-        )
-
-    def test_unpack_skill_used_in_resolve_skill_tool(self):
-        """_resolve_skill_tool 应调用 _unpack_skill(消除重复逻辑)。"""
-        src = open(
-            repo_str("neurova/tool_layers/tool_router.py"),
-            encoding="utf-8",
-        ).read()
-        src_no_comments = re.sub(r'#.*', '', src)
-        match = re.search(
-            r'(?:async\s+)?def\s+_resolve_skill_tool\s*\([^)]*\)[^:]*:.*?(?=\n    def\s|\n    async def\s|\nclass\s|\Z)',
-            src_no_comments,
-            re.DOTALL
-        )
-        assert match, "未找到 _resolve_skill_tool 方法"
-        method_body = match.group(0)
-        assert "self._unpack_skill" in method_body, (
-            "_resolve_skill_tool 应调用 self._unpack_skill,"
-            "而非内联 isinstance(skill, (tuple, list)) + skill[0] 逻辑。"
-        )
+        registry = SkillRegistry()
+        skill = Skill(id="weather", name="weather", description="天气", parameters={"q": {"type": "string"}})
+        registry.register(skill)
+        router = ToolRouter()
+        router.set_skill_manager(registry)
+        tools = router._discover_skill_tools()
+        assert tools["weather"].description == "天气"
+        assert tools["weather"].parameters == {"q": {"type": "string"}}
 
 
 # ──────────────────────────────────────────────────────────────────
@@ -224,16 +166,16 @@ class TestSkillRegistryProtocol:
         - execute_skill(name, args) -> Any  (两者都有)
     """
 
-    def test_protocol_defined_in_skill_system(self):
-        """neurova/skill_system.py 应定义 SkillRegistryProtocol。"""
+    def test_protocol_defined_in_skill_runtime(self):
+        """neurova/skills/runtime.py 应定义 SkillRegistryProtocol。"""
         src = open(
-            repo_str("neurova/skill_system/core.py"),
+            repo_str("neurova/skills/runtime.py"),
             encoding="utf-8",
         ).read()
         src_no_comments = re.sub(r'#.*', '', src)
         assert "SkillRegistryProtocol" in src_no_comments, (
-            "skill_system.py 应定义 SkillRegistryProtocol (typing.Protocol),"
-            "显式声明统一接口,作为类 A 和类 B 的 seam。"
+            "runtime.py 应定义 SkillRegistryProtocol (typing.Protocol),"
+            "显式声明唯一运行时注册表接口。"
         )
         # 应使用 typing.Protocol 或 runtime_checkable
         assert "Protocol" in src_no_comments, (
@@ -243,7 +185,7 @@ class TestSkillRegistryProtocol:
     def test_protocol_declares_skills_attribute(self):
         """Protocol 应声明 skills: Dict[str, Skill] 接口。"""
         src = open(
-            repo_str("neurova/skill_system/core.py"),
+            repo_str("neurova/skills/runtime.py"),
             encoding="utf-8",
         ).read()
         src_no_comments = re.sub(r'#.*', '', src)
@@ -262,7 +204,7 @@ class TestSkillRegistryProtocol:
     def test_protocol_declares_register_and_register_skill(self):
         """Protocol 应声明 register 和 register_skill 两个方法接口。"""
         src = open(
-            repo_str("neurova/skill_system/core.py"),
+            repo_str("neurova/skills/runtime.py"),
             encoding="utf-8",
         ).read()
         src_no_comments = re.sub(r'#.*', '', src)
@@ -283,7 +225,7 @@ class TestSkillRegistryProtocol:
     def test_protocol_declares_list_skills_and_execute_skill(self):
         """Protocol 应声明 list_skills 和 execute_skill 接口。"""
         src = open(
-            repo_str("neurova/skill_system/core.py"),
+            repo_str("neurova/skills/runtime.py"),
             encoding="utf-8",
         ).read()
         src_no_comments = re.sub(r'#.*', '', src)
@@ -303,7 +245,7 @@ class TestSkillRegistryProtocol:
 
     def test_class_a_satisfies_protocol(self):
         """类 A SkillRegistry 应满足 SkillRegistryProtocol 接口。"""
-        from neurova.skill_system.core import SkillRegistry as SkillRegistryClassA
+        from neurova.skills.runtime import SkillRegistry as SkillRegistryClassA
 
         instance = SkillRegistryClassA.__new__(SkillRegistryClassA)
         instance._skills = {}
@@ -313,17 +255,12 @@ class TestSkillRegistryProtocol:
                 f"类 A SkillRegistry 应实现 Protocol 的 '{method}' 接口"
             )
 
-    def test_protocol_exported_from_skill_system_package(self):
-        """SkillRegistryProtocol 应从 neurova.skill_system 包可导入。"""
-        # 规范实现载体在 neurova/skill_system/core.py，经包门面静态导出
-        src = open(
-            repo_str("neurova/skill_system/__init__.py"),
-            encoding="utf-8",
-        ).read()
-        assert "SkillRegistryProtocol" in src, (
-            "SkillRegistryProtocol 应从 neurova.skill_system 包导出,"
-            "使调用方可用 'from neurova.skill_system import SkillRegistryProtocol'。"
-        )
+    def test_protocol_exported_from_skill_runtime(self):
+        """SkillRegistryProtocol 应从 neurova.skills.runtime 导出。"""
+        from neurova.skills import runtime as runtime_mod
+
+        assert "SkillRegistryProtocol" in runtime_mod.__all__
+        assert runtime_mod.SkillRegistryProtocol is not None
 
 
 # ──────────────────────────────────────────────────────────────────

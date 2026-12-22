@@ -413,7 +413,7 @@ def _sync_skills_from_registry(registry: NodeRegistry) -> int:
     """
     try:
         from neurova.collaboration.neurflow.adapters import skill_to_node
-        from neurova.skill_system import get_skill_registry
+        from neurova.skills.runtime import get_skill_registry
 
         skill_registry = get_skill_registry()
 

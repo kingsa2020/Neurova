@@ -252,7 +252,7 @@ def test_catalog_section_normal_when_not_off():
 async def test_build_tools_skips_skills_when_off():
     from unittest.mock import AsyncMock, MagicMock
 
-    from neurova.skill_system import SkillResult  # noqa: F401  (注册表替身契约同款)
+    from neurova.skills.models import SkillResult
     from neurova.tool_executor import ToolExecutor  # noqa: F401 - 保 import 顺序稳定
 
     from neurova.context.orchestrator import _build_tools_for_llm
@@ -263,7 +263,7 @@ async def test_build_tools_skips_skills_when_off():
     skill.config = {}
     skill._get_parameters.return_value = {}
     registry = MagicMock()
-    registry.skills = {"normal_skill": (skill, None)}
+    registry.skills = {"normal_skill": skill}
 
     self_mock = MagicMock(spec=[])
     self_mock.config = MagicMock()

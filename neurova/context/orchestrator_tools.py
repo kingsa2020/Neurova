@@ -396,8 +396,6 @@ async def _build_tools_for_llm(self) -> Optional[List[Dict]]:
         pass
     if self.skill_registry and not _skills_off:
         try:
-            from neurova.skill_system.compat import unpack_skill  # H2 fix: 解包 class B 的 tuple
-
             # P2-5 paths 条件激活 + P2-2 阶梯预算 + Wave E 召回闭环：
             # 质量熔断（恒启用，预算开关与否都生效——它是安全闸不是优化）与
             # 语义档（bge ONNX，引擎缺失/失败优雅降级纯关键词）。
@@ -448,10 +446,7 @@ async def _build_tools_for_llm(self) -> Optional[List[Dict]]:
             if _view is not None:
                 _quality_lookup = _view.quality_for
 
-            _items = [
-                (n, unpack_skill(raw))
-                for n, raw in self.skill_registry.skills.items()
-            ]
+            _items = list(self.skill_registry.skills.items())
             if _view is not None:
                 _items = [(n, s) for n, s in _items if _view.invocable(n)]
             # 质量熔断先行（quality_blocked 单源判据）
@@ -527,11 +522,11 @@ async def _build_tools_for_llm(self) -> Optional[List[Dict]]:
                 # （人肉/API 仍可调用——SkillRegistry 与执行路径不受影响）
                 if isinstance(getattr(skill, "config", None), dict) and skill.config.get("model_invocable") is False:
                     continue
-                # 尝试用 OpenAI Schema Adapter 生成带参数的 schema
+                # 尝试用 OpenAI Schema 转换器生成带参数的 schema
                 try:
-                    from neurova.skill_system.compat import OpenAISchemaAdapter
+                    from neurova.skills.tool_schema import skillToToolSchema
 
-                    schema = OpenAISchemaAdapter.skill_to_tool_schema(skill)
+                    schema = skillToToolSchema(skill)
                 except ImportError:
                     # Fallback：用 _get_parameters() 构建
                     params_info = skill._get_parameters() if hasattr(skill, "_get_parameters") else {}

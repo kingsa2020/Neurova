@@ -72,7 +72,7 @@ class GeneticGateTest(unittest.TestCase):
 
     def test_genetic_registers_disabled_when_gated(self):
         from neurova.evolution.genetic_engine import ToolGeneticEngine, ToolGenotype
-        from neurova.skill_system import SkillRegistry
+        from neurova.skills.runtime import SkillRegistry
 
         registry = SkillRegistry()
         gen = ToolGeneticEngine()
@@ -89,13 +89,13 @@ class GeneticGateTest(unittest.TestCase):
         self.assertFalse(registry.set_skill_enabled.__self__ is None)  # registry 完好
         skill = registry.get_skill("genetic_search_tool_file_tool")
         self.assertIsNotNone(skill)
-        from neurova.skill_system import SkillStatus
+        from neurova.skills.models import SkillStatus
 
         self.assertEqual(skill.status, SkillStatus.INACTIVE, "评审闸开启：遗传产物注册即禁用")
 
     def test_genetic_registers_active_when_gate_off(self):
         from neurova.evolution.genetic_engine import ToolGeneticEngine, ToolGenotype
-        from neurova.skill_system import SkillRegistry
+        from neurova.skills.runtime import SkillRegistry
 
         registry = SkillRegistry()
         gen = ToolGeneticEngine()
@@ -109,14 +109,14 @@ class GeneticGateTest(unittest.TestCase):
             self.seed(gen)
             self.assertEqual(gen.register_to_skill_registry(registry, self.service), 1)
         skill = registry.get_skill("genetic_search_tool_file_tool")
-        from neurova.skill_system import SkillStatus
+        from neurova.skills.models import SkillStatus
 
         self.assertEqual(skill.status, SkillStatus.ACTIVE)
 
     def test_genetic_rejected_without_three_success_evidences(self):
         """无三独立真实成功任务证据：注册被拒，SkillService 不落清单。"""
         from neurova.evolution.genetic_engine import ToolGeneticEngine, ToolGenotype
-        from neurova.skill_system import SkillRegistry
+        from neurova.skills.runtime import SkillRegistry
 
         registry = SkillRegistry()
         gen = ToolGeneticEngine()

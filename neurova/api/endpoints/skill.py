@@ -22,7 +22,7 @@ from fastapi import APIRouter, HTTPException, Path, Query, Request
 from neurova.api.auth import get_current_user, Depends
 from neurova.api.agent_access import requireDefaultAgentOwner
 from pydantic import BaseModel, Field
-from neurova.skill_system import SkillStatus
+from neurova.skills.models import SkillStatus
 
 logger = get_logger(__name__)
 
@@ -140,6 +140,7 @@ def _get_skills_from_registry() -> List[Dict[str, Any]]:
         elif hasattr(skill, "__dict__"):
             status = getattr(skill, "status", None)
             enabled = getattr(skill, "enabled", None)
+            status_enabled = _statusEnabled(status)
             data = {
                 "skill_id": resolve_skill_identity(skill),
                 "name": getattr(skill, "name", "") or "",
@@ -147,7 +148,7 @@ def _get_skills_from_registry() -> List[Dict[str, Any]]:
                 "version": getattr(skill, "version", "1.0"),
                 "tags": getattr(skill, "tags", []) or [],
                 "parameters": getattr(skill, "parameters", {}) or {},
-                "enabled": bool(enabled) if enabled is not None else _statusEnabled(status),
+                "enabled": status_enabled and (bool(enabled) if enabled is not None else True),
             }
         elif hasattr(skill, "to_dict"):
             data = skill.to_dict()

@@ -51,7 +51,7 @@ from tests.ast_scan import parseSource
 
 SKILLS_INIT = "neurova/skills/__init__.py"
 FACADE_FIRST_PARTY = ("neurova.skills.models", "neurova.skills.hub_client",
-                      "neurova.skills.skill_service", "neurova.skill_system")
+                      "neurova.skills.skill_service", "neurova.skills.runtime")
 
 #: 批 46（§6-210）从技能门面退役的再导出目标。**反向钉**用：它们再出现在门面顶层绑定里（AST 级）
 #: 或真导入后的包属性上（运行时级）即红。旧判据把"这些名字必须在门面上"当成功来断，而批 46 之后

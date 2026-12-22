@@ -23,7 +23,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent))
 
 from neurova.skills.builtin.github_push import GitHubPushSkill, create_github_push_skill, push_to_github
-from neurova.skill_system import SkillResult
+from neurova.skills.models import SkillResult
 
 
 class TestGitHubPushSkill:
@@ -133,7 +133,7 @@ class TestGitHubPushSkillIntegration:
     @pytest.mark.asyncio
     async def test_skill_registration(self):
         """测试技能注册"""
-        from neurova.skill_system import create_default_skills
+        from neurova.skills.runtime import create_default_skills
 
         registry = create_default_skills()
         assert registry.has_skill("github_push")

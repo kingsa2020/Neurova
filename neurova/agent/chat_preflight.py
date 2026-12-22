@@ -335,11 +335,7 @@ class ChatPreflightMixin:
             raw = registry.get_skill(skill_name)
             if raw is None:
                 return
-            from neurova.skill_system.compat import unpack_skill
-
-            skill = unpack_skill(raw)
-            if isinstance(skill, tuple):
-                skill = skill[0]
+            skill = raw
             dispatch = (getattr(skill, "config", {}) or {}).get("command_dispatch") or {}
             tool_name = dispatch.get("tool")
             if not tool_name:

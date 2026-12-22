@@ -26,7 +26,7 @@ from neurova.evolution.rsi.self_improvement_proposer import SelfImprovementPropo
 
 
 def _makeProposer(proposalsDir: Path, agentId: str = "kai") -> SelfImprovementProposer:
-    from neurova.skill_system import SkillRegistry
+    from neurova.skills.runtime import SkillRegistry
     from neurova.skills.skill_service import SkillService
 
     return SelfImprovementProposer(

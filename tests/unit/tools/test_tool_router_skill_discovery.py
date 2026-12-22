@@ -21,7 +21,7 @@ from neurova.tool_layers.tool_router import ToolRouter, _SkillToolProxy
 def test_discover_skill_tools_returns_skills_from_registry():
     """P1.1.1: _discover_skill_tools 应从 SkillRegistry 发现 skill 工具，不再静默失败"""
     from neurova.skills import get_skill_registry
-    from neurova.skill_system import SkillRegistry
+    from neurova.skills.runtime import SkillRegistry
 
     # 重置单例，确保干净状态
     try:
@@ -53,8 +53,8 @@ def test_discover_skill_tools_returns_skills_from_registry():
             assert proxy.description, f"Skill {tool_name} 描述不应为空（P1.1 Bug 修复前静默失败）"
 
 
-def test_discover_skill_tools_uses_list_skills_not_skills_attribute():
-    """P1.1.1: 应优先使用 list_skills() 正典方法，而非 .skills 属性（返回 Tuple 元组）"""
+def test_discover_skill_tools_reads_direct_skill_model():
+    """§4.4 收口：registry.skills 的值直接是统一 Skill 模型，无 tuple 包装。"""
     from neurova.skills.models import Skill, SkillSource
 
     # 创建 mock skill_manager，模拟 list_skills() 返回 List[Skill]
@@ -68,8 +68,7 @@ def test_discover_skill_tools_uses_list_skills_not_skills_attribute():
         enabled=True,
     )
     mock_manager.list_skills.return_value = [test_skill]
-    # .skills 属性返回 Dict[str, Tuple[Skill, Path]]（错误路径）
-    mock_manager.skills = {"TestSkill": (test_skill, "/fake/path")}
+    mock_manager.skills = {"TestSkill": test_skill}
 
     router = ToolRouter()
     router._skill_manager = mock_manager

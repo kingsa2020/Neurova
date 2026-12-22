@@ -368,7 +368,7 @@ class ToolOrchestrator:
         占位符约定不是本模块的私有语法：`ToolSequenceSkill` 早已按同一约定解释它。
         此处直接复用那份实现，不在编排器里再写一遍解析（教义第 6 条）。
         """
-        from neurova.skill_system import ToolSequenceSkill
+        from neurova.skills.runtime import ToolSequenceSkill
 
         return ToolSequenceSkill._render_params(params, step_outputs)
 

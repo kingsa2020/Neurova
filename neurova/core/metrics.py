@@ -920,7 +920,7 @@ class _Metrics:
             logger.debug("ticket context gauge failed", exc_info=True)
 
         def _collisions() -> int:
-            from neurova.skill_system import registered_collision_count
+            from neurova.skills.runtime import registered_collision_count
 
             return registered_collision_count()
 

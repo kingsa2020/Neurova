@@ -8,7 +8,7 @@ ADR 0011 收口后，本文件只保留规范实现（neurova.skill_system.Skill
 
 from threading import Thread
 
-from neurova.skill_system import SkillRegistry
+from neurova.skills.runtime import SkillRegistry
 from neurova.skills.models import SkillManifest
 
 # --- HookRegistration / ControlCommandRegistration dataclass ---

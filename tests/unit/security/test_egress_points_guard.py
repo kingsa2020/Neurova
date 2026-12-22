@@ -38,7 +38,7 @@
 - neurova/core/crash_report.py、neurova/telemetry/otlp.py：运维配置的遥测上报端点。
 - neurova/tts/model_downloader.py：模型分发源地址（HF_ENDPOINT 等）运维配置。
 - neurova/knowledge/enterprise/connectors_lakehouse.py：企业数仓连接器地址，运维配置。
-- neurova/skill_system/core.py _search_web：固定 google.com 端点，用户内容仅进 query。
+- neurova/skills/runtime.py _search_web：固定 google.com 端点，用户内容仅进 query。
 """
 
 from __future__ import annotations

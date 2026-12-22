@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from neurova.plugins.plugin_manager import PluginManager
-from neurova.skill_system.core import SkillRegistry
+from neurova.skills.runtime import SkillRegistry
 from neurova.skills import models
 from neurova.skills.task_decomposer import TaskDecomposer
 

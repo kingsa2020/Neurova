@@ -112,7 +112,7 @@ def test_legacy_keyed_template_is_recognised_as_the_same_identity(harness):
 
 def test_memory_template_id_resolves_on_disk(harness):
     """注册之后，内存模板 id 必须能在磁盘 manifest 里逐值取到（一套身份两个视图）。"""
-    from neurova.skill_system import SkillRegistry
+    from neurova.skills.runtime import SkillRegistry
 
     builder, service = harness
     _observe_round(builder, service, tasks=["t1", "t2", "t3"])

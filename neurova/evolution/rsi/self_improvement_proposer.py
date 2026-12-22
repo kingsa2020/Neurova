@@ -459,7 +459,7 @@ class SelfImprovementProposer:
     def skill_registry(self) -> Any:
         """运行中进程的技能注册表 —— 回灌它才算"下一轮对话能用"。"""
         if self._skill_registry is None:
-            from neurova.skill_system import get_skill_registry
+            from neurova.skills.runtime import get_skill_registry
 
             self._skill_registry = get_skill_registry()
         return self._skill_registry

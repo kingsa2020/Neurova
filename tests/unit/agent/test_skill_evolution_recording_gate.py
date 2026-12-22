@@ -28,7 +28,7 @@ from types import SimpleNamespace
 import pytest
 
 from neurova.agent_core import Agent
-from neurova.skill_system import Skill
+from neurova.skills.models import Skill
 
 # `SkillResult` 有两套同名类：`neurova.skill_system` 包导出的是
 # `skills/executor.SkillResult(success, output, error, metadata)`，
@@ -186,7 +186,7 @@ def test_wiring_reports_no_registry_as_unregistered():
 def test_wiring_registers_post_execute_handler_without_tool_memory():
     """注册的唯一前置是注册表；handler 身份必须原样传进去。"""
     from neurova.evolution.skill_recording import wire_skill_evolution_recording
-    from neurova.skill_system import SkillEvent
+    from neurova.skills.events import SkillEvent
 
     captured: dict = {}
     registry = SimpleNamespace(

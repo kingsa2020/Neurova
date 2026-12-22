@@ -40,68 +40,45 @@ SCAN_WALL_S = 20
 
 
 # ══════════════════════════════════════════════════════════════════
-# Wave A — _unpack_skill 提升为共享函数 + orchestrator 接线 (H2)
+# Wave A — 旧 tuple 解包适配退役，统一 Skill 模型直接进 schema 转换 (H2)
 # ══════════════════════════════════════════════════════════════════
 
-class TestUnpackSkillSharedHelper:
-    """H2: _unpack_skill 应从 ToolRouter 私有方法提升为共享函数，
-    orchestrator.build_tools_for_llm 必须使用它解包 tuple。"""
+class TestUnifiedSkillModelGoesToSchemaDirectly:
+    """§4.4 收口后 registry.skills 的值就是统一 Skill 模型，不再有 class B tuple。"""
 
-    def test_unpack_skill_function_exists_in_compat_module(self):
-        """skill_system/compat.py 应导出 unpack_skill 自由函数。"""
-        from neurova.skill_system.compat import unpack_skill
-        assert callable(unpack_skill), "unpack_skill 应是可调用函数"
+    def test_legacy_unpack_adapter_retired(self):
+        import importlib
 
-    def test_unpack_skill_handles_tuple(self):
-        """(Skill, Path) 元组应解包为 Skill。"""
-        from neurova.skill_system.compat import unpack_skill
-        skill = MagicMock(name="weather_skill")
-        path = "/fake/path.py"
-        result = unpack_skill((skill, path))
-        assert result is skill, f"元组应解包为 Skill，实际: {result}"
+        with pytest.raises(ModuleNotFoundError):
+            importlib.import_module("neurova.skill_system.compat")
 
-    def test_unpack_skill_handles_list(self):
-        """[Skill, ...] 列表应解包为第一个元素。"""
-        from neurova.skill_system.compat import unpack_skill
-        skill = MagicMock()
-        result = unpack_skill([skill, "extra"])
-        assert result is skill
+    def test_schema_converter_accepts_unified_skill_directly(self):
+        from neurova.skills.models import Skill
+        from neurova.skills.tool_schema import skillToToolSchema
 
-    def test_unpack_skill_passes_through_bare_skill(self):
-        """裸 Skill 对象应直接返回。"""
-        from neurova.skill_system.compat import unpack_skill
-        skill = MagicMock()
-        result = unpack_skill(skill)
-        assert result is skill
-
-    def test_orchestrator_build_tools_for_llm_unpacks_class_b_tuples(self):
-        """orchestrator 在迭代 skill_registry.skills 时必须解包 tuple。
-
-        类 B 返回 Dict[str, Tuple[Skill, Path]]，若不解包，
-        skill_to_tool_schema 拿到 tuple，name 永远是 "unknown_skill"。
-        """
-        from neurova.skill_system.compat import OpenAISchemaAdapter
-
-        # 构造类 B 风格的 skill_registry
-        test_skill = MagicMock()
-        test_skill.name = "weather_skill"
-        test_skill.description = "查询天气"
-        test_skill._get_parameters = MagicMock(return_value={
-            "location": {"type": "string", "required": True}
-        })
-
-        skill_registry = MagicMock()
-        skill_registry.skills = {"weather_skill": (test_skill, "/fake/path.py")}
-
-        # 直接调用 schema adapter，模拟 orchestrator 的路径
-        # 修复后 orchestrator 应先 unpack 再传入
-        from neurova.skill_system.compat import unpack_skill
-        unpacked = unpack_skill(skill_registry.skills["weather_skill"])
-        schema = OpenAISchemaAdapter.skill_to_tool_schema(unpacked)
-
-        assert schema["function"]["name"] == "weather_skill", (
-            f"类 B tuple 未解包，name 应为 'weather_skill'，实际: '{schema['function']['name']}'"
+        skill = Skill(
+            id="weather_skill",
+            name="weather_skill",
+            description="查询天气",
+            config={"parameters_schema": {
+                "location": {"type": "string", "required": True, "description": "位置"}
+            }},
         )
+        schema = skillToToolSchema(skill)
+        assert schema["function"]["name"] == "weather_skill"
+        assert schema["function"]["parameters"]["required"] == ["location"]
+
+    def test_no_registry_skill_value_needs_unpacking(self):
+        """Registry 返回的 dict 值直接就是 Skill 模型（不存在 tuple 包装路径）。"""
+        from neurova.skills.models import Skill
+        from neurova.skills.runtime import SkillRegistry
+
+        registry = SkillRegistry()
+        skill = Skill(name="weather_skill", description="查询天气")
+        registry.register(skill)
+        raw = registry.skills["weather_skill"]
+        assert raw is skill
+        assert not isinstance(raw, (tuple, list))
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -337,29 +314,29 @@ class TestSkillRegistryUnified:
     def test_agent_core_imports_class_a(self):
         """agent_core.py 应从 skill_system 导入 SkillRegistry（class A）。"""
         import neurova.agent_core as ac
-        from neurova.skill_system import SkillRegistry as ClassA
+        from neurova.skills.runtime import SkillRegistry as ClassA
         assert ac.SkillRegistry is ClassA, (
             "agent_core 应从 skill_system 导入 SkillRegistry（ADR 0011）"
         )
 
     def test_skills_registry_re_exports_class_a(self):
         """skills/registry.py 应 re-export class A，不定义 class B。"""
-        from neurova.skill_system import SkillRegistry
-        from neurova.skill_system import SkillRegistry as ClassA
+        from neurova.skills.runtime import SkillRegistry
+        from neurova.skills.runtime import SkillRegistry as ClassA
         assert SkillRegistry is ClassA, (
             "skills/registry.py 应 re-export class A（ADR 0011）"
         )
 
     def test_registry_has_no_len_method(self):
         """SkillRegistry 不应有 __len__（消除 falsy bug H12）。"""
-        from neurova.skill_system import SkillRegistry
+        from neurova.skills.runtime import SkillRegistry
         assert not hasattr(SkillRegistry, '__len__'), (
             "SkillRegistry 不应有 __len__（导致空 registry falsy 检查失败 H12）"
         )
 
     def test_skills_property_returns_dict_of_skill(self):
         """skills 属性应返回 Dict[str, Skill]，不是 Dict[str, Tuple]。"""
-        from neurova.skill_system import SkillRegistry
+        from neurova.skills.runtime import SkillRegistry
         sr = SkillRegistry()
         # 空 registry 的 skills 应返回空 dict
         skills = sr.skills

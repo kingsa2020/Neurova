@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from neurova.skill_system import SkillRegistry
+from neurova.skills.runtime import SkillRegistry
 
 
 @pytest.fixture(autouse=True)

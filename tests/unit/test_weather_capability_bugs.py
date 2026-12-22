@@ -117,39 +117,29 @@ class TestW2OrchestratorForbidsRealtime:
 
 
 # ═══════════════════════════════════════════════════════════════
-# W-3: skill_system/compat.py 缺失
+# W-3: skill system compat 退役 → tool_schema 单源
 # ═══════════════════════════════════════════════════════════════
 
-class TestW3SkillSystemCompatMissing:
-    """W-3: neurova/skill_system/compat.py 不存在，导致 build_tools_for_llm 抑 ImportError"""
+class TestW3SkillToolSchemaSingleSource:
+    """W-3 收口：旧 compat 适配层随 skill_system 退役，schema 转换归 skills.tool_schema。"""
 
-    def test_compat_module_file_exists(self):
-        compat_path = NEUROVA_DIR / "skill_system" / "compat.py"
-        assert compat_path.exists(), (
-            f"必须创建 {compat_path}，orchestrator.build_tools_for_llm line 625 依赖此模块"
+    def test_legacy_compat_retired_and_tool_schema_exists(self):
+        import importlib
+
+        assert not (NEUROVA_DIR / "skill_system" / "compat.py").exists(), (
+            "旧 compat 适配层仍在——§4.4 要求整包退役"
         )
+        with pytest.raises(ModuleNotFoundError):
+            importlib.import_module("neurova.skill_system.compat")
+        assert (NEUROVA_DIR / "skills" / "tool_schema.py").exists()
 
-    def test_compat_module_importable(self):
-        try:
-            from neurova.skill_system.compat import OpenAISchemaAdapter  # noqa: F401
-        except ImportError as e:
-            pytest.fail(f"neurova.skill_system.compat.OpenAISchemaAdapter 必须可导入: {e}")
+    def test_tool_schema_converter_importable(self):
+        from neurova.skills.tool_schema import skillToToolSchema
 
-    def test_openai_schema_adapter_has_skill_to_tool_schema(self):
-        try:
-            from neurova.skill_system.compat import OpenAISchemaAdapter
-        except ImportError:
-            pytest.skip("compat.py 尚未创建（W-3 RED）")
-        assert hasattr(OpenAISchemaAdapter, "skill_to_tool_schema"), (
-            "OpenAISchemaAdapter 必须提供 skill_to_tool_schema 静态方法，"
-            "orchestrator line 627 调用此方法生成带参数的 schema"
-        )
+        assert callable(skillToToolSchema)
 
     def test_skill_to_tool_schema_returns_valid_format(self):
-        try:
-            from neurova.skill_system.compat import OpenAISchemaAdapter
-        except ImportError:
-            pytest.skip("compat.py 尚未创建（W-3 RED）")
+        from neurova.skills.tool_schema import skillToToolSchema
 
         class _FakeSkill:
             name = "fake_skill"
@@ -158,7 +148,7 @@ class TestW3SkillSystemCompatMissing:
             def _get_parameters(self):
                 return {"q": {"type": "string", "required": True, "description": "查询词"}}
 
-        schema = OpenAISchemaAdapter.skill_to_tool_schema(_FakeSkill())
+        schema = skillToToolSchema(_FakeSkill())
         assert isinstance(schema, dict), "schema 必须是 dict"
         assert schema.get("type") == "function", "schema.type 必须是 'function'"
         fn = schema.get("function", {})
@@ -179,7 +169,7 @@ def _runtimeSkillSystem():
     standalone 加载策略；门面转静态 re-export 后，直接取 `neurova.skill_system.core`
     ——取到的必须与生产代码拿到的是同一份对象，否则测的是另一份实现。
     """
-    from neurova.skill_system import core
+    from neurova.skills import runtime as core
 
     return core
 

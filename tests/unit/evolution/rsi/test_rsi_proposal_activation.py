@@ -45,7 +45,7 @@ MANIFEST_OK = (
 
 @pytest.fixture
 def registry():
-    from neurova.skill_system import SkillRegistry
+    from neurova.skills.runtime import SkillRegistry
 
     return SkillRegistry()
 
@@ -203,7 +203,7 @@ def test_next_turn_restore_sees_the_approved_skill(tmp_path, service, registry):
     from neurova.evolution.rsi.self_improvement_proposer import (
         restore_market_skills_from_service,
     )
-    from neurova.skill_system import SkillRegistry
+    from neurova.skills.runtime import SkillRegistry
 
     proposer = _proposer(tmp_path, service=service, registry=registry)
     proposal = _manifest_proposal(proposer)

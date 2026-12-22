@@ -264,7 +264,7 @@ async def test_build_tools_section_filters_by_view():
 
 
 def test_restore_library_skills_for_turn_bridges_user_and_public(lib_base):
-    from neurova.skill_system import SkillRegistry
+    from neurova.skills.runtime import SkillRegistry
 
     from neurova.skills.market_registry import restore_library_skills_for_turn
 

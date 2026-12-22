@@ -1,16 +1,28 @@
+# -*- coding: utf-8 -*-
+"""Skills 体系唯一数据模型（§4.4 单源收口）。
+
+本模块是全仓技能领域模型的**唯一**定义处：
+- ``Skill``：manifest 元数据（id/name/version/source/...）与运行时执行面
+  （status/execute/get_info）合并为同一个类，原先 ``skills.models.Skill`` /
+  ``skill_system.Skill`` / ``memory_layer.models.Skill`` 三份定义并存的结构
+  已退役；
+- ``SkillStatus`` / ``SkillResult``：运行时状态与执行结果单源；``SkillResult``
+  同时提供执行层兼容别名 ``output``（读写映射到 ``data``，不存两份字段）；
+- ``SkillSource`` / ``SkillMetadata`` / ``ExperienceRecord`` / ``SkillExecutionLog``
+  及经验三态词表：既有活消费面保持不变。
+
+审计 §4.4 列出的零引用死模型块（依赖/参数/统计/meta-skill 生成结果等 43 个顶层类）
+已删除；新增字段或模型前先证明确有消费方。
+"""
+
 from __future__ import annotations
 
-"""
-Skill System 2.0 数据模型
-
-定义技能系统中使用的数据类。
-包括：SkillSource, SkillInfo, SkillEvolutionRecord, ExperienceRecord
-"""
-
+import copy
 from dataclasses import dataclass, field
 from enum import Enum
-from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
+
+_UNSET = object()
 
 
 class SkillSource(str, Enum):
@@ -47,7 +59,6 @@ class SkillSource(str, Enum):
     def marketSources(cls) -> frozenset:
         """`RemoteSkill.source` 那一段词汇（远程技能属于哪个市场；LOCAL＝本地市场条目）。"""
         return frozenset({cls.GITHUB, cls.CLAWHUB, cls.LOBEHUB, cls.MODELSCOPE, cls.LOCAL})
-
 
 
 # ── 经验成败三态：词、记号、摘要提取的**唯一**定义处 ────────────────────────
@@ -150,6 +161,18 @@ def experienceSummary(value: Any, keys: tuple = ()) -> str:
     return str(value)
 
 
+class SkillStatus(str, Enum):
+    """Skill 运行时状态（单一事实源）。
+
+    继承 str 使 `status == "active"` 的既有读法与枚举读法同时成立；成员只留
+    被消费的 ACTIVE/INACTIVE（LOADING/ERROR/DEPRECATED/BETA/EXPERIMENTAL 零读取点，
+    按断点删除）。
+    """
+
+    ACTIVE = "active"
+    INACTIVE = "inactive"
+
+
 @dataclass
 class SkillMetadata:
     """技能元数据"""
@@ -162,14 +185,64 @@ class SkillMetadata:
     dependencies: List[str] = field(default_factory=list)
 
 
+@dataclass(init=False)
+class SkillResult:
+    """技能执行结果（全仓唯一结果类）。
+
+    ``data`` 是运行层/agent 热路径读取的唯一存储字段；``output`` 是执行层旧读法
+    的只读兼容别名（setter 同样写回 ``data``，不保留两份字段）。构造时两种写法
+    都被接受：``SkillResult(data=x)`` 与 ``SkillResult(output=x)``。
+    """
+
+    success: bool = True
+    data: Any = None
+    error: Optional[str] = None
+    metadata: Dict[str, Any] = field(default_factory=dict)
+    execution_time: float = 0.0
+
+    def __init__(
+        self,
+        success: bool = True,
+        data: Any = None,
+        error: Optional[str] = None,
+        metadata: Optional[Dict[str, Any]] = None,
+        execution_time: float = 0.0,
+        *,
+        output: Any = _UNSET,
+    ):
+        if output is not _UNSET:
+            if data is not None:
+                raise TypeError("SkillResult 不能同时指定 data 与 output")
+            data = output
+        self.success = success
+        self.data = data
+        self.error = error
+        self.metadata = dict(metadata) if metadata is not None else {}
+        self.execution_time = execution_time
+
+    @property
+    def output(self) -> Any:
+        return self.data
+
+    @output.setter
+    def output(self, value: Any) -> None:
+        self.data = value
+
+
 @dataclass
 class Skill:
-    """技能主模型"""
+    """技能模型（manifest 元数据 + 运行时执行面单源）。
 
-    id: str = ""
+    字段顺序按运行时构造契约把 ``name`` / ``description`` 放前两位，使既有的
+    ``Skill("demo", "desc")`` 子类构造保持可用；manifest 的 ``id``/``source``/
+    ``config`` 等一律按关键字传入。``skill_id`` 是 ``id`` 的单存储属性别名
+    （身份解析 ``skill_id → id → name`` 与注册边界 canonicalize 都写这一处）。
+    """
+
     name: str = ""
-    version: str = "1.0.0"
     description: str = ""
+    id: str = ""
+    version: str = "1.0.0"
     author: str = ""
     source: SkillSource = SkillSource.LOCAL
     enabled: bool = True
@@ -181,175 +254,43 @@ class Skill:
     # dict/SkillPermissions=声明生效（运行时 fail-closed 裁决）。
     # 载体与 config.permissions 等价，register_skill 会归一并入 config。
     permissions: Optional[Dict[str, Any]] = None
+    # 运行态与展示面字段（原 skill_system.Skill 与记忆层同名列能力并入）。
+    status: SkillStatus = SkillStatus.ACTIVE
+    tags: List[str] = field(default_factory=list)
+    parameters: Any = field(default_factory=dict)
+    required_params: List[str] = field(default_factory=list)
+    category: str = "general"
+    usage_count: int = 0
+    success_rate: float = 0.0
 
+    @property
+    def skill_id(self) -> str:
+        """账本身份的兼容别名：唯一存储仍是 ``id``（R6 不造第二字段）。"""
+        return self.id
 
-@dataclass
-class SkillVersion:
-    """技能版本"""
+    @skill_id.setter
+    def skill_id(self, value: str) -> None:
+        self.id = str(value or "")
 
-    version: str = ""
-    changelog: str = ""
-    created_at: str = ""
+    async def execute(
+        self, params: Dict[str, Any], context: Optional[Dict[str, Any]] = None
+    ) -> SkillResult:
+        """执行技能；基类未实现，子类覆写。"""
+        raise NotImplementedError("子类必须实现 execute 方法")
 
+    def get_info(self) -> "Skill":
+        """返回技能信息快照（可变字段浅/深拷贝隔离，避免调用方改写注册表对象）。"""
+        snapshot = copy.copy(self)
+        snapshot.tags = list(self.tags or [])
+        snapshot.required_params = list(self.required_params or [])
+        snapshot.parameters = copy.deepcopy(self.parameters) if self.parameters is not None else {}
+        snapshot.config = dict(self.config) if isinstance(self.config, dict) else self.config
+        return snapshot
 
-@dataclass
-class SkillDependency:
-    """技能依赖"""
-
-    name: str = ""
-    version_range: str = ""
-
-
-@dataclass
-class SkillParameter:
-    """技能参数"""
-
-    name: str = ""
-    type: str = "string"
-    required: bool = False
-    default: Any = None
-    description: str = ""
-
-
-@dataclass
-class SkillOutput:
-    """技能输出"""
-
-    name: str = ""
-    type: str = "string"
-    description: str = ""
-
-
-@dataclass
-class SkillRequirement:
-    """技能需求"""
-
-    capability: str = ""
-    min_version: str = ""
-
-
-@dataclass
-class SkillConflict:
-    """技能冲突"""
-
-    skill_name: str = ""
-    reason: str = ""
-
-
-@dataclass
-class SkillRecommendation:
-    """技能推荐"""
-
-    skill_name: str = ""
-    score: float = 0.0
-    reason: str = ""
-
-
-@dataclass
-class SkillExecutionResult:
-    """技能执行结果"""
-
-    success: bool = False
-    output: Any = None
-    error: str = ""
-    duration: float = 0.0
-
-
-@dataclass
-class SkillSearchResult:
-    """技能搜索结果"""
-
-    skills: List[Skill] = field(default_factory=list)
-    total: int = 0
-    page: int = 1
-
-
-@dataclass
-class SkillInstallResult:
-    """技能安装结果"""
-
-    success: bool = False
-    skill: Optional[Skill] = None
-    error: str = ""
-
-
-@dataclass
-class SkillMarketResult:
-    """技能市场结果"""
-
-    skills: List[Skill] = field(default_factory=list)
-    total: int = 0
-
-
-@dataclass
-class SkillUpdateResult:
-    """技能更新结果"""
-
-    success: bool = False
-    skill: Optional[Skill] = None
-    error: str = ""
-
-
-@dataclass
-class SkillUninstallResult:
-    """技能卸载结果"""
-
-    success: bool = False
-    error: str = ""
-
-
-@dataclass
-class SkillEnableResult:
-    """技能启用结果"""
-
-    success: bool = False
-    error: str = ""
-
-
-@dataclass
-class SkillDisableResult:
-    """技能禁用结果"""
-
-    success: bool = False
-    error: str = ""
-
-
-@dataclass
-class SkillVerifyResult:
-    """技能验证结果"""
-
-    valid: bool = False
-    errors: List[str] = field(default_factory=list)
-
-
-@dataclass
-class SkillPublishResult:
-    """技能发布结果"""
-
-    success: bool = False
-    error: str = ""
-
-
-@dataclass
-class SkillDependencyResult:
-    """技能依赖解析结果"""
-
-    resolved: bool = False
-    missing: List[str] = field(default_factory=list)
-
-
-@dataclass
-class SkillConflictResult:
-    """技能冲突检测结果"""
-
-    conflicts: List[SkillConflict] = field(default_factory=list)
-
-
-@dataclass
-class SkillRecommendationResult:
-    """技能推荐结果"""
-
-    recommendations: List[SkillRecommendation] = field(default_factory=list)
+    def _get_parameters(self) -> Dict[str, Any]:
+        """参数 schema 单源：优先 manifest config.parameters_schema，缺省空表。"""
+        schema = (self.config or {}).get("parameters_schema") if isinstance(self.config, dict) else None
+        return schema if isinstance(schema, dict) else {}
 
 
 @dataclass
@@ -362,110 +303,6 @@ class SkillExecutionLog:
     success: bool = False
     output: str = ""
     error: str = ""
-
-
-@dataclass
-class SkillMarketplaceStats:
-    """技能市场统计"""
-
-    total_skills: int = 0
-    total_downloads: int = 0
-    total_authors: int = 0
-
-
-@dataclass
-class SkillSearchStats:
-    """技能搜索统计"""
-
-    total_queries: int = 0
-    avg_results: float = 0.0
-
-
-@dataclass
-class SkillInstallStats:
-    """技能安装统计"""
-
-    total_installed: int = 0
-    success_rate: float = 0.0
-
-
-@dataclass
-class SkillUpdateStats:
-    """技能更新统计"""
-
-    total_updates: int = 0
-    success_rate: float = 0.0
-
-
-@dataclass
-class SkillUninstallStats:
-    """技能卸载统计"""
-
-    total_uninstalled: int = 0
-    success_rate: float = 0.0
-
-
-@dataclass
-class SkillEnableStats:
-    """技能启用统计"""
-
-    total_enabled: int = 0
-
-
-@dataclass
-class SkillDisableStats:
-    """技能禁用统计"""
-
-    total_disabled: int = 0
-
-
-@dataclass
-class SkillVerifyStats:
-    """技能验证统计"""
-
-    total_verified: int = 0
-    success_rate: float = 0.0
-
-
-@dataclass
-class SkillPublishStats:
-    """技能发布统计"""
-
-    total_published: int = 0
-    success_rate: float = 0.0
-
-
-@dataclass
-class SkillDependencyStats:
-    """技能依赖统计"""
-
-    total_resolved: int = 0
-    total_missing: int = 0
-
-
-@dataclass
-class SkillConflictStats:
-    """技能冲突统计"""
-
-    total_conflicts: int = 0
-    resolved: int = 0
-
-
-@dataclass
-class SkillRecommendationStats:
-    """技能推荐统计"""
-
-    total_recommendations: int = 0
-    avg_score: float = 0.0
-
-
-@dataclass
-class SkillExecutionStats:
-    """技能执行统计"""
-
-    total_executions: int = 0
-    success_rate: float = 0.0
-    avg_duration: float = 0.0
 
 
 @dataclass
@@ -518,138 +355,7 @@ class ExperienceRecord:
 
 # Alias for backward compatibility
 SkillInfo = Skill
-SkillSource = SkillSource
 SkillEvolutionRecord = SkillExecutionLog
 SkillManifest = Skill
 PluginEntryPoints = Dict[str, Any]
 SkillRecord = Skill
-
-
-# Meta-skill 集成数据模型
-
-
-class OptimizationGoal(Enum):
-    """优化目标"""
-
-    CLARITY = "clarity"
-    SPECIFICITY = "specificity"
-    CONCISENESS = "conciseness"
-    COMPLETENESS = "completeness"
-    PERFORMANCE = "performance"
-    SECURITY = "security"
-
-
-@dataclass
-class SkillGenerationResult:
-    """技能生成结果"""
-
-    success: bool = False
-    skill_code: str = ""
-    skill_config: Dict[str, Any] = field(default_factory=dict)
-    skill_name: str = ""
-    error: str = ""
-    warnings: List[str] = field(default_factory=list)
-    metadata: Dict[str, Any] = field(default_factory=dict)
-
-
-@dataclass
-class SkillRefinementResult:
-    """技能优化结果"""
-
-    success: bool = False
-    improved: bool = False
-    original_skill_id: str = ""
-    refined_code: str = ""
-    changes: List[str] = field(default_factory=list)
-    error: str = ""
-
-
-@dataclass
-class SkillValidationResult:
-    """技能验证结果"""
-
-    valid: bool = False
-    errors: List[str] = field(default_factory=list)
-    warnings: List[str] = field(default_factory=list)
-    suggestions: List[str] = field(default_factory=list)
-    complexity_score: float = 0.0
-    security_score: float = 0.0
-
-
-@dataclass
-class ProjectAnalysisResult:
-    """项目分析结果"""
-
-    project_path: str = ""
-    files: List[str] = field(default_factory=list)
-    dependencies: List[str] = field(default_factory=list)
-    main_function: str = ""
-    complexity_score: float = 0.0
-    entry_points: List[str] = field(default_factory=list)
-    metadata: Dict[str, Any] = field(default_factory=dict)
-
-
-@dataclass
-class ExtractedSkill:
-    """提取的技能"""
-
-    skill_name: str = ""
-    code: str = ""
-    config: Dict[str, Any] = field(default_factory=dict)
-    dependencies: List[str] = field(default_factory=list)
-    entry_point: str = ""
-    parameters: Dict[str, Any] = field(default_factory=dict)
-    metadata: Dict[str, Any] = field(default_factory=dict)
-
-
-@dataclass
-class SkillPackage:
-    """技能包"""
-
-    success: bool = False
-    skill_path: Optional[Path] = None
-    skill_name: str = ""
-    version: str = "1.0.0"
-    error: str = ""
-    metadata: Dict[str, Any] = field(default_factory=dict)
-
-
-@dataclass
-class PromptAnalysis:
-    """提示词分析结果"""
-
-    clarity_score: float = 0.0
-    specificity_score: float = 0.0
-    completeness_score: float = 0.0
-    conciseness_score: float = 0.0
-    overall_score: float = 0.0
-    suggestions: List[str] = field(default_factory=list)
-    issues: List[str] = field(default_factory=list)
-    metadata: Dict[str, Any] = field(default_factory=dict)
-
-
-@dataclass
-class OptimizedPrompt:
-    """优化后的提示词"""
-
-    success: bool = False
-    original_prompt: str = ""
-    optimized_prompt: str = ""
-    improvements: List[str] = field(default_factory=list)
-    score_before: float = 0.0
-    score_after: float = 0.0
-    optimization_type: OptimizationGoal = OptimizationGoal.CLARITY
-    metadata: Dict[str, Any] = field(default_factory=dict)
-
-
-@dataclass
-class VariantTestResults:
-    """变体测试结果"""
-
-    variants: List[str] = field(default_factory=list)
-    variant_scores: List[float] = field(default_factory=list)
-    best_variant_index: int = 0
-    best_variant: str = ""
-    test_cases: List[Dict[str, Any]] = field(default_factory=list)
-    detailed_results: List[Dict[str, Any]] = field(default_factory=list)
-    metadata: Dict[str, Any] = field(default_factory=dict)

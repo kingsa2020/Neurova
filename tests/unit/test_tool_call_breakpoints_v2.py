@@ -51,7 +51,8 @@ def _emptyHistoryLiterals(path: str) -> list:
 
 # 规范实现载体在包内 `skill_system/core.py`（顶层同名文件被同名包遮蔽期间的
 # 按路径反射加载，已随搬家一并退役）
-from neurova.skill_system.core import Skill, SkillRegistry
+from neurova.skills.models import Skill
+from neurova.skills.runtime import SkillRegistry
 
 
 # ──────────────────────────────────────────────────────────────────
@@ -121,7 +122,7 @@ class TestToolRouterListSkillsSupport:
         skill1.parameters = {"type": "object"}
         sm.list_skills = MagicMock(return_value=[skill1])
 
-        tr = ToolRouter.__new__(ToolRouter)
+        tr = ToolRouter()
         tr._skill_manager = sm
         tr._builtin_tools = set()
 

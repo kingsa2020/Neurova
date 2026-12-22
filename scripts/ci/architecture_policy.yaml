@@ -37,7 +37,6 @@ layers:
     - memory_ingest
     - memory_admission  # 2026-11-20 批入册：记忆准入（import core/security，被 memory/mem_core 消费）
     - memory_discipline  # 2026-11-20 批入册：记忆纪律（import core，被 mem_core 消费）
-    - skill_system
     - skills
     - plugins
     - auth

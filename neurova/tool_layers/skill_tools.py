@@ -144,7 +144,6 @@ class SkillToolsMixin:
         if not self._skill_registry:
             return {"query": query, "results": [], "note": "技能注册表未初始化"}
 
-        from neurova.skill_system.compat import unpack_skill
         from neurova.skills.skill_injection import score_skill_for_query
 
         ranked = []
@@ -157,10 +156,9 @@ class SkillToolsMixin:
             _view = _gsv()
         except Exception:  # noqa: BLE001
             _view = None
-        for name, raw in self._skill_registry.skills.items():
+        for name, skill in self._skill_registry.skills.items():
             if _view is not None and not _view.invocable(name):
                 continue
-            skill = unpack_skill(raw)
             cfg = getattr(skill, "config", None)
             if isinstance(cfg, dict) and cfg.get("model_invocable") is False:
                 continue

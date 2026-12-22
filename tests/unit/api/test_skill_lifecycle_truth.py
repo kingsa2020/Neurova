@@ -9,7 +9,8 @@ import pytest
 from fastapi import HTTPException
 
 from neurova.api.endpoints import skill as skill_api
-from neurova.skill_system import Skill, SkillRegistry, SkillResult, SkillStatus
+from neurova.skills.models import Skill, SkillResult, SkillStatus
+from neurova.skills.runtime import SkillRegistry
 
 
 class _ProbeSkill(Skill):

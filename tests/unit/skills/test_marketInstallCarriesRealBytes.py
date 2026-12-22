@@ -28,7 +28,7 @@ from neurova.skills.market_registry import (
 )
 from neurova.skills.skill_install_gate import reset_install_gate_scanner
 from neurova.skills.skill_service import SkillService
-from neurova.skill_system import SkillRegistry
+from neurova.skills.runtime import SkillRegistry
 from tests.ast_scan import parseSource
 
 _MARKET_REGISTRY_PATH = Path(__file__).resolve().parents[3] / "neurova" / "skills" / "market_registry.py"

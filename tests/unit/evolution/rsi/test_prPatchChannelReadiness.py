@@ -90,7 +90,7 @@ class TestBridgeRefusesUnavailableChannel:
             ExternalPatchRejected,
             submitExternalPatch,
         )
-        from neurova.skill_system import SkillRegistry
+        from neurova.skills.runtime import SkillRegistry
         from neurova.skills.skill_service import SkillService
 
         proposer = SelfImprovementProposer(

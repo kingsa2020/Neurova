@@ -19,7 +19,7 @@ import pytest
 class TestGeneticEngineRegistrationUnaffected:
     def test_genetic_skill_without_permissions_executes(self):
         """进化产出的技能无 permissions 声明 → 步进不裁决（旧行为）"""
-        from neurova.skill_system import ToolSequenceSkill
+        from neurova.skills.runtime import ToolSequenceSkill
 
         calls = []
 
@@ -48,7 +48,7 @@ class TestGeneticEngineRegistrationUnaffected:
 
     def test_register_skill_accepts_manifest_without_permissions_attr(self):
         """manifest 无 permissions 属性（存量 SimpleNamespace 形态）不报错"""
-        from neurova.skill_system import SkillRegistry
+        from neurova.skills.runtime import SkillRegistry
 
         reg = SkillRegistry()
         m = SimpleNamespace(name="legacy_m", description="", config={"tool_sequence": [{"tool": "weather", "params": {}}]})
@@ -59,10 +59,10 @@ class TestGeneticEngineRegistrationUnaffected:
 class TestMuscleMemoryUnaffected:
     def test_auto_execute_outside_scope_passthrough(self):
         """肌肉记忆自动执行不在 skill 作用域内 → 声明仲裁恒放行"""
-        from neurova.tool_executor import ToolExecutor
-
-        checker = ToolExecutor.__dict__["_check_skill_declaration"].__func__
+        from neurova.tool_layers.tool_governance import ToolGovernanceMixin
         from neurova.skills.permissions import current_skill_permissions
+
+        checker = ToolGovernanceMixin._check_skill_declaration
 
         assert current_skill_permissions() is None, "无作用域时声明上下文必须为空"
         assert checker("file_write", None) is None
@@ -162,7 +162,7 @@ class TestHubClientDeclarationGate:
 class TestColdStartRestoreTransparency:
     def test_restore_preserves_declared_permissions(self, tmp_path):
         """冷启动恢复：manifest.config.permissions 透传进 ToolSequenceSkill"""
-        from neurova.skill_system import SkillRegistry
+        from neurova.skills.runtime import SkillRegistry
 
         entry = {"id": "syn1", "name": "syn1", "description": "x"}
         info = {
@@ -190,7 +190,7 @@ class TestColdStartRestoreTransparency:
         }, "声明必须在冷启动后仍生效"
 
     def test_restore_without_permissions_unchanged(self, tmp_path):
-        from neurova.skill_system import SkillRegistry
+        from neurova.skills.runtime import SkillRegistry
 
         entry = {"id": "syn2", "name": "syn2", "description": "x"}
         info = {

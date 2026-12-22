@@ -7,7 +7,7 @@ import pytest
 @pytest.mark.asyncio
 async def test_renamed_create_skill_returns_canonical_identity(tmp_path, monkeypatch):
     from neurova.skills.skill_service import SkillService
-    from neurova.skill_system import SkillRegistry
+    from neurova.skills.runtime import SkillRegistry
     from neurova.tool_executor import ToolExecutor
 
     service = SkillService(agent_id="canonical", skills_dir=str(tmp_path))
@@ -37,7 +37,7 @@ async def test_completed_task_lifecycle_enforces_three_successes(tmp_path, monke
     from contextvars import ContextVar
     from neurova.skills import creation_governance as governance
     from neurova.skills.skill_service import SkillService
-    from neurova.skill_system import SkillRegistry
+    from neurova.skills.runtime import SkillRegistry
     from neurova.tool_executor import ToolExecutor
 
     service = SkillService(agent_id="lifecycle", skills_dir=str(tmp_path))

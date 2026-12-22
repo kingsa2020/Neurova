@@ -47,7 +47,7 @@ class FakeRegistry:
 
 
 def make_skill(name: str, params: dict = None):
-    """构造 unpack_skill 可解包、带可选 _get_parameters 的最小技能对象"""
+    """构造带可选 _get_parameters 的最小技能对象"""
     skill = SimpleNamespace(name=name, description=f"{name} 技能")
     if params is not None:
         skill._get_parameters = lambda: params

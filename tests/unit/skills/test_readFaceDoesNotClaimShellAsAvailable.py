@@ -220,7 +220,7 @@ class TestProjectionAndMaterializationAgree:
         _makeShell(svc, tmp_path, "shell-reg-b58")
         reopened = _svc(tmp_path)
 
-        from neurova.skill_system import SkillRegistry
+        from neurova.skills.runtime import SkillRegistry
 
         registry = SkillRegistry()
         self._restore(reopened, registry)
@@ -235,7 +235,7 @@ class TestProjectionAndMaterializationAgree:
         _install(svc, tmp_path, "doc-reg-b58", files={"SKILL.md": SKILL_MD})
         reopened = _svc(tmp_path)
 
-        from neurova.skill_system import SkillRegistry
+        from neurova.skills.runtime import SkillRegistry
 
         registry = SkillRegistry()
         self._restore(reopened, registry)

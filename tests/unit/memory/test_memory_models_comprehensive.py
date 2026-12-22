@@ -3,7 +3,7 @@ Neurova Memory Models - 全面单元测试（按当前真实模型重写）
 
 覆盖:
 1. 枚举: MemoryType, MemoryCategory, LifecycleStage, MemoryPerspective, EmotionType
-2. 数据类: UserProfile, Skill, Memory, MemoryRelation, MetaTrace
+2. 数据类: UserProfile, Memory, MemoryRelation, MetaTrace
 """
 
 import pytest
@@ -16,7 +16,6 @@ from neurova.cognitive_layers.memory_layer.models import (
     MemoryPerspective,
     EmotionType,
     UserProfile,
-    Skill,
     Memory,
     MemoryRelation,
     MetaTrace,
@@ -108,20 +107,6 @@ class TestUserProfile:
         restored = UserProfile.from_dict(d) if hasattr(UserProfile, "from_dict") else None
         if restored is not None:
             assert restored.name == "小明"
-
-
-class TestSkill:
-    def test_defaults(self):
-        s = Skill()
-        assert s.skill_id == ""
-        assert s.category == "general"
-        assert s.success_rate == 0.0
-
-    def test_to_dict_contains_core_fields(self):
-        s = Skill(skill_id="sk1", name="搜索")
-        d = s.to_dict()
-        assert d["skill_id"] == "sk1"
-        assert d["name"] == "搜索"
 
 
 class TestMemory:

@@ -15,7 +15,7 @@ import pytest
 @pytest.fixture
 def skill(tmp_path):
     from neurova.cognitive_layers.memory_layer.manager import MemoryManager
-    from neurova.skill_system.core import MemorySkill
+    from neurova.skills.runtime import MemorySkill
 
     mgr = MemoryManager(
         db_path=str(tmp_path / "m.db"),

@@ -5,7 +5,9 @@ from types import SimpleNamespace
 import pytest
 
 from neurova.core.tool_trace import recordToolTrace
-from neurova.skill_system.core import Skill, SkillEvent, SkillRegistry, SkillResult
+from neurova.skills.models import Skill, SkillResult
+from neurova.skills.events import SkillEvent
+from neurova.skills.runtime import SkillRegistry
 
 
 class _TracingSkill(Skill):

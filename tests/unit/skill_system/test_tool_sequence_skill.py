@@ -21,7 +21,7 @@ import pytest
 
 def make_registry_with_router(router_exec_results: list):
     """构造 SkillRegistry + 模拟 tool_router，按调用顺序返回预设结果"""
-    from neurova.skill_system import SkillRegistry, ToolSequenceSkill
+    from neurova.skills.runtime import SkillRegistry, ToolSequenceSkill
 
     registry = SkillRegistry()
     calls: list = []
@@ -93,7 +93,7 @@ class TestToolSequenceSkillExecution:
 
     def test_register_without_tool_sequence_keeps_fallback(self):
         """无 tool_sequence 的 manifest 仍走原路径（不破坏现有技能）"""
-        from neurova.skill_system import SkillRegistry
+        from neurova.skills.runtime import SkillRegistry
 
         reg = SkillRegistry()
         reg.tool_router = MagicMock()
@@ -107,7 +107,7 @@ class TestToolSequenceSkillExecution:
 
 
 def make_router_with_one_failure():
-    from neurova.skill_system import SkillRegistry, ToolSequenceSkill
+    from neurova.skills.runtime import SkillRegistry, ToolSequenceSkill
 
     registry = SkillRegistry()
     calls: list = []

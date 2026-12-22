@@ -255,7 +255,7 @@ def _get_tool_engine():
 def _get_skill_registry():
     """延迟加载 SkillRegistry"""
     try:
-        from neurova.skill_system import get_skill_registry
+        from neurova.skills.runtime import get_skill_registry
 
         return get_skill_registry()
     except ImportError:

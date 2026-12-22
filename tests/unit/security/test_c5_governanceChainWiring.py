@@ -22,7 +22,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from neurova.skill_system import Skill, SkillRegistry, SkillResult, ToolSequenceSkill
+from neurova.skills.models import Skill, SkillResult
+from neurova.skills.runtime import SkillRegistry, ToolSequenceSkill
 from neurova.tool_layers.tool_router import ToolRouter
 from neurova.tool_executor import ToolExecutor
 

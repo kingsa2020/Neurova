@@ -33,7 +33,7 @@ def test_execute_skill_behavior_calls_registry():
     import asyncio
     from fastapi import Request
     from neurova.api.endpoints import skill as skill_module
-    from neurova.skill_system import SkillResult
+    from neurova.skills.models import SkillResult
 
     # 构造 mock manifest
     mock_manifest = MagicMock()
@@ -67,7 +67,7 @@ def test_execute_skill_behavior_returns_real_result():
     import asyncio
     from fastapi import Request
     from neurova.api.endpoints import skill as skill_module
-    from neurova.skill_system import SkillResult
+    from neurova.skills.models import SkillResult
 
     mock_manifest = MagicMock()
     mock_manifest.id = "test_skill"
@@ -98,7 +98,7 @@ def test_execute_skill_behavior_handles_failure():
     import asyncio
     from fastapi import Request
     from neurova.api.endpoints import skill as skill_module
-    from neurova.skill_system import SkillResult
+    from neurova.skills.models import SkillResult
 
     mock_manifest = MagicMock()
     mock_manifest.id = "test_skill"

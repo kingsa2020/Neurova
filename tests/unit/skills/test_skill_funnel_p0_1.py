@@ -231,7 +231,7 @@ def _clean_turn():
 async def test_execute_skill_records_applied_success():
     from unittest.mock import MagicMock
 
-    from neurova.skill_system import SkillResult
+    from neurova.skills.models import SkillResult
     from neurova.tool_executor import ToolExecutor
 
     registry = _make_registry(_make_skill())
@@ -252,7 +252,7 @@ async def test_execute_skill_records_applied_success():
 async def test_execute_skill_records_applied_failure():
     from unittest.mock import MagicMock
 
-    from neurova.skill_system import SkillResult
+    from neurova.skills.models import SkillResult
     from neurova.tool_executor import ToolExecutor
 
     registry = _make_registry(_make_skill())

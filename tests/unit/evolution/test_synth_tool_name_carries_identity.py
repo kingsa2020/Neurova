@@ -86,7 +86,8 @@ class TestGeneratorCarriesTheIdentityItWasGiven:
 class TestRegistryNoLongerSeesTheseCollisions:
     def test_registry_collision_count_stays_zero_for_two_syntheses(self, synth):
         """放大视角自证：走注册表这条真链路，两条产物不再触发同名覆盖。"""
-        from neurova.skill_system import Skill, SkillRegistry
+        from neurova.skills.models import Skill
+        from neurova.skills.runtime import SkillRegistry
 
         registry = SkillRegistry()
         for result in (

@@ -19,7 +19,9 @@ SkillResult 字段：success / data / error / metadata / execution_time。
 
 import pytest
 
-from neurova.skill_system import Skill, SkillEvent, SkillRegistry, SkillResult
+from neurova.skills.models import Skill, SkillResult
+from neurova.skills.events import SkillEvent
+from neurova.skills.runtime import SkillRegistry
 
 
 class _EchoSkill(Skill):
@@ -100,7 +102,7 @@ class TestRegisterSkillCompat:
         assert registry.has_skill("from-manifest")
 
     def test_manifest_with_tool_sequence_builds_executable_skill(self, registry):
-        from neurova.skill_system import ToolSequenceSkill
+        from neurova.skills.runtime import ToolSequenceSkill
 
         class Manifest:
             name = "seq-skill"

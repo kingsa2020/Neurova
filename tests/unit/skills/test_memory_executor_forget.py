@@ -116,8 +116,7 @@ class TestForgetAction:
 
 class TestSchemaContract:
     def test_action_enum_in_llm_schema(self):
-        """OpenAISchemaAdapter 产出的 action 参数必须带枚举。"""
-        from neurova.skill_system.compat import OpenAISchemaAdapter
+        """skillToToolSchema 产出的 action 参数必须带枚举。"""
 
         fields = getattr(
             __import__("neurova.skills.builtin.schemas", fromlist=["_BUILTIN_SKILL_FIELDS"]),
@@ -141,9 +140,9 @@ class TestSchemaContract:
         assert "待审" in params["action"]["description"]
 
     def test_adapter_builds_enum(self):
-        """适配器层：action 字段产出 enum（这是模型可见面的最终形态）。"""
+        """转换器层：action 字段产出 enum（这是模型可见面的最终形态）。"""
         from neurova.skills.builtin.schemas import get_builtin_skill_parameters
-        from neurova.skill_system.compat import OpenAISchemaAdapter
+        from neurova.skills.tool_schema import skillToToolSchema
 
         params = get_builtin_skill_parameters("memory")
         assert params["action"]["enum"] == ["search", "store", "forget"]
@@ -152,7 +151,7 @@ class TestSchemaContract:
             name="memory",
             description="记忆管理技能",
         )
-        schema = OpenAISchemaAdapter.skill_to_tool_schema(skill)
+        schema = skillToToolSchema(skill)
         props = (schema.get("function", {}).get("parameters") or {}).get("properties", {})
         action = props.get("action", {})
         assert set(action.get("enum", [])) >= {"search", "store", "forget"}, (

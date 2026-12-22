@@ -67,7 +67,7 @@ def proposer(tmp_path):
     from neurova.evolution.rsi.pr_patch_channel import PrPatchChannel
     from neurova.evolution.rsi.rollback_manager import RSIRollbackManager
     from neurova.evolution.rsi.self_improvement_proposer import SelfImprovementProposer
-    from neurova.skill_system import SkillRegistry
+    from neurova.skills.runtime import SkillRegistry
     from neurova.skills.skill_service import SkillService
 
     channel = PrPatchChannel(

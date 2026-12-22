@@ -126,7 +126,7 @@ from neurova.api.deps import get_request_id as _get_request_id
 
 def _default_skill_registry():
     """默认 Agent 工具注册表单例（懒导入避免循环依赖）"""
-    from neurova.skill_system import get_skill_registry
+    from neurova.skills.runtime import get_skill_registry
 
     return get_skill_registry()
 

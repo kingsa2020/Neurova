@@ -24,7 +24,7 @@ from neurova.skills.market_registry import (
     unlink_market_skill_from_agent,
 )
 from neurova.skills.skill_service import SkillService
-from neurova.skill_system import SkillRegistry
+from neurova.skills.runtime import SkillRegistry
 
 
 @pytest.fixture

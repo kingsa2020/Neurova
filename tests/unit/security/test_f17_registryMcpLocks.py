@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import threading
 
-from neurova.skill_system import Skill, SkillRegistry
+from neurova.skills.models import Skill
+from neurova.skills.runtime import SkillRegistry
 from neurova.tool_layers import mcp_bootstrap
 from neurova.tool_layers.tool_router import ToolRouter
 

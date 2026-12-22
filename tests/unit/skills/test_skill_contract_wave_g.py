@@ -1,12 +1,8 @@
 """Wave G：技能契约归一（SkillCore + resolve_skill_identity 单源）
 
-立项动机：三套技能模型
-（skill_system.Skill 运行时基类 / skills.models.Skill dataclass /
-skill_system/skill_pool_manager.SkillMetadata，已退役 2026-09-15）身份字段各异
-（skill_id/id/name），全库以三跳 getattr 链缝合——且链的次序在两处消费方
-**互相矛盾**（agent_core/tool_executor 取 skill_id 优先，
-api/endpoints/skill.py 取 id 优先）：同一对象在工具面/漏斗与 API 展示面
-可以拿到不同身份，正是"下一场契约漂移"的活体样本。
+立项动机（历史）：三套技能模型曾并存，身份字段各异（skill_id/id/name），全库以三跳
+getattr 链缝合且消费方链序互相矛盾。§4.4 收口后唯一模型为 ``skills.models.Skill``，
+旧 ``skill_system`` / 记忆层影子 ``Skill`` 已退役，身份解析仍保持单源。
 
 纪律：
 - resolve_skill_identity 单源，规范次序 skill_id → id → name → fallback
@@ -50,14 +46,15 @@ def test_resolver_id_then_name():
     assert resolve_skill_identity(_NameOnly()) == "runtime-skill"
 
 
-def test_resolver_tuple_unwrap_and_dict():
-    class _S:
-        skill_id = "inner"
-
-    assert resolve_skill_identity((_S(), Path("/x"))) == "inner"
+def test_resolver_dict_and_legacy_tuple_retired():
     assert resolve_skill_identity({"skill_id": "s1", "id": "x"}) == "s1"
     assert resolve_skill_identity({"id": "x1", "name": "n"}) == "x1"
     assert resolve_skill_identity({"name": "n1"}) == "n1"
+    # 旧 class B 的 tuple 包装随 skill_system 退役，不再作为身份输入支持
+    class _S:
+        skill_id = "inner"
+
+    assert resolve_skill_identity((_S(), Path("/x"))) == ""
 
 
 def test_resolver_fallbacks_and_garbage():
@@ -83,7 +80,7 @@ def test_all_three_models_resolve_via_resolver():
     原第三形态 SkillMetadata（skill_pool_manager 孤岛）2026-09-15 退役——
     以 pool 条目 dict 形态顶替样本位（skill_id 键分支覆盖不减弱）。
     """
-    from neurova.skill_system import Skill as RuntimeSkill
+    from neurova.skills.models import Skill as RuntimeSkill
     from neurova.skills.models import Skill, SkillSource
 
     cases = [
@@ -106,8 +103,8 @@ def test_runtime_checkable_protocol():
 
 
 def test_register_canonicalizes_skill_id():
-    from neurova.skill_system import Skill as RuntimeSkill
-    from neurova.skill_system import SkillRegistry
+    from neurova.skills.models import Skill as RuntimeSkill
+    from neurova.skills.runtime import SkillRegistry
 
     reg = SkillRegistry()
     sk = RuntimeSkill(name="chat_mem")
@@ -117,8 +114,8 @@ def test_register_canonicalizes_skill_id():
 
 
 def test_register_never_overwrites_existing_skill_id():
-    from neurova.skill_system import Skill as RuntimeSkill
-    from neurova.skill_system import SkillRegistry
+    from neurova.skills.models import Skill as RuntimeSkill
+    from neurova.skills.runtime import SkillRegistry
 
     reg = SkillRegistry()
     sk = RuntimeSkill(name="tool-key")
@@ -129,7 +126,7 @@ def test_register_never_overwrites_existing_skill_id():
 
 def test_register_skill_manifest_path_also_canonicalized():
     """register_skill 兼容 API（manifest 形态）同样出口归一。"""
-    from neurova.skill_system import SkillRegistry
+    from neurova.skills.runtime import SkillRegistry
     from neurova.skills.models import Skill, SkillSource
 
     reg = SkillRegistry()
@@ -160,11 +157,11 @@ def test_no_identity_chains_outside_contract():
 
 
 def test_consumers_use_resolver():
-    """关键消费面接线检查（记账/漏斗/API 三处经 resolve_skill_identity）。"""
-    from neurova import tool_executor
+    """关键消费面接线检查（记账/漏斗/API/执行三处经 resolve_skill_identity）。"""
     from neurova.api.endpoints import skill as skill_ep
     from neurova.evolution import skill_recording
+    from neurova.tool_layers import skill_tools
 
-    for mod in (skill_recording, tool_executor, skill_ep):
+    for mod in (skill_recording, skill_tools, skill_ep):
         src = inspect.getsource(mod)
         assert "resolve_skill_identity" in src, f"{mod.__name__} 应改用单源解析器"

@@ -3,17 +3,17 @@
 根因：
 - Memory.from_dict 只回填 created_at/updated_at，丢 `embedding` 与
   `last_accessed_at`（round-trip 后嵌入向量与最后访问时间静默丢失）；
-- UserProfile/Skill.from_dict 不读 created_at/updated_at，
-  每次加载被重置为 now。
+- UserProfile.from_dict 不读 created_at/updated_at，每次加载被重置为 now。
 
 修复后契约：有值才覆盖（解析成功才回填），缺省/非法走原 dataclass default。
+（原文同时覆盖的记忆层同名 Skill 模型已随 §4.4 单源收口退役，技能模型唯一定义在
+`neurova.skills.models.Skill`。）
 """
 
 from datetime import datetime, timezone
 
 from neurova.cognitive_layers.memory_layer.models import (
     Memory,
-    Skill,
     UserProfile,
 )
 
@@ -47,7 +47,7 @@ class TestM16MemoryFromDict:
         assert mem.last_accessed_at is None
 
 
-class TestM16ProfileSkillDates:
+class TestM16ProfileDates:
     def test_user_profile_dates_not_reset(self):
         up = UserProfile(user_id="u1")
         up.created_at = datetime(2026, 2, 1, tzinfo=timezone.utc)
@@ -60,19 +60,9 @@ class TestM16ProfileSkillDates:
             "UserProfile.from_dict 将 updated_at 重置为 now"
         )
 
-    def test_skill_created_at_not_reset(self):
-        sk = Skill(skill_id="s1")
-        sk.created_at = datetime(2026, 3, 1, tzinfo=timezone.utc)
-        restored = Skill.from_dict(sk.to_dict())
-        assert restored.created_at == datetime(2026, 3, 1, tzinfo=timezone.utc), (
-            "Skill.from_dict 将 created_at 重置为 now"
-        )
-
     def test_missing_dates_use_defaults(self):
         up = UserProfile.from_dict({"user_id": "u2"})
         assert isinstance(up.created_at, datetime)
-        sk = Skill.from_dict({"skill_id": "s2"})
-        assert isinstance(sk.created_at, datetime)
 
     def test_invalid_date_string_falls_back_to_default(self):
         up = UserProfile.from_dict({"user_id": "u3", "created_at": "not-a-date"})

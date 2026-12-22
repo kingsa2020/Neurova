@@ -144,7 +144,7 @@ def _channel(tmp_path: Path, workspace: Path, shadow=None, **kwargs) -> PrPatchC
 
 
 def _makeProposer(tmp_path: Path, phase: int = 4) -> SelfImprovementProposer:
-    from neurova.skill_system import SkillRegistry
+    from neurova.skills.runtime import SkillRegistry
     from neurova.skills.skill_service import SkillService
 
     return SelfImprovementProposer(

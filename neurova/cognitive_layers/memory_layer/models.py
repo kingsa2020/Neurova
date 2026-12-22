@@ -117,7 +117,7 @@ class MemoryPerspective(Enum):
 def _parse_dt_field(val: Any, default: datetime) -> datetime:
     """from_dict 时间字段回填（M-16）：有值才解析覆盖，缺省/非法走 default。
 
-    供 UserProfile/Skill/SelfModel/Memory 的 from_dict 复用 —— 此前四者
+    供 UserProfile/SelfModel/Memory 的 from_dict 复用 —— 此前三者
     均不回填日期字段，每次加载被重置为 now。
     """
     if isinstance(val, datetime):
@@ -160,45 +160,6 @@ class UserProfile:
             traits=data.get("traits", []),
             created_at=_parse_dt_field(data.get("created_at"), datetime.now(timezone.utc)),
             updated_at=_parse_dt_field(data.get("updated_at"), datetime.now(timezone.utc)),
-        )
-
-
-@dataclass
-class Skill:
-    """技能模型"""
-
-    skill_id: str = ""
-    name: str = ""
-    description: str = ""
-    category: str = "general"
-    parameters: Dict[str, Any] = field(default_factory=dict)
-    usage_count: int = 0
-    success_rate: float = 0.0
-    created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
-
-    def to_dict(self) -> Dict[str, Any]:
-        return {
-            "skill_id": self.skill_id,
-            "name": self.name,
-            "description": self.description,
-            "category": self.category,
-            "parameters": self.parameters,
-            "usage_count": self.usage_count,
-            "success_rate": self.success_rate,
-            "created_at": self.created_at.isoformat(),
-        }
-
-    @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "Skill":
-        return cls(
-            skill_id=data.get("skill_id", ""),
-            name=data.get("name", ""),
-            description=data.get("description", ""),
-            category=data.get("category", "general"),
-            parameters=data.get("parameters", {}),
-            usage_count=data.get("usage_count", 0),
-            success_rate=data.get("success_rate", 0.0),
-            created_at=_parse_dt_field(data.get("created_at"), datetime.now(timezone.utc)),
         )
 
 

@@ -48,7 +48,7 @@ def _legacy_manifest() -> dict:
 
 
 def _synth_skill(index: int):
-    from neurova.skill_system import Skill
+    from neurova.skills.models import Skill
 
     skill = Skill(name=COLLIDING_NAME, description=f"历史生成器遗留 #{index}")
     skill.skill_id = f"synth_{index:02d}"
@@ -78,7 +78,7 @@ class TestRecountScript:
 class TestRegistryAgreesWithTheScript:
     def test_registry_and_script_use_the_same_denominator(self):
         """两侧必须同口径：同样 8 条 ⇒ 脚本 7、注册表读数也是 7。"""
-        from neurova.skill_system import SkillRegistry
+        from neurova.skills.runtime import SkillRegistry
 
         registry = SkillRegistry()
         registry._name_collision_count = 0
@@ -90,8 +90,8 @@ class TestRegistryAgreesWithTheScript:
 
     def test_recount_reads_the_registry_without_building_it(self):
         """观测面读数口只读已创建的注册表（抓指标不造对象）。"""
-        from neurova.skill_system import core as runtimeModule
-        from neurova.skill_system import registered_collision_count
+        from neurova.skills import runtime as runtimeModule
+        from neurova.skills.runtime import registered_collision_count
 
         original = runtimeModule._skill_registry_singleton
         runtimeModule._skill_registry_singleton = None

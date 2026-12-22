@@ -107,7 +107,7 @@ ALLOW_REGISTRY: dict[str, str] = {
     "neurova/llm_client.py": "LLM provider 客户端，base_url 运维配置",
     "neurova/notifications/negative_screen.py": "负反馈推送端点，运维配置",
     "neurova/notifications/push_sender.py": "推送端点，运维配置",
-    "neurova/skill_system/core.py": "_search_web 固定 google.com 端点，用户内容仅进 query 参数",
+    "neurova/skills/runtime.py": "_search_web 固定 google.com 端点，用户内容仅进 query 参数",
     "neurova/telemetry/otlp.py": "运维配置的遥测上报端点",
     "neurova/tool_layers/mcp_client.py": "MCP server 地址，运维配置（http 配置门另接 url_guard）",
     "neurova/tool_layers/mcp_oauth.py": "MCP OAuth 端点，运维配置",

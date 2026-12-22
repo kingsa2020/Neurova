@@ -14,7 +14,8 @@
 
 from unittest.mock import MagicMock
 
-from neurova.skill_system import SkillEvent, SkillRegistry
+from neurova.skills.events import SkillEvent
+from neurova.skills.runtime import SkillRegistry
 
 
 def test_skill_event_constants():

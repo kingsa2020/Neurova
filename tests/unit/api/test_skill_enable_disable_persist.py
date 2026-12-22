@@ -14,7 +14,7 @@ from unittest.mock import patch, MagicMock
 
 def test_skill_registry_has_set_enabled_method():
     """C2.1: SkillRegistry 应提供 set_skill_enabled 方法"""
-    from neurova.skill_system import SkillRegistry
+    from neurova.skills.runtime import SkillRegistry
     assert hasattr(SkillRegistry, "set_skill_enabled"), "SkillRegistry 应提供 set_skill_enabled 方法"
 
 

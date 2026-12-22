@@ -25,7 +25,8 @@ from neurova.evolution.skill_improver import (
     ImprovementType,
     SkillImprovement,
 )
-from neurova.skill_system import Skill, SkillRegistry
+from neurova.skills.models import Skill
+from neurova.skills.runtime import SkillRegistry
 from tests.ast_scan import parseSource
 
 NAME = "read_write_skill_alpha"
@@ -46,7 +47,7 @@ class _EchoSkill(Skill):
         self.config = {"tool_sequence": ["read_file", "write_file"], "version": "1.0.0"}
 
     async def execute(self, params, context=None):
-        from neurova.skill_system import SkillResult
+        from neurova.skills.models import SkillResult
 
         # 字段名用运行时 SkillResult 的真实契约（data，不是 executor 层的 output）
         return SkillResult(success=True, data={"echo": dict(params or {})})

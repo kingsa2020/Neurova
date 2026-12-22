@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import pytest
 
-from neurova.skill_system import ToolSequenceSkill
+from neurova.skills.runtime import ToolSequenceSkill
 from neurova.tool_layers.tool_router import ToolRouter
 
 

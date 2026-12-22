@@ -138,7 +138,7 @@ class TestNameCollisionWarning:
 
     @staticmethod
     def _skill(name: str, skill_id: str):
-        from neurova.skill_system import Skill
+        from neurova.skills.models import Skill
 
         skill = Skill(name=name, description=f"{name}-{skill_id}")
         skill.skill_id = skill_id
@@ -148,17 +148,17 @@ class TestNameCollisionWarning:
     def test_same_name_different_identity_warns(self, caplog):
         import logging
 
-        from neurova.skill_system import SkillRegistry
+        from neurova.skills.runtime import SkillRegistry
 
         registry = SkillRegistry()
         registry.register(self._skill("general_tool", "synth_a"))
-        with caplog.at_level(logging.WARNING, logger="neurova.skill_system"):
+        with caplog.at_level(logging.WARNING, logger="neurova.skills.runtime"):
             registry.register(self._skill("general_tool", "synth_b"))
         assert getattr(registry, "_name_collision_count", 0) == 1, "同名覆盖没有计数，静默丢技能不可见"
         assert any("同名覆盖" in r.message for r in caplog.records)
 
     def test_same_identity_does_not_warn(self):
-        from neurova.skill_system import SkillRegistry
+        from neurova.skills.runtime import SkillRegistry
 
         registry = SkillRegistry()
         registry.register(self._skill("s1", "synth_c"))
@@ -176,7 +176,8 @@ class TestManualSkillRuntimeDisable:
     """
 
     def _disabled_registry(self, name: str):
-        from neurova.skill_system import Skill, SkillRegistry
+        from neurova.skills.models import Skill
+        from neurova.skills.runtime import SkillRegistry
 
         skill = Skill(name=name, description="手工技能")
         skill.skill_id = name
@@ -195,7 +196,8 @@ class TestManualSkillRuntimeDisable:
 
     def test_runtime_enable_keeps_manual_skill_invocable(self):
         """反向锁：启用态不能被一刀切拒掉。"""
-        from neurova.skill_system import Skill, SkillRegistry
+        from neurova.skills.models import Skill
+        from neurova.skills.runtime import SkillRegistry
 
         skill = Skill(name="manual_tool", description="手工技能")
         skill.skill_id = "manual_tool"

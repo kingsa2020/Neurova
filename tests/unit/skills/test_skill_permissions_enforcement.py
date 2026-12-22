@@ -124,7 +124,7 @@ class TestToolSequenceRuntimeEnforcement:
     @pytest.mark.asyncio
     async def test_network_denied_when_undeclared(self):
         """声明"无网络"的技能调 web_search 被拒——fail-closed 有依据"""
-        from neurova.skill_system import ToolSequenceSkill
+        from neurova.skills.runtime import ToolSequenceSkill
 
         calls = []
         skill = ToolSequenceSkill(
@@ -143,7 +143,7 @@ class TestToolSequenceRuntimeEnforcement:
 
     @pytest.mark.asyncio
     async def test_whitelisted_tool_allowed(self):
-        from neurova.skill_system import ToolSequenceSkill
+        from neurova.skills.runtime import ToolSequenceSkill
 
         calls = []
         skill = ToolSequenceSkill(
@@ -162,7 +162,7 @@ class TestToolSequenceRuntimeEnforcement:
     @pytest.mark.asyncio
     async def test_platform_tools_unaffected(self):
         """平台能力（memory_search）不受声明约束——保持可用"""
-        from neurova.skill_system import ToolSequenceSkill
+        from neurova.skills.runtime import ToolSequenceSkill
 
         calls = []
         skill = ToolSequenceSkill(
@@ -179,7 +179,7 @@ class TestToolSequenceRuntimeEnforcement:
     @pytest.mark.asyncio
     async def test_empty_declaration_locks_down(self):
         """显式空声明 {}（非缺省）= 锁定为仅平台工具可调（模型级 fail-closed 开关）"""
-        from neurova.skill_system import ToolSequenceSkill
+        from neurova.skills.runtime import ToolSequenceSkill
 
         calls = []
         skill = ToolSequenceSkill(
@@ -200,7 +200,7 @@ class TestToolSequenceRuntimeEnforcement:
         模式挖掘/NL 合成产出的自动技能均无 permissions 声明，声明层
         缺省不得破坏既有可用性（增量约束）；安装门负责让新技能声明。
         """
-        from neurova.skill_system import ToolSequenceSkill
+        from neurova.skills.runtime import ToolSequenceSkill
 
         calls = []
         skill = ToolSequenceSkill(
@@ -219,9 +219,9 @@ class TestGovernancePrecheckDeclarationHook:
     """tool_executor 治理预检的声明仲裁入口"""
 
     def _checker(self):
-        from neurova.tool_executor import ToolExecutor
+        from neurova.tool_layers.tool_governance import ToolGovernanceMixin
 
-        return ToolExecutor.__dict__["_check_skill_declaration"].__func__
+        return ToolGovernanceMixin._check_skill_declaration
 
     def test_check_skill_tool_permission_denies_undeclared(self):
         verdict = self._checker()("web_search", SkillPermissions())

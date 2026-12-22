@@ -206,8 +206,6 @@
     "neurova/security/tool_param_guard.py": 2,
     "neurova/session_manager.py": 3,
     "neurova/shared_config.py": 3,
-    "neurova/skill_system/compat.py": 1,
-    "neurova/skill_system/core.py": 1,
     "neurova/skills/builtin/memory_executor.py": 1,
     "neurova/skills/experience_knowledge_base.py": 4,
     "neurova/skills/skill_contract.py": 1,

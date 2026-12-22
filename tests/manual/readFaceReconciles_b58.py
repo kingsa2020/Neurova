@@ -174,7 +174,7 @@ read("[4] 面板数据源（真 HTTP 面）同向：空壳 available=False＋原
                                  for k in list(shells)[:2]})))
 
 def _restoreRead():
-    from neurova.skill_system import SkillRegistry
+    from neurova.skills.runtime import SkillRegistry
     from neurova.skills.market_registry import restore_market_skills_from_service
 
     registry = SkillRegistry()

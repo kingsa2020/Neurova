@@ -17,7 +17,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from neurova.skill_system import SkillRegistry, ToolSequenceSkill
+from neurova.skills.runtime import SkillRegistry, ToolSequenceSkill
 
 
 class _FakeRouter:

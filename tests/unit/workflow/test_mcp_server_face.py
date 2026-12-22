@@ -328,12 +328,12 @@ class TestSkillFaceSingleSourceAndParameterGate:
         assert out.get("isError") is not True, out
 
     async def testSchemaComesFromTheSameDeclaration(self):
-        """advertise 的 inputSchema 必须逐字段等于 `OpenAISchemaAdapter` 那份声明，
+        """advertise 的 inputSchema 必须逐字段等于 `skillToToolSchema` 那份声明，
         且**不再含手抄的通用 `task`**——外部客户端据此才可能把参数写对。"""
-        from neurova.skill_system.compat import OpenAISchemaAdapter
+        from neurova.skills.tool_schema import skillToToolSchema
 
         skill = _Skill("file_operation", "文件操作")
-        declared = OpenAISchemaAdapter.skill_to_tool_schema(skill)["function"]["parameters"]
+        declared = skillToToolSchema(skill)["function"]["parameters"]
         tool = next(t for t in self._core({"file_operation": skill}).list_tools()
                     if t["name"] == "skill:file_operation")
         assert tool["inputSchema"] == declared, (tool["inputSchema"], declared)

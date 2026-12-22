@@ -23,7 +23,7 @@ from __future__ import annotations
 import copy
 import json
 
-from neurova.skill_system import SkillRegistry
+from neurova.skills.runtime import SkillRegistry
 from neurova.skills.skill_name_domain import (
     TOOL_NAME_MAX_LEN,
     claimUniqueName,

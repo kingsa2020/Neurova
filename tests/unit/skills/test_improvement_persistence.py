@@ -55,7 +55,7 @@ def _registry():
     `id == name` 的假技能，`apply_improvement` 永远测不到取空。
     现在两者一起改：真注册表 + `id != name` 的技能。
     """
-    from neurova.skill_system import SkillRegistry
+    from neurova.skills.runtime import SkillRegistry
 
     return SkillRegistry()
 

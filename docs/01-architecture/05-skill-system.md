@@ -2,6 +2,10 @@
 
 > **状态**: 已实现（对照代码核实） · 版本: v1.0.0-beta1
 > **说明**: 本文档描述的功能已在 `neurova/` 对应模块实现，详见 [功能模块矩阵](../0-index/README.md)
+> **§4.4 现行落点（2026-12-22）**：技能体系已收口为 `neurova/skills/` 单源——唯一模型在
+> `models.py`（`Skill`/`SkillStatus`/`SkillResult`），事件在 `events.py`，运行时注册表与
+> 工具序列在 `runtime.py`，schema 转换在 `tool_schema.py`；旧 `neurova/skill_system/`
+> 与记忆层影子 `Skill` 已退役。下文旧示例中的 `SkillInfo`/`skill_system` 路径仅作历史参考。
 
 
 ## 1. 概述

@@ -78,7 +78,7 @@ def _makeWorkspace(tmp_path: Path) -> Path:
 
 
 def _makeProposer(tmp_path: Path, phase: int = 4) -> SelfImprovementProposer:
-    from neurova.skill_system import SkillRegistry
+    from neurova.skills.runtime import SkillRegistry
     from neurova.skills.skill_service import SkillService
 
     return SelfImprovementProposer(

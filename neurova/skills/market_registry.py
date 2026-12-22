@@ -27,6 +27,7 @@ from typing import Any, Callable, Dict, Optional
 
 from neurova.core.logger import get_logger
 from neurova.security import artifact_digest
+from neurova.skills.models import Skill
 
 logger = get_logger(__name__)
 
@@ -203,8 +204,8 @@ def _build_executable_skill(skill_id: str, description: str, installed_dir: Any 
     return None
 
 
-class SkillDocSkill:
-    """SKILL.md 指令型技能（SkillRegistry 可注册的鸭子类型，同 ExecutorBackedSkill）。
+class SkillDocSkill(Skill):
+    """SKILL.md 指令型技能（统一 Skill 模型的可执行子类）。
 
     _get_parameters 提供通用 task 参数（模型由此知道如何调用）；
     execute 经 SkillMarkdownExecutor 返回指令体。
@@ -221,13 +222,12 @@ class SkillDocSkill:
         self._pinnedDigest = pinnedDigest
         self._onPin = onPin
         self._bridged = ExecutorBackedSkill(SkillMarkdownExecutor(skill_id, skill_dir, description=description))
-        self.name = skill_id
-        self.description = description or self._bridged.description
+        super().__init__(name=skill_id, description=description or self._bridged.description)
         self.status = "active"
 
     def _digestRefusal(self, reason: str, detail: str = ""):
         """拒因与读数同形：`SkillResult.error` 带结构化标识，调用方按标识分支而不是读文案。"""
-        from neurova.skills.executor import SkillResult
+        from neurova.skills.models import SkillResult
 
         self.status = "refused"
         if detail:
@@ -253,9 +253,6 @@ class SkillDocSkill:
         if status != artifact_digest.STATUS_MATCH:
             return artifact_digest.refusalReason(status)
         return None
-
-    def add_event_handler(self, handler) -> None:
-        self._bridged.add_event_handler(handler)
 
     def get_info(self):
         return self._bridged.get_info()
@@ -449,10 +446,8 @@ def link_market_skill_to_agent(
             except Exception as e:  # noqa: BLE001 — 注册失败降级为壳，不阻断安装
                 logger.warning("market skill %s register failed: %s", skill_id, e)
         # 壳：技能页/工具列表可见，但调用将报"未实现" —— 如实标注，不伪造执行
-        from neurova.skill_system import Skill
-
         try:
-            reg.register(Skill(skill_id, description))
+            reg.register(Skill(name=skill_id, description=description))
             registered += 1
         except Exception as e:  # noqa: BLE001
             logger.warning("market skill %s shell register failed: %s", skill_id, e)
@@ -530,9 +525,7 @@ def restore_market_skills_from_service(service: Any, registry: Any) -> int:
                     if executable is not None:
                         registry.register(executable)
                     else:
-                        from neurova.skill_system import Skill
-
-                        registry.register(Skill(skill_id, entry.get("description", "")))
+                        registry.register(Skill(name=skill_id, description=entry.get("description", "")))
                 restored += 1
             except Exception as e:  # noqa: BLE001
                 logger.warning("restore persisted skill %s failed: %s", skill_id, e)

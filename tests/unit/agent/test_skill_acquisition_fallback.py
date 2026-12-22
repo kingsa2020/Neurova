@@ -185,7 +185,7 @@ class TestMarketMissReachesRealEntry:
 
     @staticmethod
     def _agent():
-        from neurova.skill_system import SkillRegistry
+        from neurova.skills.runtime import SkillRegistry
 
         agent = SimpleNamespace(
             config=SimpleNamespace(agent_id="agent-market-miss"),

@@ -1512,3 +1512,5 @@ tests/integration/test_opt08_r5_residuals.py
 tests/unit/memory/test_liveChatC3C4Integration.py
 # §4.2 工具目录契约快照门（freshness + CI 双侧接线守卫；逐文件单跑全绿）
 tests/unit/tools/test_tool_catalog.py
+# §4.4 技能体系单源/退役守卫（旧 skill_system、记忆层影子 Skill、死模型块与 compat 退役；逐文件单跑全绿）
+tests/unit/skills/test_skillSingleSource.py

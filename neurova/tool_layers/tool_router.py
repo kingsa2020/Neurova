@@ -117,15 +117,6 @@ class ToolRouter:
             }
         logger.debug("Registered builtin tool: %s", name)
 
-    def _unpack_skill(self, value: typing.Any) -> typing.Any:
-        """从可能包装的值中提取 Skill 对象（委托到共享函数）。
-
-        原私有逻辑已提升为 neurova.skill_system.compat.unpack_skill 自由函数，
-        此方法保留为薄委托以保持调用方签名不变（lines 217/428）。
-        """
-        from neurova.skill_system.compat import unpack_skill
-        return unpack_skill(value)
-
     def register_builtin_batch(self, tools: typing.Dict[str, typing.Any]) -> None:
         """
         批量注册内置工具
@@ -257,8 +248,6 @@ class ToolRouter:
 
         if skills and isinstance(skills, dict):
             for skill_name, skill in skills.items():
-                # 候选 2: 元组解包收敛到 _unpack_skill helper(原 V2-2 内联逻辑)
-                skill = self._unpack_skill(skill)
                 if skill_name not in builtinNames:
                     desc = getattr(skill, "description", "") or ""
                     params = getattr(skill, "parameters", {}) or {}
@@ -269,11 +258,8 @@ class ToolRouter:
                         parameters=params,
                     )
         elif skills and isinstance(skills, list):
-            # Bug V2-2 修复:类 A SkillRegistry.list_skills() 返回 List[SkillInfo](列表),
-            # 原实现只检查 isinstance(skills, dict),list 路径完全跳过,
-            # Skill 工具的第二条发现路径也断。
+            # SkillRegistry.list_skills() 返回统一 Skill 模型列表
             for skill in skills:
-                # SkillInfo 对象有 name 属性
                 skill_name = getattr(skill, "name", None)
                 if not skill_name or skill_name in builtinNames:
                     continue
@@ -524,8 +510,6 @@ class ToolRouter:
         skills = getattr(self._skill_manager, "skills", {})
         if skills and tool_name in skills:
             skill = skills[tool_name]
-            # 候选 2: 元组解包收敛到 _unpack_skill helper(原 V2-7 内联逻辑)
-            skill = self._unpack_skill(skill)
 
         desc = ""
         params = {}

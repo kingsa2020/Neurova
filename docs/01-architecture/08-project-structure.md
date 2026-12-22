@@ -29,7 +29,6 @@ Neurova/
 │   ├── router.py                     # 消息路由器
 │   ├── llm_client.py                 # LLM 客户端
 │   ├── builtin_tools.py              # 内置工具注册器
-│   ├── skill_system/                 # 技能系统（core.py 规范实现 + 静态门面）
 │   └── ... (更多核心模块)
 │
 ├── neurova/agent/                    # Agent 深度模块
@@ -83,8 +82,7 @@ Neurova/
 │       └── ... (更多提供商)
 │
 ├── neurova/plugins/                  # 插件系统
-├── neurova/skill_system/             # 技能系统
-├── neurova/skills/                   # 技能实现
+├── neurova/skills/                   # 技能体系唯一实现（models/runtime/events/service/market/executor）
 ├── neurova/tts/                      # 语音合成 (Edge TTS / MOSS Nano / Mock)
 ├── neurova/asr/                      # 语音识别
 ├── neurova/computer_use/             # 计算机视觉/浏览器自动化

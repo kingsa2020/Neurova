@@ -18,7 +18,7 @@ import asyncio
 import sys
 from pathlib import Path
 
-import neurova.skill_system as facade
+from neurova.skills import runtime as facade
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -28,7 +28,7 @@ NEUROVA = REPO_ROOT / "neurova"
 
 def testFacadeSkillResultIsWhatRuntimeReturns():
     """门面所发 SkillResult 必须是运行时 execute() 实际返回的那个类。"""
-    from neurova.skill_system import ToolSequenceSkill
+    from neurova.skills.runtime import ToolSequenceSkill
 
     result = asyncio.run(ToolSequenceSkill("probeSeq", "", []).execute({}, None))
     assert not result.success, "空序列应失败——探针不得走到成功分支"

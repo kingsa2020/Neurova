@@ -14,7 +14,8 @@ from fastapi.testclient import TestClient
 import neurova.skills as skillsPackage
 from neurova.api.auth import get_current_user
 from neurova.api.endpoints import skill as skillEndpoint
-from neurova.skill_system import Skill, SkillRegistry, SkillResult
+from neurova.skills.models import Skill, SkillResult
+from neurova.skills.runtime import SkillRegistry
 
 
 class _EchoSkill(Skill):

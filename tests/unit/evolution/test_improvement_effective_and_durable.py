@@ -25,7 +25,8 @@ import pytest
 from neurova.evolution.skill_experience import SkillExperienceStore
 from neurova.evolution.skill_improver import ImprovementType, SkillImprovement
 from neurova.post_chat_pipeline import PostChatPipeline
-from neurova.skill_system import Skill, SkillRegistry
+from neurova.skills.models import Skill
+from neurova.skills.runtime import SkillRegistry
 from tests.ast_scan import parseSource
 
 IMPROVER = Path("neurova/evolution/skill_improver.py")

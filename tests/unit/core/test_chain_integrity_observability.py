@@ -52,7 +52,7 @@ class TestMissingContextCounterIsReadable:
 
 class TestNameCollisionCounterIsReadable:
     def test_scrape_reports_the_counter(self, monkeypatch):
-        import neurova.skill_system as skill_system
+        from neurova.skills import runtime as skill_system
 
         monkeypatch.setattr(skill_system, "registered_collision_count", lambda: 4)
         get_metrics().observe_chain_integrity()
@@ -62,8 +62,8 @@ class TestNameCollisionCounterIsReadable:
 
     def test_no_registry_means_no_lazy_creation(self):
         """抓指标绝不懒建：尚未装配注册表 ⇒ 读数 0，不得顺手建一个。"""
-        from neurova.skill_system import core as runtimeModule
-        from neurova.skill_system import registered_collision_count
+        from neurova.skills import runtime as runtimeModule
+        from neurova.skills.runtime import registered_collision_count
 
         original = runtimeModule._skill_registry_singleton
         runtimeModule._skill_registry_singleton = None

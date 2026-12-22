@@ -52,7 +52,7 @@ def _clean_gap_store():
 
 def _pipeline():
     from neurova.agent.chat_pipeline import ChatPipeline
-    from neurova.skill_system import SkillRegistry
+    from neurova.skills.runtime import SkillRegistry
 
     synthesizer = SimpleNamespace(calls=[])
     synthesizer.synthesize = lambda **kwargs: (

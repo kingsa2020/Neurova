@@ -128,11 +128,11 @@ class NeurovaMCPServer:
         """
         if skill is None:
             return {}
-        from neurova.skill_system.compat import OpenAISchemaAdapter
+        from neurova.skills.tool_schema import skillToToolSchema
 
         try:
-            return OpenAISchemaAdapter.skill_to_tool_schema(skill)["function"]["parameters"] or {}
-        except Exception:  # noqa: BLE001 — 适配器坏掉时退成"不校"，不许退成"全拒"
+            return skillToToolSchema(skill)["function"]["parameters"] or {}
+        except Exception:  # noqa: BLE001 — 转换器坏掉时退成"不校"，不许退成"全拒"
             return {}
 
     def _gateSkillArguments(self, skill_name: str, skill, arguments: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -211,16 +211,13 @@ class NeurovaMCPServer:
         pool = self._skillPool()
         if pool is not None:
             try:
-                from neurova.skill_system.compat import unpack_skill
-
-                for name, raw in (getattr(pool, "skills", {}) or {}).items():
-                    skill = unpack_skill(raw)
+                for name, skill in (getattr(pool, "skills", {}) or {}).items():
                     if not self._skillOpenTo(skill, caller):
                         continue
                     tools.append({
                         "name": f"{_SKILL_PREFIX}{name}",
                         "description": getattr(skill, "description", "") or f"技能 {name}",
-                        # 与咽喉那侧同一个适配器、同一次取数：报出去的参数面就是执行的参数面
+                        # 与咽喉那侧同一个转换器、同一次取数：报出去的参数面就是执行的参数面
                         "inputSchema": self._skillDeclaration(skill)
                         or {"type": "object", "properties": {}},
                     })

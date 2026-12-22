@@ -40,7 +40,7 @@ WORK_ROOT = isolatedDataRoot(prefix="neurovaMarketB35")
 from fastapi.testclient import TestClient  # noqa: E402
 
 from neurova.security import artifact_digest as AD  # noqa: E402
-from neurova.skill_system import SkillRegistry, get_skill_registry  # noqa: E402
+from neurova.skills.runtime import SkillRegistry, get_skill_registry
 from neurova.skills import market_registry as MR  # noqa: E402
 from neurova.skills.market_registry import restore_market_skills_from_service  # noqa: E402
 from neurova.skills.skill_install_gate import scan_skill_for_install  # noqa: E402

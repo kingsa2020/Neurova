@@ -108,7 +108,7 @@ class TestConsumerDoesNotRegisterPendingReview:
 
     def _pipeline(self, synthesizer):
         from neurova.agent.chat_pipeline import ChatPipeline
-        from neurova.skill_system import SkillRegistry
+        from neurova.skills.runtime import SkillRegistry
 
         registry = SkillRegistry()
         agent = SimpleNamespace(

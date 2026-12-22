@@ -12,7 +12,8 @@ import inspect
 
 import pytest
 
-from neurova.skill_system import SkillEvent, SkillRegistry
+from neurova.skills.events import SkillEvent
+from neurova.skills.runtime import SkillRegistry
 from neurova.skills.models import SkillManifest
 
 

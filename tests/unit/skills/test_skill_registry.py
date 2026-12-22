@@ -13,7 +13,7 @@ neurova.skill_system 的 class A，此处重写为 class A 真实 API：
 
 import pytest
 
-from neurova.skill_system import SkillRegistry
+from neurova.skills.runtime import SkillRegistry
 from neurova.skills.models import SkillManifest
 
 

@@ -272,7 +272,7 @@ async def test_skill_registry():
     print("="*60)
 
     try:
-        from neurova.skill_system import SkillRegistry
+        from neurova.skills.runtime import SkillRegistry
 
         registry = SkillRegistry()
 

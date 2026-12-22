@@ -695,7 +695,7 @@ class TestUnifiedNamingIsActuallyWired:
             svc.creation_evidence.record(f"p-{i}", steps, "报告汇总", True)
             builder.observe(steps, context="报告汇总", metadata={"source_key": f"p-{i}"},
                             success=True)
-        from neurova.skill_system import SkillRegistry
+        from neurova.skills.runtime import SkillRegistry
 
         builder.register_to_skill_registry(SkillRegistry(), svc)
         template = builder.get_all_templates()[0]

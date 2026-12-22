@@ -15,7 +15,7 @@
 
 from types import SimpleNamespace
 
-from neurova.skill_system import SkillRegistry
+from neurova.skills.runtime import SkillRegistry
 from neurova.skills.models import Skill as ModelsSkill, SkillSource
 
 

@@ -132,7 +132,7 @@ with client:
     def registrySeesIt():
         from neurova.skills.market_registry import restore_market_skills_from_service
         from neurova.skills.skill_service import SkillService
-        from neurova.skill_system import SkillRegistry
+        from neurova.skills.runtime import SkillRegistry
 
         fresh = SkillRegistry()
         restore_market_skills_from_service(SkillService(agent_id="default"), fresh)

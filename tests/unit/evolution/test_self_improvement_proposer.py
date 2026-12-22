@@ -61,7 +61,7 @@ def _make_proposer(**kwargs):
     )
     kwargs.setdefault(
         "skill_registry",
-        __import__("neurova.skill_system", fromlist=["SkillRegistry"]).SkillRegistry(),
+        __import__("neurova.skills.runtime", fromlist=["SkillRegistry"]).SkillRegistry(),
     )
     return SelfImprovementProposer(**kwargs)
 

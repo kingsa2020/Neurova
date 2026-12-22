@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from neurova.core.logger import get_logger
-from neurova.skill_system import Skill, SkillResult
+from neurova.skills.models import Skill, SkillResult
 
 
 class GitHubPushSkill(Skill):

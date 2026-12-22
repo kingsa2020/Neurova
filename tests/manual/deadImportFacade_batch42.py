@@ -107,7 +107,7 @@ def main() -> int:
 
     import neurova.skills as facade
     from neurova.skills import models as models_mod
-    from neurova.skill_system import SkillRegistry
+    from neurova.skills.runtime import SkillRegistry
 
     names = list(facade.__all__)
     noAttrs = [n for n in names if not hasattr(facade, n)]
