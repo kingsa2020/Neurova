@@ -43,7 +43,6 @@ helm install neurova ./helm/neurova --namespace neurova --create-namespace
 | `auth.globalAuth` | 全局鉴权总闸：off/shadow/enforce（生产模板默认 enforce） | `enforce` |
 | `logging.json` | 结构化 JSON 日志 | `true` |
 | `cors.origins` | 跨域来源列表（留空走应用内默认） | `[]` |
-| `llm.apiKeySecret` | LLM API 密钥 Secret 名称 | `neurova-llm-secret` |
 | `ingress.enabled` | 启用 Ingress | `false` |
 | `hpa.enabled` | 启用自动扩缩容 | `false` |
 
@@ -67,7 +66,7 @@ backend:
       value: "9527"
     - name: NEUROVA_ENV
       value: "production"
-    - name: LOG_LEVEL
+    - name: NEUROVA_LOG_LEVEL
       value: "INFO"
 ```
 
@@ -104,7 +103,15 @@ ingress:
 
 #### 自动扩缩容
 
+Chart 默认持久化为嵌入式 SQLite + ReadWriteOnce 卷，**多副本/扩缩容会损坏数据**，
+模板在 `database.persistence.enabled=true` 时对 `backend.replicaCount>1` 与
+`hpa.enabled=true` 直接渲染期失败。只有改用外部数据库并关闭本 Chart 的持久化卷后，
+才可启用下面的 HPA 配置：
+
 ```yaml
+database:
+  persistence:
+    enabled: false
 hpa:
   enabled: true
   minReplicas: 2
@@ -175,7 +182,7 @@ kubectl get ingress -l app.kubernetes.io/name=neurova
 - **Frontend**（可选）: Vue 3 前端，生产模式下由后端服务静态文件
 - **Database**: SQLite 数据库，存储 Agent 数据和记忆
 - **ConfigMap**: 应用配置
-- **Secret**: 敏感信息（LLM API 密钥等）
+- **Secret**: 敏感信息（JWT / WS / 主恢复口令等）
 
 ### 端口
 
@@ -191,13 +198,13 @@ kubectl get ingress -l app.kubernetes.io/name=neurova
 
 ## 生产环境建议
 
-1. **启用持久化存储**: 确保数据持久化
+1. **启用持久化存储**: 确保数据持久化（SQLite + RWO 卷必须保持单副本）
 2. **配置 Ingress**: 使用 Ingress 控制器暴露服务
-3. **启用自动扩缩容**: 根据负载自动调整副本数
-4. **配置资源限制**: 避免资源耗尽
-5. **启用健康检查**: 确保服务可用性
-6. **配置 Secret**: 安全存储敏感信息
-7. **监控和日志**: 集成 Prometheus 和日志收集系统
+3. **配置资源限制**: 避免资源耗尽
+4. **启用健康检查**: 确保服务可用性
+5. **配置 Secret**: 安全存储 JWT/WS/主恢复口令；LLM 模型与密钥在应用内配置页写入
+   `<数据根>/llm/providers.json`，Helm 不再维护死 API Key 配置
+6. **监控和日志**: 集成 Prometheus 和日志收集系统
 
 ## 许可证
 

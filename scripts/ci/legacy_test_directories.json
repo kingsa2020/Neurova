@@ -1,0 +1,28 @@
+{
+  "updated": "2026-12-23",
+  "standardRoots": ["unit", "integration", "e2e", "performance"],
+  "supportRoots": ["fixtures", "runners", "manual", "archive"],
+  "legacyDirectories": {
+    "tests/api": {"files": 11, "migrationTarget": "tests/unit/api + tests/unit/neurflow", "reason": "历史 API 集成测试目录；新测试须落标准分层"},
+    "tests/cognitive_layers": {"files": 3, "migrationTarget": "tests/unit/cognitive_layers", "reason": "历史记忆层测试目录；保持单跑与 protected 路径不变，后续迁移"},
+    "tests/context": {"files": 2, "migrationTarget": "tests/unit/context", "reason": "历史上下文池测试目录；目标层已存在同名族"},
+    "tests/core": {"files": 1, "migrationTarget": "tests/unit/core", "reason": "历史核心模块测试目录"},
+    "tests/execution_engine": {"files": 4, "migrationTarget": "tests/unit/execution", "reason": "历史执行引擎测试目录"},
+    "tests/knowledge": {"files": 2, "migrationTarget": "tests/unit/knowledge", "reason": "历史知识库测试目录"},
+    "tests/language": {"files": 4, "migrationTarget": "tests/unit/language（若建层，否则 tests/unit/api）", "reason": "历史语言偏好测试目录"},
+    "tests/llm": {"files": 7, "migrationTarget": "tests/unit/llm", "reason": "历史 LLM 客户端测试目录"},
+    "tests/media": {"files": 4, "migrationTarget": "tests/unit/tts + tests/unit/audio", "reason": "历史媒体/TTS 测试目录"},
+    "tests/test_api": {"files": 12, "migrationTarget": "tests/unit/api", "reason": "历史 console/memory API 测试目录"},
+    "tests/test_channels": {"files": 3, "migrationTarget": "tests/unit/channels", "reason": "历史渠道测试目录"},
+    "tests/test_memory": {"files": 13, "migrationTarget": "tests/unit/memory", "reason": "历史记忆核心测试目录"}
+  },
+  "knownDuplicateBasenames": {
+    "test_storage.py": ["tests/cognitive_layers/memory_layer/test_storage.py", "tests/knowledge/test_storage.py", "tests/unit/memory/core/test_storage.py", "tests/unit/neurflow/test_storage.py"],
+    "harness.py": ["tests/e2e/cua_sim/harness.py", "tests/fixtures/knowledge_retrieval/harness.py"],
+    "test_admin_service.py": ["tests/unit/admin/test_admin_service.py", "tests/unit/security/test_admin_service.py"],
+    "test_resource_quota_manager.py": ["tests/unit/admin/test_resource_quota_manager.py", "tests/unit/security/test_resource_quota_manager.py"],
+    "test_cli.py": ["tests/unit/knowledge/ontology/test_cli.py", "tests/unit/memory_ingest/test_cli.py"],
+    "test_registry.py": ["tests/unit/remote_exec/test_registry.py", "tests/unit/skills/test_registry.py"]
+  },
+  "policy": "新测试只允许落 tests/unit|integration|e2e|performance/<模块>/；遗留目录按本清单冻结，禁止再新增；--import-mode=importlib 允许同名文件共存，定向运行必须使用仓库相对完整路径。"
+}

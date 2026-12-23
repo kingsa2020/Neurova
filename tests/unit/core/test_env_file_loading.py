@@ -45,10 +45,11 @@ def test_loadEnvFile_missing_file_is_fail_soft(tmp_path):
     "entry_relative, snippet",
     [
         ("start_server.py", "loadEnvFile("),
-        ("neurova/api/app.py", "loadEnvFile("),
+        ("neurova/api/app.py", "prepareServerEnvironment("),
+        ("neurova/core/server_bootstrap.py", "loadEnvFile("),
     ],
 )
 def test_process_entrypoints_load_env_file(entry_relative, snippet):
-    """两个后端进程入口的源码都必须调用 loadEnvFile（防止再次绕过 .env）。"""
+    """两个后端进程入口的源码都必须经统一装配点加载 .env（防止再次绕过）。"""
     source = (REPO_ROOT / entry_relative).read_text(encoding="utf-8")
-    assert snippet in source, f"{entry_relative} 缺少 loadEnvFile 装配点"
+    assert snippet in source, f"{entry_relative} 缺少 .env 装配点（{snippet}）"

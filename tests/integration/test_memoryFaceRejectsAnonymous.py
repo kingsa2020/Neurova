@@ -136,24 +136,26 @@ class TestDefaultBindIsLoopback:
     REPO = Path(__file__).resolve().parents[2]
 
     def test_startServerDefaultsToLoopback(self):
-        src = (self.REPO / "start_server.py").read_text(encoding="utf-8")
+        from neurova.core import server_bootstrap
 
-        assert 'os.environ.get("NEUROVA_HOST", "127.0.0.1")' in src, (
-            "start_server.py 的默认绑定不再是回环——局域网面会随默认值回来"
+        assert server_bootstrap.DEFAULT_HOST == "127.0.0.1", (
+            "server_bootstrap 默认绑定不再是回环——局域网面会随默认值回来"
         )
+        src = (self.REPO / "start_server.py").read_text(encoding="utf-8")
+        assert "resolveBindAddress" in src, "start_server.py 未走单源地址解析"
 
     def test_appLaunchPointsAgree(self):
-        """`create_app` / `run_server` / `--host` 三处默认必须同口径，否则换启动点就换暴露面。"""
-        import re
+        """`create_app` / `run_server` 默认必须同口径，否则换启动点就换暴露面。"""
+        import inspect
 
+        from neurova.api import app as appModule
+        from neurova.core import server_bootstrap
+
+        assert server_bootstrap.DEFAULT_HOST == "127.0.0.1"
+        assert inspect.signature(appModule.create_app).parameters["host"].default == "127.0.0.1"
+        assert inspect.signature(appModule.run_server).parameters["host"].default is None
         src = (self.REPO / "neurova" / "api" / "app.py").read_text(encoding="utf-8")
-        hosts = re.findall(r'host:?\s*(?:"|=\s{0,2}")([0-9.]+)"', src) + re.findall(
-            r'--host",\s*default="([0-9.]+)"', src
-        )
-
-        assert hosts, "没现算到 app.py 里的绑定默认值——判据退化成恒真"
-        offenders = [h for h in hosts if h != "127.0.0.1"]
-        assert offenders == [], f"仍有启动点默认监听 {offenders}"
+        assert "resolveBindAddress" in src, "run_server 未走单源地址解析"
 
     def test_composePinsHostSideButKeepsContainerOpen(self):
         """宿主发布地址收成回环，容器内**必须**仍是 0.0.0.0——否则 docker 的端口代理进不去。

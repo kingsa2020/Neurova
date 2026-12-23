@@ -136,8 +136,8 @@ WIRING_CHECKS = {
         "def approve_pending_skill",
         "def reject_pending_skill",
     ],
-    "start_server.py": [
-        "bootstrap_evolution_protections()",  # C5 接线
+    "neurova/core/server_bootstrap.py": [
+        "bootstrap_evolution_protections()",  # C5 接线（start_server/run_server 共用 bootstrap）
         "NEUROVA_RSI_RECEIPTS",               # C12 接线
     ],
 }

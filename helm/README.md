@@ -71,7 +71,7 @@ kubectl get svc -n neurova
 |------|----------|------|
 | 开发 | `values-development.yaml` | 单副本，无持久化 |
 | 测试 | `values.yaml` | 默认配置 |
-| 生产 | `values-production.yaml` | 多副本，高可用 |
+| 生产 | `values-production.yaml` | 单副本 SQLite 持久化（外部数据库前不可多副本） |
 
 ### 主要参数
 
@@ -104,9 +104,8 @@ database:
 auth:
   jwtSecret: ""            # python -c "import secrets; print(secrets.token_hex(32))"
 
-# LLM 配置（模型/服务商走应用内持久化配置，不在此处设）
-llm:
-  apiKeySecret: neurova-llm-secret
+# 模型/服务商不在此处配置：运行时以应用内持久化配置为准
+# （<数据根>/llm/providers.json，在设置/模型页写入）
 
 # Ingress 配置
 ingress:
@@ -188,19 +187,24 @@ kubectl get pvc -n neurova
 
 ## 生产环境建议
 
-### 1. 启用高可用
+### 1. 高可用与 SQLite 单副本边界
+
+当前默认持久化为嵌入式 SQLite + ReadWriteOnce 卷，**SQLite 单副本**是唯一受支持的
+默认形态：`database.persistence.enabled=true` 时，`backend.replicaCount>1` 或
+`hpa.enabled=true` 会被 Helm 模板在渲染期直接 `fail`（避免多进程共写损坏库）。
 
 ```yaml
-# values-production.yaml
+# 默认生产（values-production.yaml）：SQLite 持久化 + 单副本
 backend:
-  replicaCount: 3
-  
+  replicaCount: 1
 hpa:
-  enabled: true
-  minReplicas: 2
-  maxReplicas: 10
-  targetCPUUtilizationPercentage: 70
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 1
 ```
+
+确需多副本/自动扩缩容时，必须先把业务数据迁到外部数据库，再关闭本 Chart 的
+SQLite 持久化卷（`database.persistence.enabled=false`）并开启 HPA；否则渲染会拒绝。
 
 ### 2. 配置 Ingress
 
@@ -251,14 +255,11 @@ database:
     accessMode: ReadWriteOnce
 ```
 
-### 5. 配置 LLM 密钥
+### 5. 配置 LLM 模型与密钥
 
-```bash
-# 创建 LLM API 密钥 Secret
-kubectl create secret generic neurova-llm-secret \
-  --from-literal=api-key=your-api-key-here \
-  -n neurova
-```
+Helm Chart 不维护无人读取的 LLM API Key 配置：应用侧真实读取的是
+`<数据根>/llm/providers.json`（数据卷持久化）。部署后在应用「模型与工具」页面添加
+服务商与密钥，或通过应用 API 写入；升级/迁移时随数据卷一并保留。
 
 ### 6. 监控和日志
 

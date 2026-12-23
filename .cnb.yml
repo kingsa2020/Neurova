@@ -257,6 +257,7 @@ main:
             done
             python scripts/check_openapi_snapshot.py
             python scripts/check_tool_catalog.py
+            python scripts/check_frontend_api_paths.py
             git --no-pager diff --exit-code -- docs/
           timeout: 10m
         # 故各片只攒数据（`--cov-report=` 不出报告），阈值与合并口径收在
@@ -709,6 +710,9 @@ main:
             fi
             echo "derived_container_port=$CONTAINER_PORT"
             echo "derived_probe_url=$PROBE_URL"
+            # Git LFS 资产必须是真实权重而非 133 字节指针：CNB 检出若不自动拉
+            # LFS，构建前就在这里显式失败，不把指针文本带进镜像。
+            python3 -m neurova.core.asset_integrity --root . models/embedding/bge-small-zh-v1.5/model.onnx
             IMAGE="${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:image-${CNB_COMMIT_SHORT}"
             echo "$IMAGE" > /tmp/neurova_image_tag
             echo "$CONTAINER_PORT" > /tmp/neurova_container_port

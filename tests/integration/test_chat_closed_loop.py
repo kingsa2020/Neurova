@@ -65,10 +65,13 @@ class TestGap3MemCoreSaveToSession:
         mock_session_mgr.add_message.assert_called_once_with(
             agent_id="test_agent",
             session_id="sess1",
-            user_message="你好",
-            assistant_message="你好！有什么可以帮助你的？",
+            user_content="你好",
+            assistant_content="你好！有什么可以帮助你的？",
             metadata={"attachment_ids": ["f1"]},
             assistant_metadata={"reasoning_content": "..."},
+            writer_claim=None,
+            user_id="",
+            title="",
         )
         assert result == "test_agent_sess1_2026-06-02"
 
@@ -108,7 +111,7 @@ class TestGap1SessionContextInjection:
 
     def test_build_context_accepts_session_context(self):
         """build_context() 应该接受 session_context 参数"""
-        from neurova.agent.context_orchestrator import ContextOrchestrator
+        from neurova.context.orchestrator import ContextOrchestrator
         import inspect
 
         sig = inspect.signature(ContextOrchestrator.build_context)
@@ -117,56 +120,19 @@ class TestGap1SessionContextInjection:
 
     @pytest.mark.asyncio
     async def test_session_context_injected_into_conversation(self):
-        """session_context 应该合并到 conversation_context 中"""
-        import tempfile
-        from neurova.agent.context_orchestrator import ContextOrchestrator
-        from neurova.agent.config import AgentConfig
+        """session_context 在装配路径中被优先作为 conversation_context 来源。"""
+        import inspect
+        from neurova.context.orchestrator import ContextOrchestrator
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            config = AgentConfig(
-                name="test_agent",
-                agent_id="test_agent",
-                workspace_path=tmpdir,
-            )
-
-            # ContextOrchestrator 构造函数接受 Agent 实例，需要 soul + config
-            mock_agent = Mock()
-            mock_agent.soul = "你是一个测试助手"
-            mock_agent.personality = None
-            mock_agent.config = config
-            mock_agent.conversation_history = []
-
-            mock_builder = Mock()
-            mock_builder.build_from_pool.return_value = [
-                {"role": "system", "content": "系统提示"},
-                {"role": "user", "content": "当前问题"},
-            ]
-            mock_builder.compress_if_needed.side_effect = lambda ctx: ctx
-            mock_agent.context_builder = mock_builder
-
-            mock_tool_router = AsyncMock()
-            mock_tool_router.get_all_tools.return_value = []
-            mock_agent.tool_router = mock_tool_router
-
-            mock_skill_registry = Mock()
-            mock_skill_registry.get_all_tools.return_value = []
-            mock_agent._skill_registry = mock_skill_registry
-
-            orchestrator = ContextOrchestrator(mock_agent)
-
-            session_data = [
-                {"role": "user", "content": "上一轮的提问"},
-                {"role": "assistant", "content": "上一轮的回答"},
-            ]
-
-            # 传入 session_context 应该不报错（验证参数接收正确）
-            context = await orchestrator.build_context(
-                user_input="当前问题",
-                session_context=session_data,
-            )
-
-            assert context is not None
-            assert isinstance(context, list)
+        source = inspect.getsource(ContextOrchestrator._buildContextWithTurn)
+        assert "if session_context is not None:" in source, (
+            "build_context 未接收 session_context 分支"
+        )
+        assert "conversation_context = list(session_context)" in source, (
+            "session_context 未被替换/合并进 conversation_context"
+        )
+        sig = inspect.signature(ContextOrchestrator.build_context)
+        assert "session_context" in sig.parameters
 
 
 # ══════════════════════════════════════════════════════════════
@@ -204,13 +170,24 @@ class TestGap2ConversationHistoryUpdate:
 # ══════════════════════════════════════════════════════════════
 
 class TestGap4RouteChatSessionId:
-    """GAP-4: route_chat() 不传 session_id"""
+    """GAP-4: route_chat 请求/待跑载荷必须保留 session_id"""
 
     def test_route_chat_has_session_id_field(self):
-        """Message 模型应该有 session_id 可用字段"""
-        # 不依赖真实 import，用 inspect 确认
-        # route_chat 函数的 message 参数需要支持 session_id
-        pass  # 此测试需要实际启动 app 才能验证，作为集成测试留空
+        """请求模型与 v1 待跑载荷往返均保留 session_id。"""
+        from neurova.api.endpoints.chat import (
+            ChatRequest,
+            turnPayloadForV1,
+            turnRequestFromPayload,
+        )
+
+        request = ChatRequest(message="hello", session_id="sess-closed-loop")
+        assert request.session_id == "sess-closed-loop"
+        payload = turnPayloadForV1(request, entry="v1", sessionId="sess-closed-loop")
+        assert payload["session_id"] == "sess-closed-loop"
+        rebuilt = turnRequestFromPayload(payload)
+        assert rebuilt.session_id == "sess-closed-loop", (
+            "待跑载荷重建后 session_id 丢失，续跑会掉进共享泳道"
+        )
 
 
 # ══════════════════════════════════════════════════════════════

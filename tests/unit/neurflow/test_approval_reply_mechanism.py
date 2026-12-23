@@ -190,14 +190,69 @@ class TestApprovalReplyIntegration:
     """测试审批回复的端到端集成"""
 
     def test_approval_reply_flow_with_real_channel_manager(self):
-        """测试: 使用真实 ChannelManager 的审批回复流程"""
-        # 验证修复后的跨事件循环问题已解决
-        pass
+        """真实 ChannelManager 分发链能把审批回复送到已注册处理器。"""
+        from neurova.channels.base import ChannelMessage
+        from neurova.channels.manager import ChannelManager
+
+        async def scenario():
+            manager = ChannelManager()
+            seen = []
+
+            async def handler(message):
+                seen.append((message.sender_id, message.content))
+                return None
+
+            handler_id = manager.add_message_handler(handler, priority=10)
+            message = ChannelMessage(
+                channel_type="feishu",
+                message_id="m-1",
+                sender_id="approver_1",
+                sender_name="approver",
+                content="approve",
+                chat_id="chat-1",
+            )
+            try:
+                await manager._dispatch_message(message)
+            finally:
+                manager.remove_message_handler(handler_id)
+            return seen
+
+        assert asyncio.run(scenario()) == [("approver_1", "approve")]
 
     def test_multiple_concurrent_approvals(self):
-        """测试: 多个并发审批节点"""
-        # 验证 add_message_handler 支持多个处理器
-        pass
+        """多处理器按优先级共存并能全部接收同一条审批回复。"""
+        from neurova.channels.base import ChannelMessage
+        from neurova.channels.manager import ChannelManager
+
+        async def scenario():
+            manager = ChannelManager()
+            calls = []
+
+            async def first(message):
+                calls.append("first")
+
+            async def second(message):
+                calls.append("second")
+
+            first_id = manager.add_message_handler(first, priority=10)
+            second_id = manager.add_message_handler(second, priority=5)
+            assert [item[1] for item in manager._message_handlers] == [second_id, first_id]
+            message = ChannelMessage(
+                channel_type="feishu",
+                message_id="m-2",
+                sender_id="approver_1",
+                sender_name="approver",
+                content="approve",
+                chat_id="chat-2",
+            )
+            try:
+                await manager._dispatch_message(message)
+            finally:
+                manager.remove_message_handler(first_id)
+                manager.remove_message_handler(second_id)
+            return calls
+
+        assert sorted(asyncio.run(scenario())) == ["first", "second"]
 
 
 class TestApprovalWaitBudgetStaysUnderTheWall:

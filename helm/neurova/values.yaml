@@ -164,17 +164,9 @@ auth:
   # python -c "import secrets; print(secrets.token_urlsafe(24))"
   masterRecoveryPassword: ""
 
-# LLM 配置
-llm:
-  # API 密钥（通过 Secret 注入，作为 provider 的初始 key）。
-  # 也可 helm --set llm.apiKey=... / 或用已存在的 Secret（apiKeySecret 同名）。
-  apiKeySecret: neurova-llm-secret
-  apiKeyKey: api-key
-  apiKey: ""
-  # 默认模型/服务商不在此处配置：运行时以应用内持久化配置为准
-  # （<数据根>/llm/providers.json 的 default_model 与
-  # data/agent/<owner>/<agent_id>/agent_config.json 的 model），
-  # 此前 values 里的 defaultModel/defaultProvider 全仓零读取方 = 死配置。
+# LLM 配置不在 Helm values 维护：
+# provider key 与默认模型以应用内持久化配置为准（<数据根>/llm/providers.json）。
+# 此前的 Helm LLM API Key 配置与容器注入全仓零读取方 = 死配置，已删除。
 
 # CORS 配置
 cors:

@@ -74,6 +74,10 @@ OPTIONAL_ASSETS = {
         "load_model(..., download_root=model_dir)，本地无权重即按官方路径下载，"
         "失败则 return False（诚实降级），不假装初始化成功。"
     ),
+    "models/asr/whisper/base.pt": (
+        "whisper-base 权重文件是同一可选 ASR 资产的兜底探测点（multimodal_eval 探活）；"
+        "本地无权重即返回 False，不假设镜像内必须携带大体积权重。"
+    ),
 }
 
 

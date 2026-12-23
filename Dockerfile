@@ -52,7 +52,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # 三源依次失败 ⇒ `ensure_model("bge-small-zh-v1.5")` 全败 ⇒ 后端起不来，
 # 而 `docker build` 全绿（实测见 Issue #330，构建 cnb-h61-1k3lf1duo）。
 # 守卫：tests/unit/deploy/test_image_runtime_selfproof.py。
-RUN groupadd -r neurova && useradd -r -m -d /home/neurova -g neurova neurova
+# UID/GID 必须与 Helm `backend.securityContext`（runAsUser/runAsGroup: 1000）同源：
+# 之前 `useradd -r` 落在系统用户区间（<1000），K8s 以 1000 运行会与镜像内
+# /home/neurova/.local 属主不匹配，用户站点与缓存目录不可读/不可写。
+RUN groupadd -g 1000 neurova && useradd -u 1000 -m -d /home/neurova -g neurova neurova
 
 # 从构建阶段复制依赖
 #
@@ -86,6 +89,10 @@ COPY config/ ./config/
 # MANIFEST.json 是模型清单（models/MANIFEST.json），运行时靠它判断资产是否齐全。
 COPY models/embedding/bge-small-zh-v1.5/ ./models/embedding/bge-small-zh-v1.5/
 COPY models/MANIFEST.json ./models/MANIFEST.json
+
+# Git LFS 指针 fail-fast：未拉取 LFS 的构建上下文会把 133 字节指针当 model.onnx
+# COPY 进镜像，直到运行期才静默降级 TF-IDF；这里在镜像构建期就显式失败。
+RUN python -m neurova.core.asset_integrity --root /app models/embedding/bge-small-zh-v1.5/model.onnx
 
 # 创建数据目录
 #

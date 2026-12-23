@@ -86,13 +86,21 @@ python start.py --check
   **不再需要** `git add -f`。跑测产物（`__pycache__` / `.pytest_cache` / `htmlcov`）与敏感件
   仍单独挡在门外，提交前 `git status` 复核即可。
 - 正式测试放 `tests/unit|integration|e2e|performance/` 对应层级；临时验证脚本即用即删，不留仓库。
+  历史遗留目录冻结在 `scripts/ci/legacy_test_directories.json`（含逐目录迁移目标/原因与
+  已知同名 basename 清单），不得再新增标准分层之外的测试目录；`pyproject.toml` 已启用
+  `--import-mode=importlib` 允许同名文件共存，定向运行测试时必须给仓库相对完整路径，
+  只写 basename 会产生歧义。
 - 跑测试用项目解释器：Windows 只用 `.venv/Scripts/python.exe -m pytest`（系统 Python 与项目依赖不一致）。
 - **共享文件 A/B 零新增失败**：动共享文件前，先回退本任务改动跑基线，再恢复改动跑同一套；
   **失败集合必须零新增**。只对本任务点名的文件做可逆 A/B，不得裸 `git stash`、checkout 或覆盖
   未点名的在途文件；预存失败如实保留，新增失败必须根修。
-- 前端实跑门两道：`npm run test`（vitest）与 `npx vue-tsc --noEmit`（CI 同款检查）。
-  `npm run lint` **目前跑不了**（仓内无 eslint 配置、eslint 不在依赖清单），故不列为验收项；
-  恢复这道门属另批（补 flat config + 依赖并接入 CI），详见 `AGENTS.md` §4 与台账 §6-112。
+- 前端实跑门三道：`npm run lint:check`（eslint，flat config `NeurUI/eslint.config.js`
+  与 devDependencies 已在仓内，CI 阻塞步）、`npm run test`（vitest）与
+  `npx vue-tsc --noEmit`（CI 同款，见 `.cnb.yml` 的 `frontend` 段与
+  `.github/workflows/ci.yml`）。
+- **提交前门钩子**：首次参与先运行 `python scripts/githooks/install.py` 安装
+  `commit-msg`（红灯/绿灯/live-verify/净 LOC 证据门）与 `pre-commit`
+  （受保护测试收录门）两个本地钩子；钩子只装本工具管理的两件，不覆盖他人钩子。
 - **模型可见文本先 case 后修**：模型可见文本（工具描述/任务书/验收 rubric/prompt 模板）
   改动必须先 case 后修：先提交对该文本会失败、对改后文本通过的 eval case（红→绿自检），
   case 标注来源（Issue/事故/评审）与成本口径；评测默认手动跑并标注成本，

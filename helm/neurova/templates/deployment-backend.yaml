@@ -79,18 +79,9 @@ spec:
             - name: {{ .name }}
               value: {{ .value | quote }}
             {{- end }}
-            {{- if .Values.llm.apiKeySecret }}
-            # 预留键位（应用侧不直读，见 templates/secret.yaml 注释）
-            - name: LLM_API_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.llm.apiKeySecret }}
-                  key: {{ .Values.llm.apiKeyKey }}
-                  optional: true
-            {{- end }}
             {{- if .Values.auth.jwtSecret }}
             # 生产必需：缺失时每个 Pod 各自随机生成 JWT 密钥（多副本 token
-            # 互不认可、重启即全员掉线）。来源是 -jwt Secret（独立于 LLM 密钥）。
+            # 互不认可、重启即全员掉线）。来源是 -jwt Secret。
             - name: NEUROVA_JWT_SECRET
               valueFrom:
                 secretKeyRef:

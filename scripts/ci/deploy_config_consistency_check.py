@@ -71,6 +71,7 @@ from neurova.core.env_registry import (  # noqa: E402
     isDynamicEnvKey,
     registeredEnvKeys,
     renderEnvExample,
+    requiredProductionEnvKeys,
 )
 
 CHECK_CMD = "scripts/ci/deploy_config_consistency_check.py"
@@ -83,8 +84,8 @@ CHECK_CMD = "scripts/ci/deploy_config_consistency_check.py"
 HARD_DEPS = ("apscheduler", "feedparser", "segno", "prometheus_client")
 
 # R5 只扫"应用运行时环境变量声明面"（compose environment + helm values.backend.env +
-# configmap）；Helm deployment 模板里的 secret 注入面（LLM_API_KEY 等）不在扫描范围，
-# 因为那是"给 operator 预留的键位"，不随源码读取面收敛。
+# configmap）；Helm deployment 模板里的 Secret 注入面不进入源码读取面扫描
+# （secretKeyRef 间接引用，其键名由模板与 values 自校验）。
 
 # 非 NEUROVA_ 前缀但确属运行时的标准环境变量（Python/时区），白名单保持最小。
 ENV_ALLOWLIST = {"PYTHONUNBUFFERED", "PYTHONUTF8", "PYTHONIOENCODING", "TZ", "LC_ALL", "LANG"}
@@ -110,8 +111,8 @@ WEEKLY_CRON = re.compile(r"^crontab:\s*(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s*$
 
 # 生产路径硬依赖的敏感环境键：缺席时服务能启动、功能在请求期失败（如
 # mobile_pairing_tokens._get_ws_secret 在 production 无 NEUROVA_WS_SECRET 抛 500）。
-# R15 将它们逐一钉在三种交付形态（.env.example / compose / Helm）上。
-REQUIRED_PROD_ENV_KEYS = ("NEUROVA_WS_SECRET",)
+# 单源取注册表 requiredInProduction；R15 逐一钉在三种交付形态（.env.example / compose / Helm）。
+REQUIRED_PROD_ENV_KEYS = tuple(sorted(requiredProductionEnvKeys()))
 
 class Finding:
     __slots__ = ("level", "rule", "message")
@@ -373,14 +374,12 @@ def parse_requirements() -> Dict[str, set]:
 # ---------------------------------------------------------------------------
 # 规则
 # ---------------------------------------------------------------------------
-def _portConstant(source: str, name: str, envName: str) -> "int | None":
-    """读 `NAME` 的**缺省端口**：字面量或「env 优先、字面兜底」两种写法都要认。
+def _portConstant(source: str, name: str, envName: str, symbol: str = "", symbolValue: "int | None" = None) -> "int | None":
+    """读 `NAME` 的**缺省端口**：字面量、env 兜底字面量、或 env 兜底单源常量。
 
-    `scripts/config.py` 自 fpk 端口可配置批起是
-    `BACKEND_PORT = int(os.environ.get("NEUROVA_PORT") or 9527)`（env 覆盖
-    是部署面的正当能力）；门禁比的是缺省值本身。只认 `NAME = <digits>`
-    会把这次改造读成"解析不到"，而漏比又会把硬编码覆盖的旧病放回来——
-    两种形态都解出同一个数才叫同一条不变量。
+    `scripts/config.py` 自 fpk 端口可配置批起是 env 优先、缺省值兜底；OPS-03/06
+    起缺省值收口到 `neurova.core.server_bootstrap.DEFAULT_PORT` 单源。门禁比的是
+    缺省值本身，符号形态必须解析到单源常量，不能写成"解析不到就跳过"。
     """
     literal = re.search(r"^%s\s*=\s*(\d+)\s*$" % name, source, re.M)
     if literal:
@@ -391,20 +390,37 @@ def _portConstant(source: str, name: str, envName: str) -> "int | None":
         source,
         re.M,
     )
-    return int(envDefault.group(1)) if envDefault else None
+    if envDefault:
+        return int(envDefault.group(1))
+    if symbol and symbolValue is not None:
+        symbolic = re.search(
+            r'^%s\s*=\s*int\(\s*os\.environ\.get\(\s*"%s"\s*\)\s*or\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)\s*$'
+            % (name, envName),
+            source,
+            re.M,
+        )
+        if symbolic and symbolic.group(1) == symbol:
+            return symbolValue
+    return None
 def _check_ports(docker: Dict[str, Any], compose: Dict[str, Any], helm: Dict[str, Any]) -> List[Finding]:
     out: List[Finding] = []
     base = helm["base"]
-    # 入口脚本的默认端口两种写法都要认：`os.environ.get("NEUROVA_PORT", 9527)`
-    # 与 `os.environ.get("NEUROVA_PORT", "9527")`。只认数字形态会静默漏比
-    # （实测：改成字符串默认值后该项变成 None，被"过滤 None"逻辑悄悄放过）。
-    start_server = re.search(r'NEUROVA_PORT"\s*,\s*"?([0-9]+)"?', _read("start_server.py"))
+    # 入口默认端口已收口到 neurova.core.server_bootstrap.DEFAULT_PORT（OPS-03/06）；
+    # start_server.py 必须通过 resolveBindAddress 消费它，缺任一段都判红而非静默跳过。
+    bootstrap = _read("neurova", "core", "server_bootstrap.py")
+    startServerSource = _read("start_server.py")
+    defaultMatch = re.search(r"^DEFAULT_PORT\s*=\s*(\d+)\s*$", bootstrap, re.M)
+    start_server = defaultMatch if (
+        defaultMatch
+        and "DEFAULT_PORT" in startServerSource
+        and "resolveBindAddress" in startServerSource
+    ) else None
     if not start_server:
         out.append(
             Finding(
                 "error",
                 "R1-ports",
-                "未能在 start_server.py 解析到 NEUROVA_PORT 默认端口——"
+                "未能在 neurova.core.server_bootstrap.DEFAULT_PORT 与 start_server.py 接线中解析到默认端口——"
                 "端口一致性比较会静默少一项（不要把该解析写成可选）",
             )
         )
@@ -412,7 +428,10 @@ def _check_ports(docker: Dict[str, Any], compose: Dict[str, Any], helm: Dict[str
     # 直接 import 这两个常量）。它此前不在交付面比对内 ⇒ compose/Helm 改端口后，
     # 健康检查会静默探错端口。两端口都纳入同一张表。
     script_config = _read("scripts", "config.py")
-    cfg_backend = _portConstant(script_config, "BACKEND_PORT", "NEUROVA_PORT")
+    bootstrapPort = int(defaultMatch.group(1)) if defaultMatch else None
+    cfg_backend = _portConstant(
+        script_config, "BACKEND_PORT", "NEUROVA_PORT", "BACKEND_DEFAULT_PORT", bootstrapPort
+    )
     cfg_frontend = _portConstant(script_config, "FRONTEND_PORT", "NEUROVA_FRONTEND_PORT")
     if cfg_backend is None or cfg_frontend is None:
         out.append(

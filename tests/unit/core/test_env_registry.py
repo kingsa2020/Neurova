@@ -102,11 +102,14 @@ def testCoreSecurityDefaultsMatchCodeReadPoints(monkeypatch):
     registry = _registry()
     defaults = {spec.key: spec.default for spec in registry.ENV_SPECS}
 
-    assert defaults["NEUROVA_HOST"] == "127.0.0.1", (
+    from neurova.core import server_bootstrap
+
+    assert server_bootstrap.DEFAULT_HOST == "127.0.0.1", (
         f".env.example 默认绑定 {defaults['NEUROVA_HOST']!r} 反转了 start_server 的回环默认"
     )
+    assert defaults["NEUROVA_HOST"] == server_bootstrap.DEFAULT_HOST
     start_server = (ROOT / "start_server.py").read_text(encoding="utf-8")
-    assert 'os.environ.get("NEUROVA_HOST", "127.0.0.1")' in start_server
+    assert "resolveBindAddress" in start_server
 
     monkeypatch.delenv("NEUROVA_METRICS_ACCESS", raising=False)
     from neurova.api.metrics_access import get_metrics_access_mode

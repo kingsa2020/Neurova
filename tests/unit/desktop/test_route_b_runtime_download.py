@@ -187,9 +187,9 @@ class TestPayloadRelocation:
     """归档落地只允许一种形状：含 exe 的那一层原子改名成 runtime/<组件>/。
 
     断裂实证：download_node_runtime 先 create_dir_all(runtime/node) 再让
-    PowerShell `Move-Item …\\node-v24.16.0-win-x64 runtime\\node`。Move-Item 的
+    PowerShell `Move-Item …\\node-v22.24.0-win-x64 runtime\\node`。Move-Item 的
     语义是「目标为已存在目录时移入其内」，产物于是落在
-    runtime/node/node-v24.16.0-win-x64/node.exe，而就绪判定读的是
+    runtime/node/node-v22.24.0-win-x64/node.exe，而就绪判定读的是
     runtime/node/node.exe → 恒判失败，30MB 反复重下（本机实测：
     node.exe at root: False / nested: True）。Python 侧走 fs::rename 却是对的，
     两条路径形状分叉正是这类 bug 的温床，故收敛为单一 relocate_payload。

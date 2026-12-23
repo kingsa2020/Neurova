@@ -10,12 +10,12 @@
       ]
     },
     "node": {
-      "version": "24.16.0",
-      "sha256": "edaca9bd58ec8e92037dac4e877d52f6b8f430b81c18b57e264b4e2fb111cd56",
+      "version": "22.24.0",
+      "sha256": "4263b6f719b291ceec663d4416100e745429f3981e76eb97d362409e635e3366",
       "urls": [
-        "https://npmmirror.com/mirrors/node/v24.16.0/node-v24.16.0-win-x64.zip",
-        "https://mirrors.aliyun.com/nodejs-release/v24.16.0/node-v24.16.0-win-x64.zip",
-        "https://nodejs.org/dist/v24.16.0/node-v24.16.0-win-x64.zip"
+        "https://npmmirror.com/mirrors/node/v22.24.0/node-v22.24.0-win-x64.zip",
+        "https://mirrors.aliyun.com/nodejs-release/v22.24.0/node-v22.24.0-win-x64.zip",
+        "https://nodejs.org/dist/v22.24.0/node-v22.24.0-win-x64.zip"
       ]
     },
     "pip": {
@@ -35,7 +35,7 @@
     "asr": {
       "enginePackages": [
         {
-          "spec": "funasr>=1.2.0",
+          "spec": "funasr>=1.4.27",
           "import": "funasr",
           "reason": "ASRManager 链首引擎；中文 Paraformer 非自回归，CPU 上比 whisper 快一个量级"
         },

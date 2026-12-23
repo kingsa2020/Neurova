@@ -19,6 +19,7 @@ Neurova API Server - 应用入口
 import logging
 
 from neurova.core import config
+from neurova.core import server_bootstrap
 from neurova.core.logger import get_logger
 import os
 import threading
@@ -276,7 +277,7 @@ def _resolve_tts_lazy_release(env_value: str, config_value) -> bool:
 def create_app(
     config: Optional[Dict[str, Any]] = None,
     host: str = "127.0.0.1",
-    port: int = 8000,
+    port: int = server_bootstrap.DEFAULT_PORT,
     debug: bool = False,
 ) -> FastAPI:
     """
@@ -497,9 +498,9 @@ def create_app(
 
 
 def run_server(
-    host: str = "127.0.0.1",
-    port: int = 8000,
-    debug: bool = False,
+    host: Optional[str] = None,
+    port: Optional[int] = None,
+    debug: Optional[bool] = None,
     reload: bool = False,
     workers: int = 1,
 ) -> None:
@@ -507,21 +508,17 @@ def run_server(
     运行 FastAPI 服务器
 
     参数:
-        host: 监听地址
-        port: 监听端口
-        debug: 调试模式
+        host: 监听地址（显式参数 > 环境/`.env` > 默认 127.0.0.1）
+        port: 监听端口（显式参数 > 环境/`.env` > 默认 9527）
+        debug: 调试模式（显式参数 > NEUROVA_DEBUG > false）
         reload: 自动重载
         workers: 工作进程数
     """
-    # 加载环境变量（.env 装配单源在 config.loadEnvFile，start_server.py 同源调用）
-    config.loadEnvFile()
-    # AGENTS §0：清理宿主代理变量，避免 NO_PROXY 的 CIDR/IPv6 令 httpx 假故障
-    config.clearProxyEnv()
-
-    # 从环境变量读取配置
-    host = config.get("NEUROVA_HOST", host)
-    port = config.get_int("NEUROVA_PORT", port)
-    debug = config.get_bool("NEUROVA_DEBUG", False) or debug
+    # 环境装配、默认值、优先级与 start_server.py 共用唯一 bootstrap（OPS-03/06）
+    server_bootstrap.prepareServerEnvironment()
+    host, port = server_bootstrap.resolveBindAddress(host, port)
+    if debug is None:
+        debug = config.get_bool("NEUROVA_DEBUG", False)
 
     # 端口预检先于应用装配：uvicorn 的次序是 lifespan 先跑完再 bind，
     # 全量装配（Agent/LLM/DB）之后才失败等于把唯一有用的信息埋进日志尾部。
@@ -529,10 +526,11 @@ def run_server(
     from neurova.core.port_guard import preflightPortAvailable
 
     preflightPortAvailable(host, port)
+    server_bootstrap.bootstrapRuntimeServices()
 
     logger.info("Starting server on %s:%s", host, port)
 
-    log_level = "debug" if debug else "info"
+    log_level = server_bootstrap.resolveLogLevelName(bool(debug)).lower()
     if reload or workers > 1:
         # 子进程无法继承内存里的 app 实例：交环境感知 factory 恢复配置口径。
         # 父进程此处不预装配 create_app，避免 _register_routes/bootstrap_user/
@@ -566,11 +564,12 @@ def _createAppFromEnv() -> FastAPI:
 
     原 run_server 让 uvicorn 以无参 `create_app` factory 启动；workers>1 或
     reload 时子进程重新 import 模块，`_app_instance` 为空，create_app() 回退
-    默认 127.0.0.1:8000——父进程配置的 host/port/debug 全部丢失。
+    默认值——父进程配置的 host/port/debug 全部丢失。现与主入口共用 bootstrap。
     """
+    host, port = server_bootstrap.resolveBindAddress()
     return create_app(
-        host=config.get("NEUROVA_HOST", "127.0.0.1"),
-        port=config.get_int("NEUROVA_PORT", 8000),
+        host=host,
+        port=port,
         debug=config.get_bool("NEUROVA_DEBUG", False),
     )
 
@@ -598,9 +597,9 @@ if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser(description="Neurova API Server")
-    parser.add_argument("--host", default="127.0.0.1", help="Host to bind")
-    parser.add_argument("--port", type=int, default=8000, help="Port to bind")
-    parser.add_argument("--debug", action="store_true", help="Debug mode")
+    parser.add_argument("--host", default=None, help="Host to bind (env NEUROVA_HOST)")
+    parser.add_argument("--port", type=int, default=None, help="Port to bind (env NEUROVA_PORT)")
+    parser.add_argument("--debug", action="store_true", default=None, help="Debug mode")
     parser.add_argument("--reload", action="store_true", help="Auto reload")
     args = parser.parse_args()
 

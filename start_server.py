@@ -38,34 +38,18 @@ loadEnvFile()
 clearProxyEnv()
 
 # 配置日志
-# 日志级别读 NEUROVA_LOG_LEVEL（ConfigMap/env 注入面）：此前写死 INFO，
-# 于是 Helm/compose 里设的日志级别（且键名还写成 LOG_LEVEL）完全无效。
-_VALID_LOG_LEVEL_NAMES = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
-_DEFAULT_LOG_LEVEL_NAME = "INFO"
-
-
-def normalizeLogLevelName(raw: str | None = None) -> str:
-    """把 NEUROVA_LOG_LEVEL 规范到 logging/uvicorn 都认识的白名单级别。
-
-    raw 为 None 时读环境变量；未设置走默认 INFO（不告警）；非法/空串回退 INFO
-    并 logger.warning 留痕。uvicorn.run 必须接收本函数返回值——此前把原始非法串
-    （如 VERBOSE）直接传给 uvicorn，LOG_LEVELS 查表抛 KeyError 致启动崩溃。
-    """
-    if raw is None:
-        raw = os.environ.get("NEUROVA_LOG_LEVEL")
-    if raw is None:
-        return _DEFAULT_LOG_LEVEL_NAME
-    name = str(raw).strip().upper()
-    if name in _VALID_LOG_LEVEL_NAMES:
-        return name
-    logging.getLogger(__name__).warning(
-        "NEUROVA_LOG_LEVEL=%r 非法或为空，回退为 %s（可选值：%s）",
-        raw,
-        _DEFAULT_LOG_LEVEL_NAME,
-        "/".join(_VALID_LOG_LEVEL_NAMES),
-    )
-    return _DEFAULT_LOG_LEVEL_NAME
-
+# 日志级别读 NEUROVA_LOG_LEVEL（ConfigMap/env 注入面）；解析与默认值单源在
+# neurova.core.server_bootstrap（与 run_server/scripts.config 共用，OPS-03/06）。
+from neurova.core.server_bootstrap import (
+    DEFAULT_HOST as _DEFAULT_HOST,
+    DEFAULT_PORT as _DEFAULT_PORT,
+    DEFAULT_LOG_LEVEL_NAME as _DEFAULT_LOG_LEVEL_NAME,
+    VALID_LOG_LEVEL_NAMES as _VALID_LOG_LEVEL_NAMES,
+    bootstrapRuntimeServices,
+    normalizeLogLevelName,
+    prepareServerEnvironment,
+    resolveBindAddress,
+)
 
 _LOG_LEVEL_NAME = normalizeLogLevelName()
 _LOG_LEVEL = getattr(logging, _LOG_LEVEL_NAME, logging.INFO)
@@ -96,8 +80,8 @@ def _get_app_version():
         return "unknown"
 
 
-def main():
-    """启动服务器"""
+def main(host: str | None = None, port: int | None = None):
+    """启动服务器（显式参数 > 环境/`.env` > 默认 127.0.0.1:9527）。"""
     print("=" * 60)
     print("Starting Neurova API Server...")
     print("=" * 60)
@@ -108,6 +92,8 @@ def main():
         from neurova.api.app import create_app
         from neurova.core import config
 
+        prepareServerEnvironment()
+
         # 端口预检必须在**任何重型装配之前**：uvicorn 的次序是 lifespan.startup()
         # 先跑完、再 loop.create_server()，所以端口被占的失败会落在全量装配（实测
         # 约 8 秒：4 个 Agent、LLM providers、DB、torch 预检、1253 行日志）之后，
@@ -116,8 +102,7 @@ def main():
         # 默认只绑回环（2026-10-26 点单丙）。原先默认 0.0.0.0 与"记忆面曾对匿名敞着"
         # 叠过一次现网事故面：同网段任一设备可无凭据读走会话转写。要从局域网访问时
         # 显式设 NEUROVA_HOST=0.0.0.0，让暴露面成为一个**被写下过的决定**，而不是默认值。
-        host = os.environ.get("NEUROVA_HOST", "127.0.0.1")
-        port = int(os.environ.get("NEUROVA_PORT", "9527"))
+        host, port = resolveBindAddress(host, port)
         try:
             from neurova.core.port_guard import preflightPortAvailable
 
@@ -127,57 +112,12 @@ def main():
         except Exception as _port_probe_err:  # noqa: BLE001 - 探针自身故障不阻断启动
             print(f"Warning: 端口预检无法执行（忽略）: {_port_probe_err}")
 
-        # torch 环境预检：c10.dll 初始化失败（缺 VC++ 运行库）→ 自动下载安装。
-        # 任何失败只告警，不阻断启动。
-        try:
-            from neurova.core.env_check import preflight_torch_runtime
-
-            preflight_torch_runtime()
-        except Exception as _env_err:  # noqa: BLE001 - 预检失败不阻断启动
-            print(f"Warning: torch 环境预检失败（忽略）: {_env_err}")
-
-        # 进化权重持久化装配（显式；单例本身零 IO 副作用）
-        try:
-            from neurova.evolution.closed_loop import bootstrap_evolution_persistence
-
-            bootstrap_evolution_persistence()
-        except Exception as _persist_err:  # noqa: BLE001 - 权重恢复失败不阻断启动
-            print(f"Warning: 进化权重恢复失败（忽略）: {_persist_err}")
-
-        # C12：RSI 优化回执路径（显式注入，保单例零 IO 默认）
-        # 工单 004：回滚时间线（回滚历史 + 装配时刻）同款注入 ——
-        # 它是 phase 1→2"7 天无回滚"判据的唯一真实数据来源，
-        # 不设则该起算点每次重启归零，晋升条件在真实部署里永不可满足。
-        # 必须在 agent 构造 RSIOrchestrator 之前注入。
-        try:
-            import os as _os
-
-            from neurova.core.data_root import dataLanding
-
-            # 落点必须是**绝对**路径：原值 `data/evolution/...` 是 CWD 相对，
-            # 换个启动目录就把回执与回滚时间线写散（后端冒烟实测 CWD 多出
-            # `data/evolution/rsi_rollback.json`）。这两份是"7 天无回滚"判据的
-            # 唯一数据来源，散落等于判据在真实部署里永不可满足。
-            _os.environ.setdefault(
-                "NEUROVA_RSI_RECEIPTS", str(dataLanding("evolution", "rsi_receipts.jsonl")))
-            _os.environ.setdefault(
-                "NEUROVA_EVOLUTION_ROLLBACK", str(dataLanding("evolution", "rsi_rollback.json")))
-        except Exception as _receipt_err:  # noqa: BLE001
-            print(f"Warning: 回执路径注入失败（忽略）: {_receipt_err}")
-
-        # 工具层防护装配（C5：env 门控，默认关——NEUROVA_TOOL_CIRCUIT_BREAKER /
-        # NEUROVA_TOOL_PARAM_GUARD 置 1 开启）
-        try:
-            from neurova.evolution.closed_loop import bootstrap_evolution_protections
-
-            _protections = bootstrap_evolution_protections()
-            if any(_protections.values()):
-                print(f"工具层防护已装配: {_protections}")
-        except Exception as _protect_err:  # noqa: BLE001 - 防护装配失败不阻断启动
-            print(f"Warning: 工具层防护装配失败（忽略）: {_protect_err}")
+        # 与 run_server 共用的运行期预检/装配（torch/进化持久化/RSI 回执/工具防护）；
+        # 每步失败只告警不阻断启动。此前入口 #3 完全缺席这组装配（OPS-03）。
+        bootstrapRuntimeServices()
 
         # 创建应用
-        app = create_app()
+        app = create_app(host=host, port=port)
 
         print(f"App: {app.title}")
         print(f"Version: {app.version}")
@@ -240,4 +180,10 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Neurova API Server")
+    parser.add_argument("--host", default=None, help="监听地址（显式参数优先于环境/.env）")
+    parser.add_argument("--port", type=int, default=None, help="监听端口（显式参数优先于环境/.env）")
+    cliArgs = parser.parse_args()
+    sys.exit(main(host=cliArgs.host, port=cliArgs.port))

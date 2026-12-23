@@ -226,7 +226,6 @@ class TestHelmDefaultModelFreshness:
     def test_provider_storage_comments_follow_the_data_root_landing(self):
         for relative in (
             "helm/neurova/values.yaml",
-            "helm/neurova/templates/secret.yaml",
             "neurova/llm/provider_manager.py",
         ):
             text = (PROJECT_ROOT / relative).read_text(encoding="utf-8")

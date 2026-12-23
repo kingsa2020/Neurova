@@ -178,23 +178,25 @@ class TestApprovalCrossEventLoopFixed:
 
 
 class TestAdapterEventLoopIntegration:
-    """测试适配器事件循环集成"""
+    """测试适配器事件循环集成（回投主 loop，禁止子线程新建 loop）"""
+
+    @staticmethod
+    def _assertMainLoop(relative: str) -> None:
+        from tests.repo_paths import repo_path
+
+        text = repo_path(relative).read_text(encoding="utf-8")
+        assert "self._main_loop = asyncio.get_event_loop()" in text
+        cursor = text.index("asyncio.run_coroutine_threadsafe")
+        assert "self._main_loop" in text[cursor:cursor + 300]
 
     def test_feishu_adapter_event_loop_fix(self):
-        """测试: 飞书适配器事件循环修复"""
-        # 这个测试验证修复后的逻辑
-        # 实际测试需要运行完整的飞书适配器，这里只验证逻辑
-        pass
+        self._assertMainLoop("neurova/channels/feishu.py")
 
     def test_dingtalk_adapter_event_loop_fix(self):
-        """测试: 钉钉适配器事件循环修复"""
-        # 这个测试验证修复后的逻辑
-        pass
+        self._assertMainLoop("neurova/channels/dingtalk.py")
 
     def test_wecom_adapter_event_loop_fix(self):
-        """测试: 企业微信适配器事件循环修复"""
-        # 这个测试验证修复后的逻辑
-        pass
+        self._assertMainLoop("neurova/channels/wecom.py")
 
 
 if __name__ == "__main__":

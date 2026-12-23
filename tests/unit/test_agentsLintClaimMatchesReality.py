@@ -35,3 +35,10 @@ def testAgentsMdLintGateClaimMatchesReality():
     assert "这道门今天跑不起来" not in agents, "AGENTS.md 仍在声称 eslint 门跑不起来"
     assert "npm run lint:check" in agents, "AGENTS.md §4 未把 lint:check 写成实跑门"
     assert "npx vue-tsc --noEmit" in agents, "AGENTS.md §4 未把 vue-tsc 写成实跑门"
+
+    # OPS-12：人类贡献者入口必须与权威文件/CI 同口径，不得再写「eslint 不可用/不列为验收项」
+    contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+    for command in ("npm run lint:check", "npm run test", "npx vue-tsc --noEmit"):
+        assert command in contributing, f"CONTRIBUTING.md 测试纪律缺前端实跑门: {command}"
+    assert "跑不了" not in contributing, "CONTRIBUTING.md 仍声称 eslint 门跑不了"
+    assert "不列为验收项" not in contributing, "CONTRIBUTING.md 仍把 lint 排除在验收项外"

@@ -1195,7 +1195,7 @@ mod runtime_extract_tests {
     fn payload_one_level_down_lands_exe_at_runtime_root() {
         let case = temp_case("node");
         let extract = case.join("runtime/_node_extract");
-        let payload = extract.join("node-v24.16.0-win-x64");
+        let payload = extract.join("node-v22.24.0-win-x64");
         std::fs::create_dir_all(&payload).unwrap();
         std::fs::write(payload.join("node.exe"), b"x").unwrap();
 
@@ -1297,7 +1297,7 @@ mod runtime_extract_tests {
     fn stale_runtime_dir_is_replaced_not_merged() {
         let case = temp_case("stale");
         let extract = case.join("runtime/_node_extract");
-        let payload = extract.join("node-v24.16.0-win-x64");
+        let payload = extract.join("node-v22.24.0-win-x64");
         std::fs::create_dir_all(&payload).unwrap();
         std::fs::write(payload.join("node.exe"), b"x").unwrap();
 

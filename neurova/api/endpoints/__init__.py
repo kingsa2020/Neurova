@@ -21,6 +21,7 @@ __all__ = [
     "get_provider_manager",
     "get_startup_manager",
     "register_endpoint_routers",
+    "registrationFailures",
     "setDefaultAgentId",
     "set_app_state",
 ]

@@ -4,7 +4,7 @@
 根因（2026-12-17 审计 C11 / F-19/F-29）：
 - run_server 先 create_app(host,port,debug) 却丢弃返回值，再让 uvicorn 以
   "neurova.api.app:create_app" 无参 factory 创建；workers>1/reload 子进程重新
-  import 后 create_app() 回退默认 127.0.0.1:8000（配置的 host/port/debug 全丢）；
+  import 后 create_app() 回退默认 127.0.0.1:9527（配置的 host/port/debug 全丢）；
 - run_server 入口未按 AGENTS §0 清理宿主代理变量。
 """
 
@@ -23,6 +23,7 @@ def testSingleProcessRunServerPassesCreatedApp(monkeypatch):
 
     monkeypatch.setattr(app_module.config, "loadEnvFile", lambda *a, **k: True)
     monkeypatch.setattr(app_module.config, "clearProxyEnv", lambda: [])
+    monkeypatch.setattr("neurova.core.server_bootstrap.bootstrapRuntimeServices", lambda: None)
     monkeypatch.setattr("neurova.core.port_guard.preflightPortAvailable", lambda h, p: None)
     monkeypatch.setattr(app_module, "create_app", lambda **kw: sentinel_app)
 
@@ -52,6 +53,7 @@ def testMultiWorkerUsesEnvAwareFactory(monkeypatch):
 
     monkeypatch.setattr(app_module.config, "loadEnvFile", lambda *a, **k: True)
     monkeypatch.setattr(app_module.config, "clearProxyEnv", lambda: [])
+    monkeypatch.setattr("neurova.core.server_bootstrap.bootstrapRuntimeServices", lambda: None)
     monkeypatch.setattr("neurova.core.port_guard.preflightPortAvailable", lambda h, p: None)
     monkeypatch.setattr(app_module, "create_app", fakeCreateApp)
 
@@ -86,6 +88,7 @@ def testRunServerClearsProxyEnv(monkeypatch):
     monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
     monkeypatch.setenv("NO_PROXY", "localhost,127.0.0.1,127.0.0.0/8,[::1],::1")
     monkeypatch.setattr(app_module.config, "loadEnvFile", lambda *a, **k: True)
+    monkeypatch.setattr("neurova.core.server_bootstrap.bootstrapRuntimeServices", lambda: None)
     monkeypatch.setattr("neurova.core.port_guard.preflightPortAvailable", lambda h, p: None)
     monkeypatch.setattr(app_module, "create_app", lambda **kw: SimpleNamespace())
     monkeypatch.setattr(app_module.uvicorn, "run", lambda *a, **k: None)

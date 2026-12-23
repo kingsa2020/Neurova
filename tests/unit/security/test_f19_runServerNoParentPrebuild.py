@@ -15,6 +15,7 @@ def _patchRunServer(monkeypatch):
 
     monkeypatch.setattr(app_module.config, "loadEnvFile", lambda *a, **k: True)
     monkeypatch.setattr(app_module.config, "clearProxyEnv", lambda: [])
+    monkeypatch.setattr("neurova.core.server_bootstrap.bootstrapRuntimeServices", lambda: None)
     monkeypatch.setattr("neurova.core.port_guard.preflightPortAvailable", lambda h, p: None)
 
     def fakeCreateApp(**kwargs):

@@ -392,13 +392,14 @@ def _close_console_mirror(fh) -> None:
         pass
 
 
-def start_backend(port: int = BACKEND_PORT, log_file: str = None) -> tuple:
+def start_backend(port: int = BACKEND_PORT, log_file: str = None, host: str = None) -> tuple:
     """
     启动后端服务器
 
     Args:
         port: 后端端口
         log_file: 日志文件名，写入 logs/{log_file}。传 None 则不重定向（输出到控制台）。
+        host: 监听地址覆盖（None = 沿用环境/`.env`；CLI --host 显式优先）
 
     Returns:
         tuple: (subprocess.Popen 进程, 日志文件句柄 或 None)
@@ -410,6 +411,8 @@ def start_backend(port: int = BACKEND_PORT, log_file: str = None) -> tuple:
 
     env = os.environ.copy()
     env["NEUROVA_PORT"] = str(port)
+    if host:
+        env["NEUROVA_HOST"] = host
 
     # Bug S-4 修复: 支持 log_file=None，此时不打开日志文件，输出到控制台
     stdout_target = None
@@ -512,7 +515,7 @@ def _open_chat_browser(port: int = FRONTEND_PORT):
     print(f"  {c('!', Colors.YELLOW)} 前端启动超时，请手动打开: {url}")
 
 
-def start_prod() -> tuple:
+def start_prod(host: str = None) -> tuple:
     """
     生产模式：后端服务静态文件
     
@@ -534,7 +537,7 @@ def start_prod() -> tuple:
         shutil.copytree(dist_dir, static_dir)
         print(f"  {c('✓', Colors.GREEN)} 前端文件已复制到 {static_dir}")
 
-    return start_backend(BACKEND_PORT, log_file="server.log")
+    return start_backend(BACKEND_PORT, log_file="server.log", host=host)
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -573,6 +576,7 @@ def restart_services(
     backend_port: int = BACKEND_PORT,
     frontend_port: int = FRONTEND_PORT,
     auto_yes: bool = False,
+    host: str = None,
 ) -> int:
     """
     交互式重启服务
@@ -604,7 +608,7 @@ def restart_services(
         if restart_backend:
             if not _requirePythonDeps():
                 return 1
-            backend_proc, log_fh = start_backend(backend_port, log_file="server.log")
+            backend_proc, log_fh = start_backend(backend_port, log_file="server.log", host=host)
         if restart_frontend:
             check_node_deps()
             proc = start_frontend(frontend_port)
@@ -665,7 +669,7 @@ def restart_services(
         print(f"  {c('▸', Colors.CYAN)} {c('启动后端', Colors.BOLD)} (端口 {backend_port}) ...")
         if not _requirePythonDeps():
             return 1
-        proc, log_fh = start_backend(backend_port, log_file="server.log")
+        proc, log_fh = start_backend(backend_port, log_file="server.log", host=host)
 
     if restart_frontend:
         print(f"  {c('▸', Colors.CYAN)} {c('启动前端', Colors.BOLD)} (端口 {frontend_port}) ...")
@@ -964,6 +968,7 @@ def main():
     parser.add_argument("--force-restart", action="store_true", help="强制重启（跳过确认 + 强制释放端口）")
     parser.add_argument("--yes", "-y", action="store_true", help="跳过确认提示（用于脚本/批处理调用）")
     parser.add_argument("--backend-port", type=int, default=BACKEND_PORT, help="后端端口")
+    parser.add_argument("--host", default=None, help="后端监听地址（显式优先于环境/.env）")
     parser.add_argument("--frontend-port", type=int, default=FRONTEND_PORT, help="前端端口")
     parser.add_argument("--skip-install", action="store_true", help="跳过自动安装检查")
     args = parser.parse_args()
@@ -1002,6 +1007,7 @@ def main():
             backend_port=args.backend_port,
             frontend_port=args.frontend_port,
             auto_yes=args.yes or args.force_restart,
+            host=args.host,
         )
 
     processes = []  # [(name, process, log_handle)]
@@ -1011,7 +1017,7 @@ def main():
         if args.prod:
             if not _requirePythonDeps():
                 return 1
-            proc, log_fh = start_prod()
+            proc, log_fh = start_prod(host=args.host)
             processes.append(("Backend (Production)", proc, log_fh))
 
         # 仅后端
@@ -1021,7 +1027,7 @@ def main():
             if check_port(args.backend_port):
                 print(f"  {c('✓', Colors.GREEN)} 后端已在运行 (端口 {args.backend_port})")
             else:
-                proc, log_fh = start_backend(args.backend_port, log_file="server.log")
+                proc, log_fh = start_backend(args.backend_port, log_file="server.log", host=args.host)
                 processes.append(("Backend", proc, log_fh))
                 if not wait_for_server(port=args.backend_port):
                     print(f"\n  {c('✗', Colors.RED)} 后端启动失败")
@@ -1043,7 +1049,7 @@ def main():
             if not _requirePythonDeps():
                 return 1
             if not check_port(args.backend_port):
-                proc, log_fh = start_backend(args.backend_port, log_file="server.log")
+                proc, log_fh = start_backend(args.backend_port, log_file="server.log", host=args.host)
                 processes.append(("Backend", proc, log_fh))
                 if not wait_for_server(port=args.backend_port):
                     print(f"\n  {c('✗', Colors.RED)} 后端启动失败")
@@ -1064,7 +1070,7 @@ def main():
             if check_port(args.backend_port):
                 print(f"  {c('✓', Colors.GREEN)} 后端已在运行 (端口 {args.backend_port})")
             else:
-                proc, log_fh = start_backend(args.backend_port, log_file="server.log")
+                proc, log_fh = start_backend(args.backend_port, log_file="server.log", host=args.host)
                 processes.append(("Backend", proc, log_fh))
 
             # 启动前端（不在此开浏览器——等后端就绪后统一 _open_chat_browser）
@@ -1095,7 +1101,7 @@ def main():
             if check_port(args.backend_port):
                 print(f"  {c('✓', Colors.GREEN)} 后端已在运行 (端口 {args.backend_port})")
             else:
-                proc, log_fh = start_backend(args.backend_port, log_file="server.log")
+                proc, log_fh = start_backend(args.backend_port, log_file="server.log", host=args.host)
                 processes.append(("Backend", proc, log_fh))
 
             # 前端不再排在 /health 等待之后（vite ≈2s，旧串行让用户首帧空等 16s）

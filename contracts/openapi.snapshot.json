@@ -72122,7 +72122,7 @@
       },
       "/api/v1/monitor/alerts": {
         "get": {
-          "description": "获取告警 — ExecutionMonitor 真实告警; 前端契约: {id,severity,message,...}\n\n空数组今天**不表示**\"监控在跑且没出事\"：台账 §6-305 探针实测这把监控器没有任何生产者\n（14 个写入方法计数全 0），所以恒返回空。健康状态请看 `/connections` 里\n`Execution Monitor` 那一行——它已改直说 \"no alert producer wired\"，不再由条数反推。",
+          "description": "获取告警 — ExecutionMonitor 真实告警; 前端契约: {id,severity,message,...}\n\nCore F-24：工具执行咽喉已接生产者，失败工具调用会生成告警并在此读出。",
           "operationId": "get_alerts_alerts_get",
           "parameters": [
             {

@@ -20,10 +20,12 @@ LOGS_DIR = ROOT_DIR / "logs"
 # Python 版本要求
 MIN_PYTHON_VERSION = (3, 10)
 
-# 端口配置（2026-12-01 根修：NEUROVA_PORT 环境变量优先——launcher/.env 注入的
-# 端口此前被硬编码 9527 覆盖，start.py 又回写给子进程 env，导致 fpk 部署改
-# 9528 无效、在 9527 上撞占用中止。单源：env 优先，缺省 9527 保持桌面默认。）
-BACKEND_PORT = int(os.environ.get("NEUROVA_PORT") or 9527)
+# 端口/地址默认值单源在 neurova.core.server_bootstrap（OPS-03/06）：
+# 环境变量优先于默认值；start.py 在导入本模块前已加载 .env。
+from neurova.core.server_bootstrap import DEFAULT_HOST as BACKEND_HOST
+from neurova.core.server_bootstrap import DEFAULT_PORT as BACKEND_DEFAULT_PORT
+
+BACKEND_PORT = int(os.environ.get("NEUROVA_PORT") or BACKEND_DEFAULT_PORT)
 FRONTEND_PORT = int(os.environ.get("NEUROVA_FRONTEND_PORT") or 8100)
 
 # 健康检查配置
