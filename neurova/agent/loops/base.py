@@ -469,24 +469,28 @@ class BaseAgentLoop(ABC):
     # TokenBudgetGate，基类 `gateRunnerForExit` 恒回 None，`evaluateLoopExit` 于是
     # 对 claude 退化成"正常收口"——同一份配置键读出两套停止行为，且没有任何东西报红。
 
-    @staticmethod
-    def _load_agent_limits() -> dict:
+    def _load_agent_limits(self) -> dict:
         """读取 Agent 运行限制设置（token_budget/max_loop_rounds）。
 
         失败时回退内置默认（100000/20），不阻断 Loop 构造。
         任务级档位（R3/R6，turn ContextVar）在此叠加——同一请求任务内
-        门控/分段提醒/溢出阈值读到同一份档位。
+        门控/分段提醒/溢出阈值读到同一份档位；累计 token 预算再按当前
+        模型的上下文窗口/模态能力自适应（只抬高不压低，见
+        `_applyModelAdaptiveTokenBudget`）。
         """
         try:
-            from neurova.security.agent_limits_settings import get_effective_limits
-
-            limits = get_effective_limits()
+            from neurova.security.agent_limits_settings import (
+                active_exec_profile,
+                get_effective_limits,
+            )
             from neurova.agent.turn_profile import applyTurnProfileOverlay, getTurnProfile
 
+            limits = get_effective_limits()
             turn_profile = getTurnProfile()
+            profile_name = str(turn_profile or active_exec_profile() or "standard")
             if turn_profile:
                 limits = applyTurnProfileOverlay(limits, turn_profile)
-            return limits
+            return self._applyModelAdaptiveTokenBudget(limits, profile_name)
         except Exception as e:  # noqa: BLE001
             logger.warning("读取 agent limits 失败，使用默认: %s", e)
             return {
@@ -494,6 +498,49 @@ class BaseAgentLoop(ABC):
                 "max_loop_rounds": 20,
                 "goal_max_continuations": 2,
             }
+
+    def _applyModelAdaptiveTokenBudget(self, limits: dict, profile_name: str) -> dict:
+        """累计 token 预算按当前模型的能力/窗口自适应（2026-12-24 拍板）。
+
+        TokenBudgetGate 原先只读档位固定值（lite 40000 等），与模型窗口无关——
+        262144 窗口模型首轮 prompt 就 48700 token，lite 档必在首轮工具后终止。
+        现按 `llm.model_facts` 单源解析当前模型事实：
+          adaptive = context_window × 档位系数(lite 1 / standard 2 / heavy 4)
+                     + 模态能力附加额度（vision/audio/video/multimodal 单源）
+        与配置基准取 max（只抬高不压低，保留显式配置与小窗口旧行为）；
+        模型/窗口未知或任何故障时保持原配置（fail-safe）。
+        """
+        try:
+            from neurova.llm.model_facts import modelCapabilityFacts, resolveActiveModel
+            from neurova.security.agent_limits_settings import resolveAdaptiveTokenBudget
+
+            ref = resolveActiveModel(getattr(self, "agent", None))
+            model = str(getattr(ref, "model", "") or "") if ref is not None else ""
+            if not model:
+                return limits
+            facts = modelCapabilityFacts(ref)
+            window = facts.context_window
+            if not window:
+                return limits
+            base_budget = limits.get("token_budget", 0)
+            adaptive = resolveAdaptiveTokenBudget(
+                base_budget,
+                profile=profile_name,
+                context_window=window,
+                capabilities=facts.capabilities,
+            )
+            if adaptive == int(base_budget or 0):
+                return limits
+            logger.debug(
+                "累计 token 预算按模型自适应: model=%s window=%s profile=%s base=%s -> %s",
+                model, window, profile_name, base_budget, adaptive,
+            )
+            out = dict(limits)
+            out["token_budget"] = adaptive
+            return out
+        except Exception as e:  # noqa: BLE001 - 自适应失败保持原配置
+            logger.debug("模型自适应 token 预算解析失败（保持配置值）: %s", e)
+            return limits
 
     def _buildGateRunner(self):
         """门控装配的唯一实现点（`__init__` 与懒初始化路径同调它）。

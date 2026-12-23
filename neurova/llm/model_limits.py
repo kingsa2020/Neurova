@@ -221,6 +221,27 @@ def get_known_model_max_tokens(model_id: str) -> "int | None":
     return None
 
 
+# ── 模态能力附加额度（单源）───────────────────────────────────────────
+# 累计 token 预算按模型能力自适应时的能力附加项；原先这组数字只活在
+# ContextPool.get_token_budget_for_capabilities 里（全仓零生产调用）。现收口到
+# 本表：ContextPool 该方法与 agent 累计预算自适应共用同一份取值（教义第 6 条）。
+CAPABILITY_TOKEN_ALLOWANCES: dict[str, int] = {
+    "vision": 16000,
+    "audio": 8000,
+    "video": 32000,
+    "multimodal": 16000,
+}
+
+
+def capabilityTokenAllowance(capabilities: Any) -> int:
+    """模型模态能力对应的累计 token 附加额度（大小写/枚举/未知项安全归一）。"""
+    total = 0
+    for cap in capabilities or ():
+        name = str(getattr(cap, "value", cap) or "").strip().lower()
+        total += int(CAPABILITY_TOKEN_ALLOWANCES.get(name, 0))
+    return total
+
+
 def get_model_output_limit(model_id: str, provider_id: str = "") -> "int | None":
     """模型声明的输出能力上限（token）；能力未知返回 None（诚实未知，不编造）。"""
     persisted = get_persisted_output_limit(provider_id, model_id)

@@ -1972,24 +1972,10 @@ class ContextPool:
         return default_budget
 
     def get_token_budget_for_capabilities(self, capabilities: list) -> int:
-        try:
-            from neurova.llm.llm_router import ModelCapability
-        except ImportError:
-            logger.debug("ModelCapability 延迟导入失败，使用默认预算")
-            return 16000
+        """按模型能力返回 token 预算（能力附加项取 model_limits 单源）。"""
+        from neurova.llm.model_limits import capabilityTokenAllowance
 
-        base_budget = 16000
-
-        if ModelCapability.VISION in capabilities:
-            base_budget += 16000
-        if ModelCapability.AUDIO in capabilities:
-            base_budget += 8000
-        if ModelCapability.VIDEO in capabilities:
-            base_budget += 32000
-        if ModelCapability.MULTIMODAL in capabilities:
-            base_budget += 16000
-
-        return base_budget
+        return 16000 + capabilityTokenAllowance(capabilities)
 
     def build_context_for_model(self, model_name: str) -> List[Dict[str, Any]]:
         with self._lock:

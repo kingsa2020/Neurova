@@ -173,6 +173,57 @@ def apply_profile_overlay(settings: Dict[str, Any], name: str) -> Dict[str, Any]
     return merged
 
 
+# ── 累计 token 预算的模型能力/窗口自适应（2026-12-24 用户拍板）──────────
+# 背景：TokenBudgetGate 原先只读档位固定值（lite 40000 / standard 100000 /
+# heavy 200000），与所选模型的上下文窗口无关。实测 262144 窗口模型首轮 prompt
+# 已达 48700 token——lite 档 40000 在第一轮工具后必然开火（kai 会话 incident）。
+# 现按所选模型能力派生累计预算下限，与配置/档位基准取 max（只抬高不压低，
+# 保留用户显式配置与旧小窗口模型行为）：
+#   adaptive = context_window × factor(profile) + capabilityTokenAllowance(caps)
+#   factor: lite 1 / standard 2 / heavy 4；窗口未知 → 保持原值（fail-safe）。
+# 注：capabilityTokenAllowance 取自 llm.model_limits 单源（vision +16000 /
+# audio +8000 / video +32000 / multimodal +16000）。
+MODEL_WINDOW_BUDGET_FACTORS: Dict[str, int] = {
+    "lite": 1,
+    "standard": 2,
+    "heavy": 4,
+}
+
+
+def resolveAdaptiveTokenBudget(
+    base_budget: Any,
+    *,
+    profile: str = "",
+    context_window: Any = None,
+    capabilities: Any = (),
+) -> int:
+    """累计 token 预算的模型自适应值（配置基准与窗口/能力派生的较大值）。
+
+    - 窗口未知/非法：原样返回配置基准（夹紧到合法域）；
+    - 窗口已知：`context_window × 档位系数 + 模态能力附加额度`，与基准取 max；
+    - 最终夹紧到 [MIN_TOKEN_BUDGET, MAX_TOKEN_BUDGET]。
+    """
+    try:
+        base = int(base_budget)
+    except (TypeError, ValueError):
+        base = int(DEFAULTS["token_budget"])
+    try:
+        window = int(context_window) if context_window else 0
+    except (TypeError, ValueError):
+        window = 0
+    factor = MODEL_WINDOW_BUDGET_FACTORS.get(str(profile or "").strip().lower())
+    adaptive = 0
+    if window > 0 and factor:
+        try:
+            from neurova.llm.model_limits import capabilityTokenAllowance
+
+            bonus = int(capabilityTokenAllowance(capabilities))
+        except Exception:  # noqa: BLE001 - 能力表故障按无附加，不阻断预算解析
+            bonus = 0
+        adaptive = window * factor + bonus
+    return max(MIN_TOKEN_BUDGET, min(MAX_TOKEN_BUDGET, max(base, adaptive)))
+
+
 def get_limit_domains() -> Dict[str, Dict[str, Any]]:
     """每键的控件形态与合法域——**面板该长什么样**的唯一出处。
 
