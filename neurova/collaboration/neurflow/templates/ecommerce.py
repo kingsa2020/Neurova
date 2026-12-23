@@ -25,7 +25,7 @@ def get_ecommerce_template() -> WorkflowDefinition:
         预定义的电商运营工作流定义
     """
     return WorkflowDefinition(
-        id=f"template_ecommerce_{uuid.uuid4().hex[:8]}",
+        id="template_ecommerce",
         name="电商运营",
         description="商品监控 → 价格分析 → 广告文案 → 自动回复",
         version="1.0.0",

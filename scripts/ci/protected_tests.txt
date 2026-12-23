@@ -4226,3 +4226,5 @@ tests/unit/ci/test_section47_frontendContractAndHygiene.py
 tests/unit/ci/test_unfixedItemsAgentContract.py
 # 未修复项清单 Knowledge F-06~F-17 收口守卫（单一记忆持久化/读面与死码退役/缓存与安全卫生；逐文件单跑全绿）
 tests/unit/ci/test_unfixedItemsKnowledgeContract.py
+# 未修复项清单 E 域（演进/协作/渠道/LLM/语音/Benchmark）收口守卫（分诊复用/语音装配/上下文注入/QClaw/benchmark/模板/成本/渠道/Session/限流；逐文件单跑全绿）
+tests/unit/ci/test_unfixedItemsDomainEContract.py

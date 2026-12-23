@@ -224,32 +224,51 @@ class SessionManager(SessionRepository):
     _sidecar_cache: "OrderedDict" = OrderedDict()
 
     def __new__(cls, *args, **kwargs):
+        # E-24：独立实例（intake/CLI 指定会话根）显式绕过进程级单例；
+        # 默认构造仍返回全局单例（既有调用方语义不变）。
+        if kwargs.get("singleton") is False:
+            return super().__new__(cls)
         if cls._instance is None:
             with cls._lock:
                 if cls._instance is None:
                     cls._instance = super().__new__(cls)
         return cls._instance
 
-    def __init__(self, sessions_dir: Optional[str] = None, *, exact_agent_dir: bool = False):
+    def __init__(
+        self,
+        sessions_dir: Optional[str] = None,
+        *,
+        exact_agent_dir: bool = False,
+        singleton: bool = True,
+    ):
+        if singleton is False:
+            # 独立实例每次构造都初始化（不共享全局单例状态，也不改写进程环境）
+            self._initialized = True
+            self._init_session_root(sessions_dir, exact_agent_dir)
+            return
         if not hasattr(self, "_initialized"):
             self._initialized = True
-            # NEUROVA_SESSIONS_DIR 环境变量供测试隔离（单例 __new__ 下
-            # 构造参数只在首次生效，env 是唯一可靠覆盖通道）
-            # 会话存档落点：显式入参 > NEUROVA_SESSIONS_DIR > 数据根下的 sessions/。
-            # 显式入参/env 默认是扁平覆盖（<root>/<agent_id>/）；exact_agent_dir=True
-            # 时入参就是该 agent 的会话目录本身（CLI 导入器等已知精确落点的调用方）。
-            explicit = sessions_dir or os.environ.get("NEUROVA_SESSIONS_DIR")
-            self._exact_agent_dir = bool(exact_agent_dir)
-            self._sessions_dir = Path(explicit) if explicit else None
-            if self._sessions_dir is not None:
-                self._sessions_dir.mkdir(parents=True, exist_ok=True)
-            # 2026-09-07 根因修复（audit SUB-P0-6）：文件锁改 RLock——
-            # _quarantine_broken_file 在 add_message 等持锁路径内被调用且
-            # 自行再次取锁，非重入 Lock 会同线程永久死锁
-            self._file_locks: Dict[str, RLock] = {}
-            # S3 修复 (Critical #4 TOCTOU): 保护 _file_locks dict 的独立 RLock.
-            # RLock 允许 _get_file_lock 在持锁时被同线程重入调用 (如 __init__ 内部).
-            self._file_locks_lock = RLock()
+            self._init_session_root(sessions_dir, exact_agent_dir)
+
+    def _init_session_root(self, sessions_dir: Optional[str], exact_agent_dir: bool) -> None:
+        """会话根与文件锁初始化（单例与独立实例共用）。"""
+        # NEUROVA_SESSIONS_DIR 环境变量供测试隔离（单例 __new__ 下
+        # 构造参数只在首次生效，env 是唯一可靠覆盖通道）
+        # 会话存档落点：显式入参 > NEUROVA_SESSIONS_DIR > 数据根下的 sessions/。
+        # 显式入参/env 默认是扁平覆盖（<root>/<agent_id>/）；exact_agent_dir=True
+        # 时入参就是该 agent 的会话目录本身（CLI 导入器等已知精确落点的调用方）。
+        explicit = sessions_dir or os.environ.get("NEUROVA_SESSIONS_DIR")
+        self._exact_agent_dir = bool(exact_agent_dir)
+        self._sessions_dir = Path(explicit) if explicit else None
+        if self._sessions_dir is not None:
+            self._sessions_dir.mkdir(parents=True, exist_ok=True)
+        # 2026-09-07 根因修复（audit SUB-P0-6）：文件锁改 RLock——
+        # _quarantine_broken_file 在 add_message 等持锁路径内被调用且
+        # 自行再次取锁，非重入 Lock 会同线程永久死锁
+        self._file_locks: Dict[str, RLock] = {}
+        # S3 修复 (Critical #4 TOCTOU): 保护 _file_locks dict 的独立 RLock.
+        # RLock 允许 _get_file_lock 在持锁时被同线程重入调用 (如 __init__ 内部).
+        self._file_locks_lock = RLock()
 
     def _get_file_lock(self, file_path) -> RLock:
         """获取文件的线程锁 (S3 修复 TOCTOU: DCL 双重检查锁定).

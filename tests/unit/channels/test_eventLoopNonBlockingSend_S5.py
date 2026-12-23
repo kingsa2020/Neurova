@@ -112,7 +112,7 @@ async def test_wechat_send_does_not_block_event_loop(monkeypatch):
 @pytest.mark.asyncio
 async def test_qclaw_send_does_not_block_event_loop(monkeypatch):
     adapter = QClawAdapter(ChannelConfig(channel_type="qclaw", app_id="a", app_secret="s"))
-    adapter.qclaw_service = QClawService()
+    adapter.qclaw_service = QClawService(api_base="http://qclaw.invalid")
     monkeypatch.setattr(adapter.qclaw_service, "get_access_token", lambda *a, **k: "tok")
     _slowRequestsPost(monkeypatch, qclaw_service_mod, {"common": {"code": 0}, "data": {"message_id": "C1"}})
     msg_id = await _measureLoopGapDuring(lambda: adapter.send_message("chat1", "hello"))

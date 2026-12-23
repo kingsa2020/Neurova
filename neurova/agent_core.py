@@ -96,7 +96,7 @@ def debug_log(msg: str) -> None:
 
 
 from neurova.core.trace_recorder import get_trajectory_recorder
-from neurova.session_manager import get_session_manager
+from neurova.session_repository import get_session_repository as get_session_manager
 from neurova.agent_loop_detection import calculate_similarity, detect_content_loop, has_repeated_patterns
 from neurova.agent_shutdown import shutdown_agent
 
@@ -1185,10 +1185,12 @@ class Agent:
                         for k, v in (metadata or {}).items()
                         if k not in ("audio_bytes", "voice_memory_bridge")
                     }
+                    _voice_orchestrator = getattr(self, "context_orchestrator", None)
                     pipeline_result = await self.voice_pipeline.process_asr(
                         audio_data=audio_bytes,
                         user_id=user_id,
                         agent_id=agent_id,
+                        context_pool=getattr(_voice_orchestrator, "context_pool", None),
                         voice_memory_bridge=getattr(self, "voice_memory_bridge", None),
                         **passthrough_kwargs,
                     )
@@ -1238,9 +1240,11 @@ class Agent:
         # 附加原始 metadata（含 attachment_ids 供附件管理器使用）
         chat_metadata = dict(metadata)
 
-        # 如果有语音上下文，添加到 metadata
+        # 如果有语音上下文，添加到 metadata（唯一写口 attachVoiceContext，键/结构统一）
         if voice_context:
-            chat_metadata["voice_context"] = voice_context
+            from neurova.voice_context_module import attachVoiceContext
+
+            attachVoiceContext(chat_metadata, voice_context)
 
         response = await self.chat(
             enriched_input,

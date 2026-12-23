@@ -205,7 +205,7 @@ async def _handle_session_list(ws, data: dict, user_id: str):
     if not await _requireAgentAccess(ws, agent_id, user_id, action="查看会话列表"):
         return
     try:
-        from neurova.session_manager import get_session_manager
+        from neurova.session_repository import get_session_repository as get_session_manager
 
         sm = get_session_manager()
         sessions = sm.list_sessions(agent_id=agent_id, user_id=user_id)
@@ -224,7 +224,7 @@ async def _handle_session_create(ws, data: dict, user_id: str):
     if not await _requireAgentAccess(ws, agent_id, user_id, action="创建会话"):
         return
     try:
-        from neurova.session_manager import get_session_manager
+        from neurova.session_repository import get_session_repository as get_session_manager
 
         sm = get_session_manager()
         session_id = sm.create_session(agent_id, user_id=user_id)

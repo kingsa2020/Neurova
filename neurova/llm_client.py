@@ -238,6 +238,21 @@ class LLMClient:
             return True  # 无声明 → OpenAI 协议默认行为（存量等价）
         return bool(getattr(compat, "include_stream_usage", True))
 
+    def _costProvider(self):
+        """成本记账的 provider 标识：按实例 provider_id 解析，不硬编码 OPENAI。
+
+        `provider_id` 是 provider 配置行 id（deepseek/openrouter/sensenova/...）；
+        与 LLMProvider 枚举同名时返回枚举，未知第三方返回原始 id 字符串——
+        `record_llm_cost` 接受 str 并落真实 provider，不再一律记成 openai。
+        """
+        pid = str(getattr(self, "provider_id", "") or "").strip()
+        if not pid or pid == "openai-compatible":
+            return LLMProvider.OPENAI
+        try:
+            return LLMProvider(pid.lower())
+        except ValueError:
+            return pid
+
     def _capabilityKey(self) -> str:
         """模型级能力缓存键，与 `capability_state` 同一口径 `provider_id:model`。
 
@@ -430,7 +445,7 @@ class LLMClient:
             self.async_client = None
 
     @track_llm_call(
-        provider=LLMProvider.OPENAI if LLMProvider else None,
+        provider=lambda client: client._costProvider(),
         model="openai-compatible",
         agent_id=None,  # 归属交由 ChatPipeline 每轮设置的 llm_cost_context
     )
@@ -664,7 +679,7 @@ class LLMClient:
 
             # 流式成本记账（末 chunk 一次性落盘，fail-open 副路径）
             record_llm_cost(
-                provider=LLMProvider.OPENAI if LLMProvider else None,
+                provider=self._costProvider(),
                 model=stream_model,
                 usage=billed_usage,
                 direction=LLMDirection.OUTPUT,
@@ -685,7 +700,7 @@ class LLMClient:
             # 否则已消耗 token 不入账（CORE-06）。成功路径已记过，一次且仅一次。
             if not cost_recorded and billed_usage:
                 record_llm_cost(
-                    provider=LLMProvider.OPENAI if LLMProvider else None,
+                    provider=self._costProvider(),
                     model=stream_model,
                     usage=billed_usage,
                     direction=LLMDirection.OUTPUT,
@@ -817,7 +832,7 @@ class LLMClient:
 
             # 流式成本记账（末 chunk 一次性落盘，fail-open 副路径）
             record_llm_cost(
-                provider=LLMProvider.OPENAI if LLMProvider else None,
+                provider=self._costProvider(),
                 model=stream_model,
                 usage=billed_usage,
                 direction=LLMDirection.OUTPUT,
@@ -837,7 +852,7 @@ class LLMClient:
             # 异常/取消/消费方中断路径：已收到的 usage 必须结算，一次且仅一次（CORE-06）。
             if not cost_recorded and billed_usage:
                 record_llm_cost(
-                    provider=LLMProvider.OPENAI if LLMProvider else None,
+                    provider=self._costProvider(),
                     model=stream_model,
                     usage=billed_usage,
                     direction=LLMDirection.OUTPUT,

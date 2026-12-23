@@ -13,6 +13,7 @@ from typing import List
 
 from neurova.benchmark.suite_eval import (
     EvalCase,
+    listEvalCases,
     markersPresent,
     registerEvalCase,
 )
@@ -222,9 +223,7 @@ def computerUseCases() -> List[EvalCase]:
 
 def registerComputerUseCases() -> None:
     """注册 computer_use 描述面 case（幂等，可安全重复调用）。"""
-    global _registered
-    if _registered:
-        return
+    existing = {case.case_id for case in listEvalCases()}
     for case in computerUseCases():
-        registerEvalCase(case)
-    _registered = True
+        if case.case_id not in existing:
+            registerEvalCase(case)

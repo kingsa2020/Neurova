@@ -195,9 +195,77 @@ def registerSuiteTasks(suiteId: str, tasks: Sequence[SuiteTask]) -> None:
         _SUITE_BANKS[suiteId] = list(tasks)
 
 
+#: 模型可见文本 eval case 所属 suite（E-17：生产 suite 注册表可达）。
+EVAL_CASE_SUITE_IDS = (
+    "model-visible-text-v1",
+    "triage-v1",
+    "memory-compilation-v1",
+    "memory-distill-v1",
+    "graph-extraction-v1",
+    "ontology-extension-v1",
+)
+
+
+def registerAllEvalCases() -> int:
+    """单源注册全部 `benchmark/*_cases.py` 评测例（E-17）。
+
+    此前各 case 模块只被 tests/unit/evals import，生产进程 `listEvalCases()`
+    永远为空；这里显式 import + 调各模块幂等 register 函数，返回注册总数。
+    """
+    from neurova.benchmark import (
+        computer_use_cases,
+        evolution_cases,
+        graph_extraction_cases,
+        memory_compilation_cases,
+        memory_distill_cases,
+        ontology_extension_cases,
+        triage_cases,
+    )
+
+    computer_use_cases.registerComputerUseCases()
+    evolution_cases.registerFirstBatch()
+    graph_extraction_cases.registerGraphExtractionRoleCases()
+    memory_compilation_cases.register()
+    memory_distill_cases.registerMemoryDistillCases()
+    ontology_extension_cases.registerCases()
+    triage_cases.registerTriageCases()
+    return len(listEvalCases())
+
+
+def _evalCaseSuiteTasks(suiteId: str) -> List[SuiteTask]:
+    """把已注册 EvalCase 转成 suite_eval 的 SuiteTask（判据返回形态归一）。"""
+    registerAllEvalCases()
+    tasks: List[SuiteTask] = []
+    for case in listEvalCases(suiteId):
+        def _check(answer: str, _case=case):
+            outcome = _case.check(answer)
+            if not isinstance(outcome, tuple) or not outcome:
+                return bool(outcome), 1.0 if outcome else 0.0, {}
+            if len(outcome) >= 3:
+                return bool(outcome[0]), float(outcome[1] or 0.0), outcome[2] if isinstance(outcome[2], dict) else {"detail": outcome[2]}
+            passed = bool(outcome[0])
+            detail = outcome[1] if len(outcome) > 1 else None
+            return passed, (1.0 if passed else 0.0), {"detail": detail}
+
+        tasks.append(SuiteTask(
+            task_id=case.case_id,
+            prompt=case.prompt,
+            check=_check,
+            description=case.subject_id,
+        ))
+    return tasks
+
+
 def _ensureLazySuiteBank(suiteId: str) -> None:
     """按可用执行器懒注册任务库（图像 OCR/音频音名/语音转写分别判可用）。"""
-    if suiteId != "multimodal-v1" or suiteId in _SUITE_BANKS:
+    if suiteId in _SUITE_BANKS:
+        return
+    if suiteId in EVAL_CASE_SUITE_IDS:
+        tasks = _evalCaseSuiteTasks(suiteId)
+        if tasks:
+            _SUITE_BANKS[suiteId] = tasks
+        return
+    if suiteId != "multimodal-v1":
         return
     from neurova.benchmark.multimodal_eval import (
         multimodalAudioExecutorAvailable,

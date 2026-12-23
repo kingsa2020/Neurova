@@ -115,21 +115,22 @@ def test_qqbotReceivesCommonExtra(monkeypatch):
     _assertPolicies(adapter)
 
 
-def test_qclawReceivesCommonExtra(monkeypatch):
-    from neurova.channels.qclaw import QClawAdapter
+def test_qclawFactoryFailsClosedUntilRealApiContract():
+    """E-13：QClaw 无真实 API 契约，工厂层显式拒绝（not_supported）。"""
+    from fastapi import HTTPException
 
-    monkeypatch.setattr(QClawAdapter, "authenticate", lambda self, config=None: True)
-    adapter = channel_config._create_adapter(
-        "qclaw",
-        ChannelConfig(
-            channel_type="qclaw",
-            app_id="app-1",
-            app_secret="sec-1",
-            extra=_extra(),
-        ),
-    )
-    assert adapter.config.extra.get("private_chat_strategy") == "closed"
-    _assertPolicies(adapter)
+    with pytest.raises(HTTPException) as excinfo:
+        channel_config._create_adapter(
+            "qclaw",
+            ChannelConfig(
+                channel_type="qclaw",
+                app_id="app-1",
+                app_secret="sec-1",
+                extra=_extra(),
+            ),
+        )
+    assert excinfo.value.status_code == 400
+    assert "not_supported" in str(excinfo.value.detail)
 
 
 def test_xiaoyiMergesCommonExtra(monkeypatch):

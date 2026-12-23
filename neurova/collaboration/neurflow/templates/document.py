@@ -25,7 +25,7 @@ def get_document_template() -> WorkflowDefinition:
         预定义的文档处理工作流定义
     """
     return WorkflowDefinition(
-        id=f"template_document_{uuid.uuid4().hex[:8]}",
+        id="template_document",
         name="文档处理",
         description="读取 → 分析 → 格式化 → 输出 DOC/PDF/PPT",
         version="1.0.0",

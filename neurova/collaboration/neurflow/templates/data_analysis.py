@@ -25,7 +25,7 @@ def get_data_analysis_template() -> WorkflowDefinition:
         预定义的数据分析工作流定义
     """
     return WorkflowDefinition(
-        id=f"template_data_analysis_{uuid.uuid4().hex[:8]}",
+        id="template_data_analysis",
         name="数据分析",
         description="抓取 → 清洗 → 分析 → 可视化 → 报告",
         version="1.0.0",

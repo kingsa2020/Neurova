@@ -17,6 +17,9 @@ from typing import Dict, List, Optional
 
 from ..models import WorkflowDefinition
 from neurova.core.lazy_singleton import lazySingleton
+from neurova.core.logger import get_logger
+
+logger = get_logger(__name__)
 
 
 class TemplateRegistry:
@@ -97,6 +100,39 @@ class TemplateRegistry:
 _template_registry_instance: Optional[TemplateRegistry] = None
 
 
+def seedBuiltinTemplates(storage) -> Dict[str, bool]:
+    """启动种子：7 类内置模板写入工作流库（E-18 接线）。
+
+    仅当模板 id 不存在时写入（幂等，不覆盖用户修改）；模板 public=True，
+    模板 API `/neurflow/templates` 从工作流库读取即对全部用户可见。
+    返回 {template_id: 本次是否新种入}。
+    """
+    from . import data_analysis, document, ecommerce, media, programming, web_maintenance, writing
+
+    builders = (
+        programming.get_programming_template,
+        writing.get_writing_template,
+        media.get_media_template,
+        document.get_document_template,
+        data_analysis.get_data_analysis_template,
+        ecommerce.get_ecommerce_template,
+        web_maintenance.get_web_maintenance_template,
+    )
+    results: Dict[str, bool] = {}
+    for builder in builders:
+        template = builder()
+        try:
+            if storage.get_workflow(template.id) is not None:
+                results[template.id] = False
+                continue
+            storage.save_workflow(template, user_id=None)
+            results[template.id] = True
+        except Exception as e:  # noqa: BLE001 - 单个模板种子失败不阻塞启动
+            logger.warning("内置模板 %s 种子失败: %s", template.id, e)
+            results[template.id] = False
+    return results
+
+
 def seed_short_drama_template(storage) -> bool:
     """启动种子：短剧一键成片模板
     写入工作流库（id 固定、幂等——已存在不覆盖用户修改）。
@@ -133,5 +169,6 @@ __all__ = [
     "TemplateRegistry",
     "get_template_registry",
     "reset_template_registry",
+    "seedBuiltinTemplates",
     "seed_short_drama_template",
 ]

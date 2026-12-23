@@ -648,9 +648,9 @@ def diagnoseSession(
     `agent_id` 缺省时按会话文件/时间线文件反查。查无此会话时返回
     `checked["session_found"]=0` 且 issues 为空——不造数据凑诊断。
     """
-    from neurova.session_manager import get_session_manager
+    from neurova.session_repository import get_session_repository
 
-    manager = session_manager if session_manager is not None else get_session_manager()
+    manager = session_manager if session_manager is not None else get_session_repository()
     sessionId = str(session_id or "")
     resolvedAgent = str(agent_id or "").strip() or _findAgentIdForSession(manager, sessionId)
 

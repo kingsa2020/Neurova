@@ -41,7 +41,6 @@ from neurova.channels.feishu import create_feishu_adapter
 from neurova.channels.manager import get_channel_manager
 from neurova.channels.mqtt import create_mqtt_adapter
 from neurova.channels.qqbot import create_qqbot_adapter
-from neurova.channels.qclaw import create_qclaw_adapter
 from neurova.channels.sip import create_sip_adapter
 from neurova.channels.telegram import create_telegram_adapter
 from neurova.channels.wechat import create_wechat_adapter
@@ -1422,16 +1421,13 @@ def _create_adapter(
             raise HTTPException(status_code=400, detail=str(e))
 
     elif channel_type == "qclaw":
-        try:
-            return create_qclaw_adapter(
-                app_id=config.app_id,
-                app_secret=config.app_secret,
-                use_stream=config.use_stream,
-                extra=extra,
-            )
-        except Exception as e:
-            logger.warning("Failed to create qclaw adapter: %s", e)
-            raise HTTPException(status_code=400, detail=str(e))
+        # 审计 E-13：QClaw 真实 API 契约未落地、入站未接，工厂层 fail-closed，
+        # 不再允许保存/创建指向假设端点的渠道适配器。
+        logger.warning("QClaw channel rejected at factory: api contract not supported")
+        raise HTTPException(
+            status_code=400,
+            detail="qclaw 渠道未接入真实 API 契约（not_supported:qclaw_api_contract_unverified）",
+        )
 
     elif channel_type == "voice":
         # Twilio：凭据走 ChannelConfig 的通用字段（app_id=AccountSid、app_secret=AuthToken、

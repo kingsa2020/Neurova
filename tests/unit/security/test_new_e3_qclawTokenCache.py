@@ -37,7 +37,7 @@ def testAuthenticateUsesSingleTokenRequest(monkeypatch):
 
 def testTokenCacheConcurrentFetchCoalesces(monkeypatch):
     monkeypatch.setattr(service_mod, "QClawBindingModel", lambda *a, **k: object())
-    svc = service_mod.QClawService(api_base="http://qclaw.invalid")
+    svc = service_mod.QClawService(api_base="http://qclaw.invalid", token_endpoint="/api/v1/token")
 
     calls = []
     calls_lock = threading.Lock()

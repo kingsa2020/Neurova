@@ -29,6 +29,10 @@ class ProviderConfig:
     sandbox_enabled: bool = True
     max_tokens_per_call: int = 8192
     rate_limit_requests_per_minute: int = 60
+    # 协议类型（openai/anthropic/gemini/...）：显式配置未指定时按 OpenAI 兼容处理；
+    # 默认服务商回落到分诊门时由 provider.provider 字段带入，避免把原生协议
+    # 错按 OpenAI /chat/completions 发送（审计 E-06）。
+    provider_protocol: str = "openai"
 
 
 @dataclass

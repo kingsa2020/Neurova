@@ -25,7 +25,7 @@ def get_writing_template() -> WorkflowDefinition:
         预定义的文学创作工作流定义
     """
     return WorkflowDefinition(
-        id=f"template_writing_{uuid.uuid4().hex[:8]}",
+        id="template_writing",
         name="文学创作",
         description="大纲 → 检索参考 → 撰写 → 人工审核 → 润色 → 输出",
         version="1.0.0",

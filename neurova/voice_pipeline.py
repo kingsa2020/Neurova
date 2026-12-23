@@ -21,6 +21,28 @@ from neurova.core.lazy_singleton import lazySingleton
 
 logger = get_logger(__name__)
 
+#: 初始化失败后的重试退避（秒）：E-30——失败不得锁死为已初始化，也不做热循环重试。
+INIT_RETRY_BACKOFF_SECONDS = 5.0
+
+
+def _resolveAppStateManagers():
+    """读取 API 进程已装配的 ASR/TTS 管理器（E-11）。
+
+    返回 (asr_manager, tts_manager, app_state_present)。仅在 app 模块已加载时
+    读取——不在语音管线里反向 import 整个 API 应用；独立运行（CLI/单测）时
+    app_state_present=False，才允许本地回退构造。
+    """
+    import sys
+
+    app_mod = sys.modules.get("neurova.api.app")
+    if app_mod is None:
+        return None, None, False
+    getter = getattr(app_mod, "get_app_state", None)
+    state = getter() if callable(getter) else None
+    if state is None:
+        return None, None, False
+    return getattr(state, "asr_manager", None), getattr(state, "tts_manager", None), True
+
 
 @dataclass
 class VoicePipelineResult:
@@ -78,48 +100,77 @@ class UnifiedVoicePipeline:
         self._asr_manager = None
         self._tts_manager = None
         self._initialized = False
+        self._init_retry_after = 0.0
+        self._init_retry_backoff = INIT_RETRY_BACKOFF_SECONDS
 
     def _ensure_initialized(self):
         """延迟初始化依赖模块
 
         fail-soft 保持（单件失败不阻断主流程），但失能必须留 WARNING 级线索
         （审计 3.2-15：原 debug 级让"语音链路静默失能"零线索，事后归因全靠猜）。
+
+        E-11：API 进程已有 app_state 装配的 asr_manager/tts_manager 时直接复用，
+        不再自建第二份（避免绕过配置/重复加载模型）。
+        E-30：任一装配失败不置 `_initialized=True`；留退避窗口，下次调用重试缺失项。
         """
         if self._initialized:
+            return
+        import time as _time
+
+        now = _time.monotonic()
+        if now < self._init_retry_after:
             return
 
         disabled: list = []
 
-        try:
-            from neurova.voice_context_module import get_voice_context_module
+        if self._voice_context_module is None:
+            try:
+                from neurova.voice_context_module import get_voice_context_module
 
-            self._voice_context_module = get_voice_context_module()
-        except Exception as e:
-            disabled.append("VoiceContextModule")
-            logger.warning("VoiceContextModule 装配失败（语音上下文注入失能）: %s", e)
+                self._voice_context_module = get_voice_context_module()
+            except Exception as e:
+                disabled.append("VoiceContextModule")
+                logger.warning("VoiceContextModule 装配失败（语音上下文注入失能）: %s", e)
 
         # VoiceMemoryBridge 不在此处构造：它的 memory_manager/emotion/evolution 依赖
         # 属于各个 Agent（隔离边界），由调用方按请求注入（process_asr/process_tts 的
         # voice_memory_bridge 参数）。自建无依赖桥只会返回 success 却什么都不落库。
 
-        try:
-            from neurova.asr.manager import ASRManager
+        app_asr, app_tts, app_present = _resolveAppStateManagers()
+        if self._asr_manager is None:
+            if app_asr is not None:
+                self._asr_manager = app_asr
+            elif app_present:
+                # app_state 已存在但 ASR 未装配（配置关闭/启动失败）：尊重其决定，不重复建
+                pass
+            else:
+                try:
+                    from neurova.asr.manager import ASRManager
 
-            self._asr_manager = ASRManager()
-        except Exception as e:
-            disabled.append("ASRManager")
-            logger.warning("ASRManager 装配失败（语音识别失能）: %s", e)
+                    self._asr_manager = ASRManager()
+                except Exception as e:
+                    disabled.append("ASRManager")
+                    logger.warning("ASRManager 装配失败（语音识别失能）: %s", e)
 
-        try:
-            from neurova.tts.manager import TTSManager
+        if self._tts_manager is None:
+            if app_tts is not None:
+                self._tts_manager = app_tts
+            elif app_present:
+                pass
+            else:
+                try:
+                    from neurova.tts.manager import TTSManager
 
-            self._tts_manager = TTSManager()
-        except Exception as e:
-            disabled.append("TTSManager")
-            logger.warning("TTSManager 装配失败（语音合成失能）: %s", e)
+                    self._tts_manager = TTSManager()
+                except Exception as e:
+                    disabled.append("TTSManager")
+                    logger.warning("TTSManager 装配失败（语音合成失能）: %s", e)
 
         if disabled:
             logger.warning("语音链路部分失能: %s——相关语音端点将不可用或退化为直通", ", ".join(disabled))
+            self._init_retry_after = now + float(self._init_retry_backoff)
+            self._initialized = False
+            return
 
         self._initialized = True
 

@@ -29,7 +29,9 @@ class OpenAIAdapter(LLMAbstractProvider):
     
     def __init__(self, config: ProviderConfig):
         super().__init__(config)
-        self._sandbox = SecuritySandbox(config)
+        # ProviderConfig.sandbox_enabled 的唯一消费点（审计 E-06）：关闭时不再
+        # 构造/执行沙箱校验与资源闸门，避免"开关存在却无人读"。
+        self._sandbox = SecuritySandbox(config) if config.sandbox_enabled else None
         
         # Price tables (USD per 1K tokens)
         self.price_tables = {
@@ -54,37 +56,37 @@ class OpenAIAdapter(LLMAbstractProvider):
         """Execute OpenAI API call with sandbox protection"""
         start_time = time.time()
         
-        # Validate request in sandbox
-        estimated_tokens = self._estimate_message_tokens(messages)
-        is_valid, reason = self._sandbox.validate_request(
-            messages=messages,
-            requested_tokens=estimated_tokens + (max_tokens or 1000),
-            tools_to_use=[],
-        )
-        
-        if not is_valid:
-            raise ValueError(f"Sandbox validation failed: {reason}")
-        
+        # Validate request in sandbox（sandbox_enabled=False 时整段旁路）
+        if self._sandbox is not None:
+            estimated_tokens = self._estimate_message_tokens(messages)
+            is_valid, reason = self._sandbox.validate_request(
+                messages=messages,
+                requested_tokens=estimated_tokens + (max_tokens or 1000),
+                tools_to_use=[],
+            )
+            if not is_valid:
+                raise ValueError(f"Sandbox validation failed: {reason}")
+
         try:
-            # Acquire resource slot
-            async with self._sandbox.acquire_resource():
-                # Make API call (mock implementation)
+            if self._sandbox is not None:
+                async with self._sandbox.acquire_resource():
+                    result = await self._execute_openai_call(
+                        messages=messages,
+                        temperature=temperature or self.config.temperature,
+                        max_tokens=max_tokens or self.config.max_tokens_per_call,
+                    )
+                    self._sandbox.update_usage(
+                        prompt_tokens=result.usage["prompt_tokens"],
+                        completion_tokens=result.usage["completion_tokens"],
+                    )
+            else:
                 result = await self._execute_openai_call(
                     messages=messages,
                     temperature=temperature or self.config.temperature,
                     max_tokens=max_tokens or self.config.max_tokens_per_call,
                 )
-                
-                # Update usage
-                self._sandbox.update_usage(
-                    prompt_tokens=result.usage["prompt_tokens"],
-                    completion_tokens=result.usage["completion_tokens"],
-                )
-                
-                self._call_count += 1
-                
-                return result
-                
+            self._call_count += 1
+            return result
         except Exception as e:
             self._last_error = str(e)
             logger.error(f"OpenAI call failed: {e}")
@@ -111,14 +113,15 @@ class OpenAIAdapter(LLMAbstractProvider):
         except ImportError as e:
             raise RuntimeError("aiohttp 未安装，无法执行真实 OpenAI 流式调用") from e
 
-        estimated_tokens = self._estimate_message_tokens(messages)
-        is_valid, reason = self._sandbox.validate_request(
-            messages=messages,
-            requested_tokens=estimated_tokens + 1000,
-            tools_to_use=[],
-        )
-        if not is_valid:
-            raise ValueError(f"Sandbox validation failed: {reason}")
+        if self._sandbox is not None:
+            estimated_tokens = self._estimate_message_tokens(messages)
+            is_valid, reason = self._sandbox.validate_request(
+                messages=messages,
+                requested_tokens=estimated_tokens + 1000,
+                tools_to_use=[],
+            )
+            if not is_valid:
+                raise ValueError(f"Sandbox validation failed: {reason}")
 
         base_url = (self.config.base_url or "https://api.openai.com/v1").rstrip("/")
         payload = {
@@ -137,7 +140,12 @@ class OpenAIAdapter(LLMAbstractProvider):
         }
         timeout = aiohttp.ClientTimeout(total=self.config.timeout_seconds)
 
-        async with self._sandbox.acquire_resource():
+        from contextlib import nullcontext
+
+        resource_ctx = (
+            self._sandbox.acquire_resource() if self._sandbox is not None else nullcontext()
+        )
+        async with resource_ctx:
             self._call_count += 1
             async with aiohttp.ClientSession() as session:
                 async with session.post(

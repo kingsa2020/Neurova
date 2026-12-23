@@ -25,7 +25,7 @@ def get_web_maintenance_template() -> WorkflowDefinition:
         预定义的网站维护工作流定义
     """
     return WorkflowDefinition(
-        id=f"template_web_maintenance_{uuid.uuid4().hex[:8]}",
+        id="template_web_maintenance",
         name="网站维护",
         description="内容抓取 → SEO 分析 → 内容更新 → 死链检测",
         version="1.0.0",

@@ -129,10 +129,11 @@ class TestAuthenticateIlinkNonBlocking:
         monkeypatch.setattr(wa.time, "sleep", sleep_forbidden)
 
         token_file = tmp_path / "weixin_bot_token"
-        adapter = WeChatAdapter()
+        adapter = _make_adapter(str(token_file))
+        mixin = WeChatAuthMixin(adapter)
         t0 = time.monotonic()
         with caplog.at_level("WARNING"):
-            ok = adapter.authenticate({"mode": "ilink", "bot_token": "", "token_file": str(token_file)})
+            ok = mixin._authenticate_ilink({"mode": "ilink", "bot_token": "", "token_file": str(token_file)})
         elapsed = time.monotonic() - t0
 
         assert ok is False, "无凭证必须诚实未认证（与① connect False 语义闭环）"
@@ -155,8 +156,9 @@ class TestAuthenticateIlinkNonBlocking:
         monkeypatch.setattr(wa.requests, "post", post)
         monkeypatch.setattr(wa.requests, "get", get)
 
-        adapter = WeChatAdapter()
-        ok = adapter.authenticate(
+        adapter = _make_adapter(str(tmp_path / "t"))
+        mixin = WeChatAuthMixin(adapter)
+        ok = mixin._authenticate_ilink(
             {"mode": "ilink", "bot_token": "", "token_file": str(tmp_path / "t")}
         )
         assert ok is False
@@ -173,9 +175,10 @@ class TestAuthenticateIlinkNonBlocking:
         monkeypatch.setattr(wa.requests, "get", get)
         monkeypatch.setattr(wa.requests, "post", post)
 
-        adapter = WeChatAdapter()
-        assert adapter.authenticate({"mode": "ilink", "bot_token": "tok-x",
-                                     "token_file": str(tmp_path / "t")}) is True
+        adapter = _make_adapter(str(tmp_path / "t"))
+        mixin = WeChatAuthMixin(adapter)
+        assert mixin._authenticate_ilink({"mode": "ilink", "bot_token": "tok-x",
+                                          "token_file": str(tmp_path / "t")}) is True
         assert adapter._ilink_initialized is True
         get.assert_called_once()
         post.assert_not_called()

@@ -342,9 +342,11 @@ def get_session_repository() -> SessionRepository:
     if _repository_instance is None:
         with _repository_lock:
             if _repository_instance is None:
-                from neurova.session_manager import SessionManager
+                # 经 session_manager 的访问器取单例：测试/运维对该访问器的
+                # monkeypatch 缝保持有效（E-24 统一入口，不再直连 SessionManager 构造）。
+                from neurova.session_manager import get_session_manager
 
-                _repository_instance = SessionManager()
+                _repository_instance = get_session_manager()
     return _repository_instance
 
 

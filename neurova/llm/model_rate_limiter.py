@@ -24,7 +24,16 @@ logger = get_logger(__name__)
 
 
 class RateLimitExceeded(Exception):
-    """模型限流：暂停中 / 并发满 / QPM 窗口满"""
+    """模型限流：暂停中 / 并发满 / QPM 窗口满。
+
+    ``reason`` 区分本地闸门拒绝（'paused'/'concurrency'/'qpm'）与上游 429
+    等待；``acquire(..., blocking=False)`` 只在本地拒绝时抛出，调用方据此
+    不得把它当上游 429 去等待/清暂停（审计 E-28）。
+    """
+
+    def __init__(self, message: str = "", *, reason: str = "local_gate"):
+        super().__init__(message)
+        self.reason = reason
 
 
 class ModelRateLimiter:
@@ -70,7 +79,8 @@ class ModelRateLimiter:
                         remaining = pause_until - self._now()
                         if not blocking:
                             raise RateLimitExceeded(
-                                f"模型 {model} 因 429 暂停中（剩余 {remaining:.1f}s）"
+                                f"模型 {model} 因 429 暂停中（剩余 {remaining:.1f}s）",
+                                reason="paused",
                             )
                     else:
                         self._pause_until.pop(model, None)  # 暂停过期
@@ -78,13 +88,19 @@ class ModelRateLimiter:
                 cur = self._concurrent.get(model, 0)
                 if self.max_concurrent and cur >= self.max_concurrent:
                     if not blocking:
-                        raise RateLimitExceeded(f"模型 {model} 并发已达上限 {self.max_concurrent}")
+                        raise RateLimitExceeded(
+                            f"模型 {model} 并发已达上限 {self.max_concurrent}",
+                            reason="concurrency",
+                        )
                 # 3) QPM 窗口
                 if self.qpm:
                     window = self._windows.setdefault(model, deque())
                     if len(window) >= self.qpm:
                         if not blocking:
-                            raise RateLimitExceeded(f"模型 {model} QPM 窗口已满（{self.qpm}/min）")
+                            raise RateLimitExceeded(
+                                f"模型 {model} QPM 窗口已满（{self.qpm}/min）",
+                                reason="qpm",
+                            )
 
                 # 全部通过 → 占位
                 if self._pause_until.get(model) is None and (

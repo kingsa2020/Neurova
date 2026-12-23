@@ -51,11 +51,13 @@ class PostChatResponseMixin:
             voice = getattr(config, "tts_voice", "default")
 
             # 通过统一语音管线处理 TTS（桥接实例带 agent 的 memory_manager/evolution）
+            _orchestrator = getattr(self._agt, "context_orchestrator", None)
             pipeline_result = await voice_pipeline.process_tts(
                 text=reply,
                 user_id=user_id,
                 agent_id=agent_id,
                 voice=voice,
+                context_pool=getattr(_orchestrator, "context_pool", None),
                 voice_memory_bridge=self._get_dependency("voice_memory_bridge"),
             )
 

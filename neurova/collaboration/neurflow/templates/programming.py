@@ -25,7 +25,7 @@ def get_programming_template() -> WorkflowDefinition:
         预定义的编程助手工作流定义
     """
     return WorkflowDefinition(
-        id=f"template_programming_{uuid.uuid4().hex[:8]}",
+        id="template_programming",
         name="编程助手",
         description="自动化编程任务：需求分析 → TDD 实现 → 进化学习",
         version="1.0.0",

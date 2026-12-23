@@ -609,14 +609,24 @@ async def _on_startup(app_state: AppState) -> None:
     # 批次4：内置短剧一键成片模板种子入工作流库（幂等；AIGC 页实例化消费）
     try:
         from neurova.collaboration.neurflow.storage import NeurflowStorage
-        from neurova.collaboration.neurflow.templates import seed_short_drama_template
+        from neurova.collaboration.neurflow.templates import (
+            seedBuiltinTemplates,
+            seed_short_drama_template,
+        )
 
         if await asyncio.to_thread(
             lambda: seed_short_drama_template(NeurflowStorage())
         ):
             logger.info("短剧一键成片模板已种子入库")
+        # E-18：7 类内置模板同样种子入库，模板 API 从工作流库读取即全部可达
+        builtinSeeded = await asyncio.to_thread(
+            lambda: seedBuiltinTemplates(NeurflowStorage())
+        )
+        addedCount = sum(1 for seeded in builtinSeeded.values() if seeded)
+        if addedCount:
+            logger.info("内置工作流模板已种子入库: %s 个", addedCount)
     except Exception as e:
-        logger.warning("短剧模板种子失败: %s", e)
+        logger.warning("模板种子失败: %s", e)
 
     # 批次5 验收根修：启动即预注册 drama/comfyui/commerce 执行器——模板
     # 实例化的 execute 路径此前不触发 sync_all，未注册节点静默假成功（输出 None）

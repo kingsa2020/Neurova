@@ -663,7 +663,7 @@ def _sessionCooldownState(agent_id: str, session_id: str) -> Optional[ContextCom
     try:
         from neurova.agent.chat_pipeline import _COOLDOWN_REPLAY_LIMIT
         from neurova.context_pool import rebuildCompactionCooldown
-        from neurova.session_manager import get_session_manager
+        from neurova.session_repository import get_session_repository as get_session_manager
 
         events = get_session_manager().read_timeline(
             agent_id, session_id, limit=_COOLDOWN_REPLAY_LIMIT,
@@ -748,7 +748,7 @@ async def get_workspace_conflicts(
             resolved_agent = ""
             try:
                 from neurova.context.structure_doctor import _findAgentIdForSession
-                from neurova.session_manager import get_session_manager
+                from neurova.session_repository import get_session_repository as get_session_manager
 
                 resolved_agent = _findAgentIdForSession(get_session_manager(), session_id)
             except Exception as exc:  # noqa: BLE001 - 反查失败 fail-closed

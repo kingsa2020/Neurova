@@ -34,7 +34,7 @@ def _fake_resp(payload: dict):
 class TestConnectHonest:
     """①：connect() 诚实反映当前 mode 的真实认证状态"""
 
-    @pytest.mark.parametrize("mode", ["wecom", "ilink", "official"])
+    @pytest.mark.parametrize("mode", ["wecom", "official"])
     def test_unauthenticated_false_for_every_mode(self, mode, caplog):
         adapter = WeChatAdapter()
         adapter.mode = mode
@@ -48,14 +48,14 @@ class TestConnectHonest:
             "connect 失败必须 warning 指明该渠道需先完成认证/扫码"
         )
 
-    def test_ilink_unauthenticated_warning_points_to_scan_flow(self, caplog):
+    def test_ilink_mode_retired_to_dedicated_adapter(self, caplog):
         adapter = WeChatAdapter()
         adapter.mode = "ilink"
         with caplog.at_level("WARNING"):
             assert asyncio.run(adapter.connect()) is False
         msgs = " ".join(r.getMessage() for r in caplog.records)
-        assert "扫码" in msgs and "/wechat/ilink/qrcode" in msgs, (
-            "iLink 未登录的 warning 必须引导扫码端点（与②的非阻塞契约闭环）"
+        assert "WeChatILinkAdapter" in msgs, (
+            "旧 WeChatAdapter 的 ilink 模式已退役，warning 须点名 WeChatILinkAdapter"
         )
 
     def test_connect_true_after_fake_wecom_authenticate(self):
@@ -73,17 +73,17 @@ class TestConnectHonest:
         assert asyncio.run(adapter.connect()) is True
         assert adapter._connected is True
 
-    def test_connect_true_after_real_ilink_authenticate(self, monkeypatch, tmp_path):
-        """fake authenticate 成功（token verify 有效）→ connect 闭环 True"""
+    def test_legacy_ilink_authenticate_rejected(self, monkeypatch, tmp_path):
+        """E-23：旧 WeChatAdapter 的 ilink 认证分支已退役（真实协议走 WeChatILinkAdapter）。"""
         monkeypatch.setenv("HOME", str(tmp_path))
         monkeypatch.setenv("USERPROFILE", str(tmp_path))
-        monkeypatch.setattr(wa.requests, "get", lambda *a, **k: _fake_resp({"valid": True}))
-        monkeypatch.setattr(wa.requests, "post", lambda *a, **k: pytest.fail("不应触达网络轮询"))
+        monkeypatch.setattr(wa.requests, "get", lambda *a, **k: pytest.fail("不得触达虚构端点"))
+        monkeypatch.setattr(wa.requests, "post", lambda *a, **k: pytest.fail("不得触达虚构端点"))
 
         adapter = WeChatAdapter()
-        assert adapter.authenticate({"mode": "ilink", "bot_token": "tok-1"}) is True
-        assert asyncio.run(adapter.connect()) is True
-        assert adapter.is_connected is True
+        assert adapter.authenticate({"mode": "ilink", "bot_token": "tok-1"}) is False
+        assert asyncio.run(adapter.connect()) is False
+        assert adapter.is_connected is False
 
     def test_disconnect_resets_connected(self):
         """connect 成功后 disconnect 必须复位 _connected（is_connected 语义闭环）"""

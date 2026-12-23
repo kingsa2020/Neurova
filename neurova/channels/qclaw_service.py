@@ -8,9 +8,8 @@ QClaw 服务类
 4. 消息签名验证
 """
 
-import hashlib
-import hmac
 import logging
+import os
 import threading
 from neurova.core.logger import get_logger
 from neurova.core.lazy_singleton import lazySingleton
@@ -31,9 +30,13 @@ from neurova.auth.qclaw_binding_model import QClawBindingModel
 
 logger = get_logger(__name__)
 
-# QClaw 网关地址（应配置化，不要硬编码）
-QCLAW_API_BASE = "https://jprx.m.qq.com"
-QCLAW_TOKEN_ENDPOINT = "/api/v1/4310"  # 根据实际QClaw API调整
+# QClaw 真实 API 契约尚未落地：不内置任何假设端点（审计 E-13）。
+# 运维须显式提供 NEUROVA_QCLAW_API_BASE / NEUROVA_QCLAW_TOKEN_ENDPOINT；
+# 缺省即 fail-closed（不触网、如实报 not_supported）。
+QCLAW_NOT_CONFIGURED_ERROR = (
+    "QClaw API 契约未配置（需 NEUROVA_QCLAW_API_BASE 与 "
+    "NEUROVA_QCLAW_TOKEN_ENDPOINT；当前 not_supported）"
+)
 
 
 class QClawService:
@@ -47,14 +50,18 @@ class QClawService:
     - 签名验证
     """
 
-    def __init__(self, api_base: str = None):
+    def __init__(self, api_base: str = None, token_endpoint: str = None):
         """
         初始化 QClaw 服务
 
         Args:
-            api_base: QClaw API 基础地址
+            api_base: QClaw API 基础地址（缺省读 NEUROVA_QCLAW_API_BASE）
+            token_endpoint: token 路径（缺省读 NEUROVA_QCLAW_TOKEN_ENDPOINT）
         """
-        self.api_base = api_base or QCLAW_API_BASE
+        self.api_base = str(api_base or os.environ.get("NEUROVA_QCLAW_API_BASE", "") or "").rstrip("/")
+        self.token_endpoint = str(
+            token_endpoint or os.environ.get("NEUROVA_QCLAW_TOKEN_ENDPOINT", "") or ""
+        ).strip()
         self.token_cache = {}  # 缓存 accessToken，按 appId 索引
         # NEW-E-3：token_cache 的读写与首取合并共用同一把锁；并发首取同一
         # app_id 时只发一次网关请求，后续等待者复用刚写入的缓存。
@@ -80,15 +87,16 @@ class QClawService:
             - qclaw_user_id: QClaw 用户ID（如果有效）
             - error: 错误信息（如果无效）
         """
+        if not self.api_base or not self.token_endpoint:
+            logger.warning("%s", QCLAW_NOT_CONFIGURED_ERROR)
+            return {"valid": False, "qclaw_user_id": None, "error": QCLAW_NOT_CONFIGURED_ERROR}
         if not REQUESTS_AVAILABLE:
             logger.warning("无法校验 QClaw 凭证: requests 未安装")
             return {"valid": False, "qclaw_user_id": None, "error": "requests 未安装，凭证未校验"}
 
         try:
-            # 调用 QClaw 网关校验接口（根据实际API调整）
-            # 这里假设有一个校验接口，实际可能需要调用获取accessToken接口来间接校验
             response = requests.post(
-                f"{self.api_base}{QCLAW_TOKEN_ENDPOINT}",
+                f"{self.api_base}{self.token_endpoint}",
                 headers={"Content-Type": "application/json"},
                 json={"app_id": app_id, "app_secret": app_secret, "progress": "verify"},  # 自定义进度标识，用于校验
                 timeout=10,
@@ -132,14 +140,16 @@ class QClawService:
                     logger.debug("使用缓存的 accessToken (app_id: %s****)", app_id[:4])
                     return cached["token"]
 
+            if not self.api_base or not self.token_endpoint:
+                logger.error("%s", QCLAW_NOT_CONFIGURED_ERROR)
+                return None
             if not REQUESTS_AVAILABLE:
                 logger.warning("无法获取 QClaw accessToken: requests 未安装")
                 return None
 
             try:
-                # 调用 QClaw 网关获取 accessToken（根据实际API调整）
                 response = requests.post(
-                    f"{self.api_base}{QCLAW_TOKEN_ENDPOINT}",
+                    f"{self.api_base}{self.token_endpoint}",
                     headers={"Content-Type": "application/json"},
                     json={"app_id": app_id, "app_secret": app_secret, "grant_type": "client_credentials"},
                     timeout=10,
@@ -192,14 +202,19 @@ class QClawService:
         if not access_token:
             return {"success": False, "error": "获取 accessToken 失败"}
 
+        if not self.api_base:
+            logger.warning("%s", QCLAW_NOT_CONFIGURED_ERROR)
+            return {"success": False, "error": QCLAW_NOT_CONFIGURED_ERROR}
         if not REQUESTS_AVAILABLE:
             logger.warning("QClaw 消息未发送: requests 未安装")
             return {"success": False, "error": "requests 未安装，消息未发送"}
 
         try:
-            # 调用 QClaw 消息发送接口（根据实际API调整）
+            send_endpoint = str(
+                os.environ.get("NEUROVA_QCLAW_SEND_ENDPOINT", "/api/v1/message/send")
+            ).strip()
             response = requests.post(
-                f"{self.api_base}/api/v1/message/send",  # 假设接口地址
+                f"{self.api_base}{send_endpoint}",
                 headers={"Content-Type": "application/json", "Authorization": f"Bearer {access_token}"},
                 json={"chat_id": chat_id, "content": content, "content_type": content_type},
                 timeout=10,
@@ -217,24 +232,6 @@ class QClawService:
         except Exception as e:
             logger.error("发送消息到 QClaw 失败: %s", e)
             return {"success": False, "error": str(e)}
-
-    def verify_signature(self, signature: str, body: str, app_secret: str) -> bool:
-        """
-        验证 QClaw 回调签名
-
-        Args:
-            signature: QClaw 回调签名
-            body: 回调请求体
-            app_secret: QClaw 应用密钥
-
-        Returns:
-            签名是否有效
-        """
-        # 根据实际签名算法实现（这里使用HMAC-SHA256示例）
-        expected_signature = hmac.new(app_secret.encode(), body.encode(), hashlib.sha256).hexdigest()
-
-        # 安全比较（防止时序攻击）
-        return hmac.compare_digest(signature, expected_signature)
 
     def get_binding_by_user(self, neuser_id: str, user_id: str = None) -> Optional[Dict[str, Any]]:
         """

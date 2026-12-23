@@ -24,7 +24,7 @@ def get_media_template() -> WorkflowDefinition:
         预定义的媒体创作工作流定义
     """
     return WorkflowDefinition(
-        id=f"template_media_{uuid.uuid4().hex[:8]}",
+        id="template_media",
         name="媒体创作",
         description="文案 → 配音 → 封面 → 视频 → 合成",
         version="1.0.0",

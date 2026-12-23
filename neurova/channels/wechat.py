@@ -77,9 +77,6 @@ class WeChatAdapter(
     # 微信公众号 API
     WECHAT_OA_API_BASE = "https://api.weixin.qq.com"
 
-    # iLink 协议 API (假设的端点，实际根据具体实现)
-    ILINK_API_BASE = "https://ilink.wechat.bot"
-
     # 微信客服（kf_mode）有原生 session_status_change 事件；其他模式保持 False。
     humanTakeoverEvents = False
 
@@ -96,23 +93,23 @@ class WeChatAdapter(
         （manager._connect_adapter 告警跳过、send_message 诚实 None，不崩溃）。
         """
         if self.mode == "ilink":
-            authenticated = self._ilink_initialized
-        elif self.mode == "official":
+            # E-23：旧 WeChatAdapter 不再承载 ilink（虚构端点已退役，真实协议由
+            # WeChatILinkAdapter 承接，工厂 mode=ilink 路由到新类）。
+            logger.warning(
+                "wechat(ilink) 已迁移至 WeChatILinkAdapter：旧 WeChatAdapter 不支持 ilink 模式"
+            )
+            self._connected = False
+            return False
+        if self.mode == "official":
             authenticated = self._official_initialized
         else:
             authenticated = self._wecom_initialized
 
         if not authenticated:
-            if self.mode == "ilink":
-                logger.warning(
-                    "wechat(ilink) 未连接：尚未完成扫码登录，"
-                    "请在渠道页或经 /wechat/ilink/qrcode 端点完成扫码后重新保存配置"
-                )
-            else:
-                logger.warning(
-                    "wechat(%s) 未连接：尚未认证成功，请先配置有效凭据并完成 authenticate",
-                    self.mode,
-                )
+            logger.warning(
+                "wechat(%s) 未连接：尚未认证成功，请先配置有效凭据并完成 authenticate",
+                self.mode,
+            )
             self._connected = False
             return False
 
@@ -277,11 +274,15 @@ class WeChatAdapter(
             self.whitelist_users = [u.strip() for u in whitelist.split(",") if u.strip()]
 
         if self.mode == "ilink":
-            return self._authenticate_ilink(config)
-        elif self.mode == "official":
+            # E-23：虚构 ilink 端点从活类退役；真实协议见 wechat_ilink.WeChatILinkAdapter
+            logger.warning(
+                "wechat(ilink) 认证已迁移至 WeChatILinkAdapter，旧 WeChatAdapter 拒绝 ilink 模式"
+            )
+            self._ilink_initialized = False
+            return False
+        if self.mode == "official":
             return self._authenticate_official(config)
-        else:
-            return self._authenticate_wecom(config)
+        return self._authenticate_wecom(config)
 
     # ============================================================
     # 用户管理 (企业微信/公众号)
@@ -342,25 +343,7 @@ class WeChatAdapter(
     def update_config(self, config_updates: Dict):
         """更新配置"""
         if self.mode == "ilink":
-            if "bot_token" in config_updates:
-                self.ilink_bot_token = config_updates["bot_token"]
-            if "token_file" in config_updates:
-                self.ilink_token_file = config_updates["token_file"]
-            if "media_directory" in config_updates:
-                self.ilink_media_dir = config_updates["media_directory"]
-            if "message_merge" in config_updates:
-                self.ilink_message_merge = config_updates["message_merge"]
-            if "private_strategy" in config_updates:
-                self.ilink_private_strategy = config_updates["private_strategy"]
-            if "group_strategy" in config_updates:
-                self.ilink_group_strategy = config_updates["group_strategy"]
-            if "require_mention" in config_updates:
-                self.ilink_require_mention = config_updates["require_mention"]
-            if "whitelist_users" in config_updates:
-                whitelist = config_updates["whitelist_users"]
-                self.ilink_whitelist_users = (
-                    [u.strip() for u in str(whitelist).split(",") if u.strip()] if whitelist else []
-                )
+            logger.warning("旧 WeChatAdapter 不支持 ilink 配置更新；请改用 WeChatILinkAdapter")
         elif self.mode == "wecom":
             if "corpid" in config_updates:
                 self.corpid = config_updates["corpid"]
@@ -411,13 +394,7 @@ class WeChatAdapter(
         }
 
         if self.mode == "ilink":
-            base_config.update(
-                {
-                    "token_file": self.ilink_token_file,
-                    "message_merge": self.ilink_message_merge,
-                    "authenticated": self._ilink_initialized,
-                }
-            )
+            base_config.update({"authenticated": False, "retired": "use_wechat_ilink_adapter"})
         elif self.mode == "wecom":
             base_config.update(
                 {
@@ -458,10 +435,8 @@ def create_wechat_adapter(
     adapter.mode = mode
 
     if mode == "ilink":
-        # iLink 模式使用配置文件认证
-        if kwargs:
-            adapter.authenticate({"mode": "ilink", **kwargs})
-    elif mode == "official":
+        raise ValueError("wechat ilink 模式已迁移至 WeChatILinkAdapter（工厂路由）；旧适配器不再支持")
+    if mode == "official":
         # 公众号模式
         if kwargs:
             adapter.authenticate({"mode": "official", **kwargs})

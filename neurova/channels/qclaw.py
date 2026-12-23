@@ -26,10 +26,6 @@ from neurova.channels import ChannelAdapter, ContentType, MessageChannel, Unifie
 from neurova.channels.base import ChannelConfig
 from neurova.channels.qclaw_service import get_qclaw_service
 
-# QClaw 网关地址（应配置化，不要硬编码）
-QCLAW_API_BASE = "https://jprx.m.qq.com"
-
-
 class QClawAdapter(ChannelAdapter):
     """
     QClaw 消息渠道适配器
@@ -323,9 +319,14 @@ class QClawAdapter(ChannelAdapter):
             if not access_token:
                 return {"success": False, "error": "无法获取 access_token"}
 
-            # 调用 QClaw 媒体消息发送接口（根据实际API调整）
+            api_base = str(getattr(self.qclaw_service, "api_base", "") or "").rstrip("/")
+            if not api_base:
+                return {
+                    "success": False,
+                    "error": "QClaw API 契约未配置（需 NEUROVA_QCLAW_API_BASE；not_supported）",
+                }
             response = requests.post(
-                f"{QCLAW_API_BASE}/api/v1/message/send_media",
+                f"{api_base}/api/v1/message/send_media",
                 headers={"Content-Type": "application/json", "Authorization": f"Bearer {access_token}"},
                 json={"chat_id": chat_id, "media_type": media_type, "file_url": file_url, "caption": message.content},
                 timeout=10,

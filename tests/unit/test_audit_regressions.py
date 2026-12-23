@@ -64,7 +64,6 @@ class TestOptionalDependencyGuards:
         import neurova.channels.qclaw_service as mod
 
         assert mod.REQUESTS_AVAILABLE == hasattr(mod, "requests")
-        assert hasattr(mod, "hmac")
 
     def test_sip_requests_import_is_real(self):
         import neurova.channels.sip as mod

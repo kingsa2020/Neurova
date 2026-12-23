@@ -172,7 +172,7 @@ def set_llm_cost_context(agent_id=None, session_id=None, turn_id=None) -> None:
 
 # ── 单一记账入口 ───────────────────────────────────────────────────────
 def record_llm_cost(
-    provider: LLMProvider,
+    provider: "LLMProvider | str",
     model: str,
     usage: Optional[dict],
     agent_id: Optional[str] = None,
@@ -193,6 +193,7 @@ def record_llm_cost(
         turn_id = turn_id or ctx.get("turn_id")
         session_id = session_id or ctx.get("session_id")
         cost = _calculate_cost_from_usage(provider, model, usage)
+        providerName = provider.value if isinstance(provider, LLMProvider) else str(provider)
 
         from neurova.models.cost_store import get_llm_cost_store
 
@@ -201,7 +202,7 @@ def record_llm_cost(
             store.record_call(
                 call_id=str(uuid.uuid4()),
                 agent_id=agent,
-                provider=provider.value if isinstance(provider, LLMProvider) else str(provider),
+                provider=providerName,
                 model=model,
                 direction=direction.value,
                 input_tokens=int(usage.get("prompt_tokens", 0) or 0),
@@ -214,7 +215,7 @@ def record_llm_cost(
             )
 
         _record_budget_and_check_alerts(
-            provider=provider, model=model, cost=float(cost), agent_id=agent
+            provider=providerName, model=model, cost=float(cost), agent_id=agent
         )
     except Exception as e:  # noqa: BLE001 - 记账不得阻断 LLM 主流程
         logger.warning("record_llm_cost failed (ignored): %s", e)
@@ -245,7 +246,7 @@ def _extract_usage(result) -> tuple:
 
 # Decorator for automatic cost tracking
 def track_llm_call(
-    provider: LLMProvider,
+    provider: "LLMProvider | str | Any",
     model: str,
     direction: LLMDirection = LLMDirection.INPUT,
     agent_id: Optional[str] = None,
@@ -262,11 +263,17 @@ def track_llm_call(
         if inspect.isgeneratorfunction(func) or inspect.isasyncgenfunction(func):
             return func
 
-        def _post(result):
+        def _post(result, args=()):
             try:
                 usage, real_model = _extract_usage(result)
+                resolved_provider = provider
+                if callable(provider):
+                    instance = args[0] if args else None
+                    resolved_provider = provider(instance) if instance is not None else None
+                    if not resolved_provider:
+                        return
                 record_llm_cost(
-                    provider=provider,
+                    provider=resolved_provider,
                     model=real_model or model,
                     usage=usage,
                     agent_id=agent_id,
@@ -279,14 +286,14 @@ def track_llm_call(
             @wraps(func)
             async def async_wrapper(*args, **kwargs):
                 result = await func(*args, **kwargs)
-                _post(result)
+                _post(result, args)
                 return result
             return async_wrapper
 
         @wraps(func)
         def sync_wrapper(*args, **kwargs):
             result = func(*args, **kwargs)
-            _post(result)
+            _post(result, args)
             return result
         return sync_wrapper
     return decorator
@@ -392,7 +399,7 @@ def _calculate_cost_from_usage(provider: LLMProvider, model: str, usage: dict) -
 
 
 def _record_budget_and_check_alerts(
-    provider: LLMProvider,
+    provider: str,
     model: str,
     cost: float,
     agent_id: str
@@ -404,7 +411,7 @@ def _record_budget_and_check_alerts(
         budget_service = get_budget_service()
         budget_service.record_llm_call_cost(
             agent_id=agent_id,
-            provider=provider.value,
+            provider=str(provider),
             model=model,
             cost=cost
         )

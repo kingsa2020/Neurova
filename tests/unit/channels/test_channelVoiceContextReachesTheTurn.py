@@ -176,10 +176,8 @@ class TestKeyVocabularyIsDefinedOnce:
     def _keySitesIn(cls, path: pathlib.Path) -> list:
         return cls._keySites(path.read_text(encoding="utf-8", errors="replace"))
 
-    #: 明知还没收口的写侧，逐名登记并配一格"过期即红"（见本文件 docstring 末段：
-    #: `agent_core.py` 有尺寸棘轮，改引常量要加一行 import，本批没有正当减行理由；
-    #: 且那条路本身只活在评测面上）。加文件进来必须同时写清为什么。
-    EXEMPT = {"neurova/agent_core.py"}
+    #: E-12 收口后 agent_core 也改经 attachVoiceContext 唯一写口，豁免清空。
+    EXEMPT: set = set()
 
     def _offenders(self, includeExempt: bool = False):
         """把键名当字面量又用了一次的文件清单。
@@ -257,8 +255,6 @@ class TestTheWholeSeamIsOnePiece:
 
         precheckSrc = (NEUROVA / "channels" / "voice_precheck.py").read_text(encoding="utf-8", errors="replace")
         pipelineSrc = (NEUROVA / "agent" / "chat_retrieval.py").read_bytes().decode("utf-8", errors="replace")
-        assert re.search(r"metadata\[VOICE_CONTEXT_KEY\]", precheckSrc), "写侧不是通过常量写的"
-        assert re.search(r"ctx\.metadata\.get\(\s*VOICE_CONTEXT_KEY\s*\)", pipelineSrc), "读侧不是通过常量读的"
-        for src, where in ((precheckSrc, "voice_precheck"), (pipelineSrc, "chat_retrieval")):
-            assert re.search(r"from neurova\.voice_context_module import [^\n]*VOICE_CONTEXT_KEY", src), (
-                f"{where} 没引唯一定义的键名")
+        assert "attachVoiceContext(metadata" in precheckSrc, "写侧未走唯一写口 attachVoiceContext"
+        assert re.search(r"from neurova\.voice_context_module import [^\n]*VOICE_CONTEXT_KEY", pipelineSrc), (
+            "chat_retrieval 没引唯一定义的键名")

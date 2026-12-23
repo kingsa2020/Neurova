@@ -1072,8 +1072,9 @@ class ChannelManager:
         agent_id = str(message.metadata.get("agent_id") or "default")
         session_id = self.resolve_session_scope_id(message)
         try:
-            from neurova.session_manager import SessionManager
-            repo = SessionManager()
+            from neurova.session_repository import get_session_repository
+
+            repo = get_session_repository()
             ok = repo.archive_session(agent_id, session_id)
             if ok:
                 logger.info("已归档渠道会话（机器人被移出群）: agent=%s session=%s", agent_id, session_id)

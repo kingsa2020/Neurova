@@ -76,6 +76,7 @@ async def transcribeVoiceInput(
     pipeline: Any = None,
     user_id: Optional[str] = None,
     agent_id: Optional[str] = None,
+    context_pool: Any = None,
     final: bool = True,
     env: Optional[Mapping[str, str]] = None,
     **kwargs: Any,
@@ -91,7 +92,8 @@ async def transcribeVoiceInput(
         pipeline = get_voice_pipeline()
     try:
         result = await pipeline.process_asr(
-            audio_data, user_id=user_id, agent_id=agent_id, **kwargs
+            audio_data, user_id=user_id, agent_id=agent_id,
+            context_pool=context_pool, **kwargs
         )
     except Exception as exc:  # noqa: BLE001 - ASR 失败如实返回（不崩主流程）
         return {
@@ -197,6 +199,7 @@ async def processVoiceTurn(
     sessionKey: str = "",
     user_id: Optional[str] = None,
     agent_id: Optional[str] = None,
+    context_pool: Any = None,
     final: bool = True,
     midTurn: bool = False,
     chatHandler: Optional[Callable[..., Any]] = None,
@@ -206,7 +209,7 @@ async def processVoiceTurn(
     """语音完整链路：ASR（既有 voice_pipeline）→ 半句闸 → 同入口分发；零音频落盘。"""
     transcribed = await transcribeVoiceInput(
         audio_data, pipeline=pipeline, user_id=user_id, agent_id=agent_id,
-        final=final, env=env, **kwargs,
+        context_pool=context_pool, final=final, env=env, **kwargs,
     )
     if not transcribed.get("ok"):
         return {
@@ -241,6 +244,7 @@ async def synthesizeVoiceReply(
     pipeline: Any = None,
     user_id: Optional[str] = None,
     agent_id: Optional[str] = None,
+    context_pool: Any = None,
     env: Optional[Mapping[str, str]] = None,
     **kwargs: Any,
 ) -> Optional[bytes]:
@@ -253,7 +257,7 @@ async def synthesizeVoiceReply(
         pipeline = get_voice_pipeline()
     try:
         result = await pipeline.process_tts(
-            text, user_id=user_id, agent_id=agent_id, **kwargs
+            text, user_id=user_id, agent_id=agent_id, context_pool=context_pool, **kwargs
         )
     except Exception:  # noqa: BLE001 - TTS 失败不影响主回复
         return None

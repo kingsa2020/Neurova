@@ -656,7 +656,7 @@ class DesktopControlRequest(BaseModel):
 def _requireSessionController(session_id, current_user, action):
     """会话控制权校验：属主本人或 admin；未知会话 404（暂停一个不存在的
     会话没有意义，不静默）。"""
-    from neurova.session_manager import get_session_manager
+    from neurova.session_repository import get_session_repository as get_session_manager
 
     uid = str((current_user or {}).get("user_id") or "")
     role = str((current_user or {}).get("role") or "user")

@@ -48,6 +48,67 @@ class TriageResult:
             "conversation_hash": self.conversation_hash,
         }
 
+class _NativeProtocolTriageAdapter:
+    """把原生协议客户端（Anthropic / Gemini）适配成分诊门 CallResult 面。
+
+    E-06：默认服务商为 anthropic/gemini 时，原 OpenAIAdapter 固定 POST
+    /chat/completions + Bearer，协议不符必失败；此适配器复用 multi_model_client
+    已投产的 AnthropicNativeClient / GeminiNativeClient（/v1/messages、
+    generateContent），协议由 provider 配置分派。
+    """
+
+    def __init__(self, config: ProviderConfig, protocol: str):
+        self.config = config
+        self.protocol = protocol
+        self._client = self._buildClient()
+
+    def _buildClient(self):
+        from neurova.llm_client import LLMConfig
+
+        llm_config = LLMConfig(
+            api_key=self.config.api_key,
+            base_url=self.config.base_url or "",
+            model=self.config.model_name,
+            temperature=self.config.temperature,
+            max_tokens=getattr(self.config, "max_tokens_per_call", 8192),
+            timeout=int(getattr(self.config, "timeout_seconds", 60) or 60),
+        )
+        if self.protocol == "anthropic":
+            from neurova.llm.providers.anthropic_client import AnthropicNativeClient
+
+            return AnthropicNativeClient(llm_config, provider_id="triage")
+        from neurova.llm.providers.gemini_client import GeminiNativeClient
+
+        return GeminiNativeClient(llm_config, provider_id="triage")
+
+    @property
+    def provider_type(self) -> ProviderType:
+        return ProviderType.ANTHROPIC if self.protocol == "anthropic" else ProviderType.GEMINI
+
+    async def call(self, messages: List[Message]) -> CallResult:
+        import time as _time
+
+        started = _time.time()
+        payload = [{"role": m.role, "content": m.content} for m in messages]
+        response = await self._client.chat(payload)
+        usage = getattr(response, "usage", None) or {}
+        if hasattr(usage, "model_dump"):
+            usage = usage.model_dump()
+        prompt_tokens = int(usage.get("prompt_tokens", 0) or 0)
+        completion_tokens = int(usage.get("completion_tokens", 0) or 0)
+        return CallResult(
+            content=str(getattr(response, "content", "") or ""),
+            usage={
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": completion_tokens,
+                "total_tokens": int(usage.get("total_tokens", prompt_tokens + completion_tokens) or 0),
+            },
+            model=str(getattr(response, "model", "") or self.config.model_name),
+            finish_reason=str(getattr(response, "finish_reason", "") or "stop"),
+            latency_seconds=_time.time() - started,
+        )
+
+
 class SmallBrainTriageGate:
     """
     Small-brain triage gate using cheap model
@@ -127,6 +188,9 @@ Agent: "Starting task Y with deadline tomorrow"
             model_name="gpt-4o-mini",  # Cheap model
             timeout_seconds=30.0,
         )
+        # E-06：适配器/沙箱按 (provider, model, config 指纹) 复用，配额与限流
+        # 才跨调用累积；配置变更时自动换新实例。
+        self._adapter_cache = None
 
         # Cache for recent results
         self._cache: Dict[str, TriageResult] = {}
@@ -234,8 +298,43 @@ Agent: "Starting task Y with deadline tomorrow"
                 model_name=getattr(default_provider, "default_model", "") or cfg.model_name,
                 timeout_seconds=cfg.timeout_seconds,
                 temperature=cfg.temperature,
+                provider_protocol=str(getattr(default_provider, "provider", "openai") or "openai").lower(),
             )
         return cfg
+
+    def _triageAdapter(self, config: ProviderConfig):
+        """按协议复用分诊 adapter（E-06）：每次新建适配器会让 SecuritySandbox
+        的 QPM/小时配额/并发计数每调归零，限流与配额永不生效。
+
+        - 协议：取 ProviderConfig.provider_protocol（默认服务商回落时带真实协议）；
+          原生协议（anthropic/gemini）走 MultiModelLLMClient 同一套原生客户端，
+          不走 OpenAI /chat/completions；
+        - 复用键：协议 + base_url + model + api_key 指纹；同键复用既有 adapter，
+          配置变更后重建。
+        """
+        protocol = str(getattr(config, "provider_protocol", "openai") or "openai").lower()
+        fingerprint = (
+            protocol,
+            str(getattr(config, "base_url", "") or ""),
+            str(getattr(config, "model_name", "") or ""),
+            str(getattr(config, "api_key", "") or "")[:12],
+            bool(getattr(config, "sandbox_enabled", True)),
+        )
+        cached = self._adapter_cache
+        if cached is not None and cached[0] == fingerprint:
+            return cached[1]
+
+        if protocol in ("anthropic", "gemini", "google", "google-vertex", "google-cn"):
+            adapter = _NativeProtocolTriageAdapter(config, protocol)
+        else:
+            registry = get_provider_registry()
+            adapter = registry.create_instance(
+                provider_id="triage",
+                provider_type=ProviderType.OPENAI,
+                config=config,
+            )
+        self._adapter_cache = (fingerprint, adapter)
+        return adapter
 
     async def _call_triage_model(self, messages: List[Message]) -> CallResult:
         """Call small model for triage decision
@@ -243,14 +342,8 @@ Agent: "Starting task Y with deadline tomorrow"
         P1-10：凭据缺失/适配器故障等基础设施性失败一律以 TriageGateError
         诚实上抛（本类 docstring 的既定契约），不裸传底层异常类型。
         """
-        registry = get_provider_registry()
-
-        # Create adapter instance
-        adapter = registry.create_instance(
-            provider_id="triage",
-            provider_type=ProviderType.OPENAI,
-            config=self._resolve_provider_config(),
-        )
+        config = self._resolve_provider_config()
+        adapter = self._triageAdapter(config)
 
         # Add system prompt
         full_messages = [

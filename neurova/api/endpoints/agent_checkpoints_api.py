@@ -86,7 +86,7 @@ def _current_session_owner(agent_id: str, session_key: str) -> str:
     P0-08 fail-closed：属主读取失败直接抛错中止恢复（在 delete 之前），
     不再回落「按共享会话处理」的旧语义。
     """
-    from neurova.session_manager import get_session_manager
+    from neurova.session_repository import get_session_repository as get_session_manager
 
     try:
         record = get_session_manager().get_session(agent_id, session_key)
@@ -130,7 +130,7 @@ def _apply_restore(agent_id: str, session_key: str):
     """构造 restore_with_rollback 的 apply_fn：把快照会话内容写回盘上。"""
 
     def apply(payload: Dict[str, Any]) -> None:
-        from neurova.session_manager import get_session_manager
+        from neurova.session_repository import get_session_repository as get_session_manager
 
         sm = get_session_manager()
         data = json.loads(payload.get("session_json") or "{}")

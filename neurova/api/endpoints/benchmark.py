@@ -96,7 +96,71 @@ _SUITES: typing.List[dict] = [
         "difficulty": "hard",
         "category": "multimodal",
     },
+    {
+        "id": "cua-v1",
+        "name": "Computer Use Smoke",
+        "description": "Manual/admin desktop computer_use evaluation (screenshot evidence)",
+        "planned_tasks": 1,
+        "difficulty": "medium",
+        "category": "cua",
+    },
+    {
+        "id": "model-visible-text-v1",
+        "name": "Model-Visible Text Cases",
+        "description": "Case-first eval cases guarding model-visible prompts/descriptions",
+        "planned_tasks": 0,
+        "difficulty": "medium",
+        "category": "eval-cases",
+    },
+    {
+        "id": "triage-v1",
+        "name": "Triage Rule Cases",
+        "description": "Deterministic triage gate verdict cases",
+        "planned_tasks": 0,
+        "difficulty": "medium",
+        "category": "eval-cases",
+    },
+    {
+        "id": "memory-compilation-v1",
+        "name": "Memory Compilation Cases",
+        "description": "Memory distill/standing-answer prompt cases",
+        "planned_tasks": 0,
+        "difficulty": "medium",
+        "category": "eval-cases",
+    },
+    {
+        "id": "memory-distill-v1",
+        "name": "Memory Distill Cases",
+        "description": "Memory distill quality cases",
+        "planned_tasks": 0,
+        "difficulty": "medium",
+        "category": "eval-cases",
+    },
+    {
+        "id": "graph-extraction-v1",
+        "name": "Graph Extraction Cases",
+        "description": "Graph extraction prompt cases",
+        "planned_tasks": 0,
+        "difficulty": "medium",
+        "category": "eval-cases",
+    },
+    {
+        "id": "ontology-extension-v1",
+        "name": "Ontology Extension Cases",
+        "description": "Ontology CQ extension prompt cases",
+        "planned_tasks": 0,
+        "difficulty": "medium",
+        "category": "eval-cases",
+    },
 ]
+
+# E-17：进程启动（导入本端点模块即装配）时把模型可见文本评测例注册进生产注册表。
+try:
+    from neurova.benchmark.suite_eval import registerAllEvalCases as _registerAllEvalCases
+
+    _registerAllEvalCases()
+except Exception as _evalCaseRegisterError:  # noqa: BLE001 - 注册失败不阻断端点导入
+    logger.warning("registerAllEvalCases failed on benchmark endpoint import: %s", _evalCaseRegisterError)
 
 _RUNS_STORE: typing.Dict[str, dict] = {}  # run_id -> run data
 _USER_RUNS: typing.Dict[str, list] = {}  # user_id -> [run_ids]
@@ -129,14 +193,15 @@ async def list_suites():
     """列出可用的基准测试套件（wired=已接真执行任务库；executable_tasks=可执行题数）。"""
     from neurova.benchmark.suite_eval import getSuiteTasks, suiteWired
 
-    suites = [
-        {
+    suites = []
+    for suite in _SUITES:
+        tasks = getSuiteTasks(suite["id"])
+        suites.append({
             **suite,
+            "planned_tasks": int(suite.get("planned_tasks") or len(tasks)),
             "wired": suiteWired(suite["id"]),
-            "executable_tasks": len(getSuiteTasks(suite["id"])),
-        }
-        for suite in _SUITES
-    ]
+            "executable_tasks": len(tasks),
+        })
     return {"code": 0, "message": "success", "data": {"suites": suites, "total": len(suites)}}
 
 
@@ -242,6 +307,49 @@ async def run_benchmark(body: BenchmarkRunRequest, request: Request):
             "data": run_data,
         }
 
+    if body.suite_id == "cua-v1":
+        from neurova.api.endpoints import get_agent_instance
+
+        agent = get_agent_instance(body.agent_id)
+        if agent is None or getattr(agent, "tool_executor", None) is None:
+            raise HTTPException(
+                status_code=503,
+                detail=f"Agent '{body.agent_id}' 无可用 tool_executor，CUA 评测拒绝伪造执行",
+            )
+        run_data = {
+            "run_id": run_id,
+            "suite_id": body.suite_id,
+            "suite_name": suite["name"],
+            "agent_id": body.agent_id,
+            "user_id": user_id,
+            "status": "running",
+            "simulated": False,
+            "score": None,
+            "tasks_total": 1,
+            "tasks_correct": None,
+            "avg_latency_ms": None,
+            "tags": body.tags,
+            "config": config,
+            "started_at": now,
+            "completed_at": None,
+            **( {"cost_note": body.cost_note} if body.cost_note else {} ),
+        }
+        with _RUNS_LOCK:
+            _RUNS_STORE[run_id] = run_data
+            _USER_RUNS.setdefault(user_id, []).append(run_id)
+        worker = threading.Thread(
+            target=_executeCuaBenchmarkRun,
+            args=(run_id, body.agent_id, config, body.cost_note),
+            name=f"benchmark-cua-{run_id[:8]}",
+            daemon=True,
+        )
+        worker.start()
+        return {
+            "code": 0,
+            "message": "CUA benchmark run started — 后台执行中，GET /runs/{run_id} 查询进度与结果",
+            "data": run_data,
+        }
+
     if body.suite_id == "multimodal-v1":
         from neurova.benchmark.multimodal_eval import multimodalAnswerFn
 
@@ -291,6 +399,74 @@ async def run_benchmark(body: BenchmarkRunRequest, request: Request):
         "message": "Benchmark run started — 后台执行中，GET /runs/{run_id} 查询进度与结果",
         "data": run_data,
     }
+
+
+def _executeCuaBenchmarkRun(
+    runId: str,
+    agentId: str,
+    config: typing.Optional[dict],
+    costNote: typing.Optional[dict] = None,
+) -> None:
+    """后台执行 cua-v1 真评测（E-16：CUA 评测车道接入生产端点）。
+
+    任务与动作脚本经 config 注入（评测手动跑 + 成本标注，D-H 纪律）；
+    缺省用一条「终态截图取证」冒烟题。动作走被测 Agent 的 ToolExecutor
+    真管线（护栏/审计/归一化照旧，无旁路）；环境跑不动如实记 infra。
+    """
+    import asyncio
+
+    try:
+        from neurova.api.endpoints import get_agent_instance
+        from neurova.benchmark.cua_eval import CuaTask, ToolExecutorEpisodeAdapter, runCuaTasks
+
+        agent = get_agent_instance(agentId)
+        executor = getattr(agent, "tool_executor", None) if agent is not None else None
+        if executor is None:
+            raise RuntimeError(f"Agent '{agentId}' 无 tool_executor，CUA 评测无法执行")
+
+        rawActions = (config or {}).get("actions") or []
+        actions = [dict(item) for item in rawActions if isinstance(item, dict)]
+        instructions = str((config or {}).get("instruction") or "截取一张桌面截图作为终态证据")
+
+        def _check(evidence: dict):
+            terminal = (evidence or {}).get("terminal") or {}
+            passed = bool((evidence or {}).get("last_action_tool")) and (
+                bool(terminal.get("success", True)) if isinstance(terminal, dict) else False
+            )
+            return passed, (1.0 if passed else 0.0), {"terminal_keys": sorted(terminal) if isinstance(terminal, dict) else []}
+
+        task = CuaTask(task_id="cua-smoke-1", instruction=instructions, check=_check, description="CUA 冒烟")
+        adapter = ToolExecutorEpisodeAdapter(executor, {task.task_id: actions})
+        report = asyncio.run(runCuaTasks([task], adapter, costNote=costNote))
+        updates = {
+            "status": report["status"],
+            "score": report["score"],
+            "tasks_total": report["tasks_total"],
+            "tasks_correct": report["tasks_correct"],
+            "tasks_judged": report["tasks_judged"],
+            "tasks_failed": report["tasks_failed"],
+            "tasks_infra_failed": report["tasks_infra_failed"],
+            "avg_latency_ms": report["avg_latency_ms"],
+            "per_task": report["per_task"],
+            "action_invalid_total": report.get("action_invalid_total", 0),
+            "unverified_total": report.get("unverified_total", 0),
+            "executed_at": report["executed_at"],
+        }
+        if report.get("cost_note") is not None:
+            updates["cost_note"] = report["cost_note"]
+    except Exception as exc:  # noqa: BLE001 - 执行器意外故障如实落账，不静默
+        logger.error("CUA benchmark run %s executor failed: %s", runId, exc)
+        updates = {"status": "failed", "error": f"{type(exc).__name__}: {exc}"}
+
+    persistSnapshot: typing.Optional[dict] = None
+    with _RUNS_LOCK:
+        run = _RUNS_STORE.get(runId)
+        if run is not None:
+            run.update(updates)
+            run["completed_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            persistSnapshot = dict(run)
+    if persistSnapshot is not None:
+        _persistSuiteRun(persistSnapshot)
 
 
 def _mergedUserRuns(user_id: str) -> typing.List[dict]:

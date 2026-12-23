@@ -57,7 +57,14 @@ class SecuritySandbox:
     
     def __init__(self, config: ProviderConfig, quota: Optional[ResourceQuota] = None):
         self.config = config
-        self.quota = quota or ResourceQuota()
+        if quota is None:
+            # ProviderConfig 的限额字段是唯一配置面（审计 E-06：此前 ResourceQuota
+            # 恒用类默认值，config 里的 max_tokens_per_call / rate_limit 形同摆设）
+            quota = ResourceQuota(
+                max_tokens_per_call=int(getattr(config, "max_tokens_per_call", 8192)),
+                max_requests_per_minute=int(getattr(config, "rate_limit_requests_per_minute", 60)),
+            )
+        self.quota = quota
         self.usage = QuotaUsage()
         
         # Thread safety
