@@ -244,3 +244,19 @@ class TestRecallAssemblySingleSource:
         assert "buildRecallEngine(" in inspect.getsource(rq.make_engine), (
             "recall_quality.make_engine 必须调用 buildRecallEngine"
         )
+
+    def testTemporalCasesAlsoUseSharedAssembly(self, tmp_path, monkeypatch):
+        """A-2 同根因扫荡：temporal 评测台架同样走 make_engine，不直接构造 legacy 引擎。"""
+        from neurova.benchmark import recall_quality as rq
+
+        calls = []
+        realMakeEngine = rq.make_engine
+
+        def _spy(manager, clock=None):
+            calls.append(manager)
+            return realMakeEngine(manager, clock=clock)
+
+        monkeypatch.setattr(rq, "make_engine", _spy)
+        report = rq.evaluate_temporal_cases(str(tmp_path / "d7_temporal"))
+        assert len(calls) == 1, "temporal 评测必须经 make_engine 同源装配"
+        assert report["passed"] == report["total"], f"D7 temporal cases 未全过：{report}"

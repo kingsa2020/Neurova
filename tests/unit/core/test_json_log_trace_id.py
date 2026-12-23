@@ -34,7 +34,8 @@ def test_trace_recorder_sets_and_clears(tmp_path, monkeypatch):
     from neurova.core.trace_recorder import TrajectoryRecorder
 
     monkeypatch.setattr(TrajectoryRecorder, "_load_saved_traces_index", lambda self: None)
-    monkeypatch.setattr(TrajectoryRecorder, "_save_traces_index", lambda self: None)
+    monkeypatch.setattr(TrajectoryRecorder, "_append_traces_journal", lambda self, record: None)
+    monkeypatch.setattr(TrajectoryRecorder, "_maybe_compact_traces_index", lambda self: None)
     monkeypatch.setattr(
         TrajectoryRecorder, "_persist_trace", lambda self, trace: None, raising=False
     )

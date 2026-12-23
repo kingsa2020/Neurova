@@ -755,10 +755,7 @@ def build_temporal_corpus_specs() -> List[Tuple[str, str, Optional[datetime], fl
 def evaluate_temporal_cases(work_dir: str) -> Dict[str, Any]:
     """执行 HS-12 D7 temporal cases 确定性评测，返回逐条结果与通过率。"""
     from pathlib import Path
-    from neurova.cognitive_layers.memory_layer.neurova_recall import (
-        NeurovaRecallEngine,
-        RecallChannel,
-    )
+    from neurova.cognitive_layers.memory_layer.neurova_recall import RecallChannel
 
     root = Path(work_dir)
     root.mkdir(parents=True, exist_ok=True)
@@ -776,7 +773,8 @@ def evaluate_temporal_cases(work_dir: str) -> Dict[str, Any]:
             role_to_id[rid] = mid
 
     id_to_role = {v: k for k, v in role_to_id.items()}
-    engine = NeurovaRecallEngine(memory_manager=manager, use_plugins=False)
+    # A-2 同根因扫荡：temporal 评测与主台架共用唯一装配口（buildRecallEngine）
+    engine = make_engine(manager)
     case_results: List[Dict[str, Any]] = []
 
     with manager.request_scope(neuser_id="tenant-d7", user_id="user-d7"):

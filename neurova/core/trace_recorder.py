@@ -90,6 +90,12 @@ class TrajectoryRecorder:
     # 懒建单例的双检锁（AGENTS.md §3）：RLock 允许构造链回落到同一入口
     _instanceLock = threading.RLock()
     _initialized = False
+    # B-7：索引落盘＝「快照 index.json + 增量日志 index.jsonl」。日常保存/删除只
+    # 追加一行日志（O(1)）；日志行数达阈值才把有界列表（<= _max_traces_in_memory）
+    # 原子重写为快照并清空日志，避免每次保存全量重写 index.json 的写放大。
+    _INDEX_SNAPSHOT_FILE = "index.json"
+    _INDEX_JOURNAL_FILE = "index.jsonl"
+    _INDEX_JOURNAL_COMPACT_LINES = 200
 
     def __new__(cls):
         if cls._instance is None:
@@ -114,27 +120,106 @@ class TrajectoryRecorder:
         self._auto_save = True
         self._max_traces_in_memory = 100
         self._saved_traces: List[Dict[str, Any]] = []
+        self._indexLock = threading.RLock()
+        self._journalLines = 0
         self._load_saved_traces_index()
 
+    def _traces_index_paths(self):
+        return (
+            self._storage_dir / self._INDEX_SNAPSHOT_FILE,
+            self._storage_dir / self._INDEX_JOURNAL_FILE,
+        )
+
     def _load_saved_traces_index(self):
-        """加载已保存的轨迹索引"""
-        index_file = self._storage_dir / "index.json"
-        if index_file.exists():
+        """加载已保存的轨迹索引：快照 index.json + 增量日志 index.jsonl 重放。
+
+        B-7：保存不再全量重写整份索引。快照只在压缩时原子重写；日常保存/删除
+        只向 index.jsonl 追加一行操作。重启先读快照（检查点），再按序重放日志；
+        日志尾部的坏行跳过并告警，不拖垮整份索引。
+        """
+        snapshot_file, journal_file = self._traces_index_paths()
+        traces: List[Dict[str, Any]] = []
+        if snapshot_file.exists():
             try:
-                with open(index_file, "r") as f:
-                    self._saved_traces = json.load(f)
-                logger.info("Loaded %s saved traces", len(self._saved_traces))
+                with open(snapshot_file, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, list):
+                    traces = [entry for entry in data if isinstance(entry, dict)]
+                logger.info("Loaded %s saved traces", len(traces))
             except Exception as e:
                 logger.error("Failed to load traces index: %s", e)
+        lines = 0
+        if journal_file.exists():
+            try:
+                with open(journal_file, "r", encoding="utf-8") as f:
+                    for raw in f:
+                        raw = raw.strip()
+                        if not raw:
+                            continue
+                        lines += 1
+                        try:
+                            record = json.loads(raw)
+                        except Exception as e:
+                            logger.warning("Skipping corrupt traces journal line: %s", e)
+                            continue
+                        if not isinstance(record, dict):
+                            continue
+                        op = record.get("op")
+                        if op == "upsert":
+                            entry = record.get("entry")
+                            if isinstance(entry, dict) and entry.get("trace_id"):
+                                tid = str(entry["trace_id"])
+                                traces = [t for t in traces if str(t.get("trace_id")) != tid]
+                                traces.append(entry)
+                        elif op == "delete":
+                            tid = str(record.get("trace_id") or "")
+                            if tid:
+                                traces = [t for t in traces if str(t.get("trace_id")) != tid]
+            except Exception as e:
+                logger.error("Failed to replay traces journal: %s", e)
+        self._saved_traces = traces
+        self._journalLines = lines
 
-    def _save_traces_index(self):
-        """保存轨迹索引"""
-        index_file = self._storage_dir / "index.json"
+    def _append_traces_journal(self, record: Dict[str, Any]) -> None:
+        """追加一行增量索引操作（写放大 O(1)）；调用方须持 `_indexLock`。"""
+        _, journal_file = self._traces_index_paths()
         try:
-            with open(index_file, "w") as f:
-                json.dump(self._saved_traces, f, indent=2)
+            with open(journal_file, "a", encoding="utf-8") as f:
+                f.write(json.dumps(record, ensure_ascii=False) + "\n")
+            self._journalLines += 1
+        except Exception as e:
+            logger.error("Failed to append traces journal: %s", e)
+
+    def _write_traces_snapshot(self) -> bool:
+        """原子写索引快照（tmp + replace）；调用方须持 `_indexLock`。"""
+        snapshot_file, _ = self._traces_index_paths()
+        try:
+            payload = json.dumps(self._saved_traces, indent=2, ensure_ascii=False)
+            tmp = snapshot_file.with_name(snapshot_file.name + ".tmp")
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(payload)
+            tmp.replace(snapshot_file)
+            return True
         except Exception as e:
             logger.error("Failed to save traces index: %s", e)
+            return False
+
+    def _maybe_compact_traces_index(self) -> None:
+        """日志行数达阈值时原子写快照并清空日志；调用方须持 `_indexLock`。"""
+        if self._journalLines < self._INDEX_JOURNAL_COMPACT_LINES:
+            return
+        if not self._write_traces_snapshot():
+            return
+        _, journal_file = self._traces_index_paths()
+        try:
+            tmp = journal_file.with_name(journal_file.name + ".tmp")
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write("")
+            tmp.replace(journal_file)
+            self._journalLines = 0
+        except Exception as e:
+            # 快照已就位；旧日志重放对同一快照幂等，留待下次压缩收口
+            logger.error("Failed to reset traces journal after compaction: %s", e)
 
     def start_trace(
         self,
@@ -398,31 +483,37 @@ class TrajectoryRecorder:
             tmp_path.replace(save_path)
 
             # 更新索引
-            self._saved_traces.append(
-                {
-                    "trace_id": trace_id,
-                    "file_path": str(save_path),
-                    "user_id": trace.user_id,
-                    "agent_id": trace.agent_id,
-                    "session_id": trace.session_id,
-                    "created_at": trace.start_time,
-                }
-            )
-            # 资源修复: _max_traces_in_memory 此前定义却无人消费,
-            # 索引无限增长并每次全量重写 index.json。超限丢最老条目。
+            entry = {
+                "trace_id": trace_id,
+                "file_path": str(save_path),
+                "user_id": trace.user_id,
+                "agent_id": trace.agent_id,
+                "session_id": trace.session_id,
+                "created_at": trace.start_time,
+            }
+            evicted: List[Dict[str, Any]] = []
+            with self._indexLock:
+                self._saved_traces.append(entry)
+                # 资源修复: _max_traces_in_memory 此前定义却无人消费,
+                # 索引无限增长并每次全量重写 index.json。超限丢最老条目。
+                if len(self._saved_traces) > self._max_traces_in_memory:
+                    evicted = self._saved_traces[:-self._max_traces_in_memory]
+                    self._saved_traces = self._saved_traces[-self._max_traces_in_memory:]
+                self._append_traces_journal({"op": "upsert", "entry": entry})
+                for old in evicted:
+                    self._append_traces_journal(
+                        {"op": "delete", "trace_id": str(old.get("trace_id") or "")}
+                    )
+                self._maybe_compact_traces_index()
             # 批 R6：裁掉的条目同步删文件——修前被裁条目变孤儿，
             # 磁盘慢漏 + 明文永久滞留 + list_traces 全树 rglob 线性变慢
-            if len(self._saved_traces) > self._max_traces_in_memory:
-                evicted = self._saved_traces[:-self._max_traces_in_memory]
-                self._saved_traces = self._saved_traces[-self._max_traces_in_memory:]
-                for entry in evicted:
-                    orphan = Path(entry.get("file_path", ""))
-                    try:
-                        if orphan.is_file():
-                            orphan.unlink()
-                    except OSError:
-                        pass  # 文件已不在或权限不够——留痕不阻塞
-            self._save_traces_index()
+            for old in evicted:
+                orphan = Path(old.get("file_path", ""))
+                try:
+                    if orphan.is_file():
+                        orphan.unlink()
+                except OSError:
+                    pass  # 文件已不在或权限不够——留痕不阻塞
 
             logger.info("Saved trace %s to %s", trace_id, save_path)
             return str(save_path)
@@ -578,24 +669,26 @@ class TrajectoryRecorder:
             del self._active_traces[trace_id]
 
         # 从文件中删除
-        trace_info = None
-        for info in self._saved_traces:
-            if info["trace_id"] == trace_id:
-                trace_info = info
-                break
+        with self._indexLock:
+            trace_info = None
+            for info in self._saved_traces:
+                if info["trace_id"] == trace_id:
+                    trace_info = info
+                    break
 
-        if trace_info:
-            file_path = Path(trace_info["file_path"])
-            if file_path.exists():
-                try:
-                    file_path.unlink()
-                    logger.info("Deleted trace file %s", file_path)
-                except Exception as e:
-                    logger.error("Failed to delete trace file %s: %s", file_path, e)
-                    return False
+            if trace_info:
+                file_path = Path(trace_info["file_path"])
+                if file_path.exists():
+                    try:
+                        file_path.unlink()
+                        logger.info("Deleted trace file %s", file_path)
+                    except Exception as e:
+                        logger.error("Failed to delete trace file %s: %s", file_path, e)
+                        return False
 
-            self._saved_traces.remove(trace_info)
-            self._save_traces_index()
+                self._saved_traces.remove(trace_info)
+                self._append_traces_journal({"op": "delete", "trace_id": trace_id})
+                self._maybe_compact_traces_index()
 
         # 从用户索引中删除（__init__ 已初始化，不再 hasattr 守卫）
         if user_id and trace_id in self._active_traces_by_user.get(user_id, []):
@@ -644,9 +737,13 @@ class TrajectoryRecorder:
         self._auto_save = auto_save
 
     def set_storage_dir(self, directory: str) -> None:
-        """设置存储目录"""
-        self._storage_dir = Path(directory)
-        self._storage_dir.mkdir(parents=True, exist_ok=True)
+        """设置存储目录（重置内存索引并从新目录重放快照/增量日志）"""
+        with self._indexLock:
+            self._storage_dir = Path(directory)
+            self._storage_dir.mkdir(parents=True, exist_ok=True)
+            self._saved_traces = []
+            self._journalLines = 0
+            self._load_saved_traces_index()
         logger.info("Trajectory storage directory set to %s", self._storage_dir)
 
     def get_status(self) -> Dict[str, Any]:

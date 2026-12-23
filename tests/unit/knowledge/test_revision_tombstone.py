@@ -82,8 +82,8 @@ class TestTombstoneDelete:
         assert repo.get_item("default", kid) is None
         assert repo.find_item(kid) is None
         assert repo.list_knowledge("default") == []
-        assert repo.search_knowledge("default", "量子计算") == []
         admin = {"user_id": "admin", "role": "admin"}
+        assert repo.search_visible_items(admin, "量子计算", agent_id="default") == []
         assert repo.visible_items(admin) == []
 
     def test_tombstone_persists_and_survives_reload(self, tmp_path):

@@ -292,7 +292,9 @@ class TestWriteSurfaceUnderGate:
         assert restored["chunks"][0]["content"] == "块正文被改写了"
         assert restored["revisions"], "条目级修订账本不该在换后端后失效"
         assert again.find_item(doomed) is None
-        hits = again.search_knowledge("default", "改过的标题")
+        hits = again.search_visible_items(
+            {"user_id": "root", "role": "admin"}, "改过的标题", agent_id="default"
+        )
         assert [h["knowledge_id"] for h in hits] == [kid]
 
 

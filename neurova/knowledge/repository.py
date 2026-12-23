@@ -1858,32 +1858,6 @@ class KnowledgeRepository:
             items = [i for i in items if i.get("category") == category]
         return [dict(i) for i in items[offset : offset + limit]]
 
-    def search_knowledge(
-        self,
-        agent_id: str,
-        query: str,
-        category: Optional[str] = None,
-        tags: Optional[List[str]] = None,
-        limit: int = 10,
-    ) -> List[Dict[str, Any]]:
-        q = (query or "").lower()
-        with self._lock:
-            items = list(self._items.get(agent_id, []))
-        results = []
-        for item in items:
-            if not isRetrievable(item):
-                continue
-            if category and item.get("category") != category:
-                continue
-            if tags and not all(t in (item.get("tags") or []) for t in tags):
-                continue
-            if q and q not in (item.get("title") or "").lower() and q not in (item.get("content") or "").lower():
-                continue
-            results.append(dict(item))
-            if len(results) >= limit:
-                break
-        return results
-
     def search_visible_items(
         self,
         user: Optional[Dict[str, Any]],

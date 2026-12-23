@@ -8,7 +8,7 @@
 修复契约:
   1. 条目按 agent_id 隔离，JSON 文件持久化（跨进程重启保留）
   2. CRUD：create/get/list/search/update/delete 完整往返
-  3. 搜索为不区分大小写的标题+内容包含匹配
+  3. 搜索走 search_visible_items（可见集内检索，不区分大小写的包含匹配为索引降级兜底）
   4. 无条目时返回空列表（禁止假数据兜底）
 """
 
@@ -60,11 +60,12 @@ class TestKnowledgeRepository:
         repo.create_knowledge("default", title="Python Guide", content="Learn python quickly")
         repo.create_knowledge("default", title="Other", content="unrelated content")
 
-        hits = repo.search_knowledge("default", "python")
+        admin = {"user_id": "admin", "role": "admin"}
+        hits = repo.search_visible_items(admin, "python", agent_id="default")
         assert len(hits) == 1
         assert hits[0]["title"] == "Python Guide"
 
-        hits2 = repo.search_knowledge("default", "LEARN")
+        hits2 = repo.search_visible_items(admin, "LEARN", agent_id="default")
         assert len(hits2) == 1
 
     def test_update_and_delete(self, repo):
