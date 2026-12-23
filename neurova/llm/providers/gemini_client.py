@@ -29,7 +29,10 @@ __all__ = [
     "geminiPartsFromContent",
 ]
 
-_THINKING_BUDGET_BY_EFFORT = {"standard": 2048, "deep": 8192}
+_THINKING_BUDGET_BY_EFFORT = {
+    "low": 512, "standard": 2048, "medium": 2048,
+    "high": 4096, "deep": 8192, "max": 16384,
+}
 
 #: 每条消息的固定开销（与 `LLMClient._PER_MESSAGE_OVERHEAD` 同源口径）。
 _PER_MESSAGE_OVERHEAD = 4
@@ -214,8 +217,16 @@ class GeminiNativeClient:
 
             dropUnsupportedToolKeys(compat, kwargs, self.logger, where=f"{self.provider_id}._body")
         from neurova.llm.model_limits import resolve_request_max_tokens
+        from neurova.llm.model_metadata import (
+            applyReasoningParamsToRequest,
+            modelFlag,
+            normalizeSystemMessagesForModel,
+        )
 
-        return build_gemini_body(
+        messages = normalizeSystemMessagesForModel(
+            messages, self.provider_id, self.config.model
+        )
+        body = build_gemini_body(
             messages,
             max_tokens=resolve_request_max_tokens(
                 self.config.model,
@@ -227,6 +238,15 @@ class GeminiNativeClient:
             tool_choice=kwargs.get("tool_choice"),
             temperature=kwargs.get("temperature", self.config.temperature),
         )
+        if modelFlag(self.provider_id, self.config.model, "native_web_search", default=False):
+            tools = list(body.get("tools") or [])
+            if not any(isinstance(t, dict) and "google_search" in t for t in tools):
+                tools.append({"google_search": {}})
+            body["tools"] = tools
+        applyReasoningParamsToRequest(
+            body, self.provider_id, self.config.model, kwargs.get("thinking_effort")
+        )
+        return body
 
     # ── LLMClient 兼容接口 ───────────────────────────────────
 

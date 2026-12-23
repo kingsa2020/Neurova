@@ -51,9 +51,18 @@ class ProviderCompat:
     # （light→不传 / standard→medium / deep→high）。
     supports_reasoning_effort: bool = False
 
-    # thinking_effort（前端深度选择器）→ reasoning_effort（API 参数）映射。
-    # 仅 supports_reasoning_effort=True 的 provider 消费。
-    _REASONING_EFFORT_MAP = {"light": None, "standard": "medium", "deep": "high"}
+    # thinking_effort（前端深度选择器/模型推理等级）→ reasoning_effort（API 参数）映射。
+    # 仅 supports_reasoning_effort=True 的 provider 消费；兼容模型编辑里的
+    # low/high/max 等级名（与旧 light/standard/deep 同表）。
+    _REASONING_EFFORT_MAP = {
+        "light": None,
+        "standard": "medium",
+        "medium": "medium",
+        "low": "low",
+        "high": "high",
+        "deep": "high",
+        "max": "high",
+    }
 
     # B1-3：是否支持思考开关两级参数
     # enable_thinking(bool) / thinking_budget(int)（Qwen3/DashScope 风格）。

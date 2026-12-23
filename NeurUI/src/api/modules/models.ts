@@ -76,9 +76,29 @@ export function probeOutputLimit(data: { provider_id: string; model_id: string; 
 // 六类核心能力: text/reasoning/vision/video/image_generation/video_generation
 // ---------------------------------------------------------------------------
 
-/** 批量自动检测模型能力并持久化到服务商元数据。 */
-export function detectCapabilities(data: { provider_id?: string; model_id?: string; force?: boolean }) {
-  return api.post<{ code: number; message: string; data: { detected: number; results: Array<{ provider_id: string; model_id: string; capabilities: string[] }> } }>(
+export interface ProbeModelCapabilitiesResult {
+  supported: boolean
+  provider_id?: string
+  model_id?: string
+  detail?: string
+  context_window?: number | null
+  context_window_source?: string
+  max_output_tokens?: number | null
+  max_output_tokens_source?: string
+  max_output_tokens_detail?: string
+  input_types?: string[]
+  capabilities?: string[]
+  multimodal?: {
+    image?: { supported?: boolean; source?: string; detail?: string }
+    video?: { supported?: boolean; source?: string }
+    pdf?: { supported?: boolean; source?: string }
+  }
+  metadata?: Record<string, unknown>
+}
+
+/** 批量自动检测模型能力并持久化到服务商元数据；deep=true 时单模型一键综合探测。 */
+export function detectCapabilities(data: { provider_id?: string; model_id?: string; force?: boolean; deep?: boolean }) {
+  return api.post<{ code: number; message: string; data: { detected: number; results: Array<{ provider_id: string; model_id: string; capabilities: string[] }>; result?: ProbeModelCapabilitiesResult } }>(
     `${BASE}/detect-capabilities`,
     data,
   )

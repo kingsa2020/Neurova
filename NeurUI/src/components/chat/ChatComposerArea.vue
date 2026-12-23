@@ -404,6 +404,7 @@ const {
   activeProviderId,
   selectedModelLabel,
   currentModelContextWindow,
+  selectedModelReasoningLevels,
   activeGroupModels,
   activeProviderName,
   pickModel,
@@ -451,17 +452,53 @@ setupSlashCommands(
 const { slashOpen, slashIndex, slashFiltered, runSlashCommand, onSlashKeydown, onSlashInput, closeSlashPanel } =
   useSlashCommands()
 
-// ── 思考程度 ──────────────────────────────────────────
+// ── 思考档位（与所选模型的推理等级对齐）─────────────────────
 const { effort: thinkingEffort, setEffort: setThinkingEffort } = useThinkingEffort()
-const thinkingOptions: Array<{ value: ThinkingEffort; label: string }> = [
-  { value: 'light', label: 'chat.thinkingLight' },
-  { value: 'standard', label: 'chat.thinkingStandard' },
-  { value: 'deep', label: 'chat.thinkingDeep' },
+const LEGACY_THINKING_OPTIONS: Array<{ value: ThinkingEffort; labelKey: string }> = [
+  { value: 'light', labelKey: 'chat.thinkingLight' },
+  { value: 'standard', labelKey: 'chat.thinkingStandard' },
+  { value: 'deep', labelKey: 'chat.thinkingDeep' },
 ]
-const currentThinkingLabel = computed<string>(() => {
-  const opt = thinkingOptions.find((o) => o.value === thinkingEffort.value)
-  return opt ? t(opt.label) : ''
+const THINKING_LEVEL_LABEL_KEYS: Record<string, string> = {
+  light: 'chat.thinkingLight',
+  low: 'chat.thinkingLow',
+  standard: 'chat.thinkingStandard',
+  medium: 'chat.thinkingMedium',
+  deep: 'chat.thinkingDeep',
+  high: 'chat.thinkingHigh',
+  max: 'chat.thinkingMax',
+}
+const thinkingOptions = computed<Array<{ value: string; label: string }>>(() => {
+  const levels = selectedModelReasoningLevels.value
+  if (levels.length > 0) {
+    return levels.map((level) => {
+      const key = THINKING_LEVEL_LABEL_KEYS[level]
+      return { value: level, label: key ? t(key) : level }
+    })
+  }
+  return LEGACY_THINKING_OPTIONS.map((opt) => ({ value: opt.value, label: t(opt.labelKey) }))
 })
+const currentThinkingLabel = computed<string>(() => {
+  const opt = thinkingOptions.value.find((o) => o.value === thinkingEffort.value)
+  return opt ? opt.label : (thinkingOptions.value[0]?.label || '')
+})
+// 换模型后：当前档位不在新模型等级表内时回退（优先 standard，否则中间档）
+watch(
+  () => [
+    selectedModel.value,
+    selectedModelReasoningLevels.value.join(','),
+    thinkingOptions.value.map((o) => o.value).join(','),
+  ],
+  () => {
+    const values = thinkingOptions.value.map((o) => o.value)
+    if (values.length === 0 || values.includes(thinkingEffort.value)) return
+    const fallback = values.includes('standard')
+      ? 'standard'
+      : values[Math.floor((values.length - 1) / 2)]
+    setThinkingEffort(fallback)
+  },
+  { immediate: true },
+)
 
 // ── P1-4：权限模式（会话级；''=默认读 Agent 配置/治理设置）────────
 const permissionModeOptions: Array<{ value: string; label: string }> = [

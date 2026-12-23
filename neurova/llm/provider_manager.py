@@ -582,7 +582,10 @@ class LLMProviderManager(Module):
 
         outerProbed = _posInt(meta.get("max_output_tokens"))
         source = str(meta.get("max_output_tokens_source") or "").strip().lower()
-        if outerProbed is not None and source.startswith("probed_rejected"):
+        if outerProbed is not None and (
+            source.startswith("probed_rejected")
+            or source in ("user_config", "user_override", "manual")
+        ):
             return outerProbed
 
         declared: list[int] = []
@@ -1015,6 +1018,17 @@ class LLMProviderManager(Module):
             models=new_models,
             default_model=new_default,
         )
+
+    def update_model_metadata(
+        self,
+        provider_id: str,
+        model_id: str,
+        patch: Dict[str, Any],
+    ) -> Optional[Dict[str, Any]]:
+        """更新模型配置元数据（实现拆出于 model_admin，本处仅委托）。"""
+        from neurova.llm.model_admin import updateModelMetadata
+
+        return updateModelMetadata(self, provider_id, model_id, patch)
 
     def update_provider_metadata(self, provider_id: str, metadata: Dict[str, Any]) -> bool:
         """更新服务商元数据"""
@@ -1528,6 +1542,9 @@ class LLMProviderManager(Module):
             if declared is not None:
                 maxOutputTokens = declared
                 outputSource = outputSource or "provider_metadata"
+        from neurova.llm.model_metadata import metadataView
+
+        ext = metadataView(meta)
         return PydanticModelInfo(
             id=model_id,
             name=meta.get("name") or model_id,
@@ -1539,6 +1556,13 @@ class LLMProviderManager(Module):
             max_output_tokens=maxOutputTokens,
             max_output_tokens_source=outputSource,
             max_output_tokens_probed_at=str(meta.get("max_output_tokens_probed_at") or ""),
+            input_types=list(ext["input_types"]),
+            structured_output=bool(ext["structured_output"]),
+            native_web_search=bool(ext["native_web_search"]),
+            system_messages=bool(ext["system_messages"]),
+            reasoning_levels=list(ext["reasoning_levels"]),
+            reasoning_param_map=dict(ext["reasoning_param_map"]),
+            smart_config=bool(ext["smart_config"]),
             pricing=dict(meta.get("pricing") or {}),
             # 连通判定随模型透出（聊天模型切换器绿/灰点数据源）：
             # 服务商启用 + (已配置 key 或 本地/免 key 类型) + 健康检查未失败
@@ -2219,6 +2243,17 @@ class LLMProviderManager(Module):
                 "provider_id": provider.id,
             },
         )
+
+    async def probe_model_capabilities(
+        self,
+        provider_id: str,
+        model_id: str,
+        force: bool = True,
+    ) -> Dict[str, Any]:
+        """一键综合探测（实现拆出于 model_admin，本处仅委托）。"""
+        from neurova.llm.model_admin import probeModelCapabilities
+
+        return await probeModelCapabilities(self, provider_id, model_id, force)
 
     async def _probe_model_multimodal_real(
         self, provider_id: str, model_id: str,

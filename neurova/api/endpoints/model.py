@@ -77,6 +77,14 @@ class ModelInfo(BaseModel):
     max_output_tokens: Optional[int] = None
     max_output_tokens_source: str = ""
     max_output_tokens_probed_at: str = ""
+    # 模型配置扩展（model_metadata 单源视图）
+    input_types: List[str] = []
+    structured_output: Optional[bool] = None
+    native_web_search: Optional[bool] = None
+    system_messages: Optional[bool] = None
+    reasoning_levels: List[str] = []
+    reasoning_param_map: Dict[str, Dict[str, Any]] = {}
+    smart_config: Optional[bool] = None
     is_active: bool = False
     status: str = "unknown"
     # 服务商级连通判定（provider enabled+key配置/本地/keyless+非unhealthy）：
@@ -223,6 +231,13 @@ async def list_models(
                             max_output_tokens_probed_at=str(
                                 getattr(model, "max_output_tokens_probed_at", "") or ""
                             ),
+                            input_types=list(getattr(model, "input_types", []) or []),
+                            structured_output=getattr(model, "structured_output", None),
+                            native_web_search=getattr(model, "native_web_search", None),
+                            system_messages=getattr(model, "system_messages", None),
+                            reasoning_levels=list(getattr(model, "reasoning_levels", []) or []),
+                            reasoning_param_map=dict(getattr(model, "reasoning_param_map", {}) or {}),
+                            smart_config=getattr(model, "smart_config", None),
                             is_active=getattr(model, "is_active", False),
                             status=getattr(model, "status", "available"),
                             connectable=bool((getattr(model, "metadata", None) or {}).get("connectable", False)),
@@ -248,11 +263,12 @@ async def list_models(
 
 
 class DetectCapabilitiesRequest(BaseModel):
-    """能力批量检测请求"""
+    """能力检测请求：默认批量元数据检测；deep=True 对单模型做一键综合探测。"""
 
     provider_id: Optional[str] = Field(default=None, description="服务商 ID(缺省=全部)")
     model_id: Optional[str] = Field(default=None, description="模型 ID(缺省=该商全部)")
     force: bool = Field(default=False, description="已有标记时是否强制重检")
+    deep: bool = Field(default=False, description="一键综合探测：上下文窗口/最大输出/多模态(图片·视频·PDF)")
 
 
 @router.post("/detect-capabilities")
@@ -278,6 +294,36 @@ async def detect_capabilities(
     if body.provider_id and hasattr(provider_manager, "get_provider"):
         if provider_manager.get_provider(body.provider_id) is None:
             raise HTTPException(status_code=404, detail=f"Provider '{body.provider_id}' not found")
+
+    if body.deep:
+        if not body.provider_id or not body.model_id:
+            raise HTTPException(
+                status_code=400,
+                detail="deep 检测需要 provider_id 与 model_id（单模型一键综合探测）",
+            )
+        if not hasattr(provider_manager, "probe_model_capabilities"):
+            raise HTTPException(
+                status_code=501, detail="Provider manager does not support deep capability probing"
+            )
+        try:
+            probe = await provider_manager.probe_model_capabilities(
+                body.provider_id, body.model_id, force=True,
+            )
+            detected = 1 if probe.get("supported") else 0
+            return {
+                "code": 0,
+                "message": "Model capabilities detected" if probe.get("supported") else str(probe.get("detail") or "probe failed"),
+                "data": {
+                    "detected": detected,
+                    "results": [probe],
+                    "result": probe,
+                },
+            }
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.error(f"Deep probe capabilities error: {e}", exc_info=True)
+            raise HTTPException(status_code=500, detail=f"Failed to probe capabilities: {str(e)}")
 
     try:
         result = provider_manager.detect_and_persist_capabilities(
@@ -334,6 +380,13 @@ async def list_models_by_capability(
                         max_output_tokens_probed_at=str(
                             getattr(model, "max_output_tokens_probed_at", "") or ""
                         ),
+                        input_types=list(getattr(model, "input_types", []) or []),
+                        structured_output=getattr(model, "structured_output", None),
+                        native_web_search=getattr(model, "native_web_search", None),
+                        system_messages=getattr(model, "system_messages", None),
+                        reasoning_levels=list(getattr(model, "reasoning_levels", []) or []),
+                        reasoning_param_map=dict(getattr(model, "reasoning_param_map", {}) or {}),
+                        smart_config=getattr(model, "smart_config", None),
                         is_active=getattr(model, "is_active", False),
                         status=getattr(model, "status", "available"),
                     )
@@ -389,11 +442,35 @@ async def delete_model(
 
 
 class UpdateModelRequest(BaseModel):
-    """编辑模型条目请求:name(显示名)、id(新模型 ID)、provider_id(归属服务商)"""
+    """编辑模型条目请求：基础标识 + 模型配置元数据（全部可选，None=不改）。"""
 
     name: Optional[str] = None
     id: Optional[str] = None
     provider_id: Optional[str] = None
+    context_window: Optional[int] = Field(default=None, description="上下文窗口（tokens）")
+    max_output_tokens: Optional[int] = Field(default=None, description="最大输出 Token")
+    input_types: Optional[List[str]] = Field(default=None, description="输入类型 text/image/video/pdf")
+    structured_output: Optional[bool] = None
+    native_web_search: Optional[bool] = None
+    system_messages: Optional[bool] = None
+    reasoning_levels: Optional[List[str]] = Field(default=None, description="推理等级（低→高）")
+    reasoning_param_map: Optional[Dict[str, Dict[str, Any]]] = Field(
+        default=None, description="推理参数映射 {等级: {请求参数}}"
+    )
+    smart_config: Optional[bool] = None
+
+
+_METADATA_UPDATE_FIELDS = (
+    "context_window",
+    "max_output_tokens",
+    "input_types",
+    "structured_output",
+    "native_web_search",
+    "system_messages",
+    "reasoning_levels",
+    "reasoning_param_map",
+    "smart_config",
+)
 
 
 @router.put("/{model_id:path}")
@@ -403,10 +480,12 @@ async def update_model(
     body: UpdateModelRequest = Body(...),
     current_user: Dict[str, Any] = Depends(require_admin()),
 ):
-    """编辑模型条目(模型 ID / 显示名称),内置/发现的条目同样可编辑。
+    """编辑模型条目（基础标识 + 模型能力/限额/推理配置），内置/发现条目同样可编辑。
 
-    body.id 为新模型 ID(缺省保持不变),body.name 为新显示名称。
-    无任何改动返回 400;模型不在任何服务商列表中返回 404。
+    body.id 为新模型 ID（缺省保持不变），body.name 为新显示名称；其余字段为
+    模型配置元数据（context_window/max_output_tokens/input_types/模型能力标志/
+    推理等级与参数映射/smart_config）。无任何改动返回 400；模型不存在返回 404；
+    元数据校验失败返回 400。
     """
     _get_request_id(request)
 
@@ -415,8 +494,17 @@ async def update_model(
         raise HTTPException(status_code=503, detail="Provider manager not available")
 
     new_id = (body.id or model_id).strip() or model_id
-    if new_id == model_id and not (body.name or "").strip():
-        raise HTTPException(status_code=400, detail="Nothing to update: provide 'name' or a new 'id'")
+    metadata_patch = {
+        key: getattr(body, key)
+        for key in _METADATA_UPDATE_FIELDS
+        if getattr(body, key) is not None
+    }
+    has_rename = new_id != model_id or bool((body.name or "").strip())
+    if not has_rename and not metadata_patch:
+        raise HTTPException(
+            status_code=400,
+            detail="Nothing to update: provide 'name', a new 'id' or model metadata fields",
+        )
 
     try:
         # 归属服务商:body.provider_id 优先,否则全服务商扫描
@@ -425,26 +513,66 @@ async def update_model(
             target_provider = provider_manager.get_provider(body.provider_id)
         if target_provider is None and hasattr(provider_manager, "list_providers"):
             for provider in provider_manager.list_providers():
-                if model_id in getattr(provider, "models", []):
+                if (
+                    model_id in (getattr(provider, "models", None) or [])
+                    or model_id in (getattr(provider, "model_metadata", None) or {})
+                    or getattr(provider, "default_model", None) == model_id
+                ):
                     target_provider = provider
                     break
         if target_provider is None:
             raise HTTPException(status_code=404, detail=f"Model '{model_id}' not found in any provider")
+        targetProviderId = getattr(target_provider, "id", "unknown")
 
-        updated = False
-        if hasattr(provider_manager, "rename_model_entry"):
-            updated = provider_manager.rename_model_entry(
-                getattr(target_provider, "id", "unknown"),
-                model_id,
-                new_id=new_id,
-                name=(body.name or "").strip() or None,
+        updated_doc = None
+        if has_rename:
+            updated = False
+            if hasattr(provider_manager, "rename_model_entry"):
+                updated = provider_manager.rename_model_entry(
+                    targetProviderId,
+                    model_id,
+                    new_id=new_id,
+                    name=(body.name or "").strip() or None,
+                )
+            if not updated:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Model '{model_id}' not found in provider '{targetProviderId}'",
+                )
+        elif hasattr(provider_manager, "update_model_metadata"):
+            exists = (
+                model_id in (getattr(target_provider, "models", None) or [])
+                or model_id in (getattr(target_provider, "model_metadata", None) or {})
+                or getattr(target_provider, "default_model", None) == model_id
             )
-        if not updated:
-            raise HTTPException(
-                status_code=404,
-                detail=f"Model '{model_id}' not found in provider '{getattr(target_provider, 'id', 'unknown')}'",
-            )
-        return {"code": 0, "message": f"Model '{model_id}' updated to '{new_id}'"}
+            if not exists:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Model '{model_id}' not found in provider '{targetProviderId}'",
+                )
+
+        if metadata_patch:
+            if not hasattr(provider_manager, "update_model_metadata"):
+                raise HTTPException(
+                    status_code=501, detail="Provider manager does not support model metadata update"
+                )
+            try:
+                updated_doc = provider_manager.update_model_metadata(
+                    targetProviderId, new_id, metadata_patch
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc))
+            if updated_doc is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Model '{new_id}' not found in provider '{targetProviderId}'",
+                )
+
+        return {
+            "code": 0,
+            "message": f"Model '{model_id}' updated to '{new_id}'",
+            "data": updated_doc,
+        }
     except HTTPException:
         raise
     except Exception as e:

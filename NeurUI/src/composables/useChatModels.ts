@@ -27,6 +27,8 @@ export interface ChatModelOption {
   value: string
   provider_id: string
   context_window?: number | null
+  /** 模型级推理等级（低→高；空/缺省回落旧 light/standard/deep 三档） */
+  reasoning_levels?: string[]
   /** 服务商级连通判定：绿点=真实可用，灰点=不可联通 */
   connectable?: boolean
 }
@@ -57,6 +59,13 @@ const selectedModelLabel = computed<string>(() => {
 const currentModelContextWindow = computed<number | null>(() => {
   const opt = chatModelOptions.value.find((o) => o.value === selectedModel.value)
   return opt?.context_window ?? null
+})
+
+/** 当前所选模型的推理等级（空数组 = 未配置，由消费方回落旧三档）。 */
+const selectedModelReasoningLevels = computed<string[]>(() => {
+  const opt = chatModelOptions.value.find((o) => o.value === selectedModel.value)
+  const levels = opt?.reasoning_levels
+  return Array.isArray(levels) ? levels.filter(Boolean) : []
 })
 
 /** 当前展开服务商的模型列表（activeProviderId 为空时回退首个服务商）。 */
@@ -133,6 +142,7 @@ async function loadChatModels(force = false): Promise<void> {
           value: m.id || m.name,
           provider_id: pid,
           context_window: m.context_window ?? null,
+          reasoning_levels: Array.isArray(m.reasoning_levels) ? m.reasoning_levels.filter(Boolean) : [],
           connectable: m.connectable ?? false,
         })
       }
@@ -247,6 +257,7 @@ export function useChatModels() {
     activeProviderId,
     selectedModelLabel,
     currentModelContextWindow,
+    selectedModelReasoningLevels,
     activeGroupModels,
     activeProviderName,
     loadChatModels,

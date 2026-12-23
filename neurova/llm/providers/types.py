@@ -76,6 +76,14 @@ class ModelInfo(BaseModel):
     max_output_tokens: Optional[int] = None
     max_output_tokens_source: str = ""
     max_output_tokens_probed_at: str = ""
+    # 模型配置扩展（model_metadata 单源视图，见 neurova/llm/model_metadata.py）
+    input_types: List[str] = Field(default_factory=list)
+    structured_output: Optional[bool] = None
+    native_web_search: Optional[bool] = None
+    system_messages: Optional[bool] = None
+    reasoning_levels: List[str] = Field(default_factory=list)
+    reasoning_param_map: Dict[str, Dict[str, Any]] = Field(default_factory=dict)
+    smart_config: Optional[bool] = None
     pricing: Dict[str, float] = Field(default_factory=dict)
     metadata: Dict[str, Any] = Field(default_factory=dict)
     # 归属服务商 id(_get_all_models 聚合视图用;model.py 端点按此映射 provider)

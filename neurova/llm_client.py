@@ -275,7 +275,14 @@ class LLMClient:
             resolve_config_output_budget,
             resolve_request_max_tokens,
         )
+        from neurova.llm.model_metadata import (
+            applyReasoningParamsToRequest,
+            modelFlag,
+            normalizeSystemMessagesForModel,
+        )
 
+        _providerId = str(getattr(self, "provider_id", "") or "")
+        messages = normalizeSystemMessagesForModel(messages, _providerId, self.config.model)
         if "max_tokens" in kwargs:
             _requestedMaxTokens = kwargs.get("max_tokens")
         else:
@@ -326,14 +333,40 @@ class LLMClient:
         if "tools" in params and "tool_choice" in kwargs:
             params["tool_choice"] = kwargs["tool_choice"]
 
+        # 结构化输出能力门：模型配置显式声明 structured_output=true 才转发
+        # response_format（此前 kwargs 中的该键被静默丢弃；能力未知/为假维持旧行为）。
+        if kwargs.get("response_format") and modelFlag(
+            _providerId, self.config.model, "structured_output", default=False
+        ):
+            params["response_format"] = kwargs["response_format"]
+
+        # 模型级推理参数映射（模型编辑弹窗「推理参数映射」）：命中当前思考档位时
+        # 递归合并进请求体，并跳过按 provider compat 的 reasoning_effort 兜底映射。
+        mapped_reasoning = applyReasoningParamsToRequest(
+            params, _providerId, self.config.model, kwargs.get("thinking_effort")
+        )
+
         # 显式透传的 reasoning_effort 优先；否则按 thinking_effort 档位映射
         reasoning_effort = kwargs.get("reasoning_effort")
-        if reasoning_effort is None:
+        if reasoning_effort is None and not mapped_reasoning:
             compat = getattr(self.config, "compat", None)
             if compat is not None:
                 reasoning_effort = compat.map_reasoning_effort(kwargs.get("thinking_effort"))
         if reasoning_effort:
             params["reasoning_effort"] = reasoning_effort
+
+        # 模型级原生联网搜索能力（模型编辑「原生联网搜索」）：OpenRouter 兼容
+        # 网关经 plugins 开关启用内置 web 插件（其余网关无统一协议，不臆造参数）。
+        if modelFlag(_providerId, self.config.model, "native_web_search", default=False):
+            _baseUrl = str(getattr(self.config, "base_url", "") or "").lower()
+            if _providerId.lower() == "openrouter" or "openrouter" in _baseUrl:
+                extraBody = params.setdefault("extra_body", {})
+                if isinstance(extraBody, dict):
+                    plugins = extraBody.setdefault("plugins", [])
+                    if isinstance(plugins, list) and not any(
+                        isinstance(p, dict) and p.get("id") == "web" for p in plugins
+                    ):
+                        plugins.append({"id": "web"})
 
         # B1-3 思考控制两级旋钮：enable_thinking /
         # thinking_budget 仅在 compat.supports_thinking_toggle 声明的网关注入；

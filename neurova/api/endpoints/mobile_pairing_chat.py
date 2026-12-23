@@ -54,11 +54,11 @@ async def _handle_chat_send(ws, data: dict, user_id: str, register=None):
     thinkingEffort = str(data.get("thinking_effort") or "").strip().lower()
     permissionMode = str(data.get("permission_mode") or "").strip().lower()
     taskProfile = str(data.get("task_profile") or "").strip().lower()
-    if thinkingEffort and thinkingEffort not in mobileModule._MOBILE_THINKING_EFFORTS:
+    if thinkingEffort and not mobileModule.isValidThinkingEffort(thinkingEffort):
         await ws.send_json({
             "type": "error", "code": "invalid_thinking_effort",
             "session_id": requestedSessionId,
-            "message": f"thinking_effort 取值非法：{thinkingEffort}（合法域 light/standard/deep）",
+            "message": f"thinking_effort 取值非法：{thinkingEffort}（须为 1–32 位小写等级标识，如 light/standard/deep 或模型自定义 low/high/max）",
         })
         return
     if permissionMode:

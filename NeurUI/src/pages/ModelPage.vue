@@ -486,14 +486,8 @@
                   <span v-if="m.tags.includes('built-in')" class="nr-mm-tag nr-mm-tag-builtin">{{ t('model.builtin') }}</span>
                 </div>
                 <div class="nr-mm-item-actions">
-                  <button class="nr-mm-icon-btn" :title="t('model.testConnectionTip')" :disabled="testingModelId === m.id" @click="testModelConnection(m)">
+                  <button class="nr-mm-icon-btn" :title="t('model.detectModelCapsTip')" :disabled="detectingModelId === m.id" @click="detectModelCapabilities(m)">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
-                  </button>
-                  <button class="nr-mm-icon-btn" :title="t('model.probeMultimodalTip')" :disabled="probingModelId === m.id" @click="probeModel(m)">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
-                  </button>
-                  <button class="nr-mm-icon-btn" :title="t('model.probeOutputLimitTip')" :disabled="probingOutputModelId === m.id" @click="probeOutputLimitForModel(m)">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16"/><path d="M6 16 18 4"/><path d="m14 4 6 6"/></svg>
                   </button>
                   <button class="nr-mm-icon-btn" :title="t('model.editModel')" @click="startEditModel(m)">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>
@@ -506,37 +500,12 @@
                   </button>
                 </div>
               </div>
-              <!-- 连接测试结果容器：显示在该模型行正下方（缺 key/余额不足/失败原因就地可见） -->
+              <!-- 一键检测结果容器：显示在该模型行正下方（缺 key/余额不足/失败原因就地可见） -->
               <div v-if="modelTestResults[m.id]" class="nr-mm-item-result" :class="'result-' + modelTestResults[m.id].type">
                 <span class="nr-mm-result-text">{{ modelTestResults[m.id].text }}</span>
                 <button class="nr-mm-result-dismiss" @click="delete modelTestResults[m.id]">&times;</button>
               </div>
               </template>
-            </div>
-
-            <!-- Edit model section -->
-            <div v-if="editingModel" class="nr-mm-add-section">
-              <div class="nr-mm-add-form">
-                <div class="nr-mm-add-title">{{ t('model.editModel') }} — {{ editingModel.id }}</div>
-                <div class="nr-mm-add-fields">
-                  <div class="nr-mm-add-field">
-                    <label>{{ t('model.modelId') }} <span class="req">*</span></label>
-                    <input v-model="editModelId" class="nr-input" :placeholder="t('ui.egModelId')" autocomplete="off" />
-                  </div>
-                  <div class="nr-mm-add-field">
-                    <label>{{ t('model.modelNameOptional') }}</label>
-                    <input v-model="editModelName" class="nr-input" :placeholder="t('ui.egModelName')" autocomplete="off" />
-                  </div>
-                </div>
-                <div class="nr-mm-add-buttons">
-                  <button class="nr-mm-btn-cancel" @click="cancelEditModel">
-                    {{ t('common.cancel') }}
-                  </button>
-                  <button class="nr-mm-btn-submit" :disabled="!editModelId.trim() || savingEdit" @click="saveEditedModel">
-                    {{ savingEdit ? '...' : t('common.save') }}
-                  </button>
-                </div>
-              </div>
             </div>
 
             <!-- Add model section -->
@@ -570,6 +539,226 @@
         </div>
       </div>
     </Teleport>
+
+    <!-- ===================== Modal: Edit Model Config ===================== -->
+    <Teleport to="body">
+      <div v-if="editingModel" class="nr-overlay" @click.self="cancelEditModel">
+        <div class="nr-modal nr-edit-modal">
+          <div class="nr-modal-head">
+            <span>{{ t('model.editModelConfig') }}</span>
+            <button class="nr-close" @click="cancelEditModel">&times;</button>
+          </div>
+          <div class="nr-edit-body">
+            <div class="nr-edit-field nr-edit-field--row">
+              <label>{{ t('model.smartConfig') }}</label>
+              <span class="nr-help" :title="t('model.smartConfigHint')">?</span>
+              <button
+                type="button"
+                class="nr-switch"
+                :class="{ 'is-on': editForm.smart_config }"
+                :aria-pressed="editForm.smart_config"
+                data-testid="model-edit-smart"
+                @click="editForm.smart_config = !editForm.smart_config"
+              >
+                <span class="nr-switch-knob" />
+              </button>
+            </div>
+            <div class="nr-edit-field">
+              <label>{{ t('model.modelId') }}</label>
+              <input v-model="editForm.id" class="nr-input" :placeholder="t('ui.egModelId')" autocomplete="off" data-testid="model-edit-id" />
+            </div>
+            <div class="nr-edit-field">
+              <label>
+                {{ t('model.contextWindow') }}
+                <span class="nr-help" :title="t('model.contextWindowHint')">?</span>
+              </label>
+              <input
+                v-model.number="editForm.context_window"
+                type="number"
+                min="1"
+                class="nr-input"
+                :placeholder="t('model.contextWindowPlaceholder')"
+                data-testid="model-edit-context"
+              />
+            </div>
+            <div class="nr-edit-field">
+              <label>
+                {{ t('model.maxOutputTokens') }}
+                <span class="nr-help" :title="t('model.maxOutputTokensHint')">?</span>
+              </label>
+              <input
+                v-model.number="editForm.max_output_tokens"
+                type="number"
+                min="1"
+                class="nr-input"
+                :placeholder="t('model.maxOutputTokensPlaceholder')"
+                data-testid="model-edit-max-output"
+              />
+            </div>
+
+            <button type="button" class="nr-edit-adv-toggle" data-testid="model-edit-advanced-toggle" @click="editAdvancedOpen = !editAdvancedOpen">
+              <span class="nr-edit-adv-arrow" :class="{ 'is-open': editAdvancedOpen }">▾</span>
+              {{ t('model.advancedConfig') }}
+            </button>
+
+            <div v-if="editAdvancedOpen" class="nr-edit-adv">
+              <div class="nr-edit-field">
+                <label>
+                  {{ t('model.inputTypes') }}
+                  <span class="nr-help" :title="t('model.inputTypesHint')">?</span>
+                </label>
+                <div class="nr-edit-checks">
+                  <button type="button" class="nr-chip-check is-checked is-locked" disabled>
+                    {{ t('model.inputTypeText') }} <span class="nr-lock">🔒</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="nr-chip-check"
+                    :class="{ 'is-checked': editForm.input_types.includes('image') }"
+                    data-testid="model-edit-type-image"
+                    @click="toggleInputType('image')"
+                  >
+                    {{ t('model.inputTypeImage') }}
+                  </button>
+                  <button
+                    type="button"
+                    class="nr-chip-check"
+                    :class="{ 'is-checked': editForm.input_types.includes('video') }"
+                    data-testid="model-edit-type-video"
+                    @click="toggleInputType('video')"
+                  >
+                    {{ t('model.inputTypeVideo') }}
+                  </button>
+                  <button
+                    type="button"
+                    class="nr-chip-check"
+                    :class="{ 'is-checked': editForm.input_types.includes('pdf') }"
+                    data-testid="model-edit-type-pdf"
+                    @click="toggleInputType('pdf')"
+                  >
+                    {{ t('model.inputTypePdf') }}
+                  </button>
+                </div>
+              </div>
+
+              <div class="nr-edit-field">
+                <label>
+                  {{ t('model.modelCapabilities') }}
+                  <span class="nr-help" :title="t('model.modelCapabilitiesHint')">?</span>
+                </label>
+                <div class="nr-edit-checks">
+                  <button
+                    type="button"
+                    class="nr-chip-check"
+                    :class="{ 'is-checked': editForm.structured_output }"
+                    data-testid="model-edit-structured-output"
+                    @click="editForm.structured_output = !editForm.structured_output"
+                  >
+                    {{ t('model.capStructuredOutput') }}
+                  </button>
+                  <button
+                    type="button"
+                    class="nr-chip-check"
+                    :class="{ 'is-checked': editForm.native_web_search }"
+                    data-testid="model-edit-native-search"
+                    @click="editForm.native_web_search = !editForm.native_web_search"
+                  >
+                    {{ t('model.capNativeWebSearch') }}
+                  </button>
+                  <button
+                    type="button"
+                    class="nr-chip-check"
+                    :class="{ 'is-checked': editForm.system_messages }"
+                    data-testid="model-edit-system-messages"
+                    @click="editForm.system_messages = !editForm.system_messages"
+                  >
+                    {{ t('model.capSystemMessages') }}
+                  </button>
+                </div>
+              </div>
+
+              <div class="nr-edit-field">
+                <label>
+                  {{ t('model.reasoningLevels') }}
+                  <span class="nr-help" :title="t('model.reasoningLevelsHint')">?</span>
+                </label>
+                <div class="nr-edit-levels">
+                  <span v-for="level in editForm.reasoning_levels" :key="level" class="nr-level-wrap">
+                    <button
+                      type="button"
+                      class="nr-level-chip"
+                      :class="{ 'is-active': editForm.active_level === level }"
+                      @click="selectEditLevel(level)"
+                    >
+                      {{ level }}
+                    </button>
+                    <button
+                      type="button"
+                      class="nr-level-remove"
+                      :title="t('model.removeLevel')"
+                      @click.stop="removeEditLevel(level)"
+                    >
+                      &times;
+                    </button>
+                  </span>
+                  <input
+                    v-if="addingLevel"
+                    ref="levelInputEl"
+                    v-model="editForm.new_level"
+                    class="nr-level-input"
+                    :placeholder="t('model.addLevelPlaceholder')"
+                    @keydown.enter.prevent="addEditLevel"
+                    @blur="addEditLevel"
+                  />
+                  <button
+                    v-else
+                    type="button"
+                    class="nr-level-add"
+                    :title="t('model.addLevel')"
+                    data-testid="model-edit-add-level"
+                    @click="startAddLevel"
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+
+              <div class="nr-edit-field">
+                <label>
+                  {{ t('model.reasoningParamMap') }}
+                  <span class="nr-help" :title="t('model.reasoningParamMapHint')">?</span>
+                </label>
+                <textarea
+                  v-model="editForm.param_text"
+                  class="nr-json-editor nr-edit-json"
+                  rows="6"
+                  spellcheck="false"
+                  :disabled="!editForm.active_level"
+                  :placeholder="reasoningParamPlaceholder"
+                  data-testid="model-edit-param-map"
+                  @blur="commitEditParamDraft"
+                />
+              </div>
+            </div>
+          </div>
+          <div class="nr-edit-foot">
+            <button type="button" class="nr-edit-reset" @click="resetEditForm">{{ t('model.resetForm') }}</button>
+            <div class="nr-edit-foot-right">
+              <button type="button" class="nr-mm-btn-cancel" @click="cancelEditModel">{{ t('common.cancel') }}</button>
+              <button
+                type="button"
+                class="nr-mm-btn-submit"
+                data-testid="model-edit-save"
+                :disabled="!editForm.id.trim() || savingEdit"
+                @click="saveEditedModel"
+              >
+                {{ savingEdit ? '...' : t('common.save') }}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -579,8 +768,7 @@ import { useI18n } from 'vue-i18n'
 import { request } from '@/api'
 import { listProviders, getActiveModel, activateModel as apiActivateModel, updateProvider, createProvider as apiCreateProvider, deleteProvider as apiDeleteProvider, discoverModelsStructured, mergeDiscoveredModels, filterProviderModels, getProviderSeries, testConnection, listCredentials, createCredential, updateCredential, deleteCredential } from '@/api/modules/providers'
 import type { FilteredProviderModel, ProviderCredential } from '@/api/modules/providers'
-import { listModels, updateModel, deleteModel as apiDeleteModel, detectCapabilities as apiDetectCapabilities, checkModelConnection, probeModelMultimodal, probeOutputLimit as apiProbeOutputLimit } from '@/api/modules/models'
-import type { ModelConnectionResult } from '@/api/modules/models'
+import { listModels, updateModel, deleteModel as apiDeleteModel, detectCapabilities as apiDetectCapabilities } from '@/api/modules/models'
 import { useAuthStore } from '@/stores/auth'
 import GlassCard from '@/components/GlassCard.vue'
 import GlassButton from '@/components/GlassButton.vue'
@@ -613,6 +801,13 @@ function mapModel(m: any, fallbackProvider = ''): ModelItem {
     max_output_tokens: m.max_output_tokens,
     max_output_tokens_source: m.max_output_tokens_source,
     max_output_tokens_probed_at: m.max_output_tokens_probed_at,
+    input_types: Array.isArray(m.input_types) ? m.input_types : undefined,
+    structured_output: m.structured_output,
+    native_web_search: m.native_web_search,
+    system_messages: m.system_messages,
+    reasoning_levels: Array.isArray(m.reasoning_levels) ? m.reasoning_levels : undefined,
+    reasoning_param_map: m.reasoning_param_map,
+    smart_config: m.smart_config,
     pricing: m.pricing,
     owned_by: m.owned_by,
   }
@@ -807,9 +1002,26 @@ const newModelId = ref('')
 const newModelName = ref('')
 const addModelExpanded = ref(false)
 const editingModel = ref<ModelItem | null>(null)
-const editModelId = ref('')
-const editModelName = ref('')
 const savingEdit = ref(false)
+const editAdvancedOpen = ref(true)
+const addingLevel = ref(false)
+const levelInputEl = ref<HTMLInputElement | null>(null)
+const editForm = reactive({
+  id: '',
+  context_window: null as number | null,
+  max_output_tokens: null as number | null,
+  smart_config: true,
+  input_types: ['text'] as string[],
+  structured_output: false,
+  native_web_search: false,
+  system_messages: true,
+  reasoning_levels: [] as string[],
+  reasoning_param_map: {} as Record<string, Record<string, unknown>>,
+  active_level: '',
+  param_text: '{}',
+  new_level: '',
+})
+const reasoningParamPlaceholder = '{\n  "thinking": {\n    "type": "enabled",\n    "budget_tokens": 8192\n  }\n}'
 
 // ---------------------------------------------------------------------------
 // Computed
@@ -1287,98 +1499,53 @@ function modelLimitLabel(m: { context_window?: number; max_tokens?: number }): s
 }
 
 const detectingCaps = ref(false)
-
-// ---------------------------------------------------------------------------
-// 模型级连接测试 + 多模态真实探测
-// ---------------------------------------------------------------------------
-const testingModelId = ref<string | null>(null)
-const probingModelId = ref<string | null>(null)
-const probingOutputModelId = ref<string | null>(null)
-// 模型连接测试结果容器（2026-09-14）：结果就地显示在对应模型行下方，
-// 缺 API Key / 余额不足等失败原因不再一闪而过的 toast。
+const detectingModelId = ref<string | null>(null)
+// 模型检测结果容器（2026-09-14）：结果就地显示在对应模型行下方，
+// 缺 API Key / 余额不足 / 探测失败等原因不再一闪而过的 toast。
 const modelTestResults = ref<Record<string, { type: 'success' | 'warning' | 'error'; text: string }>>({})
 
-/** 可用性七态 → 结果消息的语气与文案。 */
-function modelTestResultMessage(r: ModelConnectionResult): { type: 'success' | 'warning' | 'error'; text: string } {
-  if (r.connected) {
-    // provider_only=仅验证服务商连通（如非对话模型降级验证），提示用户非全量验证
-    const verificationHint = r.verification === 'provider_only' ? ` (${t('model.verifiedProviderOnly')})` : ''
-    return { type: 'success', text: t('model.connectionOk') + verificationHint }
-  }
-  const kindHints: Record<string, string> = {
-    permission_denied: t('model.testPermissionDenied'),
-    model_not_found: t('model.testModelNotFound'),
-    incompatible_api: t('model.testIncompatible'),
-    rate_limited: t('model.testRateLimited'),
-    transient_error: t('model.testTransient'),
-    insufficient_balance: t('model.testInsufficientBalance'),
-    configuration: t('model.testMissingApiKey'),
-  }
-  // 后端 error_hint（脱敏可行动提示）优先
-  return { type: 'error', text: r.error_hint || kindHints[r.status || ''] || r.message || t('model.connectionFailed') }
+function formatTokenLimit(value: number): string {
+  if (value >= 1_000_000) return `${Number((value / 1_000_000).toFixed(1))}M`
+  if (value >= 1000) return `${Math.round(value / 1000)}K`
+  return String(value)
 }
 
-/** 对单个模型发真实连接测试（chat ping），结果容器显示在该模型行下方。 */
-async function testModelConnection(m: ModelItem) {
-  testingModelId.value = m.id
+/** 一键综合检测单个模型：上下文窗口 / 最大输出 / 多模态（图片·视频·PDF）一次完成。 */
+async function detectModelCapabilities(m: ModelItem) {
+  detectingModelId.value = m.id
   try {
-    const res: any = await checkModelConnection(m.id) as any
-    const data: ModelConnectionResult = res?.data ?? res ?? {}
-    modelTestResults.value[m.id] = modelTestResultMessage(data)
-  } catch (err) {
-    modelTestResults.value[m.id] = { type: 'error', text: extractApiDetail(err) || t('model.connectionFailed') }
-  } finally {
-    testingModelId.value = null
-  }
-}
-
-/** 对单个模型发真实多模态探测（图像问答），支持 vision 时补拉能力标记。 */
-async function probeModel(m: ModelItem) {
-  probingModelId.value = m.id
-  try {
-    const res: any = await probeModelMultimodal({ model_id: m.id, force: true }) as any
-    const result = res?.data?.result ?? res?.result ?? {}
-    const source = result?.probe_source ?? result?.metadata?.probe_source
-    const caps: string[] = result?.capabilities?.map((c: any) => (typeof c === 'string' ? c : c.value ?? String(c))) ?? []
-    if (source === 'probed' && caps.includes('vision')) {
-      message.success(t('model.probeVisionYes'))
-      await fetchModels()
-    } else if (source === 'probed') {
-      message.info(t('model.probeVisionNo'))
-    } else {
-      message.warning(t('model.probeInconclusive'))
-    }
-  } catch (err) {
-    message.error(extractApiDetail(err) || t('model.probeFailed'))
-  } finally {
-    probingModelId.value = null
-  }
-}
-
-/** 输出上限探测：一次最小请求，结果持久化到 providers.json，运行时直接读取。 */
-async function probeOutputLimitForModel(m: ModelItem) {
-  probingOutputModelId.value = m.id
-  try {
-    const res: any = await apiProbeOutputLimit({
+    const res: any = await apiDetectCapabilities({
       provider_id: m.provider_id,
       model_id: m.id,
+      force: true,
+      deep: true,
     }) as any
-    const result = res?.data ?? res ?? {}
-    if (result.supported === false) {
-      message.warning(result.detail || t('model.probeOutputUnsupported'))
+    const result = res?.data?.result ?? res?.result ?? {}
+    if (!result.supported) {
+      modelTestResults.value[m.id] = {
+        type: 'error',
+        text: result.detail || t('model.detectModelCapsFailed'),
+      }
       return
     }
-    const limit = Number(result.limit || 0)
-    if (limit > 0) {
-      message.success(t('model.probeOutputDone', { model: m.id, value: limit }))
-      await fetchModels()
-    } else {
-      message.warning(t('model.probeOutputInconclusive'))
+    const detailParts: string[] = []
+    if (result.context_window) detailParts.push(`ctx ${formatTokenLimit(Number(result.context_window))}`)
+    if (result.max_output_tokens) detailParts.push(`out ${formatTokenLimit(Number(result.max_output_tokens))}`)
+    if (Array.isArray(result.input_types) && result.input_types.length) {
+      detailParts.push(result.input_types.join('/'))
     }
+    modelTestResults.value[m.id] = {
+      type: 'success',
+      text: t('model.detectModelCapsDone', { detail: detailParts.join(' · ') || '—' }),
+    }
+    await fetchModels()
   } catch (err) {
-    message.error(extractApiDetail(err) || t('model.probeOutputFailed'))
+    modelTestResults.value[m.id] = {
+      type: 'error',
+      text: extractApiDetail(err) || t('model.detectModelCapsFailed'),
+    }
   } finally {
-    probingOutputModelId.value = null
+    detectingModelId.value = null
   }
 }
 
@@ -1647,24 +1814,144 @@ async function deleteModel(m: ModelItem) {
   }
 }
 
+function cloneEditParamMap(
+  raw?: Record<string, Record<string, unknown>>,
+): Record<string, Record<string, unknown>> {
+  try {
+    const parsed = raw ? JSON.parse(JSON.stringify(raw)) : {}
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
+function derivedInputTypes(m: ModelItem): string[] {
+  const stored = Array.isArray(m.input_types) ? m.input_types.filter(Boolean) : []
+  if (stored.length > 0) {
+    return stored.includes('text') ? [...stored] : ['text', ...stored]
+  }
+  const types = ['text']
+  if ((m.capabilities || []).includes('vision')) types.push('image')
+  if ((m.capabilities || []).includes('video')) types.push('video')
+  return types
+}
+
+function populateEditForm(m: ModelItem) {
+  editForm.id = m.id
+  editForm.context_window = typeof m.context_window === 'number' && m.context_window !== 4096
+    ? m.context_window
+    : null
+  const maxOut = m.max_output_tokens ?? m.max_tokens
+  editForm.max_output_tokens = typeof maxOut === 'number' && maxOut !== 4096 ? maxOut : null
+  editForm.smart_config = m.smart_config !== false
+  editForm.input_types = derivedInputTypes(m)
+  editForm.structured_output = m.structured_output === true
+  editForm.native_web_search = m.native_web_search === true
+  editForm.system_messages = m.system_messages !== false
+  const storedLevels = Array.isArray(m.reasoning_levels) ? m.reasoning_levels.filter(Boolean) : []
+  editForm.reasoning_levels = storedLevels.length > 0
+    ? [...storedLevels]
+    : ((m.capabilities || []).includes('reasoning') ? ['low', 'high', 'max'] : [])
+  editForm.reasoning_param_map = cloneEditParamMap(m.reasoning_param_map)
+  editForm.active_level = editForm.reasoning_levels[0] || ''
+  editForm.param_text = editForm.active_level
+    ? JSON.stringify(editForm.reasoning_param_map[editForm.active_level] || {}, null, 2)
+    : '{}'
+  editForm.new_level = ''
+  addingLevel.value = false
+  editAdvancedOpen.value = true
+}
+
 function startEditModel(m: ModelItem) {
   editingModel.value = m
-  editModelId.value = m.id
-  editModelName.value = m.name
+  populateEditForm(m)
+}
+
+function resetEditForm() {
+  if (editingModel.value) populateEditForm(editingModel.value)
 }
 
 function cancelEditModel() {
   editingModel.value = null
-  editModelId.value = ''
-  editModelName.value = ''
+  addingLevel.value = false
+}
+
+function toggleInputType(type: string) {
+  if (type === 'text') return
+  const current = new Set(editForm.input_types)
+  if (current.has(type)) current.delete(type)
+  else current.add(type)
+  current.add('text')
+  editForm.input_types = ['text', 'image', 'video', 'pdf'].filter((t) => current.has(t))
+}
+
+function commitEditParamDraft(): boolean {
+  if (!editForm.active_level) return true
+  const raw = (editForm.param_text || '').trim() || '{}'
+  try {
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      message.warning(t('model.reasoningParamsInvalid'))
+      return false
+    }
+    editForm.reasoning_param_map[editForm.active_level] = parsed
+    return true
+  } catch {
+    message.warning(t('model.reasoningParamsInvalid'))
+    return false
+  }
+}
+
+function selectEditLevel(level: string) {
+  if (level === editForm.active_level) return
+  if (!commitEditParamDraft()) return
+  editForm.active_level = level
+  editForm.param_text = JSON.stringify(editForm.reasoning_param_map[level] || {}, null, 2)
+}
+
+function startAddLevel() {
+  addingLevel.value = true
+  nextTick(() => levelInputEl.value?.focus())
+}
+
+function addEditLevel() {
+  const level = editForm.new_level.trim().toLowerCase()
+  if (!level) {
+    addingLevel.value = false
+    return
+  }
+  if (!/^[a-z0-9_-]{1,32}$/.test(level)) {
+    message.warning(t('model.reasoningLevelInvalid'))
+    editForm.new_level = ''
+    return
+  }
+  if (!editForm.reasoning_levels.includes(level)) {
+    editForm.reasoning_levels.push(level)
+    editForm.reasoning_param_map[level] = {}
+    editForm.active_level = level
+    editForm.param_text = '{}'
+  }
+  editForm.new_level = ''
+  addingLevel.value = false
+}
+
+function removeEditLevel(level: string) {
+  editForm.reasoning_levels = editForm.reasoning_levels.filter((item) => item !== level)
+  delete editForm.reasoning_param_map[level]
+  if (editForm.active_level === level) {
+    editForm.active_level = editForm.reasoning_levels[0] || ''
+    editForm.param_text = editForm.active_level
+      ? JSON.stringify(editForm.reasoning_param_map[editForm.active_level] || {}, null, 2)
+      : '{}'
+  }
 }
 
 async function saveEditedModel() {
   if (!editingModel.value) return
   const target = editingModel.value
-  const newId = editModelId.value.trim()
-  const newName = editModelName.value.trim()
+  const newId = editForm.id.trim()
   if (!newId) return
+  if (!commitEditParamDraft()) return
   // 前端去重:改 ID 不得与相同服务商下其他条目冲突
   const dup = allModels.value.some(
     (mm) => mm.id === newId && mm !== target && mm.provider_id === target.provider_id,
@@ -1673,13 +1960,50 @@ async function saveEditedModel() {
     message.warning(t('model.modelAlreadyExists', { name: newId }))
     return
   }
+  const levels = [...editForm.reasoning_levels]
+  const paramMap: Record<string, Record<string, unknown>> = {}
+  for (const level of levels) {
+    const value = editForm.reasoning_param_map[level]
+    if (value && typeof value === 'object' && Object.keys(value).length > 0) {
+      paramMap[level] = value
+    }
+  }
+  const payload: Record<string, unknown> = {
+    id: newId,
+    provider_id: target.provider_id,
+    smart_config: editForm.smart_config,
+    input_types: editForm.input_types.includes('text')
+      ? [...editForm.input_types]
+      : ['text', ...editForm.input_types],
+    structured_output: editForm.structured_output,
+    native_web_search: editForm.native_web_search,
+    system_messages: editForm.system_messages,
+    reasoning_levels: levels,
+    reasoning_param_map: paramMap,
+  }
+  const ctx = Number(editForm.context_window)
+  if (Number.isFinite(ctx) && ctx > 0) payload.context_window = ctx
+  const maxOut = Number(editForm.max_output_tokens)
+  if (Number.isFinite(maxOut) && maxOut > 0) payload.max_output_tokens = maxOut
+
   savingEdit.value = true
   try {
-    await updateModel(target.id, { id: newId, name: newName || newId, provider_id: target.provider_id })
+    await updateModel(target.id, payload as Partial<ModelItem>)
     message.success(t('common.success'))
     const oldId = target.id
     target.id = newId
-    target.name = newName || newId
+    if (payload.context_window) target.context_window = ctx
+    if (payload.max_output_tokens) {
+      target.max_output_tokens = maxOut
+      target.max_tokens = maxOut
+    }
+    target.smart_config = editForm.smart_config
+    target.input_types = payload.input_types as string[]
+    target.structured_output = editForm.structured_output
+    target.native_web_search = editForm.native_web_search
+    target.system_messages = editForm.system_messages
+    target.reasoning_levels = levels
+    target.reasoning_param_map = paramMap
     const live = providers.value.find((p) => p.id === target.provider_id)
     if (live) {
       const idx = live.models.findIndex((mm) => mm.id === oldId)
@@ -1688,6 +2012,7 @@ async function saveEditedModel() {
     const allIdx = allModels.value.findIndex((mm) => mm.id === oldId && mm.provider_id === target.provider_id)
     if (allIdx >= 0) allModels.value[allIdx] = { ...target }
     cancelEditModel()
+    await fetchModels()
   } catch (err) {
     message.error(extractApiDetail(err) || t('common.error'))
   } finally {
@@ -3014,6 +3339,230 @@ onBeforeUnmount(() => {
   display: flex;
   gap: 8px;
   align-items: center;
+}
+
+/* ======================== Edit Model Config Modal ======================== */
+.nr-edit-modal {
+  width: 540px;
+  max-width: calc(100vw - 32px);
+}
+.nr-edit-body {
+  padding: 18px 20px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.nr-edit-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.nr-edit-field--row {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+.nr-edit-field > label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--nr-text-secondary);
+}
+.nr-help {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--nr-radius-full, 9999px);
+  border: 1px solid var(--nr-glass-border-hover);
+  color: var(--nr-text-tertiary);
+  font-size: 10px;
+  cursor: help;
+}
+.nr-switch {
+  margin-left: auto;
+  width: 40px;
+  height: 22px;
+  padding: 2px;
+  border: 1px solid var(--nr-glass-border);
+  border-radius: var(--nr-radius-full, 9999px);
+  background: var(--nr-bg-inset);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  transition: background var(--nr-transition-fast, 0.15s);
+}
+.nr-switch.is-on {
+  background: var(--nr-primary);
+  border-color: var(--nr-primary);
+}
+.nr-switch-knob {
+  width: 16px;
+  height: 16px;
+  border-radius: var(--nr-radius-full, 9999px);
+  background: var(--nr-text-on-primary);
+  transition: transform var(--nr-transition-fast, 0.15s);
+}
+.nr-switch.is-on .nr-switch-knob {
+  transform: translateX(18px);
+}
+.nr-edit-adv-toggle {
+  margin-top: 4px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--nr-text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+}
+.nr-edit-adv-arrow {
+  display: inline-block;
+  transition: transform var(--nr-transition-fast, 0.15s);
+  transform: rotate(0deg);
+}
+.nr-edit-adv-arrow.is-open {
+  transform: rotate(180deg);
+}
+.nr-edit-adv {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-top: 4px;
+}
+.nr-edit-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.nr-chip-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px;
+  border: 1px solid var(--nr-glass-border-hover);
+  border-radius: var(--nr-radius-sm, 6px);
+  background: var(--nr-bg-inset);
+  color: var(--nr-text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  transition: all var(--nr-transition-fast, 0.15s);
+}
+.nr-chip-check.is-checked {
+  border-color: var(--nr-primary);
+  background: var(--nr-primary-soft);
+  color: var(--nr-text-primary);
+}
+.nr-chip-check.is-locked {
+  cursor: default;
+  opacity: 0.85;
+}
+.nr-lock {
+  font-size: 10px;
+}
+.nr-edit-levels {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.nr-level-wrap {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--nr-glass-border-hover);
+  border-radius: var(--nr-radius-sm, 6px);
+  overflow: hidden;
+  background: var(--nr-bg-inset);
+}
+.nr-level-chip {
+  padding: 6px 10px;
+  border: none;
+  background: transparent;
+  color: var(--nr-text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+.nr-level-wrap:has(.nr-level-chip.is-active) {
+  border-color: var(--nr-primary);
+  background: var(--nr-primary-soft);
+}
+.nr-level-chip.is-active {
+  color: var(--nr-text-primary);
+  font-weight: 600;
+}
+.nr-level-remove {
+  padding: 6px 6px;
+  border: none;
+  border-left: 1px solid var(--nr-glass-border);
+  background: transparent;
+  color: var(--nr-text-tertiary);
+  cursor: pointer;
+  font-size: 11px;
+}
+.nr-level-remove:hover {
+  color: var(--nr-error);
+}
+.nr-level-add,
+.nr-level-input {
+  height: 30px;
+  border: 1px solid var(--nr-glass-border-hover);
+  border-radius: var(--nr-radius-sm, 6px);
+  background: var(--nr-bg-inset);
+  color: var(--nr-text-primary);
+}
+.nr-level-add {
+  width: 30px;
+  font-size: 16px;
+  cursor: pointer;
+}
+.nr-level-add:hover {
+  border-color: var(--nr-primary);
+  color: var(--nr-text-primary);
+}
+.nr-level-input {
+  width: 110px;
+  padding: 0 8px;
+  font-size: 12px;
+  outline: none;
+}
+.nr-level-input:focus {
+  border-color: var(--nr-primary);
+}
+.nr-edit-json {
+  min-height: 110px;
+  font-family: var(--nr-font-mono);
+}
+.nr-edit-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 20px;
+  border-top: 1px solid var(--nr-glass-border);
+}
+.nr-edit-foot-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.nr-edit-reset {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--nr-text-secondary);
+  font-size: 12px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.nr-edit-reset:hover {
+  color: var(--nr-text-primary);
 }
 
 /* Model option in select */

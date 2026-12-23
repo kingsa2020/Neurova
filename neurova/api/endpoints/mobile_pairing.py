@@ -42,10 +42,20 @@ logger = get_logger(__name__)
 
 __all__ = ['_get_ws_secret', '_pruneTickets', '_outstanding_tickets', '_spent_tickets']  # 再导出（实现已迁 mobile_pairing_tokens）
 router = APIRouter()
-# 移动端回合思考档位合法域：light/standard/deep——消费点单源在
-# chat_pipeline（_THINKING_DIRECTIVES 键 + standard=默认不注入），此处只做
-# 入口校验，不另立第二套语义
+# 移动端回合思考档位：兼容旧三档 light/standard/deep，也接受模型级推理等级
+# （模型编辑里 low/high/max 等，统一小写短标识）。语义消费点单源仍在
+# chat_pipeline / llm 请求组装，此处只做入口格式校验。
 _MOBILE_THINKING_EFFORTS = frozenset({"light", "standard", "deep"})
+
+
+def isValidThinkingEffort(value: str) -> bool:
+    """思考档位入口校验：空串允许；非空须为 1–32 位小写字母/数字/下划线/连字符。"""
+    text = str(value or "").strip().lower()
+    if not text:
+        return True
+    if len(text) > 32:
+        return False
+    return all(ch.isalnum() or ch in ("_", "-") for ch in text)
 
 
 # ---------------------------------------------------------------------------

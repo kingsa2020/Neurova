@@ -20,9 +20,26 @@ _THINKING_DIRECTIVES: Dict[str, str] = {
 }
 
 
+_thinking_directive_aliases: Dict[str, str] = {
+    "light": "light",
+    "low": "light",
+    "min": "light",
+    "standard": "",
+    "medium": "",
+    "deep": "deep",
+    "high": "deep",
+    "max": "deep",
+}
+
+
 def _thinking_directive(effort: Optional[str]) -> str:
-    """思考程度 → 注入系统提示的指令文本；standard/未知/None 返回空（不注入）"""
-    return _THINKING_DIRECTIVES.get((effort or "").lower(), "")
+    """思考程度 → 注入系统提示的指令文本。
+
+    兼容旧三档 light/standard/deep 与模型级推理等级 low/medium/high/max；
+    standard/medium/未知/None 返回空（不注入）。
+    """
+    normalized = _thinking_directive_aliases.get((effort or "").strip().lower(), "")
+    return _THINKING_DIRECTIVES.get(normalized, "")
 
 
 _TRUNCATED_FINISH_REASONS = frozenset({"length", "max_tokens"})

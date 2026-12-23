@@ -5320,8 +5320,14 @@
           "type": "object"
         },
         "DetectCapabilitiesRequest": {
-          "description": "能力批量检测请求",
+          "description": "能力检测请求：默认批量元数据检测；deep=True 对单模型做一键综合探测。",
           "properties": {
+            "deep": {
+              "default": false,
+              "description": "一键综合探测：上下文窗口/最大输出/多模态(图片·视频·PDF)",
+              "title": "Deep",
+              "type": "boolean"
+            },
             "force": {
               "default": false,
               "description": "已有标记时是否强制重检",
@@ -10461,6 +10467,14 @@
               ],
               "title": "Context Window"
             },
+            "input_types": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Input Types",
+              "type": "array"
+            },
             "is_active": {
               "default": false,
               "title": "Is Active",
@@ -10506,15 +10520,76 @@
               "title": "Name",
               "type": "string"
             },
+            "native_web_search": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Native Web Search"
+            },
             "provider": {
               "default": "",
               "title": "Provider",
               "type": "string"
             },
+            "reasoning_levels": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Reasoning Levels",
+              "type": "array"
+            },
+            "reasoning_param_map": {
+              "additionalProperties": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "default": {},
+              "title": "Reasoning Param Map",
+              "type": "object"
+            },
+            "smart_config": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Smart Config"
+            },
             "status": {
               "default": "unknown",
               "title": "Status",
               "type": "string"
+            },
+            "structured_output": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Structured Output"
+            },
+            "system_messages": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "System Messages"
             }
           },
           "required": [
@@ -18348,8 +18423,20 @@
           "type": "object"
         },
         "UpdateModelRequest": {
-          "description": "编辑模型条目请求:name(显示名)、id(新模型 ID)、provider_id(归属服务商)",
+          "description": "编辑模型条目请求：基础标识 + 模型配置元数据（全部可选，None=不改）。",
           "properties": {
+            "context_window": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "上下文窗口（tokens）",
+              "title": "Context Window"
+            },
             "id": {
               "anyOf": [
                 {
@@ -18360,6 +18447,33 @@
                 }
               ],
               "title": "Id"
+            },
+            "input_types": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "输入类型 text/image/video/pdf",
+              "title": "Input Types"
+            },
+            "max_output_tokens": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "最大输出 Token",
+              "title": "Max Output Tokens"
             },
             "name": {
               "anyOf": [
@@ -18372,6 +18486,17 @@
               ],
               "title": "Name"
             },
+            "native_web_search": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Native Web Search"
+            },
             "provider_id": {
               "anyOf": [
                 {
@@ -18382,6 +18507,70 @@
                 }
               ],
               "title": "Provider Id"
+            },
+            "reasoning_levels": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "推理等级（低→高）",
+              "title": "Reasoning Levels"
+            },
+            "reasoning_param_map": {
+              "anyOf": [
+                {
+                  "additionalProperties": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "推理参数映射 {等级: {请求参数}}",
+              "title": "Reasoning Param Map"
+            },
+            "smart_config": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Smart Config"
+            },
+            "structured_output": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Structured Output"
+            },
+            "system_messages": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "System Messages"
             }
           },
           "title": "UpdateModelRequest",
@@ -72066,7 +72255,7 @@
           ]
         },
         "put": {
-          "description": "编辑模型条目(模型 ID / 显示名称),内置/发现的条目同样可编辑。\n\nbody.id 为新模型 ID(缺省保持不变),body.name 为新显示名称。\n无任何改动返回 400;模型不在任何服务商列表中返回 404。",
+          "description": "编辑模型条目（基础标识 + 模型能力/限额/推理配置），内置/发现条目同样可编辑。\n\nbody.id 为新模型 ID（缺省保持不变），body.name 为新显示名称；其余字段为\n模型配置元数据（context_window/max_output_tokens/input_types/模型能力标志/\n推理等级与参数映射/smart_config）。无任何改动返回 400；模型不存在返回 404；\n元数据校验失败返回 400。",
           "operationId": "update_model_api_v1_models__model_id__put",
           "parameters": [
             {

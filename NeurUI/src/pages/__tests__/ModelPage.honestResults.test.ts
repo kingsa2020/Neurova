@@ -11,6 +11,7 @@ import { createI18n } from 'vue-i18n'
 const listProviders = vi.fn()
 const listModels = vi.fn()
 const checkModelConnection = vi.fn()
+const detectCapabilities = vi.fn()
 const discoverModelsStructured = vi.fn()
 
 vi.mock('@/api/modules/providers', () => ({
@@ -31,7 +32,7 @@ vi.mock('@/api/modules/models', () => ({
   listModels: (...a: any[]) => listModels(...a),
   updateModel: vi.fn().mockResolvedValue({ data: null }),
   deleteModel: vi.fn().mockResolvedValue({ data: null }),
-  detectCapabilities: vi.fn().mockResolvedValue({ data: { detected: 0, results: [] } }),
+  detectCapabilities: (...a: any[]) => detectCapabilities(...a),
   checkModelConnection: (...a: any[]) => checkModelConnection(...a),
   probeModelMultimodal: vi.fn(),
 }))
@@ -62,6 +63,7 @@ const messages = {
     discoverAddable: '可添加的模型', addAll: '全部添加', addFiltered: '添加',
     searchModels: '搜索', addModel: '添加模型', editModel: '编辑', delete: '删除',
     settings: '设置', testConnectionTip: '测试连接', probeMultimodalTip: '探测',
+    detectModelCapsTip: '一键检测', detectModelCapsDone: '检测完成：{detail}', detectModelCapsFailed: '模型能力检测失败',
     userAdded: '手动', freeModels: '免费', builtin: '内置', save: '保存',
     connectionOk: '连接成功', connectionFailed: '连接失败',
     verifiedProviderOnly: '仅服务商连通',
@@ -119,18 +121,21 @@ describe('ModelPage — 测试结果容器化显示（回归 2026-09-14）', () 
     document.body.innerHTML = ''
   })
 
-  it('模型连接测试失败结果渲染在模型行下方容器内，而非 toast', async () => {
-    checkModelConnection.mockResolvedValue({
+  it('一键检测失败结果渲染在模型行下方容器内，而非 toast', async () => {
+    detectCapabilities.mockResolvedValue({
       code: 0,
       data: {
-        connected: false, success: false,
-        error_category: 'configuration', status: 'configuration',
-        error_hint: '该服务商尚未配置 API Key，请先填写 API Key 后再测试模型连接',
+        detected: 0,
+        results: [],
+        result: {
+          supported: false,
+          detail: '该服务商尚未配置 API Key，请先填写 API Key 后再测试模型连接',
+        },
       },
     })
     await openModelManagement()
     const item = [...document.querySelectorAll('.nr-mm-list .nr-mm-item')].find((r) => (r.textContent || '').includes('gpt-4o'))!
-    const testBtn = [...(item.querySelectorAll('.nr-mm-icon-btn') as NodeListOf<HTMLButtonElement>)].find((b) => b.getAttribute('title') === '测试连接')!
+    const testBtn = [...(item.querySelectorAll('.nr-mm-icon-btn') as NodeListOf<HTMLButtonElement>)].find((b) => b.getAttribute('title') === '一键检测')!
     testBtn.click()
     await flushPromises()
 
@@ -141,20 +146,26 @@ describe('ModelPage — 测试结果容器化显示（回归 2026-09-14）', () 
     // 结果不再以 toast 形式一闪而过
     expect(message.error).not.toHaveBeenCalled()
     expect(message.success).not.toHaveBeenCalled()
+    expect(detectCapabilities).toHaveBeenCalledWith(expect.objectContaining({
+      provider_id: 'openai', model_id: 'gpt-4o', force: true, deep: true,
+    }))
   })
 
-  it('余额不足状态展示后端可行动提示', async () => {
-    checkModelConnection.mockResolvedValue({
+  it('余额不足等探测失败提示就地展示', async () => {
+    detectCapabilities.mockResolvedValue({
       code: 0,
       data: {
-        connected: false, success: false,
-        error_category: 'insufficient_balance', status: 'insufficient_balance',
-        error_hint: '账户余额或积分不足，请到该服务商官网充值/续费后重试',
+        detected: 0,
+        results: [],
+        result: {
+          supported: false,
+          detail: '账户余额或积分不足，请到该服务商官网充值/续费后重试',
+        },
       },
     })
     await openModelManagement()
     const item = [...document.querySelectorAll('.nr-mm-list .nr-mm-item')].find((r) => (r.textContent || '').includes('gpt-4o'))!
-    const testBtn = [...(item.querySelectorAll('.nr-mm-icon-btn') as NodeListOf<HTMLButtonElement>)].find((b) => b.getAttribute('title') === '测试连接')!
+    const testBtn = [...(item.querySelectorAll('.nr-mm-icon-btn') as NodeListOf<HTMLButtonElement>)].find((b) => b.getAttribute('title') === '一键检测')!
     testBtn.click()
     await flushPromises()
     const result = document.querySelector('.nr-mm-item-result')

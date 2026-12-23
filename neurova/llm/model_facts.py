@@ -78,6 +78,12 @@ class ModelCapabilityFacts:
     vision: bool = False
     context_window: Optional[int] = None
     realtime: bool = False
+    # 模型配置扩展（model_metadata 单源视图）
+    input_types: Tuple[str, ...] = ()
+    structured_output: bool = False
+    native_web_search: bool = False
+    system_messages: bool = True
+    reasoning_levels: Tuple[str, ...] = ()
     evidence: Dict[str, str] = field(default_factory=dict)
 
     def asDict(self) -> Dict[str, Any]:
@@ -90,6 +96,11 @@ class ModelCapabilityFacts:
             "vision": self.vision,
             "context_window": self.context_window,
             "realtime": self.realtime,
+            "input_types": list(self.input_types),
+            "structured_output": self.structured_output,
+            "native_web_search": self.native_web_search,
+            "system_messages": self.system_messages,
+            "reasoning_levels": list(self.reasoning_levels),
             "evidence": dict(self.evidence),
         }
 
@@ -396,6 +407,14 @@ def modelCapabilityFacts(
     contextWindow, contextSource = _contextWindow(meta, model)
     evidence["context_window"] = contextSource
 
+    from neurova.llm.model_metadata import metadataView
+
+    ext = metadataView(meta)
+    # 显式 input_types 是模型编辑的权威值（image↔vision 同源）
+    if "input_types" in meta:
+        vision = "image" in ext["input_types"]
+        evidence["vision"] = "metadata"
+
     return ModelCapabilityFacts(
         provider_id=ref.provider_id,
         model=model,
@@ -404,6 +423,11 @@ def modelCapabilityFacts(
         vision=bool(vision),
         context_window=contextWindow,
         realtime=bool(realtime),
+        input_types=tuple(ext["input_types"]),
+        structured_output=bool(ext["structured_output"]),
+        native_web_search=bool(ext["native_web_search"]),
+        system_messages=bool(ext["system_messages"]),
+        reasoning_levels=tuple(ext["reasoning_levels"]),
         evidence=evidence,
     )
 

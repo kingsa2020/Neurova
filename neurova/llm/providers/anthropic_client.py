@@ -35,7 +35,10 @@ logger = get_logger(__name__)
 
 __all__ = ["build_anthropic_body", "AnthropicNativeClient", "anthropic_endpoint_url"]
 
-_THINKING_BUDGET_BY_EFFORT = {"standard": 4096, "deep": 16384}
+_THINKING_BUDGET_BY_EFFORT = {
+    "low": 1024, "standard": 4096, "medium": 4096,
+    "high": 8192, "deep": 16384, "max": 32768,
+}
 
 #: 每条消息的固定开销（与 `LLMClient._PER_MESSAGE_OVERHEAD` 同源口径 —— 两条链路
 #: 对同一输入必须给出同一读数，不另立第二把尺子）。
@@ -296,8 +299,16 @@ class AnthropicNativeClient:
 
             dropUnsupportedToolKeys(compat, kwargs, self.logger, where=f"{self.provider_id}._body")
         from neurova.llm.model_limits import resolve_request_max_tokens
+        from neurova.llm.model_metadata import (
+            applyReasoningParamsToRequest,
+            modelFlag,
+            normalizeSystemMessagesForModel,
+        )
 
-        return build_anthropic_body(
+        messages = normalizeSystemMessagesForModel(
+            messages, self.provider_id, self.config.model
+        )
+        body = build_anthropic_body(
             messages,
             model=self.config.model,
             max_tokens=resolve_request_max_tokens(
@@ -310,6 +321,18 @@ class AnthropicNativeClient:
             tool_choice=kwargs.get("tool_choice"),
             temperature=kwargs.get("temperature", self.config.temperature),
         )
+        if modelFlag(self.provider_id, self.config.model, "native_web_search", default=False):
+            tools = list(body.get("tools") or [])
+            if not any(
+                isinstance(t, dict) and str(t.get("type") or "").startswith("web_search")
+                for t in tools
+            ):
+                tools.append({"type": "web_search_20250305", "name": "web_search"})
+            body["tools"] = tools
+        applyReasoningParamsToRequest(
+            body, self.provider_id, self.config.model, kwargs.get("thinking_effort")
+        )
+        return body
 
     # ── LLMClient 兼容接口 ───────────────────────────────────
 

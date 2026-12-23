@@ -19,6 +19,14 @@ export interface ModelItem {
   max_output_tokens?: number
   max_output_tokens_source?: string
   max_output_tokens_probed_at?: string
+  // 模型配置扩展（model_metadata 单源视图）
+  input_types?: string[]
+  structured_output?: boolean
+  native_web_search?: boolean
+  system_messages?: boolean
+  reasoning_levels?: string[]
+  reasoning_param_map?: Record<string, Record<string, unknown>>
+  smart_config?: boolean
   pricing?: { input: number; output: number }
   owned_by?: string
 }
@@ -84,6 +92,13 @@ export function normalizeModel(item: Record<string, any>): ModelItem {
     max_output_tokens: item.max_output_tokens,
     max_output_tokens_source: item.max_output_tokens_source,
     max_output_tokens_probed_at: item.max_output_tokens_probed_at,
+    input_types: Array.isArray(item.input_types) ? item.input_types : undefined,
+    structured_output: item.structured_output,
+    native_web_search: item.native_web_search,
+    system_messages: item.system_messages,
+    reasoning_levels: Array.isArray(item.reasoning_levels) ? item.reasoning_levels : undefined,
+    reasoning_param_map: item.reasoning_param_map,
+    smart_config: item.smart_config,
     pricing: item.pricing,
     owned_by: item.owned_by ?? provider,
   }
