@@ -73,7 +73,7 @@ def test_provider_endpoint_forwards_protocol_and_refreshes_runtime(manager):
     body = UpdateProviderRequest(provider_type="anthropic")
 
     with patch("neurova.api.endpoints.provider._get_provider_manager", return_value=manager), patch(
-        "neurova.api.endpoints.provider._refreshRuntimeProviderClients"
+        "neurova.llm.multi_model_client.refreshProviderClients"
     ) as refresh:
         result = asyncio.run(update_provider(request, "custom-gemini", body, current_user=None))
 

@@ -4238,3 +4238,6 @@ tests/unit/neurflow/test_storageDomainSplit.py
 tests/unit/desktop/test_bootPageLocalization.py
 # §4.10 零散 P3 残余守卫（logs 诚实 500/后台任务强引用/Oxigraph 图域查询/SchemaSuggester 公开 catalog/camofox 死变量；逐文件单跑全绿）
 tests/unit/ci/test_section410Residuals.py
+# 运行态客户端失效全写入口（provider/凭据/模型删改/import/reset/发现合并）+ 本地限流闸门快速失败（逐文件单跑全绿）
+tests/unit/llm/test_l05_provider_cache_invalidation_regression.py
+tests/unit/llm/test_chat_stream_429_retry.py

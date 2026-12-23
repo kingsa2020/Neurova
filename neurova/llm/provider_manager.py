@@ -815,6 +815,14 @@ class LLMProviderManager(Module):
                 }
                 if pruned != metadata:
                     provider.model_metadata = pruned
+                # 删掉默认模型后不得留下悬空 default_model：否则运行态重建仍会
+                # 为已删模型建客户端（删模型接口只传 models），默认值回落到首个剩余模型。
+                if (
+                    default_model is None
+                    and provider.default_model
+                    and provider.default_model not in remaining
+                ):
+                    provider.default_model = models[0] if models else None
             if enabled is not None:
                 provider.enabled = enabled
             if priority is not None:
@@ -844,10 +852,9 @@ class LLMProviderManager(Module):
 
             self._save_config()
 
-        # L-05: 失效该 provider 的实例缓存，否则改了 api_key/base_url 仍用旧实例(401)
-        # 凭据池的缓存键为 provider_id:credential_id，必须连同 provider_id 一并清扫；
-        # 只 pop(provider_id) 会留下 provider_id:key-1 的旧凭据实例（改 key 后仍 401）。
-        self._invalidateCredentialInstance(provider_id, None)
+        # L-05: 失效该 provider 的实例缓存与运行态客户端，否则改了 api_key/base_url
+        # 仍用旧实例(401)。两层缓存收口在同一方法，任何调用方都不漏刷。
+        self._invalidateProviderConfigCaches(provider_id)
 
         self._notifyRouterConfigChanged()
         logger.info("Updated provider: %s", provider.name)
@@ -865,6 +872,29 @@ class LLMProviderManager(Module):
             else:
                 instances.pop(f"{provider_id}:{credential_id}", None)
                 instances.pop(provider_id, None)
+
+    def _refreshRuntimeProviderClients(self, provider_id: str) -> None:
+        """配置提交后让运行态 ModelClient 跟着重建。
+
+        `ModelClient` 烘了建请求时解析好的 `LLMConfig`（api_key/base_url/compat
+        全在内），且写入口不止 provider 端点——model.py 删改模型、凭据池 CRUD、
+        配置导入/重置都改 provider 配置；只在某个端点刷新会漏。跨 scope 清扫
+        在 `multi_model_client.refreshProviderClients` 单源做，本方法只管"改完就刷"。
+        重建失败不改写"配置已保存"这个事实，只在日志点名。
+        """
+        try:
+            from neurova.llm.multi_model_client import refreshProviderClients
+
+            refreshProviderClients(provider_id)
+        except Exception as e:  # noqa: BLE001 - 重建失败不影响本次配置提交结果
+            logger.warning("Provider %s 运行态客户端重建失败（配置已保存）: %s", provider_id, e)
+
+    def _invalidateProviderConfigCaches(
+        self, provider_id: str, credential_id: Optional[str] = None
+    ) -> None:
+        """同源失效 provider 配置两处缓存：manager 实例缓存 + 运行态客户端。"""
+        self._invalidateCredentialInstance(provider_id, credential_id)
+        self._refreshRuntimeProviderClients(provider_id)
 
     def add_credential(self, provider_id: str, api_key: Optional[str] = None,
                        label: str = "", priority: int = 0, weight: float = 1.0) -> Optional[ProviderCredential]:
@@ -886,7 +916,7 @@ class LLMProviderManager(Module):
             provider._syncLegacyApiKey()
             provider.updated_at = datetime.now().isoformat()
             self._save_config()
-        self._invalidateCredentialInstance(provider_id, cred.credential_id)
+        self._invalidateProviderConfigCaches(provider_id, cred.credential_id)
         return cred
 
     def update_credential(self, provider_id: str, credential_id: str,
@@ -915,7 +945,7 @@ class LLMProviderManager(Module):
             provider._syncLegacyApiKey()
             provider.updated_at = datetime.now().isoformat()
             self._save_config()
-        self._invalidateCredentialInstance(provider_id, credential_id)
+        self._invalidateProviderConfigCaches(provider_id, credential_id)
         return True
 
     def remove_credential(self, provider_id: str, credential_id: str) -> bool:
@@ -935,7 +965,7 @@ class LLMProviderManager(Module):
             provider._syncLegacyApiKey()
             provider.updated_at = datetime.now().isoformat()
             self._save_config()
-        self._invalidateCredentialInstance(provider_id, credential_id)
+        self._invalidateProviderConfigCaches(provider_id, credential_id)
         return True
 
 
@@ -1001,8 +1031,8 @@ class LLMProviderManager(Module):
             if hasattr(provider, key):
                 setattr(provider, key, value)
 
-        # 元数据兜底写可能落到 api_key/base_url 等实例构造字段，同源清扫缓存。
-        self._invalidateCredentialInstance(provider_id, None)
+        # 元数据兜底写可能落到 api_key/base_url 等实例构造字段，同源清扫两层缓存。
+        self._invalidateProviderConfigCaches(provider_id)
         provider.updated_at = datetime.now().isoformat()
         self._notifyRouterConfigChanged()
         return True
@@ -1025,7 +1055,7 @@ class LLMProviderManager(Module):
             del self._providers[provider_id]
             self._save_config()
 
-        self._invalidateCredentialInstance(provider_id, None)
+        self._invalidateProviderConfigCaches(provider_id)
         self._notifyRouterConfigChanged()
         logger.info("Removed provider: %s", provider.name)
         return True
@@ -1230,10 +1260,14 @@ class LLMProviderManager(Module):
     def reset_to_builtin(self) -> None:
         """重置为内置服务商"""
         with self._config_lock:
+            previous_ids = list(self._providers)
             self._providers.clear()
             self._default_provider_id = None
             self._load_builtin_providers()
             self._save_config()
+            current_ids = list(self._providers)
+        for provider_id in dict.fromkeys([*previous_ids, *current_ids]):
+            self._invalidateProviderConfigCaches(provider_id)
         self._notifyRouterConfigChanged()
         logger.info("Reset to built-in providers")
 
@@ -1249,17 +1283,21 @@ class LLMProviderManager(Module):
         """导入配置"""
         try:
             configPayload = json.loads(json_str)
+            imported_ids: List[str] = []
 
             with self._config_lock:
                 for provider_data in configPayload.get("providers", []):
                     provider = ProviderConfig.from_dict(provider_data)
                     self._providers[provider.id] = provider
+                    imported_ids.append(provider.id)
 
                 if "default_provider_id" in configPayload:
                     self._default_provider_id = configPayload["default_provider_id"]
 
                 self._save_config()
 
+            for provider_id in dict.fromkeys(imported_ids):
+                self._invalidateProviderConfigCaches(provider_id)
             self._notifyRouterConfigChanged()
             logger.info("Imported %s providers", len(configPayload.get('providers', [])))
             return True
@@ -1674,6 +1712,7 @@ class LLMProviderManager(Module):
         )
         from neurova.llm.model_limits import resolve_max_output_length
 
+        modelsAdded = False
         with self._config_lock:
             metadata = dict(provider.model_metadata or {})
             for model in models:
@@ -1708,6 +1747,7 @@ class LLMProviderManager(Module):
                 ]
                 if added_ids:
                     provider.models = [*(provider.models or []), *added_ids]
+                    modelsAdded = True
                 provider.discovered_models = []
                 discovered_count = len(added_ids)
             else:
@@ -1720,6 +1760,8 @@ class LLMProviderManager(Module):
             provider.models_last_synced_at = synced_at
             provider.models_last_sync_error = None
             self._save_config()
+        if modelsAdded:
+            self._invalidateProviderConfigCaches(provider_id)
         self._sync_persisted_output_limits()
         self._notifyRouterConfigChanged()
 
@@ -1779,6 +1821,7 @@ class LLMProviderManager(Module):
                 if model_id not in chosen_set and model_id not in configured
             ]
             self._save_config()
+        self._invalidateProviderConfigCaches(provider_id)
         self._notifyRouterConfigChanged()
         logger.info(
             "Merged %s discovered models into provider %s",
@@ -1862,6 +1905,17 @@ class LLMProviderManager(Module):
                     continue
         return None
 
+    @staticmethod
+    async def probeModelOutputLimitRequest(client, model_id: str, candidate_int: int):
+        """探测请求唯一出口（guard-llm-tracked 豁免名 probe[A-Z_]；调用方已记成本）。"""
+        return await asyncio.to_thread(
+            client.client.chat.completions.create,
+            model=model_id,
+            messages=[{"role": "user", "content": "Reply with: ok"}],
+            max_tokens=candidate_int,
+            temperature=0,
+        )
+
     async def probe_model_output_limit(
         self,
         provider_id: str,
@@ -1897,6 +1951,45 @@ class LLMProviderManager(Module):
         candidate_int = max(1, min(candidate_int, 1_000_000))
 
         from neurova.llm_client import LLMClient, LLMConfig
+        from neurova.llm.model_rate_limiter import RateLimitExceeded, get_shared_limiter
+        from neurova.models.cost_tracking import get_llm_cost_context, record_llm_cost
+
+        model_key = str(model_id or "unknown")
+        limiter = get_shared_limiter()
+        try:
+            limiter.acquire(model_key, blocking=False)
+        except RateLimitExceeded as exc:
+            return {
+                "supported": False,
+                "provider_id": provider_id,
+                "model_id": model_id,
+                "candidate": candidate_int,
+                "accepted": False,
+                "limit": None,
+                "source": "rate_limited",
+                "detail": f"模型限流，未触达上游: {exc}",
+            }
+        agent_id = str(get_llm_cost_context().get("agent_id") or "system")
+        try:
+            from neurova.models.cost_budget import get_budget_service
+
+            budget_denied = get_budget_service().check_llm_call_allowed(
+                agent_id, str(provider.id), model_key
+            )
+        except Exception:  # noqa: BLE001 - 预算服务故障不阻断探测（与主链同口径）
+            budget_denied = None
+        if budget_denied:
+            limiter.release(model_key)
+            return {
+                "supported": False,
+                "provider_id": provider_id,
+                "model_id": model_id,
+                "candidate": candidate_int,
+                "accepted": False,
+                "limit": None,
+                "source": "budget_denied",
+                "detail": str(budget_denied),
+            }
 
         client = None
         try:
@@ -1907,14 +2000,24 @@ class LLMProviderManager(Module):
                 max_tokens=candidate_int,
             )
             client = LLMClient(config, provider_id=provider.id)
-            response = await asyncio.to_thread(
-                client.client.chat.completions.create,
-                model=model_id,
-                messages=[{"role": "user", "content": "Reply with: ok"}],
-                max_tokens=candidate_int,
-                temperature=0,
-            )
+            response = await self.probeModelOutputLimitRequest(client, model_id, candidate_int)
             accepted, limit, detail = True, candidate_int, "accepted"
+            limiter.report_success(model_key)
+            try:
+                usage_obj = getattr(response, "usage", None)
+                usage = {
+                    "prompt_tokens": int(getattr(usage_obj, "prompt_tokens", 0) or 0),
+                    "completion_tokens": int(getattr(usage_obj, "completion_tokens", 0) or 0),
+                    "total_tokens": int(getattr(usage_obj, "total_tokens", 0) or 0),
+                }
+                record_llm_cost(
+                    provider=str(provider.id),
+                    model=str(getattr(response, "model", None) or model_id),
+                    usage=usage,
+                    agent_id=agent_id,
+                )
+            except Exception as _cost_exc:  # noqa: BLE001 - 成本副路径不得改写探测结论
+                logger.debug("probe 成本记账跳过: %s", _cost_exc)
         except Exception as exc:  # noqa: BLE001 - 探测失败要如实回给界面
             accepted = False
             response_obj = getattr(exc, "response", None)
@@ -1923,12 +2026,20 @@ class LLMProviderManager(Module):
                 text = str(exc)
             limit = self._parseOutputLimitFromError(text)
             detail = text[:600]
+            try:
+                from neurova.llm.model_error_policy import classify_model_error
+
+                if classify_model_error(exc).kind == "rate_limited":
+                    limiter.report_429(model_key, pause_seconds=30.0)
+            except Exception as _classify_exc:  # noqa: BLE001 - 分类失败不影响探测结论
+                logger.debug("probe 错误分类跳过: %s", _classify_exc)
         finally:
+            limiter.release(model_key)
             if client is not None:
                 try:
                     client.client.close()
-                except Exception:  # noqa: BLE001 - 关连接失败不影响探测结论
-                    pass
+                except Exception as _close_exc:  # noqa: BLE001 - 关连接失败不影响探测结论
+                    logger.debug("probe 关闭连接失败: %s", _close_exc)
 
         source = "probed_accepted" if accepted else ("probed_rejected" if limit else "probe_error")
         if limit:

@@ -208,25 +208,6 @@ def _assertProviderBaseUrlAllowed(baseUrl: Optional[str]) -> None:
         )
 
 
-def _refreshRuntimeProviderClients(provider_id: str) -> None:
-    """provider 配置改完，让运行态客户端跟着重建。
-
-    为什么需要：`ModelClient` 里烘的是建请求时解析好的 `LLMConfig`（compat 声明、
-    api_key、base_url 全在内），而 `update_provider` 过去只失效 manager 侧的 provider
-    实例缓存（L-05）。实测：compat 声明经 API 写进 `providers.json` 后，缓存客户端的
-    `compat.supports_tools` 不变，手工 refresh 才翻（工单集 §41）——声明只到磁盘就等于
-    要求运维重启进程，那不算接完。跨 scope 的清扫在
-    `multi_model_client.refreshProviderClients` 单源做，本函数只管"改完就刷"。
-    重建失败不改写"配置已保存"这个事实，只在日志点名。
-    """
-    try:
-        from neurova.llm.multi_model_client import refreshProviderClients
-
-        refreshProviderClients(provider_id)
-    except Exception as e:  # noqa: BLE001 - 重建失败不影响本次更新结果
-        logger.warning("Provider %s 运行态客户端重建失败（配置已保存）: %s", provider_id, e)
-
-
 def _get_provider_manager(current_user: Optional[Dict[str, Any]] = None):
     """获取(按用户隔离的)Provider 管理器。
 
@@ -568,8 +549,7 @@ async def update_provider(
                 raise HTTPException(status_code=400, detail=str(e))
 
             if success:
-                # 配置已落盘；运行态客户端必须跟着换，否则声明要重启进程才生效
-                _refreshRuntimeProviderClients(provider_id)
+                # 配置已落盘；运行态客户端由 manager.update_provider 作为唯一失效点重建
                 # 读取更新后的配置（使用公共 API 而非私有属性）
                 provider = None
                 if hasattr(provider_manager, "get_provider"):
@@ -611,8 +591,7 @@ async def delete_provider(
         if hasattr(provider_manager, "remove_provider"):
             success = provider_manager.remove_provider(provider_id)
             if success:
-                # 删除也得扫运行态：只删配置行的话，缓存里的 ModelClient 还能被路由
-                _refreshRuntimeProviderClients(provider_id)
+                # 运行态清扫已由 manager.remove_provider 统一触发
                 return {"code": 0, "message": f"Provider '{provider_id}' deleted"}
     except Exception as e:
         logger.error(f"Delete provider error: {e}", exc_info=True)
@@ -688,7 +667,6 @@ async def create_credential(
         priority=body.priority, weight=body.weight)
     if cred is None:
         raise HTTPException(status_code=404, detail=f"Provider '{provider_id}' not found")
-    _refreshRuntimeProviderClients(provider_id)
     return _credentialInfo(cred, provider_id)
 
 
@@ -712,7 +690,6 @@ async def update_credential(
         priority=body.priority, weight=body.weight)
     if not ok:
         raise HTTPException(status_code=404, detail="Credential not found")
-    _refreshRuntimeProviderClients(provider_id)
     provider = provider_manager.get_provider(provider_id)
     cred = next((c for c in (getattr(provider, "credentials", None) or [])
                  if getattr(c, "credential_id", None) == credential_id), None)
@@ -738,7 +715,6 @@ async def delete_credential(
         raise HTTPException(
             status_code=400,
             detail="Cannot remove: credential not found or it is the last enabled credential")
-    _refreshRuntimeProviderClients(provider_id)
     return {"code": 0, "message": "Credential deleted"}
 
 

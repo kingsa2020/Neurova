@@ -757,28 +757,56 @@ class MultiModelLLMClient:
             del self._clients[key]
         return len(keysToRemove)
 
+    def _reconcileCurrentClient(self, provider_id: str) -> None:
+        """provider 重建后校正活跃指针（须持 `_init_lock` 调用）。
+
+        只在原活跃模型属于该 provider 且对应客户端已消失（删模型/改名/
+        provider 被删或禁用）时重选，避免 `_current_*` 悬空让
+        `get_current_client` 退回任意首个客户端；优先该 provider 的
+        default_model，其次其首个客户端，再其次全局首个客户端。
+        """
+        if getattr(self, "_current_provider_id", None) != provider_id:
+            return
+        current_model = getattr(self, "_current_model", None)
+        provider_clients = [
+            c for c in self._clients.values()
+            if getattr(getattr(c, "provider", None), "id", None) == provider_id
+        ]
+        if current_model and any(c.model == current_model for c in provider_clients):
+            return
+        provider = self._provider_manager.get_provider(provider_id)
+        default_model = getattr(provider, "default_model", None) if provider else None
+        replacement = next(
+            (c for c in provider_clients if default_model and c.model == default_model),
+            provider_clients[0] if provider_clients else None,
+        )
+        if replacement is None and self._clients:
+            replacement = next(iter(self._clients.values()))
+        if replacement is not None:
+            self._current_provider_id = replacement.provider.id
+            self._current_model = replacement.model
+        else:
+            self._current_provider_id = None
+            self._current_model = None
+
     def refresh_provider(self, provider_id: str) -> bool:
         """刷新服务商客户端"""
         provider = self._provider_manager.get_provider(provider_id)
         if not provider:
             logger.warning("Provider %s not found", provider_id)
+
+        with self._init_lock:
             # 配置里已经没有它了，缓存里的客户端必须一起走：原实现只 warn 就 return，
             # 删掉 provider 之后运行态还能往它发请求（工单集 §41 实测复现）。
-            with self._init_lock:
-                self._dropProviderClients(provider_id)
-            return False
-
-        # 移除旧客户端
-        with self._init_lock:
             self._dropProviderClients(provider_id)
-
+            refreshed = False
             # 重新初始化
-            if provider.enabled and _providerCanBuildClient(provider):
+            if provider and provider.enabled and _providerCanBuildClient(provider):
                 self._initialize_provider_clients(provider)
                 logger.info("Refreshed provider %s", provider_id)
-                return True
-
-        return False
+                refreshed = True
+            self._reconcileCurrentClient(provider_id)
+        return refreshed
 
     def refresh_all_providers(self) -> None:
         """刷新所有服务商"""
@@ -1141,6 +1169,11 @@ class MultiModelLLMClient:
 
         ledger = AttemptLedger()
         self._lastAttemptLedger = ledger
+        # E-29：非流式切换上限与流式同源（cfg["max_switches"]）——此前只按候选
+        # 总数循环，设置页调小 max_switches 对非流式无效。
+        retry_cfg = _get_429_retry_config()
+        max_switches = max(1, int(retry_cfg.get("max_switches", 5)))
+        fail_count = 0
         for _attempt in range(max_attempts):
             if not client:
                 return last_result
@@ -1159,6 +1192,10 @@ class MultiModelLLMClient:
             ledger.finish(attempt, AttemptOutcome.FAILED,
                           error_summary=str(result.get("error") or ""))
             last_result = result
+            if result.get("local_gate_blocked"):
+                # E-28：本地限流闸门（暂停/并发/QPM 满）拒绝——不等待、不清全局暂停、
+                # 不重试同模型，直接诚实返回本地限流结果。
+                return result
             # R1 回退资格单源：语义表在 neurova.llm.routing.error_policy
             # （rate_limited/transient〔含 408/409/423/425 网关态〕/
             # model_not_found/authentication 可切；参数/上下文溢出/内容安全/
@@ -1175,7 +1212,7 @@ class MultiModelLLMClient:
 # 按间隔等待），耗尽才走跨模型回退。重试直调绕过熔断（见 _chat_with_retry），
 # 每次重试前清除自身 429 暂停
             if error_kind == "rate_limited":
-                cfg = _get_429_retry_config()
+                cfg = retry_cfg
                 from neurova.llm.model_rate_limiter import get_shared_limiter
 
                 _limiter = get_shared_limiter()
@@ -1207,7 +1244,12 @@ class MultiModelLLMClient:
             # 预算耗尽后同样放行切换。
             from neurova.llm.routing.error_policy import is_fallback_eligible
 
-            if not auto_failover or not is_fallback_eligible(result.get("error") or ""):
+            fail_count += 1
+            if (
+                not auto_failover
+                or not is_fallback_eligible(result.get("error") or "")
+                or fail_count >= max_switches
+            ):
                 return result
             logger.warning(
                 "auto 切换：%s/%s 失败（%s），尝试下一可用候选",
@@ -1237,7 +1279,15 @@ class MultiModelLLMClient:
             limiter.acquire(model_key, blocking=False)
         except RateLimitExceeded as e:
             client.increment_request(success=False)
-            return {"success": False, "error": f"模型限流: {e}", "model": model_key, "provider": client.provider.id}
+            # E-28：本地闸门拒绝不是上游 429（reason 恒为 paused/concurrency/qpm），
+            # 不得走等待重试/clear_pause；标记 local_gate_blocked 由外层快速失败。
+            return {
+                "success": False,
+                "error": f"模型限流: {e}",
+                "model": model_key,
+                "provider": client.provider.id,
+                "local_gate_blocked": True,
+            }
 
         try:
             start_time = time.time()
@@ -1582,10 +1632,9 @@ class MultiModelLLMClient:
                     limiter.acquire(model_key, blocking=False)
                     acquired = True
                 except RateLimitExceeded as e:
-                    # 原：立即死。现：统一走下方 429 决策——工具循环续轮撞上
-                    # 本轮自己上报的暂停不再断流。_acquire_blocked 标记避免把
-                    # 本地闸门拒绝误当上游 429（不升级暂停计数）。
-                    _blocked = LLMRateLimitError(f"模型限流 (rate limit): {e}")
+                    # E-28：本地闸门拒绝（暂停/并发/QPM 满）不是上游 429——
+                    # 标记后走下方“不等待+不清暂停”分支，绝不误 yield waiting 20s。
+                    _blocked = LLMRateLimitError(f"本地限流闸门拒绝: {e}")
                     _blocked._acquire_blocked = True
                     raise _blocked from e
                 # P1 修复: chat_stream 是同步生成器，无法 `async for`（TypeError）。
@@ -1961,6 +2010,11 @@ class MultiModelLLMClient:
                     if acquired:
                         limiter.release(model_key)
                         acquired = False
+                if getattr(e, "_acquire_blocked", False):
+                    # E-28：本地闸门拒绝不是上游 429——不等待、不清全局暂停、
+                    # 不重试同模型/不切上游候选，直接给诚实错误信封。
+                    yield _instream_error_dict(e)
+                    return
 # 同模型等待重试 → 切换容错 → exhausted + 死 ──
                 if yielded_any:
                     fail_count = 0

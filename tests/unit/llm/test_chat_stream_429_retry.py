@@ -13,8 +13,8 @@
 - 全部耗尽 → exhausted 事件 + 流内错误 dict（本轮此时才死）
 - 非流式 chat()：429 同模型等待重试后仍失败才走既有 failover；等待重试绕过
   per-provider 快速重试/熔断（10 次重试预算不喂爆 5 次阈值的熔断器）
-- 限流器新增 clear_pause：主动重试路径清除自身 429 暂停——工具循环续轮
-  撞上本轮自己上报的暂停不再断流
+- 本地限流闸门（暂停/并发/QPM 满）拒绝不是上游 429：直接快速失败，
+  不等待、不清除全局暂停、不向用户产生误导性 waiting 状态
 """
 
 import asyncio
@@ -216,19 +216,23 @@ class TestChatStreamSameModelRetry:
         assert statuses[0]["wait_seconds"] == 120.0
 
     @pytest.mark.asyncio
-    async def test_pre_paused_acquire_retries_instead_of_dying(self):
-        """工具循环续轮撞上本轮自己上报的 429 暂停：等待重试而非立即断流。"""
+    async def test_local_gate_fails_fast_without_wait_or_clearing_pause(self):
+        """本地闸门拒绝不是上游 429：快速失败、不等待、不清全局暂停。"""
         limiter = get_shared_limiter()
-        limiter.report_429("model-a", pause_seconds=5)
+        limiter.report_429("model-a", pause_seconds=60)
         inner = _ScriptedStream([[_chunk("ok")]])
         mmc = _make_mmc(_stream_client(inner, "model-a"))
 
         statuses, errors, chunks = _split(await collect(mmc.chat_stream([{"role": "user", "content": "hi"}])))
 
-        assert [c.content for c in chunks] == ["ok"]
-        assert errors == []
-        assert mmc._sleeps == [20.0]
-        assert statuses[0]["phase"] == "waiting"
+        assert chunks == [], "本地闸门拒绝不得触达上游并吐出内容"
+        assert errors, "本地闸门拒绝必须给出诚实错误信封"
+        assert not inner.calls, "本地闸门拒绝不得发起上游请求"
+        assert mmc._sleeps == [], "本地闸门拒绝不得按上游 429 等待 20s"
+        assert not [s for s in statuses if s.get("phase") == "waiting"], (
+            "本地闸门拒绝不得向前端 yield waiting(retry_status)"
+        )
+        assert limiter.pause_remaining("model-a") > 0, "本地闸门拒绝不得清除全局 429 暂停"
 
     @pytest.mark.asyncio
     async def test_midstream_429_resets_partial_and_retries(self):
