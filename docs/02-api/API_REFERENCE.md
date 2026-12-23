@@ -55,6 +55,7 @@
 ### 8. `/api/v1/providers` — `provider.py` | 需认证
 - CRUD: `GET` 列表 | `POST` 创建 | `GET/PUT/DELETE /{provider_id}`
 - 模型操作: `POST /activate-model` 激活模型 | `GET /active-model` 当前激活 | `GET /scopes` 作用域 | `GET /{provider_id}/models/discover` 发现模型 | `GET /{provider_id}/models/series` 系列 | `POST /{provider_id}/models/filter` 过滤 | `POST /{provider_id}/models/discover/merge` 合并发现结果 | `POST /{provider_id}/check-connection` 连通性检查
+- 配置写面（provider/凭据/模型/元数据/导入/重置/发现合并）由 `LLMProviderManager` 单点失效实例缓存与所有 scope 的运行态客户端；删除默认模型时自动回落首个剩余模型。
 
 ### 9. `/api/v1/skills` — `skill.py` | 需认证（路由级）
 - `GET` 列表 | `GET /{skill_id}` 详情 | `POST /{skill_id}/execute` 执行 | `PUT /{skill_id}/enable` 启用 | `PUT /{skill_id}/disable` 停用 | `GET /stats` 统计 | `POST /learn` 学习 | `GET /tips` 提示
@@ -65,7 +66,8 @@
 - 实测（活体 `tests/manual/languageFace_outOfBox_batch167.py` 第 [31]/[32]/[33] 项）：无凭证 `GET /settings` 与 `GET /settings/{key}` 都是 **401**，带凭证读一个不存在的键是 **404**——本行原先写的是「无认证」，与本批动过的那个面不符，按读数改；**附录里其余模块的「无需认证」整表仍未逐模块复核**（§6-158 留的那笔账一寸没变）
 
 ### 11. `/api/v1/logs` — `logs.py` | 需认证（路由级）
-- `GET` 系统日志 (level, limit, start_time, end_time) | `POST /search` 搜索 | `GET /levels` 日志级别 | `DELETE` 清空（管理员）
+- `GET` 日志列表（`level`/`source`/`limit`/`offset`；级别兼容 Priority 枚举与字符串） | `POST /search` 搜索（`query`/`level`/`source`/`start_time`/`end_time`/`limit`） | `GET /levels` 日志级别 | `DELETE` 清空（管理员）
+- 事件总线读取或清空异常按 R2 返回 **500** 并带原始原因，不再吞成空列表/成功响应。
 
 ### 12. `/api/v1/stats` — `stats.py` | 需认证
 - `GET` 总览 | `GET /system` 系统统计 | `GET /agents` Agent统计 | `GET /token-usage` Token用量 | `GET /usage-overview` 用量总览 | `GET /provider-usage` 供应商用量 | `GET /usage` 用量 | `GET /performance` 性能 | `GET /export` 导出

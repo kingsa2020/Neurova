@@ -17,6 +17,8 @@ LLM 服务商管理是 Neurova 的模型基础设施：统一管理多家 LLM �
 | OpenCode 供应商 | 新增 OpenCode 兼容供应商 | ✅ |
 | 流式原生异步化 | 所有 Provider 方法 async 化 | ✅ |
 | 用户隔离 | scope 级隔离（admin scopes 入口），API Key 按用户独立管理 | ✅ |
+| 运行态配置同步 | manager 作为唯一失效点：凭据/模型/元数据/导入/重置/发现合并后同步清实例缓存与全部 scope 的 ModelClient 缓存，并校正活跃模型指针 | ✅ |
+| 限流与探测一致 | 本地限流闸门拒绝快速失败、不等待、不清全局暂停；流式/非流式共用 `max_switches`；输出上限探测走共享限流/预算/成本与 429 上报 | ✅ |
 | 11 语言 i18n | 前端筛选面板支持 11 种语言 | ✅ |
 
 ## 关键文件
@@ -47,6 +49,13 @@ neurova/llm/
 ## 设计理念
 
 LLM 不是"一个 API 密钥"，而是"一个生态"。元数据化让系统自动理解每个模型的能力，智能路由确保每次请求都使用最合适的模型。
+
+## 运行态刷新与限流契约
+
+- **配置写面单点失效**：`LLMProviderManager` 的所有配置写入口（provider/凭据/模型元数据/删除/`import_config`/`reset_to_builtin`/发现合并）统一经 `_invalidateProviderConfigCaches` 失效 manager 实例缓存与跨 scope 运行态客户端；provider 端点不再自持刷新副本。
+- **活跃指针与默认模型**：`MultiModelLLMClient._reconcileCurrentClient` 在 provider 重建/删除/禁用后重选活跃模型（默认模型 → 该 provider 首客户端 → 全局首客户端）；`update_provider(models=...)` 删除默认模型时自动回落到首个剩余模型。
+- **模型输出上限探测**：`probe_model_output_limit` 经 `probeModelOutputLimitRequest` 请求出口执行，并在调用前后接共享限流 acquire/release、预算准入、`record_llm_cost` 与 429 暂停上报。
+- **本地闸门 vs 上游 429**：`RateLimitExceeded` 的本地闸门拒绝（`paused`/`concurrency`/`qpm`）在流式与非流式都快速返回错误信封，不等待 20s、不调用 `clear_pause`、不触达上游；上游真实 429 仍按 `max_retries`/`wait_budget` 退避，切换模型统一受 `max_switches` 约束。
 
 ## 相关文档
 
