@@ -251,12 +251,30 @@ class TestNoKnownVulnerableRuntimePackages:
         # 分号后带空白即识别失败——验证回调收到空对象，而 parseBody 仍能解析出全部字段；
         # 回调放行空对象时字段直达 handler，白名单/必填校验被绕过。修复线 4.13.16，
         # 覆盖 GHSA-5r4p-p66f-jhc7 的 4.13.11，下界随之抬升。
+        # 2026-12 公告 GHSA-fchq-xxfc-3c5m（CVE-2026-154431）：AWS Lambda 适配器在
+        # requestContext.domainName 缺席时用 Host 头拼请求 URL，未校验 Host 值；
+        # 如 `Host: x/admin#` 可让 Hono 按改写后的路径路由（经 ALB 路径规则时
+        # 绕过前置路径限制）。修复线 4.13.26，下界随之抬升。
         "hono": (
-            "4.13.16",
+            "4.13.26",
             ("node_modules/@hono/node-server", "node_modules/@modelcontextprotocol/sdk"),
-            "GHSA-5r4p-p66f-jhc7 + 2026-11 公告（未附编号）",
+            "GHSA-5r4p-p66f-jhc7 + 2026-11 公告（未附编号）+ "
+            "GHSA-fchq-xxfc-3c5m（CVE-2026-154431）",
             "serveStatic 与核心路由的双层解码差异；validator('form') 对 Content-Type "
-            "多参数/空白识别失效，验证回调收空对象、字段绕过白名单直达 handler",
+            "多参数/空白识别失效，验证回调收空对象、字段绕过白名单直达 handler；"
+            "AWS Lambda 适配器把未校验 Host 头拼入请求 URL 导致路径混淆",
+        ),
+        # 2026-12 公告 GHSA-f763-mv98-7rv9（CVE-2026-139877）：MySQL 服务端启用
+        # NO_BACKSLASH_ESCAPES 时 mysql2 客户端转义仍按反斜杠转义单引号，
+        # connection.query()/escape()/SqlString.escape()（文本协议）参数可被注入；
+        # connection.execute() 预处理语句不受影响。修复线 3.25.0；引入链
+        # @bytebase/dbhub 声明 ^3.13.0，区间可达但锁粘性（实解 3.24.6），由顶层
+        # overrides 抬升。
+        "mysql2": (
+            "3.25.0",
+            ("node_modules/@bytebase/dbhub",),
+            "GHSA-f763-mv98-7rv9（CVE-2026-139877）",
+            "NO_BACKSLASH_ESCAPES SQL 模式下客户端转义仍用反斜杠，query()/escape() 参数可注入",
         ),
         # 2026-11 公告批（同轮 npm audit 实扫）：@hono/node-server 2.0.0–2.1.5 两条——
         # WebSocket 升级中套接字 ECONNRESET 未处理，异步升级崩溃终止 Node 进程；
@@ -539,10 +557,16 @@ class TestNonPipAuditTreesStayAtTheAdvisoryFloors:
             "MCP server SDK：单请求内存耗尽、跨客户端串话、bearer 未校验受众",
         ),
         "hono": (
-            "4.13.16",
-            "GHSA-5r4p-p66f-jhc7 + 2026-11 公告（未附编号：validator('form') 对 "
-            "Content-Type 多参数/空白识别失效，字段绕过验证直达 handler）",
-            "serveStatic 二次解码绕过路由中间件；validator('form') 空对象放行",
+            "4.13.26",
+            "GHSA-5r4p-p66f-jhc7 + 2026-11 公告（未附编号）+ "
+            "GHSA-fchq-xxfc-3c5m（CVE-2026-154431）",
+            "serveStatic 二次解码绕过路由中间件；validator('form') 空对象放行；"
+            "AWS Lambda 适配器未校验 Host 头导致路径混淆",
+        ),
+        "mysql2": (
+            "3.25.0",
+            "GHSA-f763-mv98-7rv9（CVE-2026-139877）",
+            "NO_BACKSLASH_ESCAPES SQL 模式下 query()/escape() 文本协议参数可注入",
         ),
         "@hono/node-server": (
             "2.1.6",
