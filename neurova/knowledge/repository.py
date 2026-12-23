@@ -32,6 +32,7 @@ from typing import Any, Dict, Iterator, List, Optional, Tuple
 from neurova.core.logger import get_logger
 from neurova.core.tenant_scope import resolve_tenant, tenant_matches
 from neurova.knowledge.foundation.entry_ledger import EntryLedger
+from neurova.knowledge.foundation.erasure import eraseEntryInAuthority, isComplete
 from neurova.knowledge.foundation.knowledge_facts import (
     ADOPTION_OUTCOMES,
     KnowledgeFactStore,
@@ -2311,7 +2312,7 @@ class KnowledgeRepository:
             faces[face] = ({"state": "not_attempted", "count": 0,
                             "detail": "前面有面失败，本轮不推进"}
                            if _blocked() else action())
-        complete = not _blocked()
+        complete = isComplete({"faces": faces})
         if not complete:
             logger.error("条目擦除未完成 %s：%s", knowledge_id,
                          {k: v.get("state") for k, v in faces.items()
@@ -2321,12 +2322,10 @@ class KnowledgeRepository:
 
     def _eraseAuthorityCopies(self, knowledgeId: str, reason: str) -> Dict[str, Any]:
         """权威库那一侧交棒给擦除喉——DELETE 只许有那一份实现。"""
-        from neurova.knowledge.foundation.erasure import EntryErasure
-
         names = ("facts", "assertions", "derivations", "conflicts", "subjects", "activities")
         store = KnowledgeFactStore(self._narrative_db_path)
         try:
-            return EntryErasure(store).eraseEntry(knowledgeId, reason=reason)
+            return eraseEntryInAuthority(store, knowledgeId, reason=reason)
         except Exception as e:  # noqa: BLE001 - 擦除失败必须点名，不能折成"删好了"
             logger.error("权威库条目擦除失败 %s: %s", knowledgeId, e)
             return {n: {"state": "failed", "count": 0, "detail": str(e)} for n in names}

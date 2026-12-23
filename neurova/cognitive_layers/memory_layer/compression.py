@@ -69,7 +69,6 @@ class MemoryCompressor:
 
     def __init__(
         self,
-        storage: Any = None,
         llm_client: Any = None,
         config: Optional[Dict[str, Any]] = None,
     ):
@@ -77,11 +76,9 @@ class MemoryCompressor:
         初始化记忆压缩器
 
         Args:
-            storage: 存储后端
             llm_client: LLM客户端
             config: 配置字典
         """
-        self._storage = storage
         self._llm_client = llm_client
         self._config = config or {}
         self._lock = threading.RLock()
@@ -154,30 +151,6 @@ class MemoryCompressor:
                 duration_ms=(time.time() - start_time) * 1000,
                 details={"error": str(e)},
             )
-
-    def _get_old_memories(
-        self,
-        days: int = 30,
-        limit: int = 1000,
-    ) -> List[Dict[str, Any]]:
-        """
-        获取旧记忆
-
-        Args:
-            days: 天数限制
-            limit: 数量限制
-
-        Returns:
-            旧记忆列表
-        """
-        if not self._storage:
-            return []
-
-        try:
-            return self._storage.get_recent_memories(days=days, limit=limit)
-        except Exception as e:
-            logger.warning("Failed to get old memories: %s", e)
-            return []
 
     def _tier_compression(
         self,
@@ -964,22 +937,6 @@ class MemoryCompressor:
             logger.warning("LLM merge summary generation failed: %s", e)
             return None
 
-    def _cleanup_compressed(self, original_ids: List[str]) -> None:
-        """
-        清理被压缩的记忆
-
-        Args:
-            original_ids: 原始记忆ID列表
-        """
-        if not self._storage:
-            return
-
-        for memory_id in original_ids:
-            try:
-                self._storage.delete_memory(memory_id)
-            except Exception as e:
-                logger.warning("Failed to delete compressed memory %s: %s", memory_id, e)
-
     def get_stats(self) -> Dict[str, Any]:
         """
         获取压缩器统计信息
@@ -1005,7 +962,6 @@ _compressor_lock = threading.Lock()
 
 
 def get_memory_compressor(
-    storage: Any = None,
     llm_client: Any = None,
     config: Optional[Dict[str, Any]] = None,
 ) -> MemoryCompressor:
@@ -1013,7 +969,6 @@ def get_memory_compressor(
     获取全局记忆压缩器单例
 
     Args:
-        storage: 存储后端
         llm_client: LLM客户端
         config: 配置字典
 
@@ -1025,7 +980,6 @@ def get_memory_compressor(
         with _compressor_lock:
             if _memory_compressor is None:
                 _memory_compressor = MemoryCompressor(
-                    storage=storage,
                     llm_client=llm_client,
                     config=config,
                 )

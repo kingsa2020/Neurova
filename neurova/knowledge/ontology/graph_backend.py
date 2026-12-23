@@ -248,7 +248,6 @@ class OxigraphBackend:
         return value
 
     def conceptTerms(self, tenantId: str = "default") -> List[Dict[str, str]]:
-        graph = self._graphIri(tenantId)
         kinds: Dict[str, str] = {}
         labels: Dict[str, str] = {}
         for quad in self._store.quads_for_pattern(

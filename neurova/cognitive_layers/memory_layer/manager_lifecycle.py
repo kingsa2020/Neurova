@@ -456,7 +456,6 @@ class MemoryLifecycleMixin:
             }
 
         compressor = get_memory_compressor(
-            storage=self.storage,
             llm_client=None,
             config={
                 "similarity_threshold": sim_threshold,

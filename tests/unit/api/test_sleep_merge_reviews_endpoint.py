@@ -20,7 +20,7 @@ def test_mergeReviewQueueReadAndResolve():
     app = FastAPI()
     app.include_router(sleep_api.router, prefix="/api/v1/sleep")
     client = TestClient(app)
-    consolidation = SleepConsolidation(memory_manager=None, storage=None)
+    consolidation = SleepConsolidation(memory_manager=None)
     consolidation._merge_review_store.enqueue(
         {
             "review_id": "review-1", "merge_id": "merged-1", "status": "pending",

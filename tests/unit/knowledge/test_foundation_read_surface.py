@@ -19,7 +19,6 @@ from neurova.knowledge.foundation.knowledge_facts import KnowledgeFactStore
 from neurova.knowledge.foundation.read_surface import (
     FactSurface,
     FactSurfaceConfig,
-    mergeIntoLegacy,
     recordHitsAsInjection,
 )
 from neurova.knowledge.foundation.reconcile import FoundationReconciler
@@ -119,7 +118,6 @@ class TestReadSurfaceGate:
 
         assert surface.enabled is False
         assert surface.search("蜂群 限流", limit=5) == [], "关闸必须自己就不产出候选，而不是指望调用方忘记调用"
-        assert mergeIntoLegacy([{"knowledge_id": "a"}], [], limit=3) == [{"knowledge_id": "a", "record_kind": "narrative"}]
 
     def test_gateOnReturnsFactHitsWithLineageHandle(self, triples):
         surface = FactSurface(triples, FactSurfaceConfig(enabled=True))
@@ -141,18 +139,6 @@ class TestReadSurfaceGate:
         assert [h["knowledge_id"] for h in plain.rankHits(hits)] == \
                [h["knowledge_id"] for h in sorted(hits, key=lambda h: (-h["fact_score"],
                                                                       h["knowledge_id"]))]
-
-    def test_mergeInterleavesBothPoolsWithoutLosingEither(self, triples):
-        facts = FactSurface(triples, FactSurfaceConfig(enabled=True)).search("笔记", limit=3)
-        assert facts, "事实池为空时这条判据是空的"
-        store = triples
-        narrative = [{"knowledge_id": "kn_legacy_1"}, {"knowledge_id": "kn_legacy_2"}]
-
-        merged = mergeIntoLegacy(narrative, facts, limit=5)
-
-        assert {m["knowledge_id"] for m in merged} >= {"kn_legacy_1", "kn_legacy_2"}
-        assert any(m.get("record_kind") == "fact" for m in merged)
-        assert len(merged) == len({m["knowledge_id"] for m in merged}), "合并不得产生重复 id"
 
     def test_injectionCountingOnlyAppliesToFactHits(self, triples):
         store = triples

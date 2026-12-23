@@ -32,7 +32,7 @@ U2 的行集缓存（query_cache.py）免掉了「同一查询重复求值」，
 from __future__ import annotations
 
 import threading
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from typing import Any, Dict, Optional, Tuple
 
 from neurova.core.cache import MemoryCache
@@ -47,6 +47,9 @@ logger = get_logger(__name__)
 GRAPH_CACHE_CAPACITY_ENV = "NEUROVA_ONTOLOGY_GRAPH_CACHE"
 #: 缺省容量：图对象比行集重得多，缺省只留个位数的 (租户, agent) 组合
 DEFAULT_GRAPH_CACHE_CAPACITY = 4
+#: 条目锁固定分片数（审计 Knowledge F-16）：按 key 哈希取模，恒有界；
+#: 不同 key 落在同一片只增加一次串行机会，不生成无界 dict 项。
+ENTRY_LOCK_SHARD_COUNT = 64
 
 _MISS = object()
 
@@ -131,7 +134,9 @@ class GraphProjectionCache:
         self._cache: Optional[MemoryCache] = (
             MemoryCache(capacity=self._capacity, cleanup_interval=0)
             if self._capacity > 0 else None)
-        self._entryLocks: Dict[Tuple[str, str, bool], threading.RLock] = {}
+        self._entryLocks: Tuple[threading.RLock, ...] = tuple(
+            threading.RLock() for _ in range(ENTRY_LOCK_SHARD_COUNT)
+        )
         # 观测计数（stats 读面与判据用）
         self._fullRebuilds = 0
         self._incrementalSplices = 0
@@ -146,25 +151,46 @@ class GraphProjectionCache:
         return self._cache is not None
 
     def _entryLock(self, key: Tuple[str, str, bool]) -> threading.RLock:
-        with self._lock:
-            lock = self._entryLocks.get(key)
-            if lock is None:
-                lock = threading.RLock()
-                self._entryLocks[key] = lock
-            return lock
+        # Python 字符串哈希按进程随机化、同进程稳定：同 key 恒落同一分片，
+        # 不同 key 至多共享分片，锁表大小不随 (tenant, agent) 组合增长。
+        return self._entryLocks[hash(key) % len(self._entryLocks)]
 
     @contextmanager
     def reading(self, store: Any, *, tenantId: str, agentId: Any,
                 includeMetadata: bool = False):
         """取出（或增量拼接出）当前投影图，并在条目锁内交给调用方求值。"""
-        meta = bool(includeMetadata)
-        if self._cache is None:
-            yield self._buildFull(store, tenantId, agentId, meta)
-            return
-        key = (str(tenantId or "default"), str(agentId) if agentId else "", meta)
-        with self._entryLock(key):
-            graph = self._resolve(store, tenantId, agentId, key, meta)
+        with self.readingSnapshot(
+            store, tenantId=tenantId, agentId=agentId,
+            includeMetadata=includeMetadata,
+        ) as (graph, _snapshotKey):
             yield graph
+
+    @contextmanager
+    def readingSnapshot(self, store: Any, *, tenantId: str, agentId: Any,
+                        includeMetadata: bool = False, keyBuilder: Any = None):
+        """在条目锁内交出当前图，并在同一 store._lock 临界区内算快照键。
+
+        审计 Knowledge F-16：行集缓存键与投影图必须描述同一库状态。启用图缓存
+        时本方法先持条目锁，再持 store._lock 解析（或增量拼接）图并把
+        `keyBuilder()` 放在同一临界区调用；退出 store 锁后仍持条目锁直至调用方
+        求值结束，图不会被其它线程的增量拼接原地改写。图缓存禁用时同样在
+        store._lock 内先建图再算键，退化为直查也保持同一快照语义。
+        """
+        meta = bool(includeMetadata)
+        key = (str(tenantId or "default"), str(agentId) if agentId else "", meta)
+        storeLock = getattr(store, "_lock", None)
+        lockCtx = storeLock if storeLock is not None else nullcontext()
+        if self._cache is None:
+            with lockCtx:
+                graph = self._buildFull(store, tenantId, agentId, meta)
+                snapshotKey = keyBuilder() if keyBuilder is not None else None
+            yield graph, snapshotKey
+            return
+        with self._entryLock(key):
+            with lockCtx:
+                graph = self._resolve(store, tenantId, agentId, key, meta)
+                snapshotKey = keyBuilder() if keyBuilder is not None else None
+            yield graph, snapshotKey
 
     def _resolve(self, store: Any, tenantId: str, agentId: Any,
                  key: Tuple[str, str, bool], includeMetadata: bool = False):
@@ -188,8 +214,9 @@ class GraphProjectionCache:
                     graph = self._buildFull(store, tenantId, agentId, True)
                 else:
                     self._splice(store, graph, tenantId, agentId, dirty, gone)
-                    self._incrementalSplices += 1
-                    self._subjectsSpliced += len(dirty) + len(gone)
+                    with self._lock:
+                        self._incrementalSplices += 1
+                        self._subjectsSpliced += len(dirty) + len(gone)
             with self._lock:
                 self._cache.set(key, {"graph": graph, "termsFp": termsFp,
                                       "subjectFps": subjectFps})
@@ -212,7 +239,8 @@ class GraphProjectionCache:
                                   includeFactMetadata=bool(includeMetadata))
         graph = rdflib.Graph()
         graph.parse(data=turtleText, format="turtle")
-        self._fullRebuilds += 1
+        with self._lock:
+            self._fullRebuilds += 1
         return graph
 
     def _splice(self, store: Any, graph: Any, tenantId: str, agentId: Any,
@@ -222,14 +250,17 @@ class GraphProjectionCache:
 
         from neurova.knowledge.ontology.turtle import NAMESPACE, iriLocal, serializeAll
 
-        for key in list(dirty) + list(gone):
-            graph.remove((rdflib.URIRef(NAMESPACE + iriLocal(key)),
-                          None, None))
+        # 先完成子图投影与解析，再动已缓存的图：serializeAll 抛错时不留半改图。
+        subgraph = None
         if dirty:
             subgraphText = serializeAll(store, tenantId=str(tenantId or "default"),
                                         agentId=agentId, subjectKeys=dirty)
             subgraph = rdflib.Graph()
             subgraph.parse(data=subgraphText, format="turtle")
+        for key in list(dirty) + list(gone):
+            graph.remove((rdflib.URIRef(NAMESPACE + iriLocal(key)),
+                          None, None))
+        if subgraph is not None:
             for triple in subgraph:
                 graph.add(triple)
 

@@ -164,38 +164,32 @@ class TestSleepConsolidationConstructorAcceptsMemoryManager:
         consolidation = SleepConsolidation(memory_manager=mock_memory_manager)
         assert consolidation.memory_manager is mock_memory_manager
 
-    def test_constructor_accepts_storage_keyword(self):
-        """构造函数应该接受 storage 关键字参数"""
+    def test_constructor_rejects_retired_storage_keyword(self):
+        """storage 旁路已按 Knowledge F-06 退役：不再是构造参数"""
         from neurova.cognitive_layers.memory_layer.sleep import SleepConsolidation
-        
-        mock_storage = Mock()
-        
-        # 这应该不会抛出 TypeError
-        consolidation = SleepConsolidation(storage=mock_storage)
-        assert consolidation.storage is mock_storage
+
+        with pytest.raises(TypeError):
+            SleepConsolidation(storage=Mock())
 
     def test_constructor_accepts_all_parameters(self):
         """构造函数应该接受所有参数"""
         from neurova.cognitive_layers.memory_layer.sleep import SleepConsolidation
-        
+
         mock_memory_manager = Mock()
         mock_memory_manager.memoryScope.return_value = ("default", "default")
         mock_memory_manager.request_scope.return_value = contextlib.nullcontext()
-        mock_storage = Mock()
-        
+
         consolidation = SleepConsolidation(
             similarity_threshold=0.8,
             archive_threshold=25.0,
             decay_rate=0.05,
             memory_manager=mock_memory_manager,
-            storage=mock_storage,
         )
-        
+
         assert consolidation.similarity_threshold == 0.8
         assert consolidation.archive_threshold == 25.0
         assert consolidation.decay_rate == 0.05
         assert consolidation.memory_manager is mock_memory_manager
-        assert consolidation.storage is mock_storage
 
 
 class TestAgentCoreConnectsIdleTrackerAndSleepConsolidation:
@@ -211,20 +205,12 @@ class TestAgentCoreConnectsIdleTrackerAndSleepConsolidation:
         mock_memory_manager = Mock()
         mock_memory_manager.memoryScope.return_value = ("default", "default")
         mock_memory_manager.request_scope.return_value = contextlib.nullcontext()
-        mock_storage = Mock()
-        
-        # 当前代码会抛出 TypeError，因为 SleepConsolidation 不接受这些参数
-        # 修复后，这应该成功
-        try:
-            consolidation = SleepConsolidation(
-                memory_manager=mock_memory_manager,
-                storage=mock_storage,
-            )
-            # 如果成功，验证参数被保存
-            assert consolidation.memory_manager is mock_memory_manager
-            assert consolidation.storage is mock_storage
-        except TypeError as e:
-            pytest.fail(f"SleepConsolidation 构造函数不接受 memory_manager/storage 参数: {e}")
+
+        consolidation = SleepConsolidation(
+            memory_manager=mock_memory_manager,
+        )
+        assert consolidation.memory_manager is mock_memory_manager
+        assert not hasattr(consolidation, "storage")
 
 
 if __name__ == "__main__":

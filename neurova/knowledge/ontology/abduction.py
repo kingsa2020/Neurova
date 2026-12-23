@@ -91,8 +91,6 @@ def explainGoal(store: Any, subjectLabel: str, predicate: str, objectTerm: str,
     from .rule_engine import ForwardChainingEngine
 
     engine = ForwardChainingEngine(store)
-    key = store.resolveSubjectKey(agentId, subjectLabel, tenantId=tenantId) \
-        if hasattr(store, "resolveSubjectKey") else ""
     row = None
     with store._lock:
         goalClause, goalParams = tenant_sql_where(tenantId)

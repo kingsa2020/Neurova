@@ -159,6 +159,8 @@ class MemoryManager(
         if db_path == _DEFAULT_DB_SENTINEL:
             db_path = resolveManagerSymbol(globals(), "_default_db_path_for")(agent_id)
         assertNotUnderProductionMemory(db_path, "主记忆库")
+        if not str(db_path).startswith(":memory:") and os.path.dirname(str(db_path)):
+            os.makedirs(os.path.dirname(str(db_path)), exist_ok=True)
         self._db_path = db_path
         self._agent_id = agent_id
         self._neuser_id = neuser_id
@@ -191,7 +193,6 @@ class MemoryManager(
         self._cueTextsByMemory: Dict[str, List[str]] = {}
 
         # 子模块引用（延迟初始化）
-        self._storage = None
         # 运行期增量维护的向量库（MoE 路由器自建的那个，见
         # register_runtime_vector_store）；未起 MoE 时为 None
         self._runtime_vector_store = None
@@ -209,7 +210,7 @@ class MemoryManager(
         try:
             from neurova.cognitive_layers.memory_layer.conversation_buffer import MemoryWriteQueue
             self._write_queue = MemoryWriteQueue(
-                storage=None, agent_id=agent_id, memory_manager=self,
+                agent_id=agent_id, memory_manager=self,
             )
         except Exception as e:
             logger.warning("MemoryWriteQueue init failed (fallback to None): %s", e)
@@ -248,11 +249,8 @@ class MemoryManager(
         self._emotion_module = EmotionModule(db_path=db_path)
         self._emotion_module.init()
 
-        # MemoryStorage 实例（提供 get_recent_memories / delete_memory 等接口）
-        # Bug 8 修复：原 self._storage = None 永远不被重新赋值，导致下游 8 处调用方 AttributeError
-        self._init_storage()
-
-        # SQLite 持久化（记忆跨重启保留）
+        # SQLite 持久化（记忆跨重启保留）——正文唯一权威落点，
+        # 不再旁挂空的 JSON MemoryStorage（审计 Knowledge F-06）。
         self._init_persistence_db()
         self._load_from_db()
 

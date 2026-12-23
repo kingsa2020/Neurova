@@ -110,7 +110,7 @@ FAMILIES = {
     "manager_storage": (
         "MemoryStorageMixin",
         {
-            "_init_storage", "_init_persistence_db", "_row_to_memory", "storage",
+            "_init_persistence_db", "_row_to_memory",
             "persistenceDbPath", "bodyMemoryCount", "searchMemoriesFulltext",
             "_findBodyRow", "creditRecallHits", "markSimulatedRecall",
             "temperature_distribution", "iterBodyMemories", "adjustBodyTemperature",
@@ -128,7 +128,8 @@ FAMILIES = {
         {
             "_content_gate_key", "_gate_key", "_ensure_content_index",
             "_content_gate_lookup", "_sync_content_index", "_applyContentChange",
-            "_dropFromRecallVectorStores", "_embeddingForNewRow", "remember",
+            "_dropFromRecallVectorStores", "_syncMemoryRecallIndexes",
+            "_embeddingForNewRow", "remember",
             "_attachRuleAssociationCues", "_indexMemoryWithCues",
             "deriveRuleAssociationCues", "generateModelAssociationCues",
             "get_associationCues", "refresh_associationCues", "associationCueTexts",
@@ -531,13 +532,12 @@ def testRemainingDomainLoggersUseLegacyFacade(legacyManager, monkeypatch):
     def failEmotion(_text):
         raise RuntimeError("remaining logger probe")
 
-    legacyManager._init_storage()
     monkeypatch.setattr(legacyManager._emotion_module, "analyze_text_emotion", failEmotion)
     legacyManager.analyze_emotion("remaining logger probe")
     legacyManager._ensure_self_model_module()
     legacyManager._ensure_relation_module()
 
-    assert len(loggerProbe.messages) >= 4, loggerProbe.messages
+    assert len(loggerProbe.messages) >= 3, loggerProbe.messages
 
 
 def testSqliteWholeModuleRebindingStillControlsStorage(monkeypatch, tmp_path):

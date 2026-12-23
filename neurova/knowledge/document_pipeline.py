@@ -622,16 +622,6 @@ def _headingStack(spans: List[Tuple[int, int, str]], position: int) -> List[str]
     return [text for _level, text in stack]
 
 
-def _pageFor(position: int, spans: List[Tuple[int, int]]) -> int:
-    page = 1
-    for index, (start, end) in enumerate(spans, start=1):
-        if start <= position < end:
-            return index
-        if position >= end:
-            page = index
-    return page
-
-
 def _markdownHeadingSpans(content: str) -> List[Tuple[int, int, str]]:
     spans: List[Tuple[int, int, str]] = []
     position = 0

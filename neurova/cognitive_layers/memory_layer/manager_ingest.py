@@ -251,12 +251,8 @@ class MemoryIngestMixin:
             store.dropAttempt(mem.id)
         self.invalidateAssociationCueIndex()
         self._attachRuleAssociationCues(mem)
-        # 线索为 0 时上一步不 upsert 倒排，这里无条件跟一次（内部先 remove 再 insert）
-        self._indexMemoryWithCues(mem)
-
-        self._dropFromRecallVectorStores(mem.id)
-        self._sync_runtime_vector_store(memory_id=mem.id)
-        self._sync_runtime_vector_store(mem)
+        # 改写后的关键词/向量/运行期召回面统一走同一同步入口
+        self._syncMemoryRecallIndexes(mem, contentChanged=True)
 
     def _dropFromRecallVectorStores(self, memoryId: str) -> None:
         """从按隔离键缓存的召回向量库里摘掉该条，令下一次查询按新内容重编。
@@ -269,6 +265,53 @@ class MemoryIngestMixin:
                 store.remove_documents(lambda indexed_id: indexed_id == memoryId)
             except Exception:  # noqa: BLE001 - 摘除失败由下一次全量重建收敛
                 logger.debug("召回向量库摘除失败: %s", memoryId, exc_info=True)
+
+    def _syncMemoryRecallIndexes(
+        self,
+        mem: "Memory" = None,
+        *,
+        memoryId: str = "",
+        removed: bool = False,
+        contentChanged: bool = False,
+        keywordCues: Optional[List[str]] = None,
+    ) -> None:
+        """单条记忆的召回索引同步唯一入口。
+
+        写入 / 内容改写 / 删除 / 重载四条路径都从这里走：关键词倒排、按隔离键
+        缓存的召回向量库、运行期（MoE）向量库各只维护一处同步逻辑。任何一条
+        路径单独写第二套同步，就会在另一条路径漏掉某个索引面。
+        """
+        mid = str(memoryId or (getattr(mem, "id", "") or ""))
+        if not mid:
+            return
+        try:
+            from neurova.cognitive_layers.memory_layer.semantic_search import (
+                get_semantic_search,
+            )
+
+            search = get_semantic_search()
+            if removed:
+                search.remove_memory_index(mid)
+            elif mem is not None:
+                cues = keywordCues
+                if cues is None:
+                    try:
+                        cues = [cue["cue_text"] for cue in self.get_associationCues(mid)]
+                    except Exception:  # noqa: BLE001 - 线索缺席只影响词面扩展
+                        cues = []
+                search.upsert_memory_index(mem.to_dict(), cues=cues)
+        except Exception:  # noqa: BLE001 - 索引维护失败不阻断记忆写入/删除
+            logger.debug("关键词索引同步失败: %s", mid, exc_info=True)
+        if removed:
+            self._dropFromRecallVectorStores(mid)
+            self._sync_runtime_vector_store(memory_id=mid)
+            return
+        if mem is None:
+            return
+        if contentChanged:
+            self._dropFromRecallVectorStores(mid)
+            self._sync_runtime_vector_store(memory_id=mid)
+        self._sync_runtime_vector_store(mem)
 
     def _embeddingForNewRow(self, content: str) -> Optional[List[float]]:
         """新行的向量在建行这一处算出来——该列的生产者从此不止一次性回填脚本一个。
@@ -704,16 +747,8 @@ class MemoryIngestMixin:
             gated_key = self._content_gate_key(mem)
             if gated_key is not None:
                 self._content_index[gated_key] = mem_id
-            # 审计 P1-D6：关键词倒排增量维护（替代 recall 每查询全量重建）
-            try:
-                from neurova.cognitive_layers.memory_layer.semantic_search import (
-                    get_semantic_search,
-                )
-
-                get_semantic_search().upsert_memory_index(mem.to_dict())
-            except Exception:  # noqa: BLE001 - 索引维护失败不阻断记忆写入
-                logger.debug("关键词索引增量维护失败: %s", mem_id, exc_info=True)
-            self._sync_runtime_vector_store(mem)
+            # 召回索引统一同步（关键词倒排 + 运行期向量库；规则线索稍后补入）
+            self._syncMemoryRecallIndexes(mem, keywordCues=[])
             self._stats["remember_count"] += 1
             self._stats["total_memories"] = len(self._memories)
 
@@ -1446,16 +1481,8 @@ class MemoryIngestMixin:
         return removed
 
     def _drop_from_recall_indexes(self, memory_id: str) -> None:
-        """把一条记忆从关键词倒排与运行期向量库摘掉（与 forget 的硬删同一口径）。"""
-        try:
-            from neurova.cognitive_layers.memory_layer.semantic_search import (
-                get_semantic_search,
-            )
-
-            get_semantic_search().remove_memory_index(memory_id)
-        except Exception:  # noqa: BLE001 - 索引维护失败不阻断撤销
-            logger.debug("关键词索引增量摘除失败: %s", memory_id, exc_info=True)
-        self._sync_runtime_vector_store(memory_id=memory_id)
+        """把一条记忆从全部召回索引摘掉（与 forget 的硬删同一口径）。"""
+        self._syncMemoryRecallIndexes(memoryId=memory_id, removed=True)
 
     def update_memory(self, memory_id: str, *, agent_wide: bool = False, **kwargs) -> bool:
         """更新记忆

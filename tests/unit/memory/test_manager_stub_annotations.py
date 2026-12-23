@@ -129,7 +129,7 @@ class TestAnnotationHonesty:
 
     def test_annotation_guard_scans_domain_owners(self, manager_source):
         for marker in (
-            "def remember(", "def recall(", "def _init_storage(",
+            "def remember(", "def recall(",
             "def archive_memory(", "def explain_memory(",
         ):
             assert marker in manager_source, f"标注诚实性守卫漏扫领域实现：{marker}"

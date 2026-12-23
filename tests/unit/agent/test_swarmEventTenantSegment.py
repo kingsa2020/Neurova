@@ -7,7 +7,6 @@
   事件带 tenant_id，缺省空串；
 - 旧库（v1 表结构、user_version=1）打开时经版本化迁移自动补列，
   历史行 tenant_id 为空串，新写入带租户；
-- tenantDistribution：按事件类型跨租户计数，只采信带租户段的信号；
 - mirrorFromLedger 支持租户段透传（记录自带优先，参数兜底）。
 
 库层支持为本卡交付范围；生产唯一写入方在 swarm.py（禁碰在途件），
@@ -100,46 +99,6 @@ def test_legacyDbWithoutTenantColumnAutoMigrates(tmp_path):
             conn2.close()
     finally:
         store.close()
-
-
-def test_tenantDistributionCountsSegmentedOnly(tmp_path):
-    """跨租户计数只采信带段信号；无段行单列 unsegmented；可按事件类型
-    过滤，也可全类型统计。"""
-    store = SwarmEventStore(str(tmp_path / "swarm.db"))
-    try:
-        store.append("s1", "member_chunk", {}, tenant_id="dept-a")
-        store.append("s2", "member_chunk", {}, tenant_id="dept-a")
-        store.append("s3", "spawned", {}, tenant_id="dept-b")
-        store.append("s4", "member_chunk", {})
-
-        dist = store.tenantDistribution("member_chunk")
-        allDist = store.tenantDistribution("")
-    finally:
-        store.close()
-
-    assert dist["event_type"] == "member_chunk"
-    assert dist["distribution"] == {"dept-a": 2}
-    assert dist["distinct_tenants"] == 1
-    assert dist["segmented"] == 2
-    assert dist["unsegmented"] == 1
-    assert dist["total"] == 3
-    assert allDist["total"] == 4
-    assert allDist["distribution"] == {"dept-a": 2, "dept-b": 1}
-
-
-def test_tenantDistributionWindowExcludesOldEvents(tmp_path):
-    store = SwarmEventStore(str(tmp_path / "swarm.db"))
-    try:
-        store.append("s1", "member_chunk", {}, tenant_id="dept-a",
-                     occurred_at="2026-01-01T00:00:00+00:00")
-        store.append("s2", "member_chunk", {}, tenant_id="dept-b")
-
-        dist = store.tenantDistribution("member_chunk", windowSeconds=7 * 86400.0)
-    finally:
-        store.close()
-
-    assert dist["distribution"] == {"dept-b": 1}
-    assert dist["total"] == 1
 
 
 def test_mirrorFromLedgerCarriesTenant(tmp_path):

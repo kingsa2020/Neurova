@@ -539,34 +539,6 @@ class MemoryStorageMixin:
              AND memories.user_id=excluded.user_id"""
     )
 
-    def _init_storage(self):
-        """初始化 MemoryStorage 实例（提供 get_recent_memories / delete_memory 等接口）
-
-        Bug 8 修复：原 __init__ 中 self._storage = None 后从未重新赋值，
-        导致 mem_core.py / compression.py / memory_layer.py 共 8 处调用方
-        在访问 storage.get_recent_memories / storage.delete_memory 时 AttributeError。
-        """
-        try:
-            from neurova.cognitive_layers.memory_layer.storage import MemoryStorage
-
-            # `db_path=":memory:"` / 纯文件名这类没有目录的库，`dirname` 是空串——
-            # 旧写法 `or "."` 于是把 JSON 存储落进**进程 CWD**（跑测时即仓库根）。
-            # 落点规则：有库目录就与库同目录（既有契约）；没有就由数据根推导
-            # （与 `storage.defaultStorageDir()` 同一纪律：先有唯一的根，再谈根下叫什么）。
-            db_dir = os.path.dirname(self._db_path)
-            if not db_dir:
-                from neurova.core.data_root import dataLanding
-
-                storage_dir = str(dataLanding("memory_storage"))
-            else:
-                storage_dir = os.path.join(db_dir, "memory_storage")
-            os.makedirs(storage_dir, exist_ok=True)
-            self._storage = MemoryStorage(storage_dir=storage_dir)
-            logger.debug("MemoryStorage initialized: %s", storage_dir)
-        except Exception as e:
-            logger.warning("MemoryStorage init failed: %s", e)
-            self._storage = None
-
     def _init_persistence_db(self):
         """初始化 SQLite 持久化数据库"""
         try:
@@ -729,10 +701,6 @@ class MemoryStorageMixin:
                 if "mentioned_at" in row.keys() and row["mentioned_at"] else None
             ),
         )
-
-    @property
-    def storage(self):
-        return self._storage
 
     def persistenceDbPath(self) -> Optional[str]:
         """正文库落点（主库同目录的配对库）；持久层关闭时为 None。
@@ -1417,22 +1385,15 @@ class MemoryStorageMixin:
                 self._content_index.setdefault(key, mem.id)
 
     def _index_reloaded_memory(self, mem: "Memory") -> None:
-        """把并入的行喂给召回面（关键词倒排逐条增量；索引维护失败不阻断并入）。
+        """把并入的行喂给全部召回面（统一写钩子；索引失败不阻断并入）。
 
         线索必须一起并回来——否则重启后「写侧长了线索、读侧没有线索」，
         第二批起的所有读数都会假性回落。整片映射由 `_loadAssociationCueIndex` 一次取好，
         不在这里逐条查库（装载是 N 行，逐条查就是 N 次 SQL）。
         """
-        try:
-            from neurova.cognitive_layers.memory_layer.semantic_search import (
-                get_semantic_search,
-            )
-
-            get_semantic_search().upsert_memory_index(
-                mem.to_dict(), cues=self._cueTextsByMemory.get(mem.id, [])
-            )
-        except Exception:  # noqa: BLE001 - 与 remember 同口径：索引失败不阻断可见性
-            logger.debug("关键词索引增量并入失败: %s", mem.id, exc_info=True)
+        self._syncMemoryRecallIndexes(
+            mem, keywordCues=self._cueTextsByMemory.get(mem.id, [])
+        )
 
     def _loadAssociationCueIndex(self) -> None:
         """装载本作用域的 `memory_id → [线索文本]`，供重启重建倒排一次批量取。"""

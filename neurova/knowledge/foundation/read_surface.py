@@ -169,27 +169,6 @@ class FactSurface:
         return max(0.0, min(1.0, float(value)))
 
 
-def mergeIntoLegacy(legacy: List[Dict[str, Any]], facts: List[Dict[str, Any]], limit: int) -> List[Dict[str, Any]]:
-    """两池各自有序，按秩交织合并；不重算分数，避免把两套分数域混在一起。"""
-    merged: List[Dict[str, Any]] = []
-    seen: set = set()
-    for rank in range(max(len(legacy), len(facts)) + 1):
-        for source, bucket in (("narrative", legacy), ("fact", facts)):
-            if rank >= len(bucket):
-                continue
-            item = bucket[rank]
-            key = item.get("knowledge_id")
-            if key in seen:
-                continue
-            seen.add(key)
-            item = dict(item)
-            item.setdefault("record_kind", "narrative")
-            merged.append(item)
-        if len(merged) >= limit:
-            break
-    return merged[:limit]
-
-
 def attachGovernance(store: KnowledgeFactStore,
                      hits: List[Dict[str, Any]],
                      *,

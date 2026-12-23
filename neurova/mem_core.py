@@ -490,14 +490,6 @@ class MemCore:
         self._agent.memory_manager = installMemoryDiscipline(gated)
 
     @property
-    def storage(self):
-        return getattr(self._agent, "storage", None)
-
-    @storage.setter
-    def storage(self, value):
-        self._agent.storage = value
-
-    @property
     def temperature_engine(self):
         return getattr(self._agent, "temperature_engine", None)
 
@@ -608,7 +600,6 @@ class MemCore:
                 neuser_id=neuser_id,
                 user_id=user_id,
             )
-            self.storage = getattr(self.memory_manager, "storage", None)
             self.temperature_engine = TemperatureEngine()
 
             # Neurova 统一记忆检索引擎（多维融合 + 意图钻取）
@@ -617,7 +608,7 @@ class MemCore:
             # 真实签名: (memory_manager, max_workers, timeout_seconds, intent_detector,
             #           intent_strategy, use_plugins, registry, fusion_mode, density_scale)
             # 所有依赖通过 memory_manager 间接访问，无需重复注入。
-            if self.storage:
+            if self.memory_manager is not None:
                 from neurova.cognitive_layers.memory_layer.neurova_recall import (
                     buildRecallEngine,
                 )
@@ -631,7 +622,7 @@ class MemCore:
                 logger.info("Agent %s: NeurovaRecallEngine（多维融合+钻取）已启用", self.config.name)
             else:
                 self.recall_engine = None
-                logger.warning("Agent %s: storage 不可用，NeurovaRecallEngine 未启用", self.config.name)
+                logger.warning("Agent %s: memory_manager 不可用，NeurovaRecallEngine 未启用", self.config.name)
 
             # 初始化反思日志管理器
             self._agent.growth_log_manager = GrowthLogManager(
@@ -688,9 +679,8 @@ class MemCore:
             # 改为在 BufferModule 上单独持有 ConversationBuffer 引用
             self.buffer_module._conv_buffer = self.conversation_buffer
 
-            # 始终创建 MemoryWriteQueue，传递 memory_manager 作为降级后端
+            # 始终创建 MemoryWriteQueue，唯一正文后端是 memory_manager（persist.db）
             self.buffer_module._write_queue = MemoryWriteQueue(
-                storage=self.storage,
                 agent_id=self.config.agent_id,
                 memory_manager=self.memory_manager,
             )
@@ -818,7 +808,7 @@ class MemCore:
 
             moe_router = MoEMemoryRouter(
                 experts=experts,
-                storage=store or self.storage,
+                storage=store,
                 vector_store=vector_store,
                 activation_threshold=float(
                     get_memory_settings().get("threshold.default", 0.3)
@@ -1554,7 +1544,6 @@ class MemCore:
         """
         stats = {
             "memory_manager_available": self.memory_manager is not None,
-            "storage_available": self.storage is not None,
             "temperature_engine_available": self.temperature_engine is not None,
             "recall_engine_available": self.recall_engine is not None,
             "conversation_buffer_available": self.conversation_buffer is not None,

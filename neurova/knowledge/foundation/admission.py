@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass, field, replace
 from typing import Any, Dict, List, Optional
 
@@ -982,14 +983,16 @@ class KnowledgeAdmissionGate:
         return (subjectKey, outcome.needsHumanReview, ["identity_resolution"])
 
 
-def productionAdmissionGate(store: Any, toolVersion: str = "foundation-gate",
-                            profile: str = "default") -> KnowledgeAdmissionGate:
-    """真写入口的唯一装配口径。
+#: 门禁装配缓存挂在 store 实例上：同一 store 的 registry/engine/seeds 都是只读
+#: 本体结构的协作者，可随 store 生命周期复用；Key 含 toolVersion/profile，不同
+#: 装配口径仍各建一份。缓存不跨 store 共享，避免把 A 库的引擎挂到 B 库上。
+_PRODUCTION_GATE_CACHE_ATTR = "_productionAdmissionGateCache"
+_GATE_BUILD_LOCK = threading.RLock()
 
-    造门散在各调用点各写一遍，就会各差一段：回填漏接 resolver 时身份消解退回精确名，
-    对账漏接血缘时回放不像生产。同一个"唯一咽喉"被各自装配，就再也不是一个咽喉。
-    缺的段（本体裁决、入索引）不硬凑——`pendingSegments()` 会如实报出它们还没接通。
-    """
+
+def _assembleProductionAdmissionGate(
+    store: Any, toolVersion: str, profile: str
+) -> KnowledgeAdmissionGate:
     from neurova.knowledge.identity.subject_resolver import SubjectResolver
 
     from neurova.knowledge.ontology.shapes import ShapeRegistry
@@ -1027,3 +1030,36 @@ def productionAdmissionGate(store: Any, toolVersion: str = "foundation-gate",
         functionEngine=None if packImport else functionEngine,
         profile=profile,
     )
+
+
+def productionAdmissionGate(store: Any, toolVersion: str = "foundation-gate",
+                            profile: str = "default") -> KnowledgeAdmissionGate:
+    """真写入口的唯一装配口径。
+
+    造门散在各调用点各写一遍，就会各差一段：回填漏接 resolver 时身份消解退回精确名，
+    对账漏接血缘时回放不像生产。同一个"唯一咽喉"被各自装配，就再也不是一个咽喉。
+    缺的段（本体裁决、入索引）不硬凑——`pendingSegments()` 会如实报出它们还没接通。
+
+    同一 store 上按 (toolVersion, profile) 缓存装配结果（审计 Knowledge F-16）：
+    `EntryLedger.syncFromEntries` 等写路径每次造门都会重建 registry/engine/
+    seedBuiltinRules，缓存后这些只读协作者只装配一次；不同 store 不共享。
+    """
+    key = (str(toolVersion), str(profile))
+    cache = getattr(store, _PRODUCTION_GATE_CACHE_ATTR, None)
+    if isinstance(cache, dict):
+        cached = cache.get(key)
+        if cached is not None:
+            return cached
+    with _GATE_BUILD_LOCK:
+        cache = getattr(store, _PRODUCTION_GATE_CACHE_ATTR, None)
+        if not isinstance(cache, dict):
+            cache = {}
+            try:
+                setattr(store, _PRODUCTION_GATE_CACHE_ATTR, cache)
+            except Exception as exc:  # noqa: BLE001 - 不可写宿主退化不缓存，仍须可造门
+                logger.debug("门禁缓存无法挂到 store: %s", exc)
+        cached = cache.get(key)
+        if cached is None:
+            cached = _assembleProductionAdmissionGate(store, toolVersion, profile)
+            cache[key] = cached
+        return cached

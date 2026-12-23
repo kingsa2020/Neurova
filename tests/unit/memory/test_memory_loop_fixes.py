@@ -81,7 +81,7 @@ class TestSleepConsolidationWriteback:
         """cluster_by_similarity + merge_cluster 应能合并相似记忆（MemoryRecord 契约）"""
         from neurova.cognitive_layers.memory_layer.sleep import MemoryRecord, SleepConsolidation
 
-        sleep_engine = SleepConsolidation(memory_manager=MagicMock(), storage=MagicMock())
+        sleep_engine = SleepConsolidation(memory_manager=MagicMock())
 
         def rec(i, content):
             return MemoryRecord(

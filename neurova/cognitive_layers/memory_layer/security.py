@@ -57,8 +57,19 @@ def _load_or_create_encryption_key() -> str:
             _f.write(new_key)
         try:
             os.chmod(key_path, 0o600)
-        except OSError:
-            pass
+        except OSError as exc:
+            # 权限收紧失败时不能把权限宽松的密钥留在盘上：删掉新生成的
+            # 不安全文件并诚实拒绝（外层统一包成 RuntimeError）。
+            try:
+                os.remove(key_path)
+            except OSError as cleanupExc:
+                raise RuntimeError(
+                    "记忆加密密钥文件权限收紧失败，且不安全密钥文件清理失败: %s（清理: %s）"
+                    % (exc, cleanupExc)
+                ) from exc
+            raise RuntimeError(
+                "记忆加密密钥文件权限收紧失败，已删除权限不安全的密钥文件: %s" % exc
+            ) from exc
         return new_key
     except Exception as e:
         # M-12 的另一半：发一把"重启即失效"的临时钥匙，等于亲手制造下一次"记忆消失"，

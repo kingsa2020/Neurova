@@ -176,29 +176,3 @@ class IsolationContext:
 
     def __repr__(self) -> str:
         return self.__str__()
-
-
-# 全局默认上下文
-DEFAULT_ISOLATION = IsolationContext()
-
-
-def get_default_isolation() -> IsolationContext:
-    """获取默认隔离上下文"""
-    return DEFAULT_ISOLATION
-
-
-def create_isolation(
-    agent_id: str = "default",
-    neuser_id: str = "default",
-    user_id: str = "default",
-    shared: bool = False,
-    share_group_ids: Optional[List[str]] = None,
-) -> IsolationContext:
-    """创建隔离上下文的便捷函数"""
-    return IsolationContext(
-        agent_id=agent_id,
-        neuser_id=neuser_id,
-        user_id=user_id,
-        shared=shared,
-        share_group_ids=tuple(share_group_ids or []),
-    )

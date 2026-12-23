@@ -18,9 +18,3 @@ def tenantSegment(tenantId: str) -> str:
 
 def isTenantSegment(value: str) -> bool:
     return str(value or "").startswith(TENANT_SEGMENT_PREFIX)
-
-
-def tenantOfSegment(value: str) -> str:
-    """段 → 租户 id；非段原值返回空串。"""
-    value = str(value or "")
-    return value[len(TENANT_SEGMENT_PREFIX):] if isTenantSegment(value) else ""

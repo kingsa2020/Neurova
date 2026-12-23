@@ -1,6 +1,1 @@
-"""
-__init__ - Auto-restored from .pyc
-"""
-
-# knowledge imports
-
+"""知识域包：条目仓库、混合检索、底座事实/治理与本体推理。"""

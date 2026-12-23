@@ -197,9 +197,7 @@ class TestBug4BufferModuleBufferContract:
             # MemoryWriteQueue 返回 mock 避免实际写入
             MockWQ.return_value = MagicMock()
 
-            # MemoryManager.storage = None 跳过 NeurovaRecallEngine
             mock_mm_instance = MockMM.return_value
-            mock_mm_instance.storage = None
 
             # 构造 MemCore
             agent = MagicMock()

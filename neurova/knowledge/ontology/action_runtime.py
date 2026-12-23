@@ -44,8 +44,6 @@ def evaluatePrecondition(action: Dict[str, Any], params: Dict[str, Any],
         if subjectParam:
             label = str((params or {}).get(subjectParam) or "").strip()
             if label:
-                key = store.resolveSubjectKey(agentId, label, tenantId=tenantId) \
-                    if hasattr(store, "resolveSubjectKey") else ""
                 row = None
                 with store._lock:
                     subjClause, subjParams = tenant_sql_where(tenantId)

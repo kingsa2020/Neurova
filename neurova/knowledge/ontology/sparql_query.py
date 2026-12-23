@@ -14,6 +14,7 @@ U2 行集缓存在其上继续免掉同查询的重复求值。
 from __future__ import annotations
 
 import threading
+from contextlib import nullcontext
 from typing import Any, Dict, List
 
 from neurova.core.logger import get_logger
@@ -114,40 +115,70 @@ def runSparqlQuery(store: Any, query: str, agentId: str = "default",
             "rdflib 未安装：SPARQL 面显式 not_supported（可选生产依赖，惰性 import）")
 
     cache = _projectionCacheFor(store)
+
+    def _runOnGraph(graph: Any) -> Dict[str, Any]:
+        if query.upper().startswith("PREFIX"):
+            fullQuery = query
+        else:
+            fullQuery = _SPARQL_PREFIX + "\n" + query
+        results = graph.query(fullQuery)
+        rows: List[Dict[str, Any]] = []
+        variables = [str(v) for v in results.vars] if hasattr(results, "vars") else []
+        for row in results:
+            if len(rows) >= MAX_SPARQL_ROWS:
+                break
+            rows.append({var: _nodeText(row[var]) for var in variables})
+        # SPARQL 无 ORDER BY 时行序未定义（rdflib 的迭代序随图的历史而异）。
+        # 这里按变量值给出确定性行序：同库同查询两次输出一致，增量拼接与
+        # 全量重建的结果才可逐字节对拍（P1-1 等价判据的基础）。
+        rows.sort(key=lambda row: tuple(row.get(var, "") for var in variables))
+        return {"variables": variables, "rows": rows,
+                "row_count": len(rows),
+                "truncated": len(rows) >= MAX_SPARQL_ROWS}
+
     cacheKey = None
     cached = None
     if cache.enabled:
-        cacheKey = cache.buildKey(store, tenantId=tenantId, agentId=agentId,
-                                  query=query, includeMetadata=includeMetadata)
-        cached = cache.lookup(cacheKey)
+        # 键与 lookup 同锁：键描述的库状态不会在查缓存前被写穿。
+        storeLock = getattr(store, "_lock", None)
+        with (storeLock if storeLock is not None else nullcontext()):
+            cacheKey = cache.buildKey(store, tenantId=tenantId, agentId=agentId,
+                                      query=query, includeMetadata=includeMetadata)
+            cached = cache.lookup(cacheKey)
 
     if cached is not None:
         result = cached
     else:
         graphCache = _graphCacheFor(store)
-        # 投影图在条目锁内取出/增量拼接，行集提取也在锁内完成——图不会边查边改。
+
+        def _snapshotKey():
+            if not cache.enabled:
+                return None
+            return cache.buildKey(store, tenantId=tenantId, agentId=agentId,
+                                  query=query, includeMetadata=includeMetadata)
+
+        # 投影图在条目锁内取出/增量拼接；snapshotKey 与图解析同持 store._lock，
+        # 行集提取在条目锁内完成——图不会边查边改，键与图描述同一库快照。
         # 投影租户＝请求租户（KNOW-01）：非 default 租户读自己的知识图。
-        with graphCache.reading(store, tenantId=tenantId,
-                                agentId=agentId,
-                                includeMetadata=includeMetadata) as graph:
-            fullQuery = query if query.upper().startswith("PREFIX") \
-                else (_SPARQL_PREFIX + "\n" + query)
-            results = graph.query(fullQuery)
-            rows: List[Dict[str, Any]] = []
-            variables = [str(v) for v in results.vars] if hasattr(results, "vars") else []
-            for row in results:
-                if len(rows) >= MAX_SPARQL_ROWS:
-                    break
-                rows.append({var: _nodeText(row[var]) for var in variables})
-            # SPARQL 无 ORDER BY 时行序未定义（rdflib 的迭代序随图的历史而异）。
-            # 这里按变量值给出确定性行序：同库同查询两次输出一致，增量拼接与
-            # 全量重建的结果才可逐字节对拍（P1-1 等价判据的基础）。
-            rows.sort(key=lambda row: tuple(row.get(var, "") for var in variables))
-        result = {"variables": variables, "rows": rows,
-                  "row_count": len(rows),
-                  "truncated": len(rows) >= MAX_SPARQL_ROWS}
-        if cacheKey is not None:
-            cache.store(cacheKey, result)
+        with graphCache.readingSnapshot(
+            store, tenantId=tenantId, agentId=agentId,
+            includeMetadata=includeMetadata, keyBuilder=_snapshotKey,
+        ) as (graph, snapshotKey):
+            if snapshotKey is not None:
+                # 首次 lookup 已对同一快照键记过 miss：键未变时不再查一次
+                # （否则容量/LRU 统计的未命中数翻倍）；只有键因并发写入
+                # 发生漂移时才对新键复查缓存。
+                cachedNow = (
+                    cache.lookup(snapshotKey)
+                    if snapshotKey != cacheKey else None
+                )
+                if cachedNow is not None:
+                    result = cachedNow
+                else:
+                    result = _runOnGraph(graph)
+                    cache.store(snapshotKey, result)
+            else:
+                result = _runOnGraph(graph)
 
     if includeMetadata:
         result = dict(result)

@@ -287,47 +287,6 @@ class SwarmEventStore:
             "events": [_rowToEvent(row) for row in rows],
         }
 
-    def tenantDistribution(self, eventType: str = "", *,
-                           windowSeconds: float = 7 * 86400.0,
-                           now_ts: Optional[float] = None) -> Dict[str, Any]:
-        """按租户段对事件做跨租户计数（SignalBus 全局代信号分布校验的最小
-        读数，详案 §3.8/§10.6）。
-
-        eventType 为空串统计全部类型；只采信带租户段（tenant_id 非空）的
-        行进 distribution——跨租户计数只认带段信号；无段行（历史数据/未接线
-        入口）如实计入 unsegmented，不冒充任何租户。窗口按 occurred_ts 数值
-        比较（与 pruneCovered 同口径）；只有计数出街，事件内容不跨租户。
-        """
-        now = float(now_ts) if now_ts is not None else time.time()
-        startTs = now - float(windowSeconds)
-        wanted = str(eventType or "")
-        with self._lock:
-            rows = self._conn.execute(
-                "SELECT type, tenant_id FROM swarm_events WHERE occurred_ts >= ?",
-                (startTs,),
-            ).fetchall()
-        counts: Dict[str, int] = {}
-        total = 0
-        unsegmented = 0
-        for row in rows:
-            if wanted and str(row[0] or "") != wanted:
-                continue
-            total += 1
-            tenant = str(row[1] or "")
-            if tenant:
-                counts[tenant] = counts.get(tenant, 0) + 1
-            else:
-                unsegmented += 1
-        return {
-            "event_type": wanted,
-            "window_seconds": int(windowSeconds),
-            "total": total,
-            "segmented": total - unsegmented,
-            "unsegmented": unsegmented,
-            "distinct_tenants": len(counts),
-            "distribution": counts,
-        }
-
     def markPrunedThrough(self, seq: int) -> None:
         """记录已安全修剪边界（store_meta 表 key=pruned_through）。单调推进不回退。"""
         with self._lock:

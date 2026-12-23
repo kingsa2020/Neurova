@@ -214,7 +214,6 @@ class SleepConsolidation(StateValuesStore):
         archive_threshold: float = 20.0,
         decay_rate: float = 0.1,
         memory_manager=None,
-        storage=None,
         settings_store: Optional["SleepSettingsStore"] = None,
         logs_store_path: Optional[str] = None,
     ):
@@ -224,8 +223,7 @@ class SleepConsolidation(StateValuesStore):
             similarity_threshold: 语义相似度阈值（高于此值的记忆合并）
             archive_threshold: 归档温度阈值
             decay_rate: 睡眠期间的温度衰减率
-            memory_manager: 记忆管理器实例（可选）
-            storage: 存储实例（可选）
+            memory_manager: 记忆管理器实例（可选；唯一正文与遗忘写回入口）
             settings_store: 设置持久化存储（可选）。提供时 update_settings
                 落盘、初始化时加载 —— 此前设置仅存内存，agent 重启即丢
             logs_store_path: 梦境/合并/冲突审计落盘路径（可选）。提供时
@@ -241,7 +239,6 @@ class SleepConsolidation(StateValuesStore):
         # property 别名保证单一定义，setpoint 表已移除该幻影条目
         self.merge_threshold = similarity_threshold  # RSI 可优化参数别名
         self.memory_manager = memory_manager
-        self.storage = storage
         self._state_values: Dict[str, Any] = {}
         self._settings_lock = threading.RLock()
         # 设置持久化: 由 SleepSettingsStore 承担（agent_id 白名单净化 +

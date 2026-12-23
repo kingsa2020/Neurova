@@ -45,7 +45,7 @@ class TestMemCoreInitialization:
         # 验证
         assert hasattr(mem_core, 'config')
         assert hasattr(mem_core, 'memory_manager')
-        assert hasattr(mem_core, 'storage')
+        assert not hasattr(mem_core, 'storage'), "空 JSON storage 代理已退役"
         assert hasattr(mem_core, 'temperature_engine')
         assert hasattr(mem_core, 'recall_engine')
         assert hasattr(mem_core, 'conversation_buffer')
@@ -58,14 +58,12 @@ class TestMemCoreInitialization:
         mock_agent.config = Mock()
         mock_agent.config.agent_id = "test_agent"
         mock_agent.memory_manager = Mock()
-        mock_agent.storage = Mock()
         
         # 执行
         mem_core = MemCore(mock_agent)
         
         # 验证
         assert mem_core.memory_manager == mock_agent.memory_manager
-        assert mem_core.storage == mock_agent.storage
 
     def test_mem_core_properties_setter_proxy_to_agent(self):
         """测试 MemCore 属性设置代理到 Agent"""
@@ -122,7 +120,6 @@ class TestMemCoreMemoryModules:
         mock_agent.config.workspace_path = "/tmp/workspace"
 
         mock_memory_manager = Mock()
-        mock_memory_manager.storage = Mock()
         mock_mm_class.return_value = mock_memory_manager
 
         # 执行
@@ -142,8 +139,8 @@ class TestMemCoreMemoryModules:
     @patch('neurova.cognitive_layers.memory_layer.neurova_recall.NeurovaRecallEngine')
     @patch('neurova.cognitive_layers.memory_layer.temperature.TemperatureEngine')
     @patch('neurova.cognitive_layers.memory_layer.manager.MemoryManager')
-    def test_init_memory_modules_creates_storage(self, mock_mm_class, *args):
-        """测试 init_memory_modules 创建 MemoryStorage"""
+    def test_init_memory_modules_does_not_create_storage(self, mock_mm_class, *args):
+        """测试 init_memory_modules 不再创建空 JSON MemoryStorage"""
         # 准备
         mock_agent = Mock()
         mock_agent.config = Mock()
@@ -154,16 +151,15 @@ class TestMemCoreMemoryModules:
         mock_agent.config.workspace_path = "/tmp/workspace"
 
         mock_memory_manager = Mock()
-        mock_storage = Mock()
-        mock_memory_manager.storage = mock_storage
         mock_mm_class.return_value = mock_memory_manager
 
         # 执行
         mem_core = MemCore(mock_agent)
         mem_core.init_memory_modules()
 
-        # 验证
-        assert mem_core.storage == mock_storage
+        # 验证：唯一正文后端是 memory_manager，不再旁挂 storage
+        assert mem_core.memory_manager == mock_memory_manager
+        assert not hasattr(mem_core, "storage")
 
 
 class TestMemCoreMemoryOperations:
@@ -270,7 +266,7 @@ class TestMemCoreIntegration:
         # 验证 - MemCore 应该有所有必要的属性
         # （muscle_memory 死读取面已退役：真实句柄是 agent.tool_memory.muscle_memory）
         required_attrs = [
-            'memory_manager', 'storage', 'temperature_engine',
+            'memory_manager', 'temperature_engine',
             'recall_engine', 'conversation_buffer',
             'buffer_module', 'growth_log_manager', 'question_queue_manager',
             'tool_memory'

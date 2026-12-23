@@ -3,7 +3,7 @@ Neurova Memory Models - 全面单元测试（按当前真实模型重写）
 
 覆盖:
 1. 枚举: MemoryType, MemoryCategory, LifecycleStage, MemoryPerspective, EmotionType
-2. 数据类: UserProfile, Memory, MemoryRelation, MetaTrace
+2. 数据类: UserProfile, Memory, MemoryRelation
 """
 
 import pytest
@@ -18,7 +18,6 @@ from neurova.cognitive_layers.memory_layer.models import (
     UserProfile,
     Memory,
     MemoryRelation,
-    MetaTrace,
 )
 
 
@@ -149,19 +148,3 @@ class TestMemoryRelation:
         r = MemoryRelation(id="r1", source_memory_id="m1", target_memory_id="m2", relation_type="related")
         assert r.strength is not None
         assert r.relation_type == "related"
-
-
-class TestMetaTrace:
-    def test_defaults(self):
-        t = MetaTrace(trace_id="t1", memory_id="m1")
-        assert t.reasoning_steps == [] or t.reasoning_steps is not None
-        assert t.confidence is not None
-
-    def test_steps_recorded(self):
-        t = MetaTrace(
-            trace_id="t1", memory_id="m1",
-            reasoning_steps=["step1", "step2"], confidence=0.7,
-            sources=["m2"],
-        )
-        assert len(t.reasoning_steps) == 2
-        assert t.confidence == 0.7

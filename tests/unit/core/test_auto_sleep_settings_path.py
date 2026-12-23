@@ -21,7 +21,7 @@ from neurova.cognitive_layers.memory_layer.sleep import SleepConsolidation
 
 @pytest.fixture
 def consolidation():
-    return SleepConsolidation(memory_manager=None, storage=None)
+    return SleepConsolidation(memory_manager=None)
 
 
 @pytest.fixture

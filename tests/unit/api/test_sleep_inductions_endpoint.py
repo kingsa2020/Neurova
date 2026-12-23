@@ -34,7 +34,7 @@ class SleepInductionsEndpointTest(unittest.TestCase):
         app.include_router(sleep_api.router, prefix="/api/v1/sleep")
         self.client = TestClient(app)
         self.sleep_api = sleep_api
-        self.sc = SleepConsolidation(memory_manager=None, storage=None)
+        self.sc = SleepConsolidation(memory_manager=None)
         self.agent = SimpleNamespaceStub(
             sleep_consolidation=self.sc,
             config=SimpleNamespace(owner_user_id="tester"),

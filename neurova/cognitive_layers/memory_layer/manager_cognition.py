@@ -623,7 +623,7 @@ class MemoryCognitionMixin:
 
     def self_get_due_tasks(self) -> List[Dict[str, Any]]:
         """获取到期任务（委托到 SelfManagerModule，无调度时返回空列表）"""
-        module = self._ensure_self_manager_module()
+        self._ensure_self_manager_module()
         # 模块无任务调度，返回空列表
         return []
 
@@ -696,7 +696,7 @@ class MemoryCognitionMixin:
 
     def start_auto_update(self, interval: float = 300.0) -> None:
         """启动自动更新（委托到 AutoContextModule.init）"""
-        module = self._ensure_auto_context_module()
+        self._ensure_auto_context_module()
         # 模块无后台调度，初始化即视为启动
         logger.info("AutoContextModule started with interval=%s", interval)
 

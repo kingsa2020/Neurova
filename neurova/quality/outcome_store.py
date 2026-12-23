@@ -314,45 +314,6 @@ class ConversationQualityStore:
             result.setdefault("uninstrumented", {})["tool_failure"] = "管线尚未产出该硬信号"
         return result
 
-    def tenantDistribution(self, eventType: str,
-                           windowSeconds: int = 7 * 86400) -> Dict[str, Any]:
-        """按租户段对某类事件做跨租户计数（SignalBus 全局代信号分布校验的
-        最小读数，详案 §3.8/§10.6）。
-
-        只采信带租户段（tenant_id 非空）的行进 distribution——跨租户计数
-        只认带段信号；无段行（历史数据/未接线入口）如实计入 unsegmented，
-        不冒充任何租户。签名粒度＝事件类型，供「≥N 租户同模式升格 global
-        世代」判定使用；只有计数出街，原始事件内容不跨租户。
-        """
-        if eventType not in EVENT_TYPES:
-            raise ValueError("未知 event_type: %r" % eventType)
-        start = _windowStart(windowSeconds)
-        with self._lock:
-            rows = self._conn.execute(
-                "SELECT tenant_id FROM conversation_quality_events"
-                " WHERE event_type = ? AND occurred_at >= ?",
-                (eventType, start),
-            ).fetchall()
-        counts: Counter = Counter()
-        unsegmented = 0
-        for row in rows:
-            tenant = str(row["tenant_id"] or "")
-            if tenant:
-                counts[tenant] += 1
-            else:
-                unsegmented += 1
-        total = len(rows)
-        return {
-            "event_type": eventType,
-            "window_seconds": int(windowSeconds),
-            "total": total,
-            "segmented": total - unsegmented,
-            "unsegmented": unsegmented,
-            "distinct_tenants": len(counts),
-            "distribution": dict(counts),
-        }
-
-
 _store: Optional[ConversationQualityStore] = None
 _store_lock = threading.Lock()
 

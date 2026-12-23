@@ -12,7 +12,6 @@ import json
 
 from neurova.core import vector_math
 from neurova.core.logger import get_logger
-from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from neurova.cognitive_layers.memory_layer.models import MemoryOrigin
@@ -41,29 +40,6 @@ def _decryptRowContent(row: Dict[str, Any]) -> str:
     from neurova.cognitive_layers.memory_layer.security import get_memory_security
 
     return get_memory_security().decrypt_sensitive_content(content, "fernet")
-
-
-@dataclass
-class QueryTags:
-    """从查询中提取的结构化标签"""
-
-    categories: List[Tuple[str, float]] = field(default_factory=list)
-    emotions: List[Tuple[str, float]] = field(default_factory=list)
-    time_range: Optional[Tuple[str, float]] = None
-    entities: List[Tuple[str, float]] = field(default_factory=list)
-    memory_types: List[Tuple[str, float]] = field(default_factory=list)
-    is_tool_query: bool = False
-
-
-@dataclass
-class ProcessedResults:
-    """处理后的结果"""
-
-    independent: List[Dict[str, Any]] = field(default_factory=list)
-    conflict_groups: List[Any] = field(default_factory=list)
-    evolution_chains: List[List[Dict]] = field(default_factory=list)
-    injection_text: str = ""
-    has_conflicts: bool = False
 
 
 class VectorGatingNetwork:

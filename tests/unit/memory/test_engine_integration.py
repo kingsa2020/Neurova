@@ -31,9 +31,8 @@ def settings(tmp_path):
 def _make_manager(tmpPath, agent_id="engine_it"):
     """建一份真 `MemoryManager`，落点由调用方给（`tmp_path`）。
 
-    `db_path=":memory:"` 时 `manager._init_storage` 把 `os.path.dirname(db_path) or "."`
-    当侧面库根，于是在**进程 CWD**（仓根）建出 `memory_storage/`——全量顺序里由
-    `_guardRepoRootAgainstPollution` 点名本条用例（单跑恒绿，所以一直没被看见）。
+    记忆正文唯一落点是主库同目录的 persist 库；旧 JSON `memory_storage/` 旁路
+    已按 Knowledge F-06 退役，`db_path=":memory:"` 也不再在 CWD 建侧面库目录。
     """
     unique = f"{agent_id}_{uuid.uuid4().hex[:8]}"
     from neurova.cognitive_layers.memory_layer.manager import MemoryManager
@@ -56,7 +55,6 @@ class TestCompressorDetails:
         )
 
         compressor = MemoryCompressor(
-            storage=None,
             llm_client=None,
             config={"similarity_threshold": 0.3},
         )

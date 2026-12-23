@@ -7,7 +7,6 @@
 - metrics()/查询面按租户可选过滤（None=全部、租户串=该租户、空串=仅无段行）；
 - 旧库（无 tenant_id 列）打开时经版本化迁移自动补列，历史行 tenant_id
   为空串（无段信号如实可辨，不臆造归属）；
-- tenantDistribution：按事件类型跨租户计数，只采信带租户段的信号。
 """
 from __future__ import annotations
 
@@ -122,53 +121,16 @@ def test_legacyDbWithoutTenantColumnAutoMigrates(tmp_path):
         turn = store.recordTurnOutcome("t1", "s1", outcome="answered", tenantId="dept-a")
         assert _rowTenant(dbPath, turn["event_id"]) == "dept-a"
 
-        dist = store.tenantDistribution("turn_outcome")
-        assert dist["distribution"] == {"dept-a": 1}
-        assert dist["unsegmented"] == 1
-    finally:
-        store.close()
-
-
-def test_tenantDistributionCountsSegmentedOnly(tmp_path):
-    """tenantDistribution：按事件类型跨租户计数；只采信带段信号进
-    distribution，无段行单列 unsegmented；窗口外事件不计入。"""
-    store = ConversationQualityStore(str(tmp_path / "quality.db"))
-    try:
-        store.recordTurnOutcome("t1", "s1", outcome="answered", tenantId="dept-a")
-        store.recordTurnOutcome("t2", "s2", outcome="tool_failure", tenantId="dept-a")
-        store.recordTurnOutcome("t3", "s3", outcome="answered", tenantId="dept-b")
-        store.recordTurnOutcome("t4", "s4", outcome="unknown")
-        store.recordTurnOutcome(
-            "t-old", "s-old", outcome="answered", tenantId="dept-z",
-            occurredAt="2026-01-01T00:00:00+00:00",
-        )
-        store.recordEvent(
-            "human_takeover_started", "s5",
-            source="console_mark", sourceEventId="op-1", tenantId="dept-a",
-        )
-
-        dist = store.tenantDistribution("turn_outcome")
-        takeoverDist = store.tenantDistribution("human_takeover_started")
-    finally:
-        store.close()
-
-    assert dist["event_type"] == "turn_outcome"
-    assert dist["distribution"] == {"dept-a": 2, "dept-b": 1}
-    assert dist["distinct_tenants"] == 2
-    assert dist["segmented"] == 3
-    assert dist["unsegmented"] == 1
-    assert dist["total"] == 4
-    assert "dept-z" not in dist["distribution"], "窗口外事件不计入"
-    assert takeoverDist["distribution"] == {"dept-a": 1}
-
-
-def test_tenantDistributionRejectsUnknownEventType(tmp_path):
-    store = ConversationQualityStore(str(tmp_path / "quality.db"))
-    try:
-        import pytest
-
-        with pytest.raises(ValueError):
-            store.tenantDistribution("not-a-type")
+        conn = sqlite3.connect(dbPath)
+        try:
+            tenants = {
+                row[0] for row in conn.execute(
+                    "SELECT tenant_id FROM conversation_quality_events"
+                )
+            }
+        finally:
+            conn.close()
+        assert tenants == {"", "dept-a"}, "旧行无段、新行带 dept-a，不臆造归属"
     finally:
         store.close()
 
@@ -218,7 +180,8 @@ def test_postChatPipelinePassesTenantFromMetadata(tmp_path, monkeypatch):
                   "retrieval_quality": 0.8},
     ))
 
-    dist = store.tenantDistribution("turn_outcome")
+    deptA = store.metrics(tenantId="dept-a")
+    unsegmented = store.metrics(tenantId="")
     store.close()
-    assert dist["distribution"] == {"dept-a": 1}
-    assert dist["unsegmented"] == 1
+    assert deptA["turns"] == 1
+    assert unsegmented["turns"] == 1

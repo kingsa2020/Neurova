@@ -223,7 +223,3 @@ def _labelOf(store: Any, subjectKey: str) -> str:
 
 from neurova.core.time_utils import nowIso as _nowIso
 
-
-def _jsonSafe(obj: Any) -> Any:
-    """json.dumps 默认回调（聚合行含非可序列化值时降级成 str）。"""
-    return str(obj)

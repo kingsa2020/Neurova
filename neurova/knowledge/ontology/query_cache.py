@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import os
 import threading
+from contextlib import nullcontext
 from typing import Any, Dict, Optional, Tuple
 
 from neurova.core.cache import MemoryCache
@@ -169,11 +170,17 @@ class SparqlProjectionCache:
         必须对齐同一批行——跨租户指纹会让他租户写入击不穿本租户缓存。
         """
         tenant = str(tenantId or "default")
+        # 两段指纹必须在同一把 store 锁内取：否则术语表与事实集可在两次读取
+        # 之间变化，键描述的状态就不是任一真实快照（审计 Knowledge F-16）。
+        storeLock = getattr(store, "_lock", None)
+        with (storeLock if storeLock is not None else nullcontext()):
+            termsFp = termsFingerprint(store, tenant)
+            factsFp = factsWatermark(store, tenant, agentId)
         return (tenant,
                 str(agentId) if agentId else "",
                 str(query or "").strip(),
-                termsFingerprint(store, tenant),
-                factsWatermark(store, tenant, agentId),
+                termsFp,
+                factsFp,
                 "fact-meta" if includeMetadata else "base")
 
     def lookup(self, key: Tuple[str, ...]) -> Optional[Dict[str, Any]]:

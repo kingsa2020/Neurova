@@ -1524,3 +1524,5 @@ tests/unit/ci/test_section46_repo_hygiene.py
 tests/unit/ci/test_section47_frontendContractAndHygiene.py
 # 未修复项清单 Agent F-03~F-26 收口守卫（技能越权/身份/作用域/记忆管理器/模板/市场/URL/P3；逐文件单跑全绿）
 tests/unit/ci/test_unfixedItemsAgentContract.py
+# 未修复项清单 Knowledge F-06~F-17 收口守卫（单一记忆持久化/读面与死码退役/缓存与安全卫生；逐文件单跑全绿）
+tests/unit/ci/test_unfixedItemsKnowledgeContract.py

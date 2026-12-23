@@ -553,7 +553,6 @@ class SubSystemContainer:
         c = self.config
 
         a.memory_manager = None
-        a.storage = None
         a.temperature_engine = TemperatureEngine() if TEMPERATURE_ENGINE_AVAILABLE else None
         a.memory_agent = MemCore(a)
         a.context_orchestrator = ContextOrchestrator(a, use_pool=c.enable_context_pool, auto_tag=c.enable_auto_tagging)
@@ -1388,7 +1387,6 @@ class Agent:
 
             self.sleep_consolidation = SleepConsolidation(
                 memory_manager=self.memory_manager,
-                storage=self.storage,
                 settings_store=settings_store,
                 # 梦境/合并/冲突落盘：此前四页签仅存内存，agent 重启即全空
                 logs_store_path=str(self.workspace_path / "sleep_logs.json"),

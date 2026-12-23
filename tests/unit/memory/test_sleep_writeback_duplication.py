@@ -48,14 +48,14 @@ class TestSingletonClusterNoDuplication:
 
         直接用真实 consolidate() 产出，保证与生产路径一致。
         """
-        engine = SleepConsolidation(memory_manager=MagicMock(), storage=MagicMock())
+        engine = SleepConsolidation(memory_manager=MagicMock())
         memories = [_rec(i, f"内容{i}唯一的记忆文本") for i in range(n)]
         merged_memories, merge_results = engine.consolidate(memories)
         return {"merged_memories": merged_memories, "merge_results": merge_results}
 
     def test_consolidate_singletons_keep_original_id(self):
         """单例簇在 consolidate() 输出中应保留原 id、不伪造 merged_from"""
-        engine = SleepConsolidation(memory_manager=MagicMock(), storage=MagicMock())
+        engine = SleepConsolidation(memory_manager=MagicMock())
         memories = [_rec(1, "你好，请问现在几点"), _rec(2, "今天天气不错")]
         merged_memories, merge_results = engine.consolidate(memories)
 
@@ -118,7 +118,7 @@ class TestRealMergeStillWorks:
 
     def test_writeback_mixed_result(self):
         """混合场景：1 条真实合并 + 2 条单例 → added=1, forgotten=2, updated=2"""
-        engine = SleepConsolidation(memory_manager=MagicMock(), storage=MagicMock())
+        engine = SleepConsolidation(memory_manager=MagicMock())
         # a1/a2 取"包含关系 + 同嵌入"——甲3（§6-219）后这才是合法的一对重复；
         # 原先的"相似内容第一句/第二句"互不包含，按新判据各成一簇，本格的混合形态就凑不出来了。
         a1 = _rec("a1", "用于聚类合并测试的重复内容")

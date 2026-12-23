@@ -219,10 +219,8 @@ async def detectSchemaFamilies(
     显式触发，无自动跑批。
     """
     _requireAdmin(current_user)
-    from neurova.knowledge.foundation import get_knowledge_fact_store
     from neurova.knowledge.ontology.schema_families import suggestFamilies
 
-    store = get_knowledge_fact_store()
     suggester = _suggester()
     result = suggestFamilies(suggester, suggester._catalog,
                              _tenantOf(current_user), body.source_id.strip())

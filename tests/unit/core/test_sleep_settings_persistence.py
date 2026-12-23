@@ -21,7 +21,7 @@ from neurova.cognitive_layers.memory_layer.sleep import MemoryRecord, SleepConso
 
 @pytest.fixture
 def consolidation(tmp_path):
-    return SleepConsolidation(memory_manager=None, storage=None)
+    return SleepConsolidation(memory_manager=None)
 
 
 def _store(tmp_path, agent_id="agent_a") -> SleepSettingsStore:

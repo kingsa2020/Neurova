@@ -185,28 +185,6 @@ class MemoryRelation:
         }
 
 
-@dataclass
-class MetaTrace:
-    """推理轨迹元数据"""
-
-    trace_id: str = ""
-    memory_id: str = ""
-    reasoning_steps: List[str] = field(default_factory=list)
-    confidence: float = 0.0
-    sources: List[str] = field(default_factory=list)
-    created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
-
-    def to_dict(self) -> Dict[str, Any]:
-        return {
-            "trace_id": self.trace_id,
-            "memory_id": self.memory_id,
-            "reasoning_steps": self.reasoning_steps,
-            "confidence": self.confidence,
-            "sources": self.sources,
-            "created_at": self.created_at.isoformat(),
-        }
-
-
 # 出生温度（D5-R1，2026-11-24）：新记忆的初始温度。原 100° 与衰减冻结门
 # （原 80°）组合使记忆"出生即固化"、衰减永久失效；降到 60° 后新记忆有冷却
 # 空间，温度由真实使用（比例回温）与衰减重新塑形。存量行由 D5-R6 离线脚本
