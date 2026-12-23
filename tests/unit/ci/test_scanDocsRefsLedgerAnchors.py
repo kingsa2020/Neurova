@@ -29,7 +29,7 @@ scanner = pytest.importorskip("scripts.scan_docs_refs")
 
 LEGACY = PROJECT_ROOT / "docs" / "11-legacy"
 # 台账里条数最多的载体：改写它的分节最能把行号整片推走
-CARRIER = LEGACY / "test-debt-skip-list.md"
+CARRIER = LEGACY / "INDEX.md"
 
 
 def _scan(directory: Path) -> list:

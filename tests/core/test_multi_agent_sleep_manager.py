@@ -9,7 +9,7 @@ import pytest
 
 pytest.skip(
     "依赖不存在的模块 neurova.core.multi_agent_sleep_manager（MultiAgentSleepManager/IdleTracker）。"
-    "已整体 skip，待确认该模块是实现还是废弃；详见 docs/test-debt-skip-list.md",
+    "已整体 skip，待确认该模块是实现还是废弃；详见 docs/11-legacy/INDEX.md 历史归档",
     allow_module_level=True,
 )
 
