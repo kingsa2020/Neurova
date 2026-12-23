@@ -4234,3 +4234,5 @@ tests/unit/api/test_contractSnapshotGates.py
 tests/unit/ci/test_unfixedItemsOpsContract.py
 # Neurflow 存储层领域拆分门面/职责/独立导入守卫（逐文件单跑全绿）
 tests/unit/neurflow/test_storageDomainSplit.py
+# F-29/F-31 i18n 与 boot 页本地化守卫（TTS/单位/渠道字段/Studio/Canvas/11 语言 boot 词典；逐文件单跑全绿）
+tests/unit/desktop/test_bootPageLocalization.py

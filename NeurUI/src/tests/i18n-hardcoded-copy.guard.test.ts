@@ -23,7 +23,10 @@ import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 
 const SRC = join(process.cwd(), 'src')
-const SCAN_DIRS = ['pages', 'views', 'layouts', 'components', 'workflow', 'projects']
+const SCAN_DIRS = [
+  'pages', 'views', 'layouts', 'components', 'workflow', 'projects',
+  'config', 'composables', 'utils', 'modules',
+]
 
 /**
  * 白名单（当前为空）：文件相对路径 → 豁免的行内容片段。
@@ -31,12 +34,21 @@ const SCAN_DIRS = ['pages', 'views', 'layouts', 'components', 'workflow', 'proje
  */
 const WHITELIST: Record<string, string[]> = {}
 
-function* walkVue(dir: string): Generator<string> {
+function* walkSource(dir: string): Generator<string> {
   for (const name of readdirSync(dir)) {
     const p = join(dir, name)
     const st = statSync(p)
-    if (st.isDirectory()) yield* walkVue(p)
-    else if (name.endsWith('.vue')) yield p
+    if (st.isDirectory()) {
+      if (name === '__tests__' || name === '__mocks__') continue
+      yield* walkSource(p)
+    } else if (
+      (name.endsWith('.vue') || name.endsWith('.ts')) &&
+      !name.endsWith('.d.ts') &&
+      !name.endsWith('.test.ts') &&
+      !name.endsWith('.spec.ts')
+    ) {
+      yield p
+    }
   }
 }
 
@@ -44,7 +56,7 @@ const ATTR_ZH =
   /(?<![:@.\w-])\b(placeholder|title|label|content|ok-text|cancel-text|okText|cancelText|tooltip|description|message|extra|tab|header|text)\s*=\s*"([^"{}]*[\u4e00-\u9fff][^"{}]*)"/
 const TEXT_ZH = />([^<>{}]*[\u4e00-\u9fff][^<>{}]*)</
 const SCRIPT_ZH =
-  /\b(title|label|placeholder|content|description|message|name|text|prompt)\s*[:=]\s*(['"])([^'"]*[\u4e00-\u9fff][^'"]*)\2/
+  /\b(title|label|placeholder|content|description|message|name|text|prompt|default_value)\s*[:=]\s*(['"])([^'"]*[\u4e00-\u9fff][^'"]*)\2/
 
 function isWhitelisted(rel: string, line: string): boolean {
   return (WHITELIST[rel] ?? []).some((frag) => line.includes(frag))
@@ -62,13 +74,14 @@ describe('i18n 守卫 — 禁止模板硬编码 UI 文案', () => {
   it('pages/views/layouts 无白名单外硬编码中文文案', () => {
     const violations: string[] = []
     for (const dir of SCAN_DIRS) {
-      for (const abs of walkVue(join(SRC, dir))) {
+      for (const abs of walkSource(join(SRC, dir))) {
         const rel = relative(SRC, abs).replace(/\\/g, '/')
         const lines = readFileSync(abs, 'utf-8').split(/\r?\n/)
-        const scriptStart = lines.findIndex((l) => l.trim().startsWith('<script'))
+        const isVue = abs.endsWith('.vue')
+        const scriptStart = isVue ? lines.findIndex((l) => l.trim().startsWith('<script')) : -1
         lines.forEach((line, i) => {
           if (isCommentLine(line) || isWhitelisted(rel, line)) return
-          const inScript = scriptStart !== -1 && i > scriptStart
+          const inScript = !isVue || (scriptStart !== -1 && i > scriptStart)
           if (!inScript && ATTR_ZH.test(line)) {
             violations.push(`${rel}:${i + 1} attr: ${line.trim().slice(0, 90)}`)
           } else if (!inScript && TEXT_ZH.test(line)) {

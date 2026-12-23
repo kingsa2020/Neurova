@@ -937,14 +937,51 @@ fn finish_boot(handle: &tauri::AppHandle, ok: bool, msg: &str) {
     }
 }
 
+const SUPPORTED_BOOT_LOCALES: [&str; 11] = [
+    "zh-CN", "en-US", "ru-RU", "ja-JP", "fr-FR", "ar-SA",
+    "ko-KR", "es-ES", "de-DE", "hi-IN", "it-IT",
+];
+const BOOT_LOCALE_FILE: &str = "boot-locale.txt";
+
+fn boot_locale_file(handle: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    handle.path().app_config_dir().ok().map(|dir| dir.join(BOOT_LOCALE_FILE))
+}
+
+fn read_boot_locale(handle: &tauri::AppHandle) -> Option<String> {
+    let path = boot_locale_file(handle)?;
+    let code = std::fs::read_to_string(path).ok()?.trim().to_string();
+    SUPPORTED_BOOT_LOCALES
+        .contains(&code.as_str())
+        .then_some(code)
+}
+
+/// 应用切换语言时落盘，供下次启动的 boot 窗口按用户选择渲染。
+#[tauri::command]
+fn set_boot_locale(app: tauri::AppHandle, locale: String) -> Result<(), String> {
+    let code = locale.trim();
+    if !SUPPORTED_BOOT_LOCALES.contains(&code) {
+        return Err(format!("unsupported boot locale: {code}"));
+    }
+    let path = boot_locale_file(&app)
+        .ok_or_else(|| "app config directory unavailable".to_string())?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("create boot locale dir: {e}"))?;
+    }
+    std::fs::write(&path, code).map_err(|e| format!("write boot locale: {e}"))
+}
+
 /// 启动进度窗。
 fn create_boot_window(handle: &tauri::AppHandle) -> Result<(), String> {
     if handle.get_webview_window("boot").is_some() {
         return Ok(());
     }
-    let url = WebviewUrl::CustomProtocol("boot://localhost/boot.html".parse().unwrap());
+    let url_text = match read_boot_locale(handle) {
+        Some(code) => format!("boot://localhost/boot.html?lang={code}"),
+        None => "boot://localhost/boot.html".to_string(),
+    };
+    let url = WebviewUrl::CustomProtocol(url_text.parse().unwrap());
     WebviewWindowBuilder::new(handle, "boot", url)
-        .title("Neurova 启动中")
+        .title("Neurova")
         .inner_size(400.0, 480.0)
         .resizable(false)
         .decorations(false)
@@ -1057,6 +1094,7 @@ fn boot_html() -> &'static str {
     BOOT_HTML.get_or_init(|| {
         include_str!("boot_page.html")
             .replace("__NEUROVA_WORDMARK_B64__", env!("NEUROVA_WORDMARK_B64"))
+            .replace("/*__NEUROVA_BOOT_I18N__*/", include_str!("../../public/boot-i18n.js"))
     })
 }
 
@@ -1155,7 +1193,8 @@ pub fn run() {
             boot_tail,
             check_runtime_ready,
             trigger_backend_start,
-            start_download
+            start_download,
+            set_boot_locale
         ])
         .register_uri_scheme_protocol("boot", |_ctx, _request| boot_page_response())
         .run(tauri::generate_context!())

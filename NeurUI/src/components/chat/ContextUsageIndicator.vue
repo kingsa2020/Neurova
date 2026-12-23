@@ -99,7 +99,7 @@ const props = defineProps<{
   sessionId?: string | null
 }>()
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 const composition = ref<CompositionData | null>(null)
 const compositionFetched = ref(false)
@@ -187,10 +187,10 @@ const barSegments = computed(() =>
 
 function fmtCompact(n: number | null | undefined): string {
   if (!n && n !== 0) return '—'
-  if (n >= 100_000_000) return `${(n / 100_000_000).toFixed(1)}亿`
-  if (n >= 10_000) return `${(n / 10_000).toFixed(1)}万`
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`
-  return String(n)
+  return new Intl.NumberFormat(locale.value, {
+    notation: 'compact',
+    maximumFractionDigits: 1,
+  }).format(n)
 }
 
 /** 拉 composition 快照（usage 空时环图兜底 + 面板数据源）。404=尚无实测。

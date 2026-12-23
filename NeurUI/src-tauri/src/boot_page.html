@@ -1,8 +1,8 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="UTF-8" />
-<title>Neurova 启动中</title>
+<title>Neurova</title>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
   html, body { height: 100%; }
@@ -17,7 +17,7 @@
     overflow: hidden;
   }
   .top { display: flex; align-items: center; gap: 14px; margin-bottom: 18px; }
-  /* 与安装器欢迎页/进度页同款白色 LOGO（350x90 图标+文字构图，build.rs 注入） */
+  /* Same white LOGO as the installer welcome/progress pages (350x90, injected by build.rs). */
   .top .wordmark { height: 56px; width: auto; }
 
   .stage {
@@ -51,7 +51,7 @@
   .done { color: #7de3a2 !important; }
   .err  { color: #ff8f8f !important; }
 
-  /* 下载界面 */
+  /* Download UI */
   #dl-ui { display: none; }
   .dl-row {
     display: flex; align-items: center; gap: 10px;
@@ -90,22 +90,63 @@
     <img class="wordmark" src="data:image/png;base64,__NEUROVA_WORDMARK_B64__" alt="NEUROVA" />
   </div>
 
-  <!-- 下载界面 -->
+  <!-- Download UI -->
   <div id="dl-ui">
-    <div class="stage"><span class="dot"></span><span id="dl-stage">正在检查运行环境…</span></div>
+    <div class="stage"><span class="dot"></span><span id="dl-stage" data-i18n="checkingRuntime"></span></div>
     <div id="dl-list"></div>
-    <button class="dl-all" id="dl-all-btn" onclick="dlAll()">一键下载全部</button>
-    <button class="dl-retry" id="dl-retry-btn" style="display:none" onclick="dlAll()">重新下载</button>
+    <button class="dl-all" id="dl-all-btn" data-i18n="downloadAll" onclick="dlAll()"></button>
+    <button class="dl-retry" id="dl-retry-btn" style="display:none" data-i18n="redownload" onclick="dlAll()"></button>
   </div>
 
-  <!-- 启动日志界面 -->
+  <!-- Boot log UI -->
   <div id="boot-ui" style="display:none">
-    <div class="stage"><span class="dot"></span><span id="stage">正在启动后端服务…</span></div>
+    <div class="stage"><span class="dot"></span><span id="stage" data-i18n="startingBackend"></span></div>
     <div class="bar"><div class="fill" id="fill"></div></div>
     <div class="logbox" id="logbox"></div>
   </div>
 
+<script>/*__NEUROVA_BOOT_I18N__*/</script>
 <script>
+const I18N = window.NEUROVA_BOOT_I18N || {}
+const SUPPORTED_LOCALES = Object.keys(I18N)
+
+function resolveBootLocale() {
+  let stored = ''
+  try { stored = localStorage.getItem('locale') || '' } catch (e) {}
+  let query = ''
+  try { query = new URLSearchParams(location.search).get('lang') || '' } catch (e) {}
+  const candidates = [query, stored, navigator.language || '', 'zh-CN']
+  for (const raw of candidates) {
+    if (!raw) continue
+    if (I18N[raw]) return raw
+    const primary = String(raw).toLowerCase().split('-')[0]
+    const hit = SUPPORTED_LOCALES.find(code => code.toLowerCase().split('-')[0] === primary)
+    if (hit) return hit
+  }
+  return 'en-US'
+}
+
+const bootLocale = resolveBootLocale()
+
+function t(key, params) {
+  const table = I18N[bootLocale] || I18N['en-US'] || {}
+  let text = table[key]
+  if (text === undefined) text = (I18N['en-US'] || {})[key] || key
+  if (!params) return text
+  for (const name of Object.keys(params)) {
+    text = text.split('{' + name + '}').join(String(params[name]))
+  }
+  return text
+}
+
+function applyStaticLabels() {
+  document.documentElement.lang = bootLocale
+  document.title = t('windowTitle')
+  for (const el of document.querySelectorAll('[data-i18n]')) {
+    el.textContent = t(el.getAttribute('data-i18n'))
+  }
+}
+
 const invoke = window.__TAURI__?.core?.invoke
 const dlUi = document.getElementById('dl-ui')
 const bootUi = document.getElementById('boot-ui')
@@ -118,7 +159,7 @@ let appPhase = 'check' // check | download | boot
 const doneIds = new Set()
 let dlRunning = false
 
-// ---- 运行时检查 ----
+// ---- Runtime check ----
 
 async function checkReady() {
   if (!invoke) return
@@ -130,13 +171,18 @@ async function checkReady() {
       enterDownload(r.missing || [])
     }
   } catch (e) {
-    appendDlLog('检查运行环境失败: ' + e, true)
+    appendDlLog(t('checkFailed', { error: e }), true)
   }
 }
 
-// ---- 下载界面 ----
+// ---- Download UI ----
 
-const LABELS = { python: 'Python 运行环境', node: 'Node.js', models: 'AI 模型文件', deps: 'Python 依赖' }
+const LABEL_KEYS = {
+  python: 'labelPython',
+  node: 'labelNode',
+  models: 'labelModels',
+  deps: 'labelDeps',
+}
 
 function addRow(id) {
   if (document.getElementById('dl-row-' + id)) return
@@ -144,10 +190,10 @@ function addRow(id) {
   row.className = 'dl-row'
   row.id = 'dl-row-' + id
   row.innerHTML = `
-    <span class="name">${LABELS[id] || id}</span>
+    <span class="name">${t(LABEL_KEYS[id] || id)}</span>
     <span class="pct" id="dl-pct-${id}">0%</span>
-    <span class="status wait" id="dl-st-${id}">等待中</span>
-    <button class="dl-btn" id="dl-btn-${id}" onclick="dlOne('${id}')">下载</button>
+    <span class="status wait" id="dl-st-${id}">${t('statusWaiting')}</span>
+    <button class="dl-btn" id="dl-btn-${id}" onclick="dlOne('${id}')">${t('statusDownload')}</button>
   `
   dlList.appendChild(row)
 }
@@ -156,14 +202,14 @@ function enterDownload(missing) {
   appPhase = 'download'
   dlUi.style.display = 'block'
   bootUi.style.display = 'none'
-  dlStage.textContent = `需要下载 ${missing.length} 个组件`
+  dlStage.textContent = t('needCount', { n: missing.length })
   dlList.innerHTML = ''
   dlAllBtn.style.display = 'inline-block'
   dlAllBtn.disabled = false
   dlRetryBtn.style.display = 'none'
 
   missing.forEach(addRow)
-  // 自动开始下载
+  // Start downloading automatically.
   setTimeout(dlAll, 600)
 }
 
@@ -173,21 +219,21 @@ async function dlAll() {
   dlAllBtn.disabled = true
   dlRetryBtn.style.display = 'none'
 
-  // missing 会随安装推进而变：deps 只有在 Python 落地后才成为缺失项，
-  // 照首帧快照逐项安装永远轮不到它。每轮重取清单，跳过已完成的组件。
+  // missing changes as installation advances: deps only becomes missing once
+  // Python is in place, so each round re-reads the manifest and skips finished items.
   for (let round = 0; round < 6; round++) {
     let r
     try {
       r = await invoke('check_runtime_ready')
     } catch (e) {
-      appendDlLog('检查运行环境失败: ' + e, true)
+      appendDlLog(t('checkFailed', { error: e }), true)
       break
     }
     if (r.ready) break
     const pending = (r.missing || []).filter(id => !doneIds.has(id))
     if (!pending.length) break
     pending.forEach(addRow)
-    dlStage.textContent = `正在准备 ${pending.length} 个组件`
+    dlStage.textContent = t('preparingCount', { n: pending.length })
     for (const id of pending) {
       await dlOne(id)
       doneIds.add(id)
@@ -202,7 +248,7 @@ async function dlAll() {
       return
     }
   } catch (e) {
-    // 交给下面的重试入口
+    // Fall through to the retry button.
   }
   dlRetryBtn.style.display = 'inline-block'
   dlRunning = false
@@ -212,10 +258,13 @@ async function dlOne(id) {
   const btn = document.getElementById('dl-btn-' + id)
   if (btn) btn.disabled = true
   const st = document.getElementById('dl-st-' + id)
-  if (st) { st.className = 'status wait'; st.textContent = id === 'deps' ? '安装中...' : '下载中...' }
+  if (st) {
+    st.className = 'status wait'
+    st.textContent = id === 'deps' ? t('statusInstalling') : t('statusDownloading')
+  }
 
-  // start_download 只是把活儿丢给后台线程就返回，必须等这一件从 missing 里消失
-  // 再起下一件：deps 排在 python 之后，并发跑就会在没有解释器时执行 pip。
+  // start_download only spawns the worker and returns; wait until the item leaves
+  // missing before starting the next one (deps must run after python).
   const budget = id === 'deps' ? 1800 : 600
   try {
     await invoke('start_download', { what: id })
@@ -223,17 +272,17 @@ async function dlOne(id) {
       await sleep(2000)
       const r = await invoke('check_runtime_ready')
       if (!(r.missing || []).includes(id)) {
-        if (st) { st.className = 'status ok'; st.textContent = '完成' }
+        if (st) { st.className = 'status ok'; st.textContent = t('statusDone') }
         return
       }
       const d = r.download || {}
       if (d.phase === id) updateDlProgress(d)
-      if (d.phase === 'error') throw (d.error || d.message || '安装失败')
+      if (d.phase === 'error') throw (d.error || d.message || t('installFailed'))
     }
-    throw '超时'
+    throw t('statusTimeout')
   } catch (e) {
-    if (st) { st.className = 'status fail'; st.textContent = '失败' }
-    appendDlLog(`${id} 失败: ${e}`, true)
+    if (st) { st.className = 'status fail'; st.textContent = t('statusFailed') }
+    appendDlLog(t('componentFailed', { id, error: e }), true)
   }
 }
 
@@ -245,19 +294,19 @@ function updateDlProgress(status) {
   if (stEl) {
     if (status.error) {
       stEl.className = 'status fail'
-      stEl.textContent = '失败'
+      stEl.textContent = t('statusFailed')
     } else if (status.progress >= 100) {
       stEl.className = 'status ok'
-      stEl.textContent = '完成'
+      stEl.textContent = t('statusDone')
     } else {
       stEl.className = 'status wait'
-      stEl.textContent = status.message || '下载中...'
+      stEl.textContent = status.message || t('statusDownloading')
     }
   }
 }
 
 function appendDlLog(msg, hl) {
-  // 简易日志，复用 logbox（boot-ui 隐藏时追加到 dl-ui 下方）
+  // Simple log reusing the logbox style (dl-ui is visible while boot-ui is hidden).
   let box = document.getElementById('dl-logbox')
   if (!box) {
     box = document.createElement('div')
@@ -274,26 +323,25 @@ function appendDlLog(msg, hl) {
   box.scrollTop = box.scrollHeight
 }
 
-// ---- 启动界面（复用原有逻辑）----
+// ---- Boot UI ----
 
 function enterBoot() {
   appPhase = 'boot'
   dlUi.style.display = 'none'
-  bootUi.style.display = 'box' // flex via original CSS... actually block is fine
   bootUi.style.display = 'block'
-  
-  // 通知 Rust 启动后端
+
+  // Notify Rust to start the backend.
   if (invoke) {
     invoke('trigger_backend_start').catch(e => {
-      appendLog('[boot] 启动后端失败: ' + e, true)
+      appendLog('[boot] ' + t('bootStartFailed', { error: e }), true)
     })
   }
-  
-  // 启动轮询
+
+  // Start polling.
   tick()
 }
 
-// ---- 原有 boot_tail 逻辑 ----
+// ---- boot_tail polling ----
 
 const stageEl = document.getElementById('stage')
 const fillEl = document.getElementById('fill')
@@ -305,13 +353,13 @@ let failCount = 0
 let logOffset = 0
 
 const STAGES = [
-  [20, '正在初始化数据库',    /Database tables initialized|sqlite|SQLite/i],
-  [34, '正在加载 Agent',      /agent|workspace|Agent/i],
-  [50, '正在加载记忆系统',    /memory|Memory|MoE|vector|unified/i],
-  [64, '正在加载模型与路由',  /model|Model|LLM|router|provider/i],
-  [76, '正在加载语音服务',    /tts|asr|voice|funasr|whisper/i],
-  [86, '正在加载工具与技能',  /tool|skill|Tool|Skill|MCP/i],
-  [94, '即将完成',            /Routes registered|startup complete|Uvicorn running/i],
+  [20, t('stageDatabase'), /Database tables initialized|sqlite|SQLite/i],
+  [34, t('stageAgent'),    /agent|workspace|Agent/i],
+  [50, t('stageMemory'),   /memory|Memory|MoE|vector|unified/i],
+  [64, t('stageModel'),    /model|Model|LLM|router|provider/i],
+  [76, t('stageVoice'),    /tts|asr|voice|funasr|whisper/i],
+  [86, t('stageTools'),    /tool|skill|Tool|Skill|MCP/i],
+  [94, t('stageAlmostDone'), /Routes registered|startup complete|Uvicorn running/i],
 ]
 
 function setStage(idx) {
@@ -338,7 +386,7 @@ function bootDone(ok, msg) {
   if (done) return
   done = true
   fillEl.style.width = '100%'
-  stageEl.textContent = msg || (ok ? '启动完成，即将进入…' : '启动遇到问题')
+  stageEl.textContent = msg || (ok ? t('bootComplete') : t('bootProblem'))
   stageEl.classList.add(ok ? 'done' : 'err')
   setTimeout(() => { try { window.close() } catch (e) {} }, ok ? 800 : 3000)
 }
@@ -347,8 +395,8 @@ async function tick() {
   if (done || appPhase !== 'boot') return
   if (!invoke) {
     failCount++
-    if (failCount === 3) appendLog('[boot] 未检测到 Tauri 桥接，无法读取后端状态', true)
-    if (failCount > 40) bootDone(false, '页面与壳通信失败，请重启应用')
+    if (failCount === 3) appendLog(t('bridgeMissing'), true)
+    if (failCount > 40) bootDone(false, t('shellCommFailed'))
     return
   }
   try {
@@ -363,31 +411,33 @@ async function tick() {
     }
     const backend = String(p.backend || '')
     if (backend.startsWith('exited')) {
-      bootDone(false, '后端进程已退出，详见日志：' + (p.logPath || 'logs/ 目录'))
+      bootDone(false, t('backendExited', { path: p.logPath || t('logDirFallback') }))
     } else if (backend === 'running') {
       progress = Math.max(progress, 12)
       fillEl.style.width = progress + '%'
     }
   } catch (e) {
     failCount++
-    if (failCount === 3) appendLog('[boot] 读取后端状态失败: ' + e, true)
-    if (failCount > 40) bootDone(false, '页面与壳通信失败，请重启应用')
+    if (failCount === 3) appendLog(t('readStatusFailed', { error: e }), true)
+    if (failCount > 40) bootDone(false, t('shellCommFailed'))
   }
 }
 
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)) }
 
-// ---- 启动 ----
+// ---- Bootstrapping ----
 
-// 先检查运行环境
+applyStaticLabels()
+
+// Check runtime first.
 if (invoke) {
   checkReady()
 } else {
-  // 无 Tauri 桥接（开发态预览），直接进入启动
+  // No Tauri bridge (dev preview): go straight to boot.
   enterBoot()
 }
 
-// boot 阶段轮询
+// Boot-stage polling.
 setInterval(() => { if (appPhase === 'boot') tick() }, 700)
 const stopWhenDone = setInterval(() => { if (done) { clearInterval(stopWhenDone) } }, 500)
 </script>

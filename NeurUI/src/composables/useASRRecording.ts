@@ -239,7 +239,7 @@ function startWebSpeech(): void {
     isRecording.value = false
     stopRecordingTimer()
     const { t } = useI18n()
-    uiMessage.warning(t('chat.asrUnavailable') || '语音识别当前不可用')
+    uiMessage.warning(t('chat.asrUnavailable'))
     return
   }
   try {

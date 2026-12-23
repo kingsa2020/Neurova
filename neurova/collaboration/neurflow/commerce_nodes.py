@@ -97,6 +97,40 @@ _AMAZON_LISTING_REQUIREMENTS_OPTIONS = [
 ]
 
 
+# ---- 广告定向/目标协议值（单一来源：新值统一英文 token，旧中文值在入口归一）----
+_AD_TARGETING_VALUES = ("auto", "manual", "audience", "keyword")
+_AD_OBJECTIVE_VALUES = ("conversion", "click", "impression", "add_cart")
+_DEFAULT_AD_TARGETING = _AD_TARGETING_VALUES[0]
+_DEFAULT_AD_OBJECTIVE = _AD_OBJECTIVE_VALUES[0]
+_AD_TARGETING_ALIASES = {
+    "自动定向": "auto",
+    "手动定向": "manual",
+    "人群定向": "audience",
+    "关键词定向": "keyword",
+}
+_AD_OBJECTIVE_ALIASES = {
+    "转化": "conversion",
+    "点击": "click",
+    "曝光": "impression",
+    "加购": "add_cart",
+}
+
+
+def _normalizeAdOption(raw: Any, aliases: Dict[str, str], default: str) -> str:
+    text = str(raw or "").strip()
+    if not text:
+        return default
+    return aliases.get(text, text)
+
+
+def _normalizeAdTargeting(raw: Any) -> str:
+    return _normalizeAdOption(raw, _AD_TARGETING_ALIASES, _DEFAULT_AD_TARGETING)
+
+
+def _normalizeAdObjective(raw: Any) -> str:
+    return _normalizeAdOption(raw, _AD_OBJECTIVE_ALIASES, _DEFAULT_AD_OBJECTIVE)
+
+
 # ==================== 联动下拉条件（平台参数随 platform 选择显隐） ====================
 # 契约对齐 models.SubBlockConfig.condition: {field, operator, value}
 # 前端按 condition 过滤属性面板字段；隐藏字段的值保留在 config 中，执行器行为不变。
@@ -747,16 +781,16 @@ COMMERCE_NODES: List[Dict[str, Any]] = [
                 "name": "targeting",
                 "type": "select",
                 "label": "定向方式",
-                "default": "自动定向",
-                "options": ["自动定向", "手动定向", "人群定向", "关键词定向"],
+                "default": _DEFAULT_AD_TARGETING,
+                "options": list(_AD_TARGETING_VALUES),
             },
             {
                 "id": "objective",
                 "name": "objective",
                 "type": "select",
                 "label": "投放目标",
-                "default": "转化",
-                "options": ["转化", "点击", "曝光", "加购"],
+                "default": _DEFAULT_AD_OBJECTIVE,
+                "options": list(_AD_OBJECTIVE_VALUES),
             },
             {
                 "id": "apply",
@@ -992,8 +1026,8 @@ COMMERCE_NODES: List[Dict[str, Any]] = [
                 "name": "objective",
                 "type": "select",
                 "label": "统一目标",
-                "default": "转化",
-                "options": ["转化", "点击", "曝光", "加购"],
+                "default": _DEFAULT_AD_OBJECTIVE,
+                "options": list(_AD_OBJECTIVE_VALUES),
             },
         ],
         "inputs": [{"id": "input", "label": "商品信息"}],
@@ -2022,8 +2056,8 @@ async def exec_ad_streaming(config: dict, ctx: dict) -> dict:
 
     platform = str(config.get("platform") or "amazon")
     budget = str(config.get("budget") or "1000")
-    targeting = str(config.get("targeting") or "自动定向")
-    objective = str(config.get("objective") or "转化")
+    targeting = _normalizeAdTargeting(config.get("targeting"))
+    objective = _normalizeAdObjective(config.get("objective"))
     profile_id = str(config.get("profile_id") or "")
     region = str(config.get("region") or "na")
 
@@ -2388,7 +2422,7 @@ async def exec_ad_cross(config: dict, ctx: dict) -> dict:
     platforms_raw = str(config.get("platforms") or "amazon, taobao")
     total_budget = float(_to_num(config.get("total_budget") or "10000"))
     product = str(config.get("product") or "")
-    objective = str(config.get("objective") or "转化")
+    objective = _normalizeAdObjective(config.get("objective"))
 
     platforms = [p.strip() for p in platforms_raw.split(",") if p.strip()] or ["amazon", "taobao"]
 

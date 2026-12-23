@@ -15,7 +15,7 @@
           </div>
         </div>
         <template v-if="clickCoords" #footer>
-          <span class="coords-text">Click: ({{ clickCoords.x }}, {{ clickCoords.y }})</span>
+          <span class="coords-text">{{ t('computer.clickCoords', { x: clickCoords.x, y: clickCoords.y }) }}</span>
         </template>
       </GlassCard>
 

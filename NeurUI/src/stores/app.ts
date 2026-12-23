@@ -116,6 +116,25 @@ export const useAppStore = defineStore('app', () => {
   }
 
   /**
+   * Persist the chosen locale for the desktop shell boot window.
+   *
+   * The boot page is served from a separate custom-protocol origin, so it cannot read the
+   * web app's localStorage. Rust stores the code and appends `?lang=` on the next launch.
+   */
+  function syncBootLocale(code: string): void {
+    try {
+      const tauri = (window as unknown as {
+        __TAURI__?: { core?: { invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown> } }
+      }).__TAURI__
+      const invoke = tauri?.core?.invoke
+      if (typeof invoke !== 'function') return
+      void invoke('set_boot_locale', { locale: code }).catch(() => {})
+    } catch {
+      // Browser/dev preview or bridge not ready yet: boot page falls back to browser language.
+    }
+  }
+
+  /**
    * The single place that changes the UI language.
    *
    * Before this, the caller had to remember to set `i18n.global.locale` — two components did,
@@ -131,6 +150,7 @@ export const useAppStore = defineStore('app', () => {
     secureStorage.set(LOCALE_STORAGE_KEY, newLocale)
     composer().locale.value = newLocale
     applyDirection()
+    syncBootLocale(newLocale)
     void loadOverlay(newLocale)
     if (persist) void persistLocaleToServer(newLocale)
   }
@@ -254,6 +274,7 @@ export const useAppStore = defineStore('app', () => {
     applyTheme()
     applySkin()
     applyDirection()
+    syncBootLocale(locale.value)
   }
 
   return {

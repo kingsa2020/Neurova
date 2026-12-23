@@ -31,6 +31,7 @@ import { mergeEpisode, type MergeResult } from '@/api/modules/studio'
 import GlassPanel from '@/components/GlassPanel.vue'
 import GlassButton from '@/components/GlassButton.vue'
 import { basenameOf } from '@/utils/pathText'
+import { studioAspectLabel, studioGenreLabel } from '@/config/studioOptions'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -435,8 +436,8 @@ defineExpose({
       <GlassButton size="sm" @click="router.push('/aigc/studio')">← {{ t('studio.back') }}</GlassButton>
       <h3 v-if="detail?.project" class="studio-project-title">{{ detail.project.title }}</h3>
       <span v-if="detail?.project" class="studio-project-tags">
-        <a-tag color="purple">{{ detail.project.genre }}</a-tag>
-        <a-tag>{{ detail.project.aspect_ratio }}</a-tag>
+        <a-tag color="purple">{{ studioGenreLabel(t, detail.project.genre) }}</a-tag>
+        <a-tag>{{ studioAspectLabel(t, detail.project.aspect_ratio) }}</a-tag>
         <a-tag color="cyan">{{ detail.project.style }}</a-tag>
       </span>
       <!-- 长任务的停止入口：只在有任务在跑时出现（条件是 activeRuns 非空，而不是 phase 匹配

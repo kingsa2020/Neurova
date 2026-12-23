@@ -13,6 +13,14 @@ import {
 } from '@/api/modules/studio'
 import GlassPanel from '@/components/GlassPanel.vue'
 import GlassButton from '@/components/GlassButton.vue'
+import {
+  STUDIO_ASPECT_DEFAULT,
+  STUDIO_GENRE_DEFAULT,
+  buildStudioAspectOptions,
+  buildStudioGenreOptions,
+  studioAspectLabel,
+  studioGenreLabel,
+} from '@/config/studioOptions'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -23,17 +31,15 @@ const showCreate = ref(false)
 const creating = ref(false)
 const form = ref({
   title: '',
-  genre: '都市逆袭',
+  genre: STUDIO_GENRE_DEFAULT,
   style: 'cinematic',
-  aspect_ratio: '9:16 竖屏',
+  aspect_ratio: STUDIO_ASPECT_DEFAULT,
   total_episodes: 1,
   description: '',
 })
 
-const genreOptions = ['都市逆袭', '甜宠恋爱', '悬疑惊悚', '古装权谋', '战神归来']
-  .map((g) => ({ label: g, value: g }))
-const aspectOptions = ['9:16 竖屏', '16:9 横屏', '1:1 方形']
-  .map((a) => ({ label: a, value: a }))
+const genreOptions = buildStudioGenreOptions(t)
+const aspectOptions = buildStudioAspectOptions(t)
 
 async function load() {
   loading.value = true
@@ -61,7 +67,7 @@ async function create() {
     })
     const pid = res?.data?.project?.id
     showCreate.value = false
-    form.value = { title: '', genre: '都市逆袭', style: 'cinematic', aspect_ratio: '9:16 竖屏', total_episodes: 1, description: '' }
+    form.value = { title: '', genre: STUDIO_GENRE_DEFAULT, style: 'cinematic', aspect_ratio: STUDIO_ASPECT_DEFAULT, total_episodes: 1, description: '' }
     if (pid) router.push(`/aigc/studio/${pid}`)
   } catch {
     message.error(t('aigc.generateError'))
@@ -106,8 +112,8 @@ onMounted(load)
         >
           <div class="studio-card-title" @click="router.push(`/aigc/studio/${p.id}`)">{{ p.title }}</div>
           <div class="studio-card-meta">
-            <a-tag color="purple">{{ p.genre }}</a-tag>
-            <a-tag>{{ p.aspect_ratio }}</a-tag>
+            <a-tag color="purple">{{ studioGenreLabel(t, p.genre) }}</a-tag>
+            <a-tag>{{ studioAspectLabel(t, p.aspect_ratio) }}</a-tag>
             <a-tag color="cyan">{{ p.style }}</a-tag>
           </div>
           <div class="studio-card-desc">{{ p.description || '—' }}</div>

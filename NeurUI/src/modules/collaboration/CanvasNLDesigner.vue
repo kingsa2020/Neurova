@@ -38,7 +38,7 @@
           <div class="nl-bubble">{{ m.text }}</div>
         </div>
         <div v-if="loading" class="nl-msg nl-msg--agent">
-          <div class="nl-bubble nl-bubble--loading">设计流程中…</div>
+          <div class="nl-bubble nl-bubble--loading">{{ t('canvas.nlDesigning') }}</div>
         </div>
       </div>
       <div class="nl-input">

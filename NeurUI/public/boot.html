@@ -1,8 +1,8 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="UTF-8" />
-<title>Neurova 启动中</title>
+<title>Neurova</title>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
   html, body { height: 100%; }
@@ -17,7 +17,7 @@
     overflow: hidden;
   }
   .top { display: flex; align-items: center; gap: 14px; margin-bottom: 18px; }
-  /* 与安装器欢迎页/进度页同款白色 LOGO（350x90 图标+文字构图） */
+  /* Same white LOGO as the installer welcome/progress pages. */
   .top .wordmark { height: 56px; width: auto; }
 
   .stage {
@@ -57,13 +57,51 @@
     <img class="wordmark" src="/img/NEUROVA-LOGO350white.png" alt="NEUROVA" />
   </div>
 
-  <div class="stage"><span class="dot"></span><span id="stage">正在启动后端服务…</span></div>
+  <div class="stage"><span class="dot"></span><span id="stage" data-i18n="startingBackend"></span></div>
   <div class="bar"><div class="fill" id="fill"></div></div>
   <div class="logbox" id="logbox"></div>
 
+<script src="/boot-i18n.js"></script>
 <script>
-  // 拉模式：定时 invoke boot_tail 取日志增量 + 后端进程状态。
-  // 不依赖事件时序（WebView 初始化早期事件会丢）。
+  // Pull model: poll boot_tail for log deltas and backend status.
+  const I18N = window.NEUROVA_BOOT_I18N || {}
+  const SUPPORTED_LOCALES = Object.keys(I18N)
+
+  function resolveBootLocale() {
+    let query = ''
+    try { query = new URLSearchParams(location.search).get('lang') || '' } catch (e) {}
+    let stored = ''
+    try { stored = localStorage.getItem('locale') || '' } catch (e) {}
+    const candidates = [query, stored, navigator.language || '', 'zh-CN']
+    for (const raw of candidates) {
+      if (!raw) continue
+      if (I18N[raw]) return raw
+      const primary = String(raw).toLowerCase().split('-')[0]
+      const hit = SUPPORTED_LOCALES.find(code => code.toLowerCase().split('-')[0] === primary)
+      if (hit) return hit
+    }
+    return 'en-US'
+  }
+
+  const bootLocale = resolveBootLocale()
+
+  function t(key, params) {
+    const table = I18N[bootLocale] || I18N['en-US'] || {}
+    let text = table[key]
+    if (text === undefined) text = (I18N['en-US'] || {})[key] || key
+    if (!params) return text
+    for (const name of Object.keys(params)) {
+      text = text.split('{' + name + '}').join(String(params[name]))
+    }
+    return text
+  }
+
+  document.documentElement.lang = bootLocale
+  document.title = t('windowTitle')
+  for (const el of document.querySelectorAll('[data-i18n]')) {
+    el.textContent = t(el.getAttribute('data-i18n'))
+  }
+
   const stageEl = document.getElementById('stage')
   const fillEl = document.getElementById('fill')
   const box = document.getElementById('logbox')
@@ -71,16 +109,16 @@
   let stageIdx = -1
   let done = false
   let failCount = 0
-  let logOffset = 0  // P2-17：消费返回的 p.offset 增量拉取，不再每轮从 0 全量重读
+  let logOffset = 0
 
   const STAGES = [
-    [20, '正在初始化数据库',    /Database tables initialized|sqlite|SQLite/i],
-    [34, '正在加载 Agent',      /agent|workspace|Agent/i],
-    [50, '正在加载记忆系统',    /memory|Memory|MoE|vector|unified/i],
-    [64, '正在加载模型与路由',  /model|Model|LLM|router|provider/i],
-    [76, '正在加载语音服务',    /tts|asr|voice|funasr|whisper/i],
-    [86, '正在加载工具与技能',  /tool|skill|Tool|Skill|MCP/i],
-    [94, '即将完成',            /Routes registered|startup complete|Uvicorn running/i],
+    [20, t('stageDatabase'), /Database tables initialized|sqlite|SQLite/i],
+    [34, t('stageAgent'),    /agent|workspace|Agent/i],
+    [50, t('stageMemory'),   /memory|Memory|MoE|vector|unified/i],
+    [64, t('stageModel'),    /model|Model|LLM|router|provider/i],
+    [76, t('stageVoice'),    /tts|asr|voice|funasr|whisper/i],
+    [86, t('stageTools'),    /tool|skill|Tool|Skill|MCP/i],
+    [94, t('stageAlmostDone'), /Routes registered|startup complete|Uvicorn running/i],
   ]
 
   function setStage(idx) {
@@ -105,23 +143,23 @@
     if (done) return
     done = true
     fillEl.style.width = '100%'
-    stageEl.textContent = msg || (ok ? '启动完成，即将进入…' : '启动遇到问题')
+    stageEl.textContent = msg || (ok ? t('bootComplete') : t('bootProblem'))
     stageEl.classList.add(ok ? 'done' : 'err')
     setTimeout(() => { try { window.close() } catch (e) {} }, ok ? 800 : 3000)
   }
 
   async function tick() {
     if (done) return
-    const t = window.__TAURI__?.core?.invoke
-    if (!t) {
+    const invoke = window.__TAURI__?.core?.invoke
+    if (!invoke) {
       failCount++
-      if (failCount === 3) appendLog('[boot] 未检测到 Tauri 桥接，无法读取后端状态', true)
-      if (failCount > 40) bootDone(false, '页面与壳通信失败，请重启应用')
+      if (failCount === 3) appendLog(t('bridgeMissing'), true)
+      if (failCount > 40) bootDone(false, t('shellCommFailed'))
       return
     }
     try {
-      const p = await t('boot_tail', { logOffset })
-      logOffset = (typeof p.offset === 'number') ? p.offset : logOffset  // P2-17
+      const p = await invoke('boot_tail', { logOffset })
+      logOffset = (typeof p.offset === 'number') ? p.offset : logOffset
       failCount = 0
       for (const line of p.lines || []) {
         appendLog(line)
@@ -131,15 +169,15 @@
       }
       const backend = String(p.backend || '')
       if (backend.startsWith('exited')) {
-        bootDone(false, '后端进程已退出，详见安装目录 backend\\backend.log')
+        bootDone(false, t('backendExited', { path: p.logPath || t('logDirFallback') }))
       } else if (backend === 'running') {
         progress = Math.max(progress, 12)
         fillEl.style.width = progress + '%'
       }
     } catch (e) {
       failCount++
-      if (failCount === 3) appendLog('[boot] 读取后端状态失败: ' + e, true)
-      if (failCount > 40) bootDone(false, '页面与壳通信失败，请重启应用')
+      if (failCount === 3) appendLog(t('readStatusFailed', { error: e }), true)
+      if (failCount > 40) bootDone(false, t('shellCommFailed'))
     }
   }
 

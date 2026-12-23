@@ -284,3 +284,56 @@ def test_ad_nodes_declare_env_requirements():
         node = next(n for n in COMMERCE_NODES if n["type"] == node_type)
         assert "NEUROVA_AMAZON_ADS_CLIENT_ID" in (node.get("env_requirements") or []), node_type
         assert "NEUROVA_AMAZON_ADS_CLIENT_SECRET" in (node.get("env_requirements") or []), node_type
+
+
+class TestAdProtocolCanonicalValues:
+    """F-29：广告节点协议值统一英文 token，历史中文值在执行入口兼容归一。"""
+
+    @staticmethod
+    def _sub_blocks(node_type: str) -> dict:
+        node = next(n for n in COMMERCE_NODES if n["type"] == node_type)
+        return {block["id"]: block for block in node["sub_blocks"]}
+
+    def test_schema_uses_stable_english_tokens(self):
+        streaming = self._sub_blocks("builtin:ad-streaming")
+        assert streaming["targeting"]["default"] == "auto"
+        assert streaming["targeting"]["options"] == [
+            "auto", "manual", "audience", "keyword",
+        ]
+        assert streaming["objective"]["default"] == "conversion"
+        assert streaming["objective"]["options"] == [
+            "conversion", "click", "impression", "add_cart",
+        ]
+        cross = self._sub_blocks("builtin:ad-cross")
+        assert cross["objective"]["default"] == "conversion"
+        assert cross["objective"]["options"] == [
+            "conversion", "click", "impression", "add_cart",
+        ]
+
+    @pytest.mark.asyncio
+    async def test_streaming_normalizes_legacy_chinese_values(self):
+        with patch("neurova.collaboration.neurflow.commerce_nodes._get_agent", return_value=None):
+            result = await exec_ad_streaming(
+                {"platform": "amazon", "budget": "1000", "targeting": "自动定向", "objective": "转化"},
+                {},
+            )
+        assert result["output"]["plan"]["targeting"] == "auto"
+        assert result["output"]["plan"]["objective"] == "conversion"
+
+    @pytest.mark.asyncio
+    async def test_streaming_keeps_canonical_values(self):
+        with patch("neurova.collaboration.neurflow.commerce_nodes._get_agent", return_value=None):
+            result = await exec_ad_streaming(
+                {"platform": "amazon", "budget": "1000", "targeting": "keyword", "objective": "click"},
+                {},
+            )
+        assert result["output"]["plan"]["targeting"] == "keyword"
+        assert result["output"]["plan"]["objective"] == "click"
+
+    @pytest.mark.asyncio
+    async def test_cross_normalizes_legacy_objective(self):
+        result = await exec_ad_cross(
+            {"platforms": "amazon,taobao", "total_budget": "10000", "objective": "点击"},
+            {},
+        )
+        assert result["output"]["objective"] == "click"

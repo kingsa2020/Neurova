@@ -9,6 +9,11 @@
  * 过滤后为空的句子直接跳过（不产生音频，不影响其余句子顺序）。
  */
 import { ref, type Ref } from 'vue'
+import i18n from '@/i18n'
+
+function speechText(key: string, params?: Record<string, string>): string {
+  return params ? i18n.global.t(key, params) : i18n.global.t(key)
+}
 
 /** ── 纯函数：语音文本清洗 ────────────────────────────────── */
 
@@ -39,13 +44,16 @@ const MD_RESIDUE_RE = /[*`#>]+/g
  */
 export function prepareSpeechText(text: string): string {
   if (!text) return ''
+  const codeHint = () => ` ${speechText('speech.code')} `
   return text
-    .replace(FENCED_CODE_RE, ' 以下是代码。 ')
-    .replace(INLINE_CODE_RE, ' 以下是代码。 ')
-    .replace(MD_IMAGE_RE, (_m, alt: string) => (alt ? ` 以下是图片：${alt}。 ` : ' 以下是图片。 '))
-    .replace(VIDEO_URL_RE, ' 以下是视频。 ')
+    .replace(FENCED_CODE_RE, codeHint)
+    .replace(INLINE_CODE_RE, codeHint)
+    .replace(MD_IMAGE_RE, (_m, alt: string) => (
+      alt ? ` ${speechText('speech.imageAlt', { alt })} ` : ` ${speechText('speech.image')} `
+    ))
+    .replace(VIDEO_URL_RE, () => ` ${speechText('speech.video')} `)
     .replace(MD_LINK_RE, '$1')
-    .replace(URL_RE, ' 以下是网址。 ')
+    .replace(URL_RE, () => ` ${speechText('speech.url')} `)
     .replace(EMOJI_RE, '')
     .replace(MD_RESIDUE_RE, ' ')
     .replace(/\s+/g, ' ')
@@ -76,7 +84,7 @@ export function sanitizeForSpeech(text: string): string {
  */
 export function requireNonEmptyAudioBlob(blob: Blob): Blob {
   if (!blob || blob.size === 0) {
-    throw new Error('TTS 返回空音频（0 字节），已拒绝创建 blob URL')
+    throw new Error(speechText('speech.emptyAudio'))
   }
   return blob
 }
@@ -102,7 +110,9 @@ export function audioSourceFor(msg: {
 const COMMAND_TOOL_RE = /shell|terminal|command|exec|cmd|python|run_code|bash/i
 
 export function toolAnnouncementText(toolName: string): string {
-  return COMMAND_TOOL_RE.test(toolName) ? '正在执行命令，请稍等' : '正在使用工具，请稍等'
+  return COMMAND_TOOL_RE.test(toolName)
+    ? speechText('speech.toolCommand')
+    : speechText('speech.toolGeneric')
 }
 
 /** 单句提示音量级（防同轮多工具提示刷屏：同句 8s 内不重播） */

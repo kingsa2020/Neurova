@@ -12,6 +12,7 @@
  */
 
 import { authAPI } from '@/api/auth'
+import i18n from '@/i18n'
 
 export interface StreamingAsrCallbacks {
   onReady?: (engine: string) => void
@@ -98,7 +99,7 @@ export class StreamingAsrSession {
       } catch {
         // 已关闭
       }
-      throw new Error('流式识别已停止')
+      throw new Error(i18n.global.t('speech.asrStopped'))
     }
     return new Promise((resolve, reject) => {
       let settled = false
@@ -130,7 +131,7 @@ export class StreamingAsrSession {
           return
         }
         if (type === 'error') {
-          const message = String(frame.message ?? '流式识别失败')
+          const message = String(frame.message ?? i18n.global.t('speech.asrFailed'))
           this.callbacks.onError?.(String(frame.code ?? ''), message)
           if (!settled) {
             settled = true
@@ -141,7 +142,7 @@ export class StreamingAsrSession {
       ws.onerror = () => {
         if (!settled) {
           settled = true
-          reject(new Error('流式 ASR 连接失败'))
+          reject(new Error(i18n.global.t('speech.asrConnectFailed')))
         }
       }
       ws.onclose = () => {
@@ -149,7 +150,7 @@ export class StreamingAsrSession {
         // §4.7 F-21：握手期（ready 前）关闭必须 reject，否则 start() 永久挂起、不回落 Web Speech
         if (!settled) {
           settled = true
-          reject(new Error('流式 ASR 连接已关闭'))
+          reject(new Error(i18n.global.t('speech.asrClosed')))
         }
         this.callbacks.onClose?.()
       }
@@ -163,7 +164,7 @@ export class StreamingAsrSession {
     // 竞态防护：麦克风授权期间被 stop/abort → 立即还轨，不再进入采集
     if (this.stopped || this.closedByUser) {
       mediaStream.getTracks().forEach((t) => t.stop())
-      throw new Error('流式识别已停止')
+      throw new Error(i18n.global.t('speech.asrStopped'))
     }
     this.mediaStream = mediaStream
     const AudioCtor = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
