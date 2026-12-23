@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from neurova.core.logger import get_logger
+from neurova.sandbox.docker_argv import buildDockerRunArgv
 from neurova.sandbox.exec_sandbox import (
     SandboxSeverity,
     docker_available,
@@ -227,6 +228,8 @@ class CodeSandboxSession:
     def workspace(self) -> Path:
         if self._workspace is None or not self._workspace.exists():
             self._workspace = Path(tempfile.mkdtemp(prefix="neurova_sbx_"))
+            # 容器以 --user nobody 运行；mkdtemp 默认 0700 会导致 /work 不可读。
+            os.chmod(self._workspace, 0o755)
         return self._workspace
 
     # ── 执行 ────────────────────────────────────────
@@ -315,6 +318,7 @@ class CodeSandboxSession:
         suffix = LANGUAGES[language]["suffix"]
         source = workspace / f"snippet_{uuid.uuid4().hex[:8]}{suffix}"
         source.write_text(command, encoding="utf-8")
+        os.chmod(source, 0o644)
 
         if language == "python":
             inner = ["python", f"/work/{source.name}"]
@@ -323,21 +327,12 @@ class CodeSandboxSession:
         else:
             inner = ["sh", f"/work/{source.name}"]
 
-        argv = [
-            "docker", "run", "--rm",
-            "--network=none",
-            "--read-only",
-            "--memory=512m",
-            "--pids-limit=128",
-            "--user", "nobody",
-            "--security-opt=no-new-privileges",
-            "--cap-drop=ALL",
-            "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m",
-            "-v", f"{workspace}:/work:ro",
-            "-w", "/work",
+        argv = buildDockerRunArgv(
             self.image,
-            *inner,
-        ]
+            inner,
+            workspace=str(workspace),
+            workdir="/work",
+        )
         started = time.time()
         timed_out = False
         try:
@@ -370,6 +365,10 @@ class CodeSandboxSession:
                 exit_code = -1
             if "timed out" not in (stderr or ""):
                 stderr = (stderr or "") + f"\n[sandbox] container timed out after {timeout}s"
+
+        if not timed_out and isinstance(exit_code, int) and exit_code != 0:
+            detail = (stderr or "").strip() or f"container exited with code {exit_code}"
+            logger.debug("沙箱容器非零退出（%s）: %s", exit_code, detail[:300])
 
         return {
             "stdout": stdout or "",

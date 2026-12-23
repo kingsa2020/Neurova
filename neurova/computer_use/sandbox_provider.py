@@ -11,12 +11,16 @@ token 注入、生命周期状态机）做实；subprocess 启动器可注入，
 
 from __future__ import annotations
 
+import os
 import secrets
 import subprocess
+import tempfile
+from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
 from neurova.core.logger import get_logger
 from neurova.computer_use.session_pool import DesktopSession, SessionProvider
+from neurova.sandbox.exec_sandbox import killProcessTree
 
 logger = get_logger(__name__)
 
@@ -28,17 +32,20 @@ _WSB_TEMPLATE = """<Configuration>
   <MappedFolders>
     <MappedFolder>
       <HostFolder>{shared_dir}</HostFolder>
-      <SandboxFolder>C:\\NeurovaGuest</SandboxFolder>
+      <SandboxFolder>C:\\NeurovaRepo</SandboxFolder>
       <ReadOnly>true</ReadOnly>
     </MappedFolder>
   </MappedFolders>
   <LogonCommands>
     <SynchronousCommand LogonCommand="true">
-      <CommandLine>cmd /c start /min python C:\\NeurovaGuest\\run_guest_agent.py --port {port} --token {token}</CommandLine>
+      <CommandLine>cmd /c start /min python C:\\NeurovaRepo\\neurova\\guest_agent\\run_guest_agent.py --host 0.0.0.0 --port {port} --token {token}</CommandLine>
     </SynchronousCommand>
   </LogonCommands>
 </Configuration>
 """
+
+#: 默认映射仓根：HostFolder 必须真实存在且包含 neurova/guest_agent/run_guest_agent.py
+_DEFAULT_SHARED_DIR = str(Path(__file__).resolve().parents[2])
 
 
 class WindowsSandboxProvider(SessionProvider):
@@ -48,16 +55,29 @@ class WindowsSandboxProvider(SessionProvider):
         self,
         *,
         guest_port: int = DEFAULT_GUEST_PORT,
-        shared_dir: str = "C:\\NeurovaGuest",
+        guest_host: Optional[str] = None,
+        shared_dir: str = _DEFAULT_SHARED_DIR,
         sandbox_exe: str = "C:\\Windows\\System32\\WindowsSandbox.Client.exe",
         runner: Optional[Callable[..., Any]] = None,
     ):
         self._port = guest_port
+        # Windows Sandbox 有独立网络命名空间：宿主必须配可路由的来宾地址/端口转发，
+        # 不能假设 127.0.0.1 可达。显式配置优先（env NEUROVA_SANDBOX_GUEST_HOST）。
+        self._guest_host = (
+            guest_host
+            or os.environ.get("NEUROVA_SANDBOX_GUEST_HOST", "").strip()
+            or "127.0.0.1"
+        )
         self._shared_dir = shared_dir
         self._exe = sandbox_exe
         # runner 注入：默认 subprocess.Popen，测试用假 runner
         self._runner = runner or subprocess.Popen
         self._procs: Dict[str, Any] = {}
+        self._wsb_paths: Dict[str, str] = {}
+
+    @property
+    def base_url(self) -> str:
+        return f"http://{self._guest_host}:{self._port}"
 
     def build_wsb(self, token: str) -> str:
         """生成 .wsb 配置文本（确定性，供测试与落盘）。"""
@@ -69,33 +89,47 @@ class WindowsSandboxProvider(SessionProvider):
         name = f"neurova-guest-{user_id}-{secrets.token_hex(3)}"
         # 真实环境：写 wsb 文件 + 拉起 sandbox；此处经注入 runner 执行
         try:
-            proc = self._launch(name, wsb)
+            proc, path = self._launch(name, wsb)
         except Exception as e:  # noqa: BLE001
             logger.warning("Windows Sandbox 拉起失败（user=%s）: %s", user_id, e)
             raise
         sid = name
         self._procs[sid] = proc
+        self._wsb_paths[sid] = path
         return DesktopSession(
             session_id=sid,
-            base_url=f"http://127.0.0.1:{self._port}",
+            base_url=self.base_url,
             token=token,
             user_id=user_id,
         )
 
-    def _launch(self, name: str, wsb: str) -> Any:
-        # 落盘 wsb 并拉起（runner 可注入以便测试）
-        import tempfile
-        import os
-
+    def _launch(self, name: str, wsb: str) -> tuple:
         path = os.path.join(tempfile.gettempdir(), f"{name}.wsb")
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(wsb)
-        return self._runner([self._exe, path])
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(wsb)
+            return self._runner([self._exe, path]), path
+        except Exception as launchError:
+            try:
+                Path(path).unlink(missing_ok=True)
+            except OSError as cleanupError:
+                logger.debug("sandbox wsb 清理失败（忽略）: %s", cleanupError)
+            raise launchError
 
     def destroy(self, session: DesktopSession) -> None:
         proc = self._procs.pop(session.session_id, None)
-        if proc is not None and hasattr(proc, "terminate"):
+        if proc is not None:
             try:
-                proc.terminate()
-            except Exception as e:  # noqa: BLE001
-                logger.debug("sandbox 终止失败（忽略）: %s", e)
+                killProcessTree(proc)
+            except Exception:
+                if hasattr(proc, "terminate"):
+                    try:
+                        proc.terminate()
+                    except Exception as e:  # noqa: BLE001
+                        logger.debug("sandbox 终止失败（忽略）: %s", e)
+        path = self._wsb_paths.pop(session.session_id, "")
+        if path:
+            try:
+                Path(path).unlink(missing_ok=True)
+            except OSError as e:
+                logger.debug("sandbox wsb 清理失败（忽略）: %s", e)

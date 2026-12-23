@@ -57,7 +57,7 @@ def app_client(engine_stub):
         agents = {"default": MagicMock(), "kai": MagicMock()}
 
     with (
-        patch("neurova.shared_core.execution_engine.get_execution_engine", return_value=engine_stub),
+        patch("neurova.execution_engine.monitor_host.get_execution_monitor", return_value=engine_stub._execution_monitor),
         patch("neurova.api.endpoints.monitor.get_app_state", return_value=_FakeState()),
         patch("neurova.llm.provider_manager.get_provider_manager") as pm,
     ):
@@ -165,12 +165,9 @@ class TestConnectionsContract:
         by_name = {i["name"]: i for i in items}
         assert by_name["LLM Providers"]["detail"] == "1/2 healthy"
         assert by_name["Agent Runtime"]["detail"] == "2 agents"
-        # 词表原本是 ("connected", "degraded") 两态——那对 `Execution Monitor` 这一行是假的二分：
-        # 台账 §6-305 探针实测这把监控器没有任何生产者（14 个写入方法计数全 0），
-        # 老写法却用"告警条数为 0"反推出 connected，把"没人写"报成"一切正常"。
-        # 现补上第三个真态，并**加**一条硬断言钉住那一行确实是它（不是放宽，是把假二分换成真三态；
-        # "确实没有写侧"那部分证据归 `test_monitorContractHonestWhenNoProducer.py`，两档不重复取数）。
+        # 词表保留三态；F-24 接入 ToolExecutor 真实生产者后，Execution Monitor 行
+        # 如实报 connected + producer wired（健康读数由接线事实决定，不由告警条数猜）。
         assert all(i["status"] in ("connected", "degraded", "not_connected") for i in items), items
         monitorRow = by_name["Execution Monitor"]
-        assert monitorRow["status"] == "not_connected", monitorRow
-        assert monitorRow["detail"] == "no alert producer wired", monitorRow
+        assert monitorRow["status"] == "connected", monitorRow
+        assert monitorRow["detail"] == "tool executor producer wired", monitorRow

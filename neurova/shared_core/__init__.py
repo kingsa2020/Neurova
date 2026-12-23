@@ -1,20 +1,10 @@
 """
-Shared Core - Neurova 多Agent 共用核心组件
+Shared Core — 已退役（Core F-24 收口）。
 
-在役一件：
-- ExecutionEngine: 执行引擎（脑干）
-
-架构设计：
-- 所有 Agent 共用一套脑干
-- 每个 Agent 有独立的大脑（Memory Layer）和办公室（Workspace）
-- 任务编排不在本包：agent 侧规划走 `neurova/planning/planning_tool.py`，
-  HTTP 规划走 `neurova/plan_mode/`（挂在 `/v1/plans`）
-
-P1-14（全库断点审计 2026-11-12，拍板：退役）：InfrastructureManager（原
-"脊髓"）全仓零生产消费方，且按其 docstring 接线会经 get_event_bus() 造出
-第二个 EventBus（core/event_bus.py 已有全局单例，撞教义第 6 条）——已随
-本批退役。
+本包原有 `ExecutionEngine` 监控宿主已收口到
+`neurova.execution_engine.monitor_host`；`plan_orchestrator` 与
+`infrastructure` 也已分别退役。本包不再承载运行期组件。
 """
 
-# shared_core imports
+# shared_core 已退役；保留空包面供历史导入路径不崩。
 

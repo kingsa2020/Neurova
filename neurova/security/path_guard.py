@@ -15,6 +15,9 @@
 import os
 from typing import Iterable
 
+from neurova.core.safe_paths import isPathWithin
+
+
 class PathGuardError(RuntimeError):
     """路径规约失败（断链/越界/解析错误）——fail-closed 拒绝。"""
 
@@ -52,7 +55,7 @@ def assertWithinRoots(path: str, roots: Iterable[str]) -> str:
     if not normalizedRoots:
         raise PathGuardError("允许根列表为空——fail-closed 拒绝")
     for rootResolved in normalizedRoots:
-        if resolved == rootResolved or resolved.startswith(rootResolved + os.sep):
+        if isPathWithin(resolved, rootResolved):
             return resolved
     raise PathGuardError(
         f"路径越界: {str(path)!r} ({resolved!r}) 不在任何允许根 {normalizedRoots!r} 内")

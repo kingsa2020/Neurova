@@ -26,13 +26,40 @@ import sys
 from pathlib import Path
 from typing import Union
 
-__all__ = ["UnsafePathError", "resolve_within", "open_within"]
+__all__ = ["UnsafePathError", "isPathWithin", "resolve_within", "open_within"]
 
 _IS_WINDOWS = sys.platform == "win32"
 
 
 class UnsafePathError(ValueError):
     """路径穿越 / 软链 / 非法组件——调用方须 fail-closed（拒绝而非降级）。"""
+
+
+def _normalizeForContainment(path: str) -> str:
+    """统一分隔符并去掉尾部分隔符；Windows 下大小写不敏感比较。"""
+    text = str(path or "").strip().replace("\\", "/")
+    if text != "/":
+        text = text.rstrip("/")
+    if os.name == "nt":
+        text = text.lower()
+    return text
+
+
+def isPathWithin(path: Union[str, Path], root: Union[str, Path]) -> bool:
+    """`path` 是否落在 `root` 之下（含相等）——全仓路径边界判定的唯一原语。
+
+    按路径段边界比较，不做字符前缀匹配（`/rootfs` 不属于 `/root`）；
+    分隔符统一为 `/`；Windows 下大小写不敏感。需要解析符号链接的调用方
+    应先自行规约再比较。
+    """
+    normPath = _normalizeForContainment(str(path))
+    normRoot = _normalizeForContainment(str(root))
+    if not normPath or not normRoot:
+        return False
+    if normPath == normRoot:
+        return True
+    prefix = normRoot if normRoot.endswith("/") else normRoot + "/"
+    return normPath.startswith(prefix)
 
 
 def _split_rel(rel: Union[str, Path, None]) -> list:
@@ -117,10 +144,8 @@ def resolve_within(
         cur = nxt
     # 终态 containment 双保险（防 root 定形后的相对性漂移）
     final = cur.resolve()
-    try:
-        final.relative_to(root_resolved)
-    except ValueError:
-        raise UnsafePathError(f"路径越界: {rel!r}") from None
+    if not isPathWithin(final, root_resolved):
+        raise UnsafePathError(f"路径越界: {rel!r}")
     return final
 
 

@@ -281,11 +281,13 @@ class BubblewrapSandbox(ExecSandbox):
 
     def wrap_argv(self, command: str, cwd: Optional[str] = None) -> List[str]:
         # bwrap 注入隔离前缀；command 作为 sh -c 的单个 argv（无转义层）
-        parts = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"]
-        if self.severity in (SandboxSeverity.NETWORK_OFF, SandboxSeverity.FULL):
-            parts.append("--unshare-net")
+        # 所有隔离档都断网；READ_ONLY/FULL 只读挂载 cwd，不再以可写 --bind 打开工作区。
+        parts = [
+            "bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
+            "--tmpfs", "/tmp", "--unshare-net",
+        ]
         if cwd:
-            parts.extend(["--bind", cwd, cwd])
+            parts.extend(["--ro-bind", cwd, cwd])
         parts.extend(["--", "sh", "-c", command])
         return parts
 

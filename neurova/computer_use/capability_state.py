@@ -227,6 +227,28 @@ def camofoxReachable(url: str, timeoutSeconds: float = 1.5) -> typing.Tuple[bool
         return False, f"{type(e).__name__}: {e}"
 
 
+def refusalText(name: str, context: str) -> str:
+    """后端不可用时的三态拒绝原文（单源；BrowserManager 经此拼装）。"""
+    axis = "camofox" if name == "camofox" else "aria"
+    invalidate(axis)
+    return f"{reading(axis).refusal()}｜本次要用的后端={name or '（无）'}（{context}）"
+
+
+def requireCamofoxSelectable(name: str) -> None:
+    """选路命中 camofox 时先问能力读数；不可达即具名拒绝，不代宿主拉起服务。"""
+    if reading("camofox").usable():
+        return
+    from neurova.computer_use.camofox_supervisor import get_camofox_supervisor
+
+    if get_camofox_supervisor().autostartExplicit():
+        return
+    raise RuntimeError(refusalText(
+        name,
+        "选路命中 camofox 但探不到服务；宿主未显式开启 NEUROVA_CAMOFOX_AUTOSTART，"
+        "本进程不会代它拉起外部服务",
+    ))
+
+
 def _probeSom(_manager=None) -> CapabilityReading:
     """som 轴（P3-10）：如实标注当前检测器档位——启发式是"可用"档，
     但不是完整视觉理解（ONNX/OCR 未接入），reason 里点名，不给虚假读数。"""

@@ -697,18 +697,9 @@ class FilePathGuardian(BaseGuardian):
 
         判据：去尾斜杠后逐段相等，或后接 `/`。大小写按平台口径统一（Windows 不敏感）。
         """
-        if not path or not protected:
-            return False
-        sep = "/"
-        normPath = path.replace("\\", sep).rstrip(sep) or sep
-        normProtected = protected.replace("\\", sep).rstrip(sep)
-        if os.name == "nt":
-            normPath = normPath.lower()
-            normProtected = normProtected.lower()
-        if normPath == normProtected:
-            return True
-        prefix = normProtected if normProtected.endswith(sep) else normProtected + sep
-        return normPath.startswith(prefix)
+        from neurova.core.safe_paths import isPathWithin
+
+        return isPathWithin(path, protected)
 
     def _scan_protected_paths_in_text(self, text: str) -> List["GuardFinding"]:
         """在命令文本中扫描受保护路径（路径段边界匹配，防 /usr/root 类误报）。"""

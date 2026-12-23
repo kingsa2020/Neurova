@@ -109,14 +109,14 @@ def testWindowsBackendArgvStartsInterpreterDirectly(monkeypatch, backendType):
     assert captured["env"] == {"X": "1"}
 
 
-def testBubblewrapBindsSandboxWorkspaceAfterTmpfs():
+def testBubblewrapBindsSandboxWorkspaceReadOnlyAfterTmpfs():
     wrapped = BubblewrapSandbox(SandboxSeverity.NETWORK_OFF).wrap_argv(
         "python /tmp/work/snippet.py", cwd="/tmp/work"
     )
-    assert wrapped.index("--tmpfs") < wrapped.index("--bind")
-    bindIndex = wrapped.index("--bind")
-    assert wrapped[bindIndex:bindIndex + 3] == ["--bind", "/tmp/work", "/tmp/work"]
-    assert wrapped.index("--bind") < wrapped.index("--")
+    cwdBindIndex = wrapped.index("--ro-bind", 2)
+    assert wrapped.index("--tmpfs") < cwdBindIndex
+    assert wrapped[cwdBindIndex:cwdBindIndex + 3] == ["--ro-bind", "/tmp/work", "/tmp/work"]
+    assert cwdBindIndex < wrapped.index("--")
 
 
 @pytest.mark.parametrize(

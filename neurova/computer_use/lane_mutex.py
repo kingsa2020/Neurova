@@ -271,7 +271,8 @@ def activeSessionKey(manager: Any) -> str:
     """
     from neurova.computer_use.browser_manager import resolveBrowserOwnerKey
 
-    backend = getattr(manager, "_active_backend", None)
+    getActive = getattr(manager, "activeBackend", None)
+    backend = getActive() if callable(getActive) else getattr(manager, "_active_backend", None)
     target = getattr(backend, "_active_target_id", None)
     return f"{resolveBrowserOwnerKey()}:{target or 'default'}"
 

@@ -232,22 +232,30 @@ class ShutdownGuard:
         elif crash_time.tzinfo is None:
             crash_time = crash_time.replace(tzinfo=datetime.timezone.utc)
 
-        agents_base = self._data_dir / "agents"
-        if not agents_base.exists():
+        # 真实会话目录单源：agent_workspaces.get_agent_sessions_dir（v3 分桶布局）。
+        from neurova.core.agent_workspaces import get_agent_sessions_dir
+
+        recovered_any = False
+        for agent_id, agent in agents.items():
+            session_dirs = [get_agent_sessions_dir(agent_id)]
+            legacy_dir = self._data_dir / "agents" / agent_id / "session"
+            if legacy_dir.exists():
+                session_dirs.append(legacy_dir)
+            existing = [d for d in session_dirs if d.exists()]
+            if not existing:
+                continue
+            recovered_any = True
+            memory_manager = getattr(agent, "memory_manager", None)
+            for agent_session_dir in existing:
+                recovered_count, error_count = self._recover_one_agent(
+                    agent_id, agent_session_dir, memory_manager, crash_time,
+                )
+                result["recovered"] += recovered_count
+                result["errors"] += error_count
+
+        if not recovered_any:
             logger.info("No agents session directory found, skipping recovery")
             return result
-
-        for agent_id, agent in agents.items():
-            agent_session_dir = agents_base / agent_id / "session"
-            if not agent_session_dir.exists():
-                continue
-
-            memory_manager = getattr(agent, "memory_manager", None)
-            recovered_count, error_count = self._recover_one_agent(
-                agent_id, agent_session_dir, memory_manager, crash_time,
-            )
-            result["recovered"] += recovered_count
-            result["errors"] += error_count
 
         logger.info(
             "Recovery completed: recovered=%d, errors=%d",
@@ -284,7 +292,12 @@ class ShutdownGuard:
                 if msg_time is None or msg_time <= crash_time:
                     continue
 
+                # 只恢复用户消息：assistant/tool 文本不是用户记忆，混入会污染记忆库。
+                if str(msg.get("role") or "").strip().lower() != "user":
+                    continue
                 content = msg.get("content", "")
+                if not str(content or "").strip():
+                    continue
                 try:
                     if memory_manager is not None:
                         ret = memory_manager.remember(content)

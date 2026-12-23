@@ -45,21 +45,12 @@ def set_task_last_call(payload: Optional[Dict[str, Any]]) -> None:
         except Exception:  # noqa: BLE001
             pass
 
-# 定价目录（$/token；首批准 OpenAI 公开价，待接 provider 元数据扩展）
-_PRICING_DEFAULT: Dict[str, Dict[str, float]] = {
-    "gpt-4o": {"prompt": 2.5e-06, "completion": 1e-05},
-    "gpt-4-turbo": {"prompt": 1e-05, "completion": 3e-05},
-    "gpt-4": {"prompt": 3e-05, "completion": 6e-05},
-    "gpt-3.5-turbo": {"prompt": 5e-07, "completion": 1.5e-06},
-    "deepseek-chat": {"prompt": 1.4e-07, "completion": 2.8e-07},
-}
-
-
 class TokenUsageAccounting:
-    """进程级 token 用量/成本记账器（线程安全）。"""
+    """进程级 token 用量/成本记账器（线程安全）。
 
-    # 类级定价表（测试可 monkeypatch）
-    _PRICING = _PRICING_DEFAULT
+    定价/估价单源在 `neurova.models.cost_tracking.estimate_cost_usd`；
+    本类不再持有第二份价目表。
+    """
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
@@ -199,46 +190,30 @@ class TokenUsageAccounting:
         }
 
     def estimate_cost(self, model: str) -> float:
-        """按定价目录估算某模型累计成本（$）；未知模型 0.0。"""
+        """按全仓唯一价目估算某模型累计成本（$）；未知模型 0.0。"""
         with self._lock:
             entry = self._by_model.get(model)
         if not entry:
             return 0.0
-        pricing = self._PRICING.get(model, {})
-        if not pricing:
-            return 0.0
-        return (
-            entry["prompt_tokens"] * pricing.get("prompt", 0.0)
-            + entry["completion_tokens"] * pricing.get("completion", 0.0)
+        return self.estimate_cost_for(
+            model, entry["prompt_tokens"], entry["completion_tokens"]
         )
 
     @classmethod
     def _total_cost(cls, by_model: Dict[str, Any]) -> float:
         cost = 0.0
         for model, entry in by_model.items():
-            pricing = cls._PRICING.get(model)
-            if not pricing:
-                continue
-            cost += (
-                entry["prompt_tokens"] * pricing.get("prompt", 0.0)
-                + entry["completion_tokens"] * pricing.get("completion", 0.0)
+            cost += cls.estimate_cost_for(
+                model, entry["prompt_tokens"], entry["completion_tokens"]
             )
         return cost
 
     @staticmethod
     def estimate_cost_for(model: str, prompt_tokens: int, completion_tokens: int) -> float:
-        """按定价目录估算一笔 token 量的成本（$）；未知模型 0.0——不伪造。
+        """按全仓唯一估价器 `estimate_cost_usd` 估算成本（$）；未知模型 0.0。"""
+        from neurova.models.cost_tracking import estimate_cost_usd
 
-        R8/R9（2026-11-13）：持久化历史（usage_history）按用户/模型聚合时
-        与本记账器共用同一张定价目录、同一个口径。
-        """
-        pricing = TokenUsageAccounting._PRICING.get(model)
-        if not pricing:
-            return 0.0
-        return (
-            int(prompt_tokens or 0) * pricing.get("prompt", 0.0)
-            + int(completion_tokens or 0) * pricing.get("completion", 0.0)
-        )
+        return estimate_cost_usd(model, int(prompt_tokens or 0), int(completion_tokens or 0))
 
 
 _usage_accounting: Optional[TokenUsageAccounting] = None

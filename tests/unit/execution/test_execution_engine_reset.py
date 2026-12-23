@@ -29,7 +29,7 @@ import pytest
 
 @pytest.fixture()
 def engine_module():
-    from neurova.shared_core import execution_engine as ee
+    from neurova.execution_engine import monitor_host as ee
 
     ee.reset_execution_engine()
     yield ee

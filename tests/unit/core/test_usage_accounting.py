@@ -56,30 +56,22 @@ class TestAccounting:
 
 
 class TestCostEstimate:
-    def test_known_model_cost(self, monkeypatch):
-        monkeypatch.setattr(
-            TokenUsageAccounting, "_PRICING",
-            {"gpt-x": {"prompt": 1e-05, "completion": 2e-05}},
-        )
+    def test_known_model_cost(self):
         acc = TokenUsageAccounting()
-        acc.record(model="gpt-x", provider="p", prompt_tokens=1000, completion_tokens=500)
-        cost = acc.estimate_cost("gpt-x")
-        assert cost == pytest.approx(1000 * 1e-05 + 500 * 2e-05)
+        acc.record(model="gpt-4o", provider="p", prompt_tokens=1000, completion_tokens=500)
+        cost = acc.estimate_cost("gpt-4o")
+        assert cost == pytest.approx(1000 * 2.5e-6 + 500 * 1e-5)
 
     def test_unknown_model_cost_zero(self):
         acc = TokenUsageAccounting()
         acc.record(model="mystery", provider="p", prompt_tokens=999, completion_tokens=999)
         assert acc.estimate_cost("mystery") == 0.0
 
-    def test_snapshot_total_cost(self, monkeypatch):
-        monkeypatch.setattr(
-            TokenUsageAccounting, "_PRICING",
-            {"gpt-x": {"prompt": 1e-05, "completion": 2e-05}},
-        )
+    def test_snapshot_total_cost(self):
         acc = TokenUsageAccounting()
-        acc.record(model="gpt-x", provider="p", prompt_tokens=1000, completion_tokens=500)
+        acc.record(model="gpt-4o", provider="p", prompt_tokens=1000, completion_tokens=500)
         snap = acc.snapshot()
-        assert snap["total_cost"] == pytest.approx(1000 * 1e-05 + 500 * 2e-05)
+        assert snap["total_cost"] == pytest.approx(1000 * 2.5e-6 + 500 * 1e-5)
 
 
 if __name__ == "__main__":

@@ -86,10 +86,10 @@ class TestBubblewrapWrapSemantics(unittest.TestCase):
         wrapped = sandbox.wrap_argv("cat /etc/passwd")
         self.assertIn("--unshare-net", wrapped)
 
-    def test_wrap_read_only_keeps_network(self):
+    def test_wrap_read_only_disables_network(self):
         sandbox = BubblewrapSandbox(SandboxSeverity.READ_ONLY)
         wrapped = sandbox.wrap_argv("echo hi")
-        self.assertNotIn("--unshare-net", wrapped)
+        self.assertIn("--unshare-net", wrapped)
 
     def test_wrap_passes_command_as_single_argv_no_escaping_layer(self):
         """现行契约：command 作为单个 argv 传递（引号转义由 shell 内语义处理，

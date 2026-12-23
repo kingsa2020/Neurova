@@ -12,8 +12,9 @@ Neurova CogArch 1.0.0 - 执行引擎（手脚）
 `tests/unit/tools/test_t09_selfloop_face_ruling.py::test_mcpManagerIslandDoesNotComeBack`。）
 
 （本门面原先还列着 `workflow_engine`（CogArch 1.0 任务型线性链）。它自己那份 docstring 早已声明
-deprecated 与"迁移完成后整体删除"，而它的唯一生产引用是 `shared_core.ExecutionEngine._init_components`
+deprecated 与"迁移完成后整体删除"，而它的唯一生产引用是旧 `shared_core.ExecutionEngine._init_components`
 里那份从不被读取的组件实例——那条孤儿装配随台账 §6-303 的档案退役后，本模块再无来路，遂整体删除。
+监控宿主已收口到 `execution_engine/monitor_host.py`；`shared_core/execution_engine.py` 外壳已退役。
 真工作流引擎是 `collaboration/neurflow/`（拓扑分层＋层内并发＋`safe_eval_condition` 真分支＋检查点）。）
 
 （原列在此处的 `plan_orchestrator`（计划编排器/小脑）从未被本门面导入或再导出，且生产侧

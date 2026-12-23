@@ -212,7 +212,7 @@ def _isolate_execution_engine_singleton():
     """
     yield
     try:
-        from neurova.shared_core.execution_engine import reset_execution_engine
+        from neurova.execution_engine.monitor_host import reset_execution_engine
     except Exception:  # pragma: no cover - 模块不可用时跳过
         return
     try:

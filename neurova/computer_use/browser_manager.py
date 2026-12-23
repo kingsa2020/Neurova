@@ -22,6 +22,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from neurova.core.logger import get_logger
 from neurova.computer_use import guardrail as guardrailSeam
 from neurova.computer_use import lane_mutex as laneSeam
+from neurova.computer_use import browser_active_backend as browserActive
 from neurova.computer_use.capability_state import diagnoseKernelFailure
 from neurova.computer_use.browser_contract import (
     _currentTurnSessionId,
@@ -571,12 +572,24 @@ class BrowserManager:
         self._backends: Dict[str, BrowserBackend] = {}
         self._user_camofox_backends: Dict[str, BrowserBackend] = {}  # 三层隔离:按 userId 池化
         self._camofox_enabled: bool = False  # 由 _load_config 设置
-        self._active_backend: Optional[BrowserBackend] = None
+        self._activeByOwner: Dict[str, BrowserBackend] = {}
+        self._activeBackendFallback: Optional[BrowserBackend] = None
         self._spider_tool = ScraplingSpiderTool(self._config)
         self._dialog_handler = DialogHandler()
         self._lock = threading.RLock()  # 池化场景下必须——保护 _user_camofox_backends
         self._load_config()
         logger.info("BrowserManager initialized")
+
+    @property
+    def _active_backend(self) -> Optional[BrowserBackend]:
+        return browserActive.getActiveBackend(self)
+
+    @_active_backend.setter
+    def _active_backend(self, value: Optional[BrowserBackend]) -> None:
+        browserActive.setActiveBackend(self, value)
+
+    def activeBackend(self) -> Optional[BrowserBackend]:
+        return self._active_backend
 
     def _mergedConfig(
         self, config: Optional[Dict[str, Any]], config_path: Optional[str]
@@ -727,43 +740,14 @@ class BrowserManager:
         return str(cfg.get("base_url") or os.environ.get("NEUROVA_CAMOFOX_URL") or DEFAULT_CAMOFOX_URL)
 
     def _requireCamofoxSelectable(self, name: str) -> None:
-        """选路命中 camofox 时先问能力读数——不可达就具名拒绝，不代宿主去拉起外部服务。
+        from neurova.computer_use.capability_state import requireCamofoxSelectable
 
-        改前的形状：`_resolve_backend` 只看配置位 `_camofox_enabled`，于是"配了 URL 但
-        服务没起"会一路走到 `initialize()` 的 supervisor 分支，而那里的
-        `NEUROVA_CAMOFOX_AUTOSTART` 默认为 True。能力面（T-07）早就报得出
-        `configured-unreachable`，选路上却没有消费方——只写不读就是断点（教义第 6 条）。
-
-        放行有两种：探到了服务（`available`），或宿主**显式**开过 autostart
-        （那条拉起是它自己要的，不是默认值给的）。两者都没有时给出的文案点名了
-        唯一能修的人与那个开关名。
-        """
-        from neurova.computer_use import capability_state
-        from neurova.computer_use.camofox_supervisor import get_camofox_supervisor
-
-        if capability_state.reading("camofox").usable():
-            return
-        if get_camofox_supervisor().autostartExplicit():
-            return
-        raise RuntimeError(self._capabilityRefusal(
-            name,
-            "选路命中 camofox 但探不到服务；宿主未显式开启 NEUROVA_CAMOFOX_AUTOSTART，"
-            "本进程不会代它拉起外部服务",
-        ))
+        requireCamofoxSelectable(name)
 
     def _capabilityRefusal(self, name: Optional[str], context: str) -> str:
-        """后端起不来时给出的**三态**拒绝原文（T-07）。
+        from neurova.computer_use.capability_state import refusalText
 
-        原先这里是三处英文裸串（`No browser backend available` /
-        `Browser backend not available: x` / `Failed to initialize backend: x`）——
-        模型读到只知道"坏了"，不知道是"没装"还是"装了但连不上"，也就不知道该找谁。
-        状态与 owner 由 `capability_state` 单源给，本处不手抄口径。
-        """
-        from neurova.computer_use import capability_state
-
-        axis = "camofox" if name == "camofox" else "aria"
-        capability_state.invalidate(axis)
-        return f"{capability_state.reading(axis).refusal()}｜本次要用的后端={name or '（无）'}（{context}）"
+        return refusalText(name or "", context)
 
     async def _get_backend(self, backend_name: Optional[str] = None) -> BrowserBackend:
         """获取并初始化后端(camofox 按 user 池化,其它共享)"""
@@ -797,7 +781,9 @@ class BrowserManager:
         if ensure is not None:
             await ensure()
 
-        self._active_backend = backend
+        ownerKey = resolveBrowserOwnerKey()
+        with self._lock:
+            browserActive.recordActiveBackend(self, ownerKey, backend)
         return backend
 
     def _get_or_create_user_camofox_backend(self) -> BrowserBackend:
@@ -1172,18 +1158,21 @@ class BrowserManager:
 
     async def close_all(self) -> None:
         """关闭所有后端(共享后端 + 池化的 camofox 后端)"""
-        for backend in self._backends.values():
+        with self._lock:
+            backends = list(self._backends.values())
+            userBackends = list(self._user_camofox_backends.values())
+            self._user_camofox_backends.clear()
+            browserActive.clearActiveBackends(self)
+        for backend in backends:
             try:
                 await backend.close()
             except Exception as e:
                 logger.error("Error closing backend: %s", str(e))
-        for backend in self._user_camofox_backends.values():
+        for backend in userBackends:
             try:
                 await backend.close()
             except Exception as e:
                 logger.error("Error closing user camofox backend: %s", str(e))
-        self._user_camofox_backends.clear()
-        self._active_backend = None
 
     # ── 内核安装与重探（browser_install 工具的执行体；环境变更动作）──
     #: Chromium 下载约 150MB，给足慢网余量；超时诚实失败，不吊死事件循环

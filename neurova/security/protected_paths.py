@@ -20,6 +20,7 @@ from typing import List, Optional
 
 from neurova.core.data_root import get_data_root
 from neurova.core.logger import get_logger
+from neurova.core.safe_paths import isPathWithin
 
 logger = get_logger(__name__)
 
@@ -33,20 +34,8 @@ _SENSITIVE_NAMES = frozenset({
 
 
 def _isUnder(path: str, protected: str) -> bool:
-    if not path or not protected:
-        return False
-    sep = "/"
-    normPath = path.replace("\\", sep).rstrip(sep)
-    normProtected = protected.replace("\\", sep).rstrip(sep)
-    if not normPath or not normProtected:
-        return False
-    if os.name == "nt":
-        normPath = normPath.lower()
-        normProtected = normProtected.lower()
-    if normPath == normProtected:
-        return True
-    prefix = normProtected if normProtected.endswith(sep) else normProtected + sep
-    return normPath.startswith(prefix)
+    """兼容旧调用名：边界判据单源委托 ``core.safe_paths.isPathWithin``。"""
+    return isPathWithin(path, protected)
 
 
 @functools.lru_cache(maxsize=32)

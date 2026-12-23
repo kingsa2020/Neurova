@@ -511,7 +511,8 @@ def currentUrl(manager: Any) -> str:
     三种后端各自记 URL 的位置不同：playwright 在 ``_page.url``、camofox 在
     活动 tab 的 ``url``、scrapling 无页面态——逐个探测，不造第二份事实源。
     """
-    backend = getattr(manager, "_active_backend", None)
+    getActive = getattr(manager, "activeBackend", None)
+    backend = getActive() if callable(getActive) else getattr(manager, "_active_backend", None)
     if backend is None:
         return ""
     getter = getattr(backend, "currentUrl", None)

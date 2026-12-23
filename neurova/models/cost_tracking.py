@@ -33,6 +33,7 @@ class LLMProvider(str, Enum):
     ORCAROUTER = "orcarouter"
     BYOA_CLAUDE = "byoa-claude"
     BYOA_CODEX = "byoa-codex"
+    DEEPSEEK = "deepseek"
 
 
 class LLMDirection(str, Enum):
@@ -129,6 +130,9 @@ PRICE_TABLES = {
     LLMProvider.GEMINI: {
         "gemini-1.5-pro": {"input": 0.0025, "output": 0.0075},
         "gemini-1.5-flash": {"input": 0.000375, "output": 0.00075},
+    },
+    LLMProvider.DEEPSEEK: {
+        "deepseek-chat": {"input": 0.00014, "output": 0.00028},
     },
 }
 
@@ -293,15 +297,52 @@ logger = get_logger(__name__)
 _UNKNOWN_MODEL_WARNED: set = set()
 
 
-def _calculate_cost_from_usage(provider: LLMProvider, model: str, usage: dict) -> float:
-    """从 usage 计算成本（输入+输出 token，USD）
+def _resolveProviderKey(provider: Any) -> Optional[LLMProvider]:
+    if isinstance(provider, LLMProvider):
+        return provider
+    try:
+        return LLMProvider(str(provider))
+    except ValueError:
+        logger.debug("未知 provider 枚举 %r，按模型名跨表查价", provider)
+        return None
 
-    R5（参照系 ad 追平）：聚合商上报成本优先——usage 携带
-    provider_reported_cost_usd（如 OpenRouter usage.cost）时直接采信，
-    本地价目只作缺报兜底；价目表支持 tiers 阶梯（按 prompt_tokens 所处
-    区间取档，超出所有档位取最高档）。
+
+def _priceMapFor(model: str, provider: Any = None) -> Dict[str, Any]:
+    """在唯一价格表 `PRICE_TABLES` 中查模型价目（provider 可缺省；缺价返回空表）。"""
+    if provider is not None:
+        key = _resolveProviderKey(provider)
+        table = PRICE_TABLES.get(key) if key is not None else None
+        if table:
+            found = table.get(model) or table.get("default")
+            if found:
+                return found
+    for table in PRICE_TABLES.values():
+        found = table.get(model)
+        if found:
+            return found
+    return {}
+
+
+def estimate_cost_usd(
+    model: str,
+    prompt_tokens: int = 0,
+    completion_tokens: int = 0,
+    *,
+    provider: Any = None,
+    usage: Optional[dict] = None,
+) -> float:
+    """全仓唯一 LLM 成本估价器（$）。
+
+    - `provider_reported_cost_usd` 优先（聚合商已按真实计费折算）；
+    - 价目表仅 `PRICE_TABLES` 一份（$/1K token）；
+    - 支持 tiers 阶梯（按 prompt_tokens 取档，超出取最高档）与 cache token；
+    - 未知模型返回 0，但每个 (provider, model) 只警告一次（未计价≠免费）。
     """
-    reported = usage.get("provider_reported_cost_usd")
+    payload = usage if isinstance(usage, dict) else {
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+    }
+    reported = payload.get("provider_reported_cost_usd")
     if reported is not None:
         try:
             return round(float(reported), 6)
@@ -309,10 +350,8 @@ def _calculate_cost_from_usage(provider: LLMProvider, model: str, usage: dict) -
             logger.warning(
                 "provider_reported_cost_usd 不可数值（%r），回落本地价目", reported
             )
-    price_map = PRICE_TABLES.get(provider, {}).get(model) or PRICE_TABLES.get(provider, {}).get("default")
+    price_map = _priceMapFor(model, provider)
     if not price_map:
-        # 未知模型按 0 记账是静默失真：「未计价」不等于「免费」——每
-        # (provider, model) 只警告一次，不刷屏（审计 2026-11-18 D 组）。
         key = (str(provider), str(model))
         if key not in _UNKNOWN_MODEL_WARNED:
             _UNKNOWN_MODEL_WARNED.add(key)
@@ -321,10 +360,10 @@ def _calculate_cost_from_usage(provider: LLMProvider, model: str, usage: dict) -
                 provider, model,
             )
         return 0.0
-    input_tokens = usage.get("prompt_tokens", 0) or 0
-    output_tokens = usage.get("completion_tokens", 0) or 0
-    cache_read = usage.get("cache_read_tokens", 0) or 0
-    cache_write = usage.get("cache_write_tokens", 0) or 0
+    input_tokens = int(payload.get("prompt_tokens", 0) or 0)
+    output_tokens = int(payload.get("completion_tokens", 0) or 0)
+    cache_read = int(payload.get("cache_read_tokens", 0) or 0)
+    cache_write = int(payload.get("cache_write_tokens", 0) or 0)
     tiers = price_map.get("tiers")
     if tiers:
         chosen = None
@@ -345,6 +384,11 @@ def _calculate_cost_from_usage(provider: LLMProvider, model: str, usage: dict) -
         + cache_write * price_map.get("cache_write", 0) / 1000
     )
     return round(cost, 6)
+
+
+def _calculate_cost_from_usage(provider: LLMProvider, model: str, usage: dict) -> float:
+    """兼容入口：委托全仓唯一估价器 `estimate_cost_usd`。"""
+    return estimate_cost_usd(model, provider=provider, usage=usage or {})
 
 
 def _record_budget_and_check_alerts(

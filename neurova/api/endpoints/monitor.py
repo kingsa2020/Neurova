@@ -225,20 +225,25 @@ async def get_connections(request: Request, _admin: dict = Depends(require_admin
             ConnectionStatus(name="Agent Runtime", detail=f"{len(agents)} agents", status="connected")
         )
 
-    from neurova.shared_core.execution_engine import get_execution_engine
+    from neurova.execution_engine.monitor_host import get_execution_monitor
 
-    monitor = get_execution_engine().get_execution_monitor()
+    monitor = get_execution_monitor()
     if monitor is not None:
-        # 台账 §6-305 探针量到的实状：真装配下这把监控器 14 个写入方法计数全 0——
-        # 告警表恒空的因是"没有生产者"，不是"没有告警"。老写法
-        # `detail=f"{n_alerts} open alerts"` ＋ `status="warning" if n_alerts else "connected"`
-        # 用条数反推健康，把前者报成了后者（面板按 status==='connected' 上色，于是一路显示绿点）。
-        # 教义第 2 条要的是诚实形态：这一行直接点名未接线，不兜底、也不删行了事。
+        # F-24：ToolExecutor 咽喉已接真实生产者（monitor_producer.recordToolExecution）；
+        # 健康读数按生产者接线事实报，不再由告警条数反推（也不再把未接线报成绿点）。
+        from neurova.execution_engine.monitor_producer import PRODUCER_WIRED
+
+        if PRODUCER_WIRED:
+            monitorDetail = "tool executor producer wired"
+            monitorStatus = "connected"
+        else:
+            monitorDetail = "no alert producer wired"
+            monitorStatus = "not_connected"
         items.append(
             ConnectionStatus(
                 name="Execution Monitor",
-                detail="no alert producer wired",
-                status="not_connected",
+                detail=monitorDetail,
+                status=monitorStatus,
             )
         )
 
@@ -255,15 +260,13 @@ async def get_alerts(
 ):
     """获取告警 — ExecutionMonitor 真实告警; 前端契约: {id,severity,message,...}
 
-    空数组今天**不表示**"监控在跑且没出事"：台账 §6-305 探针实测这把监控器没有任何生产者
-    （14 个写入方法计数全 0），所以恒返回空。健康状态请看 `/connections` 里
-    `Execution Monitor` 那一行——它已改直说 "no alert producer wired"，不再由条数反推。
+    Core F-24：工具执行咽喉已接生产者，失败工具调用会生成告警并在此读出。
     """
     _get_request_id(request)
 
-    from neurova.shared_core.execution_engine import get_execution_engine
+    from neurova.execution_engine.monitor_host import get_execution_monitor
 
-    monitor = get_execution_engine().get_execution_monitor()
+    monitor = get_execution_monitor()
     if monitor is None:
         return []
 
@@ -296,9 +299,9 @@ async def resolve_alert(request: Request, alert_id: str, _admin: dict = Depends(
     """解决告警 — acknowledge; 不存在返回 404"""
     _get_request_id(request)
 
-    from neurova.shared_core.execution_engine import get_execution_engine
+    from neurova.execution_engine.monitor_host import get_execution_monitor
 
-    monitor = get_execution_engine().get_execution_monitor()
+    monitor = get_execution_monitor()
     if monitor is None or not monitor.acknowledge_alert(alert_id):
         raise HTTPException(status_code=404, detail=f"Alert '{alert_id}' not found")
 

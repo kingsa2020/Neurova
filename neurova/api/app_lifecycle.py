@@ -786,10 +786,17 @@ async def _on_shutdown(app_state: AppState) -> None:
     try:
         _guard = app_state.shutdown_guard
         if _guard is not None:
-            await asyncio.to_thread(
+            _guardResult = await asyncio.to_thread(
                 _guard.graceful_shutdown, app_state.agents, AGENT_SHUTDOWN_TIMEOUT
             )
-            logger.info("ShutdownGuard 优雅关停完成（缓冲已刷新，sentinel 已摘除）")
+            if isinstance(_guardResult, dict) and _guardResult.get("clean_shutdown") is False:
+                logger.error(
+                    "ShutdownGuard 优雅关停未完成：%s 个 agent 缓冲刷新失败（%s），sentinel 保留供下次启动恢复",
+                    len(_guardResult.get("flush_failed_agents") or []),
+                    ", ".join(str(x) for x in (_guardResult.get("flush_failed_agents") or [])),
+                )
+            else:
+                logger.info("ShutdownGuard 优雅关停完成（缓冲已刷新，sentinel 已摘除）")
     except Exception as _guardStopErr:  # noqa: BLE001 - 兜底器关停失败不阻断关停
         logger.warning("ShutdownGuard 优雅关停异常: %s", _guardStopErr)
 

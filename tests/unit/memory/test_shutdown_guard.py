@@ -210,9 +210,9 @@ class TestSessionRecovery:
             agents = {"test_agent": agent}
             result = guard.recover_from_sessions(agents=agents, crash_time=crash_time)
             
-            # Should find 2 messages after crash time
-            assert result["recovered"] >= 2
-            assert mm.remember.call_count >= 2
+            # 只恢复用户消息（assistant 回复不写入记忆库）
+            assert result["recovered"] == 1
+            assert mm.remember.call_count == 1
 
     def test_recover_deduplicates_existing_memories(self, guard, temp_dir):
         """RED→GREEN: Messages already in storage are not re-inserted (dedup)."""

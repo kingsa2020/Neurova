@@ -651,6 +651,18 @@ class ToolExecutor(
                 "execution_time_ms": round((time.monotonic() - started) * 1000, 2),
             },
         )
+        # F-24：工具执行写入 ExecutionMonitor（监控生产者接线，fail-soft）。
+        try:
+            from neurova.execution_engine.monitor_producer import recordToolExecution
+
+            recordToolExecution(
+                tool_name,
+                _spanSuccess,
+                time.monotonic() - started,
+                str(result.get("error"))[:500] if isinstance(result, dict) else "",
+            )
+        except Exception:  # noqa: BLE001 - 监控旁路不得影响工具结果
+            logger.debug("ExecutionMonitor 生产者写入失败（忽略）", exc_info=True)
         recordToolTrace(
             tool_name, params, success=self._result_is_success(result),
             error=(result.get("error") if isinstance(result, dict) else "") or "",

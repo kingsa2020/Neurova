@@ -528,15 +528,17 @@ class AgentFirewall:
         effective = self.get_effective_rules(user_id) if user_id else self._global_rules.to_dict()
         blocked = effective.get("blocked_paths", [])
 
+        from neurova.core.safe_paths import isPathWithin
+
         resolved = Path(filepath).resolve()
         for blocked_path in blocked:
             try:
                 blocked_root = Path(blocked_path).resolve()
             except Exception:  # noqa: BLE001 - 畸形规则项跳过，不拖垮其余规则
                 continue
-            # 段边界 containment（路径对象比较）：/home2 不会命中 /home，
-            # .. 与大小写/符号链接经 resolve() 归一后同口径。
-            if resolved == blocked_root or blocked_root in resolved.parents:
+            # 段边界 containment 单源（core.safe_paths.isPathWithin）：/home2
+            # 不会命中 /home，.. 与大小写/符号链接经 resolve() 归一后同口径。
+            if isPathWithin(resolved, blocked_root):
                 return False, f"Access to {blocked_path} is blocked"
 
         return True, ""

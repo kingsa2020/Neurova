@@ -45,6 +45,7 @@ from pathlib import Path
 from typing import Dict, Optional, Set
 
 from neurova.core.logger import get_logger
+from neurova.sandbox.docker_argv import buildDockerRunArgv
 from neurova.sandbox.exec_sandbox import (
     KILL_GRACE_S,
     docker_available,
@@ -274,23 +275,17 @@ class ContainerSandbox:
     ) -> SandboxResult:
         """起容器执行代码片段；超时到点停容器，资源与网络限制见模块常量。"""
         containerName = f"neurova-sbx-{uuid.uuid4().hex[:12]}"
-        argv = [
-            "docker", "run", "--rm",
-            "--name", containerName,
-            "--network", "none",
-            "--read-only",
-            "--tmpfs", _TMPFS_SPEC,
-            "--memory", _MEMORY_LIMIT,
-            "--cpus", _CPU_LIMIT,
-            "--pids-limit", _PIDS_LIMIT,
-            "--user", "nobody",
-            "--security-opt", "no-new-privileges",
-            "--cap-drop", "ALL",
-            "-v", f"{workdir}:/work:ro",
-            "-w", "/work",
+        argv = buildDockerRunArgv(
             self.image,
-            "python", f"/work/{snippet.name}",
-        ]
+            ["python", f"/work/{snippet.name}"],
+            name=containerName,
+            workspace=str(workdir),
+            workdir="/work",
+            memory=_MEMORY_LIMIT,
+            cpus=_CPU_LIMIT,
+            pidsLimit=_PIDS_LIMIT,
+            tmpfsSpec=_TMPFS_SPEC,
+        )
         try:
             proc = subprocess.Popen(
                 argv,

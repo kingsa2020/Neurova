@@ -53,6 +53,23 @@ def openSession(user_id: Optional[str]) -> Dict[str, Any]:
     try:
         session = pool.claim(owner)
     except Exception as exc:  # noqa: BLE001 - 提供方拉起失败如实上抛精确码
+        from neurova.computer_use.session_pool import SessionIdConflictError
+
+        if isinstance(exc, SessionIdConflictError):
+            sid = str(getattr(exc, "session_id", "") or "")
+            with _lock:
+                existing = _sessions.get(sid)
+            if existing is not None:
+                try:
+                    existing["client"].close()
+                except Exception:  # noqa: BLE001
+                    logger.debug("旧远程会话 client 关闭失败", exc_info=True)
+                with _lock:
+                    _sessions.pop(sid, None)
+                pool.discard(sid)
+            raise RemoteSessionError(
+                "session_conflict", f"远程会话 ID 冲突（旧会话已关闭）: {exc}"
+            ) from exc
         raise RemoteSessionError(
             "desktop_provider_unavailable", f"桌面会话提供方不可用: {exc}"
         ) from exc

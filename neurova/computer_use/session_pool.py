@@ -40,6 +40,14 @@ class SessionProvider:
         raise NotImplementedError
 
 
+class SessionIdConflictError(RuntimeError):
+    """提供方返回了池内已存在的 session_id（不得静默覆盖旧会话）。"""
+
+    def __init__(self, message: str, session_id: str = ""):
+        super().__init__(message)
+        self.session_id = session_id
+
+
 class DesktopSessionPool:
     """进程内桌面会话池：claim/release + 空闲 TTL + 容量上限。"""
 
@@ -55,6 +63,8 @@ class DesktopSessionPool:
     def claim(self, user_id: str) -> DesktopSession:
         """领用一个会话：优先复用该用户空闲会话，否则新建（受容量上限约束）。"""
         with self._lock:
+            # TTL 回收放在所有领用路径前（不只满池时才扫），空闲会话不会无限累积。
+            self.reap_idle()
             for sid in list(self._idle):
                 s = self._all.get(sid)
                 if s and s.user_id == user_id:
@@ -63,11 +73,18 @@ class DesktopSessionPool:
                     s.last_used = time.time()
                     return s
             if len(self._all) >= self._max:
-                self.reap_idle()
-            if len(self._all) >= self._max:
                 raise RuntimeError(f"桌面会话池已满（max={self._max}）")
             s = self._provider.create(user_id)
             s.session_id = s.session_id or uuid.uuid4().hex[:12]
+            if s.session_id in self._all:
+                # 防御性：provider 返回重复 id 时不得覆盖丢失旧会话句柄
+                try:
+                    self._provider.destroy(s)
+                except Exception as e:  # noqa: BLE001
+                    logger.warning("重复会话销毁失败 %s: %s", s.session_id, e)
+                raise SessionIdConflictError(
+                    f"桌面会话 ID 冲突: {s.session_id}", session_id=s.session_id
+                )
             self._all[s.session_id] = s
             self._busy[s.session_id] = user_id
             s.last_used = time.time()
@@ -120,12 +137,26 @@ class DesktopSessionPool:
         with self._lock:
             return {"total": len(self._all), "idle": len(self._idle), "busy": len(self._busy)}
 
+    def shutdown(self) -> None:
+        """销毁池内全部会话并清空（默认池热换/重置时防止旧会话泄漏）。"""
+        with self._lock:
+            sessions = list(self._all.values())
+            self._all.clear()
+            self._idle.clear()
+            self._busy.clear()
+            for session in sessions:
+                try:
+                    self._provider.destroy(session)
+                except Exception as e:  # noqa: BLE001
+                    logger.warning("会话销毁失败 %s: %s", session.session_id, e)
+
 
 # ── 默认池工厂（提供方名优先级：env 显式 > 设置 advanced.desktop_provider
 # （安全选项卡可配）> 空=无池；与治理设置 env>设置>默认 约定一致）──────────
 
 _default_pool: Optional[DesktopSessionPool] = None
 _default_pool_name: str = ""
+_default_pool_lock = threading.RLock()
 
 
 def _resolve_provider_name() -> str:
@@ -160,23 +191,39 @@ def build_provider(name: str) -> SessionProvider:
 def get_default_desktop_pool() -> Optional[DesktopSessionPool]:
     """按配置构建进程内默认会话池；提供方未设/无法识别 → None
     （sandbox/auto 运行档在无池时 fail-closed 拒绝变更动作，不误跑本机）。
-    提供方变更即重建（改设置免重启；旧池会话不再复用，由其空闲 TTL 回收）。"""
+    提供方变更即重建（改设置免重启；旧池会话立即 shutdown，不泄漏底层会话）。"""
     global _default_pool, _default_pool_name
 
     name = _resolve_provider_name()
-    if not name:
-        return None
-    if _default_pool is None or _default_pool_name != name:
-        try:
-            _default_pool = DesktopSessionPool(build_provider(name))
-            _default_pool_name = name
-        except Exception as e:  # noqa: BLE001
-            logger.error("默认桌面会话池构建失败（provider=%s）: %s", name, e)
+    with _default_pool_lock:
+        if not name:
+            if _default_pool is not None:
+                _default_pool.shutdown()
+                _default_pool = None
+                _default_pool_name = ""
             return None
-    return _default_pool
+        if _default_pool is None or _default_pool_name != name:
+            oldPool = _default_pool
+            try:
+                newPool = DesktopSessionPool(build_provider(name))
+            except Exception as e:  # noqa: BLE001
+                logger.error("默认桌面会话池构建失败（provider=%s）: %s", name, e)
+                if oldPool is not None and _default_pool_name != name:
+                    oldPool.shutdown()
+                    _default_pool = None
+                    _default_pool_name = ""
+                return None
+            _default_pool = newPool
+            _default_pool_name = name
+            if oldPool is not None:
+                oldPool.shutdown()
+        return _default_pool
 
 
 def reset_default_desktop_pool() -> None:
     global _default_pool, _default_pool_name
-    _default_pool = None
-    _default_pool_name = ""
+    with _default_pool_lock:
+        if _default_pool is not None:
+            _default_pool.shutdown()
+        _default_pool = None
+        _default_pool_name = ""

@@ -435,40 +435,16 @@ class DockerExecutor(ExecutionRuntime):
         containerName = f"neurova-exec-{uuid.uuid4().hex[:12]}"
 
         try:
-            cmd = ["docker", "run", "--rm", "--name", containerName]
+            # F-32：Docker 安全基线 argv 单源（与 container_sandbox / code_sandbox 同源）
+            from neurova.sandbox.docker_argv import buildDockerRunArgv
 
-            # BUG AUDIT C-11: 原先裸 `docker run --rm` 无任何隔离，却被
-            # exec_sandbox 当"真隔离"后端使用。补齐最小安全隔离集：
-            # 断网 + 只读根 fs + 资源上限 + 非特权用户 + 禁提权。
-            cmd.extend(
-                [
-                    "--network=none",
-                    "--read-only",
-                    "--memory=512m",
-                    "--pids-limit=128",
-                    "--user",
-                    "nobody",
-                    "--security-opt=no-new-privileges",
-                    "--cap-drop=ALL",
-                    "--tmpfs",
-                    "/tmp:rw,noexec,nosuid,size=64m",
-                ]
+            cmd = buildDockerRunArgv(
+                self._image,
+                [command, *(args or [])],
+                name=containerName,
+                workdir=cwd,
+                env=env,
             )
-
-            # 添加环境变量
-            if env:
-                for key, value in env.items():
-                    cmd.extend(["-e", f"{key}={value}"])
-
-            # 添加工作目录
-            if cwd:
-                cmd.extend(["-w", cwd])
-
-            # 镜像和命令
-            cmd.append(self._image)
-            cmd.append(command)
-            if args:
-                cmd.extend(args)
 
             def _cancelSpawn(spawned):
                 spawned.kill()

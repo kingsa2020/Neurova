@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
-"""`shared_core.ExecutionEngine` 孤儿方法面退役判据（§6-303 档案落地，批 76 笔 1）。
+"""`ExecutionEngine` 监控宿主孤儿方法面退役判据（§6-303 档案落地，批 76 笔 1；F-24 外壳收口）。
 
-这把引擎今天**只剩一条活路**：`api/endpoints/monitor.py` 三个端点经
-`get_execution_engine().get_execution_monitor()` 取监控器。除此之外——
+这把宿主今天**只剩一条活路**：`api/endpoints/monitor.py` 三个端点经
+`monitor_host.get_execution_monitor()` 取监控器（宿主模块已从 shared_core 收口到
+`execution_engine/monitor_host.py`）。除此之外——
 - **plan 子树**（`execute_plan`／`_execute_plan_nodes`／`_execute_simple_plan`／`_execute_node`／
   `_get_next_node`／`_evaluate_condition`）全仓零消费者，且它执行的那个 plan schema
   （`{"nodes": [...], "execution_order": [...]}`）**没有任何生产者**——双向断点。
@@ -33,7 +34,7 @@ from tests import ast_scan
 from tests.ast_scan import parseSource
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
-MODULE = REPO_ROOT / "neurova" / "shared_core" / "execution_engine.py"
+MODULE = REPO_ROOT / "neurova" / "execution_engine" / "monitor_host.py"
 
 #: 退役对象——`ExecutionEngine` 类体上的孤儿方法（探针读数全 0，见档案 §2）
 ORPHAN_METHODS = (
@@ -119,7 +120,7 @@ def test_initNoLongerWritesFieldsNobodyReads():
 def test_realSingletonStillHandsOutAMonitor():
     """交付锁①：走**真单例**取监控器——这是这把引擎今天唯一的来路，必须照常能用。"""
     from neurova.execution_engine.execution_monitor import ExecutionMonitor
-    from neurova.shared_core.execution_engine import get_execution_engine
+    from neurova.execution_engine.monitor_host import get_execution_engine
 
     engine = get_execution_engine()
     assert get_execution_engine() is engine, "单例语义被动过"
@@ -136,7 +137,7 @@ def test_resetStillYieldsAFreshFullyBuiltEngine():
     监控器重新装配出来——这三条坏在 reset 实现上时都会红。
     """
     from neurova.execution_engine.execution_monitor import ExecutionMonitor
-    from neurova.shared_core import execution_engine as ee
+    from neurova.execution_engine import monitor_host as ee
 
     first = ee.get_execution_engine()
     ee.reset_execution_engine()
