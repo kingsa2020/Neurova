@@ -12,6 +12,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from neurova.agent.swarm_support import SUBAGENT_ACTIVE_STATUSES, SUBAGENT_FAILED, SUBAGENT_FINISHED_STATUSES, SubAgentRun, transitionRun
 from neurova.core.agent_run_ledger import SUBAGENT_CAUSE_CANCELLED
+from neurova.core.task_tracker import trackBackgroundTask
 from neurova.core.tenant_scope import resolve_tenant
 from neurova.agent.swarm_runtime import (
     EVENT_ERROR_SUMMARY_CHARS,
@@ -177,7 +178,7 @@ class SwarmRunControlMixin:
             runningLoop = None
         try:
             if runningLoop is not None:
-                runningLoop.create_task(adapter.cancel())
+                trackBackgroundTask(runningLoop.create_task(adapter.cancel()))
             else:
                 asyncio.run_coroutine_threadsafe(adapter.cancel(), spawnLoop)
             logger.info("Swarm: 外部成员叫停已传导 (subagent_id=%s)", sid)

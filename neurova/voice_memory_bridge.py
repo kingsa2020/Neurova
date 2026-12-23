@@ -14,6 +14,7 @@ VoiceMemoryBridge — 语音记忆桥接器
 
 import asyncio
 from neurova.core.logger import get_logger
+from neurova.core.task_tracker import trackBackgroundTask
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -573,8 +574,8 @@ class VoiceMemoryBridge:
         if self._batch_buffer:
             try:
                 loop = asyncio.get_running_loop()
-                # 在运行的事件循环中调度异步刷新
-                loop.create_task(self.flush_batch())
+                # 在运行的事件循环中调度异步刷新（持强引用防 GC 提前回收）
+                trackBackgroundTask(loop.create_task(self.flush_batch()))
             except RuntimeError:
                 # 没有运行的事件循环（同步上下文），同步执行
                 try:

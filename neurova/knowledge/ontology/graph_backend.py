@@ -174,6 +174,8 @@ class OxigraphBackend:
     def __init__(self) -> None:
         self._ox: Any = _loadOxigraph()
         self._store: Any = self._ox.Store()
+        self._knownGraphs: set[str] = set()
+        self._knownGraphsLock = threading.RLock()
 
     def backendName(self) -> str:
         return "oxigraph"
@@ -183,6 +185,8 @@ class OxigraphBackend:
         """从 SQLite 权威当前窗口重建投影，确保重启、取代与过期均不残留。"""
         source = SQLiteBackend(store)
         self._store.clear()
+        with self._knownGraphsLock:
+            self._knownGraphs.clear()
         for row in source.conceptTerms(tenantId):
             self.writeConceptTerm(
                 tenantId=tenantId, termId=row["term_id"],
@@ -199,7 +203,10 @@ class OxigraphBackend:
     def _graphIri(self, tenantId: str, agentId: str = "") -> Any:
         tenant = quote(str(tenantId or "default"), safe="")
         agent = quote(str(agentId or ""), safe="")
-        return self._ox.NamedNode(_OX_GRAPH_NS + tenant + "/" + agent)
+        value = _OX_GRAPH_NS + tenant + "/" + agent
+        with self._knownGraphsLock:
+            self._knownGraphs.add(value)
+        return self._ox.NamedNode(value)
 
     def _termNode(self, termId: str) -> Any:
         return self._ox.NamedNode(_OX_TERM_NS + quote(str(termId or ""), safe=""))
@@ -213,15 +220,8 @@ class OxigraphBackend:
     def _add(self, subject: Any, predicate: Any, obj: Any, graph: Any) -> None:
         self._store.add(self._ox.Quad(subject, predicate, obj, graph))
 
-    @staticmethod
-    def _graphValue(graphName: Any) -> Optional[str]:
-        value = getattr(graphName, "value", None)
-        return str(value) if value is not None else None
-
     @classmethod
-    def _inScope(cls, graphName: Any, tenantId: str, agentId: str) -> bool:
-        """命名图是否落在 (tenantId, agentId) 过滤域内；空值＝该维不过滤。"""
-        value = cls._graphValue(graphName)
+    def _inScopeValue(cls, value: Optional[str], tenantId: str, agentId: str) -> bool:
         if not value or not value.startswith(_OX_GRAPH_NS):
             return False
         tenant, _, agent = value[len(_OX_GRAPH_NS):].partition("/")
@@ -230,6 +230,12 @@ class OxigraphBackend:
         if agentId and unquote(agent) != str(agentId):
             return False
         return True
+
+    def _matchingGraphValues(self, tenantId: str, agentId: str) -> List[str]:
+        with self._knownGraphsLock:
+            known = list(self._knownGraphs)
+        return sorted(value for value in known
+                      if self._inScopeValue(value, tenantId, agentId))
 
     @staticmethod
     def _termIdOf(node: Any) -> Optional[str]:
@@ -250,20 +256,18 @@ class OxigraphBackend:
     def conceptTerms(self, tenantId: str = "default") -> List[Dict[str, str]]:
         kinds: Dict[str, str] = {}
         labels: Dict[str, str] = {}
-        for quad in self._store.quads_for_pattern(
-                None, self._ox.NamedNode(_OX_KIND_PRED), None):
-            if not self._inScope(quad.graph_name, tenantId, ""):
-                continue
-            termId = self._termIdOf(quad.subject)
-            if termId is not None:
-                kinds[termId] = str(quad.object.value)
-        for quad in self._store.quads_for_pattern(
-                None, self._ox.NamedNode(_OX_LABEL_PRED), None):
-            if not self._inScope(quad.graph_name, tenantId, ""):
-                continue
-            termId = self._termIdOf(quad.subject)
-            if termId is not None:
-                labels[termId] = str(quad.object.value)
+        for graphValue in self._matchingGraphValues(tenantId, ""):
+            graphNode = self._ox.NamedNode(graphValue)
+            for quad in self._store.quads_for_pattern(
+                    None, self._ox.NamedNode(_OX_KIND_PRED), None, graphNode):
+                termId = self._termIdOf(quad.subject)
+                if termId is not None:
+                    kinds[termId] = str(quad.object.value)
+            for quad in self._store.quads_for_pattern(
+                    None, self._ox.NamedNode(_OX_LABEL_PRED), None, graphNode):
+                termId = self._termIdOf(quad.subject)
+                if termId is not None:
+                    labels[termId] = str(quad.object.value)
         rows = [{"term_id": termId, "kind": kind, "label": labels.get(termId, "")}
                 for termId, kind in kinds.items() if kind == "concept"]
         return sorted(rows, key=lambda row: row["term_id"])
@@ -272,14 +276,14 @@ class OxigraphBackend:
                       agentId: str = "") -> List[Dict[str, str]]:
         labels: Dict[str, str] = {}
         triples: List[Any] = []
-        for quad in self._store.quads_for_pattern(None, None, None):
-            if not self._inScope(quad.graph_name, tenantId, agentId):
-                continue
-            predicate = str(quad.predicate.value)
-            if predicate == _OX_LABEL_PRED:
-                labels[str(quad.subject.value)] = str(quad.object.value)
-            elif predicate.startswith(_OX_PREDICATE_NS):
-                triples.append(quad)
+        for graphValue in self._matchingGraphValues(tenantId, agentId):
+            graphNode = self._ox.NamedNode(graphValue)
+            for quad in self._store.quads_for_pattern(None, None, None, graphNode):
+                predicate = str(quad.predicate.value)
+                if predicate == _OX_LABEL_PRED:
+                    labels[str(quad.subject.value)] = str(quad.object.value)
+                elif predicate.startswith(_OX_PREDICATE_NS):
+                    triples.append(quad)
         rows = [{"subject_label": self._subjectLabelOf(quad.subject, labels),
                  "predicate_term_id": unquote(
                      str(quad.predicate.value)[len(_OX_PREDICATE_NS):]),

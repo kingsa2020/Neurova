@@ -222,7 +222,7 @@ async def detectSchemaFamilies(
     from neurova.knowledge.ontology.schema_families import suggestFamilies
 
     suggester = _suggester()
-    result = suggestFamilies(suggester, suggester._catalog,
+    result = suggestFamilies(suggester, suggester.catalog,
                              _tenantOf(current_user), body.source_id.strip())
     return {"code": 0, "message": "success", "data": result}
 

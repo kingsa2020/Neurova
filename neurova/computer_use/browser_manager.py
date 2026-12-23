@@ -18,8 +18,8 @@ import sys
 import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
-
 from neurova.core.logger import get_logger
+from neurova.core.task_tracker import trackBackgroundTask
 from neurova.computer_use import guardrail as guardrailSeam
 from neurova.computer_use import lane_mutex as laneSeam
 from neurova.computer_use import browser_active_backend as browserActive
@@ -157,7 +157,7 @@ class BrowserSupervisor:
         try:
             self._ws = await websockets.connect(self._ws_url)
             self._running = True
-            asyncio.create_task(self._event_loop())
+            trackBackgroundTask(asyncio.create_task(self._event_loop()))
             logger.info("Connected to CDP WebSocket: %s", self._ws_url)
             return True
         except Exception as e:

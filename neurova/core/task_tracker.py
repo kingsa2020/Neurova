@@ -25,6 +25,40 @@ import typing
 
 logger = get_logger(__name__)
 
+#: fire-and-forget asyncio.Task 的强引用集合（asyncio 只弱引用 Task，
+#: 不持引用时事件循环/广播/监听任务可能被 GC 提前回收）。done 回调自动移除，
+#: 并消费异常避免 "Task exception was never retrieved" 静默丢错。
+_background_tasks: typing.Set[asyncio.Task] = set()
+_background_tasks_lock = threading.RLock()
+
+
+def _releaseBackgroundTask(task: "asyncio.Task") -> None:
+    with _background_tasks_lock:
+        _background_tasks.discard(task)
+    if task.cancelled():
+        return
+    error = None
+    try:
+        error = task.exception()
+    except asyncio.CancelledError:
+        error = None
+    if error is not None:
+        logger.warning("后台任务异常结束 (%s): %s", task.get_name(), error)
+
+
+def trackBackgroundTask(task: "asyncio.Task") -> "asyncio.Task":
+    """持有后台任务强引用直到完成；返回 task 便于调用方链式使用。"""
+    with _background_tasks_lock:
+        _background_tasks.add(task)
+    task.add_done_callback(_releaseBackgroundTask)
+    return task
+
+
+def pendingBackgroundTaskCount() -> int:
+    """当前仍被强引用持有的后台任务数（测试/观测用）。"""
+    with _background_tasks_lock:
+        return len(_background_tasks)
+
 
 # ────── 主类 ──────
 

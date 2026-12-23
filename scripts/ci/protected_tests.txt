@@ -4236,3 +4236,5 @@ tests/unit/ci/test_unfixedItemsOpsContract.py
 tests/unit/neurflow/test_storageDomainSplit.py
 # F-29/F-31 i18n 与 boot 页本地化守卫（TTS/单位/渠道字段/Studio/Canvas/11 语言 boot 词典；逐文件单跑全绿）
 tests/unit/desktop/test_bootPageLocalization.py
+# §4.10 零散 P3 残余守卫（logs 诚实 500/后台任务强引用/Oxigraph 图域查询/SchemaSuggester 公开 catalog/camofox 死变量；逐文件单跑全绿）
+tests/unit/ci/test_section410Residuals.py

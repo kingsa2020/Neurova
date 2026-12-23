@@ -346,7 +346,6 @@ class CamofoxServerBackend(BrowserBackend):
         name: Optional[str] = None,
         generation: Optional[int] = None,
     ) -> BrowserResult:
-        start = time.time()
         if not role or not str(role).strip():
             return BrowserResult(success=False, error="缺少 ARIA role(如 button/link/textbox)")
         stale = self._check_active_generation(generation)
@@ -364,7 +363,6 @@ class CamofoxServerBackend(BrowserBackend):
         text: str = "",
         generation: Optional[int] = None,
     ) -> BrowserResult:
-        start = time.time()
         if text is None:
             return BrowserResult(success=False, error="缺少输入文本(空串表示清空)")
         stale = self._check_active_generation(generation)

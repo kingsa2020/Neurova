@@ -237,6 +237,11 @@ class SchemaSuggester:
         with self._store._lock, self._store._conn:
             applyTo(self._store._conn)
 
+    @property
+    def catalog(self) -> Any:
+        """schema 目录存储的公开访问面（跨模块调用者不得直取 `_catalog`）。"""
+        return self._catalog
+
     # ── 产出 ────────────────────────────────────────────────
 
     def runForSource(self, tenantId: str, sourceId: str, llmCall: Optional[Callable[[str], str]] = None,

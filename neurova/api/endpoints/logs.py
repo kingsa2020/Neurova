@@ -91,7 +91,8 @@ async def list_logs(
                 )
             )
     except Exception as e:
-        logger.warning("Get logs error: %s", e)
+        logger.error("Get logs error: %s", e)
+        raise HTTPException(status_code=500, detail=f"获取日志失败: {e}") from e
 
     return logs[offset : offset + limit]
 
@@ -109,15 +110,10 @@ async def search_logs(request: Request, body: SearchLogsRequest):
         event_log = event_bus.get_event_log(limit=body.limit)
 
         for entry in event_log:
+            entry_level = _entryLevel(entry)
             # 过滤
-            if body.level:
-                entry_level = (
-                    entry.get("priority", "").name
-                    if hasattr(entry.get("priority", ""), "name")
-                    else str(entry.get("priority", ""))
-                )
-                if entry_level.lower() != body.level.lower():
-                    continue
+            if body.level and entry_level.lower() != body.level.lower():
+                continue
 
             if body.source and entry.get("source", "") != body.source:
                 continue
@@ -136,18 +132,15 @@ async def search_logs(request: Request, body: SearchLogsRequest):
             logs.append(
                 LogEntry(
                     log_id=str(uuid.uuid4())[:8],
-                    level=(
-                        entry.get("priority", "INFO").name
-                        if hasattr(entry.get("priority", ""), "name")
-                        else str(entry.get("priority", "INFO"))
-                    ),
+                    level=entry_level,
                     message=message,
                     source=entry.get("source", ""),
                     timestamp=entry.get("timestamp", 0),
                 )
             )
     except Exception as e:
-        logger.warning("Search logs error: %s", e)
+        logger.error("Search logs error: %s", e)
+        raise HTTPException(status_code=500, detail=f"搜索日志失败: {e}") from e
 
     return logs
 

@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional
 from neurova.core.lazy_singleton import lazySingleton
+from neurova.core.task_tracker import trackBackgroundTask
 
 logger = get_logger(__name__)
 
@@ -268,7 +269,7 @@ class PluginLifecycleManager:
                 # 尝试调用监听器
                 if asyncio.iscoroutinefunction(listener):
                     # 异步监听器
-                    asyncio.create_task(listener(plugin_name, **kwargs))
+                    trackBackgroundTask(asyncio.create_task(listener(plugin_name, **kwargs)))
                 else:
                     # 同步监听器
                     listener(plugin_name, **kwargs)

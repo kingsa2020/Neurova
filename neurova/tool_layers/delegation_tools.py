@@ -659,12 +659,14 @@ class DelegationToolsMixin:
             import asyncio as _asyncio
 
             from neurova.collaboration.room_bus import get_room_bus
+            from neurova.core.task_tracker import trackBackgroundTask
             from neurova.sync.session_sync_manager import EventType
 
             payload = {"sender_id": agentId or "", "sender_type": "agent",
                        "content": message, "kind": kind, "display_name": displayName}
             loop = _asyncio.get_running_loop()
-            loop.create_task(get_room_bus().publish(projectId, EventType.AGENT_REPLY.value, payload))
+            trackBackgroundTask(loop.create_task(
+                get_room_bus().publish(projectId, EventType.AGENT_REPLY.value, payload)))
         except Exception as e:  # noqa: BLE001 - 广播失败不影响已落库消息
             logger.debug("room_post 广播失败 (room=%s): %s", projectId, e)
 

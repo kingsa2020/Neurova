@@ -21,6 +21,7 @@ from neurova.sync.session_sync_manager import (
     get_session_sync_manager,
 )
 from neurova.core.lazy_singleton import lazySingleton
+from neurova.core.task_tracker import trackBackgroundTask
 
 logger = get_logger(__name__)
 
@@ -104,7 +105,8 @@ def publishRoomSystemMessage(room_id: str, content: str, meta: Optional[Dict[str
     except RuntimeError:
         return True  # 无事件循环（同步上下文）：仅落库
     try:
-        loop.create_task(get_room_bus().publish(room_id, EventType.AGENT_REPLY.value, payload))
+        trackBackgroundTask(loop.create_task(
+            get_room_bus().publish(room_id, EventType.AGENT_REPLY.value, payload)))
     except Exception as e:  # noqa: BLE001 - 广播派发失败不影响已落库消息
         logger.debug("RoomBus: 蜂群系统消息广播派发失败 (room=%s): %s", room_id, e)
     return True

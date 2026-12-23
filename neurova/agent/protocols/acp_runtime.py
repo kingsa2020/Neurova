@@ -32,6 +32,7 @@ from neurova.agent.protocols.message_protocol import (
     MessageType,
 )
 from neurova.core.lazy_singleton import lazySingleton
+from neurova.core.task_tracker import trackBackgroundTask
 
 logger = logging.getLogger(__name__)
 
@@ -311,7 +312,7 @@ def _schedule_async_handler(coro, original: AgentMessage, on_done: Callable) -> 
 
     try:
         loop = asyncio.get_running_loop()
-        loop.create_task(_runner())
+        trackBackgroundTask(loop.create_task(_runner()))
     except RuntimeError:
         # 无运行中的事件循环（同步上下文）：新起后台循环执行
         asyncio.run(_runner())
