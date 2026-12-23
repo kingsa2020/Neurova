@@ -91,6 +91,11 @@ def testStorageTestOnlyMethodsRetired():
     methods = _methodNames("neurova/collaboration/neurflow/storage.py", "NeurflowStorage")
     assert "search_node_definitions" not in methods
     assert "cleanup_old_executions" not in methods
+    # 拆分后门面通过 mixin 组合方法，必须按真实类再判一次（防退休方法藏进领域模块复活）
+    from neurova.collaboration.neurflow.storage import NeurflowStorage
+
+    for retired in ("search_node_definitions", "cleanup_old_executions"):
+        assert not hasattr(NeurflowStorage, retired), f"{retired} 在领域拆分后复活"
 
 
 def testRouteHandlersFalsePositiveRetained():

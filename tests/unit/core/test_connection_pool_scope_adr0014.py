@@ -36,7 +36,7 @@ RESIDENT_CONN_FILES = [
     "neurova/channels/channel_ingress_queue.py",
     "neurova/cognitive_layers/memory_layer/modules/emotion_module.py",
     "neurova/cognitive_layers/meta_cognition_layer/ledger.py",
-    "neurova/collaboration/neurflow/storage.py",
+    "neurova/collaboration/neurflow/storage_domains/base.py",
     "neurova/aigc_studio/store.py",
     "neurova/skills/experience_knowledge_base.py",
     "neurova/memory/pending_memory.py",

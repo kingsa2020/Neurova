@@ -4232,3 +4232,5 @@ tests/unit/ci/test_unfixedItemsDomainEContract.py
 tests/unit/api/test_contractSnapshotGates.py
 # 未修复项清单 OPS 收口守卫（启动/环境/CI/Helm/测试质量/LFS；逐文件单跑全绿）
 tests/unit/ci/test_unfixedItemsOpsContract.py
+# Neurflow 存储层领域拆分门面/职责/独立导入守卫（逐文件单跑全绿）
+tests/unit/neurflow/test_storageDomainSplit.py
