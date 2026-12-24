@@ -273,6 +273,10 @@ class TestAuditBatchFloors:
         "pypdf": "6.21.1",
         "filelock": "4.2.1",
         "setuptools": "84.1.0",
+        # 2026-12-24 补：transformers 5.17.0 命中 GHSA-p9cj-vqc4-6qf6（CVE-2026-145808，
+        # serve 的 /load_model 与 /v1/audio/transcriptions 可绕过 force_model 钉，
+        # 任意加载模型/耗尽显存；5.25.0 起修复）。仅全量锁含该包（CI 薄锁刻意排除）。
+        "transformers": "5.25.0",
     }
 
     @staticmethod

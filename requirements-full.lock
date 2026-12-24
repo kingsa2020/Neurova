@@ -158,7 +158,7 @@ h11==0.16.0
     #   httpcore
     #   httpcore2
     #   uvicorn
-hf-xet==1.6.0 ; platform_machine == 'AMD64' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64'
+hf-xet==1.8.2 ; platform_machine == 'AMD64' or platform_machine == 'ARM64' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64'
     # via huggingface-hub
 hnswlib==0.8.0
     # via -r requirements.txt
@@ -174,22 +174,23 @@ httpx==0.29.0
     # via
     #   -r requirements.txt
     #   google-genai
-    #   huggingface-hub
     #   langchain-core
     #   lark-oapi
     #   ollama
 httpx2==2.13.0
     # via
     #   anthropic
+    #   huggingface-hub
     #   langsmith
     #   mcp
     #   openai
 httpx2-jsfetch==1.0 ; sys_platform == 'emscripten'
     # via httpx2
-huggingface-hub==1.32.0
+huggingface-hub==2.8.0
     # via
     #   -r requirements.txt
     #   funasr
+    #   kernels
     #   sentence-transformers
     #   tokenizers
     #   transformers
@@ -241,6 +242,8 @@ kaldi-native-fbank==1.23.3
     # via -r requirements.txt
 kaldiio==2.18.1
     # via funasr
+kernels==0.19.3
+    # via transformers
 langchain-anthropic==1.9.0
     # via -r requirements.txt
 langchain-core==1.9.2
@@ -405,6 +408,7 @@ packaging==26.3
     # via
     #   huggingface-hub
     #   hydra-core
+    #   kernels
     #   langchain-core
     #   langsmith
     #   lazy-loader
@@ -556,6 +560,7 @@ pyyaml==6.0.3
     #   -r requirements.txt
     #   funasr
     #   huggingface-hub
+    #   kernels
     #   langchain-core
     #   omegaconf
     #   rapidocr-onnxruntime
@@ -630,7 +635,7 @@ scipy==1.16.3
     #   umap-learn
 segno==1.6.6
     # via -r requirements.txt
-sentence-transformers==6.0.1
+sentence-transformers==6.3.0
     # via -r requirements.txt
 sentencepiece==0.2.3
     # via
@@ -691,11 +696,13 @@ tiktoken==0.14.0
     #   -r requirements.txt
     #   funasr
     #   langchain-openai
-tokenizers==0.23.2
+tokenizers==0.23.3
     # via
     #   -r requirements.txt
     #   sentence-transformers
     #   transformers
+tomlkit==0.15.3
+    # via kernels
 torch==2.14.0
     # via sentence-transformers
 torch-complex==0.4.4
@@ -710,7 +717,7 @@ tqdm==4.70.1
     #   sentence-transformers
     #   transformers
     #   umap-learn
-transformers==5.17.0
+transformers==5.27.1
     # via
     #   -r requirements.txt
     #   funasr

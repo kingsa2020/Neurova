@@ -85,7 +85,7 @@ kaldi-native-fbank>=1.23.3
 
 # Embedding (ONNX-based local inference)
 sentence-transformers>=2.2.0
-transformers>=4.20.0
+transformers>=5.25.0
 tokenizers>=0.13.0
 
 # 硬依赖补齐（2026-09-18 部署配置一致性门禁 R8 实测）：

@@ -369,6 +369,19 @@ class TestVerdictChannelDoesNotDependOnLiveOsv:
             f"离线命令缺成对的离线 flag（缺一即退 127，反而伪装成基础设施故障）: {joined}"
         )
 
+    def test_offline_command_honors_the_shared_allowlist(self, gate):
+        """离线口径必须把共享允许清单交给扫描器，否则清单里的豁免在 Python 锁一路失效。
+
+        2026-12-24 Pillow GHSA-rr9w-vmjp-9cg9 实测：按文档在 osv-allowlist.toml
+        登记后，离线命令仍只有 --lockfile/--format/--offline* 而没有 --config。
+        """
+        command = gate.buildOfflineCommand("requirements-ci.lock", binary="/tmp/osv-scanner")
+        assert "--config" in command, f"离线命令缺 --config，允许清单不生效: {command}"
+        config_path = command[command.index("--config") + 1].replace("\\", "/")
+        assert config_path.endswith("scripts/ci/osv-allowlist.toml"), (
+            f"--config 指向的不是共享允许清单: {config_path}"
+        )
+
     def test_live_fallback_names_what_is_missing(self, gate, tmp_path, monkeypatch):
         """缓存不齐 → 回退直连，**并点名缺哪一份**（不许静默回退）。"""
         cache_root = tmp_path / "osv-scalibr-empty"

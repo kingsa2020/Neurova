@@ -74,6 +74,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from datetime import date
 from pathlib import Path
 
 #: 基础设施错误的**命名证据**（pip-audit 在裁决通路不可用时印在输出里的形态）。
@@ -233,21 +234,50 @@ def resolveScannerBinary() -> Path:
     return _scannerModule()._resolve_scanner()
 
 
+def _sharedAllowlistPath() -> Path:
+    """共享允许清单绝对路径——单源在 `osv_audit.py` 的 PROJECT_ROOT/ALLOWLIST，不另抄一份。"""
+    mod = _scannerModule()
+    return mod.PROJECT_ROOT / mod.ALLOWLIST
+
+
+def _activeAllowlistIds() -> list:
+    """共享允许清单中未过期的公告 id（live 口径的 pip-audit 没有 --config，用等价的 --ignore-vuln）。"""
+    path = _sharedAllowlistPath()
+    if not path.is_file():
+        return []
+    text = path.read_text(encoding="utf-8")
+    today = date.today().isoformat()
+    ids = []
+    for block in re.split(r"\[\[IgnoredVulns\]\]", text)[1:]:
+        m = re.search(r'^\s*id\s*=\s*"([^"]+)"', block, re.M)
+        if not m:
+            continue
+        expiry = re.search(r"^\s*ignoreUntil\s*=\s*(\d{4}-\d{2}-\d{2})", block, re.M)
+        if expiry and expiry.group(1) < today:
+            continue
+        ids.append(m.group(1))
+    return ids
+
+
 def buildOfflineCommand(requirement: str, binary: str = "") -> list:
     """拼出一次**离线**扫描调用（判据来源是本地 `PyPI/all.zip`）。
 
     与 `buildCommand()` 是一对：`buildCommand` 是直连口径（pip-audit → api.osv.dev），
-    本函数是离线口径（OSV-Scanner → 本地库）。两条口径的裁决词汇同源（0/1/2）。
+    本函数是离线口径（OSV-Scanner → 本地库）。两条口径的裁决词汇同源（0/1/2），
+    且都把 `scripts/ci/osv-allowlist.toml` 这份共享允许清单交给裁决方——
+    缺 `--config` 时清单里的豁免不生效（2026-12-24 Pillow 通告实测）。
 
     `binary` 留空时现取（会触发下载/指纹校验，需网络）；自证场景传入固定路径，
     这样「命令形态」这件事能在不起扫描器的前提下被单独钉住。
     """
-    return [
-        binary or str(resolveScannerBinary()), "scan", "source",
-        "--lockfile", requirement,
-        "--format", "json",
-        *OFFLINE_FLAGS,
-    ]
+    mod = _scannerModule()
+    contract = mod._commandContract()
+    cmd = [binary or str(resolveScannerBinary()), *contract["subcommand"]]
+    cmd += [contract["config_flag"], str(_sharedAllowlistPath())]
+    cmd += [contract["lockfile_flag"], requirement]
+    cmd += [contract["format_flag"], contract["json_format"]]
+    cmd += list(OFFLINE_FLAGS)
+    return cmd
 
 
 def runOfflineOnce(requirement: str) -> tuple:
@@ -297,7 +327,7 @@ def isInfrastructureFailure(returncode: int, output: str) -> bool:
 
 def buildCommand(requirement: str, timeout: int) -> list:
     """拼出一次 pip-audit 调用。单一落点：自证与正式两次共用同一拼法。"""
-    return [
+    cmd = [
         sys.executable, "-m", "pip_audit",
         "-r", requirement,
         "--progress-spinner", "off",
@@ -305,6 +335,9 @@ def buildCommand(requirement: str, timeout: int) -> list:
         "--vulnerability-service", "osv",
         "--timeout", str(timeout),
     ]
+    for vuln_id in _activeAllowlistIds():
+        cmd += ["--ignore-vuln", vuln_id]
+    return cmd
 
 
 def runOnce(requirement: str, timeout: int) -> tuple:

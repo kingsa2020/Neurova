@@ -35,18 +35,25 @@
 # 同日 OSV 实扫（osv-scanner 2.6.0，直连 api.osv.dev）在升级后的树上又发现两条：
 #   * url 2.5.8（RUSTSEC-2026-0592，Url::origin() 对嵌套 blob: URL 栈溢出）——
 #     已升到 2.5.9（registry 最高稳定版），无需豁免；
-#   * chrono 0.4.45（RUSTSEC-2026-0543）——见下方唯一条目。
+#   * chrono 0.4.45（RUSTSEC-2026-0543）——原登记豁免，2026-12-24 已退役：
+#     tauri-utils 2.11.0→2.11.1 收窄依赖，锁内 chrono/jiff 等 26 个可选包不再可达，
+#     复核条件（serde_with/tauri-utils 去掉该可选依赖）已满足，条目随 tauri 2.13.1
+#     升级同批删除（保留本条历史说明，不占 IgnoredVulns）。
 #
 # 除下面这一条外，全树零豁免。新增豁免必须按上面契约逐条写明理由、
 # 复核条件与期限；到期转红是刻意设计，不是故障。
 # ============================================================================
 
-# ── chrono 0.4.45：unmaintained（RUSTSEC-2026-0543）────────────────────────
-# 性质：上游停止维护告警，无 CVE，且无 fixed 版本（0.4.45 即 registry 最高稳定版）。
-# 可达性：锁里存在仅因 serde_with 3.22.0 的可选 chrono 依赖；该 feature 未被
-# tauri-utils 启用——`cargo tree -i chrono --all-features` 为空，不参与编译。
-# 处置：无版本可升，按契约登记（不是静音）；复核条件见 reason。
+# ── Pillow 13.0.0：GHSA-rr9w-vmjp-9cg9 / CVE-2026-137940 ────────────────────
+# 性质：Pillow ImageMath 的 DIV_I/MOD_I 对 INT32_MIN ÷ -1 / % -1 溢出触发
+# SIGFPE；需要应用对源自恶意 TIFF 的 mode-I 图像执行 ImageMath 除法/取模且
+# 操作数为 -1 才可达（CVSS 4.0 AV:L/AC:H/PR:N/UI:P/VA:H）。
+# 可达性：全仓 `ImageMath` 零引用（grep 实证）；本仓 Pillow 只用于截图/裁剪/
+# 缩放/编码/OCR，从不调用 ImageMath，故不可达。
+# 修复情况：OSV 公告 ranges last_affected=13.0.0，PyPI 最新仍为 13.0.0，
+# 上游暂无修复版可升（检查日 2026-12-24）。
+# 复核：Pillow >13.0.0 发布后升级双锁并删除本条。
 [[IgnoredVulns]]
-id = "RUSTSEC-2026-0543"
-reason = "unmaintained，无 CVE、无 fixed 版本（0.4.45 为 registry 最高稳定版）；仅由 serde_with 3.22.0 的可选 chrono 依赖带入，该 feature 未被 tauri-utils 启用（cargo tree -i chrono 为空），不参与编译。复核：serde_with/tauri-utils 去掉该可选依赖，或 chrono 发布维护线/后继 crate 后删除本条。"
-ignoreUntil = 2027-06-30
+id = "GHSA-rr9w-vmjp-9cg9"
+reason = "Pillow 13.0.0 ImageMath 整数除/模 INT32_MIN÷-1 硬件异常（CVE-2026-137940）：本仓全树无 ImageMath 调用（grep 零命中），Pillow 仅用于截图/裁剪/缩放/编码/OCR，攻击面不可达；OSV last_affected=13.0.0 且 PyPI 最新即 13.0.0，无修复版可升。复核：Pillow >13.0.0 发布后升级双锁并删除本条。"
+ignoreUntil = 2027-03-31
