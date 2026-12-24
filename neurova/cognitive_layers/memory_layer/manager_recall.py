@@ -393,11 +393,19 @@ class MemoryRecallMixin:
                     cueScoreContribution,
                 )
 
+                primaryTop = max(fused.values(), default=0.0)
+                cueCeiling = primaryTop * (1.0 - 1e-9)
                 for memoryId, cueRank, _cosine in self._cueChannel.recall(
                     self._embeddingForNewRow(query), limit=max(limit, 10)
                 ):
                     if memoryId in id_to_memory:
-                        fused[memoryId] = fused.get(memoryId, 0.0) + cueScoreContribution(cueRank)
+                        base = fused.get(memoryId, 0.0)
+                        boosted = base + cueScoreContribution(cueRank)
+                        if primaryTop > 0.0:
+                            # 线索只补充可达性：可把候选顶进前五，但不得压过主两路的
+                            # 头名（TM-1 描述性 top-1 地板；只加分不减分须真成立）。
+                            boosted = min(boosted, cueCeiling)
+                        fused[memoryId] = max(base, boosted)
             except Exception as e:  # noqa: BLE001 - 通道点火失败退化为原有两路，不吞主链路
                 logger.debug("联想线索通道点火失败（退化为原有两路）: %s", e)
 
