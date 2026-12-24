@@ -15,9 +15,12 @@
  *      否则两侧独立演进必然漂移（前例：removePendingFile 少了可选链抛 TypeError）；
  *   B. 台账机器段的 B/C 两组分组与文件清单必须与实跑结果逐组相等；
  *   C. C 类（同名异体）不得被"按名合并"成一个 —— 逐组锁住体数不降级。
+ *
+ * 台账属本地资料（docs/05-reports 已退出跟踪，2026-12-16 裁定），CI 上不存在时
+ * 只跳过依赖台账的三格；代码面 A 类与 C 类体数判据在任何环境照常执行。
  */
 import { describe, expect, it } from 'vitest'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   CALIBER_BEGIN,
@@ -38,6 +41,7 @@ const LEDGER_PATH = join(
   '05-reports',
   '同名函数盘点台账_2026-09-25.md',
 )
+const LEDGER_AVAILABLE = existsSync(LEDGER_PATH)
 
 function readLedger(): string {
   // 行尾归一：台账是脚本 `--write-ledger` 用 `\n` 生成的，而 Windows 上 git 以 CRLF
@@ -57,7 +61,7 @@ describe('跨文件同名函数盘点', () => {
     ).toEqual([])
   })
 
-  it('台账机器段与实跑结果逐组相等（台账是生成物，不是手抄件）', () => {
+  it.skipIf(!LEDGER_AVAILABLE)('台账机器段与实跑结果逐组相等（台账是生成物，不是手抄件）', () => {
     const expected = renderLedgerBlock()
     const ledger = readLedger()
     const begin = ledger.indexOf(LEDGER_BEGIN)
@@ -71,7 +75,7 @@ describe('跨文件同名函数盘点', () => {
     ).toBe(expected)
   })
 
-  it('B/C 两组在台账里有逐组处置行，不停留在「未强行合并」一句口头话', () => {
+  it.skipIf(!LEDGER_AVAILABLE)('B/C 两组在台账里有逐组处置行，不停留在「未强行合并」一句口头话', () => {
     const report = auditDuplicateFunctions()
     const ledger = readLedger()
     const payload = inventoryPayload(report)
@@ -101,7 +105,7 @@ describe('跨文件同名函数盘点', () => {
     }
   })
 
-  it('口径候选表是生成物：台账 §1.1 的每个读数都必须等于同一脚本的实跑值', () => {
+  it.skipIf(!LEDGER_AVAILABLE)('口径候选表是生成物：台账 §1.1 的每个读数都必须等于同一脚本的实跑值', () => {
     const ledger = readLedger()
     const begin = ledger.indexOf(CALIBER_BEGIN)
     const end = ledger.indexOf(CALIBER_END)
