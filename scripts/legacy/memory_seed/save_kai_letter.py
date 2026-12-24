@@ -1,9 +1,14 @@
 """保存 Kai 给智星的回信到记忆"""
 
 import sys
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+
+import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from neurova.cognitive_layers.memory_layer.manager import MemoryManager
 from scripts.legacy.memory_seed.seed_db_landing import seedDbPath
 

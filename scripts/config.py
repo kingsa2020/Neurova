@@ -5,11 +5,14 @@ Neurova 配置管理模块
 
 import os
 import shutil
+import sys
 from pathlib import Path
 from typing import Optional
 
 # 项目根目录
 ROOT_DIR = Path(__file__).parent.parent.resolve()
+if str(Path(__file__).resolve().parents[1]) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 # 目录配置
 VENV_DIR = ROOT_DIR / ".venv"

@@ -314,12 +314,12 @@ class TestChatImport:
         assert stats["history_db_sessions"] == 2
 
         # 08-20 文件只有第一条 user 消息
-        f20 = out_dir / "kai" / "session_1787232051795-s4mc9k4_2026-08-20.json"
+        f20 = out_dir / "session_1787232051795-s4mc9k4_2026-08-20.json"
         d20 = json.loads(f20.read_text(encoding="utf-8"))
         assert [m["role"] for m in d20["messages"]] == ["user"]
 
         # 08-21 文件：tool_result 与它的 call 同轮，时间严格递增
-        f21 = out_dir / "kai" / "session_1787232051795-s4mc9k4_2026-08-21.json"
+        f21 = out_dir / "session_1787232051795-s4mc9k4_2026-08-21.json"
         d21 = json.loads(f21.read_text(encoding="utf-8"))
         msgs = d21["messages"]
         assert [m["role"] for m in msgs] == ["assistant", "user", "assistant"]
@@ -342,7 +342,7 @@ class TestChatImport:
         assert "tool_calls" not in msgs[2]["metadata"]
 
         # session_id 带冒号 → 文件名按归一规则净化（原名仍在 metadata.ingest 里可回查）
-        fx = out_dir / "kai" / "session_xiaoyi-9f594753-a03d1136_2026-08-22.json"
+        fx = out_dir / "session_xiaoyi-9f594753-a03d1136_2026-08-22.json"
         assert fx.exists()
 
     def test_dialog_jsonl_imported_with_local_time(self, kai_src):
@@ -352,7 +352,7 @@ class TestChatImport:
         out_dir = nv / "sessions"
         import_chats(kai_root=kai, sessions_dir=out_dir, agent_id="kai")
 
-        f = out_dir / "kai" / "session_dialog-2026-04-06_2026-04-06.json"
+        f = out_dir / "session_dialog-2026-04-06_2026-04-06.json"
         assert f.exists()
         data = json.loads(f.read_text(encoding="utf-8"))
         msgs = data["messages"]
@@ -370,7 +370,7 @@ class TestChatImport:
         import_chats(kai_root=kai, sessions_dir=out_dir, agent_id="kai")
 
         # Z 后缀 UTC → +08:00 本地（同一时刻），日期跨到 04-07
-        f = out_dir / "kai" / "session_a0b1c2d3-test_2026-04-07.json"
+        f = out_dir / "session_a0b1c2d3-test_2026-04-07.json"
         assert f.exists()
         data = json.loads(f.read_text(encoding="utf-8"))
         msgs = data["messages"]
@@ -445,7 +445,7 @@ class TestChatImport:
 
         import_chats(kai_root=kai_src[0], sessions_dir=kai_src[1] / "sessions",
                      agent_id="kai")
-        path = kai_src[1] / "sessions" / "kai" / "session_sL_2026-05-01.json"
+        path = kai_src[1] / "sessions" / "session_sL_2026-05-01.json"
         results = [e["result"] for m in json.loads(path.read_text(encoding="utf-8"))["messages"]
                    for e in (m.get("metadata") or {}).get("tool_calls") or []
                    if e["type"] == "tool_result"]
@@ -458,7 +458,7 @@ class TestChatImport:
         kai, nv = kai_src
         out_dir = nv / "sessions"
         import_chats(kai_root=kai, sessions_dir=out_dir, agent_id="kai")
-        fp = out_dir / "kai" / "session_dialog-2026-04-06_2026-04-06.json"
+        fp = out_dir / "session_dialog-2026-04-06_2026-04-06.json"
         data = json.loads(fp.read_text(encoding="utf-8"))
         assert data["title"] == "早上好"
 
@@ -477,7 +477,7 @@ class TestChatImport:
 
         assert stats["messages_written"] == 12
         stored = [json.loads(p.read_text(encoding="utf-8"))
-                  for p in (out_dir / "kai").glob("session_*.json")]
+                  for p in out_dir.glob("session_*.json")]
         calls = [e for data in stored for m in data["messages"]
                  for e in (m.get("metadata") or {}).get("tool_calls") or []
                  if e["type"] == "tool_call"]

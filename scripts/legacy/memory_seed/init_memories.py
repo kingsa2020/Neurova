@@ -4,11 +4,16 @@
 运行: python -m scripts.legacy.memory_seed.init_memories
 """
 
+import sys
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+
 import os
 import sys
 
-project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
-sys.path.insert(0, project_root)
+PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+sys.path.insert(0, PROJECT_ROOT)
 
 from neurova.cognitive_layers.memory_layer.manager import MemoryManager
 from scripts.legacy.memory_seed.seed_db_landing import seedDbPath

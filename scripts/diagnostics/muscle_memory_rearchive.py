@@ -8,7 +8,8 @@
 用户当时想调什么，故**作废重攒**：原文件归档留底（不删除），新文件清空等下一轮
 写入自然填充。归档动作可回退——把归档副本改回原名即可。
 
-归档落点在**仓内** `docs/05-reports/muscle-memory-ledger/`（不是源文件旁边）：
+归档落点在**仓内** `docs/11-legacy/muscle-memory-ledger/`（不是源文件旁边；原 05-reports
+目录 2026-12-16 随 docs 本地化裁定退出跟踪，故迁入仍受版本控制的归档层）：
 `agent_workspaces/` 被 .gitignore 整目录忽略，归档留在那里等于只存在于磁盘上，
 回退承诺随时会随一次 `git clean` 蒸发。
 
@@ -32,8 +33,9 @@ if hasattr(sys.stdout, "reconfigure"):
 ROOT = Path(__file__).resolve().parents[2]
 # 留底目录必须**在版本库内**：`agent_workspaces/` 被 .gitignore 整目录忽略，
 # 归档副本落在源文件旁边等于只活在磁盘上——一次 `git clean -xfd` 或换台机器，
-# "可回退"就没了。留底写入仓内目录并随提交入库。
-LEDGER_DIR = ROOT / "docs" / "05-reports" / "muscle-memory-ledger"
+# "可回退"就没了。2026-12-16 docs 本地化裁定后 docs/05-reports 整体退出跟踪，
+# 留底迁到仍在跟踪的归档层 docs/11-legacy/muscle-memory-ledger/（仍随提交入库）。
+LEDGER_DIR = ROOT / "docs" / "11-legacy" / "muscle-memory-ledger"
 DEFAULT_TARGETS = tuple(
     (ROOT / "agent_workspaces").glob("*/memory/muscle_memory/muscle_l*.json")
 )

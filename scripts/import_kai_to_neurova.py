@@ -454,8 +454,9 @@ class _ChatStoreWriter:
     `neurova/memory_ingest/` 的转换器里定义一处，两条路因此天然共享同一个幂等域。
     """
 
-    def __init__(self, agent_id: str):
+    def __init__(self, agent_id: str, sessions):
         self.agent_id = agent_id
+        self.sessions = sessions
 
     def append(self, handprint: str, source: Path) -> Tuple[int, List[str]]:
         """只读源、产包、按批次写入产品链咽喉；返回 (新增条数, 会话号列表)。
@@ -475,7 +476,7 @@ class _ChatStoreWriter:
             convert(source, bundle, agent_name=self.agent_id)
             # manager=None：这批只有会话行，记忆面不参与（包里真有记忆行时 intake 会响亮拒绝）
             report = apply_bundle(bundle, agent_id=self.agent_id, manager=None,
-                                  sessions=session_manager_for())
+                                  sessions=self.sessions)
             return report.messages_added, _bundle_session_ids(bundle)
 
 
@@ -522,9 +523,11 @@ def import_chats(kai_root: Path, sessions_dir: Path, agent_id: str = "kai") -> D
     """
     kai_root = Path(kai_root)
     sessions_dir = Path(sessions_dir)
-    # 会话目录就是 v2 布局的 data/<id>/sessions，不再向下追加 agent_id
-    session_manager_for(sessions_dir, exact_agent_dir=True)
-    writer = _ChatStoreWriter(agent_id)
+    # 会话目录就是 v2 布局的 data/<id>/sessions，不再向下追加 agent_id；
+    # 该独立 SessionManager 必须交给 writer（apply_bundle 的 sessions 入参），
+    # 否则写入口回落默认全局目录，调用方指定的 sessions_dir 被静默忽略。
+    sessions = session_manager_for(sessions_dir, exact_agent_dir=True)
+    writer = _ChatStoreWriter(agent_id, sessions)
 
     total = 0
     seen: set = set()

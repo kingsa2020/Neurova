@@ -95,7 +95,7 @@ class TestLedgerIsNotIgnored:
         """`.gitignore` 不得吞掉留底路径——否则归档依旧只活在磁盘上。"""
         if shutil.which("git") is None:
             pytest.skip("本环境无 git，查不了 ignore 判定")
-        ledger_rel = "docs/05-reports/muscle-memory-ledger/probe.json"
+        ledger_rel = "docs/11-legacy/muscle-memory-ledger/probe.json"
         result = subprocess.run(
             ["git", "check-ignore", "-q", ledger_rel],
             cwd=REPO_ROOT, capture_output=True,

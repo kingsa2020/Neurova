@@ -102,7 +102,7 @@ def test_androidManifestUsesOnlyLiveLauncherResource():
 
 
 def test_muscleBackupsKeepOnlyLatestDuplicateAndDistinctTicketSnapshot():
-    ledger = REPO_ROOT / "docs/05-reports/muscle-memory-ledger"
+    ledger = REPO_ROOT / "docs/11-legacy/muscle-memory-ledger"
     expected = {
         "muscle_l2.json.pre-muscle-ngram-20260921T174800Z":
             "c507241f6670b51e0bf967f65c6a919e825a634168f55940d4c11bafb216bff7",

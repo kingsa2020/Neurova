@@ -23,7 +23,11 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
+
+if str(Path(__file__).resolve().parents[3]) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from neurova.core.data_root import adoptLandingFrom, dataLanding, legacyLanding
 from neurova.cognitive_layers.memory_layer.persist_landing import (
