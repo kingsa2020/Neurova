@@ -1,0 +1,45 @@
+name: Release Asset Mirror
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag, e.g. v1.0.1-beta1"
+        required: true
+      url:
+        description: "Source asset URL to download"
+        required: true
+      asset_name:
+        description: "Asset file name"
+        required: true
+      sha256:
+        description: "Expected SHA-256 (hex)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download and verify asset
+        env:
+          SRC_URL: ${{ inputs.url }}
+          ASSET_NAME: ${{ inputs.asset_name }}
+          EXPECTED_SHA: ${{ inputs.sha256 }}
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 --retry-delay 5 -o "$ASSET_NAME" "$SRC_URL"
+          ACTUAL=$(sha256sum "$ASSET_NAME" | awk '{print $1}')
+          if [ "$ACTUAL" != "$EXPECTED_SHA" ]; then
+            echo "sha256 mismatch: got $ACTUAL, expected $EXPECTED_SHA"
+            exit 1
+          fi
+      - name: Upload asset to GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          ASSET_NAME: ${{ inputs.asset_name }}
+        run: gh release upload "$TAG" "$ASSET_NAME" --clobber
