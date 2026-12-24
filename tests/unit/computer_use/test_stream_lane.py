@@ -168,7 +168,7 @@ class TestCapabilityGate:
         assert out["reason"] == "realtime_protocol_ready"
         assert out["fallback"] == ""
         assert out["max_fps"] == 1.0
-        assert out["voice_enabled"] is True
+        assert out["voice_available"] is True
 
     def test_envOffAndPermissionDeniedDisable(self):
         off = sl.resolveStreamLane(
@@ -184,7 +184,7 @@ class TestCapabilityGate:
             facts=_facts(), permissionGranted=True,
             env={"NEUROVA_CU_VOICE": "off"},
         )
-        assert voiceOff["voice_enabled"] is False
+        assert voiceOff["voice_available"] is False
         assert sl.streamEnabled({"NEUROVA_CU_STREAM": "0"}) is False
         assert sl.voiceEnabled({"NEUROVA_CU_VOICE": "false"}) is False
 

@@ -99,7 +99,7 @@ def resolveStreamLane(
         "model": "",
         "realtime": False,
         "stream_enabled": streamEnabled(envMap),
-        "voice_enabled": voiceEnabled(envMap),
+        "voice_available": voiceEnabled(envMap),
         "max_fps": STREAM_MAX_FPS,
         "max_frame_edge": 1280,
     }
