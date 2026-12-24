@@ -70,6 +70,20 @@ def bootstrapRuntimeServices() -> None:
     每一步失败只告警不阻断启动；`start_server` 与 `run_server` 共用本函数，
     消除入口 #3 缺席这些装配的行为分叉。
     """
+    # 安装新版后的数据库自动升级：检测数据版本（库 user_version）并应用未执行迁移。
+    # 1.0.0 → 1.0.1-beta1 起引入；数据版本标记命中时零成本跳过。
+    try:
+        from neurova.core.db_upgrade import ensure_data_upgraded
+
+        _upgrade_report = ensure_data_upgraded()
+        if not _upgrade_report.get("skipped"):
+            _applied = len(_upgrade_report.get("applied") or [])
+            _errors = len(_upgrade_report.get("errors") or [])
+            if _applied or _errors:
+                print(f"[db_upgrade] 数据库升级：应用 {_applied} 项，错误 {_errors} 项")
+    except Exception as upgradeErr:  # noqa: BLE001 - 升级检查失败不阻断启动
+        print(f"Warning: 数据库升级检查失败（忽略）: {upgradeErr}")
+
     try:
         from neurova.core.env_check import preflight_torch_runtime
 

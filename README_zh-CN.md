@@ -35,7 +35,7 @@
 | **技术栈** | Python + FastAPI + SQLite（FTS5，无需外部数据库）· Vue 3 |
 | **怎么跑** | `docker compose up -d` → API 在 `127.0.0.1:9527`（Web UI 见[快速开始](#快速开始)） |
 | **协议** | MIT |
-| **当前状态** | v1.0.0 · 后端测试见 `tests/README.md` · 前端测试见 `NeurUI` · CI 覆盖率门禁 |
+| **当前状态** | v1.0.1-beta1 · 后端测试见 `tests/README.md` · 前端测试见 `NeurUI` · CI 覆盖率门禁 |
 | **诚实的短板** | 文档以中文为先 · 多个子系统默认关闭 · Docker 镜像**只含后端** |
 
 <!-- DEMO:GIF

@@ -41,7 +41,7 @@ English | [简体中文](README_zh-CN.md)
 | **Stack** | Python + FastAPI + SQLite (FTS5, no external DB) · Vue 3 |
 | **Run** | `docker compose up -d` → API on `127.0.0.1:9527` (Web UI: see [Quick start](#quick-start)) |
 | **License** | MIT |
-| **Status** | v1.0.0 · backend/frontend test counts read from live test runs · CI coverage gate |
+| **Status** | v1.0.1-beta1 · backend/frontend test counts read from live test runs · CI coverage gate |
 | **Honest gaps** | Docs are Chinese-first · several subsystems are off by default · the Docker image ships the **backend only** |
 
 <!-- DEMO:GIF
@@ -593,7 +593,7 @@ Neurova/
 
 ## Where this is
 
-Solo-built since 2026-05, first stable release (v1.0.0, 2026-12-01). Backend pytest and
+Solo-built since 2026-05, now v1.0.1-beta1 (2026-12-24). Backend pytest and
 frontend Vitest suites run in CI, but this is one person's project, not a funded
 product — expect sharp edges and fast movement.
 

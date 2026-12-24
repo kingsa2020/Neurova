@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Neurova",
-  "version": "1.0.0",
+  "version": "1.0.1-beta1",
   "identifier": "io.neurova.desktop",
   "build": {
     "frontendDist": "../dist",
@@ -57,6 +57,7 @@
         "displayLanguageSelector": false,
         "installMode": "perMachine",
         "template": "./nsis/installer.nsi",
+        "installerHooks": "./nsis/hooks.nsh",
         "installerIcon": "icons/icon.ico",
         "uninstallerIcon": "icons/icon.ico",
         "sidebarImage": "./nsis/sidebar.bmp",
