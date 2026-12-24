@@ -643,9 +643,20 @@ class TestProviderChatModelChainIntact:
 
 class TestManagerModelConnectionPersistence:
     @pytest.mark.asyncio
-    async def test_check_result_persisted_in_metadata(self, tmp_path):
+    async def test_check_result_persisted_in_metadata(self, tmp_path, monkeypatch):
+        import socket
         from neurova.llm.provider_manager import LLMProviderManager, reset_provider_manager
 
+        # 出网边界预检会解析 base_url 主机名；CI 沙箱无外网 DNS（example.test 不解析
+        # → 被判 SSRF 拒绝）。本用例测的是检查结果持久化，不是 DNS/SSRF，故把解析钉成
+        # 公网 IP（与 tests/unit/api/test_knowledge_import.py 同法）。
+        monkeypatch.setattr(
+            socket,
+            "getaddrinfo",
+            lambda host, port, *a, **kw: [
+                (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))
+            ],
+        )
         reset_provider_manager()
         try:
             mgr = LLMProviderManager(config={"config_path": str(tmp_path / "providers.json")})

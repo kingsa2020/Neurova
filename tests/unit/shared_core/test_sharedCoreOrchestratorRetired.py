@@ -69,11 +69,11 @@ def test_retiredFileIsGone():
 
 
 def test_facadeDoesNotClaimItAnymore():
-    """门面 docstring 不许继续声称一个不存在的能力（名实分离比空文件更坏）。"""
-    init = (PKG_ROOT / "shared_core" / "__init__.py").read_text(encoding="utf-8")
-    assert "SharedPlanOrchestrator" not in init, (
-        "`shared_core/__init__.py` 仍把 SharedPlanOrchestrator 列为在役组件，"
-        "而它既不导入也不导出任何东西——按 docstring 找的人会以为这套能力在线")
+    """门面与空壳包一并退役：不许再出现声称已退役能力的 docstring。"""
+    init = PKG_ROOT / "shared_core" / "__init__.py"
+    assert not init.exists(), (
+        "`neurova/shared_core/__init__.py` 又回到包树里（空壳门面声称已退役能力）"
+    )
 
 
 def test_livePlanningFacesUntouched():

@@ -77,6 +77,12 @@ import time
 from datetime import date
 from pathlib import Path
 
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
+
+from neurova.core.text_encoding import utf8ChildEnv
+
 #: 基础设施错误的**命名证据**（pip-audit 在裁决通路不可用时印在输出里的形态）。
 #: 只认这些形态重试；其余非 0 一律按「裁决已成立」处理，立即判红。
 #:
@@ -292,7 +298,7 @@ def runOfflineOnce(requirement: str) -> tuple:
         cmd = buildOfflineCommand(str(staged))
         print(f"[pip-audit] (离线库) $ {' '.join(cmd)}", flush=True)
         proc = subprocess.run(cmd, capture_output=True, text=True,
-                   encoding="utf-8", errors="replace")
+                   encoding="utf-8", errors="replace", env=utf8ChildEnv())
     merged = (proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")
     print(merged, flush=True)
     return proc.returncode, merged
@@ -345,7 +351,7 @@ def runOnce(requirement: str, timeout: int) -> tuple:
     cmd = buildCommand(requirement, timeout)
     print(f"[pip-audit] $ {' '.join(cmd)}", flush=True)
     proc = subprocess.run(cmd, capture_output=True, text=True,
-                   encoding="utf-8", errors="replace")
+                   encoding="utf-8", errors="replace", env=utf8ChildEnv())
     merged = (proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")
     print(merged, flush=True)
     return proc.returncode, merged

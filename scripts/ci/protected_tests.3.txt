@@ -415,6 +415,8 @@ tests/unit/memory_ingest/test_converter_hermes.py
 tests/unit/memory_ingest/test_converter_openclaw.py
 tests/unit/memory_ingest/test_converter_opencode.py
 tests/unit/memory_ingest/test_converter_session_history.py
+# 记忆脚本迁位后的落点/导入/行为守卫（逐文件单跑全绿：10 passed）
+tests/unit/memory_ingest/test_memoryScriptsRelocated.py
 #   上述登记纪律的守卫本身：本目录新判据文件漏登记即红。
 tests/unit/memory_ingest/test_protected_registration.py
 

@@ -79,7 +79,7 @@ def test_legacy_script_reuses_the_product_session_identity(kai_root: Path, sessi
     """老脚本落盘的会话号必须就是产品链那一个——两套会话号就是两套身份。"""
     from scripts.import_kai_to_neurova import import_chats
 
-    import_chats(kai_root=kai_root, sessions_dir=sessions._sessions_dir, agent_id="kai")
+    import_chats(kai_root=kai_root, sessions_dir=sessions._sessions_dir / "kai", agent_id="kai")
 
     names = _files(sessions)
     assert "session_dialog-2026-04-06_2026-04-06.json" in names
@@ -92,7 +92,7 @@ def test_ingest_import_after_the_legacy_script_adds_nothing(kai_root: Path, sess
     """两条路的幂等域是同一个：老脚本写过的行，产品链必须认得出来。"""
     from scripts.import_kai_to_neurova import import_chats
 
-    import_chats(kai_root=kai_root, sessions_dir=sessions._sessions_dir, agent_id="kai")
+    import_chats(kai_root=kai_root, sessions_dir=sessions._sessions_dir / "kai", agent_id="kai")
     before = _files(sessions)
 
     for store in probe_store(kai_root / "workspace" / "dialog"):
@@ -109,7 +109,7 @@ def test_legacy_script_rows_carry_the_ingest_identity_key(kai_root: Path, sessio
     """落盘行必须带产品链读侧唯一认的键；自造一套键就等于互不感知。"""
     from scripts.import_kai_to_neurova import import_chats
 
-    import_chats(kai_root=kai_root, sessions_dir=sessions._sessions_dir, agent_id="kai")
+    import_chats(kai_root=kai_root, sessions_dir=sessions._sessions_dir / "kai", agent_id="kai")
 
     path = sessions._sessions_dir / "kai" / "session_dialog-2026-04-06_2026-04-06.json"
     stored = json.loads(path.read_text(encoding="utf-8"))["messages"]
@@ -123,7 +123,7 @@ def test_legacy_script_reports_turns_written_per_family(kai_root: Path, sessions
     """三族各自的计数仍要报出来——它是对外口径，不是内部细节。"""
     from scripts.import_kai_to_neurova import import_chats
 
-    stats = import_chats(kai_root=kai_root, sessions_dir=sessions._sessions_dir, agent_id="kai")
+    stats = import_chats(kai_root=kai_root, sessions_dir=sessions._sessions_dir / "kai", agent_id="kai")
 
     assert stats["dialog_sessions"] == 1
     assert stats["legacy_sessions"] == 1
@@ -152,7 +152,7 @@ def test_legacy_script_after_ingest_skips_without_touching_disk(kai_root: Path, 
     path = sessions._sessions_dir / "kai" / "session_dialog-2026-04-06_2026-04-06.json"
     before = path.read_bytes()
 
-    stats = import_chats(kai_root=kai_root, sessions_dir=sessions._sessions_dir,
+    stats = import_chats(kai_root=kai_root, sessions_dir=sessions._sessions_dir / "kai",
                          agent_id="kai")
 
     assert stats["messages_written"] == 0
