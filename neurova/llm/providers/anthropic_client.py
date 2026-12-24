@@ -25,6 +25,7 @@ import typing
 import aiohttp
 
 from neurova.core.logger import get_logger
+from neurova.llm.providers.native_body import NativeBodyMixin
 from neurova.llm.providers.protocol_thinking import (
     aiter_anthropic_stream_events,
     normalize_anthropic_response,
@@ -239,7 +240,7 @@ def build_anthropic_body(
     return body
 
 
-class AnthropicNativeClient:
+class AnthropicNativeClient(NativeBodyMixin):
     """Anthropic 原生协议聊天客户端（aiohttp /v1/messages）。
 
     与 LLMClient 接口鸭子兼容：chat / chat_stream_async /
@@ -284,55 +285,27 @@ class AnthropicNativeClient:
                 async for raw in resp.content:
                     yield raw.decode("utf-8", errors="replace")
 
-    # ── 请求体组装 ───────────────────────────────────────────
+    # ── 请求体组装（共享段在 NativeBodyMixin._body） ─────────────
 
-    def _body(self, messages, **kwargs) -> dict:
-        """请求体组装。
-
-        工具键先过声明位（`compat.supports_tools` / `supports_tool_choice`）：
-        未声明的网关一律剔除并留一行点名 `not_supported` 的日志 —— 原实现是
-        「形参根本没有 tools」，静默丢弃、无日志无报错（Issue #177 的诚实化）。
-        """
-        compat = getattr(self.config, "compat", None)
-        if compat is not None:
-            from neurova.llm.provider_compat import dropUnsupportedToolKeys
-
-            dropUnsupportedToolKeys(compat, kwargs, self.logger, where=f"{self.provider_id}._body")
-        from neurova.llm.model_limits import resolve_request_max_tokens
-        from neurova.llm.model_metadata import (
-            applyReasoningParamsToRequest,
-            modelFlag,
-            normalizeSystemMessagesForModel,
-        )
-
-        messages = normalizeSystemMessagesForModel(
-            messages, self.provider_id, self.config.model
-        )
-        body = build_anthropic_body(
+    def _buildProviderBody(self, messages, maxTokens, kwargs) -> dict:
+        return build_anthropic_body(
             messages,
             model=self.config.model,
-            max_tokens=resolve_request_max_tokens(
-                self.config.model,
-                self.provider_id,
-                kwargs.get("max_tokens", self.config.max_tokens),
-            ),
+            max_tokens=maxTokens,
             thinking_effort=kwargs.get("thinking_effort"),
             tools=kwargs.get("tools"),
             tool_choice=kwargs.get("tool_choice"),
             temperature=kwargs.get("temperature", self.config.temperature),
         )
-        if modelFlag(self.provider_id, self.config.model, "native_web_search", default=False):
-            tools = list(body.get("tools") or [])
-            if not any(
-                isinstance(t, dict) and str(t.get("type") or "").startswith("web_search")
-                for t in tools
-            ):
-                tools.append({"type": "web_search_20250305", "name": "web_search"})
-            body["tools"] = tools
-        applyReasoningParamsToRequest(
-            body, self.provider_id, self.config.model, kwargs.get("thinking_effort")
-        )
-        return body
+
+    def _injectNativeSearch(self, body) -> None:
+        tools = list(body.get("tools") or [])
+        if not any(
+            isinstance(t, dict) and str(t.get("type") or "").startswith("web_search")
+            for t in tools
+        ):
+            tools.append({"type": "web_search_20250305", "name": "web_search"})
+        body["tools"] = tools
 
     # ── LLMClient 兼容接口 ───────────────────────────────────
 

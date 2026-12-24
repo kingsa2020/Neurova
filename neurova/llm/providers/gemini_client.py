@@ -16,6 +16,7 @@ import typing
 import aiohttp
 
 from neurova.core.logger import get_logger
+from neurova.llm.providers.native_body import NativeBodyMixin
 from neurova.llm.providers.protocol_thinking import normalize_gemini_response
 from neurova.llm.providers.tool_transport import toGeminiToolChoice, toGeminiTools
 
@@ -168,7 +169,7 @@ def build_gemini_body(
     return body
 
 
-class GeminiNativeClient:
+class GeminiNativeClient(NativeBodyMixin):
     """Gemini 原生协议聊天客户端（aiohttp generateContent）。
 
     与 LLMClient 接口鸭子兼容（chat/chat_stream/chat_stream_async/
@@ -207,46 +208,23 @@ class GeminiNativeClient:
                 async for raw in resp.content:
                     yield raw.decode("utf-8", errors="replace")
 
-    # ── 请求体组装 ───────────────────────────────────────────
+    # ── 请求体组装（共享段在 NativeBodyMixin._body） ─────────────
 
-    def _body(self, messages, **kwargs) -> dict:
-        """请求体组装，工具键先过声明位（未声明即剔除并点名 not_supported）。"""
-        compat = getattr(self.config, "compat", None)
-        if compat is not None:
-            from neurova.llm.provider_compat import dropUnsupportedToolKeys
-
-            dropUnsupportedToolKeys(compat, kwargs, self.logger, where=f"{self.provider_id}._body")
-        from neurova.llm.model_limits import resolve_request_max_tokens
-        from neurova.llm.model_metadata import (
-            applyReasoningParamsToRequest,
-            modelFlag,
-            normalizeSystemMessagesForModel,
-        )
-
-        messages = normalizeSystemMessagesForModel(
-            messages, self.provider_id, self.config.model
-        )
-        body = build_gemini_body(
+    def _buildProviderBody(self, messages, maxTokens, kwargs) -> dict:
+        return build_gemini_body(
             messages,
-            max_tokens=resolve_request_max_tokens(
-                self.config.model,
-                self.provider_id,
-                kwargs.get("max_tokens", self.config.max_tokens),
-            ),
+            max_tokens=maxTokens,
             thinking_effort=kwargs.get("thinking_effort"),
             tools=kwargs.get("tools"),
             tool_choice=kwargs.get("tool_choice"),
             temperature=kwargs.get("temperature", self.config.temperature),
         )
-        if modelFlag(self.provider_id, self.config.model, "native_web_search", default=False):
-            tools = list(body.get("tools") or [])
-            if not any(isinstance(t, dict) and "google_search" in t for t in tools):
-                tools.append({"google_search": {}})
-            body["tools"] = tools
-        applyReasoningParamsToRequest(
-            body, self.provider_id, self.config.model, kwargs.get("thinking_effort")
-        )
-        return body
+
+    def _injectNativeSearch(self, body) -> None:
+        tools = list(body.get("tools") or [])
+        if not any(isinstance(t, dict) and "google_search" in t for t in tools):
+            tools.append({"google_search": {}})
+        body["tools"] = tools
 
     # ── LLMClient 兼容接口 ───────────────────────────────────
 
