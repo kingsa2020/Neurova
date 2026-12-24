@@ -62,20 +62,24 @@ describe('模型管理 API 契约', () => {
   })
 })
 
-describe('模型管理：输出上限持久化入口', () => {
+describe('模型管理：综合探测与输出上限持久化入口', () => {
   const page = readFileSync(resolve(process.cwd(), 'src/pages/ModelPage.vue'), 'utf-8')
 
-  it('ModelPage 接上探测 API 并消费信封 data', () => {
-    expect(page).toContain('probeOutputLimit as apiProbeOutputLimit')
-    expect(page).toContain('probeOutputLimitForModel')
-    expect(page).toContain('res?.data ?? res')
+  it('ModelPage 接上一键综合探测 API 并消费信封 data', () => {
+    expect(page).toContain('detectCapabilities as apiDetectCapabilities')
+    expect(page).toContain('detectModelCapabilities')
+    expect(page).toContain('res?.data?.result ?? res?.result ?? {}')
+    expect(page).toContain('deep: true')
   })
 
-  it('模型条目展示已持久化的 out ≥ 值并带探测按钮', () => {
+  it('模型条目展示已持久化的 out ≥ 值并带一键探测与编辑入口', () => {
     expect(page).toContain('model.probeOutputLimitTip')
     expect(page).toContain('model.probeOutputValue')
     expect(page).toContain('m.max_output_tokens')
-    expect(page).toContain('probingOutputModelId')
+    expect(page).toContain('detectingModelId === m.id')
+    expect(page).toContain('detectModelCapabilities(m)')
+    expect(page).toContain('v-model.number="editForm.max_output_tokens"')
+    expect(page).toContain('data-testid="model-edit-max-output"')
   })
 
   const keys = [
