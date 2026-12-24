@@ -229,9 +229,14 @@ async def probeModelCapabilities(
     def _positiveWindow(value: Any) -> Optional[int]:
         if isinstance(value, bool) or value is None:
             return None
-        try:
+        if isinstance(value, (int, float)):
             parsed = int(value)
-        except (TypeError, ValueError):
+        elif isinstance(value, str):
+            text = value.strip()
+            if not text or not text.lstrip("+").isdigit():
+                return None
+            parsed = int(text)
+        else:
             return None
         return parsed if parsed > 0 and parsed != 4096 else None
 
@@ -249,14 +254,11 @@ async def probeModelCapabilities(
         if preset is not None and preset.context_window:
             contextWindow, contextSource = int(preset.context_window), "preset"
     if contextWindow is None:
-        try:
-            from neurova.llm.model_limits import get_model_context_window
+        from neurova.llm.model_limits import get_model_context_window
 
-            found = get_model_context_window(model_id)
-            if found:
-                contextWindow, contextSource = int(found), "catalog"
-        except Exception:  # noqa: BLE001
-            pass
+        found = get_model_context_window(model_id)
+        if found:
+            contextWindow, contextSource = int(found), "catalog"
 
     # 5) 视频 / PDF：能力词 + input_modalities + 原始元数据声明
     rawModalities: List[str] = []
