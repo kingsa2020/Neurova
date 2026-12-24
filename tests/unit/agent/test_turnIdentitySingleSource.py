@@ -133,6 +133,17 @@ READERS: Dict[str, Set[str]] = {
         "neurova/memory/distiller.py::_agentScope",
         "neurova/memory_admission.py::_queuePending",
         "neurova/memory_job_handlers.py::_requestScope",
+        # 2026-12-24 补登（收口各批新增的合法读方）：
+        # - chat_retrieval 记忆资产 loadout 按当轮发送者取绑定资产；
+        # - computer.py::command REST 命令入口还原 prevUser（请求边界自身读写）；
+        # - governance approve_and_execute 带外审批回放前恢复发起者身份（finally 还原）；
+        # - task_state 计算机快模失败连击按 user+session 圈域读账本；
+        # - memory_reflect 显式反思按当轮发送者定作用域。
+        "neurova/agent/chat_retrieval.py::ChatRetrievalMixin._step_retrieve_and_build_context",
+        "neurova/api/endpoints/computer.py::command",
+        "neurova/api/endpoints/governance.py::approve_and_execute",
+        "neurova/computer_use/task_state.py::_previousFailureCount",
+        "neurova/tool_layers/memory_tools.py::MemoryToolsMixin._execute_memory_reflect",
     },
 }
 
@@ -148,6 +159,9 @@ DECLARED_IN: Dict[str, str] = {
     # 2026-12-08 挂号：记忆域请求级租户通道（装 tenant，供 TKG/记忆读写取租户根）；
     # 与身份通道正交，但按身份词根被扫出，按本表规则登记（一条通道只许一处声明）。
     "memory_tenant_scope": "neurova/cognitive_layers/memory_layer/manager_scope.py",
+    # 2026-12-24 挂号：并发 build_context 的任务级会话覆盖通道（装本轮会话键，
+    # 不装 user_id；仅 A12-01 并发隔离用，按 session 词根被扫出，一条通道一处声明）。
+    "neurova_context_orchestrator_turn_session": "neurova/context/orchestrator_runtime.py",
 }
 
 #: 轮身份唯一入口在生产侧的唯一调用方。

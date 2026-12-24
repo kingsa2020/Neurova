@@ -574,6 +574,7 @@ async def command(
                     "message": "电脑操控已被 NEUROVA_CU_MODE=off 关闭"},
         )
     sessionId = str(body.session_id or "rest-command").strip() or "rest-command"
+    from neurova.agent.turn_state import TurnState
     from neurova.auth.user_group_model import currentUserTenantId
     from neurova.computer_use import desktop_pause
     from neurova.core import turn_context as _tc
@@ -587,7 +588,7 @@ async def command(
     prevSession = _tc.get_turn_session_id()
     prevInput = _tc.get_turn_user_input()
     set_request_user_id(userId)
-    _tc.set_turn_identity(text, sessionId)
+    TurnState().set_request_identity(text, sessionId)
     try:
         tenant = str(currentUserTenantId() or "default")
         if desktop_pause.checkPaused(tenant, sessionId):
@@ -611,7 +612,7 @@ async def command(
             set_request_user_id(prevUser)
         else:
             clear_request_user_id()
-        _tc.set_turn_identity(prevInput or "", prevSession)
+        TurnState().set_request_identity(prevInput or "", prevSession)
 
     if result is None:
         raise HTTPException(
@@ -863,7 +864,9 @@ async def _terminateShellProcess(proc) -> None:
             )
             await killer.wait()
         else:
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            from neurova.security.process_reaper import signalGroup
+
+            signalGroup(os.getpgid(proc.pid), signal.SIGKILL)
     except Exception:  # noqa: BLE001 - 回退到 proc.kill，仍须回收
         try:
             proc.kill()
