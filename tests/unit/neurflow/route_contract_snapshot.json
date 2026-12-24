@@ -493,7 +493,7 @@
     "name": "otel_status",
     "decorator": "router.get('/otel/status')",
     "signature": "",
-    "doc": "P0-5 OTel 桥状态（可选依赖探测 + 投影账目）。"
+    "doc": "P0-5 OTel 桥状态（可选依赖探测 + 投影账目）。\n\n状态读取失败如实 5xx 并点名原因——不把故障折成 `code=0` 成功壳\n（审计 F-51：原 `except Exception` 返回 code=0 + error 字段，HTTP 仍 200）。"
   },
   {
     "method": "GET",

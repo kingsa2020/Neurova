@@ -537,7 +537,7 @@ FAILED tests/unit/test_archive_nav_impact_guard.py
 （`<!-- NAV-IMPACT:SUMMARY:BEGIN -->` 区块）写着归档层悬空引用 **1778** 条，而扫描器
 当时的真实读数是 **1781**（其中「无当下读者」豁免 830 → 833）。
 
-**根因**：本轮给 `docs/05-reports/dependency-cve-ledger.md` 追加的修复台账一节里，
+**根因**：本轮给 docs/05-reports/dependency-cve-ledger.md（本地资料，未随仓库跟踪） 追加的修复台账一节里，
 有 3 处引用写成了**裸文件名**（`test_tracked_run_residue_guard.py` 等）——同节相邻引用
 都写了全路径，这 3 处是漏写。归档层正文改动会让扫描器的悬空引用计数变化，而第 8.2 节
 是**生成物**，本轮改完源文档没有同批重生成，生成物与唯一事实源（扫描器）就此脱节。

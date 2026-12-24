@@ -2,7 +2,7 @@
 
 <!-- API-INVENTORY:BEGIN -->
 > **生成命令**：`python scripts/generate_api_inventory.py --write`
-> **快照日期**：2026-12-22
+> **快照日期**：2026-12-24
 > **事实源**：前端模块 `NeurUI/src/api/modules/`；后端端点 `neurova/api/endpoints/`与真实 `create_app().openapi()`。
 > **真实 API 读数**：端点模块 101 个；OpenAPI 路径 1217 条；HTTP 操作 1421 个（DELETE 86 / GET 652 / PATCH 2 / POST 578 / PUT 103）。
 > 本表**由脚本产出，不要手改**；接口报文与字段以 [API_REFERENCE.md](../02-api/API_REFERENCE.md) 为准。
@@ -49,7 +49,7 @@
 | `NeurUI/src/api/modules/memory.ts` | `/enhanced-memory-search`, `/memory`, `/memory-enhancement`, `/memory-share-groups`, `/semantic-search` | **否** | 18 |
 | `NeurUI/src/api/modules/metacognition.ts` | `/metacognition` | **否** | 4 |
 | `NeurUI/src/api/modules/mobile.ts` | `/mobile` | **否** | 2 |
-| `NeurUI/src/api/modules/models.ts` | `/models` | **否** | 16 |
+| `NeurUI/src/api/modules/models.ts` | `/models` | **否** | 15 |
 | `NeurUI/src/api/modules/monitor.ts` | `/monitor` | **否** | 2 |
 | `NeurUI/src/api/modules/negative-screen.ts` | `/negative-screen`, `/notifications` | **否** | 6 |
 | `NeurUI/src/api/modules/neuacp.ts` | `/external-agents`, `/teams` | **否** | 7 |

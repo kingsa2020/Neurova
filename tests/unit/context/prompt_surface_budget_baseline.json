@@ -91,6 +91,15 @@
       "tools_description": 17620,
       "total_always_on_chars": 19056,
       "waiver": "登记-2026-12-15"
+    },
+    {
+      "phase": "登记-2026-12-24",
+      "date": "2026-12-24",
+      "description": "自 2026-12-15 以来各批（computer_fast 快慢双模工具面等）带来的真实能力增长，本轮扫描如实登记：tools 17620→17723（+103）、rules 1436（本地实测 1436；CI 实测 1432，取高者）、total 19056→19159（本地实测；CI 19155）。等量旧文案清理开项在台账继续挂着，不冒充已完成（净预算上升这一条不含糊过去）。",
+      "rules_sections": 1436,
+      "tools_description": 17723,
+      "total_always_on_chars": 19159,
+      "waiver": "登记-2026-12-24"
     }
   ]
 }
