@@ -121,7 +121,7 @@ class AnthropicLoop(BaseAgentLoop):
                 decision = await evaluateLoopExit(
                     self,
                     reply=getattr(response, "content", "") or "",
-                    roundUsage=state.roundUsage,
+                    roundUsage=state.budgetUsage(),
                     toolRound=state.toolRounds,
                     roundSignature=state.exitSignature(),
                     gateRunner=state.gateRunner,
@@ -133,6 +133,8 @@ class AnthropicLoop(BaseAgentLoop):
                         self.agent, decision.continuation_prompt, source="goal_continuation"
                     )
                     messages.append({"role": "user", "content": decision.continuation_prompt})
+                    if getattr(decision, "reset_token_budget", False):
+                        state.rolloverTokenBudget()
                     continue
                 if decision.action != "done":
                     logger.warning(
@@ -189,7 +191,7 @@ class AnthropicLoop(BaseAgentLoop):
                 _gd = state.gateRunner.on_round_end(state.gateContext(
                     self._toolSignatures(response.tool_calls),
                     round_reply=getattr(response, "content", "") or "",
-                    round_usage=state.roundUsage,
+                    round_usage=state.budgetUsage(),
                     goal=self.resolveTurnGoal() or {},
                     tool_calls=response.tool_calls,
                 ))
@@ -209,6 +211,8 @@ class AnthropicLoop(BaseAgentLoop):
                     logger.info(
                         "门控 %s 软干预（Anthropic 非流式）: %s", _gd.gate_name, _gd.reason
                     )
+                    if getattr(_gd, "reset_token_budget", False):
+                        state.rolloverTokenBudget()
 
     async def _predict_stream(self, messages: List[Dict], drive: Dict, state: TurnRunState):
         """流式工具环（异步生成器）：逐 token 让出 + 分片合并 tool_calls + 判定后置。
@@ -306,7 +310,7 @@ class AnthropicLoop(BaseAgentLoop):
                 decision = await evaluateLoopExit(
                     self,
                     reply=round_reply,
-                    roundUsage=state.roundUsage,
+                    roundUsage=state.budgetUsage(),
                     toolRound=state.toolRounds,
                     roundSignature=state.exitSignature(),
                     gateRunner=state.gateRunner,
@@ -318,6 +322,8 @@ class AnthropicLoop(BaseAgentLoop):
                     )
                     messages.append({"role": "user", "content": decision.continuation_prompt})
                     yield {"type": "reasoning", "data": decision.continuation_prompt}
+                    if getattr(decision, "reset_token_budget", False):
+                        state.rolloverTokenBudget()
                     continue
                 if decision.action != LOOP_DONE:
                     # 不静默：`gate_terminate` 由管道接住并把原因并入正文（落库那一份）。
@@ -399,7 +405,7 @@ class AnthropicLoop(BaseAgentLoop):
                 _gd = state.gateRunner.on_round_end(state.gateContext(
                     self._toolSignatures(pending_tool_calls),
                     round_reply=round_reply,
-                    round_usage=state.roundUsage,
+                    round_usage=state.budgetUsage(),
                     goal=self.resolveTurnGoal() or {},
                     tool_calls=pending_tool_calls,
                 ))
@@ -422,6 +428,8 @@ class AnthropicLoop(BaseAgentLoop):
                         self.agent, _gd.continuation_prompt, source="gate_interrupt"
                     )
                     messages.append({"role": "user", "content": _gd.continuation_prompt})
+                    if getattr(_gd, "reset_token_budget", False):
+                        state.rolloverTokenBudget()
                     yield {"type": "reasoning", "data": _gd.continuation_prompt}
 
             if stagnant:

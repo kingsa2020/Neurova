@@ -41,6 +41,8 @@ class StopDecision:
     gate_name: str = ""
     # INTERRUPT_AND_CONTINUE 时注入给 LLM 的提示文本
     continuation_prompt: str = ""
+    # 续轮由预算到限触发时，调用方需重置本轮预算窗口（保留累计 usage 账）
+    reset_token_budget: bool = False
 
     @classmethod
     def bypass(cls) -> "StopDecision":
@@ -127,7 +129,12 @@ class IterationGate(StopGate):
 
 
 class TokenBudgetGate(StopGate):
-    """累计 token 预算门控。缺省取配置单源（见 `_settingsLimitDefaults()`），不在此写数字。"""
+    """累计 token 预算门控。缺省取配置单源（见 `_settingsLimitDefaults()`），不在此写数字。
+
+    2026-12-24 用户拍板：每轮达到 token 预算上限后，若任务目标尚未完成，自动进入
+    下一轮（重置预算窗口继续推进）而非终止整轮；主出口模型已停止调用工具时不再以
+    预算拦截最终答复（未达成目标由 GoalGate 判定并续跑）。
+    """
 
     def __init__(self, max_tokens: Optional[int] = None):
         self.name = "token_budget"
@@ -137,10 +144,35 @@ class TokenBudgetGate(StopGate):
             else _settingsLimitDefaults()["max_tokens"]
         )
 
+    @staticmethod
+    def _buildRolloverPrompt(ctx: Dict[str, Any]) -> str:
+        goal = ctx.get("goal") or {}
+        statement = str(goal.get("statement") or "") if isinstance(goal, dict) else ""
+        lines = ["【自动续轮】本轮已达到 token 预算上限，任务目标尚未完成，自动进入下一轮。"]
+        if statement:
+            lines.append(f"任务目标：{statement}")
+        lines.append("请基于已完成的进度继续推进，不要重复已经完成的步骤；完成后给出最终答复。")
+        return "\n".join(lines)
+
     def check(self, ctx: Dict[str, Any]) -> StopDecision:
         usage = ctx.get("round_usage") or {}
         total = int((usage or {}).get("total_tokens") or 0)
         if total >= self.max_tokens:
+            if ctx.get("isLoopExit"):
+                # 主出口已是最终答复：是否真的未完成交由目标验收门判定，
+                # 预算只约束"要不要再开下一轮模型调用"。
+                return StopDecision.bypass()
+            if ctx.get("task_incomplete"):
+                return StopDecision(
+                    action=StopAction.INTERRUPT_AND_CONTINUE,
+                    reason=(
+                        f"本轮 token 预算达到上限 {self.max_tokens}，"
+                        "任务目标尚未完成，自动进入下一轮"
+                    ),
+                    gate_name=self.name,
+                    continuation_prompt=self._buildRolloverPrompt(ctx),
+                    reset_token_budget=True,
+                )
             return StopDecision(
                 action=StopAction.TERMINATE,
                 reason=f"累计 token 达到预算上限 {self.max_tokens}",

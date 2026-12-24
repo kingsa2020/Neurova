@@ -406,6 +406,8 @@ class OpenAILoop(BaseAgentLoop):
         "本轮已注入续跑提示，请继续下一轮"。
         """
         response = await self._chatNormalWithDegrade(request_params, state)
+        # 非流式与 Anthropic 环同一口径：先累计本轮 usage，预算门才读得到真实用量。
+        self._accumulateRoundUsage(getattr(response, "usage", None) or {}, state)
         # P1（loop 对照 #1）：模型响应已到达 = STREAMING（非流式一次到位，幂等推进）。
         phaseAdvanceIfChanged(state, TurnPhase.STREAMING)
 
@@ -564,7 +566,7 @@ class OpenAILoop(BaseAgentLoop):
             _gd = state.gateRunner.on_round_end(state.gateContext(
                 _tool_sigs,
                 round_reply=getattr(response, "content", "") or "",
-                round_usage=state.roundUsage,
+                round_usage=state.budgetUsage(),
                 goal=self.resolveTurnGoal() or {},
                 tool_calls=tool_calls,
             ))
@@ -586,6 +588,8 @@ class OpenAILoop(BaseAgentLoop):
                     {"role": "user", "content": _gd.continuation_prompt}
                 )
                 logger.info("门控 %s 软干预（非流式，提示已注入消息序列）: %s", _gd.gate_name, _gd.reason)
+                if getattr(_gd, "reset_token_budget", False):
+                    state.rolloverTokenBudget()
 
         # HN4/HC4：分段预算提醒（economy/strict/finalize，纯文本引导，
         # NEUROVA_BUDGET_STAGES=off 关）。追加在工具结果入历史之后——
@@ -629,7 +633,7 @@ class OpenAILoop(BaseAgentLoop):
         decision = await evaluateLoopExit(
             self,
             reply=getattr(response, "content", "") or "",
-            roundUsage=state.roundUsage,
+            roundUsage=state.budgetUsage(),
             toolRound=state.toolRounds,
             roundSignature=state.exitSignature(),
             gateRunner=state.gateRunner,
@@ -643,6 +647,8 @@ class OpenAILoop(BaseAgentLoop):
             request_params["messages"].append(
                 {"role": "user", "content": decision.continuation_prompt}
             )
+            if getattr(decision, "reset_token_budget", False):
+                state.rolloverTokenBudget()
             # 续跑就地开下一轮（不再递归自身）：state 继续传递，交叠会话下
             # 不会捡到"最后进入本 loop 的会话"留下的门控执行器。
             phaseAdvance(state, TurnPhase.AGGREGATING_RESULTS)
@@ -1114,7 +1120,7 @@ class OpenAILoop(BaseAgentLoop):
                 gate_decision = state.gateRunner.on_round_end(state.gateContext(
                     _tool_sigs,
                     round_reply=round_reply,
-                    round_usage=state.roundUsage,
+                    round_usage=state.budgetUsage(),
                     goal=self.resolveTurnGoal() or {},
                     tool_calls=pending_tool_calls,
                 ))
@@ -1147,6 +1153,8 @@ class OpenAILoop(BaseAgentLoop):
                     {"role": "user", "content": gate_decision.continuation_prompt}
                 )
                 logger.info("门控 %s 软干预（提示已注入消息序列）: %s", gate_decision.gate_name, gate_decision.reason)
+                if getattr(gate_decision, "reset_token_budget", False):
+                    state.rolloverTokenBudget()
                 yield {"type": "reasoning", "data": gate_decision.continuation_prompt}
 
             # HN4/HC4：分段预算提醒（与非流式路径同一注入语义；纯文本引导，
@@ -1214,7 +1222,7 @@ class OpenAILoop(BaseAgentLoop):
         _exitDecision = await evaluateLoopExit(
             self,
             reply="".join(reply_parts),
-            roundUsage=state.roundUsage,
+            roundUsage=state.budgetUsage(),
             toolRound=state.toolRounds,
             roundSignature=state.exitSignature(),
             gateRunner=state.gateRunner,
@@ -1227,6 +1235,8 @@ class OpenAILoop(BaseAgentLoop):
             request_params["messages"].append(
                 {"role": "user", "content": _exitDecision.continuation_prompt}
             )
+            if getattr(_exitDecision, "reset_token_budget", False):
+                state.rolloverTokenBudget()
             yield {"type": "reasoning", "data": _exitDecision.continuation_prompt}
             # 同 `_settleMainExit`：续跑是本轮的续跑，state 继续传递（门控执行器
             # 随 state 走，不会捡到最后一个进入本 loop 的会话留下的那份）；

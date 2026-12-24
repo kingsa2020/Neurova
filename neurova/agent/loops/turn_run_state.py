@@ -104,6 +104,11 @@ class TurnRunState:
     #: 本轮 token 用量（原 `agent._round_usage`）。语义是"这一轮"：随调用链
     #: 传递，不跨请求、不跨会话；TokenBudgetGate 与 done 事件同读这一份。
     roundUsage: Dict[str, Any] = field(default_factory=dict)
+    #: token 预算窗口的起点用量快照：预算到限自动续轮时记下当前累计值，
+    #: 下一轮 `budgetUsage()` 只算增量；`roundUsage` 仍保留全程累计供 done 报账。
+    budgetBaseUsage: Dict[str, Any] = field(default_factory=dict)
+    #: 本轮内 token 预算窗口自动翻页次数（观测/测试读数）。
+    tokenBudgetRollovers: int = 0
     #: 创建者指纹（Issue #268 切片 C）：轮次归属已迁到本就是唯一事实源，
     #: 但"谁创建了它"此前从未被记录——把上一轮的 state 误递进新请求时，
     #: 新请求会继承旧轮次计数且**静默**（计数合法、上限不被违反）。
@@ -185,6 +190,33 @@ class TurnRunState:
 
         return f"{self.roundUserKey or ''}:exit:{get_turn_goal_continuations()}"
 
+    @staticmethod
+    def _usageCount(value: Any) -> int:
+        try:
+            return max(0, int(value or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    def budgetUsage(self) -> Dict[str, int]:
+        """当前 token 预算窗口内的增量用量（`roundUsage` 减去上次翻页基线）。"""
+        current = self.roundUsage or {}
+        base = self.budgetBaseUsage or {}
+        keys = ("prompt_tokens", "completion_tokens", "total_tokens")
+        return {
+            key: max(
+                0,
+                self._usageCount(current.get(key))
+                - self._usageCount(base.get(key)),
+            )
+            for key in keys
+        }
+
+    def rolloverTokenBudget(self) -> int:
+        """token 预算到限后续开下一轮：记下新窗口起点，保留累计用量账。"""
+        self.budgetBaseUsage = dict(self.roundUsage or {})
+        self.tokenBudgetRollovers += 1
+        return self.tokenBudgetRollovers
+
     def gateContext(self, toolSignatures: str = "", **extra: Any) -> Dict[str, Any]:
         """门控 ctx：轮次计数与签名从 state 取，不再从 loop 实例读。"""
         context: Dict[str, Any] = {
@@ -192,4 +224,7 @@ class TurnRunState:
             "round_signature": self.roundSignature(toolSignatures),
         }
         context.update(extra)
+        if "task_incomplete" not in context:
+            # 工具轮求值点：刚执行完工具、模型还需读结果再决策，任务尚未完成。
+            context["task_incomplete"] = bool(context.get("tool_calls"))
         return context

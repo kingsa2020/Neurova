@@ -56,6 +56,8 @@ class LoopExitDecision:
     continuation_prompt: str = ""
     reason: str = ""
     gate_name: str = ""
+    # 续跑时若当前 token 预算窗口已用满，调用方需翻页重置窗口后再开下一轮
+    reset_token_budget: bool = False
 
     @classmethod
     def done(cls) -> "LoopExitDecision":
@@ -66,8 +68,15 @@ class LoopExitDecision:
         return cls(action=LOOP_STOP, reason=reason, gate_name=gate_name)
 
     @classmethod
-    def resume(cls, prompt: str, gate_name: str = "") -> "LoopExitDecision":
-        return cls(action=LOOP_CONTINUE, continuation_prompt=prompt, gate_name=gate_name)
+    def resume(
+        cls, prompt: str, gate_name: str = "", *, reset_token_budget: bool = False
+    ) -> "LoopExitDecision":
+        return cls(
+            action=LOOP_CONTINUE,
+            continuation_prompt=prompt,
+            gate_name=gate_name,
+            reset_token_budget=reset_token_budget,
+        )
 
 
 def _backgroundWaitNotice(pending: Dict[str, Any]) -> str:
@@ -228,7 +237,11 @@ async def evaluateLoopExit(
             )
         turnContext.mark_turn_goal_continuation()
         logger.info("主出口门控 %s 软干预（提示将注入消息序列）: %s", decision.gate_name, decision.reason)
-        return LoopExitDecision.resume(decision.continuation_prompt, decision.gate_name)
+        return LoopExitDecision.resume(
+            decision.continuation_prompt,
+            decision.gate_name,
+            reset_token_budget=_tokenBudgetExhausted(runner, roundUsage),
+        )
     return _exitDecision(bgNotice)
 
 
@@ -266,6 +279,23 @@ def _exitContinuationBudget(runner: Any) -> int:
         if getattr(gate, "name", "") == "goal":
             return int(getattr(gate, "maxContinuations", 0) or 0)
     return 0
+
+
+def _tokenBudgetExhausted(runner: Any, roundUsage: Any) -> bool:
+    """当前预算窗口是否已触达 token 预算门限（用于续跑前决定是否翻页重置）。"""
+    try:
+        total = int((roundUsage or {}).get("total_tokens") or 0)
+    except (AttributeError, TypeError, ValueError):
+        return False
+    for gate in getattr(runner, "gates", None) or []:
+        if getattr(gate, "name", "") != "token_budget":
+            continue
+        try:
+            limit = int(getattr(gate, "max_tokens", 0) or 0)
+        except (TypeError, ValueError):
+            continue
+        return limit > 0 and total >= limit
+    return False
 
 
 def _recordBatchShape(batches: List, loop: Any) -> None:
