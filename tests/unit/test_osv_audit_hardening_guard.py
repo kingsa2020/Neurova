@@ -1070,6 +1070,27 @@ class TestSourceTreeAndDatabaseAreDistinguished:
             "一层完全同形，是 fail-open。判据必须咬住数据源那一路的读数"
         )
 
+    def test_clean_json_mode_scan_without_summary_line_is_green(self, auditModule):
+        """JSON 输出模式干净扫描不印 `No issues found`——不得据此判红。
+
+        2026-12-25 本机 v2.6.0 实测（`--format json --output` + 两份干净锁文件 +
+        含未用条目的 allowlist）：退出 0、JSON `{"results": []}`、stderr 只有
+        `Scanned …` / `End status …` 与 `has unused ignores` 提示，没有裁决行；
+        同一条命令去掉 JSON 输出才印 `No issues found`。故干净扫描的判据是
+        「退出 0 + 空结果 + 读数足数 + 无数据源不可达指纹」，不是裁决行。
+        """
+        clean_json_mode = (
+            "Scanned /w/Cargo.lock file and found 447 packages\n"
+            "Scanned /w/package-lock.json file and found 368 packages\n"
+            "End status: 0 dirs visited, 2 inodes visited, 2 Extract calls, 29ms elapsed\n"
+            "scripts/ci/osv-allowlist.toml has unused ignores:\n"
+            " - GHSA-rr9w-vmjp-9cg9\n"
+        )
+        assert auditModule._dbVerdict(clean_json_mode) is None
+        assert auditModule._verdictProblems(
+            0, clean_json_mode, {"results": []}, ["a", "b"]
+        ) == [], "干净 JSON 扫描被裁决行判据误杀——预检会永远红"
+
     def test_database_readout_is_announced_as_a_separate_axis(self, auditModule):
         """通过时必须把「依赖树读数」与「漏洞库裁决」两条都摊开，不许合并成一句绿。"""
         clean = (

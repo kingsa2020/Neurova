@@ -45,9 +45,13 @@ pip-audit 与 npm audit 只覆盖"Python 声明锁"与"NeurUI 的 npm 树"。
   实测 `api.osv.dev` 被拦时扫描器自己就退 127，并且**照印**一句
   `Total 0 packages affected by 0 known vulnerabilities`（一个包都没查成却给安心话，
   fail-open）。故 ① 认这形态（`VULN_DB_UNREACHABLE`）并按基础设施错误收口；
-  ② 裁决证据只取漏洞库那一路的读数（`No issues found` / `Filtered N vulnerabilities`，
-  `_dbVerdict()`）——「依赖树被读了」（`End status: … inodes visited`）**不等于**
-  「漏洞库被查过」，实测两个场景的 `End status` 逐字相同；
+  ② 裁决判据分成三段取证据：`End status` 证明每个依赖清单都被读了、JSON 结果与
+  退出码自洽证明输出未被吞、`VULN_DB_UNREACHABLE` 指纹证明漏洞库这一路没报错。
+  `No issues found` / `Filtered N vulnerabilities`（`_dbVerdict()`）只在文本读数里
+  有原文时作为附加凭证——v2.6.0 的 `--format json --output` 在**干净扫描**时根本
+  不印这两行（2026-12-25 实测：退出 0、`{"results": []}`、只有 `End status` 与
+  unused ignores 提示；去掉 JSON 输出才印 `No issues found`），拿它当唯一判据会把
+  真·无漏洞误杀成预检失败；而数据源不可达有指纹且退非零，能与干净扫描区分开。
   ③ 把这条外部依赖收进可控面：**优先走离线库**（`--offline --offline-vulnerabilities`
   + 预取缓存，实测下载 47s / 扫描 12.7s，与直连逐条一致），CI 两侧各加一步
   best-effort 预取（`--prefetch-offline-databases || true`）。
@@ -735,9 +739,12 @@ def _dbVerdict(scanner_output: str):
 
     只咬依赖树读数时，这两个场景**不可区分**；而后者印的那句「Total 0 packages
     affected by 0 known vulnerabilities」会让下游把它读成「真没漏洞」（fail-open）。
-    故裁决一律从这一路取：拿到 `No issues found` 或 `Filtered N vulnerabilities`
-    才算「漏洞库给了答复」；只有那份「0 漏洞」的安心话不算（实测它在数据源不可达
-    时照印）。
+    故拿到 `No issues found` 或 `Filtered N vulnerabilities` 才算文本层有裁决原文；
+    只有那份「0 漏洞」的安心话不算（实测它在数据源不可达时照印）。
+
+    注意 `None` 不等于「失败」：v2.6.0 的 JSON 输出模式在干净扫描时不印裁决行
+    （2026-12-25 实测），此时由 `_verdictProblems` 用「退出 0 + 空结果 + 读数足数
+    + 无 `VULN_DB_UNREACHABLE` 指纹」给出裁决。
 
     返回值取那句裁决原文（便于打进日志），取不到则 `None`。
     """
@@ -794,17 +801,23 @@ def _verdictProblems(returncode: int, scanner_output: str, payload, targets) -> 
             f"退出 0 但 JSON 里有 {len(results)} 段命中——结果与退出码自相矛盾，"
             "不许当通过（要么扫描器版本/契约不符，要么告警被吞）"
         )
-    if returncode == 0 and not results and _dbVerdict(scanner_output) is None:
-        # 依赖树读数足数、结果为空、退出 0 —— 看起来最像「真没漏洞」的形态，
-        # 但漏洞库那一路**没给裁决**。两个场景（数据源不可达 / 真无漏洞）在
-        # 依赖树一层完全同形，区别只在这一路；分不出就必须报红，不许赌。
+    if (
+        returncode == 0
+        and not results
+        and _dbVerdict(scanner_output) is None
+        and VULN_DB_UNREACHABLE.search(scanner_output or "")
+    ):
+        # 退出 0、空结果、无裁决行，但读数里留着漏洞库不可达指纹——数据源没查成
+        # 却退 0 的自相矛盾形态，仍必须报红。反之没有指纹时接受：v2.6.0 的
+        # `--format json --output` 在干净扫描时本来就不印 `No issues found`
+        # （2026-12-25 本机实测），把它判红会让门禁永远过不了预检。
         problems.append(
-            "退出 0 且空结果，但读数里没有漏洞库给出的裁决"
-            "（既无 `No issues found`、也无 `Filtered N vulnerabilities`）——"
+            "退出 0 且空结果，但读数自述漏洞库数据源不可达"
+            "（`extracting as vulnmatch/osv…` / `api.osv.dev` 等指纹）——"
             "依赖树读数足数只证明「清单被读了」，不证明「漏洞库被查过」；"
             "实测 api.osv.dev 被拦时扫描器照印 "
-            "`Total 0 packages affected by 0 known vulnerabilities` 并退非零，"
-            "该形态与「真无漏洞」在依赖树这一层同形，故不得据以报绿"
+            "`Total 0 packages affected by 0 known vulnerabilities`，该形态与"
+            "「真无漏洞」在依赖树这一层同形，故不得据以报绿"
         )
     if returncode == 1 and not results:
         problems.append(
