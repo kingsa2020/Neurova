@@ -12,7 +12,7 @@ annotated-doc==0.0.5
     # via fastapi
 annotated-types==0.8.0
     # via pydantic
-anthropic==1.6.0
+anthropic==2.25.0
     # via
     #   -r requirements-ci.txt
     #   langchain-anthropic
@@ -206,6 +206,7 @@ openai==3.69.1
     #   langchain-openai
 opentelemetry-api==1.46.1
     # via
+    #   anthropic
     #   fastapi
     #   mcp
 owlrl==7.6.2
@@ -274,11 +275,11 @@ pyjwt==2.15.0
     # via
     #   -r requirements-ci.txt
     #   mcp
-pyoxigraph==0.5.13
+pyoxigraph==0.5.14
     # via -r requirements-ci.txt
 pyparsing==3.3.3
     # via rdflib
-pypdf==7.3.0
+pypdf==7.4.2
     # via -r requirements-ci.txt
 pyshacl==0.40.2
     # via -r requirements-ci.txt
@@ -370,8 +371,9 @@ tomli==2.5.0 ; python_full_version <= '3.11'
     # via coverage
 tqdm==4.70.1
     # via huggingface-hub
-truststore==0.10.4 ; sys_platform != 'emscripten'
+truststore==0.10.5 ; sys_platform != 'emscripten'
     # via
+    #   anthropic
     #   httpcore2
     #   httpx2
 typing-extensions==4.16.0
