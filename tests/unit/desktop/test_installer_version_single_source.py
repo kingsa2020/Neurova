@@ -19,6 +19,8 @@ import json
 import re
 from pathlib import Path
 
+import pytest
+
 _REPO = Path(__file__).resolve().parents[3]
 _SHELL = _REPO / "NeurUI" / "src-tauri" / "installer-wpf" / "MainWindow.cs"
 _TAURI_CONF = _REPO / "NeurUI" / "src-tauri" / "tauri.conf.json"
@@ -104,6 +106,8 @@ def testBuildOutputVersionCopyFollowsProductVersion():
     装上后欢迎页读到的版本于是与产品版本差一版，与本档开头那类「只写不读的
     字面量」同一形态。前三态（tauri.conf / package.json / lock）无一覆盖它。
     """
+    if not _BUILD_VERSION_TXT.is_file():
+        pytest.skip("构建输出副本（installer-wpf/bin/version.txt）不入库（.gitignore），clean 检出无此文件")
     copy_version = _BUILD_VERSION_TXT.read_text(encoding="utf-8").strip()
     product_version = _product_version()
     assert copy_version == product_version, (

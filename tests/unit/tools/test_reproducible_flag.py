@@ -91,6 +91,9 @@ EXPECTED_NON_REPRODUCIBLE = {
     "device_open_url", "device_open_app", "device_clipboard_read",
     "device_clipboard_write", "device_app_list", "device_env",
     "device_notification_read",
+    # 2026-12-19 快慢双模 A2：computer_fast 批执行内层 computer_* 副作用（点击/输入/滚动），
+    # 重放会重复执行整批动作；non_reproducible=True 已由 fast_tool_manifest 单源声明。
+    "computer_fast",
 }
 
 

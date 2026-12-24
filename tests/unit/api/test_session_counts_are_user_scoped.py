@@ -138,12 +138,13 @@ def test_agentsStatsAreUserScoped(client):
     assert total == 1, f"/stats/agents 未按调用者分桶（bob 应 1）：{total}"
 
 
-def test_agentsStatsAllowAnonymousCaller(client):
-    """匿名回落 default 桶是既有行为，但历史无主会话不属于 default。"""
+def test_agentsStatsRejectAnonymousCaller(client):
+    """M-07 读面严格登录门：匿名不再回落 default 共享桶，直接 401。"""
     client.as_user(None)
     resp = client.get("/api/v1/stats/agents")
-    assert resp.status_code == 200, f"匿名不该被硬拒：{resp.status_code} {resp.text[:120]}"
-    assert _agentConversationTotal(resp.json()) == 0, "匿名不得看到历史无主会话"
+    assert resp.status_code == 401, (
+        f"匿名应被严格登录门拒绝（M-07）：{resp.status_code} {resp.text[:120]}"
+    )
 
 
 def test_countFunctionsThemselvesTakeUserId(seededRepo):

@@ -20,7 +20,8 @@ import pytest
 from tests import ast_scan
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
-LEGACY_PACKAGE_DIR = PROJECT_ROOT / "neurova" / "collaborate"
+NEUROVA_ROOT = PROJECT_ROOT / "neurova"
+LEGACY_PACKAGE_DIR = NEUROVA_ROOT / "collaborate"
 RETIRED_MODULES = (
     "neurova.collaborate",
     "neurova.collaborate.models",
@@ -60,10 +61,13 @@ def _probeAgentSchedulerImport():
 
 class TestLegacyCollaborateIslandRetired:
     def test_packageDirectoryHasNoPythonModules(self):
+        pyFiles = ast_scan.filesUnder(NEUROVA_ROOT, ".py")
+        assert len(pyFiles) > 500, f"扫描面现读 {len(pyFiles)} 档（根写错时零命中不算干净）"
         leftovers = sorted(
             p.relative_to(PROJECT_ROOT).as_posix()
-            for p in LEGACY_PACKAGE_DIR.rglob("*.py")
-        ) if LEGACY_PACKAGE_DIR.exists() else []
+            for p in pyFiles
+            if "collaborate" in p.relative_to(NEUROVA_ROOT).parts
+        )
         assert not leftovers, f"旧 collaborate 包仍有 Python 模块：{leftovers}"
 
     def test_legacyModulesAbsentFromSysModulesOnLiveImport(self):

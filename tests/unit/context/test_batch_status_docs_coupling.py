@@ -32,6 +32,8 @@ from __future__ import annotations
 import io
 from pathlib import Path
 
+import pytest
+
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 from tests import ast_scan  # noqa: E402  受保护子集清单的唯一读法（本档不再自己开那份清单）
 
@@ -84,6 +86,11 @@ CLAIM_DOCS = (
     "docs/specs/2026-09-21-context-persistence/tickets/000-索引.md",
     "docs/specs/2026-09-22-b6-deadline-and-fake-surfaces/tickets/000-索引.md",
     "docs/specs/2026-09-22-b6-deadline-and-fake-surfaces-audit.md",
+)
+
+pytestmark = pytest.mark.skipif(
+    not all((PROJECT_ROOT / rel).is_file() for rel in CLAIM_DOCS[:2]),
+    reason="docs/04-plans|05-reports 本地资料已退出跟踪（2026-12-16 裁定），旧布局文档守卫不适用",
 )
 
 #: 陈旧陈述：同句必须**共现**全部标记才算命中（单标记会误伤「历史交代」——

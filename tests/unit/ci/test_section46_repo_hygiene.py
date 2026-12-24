@@ -13,10 +13,13 @@ import subprocess
 import sys
 from pathlib import Path
 
+from tests import ast_scan
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 ARTIFACT_GUARD = REPO_ROOT / "scripts" / "ci" / "repository_artifact_guard.py"
 ARTIFACT_BASELINE = REPO_ROOT / "scripts" / "ci" / "repository_artifact_baseline.json"
 DIAGNOSTICS_DIR = REPO_ROOT / "scripts" / "diagnostics"
+ADR_DIR = REPO_ROOT / "docs" / "01-architecture" / "adr"
 
 #: 本批已清理的活跃层文档（不含 `docs/INDEX.md` / `docs/0-index/README.md` 两份并行会话在途文件）。
 FIXED_DOC_FILES = (
@@ -44,14 +47,7 @@ FIXED_DOC_FILES = (
 
 
 def _trackedFiles() -> list[str]:
-    proc = subprocess.run(
-        ["git", "-c", "core.quotepath=false", "ls-files", "-z"],
-        cwd=str(REPO_ROOT),
-        capture_output=True,
-        check=True,
-        timeout=30,
-    )
-    return [part for part in proc.stdout.decode("utf-8", "surrogateescape").split("\0") if part]
+    return ast_scan.trackedPaths()
 
 
 def _loadArtifactGuard():
@@ -93,13 +89,14 @@ def testDiagnosticsIndexEntriesExistAndAreUnique():
     text = (DIAGNOSTICS_DIR / "INDEX.md").read_text(encoding="utf-8")
     rows = re.findall(r"^\|\s*`([A-Za-z0-9_]+\.py)`\s*\|", text, re.M)
     assert rows, "诊断索引没有任何脚本登记行"
+    names = re.findall(r"`([A-Za-z0-9_]+\.py)`", text)
+    assert len(names) > 10, f"诊断索引脚本读数现读 {len(names)} 条（清单读空不算干净）"
+    present = [name for name in names if (DIAGNOSTICS_DIR / name).is_file()]
+    assert len(present) == len(names), (
+        f"诊断索引登记了不存在的脚本：{sorted(set(names) - set(present))}"
+    )
     duplicated = sorted({name for name in rows if rows.count(name) > 1})
     assert duplicated == [], f"诊断索引存在重复登记：{duplicated}"
-    missing = sorted(
-        name for name in re.findall(r"`([A-Za-z0-9_]+\.py)`", text)
-        if not (DIAGNOSTICS_DIR / name).is_file()
-    )
-    assert missing == [], f"诊断索引登记了不存在的脚本：{missing}"
 
 
 def testScriptsReadmeDeclaresLifecycleCategories():
@@ -118,9 +115,9 @@ def testReplayFixtureReadmeLinksToExistingRecorder():
 
 
 def testAdrLinksAreRelativeAndResolve():
-    adrDir = REPO_ROOT / "docs" / "01-architecture" / "adr"
-    files = sorted(adrDir.glob("*.md"))
-    assert files, "ADR 目录没有文档"
+    files = sorted(ADR_DIR.glob("*.md"))
+    assert len(files) > 10, f"ADR 目录文档现读 {len(files)} 篇（根写错时零命中不算干净）"
+    links = []
     for doc in files:
         text = doc.read_text(encoding="utf-8")
         assert "file:///" not in text, f"{doc.name} 仍含 Windows 绝对链接 file:///"
@@ -128,9 +125,13 @@ def testAdrLinksAreRelativeAndResolve():
             if raw.startswith(("http://", "https://", "mailto:", "#")):
                 continue
             target = raw.split("#", 1)[0].strip()
-            if not target:
-                continue
-            assert (doc.parent / target).exists(), f"{doc.name} 链接目标不存在：{raw}"
+            if target:
+                links.append((doc, raw, target))
+    assert len(links) > 10, f"ADR 链接读数现读 {len(links)} 条（根写错时零命中不算干净）"
+    resolved = [raw for doc, raw, target in links if (doc.parent / target).exists()]
+    assert len(resolved) == len(links), (
+        f"ADR 链接目标不存在：{sorted(set(raw for _, raw, _ in links) - set(resolved))[:5]}"
+    )
 
 
 def testApiArchitectureSummaryLinksResolve():

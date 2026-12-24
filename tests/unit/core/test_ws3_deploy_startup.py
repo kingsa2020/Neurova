@@ -205,6 +205,7 @@ def testStartServerNormalizesInvalidAndEmptyLogLevel(monkeypatch, caplog):
     assert start_server.normalizeLogLevelName() == "INFO"
 
 
+@pytest.mark.timeout(60)
 def testStartServerModulePassesNormalizedLevelToUvicorn():
     """真实子进程加载 start_server：VERBOSE 不得原样成为 uvicorn 参数。"""
     env = {
@@ -294,6 +295,7 @@ def _probeStartImport(tmp_path: Path, dotenv_text: str, extra_env: dict | None =
     raise AssertionError(f"探针未输出结果：{proc.stdout!r}")
 
 
+@pytest.mark.timeout(60)
 def testStartPyLoadsDotEnvBeforeScriptsConfigInIsolatedTempCopy(tmp_path):
     result = _probeStartImport(
         tmp_path,
@@ -312,6 +314,7 @@ def testStartPyLoadsDotEnvBeforeScriptsConfigInIsolatedTempCopy(tmp_path):
     )
 
 
+@pytest.mark.timeout(60)
 def testStartPyExplicitEnvironmentWinsOverDotEnv(tmp_path):
     result = _probeStartImport(
         tmp_path,

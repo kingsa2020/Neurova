@@ -21,6 +21,8 @@ from pathlib import Path
 
 import pytest
 
+from tests import ast_scan
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 NEUROVA = REPO_ROOT / "neurova"
 MODELS_FILE = NEUROVA / "skills" / "models.py"
@@ -79,14 +81,14 @@ def _topLevelClassNames(path: Path) -> set[str]:
 
 
 def _productionSkillClassDefs() -> list[str]:
+    refs = ast_scan.sourceRefsUnder(NEUROVA, ".py", hints=("class Skill",))
+    assert len(refs) > 5, f"扫描面现读 {len(refs)} 档（根/预筛写错时零命中不算干净）"
     found: list[str] = []
-    for path in sorted(NEUROVA.rglob("*.py")):
-        if "__pycache__" in path.parts:
-            continue
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+    for ref in refs:
+        tree = ast_scan.parseSource(ref.code, filename=str(ref.path))
         for node in tree.body:
             if isinstance(node, ast.ClassDef) and node.name == "Skill":
-                found.append(str(path.relative_to(NEUROVA)).replace("\\", "/"))
+                found.append(ref.path.relative_to(NEUROVA).as_posix())
     return found
 
 
@@ -195,28 +197,29 @@ def testToolSchemaSingleSourceAndCompatRetired():
 
 
 def testNoProductionImportsLegacySkillSystem():
+    refs = ast_scan.sourceRefsUnder(NEUROVA, ".py", hints=("skill_system",))
+    assert len(refs) > 3, f"扫描面现读 {len(refs)} 档（根/预筛写错时零命中不算干净）"
     offenders: list[str] = []
-    for path in sorted(NEUROVA.rglob("*.py")):
-        if "__pycache__" in path.parts:
-            continue
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+    for ref in refs:
+        tree = ast_scan.parseSource(ref.code, filename=str(ref.path))
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom) and node.module:
                 if node.module == "neurova.skill_system" or node.module.startswith("neurova.skill_system."):
-                    offenders.append(f"{path.relative_to(NEUROVA)}:{node.lineno}:{node.module}")
+                    offenders.append(f"{ref.path.relative_to(NEUROVA)}:{node.lineno}:{node.module}")
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     if alias.name == "neurova.skill_system" or alias.name.startswith("neurova.skill_system."):
-                        offenders.append(f"{path.relative_to(NEUROVA)}:{node.lineno}:{alias.name}")
+                        offenders.append(f"{ref.path.relative_to(NEUROVA)}:{node.lineno}:{alias.name}")
     assert not offenders, f"生产源码仍引用已退役的 skill_system：{offenders[:20]}"
 
 
 def testNoUnpackSkillAdapterRemains():
+    surface = ast_scan.filesUnder(NEUROVA, ".py")
+    assert len(surface) > 500, f"扫描面现读 {len(surface)} 档（根写错时零命中不算干净）"
+    refs = ast_scan.sourceRefsUnder(NEUROVA, ".py", hints=("unpack_skill",))
     offenders: list[str] = []
-    for path in sorted(NEUROVA.rglob("*.py")):
-        if "__pycache__" in path.parts:
-            continue
-        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+    for ref in refs:
+        for lineno, line in enumerate(ref.code.splitlines(), 1):
             if "unpack_skill" in line:
-                offenders.append(f"{path.relative_to(NEUROVA)}:{lineno}")
+                offenders.append(f"{ref.path.relative_to(NEUROVA)}:{lineno}")
     assert not offenders, f"已退役的 unpack_skill 适配残留：{offenders[:20]}"

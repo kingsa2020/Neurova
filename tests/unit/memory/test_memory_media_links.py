@@ -310,6 +310,7 @@ def testArtifactRegistryCarriesMemoryIdsAndDeleteExposure(tmp_path, monkeypatch,
         artifacts_api._artifacts_store.clear()
 
 
+@pytest.mark.timeout(90)
 def testLegacyMemoryAttachmentMigrationPreservesMemoryIds(tmp_path, monkeypatch):
     """旧 memory_attachments -> artifacts 迁移必须保下 memory_ids 关系，不再丢。"""
     from neurova.core.database import close_all_pools

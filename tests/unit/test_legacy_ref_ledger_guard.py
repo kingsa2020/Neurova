@@ -42,6 +42,11 @@ LEGACY_DIR = PROJECT_ROOT / "docs" / "11-legacy"
 
 scanner = pytest.importorskip("scripts.scan_docs_refs")
 
+pytestmark = pytest.mark.skipif(
+    not LEDGER.is_file(),
+    reason="docs/06-bugfix 本地资料已退出跟踪（2026-12-16 裁定），台账不在仓内，旧布局守卫不适用",
+)
+
 ALLOWED_VERDICTS = set(scanner.VERDICTS)
 
 

@@ -12,6 +12,7 @@ manager，由 manager 统一失效两处缓存，任何调用方都不再漏刷�
 
 import asyncio
 import json
+import socket
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -434,6 +435,13 @@ def test_l05_discoverMergeRefreshesRuntimeClients(
     fakeInstance = SimpleNamespace(fetch_models=_fetchModels)
     monkeypatch.setattr(manager, "_get_provider_instance", lambda _provider_id: fakeInstance)
 
+    # 出网边界预检会解析 base_url 主机名；CI 沙箱无外网 DNS（old.example.com 不解析→
+    # 被判 SSRF 拒绝，success=False）。用例测的是合并发现后的运行态缓存刷新，不是 SSRF，
+    # 故把 DNS 解析钉成公网 IP（与 tests/unit/api/test_knowledge_import.py 同法）。
+    def _publicDns(host, port, *args, **kwargs):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", _publicDns)
     result = asyncio.run(manager.discover_provider_models("p1", merge=True))
 
     assert result["success"] is True

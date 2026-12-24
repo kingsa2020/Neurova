@@ -173,7 +173,7 @@ class TestEndpointsAreWired:
             lambda *_a, **_k: store,
         )
         app = FastAPI()
-        app.dependency_overrides[auth.get_current_user_or_service] = lambda: {"user_id": "u1"}
+        app.dependency_overrides[auth.get_current_user_or_service] = lambda: {"user_id": "u1", "role": "admin"}
         app.include_router(kg.router, prefix="/api/v1/knowledge-graph")
         return TestClient(app)
 

@@ -15,6 +15,7 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
+TESTS_ROOT = ROOT / "tests"
 
 
 def _read(relative: str) -> str:
@@ -218,11 +219,19 @@ def testEnvRegistryMatchesCodeAndRemovesDeadKey():
 
 
 def testNoTestFunctionBodyIsOnlyPass():
+    from tests import ast_scan
+
+    refs = [
+        ref for ref in ast_scan.sourceRefsUnder(TESTS_ROOT, ".py", hints=("pass",))
+        if ref.path.name.startswith("test_") and "__pycache__" not in ref.path.parts
+    ]
+    assert len(refs) > 300, f"扫描面现读 {len(refs)} 档（根/预筛写错时零命中不算干净）"
     offenders = []
-    for path in (ROOT / "tests").rglob("test_*.py"):
-        if "__pycache__" in path.parts:
+    for ref in refs:
+        try:
+            tree = ast_scan.parseSource(ref.code, filename=str(ref.path))
+        except (SyntaxError, UnicodeDecodeError):
             continue
-        tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
@@ -237,16 +246,19 @@ def testNoTestFunctionBodyIsOnlyPass():
                 )
             ]
             if body and all(isinstance(item, ast.Pass) for item in body):
-                offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}:{node.name}")
+                offenders.append(f"{ref.path.relative_to(ROOT)}:{node.lineno}:{node.name}")
     assert not offenders, "测试套件仍存在空壳 pass 用例:\n" + "\n".join(offenders)
 
 
 def testLegacyTestLayoutInventoryFreezesOnlyKnownDebt():
     inventory = json.loads(_read("scripts/ci/legacy_test_directories.json"))
-    testsRoot = ROOT / "tests"
     standard = set(inventory["standardRoots"]) | set(inventory["supportRoots"]) | {"__pycache__"}
+    allTestPy = [
+        path for path in TESTS_ROOT.rglob("*.py") if "__pycache__" not in path.parts
+    ]
+    assert len(allTestPy) > 1000, f"扫描面现读 {len(allTestPy)} 档（根写错时零命中不算干净）"
     actualDirs = {}
-    for path in testsRoot.iterdir():
+    for path in TESTS_ROOT.iterdir():
         if not path.is_dir() or path.name in standard:
             continue
         pyFiles = [item for item in path.rglob("*.py") if "__pycache__" not in item.parts]
@@ -260,9 +272,7 @@ def testLegacyTestLayoutInventoryFreezesOnlyKnownDebt():
         f"  实际={actualDirs}\n  清单={declaredDirs}"
     )
     groups = {}
-    for path in testsRoot.rglob("*.py"):
-        if "__pycache__" in path.parts:
-            continue
+    for path in allTestPy:
         groups.setdefault(path.name, []).append(path.relative_to(ROOT).as_posix())
     actualDuplicates = {
         name: sorted(paths)

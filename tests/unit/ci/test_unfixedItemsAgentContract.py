@@ -213,13 +213,17 @@ def test_memory_manager_single_accessor_and_phantom_import_removed(monkeypatch):
 
 
 def test_skill_service_only_constructed_by_library_service():
+    from tests import ast_scan
+
+    refs = ast_scan.sourceRefsUnder(REPO / "neurova", ".py", hints=("SkillService",))
+    assert len(refs) > 10, f"扫描面现读 {len(refs)} 档（根/预筛写错时零命中不算干净）"
     offenders = []
-    for path in sorted((REPO / "neurova").rglob("*.py")):
-        rel = path.relative_to(REPO).as_posix()
+    for ref in refs:
+        rel = ref.path.relative_to(REPO).as_posix()
         if rel in {"neurova/skills/library_service.py", "neurova/skills/skill_service.py"}:
             continue
         try:
-            tree = ast.parse(path.read_text(encoding="utf-8"))
+            tree = ast_scan.parseSource(ref.code, filename=str(ref.path))
         except (SyntaxError, UnicodeDecodeError):
             continue
         for _call, name in _callNames(tree):

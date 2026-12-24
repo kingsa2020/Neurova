@@ -697,7 +697,9 @@ class TestFullDeclarationCoverage:
             "list_agents", "list_teams",
             # 记忆探针（M4）：按精确题面做只读探测，readOnly+concurrentSafe+writeScopes=none
             # （声明位在 builtin_tool_schema_catalog.py 该条目上方）；不写共享态，随声明长入并集。
-            "memory_probe", "memory_search",
+            # 2026-12-24 补：memory_reflect（证据式反思问答）同为只读、显式调用、无写作用域
+            # （声明位在 builtin_tool_schema_catalog.py 该条目上方）。
+            "memory_probe", "memory_reflect", "memory_search",
             # 环境预检：只读环境变量名与 SecretStore 键名、不读凭据值、无写作用域，
             # 故与同批其余只读工具并发安全（依据行在 `builtin_tools.py` 该声明位上方）。
             "node_env_preflight",

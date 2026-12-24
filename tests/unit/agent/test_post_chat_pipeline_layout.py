@@ -131,10 +131,9 @@ def testTask4MechanicalMigrationKeepsAst():
         "process": "9d3a1452bf807e693eaeab4ec24e7d5e30a8a0f0f5d96a29045cdc8a9cfa89c1",
         "_latest_rsi_summary": "b0b61d79d2188baad18313b38efe985d9116b46bfbbf89059341d207a2b88668",
         "_format_slowest_steps": "2bc40ae2405c7a1dbbf1c77ec6b1b46efbb6b58da6d96dc5023ed535e47add86",
-        # 2026-12-19 更新：语音链路五处断开根修——_step_generate_tts 把 agent 的
-        # voice_memory_bridge 显式传入 process_tts（带 memory_manager/evolution 的
-        # 桥接实例原先恒不被转发）；行为/归属未变，仅多传一个关键字参数。
-        "_step_generate_tts": "f22c28004c45773b63f9b063b6eb6376392cb45da9dc496d70e11bb6a4c18090",
+        # 2026-12-23 更新（2a7fbae6a E-12）：process_tts 增 context_pool= 透传 agent 的
+        # context_orchestrator.context_pool（语音注入元数据生产可达）；行为/归属未变。
+        "_step_generate_tts": "8d0a8d54cf5932c3e35b863044d6717342102a7da03eab663bdaaab06e9be090",
         "_step_cognitive_analysis": "6032c5fa9403ea0970f60e6008daae0fdacc55551649df2448d47e1da09fb8da",
     }
     definitions = {**contracts, **core, **response}

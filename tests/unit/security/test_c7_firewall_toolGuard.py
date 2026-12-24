@@ -82,6 +82,7 @@ def _makeDirLink(link: Path, target: Path) -> bool:
                 ["cmd", "/c", "mklink", "/J", str(link), str(target)],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
+                timeout=20,
             )
             return proc.returncode == 0
         return False

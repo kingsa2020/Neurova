@@ -257,7 +257,9 @@ def test_approve_endpoint_uses_the_same_locator(monkeypatch):
     )
 
     assert resp.status_code == 409, resp.text
-    assert seen["args"] == ("prop-kai-1", "admin", ("read_memory",)), seen
+    # 审批人以认证主体为准（username 优先，回退 user_id），不采信请求体 approved_by；
+    # 覆盖身份是 {"user_id": "admin1", "role": "admin"} ⇒ _serverActor 返回 admin1。
+    assert seen["args"] == ("prop-kai-1", "admin1", ("read_memory",)), seen
 
 
 def test_rsi_locator_is_only_reached_through_the_triage_layer():

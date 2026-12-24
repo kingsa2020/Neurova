@@ -189,13 +189,15 @@ class TestApprovalReplyMechanism:
 class TestApprovalReplyIntegration:
     """测试审批回复的端到端集成"""
 
-    def test_approval_reply_flow_with_real_channel_manager(self):
+    def test_approval_reply_flow_with_real_channel_manager(self, monkeypatch):
         """真实 ChannelManager 分发链能把审批回复送到已注册处理器。"""
         from neurova.channels.base import ChannelMessage
-        from neurova.channels.manager import ChannelManager
+        from neurova.channels.manager import ChannelManager, get_channel_manager
+
+        monkeypatch.setattr(ChannelManager, "_instance", None)
 
         async def scenario():
-            manager = ChannelManager()
+            manager = get_channel_manager()
             seen = []
 
             async def handler(message):
@@ -219,13 +221,15 @@ class TestApprovalReplyIntegration:
 
         assert asyncio.run(scenario()) == [("approver_1", "approve")]
 
-    def test_multiple_concurrent_approvals(self):
+    def test_multiple_concurrent_approvals(self, monkeypatch):
         """多处理器按优先级共存并能全部接收同一条审批回复。"""
         from neurova.channels.base import ChannelMessage
-        from neurova.channels.manager import ChannelManager
+        from neurova.channels.manager import ChannelManager, get_channel_manager
+
+        monkeypatch.setattr(ChannelManager, "_instance", None)
 
         async def scenario():
-            manager = ChannelManager()
+            manager = get_channel_manager()
             calls = []
 
             async def first(message):

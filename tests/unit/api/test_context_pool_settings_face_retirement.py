@@ -433,7 +433,7 @@ class TestLiveFactsStillHaveTheirRealFace:
         )
         app = FastAPI()
         app.include_router(endpoint.router, prefix="/context")
-        app.dependency_overrides[get_current_user] = lambda: {"user_id": "u1"}
+        app.dependency_overrides[get_current_user] = lambda: {"user_id": "u1", "role": "admin"}
         try:
             resp = TestClient(app).get(
                 "/context/composition", params={"agent_id": "agent-pool-retire"}

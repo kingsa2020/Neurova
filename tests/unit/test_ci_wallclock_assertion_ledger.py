@@ -731,6 +731,16 @@ OUTSIDE_SUBSET_LEDGER: Dict[str, int] = {
     # 满池等待不阻塞归还的冒烟预算（`return_elapsed < 1.0`）；同上，
     # 被测对象是实际等待时长，登记不擅改。
     "tests/unit/core/test_connection_pool_full_pool_cascade.py": 1,
+    # ── 2026-12-24 补登（子集外、由近期批次带入，三处均为超时兜底契约）──
+    # 决策引擎：slowLlm sleep 0.3s 但 timeoutMs=25，断言 elapsed<0.25 —— 测的是
+    # 到点回落且不阻塞（墙钟即被测语义，失败分支另有 fallback/reason 结构断言）。
+    "tests/unit/memory/test_decisionEngine.py": 1,
+    # 重排超时门：阈值 0.05s，断言 <0.4s（8× 裕量）—— 超时即 fail-open 保留
+    # 融合序（结构断言在下一行），墙钟只兜「门生效没阻塞」。
+    "tests/unit/memory/test_rerankTimeout.py": 1,
+    # 调度器运行时加固：任务 timeout=0.2s、外层 wait_for 2.0s、断言 elapsed<1.5s
+    # （7.5× 裕量）—— 测的是超时被标记 failed 且不挂死（结构断言在前）。
+    "tests/unit/security/test_e09_schedulerRuntimeHardening.py": 1,
 }
 
 

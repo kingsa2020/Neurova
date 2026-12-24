@@ -137,7 +137,7 @@ class TestRestFace:
         items = await search_knowledge(
             request=None,
             body=KnowledgeSearchRequest(query="", as_of="2026-11-10"),
-            current_user={"tenant_id": "default"}, agent_id=None, scope="all")
+            current_user={"tenant_id": "default", "user_id": "1", "role": "admin"}, agent_id=None, scope="all")
         ids = [i["knowledge_id"] for i in items]
         assert receiptB.factId in ids and receiptA.factId not in ids, ids
 
@@ -153,7 +153,7 @@ class TestRestFace:
             await search_knowledge(
                 request=None,
                 body=KnowledgeSearchRequest(query="", as_of="not-a-time"),
-                current_user={"tenant_id": "default"}, agent_id=None, scope="all")
+                current_user={"tenant_id": "default", "user_id": "1", "role": "admin"}, agent_id=None, scope="all")
         assert excinfo.value.status_code == 400
         # 判据单源在存储层 parseBitemporalStamp，字段名以存储层签名（asOf）回显
         assert "不可解析" in str(excinfo.value.detail)

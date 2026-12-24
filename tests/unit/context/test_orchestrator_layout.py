@@ -31,7 +31,7 @@ def testBuildContextSignatureStays():
         "tool_decision", "experience_items", "relevant_memories", "session_context",
         "crystallized_patterns", "voice_context", "citation_registry", "chat_collab",
         "chat_room_id", "chat_channel_group", "chat_channel", "chat_group_id",
-        "retrieval_guidance", "pinned_view",
+        "retrieval_guidance", "pinned_view", "loadout_blocks",
     )
 
 

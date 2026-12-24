@@ -385,6 +385,10 @@ class TestIndexReadingsAreNotHandCopied:
     不把数字改对，而是**不写数字**，改写成读者能当场复算的命令。
     """
 
+    @pytest.mark.skipif(
+        not GUIDE_DOC.is_file(),
+        reason="docs/10-configuration 本地资料已退出跟踪（2026-12-16 裁定），指南不在仓内",
+    )
     def test_no_landing_point_hand_copies_a_reading(self):
         for path in readingBearingFiles():
             assertNoHandCopiedReading(path)
@@ -492,6 +496,10 @@ class TestPageEntryPointsAtARealRole:
             )
 
 
+@pytest.mark.skipif(
+    not GUIDE_DOC.is_file(),
+    reason="docs/10-configuration 本地资料已退出跟踪（2026-12-16 裁定），指南不在仓内",
+)
 class TestGuideIsReachable:
     """E：使用指南存在且在导航里登记（不登记＝读者找不到入口）。"""
 

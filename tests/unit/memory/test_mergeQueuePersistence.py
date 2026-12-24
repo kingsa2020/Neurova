@@ -252,7 +252,8 @@ def test_sleepMergeReviewEndpointsScopedAndPersisted(tmp_path, monkeypatch):
     app = FastAPI()
     app.include_router(sleepApi.router, prefix="/api/v1/sleep")
 
-    def _fakeGetAgent(agentId, user):
+    def _fakeGetAgent(*args, **kwargs):
+        user = args[1] if len(args) > 1 else kwargs.get("user")
         return aliceAgent if str((user or {}).get("user_id") or "") == "alice" else bobAgent
 
     with patch.object(sleepApi, "_get_agent", side_effect=_fakeGetAgent):

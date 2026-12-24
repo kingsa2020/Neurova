@@ -73,6 +73,10 @@ def _section03_text() -> str:
     return tail if end == -1 else tail[:end]
 
 
+@pytest.mark.skipif(
+    not _DESIGN_DOC.is_file(),
+    reason="docs/04-plans 本地资料已退出跟踪（2026-12-16 裁定），设计稿不在仓内，词表对照守卫不适用",
+)
 class TestVocabularyIsDocumented:
     def test_every_route_value_has_a_mapping(self):
         section = _section03_text()

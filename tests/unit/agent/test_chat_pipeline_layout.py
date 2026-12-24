@@ -28,7 +28,7 @@ def testChatContextFieldsStayStable():
     context = import_module("neurova.agent.chat_pipeline").ChatContext
     assert tuple(field.name for field in fields(context)) == (
         "user_input", "stream", "save_memory", "user_message_persisted", "post_chat_ran",
-        "session_id", "metadata", "enable_tts", "event_emitter", "tool_memory_result",
+        "session_id", "metadata", "system_prompt", "enable_tts", "event_emitter", "tool_memory_result",
         "tool_decision", "auto_execute_result", "session_context", "relevant_memories",
         "experience_items", "crystallized_patterns", "context", "trace_id",
         "reasoning_trace_id", "reply", "execution_completed", "caller_provided_history",

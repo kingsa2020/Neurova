@@ -322,6 +322,10 @@ class TestRemoteHeadParsing:
         assert cleanup.parseRemoteHeads("\n\nno-tab-line\n") == {}
 
 
+@pytest.mark.skipif(
+    not LEDGER.is_file(),
+    reason="docs/06-bugfix 本地资料已退出跟踪（2026-12-16 裁定），台账不在仓内，仓内台账守卫不适用",
+)
 class TestLedgerIsReadableInRepo:
     """台账必须在仓内可读：判定口径与当前远端事实都要有落点。
 

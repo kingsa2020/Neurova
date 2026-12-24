@@ -154,11 +154,13 @@ class TestReloadAlignsTheRecallSurfaces:
 
             search = get_semantic_search()
             search.build_keyword_index([m.to_dict() for m in running._memories.values()])
-            before = search.search_by_keywords("运行期已有的关键句", limit=20)
+            # 查询词只命中既有行（"运行期已有" → 运行/已有；外来行只含 进程/关键/锚点），
+            # 否则新增行本来就会被检索到，before==after 会把"增量并入成功"误判成清空重建。
+            before = search.search_by_keywords("运行期已有", limit=20)
 
             running.reload_memories()
 
-            after = search.search_by_keywords("运行期已有的关键句", limit=20)
+            after = search.search_by_keywords("运行期已有", limit=20)
             assert before == after, (
                 "reload 把既有倒排清掉了（全量重建而非增量并入）: "
                 f"{before} → {after}"

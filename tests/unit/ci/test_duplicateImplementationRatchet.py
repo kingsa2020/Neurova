@@ -442,12 +442,14 @@ class TestSmallHelperFamiliesSingleSource:
         for rel in self._ISO_MIGRATED:
             text = (REPO_ROOT / rel).read_text(encoding="utf-8")
             assert "core.time_utils" in text, f"{rel} 未改用 core.time_utils 单源"
+        refs = ast_scan.sourceRefsUnder(
+            PRODUCTION_ROOT, ".py", hints=("_nowIso", "_utcNowIso")
+        )
+        assert len(refs) > 10, f"扫描面现读 {len(refs)} 档（根/预筛写错时零命中不算干净）"
         offenders = []
-        for path in PRODUCTION_ROOT.rglob("*.py"):
-            if "__pycache__" in path.parts:
-                continue
-            rel = path.relative_to(REPO_ROOT).as_posix()
-            tree = parseSource(path.read_text(encoding="utf-8"), filename=str(path))
+        for ref in refs:
+            rel = ref.path.relative_to(REPO_ROOT).as_posix()
+            tree = parseSource(ref.code, filename=str(ref.path))
             for node in tree.body:
                 if (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
                         and node.name in ("_nowIso", "_utcNowIso")

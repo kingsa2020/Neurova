@@ -75,6 +75,13 @@ def testLegacySchedulerRetiredFromTree():
     assert not offenders, f"生产侧仍有旧调度器引用：{offenders}"
 
 
+def testImportScannerFaceIsNotNarrowed():
+    live = ast_scan.importersOfModule(REPO_ROOT / "neurova", "neurova.agent.scheduler")
+    assert len(live) >= 2, (
+        f"同一个取数口对现役统一调度器只报 {len(live)} 处引用（应为 >=2）——扫描面自己坏了"
+    )
+
+
 def test_singleLedgerPathContract(scheduler, tmp_path, monkeypatch):
     import neurova.agent.scheduler as sched_mod
 

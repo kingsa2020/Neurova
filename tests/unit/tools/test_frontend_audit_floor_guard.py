@@ -120,16 +120,10 @@ _KNOWN_FLOORS = {
     # 容器原型。修复线 11.5.0（v11/v12 alpha 已修；v7–v10 不修）。
     # 直接依赖，`^11.4.28` 区间可解到已修的 11.5.x；本仓把区间显式抬到
     # `^11.5.0` 并钉锁内下界，防 lock 重生成时回退到 11.4.x。
-    # 2026-12 公告 GHSA-mc5p-3gj7-h877（CVE-2026-144776）：es-toolkit/compat 的
-    # template() 把 options.variable、options.imports 的键、options.sourceURL 未校验
-    # 拼进 new Function 源码，不可信输入到达任一选项即可在 template() 编译期执行任意
-    # JS。修复线 1.53.1；唯一承载者 mermaid ^1.45.1 区间可达，刷锁即修，无需 overrides。
-    "es-toolkit": (
-        "1.53.1",
-        "GHSA-mc5p-3gj7-h877（CVE-2026-144776）",
-        "es-toolkit/compat template() 将 attacker-controlled options 编译进可执行源码"
-        "（三处注入点）——唯一承载者 mermaid ^1.45.1 区间可达修复版，刷锁即修，无需顶替",
-    ),
+    # 2026-12 退休：es-toolkit 登记（GHSA-mc5p-3gj7-h877 / CVE-2026-144776，修复线
+    # 1.53.1，旧唯一承载者 mermaid ^1.45.1）——mermaid 13.0.0 重写后依赖树不再含
+    # es-toolkit（全树 0 落点，上游承载者已摘除），按本守卫「承载者被整体摘除即合格」
+    # 同批删除登记与 _OVERRIDE_OPTIONAL_FLOORS 成员，不留空账。
     "vue-i18n": (
         "11.5.0",
         "2026-12 通告（原型链污染：merge*/set* 对 Object.prototype 键写入；修复线 11.5.0）",
@@ -140,7 +134,7 @@ _KNOWN_FLOORS = {
 }
 
 #: 修复版落在父包声明区间内、靠刷锁即可到达的登记——只钉锁内下界，**不**要求 overrides。
-_OVERRIDE_OPTIONAL_FLOORS = {"follow-redirects", "cross-spawn", "vue-i18n", "es-toolkit"}
+_OVERRIDE_OPTIONAL_FLOORS = {"follow-redirects", "cross-spawn", "vue-i18n"}
 
 #: 必须在 `overrides` 里被顶替的包（父包声明区间顶不到修复版，靠 install 抬不动）。
 _REQUIRED_OVERRIDES = set(_KNOWN_FLOORS) - _OVERRIDE_OPTIONAL_FLOORS

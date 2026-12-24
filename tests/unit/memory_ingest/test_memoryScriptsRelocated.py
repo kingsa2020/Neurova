@@ -50,11 +50,16 @@ class TestMemoryScriptsRelocated:
         assert tests == [], f"测试仍在 import 已迁出的种子脚本包：{tests}"
 
     def testNoProductionStalePathReferences(self):
-        offenders = []
-        for path in (REPO / "neurova").rglob("*.py"):
-            text = path.read_text(encoding="utf-8", errors="replace")
-            if "memory.scripts" in text or "memory/scripts" in text:
-                offenders.append(path.relative_to(REPO).as_posix())
+        surface = ast_scan.filesUnder(REPO / "neurova", ".py")
+        assert len(surface) > 500, f"扫描面现读 {len(surface)} 档（根写错时零命中不算干净）"
+        refs = ast_scan.sourceRefsUnder(
+            REPO / "neurova", ".py", hints=("memory.scripts", "memory/scripts")
+        )
+        offenders = [
+            ref.path.relative_to(REPO).as_posix()
+            for ref in refs
+            if "memory.scripts" in ref.code or "memory/scripts" in ref.code
+        ]
         assert offenders == [], f"生产源码仍引用旧种子脚本路径：{offenders}"
 
     def testLegacyLocationHoldsExpectedScripts(self):
