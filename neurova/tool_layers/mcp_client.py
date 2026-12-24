@@ -241,7 +241,7 @@ class MCPToolClient:
                     (resolveDepartmentByUserId(ownerId) or {}).get("tenant_id") or "default"
                 )
             except Exception as exc:  # noqa: BLE001 - 租户解析失败回落 default
-                logger.debug("MCP 端点 %s 租户解析失败，回落 default: %s", server_id, exc)
+                logger.debug("MCP 端点租户解析失败，回落 default（%s）", type(exc).__name__)
             from neurova.remote_exec.registry import (
                 KIND_MCP,
                 RemoteEndpoint,

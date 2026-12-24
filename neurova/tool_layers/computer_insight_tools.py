@@ -153,14 +153,20 @@ class ComputerInsightToolsMixin:
                 tenantId=tenant,
             )
         except Exception as exc:  # noqa: BLE001 - 模式读数失败不拖垮状态面，如实点名
-            modeBlock = {"mode": "unknown", "reason": f"mode_resolver_error: {exc}"}
+            modeBlock = {
+                "mode": "unknown", "reason": "mode_resolver_error",
+                "error_type": type(exc).__name__,
+            }
         # B2：轮级电脑任务状态只读块（与 computer_fast.result.state 同一 TurnComputerState）
         try:
             from neurova.computer_use import task_state as _task_state
 
             stateBlock = _task_state.stateSummary(tenant, session)
         except Exception as exc:  # noqa: BLE001 - 状态读数失败不拖垮状态面
-            stateBlock = {"enabled": False, "error": f"task_state_error: {exc}"}
+            stateBlock = {
+                "enabled": False, "error": "task_state_error",
+                "error_type": type(exc).__name__,
+            }
         # B5：能力驱动的实时流/语音 lane 读数（无实时能力自动回退 fast/slow）
         try:
             from neurova.computer_use import stream_lane as _stream_lane
@@ -170,7 +176,8 @@ class ComputerInsightToolsMixin:
             )
         except Exception as exc:  # noqa: BLE001 - 能力门失败按不可用回退
             laneBlock = {
-                "available": False, "mode": "fallback", "reason": f"lane_error: {exc}",
+                "available": False, "mode": "fallback",
+                "reason": "lane_error", "error_type": type(exc).__name__,
                 "fallback": "fast_slow",
             }
         return {

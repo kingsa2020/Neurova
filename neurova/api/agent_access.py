@@ -73,7 +73,7 @@ def agentOwnerById(agent_id: str) -> Optional[str]:
 
         state_agent = get_agent_instance(agent_id)
     except Exception as exc:  # noqa: BLE001 - 状态面不可用即按"无实例"走登记回退
-        logger.debug("agent 实例查询失败 %s: %s", agent_id, exc)
+        logger.debug("agent 实例查询失败，按无实例回退（%s）", type(exc).__name__)
     # F-41：运行实例存在但 owner 缺失（旧存盘配置/启动未回填）时也要回退登记面
     owner = resolve_agent_owner(agent_id, state_agent=state_agent)
     if owner:
@@ -84,7 +84,7 @@ def agentOwnerById(agent_id: str) -> Optional[str]:
 
         registered_cfg = get_agent_config_manager().get_agent(agent_id)
     except Exception as exc:  # noqa: BLE001 - 登记面不可用即按"无登记"走
-        logger.debug("agent 登记查询失败 %s: %s", agent_id, exc)
+        logger.debug("agent 登记查询失败，按无登记回退（%s）", type(exc).__name__)
     return resolve_agent_owner(agent_id, registered_cfg=registered_cfg)
 
 
@@ -97,7 +97,7 @@ def agentGroupById(agent_id: str) -> Optional[str]:
 
         state_agent = get_agent_instance(agent_id)
     except Exception as exc:  # noqa: BLE001 - 状态面不可用即走登记回退
-        logger.debug("agent 实例查询失败 %s: %s", agent_id, exc)
+        logger.debug("agent 实例查询失败，按无实例回退（%s）", type(exc).__name__)
     if state_agent is not None:
         cfg = getattr(state_agent, "config", None)
         gid = getattr(cfg, "group_id", None) if cfg is not None else None
@@ -110,7 +110,7 @@ def agentGroupById(agent_id: str) -> Optional[str]:
 
         registered_cfg = get_agent_config_manager().get_agent(agent_id)
     except Exception as exc:  # noqa: BLE001 - 登记面不可用即按"无登记"走
-        logger.debug("agent 登记查询失败 %s: %s", agent_id, exc)
+        logger.debug("agent 登记查询失败，按无登记回退（%s）", type(exc).__name__)
     if isinstance(registered_cfg, dict):
         gid = registered_cfg.get("group_id") or (registered_cfg.get("config") or {}).get("group_id")
         if gid:
@@ -143,7 +143,7 @@ def agentDeptRootById(agent_id: str) -> Optional[str]:
             group = parent
         return group.group_id
     except Exception as exc:  # noqa: BLE001 - 分组面不可用即不设门
-        logger.debug("agent 部门根解析失败 %s: %s", agent_id, exc)
+        logger.debug("agent 部门根解析失败，按不设门处理（%s）", type(exc).__name__)
         return None
 
 
@@ -167,7 +167,7 @@ def agentOwnerDeptRootById(agent_id: str) -> Optional[str]:
 
         return str(resolveUserDepartment(username).get("tenant_id") or "default")
     except Exception as exc:  # noqa: BLE001 - 对账依赖面不可用即不设门
-        logger.debug("agent 属主部门根解析失败 %s: %s", agent_id, exc)
+        logger.debug("agent 属主部门根解析失败，按不设门处理（%s）", type(exc).__name__)
         return None
 
 

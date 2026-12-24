@@ -60,8 +60,8 @@ _SCROLL_ZH = re.compile(
 )
 _PRESS_EN = re.compile(r"^press\s+(\S+)$", re.IGNORECASE)
 _PRESS_ZH = re.compile(r"^(?:按下|按|按键)\s+(\S+)$")
-_TYPE_EN = re.compile(r"^type[ \t]+([^\r\n]+)$", re.IGNORECASE)
-_TYPE_ZH = re.compile(r"^(?:输入|键入)[ \t]+([^\r\n]+)$")
+_TYPE_EN = re.compile(r"^type[ \t]+([^ \t\r\n][^\r\n]*)$", re.IGNORECASE)
+_TYPE_ZH = re.compile(r"^(?:输入|键入)[ \t]+([^ \t\r\n][^\r\n]*)$")
 
 _TAB_MAP: Dict[str, str] = {
     "next tab": "ctrl+tab",

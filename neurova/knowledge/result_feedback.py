@@ -110,7 +110,7 @@ def applyResultFeedback(
             store.recordAdoption(targetId, targetOutcome)
         except (LookupError, ValueError, TypeError) as exc:
             return {"layer": "fact", "id": targetId, "outcome": targetOutcome,
-                    "recorded": False, "error": "%s: %s" % (type(exc).__name__, exc)}
+                    "recorded": False, "error": "write_failed:%s" % type(exc).__name__}
         return {"layer": "fact", "id": targetId, "outcome": targetOutcome,
                 "recorded": True}
 
@@ -124,7 +124,7 @@ def applyResultFeedback(
             written = repo.recordEntryAdoption(agentId, targetId, targetOutcome)
         except (LookupError, ValueError, TypeError) as exc:
             return {"layer": "item", "id": targetId, "outcome": targetOutcome,
-                    "recorded": False, "error": "%s: %s" % (type(exc).__name__, exc)}
+                    "recorded": False, "error": "write_failed:%s" % type(exc).__name__}
         if not written:
             return {"layer": "item", "id": targetId, "outcome": targetOutcome,
                     "recorded": False, "error": NOT_FOUND}

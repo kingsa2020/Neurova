@@ -118,7 +118,7 @@ def _bindRequestContext(ctx: Dict[str, Any]) -> None:
             turn_id=ctx["request_id"],
         )
     except Exception as exc:  # noqa: BLE001 - 记账归属增强面；失败必须留痕
-        logger.warning("记忆代理成本上下文设置失败（请求继续）: %s", exc)
+        logger.warning("记忆代理成本上下文设置失败（请求继续，%s）", type(exc).__name__)
 
 
 def _fail(protocol: str, statusCode: int, message: str, requestId: str = "") -> JSONResponse:
@@ -172,7 +172,7 @@ def collectProxyMemoryContext(agent: Any, ctx: Dict[str, Any], query: str) -> Tu
                 for item in (recalled or [])
             ]
         except Exception as exc:  # noqa: BLE001 - 记忆引用增强面失败不拦主链，但留痕
-            logger.warning("记忆代理召回失败（本轮不注入记忆）: %s", exc)
+            logger.warning("记忆代理召回失败（本轮不注入记忆，%s）", type(exc).__name__)
             memories = []
     loadoutBlocks: List[str] = []
     try:
@@ -185,7 +185,7 @@ def collectProxyMemoryContext(agent: Any, ctx: Dict[str, Any], query: str) -> Tu
             role=str(ctx.get("role") or ""),
         )
     except Exception as exc:  # noqa: BLE001 - 资产装配尚未启用/失败不拦主链，但留痕
-        logger.debug("记忆代理 Agent Loadout 未注入: %s", exc)
+        logger.debug("记忆代理 Agent Loadout 未注入（%s）", type(exc).__name__)
     return renderProxyMemoryBlock(
         memories,
         extraBlocks=loadoutBlocks,
@@ -248,7 +248,7 @@ def captureProxyTurn(
                 )
         return True
     except Exception as exc:  # noqa: BLE001 - 响应已产出；落库失败必须留痕但不吞成成功
-        logger.warning("记忆代理落库失败（本轮未写入）: %s", exc)
+        logger.warning("记忆代理落库失败（本轮未写入，%s）", type(exc).__name__)
         return False
 
 
@@ -310,7 +310,7 @@ async def _streamOpenAI(
         callKwargs = {k: v for k, v in args.items() if k != "messages"}
         async for chunk in client.chat_stream(args["messages"], **callKwargs):
             if isinstance(chunk, dict) and chunk.get("error"):
-                logger.warning("记忆代理流式上游错误: %s", chunk.get("error"))
+                logger.warning("记忆代理流式上游返回错误（细节不回显）")
                 yield _openAIChunk(chunkId, created, model, {"content": ""},
                                    finishReason="stop")
                 yield f"data: {json.dumps(proxyErrorBody('openai', str(chunk.get('error')), 502), ensure_ascii=False)}\n\n"
@@ -344,7 +344,7 @@ async def _streamOpenAI(
             yield _openAIChunk(chunkId, created, model, {}, finishReason="stop")
         yield "data: [DONE]\n\n"
     except Exception as exc:  # noqa: BLE001 - 流已悬起；显式写协议错误事件并留痕
-        logger.warning("记忆代理 OpenAI 流式失败: %s", exc)
+        logger.warning("记忆代理 OpenAI 流式失败（%s）", type(exc).__name__)
         yield f"data: {json.dumps(proxyErrorBody('openai', str(exc), 502), ensure_ascii=False)}\n\n"
         return
     assistantText = "".join(accumulated)
@@ -352,7 +352,7 @@ async def _streamOpenAI(
         try:
             await asyncio.to_thread(captureProxyTurn, agent, ctx, userText, assistantText, model)
         except Exception as exc:  # noqa: BLE001 - 落库失败不影响已发送响应，留痕
-            logger.warning("记忆代理流式落库失败: %s", exc)
+            logger.warning("记忆代理流式落库失败（%s）", type(exc).__name__)
 
 
 async def _streamAnthropic(
@@ -382,7 +382,7 @@ async def _streamAnthropic(
         callKwargs = {k: v for k, v in args.items() if k != "messages"}
         async for chunk in client.chat_stream(args["messages"], **callKwargs):
             if isinstance(chunk, dict) and chunk.get("error"):
-                logger.warning("记忆代理 Anthropic 流式上游错误: %s", chunk.get("error"))
+                logger.warning("记忆代理 Anthropic 流式上游返回错误（细节不回显）")
                 yield _sseEvent("error", {
                     "type": "error",
                     "error": {"type": "api_error", "message": str(chunk.get("error"))},
@@ -416,7 +416,7 @@ async def _streamAnthropic(
             if chunkFinish:
                 finishReason = str(chunkFinish)
     except Exception as exc:  # noqa: BLE001 - 显式错误事件 + 留痕
-        logger.warning("记忆代理 Anthropic 流式失败: %s", exc)
+        logger.warning("记忆代理 Anthropic 流式失败（%s）", type(exc).__name__)
         yield _sseEvent("error", {
             "type": "error",
             "error": {"type": "api_error", "message": str(exc)},
@@ -461,7 +461,7 @@ async def _streamAnthropic(
         try:
             await asyncio.to_thread(captureProxyTurn, agent, ctx, userText, assistantText, model)
         except Exception as exc:  # noqa: BLE001 - 落库失败留痕，不影响已发流
-            logger.warning("记忆代理流式落库失败: %s", exc)
+            logger.warning("记忆代理流式落库失败（%s）", type(exc).__name__)
 
 
 # ── 端点 ─────────────────────────────────────────────────────────
@@ -509,8 +509,8 @@ async def proxyOpenAIChatCompletions(
     try:
         result = await client.chat(args["messages"], **callKwargs)
     except Exception as exc:  # noqa: BLE001 - 上游故障显式 502 + 协议信封
-        logger.warning("记忆代理 OpenAI 调用失败: %s", exc)
-        return _fail(protocol, 502, str(exc), ctx["request_id"])
+        logger.warning("记忆代理 OpenAI 调用失败（%s）", type(exc).__name__)
+        return _fail(protocol, 502, "上游服务调用失败", ctx["request_id"])
     if not isinstance(result, dict) or not result.get("success"):
         message = result.get("error") if isinstance(result, dict) else "上游未返回结果"
         return _fail(protocol, 502, str(message or "上游调用失败"), ctx["request_id"])
@@ -524,7 +524,7 @@ async def proxyOpenAIChatCompletions(
             str(getattr(response, "content", "") or ""), payload.get("model", ""),
         )
     except Exception as exc:  # noqa: BLE001 - 落库失败留痕，响应已生成
-        logger.warning("记忆代理落库失败: %s", exc)
+        logger.warning("记忆代理落库失败（%s）", type(exc).__name__)
     return JSONResponse(content=payload, headers={"X-Request-Id": ctx["request_id"]})
 
 
@@ -571,8 +571,8 @@ async def proxyAnthropicMessages(
     try:
         result = await client.chat(args["messages"], **callKwargs)
     except Exception as exc:  # noqa: BLE001 - 上游故障显式 502 + 协议信封
-        logger.warning("记忆代理 Anthropic 调用失败: %s", exc)
-        return _fail(protocol, 502, str(exc), ctx["request_id"])
+        logger.warning("记忆代理 Anthropic 调用失败（%s）", type(exc).__name__)
+        return _fail(protocol, 502, "上游服务调用失败", ctx["request_id"])
     if not isinstance(result, dict) or not result.get("success"):
         message = result.get("error") if isinstance(result, dict) else "上游未返回结果"
         return _fail(protocol, 502, str(message or "上游调用失败"), ctx["request_id"])
@@ -586,5 +586,5 @@ async def proxyAnthropicMessages(
             str(getattr(response, "content", "") or ""), payload.get("model", ""),
         )
     except Exception as exc:  # noqa: BLE001 - 落库失败留痕，响应已生成
-        logger.warning("记忆代理落库失败: %s", exc)
+        logger.warning("记忆代理落库失败（%s）", type(exc).__name__)
     return JSONResponse(content=payload, headers={"X-Request-Id": ctx["request_id"]})

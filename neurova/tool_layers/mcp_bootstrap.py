@@ -81,7 +81,7 @@ async def bootstrap_mcp(config_manager: typing.Optional[typing.Any] = None) -> t
             try:
                 cfg = validate_mcp_server_config(server)
             except ValueError as e:
-                logger.warning("MCP bootstrap: %s 配置非法，跳过: %s", server_id, e)
+                logger.warning("MCP bootstrap: 配置非法，跳过（%s）", type(e).__name__)
                 results[server_id] = False
                 continue
 
@@ -89,7 +89,7 @@ async def bootstrap_mcp(config_manager: typing.Optional[typing.Any] = None) -> t
             try:
                 ok = await client.connect_server(server_id, cfg)
             except Exception as e:
-                logger.warning("MCP bootstrap: %s 连接异常: %s", server_id, e)
+                logger.warning("MCP bootstrap: 连接异常，跳过（%s）", type(e).__name__)
                 ok = False
 
             # 失败也注册：状态与失败原因保持可查询；锁内拒绝覆盖并发运行期注册者
@@ -98,23 +98,21 @@ async def bootstrap_mcp(config_manager: typing.Optional[typing.Any] = None) -> t
                 if not duplicate:
                     _clients[server_id] = client
             if duplicate:
-                logger.warning("MCP bootstrap: %s 运行期已注册，丢弃重复连接", server_id)
+                logger.warning("MCP bootstrap: 运行期已注册，丢弃重复连接")
                 try:
                     await client.disconnect_all()
                 except Exception as e:  # noqa: BLE001 - 清理失败不影响其余服务器
-                    logger.warning("MCP bootstrap: %s 重复连接清理失败: %s", server_id, e)
+                    logger.warning("MCP bootstrap: 重复连接清理失败（%s）", type(e).__name__)
                 continue
             results[server_id] = ok
             if ok:
-                logger.info("MCP bootstrap: %s 已连接", server_id)
+                logger.info("MCP bootstrap: 服务器已连接")
             else:
-                logger.warning(
-                    "MCP bootstrap: %s 连接失败: %s", server_id, client.get_server_status(server_id)["last_error"]
-                )
+                logger.warning("MCP bootstrap: 服务器连接失败（状态可查询）")
 
         with _registryLock:
             _bootstrapped = True
-        logger.info("MCP bootstrap 完成: %s", results)
+        logger.info("MCP bootstrap 完成: %d 项", len(results))
         return results
 
 

@@ -364,7 +364,7 @@ class OntologyPipeline:
                 self._store, agentId=str(agentId or "default"),
                 tenantId=tenant).rebuildIfDrifted()
         except Exception as exc:  # noqa: BLE001 — 刷新失败点名，不静默
-            return {"refreshed": False, "error": str(exc)}
+            return {"refreshed": False, "error": type(exc).__name__}
 
     def _rollbackApplied(self, appliedTermIds: List[str], appliedRuleIds: List[str],
                          tenantId: str) -> Dict[str, Any]:
@@ -375,12 +375,12 @@ class OntologyPipeline:
                 self._engine.dropRule(ruleId, "本体流水线应用失败回滚",
                                       tenantId=tenantId, recordChange=False)
             except Exception as exc:  # noqa: BLE001 — 回滚失败点名，不静默
-                failures.append({"kind": "rule", "id": ruleId, "reason": str(exc)})
+                failures.append({"kind": "rule", "id": ruleId, "reason": type(exc).__name__})
         for termId in reversed(appliedTermIds):
             try:
                 self._registry.dropTerm(termId, tenantId=tenantId, recordChange=False)
             except Exception as exc:  # noqa: BLE001 — 回滚失败点名，不静默
-                failures.append({"kind": "term", "id": termId, "reason": str(exc)})
+                failures.append({"kind": "term", "id": termId, "reason": type(exc).__name__})
         return {"terms": list(appliedTermIds), "rules": list(appliedRuleIds),
                 "failures": failures}
 

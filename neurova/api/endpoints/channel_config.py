@@ -382,7 +382,7 @@ async def bootstrap_channel_adapters(manager=None) -> Dict[str, int]:
                 except ValueError as exc:  # F-47：坏路径不拖垮整场装配
                     stats["failed"] += 1
                     logger.error(
-                        "渠道 token 文件路径非法 %s(agent=%s): %s", channel_type, agent_id, exc
+                        "渠道 token 文件路径非法，跳过该渠道配置（%s）", type(exc).__name__
                     )
                     continue
                 if needsScan:

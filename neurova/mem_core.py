@@ -1142,7 +1142,10 @@ class MemCore:
                         if queue is not None:
                             queue.enqueue_batch(items)
 
-            logger.debug("对话记忆已保存: user_input=%s...", user_input[:50])
+            logger.debug(
+                "对话记忆已保存: user_input_len=%d agent_response_len=%d",
+                len(user_input or ""), len(agent_response or ""),
+            )
         except Exception as e:
             logger.warning("对话记忆保存失败: %s", e)
 

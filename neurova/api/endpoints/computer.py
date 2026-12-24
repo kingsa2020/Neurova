@@ -1143,8 +1143,12 @@ async def get_status(refresh: bool = False, current_user: Dict[str, Any] = Depen
         tenantId = str((current_user or {}).get("tenant_id") or "default")
         computer_use_mode = mode_resolver.statusBlock(tenantId=tenantId)
     except Exception as e:  # noqa: BLE001 - 模式读数失败不拖垮状态面，如实点名
-        logger.warning("快慢模式读数失败: %s", e)
-        computer_use_mode = {"mode": "unknown", "reason": f"mode_resolver_error: {e}"}
+        logger.warning("快慢模式读数失败（%s）", type(e).__name__)
+        computer_use_mode = {
+            "mode": "unknown",
+            "reason": "mode_resolver_error",
+            "error_type": type(e).__name__,
+        }
 
     return {
         "code": 0,
