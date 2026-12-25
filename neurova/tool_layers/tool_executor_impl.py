@@ -489,6 +489,8 @@ class ToolExecutor(
         # 拒绝再次真实执行（应用层零重试；变异工具默认不重试）。
         suppressed = self._retryGateCheck(tool_name, params)
         if suppressed is not None:
+            # RA-2：预检已占位但本次未执行 → 释放占位为 not_delivered
+            self._operationAbort(tool_name, params, phase="not_delivered", dirty=False)
             return suppressed
         self._retryGateMarkRunning(tool_name, params)
         try:
@@ -496,9 +498,11 @@ class ToolExecutor(
         except asyncio.CancelledError:
             # 取消/超时中断：结果未知。变异类工具不盲重试（U3 同口径），
             # 只读工具放行后续重试。
+            self._operationAbort(tool_name, params)
             self._retryGateRecordAbort(tool_name, params)
             raise
         except Exception as exc:
+            self._operationAbort(tool_name, params)
             self._retryGateRecordOutcome(tool_name, params, None, error=exc)
             raise
         # 账本结构化拒绝发生在工具真正执行之前，不是工具失败——若记入失败
@@ -510,6 +514,8 @@ class ToolExecutor(
 
             with self._retryLedgerLock:
                 self._retryLedger.pop(executionFingerprint(tool_name, params), None)
+            # RA-2：账本拒绝也要收敛预检占位（unknown → indeterminate；其余未执行）
+            self._operationCommit(tool_name, params, result)
         else:
             self._retryGateRecordOutcome(tool_name, params, result, error=None)
             # A2：真执行结果入幂等缓存（成功与失败都入；账本拒绝/抑制窗不 commit）

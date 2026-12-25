@@ -160,7 +160,7 @@ _COMPUTER_TOOL_PARAM_KEYS: Dict[str, frozenset] = {
                                             "window_title", "timeout_ms", "poll_interval_ms"}),
     "computer_read_text": frozenset({"region"}),
     "computer_find_element": frozenset({"text", "exact", "ignore_case", "limit", "region"}),
-    "computer_click_text": frozenset({"text", "exact", "ignore_case", "match_index", "button"}),
+    "computer_click_text": frozenset({"text", "exact", "ignore_case", "match_index", "button", "frame_id"}),
     "computer_wait_text": frozenset({"text", "expect", "exact", "ignore_case",
                                      "timeout_ms", "poll_interval_ms", "region"}),
     "computer_assert_text_present": frozenset({"text", "exact", "ignore_case", "region"}),
@@ -185,8 +185,8 @@ _COMPUTER_TOOL_PARAM_KEYS: Dict[str, frozenset] = {
     "computer_remote_close": frozenset({"session_id"}),
     "computer_record_workflow": frozenset({"action", "name", "limit"}),
     "computer_click": frozenset({"x", "y", "button", "frame_id", "operation_id"}),
-    "computer_type": frozenset({"text", "interval", "operation_id"}),
-    "computer_scroll": frozenset({"scroll_x", "scroll_y", "x", "y", "operation_id"}),
+    "computer_type": frozenset({"text", "interval", "operation_id", "baseline_frame_id"}),
+    "computer_scroll": frozenset({"scroll_x", "scroll_y", "x", "y", "operation_id", "frame_id"}),
     "computer_shell": frozenset({"command", "timeout", "workdir", "operation_id"}),
     "computer_dom_snapshot": frozenset(
         {"window_title", "max_nodes", "max_depth", "root_index", "root_runtime_id", "skeleton", "surface_hwnd"}
@@ -198,9 +198,9 @@ _COMPUTER_TOOL_PARAM_KEYS: Dict[str, frozenset] = {
     "computer_point_at": frozenset({"target_description", "window_title"}),
     "computer_doc_edit": frozenset({"file_path", "cell_values", "sheet_name"}),
     "computer_list_windows": frozenset(),
-    "computer_key": frozenset({"key", "repeat", "interval", "operation_id"}),
-    "computer_paste": frozenset({"text", "operation_id"}),
-    "computer_drag": frozenset({"start_x", "start_y", "end_x", "end_y", "duration", "button", "operation_id"}),
+    "computer_key": frozenset({"key", "repeat", "interval", "operation_id", "baseline_frame_id"}),
+    "computer_paste": frozenset({"text", "operation_id", "baseline_frame_id"}),
+    "computer_drag": frozenset({"start_x", "start_y", "end_x", "end_y", "duration", "button", "operation_id", "frame_id"}),
     "computer_ssh_exec": frozenset({"host", "command", "user", "port", "timeout", "operation_id"}),
     "browser_navigate": frozenset({"url", "generation"}),
     "browser_click": frozenset({"selector", "text"}),
@@ -554,7 +554,8 @@ class ComputerToolsMixin:
                     from neurova.computer_use import frame_registry
 
                     result["frame_id"] = frame_registry.issueFrame(
-                        self._somSessionKey(), {"screen": result.get("screen")}
+                        self._somSessionKey(), {"screen": result.get("screen")},
+                        digest=frame_registry.frameDigest(screenshot_data),
                     )
                 except Exception:
                     logger.debug("观测帧签发失败（不影响截图结果）", exc_info=True)
@@ -631,7 +632,8 @@ class ComputerToolsMixin:
                     logger.debug("wait 终帧元数据附带回带失败（不影响结果）", exc_info=True)
                 try:
                     result["frame_id"] = frame_registry.issueFrame(
-                        self._somSessionKey(), {"screen": result.get("screen")})
+                        self._somSessionKey(), {"screen": result.get("screen")},
+                        digest=frame_registry.frameDigest(finalPng))
                 except Exception:
                     logger.debug("wait 终帧签发失败（不影响结果）", exc_info=True)
                 result["note"] = (
@@ -766,7 +768,7 @@ class ComputerToolsMixin:
             from neurova.computer_use import actions, get_computer_use_manager
 
             # P1-1 帧权威：携带 frame_id 时先校验新鲜度（陈旧帧 fail-closed）
-            frame_refusal = self._checkDesktopFrame("computer_click", params.get("frame_id"))
+            frame_refusal = await self._checkDesktopFrame("computer_click", params.get("frame_id"))
             if frame_refusal is not None:
                 await self._emit_computer_event("computer_click", params, frame_refusal)
                 return frame_refusal
@@ -801,6 +803,12 @@ class ComputerToolsMixin:
         """执行键盘输入（R2-1：focused 可编辑控件语义写入优先，pyautogui 兜底）"""
         try:
             from neurova.computer_use import actions, get_computer_use_manager
+
+            frame_refusal = await self._checkDesktopFrame(
+                "computer_type", params.get("baseline_frame_id"))
+            if frame_refusal is not None:
+                await self._emit_computer_event("computer_type", params, frame_refusal)
+                return frame_refusal
 
             text = params.get("text", "")
             # 语义路径：UIA ValuePattern 直接追加（不依赖焦点运气、不抢全局焦点）
@@ -851,6 +859,12 @@ class ComputerToolsMixin:
         try:
             from neurova.computer_use import actions, get_computer_use_manager
 
+            frame_refusal = await self._checkDesktopFrame(
+                "computer_scroll", params.get("frame_id"))
+            if frame_refusal is not None:
+                await self._emit_computer_event("computer_scroll", params, frame_refusal)
+                return frame_refusal
+
             # 不指定坐标时在当前指针位置滚动（避免把鼠标强制移到屏幕中心/角落）
             result = await asyncio.to_thread(
                 actions.scroll,
@@ -881,6 +895,12 @@ class ComputerToolsMixin:
         try:
             from neurova.computer_use import actions, get_computer_use_manager
 
+            frame_refusal = await self._checkDesktopFrame(
+                "computer_key", params.get("baseline_frame_id"))
+            if frame_refusal is not None:
+                await self._emit_computer_event("computer_key", params, frame_refusal)
+                return frame_refusal
+
             result = await asyncio.to_thread(
                 actions.press_key,
                 get_computer_use_manager(),
@@ -909,6 +929,12 @@ class ComputerToolsMixin:
         try:
             from neurova.computer_use import actions, get_computer_use_manager
 
+            frame_refusal = await self._checkDesktopFrame(
+                "computer_paste", params.get("baseline_frame_id"))
+            if frame_refusal is not None:
+                await self._emit_computer_event("computer_paste", params, frame_refusal)
+                return frame_refusal
+
             result = await asyncio.to_thread(
                 actions.paste_text, get_computer_use_manager(), params.get("text")
             )
@@ -932,6 +958,12 @@ class ComputerToolsMixin:
         """拖拽（P2-7；截图像素坐标经坐标链换算，成功后失效帧）"""
         try:
             from neurova.computer_use import actions, get_computer_use_manager
+
+            frame_refusal = await self._checkDesktopFrame(
+                "computer_drag", params.get("frame_id"))
+            if frame_refusal is not None:
+                await self._emit_computer_event("computer_drag", params, frame_refusal)
+                return frame_refusal
 
             result = await asyncio.to_thread(
                 actions.drag,
@@ -1823,7 +1855,8 @@ class ComputerToolsMixin:
             try:
                 from neurova.computer_use import frame_registry
 
-                result["frame_id"] = frame_registry.issueFrame(self._somSessionKey())
+                result["frame_id"] = frame_registry.issueFrame(
+                    self._somSessionKey(), digest=frame_registry.frameDigest(png))
             except Exception:
                 logger.debug("SOM 观测帧签发失败（不影响快照结果）", exc_info=True)
             await self._emit_computer_event(
@@ -1842,7 +1875,7 @@ class ComputerToolsMixin:
             from neurova.computer_use import action_result as _ar
 
             # P1-1 帧权威：携带 frame_id 时先校验新鲜度（陈旧帧 fail-closed）
-            frame_refusal = self._checkDesktopFrame("computer_click_mark", params.get("frame_id"))
+            frame_refusal = await self._checkDesktopFrame("computer_click_mark", params.get("frame_id"))
             if frame_refusal is not None:
                 await self._emit_computer_event("computer_click_mark", params, frame_refusal)
                 return frame_refusal
@@ -1931,25 +1964,89 @@ class ComputerToolsMixin:
             return _ar.confirmed("remote", "background", ["delivery_ack"])
         return _ar.build("global_input", "unverifiable", delivery="foreground", retry="reobserve")
 
-    def _checkDesktopFrame(self, tool_name: str, frame_id: Any) -> Optional[Dict]:
-        """携带 frame_id 的坐标动作先过帧新鲜度；过期/未知帧 fail-closed。
+    async def _checkDesktopFrame(self, tool_name: str, frame_id: Any) -> Optional[Dict]:
+        """携带 frame_id 的坐标/基线动作先过帧新鲜度；过期/未知帧 fail-closed。
 
-        返回 None=放行（未携带=既有行为）；dict=stale_frame 拒绝（retry=reobserve，
-        强制先重新观察）。帧事实源在 computer_use.frame_registry（会话分键）。
+        RA-1 生命周期：快速窗直接放行；弹性窗抓一帧算指纹后由
+        frame_registry.validateFrame 判定未变续期/变化拒绝；过期/代次/变化拒绝
+        路径回带 new_frame_id（同一张新观测，供模型直接换用）。
+        返回 None=放行（未携带=既有行为）；dict=结构化拒绝。
         """
         if not frame_id:
             return None
-        from neurova.computer_use import frame_registry
+        from neurova.computer_use import frame_registry, get_computer_use_manager
 
-        ok, why = frame_registry.checkFresh(self._somSessionKey(), str(frame_id))
-        if ok:
-            return None
-        return self._gate_refusal(
-            tool_name,
-            why,
-            "观测帧已过期或未知（画面可能已变化）——请先重新 "
-            "computer_screenshot / computer_som_snapshot 获取新 frame_id，再携带它行动作",
+        sessionKey = self._somSessionKey()
+        fid = str(frame_id)
+        manager = None
+        png = None
+        currentDigest = None
+        screenSig = ""
+        if frame_registry.needsLiveCheck(sessionKey, fid):
+            try:
+                manager = get_computer_use_manager()
+                png = await asyncio.to_thread(manager.screenshot)
+                currentDigest = frame_registry.frameDigest(png)
+                meta = await self._readScreenMetadata(manager, forceRefresh=True)
+                if meta:
+                    screenSig = frame_registry.screenSignature(meta)
+            except Exception:  # noqa: BLE001 - 核验抓帧失败按无法验证（fail-closed）
+                logger.debug("弹性窗帧核验抓帧失败", exc_info=True)
+        verdict = frame_registry.validateFrame(
+            sessionKey, fid, currentDigest=currentDigest, screenSignature=screenSig
         )
+        if verdict.ok:
+            return None
+        newFrameId = ""
+        if verdict.reason in ("frame_expired", "frame_epoch_changed", "frame_changed"):
+            # 拒绝路径顺手签发新观测帧（同一刷新取帧，不额外多抓一张）
+            try:
+                if manager is None:
+                    manager = get_computer_use_manager()
+                if png is None:
+                    png = await asyncio.to_thread(manager.screenshot)
+                if png:
+                    meta2 = await self._readScreenMetadata(manager)
+                    newFrameId = frame_registry.issueFrame(
+                        sessionKey, {"screen": meta2},
+                        digest=frame_registry.frameDigest(png),
+                    )
+            except Exception:  # noqa: BLE001 - 新帧签发失败不影响拒绝结果
+                logger.debug("拒绝路径新帧签发失败", exc_info=True)
+        messages = {
+            "stale_frame": (
+                "观测帧已过期或未知（画面可能已变化）——请先重新 "
+                "computer_screenshot / computer_som_snapshot 获取新 frame_id，再携带它行动作"
+            ),
+            "frame_expired": "观测帧已超过有效期——请基于最新观测重新行动作",
+            "frame_epoch_changed": (
+                "桌面控制状态已变化（暂停/接管/远程切换/屏幕元数据变更），"
+                "旧观测帧代次失效——请重新观察"
+            ),
+            "frame_changed": "画面在观测帧签发后已变化——请重新观察后再行动作",
+        }
+        message = messages.get(verdict.reason, messages["stale_frame"])
+        if newFrameId:
+            message += "（已签发新帧 new_frame_id，可直接携带它重试）"
+        refusal = self._gate_refusal(
+            tool_name, verdict.reason or "stale_frame", message
+        )
+        if newFrameId:
+            refusal["new_frame_id"] = newFrameId
+        return refusal
+
+    @staticmethod
+    async def _readScreenMetadata(manager: Any, forceRefresh: bool = False) -> Optional[Dict]:
+        """读屏幕元数据（force_refresh 仅在弹性核验路径用，兼容旧替身签名）。"""
+        try:
+            if forceRefresh:
+                try:
+                    return await asyncio.to_thread(manager.screen_metadata, True)
+                except TypeError:
+                    pass
+            return await asyncio.to_thread(manager.screen_metadata)
+        except Exception:  # noqa: BLE001 - 元数据缺失按无签名
+            return None
 
     def _invalidateDesktopFrame(self) -> None:
         """变更动作成功后失效本会话当前帧（画面已变，旧坐标不可信）。"""
@@ -1999,13 +2096,24 @@ class ComputerToolsMixin:
 
         return get_turn_session_id() or "__no_session__"
 
-    # ── A2 操作幂等缓存（reference_ag 加固批，计划 §2 A2）──────────
-    # 高危工具携带可选 operation_id 时：同 ID 同参重入返回缓存结果
-    # （cached=true，真实执行体不再跑），同 ID 异参拒绝 operation_conflict。
-    # 编排留在 execute 主管道（preflight 先于 U11 retryGate——幂等重入不是
-    # 重试），helper 落本文件（tool_executor_impl 尺寸只减不增）。
+    # ── A2/RA-2 操作幂等缓存（A2 加固批 + RA-2 四态/在途 claim）──
+    # 高危工具携带可选 operation_id 时：claim 原子占位（同 ID 同参在途 → 拒
+    # operation_in_flight；不确定+dirty → 拒 operation_indeterminate；同 ID 异参 →
+    # operation_conflict；acked/delivered → 回放缓存 cached=true；not_delivered →
+    # 允许同 ID 重做）。编排留在 execute 主管道（preflight 先于 U11 retryGate——
+    # 幂等重入不是重试），helper 落本文件（tool_executor_impl 尺寸只减不增）。
+    def _operationKeyParts(self, tool_name: str, params: Dict, operation_id: str):
+        from neurova.auth.user_group_model import currentUserTenantId
+        from neurova.computer_use import operation_cache as opcache
+
+        return (
+            str(currentUserTenantId()), self._somSessionKey(), tool_name,
+            str(operation_id or "").strip(),
+            opcache.paramsHash(tool_name, params),
+        )
+
     def _operationPreflight(self, tool_name: str, params: Dict) -> Optional[Dict]:
-        """幂等重入判定：命中缓存/冲突直接返回短路结果，否则 None 照常执行。
+        """幂等重入判定：命中缓存/冲突/在途/不确定直接返回短路结果，否则占位返回 None。
 
         缓存键租户段在此现取（currentUserTenantId 单源），模型参数不携带租户。
         """
@@ -2016,26 +2124,27 @@ class ComputerToolsMixin:
         operation_id = str(params.get("operation_id") or "").strip()
         if not operation_id:
             return None
-        from neurova.auth.user_group_model import currentUserTenantId
         from neurova.computer_use import operation_cache as opcache
 
+        tenant, session, _, opId, pHash = self._operationKeyParts(
+            tool_name, params, operation_id)
         try:
-            hit = opcache.checkOperation(
-                str(currentUserTenantId()), self._somSessionKey(), tool_name,
-                operation_id, opcache.paramsHash(tool_name, params))
+            claim = opcache.claimOperation(tenant, session, tool_name, opId, pHash)
         except opcache.OperationCacheError:
             logger.debug("operation_id 形状越界（%r），跳过幂等判定", operation_id, exc_info=True)
             return None
-        if hit is None:
-            return None
-        if hit["conflict"]:
-            return hit["result"]
-        cached = dict(hit["result"])
-        cached["cached"] = True
-        return cached
+        if claim["action"] == "replay":
+            cached = dict(claim["result"])
+            cached["cached"] = True
+            cached["delivery_state"] = claim["phase"]
+            cached["dirty"] = False
+            return cached
+        if claim["action"] == "refuse":
+            return claim["result"]
+        return None
 
     def _operationCommit(self, tool_name: str, params: Dict, result: Dict) -> None:
-        """真执行结果入幂等缓存（成功与失败都入——unknown/失败同样要防双发）。"""
+        """真执行结果落终态（成功/ refused / unknown 按标记分类）；回带状态键。"""
         from neurova.computer_use.operation_cache import OPERATION_CACHED_TOOLS
 
         if tool_name not in OPERATION_CACHED_TOOLS:
@@ -2043,15 +2152,44 @@ class ComputerToolsMixin:
         operation_id = str(params.get("operation_id") or "").strip()
         if not operation_id:
             return
-        from neurova.auth.user_group_model import currentUserTenantId
         from neurova.computer_use import operation_cache as opcache
 
+        tenant, session, _, opId, pHash = self._operationKeyParts(
+            tool_name, params, operation_id)
         try:
-            opcache.storeOperation(
-                str(currentUserTenantId()), self._somSessionKey(),
-                operation_id, opcache.paramsHash(tool_name, params), result)
+            outcome = opcache.completeOperation(
+                tenant, session, tool_name, opId, pHash, result)
         except opcache.OperationCacheError:
             logger.debug("operation_id 形状越界（%r），跳过缓存", operation_id, exc_info=True)
+            return
+        if outcome and isinstance(result, dict):
+            result.setdefault("delivery_state", outcome["phase"])
+            result.setdefault("dirty", outcome["dirty"])
+
+    def _operationAbort(
+        self, tool_name: str, params: Dict, *,
+        phase: str = "indeterminate", dirty: bool = True,
+    ) -> None:
+        """预检已占位但执行未发生/被中断：释放占位为指定终态（防卡死在途）。"""
+        from neurova.computer_use.operation_cache import OPERATION_CACHED_TOOLS
+
+        if tool_name not in OPERATION_CACHED_TOOLS:
+            return
+        operation_id = str(params.get("operation_id") or "").strip()
+        if not operation_id:
+            return
+        from neurova.computer_use import operation_cache as opcache
+
+        tenant, session, _, opId, pHash = self._operationKeyParts(
+            tool_name, params, operation_id)
+        try:
+            opcache.completeOperation(
+                tenant, session, tool_name, opId, pHash,
+                {"success": False, "error": "调用未完成（未执行或被中断）"},
+                phase=phase, dirty=dirty,
+            )
+        except opcache.OperationCacheError:
+            logger.debug("operation_id 形状越界（%r），跳过占位释放", operation_id, exc_info=True)
 
     def _rememberSomMarks(self, id2xy: Dict[str, Any]) -> None:
         """按**会话**暂存编号→坐标映射。

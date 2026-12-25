@@ -239,7 +239,10 @@ def captureFrame(
     if issue:
         from neurova.computer_use import frame_registry
 
-        frameId = frame_registry.issueFrame(scope.sessionKey, {"screen": meta})
+        frameId = frame_registry.issueFrame(
+            scope.sessionKey, {"screen": meta},
+            digest=frame_registry.frameDigest(png),
+        )
     return putFrame(
         scope, png, frame_id=frameId, screen_metadata=meta, source=source
     )

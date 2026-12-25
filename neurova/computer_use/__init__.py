@@ -1191,8 +1191,19 @@ _active_remote_desktop: "contextvars.ContextVar[typing.Any]" = contextvars.Conte
 
 
 def bind_remote_desktop(manager: typing.Any) -> "contextvars.Token":
-    """绑定当前上下文的活动远程桌面（返回 token 供 unbind 恢复）。"""
-    return _active_remote_desktop.set(manager)
+    """绑定当前上下文的活动远程桌面（返回 token 供 unbind 恢复）。
+
+    RA-1：远程会话绑定切换属控制面事件——递增当前会话帧代次，旧观测帧失效。
+    """
+    token = _active_remote_desktop.set(manager)
+    try:
+        from neurova.computer_use import frame_registry
+        from neurova.core.turn_context import get_turn_session_id
+
+        frame_registry.bumpEpoch(get_turn_session_id() or "")
+    except Exception:  # noqa: BLE001 - 帧代次失效失败不影响绑定本身
+        pass
+    return token
 
 
 def unbind_remote_desktop(token: "contextvars.Token") -> None:

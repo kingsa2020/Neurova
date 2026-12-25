@@ -18,6 +18,16 @@ _REGION_SCHEMA = {
     "required": ["x", "y", "width", "height"],
 }
 
+#: 可选观测帧绑定（RA-1）：坐标/基线动作携带时校验帧新鲜度；省略=既有行为。
+_FRAME_ID_SCHEMA = {
+    "type": "string",
+    "description": "可选。最近一次观测返回的 frame_id；携带时校验帧新鲜度（过期/画面变化/代次失效要求先重新观察）",
+}
+_BASELINE_FRAME_ID_SCHEMA = {
+    "type": "string",
+    "description": "可选。动作前基线 frame_id；携带时校验帧新鲜度（过期/画面变化/代次失效拒绝）",
+}
+
 
 COMPUTER_SCHEMAS: Dict[str, Dict] = {
     "computer_screenshot": {
@@ -59,6 +69,7 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
             "properties": {
                 "text": {"type": "string", "description": "输入文本"},
                 "interval": {"type": "number", "description": "每字符输入间隔秒数（仅像素兜底路径生效，默认 0.05）"},
+                "baseline_frame_id": _BASELINE_FRAME_ID_SCHEMA,
                 "operation_id": {"type": "string", "description": "【幂等】可选操作 ID（如 op-<uuid>）：同一 ID+同参数重入返回缓存结果（cached=true，不再执行）；同 ID 不同参数将被拒绝（operation_conflict）。上次结果不确定（中断/失败）后重发同一操作时必须携带"},
             },
             "required": ["text"],
@@ -77,6 +88,7 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
                 "scroll_y": {"type": "integer", "description": "垂直滚动量", "default": 0},
                 "x": {"type": "integer", "description": "滚动位置横坐标（可选，不传则在当前指针位置滚动）"},
                 "y": {"type": "integer", "description": "滚动位置纵坐标（可选，不传则在当前指针位置滚动）"},
+                "frame_id": _FRAME_ID_SCHEMA,
                 "operation_id": {"type": "string", "description": "【幂等】可选操作 ID（如 op-<uuid>）：同一 ID+同参数重入返回缓存结果（cached=true，不再执行）；同 ID 不同参数将被拒绝（operation_conflict）。上次结果不确定（中断/失败）后重发同一操作时必须携带"},
             },
             "required": [],
@@ -286,6 +298,7 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
                 "key": {"type": "string", "description": "按键名或 + 组合键，如 enter / ctrl+s / alt+f4"},
                 "repeat": {"type": "integer", "description": "重复次数（默认 1）", "minimum": 1},
                 "interval": {"type": "number", "description": "重复间隔秒（默认 0.05）"},
+                "baseline_frame_id": _BASELINE_FRAME_ID_SCHEMA,
                 "operation_id": {"type": "string", "description": "【幂等】可选操作 ID（如 op-<uuid>）：同一 ID+同参数重入返回缓存结果（cached=true，不再执行）；同 ID 不同参数将被拒绝（operation_conflict）。上次结果不确定（中断/失败）后重发同一操作时必须携带"},
             },
             "required": ["key"],
@@ -301,6 +314,7 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
             "type": "object",
             "properties": {
                 "text": {"type": "string", "description": "要粘贴的文本"},
+                "baseline_frame_id": _BASELINE_FRAME_ID_SCHEMA,
                 "operation_id": {"type": "string", "description": "【幂等】可选操作 ID（如 op-<uuid>）：同一 ID+同参数重入返回缓存结果（cached=true，不再执行）；同 ID 不同参数将被拒绝（operation_conflict）。上次结果不确定（中断/失败）后重发同一操作时必须携带"},
             },
             "required": ["text"],
@@ -321,6 +335,7 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
                 "end_y": {"type": "number", "description": "终点 Y（截图像素坐标）"},
                 "duration": {"type": "number", "description": "拖拽时长秒（默认 0.5，过快可能丢事件）"},
                 "button": {"type": "string", "description": "鼠标按钮 left/right/middle", "default": "left"},
+                "frame_id": _FRAME_ID_SCHEMA,
                 "operation_id": {"type": "string", "description": "【幂等】可选操作 ID（如 op-<uuid>）：同一 ID+同参数重入返回缓存结果（cached=true，不再执行）；同 ID 不同参数将被拒绝（operation_conflict）。上次结果不确定（中断/失败）后重发同一操作时必须携带"},
             },
             "required": ["start_x", "start_y", "end_x", "end_y"],
@@ -466,6 +481,7 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
                 "ignore_case": {"type": "boolean", "description": "可选。true=忽略大小写"},
                 "match_index": {"type": "integer", "description": "可选。命中多个时选第几个（默认 0）", "minimum": 0},
                 "button": {"type": "string", "description": "鼠标按钮 left/right/middle", "default": "left"},
+                "frame_id": _FRAME_ID_SCHEMA,
             },
             "required": ["text"],
         },

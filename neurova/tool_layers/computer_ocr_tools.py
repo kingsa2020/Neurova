@@ -321,6 +321,11 @@ class ComputerOcrToolsMixin:
 
     async def _execute_computer_click_text(self, params: Dict) -> Dict:
         """按屏幕可见文本点击（OCR → 中心坐标 → 坐标链）。"""
+        frame_refusal = await self._checkDesktopFrame(
+            "computer_click_text", params.get("frame_id"))
+        if frame_refusal is not None:
+            await self._emit_computer_event("computer_click_text", params, frame_refusal)
+            return frame_refusal
         result = await self._clickTextCore(params)
         success = result.get("success") is True
         if success:

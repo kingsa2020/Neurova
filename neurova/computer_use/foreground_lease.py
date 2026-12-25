@@ -53,13 +53,22 @@ def releaseForegroundLease(token: Optional[str]) -> None:
 def forceRelease() -> Optional[str]:
     """强制剥夺当前持有者（C1-2 接管/释放的剥夺入口；归属校验在端点层）。
 
+    RA-1：接管属控制面事件——被剥夺会话的观测帧代次递增（旧坐标不可信）。
+
     Returns:
         被剥夺的原 ownerKey（无持有者返回 None）。
     """
     with _lock:
         prev = _lease["owner"]
         _lease["owner"] = None
-        return prev
+    if prev:
+        try:
+            from neurova.computer_use import frame_registry
+
+            frame_registry.bumpEpoch(prev)
+        except Exception:  # noqa: BLE001 - 帧代次失效失败不影响剥夺语义
+            pass
+    return prev
 
 
 def currentOwner() -> Optional[str]:

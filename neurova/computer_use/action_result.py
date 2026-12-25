@@ -82,6 +82,9 @@ REFUSAL_CODES = frozenset(
         "backend_error",           # 后端执行错误（兜底）
         "sandbox_session_required",  # 运行档要求隔离会话但当前无活动会话
         "stale_frame",             # 坐标所属观测帧已过期（画面已变化），须重新观察
+        "frame_expired",           # 观测帧离开快速窗且无法核验/超过弹性窗上限（RA-1）
+        "frame_epoch_changed",     # 观测帧代次失效（暂停/接管/远程切换/屏幕元数据变化）
+        "frame_changed",           # 观测帧画面已变化（弹性窗指纹比对超阈值）
         "controller_busy",         # 另一会话正持有前台输入，拒绝并发操控
         "device_offline",          # 设备桥：无在线设备可派发（重连/唤醒后可重试）
         "device_offline_queued",   # 设备桥：设备离线，命令已入队并发唤醒信令（勿重复下发）
@@ -92,6 +95,8 @@ REFUSAL_CODES = frozenset(
         "task_window_expired",     # 设备桥：显式任务窗口已到期（须重新开始任务）
         "task_window_mismatch",    # 设备桥：task_id 与当前窗口不匹配（禁止越窗执行）
         "operation_conflict",      # 操作幂等缓存：同 operation_id 已被不同参数占用（A2）
+        "operation_in_flight",     # 操作幂等缓存：同 operation_id 同参仍在执行（RA-2，retryable）
+        "operation_indeterminate",  # 操作幂等缓存：同 ID 上次结果不确定（dirty），须先观察（RA-2）
         "desktop_paused",          # 人工暂停（C1-1）：用户已暂停 Agent 桌面操作（观察类照常）
         "cursor_unavailable",      # 光标定位被拒（安全桌面/提权窗口），禁止在错位置点击
         "user_control",            # 用户正在操作（J3）：前台输入让位，后台路线照常
@@ -114,6 +119,9 @@ REFUSAL_RETRY_ADVICE = {
     "background_occluded": "reobserve",
     "element_not_clickable": "reobserve",
     "stale_frame": "reobserve",
+    "frame_expired": "reobserve",
+    "frame_epoch_changed": "reobserve",
+    "frame_changed": "reobserve",
     "permission_required": "never",
     "unsupported_method": "never",
     "missing_params": "never",
@@ -130,6 +138,8 @@ REFUSAL_RETRY_ADVICE = {
     "task_window_expired": "never",
     "task_window_mismatch": "never",
     "operation_conflict": "never",
+    "operation_in_flight": "retry",
+    "operation_indeterminate": "reobserve",
     "desktop_paused": "never",
     "cursor_unavailable": "never",
     "user_control": "retry",

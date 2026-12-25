@@ -23,16 +23,27 @@ _lock = threading.RLock()
 _paused: Dict[tuple, Dict[str, Any]] = {}
 
 
+def _invalidateSessionFrames(sessionKey: Optional[str]) -> None:
+    """暂停属控制面事件：递增帧代次，旧观测帧整体失效（RA-1）。"""
+    try:
+        from neurova.computer_use import frame_registry
+
+        frame_registry.bumpEpoch(sessionKey)
+    except Exception:  # noqa: BLE001 - 帧代次失效失败不影响暂停位语义
+        pass
+
+
 def pauseSession(tenantId: str, sessionKey: str, ownerKey: str) -> bool:
     """置暂停位（幂等；已暂停时保留首次 owner，不覆盖他人标志）。"""
     key = (str(tenantId or ""), str(sessionKey or ""))
     if not key[1]:
         return False
     with _lock:
-        if key in _paused:
-            return True
-        _paused[key] = {"owner": str(ownerKey or ""), "at": time.time()}
-        return True
+        if key not in _paused:
+            _paused[key] = {"owner": str(ownerKey or ""), "at": time.time()}
+    if key[1] != ALL_SESSIONS_KEY:
+        _invalidateSessionFrames(key[1])
+    return True
 
 
 #: 租户全域暂停键（emergency stop）：只停 Agent 控制，观察类照常。
@@ -41,7 +52,9 @@ ALL_SESSIONS_KEY = "*"
 
 def pauseAll(tenantId: str, ownerKey: str) -> bool:
     """租户全域紧急停止（admin 入口）；幂等，保留首次 owner。"""
-    return pauseSession(tenantId, ALL_SESSIONS_KEY, ownerKey)
+    ok = pauseSession(tenantId, ALL_SESSIONS_KEY, ownerKey)
+    _invalidateSessionFrames(None)
+    return ok
 
 
 def resumeAll(tenantId: str) -> bool:

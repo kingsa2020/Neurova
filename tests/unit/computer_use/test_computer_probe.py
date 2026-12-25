@@ -393,4 +393,4 @@ class TestProbeDeclarationsAndRollback:
 
     def test_refusalVocabularyUnchanged(self):
         assert "unsupported_method" in REFUSAL_CODES
-        assert len(REFUSAL_CODES) == 26
+        assert len(REFUSAL_CODES) == 31
