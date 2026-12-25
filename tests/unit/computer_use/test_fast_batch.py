@@ -311,6 +311,8 @@ class TestStopRules:
         from neurova.computer_use import delivery_policy
         from neurova.computer_use import user_activity
 
+        # §3.3-6：两处在场开关统一默认 off；本用例验证启用后的行为
+        monkeypatch.setenv(delivery_policy.PRESENCE_ENV, "1")
         state = {"age": 99.0, "fg": "Notepad"}
         monkeypatch.setattr(user_activity, "lastInputAgeSeconds", lambda **kw: state["age"])
         monkeypatch.setattr(user_activity, "foregroundWindowTitle", lambda: state["fg"])

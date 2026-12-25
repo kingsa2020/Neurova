@@ -386,6 +386,9 @@ class ToolExecutor(
         "device_app_list": "_execute_device_app_list",
         "device_env": "_execute_device_env",
         "device_notification_read": "_execute_device_notification_read",
+        "device_screen_observe": "_execute_device_screen_observe",
+        "device_screen_gesture": "_execute_device_screen_gesture",
+        "device_screen_capture": "_execute_device_screen_capture",
     }
 
     # A2 manifest 投影：快模入口分派（单一声明源，不手抄第二份名字）

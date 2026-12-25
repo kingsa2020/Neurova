@@ -61,7 +61,7 @@ def wired(tmp_path):
 
 
 class TestToolActionMapping:
-    def test_seven_tools_map_to_closed_vocabulary(self):
+    def test_ten_tools_map_to_closed_vocabulary(self):
         assert TOOL_ACTIONS == {
             "device_open_url": "open_url",
             "device_open_app": "open_app",
@@ -70,6 +70,9 @@ class TestToolActionMapping:
             "device_app_list": "app_list",
             "device_env": "device_env",
             "device_notification_read": "notification_read",
+            "device_screen_observe": "screen_observe",
+            "device_screen_gesture": "screen_gesture",
+            "device_screen_capture": "screen_capture",
         }
 
     def test_unknown_tool_name_raises(self):

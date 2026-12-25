@@ -33,6 +33,7 @@ class TestDeviceFrameFamily:
             protocol.FRAME_DEVICE_HELLO, protocol.FRAME_DEVICE_HELLO_OK,
             protocol.FRAME_DEVICE_EXECUTE, protocol.FRAME_DEVICE_CANCEL,
             protocol.FRAME_DEVICE_RESULT, protocol.FRAME_DEVICE_EVENT,
+            protocol.FRAME_DEVICE_TASK,
         }
 
     def test_device_capabilities_closed_vocabulary(self):
@@ -76,6 +77,7 @@ class TestDeviceToolSchemas:
             "device_open_url", "device_open_app", "device_clipboard_read",
             "device_clipboard_write", "device_app_list", "device_env",
             "device_notification_read",
+            "device_screen_observe", "device_screen_capture", "device_screen_gesture",
         }
         assert expected <= set(_BUILTIN_SCHEMAS)
         for name in expected:
@@ -87,12 +89,16 @@ class TestDeviceToolSchemas:
         assert _BUILTIN_SCHEMAS["device_open_url"]["parameters"]["required"] == ["url"]
         assert _BUILTIN_SCHEMAS["device_clipboard_write"]["parameters"]["required"] == ["text"]
         assert _BUILTIN_SCHEMAS["device_clipboard_read"]["parameters"]["required"] == []
+        assert _BUILTIN_SCHEMAS["device_screen_gesture"]["parameters"]["required"] == ["op"]
+        assert _BUILTIN_SCHEMAS["device_screen_observe"]["parameters"]["required"] == []
+        assert _BUILTIN_SCHEMAS["device_screen_capture"]["parameters"]["required"] == []
 
     def test_device_tools_marked_non_reproducible(self):
         expected = {
             "device_open_url", "device_open_app", "device_clipboard_read",
             "device_clipboard_write", "device_app_list", "device_env",
             "device_notification_read",
+            "device_screen_observe", "device_screen_capture", "device_screen_gesture",
         }
         assert expected <= set(_NON_REPRODUCIBLE_TOOLS)
 
@@ -105,6 +111,7 @@ class TestToolExecutorDispatch:
             "device_open_url", "device_open_app", "device_clipboard_read",
             "device_clipboard_write", "device_app_list", "device_env",
             "device_notification_read",
+            "device_screen_observe", "device_screen_capture", "device_screen_gesture",
         }
         mapped = {name for name, method in ToolExecutor._builtin_dispatch.items()
                   if name.startswith("device_")}

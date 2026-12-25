@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import threading
 import time
@@ -24,6 +25,23 @@ from neurova.core.logger import get_logger
 from neurova.core.data_root import dataPath
 
 logger = get_logger(__name__)
+
+#: §3.3-10 保留策略：默认 90 天自动清理（env 可覆写；<=0 关闭），
+#: 初始化与写入时按 1 小时节流触发，不依赖外部定时器。
+RETENTION_DAYS_ENV = "NEUROVA_DESKTOP_AUDIT_RETENTION_DAYS"
+DEFAULT_RETENTION_DAYS = 90
+PURGE_INTERVAL_SECONDS = 3600.0
+
+
+def _retentionDays() -> int:
+    raw = os.environ.get(RETENTION_DAYS_ENV, "").strip()
+    if not raw:
+        return DEFAULT_RETENTION_DAYS
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return DEFAULT_RETENTION_DAYS
+
 
 #: 测试/特殊部署可注入显式路径；生产留 None -> 调用期 dataPath
 _DEFAULT_DB: Optional[str] = None
@@ -142,9 +160,14 @@ class DesktopAuditStore:
             self._conn.execute("PRAGMA journal_mode=WAL")
         except sqlite3.OperationalError:
             pass  # :memory: 等模式不支持 WAL，默认 journal 即可
+        self._lastPurgeAt = 0.0
         with self._lock:
             self._conn.executescript(_SCHEMA)
             self._conn.commit()
+        try:
+            self.maybePurge(force=True)
+        except Exception as e:  # noqa: BLE001 - 清理失败不阻断存储初始化
+            logger.warning("桌面动作审计启动清理失败（忽略）: %s", e)
 
     # ── 写入 ──────────────────────────────────────────────────
 
@@ -178,7 +201,12 @@ class DesktopAuditStore:
                 meta["target"],
                 meta["needs_human"],
             )
-            return self._insert(row)
+            rowId = self._insert(row)
+            try:
+                self.maybePurge()
+            except Exception as e:  # noqa: BLE001 - 清理失败不影响写入
+                logger.debug("桌面动作审计节流清理失败（忽略）: %s", e)
+            return rowId
         except Exception as e:  # noqa: BLE001
             logger.warning("桌面动作审计写入失败（不阻断）: %s", e)
             return None
@@ -309,6 +337,32 @@ class DesktopAuditStore:
             cur = self._conn.execute("DELETE FROM desktop_action_audit WHERE ts<?", (cutoff,))
             self._conn.commit()
             return cur.rowcount
+
+    def maybePurge(
+        self,
+        *,
+        now: Optional[float] = None,
+        days: Optional[int] = None,
+        force: bool = False,
+    ) -> int:
+        """按保留策略自动清理（§3.3-10 生产接线；默认按 1h 节流）。"""
+        current = time.time() if now is None else float(now)
+        keepDays = _retentionDays() if days is None else max(0, int(days))
+        if keepDays <= 0:
+            return 0
+        with self._lock:
+            if (
+                not force
+                and self._lastPurgeAt
+                and current - self._lastPurgeAt < PURGE_INTERVAL_SECONDS
+            ):
+                return 0
+            cutoff = current - keepDays * 86400
+            cur = self._conn.execute(
+                "DELETE FROM desktop_action_audit WHERE ts<?", (cutoff,))
+            self._conn.commit()
+            self._lastPurgeAt = current
+            return int(cur.rowcount or 0)
 
     def close(self) -> None:
         try:

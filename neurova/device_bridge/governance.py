@@ -40,7 +40,8 @@ __all__ = [
 
 #: 任何运行档都须审批的高敏动作（D4 拍板；clipboard_read 属隐私读取同批）
 ALWAYS_APPROVAL_ACTIONS = frozenset({
-    "screen_observe", "screen_gesture", "notification_read", "clipboard_read",
+    "screen_observe", "screen_gesture", "screen_capture",
+    "notification_read", "clipboard_read",
 })
 
 #: 审批等待窗口（秒）——超时即拒，不悬挂
@@ -79,7 +80,8 @@ def _actionOf(tool_name: str) -> str:
 
 def classify_device_risk(action: str) -> str:
     """设备动作风险三档（封闭集；未知动作按 high 保守处置）。"""
-    if action in {"screen_observe", "screen_gesture", "notification_read"}:
+    if action in {"screen_observe", "screen_gesture", "screen_capture",
+                  "notification_read"}:
         return "high"
     if action in {"clipboard_read", "app_list"}:
         return "medium"

@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 from typing import Any, Dict, List, Optional
@@ -19,6 +20,10 @@ from typing import Any, Dict, List, Optional
 from neurova.core.logger import get_logger
 
 logger = get_logger(__name__)
+
+#: §3.3-14 空闲回收：默认 1h（env NEUROVA_REMOTE_SESSION_TTL_S 可覆写，非正值回退默认）
+REMOTE_SESSION_TTL_SECONDS = 3600.0
+_TTL_ENV = "NEUROVA_REMOTE_SESSION_TTL_S"
 
 
 class RemoteSessionError(RuntimeError):
@@ -31,6 +36,59 @@ class RemoteSessionError(RuntimeError):
 
 _lock = threading.RLock()
 _sessions: Dict[str, Dict[str, Any]] = {}
+_clockFn = time.time
+
+
+def _now() -> float:
+    return float(_clockFn())
+
+
+def _ttlSeconds() -> float:
+    raw = os.environ.get(_TTL_ENV, "").strip()
+    if not raw:
+        return REMOTE_SESSION_TTL_SECONDS
+    try:
+        value = float(raw)
+    except ValueError:
+        return REMOTE_SESSION_TTL_SECONDS
+    return value if value > 0 else REMOTE_SESSION_TTL_SECONDS
+
+
+def _setClockForTest(fn) -> None:
+    global _clockFn
+    _clockFn = fn if fn is not None else time.time
+
+
+def reapExpired(now: Optional[float] = None) -> int:
+    """回收空闲超 TTL 的远程会话（解绑若为活动、关闭 client、归还池）。"""
+    current = _now() if now is None else float(now)
+    ttl = _ttlSeconds()
+    expired: List[Dict[str, Any]] = []
+    with _lock:
+        for sid, record in list(_sessions.items()):
+            last = record.get("last_used")
+            if last is None:
+                last = record.get("created_at") or 0.0
+            if current - float(last or 0.0) >= ttl:
+                expired.append(_sessions.pop(sid))
+    for record in expired:
+        sid = str(record.get("session_id") or "")
+        try:
+            from neurova.computer_use import get_active_remote_desktop
+
+            if get_active_remote_desktop() is record.get("manager"):
+                clearBinding()
+        except Exception:  # noqa: BLE001 - 解绑失败不影响回收
+            logger.debug("过期远程会话解绑失败（忽略）", exc_info=True)
+        try:
+            record["client"].close()
+        except Exception:  # noqa: BLE001
+            logger.debug("过期远程会话 client 关闭失败", exc_info=True)
+        try:
+            record["pool"].release(sid)
+        except Exception:  # noqa: BLE001
+            logger.debug("过期远程会话归还池失败", exc_info=True)
+    return len(expired)
 
 
 def _ownerKey(user_id: Optional[str]) -> str:
@@ -39,6 +97,7 @@ def _ownerKey(user_id: Optional[str]) -> str:
 
 def openSession(user_id: Optional[str]) -> Dict[str, Any]:
     """从默认会话池领用一台来宾桌面并注册（不自动绑定，由调用方 select）。"""
+    reapExpired()
     from neurova.computer_use import remote_backend
     from neurova.computer_use.session_pool import get_default_desktop_pool
     from neurova.guest_agent.client import GuestAgentClient
@@ -145,7 +204,8 @@ def openSession(user_id: Optional[str]) -> Dict[str, Any]:
         "session_id": str(session.session_id),
         "user_id": owner,
         "base_url": str(session.base_url),
-        "created_at": float(session.created_at or time.time()),
+        "created_at": float(session.created_at or _now()),
+        "last_used": _now(),
         "manager": manager,
         "pool": pool,
         "client": client,
@@ -161,12 +221,14 @@ def openSession(user_id: Optional[str]) -> Dict[str, Any]:
 
 
 def listSessions(user_id: Optional[str]) -> List[Dict[str, Any]]:
+    reapExpired()
     owner = _ownerKey(user_id)
     with _lock:
         return [_public(record) for record in _sessions.values() if record["user_id"] == owner]
 
 
 def getSession(session_id: str, user_id: Optional[str]) -> Dict[str, Any]:
+    reapExpired()
     owner = _ownerKey(user_id)
     with _lock:
         record = _sessions.get(str(session_id or ""))
@@ -180,6 +242,8 @@ def getSession(session_id: str, user_id: Optional[str]) -> Dict[str, Any]:
 def selectSession(session_id: str, user_id: Optional[str]) -> Dict[str, Any]:
     """把指定会话绑定为当前上下文的活动远程桌面（后续 CUA 工具自动路由）。"""
     record = getSession(session_id, user_id)
+    with _lock:
+        record["last_used"] = _now()
     from neurova.computer_use import bind_remote_desktop
 
     bind_remote_desktop(record["manager"])
@@ -214,8 +278,10 @@ def closeSession(session_id: str, user_id: Optional[str]) -> Dict[str, Any]:
 
 
 def resetForTest() -> None:
+    global _clockFn
     with _lock:
         _sessions.clear()
+        _clockFn = time.time
 
 
 def _public(record: Dict[str, Any]) -> Dict[str, Any]:

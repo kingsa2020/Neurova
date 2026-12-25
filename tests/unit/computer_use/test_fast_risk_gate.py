@@ -83,6 +83,11 @@ class TestExplicitSignalsOnly:
 
 
 class TestTargetWindowPresence:
+    @pytest.fixture(autouse=True)
+    def _presence_on(self, monkeypatch):
+        # §3.3-6 统一默认 off；目标窗口让位用例显式打开开关
+        monkeypatch.setenv(delivery_policy.PRESENCE_ENV, "1")
+
     def test_targetAppActiveYieldsForUser(self, monkeypatch):
         out = delivery_policy.checkForegroundForTarget(
             "t1", "s1", targetWindowTitle="Notepad",

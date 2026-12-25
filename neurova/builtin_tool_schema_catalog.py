@@ -1771,6 +1771,39 @@ BUILTIN_SCHEMAS: Dict[str, Dict] = {
             "required": [],
         },
     },
+    "device_screen_observe": {
+        # 并行能力声明：读手机屏幕无障碍树瞬时投影（能力 screen_observe；高敏须审批）
+        "capability": {"readOnly": True, "concurrentSafe": False, "writeScopes": ("shared",)},
+        "description": "【设备桥】读手机屏幕语义树（ref/文本/边界，密码已隐藏；需前台+screen_observe 授权）。",
+        "parameters": {"type": "object", "properties": {}, "required": []},
+    },
+    "device_screen_capture": {
+        # 并行能力声明：读手机屏幕截图瞬时画面（瞬时快照族，不可并行）
+        "capability": {"readOnly": True, "concurrentSafe": False, "writeScopes": ("shared",)},
+        "description": "【设备桥】截取手机屏幕（screenshot_b64/宽高；需前台+screen_capture 授权；高敏须审批）。",
+        "parameters": {"type": "object", "properties": {}, "required": []},
+    },
+    "device_screen_gesture": {
+        # 并行能力声明：向手机屏幕注入手势/文本（设备是共享执行体，不可并行）
+        "capability": {"readOnly": False, "concurrentSafe": False, "writeScopes": ("shared",)},
+        "description": "【设备桥】手机屏幕手势/文本（op 见枚举；需前台+screen_gesture 授权；须审批，密码字段禁注）。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "op": {"type": "string", "description": "手势操作：tap/long_click/swipe/type/back/click_ref/set_text",
+                       "enum": ["tap", "long_click", "swipe", "type", "back", "click_ref", "set_text"]},
+                "x": {"type": "number", "description": "tap/long_click 横坐标（屏幕像素）"},
+                "y": {"type": "number", "description": "tap/long_click 纵坐标（屏幕像素）"},
+                "x1": {"type": "number", "description": "swipe 起点横坐标"},
+                "y1": {"type": "number", "description": "swipe 起点纵坐标"},
+                "x2": {"type": "number", "description": "swipe 终点横坐标"},
+                "y2": {"type": "number", "description": "swipe 终点纵坐标"},
+                "text": {"type": "string", "description": "type/set_text 要输入的文本"},
+                "ref": {"type": "string", "description": "click_ref/set_text 的节点 ref（来自 device_screen_observe）"},
+            },
+            "required": ["op"],
+        },
+    },
     # T1 工具运行时自发现目录（reference_af 拆解卡）：工具面大（146+），长尾工具
     # 靠猜名不可行——agent 先查目录再调用。数据单源=tools/catalog 投影层（builtin
     # 声明位推导），本处只声明面。

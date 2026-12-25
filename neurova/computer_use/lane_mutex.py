@@ -21,6 +21,7 @@ lane_unknown），不排队等待——互斥的目的是拒绝而非串行化�
 from __future__ import annotations
 
 import threading
+import time
 import uuid
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, Iterator, Optional
@@ -115,12 +116,35 @@ def currentLaneScope() -> str:
 class LaneMutex:
     """两把容量 1 的互斥车道（desktop / browser:<session>），进程内共享。"""
 
+    #: §3.3-5：持有/unknown 标记的陈旧上限（异常路径漏 finally 的兜底清理）
+    LANE_STALE_SECONDS = 3600.0
+
     def __init__(self):
         self._lock = threading.RLock()
         # lane 键 → 持有者 token
         self._held: dict[str, str] = {}
+        self._heldAt: dict[str, float] = {}
         # 本地 unknown 标记（lane 键集合；journal unknown 之外的补充判据）
         self._unknown: set[str] = set()
+        self._unknownAt: dict[str, float] = {}
+        self._clockFn = time.monotonic
+
+    def _pruneStaleLocked(self, now: float) -> None:
+        staleHeld = [
+            lane for lane, at in self._heldAt.items()
+            if now - float(at) > self.LANE_STALE_SECONDS
+        ]
+        for lane in staleHeld:
+            self._held.pop(lane, None)
+            self._heldAt.pop(lane, None)
+            logger.warning("车道持有超时自动回收（异常泄漏兜底）: %s", lane)
+        staleUnknown = [
+            lane for lane, at in self._unknownAt.items()
+            if now - float(at) > self.LANE_STALE_SECONDS
+        ]
+        for lane in staleUnknown:
+            self._unknown.discard(lane)
+            self._unknownAt.pop(lane, None)
 
     # ── 判定 ────────────────────────────────────────────────────────
 
@@ -135,6 +159,8 @@ class LaneMutex:
         处理（本地标记仍然生效）——journal 是只读参考信号，硬拒绝由本地
         标记与占用判定承担。
         """
+        with self._lock:
+            self._pruneStaleLocked(self._clockFn())
         if self._isBrowserLane(lane):
             opposite = DESKTOP_LANE
             oppositeTools = DESKTOP_LANE_TOOLS
@@ -164,7 +190,9 @@ class LaneMutex:
     def _tryAcquire(self, lane: str, scope: str, owner: str) -> str:
         if not str(lane).startswith(BROWSER_LANE_PREFIX) and lane != DESKTOP_LANE:
             raise ValueError(f"未知车道：{lane!r}（合法：desktop / browser:<session>）")
+        now = float(self._clockFn())
         with self._lock:
+            self._pruneStaleLocked(now)
             unknownReason = self._oppositeUnknown(lane, scope)
             if unknownReason:
                 raise LaneRefusal(
@@ -190,12 +218,14 @@ class LaneMutex:
                         "浏览器车道与桌面车道互斥：desktop 正在执行",
                     )
             self._held[lane] = owner
+            self._heldAt[lane] = now
             return owner
 
     def _release(self, lane: str, owner: str) -> None:
         with self._lock:
             if self._held.get(lane) == owner:
                 del self._held[lane]
+                self._heldAt.pop(lane, None)
 
     @contextmanager
     def hold(self, lane: str, scope: str = "", owner: str = "") -> Iterator[str]:
@@ -224,14 +254,17 @@ class LaneMutex:
         """标记某车道刚发生过结果未知的动作（对侧车道随即拒绝）。"""
         with self._lock:
             self._unknown.add(lane)
+            self._unknownAt[lane] = float(self._clockFn())
 
     def clearUnknown(self, lane: str) -> None:
         """清除 unknown 标记（结果已确认/已处置）。"""
         with self._lock:
             self._unknown.discard(lane)
+            self._unknownAt.pop(lane, None)
 
     def isUnknown(self, lane: str) -> bool:
         with self._lock:
+            self._pruneStaleLocked(self._clockFn())
             return lane in self._unknown
 
 

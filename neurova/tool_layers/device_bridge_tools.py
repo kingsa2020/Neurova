@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """设备桥工具族（2026-11-23 计划 B3）——从 neurova.tool_executor 拆出。
 
-七工具统一薄委托；归一/身份/能力协商/幂等派发/结果契约都在
+十工具统一薄委托；归一/身份/能力协商/幂等派发/结果契约都在
 `neurova.device_bridge.executor`。`_builtin_dispatch` 目标方法名不变；
 `ToolExecutor._execute_builtin_tool` 的 `device_*` 治理/审计咽喉不在此改。
 
@@ -49,3 +49,18 @@ class DeviceBridgeToolsMixin:
         from neurova.device_bridge.executor import executeDeviceTool
 
         return await executeDeviceTool("device_notification_read", params)
+
+    async def _execute_device_screen_observe(self, params: Dict) -> Dict:
+        from neurova.device_bridge.executor import executeDeviceTool
+
+        return await executeDeviceTool("device_screen_observe", params)
+
+    async def _execute_device_screen_gesture(self, params: Dict) -> Dict:
+        from neurova.device_bridge.executor import executeDeviceTool
+
+        return await executeDeviceTool("device_screen_gesture", params)
+
+    async def _execute_device_screen_capture(self, params: Dict) -> Dict:
+        from neurova.device_bridge.executor import executeDeviceTool
+
+        return await executeDeviceTool("device_screen_capture", params)

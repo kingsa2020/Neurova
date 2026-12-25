@@ -25,6 +25,7 @@ __all__ = [
     "IDLE_ENV",
     "PRESENCE_ENV",
     "DEFAULT_IDLE_SECONDS",
+    "presenceEnabled",
     "userPresenceEnabled",
     "idleTimeoutSeconds",
     "grantForeground",
@@ -50,11 +51,19 @@ def _key(tenantId: Any, sessionKey: Any) -> Tuple[str, str]:
     return (str(tenantId or ""), str(sessionKey or ""))
 
 
-def userPresenceEnabled() -> bool:
-    """在场让位总闸。本批灰度默认 off：显式 =1/true/yes/on 才启用，
-    避免改变存量 foreground 行为（A/B 零新增失败）；live-verify 后再翻默认。"""
+def presenceEnabled() -> bool:
+    """在场让位总闸（单一事实源）：§3.3-6 统一慢模/快模目标让位默认值。
+
+    默认 **off**（不改变存量 foreground 行为，能力优先）；显式
+    NEUROVA_CU_USER_PRESENCE ∈ {1,true,yes,on} 才启用。
+    """
     raw = os.environ.get(PRESENCE_ENV, "").strip().lower()
     return raw in ("1", "true", "yes", "on")
+
+
+def userPresenceEnabled() -> bool:
+    """慢模前台输入在场让位开关（与 fastTargetPresenceEnabled 同源）。"""
+    return presenceEnabled()
 
 
 def idleTimeoutSeconds() -> float:
@@ -109,9 +118,8 @@ def foregroundGrantRemaining(tenantId: str, sessionKey: str) -> float:
 
 
 def fastTargetPresenceEnabled() -> bool:
-    """快模目标窗口感知在场让位：默认开，显式 NEUROVA_CU_USER_PRESENCE=off 回退。"""
-    raw = os.environ.get(PRESENCE_ENV, "").strip().lower()
-    return raw not in ("0", "false", "no", "off")
+    """快模目标窗口感知在场让位：与 userPresenceEnabled 同一开关/默认（off）。"""
+    return presenceEnabled()
 
 
 _UNSET = object()

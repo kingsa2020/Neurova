@@ -84,13 +84,15 @@ def onlineDevice():
 class TestDevicePolicy:
     def test_always_approval_set_matches_d4(self):
         assert ALWAYS_APPROVAL_ACTIONS == frozenset({
-            "screen_observe", "screen_gesture", "notification_read", "clipboard_read",
+            "screen_observe", "screen_gesture", "screen_capture",
+            "notification_read", "clipboard_read",
         })
 
     def test_high_sensitive_actions_require_approval_even_in_full(self):
         # screen_*/notification_read = high；clipboard_read 隐私敏感 = medium，
         # 但同在 D4 一律审批集——决策都是 require_approval，风险档按词表各归各
         for action, risk in (("screen_observe", "high"), ("screen_gesture", "high"),
+                             ("screen_capture", "high"),
                              ("notification_read", "high"), ("clipboard_read", "medium")):
             decision = decide_device(action, DesktopRuntimeMode.FULL.value)
             assert decision["action"] == "require_approval", action

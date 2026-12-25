@@ -108,6 +108,7 @@ _CATEGORY_TOOLS: Dict[str, Set[str]] = {
         "device_app_list", "device_clipboard_read", "device_clipboard_write",
         "device_env", "device_notification_read", "device_open_app",
         "device_open_url",
+        "device_screen_observe", "device_screen_capture", "device_screen_gesture",
     },
     "model": {
         "tts_synthesize", "asr_transcribe",

@@ -174,17 +174,17 @@ def _resolve_provider_name() -> str:
 
 
 def build_provider(name: str) -> SessionProvider:
-    """按名构造会话提供者（sandbox/rdp）。Linux/macOS 远程走 SSH 命令（ssh_exec
-    工具），不再有 Linux GUI 容器后端。"""
+    """按名构造会话提供者（sandbox/rdp/guest-agent）。Linux/macOS 远程走 SSH 命令
+    （ssh_exec 工具），不再有 Linux GUI 容器后端。"""
     name = (name or "").strip().lower()
     if name == "sandbox":
         from neurova.computer_use.sandbox_provider import WindowsSandboxProvider
 
         return WindowsSandboxProvider()
-    if name == "rdp":
-        from neurova.computer_use.rdp_provider import RdpDirectProvider
+    if name in ("rdp", "guest-agent", "guest_agent"):
+        from neurova.computer_use.rdp_provider import GuestAgentDirectProvider
 
-        return RdpDirectProvider()
+        return GuestAgentDirectProvider()
     raise ValueError(f"未知桌面会话后端: {name!r}（可选 sandbox/rdp）")
 
 

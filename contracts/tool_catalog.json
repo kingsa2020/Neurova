@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "source": "neurova.builtin_tools._BUILTIN_SCHEMAS",
-  "tool_count": 178,
+  "tool_count": 181,
   "tools": [
     {
       "agent_scope": "all",
@@ -1724,6 +1724,10 @@
             "description": "可选。true=完全相等；缺省包含匹配",
             "type": "boolean"
           },
+          "frame_id": {
+            "description": "可选。最近一次观测返回的 frame_id；携带时校验帧新鲜度（过期/画面变化/代次失效要求先重新观察）",
+            "type": "string"
+          },
           "ignore_case": {
             "description": "可选。true=忽略大小写",
             "type": "boolean"
@@ -1881,6 +1885,10 @@
           "end_y": {
             "description": "终点 Y（截图像素坐标）",
             "type": "number"
+          },
+          "frame_id": {
+            "description": "可选。最近一次观测返回的 frame_id；携带时校验帧新鲜度（过期/画面变化/代次失效要求先重新观察）",
+            "type": "string"
           },
           "operation_id": {
             "description": "【幂等】可选操作 ID（如 op-<uuid>）：同一 ID+同参数重入返回缓存结果（cached=true，不再执行）；同 ID 不同参数将被拒绝（operation_conflict）。上次结果不确定（中断/失败）后重发同一操作时必须携带",
@@ -2329,6 +2337,10 @@
       "agent_scope": "all",
       "args_schema": {
         "properties": {
+          "baseline_frame_id": {
+            "description": "可选。动作前基线 frame_id；携带时校验帧新鲜度（过期/画面变化/代次失效拒绝）",
+            "type": "string"
+          },
           "interval": {
             "description": "重复间隔秒（默认 0.05）",
             "type": "number"
@@ -2408,6 +2420,10 @@
       "agent_scope": "all",
       "args_schema": {
         "properties": {
+          "baseline_frame_id": {
+            "description": "可选。动作前基线 frame_id；携带时校验帧新鲜度（过期/画面变化/代次失效拒绝）",
+            "type": "string"
+          },
           "operation_id": {
             "description": "【幂等】可选操作 ID（如 op-<uuid>）：同一 ID+同参数重入返回缓存结果（cached=true，不再执行）；同 ID 不同参数将被拒绝（operation_conflict）。上次结果不确定（中断/失败）后重发同一操作时必须携带",
             "type": "string"
@@ -2575,10 +2591,10 @@
         "type": "object"
       },
       "description": "【回到本机】解除当前远程会话绑定，后续 CUA 工具回到本机桌面；不关闭已打开的远程会话。",
-      "external_write": false,
+      "external_write": true,
       "min_role": null,
       "name": "computer_remote_clear",
-      "read_only": true
+      "read_only": false
     },
     {
       "agent_scope": "all",
@@ -2595,10 +2611,10 @@
         "type": "object"
       },
       "description": "【关闭远程会话】关闭并归还指定 session_id（若它是当前绑定则先解绑）。",
-      "external_write": false,
+      "external_write": true,
       "min_role": null,
       "name": "computer_remote_close",
-      "read_only": true
+      "read_only": false
     },
     {
       "agent_scope": "all",
@@ -2621,10 +2637,10 @@
         "type": "object"
       },
       "description": "【打开远程桌面】从会话池领用来宾桌面并绑定当前 CUA 会话；多机用 computer_remote_select 切换；失败如实报 provider 错误。",
-      "external_write": false,
+      "external_write": true,
       "min_role": null,
       "name": "computer_remote_open",
-      "read_only": true
+      "read_only": false
     },
     {
       "agent_scope": "all",
@@ -2641,10 +2657,10 @@
         "type": "object"
       },
       "description": "【切换远程会话】把 session_id 绑定为当前 CUA 会话（仅本用户会话）。",
-      "external_write": false,
+      "external_write": true,
       "min_role": null,
       "name": "computer_remote_select",
-      "read_only": true
+      "read_only": false
     },
     {
       "agent_scope": "all",
@@ -2744,6 +2760,10 @@
       "agent_scope": "all",
       "args_schema": {
         "properties": {
+          "frame_id": {
+            "description": "可选。最近一次观测返回的 frame_id；携带时校验帧新鲜度（过期/画面变化/代次失效要求先重新观察）",
+            "type": "string"
+          },
           "operation_id": {
             "description": "【幂等】可选操作 ID（如 op-<uuid>）：同一 ID+同参数重入返回缓存结果（cached=true，不再执行）；同 ID 不同参数将被拒绝（operation_conflict）。上次结果不确定（中断/失败）后重发同一操作时必须携带",
             "type": "string"
@@ -2923,6 +2943,10 @@
       "agent_scope": "all",
       "args_schema": {
         "properties": {
+          "baseline_frame_id": {
+            "description": "可选。动作前基线 frame_id；携带时校验帧新鲜度（过期/画面变化/代次失效拒绝）",
+            "type": "string"
+          },
           "interval": {
             "description": "每字符输入间隔秒数（仅像素兜底路径生效，默认 0.05）",
             "type": "number"
@@ -3670,6 +3694,93 @@
       "min_role": null,
       "name": "device_open_url",
       "read_only": false
+    },
+    {
+      "agent_scope": "all",
+      "args_schema": {
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "description": "【设备桥】截取手机屏幕（screenshot_b64/宽高；需前台+screen_capture 授权；高敏须审批）。",
+      "external_write": false,
+      "min_role": null,
+      "name": "device_screen_capture",
+      "read_only": true
+    },
+    {
+      "agent_scope": "all",
+      "args_schema": {
+        "properties": {
+          "op": {
+            "description": "手势操作：tap/long_click/swipe/type/back/click_ref/set_text",
+            "enum": [
+              "tap",
+              "long_click",
+              "swipe",
+              "type",
+              "back",
+              "click_ref",
+              "set_text"
+            ],
+            "type": "string"
+          },
+          "ref": {
+            "description": "click_ref/set_text 的节点 ref（来自 device_screen_observe）",
+            "type": "string"
+          },
+          "text": {
+            "description": "type/set_text 要输入的文本",
+            "type": "string"
+          },
+          "x": {
+            "description": "tap/long_click 横坐标（屏幕像素）",
+            "type": "number"
+          },
+          "x1": {
+            "description": "swipe 起点横坐标",
+            "type": "number"
+          },
+          "x2": {
+            "description": "swipe 终点横坐标",
+            "type": "number"
+          },
+          "y": {
+            "description": "tap/long_click 纵坐标（屏幕像素）",
+            "type": "number"
+          },
+          "y1": {
+            "description": "swipe 起点纵坐标",
+            "type": "number"
+          },
+          "y2": {
+            "description": "swipe 终点纵坐标",
+            "type": "number"
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "type": "object"
+      },
+      "description": "【设备桥】手机屏幕手势/文本（op 见枚举；需前台+screen_gesture 授权；须审批，密码字段禁注）。",
+      "external_write": true,
+      "min_role": null,
+      "name": "device_screen_gesture",
+      "read_only": false
+    },
+    {
+      "agent_scope": "all",
+      "args_schema": {
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "description": "【设备桥】读手机屏幕语义树（ref/文本/边界，密码已隐藏；需前台+screen_observe 授权）。",
+      "external_write": false,
+      "min_role": null,
+      "name": "device_screen_observe",
+      "read_only": true
     },
     {
       "agent_scope": "all",

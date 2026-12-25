@@ -86,6 +86,9 @@ REGISTERED_SYSTEM_TOOLS = {
     "device_notification_read": "设备桥：读用户手机通知（外部设备控制面）",
     "device_open_app": "设备桥：在用户手机打开应用（外部设备写面）",
     "device_open_url": "设备桥：在用户手机打开网址（外部设备写面）",
+    "device_screen_observe": "设备桥：观察用户手机屏幕语义树（外部设备控制面）",
+    "device_screen_capture": "设备桥：截取用户手机屏幕（外部设备高敏读面）",
+    "device_screen_gesture": "设备桥：向用户手机屏幕注入手势/文本（外部设备写面）",
 }
 
 #: 桌面动作族：会改变共享桌面状态，属系统面。

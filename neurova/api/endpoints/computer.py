@@ -765,7 +765,8 @@ async def desktop_takeover(body: DesktopControlRequest,
     desktop_pause.pauseSession(
         str(currentUserTenantId() or ""), body.session_id, ownerKey=uid)
     prev = foreground_lease.forceRelease()
-    token = foreground_lease.acquireForegroundLease(f"manual:{uid}")
+    token = foreground_lease.acquireForegroundLease(
+        f"manual:{uid}", ttlSeconds=0)
     await _broadcastDesktopControl(body.session_id, paused=True, controller=f"manual:{uid}")
     return {"code": 0, "data": {"session_id": body.session_id, "paused": True,
                                 "controller": f"manual:{uid}",

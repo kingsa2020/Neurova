@@ -46,6 +46,7 @@ __all__ = [
 #: 动作直接结构化拒绝（background_unavailable），绝不假装执行。
 BACKGROUND_UNSAFE_ACTIONS = frozenset({
     "open_url", "open_app", "clipboard_read", "screen_observe", "screen_gesture",
+    "screen_capture",
 })
 
 #: 拒绝码 → 用户可读说明（诚实失败面； refusal_code 本身是封闭契约，见 action_result）

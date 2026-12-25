@@ -100,6 +100,15 @@
       "tools_description": 17723,
       "total_always_on_chars": 19159,
       "waiver": "登记-2026-12-24"
+    },
+    {
+      "phase": "§3.3-12-screen-2026-12-25",
+      "date": "2026-12-25",
+      "description": "设备桥屏幕能力落地（device_screen_observe/capture/gesture 三工具）：工具清单 178→181、tools 17723→17981（+258，已按最小描述控在 18000 降级阈值内），rules 1436 不变、total 19159→19417。按维护协议如实登记；等量旧文案清理开项在台账继续挂着，不冒充已完成。",
+      "rules_sections": 1436,
+      "tools_description": 17981,
+      "total_always_on_chars": 19417,
+      "waiver": "§3.3-12-screen-2026-12-25"
     }
   ]
 }

@@ -230,6 +230,8 @@ _NON_REPRODUCIBLE_TOOLS = frozenset({
     "device_open_url", "device_open_app", "device_clipboard_read",
     "device_clipboard_write", "device_app_list", "device_env",
     "device_notification_read",
+    # §3.3-12 屏幕能力族：观察/截屏是瞬时画面，手势注入是设备侧写
+    "device_screen_observe", "device_screen_capture", "device_screen_gesture",
 })
 
 # A2 manifest 投影：快模入口重放会再次执行整批桌面动作，不可重现

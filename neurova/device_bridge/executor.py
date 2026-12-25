@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""``device_*`` 工具的统一执行入口（ToolExecutor 的七个薄委托都落到这里）。
+"""``device_*`` 工具的统一执行入口（ToolExecutor 的十个薄委托都落到这里）。
 
 职责：工具名 → 能力动作归一、参数校验（fail-closed，缺参/越权 scheme 拒绝）、
 从身份通道取 user_id（``get_request_user_id``——移动 WS chat 链路在
@@ -28,7 +28,25 @@ TOOL_ACTIONS: Dict[str, str] = {
     "device_app_list": "app_list",
     "device_env": "device_env",
     "device_notification_read": "notification_read",
+    "device_screen_observe": "screen_observe",
+    "device_screen_gesture": "screen_gesture",
+    "device_screen_capture": "screen_capture",
 }
+
+_SCREEN_GESTURE_OPS = frozenset({
+    "tap", "long_click", "swipe", "type", "back", "click_ref", "set_text",
+})
+def _coordinate(params: Dict[str, Any], key: str) -> Optional[float]:
+    value = params.get(key)
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if number != number or number in (float("inf"), float("-inf")):
+        return None
+    return number
 
 
 def _refused(action: str, refusal_code: str, message: str,
@@ -72,15 +90,57 @@ def _buildPayload(toolName: str, params: Dict[str, Any]) -> Tuple[Optional[Dict[
             return None, _refused("open_app", "missing_params",
                                   "app 必须是应用名或包名")
         return {"app": app}, None
+    if toolName in ("device_screen_observe", "device_screen_capture"):
+        return {}, None
+    if toolName == "device_screen_gesture":
+        op = str(params.get("op") or "").strip()
+        if op not in _SCREEN_GESTURE_OPS:
+            return None, _refused(
+                "screen_gesture", "missing_params",
+                f"op 必须为 {sorted(_SCREEN_GESTURE_OPS)} 之一，得到 {op!r}")
+        payload: Dict[str, Any] = {"op": op}
+        if op in ("tap", "long_click"):
+            x, y = _coordinate(params, "x"), _coordinate(params, "y")
+            if x is None or y is None:
+                return None, _refused("screen_gesture", "missing_params",
+                                      f"{op} 缺 x/y 坐标（须为数值）")
+            payload.update({"x": x, "y": y})
+        elif op == "swipe":
+            coords = {key: _coordinate(params, key) for key in ("x1", "y1", "x2", "y2")}
+            if any(value is None for value in coords.values()):
+                return None, _refused("screen_gesture", "missing_params",
+                                      "swipe 缺 x1/y1/x2/y2（须为数值）")
+            payload.update(coords)
+        elif op == "type":
+            text = str(params.get("text") or "")
+            if not text:
+                return None, _refused("screen_gesture", "missing_params",
+                                      "type 缺 text")
+            payload["text"] = text
+        elif op == "click_ref":
+            ref = str(params.get("ref") or "").strip()
+            if not ref:
+                return None, _refused("screen_gesture", "missing_params",
+                                      "click_ref 缺 ref")
+            payload["ref"] = ref
+        elif op == "set_text":
+            ref = str(params.get("ref") or "").strip()
+            text = str(params.get("text") or "")
+            if not ref or not text:
+                return None, _refused("screen_gesture", "missing_params",
+                                      "set_text 缺 ref/text")
+            payload.update({"ref": ref, "text": text})
+        # back 无参数
+        return payload, None
     # clipboard_read / app_list / device_env 无参数
     return {}, None
 
 
 async def executeDeviceTool(toolName: str, params: Dict[str, Any]) -> Dict[str, Any]:
-    """ToolExecutor → 设备桥的唯一入口（七个 device_* 工具的薄委托目标）。"""
+    """ToolExecutor → 设备桥的唯一入口（十个 device_* 工具的薄委托目标）。"""
     action = TOOL_ACTIONS.get(toolName)
     if action is None:
-        # 内部契约错误（分派表只放行七个名字）；显式抛错不静默
+        # 内部契约错误（分派表只放行十个名字）；显式抛错不静默
         raise ValueError(f"未知设备桥工具: {toolName!r}")
     from neurova.computer_use import desktop_pause
 
