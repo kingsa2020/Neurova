@@ -7,8 +7,9 @@
   completed 返回完整工具结果；failed 返回诚实失败原因（如超 park 上限）。
   同一 park_id 重复查询返回同一份已存结果（幂等）。
 
-鉴权与工具面同源（登录用户）；结果读取走 ``tool_executor.parkResultSnapshot``
-单一事实源（进程内主存 → 落盘副本），本模块不自建第二份存储。
+鉴权与工具面同源（登录用户）；结果读取走 ``tool_layers.tool_park.parkResultSnapshot``
+（tool_executor 再导出同一函数）单一事实源（进程内主存 → 落盘副本），
+本模块不自建第二份存储。
 """
 
 from __future__ import annotations
@@ -19,7 +20,6 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from neurova.api.auth import get_current_user
 from neurova.core.logger import get_logger
-from neurova.tool_executor import parkResultSnapshot
 
 logger = get_logger(__name__)
 
@@ -30,6 +30,10 @@ router = APIRouter(dependencies=[Depends(get_current_user)])
 @router.get("/park/{park_id}")
 async def getParkedToolResult(park_id: str):
     """按 park_id 幂等查询 park 中的长命令结果（U8 迟交回灌的 REST 取回面）。"""
+    # 启动性能（2026-12-25）：tool_executor/tool_layers 包导入链（MCP/aiohttp）实测
+    # ~0.8s；本端点命中率低，延迟到实际查结果时再导入，不拖路由注册期。
+    from neurova.tool_layers.tool_park import parkResultSnapshot
+
     entry: Optional[dict] = parkResultSnapshot(park_id)
     if entry is None:
         raise HTTPException(

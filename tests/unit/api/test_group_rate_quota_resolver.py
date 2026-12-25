@@ -37,3 +37,22 @@ def test_blank_username_short_circuits(monkeypatch):
 
     assert groupRatePerMinute("") is None
     assert groupRatePerMinute(None) is None
+
+
+def test_anonymous_client_ip_short_circuits_without_user_group_load(monkeypatch):
+    """限流中间件匿名回退的 client IP 不是登录名：无组可查，不得初始化用户组管理器。
+
+    首个 /health 请求以 client IP 作为配额键进入 resolver；此前无条件
+    `get_user_group_manager()` 解析用户组，实测拖慢启动就绪 ~0.5s。
+    """
+    managerCalls = []
+
+    def spyManager():
+        managerCalls.append(1)
+        return SimpleNamespace(get_groups_for_user=lambda name: [])
+
+    monkeypatch.setattr("neurova.api.group_rate_quota._manager", spyManager)
+
+    assert groupRatePerMinute("127.0.0.1") is None
+    assert groupRatePerMinute("::1") is None
+    assert managerCalls == [], "client IP 不该触发 UserGroupManager 初始化"

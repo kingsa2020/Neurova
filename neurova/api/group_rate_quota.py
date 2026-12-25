@@ -9,11 +9,22 @@
 None，由 firewall 回落全局默认——不能把"查不到"当成 0 把人全拒。
 """
 
+from __future__ import annotations
+
+import ipaddress
 from typing import Optional
 
 from neurova.core.logger import get_logger
 
 logger = get_logger(__name__)
+
+
+def _isIpLiteral(value: str) -> bool:
+    try:
+        ipaddress.ip_address(value)
+        return True
+    except ValueError:
+        return False
 
 
 def _manager():
@@ -23,8 +34,15 @@ def _manager():
 
 
 def groupRatePerMinute(username: Optional[str]) -> Optional[int]:
-    """解析该登录名的组档位每分钟额度；无组/无身份/解析失败一律返回 None。"""
+    """解析该登录名的组档位每分钟额度；无组/无身份/解析失败一律返回 None。
+
+    限流中间件匿名回退的配额键是 client IP（[`RateLimitMiddleware._quotaKey`]），
+    不是登录名：IP 不可能属于任何用户组，这里直接返回 None，避免启动后首个匿名
+    /health 请求误触发 UserGroupManager 整表加载（实测拖慢就绪 ~0.5s）。
+    """
     if not username:
+        return None
+    if _isIpLiteral(str(username).strip()):
         return None
 
     try:

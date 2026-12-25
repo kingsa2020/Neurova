@@ -16,19 +16,22 @@ MCP Client、Tool Router 管理接口:
 任意登录用户无限写入进程内存；按修复教义第 7 条退役。）
 """
 
+from __future__ import annotations
+
 from neurova.core.logger import get_logger
 import time
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from neurova.api.auth import get_current_user
 from neurova.api.deps import require_admin
-from neurova.execution_engine.tool_engine import ToolEngine, ToolStatus
-from neurova.tool_layers.mcp_config import validate_mcp_server_config
 from neurova.core.lazy_singleton import lazySingleton
+
+if TYPE_CHECKING:
+    from neurova.execution_engine.tool_engine import ToolEngine
 
 logger = get_logger(__name__)
 
@@ -42,7 +45,9 @@ _tool_engine: Optional[ToolEngine] = None
 
 @lazySingleton("_tool_engine")
 def get_tool_engine() -> ToolEngine:
-    """获取 ToolEngine 单例"""
+    """获取 ToolEngine 单例（启动性能：重模块延到首次取用再导入）"""
+    from neurova.execution_engine.tool_engine import ToolEngine
+
     return ToolEngine()
 
 
@@ -235,6 +240,7 @@ async def _register_mcp_server(config_raw: Dict[str, Any], role: str,
     """
     from neurova.shared_config import get_shared_config_manager
     from neurova.tool_layers.mcp_client import get_mcp_client
+    from neurova.tool_layers.mcp_config import validate_mcp_server_config
 
     if role != "admin":
         raise HTTPException(
@@ -422,6 +428,7 @@ async def test_mcp_server(
     """
     from neurova.shared_config import get_shared_config_manager
     from neurova.tool_layers.mcp_client import get_mcp_client
+    from neurova.tool_layers.mcp_config import validate_mcp_server_config
 
     entry = get_shared_config_manager().get_mcp_server(server_id)
     if not entry:
@@ -477,6 +484,8 @@ async def list_all_tools(source: Optional[str] = Query(default=None)):
     聚合多源工具：ToolEngine（动态注册）+ agent._builtin_tools（内置工具）。
     支持按来源过滤。ToolEngine 为空时仍返回内置工具列表。
     """
+    from neurova.execution_engine.tool_engine import ToolStatus
+
     engine = get_tool_engine()
     tools = []
     seen_tool_ids = set()  # 按 tool_id 去重

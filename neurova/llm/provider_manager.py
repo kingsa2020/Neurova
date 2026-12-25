@@ -58,6 +58,7 @@ reset 链路(与 MultiModelLLMClient 协同)
 
 import inspect
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import random
@@ -441,6 +442,76 @@ def assertProviderBaseUrlAllowed(baseUrl: str) -> None:
     assert_public_url(url)
 
 
+def _decryptProviderConfigs(providerEntries: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """启动期批量解密 provider/credential 密文（并行 PBKDF2）。
+
+    每个 enc:v2 密文有独立随机 salt，必须各自做 20 万次 PBKDF2 派生；串行
+    25 个密文实测 1.76s。hashlib.pbkdf2_hmac 在 C 层释放 GIL，按密文数开
+    线程并发可把核心装配这一段压到 ~0.4s。结果/失败日志按输入顺序落回，
+    与逐条 `ProviderConfig.from_dict(decrypt=True)` 的错误口径一致：
+    单条解密失败只记 ERROR，不阻断其余 provider 加载。
+    """
+    entries: List[Dict[str, Any]] = []
+    jobs: List[tuple] = []
+    for index, raw in enumerate(providerEntries or []):
+        if not isinstance(raw, dict):
+            entries.append(raw)
+            continue
+        entry = dict(raw)
+        rawCreds = entry.get("credentials")
+        if isinstance(rawCreds, list):
+            entry["credentials"] = [
+                dict(cred) if isinstance(cred, dict) else cred for cred in rawCreds
+            ]
+        entries.append(entry)
+        if entry.get("encrypted_api_key"):
+            jobs.append((
+                "provider", index, -1, entry.get("name", "unknown"),
+                entry["encrypted_api_key"],
+            ))
+        creds = entry.get("credentials")
+        if isinstance(creds, list):
+            for credIndex, cred in enumerate(creds):
+                if isinstance(cred, dict) and cred.get("encrypted_api_key"):
+                    jobs.append((
+                        "credential", index, credIndex, cred.get("credential_id"),
+                        cred["encrypted_api_key"],
+                    ))
+    if not jobs:
+        return entries
+
+    def _decryptOne(job: tuple) -> tuple:
+        try:
+            return job, decrypt_api_key(job[4]), None
+        except Exception as exc:  # noqa: BLE001 - 单条失败不阻断整份配置加载
+            return job, None, exc
+
+    with ThreadPoolExecutor(
+        max_workers=max(1, min(8, len(jobs))), thread_name_prefix="provider-decrypt"
+    ) as pool:
+        outcomes = list(pool.map(_decryptOne, jobs))
+
+    for job, plaintext, error in outcomes:
+        kind, providerIndex, credIndex, label, _cipher = job
+        if error is not None:
+            if kind == "provider":
+                logger.error(
+                    "Failed to decrypt API key for provider %s: %s", label, error,
+                )
+            else:
+                logger.error("Failed to decrypt credential %s: %s", label, error)
+            continue
+        target = (
+            entries[providerIndex]
+            if kind == "provider"
+            else entries[providerIndex]["credentials"][credIndex]
+        )
+        target["api_key"] = plaintext
+        if kind == "provider":
+            logger.info("Decrypted API key for provider %s", label)
+    return entries
+
+
 class LLMProviderManager(Module):
     """LLM 服务商配置管理器"""
 
@@ -520,8 +591,10 @@ class LLMProviderManager(Module):
             with open(self._config_path, "r", encoding="utf-8") as f:
                 configPayload = json.load(f)
 
-            for provider_data in configPayload.get("providers", []):
-                provider = ProviderConfig.from_dict(provider_data, decrypt=True)
+            for provider_data in _decryptProviderConfigs(
+                configPayload.get("providers", [])
+            ):
+                provider = ProviderConfig.from_dict(provider_data, decrypt=False)
                 self._providers[provider.id] = provider
 
             self._default_provider_id = configPayload.get("default_provider_id")

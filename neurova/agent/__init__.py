@@ -27,41 +27,53 @@ Agent 包 — 统一入口
     ContextOrchestrator → neurova.context 包（统一路径）
 """
 
-from neurova.agent.chat_pipeline import ChatContext, ChatPipeline
-from neurova.agent.initialization_manager import (
-    InitializationManager,
-    create_initialization_manager,
-    get_initialization_manager,
-    reset_initialization_manager,
-)
-from neurova.agent.loop_manager import LoopEvent, LoopManager, LoopState
+# 启动性能（2026-12-25）：门面不再急切导入整套对话/工具栈。
+# 此前顶层 import chat_pipeline/loop_manager/tool_execution_manager/tool_executor/
+# mem_core，任何 `from neurova.agent.turn_coordinator import ...`（chat/console 端点、
+# agent_run_ledger 等启动期路径）都会连带把重栈导入一遍——路由注册阶段实测多耗
+# 1~3.6s。改为 PEP 562 按需导入；公开面与对象恒等性不变。
+_LAZY_EXPORT_MODULES = {
+    "Agent": ("neurova.agent_core", "Agent"),
+    "AgentConfig": ("neurova.agent_core", "AgentConfig"),
+    "AgentLLMClient": ("neurova.agent_core", "AgentLLMClient"),
+    "MemCore": ("neurova.mem_core", "MemCore"),
+    "ToolExecutor": ("neurova.tool_executor", "ToolExecutor"),
+    "ChatPipeline": ("neurova.agent.chat_pipeline", "ChatPipeline"),
+    "ChatContext": ("neurova.agent.chat_pipeline", "ChatContext"),
+    "LoopManager": ("neurova.agent.loop_manager", "LoopManager"),
+    "LoopState": ("neurova.agent.loop_manager", "LoopState"),
+    "LoopEvent": ("neurova.agent.loop_manager", "LoopEvent"),
+    "ToolExecutionManager": ("neurova.agent.tool_execution_manager", "ToolExecutionManager"),
+    "ToolExecutionContext": ("neurova.agent.tool_execution_manager", "ToolExecutionContext"),
+    "TimeoutStrategy": ("neurova.agent.tool_execution_manager", "TimeoutStrategy"),
+    "ExecutionStatus": ("neurova.agent.tool_execution_manager", "ExecutionStatus"),
+    "ExecutionEvent": ("neurova.agent.tool_execution_manager", "ExecutionEvent"),
+    "InitializationManager": ("neurova.agent.initialization_manager", "InitializationManager"),
+    "create_initialization_manager": (
+        "neurova.agent.initialization_manager", "create_initialization_manager",
+    ),
+    "get_initialization_manager": (
+        "neurova.agent.initialization_manager", "get_initialization_manager",
+    ),
+    "reset_initialization_manager": (
+        "neurova.agent.initialization_manager", "reset_initialization_manager",
+    ),
+    "register_loop": ("neurova.agent.loops.registry", "register_loop"),
+    "find_agent_loop": ("neurova.agent.loops.registry", "find_agent_loop"),
+}
 
-# 从 loops 子包导入
-from neurova.agent.loops.registry import find_agent_loop, register_loop
-from neurova.agent.tool_execution_manager import (
-    ExecutionEvent,
-    ExecutionStatus,
-    TimeoutStrategy,
-    ToolExecutionContext,
-    ToolExecutionManager,
-)
 
-# ContextOrchestrator 已统一到 neurova.context 包
-# from neurova.agent.context_orchestrator import ContextOrchestrator  # 已删除，使用 neurova.context
-# ToolExecutor 已统一到 neurova.tool_executor
-from neurova.tool_executor import ToolExecutor
-
-# 从 mem_core 导入记忆核心模块
-from neurova.mem_core import MemCore
-
-
-# 延迟导入 Agent 核心类（避免循环导入）
 def __getattr__(name: str):
-    if name in ("Agent", "AgentConfig", "AgentLLMClient"):
-        from neurova.agent_core import Agent, AgentConfig, AgentLLMClient
+    """按需导入公开名（PEP 562）；导入后缓存到模块字典，后续访问零额外开销。"""
+    target = _LAZY_EXPORT_MODULES.get(name)
+    if target is None:
+        raise AttributeError(f"module 'neurova.agent' has no attribute {name!r}")
+    module_path, attr = target
+    import importlib
 
-        return {"Agent": Agent, "AgentConfig": AgentConfig, "AgentLLMClient": AgentLLMClient}[name]
-    raise AttributeError(f"module 'neurova.agent' has no attribute {name!r}")
+    value = getattr(importlib.import_module(module_path), attr)
+    globals()[name] = value
+    return value
 
 
 __all__ = [

@@ -36,6 +36,49 @@ def _subjectLabel(item: Dict[str, Any], kid: str) -> str:
     return str(item.get("title", "") or "").strip() or ("untitled-" + kid)
 
 
+class _ActiveNarrativeIndex:
+    """单个 agent 的当前 active 叙述行查找表（sync/verify 共用单次批量扫描）。
+
+    键=租户+content_key / 租户+object_term；同一键多行时保留 `activeNarrativeFacts`
+    顺序（recorded_at,rowid）中最早的一行，与 `activeNarrativeFact` 原 SQL 的
+    `ORDER BY recorded_at, rowid LIMIT 1` 口径一致。本类只做读缓存，不写库。
+    """
+
+    __slots__ = ("_byContent", "_byObject", "_nextOrder")
+
+    def __init__(self, facts: Iterable[Dict[str, Any]]) -> None:
+        self._byContent: Dict[Tuple[str, str], Tuple[int, Dict[str, Any]]] = {}
+        self._byObject: Dict[Tuple[str, str], Tuple[int, Dict[str, Any]]] = {}
+        self._nextOrder = 0
+        for fact in facts:
+            self.add(fact)
+
+    def add(self, fact: Dict[str, Any]) -> None:
+        order = self._nextOrder
+        self._nextOrder += 1
+        tenant = str(fact.get("tenant_id") or "default")
+        contentKey = str(fact.get("content_key") or "")
+        objectTerm = str(fact.get("object_term") or "")
+        if contentKey:
+            self._byContent.setdefault((tenant, contentKey), (order, fact))
+        if objectTerm:
+            self._byObject.setdefault((tenant, objectTerm), (order, fact))
+
+    def find(self, tenantId: Any, contentKey: str) -> Optional[Dict[str, Any]]:
+        tenant = str(tenantId or "default").strip()
+        key = str(contentKey or "")
+        if not key:
+            return None
+        candidates = []
+        for mapping in (self._byContent, self._byObject):
+            hit = mapping.get((tenant, key))
+            if hit is not None:
+                candidates.append(hit)
+        if not candidates:
+            return None
+        return min(candidates, key=lambda pair: pair[0])[1]
+
+
 class EntryLedger:
     def __init__(self, store: Any, gate: Any = None) -> None:
         self._store = store
@@ -51,6 +94,9 @@ class EntryLedger:
         admitted = 0
 
         for agentId, items in itemsByAgent.items():
+            # 启动期 123 条目逐条 activeNarrativeFact 实测 1.37s（每条一次扫索引+
+            # 排序 SQL）；一次批量装载后内存查表，条数增长不再线性加重启动。
+            activeIndex = _ActiveNarrativeIndex(self._store.activeNarrativeFacts(agentId))
             for item in items:
                 kid, key = _identity(item)
                 if not kid or not key:
@@ -59,7 +105,7 @@ class EntryLedger:
                     # 归档/过期条目不再主张事实；未被认领的旧行由收尾统一 retract。
                     continue
                 tenantId = resolve_tenant(item)
-                held = self._store.activeNarrativeFact(agentId, kid, key, tenantId=tenantId)
+                held = activeIndex.find(tenantId, key)
                 if held:
                     claims.add(held["fact_id"])
                     # 源钟跟随（K-09）：条目重入库前移了源钟，治理行补齐（只前移不倒拨，
@@ -95,7 +141,10 @@ class EntryLedger:
                 # 重新生效，否则条目活着而治理行是收回状态，投影永远不收敛。
                 self._store.reviveRetracted(receipt.factId, reason="条目恢复，重新主张同一说法")
                 claims.add(receipt.factId)
-                confidences[kid] = self._confidenceOf(receipt.factId)
+                admittedFact = self._store.fact(receipt.factId)
+                if admittedFact is not None:
+                    activeIndex.add(admittedFact)
+                confidences[kid] = admittedFact.get("confidence") if admittedFact else None
                 mediums[kid] = self._mediumOf(receipt.factId)
 
         retracted = self._retractUnclaimed(claims)
@@ -108,6 +157,7 @@ class EntryLedger:
         """条目在、治理行不在 ⇒ 分叉清单。只报不改——补投的语义还没定（见工单注记）。"""
         drift: List[str] = []
         for agentId, items in itemsByAgent.items():
+            activeIndex = _ActiveNarrativeIndex(self._store.activeNarrativeFacts(agentId))
             for item in items:
                 kid, key = _identity(item)
                 if not kid:
@@ -116,9 +166,7 @@ class EntryLedger:
                 if not key:
                     continue  # 无内容身份本就不进治理层，不算分叉
                 tenantId = resolve_tenant(item)
-                if self._store.activeNarrativeFact(
-                    agentId, kid, key, tenantId=tenantId
-                ) is None:
+                if activeIndex.find(tenantId, key) is None:
                     drift.append("%s/%s 缺 active 治理行" % (agentId, kid))
         return drift
 

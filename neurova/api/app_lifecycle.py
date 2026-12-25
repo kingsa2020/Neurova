@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import threading
 
 from neurova.core.logger import get_logger
 
@@ -61,6 +62,23 @@ async def _on_startup(app_state: AppState) -> None:
     logger.info("=" * 60)
     logger.info("Neurova API Server starting...")
     logger.info("=" * 60)
+
+    # 启动性能（2026-12-25）：FastAPI 0.165 的 included router 上下文惰性构建
+    # 实测首个 /health 匹配耗 ~1.0s。后台线程与核心组件初始化并行预热，从就绪
+    # 路径上移走；失败只退回首请求时现场构建（warmRouteMatching 内部 fail-soft）。
+    try:
+        from neurova.api.app import _app_instance
+        from neurova.api.app_registry import warmRouteMatching
+
+        if _app_instance is not None:
+            threading.Thread(
+                target=warmRouteMatching,
+                args=(_app_instance,),
+                name="route-match-warmup",
+                daemon=True,
+            ).start()
+    except Exception as _warmErr:  # noqa: BLE001 - 预热接线失败不阻断启动
+        logger.debug("路由匹配上下文预热接线跳过: %s", _warmErr)
 
     # 初始化组件（BUG AUDIT S-13: 原同步直调, Agent/TTS/ASR 等秒级重初始化
     # 阻塞事件循环 → 移入工作线程执行）

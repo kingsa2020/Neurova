@@ -19,6 +19,40 @@ from neurova.api.app_state import AppState
 
 logger = get_logger(__name__)
 
+#: 路由上下文预热用的合成路径：不应命中任何真实端点，只驱动各 included router
+#: 的惰性候选构建（FastAPI 0.165 的 `_IncludedRouter.effective_candidates`）。
+ROUTE_WARM_SCOPE_PATH = "/__neurova_route_warm__"
+
+
+def warmRouteMatching(app: FastAPI) -> None:
+    """预热 FastAPI 惰性路由上下文（启动期后台线程调用，避免阻塞首请求）。
+
+    实测（2026-12-25，FastAPI 0.165.2）：完整应用首次匹配 `/health` 时逐层
+    构建全部 101 个 included router 的 dependant/model field（1422 个路由上下文），
+    消耗约 1.0s；之后同一路由仅 3ms。本函数用不命中任何端点的合成 HTTP scope
+    走一遍全部顶层路由的 `matches()`，把该成本从首个健康检查/首请求前移到
+    启动期（与核心组件初始化并行）。只读路由表，不触发 handler；失败不阻断启动。
+    """
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.3"},
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": ROUTE_WARM_SCOPE_PATH,
+        "raw_path": ROUTE_WARM_SCOPE_PATH.encode("utf-8"),
+        "query_string": b"",
+        "root_path": "",
+        "headers": [],
+        "client": ("127.0.0.1", 0),
+        "server": ("127.0.0.1", 0),
+    }
+    for route in list(getattr(app.router, "routes", []) or []):
+        try:
+            route.matches(scope)
+        except Exception as exc:  # noqa: BLE001 - 预热失败只延迟到首请求，不阻断启动
+            logger.debug("路由上下文预热跳过 %s: %s", type(route).__name__, exc)
+
 
 def _register_routes(app: FastAPI, app_state: AppState) -> None:
     """注册所有 API 路由"""
