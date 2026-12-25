@@ -114,7 +114,8 @@ class TestSandboxProvider:
         prov = WindowsSandboxProvider(guest_port=8765)
         xml = prov.build_wsb("TOKEN123")
         assert "8765" in xml
-        assert "TOKEN123" in xml
+        assert "--token-file" in xml
+        assert "TOKEN123" not in xml, "token 只经只读映射文件下发，不进 .wsb/命令行"
         assert "run_guest_agent.py" in xml
         assert "<Networking>Enable</Networking>" in xml
 

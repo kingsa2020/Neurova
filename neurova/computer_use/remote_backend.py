@@ -52,8 +52,23 @@ class RemoteComputerUseManager:
 
     # ── 与本地 manager 同面的动作 ──────────────────────────────
 
-    def screenshot(self, region: Optional[Tuple[int, int, int, int]] = None) -> Optional[bytes]:
-        out = self._call("screenshot", {"region": region} if region else {})
+    def screenshot(
+        self,
+        region: Any = None,
+        all_screens: bool = False,
+    ) -> Optional[bytes]:
+        params: Dict[str, Any] = {}
+        if region is not None:
+            if isinstance(region, dict):
+                params["region"] = [
+                    region.get("x"), region.get("y"),
+                    region.get("width"), region.get("height"),
+                ]
+            elif isinstance(region, (list, tuple)):
+                params["region"] = [int(v) for v in region]
+            else:
+                params["region"] = region
+        out = self._call("screenshot", params)
         if out.get("png_b64"):
             return base64.b64decode(out["png_b64"])
         return None
@@ -125,6 +140,64 @@ class RemoteComputerUseManager:
             "start_x": start_x, "start_y": start_y, "end_x": end_x, "end_y": end_y,
             "duration": duration, "button": button,
         }).get("success"))
+
+    def launch_app(self, name: Any = None, executable: Any = None,
+                   args: Any = None, cwd: Any = None) -> Dict[str, Any]:
+        params: Dict[str, Any] = {"args": list(args or [])}
+        if name:
+            params["name"] = str(name)
+        if executable:
+            params["executable"] = str(executable)
+        if cwd:
+            params["cwd"] = str(cwd)
+        return self._call("launch_app", params)
+
+    def window_control(self, action: str, hwnd: int,
+                       rect: Optional[Tuple[int, int, int, int]] = None) -> Dict[str, Any]:
+        params: Dict[str, Any] = {"action": str(action or ""), "hwnd": int(hwnd)}
+        if rect is not None:
+            params["rect"] = [int(v) for v in rect]
+        return self._call("window_control", params)
+
+    # ── 补全 manager duck-type 面（§3.3-1）：shell / 剪贴板 / 屏幕度量 ──
+
+    async def shell(
+        self,
+        command: str,
+        timeout: int = 30,
+        runtime_type: str = "local",
+        cwd: Optional[str] = None,
+        env: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        payload: Dict[str, Any] = {"command": command, "timeout": int(timeout or 30)}
+        if cwd:
+            payload["workdir"] = str(cwd)
+        out = await asyncio.to_thread(self._call, "shell", payload)
+        if not isinstance(out, dict):
+            return {"returncode": -1, "stdout": "", "stderr": "", "error": "guest agent 返回格式异常"}
+        return out
+
+    def _getClipboardText(self) -> str:
+        out = self._call("clipboard_get", {})
+        return str(out.get("text") or "") if out.get("success") else ""
+
+    def _setClipboardText(self, text: str) -> bool:
+        out = self._call("clipboard_set", {"text": str(text)})
+        return bool(out.get("success"))
+
+    def _get_virtual_screen_metrics(self) -> Optional[Tuple[int, int, int, int]]:
+        """来宾虚拟屏 (origin_x, origin_y, width, height)（截图坐标空间）。"""
+        meta = self.screen_metadata()
+        if not isinstance(meta, dict):
+            return None
+        origin = meta.get("virtual_origin") or (0, 0)
+        pixels = meta.get("pixel_size") or meta.get("screen_size") or ()
+        try:
+            if len(pixels) < 2 or len(origin) < 2:
+                return None
+            return (int(origin[0]), int(origin[1]), int(pixels[0]), int(pixels[1]))
+        except (TypeError, ValueError):
+            return None
 
     # ── 能力声明（RA-6 真探：从被控端能力广告读取，旧来宾兼容全开）─────
 

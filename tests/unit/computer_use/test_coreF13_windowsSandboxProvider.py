@@ -28,7 +28,8 @@ def testWsbCommandStartsRealGuestEntryOnAllInterfaces():
     assert "run_guest_agent.py" in xml
     assert "--host 0.0.0.0" in xml, "来宾服务必须监听 0.0.0.0，否则宿主不可达"
     assert "--port 8765" in xml
-    assert "--token TOKEN123" in xml
+    assert "--token-file" in xml
+    assert "TOKEN123" not in xml, "一次性 token 不得明文进 .wsb/命令行（§3.3-4）"
 
 
 def testGuestHostConfigurationDrivesBaseUrl():
@@ -48,6 +49,8 @@ def testDestroyKillsAndRemovesWsbFile():
     session = prov.create("u1")
     wsbPath = Path(launched[0][1])
     assert wsbPath.exists()
+    wsbText = wsbPath.read_text(encoding="utf-8")
+    assert session.token not in wsbText, "token 不得落入 .wsb"
     prov.destroy(session)
     assert proc.terminated or proc.killed
     assert not wsbPath.exists(), "destroy 必须清掉临时 .wsb 文件"

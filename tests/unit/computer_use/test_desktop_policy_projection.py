@@ -72,12 +72,13 @@ PINNED_DECISIONS = {
     # J10：剪贴板读取是只读全局资源，各档放行；写入与桌面突变同档
     "computer_clipboard_get": ("proceed", "proceed", "proceed", "proceed"),
     "computer_clipboard_set": ("proceed", "require_sandbox", "require_approval", "require_sandbox"),
-    # P1-2：远程会话寻址是绑定/归还操作，不直接产生桌面变更；各档放行
-    "computer_remote_open": ("proceed", "proceed", "proceed", "proceed"),
+    # §3.3-3 修复：远程会话开关/切换是写绑定（open 领用会话、select/clear/close 改绑定），
+    # 不再声明只读；list 仍只读。沙箱/审核/自动档按普通变更档收口。
+    "computer_remote_open": ("proceed", "require_sandbox", "require_approval", "require_sandbox"),
     "computer_remote_list": ("proceed", "proceed", "proceed", "proceed"),
-    "computer_remote_select": ("proceed", "proceed", "proceed", "proceed"),
-    "computer_remote_clear": ("proceed", "proceed", "proceed", "proceed"),
-    "computer_remote_close": ("proceed", "proceed", "proceed", "proceed"),
+    "computer_remote_select": ("proceed", "require_sandbox", "require_approval", "require_sandbox"),
+    "computer_remote_clear": ("proceed", "require_sandbox", "require_approval", "require_sandbox"),
+    "computer_remote_close": ("proceed", "require_sandbox", "require_approval", "require_sandbox"),
     # P2 录制：不直接改桌面；stop 只落 neurflow 草稿，各档放行
     "computer_record_workflow": ("proceed", "proceed", "proceed", "proceed"),
     "computer_click_text": ("proceed", "require_sandbox", "require_approval", "require_sandbox"),
@@ -247,12 +248,8 @@ class TestMembersMatchDeclarationSurface:
             "computer_probe",
             # J10：剪贴板读取（只读全局剪贴板，不注入输入）
             "computer_clipboard_get",
-            # P1-2：远程会话显式寻址（绑定/切换/归还，不直接改桌面）
-            "computer_remote_open",
+            # P1-2：远程会话清单只读；open/select/clear/close 改会话绑定（§3.3-3 起非只读）
             "computer_remote_list",
-            "computer_remote_select",
-            "computer_remote_clear",
-            "computer_remote_close",
             # P2 录制：录制/归档不直接改桌面（草稿写 neurflow 定义库）
             "computer_record_workflow",
         }

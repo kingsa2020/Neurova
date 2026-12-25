@@ -611,7 +611,7 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
         },
     },
     "computer_remote_open": {
-        "capability": {"readOnly": True, "concurrentSafe": False, "writeScopes": ("shared",)},
+        "capability": {"readOnly": False, "concurrentSafe": False, "writeScopes": ("shared",)},
         "description": "【打开远程桌面】从会话池领用来宾桌面并绑定当前 CUA 会话；多机用 computer_remote_select 切换；失败如实报 provider 错误。",
         "parameters": {"type": "object", "properties": {}, "required": []},
     },
@@ -621,7 +621,7 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
         "parameters": {"type": "object", "properties": {}, "required": []},
     },
     "computer_remote_select": {
-        "capability": {"readOnly": True, "concurrentSafe": False, "writeScopes": ("shared",)},
+        "capability": {"readOnly": False, "concurrentSafe": False, "writeScopes": ("shared",)},
         "description": "【切换远程会话】把 session_id 绑定为当前 CUA 会话（仅本用户会话）。",
         "parameters": {
             "type": "object",
@@ -630,12 +630,12 @@ COMPUTER_SCHEMAS: Dict[str, Dict] = {
         },
     },
     "computer_remote_clear": {
-        "capability": {"readOnly": True, "concurrentSafe": False, "writeScopes": ("shared",)},
+        "capability": {"readOnly": False, "concurrentSafe": False, "writeScopes": ("shared",)},
         "description": "【回到本机】解除当前远程会话绑定，后续 CUA 工具回到本机桌面；不关闭已打开的远程会话。",
         "parameters": {"type": "object", "properties": {}, "required": []},
     },
     "computer_remote_close": {
-        "capability": {"readOnly": True, "concurrentSafe": False, "writeScopes": ("shared",)},
+        "capability": {"readOnly": False, "concurrentSafe": False, "writeScopes": ("shared",)},
         "description": "【关闭远程会话】关闭并归还指定 session_id（若它是当前绑定则先解绑）。",
         "parameters": {
             "type": "object",

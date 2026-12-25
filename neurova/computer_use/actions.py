@@ -49,6 +49,14 @@ def _holdDesktopLane(action: str):
             "用户已暂停 Agent 桌面操作" + (f"（{owner}）" if owner else "") +
             "；等待恢复后再试，或换走用户授权的其他路径",
         )
+    # §3.3-2：远程会话是隔离平面（route=remote/delivery=background），不占本机
+    # 桌面车道/不查本机在场——本机用户在场不应当阻断来宾操控。
+    from neurova.computer_use import get_active_remote_desktop
+
+    if get_active_remote_desktop() is not None:
+        from contextlib import nullcontext
+
+        return nullcontext(action)
     # J3：前台输入族统一查在场/授权（后台 UIA 不走本函数，天然不受影响）。
     from neurova.computer_use import delivery_policy
 

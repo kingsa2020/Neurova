@@ -172,12 +172,10 @@ class TestRegistration:
         assert names <= set(COMPUTER_USE_TOOLS)
 
     def test_read_only_projection(self):
+        """§3.3-3 修复：仅 list 只读；open/select/clear/close 改写会话绑定，非只读。"""
         from neurova.computer_use import runtime_policy as rp
 
-        assert {
-            "computer_remote_open",
-            "computer_remote_list",
-            "computer_remote_select",
-            "computer_remote_clear",
-            "computer_remote_close",
-        } <= rp.desktopReadOnlyTools()
+        assert "computer_remote_list" in rp.desktopReadOnlyTools()
+        for name in ("computer_remote_open", "computer_remote_select",
+                     "computer_remote_clear", "computer_remote_close"):
+            assert name not in rp.desktopReadOnlyTools(), name

@@ -7,16 +7,22 @@
 真机拉起依赖 Win Pro + 虚拟化，本模块把**可机械验证的部分**（wsb XML 生成、端口/
 token 注入、生命周期状态机）做实；subprocess 启动器可注入，真实 sandbox.exe 拉起
 留待人工真机验收（立项书 RS-1 验收判据）。
+
+§3.3-4 修复：一次性 token 不再明文进 .wsb 的 LogonCommand / 来宾命令行——改为写入
+仅当前用户可读的临时 token 文件（0600），以只读映射目录挂进来宾，来宾经
+`--token-file` 读取；destroy 时随 .wsb 一同清除。
 """
 
 from __future__ import annotations
 
 import os
 import secrets
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
+from xml.sax.saxutils import escape as _xmlEscape
 
 from neurova.core.logger import get_logger
 from neurova.computer_use.session_pool import DesktopSession, SessionProvider
@@ -35,10 +41,15 @@ _WSB_TEMPLATE = """<Configuration>
       <SandboxFolder>C:\\NeurovaRepo</SandboxFolder>
       <ReadOnly>true</ReadOnly>
     </MappedFolder>
+    <MappedFolder>
+      <HostFolder>{token_dir}</HostFolder>
+      <SandboxFolder>C:\\NeurovaToken</SandboxFolder>
+      <ReadOnly>true</ReadOnly>
+    </MappedFolder>
   </MappedFolders>
   <LogonCommands>
     <SynchronousCommand LogonCommand="true">
-      <CommandLine>cmd /c start /min python C:\\NeurovaRepo\\neurova\\guest_agent\\run_guest_agent.py --host 0.0.0.0 --port {port} --token {token}</CommandLine>
+      <CommandLine>cmd /c start /min python C:\\NeurovaRepo\\neurova\\guest_agent\\run_guest_agent.py --host 0.0.0.0 --port {port} --token-file C:\\NeurovaToken\\token.txt</CommandLine>
     </SynchronousCommand>
   </LogonCommands>
 </Configuration>
@@ -74,28 +85,51 @@ class WindowsSandboxProvider(SessionProvider):
         self._runner = runner or subprocess.Popen
         self._procs: Dict[str, Any] = {}
         self._wsb_paths: Dict[str, str] = {}
+        self._tokenDirs: Dict[str, str] = {}
 
     @property
     def base_url(self) -> str:
         return f"http://{self._guest_host}:{self._port}"
 
-    def build_wsb(self, token: str) -> str:
-        """生成 .wsb 配置文本（确定性，供测试与落盘）。"""
-        return _WSB_TEMPLATE.format(shared_dir=self._shared_dir, port=self._port, token=token)
+    def build_wsb(self, token: str = "", token_dir: Optional[str] = None) -> str:
+        """生成 .wsb 配置文本（确定性；token 值不进 XML，只经只读映射文件下发）。"""
+        return _WSB_TEMPLATE.format(
+            shared_dir=_xmlEscape(str(self._shared_dir)),
+            token_dir=_xmlEscape(str(token_dir or r"C:\NeurovaToken")),
+            port=self._port,
+        )
+
+    def _writeTokenFile(self, token: str, tokenDir: str) -> str:
+        os.makedirs(tokenDir, exist_ok=True)
+        tokenPath = os.path.join(tokenDir, "token.txt")
+        with open(tokenPath, "w", encoding="utf-8") as f:
+            f.write(token)
+        try:
+            os.chmod(tokenPath, 0o600)
+        except OSError:
+            pass
+        return tokenPath
 
     def create(self, user_id: str) -> DesktopSession:
         token = secrets.token_urlsafe(16)
-        wsb = self.build_wsb(token)
-        name = f"neurova-guest-{user_id}-{secrets.token_hex(3)}"
-        # 真实环境：写 wsb 文件 + 拉起 sandbox；此处经注入 runner 执行
+        tokenDir = tempfile.mkdtemp(prefix="nvguest-token-")
         try:
-            proc, path = self._launch(name, wsb)
-        except Exception as e:  # noqa: BLE001
-            logger.warning("Windows Sandbox 拉起失败（user=%s）: %s", user_id, e)
+            self._writeTokenFile(token, tokenDir)
+            wsb = self.build_wsb(token, token_dir=tokenDir)
+            name = f"neurova-guest-{user_id}-{secrets.token_hex(3)}"
+            # 真实环境：写 wsb 文件 + 拉起 sandbox；此处经注入 runner 执行
+            try:
+                proc, path = self._launch(name, wsb)
+            except Exception as e:  # noqa: BLE001
+                logger.warning("Windows Sandbox 拉起失败（user=%s）: %s", user_id, e)
+                raise
+        except Exception:
+            shutil.rmtree(tokenDir, ignore_errors=True)
             raise
         sid = name
         self._procs[sid] = proc
         self._wsb_paths[sid] = path
+        self._tokenDirs[sid] = tokenDir
         return DesktopSession(
             session_id=sid,
             base_url=self.base_url,
@@ -133,3 +167,6 @@ class WindowsSandboxProvider(SessionProvider):
                 Path(path).unlink(missing_ok=True)
             except OSError as e:
                 logger.debug("sandbox wsb 清理失败（忽略）: %s", e)
+        tokenDir = self._tokenDirs.pop(session.session_id, "")
+        if tokenDir:
+            shutil.rmtree(tokenDir, ignore_errors=True)

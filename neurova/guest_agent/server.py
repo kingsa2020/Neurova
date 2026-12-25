@@ -25,8 +25,10 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextvars
 import hmac
 import inspect
+import io
 import itertools
 from typing import Any, Dict, Optional, Tuple
 
@@ -59,6 +61,8 @@ SCOPE_BY_KIND: Dict[str, str] = {
     "click_element": "input",
     "set_value": "input",
     "shell": "shell",
+    "launch_app": "shell",
+    "window_control": "input",
     "clipboard_get": "clipboard",
     "clipboard_set": "clipboard",
 }
@@ -134,6 +138,45 @@ def _ackStatus(result: Any) -> str:
     return "applied"
 
 
+def _parseRegion(region: Any) -> Optional[Tuple[int, int, int, int]]:
+    if isinstance(region, dict):
+        try:
+            return (
+                int(region["x"]), int(region["y"]),
+                int(region["width"]), int(region["height"]),
+            )
+        except (KeyError, TypeError, ValueError):
+            return None
+    if isinstance(region, (list, tuple)) and len(region) == 4:
+        try:
+            return tuple(int(v) for v in region)  # type: ignore[return-value]
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+def _cropPng(png: bytes, region: Any) -> Optional[bytes]:
+    parsed = _parseRegion(region)
+    if parsed is None or not png:
+        return None
+    x, y, width, height = parsed
+    if width <= 0 or height <= 0:
+        return None
+    from PIL import Image
+
+    img = Image.open(io.BytesIO(png)).convert("RGB")
+    imgW, imgH = img.size
+    left = max(0, min(x, imgW))
+    top = max(0, min(y, imgH))
+    right = max(0, min(x + width, imgW))
+    bottom = max(0, min(y + height, imgH))
+    if right <= left or bottom <= top:
+        return None
+    buf = io.BytesIO()
+    img.crop((left, top, right, bottom)).save(buf, format="PNG")
+    return buf.getvalue()
+
+
 def create_app(manager: Any = None, uia_manager: Any = None, token: Optional[str] = None,
                allowUnauthenticated: bool = False, allowedScopes: Optional[Any] = None) -> FastAPI:
     """构建 guest agent ASGI 应用。manager/uia_manager 注入便于测试
@@ -158,11 +201,19 @@ def create_app(manager: Any = None, uia_manager: Any = None, token: Optional[str
     auth = _make_auth(token, allowUnauthenticated=allowUnauthenticated)
     scopes = _resolveScopes(allowedScopes)
     ackSeq = itertools.count(1)
+    auditKind: "contextvars.ContextVar[str]" = contextvars.ContextVar(
+        "guest_audit_kind", default=""
+    )
 
     def _finish(result: Any) -> Dict[str, Any]:
         out = dict(result) if isinstance(result, dict) else {"result": result}
         out.setdefault("ack_seq", next(ackSeq))
         out.setdefault("status", _ackStatus(out))
+        logger.info(
+            "[GUEST_AUDIT] kind=%s status=%s ack_seq=%s success=%s",
+            auditKind.get() or "?", out.get("status"), out.get("ack_seq"),
+            bool(out.get("success")),
+        )
         return out
 
     def _mgr():
@@ -179,7 +230,7 @@ def create_app(manager: Any = None, uia_manager: Any = None, token: Optional[str
 
         return get_desktop_uia_manager()
 
-    @app.get("/health")
+    @app.get("/health", dependencies=[Depends(auth)])
     async def health():
         return {"ok": True, "agent": "neurova-guest-agent",
                 "protocol_version": PROTOCOL_VERSION}
@@ -206,6 +257,7 @@ def create_app(manager: Any = None, uia_manager: Any = None, token: Optional[str
         mgr = _mgr()
         kind = body.kind
         p = body.params or {}
+        auditKind.set(kind)
         scope = SCOPE_BY_KIND.get(kind)
         if scope is None:
             return _finish({
@@ -226,10 +278,25 @@ def create_app(manager: Any = None, uia_manager: Any = None, token: Optional[str
             if kind == "screenshot":
                 png = await asyncio.to_thread(actions.screenshot_bytes, mgr)
                 if png is None:
-                    result = {"error": "无可用截图后端"}
+                    result: Dict[str, Any] = {"success": False, "error": "无可用截图后端"}
                 else:
+                    region = p.get("region")
+                    if region is not None:
+                        cropped = await asyncio.to_thread(_cropPng, png, region)
+                        if cropped is None:
+                            result = {"success": False, "error": "region 越界或格式非法",
+                                      "code": "missing_params"}
+                            return _finish(result)
+                        png = cropped
                     result = {"success": True, "format": "png", "size_bytes": len(png),
                               "png_b64": base64.b64encode(png).decode("ascii")}
+                    if region is not None:
+                        parsed = _parseRegion(region)
+                        if parsed is not None:
+                            result["region"] = {
+                                "x": parsed[0], "y": parsed[1],
+                                "width": parsed[2], "height": parsed[3],
+                            }
                 return _finish(result)
             if kind == "click":
                 result = await asyncio.to_thread(
@@ -307,6 +374,71 @@ def create_app(manager: Any = None, uia_manager: Any = None, token: Optional[str
                                     "code": "unsupported_method", "status": "unsupported"})
                 wrote = await asyncio.to_thread(setter, str(p.get("text") or ""))
                 return _finish({"success": bool(wrote)})
+            if kind == "launch_app":
+                from neurova.computer_use import window_ops
+
+                args = p.get("args") or []
+                if not isinstance(args, list) or any(not isinstance(a, str) for a in args):
+                    return _finish({"success": False, "error": "args 必须是字符串数组",
+                                    "code": "missing_params"})
+                if p.get("executable"):
+                    outcome = await asyncio.to_thread(
+                        window_ops.launchExecutable, str(p["executable"]), args, p.get("cwd")
+                    )
+                    target = outcome.get("executable") or str(p["executable"])
+                else:
+                    name = str(p.get("name") or "").strip()
+                    shortcut, candidates = await asyncio.to_thread(
+                        window_ops.resolveStartMenuApp, name
+                    )
+                    if shortcut is None:
+                        code = "ambiguous_ref" if candidates else "ref_not_found"
+                        msg = (f"应用名匹配到多个候选，拒绝猜测: {name}"
+                               if candidates else f"Start Menu 未找到应用: {name}")
+                        out = {"success": False, "error": msg, "code": code}
+                        if candidates:
+                            out["candidates"] = [c.stem for c in candidates[:10]]
+                        return _finish(out)
+                    outcome = await asyncio.to_thread(window_ops.launchShortcut, shortcut)
+                    target = str(shortcut)
+                if not outcome.get("ok"):
+                    code = str(outcome.get("code") or "backend_error")
+                    return _finish({"success": False,
+                                    "error": str(outcome.get("error") or "启动失败"),
+                                    "code": code})
+                return _finish({"success": True, "target": target,
+                                "pid": int(outcome.get("pid") or 0)})
+            if kind == "window_control":
+                from neurova.computer_use import window_ops
+
+                actionName = str(p.get("action") or "").strip().lower()
+                try:
+                    hwnd = int(p.get("hwnd") or 0)
+                except (TypeError, ValueError):
+                    hwnd = 0
+                if actionName == "activate":
+                    outcome = await asyncio.to_thread(window_ops.activateWindow, hwnd)
+                elif actionName == "resize":
+                    rect = p.get("rect") or ()
+                    try:
+                        rectTuple = tuple(int(v) for v in rect)
+                    except (TypeError, ValueError):
+                        return _finish({"success": False, "error": "rect 须为四整数",
+                                        "code": "missing_params"})
+                    outcome = await asyncio.to_thread(
+                        window_ops.resizeWindow, hwnd, rectTuple)
+                else:
+                    return _finish({"success": False, "error": "action 须为 activate|resize",
+                                    "code": "missing_params"})
+                resultDict = dict(outcome) if isinstance(outcome, dict) else {
+                    "ok": False, "effect": "refused", "code": "backend_error"}
+                resultDict["success"] = (
+                    bool(resultDict.get("ok"))
+                    or str(resultDict.get("effect") or "") in {
+                        "confirmed", "partial", "suspected_noop", "unverifiable",
+                    }
+                )
+                return _finish(resultDict)
             return _finish({"success": False, "error": f"guest agent 未知动作: {kind}",
                             "status": "unsupported"})
         except Exception as e:  # noqa: BLE001 — guest 语义：错误也回结构化
@@ -349,17 +481,27 @@ def main(argv: Optional[list] = None) -> None:
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=DEFAULT_PORT)
     ap.add_argument("--token", default=None)
+    ap.add_argument("--token-file", default=None,
+                    help="从文件读取 token（推荐；避免明文进命令行/.wsb）")
     for scope in ALL_SCOPES:
         ap.add_argument(f"--allow-{scope}", action=argparse.BooleanOptionalAction,
                         default=True, help=f"允许被控端 {scope} 能力（默认开，--no-{scope} 关闭）")
     args = ap.parse_args(argv)
+    token = args.token
+    if args.token_file:
+        try:
+            from pathlib import Path
+
+            token = Path(args.token_file).read_text(encoding="utf-8").strip()
+        except Exception as exc:  # noqa: BLE001
+            raise RuntimeError(f"读取 guest agent token 文件失败: {exc}") from exc
     scopes = {scope for scope in ALL_SCOPES if getattr(args, f"allow_{scope}")}
     # 同主入口：端口不可用必须在建 app 之前报出（同源判据，见 neurova/core/port_guard.py）。
     from neurova.core.port_guard import preflightPortAvailable
 
     preflightPortAvailable(args.host, args.port)
     uvicorn.run(
-        create_app(token=args.token, allowedScopes=scopes),
+        create_app(token=token, allowedScopes=scopes),
         host=args.host, port=args.port,
     )
 

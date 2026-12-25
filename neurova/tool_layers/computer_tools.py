@@ -813,13 +813,18 @@ class ComputerToolsMixin:
                 return frame_refusal
 
             text = params.get("text", "")
-            # 语义路径：UIA ValuePattern 直接追加（不依赖焦点运气、不抢全局焦点）
+            # 语义路径：UIA ValuePattern 直接追加（仅本地桌面；远程来宾走 guest 动作）
             try:
-                from neurova.computer_use.desktop_uia import get_desktop_uia_manager
+                from neurova.computer_use import get_active_remote_desktop
 
-                semantic = await asyncio.to_thread(
-                    get_desktop_uia_manager().type_text_semantic, text
-                )
+                if get_active_remote_desktop() is not None:
+                    semantic = None
+                else:
+                    from neurova.computer_use.desktop_uia import get_desktop_uia_manager
+
+                    semantic = await asyncio.to_thread(
+                        get_desktop_uia_manager().type_text_semantic, text
+                    )
             except Exception as e:
                 logger.debug("语义输入探测失败（走兜底）: %s", e)
                 semantic = None
@@ -1516,6 +1521,44 @@ class ComputerToolsMixin:
             _ar.attach(result, _ar.refused("win32", "missing_params"))
             await self._emit_computer_event("computer_launch_app", params, result)
             return result
+        # §3.3-1：远程绑定下必须启动来宾应用，绝不落宿主 window_ops
+        from neurova.computer_use import get_active_remote_desktop
+
+        remoteManager = get_active_remote_desktop()
+        if remoteManager is not None:
+            try:
+                remoteOutcome = await asyncio.to_thread(
+                    remoteManager.launch_app, name or None, executable or None,
+                    args or [], params.get("cwd"),
+                )
+            except Exception as exc:  # noqa: BLE001
+                remoteOutcome = {"success": False, "error": f"远程启动失败: {exc}",
+                                 "code": "backend_error"}
+            if not isinstance(remoteOutcome, dict):
+                remoteOutcome = {"success": False, "error": "远程启动返回格式异常",
+                                 "code": "backend_error"}
+            if remoteOutcome.get("success") is True:
+                result = {
+                    "success": True,
+                    "target": str(remoteOutcome.get("target") or ""),
+                    "pid": int(remoteOutcome.get("pid") or 0),
+                    "note": "已在远程来宾启动；窗口是否出现请用 computer_list_windows / computer_verify 复核",
+                }
+                _ar.attach(result, _ar.build(
+                    "remote", "unverifiable", delivery="background",
+                    evidence=["delivery_ack"], retry="reobserve"))
+            else:
+                code = str(remoteOutcome.get("code") or "backend_error")
+                if code not in _ar.REFUSAL_CODES:
+                    code = "backend_error"
+                result = {"success": False,
+                          "error": str(remoteOutcome.get("error") or "远程启动失败"),
+                          "code": code}
+                _ar.attach(result, _ar.refused("remote", code))
+            await self._emit_computer_event("computer_launch_app", params, result)
+            if result.get("success"):
+                await self._emit_action_refreshed_screenshot("computer_launch_app", params, result)
+            return result
         try:
             if executable:
                 outcome = await asyncio.to_thread(
@@ -1655,9 +1698,17 @@ class ComputerToolsMixin:
             return result
         target = matched[0]
         targetHwnd = int(target.get("hwnd") or 0)
+        # §3.3-1：远程绑定下窗口操作走来宾 window_ops，绝不落宿主
+        from neurova.computer_use import get_active_remote_desktop
+
+        remoteManager = get_active_remote_desktop()
         try:
             if action == "activate":
-                outcome = await asyncio.to_thread(window_ops.activateWindow, targetHwnd)
+                if remoteManager is not None:
+                    outcome = await asyncio.to_thread(
+                        remoteManager.window_control, "activate", targetHwnd)
+                else:
+                    outcome = await asyncio.to_thread(window_ops.activateWindow, targetHwnd)
             else:
                 rect = params.get("rect")
                 if not isinstance(rect, dict):
@@ -1683,9 +1734,13 @@ class ComputerToolsMixin:
                         "computer_window_control", params, result
                     )
                     return result
-                outcome = await asyncio.to_thread(
-                    window_ops.resizeWindow, targetHwnd, rectTuple
-                )
+                if remoteManager is not None:
+                    outcome = await asyncio.to_thread(
+                        remoteManager.window_control, "resize", targetHwnd, rectTuple)
+                else:
+                    outcome = await asyncio.to_thread(
+                        window_ops.resizeWindow, targetHwnd, rectTuple
+                    )
         except Exception as exc:  # noqa: BLE001
             result = {"success": False, "error": f"窗口操作失败: {exc}",
                       "code": "backend_error"}
@@ -1984,6 +2039,20 @@ class ComputerToolsMixin:
                 return outcome
             return _ar.confirmed("remote", "background", ["delivery_ack"])
         return _ar.build("global_input", "unverifiable", delivery="foreground", retry="reobserve")
+
+    @staticmethod
+    def _ledgerTarget(tool_name: str, params: Dict) -> str:
+        """§3.3-8：未核实动作台账 target 不回显键入/写入/命令文本。"""
+        safeTargets = {
+            "computer_type": "键入文本",
+            "computer_set_value": "向桌面控件写入",
+            "computer_paste": "粘贴文本",
+            "computer_click_text": "按文本点击",
+            "computer_shell": "执行 shell 命令",
+            "computer_ssh_exec": "远程命令",
+            "computer_doc_edit": "编辑文档",
+        }
+        return safeTargets.get(tool_name) or describe_computer_action(tool_name, params)
 
     @staticmethod
     def _attachRemoteFailure(result: Dict) -> Dict:
@@ -2416,7 +2485,7 @@ class ComputerToolsMixin:
                             tool=tool_name,
                             actionResult=actionResult,
                             actionId=str(result.get("action_id") or ""),
-                            target=describe_computer_action(tool_name, params),
+                            target=self._ledgerTarget(tool_name, params),
                         )
                     except Exception:  # noqa: BLE001 - 索引失败不改变工具结果
                         logger.debug("未核实动作索引写入失败（忽略）", exc_info=True)
@@ -2454,7 +2523,8 @@ class ComputerToolsMixin:
             if screenshot_base64:
                 payload["screenshot"] = screenshot_base64
             if terminal:
-                payload["terminal"] = terminal
+                # §3.3-8：terminal 载荷同样走出口打码（内联凭据形态）
+                payload["terminal"] = maskSensitiveParams(terminal)
             # 按需凭据卡触发：computer_ssh_exec 缺凭据 → 经 WS computer_action 通道透传
             if isinstance(result, dict) and result.get("needs_credential"):
                 payload["needs_credential"] = True

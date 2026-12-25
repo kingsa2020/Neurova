@@ -48,6 +48,37 @@ __all__ = [
 
 #: 结果留档上限（超出截断；回放面只需要判定与主要载荷）
 _RESULT_JSON_MAX = 64 * 1024
+#: §3.3-8：结果留档脱敏字段（键入/命令/stdout 内容不进持久库；只留长度占位）
+_TEXT_RESULT_FIELDS = {
+    "computer_type": ("text",),
+    "computer_paste": ("text",),
+    "computer_set_value": ("value",),
+    "computer_click_text": ("text",),
+    "computer_shell": ("stdout", "stderr", "command"),
+    "computer_ssh_exec": ("stdout", "stderr", "command"),
+    "device_clipboard_write": ("text",),
+    "device_clipboard_read": ("text",),
+}
+
+
+def sanitizeResultForJournal(tool_name: str, result: Any) -> Any:
+    """结果落库前脱敏：敏感键/内联凭据打码 + 文本/命令/输出内容长度占位。"""
+    if not isinstance(result, dict):
+        return result
+    try:
+        from neurova.security.emit_masking import maskSensitiveParams
+
+        sanitized = maskSensitiveParams(result)
+    except Exception:  # noqa: BLE001 - 脱敏面故障按原样（不阻断账本）
+        sanitized = dict(result)
+    fields = _TEXT_RESULT_FIELDS.get(str(tool_name or ""))
+    if fields:
+        for key in fields:
+            value = sanitized.get(key)
+            if isinstance(value, str) and value:
+                sanitized[key] = f"[REDACTED:{len(value)}]"
+        sanitized["result_redacted"] = True
+    return sanitized
 #: running 条目超过该时长仍无终态 → 视为前次执行结果未知（进程崩溃/丢电）
 _STALE_RUNNING_SECONDS = 600.0
 
@@ -432,8 +463,9 @@ class ToolCallJournal:
             self.settle(entry.id, status, error_class=type(exc).__name__, owner=owner)
             raise
         status = "succeeded" if is_success(result) else classifyFailure(result=result)
+        storedResult = sanitizeResultForJournal(tool_name, result)
         try:
-            result_json = json.dumps(result, ensure_ascii=False, default=str)[:_RESULT_JSON_MAX]
+            result_json = json.dumps(storedResult, ensure_ascii=False, default=str)[:_RESULT_JSON_MAX]
         except Exception:  # noqa: BLE001 - 不可序列化结果只留摘要
             result_json = json.dumps({"tool_name": tool_name}, ensure_ascii=False)
         if self.settle(

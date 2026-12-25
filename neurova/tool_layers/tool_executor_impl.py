@@ -1143,11 +1143,12 @@ class ToolExecutor(
             import time as _t
 
             # P2-5 前台输入租约：跨会话互斥（它 session 正在注入前台输入 → 拒）
+            # §3.3-2：远程隔离平面不占本机前台租约（来宾会话互不抢本机输入设备）
             lease_token = None
             if tool_name.startswith("computer_"):
-                from neurova.computer_use import foregroundDesktopTools
+                from neurova.computer_use import foregroundDesktopTools, get_active_remote_desktop
 
-                if tool_name in foregroundDesktopTools():
+                if tool_name in foregroundDesktopTools() and get_active_remote_desktop() is None:
                     lease_token = self._acquireForegroundLease()
                     if lease_token is None:
                         # 增强②：互斥拒绝同样广播面板（CONTROLLER_BUSY 可见）
