@@ -98,6 +98,49 @@ def openSession(user_id: Optional[str]) -> Dict[str, Any]:
     except Exception:
         pool.discard(sid)
         raise
+    capabilitiesInfo: Dict[str, Any] = {}
+
+    def _applyCapabilities(raw: Any) -> None:
+        nonlocal capabilitiesInfo
+        if isinstance(raw, dict) and raw.get("success") is not False:
+            capabilitiesInfo = raw
+            with _lock:
+                rec = _sessions.get(str(session.session_id))
+                if rec is not None:
+                    rec["capabilities"] = raw.get("scopes") if isinstance(
+                        raw.get("scopes"), dict) else {}
+                    rec["missing_permissions_hint"] = list(
+                        raw.get("missing_permissions_hint") or []
+                    )
+
+    getter = getattr(client, "capabilities", None)
+    isRealGuestClient = type(client).__module__.startswith("neurova.guest_agent.client")
+    if callable(getter):
+        if isRealGuestClient:
+            # 真实来宾探测放到后台线程并只等 0.2s：可达时同步拿到广告，
+            # 不可达/DNS 慢时绝不阻塞会话注册（性能优先，稍后自动回填）。
+            def _probe() -> None:
+                try:
+                    try:
+                        raw = getter(timeout=2.0)
+                    except TypeError:
+                        raw = getter()
+                    _applyCapabilities(raw)
+                except Exception:  # noqa: BLE001
+                    pass
+
+            probeThread = threading.Thread(target=_probe, daemon=True)
+            probeThread.start()
+            probeThread.join(0.2)
+        else:
+            try:
+                try:
+                    raw = getter(timeout=0.5)
+                except TypeError:
+                    raw = getter()
+                _applyCapabilities(raw)
+            except Exception:  # noqa: BLE001
+                logger.debug("远程会话能力广告读取失败（按空项继续）", exc_info=True)
     record = {
         "session_id": str(session.session_id),
         "user_id": owner,
@@ -106,6 +149,11 @@ def openSession(user_id: Optional[str]) -> Dict[str, Any]:
         "manager": manager,
         "pool": pool,
         "client": client,
+        "capabilities": capabilitiesInfo.get("scopes") if isinstance(
+            capabilitiesInfo.get("scopes"), dict) else {},
+        "missing_permissions_hint": list(
+            capabilitiesInfo.get("missing_permissions_hint") or []
+        ),
     }
     with _lock:
         _sessions[record["session_id"]] = record
@@ -176,4 +224,6 @@ def _public(record: Dict[str, Any]) -> Dict[str, Any]:
         "user_id": record["user_id"],
         "base_url": record["base_url"],
         "created_at": record["created_at"],
+        "capabilities": dict(record.get("capabilities") or {}),
+        "missing_permissions_hint": list(record.get("missing_permissions_hint") or []),
     }

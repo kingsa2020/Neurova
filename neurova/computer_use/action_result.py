@@ -85,6 +85,8 @@ REFUSAL_CODES = frozenset(
         "frame_expired",           # 观测帧离开快速窗且无法核验/超过弹性窗上限（RA-1）
         "frame_epoch_changed",     # 观测帧代次失效（暂停/接管/远程切换/屏幕元数据变化）
         "frame_changed",           # 观测帧画面已变化（弹性窗指纹比对超阈值）
+        "mode_view_only",          # 控制模式 view（只读观察）：变更类动作被拒（RA-3）
+        "mode_background_no_gui",  # 控制模式 background：GUI 动作被拒（RA-3）
         "controller_busy",         # 另一会话正持有前台输入，拒绝并发操控
         "device_offline",          # 设备桥：无在线设备可派发（重连/唤醒后可重试）
         "device_offline_queued",   # 设备桥：设备离线，命令已入队并发唤醒信令（勿重复下发）
@@ -122,6 +124,8 @@ REFUSAL_RETRY_ADVICE = {
     "frame_expired": "reobserve",
     "frame_epoch_changed": "reobserve",
     "frame_changed": "reobserve",
+    "mode_view_only": "never",
+    "mode_background_no_gui": "never",
     "permission_required": "never",
     "unsupported_method": "never",
     "missing_params": "never",

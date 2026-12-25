@@ -47,6 +47,93 @@ _SERVER_VERSION = "1.0.0"
 #: 挂起面从"没有"变成"有一条"就是新缺陷。DELETE 交给 SDK 自己答 405。
 _ALLOWED_METHODS = ("POST", "DELETE")
 
+#: RA-9 请求面限额：请求体 512 KiB / JSON 深度 32 / 在途并发 32 / 单工具输出 200k 字符
+_MAX_REQUEST_BYTES = 512 * 1024
+_MAX_JSON_DEPTH = 32
+_MAX_INFLIGHT = 32
+_MAX_TOOL_TEXT_CHARS = 200_000
+_INFLIGHT = 0
+_INFLIGHT_LOCK = threading.Lock()
+
+
+def _jsonRpcError(message: str, code: int = -32600, status_code: int = 400) -> JSONResponse:
+    return JSONResponse(
+        {"jsonrpc": "2.0", "id": None, "error": {"code": code, "message": message}},
+        status_code=status_code,
+    )
+
+
+async def _readRequestBody(receive: Receive, limit: int) -> bytes | None:
+    chunks: list = []
+    total = 0
+    while True:
+        message = await receive()
+        if message.get("type") != "http.request":
+            break
+        chunk = message.get("body") or b""
+        total += len(chunk)
+        if total > limit:
+            return None
+        chunks.append(chunk)
+        if not message.get("more_body", False):
+            break
+    return b"".join(chunks)
+
+
+def _depthExceeded(value: object, limit: int) -> bool:
+    stack = [(value, 1)]
+    while stack:
+        node, depth = stack.pop()
+        if isinstance(node, dict):
+            if depth > limit:
+                return True
+            stack.extend((child, depth + 1) for child in node.values())
+        elif isinstance(node, list):
+            if depth > limit:
+                return True
+            stack.extend((child, depth + 1) for child in node)
+    return False
+
+
+def _replayReceive(body: bytes) -> Receive:
+    done = False
+
+    async def _receive() -> Message:
+        nonlocal done
+        if not done:
+            done = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        return {"type": "http.disconnect"}
+
+    return _receive
+
+
+def _acquireInflight() -> bool:
+    global _INFLIGHT
+    with _INFLIGHT_LOCK:
+        if _INFLIGHT >= _MAX_INFLIGHT:
+            return False
+        _INFLIGHT += 1
+        return True
+
+
+def _releaseInflight() -> None:
+    global _INFLIGHT
+    with _INFLIGHT_LOCK:
+        if _INFLIGHT > 0:
+            _INFLIGHT -= 1
+
+
+def _boundedToolText(payload: object) -> str:
+    text = json.dumps(payload, ensure_ascii=False, default=str)
+    if len(text) <= _MAX_TOOL_TEXT_CHARS:
+        return text
+    preview = text[: max(0, _MAX_TOOL_TEXT_CHARS - 512)]
+    return json.dumps(
+        {"truncated": True, "original_chars": len(text), "preview": preview},
+        ensure_ascii=False,
+    )
+
 
 _MCP_SERVER = None
 _MCP_SERVER_LOCK = threading.RLock()
@@ -92,14 +179,18 @@ def _listToolsHandler(caller):
 
     async def _onListTools(_ctx, _params) -> ListToolsResult:
         entries = _get_mcp_server().list_tools(caller=caller)
-        return ListToolsResult(tools=[
-            Tool(
-                name=str(entry["name"]),
-                description=str(entry.get("description", "")),
-                inputSchema=dict(entry.get("inputSchema") or {"type": "object", "properties": {}}),
-            )
-            for entry in entries
-        ])
+        toolEntries = []
+        for entry in entries:
+            kwargs = {
+                "name": str(entry["name"]),
+                "description": str(entry.get("description", "")),
+                "inputSchema": dict(entry.get("inputSchema") or {"type": "object", "properties": {}}),
+            }
+            annotations = entry.get("annotations")
+            if isinstance(annotations, dict):
+                kwargs["annotations"] = dict(annotations)
+            toolEntries.append(Tool(**kwargs))
+        return ListToolsResult(tools=toolEntries)
 
     return _onListTools
 
@@ -114,7 +205,7 @@ def _callToolHandler(caller):
             )
         payload = outcome.get("result") if "result" in outcome else outcome
         return CallToolResult(
-            content=[TextContent(type="text", text=json.dumps(payload, ensure_ascii=False, default=str))],
+            content=[TextContent(type="text", text=_boundedToolText(payload))],
             isError=False,
         )
 
@@ -260,12 +351,40 @@ class _McpFaceAsgi:
         # §3 身份只有一条通道，且只在请求边界写一次；口径与 /v1/chat 同源（令牌的 user_id）。
         set_request_user_id((current_user or {}).get("user_id") or None)
 
-        manager = StreamableHTTPSessionManager(
-            app=self._serverFactory(_callerPrincipal(current_user)),
-            stateless=True, json_response=True
-        )
-        async with manager.run():
-            await manager.handle_request(scope, receive, _StatusCodeFix(send))
+        try:
+            body = await _readRequestBody(receive, _MAX_REQUEST_BYTES)
+        except Exception:  # noqa: BLE001 - 读体失败按空体交给 SDK 处理
+            body = b""
+        if body is None:
+            await _jsonRpcError(
+                "MESSAGE_TOO_LARGE: 请求体超过 512 KiB", status_code=413
+            )(scope, receive, send)
+            return
+        if body:
+            try:
+                parsedBody = json.loads(body.decode("utf-8"))
+            except Exception:  # noqa: BLE001 - 畸形 JSON 交给 SDK 保持既有 400 语义
+                parsedBody = None
+            if parsedBody is not None and _depthExceeded(parsedBody, _MAX_JSON_DEPTH):
+                await _jsonRpcError(
+                    "JSON_DEPTH_EXCEEDED: JSON 深度超过 32", status_code=400
+                )(scope, receive, send)
+                return
+        if not _acquireInflight():
+            await _jsonRpcError(
+                "BUSY: 在途请求超过 32", code=-32000, status_code=429
+            )(scope, receive, send)
+            return
+        try:
+            replayReceive = _replayReceive(body)
+            manager = StreamableHTTPSessionManager(
+                app=self._serverFactory(_callerPrincipal(current_user)),
+                stateless=True, json_response=True
+            )
+            async with manager.run():
+                await manager.handle_request(scope, replayReceive, _StatusCodeFix(send))
+        finally:
+            _releaseInflight()
 
 
 def mountFace(app, prefix: str, description: str) -> None:

@@ -1002,6 +1002,8 @@ class ToolGovernanceMixin:
             return "remote"
         if tool_name == "computer_shell":
             return "shell"
+        if tool_name.startswith("device_"):
+            return "device"
         if tool_name.startswith("browser_"):
             return "playwright_role"
         return "global_input"

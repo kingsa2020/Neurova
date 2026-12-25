@@ -654,6 +654,12 @@ class DesktopControlRequest(BaseModel):
     session_id: str = Field(..., description="目标会话 id")
 
 
+class DesktopControlModeRequest(DesktopControlRequest):
+    mode: str = Field(..., description="会话控制模式：view（只读观察）|background（终端/远程/设备）|operate（全量 GUI）")
+    ttl_seconds: Optional[int] = Field(default=None, description="可选滑动租约秒数（缺省/0=不过期；到期自动回落 fallback）")
+    fallback_mode: Optional[str] = Field(default=None, description="可选租约到期回落档 view|background（禁 operate）")
+
+
 def _requireSessionController(session_id, current_user, action):
     """会话控制权校验：属主本人或 admin；未知会话 404（暂停一个不存在的
     会话没有意义，不静默）。"""
@@ -673,7 +679,7 @@ def _requireSessionController(session_id, current_user, action):
     return rec
 
 
-async def _broadcastDesktopControl(session_id, *, paused, controller):
+async def _broadcastDesktopControl(session_id, *, paused, controller, control_mode=None):
     """状态广播（computer_action 帧；失败静默不影响控制权操作本身）。
 
     直接 await（create_task 即发即忘在 TestClient 关 loop 前不执行，也不保证
@@ -700,6 +706,8 @@ async def _broadcastDesktopControl(session_id, *, paused, controller):
         }
         # 恒带布尔：状态事件缺省即歧义（前端按"声明才更新"，False 也是事实）
         payload["paused"] = bool(paused)
+        if control_mode is not None:
+            payload["control_mode"] = control_mode
         event = SessionEvent(
             event_type=EventType.COMPUTER_ACTION,
             session_id=session_id,
@@ -814,6 +822,46 @@ async def desktop_foreground_revoke(body: DesktopControlRequest,
         str(currentUserTenantId() or ""), body.session_id
     )
     return {"code": 0, "data": {"session_id": body.session_id, "revoked": revoked}}
+
+
+@router.post("/desktop/control-mode")
+async def desktop_control_mode_set(body: DesktopControlModeRequest,
+                                   current_user: Any = Depends(get_current_user)):
+    """设置会话控制模式（RA-3；属主/admin）：view/background/operate + 可选滑动租约。"""
+    from neurova.auth.user_group_model import currentUserTenantId
+    from neurova.computer_use import control_mode
+
+    _requireSessionController(body.session_id, current_user, "设置控制模式")
+    uid = str((current_user or {}).get("user_id") or "")
+    try:
+        data = control_mode.setMode(
+            str(currentUserTenantId() or ""), body.session_id, body.mode,
+            ttlSeconds=body.ttl_seconds or 0,
+            fallbackMode=body.fallback_mode, owner=uid,
+        )
+    except control_mode.ControlModeError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "missing_params", "message": str(exc)},
+        ) from exc
+    await _broadcastDesktopControl(
+        body.session_id, paused=False, controller=f"mode:{uid}",
+        control_mode={"mode": data["mode"], "fallback": data["fallback"],
+                      "lease_remaining_seconds": data["lease_remaining_seconds"]},
+    )
+    return {"code": 0, "data": data}
+
+
+@router.get("/desktop/control-mode")
+async def desktop_control_mode_get(session_id: str,
+                                   current_user: Any = Depends(get_current_user)):
+    """读取会话当前控制模式（RA-3；属主/admin）。"""
+    from neurova.auth.user_group_model import currentUserTenantId
+    from neurova.computer_use import control_mode
+
+    _requireSessionController(session_id, current_user, "读取控制模式")
+    data = control_mode.status(str(currentUserTenantId() or ""), session_id)
+    return {"code": 0, "data": data}
 
 
 @router.post("/desktop/emergency-stop", dependencies=[Depends(_require_admin_dep())])

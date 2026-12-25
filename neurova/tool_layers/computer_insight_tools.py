@@ -180,6 +180,15 @@ class ComputerInsightToolsMixin:
                 "reason": "lane_error", "error_type": type(exc).__name__,
                 "fallback": "fast_slow",
             }
+        try:
+            from neurova.computer_use import control_mode as _control_mode
+
+            controlModeBlock = _control_mode.status(tenant, session)
+        except Exception as exc:  # noqa: BLE001 - 模式读数失败不拖垮状态面
+            controlModeBlock = {
+                "mode": "unknown", "source": "error",
+                "error_type": type(exc).__name__,
+            }
         return {
             "success": True,
             "tenant_id": tenant,
@@ -188,6 +197,7 @@ class ComputerInsightToolsMixin:
             "paused_detail": desktop_pause.pausedDetail(tenant, session),
             "foreground_lease_owner": foreground_lease.currentOwner(),
             "presence": delivery_policy.status(tenant, session),
+            "control_mode": controlModeBlock,
             "unverified_actions": verification_ledger.count(tenant, session),
             "unverified_recent": verification_ledger.listEntries(
                 tenant, session, limit=5

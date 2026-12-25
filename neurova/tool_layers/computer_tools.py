@@ -783,6 +783,8 @@ class ComputerToolsMixin:
                 params.get("button", "left"),
             )
             success = result.get("success") is True
+            if not success:
+                self._attachRemoteFailure(result)
             if success:
                 result["refreshed_screenshot"] = True
                 result["note"] = ACTION_REFRESH_NOTE
@@ -842,6 +844,8 @@ class ComputerToolsMixin:
                     _ar.attach(result, self._pixel_action_result())
 
             success = result.get("success") is True
+            if not success:
+                self._attachRemoteFailure(result)
             if success:
                 result["refreshed_screenshot"] = True
                 result["note"] = ACTION_REFRESH_NOTE
@@ -875,6 +879,8 @@ class ComputerToolsMixin:
                 params.get("y"),
             )
             success = result.get("success") is True
+            if not success:
+                self._attachRemoteFailure(result)
             if success:
                 result["refreshed_screenshot"] = True
                 result["note"] = ACTION_REFRESH_NOTE
@@ -909,6 +915,8 @@ class ComputerToolsMixin:
                 params.get("interval", 0.05),
             )
             success = result.get("success") is True
+            if not success:
+                self._attachRemoteFailure(result)
             if success:
                 result["refreshed_screenshot"] = True
                 result["note"] = ACTION_REFRESH_NOTE
@@ -939,6 +947,8 @@ class ComputerToolsMixin:
                 actions.paste_text, get_computer_use_manager(), params.get("text")
             )
             success = result.get("success") is True
+            if not success:
+                self._attachRemoteFailure(result)
             if success:
                 result["refreshed_screenshot"] = True
                 result["note"] = ACTION_REFRESH_NOTE
@@ -976,6 +986,8 @@ class ComputerToolsMixin:
                 params.get("button", "left"),
             )
             success = result.get("success") is True
+            if not success:
+                self._attachRemoteFailure(result)
             if success:
                 result["refreshed_screenshot"] = True
                 result["note"] = ACTION_REFRESH_NOTE
@@ -1901,6 +1913,8 @@ class ComputerToolsMixin:
                 result["note"] = ACTION_REFRESH_NOTE
                 _ar.attach(result, self._pixel_action_result())
                 self._invalidateDesktopFrame()
+            else:
+                self._attachRemoteFailure(result)
             await self._emit_computer_event("computer_click_mark", params, result)
             if result.get("success"):
                 await self._emit_action_refreshed_screenshot("computer_click_mark", params, result)
@@ -1956,13 +1970,97 @@ class ComputerToolsMixin:
     @staticmethod
     def _pixel_action_result() -> Dict:
         """像素动作（click/type/scroll/click_mark）的 ActionResult 档：远程会话绑定
-        →route=remote/delivery=background（来宾隔离机，不抢用户真机焦点，回执即确认）；
-        本地→global_input/foreground 诚实档（pyautogui 无投递回执，建议=重新观察）。"""
+        →route=remote/delivery=background（按被控端 ACK 映射，RA-5）；无 ACK 的旧
+        来宾按存量 confirmed(delivery_ack)；本地→global_input/foreground 诚实档
+        （pyautogui 无投递回执，建议=重新观察）。"""
         from neurova.computer_use import action_result as _ar, get_active_remote_desktop
 
-        if get_active_remote_desktop() is not None:
+        remote = get_active_remote_desktop()
+        if remote is not None:
+            from neurova.computer_use.remote_backend import remoteActionOutcome
+
+            outcome = remoteActionOutcome(remote)
+            if outcome is not None and outcome.get("effect") == "confirmed":
+                return outcome
             return _ar.confirmed("remote", "background", ["delivery_ack"])
         return _ar.build("global_input", "unverifiable", delivery="foreground", retry="reobserve")
+
+    @staticmethod
+    def _attachRemoteFailure(result: Dict) -> Dict:
+        """RA-5：远程动作失败时按被控端 ACK 附加结构化 refusal（权限/暂停/不支持）。"""
+        try:
+            from neurova.computer_use import action_result as _ar, get_active_remote_desktop
+
+            remote = get_active_remote_desktop()
+            if remote is None or not isinstance(result, dict):
+                return result
+            from neurova.computer_use.remote_backend import remoteActionOutcome
+
+            outcome = remoteActionOutcome(remote)
+            if outcome is not None and outcome.get("effect") == "refused":
+                _ar.attach(result, outcome)
+        except Exception:  # noqa: BLE001 - ACK 映射失败不改变失败事实
+            logger.debug("远程失败 ACK 映射失败", exc_info=True)
+        return result
+
+    def _controlModeGate(self, tool_name: str) -> Optional[Dict]:
+        """RA-3：会话级控制模式三态闸（view/background/operate + 滑动租约）。
+
+        默认档等价现状（operate，零能力损失）；按会话/渠道显式授权或灰度。
+        观察类（readOnly）任何档放行；其余按工具声明投影判定。
+        """
+        try:
+            from neurova.computer_use import control_mode
+
+            sessionKey = self._somSessionKey()
+            if control_mode.fastPathAllows(sessionKey, tool_name):
+                return None
+            from neurova.auth.user_group_model import currentUserTenantId
+
+            verdict = control_mode.gateTool(
+                str(currentUserTenantId() or ""), sessionKey, tool_name
+            )
+        except Exception:  # noqa: BLE001 - 模式闸异常不阻断（默认档等价现状）
+            return None
+        if verdict is None:
+            return None
+        return self._gate_refusal(
+            tool_name,
+            verdict["code"],
+            verdict.get("message") or verdict["code"],
+            control_mode={
+                "mode": verdict.get("mode"),
+                "required": verdict.get("required"),
+                "fallback": verdict.get("fallback"),
+                "lease_remaining_seconds": verdict.get("lease_remaining_seconds", 0.0),
+            },
+        )
+
+    def _desktopPauseGate(self, tool_name: str) -> Optional[Dict]:
+        """RA-4：暂停位统一咽喉——覆盖全部 Agent 变更类控制工具（观察类照常）。
+
+        素材：computer_* / device_* 中 readOnly 声明的工具不受暂停影响；其余
+        （含 shell/SSH/远程会话/设备桥写入）在暂停期间拒绝**新调用**（在途不杀）。
+        """
+        try:
+            from neurova.computer_use import desktop_pause
+
+            if not desktop_pause.currentPaused():
+                return None
+            if tool_name.startswith(("computer_", "device_")):
+                from neurova.builtin_tools import get_builtin_tool_capability
+
+                capability = get_builtin_tool_capability(tool_name)
+                if capability is not None and capability.readOnly:
+                    return None
+            owner = desktop_pause.currentPausedOwner()
+            message = (
+                "用户已暂停 Agent 控制" + (f"（{owner}）" if owner else "")
+                + "：观察类照常；变更类工具（含 shell/SSH/设备桥）暂停期间拒绝新调用，恢复后再试"
+            )
+            return self._gate_refusal(tool_name, "desktop_paused", message)
+        except Exception:  # noqa: BLE001 - 门禁异常不阻断（其余闸仍有暂停位）
+            return None
 
     async def _checkDesktopFrame(self, tool_name: str, frame_id: Any) -> Optional[Dict]:
         """携带 frame_id 的坐标/基线动作先过帧新鲜度；过期/未知帧 fail-closed。

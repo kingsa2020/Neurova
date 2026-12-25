@@ -1105,6 +1105,19 @@ class ToolExecutor(
                     f"参数非法: {e}",
                     supported=sorted(_COMPUTER_TOOL_PARAM_KEYS.get(tool_name) or ()),
                 )
+        # RA-4：暂停位统一咽喉（观察类照常；变更类含 shell/SSH/设备桥拒新调用）
+        if tool_name.startswith(("computer_", "device_")):
+            _pauseRefusal = self._desktopPauseGate(tool_name)
+            if _pauseRefusal is not None:
+                if tool_name.startswith("computer_"):
+                    await self._emit_computer_event(tool_name, params, _pauseRefusal)
+                return _pauseRefusal
+            # RA-3：控制模式三态闸（默认 operate 等价现状；到期自动降档）
+            _modeRefusal = self._controlModeGate(tool_name)
+            if _modeRefusal is not None:
+                if tool_name.startswith("computer_"):
+                    await self._emit_computer_event(tool_name, params, _modeRefusal)
+                return _modeRefusal
         # A2/A3：computer_fast 走共享授权器 gateFastPlan（模式门+整批校验+最严策略+风险路由，
         # 同一门位不先走通用单工具门）；通过与其它 computer_* 统一在分发前绑定请求级授权槽。
         _fastAuth = None

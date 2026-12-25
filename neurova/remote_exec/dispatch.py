@@ -189,6 +189,20 @@ def dispatchRemoteCall(
 
     _emit(onEvent, "remote_dispatch_start", dict(baseEvent))
 
+    # RA-4：暂停位覆盖远程执行分派——暂停期间拒绝新调用（不触碰执行体）
+    from neurova.computer_use import desktop_pause
+
+    if desktop_pause.currentPaused():
+        return _finish(RemoteDispatchResult(
+            ok=False,
+            executed=False,
+            phase="paused",
+            retryable=False,
+            endpointId=endpoint.endpointId,
+            kind=endpoint.kind,
+            error="desktop_paused: 用户已暂停 Agent 控制",
+        ))
+
     # ── 1) 准入：形态白名单 + 能力声明复验（拒绝发生在任何执行副作用之前） ──
     if endpoint.kind not in REMOTE_KINDS:
         _emit(onEvent, "remote_dispatch_result", _resultEvent(_PHASE_DISPATCH, False))

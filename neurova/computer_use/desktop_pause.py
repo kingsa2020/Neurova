@@ -103,6 +103,41 @@ def pausedDetail(tenantId: str, sessionKey: str) -> Optional[Dict[str, Any]]:
         return None
 
 
+def currentPaused() -> bool:
+    """当前请求上下文（租户 + 轮会话）是否处于暂停位（RA-4 统一咽喉取数口）。
+
+    快路径：全局无任何暂停位时直接返回 False，不解析租户/身份（零开销）。
+    """
+    with _lock:
+        if not _paused:
+            return False
+    try:
+        from neurova.auth.user_group_model import currentUserTenantId
+        from neurova.core.turn_context import get_turn_session_id
+
+        return checkPaused(
+            str(currentUserTenantId() or ""), get_turn_session_id() or ""
+        )
+    except Exception:  # noqa: BLE001 - 上下文缺失按未暂停（不误伤）
+        return False
+
+
+def currentPausedOwner() -> Optional[str]:
+    """当前请求上下文暂停发起者（未暂停/上下文缺失返回 None）。"""
+    with _lock:
+        if not _paused:
+            return None
+    try:
+        from neurova.auth.user_group_model import currentUserTenantId
+        from neurova.core.turn_context import get_turn_session_id
+
+        return pausedOwner(
+            str(currentUserTenantId() or ""), get_turn_session_id() or ""
+        )
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def resetForTest() -> None:
     """测试隔离：清空全部暂停位（生产勿调）。"""
     with _lock:
@@ -118,5 +153,7 @@ __all__ = [
     "checkPaused",
     "pausedOwner",
     "pausedDetail",
+    "currentPaused",
+    "currentPausedOwner",
     "resetForTest",
 ]

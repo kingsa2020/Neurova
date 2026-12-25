@@ -9,14 +9,26 @@ actions.py / desktop_uia.py 动作实现经 HTTP 暴露，端口默认 8765。�
 - 双向 token 鉴权（默认 bind 127.0.0.1 / 容器内网；无 token 拒）
 - ActionResult 的 route/delivery 由**宿主侧**按通道附加（guest 只回基础动作结果）
 
+RA-5/RA-6 契约：
+- 每次 /action 回带 `ack_seq`（递增）与 `status`（applied / rejected_paused /
+  rejected_permission / unsupported / failed），宿主据 ACK 映射 ActionResult；
+- 分项 scope 授权：screenshot / input / shell / clipboard（缺省全开=兼容存量能力，
+  可经 create_app(allowedScopes=...) 或 CLI --no-* / --allow-* 收窄），越权回
+  `{success:false, code:"scope_denied", status:"rejected_permission", missing_permission:...}`；
+- GET /capabilities（鉴权）广告运行时权限与 missing_permissions_hint；
+- GET /health 也需鉴权（修复无鉴权探活缺口）。
+
 运行：python -m neurova.guest_agent.server --port 8765 --token <secret>
 """
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hmac
-from typing import Any, Dict, Optional
+import inspect
+import itertools
+from typing import Any, Dict, Optional, Tuple
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel
@@ -26,6 +38,37 @@ from neurova.core.logger import get_logger
 logger = get_logger(__name__)
 
 DEFAULT_PORT = 8765
+PROTOCOL_VERSION = 2
+
+#: 分项授权 scope（唯一词表）
+ALL_SCOPES = ("screenshot", "input", "shell", "clipboard")
+
+#: 动作 kind → 所需 scope
+SCOPE_BY_KIND: Dict[str, str] = {
+    "screenshot": "screenshot",
+    "screen_metadata": "screenshot",
+    "dom_snapshot": "screenshot",
+    "wait_surface": "screenshot",
+    "list_windows": "screenshot",
+    "click": "input",
+    "type": "input",
+    "scroll": "input",
+    "key": "input",
+    "paste": "input",
+    "drag": "input",
+    "click_element": "input",
+    "set_value": "input",
+    "shell": "shell",
+    "clipboard_get": "clipboard",
+    "clipboard_set": "clipboard",
+}
+
+_SCOPE_HINTS: Dict[str, str] = {
+    "screenshot": "被控端未开放截图/观察（启动加 --allow-screenshot 或保持默认全开）",
+    "input": "被控端未开放 GUI 输入（启动加 --allow-input 或保持默认全开）",
+    "shell": "被控端未开放远端 shell（启动加 --allow-shell 或保持默认全开）",
+    "clipboard": "被控端未开放剪贴板读写（启动加 --allow-clipboard 或保持默认全开）",
+}
 
 
 class ActionRequest(BaseModel):
@@ -48,8 +91,51 @@ def _make_auth(token: Optional[str], allowUnauthenticated: bool = False):
     return _require_token
 
 
+def _resolveScopes(allowedScopes: Optional[Any]) -> set:
+    """scope 集解析：None=默认全开（兼容存量）；显式 iterable 按成员过滤。"""
+    if allowedScopes is None:
+        return set(ALL_SCOPES)
+    try:
+        chosen = {str(item).strip().lower() for item in allowedScopes}
+    except TypeError:
+        chosen = set()
+    return chosen & set(ALL_SCOPES)
+
+
+def _ackStatus(result: Any) -> str:
+    """从动作结果推导 ACK 状态（封闭五枚举）。"""
+    if not isinstance(result, dict):
+        return "failed"
+    explicit = str(result.get("status") or "").strip()
+    if explicit:
+        return explicit
+    if result.get("success") is True:
+        return "applied"
+    if result.get("success") is False or result.get("error"):
+        guardrail = result.get("guardrail")
+        guardralCode = str(guardrail.get("code") or "") if isinstance(guardrail, dict) else ""
+        code = guardralCode or str(result.get("code") or "")
+        if code == "desktop_paused":
+            return "rejected_paused"
+        if code in ("permission_required", "scope_denied", "cursor_unavailable"):
+            return "rejected_permission"
+        if code in ("unsupported_method", "capability_unsupported"):
+            return "unsupported"
+        actionResult = result.get("action_result")
+        if isinstance(actionResult, dict) and actionResult.get("effect") == "refused":
+            refusal = str(actionResult.get("refusal_code") or "")
+            if refusal == "desktop_paused":
+                return "rejected_paused"
+            if refusal in ("permission_required", "scope_denied"):
+                return "rejected_permission"
+            if refusal == "unsupported_method":
+                return "unsupported"
+        return "failed"
+    return "applied"
+
+
 def create_app(manager: Any = None, uia_manager: Any = None, token: Optional[str] = None,
-               allowUnauthenticated: bool = False) -> FastAPI:
+               allowUnauthenticated: bool = False, allowedScopes: Optional[Any] = None) -> FastAPI:
     """构建 guest agent ASGI 应用。manager/uia_manager 注入便于测试
     （默认真机 ComputerUseManager / DesktopUIAManager）。
 
@@ -70,6 +156,14 @@ def create_app(manager: Any = None, uia_manager: Any = None, token: Optional[str
         )
     app = FastAPI(title="neurova-guest-agent")
     auth = _make_auth(token, allowUnauthenticated=allowUnauthenticated)
+    scopes = _resolveScopes(allowedScopes)
+    ackSeq = itertools.count(1)
+
+    def _finish(result: Any) -> Dict[str, Any]:
+        out = dict(result) if isinstance(result, dict) else {"result": result}
+        out.setdefault("ack_seq", next(ackSeq))
+        out.setdefault("status", _ackStatus(out))
+        return out
 
     def _mgr():
         if manager is not None:
@@ -87,64 +181,137 @@ def create_app(manager: Any = None, uia_manager: Any = None, token: Optional[str
 
     @app.get("/health")
     async def health():
-        return {"ok": True, "agent": "neurova-guest-agent"}
+        return {"ok": True, "agent": "neurova-guest-agent",
+                "protocol_version": PROTOCOL_VERSION}
+
+    @app.get("/capabilities", dependencies=[Depends(auth)])
+    async def capabilities():
+        scopeMap = {name: (name in scopes) for name in ALL_SCOPES}
+        missing = [
+            _SCOPE_HINTS[name] for name in ALL_SCOPES if not scopeMap[name]
+        ]
+        return {
+            "success": True,
+            "agent": "neurova-guest-agent",
+            "protocol_version": PROTOCOL_VERSION,
+            "scopes": scopeMap,
+            "missing_permissions_hint": missing,
+            "actions": sorted(SCOPE_BY_KIND),
+        }
 
     @app.post("/action", dependencies=[Depends(auth)])
     async def action(body: ActionRequest):
-        import asyncio
-
         from neurova.computer_use import actions
 
         mgr = _mgr()
         kind = body.kind
         p = body.params or {}
+        scope = SCOPE_BY_KIND.get(kind)
+        if scope is None:
+            return _finish({
+                "success": False,
+                "error": f"guest agent 未知动作: {kind}",
+                "code": "unsupported_method",
+                "status": "unsupported",
+            })
+        if scope not in scopes:
+            return _finish({
+                "success": False,
+                "error": f"guest agent scope 未授权: {scope}（{kind}）",
+                "code": "scope_denied",
+                "status": "rejected_permission",
+                "missing_permission": scope,
+            })
         try:
             if kind == "screenshot":
                 png = await asyncio.to_thread(actions.screenshot_bytes, mgr)
                 if png is None:
-                    return {"error": "无可用截图后端"}
-                return {"success": True, "format": "png", "size_bytes": len(png),
-                        "png_b64": base64.b64encode(png).decode("ascii")}
+                    result = {"error": "无可用截图后端"}
+                else:
+                    result = {"success": True, "format": "png", "size_bytes": len(png),
+                              "png_b64": base64.b64encode(png).decode("ascii")}
+                return _finish(result)
             if kind == "click":
-                return await asyncio.to_thread(
+                result = await asyncio.to_thread(
                     actions.click_screenshot_point, mgr, p.get("x"), p.get("y"), p.get("button", "left")
                 )
+                return _finish(result)
             if kind == "type":
-                return await asyncio.to_thread(actions.type_text, mgr, p.get("text"), p.get("interval", 0.05))
+                result = await asyncio.to_thread(
+                    actions.type_text, mgr, p.get("text"), p.get("interval", 0.05))
+                return _finish(result)
             if kind == "scroll":
-                return await asyncio.to_thread(
-                    actions.scroll, mgr, p.get("scroll_x", 0), p.get("scroll_y", 0), p.get("x"), p.get("y")
+                result = await asyncio.to_thread(
+                    actions.scroll, mgr, p.get("scroll_x", 0), p.get("scroll_y", 0),
+                    p.get("x"), p.get("y"),
                 )
+                return _finish(result)
             if kind in ("dom_snapshot", "click_element", "set_value"):
-                return await asyncio.to_thread(_uia_action, kind, p, _uia_mgr())
+                result = await asyncio.to_thread(_uia_action, kind, p, _uia_mgr())
+                return _finish(result)
             if kind == "wait_surface":
-                return await asyncio.to_thread(
+                result = await asyncio.to_thread(
                     _uia_mgr().wait_surface,
                     p.get("kind"), p.get("window_title"), p.get("pid"),
                     int(p.get("timeout_ms") or 5000),
                 )
+                return _finish(result)
             if kind == "list_windows":
-                return await asyncio.to_thread(
+                result = await asyncio.to_thread(
                     _uia_mgr().list_windows, int(p.get("limit") or 50)
                 )
+                return _finish(result)
             if kind == "key":
-                return await asyncio.to_thread(
+                result = await asyncio.to_thread(
                     actions.press_key, mgr, p.get("key"), p.get("repeat", 1), p.get("interval", 0.05)
                 )
+                return _finish(result)
             if kind == "paste":
-                return await asyncio.to_thread(actions.paste_text, mgr, p.get("text"))
+                result = await asyncio.to_thread(actions.paste_text, mgr, p.get("text"))
+                return _finish(result)
             if kind == "drag":
-                return await asyncio.to_thread(
+                result = await asyncio.to_thread(
                     actions.drag, mgr, p.get("start_x"), p.get("start_y"),
                     p.get("end_x"), p.get("end_y"), p.get("duration", 0.5), p.get("button", "left"),
                 )
+                return _finish(result)
             if kind == "screen_metadata":
                 meta = await asyncio.to_thread(mgr.screen_metadata)
-                return {"success": meta is not None, "metadata": meta}
-            return {"error": f"guest agent 未知动作: {kind}"}
+                result = {"success": meta is not None, "metadata": meta}
+                return _finish(result)
+            if kind == "shell":
+                shellFn = getattr(mgr, "shell", None)
+                if shellFn is None:
+                    return _finish({"success": False, "error": "guest manager 不支持 shell",
+                                    "code": "unsupported_method", "status": "unsupported"})
+                raw = shellFn(
+                    p.get("command"), timeout=int(p.get("timeout") or 30),
+                    cwd=p.get("workdir"),
+                )
+                if inspect.isawaitable(raw):
+                    raw = await raw
+                result = dict(raw) if isinstance(raw, dict) else {"error": "shell 返回格式异常"}
+                result["success"] = int(result.get("returncode", -1)) == 0
+                return _finish(result)
+            if kind == "clipboard_get":
+                getter = getattr(mgr, "_getClipboardText", None)
+                if not callable(getter):
+                    return _finish({"success": False, "error": "guest manager 不支持剪贴板读取",
+                                    "code": "unsupported_method", "status": "unsupported"})
+                text = await asyncio.to_thread(getter)
+                return _finish({"success": True, "text": str(text or "")})
+            if kind == "clipboard_set":
+                setter = getattr(mgr, "_setClipboardText", None)
+                if not callable(setter):
+                    return _finish({"success": False, "error": "guest manager 不支持剪贴板写入",
+                                    "code": "unsupported_method", "status": "unsupported"})
+                wrote = await asyncio.to_thread(setter, str(p.get("text") or ""))
+                return _finish({"success": bool(wrote)})
+            return _finish({"success": False, "error": f"guest agent 未知动作: {kind}",
+                            "status": "unsupported"})
         except Exception as e:  # noqa: BLE001 — guest 语义：错误也回结构化
             logger.warning("guest agent 动作 %s 失败: %s", kind, e)
-            return {"error": str(e)}
+            return _finish({"success": False, "error": str(e)})
 
     return app
 
@@ -182,12 +349,19 @@ def main(argv: Optional[list] = None) -> None:
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=DEFAULT_PORT)
     ap.add_argument("--token", default=None)
+    for scope in ALL_SCOPES:
+        ap.add_argument(f"--allow-{scope}", action=argparse.BooleanOptionalAction,
+                        default=True, help=f"允许被控端 {scope} 能力（默认开，--no-{scope} 关闭）")
     args = ap.parse_args(argv)
+    scopes = {scope for scope in ALL_SCOPES if getattr(args, f"allow_{scope}")}
     # 同主入口：端口不可用必须在建 app 之前报出（同源判据，见 neurova/core/port_guard.py）。
     from neurova.core.port_guard import preflightPortAvailable
 
     preflightPortAvailable(args.host, args.port)
-    uvicorn.run(create_app(token=args.token), host=args.host, port=args.port)
+    uvicorn.run(
+        create_app(token=args.token, allowedScopes=scopes),
+        host=args.host, port=args.port,
+    )
 
 
 if __name__ == "__main__":

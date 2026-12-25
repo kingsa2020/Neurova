@@ -328,6 +328,8 @@ class ComputerOcrToolsMixin:
             return frame_refusal
         result = await self._clickTextCore(params)
         success = result.get("success") is True
+        if not success:
+            self._attachRemoteFailure(result)
         if success:
             result["refreshed_screenshot"] = True
             result["note"] = ACTION_REFRESH_NOTE

@@ -82,6 +82,10 @@ async def executeDeviceTool(toolName: str, params: Dict[str, Any]) -> Dict[str, 
     if action is None:
         # 内部契约错误（分派表只放行七个名字）；显式抛错不静默
         raise ValueError(f"未知设备桥工具: {toolName!r}")
+    from neurova.computer_use import desktop_pause
+
+    if desktop_pause.currentPaused():
+        return _refused(action, "desktop_paused", "用户已暂停 Agent 控制；恢复后再试")
     payload, refusal = _buildPayload(toolName, params)
     if refusal is not None:
         return refusal

@@ -13,7 +13,9 @@ server 核心与传输分离
 
 from __future__ import annotations
 
+import asyncio
 import json
+import os
 from typing import Any, Dict, List, Optional
 
 from neurova.core.logger import get_logger
@@ -23,7 +25,16 @@ logger = get_logger(__name__)
 _SKILL_PREFIX = "skill:"
 
 _CUA_EXPORT_ENV = "NEUROVA_CUA_MCP_EXPORT"
+_CUA_SCOPES_ENV = "NEUROVA_CUA_MCP_SCOPES"
+_CUA_TASK_TIMEOUT_ENV = "NEUROVA_CUA_MCP_TASK_TIMEOUT_SECONDS"
 _RUN_COMPUTER_TASK = "run_computer_task"
+
+#: CUA 导出授权 scope（RA-9）：缺省 NEUROVA_CUA_MCP_SCOPES 未设=存量全量（能力优先，
+#: 向后兼容）；显式配置后只导出/允许白名单 scope（空值=仅 readonly；只读观察面恒可用）。
+_CUA_SCOPES = ("readonly", "gui", "terminal", "remote")
+_MAX_GOAL_CHARS = 4000
+_MAX_TOOL_OUTPUT_CHARS = 200_000
+_DEFAULT_TASK_TIMEOUT_SECONDS = 120.0
 
 #: 失败文案的取值顺序：`error` 是三条腿共同的拒因位，后三个是"没写成 error 但体里有话"
 #: 的兜底（技能 output / 工具 result / agent 回合 reply）——统一信封不许顺手把内容丢掉。
@@ -172,6 +183,113 @@ class NeurovaMCPServer:
         return os.environ.get(_CUA_EXPORT_ENV, "").strip().lower() in ("1", "true", "yes")
 
     @staticmethod
+    def _cuaExportScopes() -> Optional[set]:
+        """CUA 导出授权 scope 集；None=legacy 未配置（存量全量能力）。"""
+        raw = os.environ.get(_CUA_SCOPES_ENV)
+        if raw is None:
+            return None
+        text = str(raw).strip().lower()
+        if not text:
+            return {"readonly"}
+        if text in ("all", "*"):
+            return set(_CUA_SCOPES)
+        tokens = {part.strip() for part in text.split(",") if part.strip()}
+        valid = tokens & set(_CUA_SCOPES)
+        return valid or {"readonly"}
+
+    @staticmethod
+    def _cuaToolScope(name: str) -> str:
+        """工具所需授权 scope（从既有工具声明投影；只读观察→readonly）。"""
+        if name == _RUN_COMPUTER_TASK:
+            return "gui"
+        if str(name).startswith("computer_remote_") and name != "computer_remote_list":
+            return "remote"
+        from neurova.builtin_tools import get_builtin_tool_capability, get_builtin_tool_flags
+
+        capability = get_builtin_tool_capability(name)
+        if capability is not None and capability.readOnly:
+            return "readonly"
+        flags = get_builtin_tool_flags(name)
+        if flags.get("remote_execution"):
+            return "remote"
+        if flags.get("interactive_desktop"):
+            return "gui"
+        if flags.get("arbitrary_command") or name == "computer_doc_edit":
+            return "terminal"
+        return "gui"
+
+    @classmethod
+    def _cuaScopeAllowed(cls, name: str, scopes: Optional[set]) -> bool:
+        if scopes is None:
+            return True
+        required = cls._cuaToolScope(name)
+        if required == "readonly":
+            return True  # 观察面恒放行（否则 gui/terminal 授权也无法看屏幕）
+        return required in scopes
+
+    @staticmethod
+    def _cuaAnnotations(name: str) -> Dict[str, bool]:
+        """MCP ToolAnnotations 从既有声明投影（不手写第二份名单）。"""
+        if name == _RUN_COMPUTER_TASK:
+            return {"readOnlyHint": False, "destructiveHint": True, "openWorldHint": True}
+        from neurova.builtin_tools import get_builtin_tool_capability
+
+        capability = get_builtin_tool_capability(name)
+        readOnly = bool(capability.readOnly) if capability is not None else False
+        return {
+            "readOnlyHint": readOnly,
+            "destructiveHint": not readOnly,
+            "openWorldHint": True,
+        }
+
+    @classmethod
+    def _boundComputerResult(cls, result: Any, limit: int = _MAX_TOOL_OUTPUT_CHARS) -> Any:
+        """工具输出有界：超限返回带 truncated 标记的结构化摘要（不静默丢字）。"""
+        if not isinstance(result, dict):
+            return result
+        try:
+            text = json.dumps(result, ensure_ascii=False, default=str)
+        except Exception:  # noqa: BLE001 - 不可序列化按摘要降级
+            return {"success": True, "truncated": True,
+                    "preview": str(result)[:2000]}
+        if len(text) <= limit:
+            return result
+        bounded: Dict[str, Any] = {
+            "truncated": True,
+            "original_chars": len(text),
+            "preview": text[: max(0, limit - 1024)],
+        }
+        if "success" in result:
+            bounded["success"] = bool(result.get("success"))
+        if "error" in result:
+            bounded["error"] = str(result.get("error"))[:2000]
+        return bounded
+
+    @staticmethod
+    def _taskTimeoutSeconds() -> float:
+        raw = os.environ.get(_CUA_TASK_TIMEOUT_ENV, "").strip()
+        if not raw:
+            return _DEFAULT_TASK_TIMEOUT_SECONDS
+        try:
+            value = float(raw)
+        except ValueError:
+            return _DEFAULT_TASK_TIMEOUT_SECONDS
+        return max(0.01, min(value, 600.0))
+
+    @classmethod
+    def _suggestClosestTool(cls, name: str) -> str:
+        import difflib
+
+        from neurova.builtin_tools import _BUILTIN_SCHEMAS
+
+        candidates = [
+            key for key in _BUILTIN_SCHEMAS
+            if key.startswith(("computer_", "device_"))
+        ] + [_RUN_COMPUTER_TASK]
+        matches = difflib.get_close_matches(str(name), candidates, n=1, cutoff=0.6)
+        return matches[0] if matches else ""
+
+    @staticmethod
     def _computer_tool_names() -> list:
         from neurova.builtin_tools import _BUILTIN_SCHEMAS
 
@@ -229,22 +347,28 @@ class NeurovaMCPServer:
             try:
                 from neurova.builtin_tools import _BUILTIN_SCHEMAS
 
+                scopes = self._cuaExportScopes()
                 for name in self._computer_tool_names():
+                    if not self._cuaScopeAllowed(name, scopes):
+                        continue
                     spec = _BUILTIN_SCHEMAS.get(name) or {}
                     tools.append({
                         "name": name,
                         "description": spec.get("description", name),
                         "inputSchema": spec.get("parameters", {"type": "object", "properties": {}}),
+                        "annotations": self._cuaAnnotations(name),
                     })
-                tools.append({
-                    "name": _RUN_COMPUTER_TASK,
-                    "description": "【Agent 面】把一个桌面目标交给 Neurova agent 跑一整轮（内部自行观察→语义→动作），返回最终回复",
-                    "inputSchema": {
-                        "type": "object",
-                        "properties": {"goal": {"type": "string", "description": "桌面任务目标"}},
-                        "required": ["goal"],
-                    },
-                })
+                if self._cuaScopeAllowed(_RUN_COMPUTER_TASK, scopes):
+                    tools.append({
+                        "name": _RUN_COMPUTER_TASK,
+                        "description": "【Agent 面】把一个桌面目标交给 Neurova agent 跑一整轮（内部自行观察→语义→动作），返回最终回复",
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {"goal": {"type": "string", "description": "桌面任务目标"}},
+                            "required": ["goal"],
+                        },
+                        "annotations": self._cuaAnnotations(_RUN_COMPUTER_TASK),
+                    })
             except Exception as e:  # noqa: BLE001
                 logger.warning("MCP server: CUA 清单失败: %s", e)
 
@@ -291,7 +415,14 @@ class NeurovaMCPServer:
         if pool is not None and name in (getattr(pool, "skills", {}) or {}):
             return await self._call_skill(name, arguments, caller)
 
-        return {"isError": True, "error": f"未知 MCP 工具: {name}"}
+        suggestion = self._suggestClosestTool(name)
+        error = f"未知 MCP 工具: {name}"
+        if suggestion:
+            error += f"（did_you_mean: {suggestion}）"
+        out: Dict[str, Any] = {"isError": True, "error": error}
+        if suggestion:
+            out["did_you_mean"] = suggestion
+        return out
 
     async def _call_computer(self, name: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
         """默认关时按名调用也拒（导出面与清单同源开关）
@@ -302,6 +433,17 @@ class NeurovaMCPServer:
         """
         if not self._cua_export_active():
             return {"isError": True, "error": "CUA MCP 导出未启用（设 NEUROVA_CUA_MCP_EXPORT=1 且提供 agent）"}
+        scopes = self._cuaExportScopes()
+        if not self._cuaScopeAllowed(name, scopes):
+            required = self._cuaToolScope(name)
+            return {
+                "isError": True,
+                "code": "permission_required",
+                "error": (
+                    f"CUA MCP scope 未授权：{name} 需要 {required!r} scope"
+                    f"（当前已授权 {sorted(scopes or set())}；经 NEUROVA_CUA_MCP_SCOPES 显式授权）"
+                ),
+            }
         agent = self._resolve_agent()
         if agent is None:
             return {"isError": True, "error": "CUA 导出需要 agent"}
@@ -320,15 +462,32 @@ class NeurovaMCPServer:
             goal = str((arguments or {}).get("goal", "")).strip()
             if not goal:
                 return {"isError": True, "error": "run_computer_task 需要 goal"}
-            reply = await agent.chat(goal)
+            if len(goal) > _MAX_GOAL_CHARS:
+                return {
+                    "isError": True,
+                    "code": "missing_params",
+                    "error": f"run_computer_task goal 过长（{len(goal)} 字符，上限 {_MAX_GOAL_CHARS}）",
+                }
+            timeoutS = self._taskTimeoutSeconds()
+            try:
+                reply = await asyncio.wait_for(agent.chat(goal), timeout=timeoutS)
+            except asyncio.TimeoutError:
+                return {
+                    "isError": True,
+                    "code": "timeout",
+                    "error": f"run_computer_task 超时（>{timeoutS:g}s）",
+                }
             if isinstance(reply, dict):
-                return {"success": bool(reply.get("success", True)), "result": reply.get("reply", reply)}
-            return {"success": True, "result": reply}
+                outcome = {"success": bool(reply.get("success", True)), "result": reply.get("reply", reply)}
+            else:
+                outcome = {"success": True, "result": reply}
+            return self._boundComputerResult(outcome)
 
         from neurova.tool_executor import ToolExecutor
 
         executor = ToolExecutor(agent)
-        return await executor.execute(name, dict(arguments or {}))
+        result = await executor.execute(name, dict(arguments or {}))
+        return self._boundComputerResult(result)
 
     def _assembleTurnView(self, agent):
         """把这一发装成「有可见集的回合」——用的就是 chat 主链那**同一个构造口**。

@@ -43,6 +43,16 @@ class GuestAgentClient:
             self._registerOnce()
         return ok
 
+    def capabilities(self, timeout: float = 2.0) -> Dict[str, Any]:
+        """读取被控端能力广告（RA-6；GET /capabilities，带同一 bearer 鉴权）。"""
+        try:
+            r = self._client.get("/capabilities", timeout=timeout)
+            r.raise_for_status()
+            out = r.json()
+        except Exception as e:  # noqa: BLE001
+            return {"success": False, "error": f"guest agent 能力广告不可达: {e}"}
+        return out if isinstance(out, dict) else {}
+
     def action(self, kind: str, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """执行一个来宾桌面动作，返回结构化结果（含 error 时为失败）。"""
         try:
