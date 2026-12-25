@@ -97,12 +97,22 @@ class AtspiNativeClient:
         except Exception:  # noqa: BLE001
             return []
 
-    def _role(self, obj: Any) -> str:
+    def _rawRole(self, obj: Any) -> str:
         try:
-            raw = self._pyatspi.roleToString(obj.role)
+            return str(self._pyatspi.roleToString(obj.role))
         except Exception:  # noqa: BLE001
-            raw = str(getattr(obj, "role", ""))
-        return _normRole(raw)
+            try:
+                return str(getattr(obj, "role", ""))
+            except Exception:  # noqa: BLE001
+                return ""
+
+    def _role(self, obj: Any) -> str:
+        return _normRole(self._rawRole(obj))
+
+    def _isPassword(self, obj: Any) -> bool:
+        if self._rawRole(obj).strip().lower() == "password text":
+            return True
+        return self._state(obj, "STATE_PROTECTED")
 
     def _name(self, obj: Any) -> str:
         try:
@@ -322,6 +332,7 @@ class AtspiNativeClient:
                 "expand_action": expandAction,
                 "toggle_state": (1 if checked else 0)
                 if role in ("checkbox", "radiobutton") else None,
+                "is_password": self._isPassword(handle),
                 "pid": self._appId(self._appFor(handle)),
                 "runtime_id": None,
                 "hwnd": 0,

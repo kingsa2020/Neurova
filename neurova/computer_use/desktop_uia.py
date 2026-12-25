@@ -24,6 +24,10 @@ from typing import Any, Dict, Optional, Tuple
 from neurova.core.logger import get_logger
 from neurova.computer_use import action_result as ar
 from neurova.computer_use import platform as cu_platform
+from neurova.computer_use.accessibility_base import (
+    PASSWORD_REDACTED,
+    maskPasswordElement,
+)
 
 logger = get_logger(__name__)
 
@@ -886,6 +890,8 @@ class DesktopUIAManager:
                     readback = None
                 if readback is not None:
                     session["generation"] += 1
+                    if element.get("is_password"):
+                        readback = PASSWORD_REDACTED
                     return {
                         "success": True,
                         "index": element.get("index"),
@@ -941,10 +947,15 @@ class DesktopUIAManager:
             element = None
         if not element or not element.get("settable"):
             return None
-        current = element.get("value") or ""
+        # RA-7：口令控件公开 value 已打码，追加写入必须用原始值（内部 _raw_value）
+        current = element.get("_raw_value")
+        if current is None:
+            current = element.get("value") or ""
         readback = self._backend.set_value(element, f"{current}{text}")
         if readback is None:
             return None
+        if element.get("is_password"):
+            readback = PASSWORD_REDACTED
         return {
             "success": True,
             "runtime_id": element.get("runtime_id"),
@@ -1409,7 +1420,7 @@ class UiautomationBackend:
             state["alive"] = bool(ctrl.Exists(0, 0))
         except Exception:  # noqa: BLE001 - 存活不可判定（None）≠ 已消失
             state["alive"] = None
-        if element.get("settable"):
+        if element.get("settable") and not element.get("is_password"):
             try:
                 state["value"] = ctrl.GetValuePattern().Value
             except Exception:  # noqa: BLE001
@@ -1707,6 +1718,25 @@ class UiautomationBackend:
                 continue
         return None
 
+    @staticmethod
+    def _isPasswordControl(ctrl: Any) -> bool:
+        """UIA 口令控件判定（IsPassword 属性优先，兼容 GetPropertyValue(30019)）。"""
+        try:
+            raw = getattr(ctrl, "IsPassword", None)
+            if callable(raw):
+                raw = raw()
+            if raw is not None:
+                return bool(raw)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            getter = getattr(ctrl, "GetPropertyValue", None)
+            if callable(getter):
+                return bool(getter(30019))  # UIA_IsPasswordPropertyId
+        except Exception:  # noqa: BLE001
+            pass
+        return False
+
     def _element_info(self, ctrl: Any) -> Optional[Dict[str, Any]]:
         try:
             role = str(getattr(ctrl, "ControlTypeName", "") or "")
@@ -1752,6 +1782,9 @@ class UiautomationBackend:
                 "hwnd": self._safe_hwnd(ctrl),
                 "_control": ctrl,
             }
+            if self._isPasswordControl(ctrl):
+                element["is_password"] = True
+                maskPasswordElement(element)
             # 卡 C：表格坐标（只对可能暴露 pattern 的角色探测；取不到就不加键）
             if role in _GRID_ITEM_ROLES:
                 grid = self._readGridItemPattern(ctrl)

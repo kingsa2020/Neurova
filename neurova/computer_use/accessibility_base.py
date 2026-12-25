@@ -35,6 +35,41 @@ from neurova.core.logger import get_logger
 
 logger = get_logger(__name__)
 
+#: 口令控件值统一打码标记（RA-7；三平台后端唯一事实源）
+PASSWORD_REDACTED = "[REDACTED]"
+
+_PASSWORD_ROLE_MARKERS = frozenset(
+    {"password", "password text", "passwordtext", "securetextfield", "axsecuretextfield"}
+)
+
+
+def elementIsPassword(info: Any) -> bool:
+    """节点是否口令控件：显式 is_password 标记优先，其次角色名兜底。"""
+    if not isinstance(info, dict):
+        return False
+    if info.get("is_password") is True:
+        return True
+    rawRole = str(info.get("role") or "").strip().lower()
+    return rawRole in _PASSWORD_ROLE_MARKERS or rawRole.startswith("axsecure")
+
+
+def maskPasswordElement(element: Dict[str, Any]) -> Dict[str, Any]:
+    """对口令控件打码：公开 value 固定 [REDACTED]，原值仅留内部 _raw_value。
+
+    内部 _raw_value 供语义追加写入（type_text_semantic）使用；公开投影与
+    快照导出会剥掉下划线前缀键，不会泄漏到模型/审计面。
+    """
+    if not isinstance(element, dict):
+        return element
+    if not elementIsPassword(element):
+        return element
+    rawValue = element.get("value")
+    if rawValue is not None and "_raw_value" not in element:
+        element["_raw_value"] = rawValue
+    element["value"] = PASSWORD_REDACTED
+    element["is_password"] = True
+    return element
+
 
 def _rectTuple(rect: Any) -> Optional[Tuple[int, int, int, int]]:
     if not isinstance(rect, (list, tuple)) or len(rect) != 4:
@@ -306,7 +341,7 @@ class AccessibilityBackendBase:
                 windows = None
         return {
             "alive": True,
-            "value": info.get("value"),
+            "value": None if element.get("is_password") else info.get("value"),
             "toggled": info.get("toggle_state"),
             "focused": bool(info.get("focused")),
             "pid": pid,
@@ -341,7 +376,9 @@ class AccessibilityBackendBase:
         }
         if depth is not None:
             element["depth"] = depth
-        return element
+        if elementIsPassword(info):
+            element["is_password"] = True
+        return maskPasswordElement(element)
 
     def _windowFromInfo(self, info: Dict[str, Any], handle: Any) -> Dict[str, Any]:
         window = {

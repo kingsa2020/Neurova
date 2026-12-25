@@ -38,6 +38,7 @@ _ROLE_MAP = {
     "AXGroup": "pane",
     "AXStaticText": "text",
     "AXImage": "image",
+    "AXSecureTextField": "edit",
 }
 
 
@@ -283,6 +284,11 @@ class AxNativeClient:
             if roleRaw is None and self._pid(handle) == 0:
                 return None  # 无效/已销毁的 AXUIElement：alive=False 而非空元素
             role = _normRole(roleRaw)
+            subrole = self._subrole(handle)
+            isPassword = (
+                str(roleRaw or "") == "AXSecureTextField"
+                or subrole == "AXSecureTextField"
+            )
             actions = self._actions(handle)
             lowerActions = {action.lower() for action in actions}
             value = self._copy(handle, "AXValue")
@@ -319,6 +325,7 @@ class AxNativeClient:
                 "toggle_action": toggleAction,
                 "expand_action": expandAction,
                 "toggle_state": toggleState,
+                "is_password": isPassword,
                 "pid": self._pid(handle),
                 "runtime_id": None,
                 "hwnd": 0,
