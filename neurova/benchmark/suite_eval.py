@@ -213,6 +213,7 @@ def registerAllEvalCases() -> int:
     永远为空；这里显式 import + 调各模块幂等 register 函数，返回注册总数。
     """
     from neurova.benchmark import (
+        attachment_cases,
         computer_use_cases,
         evolution_cases,
         graph_extraction_cases,
@@ -222,6 +223,7 @@ def registerAllEvalCases() -> int:
         triage_cases,
     )
 
+    attachment_cases.registerAttachmentCases()
     computer_use_cases.registerComputerUseCases()
     evolution_cases.registerFirstBatch()
     graph_extraction_cases.registerGraphExtractionRoleCases()

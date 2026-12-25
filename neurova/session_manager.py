@@ -37,6 +37,10 @@ logger = get_logger(__name__)
 #: 视图回到 T-10b 之前的形状（只含 user/assistant），等式由判据钉住。
 _TOOL_TURN_VIEW_ENV = "NEUROVA_TOOL_TURN_VIEW"
 
+#: 模型上下文恢复窗口：最多保留最近多少条**落盘消息**（user/assistant 行）。
+#: 工具轮在选中后才展开，不再按展开后的 provider 条数截断（长任务会把任务原文挤掉）。
+RECENT_MODEL_CONTEXT_MAX_MESSAGES = 20
+
 
 def toolTurnViewEnabled() -> bool:
     """工具轮进模型上下文是否启用（默认启用，关闭是逃生动作）。"""
@@ -1570,7 +1574,10 @@ class SessionManager(SessionRepository):
         return all_messages[-max_messages:] if len(all_messages) > max_messages else all_messages
 
     def get_recent_model_context(
-        self, agent_id: str, session_id: str, max_messages: Optional[int] = 20
+        self,
+        agent_id: str,
+        session_id: str,
+        max_messages: Optional[int] = RECENT_MODEL_CONTEXT_MAX_MESSAGES,
     ) -> List[Dict[str, Any]]:
         """会话库 → provider 合法模型上下文（工具轮重建的唯一入口，T-10b R1）。
 
@@ -1578,6 +1585,14 @@ class SessionManager(SessionRepository):
         （展示/统计等既有消费方共用），本方法承担工具轮重建——把落盘的
         `metadata.tool_calls` 展示记录还原成 `assistant.tool_calls` + 配套的
         `role="tool"` 结果消息。改写前者会让全部既有消费方共同承担新语义。
+
+        **窗口口径（2026-12-25 根修）**：`max_messages` 计的是**落盘消息**
+        （user/assistant 行），不是展开后的 provider 条数。旧实现先展开工具轮
+        再按展开条数切 `[-max_messages:]`：一次长任务几十次工具调用就能把用户
+        任务原文挤出窗口；切点落在 assistant 声明上时还会被
+        `while role == "tool": pop(0)` 把整段历史清空。现在先按落盘消息选窗，
+        起点不是 user 时回退到该 assistant 的任务起点 user（不切开一轮），
+        选中后才展开工具行——provider 配对天然完整，user 任务原文不再被工具行挤掉。
 
         旧数据诚实降级（工单 §11.7 第 1 条）：调用侧无 `tool_call_id` 的历史轮次，
         id 与 arguments 的对应关系不在库里，整条降级为 `user` 注记并计数，
@@ -1587,64 +1602,93 @@ class SessionManager(SessionRepository):
         sessions = self._get_session_data_list(agent_id, session_id)
         if not sessions:
             return []
+        entries = self._recentModelEntries(sessions, max_messages)
         if not toolTurnViewEnabled():
             # 回退开关（工单 §11.7 第 3 条）：关闭时视图必须与今天的形状**逐条相等**
-            # ——只含 user/assistant、每条只有 {role, content}。等式由判据钉住，
-            # 不写进注释；这里只保证关闭即走旧投影，不留半开的中间态。
+            # ——只含 user/assistant、每条只有 {role, content}（句柄补全除外：它是
+            # 附件可发现性的历史数据修复，不引入 tool 字段）。等式由判据钉住。
             self._model_context_stats["killswitch_off"] = 1
-            return self._legacyModelContext(sessions, max_messages)
-        # 模型上下文按时间升序（旧→新）；`get_recent_context` 的降序口径属展示面，
-        # 不由本方法继承——顺序即"谁是最近的"这一语义。
-        sessions.sort(key=lambda x: x.get("session_date", ""))
+            return self._legacyModelContext(entries)
         messages: List[Dict[str, Any]] = []
-        for session in sessions:
-            for msg in session.get("messages", []):
-                if not isinstance(msg, dict):
+        for msg in entries:
+            role = msg.get("role", "")
+            content = self._modelContentWithAttachmentHandles(msg)
+            toolEntries = (msg.get("metadata") or {}).get("tool_calls") or []
+            if role == "assistant" and toolEntries:
+                rebuilt = self._rebuildToolTurn(content, toolEntries)
+                if rebuilt is not None:
+                    messages.extend(rebuilt)
+                    self._model_context_stats["rebuilt_pairs"] += 1
                     continue
-                role = msg.get("role", "")
-                content = msg.get("content", "")
-                entries = (msg.get("metadata") or {}).get("tool_calls") or []
-                if role == "assistant" and entries:
-                    rebuilt = self._rebuildToolTurn(content, entries)
-                    if rebuilt is not None:
-                        messages.extend(rebuilt)
-                        self._model_context_stats["rebuilt_pairs"] += 1
-                        continue
-                    self._model_context_stats["degraded_turns"] += 1
-                    messages.append(
-                        {"role": "user", "content": self._degradeToolTurn(entries, content)}
-                    )
-                    continue
-                if role in ("user", "assistant"):
-                    messages.append({"role": role, "content": content})
-        if max_messages is not None and len(messages) > max_messages:
-            messages = messages[-max_messages:]
-            # 截断必须落在轮边界：切点落在 tool 段中间会让声明它的 assistant 留在
-            # 窗口外，直接产出孤儿 tool 行（provider 400）。
-            while messages and messages[0].get("role") == "tool":
-                messages.pop(0)
+                self._model_context_stats["degraded_turns"] += 1
+                messages.append(
+                    {"role": "user", "content": self._degradeToolTurn(toolEntries, content)}
+                )
+                continue
+            if role in ("user", "assistant"):
+                messages.append({"role": role, "content": content})
         return messages
 
-    def _legacyModelContext(
-        self, sessions: List[Dict[str, Any]], max_messages: Optional[int]
+    @staticmethod
+    def _recentModelEntries(
+        sessions: List[Dict[str, Any]], max_messages: Optional[int]
     ) -> List[Dict[str, Any]]:
-        """回退形状：T-10b 之前的模型上下文（只含 user/assistant，仅 {role, content}）。
+        """按时间升序摊平落盘消息并选出最近窗口（截断落在 user 边界）。
 
-        与 `get_recent_context` 同形状但**顺序相反**（那里是展示面降序，模型面必须
-        升序：顺序本身表达"谁是最近的"）。两者是不同消费面，故不互相复用——
-        复用会把展示面的排序口径带进模型面。
+        - 模型面按时间升序（旧→新）；`get_recent_context` 的降序口径属展示面。
+        - 窗口计的是落盘 user/assistant 行；起点若是 assistant，回退到它之前的
+          最近一条 user，保证"任务原文 + 该轮 assistant(+tool 展开)"整轮保留。
         """
         ordered = sorted(sessions, key=lambda x: x.get("session_date", ""))
         rows: List[Dict[str, Any]] = []
         for session in ordered:
             for msg in session.get("messages", []):
-                if not isinstance(msg, dict):
-                    continue
-                if msg.get("role") in ("user", "assistant"):
-                    rows.append({"role": msg["role"], "content": msg.get("content", "")})
-        if max_messages is not None and len(rows) > max_messages:
-            rows = rows[-max_messages:]
-        return rows
+                if isinstance(msg, dict) and msg.get("role") in ("user", "assistant"):
+                    rows.append(msg)
+        if max_messages is None:
+            return rows
+        limit = int(max_messages)
+        if limit <= 0:
+            return []
+        if len(rows) <= limit:
+            return rows
+        start = len(rows) - limit
+        while start > 0 and rows[start].get("role") != "user":
+            start -= 1
+        return rows[start:]
+
+    @staticmethod
+    def _modelContentWithAttachmentHandles(msg: Dict[str, Any]) -> Any:
+        """历史 user 消息缺附件句柄时按 metadata.attachments 补齐（旧会话可发现性）。"""
+        content = msg.get("content", "")
+        metadata = msg.get("metadata")
+        if not isinstance(metadata, dict):
+            return content
+        attachments = metadata.get("attachments")
+        if not isinstance(attachments, list) or not attachments:
+            return content
+        try:
+            from neurova.attachment_handles import appendMissingAttachmentHandles
+
+            return appendMissingAttachmentHandles(str(content or ""), attachments)
+        except Exception:  # noqa: BLE001 - 句柄补齐是增强面，失败保持原文
+            logger.debug("历史附件句柄补齐失败（保留原文）", exc_info=True)
+            return content
+
+    def _legacyModelContext(self, entries: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """回退形状：T-10b 之前的模型上下文（只含 user/assistant，仅 {role, content}）。
+
+        与 `get_recent_context` 同形状但**顺序相反**（那里是展示面降序，模型面必须
+        升序：顺序本身表达"谁是最近的"）。两者是不同消费面，故不互相复用——
+        复用会把展示面的排序口径带进模型面。入参已是选好窗口的落盘条目。
+        """
+        return [
+            {
+                "role": msg["role"],
+                "content": self._modelContentWithAttachmentHandles(msg),
+            }
+            for msg in entries
+        ]
 
     @staticmethod
     def _rebuildToolTurn(content: str, entries: List[Dict[str, Any]]) -> Optional[List[Dict[str, Any]]]:

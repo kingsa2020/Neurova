@@ -1222,6 +1222,13 @@ class ComputerToolsMixin:
             in_progress_count,
             str(params.get("explanation") or "")[:80],
         )
+        # 中断续接锚点：最新计划随本轮锚点走，取消/失败时由失败落点带进历史。
+        try:
+            from neurova.core.turn_context import setTurnPlanState
+
+            setTurnPlanState(normalized, str(params.get("explanation") or ""))
+        except Exception:  # noqa: BLE001 - 锚点是增强面，故障不影响计划结果
+            logger.debug("登记本轮计划锚点失败（忽略）", exc_info=True)
         return {"success": True, "plan": normalized, "explanation": str(params.get("explanation") or "")}
 
     async def _execute_computer_point_at(self, params: Dict) -> Dict:

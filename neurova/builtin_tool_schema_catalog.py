@@ -197,6 +197,33 @@ BUILTIN_SCHEMAS: Dict[str, Dict] = {
             "required": ["file_path"],
         },
     },
+    "attachment_read": {
+        # 并行能力声明：附件读取只读（files_api 取字节 + extract_attachment_text），无写作用域。
+        "capability": {"readOnly": True, "concurrentSafe": True, "writeScopes": ("none",)},
+        "description": (
+            "【附件读取】按附件句柄 file_id 读取用户上传的附件：返回文件元数据（文件名/类型/大小）"
+            "与抽取出的文本（文本/代码/PDF/Office/CSV/HTML 等）；图片/音视频只返元数据并说明原因。"
+            "【何时用】历史消息里带「附件句柄 file_id=...」而你需要取回上一轮上传的附件/文件时；"
+            "附件落在 data/storage/users/**，file_read/file_list/file_search 看不到它，只能凭 file_id 走本工具。"
+            "【何时不用】Agent 工作区内文件用 file_read/file_parse；SQLite 数据集用 query_database；"
+            "本工具只认 file_id，不收文件路径。"
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "file_id": {
+                    "type": "string",
+                    "description": "【附件读取】按附件句柄 file_id 读取用户上传的附件：返回元数据与可抽取正文；图片/音视频只返元数据。只认附件句柄，不收路径。",
+                },
+                "max_chars": {
+                    "type": "integer",
+                    "description": "返回文本上限（默认 20000，超出截断并标 truncated）",
+                    "default": 20000,
+                },
+            },
+            "required": ["file_id"],
+        },
+    },
     "query_database": {
         # 并行能力声明：语义只读但作用域为共享（执行体经 attachment_dataset.materializeReadOnlyCopy
         # 把只读副本写进共享查询缓存根）⇒ 推导判为不可并行。
@@ -206,7 +233,8 @@ BUILTIN_SCHEMAS: Dict[str, Dict] = {
             "缺省列全部表、每表列定义、行数与样例行；给了 sql 则执行该只读查询。"
             "当附件抽取通道报「未能抽取文本内容」而扩展名是 .db/.sqlite 时用本工具——"
             "那是原始二进制容器，只有它读得出。"
-            "【何时不用】纯文本/代码用 file_read；PDF/Office 文档用 file_parse；"
+            "【何时不用】纯文本/代码用 file_read；工作区文档用 file_parse；"
+            "其他类型的附件按句柄取回用 attachment_read；"
             "平台自有库（users.db 等）与任意路径都不在本工具范围内，它只认附件句柄。"
         ),
         "parameters": {
@@ -699,7 +727,7 @@ BUILTIN_SCHEMAS: Dict[str, Dict] = {
     "project_detail": {
         # 并行能力声明：只读项目详情快照（collaboration_isolation 内存态读）。
         "capability": {"readOnly": True, "concurrentSafe": True, "writeScopes": ("none",)},
-        "description": "【项目详情】查看单个项目的成员、可见性、状态、团队/任务计数与 initiator 标。仅对当前 agent 可见的项目返回（非成员且非公开一律拒绝）。",
+        "description": "【项目详情】查看单个项目的成员、可见性、状态与任务计数；仅对当前 agent 可见的项目返回。",
         "parameters": {
             "type": "object",
             "properties": {
@@ -955,7 +983,7 @@ BUILTIN_SCHEMAS: Dict[str, Dict] = {
     "custom_node_activate": {
         # 并行能力声明：激活会动共享注册表与画布引用面，同批并发与写操作互踩。
         "capability": {"readOnly": False, "concurrentSafe": False, "writeScopes": ("shared",)},
-        "description": "【激活自定义节点】把本构建批次内创建的 draft 节点提升为 active；节点 batch_id 必须与当前 BuildSession 批次一致。",
+        "description": "【激活自定义节点】把本批次 draft 节点提升为 active（batch_id 须与当前 BuildSession 一致）。",
         "parameters": {
             "type": "object",
             "properties": {
@@ -1030,7 +1058,7 @@ BUILTIN_SCHEMAS: Dict[str, Dict] = {
     "workflow_rollback": {
         # 并行能力声明：回滚把共享定义表整体推回旧版本——与任何写同一定义的操作互斥。
         "capability": {"readOnly": False, "concurrentSafe": False, "writeScopes": ("shared",)},
-        "description": "【回滚工作流】回滚到指定版本；不传 target_version 时回到安全版本。回滚本身产生新版本（undo-friendly），安全版本标记不变。",
+        "description": "【回滚工作流】回滚到指定版本（缺省回安全版本）；回滚产生新版本，安全标记不变。",
         "parameters": {
             "type": "object",
             "properties": {
@@ -1044,7 +1072,7 @@ BUILTIN_SCHEMAS: Dict[str, Dict] = {
     "workflow_publish": {
         # 并行能力声明：发布改共享定义的发布态与安全版本基线，并发发布会双写基线。
         "capability": {"readOnly": False, "concurrentSafe": False, "writeScopes": ("shared",)},
-        "description": "【发布工作流】校验并发布（DRAFT→PUBLISHED），同时编译工作流 Agent。发布动作把当前版本设为安全基线；校验或编译失败不改变状态。",
+        "description": "【发布工作流】校验并发布（DRAFT→PUBLISHED）并编译 Agent；失败不改状态。",
         "parameters": {
             "type": "object",
             "properties": {
@@ -1532,7 +1560,7 @@ BUILTIN_SCHEMAS: Dict[str, Dict] = {
     "canvas_remove_node": {
         # 并行能力声明：改动共享画布结构（连删节点与其连线，服务端状态）。
         "capability": {"readOnly": False, "concurrentSafe": False, "writeScopes": ("shared",)},
-        "description": "【删除节点】从画布删除某节点，与其相连的连线会一并删除（返回删除的连线数）。",
+        "description": "【删除节点】从画布删除节点并连带其连线（返回删除连线数）。",
         "parameters": {
             "type": "object",
             "properties": {

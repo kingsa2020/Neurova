@@ -36,6 +36,25 @@ def _safe_json_dumps(obj: Any) -> str:
         return json.dumps({"non_serializable": repr(obj)[:500]})
 
 
+def _pendingToolCallSnapshot(toolCalls: List) -> List[Dict[str, str]]:
+    """把一批 `tool_calls` 归一成中断锚点需要的 {tool_name, arguments} 形态。"""
+    snapshot: List[Dict[str, str]] = []
+    for toolCall in toolCalls or ():
+        if not isinstance(toolCall, dict):
+            continue
+        function = toolCall.get("function")
+        if not isinstance(function, dict):
+            continue
+        name = str(function.get("name") or "").strip()
+        if not name:
+            continue
+        arguments = function.get("arguments")
+        if not isinstance(arguments, str):
+            arguments = _safe_json_dumps(arguments if arguments is not None else {})
+        snapshot.append({"tool_name": name, "arguments": arguments})
+    return snapshot
+
+
 #: 主出口求值的三态动词（与 `gates.StopAction` 不重合：那边是门控意见，
 #: 这边是"循环该怎么办"的落地决定；`done` 不新增门控语义、不做第二套干预通路）。
 LOOP_DONE = "done"
@@ -1048,8 +1067,12 @@ class BaseAgentLoop(ABC):
         )
         _recordBatchShape(batches, self)
 
-        outcomes: List = []
+        from neurova.core.turn_context import setTurnPendingToolCalls
+
         for batch in batches:
+            # 中断续接锚点：批执行前登记本批在途调用；取消发生在批中时
+            # 失败落点读它把“正在执行什么”带进历史，下一轮“继续”有据可依。
+            setTurnPendingToolCalls(_pendingToolCallSnapshot([tc for _, tc in batch.items]))
             if batch.parallel:
                 batch_outcomes = await asyncio.gather(
                     *(self._executeToolCallUnit(tc) for _, tc in batch.items)
@@ -1058,12 +1081,12 @@ class BaseAgentLoop(ABC):
                 batch_outcomes = [
                     await self._executeToolCallUnit(tc) for _, tc in batch.items
                 ]
-            outcomes.extend(batch_outcomes)
-
-        # 回装（原序）：tool 消息 + call/result 展示记录（保持相邻配对契约）
-        for msg, records in outcomes:
-            new_messages.append(msg)
-            self.agent.append_tool_messages(records)
+            # 回装（原序、逐批）：已完成批次的工具记录即刻入账——旧实现等全部
+            # 批次跑完才统一回装，取消命中后一批时前一批已执行结果也一条不落账。
+            for msg, records in batch_outcomes:
+                new_messages.append(msg)
+                self.agent.append_tool_messages(records)
+            setTurnPendingToolCalls([])
 
         # P1-9：工具轮间隙排空插话邮箱——turn 进行中
         # 用户补充的消息以 user 角色并入消息序列，下一次采样即可见

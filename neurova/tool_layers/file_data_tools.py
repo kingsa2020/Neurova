@@ -213,6 +213,73 @@ class FileDataToolsMixin:
         except Exception as e:  # noqa: BLE001 - 失败以诚实体暴露，不吞
             return {"error": f"数据集读取失败: {type(e).__name__}: {e}"}
 
+    async def _execute_attachment_read(self, params: Dict) -> Dict:
+        """按附件句柄 file_id 取回用户上传的附件（跨轮找回上一轮附件用）。
+
+        安全边界（与 query_database 同源）：只认 file_id（形参里没有 file_path），
+        属主校验走 `files_api.get_attachment_info(file_id, 调用者)`，取字节走
+        `files_api.get_attachment_bytes(file_id)` 同一条咽喉；返回体不含服务端路径。
+        正文抽取复用 `attachment_parser.extract_attachment_text` 单源；图片/音视频
+        没有可抽取文本，如实返回元数据与原因，不伪造正文。
+        """
+        from neurova.api.endpoints import files_api
+        from neurova.attachment_parser import (
+            extract_attachment_text,
+            suggestExtractionPrimitive,
+        )
+
+        file_id = str(params.get("file_id") or "").strip()
+        if not file_id:
+            return {"error": "缺少 file_id 参数（附件取用凭证，见历史消息里的附件句柄）"}
+        try:
+            max_chars = int(params.get("max_chars") or 20000)
+        except (TypeError, ValueError):
+            max_chars = 20000
+        max_chars = max(1, min(max_chars, 200000))
+
+        caller_user_id, _agent_id = self._agent_identity()
+        info = files_api.get_attachment_info(file_id, caller_user_id)
+        if not info:
+            return {"error": f"附件不存在或不属于当前用户: {file_id}（跨用户句柄一律拒绝）"}
+
+        data = await asyncio.to_thread(files_api.get_attachment_bytes, file_id)
+        if not data:
+            return {"error": f"附件字节不可读: {file_id}"}
+
+        filename = str(info.get("filename") or "")
+        file_type = str(info.get("file_type") or "file")
+        result: Dict = {
+            "success": True,
+            "file_id": file_id,
+            "filename": filename,
+            "file_type": file_type,
+            "mime_type": str(info.get("mime_type") or ""),
+            "size": int(info.get("size") or len(data)),
+        }
+        text, status = await asyncio.to_thread(
+            extract_attachment_text, data, filename, file_type
+        )
+        if text:
+            result["text"] = text[:max_chars]
+            result["truncated"] = len(text) > max_chars
+            result["extraction_status"] = status
+            return result
+        result["extraction_status"] = status
+        if file_type in ("image", "audio", "video"):
+            result["note"] = (
+                "该类型无文本可抽取，仅返回附件元数据；"
+                "如需画面/语音内容，请由当轮附件通道处理或让用户重新附加。"
+            )
+        else:
+            primitive = suggestExtractionPrimitive(filename, file_type)
+            if primitive and primitive != "attachment_read":
+                result["note"] = (
+                    f"该附件无文本可抽取，仅返回元数据；可按专用原语 `{primitive}` 处理。"
+                )
+            else:
+                result["note"] = "该附件无文本可抽取，仅返回附件元数据。"
+        return result
+
     async def _execute_file_parse(self, params: Dict) -> Dict:
         """执行文档解析（P0-1：PDF/Office 二进制 → 文本，复用 attachment_parser）"""
         max_chars = int(params.get("max_chars") or 50000)

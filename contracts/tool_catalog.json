@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "source": "neurova.builtin_tools._BUILTIN_SCHEMAS",
-  "tool_count": 181,
+  "tool_count": 182,
   "tools": [
     {
       "agent_scope": "all",
@@ -147,6 +147,31 @@
       "external_write": false,
       "min_role": null,
       "name": "asr_transcribe",
+      "read_only": true
+    },
+    {
+      "agent_scope": "all",
+      "args_schema": {
+        "properties": {
+          "file_id": {
+            "description": "【附件读取】按附件句柄 file_id 读取用户上传的附件：返回元数据与可抽取正文；图片/音视频只返元数据。只认附件句柄，不收路径。",
+            "type": "string"
+          },
+          "max_chars": {
+            "default": 20000,
+            "description": "返回文本上限（默认 20000，超出截断并标 truncated）",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "file_id"
+        ],
+        "type": "object"
+      },
+      "description": "【附件读取】按附件句柄 file_id 读取用户上传的附件：返回文件元数据（文件名/类型/大小）与抽取出的文本（文本/代码/PDF/Office/CSV/HTML 等）；图片/音视频只返元数据并说明原因。【何时用】历史消息里带「附件句柄 file_id=...」而你需要取回上一轮上传的附件/文件时；附件落在 data/storage/users/**，file_read/file_list/file_search 看不到它，只能凭 file_id 走本工具。【何时不用】Agent 工作区内文件用 file_read/file_parse；SQLite 数据集用 query_database；本工具只认 file_id，不收文件路径。",
+      "external_write": false,
+      "min_role": null,
+      "name": "attachment_read",
       "read_only": true
     },
     {
@@ -1463,7 +1488,7 @@
         ],
         "type": "object"
       },
-      "description": "【删除节点】从画布删除某节点，与其相连的连线会一并删除（返回删除的连线数）。",
+      "description": "【删除节点】从画布删除节点并连带其连线（返回删除连线数）。",
       "external_write": true,
       "min_role": null,
       "name": "canvas_remove_node",
@@ -3441,7 +3466,7 @@
         ],
         "type": "object"
       },
-      "description": "【激活自定义节点】把本构建批次内创建的 draft 节点提升为 active；节点 batch_id 必须与当前 BuildSession 批次一致。",
+      "description": "【激活自定义节点】把本批次 draft 节点提升为 active（batch_id 须与当前 BuildSession 一致）。",
       "external_write": true,
       "min_role": null,
       "name": "custom_node_activate",
@@ -4716,7 +4741,7 @@
         ],
         "type": "object"
       },
-      "description": "【项目详情】查看单个项目的成员、可见性、状态、团队/任务计数与 initiator 标。仅对当前 agent 可见的项目返回（非成员且非公开一律拒绝）。",
+      "description": "【项目详情】查看单个项目的成员、可见性、状态与任务计数；仅对当前 agent 可见的项目返回。",
       "external_write": false,
       "min_role": null,
       "name": "project_detail",
@@ -4814,7 +4839,7 @@
         ],
         "type": "object"
       },
-      "description": "【数据集查询】按附件句柄只读查询用户上传的 SQLite 数据集（.db/.sqlite）：缺省列全部表、每表列定义、行数与样例行；给了 sql 则执行该只读查询。当附件抽取通道报「未能抽取文本内容」而扩展名是 .db/.sqlite 时用本工具——那是原始二进制容器，只有它读得出。【何时不用】纯文本/代码用 file_read；PDF/Office 文档用 file_parse；平台自有库（users.db 等）与任意路径都不在本工具范围内，它只认附件句柄。",
+      "description": "【数据集查询】按附件句柄只读查询用户上传的 SQLite 数据集（.db/.sqlite）：缺省列全部表、每表列定义、行数与样例行；给了 sql 则执行该只读查询。当附件抽取通道报「未能抽取文本内容」而扩展名是 .db/.sqlite 时用本工具——那是原始二进制容器，只有它读得出。【何时不用】纯文本/代码用 file_read；工作区文档用 file_parse；其他类型的附件按句柄取回用 attachment_read；平台自有库（users.db 等）与任意路径都不在本工具范围内，它只认附件句柄。",
       "external_write": false,
       "min_role": null,
       "name": "query_database",
@@ -5798,7 +5823,7 @@
         ],
         "type": "object"
       },
-      "description": "【发布工作流】校验并发布（DRAFT→PUBLISHED），同时编译工作流 Agent。发布动作把当前版本设为安全基线；校验或编译失败不改变状态。",
+      "description": "【发布工作流】校验并发布（DRAFT→PUBLISHED）并编译 Agent；失败不改状态。",
       "external_write": true,
       "min_role": null,
       "name": "workflow_publish",
@@ -5868,7 +5893,7 @@
         ],
         "type": "object"
       },
-      "description": "【回滚工作流】回滚到指定版本；不传 target_version 时回到安全版本。回滚本身产生新版本（undo-friendly），安全版本标记不变。",
+      "description": "【回滚工作流】回滚到指定版本（缺省回安全版本）；回滚产生新版本，安全标记不变。",
       "external_write": true,
       "min_role": null,
       "name": "workflow_rollback",

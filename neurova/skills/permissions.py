@@ -75,8 +75,8 @@ _CATEGORY_TOOLS: Dict[str, Set[str]] = {
     "file": {
         "file_read", "file_write", "file_create", "file_delete",
         "file_edit", "file_list", "file_search", "write_pdf",
-        # 二进制文档解析与附件 SQLite 数据集查询：文件读取面
-        "file_parse", "query_database",
+        # 二进制文档解析、附件句柄读取与附件 SQLite 数据集查询：文件读取面
+        "file_parse", "attachment_read", "query_database",
     },
     "system": {
         # 桌面动作族：会改变共享桌面状态（或读取其瞬时态），属本机系统动作
@@ -221,8 +221,8 @@ for _tool in _MULTI_CATEGORY_PRIMARY:
 # 文件面只读子集（file.read_only=True 时放行）
 _FILE_READ_TOOLS = {
     "file_read", "file_list", "file_search",
-    # 文档解析/附件数据集查询只读取文件内容，不落盘
-    "file_parse", "query_database",
+    # 文档解析/附件句柄读取/附件数据集查询只读取文件内容，不落盘
+    "file_parse", "attachment_read", "query_database",
 }
 
 # 合法能力键（安装门据此报未知键；模型解析时未知键忽略）

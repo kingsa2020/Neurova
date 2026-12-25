@@ -28,9 +28,10 @@ def composeUnparseableAttachmentNotice(
     没有 `file_id` 时 agent 对"不可抽取的附件"结构上无从下手。
 
     为什么原语要么点名真名、要么明说没有：附件取用凭证只有 `file_id`（D1），
-    而当前注册原语里没有任何一条接受 `file_id` 去读原始二进制容器。
-    此时若编一个 `file_parse` 之类的名字，模型会拿一条读不到该附件的工具去试
-    —— 那是假路标，比"没有"更坏（教义第 2 条：诚实形态暴露）。
+    通用读者 `attachment_read` 只能按句柄返回元数据/可抽取正文，读不了任意
+    二进制容器；专用容器（如 SQLite）走各自的专用原语。此时若编一个
+    `file_parse` 之类的名字（只收工作区路径、不收 file_id），模型会拿一条读
+    不到该附件的工具去试——那是假路标，比"没有"更坏（教义第 2 条：诚实形态暴露）。
     """
     parts = [
         f"[用户上传了文件 {filename}（{file_type}），未能抽取文本内容]",
@@ -41,7 +42,10 @@ def composeUnparseableAttachmentNotice(
     if primitive:
         parts.append(f"如需读取内容，请用 `{primitive}` 并传上述 file_id。")
     else:
-        parts.append("当前无可用抽取原语：现有工具面没有任何原语可以按 file_id 读取这类附件。")
+        parts.append(
+            "当前无可用正文抽取原语：现有工具面没有原语能按 file_id 抽取这类附件的正文"
+            "（`attachment_read` 仅能返回附件元数据）。"
+        )
     return " ".join(parts)
 
 

@@ -678,6 +678,9 @@ class TestFullDeclarationCoverage:
             if isParallelEligible(resolveToolCapability(name))
         )
         assert eligible == [
+            # 2026-12-25 补：attachment_read（按 file_id 读用户附件）只读、无写作用域
+            # （声明位在 builtin_tool_schema_catalog.py 该条目上方），随声明长入并集。
+            "attachment_read",
             "bilibili_search", "calculator",
             # P2 CUA 台账只读读面：历史/失败聚合只查既有审计 SQLite，无写作用域，
             # 同批并发只读安全（声明位在 builtin_tool_schemas.py）。

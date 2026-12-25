@@ -34,8 +34,8 @@ PREVIEW_HEADER_TEMPLATE = (
     "（因本轮上下文预算截断，完整内容未并入）]"
 )
 
-#: 句柄说明：与抽取失败通知的句柄句同口径——取用一律凭 file_id。
-HANDLE_NOTE_TEMPLATE = "附件句柄 file_id={file_id}（服务端路径不对外，取用一律凭该句柄）"
+#: 句柄说明：单源在 `neurova.attachment_handles`——取用一律凭 file_id。
+from neurova.attachment_handles import HANDLE_NOTE_TEMPLATE, attachmentHandleNote
 
 #: 连预览都放不下时的最小留痕（句柄仍在，不静默消失）。
 OMITTED_NOTICE_TEMPLATE = "[用户上传了文件 {filename}（内容因本轮窗口预算未并入）]"
@@ -134,7 +134,7 @@ def _coerceItem(raw: Union[AttachmentBudgetItem, Dict[str, Any]]) -> AttachmentB
 
 
 def _handleNote(file_id: str) -> str:
-    return HANDLE_NOTE_TEMPLATE.format(file_id=file_id) if file_id else ""
+    return attachmentHandleNote(file_id)
 
 
 def _previewDecision(

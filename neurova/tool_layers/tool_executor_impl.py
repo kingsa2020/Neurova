@@ -223,6 +223,7 @@ class ToolExecutor(
         "discover_skills": "_execute_discover_skills",
         "file_read": "_execute_file_read",
         "file_parse": "_execute_file_parse",
+        "attachment_read": "_execute_attachment_read",
         "query_database": "_execute_query_database",
         "file_write": "_execute_file_write",
         "file_create": "_execute_file_create",

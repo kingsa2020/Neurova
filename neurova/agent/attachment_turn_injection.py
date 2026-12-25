@@ -254,6 +254,7 @@ def injectAttachmentsIntoInput(
     ——预算内全文并入，超预算转"预览 + 句柄说明"；拿不到模型预算时透传
     （行为与既往一致）。vision 切片不走这份文本预算（它们有自己的尺寸闸门）。
     """
+    from neurova.attachment_handles import attachmentHandleRef
     from neurova.attachment_parser import extract_attachment_text
     from neurova.context.attachment_budget import (
         DECISION_PREVIEW,
@@ -268,6 +269,10 @@ def injectAttachmentsIntoInput(
         file_type = att.get("file_type") or "file"
         mime = att.get("mime_type") or "application/octet-stream"
         file_id = att.get("file_id") or ""
+        # 跨轮可发现性：每个附件的持久化标记都必须带 file_id（取用凭证唯一来源），
+        # 否则下一轮 agent 只知道“有过一个附件”却无从按句柄取回（attachment_read）。
+        handleRef = attachmentHandleRef(str(file_id))
+        handleClause = f"；{handleRef}" if handleRef else ""
 
         if file_type in MEDIA_ATTACHMENT_FILE_TYPES:
             # 视频在抽帧之前不进文本抽取分支：`extract_attachment_text` 对 video 恒返回
@@ -276,11 +281,13 @@ def injectAttachmentsIntoInput(
             frames, reason = (mediaFrames or {}).get(str(file_id)) or ([], "本轮未执行抽帧")
             if frames:
                 fullText = (
-                    f"[用户上传了视频: {filename}（已抽取 {len(frames)} 帧随本轮请求附上）]"
+                    f"[用户上传了视频: {filename}（已抽取 {len(frames)} 帧随本轮请求附上{handleClause}）]"
                 )
                 segVision = [visionImagePart(frame, "image/jpeg") for frame in frames]
             else:
-                fullText = f"[用户上传了视频: {filename}（本轮未能看到画面） 原因: {reason}]"
+                fullText = (
+                    f"[用户上传了视频: {filename}（本轮未能看到画面） 原因: {reason}{handleClause}]"
+                )
                 segVision = []
             rendered.append((att, fullText, "", segVision))
             continue
@@ -292,10 +299,12 @@ def injectAttachmentsIntoInput(
             )
             if transcript:
                 fullText = (
-                    f"[用户上传了音频: {filename}（已转写为文本，随本轮语音上下文附上）]"
+                    f"[用户上传了音频: {filename}（已转写为文本，随本轮语音上下文附上{handleClause}）]"
                 )
             else:
-                fullText = f"[用户上传了音频: {filename}（本轮未能转写） 原因: {reason}]"
+                fullText = (
+                    f"[用户上传了音频: {filename}（本轮未能转写） 原因: {reason}{handleClause}]"
+                )
             rendered.append((att, fullText, "", []))
             continue
 
@@ -314,8 +323,14 @@ def injectAttachmentsIntoInput(
                 # 图片 base64 只挂当轮请求，历史里的"请结合图片回答"对后续文本轮
                 # 是一条无图可依、无法履行的指令，弱模型被带偏去文件系统找图）；
                 # 当轮指令由 _apply_vision_attachments 挂到请求级 text part。
+                # 句柄保留在标记里：后续轮可凭 file_id 调 attachment_read 取回该附件。
                 rendered.append(
-                    (att, f"[用户上传了图片: {filename}（图片已随本轮请求附上）]", "", [part])
+                    (
+                        att,
+                        f"[用户上传了图片: {filename}（图片已随本轮请求附上{handleClause}）]",
+                        "",
+                        [part],
+                    )
                 )
             else:
                 logger.warning(
@@ -328,7 +343,7 @@ def injectAttachmentsIntoInput(
                 rendered.append(
                     (
                         att,
-                        f"[用户上传了图片: {filename}（本轮未能看到画面） 原因: {refusalReason}]",
+                        f"[用户上传了图片: {filename}（本轮未能看到画面） 原因: {refusalReason}{handleClause}]",
                         "",
                         [],
                     )
@@ -340,7 +355,7 @@ def injectAttachmentsIntoInput(
             rendered.append(
                 (
                     att,
-                    f"[用户上传了文件 {filename}，以下为该文件的完整内容（请直接使用，无需调用工具读取）]\n{text}",
+                    f"[用户上传了文件 {filename}，以下为该文件的完整内容（请直接使用，无需调用工具读取{handleClause}）]\n{text}",
                     text,
                     [],
                 )

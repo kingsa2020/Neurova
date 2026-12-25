@@ -201,7 +201,7 @@ def _extract_pdf(data: bytes) -> str:
 #: 不得编一个名字充当路标（假路标会让模型拿读不到该附件的工具去试）。
 #: 本表**不含任何按路径读取的原语**：附件取用凭证只有 `file_id`（D1）。
 _EXTRACTION_PRIMITIVES = {
-    "document": "file_parse",
+    "document": "attachment_read",
 }
 
 

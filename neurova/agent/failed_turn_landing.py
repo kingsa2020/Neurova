@@ -18,7 +18,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, List, Optional
 
 from neurova.core.logger import get_logger
 
@@ -26,6 +26,63 @@ if TYPE_CHECKING:  # 只为注解：实体在 chat_pipeline，反向导入会成
     from neurova.agent.chat_pipeline import ChatContext
 
 logger = get_logger(__name__)
+
+
+def _renderUnfinishedAnchor() -> str:
+    """把“继续哪件任务”的锚点渲染成正文段（目标/最新计划/在途工具调用）。
+
+    这些状态原本只活在当轮 ContextVar/工具记录里：取消轮落点只有一句
+    `⚠️ 本轮被中止`，下一轮用户说「继续」时模型手里没有任何承接物。
+    本函数只读不写；任何读取失败都省略该段、绝不顶掉落点本身。
+    """
+    lines: List[str] = []
+    try:
+        from neurova.core.turn_context import (
+            get_turn_goal,
+            getTurnPendingToolCalls,
+            getTurnPlanState,
+        )
+
+        goal = get_turn_goal()
+        if goal and str(goal.get("statement") or "").strip():
+            goalLine = f"- 目标：{str(goal['statement']).strip()[:500]}"
+            criteria = [str(item).strip() for item in (goal.get("successCriteria") or []) if str(item).strip()]
+            if criteria:
+                goalLine += f"（成功标准：{'；'.join(criteria[:5])[:500]}）"
+            lines.append(goalLine)
+
+        planState = getTurnPlanState()
+        if planState:
+            planLines: List[str] = []
+            for item in planState.get("plan") or []:
+                step = str(item.get("step") or "").strip()
+                if not step:
+                    continue
+                status = str(item.get("status") or "pending").strip()
+                planLines.append(f"  {len(planLines) + 1}. [{status}] {step[:200]}")
+            if planLines:
+                lines.append("- 最新计划（update_plan）：\n" + "\n".join(planLines))
+            explanation = str(planState.get("explanation") or "").strip()
+            if explanation:
+                lines.append(f"- 计划说明：{explanation[:300]}")
+
+        pending = getTurnPendingToolCalls()
+        if pending:
+            callLines = [
+                f"  - {str(call.get('tool_name') or '').strip()}"
+                f"({str(call.get('arguments') or '').strip()[:600]})"
+                for call in pending[:8]
+                if str(call.get("tool_name") or "").strip()
+            ]
+            if callLines:
+                lines.append("- 中断时在途/未完成的工具调用：\n" + "\n".join(callLines))
+    except Exception:  # noqa: BLE001 - 锚点读取失败只省略锚点段
+        logger.debug("中断锚点渲染失败（省略锚点段）", exc_info=True)
+        return ""
+    if not lines:
+        return ""
+    block = "[未完成状态]\n" + "\n".join(lines)
+    return block[:4000] + "…" if len(block) > 4000 else block
 
 
 async def landFailedTurn(pipeline, ctx: "ChatContext", exc: BaseException) -> None:
@@ -48,19 +105,25 @@ async def landFailedTurn(pipeline, ctx: "ChatContext", exc: BaseException) -> No
     # P2（loop 对照 #3）：取消流快照——中断前已流式产出的部分正文随落点进盘，
     # 刷新/重放后"这一轮说到哪"可查，而不是只剩一句中止告示。
     partial = str(getattr(ctx, "partial_reply", "") or "").strip()
+    # 中断续接锚点：目标/最新计划/在途工具调用随正文落盘，下一轮「继续」有锚点。
+    anchor = _renderUnfinishedAnchor()
+    anchorBlock = f"\n\n{anchor}" if anchor else ""
 
     if isinstance(exc, __import__("asyncio").CancelledError):
         if partial:
             text = (
-                f"⚠️ 本轮被中止（{reason}）。以下为中断前已产出的部分内容：\n"
+                f"⚠️ 本轮被中止（{reason}）。{anchorBlock}\n\n以下为中断前已产出的部分内容：\n"
                 + partial[-4000:]
             )
         else:
-            text = f"⚠️ 本轮被中止（未生成回复）：{reason}"
+            text = f"⚠️ 本轮被中止（未生成回复）：{reason}{anchorBlock}"
     elif partial:
-        text = f"⚠️ 未能生成回复：{reason}。中断前已产出的部分内容：\n" + partial[-4000:]
+        text = (
+            f"⚠️ 未能生成回复：{reason}。{anchorBlock}\n\n中断前已产出的部分内容：\n"
+            + partial[-4000:]
+        )
     else:
-        text = f"⚠️ 未能生成回复：{reason}"
+        text = f"⚠️ 未能生成回复：{reason}{anchorBlock}"
     try:
         await post._step_save_session(
             ctx.user_input,

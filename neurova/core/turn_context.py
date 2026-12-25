@@ -101,6 +101,101 @@ _goal_continuations_var: ContextVar = ContextVar("neurova_turn_goal_continuation
 _turn_channel_var: ContextVar = ContextVar("neurova_turn_channel", default=None)
 _turn_chat_scope_var: ContextVar = ContextVar("neurova_turn_chat_scope", default=None)
 
+# 中断续接锚点（2026-12-25）：本轮最新计划 / 在途工具调用。
+# 为什么是**共享对象**而不是普通 ContextVar 值：并行工具批跑在 asyncio.gather
+# 的子任务里（上下文副本），`update_plan` 的结果要写回父轮次供中断落点读——
+# 与 `TurnElapsedAccumulator` / `TurnVisionBudget` 同款共享引用模式：对象存进
+# ContextVar，子任务与父轮次持有同一引用，就地写入跨任务可见。
+_turn_execution_anchor_var: ContextVar = ContextVar(
+    "neurova_turn_execution_anchor", default=None
+)
+
+
+class TurnExecutionAnchor:
+    """本轮执行锚点：中断时“继续哪件任务”的唯一事实源（失败落点读它写进正文）。"""
+
+    __slots__ = ("pendingToolCalls", "plan", "planExplanation")
+
+    def __init__(self) -> None:
+        self.pendingToolCalls: List[Dict[str, Any]] = []
+        self.plan: Optional[List[Dict[str, Any]]] = None
+        self.planExplanation: str = ""
+
+
+def _executionAnchor() -> TurnExecutionAnchor:
+    anchor = _turn_execution_anchor_var.get()
+    if not isinstance(anchor, TurnExecutionAnchor):
+        anchor = TurnExecutionAnchor()
+        _turn_execution_anchor_var.set(anchor)
+    return anchor
+
+
+def resetTurnExecutionAnchor() -> None:
+    """轮首换绑新锚点（不就地清零：并行子任务在轮首后创建，沿用旧对象会续写旧账）。"""
+    _turn_execution_anchor_var.set(TurnExecutionAnchor())
+
+
+def setTurnPendingToolCalls(calls: Optional[List[Dict[str, Any]]]) -> None:
+    """登记当前批次的在途工具调用（被取消时由失败落点带进历史）。"""
+    anchor = _executionAnchor()
+    cleaned: List[Dict[str, Any]] = []
+    for call in calls or ():
+        if not isinstance(call, dict):
+            continue
+        name = str(call.get("tool_name") or "").strip()
+        if not name:
+            continue
+        arguments = str(call.get("arguments") or "").strip()
+        if len(arguments) > 600:
+            arguments = arguments[:600] + "…"
+        cleaned.append({"tool_name": name, "arguments": arguments})
+        if len(cleaned) >= 8:
+            break
+    anchor.pendingToolCalls = cleaned
+
+
+def getTurnPendingToolCalls() -> List[Dict[str, Any]]:
+    """读取在途工具调用快照（无则空列表）。"""
+    anchor = _turn_execution_anchor_var.get()
+    if not isinstance(anchor, TurnExecutionAnchor):
+        return []
+    return [dict(item) for item in anchor.pendingToolCalls]
+
+
+def setTurnPlanState(plan: Optional[List[Dict[str, Any]]], explanation: str = "") -> None:
+    """登记本轮最新计划（`update_plan` 成功即写；空 plan = 清除）。"""
+    anchor = _executionAnchor()
+    if not plan:
+        anchor.plan = None
+        anchor.planExplanation = ""
+        return
+    normalized: List[Dict[str, Any]] = []
+    for item in plan:
+        if not isinstance(item, dict):
+            continue
+        step = str(item.get("step") or "").strip()
+        if not step:
+            continue
+        normalized.append({
+            "step": step,
+            "status": str(item.get("status") or "pending").strip().lower(),
+        })
+        if len(normalized) >= 20:
+            break
+    anchor.plan = normalized or None
+    anchor.planExplanation = str(explanation or "").strip()[:200]
+
+
+def getTurnPlanState() -> Optional[Dict[str, Any]]:
+    """读取最新计划快照；未登记返回 None。"""
+    anchor = _turn_execution_anchor_var.get()
+    if not isinstance(anchor, TurnExecutionAnchor) or not anchor.plan:
+        return None
+    return {
+        "plan": [dict(item) for item in anchor.plan],
+        "explanation": anchor.planExplanation,
+    }
+
 
 def set_turn_chat_scope(scope: Optional[str]) -> None:
     _turn_chat_scope_var.set(str(scope or "").strip() or None)
@@ -718,6 +813,7 @@ def reset_turn_tool_messages() -> None:
     reset_turn_tool_elapsed()
     resetTurnPerceptionImage()
     resetTurnComputerState()
+    resetTurnExecutionAnchor()
     # 取消令牌同款**换新对象**：复位已置位的令牌会让本轮首个进程注册的杀灭
     # 回调被上一轮的取消理由立即兑现——新任务被上一轮的取消杀掉。
     from neurova.core.cancel_token import resetTurnCancelToken
@@ -921,6 +1017,7 @@ def clear_turn_state() -> None:
         _subagent_tool_allowlist_var,
         _tool_call_id_var,
         _turn_chat_scope_var,
+        _turn_execution_anchor_var,
     ):
         if var is _skills_off_var:
             var.set(False)
@@ -998,5 +1095,11 @@ __all__ = [
     "get_turn_channel",
     "set_turn_chat_scope",
     "get_turn_chat_scope",
+    "TurnExecutionAnchor",
+    "resetTurnExecutionAnchor",
+    "setTurnPendingToolCalls",
+    "getTurnPendingToolCalls",
+    "setTurnPlanState",
+    "getTurnPlanState",
     "clear_turn_state",
 ]

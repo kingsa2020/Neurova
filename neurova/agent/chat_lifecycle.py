@@ -25,10 +25,12 @@ class ChatLifecycleMixin:
         按"无令牌"处置：能跑，只是不可被轮次取消。
         """
         from neurova.core.cancel_token import clearTurnCancelToken
-        from neurova.core.turn_context import set_turn_chat_scope
+        from neurova.core.turn_context import resetTurnExecutionAnchor, set_turn_chat_scope
 
         clearTurnCancelToken()
         set_turn_chat_scope(None)
+        # 中断锚点已在失败落点读过并写进会话；轮末换新避免残留给同任务后续执行体。
+        resetTurnExecutionAnchor()
 
     async def _landFailedTurn(self, ctx: ChatContext, exc: BaseException) -> None:
         """失败轮落点（实现见 `agent/failed_turn_landing.py`）。"""
@@ -294,10 +296,11 @@ class ChatLifecycleMixin:
             # `metadata.tool_calls` 还原成 provider 合法的工具轮（assistant.tool_calls
             # + 配套 role="tool"）。旧 `get_recent_context` 的"只回 user/assistant"
             # 是展示/统计面共用的防回灌契约，模型面另立入口，两条各自成立。
+            # 窗口大小取 `session_manager.RECENT_MODEL_CONTEXT_MAX_MESSAGES` 默认单源
+            # （按落盘 user/assistant 行计数，不切工具轮——见该方法 docstring）。
             ctx.session_context = self.session_manager.get_recent_model_context(
                 agent_id=self.config.agent_id,
                 session_id=ctx.session_id,
-                max_messages=20,
             )
 
             # P1-6c：恢复侧核验——账本里「模型最后看到的视图」（信封+输入，
