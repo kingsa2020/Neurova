@@ -7,6 +7,7 @@ FunASR Engine - FunASR 音频理解引擎
 
 import asyncio
 from neurova.core.logger import get_logger
+import re
 import threading
 import time
 from pathlib import Path
@@ -18,6 +19,22 @@ if TYPE_CHECKING:
     import numpy as np
 
 logger = get_logger(__name__)
+
+#: FunASR timestamp 分支把 token 用 `" ".join(...)` 拼串，中文会逐字带空格
+#: （如「你 好 请 用」）。归一规则：相邻汉字/数字/标点之间的空格删掉，
+#: 英文单词间空格保留（`hello world` 不变）。
+_CJK_TOKEN_CLASS = r"\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff0-9"
+_CJK_PUNCT_CLASS = r"，。！？；：、（）【】《》“”‘’…—,\.!\?;:"
+_CJK_TOKEN_SPACE_RE = re.compile(
+    rf"(?<=[{_CJK_TOKEN_CLASS}{_CJK_PUNCT_CLASS}])[ \t]+(?=[{_CJK_TOKEN_CLASS}{_CJK_PUNCT_CLASS}])"
+)
+
+
+def normalizeFunasrText(text: str) -> str:
+    """收敛 FunASR 批式输出中的中文逐字空格，返回自然排版的文本。"""
+    if not text:
+        return text
+    return _CJK_TOKEN_SPACE_RE.sub("", text)
 
 
 class FunASREngine(ASRBase):
@@ -215,9 +232,10 @@ class FunASREngine(ASRBase):
     def _transcribe_sync(self, audio: "np.ndarray", language: str) -> Dict[str, Any]:
         """同步转写（真实现：FunASR AutoModel.generate）。
 
-        AutoModel.generate 返回 list[dict]，键含 text（Paraformer 输出
-        已带标点）。language 参数 Paraformer-zh 不消费（模型固定中文+
-        英文混合），保留入参供多语种模型切换。
+        AutoModel.generate 返回 list[dict]，键含 text（seaco Paraformer 带
+        timestamp 输出时 token 以空格拼接，由 normalizeFunasrText 收敛为自然
+        中文排版）。language 参数 Paraformer-zh 不消费（模型固定中文+英文混合），
+        保留入参供多语种模型切换。
         """
         try:
             # generate 是同步阻塞调用，audio 已是 16kHz float32 numpy
@@ -231,7 +249,7 @@ class FunASREngine(ASRBase):
 
         text = ""
         if isinstance(res, list) and res:
-            text = (res[0].get("text") or "").strip()
+            text = normalizeFunasrText((res[0].get("text") or "").strip())
         return {
             "text": text,
             "language": language,
