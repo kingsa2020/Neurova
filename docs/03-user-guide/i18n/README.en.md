@@ -11,7 +11,7 @@
 <div align="center">
   <a href="https://github.com/kingsa2020/Neurova/stargazers"><img src="https://img.shields.io/github/stars/kingsa2020/Neurova?style=social" alt="Stars"></a>
   <a href="https://github.com/kingsa2020/Neurova/issues"><img src="https://img.shields.io/github/issues/kingsa2020/Neurova" alt="Issues"></a>
-  <a href="https://github.com/kingsa2020/Neurova/blob/main/LICENSE"><img src="https://img.shields.io/github/license/kingsa2020/Neurova" alt="License"></a>
+  <a href="https://github.com/kingsa2020/Neurova/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT%20%2B%20NO%20CLAUDE%20%28MITNC--1.0%29-blue.svg" alt="License: MIT + NO CLAUDE (MITNC-1.0)"></a>
   <img src="https://img.shields.io/badge/Python-3.10+-blue" alt="Python">
   <img src="https://img.shields.io/badge/TypeScript-5.0+-blue" alt="TypeScript">
 </div>
@@ -321,7 +321,7 @@ npm run dev
 
 ## License
 
-This project is licensed under the **MIT License**, see the license statement in the "License" section of the repository root [README.md](../../../README.md).
+This project is licensed under the **MIT + NO CLAUDE License (MITNC-1.0)**, see the license statement in the "License" section of the repository root [README.md](../../../README.md).
 
 ---
 

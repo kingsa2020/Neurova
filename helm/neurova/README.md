@@ -208,7 +208,7 @@ kubectl get ingress -l app.kubernetes.io/name=neurova
 
 ## 许可证
 
-MIT License
+MIT + NO CLAUDE License (MITNC-1.0) — 完整条款见仓根 [LICENSE](../../LICENSE)。
 ## 与 Docker Compose 的一致性
 
 本 Chart 与 `docker-compose.yml` 共享同一套接线契约，由

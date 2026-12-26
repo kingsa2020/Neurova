@@ -360,4 +360,4 @@ kubectl get all -n neurova
 
 ## 许可证
 
-MIT License
+MIT + NO CLAUDE License (MITNC-1.0) — 完整条款见仓根 [LICENSE](../LICENSE)。

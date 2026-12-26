@@ -14,6 +14,8 @@ name = "neurova"
 description = "Neurova - 神经感知记忆系统"
 dynamic = ["version"]
 requires-python = ">=3.10"
+license = "LicenseRef-MITNC-1.0"
+license-files = ["LICENSE"]
 
 [project.scripts]
 neurova-ontology = "neurova.knowledge.ontology.cli:main"

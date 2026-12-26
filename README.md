@@ -11,7 +11,7 @@
 <div align="center">
   <a href="https://github.com/kingsa2020/Neurova/stargazers"><img src="https://img.shields.io/github/stars/kingsa2020/Neurova?style=social" alt="Stars"></a>
   <a href="https://github.com/kingsa2020/Neurova/issues"><img src="https://img.shields.io/github/issues/kingsa2020/Neurova" alt="Issues"></a>
-  <a href="https://github.com/kingsa2020/Neurova/blob/main/LICENSE"><img src="https://img.shields.io/github/license/kingsa2020/Neurova" alt="License"></a>
+  <a href="https://github.com/kingsa2020/Neurova/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT%20%2B%20NO%20CLAUDE%20%28MITNC--1.0%29-blue.svg" alt="License: MIT + NO CLAUDE (MITNC-1.0)"></a>
   <img src="https://img.shields.io/badge/Python-3.10+-blue" alt="Python">
   <img src="https://img.shields.io/badge/TypeScript-5.0+-blue" alt="TypeScript">
 </div>
@@ -22,7 +22,7 @@ English | [简体中文](README_zh-CN.md)
 
 ---
 
-**Neurova** is a self-hosted, MIT-licensed AI agent platform. Create your own agents — with a name, a personality, persistent memory, and constitutional guardrails — and reach them from the Web UI, a CLI REPL, native mobile apps (HarmonyOS / Android), or 14 messaging channels (Telegram, Discord, Feishu/Lark, DingTalk, WeCom, QQ, MQTT, SIP, webhooks…).
+**Neurova** is a self-hosted AI agent platform licensed under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE). Create your own agents — with a name, a personality, persistent memory, and constitutional guardrails — and reach them from the Web UI, a CLI REPL, native mobile apps (HarmonyOS / Android), or 14 messaging channels (Telegram, Discord, Feishu/Lark, DingTalk, WeCom, QQ, MQTT, SIP, webhooks…).
 
 - **Backend**: Python 3.10+ / FastAPI / SQLite (FTS5) — no external database required
 - **Embeddings**: local ONNX (bge-small-zh-v1.5), auto-degrading to TF-IDF / fastembed / FAISS by environment
@@ -40,7 +40,7 @@ English | [简体中文](README_zh-CN.md)
 | **Why** | Your agent should remember you — not everything about you, forever |
 | **Stack** | Python + FastAPI + SQLite (FTS5, no external DB) · Vue 3 |
 | **Run** | `docker compose up -d` → API on `127.0.0.1:9527` (Web UI: see [Quick start](#quick-start)) |
-| **License** | MIT |
+| **License** | [MIT + NO CLAUDE (MITNC-1.0)](LICENSE) |
 | **Status** | v1.0.1-beta1 · backend/frontend test counts read from live test runs · CI coverage gate |
 | **Honest gaps** | Docs are Chinese-first · several subsystems are off by default · the Docker image ships the **backend only** |
 
@@ -603,7 +603,7 @@ someone's out there.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) — MIT terms for everyone except the Excluded Parties defined in Section 2 (Anthropic, PBC and its Affiliates). See [LICENSE](LICENSE) for the full terms.
 
 ## Contributing
 

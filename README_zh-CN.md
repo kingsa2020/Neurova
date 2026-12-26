@@ -13,7 +13,7 @@
 <div align="center">
   <a href="https://github.com/kingsa2020/Neurova/stargazers"><img src="https://img.shields.io/github/stars/kingsa2020/Neurova?style=social" alt="Stars"></a>
   <a href="https://github.com/kingsa2020/Neurova/issues"><img src="https://img.shields.io/github/issues/kingsa2020/Neurova" alt="Issues"></a>
-  <a href="https://github.com/kingsa2020/Neurova/blob/main/LICENSE"><img src="https://img.shields.io/github/license/kingsa2020/Neurova" alt="License"></a>
+  <a href="https://github.com/kingsa2020/Neurova/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT%20%2B%20NO%20CLAUDE%20%28MITNC--1.0%29-blue.svg" alt="License: MIT + NO CLAUDE (MITNC-1.0)"></a>
   <img src="https://img.shields.io/badge/Python-3.10+-blue" alt="Python">
   <img src="https://img.shields.io/badge/TypeScript-5.0+-blue" alt="TypeScript">
 </div>
@@ -34,7 +34,7 @@
 | **为什么** | Agent 应该记住你 —— 而不是永远记住关于你的一切 |
 | **技术栈** | Python + FastAPI + SQLite（FTS5，无需外部数据库）· Vue 3 |
 | **怎么跑** | `docker compose up -d` → API 在 `127.0.0.1:9527`（Web UI 见[快速开始](#快速开始)） |
-| **协议** | MIT |
+| **协议** | [MIT + NO CLAUDE（MITNC-1.0）](LICENSE) |
 | **当前状态** | v1.0.1-beta1 · 后端测试见 `tests/README.md` · 前端测试见 `NeurUI` · CI 覆盖率门禁 |
 | **诚实的短板** | 文档以中文为先 · 多个子系统默认关闭 · Docker 镜像**只含后端** |
 
@@ -2122,7 +2122,7 @@ Neurova/
 
 ## 许可证
 
-本项目采用 **MIT License** 开源协议。
+本项目采用 **[MIT + NO CLAUDE License（MITNC-1.0）](LICENSE)** 开源协议：除 LICENSE 第 2 节定义的 Excluded Party（Anthropic, PBC 及其关联方）外，适用 MIT 条款。完整条款见 [LICENSE](LICENSE)。
 
 ---
 
