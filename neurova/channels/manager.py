@@ -88,7 +88,15 @@ FALLBACK_ERROR_TEXT = "抱歉，处理消息时出现错误，请稍后重试。
 
 
 class ChannelDispatchError(RuntimeError):
-    """入站分发失败（CHAN-06）：队列据此 nack，有界重试后进死信，不得 ack。"""
+    """入站分发失败（CHAN-06）：队列据此 nack，有界重试后进死信，不得 ack。
+
+    retryable=False 表示失败发生在已进入 agent 回合之后（重投会重复调用
+    agent），入站队列直接进死信、不再重放；默认 True 保留有界重试。
+    """
+
+    def __init__(self, message: str = "", *, retryable: bool = True):
+        super().__init__(message)
+        self.retryable = bool(retryable)
 
 
 class ChannelManager:
@@ -629,7 +637,8 @@ class ChannelManager:
                         try:
                             await self._dispatch_message(ev.message)
                         except Exception as e:  # noqa: BLE001 - 分发失败 nack 重试
-                            queue.nack(ev.event_id, str(e), claim_token=ev.claim_token)
+                            queue.nack(ev.event_id, str(e), claim_token=ev.claim_token,
+                                       retryable=bool(getattr(e, "retryable", True)))
                         else:
                             queue.ack(ev.event_id, claim_token=ev.claim_token)
                     return
@@ -823,9 +832,11 @@ class ChannelManager:
                         logger.exception("Message handler %s error: %s", handler_id, e)
                         failures.append(e)
                 if not succeeded and failures:
+                    retryable = all(getattr(e, "retryable", True) for e in failures)
                     raise ChannelDispatchError(
                         f"渠道 {message.channel_type} 入站分发失败：{len(failures)} 个处理器全部异常"
-                        f"（末次原因: {failures[-1]}）"
+                        f"（末次原因: {failures[-1]}）",
+                        retryable=retryable,
                     ) from failures[-1]
             # 回退到单处理器模式
             elif self._message_handler:
@@ -849,7 +860,8 @@ class ChannelManager:
                         logger.warning("兜底错误文案回发失败（chat=%s）: %s",
                                        str(message.chat_id)[:20], send_exc)
                     raise ChannelDispatchError(
-                        f"渠道 {message.channel_type} 入站分发失败（单处理器异常: {e}）"
+                        f"渠道 {message.channel_type} 入站分发失败（单处理器异常: {e}）",
+                        retryable=bool(getattr(e, "retryable", True)),
                     ) from e
         finally:
             try:

@@ -135,6 +135,16 @@ class ChannelMessage:
 # 事件回调类型
 ChannelEventCallback = Callable[[ChannelEventType, ChannelMessage], Coroutine[Any, Any, None]]
 
+
+class ChannelTurnError(RuntimeError):
+    """渠道回合执行失败（已进入 agent 回合）。
+
+    重投会重复调用 agent（同一消息多次送进模型）——入站队列据此不重试，
+    直接进 dead-letter 供人工 requeue。
+    """
+
+    retryable = False
+
 # ============================================================
 # 适配器基类
 # ============================================================

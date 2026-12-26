@@ -372,16 +372,24 @@ class ChannelIngressQueue:
             self._processed_total += 1
         return cur.rowcount == 1
 
-    def nack(self, event_id: int, error: str = "", *, claim_token: Optional[str] = None) -> bool:
-        """失败回列；超过 max_attempts 进 dead-letter。旧认领令牌不得改写新 worker。"""
+    def nack(self, event_id: int, error: str = "", *, claim_token: Optional[str] = None,
+             retryable: bool = True) -> bool:
+        """失败回列；retryable=False 立即 dead-letter（重投会重复调用 agent 回合）。
+
+        默认可重试：超过 max_attempts 进 dead-letter。旧认领令牌不得改写新 worker。
+        """
         fence = " AND claim_token=?" if claim_token else " AND 0"
-        params = [self.max_attempts, error[:500], _now_iso(), event_id]
+        if retryable:
+            statusSql = "status=CASE WHEN attempt >= ? THEN 'dead' ELSE 'pending' END,"
+            params = [self.max_attempts, error[:500], _now_iso(), event_id]
+        else:
+            statusSql = "status='dead',"
+            params = [error[:500], _now_iso(), event_id]
         if claim_token:
             params.append(claim_token)
         with self._lock, self._conn:
             cur = self._conn.execute(
-                "UPDATE channel_ingress_events SET"
-                " status=CASE WHEN attempt >= ? THEN 'dead' ELSE 'pending' END,"
+                "UPDATE channel_ingress_events SET " + statusSql +
                 " last_error=?, claimed_by=NULL, claimed_at=NULL, claim_token='', updated_at=?"
                 " WHERE id=? AND status='processing'" + fence,
                 params,
@@ -415,9 +423,12 @@ class ChannelIngressQueue:
                 continue
             try:
                 await handler(ev.message)
-            except Exception as e:  # noqa: BLE001 - 失败 nack 重试，绝不丢消息
+            except Exception as e:  # noqa: BLE001 - 失败 nack；非重试失败直接死信
                 logger.warning("Ingress handler failed (attempt=%s): %s", ev.attempt, e)
-                await asyncio.to_thread(self.nack, ev.event_id, str(e), claim_token=ev.claim_token)
+                await asyncio.to_thread(
+                    self.nack, ev.event_id, str(e), claim_token=ev.claim_token,
+                    retryable=bool(getattr(e, "retryable", True)),
+                )
             else:
                 await asyncio.to_thread(self.ack, ev.event_id, claim_token=ev.claim_token)
 

@@ -23,7 +23,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable, Dict, Optional
 
-from neurova.channels.base import ChannelMessage
+from neurova.channels.base import ChannelMessage, ChannelTurnError
 from neurova.channels.access_policy import chatAccessDecision, truthySetting
 from neurova.channels.voice_egress import turnAudioCandidate
 from neurova.channels.mediaIngress import hasInboundMedia, landInboundMedia
@@ -406,8 +406,9 @@ def make_handler(
                 ledger.settleResult({"error": "chat_error"})
                 await _reportAdmission(admission)
                 # CHAN-06：不得把回合失败改写成 None（外层当"本轮无回复"ack 掉）。
-                # 上抛给分发链 → 入站队列 nack 有界重试/进死信。
-                raise RuntimeError(
+                # 已进入 agent 回合的失败重投会重复调用 agent（同一内容多次送进模型），
+                # 标记 retryable=False → 入站队列直接进死信，不再重放整条回合。
+                raise ChannelTurnError(
                     f"ChannelRouter: agent.chat 失败（channel={message.channel_type} agent={agent_id}）"
                 ) from exc
             ledger.settleResult(resp if isinstance(resp, dict) else {})
