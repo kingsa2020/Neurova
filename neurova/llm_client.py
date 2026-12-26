@@ -637,6 +637,10 @@ class LLMClient:
 
         try:
             # 构建请求参数（公共组装：stream/tools/reasoning_effort/stream_options 等）
+            # 与 chat() 同契约：调用方（如 openai_loop request_params / 网关要求流式
+            # 降级收集）可能把 stream 一并塞进 kwargs，与显式 stream=True 冲突
+            # → "got multiple values for 'stream'"，先剥离。
+            kwargs.pop("stream", None)
             params = self._build_request_params(messages, stream=True, **kwargs)
 
             # 调用流式 API（T-18：与 chat() 同一回执摘键面）
@@ -790,6 +794,9 @@ class LLMClient:
 
         try:
             # 构建请求参数（公共组装：stream/tools/reasoning_effort/stream_options 等）
+            # 与 chat()/chat_stream() 同契约：先把调用方 kwargs 里的 stream 剥离，
+            # 避免与显式 stream=True 撞成 multiple values。
+            kwargs.pop("stream", None)
             params = self._build_request_params(messages, stream=True, **kwargs)
 
             # 调用流式 API（T-18：与同步两处同一回执摘键面）

@@ -61,11 +61,24 @@ class VoiceEngine:
         return getattr(self._engine, "is_initialized", False)
 
     def get_info(self) -> Dict[str, Any]:
-        """获取引擎信息"""
+        """获取引擎信息
+
+        engine_name 为底层引擎真名（TTSManager 等自报 get_engine_name，
+        如 "moss-nano"）；无该方法时退回 engine_class。engine_class 保留
+        内层管理器的类名，供既有读面兼容。
+        """
+        engine_name = ""
+        name_fn = getattr(self._engine, "get_engine_name", None)
+        if callable(name_fn):
+            try:
+                engine_name = str(name_fn() or "")
+            except Exception:  # noqa: BLE001 — 标签读取失败退回类名，不阻断状态面
+                engine_name = ""
         return {
             "engine_type": self._engine_type.value,
             "is_initialized": self.is_available(),
             "engine_class": self._engine.__class__.__name__,
+            "engine_name": engine_name or self._engine.__class__.__name__,
         }
 
     async def process(self, input_data: Union[bytes, str], operation: str, **kwargs) -> VoiceResult:

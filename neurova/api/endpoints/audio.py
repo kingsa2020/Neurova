@@ -91,10 +91,30 @@ def _get_voice_engine(engine_type: str):
 
 
 def _engine_label(engine) -> str:
-    """引擎标签（日志用）：优先 get_engine_name()。"""
+    """引擎标签（响应头 / 引擎列表 / 日志共用）：优先 get_engine_name()。
+
+    VoiceEngine 统一层没有 get_engine_name——取 get_info() 的 engine_name
+    （缺省回退 engine_class），与直连 manager 路径报同一个真引擎名。
+    """
+    if engine is None:
+        return "unknown"
     fn = getattr(engine, "get_engine_name", None)
     if callable(fn):
-        return str(fn()) or type(engine).__name__
+        try:
+            label = str(fn() or "")
+        except Exception:  # noqa: BLE001 — 标签读取失败不阻断响应
+            label = ""
+        if label:
+            return label
+    info_fn = getattr(engine, "get_info", None)
+    if callable(info_fn):
+        try:
+            info = info_fn() or {}
+        except Exception:  # noqa: BLE001
+            info = {}
+        label = str(info.get("engine_name") or info.get("engine_class") or "")
+        if label:
+            return label
     return type(engine).__name__
 
 
@@ -199,7 +219,7 @@ async def synthesize_speech(
                 media_type=media_type,
                 headers={
                     "X-Request-ID": request_id,
-                    "X-TTS-Engine": voice_engine.get_info().get("engine_class", "unknown"),
+                    "X-TTS-Engine": _engine_label(voice_engine),
                 },
             )
 
@@ -268,7 +288,7 @@ async def synthesize_speech(
             media_type=media_type,
             headers={
                 "X-Request-ID": request_id,
-                "X-TTS-Engine": tts.get_engine_name() or "unknown",
+                "X-TTS-Engine": _engine_label(tts),
             },
         )
 
@@ -347,12 +367,7 @@ async def synthesize_speech_stream(
     # 补课 4.3：按引擎动态声明 MIME（edge=audio/mpeg，moss/sapi5=audio/wav）——
     # 原实现恒 audio/wav 而 edge-tts 产 MP3 裸字节，前端解码必然失败
     media_type = getattr(engine, "audio_media_type", "audio/wav")
-    if hasattr(tts, "get_engine_name"):
-        engine_name = tts.get_engine_name()
-    elif hasattr(engine, "get_engine_name"):
-        engine_name = engine.get_engine_name()
-    else:
-        engine_name = type(engine).__name__
+    engine_name = _engine_label(engine)
 
     async def audio_generator():
         yield first_chunk
@@ -542,12 +557,11 @@ async def list_engines(current_user: Dict[str, Any] = Depends(get_current_user))
     engines = []
 
     if tts_voice_engine:
-        tts_info = tts_voice_engine.get_info()
         engines.append(
             {
                 "name": "tts",
                 "type": "text-to-speech",
-                "engine": tts_info.get("engine_class", "unknown"),
+                "engine": _engine_label(tts_voice_engine),
                 "initialized": tts_voice_engine.is_available(),
                 "voice_engine": True,
             }
@@ -559,19 +573,18 @@ async def list_engines(current_user: Dict[str, Any] = Depends(get_current_user))
                 {
                     "name": "tts",
                     "type": "text-to-speech",
-                    "engine": tts.get_engine_name(),
+                    "engine": _engine_label(tts),
                     "initialized": tts.is_initialized,
                     "voice_engine": False,
                 }
             )
 
     if asr_voice_engine:
-        asr_info = asr_voice_engine.get_info()
         engines.append(
             {
                 "name": "asr",
                 "type": "speech-to-text",
-                "engine": asr_info.get("engine_class", "unknown"),
+                "engine": _engine_label(asr_voice_engine),
                 "initialized": asr_voice_engine.is_available(),
                 "voice_engine": True,
             }
@@ -583,7 +596,7 @@ async def list_engines(current_user: Dict[str, Any] = Depends(get_current_user))
                 {
                     "name": "asr",
                     "type": "speech-to-text",
-                    "engine": asr_manager.get_engine_name(),
+                    "engine": _engine_label(asr_manager),
                     "initialized": asr_manager.is_initialized,
                     "voice_engine": False,
                 }
